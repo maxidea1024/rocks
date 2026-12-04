@@ -11,19 +11,24 @@
 namespace rocks {
 
 // 너겟 값 머리(part 0)의 형식 버전이다(배치가 바뀌면 올린다 — 너겟 정체성 버전도 바꾼다).
-inline constexpr uint32 StaticMeshNuggetHeaderVersion = 3;
+inline constexpr uint32 StaticMeshNuggetHeaderVersion = 4;
+// 머리의 쿠킹 삼각형 슬롯 표 상한이다(Jolt 메시 재질 한도 — PhysicsModule 7.1.32절 PH7b2b).
+inline constexpr uint32 StaticMeshNuggetMaxTriangleSlots = 32;
 
 // 너겟 머리의 물리 쿠킹 형상 크기다(Docs/Design/PhysicsModule 7.1.30절 PH6e3b): convex마다 byte
 // 수(0 = 쿠킹하지 못함 — 처리기 경고)와 충돌 삼각형 byte 수(0 = 없음), 충돌 삼각형이 있어야
 // 했는지(삼각형 경고 판정 — complex 충돌 메시의 LOD는 적중에서 다시 빌드하지 않는다, PH6e5a). 0이
 // 아닌 것만 LOD 값 뒤 부분으로 convex 순서, 삼각형 순으로 실린다.
 struct StaticMeshNuggetPhysics {
-    explicit StaticMeshNuggetPhysics(Allocator& allocator) noexcept : convexBytes(allocator) {
+    explicit StaticMeshNuggetPhysics(Allocator& allocator) noexcept
+        : convexBytes(allocator), triangleSlots(allocator) {
     }
 
     Array<uint64> convexBytes;
     uint64 triangleBytes = 0;
     bool trianglesExpected = false;
+    // 쿠킹 삼각형의 압축 재질 번호 → 머티리얼 슬롯 표다(판 4 — PhysicsModule 7.1.32절 PH7b2b).
+    Array<uint16> triangleSlots;
 };
 
 // 사용 예(쿠킹 처리기 — Put 값의 part 0):
@@ -35,7 +40,8 @@ struct StaticMeshNuggetPhysics {
 // 너겟 머리(part 0)를 out에 쓴다(out을 비우고 채운다 — little-endian 고정 배치: 버전, LOD 수,
 // bounds 상자 6 double·반지름, 경고 수와 (code, lod), LOD마다 정점 수·data byte 수·stream
 // 구간(위치·tangent 기저·UV 수와 각 UV·색·index 형식·index)·섹션 수와 섹션 다섯 정수·다섯 bool,
-// 물리 convex 수와 convex마다 byte 수·삼각형 byte 수·삼각형 기대 bool — 판 3). renderData의 data·
+// 물리 convex 수와 convex마다 byte 수·삼각형 byte 수·삼각형 기대 bool·삼각형 슬롯 수와 슬롯 —
+// 판 4). renderData의 data·
 // screenSize는 쓰지 않는다. 오류: LOD 수가 StaticMeshMaxLods·convex 수가 CollisionMaxElements를
 // 넘음 InvalidArgument, 할당 실패.
 ROCKS_MESHTOOLS_API Result<void> WriteStaticMeshNuggetHeader(const StaticMeshRenderData& renderData,

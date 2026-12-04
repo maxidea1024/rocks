@@ -59,6 +59,12 @@ struct ExchangeMaterialGraphInput {
     Result<void> (*loadTargets)(void* state,
                                 Array<material::MaterialTranslationTarget>& out) noexcept = nullptr;
     void* targetState = nullptr;
+    // 프로젝트 Substrate다(기록 옵션 substrate — 8.8절 8번 1). 참이고 FrontMaterial이 이어져 있으면
+    // Substrate 모드다.
+    bool substrate = false;
+    // 정해진 모드를 돌려받는 곳이다(선택 — 임포터가 Substrate 모드면 ShadingModel 설정을 되돌린다,
+    // 8.8절 8번 4). 번역이 모드를 정한 뒤 쓴다.
+    bool* substrateMode = nullptr;
 };
 
 // 노드 경고의 detail이 노드 번호가 아닌 경우다(임포터가 만든 노드·출력 칸).

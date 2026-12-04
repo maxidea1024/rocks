@@ -170,7 +170,18 @@ internal static class AtomicFiles
 
 internal static class Fingerprints
 {
+    // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다.
     public static string FileHash(string path)
+    {
+        string full = Path.GetFullPath(path);
+        return Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
+    }
+
+    // 빌드 입력의 파일 정체(크기·수정 시각·파일 ID)다. 파일 ID를 얻지 못하면 null이다.
+    internal static FileStamp? Stamp(string path) =>
+        FileIdentity.TryGet(path, out FileIdentity identity) && identity.FileId.Length != 0 ? new FileStamp(identity.Size, identity.ModifiedTicks, identity.FileId) : null;
+
+    private static string ComputeFileHash(string path)
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexStringLower(SHA256.HashData(stream));

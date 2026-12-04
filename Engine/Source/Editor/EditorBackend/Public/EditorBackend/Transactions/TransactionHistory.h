@@ -1,0 +1,208 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Transactions/Transaction.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <EditorBackend/Transactions/TransactionRecorder.h>
+#include <EditorBackend/Transactions/TransactionToken.h>
+#include <Object/EditObjects.h>
+#include <Object/ObjectAccessContext.h>
+
+#if !ROCKS_WITH_EDITOR_DATA
+#error "EditorBackend needs ROCKS_WITH_EDITOR_DATA: build it only into editor targets"
+#endif
+
+namespace rocks::editor {
+
+// 예산의 기본값이다(15.5절 — 바이트 크기 API가 없어 Transaction 수·상자 수로 센다, SP-RF8).
+inline constexpr usize DefaultMaxTransactions = 100;
+inline constexpr usize DefaultMaxTransactionBoxes = 65536;
+
+// undo·redo·Cancel 적용 결과다(15.5절 — 대상별 실패·건너뜀·기록 불완전을 결과로 알린다).
+struct TransactionOutcome {
+    // 객체별 적용 결과(ApplyUndo — written·failed·firstError)다.
+    EditOutcome objects;
+    // 앞 방향에서 되쓰이지 않아 이번 방향에서 건너뛴 대상 수다(교환 상태).
+    usize skipped = 0;
+    // 기록하지 못한 변경이 있어 그 부분은 되쓰지 않았다.
+    bool incomplete = false;
+};
+
+// 취소된 id를 기억하는 수다(바깥 범위의 늦은 End를 받아 주는 창 — 넘으면 오래된 것부터 잊는다).
+inline constexpr usize MaxRememberedCanceledIds = 64;
+
+// 기록부 예산이다(에디터 설정으로 바꿀 수 있다). 새 Transaction을 열 때 넘었으면 가장 오래된
+// Transaction부터 버린다(열린 Transaction은 끊지 않는다).
+struct TransactionLimits {
+    usize maxTransactions = DefaultMaxTransactions;
+    usize maxBoxes = DefaultMaxTransactionBoxes;
+};
+
+// undo·redo를 지금 할 수 있는지와 아니면 그 이유다(메뉴 항목의 비활성 툴팁 — 15.7절).
+struct TransactionAvailability {
+    bool allowed = false;
+    // 거부 오류(열린 Transaction·진행 중 drag·적용 중 Busy, 장벽 Unsupported, 없음 NotFound)다.
+    ErrorCode error = ErrorCode::None;
+    StringView reason{};
+};
+
+// Registry 하나의 undo/redo 기록부다(UE UTransBuffer —
+// Docs/Design/RocksStrata/15-Transactions.ko.md). 편집
+// 진입점(EditObjects·EditField·InteractiveEdit)을 부르지 않고 관찰만 한다: 편집 관찰자 목록에
+// 기록기(TransactionRecorder)를 걸어 열린 Transaction에 (객체, 최상위 필드) 상자를 기록하고, undo·
+// redo는 ApplyUndo로 상자와 객체 값을 맞바꾼다. 소유 스레드(게임 스레드)에서만 쓴다.
+//
+// 수명: Registry보다 먼저 부순다(상자가 ObjectAllocator와 type lease를 쥔다). 소멸자가 기록기를
+// 관찰자 목록에서 뗀다(목록은 이 객체보다 오래 산다 — RegistryEditing이 순서를 지킨다).
+//
+// 사용 예:
+//   TransactionHistory history(allocator, registry, access, observers);
+//   if (auto started = history.Start(); !started) { ... }
+//   {
+//       TransactionScope scope(history, "Set Level");
+//       (void)EditField(registry, access, selected, levelPath, value, EditChangeKind::Committed,
+//                       EditOrigin::User);
+//   }                                     // 닫히면 undo 하나
+//   auto undone = history.Undo();
+class ROCKS_EDITORBACKEND_API TransactionHistory {
+public:
+    // 되쓰기(undo·redo·Cancel)로 바뀐 객체마다 불린다(임시 dirty 규칙 — 15.5절: 편집 문서 ST4e가
+    // 패키지 dirty를 켠다. 적용 중이라 기록부 연산은 Busy다).
+    using RewriteHandler = Delegate<void(ObjectHandle)>;
+
+    TransactionHistory(Allocator& allocator, ObjectRegistry& registry,
+                       const ObjectAccessContext& access, EditObservers& observers,
+                       TransactionLimits limits = {}) noexcept;
+    ~TransactionHistory() noexcept;
+
+    TransactionHistory(const TransactionHistory&) = delete;
+    TransactionHistory& operator=(const TransactionHistory&) = delete;
+
+    // 기록기를 관찰자 목록에 건다(할당 실패 OutOfMemory, 이미 걸었으면 InvalidArgument). 목록은
+    // 이 Registry에 걸려 있어야 undo·redo가 객체별 결과를 받는다(아니면 Undo가 NotReady).
+    Result<void> Start() noexcept;
+
+    // Transaction을 연다(15.3절 1). 깊이 0 → 1이면 새 Transaction(redo 목록과 예산 초과분을 떼어
+    // 둔다, Started), 아니면 바깥 Transaction의 id다. 오류: 적용 중 Busy, 할당 실패 OutOfMemory.
+    Result<uint64> Begin(StringView title, StringView context = {}) noexcept;
+
+    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 닫는다: 확정된 기록이 없으면 버리고 떼어
+    // 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged. 이미 취소된 id는 아무것도 하지
+    // 않는다. 오류: 적용 중 Busy, 열린 적 없는 id InvalidArgument.
+    Result<void> End(uint64 id) noexcept;
+
+    // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
+    // 오류: 진행 중 InteractiveEdit·적용 중 Busy(Transaction 유지), 모르는 id InvalidArgument,
+    // ApplyUndo Failure는 그 오류(Transaction 유지). 대상별 실패는 결과로 알린다.
+    Result<TransactionOutcome> Cancel(uint64 id) noexcept;
+
+    // 여러 프레임에 걸친 작업(drag)의 Transaction을 연다(15.3절 5). 오류는 Begin과 같다.
+    Result<TransactionToken> BeginToken(StringView title, StringView context = {}) noexcept;
+
+    // 가장 최근의 되돌리지 않은 Transaction을 되돌린다 / 가장 최근에 되돌린 것을 다시 한다(15.5절).
+    // 오류는 CanUndo·CanRedo의 거부 이유, 관찰자 목록이 Registry에 걸려 있지 않으면 NotReady,
+    // ApplyUndo Failure는 그 오류(위치 그대로). 대상별 실패는 결과로 알린다.
+    Result<TransactionOutcome> Undo() noexcept;
+    Result<TransactionOutcome> Redo() noexcept;
+    TransactionAvailability CanUndo() const noexcept;
+    TransactionAvailability CanRedo() const noexcept;
+
+    // 모든 기록과 장벽을 비운다(15.7절). 열린 Transaction이 있거나 적용 중·통지 발행 중이면 Busy.
+    Result<void> Reset() noexcept;
+
+    // undo 장벽이다(에셋 편집기를 연 동안 — 장벽 시점보다 앞으로는 undo하지 않는다, 중첩). 오류:
+    // 적용 중·열린 Transaction이 있으면 Busy(닫힐 때 되살리는 장벽과 섞이지 않게), 할당 실패
+    // OutOfMemory, 장벽 없는 Pop InvalidArgument.
+    Result<void> PushUndoBarrier() noexcept;
+    Result<void> PopUndoBarrier() noexcept;
+
+    // 다음 undo·redo의 제목(없으면 빈 값), 되돌릴 수 있는 수·다시 할 수 있는 수, 상자 수다.
+    StringView NextUndoTitle() const noexcept;
+    StringView NextRedoTitle() const noexcept;
+    usize UndoCount() const noexcept;
+    usize RedoCount() const noexcept;
+    usize BoxCount() const noexcept;
+
+    // 열린 Transaction이 있는지와 그 id(없으면 0)다.
+    bool IsOpen() const noexcept {
+        return depth_ > 0;
+    }
+
+    uint64 OpenId() const noexcept {
+        return depth_ > 0 ? openId_ : 0;
+    }
+
+    // 기록부 자신이 적용 중인지다(재진입 연산은 Busy).
+    bool IsApplying() const noexcept {
+        return applying_;
+    }
+
+    void SetRewriteHandler(RewriteHandler&& handler) noexcept {
+        rewrite_ = Move(handler);
+    }
+
+    // 상태 구독자다(15.7절 — 발행 중 추가는 다음부터, 제거는 즉시). 오류: 이미 있으면
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddListener(TransactionListener& listener) noexcept;
+    void RemoveListener(TransactionListener& listener) noexcept;
+
+private:
+    friend class TransactionRecorder;
+
+    // 기록기 콜백이다(15.4절).
+    void RecordBefore(const EditBatch& batch) noexcept;
+    void ResolveAfter(const EditBatch& batch) noexcept;
+    void WithdrawEdit(const EditBatch& batch) noexcept;
+    void CollectApplied(const EditBatch& batch) noexcept;
+
+    Transaction* Open() noexcept;
+    // (object, field) 기록을 찾는다(없으면 nullptr).
+    TransactionTarget* FindTarget(Transaction& transaction, ObjectHandle object) noexcept;
+    // transaction의 기록을 redoSide == wantRedoSide인 대상만 적용하고 쓰인 대상의 방향을 뒤집는다.
+    Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
+    // 잠정 기록을 모두 철회한다(닫거나 취소할 때 남은 drag 기록).
+    void DropProvisional(Transaction& transaction) noexcept;
+    // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
+    void RestoreRemoved() noexcept;
+    void ReleaseRemoved() noexcept;
+    void Emit(TransactionEventKind kind, uint64 id, StringView title) noexcept;
+    TransactionAvailability Availability(bool undo) const noexcept;
+
+    Allocator& allocator_;
+    ObjectRegistry& registry_;
+    ObjectAccessContext access_;
+    EditObservers& observers_;
+    TransactionLimits limits_;
+    TransactionRecorder recorder_;
+    bool started_ = false;
+    // 오래된 것부터의 Transaction 목록이다. 끝의 undone_개는 되돌린 것(redo 목록), 열린
+    // Transaction은 열린 동안 끝에 있다.
+    Array<UniquePtr<Transaction>> transactions_;
+    usize undone_ = 0;
+    // 새 Transaction을 열 때 떼어 둔 redo 목록·예산 초과분과 그때의 장벽이다(닫힐 때 버리거나
+    // 되살린다).
+    Array<UniquePtr<Transaction>> removedRedo_;
+    Array<UniquePtr<Transaction>> removedOld_;
+    usize removedUndone_ = 0;
+    Array<usize> savedBarriers_;
+    // undo 장벽이다(적용된 Transaction 수 — 그보다 앞으로는 undo하지 않는다).
+    Array<usize> barriers_;
+    uint32 depth_ = 0;
+    uint64 openId_ = 0;
+    uint64 nextId_ = 1;
+    // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
+    Array<uint64> canceledIds_;
+    bool applying_ = false;
+    // 기록부 자신의 적용에서 OnUndoApplied로 받은 객체별 결과다(대상 순서).
+    Array<EditObjectResult> appliedResults_;
+    bool appliedReceived_ = false;
+    RewriteHandler rewrite_;
+    Array<TransactionListener*> listeners_;
+    uint32 emitting_ = 0;
+    bool listenerRemoved_ = false;
+};
+
+} // namespace rocks::editor

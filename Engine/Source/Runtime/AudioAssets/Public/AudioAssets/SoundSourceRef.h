@@ -157,6 +157,10 @@ struct SoundPlayable {
     SignalBusTarget signalBus;
     uint32 signalChannels = 0;
     float signalDuration = 0.0f;
+    // 엔진이 수락 때 mix rate로 채우는 원본 길이(무한이면 1 frame loop)와 rate다(PCM 전제 경로를
+    // 그대로 쓰게 — 3.54.4절). 에셋 스냅숏에서는 0이다.
+    uint32 signalFrameCount = 0;
+    uint32 signalSampleRate = 0;
     // 신호 send(세 지점 합 — 3.54.2절)와 끔(UE bEnableBusSends)이다.
     bool enableSignalBusSends = true;
     uint32 signalBusSendCount = 0;
@@ -170,11 +174,12 @@ struct SoundPlayable {
     }
 
     uint32 SampleRate() const noexcept {
-        return pcm ? pcm->SampleRate() : (stream ? stream->SampleRate() : 0);
+        return pcm ? pcm->SampleRate() : (stream ? stream->SampleRate() : signalSampleRate);
     }
 
     uint32 FrameCount() const noexcept {
-        return pcm ? pcm->FrameCount() : (stream ? static_cast<uint32>(stream->FrameCount()) : 0u);
+        return pcm ? pcm->FrameCount()
+                   : (stream ? static_cast<uint32>(stream->FrameCount()) : signalFrameCount);
     }
 };
 

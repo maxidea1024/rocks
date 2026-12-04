@@ -67,15 +67,15 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
       voiceOwners_(allocator), clips_(allocator), scenes_(allocator), beats_(allocator),
-      modulation_(allocator), emitters_(allocator), releasing_(allocator), detached_(allocator),
-      deferred_(allocator), awaitingStart_(allocator), terminalScratch_(allocator),
-      candidates_(allocator), groups_(allocator), groupScratch_(allocator), mixes_(allocator),
-      overrides_(allocator), adjustments_(allocator), categoryScales_(allocator),
-      categoryCache_(allocator), passive_(allocator), busEntries_(allocator),
-      voiceBusRefs_(allocator), busModifiers_(allocator), loggedBusFallbacks_(allocator),
-      busLinks_(allocator), chainOverrides_(allocator), presetUpdates_(allocator),
-      releasingEffects_(allocator), keyWalk_(allocator), keyVisited_(allocator),
-      reverbZones_(allocator) {
+      modulation_(allocator), signalBuses_(allocator), signalFollowers_(allocator),
+      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
+      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
+      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
+      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
+      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
+      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
+      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
+      keyWalk_(allocator), keyVisited_(allocator), reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -127,6 +127,19 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
     if (auto started = modulation_.Initialize(mixer_.Config().sampleRate); !started) {
         return started;
     }
+
+    // 신호 버스 칸과 envelope follower hook(3.54.4절)이다.
+    if (!signalBuses_.TryResize(audio::MaxSignalBuses) ||
+        !signalFollowers_.TryResize(audio::MaxSignalBusFollowers)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    engine_audio_detail::ModulationSystem::FollowerHooks hooks;
+    hooks.context = this;
+    hooks.acquire = &AcquireFollowerHook;
+    hooks.release = &ReleaseFollowerHook;
+    hooks.value = &FollowerValueHook;
+    modulation_.SetFollowerHooks(hooks);
 
     return Result<void>::Success();
 }
@@ -231,6 +244,11 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             break;
         case ControlCommandType::SetModulationRouting:
             ApplySetModulationRouting(command);
+            break;
+        case ControlCommandType::StartSignalBus:
+        case ControlCommandType::StopSignalBus:
+        case ControlCommandType::SetSignalBusSend:
+            ApplySignalBusCommand(command, batch);
             break;
         case ControlCommandType::StartCapture:
             ApplyStartCapture(command, batch);
@@ -467,6 +485,7 @@ void AudioDeviceContext::StopAll(uint32 fadeFrames) noexcept {
             records_[slot].state == RecordState::BeatPending) {
             LeaveConcurrencyGroups(slot, mixer_.CompletedMixFrame());
             ReleaseRecordModulation(records_[slot]);
+            ReleaseRecordSignalSends(records_[slot]);
             records_[slot] = Record{};
         }
     }
@@ -497,7 +516,17 @@ bool AudioDeviceContext::IsIdle() const noexcept {
 void AudioDeviceContext::Abandon() noexcept {
     for (Record& record : records_) {
         ReleaseRecordModulation(record);
+        ReleaseRecordSignalSends(record);
         record = Record{};
+    }
+
+    // 신호 버스·follower 칸은 믹서와 함께 사라진다(3.54.4절).
+    for (SignalBusEntry& entry : signalBuses_) {
+        entry = SignalBusEntry{};
+    }
+
+    for (SignalFollowerEntry& entry : signalFollowers_) {
+        entry = SignalFollowerEntry{};
     }
 
     for (ClipEntry& entry : clips_) {
@@ -558,6 +587,23 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     stats.controlModulators = modulation_.LiveModulators();
     stats.controlMixes = modulation_.LiveMixes();
     stats.modulationDropped = modulation_.Dropped() + modulationRoutingDropped_;
+    for (const SignalBusEntry& entry : signalBuses_) {
+        stats.signalBuses += entry.refs != 0 ? 1u : 0u;
+    }
+
+    for (const SignalFollowerEntry& entry : signalFollowers_) {
+        stats.signalBusFollowers += entry.used ? 1u : 0u;
+    }
+
+    for (const Record& record : records_) {
+        stats.signalBusVoices += record.state != RecordState::Inactive && record.sound.IsValid() &&
+                                         record.sound.Get()->signalSource
+                                     ? 1u
+                                     : 0u;
+    }
+
+    stats.signalBusDropped = signalBusDropped_;
+    stats.signalBusChannelMismatches = signalBusChannelMismatches_;
     stats.modulationNonFinite = modulation_.NonFinite();
     stats.beatCommandsPending = beats_.PendingCount();
     stats.beatReschedules = beats_.Reschedules();
@@ -689,6 +735,13 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.hasPlaybackModulation = command.hasModulation;
     record.playbackModulation = Move(command.modulation);
     AcquireRecordModulation(record);
+    // 신호 send(3.54.4절): 사운드 send와 재생 단위 재정의를 합쳐 버스 칸을 잡는다.
+    record.signalOverrideCount = command.signalSendCount;
+    for (uint32 index = 0; index < command.signalSendCount; ++index) {
+        record.signalOverrides[index] = command.signalSends[index];
+    }
+
+    ResolveRecordSignalSends(record);
     record.optionAlwaysPlay = command.alwaysPlay;
     record.optionUiSound = command.isUiSound;
     record.alwaysPlay = command.alwaysPlay || record.categoryValues.alwaysPlay;
@@ -1220,6 +1273,7 @@ void AudioDeviceContext::CollectTerminals(ControlBatch& batch) noexcept {
             }
 
             ReleaseRecordModulation(record);
+            ReleaseRecordSignalSends(record);
             record = Record{};
         }
 
@@ -1248,7 +1302,10 @@ void AudioDeviceContext::ReclaimClips() noexcept {
     for (ClipEntry& entry : clips_) {
         if (entry.registered && entry.users == 0 && mixer_.UnregisterClip(entry.id)) {
             if (!entry.hasStreamSlot) {
+                // 신호 버스 원본 clip은 그 버스 참조를 놓는다(3.54.4절).
+                const uint32 signalBus = entry.signalBus;
                 entry = ClipEntry{};
+                ReleaseSignalBusEntry(signalBus);
                 continue;
             }
 
@@ -1340,6 +1397,11 @@ Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, ui
     slotRejected = false;
     if (playable.stream) {
         return AcquireStreamClip(playable, startFrame, startNow, slotRejected);
+    }
+
+    // 신호 버스 원본(3.54.4절)은 재생마다 clip 하나다.
+    if (playable.signalSource) {
+        return AcquireSignalClip(playable, startFrame);
     }
 
     const SoundPcm* pcm = playable.pcm.Get();

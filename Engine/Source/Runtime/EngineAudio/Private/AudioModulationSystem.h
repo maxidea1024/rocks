@@ -14,7 +14,21 @@ namespace rocks::engine_audio_detail {
 
 class ModulationSystem {
 public:
+    // envelope follower 생성기가 믹서 follower 칸을 잡고 값을 읽는 hook이다(장치 문맥이 단다 —
+    // 3.54.4절). acquire가 InvalidModulatorEntry면 값은 0(invert면 1)이다.
+    struct FollowerHooks {
+        void* context = nullptr;
+        uint32 (*acquire)(void* context,
+                          const ControlEnvelopeFollowerValue& follower) noexcept = nullptr;
+        void (*release)(void* context, uint32 slot) noexcept = nullptr;
+        float (*value)(void* context, uint32 slot) noexcept = nullptr;
+    };
+
     explicit ModulationSystem(Allocator& allocator) noexcept;
+
+    void SetFollowerHooks(const FollowerHooks& hooks) noexcept {
+        followerHooks_ = hooks;
+    }
 
     // 표를 미리 잡는다. 오류: 할당 실패.
     Result<void> Initialize(uint32 sampleRate) noexcept;
@@ -83,6 +97,8 @@ private:
         bool warnedNonFinite = false;
         // 게임 쪽에 스냅숏(이름)을 보냈는지다(칸이 생기거나 설정이 바뀌면 다시 보낸다).
         bool announced = false;
+        // envelope follower의 믹서 follower 칸(hook 색인)이다.
+        uint32 follower = InvalidModulatorEntry;
         audio::ControlLfoState lfo;
         audio::ControlAdState ad;
         uint32 childCount = 0;
@@ -143,12 +159,15 @@ private:
     void MixIn(uint32 entry, float value) noexcept;
     void UpdatePatch(uint32 index) noexcept;
     void NoteDropped(const char* what) noexcept;
+    uint32 AcquireFollower(const ControlModulatorData& data) noexcept;
+    void ReleaseFollower(uint32 slot) noexcept;
 
     Array<Entry> entries_;
     Array<Mix> mixes_;
     Retained retained_[MaxRetainedModulators];
     Array<ModulationMixEnded> ended_;
     ModulationSettings settings_;
+    FollowerHooks followerHooks_;
     uint32 sampleRate_ = 0;
     uint64 lastMixFrame_ = 0;
     bool haveLastMixFrame_ = false;

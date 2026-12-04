@@ -11,6 +11,16 @@ public sealed class NativeBuildEngine
     public async Task<NativeBuildResult> BuildAsync(NativeBuildRequest request,
         CancellationToken cancellationToken = default)
     {
+        // 단계별 벽시계 시간이다(빌드 증거 native.* — Docs/Design/ReflectionHeaderParser.ko.md HP7c, no-op 빌드의 고정 비용을 재려고).
+        var phases = new List<NativeBuildPhase>();
+        long phaseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Phase(string name)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            phases.Add(new NativeBuildPhase(name, System.Diagnostics.Stopwatch.GetElapsedTime(phaseStart, now)));
+            phaseStart = now;
+        }
+
         // 루트는 절대 경로만 받는다(상대 경로를 어느 기준으로 풀지 — 작업 디렉터리·소스 루트 — 가 단계마다 달라지지 않게).
         InputValidation.RequireAbsoluteRoots(request);
         // IDE 계획 모드는 action을 세우지 않는다(IdePlanner.Plan만 쓴다, Docs/Design/ProjectFiles.ko.md 8.1절).
@@ -49,7 +59,9 @@ public sealed class NativeBuildEngine
         }
 
         Directory.CreateDirectory(request.OutputDirectory);
+        Phase("validate");
         await using var outputLock = await AcquireOutputLockAsync(request.OutputDirectory, cancellationToken);
+        Phase("lock");
         // 실행 파일마다 모듈 표 TU를 생성 소스로 더한다(Docs/Design/ModuleLoader 3.2절). 아래에서 규칙 생성 TU와 함께 쓴다.
         request = ModuleTables.Add(request);
         // 규칙이 만든 생성 번역 단위(도구 표 등)를 먼저 쓴다. 그 뒤의 BuildInfo·액션 그래프는 이것을 보통 소스로 본다.
@@ -59,6 +71,7 @@ public sealed class NativeBuildEngine
         // 덮는다(ActionGraph.Create는 파일 내용을 읽지 않으므로 메모에 없는 파일은 그 뒤 여기서 처음 읽는다).
         // 작업 파일 집합(Docs/Design/UnityBuildPch.ko.md 7.1절)은 계획을 세우기 전에 한 번 구한다. git이 끝날 때까지 기다리고 실패는
         // 빌드 오류다(시간으로 포기해 빈 집합으로 진행하면 같은 입력에서 다른 묶음 구성이 나온다).
+        Phase("generated-sources");
         if (request.Unity && request.Adaptive && request.WorkingSet is null)
         {
             request = request with
@@ -67,9 +80,12 @@ public sealed class NativeBuildEngine
             };
         }
 
+        Phase("working-set");
         var prepared = BuildInfoGenerator.Prepare(request);
         request = prepared.Request;
+        Phase("build-info");
         var plan = prepared.Plan ?? ActionGraph.Create(request);
+        Phase("action-graph");
         // 묶음 파일을 쓴다(Docs/Design/UnityBuildPch.ko.md 6.3절 — 출력 잠금 아래, 구성이 같으면 다시 쓰지 않는다). compile action의
         // 입력이므로 첫 InputSnapshot 전에 있어야 한다.
         foreach (UnityBatch batch in plan.UnityBatches)
@@ -84,6 +100,7 @@ public sealed class NativeBuildEngine
         }
 
         string compilationDatabase = CompilationDatabase.Write(request.OutputDirectory, request.RootDirectory, plan);
+        Phase("plan-files");
         if (request.PlanOnly)
         {
             // 계획만: 생성 TU·묶음 파일·compile DB는 위에서 썼다. action과 증분 기록은 건드리지 않는다.
@@ -109,8 +126,11 @@ public sealed class NativeBuildEngine
         var store = new IncrementalStore(request.OutputDirectory);
         // 지난 실행의 include 소유 위반 보고는 실행 전에 지운다(이번 빌드가 검사 전에 실패해도 옛 보고가 남지 않는다 — BS1b).
         File.Delete(Path.Combine(request.OutputDirectory, IncludeOwnership.ReportFileName));
+        Phase("store");
         string toolchainKey = Fingerprints.Toolchain(request.Toolchain);
+        Phase("toolchain-key");
         string initialInputs = InputSnapshot(request, plan, prepared.Digests);
+        Phase("input-snapshot");
         // 입력 메모는 첫 InputSnapshot이 읽은 값에서 시작한다(같은 파일을 action마다 다시 읽지 않는다 — BuildInputs).
         var inputs = new BuildInputs(request.RootDirectory, request.OutputDirectory, request.Toolchain, plan, prepared.Digests, request.InputMemo);
         var tasks = new Dictionary<string, Task<NativeActionResult>>(StringComparer.Ordinal);
@@ -129,6 +149,7 @@ public sealed class NativeBuildEngine
         }
         finally
         {
+            Phase("actions");
             // 취소/예외에서도 입력 변경을 검사한다. 변화 중 생성된 산출물은 다음 실행에서 hit이
             // 되면 안 되므로 완료된 action의 cache entry를 제거한다.
             try
@@ -151,6 +172,7 @@ public sealed class NativeBuildEngine
             }
 
             store.Save();
+            Phase("stability-check");
         }
 
         bool succeeded = stable && results.All(value => value.Succeeded);
@@ -162,6 +184,7 @@ public sealed class NativeBuildEngine
             // include 소유 모듈 검사(Docs/Design/BuildTargets 3.5절 BD11·BS1b): 모든 컴파일 액션의 의존 기록이 이번 실행에서 게시됐거나
             // 증분 검증됐다. 위반은 빌드 실패이고, 공개 헤더 검사 기록으로 쓰지 않는 공개 의존을 알린다.
             IncludeOwnership.Result ownership = IncludeOwnership.Check(request, plan.Actions);
+            Phase("include-ownership");
             notices = [.. notices, .. ownership.Notices];
             if (ownership.ViolationCount != 0)
             {
@@ -176,11 +199,14 @@ public sealed class NativeBuildEngine
         if (succeeded)
         {
             RemoveStaleOutputs(request, plan);
+            Phase("stale-outputs");
             // Modular 타깃의 모듈 manifest는 링크가 모두 성공한 뒤에 쓴다(Docs/Design/BuildTargets 3.8절 BS8d1).
             moduleManifest = ModuleManifests.Write(request);
+            Phase("module-manifest");
             // Modular Windows 공유 라이브러리의 export 수 진단(BS8d3)이다.
             (IReadOnlyDictionary<string, int> exportCounts, IReadOnlyList<string> unreadable) = ModularExports.Count(request);
             notices = [.. notices, .. ModularExports.Diagnose(exportCounts, unreadable: unreadable)];
+            Phase("modular-exports");
             if (request.Timing)
             {
                 TimingReport.Write(request, plan);
@@ -215,7 +241,8 @@ public sealed class NativeBuildEngine
                 ownershipFailure ?? results.FirstOrDefault(value => !value.Succeeded)?.StdErr,
             ToolchainFingerprint = prepared.ToolchainFingerprint,
             ToolBuildIds = toolBuildIds,
-            ModuleManifestPath = moduleManifest
+            ModuleManifestPath = moduleManifest,
+            Phases = phases
         };
 
         async Task<NativeActionResult> RunAsync(NativeAction action, Task<NativeActionResult>[] dependencies)

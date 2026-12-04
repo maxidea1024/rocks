@@ -1,0 +1,61 @@
+# 레벨 패키지 — 4. 쿠킹·복제·참조 규칙
+
+[목차](README.ko.md)
+
+## 4.1 쿠킹
+
+`LevelAsset` 쿠킹 처리기가 본문을 **Cooked 구성으로 다시 인코딩**한다(LP-D11 — 프리팹 cooked 본문과 같은 목적, Prefab 3.6절).
+
+1. 에디터 패키지를 쿠커의 에셋 Registry로 읽는다(Hard 대상도 함께). 쿠킹 대상 걷기는 에디터 패키지의 Dependencies로 한다(10.2절) — Hard는 따라가고 EditorOnly는 따라가지 않는다(2.4절).
+2. 본문을 정책 없는 임시 Registry(names pool 있음, Sparks 클래스가 있으면 session — 3.7절)로 해석한다(`BeginLevelBody`(Editor) → `ValidateLevelBody` → `CommitLevelBody`, 편입하지 않는다). 임시 Registry는 처리 뒤 버린다.
+3. 레벨 저장 검증을 Cooked로 한다(6장 규칙 — 실패는 쿠킹 오류, 진단 이름은 AS 4.6절).
+4. 저장 집합을 Cooked 구성으로 고른다(6장 함수 — 편입하지 않은 객체에서도 돈다). **EditorOnly 클래스** 객체(`ROCKS_CLASS(EditorOnly)` 상속 — UE `AActor::IsEditorOnly`)와 그 부분 트리는 빠지고, 그것을 담던 소유 배열(`actors`·`components`)은 원소를 뺀 값으로 쓴다(null 원소를 남기지 않는다).
+   - 빠진 객체를 가리키던 weak 참조는 null이 된다. 레벨마다 그 수를 쿠킹 로그 한 줄(Display)로 남긴다.
+   - 빠진 객체를 강한 참조로 가리키는 일(소유 배열 밖)이나 EditorOnly가 아닌 Component가 EditorOnly 부모에 붙은 일, EditorOnly Component가 root인 일은 6장 저장 검증이 막는다(그대로 쿠킹하면 `attachParent`가 null이 되어 Transform이 바뀐다 — 편집기 저장에서 먼저 오류로 알린다).
+   - Rocks의 EditorOnly는 클래스 단위다. UE의 인스턴스 단위 `bIsEditorOnlyActor`는 없다(1.4절).
+5. `EncodeLevelBody`(Cooked): EditorOnly 필드를 쓰지 않고 Cooked 클래스·subobject 기본값 레코드 대비 차이로 쓴다.
+6. 의존 표를 다시 만든다(2.4절 표 — EditorOnly 쓰임은 이미 빠졌으므로 `editorAssetReferences`는 비고, 쿠킹 패키지에는 EditorOnly 필드가 없다). 대상이 없으면 쿠킹 경고 `MissingDependency`(2.4절과 같다).
+7. 쿠킹 `LevelAsset`을 쓴다. 본문 bulk 배치는 3.4절 표다. `bodyTypes`·`bodySubobjects`는 Cooked 지문이다.
+
+- **Hard 폐포**: `assetReferences`가 import라 쿠커의 대상 걷기(Hard)가 레벨이 쓰는 에셋을 따라간다. 그 대상이 쿠킹 제외(neverCook·EditorOnly 클래스·`/Engine/Editor` — AS 10.5절)면 `NeverCookReferenced` 오류다. EditorOnly 쓰임은 1단계 걷기에서부터 EditorOnly 의존이라 오류가 아니다.
+- **cookKey**: 처리기 정체성 판에 더해, 본문 bulk의 콘텐츠 해시와 Cooked `bodyTypes`·`bodySubobjects` 목록을 키 입력에 넣는다. 클래스·subobject 기본값이나 스키마가 바뀌면 그 타입을 쓰는 레벨이 다시 쿠킹된다.
+- **결정성**: 같은 에디터 패키지·같은 타입 등록에서 같은 cooked byte다(시험: 두 번 쿠킹 byte 비교, 다른 프로세스, 편집기에서 Cooked 구성으로 직접 인코딩한 본문과 쿠커 결과가 같다).
+- **cooked 로드 재검사**: LevelScript LD5(`levelScript` 일관성)는 cooked 로드도 다시 본다(`CorruptPackage` — 출시 빌드도 끄지 않는다). `LevelLoader`가 편입 전에 6장 검증 함수의 cooked 몫을 부른다(3.3절 5단계).
+- **노드 번호로 가리키는 표**: Prefab D22의 `placementNodeReferences`는 참조하는 객체를 "레벨 graph v2 노드 번호"로 담는다(Prefab 3.6절). 쿠킹이 EditorOnly 노드를 빼면 번호가 밀린다. 그 칸을 `WeakObjectRef`로 바꾸거나(graph가 번호를 매긴다) 저장 집합 함수가 다시 매기게 해야 한다 — 6장·Prefab에 요청하고, 쿠킹 시험(EditorOnly 노드 뒤의 배치 참조가 맞게 풀림)을 둔다.
+- **프리팹 배치**: 1차는 배치 기록을 그대로 둔다(Prefab D9 (a)). 배치의 `prefab` Soft 값은 `assetReferences`에 들어가 레벨과 함께 상주한다.
+- **PrimaryAsset**: 레벨은 `CookSettings`의 alwaysCook·PrimaryAsset 규칙(타입 `Level`)으로 쿠킹 대상이 된다. 다른 레벨로의 `softReferences`·`entityLevels`는 `cookSoftReferences` 규칙으로 따라간다.
+
+## 4.2 복제 — Entity Guid 결정적 다시 매기기
+
+에셋 Duplicate(`EditorPackageSet::Duplicate` — AS 7.1절 17 A2e3b)는 원본 메모리 그래프를 두고 writer 복제 옵션으로 새 파일을 쓴다. writer는 본문 bulk 안을 모르므로, `LevelAsset`의 **복제 hook**이 본문을 새로 만든다(WE-D17, LP-D10).
+
+- **hook 표 확장**: `AssetTypeHookTable`에 복제 hook 칸을 더한다 — `Result<void> (*duplicate)(const AssetTypeHookContext&, AssetId newAsset, AssetDuplicateSink&)`. `AssetDuplicateSink`는 원본 bulk 읽기(`ReadBulk`)와 **복사본에 쓸 bulk 바꾸기**(`ReplaceBulk(ref, raw)` — 원본 패키지·메모리 객체는 바뀌지 않는다), 진단을 준다. Duplicate 서비스가 writer 복제 옵션으로 쓰기 직전에 부른다. hook이 없는 타입은 지금과 같다.
+- **`LevelAsset` hook**:
+  1. 본문을 정책 없는 임시 Registry로 해석한다(Editor).
+  2. Actor마다 `entityGuid`를, 프리팹 배치(`PrefabPlacement`)마다 `instanceGuid`를 `DeriveGuid(World::DuplicatedEntityDomain, newAsset, 옛 값)`로 바꾼다(`World::DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1"` — `LevelInstanceEntityDomain`과 같은 꼴). 펼친 프리팹 노드의 Entity ID는 `DeriveGuid(instanceGuid, 노드 주소)`라(WorldEditing 2.2절) 배치 Guid를 바꾸면 따라 바뀐다. 옛 값 → 새 값 대응표를 만든다.
+  3. 본문의 모든 `SoftEntityId` 값(배열·struct·Map·Optional 안 포함 — 리플렉션 값 방문)을 본다. `entity`가 대응표에 있으면(같은 Level 안 원래 값 — WE-D19) 새 값으로 바꾼다. 다른 Level 값(Entity ID)은 그대로다. `subPath`는 그대로다.
+  4. **펼친 프리팹 노드의 파생 값**: 펼친 노드는 Transient라 본문에 없으므로 2단계 대응표에 들어가지 않는다. 같은 Level 값이 펼친 Actor를 가리키면 entity는 파생 값 `DeriveGuid(instanceGuid, 노드 주소)`다(WorldEditing 2.2절). hook은 배치마다 그 프리팹의 노드 주소를 열거해(`PrefabAsset` nodeInfo — 배치의 `prefab`은 `assetReferences`로 이미 읽혀 있다) 옛 파생 값 → 새 파생 값(새 배치 Guid로 다시 계산)을 대응표에 더한다. 프리팹을 읽을 수 없으면(대상 없음) 그 배치의 파생 값은 고치지 못하므로 경고(값 수)를 낸다. `placementNodeReferences`(Prefab D22)의 `instanceGuid`도 대응표로 바꾼다.
+  5. Editor 구성으로 다시 인코딩해 `ReplaceBulk`로 바꾼다. 타입 표·의존 표는 그대로다(타입·대상이 같다).
+- 본문 안 `SoftObjectRef`와 `entityLevels`가 원본 레벨 자신의 AssetId를 가리키면 새 id로 바꾼다(writer 복제 옵션의 규칙을 본문에도 적용).
+- **결정성**: 같은 원본·같은 새 id면 같은 byte다. 서로 가리키는 두 Actor는 복제본 안에서 새 쌍끼리 풀린다.
+- **한계**: 대상이 이미 지워진 같은 Level 값은 대응표에 없어 옛 값으로 남는다. 원본 레벨이 함께 상주하면 World 색인 대체 조회로 원본의 Actor에 풀릴 수 있다. hook이 그런 값을 경고(값 수)로 알린다.
+- **시험**(LP7): 복제본과 원본을 한 World에 함께 편입해도 `AlreadyExists`가 없다(프리팹 배치가 있는 레벨 포함), 새 id가 다르면 Guid가 다르다, 같은 id로 두 번 복제하면 byte가 같다, 상호 참조 쌍과 펼친 노드 참조가 복제본 안에서 풀린다, 다른 Level을 가리키는 값은 그대로다, 원본 패키지·메모리 그래프는 바뀌지 않는다, 자기 id Soft 값이 새 id가 된다, 대상 없는 같은 Level 값 경고.
+
+## 4.3 World 객체를 가리키는 `SoftObjectRef` 금지
+
+World 객체 참조 형식은 `SoftEntityId` 하나다(WorldEditing 2.5절 "형식 하나", LP-D8).
+
+- **정적 거부**: MetaCompiler가 `SoftObjectRef<T>`의 T가 WorldOnly 클래스(상속 포함)인 필드를 거부한다(새 RMC 코드, 영어 메시지 — 예 `SoftObjectRef<T> cannot target WorldOnly class 'Actor'; use SoftEntityId`). 배열·Map·Optional 원소도 같다.
+- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝(그때 마지막 값 뒤)에 붙인다.
+- 경로가 빈 값(`LevelAsset` 자체 — "이 레벨을 연다")은 정상 참조다. 본문 안에서는 Soft 의존이다(2.4절).
+
+## 4.4 다른 Level을 가리키는 `SoftEntityId`의 대상 레벨 — `entityLevels`
+
+WorldEditing 2.5절이 이 문서에 넘긴 결정이다(LP-D9). `SoftEntityId` 형식은 바꾸지 않는다(WE-D10 — `EntityRef`와 같은 값).
+
+- **표**: `LevelAsset.entityLevels`는 본문에서 다른 Level을 가리키는 `SoftEntityId` 값마다 (entity, 대상 레벨) 한 행이다(entity 정렬, 같은 entity는 하나). 안의 `SoftObjectRef<LevelAsset>`이라 writer Soft 수집이 Soft 의존으로 쓰고(로드 대조와 맞다), 쿠킹은 `cookSoftReferences` 규칙으로 따라가며(UE 액터 Soft 경로가 맵 패키지를 따라가는 것과 같은 효과), 레벨을 함께 읽지는 않는다.
+- **채우기**(저장 5단계): `EncodeLevelBody`가 다른 Level 값의 entity 목록(`crossLevelEntities`)을 낸다. 저장이 entity마다 World에서 대상 Actor를 찾아(Entity ID 색인) 그 Level의 레벨 패키지 AssetId(편입이 남긴 값 — 6장)를 담는다. 대상이 상주하지 않으면 이전 `entityLevels`의 같은 entity 행을 이어 쓴다. 둘 다 없으면 행을 두지 않고 경고(대상 레벨을 모름 — 값 수)를 낸다.
+- **정체성이 아니다**: `World::Resolve`는 보지 않는다. 대상 Actor를 다른 레벨로 옮겨 표가 낡아도 풀기는 맞다 — 낡은 행은 쿠킹 폐포·편집기 "대상 레벨 열기"에만 영향이고, 대상이 상주한 채 다시 저장하면 고쳐진다. 저장은 World를 바꾸지 않는다.
+- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정).
+- **범위**: 데이터 에셋(에셋 Registry 객체)의 `SoftEntityId` 필드는 이 표가 없다 — 그 에셋 저장은 World를 모른다. 데이터 에셋에서 다른 레벨 Actor를 가리키는 쓰임이 생기면(게임 데이터 단계) 같은 꼴의 표를 그 에셋 저장 hook이 채운다.
+- 버린 대안: `SoftEntityId`에 힌트 칸(`level`) — bulk 본문 안이라 writer Soft 수집이 보지 못하고(`PackageWriter.cpp:1576`은 `LevelAsset` 필드만 본다), `EntityRef`와의 `Assign`·`ToRef`에서 사라져 WE-D10과 어긋난다.

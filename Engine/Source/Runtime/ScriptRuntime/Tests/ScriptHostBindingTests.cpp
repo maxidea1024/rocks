@@ -299,7 +299,7 @@ TEST(ScriptHost_RefusesMismatchedEngineBindings) {
             {SchemaVariant::UnknownFunction, Mutating, "no engine function with this stable ID"},
             {SchemaVariant::Good,
              "class D : CallTarget {\n    fn F() {\n        Rename(\"x\");\n    }\n}\n",
-             "returning Result are not bound yet"},
+             "differs from the engine signature 'x,s>R<void>'"},
         };
         for (const Case& entry : cases) {
             StringBuilder<SchemaBytes> schema(allocator);

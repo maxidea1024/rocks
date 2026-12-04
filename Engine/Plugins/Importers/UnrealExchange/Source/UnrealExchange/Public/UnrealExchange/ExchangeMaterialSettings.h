@@ -56,6 +56,18 @@ enum class ExchangeMaterialSettingGroup : uint8 {
 // 머티리얼 표다(정적 수명).
 ROCKS_UNREALEXCHANGE_API Span<const ExchangeSettingRow> ExchangeMaterialSettingRows() noexcept;
 
+// 설정 표에서 ShadingModel 행의 번호다.
+ROCKS_UNREALEXCHANGE_API uint64 ExchangeMaterialShadingModelRow() noexcept;
+
+// Substrate 모드(8.8절 8번 4)에서 설정 ShadingModel을 옮기지 않은 것으로 되돌린다:
+// traits.shadingModel을 기본값(DefaultLit)으로 하고, 설정 번역이 낸 앞 settingWarnings개 가운데 그
+// 행의 UnsupportedSetting 경고를 뺀다(뒤의 그래프 경고는 detail이 노드 번호라 건드리지 않는다 —
+// 다른 경고 순서는 그대로).
+ROCKS_UNREALEXCHANGE_API void
+DropExchangeShadingModelSetting(material::MaterialTraitsDesc& traits,
+                                Array<ExchangeSettingWarning>& warnings,
+                                usize settingWarnings) noexcept;
+
 // 행 묶음의 출력 키다(translucency·forward·postProcess — 묶음 n의 키는 n - 1 번째, 정적 수명).
 ROCKS_UNREALEXCHANGE_API Span<const StringView> ExchangeMaterialSettingGroups() noexcept;
 

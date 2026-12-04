@@ -1,0 +1,116 @@
+# 레벨 패키지 — 2. 패키지 형식
+
+[목차](README.ko.md)
+
+## 2.1 패키지와 대표 에셋
+
+레벨 패키지는 새 섹션이 없는 일반 A1 패키지(AS 5절)다. 대표 에셋은 `LevelAsset` 하나이고 다른 export는 없다. Level·Actor·Component는 export가 아니라 `LevelAsset.body`의 값이다(LP-D1 — 프리팹 패키지와 같은 방식, Prefab 3.6절).
+
+- 위치: 새 런타임 모듈 `LevelAssets`(`Engine/Source/Runtime/LevelAssets` — AudioAssets·PhysicsAssets와 같은 꼴). World·AssetRuntime·ObjectSerialization·EngineAssets(`LevelLoader`가 EngineAssets Subsystem의 `AssetManager`를 쓴다 — WorldIntegration과 같은 꼴)에 의존한다. World는 이 모듈에 의존하지 않는다(엔진 런타임 3절 의존 방향 — World는 ObjectSerialization을 모른다).
+- 클래스: `ROCKS_CLASS() class LevelAsset : public Asset`(WorldOnly가 아니다 — 에셋 Registry에 산다). 새 필드마다 `ids add --field`, 새 struct는 `ids add --type`(RMC2100).
+- PrimaryAsset 타입 이름은 `Level`이다(UE `Map` — `AssetManager.cpp:634`. Rocks 이름을 쓴다).
+- AssetIndex 태그(에디터 저장 hook): `Level.Objects`(본문 노드 수), `Level.Actors`(Actor 수). 레벨 브라우저·검색용이고 정체성이 아니다.
+
+## 2.2 `LevelAsset` 필드
+
+"World 데이터를 값으로 담는 패키지"의 공용 방식이다. 프리팹 패키지도 같은 칸을 쓴다(5.4절 — Prefab 3.6절 개정, LP-D2).
+
+| 필드 | 형식 | 내용 |
+|---|---|---|
+| `body` | `BulkDataRef` | 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는 프로필이 sidecar를 만들면 sidecar, 아니면(서버 프로필 — AS 20절) 패키지 안 bulk(3.4절) |
+| `bodyTypes` | `Array<LevelBodyType>` | 본문 노드 타입 지문 표(2.5절) |
+| `bodySubobjects` | `Array<LevelBodySubobject>` | 본문의 선언 subobject 노드가 기준으로 쓰는 subobject 기본값 지문 표(2.5절) |
+| `assetReferences` | `ObjectRefArray<Object>` | 본문 Soft 값 가운데 함께 읽을 대상과 본문 Sparks 클래스의 스크립트 에셋(2.4·3.7절) — 패키지 import라 Hard 의존 |
+| `editorAssetReferences` | `ROCKS_PROPERTY(EditorOnly) ObjectRefArray<Object>` | EditorOnly에서만 쓰는 대상(2.4절) — EditorOnly 의존(쿠킹 폐포에 들어가지 않는다) |
+| `softReferences` | `Array<SoftObjectRef<Object>>` | 함께 읽지 않는 대상(다른 레벨, `LazyLoad` 필드 값) — Soft 의존 |
+| `entityLevels` | `Array<LevelEntityLevel>` | 다른 Level을 가리키는 `SoftEntityId` 값의 대상 레벨 표(4.4절) — 안의 `SoftObjectRef`가 Soft 의존 |
+| `objectCount` | `uint32` | 본문 노드 수(로드 전 예산·태그·진단 — NodeTable과 다르면 `CorruptPackage`) |
+| `actorCount` | `uint32` | Level `actors`의 Actor 수(태그·진단 — 본문과 다르면 `CorruptPackage`) |
+
+```cpp
+ROCKS_STRUCT()
+struct LevelBodyType {
+    ROCKS_PROPERTY() Guid type;                 // 노드 TypeId
+    ROCKS_PROPERTY() uint32 schemaVersion;      // 저장 당시 스키마 버전(노드 Record의 version과 같다)
+    ROCKS_PROPERTY() ContentHash classDefaults; // 저장 구성의 클래스 기본값 레코드 지문(없는 타입은 0)
+};
+
+ROCKS_STRUCT()
+struct LevelBodySubobject {
+    ROCKS_PROPERTY() Guid owner;                // 소유 클래스 TypeId
+    ROCKS_PROPERTY() Guid subobject;            // SubobjectGuid
+    ROCKS_PROPERTY() ContentHash defaults;      // 저장 구성의 subobject 기본값 레코드 지문
+};
+
+ROCKS_STRUCT()
+struct LevelEntityLevel {
+    ROCKS_PROPERTY() Guid entity;                       // 본문 SoftEntityId 값의 entity(다른 Level 값)
+    ROCKS_PROPERTY() SoftObjectRef<LevelAsset> level;   // 그 대상이 속한 레벨
+};
+```
+
+- 모든 필드는 `ReadOnly`다(경로로 바꾸지 않는다 — 저장 단계만 쓴다, 3.2절).
+- 공용 struct로 묶을지(프리팹과 같은 struct 하나 — 리플렉션 struct 안 `ObjectRefArray`가 되는지)는 LP2에서 확인한다. 묶지 못하면 같은 이름·의미의 필드를 두 대표 에셋에 둔다.
+
+## 2.3 본문(graph v2)
+
+- 형식: ObjectFoundations 5.1절 graph v2(형식 3), **NodeTable 있음**, BaseOuter 없음. 노드 Record는 클래스 기본값 레코드 대비 차이(선언 subobject 노드는 subobject 기본값 레코드 대비 — Prefab 10.4절)다. 클래스 기본값이 없는 타입은 전체 Record다(`IsClassWithoutDefaults`).
+- 노드 1은 `Level`이다. 나머지 노드와 순서는 World 몫의 저장 집합 함수가 정한다(6장 — 편집 순서와 무관한 결정적 순서. 같은 World 상태에서 같은 byte, 다른 프로세스·다른 타입 등록 순서에서도 같은 byte).
+- 외부 참조(`externalCount`)는 0이다. 본문은 에셋 객체를 강한 참조로 가리킬 수 없고(AS 6.3절), 다른 Level·World 객체는 `SoftEntityId`로만 가리킨다(WorldEditing 2.5절). 외부 참조가 있으면 저장은 `InvalidArgument`, 로드는 `CorruptPackage`다.
+- weak 참조(`WeakObjectRef` — 부착 부모 등)는 같은 본문 안 대상만 보존한다(밖이면 null + 진단 — 기존 graph 규칙).
+- 이벤트 바인딩(EV3a)은 graph 규칙대로 저장되고, 해석 뒤 `BindEvents`가 잇는다(3.1절).
+
+## 2.4 본문 Soft 값의 분류 — Hard·EditorOnly·Soft
+
+AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패키지의 Dependencies(Hard)"를 실제 import로 한다(LP-D2). 저장이 본문을 인코딩하며 Soft 수집 hook(`FieldCodecHooks` — `SoftReferenceInfo`)으로 본문의 모든 `SoftObjectRef` 값을 모으고, 대상마다 한 곳으로 나눈다.
+
+쓰임마다 두 표지를 본다 — **EditorOnly**(`SoftReferenceInfo::effectiveFlags`가 EditorOnly이거나, 노드 클래스·Outer 사슬이 EditorOnly 클래스)와 **지연**(대표 타입이 `LevelAsset`인 대상 — 다른 레벨을 여는 값, 또는 `LazyLoad` 필드의 값). 한 대상의 쓰임을 모아 아래 순서로 첫 행 하나에만 넣는다.
+
+| 순서 | 대상의 쓰임 | 들어가는 곳 | 의존 |
+|---|---|---|---|
+| 1 | EditorOnly가 아니고 지연도 아닌 쓰임이 하나라도 있음 | `assetReferences` | Hard |
+| 2 | EditorOnly가 아닌 쓰임이 있고 모두 지연 | `softReferences` | Soft |
+| 3 | 모든 쓰임이 EditorOnly(지연이어도) | `editorAssetReferences` | EditorOnly — 편집기 전용 참조가 `cookSoftReferences`로 게임 쿠킹에 끌려가지 않는다 |
+
+- 대표 타입이 `LevelAsset`인 대상은 1행에 가지 않는다(늘 지연 — 레벨끼리 Hard로 묶지 않는다, 아래). 3행의 레벨 대상도 `editorAssetReferences`가 아니라 지연이므로 handle을 만들지 않고 행에서 뺀다(편집기 전용 레벨 참조는 의존을 남기지 않는다 — 편집기는 값 자체로 연다).
+- `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더한다.
+- 본문 Soft 값이 아닌 Hard 의존도 하나 있다: 본문 노드 타입이 Sparks 클래스면 그 클래스를 담은 스크립트 에셋을 `assetReferences`에 넣는다(3.7절).
+- 정렬은 (AssetId, 객체 경로) byte 순, 같은 대상은 한 목록에 하나다.
+- Hard 목록 덕분에 writer가 대상을 ObjectImports·Dependencies(Hard)로 쓰고(`PackageWriter.cpp:131-161`·`1570-1577`), 로더는 `LevelAsset`을 공개하기 전에 그 대상을 읽는다. 레벨이 상주하는 동안 대상도 상주한다(에셋 Registry GC 간선). 쿠킹 폐포도 Hard로 따라간다(EE1의 `/Engine/Editor` 규칙 포함 — AS 10.5절). EditorOnly 목록은 쿠킹 대상 계산이 따라가지 않으므로 편집기 전용 Actor가 `/Engine/Editor` 에셋을 써도 쿠킹 오류가 아니다.
+- 다른 레벨을 Hard로 두지 않는 까닭: Hard는 전이이고(AS 6.2절 표) 서로 가리키는 레벨이 한 SCC로 묶여 함께 상주·함께 다시 쿠킹된다. 레벨 사이 값은 "그 레벨을 연다"는 뜻이라 Soft다.
+- **대상 판정**: Hard·EditorOnly 목록 대상은 `EditorPackageSet`에서 handle을 만든다(읽혀 있지 않으면 읽는다). Soft 목록 대상(다른 레벨·`LazyLoad`)은 AssetIndex로 존재와 대표 타입만 본다 — 읽으면 그 레벨의 Hard 폐포 전체가 편집기에 열린다.
+- **대상이 없으면**(파일 없음·경로의 객체 없음): 경고를 내고 값은 그대로 둔 채 목록에서만 뺀다. 지운 메시 하나 때문에 레벨을 저장하지 못하면 안 된다(UE도 없는 import를 경고하고 저장한다). 다만 `Required` Soft 필드의 값이면 저장을 거부한다(`MissingDependency` 오류 — AS 6.2절 Required Soft 규칙과 같다).
+- **타입이 틀리면**(대상 실제 타입이 `SoftObjectRef<T>`의 T가 아님): 없는 대상과 같이 경고를 내고 목록에서 뺀다. 런타임에 그 값을 읽는 쪽이 `RequestAsset`의 `TypeMismatch`를 받는다(AS 6.2절 Soft 행 — 기존 규칙은 로드 때 판정). 저장 때 경고를 더하는 것은 대상을 이미 찾았기 때문이다.
+- **경고의 꼴**: `MissingDependency`·`TypeMismatch`는 오류 수준 코드다(`AssetDiagnosticIsWarning` 거짓). 편집기 저장 경고는 새 `EditorWarningKind`(참조를 의존 목록에서 뺌 — 까닭: 대상 없음·타입 틀림, 본문 노드 경로·필드 경로)로 내고, 쿠킹은 `CookDiagnostic`의 warning 표지로 그 코드를 낸다(LP3·LP4).
+- **import 상한**: object import 65536(AS 5.1절)이 Hard·EditorOnly 목록 합을 묶는다. 넘으면 저장 `CapacityExceeded`(진단에 대상 수).
+- 로드 대조는 하지 않는다. 본문 Soft 값 가운데 어느 목록에도 없는 것(저장 때 없던 대상)은 편입 뒤 컴포넌트가 평소처럼 비동기로 읽는다(엔진 런타임 33장). 로더는 그런 값의 수를 레벨마다 Warning 한 줄로 남긴다.
+
+## 2.5 타입 지문 — `bodyTypes`·`bodySubobjects`
+
+본문 노드는 패키지 export가 아니어서 패키지 Summary의 타입 버전 표·`ClassDefaults`(AS 5.2절)에 들어가지 않는다. 두 표가 같은 판정을 본문에 준다(LP-D4).
+
+- 저장: 본문 노드 타입마다 한 행(TypeId 정렬), 선언 subobject가 있는 (소유 타입, SubobjectGuid)마다 한 행((owner, subobject) 정렬). 지문은 저장 구성(에디터 패키지 = Editor 레코드, 쿠킹 = Cooked 레코드 — `Object/ClassDefaults.h`)의 값이고, 클래스 기본값이 없는 타입과 subobject 기본값 레코드가 없는 경우(추상·불완전 배치 — 전부 저장)는 0이다. subobject 기본값은 생성자가 아니라 `InitSubobjectDefaults`에서 오므로(RCM 59·72행) 소유 클래스 지문으로는 그 변경을 알 수 없다 — 그래서 표를 따로 둔다.
+- 로드 판정은 AS 5.3절 타입 데이터 축과 같다.
+  - 에디터: 스키마 버전이 높으면 읽기 전용으로 열고 저장은 `NewerVersion` 거부. 낮으면 지금은 `Unsupported`다 — 클래스에는 등록 마이그레이션 자리가 없고(등록 migrate는 struct만 — `RuntimeTypeOps.h:669`, 클래스 노드는 호출자 `options.migrate`만 본다 — `GraphLoad.cpp:571-572`) 패키지 로더도 같다. 클래스 마이그레이션 등록(패키지 로더와 공용)이 생기면 본문도 같이 쓴다(3.1절). 기본값 지문이 다르면 "기본값이 바뀐 타입·영향받은 노드"를 진단하고 연다.
+  - 쿠킹: 정확히 일치해야 한다. 다르면 `UnsupportedVersion`(다시 쿠킹).
+- **모르는 노드 타입**(등록되지 않은 클래스 — 모듈이 없거나 클래스를 지움): graph Validate가 `NotFound`를 낸다(`ObjectGraph.h:569-570` — `unknownClass` 정책은 ClassRef 값에만 있다). 지금은 열기·로드가 `NotFound`이고 진단에 모르는 TypeId 목록을 담는다. UE는 그 Actor를 경고와 함께 빼고 연다 — 모르는 타입 부분 트리를 건너뛰는 graph 지원은 후속 단계다(5.2절 LP9).
+- 본문 노드 타입 집합과 `bodyTypes`의 TypeId 집합이 다르거나, 스키마 버전이 노드 Record와 다르거나, 선언 subobject 노드의 (소유 타입, SubobjectGuid)가 `bodySubobjects`에 없으면 `CorruptPackage`다.
+
+## 2.6 상한
+
+graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본문은 패키지 export 상한(4096)을 받지 않고 `LevelGraphLimits`를 쓴다(LP-D5). 값은 LP2에서 큰 장면으로 재고 확정한다.
+
+| 칸 | 값(초안) | 이름 있는 상수 |
+|---|---|---|
+| `maxObjects` | 1,048,576 | `MaxLevelObjects` |
+| `maxExternalReferences` | 0 | — (2.3절) |
+| `maxTotalFields` | 16,777,216 | `MaxLevelTotalFields` |
+| `maxTotalElements` | 67,108,864 | `MaxLevelTotalElements` |
+| `maxBytes` | 1 GiB | `MaxLevelBodyBytes` |
+| `maxValueBytes` | 64 MiB | 일반 값 상한 그대로 |
+| `maxWork` | 8 × (fields + elements + bytes) | 기존 식 |
+
+- 본문은 bulk라 비-Bulk 섹션 64 MiB 상한을 받지 않는다. 패키지 파일 상한(64 GiB)은 그대로다.
+- 넘으면 저장 `CapacityExceeded`(어느 한도인지 진단), 로드 `CorruptPackage`다.
+- 메모리 피크: 저장은 본문 byte의 약 2배(ObjectFoundations 5.6절 저장 피크와 같은 구조), 로드는 본문 byte + 생성 객체다. 1M 객체 규모는 엔진이 감당할 몫이다(측정은 LP2).
+- sidecar 항목은 압축이 없다(AS 20절 — codec None). 1 GiB 본문이 디스크에 무압축으로 놓이는 비용과 패키지 안 Zstd bulk(로드 때 한 번 풀고 버림)를 LP4에서 재고 고른다.

@@ -1648,6 +1648,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleSlots",
+      "id": "ac9b23e4959a49efb933738473fe7ab5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshCookedCollision::triangles",
       "id": "08137a2318364ec98ab3dace56f43459",
       "aliases": [],

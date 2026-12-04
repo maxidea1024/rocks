@@ -188,8 +188,8 @@ bool ContactNoticeBefore(const Notice& a, const Notice& b) noexcept {
     return CompareVectors(a.estimatedImpulse, b.estimatedImpulse) < 0;
 }
 
-// 쿠킹 삼각형만 있는 메시 원소(원천 삼각형 없음)는 슬롯 번호가 없어 모든 삼각형이 부분 재질이다
-// (7.1.32절 PH7b2b 전 한계). 슬롯 재질이 둘 이상이면 조용히 넘기지 않고 알린다.
+// 쿠킹 삼각형만 있는 메시 원소(원천 삼각형 없음)가 슬롯 없이 구워졌으면(쓰는 슬롯이 32개 초과 —
+// 7.1.32절 PH7b2b 한계) 모든 삼각형이 부분 재질이다. 슬롯 표가 있으면 조용히 넘기지 않고 알린다.
 void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
                                      const SharedPtr<const TriangleMaterialTable>& table) noexcept {
     if (!table) {
@@ -198,7 +198,7 @@ void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
 
     for (const BodyShapeElement& element : geometry) {
         if (element.kind == BodyGeometryKind::TriangleMesh && element.cooked &&
-            !element.triangles) {
+            !element.triangles && element.cooked->materialSlots.IsEmpty()) {
             // 같은 원인이 메시 인스턴스마다 반복되므로 프로세스에서 처음 한 번만 남긴다.
             static uint32 reported = 0;
             if (platform::AtomicExchange(&reported, 1u) == 0) {
@@ -1453,15 +1453,20 @@ JoltPhysicsScene::ContactMaterial(const JPH::Body& body,
     // 부분이 하나면 부분을 찾으러 하위 형상을 따라 내려가지 않는다(모든 접촉·step마다 부른다).
     const uint32 found = slot->parts.Size() == 1 ? 0 : ContactPart(body, subShape);
     const BodyPart& part = slot->parts[found < slot->parts.Size() ? found : 0];
-    // 삼각형이면 그 슬롯 재질이다(7.1.32절 PH7b2 — UE face 재질, 합친 manifold는 첫 하위 형상
-    // 하나라 UE의 constraint 재질 하나와 같다). 표가 없거나 범위 밖이면 부분 재질이다.
+    // 합친 manifold는 첫 하위 형상 하나라 UE의 constraint 재질 하나와 같다(7.1.32절 PH7b2).
+    return &PartMaterialAt(part, *body.GetShape(), subShape);
+}
+
+const BodyMaterial& JoltPhysicsScene::PartMaterialAt(const BodyPart& part, const JPH::Shape& root,
+                                                     const JPH::SubShapeID& subShape) noexcept {
+    // 삼각형이면 그 슬롯 재질이다(UE face 재질). 표가 없거나 범위 밖이면 부분 재질이다.
     uint16 triangleSlot = 0;
-    if (part.triangleMaterials && TriangleSlotAt(*body.GetShape(), subShape, triangleSlot) &&
+    if (part.triangleMaterials && TriangleSlotAt(root, subShape, triangleSlot) &&
         triangleSlot < part.triangleMaterials->slots.Size()) {
-        return &part.triangleMaterials->slots[triangleSlot];
+        return part.triangleMaterials->slots[triangleSlot];
     }
 
-    return &part.material;
+    return part.material;
 }
 
 Result<SharedPtr<const TriangleMaterialTable>>
@@ -1966,6 +1971,25 @@ void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept
         hit.hit.blockingHit = true;
         hit.hit.component = other.component;
         hit.hit.actor = other.actor;
+        // 재질: hit는 상대 쪽, self는 my 쪽이다(UE NotifyHit — 7.1.32절 PH7b3).
+        {
+            // step 밖(게임 스레드)이라 잠그지 않고 읽는다(같은 우선순위 잠금 둘은 Jolt assert).
+            JPH::BodyLockRead meLock(system_.GetBodyLockInterfaceNoLock(), meSlot.body);
+            JPH::BodyLockRead otherLock(system_.GetBodyLockInterfaceNoLock(), otherSlot.body);
+            if (meLock.Succeeded() && otherLock.Succeeded()) {
+                const BodyMaterial& mine =
+                    PartMaterialAt(me, *meLock.GetBody().GetShape(),
+                                   receiverIsFirst ? chosen->subShape1 : chosen->subShape2);
+                const BodyMaterial& theirs =
+                    PartMaterialAt(other, *otherLock.GetBody().GetShape(),
+                                   receiverIsFirst ? chosen->subShape2 : chosen->subShape1);
+                hit.hit.physicalMaterial = theirs.source;
+                hit.hit.surfaceType = theirs.surfaceType;
+                hit.selfPhysicalMaterial = mine.source;
+                hit.selfSurfaceType = mine.surfaceType;
+            }
+        }
+
         if (!contactHits_.TryPushBack(hit)) {
             ++lostContactHits_;
         }

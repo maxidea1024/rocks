@@ -1,0 +1,830 @@
+#include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/Transactions/TransactionToken.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks::editor {
+
+namespace {
+
+bool HasId(const Array<uint64>& ids, uint64 id) noexcept {
+    for (const uint64 value : ids) {
+        if (value == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool IsWritten(const EditObjectResult& result) noexcept {
+    return result.write != EditWriteState::NotWritten && !result.cancelled;
+}
+
+// target에서 pred가 참인 필드를 뺀다(상자는 함께 해제된다). 뺀 수를 돌려준다.
+template <class Pred>
+usize RemoveFields(TransactionTarget& target, Pred&& pred) noexcept {
+    usize removed = 0;
+    for (usize index = target.fields.Size(); index > 0; --index) {
+        if (pred(target.fields[index - 1])) {
+            (void)target.fields.TryRemoveAt(index - 1, 1);
+            ++removed;
+        }
+    }
+
+    return removed;
+}
+
+} // namespace
+
+// --- TransactionHistory ---
+
+TransactionHistory::TransactionHistory(Allocator& allocator, ObjectRegistry& registry,
+                                       const ObjectAccessContext& access, EditObservers& observers,
+                                       TransactionLimits limits) noexcept
+    : allocator_(allocator), registry_(registry), access_(access), observers_(observers),
+      limits_(limits), recorder_(*this), transactions_(allocator), removedRedo_(allocator),
+      removedOld_(allocator), savedBarriers_(allocator), barriers_(allocator),
+      canceledIds_(allocator), appliedResults_(allocator), listeners_(allocator) {
+}
+
+TransactionHistory::~TransactionHistory() noexcept {
+    if (started_) {
+        observers_.Remove(recorder_);
+    }
+}
+
+Result<void> TransactionHistory::Start() noexcept {
+    if (started_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto added = observers_.Add(recorder_); !added) {
+        return added;
+    }
+
+    started_ = true;
+    return Result<void>::Success();
+}
+
+Transaction* TransactionHistory::Open() noexcept {
+    return depth_ > 0 ? transactions_[transactions_.Size() - 1].Get() : nullptr;
+}
+
+TransactionTarget* TransactionHistory::FindTarget(Transaction& transaction,
+                                                  ObjectHandle object) noexcept {
+    for (const UniquePtr<TransactionTarget>& target : transaction.targets_) {
+        if (target->object == object) {
+            return target.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+usize TransactionHistory::BoxCount() const noexcept {
+    usize count = 0;
+    for (const UniquePtr<Transaction>& transaction : transactions_) {
+        count += transaction->BoxCount();
+    }
+
+    return count;
+}
+
+usize TransactionHistory::UndoCount() const noexcept {
+    return transactions_.Size() - undone_ - (depth_ > 0 ? 1 : 0);
+}
+
+usize TransactionHistory::RedoCount() const noexcept {
+    return undone_;
+}
+
+StringView TransactionHistory::NextUndoTitle() const noexcept {
+    const usize applied = UndoCount();
+    return applied == 0 ? StringView() : transactions_[applied - 1]->Title();
+}
+
+StringView TransactionHistory::NextRedoTitle() const noexcept {
+    return undone_ == 0 ? StringView() : transactions_[transactions_.Size() - undone_]->Title();
+}
+
+Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
+    if (applying_ || registry_.IsApplyingUndo()) {
+        return Result<uint64>::Failure(ErrorCode::Busy);
+    }
+
+    if (depth_ > 0) {
+        ++depth_;
+        return Result<uint64>::Success(openId_);
+    }
+
+    auto made = UniquePtr<Transaction>::TryMake(allocator_, allocator_, nextId_);
+    if (!made) {
+        return Result<uint64>::Failure(made.Error());
+    }
+
+    Transaction& transaction = *made.Value();
+    Result<void> prepared = transaction.title_.TryAssign(title);
+    if (prepared) {
+        prepared = transaction.context_.TryAssign(context);
+    }
+
+    // 떼어 둘 자리와 되살릴 자리를 먼저 확보한다(아래 이동은 실패하지 않는다).
+    if (prepared) {
+        prepared = transactions_.TryReserve(transactions_.Size() + 1);
+    }
+
+    if (prepared) {
+        prepared = removedRedo_.TryReserve(undone_);
+    }
+
+    if (prepared) {
+        prepared = removedOld_.TryReserve(transactions_.Size());
+    }
+
+    if (prepared) {
+        savedBarriers_.Clear();
+        prepared = savedBarriers_.TryAppend(barriers_.View());
+    }
+
+    if (!prepared) {
+        return Result<uint64>::Failure(prepared.Error());
+    }
+
+    // 되돌린 Transaction(redo 목록)을 떼어 둔다. 없으면 예산을 넘은 만큼 오래된 것부터 떼어 둔다(UE
+    // BeginInternal — 열린 Transaction은 끊지 않는다).
+    removedUndone_ = undone_;
+    if (undone_ > 0) {
+        const usize first = transactions_.Size() - undone_;
+        for (usize index = first; index < transactions_.Size(); ++index) {
+            (void)removedRedo_.TryPushBack(Move(transactions_[index]));
+        }
+
+        (void)transactions_.TryRemoveAt(first, undone_);
+        undone_ = 0;
+    } else {
+        usize boxes = BoxCount();
+        usize evicted = 0;
+        while (evicted < transactions_.Size() &&
+               (transactions_.Size() - evicted + 1 > limits_.maxTransactions ||
+                boxes > limits_.maxBoxes)) {
+            boxes -= transactions_[evicted]->BoxCount();
+            (void)removedOld_.TryPushBack(Move(transactions_[evicted]));
+            ++evicted;
+        }
+
+        if (evicted > 0) {
+            (void)transactions_.TryRemoveAt(0, evicted);
+            // 장벽은 적용된 Transaction 수다 — 버린 수만큼 내리고 0 아래로는 내리지 않는다(15.7절).
+            for (usize& barrier : barriers_) {
+                barrier = barrier > evicted ? barrier - evicted : 0;
+            }
+        }
+    }
+
+    (void)transactions_.TryPushBack(Move(made.Value()));
+    depth_ = 1;
+    openId_ = nextId_++;
+    Emit(TransactionEventKind::Started, openId_, title);
+    return Result<uint64>::Success(openId_);
+}
+
+void TransactionHistory::RestoreRemoved() noexcept {
+    // 예산으로 떼어 둔 오래된 것은 앞에, redo 목록은 끝에 되돌린다. Begin이 원래 수 + 1만큼 자리를
+    // 확보했고 열린 Transaction을 뗀 뒤라 제자리 끼워 넣기는 할당하지 않는다.
+    for (usize index = 0; index < removedOld_.Size(); ++index) {
+        if (auto restored = transactions_.TryInsert(Move(removedOld_[index]), index); !restored) {
+            Log::Error(LogEditorBackend, "An old transaction could not be restored ({Error})",
+                       ErrorCodeName(restored.Error()));
+        }
+    }
+
+    // Begin이 redo 목록만큼 자리를 확보해 두었다(열린 Transaction을 뗀 뒤라 넘치지 않는다).
+    for (UniquePtr<Transaction>& transaction : removedRedo_) {
+        if (auto restored = transactions_.TryPushBack(Move(transaction)); !restored) {
+            Log::Error(LogEditorBackend, "A redo transaction could not be restored ({Error})",
+                       ErrorCodeName(restored.Error()));
+        }
+    }
+
+    undone_ = removedUndone_;
+    barriers_.Clear();
+    (void)barriers_.TryAppend(savedBarriers_.View());
+    removedOld_.Clear();
+    removedRedo_.Clear();
+    removedUndone_ = 0;
+}
+
+void TransactionHistory::ReleaseRemoved() noexcept {
+    removedOld_.Clear();
+    removedRedo_.Clear();
+    removedUndone_ = 0;
+    // 지워진 redo 위치보다 위의 장벽을 내린다(새 Transaction 앞까지가 적용된 수다).
+    const usize applied = transactions_.Size() - 1;
+    for (usize& barrier : barriers_) {
+        barrier = barrier > applied ? applied : barrier;
+    }
+}
+
+void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
+    usize dropped = 0;
+    for (usize index = transaction.targets_.Size(); index > 0; --index) {
+        TransactionTarget& target = *transaction.targets_[index - 1];
+        dropped += RemoveFields(
+            target, [](const TransactionField& field) noexcept { return !field.confirmed; });
+        if (target.fields.IsEmpty()) {
+            (void)transaction.targets_.TryRemoveAt(index - 1, 1);
+        }
+    }
+
+    if (dropped > 0) {
+        Log::Warning(
+            LogEditorBackend,
+            "Transaction '{Title}' closed with {Count} unfinished edit record(s); they are "
+            "dropped (finish interactive edits before closing the transaction)",
+            transaction.Title(), dropped);
+    }
+}
+
+Result<void> TransactionHistory::End(uint64 id) noexcept {
+    if (applying_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (depth_ == 0 || id != openId_) {
+        // 안쪽 범위가 Cancel한 Transaction을 바깥 범위가 닫는 정상 경로다.
+        return HasId(canceledIds_, id) ? Result<void>::Success()
+                                       : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (--depth_ > 0) {
+        return Result<void>::Success();
+    }
+
+    openId_ = 0;
+    Transaction& transaction = *transactions_[transactions_.Size() - 1];
+    DropProvisional(transaction);
+    if (transaction.ConfirmedCount() == 0) {
+        // 확정된 기록이 없으면 버리고 떼어 둔 것을 되살린다(UE IsTransient — 빈 Transaction이
+        // redo를 지우지 않게).
+        if (transaction.incomplete_) {
+            Log::Warning(LogEditorBackend,
+                         "Transaction '{Title}' recorded nothing it can undo; its changes that "
+                         "could not be recorded stay as they are",
+                         transaction.Title());
+        }
+
+        auto taken = transactions_.TryPopBack();
+        RestoreRemoved();
+        if (taken) {
+            Emit(TransactionEventKind::Canceled, id, taken.Value()->Title());
+        }
+
+        return Result<void>::Success();
+    }
+
+    ReleaseRemoved();
+    Emit(TransactionEventKind::Finalized, id, transaction.Title());
+    Emit(TransactionEventKind::HistoryChanged, 0, {});
+    return Result<void>::Success();
+}
+
+Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
+    if (applying_) {
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
+    }
+
+    if (depth_ == 0 || id != openId_) {
+        return HasId(canceledIds_, id)
+                   ? Result<TransactionOutcome>::Success(TransactionOutcome{})
+                   : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지).
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return Result<TransactionOutcome>::Failure(entered.Error());
+    }
+
+    if (auto reserved = canceledIds_.TryReserve(MaxRememberedCanceledIds); !reserved) {
+        return Result<TransactionOutcome>::Failure(reserved.Error());
+    }
+
+    // 목록에서 뗀 뒤 적용한다(적용 중 재진입이 그것을 해제하지 못하게).
+    auto taken = transactions_.TryPopBack();
+    if (!taken) {
+        return Result<TransactionOutcome>::Failure(taken.Error());
+    }
+
+    UniquePtr<Transaction> transaction = Move(taken.Value());
+    const uint32 depth = depth_;
+    depth_ = 0;
+    DropProvisional(*transaction);
+    TransactionOutcome applied;
+    if (transaction->ConfirmedCount() > 0) {
+        auto result = Apply(*transaction, false);
+        if (!result) {
+            // 아무것도 쓰지 않았다 — 열린 상태로 되돌린다(Begin이 확보한 자리라 실패하지 않는다).
+            (void)transactions_.TryPushBack(Move(transaction));
+            depth_ = depth;
+            return Result<TransactionOutcome>::Failure(result.Error());
+        }
+
+        applied = result.Value();
+    }
+
+    openId_ = 0;
+    if (canceledIds_.Size() == MaxRememberedCanceledIds) {
+        (void)canceledIds_.TryRemoveAt(0, 1);
+    }
+
+    (void)canceledIds_.TryPushBack(id);
+    RestoreRemoved();
+    Emit(TransactionEventKind::Canceled, id, transaction->Title());
+    Emit(TransactionEventKind::HistoryChanged, 0, {});
+    return Result<TransactionOutcome>::Success(applied);
+}
+
+Result<TransactionToken> TransactionHistory::BeginToken(StringView title,
+                                                        StringView context) noexcept {
+    auto begun = Begin(title, context);
+    if (!begun) {
+        return Result<TransactionToken>::Failure(begun.Error());
+    }
+
+    return Result<TransactionToken>::Success(TransactionToken(*this, begun.Value()));
+}
+
+Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
+                                                     bool wantRedoSide) noexcept {
+    // 객체별 결과는 이 목록에 건 기록기가 OnUndoApplied로 받는다.
+    if (!started_ || registry_.GetEditObservers() != &observers_) {
+        return Result<TransactionOutcome>::Failure(ErrorCode::NotReady);
+    }
+
+    TransactionOutcome applied;
+    applied.incomplete = transaction.incomplete_;
+    usize chosenCount = 0;
+    usize boxCount = 0;
+    for (const UniquePtr<TransactionTarget>& target : transaction.targets_) {
+        if (target->fields.IsEmpty()) {
+            continue;
+        }
+
+        if (target->redoSide != wantRedoSide) {
+            // 앞 방향에서 쓰이지 않은 대상이다 — 옛 값이 들어가지 않게 건너뛴다(15.5절).
+            ++applied.skipped;
+            continue;
+        }
+
+        ++chosenCount;
+        boxCount += target->fields.Size();
+    }
+
+    if (chosenCount == 0) {
+        return Result<TransactionOutcome>::Success(applied);
+    }
+
+    Array<UndoTarget> targets(allocator_);
+    Array<TransactionTarget*> chosen(allocator_);
+    Array<Guid> fields(allocator_);
+    Array<DetachedValue*> boxes(allocator_);
+    Result<void> reserved = targets.TryReserve(chosenCount);
+    if (reserved) {
+        reserved = chosen.TryReserve(chosenCount);
+    }
+
+    if (reserved) {
+        reserved = fields.TryReserve(boxCount);
+    }
+
+    if (reserved) {
+        reserved = boxes.TryReserve(boxCount);
+    }
+
+    if (reserved) {
+        appliedResults_.Clear();
+        reserved = appliedResults_.TryReserve(chosenCount);
+    }
+
+    if (!reserved) {
+        return Result<TransactionOutcome>::Failure(reserved.Error());
+    }
+
+    // 확보한 자리에 쌓으므로 view 주소가 바뀌지 않는다.
+    for (const UniquePtr<TransactionTarget>& target : transaction.targets_) {
+        if (target->fields.IsEmpty() || target->redoSide != wantRedoSide) {
+            continue;
+        }
+
+        const usize start = fields.Size();
+        for (TransactionField& field : target->fields) {
+            (void)fields.TryPushBack(field.field);
+            (void)boxes.TryPushBack(field.box.Get());
+        }
+
+        const usize count = fields.Size() - start;
+        (void)targets.TryPushBack(
+            UndoTarget{target->object, Span<const Guid>(fields.Data() + start, count),
+                       Span<DetachedValue* const>(boxes.Data() + start, count)});
+        (void)chosen.TryPushBack(target.Get());
+    }
+
+    applying_ = true;
+    appliedReceived_ = false;
+    auto result = ApplyUndo(registry_, access_, targets.View());
+    if (!result) {
+        applying_ = false;
+        return Result<TransactionOutcome>::Failure(result.Error());
+    }
+
+    applied.objects = result.Value();
+    const bool known = appliedReceived_ && appliedResults_.Size() == chosen.Size();
+    if (!known && applied.objects.failed != 0) {
+        // 기록기가 결과를 받지 못했다(관찰자 목록 계약 위반) — 어느 대상이 쓰였는지 모르면 방향을
+        // 뒤집지 않는다.
+        Log::Error(LogEditorBackend,
+                   "Transaction '{Title}' could not learn which objects were rewritten; its undo "
+                   "state may be inconsistent",
+                   transaction.Title());
+    }
+
+    for (usize index = 0; index < chosen.Size(); ++index) {
+        const bool written =
+            known ? IsWritten(appliedResults_[index]) : applied.objects.failed == 0;
+        TransactionTarget& target = *chosen[index];
+        if (!written) {
+            Log::Warning(LogEditorBackend,
+                         "Object #{Slot} in transaction '{Title}' was not rewritten ({Error})",
+                         target.object.slot, transaction.Title(),
+                         ErrorCodeName(known ? appliedResults_[index].result : ErrorCode::None));
+            continue;
+        }
+
+        target.redoSide = !wantRedoSide;
+        // 되쓰기로 바뀐 객체를 알린다(임시 dirty 규칙 — 15.5절).
+        if (rewrite_.IsBound()) {
+            rewrite_.Execute(target.object);
+        }
+    }
+
+    if (applied.skipped > 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} object(s) in transaction '{Title}' were skipped: an earlier undo or "
+                     "redo did not rewrite them",
+                     applied.skipped, transaction.Title());
+    }
+
+    if (transaction.incomplete_) {
+        Log::Warning(LogEditorBackend,
+                     "Transaction '{Title}' has changes that could not be recorded; they are not "
+                     "rewritten",
+                     transaction.Title());
+    }
+
+    applying_ = false;
+    return Result<TransactionOutcome>::Success(applied);
+}
+
+TransactionAvailability TransactionHistory::Availability(bool undo) const noexcept {
+    if (applying_ || registry_.IsApplyingUndo()) {
+        return {false, ErrorCode::Busy, "An undo or redo is being applied"};
+    }
+
+    if (depth_ > 0) {
+        return {false, ErrorCode::Busy, "A transaction is open"};
+    }
+
+    if (auto entered = registry_.CheckEditEntry(access_); !entered) {
+        return {false, entered.Error(), "An edit is in progress"};
+    }
+
+    if (undo) {
+        const usize applied = UndoCount();
+        if (applied == 0) {
+            return {false, ErrorCode::NotFound, "Nothing to undo"};
+        }
+
+        if (!barriers_.IsEmpty() && applied <= barriers_[barriers_.Size() - 1]) {
+            return {false, ErrorCode::Unsupported, "Undo is blocked by an undo barrier"};
+        }
+    } else if (undone_ == 0) {
+        return {false, ErrorCode::NotFound, "Nothing to redo"};
+    }
+
+    return {true, ErrorCode::None, {}};
+}
+
+TransactionAvailability TransactionHistory::CanUndo() const noexcept {
+    return Availability(true);
+}
+
+TransactionAvailability TransactionHistory::CanRedo() const noexcept {
+    return Availability(false);
+}
+
+Result<TransactionOutcome> TransactionHistory::Undo() noexcept {
+    const TransactionAvailability available = CanUndo();
+    if (!available.allowed) {
+        return Result<TransactionOutcome>::Failure(available.error);
+    }
+
+    Transaction& transaction = *transactions_[UndoCount() - 1];
+    auto applied = Apply(transaction, false);
+    if (!applied) {
+        return Result<TransactionOutcome>::Failure(applied.Error());
+    }
+
+    ++undone_;
+    Emit(TransactionEventKind::UndoApplied, transaction.Id(), transaction.Title());
+    Emit(TransactionEventKind::HistoryChanged, 0, {});
+    return Result<TransactionOutcome>::Success(applied.Value());
+}
+
+Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
+    const TransactionAvailability available = CanRedo();
+    if (!available.allowed) {
+        return Result<TransactionOutcome>::Failure(available.error);
+    }
+
+    Transaction& transaction = *transactions_[transactions_.Size() - undone_];
+    auto applied = Apply(transaction, true);
+    if (!applied) {
+        return Result<TransactionOutcome>::Failure(applied.Error());
+    }
+
+    --undone_;
+    Emit(TransactionEventKind::RedoApplied, transaction.Id(), transaction.Title());
+    Emit(TransactionEventKind::HistoryChanged, 0, {});
+    return Result<TransactionOutcome>::Success(applied.Value());
+}
+
+Result<void> TransactionHistory::Reset() noexcept {
+    // 발행 중이면 구독자가 받은 title이 사라지므로 막는다.
+    if (applying_ || depth_ > 0 || emitting_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 취소된 id는 남긴다(바깥 범위의 늦은 End가 InvalidArgument가 되지 않게).
+    transactions_.Clear();
+    undone_ = 0;
+    barriers_.Clear();
+    Emit(TransactionEventKind::HistoryChanged, 0, {});
+    return Result<void>::Success();
+}
+
+Result<void> TransactionHistory::PushUndoBarrier() noexcept {
+    if (applying_ || depth_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return barriers_.TryPushBack(UndoCount());
+}
+
+Result<void> TransactionHistory::PopUndoBarrier() noexcept {
+    if (applying_ || depth_ > 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (barriers_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    (void)barriers_.TryPopBack();
+    return Result<void>::Success();
+}
+
+void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
+    if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
+        return;
+    }
+
+    Transaction* transaction = Open();
+    if (transaction == nullptr) {
+        // 조용히 넘기지 않는다(UE는 GUndo가 없으면 그냥 기록하지 않는다 — 15.4절).
+        Log::Warning(LogEditorBackend,
+                     "An edit of {Count} object(s) happened outside a transaction; it is not "
+                     "recorded for undo",
+                     batch.objects.Size());
+        return;
+    }
+
+    for (const ObjectHandle object : batch.objects) {
+        for (const EditItem& item : batch.items) {
+            const Guid field = item.path.steps[0].fieldId;
+            TransactionTarget* target = FindTarget(*transaction, object);
+            if (target != nullptr) {
+                bool recorded = false;
+                for (const TransactionField& existing : target->fields) {
+                    recorded = recorded || existing.field == field;
+                }
+
+                // (객체, 필드)마다 첫 기록만 둔다(15.4절 — UE SaveObject).
+                if (recorded) {
+                    continue;
+                }
+            }
+
+            auto box = UniquePtr<DetachedValue>::TryMake(allocator_, registry_.ObjectAllocator());
+            Result<void> captured =
+                box ? CaptureUndoValue(registry_, access_, object, field, *box.Value())
+                    : Result<void>::Failure(box.Error());
+            if (captured && target == nullptr) {
+                auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
+                captured = made ? transaction->targets_.TryPushBack(Move(made.Value()))
+                                : Result<void>::Failure(made.Error());
+                if (captured) {
+                    target = transaction->targets_[transaction->targets_.Size() - 1].Get();
+                    target->object = object;
+                }
+            }
+
+            if (captured) {
+                captured = target->fields.TryPushBack(
+                    TransactionField{field, Move(box.Value()), batch.serial, false, false});
+            }
+
+            if (!captured) {
+                // 빈 상자를 넣으면 적용이 그 객체 전체를 실패시킨다 — 대상에 넣지 않는다.
+                transaction->incomplete_ = true;
+                Log::Warning(LogEditorBackend,
+                             "Object #{Slot} has a field that could not be recorded for undo "
+                             "({Error}); transaction '{Title}' will not restore it",
+                             object.slot, ErrorCodeName(captured.Error()), transaction->Title());
+                if (target != nullptr && target->fields.IsEmpty()) {
+                    for (usize index = 0; index < transaction->targets_.Size(); ++index) {
+                        if (transaction->targets_[index].Get() == target) {
+                            (void)transaction->targets_.TryRemoveAt(index, 1);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
+    if (applying_ || batch.origin == EditOrigin::Undo) {
+        return;
+    }
+
+    Transaction* transaction = Open();
+    if (transaction == nullptr) {
+        return;
+    }
+
+    // Interactive 갱신은 쓰인 객체만 표시하고, 일반 편집과 Interactive Commit은 쓰인(또는 갱신에서
+    // 쓰였던) 객체를 확정하고 나머지를 철회한다(15.4절).
+    const bool interactive = batch.kind == EditChangeKind::Interactive;
+    const usize count =
+        batch.objects.Size() < batch.results.Size() ? batch.objects.Size() : batch.results.Size();
+    for (usize index = 0; index < count; ++index) {
+        TransactionTarget* target = FindTarget(*transaction, batch.objects[index]);
+        if (target == nullptr) {
+            continue;
+        }
+
+        const bool written = IsWritten(batch.results[index]);
+        for (TransactionField& field : target->fields) {
+            if (field.confirmed) {
+                continue;
+            }
+
+            // 이번 편집의 기록이거나, 이번 편집이 쓴 같은 (객체, 필드)를 다른(바깥) 편집이 먼저
+            // 잠정 기록한 칸이다(재진입 — 첫 기록 규칙으로 이번 편집은 기록을 만들지 않았다).
+            bool touched = field.serial == batch.serial;
+            for (usize item = 0; !touched && item < batch.items.Size(); ++item) {
+                touched = batch.items[item].path.steps[0].fieldId == field.field;
+            }
+
+            if (!touched) {
+                continue;
+            }
+
+            if (interactive) {
+                field.written = field.written || written;
+            } else if (written || (field.serial == batch.serial && field.written)) {
+                field.confirmed = true;
+            }
+        }
+
+        if (!interactive) {
+            (void)RemoveFields(*target, [&batch](const TransactionField& field) noexcept {
+                return field.serial == batch.serial && !field.confirmed;
+            });
+        }
+    }
+
+    if (!interactive) {
+        for (usize index = transaction->targets_.Size(); index > 0; --index) {
+            if (transaction->targets_[index - 1]->fields.IsEmpty()) {
+                (void)transaction->targets_.TryRemoveAt(index - 1, 1);
+            }
+        }
+    }
+}
+
+void TransactionHistory::WithdrawEdit(const EditBatch& batch) noexcept {
+    Transaction* transaction = Open();
+    if (transaction == nullptr || applying_) {
+        return;
+    }
+
+    // 쓰이지 않은 객체의 이번 편집 기록만 철회한다. drag Cancel에서 되쓰기에 실패한 객체(쓰인 채 —
+    // cancelled 아님)는 이어지는 OnAfterEdit(Committed)가 확정한다(15.4절).
+    const uint64 serial = batch.serial;
+    for (usize index = transaction->targets_.Size(); index > 0; --index) {
+        TransactionTarget& target = *transaction->targets_[index - 1];
+        bool keep = false;
+        for (usize object = 0; object < batch.objects.Size() && object < batch.results.Size();
+             ++object) {
+            if (batch.objects[object] == target.object) {
+                keep = IsWritten(batch.results[object]);
+                break;
+            }
+        }
+
+        if (keep) {
+            continue;
+        }
+
+        (void)RemoveFields(target, [serial](const TransactionField& field) noexcept {
+            return field.serial == serial && !field.confirmed;
+        });
+        if (target.fields.IsEmpty()) {
+            (void)transaction->targets_.TryRemoveAt(index - 1, 1);
+        }
+    }
+}
+
+void TransactionHistory::CollectApplied(const EditBatch& batch) noexcept {
+    if (!applying_) {
+        return;
+    }
+
+    appliedReceived_ = true;
+    for (const EditObjectResult& result : batch.results) {
+        // Apply가 대상 수만큼 확보했다.
+        (void)appliedResults_.TryPushBack(result);
+    }
+}
+
+Result<void> TransactionHistory::AddListener(TransactionListener& listener) noexcept {
+    for (TransactionListener* existing : listeners_) {
+        if (existing == &listener) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return listeners_.TryPushBack(&listener);
+}
+
+void TransactionHistory::RemoveListener(TransactionListener& listener) noexcept {
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        if (listeners_[index] != &listener) {
+            continue;
+        }
+
+        // 발행 중이면 자리를 비워 두고 발행이 끝난 뒤 당긴다(그 뒤 콜백을 받지 않는다).
+        if (emitting_ > 0) {
+            listeners_[index] = nullptr;
+            listenerRemoved_ = true;
+        } else {
+            (void)listeners_.TryRemoveAt(index, 1);
+        }
+
+        return;
+    }
+}
+
+void TransactionHistory::Emit(TransactionEventKind kind, uint64 id, StringView title) noexcept {
+    // 구독자가 기록부를 바꿔도(Undo·End) 뒤 구독자가 받는 title이 사라지지 않게 복사해 둔다.
+    String copy(allocator_);
+    if (auto copied = copy.TryAssign(title); !copied) {
+        Log::Warning(LogEditorBackend, "A transaction event title could not be copied ({Error})",
+                     ErrorCodeName(copied.Error()));
+    }
+
+    const TransactionEvent event{kind, id, copy.View()};
+    // 발행 중 추가된 구독자는 이번 발행을 받지 않는다.
+    const usize count = listeners_.Size();
+    ++emitting_;
+    for (usize index = 0; index < count; ++index) {
+        if (TransactionListener* listener = listeners_[index]) {
+            listener->OnTransactionEvent(event);
+        }
+    }
+
+    if (--emitting_ == 0 && listenerRemoved_) {
+        listenerRemoved_ = false;
+        for (usize index = listeners_.Size(); index > 0; --index) {
+            if (listeners_[index - 1] == nullptr) {
+                (void)listeners_.TryRemoveAt(index - 1, 1);
+            }
+        }
+    }
+}
+
+} // namespace rocks::editor

@@ -24,7 +24,8 @@ struct QueryParams {
     bool findInitialOverlaps = true;
     // complex hit의 삼각형 번호를 채운다(complex 형상 단계에서).
     bool returnFaceIndex = false;
-    // hit의 물리 재질을 채운다(재질 에셋 뒤).
+    // hit의 물리 재질·표면 종류를 채운다(PhysicsModule 7.1.32절 PH7b3 — UE
+    // bReturnPhysicalMaterial).
     bool returnPhysicalMaterial = false;
     // 막음·겹침 hit를 버린다.
     bool ignoreBlocks = false;

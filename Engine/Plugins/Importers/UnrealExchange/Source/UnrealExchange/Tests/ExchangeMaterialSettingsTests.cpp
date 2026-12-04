@@ -498,6 +498,46 @@ TEST(UnrealExchange_MaterialSettingsEnumValues) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// Substrate 모드의 ShadingModel(8.8절 8번 4): traits 값을 기본값으로 되돌리고 그 행 경고만 뺀다.
+TEST(UnrealExchange_MaterialSettingsSubstrateShading) {
+    SystemAllocator allocator;
+    {
+        MaterialEnv env(allocator);
+        REQUIRE(env.registered);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const uint32 asset = FindAsset(bundle, GoldenMaterialPath);
+        REQUIRE(asset != ExchangeNoIndex);
+        const JsonEdit unsupported[] = {{"settings.ShadingModel", R"("MSM_Strata")"},
+                                        {"settings.bEnableTessellation", "true"}};
+        Attempt strata(allocator);
+        Run(env, allocator, bundle.Assets()[asset], Span<const JsonEdit>(unsupported), strata);
+        REQUIRE(strata.error == ErrorCode::None);
+        REQUIRE(strata.warnings.Size() == 2);
+        // 뒤에 붙은 그래프 경고(detail = 노드 번호 — ShadingModel 행 번호와 같아도)는 남는다.
+        ExchangeSettingWarning graphWarning;
+        graphWarning.detail = ExchangeMaterialShadingModelRow();
+        const usize settingWarnings = strata.warnings.Size();
+        REQUIRE(strata.warnings.TryPushBack(graphWarning));
+        DropExchangeShadingModelSetting(strata.traits, strata.warnings, settingWarnings);
+        CHECK(strata.traits.shadingModel == material::ShadingModelPreset::DefaultLit);
+        REQUIRE(strata.warnings.Size() == 2);
+        CHECK(strata.warnings[0].detail == RowOf("bEnableTessellation"));
+        CHECK(strata.warnings[1].detail == ExchangeMaterialShadingModelRow());
+
+        const JsonEdit unlit[] = {{"settings.ShadingModel", R"("MSM_Unlit")"}};
+        Attempt kept(allocator);
+        Run(env, allocator, bundle.Assets()[asset], Span<const JsonEdit>(unlit), kept);
+        REQUIRE(kept.error == ErrorCode::None);
+        REQUIRE(kept.traits.shadingModel == material::ShadingModelPreset::Unlit);
+        DropExchangeShadingModelSetting(kept.traits, kept.warnings, kept.warnings.Size());
+        CHECK(kept.traits.shadingModel == material::ShadingModelPreset::DefaultLit);
+        CHECK(kept.warnings.IsEmpty());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // enum 표의 값 전부: EnumMap 멤버마다 대응 이름이 Rocks enum에 있고(ImportJson 통과·경고 없음),
 // Rocks에 없는 값은 그 행 번호의 경고 하나다. 접두만 다른 enum은 UE 5.8 값 이름 전부가 통과한다.
 TEST(UnrealExchange_MaterialSettingsEnumTables) {
@@ -539,8 +579,8 @@ TEST(UnrealExchange_MaterialSettingsEnumTables) {
         }
 
         // MaterialDomain 7·BlendMode 10·TranslucencyPass 3·ShadingRate 7·BlendableLocation 7·
-        // RefractionMethod 5·PixelDepthOffsetMode 2.
-        CHECK(mapped == 41);
+        // RefractionMethod 5·PixelDepthOffsetMode 2·ShadingModel 14.
+        CHECK(mapped == 55);
         for (const EnumCase& item : PrefixEnums) {
             for (const StringView value : item.values) {
                 check(item.key, value, false);

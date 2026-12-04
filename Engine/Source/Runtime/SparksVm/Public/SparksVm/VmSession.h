@@ -191,8 +191,10 @@ public:
     void ReleaseInitialValues(VmInitialValues& values) noexcept;
 
     // handle에 classIndex 클래스 instance를 `$init` 없이 붙인다. initial이 있으면 그 값으로 채우고
-    // (Buf는 참조를 더해 공유 — VM 값은 COW), null이면 0·null이다. 쓰기 bit·Changed는 없다. 실패:
-    // CreateInstance와 같고, initial이 그 클래스의 캡처가 아니면 InvalidArgument다.
+    // (Buf는 참조를 더해 공유 — VM 값은 COW), null이면 0·null이다. 쓰기 bit·Changed는 없다. 엔진
+    // instance hook(attach — 생성 중 객체) 전용이라 host의 생존 판정을 보지 않는다(host가 정체성을
+    // 보증한다, ScriptRuntime 10절). 다른 호출자는 CreateInstance를 쓴다. 실패: CreateInstance와
+    // 같고 (생존 판정 제외), initial이 그 클래스의 캡처가 아니면 InvalidArgument다.
     Result<uint32> AttachInstance(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
                                   const VmInitialValues* initial) noexcept;
 
@@ -209,6 +211,11 @@ public:
     // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고, Buf를
     // 바꾸면 Execution().Retain·Release로 참조를 맞춘다. 다음 instance 생성·Detach까지 유효하다.
     VmInstanceStorage InstanceStorage(uint32 instance) noexcept;
+
+    // instance의 Buf 저장소 at 자리를 incoming으로 바꿔도 instance 메모리 예산(instanceMemory)
+    // 안인지다 (host의 저장소 쓰기도 VM SETF와 같은 예산을 지킨다 — ScriptRuntime 10절). 붙지 않은
+    // instance는 거짓이다.
+    bool InstanceBufferFits(uint32 instance, uint32 at, const VmBuffer* incoming) const noexcept;
 
     // instance의 kind hook을 기반 사슬 순(기반 먼저)으로 부른다. scalars·refs는 this 뒤 인자(Tick의
     // dt 등)다. 첫 fault에서 멈추고 그 결과, 아니면 마지막 결과(hook이 없으면 Returned·0 steps)다.
@@ -934,8 +941,9 @@ private:
                    const VmLinkedModule* (&modules)[MaxBaseDepth],
                    uint32 (&classes)[MaxBaseDepth]) const noexcept;
     // handle에 0·null 저장소의 instance를 만든다(CreateInstance·AttachInstance의 공통 — 검사 포함).
-    Result<uint32> NewInstance(uint64 handle, const VmLinkedModule& module,
-                               uint32 classIndex) noexcept;
+    // requireAlive면 host의 생존 판정을 요구한다(AttachInstance는 생성 중 객체라 보지 않는다).
+    Result<uint32> NewInstance(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
+                               bool requireAlive) noexcept;
     // instance 사슬의 `$init`을 기반 먼저 돌린다(첫 fault에서 멈춘다 — 결과는 init).
     Result<void> RunInitializers(uint32 instance, VmCallResult& init) noexcept;
     // 캡처 한 번이다: 참이면 values에 캡처했고, 거짓이면 fault·막힌 호출(NeedsInit)이다.

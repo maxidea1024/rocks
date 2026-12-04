@@ -210,7 +210,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 텍스처 쿠킹(AssetSystem 21.1 7 OP3): 그룹 DuplicateNonOptionalMips가 켜져 있지만 스트리밍
     // mip이 패키지 안이라 선택 payload에 사본을 만들지 않았다(경고 — 사본은 스트리밍 mip을
     // sidecar로 옮길 때 만든다).
-    NonOptionalMipsNotDuplicated
+    NonOptionalMipsNotDuplicated,
+    // Unreal 교환 머티리얼(UnrealExchange 8.8절 8번): UE가 그 모드에서 읽지 않는 출력 칸이 이어져
+    // 있어 잇지 않았다(경고 — Substrate가 꺼진 프로젝트의 FrontMaterial, Substrate 모드의 옛 표면
+    // 핀).
+    InactiveMaterialPin
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

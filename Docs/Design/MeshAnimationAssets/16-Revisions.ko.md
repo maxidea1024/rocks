@@ -37,3 +37,4 @@
 - 개정 27(2026-12-01): BuildTargets BS2c의 EditorOnly 가드 검토 — 동기 마커 `track`을 EditorOnly로 바꿨다(UE `FAnimSyncMarker::TrackIndex`가 `WITH_EDITORONLY_DATA`, 이벤트 `track`은 UE처럼 저장 필드, 7.1절). `ValidateAnimationClip`은 에디터 데이터 빌드에만 둔다(BS2가 넣은 '원본 검사 없이 길이 상한 없는 검사' 분기를 없앰, 7.5절 11).
 - 개정 28(2026-12-02): MA8 정점 입력 태그(5.6절) — 머티리얼 쿠킹의 사용 대상 유도(MaterialSystem 12.8절 MS3g)를 위해 `StaticMesh`·`SkeletalMesh`가 `VertexInputType` 태그(`StaticMesh`, `SkinnedMesh`, morph가 있으면 `SkinnedMeshMorph`도)를 낸다. 13절에 MA8을 더했다.
 - 개정 29(2026-12-02): 물리 PH6e5a가 `RegisterMeshTypeHooks`에 더한 `StaticMesh` complex 충돌 메시 Build 의존 hook을 5.6절 5에 적었다(코드는 물리 세션 58085b0ee).
+- 개정 30(2026-12-04): 물리 PH7b2b(코드는 물리 세션) — 5.5.2절 13: 쿠킹 삼각형이 섹션 머티리얼 슬롯을 삼각형 재질 index로 싣고 `StaticMeshCookedCollision::triangleSlots`(압축 번호 → 슬롯, 32개 이하)를 둔다. 너겟 머리 판 4(꼬리에 슬롯 수 u32·슬롯 u16), 쿠킹 schema 판 2. `ExtractStaticMeshCollisionTriangles`에 삼각형 슬롯 선택 출력. 5.6절 hook은 바뀌지 않았다.

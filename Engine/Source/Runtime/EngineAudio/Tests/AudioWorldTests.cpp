@@ -756,4 +756,39 @@ TEST(EngineAudioWorld_ReimportPlaysNewPcmOnlyForNewPlays) {
     CHECK(registration.Unregister());
 }
 
+// AudioComponent 신호 send(3.54.4절): 재생 전에 건 send는 다음 Play 한 번에 쓰고 비운다(같은
+// 대상·지점은 level만 바꿈). 재생 중이면 그 재생에만 낸다.
+TEST(EngineAudioWorld_ComponentSignalBusSendPending) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    WorldScope scope(fixture);
+    REQUIRE(scope.world != nullptr);
+    const SharedPtr<const SoundPcm> pcm = MakeConstantPcm(fixture.allocator, 0.1f, 480);
+    const SoundSourceRef sound = MakeSound(fixture.allocator, pcm, true, 0, 0, PanOnly());
+    const SpawnedAudio spawned = SpawnAudio(*scope.world, sound, Vec3d(), false);
+    REQUIRE(!spawned.component.IsNull());
+    const SignalBusTarget target{0x434f4d5053494731ull, 1};
+    REQUIRE(WithAudio(*scope.world, spawned.component, [&](AudioComponent& audio) {
+        CHECK(audio.SetSignalBusSend(audio::AudioSignalStage::PostEffect, target, 0.5f));
+        CHECK(audio.SetSignalBusSend(audio::AudioSignalStage::PostEffect, target, 1.0f));
+        CHECK(audio.SetSignalBusSend(audio::AudioSignalStage::PostEffect, SignalBusTarget{}, 1.0f)
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(audio.Play());
+    }));
+    REQUIRE(fixture.Frames(3));
+    CHECK(fixture.audio->ControlStats().signalBuses == 1);
+    REQUIRE(WithAudio(*scope.world, spawned.component, [&](AudioComponent& audio) {
+        CHECK(audio.SetSignalBusSend(audio::AudioSignalStage::PreEffect, target, 1.0f));
+        audio.Stop(0);
+    }));
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(fixture.audio->ControlStats().signalBuses == 0);
+    // 쓴 send는 비었다: 다시 재생해도 신호 버스가 없다.
+    REQUIRE(WithAudio(*scope.world, spawned.component,
+                      [&](AudioComponent& audio) { CHECK(audio.Play()); }));
+    REQUIRE(fixture.Frames(3));
+    CHECK(fixture.audio->ControlStats().signalBuses == 0);
+}
+
 } // namespace audio_world_tests_file

@@ -45,8 +45,8 @@ constexpr bool RuntimeConvexHulls = !ROCKS_BUILD_RELEASE;
 // 오류: bulk를 못 읽음(그 오류 — Warning), 할당 실패.
 Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& cooked,
                                                const BulkDataRef& ref, const Package& package,
-                                               Allocator& allocator, const char* what,
-                                               usize index) noexcept {
+                                               Allocator& allocator, const char* what, usize index,
+                                               Span<const uint16> materialSlots = {}) noexcept {
     using ShapeResult = Result<SharedPtr<CookedShape>>;
     auto bytes = package.BulkBytes(ref);
     if (!bytes) {
@@ -67,6 +67,10 @@ Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& 
 
     made.Value()->format = cooked.format;
     made.Value()->hash = ref.hash;
+    if (auto copied = made.Value()->materialSlots.TryAppend(materialSlots); !copied) {
+        return ShapeResult::Failure(copied.Error());
+    }
+
     return ShapeResult::Success(Move(made.Value()));
 }
 
@@ -74,8 +78,11 @@ Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& 
 // 둔다(UE GetCookInfoConvex — BodySetup.cpp:285-296, 쿠킹과 같은 BakeConvexPoints). transform이
 // 유효하지 않으면 UE처럼 단위 transform이고 Warning이다. shape는 그 convex의 쿠킹 형상(없으면
 // 빈다 — 7.1.30절 PH6e3b)이고 원천 점과 함께 원소에 붙는다(개발 구성 — 불일치 대체 원천).
-Result<void> ReadConvexElement(const CollisionConvex& convex, usize index, const Package& package,
-                               SharedPtr<CookedShape> shape, StaticMeshLoadInfo& out) noexcept {
+// 실행 중 hull을 만드는 구성(RuntimeConvexHulls — Release 아님)에서만 부른다.
+[[maybe_unused]] Result<void> ReadConvexElement(const CollisionConvex& convex, usize index,
+                                                const Package& package,
+                                                SharedPtr<CookedShape> shape,
+                                                StaticMeshLoadInfo& out) noexcept {
     Allocator& allocator = out.collisionElements.GetAllocator();
     ConvexGeometry geometry(allocator);
     CollisionDiagnostic failure;
@@ -232,8 +239,9 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto shape = ReadCookedShape(cooked, cooked.triangles, *package,
-                                 out.collisionElements.GetAllocator(), "triangle mesh", 0);
+    auto shape =
+        ReadCookedShape(cooked, cooked.triangles, *package, out.collisionElements.GetAllocator(),
+                        "triangle mesh", 0, cooked.triangleSlots.View());
     if (!shape) {
         return Result<void>::Failure(shape.Error());
     }
@@ -314,6 +322,11 @@ Result<void> ShareOrCopyCooked(const SharedPtr<CookedShape>& source, Allocator& 
 
     made.Value()->format = source->format;
     made.Value()->hash = source->hash;
+    if (auto copied = made.Value()->materialSlots.TryAppend(source->materialSlots.View());
+        !copied) {
+        return copied;
+    }
+
     target = Move(made.Value());
     return Result<void>::Success();
 }
