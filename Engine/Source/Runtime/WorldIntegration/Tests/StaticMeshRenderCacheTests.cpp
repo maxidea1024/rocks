@@ -1,0 +1,417 @@
+#include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <RenderBase/Tests/RecordingDevice.h>
+
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <RenderBase/RenderLane.h>
+#include <TestSupport/Test.h>
+#include <Mesh/MeshBuildSettings.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <WorldIntegration/Meshes/StaticMeshRenderCache.h>
+
+// 정적 메시 렌더 캐시 시험이다(Docs/Design/Renderer 23.7절 RS0b4a). 쿠킹 StaticMesh 패키지를 쓰고
+// 손으로 돌리는 로더 IO·worker 위의 AssetManager로 읽고, Inline 렌더 lane과 기록 장치에 올린다.
+// 순서는 모두 시험이 정한다(Settle·lane 표지 대기 — 시간·프레임 수에 기대지 않는다).
+using namespace rocks;
+using namespace rocks::asset_test;
+using rocks::render::testing::RecordingDevice;
+
+namespace static_mesh_render_cache_tests_file {
+
+// 시험 메시 LOD 덩어리다(정점 4: 위치 48, Byte4Snorm 기저 32, Half4 UV 32, index UInt16 6개 12 —
+// 16 byte 정렬, 모두 144 byte).
+constexpr uint32 VertexCount = 4;
+constexpr uint64 PositionsOffset = 0;
+constexpr uint64 BasisOffset = 48;
+constexpr uint64 TexCoordOffset = 80;
+constexpr uint64 IndicesOffset = 112;
+constexpr uint64 IndexBytes = 12;
+constexpr uint32 LodBytes = 128;
+
+// 장면 메시 하나의 정의다.
+struct MeshNode {
+    uint64 id = 0;
+    // 참이면 LOD가 없다(CorruptData).
+    bool noLods = false;
+    // 참이면 위치 형식이 Float4다(기술 계약 위반 InvalidArgument — 예약한 handle을 Retire).
+    bool badPositions = false;
+};
+
+MeshRenderStream Stream(graphics::VertexFormat format, uint64 offset, uint64 bytes) noexcept {
+    MeshRenderStream stream;
+    stream.vertexFormat =
+        format == graphics::VertexFormat{} ? MeshRenderStreamNone : static_cast<uint32>(format);
+    stream.offset = offset;
+    stream.byteSize = bytes;
+    return stream;
+}
+
+// 쿠킹 텍스처 장면·로더·AssetManager·렌더 lane·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager
+// Shutdown(늦은 callback이 캐시가 살아 있을 때 온다) → 캐시 → AssetManager → lane Shutdown.
+struct MeshRig {
+    MeshRig() noexcept
+        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
+          files(allocator), paths(allocator), lodBytes(allocator), io(allocator), worker(allocator),
+          device(allocator), lane(allocator, device) {
+        ready = RegisterMeshTypes(modules).IsOk() && names.Initialize().IsOk();
+        RegistryOptions options;
+        options.names = &names;
+        options.policy.packageNativeType = NativeTypeKey<Package>();
+        options.policy.rejectWorldOnly = true;
+        constexpr uint64 SourceContextHigh = 0x5452434143484553ull;
+        auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
+                                                       ContextId{SourceContextHigh, 1}, options);
+        if (made) {
+            source = Move(made.Value());
+        }
+
+        for (uint32 index = 0; index < LodBytes; ++index) {
+            ready = ready && lodBytes.TryPushBack(static_cast<uint8>(index)).IsOk();
+        }
+
+        ready = ready && source.Get() != nullptr;
+    }
+
+    ~MeshRig() noexcept {
+        Close();
+        source.Reset();
+        CHECK(modules.Unregister());
+    }
+
+    // 메시 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
+    bool AddMesh(const MeshNode& node) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(node.id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle mesh = Make<StaticMesh>(registry, GeneratedType<StaticMesh>::Id(),
+                                                   package.Value().Handle(), "");
+        TestBulkSource bulk;
+        const BulkDataRef lodRef = bulk.Add(1, lodBytes.View());
+        const bool filled = WithBorrow<StaticMesh>(registry, mesh, [&](StaticMesh& value) {
+            if (node.noLods) {
+                return true;
+            }
+
+            auto added = value.renderData.lods.TryEmplaceBack(allocator);
+            if (!added) {
+                return false;
+            }
+
+            StaticMeshRenderLod& lod = *added.Value();
+            lod.vertexCount = VertexCount;
+            lod.data = lodRef;
+            lod.positions = Stream(node.badPositions ? graphics::VertexFormat::Float4
+                                                     : graphics::VertexFormat::Float3,
+                                   PositionsOffset, BasisOffset - PositionsOffset);
+            lod.tangentBasis = Stream(graphics::VertexFormat::Byte4Snorm, BasisOffset,
+                                      TexCoordOffset - BasisOffset);
+            lod.indexFormat = static_cast<uint32>(graphics::IndexFormat::UInt16);
+            lod.indices = Stream(graphics::VertexFormat{}, IndicesOffset, IndexBytes);
+            MeshRenderSection section;
+            section.materialIndex = 2;
+            section.triangleCount = 2;
+            return lod.texCoords
+                       .TryPushBack(Stream(graphics::VertexFormat::Half4, TexCoordOffset,
+                                           IndicesOffset - TexCoordOffset))
+                       .IsOk() &&
+                   lod.sections.TryPushBack(section).IsOk();
+        });
+        if (!filled) {
+            return false;
+        }
+
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = &bulk;
+        Array<uint8> file = Write(allocator, registry, package.Value().Handle(), options);
+        if (file.IsEmpty()) {
+            return false;
+        }
+
+        auto added = manifest.entries.TryEmplaceBack(allocator);
+        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
+            return false;
+        }
+
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        if (!LoaderPackagePath(path, root, node.id, added.Value()->packageHash) ||
+            !copy.TryAssign(path.View()) || !paths.TryPushBack(Move(copy)) ||
+            !files.TryPushBack(Move(file))) {
+            return false;
+        }
+
+        return true;
+    }
+
+    // 매니페스트를 검증하고 AssetManager·lane·캐시를 시작한다(매니페스트는 AssetId 오름차순 —
+    // AddMesh를 id 오름차순으로 부른다).
+    bool Start() noexcept {
+        FillManifestHeader(manifest);
+        if (!ValidateCookedManifest(manifest, allocator)) {
+            return false;
+        }
+
+        for (usize index = 0; index < files.Size(); ++index) {
+            if (!io.Add(paths[index].View(), files[index].View())) {
+                return false;
+            }
+        }
+
+        constexpr uint64 ManagerContextHigh = 0x5452434d4752ull;
+        AssetManagerConfig config;
+        config.loader.allocator = &allocator;
+        config.loader.types = &types;
+        config.loader.manifest = &manifest;
+        config.loader.cookedRoot = root;
+        config.loader.runtimeProfile = "Windows";
+        config.loader.io = &io;
+        config.loader.worker = &worker;
+        config.registryContext = ContextId{ManagerContextHigh, 1};
+        config.registryOptions.names = &names;
+        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
+        if (!made) {
+            return false;
+        }
+
+        manager = Move(made.Value());
+        render::RenderLaneConfig laneConfig;
+        laneConfig.mode = render::RenderLaneMode::Inline;
+        laneConfig.hangTimeoutMs = 0;
+        if (!manager->Initialize() || !lane.Start(laneConfig)) {
+            return false;
+        }
+
+        laneStarted = true;
+        auto cacheMade =
+            UniquePtr<StaticMeshRenderCache>::TryMake(allocator, allocator, *manager, lane);
+        if (!cacheMade) {
+            return false;
+        }
+
+        cache = Move(cacheMade.Value());
+        return true;
+    }
+
+    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    bool Settle() noexcept {
+        constexpr uint32 SettleRounds = 1000;
+        for (uint32 round = 0; round < SettleRounds; ++round) {
+            io.Complete();
+            worker.RunAll();
+            if (!manager->Pump()) {
+                return false;
+            }
+
+            AssetManagerSnapshot snapshot(allocator);
+            if (!manager->Describe(snapshot)) {
+                return false;
+            }
+
+            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
+                io.active == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 상주 단위 수다(lease를 놓고 Settle하면 0이 된다).
+    usize ResidentUnits() noexcept {
+        AssetManagerSnapshot snapshot(allocator);
+        return manager->Describe(snapshot) ? snapshot.units.Size() : 0;
+    }
+
+    // 지금까지 게시한 lane 작업을 끝내고 통지를 캐시에 넘긴다. 캐시가 바꾼 항목 수다.
+    uint32 DeliverNotices() noexcept {
+        auto marker = lane.PostMarker();
+        if (!marker || !lane.WaitMarker(marker.Value())) {
+            return 0;
+        }
+
+        notices.Clear();
+        if (!lane.Notices().TakeAll(notices)) {
+            return 0;
+        }
+
+        return cache->HandleNotices(notices.View());
+    }
+
+    uint32 CountOps(RecordingDevice::Op op) const noexcept {
+        uint32 count = 0;
+        for (const RecordingDevice::Call& call : device.Calls()) {
+            count += call.op == op ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    StaticMeshRenderInfo InfoOf(uint64 id) const noexcept {
+        StaticMeshRenderInfo info;
+        info.state = static_cast<StaticMeshRenderState>(0xff);
+        (void)cache->Find(FixedId(id), info);
+        return info;
+    }
+
+    // 파괴 순서(위 주석)대로 닫는다. 두 번째 호출은 무동작이다.
+    void Close() noexcept {
+        if (cache) {
+            cache->Shutdown();
+        }
+
+        if (manager) {
+            CHECK(manager->Shutdown());
+        }
+
+        cache.Reset();
+        manager.Reset();
+        if (laneStarted) {
+            laneStarted = false;
+            CHECK(lane.Shutdown());
+            CHECK(lane.Handles().Count() == 0 && device.PendingRetireCount() == 0);
+        }
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NamePool names;
+    UniquePtr<ObjectRegistry> source;
+    CookedManifest manifest;
+    Array<Array<uint8>> files;
+    Array<String> paths;
+    Array<uint8> lodBytes;
+    StringView root = "cooked";
+    TestPackageIo io;
+    TestLoaderWorker worker;
+    UniquePtr<AssetManager> manager;
+    RecordingDevice device;
+    render::RenderLane lane;
+    bool laneStarted = false;
+    UniquePtr<StaticMeshRenderCache> cache;
+    Array<render::RenderNotice> notices{allocator};
+    bool ready = false;
+};
+
+constexpr uint64 MeshA = 21;
+constexpr uint64 MeshB = 22;
+
+// 양성: 로드 → Update(Uploading, 버퍼 handle·기술) → 통지(Ready), 기술이 버퍼 handle을 가리키고
+// section 머티리얼 slot을 옮긴다. 사용자 둘, 마지막 Release가 Retire 뒤 lease를 놓는다.
+TEST(WorldIntegration_StaticMeshRenderCacheUploadsAndReleases) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA}));
+    REQUIRE(rig.Start());
+    StaticMeshRenderCache& cache = *rig.cache;
+    REQUIRE(cache.Acquire(FixedId(MeshA)));
+    REQUIRE(cache.Acquire(FixedId(MeshA)));
+    CHECK(cache.Count() == 1 && cache.UsersOf(FixedId(MeshA)) == 2);
+    CHECK(rig.InfoOf(MeshA).state == StaticMeshRenderState::Loading);
+    CHECK(cache.Update() == 0);
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 1);
+    const StaticMeshRenderInfo uploading = rig.InfoOf(MeshA);
+    REQUIRE(uploading.state == StaticMeshRenderState::Uploading && !uploading.buffer.IsNull());
+    REQUIRE(uploading.desc != nullptr);
+    const render::RenderMeshDesc& desc = *uploading.desc;
+    CHECK(desc.streams.Size() == 4);
+    for (const render::RenderVertexStreamDesc& stream : desc.streams) {
+        CHECK(stream.buffer.slot == uploading.buffer.slot);
+    }
+
+    CHECK(desc.indices.buffer.slot == uploading.buffer.slot &&
+          desc.indices.offset == IndicesOffset);
+    CHECK(desc.vertexCount == VertexCount && desc.texCoordCount == 2);
+    REQUIRE(desc.sections.Size() == 1 && uploading.sectionMaterialIndices.Size() == 1);
+    CHECK(desc.sections[0].indexCount == 6 && uploading.sectionMaterialIndices[0] == 2);
+    CHECK(rig.DeliverNotices() == 1);
+    CHECK(rig.InfoOf(MeshA).state == StaticMeshRenderState::Ready);
+    CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 1);
+    CHECK(rig.lane.Handles().Buffer(uploading.buffer));
+    CHECK(cache.CountIn(StaticMeshRenderState::Ready) == 1);
+    REQUIRE(cache.Release(FixedId(MeshA)));
+    CHECK(rig.lane.Handles().Count() == 1);
+    REQUIRE(cache.Release(FixedId(MeshA)));
+    CHECK(cache.Count() == 0);
+    auto again = cache.Release(FixedId(MeshA));
+    CHECK(!again && again.Error() == ErrorCode::NotFound);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 0);
+    REQUIRE(rig.Settle());
+    CHECK(rig.ResidentUnits() == 0);
+}
+
+// 실패: LOD 없음은 Failed(CorruptData, handle 없음), 기술 계약 위반은 Failed(InvalidArgument —
+// 예약한 handle을 Retire), 장치 생성 실패는 통지로 Failed다. null·모르는 id는 항목을 만들지 않는다.
+TEST(WorldIntegration_StaticMeshRenderCacheFailures) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    MeshNode noLods{MeshA};
+    noLods.noLods = true;
+    MeshNode bad{MeshB};
+    bad.badPositions = true;
+    REQUIRE(rig.AddMesh(noLods));
+    REQUIRE(rig.AddMesh(bad));
+    REQUIRE(rig.Start());
+    StaticMeshRenderCache& cache = *rig.cache;
+    auto null = cache.Acquire(AssetId{});
+    CHECK(!null && null.Error() == ErrorCode::InvalidArgument);
+    constexpr uint64 UnknownMesh = 99;
+    auto unknown = cache.Acquire(FixedId(UnknownMesh));
+    CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
+    REQUIRE(cache.Acquire(FixedId(MeshA)));
+    REQUIRE(cache.Acquire(FixedId(MeshB)));
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 2);
+    const StaticMeshRenderInfo missing = rig.InfoOf(MeshA);
+    CHECK(missing.state == StaticMeshRenderState::Failed &&
+          missing.error == ErrorCode::CorruptData);
+    CHECK(missing.buffer.IsNull() && missing.desc == nullptr);
+    const StaticMeshRenderInfo invalid = rig.InfoOf(MeshB);
+    CHECK(invalid.state == StaticMeshRenderState::Failed &&
+          invalid.error == ErrorCode::InvalidArgument && invalid.buffer.IsNull());
+    CHECK(rig.CountOps(RecordingDevice::Op::CreateBuffer) == 0);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 0);
+    REQUIRE(cache.Release(FixedId(MeshA)));
+    REQUIRE(cache.Release(FixedId(MeshB)));
+}
+
+TEST(WorldIntegration_StaticMeshRenderCacheDeviceFailureAndShutdown) {
+    MeshRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddMesh({MeshA}));
+    REQUIRE(rig.Start());
+    StaticMeshRenderCache& cache = *rig.cache;
+    rig.device.SetCreateBufferError(ErrorCode::OutOfMemory);
+    REQUIRE(cache.Acquire(FixedId(MeshA)));
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 1);
+    CHECK(rig.DeliverNotices() == 1);
+    const StaticMeshRenderInfo failed = rig.InfoOf(MeshA);
+    CHECK(failed.state == StaticMeshRenderState::Failed && failed.error == ErrorCode::OutOfMemory);
+    // handle은 남는다(마지막 Release·Shutdown이 Retire한다).
+    CHECK(!failed.buffer.IsNull());
+    cache.Shutdown();
+    CHECK(cache.IsShutDown() && cache.Count() == 0);
+    auto late = cache.Acquire(FixedId(MeshA));
+    CHECK(!late && late.Error() == ErrorCode::ShuttingDown);
+    CHECK(cache.Update() == 0);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 0);
+}
+
+} // namespace static_mesh_render_cache_tests_file

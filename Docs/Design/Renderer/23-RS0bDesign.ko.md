@@ -177,7 +177,7 @@
 - **Sandbox.** `--engine`의 `ScreenRenderer` 장면을 Renderer 처리기로 바꾼다(UI 덧그리기·capture는 유지). 시작 레벨에 TestContent 메시·머티리얼을 둔다.
 - **기준 영상 (d).** D3D12·Vulkan·GLES 미리보기 Unlit 장면을 기준 PNG와 대조(채널 ±8, 2% — RenderBase 8절). 기준 영상은 D3D12로 만들고 사람 확인 뒤 커밋한다(사람 확인 항목은 마지막에 한꺼번에).
 - **나눔(개정 37).** RS0b4a 메시 변환·업로드 캐시 → RS0b4b 장면 송신기 → RS0b4c lane 처리기 → RS0b4d Sandbox 연결(TestContent 메시 — rocks-43에 요청함 2026-12-04) → RS0b4e 기준 영상. a–c는 에셋 없이 단위 시험으로 닫는다.
-- **RS0b4a 구현.**
+- **RS0b4a 구현 — 끝(2026-12-04, 시험 `WorldIntegration_StaticMeshRenderDesc*`·`WorldIntegration_StaticMeshRenderCache*`).** 캐시 항목 표시 값은 `StaticMeshRenderInfo`(상태·오류·버퍼 handle·desc·section 머티리얼 slot)다.
   - `MakeStaticMeshRenderDesc(lod, bulk, bounds, out)`(`WorldIntegration/Meshes/StaticMeshRenderDesc.h`): 쿠킹 LOD 하나와 그 덩어리 전체를 담은 버퍼(`RenderBufferRef`)로 `StaticMeshRenderStreams`(stream 칸 8·section 표·`RenderMeshDesc`)를 채운다. desc의 span은 `out` 안을 가리킨다(옮기지 않는다).
     - location 0 위치(Float3 필수), 1 tangent·2 법선(tangentBasis 한 stream의 두 원소 — Byte4Snorm stride 8 offset +0·+4, Short4Snorm stride 16 offset +0·+8), 3–6 UV 쌍(texCoords 원소마다 — Half4·Float4는 두 채널, 마지막 Half2·Float2는 한 채널), 7 색(Bgra8Unorm·UByte4Unorm, 없으면 생략).
     - index 형식은 `IndexFormatFromNumber(lod.indexFormat)`, section은 `{firstIndex, triangleCount × 3}`(LOD section 순 — 인스턴스 section 머티리얼 순서와 같다), `texCoordCount`는 채널 수, `vertexCount`는 LOD 값, bounds는 메시 확장 bounds(`StaticMeshExtendedBounds`).

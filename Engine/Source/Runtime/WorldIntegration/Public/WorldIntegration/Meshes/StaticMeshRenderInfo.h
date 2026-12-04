@@ -1,0 +1,38 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderData/RenderMeshDesc.h>
+
+// 정적 메시 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4a —
+// StaticMeshRenderCache).
+namespace rocks {
+
+// 정적 메시 렌더 항목의 상태다(TextureRenderState와 같은 흐름).
+enum class StaticMeshRenderState : uint8 {
+    // 에셋을 기다린다.
+    Loading,
+    // 버퍼 생성 작업을 게시했다(렌더 통지를 기다린다).
+    Uploading,
+    // 장치 버퍼가 handle에 이어졌다.
+    Ready,
+    // 로드·변환·생성 실패다(error).
+    Failed
+};
+
+ROCKS_WORLDINTEGRATION_API const char*
+StaticMeshRenderStateName(StaticMeshRenderState state) noexcept;
+
+// 정적 메시 렌더 항목의 표시 값이다. desc·sectionMaterialIndices는 Uploading·Ready일 때만 있고 그
+// 항목이 지워질 때까지(마지막 Release·Shutdown) 유효하다.
+struct StaticMeshRenderInfo {
+    StaticMeshRenderState state = StaticMeshRenderState::Loading;
+    ErrorCode error = ErrorCode::None;
+    // LOD 0 덩어리 버퍼(Vertex|Index)다.
+    render::RenderHandle buffer;
+    const render::RenderMeshDesc* desc = nullptr;
+    Span<const uint32> sectionMaterialIndices;
+};
+
+} // namespace rocks
