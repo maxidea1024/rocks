@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 83(초안) | 2026-12-04 | 6.11절 LS-G3 정리 — Blendable(closure 1·byte 20)에서는 UE 예산 루프가 완전 단순화로 끝나 Rocks 접기와 같다(LS1 끝), Adaptive 점진 단순화·플랫폼별 closure 수는 LayeredSurface LS2 |
 | 82(초안) | 2026-12-04 | 6.11절 LS1a — 표면 연산 한도(UE 연산 수 15·겹친 연산 깊이 48, parameter blending 아래는 1개, 경로마다 셈) V9, LayeredSurface LS1의 나머지(예산 단순화·closure 상한)는 LS0 뒤. 12.11절 MS7c 리뷰 반영 — 변형 판정 하나로(엔진 기본 머티리얼 루트 예외 없앰, UE 편차 기록), 제품 쿠커 머티리얼 hook 등록 |
 | 81(초안) | 2026-12-04 | 19.13.3절 MS10(UXR13) — 속성·연결에 따라 바뀌는 정적 핀 표시 이름을 동적 핀 함수가 UE와 같게 바꾼다(world 위치 원점·장면 입력 모드·SurfaceFromShadingModel 입력 8·9·10·17·18), 정의의 표시 이름은 UE 기본 속성일 때 이름, Operator 27번째부터 "Input <n>", UE와 같아서 두는 것(빈 이름 입력·glint " (Disabled)"·FormatFactSwitch) |
 | 80(초안) | 2026-12-04 | 12.11절 MS7c — 변형 판정을 UE 규칙으로 되돌리고(부모 대비 편차 거둠) 색인 태그 Material.StaticVariant로 변형 아래 정점 입력 유도를 뺀다(MPQ-VariantUsageSplit 해소) |

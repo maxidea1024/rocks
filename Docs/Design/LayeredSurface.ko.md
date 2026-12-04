@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: 계획(개정 2, 2026-12-04). 구현은 아래 6절 선행이 끝난 뒤다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: 계획(개정 3, 2026-12-04). 구현은 아래 6절 선행이 끝난 뒤다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -95,8 +95,8 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | 단계 | 범위 | 선행 |
 |---|---|---|
 | LS0 | 설계 확정: 저장 형식(Adaptive byte 배치), 타일 종류, closure 상한 기본값, Rocks 이름(UE 이름은 대응표에만) | 6절 선행, 머티리얼 SF3 |
-| LS1 | 그래프·번역기: LS-G1–G3. 출력은 아직 closure 하나로 접는 경로. LS-G1(BSDF 노드·입력)은 MS2d·MS8에서 그래프·번역에 있고(profile 에셋 입력은 MPQ-SubsurfaceProfile·LS-F2를 기다린다), LS-G2 한도는 LS1a(MaterialSystem 6.11절 개정 82 — 연산 수 15·깊이 48 V9)에서 끝났다. 남은 LS-G3(예산 단순화·플랫폼별 closure 상한)은 LS0의 byte·closure 설정이 정해진 뒤 | MS SF3, LS-G3은 LS0 |
-| LS2 | Adaptive 저장 + 타일 분류 + closure별 deferred 조명(LS-S1·S2·R1·R2 deferred) | Renderer RS2(Deferred)·RS9 |
+| LS1 | 그래프·번역기: LS-G1–G3. 출력은 아직 closure 하나로 접는 경로. LS-G1(BSDF 노드·입력)은 MS2d·MS8에서 그래프·번역에 있고(profile 에셋 입력은 MPQ-SubsurfaceProfile·LS-F2를 기다린다), LS-G2 한도는 LS1a(MaterialSystem 6.11절 개정 82 — 연산 수 15·깊이 48 V9)에서 끝났다. LS-G3은 Blendable에서 끝났다(closure 상한 1·byte 20 — UE도 완전 단순화, MaterialSystem 6.11절 개정 83). **LS1 끝** | MS SF3 |
+| LS2 | Adaptive 저장 + 타일 분류 + closure별 deferred 조명(LS-S1·S2·R1·R2 deferred). 번역기의 Adaptive 예산 단순화(깊이 순 점진 parameter blending·BSDF 기능 끄기·플랫폼·품질별 closure 수 — UE STC:687–721·1318–1324)와 closure 여럿 내보내기도 여기서 한다(LS-S1 byte 배치가 셈의 근거) | Renderer RS2(Deferred)·RS9 |
 | LS3 | Forward+·모바일 forward, 반투명 closure 여럿(LS-R2 나머지·X2) | Renderer RS1·RS5 |
 | LS4 | 확률적 조명, DBuffer, rough refraction, 표면 산란(LS-R3–R5) | Renderer 데칼·SSS 단계 |
 | LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) | LS2 |
@@ -134,3 +134,4 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 
 - 개정 1(2026-11-27): 사용자 지시("후속으로 계획은 잡아둬. 나중에라도 지원해야함")에 따라 처음 썼다. 내용은 UE 5.8 Substrate 조사 요약, 목표 범위 LS-G1–X2, 단계 LS0–LS7, 결정 LSD1–LSD5(미확정, 권장안), 선행, 다른 문서 개정 요청이다. 계획 14.4절 문구와 EngineShaders 4.24절 A29 행을 이 문서에 맞춰 고쳤다.
 - 개정 2(2026-12-04): LS1 머티리얼 몫 LS1a(표면 연산 한도 — MaterialSystem 6.11절 개정 82)를 끝내고 4절 LS1 행에 상태를 적었다. LS-G3은 LS0 뒤다.
+- 개정 3(2026-12-04): LS-G3을 Blendable에서 끝난 것으로 정리하고(UE Blendable은 closure 1·byte 20이라 완전 단순화 — Rocks 접기와 같다) Adaptive 점진 단순화를 LS2로 옮겼다. LS1 끝.
