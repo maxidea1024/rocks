@@ -1,0 +1,133 @@
+## 2. 어휘
+
+지정자는 `ROCKS_PROPERTY(...)`·`ROCKS_CLASS(...)`·`ROCKS_STRUCT(...)`·`ROCKS_ENUM(...)`·`ROCKS_ENUMERATOR(...)`에 쓴다. 값 없는 지정자는 존재만 뜻하고 값을 받지 않는다(요약 넷째 항). 목록 값은 공백 없이 `,`로 잇는다(기존 `AssetBundles`와 같다). 범주 목록만 `;`로 잇는다(`|`는 경로 안 구분자 — 7.3 (e)).
+
+UE 근거의 약칭: PE = `Editor/PropertyEditor/Private`, PHI = `PE/PropertyHandleImpl.cpp`, PN = `PE/PropertyNode.cpp`, PEH = `PE/PropertyEditorHelpers.cpp`, NPP = `Editor/PropertyEditor/Public/NumericPropertyParams.h`, Spin = `Runtime/Slate/Private/Widgets/Input/SSpinBox.cpp`, OM = `Runtime/CoreUObject/Public/UObject/ObjectMacros.h`. 빈도는 `Runtime` 헤더의 대략 사용 수다(조사 기록).
+
+### 2.1 노출과 편집 위치
+
+UiToolkit 7.3 (a) 표 그대로다: `Edit`(UE `EditAnywhere`, 11554회), `DisplayOnly`(UE `VisibleAnywhere`, 817회), `EditScope = "Archetype" | "Instance"`(UE `*DefaultsOnly`·`*InstanceOnly`). `Edit`과 `DisplayOnly`를 함께 쓰거나 둘 다 없이 `EditScope`를 쓰면 오류다. `ReadOnly`(경로 쓰기 거부)와 `DisplayOnly`(Inspector 표시 전용)는 다르다(7.3 (a) 셋째 항).
+
+**노출이 필요한 지정자.** 2.3–2.8절 지정자(범위·단위·편집 조건·문자열·객체 필터·컨테이너·표시 플래그)와 `Category`는 `Edit`·`DisplayOnly` 필드에만 쓴다(아니면 오류). UE UHT는 편집 노출 없는 필드의 Category를 경고만 한다(`Programs/Shared/EpicGames.UHT/Types/UhtProperty.cs:2563-2568`). `DisplayName`·`Help`는 실행 중 소비처(콘솔 설정·명령줄)가 있으므로 노출 없이도 받는다. 이벤트 필드의 `Category`도 노출 없이 받는다([이벤트 리플렉션](../EventReflection.ko.md) ED14 — 이벤트는 Inspector 행이 아니라 이벤트 바인딩 UI가 범주로 묶는다).
+
+**숨김.** 노출이 없는 것이 숨김이다. UE `HideInDetailPanel`(`ObjectMacros.h:1457-1458`, 12회)은 Actor 상세 Events 범주에서 Blueprint 이벤트 델리게이트를 숨기는 데만 쓴다(`Editor/DetailCustomizations/Private/ActorDetails.cpp:506-513`). Rocks 이벤트 필드는 Inspector 행이 아니므로 대응 지정자가 필요 없다. 이벤트 바인딩 UI가 생길 때 숨김이 필요하면 그때 더한다.
+
+**엔진 모듈의 범주 필수.** 엔진 저장소의 `Edit`·`DisplayOnly` 필드는 `Category`가 있어야 한다(오류). UE와 같다(`UhtProperty.cs:2552-2560`). 게임 프로젝트는 없으면 클래스 표시 이름을 범주로 쓴다(UE는 클래스 이름 `Outer.EngineName`을 넣는다 — `UhtPropertyParser.cs:944`. Rocks는 표시 이름이라 다르다).
+
+### 2.2 표시
+
+| Rocks | UE 5.8 | 값 | 의미 |
+|---|---|---|---|
+| `DisplayName = "…"` | `DisplayName`(3319회) | 문자열(1.2절) | 표시 이름. 없으면 1.4절 |
+| `Help = "…"` | `ToolTip`(명시 239회 — 대부분 UHT가 주석에서 생성, `UhtParsingScope.cs:176-213`) | 문자열 | tooltip. 첫 줄이 짧은 설명(UE `ShortToolTip`을 두지 않는다 — 7.3 (b)). C++ 주석은 가져가지 않는다(7.3 (b) 넷째 항) |
+| `Category = "A\|B"` | `Category`(16596회) | 범주 경로 | 7.3 (d) |
+| `Advanced` | `AdvancedDisplay`(1364회) | — | 범주 안 고급 묶음 |
+| `DisplayAfter = "field"` | `DisplayAfter`(146회) | 같은 타입(기반 포함) 필드의 도구 이름 | 그 필드 바로 뒤에 보인다. 대상 없음·자기 자신·순환·다른 범주는 오류(UE는 경고 없이 끝에 둔다 — PEH:1340-1433) |
+| `FlattenStruct` | `ShowOnlyInnerProperties`(80회) | — | struct 필드의 머리 행 없이 멤버를 한 단계 위로 올린다(중첩 struct에 재귀 — `PE/DetailLayoutHelpers.cpp:69, 91-92`). struct 필드에만 |
+| `NoAlpha` | `HideAlphaChannel`(59회) | — | 색 필드의 alpha 편집 없음. `LinearColor`·`Color` 필드에만 |
+| `NoReset` | `NoResetToDefault`(24회) | — | 되돌리기 열 단추 없음 |
+| `RebuildOnChange` | `ForceRebuildProperty`(6회 — `ObjectMacros.h:1445-1446`) | — | 이 필드 값이 바뀌면 Inspector가 행 구조를 다시 짓는다(UiToolkit 35장 `Refresh`). UE는 다시 지을 필드 이름을 값으로 받지만 Rocks는 격자 전체를 다시 짓는다(행 구조가 값에 따라 바뀌는 필드 — 예: 모드 enum에 따라 다른 struct가 보이는 경우) |
+
+표시 순서는 기반 클래스부터 선언 순서다(7.3 (d) 마지막 항). `DisplayAfter`만 그 순서를 바꾼다. UE `DisplayPriority`(23회)는 미룬다(2.10절).
+
+### 2.3 숫자 범위
+
+정수·실수 스칼라 필드와 그 배열·StaticArray·Optional(원소에 적용 — UE도 컨테이너 원소는 컨테이너 필드 메타를 쓴다, PN:3814-3828), 그리고 숫자 struct(2.4절 단위와 같은 판정) 필드에 쓴다.
+
+| Rocks | UE 5.8 | 의미 |
+|---|---|---|
+| `Min = n`, `Max = n` | `ClampMin`·`ClampMax`(1045·452회) | 강제 범위(양 끝 포함). 편집기 쓰기 경로가 지킨다(EM-D4) |
+| `ExclusiveMin`, `ExclusiveMax` | (없음 — Rocks 추가) | `Min`·`Max` 끝을 뺀다(예: `Min = 0, ExclusiveMin` = 0보다 크다). 명령줄 `--fps`처럼 0을 받을 수 없는 값에 쓴다([AppInfo](../AppInfoCommandLine/14-ParserBehavior.ko.md) 103행). Inspector는 끝 바로 안의 값으로 자른다(정수 ±1, 실수는 가장 가까운 표현 가능 값). 짝 `Min`·`Max`가 없으면 오류 |
+| `SliderMin = n`, `SliderMax = n` | `UIMin`·`UIMax`(850·667회) | 끌기 범위 |
+| `Step = n` | `Delta`(43회) | 끌기·화살표 키 커밋 값을 이 배수로 맞춘다. 직접 입력은 맞추지 않는다(Spin:1033-1041). 0보다 커야 한다 |
+| `SliderExponent = x` | `SliderExponent`(47회) | 끌기 비선형 지수(> 0). 범위 있으면 채움 비율 `1-(1-t)^x`, 없으면 증분 `|v|^x·dx/폭`(Spin:270-282, 565-568) |
+
+**값 형식.** 따옴표 없는 숫자 토큰 `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`이다. 지금 지정자 문법(`Specifiers.Parse`)은 따옴표 문자열과 1–2^31−1 정수만 받으므로(`Specifiers.cs:806-815, 893-907` — 0·음수·소수는 RMC2000) CU1b가 이 토큰을 더한다(헤더 파서·Clang 두 앞단이 같은 함수를 쓴다). 정수 필드는 소수·지수 없는 정수이고 그 필드 형식 범위 안이어야 한다. 실수 필드는 소수·지수를 받고 접미(`f`)는 없다. UE UHT는 부호·숫자·점만 받고(`Utils/UhtFCString.cs:207-234`) 필드 형식은 보지 않는다 — Rocks는 형식 범위까지 본다.
+
+**Float32 반올림.** `Float32` 필드의 한정자 값은 생성 때 float로 반올림해 저장한다(`Max = 0.1`이면 저장 값은 `0.1f`). 그래야 값 `0.1f`가 `Max`를 넘었다고 판정되지 않는다. 범위 순서 검사(규칙 2)도 반올림한 값으로 한다.
+
+**결합 규칙**(UE 구현 그대로 — NPP:48-81, Spin:996-1009, 1143-1146 — 단 EM-D5):
+1. `SliderMin`이 없으면 `Min`을, `SliderMax`가 없으면 `Max`를 끌기 범위로 쓴다.
+2. `Min > Max`, `SliderMin > SliderMax`, `SliderMin < Min`, `SliderMax > Max`, 그리고 규칙 1로 채운 실효 끌기 범위의 양 끝이 같음은 빌드 오류다(UE는 `>=`를 경고하고 교집합으로 줄인다 — NPP:70, 83).
+3. 끌기는 양 끝이 다 정해졌을 때만 범위 슬라이더다. 한쪽만 있으면 범위 없는 끌기이고 강제 범위는 그대로 지킨다.
+4. 끌기·화살표 커밋은 `Step` 맞춤 → 끌기 범위 → 강제 범위 순이다. 강제 범위가 마지막이라 `Min = 0.3, Step = 1`이어도 결과가 강제 범위 안이다(UE는 자른 뒤 맞춰 범위를 벗어날 수 있다 — Spin:998-1009 뒤 1033-1041). 직접 입력은 강제 범위만 자른다(끌기 범위 밖이어도 받는다).
+5. 강제 범위는 정수·실수 모두 같은 함수 `ClampToEditRange(const FieldEditorMeta&, FieldValue&)`로 자른다(UE float 경로의 `%f` 문자열 왕복 정밀도 손실 — PHI:4231-4238 — 은 따라 하지 않는다). 붙여넣기·여러 대상 커밋·텍스트 가져오기도 같은 함수를 지난다(EM-D4).
+6. 실행 중 쓰기·저장 로드·스크립트 쓰기는 자르지 않는다(UE도 직렬화 경로에 소비처가 없다).
+
+### 2.4 단위
+
+| Rocks | UE 5.8 | 의미 |
+|---|---|---|
+| `Units = "Centimeters"` | `Units`(48회) | 저장 값의 단위. 표시는 편집기 설정이 켜져 있으면 크기에 맞춰 고른 단위다(UE `CalculateDisplayUnit` — `NumericUnitTypeInterface.inl:106-113`) |
+| `Units = "…", FixedUnits` | `ForceUnits`(63회) | 저장·표시 모두 이 단위로 고정(설정과 무관 — `SPropertyEditorNumeric.h:283-290`) |
+
+- 이름은 `DisplayUnit` 열거자 이름이고 대소문자를 구분한다(정규형). UE 엔진 소스는 주로 약어를 대소문자 무시로 쓴다(`Units=cm`·`s`·`deg`·`Hz` — `Runtime/Core/Private/Math/UnitConversion.cpp:690-706`). Rocks는 약어를 받지 않고, 이관 기록(4.5절 `05-Migration.ko.md`)에 약어 → `DisplayUnit` 대응을 둔다. 목록은 UE `EUnit`(`UnitConversion.h:19-97`)과 같되 철자 `Farenheit` → `Fahrenheit`로 바로잡고 `Unspecified`는 두지 않는다(값 없음 = 단위 없음). 대응표는 `DisplayUnit` 선언 주석에 둔다.
+- 저장 값은 늘 `Units` 기준이고, 입력 `"0.5km"`은 저장 단위로 바꿔 쓴다(UE `NumericUnitTypeInterface.inl:58-97`). 강제·끌기 범위 값도 저장 단위다.
+- 붙일 수 있는 필드: 숫자 스칼라와 그 컨테이너, 숫자 struct(모든 리플렉션 멤버가 재귀로 정수·실수인 struct — `Vec3d`·`Rotator` 등). UE UHT도 숫자·struct 필드만 받는다(`Specifiers/UhtDefaultSpecifiers.cs:229-245`). UE는 `ForceUnits`를 검사하지 않는다 — Rocks는 같은 규칙으로 본다.
+- 공간 단위는 UE와 같은 cm·kg·초다(`Core/Math/UnitConversion.h` 머리 주석). 위치·거리 필드는 `Units = "Centimeters"`가 기본 표기다.
+- 단위 환산표·표시 단위 선택·입력 파싱은 Core `Math/DisplayUnit.h`에 두고 숫자 입력 부품(UiToolkit 24장)이 쓴다(4.3절 CU1e). 길이 차원 계수는 기존 `Core/Math/UnitConversion.h` 상수를 쓴다(공용 유틸을 둘로 두지 않는다).
+
+### 2.5 문자열·후보
+
+| Rocks | UE 5.8 | 의미 |
+|---|---|---|
+| `MultiLine` | `MultiLine`(20회) | 여러 줄 입력(Shift+Enter 줄바꿈 — `SPropertyEditorText.cpp:94-118`). 문자열(`Utf8String`) 필드와 그 배열, 그리고 표시 문구 `Text` 필드(값 종류가 생기면 — [현지화](../Localization/README.ko.md) 6.4절)에만 |
+| `Options = "Function"` 또는 `"Type::Function"` | `GetOptions`(21회) | 값 후보 목록 콤보. 앞 형식은 같은 클래스(기반 포함)의 `ROCKS_FUNCTION(Pure)` 인자 없는 멤버 함수, 뒤 형식은 그 타입의 static `ROCKS_FUNCTION(Pure)`이다(UE도 `"Class.Function"` static을 받는다 — `PE/PropertyEditorUtils.cpp:49-58`). 반환은 `Array<String>` 또는 `Array<Name>`(UE `TArray<FString>`·`TArray<FName>` — 같은 파일 45-140행). EditorOnly 함수는 안 된다(EM-D12). String·Name 필드와 그 배열에만. struct 멤버는 static 형식만 쓴다(주인 객체가 없다). 여러 대상이면 후보의 교집합(UE와 같다) |
+
+UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetKeyOptions`·`GetValueOptions`는 미룬다(2.10절).
+
+### 2.6 객체·클래스 필터
+
+`ObjectRef`·`WeakObjectRef`·`SoftObjectRef`·`ClassRef` 필드(ValueKind `ObjectReference`·`WeakObjectReference`·`SoftObjectReference`·`ClassReference`), `AssetId` 필드(자산 선택 목록의 자산 타입 필터), `InstancedStruct` 필드(struct 선택 목록 — 이름은 struct 타입, UE `BaseStruct`·`ExcludeBaseStruct`)와 그 컨테이너에 쓴다. Map은 값에만 쓰고 키 필터는 미룬다(2.10절). 소프트 클래스 참조 형식은 아직 없다.
+
+| Rocks | UE 5.8 | 의미 |
+|---|---|---|
+| `AllowedTypes = "A,B"` | `AllowedClasses`(65회) | 선택 목록을 이 타입과 파생으로 좁힌다. interface면 구현 클래스 전체(UE와 같다 — `PropertyCustomizationHelpers.cpp:1244-1290`) |
+| `ExcludedTypes = "A,B"` | `DisallowedClasses`(14회) | 이 타입과 파생을 뺀다 |
+| `MustImplement = "IFoo"` | `MustImplement`(10회) | `ROCKS_INTERFACE`를 구현한 클래스만 |
+| `AllowAbstract` | `AllowAbstract`(15회) | 클래스 선택에 Abstract 클래스도 보인다. ClassRef 계열에만 |
+| `NoClear` | `NoClear` 지정자(31회) | None으로 비울 수 없다 |
+
+- 이름은 리플렉션 타입 이름(타입 도구 이름 또는 C++ 정규 이름)이고 MetaCompiler가 TypeId로 푼다. 못 풀면 오류(UE는 조용히 건너뛴다). 다른 모듈 타입은 그 모듈이 의존 목록에 있어야 한다.
+- 필드의 기대 타입과 관계가 없는 타입(기대 타입의 파생도 조상도 아닌 클래스)은 오류다.
+- `MetaClass`(38회)는 Rocks `ClassRef<Base>`의 기대 타입이 이미 맡는다(별도 지정자 없음).
+
+### 2.7 컨테이너
+
+| Rocks | UE 5.8 | 의미 |
+|---|---|---|
+| `FixedSize` | `EditFixedSize` 지정자(40회) | 원소 더하기·지우기·복제 없음. Array·Map·Set에만(StaticArray는 이미 고정) |
+| `FixedOrder` | `EditFixedOrder`(16회) | 끌어 옮기기 없음. Array에만 |
+| `NoDuplicate` | `NoElementDuplicate`(4회) | 원소 복제 메뉴 없음 |
+| `ElementTitle = "{name} ({count})"` | `TitleProperty`(25회) | struct 원소(또는 Map struct 값)의 접힌 행 제목. `{멤버 도구 이름}` 자리표시자, 멤버 하나면 `"name"`만 써도 `"{name}"`과 같다(UE도 두 형식 — `UserInterface/PropertyEditor/SPropertyEditorArrayItem.cpp:18-60`). 멤버는 MetaCompiler가 확인한다(UE는 실행 중 "Invalid Title Property!") |
+
+### 2.8 enum
+
+| Rocks | UE 5.8 | 위치 | 의미 |
+|---|---|---|---|
+| `DisplayName`·`Hidden`(있음) | `UMETA(DisplayName)`·`UMETA(Hidden)` | ROCKS_ENUMERATOR | 기존 그대로(`TypeSchema.h:969-979`) |
+| `Help = "…"` | `UMETA(ToolTip)` | ROCKS_ENUMERATOR | 열거자 tooltip(블록 `enumeratorHelp`) |
+| `DisplayName`·`Category`·`Help` | `UENUM(meta=(DisplayName…))` | ROCKS_ENUM | 타입 표시(7.3 (c)) |
+
+`Flags` enum(`EnumFlags::Flags`) 필드는 Inspector가 체크 목록으로 보인다(UE `Bitmask`+`BitmaskEnum` — `SPropertyEditorNumeric.h:61-140`). Rocks는 enum 형식이 이미 플래그임을 알므로 필드 지정자가 필요 없다. 정수 필드에 enum 마스크를 씌우는 UE 방식(`Bitmask` 12회)은 두지 않는다 — Flags enum 필드를 쓴다.
+
+### 2.9 타입 단위
+
+UiToolkit 7.3 (c)·(e) 그대로다: CLASS·STRUCT·ENUM의 `DisplayName`·`Category`·`Help`, CLASS의 `HideCategories`·`ShowCategories`·`AutoExpandCategories`·`AutoCollapseCategories`·`PrioritizeCategories`(UE 병합 규칙 `Types/UhtClass.cs:919-941, 1349-1380`), `HiddenInPicker`(UE `HideDropdown`), `NotPlaceable`(WorldOnly 클래스, 상속). 상속하지 않는 것: `DisplayName`·`Category`·`Help`.
+
+### 2.10 미룸
+
+| UE 5.8 키(빈도) | 판단 |
+|---|---|
+| `DisplayPriority`(23) | `DisplayAfter`와 기반 우선 선언 순서로 충분하다. 소비처 요구 때 |
+| `LinearDeltaSensitivity`(5)·`Multiple`(4)·`ArrayClamp`(1)·`NoSpinbox`(8)·`WheelStep`·`MaxFractionalDigits`(0) | 숫자 입력 부품 요구 때 |
+| `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`HintText` | 사용 0–소수. 문자열 검증은 리플렉션 `Validate` hook이 맡는다 |
+| `GetKeyOptions`·`GetValueOptions`·`ReadOnlyKeys`·`ForceInlineRow`, Map 키의 범위·단위·타입 필터 | Map 편집 소비처 때(2.3·2.6절 지정자는 Map 값에만 적용된다) |
+| `ExactClass`(2)·`ShowTreeView`·`BlueprintBaseOnly`·`OnlyPlaceable`·`DisplayThumbnail`(8)·`ThumbnailSize`·`GetAssetFilter`·`GetClassFilter` | 선택 목록 부품 때 |
+| `ValidEnumValues`·`InvalidEnumValues`(2)·`GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 필드별 enum 거름 요구 때 |
+| `ShowInnerProperties`·`EditInline`·`Instanced` | 인라인 객체 편집(Instanced subobject)은 Prefab 선언 subobject가 맡는다 |
+| 경로 struct 메타(`ContentDir`·`RelativePath`·`FilePathFilter`·`LongPackageName`) | 경로 선택 struct를 설계할 때 |
+| `ConsoleVariable` | CVar와 설정 struct 동기화는 CVar 설계 몫 |
+| `DeprecatedProperty`·`DeprecationMessage` | Rocks 필드 폐기는 안정 ID `ids retire`로 한다 |
+| `ConfigRestartRequired` | Rocks `RestartRequired` 지정자가 이미 있다(`Specifiers.cs:365`) |
+| `ExposeOnSpawn`·`Interp` | spawn 인자·애니메이션 트랙 설계 몫 |

@@ -1,0 +1,73 @@
+## 4. 검증·단계·시험
+
+### 4.1 MetaCompiler 진단
+
+MetaCompiler(헤더 파서·Clang 둘 다 — 지정자 해석은 `Specifiers.cs` 공용)가 빌드 때 막는다. 번호는 RMC3401–3418이다(RMC3400은 이미 메타 shadow 차이 진단이다 — `Rocks.Build.Cli/MetadataRunner.cs:400`. 대역을 나눠 쓴다). 플래그 지정자에 값을 준 경우(`NoReset=false`)는 지금 지정자 문법이 RMC2000으로 거부한다(`Specifiers.cs:370-371`).
+
+| 코드 | 조건 |
+|---|---|
+| RMC3401 | 노출 조합: `Edit`+`DisplayOnly`, 노출 없이 `EditScope`, 노출 없는 필드에 2.1절 노출 필요 지정자 |
+| RMC3402 | `EditScope` 위치(7.3 (a) — WorldOnly·Widget 클래스 필드와 struct 멤버만, Atomic struct 멤버 불가, 바깥·안 모순) |
+| RMC3403 | 엔진 모듈의 노출 필드에 `Category` 없음(모듈 종류는 1.6절 입력) |
+| RMC3404 | 문자열 규칙(1.2절 — UTF-8·제어 문자·한도) |
+| RMC3405 | 범주 경로 문법(빈 마디·앞뒤 공백·한도), 한 클래스 안 대소문자만 다른 경로(7.3 (d)) |
+| RMC3406 | 숫자 한정자 값: 숫자 토큰 형식(2.3절), 정수 필드에 소수·지수, 필드 형식 범위 밖, `Step`·`SliderExponent` ≤ 0 |
+| RMC3407 | 숫자 범위 순서: `Min > Max`, `SliderMin > SliderMax`, 끌기 범위가 강제 범위 밖(EM-D5), 실효 끌기 범위 양 끝이 같음(Float32는 반올림한 값으로) |
+| RMC3408 | 지정자가 그 필드 종류에 맞지 않음(숫자 지정자를 문자열에, `NoAlpha`를 색이 아닌 필드에 등 — 2장 각 표의 "에만") |
+| RMC3409 | `Units`: 모르는 단위 이름, 숫자가 아닌 필드, `FixedUnits`만 있고 `Units` 없음 |
+| RMC3410 | 편집 조건 구문 오류(3.2절 — 위치·기대 토큰) |
+| RMC3411 | 편집 조건 이름: 모르는 필드·함수·enum·열거자, 함수가 Pure·무인자·bool이 아님·EditorOnly(EM-D12), struct 식의 멤버 함수 호출(static만) |
+| RMC3412 | 편집 조건 형식 규칙(3.2절 표 — 비트 시험 결과의 비교 포함), 표 길이 한도 |
+| RMC3413 | `InlineToggle`: bool이 아님, `Edit`이 아님, 참조하는 `EnableIf` 없음, `EditScope` 불일치 |
+| RMC3414 | `Options`: 함수 없음·Pure 아님·인자 있음·반환 형식·EditorOnly, String·Name이 아닌 필드, struct 멤버의 멤버 함수 형식 |
+| RMC3415 | `AllowedTypes`·`ExcludedTypes`·`MustImplement`: 못 푼 이름, interface가 아님(`MustImplement`), 기대 타입과 무관한 타입, 대상이 아닌 필드(2.6절 — 참조·AssetId·InstancedStruct), InstancedStruct에 클래스 이름 |
+| RMC3416 | `ElementTitle`: 원소가 struct가 아님, 모르는 멤버, 자리표시자 문법 |
+| RMC3417 | `DisplayAfter`: 모르는 필드·자기 자신·순환·다른 범주 |
+| RMC3418 | 타입 단위 지정자(7.3 (e)): 범주 목록 문법, `NotPlaceable`이 WorldOnly가 아님, `PrioritizeCategories` 등 지정자 위치 |
+
+엔진 모듈 표시 문자열의 언어(영어)는 MetaCompiler가 아니라 정책 검사가 본다(1.2절 — 모듈 종류를 정책이 안다).
+
+### 4.2 소비 API
+
+편집 메타를 읽는 곳은 아래 함수로 모은다(소비처가 블록을 직접 해석하지 않게).
+
+| 함수 | 위치 | 일 |
+|---|---|---|
+| `EditorMetaOf(const FieldSchema&)` 등 | MetaSchema | 블록 포인터(편집 데이터가 꺼진 빌드는 null) |
+| `EffectiveSliderRange(const FieldEditorMeta&)` | MetaSchema | 2.3절 결합 규칙 1·3(끌기 범위·범위 모드) |
+| `ClampToEditRange(const FieldEditorMeta&, FieldValue&)` | ObjectRuntime | 2.3절 규칙 5 — 편집기 쓰기 경로 공용 |
+| `EvaluateEditCondition(...)` | ObjectRuntime | 3.4절 |
+| `CallEditOptions(...)` | ObjectRuntime | `Options` 함수 호출·교집합(2.5절) |
+| `DefaultDisplayName(StringView)` | MetaSchema | 1.4절 |
+| `EditorMetaText(...)` | MetaSchema | 1.3절 표시 문자열 조회(LZ5에서 Text로) |
+| `DisplayUnit` 이름·환산·표시 단위 선택·입력 파싱 | Core `Math/DisplayUnit.h` | 2.4절 |
+| 범주 경로 나누기·병합(Hide/Show/AutoExpand) | MetaSchema | 7.3 (d)·(e) |
+
+편집기 쓰기 경로의 편집 위치 거부(7.3 (a) "강제 위치" 1항)와 저장 검증(2항)은 Prefab·Inspector 단계(PF·ST6)가 이 API로 넣는다.
+
+### 4.3 단계
+
+| 단계 | 내용 | 완료 조건 |
+|---|---|---|
+| CU1a | 블록 구조체(1.1절)·`DisplayUnit`(Core)·`DefaultDisplayName`·`EditorMetaText`. 스키마 포인터 3개, 등록 깊은 복사·형식·의미 검사, 상속 필드 깊은 대조. 필드 `category`·`assetBundles`를 블록으로 옮기고 쓰는 곳을 고친다. descriptor schema 버전을 올려 블록·함수 정보를 싣는다(1.5절). MetaCompiler 모듈 종류 입력(1.6절). 생성 코드가 `#if ROCKS_WITH_EDITOR_DATA` 블록을 낸다(지금 있는 `Category`만 채워) | 기존 시험 전부 통과, 편집 데이터 끈 빌드(Game Shipping)에서 블록 null, 등록 복사·형식·의미 오류 시험, 다른 모듈 기반 필드 참조 시험 |
+| CU1b | 지정자 숫자 토큰(2.3절 — `Specifiers.Parse`). 필드 지정자 파싱·검증·생성: 노출·편집 위치·표시(2.1·2.2)·숫자 범위(2.3)·단위(2.4)·문자열·후보(2.5)·객체 필터(2.6)·컨테이너(2.7)·enum 열거자 `Help`(2.8). RMC3401–3409·3414–3417. 문자열 규칙 좁힘(fixture 고침). 설정 스키마 `help`와 콘솔 설정 도움말 우선순위(1.1절). 영어 정책 검사. `ExclusiveMin`·`ExclusiveMax`(AppInfo 13장은 개정 6에서 이 철자로 맞췄다 — EM-D13) | 지정자마다 양성·음성·golden 시험(4.4절) |
+| CU1c | 편집 조건: 파서·형식 검사·후위 표 생성(RMC3410–3413), `EvaluateEditCondition`, 인라인 토글 규칙 | 문법·형식 표의 칸마다 양성·음성, 평가 시험(여러 대상·Indeterminate·실패 로그) |
+| CU1d | 타입 단위(2.9 — 7.3 (c)·(e)) RMC3418, 범주 병합 함수 | 병합 규칙 시험(UE `UhtClass.cs` 규칙 대조) |
+| CU1e | 소비 API 나머지: `ClampToEditRange`·`CallEditOptions`·`EffectiveSliderRange`, `DisplayUnit` 환산·표시 단위 선택·입력 파싱, `CheckEditDefaults`(4.4절) | 함수마다 시험 — 정수·실수·경계·단위 왕복 |
+| CU1f | 엔진 필드 이관(4.5절) | 모듈별 커밋, 이관 뒤 그 모듈 시험·Strata self-test |
+
+리뷰어는 단계마다 한 명이다. CU1a–CU1c가 Strata ST6의 선행이다(SP-RF3).
+
+### 4.4 시험
+
+- **MetaCompiler:** `Rocks.ToolTests`의 meta 시험에 지정자마다 양성(생성 블록 golden)·음성(진단 코드·위치) 사례. 편집 조건은 3.2절 표의 칸마다 하나 이상. 헤더 파서 모드와 Clang 모드가 같은 결과(기존 shadow 비교 경로).
+- **런타임:** 블록 등록 복사·null 빌드, 기본 표시 이름 표(1.4절 예 전부와 `_`·숫자·머리글자 경계), 숫자 범위 결합 규칙 표(UE NPP 규칙 1–4를 칸마다), `ClampToEditRange`(정수 8종·실수·NaN 거부), 편집 조건 평가, 단위 환산 왕복(UE `UnitConversion.cpp` 계수와 대조).
+- **기본값과 범위:** 필드 기본값은 생성자·멤버 초기화가 정하므로 MetaCompiler가 모른다(헤더 앞단은 정수 상수 식만 평가한다 — `HeaderFrontEnd.cs:233`). 그래서 실행 중 검사다: `CheckEditDefaults(TypeRegistry&)`가 등록된 타입마다 클래스 기본값 레코드(struct는 기본 생성 값)를 읽어 강제 범위 밖 기본값을 진단으로 돌려준다(CU1e). EngineTests 시험 하나가 엔진 모듈 타입 전부에 돌려 위반이 없음을 단언한다(이관한 모듈의 실수를 잡는다).
+
+### 4.5 엔진 필드 이관
+
+`ROCKS_PROPERTY` 4682개 중 편집 노출 표시가 0이다(2026-12-04 확인). 이관은 UE 대응 클래스의 `UPROPERTY` 지정자·meta를 옮기는 일이다.
+
+- **순서:** World(Actor·Component·SceneComponent·Level) → WorldIntegration 컴포넌트(메시·광원·카메라·환경) → Physics(Body·형상·이동) → Audio → 나머지 엔진 모듈 → 설정 struct(프로젝트 설정 창). 모듈 하나가 커밋 하나다.
+- **원칙:** UE 대응 필드가 있으면 그 지정자·meta를 2장 대응표로 옮긴다(UE 근거 파일·행은 필드 주석이 아니라 이관 기록 표 `05-Migration.ko.md`에 모듈별로 남긴다 — CU1f 첫 커밋이 만든다). 대응이 없는 Rocks 고유 필드는 같은 모듈의 비슷한 필드 규칙을 따르고 표에 "Rocks 고유"로 적는다. 엔진 상태 장부 필드(`components`·`entityGuid` 등 — `ReadOnly`·구조 명령으로만 바뀌는 것)는 노출하지 않거나 `DisplayOnly`다(UE `VisibleAnywhere`와 같은 쓰임).
+- 담당: World·WorldIntegration·설정은 rocks-e8, 그 밖의 모듈은 모듈 담당 세션이 같은 표를 따른다(담당이 없으면 rocks-e8).
