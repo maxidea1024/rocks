@@ -7,6 +7,7 @@
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.generated.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.h>
 #include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
@@ -32,6 +33,8 @@
 #include <MaterialSchema/Nodes/Outputs/MaterialCacheAttribute.generated.h>
 #include <MaterialSchema/Nodes/Outputs/MaterialCacheOutputProperties.generated.h>
 #include <MaterialSchema/Nodes/Particles/DynamicParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
 #include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectFromCollectionProperties.generated.h>
@@ -62,6 +65,84 @@ constexpr StringView OperatorLetters[OperatorLetterInputs] = {
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
     "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
 };
+
+// Operator 입력 표시 이름 "Input <n>"(UE GetInputName — n은 1부터)의 접두와 칸 길이다. 칸은
+// 접두 + MaxPinsPerNode 10진 자릿수를 담는다.
+constexpr StringView OperatorInputDisplayPrefix = "Input ";
+constexpr usize OperatorInputDisplayBytes = 12;
+static_assert(nodegraph::MaxPinsPerNode <= 99999,
+              "Operator input display names must fit in OperatorInputDisplayBytes");
+
+// 입력 번호(0부터)마다 "Input <번호 + 1>" 글자다. 표시 이름은 핀 목록보다 오래 사는 data를
+// 가리켜야 해서(NodeGraph 6.2절) 번역 단위 상수로 만든다(19.13.3절 MS10).
+struct OperatorInputDisplayTable {
+    char text[nodegraph::MaxPinsPerNode][OperatorInputDisplayBytes];
+    uint8 length[nodegraph::MaxPinsPerNode];
+};
+
+constexpr OperatorInputDisplayTable MakeOperatorInputDisplayTable() noexcept {
+    OperatorInputDisplayTable table{};
+    for (usize index = 0; index < nodegraph::MaxPinsPerNode; ++index) {
+        usize length = 0;
+        for (; length < OperatorInputDisplayPrefix.ByteCount(); ++length) {
+            table.text[index][length] = OperatorInputDisplayPrefix.Data()[length];
+        }
+
+        char digits[OperatorInputDisplayBytes] = {};
+        usize count = 0;
+        usize number = index + 1;
+        do {
+            digits[count++] = static_cast<char>('0' + number % DecimalBase);
+            number /= DecimalBase;
+        } while (number != 0);
+
+        while (count > 0) {
+            table.text[index][length++] = digits[--count];
+        }
+
+        table.length[index] = static_cast<uint8>(length);
+    }
+
+    return table;
+}
+
+constexpr OperatorInputDisplayTable OperatorInputDisplayNames = MakeOperatorInputDisplayTable();
+
+// world 위치 입력의 UE 표시 이름이다(UE GetWorldPositionInputName, MaterialShared.cpp:6305).
+constexpr StringView AbsoluteWorldPositionDisplay = "World Position";
+constexpr StringView CameraRelativeWorldPositionDisplay = "Translated World Position";
+
+// 장면 입력 모드의 UE 열거 이름이다(UE EMaterialSceneAttributeInputMode — GetNameStringByValue).
+constexpr StringView SceneInputCoordinatesDisplay = "Coordinates";
+constexpr StringView SceneInputOffsetFractionDisplay = "OffsetFraction";
+
+// SurfaceFromShadingModel의 ShadingModel 입력 키다(정적 핀 — SurfaceNodes.cpp).
+constexpr StringView ShadingModelInputKey = "ShadingModel";
+
+// SurfaceFromShadingModel 입력 8·9·10·17·18의 UE 표시 이름이다(UE
+// UMaterialExpressionSubstrateShadingModels::GetInputName,
+// MaterialExpressionSubstrate.cpp:442–527).
+struct ShadingModelInputNames {
+    StringView subsurfaceColor;
+    StringView clearCoat;
+    StringView clearCoatRoughness;
+    StringView clearCoatNormal;
+    StringView customTangent;
+};
+
+constexpr ShadingModelInputNames ConnectedShadingModelNames = {
+    "Subsurface Color", "Custom0", "Custom1", "Unused", "Custom Tangent"};
+constexpr ShadingModelInputNames DefaultShadingModelNames = {"Subsurface Color", "Unused", "Unused",
+                                                             "Unused", "Custom Tangent"};
+constexpr ShadingModelInputNames ClothShadingModelNames = {"Fuzz Color", "Fuzz Amount", "Unused",
+                                                           "Unused", "Custom Tangent"};
+constexpr ShadingModelInputNames EyeShadingModelNames = {
+    "Subsurface Color", "Iris Mask", "Iris Distance", "Iris Normal", "Iris Tangent"};
+constexpr ShadingModelInputNames HairShadingModelNames = {"Subsurface Color", "Backlit", "Unused",
+                                                          "Unused", "Custom Tangent"};
+constexpr ShadingModelInputNames ClearCoatShadingModelNames = {
+    "Subsurface Color", "Clear Coat", "Clear Coat Roughness", "Clear Coat Bottom Normal",
+    "Custom Tangent"};
 
 // DynamicParameter의 성분 출력 수와 기본 출력 이름이다(UE 생성자 ParamNames).
 constexpr usize DynamicParameterOutputs = 4;
@@ -343,6 +424,146 @@ Result<void> AddTextureSampleMipPins(const DynamicPinsInput& input, PinList& out
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
+Result<void> SetWorldPositionDisplayName(const DynamicPinsInput& input, PinList& out,
+                                         const TypeSchema& schema, StringView pinKey) noexcept {
+    SystemAllocator scratch;
+    auto reader = Open(scratch, input, schema);
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    auto origin = reader.Value().ReadInteger("worldPositionOriginType",
+                                             static_cast<int64>(PositionOrigin::Absolute));
+    if (!origin) {
+        return Result<void>::Failure(origin.Error());
+    }
+
+    StringView display;
+    switch (static_cast<PositionOrigin>(origin.Value())) {
+    case PositionOrigin::Absolute:
+        display = AbsoluteWorldPositionDisplay;
+        break;
+    case PositionOrigin::CameraRelative:
+        display = CameraRelativeWorldPositionDisplay;
+        break;
+    default:
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto key = Intern(input.names, pinKey);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    return out.SetDisplayName(key.Value(), display);
+}
+
+Result<void> SetSceneInputDisplayName(const DynamicPinsInput& input, PinList& out,
+                                      const TypeSchema& schema) noexcept {
+    SystemAllocator scratch;
+    auto reader = Open(scratch, input, schema);
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    auto mode = reader.Value().ReadInteger(
+        "inputMode", static_cast<int64>(SceneAttributeInputMode::Coordinates));
+    if (!mode) {
+        return Result<void>::Failure(mode.Error());
+    }
+
+    StringView display;
+    switch (static_cast<SceneAttributeInputMode>(mode.Value())) {
+    case SceneAttributeInputMode::Coordinates:
+        display = SceneInputCoordinatesDisplay;
+        break;
+    case SceneAttributeInputMode::OffsetFraction:
+        display = SceneInputOffsetFractionDisplay;
+        break;
+    default:
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto key = Intern(input.names, "Input");
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    return out.SetDisplayName(key.Value(), display);
+}
+
+Result<void> SurfaceFromShadingModelDisplayNames(const DynamicPinsInput& input,
+                                                 PinList& out) noexcept {
+    // UE는 ShadingModel 입력의 연결(IsConnected — 직접 연결)과 ShadingModelOverride로 정한다.
+    auto shadingModelKey = Intern(input.names, ShadingModelInputKey);
+    if (!shadingModelKey) {
+        return Result<void>::Failure(shadingModelKey.Error());
+    }
+
+    bool connected = false;
+    for (const nodegraph::GraphEdge& edge : input.graph.edges) {
+        connected =
+            connected || (edge.toNode == input.node.id && edge.toPin == shadingModelKey.Value());
+    }
+
+    const ShadingModelInputNames* names = &ConnectedShadingModelNames;
+    if (!connected) {
+        SystemAllocator scratch;
+        auto reader =
+            Open(scratch, input, GeneratedType<SurfaceFromShadingModelProperties>::Schema());
+        if (!reader) {
+            return Result<void>::Failure(reader.Error());
+        }
+
+        auto preset = reader.Value().ReadInteger(
+            "shadingModelOverride", static_cast<int64>(ShadingModelPreset::DefaultLit));
+        if (!preset) {
+            return Result<void>::Failure(preset.Error());
+        }
+
+        switch (static_cast<ShadingModelPreset>(preset.Value())) {
+        case ShadingModelPreset::Cloth:
+            names = &ClothShadingModelNames;
+            break;
+        case ShadingModelPreset::Eye:
+            names = &EyeShadingModelNames;
+            break;
+        case ShadingModelPreset::Hair:
+            names = &HairShadingModelNames;
+            break;
+        case ShadingModelPreset::ClearCoat:
+            names = &ClearCoatShadingModelNames;
+            break;
+        default:
+            names = &DefaultShadingModelNames;
+            break;
+        }
+    }
+
+    const struct {
+        StringView key;
+        StringView display;
+    } renames[] = {
+        {"SubSurfaceColor", names->subsurfaceColor},
+        {"ClearCoat", names->clearCoat},
+        {"ClearCoatRoughness", names->clearCoatRoughness},
+        {"ClearCoatNormal", names->clearCoatNormal},
+        {"CustomTangent", names->customTangent},
+    };
+    for (const auto& rename : renames) {
+        auto key = Intern(input.names, rename.key);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        if (auto renamed = out.SetDisplayName(key.Value(), rename.display); !renamed) {
+            return renamed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AddSparseVolumeTextureMipPins(const DynamicPinsInput& input, PinList& out,
                                            const TypeSchema& schema) noexcept {
     // UE UMaterialExpressionSparseVolumeTextureSample::GetInputName의 이름도 텍스처 샘플과 같다.
@@ -351,6 +572,11 @@ Result<void> AddSparseVolumeTextureMipPins(const DynamicPinsInput& input, PinLis
 
 Result<void> AddRuntimeVirtualTextureMipPins(const DynamicPinsInput& input, PinList& out,
                                              const TypeSchema& schema) noexcept {
+    // UE UMaterialExpressionRuntimeVirtualTextureSample::GetInputName 1번(world 위치)이다.
+    if (auto renamed = SetWorldPositionDisplayName(input, out, schema, "WorldPosition"); !renamed) {
+        return renamed;
+    }
+
     SystemAllocator scratch;
     auto reader = Open(scratch, input, schema);
     if (!reader) {
@@ -619,8 +845,7 @@ Result<void> ConvertDynamicPins(const DynamicPinsInput& input, PinList& out) noe
 
 Result<void> OperatorDynamicPins(const DynamicPinsInput& input, PinList& out) noexcept {
     // UE UMaterialExpressionOperator::GetInputName: A–Z, 그 뒤는 "Input <n>". Rocks는 27번째부터
-    // 키 Input<n>(1부터)이고 표시 이름은 비운다(동적 표시 이름은 정적 data나 속성 바이트만
-    // 가리킨다).
+    // 키 Input<n>(1부터)이고 표시 이름은 UE와 같은 "Input <n>"(정적 표, 19.13.3절 MS10)이다.
     SystemAllocator scratch;
     auto reader = Open(scratch, input, GeneratedType<OperatorProperties>::Schema());
     if (!reader) {
@@ -641,7 +866,9 @@ Result<void> OperatorDynamicPins(const DynamicPinsInput& input, PinList& out) no
             return Result<void>::Failure(key.Error());
         }
 
-        const StringView display = lettered ? OperatorLetters[index] : StringView();
+        const StringView display = lettered ? OperatorLetters[index]
+                                            : StringView(OperatorInputDisplayNames.text[index],
+                                                         OperatorInputDisplayNames.length[index]);
         if (auto added = AddInput(out, key.Value(), MaterialPinType::Numeric, display); !added) {
             return added;
         }

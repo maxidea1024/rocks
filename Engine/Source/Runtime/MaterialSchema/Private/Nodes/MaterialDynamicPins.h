@@ -22,8 +22,45 @@
 // - 함수 호출 입출력은 "P_<함수 입출력 노드 id 32자 hex>", 속성 Get/Set은 "A_<속성 id 32자 hex>"다.
 // - 그 밖은 UE 입력 멤버 이름이다(MipValue·CoordinatesDX 등).
 //
-// 표시 이름은 정적 문자열이나 노드 속성 바이트를 가리킨다(NodeGraph 6.2절).
+// 표시 이름은 정적 문자열이나 노드 속성 바이트를 가리킨다(NodeGraph 6.2절). UE가 속성·연결에 따라
+// 바꾸는 정적 핀 표시 이름은 PinList::SetDisplayName으로 바꾼다(19.13.3절 MS10).
 namespace rocks::material::detail {
+
+// world 위치 입력(키 pinKey)의 표시 이름을 worldPositionOriginType으로 정한다(UE
+// GetWorldPositionInputName — Absolute "World Position", CameraRelative "Translated World
+// Position"). 값이 열거 밖이면 InvalidArgument다.
+Result<void> SetWorldPositionDisplayName(const nodegraph::DynamicPinsInput& input,
+                                         nodegraph::PinList& out, const TypeSchema& schema,
+                                         StringView pinKey) noexcept;
+
+// 장면 노드 Input의 표시 이름을 inputMode 열거 이름으로 정한다(UE SceneDepth·SceneColor·
+// SceneDepthWithoutWater::GetInputName). 값이 열거 밖이면 InvalidArgument다.
+Result<void> SetSceneInputDisplayName(const nodegraph::DynamicPinsInput& input,
+                                      nodegraph::PinList& out, const TypeSchema& schema) noexcept;
+
+// SurfaceFromShadingModel 입력 8·9·10·17·18의 표시 이름이다(UE
+// UMaterialExpressionSubstrateShadingModels::GetInputName — ShadingModel
+// 연결·shadingModelOverride).
+Result<void> SurfaceFromShadingModelDisplayNames(const nodegraph::DynamicPinsInput& input,
+                                                 nodegraph::PinList& out) noexcept;
+
+template <class P>
+Result<void> PositionDisplayNames(const nodegraph::DynamicPinsInput& input,
+                                  nodegraph::PinList& out) noexcept {
+    return SetWorldPositionDisplayName(input, out, GeneratedType<P>::Schema(), "Position");
+}
+
+template <class P>
+Result<void> WorldPositionDisplayNames(const nodegraph::DynamicPinsInput& input,
+                                       nodegraph::PinList& out) noexcept {
+    return SetWorldPositionDisplayName(input, out, GeneratedType<P>::Schema(), "WorldPosition");
+}
+
+template <class P>
+Result<void> SceneInputDisplayNames(const nodegraph::DynamicPinsInput& input,
+                                    nodegraph::PinList& out) noexcept {
+    return SetSceneInputDisplayName(input, out, GeneratedType<P>::Schema());
+}
 
 // 텍스처 샘플 노드의 mip 입력이다(UE UMaterialExpressionTextureSample::GetInput — MipValueMode가
 // MipLevel·MipBias면 MipValue, Derivative면 CoordinatesDX·CoordinatesDY).

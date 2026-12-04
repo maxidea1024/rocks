@@ -287,8 +287,8 @@ TEST(MaterialCook_ResolveLayerStack) {
     REQUIRE(scene.SetInstance(4, scene.root, baseUp));
     CHECK(scene.Resolve(scene.instances[4], layers).Error() == ErrorCode::CorruptData);
 
-    // 변형 판정(MS7a 2항): 유효 스택이 부모와 같으면 변형이 아니다 — (a) 아래 같은 링크 자식은
-    // 아니고, (a)는 숨김 때문에 루트와 달라 변형이다. 레이어 노드 없는 루트의 override는 아니다.
+    // 변형 판정(12.11절 MS7c — UE 규칙): 레이어 스택 override는 유효 스택이 부모와 같아도 변형이다.
+    // 같은 스택이면 번역 입력에 넘기지 않는다(루트 셰이더 집합과 같다).
     const Entry sameAsA[] = {{L1}, {L2}, {L3, MaterialLayerLinkState::LinkedToParent, 5, 5, false}};
     const Entry same[] = {{L1}, {L2}, {L3}};
     REQUIRE(scene.SetInstance(5, scene.instances[0], sameAsA));
@@ -300,8 +300,8 @@ TEST(MaterialCook_ResolveLayerStack) {
         return judged ? (judged.Value() ? 1 : 0) : -1;
     };
     CHECK(variant(0) == 1);
-    CHECK(variant(5) == 0);
-    CHECK(variant(6) == 0);
+    CHECK(variant(5) == 1);
+    CHECK(variant(6) == 1);
     REQUIRE(scene.Resolve(scene.instances[5], layers));
     REQUIRE(layers.Size() == 3);
     CHECK(!layers[2].visible);

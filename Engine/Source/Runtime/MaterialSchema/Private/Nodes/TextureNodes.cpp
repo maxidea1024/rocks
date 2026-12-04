@@ -235,7 +235,7 @@ constexpr MaterialPinDefinition SceneTexturePins[] = {
 };
 
 constexpr MaterialPinDefinition SceneColorPins[] = {
-    MaterialInput("Input", MaterialPinType::Numeric, "Input",
+    MaterialInput("Input", MaterialPinType::Numeric, "Coordinates",
                   MaterialPinDefault::Vector2(0.0f, 0.0f)),
     MaterialOutput("RGB", MaterialPinType::Float3, "RGB"),
     MaterialOutput("A", MaterialPinType::Float1, "A"),
@@ -422,6 +422,7 @@ constexpr MaterialNodeDefinition TextureDefinitions[] = {
     MaterialNode("Material.SceneColor")
         .Properties(&GeneratedType<SceneColorProperties>::Schema)
         .Pins(SceneColorPins)
+        .DynamicPins(&SceneInputDisplayNames<SceneColorProperties>)
         .Menu("Scene Color", "Texture", "Texture", "Scene Color.")
         .Features(ToMask(MaterialContextFeature::Scene)),
     MaterialNode("Material.UserSceneTexture")

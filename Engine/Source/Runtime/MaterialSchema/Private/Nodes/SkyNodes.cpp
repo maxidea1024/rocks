@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/Sky/SkyAtmosphereAerialPerspectiveProperties.generated.h>
 #include <MaterialSchema/Nodes/Sky/SkyAtmosphereAerialPerspectiveProperties.h>
@@ -24,7 +25,7 @@ constexpr MaterialPinDefinition SkyAtmosphereLightDirectionPins[] = {
 };
 
 constexpr MaterialPinDefinition SkyAtmosphereLightIlluminancePins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
@@ -40,7 +41,7 @@ constexpr MaterialPinDefinition SkyAtmosphereLightDiskLuminancePins[] = {
 };
 
 constexpr MaterialPinDefinition SkyAtmosphereAerialPerspectivePins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
@@ -72,6 +73,7 @@ constexpr MaterialNodeDefinition SkyDefinitions[] = {
     MaterialNode("Material.SkyAtmosphereLightIlluminance")
         .Properties(&GeneratedType<SkyAtmosphereLightIlluminanceProperties>::Schema)
         .Pins(SkyAtmosphereLightIlluminancePins)
+        .DynamicPins(&WorldPositionDisplayNames<SkyAtmosphereLightIlluminanceProperties>)
         .Menu("Sky Atmosphere Light Illuminance", "Sky", "Sky", "Sky Atmosphere Light Illuminance.")
         .Features(ToMask(MaterialContextFeature::Sky)),
     MaterialNode("Material.SkyAtmosphereLightIlluminanceOnGround")
@@ -89,6 +91,7 @@ constexpr MaterialNodeDefinition SkyDefinitions[] = {
     MaterialNode("Material.SkyAtmosphereAerialPerspective")
         .Properties(&GeneratedType<SkyAtmosphereAerialPerspectiveProperties>::Schema)
         .Pins(SkyAtmosphereAerialPerspectivePins)
+        .DynamicPins(&WorldPositionDisplayNames<SkyAtmosphereAerialPerspectiveProperties>)
         .Menu("SkyAtmosphereAerialPerspective", "Sky", "Sky", "SkyAtmosphereAerialPerspective.")
         .Features(ToMask(MaterialContextFeature::Sky)),
     MaterialNode("Material.SkyAtmosphereDistantLightScatteredLuminance")

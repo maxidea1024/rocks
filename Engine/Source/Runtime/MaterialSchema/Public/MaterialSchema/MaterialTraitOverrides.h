@@ -55,7 +55,7 @@ struct MaterialTraitOverrides {
     // static 변형을 만드는 칸을 덮는가(UE HasOverridenBaseProperties의 11칸 —
     // MaterialInstance.cpp:5170–5191, 9.5절·12.8절 MS3d3). maxWorldPositionOffset·displacement·
     // surfaceCacheSharing·blendable 둘은 값만 덮고 변형을 만들지 않는다. UE는 부모와 값이 다를
-    // 때만 세지만 부모 값 대조는 부모 사슬 평탄화가 생기는 MS6에서 한다.
+    // 때만 세지만 Rocks는 덮으면 센다(12.11절 MS7c — 변형 판정이 인스턴스 자기 데이터만 본다).
     bool HasStaticPermutationOverrides() const noexcept {
         return blendMode.HasValue() || shadingModel.HasValue() || twoSided.HasValue() ||
                thinSurface.HasValue() || ditheredLodTransition.HasValue() ||

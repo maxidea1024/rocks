@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/DistanceFields/DistanceFieldApproxAoProperties.generated.h>
 #include <MaterialSchema/Nodes/DistanceFields/DistanceFieldApproxAoProperties.h>
@@ -16,19 +17,19 @@ namespace rocks::material::detail {
 namespace {
 
 constexpr MaterialPinDefinition DistanceToNearestSurfacePins[] = {
-    MaterialInput("Position", MaterialPinType::Numeric, "Position", {},
+    MaterialInput("Position", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition DistanceFieldGradientPins[] = {
-    MaterialInput("Position", MaterialPinType::Numeric, "Position", {},
+    MaterialInput("Position", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition DistanceFieldApproxAoPins[] = {
-    MaterialInput("Position", MaterialPinType::Numeric, "Position", {},
+    MaterialInput("Position", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialInput("Normal", MaterialPinType::Numeric, "Normal", {}, MaterialPinFlags::HideValue),
     MaterialInput("BaseDistance", MaterialPinType::Numeric, "BaseDistance",
@@ -41,16 +42,19 @@ constexpr MaterialNodeDefinition DistanceFieldsDefinitions[] = {
     MaterialNode("Material.DistanceToNearestSurface")
         .Properties(&GeneratedType<DistanceToNearestSurfaceProperties>::Schema)
         .Pins(DistanceToNearestSurfacePins)
+        .DynamicPins(&PositionDisplayNames<DistanceToNearestSurfaceProperties>)
         .Menu("DistanceToNearestSurface", "Distance Fields", "Utility", "DistanceToNearestSurface.")
         .Features(ToMask(MaterialContextFeature::DistanceField)),
     MaterialNode("Material.DistanceFieldGradient")
         .Properties(&GeneratedType<DistanceFieldGradientProperties>::Schema)
         .Pins(DistanceFieldGradientPins)
+        .DynamicPins(&PositionDisplayNames<DistanceFieldGradientProperties>)
         .Menu("DistanceFieldGradient", "Distance Fields", "Utility", "DistanceFieldGradient.")
         .Features(ToMask(MaterialContextFeature::DistanceField)),
     MaterialNode("Material.DistanceFieldApproxAo")
         .Properties(&GeneratedType<DistanceFieldApproxAoProperties>::Schema)
         .Pins(DistanceFieldApproxAoPins)
+        .DynamicPins(&PositionDisplayNames<DistanceFieldApproxAoProperties>)
         .Menu("DistanceFieldApproxAO", "Distance Fields", "Utility DistanceFieldApproxAO",
               "DistanceFieldApproxAO.")
         .Features(ToMask(MaterialContextFeature::DistanceField)),

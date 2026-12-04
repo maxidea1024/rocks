@@ -44,6 +44,7 @@
 #include <MaterialSchema/Nodes/VirtualTexture/RuntimeVirtualTextureSampleProperties.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -154,6 +155,56 @@ Result<void> CollectDynamicPins(PinEnv& env, StringView type, const Array<uint8>
     return definition->dynamicPins(input, out);
 }
 
+// type 노드의 정적 핀 뒤에 동적 핀을 계산한다(NodeTypeRegistry::CollectPins와 같은 순서 — 동적
+// 핀 함수가 정적 핀 표시 이름을 바꿀 수 있다, 19.13.3절 MS10). staticCount는 정적 핀 수다.
+Result<void> CollectAllPins(PinEnv& env, StringView type, const Array<uint8>& bytes,
+                            NodeFixture& fixture, nodegraph::PinList& out,
+                            usize& staticCount) noexcept {
+    const MaterialNodeDefinition* definition = FindDefinition(type);
+    if (definition == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    for (const MaterialPinDefinition& pin : definition->pins) {
+        const Name key = env.Intern(pin.key);
+        const nodegraph::PinTypeId pinType = ToPinTypeId(pin.type);
+        const nodegraph::PinDescriptor descriptor =
+            pin.direction == nodegraph::PinDirection::Input
+                ? nodegraph::InputPin(key, pinType, pin.displayName)
+                : nodegraph::OutputPin(key, pinType, pin.displayName);
+        if (auto added = out.Add(descriptor); !added) {
+            return added;
+        }
+    }
+
+    staticCount = definition->pins.Size();
+    return CollectDynamicPins(env, type, bytes, fixture, out);
+}
+
+// key인 핀의 표시 이름이다(없으면 MissingPinDisplay).
+constexpr StringView MissingPinDisplay = "<missing>";
+
+StringView DisplayOf(PinEnv& env, const nodegraph::PinList& pins, StringView key) noexcept {
+    const nodegraph::PinDescriptor* pin = pins.Find(env.Intern(key));
+    return pin != nullptr ? pin->displayName : MissingPinDisplay;
+}
+
+// type 정의의 key 정적 핀 표시 이름이다(없으면 MissingPinDisplay).
+StringView StaticDisplayOf(StringView type, StringView key) noexcept {
+    const MaterialNodeDefinition* definition = FindDefinition(type);
+    if (definition == nullptr) {
+        return MissingPinDisplay;
+    }
+
+    for (const MaterialPinDefinition& pin : definition->pins) {
+        if (pin.key == key) {
+            return pin.displayName;
+        }
+    }
+
+    return MissingPinDisplay;
+}
+
 // 핀 하나가 (키, 방향, 타입, 표시 이름)인가.
 bool IsPin(PinEnv& env, const nodegraph::PinDescriptor& pin, StringView key,
            nodegraph::PinDirection direction, MaterialPinType type, StringView display) noexcept {
@@ -194,8 +245,8 @@ Array<uint8> IntegerFieldRecord(Allocator& allocator, const TypeSchema& schema, 
     return writer.TakeBytes();
 }
 
-// Operator 시험 입력 수다(문자 A–Z 26개를 넘겨 Input<n> 키까지 본다).
-constexpr usize OperatorTestInputs = 28;
+// Operator 시험 입력 수다(문자 A–Z 26개를 넘겨 Input<n> 키와 세 자리 번호까지 본다).
+constexpr usize OperatorTestInputs = 100;
 
 } // namespace
 
@@ -278,18 +329,19 @@ TEST(MaterialDynamicPins_RuntimeVirtualTextureMipInputs) {
     RuntimeVirtualTextureSampleProperties properties;
     properties.mipValueMode = RuntimeVirtualTextureMipValueMode::DerivativeWorld;
     nodegraph::PinList pins(env.allocator);
-    REQUIRE(CollectDynamicPins(env, "Material.RuntimeVirtualTextureSample", env.Save(properties),
-                               fixture, pins));
-    REQUIRE(pins.Size() == 2);
-    CHECK(IsPin(env, pins.View()[0], "DDX", In, MaterialPinType::Numeric, "DDX (World)"));
-    CHECK(IsPin(env, pins.View()[1], "DDY", In, MaterialPinType::Numeric, "DDY (World)"));
+    usize first = 0;
+    REQUIRE(CollectAllPins(env, "Material.RuntimeVirtualTextureSample", env.Save(properties),
+                           fixture, pins, first));
+    REQUIRE(pins.Size() == first + 2);
+    CHECK(IsPin(env, pins.View()[first], "DDX", In, MaterialPinType::Numeric, "DDX (World)"));
+    CHECK(IsPin(env, pins.View()[first + 1], "DDY", In, MaterialPinType::Numeric, "DDY (World)"));
 
     properties.mipValueMode = RuntimeVirtualTextureMipValueMode::MipBias;
     nodegraph::PinList bias(env.allocator);
-    REQUIRE(CollectDynamicPins(env, "Material.RuntimeVirtualTextureSample", env.Save(properties),
-                               fixture, bias));
-    REQUIRE(bias.Size() == 1);
-    CHECK(IsPin(env, bias.View()[0], "MipValue", In, MaterialPinType::Numeric, "Mip Bias"));
+    REQUIRE(CollectAllPins(env, "Material.RuntimeVirtualTextureSample", env.Save(properties),
+                           fixture, bias, first));
+    REQUIRE(bias.Size() == first + 1);
+    CHECK(IsPin(env, bias.View()[first], "MipValue", In, MaterialPinType::Numeric, "Mip Bias"));
 }
 
 // 텍스처 객체: 출력 타입이 참조의 기대 클래스를 따른다(비면 Texture2D).
@@ -478,8 +530,11 @@ TEST(MaterialDynamicPins_SwitchOperatorConvert) {
     REQUIRE(operatorPins.Size() == OperatorTestInputs);
     CHECK(IsPin(env, operatorPins.View()[0], "A", In, MaterialPinType::Numeric, "A"));
     CHECK(IsPin(env, operatorPins.View()[25], "Z", In, MaterialPinType::Numeric, "Z"));
-    CHECK(IsPin(env, operatorPins.View()[26], "Input27", In, MaterialPinType::Numeric, ""));
-    CHECK(IsPin(env, operatorPins.View()[27], "Input28", In, MaterialPinType::Numeric, ""));
+    // 27번째부터 UE GetInputName "Input <n>"(19.13.3절 MS10).
+    CHECK(IsPin(env, operatorPins.View()[26], "Input27", In, MaterialPinType::Numeric, "Input 27"));
+    CHECK(IsPin(env, operatorPins.View()[27], "Input28", In, MaterialPinType::Numeric, "Input 28"));
+    CHECK(
+        IsPin(env, operatorPins.View()[99], "Input100", In, MaterialPinType::Numeric, "Input 100"));
 
     ConvertProperties convert(env.allocator);
     ConvertInput vector2;
@@ -762,6 +817,188 @@ TEST(MaterialDynamicPins_LayerStackAndMaterialCache) {
     nodegraph::PinList bad(env.allocator);
     CHECK(CollectDynamicPins(env, "Material.MaterialCacheOutput", env.Save(cache), fixture, bad)
               .Error() == ErrorCode::InvalidArgument);
+}
+
+// MS10(19.13.3절, UXR13): world 위치 입력의 표시 이름이 worldPositionOriginType을 따른다(UE
+// GetWorldPositionInputName). 정의의 표시 이름은 UE 기본(Absolute)이고 키·순서는 그대로다.
+TEST(MaterialDynamicPins_WorldPositionDisplayNames) {
+    PinEnv env;
+    REQUIRE(env.ready);
+    NodeFixture fixture(env.allocator);
+    const struct {
+        StringView type;
+        StringView key;
+    } nodes[] = {
+        {"Material.Noise", "Position"},
+        {"Material.VectorNoise", "Position"},
+        {"Material.DistanceToNearestSurface", "Position"},
+        {"Material.DistanceFieldGradient", "Position"},
+        {"Material.DistanceFieldApproxAo", "Position"},
+        {"Material.SamplePhysicsVectorField", "WorldPosition"},
+        {"Material.SamplePhysicsScalarField", "WorldPosition"},
+        {"Material.SamplePhysicsIntegerField", "WorldPosition"},
+        {"Material.EvaluatePhysicsVectorField", "WorldPosition"},
+        {"Material.EvaluatePhysicsScalarField", "WorldPosition"},
+        {"Material.EvaluatePhysicsIntegerField", "WorldPosition"},
+        {"Material.SkyAtmosphereLightIlluminance", "WorldPosition"},
+        {"Material.SkyAtmosphereAerialPerspective", "WorldPosition"},
+        {"Material.RuntimeVirtualTextureSample", "WorldPosition"},
+        {"Material.RuntimeVirtualTextureSampleParameter", "WorldPosition"},
+    };
+    for (const auto& node : nodes) {
+        const MaterialNodeDefinition* definition = FindDefinition(node.type);
+        REQUIRE(definition != nullptr && definition->propertiesSchema != nullptr);
+        const TypeSchema& schema = definition->propertiesSchema();
+        CHECK(StaticDisplayOf(node.type, node.key) == "World Position");
+
+        nodegraph::PinList absolute(env.allocator);
+        usize count = 0;
+        REQUIRE(CollectAllPins(
+            env, node.type, IntegerFieldRecord(env.allocator, schema, "worldPositionOriginType", 0),
+            fixture, absolute, count));
+        CHECK(DisplayOf(env, absolute, node.key) == "World Position");
+
+        nodegraph::PinList relative(env.allocator);
+        REQUIRE(CollectAllPins(
+            env, node.type, IntegerFieldRecord(env.allocator, schema, "worldPositionOriginType", 1),
+            fixture, relative, count));
+        CHECK(DisplayOf(env, relative, node.key) == "Translated World Position");
+        CHECK(relative.View()[0].key == absolute.View()[0].key);
+
+        nodegraph::PinList unknown(env.allocator);
+        CHECK(CollectAllPins(env, node.type,
+                             IntegerFieldRecord(env.allocator, schema, "worldPositionOriginType",
+                                                UnknownEnumValue),
+                             fixture, unknown, count)
+                  .Error() == ErrorCode::InvalidArgument);
+    }
+}
+
+// MS10: 장면 노드 Input 표시 이름은 inputMode 열거 이름이다(UE GetNameStringByValue).
+TEST(MaterialDynamicPins_SceneInputDisplayNames) {
+    PinEnv env;
+    REQUIRE(env.ready);
+    NodeFixture fixture(env.allocator);
+    const StringView types[] = {"Material.SceneDepth", "Material.SceneColor",
+                                "Material.SceneDepthWithoutWater"};
+    for (StringView type : types) {
+        const MaterialNodeDefinition* definition = FindDefinition(type);
+        REQUIRE(definition != nullptr && definition->propertiesSchema != nullptr);
+        const TypeSchema& schema = definition->propertiesSchema();
+        CHECK(StaticDisplayOf(type, "Input") == "Coordinates");
+
+        nodegraph::PinList coordinates(env.allocator);
+        usize count = 0;
+        REQUIRE(CollectAllPins(env, type, IntegerFieldRecord(env.allocator, schema, "inputMode", 0),
+                               fixture, coordinates, count));
+        CHECK(DisplayOf(env, coordinates, "Input") == "Coordinates");
+
+        nodegraph::PinList offset(env.allocator);
+        REQUIRE(CollectAllPins(env, type, IntegerFieldRecord(env.allocator, schema, "inputMode", 1),
+                               fixture, offset, count));
+        CHECK(DisplayOf(env, offset, "Input") == "OffsetFraction");
+
+        nodegraph::PinList unknown(env.allocator);
+        CHECK(
+            CollectAllPins(env, type,
+                           IntegerFieldRecord(env.allocator, schema, "inputMode", UnknownEnumValue),
+                           fixture, unknown, count)
+                .Error() == ErrorCode::InvalidArgument);
+    }
+}
+
+// SurfaceFromShadingModel에서 이름이 바뀌는 입력 수다(UE 입력 8·9·10·17·18).
+constexpr usize ShadingModelRenamedInputs = 5;
+
+// MS10: SurfaceFromShadingModel 입력 8·9·10·17·18의 표시 이름(UE
+// UMaterialExpressionSubstrateShadingModels::GetInputName — ShadingModel 연결·override).
+TEST(MaterialDynamicPins_ShadingModelDisplayNames) {
+    PinEnv env;
+    REQUIRE(env.ready);
+    NodeFixture fixture(env.allocator);
+    fixture.node.id = Guid{0x5348414445ull, 1};
+    constexpr StringView Type = "Material.SurfaceFromShadingModel";
+    const MaterialNodeDefinition* definition = FindDefinition(Type);
+    REQUIRE(definition != nullptr && definition->propertiesSchema != nullptr);
+    const TypeSchema& schema = definition->propertiesSchema();
+    const StringView keys[ShadingModelRenamedInputs] = {
+        "SubSurfaceColor", "ClearCoat", "ClearCoatRoughness", "ClearCoatNormal", "CustomTangent"};
+    const struct {
+        ShadingModelPreset preset;
+        StringView names[ShadingModelRenamedInputs];
+    } cases[] = {
+        {ShadingModelPreset::DefaultLit,
+         {"Subsurface Color", "Unused", "Unused", "Unused", "Custom Tangent"}},
+        {ShadingModelPreset::Cloth,
+         {"Fuzz Color", "Fuzz Amount", "Unused", "Unused", "Custom Tangent"}},
+        {ShadingModelPreset::Eye,
+         {"Subsurface Color", "Iris Mask", "Iris Distance", "Iris Normal", "Iris Tangent"}},
+        {ShadingModelPreset::Hair,
+         {"Subsurface Color", "Backlit", "Unused", "Unused", "Custom Tangent"}},
+        {ShadingModelPreset::ClearCoat,
+         {"Subsurface Color", "Clear Coat", "Clear Coat Roughness", "Clear Coat Bottom Normal",
+          "Custom Tangent"}},
+        {ShadingModelPreset::Subsurface,
+         {"Subsurface Color", "Unused", "Unused", "Unused", "Custom Tangent"}},
+    };
+
+    // 정의의 표시 이름은 UE 기본 속성(DefaultLit, 미연결)일 때 이름이다.
+    for (usize at = 0; at < ShadingModelRenamedInputs; ++at) {
+        CHECK(StaticDisplayOf(Type, keys[at]) == cases[0].names[at]);
+    }
+
+    for (const auto& item : cases) {
+        nodegraph::PinList pins(env.allocator);
+        usize count = 0;
+        REQUIRE(CollectAllPins(env, Type,
+                               IntegerFieldRecord(env.allocator, schema, "shadingModelOverride",
+                                                  static_cast<int64>(item.preset)),
+                               fixture, pins, count));
+        for (usize at = 0; at < ShadingModelRenamedInputs; ++at) {
+            CHECK(DisplayOf(env, pins, keys[at]) == item.names[at]);
+        }
+    }
+
+    // ShadingModel 입력이 연결되면 override와 상관없이 Custom0·Custom1 이름이다.
+    nodegraph::GraphEdge edge;
+    edge.fromNode = Guid{0x5348414445ull, 2};
+    edge.fromPin = env.Intern("Result");
+    edge.toNode = fixture.node.id;
+    edge.toPin = env.Intern("ShadingModel");
+    REQUIRE(fixture.graph.edges.TryPushBack(edge));
+    const StringView connected[ShadingModelRenamedInputs] = {"Subsurface Color", "Custom0",
+                                                             "Custom1", "Unused", "Custom Tangent"};
+    nodegraph::PinList pins(env.allocator);
+    usize count = 0;
+    REQUIRE(CollectAllPins(env, Type,
+                           IntegerFieldRecord(env.allocator, schema, "shadingModelOverride",
+                                              static_cast<int64>(ShadingModelPreset::Eye)),
+                           fixture, pins, count));
+    for (usize at = 0; at < ShadingModelRenamedInputs; ++at) {
+        CHECK(DisplayOf(env, pins, keys[at]) == connected[at]);
+    }
+
+    // 다른 핀으로 가는 간선은 연결로 보지 않는다.
+    fixture.graph.edges[0].toPin = env.Intern("Opacity");
+    nodegraph::PinList other(env.allocator);
+    REQUIRE(CollectAllPins(env, Type,
+                           IntegerFieldRecord(env.allocator, schema, "shadingModelOverride",
+                                              static_cast<int64>(ShadingModelPreset::Eye)),
+                           fixture, other, count));
+    CHECK(DisplayOf(env, other, "ClearCoat") == "Iris Mask");
+}
+
+// MS10: SetDisplayName은 없는 키에 NotFound이고 목록을 그대로 둔다.
+TEST(MaterialDynamicPins_SetDisplayNameMissingKey) {
+    PinEnv env;
+    REQUIRE(env.ready);
+    nodegraph::PinList pins(env.allocator);
+    REQUIRE(
+        pins.Add(nodegraph::InputPin(env.Intern("A"), ToPinTypeId(MaterialPinType::Numeric), "A")));
+    CHECK(pins.SetDisplayName(env.Intern("B"), "B").Error() == ErrorCode::NotFound);
+    CHECK(pins.View()[0].displayName == "A");
+    REQUIRE(pins.SetDisplayName(env.Intern("A"), "Alpha"));
+    CHECK(pins.View()[0].displayName == "Alpha");
 }
 
 // 정적 핀과의 충돌: 등록표의 CollectPins(정적 + 동적)를 거쳐 사용자 이름이 정적 핀 키와 같으면

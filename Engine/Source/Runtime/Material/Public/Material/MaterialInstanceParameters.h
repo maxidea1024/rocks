@@ -33,10 +33,10 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 //   모른다).
 // 종류가 다른 같은 키 override와 아직 적용하지 않는 종류(TextureCollection·Font·
 // RuntimeVirtualTexture·SparseVolumeTexture·ParameterCollection)의 override는 Warning을 남기고
-// 기본값을 둔다. 쿠킹 안 된 패키지에서 static override(값·변형 trait — 엔진 기본 머티리얼 루트면
-// trait 제외, 레이어 스택)를 가진 인스턴스가 주인보다 잎 쪽이면 Warning이다(쿠킹 패키지는 쿠커가
-// 판정했다). 주인 표에 없는 키의 override는 무시한다(UE와 같다). 에셋 Registry 접근 범위 안에서
-// 부른다(부모·텍스처는 hard 참조라 함께 상주한다).
+// 기본값을 둔다. 쿠킹 안 된 패키지에서 static override(값·변형 trait·레이어 스택 —
+// HasMaterialStaticVariantOverrides)를 가진 인스턴스가 주인보다 잎 쪽이면 Warning이다(쿠킹 패키지는
+// 쿠커가 판정했다). 주인 표에 없는 키의 override는 무시한다(UE와 같다). 에셋 Registry 접근 범위
+// 안에서 부른다(부모·텍스처는 hard 참조라 함께 상주한다).
 //
 // 사용 예(렌더 — 메시 슬롯 머티리얼, 게임 스레드):
 //   Array<material::MaterialParameterInfo> parameters(allocator);
