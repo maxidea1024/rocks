@@ -642,8 +642,7 @@ Result<SharedPtr<Element>> ColorPaletteGrid::MakeCellToolTip(usize index) noexce
 
     Text text = Text::FromValue(line.View());
 
-    auto shaped =
-        shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

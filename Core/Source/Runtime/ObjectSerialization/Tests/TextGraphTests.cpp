@@ -1,5 +1,6 @@
 #include <ReflectionTestFixtures/TextFieldFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/TextAllocatorOverride.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
@@ -437,6 +438,57 @@ TEST(TextGraph_ApplyAllocationFailureRollsBack) {
         }
 
         CHECK(succeeded);
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// 2단계(게시)에서 Text 노드 할당(문구 allocator)이 실패해도 그래프 전체가 rollback된다. 문구
+// allocator 실패는 제품에서 Fatal이므로 시험 override 아래에서만 실패로 돌아온다(Docs/Design/
+// Localization 4.8절).
+TEST(TextGraph_TextAllocationFailureRollsBack) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry source(allocator, types, {0x5447, 6});
+        RootRef<TextFieldHolder> holder = New(source);
+        Fill(source, holder.Handle());
+        auto saved = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
+        REQUIRE(saved);
+        holder.Reset();
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+
+        // 문구 allocator의 할당 시도마다 한 번씩 실패시킨다. 바탕 allocator는 파괴 때 남은 할당을
+        // 잡으므로 실패·성공 모두 노드를 남기지 않음을 함께 본다.
+        SystemAllocator textBacking;
+        test::NFailAllocator textFailing(textBacking);
+        bool succeeded = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; attempt <= 4096 && !succeeded; ++attempt) {
+            ScopedTextAllocatorOverride scope(textFailing);
+            ObjectRegistry target(allocator, types, {0x5447, 7});
+            {
+                textFailing.FailOnAttempt(attempt);
+                auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                              saved.Value().View());
+                textFailing.DisableFailure();
+                if (loaded) {
+                    CheckFilled(target, loaded.Value().Handle());
+                    succeeded = true;
+                } else {
+                    ++failures;
+                    CHECK(loaded.Error() == ErrorCode::OutOfMemory);
+                    CHECK(target.Stats().liveObjects == 0);
+                }
+            }
+
+            REQUIRE(target.Shutdown(target.OwnerAccess()));
+        }
+
+        CHECK(succeeded);
+        // 실패 주입이 실제로 Text 할당에 닿았다(Fill이 Text 필드를 채운다).
+        CHECK(failures > 0);
     }
 
     CHECK(types.Shutdown());

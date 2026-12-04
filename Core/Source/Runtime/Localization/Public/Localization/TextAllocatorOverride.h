@@ -12,8 +12,9 @@ namespace rocks {
 // 돌려준다 — Result를 돌려주는 함수(Localized·CatalogSnapshot::Create·ResolveText)는 그 오류를,
 // Text를 돌려주는 함수(FromValue·Integer·Format)는 비어 있는 Text를 돌려준다.
 //
-// 수명: 범위 안에서 만든 노드·String은 바꾼 allocator에 있다. 범위가 끝나기 전에 모두 해제해야 한다
-// (allocator를 시험이 소유하므로). 시험은 범위 끝에서 그 allocator의 live 할당이 0인지 확인한다.
+// 수명: 범위 안에서 만든 노드·String은 바꾼 allocator에 있고, 노드가 자기 allocator를 기억하므로
+// 범위가 끝난 뒤(다른 범위 안에서도) 쓰고 풀 수 있다. 다만 그 allocator가 파괴되기 전에 모두 풀어야
+// 한다(allocator를 시험이 소유하므로). 시험은 끝에서 그 allocator의 live 할당이 0인지 확인한다.
 // 중첩할 수 있다(안쪽 범위가 끝나면 바깥 allocator로 돌아간다). 다른 스레드로 넘기지 않는다.
 //
 // 사용 예:

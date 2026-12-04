@@ -265,8 +265,7 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     constexpr TextId MessageId{0x1234, 0x5678};
     constexpr uint64 MessageRevision = 1;
     const CatalogEntry entries[] = {{MessageId, MessageRevision, "ìì§"}};
-    auto catalog =
-        CatalogSnapshot::Create("ko", 1, Span<const CatalogEntry>(entries));
+    auto catalog = CatalogSnapshot::Create("ko", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
     auto startup = fixture.Begin();
     REQUIRE(startup);

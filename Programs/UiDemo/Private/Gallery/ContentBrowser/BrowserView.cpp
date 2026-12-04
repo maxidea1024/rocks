@@ -180,7 +180,7 @@ Result<SharedPtr<MenuAnchor>> BrowserView::MakeTextMenu(StringView label,
         return Result<SharedPtr<MenuAnchor>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = anchor.Value()->Construct({.content = text});
+    auto ready = anchor.Value()->Construct({.content = text.Value()});
     if (ready) {
         ready = anchor.Value()->SetStyle(style);
     }
@@ -738,12 +738,8 @@ void BrowserView::Navigate(uint32 folder, bool record) noexcept {
     SyncPath();
     StringBuilder<> hint(allocator_);
     if (hint.TryAppend(SearchHintPrefix) && hint.TryAppend(target->name.View())) {
-        Text text = Text::FromValue(hint.View());
-        WarnBrowserFailure(text, "make the search hint");
-        if (text) {
-            WarnBrowserFailure(search_->Box()->Editor().SetHintText(text),
-                               "show the search hint");
-        }
+        WarnBrowserFailure(search_->Box()->Editor().SetHintText(Text::FromValue(hint.View())),
+                           "show the search hint");
     } else {
         Log::Warning(LogBrowser, "The content browser search hint could not be formatted");
     }
@@ -980,10 +976,7 @@ bool BrowserView::ValidateName(uint64 key, StringView text, Text& error) noexcep
         return true;
     }
 
-    if (Text made = Text::FromValue(message)) {
-        error = Move(made);
-    }
-
+    error = Text::FromValue(message);
     return false;
 }
 

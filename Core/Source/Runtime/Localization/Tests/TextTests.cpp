@@ -299,8 +299,8 @@ TEST(TextResolveMaximumDepthBoundaryHasExactGolden) {
 }
 
 TEST(TextDefaultAllocatorNeedsNoAllocatorArgument) {
-    // 시험 override 없이 기본 문구 allocator를 쓴다(프로세스 수명). 노드는 만든 스레드와 다른
-    // 스레드에서 풀려도 같은 allocator로 돌아간다.
+    // 시험 override 없이 기본 문구 allocator를 쓴다(프로세스 수명). 다른 스레드에서 푸는 경우는
+    // TextConcurrencyTests가 본다.
     Text name = Text::FromValue("Rocks");
     Text pattern = Text::FromValue("Hello {Name}, {Count}");
     Text text = Text::Format(pattern, {{"Name", name}, {"Count", 3}});

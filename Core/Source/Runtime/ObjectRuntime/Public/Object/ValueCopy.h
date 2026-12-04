@@ -17,7 +17,7 @@
 //   - String·SoftObjectRef는 TryClone이다.
 //   - Array·OrderedMap·OrderedSet·Optional·정적 배열(E[N])은 원소·키·값마다 복사한다.
 //   - InstancedStruct는 TryClone이다(리플렉션 B9j).
-//   - Text는 DeepClone이다(리플렉션 B9l — 노드를 allocator로 새로 만든다).
+//   - Text는 Clone이다(리플렉션 B9l — 노드를 공유한다, Docs/Design/Localization 4.8절).
 //   - 생성 struct는 MetaCompiler가 내는 특수화가 GeneratedType<S>::CopyValue(PROPERTY·NATIVE 멤버
 //     모두)로 잇는다.
 //   - 그 밖의 C++ 타입은 noexcept 복사 생성·대입이 있으면 C++ 복사, 없으면 지원하지 않는다

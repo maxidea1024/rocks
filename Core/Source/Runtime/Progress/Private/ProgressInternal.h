@@ -27,7 +27,6 @@ enum class ProgressWarning : uint32 {
     InvalidWork,
     StepOverflow,
     ScopeDepth,
-    MessageClone,
     Abandoned,
     ShutdownAbandoned,
     Count

@@ -118,8 +118,7 @@ TEST(TextFieldText_JsonRoundTripsForms) {
     auto root = fixture.Make();
     const ObjectHandle object = root.Handle();
     fixture.With(object, [&](TextFieldHolder& value) noexcept {
-        auto localized =
-            Text::Localized(CaptionId, 4, "Caption");
+        auto localized = Text::Localized(CaptionId, 4, "Caption");
         REQUIRE(localized);
         value.title = Move(localized.Value());
         Text invariant = Text::FromValue("plain");

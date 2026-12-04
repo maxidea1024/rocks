@@ -170,9 +170,7 @@ Result<void> DecodeStaticValueArray(ConstructionContext* construction, ObjectHan
                 !written) {
                 return written;
             }
-        } else if (auto assigned =
-                       AssignParsedElement((*target)[index], parsed);
-                   !assigned) {
+        } else if (auto assigned = AssignParsedElement((*target)[index], parsed); !assigned) {
             return assigned;
         }
     }

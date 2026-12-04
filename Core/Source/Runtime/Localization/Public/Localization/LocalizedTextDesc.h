@@ -6,7 +6,8 @@ namespace rocks {
 
 // 코드에 선언하는 지역화 문구 하나다(UE NSLOCTEXT(Namespace, Key, Source) — Docs/Design/RocksStrata
 // 16.13절). 번역 자리(TextId)는 (textNamespace, key)에서 만들고, 원문이 바뀌었는지는 원문 파생 값
-// (sourceRevision)으로 안다. 원문은 영어다. LZ2에서 Loc으로 바뀌어 없어진다(Docs/Design/Localization 4.7절). 모든 칸은 상수 문자열을 가리킨다(표는 inline
+// (sourceRevision)으로 안다. 원문은 영어다. LZ2에서 Loc으로 바뀌어
+// 없어진다(Docs/Design/Localization 4.7절). 모든 칸은 상수 문자열을 가리킨다(표는 inline
 // constexpr). key는 대소문자를 가린다(UE FTextKey와 같다).
 //
 // 사용 예(모듈마다 자기 namespace):

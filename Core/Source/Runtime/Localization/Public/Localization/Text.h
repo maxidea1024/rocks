@@ -27,9 +27,9 @@ namespace detail {
 // 서식 인자로 받지 않는 문자 타입이다(실수로 숫자가 되지 않게 — Docs/Design/Localization 4.6절).
 // int8·uint8은 문자 타입이 아니므로 숫자로 받는다.
 template <typename T>
-inline constexpr bool IsTextCharType = IsSameV<T, char> || IsSameV<T, wchar_t> ||
-                                       IsSameV<T, char8_t> || IsSameV<T, char16_t> ||
-                                       IsSameV<T, char32_t>;
+inline constexpr bool IsTextCharType =
+    IsSameV<T, char> || IsSameV<T, wchar_t> || IsSameV<T, char8_t> || IsSameV<T, char16_t> ||
+    IsSameV<T, char32_t>;
 
 template <typename T>
 inline constexpr bool IsTextIntegerArgument =
@@ -147,26 +147,28 @@ public:
     // Invariant를 쓴다(Docs/Design/Localization 3.5절 LP3).
     static Text FromValue(StringView value) noexcept;
 
-    // 번역 대상 문구다. id·sourceRevision은 0이 아니어야 하고 fallback은 번역이 없을 때 보이는 원문이다.
-    // 오류: id나 sourceRevision이 0 InvalidArgument, fallback이 limits를 넘으면 CapacityExceeded,
-    // 잘못된 UTF-8은 그 검사 오류. 저장된 데이터를 읽는 경로(리플렉션 codec)가 쓰므로 Result다.
+    // 번역 대상 문구다. id·sourceRevision은 0이 아니어야 하고 fallback은 번역이 없을 때 보이는
+    // 원문이다. 오류: id나 sourceRevision이 0 InvalidArgument, fallback이 limits를 넘으면
+    // CapacityExceeded, 잘못된 UTF-8은 그 검사 오류. 저장된 데이터를 읽는 경로(리플렉션 codec)가
+    // 쓰므로 Result다.
     static Result<Text> Localized(TextId id, uint64 sourceRevision, StringView fallback,
                                   TextCreateLimits limits = {}) noexcept;
 
     // locale 독립 ASCII 10진수다. 언어별 숫자 표기는 Format 인자로 넘긴 숫자에서 한다.
     static Text Integer(int64 value) noexcept;
 
-    // pattern의 {Name} 자리에 arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음).
-    // 이름은 ASCII [A-Za-z_][A-Za-z0-9_]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 문법과 빠진
-    // 인자는 해석 때 검사한다(ResolveText).
-    // Fatal(계약 위반 — 모든 구성): pattern이 비어 있음, 인자 이름이 규칙에 맞지 않거나 겹침, Text
-    // 인자가 비어 있음, 인자가 MaxTextArguments를 넘음.
+    // pattern의 {Name} 자리에 arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사
+    // 없음). 이름은 ASCII [A-Za-z_][A-Za-z0-9_]*, MaxTextArgumentNameBytes 이하, 중복 금지다.
+    // 문법과 빠진 인자는 해석 때 검사한다(ResolveText). Fatal(계약 위반 — 모든 구성): pattern이
+    // 비어 있음, 인자 이름이 규칙에 맞지 않거나 겹침, Text 인자가 비어 있음, 인자가
+    // MaxTextArguments를 넘음.
     //
     // 사용 예:
     //   Text line = Text::Format(pattern, {{"Name", playerName}, {"Score", 120}});
     static Text Format(const Text& pattern, Span<const TextArgument> arguments) noexcept;
 
-    // 중괄호 목록을 그대로 받는다(배열 크기를 목록에서 추론한다 — 표준 initializer_list를 쓰지 않는다).
+    // 중괄호 목록을 그대로 받는다(배열 크기를 목록에서 추론한다 — 표준 initializer_list를 쓰지
+    // 않는다).
     template <usize Count>
     static Text Format(const Text& pattern, const TextArgument (&arguments)[Count]) noexcept {
         return Format(pattern, Span<const TextArgument>(arguments, Count));
@@ -234,7 +236,7 @@ struct ResolvedText {
 // 설정은 InvalidArgument다. work는 노드 방문·원문/패턴 byte 검사·출력 byte·catalog/arg 후보
 // 방문·arg 이름 비교 byte를 누적한다. output은 각 중간/최종 String의 payload 한도다. budget 초과는
 // CapacityExceeded다. 실패는 부분 결과를 반환하지 않는다.
-ROCKS_LOCALIZATION_API Result<ResolvedText>
-ResolveText(const Text&, const CatalogSnapshot&, TextResolveLimits = {}) noexcept;
+ROCKS_LOCALIZATION_API Result<ResolvedText> ResolveText(const Text&, const CatalogSnapshot&,
+                                                        TextResolveLimits = {}) noexcept;
 
 } // namespace rocks

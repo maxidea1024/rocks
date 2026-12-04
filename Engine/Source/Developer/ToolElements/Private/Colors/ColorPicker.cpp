@@ -595,8 +595,8 @@ Result<SharedPtr<Button>> ColorPicker::MakePreviewAddButton(bool old) noexcept {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
                 }
 
-                auto shaped = shaper_->Shape(*label.Value(), text,
-                                             DefaultToolTipStyle().text.font.size);
+                auto shaped =
+                    shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
                 if (shaped) {
                     shaped = tip.Value()->Construct({.text = label.Value()});
                 }
@@ -1332,9 +1332,9 @@ void ColorPicker::RefreshHexModeLabel() noexcept {
         return;
     }
 
-    Text text = Text::FromValue(settings_.hexMode == ColorPickerHexMode::Srgb
-                                                ? StringView("Hex sRGB")
-                                                : StringView("Hex Linear"));
+    Text text =
+        Text::FromValue(settings_.hexMode == ColorPickerHexMode::Srgb ? StringView("Hex sRGB")
+                                                                      : StringView("Hex Linear"));
     if (text.IsValid()) {
         (void)shaper_->Shape(*hexModeLabel_, text, fontSize_);
     }

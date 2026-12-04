@@ -16,7 +16,7 @@ namespace rocks {
 //   (void)hub.Initialize(allocator, {});
 //   Text title = Text::FromValue("Cooking packages");
 //   ProgressTaskDesc desc;
-//   desc.title = &title.Value();
+//   desc.title = &title;
 //   desc.cancel = ProgressCancel::UserCancellable;
 //   auto task = hub.Begin(desc);
 //   ...

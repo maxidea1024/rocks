@@ -361,6 +361,11 @@ Result<bool> ParseScalarCore(TextCodecContext& context, const TextScalarType& ty
         }
 
         out.text = Text::FromValue(text);
+        // 비어 있는 결과는 문구 allocator 실패다(시험 override 아래에서만 — 기본은 Fatal).
+        if (!out.text.IsValid()) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
         return Result<bool>::Success(true);
     }
     case ValueKind::ObjectReference:

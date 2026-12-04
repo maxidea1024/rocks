@@ -66,8 +66,7 @@ Result<void> SetLinksText(Allocator& allocator, RichText& rich, uint32 clicks) n
         return formatted;
     }
 
-    Text text = Text::FromValue(markup.View());
-    return text ? rich.SetText(text) : Result<void>::Failure(text.Error());
+    return rich.SetText(Text::FromValue(markup.View()));
 }
 
 } // namespace
@@ -167,9 +166,7 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
                 }));
             ready = SetLinksText(allocator, element, samples.linkClicks);
         } else if (ready) {
-            Text markup = Text::FromValue(spec.markup);
-            ready =
-                markup ? element.SetText(markup) : Result<void>::Failure(markup.Error());
+            ready = element.SetText(Text::FromValue(spec.markup));
         }
 
         SharedPtr<Element> sample = rich.Value();

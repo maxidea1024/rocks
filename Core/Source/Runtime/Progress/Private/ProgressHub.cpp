@@ -813,7 +813,6 @@ ProgressHubStats ProgressHub::Stats() const noexcept {
     stats.invalidWorkWarnings = count(detail::ProgressWarning::InvalidWork);
     stats.stepOverflowWarnings = count(detail::ProgressWarning::StepOverflow);
     stats.scopeDepthWarnings = count(detail::ProgressWarning::ScopeDepth);
-    stats.messageCloneWarnings = count(detail::ProgressWarning::MessageClone);
     stats.abandonedTasks = count(detail::ProgressWarning::Abandoned);
     stats.shutdownAbandoned = count(detail::ProgressWarning::ShutdownAbandoned);
     return stats;

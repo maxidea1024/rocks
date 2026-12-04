@@ -157,7 +157,8 @@ Result<detail::TextNode*> NewUnsignedNode(uint64 value) noexcept {
     return created;
 }
 
-// 실수 표기의 최대 byte 수다(StringBuilder 기본 실수 표기 — 최단 왕복 표기의 가장 긴 형태보다 넉넉함).
+// 실수 표기의 최대 byte 수다(StringBuilder 기본 실수 표기 — 최단 왕복 표기의 가장 긴 형태보다
+// 넉넉함).
 constexpr usize RealTextBytes = 64;
 
 Result<detail::TextNode*> NewRealNode(double value) noexcept {

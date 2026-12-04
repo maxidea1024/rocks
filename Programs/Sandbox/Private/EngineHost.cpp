@@ -1292,7 +1292,8 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
     desc.showProgressText = values.gameShowProgressText;
     desc.showProgressBar = values.gameShowProgressBar;
     desc.minimumDisplaySeconds = values.minimumSeconds;
-    if (Text appTitle = Text::FromValue(title)) {
+    {
+        const Text appTitle = Text::FromValue(title);
         splash::StartupProgressDesc startupDesc;
         startupDesc.appTitle = &appTitle;
         startupDesc.steps = options.render

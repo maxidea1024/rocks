@@ -473,9 +473,7 @@ TEST(Progress_ChildProcessForcedTermination) {
 TEST(Progress_JsonlRoundTripKeepsComposition) {
     Hub hub;
     REQUIRE(hub.ready);
-    const auto text = [](StringView source) noexcept {
-        return Text::FromValue(source);
-    };
+    const auto text = [](StringView source) noexcept { return Text::FromValue(source); };
     const Text workTitle = text("Work");
     const Text partTitle = text("Part");
     const Text quietTitle = text("Quiet");

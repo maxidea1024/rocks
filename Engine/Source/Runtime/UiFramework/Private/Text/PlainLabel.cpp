@@ -6,8 +6,8 @@
 
 namespace rocks::ui {
 
-Result<void> ShapePlainLabel(Allocator&, TextShaper& shaper, TextLabel& label,
-                             StringView text, float fontSize) noexcept {
+Result<void> ShapePlainLabel(Allocator&, TextShaper& shaper, TextLabel& label, StringView text,
+                             float fontSize) noexcept {
     if (!text.IsEmpty() && label.GetText() == text) {
         return Result<void>::Success();
     }

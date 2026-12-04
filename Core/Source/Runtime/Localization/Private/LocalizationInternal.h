@@ -9,8 +9,8 @@ enum class TextKind : uint8 {
     Invariant,
     Localized,
     Format,
-    // Text::Integer·정수 서식 인자의 10진 표기다(해석은 Invariant와 같고, 저장할 수 있는 형태가 아닌
-    // 것만 다르다 — 리플렉션 B9l TryGetPersistentForm).
+    // Text::Integer·정수 서식 인자의 10진 표기다(해석은 Invariant와 같고, 저장할 수 있는 형태가
+    // 아닌 것만 다르다 — 리플렉션 B9l TryGetPersistentForm).
     Integer,
     // 실수 서식 인자다. source는 locale 독립 최단 10진 표기다(언어별 표기는 LZ1c — Docs/Design/
     // Localization 5.5절).
@@ -76,8 +76,8 @@ struct CatalogData {
 };
 
 // 호출 스레드의 문구 allocator다(Docs/Design/Localization 4.8절). 기본은 할당 실패를 Fatal로 바꾸는
-// 프로세스 수명 allocator이고, 시험이 ScopedTextAllocatorOverride로 바꾼 동안은 그 allocator다(실패를
-// 돌려준다).
+// 프로세스 수명 allocator이고, 시험이 ScopedTextAllocatorOverride로 바꾼 동안은 그
+// allocator다(실패를 돌려준다).
 Allocator& CurrentTextAllocator() noexcept;
 
 Result<void> RetainText(TextNode*) noexcept;

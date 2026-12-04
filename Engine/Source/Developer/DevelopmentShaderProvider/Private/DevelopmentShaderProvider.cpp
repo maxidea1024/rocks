@@ -300,15 +300,10 @@ struct DevelopmentShaderProvider::State {
         Text shaders = Text::FromValue(ShadersDisplayName);
         Text compiling = Text::FromValue(CompilingShadersTitle);
         Text recompiling = Text::FromValue(RecompilingShadersTitle);
-        if (!shaders || !compiling || !recompiling) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
         compilingTitle = Move(compiling);
         recompilingTitle = Move(recompiling);
-        if (auto initialized =
-                pendingWork.Initialize(progress, ShadersPendingWorkName, shaders,
-                                       Span<const StringView>(ShadersRunBefore));
+        if (auto initialized = pendingWork.Initialize(progress, ShadersPendingWorkName, shaders,
+                                                      Span<const StringView>(ShadersRunBefore));
             !initialized) {
             return initialized;
         }

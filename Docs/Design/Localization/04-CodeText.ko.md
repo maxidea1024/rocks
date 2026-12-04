@@ -142,7 +142,7 @@ struct TextArgument {
 - 숫자를 문자열로 바꿔 넘기지 않는다. 숫자 그대로 넘겨야 언어를 바꿀 때 복수형과 숫자 표기가 다시 계산된다(LR6·LR7).
 - **이름 검사**: `Format` 때 원문의 인자 이름 집합과 비교한다. 모자라거나 남으면 잘못이다. 형식 검사(원문이 숫자를 요구하는 `plural`·`selectordinal`·`number` 자리에 Text)도 같다.
 - **처리는 패턴의 출처로 나눈다.** 패턴이 코드 문구(C++ `Loc`)면 코드 버그라 계약 위반이다: 모든 구성에서 Fatal(`"Text format arguments do not match the source of <key>: missing Count"`)이다 — 저장소 규칙 "계약 위반 검사(Fatal)는 모든 구성에서 유지한다"(`Base/Compiler.h`)를 따른다. 빈 패턴, `MaxTextArguments` 초과, 잘못된 인자 이름, 빈 Text 인자, 같은 이름 두 번도 같은 계약 위반이다(LZ1a). 패턴이 데이터(에셋 문구)면 디자이너의 데이터 편집이 에디터를 죽이지 않도록 언제나 Error와 원문 패턴 그대로의 Text다(화면에 `{Name}`이 보여 문제가 숨지 않는다). Sparks는 컴파일 때 대조하므로 실행 중에는 생기지 않는다.
-- `IsCharType`은 Localization 안에 둔다(`char`·`wchar_t`·`char8_t`·`char16_t`·`char32_t` — Base에 없음).
+- `IsCharType`(구현 이름 `detail::IsTextCharType`)은 Localization 안에 둔다(`char`·`wchar_t`·`char8_t`·`char16_t`·`char32_t` — Base에 없음).
 - 번역문은 원문 이름의 부분집합만 쓸 수 있다. 이는 들어오는 문(7.9절)이 막는다.
 - 지금 `Text::Format`의 "쓰지 않는 인자 허용" 규칙은 원문 기준으로 거부로 바꾼다.
 
@@ -151,7 +151,7 @@ struct TextArgument {
 | 지금 | 바뀐 뒤 | 단계 |
 |---|---|---|
 | `LocalizedTextDesc{namespace, key, source}`, `CodeTextId(ns, key)` | `TextLiteral`, `Loc(key, source)`, TextId v2 | LZ1 |
-| `MakeLocalizedText`, `ResolveLocalizedText`, `CheckLocalizedTextTable`, `IsValidLocalizedTextTable` | 삭제(하위호환 없음). 해석은 Element가 한다(9.2절). 셸이 쓰는 동안은 LZ2까지 남긴다 — LZ1 동안은 allocator 인자만 뺀 시그니처(`MakeLocalizedText(desc) -> Text`, `ResolveLocalizedText(desc, const TextContextSnapshot&) -> Result<String>`)이고 TextId는 CodeKey v1 그대로 | LZ2 |
+| `MakeLocalizedText`, `ResolveLocalizedText`, `CheckLocalizedTextTable`, `IsValidLocalizedTextTable` | 삭제(하위호환 없음). 해석은 Element가 한다(9.2절). 셸이 쓰는 동안은 LZ2까지 남긴다 — LZ1 동안은 allocator 인자만 뺀 시그니처(`MakeLocalizedText(desc) -> Result<Text>` — `Text::Localized`가 id·revision을 검사하므로, `ResolveLocalizedText(desc, const TextContextSnapshot&) -> Result<String>`)이고 TextId는 CodeKey v1 그대로 | LZ2 |
 | `EditorFramework/Private/Text/ShellTexts.h`·`.cpp`, `enum class ShellText` | 삭제, 쓰는 자리에서 `Loc` | LZ2 |
 | `Text::Invariant(Allocator&, StringView)` | `Text::FromValue(StringView)`(이름 변경·allocator 삭제). 지금 약 170곳 | LZ1 |
 | `Text::Localized(Allocator&, ...)`·`Text::Integer(Allocator&, ...)`·`Text::Format(Allocator&, ...)`·`ResolveText(Allocator&, ...)`·`CatalogSnapshot::Create(Allocator&, ...)` | allocator 인자 삭제(4.8절) | LZ1 |
@@ -172,7 +172,7 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
 - **누수 확인**: 개발·시험 빌드는 종료 때 문구 allocator의 살아 있는 할당 수에서 intern 노드 수를 뺀 값을 보고하고, 0이 아니면 Error다(지금 `SystemAllocator`가 파괴 때 live 할당을 잡는 것과 같은 목적). intern 노드 수가 있어야 하므로 LZ1b에서 intern과 함께 넣는다. 보고 시점은 엔진 정지 뒤(Log가 아직 살아 있을 때)이고, 그 뒤 정적 소멸에서 풀리는 Text는 세지 않는다.
 - **시험의 실패 주입**: 시험 전용 공개 헤더 `<Localization/TextAllocatorOverride.h>`의 `ScopedTextAllocatorOverride`가 그 범위 동안 **그 스레드의** 문구 allocator를 바꾼다(thread-local, 중첩 가능). 다른 스레드의 Text 생성에는 영향이 없다. 여러 모듈의 Tests/가 쓰므로 Private 접근점이 아닌 공개 헤더이고, 시험 소스와 구현 소스(`Localization/Private/TextAllocator.cpp`) 밖의 include는 정책 검사 `test-only-header`(TestAccess 정책)가 거부한다.
   - override 범위 안의 할당 실패는 Fatal이 아니라 실패로 돌아온다: `Result`를 돌려주는 함수(`Localized`·`CatalogSnapshot::Create`·`ResolveText`)는 그 오류, `Text`를 돌려주는 함수(`FromValue`·`Integer`·`Format`)는 빈 Text.
-  - 범위 안에서 만든 노드는 범위가 끝나기 전에 모두 풀어야 한다. `Allocator` 인터페이스에 live 수가 없어 범위가 직접 단언하지 않고, 시험이 자기 allocator(`DebugAllocator` 등)의 live 할당 0을 확인한다.
+  - 범위 안에서 만든 노드는 자기 allocator를 기억하므로 범위가 끝난 뒤에도 쓰고 풀 수 있지만, 그 allocator가 파괴되기 전에 모두 풀어야 한다. `Allocator` 인터페이스에 live 수가 없어 범위가 직접 단언하지 않고, 시험이 자기 allocator(`DebugAllocator` 등)의 live 할당 0을 확인한다.
 - 해석 결과 `String`도 문구 allocator에 만든다. 텍스트 Element가 쥐고 있다가 다시 풀 때 바꾼다.
 - 리플렉션의 Text 값 쓰기 경로(`valueAllocator` 인자, "없으면 Unsupported" 규칙, Registry allocator 실패로 Text rollback을 보는 시험 — 리플렉션 확장 13절)는 Text에 대해서는 allocator가 필요 없어진다. LZ1에서 리플렉션 쪽과 맞춰 정리하고, rollback 시험은 override 방식으로 옮긴다.
 - 할당 통계는 Core 메모리 통계에 `Localization.Text` 이름으로 잡는다. LZ1a에서 확인한 결과 Core에는 allocator 통계 등록부가 없다. LZ1b에서 누수 확인과 함께 `BinnedAllocator::Stats()`를 내는 Localization 함수를 두고, 등록부가 생기면 그 이름으로 건다.

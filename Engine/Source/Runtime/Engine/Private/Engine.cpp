@@ -80,8 +80,7 @@ static_assert(EngineInitModulesWork + EngineInitSubsystemsWork + EngineInitFinis
               "Engine::Initialize progress steps must fill the scope");
 
 // 진행 단계에 들어간다. 문구는 보고가 쓰일 때만 만든다(할당).
-void EnterEngineInitStep(ProgressScope& scope, double work,
-                         StringView message) noexcept {
+void EnterEngineInitStep(ProgressScope& scope, double work, StringView message) noexcept {
     if (!scope.IsReporting()) {
         scope.EnterStep(work);
         return;
@@ -319,8 +318,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         initializedSteps_ = StepTypesRegistered;
     }
 
-    EnterEngineInitStep(progress, EngineInitSubsystemsWork,
-                        "Creating engine subsystems");
+    EnterEngineInitStep(progress, EngineInitSubsystemsWork, "Creating engine subsystems");
     {
         InitStageContext stage(InitStage::ObjectRegistry);
         // 엔진 이름 pool을 Registry보다 먼저 연다(31.2절 — Registry·World가 빌린다).

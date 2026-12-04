@@ -1,5 +1,7 @@
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/Test.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Platform/Process.h>
 #include <TestSupport/ProcessProbe.h>
@@ -38,8 +40,38 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "format-empty-pattern") {
         Text empty;
         (void)Text::Format(empty, {{"Name", value}});
+    } else if (scenario == "from-value-too-large") {
+        // 검사 순서와 무관하게 실제 byte를 준다('a' 채움은 유효 UTF-8이라 크기만 어긋난다).
+        SystemAllocator allocator;
+        const usize bytes = MaxTextSourceBytes + 1;
+        auto block = allocator.Allocate(bytes, 1);
+        if (block) {
+            memset(block.Value(), 'a', bytes);
+            (void)Text::FromValue(StringView(static_cast<const char*>(block.Value()), bytes));
+        }
     } else if (scenario == "format-bad-name") {
         (void)Text::Format(pattern, {{"0bad", value}});
+    } else if (scenario == "format-empty-name") {
+        (void)Text::Format(pattern, {{"", value}});
+    } else if (scenario == "format-long-name") {
+        // MaxTextArgumentNameBytes + 1 byte다.
+        char name[MaxTextArgumentNameBytes + 1];
+        memset(name, 'a', sizeof(name));
+        (void)Text::Format(pattern, {{StringView(name, sizeof(name)), value}});
+    } else if (scenario == "format-non-ascii-name") {
+        // "이름"(UTF-8)이다 — 인자 이름은 ASCII 식별자만 받는다.
+        (void)Text::Format(pattern, {{"\xEC\x9D\xB4\xEB\xA6\x84", value}});
+    } else if (scenario == "format-too-many") {
+        // 인자 수 검사는 이름 검사보다 앞이라 이름이 겹쳐도 수 초과로 끝난다.
+        SystemAllocator allocator;
+        Array<TextArgument> arguments(allocator);
+        for (usize index = 0; index <= MaxTextArguments; ++index) {
+            if (!arguments.TryPushBack({"Name", value})) {
+                return 0;
+            }
+        }
+
+        (void)Text::Format(pattern, arguments.View());
     } else if (scenario == "format-duplicate-name") {
         (void)Text::Format(pattern, {{"Name", value}, {"Name", value}});
     } else if (scenario == "format-empty-argument") {
@@ -50,8 +82,7 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     return 0;
 }
 
-const bool FatalProbeRegistered =
-    rocks::test::RegisterProcessProbe(FatalProbeMode, &FatalProbe);
+const bool FatalProbeRegistered = rocks::test::RegisterProcessProbe(FatalProbeMode, &FatalProbe);
 
 struct FatalRun {
     bool ran = false;
@@ -111,11 +142,16 @@ void CheckFatal(const char* scenario, const char* message) {
 
 TEST(TextFromValueInvalidUtf8IsFatal) {
     CheckFatal("from-value-invalid-utf8", "Text::FromValue received invalid UTF-8");
+    CheckFatal("from-value-too-large", "Text::FromValue received more than MaxTextSourceBytes");
 }
 
 TEST(TextFormatContractViolationsAreFatal) {
     CheckFatal("format-empty-pattern", "Text::Format received an empty pattern");
     CheckFatal("format-bad-name", "Text::Format received an invalid argument name");
+    CheckFatal("format-empty-name", "Text::Format received an invalid argument name");
+    CheckFatal("format-long-name", "Text::Format received an invalid argument name");
+    CheckFatal("format-non-ascii-name", "Text::Format received an invalid argument name");
+    CheckFatal("format-too-many", "Text::Format received more than MaxTextArguments arguments");
     CheckFatal("format-duplicate-name", "Text::Format received a duplicate argument name");
     CheckFatal("format-empty-argument", "Text::Format received an empty Text argument");
 }

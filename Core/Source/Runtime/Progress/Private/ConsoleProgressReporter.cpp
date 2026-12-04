@@ -74,8 +74,8 @@ Result<void> ConsoleProgressReporter::Pump(uint64 nowNanoseconds) noexcept {
 
         (void)line.TryAppend(": ");
         (void)line.TryAppend(ConsoleOutcomeWord(event.outcome));
-        if (event.detail.IsValid() &&
-            detail::ProgressSourceInto(event.detail, message_) && !message_.IsEmpty()) {
+        if (event.detail.IsValid() && detail::ProgressSourceInto(event.detail, message_) &&
+            !message_.IsEmpty()) {
             (void)line.TryAppend(" (");
             (void)line.TryAppend(message_.View());
             (void)line.TryAppend(")");
