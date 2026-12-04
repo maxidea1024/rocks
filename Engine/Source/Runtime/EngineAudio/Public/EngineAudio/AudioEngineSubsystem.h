@@ -566,6 +566,11 @@ public:
 
     AudioEngineStats Stats() const noexcept;
 
+    // 장치가 연 공간화 plugin 이름이다(3.55.2절 — 없으면 빈 값).
+    StringView SpatializerName() const noexcept {
+        return spatializer_ ? StringView(spatializerName_) : StringView();
+    }
+
     // 진단·시험: 지금까지 보낸 묶음의 제어 쪽 처리가 끝날 때까지 기다린다(Thread 제어 방식 시험이
     // 시간 대기 없이 순서를 만든다 — DedicatedLane::Flush). Inline 방식·장치 없음은 할 일이 없다.
     void FlushControl() noexcept;
@@ -652,6 +657,11 @@ private:
     };
 
     Result<void> OpenDevice(Engine& engine) noexcept;
+    // 출력 backend를 만든다(호스트 옵션 factory → 등록부 → 없으면 null = Null 출력).
+    UniquePtr<audio::AudioOutputBackend> CreateBackend(Engine& engine) noexcept;
+    // audio.spatialization.plugin의 plugin을 만들어 spatializer_에 둔다(3.55.2절). 이름이 비었으면
+    // NotFound, 등록부·factory가 없거나 만들기 실패는 Warning 뒤 그 오류다.
+    Result<void> CreateSpatializer(Engine& engine) noexcept;
     // 청크 캐시를 만든다(audio.stream.cachekb — 3.46.4절 Boot 검사).
     Result<void> CreateChunkCache(Engine& engine, uint32 maxStreams) noexcept;
     // 쿠킹 데이터를 올린다(LoadCookedClip의 sidecar 열기 + SoundClip::LoadCooked).
@@ -710,6 +720,11 @@ private:
     // sidecar 청크 캐시(3.46.4절)다. 서비스의 깨우기 신호를 쥐므로 서비스 뒤에 선언한다(먼저
     // 파괴된다). 종료는 Drain 5단계다.
     SharedPtr<AudioChunkCache> chunkCache_;
+    // 공간화 plugin 인스턴스(3.55.2절)다. 믹서가 빌리므로 장치보다 먼저 선언한다(장치가 먼저
+    // 파괴된다). 이름은 audio.spatialization.plugin 값이다(없으면 빈 값).
+    UniquePtr<audio::AudioSpatializer> spatializer_;
+    static constexpr uint32 MaxSpatializerNameBytes = 63;
+    char spatializerName_[MaxSpatializerNameBytes + 1] = {};
     UniquePtr<audio::AudioOutputDevice> device_;
     UniquePtr<AudioDeviceContext> context_;
     // DedicatedLane은 Task 모듈(Private 의존)이라 불투명하게 둔다.

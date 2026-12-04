@@ -30,6 +30,9 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/Physics/HitResult.h>
@@ -2882,6 +2885,62 @@ TEST(MeshMaterial_OverrideCoversMaterialSlots) {
         REQUIRE(rig.TraceMaterialAlongX(material));
         CHECK(material == FixedId(MaterialIce));
     }
+}
+
+// MoveComponent complex sweep(UE bTraceComplexOnMove — PrimitiveComponent.cpp:3206): 쿠킹 삼각형만
+// 있는 메시(MeshCookedTri — 단순 형상 없음, x = TriangleX 평면)를 향해 상자를 sweep으로 밀면,
+// 표지가 꺼져 있으면 단순 충돌만 봐 그대로 지나가고, 켜면 삼각형에 막혀 평면 앞 pullback 자리에
+// 선다(UE PullBackHit — 1 cm + 이동 거리의 0.001). 쿠킹 형상이라 Release에서도 돈다.
+TEST(MeshCollision_TraceComplexOnMove) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle meshActor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshCookedTri, meshActor, mesh));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.HasBody(mesh));
+    constexpr double MoverHalf = 1.0;
+    // UE PullBackHit(PrimitiveComponent.cpp:3095–3099): D > 10 cm면 time에서 1/D + 0.001을 뺀다 —
+    // 거리로 1 cm + 0.001·D다.
+    constexpr double PullbackBase = 1.0;
+    constexpr double PullbackSlack = 0.001;
+    constexpr double MoverStartX = TriangleX - HiddenX;
+    const Vec3d start(MoverStartX, RayInside, RayInside);
+    const auto sweepFromStart = [&](bool complex, double& endX) noexcept {
+        ObjectHandle actor;
+        ObjectHandle box;
+        if (!rig.Spawn<BoxComponent>(0, actor, box)) {
+            return false;
+        }
+
+        return rig.world
+            ->With<BoxComponent>(
+                box,
+                [&](BoxComponent& mover) noexcept {
+                    mover.SetMobility(ComponentMobility::Movable);
+                    mover.SetTraceComplexOnMove(complex);
+                    if (!mover.SetBoxExtent(Vec3d(MoverHalf, MoverHalf, MoverHalf)) ||
+                        !mover.SetRelativeLocation(start)) {
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+
+                    HitResult hit;
+                    auto moved = mover.MoveComponent(Vec3d(RayLength, 0.0, 0.0),
+                                                     mover.WorldQuaternion(), true, &hit, {});
+                    endX = mover.WorldLocation().x;
+                    return moved ? Result<void>::Success() : Result<void>::Failure(moved.Error());
+                })
+            .IsOk();
+    };
+    double simpleEnd = 0.0;
+    double complexEnd = 0.0;
+    REQUIRE(sweepFromStart(false, simpleEnd));
+    REQUIRE(sweepFromStart(true, complexEnd));
+    CHECK(fabs(simpleEnd - (MoverStartX + RayLength)) <= HitTolerance);
+    const double pullback = PullbackBase + PullbackSlack * RayLength;
+    CHECK(fabs(complexEnd - (TriangleX - MoverHalf - pullback)) <= HitTolerance);
 }
 
 } // namespace static_mesh_load_tests_file

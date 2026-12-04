@@ -37,6 +37,12 @@ struct RegistryPolicy {
     // 참이면 WorldOnly 타입(TypeFlags::WorldOnly — 상속됨) 생성을 Unsupported로 거부한다(에셋 객체
     // Registry — RF 2.2·결정 21, AS 11.4의 AssetLease 누수 차단).
     bool rejectWorldOnly = false;
+    // null이 아니면 WorldOnly 타입 생성은 같은 키를 낸 생성(ConstructionContext의 키)만 된다 — 키가
+    // 없거나 다르면 Unsupported(World registry — World API와 World가 허가한 로더만 World 타입을
+    // 만든다, Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.5절). 키는 비교만 하고 역참조하지
+    // 않는다(World가 정한 고유 주소). WorldOnly가 아닌 타입은 키와 무관하다. rejectWorldOnly와 함께
+    // 켜면 생성 트랜잭션 시작(BeginConstruction)이 InvalidArgument다.
+    const void* worldOnlyCreationKey = nullptr;
 
     bool operator==(const RegistryPolicy&) const noexcept = default;
 };
@@ -83,10 +89,14 @@ namespace detail {
 // Registry 생성과 그래프 1단계·CreateObjects 사전 확인(A0-Od2)이 같이 써서 규칙이 갈라지지 않게
 // 한다. 규칙 5(Outer 상태)는 호출자가 outer 요약을 만들 때 판정한다.
 //
-// 인자: policy는 Registry 정책(또는 그 사본), type은 만들 타입, outer는 Outer 요약(Outer가 없으면
-// null), name은 이름(빈 문자열은 이름 없음 또는 대표 자식), scratch는 NFC 판정 임시 저장소다.
+// 인자: policy는 Registry 정책(또는 그 사본), creationKey는 생성이 낸 WorldOnly 생성 키(없으면
+// null — policy.worldOnlyCreationKey 판정에만 쓴다), type은 만들 타입, outer는 Outer 요약(Outer가
+// 없으면 null), name은 이름(빈 문자열은 이름 없음 또는 대표 자식), scratch는 NFC 판정 임시
+// 저장소다.
 //
-// 순서와 오류: 6. policy.rejectWorldOnly이고 WorldOnly 타입이면 Unsupported → 7. 이름 형식
+// 순서와 오류: 6. policy.rejectWorldOnly이고 WorldOnly 타입이면 Unsupported, policy.
+// worldOnlyCreationKey가 null이 아니고 WorldOnly 타입인데 creationKey가 그것과 다르면 Unsupported
+// → 7. 이름 형식
 // (ValidateNameComponent — InvalidArgument, scratch 할당 실패는 OutOfMemory) → 8. 패키지
 // 정책(패키지 타입에 Outer·이름, 비패키지에 Outer 없음·outermost가 패키지 아님), 빈 이름(Outer가
 // 있으면 대표 자식뿐 — Outer가 outermost이고 이름 있는 Inner가 없어야 한다), 대표 자식이 있는
@@ -96,7 +106,7 @@ namespace detail {
 // CapacityExceeded. 같은 대표 자식 둘은 여기서 거부하지 않는다(이름 충돌 — 생성이 AlreadyExists로
 // 낸다).
 ROCKS_OBJECTRUNTIME_API Result<void>
-CheckNewObjectIdentity(const RegistryPolicy& policy, const TypeLease& type,
+CheckNewObjectIdentity(const RegistryPolicy& policy, const void* creationKey, const TypeLease& type,
                        const OuterSummary* outer, StringView name, Allocator& scratch) noexcept;
 
 // outer 아래 이름이 nameBytes byte인 새 객체의 객체 경로 길이다(outer가 null이면 outermost라 0).

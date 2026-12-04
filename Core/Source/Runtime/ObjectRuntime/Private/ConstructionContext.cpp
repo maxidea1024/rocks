@@ -4,7 +4,14 @@ namespace rocks {
 
 ConstructionContext::ConstructionContext(ObjectRegistry& registry,
                                          const ObjectAccessContext& access) noexcept
-    : registry_(registry), access_(access), staged_(registry.allocator_) {
+    : ConstructionContext(registry, access, nullptr) {
+}
+
+ConstructionContext::ConstructionContext(ObjectRegistry& registry,
+                                         const ObjectAccessContext& access,
+                                         const void* worldOnlyCreationKey) noexcept
+    : registry_(registry), access_(access), worldOnlyCreationKey_(worldOnlyCreationKey),
+      staged_(registry.allocator_) {
     auto transaction = registry_.BeginConstruction(access_);
     if (transaction) {
         transaction_ = transaction.Value();
@@ -198,8 +205,8 @@ Result<ObjectHandle> ConstructionContext::CreateImpl(TypeId type, const void* na
         }
     }
 
-    auto object =
-        registry_.CreatePending(access_, type, transaction_, nativeType, outer, name, origin);
+    auto object = registry_.CreatePending(access_, type, transaction_, nativeType, outer, name,
+                                          origin, worldOnlyCreationKey_);
     if (!object) {
         error_ = object.Error();
         return Result<ObjectHandle>::Failure(error_);
@@ -215,8 +222,9 @@ Result<ObjectHandle> ConstructionContext::CreateImpl(TypeId type, const void* na
 
 Result<RootRef<Object>> ObjectRegistry::NewRoot(const ObjectAccessContext& access, TypeId type,
                                                 const void* nativeType, ObjectHandle outer,
-                                                StringView name) noexcept {
-    ConstructionContext transaction(*this, access);
+                                                StringView name,
+                                                const void* worldOnlyCreationKey) noexcept {
+    ConstructionContext transaction(*this, access, worldOnlyCreationKey);
     auto pending = transaction.CreateImpl(type, nativeType, outer, name);
     if (!pending) {
         return Result<RootRef<Object>>::Failure(pending.Error());

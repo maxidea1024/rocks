@@ -36,7 +36,7 @@ internal sealed class FileDigests
 
     public (string Raw, string Normalized) Get(string path)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         if (!files.TryGetValue(full, out var digest))
         {
             // 파일 정체가 같으면 지난 빌드의 값을 쓴다(FileHashCache — 매니페스트가 소스·헤더 전부를 빌드마다 다시 읽던 비용).
@@ -50,7 +50,7 @@ internal sealed class FileDigests
     // Fingerprints.TreeFiles와 같은 열거를 메모한다. 같은 인자의 두 번째 요청은 디스크를 다시 열지 않는다.
     public IReadOnlyList<string> Tree(string root, bool headersOnly, string? exclude, string? buildRoot)
     {
-        string key = string.Join('\0', Path.GetFullPath(root), headersOnly ? "1" : "0", exclude ?? "", buildRoot ?? "");
+        string key = string.Join('\0', DirectoryPath.Full(root), headersOnly ? "1" : "0", exclude ?? "", buildRoot ?? "");
         if (!trees.TryGetValue(key, out string[]? list))
         {
             list = Fingerprints.TreeFiles(root, headersOnly, exclude, buildRoot).ToArray();
@@ -147,13 +147,13 @@ internal sealed class PortablePaths
 
     public PortablePaths(string source, string output, string? sdk, IReadOnlyDictionary<string, string> owned)
     {
-        roots.Add((Path.GetFullPath(output), "out:", 0));
+        roots.Add((DirectoryPath.Full(output), "out:", 0));
         if (sdk is not null)
         {
-            roots.Add((Path.GetFullPath(sdk), "sdk:", 1));
+            roots.Add((DirectoryPath.Full(sdk), "sdk:", 1));
         }
 
-        roots.Add((Path.GetFullPath(source), "src:", 2));
+        roots.Add((DirectoryPath.Full(source), "src:", 2));
         foreach ((string name, string path) in owned.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             if (name.Length == 0 || name.Any(value => !char.IsAsciiLetterOrDigit(value) && value is not ('-' or '_')) ||
@@ -164,7 +164,7 @@ internal sealed class PortablePaths
 
             // 소유 루트가 src·out·sdk 안에 있는 것은 허용한다(<root>/out/toolchains/... 설치 관례 — 가장 긴 루트가 toolchain: 키를
             // 고른다). 소유 루트가 src·out·sdk를 포함하거나 같으면 그 아래 모든 입력이 빠지므로 거부한다.
-            string full = Path.GetFullPath(path);
+            string full = DirectoryPath.Full(path);
             foreach ((string root, string prefix, _) in roots.Where(item => item.Order <= 2).ToArray())
             {
                 if (Contains(full, root))
@@ -183,18 +183,18 @@ internal sealed class PortablePaths
     /// <summary>루트 밖 include 디렉터리를 순번(ext&lt;i&gt;) 목록에 더한다. 루트 안이면 아무것도 하지 않는다.</summary>
     public void AddIncludeDirectory(string directory)
     {
-        string full = Path.GetFullPath(directory);
+        string full = DirectoryPath.Full(directory);
         if (Best(full) is null && !externalIncludes.Contains(full, NativeToolchains.PathComparer))
         {
             externalIncludes.Add(full);
         }
     }
 
-    public bool IsOwned(string path) => Best(Path.GetFullPath(path)) is { Order: 3 };
+    public bool IsOwned(string path) => Best(DirectoryPath.Full(path)) is { Order: 3 };
 
     public string Key(string path)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         if (Best(full) is (string root, string prefix, _))
         {
             return prefix + Relative(root, full);
@@ -473,7 +473,7 @@ internal static class BuildInfoGenerator
         }
 
         string[] rootStrings = new[] { root, output, request.SdkDirectory }.Where(value => value is not null)
-            .Select(value => Path.TrimEndingDirectorySeparator(Path.GetFullPath(value!))).ToArray();
+            .Select(value => Path.TrimEndingDirectorySeparator(DirectoryPath.Full(value!))).ToArray();
         var blocks = new List<(string Kind, string Order, string Module, string Text)>();
         void AddBlock(string kind, string id, string order, NativeModuleInput module, List<string> arguments)
         {
@@ -551,10 +551,19 @@ internal static class BuildInfoGenerator
         }
 
         // 입력: 1단계 액션의 Inputs·DeclaredInputs·header 디렉터리 inventory. 액션 출력·<out>/BuildInfo·OwnedRoots 아래는 뺀다.
+        // action마다 같은 header 디렉터리·파일을 담으므로 같은 철자는 한 번만 판정한다(action × 디렉터리 × 파일만큼의 경로 정규화·포함 판정이
+        // no-op 빌드에서 수 초였다, Docs/Design/BuildReuse 9.2절).
         var inputs = new Dictionary<string, string>(NativeToolchains.PathComparer);
+        var considered = new HashSet<string>(NativeToolchains.PathComparer);
+        var enumeratedHeaders = new HashSet<string>(NativeToolchains.PathComparer);
         void Add(string file)
         {
-            string full = Path.GetFullPath(file);
+            if (!considered.Add(file))
+            {
+                return;
+            }
+
+            string full = DirectoryPath.Full(file);
             if (produced.Contains(full) || Fingerprints.IsUnder(full, directory) || paths.IsOwned(full) || inputs.ContainsKey(full))
             {
                 return;
@@ -595,7 +604,7 @@ internal static class BuildInfoGenerator
 
             // 다른 action의 산출물인 선언 입력(ISPC 생성 헤더 — Docs/Design/BuildTargets 3.12절 BD48)은 빌드 전이라 없을 수 있고, 그 내용은
             // 산출한 action의 입력이 대신한다.
-            foreach (string declared in action.DeclaredInputs.Where(value => !produced.Contains(Path.GetFullPath(value))))
+            foreach (string declared in action.DeclaredInputs.Where(value => !produced.Contains(DirectoryPath.Full(value))))
             {
                 if (File.Exists(declared))
                 {
@@ -614,7 +623,7 @@ internal static class BuildInfoGenerator
                 }
             }
 
-            foreach (string header in action.HeaderDirectories)
+            foreach (string header in action.HeaderDirectories.Where(enumeratedHeaders.Add))
             {
                 foreach (string file in Enumerate(header, true, output, root))
                 {
@@ -763,31 +772,53 @@ internal static class BuildInfoGenerator
     /// 인자 정규화 (4)의 남은 호스트 경로 검사다. root가 text 안에 경로로 나타날 때만 참이다: 바로 뒤가 구분자이거나 끝(root가 구분자로
     /// 끝나는 드라이브 루트면 그것으로 충분)이고, 바로 앞이 시작, <c>= : , ; " '</c>·공백, 또는 <c>-I</c>·<c>/I</c>·<c>-L</c> 접두 바로 뒤일
     /// 때다 — POSIX의 짧은 루트(<c>/src</c>·<c>/c</c>)가 다른 낱말의 일부로 오탐되지 않게. Windows는 대소문자를 무시하고 두 구분자를
-    /// 모두 본다.
+    /// 같은 글자로 본다(<c>C:/R\x</c>처럼 섞인 철자도 찾는다).
     /// </summary>
     internal static bool ContainsHostPath(string text, string root, bool windows)
     {
-        StringComparison comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         bool rootEndsWithSeparator = root.EndsWith('/') || (windows && root.EndsWith('\\'));
-        string[] spellings = windows ? [root, root.Replace('\\', '/')] : [root];
-        foreach (string spelling in spellings.Distinct(StringComparer.Ordinal))
+        for (int index = 0; index + root.Length <= text.Length; ++index)
         {
-            for (int index = text.IndexOf(spelling, comparison); index >= 0;
-                 index = index + 1 < text.Length ? text.IndexOf(spelling, index + 1, comparison) : -1)
+            if (!MatchesHostRoot(text.AsSpan(index, root.Length), root, windows))
             {
-                int end = index + spelling.Length;
-                bool after = rootEndsWithSeparator || end == text.Length || text[end] == '/' || (windows && text[end] == '\\');
-                bool before = index == 0 || text[index - 1] is '=' or ':' or ',' or ';' or '"' or '\'' or ' ' ||
-                    (index == 2 && (text.StartsWith("-I", StringComparison.Ordinal) || text.StartsWith("/I", StringComparison.Ordinal) ||
-                                    text.StartsWith("-L", StringComparison.Ordinal)));
-                if (after && before)
-                {
-                    return true;
-                }
+                continue;
+            }
+
+            int end = index + root.Length;
+            bool after = rootEndsWithSeparator || end == text.Length || text[end] == '/' || (windows && text[end] == '\\');
+            bool before = index == 0 || text[index - 1] is '=' or ':' or ',' or ';' or '"' or '\'' or ' ' ||
+                (index == 2 && (text.StartsWith("-I", StringComparison.Ordinal) || text.StartsWith("/I", StringComparison.Ordinal) ||
+                                text.StartsWith("-L", StringComparison.Ordinal)));
+            if (after && before)
+            {
+                return true;
             }
         }
 
         return false;
+    }
+
+    // candidate가 root와 같은 철자인지 본다. Windows는 대소문자(ordinal ignore-case)와 구분자 종류를 무시한다. 비교용 문자열을 만들지
+    // 않는다 — 인자마다 루트마다 불리므로 no-op 빌드 할당의 큰 몫이었다(Docs/Design/BuildReuse 9.2절).
+    private static bool MatchesHostRoot(ReadOnlySpan<char> candidate, string root, bool windows)
+    {
+        if (!windows)
+        {
+            return candidate.SequenceEqual(root);
+        }
+
+        for (int index = 0; index < root.Length; ++index)
+        {
+            char left = candidate[index];
+            char right = root[index];
+            bool separators = left is '/' or '\\' && right is '/' or '\\';
+            if (!separators && char.ToUpperInvariant(left) != char.ToUpperInvariant(right))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // 인자 정규화 (1): 툴체인 인자 부분열(macOS -isysroot <Xcode 경로> 같은 호스트 경로)을 뺀다. SDK·배포 대상은 toolchain-abi가

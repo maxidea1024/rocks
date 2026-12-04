@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Rocks.Build.Rules;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build.Cli;
 
@@ -56,7 +57,7 @@ public sealed record MetadataModule(string Name, string Manifest, IReadOnlyList<
         Path.Combine(header.Private ? "Private" : "Public", header.Include[..^HeaderExtension.Length] + ".generated.cpp");
 
     /// <summary>타입별 생성 소스(그 헤더의 타입 본문)의 절대 경로다. 메타 생성이 게시한 뒤에 있다.</summary>
-    public string TypeSource(MetadataHeader header) => Path.GetFullPath(Path.Combine(GeneratedSource, TypeSourceRelative(header)));
+    public string TypeSource(MetadataHeader header) => DirectoryPath.Full(Path.Combine(GeneratedSource, TypeSourceRelative(header)));
 
     /// <summary>이 모듈의 리플렉션 생성 소스 전부다: 리플렉션 헤더 순서의 타입별 생성 소스, 그다음 모듈 생성 소스.</summary>
     public IEnumerable<string> ReflectionSources => Headers.Select(TypeSource).Append(ModuleSource);
@@ -96,6 +97,10 @@ public static class MetadataLayout
 {
     private static readonly StringComparer PathComparer =
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    // 디렉터리 목록에서 파일 이름을 찾을 때의 비교다 — File.Exists와 같게 파일 시스템의 기본 규칙(Windows·macOS 대소문자 무시)을 따른다.
+    private static readonly StringComparer FileNameComparer =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     // ActionGraph와 같이 모듈 이름은 대소문자를 무시해 비교한다.
     private static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
@@ -236,7 +241,7 @@ public static class MetadataLayout
             }
 
             var layout = new ShaderParameterModule(module.Name,
-                [.. headers.Select(header => new MetadataHeader(Path.GetFullPath(header.Path), header.Include, header.Private))],
+                [.. headers.Select(header => new MetadataHeader(DirectoryPath.Full(header.Path), header.Include, header.Private))],
                 Path.Combine(context.OutputDirectory, "Generated", module.Name, "ShaderParameters"));
             if (createDirectories)
             {
@@ -332,7 +337,7 @@ public static class MetadataLayout
             throw new ArgumentException($"Module '{from}' depends on unknown module '{name}'."));
         return module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories)
             .Concat(dependencies.SelectMany(dependency => dependency.PublicIncludeDirectories))
-            .Select(path => Path.GetFullPath(path)).Distinct(PathComparer).ToArray();
+            .Select(path => DirectoryPath.Full(path)).Distinct(PathComparer).ToArray();
     }
 
     /// <summary>중간 디렉터리의 symlink도 해소한다. 별칭으로 같은 헤더를 두 번 등록하는 실수를 감지한다.</summary>
@@ -343,7 +348,7 @@ public static class MetadataLayout
             throw new IOException("Too many symbolic links: " + path);
         }
 
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         string root = Path.GetPathRoot(full) ?? throw new IOException("Input path has no filesystem root: " + full);
         string current = root;
         foreach (string component in full[root.Length..].Split(
@@ -356,7 +361,7 @@ public static class MetadataLayout
             current = target is null ? candidate : Canonical(target.FullName, depth + 1);
         }
 
-        return Path.GetFullPath(current);
+        return DirectoryPath.Full(current);
     }
 
     private static string InsideRoot(BuildContext context, string relative, string what)
@@ -401,8 +406,8 @@ public static class MetadataLayout
         if (string.IsNullOrWhiteSpace(module.ModuleDirectory))
         {
             // 루트 안이지만 빌드 출력(생성 헤더)과 서드파티(외부 라이브러리 헤더 — 표지가 없고 크다)는 훑지 않는다.
-            string root = Path.GetFullPath(context.RootDirectory);
-            string output = Path.GetFullPath(context.OutputDirectory);
+            string root = DirectoryPath.Full(context.RootDirectory);
+            string output = DirectoryPath.Full(context.OutputDirectory);
             foreach (string include in includes.Select(Path.GetFullPath).Where(include => IsUnder(include, root) && !IsUnder(include, output) &&
                 !include.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("ThirdParty", StringComparer.OrdinalIgnoreCase)))
             {
@@ -468,12 +473,12 @@ public static class MetadataLayout
         }
 
         string canonical = Canonical(manifest);
-        if (!PathComparer.Equals(Path.GetFullPath(relative, Canonical(context.RootDirectory)), canonical))
+        if (!PathComparer.Equals(DirectoryPath.Full(relative, Canonical(context.RootDirectory)), canonical))
         {
             throw new ArgumentException($"Identity manifest '{relative}' cannot use symbolic link paths.");
         }
 
-        string fromOutput = Path.GetRelativePath(Path.GetFullPath(context.OutputDirectory), manifest);
+        string fromOutput = Path.GetRelativePath(DirectoryPath.Full(context.OutputDirectory), manifest);
         if (!Path.IsPathRooted(fromOutput) && !fromOutput.Split('/', '\\').Any(part => part == ".."))
         {
             throw new ArgumentException($"Identity manifest '{relative}' must be outside the output directory.");
@@ -529,14 +534,25 @@ public static class MetadataLayout
         var byName = plan.Modules.ToDictionary(module => module.Name, NameComparer);
         // 같은 (디렉터리, 철자)를 소비 모듈마다 다시 묻지 않는다(검사 한 번 안에서 파일 시스템은 그대로다 — 생성 모듈 × 소비 모듈 × 헤더 × include
         // 디렉터리만큼의 File.Exists·경로 정규화가 no-op 빌드에서 10초를 넘었다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
+        // 조합(디렉터리 × 철자)마다 File.Exists를 부르지 않고 부모 디렉터리의 파일 이름 목록을 한 번 읽어 찾는다 — 조합은 수만 개지만
+        // 디렉터리는 수백 개다(조합마다 묻는 것이 no-op 빌드에서 2.5초였다). 이름 비교는 파일 시스템의 기본 대소문자 규칙(Windows·macOS
+        // 무시, 그 밖 구분)을 따른다.
         var exists = new Dictionary<string, bool>(PathComparer);
+        var listings = new Dictionary<string, HashSet<string>?>(PathComparer);
         var canonical = new Dictionary<string, string>(PathComparer);
         var orders = new Dictionary<string, IReadOnlyList<string>>(NameComparer);
         bool Exists(string path)
         {
             if (!exists.TryGetValue(path, out bool value))
             {
-                value = File.Exists(path);
+                string directory = Path.GetDirectoryName(path) ?? path;
+                if (!listings.TryGetValue(directory, out HashSet<string>? names))
+                {
+                    names = FileNames(directory);
+                    listings[directory] = names;
+                }
+
+                value = names is not null && names.Contains(Path.GetFileName(path));
                 exists[path] = value;
             }
 
@@ -595,12 +611,27 @@ public static class MetadataLayout
         }
     }
 
+    // directory의 파일 이름 집합이다(FileNameComparer). 없거나 읽을 수 없는 디렉터리는 null — File.Exists가 그 안의 파일을 없다고 보는
+    // 것과 같다.
+    private static HashSet<string>? FileNames(string directory)
+    {
+        try
+        {
+            return Directory.Exists(directory)
+                ? Directory.EnumerateFiles(directory).Select(file => Path.GetFileName(file)).ToHashSet(FileNameComparer) : null;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException)
+        {
+            return null;
+        }
+    }
+
     // 생성 철자는 검색 순서에서 그 생성 루트보다 앞선 디렉터리에 같은 철자 파일이 없어야 한다(작성자 디렉터리의 낡은
     // .generated.h가 생성 헤더를 가리지 않게).
     private static void CheckGeneratedShadow(NativeModuleInput consumer, MetadataModule owner, IReadOnlyList<string> order, string spelling, string root,
         Func<string, bool> exists)
     {
-        string generatedRoot = Path.GetFullPath(root);
+        string generatedRoot = DirectoryPath.Full(root);
         foreach (string directory in order)
         {
             if (PathComparer.Equals(directory, generatedRoot))

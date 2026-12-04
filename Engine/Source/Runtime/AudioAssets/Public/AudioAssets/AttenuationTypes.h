@@ -26,6 +26,15 @@ enum class SoundAbsorptionMethod : uint8 {
     CustomCurve = 1
 };
 
+// 공간화 방법이다(UE ESoundSpatializationAlgorithm — 3.55.2절). Plugin은 장치의 공간화 plugin
+// (audio.spatialization.plugin)으로 낸다. plugin이 없거나 채널이 plugin 상한을 넘거나 앰비소닉
+// clip이면 Panning으로 내고 Warning을 남긴다.
+ROCKS_ENUM()
+enum class SoundSpatializationMethod : uint8 {
+    Panning = 0,
+    Plugin = 1
+};
+
 // 리버브 send 양을 정하는 방법이다(UE EReverbSendMethod — 3.48.1절).
 ROCKS_ENUM()
 enum class ReverbSendMethod : uint8 {

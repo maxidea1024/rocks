@@ -223,23 +223,23 @@ internal static class IncludeOwnership
         public OwnerMap(NativeBuildRequest request, IReadOnlyDictionary<string, NativeModuleInput> modules)
         {
             this.modules = modules;
-            root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.RootDirectory));
-            output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.OutputDirectory));
+            root = Path.TrimEndingDirectorySeparator(DirectoryPath.Full(request.RootDirectory));
+            output = Path.TrimEndingDirectorySeparator(DirectoryPath.Full(request.OutputDirectory));
             generated = Path.Combine(output, "Generated");
             folders = [.. modules.Values.Where(module => module.ModuleDirectory is not null)
-                .GroupBy(module => Path.TrimEndingDirectorySeparator(Path.GetFullPath(module.ModuleDirectory!, root)), NativeToolchains.PathComparer)
+                .GroupBy(module => Path.TrimEndingDirectorySeparator(DirectoryPath.Full(module.ModuleDirectory!, root)), NativeToolchains.PathComparer)
                 .Select(group => (group.Key, group.OrderBy(module => module.Name, StringComparer.Ordinal).ToArray()))
                 .OrderByDescending(item => item.Key.Length)];
             foreach (NativeModuleInput module in modules.Values)
             {
-                publicDirectories[module.Name] = [.. module.PublicIncludeDirectories.Select(value => Prefix(Path.GetFullPath(value, root)))];
+                publicDirectories[module.Name] = [.. module.PublicIncludeDirectories.Select(value => Prefix(DirectoryPath.Full(value, root)))];
             }
 
             folders = [.. folders.Select(folder => (Prefix(folder.Directory), folder.Modules))];
             // 모듈 폴더 밖에 있는 public include 디렉터리(쓰지 않는 공개 의존 판정에서 그 모듈이 쓴 것으로 센다).
             foreach (NativeModuleInput module in modules.Values.Where(module => !module.ThirdParty && module.ModuleDirectory is not null))
             {
-                string own = Prefix(Path.GetFullPath(module.ModuleDirectory!, root));
+                string own = Prefix(DirectoryPath.Full(module.ModuleDirectory!, root));
                 foreach (string directory in publicDirectories[module.Name].Where(directory => !directory.StartsWith(own, DirectoryPath.Comparison)))
                 {
                     outsidePublic.Add((directory, module.Name));
@@ -256,7 +256,7 @@ internal static class IncludeOwnership
         // 경로를 담는, 모듈 폴더 밖 public include 디렉터리의 모듈이다.
         public IEnumerable<string> PublicOwnersOutsideFolders(string path)
         {
-            string normalized = Path.GetFullPath(path);
+            string normalized = DirectoryPath.Full(path);
             return outsidePublic.Where(item => Under(normalized, item.Directory)).Select(item => item.Module);
         }
 
@@ -264,10 +264,10 @@ internal static class IncludeOwnership
         // 모듈 폴더 밖의 넓은 디렉터리(시험 실행 파일의 Core/Source/Runtime 같은 루트 include)는 허가가 아니다.
         public IReadOnlyList<string> GrantsOf(NativeModuleInput module)
         {
-            string? own = module.ModuleDirectory is null ? null : Path.GetFullPath(module.ModuleDirectory, root);
-            return [.. module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Select(value => Path.GetFullPath(value, root))
+            string? own = module.ModuleDirectory is null ? null : DirectoryPath.Full(module.ModuleDirectory, root);
+            return [.. module.PublicIncludeDirectories.Concat(module.PrivateIncludeDirectories).Select(value => DirectoryPath.Full(value, root))
                 .Where(directory => (own is null || !DirectoryPath.IsAtOrUnder(directory, own)) &&
-                    folders.Any(folder => Under(Path.GetFullPath(directory), folder.Directory)))];
+                    folders.Any(folder => Under(DirectoryPath.Full(directory), folder.Directory)))];
         }
 
         public Owner? Of(string path)
@@ -310,7 +310,7 @@ internal static class IncludeOwnership
                 return null;
             }
 
-            string normalized = Path.GetFullPath(path);
+            string normalized = DirectoryPath.Full(path);
             foreach ((string directory, NativeModuleInput[] owners) in folders)
             {
                 if (!Under(normalized, directory))
