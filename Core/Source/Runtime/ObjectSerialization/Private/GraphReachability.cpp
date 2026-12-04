@@ -70,8 +70,15 @@ Result<void> CheckReachable(Allocator& allocator, const Array<LoadNode>& nodes, 
         }
     }
 
+    // 건너뛴 노드(LP9)는 만들지 않으므로 방문하지도 세지도 않는다(그 노드를 거쳐야만 닿는 노드는
+    // 고아로 남아 아래 판정이 거부한다).
+    usize skipped = 0;
+    for (const LoadNode& node : nodes) {
+        skipped += node.skipped ? 1 : 0;
+    }
+
     auto visit = [&](usize node) noexcept {
-        if (visited[node] == 0) {
+        if (visited[node] == 0 && !nodes[node].skipped) {
             visited[node] = 1;
             if (!queue.TryPushBack(static_cast<uint32>(node))) {
                 platform::Fatal("Object graph reachability queue reservation failed");
@@ -137,7 +144,7 @@ Result<void> CheckReachable(Allocator& allocator, const Array<LoadNode>& nodes, 
         }
     }
 
-    if (queue.Size() != count) {
+    if (queue.Size() + skipped != count) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 

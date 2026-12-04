@@ -1,4 +1,6 @@
+#include <AssetRuntime/OutermostPackage.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <LevelAssets/LevelAdopt.h>
@@ -8,6 +10,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
+#include <World/LevelKeepAlive.h>
 #include <Task/WorkerScheduler.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
@@ -51,6 +54,53 @@ uint64 MicrosecondsSince(uint64 started) noexcept {
     return (platform::MonotonicNanoseconds() - started) / 1000;
 }
 
+// 본문 Soft 값 가운데 LevelAsset의 의존 목록(assetReferences·softReferences)에 없는 것을 센다
+// (02 2.4절 — 저장 때 없던 대상은 편입 뒤 비동기로 읽힌다, 로더는 수를 Warning 한 줄로). 1단계
+// hook이라 검증 스레드 하나가 쓴다.
+class OutsideSoftCounter final : public FieldCodecHooks {
+public:
+    explicit OutsideSoftCounter(Allocator& allocator) noexcept : known(allocator) {
+    }
+
+    Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
+        if (info.asset.IsNull()) {
+            return Result<void>::Success();
+        }
+
+        usize low = 0;
+        usize high = known.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (AssetLess(known[middle], info.asset)) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        if (low == known.Size() || known[low] != info.asset) {
+            ++outside;
+        }
+
+        return Result<void>::Success();
+    }
+
+    static bool AssetLess(AssetId left, AssetId right) noexcept {
+        return left.value.high != right.value.high ? left.value.high < right.value.high
+                                                   : left.value.low < right.value.low;
+    }
+
+    // 의존 목록의 AssetId다(정렬).
+    Array<AssetId> known;
+    uint32 outside = 0;
+};
+
+// 레벨 패키지 lease를 World Level 레코드에 맡긴다(6.8절 LP-W13 — 소속 Actor가 모두 정리되고
+// 레코드를 지운 뒤 소멸해 lease를 놓는다).
+struct LevelLeaseKeepAlive final : LevelKeepAlive {
+    AssetLease lease;
+};
+
 void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
     static_cast<ReadMark*>(context)->Complete(result.error);
 }
@@ -59,7 +109,8 @@ void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
 
 struct LevelLoader::Request {
     explicit Request(Allocator& allocator) noexcept
-        : types(allocator), subobjects(allocator), buffer(allocator), decoded(allocator) {
+        : types(allocator), subobjects(allocator), softCounter(allocator), buffer(allocator),
+          decoded(allocator) {
     }
 
     enum class State : uint8 {
@@ -93,6 +144,8 @@ struct LevelLoader::Request {
     uint64 rawBytes = 0;
     Array<LevelBodyType> types;
     Array<LevelBodySubobject> subobjects;
+    // 의존 목록 밖 Soft 값 수다(02 2.4절).
+    OutsideSoftCounter softCounter;
     // 본문 byte다: sidecar면 buffer, 패키지 안이면 Package bulk span(lease가 쥔다).
     StreamedBulk streamed;
     BulkReadHandle read;
@@ -297,9 +350,7 @@ Result<void> LevelLoader::UnloadLevel(LoadedLevel&& level) noexcept {
     }
 
     LoadedLevel taken = Move(level);
-    auto destroyed = world_->DestroyLevel(taken.level_);
-    taken.lease_ = AssetLease();
-    return destroyed;
+    return world_->DestroyLevel(taken.level_);
 }
 
 void LevelLoader::Advance() noexcept {
@@ -488,6 +539,31 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
+        // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId다.
+        Array<AssetId>& known = request.softCounter.known;
+        for (const SoftObjectRef<>& soft : level.softReferences) {
+            if (!known.TryPushBack(soft.asset)) {
+                error = ErrorCode::OutOfMemory;
+                return;
+            }
+        }
+
+        for (usize index = 0; index < level.assetReferences.Size(); ++index) {
+            auto id =
+                OutermostPackageId(registry, registry.OwnerAccess(), level.assetReferences[index]);
+            if (!id) {
+                error = id.Error();
+                return;
+            }
+
+            if (!known.TryPushBack(id.Value())) {
+                error = ErrorCode::OutOfMemory;
+                return;
+            }
+        }
+
+        algo::Sort(known.View(), &OutsideSoftCounter::AssetLess);
+
         auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
         if (!outermost) {
             error = outermost.Error();
@@ -588,6 +664,9 @@ void LevelLoader::StartBody(Request& request) noexcept {
 
     LevelBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Cooked;
+    // 모르는 타입의 Actor는 경고와 함께 빼고 편입한다(2.5절 LP9 — UE와 같다).
+    options.skipUnknownTypes = true;
+    options.hooks = &request.softCounter;
     auto stage = BeginLevelBody(
         allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), bytes.Value(),
         LevelBodyTables{request.types.View(), request.subobjects.View()}, options);
@@ -658,8 +737,21 @@ LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& reques
 
 void LevelLoader::FinishAdopt(Request& request) noexcept {
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
-    auto adopted =
-        AdoptLevelBody(allocator_, *world_, *request.stage, request.options.levelInstanceGuid);
+    const uint32 skipped = request.stage->SkippedNodes();
+    auto keepAlive = UniquePtr<LevelLeaseKeepAlive>::TryMake(allocator_);
+    if (!keepAlive) {
+        request.stage.Reset();
+        Fail(request, keepAlive.Error());
+        return;
+    }
+
+    keepAlive.Value()->lease = Move(request.lease);
+    LevelAdoptOptions adopt;
+    adopt.levelInstanceGuid = request.options.levelInstanceGuid;
+    adopt.levelAsset = request.asset;
+    adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
+    // 편입이 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
+    auto adopted = AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt));
     request.stage.Reset();
     request.buffer.Clear();
     request.decoded.Clear();
@@ -674,7 +766,16 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.asset_ = request.asset;
     loaded.actors_ = adopted.Value().actors;
     loaded.failedActors_ = adopted.Value().failedActors;
-    loaded.lease_ = Move(request.lease);
+    loaded.skippedObjects_ = skipped;
+    stats_.skippedObjects += skipped;
+    stats_.outsideSoftReferences += request.softCounter.outside;
+    if (request.softCounter.outside != 0) {
+        Log::Warning(LogLevelLoader,
+                     "Level {Level} body has {Count} soft references outside its dependency lists; "
+                     "they load on demand after the level is adopted",
+                     request.asset.value, request.softCounter.outside);
+    }
+
     ROCKS_TRACE_MARK("LevelLoad {} adopted {} actors total {} us", request.serial,
                      static_cast<uint64>(loaded.actors_), MicrosecondsSince(request.requestedAt));
     request.state = Request::State::Finished;

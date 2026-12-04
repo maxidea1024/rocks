@@ -1,7 +1,10 @@
 #pragma once
 
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
+#include <World/LevelKeepAlive.h>
 #include <World/TickScheduler.h>
 
 namespace rocks {
@@ -288,6 +291,19 @@ inline constexpr uint8 TickHookFixed = 1;
 inline constexpr uint8 TickHookLate = 2;
 inline constexpr uint32 TickHookCount = 3;
 } // namespace detail
+
+// 레벨 편입 옵션이다(World::AdoptLevel — Docs/Design/LevelPackage/06-World.ko.md 6.6·6.8절).
+struct LevelAdoptOptions {
+    // 레벨 인스턴스 Guid다. 비면 단독 편입이다(WE-D15 — Actor의 World 안 Entity ID가
+    // DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, entityGuid)가 된다).
+    Guid levelInstanceGuid{};
+    // 레벨 패키지의 AssetId다(비면 패키지 없는 Level — 시험·도구). Level 레코드가 기억하고
+    // World::GetLevelAsset으로 조회한다(편집 dirty·entityLevels가 쓴다).
+    AssetId levelAsset{};
+    // Level이 World에 있는 동안 살려 둘 것(레벨 패키지 lease 등)이다. 편입이 성공하면 Level
+    // 레코드로 옮기고, 실패하면 그대로 둔다(호출자 소유).
+    UniquePtr<LevelKeepAlive> keepAlive{};
+};
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).
 struct LevelAdoption {

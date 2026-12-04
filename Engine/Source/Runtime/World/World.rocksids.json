@@ -45,6 +45,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::label_",
+      "id": "1165344715f241c8aa06151fffce24c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::rootComponent_",
       "id": "06236ce14a9d469c8b716839fa781447",
       "aliases": [],

@@ -132,7 +132,8 @@ bool RunUntil(AudioEngine& fixture, Condition condition) noexcept {
 
 } // namespace
 
-// ReverbPreset 값: UE UReverbEffect 기본값, 범위 밖 InvalidArgument, Convolution Unsupported. 감쇠·
+// ReverbPreset 값: UE UReverbEffect 기본값, 범위 밖 InvalidArgument, Convolution은 IR 없는 값(분할
+// 256 — 3.56.6절). 감쇠·
 // 분류의 리버브 기본값(거리 400·4000, wet 0.3·0.95, 분류 reverb 참). 예약 키는 에셋이 쓸 수 없다.
 TEST(EngineAudio_ReverbPresetSnapshot) {
     SystemAllocator allocator;
@@ -148,7 +149,7 @@ TEST(EngineAudio_ReverbPresetSnapshot) {
         REQUIRE(borrow);
         ReverbPreset& preset = *borrow.Value().Get().Value();
         ReverbPresetValue value;
-        REQUIRE(preset.MakeValue(value));
+        REQUIRE(preset.MakeValue(value, rig.objects, access));
         CHECK(value.presetKey == AudioObjectKey(presetHandle));
         CHECK(!IsReservedAudioObjectKey(value.presetKey));
         const audio::ReverbEffectParams& params = value.params;
@@ -159,10 +160,12 @@ TEST(EngineAudio_ReverbPresetSnapshot) {
               params.airAbsorptionGainHf == 0.994f && params.decayHfRatio == 0.83f &&
               params.lateGain == 1.26f && params.gain == 0.32f);
         preset.decayTime = 30.0f;
-        CHECK(preset.MakeValue(value).Error() == ErrorCode::InvalidArgument);
+        CHECK(preset.MakeValue(value, rig.objects, access).Error() == ErrorCode::InvalidArgument);
         preset.decayTime = 1.49f;
         preset.kind = ReverbPresetKind::Convolution;
-        CHECK(preset.MakeValue(value).Error() == ErrorCode::Unsupported);
+        REQUIRE(preset.MakeValue(value, rig.objects, access));
+        CHECK(value.kind == ReverbPresetKind::Convolution && !value.impulse &&
+              value.convolutionBlockFrames == 256);
     }
 
     {

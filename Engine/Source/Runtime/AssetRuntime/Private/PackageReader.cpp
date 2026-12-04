@@ -1241,8 +1241,6 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialTranslationWarning";
     case AssetDiagnosticCode::MaterialShaderSetMissing:
         return "MaterialShaderSetMissing";
-    case AssetDiagnosticCode::MaterialStaticVariantPending:
-        return "MaterialStaticVariantPending";
     case AssetDiagnosticCode::MaterialDefaultIncomplete:
         return "MaterialDefaultIncomplete";
     case AssetDiagnosticCode::MaterialShaderJobsOverLimit:
@@ -1296,7 +1294,6 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::CurveImportRowSkipped:
     case AssetDiagnosticCode::CurveTableUnusedRows:
     case AssetDiagnosticCode::MaterialTranslationWarning:
-    case AssetDiagnosticCode::MaterialStaticVariantPending:
     case AssetDiagnosticCode::DownscaleIgnored:
     case AssetDiagnosticCode::UntranslatedMaterialNode:
     case AssetDiagnosticCode::ParameterDefaultConflict:

@@ -218,7 +218,9 @@ public:
             return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
         }
 
+        // 건너뛴 노드(LP9)는 handle이 없다 — 그 참조는 null이다.
         decoded.handle = nodes_[local.Value() - 1].handle;
+        decoded.isNull = nodes_[local.Value() - 1].skipped;
         return Result<DecodedReference>::Success(decoded);
     }
 
@@ -242,6 +244,7 @@ public:
         }
 
         decoded.handle = nodes_[local.Value() - 1].handle;
+        decoded.isNull = nodes_[local.Value() - 1].skipped;
         return Result<DecodedReference>::Success(decoded);
     }
 
@@ -309,6 +312,15 @@ Result<void> CreateNodes(ConstructionContext& transaction, Array<LoadNode>& node
     // 실패할 수 있다(트랜잭션을 그 오류로 고정한다).
     ObjectHandle declared[MaxClassSubobjects];
     for (usize index = 0; index < nodes.Size(); ++index) {
+        // 건너뛴 노드(LP9)는 만들지 않는다(handle null — 그 노드를 가리키는 값은 null).
+        if (nodes[index].skipped) {
+            if (!handles.TryPushBack(ObjectHandle{})) {
+                platform::Fatal("Object graph node handle reservation failed");
+            }
+
+            continue;
+        }
+
         const uint32 outerIndex = nodes[index].outer;
         const ObjectHandle outer = outerIndex == 0 ? baseOuter : nodes[outerIndex - 1].handle;
         Result<ObjectHandle> created = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
@@ -410,6 +422,10 @@ Result<void> ApplyNodeFields(Allocator& allocator, ConstructionContext& transact
     GraphApplyContext context(allocator, options, nodes, imports);
     for (usize index = 0; index < nodes.Size(); ++index) {
         auto& node = nodes[index];
+        if (node.skipped) {
+            continue;
+        }
+
         const auto& schema = node.lease.Schema();
         context.BeginNode(node, static_cast<uint32>(index));
         for (usize fieldIndex = 0; fieldIndex < node.fields.Size(); ++fieldIndex) {

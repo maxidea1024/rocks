@@ -1,0 +1,123 @@
+#pragma once
+
+#include <AssetRuntime/AssetManager.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <MaterialSchema/MaterialParameterInfo.h>
+#include <Object/AssetId.h>
+#include <WorldIntegration/Materials/MaterialRenderInfo.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
+
+namespace rocks {
+
+// 머티리얼 에셋(Material·MaterialInstance — AssetId)마다 렌더 머티리얼 기술 하나를 만드는
+// 캐시다(Docs/Design/Renderer 23.7절 RS0b4b). TextureRenderCache와 같은 수명·사용자 수 규칙이다.
+//
+// - 인스턴스 사슬은 ResolveMaterialInstanceParameters로 푼다(루트 artifact 주인의 artifact,
+// override를
+//   반영한 parameters 사본).
+// - 텍스처 표는 parameter 단위다(BuildMaterialTextureTable)(UE
+// FMaterialRenderProxy::GetTextureValue): 루트 referencedTextures 순
+//   handle 뒤에 override 텍스처를 덧붙이고, override된 parameter의 texture 번호만 덧붙인 번호로
+//   고친다(쿠킹이 같은 텍스처를 한 자리로 합치므로 루트 자리를 바꾸면 다른 parameter·상수 샘플까지
+//   바뀐다). override 텍스처의 차원이 루트 기본 텍스처와 다르면 Error 로그 후 그 parameter만 루트
+//   텍스처다(UE ValidateTextureOverrides).
+// - 참조 텍스처마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나 끝난
+//   상태(Failed·CpuPlaceholder — handle 없으면 null 참조)가 되면 Ready다.
+//
+// 사용 예(게임 lane):
+//   MaterialRenderCache materials(allocator, assets.Manager(), textures);
+//   materials.Acquire(materialId);
+//   // 프레임마다(텍스처 캐시 Update 뒤): materials.Update();
+//   MaterialRenderInfo info;
+//   if (materials.Find(materialId, info) && info.desc != nullptr) { add.desc = *info.desc; }
+//
+// 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다.
+// 수명: manager·textures는 이 캐시보다 오래 산다. 준비 callback이 이 객체를 가리키므로 AssetManager
+// Shutdown이 끝날 때까지 산다. Shutdown은 텍스처 캐시 Shutdown보다 먼저 부른다(텍스처 사용자를
+// 놓는다).
+class ROCKS_WORLDINTEGRATION_API MaterialRenderCache {
+public:
+    MaterialRenderCache(Allocator& allocator, AssetManager& manager,
+                        TextureRenderCache& textures) noexcept;
+    // Shutdown을 부른다.
+    ~MaterialRenderCache() noexcept;
+
+    MaterialRenderCache(const MaterialRenderCache&) = delete;
+    MaterialRenderCache& operator=(const MaterialRenderCache&) = delete;
+
+    // material 사용자를 하나 더한다. 첫 사용자면 에셋을 요청한다(기대 타입 MaterialBase — 항목
+    // Loading). 오류: null id InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager 요청·등록
+    // 오류, 할당 실패.
+    Result<void> Acquire(AssetId material) noexcept;
+    // material 사용자를 하나 뺀다. 0이면 텍스처 사용자를 놓고 lease·티켓을 놓은 뒤 항목을 지운다.
+    // 렌더러에서 그 머티리얼을 지운 packet이 처리된 뒤에 부른다(desc가 빌린 artifact). 오류: 모르는
+    // id NotFound.
+    Result<void> Release(AssetId material) noexcept;
+    // lease가 온 Loading 항목을 풀어 WaitingTextures로, 텍스처가 모두 정해진 항목을 Ready로 바꾼다.
+    // 해석 실패는 Failed(Warning)다. 바뀐 항목 수를 돌려준다.
+    uint32 Update() noexcept;
+    bool Find(AssetId material, MaterialRenderInfo& out) const noexcept;
+    // 모든 텍스처 사용자를 놓은 뒤 lease·티켓을 놓는다. 이후 Acquire는 ShuttingDown이다.
+    void Shutdown() noexcept;
+
+    bool IsShutDown() const noexcept {
+        return shutDown_;
+    }
+
+    uint32 Count() const noexcept {
+        return static_cast<uint32>(entries_.Count());
+    }
+
+    uint32 CountIn(MaterialRenderState state) const noexcept;
+    uint32 UsersOf(AssetId material) const noexcept;
+
+private:
+    struct AssetIdHash {
+        uint64 operator()(const AssetId& id) const noexcept {
+            return Hash<Guid>{}(id.value);
+        }
+    };
+
+    // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
+    struct Storage {
+        explicit Storage(Allocator& allocator) noexcept
+            : parameters(allocator), textureAssets(allocator), textures(allocator) {
+        }
+
+        Array<material::MaterialParameterInfo> parameters;
+        // 텍스처 표 칸마다 텍스처 에셋이다(null이면 텍스처 없음 — TextureRenderCache 사용자는
+        // null이 아닌 칸마다 하나).
+        Array<AssetId> textureAssets;
+        Array<render::RenderTextureRef> textures;
+        render::RenderMaterialDesc desc;
+    };
+
+    struct Entry {
+        uint64 serial = 0;
+        uint32 users = 0;
+        LoadTicket ticket;
+        AssetLease lease;
+        MaterialRenderInfo info;
+        UniquePtr<Storage> storage;
+    };
+
+    void OnReady(AssetId material, uint64 serial, Result<AssetLease> lease) noexcept;
+    void Resolve(AssetId material, Entry& entry) noexcept;
+    bool TexturesSettled(Entry& entry) noexcept;
+    void Fail(AssetId material, Entry& entry, ErrorCode error) noexcept;
+    void ReleaseTextures(Entry& entry) noexcept;
+
+    Allocator& allocator_;
+    AssetManager& manager_;
+    TextureRenderCache& textures_;
+    HashMap<AssetId, Entry, AssetIdHash> entries_;
+    uint64 nextSerial_ = 1;
+    bool shutDown_ = false;
+};
+
+} // namespace rocks

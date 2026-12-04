@@ -22,7 +22,7 @@ public sealed class MeshTools : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget"];
+    protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics"];
 
-    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Physics"];
+    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Config"];
 }

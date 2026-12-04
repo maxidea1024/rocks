@@ -52,6 +52,18 @@ public:
     ScriptHost(const ScriptHost&) = delete;
     ScriptHost& operator=(const ScriptHost&) = delete;
 
+    // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
+    // EI2f3)이다. 필드·인자·반환(EI2f3), 스크립트 Soft 필드의 객체 밖 연산(EI2f8a), 로드 요청
+    // StartLoad(EI4), Asset 리터럴·Assets.Find(EI5)가 모두 이 한 쌍을 쓴다.
+    static void AssetSlots(const Guid& asset, uint64& lo, uint64& hi) noexcept {
+        lo = asset.low;
+        hi = asset.high;
+    }
+
+    static Guid AssetOfSlots(uint64 lo, uint64 hi) noexcept {
+        return Guid{hi, lo};
+    }
+
     ObjectRegistry& Registry() const noexcept {
         return *registry_;
     }
@@ -170,6 +182,13 @@ private:
         // Field: Map 필드의 키 형식과 컨테이너 원소 수 상한이다(12절 EI2f6).
         ValueType key{};
         uint32 maxElements = 0;
+        // Field: 계산 속성이다(12절 EI2f7 — member는 FieldId가 아니라 getter FunctionId다, EI3
+        // `Changed` 구독이 member를 쓰면 구별한다). getter는 function·functionOps(주인 lease는
+        // functionOwner — 선언 클래스), setter는 setter·setterOps(같은 클래스 — 읽기 전용이면
+        // null)다.
+        bool computed = false;
+        const FunctionSchema* setter = nullptr;
+        const RuntimeFunctionOps* setterOps = nullptr;
     };
 
     // 엔진 struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
@@ -254,18 +273,6 @@ private:
     // EI2f4).
     static constexpr usize MaxValueSlots = 10;
 
-    // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
-    // EI2f3)이다. 필드·인자·반환(EI2f3), 로드 요청 StartLoad(EI4), Asset 리터럴·Assets.Find(EI5)가
-    // 모두 이 한 쌍을 쓴다.
-    static void AssetSlots(const Guid& asset, uint64& lo, uint64& hi) noexcept {
-        lo = asset.low;
-        hi = asset.high;
-    }
-
-    static Guid AssetOfSlots(uint64 lo, uint64 hi) noexcept {
-        return Guid{hi, lo};
-    }
-
     // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
     // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
     // 값이면 원인 로그 뒤 거짓이다.
@@ -276,6 +283,23 @@ private:
     bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+    // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).
+    Result<void> BindComputed(const sparks::VmBindRequest& request, Binding& binding,
+                              sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;
+    // 계산 속성 GETF(getter 호출)·SETF(setter 호출)다(12절 EI2f7).
+    sparks::VmFaultKind GetComputedField(sparks::VmHostCall& call, const Binding& binding,
+                                         ObjectHandle object) noexcept;
+    sparks::VmFaultKind SetComputedField(sparks::VmHostCall& call, const Binding& binding,
+                                         ObjectHandle object) noexcept;
+    // 엔진 함수 호출을 준비하고 창(cursor부터)의 인자를 넣어 self로 부른다(CallNative·계산
+    // 속성 공용). 실패는 fault 또는 call 실패로 알린다.
+    sparks::VmFaultKind InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,
+                                         FunctionCall& invocation, ObjectHandle self,
+                                         WindowCursor& cursor) noexcept;
+    // 부른 엔진 함수의 결과(Result면 성공 값 또는 `Error` case)를 창에 쓴다(CallNative·getter
+    // 공용).
+    sparks::VmFaultKind WriteFunctionResult(sparks::VmHostCall& call, const Binding& binding,
+                                            FunctionCall& invocation) noexcept;
     // Result 반환의 결과를 창에 쓴다(12절 EI2f1 — code 0 성공(value가 값, null이면 0 값), 아니면
     // `Error` case + 1). valueSlots가 있으면 value 대신 그 VM slot들(SlotsOf(type)개 — 수학 미러
     // 결과, EI2f4)이 값이다.

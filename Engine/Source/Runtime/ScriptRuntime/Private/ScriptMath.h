@@ -34,6 +34,10 @@ struct MathMirror {
     Result<void> (*setArgument)(FunctionCall& call, usize index, const double* values) noexcept;
     // 반환 칸을 성분 values(slots개)로 읽는다. 반환 칸 형식이 다르면 거짓이다.
     bool (*readResult)(const FunctionCall& call, double* values) noexcept;
+    // 상자(그 C++ 형식의 값)를 성분 values(slots개, VM 순서)로 읽고, values로 상자를
+    // 채운다(스크립트 필드의 객체 밖 상자 — 12절 EI2f8a, 범위·유한성 검사는 호출자가 한다).
+    void (*fromBox)(const void* value, double* values) noexcept;
+    void (*toBox)(const double* values, void* value) noexcept;
 };
 
 // 표의 미러 수다.
@@ -49,6 +53,10 @@ usize MathMirrorIndex(const MathMirror& mirror) noexcept;
 // float로 반올림한 값). float 범위를 넘는 성분이 있으면 원인 로그 뒤 거짓이다(VM 값은 늘 유한하다 —
 // 조용히 무한을 넣지 않는다).
 bool ValuesFromSlots(const MathMirror& mirror, const uint64* slots, double* values) noexcept;
+
+// VM slot(mirror.slots개)을 엔진 정밀도로 담을 수 있는지다(로그 없는 판정 — narrow면 float 범위,
+// 아니면 늘 참이다, 12절 EI2f8a Flush 미리 경고).
+bool SlotsFitEngine(const MathMirror& mirror, const uint64* slots) noexcept;
 
 // 엔진 성분 값(mirror.slots개)을 VM slot(f64 비트)으로 옮긴다. NaN·무한 성분이 있으면 원인 로그 뒤
 // 거짓이다(host 경계의 VM 실수는 유한 — SparksVm V8).

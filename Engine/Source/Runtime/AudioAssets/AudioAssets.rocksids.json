@@ -1501,6 +1501,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ReverbPreset::convolutionBlockSize",
+      "id": "0b3a5204d51246b7b17f7b0853c8f4ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ReverbPreset::decayHfRatio",
       "id": "ee106e1db59947b2aacdd439736b7bf8",
       "aliases": [],
@@ -1538,6 +1545,13 @@
       "kind": "field",
       "name": "rocks::ReverbPreset::gainHf",
       "id": "b620f5d3cf384d1a925e1ddcae2bde6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::impulseResponse",
+      "id": "43e43205748749afa6d0312cbec5373e",
       "aliases": [],
       "retired": false
     },

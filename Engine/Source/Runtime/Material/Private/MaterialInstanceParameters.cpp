@@ -8,6 +8,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialReferenceTables.h>
 #include <MaterialSchema/MaterialArtifactValidation.h>
 #include <MaterialSchema/ParameterKey.h>
 #include <Object/ObjectRegistry.h>
@@ -213,9 +214,11 @@ bool InCookedPackage(ObjectRegistry& registry, const ObjectAccessContext& access
     return pointer && pointer.Value()->Kind() == PackageKind::Cooked;
 }
 
-// 주인 표(table)를 사본으로 옮기고 텍스처 표를 루트 참조로 채운다(owner는 Log용).
-Result<void> CopyTable(const Material& root, const Array<material::MaterialParameterInfo>& table,
-                       AssetId owner, Array<material::MaterialParameterInfo>& parameters,
+// 주인 표(table)를 사본으로 옮기고 텍스처 표를 주인 번호 공간(referenced — 루트 표 ++ 사슬 레이어
+// 표, 12.10절 MS7a 5항)으로 채운다(owner는 Log용).
+Result<void> CopyTable(Span<const ObjectHandle> referenced,
+                       const Array<material::MaterialParameterInfo>& table, AssetId owner,
+                       Array<material::MaterialParameterInfo>& parameters,
                        Array<ObjectHandle>& textures) noexcept {
     parameters.Clear();
     textures.Clear();
@@ -245,17 +248,17 @@ Result<void> CopyTable(const Material& root, const Array<material::MaterialParam
         ObjectHandle texture{};
         if (source.type == material::MaterialParameterType::Texture &&
             source.texture != material::NoMaterialReference) {
-            if (source.texture >= root.referencedTextures.Size()) {
+            if (source.texture >= referenced.Size()) {
                 Log::Error(
                     LogMaterialInstance,
                     "Material or instance {Asset} parameter {Parameter} names referenced texture "
-                    "{Index} of {Count} in the root {Root}",
+                    "{Index} of {Count}",
                     owner, source.key.parameterId, source.texture,
-                    static_cast<uint64>(root.referencedTextures.Size()), root.Id());
+                    static_cast<uint64>(referenced.Size()));
                 return Result<void>::Failure(ErrorCode::CorruptData);
             }
 
-            texture = root.referencedTextures[source.texture];
+            texture = referenced[source.texture];
         }
 
         if (auto pushed = textures.TryPushBack(texture); !pushed) {
@@ -341,6 +344,15 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
     // 주인 에셋이다(Warning Log용).
     AssetId ownerId{};
     bool engineDefaultRoot = false;
+    // 주인 번호 공간이다(12.10절 MS7a 5항).
+    Array<ObjectHandle> referenced(textures.GetAllocator());
+    Array<ObjectHandle> collections(textures.GetAllocator());
+    if (auto tables = ResolveMaterialReferenceTables(registry, access, resolution.artifactOwner,
+                                                     referenced, collections);
+        !tables) {
+        return ResolutionResult::Failure(tables.Error());
+    }
+
     {
         auto lease = registry.Resolve<Material>(access, root);
         if (!lease) {
@@ -356,8 +368,8 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
         ownerId = rootValue.Id();
         engineDefaultRoot = rootValue.traits.engineDefaultMaterial;
         if (ownerAt == depth) {
-            if (auto copied = CopyTable(rootValue, rootValue.parameters, rootValue.Id(), parameters,
-                                        textures);
+            if (auto copied = CopyTable(referenced.View(), rootValue.parameters, rootValue.Id(),
+                                        parameters, textures);
                 !copied) {
                 return ResolutionResult::Failure(copied.Error());
             }
@@ -373,8 +385,9 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
             }
 
             ownerId = ownerValue.Value()->Id();
-            if (auto copied = CopyTable(rootValue, ownerValue.Value()->staticPermutation.parameters,
-                                        ownerValue.Value()->Id(), parameters, textures);
+            if (auto copied =
+                    CopyTable(referenced.View(), ownerValue.Value()->staticPermutation.parameters,
+                              ownerValue.Value()->Id(), parameters, textures);
                 !copied) {
                 return ResolutionResult::Failure(copied.Error());
             }
@@ -395,7 +408,7 @@ Result<MaterialInstanceResolution> ResolveMaterialInstanceParameters(
 
         // 쿠킹 안 된 패키지에서 주인보다 잎 쪽 인스턴스의 static override는 반영되지 않는다(조용히
         // 넘기지 않는다 — 12.9절 MS6b 9항). 쿠킹 패키지는 쿠커가 판정했다(부모와 같은 값은 변형이
-        // 아니고, 반영 못 한 레이어 스택은 쿠킹 때 MaterialStaticVariantPending).
+        // 아니고, 레이어 스택은 유효 스택으로 변형 쿠킹한다 — 12.10절 MS7a).
         if (at < ownerAt && HasStaticOverrides(*value.Value(), engineDefaultRoot) &&
             !InCookedPackage(registry, access, chain[at])) {
             Log::Warning(LogMaterialInstance,

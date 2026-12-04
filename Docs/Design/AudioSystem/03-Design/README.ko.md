@@ -57,4 +57,6 @@
 - [3.53 AU10b — 모듈레이션(개정 88)](03.53-Au10bModulation.ko.md)
 - [3.54 AU10c — SignalBus(개정 90)](03.54-Au10cSignalBus.ko.md)
 - [3.55 AU10d — 공간화 plugin·soundfield(개정 93)](03.55-Au10dSpatialSoundfield.ko.md)
-- [3.56 AU10e — convolution 리버브(개정 94)](03.56-Au10eConvolution.ko.md)
+- [3.56 AU10e — convolution 리버브(개정 94–97)](03.56-Au10eConvolution.ko.md)
+- [3.57 AU10f — SoundGraph(개정 98)](03.57-Au10fSoundGraph.ko.md)
+- [3.57.A AU10f 노드 대응표(개정 98)](03.57a-Au10fNodeCatalog.ko.md)

@@ -19,7 +19,8 @@ class ObjectRegistry;
 //   사슬의 가장 가까운 override, 없으면 루트 Material traits와 비교한다(opacityMaskClipValue는
 //   1e-8 근사 — UE IsNearlyEqual). 사용 대상은 이름마다 가장 가까운 추가·제거, 없으면 루트 usage다.
 //   루트가 엔진 기본 머티리얼이면 trait 칸은 보지 않는다(UE MI:5172–5176).
-// - 레이어 스택 override는 늘 참이다(MS7 — 그때까지 MaterialStaticVariantPending).
+// - 레이어 스택 override는 유효 레이어 스택이 부모의 유효 스택과 다르면 참이다(12.10절 MS7a 2항 —
+//   ResolveMaterialLayerStack).
 // 에셋 Registry 접근 범위 안에서 부른다(부모 사슬은 hard 참조라 함께 상주한다).
 //
 // 사용 예(인스턴스 쿠킹 처리기):

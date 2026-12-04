@@ -1,0 +1,51 @@
+# 현지화(Localization) 설계
+
+기준일: 2026-12-04, 개정 1. 사용자 지시("번역이 필요한 부분은 Text를 사용하는 게 맞음, StringView로 할 게 아니라", "언리얼에서 구조를 가져오는 건 동의하는데 사용성은 매우 안 좋아 보임", "코드를 타이핑해야 하는 사람 입장에서", "번역자가 작업하기 좋은 형태", "휴먼 오류에 방어적이어야 함")로 쓴 설계다. 방향은 사용자와 함께 본 방향 문서(Claude Docs "Rocks 현지화(Localization) 설계 방향")에서 잡았고, 교차 검증(15장)을 반영했다. 남은 결정은 권장안으로 확정했다(12장). 구현은 별도 worktree(브랜치 `feature/localization`)에서 11장 단계 순서로 한다.
+
+**요약.** 구조는 UE 5.8에서 가져온다(TextId와 번역 catalog, 언어 선택 순서, 원문이 바뀐 번역의 낡음 처리, 복제한 에셋의 id 재발급, 에디터의 게임 미리보기 언어, 쿠킹 때 언어 선택, 언어별 에셋 교체, PO 교환). 쓰는 방식은 Rocks식으로 가볍게 한다.
+
+- 화면 문구는 쓰는 자리에서 `Loc("Transform.Copy", "Copy")` 한 줄이다. 매크로, 별도 선언 파일, 파일마다 쓰는 namespace 선언이 없다. `Loc`은 `consteval` 함수라 키와 서식 문법은 컴파일 때 검사된다. allocator를 넘기지 않는다.
+- 화면에 보일 문구를 담는 자리(함수 인자, 반환값, Desc 필드, 멤버, 리플렉션 필드)는 모두 `Text`다. `StringView`·`String`은 번역하지 않는 문자열에만 쓴다.
+- 서식은 ICU MessageFormat 부분집합에 한국어 조사(`josa`)를 더한다. 복수형·숫자 규칙은 CLDR 데이터에서 생성한 표로, ICU 없이 모든 타깃에서 돈다.
+- 번역 정본은 저장소의 언어별·모듈별 JSON5이고, 번역자와는 언어당 파일 하나(PO 기본, XLIFF·CSV)로 주고받는다. 들어오는 번역은 한 가지 항목 검사를 거친다. 쿠킹이 이진 catalog로 바꾸고, 언어는 실행 중에 바꿀 수 있다.
+
+**범위.** C++ 코드 문구, Sparks 스크립트 문구, 리플렉션 메타데이터(`DisplayName`·`Help`·`Category`), 에셋의 `Text` 필드(UI 위젯 에셋 포함), 언어별 에셋 교체(음성, 글자가 그려진 텍스처), 서식(복수형·서수·선택·숫자·조사), 번역 파일과 도구, 번역자 교환 형식과 사람 오류 방어, 실행 중 언어 선택·전환, 시험용 pseudo 언어, 쿠킹.
+
+**범위 밖.** 앱 표시 이름과 스토어 문구(플랫폼 패키징 단계), 날짜·시각·통화 서식과 그 밖의 후속(11.3절), 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit 몫), 번역 메모리·기계 번역 연동, 로그·개발자 문구의 번역(번역하지 않는다 — 2.3절).
+
+UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경로는 `Engine/Source/` 기준이다.
+
+| 약자 | 파일 |
+|---|---|
+| `I18N` | `Runtime/Core/Public/Internationalization/Internationalization.h` |
+| `TLM` / `TLMC` | `Runtime/Core/Public/Internationalization/TextLocalizationManager.h` / `Runtime/Core/Private/Internationalization/TextLocalizationManager.cpp` |
+| `TF` | `Runtime/Core/Private/Internationalization/TextFormatter.cpp` |
+| `LTS` | `Runtime/Core/Public/Internationalization/LocalizedTextSourceTypes.h` |
+| `STR` | `Runtime/Core/Public/Internationalization/StringTableRegistry.h` |
+| `GTS` | `Editor/UnrealEd/Private/Commandlets/GatherTextFromSourceCommandlet.cpp` |
+| `SAB` | `Runtime/SlateCore/Private/Application/SlateApplicationBase.cpp` |
+| `CK` | `Editor/UnrealEd/Private/Commandlets/CookCommandlet.cpp` |
+
+## 목차
+
+- [1. UE 5.8 구조](01-UnrealStructure.ko.md)
+- [2. 요구와 대상](02-Requirements.ko.md)
+- [3. 원칙: 표시 문구는 Text](03-Principles.ko.md)
+- [4. 코드 문구: Loc](04-CodeText.ko.md)
+- [5. 서식](05-Formatting.ko.md)
+- [6. 문구의 출처](06-Sources.ko.md)
+- [7. 번역 파일과 도구](07-TranslationFiles.ko.md)
+- [8. 실행 중 언어](08-Runtime.ko.md)
+- [9. UI 연결](09-Ui.ko.md)
+- [10. 시험](10-Tests.ko.md)
+- [11. 단계](11-Stages.ko.md)
+- [12. 결정](12-Decisions.ko.md)
+- [13. 다른 문서 개정](13-OtherDocs.ko.md)
+- [14. 대응표](14-UnrealMapping.ko.md)
+- [15. 교차 검증 기록](15-ReviewRecord.ko.md)
+
+## 개정 기록
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-04 | 첫 판. 방향 문서의 결정(Loc 한 줄, 표시 문구는 Text, allocator 없음, ICU MessageFormat + josa, JSON5 정본, PO·XLIFF·CSV 교환, 사람 오류 방어, 언어별 에셋 교체)과 권장안 확정(12장). 교차 검증 2회 반영(1차 차단 6·중요 23·경미 23, 2차 중요 7·미해소 7·경미 5·참조 7) — intern으로 리터럴 수명 해결, CLDR 생성 표, `Text::FromValue`, 키 참조 CodeLiteral, 패턴 표지, 확정 해시, 내보내기 기록, 단계 순서 정정(15장) |

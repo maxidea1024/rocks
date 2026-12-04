@@ -130,16 +130,17 @@ static_assert(sizeof(AudioMixerCounters) % sizeof(uint64) == 0,
               "AudioMixerCounters must hold only uint64 fields");
 
 AudioMixer::AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noexcept
-    : config_(config), controlVoices_(allocator), clips_(allocator), controlBuses_(allocator),
-      controlEffects_(allocator), planLinkOf_(allocator), planOrder_(allocator),
-      planIndegree_(allocator), planDone_(allocator), planEffectStamp_(allocator),
-      planKeyBufferOf_(allocator), sharedVoices_(allocator), sharedBuses_(allocator),
-      controlSignalBuses_(allocator), sharedSignalBuses_(allocator), controlFollowers_(allocator),
-      sharedFollowers_(allocator), sharedEffects_(allocator), busTailWords_(allocator),
-      busMeterWords_(allocator), rtMeterPeak_(allocator), rtMeterSquares_(allocator),
-      rtMeterFrames_(allocator), plans_(allocator), voices_(allocator), busInputs_(allocator),
-      rtBuses_(allocator), rtSignalBuses_(allocator), signalBuffers_(allocator),
-      rtFollowers_(allocator), rtEffects_(allocator), keyBuffers_(allocator) {
+    : config_(config), controlVoices_(allocator), clips_(allocator), generatorOwners_(allocator),
+      generatorFifos_(allocator), controlBuses_(allocator), controlEffects_(allocator),
+      planLinkOf_(allocator), planOrder_(allocator), planIndegree_(allocator), planDone_(allocator),
+      planEffectStamp_(allocator), planKeyBufferOf_(allocator), sharedVoices_(allocator),
+      sharedBuses_(allocator), controlSignalBuses_(allocator), sharedSignalBuses_(allocator),
+      controlFollowers_(allocator), sharedFollowers_(allocator), sharedEffects_(allocator),
+      busTailWords_(allocator), busMeterWords_(allocator), rtMeterPeak_(allocator),
+      rtMeterSquares_(allocator), rtMeterFrames_(allocator), plans_(allocator), voices_(allocator),
+      busInputs_(allocator), rtBuses_(allocator), rtSignalBuses_(allocator),
+      signalBuffers_(allocator), rtFollowers_(allocator), rtEffects_(allocator),
+      keyBuffers_(allocator) {
 }
 
 Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
@@ -177,6 +178,11 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
 
     if (auto resized = mixer.clips_.TryResize(config.maxClips); !resized) {
         return Result<AudioMixer>::Failure(resized.Error());
+    }
+
+    if (!mixer.generatorOwners_.TryResize(config.maxClips) ||
+        !mixer.generatorFifos_.TryResize(config.maxClips)) {
+        return Result<AudioMixer>::Failure(ErrorCode::OutOfMemory);
     }
 
     auto input = PlanarBuffer::TryCreate(MaxClipChannels, MaxBlockFrames, allocator);
@@ -413,6 +419,10 @@ Result<void> AudioMixer::UnregisterClip(AudioClipId clip) noexcept {
     }
 
     ClipSlot& slot = clips_[clip.index];
+    if (slot.generator != nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (slot.users > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -430,6 +440,70 @@ Result<void> AudioMixer::UnregisterClip(AudioClipId clip) noexcept {
     slot.signalBusChannels = 0;
     slot.generation = NextGeneration(slot.generation);
     return Result<void>::Success();
+}
+
+Result<AudioClipId> AudioMixer::RegisterGenerator(UniquePtr<AudioGenerator> generator,
+                                                  Allocator& allocator) noexcept {
+    using Registered = Result<AudioClipId>;
+    if (!generator || !IsSupportedClipChannelCount(generator->Channels()) ||
+        generator->SampleRate() < MinClipSampleRate ||
+        generator->SampleRate() > MaxClipSampleRate) {
+        return Registered::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 index = 0; index < clips_.Size(); ++index) {
+        ClipSlot& slot = clips_[index];
+        if (slot.registered) {
+            continue;
+        }
+
+        auto fifo = PlanarBuffer::TryCreate(generator->Channels(), GeneratorFifoFrames, allocator);
+        if (!fifo) {
+            return Registered::Failure(fifo.Error());
+        }
+
+        // 원본 길이를 모른다: desc는 1 frame non-loop로 두고 끝은 RT가 generatorEnd로 정한다.
+        slot.desc = AudioClipDesc{};
+        slot.desc.channelCount = generator->Channels();
+        slot.desc.frameCount = 1;
+        slot.desc.sampleRate = generator->SampleRate();
+        slot.generator = generator.Get();
+        slot.fifoStart = 0;
+        slot.fifoCount = 0;
+        slot.generatorEnd = NoGeneratorEndFrame;
+        slot.generatorPlayed = false;
+        slot.registered = true;
+        slot.users = 0;
+        generatorFifos_[index] = Move(fifo.Value());
+        generatorOwners_[index] = Move(generator);
+        return Registered::Success(AudioClipId{index, slot.generation});
+    }
+
+    return Registered::Failure(ErrorCode::CapacityExceeded);
+}
+
+Result<UniquePtr<AudioGenerator>> AudioMixer::UnregisterGenerator(AudioClipId clip) noexcept {
+    using Released = Result<UniquePtr<AudioGenerator>>;
+    if (clip.index >= clips_.Size() || !clips_[clip.index].registered ||
+        clips_[clip.index].generation != clip.generation) {
+        return Released::Failure(ErrorCode::StaleHandle);
+    }
+
+    ClipSlot& slot = clips_[clip.index];
+    if (slot.generator == nullptr) {
+        return Released::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (slot.users > 0) {
+        return Released::Failure(ErrorCode::Busy);
+    }
+
+    UniquePtr<AudioGenerator> owned = Move(generatorOwners_[clip.index]);
+    generatorFifos_[clip.index] = PlanarBuffer{};
+    const uint32 generation = NextGeneration(slot.generation);
+    slot = ClipSlot{};
+    slot.generation = generation;
+    return Released::Success(Move(owned));
 }
 
 // --- 제어 쪽: voice ---
@@ -522,6 +596,11 @@ AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFr
     const ClipSlot& clipSlot = clips_[clip.index];
     // 신호 버스 원본은 startFrame 0, loop = 무한이다(3.54.3절).
     if (clipSlot.signal && (startFrame != 0 || loop != clipSlot.signalLoop)) {
+        return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 생성기 원본은 startFrame 0, loop 거짓(끝은 생성기)이고 voice 하나만 묶는다(3.57.8절).
+    if (clipSlot.generator != nullptr && (loop || clipSlot.users != 0)) {
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1303,7 +1382,19 @@ void AudioMixer::StartVoice(uint32 index, VoiceSlot& slot, const AudioRtCommand&
 void AudioMixer::BeginPlayback(uint32 index, VoiceSlot& slot, uint64 frame) noexcept {
     // 스트림 원본은 시작 수위를 채운 블록에서 시작 시각을 출판한다(3.40.1절). SkipToNow는 기다리지
     // 않고 이 블록에서 시작한다(3.46.11절).
-    const ClipSlot& clip = clips_[slot.clipIndex];
+    ClipSlot& clip = clips_[slot.clipIndex];
+    // 생성기 원본은 FIFO를 비우고, 다시 재생이면 생성기를 처음으로 되돌린다(3.57.8절).
+    if (clip.generator != nullptr) {
+        if (clip.generatorPlayed) {
+            clip.generator->Reset();
+        }
+
+        clip.generatorPlayed = true;
+        clip.fifoStart = 0;
+        clip.fifoCount = 0;
+        clip.generatorEnd = NoGeneratorEndFrame;
+    }
+
     slot.awaitingStream = clip.stream != nullptr && !clip.streamStartNow;
     if (!slot.awaitingStream) {
         PublishStart(index, slot, frame);
@@ -1623,8 +1714,39 @@ void AudioMixer::RenderSegment(uint32 offset, uint32 frames) noexcept {
     masterGain_.Apply(curve);
 }
 
+void AudioMixer::PrimeGenerator(uint32 clipIndex, uint64 until) noexcept {
+    ClipSlot& clip = clips_[clipIndex];
+    const PlanarView fifo = generatorFifos_[clipIndex].View();
+    while (clip.generatorEnd == NoGeneratorEndFrame && clip.fifoStart + clip.fifoCount < until) {
+        const uint64 wanted = until - (clip.fifoStart + clip.fifoCount);
+        const uint32 room = GeneratorFifoFrames - clip.fifoCount;
+        ROCKS_ASSERT(room != 0);
+        const uint32 frames = wanted < room ? static_cast<uint32>(wanted) : room;
+        clip.generator->Generate(fifo.Slice(clip.fifoCount, frames));
+        clip.fifoCount += frames;
+        clip.generatorEnd = clip.generator->EndFrame();
+    }
+}
+
 uint32 AudioMixer::FillInput(VoiceSlot& slot, uint32 frames) noexcept {
     const ClipSlot& clip = clips_[slot.clipIndex];
+    if (clip.generator != nullptr) {
+        // FIFO의 cursor부터 복사한다(PrimeGenerator가 채웠다). 끝 뒤는 0이다.
+        const PlanarView fifo = generatorFifos_[slot.clipIndex].View();
+        const uint64 offset = slot.sourceCursor - clip.fifoStart;
+        const uint64 held = clip.fifoCount > offset ? clip.fifoCount - offset : 0;
+        const uint32 copied = held < frames ? static_cast<uint32>(held) : frames;
+        for (uint32 channel = 0; channel < clip.desc.channelCount; ++channel) {
+            float* target = inputScratch_.Channel(channel);
+            const float* source = fifo.channels[channel] + offset;
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                target[frame] = frame < copied ? source[frame] : 0.0f;
+            }
+        }
+
+        return frames;
+    }
+
     if (clip.stream != nullptr) {
         // 링은 재생 순서(loop면 감은 순서)라 앞에서부터 읽는다. non-loop의 끝 뒤는 0 꼬리다.
         uint32 ringFrames = frames;
@@ -1674,6 +1796,27 @@ uint32 AudioMixer::FillInput(VoiceSlot& slot, uint32 frames) noexcept {
 }
 
 void AudioMixer::AdvanceCursor(VoiceSlot& slot, uint32 consumed) noexcept {
+    ClipSlot& generatorClip = clips_[slot.clipIndex];
+    if (generatorClip.generator != nullptr) {
+        // 소비한 frame을 FIFO 앞에서 버린다(남은 앞 읽기 frame을 앞으로 옮긴다).
+        slot.sourceCursor += consumed;
+        const uint64 drop = slot.sourceCursor - generatorClip.fifoStart;
+        const uint32 dropped =
+            drop < generatorClip.fifoCount ? static_cast<uint32>(drop) : generatorClip.fifoCount;
+        const uint32 kept = generatorClip.fifoCount - dropped;
+        if (dropped != 0 && kept != 0) {
+            const PlanarView fifo = generatorFifos_[slot.clipIndex].View();
+            for (uint32 channel = 0; channel < generatorClip.desc.channelCount; ++channel) {
+                platform::MemoryMove(fifo.channels[channel], fifo.channels[channel] + dropped,
+                                     static_cast<usize>(kept) * sizeof(float));
+            }
+        }
+
+        generatorClip.fifoStart += dropped;
+        generatorClip.fifoCount = kept;
+        return;
+    }
+
     AudioStreamRing* stream = clips_[slot.clipIndex].stream;
     if (stream != nullptr) {
         // 링에서 온 frame만 버린다(non-loop의 끝 뒤 0 꼬리는 링에 없다).
@@ -1738,6 +1881,7 @@ void AudioMixer::PayStreamSkip(VoiceSlot& slot) noexcept {
 void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept {
     const AudioClipDesc& desc = clips_[slot.clipIndex].desc;
     const bool signalSource = clips_[slot.clipIndex].signal;
+    const bool generatorSource = clips_[slot.clipIndex].generator != nullptr;
     AudioStreamRing* stream = clips_[slot.clipIndex].stream;
     const uint32 sourceChannels = desc.channelCount;
     const uint32 outputs = OutputChannelCount();
@@ -1809,12 +1953,21 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
             needed = slot.resampler.InputFramesNeeded(chunk).Value();
         }
 
+        // 생성기 원본은 이 조각의 입력을 먼저 생성해 끝(EndFrame)을 안다(3.57.8절).
+        if (generatorSource) {
+            PrimeGenerator(slot.clipIndex, slot.sourceCursor + needed);
+        }
+
         // 끝 판정(3.22.5절): 자연 끝은 다음 출력 위치가 원본 끝 이상이 되는 frame, fade 끝은 fade
-        // 길이를 다 낸 다음 frame이다. 같은 frame이면 자연 끝이 이긴다.
+        // 길이를 다 낸 다음 frame이다. 같은 frame이면 자연 끝이 이긴다. 생성기는 끝을 알 때만이다.
         AudioVoiceEndReason ending = AudioVoiceEndReason::None;
-        if (!slot.loop) {
+        const bool endKnown =
+            !generatorSource || clips_[slot.clipIndex].generatorEnd != NoGeneratorEndFrame;
+        if (!slot.loop && endKnown) {
+            const uint64 sourceFrames =
+                generatorSource ? clips_[slot.clipIndex].generatorEnd : desc.frameCount;
             const int64 remaining =
-                static_cast<int64>(desc.frameCount) - static_cast<int64>(slot.sourceCursor);
+                static_cast<int64>(sourceFrames) - static_cast<int64>(slot.sourceCursor);
             // 신호 버스 원본은 리샘플하지 않는다(남은 frame = 출력 frame).
             const uint32 before = signalSource ? static_cast<uint32>(remaining > 0 ? remaining : 0)
                                                : slot.resampler.OutputFramesBefore(remaining);

@@ -6,6 +6,10 @@
 #include "SandboxShaders.h"
 #include "ScreenHost.h"
 
+#include <WorldIntegration/Rendering/RenderSceneCaches.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <Base/PlacementNew.h>
 #include <Collision/CollisionSettings.h>
 #include <Core/Containers/Array.h>
@@ -273,6 +277,11 @@ public:
     // 쿠킹 텍스처 목록을 붙인다(18.5절 7·8항). 프레임 끝에 텍스처 렌더 캐시를 갱신해 준비된
     // 텍스처를 화면에 올리고, 엔진 종료 시작에 handle을 Retire한 뒤 lease를 놓는다(EngineAssets
     // 종료 계약 — AssetSystem 11.8절 6).
+    // 게임 월드 렌더 장면 캐시다(종료 hook이 텍스처 캐시보다 먼저 끝낸다 — 텍스처 사용자를 놓는다).
+    void AttachSceneCaches(RenderSceneCaches* caches) noexcept {
+        sceneCaches_ = caches;
+    }
+
     void AttachTextures(CookedTextureLibrary* textures) noexcept {
         textures_ = textures;
     }
@@ -433,6 +442,10 @@ public:
 
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
+        if (sceneCaches_ != nullptr) {
+            sceneCaches_->Shutdown();
+        }
+
         if (textures_ != nullptr) {
             textures_->Release();
         }
@@ -474,6 +487,7 @@ private:
     bool windowShown_ = false;
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
+    RenderSceneCaches* sceneCaches_ = nullptr;
     input::InputState input_;
     uint64 pumped_ = 0;
     // 지난 프레임까지 본 큐 손실 수다.
@@ -679,9 +693,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     EngineAssetsSubsystem::SetEngineOnlyDirectory(engineDirectory);
     const bool engineCook = HasEngineCook(allocator, engineDirectory, settings);
     // 오디오는 늘 넣고(장치가 없으면 Null — 3.35.9절), EngineAssets는 엔진 쿠킹이 있을 때만 넣는다.
-    const EngineSubsystemType withAssets[] = {EngineAssetsSubsystemType(),
-                                              AudioEngineSubsystemType()};
-    const EngineSubsystemType audioOnly[] = {AudioEngineSubsystemType()};
+    // 렌더 장면 연결 자리(Docs/Design/Renderer 23.7절 RS0b4d)는 늘 넣는다(연결은 렌더 lane을 연 뒤
+    // 붙인다 — 그 뒤 만드는 월드가 연결에 등록된다).
+    const EngineSubsystemType withAssets[] = {
+        EngineAssetsSubsystemType(), AudioEngineSubsystemType(), RenderSceneEngineSubsystemType()};
+    const EngineSubsystemType audioOnly[] = {AudioEngineSubsystemType(),
+                                             RenderSceneEngineSubsystemType()};
     AudioHostRegistries audioRegistries(modules.Services());
     CookedShaderAttachment cooked(shaders::Host());
     UniquePtr<platform::Window> window;
@@ -693,6 +710,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 쿠킹 텍스처 목록이다(18.5절 7항). 준비 callback이 가리키므로 엔진(AssetManager Shutdown)보다
     // 먼저 선언해 뒤에 파괴한다.
     UniquePtr<CookedTextureLibrary> textures;
+    // 게임 월드 렌더 장면 캐시·연결이다(RS0b4d). 월드(엔진 Shutdown)보다 오래 살고 텍스처 목록보다
+    // 먼저 부서진다.
+    UniquePtr<RenderSceneCaches> sceneCaches;
+    UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
         auto created = CreateSandboxWindow(allocator, splash == nullptr);
         if (!created) {
@@ -809,6 +830,47 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 if (library && library.Value()->RequestAll()) {
                     textures = Move(library.Value());
                     bridge.AttachTextures(textures.Get());
+                }
+
+                // 게임 월드 정적 메시를 Renderer로 그린다(RS0b4d): 메시·머티리얼 캐시와 연결을
+                // 만들어 화면과 이미 있는 월드에 붙인다.
+                if (textures) {
+                    auto caches = UniquePtr<RenderSceneCaches>::TryMake(
+                        allocator, allocator, assets->Manager(), screenHost->Lane(),
+                        textures->Cache());
+                    auto connection =
+                        caches ? UniquePtr<RenderSceneConnection>::TryMake(
+                                     allocator, allocator, *caches.Value(), screenHost->Lane())
+                               : Result<UniquePtr<RenderSceneConnection>>::Failure(caches.Error());
+                    if (connection && connection.Value()->Start()) {
+                        sceneCaches = Move(caches.Value());
+                        sceneConnection = Move(connection.Value());
+                        bridge.AttachSceneCaches(sceneCaches.Get());
+                        screenHost->AttachRenderScenes(sceneConnection.Get(), sceneCaches.Get());
+                        if (auto* scenes = engine.GetSubsystem<RenderSceneEngineSubsystem>()) {
+                            scenes->Attach(sceneConnection.Get());
+                        }
+
+                        (void)client.WithInstance([&](GameInstance& instance) noexcept {
+                            World* world = instance.CurrentWorld();
+                            auto* scene = world != nullptr
+                                              ? world->GetSubsystem<RenderSceneSubsystem>()
+                                              : nullptr;
+                            if (scene != nullptr) {
+                                if (auto attached = scene->AttachConnection(sceneConnection.Get());
+                                    !attached) {
+                                    Log::Warning(LogSandboxHost,
+                                                 "The world render scene could not be attached: "
+                                                 "{Error}",
+                                                 ErrorCodeName(attached.Error()));
+                                }
+                            }
+                        });
+                    } else {
+                        Log::Warning(LogSandboxHost,
+                                     "World meshes are not rendered: the render scene connection "
+                                     "could not start");
+                    }
                 }
             }
         }

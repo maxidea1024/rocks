@@ -161,15 +161,34 @@ const MaterialTranslationTarget& LoweringContext::Target(MaterialTargetField fie
     return translator_.Target(field);
 }
 
-const MaterialStaticParameterValue*
-LoweringContext::FindStaticParameter(Guid id, MaterialStaticParameterKind kind) const noexcept {
-    for (const MaterialStaticParameterValue& value : translator_.Input().staticParameters) {
-        if (value.parameterId == id && value.kind == kind) {
-            return &value;
-        }
+Result<const MaterialStaticParameterValue*>
+LoweringContext::FindStaticParameter(Guid id, MaterialStaticParameterKind kind) noexcept {
+    using FindResult = Result<const MaterialStaticParameterValue*>;
+    // 레이어 안 노드는 그 레이어 scope 값에만, 밖 노드는 Global 값에만 맞는다(12.10절 MS7a0 — UE
+    // ParameterInfo association). 공유 파라미터는 레이어 밖과 같다(출처 scope 규칙).
+    Guid layer;
+    bool blend = false;
+    auto shared = SharedParameter();
+    if (!shared) {
+        return FindResult::Failure(shared.Error());
     }
 
-    return nullptr;
+    const bool layered = !shared.Value() && translator_.LayerScope(node_.id, layer, blend);
+    for (const MaterialStaticParameterValue& value : translator_.Input().staticParameters) {
+        if (!(value.parameterId == id) || value.kind != kind ||
+            IsLayerStaticScope(value.scope) != layered) {
+            continue;
+        }
+
+        if (layered &&
+            (!(value.layer == layer) || (value.scope == ParameterScopeKind::LayerBlend) != blend)) {
+            continue;
+        }
+
+        return FindResult::Success(&value);
+    }
+
+    return FindResult::Success(nullptr);
 }
 
 bool LoweringContext::AllStaticBranches() const noexcept {

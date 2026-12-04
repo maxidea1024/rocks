@@ -2,6 +2,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
+#include <MaterialCompiler/MaterialLayerOverride.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -30,7 +31,10 @@ struct MaterialTranslationKeyDesc {
     Guid assetType{};
     const nodegraph::GraphDocument* root = nullptr;
     const material::MaterialTraitsDesc* traits = nullptr;
-    // static 값이다(사슬 합침 — 순서 무관, 키가 parameterId 순으로 쓴다).
+    // 인스턴스 유효 레이어 스택이다(12.10절 MS7a 3항 — 번역 입력과 같다).
+    Span<const material::MaterialLayerOverride> layers{};
+    bool overridesLayers = false;
+    // static 값이다(사슬 합침 — 순서 무관, 키가 (parameterId, scope, layer) 순으로 쓴다).
     Span<const material::MaterialStaticParameterValue> statics{};
     material::MaterialTranslationTarget target{};
     const MaterialCookSources* sources = nullptr;
