@@ -1,5 +1,6 @@
 #include <ReflectionTestFixtures/TextFieldFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/TextAllocatorOverride.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
@@ -14,7 +15,7 @@
 // fixture ReflectionTestFixtures/TextFieldFixture.h): 세 형태(비어 있음·Invariant·Localized)의
 // 필드·Array 원소·정적 배열 원소·Map 값·struct 멤버 왕복과 다시 저장한 byte 같음, Text::Localized
 // 거부 집합과 ReadTextWire·WriteTextWire 거부 집합의 대조, Format·Integer encode Unsupported, 원문
-// 한도, 2단계 할당 실패 rollback, FieldValue 읽기·Registry 사이 복사의 DeepClone(원래 allocator
+// 한도, 2단계 할당 실패 rollback, FieldValue 읽기·Registry 사이 복사의 노드 공유(원래 allocator
 // 해제 뒤에도 유효), 경로 쓰기.
 using namespace rocks;
 namespace text_graph_tests_file {
@@ -65,17 +66,14 @@ void With(ObjectRegistry& objects, ObjectHandle handle, Edit&& edit) noexcept {
     edit(*value.Value());
 }
 
-Text MakeInvariant(Allocator& allocator, StringView source) noexcept {
-    auto made = Text::Invariant(allocator, source);
-    if (!made) {
-        platform::Fatal("test text creation failed");
-    }
-
-    return Move(made.Value());
+// 시험 데이터 Text다. 노드는 문구 allocator에 있다(Docs/Design/Localization 4.8절) — allocator
+// 인자는 부르는 자리의 형태를 맞추려고 받고 쓰지 않는다.
+Text MakeInvariant(Allocator&, StringView source) noexcept {
+    return Text::FromValue(source);
 }
 
-Text MakeLocalized(Allocator& allocator, TextId id, uint64 revision, StringView source) noexcept {
-    auto made = Text::Localized(allocator, id, revision, source);
+Text MakeLocalized(Allocator&, TextId id, uint64 revision, StringView source) noexcept {
+    auto made = Text::Localized(id, revision, source);
     if (!made) {
         platform::Fatal("test text creation failed");
     }
@@ -223,9 +221,10 @@ void Reenter(void* context) noexcept {
 
 } // namespace
 
-// Text 경로 쓰기(Array 원소·struct 멤버·정적 배열 원소)는 고정 아래 새 노드를 만든다: 할당 콜백의
-// 재진입 쓰기·원소 삭제는 Busy이고 바깥 쓰기가 그대로 게시된다(B9j–B9m 묶음 리뷰 I2).
-TEST(TextGraph_PathWritesPinWhileAllocating) {
+// Text 경로 쓰기(Array 원소·struct 멤버·정적 배열 원소)는 노드를 공유해 객체 allocator에서 할당하지
+// 않는다(Docs/Design/Localization 4.8절): 할당 콜백이 불리지 않아 재진입할 자리가 없고, 바깥 쓰기가
+// 그대로 게시된다(옛 B9j–B9m 묶음 리뷰 I2의 재진입 경로가 사라졌다).
+TEST(TextGraph_PathWritesDoNotAllocate) {
     SystemAllocator backing;
     ReentryAllocator hooked(backing);
     TypeRegistry types(backing);
@@ -256,8 +255,9 @@ TEST(TextGraph_PathWritesPinWhileAllocating) {
             const FieldValue replacement =
                 TextValue(backing, MakeLocalized(backing, TitleId, 4, "outer"));
             REQUIRE(PathWrite(objects, objects.OwnerAccess(), handle, target, replacement));
-            CHECK(probe.written == ErrorCode::Busy);
-            CHECK(probe.container.steps.Size() == 0 || probe.removed == ErrorCode::Busy);
+            CHECK(hooked.hook != nullptr);
+            CHECK(probe.written == ErrorCode::None && probe.removed == ErrorCode::None);
+            hooked.hook = nullptr;
             FieldValue read(backing);
             REQUIRE(PathRead(objects, objects.OwnerAccess(), handle, target, read));
             CHECK(HasForm(read.text, TextPersistentForm::Localized, "outer", TitleId, 4));
@@ -311,7 +311,7 @@ TEST(TextGraph_LocalizedRejectionMatchesWireRules) {
     const uint64 revisions[] = {0, 1, NumericLimits<uint64>::Max()};
     for (const TextId id : ids) {
         for (const uint64 revision : revisions) {
-            const bool created = Text::Localized(allocator, id, revision, "a").IsOk();
+            const bool created = Text::Localized(id, revision, "a").IsOk();
 
             ArchiveWriter written(allocator);
             TextWireValue wire;
@@ -351,9 +351,8 @@ TEST(TextGraph_UnsupportedHistoriesAndSourceLimit) {
             RootRef<TextFieldHolder> holder = New(objects);
             Allocator& owner = objects.ObjectAllocator();
             With(objects, holder.Handle(), [&](TextFieldHolder& value) noexcept {
-                auto number = Text::Integer(owner, 7);
-                REQUIRE(number);
-                value.title = Move(number.Value());
+                Text number = Text::Integer(7);
+                value.title = Move(number);
             });
             auto integer =
                 SaveObjectGraph(allocator, objects, objects.OwnerAccess(), holder.Handle());
@@ -362,26 +361,22 @@ TEST(TextGraph_UnsupportedHistoriesAndSourceLimit) {
             With(objects, holder.Handle(), [&](TextFieldHolder& value) noexcept {
                 Text pattern = MakeInvariant(owner, "{n}");
                 Text argument = MakeInvariant(owner, "x");
-                const TextArgument arguments[] = {{"n", &argument}};
-                auto formatted = Text::Format(owner, pattern, arguments);
-                REQUIRE(formatted);
+                const TextArgument arguments[] = {{"n", argument}};
+                Text formatted = Text::Format(pattern, arguments);
                 value.title.Reset();
-                REQUIRE(value.lines.TryPushBack(Move(formatted.Value())));
+                REQUIRE(value.lines.TryPushBack(Move(formatted)));
             });
             auto format =
                 SaveObjectGraph(allocator, objects, objects.OwnerAccess(), holder.Handle());
             CHECK(!format && format.Error() == ErrorCode::Unsupported);
 
-            // 원문 한도를 넘는 값은 Text로 만들 수 없으므로(Invariant가 거부한다) 한도를 키워
-            // 만든다.
+            // 저장 한도(TextCreateLimits 기본값)를 넘는 값이다. FromValue는 MaxTextSourceBytes까지
+            // 받는다.
             const Array<char> big = OversizedSource(allocator);
-            TextCreateLimits wide;
-            wide.maxSourceBytes = 2 * TextCreateLimits{}.maxSourceBytes;
             With(objects, holder.Handle(), [&](TextFieldHolder& value) noexcept {
                 value.lines.Clear();
-                auto large = Text::Invariant(owner, StringView(big.Data(), big.Size()), wide);
-                REQUIRE(large);
-                value.title = Move(large.Value());
+                Text large = Text::FromValue(StringView(big.Data(), big.Size()));
+                value.title = Move(large);
             });
             auto tooLong =
                 SaveObjectGraph(allocator, objects, objects.OwnerAccess(), holder.Handle());
@@ -448,9 +443,60 @@ TEST(TextGraph_ApplyAllocationFailureRollsBack) {
     CHECK(types.Shutdown());
 }
 
-// FieldValue 읽기는 읽는 쪽 allocator로 DeepClone하고, 다른 Registry에 쓰면 그 Registry의 객체
-// allocator로 다시 DeepClone한다 — 원래 Registry(와 allocator)를 해제한 뒤에도 값이 유효하다.
-TEST(TextGraph_FieldValueReadAndCrossRegistryCopyDeepClone) {
+// 2단계(게시)에서 Text 노드 할당(문구 allocator)이 실패해도 그래프 전체가 rollback된다. 문구
+// allocator 실패는 제품에서 Fatal이므로 시험 override 아래에서만 실패로 돌아온다(Docs/Design/
+// Localization 4.8절).
+TEST(TextGraph_TextAllocationFailureRollsBack) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry source(allocator, types, {0x5447, 6});
+        RootRef<TextFieldHolder> holder = New(source);
+        Fill(source, holder.Handle());
+        auto saved = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
+        REQUIRE(saved);
+        holder.Reset();
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+
+        // 문구 allocator의 할당 시도마다 한 번씩 실패시킨다. 바탕 allocator는 파괴 때 남은 할당을
+        // 잡으므로 실패·성공 모두 노드를 남기지 않음을 함께 본다.
+        SystemAllocator textBacking;
+        test::NFailAllocator textFailing(textBacking);
+        bool succeeded = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; attempt <= 4096 && !succeeded; ++attempt) {
+            ScopedTextAllocatorOverride scope(textFailing);
+            ObjectRegistry target(allocator, types, {0x5447, 7});
+            {
+                textFailing.FailOnAttempt(attempt);
+                auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                              saved.Value().View());
+                textFailing.DisableFailure();
+                if (loaded) {
+                    CheckFilled(target, loaded.Value().Handle());
+                    succeeded = true;
+                } else {
+                    ++failures;
+                    CHECK(loaded.Error() == ErrorCode::OutOfMemory);
+                    CHECK(target.Stats().liveObjects == 0);
+                }
+            }
+
+            REQUIRE(target.Shutdown(target.OwnerAccess()));
+        }
+
+        CHECK(succeeded);
+        // 실패 주입이 실제로 Text 할당에 닿았다(Fill이 Text 필드를 채운다).
+        CHECK(failures > 0);
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// FieldValue 읽기와 다른 Registry로의 쓰기는 노드를 공유한다(문구 allocator가 프로세스 수명 —
+// Docs/Design/Localization 4.8절) — 원래 Registry(와 그 allocator)를 해제한 뒤에도 값이 유효하다.
+TEST(TextGraph_FieldValueReadAndCrossRegistryCopyShareNodes) {
     SystemAllocator types_allocator;
     TypeRegistry types(types_allocator);
     REQUIRE(RegisterFixture(types));

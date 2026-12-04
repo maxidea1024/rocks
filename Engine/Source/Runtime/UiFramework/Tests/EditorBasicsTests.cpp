@@ -6,6 +6,7 @@
 #include <UiCore/Styles/ActionButtonStyle.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/SegmentedControlStyle.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/Button.h>
@@ -172,8 +173,8 @@ TEST(UiFramework_SectionHeaderPlacesLines) {
     auto header = SharedPtr<SectionHeader>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(header && label);
-    auto text = Text::Invariant(allocator, "Title");
-    REQUIRE(text && shaper->Shape(*label.Value(), text.Value(), TestFontSize));
+    Text text = Text::FromValue("Title");
+    REQUIRE(text.IsValid() && shaper->Shape(*label.Value(), text, TestFontSize));
     CHECK(header.Value()->Initialize({}).Error() == ErrorCode::InvalidArgument);
     REQUIRE(header.Value()->Initialize(label.Value()));
     CHECK(header.Value()->Initialize(label.Value()).Error() == ErrorCode::AlreadyExists);
@@ -223,6 +224,15 @@ TEST(UiFramework_HyperlinkNavigatesAndUnderlines) {
     CHECK(navigated == 1);
     CHECK(link.Value()->GetAccessibleRole() == AccessibleRole::Link);
     CHECK(link.Value()->DefaultAccessibleText() == "Docs");
+    // 만든 뒤 명시 스타일의 버튼 몫(여백)도 바로 버튼에 적용된다(31.10절).
+    HyperlinkStyle padded = DefaultHyperlinkStyle();
+    padded.button.normalPadding = {3, 1, 3, 1};
+    padded.normal = LabelUnderline::Solid;
+    REQUIRE(link.Value()->SetHyperlinkStyle(padded));
+    CHECK(link.Value()->GetStyle().normalPadding == padded.button.normalPadding);
+    CHECK(link.Value()->GetHyperlinkStyle() == padded);
+    REQUIRE(bench.Pointer(PointerEventType::Move, {-10, -10}));
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Solid);
 
     auto links = SharedPtr<EditorBasicsLinks>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(links && bench.app.SetLinkService(links.Value()));
@@ -265,8 +275,8 @@ TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
                                                    Platform{}, false);
     REQUIRE(box && box.Value()->Initialize("", TestFontSize));
     REQUIRE(box.Value()->SetErrorReporter(error.Value()));
-    auto message = Text::Invariant(bench.allocator, "Too long");
-    REQUIRE(message && box.Value()->SetError(message.Value()));
+    Text message = Text::FromValue("Too long");
+    REQUIRE(message.IsValid() && box.Value()->SetError(message));
     CHECK(error.Value()->Error() == "Too long" && box.Value()->ErrorMarker() == nullptr);
 }
 
@@ -380,6 +390,34 @@ TEST(UiFramework_SegmentedControlSingleSelection) {
     CHECK(*control.Value()->Value() == SegmentC && *log.changed == SegmentC);
     control.Value()->OnKeyEvent(KeyEvent{.input = input::InputEvent::KeyDown(input::Key::Left)});
     CHECK(*control.Value()->Value() == SegmentB);
+}
+
+// 칸 폭은 가장 넓은 칸(글자 + 좌우 여백 8)이고 모든 칸이 같다(UE SUniformGridPanel) — 좁은 칸의
+// 글자가 옆 칸으로 넘치지 않는다.
+TEST(UiFramework_SegmentedControlCellsFitWidestLabel) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto control =
+        SharedPtr<SegmentedControl>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && control);
+    const SegmentOption options[] = {{.value = SegmentA, .text = "L"},
+                                     {.value = SegmentB, .text = "Center"},
+                                     {.value = SegmentC, .text = "R"}};
+    REQUIRE(control.Value()->Initialize({.options = options, .fontSize = TestFontSize}));
+    REQUIRE(bench.Make(control.Value()));
+    const Vec4 padding = DefaultSegmentedControlStyle().control.padding;
+    const float wide = control.Value()->Segment(1)->GetDesiredSize().x;
+    CHECK(control.Value()->Segment(0)->GetDesiredSize().x < wide);
+    const float labelWidth = wide - padding.x - padding.z;
+    CHECK(labelWidth >= 6 * TestFontSize * 0.5f);
+    CHECK(control.Value()->GetDesiredSize().x >= wide * 3);
+    // 칸 안 내용은 기본 가운데다(UE FSlot HAlign_Center).
+    const CheckBox& cell = *control.Value()->Segment(0);
+    REQUIRE(cell.ActiveChildren().Size() == 1);
+    const Geometry& content = cell.ActiveChildren()[0]->GetGeometry();
+    const float left = content.render.tx - cell.GetGeometry().render.tx;
+    const float right = cell.GetGeometry().size.x - left - content.size.x;
+    CHECK(math::Abs(left - right) <= 1.0f);
 }
 
 // 여럿 고름: Shift+누름은 더하기·빼기, 그냥 누름은 그 칸 하나(남는 값은 알리지 않는다 — UE보다
@@ -628,12 +666,13 @@ TEST(UiFramework_ExpandableAreaTogglesAndAnimates) {
     CHECK(area.Value()->IsExpanded() && notified == 1);
     REQUIRE(area.Value()->Rollout()->IsAnimating());
     REQUIRE(bench.Frame());
-    REQUIRE(bench.Frame(ExpandableRolloutSeconds * 0.5));
+    REQUIRE(bench.Frame(DefaultExpandableAreaStyle().rolloutSeconds * 0.5));
     CHECK(math::Abs(area.Value()->Rollout()->Scale() - CubicOutHalf) < 1e-4f);
-    REQUIRE(bench.Frame(ExpandableRolloutSeconds * 0.5));
+    REQUIRE(bench.Frame(DefaultExpandableAreaStyle().rolloutSeconds * 0.5));
     REQUIRE(bench.Frame());
-    CHECK(area.Value()->ComputeDesiredSize(1).y ==
-          collapsed + RolloutBodyHeight + ExpandableBodyPadding.y + ExpandableBodyPadding.w);
+    CHECK(area.Value()->ComputeDesiredSize(1).y == collapsed + RolloutBodyHeight +
+                                                       DefaultExpandableAreaStyle().bodyPadding.y +
+                                                       DefaultExpandableAreaStyle().bodyPadding.w);
     // 머리는 펼침 상태를 접근성으로 알린다(초점 노드).
     REQUIRE(area.Value()->HeaderButton()->GetAccessibleState().expanded.HasValue());
     CHECK(*area.Value()->HeaderButton()->GetAccessibleState().expanded);

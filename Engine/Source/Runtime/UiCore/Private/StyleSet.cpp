@@ -10,7 +10,8 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
     : allocator_(allocator), parent_(allocator), buttons_(allocator), checkBoxes_(allocator),
       comboButtons_(allocator), comboBoxes_(allocator), dockTabs_(allocator),
       editableTexts_(allocator), editableTextBoxes_(allocator), menuBars_(allocator),
-      menus_(allocator), progressBars_(allocator), scrollBars_(allocator), sliders_(allocator),
+      menus_(allocator), progressBars_(allocator), scrollBars_(allocator), hyperlinks_(allocator),
+      expandableAreas_(allocator), noticeBoxes_(allocator), sliders_(allocator),
       spinBoxes_(allocator), colorPickers_(allocator), headerRows_(allocator),
       splitters_(allocator), tableRows_(allocator), texts_(allocator), markdowns_(allocator),
       toolTips_(allocator), windows_(allocator), brushes_(allocator), colors_(allocator),
@@ -188,6 +189,31 @@ const ProgressBarStyle* StyleSet::FindValue(StringView name,
     return Lookup(progressBars_, name);
 }
 
+Result<void> StyleSet::SetValue(StringView name, const HyperlinkStyle& value) noexcept {
+    return Store(hyperlinks_, name, value);
+}
+
+const HyperlinkStyle* StyleSet::FindValue(StringView name, const HyperlinkStyle*) const noexcept {
+    return Lookup(hyperlinks_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const ExpandableAreaStyle& value) noexcept {
+    return Store(expandableAreas_, name, value);
+}
+
+const ExpandableAreaStyle* StyleSet::FindValue(StringView name,
+                                               const ExpandableAreaStyle*) const noexcept {
+    return Lookup(expandableAreas_, name);
+}
+
+Result<void> StyleSet::SetValue(StringView name, const NoticeBoxStyle& value) noexcept {
+    return Store(noticeBoxes_, name, value);
+}
+
+const NoticeBoxStyle* StyleSet::FindValue(StringView name, const NoticeBoxStyle*) const noexcept {
+    return Lookup(noticeBoxes_, name);
+}
+
 Result<void> StyleSet::SetValue(StringView name, const ScrollBarStyle& value) noexcept {
     return Store(scrollBars_, name, value);
 }
@@ -342,6 +368,19 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
 
     if (added) {
         added = styles.Set<ScrollBarStyle>("Scrollbar", DefaultScrollBarStyle());
+    }
+
+    // 링크·펼침 영역은 UE 키, 알림 상자는 Rocks 이름이다(31.10절).
+    if (added) {
+        added = styles.Set<HyperlinkStyle>("Hyperlink", DefaultHyperlinkStyle());
+    }
+
+    if (added) {
+        added = styles.Set<ExpandableAreaStyle>("ExpandableArea", DefaultExpandableAreaStyle());
+    }
+
+    if (added) {
+        added = styles.Set<NoticeBoxStyle>("NoticeBox", DefaultNoticeBoxStyle());
     }
 
     if (added) {

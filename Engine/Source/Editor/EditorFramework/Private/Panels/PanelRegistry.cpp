@@ -41,7 +41,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     Entry& entry = *made.Value();
     Result<void> copied = entry.id.TryAssign(desc.id);
     if (copied) {
-        auto resolved = ResolveLocalizedText(allocator_, desc.displayName, catalog_);
+        auto resolved = ResolveLocalizedText(desc.displayName, catalog_);
         if (!resolved) {
             Log::Error(LogEditorFramework, "Panel '{Panel}' name could not be resolved ({Error})",
                        desc.id, ErrorCodeName(resolved.Error()));

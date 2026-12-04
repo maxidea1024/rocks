@@ -9,6 +9,7 @@
 namespace rocks::ui {
 
 class Button;
+class TextShaper;
 
 class DockTabHeader final : public Element {
     ROCKS_UI_ELEMENT(DockTabHeader, Element)
@@ -22,7 +23,9 @@ public:
     bool IsHovered() const noexcept;
     // 닫기 버튼을 단다(앞 탭이거나 포인터가 올라온 탭에만 보인다 — 6.1절). onClose는 버튼 누름
     // 콜백이라 그 안에서 이 머리를 지우면 안 된다(DockManager는 다음 프레임에 닫는다).
-    Result<void> AddCloseButton(Delegate<void()>&& onClose) noexcept;
+    // shaper가 있으면 닫기 버튼에 툴팁 "Close Tab"을 단다(UE SDockTab 743–757행 — 6.1절).
+    Result<void> AddCloseButton(Delegate<void()>&& onClose,
+                                const SharedPtr<TextShaper>& shaper) noexcept;
     // 창 좌표 점이 보이는 닫기 버튼 위인지다(탭 끌기 시작을 막는 데 쓴다).
     bool IsCloseButtonAt(Vec2 windowPoint) const noexcept;
 

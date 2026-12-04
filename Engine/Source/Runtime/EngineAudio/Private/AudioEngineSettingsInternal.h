@@ -73,6 +73,7 @@ extern cvar::ConsoleCommand AudioStatsCommand;
 extern cvar::ConsoleCommand AudioBeatClocksCommand;
 extern cvar::ConsoleCommand AudioModulationCommand;
 extern cvar::ConsoleCommand AudioSignalBusesCommand;
+extern cvar::ConsoleCommand AudioGraphsCommand;
 extern cvar::ConsoleCommand AudioPlaybacksCommand;
 extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;
@@ -109,6 +110,12 @@ inline constexpr float MaxVirtualUpdateSeconds = 60.0f;
 
 // audio.virtual.* CVar 값을 묶음 값으로 모은다(설정 문맥이 있을 때만 부른다).
 VirtualizationSettings VirtualizationFromSettings() noexcept;
+// audio.graph.* 값이다(3.57.5·3.57.8절).
+GraphSettings GraphFromSettings() noexcept;
+inline constexpr float DefaultGraphBudgetPercent = 50.0f;
+inline constexpr float MaxGraphBudgetPercent = 1000.0f;
+inline constexpr uint32 DefaultGraphBudgetBlocks = 8;
+inline constexpr uint32 MaxGraphBudgetBlocks = 1000;
 
 } // namespace engine_audio_detail
 

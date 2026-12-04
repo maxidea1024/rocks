@@ -46,6 +46,16 @@ Result<void> CollectFunctionParameterSites(AssetImportContext& context,
                                            Array<ExchangeSettingWarning>& warnings,
                                            bool& parentMissing) noexcept;
 
+// 머티리얼(Material 또는 사슬 끝이 Material인 인스턴스) material의 닫힘에서 파라미터 자리를 모은다
+// (UX4b2 3): 머티리얼 그래프의 파라미터는 owner = 머티리얼·빈 callPath, 함수 호출을 따라 들어간
+// 그래프는 owner = 호출이 가리킨 에셋·호출 노드 id 사슬, shared 참은 빈 callPath. 오류는
+// CollectFunctionParameterSites와 같다(사슬 끝이 Material이 아니면 parentMissing 참).
+Result<void> CollectMaterialParameterSites(AssetImportContext& context,
+                                           const material::MaterialNodeCatalog& catalog,
+                                           ObjectHandle material, Array<ParameterSite>& out,
+                                           Array<ExchangeSettingWarning>& warnings,
+                                           bool& parentMissing) noexcept;
+
 // 함수 호출 노드(callNode — data.nodes 번호)가 부르는 function의 닫힘에서 공유 파라미터 기본값을 UE
 // 순회 순서(함수 그래프마다 호출된 함수 먼저, 다음 그 함수의 파라미터)로 out 끝에 더한다
 // (UX4b1b3b2 2). 같은 함수 안 노드 순서는 Rocks 그래프의 정규 순서다(UE 식 배열 순서는 잃었다 —
@@ -65,10 +75,14 @@ Result<void> CollectFunctionDefaults(AssetImportContext& context,
 //
 // 오류: 원소 모양이 다르면 CorruptData(corruptDetail = 배열 번호 << 32 | 원소 번호), writer·할당
 // 오류.
+//
+// staticSwitches·staticMasks가 유효하면 static 원소를 settings 키 대신 그 배열에서 읽는다(머티리얼
+// 인스턴스는 StaticParametersRuntime·EditorOnlyData 안에 있다 — UX4b2 3).
 Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSite> sites,
                                      const OrderedMap<String, AssetId>& references,
                                      JsonWriter& writer, Array<ExchangeSettingWarning>& warnings,
-                                     uint64& corruptDetail) noexcept;
+                                     uint64& corruptDetail, JsonValue staticSwitches = {},
+                                     JsonValue staticMasks = {}) noexcept;
 
 // UE override 배열 키인가(설정 행 표가 아닌 이 변환이 다루는 키).
 bool IsParameterOverrideKey(StringView key) noexcept;

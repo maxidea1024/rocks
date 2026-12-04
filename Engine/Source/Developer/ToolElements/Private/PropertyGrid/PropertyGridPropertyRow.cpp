@@ -10,6 +10,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -127,7 +128,7 @@ Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& 
     }
 
     if (built) {
-        built = SetGridToolTip(*button.Value(), allocator, grid.SharedShaper(), toolTip);
+        built = SetTextToolTip(*button.Value(), allocator, grid.SharedShaper(), toolTip);
     }
 
     return built ? Result<SharedPtr<Button>>::Success(button.Value())
@@ -511,6 +512,7 @@ Result<void> PropertyGridPropertyRow::AddLead(PropertyGrid& grid, const Property
     const uint64 key = data.key;
     editCondition_->SetOnChanged(
         Delegate<void(CheckState)>::CreateLambda([source, key](CheckState state) noexcept {
+            // 섞임에서 누르면 켜짐이다(CheckBox가 미정 → Checked로 바꾼다 — 35.12절).
             source->OnEditConditionChanged(key, state == CheckState::Checked);
         }));
     return target.TryAddSlot(editCondition_, {.before = PropertyGridExpanderPadding,
@@ -647,14 +649,14 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
 }
 
 Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) noexcept {
-    const bool conditionOn = data.editConditionToggle.ValueOr(true);
+    // 꺼짐만 이름·값을 막는다(섞임은 편집 가능 — 35.12절).
+    const CheckState condition = data.editConditionToggle.ValueOr(CheckState::Checked);
+    const bool conditionOn = condition != CheckState::Unchecked;
     const bool active = data.enabled && conditionOn;
     const bool editable = active && !data.readOnly;
     if (editCondition_) {
         // SetState는 OnChanged를 부르지 않는다(사용자 조작만 알린다).
-        if (auto state =
-                editCondition_->SetState(conditionOn ? CheckState::Checked : CheckState::Unchecked);
-            !state) {
+        if (auto state = editCondition_->SetState(condition); !state) {
             return state;
         }
 
@@ -677,7 +679,7 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
 
         // 툴팁은 서술마다 다시 단다(글자는 Element가 복사한다 — 원본 글자 수명과 무관).
         if (grid_) {
-            if (auto tip = SetGridToolTip(*nameElement_, grid_->GridAllocator(),
+            if (auto tip = SetTextToolTip(*nameElement_, grid_->GridAllocator(),
                                           grid_->SharedShaper(), data.toolTip);
                 !tip) {
                 return tip;

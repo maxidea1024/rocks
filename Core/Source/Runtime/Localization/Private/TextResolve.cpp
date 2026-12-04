@@ -4,14 +4,13 @@ namespace rocks::detail {
 
 class TextResolver {
 public:
-    static Result<ResolvedText> Run(Allocator& allocator, const Text& text,
-                                    const CatalogSnapshot& catalog,
+    static Result<ResolvedText> Run(const Text& text, const CatalogSnapshot& catalog,
                                     TextResolveLimits limits) noexcept {
         if (!text.node_ || limits.maxDepth > 64) {
             return Result<ResolvedText>::Failure(ErrorCode::InvalidArgument);
         }
-        ResolvedText result(allocator);
-        TextResolver resolver(allocator, catalog.data_, limits, result.diagnostics);
+        ResolvedText result;
+        TextResolver resolver(CurrentTextAllocator(), catalog.data_, limits, result.diagnostics);
         auto resolved = resolver.Visit(text.node_, result.value, 1);
         if (!resolved) {
             return Result<ResolvedText>::Failure(resolved.Error());
@@ -201,10 +200,12 @@ private:
 
 namespace rocks {
 
-Result<ResolvedText> ResolveText(Allocator& allocator, const Text& text,
-                                 const CatalogSnapshot& catalog,
+ResolvedText::ResolvedText() noexcept : value(detail::CurrentTextAllocator()) {
+}
+
+Result<ResolvedText> ResolveText(const Text& text, const CatalogSnapshot& catalog,
                                  TextResolveLimits limits) noexcept {
-    return detail::TextResolver::Run(allocator, text, catalog, limits);
+    return detail::TextResolver::Run(text, catalog, limits);
 }
 
 } // namespace rocks

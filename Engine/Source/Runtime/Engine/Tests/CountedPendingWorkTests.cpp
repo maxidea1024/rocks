@@ -21,9 +21,10 @@ constexpr StringView AfterTextures[] = {TexturesName};
 
 struct Fixture {
     explicit Fixture(Allocator& allocator) noexcept {
-        auto text = Text::Invariant(allocator, "Shaders");
-        ready = text && static_cast<bool>(work.Initialize(allocator, ShadersName, text.Value(),
-                                                          Span<const StringView>(AfterTextures)));
+        Text text = Text::FromValue("Shaders");
+        ready = text.IsValid() &&
+                static_cast<bool>(work.Initialize(allocator, ShadersName, text,
+                                                  Span<const StringView>(AfterTextures)));
     }
 
     CountedPendingWork work;
@@ -69,13 +70,10 @@ TEST(PendingWork_CountedRemainingAndContract) {
     Fixture fixture(allocator);
     REQUIRE(fixture.ready);
     CountedPendingWork& work = fixture.work;
-    auto text = Text::Invariant(allocator, "Again");
-    REQUIRE(text);
-    CHECK(work.Initialize(allocator, ShadersName, text.Value()).Error() ==
-          ErrorCode::AlreadyExists);
+    Text text = Text::FromValue("Again");
+    CHECK(work.Initialize(allocator, ShadersName, text).Error() == ErrorCode::AlreadyExists);
     CountedPendingWork unnamed;
-    CHECK(unnamed.Initialize(allocator, StringView(), text.Value()).Error() ==
-          ErrorCode::InvalidArgument);
+    CHECK(unnamed.Initialize(allocator, StringView(), text).Error() == ErrorCode::InvalidArgument);
     CHECK(work.Name() == ShadersName);
     CHECK(work.DisplayName().IsValid());
     REQUIRE(work.RunBefore().Size() == 1);

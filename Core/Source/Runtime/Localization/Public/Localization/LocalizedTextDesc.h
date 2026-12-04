@@ -6,12 +6,13 @@ namespace rocks {
 
 // 코드에 선언하는 지역화 문구 하나다(UE NSLOCTEXT(Namespace, Key, Source) — Docs/Design/RocksStrata
 // 16.13절). 번역 자리(TextId)는 (textNamespace, key)에서 만들고, 원문이 바뀌었는지는 원문 파생 값
-// (sourceRevision)으로 안다. 원문은 영어다. 모든 칸은 상수 문자열을 가리킨다(표는 inline
+// (sourceRevision)으로 안다. 원문은 영어다. LZ2에서 Loc으로 바뀌어
+// 없어진다(Docs/Design/Localization 4.7절). 모든 칸은 상수 문자열을 가리킨다(표는 inline
 // constexpr). key는 대소문자를 가린다(UE FTextKey와 같다).
 //
 // 사용 예(모듈마다 자기 namespace):
 //   inline constexpr LocalizedTextDesc FileMenuText{"Strata.Shell", "Menu.File", "File"};
-//   auto text = MakeLocalizedText(allocator, FileMenuText);
+//   auto text = MakeLocalizedText(FileMenuText);
 struct LocalizedTextDesc {
     // 모듈·영역 이름이다(예 "Strata.Shell").
     StringView textNamespace{};
@@ -36,18 +37,16 @@ ROCKS_LOCALIZATION_API uint64 CodeTextSourceRevision(StringView source) noexcept
 
 // desc로 Localized Text를 만든다. 오류: 빈 textNamespace·key InvalidArgument, 원문 검사(유효
 // UTF-8)·할당 오류는 Text::Localized의 것.
-ROCKS_LOCALIZATION_API Result<Text> MakeLocalizedText(Allocator& allocator,
-                                                      const LocalizedTextDesc& desc) noexcept;
+ROCKS_LOCALIZATION_API Result<Text> MakeLocalizedText(const LocalizedTextDesc& desc) noexcept;
 
 // desc를 catalog로 푼 문자열이다(UI 부품에 넘길 표시 문자열). catalog가 유효한데 번역이 없거나
 // 낡아 원문으로 보이면 namespace·key·culture와 함께 Warning을 남긴다(빈 catalog — 번역을 싣지 않은
 // 상태 — 는 원문이 정상이라 남기지 않는다). 오류는 MakeLocalizedText·ResolveText·할당 오류다.
 //
 // 사용 예:
-//   auto shown = ResolveLocalizedText(allocator, FileMenuText, catalog);
+//   auto shown = ResolveLocalizedText(FileMenuText, catalog);
 //   if (shown) { menu.AddEntry(shown.Value().View(), action); }
-ROCKS_LOCALIZATION_API Result<String> ResolveLocalizedText(Allocator& allocator,
-                                                           const LocalizedTextDesc& desc,
+ROCKS_LOCALIZATION_API Result<String> ResolveLocalizedText(const LocalizedTextDesc& desc,
                                                            const CatalogSnapshot& catalog) noexcept;
 
 // 표 안에 같은 (textNamespace, key)가 둘이면 AlreadyExists, 빈 textNamespace·key는

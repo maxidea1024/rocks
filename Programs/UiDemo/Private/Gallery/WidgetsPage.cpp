@@ -23,6 +23,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <ToolElements/Controls/Timeline.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Layout/VerticalStack.h>
 
@@ -103,9 +104,8 @@ Platform DesktopPlatform() noexcept {
 }
 
 // 힌트 글자를 붙인다.
-Result<void> SetHint(GalleryContext& context, EditableText& editor, StringView hint) noexcept {
-    auto text = Text::Invariant(context.allocator, hint);
-    return text ? editor.SetHintText(text.Value()) : Result<void>::Failure(text.Error());
+Result<void> SetHint(EditableText& editor, StringView hint) noexcept {
+    return editor.SetHintText(Text::FromValue(hint));
 }
 
 // 상자를 만들어 text로 시작한다.
@@ -151,7 +151,7 @@ Result<WebImageSamples> AddWebImageRows(GalleryContext& context, GalleryGrid& ro
     const Brush failure = Brush::Vector(VectorImageKey::FromPath("Common/BrokenImage"), {32, 32},
                                         colors.Get(ThemeSlot::Error));
     auto brushes = custom.Value()->SetPlaceholderBrushes(checker, failure);
-    auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
+    auto hint = SetHint(url.Value()->Editor(), "PNG or JPEG URL");
     auto field = Wide(context, url.Value(), EditWidth);
     if (const auto error = FirstError(brushes, hint, field); error != ErrorCode::None) {
         return Return::Failure(error);
@@ -304,7 +304,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         if (status.Take(editor)) {
             auto ready = editor.Value()->Initialize({}, NormalFontSize);
             if (ready) {
-                ready = SetHint(context, *editor.Value(), "This is editable text");
+                ready = SetHint(*editor.Value(), "This is editable text");
             }
 
             if (status.Take(ready, "Editable Text")) {
@@ -320,7 +320,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         auto value = MakeText(context, ValueIdle, NormalFont, ColorRef::Specified(LabelColor));
         if (status.Take(box) && status.Take(value)) {
             EditableText& editor = box.Value()->Editor();
-            auto ready = SetHint(context, editor, "This is an editable text box");
+            auto ready = SetHint(editor, "This is an editable text box");
             const WeakPtr<TextLabel> target(value.Value());
             GalleryContext* owner = &context;
             editor.SetOnTextChanged(
@@ -361,10 +361,10 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     // 오류 표지와 팝업(UE SPopupErrorText — 22.6절).
     {
         auto box = MakeBox(context, shaper, "Untitled", false);
-        auto message = Text::Invariant(allocator, "Name is already in use");
-        if (status.Take(box) && status.Take(message)) {
+        const Text message = Text::FromValue("Name is already in use");
+        if (status.Take(box)) {
             box.Value()->SetAutoOpenErrorPopup(false);
-            auto set = box.Value()->SetError(message.Value());
+            auto set = box.Value()->SetError(message);
             if (status.Take(set, "Editable Text Box (error)")) {
                 one("Editable Text Box (error)", "EditableTextBox::SetError",
                     Wide(context, box.Value(), EditWidth));
@@ -466,7 +466,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         if (status.Take(editor) && status.Take(box)) {
             auto ready = editor.Value()->Initialize({}, NormalFontSize);
             if (ready) {
-                ready = SetHint(context, *editor.Value(), "This is multi-line\neditable text");
+                ready = SetHint(*editor.Value(), "This is multi-line\neditable text");
             }
 
             if (status.Take(ready, "Multi-Line Editable Text")) {
@@ -478,20 +478,6 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
             }
         }
     }
-}
-
-// 글자 툴팁이다(밝은 바탕 위 검은 글자 — DefaultToolTipStyle).
-Result<SharedPtr<Element>> MakeTextToolTip(GalleryContext& context, StringView text) noexcept {
-    const ToolTipStyle& style = DefaultToolTipStyle();
-    auto label = MakeText(context, text, style.text.font);
-    auto tip = SharedPtr<ToolTip>::TryMake(context.allocator, context.allocator);
-    if (const ErrorCode error = FirstError(label, tip); error != ErrorCode::None) {
-        return Result<SharedPtr<Element>>::Failure(error);
-    }
-
-    auto built = tip.Value()->Construct({.text = label.Value()});
-    return built ? Result<SharedPtr<Element>>::Success(tip.Value())
-                 : Result<SharedPtr<Element>>::Failure(built.Error());
 }
 
 // 제목·단축키·설명 툴팁이다(어두운 바탕 — ToolTip 표준 API, ContentToolTipStyle).
@@ -760,13 +746,12 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     {
         auto plain = MakeTextButton(context, "Hover me", DefaultButtonStyle());
         auto rich = MakeTextButton(context, "Rich tip", DefaultButtonStyle());
-        if (status.Take(plain) && status.Take(rich)) {
-            auto set = plain.Value()->SetToolTipFactory(
-                Element::ToolTipFactory::CreateLambda(
-                    [target = &context]() noexcept -> Result<SharedPtr<Element>> {
-                        return MakeTextToolTip(*target, "Plain text tool tip");
-                    }),
-                "Plain text tool tip");
+        auto tipShaper =
+            SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+        if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
+            // 글자 툴팁은 공용 도우미(밝은 바탕 위 검은 글자 — DefaultToolTipStyle)다.
+            auto set = SetTextToolTip(*plain.Value(), context.allocator, tipShaper.Value(),
+                                      "Plain text tool tip");
             if (status.Take(set)) {
                 set = rich.Value()->SetToolTipFactory(
                     Element::ToolTipFactory::CreateLambda(

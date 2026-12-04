@@ -172,11 +172,17 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
     const bool hasGenerator = playable.generator.Get() != nullptr;
     const uint32 sources = (hasPcm ? 1u : 0u) + (hasStream ? 1u : 0u) +
                            (playable.signalSource ? 1u : 0u) + (hasGenerator ? 1u : 0u);
-    // 생성기 원본(3.57.11절)은 non-loop, loop 구간 없음, 채널·rate가 clip 규칙 안이다.
-    if (hasGenerator && (playable.looping || playable.loopBegin != 0 || playable.loopEnd != 0 ||
-                         !audio::IsSupportedClipChannelCount(playable.generator->Channels()) ||
-                         playable.generator->SampleRate() < audio::MinClipSampleRate ||
-                         playable.generator->SampleRate() > audio::MaxClipSampleRate)) {
+    // 생성기 원본(3.57.11절)은 non-loop, loop 구간 없음, 채널·rate가 clip 규칙 안이다. SoundGraph의
+    // loop 그래프(oneShot 거짓 — 3.57.8절)만 looping이고, 그 가상화 모드는 SeekRestart가
+    // 아니다(그래프에 되감을 위치가 없다).
+    const bool graphLoop = hasGenerator && playable.looping &&
+                           playable.generator.Get()->AsSoundGraph() != nullptr &&
+                           playable.virtualizationMode != SoundVirtualizationMode::SeekRestart;
+    if (hasGenerator &&
+        ((playable.looping && !graphLoop) || playable.loopBegin != 0 || playable.loopEnd != 0 ||
+         !audio::IsSupportedClipChannelCount(playable.generator->Channels()) ||
+         playable.generator->SampleRate() < audio::MinClipSampleRate ||
+         playable.generator->SampleRate() > audio::MaxClipSampleRate)) {
         return Created::Failure(ErrorCode::InvalidArgument);
     }
 

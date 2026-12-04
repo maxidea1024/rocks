@@ -120,6 +120,28 @@ void Press(EditableText& editor, input::Key key, KeyChord chord = {}) noexcept {
 
 } // namespace
 
+// 초점 없는 좁은 칸의 외부 SetText는 caret(끝)을 따라 스크롤하지 않고 글자 앞을 보인다(UE
+// SetEditableText — 22.7a절). 초점을 받으면 타자할 caret 자리로 스크롤한다.
+TEST(UiFramework_EditableTextExternalSetTextShowsStartWhenUnfocused) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("", EditFontSize));
+    const Geometry narrow = Geometry::Root({30, 20}, {});
+    REQUIRE(editor.Arrange(narrow));
+    REQUIRE(editor.SetText("abcdefghijklmnopqrstuvwxyz"));
+    REQUIRE(editor.Arrange(narrow));
+    const auto labelLeft = [&]() noexcept {
+        return editor.Label().GetGeometry().render.tx - editor.GetGeometry().render.tx;
+    };
+    CHECK(labelLeft() >= 0);
+    editor.OnFocusReceived(EditUser);
+    REQUIRE(editor.Arrange(narrow));
+    CHECK(labelLeft() < 0);
+    editor.OnFocusLost(EditUser);
+}
+
 TEST(UiFramework_EditableTextOwnsItsTextAndReportsOnlyUserEdits) {
     SystemAllocator allocator;
     EditBench bench(allocator);
@@ -181,10 +203,9 @@ TEST(UiFramework_EditableTextPasswordAndHintBeforeInitialize) {
     EditBench bench(allocator);
     REQUIRE(MakeEditor(allocator, bench));
     auto& editor = *bench.editor;
-    auto hint = Text::Invariant(allocator, "Name");
-    REQUIRE(hint);
+    Text hint = Text::FromValue("Name");
     // Initialize 전에 정한 값도 쓰인다.
-    REQUIRE(editor.SetHintText(hint.Value()));
+    REQUIRE(editor.SetHintText(hint));
     REQUIRE(editor.SetPassword(true));
     REQUIRE(editor.Initialize("secret", EditFontSize));
     // 레이블 + 힌트다. 힌트는 전경 × 0.35다(UE HintTextOpacity — 22.5절).
@@ -197,9 +218,8 @@ TEST(UiFramework_EditableTextPasswordAndHintBeforeInitialize) {
     editor.SelectAllText();
     CHECK(editor.SelectedText() == "secret");
     // 빈 불변 글자는 지우기와 같다.
-    auto empty = Text::Invariant(allocator, "");
-    REQUIRE(empty);
-    REQUIRE(editor.SetHintText(empty.Value()));
+    Text empty = Text::FromValue("");
+    REQUIRE(editor.SetHintText(empty));
     CHECK(editor.ChildCount() == 1);
     // 스타일 불투명도는 0–1이다.
     EditableTextStyle style = DefaultEditableTextStyle();
@@ -292,10 +312,9 @@ TEST(UiFramework_EditableTextBoxShowsErrorMarker) {
                                                     Platform{}, false);
     REQUIRE(made);
     auto& box = *made.Value();
-    auto error = Text::Invariant(allocator, "Required");
-    REQUIRE(error);
+    Text error = Text::FromValue("Required");
     // Initialize 전에 정한 오류도 쓰인다.
-    REQUIRE(box.SetError(error.Value()));
+    REQUIRE(box.SetError(error));
     CHECK(box.HasError());
     REQUIRE(box.Initialize("abc", EditFontSize));
     REQUIRE(box.ChildCount() == 2);
@@ -315,8 +334,8 @@ TEST(UiFramework_EditableTextBoxShowsErrorMarker) {
     CHECK(box.Editor().GetGeometry().size.x == 120 - extent - padding);
     CHECK(marker.GetGeometry().layout.tx == 120 - padding - extent);
     // 빈 불변 글자는 지우기와 같다.
-    auto empty = Text::Invariant(allocator, "");
-    REQUIRE(empty && box.SetError(empty.Value()));
+    Text empty = Text::FromValue("");
+    REQUIRE(empty.IsValid() && box.SetError(empty));
     CHECK(!box.HasError() && box.ChildCount() == 1 && box.ErrorMarker() == nullptr);
     REQUIRE(box.Prepass(1));
     REQUIRE(box.Arrange(Geometry::Root({120, 30}, {})));
@@ -325,7 +344,7 @@ TEST(UiFramework_EditableTextBoxShowsErrorMarker) {
     auto bare = SharedPtr<EditableTextBox>::TryMake(allocator, allocator, SharedPtr<TextShaper>{},
                                                     Platform{}, false);
     REQUIRE(bare && bare.Value()->Initialize("", EditFontSize));
-    CHECK(bare.Value()->SetError(error.Value()).Error() == ErrorCode::NotReady);
+    CHECK(bare.Value()->SetError(error).Error() == ErrorCode::NotReady);
 }
 
 namespace {
@@ -625,11 +644,11 @@ TEST(UiFramework_EditableTextBoxErrorPopupFollowsSetErrorWithoutStealingFocus) {
     REQUIRE(bench.Layout());
     REQUIRE(bench.app.SetFocus(EditUser, bench.box));
     EditableText& editor = bench.box->Editor();
-    auto required = Text::Invariant(allocator, "Required");
-    auto tooLong = Text::Invariant(allocator, "Too long");
-    REQUIRE(required && tooLong);
+    Text required = Text::FromValue("Required");
+    Text tooLong = Text::FromValue("Too long");
+    REQUIRE(required.IsValid() && tooLong.IsValid());
     // SetError가 팝업을 바로 연다(UE SetIsOpen(HasError, false)) — 초점은 편집기에 남는다.
-    REQUIRE(bench.box->SetError(required.Value()));
+    REQUIRE(bench.box->SetError(required));
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker != nullptr && marker->IsOpen());
     CHECK(bench.app.GetFocus(EditUser).Get() == &editor);
@@ -647,7 +666,7 @@ TEST(UiFramework_EditableTextBoxErrorPopupFollowsSetErrorWithoutStealingFocus) {
               popup->GetGeometry().render.Apply({}) ==
           Vec2(3, 0));
     // 열린 채 다시 부르면 새 문구다.
-    REQUIRE(bench.box->SetError(tooLong.Value()));
+    REQUIRE(bench.box->SetError(tooLong));
     CHECK(marker->IsOpen() && PopupText(*marker) == "Too long");
     CHECK(bench.app.GetFocus(EditUser).Get() == &editor);
     // 팝업 층은 바깥 누름을 받지 않는다 — 편집기를 누르면 편집기가 받고 팝업은 열린 채다.
@@ -687,9 +706,9 @@ TEST(UiFramework_EditableTextBoxCanShowErrorsOnMarkerClick) {
     BoxBench bench(allocator);
     REQUIRE(bench.Make(allocator, false));
     REQUIRE(bench.box->Initialize("abc", EditFontSize));
-    auto required = Text::Invariant(allocator, "Required");
-    auto tooLong = Text::Invariant(allocator, "Too long");
-    REQUIRE(required && tooLong && bench.box->SetError(required.Value()));
+    Text required = Text::FromValue("Required");
+    Text tooLong = Text::FromValue("Too long");
+    REQUIRE(required.IsValid() && tooLong.IsValid() && bench.box->SetError(required));
     REQUIRE(bench.Place());
     bench.app.SetRoot(bench.root);
 
@@ -698,12 +717,12 @@ TEST(UiFramework_EditableTextBoxCanShowErrorsOnMarkerClick) {
     bench.app.BeginFrame(FrameTime{1, 0});
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker && !marker->IsOpen());
-    REQUIRE(bench.box->SetError(tooLong.Value()) && bench.Layout());
+    REQUIRE(bench.box->SetError(tooLong) && bench.Layout());
     CHECK(!marker->IsOpen());
 
     bench.Click(*marker);
     CHECK(marker->IsOpen() && PopupText(*marker) == "Too long");
-    REQUIRE(bench.box->SetError(required.Value()));
+    REQUIRE(bench.box->SetError(required));
     CHECK(marker->IsOpen() && PopupText(*marker) == "Required");
     REQUIRE(bench.box->SetError({}));
     CHECK(bench.box->ErrorMarker() == nullptr && bench.root->ChildCount() == 1);
@@ -714,10 +733,9 @@ TEST(UiFramework_EditableTextBoxOpensErrorPopupAtFrameStartAfterAttach) {
     SystemAllocator allocator;
     BoxBench bench(allocator);
     REQUIRE(bench.Make(allocator, false));
-    auto required = Text::Invariant(allocator, "Required");
-    REQUIRE(required);
+    Text required = Text::FromValue("Required");
     // 붙기 전 오류: 표지는 있지만 팝업 호스트가 없어 열리지 않는다.
-    REQUIRE(bench.box->SetError(required.Value()));
+    REQUIRE(bench.box->SetError(required));
     REQUIRE(bench.box->Initialize("abc", EditFontSize));
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker != nullptr && !marker->IsOpen());
@@ -751,7 +769,7 @@ TEST(UiFramework_EditableTextBoxOpensErrorPopupAtFrameStartAfterAttach) {
         allocator, allocator, SharedPtr<FixedAdvanceShaper>::TryMake(allocator, allocator).Value(),
         Platform{}, false);
     REQUIRE(again && again.Value()->Initialize("x", EditFontSize));
-    REQUIRE(again.Value()->SetError(required.Value()));
+    REQUIRE(again.Value()->SetError(required));
     bench.box = again.Value();
     REQUIRE(bench.Place());
     CHECK(host->PendingFrameActionCount() == 1);
@@ -845,11 +863,15 @@ TEST(UiFramework_EditableTextBoxShowsScrollBarOnlyWhenOverflowing) {
     CHECK(bar->GetGeometry().layout.tx == 200 - thickness - padding.z);
     CHECK(bar->GetGeometry().layout.ty == padding.y);
     CHECK(bar->GetGeometry().size == Vec2(thickness, 100 - padding.y - padding.w));
-    // 막대는 편집기 스크롤을 보인다(SetText 뒤 caret이 끝이라 맨 아래).
+    // 막대는 편집기 스크롤을 보인다. 초점 없는 SetText는 맨 위를 보이고(22.7a절), 맨 아래로
+    // 스크롤하면 막대도 따라간다.
     const float content = editor.ContentHeight();
     const float view = editor.ViewHeight();
     REQUIRE(content > view);
     CHECK(bar->ThumbSize() == view / content);
+    CHECK(editor.ScrollOffset() == 0 && bar->Offset() == 0);
+    editor.SetScrollOffset(content - view);
+    REQUIRE(app.PrepareLayout(area, 1));
     CHECK(editor.ScrollOffset() == content - view);
     CHECK(bar->Offset() == (content - view) / content);
     // 막대를 맨 위로 끌면 편집기가 맨 위로 스크롤하고, 다음 배치에도 남는다.
@@ -872,8 +894,8 @@ TEST(UiFramework_EditableTextBoxShowsScrollBarOnlyWhenOverflowing) {
     REQUIRE(app.PrepareLayout(area, 1));
     CHECK(bar->Offset() == editor.ScrollOffset() / content);
     // 오류 표지와 함께면 편집 칸 | 막대 | 표지 순서다.
-    auto required = Text::Invariant(allocator, "Required");
-    REQUIRE(required && box.SetError(required.Value()));
+    Text required = Text::FromValue("Required");
+    REQUIRE(required.IsValid() && box.SetError(required));
     REQUIRE(app.PrepareLayout(area, 1));
     const MenuAnchor* marker = box.ErrorMarker();
     REQUIRE(marker != nullptr);
@@ -1450,8 +1472,8 @@ TEST(UiFramework_EditableTextBoxRequeuesTheErrorPopupAfterADiscardedFrame) {
     SystemAllocator allocator;
     BoxBench bench(allocator);
     REQUIRE(bench.Make(allocator, false));
-    auto required = Text::Invariant(allocator, "Required");
-    REQUIRE(required && bench.box->SetError(required.Value()));
+    Text required = Text::FromValue("Required");
+    REQUIRE(required.IsValid() && bench.box->SetError(required));
     REQUIRE(bench.box->Initialize("abc", EditFontSize));
     // 팝업 호스트(루트 Overlay)에 붙기 전에 오류를 정했다 — 붙을 때 대기한다.
     REQUIRE(bench.Place());
@@ -1492,11 +1514,10 @@ TEST(UiFramework_HiddenAnchorsCloseMenusButKeepErrorPopups) {
     menuOwner.Value()->SetMenuFactory(MenuAnchor::MenuFactory::CreateLambda(
         [made = item.Value()]() noexcept { return Result<SharedPtr<Element>>::Success(made); }));
     REQUIRE(bench.box->Initialize("abc", EditFontSize));
-    auto required = Text::Invariant(allocator, "Required");
-    REQUIRE(required);
+    Text required = Text::FromValue("Required");
     bench.app.SetRoot(bench.root);
     REQUIRE(bench.Layout());
-    REQUIRE(bench.box->SetError(required.Value()));
+    REQUIRE(bench.box->SetError(required));
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker != nullptr && marker->IsOpen());
     // 초점을 받는 메뉴를 연다.
@@ -1541,11 +1562,10 @@ TEST(UiFramework_WindowChromeCollapsesErrorPopupsOfHiddenTabs) {
     REQUIRE(chrome.Value()->Construct({.titleBar = titleBar.Value(), .content = switcher.Value()}));
     REQUIRE(bench.Place());
     REQUIRE(bench.box->Initialize("abc", EditFontSize));
-    auto required = Text::Invariant(allocator, "Required");
-    REQUIRE(required);
+    Text required = Text::FromValue("Required");
     bench.app.SetRoot(chrome.Value());
     REQUIRE(bench.Layout());
-    REQUIRE(bench.box->SetError(required.Value()));
+    REQUIRE(bench.box->SetError(required));
     MenuAnchor* marker = bench.box->ErrorMarker();
     REQUIRE(marker != nullptr && marker->IsOpen());
     REQUIRE(bench.Layout());
@@ -1572,8 +1592,8 @@ TEST(UiFramework_EditableTextBoxPaddingBesideTheMarkerFocusesTheEditor) {
     BoxBench bench(allocator);
     REQUIRE(bench.Make(allocator, false) && bench.Place());
     REQUIRE(bench.box->Initialize("abc", EditFontSize));
-    auto required = Text::Invariant(allocator, "Required");
-    REQUIRE(required && bench.box->SetError(required.Value()));
+    Text required = Text::FromValue("Required");
+    REQUIRE(required.IsValid() && bench.box->SetError(required));
     bench.app.SetRoot(bench.root);
     REQUIRE(bench.Layout());
     // 표지 오른쪽 여백 띠(편집기가 덮지 않는다)를 누른다.
@@ -1687,18 +1707,17 @@ TEST(UiFramework_EditableTextBoxErrorReporterReplacesPopup) {
     REQUIRE(made && reporter);
     auto& box = *made.Value();
     REQUIRE(box.Initialize("abc", EditFontSize));
-    auto error = Text::Invariant(allocator, "Required");
-    REQUIRE(error);
-    REQUIRE(box.SetError(error.Value()));
+    Text error = Text::FromValue("Required");
+    REQUIRE(box.SetError(error));
     REQUIRE(box.ErrorMarker() != nullptr);
     // 바꾸면 지금 오류를 새 reporter로 옮기고 내장 표지를 뗀다.
     REQUIRE(box.SetErrorReporter(reporter.Value()));
     CHECK(reporter.Value()->calls == 1 && reporter.Value()->HasError());
     CHECK(box.ErrorMarker() == nullptr && box.HasError());
-    auto empty = Text::Invariant(allocator, "");
-    REQUIRE(empty && box.SetError(empty.Value()));
+    Text empty = Text::FromValue("");
+    REQUIRE(empty.IsValid() && box.SetError(empty));
     CHECK(reporter.Value()->calls == 2 && !reporter.Value()->HasError() && !box.HasError());
-    REQUIRE(box.SetError(error.Value()));
+    REQUIRE(box.SetError(error));
     REQUIRE(box.SetErrorReporter({}));
     // 돌아오면 옛 reporter는 지우고 표지를 다시 만든다.
     CHECK(!reporter.Value()->HasError() && box.ErrorMarker() != nullptr && box.HasError());

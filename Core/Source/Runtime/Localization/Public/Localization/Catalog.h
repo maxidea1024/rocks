@@ -28,8 +28,7 @@ struct CatalogLimits {
 
 // 불변 번역 데이터의 이동 전용 공유 소유권이다. Clone은 명시적으로 보존 횟수를 늘린다.
 // 서로 다른 래퍼의 Clone/Reset/읽기는 동시 사용 가능하다. 동일 래퍼의 변경은 동기화한다.
-// allocator는 마지막 snapshot 해제까지 살아 있고 해당 스레드의 Allocate/Deallocate를 지원해야 한다.
-// allocator 콜백에서 현재 호출의 입력 snapshot 래퍼를 Reset/move하는 재진입은 금지한다.
+// 데이터는 Localization의 문구 allocator(프로세스 수명 — Docs/Design/Localization 4.8절)에 둔다.
 // culture와 revision은 자동 정규화하지 않는 opaque identity다. 전역 locale을 사용하지 않는다.
 class ROCKS_LOCALIZATION_API CatalogSnapshot {
 public:
@@ -43,7 +42,7 @@ public:
     // 빈/잘못된 UTF-8 culture, revision=0, entry id/revision=0, 중복 id는 거부한다.
     // 입력 수명은 이 호출까지면 충분하다. 실패는 게시된 snapshot이나 입력을 변경하지 않는다.
     // 초기 구현의 hard ceiling은 entries 4096, 전체 번역+문화 byte 16 MiB다.
-    static Result<CatalogSnapshot> Create(Allocator&, StringView culture, uint64 revision,
+    static Result<CatalogSnapshot> Create(StringView culture, uint64 revision,
                                           Span<const CatalogEntry>, CatalogLimits = {}) noexcept;
     Result<CatalogSnapshot> Clone() const noexcept;
     void Reset() noexcept;

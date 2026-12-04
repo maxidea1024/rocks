@@ -13,8 +13,8 @@ constexpr StringView ModuleStartMessagePrefix = "Starting module ";
 
 } // namespace
 
-ModuleStartProgress::ModuleStartProgress(ModuleLoader& loader, Allocator& allocator) noexcept
-    : loader_(loader), allocator_(allocator) {
+ModuleStartProgress::ModuleStartProgress(ModuleLoader& loader, Allocator&) noexcept
+    : loader_(loader) {
     ModuleStartObserver observer;
     observer.phaseBegin = &PhaseBegin;
     observer.moduleStarting = &ModuleStarting;
@@ -58,9 +58,9 @@ void ModuleStartProgress::ModuleStarting(void* context, StringView moduleName) n
     (void)message.TryAppend(ModuleStartMessagePrefix);
     (void)message.TryAppend(
         moduleName.LeftBytesAtCodePoint(message.Capacity() - message.View().ByteCount()));
-    auto text = Text::Invariant(self.allocator_, message.View());
-    if (text) {
-        self.scope_->EnterStep(1.0, text.Value());
+    Text text = Text::FromValue(message.View());
+    if (text.IsValid()) {
+        self.scope_->EnterStep(1.0, text);
     } else {
         self.scope_->EnterStep(1.0);
     }

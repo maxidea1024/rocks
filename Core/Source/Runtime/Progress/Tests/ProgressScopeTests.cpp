@@ -49,8 +49,8 @@ struct Hub {
     }
 
     Text MakeText(StringView source) noexcept {
-        auto text = Text::Invariant(allocator, source);
-        return text ? Move(text.Value()) : Text();
+        Text text = Text::FromValue(source);
+        return text;
     }
 
     ProgressTaskHandle Begin(StringView title, ProgressTaskId parent = NoProgressTask) noexcept {
@@ -93,7 +93,7 @@ struct Hub {
     }
 
     bool SameSource(const Text& text, StringView expected) noexcept {
-        auto resolved = ResolveText(allocator, text, CatalogSnapshot());
+        auto resolved = ResolveText(text, CatalogSnapshot());
         return resolved && resolved.Value().value.View() == expected;
     }
 };

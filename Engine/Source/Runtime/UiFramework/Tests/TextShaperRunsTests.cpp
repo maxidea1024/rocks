@@ -61,10 +61,9 @@ TEST(UiFramework_TextShaperDefaultShapeRunsUsesShapeOnlyForTheDefaultFont) {
     CHECK(shaper.ShapeRuns(allocator, label, "Hey", one, {}).Error() == ErrorCode::InvalidArgument);
     CHECK(label.GetText() == "Hi");
     // 기본 Resolve는 번역 없는 원문이다.
-    auto text = Text::Invariant(allocator, "Plain");
-    REQUIRE(text);
+    Text text = Text::FromValue("Plain");
     String resolved(allocator);
-    REQUIRE(shaper.Resolve(text.Value(), resolved));
+    REQUIRE(shaper.Resolve(text, resolved));
     CHECK(resolved.View() == "Plain");
 }
 

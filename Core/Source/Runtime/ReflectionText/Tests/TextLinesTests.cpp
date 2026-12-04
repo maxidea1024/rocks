@@ -448,7 +448,7 @@ TEST(TextLines_UnsupportedValuesAndReferences) {
     // Localized Text.
     auto texts = fixture.Make<TextFieldHolder>();
     fixture.With<TextFieldHolder>(texts.Handle(), [&](TextFieldHolder& holder) noexcept {
-        auto localized = Text::Localized(fixture.objects.ObjectAllocator(), LineCaptionId, 1, "C");
+        auto localized = Text::Localized(LineCaptionId, 1, "C");
         REQUIRE(localized);
         holder.title = Move(localized.Value());
     });

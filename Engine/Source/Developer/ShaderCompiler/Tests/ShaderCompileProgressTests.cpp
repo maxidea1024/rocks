@@ -226,10 +226,9 @@ TEST(ShaderCompileProgress_SinksCountEveryJob) {
     // 작업 수준 계수로 잇는다(hub 스냅샷의 완료/총량).
     REQUIRE(ProgressHub::Get().Initialize(TestAllocator(), {}));
     {
-        auto title = Text::Invariant(TestAllocator(), "Compiling shaders");
-        REQUIRE(title);
+        Text title = Text::FromValue("Compiling shaders");
         ProgressTaskDesc desc;
-        desc.title = &title.Value();
+        desc.title = &title;
         auto task = ProgressHub::Get().Begin(desc);
         REQUIRE(task);
         auto counter = ProgressCounter::ForTask(task.Value(), 0);

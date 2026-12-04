@@ -98,14 +98,13 @@ Result<SharedPtr<Element>> EyeDropperButton::MakeToolTip() noexcept {
                              : active_     ? DropperActiveToolTipText
                                            : DropperToolTipText;
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto text = Text::Invariant(allocator_, value);
+    Text text = Text::FromValue(value);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !text || !tip) {
+    if (!label || !text.IsValid() || !tip) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped =
-        shaper_->Shape(*label.Value(), text.Value(), DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

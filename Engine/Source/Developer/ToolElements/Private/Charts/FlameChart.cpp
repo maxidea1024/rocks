@@ -123,12 +123,9 @@ Result<void> FlameChart::ShapeLabel(TextLabel& label, StringView text) noexcept 
         return Result<void>::Success();
     }
 
-    auto value = Text::Invariant(allocator_, text);
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
+    Text value = Text::FromValue(text);
 
-    return shaper_->Shape(label, value.Value(), fontSize_);
+    return shaper_->Shape(label, value, fontSize_);
 }
 
 Result<void> FlameChart::Initialize(Args&& args) noexcept {

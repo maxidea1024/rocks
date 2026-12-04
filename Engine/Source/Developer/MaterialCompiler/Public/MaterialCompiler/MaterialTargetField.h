@@ -20,7 +20,11 @@ enum class MaterialTargetField : uint8 {
     VirtualizedGeometry = 9,
     ProxyBake = 10,
     LightBake = 11,
-    SimulateMobileForLowQuality = 12
+    SimulateMobileForLowQuality = 12,
+    // 표면 예산이다(6.11절 LS-G3 — 표면 번역은 늘 저장 방식을 읽고, Adaptive면 byte·closure도).
+    SurfaceStorage = 13,
+    SurfaceBytesPerPixel = 14,
+    SurfaceClosuresPerPixel = 15
 };
 
 // 항목 비트 집합이다(비트 i = 항목 i).

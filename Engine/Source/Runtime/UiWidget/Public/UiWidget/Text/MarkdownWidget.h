@@ -13,8 +13,8 @@ namespace rocks::ui {
 //
 // 사용 예:
 //   auto help = tree->ConstructWidget(objects, GeneratedType<MarkdownWidget>::Id(), "Help");
-//   auto text = Text::Invariant(allocator, "# Controls\n\n- **W** moves forward");
-//   (void)widget->SetText(text.Value());
+//   Text text = Text::FromValue("# Controls\n\n- **W** moves forward");
+//   (void)widget->SetText(text);
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API MarkdownWidget final : public Widget {
     ROCKS_GENERATED_BODY()

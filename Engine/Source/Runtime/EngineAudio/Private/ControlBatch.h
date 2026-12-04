@@ -45,6 +45,8 @@ enum class ControlCommandType : uint8 {
     SetBusSend,
     // SoundGraph 재생 파라미터(3.57.6절 — handle·graphInput·graphValue·graphTrigger).
     SetGraphParameter,
+    // SoundGraph 재생 교체(3.57.10절 — handle·sound(새 그래프 원본)·seconds(교차 페이드)).
+    ReplaceGraph,
     // 출력 캡처 시작(3.49.4절 — capture)·중단.
     StartCapture,
     StopCapture,
@@ -174,6 +176,16 @@ inline constexpr float DefaultVirtualUpdateMaxSeconds = 3.0f;
 inline constexpr float DefaultVirtualPerfDistance = 15000.0f;
 inline constexpr float DefaultVirtualForceUpdateDistance = 2500.0f;
 
+// SoundGraph 설정이다(Docs/Design/AudioSystem 3.57.5·3.57.8절 — audio.graph.*).
+struct GraphSettings {
+    // seed 흐름의 시작값이다(audio.graph.seed — 바뀌면 흐름을 그 값에서 다시 시작한다).
+    uint64 seed = 0;
+    // 블록 예산(블록 기간 대비 %)과 연속 블록 수다(audio.graph.budgetpercent·budgetblocks — 0이면
+    // 끔).
+    float budgetPercent = 50.0f;
+    uint32 budgetBlocks = 8;
+};
+
 // 가상화 설정이다(Docs/Design/AudioSystem 3.41.3절, UE au.VirtualLoops.* —
 // AudioVirtualLoop.cpp:9–42).
 struct VirtualizationSettings {
@@ -292,6 +304,7 @@ struct ControlBatch {
     float concurrencyMinDistanceDelta = 0.0f;
     // audio.virtual.* 값이다(3.41.3절 — 묶음마다 읽는다).
     VirtualizationSettings virtualization;
+    GraphSettings graph;
     // 장치 전체 focus 배수와 audio.focus.initializeonfirstupdate다(3.42.5절).
     GlobalFocusSettings focus;
     bool focusInitializeOnFirstUpdate = true;

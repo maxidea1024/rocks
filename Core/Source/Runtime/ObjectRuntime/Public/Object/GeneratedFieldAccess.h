@@ -342,14 +342,9 @@ Result<void> CopyTargetValue(const T& source, FieldValue& value) noexcept {
     if constexpr (Target == ValueKind::Utf8String) {
         return value.string.TryAssign(source.View());
     } else if constexpr (Target == ValueKind::Text) {
-        // Text는 value의 allocator로 노드를 새로 만든다(리플렉션 B9l — 멤버 노드를 공유하지
-        // 않는다).
-        auto copied = source.DeepClone(value.GetAllocator());
-        if (!copied) {
-            return Result<void>::Failure(copied.Error());
-        }
-
-        value.text = Move(copied.Value());
+        // Text는 멤버 노드를 공유한다(문구 allocator가 프로세스 수명 — Docs/Design/Localization
+        // 4.8절).
+        value.text = source.Clone();
     } else if constexpr (Target == ValueKind::SoftObjectReference) {
         value.guid = source.asset.value;
         return value.string.TryAssign(source.objectPath.View());
@@ -400,12 +395,12 @@ Result<void> CopyTargetValue(const T& source, FieldValue& value) noexcept {
 // 쓴다. ClassRef는 클래스 TypeId를 그대로 대입한다 — 등록·클래스·Base 파생은 호출 경로
 // (FieldWriteOperation·WriteGeneratedField·WriteGeneratedStagedField·경로 쓰기 —
 // ValidateClassReference)가 먼저 검사하고, 복원 2단계는 1단계가 판정한 값을 쓴다. Text(리플렉션
-// B9l)는 value.text를 valueAllocator(대상 객체의 allocator — ObjectRegistry·ConstructionContext::
-// ObjectAllocator, 경로 문맥의 ValueAllocator)로 DeepClone해 대입한다(valueAllocator가 없으면
-// Unsupported, 복사 실패는 그 오류 — target은 그대로다).
+// B9l)는 value.text의 노드를 공유해 대입한다(문구 allocator가 프로세스 수명이라 allocator가 필요
+// 없다 — Docs/Design/Localization 4.8절). valueAllocator는 지금 쓰는 값 종류가 없다 — 인자 정리는
+// 리플렉션 쪽과 함께 한다(Docs/Design/Localization 11.1절 LZ1d).
 template <ValueKind Target, class T>
 Result<void> WriteTargetValue(T& target, const FieldValue& value,
-                              Allocator* valueAllocator = nullptr) noexcept {
+                              [[maybe_unused]] Allocator* valueAllocator = nullptr) noexcept {
     static_assert(TargetValueCheck<Target, T>::Valid);
     static_assert(Target != ValueKind::Struct && Target != ValueKind::ObjectReference,
                   "struct values and references are not written through FieldValue");
@@ -422,16 +417,8 @@ Result<void> WriteTargetValue(T& target, const FieldValue& value,
     if constexpr (Target == ValueKind::Utf8String) {
         return target.TryAssign(value.string.View());
     } else if constexpr (Target == ValueKind::Text) {
-        if (!valueAllocator) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        auto copied = value.text.DeepClone(*valueAllocator);
-        if (!copied) {
-            return Result<void>::Failure(copied.Error());
-        }
-
-        target = Move(copied.Value());
+        // Text는 allocator가 필요 없다(노드 공유 — Docs/Design/Localization 4.8절).
+        target = value.text.Clone();
     } else if constexpr (Target == ValueKind::SoftObjectReference) {
         return target.TryAssign(AssetId{value.guid}, value.string.View());
     } else if constexpr (Target == ValueKind::AssetId) {
@@ -686,12 +673,12 @@ Result<void> ReadGeneratedField(ObjectRegistry& registry, const ObjectAccessCont
 // 할당·반환 없는 Swap으로 게시한다. pin은 살아 있는 객체 쓰기가 할당 전에 쥔 encode
 // 고정이다(staged·struct 적용은 nullptr): 할당 콜백의 재진입 쓰기(ResolveForWrite)를 Busy로 막아
 // 갱신이 덮이지 않게 하고, 게시 또는 실패 직후 풀어 옛 버퍼·실패한 새 버퍼는 고정 밖에서 반환한다.
-// Text(리플렉션 B9l)는 valueAllocator(대상 객체 allocator — 없으면 Unsupported)로 DeepClone한 새
-// 값을 같은 규칙으로 게시한다(옛 노드는 고정 밖에서 반환한다).
+// Text(리플렉션 B9l)는 value.text의 노드를 공유한 새 값을 같은 규칙으로 게시한다(옛 노드는 고정
+// 밖에서 반환한다 — allocator가 필요 없다, Docs/Design/Localization 4.8절).
 template <class Owner, class MemberOwner, class Member, class Getter>
 Result<void> WriteGeneratedValue(Member MemberOwner::* member, const FieldValue& value,
                                  Getter&& get, EncodePin* pin = nullptr,
-                                 Allocator* valueAllocator = nullptr) noexcept {
+                                 [[maybe_unused]] Allocator* valueAllocator = nullptr) noexcept {
     static_assert(IsBaseOfV<MemberOwner, Owner>);
     static_assert(FieldValueKind<Member>() != ValueKind::Opaque);
     auto target = get();
@@ -722,10 +709,6 @@ Result<void> WriteGeneratedValue(Member MemberOwner::* member, const FieldValue&
         (target.Value()->*member).Swap(replacement);
         return Result<void>::Success();
     } else if constexpr (IsSameV<Member, Text>) {
-        if (!valueAllocator) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
         Text replacement;
         // replacement보다 뒤에 선언하므로 모든 경로에서 replacement(옛 값) 반환보다 먼저 고정을
         // 푼다.
@@ -742,12 +725,7 @@ Result<void> WriteGeneratedValue(Member MemberOwner::* member, const FieldValue&
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto copied = value.text.DeepClone(*valueAllocator);
-        if (!copied) {
-            return Result<void>::Failure(copied.Error());
-        }
-
-        replacement = Move(copied.Value());
+        replacement = value.text.Clone();
         target = get();
         if (!target) {
             return Result<void>::Failure(target.Error());

@@ -17,7 +17,7 @@ Result<void> ShellTexts::Resolve(const CatalogSnapshot& catalog) noexcept {
     }
 
     for (const LocalizedTextDesc& desc : table) {
-        auto resolved = ResolveLocalizedText(strings_.GetAllocator(), desc, catalog);
+        auto resolved = ResolveLocalizedText(desc, catalog);
         if (!resolved) {
             Log::Error(LogEditorFramework, "Shell text '{Key}' could not be resolved ({Error})",
                        desc.key, ErrorCodeName(resolved.Error()));

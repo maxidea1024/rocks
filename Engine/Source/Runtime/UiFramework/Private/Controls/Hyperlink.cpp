@@ -22,12 +22,6 @@ Brush SolidBrush() noexcept {
     return brush;
 }
 
-// UE "Hyperlink" 버튼 스타일: 바탕 없음, 여백 0, 전경은 상속(UseForeground) — ButtonStyle 기본값과
-// 같다.
-ButtonStyle HyperlinkButtonStyle() noexcept {
-    return ButtonStyle{};
-}
-
 } // namespace
 
 Hyperlink::Hyperlink(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
@@ -58,7 +52,7 @@ Result<void> Hyperlink::Initialize(Args&& args) noexcept {
     }
 
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
-    auto built = Construct({.content = label.Value(), .style = HyperlinkButtonStyle()});
+    auto built = Construct({.content = label.Value(), .style = style_.button});
     if (!built) {
         return built;
     }
@@ -94,10 +88,61 @@ void Hyperlink::SetOnNavigate(Delegate<void()>&& callback) noexcept {
 
 LabelUnderline Hyperlink::CurrentUnderline() const noexcept {
     if (IsPressed()) {
-        return LabelUnderline::None;
+        return style_.pressed;
     }
 
-    return IsHovered() ? LabelUnderline::Solid : LabelUnderline::Dotted;
+    return IsHovered() ? style_.hovered : style_.normal;
+}
+
+Result<void> Hyperlink::SetHyperlinkStyle(const HyperlinkStyle& style) noexcept {
+    auto applied = ApplyHyperlinkStyle(style);
+    if (applied) {
+        styleExplicit_ = true;
+    }
+
+    return applied;
+}
+
+const HyperlinkStyle& Hyperlink::GetHyperlinkStyle() const noexcept {
+    return style_;
+}
+
+void Hyperlink::ApplyStyles(const UiHostServices& host) noexcept {
+    Button::ApplyStyles(host);
+    if (styleExplicit_) {
+        return;
+    }
+
+    // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값이다(20.11절).
+    const HyperlinkStyle* style = host.FindStyle<HyperlinkStyle>("Hyperlink");
+    if (auto applied = ApplyHyperlinkStyle(style ? *style : DefaultHyperlinkStyle()); !applied) {
+        Log::Warning(LogHyperlink, "The app hyperlink style is invalid: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<void> Hyperlink::ApplyHyperlinkStyle(const HyperlinkStyle& style) noexcept {
+    const bool valid = math::IsFinite(style.underlineThickness) && style.underlineThickness >= 0 &&
+                       math::IsFinite(style.dotLength) && style.dotLength > 0 &&
+                       math::IsFinite(style.dotStep) && style.dotStep >= style.dotLength;
+    if (!valid) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (style_ == style) {
+        return Result<void>::Success();
+    }
+
+    // 버튼 스타일(바탕·여백)은 Construct 뒤에만 바꾼다(그 전이면 Construct가 쓴다).
+    if (label_) {
+        if (auto set = SetStyle(style.button); !set) {
+            return set;
+        }
+    }
+
+    style_ = style;
+    InvalidatePaint();
+    return Result<void>::Success();
 }
 
 TextLabel* Hyperlink::Label() const noexcept {
@@ -122,7 +167,8 @@ Result<void> Hyperlink::OnPaint(PaintList& list, int32 layer) const noexcept {
     // 밑줄은 글자 레이블 아래 끝에 그린다(UE 밑줄 brush는 버튼 아래 3/16 테두리).
     const Geometry& text = label_->GetGeometry();
     const float width = text.size.x;
-    const float y = text.size.y - HyperlinkUnderlineThickness;
+    const float thickness = style_.underlineThickness;
+    const float y = text.size.y - thickness;
     if (width <= 0 || y < 0) {
         return painted;
     }
@@ -131,16 +177,14 @@ Result<void> Hyperlink::OnPaint(PaintList& list, int32 layer) const noexcept {
         PaintForegroundColor(list.IsDisabled()).Resolve(list.Theme(), list.ColorContext());
     const Brush brush = SolidBrush();
     if (underline == LabelUnderline::Solid) {
-        return list.TryAddBrush(
-            text.MakeChild({width, HyperlinkUnderlineThickness}, {1, 0, 0, 1, 0, y}, {}, {}), brush,
-            color, layer);
+        return list.TryAddBrush(text.MakeChild({width, thickness}, {1, 0, 0, 1, 0, y}, {}, {}),
+                                brush, color, layer);
     }
 
-    for (float x = 0; painted && x < width; x += HyperlinkDotStep) {
-        const float dot = math::Min(HyperlinkDotLength, width - x);
-        painted = list.TryAddBrush(
-            text.MakeChild({dot, HyperlinkUnderlineThickness}, {1, 0, 0, 1, x, y}, {}, {}), brush,
-            color, layer);
+    for (float x = 0; painted && x < width; x += style_.dotStep) {
+        const float dot = math::Min(style_.dotLength, width - x);
+        painted = list.TryAddBrush(text.MakeChild({dot, thickness}, {1, 0, 0, 1, x, y}, {}, {}),
+                                   brush, color, layer);
     }
 
     return painted;

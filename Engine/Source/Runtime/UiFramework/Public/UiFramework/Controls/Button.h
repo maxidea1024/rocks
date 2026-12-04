@@ -77,8 +77,12 @@ public:
     Result<void> SetStyle(const ButtonStyle& style) noexcept;
     static bool IsValidStyle(const ButtonStyle& style) noexcept;
     const ButtonStyle& GetStyle() const noexcept;
+    // 호출자 내용 여백이다(스타일 여백·파생 형식 여백에 더한다 — Construct의 contentPadding도
+    // 이것이다).
     Result<void> SetContentPadding(Vec4 padding) noexcept;
     Vec4 GetContentPadding() const noexcept;
+    // 파생 형식이 정한 여백이다(체크 상자의 상자 자리·토글 여백 — 기본 0).
+    Vec4 GetDerivedPadding() const noexcept;
     bool IsHovered() const noexcept;
     // 올림(hovered) 모양으로 그릴지다. 기본은 IsHovered()이고, 메뉴 항목처럼 하위 메뉴가 열린 동안
     // 강조를 유지해야 하는 버튼이 넓힌다.
@@ -120,13 +124,16 @@ protected:
     // 앱 스타일 "Button"을 적용한다(명시 스타일이면 그대로 둔다). 파생 버튼이 재정의하면 먼저
     // 부른다.
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 파생 형식 여백을 정한다(스타일 여백·내용 여백과 따로 들어 호출자의 SetContentPadding·
+    // Construct가 덮지 않는다). 유한하지 않거나 음수면 InvalidArgument다.
+    Result<void> SetDerivedPadding(Vec4 padding) noexcept;
 
 private:
     // 스타일을 바꾼다(명시 표시는 건드리지 않는다).
     Result<void> ApplyStyle(const ButtonStyle& style) noexcept;
     bool styleExplicit_ = false;
     void ReleasePointer() noexcept;
-    // 눌림 상태가 바뀌면 스타일 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
+    // 눌림 상태가 바뀌면 스타일 여백 + 파생 형식 여백 + 내용 여백을 다시 정한다(UE UpdatePadding).
     void UpdatePadding() noexcept;
     void Activate(uint32 user) noexcept;
 
@@ -142,6 +149,7 @@ private:
     bool focusable_ = true;
     ButtonStyle style_ = DefaultButtonStyle();
     Vec4 contentPadding_{};
+    Vec4 derivedPadding_{};
     PointerSource pointerSource_ = PointerSource::Mouse;
     uint32 userId_ = 0;
     uint32 pointerId_ = 0;

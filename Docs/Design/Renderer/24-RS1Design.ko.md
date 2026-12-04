@@ -82,6 +82,18 @@
 - **CPU 참조 여유**(리뷰 반영): GPU float와 CPU double의 경계 차이를 덮도록 참조 판정은 상대 여유 `ε = 2⁻¹⁶·max(|광원 위치|, 반경, |셀 중심| + |셀 반 크기|)`만큼 엄격하다 — 구 반경을 ε 줄이고, 원뿔은 `dot(D, N) > dot(e, |N|) − ε`면 밖이다. 그래서 GPU 목록 ⊇ CPU 참조가 성립한다.
 - **먼 평면 하한**: near가 커서 F ≤ N + 1이면 F = N + `LightGridFurthestLightMinimum`으로 둔다(UE는 같은 가정을 두지만 막지 않는다 — Z 분포 퇴화 방지).
 - **장치 상한**: 목록 용량과 셀 수 버퍼는 장치 `texelBufferElements` 안이어야 한다 — RendererGpu가 Open에서 렌더러에 장치 값을 넘긴다(c2).
+- **RS1c2 구현 세부.**
+  - **grid 버퍼 하나**(R32Uint): 앞 `2·셀 수`는 셀 머리 (시작, 개수 | 넘침 bit 31), 뒤는 index 목록이다. 머리와 목록을 합쳐 base pass 버퍼 view 이름 slot 넷(`MaxPipelineNamedSlots` — 장면 자원 둘 + 광원 데이터 + grid)에 맞춘다. 목록 용량 = `min(셀 수 × maxLightsPerCell, texelBufferElements − 2·셀 수)`. `3·셀 수`(셀당 최소 1)가 상한을 넘으면 pixel size를 두 배씩 올려 맞추고 렌더러마다 Warning 한 번이다.
+  - **셰이더 타입 넷**(`/Engine/Private/Lighting/LightGrid.rsf`): `LightGridCountCompute`(셀당 스레드, 그룹 64), `LightGridScanGroupCompute`·`LightGridScanAddCompute`(그룹 128 — GLES `computeGroupInvocations` 최소 128; 단계마다 그룹 안 배타 prefix와 그룹 합 → 위 단계에서 같은 일 → 위에서부터 그룹 합을 더함, 그룹이 하나가 될 때까지), `LightGridWriteCompute`(셀당 스레드 — 다시 판정해 시작 위치부터 쓴다. 시작 + 개수 > 용량이면 넘침 bit만 쓰고 목록은 쓰지 않는다 — 시작이 단조라 그 뒤 셀도 넘친다).
+  - **root 상수**: `LightGridConstants`(grid 크기·pixel, Z params·near, 투영 계수, local 수·용량·셀 수), `LightGridScanConstants`(원소 수·단계).
+  - **GPU 셀 bounds**는 축마다 투영 계수 넷으로 한다: x = ndc·(z·a + b) + (z·c + d), a = P23/P00, b = P33/P00, c = −P20/P00, d = −P30/P00(행 벡터 viewToClip — y는 P11·P21·P31). off-center·jitter(RS6)·직교 이동 항까지 CPU 참조의 clipToView와 float 오차 안에서 같다(투영에 x·y 섞임 항 P10·P01·P03·P13이 없다는 전제 — 리뷰 반영). 셀 중심이 원뿔 축 위면(`length² ≤ ε`) 겹친다고 본다(NaN 비교에 기대지 않는다).
+  - **머리 개수**는 쓰기 CS가 실제로 쓴 수다(개수 CS와 쓰기 CS의 판정이 컴파일 차이로 하나라도 어긋나도 목록 끝 쓰레기 index를 읽지 않는다 — 리뷰 반영). 시작은 개수 CS의 prefix 그대로라 어긋나면 셀 사이에 빈 칸이 남을 뿐이다(self-test는 시작 = 앞 셀 시작 + 머리 개수로 어긋남을 잡는다).
+  - **local 광원 수 상한**: 광원 데이터(×6)·판정 데이터(×2) typed buffer가 장치 상한 안이고 셀 × local 합이 2³² 미만이 되게 local 목록 뒤를 자른다(`ViewLightGrid::droppedLocal`, 렌더러마다 Warning 한 번 — UE NumIndexableLights 경고와 같은 성격).
+  - **RS1d 계약**: local 수 0이면 셰이딩은 grid를 읽지 않는다(빈 grid는 원소 둘). 셀 좌표는 pixel size 나눗셈(shift 아님)이다. base pass 버퍼 view 이름 slot은 넷을 다 쓴다(장면 자원 둘 + 광원 데이터 + grid) — RS3 그림자·RS7 반사 자원은 slot 상한 확장(`MaxPipelineNamedSlots`) 또는 자원 묶음과 함께 들인다.
+  - **넘침 진단**: 실행 중 Info는 버퍼 비동기 readback이 생길 때(RS-T5 후속 — 지금 장치 readback은 텍스처만)다. self-test는 grid를 readback해 넘침 bit를 센다.
+  - **광원 0개 view**: CS를 건너뛰고 grid는 1×1×1(머리 0, 0)로 올린다.
+  - **장치 상한**: `RendererLaneScenes::Record`가 장치 `texelBufferElements`를 렌더러에 넘긴다(그 전·시험은 `RendererDesc::maxLightGridEntries`, 최소 보장 65,536).
+  - **출력**: `RendererSceneOutput::lightData`·`lightGrid`(그래프 버퍼) — RS1d base pass가 묶고 self-test가 export해 읽는다.
 - **셀 bounds 계산**은 view 행렬로 한다: 깊이 z의 device z = `(0, 0, z, 1)·viewToClip`의 z/w, 모서리 = `(ndc.x, ndc.y, deviceZ, 1)·clipToView`의 xy/w(UE `ConvertToDeviceZ`·`ClipToView`와 같은 뜻 — 원근·직교 모두). 타일 ndc 크기 = `(2, −2)·pixelSize/renderSize`, 시작 (−1, 1).
 
 ### 24.5 DefaultLit 셰이딩(RS1d)
@@ -100,6 +112,15 @@
 - **양면 머티리얼**은 뒷면에서 법선을 뒤집는다(UE `TwoSidedSign` — 문맥 `twoSidedSign`).
 - **합**: `color = emissive + Σ_directional + Σ_local(grid 셀)`, 광원마다 `Diffuse·diffuseScale + Specular·specularScale`에 `color·mask`를 곱하고 lighting channel 마스크(기본 채널 0)를 본다. sky light 확산은 `SH(N)·skyLightColor·DiffuseColor`이고 RS1은 SH 0이라 0이다(24.2절). UE sky light는 기본 `SLS_CapturedScene`이라 레벨 로드 때 capture해 실제 UE 장면에는 거의 늘 값이 있다 — RS1e 기준 영상은 UE보다 그늘이 어둡고 RS7에서 바뀐다. 결과 × pre-exposure.
 - **그림자**는 RS3이다(그림자 항 1).
+- **RS1d 구현 세부.**
+  - **자원**: 장면 공유 자원 구조체 `ForwardLightResources`(멤버 `lightData` Buffer<float4>, `lightGrid` Buffer<uint>)를 `MeshPassParameters::forwardLight`로 넣는다(HLSL `forwardLight_lightData`·`forwardLight_lightGrid`, 버퍼 view 이름 slot 2·3). base pass만 view마다 파라미터 사본에 그 view의 광원 데이터·grid view를 넣는다(depth·velocity는 쓰지 않는다 — 자리 없는 항목).
+  - **View 상수**(`ViewConstants` 끝): `forwardLightCounts`(directional 수, local 수, grid pixel size, 예약), `lightGridSize`(x, y, z, 예약), `lightGridZParams`(b, o, s, 예약). 셀 좌표 = ((svPosition.xy − viewRectMin) / pixel size, view z의 단), 셀 index = UE `ComputeLightGridCellIndex`.
+  - **셰이딩**(`/Engine/Private/Lighting/ForwardLighting.rsh`): UE `DefaultLitBxDF`·`SpecularGGX`·`EnergyNormalization`·`New_a2`·`SphereMaxNoH`(Newton 한 번)·`SphereHorizonCosWrap`(Hermite)·`GetCapsule`(DistBiasSqr 1)·`GetLocalLightAttenuation`·`RadialAttenuation`·`SpotAttenuation`을 그대로 옮긴다. 기존 엔진 셰이더 항을 쓴다: `DistributionGgx`(α = roughness², UE `D_GGX(a2)`와 같은 식), `VisibilitySmithJointGgxApprox`(UE `Vis_SmithJointApprox`와 같은 식), Schlick은 UE `F_Schlick`(F90 = saturate(50·F0.g)). roughness 하한 0.02(UE `View.MinRoughness` 기본 — `MinimumGgxRoughness`). 에너지 보존 항은 UE 기본처럼 끈다. directional은 ToLight = direction(단위, falloff 1), local은 ToLight = 광원 − 표면.
+  - **입력**: 법선 = `pixelNormal`(정규화 world — 양면 부호는 머티리얼 쪽 MSR21), V = `cameraVector`(표면 → 카메라), 위치 = `translatedWorldPosition`, DiffuseColor·SpecularColor = UE ComputeF0(`MakeShadingParameters`와 같은 식). shading model이 DefaultLit인 픽셀만 조명하고 Unlit은 emissive만이다(픽셀마다 고르는 머티리얼은 `surface.shadingModel`).
+  - **lighting channel**: 프리미티브 채널은 아직 없어 채널 0으로 본다 — 광원 채널 bit 0이 없으면 건너뛴다(프리미티브 채널은 GPU Scene 항목이 생길 때).
+  - **넘친 셀**은 가시 local 전체를 순회한다(8.1절). local 수 0이면 grid를 읽지 않는다.
+  - **slice 인자**: 셀 단 = `arg > 0 ? log2(arg)·s : 0`(arg = z·b + o — near + 9.5 cm 앞은 0 이하라 NaN의 max·uint 변환이 SPIR-V·GLSL에서 정의되지 않는다, 리뷰 반영 — CPU `LightGridSliceFromDepth`와 같다).
+  - **검증**: renderer self-test 5부 — TestContent `M_LitConstant`(DefaultLit, 상수 baseColor·roughness·metallic·specular) 메시를 directional·point·spot 광원 장면에서 그려 CPU 참조 조명(같은 식의 C++ — Sandbox)과 채널 ±2/255·2% 안에서 대조한다. 장면에 near 바로 뒤 plane(0단 경로)·soft source 반경 광원을 두고, depth prepass를 끈 실행은 셀당 목록 1로 넘친 셀을 만들어 같은 색인지 본다. CPU 참조는 닫힌 꼴(roughness 1·수직 입사: 확산 DiffuseColor/π, 반사 F0/(4π))로 따로 확인한다(리뷰 반영).
 
 ### 24.6 시험과 확인(RS1 전체)
 

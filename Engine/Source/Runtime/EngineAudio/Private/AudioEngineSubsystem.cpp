@@ -632,6 +632,8 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     current_->virtualization = engine.Settings() != nullptr
                                    ? engine_audio_detail::VirtualizationFromSettings()
                                    : VirtualizationSettings{};
+    current_->graph =
+        engine.Settings() != nullptr ? engine_audio_detail::GraphFromSettings() : GraphSettings{};
     current_->focus = focusSettings_;
     if (engine.Settings() != nullptr) {
         using namespace engine_audio_detail;
@@ -1226,6 +1228,45 @@ Result<void> AudioEngineSubsystem::TriggerParameter(PlaybackHandle handle,
                                                     StringView name) noexcept {
     return SendGraphParameter(handle, name, soundgraph::SoundPinType::Trigger,
                               soundgraph::SoundValue::Of(soundgraph::SoundPinType::Trigger));
+}
+
+Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
+                                                float fadeSeconds) noexcept {
+    if (!handle.IsValid() || !sound.IsValid() ||
+        !engine_audio_detail::IsFiniteInRange(fadeSeconds, 0.0f, MaxGraphReplaceFadeSeconds)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    soundgraph::SoundGraphGeneratorFactory* graph =
+        sound.Get()->generator ? sound.Get()->generator.Get()->AsSoundGraph() : nullptr;
+    if (graph == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    // voice 채널 수가 같아야 한다(같은 voice로 교차 페이드한다).
+    if (!playback->graph ||
+        playback->graph->OutputChannels() != graph->Program()->OutputChannels()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::ReplaceGraph;
+    command.handle = handle;
+    command.sound = sound;
+    command.seconds = fadeSeconds;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    playback->graph = graph->Program();
+    playback->graphWarned = false;
+    return Result<void>::Success();
 }
 
 namespace {

@@ -38,7 +38,7 @@
 ### 28.3 배치 — `MarkdownView`
 
 - `MarkdownView`(UiFramework Element, 컨테이너 — 앱은 자식을 직접 더하지 않는다)가 문서를 블록 Element로 만든다. 글자 블록마다 `RichText` 하나(자동 줄바꿈 — 폭은 배치 폭 − 들여쓰기), 목록 표지·장식(코드 바탕·인용 막대·구분선·표 선·순서 없는 표지 도형·작업 항목 체크 상자)은 `MarkdownView`가 직접 그린다(순서 목록 번호만 작은 `RichText`).
-- 블록 RichText의 마크업은 `Text::Invariant`로 넣는다(원문은 `SetMarkdown`에서 이미 번역을 거쳤다 — 두 번 번역하지 않는다). 제목 크기는 `<H1>` 태그가 아니라 블록 RichText의 기본 `TextStyle`(크기·굵게)로 준다(빈 줄·기준선이 제목 글꼴을 따른다 — 27.5절).
+- 블록 RichText의 마크업은 `Text::FromValue`로 넣는다(원문은 `SetMarkdown`에서 이미 번역을 거쳤다 — 두 번 번역하지 않는다). 제목 크기는 `<H1>` 태그가 아니라 블록 RichText의 기본 `TextStyle`(크기·굵게)로 준다(빈 줄·기준선이 제목 글꼴을 따른다 — 27.5절).
 - 세로 흐름: 블록 사이 간격 `MarkdownStyle::blockSpacing`(8), 제목 위 간격 `headingSpacing`(12), 목록 항목 사이 `itemSpacing`(4), 빽빽한 항목 안 블록 사이 0. 값·글꼴 비율·색은 `MarkdownStyle`(앱 스타일 키 `"Markdown"` — 20.11절 방식, 없으면 내장 기본값).
 - 제목: 굵게 + 크기 비율 2.0·1.5·1.25·1.0·0.875·0.85(GitHub 기본), H1·H2는 아래 1 px 구분선(White25).
 - 코드 블록: 바탕 `Input` 슬롯, 안쪽 여백 8, 글자는 `Mono`, 자동 줄바꿈(가로 스크롤 대신 — 숨는 글이 없다. 폭보다 긴 토큰은 RichText 규칙대로 클러스터에서 나눈다). 인라인 코드는 RichText `Code` 스타일.

@@ -140,6 +140,9 @@ struct BeatPlay {
     BeatCommandCallback onBeat;
 };
 
+// ReplaceGraph 교차 페이드 상한(초)이다(3.57.10절).
+inline constexpr float MaxGraphReplaceFadeSeconds = 60.0f;
+
 struct PlayOptions {
     // 사운드 값에 곱하는 배수다. volume [0, MaxVoiceGain], pitch [MinPitch, MaxPitch](곱한 결과도
     // 같은 범위로 자른다).

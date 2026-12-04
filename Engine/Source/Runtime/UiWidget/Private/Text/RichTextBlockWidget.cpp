@@ -79,8 +79,7 @@ Result<SharedPtr<Element>> RichTextBlockWidget::BuildElement(ObjectRegistry& obj
     }
 
     if (ready && text_.IsValid()) {
-        auto copy = text_.DeepClone(allocator_);
-        ready = copy ? element.SetText(copy.Value()) : Result<void>::Failure(copy.Error());
+        ready = element.SetText(text_);
     }
 
     if (!ready) {
@@ -96,19 +95,16 @@ const Text& RichTextBlockWidget::GetText() const noexcept {
 }
 
 Result<void> RichTextBlockWidget::SetText(const Text& value) noexcept {
-    auto copy = value.IsValid() ? value.DeepClone(allocator_) : Result<Text>::Success(Text{});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = value.Clone();
 
     if (auto live = CachedElement()) {
-        auto shown = StaticElementCast<RichText>(*live).SetText(copy.Value());
+        auto shown = StaticElementCast<RichText>(*live).SetText(copy);
         if (!shown) {
             return shown;
         }
     }
 
-    text_ = Move(copy.Value());
+    text_ = Move(copy);
     return Result<void>::Success();
 }
 

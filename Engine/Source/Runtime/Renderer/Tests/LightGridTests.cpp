@@ -259,7 +259,8 @@ TEST(LightGrid_BuildViewLightGrid) {
     REQUIRE(scene.Add(adds, view));
     ViewLightGrid grid(allocator);
     LightGridSettings settings;
-    constexpr uint32 DeviceLimit = 10000;
+    // 셀 30 × 17 × 32 = 16,320 — 머리 32,640 뒤 목록 67,360(셀 × 32보다 작다).
+    constexpr uint32 DeviceLimit = 100000;
     REQUIRE(
         render::BuildViewLightGrid(view, scene.visible, scene.table, settings, DeviceLimit, grid));
     CHECK(grid.directionalCount == 1);
@@ -278,7 +279,9 @@ TEST(LightGrid_BuildViewLightGrid) {
     CHECK(grid.localLights[2].tanConeAngle == 0.0);
     CHECK(grid.localCulling.Size() == 3 * render::LightCullingFloat4Count);
     CHECK(grid.layout.sizeX == 30 && grid.layout.sizeY == 17 && grid.layout.sizeZ == 32);
-    CHECK(grid.layout.listCapacity == DeviceLimit);
+    CHECK(!grid.pixelSizeRaised);
+    CHECK(grid.layout.listCapacity == DeviceLimit - 16320u * render::LightGridHeaderUints);
+    CHECK(grid.layout.GridElements() == DeviceLimit);
     const render::LightGridZParams expected =
         render::CalculateLightGridZParams(10.0, 2500.0 + render::LightGridFarPadding, 32);
     CHECK(Near(grid.layout.zParams.b, expected.b, 1e-12));
@@ -292,6 +295,17 @@ TEST(LightGrid_BuildViewLightGrid) {
     CHECK(grid.localCount == 1);
     CHECK(grid.furthestLight == render::LightGridFurthestLightMinimum);
     CHECK(grid.layout.zParams.b > 0.0);
+
+    // 장치 상한이 작으면(3·셀 수 > 상한) pixel size를 두 배씩 올린다: 64 → 128(4,320 셀 × 3 >
+    // 10,000) → 256(8 × 5 × 32 = 1,280 셀), 목록 = min(1,280 × 32, 10,000 − 2,560).
+    constexpr uint32 SmallLimit = 10000;
+    REQUIRE(
+        render::BuildViewLightGrid(view, scene.visible, scene.table, settings, SmallLimit, grid));
+    CHECK(grid.pixelSizeRaised);
+    CHECK(grid.layout.pixelSize == 256);
+    CHECK(grid.layout.sizeX == 8 && grid.layout.sizeY == 5);
+    CHECK(grid.layout.listCapacity == SmallLimit - 1280u * render::LightGridHeaderUints);
+    CHECK(grid.layout.GridElements() <= SmallLimit);
 }
 
 // view 공간 점의 ndc다(viewToClip — 원근·직교 공통).
@@ -454,6 +468,84 @@ TEST(LightGrid_ReferenceIsConservative) {
     for (uint32 entry = 0; entry < exact.counts[farCell]; ++entry) {
         CHECK(exact.indices[exact.starts[farCell] + entry] != 0);
     }
+}
+
+// 시험 8: GPU 투영 계수(축마다 ndc·(z·a + b) + (z·c + d))가 clipToView와 같은 view xy를 낸다 —
+// 원근· 직교, off-center(P20·P21)와 직교 이동(P30·P31)을 손으로 넣은 투영 포함.
+TEST(LightGrid_ProjectionMatchesClipToView) {
+    const auto check = [](const RenderView& view) noexcept {
+        const render::LightGridProjection projection = render::LightGridProjectionOf(view);
+        const double depths[] = {view.nearPlane + 1.0, 750.0, 40000.0};
+        const double ndcs[] = {-1.0, -0.3, 0.6, 1.0};
+        for (const double depth : depths) {
+            const Vec4d clipDepth = view.viewToClip.TransformVector4(Vec4d(0.0, 0.0, depth, 1.0));
+            const double deviceZ = clipDepth.z / clipDepth.w;
+            for (const double ndcX : ndcs) {
+                for (const double ndcY : ndcs) {
+                    const Vec4d corner =
+                        view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, deviceZ, 1.0));
+                    const double x = ndcX * (depth * projection.x.a + projection.x.b) +
+                                     (depth * projection.x.c + projection.x.d);
+                    const double y = ndcY * (depth * projection.y.a + projection.y.b) +
+                                     (depth * projection.y.c + projection.y.d);
+                    CHECK(Near(x, corner.x / corner.w, 1e-6 * (1.0 + depth)));
+                    CHECK(Near(y, corner.y / corner.w, 1e-6 * (1.0 + depth)));
+                }
+            }
+        }
+    };
+
+    RenderView perspective = MakeView();
+    check(perspective);
+    ViewDesc orthoDesc;
+    orthoDesc.id = ViewId{SlotHandle{1, 1}};
+    orthoDesc.projection = render::ViewProjection::Orthographic;
+    orthoDesc.orthoWidth = 3000.0;
+    orthoDesc.orthoNearPlane = 0.0;
+    orthoDesc.orthoFarPlane = 9000.0;
+    orthoDesc.renderSize = IntVec2(300, 200);
+    orthoDesc.bufferSize = IntVec2(300, 200);
+    RenderView orthographic = render::MakeRenderView(orthoDesc).Value();
+    check(orthographic);
+
+    // off-center(jitter·비대칭 frustum)와 직교 이동 항을 넣는다.
+    perspective.viewToClip.At(2, 0) = 0.07;
+    perspective.viewToClip.At(2, 1) = -0.04;
+    perspective.clipToView = perspective.viewToClip.TryInverse().Value();
+    check(perspective);
+    orthographic.viewToClip.At(3, 0) = 0.05;
+    orthographic.viewToClip.At(3, 1) = -0.02;
+    orthographic.clipToView = orthographic.viewToClip.TryInverse().Value();
+    check(orthographic);
+}
+
+// 시험 9: local 광원 수 상한 — 광원 데이터 typed buffer(×6)가 장치 상한 안이 되게 뒤를 자르고
+// droppedLocal로 알린다.
+TEST(LightGrid_LocalLightLimit) {
+    SystemAllocator allocator;
+    const RenderView view = MakeView(Vec3d(), 64, 64);
+    constexpr uint32 LightCount = 40;
+    RenderLightAdd adds[LightCount];
+    for (uint32 index = 0; index < LightCount; ++index) {
+        adds[index] = {Light(index), PointLight(Vec3d(500.0 + index * 10.0, 0.0, 0.0), 100.0)};
+    }
+
+    LightScene scene(allocator);
+    REQUIRE(scene.Add(adds, view));
+    REQUIRE(scene.visible.local.Size() == LightCount);
+    ViewLightGrid grid(allocator);
+    // 상한 150: 광원 데이터 150 / 6 = 25개(셀 32 × 3 = 96 ≤ 150이라 pixel size는 그대로).
+    constexpr uint32 Limit = 150;
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{}, Limit,
+                                       grid));
+    CHECK(!grid.pixelSizeRaised);
+    CHECK(grid.localCount == Limit / render::ForwardLightFloat4Count);
+    CHECK(grid.droppedLocal == LightCount - Limit / render::ForwardLightFloat4Count);
+    CHECK(grid.forwardLightData.Size() == grid.localCount * render::ForwardLightFloat4Count);
+    CHECK(grid.localLights.Size() == grid.localCount);
+    REQUIRE(render::BuildViewLightGrid(view, scene.visible, scene.table, LightGridSettings{},
+                                       1u << 20, grid));
+    CHECK(grid.localCount == LightCount && grid.droppedLocal == 0);
 }
 
 // 시험 7: 렌더러가 view마다 light grid 입력을 채운다(설정은 RendererDesc::lightGrid).
