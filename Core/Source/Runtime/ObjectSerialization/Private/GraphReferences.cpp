@@ -190,6 +190,11 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
             }
 
             const LoadNode& target = nodes[token.target - 1];
+            // 건너뛴 노드를 가리키는 값은 null로 적용한다(기대 형식 검사 없음 — LP9).
+            if (target.skipped) {
+                continue;
+            }
+
             // 선언 타입의 파생 객체와 같은 native의 다른 TypeId는 허용한다. 정적 thunk의 대상
             // 타입도 함께 만족해야 한다.
             if (expectation.staticNative && !target.lease.IsNativeA(expectation.staticNative)) {

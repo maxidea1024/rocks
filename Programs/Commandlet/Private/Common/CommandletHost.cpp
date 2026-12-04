@@ -333,6 +333,11 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
         unrealContext.kinds = {&RegisterExchangeServiceKinds, &exchangeServices};
     }
     const bool settingsReady = BootSettings(settings, modules);
+    // asset-cook이 쿠킹 프로젝트 층을 넣고 처리기가 그 값을 읽는다(PhysicsModule 7.1.30절 PH6e3c).
+    if (settingsReady) {
+        assetContext.settings = &settings.Context();
+        cookProcessors.settings = &settings.Context();
+    }
     // 노드 그래프 명령 문맥은 registry보다 먼저 만들어 오래 산다(헤더 계약).
     nodegraph::GraphCommandletContext graphContext;
     graphContext.allocator = &allocator;

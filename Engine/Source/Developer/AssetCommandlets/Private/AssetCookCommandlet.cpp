@@ -4,6 +4,8 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookProject.h>
 #include <AssetNugget/NuggetCache.h>
+#include <Base/NumericLimits.h>
+#include <Config/ConfigContext.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileRead.h>
 #include <Core/Text/Path.h>
@@ -28,6 +30,13 @@ constexpr StringView CookUsage =
 constexpr StringView CookerModule = "AssetCooker";
 constexpr StringView VerifySourceLocal = "local";
 constexpr StringView VerifySourceRemote = "remote";
+// 쿠킹 프로젝트의 Engine branch 설정 파일(프로세스 설정 문맥의 Project 층 — PhysicsModule 7.1.30절
+// PH6e3c)과 그 branch 이름이다.
+constexpr StringView ProjectEngineSettingsFile = "Engine.json";
+constexpr StringView EngineSettingsBranch = "Engine";
+// 그 파일의 크기 상한이다(실행 중 설정 로더 LoadConfigFiles처럼 상한이 없다 — 쿠킹에서만 거부되는
+// 파일이 없게).
+constexpr uint64 ProjectEngineSettingsMaxBytes = NumericLimits<uint64>::Max();
 // 명령 끝 너겟 캐시 종료의 Put 대기 기한이다(처리기는 동기 Get·Put만 써서 진행 중 요청이 없다 —
 // 방어적 기한).
 constexpr uint32 NuggetShutdownDrainMilliseconds = 10000;
@@ -443,6 +452,98 @@ struct NuggetShutdown {
     NuggetCache& cache;
 };
 
+// 설정 진단 하나를 명령 출력 줄로 쓴다(파일 줄·열 — 위치가 없으면 파일만 — 과 필드 경로). code가
+// 0이면 경고 줄이다(명령은 계속한다). 오류: 출력·할당 실패.
+Result<int32> WriteConfigDiagnostic(CommandletOutput& output, Allocator& allocator, int32 code,
+                                    StringView file,
+                                    const config::ConfigDiagnostic& item) noexcept {
+    const StringView name = config::ConfigDiagnosticCodeName(item.code);
+    const StringView kind = code == 0 ? StringView("warning ") : StringView();
+    const StringView separator = item.path.IsEmpty() ? StringView() : StringView(" ");
+    if (item.position.line == 0) {
+        return Fail(output, allocator, CookName, code, "{}{}: {}: {}{}{}", kind, name, file,
+                    item.path, separator, item.message);
+    }
+
+    return Fail(output, allocator, CookName, code, "{}{}: {}:{}:{}: {}{}{}", kind, name, file,
+                item.position.line, item.position.column, item.path, separator, item.message);
+}
+
+// 쿠킹 프로젝트의 `Config/Engine.json`으로 settings의 Project 층(태그 Engine.json)을 바꾸고
+// Sync한다(PhysicsModule 7.1.30절 PH6e3c — 처리기가 실행 중 장면과 같은 프로젝트 설정을 읽는다).
+// 파일이 없으면 그 층을 비운다(엔진 값 — 같은 문맥으로 앞서 쿠킹한 프로젝트 값이 남지 않게).
+// 입력 거부·Sync가 남긴 Error 진단(적용하지 못한 조각)·넘쳐 저장되지 않은 진단은 명령 실패다(첫
+// Error 진단을 출력에 — 조용히 엔진 값으로 굽지 않는다). Warning 진단은 경고 줄로 남기고 계속한다.
+// 반환: 계속하면 -1, 아니면 명령 종료 코드. 오류: 할당 실패, 출력 실패.
+Result<int32> ApplyProjectEngineSettings(config::ConfigContext& settings,
+                                         platform::FileSystem& files, StringView configDirectory,
+                                         Allocator& allocator, CommandletOutput& output) noexcept {
+    StringBuilder<LineBytes> path(allocator);
+    if (auto made = path.TryAppendFormat("{}/{}", configDirectory, ProjectEngineSettingsFile);
+        !made) {
+        return Result<int32>::Failure(made.Error());
+    }
+
+    Array<uint8> text(allocator);
+    bool existed = false;
+    if (auto read = ReadWholeFile(files, path.View(), ProjectEngineSettingsMaxBytes, text, existed);
+        !read) {
+        return read.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(read.Error())
+                   : Fail(output, allocator, CookName, 1,
+                          "{}: {}: cannot read the project engine settings",
+                          ErrorCodeName(read.Error()), path.View());
+    }
+
+    config::ConfigDiagnostics& diagnostics = settings.Diagnostics();
+    const usize before = diagnostics.Count();
+    const usize errorsBefore = diagnostics.ErrorCount();
+    const uint64 omittedBefore = diagnostics.Omitted();
+    auto applied =
+        existed
+            ? settings.ReplaceLayerText(
+                  config::ConfigLayer::Project, ProjectEngineSettingsFile, EngineSettingsBranch,
+                  path.View(), StringView(reinterpret_cast<const char*>(text.Data()), text.Size()))
+            : settings.Unset(config::ConfigLayer::Project, ProjectEngineSettingsFile);
+    if (applied) {
+        applied = settings.Sync();
+    }
+
+    if (!applied && applied.Error() == ErrorCode::OutOfMemory) {
+        return Result<int32>::Failure(applied.Error());
+    }
+
+    const bool failed = !applied || diagnostics.ErrorCount() > errorsBefore ||
+                        diagnostics.Omitted() > omittedBefore;
+    if (failed) {
+        for (usize index = before; index < diagnostics.Count(); ++index) {
+            const config::ConfigDiagnostic item = diagnostics.Get(index);
+            if (item.severity == config::ConfigSeverity::Error) {
+                return WriteConfigDiagnostic(output, allocator, 1, path.View(), item);
+            }
+        }
+
+        const ErrorCode error = applied ? ErrorCode::InvalidArgument : applied.Error();
+        return Fail(output, allocator, CookName, 1,
+                    "{}: {}: cannot apply the project engine settings", ErrorCodeName(error),
+                    path.View());
+    }
+
+    for (usize index = before; index < diagnostics.Count(); ++index) {
+        const config::ConfigDiagnostic item = diagnostics.Get(index);
+        if (item.severity != config::ConfigSeverity::Warning) {
+            continue;
+        }
+
+        if (auto written = WriteConfigDiagnostic(output, allocator, 0, path.View(), item);
+            !written) {
+            return written;
+        }
+    }
+
+    return Result<int32>::Success(-1);
+}
+
 } // namespace
 
 Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
@@ -609,6 +710,16 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     if (auto made = AppendCookedRoot(root, session.layout.SavedDirectory(), profile.id.View());
         !made) {
         return Result<int32>::Failure(made.Error());
+    }
+
+    // 처리기는 등록 때 프로젝트 설정을 읽는다(PhysicsModule 7.1.30절 PH6e3c — 엔진 전용 쿠킹은
+    // 프로젝트 층이 없다).
+    if (command.settings != nullptr && !parsed.engine) {
+        auto added = ApplyProjectEngineSettings(
+            *command.settings, files, session.layout.ConfigDirectory(), allocator, output);
+        if (!added || added.Value() >= 0) {
+            return added;
+        }
     }
 
     DefaultCookProcessor processor;

@@ -75,6 +75,11 @@ struct BytecodeRef {
     // ScriptRuntime SR-D3·SR-D4). Sparks 선언 참조는 0이다.
     BytecodeStableId id{};
     BytecodeStableId owner{};
+    // 계산 속성 Field 참조의 getter·setter FunctionId다(형식 10 — ScriptRuntime 12절 EI2f7). 계산
+    // 속성이면 id는 0이고 getter는 0이 아니며 owner가 있다(setter는 읽기 전용이면 0). 그 밖의
+    // 참조는 둘 다 0이다(verifier가 본다).
+    BytecodeStableId getter{};
+    BytecodeStableId setter{};
 };
 
 // 참조 종류가 엔진 선언 ID를 실을 수 있는지다(BytecodeRef::id·owner — 그 밖의 종류는 둘 다 0이고,

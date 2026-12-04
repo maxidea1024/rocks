@@ -321,15 +321,24 @@ uint32 BytecodeEncoder::SymbolRef(BytecodeRefKind kind, uint32 symbol, uint32 ty
 
     BytecodeStableId id;
     BytecodeStableId owner;
+    BytecodeStableId getter;
+    BytecodeStableId setter;
     if (BytecodeRefCarriesStableId(kind)) {
-        EngineIds(symbol, id, owner);
+        EngineIds(symbol, id, owner, &getter, &setter);
     }
 
-    return AddRef(kind, AddString(name.View()), detail, arguments, id, owner);
+    const uint32 index = AddRef(kind, AddString(name.View()), detail, arguments, id, owner);
+    // 계산 속성 Field 참조는 getter·setter FunctionId를 싣는다(형식 10 — ScriptRuntime 12절 EI2f7).
+    if (!getter.IsZero() && index < out_.refs.Size()) {
+        out_.refs[index].getter = getter;
+        out_.refs[index].setter = setter;
+    }
+
+    return index;
 }
 
-void BytecodeEncoder::EngineIds(uint32 symbol, BytecodeStableId& id,
-                                BytecodeStableId& owner) const noexcept {
+void BytecodeEncoder::EngineIds(uint32 symbol, BytecodeStableId& id, BytecodeStableId& owner,
+                                BytecodeStableId* getter, BytecodeStableId* setter) const noexcept {
     id = BytecodeStableId{};
     owner = BytecodeStableId{};
     if (symbol >= c_.symbols_.Size()) {
@@ -360,6 +369,19 @@ void BytecodeEncoder::EngineIds(uint32 symbol, BytecodeStableId& id,
 
         owner = typeId(c_.symbols_[entry.owner]);
         const BindingSchema& schema = c_.schemas_[entry.index].schema;
+        // 계산 속성은 필드 ID가 없고 getter·setter FunctionId를 싣는다(B34 — 형식 10).
+        if (entry.kind == SymbolKind::EngineField && schema.Fields()[entry.item].computed) {
+            if (getter != nullptr) {
+                *getter = detail::ParseStableIdHex(schema.Text(schema.Fields()[entry.item].getter));
+            }
+
+            if (setter != nullptr && schema.Fields()[entry.item].setter.length != 0) {
+                *setter = detail::ParseStableIdHex(schema.Text(schema.Fields()[entry.item].setter));
+            }
+
+            return;
+        }
+
         const SchemaText text =
             entry.kind == SymbolKind::EngineField      ? schema.Fields()[entry.item].id
             : entry.kind == SymbolKind::EngineFunction ? schema.Functions()[entry.item].id

@@ -150,6 +150,13 @@
 | 앰비소닉 버스 장의 기준 | world 고정, 부모로 decode할 때 그 블록 마지막 원천의 청자 회전을 검 | 청자 기준 장(원천을 넣을 때 청자 × 원천 회전), 부모로는 회전 없이 decode(3.55.3절) | 청자 여럿인 scene에서 뜻이 있게 |
 | 앰비소닉 차수·효과 | 버스 1–5차, soundfield effect 체인 | 1차만, 앰비소닉 버스 효과 체인 없음(InvalidArgument — 3.55.3절, 2–5차는 후속) | UE 기본 decode·회전이 1차 전제 |
 | 앰비소닉 계수 규약 | ACN·N3D 크기·Y·X 부호 반전(AmbiX SN3D 원본을 변환 없이 받음) | 같음(3.55.3절) | UE 출력과 같게 |
+| SoundGraph 블록 | block rate 100 Hz 기본(48 kHz 480 frame, 품질·플랫폼 override) | 256 frame 고정, 믹서 블록과 독립(3.57.5절) | 같은 seed·mix rate면 믹서 블록과 상관없이 같은 출력 |
+| SoundGraph 생성기 실행 | 소스 디코드 task에서 한 버퍼 앞서 생성 | AudioRT 인라인 + 인스턴스 블록 예산 정지(3.57.8절) | 지연 없음·결정적, 예산이 xrun을 막는다 |
+| SoundGraph 끝 | `OnFinished`를 한 블록 늦춰 끝냄 | 끝 frame에서 바로(3.57.5절) | frame 정확 |
+| SoundGraph 파라미터 | 무한 SPSC 큐(블록 시작 dequeue) | 입력마다 값 칸 + trigger 계수(3.57.6절) | 넘침 없음·무할당 |
+| SoundGraph 난수 seed −1 | 시각 기반(재현 안 됨) | 엔진 seed 흐름(`audio.graph.seed` — 3.57.5절) | 오프라인 재현 |
+| SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
+| 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |
 | convolution IR 채널 | 임의 채널 수, 짝수면 true stereo | 1·2·4·6·8만, true stereo는 2·4·8만(3.56.4절) | 채널 처리가 clip 배치를 쓴다(6채널 true stereo는 출력 3) |
 | convolution 기본 블록 | 1024 | 256(3.56.5절) | 기본 믹서 블록과 같아 지연·최악 블록 몰림이 없다 |

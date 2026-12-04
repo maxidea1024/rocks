@@ -92,6 +92,11 @@ public:
         return failedActors_;
     }
 
+    // 모르는 타입이라 건너뛴 객체 수다(2.5절 LP9 — 0이 아니면 패키징에서 모듈이 빠진 것이다).
+    uint32 SkippedObjects() const noexcept {
+        return skippedObjects_;
+    }
+
 private:
     friend class LevelLoader;
 
@@ -99,6 +104,7 @@ private:
     AssetId asset_{};
     uint32 actors_ = 0;
     uint32 failedActors_ = 0;
+    uint32 skippedObjects_ = 0;
     AssetLease lease_;
 };
 
@@ -140,6 +146,11 @@ struct LevelLoaderStats {
     uint64 loaded = 0;
     uint64 failed = 0;
     uint64 cancelled = 0;
+    // 편입한 레벨에서 모르는 타입이라 건너뛴 객체 누적 수다(2.5절 LP9).
+    uint64 skippedObjects = 0;
+    // 편입한 레벨 본문의 Soft 값 가운데 의존 목록(assetReferences·softReferences)에 없는 것의 누적
+    // 수다(02 2.4절 — 레벨마다 Warning 한 줄).
+    uint64 outsideSoftReferences = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };

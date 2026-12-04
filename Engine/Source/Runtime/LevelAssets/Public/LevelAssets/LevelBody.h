@@ -168,6 +168,11 @@ struct LevelBodyLoadOptions {
     bool keepUnresolvedEventBindings = false;
     // graph 진단·Soft 수집을 받는다. Editor 읽기 전용(새 스키마) 해석에는 있어야 한다.
     FieldCodecHooks* hooks = nullptr;
+    // 참이면 등록되지 않은 노드 타입의 객체(와 그 Outer 자손·그것을 Required 단일 참조로 가리키는
+    // 객체)를 건너뛰고 연다(2.5절 LP9 — graph skipUnknownNodeTypes). 미등록 타입 표 행은 판정하지
+    // 않고 Warning을 남긴다. 남은 null 원소는 World AdoptLevel이 정리한다. 게임 로더·편집기 열기가
+    // 켜고 쿠커는 끈다(거짓이면 미등록 타입은 NotFound).
+    bool skipUnknownTypes = false;
     // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
     // NewerVersion — 그 밖의 실패는 None). 로더·편집기가 패키지 진단으로 옮긴다.
     AssetDiagnosticCode* diagnostic = nullptr;
@@ -184,9 +189,11 @@ struct LevelBodyPrepare {
 // Stage보다 오래 살아야 한다.
 class ROCKS_LEVELASSETS_API LevelBodyStage {
 public:
+    // skipUnknownTypes면 graph 옵션의 hooks 자리에 건너뛰기 hook을 두고(호출자 hook은 그 안으로
+    // 넘긴다) skipUnknownNodeTypes를 켠다.
     LevelBodyStage(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                    const ObjectAccessContext& access, Span<const uint8> bytes,
-                   const ObjectGraphLoadOptions& options) noexcept;
+                   const ObjectGraphLoadOptions& options, bool skipUnknownTypes) noexcept;
     LevelBodyStage(const LevelBodyStage&) = delete;
     LevelBodyStage& operator=(const LevelBodyStage&) = delete;
 
@@ -206,11 +213,74 @@ public:
         return graph_.NodeCount();
     }
 
+    // Validate가 건너뛴 노드 수다(skipUnknownTypes — 2.5절 LP9).
+    uint32 SkippedNodes() const noexcept {
+        return skipHooks_.skipped;
+    }
+
 private:
     friend struct LevelBodyAccess;
 
+    // 건너뛰기 때 graph에 주는 hook이다: UnknownNodeSkipped를 세고 모든 호출을 호출자 hook(없으면
+    // 기본 동작)으로 넘긴다. Validate 스레드 하나가 쓴다.
+    class SkipHooks final : public FieldCodecHooks {
+    public:
+        Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+            if (diagnostic.kind == FieldDiagnosticKind::UnknownNodeSkipped) {
+                ++skipped;
+            }
+
+            return user != nullptr ? user->Report(diagnostic) : Result<void>::Success();
+        }
+
+        Result<void> NotePresent(const PresentInfo& info) noexcept override {
+            return user != nullptr ? user->NotePresent(info) : Result<void>::Success();
+        }
+
+        bool WantsPresent() const noexcept override {
+            return user != nullptr && user->WantsPresent();
+        }
+
+        Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
+            return user != nullptr ? user->CollectSoftReference(info) : Result<void>::Success();
+        }
+
+        Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
+            return user != nullptr ? user->SubstituteSoftReference(info)
+                                   : Result<AssetId>::Success(info.asset);
+        }
+
+        Span<const TypeId> ObservedStructs() noexcept override {
+            return user != nullptr ? user->ObservedStructs() : Span<const TypeId>();
+        }
+
+        Result<void> ObserveStruct(const FieldCodecFrame& frame, TypeId type, const void* nativeKey,
+                                   const void* value) noexcept override {
+            return user != nullptr ? user->ObserveStruct(frame, type, nativeKey, value)
+                                   : Result<void>::Success();
+        }
+
+        Result<const void*> SubstituteStruct(const FieldCodecFrame& frame, TypeId type,
+                                             const void* nativeKey,
+                                             const void* in) noexcept override {
+            return user != nullptr ? user->SubstituteStruct(frame, type, nativeKey, in)
+                                   : Result<const void*>::Success(in);
+        }
+
+        Result<ExternalAdmission>
+        AdmitExternalReference(const ExternalReferenceInfo& info) noexcept override {
+            return user != nullptr ? user->AdmitExternalReference(info)
+                                   : Result<ExternalAdmission>::Success(ExternalAdmission::Reject);
+        }
+
+        FieldCodecHooks* user = nullptr;
+        uint32 skipped = 0;
+    };
+
     Allocator& allocator_;
     Span<const uint8> bytes_;
+    // graph_보다 먼저 만든다(graph 옵션이 가리킨다).
+    SkipHooks skipHooks_;
     ObjectGraphStage graph_;
     Array<LevelBodyType> types_;
     Array<LevelBodySubobject> subobjects_;

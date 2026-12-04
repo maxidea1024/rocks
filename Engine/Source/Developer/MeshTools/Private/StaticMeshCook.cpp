@@ -5,6 +5,8 @@
 #include <AssetNugget/NuggetScc.h>
 #include <AssetRuntime/OutermostPackage.h>
 #include <Base/NumericLimits.h>
+#include <Config/ConfigContext.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/NamePool.h>
@@ -14,6 +16,7 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Platform/Memory.h>
 
@@ -27,6 +30,8 @@ using mesh_cook::CookFail;
 using mesh_cook::PendingBulkId;
 using reflection_text::AssignmentTarget;
 
+// 정적 메시 쿠킹 설정 로그 범주다(문구는 영어).
+constexpr LogCategory LogStaticMeshCook{"StaticMeshCook"};
 // 머리의 고정부(버전·LOD 수·bounds·경고 수)다(나머지는 MeshCookCommon.h 단계가 본다).
 constexpr usize HeaderFixedBytes = 4 + 4 + mesh_cook::HeaderBoundsBytes + 4;
 // 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정).
@@ -44,11 +49,6 @@ struct ConvexInput {
     BulkDataRef indices;
     Transform transform;
 };
-
-// 쿠킹 물리 형상의 설정이다(쿠킹 문맥에 프로젝트 물리 설정이 없어 기본값 — 7.1.30절 PH6e3b).
-PhysicsSettings CookPhysicsSettings() noexcept {
-    return PhysicsSettings{};
-}
 
 const MeshSourceData& InputData(const StaticMesh& mesh, const LodInput& input) noexcept {
     const StaticMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
@@ -271,7 +271,8 @@ Result<void> ResolveComplexMesh(CookContext& context, NamePool& names, Name prof
 Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const StaticMesh& mesh,
                              Span<const LodInput> inputs, Span<const StringView> slots,
                              MeshColorFormat color, bool device, Span<const ConvexInput> convexes,
-                             bool complexTriangles, const ComplexMeshInput& complex) noexcept {
+                             bool complexTriangles, const ComplexMeshInput& complex,
+                             const PhysicsSettings& physics) noexcept {
     NuggetKeyWriter writer;
     WriteNuggetKeyHeader(writer, StaticMeshNuggetProcessorId, context.nuggets->ProjectGeneration());
     writer.WriteGuid(TypeIdOf<StaticMesh>());
@@ -301,7 +302,6 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
                                    data.polygonGroupCount);
     }
 
-    const PhysicsSettings physics = CookPhysicsSettings();
     const CookedShapeFormat format =
         CurrentCookedShapeFormat(physics.collisionMarginFraction, physics.collisionMarginMax);
     writer.WriteU64(format.libraryVersion);
@@ -960,8 +960,9 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
 
         if (nuggets != nullptr) {
-            auto localKey = LocalKey(context, *names, mesh, inputs.View(), slots.View(), color,
-                                     device, convexInputs.View(), complexTriangles, complex);
+            auto localKey =
+                LocalKey(context, *names, mesh, inputs.View(), slots.View(), color, device,
+                         convexInputs.View(), complexTriangles, complex, physics_);
             if (!localKey) {
                 return CookFail(context, AssetDiagnosticCode::None, localKey.Error());
             }
@@ -1025,7 +1026,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // 충돌 LOD(쿠킹 LOD 번호 — 쿠킹 패키지의 lodForCollision을 로드가 자르는 값과 같다).
     const uint32 collisionLod =
         StaticMeshCollisionLod(mesh_cook::MapLod(inputs.View(), lodForCollision), inputs.Size());
-    const PhysicsSettings physicsSettings = CookPhysicsSettings();
+    const PhysicsSettings& physicsSettings = physics_;
     if (rebuild) {
         if (auto reserved = builtMesh.lods.TryReserve(inputs.Size()); !reserved) {
             return CookFail(context, AssetDiagnosticCode::None, reserved.Error());
@@ -1405,6 +1406,49 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     }
 
     return mesh_cook::PutNuggets(context, sccKey, assetId, values.View());
+}
+
+void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
+                                               const AssetIndexEntry& entry) const noexcept {
+    (void)entry;
+    writer.WriteF32(physics_.collisionMarginFraction);
+    writer.WriteF32(physics_.collisionMarginMax);
+}
+
+Result<void> StaticMeshCookProcessor::SetPhysicsSettings(const PhysicsSettings& settings) noexcept {
+    if (auto valid = PhysicsSettings::Validate(settings); !valid) {
+        return valid;
+    }
+
+    physics_ = settings;
+    return Result<void>::Success();
+}
+
+Result<void> ConfigureStaticMeshCookPhysics(StaticMeshCookProcessor& processor,
+                                            const config::ConfigContext* settings) noexcept {
+    if (settings == nullptr) {
+        Log::Error(LogStaticMeshCook,
+                   "The host settings did not boot; static mesh physics shapes cannot be cooked "
+                   "with the project physics settings");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const void* physics = settings->FindSettings(GeneratedType<PhysicsSettings>::Id());
+    if (physics == nullptr) {
+        Log::Error(LogStaticMeshCook,
+                   "The physics settings are not registered in the host settings; static mesh "
+                   "physics shapes cannot be cooked with the project physics settings");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto set = processor.SetPhysicsSettings(*static_cast<const PhysicsSettings*>(physics));
+        !set) {
+        Log::Error(LogStaticMeshCook, "The project physics settings are invalid ({Error})",
+                   ErrorCodeName(set.Error()));
+        return set;
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> RegisterStaticMeshCookProcessors(void* state, CookProcessorTable& table) noexcept {
