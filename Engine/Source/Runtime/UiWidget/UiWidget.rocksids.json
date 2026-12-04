@@ -2158,6 +2158,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TileViewWidget::stretchToFill_",
+      "id": "2ecd37373711488b90883572eb1a2183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::TileViewWidget::tileWidth_",
       "id": "b4998d0bd23c42e396d5951d5c97201a",
       "aliases": [],

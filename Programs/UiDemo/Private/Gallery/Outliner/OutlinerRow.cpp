@@ -248,7 +248,7 @@ Result<void> OutlinerRow::Arrange(const Geometry& geometry) noexcept {
     float x = labelColumn.x + OutlinerCellGap;
     const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
     if (arranged) {
-        arranged = PlaceCentered(*expander_, geometry, x, expanderSize);
+        arranged = PlaceCentered(*expander_, geometry, x, {expanderSize.x, geometry.size.y});
     }
 
     x += expanderSize.x + OutlinerCellGap;
@@ -276,15 +276,33 @@ Result<void> OutlinerRow::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> OutlinerRow::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (!selected_) {
+    StyleBrush background;
+    if (selected_) {
+        background = StyleBrush::Color(ThemeSlot::Select);
+    } else if (hoverCount_ != 0) {
+        background = StyleBrush::Color(ThemeSlot::Hover);
+        background.opacity = GalleryHoveredRowOpacity;
+    } else if (item_.listIndex % 2 != 0) {
+        background = StyleBrush::Color(ThemeSlot::Header);
+        background.opacity = GalleryAlternateRowOpacity;
+    } else {
         return Result<void>::Success();
     }
 
-    // 고른 행 바탕이다(UE 선택 색).
-    return list.TryAddBrush(
-        GetGeometry(),
-        StyleBrush::Color(ThemeSlot::Select).Resolve(list.Theme(), list.ColorContext()),
-        LinearColor{1, 1, 1, 1}, layer);
+    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
+}
+
+void OutlinerRow::OnMouseEnter(uint32) noexcept {
+    if (++hoverCount_ == 1) {
+        InvalidatePaint();
+    }
+}
+
+void OutlinerRow::OnMouseLeave(uint32) noexcept {
+    if (hoverCount_ != 0 && --hoverCount_ == 0) {
+        InvalidatePaint();
+    }
 }
 
 } // namespace rocks::ui::gallery

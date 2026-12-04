@@ -449,3 +449,30 @@ TEST(UiCore_NullRendererSkipsUnknownPassTargets) {
               .Error() == ErrorCode::InvalidArgument);
     renderer.ReleaseTexture(target.Value());
 }
+
+// 초기 업로드 추적 계약이다(UiRenderer::IsInitialUploadComplete — 원격 이미지 페이드인): 추적은
+// 정적 텍스처만, 추적한 텍스처는 헤드리스에서 바로 끝남, 추적하지 않은 텍스처는 InvalidArgument,
+// 모르는 id는 NotFound, 헤드리스 렌더러는 장치를 잃지 않는다.
+TEST(UiCore_NullRendererTracksInitialUploads) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    UiTextureDesc tracked{.width = 2, .height = 2};
+    tracked.trackInitialUpload = true;
+    auto id = renderer.CreateTexture(tracked, {});
+    REQUIRE(id);
+    auto done = renderer.IsInitialUploadComplete(id.Value());
+    REQUIRE(done);
+    CHECK(done.Value());
+
+    UiTextureDesc dynamic = tracked;
+    dynamic.usage = UiTextureUsage::Dynamic;
+    CHECK(renderer.CreateTexture(dynamic, {}).Error() == ErrorCode::InvalidArgument);
+
+    UiTextureDesc untracked{.width = 2, .height = 2};
+    auto plain = renderer.CreateTexture(untracked, {});
+    REQUIRE(plain);
+    CHECK(renderer.IsInitialUploadComplete(plain.Value()).Error() == ErrorCode::InvalidArgument);
+    renderer.ReleaseTexture(id.Value());
+    CHECK(renderer.IsInitialUploadComplete(id.Value()).Error() == ErrorCode::NotFound);
+    CHECK(!renderer.IsDeviceLost());
+}

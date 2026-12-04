@@ -3,6 +3,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 
@@ -856,6 +857,163 @@ TEST(UiFramework_DragAllocationFailures) {
 
     REQUIRE(bench.Start());
     bench.app.CancelDrag(0);
+}
+
+namespace {
+
+// 내부 끌기·OS 파일 끌기를 받는 후보다(판정 수·바뀜을 센다 — Docs/Design/UiToolkit 36장).
+class CandidateElement final : public Element {
+    ROCKS_UI_ELEMENT(CandidateElement, Element)
+
+public:
+    using Element::Element;
+
+    bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept override {
+        ++asked;
+        return operation.IsA<TestDragOperation>() || operation.IsA<OsFileDragOperation>();
+    }
+
+    void OnDragCandidateChanged(bool candidate) noexcept override {
+        shown = candidate;
+        ++changes;
+        onChanged.ExecuteIfBound();
+    }
+
+    mutable int asked = 0;
+    bool shown = false;
+    int changes = 0;
+    Delegate<void()> onChanged;
+};
+
+// 끌기 작업대에 후보 둘을 둔다(바깥 받는 요소의 자식).
+struct CandidateBench {
+    DragBench bench;
+    SharedPtr<CandidateElement> first;
+    SharedPtr<CandidateElement> second;
+
+    bool Make() noexcept {
+        auto madeFirst = SharedPtr<CandidateElement>::TryMake(bench.allocator, bench.allocator);
+        auto madeSecond = SharedPtr<CandidateElement>::TryMake(bench.allocator, bench.allocator);
+        if (!bench.Make() || !madeFirst || !madeSecond ||
+            !bench.outer->TryAddChild(madeFirst.Value()) ||
+            !bench.outer->TryAddChild(madeSecond.Value())) {
+            return false;
+        }
+
+        first = madeFirst.Value();
+        second = madeSecond.Value();
+        return bench.Paint();
+    }
+};
+
+} // namespace
+
+// 후보 등록: 중복은 한 번, 세션이 없으면 판정하지 않음, 내부 끌기는 사용자마다 세션(하나가 끝나도
+// 다른 세션의 후보는 유지), OS 후보 두기·지우기, 세션 중 등록은 그 후보만 바로 판정, 숨김·비활성.
+TEST(UiFramework_DragCandidatesFollowSessions) {
+    CandidateBench candidates;
+    REQUIRE(candidates.Make());
+    Application& app = candidates.bench.app;
+    CandidateElement& first = *candidates.first;
+    REQUIRE(app.RegisterDragCandidate(candidates.first));
+    REQUIRE(app.RegisterDragCandidate(candidates.first));
+    app.RefreshDragCandidates();
+    CHECK(first.asked == 0 && first.changes == 0);
+    CHECK(app.RegisterDragCandidate({}).Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(candidates.bench.Start(0));
+    CHECK(first.shown && first.changes == 1);
+    REQUIRE(candidates.bench.Start(1));
+    app.CancelDrag(1);
+    CHECK(first.shown && first.changes == 1);
+    app.CancelDrag(0);
+    CHECK(!first.shown && first.changes == 2);
+
+    // OS 파일 끌기 세션이 있는 동안 등록한 후보는 바로 판정한다.
+    auto os = SharedPtr<OsFileDragOperation>::TryMake(candidates.bench.allocator);
+    REQUIRE(os);
+    app.SetOsDragCandidate(os.Value());
+    CHECK(first.shown && first.changes == 3);
+    REQUIRE(app.RegisterDragCandidate(candidates.second));
+    CHECK(candidates.second->shown);
+    // 숨김·비활성 후보는 보이지 않는다(갱신을 불러야 반영 — 자동 무효화는 DT2).
+    first.SetVisibility(Visibility::Collapsed);
+    app.RefreshDragCandidates();
+    CHECK(!first.shown);
+    first.SetVisibility(Visibility::Visible);
+    candidates.second->SetEnabled(false);
+    app.RefreshDragCandidates();
+    CHECK(first.shown && !candidates.second->shown);
+    app.SetOsDragCandidate({});
+    CHECK(!first.shown);
+    app.UnregisterDragCandidate(first);
+    app.UnregisterDragCandidate(*candidates.second);
+}
+
+// 해제는 다 지운 뒤 통지한다 — 통지 안에서 다른 후보를 해제·등록해도 건너뛰는 후보가 없다. 사라진
+// 요소는 갱신에서 빠진다.
+TEST(UiFramework_DragCandidateReentrancyAndExpiry) {
+    CandidateBench candidates;
+    REQUIRE(candidates.Make());
+    Application& app = candidates.bench.app;
+    auto os = SharedPtr<OsFileDragOperation>::TryMake(candidates.bench.allocator);
+    REQUIRE(os);
+    REQUIRE(app.RegisterDragCandidate(candidates.first));
+    REQUIRE(app.RegisterDragCandidate(candidates.second));
+    app.SetOsDragCandidate(os.Value());
+    REQUIRE(candidates.first->shown && candidates.second->shown);
+
+    // first가 숨겨질 때 second를 해제하고 다시 등록한다.
+    candidates.first->onChanged = Delegate<void()>::CreateLambda([&]() noexcept {
+        if (!candidates.first->shown) {
+            app.UnregisterDragCandidate(*candidates.second);
+            (void)app.RegisterDragCandidate(candidates.second);
+        }
+    });
+    app.UnregisterDragCandidate(*candidates.first);
+    CHECK(!candidates.first->shown);
+    CHECK(candidates.second->shown);
+    candidates.first->onChanged = {};
+
+    // 사라진 요소는 다음 갱신에서 빠진다(통지 없이).
+    {
+        auto temporary = SharedPtr<CandidateElement>::TryMake(candidates.bench.allocator,
+                                                              candidates.bench.allocator);
+        REQUIRE(temporary && candidates.bench.outer->TryAddChild(temporary.Value()));
+        REQUIRE(app.RegisterDragCandidate(temporary.Value()));
+        CHECK(temporary.Value()->shown);
+        REQUIRE(candidates.bench.outer->RemoveChild(*temporary.Value()));
+    }
+
+    app.RefreshDragCandidates();
+    app.SetOsDragCandidate({});
+    CHECK(!candidates.second->shown);
+    app.UnregisterDragCandidate(*candidates.second);
+}
+
+// 대량 등록은 세션이 없으면 판정을 돌지 않는다(36.4절 — 누적 제곱 시간 금지).
+TEST(UiFramework_DragCandidateBulkRegistrationDoesNotEvaluate) {
+    constexpr usize BulkCandidates = 2000;
+    CandidateBench candidates;
+    REQUIRE(candidates.Make());
+    Application& app = candidates.bench.app;
+    Array<SharedPtr<CandidateElement>> many(candidates.bench.allocator);
+    for (usize i = 0; i < BulkCandidates; ++i) {
+        auto made = SharedPtr<CandidateElement>::TryMake(candidates.bench.allocator,
+                                                         candidates.bench.allocator);
+        REQUIRE(made && many.TryPushBack(made.Value()));
+        REQUIRE(app.RegisterDragCandidate(made.Value()));
+    }
+
+    usize asked = 0;
+    for (const auto& candidate : many) {
+        asked += static_cast<usize>(candidate->asked);
+    }
+
+    CHECK(asked == 0);
+    for (const auto& candidate : many) {
+        app.UnregisterDragCandidate(*candidate);
+    }
 }
 
 } // namespace rocks::ui

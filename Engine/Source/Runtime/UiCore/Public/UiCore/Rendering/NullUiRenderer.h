@@ -31,6 +31,7 @@ public:
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
+    Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
     Result<void> WaitCapture(uint64 capture) noexcept override;

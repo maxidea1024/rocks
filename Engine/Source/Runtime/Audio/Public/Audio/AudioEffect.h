@@ -22,10 +22,12 @@ enum class AudioEffectKind : uint8 {
     Eq,
     Dynamics,
     Delay,
-    Reverb
+    Reverb,
+    // convolution 리버브(3.56절 — IR이 필요해 CreateConvolutionEffect로만 만든다).
+    Convolution
 };
 
-inline constexpr uint32 AudioEffectKindCount = 4;
+inline constexpr uint32 AudioEffectKindCount = 5;
 
 // EQ 밴드 칸 수다(UE는 배열 길이 제한이 없다 — 07장).
 inline constexpr uint32 MaxEqBands = 8;
@@ -131,6 +133,23 @@ struct ReverbEffectParams {
     ReverbQuadBehavior quad = ReverbQuadBehavior::QuadMatched;
 };
 
+// convolution 선형 이득의 상한이다(UE NormalizationVolumeDb·SurroundRearChannelBleedDb 상한 15 dB =
+// 5.6234 — float 반올림 여유를 둔다).
+inline constexpr float MaxConvolutionLinearGain = 5.6235f;
+
+// convolution 효과 값이다(3.56.2절 — UE FSubmixEffectConvolutionReverbSettings를 선형으로).
+// wet·dry는 [0, 1](UE dB [−96, 0]), normalizationGain은 IR normalizationVolumeDb의 선형값,
+// rearBleed는 선형이고 음수면 위상 반전이다(UE bInvertRearChannelBleedPhase). 생성 때만 정하는 값은
+// ConvolutionEffectLayout(ConvolutionEffect.h)이다.
+struct ConvolutionEffectParams {
+    float wetLevel = 1.0f;
+    float dryLevel = 0.0f;
+    float normalizationGain = 1.0f;
+    float rearBleed = 0.0f;
+    bool rearFlip = false;
+    bool bypass = false;
+};
+
 // 효과 값 묶음이다(kind의 칸만 쓴다 — 고정 크기 POD, 믹서 seqlock으로 넘긴다).
 struct AudioEffectParams {
     AudioEffectKind kind = AudioEffectKind::Eq;
@@ -138,6 +157,7 @@ struct AudioEffectParams {
     DynamicsEffectParams dynamics;
     DelayEffectParams delay;
     ReverbEffectParams reverb;
+    ConvolutionEffectParams convolution;
 };
 
 // kind의 UE 기본값으로 채운 값이다.
@@ -177,13 +197,22 @@ public:
     virtual uint32 Channels() const noexcept = 0;
     virtual uint32 MaxFrames() const noexcept = 0;
 
-    // 상태(필터·지연·엔벌로프)를 지운다.
+    // 상태(필터·지연·엔벌로프)를 지운다. 믹서는 자동 비활성·fade 0으로 건너뛰었던 효과가 다시 돌
+    // 때도 부른다(얼어 있던 상태가 옛 꼬리를 내지 않게 — 3.56.2절).
     virtual void Reset() noexcept = 0;
+
+    // 입력이 끊긴 뒤 출력이 이어질 수 있는 frame 수다(convolution은 IR 길이 + 지연). 믹서는 버스
+    // 자동 비활성 판정에 max(autoDisableFrames, 체인 효과 TailFrames)를 쓴다(IR 무음 구간에서
+    // 꼬리가 끊기지 않게 — 3.56.2절). 기본 0(autoDisableFrames 그대로)이다. 생성 뒤 바뀌지 않는다.
+    virtual uint32 TailFrames() const noexcept {
+        return 0;
+    }
 };
 
 // 효과를 만든다(제어 쪽 — 할당). sampleRate는 IsValidMixSampleRate, channels는 1–MaxOutputChannels,
-// maxFrames는 1–MaxBlockFrames다. 오류: 범위 밖·값 검사 실패 InvalidArgument, 할당 실패
-// OutOfMemory. allocator는 효과보다 오래 살아야 한다.
+// maxFrames는 1–MaxBlockFrames다. 오류: 범위 밖·값 검사 실패·Convolution(IR 경로
+// CreateConvolutionEffect를 쓴다) InvalidArgument, 할당 실패 OutOfMemory. allocator는 효과보다 오래
+// 살아야 한다.
 ROCKS_AUDIO_API Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params,
                                                                  uint32 sampleRate, uint32 channels,
                                                                  uint32 maxFrames,

@@ -492,4 +492,33 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     CHECK(scene->SectionStates(0)[1].reason == RenderMaterialReason::Incomplete);
 }
 
+// 시험 10: 텍스처만 바꾼 갱신도 revision을 올리고(GPU 자원이 새 텍스처를 묶는다), 같은 값 갱신은
+// 올리지 않는다.
+TEST(RenderMaterial_TextureSwapBumpsRevision) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions textured;
+    textured.usesTexture = true;
+    renderer_test::TestMaterial material(bench.allocator, textured);
+    REQUIRE(bench.AddMaterial(Material(0), material));
+    const render::RenderMaterial* row = bench.materials.Find(Material(0));
+    REQUIRE(row != nullptr && row->verdict == RenderMaterialVerdict::Draw);
+    const uint64 added = row->revision;
+
+    render::RenderMaterialUpdate same;
+    same.id = Material(0);
+    same.parameters = material.parameters.View();
+    same.textures = material.textures.View();
+    REQUIRE(bench.materials.Update(same));
+    CHECK(row->revision == added);
+
+    const render::RenderTextureRef swapped[] = {{SlotHandle{8, 1}}};
+    render::RenderMaterialUpdate swap = same;
+    swap.textures = swapped;
+    REQUIRE(bench.materials.Update(swap));
+    CHECK(row->revision > added);
+    CHECK(row->textures[0] == swapped[0]);
+    CHECK(row->verdict == RenderMaterialVerdict::Draw);
+}
+
 } // namespace render_material_tests_file

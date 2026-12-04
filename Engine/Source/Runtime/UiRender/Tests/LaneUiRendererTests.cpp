@@ -89,6 +89,69 @@ ROCKS_LANE_TRANSFERABLE(rocks::ui::LaneScene);
 
 namespace rocks::ui {
 
+TEST(UiRender_InitialUploadTracksGraphicsFence) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        bench.device.HoldCompletions(true);
+        constexpr uint8 pixels[] = {127, 63, 31, 255};
+        UiTextureDesc desc{.width = 1, .height = 1, .trackInitialUpload = true};
+        auto image = renderer.CreateTexture(desc, pixels);
+        REQUIRE(image);
+        auto pending = renderer.IsInitialUploadComplete(image.Value());
+        REQUIRE(pending);
+        CHECK(!pending.Value());
+
+        REQUIRE(bench.Settle());
+        auto submitted = bench.device.LastSubmittedFence();
+        REQUIRE(!submitted.IsNull());
+        auto inFlight = renderer.IsInitialUploadComplete(image.Value());
+        REQUIRE(inFlight);
+        CHECK(!inFlight.Value());
+
+        bench.device.Complete(submitted.value);
+        auto ready = renderer.IsInitialUploadComplete(image.Value());
+        REQUIRE(ready);
+        CHECK(ready.Value());
+        renderer.ReleaseTexture(image.Value());
+        CHECK(renderer.IsInitialUploadComplete(image.Value()).Error() == ErrorCode::NotFound);
+
+        bench.device.HoldCompletions(false);
+        bench.device.SetCreateTextureError(ErrorCode::OutOfMemory);
+        auto failing = renderer.CreateTexture(desc, pixels);
+        REQUIRE(failing);
+        REQUIRE(bench.Settle());
+        CHECK(renderer.IsInitialUploadComplete(failing.Value()).Error() == ErrorCode::OutOfMemory);
+        renderer.ReleaseTexture(failing.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
+TEST(UiRender_InitialUploadDropsReadyOnDeviceLoss) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        constexpr uint8 pixel[] = {255, 255, 255, 255};
+        auto image =
+            renderer.CreateTexture({.width = 1, .height = 1, .trackInitialUpload = true}, pixel);
+        REQUIRE(image);
+        REQUIRE(bench.Settle());
+        auto ready = renderer.IsInitialUploadComplete(image.Value());
+        REQUIRE(ready && ready.Value());
+
+        bench.device.InjectLost();
+        CHECK(renderer.IsDeviceLost());
+        CHECK(renderer.IsInitialUploadComplete(image.Value()).Error() == ErrorCode::Destroyed);
+        renderer.ReleaseTexture(image.Value());
+    }
+
+    (void)bench.lane.Shutdown();
+    CHECK(!bench.lane.Stats().running);
+}
+
 TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {
     LaneBench bench;
     REQUIRE(bench.Start());

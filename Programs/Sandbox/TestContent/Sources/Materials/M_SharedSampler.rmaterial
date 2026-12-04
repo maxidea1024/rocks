@@ -1,4 +1,4 @@
-// Renderer RS0b3 self-test material: emissive = T_MaterialChecker sampled with the shared wrap sampler (world group settings).
+// Renderer RS0b3 self-test material: emissive = T_MaterialChecker sampled at UV 0 x 2 with the shared wrap sampler (world group settings).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -41,6 +41,18 @@
                 "samplerSource": "WrapWorldGroupSettings"
               }
             }
+          },
+          {
+            "id": "00000000-0000-0b3c-0007-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 2.0,
+                "vTiling": 2.0
+              }
+            }
           }
         ],
         "edges": [
@@ -62,6 +74,16 @@
             "to": [
               "00000000-0000-0b3c-0007-000000000002",
               "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b3c-0007-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b3c-0007-000000000003",
+              "Coordinates"
             ]
           }
         ],

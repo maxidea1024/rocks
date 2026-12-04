@@ -1,6 +1,5 @@
 #pragma once
 
-#include <UiWindowHost/Text/FontText.h>
 #include "GalleryStrings.h"
 #include "GalleryTextures.h"
 
@@ -8,12 +7,14 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiWindowHost/Text/FontText.h>
 
 // 갤러리 탭들이 함께 쓰는 부품이다(Docs/Design/UiToolkit 16장). 텍스트는 데모 글꼴 조합으로
 // shaping하고, 색은 지정하지 않으면 부모 전경색을 따른다(UE STextBlock 기본 UseForeground).
 namespace rocks::ui {
 
 class ColorThemeStore;
+class RemoteImagePresenter;
 class VectorImageAtlas;
 
 } // namespace rocks::ui
@@ -32,9 +33,15 @@ struct GalleryContext {
     const VectorImageAtlas* icons = nullptr;
     // 색 테마 저장소다(선택기 테마 막대 — 없으면 막대 없음). 갤러리보다 오래 산다.
     ColorThemeStore* colorThemes = nullptr;
+    RemoteImagePresenter* remoteImages = nullptr;
 };
 
 // UE 갤러리 이름표 색(AppStyle "Colors.White50" — 흰색 50%)이다.
+// 견본 표 줄무늬·올림 바탕 불투명도다(Outliner·Content Browser 행 — 테마 Header·Hover 색에 곱한다,
+// UE STableRow 줄무늬와 비슷한 값).
+inline constexpr float GalleryAlternateRowOpacity = 0.65f;
+inline constexpr float GalleryHoveredRowOpacity = 0.45f;
+
 inline constexpr LinearColor LabelColor{1.0f, 1.0f, 1.0f, 0.5f};
 
 // UE 글꼴 지정(StarshipCoreStyle.cpp 34–44행)이다.

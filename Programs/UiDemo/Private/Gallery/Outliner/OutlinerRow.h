@@ -54,6 +54,8 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    void OnMouseEnter(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     Result<SharedPtr<Button>> MakeIconButton(const SharedPtr<Frame>& icon) noexcept;
@@ -68,6 +70,7 @@ private:
     SharedPtr<InlineEditableText> label_;
     SharedPtr<TextLabel> type_;
     TableItem item_{};
+    uint32 hoverCount_ = 0;
     bool selected_ = false;
     bool initialized_ = false;
 };

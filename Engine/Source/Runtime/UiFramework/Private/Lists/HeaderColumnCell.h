@@ -25,6 +25,8 @@ public:
     void ApplyHeaderStyle(const HeaderRowStyle& style) noexcept;
     void SetSortMode(ColumnSortMode mode) noexcept;
     void SetFixedWidth(Optional<float> width) noexcept;
+    // 수동으로 정한 폭과 별개로 글자·정렬 화살표·여백이 차지하는 폭이다.
+    float ContentWidth() const noexcept;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
 
 private:

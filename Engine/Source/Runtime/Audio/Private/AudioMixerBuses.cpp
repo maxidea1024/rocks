@@ -936,6 +936,7 @@ void AudioMixer::ProcessBuses() noexcept {
             }
 
             bus.silentFrames += frames;
+            bus.effectsIdle = bus.effectsIdle || hasEffects;
             disabled += hasEffects ? 1u : 0u;
             PublishBusMeter(slot, bus, nullptr);
             PublishBusTail(slot, plan, bus);
@@ -958,6 +959,15 @@ void AudioMixer::ProcessBuses() noexcept {
         // wet 경로: 체인이 있으면 효과 출력에 wet을 건다. 체인이 없으면 입력 그대로이고 wet을 걸지
         // 않는다(UE — 3.45.3·3.47.6절).
         if (hasEffects) {
+            // 자동 비활성으로 건너뛰었던 효과는 상태를 지우고 다시 돈다(3.56.2절).
+            if (bus.effectsIdle) {
+                bus.effectsIdle = false;
+                for (uint32 c = 0; c < plan.chainCount[slot]; ++c) {
+                    ResetChainEffects(
+                        plan.chains[static_cast<usize>(slot) * MaxBusEffectChains + c]);
+                }
+            }
+
             RunBusEffects(slot, plan, bus, input);
         } else {
             bus.wet.Advance(frames);

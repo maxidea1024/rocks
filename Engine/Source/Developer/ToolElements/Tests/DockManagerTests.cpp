@@ -2,6 +2,7 @@
 #include <Core/Text/Json.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
 
 // 독 배치 시험이다(Docs/Design/RocksStrata 5장 — FrameTests에서 옮김): 탭 옮기기·복원과
@@ -9,6 +10,121 @@
 
 using namespace rocks;
 using namespace rocks::ui;
+
+TEST(ToolElements_DockTabCloseButtonFollowsSelectionAndPointer) {
+    SystemAllocator allocator;
+    auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto firstTitle = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto secondTitle = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto firstBody = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto secondBody = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(manager && firstTitle && secondTitle && firstBody && secondBody);
+    firstTitle.Value()->SetDesiredSize({100, 16});
+    secondTitle.Value()->SetDesiredSize({100, 16});
+    REQUIRE(manager.Value()->RegisterTab({"First", firstTitle.Value(), firstBody.Value()}));
+    REQUIRE(manager.Value()->RegisterTab({"Second", secondTitle.Value(), secondBody.Value()}));
+    REQUIRE(manager.Value()->OpenTab("First"));
+    REQUIRE(manager.Value()->Dock("Second", "First", DockSide::Center));
+
+    Application app(allocator);
+    app.SetRoot(manager.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({500, 300}, {}), 1));
+    Element* firstHeader = firstTitle.Value()->Parent()->Parent();
+    Element* secondHeader = secondTitle.Value()->Parent()->Parent();
+    Element* close = firstHeader->ChildAt(1);
+    Element* selectedClose = secondHeader->ChildAt(1);
+    REQUIRE(close && selectedClose);
+    CHECK(close->GetRenderOpacity() == 0.0f);
+    CHECK(!close->IsAccessible());
+    CHECK(selectedClose->GetRenderOpacity() == 1.0f);
+    CHECK(selectedClose->IsAccessible());
+    CHECK(selectedClose->SupportsKeyboardFocus());
+    REQUIRE(app.SetFocus(0, *selectedClose));
+    REQUIRE(manager.Value()->ActivateTab("First"));
+    CHECK(!app.GetFocus(0));
+    CHECK(close->IsAccessible());
+    REQUIRE(manager.Value()->ActivateTab("Second"));
+    const Geometry& bounds = close->GetGeometry();
+    const Vec2 point = bounds.render.Apply(bounds.size * 0.5f);
+    REQUIRE(app.RoutePointer({PointerEventType::Move, point}));
+    CHECK(close->GetRenderOpacity() == 1.0f);
+    REQUIRE(app.RoutePointer({PointerEventType::Down, point}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, {0, 100}}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, point}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, point}));
+    // 닫기는 다음 프레임이다(버튼 콜백 안에서 그 버튼이 든 탭 머리를 지우지 않는다 — 6.1절).
+    CHECK(manager.Value()->IsOpen("First"));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({500, 300}, {}), 1));
+    CHECK(!manager.Value()->IsOpen("First"));
+    CHECK(manager.Value()->IsOpen("Second"));
+    app.SetRoot({});
+}
+
+TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
+    SystemAllocator allocator;
+    auto dialog = SharedPtr<DockManager>::TryMake(allocator, allocator, DockTabMode::Fixed);
+    REQUIRE(dialog);
+    DockManager workspace(allocator);
+    auto add = [&](DockManager& area, StringView id) {
+        auto header = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!header || !body) {
+            return false;
+        }
+
+        header.Value()->SetDesiredSize({80, 16});
+        return area.RegisterTab({id, header.Value(), body.Value()}) && area.OpenTab(id);
+    };
+    REQUIRE(add(*dialog.Value(), "General"));
+    REQUIRE(add(*dialog.Value(), "Input"));
+    REQUIRE(add(workspace, "Inspector"));
+    REQUIRE(dialog.Value()->ActivateTab("Input"));
+
+    Application app(allocator);
+    app.SetRoot(dialog.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({400, 240}, {}), 1));
+    const auto& bounds = dialog.Value()->TabHeader("General")->GetGeometry();
+    const Vec2 point = bounds.render.Apply(bounds.size * 0.5f);
+    REQUIRE(app.RoutePointer({PointerEventType::Down, point}));
+    CHECK(dialog.Value()->IsActive("General"));
+    CHECK(!app.HasAnyPointerCapture());
+    CHECK(dialog.Value()->AcceptDrop(workspace, "Inspector", point).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(workspace.TransferTabTo("Inspector", *dialog.Value()).Error() == ErrorCode::Unsupported);
+    CHECK(dialog.Value()->TransferTabTo("General", workspace).Error() == ErrorCode::Unsupported);
+    CHECK(workspace.IsOpen("Inspector"));
+    CHECK(dialog.Value()->IsOpen("General"));
+
+    // Fixed에서도 가운데 누름은 닫는다(닫기 유지 — 끌기만 막는다).
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down,
+                              .position = point,
+                              .source = PointerSource::Mouse,
+                              .button = input::MouseButton::Middle}));
+    CHECK(!dialog.Value()->IsOpen("General"));
+    app.SetRoot({});
+}
+
+// 닫을 수 없는 탭 머리에는 닫기 버튼이 없다(6.1절).
+TEST(ToolElements_DockTabWithoutCloseHasNoCloseButton) {
+    SystemAllocator allocator;
+    auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(manager && title && body);
+    title.Value()->SetDesiredSize({100, 16});
+    REQUIRE(manager.Value()->RegisterTab(
+        {.id = "Pinned", .header = title.Value(), .content = body.Value(), .closable = false}));
+    REQUIRE(manager.Value()->OpenTab("Pinned"));
+    Application app(allocator);
+    app.SetRoot(manager.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({300, 200}, {}), 1));
+    Element* header = title.Value()->Parent()->Parent();
+    REQUIRE(header);
+    CHECK(header->ChildCount() == 1);
+    CHECK(manager.Value()->CloseTab("Pinned").Error() == ErrorCode::Unsupported);
+    app.SetRoot({});
+}
 
 TEST(ToolElements_DockTransferAndRestorePreserveOpenTabs) {
     SystemAllocator allocator;

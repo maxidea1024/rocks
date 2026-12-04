@@ -65,6 +65,7 @@ public:
     static Optional<usize> FilterIndex(const BrowserAssetType& type) noexcept;
 
 private:
+    Result<void> SeedEnvironment(uint32 content) noexcept;
     BrowserItem* FindMutable(uint32 id) noexcept;
     usize IndexOf(uint32 id) const noexcept;
     Result<uint32> Add(uint32 parent, bool folder, const BrowserAssetType& type, StringView name,

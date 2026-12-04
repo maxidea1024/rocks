@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/HashMap.h>
 #include <Input/WindowRegionMap.h>
 
 #include <UiCore/CacheRoot.h>
@@ -56,6 +57,13 @@ public:
     // 사용 예(Element 안에서 메뉴를 열 때):
     //   if (Application* app = Application::Find(*this)) { app->SetFocus(0, *this); }
     static Application* Find(const Element& element) noexcept;
+    // 창 클라이언트 점에서 입력을 받는 가장 위 요소다(마지막 배치의 hit grid — 비활성 요소는 그
+    // 위 조상, 없으면 null). 반환값은 UI 트리가 바뀔 때까지만 유효하다(소유하지 않는다). OS 파일
+    // 끌기처럼 라우팅 밖에서 대상을 고를 때 쓴다(일반 경로는 DT3 — 36.9절).
+    //
+    // 사용 예:
+    //   if (Element* hit = app.HitTest(point)) { target = FindDropTarget(*hit); }
+    Element* HitTest(Vec2 position) const noexcept;
     void SetRoot(const SharedPtr<Element>& root) noexcept;
     // 지금 루트다(툴팁 임시 호스트로 감쌌으면 그 호스트). 없으면 빈 포인터다.
     const SharedPtr<Element>& GetRoot() const noexcept;
@@ -315,6 +323,28 @@ public:
     // 아무것도 하지 않는다. 콜백 안에서 불러도 된다(두 번 끝나지 않는다).
     void CancelDrag(uint32 user) noexcept;
 
+    // 끄는 동안 받을 수 있으면 후보로 표시할 요소를 등록한다(Docs/Design/UiToolkit 36장 — UE
+    // SDropTarget). 약한 참조라 요소의 수명을 늘리지 않고, 사라진 요소는 다음 갱신에서 빠진다. 같은
+    // 요소를 다시 등록하면 아무것도 하지 않는다(O(1) — 36.4절). 끄는 세션(내부 끌기·OS 후보)이
+    // 있으면 그 요소만 바로 판정해 OnDragCandidateChanged를 부른다. 요소가 비면 InvalidArgument,
+    // 할당 실패는 OutOfMemory다. 후보 통지 안에서 불러도 된다.
+    //
+    // 사용 예(요소가 Application에 붙을 때):
+    //   if (Application* app = Application::Find(*this)) {
+    //       (void)app->RegisterDragCandidate(self);
+    //   }
+    Result<void> RegisterDragCandidate(const SharedPtr<Element>& element) noexcept;
+    // 등록을 뗀다(등록되지 않았으면 아무것도 하지 않는다). 보이던 후보면 등록을 다 뗀 뒤
+    // OnDragCandidateChanged(false)를 부른다(통지 안에서 다시 등록·해제해도 된다). 요소 소멸자에서
+    // 불러도 된다.
+    void UnregisterDragCandidate(const Element& element) noexcept;
+    // 대상의 표시·활성 또는 수락 조건이 바뀌었을 때 부른다(자동 무효화는 DT2 — 36.9절). 끄는 세션도
+    // 보이는 후보도 없으면 아무것도 하지 않는다. 통지 안에서 부르면 그 갱신이 끝난 뒤 다시 돈다.
+    void RefreshDragCandidates() noexcept;
+    // OS 파일 끌기 세션의 후보 판정 연산을 두거나(Enter) 지운다(Leave·Drop — 창 호스트가 부른다,
+    // 33.13절). 바뀌면 후보를 다시 판정한다.
+    void SetOsDragCandidate(SharedPtr<DragOperation> operation) noexcept;
+
 private:
     // resolver revision이 바뀌었으면 테마 revision을 올려 캐시를 다시 만든다.
     void SyncVectorRevision() noexcept;
@@ -440,6 +470,25 @@ private:
     Result<void> WrapRootForPopup(const PopupRequest& popup) noexcept;
     // 감싼 호스트에 원래 루트만 남았으면 감싸기를 푼다.
     void ReleaseIdleRootHost() noexcept;
+    struct DragCandidate {
+        WeakPtr<Element> element;
+        // 등록한 요소의 주소다(자리 찾기 키 — 요소가 사라져도 남아 다음 갱신에서 빠진다).
+        const Element* address = nullptr;
+        bool visible = false;
+    };
+    // 끄는 세션(내부 끌기·OS 후보)이 있는지다.
+    bool HasDragSession() const noexcept;
+    // 후보 하나를 판정해 보임이 바뀌었으면 통지한다(바뀌었으면 참).
+    bool EvaluateDragCandidate(usize index) noexcept;
+    // 후보를 뗀다(마지막 후보를 그 자리로 옮긴다 — 순서는 의미 없다).
+    void RemoveDragCandidateAt(usize index) noexcept;
+    Array<DragCandidate> dragCandidates_;
+    // 요소 주소 → dragCandidates_ 자리다(중복 검사·해제 O(1) — 36.4절).
+    HashMap<usize, usize> dragCandidateIndex_;
+    usize visibleDragCandidates_ = 0;
+    SharedPtr<DragOperation> osDragCandidate_;
+    bool refreshingDragCandidates_ = false;
+    bool dragCandidatesDirty_ = false;
     Array<DragDetect> dragDetects_;
     Array<DragState> drags_;
     // 다음 끌기 번호다.

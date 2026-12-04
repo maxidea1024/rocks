@@ -8,6 +8,12 @@ namespace rocks::ui {
 
 class UiLaneRenderer;
 
+namespace detail {
+
+struct UiUploadFence;
+
+} // namespace detail
+
 // RenderLane 위의 UiRenderer 구현이다(게임 lane, Docs/Design/UiToolkit 18.4절). 텍스처·렌더 타깃은
 // 렌더 handle 예약 + 렌더 lane 생성 작업으로 만들고, DrawWindows는 draw buffer를 그 프레임 slot의
 // arena에 복사해 SubmitFrame한다. lane 쪽 짝(UiLaneRenderer)이 그래프로 기록한다.
@@ -38,6 +44,8 @@ public:
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
+    Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
+    bool IsDeviceLost() const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
     Result<void> WaitCapture(uint64 capture) noexcept override;
@@ -64,6 +72,7 @@ private:
     struct TextureEntry {
         render::RenderHandle handle{};
         UiTextureDesc desc{};
+        SharedPtr<detail::UiUploadFence> initialUpload;
     };
 
     struct WindowEntry {
@@ -71,8 +80,9 @@ private:
         uint32 height = 0;
     };
 
-    Result<render::RenderHandle> CreateDeviceTexture(const UiTextureDesc& desc,
-                                                     Span<const uint8> pixels) noexcept;
+    Result<render::RenderHandle>
+    CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
+                        SharedPtr<detail::UiUploadFence> upload = {}) noexcept;
     Result<UiFrameBatch> CopyBatch(FrameArena& arena, const DrawBatch& batch) noexcept;
 
     Allocator& allocator_;

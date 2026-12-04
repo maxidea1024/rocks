@@ -395,6 +395,9 @@ public:
     // 기록된 lane 실패다(장치 손실이면 Destroyed). 없으면 None이다.
     ErrorCode Failure() const noexcept;
 
+    // 프레임을 제출하지 않는 호스트도 장치 손실을 확인할 수 있다. 스레드 안전.
+    bool IsDeviceLost() const noexcept;
+
     // 시작 작업(OnLaneStart·fence)이 끝나 준비 완료(BuiltinReady)를 게시했는지다.
     bool IsReady() const noexcept;
 

@@ -26,13 +26,15 @@ UiDemo가 보여 주는 UI 갤러리의 페이지 구성이다(9.1절 UW4의 상
 | Colors | "Colors" | 테마 slot 견본(BASE·FOREGROUND·ACCENT는 UE 그대로, Rocks가 STATUS(Warning·Error·Success·Notifications)·OUTLINES(Panel·InputOutline·DropdownOutline)·USER(User1–16) 묶음을 더해 61 slot 전부), BRUSHES 묶음(둥근 상자 단일·네 반경, 알약, 외곽선 두께, 단색, 9분할 Box·Border — 절차 생성 텍스처), 테마 전환(다크 기본 ↔ 시험 JSON) | UW4a |
 | Text | "Text"(확장) | 16.3절 | UW4a |
 | Widgets | "Starship Widgets" | 16.4절 | UW4a–UW4d |
+| Web Images | (없음 — Rocks 추가) | 원격 이미지 견본(16.12절): 주소 384개 격자, Load All·Stop·Clear Cache, 화면 안 칸 먼저 | 사용자 브랜치(UWM) |
 | Lists | "List Widgets" | 16.5절 | UW4a·UW4c |
 | Layout | (없음 — Rocks 추가) | 16.6절 | UW4a·UW4c |
 | Behavior | (없음 — Rocks 추가) | Element 공통 기능과 앱 기능(16.9.2): 렌더 변환·불투명도·자르기·가시성 5종·전경색 상속·커서 11종·초점 이동 규칙·접근성 트리·타이머·속성 바인딩 | UW4a(초점 표시가 필요한 행은 UW4b) |
 | Effects | (없음 — Rocks 추가) | 표면·캐시·흐림: CachePanel(캐시 통계 레이블), OffscreenLayer(phase·tint), BackgroundBlur(강도·반경·저품질 대체), PostBufferUpdate(채널), Viewport(절차 생성 장면 텍스처) | UW4a |
 | Icons | "Icons" | 등록한 SVG 아이콘 전부를 16·20·32 px로 키 문자열과 함께 보이고 tint(Foreground·Primary·Warning)를 바꿔 본다(17.4절). UE 탭은 엔진 아이콘 폴더 PNG 목록이지만 Rocks는 자체 제작 SVG 세트를 보인다 | UW4s |
 | Outliner | (UE 에디터 "Outliner" 탭 — 갤러리에는 없음) | 견본 UE `SSceneOutliner` 액터 보기(26.11절): 검색·설정·열 머리(눈·Item Label·Type)·트리·바닥 줄, 제자리 이름 편집, 문맥 메뉴, F2·Delete | UW4w10 |
-| Content Browser | (UE 에디터 "Content Browser" — 갤러리에는 없음) | 견본 UE `SContentBrowser`(26.12절): 도구 막대(Add·Import·Save All·뒤로·앞으로·경로·Settings), 폴더 트리 | 자산 보기(타일·목록 + 열 머리, Filters·검색, 바닥 줄), 이름 편집·문맥 메뉴 | UW4w11 |
+| Content Browser | (UE 에디터 "Content Browser" — 갤러리에는 없음) | 견본 UE `SContentBrowser`(26.12절): 도구 막대(Add·Import·Save All·뒤로·앞으로·경로·Settings), 폴더 트리 | 자산 보기(타일·목록 + 열 머리, Filters·검색, 바닥 줄), 이름 편집·문맥 메뉴, 안쪽 도킹의 Details 패널(16.14절), OS 파일 끌어 놓기(36장) | UW4w11, UWM |
+| Output Log | (UE 에디터 "Output Log" — 갤러리에는 없음) | 견본 Output Log(16.13절): 최근 로그 줄, 명령 입력 | UWM(엔진 부품은 OL1) |
 | Drag & Drop | (없음 — Rocks 추가) | 드래그·드롭 틀(9.1절 UW4g)의 견본: 목록 행 → drop 칸(형식이 맞으면 받음·안 맞으면 거부 표시), 같은 목록 안 순서 바꾸기(끼워 넣을 자리 표시), 커서 옆 장식(아이콘 + "Move"/"Copy" 문구, Ctrl로 복사 전환), 문턱(5 px) 전 놓기 = 클릭, Escape 취소, 놓을 곳 밖·창 밖 놓기는 아무것도 바꾸지 않음(받지 않음), 목록 키보드 대안 Alt+위·아래, 받은 결과 레이블(29.6절) | UW4g |
 | Charts | (없음 — Rocks 추가, UE Trace Insights 대응) | 차트 부품(30장 UW4h)의 견본: 선·영역(10만 점 LOD), 막대·히스토그램, 산점, 계단, sparkline, flame chart(구간 5만 개), 휠 확대·끌기 이동·범례 숨김·hover 판독·구간 고름 | UW4h |
 | Editor Parts | (없음 — Rocks 추가) | 16.7절 | UW4d1–UW4d3, 그 뒤 |
@@ -137,7 +139,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 - **메뉴·툴바**: 메뉴 막대(펼침 메뉴, 하위 메뉴, 단축키 표시, 체크 항목, 구분선, 머리글), 툴바(아이콘·레이블 단추, 토글, 콤보 단추, 구분선), 오른쪽 클릭 문맥 메뉴.
 - **명령·단축키(UW4d2 — 34.5–34.7절)**: `CommandBindingTable`(범주·bundle 머리, 주·보조 chord `ChordEditBox`, 충돌 팝업·Override, 검색 토큰, 기본값 되돌리기, Reset All, JSON5 즉시 저장) — UE 단축키 편집기(`SChordEditBox`) 대응. 실행 횟수는 갤러리 행이 표 아래 상태 글자로 보인다.
 - Content Browser 조각과 열 있는 Outliner 트리는 견본 탭(Outliner·Content Browser — 26.11·26.12절)으로 옮겼다(UW4w).
-- **예약 행(부품이 생기면 이 자리)**: Output Log(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
+- **예약 행(부품이 생기면 이 자리)**: Output Log 부품(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력 — 지금은 견본 탭 16.13절, 부품은 OL1), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
 
 ### 16.8 확인
 
@@ -155,6 +157,11 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | `--self-test`(툴바 — 32.5절) | 258 ToolBarCommandFailed, 259 ToolBarToggleFailed, 260 ToolBarComboFailed, 261 ToolBarOverflowFailed, 262 ToolBarKeyboardFailed(UW4d1e) | Editor Parts 탭 |
 | `--self-test`(회전·변환 입력·명령 표 — 34.8절) | 263 RotatorInputFailed, 264 TransformInputFailed, 265 ColorPropertyFailed, 266 BindingTableFailed, 267 BindingConflictFailed(UW4d2d) | Editor Parts 탭 |
 | `--self-test`(이름·값 격자 — 35.7절) | 268 PropertyGridLayoutFailed, 269 PropertyGridSearchFailed, 270 PropertyGridResetFailed, 271 PropertyGridAdvancedFailed, 272 PropertyGridArrayFailed(UW4d3d) | Editor Parts 탭 |
+| `--self-test`(사용자 브랜치 병합분 — UWM) | 273 BrowserViewSelectionFailed(보기 전환이 선택 유지), 274 BrowserRowBackgroundFailed(목록 행 교대·hover 바탕), 275 BrowserColumnResizeFailed(열 머리 끌기), 276 BrowserScrollFailed(타일·목록 스크롤 막대), 277 BrowserDetailsFailed(Details 행 종류·배열 펼침·추가), 278 BrowserDetailsDockFailed(Details 탭 닫기·다시 열기), 279 ProjectSettingsFailed(16.11절), 280 SpectrumEdgeFailed(색 스펙트럼 가장자리 끌기), 281 OutputLogFailed(16.13절), 282 TabCloseFailed(탭 닫기 버튼 — 다음 프레임 닫힘, 6.1절), 283 OutlinerHoverFailed(Outliner 행 hover 바탕), 284 BrowserOsDropFailed(OS 파일 놓기 → 자산), 285 DropCandidateFailed(끌기 후보 강조 — 36장) | Content Browser·Outliner·Output Log·Colors 탭, 프로젝트 설정 창 |
+| `--web-image-test=<URL>` | 12 RemoteImagePixelsFailed | 내려받은 이미지를 그린 픽셀 확인(`RemoteImageSelfTest.cpp` — ToolTests `Native.RemoteImage.pixels`가 회색 JPEG을 내준다) |
+| `--web-images-gallery-test=<URL>` | 13 | Web Images 탭 일괄 로드·멈춤·캐시 삭제·다시 로드(`WebImagesGalleryTest.cpp` — ToolTests `Native.RemoteImage.gallery` 시험 서버가 단계별 요청 수를 검사) |
+| `--web-images-gallery-test=<URL> --web-images-priority-test` | 14 | 화면 안 칸이 화면 밖 느린 요청보다 먼저 오는지(ToolTests `Native.RemoteImage.gallery-priority`) |
+| 시작(모든 실행) | 15 | 견본 목록 `Content/WebImages.json5`를 읽지 못함(원인은 Error 로그 — 16.12절) |
 | 뷰포트 self-test | 121–128 | `ViewportSelfTest.cpp` |
 | 월드 위젯 self-test | 141–152, 156, 159–161 | `WorldWidgetSelfTest.cpp` |
 | 셰이더 다시 읽기 self-test | 170 | `ShaderReloadSelfTest.cpp` |
@@ -164,6 +171,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 
 - `--self-test`: 탭 전환(탭 머리를 실제 좌표로 누름), 행 비활성(활성 체크 상자를 누르면 행이 비활성 brush·전경색으로 그려짐), 올림 상태 전경색(단순 버튼 레이블), 도킹 분할선 끌기·탭 이동을 단언한다.
 - `--snapshot`: 탭마다 `Saved/UiDemo/Gallery-<탭>.ppm`을 쓴다.
+- 웹 이미지 시험(`--web-image-test`·`--web-images-gallery-test`)은 Rocks.ToolTests가 로컬 시험 서버를 띄워 자동으로 돌린다. 시한은 그 바깥 실행에만 둔다.
 - 사람 확인: UE 5.8 갤러리(SlateViewer 프로그램이 기본으로 연다 — Programs/SlateViewer/Private/SlateViewerApp.cpp 75–78행 `RestoreStarshipSuite`, 또는 Unreal Insights 메뉴 "Starship Test Suite" — InsightsMenuBuilder.cpp 161–171행)와 나란히 보고 다른 점을 이 장이나 15장에 적는다.
 
 ### 16.9 전수 목록
@@ -205,3 +213,52 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | 초점 이동·Focus Rectangle | Behavior 탭 Focus Outline 행(UW4f1) | 편집 텍스트 억제 견본은 UW4f2 | UW4f2 |
 | CachePanel 효과 | 캐시 통계를 읽을 길이 없다 | 호스트가 `CacheRoot::LastUpdate()`를 레이블로 넘기는 콜백 | UW4a |
 | 터치 팬·게임패드 컨트롤러 잠금 | 기기가 필요하다 | 행에 설명, 사람 확인 목록 | — |
+
+### 16.11 프로젝트 설정 창
+
+UE Project Settings 창(`SSettingsEditor`·`SSettingsEditorCategoryTree`·`SSettingsSectionHeader`)과 같은 모양의 독립 창 견본이다(사용자 브랜치 병합 2026-12-04, 33.13절 — 독 연결 없는 독립 창). 설정은 UiDemo 안의 견본이고 엔진 설정·프로젝트 파일을 읽거나 바꾸지 않는다. 창 안에 "Showcase settings - changes are not saved to a project."를 적는다.
+
+- **열기**: View > Project Settings...가 크기 조절되는 비모달 창을 연다(`DemoProjectSettingsWindow`). 열려 있으면 새로 만들지 않고 그 창을 앞으로 가져온다. 닫은 뒤 다시 열면 같은 보기(`ProjectSettingsView`)를 새 창에 담아 편집한 값이 남는다. 이 창은 OS 파일 끌기를 받지 않는다(`IsSettingsWindow`로 거른다).
+- **탐색**: 왼쪽에 All Settings와 Project·Game·Engine·Platforms·Plugins 범주, 범주 아래 설정 항목. 범주 제목은 고를 수 없고 항목을 고른다. 처음 고른 항목은 Project의 Maps & Modes다. 고른 항목은 SelectInactive 바탕이다. 다른 항목을 고르면 검색어를 지운다.
+- **오른쪽**: 검색 상자, "범주 - 항목" 제목, 설명, 견본 안내, 묶음(펼침 — 묶음 안 묶음 하나: Selected Game Director). 검색은 속성 이름과 묶음 이름(조상 묶음 포함)으로 거르고, 결과가 없으면 "No matching settings"를 보인다. 검색 중에는 맞는 묶음을 펼치고, 검색을 지우면 전의 펼침 상태로 돌린다. All Settings는 모든 항목을 한 쪽에 범주 제목과 함께 보이고 검색 범위도 전체다.
+- **속성 줄**: 이름 | 값 두 열과 세로·가로 구분선, 값 종류는 글자·체크 상자·선택(콤보)·숫자(실수·부호 있는 정수·양의 정수 — 범위 제한)·배열(개수, 더하기·비우기 아이콘 버튼 — UE `PropertyCustomizationHelpers` Add·Empty). 줄마다 기본값 되돌리기 버튼(`ResetToDefault` 아이콘). Local Multiplayer의 Use Splitscreen을 끄면 분할 배치 줄이 꺼진다. Import·Export 버튼은 자리만 보이고 꺼 둔다.
+- **이름**: 견본 값은 Rocks 이름을 쓴다(16.14절 표 — Game Director·Game HUD·Pawn, 프리팹 접두사 PF_).
+- **이후**: 이름·값 격자(35장 UW4d3)가 생기면 이 보기를 그 위로 옮긴다(PGM — 9장).
+- **확인**: self-test 279 ProjectSettingsFailed — 열기, 항목 고르기, 검색·지우기, 값 편집 뒤 다시 방문, 스크롤, 창 닫기·다시 열기. 사람 확인: 다른 크기·DPI에서 구분선과 내용.
+
+### 16.12 Web Images 탭
+
+원격 이미지(Docs/Design/Networking/RemoteImage.ko.md — HttpCache·RemoteImage·UiRemoteImage) 견본이다.
+
+- **목록**: `Programs/UiDemo/Content/WebImages.json5`(`WebImageCatalog` — `{ version: 1, images: [ { title, url, credit } ] }`, 주소 384개는 모두 다르다 — 같은 주소는 캐시에서 한 이미지가 된다). 파일이 없거나 형식이 틀리면 Error 로그와 시작 실패 15다(조용히 빈 탭으로 넘기지 않는다).
+- **격자**: `TileView` + 세로 스크롤 막대(`WebImageGrid` — 보이는 칸만 배치). 칸은 둥근 카드(그림 상자·제목·상태 글 Queued·Loading·Refreshing·Ready·오류 이름)이고 툴팁은 제목과 출처다. 카드 바탕·상태 색은 테마 자리 색이라 테마를 바꾸면 따라간다.
+- **동작**: Load All은 모든 칸을 대기로 두고 화면 안 칸부터 동시에 `WebImagesMaxActive`(4)개씩 내려받는다. 화면 밖 느린 요청이 슬롯을 막으면 내려놓고 다시 대기시킨다. Stop은 진행 중 요청을 내려놓는다(받은 이미지는 남는다). Clear Cache는 디스크 캐시를 지우고 모든 칸을 비운다(지우는 동안 버튼을 끈다). 다시 읽는 동안에는 새 요청이 끝날 때까지 이전 이미지를 보인다. Widgets 탭의 Web Image 행(주소 입력·Load·Clear)도 같은 presenter를 쓴다.
+- **확인**: ToolTests `Native.RemoteImage.gallery`·`gallery-priority`·`pixels`(16.8절). 기본 `--self-test`는 presenter 없이 이 탭의 상태 기계를 거치지 않는다 — 가짜 presenter로 Start·Stop·Reset을 결정적으로 시험하는 것은 원격 이미지 완료 알림(병합 검증 H 단계 — 완료 대기 이벤트로 sleep 폴링 제거)과 함께 넣는다.
+
+### 16.13 Output Log 탭
+
+UE `SOutputLog` 모양의 견본이다(엔진 부품은 OL1 — 9장).
+
+- 위는 읽기 전용 출력(최근 `OutputLogLineCapacity` 1000줄 고리 버퍼 `LogBuffer` — 로그 스레드에서 `GalleryLogSink`가 `[수준][범주] 메시지` 꼴로 넣는다), 아래는 명령 입력이다. 출력은 `OutputLogRefreshSeconds`(0.2초)마다 바뀐 판만 다시 읽고, 끝에 있었으면 끝을 따라간다.
+- 명령: `help`, `clear`, `log <내용>`(Info로 남김), 그 밖은 ConfigContext가 있으면 엔진 콘솔 명령(CVar)으로 보낸다.
+- 확인: self-test 281 OutputLogFailed(sink 형식·고리 버퍼·명령·끝 따라가기 — 시계는 `ManualClock`으로 넘긴다).
+
+### 16.14 견본 자산 형식 이름(UE 대응)
+
+Content Browser·Details·프로젝트 설정 견본은 Rocks 이름만 보인다(16장 머리 — 화면에 UE 이름을 적지 않는다). 이름의 근거는 각 설계 문서이고, 아직 Rocks 설계가 없는 것은 여기서 정한다.
+
+| UE | Rocks | 근거 |
+|---|---|---|
+| Blueprint | Prefab(접두사 PF_) | Prefab 설계 |
+| AnimSequence | AnimationClip | 애니메이션 설계 |
+| SoundCue | SoundEvent | AudioSystem 설계 |
+| SoundAttenuation | AttenuationSettings | AudioSystem 설계 |
+| ParticleSystem·Niagara System | Effect | 컴포넌트 카탈로그 EffectComponent |
+| Widget Blueprint(UserInterface) | WidgetAsset | UI 설계 |
+| BlendSpace | AnimationBlend | 이 표에서 정함 |
+| AnimMontage | AnimationSlotClip | 이 표에서 정함 |
+| GameMode(GameModeBase) | GameDirector | 이 표에서 정함 |
+| HUD | GameHud | UiDemo `GameHud` 견본 |
+
+- GameInstance·PlayerController·Pawn·WorldStatic·Material·StaticMesh 등 UE와 같은 이름은 Rocks 설계가 같은 이름을 쓴다.
+- Details 견본(`BrowserDetails`)은 고른 자산 형식에 맞는 속성 줄을 보인다. 값은 편집할 수 있지만 견본 안에서만 바뀌고 저장하지 않는다. 배열 머리의 펼침 화살표는 caret 아이콘(UE TreeArrow), 더하기·비우기는 Plus·Delete 아이콘이다.

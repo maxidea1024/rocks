@@ -108,7 +108,7 @@ struct RenderMaterial {
     Array<float> constants;
     RenderMaterialVerdict verdict = RenderMaterialVerdict::Wait;
     RenderMaterialReason reason = RenderMaterialReason::NoContext;
-    // 판정·렌더 상태·상수가 바뀔 때마다 오른다(관찰 — 시험).
+    // 판정·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(렌더러 GPU 자원이 이 값으로 다시 만든다).
     uint64 revision = 0;
 };
 
@@ -177,7 +177,9 @@ public:
 private:
     bool IsLive(RenderMaterialId id) const noexcept;
     // 머티리얼 하나를 다시 판정한다(판정·렌더 상태·상수가 바뀌면 Changed에 넣는다).
-    void Evaluate(uint32 row) noexcept;
+    // texturesChanged면 판정·상수가 같아도 revision을 올린다(텍스처 교체 — GPU 자원이 새 텍스처를
+    // 묶어야 한다).
+    void Evaluate(uint32 row, bool texturesChanged = false) noexcept;
     void SetVerdict(uint32 row, RenderMaterialVerdict verdict,
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,

@@ -141,6 +141,12 @@ Result<AudioEffectHandle> AudioMixer::AcquireEffect(UniquePtr<AudioEffect> effec
         return Result<AudioEffectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // convolution은 분할 맞추기가 블록 크기에 묶여 있어 믹서 블록과 같아야 한다(3.56.3절).
+    if (effect->Kind() == AudioEffectKind::Convolution &&
+        effect->MaxFrames() != config_.blockFrames) {
+        return Result<AudioEffectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const uint32 wanted = effect->InputChannelOverride();
     if (wanted != 0 && wanted != outputs && wanted != StereoChannels) {
         return Result<AudioEffectHandle>::Failure(ErrorCode::InvalidArgument);
@@ -415,7 +421,17 @@ void AudioMixer::WritePlanEffects(BusPlan& plan, Span<const AudioBusLink> links,
     const auto write = [&](uint32 slot, const AudioBusEffects& effects) noexcept {
         plan.chainCount[slot] = effects.chainCount;
         plan.autoDisable[slot] = effects.autoDisable ? 1 : 0;
-        plan.autoDisableFrames[slot] = effects.autoDisableFrames;
+        // 자동 비활성 판정은 체인 효과 꼬리(convolution IR 길이)보다 짧지 않다(3.56.2절).
+        uint32 disableFrames = effects.autoDisableFrames;
+        for (uint32 c = 0; c < effects.chainCount; ++c) {
+            const AudioBusEffectChain& source = effects.chains[c];
+            for (uint32 e = 0; e < source.effectCount; ++e) {
+                const uint32 tail = controlEffects_[source.effects[e].index].effect->TailFrames();
+                disableFrames = tail > disableFrames ? tail : disableFrames;
+            }
+        }
+
+        plan.autoDisableFrames[slot] = disableFrames;
         for (uint32 c = 0; c < effects.chainCount; ++c) {
             const AudioBusEffectChain& source = effects.chains[c];
             PlanChain& target = plan.chains[static_cast<usize>(slot) * MaxBusEffectChains + c];
@@ -643,10 +659,17 @@ void AudioMixer::RunBusEffects(uint32 slot, const BusPlan& plan, RtBus& bus,
             continue;
         }
 
-        // 다 줄어든 체인(현재·목표 0)은 돌리지 않는다(UE 기본 체인 — 상태는 남는다).
+        // 다 줄어든 체인(현재·목표 0)은 돌리지 않는다(UE 기본 체인). 다시 돌 때 효과 상태를 지운다
+        // (얼어 있던 지연선이 옛 꼬리를 내지 않게 — 3.56.2절, UE는 옛 꼬리가 난다).
         const float start = state.fade.Current();
         if (start == 0.0f && state.fade.Target() == 0.0f) {
+            state.idle = true;
             continue;
+        }
+
+        if (state.idle) {
+            state.idle = false;
+            ResetChainEffects(chain);
         }
 
         bool chainProcessed = false;
@@ -672,6 +695,14 @@ void AudioMixer::RunBusEffects(uint32 slot, const BusPlan& plan, RtBus& bus,
 
     // 체인이 있으면 wet을 건다(UE — 효과를 돌리지 않았어도).
     bus.wet.Apply(x);
+}
+
+void AudioMixer::ResetChainEffects(const PlanChain& chain) noexcept {
+    for (uint32 e = 0; e < chain.effectCount; ++e) {
+        chain.effects[e]->Reset();
+    }
+
+    counters_.effectResets += chain.effectCount;
 }
 
 void AudioMixer::PublishBusMeter(uint32 slot, const RtBus& bus, const PlanarView* output) noexcept {
