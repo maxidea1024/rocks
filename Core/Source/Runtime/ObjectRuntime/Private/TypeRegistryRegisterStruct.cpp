@@ -193,6 +193,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
         schema.subobjectAttachField != Guid{} || (schema.flags & ~KnownStructFlags) != 0 ||
         ops.size == 0 || ops.alignment == 0 || (ops.alignment & (ops.alignment - 1)) != 0 ||
         !ops.nativeType || !ops.construct || !ops.destroy ||
+        (ops.constructWith != nullptr && ops.construct != &detail::ConstructWithoutContext) ||
         ops.fields.Size() != schema.fields.Size() ||
         !StringView(schema.name.Data(), schema.name.Size()).ValidateUtf8() ||
         (schema.toolName.Size() != 0 && !IsTypeToolName(schema.toolName))) {
@@ -281,7 +282,8 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     }
 
     detail::EditorMetaBlockLayout fieldEditorBlock = fieldEditorChecked.Value();
-    auto typeEditorChecked = detail::ValidateTypeEditorMeta(schema.editor);
+    auto typeEditorChecked =
+        detail::ValidateTypeEditorMeta(schema.editor, schema.name, schema.flags, true);
     if (!typeEditorChecked) {
         return Result<TypeRegistrationToken>::Failure(typeEditorChecked.Error());
     }
@@ -496,6 +498,8 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     record->structOps.alignment = ops.alignment;
     record->structOps.nativeType = ops.nativeType;
     record->structOps.construct = ops.construct;
+    record->structOps.constructWith = ops.constructWith;
+    record->structOps.constructContext = ops.constructContext;
     record->structOps.destroy = ops.destroy;
     record->structOps.trace = ops.trace;
     record->structOps.migrate = ops.migrate;

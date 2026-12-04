@@ -32,6 +32,8 @@
 | LD26 | 노드에 패턴 표지: 코드·에셋 문구와 번역은 패턴, Invariant·메타데이터는 글자 그대로 | 패턴 규칙 하나, `{`가 든 고정 문구 표시 가능(2차 b-4) | 권장안 |
 | LD27 | 언어 태그는 비교에만 확장형(likely subtags) 사용, 폴더 이름은 프로젝트가 적은 태그. revision은 프로세스 전역 계수. UI는 Localization의 `TextContextProvider`만 앎 | 폴더 이름과 사슬 예가 맞음, 서비스가 여럿이어도 캐시가 맞음, UiFramework가 Engine 모듈에 의존하지 않음(2차 a-21·a-11·b-11) | 권장안 |
 | LD28 | 코드 문구 원문의 UTF-8은 컴파일 때가 아니라 첫 변환(intern) 때 검사하고 어기면 Fatal, 수집 도구도 본다. 메모 UTF-8은 수집 도구만 | 상수 평가기의 byte 루프가 `Loc` 1만 개에 약 4초를 더함(4.5절 측정), 잘못된 UTF-8은 `\x` 이스케이프로만 생김(소스 인코딩 오류는 컴파일러가 막음), 빌드 시간 최우선 | 권장안(측정 근거) |
+| LD29 | 따옴표는 ICU `DOUBLE_OPTIONAL` 그대로: `'`는 `{`·`}` 앞, plural·selectordinal 바로 아래에서는 `#` 앞에서만 인용을 시작한다. `|`는 특별하지 않다 | 번역자가 쓰는 도구(ICU 기반)와 결과가 같아야 함, ChoiceFormat은 받지 않음 | 권장안(5.2절 정정) |
+| LD30 | clang 바이트코드 상수 해석기(`-fexperimental-new-constant-interpreter`)는 쓰지 않는다(시도 후 되돌림) | consteval 검사 시간을 약 절반으로 줄이지만, clang 22.1.8이 평범한 코드(`StringTests.cpp:269`, `LoggerTests.cpp:390`)에서 접근 위반으로 죽음 — 어느 코드든 빌드를 막을 수 있음. 새 clang 판에서 같은 파일로 다시 시험 | 사용자 결정(켬, 2026-12-04) → 검증 실패로 되돌림 |
 
 ### 12.1 버린 안
 

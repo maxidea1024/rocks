@@ -115,16 +115,17 @@ consteval TextLiteral Invariant(const char (&source)[SourceBytes]);
 | 원문 UTF-8 | 유효해야 함 — **컴파일 때가 아니라 첫 변환 때 검사(Fatal)**, 수집 도구도 본다(LD28) |
 | 원문 NUL | 없어야 함(내장 strlen `platform::CStringLength`로 비교 — 해석 루프 없음) |
 | 원문 길이 | `MaxTextLiteralBytes` 4096(실행 중 값의 상한 `MaxTextSourceBytes` 16 MiB와 다른 상수) |
-| 원문 서식 문법 | 5.2절 문법(인자가 없어도 검사 — 5.2절 "모든 문구는 패턴"), 중첩 깊이 `MaxTextFormatDepth` 8 |
+| 원문 서식 문법 | 5.2절 문법(인자가 없어도 검사 — 5.2절 "모든 문구는 패턴"), 중첩 깊이 `MaxTextFormatDepth` 8. 표지 함수 `detail::LocError_Pattern*`(오류 종류마다 하나, 인자는 원문 byte 위치) |
 | 메모 | `MaxTextNoteBytes` 512(길이만 — UTF-8은 수집 도구가 본다, 메모는 실행 파일에 남지 않는다) |
-| 글자 수 한도 | `maxChars`가 0이 아니면 원문 글자 수(코드포인트, 서식 문법 제외) 이하, `MaxTextMaxChars` 4096 이하 |
+| 글자 수 한도 | `maxChars`가 0이 아니면 원문 글자 수(코드포인트, 서식 문법 제외 — 선택 인자는 가장 긴 case, 인용 `''`는 한 글자) 이하(`detail::LocError_SourceLongerThanMaxChars`), `MaxTextMaxChars` 4096 이하 |
 | `Invariant` 원문 | 비어 있지 않음·NUL 없음·길이(UTF-8은 첫 변환 때). 서식 문법 검사 없음(글자 그대로 — 5.2절) |
 | 변수·조립한 문자열 | 인자 타입이 문자 배열 참조이고 `consteval`이라 상수가 아니면 거부 |
 
 - 서식 문법 파서는 constexpr 구현 하나를 consteval 검사·실행 중 해석·`LocalizationTools`·SparksCompiler가 같이 쓴다(파서가 갈라지지 않게, golden 말뭉치 공유).
 - constexpr 문자 배열 변수(`Loc(kKey, kSource)`)는 컴파일은 되지만 수집 도구가 읽지 못한다. 수집 도구가 리터럴이 아닌 인자를 파일·행과 함께 오류로 보고한다(7.3절). 정책은 "`Loc`의 인자는 문자열 리터럴을 직접 쓴다"이다.
 - 표지 함수 이름은 `detail::LocError_EmptyKey`·`LocError_KeyEmptySegment(byte)`·`LocError_KeyInvalidCharacter(byte)`·`LocError_EmptySource`·`LocError_SourceContainsNul(byte)`·`LocError_NoteTooLong`·`LocError_MaxCharsTooLarge`·`LocError_NotNullTerminated`이고, 길이는 static_assert(`"Text key exceeds MaxTextKeyBytes"`·`"Text source exceeds MaxTextLiteralBytes"`)다. 음성 컴파일 시험은 Rocks.ToolTests `Native.LocCompilerContracts`다.
-- **컴파일 시간 측정(LZ1b, clang 22 `-fsyntax-only`, `Loc` 1만 개 TU, 원문 약 70 byte)**: 원문 UTF-8·NUL을 byte 루프로 보던 첫 구현은 4.3초(검사 없는 기준 0.3초 — `Loc` 하나에 약 0.4 ms)였다. 템플릿 인스턴스화는 비용이 거의 없고(검사 없는 consteval 템플릿 0.38초), 상수 평가기의 루프 한 바퀴가 약 1.4 µs라 원문 byte 수에 비례했다. 원문을 훑지 않게 바꾼 뒤(UTF-8은 첫 변환, NUL은 내장 strlen) 0.55초(기준 0.14초 — `Loc` 하나에 약 40 µs, 남은 비용은 키 문법 루프)다. 최대 길이 원문(4096 byte)·키(128 byte)는 기본 constexpr 단계 한도 안에서 통과한다. LZ1c의 서식 문법 검사도 같은 이유로 `{`·`}`·`'`가 없는 원문은 훑지 않는 길을 둔다.
+- **컴파일 시간 측정(LZ1b, clang 22 `-fsyntax-only`, `Loc` 1만 개 TU, 원문 약 70 byte)**: 원문 UTF-8·NUL을 byte 루프로 보던 첫 구현은 4.3초(검사 없는 기준 0.3초 — `Loc` 하나에 약 0.4 ms)였다. 템플릿 인스턴스화는 비용이 거의 없고(검사 없는 consteval 템플릿 0.38초), 상수 평가기의 루프 한 바퀴가 약 1.4 µs라 원문 byte 수에 비례했다. 원문을 훑지 않게 바꾼 뒤(UTF-8은 첫 변환, NUL은 내장 strlen) 0.55초(기준 0.14초 — `Loc` 하나에 약 40 µs, 남은 비용은 키 문법 루프)다. 최대 길이 원문(4096 byte)·키(128 byte)는 기본 constexpr 단계 한도 안에서 통과한다. LZ1c의 서식 문법 검사도 같은 이유로 `{`·`}`가 없는 원문은 훑지 않는다(내장 memchr — `platform::FindByte`, `'`만 있는 원문은 문법 오류가 있을 수 없다).
+- **서식 검사 컴파일 시간(LZ1c, 같은 조건, 기준 약 0.2–0.3초)**: 원문을 파서로 읽는 첫 구현은 `{Name}` 하나 든 원문 1만 개 3.7초, plural 원문 1만 개 8.2초였다. clang 상수 평가기는 루프 한 바퀴와 함께, 초기화하지 않은 배열도 칸마다 값을 만들어 인자 64칸·case 32칸 배열이 `Loc`마다 비쌌다(배열을 4칸으로 줄인 실험에서 1.27초·2.76초). 그래서 (1) 글자 구간은 다음 문법 문자까지 memchr로 건너뛰고, (2) 글자 수는 `maxChars`가 있을 때만 세고, (3) 컴파일 때 검사(`ValidateTextPattern`)는 작은 칸(인자 4·case 6)으로 먼저 읽고 칸이 차면 전체 칸으로 다시 읽는다. 결과는 인자 없는 원문 약 0.7초, `{Name}` 원문 약 1.4초, plural 원문 약 3초(1만 개)다. clang의 새 상수 해석기(`-fexperimental-new-constant-interpreter`, 바이트코드 해석기)는 같은 파일을 절반쯤으로 줄인다. 사용자 결정(2026-12-04)으로 모든 C++ 번역 단위에 켜 보았으나, clang 22.1.8이 평범한 시험 코드에서 접근 위반(0xC0000005)으로 죽었다(`Core/Tests/StringTests.cpp:269` `value.SliceBytes(0, value.ByteCount()) == value`, `Core/Tests/LoggerTests.cpp:390` `graphics.Matches(LogGraphics) && ...` — `if` 조건을 상수로 접어 보는 중 바이트코드 해석기 안). 어느 코드에서든 컴파일러가 죽을 수 있어 되돌렸다(LD30). 새 clang 판으로 올릴 때 같은 두 파일로 다시 시험한다.
 - 컴파일 시간: LZ1 완료 조건에 측정을 넣는다(`Loc` 1만 개 TU의 컴파일 시간, clang `-fconstexpr-steps`·MSVC `/constexpr:steps` 기본값 안에서 최대 길이 원문이 통과하는지). 빌드 시간은 최우선 과제이므로 측정값이 크면 파서를 먼저 줄인다.
 
 ### 4.6 인자
@@ -157,6 +158,10 @@ struct TextArgument {
 - `IsCharType`(구현 이름 `detail::IsTextCharType`)은 Localization 안에 둔다(`char`·`wchar_t`·`char8_t`·`char16_t`·`char32_t` — Base에 없음).
 - 번역문은 원문 이름의 부분집합만 쓸 수 있다. 이는 들어오는 문(7.9절)이 막는다.
 - 지금 `Text::Format`의 "쓰지 않는 인자 허용" 규칙은 원문 기준으로 거부로 바꾼다.
+- **구현(LZ1c)** — `Localization/Private/TextFormatCheck.cpp`:
+  - pattern은 원문을 가진 Text(Localized·Invariant)여야 한다(아니면 Fatal). intern한 Loc은 intern 때 모아 둔 인자 목록을, 그 밖은 `Format` 때 원문을 읽는다.
+  - "코드 문구"는 intern 노드(`Loc`·`Invariant`)와 Invariant·`FromValue` pattern이다. 불일치·문법 오류는 원인(키 또는 TextId, 빠진·남은·종류가 틀린 인자 이름)을 Error 로그로 남긴 뒤 Fatal이다. "데이터"(intern 아닌 Localized — 에셋)는 Error 로그 뒤 pattern 그대로를 돌려준다.
+  - 인자 이름 규칙은 PascalCase(`[A-Z][A-Za-z0-9]*`)다. 넘긴 값의 종류는 Text·코드 문구가 Text, 정수·실수가 Number다. `{Name}`·`josa` 자리는 어느 쪽이든 받는다.
 
 ### 4.7 지금 코드에서 바뀌는 것
 

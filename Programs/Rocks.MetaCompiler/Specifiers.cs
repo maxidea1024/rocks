@@ -7,6 +7,9 @@ namespace Rocks.MetaCompiler;
 // Docs/Design/ReflectionExtensions.ko.md 5.2절)이다.
 internal sealed record ClassSpec(bool Abstract, uint Version, bool WorldOnly, string ToolName = "")
 {
+    // 타입 편집 메타데이터(EditorMetadata 2.9절)다.
+    public TypeEditorSpec Editor { get; init; } = TypeEditorSpec.None;
+
     // 클래스 플래그 지정자다(리플렉션 B9h2 — Docs/Design/ReflectionExtensions.ko.md 9.2절): 저장 불가 클래스(Transient·Deprecated —
     // 상속된다)와 Within="…"(Outer가 그 클래스 또는 파생이어야 한다 — 철자는 Clang이 정규 이름으로 푼다).
     public bool Transient { get; init; }
@@ -52,6 +55,9 @@ internal sealed record InterfaceSpec(string ToolName, bool NativeOnly, bool Edit
 
 internal sealed record StructSpec(uint Version, string Binds, bool Atomic, string ToolName = "")
 {
+    // 타입 편집 메타데이터(표시 문자열만 — EditorMetadata 2.9절)다.
+    public TypeEditorSpec Editor { get; init; } = TypeEditorSpec.None;
+
     // 설정 struct 지정자 Settings(Branch="…", Section="…")다(Docs/Design/ConfigSystem.ko.md 7절). 둘 다 비어 있으면 설정 struct가 아니다.
     // 생성 GeneratedType이 SettingsSchema(Meta/SettingsSchema.h)를 더 낸다.
     public string SettingsBranch { get; init; } = "";
@@ -195,6 +201,9 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
 // Binds는 Core enum 미러가 결합하는 실제 enum의 C++ 철자다(CoreTypeBindings만 — 없으면 "", CurveData CV9).
 internal sealed record EnumSpec(string ToolPrefix, bool Flags, string Binds = "")
 {
+    // 타입 편집 메타데이터(표시 문자열만 — EditorMetadata 2.9절)다.
+    public TypeEditorSpec Editor { get; init; } = TypeEditorSpec.None;
+
     // Sparks 노출 지정자 ScriptType이다(enum은 자기 것만 본다 — Docs/Design/SparksBinding.ko.md B1).
     public bool ScriptType { get; init; }
 }
@@ -222,9 +231,10 @@ internal static class Specifiers
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "ScriptType" or "NotScriptType" or
-                "ScriptExtensible" or "NotScriptExtensible";
+                "ScriptExtensible" or "NotScriptExtensible" or "HiddenInPicker" or "NotPlaceable";
             bool number = key is "Version";
-            bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach";
+            bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach" or "DisplayName" or "Category" or "Help" ||
+                EditorSpecifiers.TypeListKeys.Contains(key);
             if ((!flag && !number && !label) || (flag && value is not null) || (number && value?.Number is null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported CLASS specifier/value {key}");
@@ -257,7 +267,8 @@ internal static class Specifiers
             SubobjectList = values.GetValueOrDefault("SubobjectList")?.Text ?? "",
             SubobjectRoot = values.GetValueOrDefault("SubobjectRoot")?.Text ?? "",
             SubobjectAttach = values.GetValueOrDefault("SubobjectAttach")?.Text ?? "",
-            Script = ScriptType(values, symbol, classes: true)
+            Script = ScriptType(values, symbol, classes: true),
+            Editor = TypeEditor(values, symbol)
         };
     }
 
@@ -300,7 +311,7 @@ internal static class Specifiers
         {
             bool flag = key is "Atomic" or "ScriptType" or "NotScriptType";
             bool number = key is "Version";
-            bool label = key is "Binds" or "Name";
+            bool label = key is "Binds" or "Name" or "DisplayName" or "Category" or "Help";
             bool group = key is "Settings";
             if ((!flag && !number && !label && !group) || (flag && value is not null) || (number && value?.Number is null) || (label && value?.Text is null) ||
                 (group && value?.Group is null))
@@ -321,7 +332,8 @@ internal static class Specifiers
         {
             SettingsBranch = branch,
             SettingsSection = section,
-            Script = ScriptType(values, symbol, classes: false)
+            Script = ScriptType(values, symbol, classes: false),
+            Editor = TypeEditor(values, symbol)
         };
     }
 
@@ -667,7 +679,7 @@ internal static class Specifiers
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Flags" or "ScriptType";
-            bool label = key is "ToolPrefix" or "Binds";
+            bool label = key is "ToolPrefix" or "Binds" or "DisplayName" or "Category" or "Help";
             if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported ENUM specifier/value {key}");
@@ -688,8 +700,15 @@ internal static class Specifiers
                 hint: "Write the real enum fully qualified from the global scope, e.g. Binds = \"rocks::InterpCurveMode\".");
         }
 
-        return new(prefix, values.ContainsKey("Flags"), binds) { ScriptType = values.ContainsKey("ScriptType") };
+        return new(prefix, values.ContainsKey("Flags"), binds) { ScriptType = values.ContainsKey("ScriptType"), Editor = TypeEditor(values, symbol) };
     }
+
+    // 타입 편집 지정자(EditorMetadata 2.9절)를 읽는다. 받는 키는 호출자의 지정자 표가 이미 걸렀다.
+    private static TypeEditorSpec TypeEditor(Dictionary<string, Value?> values, string symbol) =>
+        EditorSpecifiers.ParseType(
+            values.Where(pair => pair.Key is "DisplayName" or "Category" or "Help" || EditorSpecifiers.TypeListKeys.Contains(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value?.Text),
+            values.Keys.Where(key => key is "HiddenInPicker" or "NotPlaceable").ToHashSet(), symbol);
 
     public static EnumeratorSpec Enumerator(string text, string symbol, string name)
     {

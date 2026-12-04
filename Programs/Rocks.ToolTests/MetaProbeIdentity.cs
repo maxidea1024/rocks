@@ -82,12 +82,12 @@ internal static class MetaProbeIdentity
     private static readonly string[] EditorMetaTypes = ["probe::Entry", "probe::Pack"];
 
     private static readonly string[] EditorMetaFunctions =
-        ["probe::Value::Choices", "probe::Value::Ready", "probe::Value::Impure", "probe::Value::Global"];
+        ["probe::Value::Choices", "probe::Value::Ready", "probe::Value::Impure", "probe::Value::Global", "probe::Value::Edited"];
 
     private static readonly string[] EditorMetaFields =
         ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b", "probe::Pack::rank",
          "probe::Pack::inner", "probe::Pack::on", "probe::Pack::gate", "probe::Value::on", "probe::Value::small", "probe::Value::ratio",
-         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate"];
+         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Root::value"];
 
     public static void Create(string path)
     {

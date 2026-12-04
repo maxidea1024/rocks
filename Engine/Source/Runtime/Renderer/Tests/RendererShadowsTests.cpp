@@ -1,3 +1,5 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <RenderBase/RenderLane.h>
@@ -7,6 +9,8 @@
 #include <Renderer/ShadowSetup.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
+#include <Platform/Fatal.h>
+#include <string.h>
 
 // RS3a 렌더러 그림자 프레임 시험이다(Docs/Design/Renderer 26.2–26.4절): 그림자 directional 하나
 // (priority 우선, 나머지 계수), view마다 CSM(분할 화면 두 view), 공유 local(spot 하나·point 면
@@ -54,6 +58,74 @@ RenderLightDesc Local(render::RenderLightKind kind, const Vec3d& position,
 
     return light;
 }
+
+// Warning 템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
+class TemplateCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 32;
+    static constexpr usize TextBytes = 192;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (count < MaxRecords) {
+            levels[count] = event.level;
+            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
+                                    ? event.messageTemplate.ByteCount()
+                                    : TextBytes - 1;
+            memcpy(templates[count], event.messageTemplate.Data(), bytes);
+            templates[count][bytes] = 0;
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 Count(LogLevel level, const char* text) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            matches += levels[index] == level && strcmp(templates[index], text) == 0 ? 1u : 0u;
+        }
+
+        return matches;
+    }
+
+    LogLevel levels[MaxRecords]{};
+    char templates[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+struct CapturedLogs {
+    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        if (!logs.Start() || !logs.AddSink(capture)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count(LogLevel level, const char* text) noexcept {
+        (void)logs.Pump();
+        return capture.Count(level, text);
+    }
+
+    SystemAllocator allocator;
+    TemplateCapture capture;
+    LogSystem logs;
+};
+
+constexpr const char* AtlasFullTemplate =
+    "Shadow atlas ({Size} texels) is full: {Demoted} shadows were drawn at a lower resolution and "
+    "{Dropped} lights are drawn without shadows";
 
 render::ViewDesc View(uint32 index, int32 x) noexcept {
     render::ViewDesc view;
@@ -234,6 +306,70 @@ TEST(RendererShadows_DemotionRecomputesBiasAndSnap) {
     }
 
     CHECK(lowered == shadows.atlas.demoted);
+}
+
+// atlas 생략(26.4절·17절 RS3 (b)): 최소 해상도 타일로도 넘치면 낮은 우선 point 면 묶음을 통째로
+// 생략하고, 생략된 광원의 광원 데이터 그림자 칸은 0이며, Warning은 값이 바뀔 때 한 번이다.
+TEST(RendererShadows_AtlasDropsLowestPriorityAndWarnsOnce) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    // 1024 atlas에 256 타일(안쪽 248) 열여섯 — point 넷(면 스물넷)은 둘만 들어간다.
+    desc.shadows.atlasMaxSize = render::ShadowAtlasMinSize;
+    desc.shadows.minResolution = 256 - 2 * render::ShadowBorder;
+    render::Renderer renderer(allocator, desc);
+    const RenderLightAdd adds[] = {
+        {Light(0), Local(render::RenderLightKind::Point, Vec3d(200.0, 0.0, 0.0), true)},
+        {Light(1), Local(render::RenderLightKind::Point, Vec3d(300.0, 60.0, 0.0), true)},
+        {Light(2), Local(render::RenderLightKind::Point, Vec3d(400.0, -60.0, 0.0), true)},
+        {Light(3), Local(render::RenderLightKind::Point, Vec3d(500.0, 0.0, 60.0), true)}};
+    const render::ViewDesc views[] = {View(0, 0)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{25, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    REQUIRE(shadows.views.Size() == 4u * render::ShadowPointFaceCount);
+    CHECK(shadows.atlas.size == render::ShadowAtlasMinSize && shadows.atlas.dropped == 2);
+    uint32 placedFaces = 0;
+    for (const render::ShadowViewSetup& setup : shadows.views) {
+        placedFaces += setup.placed ? 1u : 0u;
+    }
+
+    CHECK(placedFaces == 2u * render::ShadowPointFaceCount);
+    // 생략된 광원(목록 뒤 둘)의 광원 데이터 그림자 칸은 배치되지 않은 면 여섯을 가리키고, 셰이더는
+    // 전이 배율 0으로 빛을 준다(26.7절). 데이터 칸의 전이 배율이 모두 0이다.
+    const render::RenderViewResult& view = renderer.Views()[0];
+    for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
+        const shader::ShaderFloat4 cell =
+            view.lightGrid.forwardLightData[index * render::ForwardLightFloat4Count + 6];
+        bool anyPlaced = false;
+        for (const render::ShadowViewSetup& setup : shadows.views) {
+            anyPlaced = anyPlaced || (setup.lightRow == view.lights.local[index] && setup.placed);
+        }
+
+        if (anyPlaced) {
+            continue;
+        }
+
+        REQUIRE(cell.y == static_cast<float>(render::ShadowPointFaceCount));
+        for (uint32 face = 0; face < render::ShadowPointFaceCount; ++face) {
+            const usize at = static_cast<usize>(cell.x) + face * render::ShadowViewFloat4Count + 6;
+            CHECK(view.lightGrid.forwardLightData[at].w == 0.0f);
+        }
+    }
+
+    CHECK(logs.Count(LogLevel::Warning, AtlasFullTemplate) == 1);
+    // 같은 장면을 다시 적용하면 수가 같아 Warning이 다시 나지 않는다.
+    render::RendererFramePacket again;
+    again.scene = packet.scene;
+    again.views = views;
+    REQUIRE(renderer.ApplyFrame(again, renderer.FrameNumber() + 1));
+    CHECK(renderer.Shadows().atlas.dropped == 2);
+    CHECK(logs.Count(LogLevel::Warning, AtlasFullTemplate) == 1);
 }
 
 } // namespace renderer_shadows_tests_file

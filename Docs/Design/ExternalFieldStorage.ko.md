@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 20 · 상태: XF1–XF9 구현, XF10 설계
+기준일: 2026-12-02 · 개정 21 · 상태: XF1–XF9 구현, XF10 설계
 
 ## 개정 이력
 
+- 개정 21(2026-12-04): XF-D22 생성 문맥 구현(22절 — ScriptRuntime f8e3a).
 - 개정 20(2026-12-04): XF10 설계 리뷰 반영(21절 — 재배치 계약, 직접 construct 호출 막기, 값 연산 사본, size·정렬 신고, Atomic 아님, native 키).
 - 개정 19(2026-12-04): XF10 설계(21절 — C++ 형식 없는 런타임 struct: 생성 문맥, 자기 서술 저장소, 기본 이미지).
 - 개정 18(2026-12-04): XF9 구현(20절).
@@ -355,3 +356,10 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - **native 키:** 배치 기록 주소(enum과 같은 방식 — 등록된 동안 산다).
   - **강한 참조 없음:** weak 멤버만(XF-D5) — `ContainsStrongReference`는 거짓이다.
   - **메모리(기록):** 멤버당 `ErasedSlot` 하나(대략 64 byte). 측정 뒤 압축을 검토한다.
+
+## 22. 구현(XF10 — f8e3a 생성 문맥)
+
+- `RuntimeStructOps`·`RuntimeValueOps` 끝에 `constructWith`·`constructContext`(값 표 상수의 위치 초기화와 맞게 끝에 둔다), `detail::ConstructValue(ops, storage, allocator)`(두 표 모두 받는 템플릿), `detail::ConstructWithoutContext`(Fatal — constructWith가 있는 struct의 construct 자리). 등록(`RegisterStruct`)은 constructWith가 있으면 construct가 그 Fatal 함수인지 보고 레코드로 두 칸을 옮긴다, `StructValueOps`(XF6 값 연산 사본)도 옮긴다.
+- 교체한 struct·값 생성: Core — 형식 지움 배열(성장·끝 넣기·자리 넣기·지울 원소 붙잡기), 형식 지움 Map struct 값, 형식 지움 Optional<struct> Emplace, 객체 밖 상자(ExternalBox), 분리 상자(DetachedValue 셋), InstancedStruct(둘), struct 멤버 codec 관찰 임시 값, StructRecord, ReflectionText 대입; Engine — AssetDatabase import 값, NodeGraphTools 레코드 텍스트, ScriptHost struct 기본값 그림. 그대로 둔 것: 클래스 객체 생성(`RuntimeTypeOps::construct` — 객체), 함수 호출 칸(`FunctionOps`), `StructElementOps`(참조 struct 원소 — C++ struct만, 런타임 struct는 강한 참조가 없어 오지 않는다), C++ 정적 `ValueOpsOf<T>`(이벤트·함수 묶기).
+- 시험 `ConstructContext_RuntimeStructCarriesContext`(construct가 Fatal 함수가 아니면 등록 거부, 레코드·값 연산 사본이 문맥을 옮기고 ConstructValue가 문맥으로 만든다 — 형식 지움 배열 기본 원소·성장, Optional<struct> Emplace, Map struct 칸 포함). Foundation 전체·Engine Script·Asset·NodeGraph·Sparks 시험 통과.
+- 리뷰 반영: UnrealExchange 머티리얼 그래프의 등록 struct 생성도 교체했고, 직접 construct 호출은 policy 검사 `struct-construct-calls`(PolicyChecks.StructConstructCalls — 허용 목록: RuntimeTypeOps.h 자신, 클래스 객체 생성 둘, 함수 frame, StructElementOps 둘, C++ ValueOpsOf 둘 — 이유와 함께)가 막는다. `constructWith`가 있고 `constructContext`가 null인 등록은 받는다(문맥 없이도 되는 런타임 생성 — 등록은 construct가 Fatal 함수인지만 본다). 남은 시험: InstancedStruct·StructRecord decode의 빠진 멤버·분리 상자 대상·TextAssignments 상자가 문맥으로 만드는지(f8e3c 런타임 struct로).

@@ -74,5 +74,23 @@ extern const SoundNodeType ArrayShuffleNode;
 // f6a1 오실레이터·LFO(3.57.36절).
 extern const SoundNodeType OscillatorNode;
 extern const SoundNodeType LfoNode;
+// f6a2 잡음·Envelope Follower(3.57.37절).
+extern const SoundNodeType NoiseNode;
+extern const SoundNodeType LfNoiseNode;
+extern const SoundNodeType PerlinNoiseNode;
+extern const SoundNodeType EnvelopeFollowerNode;
+// f6a3 Super Oscillator·Additive Synth(3.57.38절).
+extern const SoundNodeType SuperOscillatorNode;
+extern const SoundNodeType AdditiveSynthNode;
+// f6b1 필터(3.57.39절).
+extern const SoundNodeType OnePoleLowPassNode;
+extern const SoundNodeType OnePoleHighPassNode;
+extern const SoundNodeType BiquadFilterNode;
+extern const SoundNodeType StateVariableFilterNode;
+extern const SoundNodeType LadderFilterNode;
+extern const SoundNodeType QToBandwidthNode;
+// f6b2 Dynamic Filter·Band Splitter(3.57.39절).
+extern const SoundNodeType DynamicFilterNode;
+extern const SoundNodeType BandSplitterNode;
 
 } // namespace rocks::soundgraph::nodes

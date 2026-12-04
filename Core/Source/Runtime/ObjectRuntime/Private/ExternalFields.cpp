@@ -50,7 +50,7 @@ public:
             heap_ = true;
         }
 
-        ops_.construct(value_, allocator_);
+        ConstructValue(ops_, value_, allocator_);
         return Result<void*>::Success(value_);
     }
 

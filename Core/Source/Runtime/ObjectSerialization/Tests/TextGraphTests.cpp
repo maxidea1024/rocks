@@ -359,9 +359,9 @@ TEST(TextGraph_UnsupportedHistoriesAndSourceLimit) {
             CHECK(!integer && integer.Error() == ErrorCode::Unsupported);
 
             With(objects, holder.Handle(), [&](TextFieldHolder& value) noexcept {
-                Text pattern = MakeInvariant(owner, "{n}");
+                Text pattern = MakeInvariant(owner, "{N}");
                 Text argument = MakeInvariant(owner, "x");
-                const TextArgument arguments[] = {{"n", argument}};
+                const TextArgument arguments[] = {{"N", argument}};
                 Text formatted = Text::Format(pattern, arguments);
                 value.title.Reset();
                 REQUIRE(value.lines.TryPushBack(Move(formatted)));

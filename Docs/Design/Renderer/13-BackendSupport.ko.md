@@ -26,7 +26,7 @@
 | 비교 샘플러(PCF) | ○ | ○ | ○ | ○ | ○ | SX13, RenderBase 9.6절 |
 | Forward+ MSAA 2·4 | △ | △ | △ | △ | △ | 형식별 `Multisample` 능력(PixelFormat 7절) |
 | VS layer·viewport 출력(point atlas 한 번 그리기는 viewport, 후속) | ○(D3D12는 늘 된다) | △(OPTIONS3, D3D11 형식 포함은 SH5) | △(`VK_EXT_shader_viewport_index_layer`, viewport는 `multiViewport`) | 미확인 | ×(ES core에 없고 `GL_NV_viewport_array2` 확장만, Rocks는 쓰지 않음) | 셰이더 시스템 7.2절 7항·결정 12 |
-| 깊이 clamp(CSM pancaking) | ○ | ○ | △(`depthClamp` 기능) | 미확인 | 미확인(ES 3.2 core 여부·확장 미확인) | RQ5. D3D는 rasterizer depth clip 끄기. 없는 backend는 셰이더에서 깊이를 clamp하는 공개 대체(9.2절) |
+| 깊이 clamp(CSM pancaking) | 셰이더 | 셰이더 | 셰이더 | 셰이더 | 셰이더 | 모든 backend가 그림자 depth PS의 `SV_Depth` clamp(근평면 뒤 caster는 깊이 0 — UE와 같다, 26.6절)로 하고 장치 depth clip·`depthClamp` 기능에 기대지 않는다(RQ5의 깊이 clamp는 그림자에 필요 없다 — 개정 71) |
 | indirect draw·dispatch | ○ | ○ | ○ | ○ | ○(단일 draw, multi-draw는 확장) | RQ3. GLES 3.1 `glDrawElementsIndirect` |
 | async compute(RG4) | △ | × | △ | △ | × | RenderBase RG4, 계획 11.5절 |
 | framebuffer fetch·subpass(GLES deferred 1-pass) | — | — | △(GX13) | 미확인 | △(확장, GX13) | RenderBase GX13 |

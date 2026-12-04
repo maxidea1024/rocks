@@ -121,3 +121,13 @@ L0:
     b3 = NEW.COLLECTION Set()    ; 8:5
     SETF r0.Probe.Names, b3    ; 8:5
     RETURN    ; 41:1
+
+function Label.$default()
+  b0: string
+  s1: int [I64]
+  b2: Label
+L0:
+    b0 = LOADSTR.PIECE ""    ; 1:1
+    s1 = LOADINT 0    ; 1:1
+    b2 = NEW Label(Words: b0, Count: s1)    ; 1:1
+    RETURN b2    ; 1:1

@@ -71,7 +71,13 @@ internal static class LocCompilerTests
                 "inline constexpr TextLiteral FromArrays = Loc(Key, \"Value\");\n" +
                 "static_assert(Save.Key() == rocks::StringView(\"Shell.Save\") && Cross.IsInvariant());\n" +
                 "inline constexpr TextLiteral Broken = Loc(\"A.B\", \"x\\xFF\");\n" +
-                "inline rocks::Text Use() noexcept { return Loc(\"Use.Inside\", \"Inside\"); }\n";
+                "inline rocks::Text Use() noexcept { return Loc(\"Use.Inside\", \"Inside\"); }\n" +
+                // 서식 문법(5.2절)·인용·글자 수 한도와 딱 맞는 maxChars(서식 자리를 뺀 가장 긴 case)·Invariant의 중괄호.
+                "inline constexpr TextLiteral Plural = Loc(\"Shell.Items\", \"{Count, plural, =0 {none} one {# item} other {# items}}\");\n" +
+                "inline constexpr TextLiteral Nested = Loc(\"Shell.Who\", \"{N, plural, other {{G, select, f {her} other {their}}}}\");\n" +
+                "inline constexpr TextLiteral Quoted = Loc(\"Shell.Quote\", \"'{'x'}' it''s Don't\");\n" +
+                "inline constexpr TextLiteral Fits = Loc(\"Shell.Fits\", \"{N, plural, one {ab} other {abc}}\", {.maxChars = 3});\n" +
+                "inline constexpr TextLiteral Brace = Invariant(\"{not a pattern\");\n";
 
             (string Name, string Source, string Diagnostic)[] rejected =
             [
@@ -88,6 +94,37 @@ internal static class LocCompilerTests
                 ("source_length", Constant($"Loc(\"A.B\", \"{new string('s', 4097)}\")"), "Text source exceeds MaxTextLiteralBytes"),
                 ("note_length", Constant($"Loc(\"A.B\", \"x\", {{.note = \"{new string('n', 513)}\"}})"), "LocError_NoteTooLong"),
                 ("max_chars", Constant("Loc(\"A.B\", \"x\", {.maxChars = 4097})"), "LocError_MaxCharsTooLarge"),
+                ("max_chars_short", Constant("Loc(\"A.B\", \"Hello\", {.maxChars = 4})"), "LocError_SourceLongerThanMaxChars"),
+                ("max_chars_case", Constant("Loc(\"A.B\", \"{N, plural, one {ab} other {abcd}}\", {.maxChars = 3})"),
+                    "LocError_SourceLongerThanMaxChars"),
+                // 서식 문법 오류는 표지 함수 이름으로 드러난다(파서는 TextPattern.h 하나 — 위치는 인자로).
+                ("pattern_close", Constant("Loc(\"A.B\", \"a}\")"), "LocError_PatternUnmatchedCloseBrace"),
+                ("pattern_unclosed", Constant("Loc(\"A.B\", \"{Name\")"), "LocError_PatternUnclosedArgument"),
+                ("pattern_name", Constant("Loc(\"A.B\", \"{name}\")"), "LocError_PatternInvalidArgumentName"),
+                ("pattern_escape", Constant("Loc(\"A.B\", \"{{x}}\")"), "LocError_PatternInvalidArgumentName"),
+                ("pattern_type", Constant("Loc(\"A.B\", \"{N, date}\")"), "LocError_PatternUnknownArgumentType"),
+                ("pattern_number", Constant("Loc(\"A.B\", \"{N, number, percent}\")"), "LocError_PatternInvalidNumberStyle"),
+                ("pattern_selector", Constant("Loc(\"A.B\", \"{N, plural, single {a} other {b}}\")"), "LocError_PatternInvalidSelector"),
+                ("pattern_duplicate", Constant("Loc(\"A.B\", \"{N, plural, one {a} one {b} other {c}}\")"), "LocError_PatternDuplicateSelector"),
+                ("pattern_other", Constant("Loc(\"A.B\", \"{N, plural, one {a}}\")"), "LocError_PatternMissingOtherCase"),
+                ("pattern_case_body", Constant("Loc(\"A.B\", \"{N, plural, one a other {b}}\")"), "LocError_PatternMissingCaseBody"),
+                ("pattern_josa", Constant("Loc(\"A.B\", \"{N, josa, x}\")"), "LocError_PatternInvalidJosaParticle"),
+                ("pattern_conflict", Constant("Loc(\"A.B\", \"{N, plural, other {a}} {N, select, other {b}}\")"),
+                    "LocError_PatternConflictingArgumentKinds"),
+                ("pattern_syntax", Constant("Loc(\"A.B\", \"{N;}\")"), "LocError_PatternInvalidArgumentSyntax"),
+                ("pattern_unclosed_case", Constant("Loc(\"A.B\", \"{N, plural, other {a\")"), "LocError_PatternUnclosedCase"),
+                ("pattern_too_deep",
+                    Constant("Loc(\"A.B\", \"" + string.Concat(Enumerable.Repeat("{A, select, other {", 9)) + "x" +
+                        string.Concat(Enumerable.Repeat("}}", 9)) + "\")"),
+                    "LocError_PatternTooDeep"),
+                // 작은 칸(case 6·인자 4)을 넘겨 전체 칸으로 다시 읽는 길로만 닿는 오류다.
+                ("pattern_too_many_cases",
+                    Constant("Loc(\"A.B\", \"{N, select, " + string.Concat(Enumerable.Range(0, 33).Select(index => $"c{index} {{x}} ")) +
+                        "other {y}}\")"),
+                    "LocError_PatternTooManyCases"),
+                ("pattern_too_many_arguments",
+                    Constant("Loc(\"A.B\", \"" + string.Concat(Enumerable.Range(0, 65).Select(index => $"{{A{index}}}")) + "\")"),
+                    "LocError_PatternTooManyArguments"),
                 ("invariant_empty", Constant("Invariant(\"\")"), "LocError_EmptySource"),
                 ("invariant_nul", Constant("Invariant(\"a\\0b\")"), "LocError_SourceContainsNul"),
                 ("invariant_length", Constant($"Invariant(\"{new string('s', 4097)}\")"), "Text source exceeds MaxTextLiteralBytes"),

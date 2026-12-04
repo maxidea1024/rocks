@@ -179,6 +179,8 @@ struct IrFunction {
     uint32 symbol = 0;          // 함수 심볼(handler는 NoSymbol)
     uint32 owner = 0;           // 담은 class·struct 심볼(최상위 함수는 NoSymbol)
     uint32 self = NoIrRegister; // this 묶음(class 본문)
+    // 심볼 없는 함수의 반환 타입이다(struct 기본값 함수 `$default` — 심볼 있는 함수는 시그니처).
+    uint32 returnType = 0;
     Array<IrRegister> registers;
     Array<IrInstruction> instructions;
     Array<IrBlock> blocks;

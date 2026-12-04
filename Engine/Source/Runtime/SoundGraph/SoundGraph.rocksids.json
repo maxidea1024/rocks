@@ -248,6 +248,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundSuperOscillatorProperties::voices",
+      "id": "073b8d7db34e4e6ab8c723c0efc053fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundSuperOscillatorProperties::waveshape",
+      "id": "78c3e2c7349e410198646040736c0da9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundVariableProperties::arrayValue",
       "id": "4886dad0f5fa47859f3f7c488cfdc026",
       "aliases": [],
@@ -348,6 +362,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundPinValue",
       "id": "f60d259efa4a47ec8bbc8d289801de5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundSuperOscillatorProperties",
+      "id": "853749605983485eaeb1f5697940838d",
       "aliases": [],
       "retired": false
     },

@@ -56,7 +56,7 @@ public:
             return Result<void*>::Failure(memory.Error());
         }
 
-        ops_.construct(memory.Value(), allocator_);
+        ::rocks::detail::ConstructValue(ops_, memory.Value(), allocator_);
         memory_ = memory.Value();
         return Result<void*>::Success(memory_);
     }

@@ -115,6 +115,23 @@ UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetK
 
 UiToolkit 7.3 (c)·(e) 그대로다: CLASS·STRUCT·ENUM의 `DisplayName`·`Category`·`Help`, CLASS의 `HideCategories`·`ShowCategories`·`AutoExpandCategories`·`AutoCollapseCategories`·`PrioritizeCategories`(UE 병합 규칙 `Types/UhtClass.cs:919-941, 1349-1380`), `HiddenInPicker`(UE `HideDropdown`), `NotPlaceable`(WorldOnly 클래스, 상속). 상속하지 않는 것: `DisplayName`·`Category`·`Help`.
 
+CU1d 구현 결정:
+
+- **값 형식:** 범주 목록은 `;`로 이은 범주 경로(1.2절 범주 문법 — 빈 항목·중복 항목 오류), 전체 `MaxCategoryListBytes`(1024) 이하다. 위반은 RMC3418이다. `DisplayName`·`Help`는 1.2절 표시 문자열(RMC3404), `Category`는 범주 경로(RMC3405)다.
+- **위치:** 범주 목록 다섯과 `HiddenInPicker`·`NotPlaceable`은 CLASS만 받는다(STRUCT·ENUM에 쓰면 모르는 지정자 오류 RMC2000 — 지정자 표에 없다). `NotPlaceable`은 실효 WorldOnly(상속 포함) 클래스만이다(RMC3418).
+- **병합은 MetaCompiler가 한다.** UHT처럼 생성 시점에 부모의 병합된 목록과 합친 결과를 `TypeEditorMeta`에 싣는다(UE도 병합한 목록을 메타데이터에 넣는다 — `UhtClass.cs:935-941`). 규칙(UE 그대로):
+  - `HideCategories` = 자기 목록 뒤에 부모 목록. 자기 `ShowCategories` 항목이 그 안에 있으면 지운다.
+  - `ShowCategories` = 부모 목록에서 시작해, 자기 `ShowCategories` 항목 중 숨김 목록에 없고 상위 경로(`A|B|C`의 `A`, `A|B`)가 숨김 목록에 있는 것만 더한다(중복 없이).
+  - `AutoExpandCategories`·`AutoCollapseCategories` = 자기 목록에서 반대 목록 항목을 빼고, 부모 반대 목록에서도 자기 목록 항목을 뺀 뒤 부모 목록을 뒤에 붙인다.
+  - `PrioritizeCategories` = 자기 목록이 비었을 때만 부모 목록.
+  - `NotPlaceable`은 상속한다(UE `CLASS_Inherit`). `HiddenInPicker`는 상속하지 않는다(UE `CLASS_HideDropDown`은 상속 플래그가 아니다 — `CoreUObject/Public/UObject/ObjectMacros.h:292`).
+  - 지울 때 남은 항목 순서는 유지한다(UE `RemoveSwap`은 순서를 바꾸지만 숨김·펼침 목록은 집합이라 뜻이 같고, 결정적 출력을 위해 순서를 지킨다).
+  - 중복은 하나로 합친다. UE는 이전 UHT 호환으로 부모 목록의 중복을 남겨(`UhtClass.cs:1539`) 보임 하나가 사본 하나만 지우므로, 조부모·부모가 모두 숨긴 범주는 자식 보임으로 풀리지 않는다. Rocks는 보임 하나로 푼다.
+  - 뿌리 클래스(기반이 `rocks::Object`)도 빈 부모와 병합한다(UHT도 SuperClass 없이 병합을 돈다). 숨김에 없고 상위 경로도 숨겨지지 않아 아무것도 다시 보이지 않는 `ShowCategories` 항목은 오류다(RMC3418 — UE는 조용히 버린다).
+- **철자:** 범주 경로에는 `;`를 쓸 수 없다(목록 구분자 — 필드·타입 `Category`도, RMC3405). 범주 목록 대조는 대소문자를 구분하므로(UE는 FName이라 무시한다), 한 클래스의 필드 범주와 병합한 범주 목록의 경로(상위 마디 포함)가 대소문자만 다르면 오류다(RMC3405 — 숨김이 조용히 듣지 않는 것을 막는다). 한 모듈 안 타입 `Category`도 같다.
+- **모듈 사이:** descriptor 19가 클래스의 타입 편집 블록(병합된 목록·플래그와 표시 문자열)을 싣고, 파생 모듈이 부모 목록으로 쓴다.
+- **실행 병합 함수:** Sparks 클래스(1.7절)가 같은 규칙으로 병합하도록 ObjectRuntime `Object/EditorCategories.h`에 `MergeTypeCategories`(부모 블록 + 자기 목록 → 병합 목록, 고정 크기 출력)와 범주 목록 순회를 둔다. MetaCompiler 병합과 같은 사례 표로 시험한다.
+
 ### 2.10 미룸
 
 | UE 5.8 키(빈도) | 판단 |

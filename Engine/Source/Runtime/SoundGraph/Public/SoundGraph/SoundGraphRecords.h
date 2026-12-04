@@ -114,6 +114,16 @@ struct SoundArrayRandomProperties {
     ROCKS_PROPERTY() int32 sharedStateBehavior = 1;
 };
 
+// Super Oscillator 노드(Sound.SuperOscillator.*)의 속성이다(UE 생성자 핀 — voice 수 [1, 16], 모양
+// 0 Sine·1 Saw·2 Triangle·3 Square, 3.57.38절).
+ROCKS_STRUCT()
+struct SoundSuperOscillatorProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 voices = 3;
+    ROCKS_PROPERTY() int32 waveshape = 0;
+};
+
 // Delay 노드(Sound.Delay·Sound.Delay.Audio)의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time,
 // [0.001, 1000]으로 자른다).
 ROCKS_STRUCT()

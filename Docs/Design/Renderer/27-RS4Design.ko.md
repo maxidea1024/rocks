@@ -1,0 +1,97 @@
+# 렌더러(Renderer) 설계 — 27. RS4 설계(2단계 occlusion·GPU 인스턴스 culling·간접 draw)
+
+[목차](README.ko.md)
+
+## 27. RS4 설계 — 2단계 occlusion·GPU 인스턴스 culling·간접 draw
+
+17절 RS4 행(5.3절 V2–V4, 15.2절 "GPU가 만드는 간접 draw")의 구현 설계다. 2단계 구조(이전 HZB로 1차, 현재 HZB로 가려진 것 재검사)는 계획 11.4절의 요구로, UE 비 Nanite 인스턴스 culling(이전 HZB 한 번 — `InstanceCulling/BuildInstanceDrawCommands.usf:200–230`)에는 없고 Nanite의 main·post pass(`Nanite/NaniteCullingCommon.ush:642`)와 같은 꼴이다. 판정 식은 UE를 옮긴다. 개정 72(초안)·73(교차 검증 반영 — 중요 3·중간 4).
+
+### 27.1 나눔
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| RS4a | CPU 기반: HZB 판정 CPU 참조 함수(`Renderer/OcclusionCull.h`), view마다 occlusion 허용 판정, 그리기 항목마다 간접 인자 template와 간추리기 입력(항목 → 후보 번호·pass 묶음 비트), 단위 시험 | 판정 함수 시험(근평면 걸침·직전 화면 밖·한 texel·발자국 경계·mip 상한·직교·view 사각형 offset), 허용 표(처음·cut·크기 변경·prepass 끔·설정 끔), 인자 template = 지금 직접 draw 인자 |
+| RS4b | GPU: compute 셰이더 타입(판정·scan·쓰기·인자), `RendererGpu` pass 순서(27.4절), 간접 draw 기록, 직전 HZB import | 기존 self-test 전부 그대로 PASS(장면 색·깊이 bit 동일) |
+| RS4c | self-test: occlusion 장면(엔진 셰이더만 — GLES 포함), 시퀀스, 머티리얼 장면 D의 가려진 WPO·마스크 인스턴스 | 17절 RS4 (a)–(d), 27.8절 |
+
+### 27.2 지금 상태
+
+- V1(CPU frustum·거리)이 `RenderViewResult::visibleRows`를 만들고 `AppendInstanceBatches`가 pass마다(`batches` depth prepass, `materialDepthBatches`, `velocityBatches`, `baseBatches`) 그리기 항목 키로 묶어 `InstanceIndices`(GPU Scene 행 번호 목록, `R32Uint` typed SRV)의 범위를 정한다. 그리기는 묶음 section마다 직접 `DrawIndexed(indexCount, count, …)`이고 인스턴스 offset은 루트 상수(`MeshDrawConstants`)다.
+- GPU Scene 항목(21.7절)에 local bounds(중심·반 크기, float4 8–9)와 현재·이전 변환이 있다. view 상수에 `prevTranslatedWorldToClip`·`prevTranslatedWorldToClipNoJitter`가 있고 velocity가 이전 위치를 직전 카메라 기준으로 만든다(`GpuSceneRead.rsh:130`, `VelocityPass.rsf:30`).
+- HZB(furthest·closest, 22.9.1절)는 원점이 view 사각형 시작점이다(mip 0 texel (x, y)는 깊이 `viewRectMin + 2·(x, y)` — `BuildHzb.rsf:67–70`, UE `SceneTextureReductions.cpp:310–318`과 같다). 크기는 `HzbSizeFor`(renderSize를 2의 거듭제곱으로 올린 뒤 절반)이고 (장면, view)마다 export해 `ViewHistory`의 직전 HZB로 둔다(22.9.2절).
+- 장치: `DrawIndexedIndirect`(인자 20 byte), `ResourceAccess::IndirectArgs`, 버퍼 용도 `Indirect`(D3D11은 `DRAWINDIRECT_ARGS` misc flag — `D3D11Resources.cpp`), typed UAV `RWBuffer<uint>`·`ROCKS_IMAGE_FORMAT(r32ui)`(light grid가 쓴다). GLES 대상은 ES 3.2 context(RenderBase 4장)다.
+
+### 27.3 판정(UE 식)
+
+- **상자 투영.** 인스턴스 local bounds(중심 c, 반 크기 e)와 local → translated world 행렬로 UE `BoxCullFrustum`이다(`NaniteHZBCull.ush:444–541` 원근 — 모서리 여덟의 clip 좌표, `MinW`·`MaxW`, `MinZ = MaxW·M22 + M32`, `MaxZ = MinW·M22 + M32`, `w`가 0을 걸치면 화면 전체, 직교는 `:414–442`). 화면 옆 판정은 하지 않는다(V1이 했다 — UE도 occlusion 판정은 `bSkipFrustumCull`). 직교 여부는 단계마다 그 단계의 `viewToClip`으로 정한다(1차는 직전 — UE `bPrevIsOrtho`, `BuildInstanceDrawCommands.usf:206`). 퍼뮤테이션이 아니라 상수 분기다(투영 종류가 cut 없이 바뀌어도 같은 셰이더).
+- **보임 판정.** 근평면을 걸치면(`bCrossesNearPlane`) 보임이다(UE는 `!PrevCull.bCrossesNearPlane`일 때만 HZB를 본다). 아니면 `GetScreenRect`(`:76–108`, 발자국 4 — 픽셀 중심 덮음, HZB mip 0은 반 해상도 `>> 1`, `MipLevelForRect` `:40–74`), 깊이는 `RoundUpF16(RectMax.z)`(자기 가림 방지 — `BuildInstanceDrawCommands.usf:213`), `IsVisibleHZB(rect, 4×4)`(`:195–200` — furthest 4×4 min ≤ 상자 가장 가까운 깊이면 보임, reversed-Z). mip은 HZB mip 수 − 1로 자른다(UE는 `SampleLevel` clamp에 기댄다).
+- **HZB 판정 사각형은 view 상대 (0, 0, renderSize)다.** Rocks HZB 원점이 view 사각형 시작점이므로 `GetScreenRect`의 `ViewRect`에 절대 좌표(UE `HZBTestViewRect = PrevViewInfo.ViewRect`, `NaniteShared.cpp:408`)를 넣지 않는다. 1차는 직전 renderSize, 2차는 현재 renderSize다(허용 조건상 같다).
+- **HZB 읽기는 `Load`(명시 mip, mip 크기로 좌표 clamp)다.** UE `!COMPILER_SUPPORTS_GATHER_LOD_RED` 경로(`:128–152`)의 표본점과 같은 texel이고 샘플러가 없다 — GLES에서 `R32Float`는 필터링 불가 형식이라 샘플러 경로는 mip 필터까지 점 표본이어야 하는데, `Load`는 그 조건이 없다.
+- **Rocks 편차 하나.** 직전 화면 밖이던 상자(직전 rect가 겹치는 픽셀 중심이 없음 — `bOverlapsPixelCenter` 거짓)는 1차에서 보임이다. UE는 가장자리로 clamp한 사각형을 판정해 strafe로 막 들어온 물체를 가릴 수 있다 — Rocks는 2차가 되살리지만 1차에서 그리는 편이 재검사 일을 줄인다.
+- **1차(V2).** 직전 HZB, 이전 변환을 **직전 카메라 기준** translated로(velocity와 같은 공용 함수), `prevTranslatedWorldToClip`(jitter 포함 — HZB가 jitter된 깊이에서 나오므로 UE와 같다, RS6 전에는 jitter 없음)이다.
+- **2차(V4).** 1차 깊이로 만든 현재 HZB(V3), 현재 변환, `translatedWorldToClip`이다. 1차에서 보인 것은 다시 보지 않는다.
+- **판정하지 않고 늘 보임.** (가) WPO section이 있는 인스턴스(bounds 밖으로 움직일 수 있다 — UE는 `MaxWorldPositionOffsetDisplacement`로 bounds를 늘린다: 그 머티리얼 값이 생기면 RS-T11), (나) occlusion이 허용되지 않은 view(27.5절)의 모든 인스턴스.
+- **누락 0 근거.** 2차가 실제로 그린 1차 깊이의 HZB와 현재 변환으로 1차에서 가린 것 전부를 다시 보므로 1차 오차(직전 버림·새 인스턴스·순간 이동·삭제된 occluder)는 2차가 덮는다. 2차의 보수성: WPO 제외, PDO는 깊이를 멀게만 밀고 마스크는 깊이를 덜 쓰므로 HZB가 실제보다 앞서지 않고, furthest는 `RoundDownF16`·상자 깊이는 `RoundUpF16`, 근평면 걸침은 보임, po2 여백 texel은 view 가장자리 clamp 복제다.
+- CPU 참조 함수(`Renderer/OcclusionCull.h` — `OcclusionBoxCull`·`OcclusionScreenRect`·`OcclusionMipLevelForRect`·`IsVisibleHzbReference`)가 같은 식을 갖는다. self-test는 읽어 온 HZB로 GPU 판정과 비교한다(27.8절).
+
+### 27.4 프레임 흐름(view마다)
+
+| 순서 | pass | 입력 → 출력 |
+|---|---|---|
+| 1 | `InstanceOcclusionCull` 1차(compute) | V1 후보(보이는 행), 직전 HZB → 후보마다 표지(비트 0 1차 보임) |
+| 2 | 간추리기 P1(compute — scan·쓰기·인자) | depth prepass·머티리얼 depth 항목, 표지 비트 0 → P1 목록, P1 인자 |
+| 3 | depth prepass·머티리얼 depth P1(간접) | 깊이 clear 뒤 그림 |
+| 4 | HZB 생성(V3) | 1차 깊이 → 현재 HZB |
+| 5 | `InstanceOcclusionCull` 2차 | 같은 후보 전체 dispatch(비트 0이면 건너뜀), 현재 HZB → 비트 1(2차 보임) |
+| 6 | 간추리기 P2 | 같은 항목, 비트 1 → P2 목록·인자 |
+| 7 | depth prepass·머티리얼 depth P2(간접) | 깊이 load(이어 그림) |
+| 8 | HZB 생성(최종) | 최종 깊이 → HZB(다음 프레임 직전 HZB) |
+| 9 | light grid | 최종 HZB를 쓴다(이 뒤여야 한다 — 5.3절) |
+| 10 | 간추리기 F | velocity·base 항목, 비트 0 ∨ 1 → F 목록·인자 |
+| 11 | velocity·base pass(간접) | 지금과 같다 |
+
+- 그림자 view는 바꾸지 않는다(V5 CPU, 직접 draw — 5.3절).
+- **2차는 보류 목록을 만들지 않는다.** 후보 전체로 dispatch하고(후보 수는 CPU가 안다) 1차 보임은 바로 돌아간다 — 간접 dispatch·원자 연산이 필요 없다.
+- **prepass를 끈 view**는 occlusion 허용이 거짓이라 1차가 모두 보임이고 4–8은 없다(base pass가 깊이를 쓴다). 그리기 경로는 같은 간접 draw다(코드 경로 하나).
+- **간추리기(원자 연산 없음, 결정적).** light grid와 같은 2단 prefix scan(그룹 scan → 그룹 합 scan → 더하기 — 24장 `LightGridScanGroup`·`LightGridScanAdd`와 같은 방식)이다. 단계마다 view의 해당 pass 항목 범위에서 "선택"(그 항목 후보의 표지 & 단계 마스크 ≠ 0, 그리고 항목이 그 단계 pass 묶음에 속함)의 배타 scan S를 만들고, 쓰기 pass가 항목 e(묶음 b)를 `출력[offset_b + S[e] − S[시작_b]]`에 쓴다. 묶음 수는 `S[끝_b] − S[시작_b]`이고 인자 pass가 section마다 인자를 쓴다. 출력 순서는 CPU 목록 순서다.
+- **목록 버퍼.** P1·P2·F는 CPU `InstanceIndices`와 같은 크기의 그래프 버퍼(`R32Uint` typed — 쓰기는 UAV, 그리기 VS는 SRV)이고 묶음 offset이 같다(루트 상수 offset 그대로 — 15.2절 GLES base instance 0 규칙). 각각 `texelBufferElements` 상한 안이다(CPU 목록이 이미 그 안 — 22장).
+- **표지 버퍼.** view의 V1 후보 수만큼 `R32Uint`(비트 0 1차 보임, 비트 1 2차 보임). CPU가 항목과 나란한 "후보 번호·pass 묶음" 목록(`R32Uint` — 하위 비트 후보 번호, 상위 비트 depth 묶음(P1·P2)·최종 묶음(F) 소속)을 함께 올린다.
+- **인자 버퍼.** pass 묶음 셋(P1·P2·F)마다 하나, section마다 `{indexCount, instanceCount, firstIndex, baseVertex, 0}`(20 byte, typed `R32Uint` UAV로 쓰고 `IndirectArgs`로 읽는다 — 용도 `ShaderWrite | Indirect`, Typed). D3D·Vulkan·GLES(base instance 자리 0) 모두 같은 배치다. CPU 인자 template(indexCount·firstIndex·baseVertex·묶음 번호)를 올리고 인자 pass가 instanceCount만 채운다.
+
+### 27.5 occlusion 허용(view마다, CPU)
+
+허용 = depth prepass 켬 ∧ 직전 HZB 있음 ∧ `historyReset` 아님(처음·cut·teleport — 22장 `ViewHistory`) ∧ 직전 HZB의 renderSize = 이번 renderSize ∧ 렌더러 설정 `render.occlusion`(기본 켬 — UE `r.HZBOcclusion` 끔 스위치) ∧ view 종류가 허용(지금은 장면 view 전부 — scene capture 같은 view 종류가 생기면 거기서 끈다). 거짓이면 1차가 모두 보임이고 2차는 없다(5.3절 보수 규칙).
+
+### 27.6 셰이더 타입(`RendererShaders` 엔진 compute)
+
+| 타입 | 원문 | 쓰기 자원 | 읽기 자원 |
+|---|---|---|---|
+| `InstanceOcclusionCullCompute` | `Scene/InstanceOcclusionCull.rsf` | 표지 | GPU Scene, 후보 목록, HZB(`Texture2D<float>` `Load`) |
+| `InstanceListScanGroupCompute` | `Scene/InstanceListScan.rsf` | 항목 scan, 그룹 합 | 항목 후보·묶음 목록, 표지 |
+| `InstanceListScanAddCompute` | 같은 원문 | 항목 scan | 그룹 합 scan |
+| `InstanceListWriteCompute` | `Scene/InstanceListWrite.rsf` | 출력 목록 | CPU 목록, 항목 묶음 offset, scan |
+| `IndirectArgsBuildCompute` | `Scene/IndirectArgsBuild.rsf` | 인자 | 인자 template, scan, 묶음 범위 |
+
+- 쓰기 자원은 모두 `ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint>`(light grid와 같다)이고 pass마다 둘 이하다(GLES ES 3.2 compute image 최소 한도 4 안). 원자 연산은 쓰지 않는다.
+- 단계 차이(1·2차, 단계 마스크)는 pass 상수(`OcclusionCullConstants`·`InstanceListConstants`)다. 공유 `View`·`Scene` slot을 쓴다.
+
+### 27.7 그리기 기록
+
+- `DrawBatch`에 간접 칸(인자 그래프 버퍼, 첫 인자 위치)을 더한다. 있으면 section마다 `DrawIndexedIndirect(인자, 위치 + section × 20)`이고 루트 상수 offset은 지금과 같다. pass 접근에 인자 버퍼 `IndirectArgs`와 목록 버퍼 SRV를 더한다.
+- view의 depth·머티리얼 depth·velocity·base 묶음은 모두 간접이다. 그림자·디버그·self-test 직접 draw는 그대로다.
+
+### 27.8 시험(RS4c)
+
+- **occlusion 장면.** 엔진 셰이더만(위치 전용 depth prepass·velocity — RS0a self-test 3부와 같은 꼴)이라 GLES도 돈다. 큰 벽(occluder) 뒤 작은 cube 격자, 벽 옆으로 보이는 cube 몇. view는 셋이다: 보통 원근, viewRect offset이 있는 view(`viewRectMin ≠ 0` — HZB view 상대 규칙), 직교 view.
+- **누락 0(계획 13.1절).** (가) 결과 깊이가 `render.occlusion` 끈 실행과 bit로 같다(보이는 것을 빼면 깊이가 달라진다 — 픽셀 단위 기준). (나) 인스턴스 단위: CPU ray(픽셀 중심)로 3 픽셀 이상 보이는 인스턴스 집합 V_ref ⊆ 읽어 온 F 목록 V_submit(1–2 픽셀 sliver는 CPU double·GPU fp32 래스터 경계 차이라 빼고 센다).
+- **culling이 일한다.** 정지 두 번째 프레임부터 벽 뒤 cube가 F에 없다(개수 기대).
+- **시퀀스.** 정지 → 느린 strafe(벽 가장자리로 cube가 드러남) → occluder 이동 → occluder 삭제(직전 HZB가 막던 cube가 2차에서 복구 — 복구 수 > 0, 읽어 온 표지로 셈) → cut(`historyReset` — 모두 1차 보임, 비트 1 없음) → teleport(같다) → renderSize 변경(직전 HZB 무효) → prepass 끔 프레임(F = V1).
+- **GPU 판정 = CPU 참조.** 1·2차 표지를 읽어 와 같은 HZB(읽어 온 직전·현재 HZB)·같은 행렬로 CPU 참조와 비교한다. CPU double 값이 판정 경계(깊이 비교·사각형 픽셀 중심·mip 선택)에서 1e-5 안인 후보는 빼고 센다.
+- **머티리얼 경로(장치 6개).** 머티리얼 장면 D의 엔진 기본 머티리얼 벽 뒤에 마스크 plane과 WPO cube를 더한다(화면에 안 보임 — 기존 대조 그대로): 둘째 프레임부터 마스크 plane은 F에 없고(머티리얼 depth P1·P2 간접 경로), WPO cube는 늘 F에 있다. 기존 장면 D·E 대조와 prepass 끈 실행은 그대로 PASS다.
+- **GLES.** base instance 0 간접 draw + 루트 상수 offset 경로의 깊이가 D3D12와 같다(17절 RS4 (d)).
+- **CPU 단위(RS4a).** 판정 함수(UE 식의 손 계산 값), `MipLevelForRect` 경계·mip 상한, view 사각형 offset, 허용 표, 인자 template, 후보·묶음 목록.
+- **비용.** HZB 두 번·판정·간추리기의 GPU 시간은 16장 geometry/depth 예산 안의 측정 항목이다.
+
+### 27.9 남는 것
+
+- RS-T11: WPO bounds 확장(머티리얼 최대 WPO 변위가 생기면), 프리미티브별 occlusion 제외 플래그(하늘·배경 — UE `bAllowOcclusionCulling`), 그림자 view GPU culling, 여러 view 한 dispatch·multi-draw indirect(backend 최적화 — 15.2절), 인스턴스 occlusion query(UE `InstanceOcclusionQueryMask`).

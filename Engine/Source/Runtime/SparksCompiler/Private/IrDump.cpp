@@ -182,6 +182,8 @@ private:
             out_.Append(c_.symbols_[function_.symbol].name);
         } else if (tree.Node(function_.node).kind == SyntaxKind::Class) {
             out_.Append("$init"); // class 초기화 함수(SparksRuntime 2.1절)
+        } else if (tree.Node(function_.node).kind == SyntaxKind::Struct) {
+            out_.Append("$default"); // struct 기본값 함수(ScriptRuntime 12절 EI2f8e3b)
         }
 
         out_.Append("(");
@@ -561,6 +563,8 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
     const SyntaxTree& tree = c.trees_[module];
     StringBuilder<CompilationMessageInlineBytes> out(allocator_);
     Array<uint64> bodies(allocator_); // (owner << 32) | node
+    // struct 기본값 함수는 모든 함수 뒤에 둔다(기존 함수 번호를 바꾸지 않는다 — 형식 13).
+    Array<uint64> defaults(allocator_);
     const uint32 root = tree.Root();
     const uint32 declarations = root == NoNode ? NoNode : tree.Child(root, 1);
     auto collect = [&](uint32 node, uint32 owner) noexcept {
@@ -627,6 +631,21 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
                     binder_.error_ = pushed.Error();
                 }
             }
+
+            // Sparks struct는 늘 기본값 함수 `<Struct>.$default`를 낸다(ScriptRuntime 12절 EI2f8e3b
+            // — host 기본 이미지).
+            if (kind == SyntaxKind::Struct) {
+                if (auto pushed = defaults.TryPushBack((uint64(owner) << 32) | declaration);
+                    !pushed) {
+                    binder_.error_ = pushed.Error();
+                }
+            }
+        }
+    }
+
+    for (const uint64 entry : defaults) {
+        if (auto pushed = bodies.TryPushBack(entry); !pushed) {
+            binder_.error_ = pushed.Error();
         }
     }
 
@@ -645,7 +664,8 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
         const uint32 node = static_cast<uint32>(bodies[index]);
         const uint32 owner = static_cast<uint32>(bodies[index] >> 32);
         const bool handler = tree.Node(node).kind == SyntaxKind::Handler;
-        const bool initializer = tree.Node(node).kind == SyntaxKind::Class;
+        const bool initializer =
+            tree.Node(node).kind == SyntaxKind::Class || tree.Node(node).kind == SyntaxKind::Struct;
         IrFunction function(allocator_);
         function.module = module;
         function.node = node;
@@ -688,6 +708,11 @@ void TypeChecker::LowerModule(uint32 module) noexcept {
 
         const uint32 nameNode = tree.Child(node, 2);
         if (!encoder.Encode(function, static_cast<uint32>(index), owned.View(), nameNode)) {
+            return;
+        }
+
+        if (tree.Node(node).kind == SyntaxKind::Struct &&
+            !encoder.SetStructDefault(owner, static_cast<uint32>(index))) {
             return;
         }
 

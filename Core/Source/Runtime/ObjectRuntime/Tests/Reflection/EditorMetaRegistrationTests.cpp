@@ -200,6 +200,25 @@ TEST(EditorMeta_ConditionProgramsAreShapeChecked) {
     mistyped[0].number = Real(1.0);
     meta.enableIf = {Span<const EditConditionOp>(mistyped, 1), Text("1")};
     CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+
+    // CallFunction은 함수 ID와 조회 시작 타입(functionType)이 둘 다 있어야 한다(CU1c2 — static
+    // Type::Function()의 타입은 실행 중에 알 수 없다).
+    EditConditionOp call[1];
+    call[0].code = EditConditionOpCode::CallFunction;
+    call[0].function = Guid{0x1111, 0x2222};
+    meta.enableIf = {Span<const EditConditionOp>(call, 1), Text("Ready()")};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+    call[0].functionType = GeneratedType<PropertyNode>::Schema().id;
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::None);
+    meta.enableIf = {};
+
+    // Options 함수 ID와 조회 시작 타입(optionsType)은 함께 있거나 함께 없다.
+    meta.options = Guid{0x3333, 0x4444};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
+    meta.optionsType = GeneratedType<PropertyNode>::Schema().id;
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::None);
+    meta.options = Guid{};
+    CHECK(RegisterNodeWith(meta, LabelField) == ErrorCode::InvalidArgument);
 }
 
 TEST(EditorMeta_TypeAndEnumBlocksAreCopiedAndChecked) {
@@ -236,6 +255,25 @@ TEST(EditorMeta_TypeAndEnumBlocksAreCopiedAndChecked) {
         meta.hideCategories = {};
         meta.flags = 1u << 20;
         CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+        // NotPlaceable은 WorldOnly 클래스만이다(EditorMetadata 2.9절 — PropertyNode는 WorldOnly가
+        // 아니다).
+        meta.flags = static_cast<uint32>(TypeEditFlags::NotPlaceable);
+        CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+
+        // struct 블록은 표시 문자열만 받는다(범주 목록·플래그는 클래스만).
+        using reflection_fixture::EditorMetaEntry;
+        TypeSchema entry = GeneratedType<EditorMetaEntry>::Schema();
+        TypeEditorMeta structMeta;
+        structMeta.displayName = Text("Entry");
+        structMeta.hideCategories = Text("Hidden");
+        entry.editor = &structMeta;
+        CHECK(types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+        structMeta.hideCategories = {};
+        structMeta.flags = static_cast<uint32>(TypeEditFlags::HiddenInPicker);
+        CHECK(types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops()).Error() ==
               ErrorCode::InvalidArgument);
         CHECK(types.Shutdown());
     }
@@ -405,10 +443,12 @@ void CheckGeneratedConditions(const TypeSchema& schema, const FieldOf& field) no
     CHECK(OpIs(show[11], Op::LoadField) && show[11].field == field("link").id);
     CHECK(OpIs(show[12], Op::PushNull) && OpIs(show[13], Op::Equal) && OpIs(show[14], Op::Or));
     CHECK(OpIs(show[15], Op::CallFunction) && !show[15].staticCall &&
-          show[15].function == FunctionIdNamed(schema, "IsTunable"));
+          show[15].function == FunctionIdNamed(schema, "IsTunable") &&
+          show[15].functionType == schema.id);
     CHECK(OpIs(show[16], Op::Or));
     CHECK(OpIs(show[17], Op::CallFunction) && show[17].staticCall &&
-          show[17].function == FunctionIdNamed(schema, "AlwaysShown"));
+          show[17].function == FunctionIdNamed(schema, "AlwaysShown") &&
+          show[17].functionType == schema.id);
     CHECK(OpIs(show[18], Op::Or));
     CHECK(show[15].function != Guid{} && show[17].function != Guid{});
 
@@ -500,6 +540,7 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
         const FieldEditorMeta* preset = field("preset").editor;
         REQUIRE(preset != nullptr);
         CHECK(!preset->optionsStatic);
+        CHECK(preset->optionsType == schema.id);
         bool optionsFound = false;
         for (const FunctionSchema& function : schema.functions) {
             optionsFound =

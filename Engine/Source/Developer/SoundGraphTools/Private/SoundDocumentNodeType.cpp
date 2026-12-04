@@ -111,6 +111,15 @@ constexpr SoundDocumentNodeType ArrayRandomType(StringView type, SoundPinType ar
     return result;
 }
 
+// Super Oscillator 노드다(설정 ints[0] voice 수·ints[1] 모양은 속성, ints[2] stereo).
+constexpr SoundDocumentNodeType SuperOscillatorType(StringView type, int32 stereo,
+                                                    StringView displayName) noexcept {
+    SoundDocumentNodeType result = RuntimeType(
+        type, "Sound.SuperOscillator", DocumentSettings3(3, 0, stereo), displayName, "Generators");
+    result.properties = SoundDocumentProperties::SuperOscillator;
+    return result;
+}
+
 // Delay 노드다(설정 ints[0] = Delay Time 타입, floats[0] = 속성의 최대 지연).
 constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType,
                                           StringView displayName) noexcept {
@@ -892,6 +901,62 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     RuntimeType("Sound.Oscillator.Triangle", "Sound.Oscillator", DocumentSettings(3, 0), "Triangle",
                 CategoryGenerators),
     RuntimeType("Sound.Lfo", "Sound.Lfo", NoSettings, "LFO", CategoryGenerators),
+    // f6a2 잡음·Envelope Follower(3.57.37절)
+    RuntimeType("Sound.Noise", "Sound.Noise", DocumentSettings(0, 0), "Noise (Pink)",
+                CategoryGenerators),
+    RuntimeType("Sound.Noise.White", "Sound.Noise", DocumentSettings(1, 0), "Noise (White)",
+                CategoryGenerators),
+    RuntimeType("Sound.LfNoise", "Sound.LfNoise", NoSettings, "Low Frequency Noise",
+                CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Float", "Sound.PerlinNoise", DocumentSettings(0, 0),
+                "Perlin Noise (Float)", CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Float.Clock", "Sound.PerlinNoise", DocumentSettings(0, 1),
+                "Perlin Noise (Float, Clock)", CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Audio", "Sound.PerlinNoise", DocumentSettings(1, 0),
+                "Perlin Noise (Audio)", CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Audio.Clock", "Sound.PerlinNoise", DocumentSettings(1, 1),
+                "Perlin Noise (Audio, Clock)", CategoryGenerators),
+    RuntimeType("Sound.EnvelopeFollower", "Sound.EnvelopeFollower", NoSettings, "Envelope Follower",
+                CategoryEnvelopes),
+    // f6a3 Super Oscillator·Additive Synth(3.57.38절)
+    SuperOscillatorType("Sound.SuperOscillator.Mono", 0, "Super Oscillator (Mono)"),
+    SuperOscillatorType("Sound.SuperOscillator.Stereo", 1, "Super Oscillator (Stereo)"),
+    RuntimeType("Sound.AdditiveSynth", "Sound.AdditiveSynth", NoSettings, "Additive Synth",
+                CategoryGenerators),
+    // f6b1 필터(3.57.39절)
+    RuntimeType("Sound.OnePoleLowPass", "Sound.OnePoleLowPass", NoSettings,
+                "One-Pole Low Pass Filter", CategoryFilters),
+    RuntimeType("Sound.OnePoleHighPass", "Sound.OnePoleHighPass", NoSettings,
+                "One-Pole High Pass Filter", CategoryFilters),
+    RuntimeType("Sound.BiquadFilter", "Sound.BiquadFilter", NoSettings, "Biquad Filter",
+                CategoryFilters),
+    RuntimeType("Sound.StateVariableFilter", "Sound.StateVariableFilter", NoSettings,
+                "State Variable Filter", CategoryFilters),
+    RuntimeType("Sound.LadderFilter", "Sound.LadderFilter", NoSettings, "Ladder Filter",
+                CategoryFilters),
+    RuntimeType("Sound.QToBandwidth", "Sound.QToBandwidth", NoSettings,
+                "Convert Filter Q To Bandwidth", CategoryFilters),
+    // f6b2 Dynamic Filter·Band Splitter(3.57.39절)
+    RuntimeType("Sound.DynamicFilter", "Sound.DynamicFilter", DocumentSettings(0, 0),
+                "Dynamic Filter", CategoryFilters),
+    RuntimeType("Sound.DynamicFilter.Sidechain", "Sound.DynamicFilter", DocumentSettings(1, 0),
+                "Dynamic Filter (Sidechain)", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.2", "Sound.BandSplitter", DocumentSettings(2, 1),
+                "Mono 2-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.3", "Sound.BandSplitter", DocumentSettings(3, 1),
+                "Mono 3-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.4", "Sound.BandSplitter", DocumentSettings(4, 1),
+                "Mono 4-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.5", "Sound.BandSplitter", DocumentSettings(5, 1),
+                "Mono 5-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.2", "Sound.BandSplitter", DocumentSettings(2, 2),
+                "Stereo 2-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.3", "Sound.BandSplitter", DocumentSettings(3, 2),
+                "Stereo 3-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.4", "Sound.BandSplitter", DocumentSettings(4, 2),
+                "Stereo 4-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.5", "Sound.BandSplitter", DocumentSettings(5, 2),
+                "Stereo 5-Band Splitter", CategoryFilters),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

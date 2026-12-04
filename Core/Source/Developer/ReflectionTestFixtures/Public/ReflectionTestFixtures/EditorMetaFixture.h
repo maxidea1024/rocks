@@ -15,11 +15,13 @@ namespace rocks::reflection_fixture {
 // 위치·도움말·범주·숫자 범위와 Float32 반올림· 끝 빼기·단위·표시 플래그·배열 제목·표시 순서) 실행
 // 중에 본다.
 // 편집 조건 fixture의 enum이다(EditorMetadata 3장 CU1c1 — enum 비교·Flags 비트 시험).
-ROCKS_ENUM()
+ROCKS_ENUM(DisplayName = "Editor Meta Mode", Help = "How fast the fixture runs.")
 enum class EditorMetaMode : uint8 {
     Off = 0,
     Fast = 1,
     Slow = 2,
+    // 숫자로 시작하는 열거자 도구 이름도 식에서 쓴다(EditorMetadata 3.6절).
+    Double ROCKS_ENUMERATOR(Name = "2x") = 3,
 };
 
 ROCKS_ENUM(Flags)
@@ -29,7 +31,7 @@ enum class EditorMetaFeatures : uint32 {
     Fog = 2,
 };
 
-ROCKS_STRUCT()
+ROCKS_STRUCT(DisplayName = "Editor Meta Entry", Category = "Fixtures")
 struct EditorMetaEntry {
     ROCKS_GENERATED_BODY()
 
@@ -37,7 +39,12 @@ struct EditorMetaEntry {
     ROCKS_PROPERTY(Edit) int32 weight = 1;
 };
 
-ROCKS_CLASS()
+// 타입 편집 메타(EditorMetadata 2.9절 — CU1d): 표시 문자열과 범주 목록. EditorMetaChild가 목록을
+// 병합한다(UHT 규칙).
+ROCKS_CLASS(DisplayName = "Editor Meta Holder", Category = "Fixtures|Editor",
+            Help = "Holds every editor specifier.", HideCategories = "Hidden;Base|Inner",
+            AutoExpandCategories = "Tuning", AutoCollapseCategories = "Lists",
+            PrioritizeCategories = "Tuning", HiddenInPicker)
 class EditorMetaHolder : public Object {
     ROCKS_GENERATED_BODY()
 
@@ -96,12 +103,26 @@ public:
                             "rocks::reflection_fixture::EditorMetaHolder::AlwaysShown()")
     float strength = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Conditions") bool advancedMode = false;
+    ROCKS_PROPERTY(Edit, Category = "Conditions", ShowIf = "mode == EditorMetaMode::2x")
+    int32 boost = 0;
+    ROCKS_PROPERTY(Edit, Category = "Refs") WeakObjectRef<Object> watch;
     ROCKS_PROPERTY(Edit, Category = "Conditions", EnableIf = "advancedMode == false",
                    NoInlineToggle)
     int32 fallback = 0;
 
 private:
     ROCKS_NATIVE() Allocator* allocator_;
+};
+
+// 부모 목록을 병합하는 파생 클래스다: 숨긴 부모 경로 아래 범주를 다시 보이고(Base|Inner|Leaf),
+// 숨김 항목을 보이고(Hidden), 부모가 펼친 범주를 접는다(Tuning). 우선 범주는 물려받는다.
+ROCKS_CLASS(ShowCategories = "Base|Inner|Leaf;Hidden", AutoCollapseCategories = "Tuning")
+class EditorMetaChild : public EditorMetaHolder {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorMetaChild(Allocator& allocator) noexcept : EditorMetaHolder(allocator) {
+    }
 };
 
 } // namespace rocks::reflection_fixture

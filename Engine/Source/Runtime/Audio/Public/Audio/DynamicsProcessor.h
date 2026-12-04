@@ -2,6 +2,7 @@
 
 #include <Audio/AudioBuffer.h>
 #include <Audio/Biquad.h>
+#include <Audio/EnvelopeDetector.h>
 
 // compressor·limiter·expander·gate dynamics 처리기다(Docs/Design/AudioSystem 3.21절). UE
 // Audio::FDynamicsProcessor의 블록 경로(ProcessAudioDeinterleaveInternal)와
@@ -27,13 +28,6 @@ enum class DynamicsMode : uint8 {
     Expander,
     Gate,
     UpwardsCompressor
-};
-
-// 엔벌로프 추종기가 입력을 보는 방식이다(UE EPeakMode, TruePeak 제외).
-enum class EnvelopePeakMode : uint8 {
-    Peak,
-    MeanSquared,
-    RootMeanSquared
 };
 
 // 채널 엔벌로프를 묶는 방식이다(UE EDynamicsProcessorChannelLinkMode).
@@ -141,11 +135,11 @@ public:
     }
 
     float AttackCoefficient() const noexcept {
-        return attack_;
+        return detector_.attack;
     }
 
     float ReleaseCoefficient() const noexcept {
-        return release_;
+        return detector_.release;
     }
 
     uint32 ChannelCount() const noexcept {
@@ -176,10 +170,8 @@ private:
     uint32 writeIndex_ = 0;
     uint32 delayFrames_ = 0;
     // 엔벌로프 계수와 평균 제곱 창 계수다.
-    float attack_ = 0.0f;
-    float release_ = 0.0f;
-    float windowAlpha_ = 0.0f;
-    float windowBeta_ = 0.0f;
+    // 엔벌로프 감지 계수(attack·release·MS 창·모드 — 3.57.39절 공용 감지기)다.
+    EnvelopeDetector detector_;
     // 정적 곡선: 기울기, knee 두 점의 x, 반 knee 폭, 라그랑주 분모 둘.
     float slope_ = 0.0f;
     float kneeLow_ = 0.0f;
@@ -192,8 +184,7 @@ private:
     float keyGain_ = 1.0f;
     Biquad keyLowShelf_{MaxOutputChannels};
     Biquad keyHighShelf_{MaxOutputChannels};
-    float envelope_[MaxOutputChannels] = {};
-    float meanSquare_[MaxOutputChannels] = {};
+    EnvelopeState envelopes_[MaxOutputChannels] = {};
 };
 
 } // namespace rocks::audio

@@ -24,10 +24,12 @@ TEST(TextPositiveWorkBudgetCountsNodesSourceOutputAndCatalogCandidate) {
         auto exactLiteral = ResolveText(invariant, {}, limits);
         REQUIRE(exactLiteral);
         CHECK(exactLiteral.Value().value.View() == StringView("x"));
-        // matching catalog 후보 1개 방문을 더하면 4다. 0만 특별 취급하는 구현은 실패한다.
+        // Localized는 서식으로 읽으므로(5.2절) 노드 1 + catalog 후보 1 + 서식 byte 읽기 2(검사와
+        // 출력) + 결과 출력 1 = 5다. 0만 특별 취급하는 구현은 실패한다.
+        limits.maxWork = 4;
         auto shortLocalized = ResolveText(localized.Value(), catalog.Value(), limits);
         CHECK(!shortLocalized && shortLocalized.Error() == ErrorCode::CapacityExceeded);
-        limits.maxWork = 4;
+        limits.maxWork = 5;
         auto exactLocalized = ResolveText(localized.Value(), catalog.Value(), limits);
         REQUIRE(exactLocalized);
         CHECK(exactLocalized.Value().value.View() == StringView("x"));
@@ -39,10 +41,9 @@ TEST(TextPositiveWorkBudgetBoundsFormatResolution) {
     SystemAllocator allocator;
     {
         ScopedTextAllocatorOverride scope(allocator);
-        Text pattern = Text::FromValue("{last}{last}{last}{last}");
+        Text pattern = Text::FromValue("{Last}{Last}{Last}{Last}");
         Text value = Text::FromValue("x");
-        Text withSearch = Text::Format(
-            pattern, {{"aaaa", value}, {"bbbb", value}, {"cccc", value}, {"last", value}});
+        Text withSearch = Text::Format(pattern, {{"Last", value}});
         REQUIRE(withSearch.IsValid());
         TextResolveLimits limits;
         // 선형/색인 검색 구현을 고정하지 않는다. 원문조차 검사할 수 없는 양수 예산과

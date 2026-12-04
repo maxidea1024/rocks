@@ -53,32 +53,33 @@ t44 = "Pawn"
 t45 = "Door.$init"
 t46 = "Array<string>"
 t47 = "Map<string, int>"
-t48 = "Door"
-t49 = "ScriptableComponent"
-t50 = "Cue"
-t51 = "SoundAsset"
-t52 = "Open"
-t53 = "bool"
-t54 = "Info"
-t55 = "Stats{Level:int,Offset:vec3}"
-t56 = "State"
-t57 = "Mode"
-t58 = "Mode{Idle,Busy,Done}"
-t59 = "Idle"
-t60 = "Busy"
-t61 = "Done"
-t62 = "Names"
-t63 = "Scores"
-t64 = "Hum"
-t65 = "LoopHandle?"
-t66 = "Opened"
-t67 = "x"
-t68 = "x,f64>void"
-t69 = "Actor.Damaged"
-t70 = "Owner"
-t71 = "Damaged"
-t72 = "sparks 0.4.0"
-t73 = "Main"
+t48 = "Stats.$default"
+t49 = "Door"
+t50 = "ScriptableComponent"
+t51 = "Cue"
+t52 = "SoundAsset"
+t53 = "Open"
+t54 = "bool"
+t55 = "Info"
+t56 = "Stats{Level:int,Offset:vec3}"
+t57 = "State"
+t58 = "Mode"
+t59 = "Mode{Idle,Busy,Done}"
+t60 = "Idle"
+t61 = "Busy"
+t62 = "Done"
+t63 = "Names"
+t64 = "Scores"
+t65 = "Hum"
+t66 = "LoopHandle?"
+t67 = "Opened"
+t68 = "x"
+t69 = "x,f64>void"
+t70 = "Actor.Damaged"
+t71 = "Owner"
+t72 = "Damaged"
+t73 = "sparks 0.4.0"
+t74 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref2 = field Door.Cue args ">x"
@@ -100,7 +101,7 @@ ref17 = type Stats type0
 ref18 = type Array<string>
 ref19 = type Map<string, int>
 ref20 = event Actor.Damaged args "x,f64>void" id 5a7e0000000000000000000000000208 owner 5a7e0000000000000000000000000001
-type0 = struct Stats s4 r0 b0 declared
+type0 = struct Stats s4 r0 b0 declared default Stats.$default
   field0 Level s0 x1 : int
   field1 Offset s1 x3 : vec3
 type1 = enum Mode declared
@@ -276,3 +277,10 @@ function Door.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
   0015  NEWM  b0, ref19    ; 18:5
   0016  SETF.B  r0, b0, ref9    ; 18:5
   0018  RET  -    ; 88:1
+
+function Stats.$default  scalar=1/1 ref=0/0 buf=1/1 params=0/0/0 returns bx1
+  body 68fa693923aa12f7da16eb6852a131cbf4ee7b9c7af4abe56e27415f0627eb77
+  0000  LOADI  s0, 1    ; 7:1
+  0001  NEWS  b0, ref17    ; 7:1
+  0002  SETSF.S  b0, s0, ref6    ; 7:1
+  0004  RET  b0 x1    ; 7:1

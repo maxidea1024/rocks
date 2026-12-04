@@ -1,3 +1,5 @@
+using Rocks.MetaCompiler;
+
 namespace Rocks.ToolTests;
 
 // meta 시험 중 편집 메타데이터 지정자(Docs/Design/EditorMetadata 2장·4.1절 — CU1b1) 진단 시험이다. 지정자마다 음성 사례를 진단 코드로
@@ -157,16 +159,109 @@ internal static partial class MetaTests
             Pair("Edit, DisplayAfter = \"b\"", "Edit, DisplayAfter = \"a\""),
             Pair("Edit, Category = \"One\", DisplayAfter = \"b\"", "Edit, Category = \"Two\"")],
             "RMC3417", "DisplayAfter");
+        // 한 클래스 안 대소문자만 다른 범주 경로(상위 마디 포함 — RMC3405, UiToolkit 7.3 (d)).
+        AddRejectGroup(context, "Meta.EditorCategoryCaseIsConsistent", [
+            Pair("Edit, Category = \"Tuning\"", "Edit, Category = \"tuning\""),
+            Pair("Edit, Category = \"Tuning|Limits\"", "Edit, Category = \"TUNING|Other\"")],
+            "RMC3405", "case");
         RegisterEditConditions(context);
+        RegisterTypeEditors(context);
+    }
+
+    // 타입 편집 메타(Docs/Design/EditorMetadata 2.9절 — CU1d). TypeClass(지정자)는 지정자를 단 클래스 Value 하나다.
+    private static string TypeClass(string specifiers) =>
+        EditorPreamble + "ROCKS_CLASS(" + specifiers + ")\nstruct Value : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n}\n";
+
+    private static void RegisterTypeEditors(MetaContext context)
+    {
+        // 범주 목록 문법(RMC3418): 빈 항목·범주 경로 위반·중복, 같은 선언의 반대 목록, WorldOnly가 아닌 NotPlaceable.
+        AddRejectGroup(context, "Meta.TypeEditorListsAreChecked", [
+            TypeClass("HideCategories = \"A;;B\""),
+            TypeClass("ShowCategories = \"A| B\""),
+            TypeClass("AutoExpandCategories = \"A;A\""),
+            TypeClass("PrioritizeCategories = \"\""),
+            TypeClass("HideCategories = \"A\", ShowCategories = \"A\""),
+            TypeClass("AutoExpandCategories = \"A\", AutoCollapseCategories = \"A\""),
+            TypeClass("NotPlaceable"),
+            TypeClass("ShowCategories = \"A|B\""),
+            EditorPreamble + "ROCKS_CLASS(HideCategories = \"" + string.Join(';', Enumerable.Range(0, 45).Select(index => "BaseCategory" + index)) + "\")\n" +
+                "struct Root : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +
+                "ROCKS_CLASS(HideCategories = \"" + string.Join(';', Enumerable.Range(0, 45).Select(index => "LeafCategory" + index)) + "\")\n" +
+                "struct Value : public Root {\nROCKS_PROPERTY() rocks::int32 extra = 0;\n};\n}\n",
+            TypeClass("HideCategories = \"" + string.Join(';', Enumerable.Range(0, 120).Select(index => "Category" + index)) + "\"")],
+            "RMC3418", "");
+        // 타입 표시 문자열(RMC3404)과 범주 경로(RMC3405).
+        AddRejectGroup(context, "Meta.TypeEditorDisplayText", [
+            TypeClass("DisplayName = \"\""),
+            TypeClass("Help = \"a\\tb\""),
+            EditorPreamble + "ROCKS_STRUCT(DisplayName = \"line\\nbreak\")\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 rank = 0;\n};\n}\n",
+            EditorPreamble + "ROCKS_ENUM(Help = \"\")\nenum class Mode : rocks::uint8 {\nOff = 0,\n};\n}\n"],
+            "RMC3404", "");
+        AddRejectGroup(context, "Meta.TypeEditorCategoryPath", [
+            TypeClass("Category = \"A||B\""),
+            TypeClass("Category = \"A;B\""),
+            EditorField("Edit, Category = \"A;B\""),
+            // 범주 목록과 필드 범주의 철자가 대소문자만 다르면 숨김이 듣지 않는다.
+            EditorPreamble + "ROCKS_CLASS(HideCategories = \"rendering\")\nstruct Value : public rocks::Object {\n" +
+                "ROCKS_PROPERTY(Edit, Category = \"Rendering\") rocks::int32 value = 0;\n};\n}\n",
+            // 한 모듈 안 타입 Category의 대소문자 차이.
+            EditorPreamble + "ROCKS_CLASS(Category = \"Fixtures\")\nstruct Value : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 value = 0;\n};\n" +
+                "ROCKS_STRUCT(Category = \"fixtures|Inner\")\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 rank = 0;\n};\n}\n",
+            EditorPreamble + "ROCKS_ENUM(Category = \"A|\")\nenum class Mode : rocks::uint8 {\nOff = 0,\n};\n}\n"],
+            "RMC3405", "Category");
+        // MetaCompiler 병합(TypeEditorSpec.MergeWith)은 실행 병합(FoundationTests EditorCategories_MergeFollowsUhtRules)과 같은 사례 표를 쓴다.
+        context.Suite.Add("Meta.TypeEditorMergeTable", () =>
+        {
+            TypeEditorSpec parent = new()
+            {
+                HideCategories = ["A", "B|C"],
+                ShowCategories = ["X|Y"],
+                AutoExpandCategories = ["E1", "E2"],
+                AutoCollapseCategories = ["C1", "C2"],
+                PrioritizeCategories = ["P1", "P2"],
+                NotPlaceable = true,
+                HiddenInPicker = true,
+                DisplayName = "Parent",
+            };
+            TypeEditorSpec merged = new TypeEditorSpec
+            {
+                HideCategories = ["D"],
+                ShowCategories = ["A", "B|C|D"],
+                AutoExpandCategories = ["C1"],
+                AutoCollapseCategories = ["E2"],
+            }.MergeWith(parent, out IReadOnlyList<string> dropped);
+            Verify.Equal(0, dropped.Count, "nothing dropped");
+            Verify.Equal("D;B|C", string.Join(';', merged.HideCategories), "hide");
+            Verify.Equal("X|Y;B|C|D", string.Join(';', merged.ShowCategories), "show");
+            Verify.Equal("C1;E1", string.Join(';', merged.AutoExpandCategories), "expand");
+            Verify.Equal("E2;C2", string.Join(';', merged.AutoCollapseCategories), "collapse");
+            Verify.Equal("P1;P2", string.Join(';', merged.PrioritizeCategories), "prioritize inherited");
+            Verify.That(merged.NotPlaceable && !merged.HiddenInPicker && merged.DisplayName.Length == 0, "flags and display text");
+            new TypeEditorSpec { ShowCategories = ["Q|R"] }.MergeWith(parent, out dropped);
+            Verify.Equal("Q|R", string.Join(';', dropped), "shows nothing");
+            new TypeEditorSpec { ShowCategories = ["A", "A|Z"] }.MergeWith(parent, out dropped);
+            Verify.Equal("A|Z", string.Join(';', dropped), "parent path already shown");
+            new TypeEditorSpec { ShowCategories = ["X"] }.MergeWith(TypeEditorSpec.None, out dropped);
+            Verify.Equal("X", string.Join(';', dropped), "root show");
+            Verify.Equal("P3", string.Join(';', new TypeEditorSpec { PrioritizeCategories = ["P3"] }.MergeWith(parent).PrioritizeCategories), "own prioritize");
+            Verify.Equal("A;B|C", string.Join(';', new TypeEditorSpec { HideCategories = ["A"] }.MergeWith(parent).HideCategories), "unique hide");
+            return Task.CompletedTask;
+        });
+        // 범주 목록·선택 목록 플래그는 CLASS만이다(STRUCT·ENUM 지정자 표에 없다 — RMC2000).
+        AddRejectGroup(context, "Meta.TypeEditorListsAreClassOnly", [
+            EditorPreamble + "ROCKS_STRUCT(HideCategories = \"A\")\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 rank = 0;\n};\n}\n",
+            EditorPreamble + "ROCKS_STRUCT(HiddenInPicker)\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 rank = 0;\n};\n}\n",
+            EditorPreamble + "ROCKS_ENUM(NotPlaceable)\nenum class Mode : rocks::uint8 {\nOff = 0,\n};\n}\n"],
+            "RMC2000", "");
     }
 
     // 편집 조건(Docs/Design/EditorMetadata 3장 — CU1c1). Conditions(지정자)는 식이 가리킬 필드·함수·enum을 모두 둔 클래스의 필드 value다.
     private static string Conditions(string specifiers, string extra = "") =>
-        "#include <Object/ObjectRefs.h>\n" + EditorPreamble +
+        "#include <Core/Text/String.h>\n#include <Object/ObjectRefs.h>\n" + EditorPreamble +
         "ROCKS_ENUM()\nenum class Mode : rocks::uint8 {\nOff = 0,\nFast = 1,\n};\n" +
         "ROCKS_ENUM(Flags)\nenum class Bits : rocks::uint32 {\nNone = 0,\nA = 1,\n};\n" +
         "ROCKS_CLASS()\nstruct Value : public rocks::Object {\n" +
-        "explicit Value(rocks::Allocator& a) noexcept : toggle(a) {}\n" +
+        "explicit Value(rocks::Allocator& a) noexcept : toggle(a), text(a) {}\n" +
         "ROCKS_FUNCTION(Pure) bool Ready() const noexcept { return true; }\n" +
         "ROCKS_FUNCTION() bool Impure() noexcept { return true; }\n" +
         "ROCKS_FUNCTION(Pure) rocks::int32 Count() const noexcept { return 0; }\n" +
@@ -179,6 +274,7 @@ internal static partial class MetaTests
         "ROCKS_PROPERTY(Edit) Bits bits = Bits::None;\n" +
         "ROCKS_PROPERTY(Edit) rocks::ObjectRef<rocks::Object> link;\n" +
         "ROCKS_PROPERTY(Edit) rocks::Array<rocks::int32> toggle;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::String text;\n" +
         extra +
         "ROCKS_PROPERTY(" + specifiers + ") rocks::int32 value = 0;\n};\n}\n";
 
@@ -194,6 +290,7 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"on &&\""),
             Conditions("Edit, EnableIf = \"count > 01\""),
             Conditions("Edit, ShowIf = \"mode == Mode::\""),
+            Conditions("Edit, EnableIf = \"on\\t\""),
             Conditions("Edit, EnableIf = \"on || " + string.Join(" || ", Enumerable.Repeat("on", 70)) + "\"")],
             "RMC3410", "");
         // 이름(RMC3411): 모르는 필드·함수·열거자, 자기 참조, Pure 아님·bool 아님·static 아님, struct의 멤버 함수.
@@ -206,6 +303,8 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"probe::Value::Ready()\""),
             Conditions("Edit, EnableIf = \"probe::Missing::Global()\""),
             Conditions("Edit, EnableIf = \"mode == Mode::Slow\""),
+            Conditions("Edit, EnableIf = \"Edited()\"", "#if ROCKS_WITH_EDITOR\nROCKS_FUNCTION(Pure, EditorOnly) bool Edited() const noexcept;\n#endif\n"),
+            Conditions("Edit, EnableIf = \"Value::Global()\""),
             EditorPreamble + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) bool on = false;\n" +
                 "ROCKS_PROPERTY(Edit, EnableIf = \"Ready()\") rocks::int32 rank = 0;\n};\n}\n"],
             "RMC3411", "");
@@ -232,6 +331,12 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"true\""),
             Conditions("Edit, EnableIf = \"1 == 1\""),
             Conditions("Edit, EnableIf = \"toggle == null\""),
+            Conditions("Edit, EnableIf = \"text == null\""),
+            Conditions("Edit, EnableIf = \"ratio > 1e39\""),
+            Conditions("Edit, EnableIf = \"count == small\""),
+            Conditions("Edit, EnableIf = \"on && count\""),
+            Conditions("Edit, EnableIf = \"!on == on\""),
+            Conditions("Edit, EnableIf = \"bits != Bits::A\""),
             Conditions("Edit, EnableIf = \"" + string.Join(" && ", Enumerable.Repeat("count > 0", 17)) + "\"")],
             "RMC3412", "");
         // 인라인 토글(RMC3413): bool 아님·Edit 아님·쓰는 EnableIf 없음·EditScope 불일치·토글 자신의 조건·NoInlineToggle 오용.
