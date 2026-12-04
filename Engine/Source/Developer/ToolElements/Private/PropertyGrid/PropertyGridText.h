@@ -22,11 +22,6 @@ Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator, TextShaper& sha
 Result<void> HighlightWords(TextLabel& label, Allocator& allocator,
                             Span<const String> words) noexcept;
 
-// target에 글자 툴팁을 단다(글자는 복사한다, 빈 글자는 툴팁을 뗀다). allocator·shaper는 target보다
-// 오래 살아야 한다.
-Result<void> SetGridToolTip(Element& target, Allocator& allocator,
-                            const SharedPtr<TextShaper>& shaper, StringView text) noexcept;
-
 // 쌓기의 칸을 모두 뗀다(행을 다시 묶을 때 — 뒤에서부터).
 void ClearStack(StackPanel& stack) noexcept;
 

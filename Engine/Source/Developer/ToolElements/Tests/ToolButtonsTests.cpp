@@ -4,7 +4,10 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/NoticeBox.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Tests/BasicsBench.h>
 
 // 동작 버튼·알림 상자 시험이다(Docs/Design/UiToolkit 31장 UW4c1·UW4c2 — RocksStrata 5장으로
@@ -35,11 +38,58 @@ TEST(ToolElements_NoticeBoxLaysOutIconTextAndContent) {
     REQUIRE(bench.Make(notice.Value()));
     const Geometry& box = notice.Value()->GetGeometry();
     const Geometry& placed = content.Value()->GetGeometry();
-    CHECK(box.size.y >= NoticeBoxPadding * 2 + icons::Icon24.y);
-    CHECK(placed.render.tx - box.render.tx == box.size.x - NoticeBoxPadding - 30);
+    CHECK(box.size.y >= DefaultNoticeBoxStyle().padding * 2 + icons::Icon24.y);
+    CHECK(placed.render.tx - box.render.tx == box.size.x - DefaultNoticeBoxStyle().padding - 30);
     CHECK(notice.Value()->Kind() == NoticeKind::Error && notice.Value()->Message() == "Failed");
     REQUIRE(notice.Value()->SetKind(NoticeKind::Info));
     CHECK(notice.Value()->Kind() == NoticeKind::Info);
+
+    // 명시 스타일(31.10절)의 여백이 배치에 쓰이고, 잘못된 값은 거부한다.
+    NoticeBoxStyle wide = DefaultNoticeBoxStyle();
+    wide.padding = 24;
+    REQUIRE(notice.Value()->SetStyle(wide));
+    REQUIRE(bench.Frame());
+    const Geometry& wider = notice.Value()->GetGeometry();
+    CHECK(content.Value()->GetGeometry().render.tx - wider.render.tx == wider.size.x - 24 - 30);
+    CHECK(notice.Value()->GetStyle() == wide);
+    wide.outline = -1;
+    CHECK(notice.Value()->SetStyle(wide).Error() == ErrorCode::InvalidArgument);
+}
+
+// 명시하지 않은 알림 상자는 활성 앱 스타일 "NoticeBox"를 받고(값이 바뀌면 다시), 명시 SetStyle은
+// 그대로다(31.10절).
+TEST(ToolElements_NoticeBoxUsesAppStyle) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto registry = SharedPtr<StyleRegistry>::TryMake(bench.allocator, bench.allocator);
+    auto core = SharedPtr<StyleSet>::TryMake(bench.allocator, bench.allocator);
+    auto editor = SharedPtr<StyleSet>::TryMake(bench.allocator, bench.allocator);
+    auto root = SharedPtr<VerticalStack>::TryMake(bench.allocator, bench.allocator);
+    auto loose = SharedPtr<NoticeBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto pinned = SharedPtr<NoticeBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    REQUIRE(bench.shaper && registry && core && editor && root && loose && pinned);
+    REQUIRE(AddCoreStyles(*core.Value()));
+    REQUIRE(editor.Value()->SetParentName(CoreStyleName));
+    REQUIRE(registry.Value()->Register(CoreStyleName, core.Value()));
+    REQUIRE(registry.Value()->Register(EditorStyleName, editor.Value()));
+    bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(loose.Value()->Initialize({.message = "Free", .fontSize = ToolButtonFontSize}));
+    REQUIRE(pinned.Value()->Initialize({.message = "Pinned", .fontSize = ToolButtonFontSize}));
+    NoticeBoxStyle own = DefaultNoticeBoxStyle();
+    own.iconGap = 4;
+    REQUIRE(pinned.Value()->SetStyle(own));
+    REQUIRE(root.Value()->TryAddSlot(loose.Value(), {}));
+    REQUIRE(root.Value()->TryAddSlot(pinned.Value(), {}));
+    REQUIRE(bench.Make(root.Value()));
+    CHECK(loose.Value()->GetStyle() == DefaultNoticeBoxStyle());
+    NoticeBoxStyle app = DefaultNoticeBoxStyle();
+    app.padding = 8;
+    app.cornerRadius = 2;
+    REQUIRE(editor.Value()->Set<NoticeBoxStyle>("NoticeBox", app));
+    REQUIRE(bench.Frame());
+    CHECK(loose.Value()->GetStyle() == app);
+    CHECK(pinned.Value()->GetStyle() == own);
 }
 
 // 누름 콜백이 있으면 누름 버튼, 없으면 메뉴를 여는 콤보다. 둘 다 없으면 거부한다. 비활성이면 누르지

@@ -28,7 +28,8 @@ Application::Application(Allocator& allocator) noexcept
       timers_(allocator), toolTips_(allocator), hover_(allocator), captures_(allocator),
       pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
       commandScopes_(allocator), pressObservers_(allocator), windowCommands_(allocator),
-      navigationConfigs_(allocator), appStyleName_(allocator) {
+      navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
+      deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -980,8 +981,10 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
     }
 
     focusChanging_ = false;
-    // 툴팁 층을 닫는 일은 트리를 바꾸므로 초점 알림이 모두 끝난 뒤에 한다.
-    ObserveFocusToolTip(userId, target, cause);
+    DrainDeferredReleases();
+    // 툴팁 층을 닫는 일은 트리를 바꾸므로 초점 알림이 모두 끝난 뒤에 한다. 미룬 놓기가 새 초점을
+    // 풀었을 수 있으므로 지금 초점으로 본다(풀렸으면 키보드 툴팁을 닫고 예약하지 않는다).
+    ObserveFocusToolTip(userId, GetFocus(userId), cause);
     return Result<void>::Success();
 }
 
@@ -1311,6 +1314,7 @@ void Application::CancelAllPointers() noexcept {
     }
 
     cancelling_ = false;
+    DrainDeferredReleases();
 }
 
 void Application::CancelPointers(PointerSource source) noexcept {
@@ -1330,6 +1334,7 @@ void Application::CancelPointers(PointerSource source) noexcept {
     }
 
     cancelling_ = false;
+    DrainDeferredReleases();
 }
 
 Result<bool> Application::RoutePointer(const PointerEvent& event) noexcept {
@@ -1715,6 +1720,7 @@ void Application::ClearAllFocus() noexcept {
     }
 
     focusChanging_ = false;
+    DrainDeferredReleases();
 }
 
 void Application::ReleaseInputForSubtree(const Element& subtree) noexcept {
@@ -1723,6 +1729,31 @@ void Application::ReleaseInputForSubtree(const Element& subtree) noexcept {
 
 void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
     if (cancelling_ || focusChanging_) {
+        // 재진입이다 — 버리지 않고 놓을 항목을 지금 골라 두었다가 바깥 정리가 끝날 때 놓는다(RF1).
+        // 재진입 아닌 정리처럼 만료·비활성 대상도 함께 놓도록 대상 없는 정리도 예약한다.
+        deferredSweep_ = true;
+        if (!releasing) {
+            return;
+        }
+
+        for (const Capture& capture : captures_) {
+            const auto target = capture.target.Lock();
+            if (target && target->IsWithin(*releasing) &&
+                !deferredCaptures_.TryPushBack(
+                    {capture.source, capture.userId, capture.pointerId, capture.target})) {
+                // 고르지 못하면 다음 대상 없는 정리가 활성 아닌 대상만 잡는다 — 원인을 남긴다.
+                Log::Warning(LogUiApplication, "A deferred capture release could not be recorded");
+            }
+        }
+
+        for (const Focus& focus : focus_) {
+            const auto target = focus.target.Lock();
+            if (target && target->IsWithin(*releasing) &&
+                !deferredFocus_.TryPushBack({focus.userId, focus.target})) {
+                Log::Warning(LogUiApplication, "A deferred focus release could not be recorded");
+            }
+        }
+
         return;
     }
 
@@ -1763,6 +1794,67 @@ void Application::ReleaseInactiveTargets(const Element* releasing) noexcept {
     }
 
     focusChanging_ = false;
+    DrainDeferredReleases();
+}
+
+void Application::DrainDeferredReleases() noexcept {
+    if (cancelling_ || focusChanging_) {
+        return;
+    }
+
+    // 처리 중(콜백) 새로 미룬 것까지 비운다 — 한 번에 꺼내 놓고 다시 본다.
+    while (!deferredCaptures_.IsEmpty() || !deferredFocus_.IsEmpty() || deferredSweep_) {
+        Array<DeferredCaptureRelease> captures = Move(deferredCaptures_);
+        Array<DeferredFocusRelease> focus = Move(deferredFocus_);
+        const bool sweep = deferredSweep_;
+        deferredCaptures_ = Array<DeferredCaptureRelease>(allocator_);
+        deferredFocus_ = Array<DeferredFocusRelease>(allocator_);
+        deferredSweep_ = false;
+        cancelling_ = true;
+        for (const DeferredCaptureRelease& pending : captures) {
+            const auto wanted = pending.target.Lock();
+            for (const Capture& capture : captures_) {
+                if (wanted && capture.source == pending.source &&
+                    capture.userId == pending.userId && capture.pointerId == pending.pointerId &&
+                    capture.target.Lock().Get() == wanted.Get()) {
+                    ReleaseCapture(pending.source, pending.userId, pending.pointerId);
+                    break;
+                }
+            }
+        }
+
+        cancelling_ = false;
+        focusChanging_ = true;
+        for (const DeferredFocusRelease& pending : focus) {
+            const auto wanted = pending.target.Lock();
+            for (usize i = 0; wanted && i < focus_.Size(); ++i) {
+                if (focus_[i].userId != pending.userId ||
+                    focus_[i].target.Lock().Get() != wanted.Get()) {
+                    continue;
+                }
+
+                const bool outline = focus_[i].outline;
+                if (auto removed = focus_.TryRemoveAt(i); !removed) {
+                    Log::Warning(LogUiApplication, "A deferred focus release failed: {Error}",
+                                 ErrorCodeName(removed.Error()));
+                    break;
+                }
+
+                ++focusVersion_;
+                if (outline) {
+                    wanted->SetFocusOutlineVisible(false);
+                }
+
+                wanted->OnFocusLost(pending.userId);
+                break;
+            }
+        }
+
+        focusChanging_ = false;
+        if (sweep) {
+            ReleaseInactiveTargets(nullptr);
+        }
+    }
 }
 
 void Application::ReleasePointerCaptures(const Element& target) noexcept {

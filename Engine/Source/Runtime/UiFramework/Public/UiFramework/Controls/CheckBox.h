@@ -61,8 +61,9 @@ private:
     Result<void> ApplyCheckBoxStyle(const CheckBoxStyle& style) noexcept;
     // 지금 상태(해제·체크·미정 × 보통·올림·눌림)의 상태 이미지다.
     const StyleBrush& CurrentStateImage() const noexcept;
-    // 형식에 맞게 Button 내용 여백을 맞춘다(체크 상자: 상자 오른쪽, 토글: 사방 여백).
-    void UpdateContentPadding() noexcept;
+    // 형식에 맞게 Button 파생 형식 여백을 맞춘다(체크 상자: 상자 오른쪽, 토글: 사방 여백 — 호출자
+    // 내용 여백과 따로 들어 Construct가 덮지 않는다).
+    void UpdateBoxPadding() noexcept;
 
     CheckBoxStyle checkStyle_ = DefaultCheckBoxStyle();
     bool checkStyleExplicit_ = false;

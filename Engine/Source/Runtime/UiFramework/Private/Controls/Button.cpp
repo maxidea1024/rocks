@@ -147,8 +147,17 @@ const ButtonStyle& Button::GetStyle() const noexcept {
     return style_;
 }
 
+namespace {
+
+bool IsValidButtonPadding(Vec4 padding) noexcept {
+    return padding.IsFinite() && padding.x >= 0 && padding.y >= 0 && padding.z >= 0 &&
+           padding.w >= 0;
+}
+
+} // namespace
+
 Result<void> Button::SetContentPadding(Vec4 padding) noexcept {
-    if (!padding.IsFinite() || padding.x < 0 || padding.y < 0 || padding.z < 0 || padding.w < 0) {
+    if (!IsValidButtonPadding(padding)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -164,9 +173,26 @@ Vec4 Button::GetContentPadding() const noexcept {
     return contentPadding_;
 }
 
+Result<void> Button::SetDerivedPadding(Vec4 padding) noexcept {
+    if (!IsValidButtonPadding(padding)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (derivedPadding_ != padding) {
+        derivedPadding_ = padding;
+        UpdatePadding();
+    }
+
+    return Result<void>::Success();
+}
+
+Vec4 Button::GetDerivedPadding() const noexcept {
+    return derivedPadding_;
+}
+
 void Button::UpdatePadding() noexcept {
     const Vec4 state = IsPressed() ? style_.pressedPadding : style_.normalPadding;
-    (void)SetPadding(state + contentPadding_);
+    (void)SetPadding(state + derivedPadding_ + contentPadding_);
 }
 
 bool Button::IsHovered() const noexcept {

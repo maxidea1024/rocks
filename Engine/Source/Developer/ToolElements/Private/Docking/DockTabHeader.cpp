@@ -6,6 +6,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::ui {
 
@@ -67,7 +68,8 @@ bool DockTabHeader::IsHovered() const noexcept {
     return hoverCount_ != 0;
 }
 
-Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose) noexcept {
+Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose,
+                                           const SharedPtr<TextShaper>& shaper) noexcept {
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     if (!icon) {
         return Result<void>::Failure(icon.Error());
@@ -98,6 +100,11 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose) noexcept 
 
     if (result) {
         SetCloseAccessibility(*button.Value(), foreground_);
+    }
+
+    // 툴팁 "Close Tab"이다(글자 셰이퍼가 있는 도킹 영역만 — DockManager::SetTextShaper).
+    if (result && shaper) {
+        result = SetTextToolTip(*button.Value(), allocator_, shaper, CloseTabText);
     }
 
     if (result) {

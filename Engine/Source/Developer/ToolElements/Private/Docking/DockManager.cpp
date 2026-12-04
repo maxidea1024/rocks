@@ -70,6 +70,14 @@ usize DockManager::FindTab(StringView id) const noexcept {
     return MaxSize;
 }
 
+void DockManager::SetTextShaper(SharedPtr<TextShaper> shaper) noexcept {
+    textShaper_ = Move(shaper);
+}
+
+const SharedPtr<TextShaper>& DockManager::GetTextShaper() const noexcept {
+    return textShaper_;
+}
+
 Result<void> DockManager::RegisterTab(const DockTab& tab) noexcept {
     if (spawning_) {
         return Result<void>::Failure(ErrorCode::Busy);
@@ -148,19 +156,21 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
     if (tab.closable) {
         DockTabHeader* raw = header.Value().Get();
         added = raw->AddCloseButton(Delegate<void()>::CreateLambda([raw]() noexcept {
-            auto* owner = ElementCast<DockManager>(raw->Parent());
-            if (!owner) {
-                return;
-            }
+                                        auto* owner = ElementCast<DockManager>(raw->Parent());
+                                        if (!owner) {
+                                            return;
+                                        }
 
-            for (const Tab& candidate : owner->tabs_) {
-                if (candidate.header.Get() == raw) {
-                    // 버튼 콜백 안에서 그 버튼을 지우지 않게 다음 프레임에 닫는다(6.1절).
-                    owner->RequestCloseTab(candidate.id.View());
-                    return;
-                }
-            }
-        }));
+                                        for (const Tab& candidate : owner->tabs_) {
+                                            if (candidate.header.Get() == raw) {
+                                                // 버튼 콜백 안에서 그 버튼을 지우지 않게 다음
+                                                // 프레임에 닫는다(6.1절).
+                                                owner->RequestCloseTab(candidate.id.View());
+                                                return;
+                                            }
+                                        }
+                                    }),
+                                    textShaper_);
         if (!added) {
             return added;
         }

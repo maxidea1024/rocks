@@ -10,6 +10,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -127,7 +128,7 @@ Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& 
     }
 
     if (built) {
-        built = SetGridToolTip(*button.Value(), allocator, grid.SharedShaper(), toolTip);
+        built = SetTextToolTip(*button.Value(), allocator, grid.SharedShaper(), toolTip);
     }
 
     return built ? Result<SharedPtr<Button>>::Success(button.Value())
@@ -677,7 +678,7 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
 
         // 툴팁은 서술마다 다시 단다(글자는 Element가 복사한다 — 원본 글자 수명과 무관).
         if (grid_) {
-            if (auto tip = SetGridToolTip(*nameElement_, grid_->GridAllocator(),
+            if (auto tip = SetTextToolTip(*nameElement_, grid_->GridAllocator(),
                                           grid_->SharedShaper(), data.toolTip);
                 !tip) {
                 return tip;

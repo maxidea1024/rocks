@@ -304,7 +304,12 @@ public:
 
     // 창 입력이 끊어지면 모든 사용자의 포인터 캡처와 키보드 포커스를 해제한다.
     void ResetInput() noexcept;
-    // 재사용될 행의 포커스와 포인터 캡처를 이전 데이터가 아직 연결된 상태에서 해제한다.
+    // 재사용될 행의 포커스와 포인터 캡처를 이전 데이터가 아직 연결된 상태에서 해제한다. 초점 바뀜·
+    // capture 정리 콜백 안(재진입)에서 부르면 그 순간 subtree 안에 있던 초점·capture 항목을 골라
+    // 두고 바깥 정리가 끝날 때 놓는다(RF1 — 버리지 않는다, Docs/Design/UiToolkit 6.1절). 그 사이
+    // 다른 대상으로 바뀐 항목은 놓지 않는다. 재진입이면 OnFocusLost·OnPointerCaptureLost가 이
+    // 함수가 돌아간 뒤(호출자가 행을 떼거나 다른 항목으로 다시 묶은 뒤)에 오므로, 놓기 콜백에서
+    // 값을 확정하는 요소는 묶인 항목을 포인터가 아닌 키로 다시 찾아야 한다(PropertyGrid 값 칸처럼).
     void ReleaseInputForSubtree(const Element& subtree) noexcept;
 
     // hit된 Element에서 루트 방향으로 전달한다. 경로 할당에 실패하면 이벤트를 전달하지 않는다.
@@ -372,6 +377,17 @@ private:
         Optional<Vec2> releaseAt{};
         SharedPtr<CursorService> cursor{};
     };
+    // 미룬 초점·capture 놓기다(그 순간의 대상 — 다른 대상으로 바뀌었으면 놓지 않는다).
+    struct DeferredFocusRelease {
+        uint32 userId;
+        WeakPtr<Element> target;
+    };
+    struct DeferredCaptureRelease {
+        PointerSource source;
+        uint32 userId;
+        uint32 pointerId;
+        WeakPtr<Element> target;
+    };
 
     // 그 포인터의 capture가 target이면 커서를 잠근다(23.5절). 이미 잠갔으면 아무것도 하지 않는다.
     void LockCaptureCursor(const PointerEvent& event, const SharedPtr<Element>& target) noexcept;
@@ -395,6 +411,8 @@ private:
     void ClearAllFocus() noexcept;
 
     void ReleaseInactiveTargets(const Element* releasing = nullptr) noexcept;
+    // 재진입 중 미룬 놓기를 처리한다(바깥 정리가 끝난 곳마다 부른다 — 처리 중 새로 미룬 것도).
+    void DrainDeferredReleases() noexcept;
 
     void ReleaseCapture(PointerSource source, uint32 userId, uint32 pointerId) noexcept;
 
@@ -641,6 +659,10 @@ private:
     uint64 focusVersion_ = 0;
     bool cancelling_ = false;
     bool focusChanging_ = false;
+    Array<DeferredFocusRelease> deferredFocus_;
+    Array<DeferredCaptureRelease> deferredCaptures_;
+    // 재진입 중 들어온 대상 없는 정리(ReleaseInactiveTargets(nullptr))다.
+    bool deferredSweep_ = false;
 };
 
 } // namespace rocks::ui
