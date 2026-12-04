@@ -110,7 +110,8 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
   - `LoadedLevel`(move-only)은 Level handle과 lease를 쥔다. LP3w `LevelAdoptOptions::keepAlive`가 생기면 lease를 World Level 레코드로 옮긴다(그 전에는 `LoadedLevel`이 쥔다). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel` 뒤 lease를 놓는다.
   - 취소 창: 에셋 대기(LoadTicket을 놓는다 — 요청 회수), 본문 읽기(`BulkReadHandle::Cancel` — callback이 돌아온 뒤 버퍼를 놓는다), 검증(worker가 끝난 뒤 Stage를 놓는다). 항목은 걸린 비동기 일이 끝나야 지운다.
   - 종료(`Deinitialize`): 취소되지 않은 항목은 `ShuttingDown` callback을 받고, 걸린 읽기는 취소한 뒤 callback 완료를, 걸린 검증은 worker 완료를 기다린다(그 뒤 버퍼·Stage를 놓는다).
-  - 측정 Trace 구간(에셋 상주·본문 읽기·해석 시작·검증·편입)은 LP5c다.
+  - 리뷰 반영(LP5d, 2026-12-04): worker 쪽이 마지막으로 건드리는 것은 atomic 하나다 — 읽기 callback은 결과 → event 알림 → `done`(Release) 순서이고 Game은 `done`만 보며(그 뒤 요청을 지워도 된다), 종료는 event로 잠든 뒤 `done`까지 기다린다. 검증은 완료 표지 없이 task 끝 상태로 판정한다(Failed면 그 오류, body 없이 Cancelled면 `Cancelled` 실패 — 스케줄러 취소에도 callback이 정확히 한 번 온다). Subsystem allocator(World allocator)는 worker 검증이 함께 쓰므로 동시 사용을 지원해야 한다.
+  - 측정(LP5c, 2026-12-04): 동기 단계는 CPU 구간 `LevelLoad.Begin`(풀기·해석 시작)·`LevelLoad.Validate`(worker 또는 inline)·`LevelLoad.Adopt`, 프레임을 걸치는 대기는 끝날 때 표지 — `LevelLoad <serial> asset resident <us>`(요청부터 상주까지, Hard 의존 포함), `body read <bytes> <us>`, `adopted <actors> total <us>`.
 - 같은 `LevelAsset`을 인스턴스 Guid를 달리해 여러 번 읽으면 lease를 나눠 쥔다(`DuplicateLease`). 본문은 편입마다 다시 읽는다(sidecar는 상주하지 않으므로).
 - **레벨 Transform**: 1차는 없다(본문 좌표 그대로 편입). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스·스트리밍과 함께 6장·CR22에서 정한다.
 - **취소**: 티켓을 놓으면 실제로 기다리는 창에서 멈춘다 — 에셋 대기(요청을 거둔다), 본문 읽기(`BulkReadHandle` 취소), worker 검증(끝난 뒤 결과를 버리고 Stage를 놓는다). 5단계는 한 Game lane 작업이라 중간 취소가 없다. 편입 뒤에는 취소가 없다(결과로 온다).

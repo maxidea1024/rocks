@@ -55,6 +55,15 @@ Result<void> ImportReferenceField(AssetImportContext& context,
                                   StringView field, StringView objectPath,
                                   Allocator& allocator) noexcept;
 
+// 변환 실패를 진단으로 옮긴다: code가 None이면(행 표 결함·할당 실패 등) 진단 없이 error,
+// 아니면 context.Fail(code, error, detail)이다.
+Result<void> FailTranslation(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
+                             uint64 detail) noexcept;
+
+// 변환 경고를 context.Warn(code, detail)으로 남긴다.
+Result<void> ForwardSettingWarnings(AssetImportContext& context,
+                                    Span<const ExchangeSettingWarning> warnings) noexcept;
+
 // 머티리얼·함수 그래프의 스키마 진단이다(8.7절 14번 UX4b1b2 3 — MaterialCook 파일 임포터와 같다):
 // 오류가 있으면 InvalidSource / InvalidArgument(detail = 첫 오류의 진단 코드), 경고는
 // MaterialTranslationWarning(detail = 진단 코드), info는 남기지 않는다. graph.domain의 schema가

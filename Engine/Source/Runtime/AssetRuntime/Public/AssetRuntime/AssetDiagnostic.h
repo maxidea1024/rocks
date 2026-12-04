@@ -176,11 +176,9 @@ enum class AssetDiagnosticCode : uint16 {
     // 의존이 모은 참조 밖이다(MaterialDependencyUndeclared — 오류, related = 그 에셋, 노드 참조
     // 선언 결함), 번역 경고(MaterialTranslationWarning — 경고, 쿠킹 진단 setting =
     // MaterialDiagnosticCode 번호, related = 진단 에셋), 셰이더 묶음 원천이 셰이더 집합을 찾지도
-    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), 레이어 스택 override가 사슬에 있는
-    // static 변형 인스턴스가 부모 artifact를 쓴다(MaterialStaticVariantPending — 경고, related =
-    // 부모 또는 그 override 조상, MS7까지), 엔진 기본 머티리얼이 형식의 머티리얼 pass 타입 × 정점
-    // 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete — 오류, setting = 프로필 형식 번호,
-    // MaterialSystem 11.3절 EC3), 머티리얼 하나의 셰이더 job 수가 프로필 상한을
+    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), 엔진 기본 머티리얼이 형식의 머티리얼
+    // pass 타입 × 정점 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete — 오류, setting =
+    // 프로필 형식 번호, MaterialSystem 11.3절 EC3), 머티리얼 하나의 셰이더 job 수가 프로필 상한을
     // 넘었다(MaterialShaderJobsOverLimit — materialShaderJobError 초과는 오류,
     // materialShaderJobWarning 초과는 경고, setting = job 수(u32 포화), MaterialSystem 12.8절
     // MS3e·MAS13).
@@ -188,7 +186,6 @@ enum class AssetDiagnosticCode : uint16 {
     MaterialDependencyUndeclared,
     MaterialTranslationWarning,
     MaterialShaderSetMissing,
-    MaterialStaticVariantPending,
     MaterialDefaultIncomplete,
     MaterialShaderJobsOverLimit,
     // 텍스처 빌드(AssetSystem 12.18 TP3): Downscale 값이 적용 조건(NoMipmaps·Texture2D)을 못 맞춰
@@ -223,7 +220,12 @@ enum class AssetDiagnosticCode : uint16 {
     // 값으로 담는 대표 에셋(레벨 — AssetTypeHooks::valueGraphRepresentative) 안 객체 경로를
     // 가리킨다 (오류 — World 객체는 export가 아니라 풀리지 않는다. World 객체 참조는
     // SoftEntityId다). related는 그 대상 에셋이다.
-    WorldObjectSoftReference
+    WorldObjectSoftReference,
+    // 사운드 원본(AudioSystem 3.56.4절 — AU10e2 IR 임포트, 경고): 표본이 [−1, 1] 밖이다
+    // (SourceSamplesOutOfRange — detail = |peak| × 1000, u32 포화), 손실 원본의 앞 지연(priming)을
+    // 디코더가 자르지 못했다(SourcePrimingUnknown — detail = 원본 codec 번호, LAME tag 없는 MP3).
+    SourceSamplesOutOfRange,
+    SourcePrimingUnknown
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

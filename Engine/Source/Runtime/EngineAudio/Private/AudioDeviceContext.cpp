@@ -76,7 +76,7 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
       loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
       presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
-      keyVisited_(allocator), reverbZones_(allocator) {
+      keyVisited_(allocator), convolutionCache_(allocator), reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -558,6 +558,8 @@ void AudioDeviceContext::Abandon() noexcept {
     masterEffects_ = BusEffectState{};
     releasingEffects_.Clear();
     liveEffects_ = 0;
+    convolutionEffects_ = 0;
+    convolutionPartitions_ = 0;
     // 리버브 목표는 게임 의도라 남기고, 다시 열면 새 ReverbReturn에 적용한다(3.48.3절).
     reverbReturnRef_ = MixBusRef{};
     reverbEntry_ = NoBusEntry;

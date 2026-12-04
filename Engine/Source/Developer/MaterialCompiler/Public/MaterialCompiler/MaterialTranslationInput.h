@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialCompiler/MaterialCollectionLayout.h>
+#include <MaterialCompiler/MaterialLayerOverride.h>
 #include <MaterialCompiler/MaterialSourceProvider.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTextureFacts.h>
@@ -49,6 +50,10 @@ struct MaterialTranslationInput {
     // 번역해 닿는 것으로 보고, 닿는 자리 노드를 MaterialTranslation::reachedUnknownNodes에 담는다.
     // 결과 IR은 셰이더로 쓰지 않는다 — FindReachingUnknownNodes가 켠다.
     bool allStaticBranches = false;
+    // 인스턴스 유효 레이어 스택이다(12.10절 MS7a 3항): overridesLayers면 주 그래프 레이어 노드가
+    // defaultLayers 대신 이 목록을 읽는다(MaterialSample 사본 안 레이어 노드에는 걸지 않는다).
+    Span<const MaterialLayerOverride> layers{};
+    bool overridesLayers = false;
 };
 
 } // namespace rocks::material

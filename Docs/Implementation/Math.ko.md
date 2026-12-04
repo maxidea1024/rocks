@@ -155,7 +155,7 @@ UE 5.8 원본과의 차이(원본 확인 — `Math/Sphere.h`·`CapsuleShape.h`·
 2026-11-25 추가([엔진 런타임](../Design/EngineRuntime/26-MovementComponents.ko.md) 26.2절 — 이동 컴포넌트·SpringArm). UE 식을 그대로 옮기고 `Core/Tests/MotionMathTests.cpp`에서 대조한다.
 
 - `Core/Math/InterpTo.h`: `math::VInterpTo`(UE `FMath::VInterpTo` — speed ≤ 0이거나 거리² < 1e-4면 target, 아니면 비율 clamp(dt·speed, 0, 1)), `math::QInterpTo`(UE `QInterpTo` — speed ≤ 0이거나 부호 무시 성분 차 ≤ 1e-4면 target, 아니면 `CurveSlerp` = UE `FQuat::Slerp`). 스칼라 `math::InterpTo`(MathUtility.h)와 달리 UE의 "도착" 판정이 있다.
-- `Core/Math/VectorUtility.h`: `ClampedToMaxSize`(UE `GetClampedToMaxSize` — max < 1e-4면 0), `VectorPlaneProject`·`PointPlaneProject`(단위 법선 전제), `ToOrientationRotator`(yaw = atan2(y, x), pitch = atan2(z, √(x² + y²)), roll 0)·`ToOrientationQuat`(UE 반각 식 — 같은 회전).
+- `Core/Math/VectorUtility.h`: `ClampedToMaxSize`(UE `GetClampedToMaxSize` — max < 1e-4면 0), `VectorPlaneProject`·`PointPlaneProject`(단위 법선 전제), `ToOrientationRotator`(yaw = atan2(y, x), pitch = atan2(z, √(x² + y²)), roll 0)·`ToOrientationQuat`(UE 반각 식 — 같은 회전). 2026-12-04 추가([엔진 런타임](../Design/EngineRuntime/35-CharacterMovement.ko.md) 35.5절 — 캐릭터 이동): `FindBetweenNormals`(UE `FQuat::FindBetweenNormals` — w = 1 + a·b, 축 a × b, w < 1e-6이면 |a.x|가 가장 클 때 a × Y, 아니면 a × −X로 180°, 정규화), `FixedTurn`(UE `FMath::FixedTurn` — 짧은 쪽으로 |rate|만큼, rate 0이면 current, 360 이상이면 desired, 결과 [0, 360)).
 
 ## 3. 색
 

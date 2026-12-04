@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
+#include <MaterialCompiler/MaterialLayerOverride.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <Object/ObjectHandle.h>
@@ -18,7 +19,8 @@ namespace rocks {
 // static 변형의 유효 번역 입력이다(12.9절 MS6b 1·3항·8항).
 struct MaterialStaticVariantInputs {
     explicit MaterialStaticVariantInputs(Allocator& allocator) noexcept
-        : statics(allocator), addedVertexInputs(allocator), removedVertexInputs(allocator) {
+        : statics(allocator), addedVertexInputs(allocator), removedVertexInputs(allocator),
+          layers(allocator) {
     }
 
     // 사슬 끝의 루트 Material이다.
@@ -32,9 +34,10 @@ struct MaterialStaticVariantInputs {
     // 이름마다 잎 쪽 처음 결정이 추가인 이름과 제거인 이름이다(루트가 엔진 기본 머티리얼이면 빈다).
     Array<Name> addedVertexInputs;
     Array<Name> removedVertexInputs;
-    // 사슬(자기 포함)에서 레이어 스택을 덮는 가장 가까운 인스턴스다(없으면 null — MS7까지 변형
-    // 쿠킹을 하지 않고 MaterialStaticVariantPending이다).
-    ObjectHandle layered{};
+    // 유효 레이어 스택이다(12.10절 MS7a 1·3항 — ResolveMaterialLayerStack). overridesLayers는 루트
+    // 레이어 노드 기본 목록과 다른가다(같으면 번역 입력에 넘기지 않는다).
+    Array<material::MaterialLayerOverride> layers;
+    bool overridesLayers = false;
 };
 
 } // namespace rocks

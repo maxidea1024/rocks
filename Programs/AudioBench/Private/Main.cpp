@@ -1,9 +1,12 @@
 #include "AudioBenchSystem.h"
 
 #include <Audio/AudioDecoder.h>
+#include <Audio/Decibels.h>
 #include <Base/NumericLimits.h>
 #include <Audio/AudioOutput.h>
 #include <Audio/AudioRenderTiming.h>
+#include <AudioAssets/ImpulseResponseData.h>
+#include <AudioAssets/MixBusData.h>
 #include <AudioAssets/SoundSourceRef.h>
 #include <AudioTools/AudioPlatformDataWriter.h>
 #include <AudioTools/OpusAudioEncoder.h>
@@ -12,6 +15,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Text/StringBuilder.h>
 #include <Engine/Engine.h>
@@ -33,8 +37,12 @@
 // 표와(선택) JSON이다.
 //
 // 사용: AudioBench [--output device|null] [--seconds N] [--voices a,b,..] [--streams a,b,..]
-//                  [--soak N] [--json path]
+//                  [--convolution s,..] [--convolution-block 256|512|1024] [--soak N]
+//                  [--json path]
 // - 기본 sweep: voice 16·32·64·128 × 스트림 0·2·8, 칸마다 60 s(3.18절).
+// - --convolution: IR 길이(초, 1–20) 목록마다 칸을 더 나눈다. 칸의 모든 재생이 stereo convolution
+//   리버브 버스(감쇠 잡음 IR, 분할 크기 --convolution-block)로 간다(3.56.7절 — 평균·최악 블록·분할
+//   생성 시간).
 // - --soak N: 정상 부하(voice 32 + 스트림 2) 하나를 N초(1시간 = 3600).
 // 종료 코드: 0 측정 완료(기준 위반은 표에 적는다), 1 실패(설정·엔진·장치 — device를 요청했는데
 // Null이면 실패), 2 인자 오류.
@@ -77,6 +85,16 @@ constexpr float StreamLeftHz = 330.0f;
 constexpr float StreamRightHz = 495.0f;
 constexpr uint32 StreamOpusQuality = 60;
 constexpr uint32 StreamChannels = 2;
+// convolution 칸: IR은 stereo 감쇠 잡음(지수 감쇠 −60 dB를 IR 끝에서)이고 버스 키·프리셋 키는
+// 고정이다(칸마다 새 IR 스냅숏이라 분할을 새로 만든다 — 생성 시간 칸).
+constexpr uint32 ConvolutionChannels = 2;
+constexpr float ConvolutionDecayDb = -60.0f;
+constexpr float ConvolutionNoiseLevel = 0.5f;
+constexpr uint64 ConvolutionBusKey = 0xBE0C;
+constexpr uint64 ConvolutionPresetKey = 0xBE0D;
+constexpr uint32 DefaultConvolutionBlock = 256;
+constexpr uint32 MaxConvolutionSeconds = 20;
+constexpr uint64 NanosecondsPerMicrosecond = 1000;
 // 설정 세션 층의 출처 이름이다.
 constexpr StringView BenchSettingSource = "AudioBench";
 constexpr usize EnginePathBytes = 4096;
@@ -95,6 +113,10 @@ struct BenchArguments {
     uint32 streamCount = 0;
     uint32 soakSeconds = 0;
     StringView jsonPath;
+    // convolution IR 길이(초) 목록과 분할 크기다(목록이 비면 convolution 칸 없음).
+    uint32 convolutionSeconds[MaxListValues] = {};
+    uint32 convolutionCount = 0;
+    uint32 convolutionBlock = DefaultConvolutionBlock;
 };
 
 struct CellResult {
@@ -114,6 +136,12 @@ struct CellResult {
     uint32 cpuMhzBefore = 0;
     uint32 cpuMhzAfter = 0;
     bool deviceSwapped = false;
+    // convolution 칸이면 IR 초(0 = 없음)·분할 크기·분할 생성 시간(μs)이다.
+    uint32 convolutionSeconds = 0;
+    uint32 convolutionBlock = 0;
+    uint64 convolutionBuildMicroseconds = 0;
+    // 블록 기간(ns — 평균 비율)이다.
+    uint64 periodNanoseconds = 0;
 };
 
 bool ParseNumber(StringView text, uint32& out) noexcept {
@@ -189,6 +217,22 @@ bool ParseArguments(Span<const StringView> arguments, BenchArguments& out) noexc
             }
         } else if (name == "--json" && hasValue) {
             out.jsonPath = value;
+        } else if (name == "--convolution" && hasValue) {
+            if (!ParseList(value, out.convolutionSeconds, out.convolutionCount)) {
+                return false;
+            }
+
+            for (uint32 item = 0; item < out.convolutionCount; ++item) {
+                if (out.convolutionSeconds[item] == 0 ||
+                    out.convolutionSeconds[item] > MaxConvolutionSeconds) {
+                    return false;
+                }
+            }
+        } else if (name == "--convolution-block" && hasValue) {
+            if (!ParseNumber(value, out.convolutionBlock) ||
+                !audio::IsValidConvolutionPartitionFrames(out.convolutionBlock)) {
+                return false;
+            }
         } else {
             return false;
         }
@@ -197,7 +241,8 @@ bool ParseArguments(Span<const StringView> arguments, BenchArguments& out) noexc
     // 칸 수가 MaxCells를 넘으면 잘라 내지 않고 인자 오류다.
     const uint32 voiceLists = out.voiceCount != 0 ? out.voiceCount : DefaultVoiceListSize;
     const uint32 streamLists = out.streamCount != 0 ? out.streamCount : DefaultStreamListSize;
-    return voiceLists * streamLists <= MaxCells;
+    const uint32 convolutionLists = out.convolutionCount != 0 ? out.convolutionCount : 1;
+    return voiceLists * streamLists * convolutionLists <= MaxCells;
 }
 
 // 엔진 수명 동안 출력 backend·디코더 등록부와 오디오 호스트 선택값을 호스트 서비스에 올린다
@@ -296,6 +341,54 @@ SharedPtr<const SoundStreamData> MakeStreamData(Allocator& allocator, uint32 rat
                 : SharedPtr<const SoundStreamData>{};
 }
 
+// seconds초 stereo 감쇠 잡음 IR의 convolution 버스다(실패하면 null).
+MixBusRef MakeConvolutionBus(Allocator& allocator, uint32 rate, uint32 seconds,
+                             uint32 partitionFrames) noexcept {
+    const uint32 frames = rate * seconds;
+    Array<float> planar(allocator);
+    if (!planar.TryResize(static_cast<usize>(frames) * ConvolutionChannels)) {
+        return {};
+    }
+
+    RandomStream random(seconds);
+    const float decayPerFrame =
+        audio::DecibelsToLinear(ConvolutionDecayDb / static_cast<float>(frames));
+    for (uint32 channel = 0; channel < ConvolutionChannels; ++channel) {
+        float envelope = ConvolutionNoiseLevel;
+        float* data = planar.Data() + static_cast<usize>(channel) * frames;
+        for (uint32 frame = 0; frame < frames; ++frame) {
+            data[frame] = envelope * random.NextFloatInRange(-1.0f, 1.0f);
+            envelope *= decayPerFrame;
+        }
+    }
+
+    auto samples =
+        ImpulseResponseSamples::TryCreate(allocator, ConvolutionChannels, rate, frames,
+                                          Span<const float>(planar.Data(), planar.Size()));
+    auto impulse = SharedPtr<ImpulseResponseData>::TryMake(allocator);
+    auto effects = SharedPtr<BusEffectChainValue>::TryMake(allocator);
+    auto bus = SharedPtr<MixBusChain>::TryMake(allocator);
+    if (!samples || !impulse || !effects || !bus) {
+        return {};
+    }
+
+    impulse.Value()->samples = Move(samples.Value());
+    impulse.Value()->normalizationVolumeDb = 0.0f;
+    BusEffectValue& value = effects.Value()->entries[0];
+    value.presetKey = ConvolutionPresetKey;
+    value.params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Convolution);
+    value.convolutionLayout.partitionFrames = partitionFrames;
+    value.impulse = ImpulseResponseRef(impulse.Value());
+    effects.Value()->count = 1;
+    effects.Value()->serial = NextMixBusSerial();
+    MixBusChain& chain = *bus.Value().Get();
+    chain.links[0].key = ConvolutionBusKey + seconds;
+    chain.links[0].effects = BusEffectChainRef(effects.Value());
+    chain.depth = 1;
+    chain.serial = NextMixBusSerial();
+    return bus.Value();
+}
+
 // 게임 프레임 주기 시계다(60 Hz — 정밀 대기, 늦으면 시한을 지금으로 다시 맞춘다).
 struct FramePacer {
     platform::PreciseSleeper sleeper;
@@ -352,14 +445,26 @@ bool MeasureCell(Engine& engine, AudioEngineSubsystem& audio, AudioSceneId scene
                  FramePacer& pacer, CellResult& cell) noexcept {
     Allocator& allocator = engine.GetAllocator();
     Array<PlaybackHandle> handles(allocator);
+    MixBusRef convolutionBus;
+    if (cell.convolutionSeconds != 0) {
+        convolutionBus = MakeConvolutionBus(allocator, audio.Device()->Mixer().Config().sampleRate,
+                                            cell.convolutionSeconds, cell.convolutionBlock);
+        if (!convolutionBus) {
+            printf("AudioBench: convolution bus could not be prepared\n");
+            return false;
+        }
+    }
+
     SoundPlayable voicePlayable;
     voicePlayable.pcm = voicePcm;
     voicePlayable.looping = true;
     voicePlayable.attenuation = SoundAttenuation{};
+    voicePlayable.bus = convolutionBus;
     auto voiceSound = SoundSourceRef::TryCreate(allocator, voicePlayable);
     SoundPlayable streamPlayable;
     streamPlayable.stream = streamData;
     streamPlayable.looping = true;
+    streamPlayable.bus = convolutionBus;
     auto streamSound = SoundSourceRef::TryCreate(allocator, streamPlayable);
     if (!voiceSound || !streamSound) {
         printf("AudioBench: sound creation failed\n");
@@ -392,6 +497,13 @@ bool MeasureCell(Engine& engine, AudioEngineSubsystem& audio, AudioSceneId scene
     if (!RunFor(engine, WarmupNanoseconds, pacer)) {
         return false;
     }
+
+    // 칸마다 새 IR 스냅숏이라 warmup 동안 분할을 새로 만들었다(마지막 생성 시간).
+    if (cell.convolutionSeconds != 0) {
+        cell.convolutionBuildMicroseconds = audio.ControlStats().convolutionBuildMicroseconds;
+    }
+
+    cell.periodNanoseconds = audio.Device()->RenderTimingSnapshot().periodNanoseconds;
 
     audio::AudioOutputDevice& device = *audio.Device();
     const audio::AudioRenderTiming timingBefore = device.RenderTimingSnapshot();
@@ -428,6 +540,19 @@ bool MeasureCell(Engine& engine, AudioEngineSubsystem& audio, AudioSceneId scene
     return RunFor(engine, SettleNanoseconds, pacer);
 }
 
+// 평균 렌더 시간의 블록 기간 비율(%)이다(측정 블록 없으면 0, 200% 넘으면 넘침 표지).
+uint32 AveragePercent(const audio::AudioTimingHistogram& histogram,
+                      uint64 periodNanoseconds) noexcept {
+    if (histogram.samples == 0 || periodNanoseconds == 0) {
+        return 0;
+    }
+
+    const uint64 average = histogram.totalNanoseconds / histogram.samples;
+    const uint64 percent = average * 100 / periodNanoseconds;
+    return percent > audio::TimingOverflowPercent ? audio::TimingOverflowPercent
+                                                  : static_cast<uint32>(percent);
+}
+
 void AppendPercent(StringBuilderBase& out, uint32 percent) noexcept {
     (void)(percent == audio::TimingOverflowPercent ? out.TryAppend(">200%")
                                                    : out.TryAppendFormat("{}%", percent));
@@ -457,9 +582,9 @@ void PrintHeader(const audio_bench::BenchSystemInfo& system,
     printf(
         "times are monotonic clock spans (render cost plus any preemption) in percent of the "
         "block period; p99.9 and max are bucket upper bounds; over50/over100 are exact counts\n");
-    printf("%7s %7s %6s %9s %8s %8s %7s %7s %9s %8s %9s %9s %9s %s\n", "voices", "streams", "secs",
-           "blocks", "p99.9", "max", "over50", "over100", "wakeP99.9", "wakeMax", "underrun",
-           "starved", "mhz", "notes");
+    printf("%7s %7s %6s %9s %7s %8s %8s %7s %7s %9s %8s %9s %9s %9s %5s %9s %s\n", "voices",
+           "streams", "secs", "blocks", "avg", "p99.9", "max", "over50", "over100", "wakeP99.9",
+           "wakeMax", "underrun", "starved", "mhz", "ir", "buildMs", "notes");
 }
 
 void PrintCell(Allocator& allocator, const CellResult& cell) noexcept {
@@ -492,14 +617,28 @@ void PrintCell(Allocator& allocator, const CellResult& cell) noexcept {
 
     StringBuilder<32> mhz(allocator);
     (void)mhz.TryAppendFormat("{}-{}", cell.cpuMhzBefore, cell.cpuMhzAfter);
-    printf("%7u %7u %6llu %9llu %8s %8s %7llu %7llu %9s %8s %9llu %9llu %9s %s\n", cell.voices,
-           cell.streams, static_cast<unsigned long long>(cell.seconds),
-           static_cast<unsigned long long>(cell.render.samples), p999.View().Data(),
-           max.View().Data(), static_cast<unsigned long long>(cell.render.overHalfPeriod),
+    StringBuilder<16> average(allocator);
+    AppendPercent(average, AveragePercent(cell.render, cell.periodNanoseconds));
+    StringBuilder<16> ir(allocator);
+    StringBuilder<16> build(allocator);
+    if (cell.convolutionSeconds != 0) {
+        (void)ir.TryAppendFormat("{}s", cell.convolutionSeconds);
+        (void)build.TryAppendFormat("{}", static_cast<double>(cell.convolutionBuildMicroseconds) /
+                                              static_cast<double>(NanosecondsPerMicrosecond));
+    } else {
+        (void)ir.TryAppend("-");
+        (void)build.TryAppend("-");
+    }
+
+    printf("%7u %7u %6llu %9llu %7s %8s %8s %7llu %7llu %9s %8s %9llu %9llu %9s %5s %9s %s\n",
+           cell.voices, cell.streams, static_cast<unsigned long long>(cell.seconds),
+           static_cast<unsigned long long>(cell.render.samples), average.View().Data(),
+           p999.View().Data(), max.View().Data(),
+           static_cast<unsigned long long>(cell.render.overHalfPeriod),
            static_cast<unsigned long long>(cell.render.overPeriod), wake.View().Data(),
            wakeMax.View().Data(), static_cast<unsigned long long>(cell.underrunCallbacks),
-           static_cast<unsigned long long>(cell.starvedFrames), mhz.View().Data(),
-           notes.View().Data());
+           static_cast<unsigned long long>(cell.starvedFrames), mhz.View().Data(), ir.View().Data(),
+           build.View().Data(), notes.View().Data());
     fflush(stdout);
 }
 
@@ -581,6 +720,12 @@ bool WriteJson(Allocator& allocator, StringView path, const audio_bench::BenchSy
                     cell.cpuMhzBefore, cell.cpuMhzAfter, cell.underrunCallbacks, cell.starvedFrames,
                     StringView(audio::WithinHalfPeriodBudget(cell.render) ? "true" : "false"))
                  .IsOk() &&
+             out.TryAppendFormat("\"averagePercent\": {}, \"convolutionSeconds\": {}, "
+                                 "\"convolutionBlock\": {}, \"convolutionBuildUs\": {}, ",
+                                 AveragePercent(cell.render, cell.periodNanoseconds),
+                                 cell.convolutionSeconds, cell.convolutionBlock,
+                                 cell.convolutionBuildMicroseconds)
+                 .IsOk() &&
              AppendHistogramJson(out, "render", cell.render) && out.TryAppend(", ").IsOk() &&
              AppendHistogramJson(out, "wake", cell.wake) &&
              out.TryAppend(index + 1 < cells.Size() ? "},\n" : "}\n").IsOk();
@@ -617,10 +762,20 @@ uint32 BuildCells(const BenchArguments& arguments, CellResult* cells) noexcept {
     const uint32* streams = arguments.streamCount != 0 ? arguments.streams : DefaultStreamCounts;
     const uint32 streamCount =
         arguments.streamCount != 0 ? arguments.streamCount : DefaultStreamListSize;
+    const uint32 convolutionCount =
+        arguments.convolutionCount != 0 ? arguments.convolutionCount : 1;
     for (uint32 v = 0; v < voiceCount; ++v) {
-        for (uint32 s = 0; s < streamCount && count < MaxCells; ++s) {
-            cells[count].voices = voices[v];
-            cells[count++].streams = streams[s];
+        for (uint32 s = 0; s < streamCount; ++s) {
+            for (uint32 c = 0; c < convolutionCount && count < MaxCells; ++c) {
+                cells[count].voices = voices[v];
+                cells[count].streams = streams[s];
+                if (arguments.convolutionCount != 0) {
+                    cells[count].convolutionSeconds = arguments.convolutionSeconds[c];
+                    cells[count].convolutionBlock = arguments.convolutionBlock;
+                }
+
+                ++count;
+            }
         }
     }
 
@@ -760,7 +915,8 @@ int RunMain(launch::ApplicationContext& context) noexcept {
     BenchArguments arguments;
     if (!ParseArguments(context.Arguments(), arguments)) {
         printf("usage: AudioBench [--output device|null] [--seconds N] [--voices a,b,..] "
-               "[--streams a,b,..] [--soak N] [--json path]\n");
+               "[--streams a,b,..] [--convolution s,..] [--convolution-block 256|512|1024] "
+               "[--soak N] [--json path]\n");
         return 2;
     }
 

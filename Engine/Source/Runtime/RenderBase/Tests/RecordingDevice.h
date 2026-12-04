@@ -477,6 +477,11 @@ public:
         createTextureError_ = error;
     }
 
+    // None이 아니면 CreateBuffer가 이 오류로 실패한다(버퍼 생성 실패 경로 시험).
+    void SetCreateBufferError(ErrorCode error) noexcept {
+        createBufferError_ = error;
+    }
+
     // 살아 있는 버퍼 view 수다(그래프가 view를 모두 Retire했는지).
     usize LiveBufferViews() const noexcept {
         return bufferViews_.Size();
@@ -664,6 +669,7 @@ private:
     graphics::DeviceCaps caps_;
     graphics::PixelFormatCaps pixelFormatCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    ErrorCode createBufferError_ = ErrorCode::None;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;

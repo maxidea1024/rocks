@@ -1753,11 +1753,14 @@ TEST(UnrealExchange_MaterialGraphFunction) {
         CHECK(SchemaClean(env, allocator, plain));
 
         // InputType: 이름이 다른 값은 표로(경고 없음), 모르는 값은 경고 뒤 기본값이다.
-        const JsonEdit volume[] = {
-            {"data.nodes.1.properties.InputType", R"("FunctionInput_VolumeTexture")"}};
-        Attempt mapped(allocator);
-        RunWith(env, allocator, function, volume, mapped, nullptr, true, true);
-        CHECK(mapped.error == ErrorCode::None && mapped.warnings.IsEmpty());
+        for (StringView value : {StringView(R"("FunctionInput_VolumeTexture")"),
+                                 StringView(R"("FunctionInput_Substrate")"),
+                                 StringView(R"("FunctionInput_Scalar")")}) {
+            const JsonEdit volume[] = {{"data.nodes.1.properties.InputType", value}};
+            Attempt mapped(allocator);
+            RunWith(env, allocator, function, volume, mapped, nullptr, true, true);
+            CHECK(mapped.error == ErrorCode::None && mapped.warnings.IsEmpty());
+        }
         const JsonEdit unknown[] = {
             {"data.nodes.1.properties.InputType", R"("FunctionInput_Nope")"}};
         Attempt rejected(allocator);
@@ -1829,11 +1832,8 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
         REQUIRE(linked.error == ErrorCode::None);
         CHECK(linked.warnings.IsEmpty());
         const nodegraph::GraphNode* call = FindType(env, linked, "Material.FunctionCall");
-        const nodegraph::GraphNode* constant = FindType(env, linked, "Material.Constant2");
         CHECK(CountType(env, linked, "Material.ParameterCollectionValue") == 1);
         CHECK(HasEdgeInto(env, linked, call, CallInputPin));
-        CHECK(constant == nullptr || HasEdge(env, linked, constant, "Result", call, CallInputPin) ||
-              HasEdgeInto(env, linked, call, CallInputPin));
         bool fromCall = false;
         auto outputPin = env.names.TryFind(CallOutputPin);
         for (const nodegraph::GraphEdge& edge : Main(linked).edges) {
@@ -1843,6 +1843,38 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
 
         CHECK(fromCall);
         CHECK(SchemaClean(env, allocator, linked));
+
+        // 호출 입력에서 거꾸로 닿는 번역 못 한 노드는 닿음이다(판정 번역이 호출 입력을 보지
+        // 않는다).
+        const JsonEdit callInput[] = {
+            {"data.nodes.0.class", R"("MaterialExpressionRuntimeVirtualTextureSample")"}};
+        Attempt upstream(allocator);
+        RunWith(env, allocator, user, callInput, upstream, &references, false, false);
+        CHECK(Rejected(upstream, AssetDiagnosticCode::UntranslatedMaterialNode,
+                       ErrorCode::Unsupported, 1));
+
+        // CollectionTransform도 컬렉션 노드다.
+        const JsonEdit transform[] = {
+            {"data.nodes.2.class", R"("MaterialExpressionCollectionTransform")"}};
+        Attempt transformed(allocator);
+        RunWith(env, allocator, user, transform, transformed, &references, false, false);
+        CHECK(transformed.error == ErrorCode::None &&
+              CountType(env, transformed, "Material.ParameterCollectionTransform") == 1);
+
+        // 참조가 없는 호출이 닿지 않으면 경고 뒤 빠진다.
+        OrderedMap<String, AssetId> collectionOnly(allocator);
+        {
+            String path(allocator);
+            REQUIRE(path.TryAssign(CollectionPath) &&
+                    collectionOnly.Insert(Move(path), AssetId{Guid{0xF0ull, 2}}));
+        }
+
+        const JsonEdit unlinked[] = {{"data.outputs.0.from", "null"}};
+        Attempt dropped(allocator);
+        RunWith(env, allocator, user, unlinked, dropped, &collectionOnly, false, false);
+        CHECK(dropped.error == ErrorCode::None &&
+              CountType(env, dropped, "Material.FunctionCall") == 0 &&
+              CountWarnings(dropped, AssetDiagnosticCode::MissingUnrealDependency) == 1);
 
         // 참조가 없으면 둘 다 번역 못 한 노드(닿음 — 실패)이고 의존 경고가 남는다.
         Attempt missing(allocator);
@@ -1856,9 +1888,16 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
         const JsonEdit badType[] = {{"data.nodes.1.inputs.0.name", R"j("Float2 (Q)")j"}};
         const JsonEdit extra[] = {{"data.nodes.1.properties.FunctionInputs.+",
                                    R"({"ExpressionInputId": {"A": 1, "B": 2, "C": 3, "D": 4}})"}};
+        const JsonEdit outputCount[] = {
+            {"data.nodes.1.properties.FunctionOutputs.+",
+             R"({"ExpressionOutputId": {"A": 1, "B": 2, "C": 3, "D": 4},)"
+             R"( "Output": {"OutputName": "X"}})"}};
+        const JsonEdit brokenReference[] = {
+            {"data.nodes.1.properties.MaterialFunction", R"("MF_BreakOut")"}};
         for (Span<const JsonEdit> edits :
              {Span<const JsonEdit>(plainName), Span<const JsonEdit>(badType),
-              Span<const JsonEdit>(extra)}) {
+              Span<const JsonEdit>(extra), Span<const JsonEdit>(outputCount),
+              Span<const JsonEdit>(brokenReference)}) {
             Attempt corrupt(allocator);
             RunWith(env, allocator, user, edits, corrupt, &references, false, false);
             CHECK(Rejected(corrupt, AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,

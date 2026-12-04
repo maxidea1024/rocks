@@ -19,8 +19,8 @@
 //   auto registered = RegisterUnrealExchangeImporters(&unrealImporters, table, tokens);
 namespace rocks {
 
-// 묶음의 임포터 수다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 + 애니메이션 클립 + 머티리얼 +
-// 물리 재질).
+// 임포터 수다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 + 애니메이션 클립 + 머티리얼 +
+// 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션).
 inline constexpr usize UnrealExchangeImporterCount = UnrealTextureImporterCount + 8;
 
 class ROCKS_UNREALEXCHANGE_API UnrealExchangeImporterSet {

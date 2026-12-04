@@ -620,12 +620,20 @@ TEST(MaterialParameter_StaticBool) {
     bool value = false;
     REQUIRE(run({}, value));
     CHECK(value);
-    const MaterialStaticParameterValue off[] = {
-        {SwitchId, MaterialStaticParameterKind::Bool, false}};
+    const MaterialStaticParameterValue off[] = {{SwitchId,
+                                                 MaterialStaticParameterKind::Bool,
+                                                 false,
+                                                 {},
+                                                 ParameterScopeKind::Global,
+                                                 Guid{}}};
     REQUIRE(run(off, value));
     CHECK(!value);
-    const MaterialStaticParameterValue wrongKind[] = {
-        {SwitchId, MaterialStaticParameterKind::ComponentMask, false}};
+    const MaterialStaticParameterValue wrongKind[] = {{SwitchId,
+                                                       MaterialStaticParameterKind::ComponentMask,
+                                                       false,
+                                                       {},
+                                                       ParameterScopeKind::Global,
+                                                       Guid{}}};
     REQUIRE(run(wrongKind, value));
     CHECK(value);
 }
@@ -663,7 +671,12 @@ TEST(MaterialParameter_StaticSwitch) {
     const float quarter[] = {0.25f};
     CHECK(IsFloatResult(out, "AmbientOcclusion", quarter));
 
-    const MaterialStaticParameterValue on[] = {{SwitchId, MaterialStaticParameterKind::Bool, true}};
+    const MaterialStaticParameterValue on[] = {{SwitchId,
+                                                MaterialStaticParameterKind::Bool,
+                                                true,
+                                                {},
+                                                ParameterScopeKind::Global,
+                                                Guid{}}};
     MaterialTranslation chosen(env.allocator);
     TranslateOptions options;
     options.statics = on;
@@ -704,7 +717,9 @@ TEST(MaterialParameter_StaticComponentMask) {
     CHECK(ValueOf(out, ao->value).op == IrOp::Swizzle);
     CHECK(ValueOf(out, ao->value).immediate[0] == 1);
 
-    MaterialStaticParameterValue mask{MaskId, MaterialStaticParameterKind::ComponentMask, false};
+    MaterialStaticParameterValue mask{
+        MaskId, MaterialStaticParameterKind::ComponentMask, false, {}, ParameterScopeKind::Global,
+        Guid{}};
     mask.mask[0] = true;
     const MaterialStaticParameterValue statics[] = {mask};
     TranslateOptions options;

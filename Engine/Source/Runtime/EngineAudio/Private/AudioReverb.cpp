@@ -2,11 +2,14 @@
 
 #include <AudioAssets/AudioObjectKey.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 
-// 장치 리버브다(Docs/Design/AudioSystem 3.48.3절 AU7h1, UE 마스터 리버브 submix·
+// 장치 리버브다(Docs/Design/AudioSystem 3.48.3·3.56.6절 AU7h1·AU10e3, UE 마스터 리버브 submix·
 // FAudioEffectsManager::SetReverbSettings·FAudioReverbEffect::Interpolate). 엔진 버스
 // ReverbReturn에 plate 리버브 하나를 두고, 게임이 고른 목표로 mix clock 진행률 보간한 값을 묶음마다
-// 게시한다.
+// 게시한다. 종류(알고리즘 ↔ convolution)·IR·분할 크기가 바뀌면 끝값 효과의 새 체인으로
+// ReverbReturn을 재정의해 체인 교차 페이드로 전환한다(옛 체인은 마지막 게시 값으로 남았다가 fade 뒤
+// 놓인다).
 namespace rocks {
 
 namespace {
@@ -132,14 +135,68 @@ Result<void> AudioDeviceContext::RegisterReverbReturn() noexcept {
     return Result<void>::Success();
 }
 
-audio::AudioEffectHandle AudioDeviceContext::ReverbEffectHandle() const noexcept {
+const AudioDeviceContext::BusEffectSlot* AudioDeviceContext::ActiveReverbSlot() const noexcept {
     if (reverbEntry_ == NoBusEntry) {
-        return {};
+        return nullptr;
     }
 
     const BusEffectState& state = busEntries_[reverbEntry_].effects;
-    return state.chainCount != 0 && state.chains[0].count != 0 ? state.chains[0].slots[0].handle
-                                                               : audio::AudioEffectHandle{};
+    for (uint32 index = state.chainCount; index > 0; --index) {
+        const BusEffectChainState& chain = state.chains[index - 1];
+        if (chain.fadeTarget == 1.0f && chain.count != 0) {
+            return &chain.slots[0];
+        }
+    }
+
+    return nullptr;
+}
+
+audio::AudioEffectHandle AudioDeviceContext::ReverbEffectHandle() const noexcept {
+    const BusEffectSlot* slot = ActiveReverbSlot();
+    return slot != nullptr ? slot->handle : audio::AudioEffectHandle{};
+}
+
+uint32 AudioDeviceContext::ReverbEffectCount() const noexcept {
+    if (reverbEntry_ == NoBusEntry) {
+        return 0;
+    }
+
+    uint32 count = 0;
+    const BusEffectState& state = busEntries_[reverbEntry_].effects;
+    for (uint32 index = 0; index < state.chainCount; ++index) {
+        count += state.chains[index].count;
+    }
+
+    return count;
+}
+
+BusEffectChainRef AudioDeviceContext::MakeReverbChain() noexcept {
+    auto effects = SharedPtr<BusEffectChainValue>::TryMake(allocator_);
+    if (!effects) {
+        return {};
+    }
+
+    BusEffectChainValue& value = *effects.Value().Get();
+    value.serial = NextMixBusSerial();
+    value.count = 1;
+    value.autoDisable = true;
+    value.autoDisableTime = ReverbReturnAutoDisableSeconds;
+    BusEffectValue& effect = value.entries[0];
+    effect.presetKey = ReverbReturnPresetKey;
+    if (reverbKind_ == ReverbPresetKind::Convolution) {
+        // 장치 convolution: wet = 장치 volume, dry 0, normalization은 IR 값(3.56.6절).
+        effect.params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Convolution);
+        effect.params.convolution.wetLevel = math::Clamp(reverbEnd_.wetLevel, 0.0f, 1.0f);
+        effect.params.convolution.normalizationGain =
+            reverbImpulse_ ? reverbImpulse_->NormalizationGain() : 1.0f;
+        effect.convolutionLayout.partitionFrames = reverbBlockFrames_;
+        effect.impulse = reverbImpulse_;
+    } else {
+        effect.params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Reverb);
+        effect.params.reverb = ClampReverb(reverbEnd_);
+    }
+
+    return BusEffectChainRef(effects.Value());
 }
 
 void AudioDeviceContext::ApplyReverbTarget(const ReverbSettingsValue& next, uint64 now) noexcept {
@@ -154,6 +211,21 @@ void AudioDeviceContext::ApplyReverbTarget(const ReverbSettingsValue& next, uint
     if (!restart) {
         return;
     }
+
+    // 종류·IR·분할 크기(3.56.6절): 프리셋이 없으면 지금 종류를 그대로 두고 volume만 0이다.
+    ReverbPresetKind kind = reverbKind_;
+    ImpulseResponseRef impulse = reverbImpulse_;
+    uint32 blockFrames = reverbBlockFrames_;
+    if (next.preset.HasValue()) {
+        kind = next.preset.Value().kind;
+        impulse = next.preset.Value().impulse;
+        blockFrames = next.preset.Value().convolutionBlockFrames;
+    }
+
+    const bool switching =
+        kind != reverbKind_ ||
+        (kind == ReverbPresetKind::Convolution &&
+         (impulse.Get() != reverbImpulse_.Get() || blockFrames != reverbBlockFrames_));
 
     // 시작값은 지금 게시한 값(진행 중 보간을 이 frame에서 끊는다 — bypass를 잡아 둔 단계 포함)이다.
     reverbStart_ = reverbPublishedValid_ ? reverbPublished_ : reverbCurrent_;
@@ -173,10 +245,40 @@ void AudioDeviceContext::ApplyReverbTarget(const ReverbSettingsValue& next, uint
     reverbEarlyHeld_ = false;
     reverbLateHeld_ = false;
     ++stats_.reverbTransitions;
+    if (!switching) {
+        return;
+    }
+
+    // 종류 전환: 새 체인은 끝값으로 만들고 체인 교차 페이드가 fade 시간 동안 섞는다(값 보간 없음).
+    reverbKind_ = kind;
+    reverbImpulse_ = Move(impulse);
+    reverbBlockFrames_ = blockFrames;
+    reverbStart_ = reverbEnd_;
+    reverbCurrent_ = reverbEnd_;
+    reverbDone_ = true;
+    reverbPublishedValid_ = false;
+    const BusEffectChainRef chain = MakeReverbChain();
+    if (!chain) {
+        Log::Error(LogAudioReverb, "Reverb transition chain could not be allocated; the reverb "
+                                   "keeps its previous effect");
+        return;
+    }
+
+    SetZoneChainOverride(ReverbReturnBusKey, chain, next.fadeSeconds);
 }
 
 void AudioDeviceContext::UpdateReverb(uint64 now) noexcept {
-    const audio::AudioEffectHandle handle = ReverbEffectHandle();
+    // 게시 대상은 지금 목표 체인의 효과이고 그 종류·IR이 목표와 같을 때만이다(전환 재정의가 아직
+    // 적용되지 않은 묶음에서 옛 효과에 다른 kind 값을 보내지 않게 — 3.56.6절).
+    const BusEffectSlot* slot = ActiveReverbSlot();
+    const bool convolution = reverbKind_ == ReverbPresetKind::Convolution;
+    const bool matches =
+        slot != nullptr &&
+        (convolution ? slot->kind == audio::AudioEffectKind::Convolution &&
+                           slot->impulse == reverbImpulse_.Get() &&
+                           slot->convolutionLayout.partitionFrames == reverbBlockFrames_
+                     : slot->kind == audio::AudioEffectKind::Reverb);
+    const audio::AudioEffectHandle handle = matches ? slot->handle : audio::AudioEffectHandle{};
     const bool tailSilent =
         reverbEntry_ != NoBusEntry && mixer_.IsBusTailSilent(busEntries_[reverbEntry_].handle);
     if (!reverbDone_) {
@@ -190,12 +292,12 @@ void AudioDeviceContext::UpdateReverb(uint64 now) noexcept {
         }
         reverbCurrent_ = InterpolateReverb(reverbStart_, reverbEnd_, t);
         if (t >= 1.0f) {
-            // bypass 지연(AD27): 끝값이 bypass인 단계는 기한까지 0 값으로 켜 둔다.
+            // bypass 지연(AD27 — 알고리즘만): 끝값이 bypass인 단계는 기한까지 0 값으로 켜 둔다.
             reverbDone_ = true;
-            reverbEarlyHeld_ =
-                reverbEnd_.bypassEarlyReflections && !reverbStart_.bypassEarlyReflections;
-            reverbLateHeld_ =
-                reverbEnd_.bypassLateReflections && !reverbStart_.bypassLateReflections;
+            reverbEarlyHeld_ = !convolution && reverbEnd_.bypassEarlyReflections &&
+                               !reverbStart_.bypassEarlyReflections;
+            reverbLateHeld_ = !convolution && reverbEnd_.bypassLateReflections &&
+                              !reverbStart_.bypassLateReflections;
             reverbEarlyDeadline_ =
                 now + SecondsToMixFrames(static_cast<double>(ReverbEarlyBypassHoldSeconds));
             reverbLateDeadline_ =
@@ -236,12 +338,25 @@ void AudioDeviceContext::UpdateReverb(uint64 now) noexcept {
     stats_.reverbWet = published.wetLevel;
     stats_.reverbPresetKey = reverbEndKey_;
     stats_.reverbBypassHolds = (reverbEarlyHeld_ ? 1u : 0u) + (reverbLateHeld_ ? 1u : 0u);
-    if (handle.IsValid() && (!reverbPublishedValid_ || !SameReverb(published, reverbPublished_))) {
-        audio::AudioEffectParams params =
-            audio::MakeAudioEffectParams(audio::AudioEffectKind::Reverb);
-        params.reverb = published;
+    // convolution은 wet만 비교·게시한다(3.56.6절).
+    const bool changed = !reverbPublishedValid_ || reverbPublishedKind_ != reverbKind_ ||
+                         (convolution ? published.wetLevel != reverbPublished_.wetLevel
+                                      : !SameReverb(published, reverbPublished_));
+    if (handle.IsValid() && changed) {
+        audio::AudioEffectParams params;
+        if (convolution) {
+            params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Convolution);
+            params.convolution.wetLevel = published.wetLevel;
+            params.convolution.normalizationGain =
+                reverbImpulse_ ? reverbImpulse_->NormalizationGain() : 1.0f;
+        } else {
+            params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Reverb);
+            params.reverb = published;
+        }
+
         if (auto sent = mixer_.PublishEffectParams(handle, params); sent) {
             reverbPublished_ = published;
+            reverbPublishedKind_ = reverbKind_;
             reverbPublishedValid_ = true;
         } else {
             Log::Error(LogAudioReverb, "Reverb value was rejected ({Error})",

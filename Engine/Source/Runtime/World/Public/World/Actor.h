@@ -261,6 +261,14 @@ public:
         return false;
     }
 
+    // pawn(캐릭터)이 이 Actor를 밟고 설 수 있는지다(UE AActor::CanBeBaseForCharacter — 기본 참,
+    // Docs/Design/EngineRuntime 35.2절). Gameplay Pawn이 root Primitive의 canCharacterStepUpOn으로
+    // 재정의한다. Primitive canCharacterStepUpOn이 Owner일 때 묻는다.
+    virtual bool CanBeBaseForCharacter(ObjectHandle pawn) const noexcept {
+        (void)pawn;
+        return true;
+    }
+
     // 초기화 hook이다. 실패를 반환하면 Spawn이 실패하고 Actor는 OnDestroy 없이 정리된다.
     virtual Result<void> OnAwake() noexcept {
         return Result<void>::Success();

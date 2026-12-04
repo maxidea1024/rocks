@@ -1241,8 +1241,6 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "MaterialTranslationWarning";
     case AssetDiagnosticCode::MaterialShaderSetMissing:
         return "MaterialShaderSetMissing";
-    case AssetDiagnosticCode::MaterialStaticVariantPending:
-        return "MaterialStaticVariantPending";
     case AssetDiagnosticCode::MaterialDefaultIncomplete:
         return "MaterialDefaultIncomplete";
     case AssetDiagnosticCode::MaterialShaderJobsOverLimit:
@@ -1269,6 +1267,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "SubstrateLimitExceeded";
     case AssetDiagnosticCode::WorldObjectSoftReference:
         return "WorldObjectSoftReference";
+    case AssetDiagnosticCode::SourceSamplesOutOfRange:
+        return "SourceSamplesOutOfRange";
+    case AssetDiagnosticCode::SourcePrimingUnknown:
+        return "SourcePrimingUnknown";
     }
 
     return "Unknown";
@@ -1285,12 +1287,13 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::NuggetConflict:
     case AssetDiagnosticCode::SourceCleared:
     case AssetDiagnosticCode::IgnoredSourceChunks:
+    case AssetDiagnosticCode::SourceSamplesOutOfRange:
+    case AssetDiagnosticCode::SourcePrimingUnknown:
     case AssetDiagnosticCode::EncoderUnavailable:
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:
     case AssetDiagnosticCode::CurveTableUnusedRows:
     case AssetDiagnosticCode::MaterialTranslationWarning:
-    case AssetDiagnosticCode::MaterialStaticVariantPending:
     case AssetDiagnosticCode::DownscaleIgnored:
     case AssetDiagnosticCode::UntranslatedMaterialNode:
     case AssetDiagnosticCode::ParameterDefaultConflict:

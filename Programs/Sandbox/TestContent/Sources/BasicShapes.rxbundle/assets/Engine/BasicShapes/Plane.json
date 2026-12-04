@@ -1,0 +1,844 @@
+{
+  "objectPath": "/Engine/BasicShapes/Plane.Plane",
+  "class": "StaticMesh",
+  "ueClass": "/Script/Engine.StaticMesh",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "SourceModels": [
+      {
+        "StaticMeshDescriptionBulkData": {
+          "subobject": "StaticMeshDescriptionBulkData_0",
+          "class": "/Script/Engine.StaticMeshDescriptionBulkData",
+          "properties": {}
+        },
+        "BuildSettings": {
+          "bUseMikkTSpace": true,
+          "bRecomputeNormals": false,
+          "bRecomputeTangents": true,
+          "bComputeWeightedNormals": false,
+          "bRemoveDegenerates": false,
+          "bBuildReversedIndexBuffer": true,
+          "bUseHighPrecisionTangentBasis": false,
+          "bUseFullPrecisionUVs": false,
+          "bUseBackwardsCompatibleF16TruncUVs": true,
+          "bGenerateLightmapUVs": true,
+          "bGenerateDistanceFieldAsIfTwoSided": false,
+          "bSupportFaceRemap": false,
+          "MinLightmapResolution": 256,
+          "SrcLightmapIndex": 0,
+          "DstLightmapIndex": 1,
+          "BuildScale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          },
+          "DistanceFieldResolutionScale": 1,
+          "DistanceFieldReplacementMesh": null,
+          "MaxLumenMeshCards": 12
+        },
+        "ReductionSettings": {
+          "PercentTriangles": 1,
+          "MaxNumOfTriangles": 4294967295,
+          "PercentVertices": 1,
+          "MaxNumOfVerts": 4294967295,
+          "MaxDeviation": 0,
+          "PixelError": 8,
+          "WeldingThreshold": 0,
+          "HardAngleThreshold": 80,
+          "BaseLODModel": 0,
+          "SilhouetteImportance": "Normal",
+          "TextureImportance": "Normal",
+          "ShadingImportance": "Normal",
+          "bRecalculateNormals": false,
+          "bGenerateUniqueLightmapUVs": false,
+          "bKeepSymmetry": false,
+          "bVisibilityAided": false,
+          "bCullOccluded": false,
+          "TerminationCriterion": "Triangles",
+          "VisibilityAggressiveness": "Lowest",
+          "VertexColorImportance": "Off"
+        },
+        "CacheMeshDescriptionTrianglesCount": 4294967295,
+        "CacheMeshDescriptionVerticesCount": 4294967295,
+        "ScreenSize": {
+          "Default": 0,
+          "PerPlatform": []
+        },
+        "SourceImportFilename": "",
+        "bImportWithBaseMesh": false
+      }
+    ],
+    "HiResSourceModel": {
+      "StaticMeshDescriptionBulkData": {
+        "subobject": "HiResMeshDescription",
+        "class": "/Script/Engine.StaticMeshDescriptionBulkData",
+        "properties": {}
+      },
+      "BuildSettings": {
+        "bUseMikkTSpace": true,
+        "bRecomputeNormals": true,
+        "bRecomputeTangents": true,
+        "bComputeWeightedNormals": false,
+        "bRemoveDegenerates": true,
+        "bBuildReversedIndexBuffer": true,
+        "bUseHighPrecisionTangentBasis": false,
+        "bUseFullPrecisionUVs": false,
+        "bUseBackwardsCompatibleF16TruncUVs": false,
+        "bGenerateLightmapUVs": true,
+        "bGenerateDistanceFieldAsIfTwoSided": false,
+        "bSupportFaceRemap": false,
+        "MinLightmapResolution": 64,
+        "SrcLightmapIndex": 0,
+        "DstLightmapIndex": 1,
+        "BuildScale3D": {
+          "X": 1,
+          "Y": 1,
+          "Z": 1
+        },
+        "DistanceFieldResolutionScale": 1,
+        "DistanceFieldReplacementMesh": null,
+        "MaxLumenMeshCards": 12
+      },
+      "ReductionSettings": {
+        "PercentTriangles": 1,
+        "MaxNumOfTriangles": 4294967295,
+        "PercentVertices": 1,
+        "MaxNumOfVerts": 4294967295,
+        "MaxDeviation": 0,
+        "PixelError": 8,
+        "WeldingThreshold": 0,
+        "HardAngleThreshold": 80,
+        "BaseLODModel": 0,
+        "SilhouetteImportance": "Normal",
+        "TextureImportance": "Normal",
+        "ShadingImportance": "Normal",
+        "bRecalculateNormals": false,
+        "bGenerateUniqueLightmapUVs": false,
+        "bKeepSymmetry": false,
+        "bVisibilityAided": false,
+        "bCullOccluded": false,
+        "TerminationCriterion": "Triangles",
+        "VisibilityAggressiveness": "Lowest",
+        "VertexColorImportance": "Off"
+      },
+      "CacheMeshDescriptionTrianglesCount": 4294967295,
+      "CacheMeshDescriptionVerticesCount": 4294967295,
+      "ScreenSize": {
+        "Default": 0,
+        "PerPlatform": []
+      },
+      "SourceImportFilename": "",
+      "bImportWithBaseMesh": false
+    },
+    "SectionInfoMap": {
+      "Map": [
+        {
+          "key": 0,
+          "value": {
+            "MaterialIndex": 0,
+            "bEnableCollision": true,
+            "bCastShadow": true,
+            "bVisibleInRayTracing": true,
+            "bAffectDistanceFieldLighting": true,
+            "bForceOpaque": false
+          }
+        }
+      ]
+    },
+    "OriginalSectionInfoMap": {
+      "Map": [
+        {
+          "key": 0,
+          "value": {
+            "MaterialIndex": 0,
+            "bEnableCollision": true,
+            "bCastShadow": true,
+            "bVisibleInRayTracing": true,
+            "bAffectDistanceFieldLighting": true,
+            "bForceOpaque": false
+          }
+        }
+      ]
+    },
+    "LODGroup": "None",
+    "NumStreamedLODs": {
+      "Default": -1,
+      "PerPlatform": []
+    },
+    "ImportVersion": 1,
+    "MaterialRemapIndexPerImportVersion": [],
+    "bAutoComputeLODScreenSize": true,
+    "NaniteSettings": {
+      "bEnabled": false,
+      "bExplicitTangents": false,
+      "bLerpUVs": true,
+      "bSeparable": false,
+      "bVoxelNDF": true,
+      "bVoxelOpacity": false,
+      "ShapePreservation": "None",
+      "PositionPrecision": -2147483648,
+      "NormalPrecision": -1,
+      "TangentPrecision": -1,
+      "BoneWeightPrecision": -1,
+      "TargetMinimumResidencyInKB": 0,
+      "KeepPercentTriangles": 1,
+      "TrimRelativeError": 0,
+      "GenerateFallback": "PlatformDefault",
+      "FallbackTarget": "Auto",
+      "FallbackPercentTriangles": 1,
+      "FallbackRelativeError": 1,
+      "MaxEdgeLengthFactor": 0,
+      "NumRays": 64,
+      "VoxelLevel": 0,
+      "RayBackUp": 0,
+      "DisplacementUVChannel": 0,
+      "DisplacementMaps": [],
+      "NaniteAssemblyData": {
+        "Parts": [],
+        "Nodes": []
+      }
+    },
+    "LightmapUVVersion": 0,
+    "LODStreaming": "Default",
+    "MinQualityLevelLOD": {
+      "Default": 0,
+      "PerQuality": []
+    },
+    "MinLOD": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "ElementToIgnoreForTexFactor": -1,
+    "StaticMaterials": [
+      {
+        "MaterialInterface": null,
+        "MaterialSlotName": "lambert1",
+        "ImportedMaterialSlotName": "lambert1",
+        "UVChannelData": {
+          "bInitialized": true,
+          "bOverrideDensities": false,
+          "LocalUVDensities": [
+            100,
+            100.490677,
+            0,
+            0
+          ]
+        },
+        "OverlayMaterialInterface": null
+      }
+    ],
+    "LightmapUVDensity": 100.490677,
+    "LightMapResolution": 64,
+    "LightMapCoordinateIndex": 1,
+    "StaticMeshPaintSupport": "Default",
+    "MeshPaintTextureCoordinateIndex": 0,
+    "MeshPaintTextureResolution": 0,
+    "DistanceFieldSelfShadowBias": 0,
+    "LODForCollision": 0,
+    "bGenerateMeshDistanceField": false,
+    "bHasNavigationData": true,
+    "bSupportUniformlyDistributedSampling": false,
+    "bSupportPhysicalMaterialMasks": false,
+    "bUseLegacyTangentScaling": false,
+    "RayTracingProxySettings": {
+      "bEnabled": false,
+      "FallbackTarget": "Auto",
+      "FallbackPercentTriangles": 1,
+      "FallbackRelativeError": 2,
+      "FoliageOverOcclusionBias": 0
+    },
+    "bSupportRayTracing": true,
+    "bDoFastBuild": false,
+    "bAllowCPUAccess": false,
+    "bSupportGpuUniformlyDistributedSampling": false,
+    "AssetImportData": {
+      "subobject": "FbxStaticMeshImportData_0",
+      "class": "/Script/UnrealEd.FbxStaticMeshImportData",
+      "properties": {
+        "StaticMeshLODGroup": "None",
+        "VertexColorImportOption": "Ignore",
+        "VertexOverrideColor": {
+          "B": 255,
+          "G": 255,
+          "R": 255,
+          "A": 255
+        },
+        "bRemoveDegenerates": true,
+        "bBuildReversedIndexBuffer": true,
+        "bBuildNanite": false,
+        "bGenerateLightmapUVs": true,
+        "bOneConvexHullPerUCX": true,
+        "bAutoGenerateCollision": true,
+        "bCombineMeshes": false,
+        "DistanceFieldResolutionScale": 1,
+        "bTransformVertexToAbsolute": true,
+        "bBakePivotInVertex": false,
+        "bImportMeshLODs": false,
+        "NormalImportMethod": "FBXNIM_ImportNormals",
+        "NormalGenerationMethod": "MikkTSpace",
+        "bComputeWeightedNormals": true,
+        "bReorderMaterialToFbxOrder": true,
+        "ImportMaterialOriginalNameData": [],
+        "ImportMeshLodData": [],
+        "ImportTranslation": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "ImportRotation": {
+          "Pitch": 0,
+          "Yaw": 0,
+          "Roll": 0
+        },
+        "ImportUniformScale": 1,
+        "bConvertScene": true,
+        "bForceFrontXAxis": false,
+        "bConvertSceneUnit": false,
+        "bImportAsScene": false,
+        "FbxSceneImportDataReference": null,
+        "SourceData": {}
+      }
+    },
+    "ThumbnailInfo": {
+      "subobject": "SceneThumbnailInfo_1",
+      "class": "/Script/UnrealEd.SceneThumbnailInfo",
+      "properties": {
+        "OrbitPitch": -11.25,
+        "OrbitYaw": -157.5,
+        "OrbitZoom": 0
+      }
+    },
+    "EditorCameraPosition": {
+      "bIsSet": true,
+      "CamOrbitPoint": {
+        "X": 66.80198669433594,
+        "Y": 393.8865966796875,
+        "Z": -412.0827941894531
+      },
+      "CamOrbitZoom": {
+        "X": -508.32373046875,
+        "Y": -128.62490844726562,
+        "Z": 607.4634399414062
+      },
+      "CamOrbitRotation": {
+        "Pitch": -49.200191497802734,
+        "Yaw": 14.199944496154785,
+        "Roll": -1.707547198748216e-05
+      }
+    },
+    "bCustomizedCollision": true,
+    "Sockets": [],
+    "PositiveBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "NegativeBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "ExtendedBounds": {
+      "Origin": {
+        "X": 0,
+        "Y": 0,
+        "Z": 0
+      },
+      "BoxExtent": {
+        "X": 50,
+        "Y": 50,
+        "Z": 8.040613564774899e-15
+      },
+      "SphereRadius": 70.71067810058594
+    },
+    "AssetUserData": [],
+    "ComplexCollisionMesh": null,
+    "NumCinematicMipLevels": 0,
+    "NoRefStreamingLODBias": {
+      "Default": -1,
+      "PerQuality": []
+    },
+    "NeverStream": false,
+    "bGlobalForceMipLevelsToBeResident": false
+  },
+  "data": {
+    "lods": [
+      {
+        "hasSource": true,
+        "source": {
+          "counts": {
+            "vertices": 4,
+            "corners": 6,
+            "edges": 5,
+            "polygons": 2,
+            "triangles": 2,
+            "polygonGroups": 1
+          },
+          "topology": [
+            {
+              "blob": "9b2ac6133a540276cd4b10f861a636975a343d2b67d97fb3417f2320e26f15e8",
+              "bytes": 24,
+              "layout": "u32",
+              "components": 1,
+              "count": 6
+            },
+            {
+              "blob": "c0656f74aba3a58579d4d0c2385e3eac6b965280a52ef7544daf0f20e4c71976",
+              "bytes": 40,
+              "layout": "u32",
+              "components": 2,
+              "count": 5
+            },
+            {
+              "blob": "f9bdf21d17c1797376ce4a77e6fa654072a9a9010291676f09863008c89d86da",
+              "bytes": 12,
+              "layout": "u32",
+              "components": 1,
+              "count": 3
+            },
+            {
+              "blob": "061131f84130eb0379f6f5f404db7e2cf70027b2b6f2283810646549aad631ca",
+              "bytes": 24,
+              "layout": "u32",
+              "components": 1,
+              "count": 6
+            },
+            {
+              "blob": "71e0a99173564931c0b8acc52d2685a8e39c64dc52e3d02390fdac2a12b155cb",
+              "bytes": 8,
+              "layout": "u32",
+              "components": 1,
+              "count": 2
+            },
+            {
+              "blob": "061131f84130eb0379f6f5f404db7e2cf70027b2b6f2283810646549aad631ca",
+              "bytes": 24,
+              "layout": "u32",
+              "components": 3,
+              "count": 2
+            },
+            {
+              "blob": "5ffb5f9af2f29caca818577e63bf661541053c8d2caaaeb479be74a7a152b01c",
+              "bytes": 8,
+              "layout": "u32",
+              "components": 1,
+              "count": 2
+            }
+          ],
+          "attributes": [
+            {
+              "element": "Vertex",
+              "name": "Position",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "67a230c4240465316b4ce43375eb07811c4286bdbcce9d744534a5b957891d6f",
+                "bytes": 48,
+                "layout": "f32",
+                "components": 3,
+                "count": 4
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "BinormalSign",
+              "type": "Float",
+              "channels": 1,
+              "data": {
+                "blob": "a2c3185714f7d7b08248d513aaad68e5bbcf12d288bae447b7cc3be4950794fc",
+                "bytes": 24,
+                "layout": "f32",
+                "components": 1,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Color",
+              "type": "Vec4",
+              "channels": 1,
+              "data": {
+                "blob": "c7aceae47ea1443a3962ae7c2807bd8d2749edccae3d895c4f854da9ebf324a6",
+                "bytes": 96,
+                "layout": "f32",
+                "components": 4,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Normal",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "501cd37ed723dd0c700d222c949927a70dda37bbb425bb961011131c5326e5b5",
+                "bytes": 72,
+                "layout": "f32",
+                "components": 3,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Tangent",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "966bc2324bea796ca4b1e410002fb8d2cc2b2a3cf7bd3cbe4364840e2e5cfd5d",
+                "bytes": 72,
+                "layout": "f32",
+                "components": 3,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "TexCoord",
+              "type": "Vec2",
+              "channels": 1,
+              "data": {
+                "blob": "939469d5aa58d4ca120ad6ed916f1ace1733b92265a19df3c01a2f9ee6f7582f",
+                "bytes": 48,
+                "layout": "f32",
+                "components": 2,
+                "count": 6
+              }
+            },
+            {
+              "element": "Edge",
+              "name": "IsHard",
+              "type": "Bool",
+              "channels": 1,
+              "data": {
+                "blob": "60d523cebdae7522da634d18971cb297cd94f8efdd356858995e1deee0ce13e4",
+                "bytes": 5,
+                "layout": "u8",
+                "components": 1,
+                "count": 5
+              }
+            },
+            {
+              "element": "PolygonGroup",
+              "name": "MaterialSlotName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "122cb90de75c52d174c48273c97937a53c160abb176844ec1f5d7455f2e93d0e",
+                "bytes": 12,
+                "layout": "names",
+                "components": 1,
+                "count": 1
+              }
+            }
+          ]
+        },
+        "prepared": {
+          "counts": {
+            "vertices": 4,
+            "corners": 6,
+            "edges": 5,
+            "polygons": 2,
+            "triangles": 2,
+            "polygonGroups": 1
+          },
+          "topology": [
+            {
+              "blob": "9b2ac6133a540276cd4b10f861a636975a343d2b67d97fb3417f2320e26f15e8",
+              "bytes": 24,
+              "layout": "u32",
+              "components": 1,
+              "count": 6
+            },
+            {
+              "blob": "c0656f74aba3a58579d4d0c2385e3eac6b965280a52ef7544daf0f20e4c71976",
+              "bytes": 40,
+              "layout": "u32",
+              "components": 2,
+              "count": 5
+            },
+            {
+              "blob": "f9bdf21d17c1797376ce4a77e6fa654072a9a9010291676f09863008c89d86da",
+              "bytes": 12,
+              "layout": "u32",
+              "components": 1,
+              "count": 3
+            },
+            {
+              "blob": "061131f84130eb0379f6f5f404db7e2cf70027b2b6f2283810646549aad631ca",
+              "bytes": 24,
+              "layout": "u32",
+              "components": 1,
+              "count": 6
+            },
+            {
+              "blob": "71e0a99173564931c0b8acc52d2685a8e39c64dc52e3d02390fdac2a12b155cb",
+              "bytes": 8,
+              "layout": "u32",
+              "components": 1,
+              "count": 2
+            },
+            {
+              "blob": "061131f84130eb0379f6f5f404db7e2cf70027b2b6f2283810646549aad631ca",
+              "bytes": 24,
+              "layout": "u32",
+              "components": 3,
+              "count": 2
+            },
+            {
+              "blob": "5ffb5f9af2f29caca818577e63bf661541053c8d2caaaeb479be74a7a152b01c",
+              "bytes": 8,
+              "layout": "u32",
+              "components": 1,
+              "count": 2
+            }
+          ],
+          "attributes": [
+            {
+              "element": "Vertex",
+              "name": "Position",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "67a230c4240465316b4ce43375eb07811c4286bdbcce9d744534a5b957891d6f",
+                "bytes": 48,
+                "layout": "f32",
+                "components": 3,
+                "count": 4
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "BinormalSign",
+              "type": "Float",
+              "channels": 1,
+              "data": {
+                "blob": "a2c3185714f7d7b08248d513aaad68e5bbcf12d288bae447b7cc3be4950794fc",
+                "bytes": 24,
+                "layout": "f32",
+                "components": 1,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Color",
+              "type": "Vec4",
+              "channels": 1,
+              "data": {
+                "blob": "c7aceae47ea1443a3962ae7c2807bd8d2749edccae3d895c4f854da9ebf324a6",
+                "bytes": 96,
+                "layout": "f32",
+                "components": 4,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Normal",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "501cd37ed723dd0c700d222c949927a70dda37bbb425bb961011131c5326e5b5",
+                "bytes": 72,
+                "layout": "f32",
+                "components": 3,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Tangent",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "966bc2324bea796ca4b1e410002fb8d2cc2b2a3cf7bd3cbe4364840e2e5cfd5d",
+                "bytes": 72,
+                "layout": "f32",
+                "components": 3,
+                "count": 6
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "TexCoord",
+              "type": "Vec2",
+              "channels": 2,
+              "data": {
+                "blob": "0019395f2f1cbc352fe260fcae00abd37001fc346f5beda831bdeb6367aded48",
+                "bytes": 96,
+                "layout": "f32",
+                "components": 4,
+                "count": 6
+              }
+            },
+            {
+              "element": "Edge",
+              "name": "IsHard",
+              "type": "Bool",
+              "channels": 1,
+              "data": {
+                "blob": "60d523cebdae7522da634d18971cb297cd94f8efdd356858995e1deee0ce13e4",
+                "bytes": 5,
+                "layout": "u8",
+                "components": 1,
+                "count": 5
+              }
+            },
+            {
+              "element": "PolygonGroup",
+              "name": "MaterialSlotName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "122cb90de75c52d174c48273c97937a53c160abb176844ec1f5d7455f2e93d0e",
+                "bytes": 12,
+                "layout": "names",
+                "components": 1,
+                "count": 1
+              }
+            }
+          ]
+        },
+        "preparedBuild": {
+          "SrcLightmapIndex": 0,
+          "DstLightmapIndex": 1
+        },
+        "generated": false,
+        "baked": null
+      }
+    ],
+    "collision": {
+      "AggGeom": {
+        "SphereElems": [],
+        "BoxElems": [
+          {
+            "Center": {
+              "X": 0,
+              "Y": 0,
+              "Z": 0
+            },
+            "Rotation": {
+              "Pitch": 0,
+              "Yaw": 0,
+              "Roll": 0
+            },
+            "X": 100,
+            "Y": 100,
+            "Z": 0,
+            "RestOffset": 0,
+            "bIsGenerated": false,
+            "Name": "None",
+            "bContributeToMass": true,
+            "CollisionEnabled": "QueryAndPhysics"
+          }
+        ],
+        "SphylElems": [],
+        "ConvexElems": [],
+        "TaperedCapsuleElems": [],
+        "LevelSetElems": [],
+        "SkinnedLevelSetElems": [],
+        "MLLevelSetElems": [],
+        "SkinnedTriangleMeshElems": []
+      },
+      "bConsiderForBounds": true,
+      "bDoubleSidedGeometry": false,
+      "bGenerateNonMirroredCollision": true,
+      "bSharedCookedData": false,
+      "bGenerateMirroredCollision": true,
+      "bSupportUVsAndFaceRemap": false,
+      "bSupportFaceRemapOnMeshBVH": true,
+      "bSupportVertexRemap": true,
+      "bNeverNeedsCookedCollisionData": false,
+      "PhysMaterial": null,
+      "WalkableSlopeOverride": {
+        "WalkableSlopeBehavior": "WalkableSlope_Default",
+        "WalkableSlopeAngle": 0
+      },
+      "DefaultInstance": {
+        "PositionSolverIterationCount": 8,
+        "VelocitySolverIterationCount": 2,
+        "ProjectionSolverIterationCount": 1,
+        "ObjectType": "ECC_WorldStatic",
+        "CollisionEnabled": "QueryAndPhysics",
+        "SleepFamily": "Normal",
+        "DOFMode": "Default",
+        "bUseCCD": false,
+        "bUseMACD": false,
+        "bAllowPartialIslandSleep": true,
+        "bIgnoreAnalyticCollisions": false,
+        "bNotifyRigidBodyCollision": false,
+        "bSmoothEdgeCollisions": false,
+        "bLockTranslation": true,
+        "bLockRotation": true,
+        "bLockXTranslation": false,
+        "bLockYTranslation": false,
+        "bLockZTranslation": false,
+        "bLockXRotation": false,
+        "bLockYRotation": false,
+        "bLockZRotation": false,
+        "bOverrideMaxAngularVelocity": false,
+        "bOverrideMaxDepenetrationVelocity": false,
+        "bOverrideWalkableSlopeOnInstance": false,
+        "bOverrideIterationCounts": false,
+        "bInterpolateWhenSubStepping": true,
+        "bInertiaConditioning": true,
+        "bOneWayInteraction": false,
+        "bOverrideSolverAsyncDeltaTime": false,
+        "SolverAsyncDeltaTime": 0.0166666675,
+        "CollisionProfileName": "BlockAll",
+        "CollisionResponses": {
+          "ResponseArray": []
+        },
+        "MaxDepenetrationVelocity": 0,
+        "MassInKgOverride": 100,
+        "LinearDamping": 0.00999999978,
+        "AngularDamping": 0,
+        "CustomDOFPlaneNormal": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "COMNudge": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "MassScale": 1,
+        "GravityGroupIndex": 0,
+        "InertiaTensorScale": {
+          "X": 1,
+          "Y": 1,
+          "Z": 1
+        },
+        "WalkableSlopeOverride": {
+          "WalkableSlopeBehavior": "WalkableSlope_Default",
+          "WalkableSlopeAngle": 0
+        },
+        "PhysMaterialOverride": null,
+        "MaxAngularVelocity": 3600,
+        "CustomSleepThresholdMultiplier": 1,
+        "StabilizationThresholdMultiplier": 1,
+        "PhysicsBlendWeight": 0,
+        "bSimulatePhysics": false,
+        "bOverrideMass": false,
+        "bEnableGravity": true,
+        "bUpdateKinematicFromSimulation": false,
+        "bGyroscopicTorqueEnabled": false,
+        "bAutoWeld": false,
+        "bStartAwake": true,
+        "bGenerateWakeEvents": false,
+        "bUpdateMassWhenScaleChanges": true
+      },
+      "BuildScale3D": {
+        "X": 1,
+        "Y": 1,
+        "Z": 1
+      },
+      "BoneName": "None",
+      "PhysicsType": "PhysType_Default",
+      "CollisionTraceFlag": "CTF_UseDefault",
+      "CollisionReponse": "BodyCollision_Enabled"
+    }
+  }
+}

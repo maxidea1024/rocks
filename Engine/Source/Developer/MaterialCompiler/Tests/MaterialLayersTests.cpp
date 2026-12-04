@@ -8,6 +8,8 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
+#include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.h>
 
 #include "MaterialFunctionFixture.h"
 
@@ -364,6 +366,61 @@ TEST(MaterialLayers_ParameterPerLayer) {
     REQUIRE(otherOrigin != nullptr);
     CHECK(otherOrigin->scope == ParameterScopeKind::Layer);
     CHECK(!(otherOrigin->layer == origin->layer));
+}
+
+// 레이어별 static 값(12.10절 MS7a0 — UE ParameterInfo association): 같은 레이어 함수(static 스위치
+// — 참이면 0.25, 거짓이면 0.75)를 두 자리에 쓰고 위를 남기는 혼합이다. 위 레이어 scope 값만 위에
+// 걸리고, 아래 레이어 값·Global 값은 레이어 안 노드에 걸리지 않는다.
+TEST(MaterialLayers_StaticValuePerLayer) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr Guid SwitchId{0x4d414c5354415431ull, 1};
+    FunctionFixture layer(env, LayerParameter, "Switched");
+    layer.snapshot.usage = MaterialFunctionUsage::Layer;
+    StaticSwitchParameterProperties flag;
+    flag.parameterName = env.Intern("UseLow");
+    flag.parameterId = SwitchId;
+    flag.defaultValue = true;
+    const Guid switched = layer.graph.Add("Material.StaticSwitchParameter", env.Save(flag));
+    layer.graph.Connect(AddConstant(layer.graph, 0.25f), "Result", switched, "A");
+    layer.graph.Connect(AddConstant(layer.graph, 0.75f), "Result", switched, "B");
+    const Guid make = layer.graph.Add("Material.MakeAttributes");
+    layer.graph.Connect(switched, "Result", make, "BaseColor");
+    const Guid output = AddLayerOutput(layer.graph, LayerOutputId);
+    layer.graph.Connect(make, "Result", output, "A");
+    FunctionFixture blend(env, BlendTop, "KeepTop");
+    BuildBlend(blend, true);
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(layer.snapshot));
+    REQUIRE(sources.AddFunction(blend.snapshot));
+
+    const auto translate = [&](ParameterScopeKind scope, Guid layerId) noexcept {
+        GraphFixture main(env);
+        const LayerSpec specs[] = {{LayerParameter, Guid{}}, {LayerParameter, BlendTop}};
+        EmitBaseColor(main, AddAttributeLayers(main, specs));
+        MaterialStaticParameterValue value;
+        value.parameterId = SwitchId;
+        value.kind = MaterialStaticParameterKind::Bool;
+        value.value = false;
+        value.scope = scope;
+        value.layer = layerId;
+        MaterialTranslationInput input{main.document, env.catalog, env.names,
+                                       Traits(),      TestAssetId, {}};
+        input.sources = &sources;
+        input.staticParameters = Span<const MaterialStaticParameterValue>(&value, 1);
+        MaterialTranslation out(env.allocator);
+        if (!TranslateMaterial(env.allocator, input, out) || !out.succeeded) {
+            return -1.0f;
+        }
+
+        return EmissiveConstant(out);
+    };
+
+    // FillLayers는 layerId를 (LayerIdHigh, 1부터)로 준다 — 위 레이어는 2다.
+    CHECK(LayersNear(translate(ParameterScopeKind::Layer, Guid{LayerIdHigh, 2}), 0.75f));
+    CHECK(LayersNear(translate(ParameterScopeKind::Layer, Guid{LayerIdHigh, 1}), 0.25f));
+    CHECK(LayersNear(translate(ParameterScopeKind::LayerBlend, Guid{LayerIdHigh, 2}), 0.25f));
+    CHECK(LayersNear(translate(ParameterScopeKind::Global, Guid{}), 0.25f));
 }
 
 // 보통 호출로 써도 용도 Layer 함수의 입출력 규칙을 본다(UE ValidateFunctionUsage).
