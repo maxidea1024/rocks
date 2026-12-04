@@ -223,7 +223,309 @@ Result<void> DecodeStruct(const RuntimeExternalFieldOps& self, ConstructionConte
                              context);
 }
 
+// ---- 형식 지움 Optional<struct> 상자(XF-D17) ----
+
+constexpr char ErasedOptionalStructKey = 0;
+
+void ConstructOptional(void* storage, Allocator& allocator) noexcept {
+    ::new (storage) ErasedOptionalStruct(allocator);
+}
+
+void DestroyOptional(void* value) noexcept {
+    static_cast<ErasedOptionalStruct*>(value)->~ErasedOptionalStruct();
+}
+
+// 대상 상자의 allocator로 새 상자에 만든 뒤 교환한다(강한 보장 — 실패하면 대상은 복사 전 그대로,
+// 옛 값은 교환 뒤 임시 상자가 옛 inner로 소멸한다).
+Result<void> CopyOptional(void* destination, const void* source, Allocator&) noexcept {
+    ErasedOptionalStruct& to = *static_cast<ErasedOptionalStruct*>(destination);
+    const ErasedOptionalStruct& from = *static_cast<const ErasedOptionalStruct*>(source);
+    ErasedOptionalStruct staged(to.GetAllocator());
+    if (from.Inner() != nullptr) {
+        staged.SetInner(*from.Inner());
+    }
+
+    if (from.HasValue()) {
+        auto made = staged.Emplace();
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto copied = from.Inner()->copy(made.Value(), from.Value(), staged.GetAllocator());
+            !copied) {
+            return copied;
+        }
+    }
+
+    to.Swap(staged);
+    return Result<void>::Success();
+}
+
+void SwapOptional(void* first, void* second) noexcept {
+    static_cast<ErasedOptionalStruct*>(first)->Swap(*static_cast<ErasedOptionalStruct*>(second));
+}
+
+Result<void> ValidateOptional(const void* value) noexcept {
+    const ErasedOptionalStruct& box = *static_cast<const ErasedOptionalStruct*>(value);
+    if (!box.HasValue() || box.Inner()->validateTree == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return box.Inner()->validateTree(box.Value());
+}
+
+const RuntimeValueOps OptionalStructOps = {sizeof(ErasedOptionalStruct),
+                                           alignof(ErasedOptionalStruct),
+                                           &ErasedOptionalStructKey,
+                                           &ConstructOptional,
+                                           &DestroyOptional,
+                                           &CopyOptional,
+                                           &SwapOptional,
+                                           &ValidateOptional};
+
+Result<uint32> EncodeOptionalStructValue(const RuntimeExternalFieldOps& self, const void* box,
+                                         ArchiveWriter& out, FieldEncodeContext& context) noexcept {
+    if (!FrameStructMatches(context, self.inner->nativeType)) {
+        return Result<uint32>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const ErasedOptionalStruct& source = *static_cast<const ErasedOptionalStruct*>(box);
+    if (!source.HasValue()) {
+        if (auto written = OptionalWireWriter::WriteUnset(out); !written) {
+            return Result<uint32>::Failure(written.Error());
+        }
+
+        return Result<uint32>::Success(static_cast<uint32>(WireType::Optional));
+    }
+
+    auto set = OptionalWireWriter::BeginSet(out, WireType::Record);
+    if (!set) {
+        return Result<uint32>::Failure(set.Error());
+    }
+
+    auto wire = EncodeStructRecord(context.Current()->structure, source.Value(), out, context);
+    if (!wire) {
+        return wire;
+    }
+
+    if (wire.Value() != static_cast<uint32>(WireType::Record)) {
+        return Result<uint32>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (auto ended = set.Value().End(); !ended) {
+        return Result<uint32>::Failure(ended.Error());
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(WireType::Optional));
+}
+
+Result<void> DecodeOptionalStructValue(const RuntimeExternalFieldOps& self,
+                                       ConstructionContext* construction, ObjectHandle owner,
+                                       void* box, const FieldView& field,
+                                       FieldDecodeContext& context) noexcept {
+    if (field.wireType != static_cast<uint32>(WireType::Optional) ||
+        !FrameStructMatches(context, self.inner->nativeType)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto opened = context.OpenValue(field);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    auto reader = OptionalWireReader::Open(Move(opened.Value()), WireType::Record);
+    if (!reader) {
+        return Result<void>::Failure(reader.Error());
+    }
+
+    if (auto reserved = context.ReserveApply(1); !reserved) {
+        return reserved;
+    }
+
+    // 빈 상자에도 함수표의 inner를 채운다(XF-D17 불변식 — 없음이어도, load와 같은 모양).
+    ErasedOptionalStruct* target = static_cast<ErasedOptionalStruct*>(box);
+    if (target) {
+        target->SetInner(*self.inner);
+    }
+
+    if (!reader.Value().IsSet()) {
+        if (target) {
+            target->Reset();
+        }
+
+        return Result<void>::Success();
+    }
+
+    void* value = nullptr;
+    if (target) {
+        // 값은 상자 allocator로 만든다(소멸과 짝).
+        auto made = target->Emplace();
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        value = made.Value();
+    }
+
+    StructRecordSource source;
+    source.record = reader.Value().RecordBytes();
+    if (auto decoded = DecodeStructValue(context.Current()->structure, construction, owner, value,
+                                         source, context);
+        !decoded) {
+        return decoded;
+    }
+
+    return reader.Value().Finish();
+}
+
 } // namespace
+
+void ErasedOptionalStruct::SetInner(const RuntimeValueOps& inner) noexcept {
+    if (inner_ != &inner) {
+        Reset();
+        inner_ = &inner;
+    }
+}
+
+Result<void*> ErasedOptionalStruct::Emplace() noexcept {
+    if (value_ != nullptr) {
+        return Result<void*>::Success(value_);
+    }
+
+    if (inner_ == nullptr) {
+        return Result<void*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto memory = allocator_->Allocate(inner_->size, inner_->alignment);
+    if (!memory) {
+        return Result<void*>::Failure(memory.Error());
+    }
+
+    inner_->construct(memory.Value(), *allocator_);
+    value_ = memory.Value();
+    return Result<void*>::Success(value_);
+}
+
+void ErasedOptionalStruct::Reset() noexcept {
+    if (value_ == nullptr) {
+        return;
+    }
+
+    inner_->destroy(value_);
+    static_cast<void>(allocator_->Deallocate(value_));
+    value_ = nullptr;
+}
+
+void ErasedOptionalStruct::Swap(ErasedOptionalStruct& other) noexcept {
+    const RuntimeValueOps* inner = inner_;
+    void* value = value_;
+    Allocator* allocator = allocator_;
+    inner_ = other.inner_;
+    value_ = other.value_;
+    allocator_ = other.allocator_;
+    other.inner_ = inner;
+    other.value_ = value;
+    other.allocator_ = allocator;
+}
+
+const RuntimeValueOps& ErasedOptionalStructValueOps() noexcept {
+    return OptionalStructOps;
+}
+
+const void* ErasedOptionalStructNativeType() noexcept {
+    return &ErasedOptionalStructKey;
+}
+
+RuntimeExternalFieldOps
+MakeErasedOptionalStructExternalFieldOps(const RuntimeParameterOps& slot,
+                                         const RuntimeValueOps& inner) noexcept {
+    RuntimeExternalFieldOps ops;
+    ops.slot = &slot;
+    ops.inner = &inner;
+    ops.enter = &PathEnterErasedOptionalStruct;
+    ops.encodeValue = &EncodeOptionalStructValue;
+    ops.decodeValue = &DecodeOptionalStructValue;
+    return ops;
+}
+
+Result<void> PathEnterErasedOptionalStruct(PathCursor& cursor, void* value) noexcept {
+    if (auto checked = cursor.CheckTarget(ValueKind::Struct, ValueKind::Optional); !checked) {
+        return checked;
+    }
+
+    ErasedOptionalStruct& box = *static_cast<ErasedOptionalStruct*>(value);
+    if (box.Inner() != nullptr) {
+        if (auto checked = cursor.CheckStruct(box.Inner()->nativeType); !checked) {
+            return checked;
+        }
+    }
+
+    if (!cursor.IsLast()) {
+        if (!box.HasValue()) {
+            return cursor.Fail(ErrorCode::NotFound, PropertyPathError::OptionalUnset);
+        }
+
+        return cursor.Descend(box.Value());
+    }
+
+    switch (cursor.Operation()) {
+    case PathOperation::EmplaceOptional: {
+        if (box.Inner() == nullptr) {
+            return cursor.Fail(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pinned = cursor.Pin(); !pinned) {
+            return pinned;
+        }
+
+        // 새 값을 먼저 만든다(할당) — 옛 값은 owner 확인 뒤 교체하고 고정을 푼 뒤 소멸한다.
+        ErasedOptionalStruct created(box.GetAllocator());
+        created.SetInner(*box.Inner());
+        if (auto made = created.Emplace(); !made) {
+            return cursor.Fail(made.Error());
+        }
+
+        if (auto alive = cursor.CheckOwner(); !alive) {
+            return alive;
+        }
+
+        box.Swap(created);
+        cursor.ReleasePin();
+        return Result<void>::Success();
+    }
+    case PathOperation::ResetOptional: {
+        // 생성 thunk의 게시 순서다: owner 확인 → 교체 → 고정 풀기 → 옛 값 반환(지역 소멸).
+        if (auto alive = cursor.CheckOwner(); !alive) {
+            return alive;
+        }
+
+        ErasedOptionalStruct previous(box.GetAllocator());
+        box.Swap(previous);
+        if (previous.Inner() != nullptr) {
+            box.SetInner(*previous.Inner());
+        }
+
+        cursor.ReleasePin();
+        return Result<void>::Success();
+    }
+    case PathOperation::QueryOptional:
+        cursor.SetLength(box.HasValue() ? 1 : 0);
+        return Result<void>::Success();
+    case PathOperation::Detach:
+    case PathOperation::Attach: {
+        const RuntimeValueOps* ops = cursor.RootBoxValueOps();
+        if (ops == nullptr || ops->nativeType != &ErasedOptionalStructKey) {
+            return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
+        }
+
+        return cursor.Operation() == PathOperation::Detach
+                   ? cursor.DetachValue(*ops, value, &PathEnterErasedOptionalStruct)
+                   : cursor.AttachValue(*ops, value);
+    }
+    default:
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
+    }
+}
 
 void StructValueOps(const TypeLease& structType, RuntimeValueOps& out) noexcept {
     const RuntimeStructOps& ops = structType.Struct().StructOps();

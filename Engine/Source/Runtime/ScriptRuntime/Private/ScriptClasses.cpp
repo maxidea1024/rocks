@@ -675,6 +675,117 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // ---- `S?` 필드(12절 EI2f8c2 — 형식 지움 Optional<struct> 상자, ExternalFieldStorage XF-D17)
+    // ----
+
+    // VM 버퍼(null = 없음) → 상자. 상자 inner는 늘 채운다(없음일 때도 — XF-D17 불변식).
+    static Result<void> LoadOptionalStruct(const RuntimeExternalFieldOps& self,
+                                           const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ErasedOptionalStruct& out = *static_cast<ErasedOptionalStruct*>(box);
+        out.SetInner(field.structValueOps);
+        const sparks::VmBuffer* buffer = storage.Value().buffers[field.location.at];
+        if (buffer == nullptr) {
+            out.Reset();
+            return Result<void>::Success();
+        }
+
+        auto made = out.Emplace();
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        const PathTarget value = PathTarget::Value(field.structType, field.structType.Struct(),
+                                                   made.Value(), out.GetAllocator())
+                                     .AcceptingReadOnlyWrites();
+        if (auto written =
+                field.owner->runtime->host_.WriteStructValue(value, field.structLayout, *buffer);
+            !written) {
+            Log::Error(LogScriptClass,
+                       "Script field {Field} of {Class} holds a struct value its engine field "
+                       "cannot take ({Error})",
+                       field.name, field.owner->name.View(), ErrorCodeName(written.Error()));
+            return written;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 상자 → VM 버퍼(없음은 null — 교환으로 VM 없음).
+    static Result<void> PrepareOptionalStruct(const RuntimeExternalFieldOps& self,
+                                              const ExternalFieldTarget& target, void* box,
+                                              PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        const ErasedOptionalStruct& value = *static_cast<const ErasedOptionalStruct*>(box);
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = runtime.host_.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = BufBank;
+        if (value.HasValue()) {
+            auto made = runtime.host_.StructBufferOf(
+                runtime.session_.Execution(),
+                PathTarget::Value(field.structType, field.structType.Struct(), value.Value(),
+                                  value.GetAllocator()),
+                field.structLayout);
+            if (!made) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script field {Field} of {Class} could not be "
+                           "converted ({Error})",
+                           field.name, field.owner->name.View(), ErrorCodeName(made.Error()));
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (!runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+                runtime.session_.Execution().Release(made.Value());
+                Log::Warning(LogScriptClass,
+                             "Engine write to script field {Field} of {Class} exceeds the script "
+                             "instance memory budget",
+                             field.name, field.owner->name.View());
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            slot.owned = made.Value();
+        }
+
+        WritePrepared(prepared, slot);
+        return Result<void>::Success();
+    }
+
+    static RuntimeExternalFieldOps OptionalStructOps(const ScriptFieldRecord& field) noexcept {
+        RuntimeExternalFieldOps ops =
+            MakeErasedOptionalStructExternalFieldOps(field.structSlot, field.structValueOps);
+        ops.load = &LoadOptionalStruct;
+        ops.prepareStore = &PrepareOptionalStruct;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
     static RuntimeExternalFieldOps StructOps(const ScriptFieldRecord& field) noexcept {
         RuntimeExternalFieldOps ops = MakeErasedStructExternalFieldOps(field.structSlot);
         ops.load = &LoadStruct;
@@ -1132,6 +1243,12 @@ struct ScriptClassOps {
             return StructOps(field);
         }
 
+        if (field.kind == ValueKind::Optional && field.element.kind == ValueKind::Struct &&
+            field.mirror == nullptr) {
+            nativeType = field.structValueOps.nativeType;
+            return OptionalStructOps(field);
+        }
+
         if (field.kind == ValueKind::Enum ||
             (field.kind == ValueKind::Optional && field.element.kind == ValueKind::Enum)) {
             nativeType = ErasedValueNativeType();
@@ -1414,11 +1531,6 @@ struct ScriptClassOps {
                                   "struct");
                 }
 
-                if (optional) {
-                    return refuse(ErrorCode::Unsupported,
-                                  "optional engine struct fields arrive in EI2f8c2");
-                }
-
                 if (structure.Value().Struct().ContainsStrongReference()) {
                     return refuse(ErrorCode::Unsupported,
                                   "a struct holding object references cannot be a script field");
@@ -1436,7 +1548,14 @@ struct ScriptClassOps {
                                   "(their values would be lost)");
                 }
 
-                value = ValueType{ValueKind::Struct, target};
+                if (optional) {
+                    // `S?`(12절 EI2f8c2 — VM 버퍼 null = 없음).
+                    element = ValueType{ValueKind::Struct, target};
+                    value = ValueType{ValueKind::Optional, TypeId{}};
+                } else {
+                    value = ValueType{ValueKind::Struct, target};
+                }
+
                 structLayout = layout.Value();
                 structLease = Move(structure.Value());
             } else if (field.slots == 1 && field.bank == BufBank && type == "string") {
@@ -1507,9 +1626,9 @@ struct ScriptClassOps {
 
             if (value.kind == ValueKind::Opaque) {
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (struct?: EI2f8c2, "
-                              "containers: EI2f8d, Sparks enums and structs: EI2f8e, Name and "
-                              "non-optional Soft: EI5)");
+                              "a field type has no engine value mapping yet (containers: EI2f8d, "
+                              "Sparks enums and structs: EI2f8e, Name and non-optional Soft: "
+                              "EI5)");
             }
 
             auto fieldMade = UniquePtr<ScriptFieldRecord>::TryMake(*runtime.allocator_);
@@ -1524,12 +1643,16 @@ struct ScriptClassOps {
             script.value = value;
             script.name = bytecode.String(field.name);
             script.element = element;
-            if (value.kind == ValueKind::Struct && structLease.IsValid()) {
+            if (structLease.IsValid()) {
+                // `S`는 struct 상자, `S?`는 Optional<struct> 상자(공유 값 연산 — 내부는
+                // structValueOps).
                 script.structType = Move(structLease);
                 script.structLayout = structLayout;
                 StructValueOps(script.structType, script.structValueOps);
                 script.structSlot = RuntimeParameterOps{};
-                script.structSlot.value = &script.structValueOps;
+                script.structSlot.value = value.kind == ValueKind::Optional
+                                              ? &ErasedOptionalStructValueOps()
+                                              : &script.structValueOps;
             }
 
             script.mirror =

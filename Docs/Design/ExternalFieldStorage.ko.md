@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 13 · 상태: XF1–XF6 구현, XF7 설계
+기준일: 2026-12-02 · 개정 14 · 상태: XF1–XF7 구현
 
 ## 개정 이력
 
+- 개정 14(2026-12-04): XF7 구현(16절).
 - 개정 13(2026-12-04): XF7 설계(15절 — XF-D17 형식 지움 Optional<struct> 상자, ScriptRuntime EI2f8c2; 리뷰 반영: 공유 validateTree, 복사·decode의 allocator는 대상 상자의 것, inner가 다른 복사, 관찰 상자 계약, 등록 aggregate 조건).
 - 개정 12(2026-12-04): XF6 구현(14절).
 - 개정 11(2026-12-04): XF6 설계(13절 — XF-D16 형식 지움 struct 상자: 런타임 TypeId로만 아는 엔진 struct 객체 밖 필드, ScriptRuntime EI2f8c; 리뷰 반영: struct 루트 ReadOnly 허용, 끝 단계 Detach·Attach는 루트 상자 값 연산).
@@ -285,3 +286,8 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 경로 진입 `PathEnterErasedOptionalStruct`(생성 `PathOptionalStruct`와 같은 모양): `CheckTarget(Struct, Optional)`·`CheckStruct(inner native)` → 끝이 아니면 없음이면 NotFound(OptionalUnset), 있음이면 `Descend(value)`; 끝이면 EmplaceOptional(고정 → 새 값 할당·생성 → owner 확인 → 옛 값과 교체 → 고정 풀기, 옛 값은 그 뒤 반환), ResetOptional(옛 값을 지역으로 옮겨 비운 뒤 반환), QueryOptional(`SetLength`), Detach·Attach(`RootBoxValueOps` — XF6과 같다), 그 밖은 AggregateValue.
   - 등록: 함수표 `valueNativeType` = 내부 struct 레코드 native(생성 `Optional<Inner>`와 같다). `IsValidExternalField`는 상자 native가 `ErasedOptionalStructNativeType()`이면 함수표 `inner`가 있고 그 native가 `valueNativeType`과 같으며 필드가 Optional<struct>(aggregate)인지, 반대로 `inner`가 있으면 상자가 그 상자인지 본다(아니면 InvalidArgument — XF5와 같은 모양).
 - **시험(Core — 가짜 host):** 등록(inner 없음·native 어긋남·단일 값 필드에 상자 InvalidArgument), 없음·있음 그래프 왕복과 없음 → 있음 decode, Emplace·Reset·Query, 있을 때 멤버 경로, 없을 때 OptionalUnset, 분리 상자 경로·통째 재분리 뒤 Emplace, 상자 값 연산(복사·교환·소멸 — 할당 누수 없음, inner 없는 상자 Emplace InvalidArgument), 검증 hook 있는 struct의 상자 검증, 클래스 기본값 레코드.
+
+## 16. 구현(XF7)
+
+- `detail::ErasedOptionalStruct`(ExternalFieldOps.h — `SetInner`·`Emplace`·`Reset`·`Swap`), 공유 값 연산 `ErasedOptionalStructValueOps()`(validateTree 포함), `MakeErasedOptionalStructExternalFieldOps(slot, inner)`, 진입 `PathEnterErasedOptionalStruct`, codec(ErasedExternalValue.cpp). `RuntimeExternalFieldOps::inner` 칸과 `ErasedOptionalStructNativeType()`(RuntimeTypeOps.h). `IsValidExternalField`가 상자 native ↔ `inner` ↔ Optional<struct> 필드 ↔ `valueNativeType`을 함께 본다.
+- 시험: `ErasedExternalField_OptionalStruct`(가짜 host — inner 없는 함수표 거부, 상자 값 연산: inner 없는 Emplace InvalidArgument·복사의 inner 이동·교환·validateTree, 없음 Query·멤버 OptionalUnset, Emplace·멤버 쓰기, 있음·없음 그래프 왕복), ScriptRuntime `StructFields`의 `S?`. 리뷰 반영: decode 없음 분기에서도 inner를 채운다(없음 로드 뒤 Emplace — 시험), 복사는 임시 상자에 만든 뒤 교환(강한 보장), ResetOptional도 생성 순서(CheckOwner → 교체 → ReleasePin). 남은 시험: 분리 상자 통째 재분리 뒤 Emplace, 검증 hook 있는 struct의 상자 검증 거부, 할당 계수로 누수·복사 실패(실패하는 allocator) 확인.
