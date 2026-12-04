@@ -12,7 +12,7 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f3(Docs/Design/ScriptRuntime.ko.md 12절 — Soft)의 시험이다: 엔진
+// ScriptRuntime EI2f3(Docs/Design/ScriptRuntime/README.ko.md 12절 — Soft)의 시험이다: 엔진
 // SoftObjectReference 필드·함수 인자·반환(SoftTarget — SoftFixture.h)을 Sparks `Soft<T>?`(Scalar
 // [있음, AssetLo, AssetHi])로 읽고 쓰고, 객체 경로가 있는 값의 읽기 거부, VM이 만들 수 없는 값의
 // 쓰기 거부, 파괴 지연 대상의 0 값(null) 반환을 본다.

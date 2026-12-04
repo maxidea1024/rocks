@@ -24,9 +24,9 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 
-// Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime.ko.md 10절 — SR-D8·SR-D9·SR-D10):
-// TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔ 엔진 상자), instance
-// hook(attach·release).
+// Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime/README.ko.md 10절 —
+// SR-D8·SR-D9·SR-D10): TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔
+// 엔진 상자), instance hook(attach·release).
 namespace rocks {
 
 namespace detail {

@@ -9,8 +9,8 @@
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
 
-// Sparks 실행 묶음(host·모듈·session·등록한 클래스)이다(Docs/Design/ScriptRuntime.ko.md SR-D2·4절
-// EI2b·10절 EI2d2).
+// Sparks 실행 묶음(host·모듈·session·등록한 클래스)이다(Docs/Design/ScriptRuntime/README.ko.md
+// SR-D2·4절 EI2b·10절 EI2d2).
 namespace rocks {
 
 namespace {

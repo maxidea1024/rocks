@@ -25,9 +25,9 @@ struct MathMirror;
 
 } // namespace script_math
 
-// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md — EI2). ObjectRegistry 하나에 묶이고 그
-// Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든 함수는
-// Registry 소유 스레드에서만 부른다(SR-D11).
+// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
+// 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
+// 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
 //
 // handle 표현(SR-D2): VM Ref 값(u64) = 상위 32비트 slot, 하위 32비트 generation. 0은 null이다.
 // 생존(IsAlive): Registry에서 Alive인 객체만 살아 있다. 파괴 요청·Discard·cutoff·회수는

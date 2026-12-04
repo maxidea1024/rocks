@@ -12,10 +12,10 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f6a(Docs/Design/ScriptRuntime.ko.md 12절 — 컨테이너 필드)의 시험이다: 엔진
-// Array·OrderedMap·OrderedSet 필드(ContainerTarget — ScriptContainerFixture.h)를 Sparks 컨테이너로
-// 읽고 쓴다(수·문자열·vec3·struct·약한 참조 원소, 문자열 키 Map, 정수 Set), 통지 한 번, 원소 수
-// 상한, 키 종류 거부.
+// ScriptRuntime EI2f6a(Docs/Design/ScriptRuntime/README.ko.md 12절 — 컨테이너 필드)의 시험이다:
+// 엔진 Array·OrderedMap·OrderedSet 필드(ContainerTarget — ScriptContainerFixture.h)를 Sparks
+// 컨테이너로 읽고 쓴다(수·문자열·vec3·struct·약한 참조 원소, 문자열 키 Map, 정수 Set), 통지 한 번,
+// 원소 수 상한, 키 종류 거부.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::ContainerTarget;

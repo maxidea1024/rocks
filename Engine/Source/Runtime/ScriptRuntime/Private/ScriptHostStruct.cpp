@@ -13,7 +13,7 @@
 #include <Object/TypeRegistry.h>
 #include <SparksVm/Vm.h>
 
-// ScriptHost의 엔진 struct 배치·값 그림·NEWS 기본값이다(Docs/Design/ScriptRuntime.ko.md 12절
+// ScriptHost의 엔진 struct 배치·값 그림·NEWS 기본값이다(Docs/Design/ScriptRuntime/README.ko.md 12절
 // EI2f5b): struct 스키마로 멤버 배치(bank·slot·절대 위치)를 만들고, 값은 경로로 읽어
 // 그림(Scalar·Ref slot과 Buf 자식 묘사)에 둔 뒤 VM 버퍼로 만든다. 기본값 그림은 struct 타입마다 한
 // 번 만든다.

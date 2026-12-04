@@ -25,19 +25,19 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f8a(Docs/Design/ScriptRuntime.ko.md 12절 — 스크립트 필드 형식: 수학 미러·Soft)의
-// 시험이다: Sparks 클래스의 수학 필드(double 판 엔진 struct, Color는 LinearColor)와 `Soft<T>?`
-// 필드(대상 TypeId의 소프트 참조)를 런타임 타입 필드로 등록하고, 캡처 초기값·엔진 경로 잎 읽기·쓰기
-// (상자 진입 — 4 slot 인라인 준비, Transform 블록 준비)·VM 쓰기가 같은 저장소를 보며, 비유한 성분·
-// 경로 있는 Soft를 거부하고, Color 범위 밖 값은 Flush 경고와 load 실패로 알리고, 그래프 왕복·차이
-// 저장(Atomic 수학 값은 통째, Transform은 멤버 단위)을 지키며, 같은 묶음 Sparks 클래스 대상 Soft는
-// 받고 미등록 엔진 대상은 거부한다. EI2f8a2(Optional 스크립트 필드 — 수·string·수학 내부)도
-// 본다: 엔진 Optional 필드 형식, 캡처의 있음·없음, 단일 값 present 쓰기, 수학 내부의 엔진
-// Emplace·Reset(상자 경유), VM 없음 → "" 쓰기의 통지, 표지 위반 load, 상속, Color? 미리 경고.
-// EI2f8b(엔진 enum 스크립트 필드 — 형식 지움 상자 ExternalFieldStorage XF-D15)도 본다: `E`·`E?`
-// 등록 형식·대상, 캡처의 enumerator 값, 엔진 쓰기 ↔ VM case, Hidden enumerator 거부(값 유지),
-// 분리 상자 경로(PathDetach → 상자 읽기·쓰기 → PathPrepareAttach), 그래프 왕복, 거부 문구(수 필드의
-// 대상 TypeId, Sparks enum은 f8e). EI2f8c(엔진 struct 스크립트 필드 — 형식 지움 struct 상자
+// ScriptRuntime EI2f8a(Docs/Design/ScriptRuntime/README.ko.md 12절 — 스크립트 필드 형식: 수학
+// 미러·Soft)의 시험이다: Sparks 클래스의 수학 필드(double 판 엔진 struct, Color는 LinearColor)와
+// `Soft<T>?` 필드(대상 TypeId의 소프트 참조)를 런타임 타입 필드로 등록하고, 캡처 초기값·엔진 경로
+// 잎 읽기·쓰기 (상자 진입 — 4 slot 인라인 준비, Transform 블록 준비)·VM 쓰기가 같은 저장소를 보며,
+// 비유한 성분· 경로 있는 Soft를 거부하고, Color 범위 밖 값은 Flush 경고와 load 실패로 알리고,
+// 그래프 왕복·차이 저장(Atomic 수학 값은 통째, Transform은 멤버 단위)을 지키며, 같은 묶음 Sparks
+// 클래스 대상 Soft는 받고 미등록 엔진 대상은 거부한다. EI2f8a2(Optional 스크립트 필드 —
+// 수·string·수학 내부)도 본다: 엔진 Optional 필드 형식, 캡처의 있음·없음, 단일 값 present 쓰기,
+// 수학 내부의 엔진 Emplace·Reset(상자 경유), VM 없음 → "" 쓰기의 통지, 표지 위반 load, 상속, Color?
+// 미리 경고. EI2f8b(엔진 enum 스크립트 필드 — 형식 지움 상자 ExternalFieldStorage XF-D15)도 본다:
+// `E`·`E?` 등록 형식·대상, 캡처의 enumerator 값, 엔진 쓰기 ↔ VM case, Hidden enumerator 거부(값
+// 유지), 분리 상자 경로(PathDetach → 상자 읽기·쓰기 → PathPrepareAttach), 그래프 왕복, 거부 문구(수
+// 필드의 대상 TypeId, Sparks enum은 f8e). EI2f8c(엔진 struct 스크립트 필드 — 형식 지움 struct 상자
 // XF-D16)도 본다: 등록 형식, 캡처 멤버 읽기(중첩·문자열·ReadOnly — load는 ReadOnly 멤버도
 // 복원한다), 엔진 멤버 쓰기 ↔ VM, ReadOnly 멤버의 엔진 쓰기 거부, 분리 상자 멤버 경로, 그래프 왕복,
 // 상속, 배치 밖 멤버 struct·강한 참조 struct 거부. EI2f8d1a(고정 원소 형식 배열 스크립트 필드)도

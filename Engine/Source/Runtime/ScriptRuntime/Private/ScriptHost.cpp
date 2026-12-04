@@ -13,8 +13,9 @@
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
 
-// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md SR-D2·SR-D4–SR-D6): handle 변환·생존,
-// 엔진 함수·필드·타입을 안정 ID로 묶고 서술자를 대조하며, 창의 값과 FieldValue를 오가며 부른다.
+// Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·SR-D4–SR-D6): handle
+// 변환·생존, 엔진 함수·필드·타입을 안정 ID로 묶고 서술자를 대조하며, 창의 값과 FieldValue를 오가며
+// 부른다.
 namespace rocks {
 
 namespace {

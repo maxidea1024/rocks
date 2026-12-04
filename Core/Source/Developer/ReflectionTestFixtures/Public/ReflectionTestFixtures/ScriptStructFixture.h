@@ -10,9 +10,9 @@
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
 
-// 엔진 struct 필드·기본값 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f5 — Sparks host의 엔진
-// struct 배치·NEWS 기본값·필드 읽기·쓰기). 기본값이 0이 아닌 멤버(수·수학 미러·문자열·중첩
-// struct)를 두어 host가 schema 기본값을 채우는지 값으로 가린다.
+// 엔진 struct 필드·기본값 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f5 — Sparks
+// host의 엔진 struct 배치·NEWS 기본값·필드 읽기·쓰기). 기본값이 0이 아닌 멤버(수·수학
+// 미러·문자열·중첩 struct)를 두어 host가 schema 기본값을 채우는지 값으로 가린다.
 namespace rocks::reflection_fixture {
 
 // 중첩 struct다(기본값 depth 7, tag "inner").
