@@ -1,3 +1,4 @@
+#include <Compression/Compression.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
@@ -17,6 +18,7 @@
 // 수 N인 Level 하나를 만들어 단계마다 시간과 byte를 잰다:
 // - encode editor·cooked: EncodeLevelBody(Editor·Cooked)와 본문 byte
 // - begin·validate·adopt: 다른 World로 BeginLevelBody(Editor)·ValidateLevelBody·AdoptLevelBody
+// - zstd: Cooked 본문의 기본 Zstd 압축 크기·시간(sidecar 무압축 비용 — LP4)
 // - peak: 해석·편입 동안 늘어난 살아 있는 할당 byte의 최대(이미 쥔 본문 byte 위로 — 할당자 집계)
 // 할당자는 해제가 O(1)이고 살아 있는 byte와 그 최대를 센다.
 //
@@ -176,7 +178,36 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
         }
 
         source.Reset();
+        // sidecar 무압축 비용(02 2.6절·LP4): Cooked 본문의 기본 Zstd 압축 크기와 압축·해제 시간.
         const usize cookedBytes = cooked.bytes.Size();
+        usize zstdBytes = 0;
+        uint64 zstdCompress = 0;
+        uint64 zstdDecompress = 0;
+        {
+            auto settings = CompressionSettings::TryDefault(CompressionFormat::Zstd);
+            if (!settings) {
+                return 14;
+            }
+
+            Array<uint8> packed(memory);
+            started = platform::MonotonicNanoseconds();
+            if (!TryCompressAppend(settings.Value(), cooked.bytes.View(), packed)) {
+                return 15;
+            }
+
+            zstdCompress = platform::MonotonicNanoseconds() - started;
+            zstdBytes = packed.Size();
+            Array<uint8> restored(memory);
+            started = platform::MonotonicNanoseconds();
+            if (!TryDecompressAppend(CompressionFormat::Zstd, packed.View(), cookedBytes,
+                                     restored) ||
+                restored.Size() != cookedBytes) {
+                return 16;
+            }
+
+            zstdDecompress = platform::MonotonicNanoseconds() - started;
+        }
+
         cooked.bytes.Clear();
         memory.ResetPeak();
         const uint64 before = memory.Live();
@@ -214,6 +245,12 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
                Mebibytes(editor.bytes.Size()), Mebibytes(cookedBytes), Milliseconds(editorEncode),
                Milliseconds(cookedEncode), Milliseconds(begin), Milliseconds(validate),
                Milliseconds(adopt), Mebibytes(peak));
+        printf("  zstd(cooked body): %.2fMiB (%.1f%%) compress=%.1fms decompress=%.1fms\n",
+               Mebibytes(zstdBytes),
+               cookedBytes != 0
+                   ? 100.0 * static_cast<double>(zstdBytes) / static_cast<double>(cookedBytes)
+                   : 0.0,
+               Milliseconds(zstdCompress), Milliseconds(zstdDecompress));
         fflush(stdout);
         if (!target->Shutdown()) {
             return 12;

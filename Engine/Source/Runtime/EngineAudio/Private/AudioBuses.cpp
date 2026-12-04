@@ -791,6 +791,7 @@ void AudioDeviceContext::UpdateBuses() noexcept {
     stats_.drainingBuses = draining;
     // ReverbReturn 리버브는 엔진 효과라 세지 않는다(3.48.3절).
     stats_.liveEffects = liveEffects_ - (ReverbEffectHandle().IsValid() ? 1u : 0u);
+    RefreshConvolutionStats();
     const audio::AudioBusParams master = BusParamsFor(MasterBusValue(), masterModulation_);
     if ((!masterBusSentValid_ || !SameBusParams(master, masterBusSent_)) &&
         mixer_.PublishBusParams(audio::AudioMixer::MasterBus(), master)) {

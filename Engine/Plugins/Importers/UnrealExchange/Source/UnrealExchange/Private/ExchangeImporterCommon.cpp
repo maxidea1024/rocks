@@ -1,6 +1,9 @@
 #include "ExchangeImporterCommon.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <NodeGraph/GraphDiagnostic.h>
+#include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/GraphSchema.h>
 #include <ReflectionText/TextJson.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 
@@ -302,6 +305,61 @@ Result<void> ImportReferenceField(AssetImportContext& context,
     }
 
     return ImportTranslatedJson(context, options, text.View(), output, allocator);
+}
+
+// 머티리얼 스키마 진단이다(MaterialCook 파일 임포터와 같다 — 오류가 있으면 InvalidSource, 경고는
+// MaterialTranslationWarning).
+Result<void> ValidateMaterialGraphSchema(AssetImportContext& context,
+                                         const nodegraph::NodeTypeRegistry& registry,
+                                         const nodegraph::GraphDocument& graph) noexcept {
+    Allocator& allocator = context.Registry().ObjectAllocator();
+    const nodegraph::GraphSchema* schema = registry.FindSchema(graph.domain);
+    if (schema == nullptr) {
+        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0);
+    }
+
+    nodegraph::GraphDiagnosticList diagnostics(allocator);
+    const nodegraph::GraphReadView view(graph, registry);
+    if (auto validated = schema->Validate(view, diagnostics); !validated) {
+        return validated;
+    }
+
+    // 첫 오류의 진단 코드를 detail로 둔다. info는 남기지 않는다.
+    bool failed = false;
+    uint64 firstError = 0;
+    for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
+        if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
+            firstError = failed ? firstError : item.code;
+            failed = true;
+        } else if (item.severity == nodegraph::GraphDiagnosticSeverity::Warning) {
+            if (auto warned =
+                    context.Warn(AssetDiagnosticCode::MaterialTranslationWarning, item.code);
+                !warned) {
+                return warned;
+            }
+        }
+    }
+
+    return failed ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                                 firstError)
+                  : Result<void>::Success();
+}
+
+Result<void> FailTranslation(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
+                             uint64 detail) noexcept {
+    return code == AssetDiagnosticCode::None ? Result<void>::Failure(error)
+                                             : context.Fail(code, error, detail);
+}
+
+Result<void> ForwardSettingWarnings(AssetImportContext& context,
+                                    Span<const ExchangeSettingWarning> warnings) noexcept {
+    for (const ExchangeSettingWarning& warning : warnings) {
+        if (auto warned = context.Warn(warning.code, warning.detail); !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::exchange_detail

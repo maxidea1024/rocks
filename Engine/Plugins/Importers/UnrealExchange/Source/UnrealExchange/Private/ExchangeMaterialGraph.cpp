@@ -10,6 +10,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialReachQuery.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/MaterialPinValue.generated.h>
 #include <MaterialSchema/MaterialPinType.h>
@@ -171,6 +172,11 @@ struct SourceNode {
     bool reached = false;
     // 번역 못 한 custom output(출력 없는 번역 못 한 노드)에서 거꾸로 닿는가다(UX4b1b4b 3).
     bool customReached = false;
+    // 함수·컬렉션 참조 대상이 없어 번역 못 한 노드다(UX4b1b3a 1·2).
+    bool missingReference = false;
+    // 닿는 함수 호출 노드의 입력에서 거꾸로 닿는가다. 판정 번역은 함수 원본을 받지 않아 호출 입력을
+    // lowering하지 않으므로 이 노드들은 구조 도달로 닿음이다(UX4b1b3a 1 — UX4b1b3b 전까지).
+    bool callReached = false;
     Guid id;
     // 주 그래프 nodes·layout nodes 안의 번호다(넣지 않았으면 NoIndex — 정규화 전까지 같다).
     usize slot = NoIndex;
@@ -269,6 +275,59 @@ bool IsDefaultKey(const ParameterClass& parameter, StringView key) noexcept {
         if (!entry.IsEmpty() && entry == key) {
             return true;
         }
+    }
+
+    return false;
+}
+
+// enum 값의 Rocks 이름이다: 클래스 접두가 있으면 떼고, 이름이 다른 값은 표로 바꾼다. 둘 다 아니면
+// 빈 값(공용 접두 떼기를 쓴다).
+StringView FindEnumValueAlias(StringView ueClass, StringView key, StringView value) noexcept {
+    bool stripped = false;
+    for (const EnumValuePrefix& entry : EnumValuePrefixes) {
+        if (entry.ueClass == ueClass && entry.ueKey == key &&
+            value.StartsWith(entry.prefix, StringComparison::CaseSensitive)) {
+            value = value.SliceBytes(entry.prefix.ByteCount(),
+                                     value.ByteCount() - entry.prefix.ByteCount());
+            stripped = true;
+        }
+    }
+
+    for (const EnumValueAlias& alias : EnumValueAliases) {
+        if (alias.ueClass == ueClass && alias.ueKey == key && alias.ueValue == value) {
+            return alias.rocksValue;
+        }
+    }
+
+    return stripped ? value : StringView();
+}
+
+// 함수 호출 입력 이름 "<이름> (<약자>)"을 나눈다(UX4b1b3a 1). 약자가 표에 없으면 거짓이다.
+bool SplitFunctionInputName(StringView text, StringView& name, usize& type) noexcept {
+    if (!text.EndsWith(FunctionInputTypeClose, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    const StringView body =
+        text.SliceBytes(0, text.ByteCount() - FunctionInputTypeClose.ByteCount());
+    for (usize at = body.ByteCount(); at >= FunctionInputTypeOpen.ByteCount(); --at) {
+        const usize start = at - FunctionInputTypeOpen.ByteCount();
+        if (body.SliceBytes(start, FunctionInputTypeOpen.ByteCount()) != FunctionInputTypeOpen) {
+            continue;
+        }
+
+        const StringView abbreviation = body.SliceBytes(at, body.ByteCount() - at);
+        for (usize index = 0; index < sizeof(FunctionInputTypeAbbreviations) /
+                                          sizeof(FunctionInputTypeAbbreviations[0]);
+             ++index) {
+            if (FunctionInputTypeAbbreviations[index] == abbreviation) {
+                name = body.SliceBytes(0, start);
+                type = index;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     return false;
@@ -527,10 +586,6 @@ struct ExchangeMaterialGraphBuilder {
     // Implemented, 이 단계 제외 클래스가 아님.
     Result<void> Classify(exchange_material_graph::SourceNode& node) noexcept {
         using namespace exchange_material_graph;
-        if (Contains(DeferredClasses, node.ueClass)) {
-            return Result<void>::Success();
-        }
-
         if (node.ueClass == CompositeClass || node.ueClass == PinBaseClass) {
             node.structural = true;
             node.translatable = true;
@@ -570,6 +625,114 @@ struct ExchangeMaterialGraphBuilder {
         node.translatable = node.definition != nullptr &&
                             node.definition->status == material::MaterialNodeStatus::Implemented;
         node.parameter = FindParameterClass(node.ueClass);
+        // 함수·컬렉션 참조가 없으면(null·이번 임포트에 없음) 번역 못 한 노드다(UX4b1b3a 1·2).
+        for (const RequiredReference& reference : RequiredReferences) {
+            if (reference.ueClass != node.ueClass) {
+                continue;
+            }
+
+            const JsonValue path = exchange_detail::Member(
+                exchange_detail::Member(node.properties, reference.key), ObjectPathKey);
+            const bool found = path.IsString() && input.references != nullptr &&
+                               input.references->Find(path.GetString()) != nullptr;
+            if (!found) {
+                node.translatable = false;
+                node.missingReference = true;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 함수 호출·컬렉션 노드의 덤프 모양 검사다(UX4b1b3a 1·2). 참조 칸은 null 또는
+    // `{objectPath: 문자열}`이고, 참조가 있는 함수 호출은 입출력 수가
+    // FunctionInputs·FunctionOutputs와 같고 입력 이름에 약자 괄호가 있다. 어긋나면
+    // CorruptBundle이다. 참조가 없는 호출은 번역 못 한 노드라 모양을 보지 않는다(자리 노드는 덤프
+    // 이름을 쓴다).
+    Result<void> CheckFunctionCalls() noexcept {
+        using namespace exchange_material_graph;
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            for (const RequiredReference& reference : RequiredReferences) {
+                const JsonValue value = exchange_detail::Member(node.properties, reference.key);
+                if (reference.ueClass == node.ueClass && value.IsValid() && !value.IsNull() &&
+                    !exchange_detail::Member(value, ObjectPathKey).IsString()) {
+                    return Corrupt(index);
+                }
+            }
+
+            if (node.ueClass != FunctionCallClass || node.missingReference) {
+                continue;
+            }
+
+            const JsonValue calls = exchange_detail::Member(node.properties, FunctionInputsKey);
+            const JsonValue results = exchange_detail::Member(node.properties, FunctionOutputsKey);
+            if (!calls.IsArray() || !results.IsArray() || calls.Size() != node.inputs.Size() ||
+                results.Size() != node.outputs.Size()) {
+                return Corrupt(index);
+            }
+
+            for (usize at = 0; at < calls.Size(); ++at) {
+                const JsonValue name = exchange_detail::Member(node.inputs.At(at), "name");
+                StringView text;
+                usize type = 0;
+                Guid id;
+                if (!name.IsString() || !SplitFunctionInputName(name.GetString(), text, type) ||
+                    !exchange_settings::ReadUnrealGuid(
+                        exchange_detail::Member(calls.At(at), ExpressionInputIdKey), id)) {
+                    return Corrupt(index);
+                }
+            }
+
+            for (usize at = 0; at < results.Size(); ++at) {
+                Guid id;
+                const JsonValue name = exchange_detail::Member(
+                    exchange_detail::Member(results.At(at), CallOutputKey), CallOutputNameKey);
+                if (!name.IsString() ||
+                    !exchange_settings::ReadUnrealGuid(
+                        exchange_detail::Member(results.At(at), ExpressionOutputIdKey), id)) {
+                    return Corrupt(index);
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 닿는 컬렉션 노드의 서로 다른 컬렉션이 상한을 넘으면 실패다(UX4b1b3a 2).
+    Result<void> CheckCollections() noexcept {
+        using namespace exchange_material_graph;
+        Array<StringView> seen(allocator);
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (!node.reached || !node.translatable ||
+                (node.ueClass != CollectionParameterClass &&
+                 node.ueClass != CollectionTransformClass)) {
+                continue;
+            }
+
+            const StringView path =
+                exchange_detail::Member(exchange_detail::Member(node.properties, CollectionKey),
+                                        ObjectPathKey)
+                    .GetString();
+            bool known = false;
+            for (const StringView& other : seen) {
+                known = known || other == path;
+            }
+
+            if (known) {
+                continue;
+            }
+
+            if (seen.Size() == MaxCollectionsPerGraph) {
+                return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported, index);
+            }
+
+            if (auto pushed = seen.TryPushBack(path); !pushed) {
+                return pushed;
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -917,7 +1080,7 @@ struct ExchangeMaterialGraphBuilder {
         using namespace exchange_material_graph;
         Array<usize> stack(allocator);
         Array<usize> customStack(allocator);
-        for (usize index = 0; index < outputs.Size(); ++index) {
+        for (usize index = 0; outputs.IsArray() && index < outputs.Size(); ++index) {
             const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
             if (!from.IsValid() || from.IsNull()) {
                 continue;
@@ -941,6 +1104,15 @@ struct ExchangeMaterialGraphBuilder {
 
         for (usize index = 0; index < nodes.Size(); ++index) {
             const SourceNode& node = nodes[index];
+            if (input.function && node.ueClass == FunctionOutputClass) {
+                // 함수 출력은 함수 그래프의 뿌리다(UE 덤프에는 출력 칸이 하나 있다 — UX4b1b3a 3).
+                if (auto pushed = stack.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
             if (!node.comment && !node.structural && node.outputs.Size() == 0) {
                 if (auto pushed = stack.TryPushBack(index); !pushed) {
                     return pushed;
@@ -963,6 +1135,20 @@ struct ExchangeMaterialGraphBuilder {
             return marked;
         }
 
+        Array<usize> callStack(allocator);
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (node.reached && node.translatable && node.ueClass == FunctionCallClass) {
+                if (auto pushed = callStack.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        if (auto marked = Mark(callStack, &SourceNode::callReached); !marked) {
+            return marked;
+        }
+
         for (usize index = 0; index < nodes.Size(); ++index) {
             const SourceNode& node = nodes[index];
             if (node.comment || node.translatable) {
@@ -970,11 +1156,19 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             structuralUntranslated += node.reached ? 1 : 0;
-            customUntranslated += node.customReached ? 1 : 0;
+            customUntranslated += node.customReached || node.callReached ? 1 : 0;
             if (auto warned =
                     Warn(AssetDiagnosticCode::UntranslatedMaterialNode, index, node.ueClass);
                 !warned) {
                 return warned;
+            }
+
+            if (node.missingReference) {
+                if (auto warned =
+                        Warn(AssetDiagnosticCode::MissingUnrealDependency, index, node.ueClass);
+                    !warned) {
+                    return warned;
+                }
             }
         }
 
@@ -1264,8 +1458,21 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         return WithProperties(*node.definition, out.properties.bytes,
-                              [&](const TypeLease& lease, void* value) noexcept {
-                                  return FillProperties(index, lease, value);
+                              [&](const TypeLease& lease, void* value) noexcept -> Result<void> {
+                                  if (auto filled = FillProperties(index, lease, value); !filled) {
+                                      return filled;
+                                  }
+
+                                  // 일반 용도 함수의 파라미터는 공유다(UX4b1b3a 3 — UE
+                                  // GlobalParameter association).
+                                  if (!input.sharedParameters || node.parameter == nullptr ||
+                                      FindField(lease.Struct().Schema(),
+                                                exchange_material_graph::SharedKey) == nullptr) {
+                                      return Result<void>::Success();
+                                  }
+
+                                  return ImportText(exchange_material_graph::SharedTrueJson, lease,
+                                                    value);
                               });
     }
 
@@ -1331,7 +1538,7 @@ struct ExchangeMaterialGraphBuilder {
             StringBuilder<> text(allocator);
             JsonWriter writer(text);
             bool skip = false;
-            auto written = WriteProperty(node, rule, *field, rocksKey, source, writer, skip);
+            auto written = WriteProperty(node, rule, *field, key, rocksKey, source, writer, skip);
             if (!written && written.Error() != ErrorCode::CorruptData) {
                 return written;
             }
@@ -1379,8 +1586,8 @@ struct ExchangeMaterialGraphBuilder {
     // 바뀐다)이다.
     Result<void> WriteProperty(const exchange_material_graph::SourceNode& node,
                                const exchange_material_graph::KeyRule* rule,
-                               const FieldSchema& field, StringView rocksKey, JsonValue source,
-                               JsonWriter& writer, bool& skip) noexcept {
+                               const FieldSchema& field, StringView key, StringView rocksKey,
+                               JsonValue source, JsonWriter& writer, bool& skip) noexcept {
         using namespace exchange_material_graph;
         if (auto begun = writer.BeginObject(); !begun) {
             return begun;
@@ -1410,8 +1617,25 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             written = writer.String(text.View());
+        } else if (rule != nullptr && rule->kind == KeyRuleKind::UnrealGuid) {
+            Guid value;
+            if (!exchange_settings::ReadUnrealGuid(source, value)) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (auto formatted = text.TryAppendFormat("{}", value); !formatted) {
+                return formatted;
+            }
+
+            written = writer.String(text.View());
+        } else if (rule != nullptr && (rule->kind == KeyRuleKind::FunctionInputs ||
+                                       rule->kind == KeyRuleKind::FunctionOutputs)) {
+            written =
+                WriteCallPins(node, rule->kind == KeyRuleKind::FunctionInputs, source, writer);
         } else if (source.IsString() && field.value.kind == ValueKind::Enum) {
-            written = writer.String(exchange_settings::EnumName(source.GetString()));
+            const StringView alias = FindEnumValueAlias(node.ueClass, key, source.GetString());
+            written = writer.String(
+                !alias.IsEmpty() ? alias : exchange_settings::EnumName(source.GetString()));
         } else if (source.IsString() && source.GetString() == NoneName) {
             written = writer.String(StringView());
         } else if (source.IsObject() && exchange_detail::Member(source, ObjectPathKey).IsString()) {
@@ -1451,6 +1675,57 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         return writer.EndObject();
+    }
+
+    // 함수 호출 inputs·outputs 배열이다(UX4b1b3a 1 — 모양은 CheckFunctionCalls가 검사했다).
+    Result<void> WriteCallPins(const exchange_material_graph::SourceNode& node, bool inputs,
+                               JsonValue source, JsonWriter& writer) noexcept {
+        using namespace exchange_material_graph;
+        if (auto begun = writer.BeginArray(); !begun) {
+            return begun;
+        }
+
+        for (usize at = 0; at < source.Size(); ++at) {
+            const JsonValue item = source.At(at);
+            Guid id;
+            StringView name;
+            usize type = 0;
+            const bool read =
+                inputs ? exchange_settings::ReadUnrealGuid(
+                             exchange_detail::Member(item, ExpressionInputIdKey), id) &&
+                             SplitFunctionInputName(
+                                 exchange_detail::Member(node.inputs.At(at), "name").GetString(),
+                                 name, type)
+                       : exchange_settings::ReadUnrealGuid(
+                             exchange_detail::Member(item, ExpressionOutputIdKey), id);
+            if (!read) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            if (!inputs) {
+                name = exchange_detail::Member(exchange_detail::Member(item, CallOutputKey),
+                                               CallOutputNameKey)
+                           .GetString();
+            }
+
+            StringBuilder<64> idText(allocator);
+            if (auto formatted = idText.TryAppendFormat("{}", id); !formatted) {
+                return formatted;
+            }
+
+            const bool written =
+                writer.BeginObject() && writer.Key("id") && writer.String(idText.View()) &&
+                writer.Key(inputs ? "inputName" : "outputName") && writer.String(name) &&
+                (!inputs ||
+                 (writer.Key("inputType") && writer.String(FunctionInputTypeNames[type]))) &&
+                writer.EndObject();
+            // writer 실패는 할당 실패뿐이다(값은 문자열).
+            if (!written) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return writer.EndArray();
     }
 
     // 텍스트 `{key: 값}`을 value에 ImportJson한다. 진단을 남긴 거부는 CorruptData다.
@@ -1610,6 +1885,11 @@ struct ExchangeMaterialGraphBuilder {
                      const exchange_material_graph::NodePins& pins,
                      const Array<bool>& used) const noexcept {
         using namespace exchange_material_graph;
+        // 함수 호출은 번호로 맞춘다(입력 i ↔ inputs[i]의 P_<id> — UX4b1b3a 1).
+        if (node.ueClass == FunctionCallClass) {
+            return at < pins.inputs.Size() && !used[at] ? at : NoIndex;
+        }
+
         for (const PinIndexAlias& alias : PinIndexAliases) {
             if (alias.ueClass != node.ueClass || alias.index != at) {
                 continue;
@@ -2710,8 +2990,14 @@ struct ExchangeMaterialGraphBuilder {
             return read;
         }
 
-        if (auto decided = DecideMode(outputs); !decided) {
-            return decided;
+        if (auto checked = CheckFunctionCalls(); !checked) {
+            return checked;
+        }
+
+        if (!input.function) {
+            if (auto decided = DecideMode(outputs); !decided) {
+                return decided;
+            }
         }
 
         if (auto reached = Reach(outputs); !reached) {
@@ -2731,7 +3017,8 @@ struct ExchangeMaterialGraphBuilder {
     // 평탄 문서다(주 그래프·노드·layout·연결·출력 — 판정 문서는 자리 노드를 더한다).
     Result<void> BuildFlat(JsonValue outputs) noexcept {
         using namespace exchange_material_graph;
-        auto domainName = Intern(MaterialDomainName);
+        auto domainName =
+            Intern(input.function ? material::MaterialFunctionDomainName : MaterialDomainName);
         if (!domainName) {
             return Result<void>::Failure(domainName.Error());
         }
@@ -2816,8 +3103,10 @@ struct ExchangeMaterialGraphBuilder {
             }
         }
 
-        if (auto built = BuildOutputs(outputs, pins); !built) {
-            return built;
+        if (!input.function) {
+            if (auto built = BuildOutputs(outputs, pins); !built) {
+                return built;
+            }
         }
 
         return Result<void>::Success();
@@ -2879,7 +3168,7 @@ struct ExchangeMaterialGraphBuilder {
                 judged = judged || item.node == node.id;
             }
 
-            count += judged || node.customReached ? 1 : 0;
+            count += judged || node.customReached || node.callReached ? 1 : 0;
         }
 
         return count;
@@ -2891,7 +3180,8 @@ struct ExchangeMaterialGraphBuilder {
         const JsonValue data = input.asset->data;
         const JsonValue list = exchange_detail::Member(data, "nodes");
         const JsonValue outputs = exchange_detail::Member(data, "outputs");
-        if (!list.IsArray() || !outputs.IsArray()) {
+        // 함수 그래프에는 출력 칸이 없다(UX4b1b3a 3).
+        if (!list.IsArray() || (!input.function && !outputs.IsArray())) {
             return Corrupt(ExchangeMaterialGraphOutputDetail);
         }
 
@@ -2904,6 +3194,12 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         // 결과 판정(UX4b1b4b): 번역 못 한 custom output 쪽은 구조 도달, 나머지는 판정 번역이다.
+        // 함수 그래프는 구조 도달 그대로다(UX4b1b3a 3 — 판정 대상은 머티리얼 출력 기준).
+        if (input.function && structuralUntranslated != 0) {
+            return Fail(AssetDiagnosticCode::UntranslatedMaterialNode, ErrorCode::Unsupported,
+                        structuralUntranslated);
+        }
+
         if (structuralUntranslated != 0) {
             Array<material::MaterialReachedNode> found(allocator);
             if (structuralUntranslated != customUntranslated) {
@@ -2917,6 +3213,10 @@ struct ExchangeMaterialGraphBuilder {
                 return Fail(AssetDiagnosticCode::UntranslatedMaterialNode, ErrorCode::Unsupported,
                             reached);
             }
+        }
+
+        if (auto checked = CheckCollections(); !checked) {
+            return checked;
         }
 
         if (auto aligned = AlignParameters(); !aligned) {
@@ -2961,7 +3261,8 @@ Result<void> TranslateExchangeMaterialGraph(const ExchangeMaterialGraphInput& in
     failure = ExchangeMaterialFailure();
     if (input.asset == nullptr || input.traits == nullptr || input.nodeTypes == nullptr ||
         input.catalog == nullptr || input.registry == nullptr || input.allocator == nullptr ||
-        input.asset->exchangeClass != ExchangeClass::Material) {
+        input.asset->exchangeClass !=
+            (input.function ? ExchangeClass::MaterialFunction : ExchangeClass::Material)) {
         failure.code = AssetDiagnosticCode::InvalidSource;
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

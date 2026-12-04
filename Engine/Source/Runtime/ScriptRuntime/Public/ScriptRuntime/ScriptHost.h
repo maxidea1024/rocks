@@ -4,6 +4,7 @@
 #include <Object/ObjectAccessContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/TypeLease.h>
@@ -163,8 +164,12 @@ private:
         // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max). Optional 필드는
         // 내부(element)의 것이다(EI2f5e).
         uint32 structLayout = NumericLimits<uint32>::Max();
-        // Field: Optional 필드의 내부 형식이다(12절 EI2f5e).
+        // Field: Optional 필드의 내부 형식, 컨테이너 필드의 원소(Map은 값) 형식이다(12절
+        // EI2f5e·f6).
         ValueType element{};
+        // Field: Map 필드의 키 형식과 컨테이너 원소 수 상한이다(12절 EI2f6).
+        ValueType key{};
+        uint32 maxElements = 0;
     };
 
     // 엔진 struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
@@ -225,6 +230,10 @@ private:
         // Optional 필드다(EI2f5e — 상자 안에서 present면 unset일 때만 Emplace, 아니면 Reset).
         bool optional = false;
         bool present = true;
+        // 컨테이너 필드 쓰기와 그 VM 값이다(EI2f6 — 상자 안에서 Clear 뒤 원소마다 넣는다, 모양
+        // 대조한 것, null은 빈 컨테이너).
+        bool containerWrite = false;
+        const sparks::VmBuffer* container = nullptr;
     };
 
     // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
@@ -297,6 +306,31 @@ private:
     // 재귀).
     Result<void> WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
                                     usize layout, const sparks::VmBuffer& value) noexcept;
+    // 컨테이너 필드 읽기·쓰기다(12절 EI2f6a — 원소마다 경로, 쓰기는 상자 안 Clear + 넣기).
+    sparks::VmFaultKind GetContainerField(sparks::VmHostCall& call, const Binding& binding,
+                                          ObjectHandle object) noexcept;
+    sparks::VmFaultKind SetContainerField(sparks::VmHostCall& call, const Binding& binding,
+                                          ObjectHandle object) noexcept;
+    // target의 path(원소·값 하나 — 배열 원소 index 또는 Map·Set key 단계) 값을 type 원소 slot으로
+    // 읽는다(Buf 원소는 만든 버퍼를 children에 담고 그 비트를 slot에 둔다 — 호출자가 놓는다).
+    Result<void> ReadElement(sparks::VmExecution& execution, const PathTarget& target,
+                             PropertyPath path, const ValueType& type, uint32 layout, uint64* slots,
+                             Array<sparks::VmBuffer*>& children) noexcept;
+    // VM 단일 값 원소 slot(type — 수·enum·Soft·약한 참조·문자열)을 FieldValue로 옮긴다(VM이 만들 수
+    // 없는 값은 원인 로그 뒤 TypeMismatch).
+    Result<void> ElementValue(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
+    // VM 원소 slot(type)을 target의 path(배열 원소·Map 값 — 이미 있는 자리)에 쓴다.
+    Result<void> WriteElement(const PathTarget& target, PropertyPath path, const ValueType& type,
+                              uint32 layout, const uint64* slots) noexcept;
+    // Registry 컨테이너(강한 참조·참조 struct 원소) 필드에 VM 값을 쓴다(12절 EI2f6b — 미리 검증 뒤
+    // 통지 묶음 안 객체 경로로 Clear·넣기).
+    sparks::VmFaultKind WriteRegistryContainer(sparks::VmHostCall& call, const Binding& binding,
+                                               ObjectHandle object,
+                                               const sparks::VmBuffer* value) noexcept;
+    // VM 컨테이너 값(null은 빈 컨테이너)을 상자 안 컨테이너 필드(binding)에 넣는다(Clear 뒤
+    // 원소마다).
+    Result<void> FillContainer(const PathTarget& box, const Binding& binding,
+                               const sparks::VmBuffer* value) noexcept;
     // Optional 필드 읽기·쓰기다(12절 EI2f5e — 단일 값 내부는 FieldValue::present, 수학 미러·struct
     // 내부는 PathIsOptionalSet·CommitAggregate의 Emplace·Reset).
     sparks::VmFaultKind GetOptionalField(sparks::VmHostCall& call, const Binding& binding,

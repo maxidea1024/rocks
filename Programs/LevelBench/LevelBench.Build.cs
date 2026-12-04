@@ -13,6 +13,6 @@ public sealed class LevelBenchProgram : ModuleRules
         ModuleDirectory = "Programs/LevelBench",
         Kind = NativeModuleKind.Executable,
         Sources = context.Sources("Programs/LevelBench/Private"),
-        PublicDependencies = ["Launch", "LevelAssets"]
+        PublicDependencies = ["Launch", "LevelAssets", "Compression"]
     };
 }

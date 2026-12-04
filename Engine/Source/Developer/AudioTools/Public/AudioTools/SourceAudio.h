@@ -125,6 +125,16 @@ public:
         return ignoredChunks_;
     }
 
+    // 손실 원본의 앞 지연(priming)을 자르지 못했다(LAME tag 없는 MP3 — IR 임포터의
+    // SourcePrimingUnknown 경고, 3.56.4절).
+    bool PrimingUnknown() const noexcept {
+        return primingUnknown_;
+    }
+
+    void SetPrimingUnknown(bool unknown) noexcept {
+        primingUnknown_ = unknown;
+    }
+
     // 결과 할당에 쓰는 allocator다(디코더가 임시 버퍼에도 쓴다).
     Allocator& GetAllocator() noexcept {
         return *allocator_;
@@ -155,6 +165,7 @@ private:
     SourceCodec codec_ = SourceCodec::Pcm;
     uint32 ignoredChunks_ = 0;
     uint32 channelMask_ = 0;
+    bool primingUnknown_ = false;
 };
 
 // RIFF/RIFX WAVE를 디코드한다(3.25.2절). out은 먼저 비우고, 실패하면 다시 비운다.

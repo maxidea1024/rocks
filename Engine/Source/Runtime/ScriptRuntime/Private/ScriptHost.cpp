@@ -144,6 +144,52 @@ bool IsOptionalInner(const ValueType& element) noexcept {
            LetterOf(element) != nullptr;
 }
 
+// 컨테이너 필드 종류인지다(12절 EI2f6).
+bool IsContainerKind(ValueKind kind) noexcept {
+    return kind == ValueKind::Array || kind == ValueKind::Map || kind == ValueKind::Set;
+}
+
+// 컨테이너 원소·키의 VM 서술자 글자다(원소에는 `?`가 없다 — B4): Soft는 `zs2`, 약한 참조는 `x`.
+// 대응이 없으면(강한 참조·Name·Guid·Optional·컨테이너 원소 등) null이다.
+const char* ElementLetter(const ValueType& type) noexcept {
+    switch (type.kind) {
+    case ValueKind::SoftObjectReference:
+        return "zs2";
+    case ValueKind::WeakObjectReference:
+    case ValueKind::ObjectReference:
+        return "x"; // 객체 원소는 Ref 1(Registry 컨테이너 — 12절 EI2f6b)
+    case ValueKind::Optional:
+    case ValueKind::Array:
+    case ValueKind::Map:
+    case ValueKind::Set:
+        return nullptr;
+    default:
+        return LetterOf(type);
+    }
+}
+
+// Map 키·Set 원소로 받는 종류인지다(컴파일러 IsEquatable과 같은 집합 — 12절 EI2f6a: 정수·bool·
+// 문자열·enum·Soft. 실수·수학·struct·약한 참조는 아니다).
+bool IsKeyKind(const ValueType& type) noexcept {
+    switch (type.kind) {
+    case ValueKind::Bool:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Utf8String:
+    case ValueKind::Enum:
+    case ValueKind::SoftObjectReference:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool IsUnsignedKind(ValueKind kind) noexcept {
     return kind == ValueKind::UInt8 || kind == ValueKind::UInt16 || kind == ValueKind::UInt32 ||
            kind == ValueKind::UInt64;
@@ -503,6 +549,66 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
+        // 컨테이너 필드는 Buf 1(`A<원소>`·`M<키,값>`·`S<원소>` — 12절 EI2f6a).
+        if (IsContainerKind(field.value.kind)) {
+            const bool map = field.value.kind == ValueKind::Map;
+            const bool set = field.value.kind == ValueKind::Set;
+            const char* element = ElementLetter(field.element);
+            if (element == nullptr) {
+                return refuse(ErrorCode::Unsupported,
+                              "the container element has no script value mapping");
+            }
+
+            if ((set && !IsKeyKind(field.element)) || (map && !IsKeyKind(field.key))) {
+                return refuse(ErrorCode::Unsupported,
+                              "a Map key or Set element must be an integer, bool, string, enum or "
+                              "Soft reference");
+            }
+
+            if (IsEngineStruct(field.element)) {
+                auto layout = StructLayoutIndex(field.element.type);
+                if (!layout) {
+                    return refuse(layout.Error(), "the engine struct has no script layout");
+                }
+
+                // Map 값 struct(경로 키 아래 그림)는 f6c로. 참조 struct 원소(StructRefArray)는
+                // Registry 컨테이너 쓰기다(EI2f6b).
+                if (map) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "this container of structs is not supported yet");
+                }
+
+                binding.structLayout = static_cast<uint32>(layout.Value());
+            }
+
+            StringBuilder<DescriptorBytes> expected(*allocator_);
+            expected.Append(map ? ">M<" : set ? ">S<" : ">A<");
+            if (map) {
+                expected.Append(ElementLetter(field.key)).Append(",");
+            }
+
+            expected.Append(element).Append(">");
+            if (expected.HasFailed()) {
+                return Out::Failure(expected.Status().Error());
+            }
+
+            if (expected.View() != request.descriptor) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine field '{}'",
+                                    request.name, request.descriptor, expected.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            binding.owner = GuidOf(request.owner);
+            binding.member = GuidOf(request.id);
+            binding.value = field.value;
+            binding.element = field.element;
+            binding.key = field.key;
+            binding.maxElements = field.maxElements;
+            out.bank = BufBank;
+            out.slots = 1;
+            break;
+        }
+
         // Optional 필드는 `?<내부>` — 내부가 Buf면 Buf 1(null이 없음), 아니면 Scalar 1 + 내부 slot
         // (12절 EI2f5e).
         if (field.value.kind == ValueKind::Optional) {
@@ -758,6 +864,10 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
 
     // 필드는 ID 경로 한 단계로 읽는다(실제 타입에서 다시 찾는다 — 파생·revision, 객체 밖 필드).
     const Binding& binding = bindings_[call.Binding()];
+    if (IsContainerKind(binding.value.kind)) {
+        return GetContainerField(call, binding, FromVm(object));
+    }
+
     if (binding.value.kind == ValueKind::Optional) {
         return GetOptionalField(call, binding, FromVm(object));
     }
@@ -820,6 +930,10 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     // World 파괴 지연 대상의 쓰기는 효과 없이 건너뛴다(SparksBinding B12).
     if (IsPendingDestroy(handle)) {
         return sparks::VmFaultKind::None;
+    }
+
+    if (IsContainerKind(binding.value.kind)) {
+        return SetContainerField(call, binding, handle);
     }
 
     if (binding.value.kind == ValueKind::Optional) {

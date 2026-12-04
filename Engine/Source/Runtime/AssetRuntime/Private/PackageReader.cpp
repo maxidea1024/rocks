@@ -1269,6 +1269,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "SubstrateLimitExceeded";
     case AssetDiagnosticCode::WorldObjectSoftReference:
         return "WorldObjectSoftReference";
+    case AssetDiagnosticCode::SourceSamplesOutOfRange:
+        return "SourceSamplesOutOfRange";
+    case AssetDiagnosticCode::SourcePrimingUnknown:
+        return "SourcePrimingUnknown";
     }
 
     return "Unknown";
@@ -1285,6 +1289,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::NuggetConflict:
     case AssetDiagnosticCode::SourceCleared:
     case AssetDiagnosticCode::IgnoredSourceChunks:
+    case AssetDiagnosticCode::SourceSamplesOutOfRange:
+    case AssetDiagnosticCode::SourcePrimingUnknown:
     case AssetDiagnosticCode::EncoderUnavailable:
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:

@@ -66,6 +66,31 @@ enum class RenderMaterialReason : uint8 {
 // Skip·Wait 원인 이름이다(영어 — 로그).
 ROCKS_RENDERER_API const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept;
 
+// section을 무엇으로 그리는가다(23.6절 RS0b5).
+enum class SectionMaterialChoice : uint8 {
+    // section 머티리얼로 그린다.
+    Own,
+    // 엔진 기본 머티리얼로 그린다(머티리얼 없음·Skip).
+    EngineDefault,
+    // 그리지 않고 기다린다(자원 Pending·판정 문맥 없음).
+    Wait,
+    // 대체가 필요한데 기본 머티리얼이 없거나 그릴 수 없다(계약 위반 — 렌더러가 Fatal).
+    MissingDefault
+};
+
+struct RenderMaterial;
+
+// section 머티리얼(own — 없거나 표에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로 고른다.
+// own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때 EngineDefault,
+// Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기 전) Wait, 있을
+// 때 MissingDefault다.
+ROCKS_RENDERER_API SectionMaterialChoice ChooseSectionMaterial(const RenderMaterial* own,
+                                                               const RenderMaterial* engineDefault,
+                                                               bool hasContext) noexcept;
+
+// 고른 결과의 이름이다(영어 — 로그).
+ROCKS_RENDERER_API const char* SectionMaterialChoiceName(SectionMaterialChoice choice) noexcept;
+
 // 판정 문맥이다(23.4절 개정 32). hook이 null이면 기본값을 쓴다.
 struct RendererMaterialContext {
     // 장치 셰이더 형식이다(RendererSupportsMaterial과 artifact 고르기 — formatId 필수).
@@ -165,13 +190,35 @@ public:
         return liveCount_;
     }
 
+    // 엔진 기본 머티리얼을 정한다(23.6절). 사용자 하나를 잡아 지워지지 않게 하고, 바꾸면 옛 것의
+    // 사용자를 놓는다. 교체만 있고 해제는 없다(렌더러 전역 — 표와 함께 사라진다, 월드를 내려도
+    // 남는다). 정하거나 바꾸면 id를 바뀐 목록에 넣는다(Skip section이 있는 행을 다시 만든다). 오류:
+    // StaleHandle(살아 있지 않은 id — 그대로), 할당 실패(그대로).
+    Result<void> SetEngineDefault(RenderMaterialId id) noexcept;
+
+    RenderMaterialId EngineDefault() const noexcept {
+        return engineDefault_;
+    }
+
+    // 엔진 기본 머티리얼이다(정하지 않았으면 nullptr).
+    const RenderMaterial* FindEngineDefault() const noexcept {
+        return Find(engineDefault_);
+    }
+
     // 마지막 TakeChanged 뒤 판정·렌더 상태가 바뀐 머티리얼이다(추가 포함, 순서는 바뀐 순).
     Span<const RenderMaterialId> Changed() const noexcept {
         return changed_.View();
     }
 
+    // 마지막 ClearChanged 뒤 판정 문맥을 바꿨는가다(장면이 모든 행을 다시 만든다 — 문맥 유무가
+    // 머티리얼 없는 section의 Wait·MissingDefault를 가른다).
+    bool ContextChanged() const noexcept {
+        return contextChanged_;
+    }
+
     void ClearChanged() noexcept {
         changed_.Clear();
+        contextChanged_ = false;
     }
 
 private:
@@ -196,6 +243,8 @@ private:
     Array<material::MaterialTextureExtent> extents_;
     material::MaterialConstantWorkspace workspace_;
     uint32 liveCount_ = 0;
+    RenderMaterialId engineDefault_;
+    bool contextChanged_ = false;
 };
 
 } // namespace rocks::render
