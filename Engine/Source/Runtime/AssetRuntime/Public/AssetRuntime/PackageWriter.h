@@ -137,6 +137,20 @@ struct BulkRemapEntry {
 };
 
 // 패키지 쓰기 옵션이다.
+// 저장 그래프의 Soft 참조 값 검사다(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md
+// 4.3절 — 에디터 저장·쿠커가 색인으로 World 객체를 가리키는 값을 거부한다). writer가 저장하는 Soft
+// 참조 값마다(자기 패키지 값 포함, 복제 치환 전) 부른다.
+class PackageSoftReferenceCheck {
+public:
+    // info를 본다. 거부하면 code에 진단 코드를 두고 오류를 돌려준다 — 저장이 그 진단(related =
+    // info.asset)과 오류로 실패한다.
+    virtual Result<void> Check(const SoftReferenceInfo& info,
+                               AssetDiagnosticCode& code) noexcept = 0;
+
+protected:
+    ~PackageSoftReferenceCheck() = default;
+};
+
 struct PackageWriteOptions {
     PackageKind kind = PackageKind::Cooked;
     // 0이면 종류의 기본값(에디터 64, 쿠킹 4096)이다. 2의 거듭제곱 8–65536이 아니면
@@ -163,6 +177,8 @@ struct PackageWriteOptions {
     // bulk raw byte를 얻는 곳이다. 저장 그래프에 빈 값이 아닌 BulkDataRef가 있는데 null이면
     // InvalidArgument다.
     PackageBulkSource* bulkSource = nullptr;
+    // Soft 참조 값 검사다(null이면 하지 않는다 — 위 PackageSoftReferenceCheck).
+    PackageSoftReferenceCheck* softReferenceCheck = nullptr;
     // sidecar 파일 출력이다(AS 20.1 3 — 쿠킹 패키지만). bulkSource가 Sidecar를 고른 bulk가 있을
     // 때만 쓴다(없으면 아무것도 쓰지 않는다). Sidecar bulk가 있는데 null이거나 에디터 패키지면
     // InvalidArgument다. 빈 출력이어야 한다(머리부터 쓴다).

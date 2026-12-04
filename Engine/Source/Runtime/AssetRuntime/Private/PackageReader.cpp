@@ -1267,6 +1267,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InactiveMaterialPin";
     case AssetDiagnosticCode::SubstrateLimitExceeded:
         return "SubstrateLimitExceeded";
+    case AssetDiagnosticCode::WorldObjectSoftReference:
+        return "WorldObjectSoftReference";
     }
 
     return "Unknown";

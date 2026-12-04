@@ -46,7 +46,7 @@
 World 객체 참조 형식은 `SoftEntityId` 하나다(WorldEditing 2.5절 "형식 하나", LP-D8).
 
 - **정적 거부**: MetaCompiler가 `SoftObjectRef<T>`의 T가 WorldOnly 클래스(상속 포함)인 필드를 거부한다(새 RMC 코드, 영어 메시지 — 예 `SoftObjectRef<T> cannot target WorldOnly class 'Actor'; use SoftEntityId`). 배열·Set 원소·Map 키와 값도 같다(`Optional<SoftObjectRef>`는 원래 형식이 없다 — RMC2306. RMC2213 — LP1 구현). MetaCompiler를 지나지 않는 등록(Sparks host 필드·손 함수표)의 같은 규칙은 TypeRegistry 등록 검사로 둘지 후속에서 정한다.
-- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝(그때 마지막 값 뒤)에 붙인다.
+- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝에 붙였다(`SubstrateLimitExceeded` 뒤). LP3a 구현(2026-12-04): writer 옵션 `PackageSoftReferenceCheck`(Soft 값마다 부르고 거부하면 그 진단·related로 실패), hook 표지 `AssetTypeHooks::valueGraphRepresentative`(레벨·prefab 대표 타입 — base 사슬, `IsValueGraphRepresentative`), 에디터 저장(`EditorPackageSet`)이 색인 항목 타입과 표지로 판정한다. `LevelAsset`의 표지 등록은 LP3 `LevelAssetsEditor`, 쿠커 쪽 연결은 LP4다.
 - 경로가 빈 값(`LevelAsset` 자체 — "이 레벨을 연다")은 정상 참조다. 본문 안에서는 Soft 의존이다(2.4절).
 
 ## 4.4 다른 Level을 가리키는 `SoftEntityId`의 대상 레벨 — `entityLevels`
