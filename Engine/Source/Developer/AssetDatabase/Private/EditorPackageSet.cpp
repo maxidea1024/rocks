@@ -1421,6 +1421,45 @@ Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
     return Result<void>::Success();
 }
 
+Result<BulkDataRef> EditorPackageSet::StageBulk(AssetId id, Array<uint8>&& raw) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<BulkDataRef>::Failure(ErrorCode::NotFound);
+    }
+
+    if (open_[at].store == nullptr) {
+        return Result<BulkDataRef>::Failure(ErrorCode::NotFound);
+    }
+
+    return open_[at].store->AddUnsaved(rocks::Move(raw));
+}
+
+Result<void>
+EditorPackageSet::WriteSaveFields(AssetId id,
+                                  Result<void> (*write)(ObjectRegistry&, const ObjectAccessContext&,
+                                                        ObjectHandle asset, void* user) noexcept,
+                                  void* user) noexcept {
+    if (write == nullptr || registry_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto representative = registry_->FindChild(Access(), open_[at].package, "");
+    if (!representative) {
+        return Result<void>::Failure(representative.Error());
+    }
+
+    if (auto written = write(*registry_, Access(), representative.Value(), user); !written) {
+        return written;
+    }
+
+    return MarkDirty(id);
+}
+
 Result<void> EditorPackageSet::Save(AssetId id, const AssetDatabaseLock& lock,
                                     const EditorSaveOptions& options,
                                     Array<EditorWarning>* warnings,
