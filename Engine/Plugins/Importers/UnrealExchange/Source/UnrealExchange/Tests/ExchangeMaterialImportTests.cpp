@@ -149,8 +149,9 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
 }
 
 // 함수 인스턴스(UX4b1b3b1): override 이름 하나가 기반 함수 닫힘의 자리마다 키로 펼쳐진다(공유
-// 파라미터는 빈 callPath, 레이어 용도 함수 안은 호출 노드 callPath), 맞는 자리 없음·레이어
-// association은 경고, bOverride 거짓 static·null 텍스처·같은 이름 두 번째는 쓰지 않는다. 부모가
+// 파라미터는 빈 callPath, 레이어 용도 함수 안은 호출 노드 callPath), 맞는 자리 없음(같은 이름·다른
+// 종류 포함)·레이어 association은 경고, bOverride 거짓 static·null 텍스처는 쓰지 않고 같은 이름은
+// UE 조회를 통과한 처음 원소만 쓴다(앞의 레이어 원소·bOverride 거짓은 이름을 쓰지 않는다). 부모가
 // 함수 인스턴스여도 사슬 끝 함수로 펼친다. 부모 없음·원소 모양 오류는 실패다.
 TEST(UnrealExchangeMaterial_FunctionInstance) {
     SystemAllocator allocator;
@@ -177,7 +178,11 @@ TEST(UnrealExchangeMaterial_FunctionInstance) {
               tool.Out("scalarOverrides[1].key.scope.kind=FunctionCall") &&
               tool.Out("scalarOverrides[1].key.parameterId=00000015-0000-0000-0000-000000000000") &&
               tool.Out("scalarOverrides[1].value=0.75") && !tool.Out("scalarOverrides[2]") &&
-              !tool.Out("staticSwitchOverrides[0]") && !tool.Out("textureOverrides[0]"));
+              tool.Out("scalarOverrides[1].key.scope.callPath=") &&
+              tool.Out("vectorOverrides[0].value.g=0.5") && !tool.Out("vectorOverrides[1]") &&
+              tool.Out("staticSwitchOverrides[0].value=true") &&
+              tool.Out("staticSwitchOverrides[0].key.parameterId=0000000e-") &&
+              !tool.Out("staticSwitchOverrides[1]") && !tool.Out("textureOverrides[0]"));
         const StringView nested[] = {"/Game/Unreal/Game/RxFunctions/MFI_Nested",
                                      scene.project.View()};
         CHECK(tool.Info(nested) == 0);

@@ -23,7 +23,9 @@ constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView ParentKey = "Parent";
 constexpr StringView ObjectPathKey = "objectPath";
 constexpr StringView ParentField = "parent";
-// 버리는 키다(UE 사슬 끝 함수·편집기 미리보기·파생 값 — UX4b1b3b1 2).
+// 버리는 키다(UX4b1b3b1 2): UE 사슬 끝 함수(Rocks는 parent 사슬로 찾는다)·편집기 미리보기
+// 인스턴스, UMaterialFunctionInterface의 파생·편집기 값(StateId·썸네일·에디터 데이터), 용도
+// (MaterialFunctionUsage — 함수 인스턴스의 용도는 기반 함수의 것이다).
 constexpr StringView IgnoredKeys[] = {"Base",          "PreviewMaterial",       "StateId",
                                       "ThumbnailInfo", "MaterialFunctionUsage", "EditorOnlyData"};
 
@@ -99,11 +101,13 @@ Result<void> UnrealMaterialFunctionInstanceImporter::Import(AssetImportContext& 
 
     Array<exchange_detail::ParameterSite> sites(allocator);
     Array<ExchangeSettingWarning> warnings(allocator);
+    bool parentMissing = false;
     if (auto collected = exchange_detail::CollectFunctionParameterSites(
-            context, catalog.Registry(), catalog.Catalog(), parent.Value(), sites, warnings);
+            context, catalog.Catalog(), parent.Value(), sites, warnings, parentMissing);
         !collected) {
-        if (collected.Error() == ErrorCode::NotFound ||
-            collected.Error() == ErrorCode::TypeMismatch) {
+        // 실패 앞에 모인 경고도 남긴다(UX4b1b2 6과 같다).
+        (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+        if (parentMissing) {
             return context.Fail(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0);
         }
 
@@ -138,6 +142,7 @@ Result<void> UnrealMaterialFunctionInstanceImporter::Import(AssetImportContext& 
             asset.settings, sites.View(), options->references, writer, warnings, corruptDetail);
         !written) {
         if (written.Error() == ErrorCode::CorruptData) {
+            (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
             return context.Fail(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
                                 corruptDetail);
         }

@@ -21,6 +21,20 @@
       {
         "ParameterInfo": {
           "Name": "Tint",
+          "Association": "LayerParameter",
+          "Index": 0
+        },
+        "ParameterValue": 0.2,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
           "Association": "GlobalParameter",
           "Index": -1
         },
@@ -30,7 +44,13 @@
           "B": 0,
           "C": 0,
           "D": 0
-        }
+        },
+        "AtlasData": {
+          "bIsUsedAsAtlasPosition": false,
+          "Curve": null,
+          "Atlas": null
+        },
+        "ParameterName_DEPRECATED": "None"
       },
       {
         "ParameterInfo": {
@@ -62,11 +82,11 @@
       },
       {
         "ParameterInfo": {
-          "Name": "Tint",
-          "Association": "LayerParameter",
-          "Index": 0
+          "Name": "Color",
+          "Association": "GlobalParameter",
+          "Index": -1
         },
-        "ParameterValue": 0.2,
+        "ParameterValue": 1.0,
         "ExpressionGUID": {
           "A": 0,
           "B": 0,
@@ -75,7 +95,27 @@
         }
       }
     ],
-    "VectorParameterValues": [],
+    "VectorParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Color",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": {
+          "R": 1,
+          "G": 0.5,
+          "B": 0,
+          "A": 1
+        },
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
     "DoubleVectorParameterValues": [],
     "TextureParameterValues": [
       {
@@ -99,11 +139,26 @@
     "StaticSwitchParameterValues": [
       {
         "ParameterInfo": {
-          "Name": "Tint",
+          "Name": "UseX",
           "Association": "GlobalParameter",
           "Index": -1
         },
         "bOverride": false,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "Value": false
+      },
+      {
+        "ParameterInfo": {
+          "Name": "UseX",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "bOverride": true,
         "ExpressionGUID": {
           "A": 0,
           "B": 0,
