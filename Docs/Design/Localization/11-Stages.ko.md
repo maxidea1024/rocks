@@ -13,12 +13,14 @@
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
 
+LZ1b 측정(2026-12-04, Release, `Programs/TextBench`): intern한 리터럴 변환 약 10 ns·할당 0, 600개를 돌아가며 약 12 ns, 처음 보는 리터럴의 첫 변환 약 0.9 µs(리터럴마다 한 번), `Text::FromValue` 약 100 ns·할당 2, `Loc(...).Format({{"Count", n}})` 약 185 ns·할당 5, 그 해석까지 약 315 ns·할당 7, 보통 노드 `Clone` 약 35 ns. 컴파일 시간은 4.5절(`Loc` 1만 개 0.55초, 기준 0.14초).
+
 LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 단계마다 리뷰를 받고, 쓰는 곳을 바꾸는 LZ1a는 끝나는 대로 바로 병합해 다른 세션과의 충돌 기간을 줄인다.
 
 | 하위 단계 | 내용 |
 |---|---|
 | LZ1a | 문구 allocator(4.8절)와 allocator 인자 삭제, `Text::Invariant` → `FromValue`, `Format`·`FromValue`·`Integer`가 `Text`를 돌려줌, `TextArgumentValue`(Text·정수·실수), `DeepClone` 삭제, `ResolveText`·`CatalogSnapshot::Create`의 allocator 삭제, 저장소 전체 쓰는 곳 변경과 시험 이전, 시험 전용 헤더 정책 `test-only-header` |
-| LZ1b | `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 키·UTF-8·길이 검사), intern 표(주소 빠른 길·모듈 내림 통지), 문구 allocator 누수 확인과 통계 함수(4.8절), TextId v2, 음성 컴파일 시험 자리, 컴파일 시간·변환 비용 측정 |
+| LZ1b | `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 키·NUL·길이 검사 — 원문 UTF-8은 첫 변환 때, LD28), intern 표(주소 빠른 길·모듈 내림 통지), 문구 allocator 누수 확인과 통계 함수(4.8절), TextId v2, 음성 컴파일 시험 자리, 컴파일 시간·변환 비용 측정 |
 | LZ1c | constexpr 서식 파서 하나(5.2절 — consteval 검사·해석 공용), 패턴 표지, `{{`·`}}` 폐지, `Invariant` 글자 그대로, `Format` 인자 이름 대조와 출처별 처리(4.6절), 임시 영어 규칙(5.5절) |
 | LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec |
 | LZ1e | `TextContextProvider`·`TextContextSnapshot`·`SourceTextContextProvider`, `ResolveText`의 문맥 인자(5.6·8.3절) |
@@ -30,6 +32,7 @@ LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 �
 - LZ1의 영속 형태 CodeLiteral과 `valueAllocator` 정리는 리플렉션·ObjectSerialization 쪽과 함께 정한다.
 - LZ3은 LZ2 뒤. LZ4는 LZ3과 병행할 수 있다(Localization 안).
 - LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
+- LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`(`FieldDisplayName`·`FieldHelpText`·`FieldCategoryText`)에 모았고 지금은 원문을 돌려준다. LZ5에서 이 함수들이 `Text`를 돌려주게 바꾼다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
 - LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
 
 ### 11.3 후속(이 설계의 단계 밖)

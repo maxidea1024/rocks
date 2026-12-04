@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
@@ -204,6 +205,20 @@ struct alignas(16) LightGridScanConstants {
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
     SceneResources sceneResources;
+    ForwardLightResources forwardLight;
+};
+
+// Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
+// 텍스처는 Load로 읽는다(짝 샘플러는 셰이더가 쓰지 않아 묶이지 않는다). 광원 자원은 Forward+와 같은
+// 구조체라 HLSL 이름(forwardLight_lightData·forwardLight_lightGrid)도 같다.
+ROCKS_SHADER_PARAMETERS(Name = "DeferredLighting")
+struct alignas(16) DeferredLightingParameters {
+    // 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // GBuffer A·B·C(Renderer/GBufferEncoding.h 배치)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     ForwardLightResources forwardLight;
 };
 

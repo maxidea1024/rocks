@@ -33,7 +33,7 @@ constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
 // 형식 v4 표지 u8, v5 타입·옛 이름, v6 형태.
-constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4 + 16 + 4 + 16;
+constexpr usize ClassFieldBytes = TypeFieldBytes + 1 + 4 + 4 + 4 + 16 + 4 + 16 + 16;
 constexpr usize SwitchBytes = 12;
 constexpr usize CaseBytes = 12;
 constexpr usize AwaitBytes = 12;
@@ -209,6 +209,8 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(field.attributes);
             writer.WriteU64LE(field.targetId.high);
             writer.WriteU64LE(field.targetId.low);
+            writer.WriteU64LE(field.valueTargetId.high);
+            writer.WriteU64LE(field.valueTargetId.low);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.hooks.Size()));
@@ -585,6 +587,8 @@ private:
             field.attributes = reader.ReadU32LE();
             field.targetId.high = reader.ReadU64LE();
             field.targetId.low = reader.ReadU64LE();
+            field.valueTargetId.high = reader.ReadU64LE();
+            field.valueTargetId.low = reader.ReadU64LE();
         }
 
         if (!Count(reader, HookBytes, count) || !Resize(out_.hooks, count)) {
@@ -930,11 +934,16 @@ public:
                     (field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
                      field.type < strings && module_.String(field.type).StartsWith("Soft<") &&
                      module_.String(field.type).EndsWith(">?"));
+                // 값 대상 TypeId는 Map 필드(Buf 1 slot, 표기 `Map<…>`)에만 있다(형식 11).
+                const bool keyed = field.bank == static_cast<uint8>(BytecodeBank::Buf) &&
+                                   field.slots == 1 && field.type < strings &&
+                                   module_.String(field.type).StartsWith("Map<");
                 if (field.name >= strings || field.bank >= BytecodeBankCount || field.slots == 0 ||
                     (field.bank != 0 && field.slots != 1) || field.offset != running[field.bank] ||
                     (field.flags & ~BytecodeFieldHeld) != 0 || field.type >= strings ||
                     (field.attributes & ~BytecodeFieldAttributes) != 0 ||
                     (!field.targetId.IsZero() && !targeted) ||
+                    (!field.valueTargetId.IsZero() && !keyed) ||
                     (field.formerName != NoBytecodeIndex && field.formerName >= strings) ||
                     field.shape >= strings ||
                     (held && field.bank != static_cast<uint8>(BytecodeBank::Ref))) {

@@ -46,6 +46,18 @@ public:
     void SetPointerScrolling(bool enabled) noexcept;
     void SetSelectOnNavigation(bool enabled) noexcept;
     Result<void> SetWheelMultiplier(float multiplier) noexcept;
+    // 목록 스크롤 막대다(Docs/Design/UiToolkit 38장 — UE UListViewBase::SetScrollbarVisibility·
+    // UListView ScrollBarPadding). 기본은 켬·Auto·Reserve·사방 여백 2(ListView와 같다).
+    // SetScrollBarVisibility는 Auto·Always만 받는다(흐려짐 정책은 ScrollBox 전용 — 나머지는
+    // InvalidArgument). 여백 성분은 왼쪽·위·오른쪽·아래이고 음수·유한하지 않으면 InvalidArgument다.
+    void SetShowScrollbar(bool show) noexcept;
+    bool IsScrollbarShown() const noexcept;
+    Result<void> SetScrollBarVisibility(ScrollBarVisibility visibility) noexcept;
+    ScrollBarVisibility GetScrollBarVisibility() const noexcept;
+    void SetScrollBarPlacement(ScrollBarPlacement placement) noexcept;
+    ScrollBarPlacement GetScrollBarPlacement() const noexcept;
+    Result<void> SetScrollbarPadding(Vec4 padding) noexcept;
+    Vec4 GetScrollbarPadding() const noexcept;
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
@@ -61,6 +73,16 @@ private:
     uint8 selectionMode_ = static_cast<uint8>(ListSelectionMode::Single);
     ROCKS_PROPERTY(ReadOnly, Name = "scrollAlignment")
     uint8 scrollAlignment_ = static_cast<uint8>(ScrollIntoViewAlignment::Nearest);
+    ROCKS_PROPERTY(ReadOnly, Name = "showScrollbar") bool showScrollbar_ = true;
+    // ScrollBarVisibility 값이다(Auto·Always).
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarVisibility")
+    uint8 scrollbarVisibility_ = static_cast<uint8>(ScrollBarVisibility::Auto);
+    // ScrollBarPlacement 값이다(Reserve·Overlay).
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement")
+    uint8 scrollbarPlacement_ = static_cast<uint8>(ScrollBarPlacement::Reserve);
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding")
+    Vec4 scrollbarPadding_{ListScrollBarDefaultPadding, ListScrollBarDefaultPadding,
+                           ListScrollBarDefaultPadding, ListScrollBarDefaultPadding};
     ROCKS_PROPERTY(Transient, Name = "itemClicked", Params = "key") Event<uint64> itemClicked_;
     ROCKS_PROPERTY(Transient, Name = "selectionChanged") Event<> selectionChanged_;
     ROCKS_PROPERTY(Transient, Name = "itemScrolledIntoView", Params = "key")

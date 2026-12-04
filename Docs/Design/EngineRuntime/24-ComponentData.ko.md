@@ -106,7 +106,7 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 
 `RectLightComponent`(`RectLightComponent.cpp:85–109`): `sourceWidth`·`sourceHeight` 64·64 cm([0, 100000]), `barnDoorAngle` 88°([0, 88] — `GetRectLightBarnDoorMaxAngle`), `barnDoorLength` 20 cm(0.1 이상 — UE `SetBarnDoorLength`의 `Max(0.1)`, `RectLightComponent.cpp:160`).
 
-`DirectionalLightComponent`(`DirectionalLightComponent.cpp:1014–1083`): `intensity` 기본 **10**(lux — UE `GetLightUnits`는 Unitless를 돌려주고 주석이 lux다), `castTranslucentShadows`·`castVolumetricShadow` 참.
+`DirectionalLightComponent`(`DirectionalLightComponent.cpp:1014–1083`): `intensity` 기본 **10**(lux — UE `GetLightUnits`는 Unitless를 돌려주고 주석이 lux다), `castTranslucentShadows`·`castVolumetricShadow` 참. **2026-12-04(렌더 RS3a 1차, edf498ee1):** `shadowCascadeBiasDistribution`(UE `ShadowCascadeBiasDistribution` — `DirectionalLightComponent.h:28`, 기본 1, [0, 1] — 단계별 그림자 편향 분포)을 렌더 세션이 더했다.
 
 | 필드 | 기본 | 뜻 |
 |---|---|---|

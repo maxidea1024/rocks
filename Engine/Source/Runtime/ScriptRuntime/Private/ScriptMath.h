@@ -4,8 +4,9 @@
 #include <Object/FunctionCall.h>
 
 // 엔진 수학 미러(CoreTypeBindings Binds 미러) ↔ Sparks 수학 값의 대응 표다(Docs/Design/
-// ScriptRuntime.ko.md 12절 EI2f4 — SparksBinding B4 수학 미러 행). VM 값은 f64 Scalar 묶음이고 엔진
-// 값은 미러 struct다: 필드는 잎 멤버 경로로, 함수 frame 칸은 C++ 형식별 변환으로 옮긴다.
+// ScriptRuntime/README.ko.md 12절 EI2f4 — SparksBinding B4 수학 미러 행). VM 값은 f64 Scalar
+// 묶음이고 엔진 값은 미러 struct다: 필드는 잎 멤버 경로로, 함수 frame 칸은 C++ 형식별 변환으로
+// 옮긴다.
 namespace rocks::script_math {
 
 // 수학 값 하나의 최대 VM slot 수다(Transform — Location 3·Rotation 4·Scale 3).

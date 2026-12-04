@@ -38,6 +38,14 @@ struct SoundGraphProgramAccess {
         return program.clips_;
     }
 
+    static Array<SoundGraphString>& Strings(SoundGraphProgram& program) noexcept {
+        return program.strings_;
+    }
+
+    static Array<SoundGraphArray>& Arrays(SoundGraphProgram& program) noexcept {
+        return program.arrays_;
+    }
+
     static void SetShape(SoundGraphProgram& program, audio::ChannelLayout format,
                          const uint32 (&outputs)[audio::MaxOutputChannels], uint32 finished,
                          usize arenaBytes) noexcept {
@@ -61,20 +69,39 @@ constexpr usize MaxProgramNameBytes = NumericLimits<uint16>::Max();
 // 출력 형식의 마지막 값이다(읽기 범위 검사).
 constexpr uint8 LastProgramLayout = static_cast<uint8>(audio::ChannelLayout::Surround71);
 
+// String 원문 길이 상한이다(u32 길이 — 형식 손상 판정).
+constexpr uint32 MaxProgramStringBytes = 1u << 20;
+
 bool IsProgramValueType(SoundPinType type) noexcept {
-    return type == SoundPinType::Float || type == SoundPinType::Int || type == SoundPinType::Bool ||
-           type == SoundPinType::Time || type == SoundPinType::Clip;
+    return type != SoundPinType::Audio && type != SoundPinType::Trigger &&
+           static_cast<uint32>(type) < SoundPinTypeCount;
 }
 
-uint32 ProgramClipIndex(const SoundGraphProgram& program, const SoundGraphClip* clip) noexcept {
-    const Span<const SoundGraphClip> clips = program.Clips();
-    for (usize index = 0; index < clips.Size(); ++index) {
-        if (&clips[index] == clip) {
+// 표 원소 주소의 번호다(null·표 밖은 NoProgramClip).
+template <class T>
+uint32 ProgramTableIndex(Span<const T> table, const T* entry) noexcept {
+    for (usize index = 0; index < table.Size(); ++index) {
+        if (&table[index] == entry) {
             return static_cast<uint32>(index);
         }
     }
 
     return NoProgramClip;
+}
+
+uint32 ProgramClipIndex(const SoundGraphProgram& program, const SoundGraphClip* clip) noexcept {
+    return ProgramTableIndex(program.Clips(), clip);
+}
+
+// 표 번호를 주소로(NoProgramClip은 null). 표 밖이면 false.
+template <class T>
+bool ProgramTableEntry(Array<T>& table, uint32 index, const T*& out) noexcept {
+    if (index != NoProgramClip && index >= table.Size()) {
+        return false;
+    }
+
+    out = index == NoProgramClip ? nullptr : &table[index];
+    return true;
 }
 
 void WriteProgramValue(ByteWriter& writer, const SoundGraphProgram& program,
@@ -97,8 +124,45 @@ void WriteProgramValue(ByteWriter& writer, const SoundGraphProgram& program,
         writer.WriteU32LE(value.clipValue != nullptr ? ProgramClipIndex(program, value.clipValue)
                                                      : NoProgramClip);
         break;
-    default:
+    case SoundPinType::String:
+        writer.WriteU32LE(ProgramTableIndex(program.Strings(), value.stringValue));
         break;
+    default:
+        if (IsSoundArrayType(value.type)) {
+            writer.WriteU32LE(ProgramTableIndex(program.Arrays(), value.arrayValue));
+        }
+
+        break;
+    }
+}
+
+// 배열 상수 하나(타입·원소 — Clip·String 원소는 표 번호)다.
+void WriteProgramArray(ByteWriter& writer, const SoundGraphProgram& program,
+                       const SoundGraphArray& array) noexcept {
+    writer.WriteU8(static_cast<uint8>(array.type));
+    writer.WriteU32LE(array.count);
+    for (uint32 index = 0; index < array.count; ++index) {
+        const SoundValue element = SoundArrayElement(array.type, array.View(), index);
+        switch (element.type) {
+        case SoundPinType::Float:
+            writer.WriteF32LE(element.floatValue);
+            break;
+        case SoundPinType::Int:
+            writer.WriteU32LE(static_cast<uint32>(element.intValue));
+            break;
+        case SoundPinType::Bool:
+            writer.WriteU8(element.boolValue ? 1u : 0u);
+            break;
+        case SoundPinType::Time:
+            writer.WriteF64LE(element.timeValue);
+            break;
+        case SoundPinType::Clip:
+            writer.WriteU32LE(ProgramClipIndex(program, element.clipValue));
+            break;
+        default:
+            writer.WriteU32LE(ProgramTableIndex(program.Strings(), element.stringValue));
+            break;
+        }
     }
 }
 
@@ -135,21 +199,88 @@ bool ReadProgramValue(ByteReader& reader, SoundGraphProgram& program, SoundValue
         platform::MemoryCopy(&value.timeValue, &bits, sizeof(double));
         break;
     }
-    case SoundPinType::Clip: {
-        const uint32 index = reader.ReadU32LE();
-        Array<SoundGraphClip>& clips = SoundGraphProgramAccess::Clips(program);
-        if (index != NoProgramClip && index >= clips.Size()) {
+    case SoundPinType::Clip:
+        if (!ProgramTableEntry(SoundGraphProgramAccess::Clips(program), reader.ReadU32LE(),
+                               value.clipValue)) {
             return false;
         }
 
-        value.clipValue = index == NoProgramClip ? nullptr : &clips[index];
         break;
-    }
+    case SoundPinType::String:
+        if (!ProgramTableEntry(SoundGraphProgramAccess::Strings(program), reader.ReadU32LE(),
+                               value.stringValue)) {
+            return false;
+        }
+
+        break;
     default:
+        if (IsSoundArrayType(value.type)) {
+            const SoundGraphArray* array = nullptr;
+            if (!ProgramTableEntry(SoundGraphProgramAccess::Arrays(program), reader.ReadU32LE(),
+                                   array) ||
+                (array != nullptr && array->type != value.type)) {
+                return false;
+            }
+
+            value.arrayValue = array;
+        }
+
         break;
     }
 
     return !reader.Failed();
+}
+
+// 배열 상수 하나를 읽는다(원소 번호는 program의 clip·String 표 주소로). 실패하면 false.
+bool ReadProgramArray(ByteReader& reader, SoundGraphProgram& program, Array<SoundValue>& scratch,
+                      SoundGraphArray& array) noexcept {
+    const uint8 type = reader.ReadU8();
+    const uint32 count = reader.ReadU32LE();
+    if (reader.Failed() || type >= SoundPinTypeCount ||
+        !IsSoundArrayType(static_cast<SoundPinType>(type)) || count > MaxSoundGraphArray ||
+        !scratch.TryResize(count)) {
+        return false;
+    }
+
+    array.type = static_cast<SoundPinType>(type);
+    const SoundPinType element = SoundArrayElementType(array.type);
+    for (SoundValue& value : scratch) {
+        value = SoundValue::Of(element);
+        switch (element) {
+        case SoundPinType::Float: {
+            const uint32 bits = reader.ReadU32LE();
+            platform::MemoryCopy(&value.floatValue, &bits, sizeof(float));
+            break;
+        }
+        case SoundPinType::Int:
+            value.intValue = static_cast<int32>(reader.ReadU32LE());
+            break;
+        case SoundPinType::Bool:
+            value.boolValue = reader.ReadU8() != 0;
+            break;
+        case SoundPinType::Time: {
+            const uint64 bits = reader.ReadU64LE();
+            platform::MemoryCopy(&value.timeValue, &bits, sizeof(double));
+            break;
+        }
+        case SoundPinType::Clip:
+            if (!ProgramTableEntry(SoundGraphProgramAccess::Clips(program), reader.ReadU32LE(),
+                                   value.clipValue)) {
+                return false;
+            }
+
+            break;
+        default:
+            if (!ProgramTableEntry(SoundGraphProgramAccess::Strings(program), reader.ReadU32LE(),
+                                   value.stringValue)) {
+                return false;
+            }
+
+            break;
+        }
+    }
+
+    return !reader.Failed() && FillSoundGraphArray(array, scratch.View());
 }
 
 bool ReadProgramText(ByteReader& reader, StringView& text) noexcept {
@@ -179,12 +310,28 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
     writer.WriteU32LE(static_cast<uint32>(program.Constants().Size()));
     writer.WriteU32LE(static_cast<uint32>(program.Inputs().Size()));
     writer.WriteU32LE(static_cast<uint32>(program.Clips().Size()));
+    writer.WriteU32LE(static_cast<uint32>(program.Strings().Size()));
+    writer.WriteU32LE(static_cast<uint32>(program.Arrays().Size()));
     writer.WriteU32LE(program.FinishedSlot());
     for (uint32 channel = 0; channel < program.OutputChannels(); ++channel) {
         writer.WriteU32LE(program.OutputSlot(channel));
     }
 
     writer.WriteU64LE(program.ArenaBytes());
+    for (const SoundGraphString& text : program.Strings()) {
+        if (text.text.View().ByteCount() > MaxProgramStringBytes) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(text.text.View().ByteCount()));
+        writer.WriteBytes(Span<const uint8>(reinterpret_cast<const uint8*>(text.text.View().Data()),
+                                            text.text.View().ByteCount()));
+    }
+
+    for (const SoundGraphArray& array : program.Arrays()) {
+        WriteProgramArray(writer, program, array);
+    }
+
     for (const SoundGraphSlot& slot : program.Slots()) {
         writer.WriteU8(static_cast<uint8>(slot.type));
         writer.WriteU32LE(slot.offset);
@@ -258,10 +405,13 @@ ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SharedPtr<const SoundP
     const uint32 constantCount = reader.ReadU32LE();
     const uint32 inputCount = reader.ReadU32LE();
     const uint32 clipCount = reader.ReadU32LE();
+    const uint32 stringCount = reader.ReadU32LE();
+    const uint32 arrayCount = reader.ReadU32LE();
     const uint32 finished = reader.ReadU32LE();
     if (reader.Failed() || format > LastProgramLayout || nodeCount > MaxSoundGraphNodes ||
         inputCount > MaxSoundGraphInputs || inputCount < SoundGraphBuiltinInputs ||
-        pinCount > nodeCount * 2 * MaxSoundNodePins || slotCount > pinCount + inputCount + 2) {
+        pinCount > nodeCount * 2 * MaxSoundNodePins || slotCount > pinCount + inputCount + 2 ||
+        stringCount > bytes.Size() / sizeof(uint32) || arrayCount > bytes.Size() / sizeof(uint32)) {
         return Read::Failure(ErrorCode::CorruptData);
     }
 
@@ -304,6 +454,39 @@ ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SharedPtr<const SoundP
         }
 
         programClips[index] = SoundGraphClip{clips[index]};
+    }
+
+    // String·배열 상수 표(칸 값이 원소 주소라 크기를 먼저 정한다).
+    Array<SoundGraphString>& strings = SoundGraphProgramAccess::Strings(program);
+    Array<SoundGraphArray>& arrays = SoundGraphProgramAccess::Arrays(program);
+    if (!strings.TryReserve(stringCount) || !arrays.TryReserve(arrayCount)) {
+        return Read::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 index = 0; index < stringCount; ++index) {
+        const uint32 length = reader.ReadU32LE();
+        const Span<const uint8> text = reader.Take(length);
+        if (reader.Failed() || length > MaxProgramStringBytes) {
+            return Read::Failure(ErrorCode::CorruptData);
+        }
+
+        SoundGraphString value(allocator);
+        if (!value.text.TryAssign(StringView(reinterpret_cast<const char*>(text.Data()), length)) ||
+            !strings.TryPushBack(Move(value))) {
+            return Read::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<SoundValue> scratch(allocator);
+    for (uint32 index = 0; index < arrayCount; ++index) {
+        SoundGraphArray array(allocator);
+        if (!ReadProgramArray(reader, program, scratch, array)) {
+            return Read::Failure(ErrorCode::CorruptData);
+        }
+
+        if (!arrays.TryPushBack(Move(array))) {
+            return Read::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
     for (SoundGraphSlot& slot : slots) {

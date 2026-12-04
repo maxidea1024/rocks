@@ -34,6 +34,10 @@ ROCKS_SHADER_TYPE_NAME(ForwardOpaquePixelType, "ForwardOpaquePixel");
 // 출력은 SV_Target0 SceneColor(emissive)·1–3 GBuffer A·B·C(Renderer/GBufferEncoding.h 배치)다.
 ROCKS_SHADER_TYPE_NAME(GBufferVertexType, "GBufferVertex");
 ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
+// Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
+// 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
+// View·DeferredLighting, 출력은 SceneColor 가산이다.
+ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
 // 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");

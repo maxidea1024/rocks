@@ -24,7 +24,6 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextToolTip.h>
-#include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -150,9 +149,8 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     auto rows = SharedPtr<OutputLogRowSource>::TryMake(allocator_, *this);
     auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto body = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
     auto menu = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
-    if (!rows || !stack || !body || !bar || !menu) {
+    if (!rows || !stack || !body || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -166,7 +164,6 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     rows_ = rows.Value();
     stack_ = stack.Value();
     list_ = list.Value();
-    bar_ = bar.Value();
     body_ = body.Value();
     rowMenu_ = menu.Value();
     rowMenu_->SetMenuFactory(MenuAnchor::MenuFactory::CreateRaw(this, &OutputLog::MakeRowMenu));
@@ -179,10 +176,6 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
         step = "list";
         built = body.Value()->TryAddSlot(
             list_, {.rule = StackSizeRule::Fill, .before = OutputLogTextInset});
-    }
-
-    if (built) {
-        built = body.Value()->TryAddSlot(bar_, {});
     }
 
     if (built) {
@@ -214,15 +207,6 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
         return built;
     }
 
-    OutputLog* self = this;
-    bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda([self](float offset) noexcept {
-        const double extent = self->list_->MaxScrollOffset() + self->list_->GetGeometry().size.y;
-        if (auto scrolled = self->list_->SetScrollOffset(static_cast<double>(offset) * extent);
-            !scrolled) {
-            Log::Warning(LogToolElements, "The output log could not scroll: {Error}",
-                         ErrorCodeName(scrolled.Error()));
-        }
-    }));
     initialized_ = true;
     Refresh();
     return Result<void>::Success();
@@ -1044,21 +1028,10 @@ void OutputLog::OnUiHostServicesChanged() noexcept {
     timer_ = Move(timer.Value());
 }
 
-void OutputLog::SyncScrollBar() noexcept {
-    const Geometry& listGeometry = list_->GetGeometry();
-    const double viewport = listGeometry.size.y;
-    const double extent = list_->MaxScrollOffset() + viewport;
-    const float thumb = extent > 0 ? static_cast<float>(viewport / extent) : 1.0f;
-    const float offset = extent > 0 ? static_cast<float>(list_->ScrollOffset() / extent) : 0.0f;
-    if (auto state = bar_->SetState(offset, thumb); !state) {
-        Log::Warning(LogToolElements, "The output log scroll bar could not update: {Error}",
-                     ErrorCodeName(state.Error()));
-    }
-
-    // 넘치지 않으면 막대를 그리지 않는다(자리는 둔다 — 목록 막대는 LS1, 38장).
-    bar_->SetVisibility(list_->MaxScrollOffset() > 0 ? Visibility::Visible : Visibility::Hidden);
-    // 따라가기는 사용자 스크롤로만 바뀐다(UE bIsUserScrolled — 창 크기만 바뀌면 그대로다). 우리가
-    // 끝으로 보낸 이동은 사용자 스크롤이 아니다.
+void OutputLog::UpdateFollowTail() noexcept {
+    // 스크롤 막대는 목록 막대다(38장 — 끌기·손잡이는 목록이 맞춘다). 따라가기는 사용자 스크롤로만
+    // 바뀐다(UE bIsUserScrolled — 창 크기만 바뀌면 그대로다). 우리가 끝으로 보낸 이동은 사용자
+    // 스크롤이 아니다.
     const double current = list_->ScrollOffset();
     if (tailRequested_) {
         tailRequested_ = false;
@@ -1093,7 +1066,7 @@ Result<void> OutputLog::Arrange(const Geometry& geometry) noexcept {
     }
 
     if (arranged) {
-        SyncScrollBar();
+        UpdateFollowTail();
     }
 
     return arranged;

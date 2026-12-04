@@ -145,6 +145,7 @@ public:
                 out_.Append((field.attributes & BytecodeFieldSubobject) != 0 ? " subobject" : "");
                 AppendStableId(field.id);
                 AppendStableId(field.targetId, " target ");
+                AppendStableId(field.valueTargetId, " value-target ");
 
                 out_.Append("\n");
             }

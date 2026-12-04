@@ -1,7 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Sparks script runtime (Docs/Design/ScriptRuntime.ko.md, integration stage EI2): the engine host of the Sparks VM. It implements
+// Sparks script runtime (Docs/Design/ScriptRuntime/README.ko.md, integration stage EI2): the engine host of the Sparks VM. It implements
 // VmHost over an ObjectRegistry (Ref bank values are object handles, engine functions and fields are bound and called through
 // reflection), registers Sparks classes as runtime types whose script fields live in the VM instance storage (external fields), and
 // ties VM instances to engine object lifetime. Engine layer module.
@@ -14,7 +14,7 @@ public sealed class ScriptRuntime : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "SparksVm"];
 
-    // Class defaults record comparison (FindChangedFields — Docs/Design/ScriptRuntime.ko.md SR-D13) and the math mirror type IDs
+    // Class defaults record comparison (FindChangedFields — Docs/Design/ScriptRuntime/README.ko.md SR-D13) and the math mirror type IDs
     // (CoreTypeBindings generated headers — section 12 EI2f4).
     protected override string[] PrivateDependencies => ["ObjectSerialization", "CoreTypeBindings"];
 }

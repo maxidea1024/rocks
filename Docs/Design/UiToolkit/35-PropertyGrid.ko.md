@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -56,7 +56,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 | 범주 색 띠 | 왼쪽 2px | `SDetailSingleItemRow.cpp` 859–875행 |
 | `PropertyGridHighlight` | 1px AccentBlue 테두리 + Hover 바탕 | `SS` 3780행, `SDetailSingleItemRow.cpp` 812–848행 |
 | 복사·붙여넣기 맥박 | 0.5초 CubicInOut, Hover2 → 원래 색 | `PropertyEditorConstants.h` 14행, `SDetailSingleItemRow.cpp` 1015–1020행 |
-| 스크롤 막대 | 폭 16, 보이면 표 여백 (0, 0, 16, 1) | `SDetailsView.cpp` 441–447·476–480행 |
+| 스크롤 막대 | 칸 폭 16(막대 8 가운데), 보이면 행 영역이 16 준다 — 트리 목록 막대(35.13) | `SDetailsView.cpp` 441–447·476–480행 |
 | 검색 줄 | 여백 6, 힌트 "Search" | `SDetailsView.cpp` 314–319행 |
 | 배열 값 칸 폭 | 170 고정 | `SPropertyEditorArray.cpp` 54–58행 |
 
@@ -170,7 +170,7 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 27. **이름 뒤 확장** `MakeNameExtension`(원본 공장 — 격자는 값 칸을 먼저 만든 뒤 부른다). 변환 배율 잠금은 UE처럼 이름 칸에 두고(왼쪽 여백 4 — `PropertyGridNameExtensionPadding`), 변환 값 칸은 375 고정 대신 값 칸을 채운다(다른 행과 오른쪽 끝 맞춤 — Rocks 개선, UE는 min = max 375).
 28. **글자 크기**는 UE `PropertyWindow.NormalFont`·`BoldFont` = Small·SmallBold 8(96 DPI 포인트)이다. `PropertyGridFontSize`가 11(px로 잘못 읽은 값 — 실제로는 약 14.7 px)이라 글자가 답답했다. 갤러리 견본 값 부품도 `GetDetailFont`(Small 8)로 맞췄다.
 29. **색 견본**은 UE 디테일 색 속성 모양(25.6)에 1 px 띠를 더했다.
-30. **스크롤 막대 칸**의 숨김은 Hidden이다(Collapsed면 측정에서 빠져, 보이게 바꾼 첫 배치에서 폭 0으로 그려지지 않았다).
+30. **스크롤 막대 칸**의 숨김은 Hidden이다(Collapsed면 측정에서 빠져, 보이게 바꾼 첫 배치에서 폭 0으로 그려지지 않았다). 개정 6에서 막대는 트리 목록 막대로 옮겼다(35.13).
 31. **갤러리 견본**에 Collision 범주를 더했다: Body Setup(구조체) → Mass·Response(구조체) → Profile Name·Notify Hits(편집 조건)·Channels(배열) → 원소(깊이 4), Generate Overlaps. 중첩 구조체는 처음 펼침(저장값 흉내)이고 패널 높이는 펼친 행 전부가 한 화면에 드는 940이다.
 32. **위 줄 숨김**(PGM — 16.11): `Args::showFilterArea`(기본 참). 거짓이면 검색 상자·보기 설정 단추를 만들지 않고 호출자가 자기 검색 상자 글자를 `SetSearchText`로 넘긴다(UE `bCustomFilterAreaLocation` — 프로젝트 설정 창).
 33. **처음 펼침은 처음 보는 항목마다 묻는다**(PGM): 자식이 없어도 묻는다 — 처음엔 빈 범주(폴더를 고른 Content Browser Details의 셋째 범주)에 나중에 자식이 생겨도 처음 펼침을 따른다. 원본 키는 항목의 정체라 다른 대상의 같은 자리 속성에 같은 키를 다시 쓰지 않는다(Content Browser 견본은 속성 키에 자산 id를 넣는다 — 같은 키가 처음엔 잎, 나중엔 배열이면 이미 본 키라 펼침을 다시 묻지 않는다).
@@ -186,3 +186,9 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 - 누름: 섞임에서 누르면 켜짐이다 — 원본 콜백 `OnEditConditionChanged(key, true)`(모든 대상에 true를 쓰는 것은 원본 몫). UE `FPropertyNode::ToggleEditConditionState`(PropertyNode.cpp 1617–1625행)는 대상을 돌며 누적 AND를 뒤집어 그 자리에서 쓰므로 섞임이 남을 수 있다(예: 참·거짓 → 거짓·참) — Rocks는 모두 켬으로 정해 그 결함을 따르지 않는다. 켜짐 → 꺼짐, 꺼짐 → 켜짐은 그대로다.
 - 시험: `ToolElements_PropertyGridEditConditionIndeterminate`(섞임 모양·편집 가능·누르면 true).
 
+### 35.13 스크롤 막대는 트리 목록 막대(개정 6 — LS1, 38장)
+
+- 격자가 달던 막대(`scrollBar_`·`scrollSlot_`·`SyncScrollBar`, 보이면 표 여백을 (0, 0, 16, 1)로 바꾸기)를 지우고 `TreeView` 막대를 쓴다. 표 여백은 늘 (0, 0, 0, 1)이다.
+- 모양은 같다: 막대는 앱 스타일 "Scrollbar" 두께이고, `ApplyStyles`가 좌우 여백 (16 − 두께) ÷ 2를 줘 Reserve 칸 16 가운데에 둔다(`PropertyGridScrollBarWidth` — UE SBox WidthOverride 16 안 스타일 두께 막대). 넘치면 행 영역이 16 준다(UE 표 여백 오른쪽 16과 같은 결과). 두께가 16보다 두꺼우면 여백 0이다.
+- 막대 보임이 바뀔 때 다시 배치하던 격자 쪽 두 번 배치도 목록이 맡는다(38.5 4번).
+- `VerticalScrollBar()`는 트리 목록 막대다(첫 배치 전이면 nullptr).

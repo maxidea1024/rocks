@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/CodeTextId.h>
 #include <Localization/Text.h>
 
 namespace rocks {
@@ -25,15 +26,10 @@ struct LocalizedTextDesc {
 // TextId·revision 파생 도메인이다. 입력 형식이나 해시를 바꾸면 새 판 이름을 쓴다(지금 값을 가진
 // 번역이 조용히 다른 자리로 옮겨 가거나 낡음으로 바뀌지 않게 — WE-D18과 같은 규칙).
 inline constexpr StringView CodeTextKeyDomain = "Rocks.Text.CodeKey.v1";
-inline constexpr StringView CodeTextSourceDomain = "Rocks.Text.CodeSource.v1";
 
 // (textNamespace, key)의 TextId다: DeriveGuid(CodeTextKeyDomain, [textNamespace, key]). 원문은 넣지
 // 않는다(원문을 고쳐도 번역 자리가 같다). 빈 값도 계산한다(검사는 MakeLocalizedText).
 ROCKS_LOCALIZATION_API TextId CodeTextId(StringView textNamespace, StringView key) noexcept;
-
-// 원문의 revision이다: DeriveGuid(CodeTextSourceDomain, [source])의 high, 0이면 1(Text::Localized는
-// 0을 받지 않는다). 원문이 바뀌면 값이 바뀌어 번역이 낡음으로 진단된다.
-ROCKS_LOCALIZATION_API uint64 CodeTextSourceRevision(StringView source) noexcept;
 
 // desc로 Localized Text를 만든다. 오류: 빈 textNamespace·key InvalidArgument, 원문 검사(유효
 // UTF-8)·할당 오류는 Text::Localized의 것.

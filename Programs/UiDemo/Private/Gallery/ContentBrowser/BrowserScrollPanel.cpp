@@ -1,8 +1,5 @@
 #include "BrowserScrollPanel.h"
 
-#include "../../DemoLog.h"
-
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -31,14 +28,21 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
-    if (!bar) {
-        return Result<void>::Failure(bar.Error());
+    // 목록을 감싼 가로 스크롤 뷰면 목록 안쪽 막대가 가로로 밀려나므로 바깥 막대를 단다(UE
+    // ExternalScrollbar — 38.3절). 목록 그대로면 목록 막대다.
+    SharedPtr<ScrollBar> bar;
+    if (content.Get() != &list) {
+        auto made = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        bar = made.Value();
     }
 
     auto added = TryAddChild(content);
-    if (added) {
-        added = TryAddChild(bar.Value());
+    if (added && bar) {
+        added = TryAddChild(bar);
     }
 
     if (!added) {
@@ -46,16 +50,12 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
     }
 
     content_ = content;
-    bar_ = bar.Value();
+    bar_ = bar;
     list_ = &list;
-    bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda([this](float offset) noexcept {
-        const double extent = list_->MaxScrollOffset() + list_->GetGeometry().size.y;
-        if (auto scrolled = list_->SetScrollOffset(static_cast<double>(offset) * extent);
-            !scrolled) {
-            Log::Warning(LogUiDemo, "The asset view could not scroll ({Error})",
-                         ErrorCodeName(scrolled.Error()));
-        }
-    }));
+    if (bar_) {
+        list.SetExternalScrollBar(bar_);
+    }
+
     return Result<void>::Success();
 }
 
@@ -65,41 +65,34 @@ Vec2 BrowserScrollPanel::ComputeDesiredSize(float) const noexcept {
 
 Result<void> BrowserScrollPanel::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    if (!content_ || !bar_ || !list_) {
+    if (!content_ || !list_) {
         return Result<void>::Success();
     }
 
-    const float width = math::Min(geometry.size.x, bar_->GetDesiredSize().x);
+    // 바깥 막대 칸은 늘 둔다(목록 막대 Reserve와 달리 가로 스크롤 뷰 밖 칸이다).
+    const float width = bar_ ? math::Min(geometry.size.x, bar_->GetDesiredSize().x) : 0.0f;
     const Vec2 contentSize{math::Max(0.0f, geometry.size.x - width), geometry.size.y};
     auto arranged =
         content_->ArrangeIfNeeded(geometry.MakeChild(contentSize, {1, 0, 0, 1, 0, 0}, {}, {}));
-    if (!arranged) {
+    if (!arranged || !bar_) {
         return arranged;
     }
 
-    const Geometry& listGeometry = list_->GetGeometry();
-    const double viewport = listGeometry.size.y;
-    const double extent = list_->MaxScrollOffset() + viewport;
-    const float thumb = extent > 0 ? static_cast<float>(viewport / extent) : 1.0f;
-    const float offset = extent > 0 ? static_cast<float>(list_->ScrollOffset() / extent) : 0.0f;
-    auto state = bar_->SetState(offset, thumb);
-    if (!state) {
-        return state;
-    }
-
-    bar_->SetVisibility(list_->MaxScrollOffset() > 0 ? Visibility::Visible : Visibility::Hidden);
+    // 손잡이는 목록이 배치 때 맞춘다. 보임은 목록 넘침을 따른다.
+    bar_->SetVisibility(list_->IsScrollbarVisible() ? Visibility::Visible : Visibility::Hidden);
     AffineTransform2D inverse;
     if (!geometry.render.TryInverse(inverse)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const Geometry& listGeometry = list_->GetGeometry();
     const float top = inverse.Apply(listGeometry.render.Apply({0, 0})).y;
     return bar_->ArrangeIfNeeded(
         geometry.MakeChild({width, listGeometry.size.y}, {1, 0, 0, 1, contentSize.x, top}, {}, {}));
 }
 
 ScrollBar* BrowserScrollPanel::Bar() const noexcept {
-    return bar_.Get();
+    return list_ ? list_->GetScrollBar() : nullptr;
 }
 
 void BrowserScrollPanel::SetFileDrop(CanDropFiles&& canDrop, DropFilesHandler&& drop) noexcept {

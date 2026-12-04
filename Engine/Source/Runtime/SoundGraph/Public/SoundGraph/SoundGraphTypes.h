@@ -5,8 +5,10 @@
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Assert.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
 // SoundGraph 값 타입과 노드 종류 표다(Docs/Design/AudioSystem 3.57.3·3.57.9절 — UE MetaSound
@@ -29,6 +31,9 @@ inline constexpr uint32 MaxSoundGraphArray = 256;
 // Clip 값의 "clip 없음" 번호다(SoundValue::intValue — 빌더 clip 표 번호, 3.57.17절). 연결도
 // 기본값도 없는 Clip 입력은 clip 없음이다.
 inline constexpr int32 NoSoundClip = -1;
+// String·배열 값의 "없음" 번호다(빌더 String·배열 표 번호 — 빈 String·빈 배열, 3.57.29절).
+inline constexpr int32 NoSoundString = -1;
+inline constexpr int32 NoSoundArray = -1;
 
 // 핀 타입이다(3.57.3절).
 enum class SoundPinType : uint8 {
@@ -44,10 +49,58 @@ enum class SoundPinType : uint8 {
     IntArray,
     BoolArray,
     ClipArray,
-    StringArray
+    StringArray,
+    TimeArray
 };
 
-inline constexpr uint32 SoundPinTypeCount = 13;
+inline constexpr uint32 SoundPinTypeCount = 14;
+
+// 배열 핀 타입인가.
+inline constexpr bool IsSoundArrayType(SoundPinType type) noexcept {
+    return type == SoundPinType::FloatArray || type == SoundPinType::IntArray ||
+           type == SoundPinType::BoolArray || type == SoundPinType::ClipArray ||
+           type == SoundPinType::StringArray || type == SoundPinType::TimeArray;
+}
+
+// 배열 핀 타입의 원소 타입이다(배열이 아니면 그대로).
+inline constexpr SoundPinType SoundArrayElementType(SoundPinType type) noexcept {
+    switch (type) {
+    case SoundPinType::FloatArray:
+        return SoundPinType::Float;
+    case SoundPinType::IntArray:
+        return SoundPinType::Int;
+    case SoundPinType::BoolArray:
+        return SoundPinType::Bool;
+    case SoundPinType::ClipArray:
+        return SoundPinType::Clip;
+    case SoundPinType::StringArray:
+        return SoundPinType::String;
+    case SoundPinType::TimeArray:
+        return SoundPinType::Time;
+    default:
+        return type;
+    }
+}
+
+// 원소 타입의 배열 핀 타입이다(배열 원소가 될 수 없으면 Audio).
+inline constexpr SoundPinType SoundArrayTypeOf(SoundPinType element) noexcept {
+    switch (element) {
+    case SoundPinType::Float:
+        return SoundPinType::FloatArray;
+    case SoundPinType::Int:
+        return SoundPinType::IntArray;
+    case SoundPinType::Bool:
+        return SoundPinType::BoolArray;
+    case SoundPinType::Clip:
+        return SoundPinType::ClipArray;
+    case SoundPinType::String:
+        return SoundPinType::StringArray;
+    case SoundPinType::Time:
+        return SoundPinType::TimeArray;
+    default:
+        return SoundPinType::Audio;
+    }
+}
 
 // 블록 안 trigger frame 목록이다(오름차순·중복 없음 — 용량은 블록 frame 수라 넘치지 않는다).
 struct TriggerBuffer {
@@ -117,8 +170,66 @@ struct SoundGraphClip {
     SharedPtr<const SoundPcm> pcm;
 };
 
-// 핀 기본값·상수·파라미터 값이다(값 타입만 — Audio·Trigger는 없다). Clip은 SoundGraphClip 포인터
-// (제어 쪽 소유)다.
+// 그래프 String 값이다(불변 — 프로그램 상수 표나 제어 쪽 파라미터 저장소가 쥐고 AudioRT는 주소만
+// 본다, 3.57.29절). String 칸은 이 주소다(null은 빈 String).
+struct SoundGraphString {
+    explicit SoundGraphString(Allocator& allocator) noexcept : text(allocator) {
+    }
+
+    String text;
+};
+
+// 배열 칸이다(원소 view — 3.57.29절). 상수·파라미터는 SoundGraphArray를, 배열을 만드는 노드는 자기
+// 상태 버퍼를 가리킨다. 원소 표현은 SoundArrayElementBytes와 같다(Float float, Int int32, Time
+// double, Bool bool, Clip SoundGraphClip 주소, String SoundGraphString 주소 — null은 clip 없음·빈
+// String).
+struct SoundArrayView {
+    const void* data = nullptr;
+    uint32 count = 0;
+
+    template <class T>
+    const T* Elements() const noexcept {
+        return static_cast<const T*>(data);
+    }
+};
+
+// 원소 하나의 byte 수다(배열 원소 타입 — 그 밖은 0).
+inline constexpr usize SoundArrayElementBytes(SoundPinType element) noexcept {
+    switch (element) {
+    case SoundPinType::Float:
+        return sizeof(float);
+    case SoundPinType::Int:
+        return sizeof(int32);
+    case SoundPinType::Bool:
+        return sizeof(bool);
+    case SoundPinType::Time:
+        return sizeof(double);
+    case SoundPinType::Clip:
+        return sizeof(const SoundGraphClip*);
+    case SoundPinType::String:
+        return sizeof(const SoundGraphString*);
+    default:
+        return 0;
+    }
+}
+
+// 그래프 배열 값이다(불변 — 프로그램 상수 표나 제어 쪽 파라미터 저장소가 쥔다). 원소는 storage
+// 앞에서부터 SoundArrayElementBytes 간격이다(8 byte 정렬 — Clip·String 주소).
+struct SoundGraphArray {
+    explicit SoundGraphArray(Allocator& allocator) noexcept : storage(allocator) {
+    }
+
+    SoundPinType type = SoundPinType::FloatArray;
+    uint32 count = 0;
+    Array<uint64> storage;
+
+    SoundArrayView View() const noexcept {
+        return SoundArrayView{storage.Data(), count};
+    }
+};
+
+// 핀 기본값·상수·파라미터 값이다(값 타입만 — Audio·Trigger는 없다). Clip·String·배열은 주소(제어
+// 쪽·프로그램 소유)다. 빌더에 넘길 때는 주소 대신 intValue에 빌더 표 번호를 둔다(No* = 없음).
 struct SoundValue {
     SoundPinType type = SoundPinType::Float;
     float floatValue = 0.0f;
@@ -126,6 +237,8 @@ struct SoundValue {
     bool boolValue = false;
     double timeValue = 0.0;
     const SoundGraphClip* clipValue = nullptr;
+    const SoundGraphString* stringValue = nullptr;
+    const SoundGraphArray* arrayValue = nullptr;
 
     static SoundValue Float(float value) noexcept {
         SoundValue result;
@@ -155,11 +268,14 @@ struct SoundValue {
         return result;
     }
 
-    // type의 빈 값이다(Clip은 clip 없음).
+    // type의 빈 값이다(Clip은 clip 없음, String은 빈 String, 배열은 빈 배열).
     static SoundValue Of(SoundPinType type) noexcept {
         SoundValue result;
         result.type = type;
-        result.intValue = type == SoundPinType::Clip ? NoSoundClip : 0;
+        result.intValue =
+            type == SoundPinType::Clip || type == SoundPinType::String || IsSoundArrayType(type)
+                ? NoSoundClip
+                : 0;
         return result;
     }
 };
@@ -187,8 +303,10 @@ struct SoundNodeLayout {
 
     void AddInput(StringView name, SoundPinType type, SoundValue value = {}) noexcept {
         ROCKS_ASSERT(inputCount < MaxSoundNodePins);
-        // Clip 입력의 기본값은 늘 clip 없음이다(literal clip 기본값은 없다).
-        value = type == SoundPinType::Clip ? SoundValue::Of(type) : value;
+        // Clip·String·배열 입력의 기본값은 늘 비었다(노드 설명에 literal 표가 없다).
+        value = type == SoundPinType::Clip || type == SoundPinType::String || IsSoundArrayType(type)
+                    ? SoundValue::Of(type)
+                    : value;
         value.type = type;
         inputs[inputCount++] = SoundPinDesc{name, type, value};
     }
@@ -270,6 +388,27 @@ struct SoundNodeContext {
     const SoundGraphClip* ClipIn(uint32 pin) const noexcept {
         return *static_cast<const SoundGraphClip* const*>(inputs[pin]);
     }
+
+    const SoundGraphClip*& ClipOut(uint32 pin) const noexcept {
+        return *static_cast<const SoundGraphClip**>(outputs[pin]);
+    }
+
+    // String 칸(null은 빈 String)이다.
+    const SoundGraphString* StringIn(uint32 pin) const noexcept {
+        return *static_cast<const SoundGraphString* const*>(inputs[pin]);
+    }
+
+    const SoundGraphString*& StringOut(uint32 pin) const noexcept {
+        return *static_cast<const SoundGraphString**>(outputs[pin]);
+    }
+
+    const SoundArrayView& ArrayIn(uint32 pin) const noexcept {
+        return *static_cast<const SoundArrayView*>(inputs[pin]);
+    }
+
+    SoundArrayView& ArrayOut(uint32 pin) const noexcept {
+        return *static_cast<SoundArrayView*>(outputs[pin]);
+    }
 };
 
 // 노드 종류다(3.57.9절). id는 안정 이름(`Sound.ClipPlayer`), version은 노드 등록 버전이다.
@@ -295,7 +434,19 @@ ROCKS_SOUNDGRAPH_API Span<const SoundNodeType* const> SoundNodeTypes() noexcept;
 // id로 찾는다(없으면 null).
 ROCKS_SOUNDGRAPH_API const SoundNodeType* FindSoundNodeType(StringView id) noexcept;
 
-// 칸 하나의 byte 수(타입별 — Audio는 블록 float, Trigger는 TriggerBuffer, 나머지 8)다.
+// 원소 값(Clip·String은 주소 — clipValue·stringValue)으로 배열 값을 채운다(out.type은 미리
+// 정한다, 원소는 앞에서부터 덮는다). 오류: 배열 타입이 아니거나 원소 타입이 다르면 InvalidArgument,
+// 원소가 MaxSoundGraphArray를 넘으면 CapacityExceeded, 할당 실패.
+ROCKS_SOUNDGRAPH_API Result<void> FillSoundGraphArray(SoundGraphArray& out,
+                                                      Span<const SoundValue> elements) noexcept;
+
+// 배열 원소 하나다(Clip·String은 주소 — 번호 밖이면 원소 타입의 빈 값).
+ROCKS_SOUNDGRAPH_API SoundValue SoundArrayElement(SoundPinType arrayType,
+                                                  const SoundArrayView& view,
+                                                  uint32 index) noexcept;
+
+// 칸 하나의 byte 수(타입별 — Audio는 블록 float, Trigger는 TriggerBuffer, 배열은 SoundArrayView,
+// 나머지 8)다.
 ROCKS_SOUNDGRAPH_API usize SoundSlotBytes(SoundPinType type) noexcept;
 
 } // namespace rocks::soundgraph

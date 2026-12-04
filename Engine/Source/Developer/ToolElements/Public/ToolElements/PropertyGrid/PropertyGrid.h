@@ -184,6 +184,9 @@ public:
 private:
     class RowSource;
 
+    // 앱 스타일 "Scrollbar" 두께의 막대를 16 칸 가운데에 둔다(35.13 — UE SBox WidthOverride 16).
+    void ApplyStyles(const UiHostServices& host) noexcept override;
+
     Result<void> BuildTopBar() noexcept;
     Result<void> BuildBody() noexcept;
     Result<void> RebuildNodes() noexcept;
@@ -201,8 +204,6 @@ private:
     Result<void> SetAdvancedState(uint64 categoryKey, bool expanded) noexcept;
     // 펼침 바뀜을 원본에 알린다(검색 중·조용한 구간이면 하지 않는다).
     void ExpansionChanged(uint64 key, bool advanced, bool expanded) noexcept;
-    // 스크롤 막대를 목록 상태에 맞춘다(보임이 바뀌면 참 — 다시 배치한다).
-    bool SyncScrollBar() noexcept;
     bool Matches(const PropertyGridItem& item, bool forCategory) const noexcept;
     bool IsModified(uint64 key) const noexcept;
     void SearchChanged(StringView text) noexcept;
@@ -234,13 +235,9 @@ private:
     SharedPtr<TextLabel> empty_;
     SharedPtr<TextLabel> ellipsis_;
     SharedPtr<MenuAnchor> rowMenu_;
-    // 목록 칸(검색 테두리 자리)·트리 칸(표 여백 — 스크롤 막대가 보이면 오른쪽 16)·스크롤 막대
-    // 칸이다.
+    // 목록 칸(검색 테두리 자리 — 트리 칸과 빈 결과 문구를 겹친다)이다. 스크롤 막대는 트리 목록
+    // 막대다(38장).
     SharedPtr<Overlay> body_;
-    SharedPtr<Frame> treeFrame_;
-    SharedPtr<Frame> scrollSlot_;
-    SharedPtr<ScrollBar> scrollBar_;
-    bool scrollBarShown_ = false;
     HashMap<uint64, Node> nodes_;
     Array<uint64> roots_;
     Array<uint64> visibleRoots_;

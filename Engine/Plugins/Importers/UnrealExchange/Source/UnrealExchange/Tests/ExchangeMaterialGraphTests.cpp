@@ -1,6 +1,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Material/EngineMaterialIds.h>
 #include <Material/MaterialModule.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
@@ -2072,6 +2073,39 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
                 textures.View());
         REQUIRE(unresolved.error == ErrorCode::None);
         CHECK(CountWarnings(unresolved, AssetDiagnosticCode::MissingUnrealDependency) == 1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 결과 3번 그래프(8.9절 10번 UX6b1 3): 엔진 기본 머티리얼 MaterialSample → Output.Surface 하나이고
+// 스키마 진단을 통과한다.
+TEST(UnrealExchange_MaterialGraphDefault) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+        Attempt attempt(allocator);
+        attempt.prepared = Edit(allocator, golden, {}, {}, attempt.edited);
+        REQUIRE(attempt.prepared);
+        ExchangeMaterialGraphInput input;
+        input.asset = &attempt.edited.asset;
+        input.traits = &attempt.traits;
+        input.nodeTypes = &env.registry;
+        input.catalog = &env.nodes;
+        input.registry = &env.objects;
+        input.access = env.access;
+        input.allocator = &allocator;
+        auto built = TranslateExchangeDefaultMaterialGraph(input, EngineDefaultSurfaceMaterialId,
+                                                           attempt.document, attempt.layout,
+                                                           attempt.failure);
+        REQUIRE(built);
+        CHECK(Main(attempt).nodes.Size() == 2 && Main(attempt).edges.Size() == 1);
+        CHECK(CountType(env, attempt, "Material.MaterialSample") == 1);
+        CHECK(SchemaClean(env, allocator, attempt));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

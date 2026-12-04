@@ -48,6 +48,7 @@
 - 모양(UE "TableView.Header" 2284–2293행): 바탕 Recessed, 열 Header·올림 Dropdown, 정렬 화살표 12 px(sort-up/down-arrow SVG — 자체 아이콘 `CoreWidgets/TableView/SortUp`·`SortDown`), 경계 두께 1(Recessed), 아래 구분선 2(Recessed), 글자 전경색.
 - 열 오른쪽 클릭 메뉴(열 숨기기·보이기 — UE `bCanSelectGeneratedColumn`)는 행 정렬 메뉴와 함께 둔다: 숨길 수 있는 열 목록(체크)만.
 - 시험: 너비 규칙 배치·끌기(Fill)·고정 열 고정·정렬 순환과 콜백·숨김·열 배치 값·화살표 그리기.
+- 막대 칸(LS1 — 38장): `HeaderRow::SetScrollBarReserve(width)`만큼 오른쪽을 비운다(바탕·구분선은 전체 폭 — UE `SetAssociatedVerticalScrollBar`). 보통 `ListView::SetHeaderRow`가 목록 막대 Reserve 칸을 배치 때 맞춘다. 바뀌면 다시 배치하고 열 바뀜 콜백을 부른다.
 - 사용자 브랜치 보강(2026-12-03): `HeaderRow::Initialize(fontSize, resizeMode)` — 독립 모드면 수동 열의 오른쪽 끝을 끌어 그 열만 바꾼다(26.4절). 구분선 두 번 누르기 자동 맞춤 `SetOnGetColumnContentWidth`(열 데이터의 최대 폭 질의 — 헤더 글자 폭과 큰 쪽, 질의 실패는 Warning 후 지금 폭 유지; UE `SHeaderRow::OnGetMaxRowSizeForColumn`). 펼침 화살표 연결선(`ExpanderArrow`)은 깊이 0 행에 선을 그리지 않는다 — UE `SExpanderArrow::OnPaint`(89–120행)는 level 0부터 그리지만 그 막대는 x = −3(행 밖)이라 보이지 않는다. Rocks는 보이지 않는 막대를 그리지 않는다(같은 화면, 그리기 명령만 줄임).
 
 ### 26.6 검색 상자(`SearchBox` — UE `SSearchBox`, UW4w5)

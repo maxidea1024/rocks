@@ -13,8 +13,8 @@
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
 
-// ScriptHost의 수학 미러 필드 읽기·쓰기다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f4): 잎 멤버
-// FieldId 캐시, 잎마다 경로 읽기, 상자 하나에 모든 잎을 쓴 뒤 setter 한 번 또는 자리 교환.
+// ScriptHost의 수학 미러 필드 읽기·쓰기다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f4): 잎
+// 멤버 FieldId 캐시, 잎마다 경로 읽기, 상자 하나에 모든 잎을 쓴 뒤 setter 한 번 또는 자리 교환.
 namespace rocks {
 
 namespace {

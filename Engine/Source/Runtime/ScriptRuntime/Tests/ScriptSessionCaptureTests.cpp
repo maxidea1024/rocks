@@ -5,11 +5,11 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2d1(Docs/Design/ScriptRuntime.ko.md 9절 — VM host API)의 시험이다: 초기값 캡처
-// (상수·문자열·배열, 기반 사슬 값), NeedsInit 사유(엔진 함수 호출·난수·로그·fault·instance 메모리
-// 예산 — SL 필드 초기값은 상수식이라 금지 사유는 `$init` 번호를 같은 모양의 최상위 함수로 바꿔
-// 손으로 만든 bytecode를 모사한다), 캡처로 붙인 instance와 COW 격리, 다른 클래스 캡처 거부, null
-// 캡처 뒤 RunInit, OnFieldWritten(바뀐 SETF에만, 같은 값·`$init`·host 저장소 쓰기는 없음).
+// ScriptRuntime EI2d1(Docs/Design/ScriptRuntime/README.ko.md 9절 — VM host API)의 시험이다: 초기값
+// 캡처 (상수·문자열·배열, 기반 사슬 값), NeedsInit 사유(엔진 함수 호출·난수·로그·fault·instance
+// 메모리 예산 — SL 필드 초기값은 상수식이라 금지 사유는 `$init` 번호를 같은 모양의 최상위 함수로
+// 바꿔 손으로 만든 bytecode를 모사한다), 캡처로 붙인 instance와 COW 격리, 다른 클래스 캡처 거부,
+// null 캡처 뒤 RunInit, OnFieldWritten(바뀐 SETF에만, 같은 값·`$init`·host 저장소 쓰기는 없음).
 using namespace rocks;
 using namespace rocks::sparks;
 using namespace rocks::test::script_runtime;

@@ -313,7 +313,7 @@ TEST(ToolElements_OutputLogClearsOnlyThisView) {
 // 글자 복사가 실패해 잃은 항목은 고정 문구로 보인다(37.2절).
 TEST(ToolElements_OutputLogShowsLostEntries) {
     SystemAllocator allocator;
-    test::NFailAllocator failing(allocator);
+    ::rocks::test::NFailAllocator failing(allocator);
     auto made = RingLogSink::Create(failing, 1);
     REQUIRE(made);
     OutputLogBench bench;

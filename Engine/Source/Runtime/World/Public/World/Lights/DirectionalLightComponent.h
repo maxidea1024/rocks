@@ -33,6 +33,9 @@ public:
     static constexpr float MaxCascadeDistributionExponent = 10.0f;
     static constexpr float MinCascadeTransitionFraction = 1.0e-4f;
     static constexpr float MaxCascadeTransitionFraction = 0.3f;
+    // CSM depth bias의 world texel 크기 배율 보간 기본값이다(UE ShadowCascadeBiasDistribution 1 —
+    // DirectionalLightComponent.cpp:1036, Renderer 26.3절).
+    static constexpr float DefaultShadowCascadeBiasDistribution = 1.0f;
     // 대기 태양 번호 상한(UE AtmosphereSunLightIndex ClampMax 1 — 태양 둘)이다.
     static constexpr int32 MaxAtmosphereSunLightIndex = 1;
 
@@ -95,6 +98,15 @@ public:
 
     // 오류: [MinCascadeTransitionFraction, 0.3] 밖·비유한, Mobility.
     Result<void> SetCascadeTransitionFraction(float fraction) noexcept;
+
+    // CSM depth bias를 단의 world texel 크기 쪽으로 보간하는 비율이다(0 — 단마다 같은 bias, 1 —
+    // texel 크기에 비례, UE ShadowCascadeBiasDistribution).
+    float ShadowCascadeBiasDistribution() const noexcept {
+        return shadowCascadeBiasDistribution_;
+    }
+
+    // 오류: [0, 1] 밖·비유한, Mobility.
+    Result<void> SetShadowCascadeBiasDistribution(float distribution) noexcept;
 
     float ShadowDistanceFadeoutFraction() const noexcept {
         return shadowDistanceFadeoutFraction_;
@@ -166,6 +178,8 @@ private:
     float cascadeTransitionFraction_ = DefaultCascadeFraction;
     ROCKS_PROPERTY(ReadOnly, Name = "shadowDistanceFadeoutFraction")
     float shadowDistanceFadeoutFraction_ = DefaultCascadeFraction;
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowCascadeBiasDistribution")
+    float shadowCascadeBiasDistribution_ = DefaultShadowCascadeBiasDistribution;
     ROCKS_PROPERTY(ReadOnly, Name = "farShadowCascadeCount") int32 farShadowCascadeCount_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "farShadowDistance")
     float farShadowDistance_ = DefaultFarShadowDistance;

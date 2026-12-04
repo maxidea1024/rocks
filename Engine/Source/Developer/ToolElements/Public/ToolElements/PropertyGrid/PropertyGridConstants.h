@@ -39,10 +39,10 @@ inline constexpr double PropertyGridPulseSeconds = 0.5;
 // 검색 줄 여백과 배열 값 칸 폭이다.
 inline constexpr float PropertyGridSearchPadding = 6.0f;
 inline constexpr float PropertyGridArrayValueWidth = 170.0f;
-// 스크롤 막대 칸 폭과 표 여백(막대가 없을 때·있을 때 — UE DetailsViewStyle.h 306–311행)이다.
+// 스크롤 막대 칸 폭(UE SDetailsView SBox WidthOverride 16 — DetailsViewStyle.h 306–311행)과 표
+// 여백이다. 칸은 목록 막대 Reserve이고 막대(스타일 두께)는 칸 가운데다(38장·35.13).
 inline constexpr float PropertyGridScrollBarWidth = 16.0f;
 inline constexpr Vec4 PropertyGridTablePadding{0, 0, 0, 1};
-inline constexpr Vec4 PropertyGridTablePaddingWithScrollBar{0, 0, PropertyGridScrollBarWidth, 1};
 // 검색 테두리(UE Searching.SearchActiveBorder — Primary 1 px) 두께다.
 inline constexpr float PropertyGridSearchBorder = 1.0f;
 // 빈 결과 문구 여백이다(UE SDetailsView.cpp 490행).

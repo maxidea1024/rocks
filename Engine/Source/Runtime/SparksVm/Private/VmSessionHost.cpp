@@ -1,8 +1,8 @@
 #include <SparksVm/VmSession.h>
 #include "VmValues.h"
 
-// session의 host 연동 API다(Docs/Design/ScriptRuntime.ko.md 9절 — EI2d1): 초기값 캡처(엔진 객체
-// 없는 `$init` — 기반 사슬 임시 저장소), 캡처로 만드는 instance, 생성 뒤 `$init`, host의 필드
+// session의 host 연동 API다(Docs/Design/ScriptRuntime/README.ko.md 9절 — EI2d1): 초기값 캡처(엔진
+// 객체 없는 `$init` — 기반 사슬 임시 저장소), 캡처로 만드는 instance, 생성 뒤 `$init`, host의 필드
 // 저장소 접근.
 
 namespace rocks::sparks {

@@ -8,10 +8,10 @@
 #include <Object/Object.h>
 #include <ReflectionTestFixtures/ScriptStructFixture.h>
 
-// 계산 속성 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f7 — Sparks host가 getter·setter
-// 함수를 GETF·SETF로 부른다). 접근자는 지정자 없는 함수다(ScriptGetter·ScriptSetter는 ScriptType
-// 클래스만 쓴다 — 시험은 손으로 만든 schema에 computed·getter·setter를 둔다). setterCalls는 setter
-// 호출 수다(같은 값도 부르는지, 파괴 지연 대상은 건너뛰는지).
+// 계산 속성 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f7 — Sparks host가
+// getter·setter 함수를 GETF·SETF로 부른다). 접근자는 지정자 없는 함수다(ScriptGetter·ScriptSetter는
+// ScriptType 클래스만 쓴다 — 시험은 손으로 만든 schema에 computed·getter·setter를 둔다).
+// setterCalls는 setter 호출 수다(같은 값도 부르는지, 파괴 지연 대상은 건너뛰는지).
 namespace rocks::reflection_fixture {
 
 // SetLevel이 실행 정지 분류 실패를 돌려주는 값이다(문맥 오류 — 계약 위반, 메모리 고갈 — 실행 실패).

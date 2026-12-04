@@ -1,6 +1,18 @@
 #include <UiWidget/Lists/ListViewBaseWidget.generated.h>
+#include <Core/Diagnostics/Log.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogListViewWidget{"UiWidget.ListView"};
+
+// 목록 막대가 받는 보임 정책인가(Auto·Always — 38.1절).
+bool IsListScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
+    return visibility == ScrollBarVisibility::Auto || visibility == ScrollBarVisibility::Always;
+}
+
+} // namespace
 
 ListViewBaseWidget::ListViewBaseWidget(Allocator& allocator) noexcept
     : itemClicked_(allocator), selectionChanged_(allocator), itemScrolled_(allocator) {
@@ -61,6 +73,89 @@ void ListViewBaseWidget::ApplyProperties(Element& element) noexcept {
     view.SetPointerScrolling(pointerScrolling_);
     view.SetSelectOnNavigation(selectOnNavigation_);
     (void)view.SetWheelMultiplier(wheelMultiplier_);
+    view.SetShowScrollbar(showScrollbar_);
+    // 손상된 에셋의 범위 밖 값은 기본으로 두되 원인을 남긴다(조용히 넘기지 않는다).
+    const auto visibility = static_cast<ScrollBarVisibility>(scrollbarVisibility_);
+    if (!IsListScrollBarVisibility(visibility)) {
+        Log::Warning(LogListViewWidget,
+                     "List scroll bar visibility value {Value} is not Auto or Always; using Auto",
+                     scrollbarVisibility_);
+        // Auto는 목록이 늘 받는 정책이다(실패하지 않는다).
+        (void)view.SetScrollBarVisibility(ScrollBarVisibility::Auto);
+    } else if (auto set = view.SetScrollBarVisibility(visibility); !set) {
+        Log::Warning(LogListViewWidget, "The list scroll bar visibility could not apply: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+
+    if (scrollbarPlacement_ > static_cast<uint8>(ScrollBarPlacement::Overlay)) {
+        Log::Warning(LogListViewWidget,
+                     "List scroll bar placement value {Value} is out of range; using Reserve",
+                     scrollbarPlacement_);
+        view.SetScrollBarPlacement(ScrollBarPlacement::Reserve);
+    } else {
+        view.SetScrollBarPlacement(static_cast<ScrollBarPlacement>(scrollbarPlacement_));
+    }
+
+    if (auto padded = view.SetScrollbarPadding(scrollbarPadding_); !padded) {
+        Log::Warning(LogListViewWidget, "The list scroll bar padding could not apply: {Error}",
+                     ErrorCodeName(padded.Error()));
+    }
+}
+
+void ListViewBaseWidget::SetShowScrollbar(bool show) noexcept {
+    showScrollbar_ = show;
+    if (auto live = CachedElement()) {
+        StaticElementCast<ListView>(*live).SetShowScrollbar(show);
+    }
+}
+
+bool ListViewBaseWidget::IsScrollbarShown() const noexcept {
+    return showScrollbar_;
+}
+
+Result<void> ListViewBaseWidget::SetScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
+    if (!IsListScrollBarVisibility(visibility)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    scrollbarVisibility_ = static_cast<uint8>(visibility);
+    if (auto live = CachedElement()) {
+        return StaticElementCast<ListView>(*live).SetScrollBarVisibility(visibility);
+    }
+
+    return Result<void>::Success();
+}
+
+ScrollBarVisibility ListViewBaseWidget::GetScrollBarVisibility() const noexcept {
+    return static_cast<ScrollBarVisibility>(scrollbarVisibility_);
+}
+
+void ListViewBaseWidget::SetScrollBarPlacement(ScrollBarPlacement placement) noexcept {
+    scrollbarPlacement_ = static_cast<uint8>(placement);
+    if (auto live = CachedElement()) {
+        StaticElementCast<ListView>(*live).SetScrollBarPlacement(placement);
+    }
+}
+
+ScrollBarPlacement ListViewBaseWidget::GetScrollBarPlacement() const noexcept {
+    return static_cast<ScrollBarPlacement>(scrollbarPlacement_);
+}
+
+Result<void> ListViewBaseWidget::SetScrollbarPadding(Vec4 padding) noexcept {
+    if (!padding.IsFinite() || padding.x < 0 || padding.y < 0 || padding.z < 0 || padding.w < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    scrollbarPadding_ = padding;
+    if (auto live = CachedElement()) {
+        return StaticElementCast<ListView>(*live).SetScrollbarPadding(padding);
+    }
+
+    return Result<void>::Success();
+}
+
+Vec4 ListViewBaseWidget::GetScrollbarPadding() const noexcept {
+    return scrollbarPadding_;
 }
 
 void ListViewBaseWidget::Refresh() noexcept {

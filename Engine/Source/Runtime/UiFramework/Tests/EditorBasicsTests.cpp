@@ -564,7 +564,7 @@ const TableItem* FindRow(const TreeView& tree, uint64 key) noexcept {
 }
 
 ExpanderArrow* RowArrow(TreeView& tree, uint64 key) noexcept {
-    for (usize i = 0; i < tree.ChildCount(); ++i) {
+    for (usize i = 0; i < tree.RowCount(); ++i) {
         auto* arrow = ElementCast<ExpanderArrow>(tree.ChildAt(i));
         if (arrow && arrow->Item().key == key && arrow->GetVisibility() != Visibility::Collapsed) {
             return arrow;

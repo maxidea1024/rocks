@@ -9,11 +9,11 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2c2(Docs/Design/ScriptRuntime.ko.md SR-D4–SR-D6·8절)의 시험이다: 리플렉션 fixture
-// CallTarget(FunctionFixture.h)을 등록하고, 등록된 ID로 binding schema를 만들어 Sparks 모듈을
-// 컴파일한 뒤 host가 엔진 함수(인스턴스·static·const, int32·string·enum·객체 인자)와 필드(int32·
-// string 읽기·쓰기)를 ID로 묶어 부르는지, `as?`(엔진 파생 클래스), 엔진 enum 이름 보간, World 파괴
-// 지연 대상의 건너뛰기, 묶기 거부(서술자 불일치·Result 반환·없는 ID·ID 없음)를 본다.
+// ScriptRuntime EI2c2(Docs/Design/ScriptRuntime/README.ko.md SR-D4–SR-D6·8절)의 시험이다: 리플렉션
+// fixture CallTarget(FunctionFixture.h)을 등록하고, 등록된 ID로 binding schema를 만들어 Sparks
+// 모듈을 컴파일한 뒤 host가 엔진 함수(인스턴스·static·const, int32·string·enum·객체 인자)와
+// 필드(int32· string 읽기·쓰기)를 ID로 묶어 부르는지, `as?`(엔진 파생 클래스), 엔진 enum 이름 보간,
+// World 파괴 지연 대상의 건너뛰기, 묶기 거부(서술자 불일치·Result 반환·없는 ID·ID 없음)를 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallMode;
