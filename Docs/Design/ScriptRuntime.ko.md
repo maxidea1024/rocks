@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 49 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2 구현(EI2f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 50 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2 구현(EI2f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 50(2026-12-04): EI2f8d 설계(12절 — 컨테이너 스크립트 필드, ExternalFieldStorage XF8·XF9 위, f8d1 배열·f8d2 Set·Map; 리뷰 반영: weak 객체 원소, 값 없는 Insert 규칙, 중첩 거부, 원소 수 상한 경고, CLAS 대상 목록 일반형).
 - 개정 49(2026-12-04): EI2f8c2 구현(12절).
 - 개정 48(2026-12-04): EI2f8c2 설계(12절 — `S?` 엔진 struct Optional 스크립트 필드, ExternalFieldStorage XF7 위).
 - 개정 47(2026-12-04): EI2f8c 구현(12절).
@@ -460,3 +461,13 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - NeedsInit 0 값(null)은 유효한 없음이다.
   - 시험: `S?` 필드 등록 형식(value Optional·element struct), 캡처 없음·있음, 엔진 Emplace·Reset·멤버 쓰기 → VM, VM 쓰기·지우기 → 엔진, 분리 상자, 그래프 왕복(없음 유지), 상속.
 - **EI2f8c2 구현(개정 49):** ScriptClasses.cpp `LoadOptionalStruct`(inner를 늘 채우고 null이면 Reset, 있으면 Emplace 뒤 `WriteStructValue` — ReadOnly 복원)·`PrepareOptionalStruct`(없음은 null 준비)·`OptionalStructOps`, 등록 struct 분기의 `S?`(value Optional·element struct, slot은 공유 Optional<struct> 값 연산). 시험: `StructFields`의 `Spare: Inner?`(등록 형식, 캡처 없음, 엔진 Emplace(기본 값)·멤버 쓰기·Reset ↔ VM, VM 쓰기 → 엔진(문자열 기본값 포함), 그래프 왕복, VM 지우기 → 엔진 없음).
+- **EI2f8d 설계(컨테이너 스크립트 필드 — 개정 50):**
+  - 기반: ExternalFieldStorage XF8(형식 지움 배열)·XF9(형식 지움 Set·Map). 고정 형식 템플릿으로 원소·키 조합을 모두 내지 않는다(Map 인스턴스 폭증 — 빌드 시간).
+  - VM 배치: 컨테이너는 Buf 1 slot(VM 컨테이너 버퍼 — EI2f6과 같은 원소 대응: 수·문자열·enum·Soft·수학·struct·weak 객체). CLAS 타입 표기(`Array<T>`·`Set<T>`·`Map<K, V>`).
+  - 대상 TypeId(리뷰 반영 — 처음부터 일반형): 원소·키·값의 enum·struct·객체 TypeId가 필요하고 Map은 둘이다. CLAS 필드의 `targetId` 하나를 늘리지 않고, 형식 11에서 CLAS 필드에 대상 목록(필드마다 0개 이상의 TypeId — 순서: 단일 값·원소·Map 키 → Map 값, 중첩이 생겨도 펼친 순서로 담는다)을 둔다. 기존 `targetId`는 그 목록의 첫 항목으로 옮긴다(하위호환 없음 — Codegen golden 갱신). f8d1에서 이 형식 바꿈을 함께 한다.
+  - f8d1(배열): 원소 = 수·문자열·Soft·enum·엔진 struct(수학 미러 포함)·weak 객체(`Array<Actor>` — 엔진 원소 `WeakObjectRef`, 죽은 대상은 null, 대상 클래스는 대상 목록). 엔진 필드 `{Array}` + element. load: VM 배열 버퍼 → 상자(원소마다 — EI2f6의 원소 대응 `ElementValue`·struct 그림 경로를 상자 원소 대상으로), prepare: 상자 → 새 VM 배열 버퍼(예산 검사). 엔진 필드 `maxElements`는 0(무제한)이지만 codec 전역 상한(`MaxArrayElements`)이 있다 — VM 배열이 그보다 길면 저장이 실패하므로 Flush 미리 경고(필드 이름·길이)와 prepare 거부(CapacityExceeded)로 알린다(f8a Color와 같은 성격).
+  - 값 없는 엔진 Insert(리뷰 반영): `PathInsertElement`에 값을 주지 않으면 기본 원소가 들어간다. Soft 원소의 기본(null)은 VM `Soft<T>`에 없음이 없고, enum 원소의 기본(정수 0)은 선언되지 않았거나 Hidden일 수 있다 — 그 원소 종류에서 값 없는 Insert는 prepare가 원인 로그 뒤 InvalidArgument로 거부한다(값 유지). struct·수·문자열·weak(null) 원소는 기본 원소가 유효하다.
+  - 거부(문구에 단계 이름): 중첩 컨테이너(`Array<Array<int>>` — 엔진 리플렉션이 받지 않는다)는 Unsupported, Text·Name·Tag 원소는 EI5, Sparks enum·struct 원소는 f8e, 배치 밖·EditorOnly 멤버 struct 원소는 f8c와 같다. Optional 원소는 SL이 막는다(타입 인자의 `?`).
+  - f8d2(Set·Map): XF9 뒤.
+  - 시험(f8d1): 원소 종류별(수·문자열·Soft·enum·struct·수학·weak) 배열 필드 등록·캡처·엔진 원소 읽기·쓰기·Insert(값 있음·값 없음 — Soft·enum 거부)·Remove·Clear ↔ VM, VM 쓰기 → 엔진, 분리 상자, 그래프 왕복과 생성 `Array<T>` 필드와 wire byte 대조, 레코드, 상속, struct 원소 ReadOnly 멤버 load 복원, 큰 배열(상한 경계 — 미리 경고), 원소 대상 거부(중첩·배치 밖 멤버 struct 원소 등).
+  - f8d2(Set·Map — XF9 뒤): weak 객체 Set 원소·Map 키는 죽은 대상이 여럿이면 null 키가 겹친다(EI2f6 필수 2번과 같은 문제) — 그때 정한다(거부 또는 건너뜀 + 로그).
