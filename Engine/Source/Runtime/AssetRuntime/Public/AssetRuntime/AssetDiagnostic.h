@@ -225,7 +225,11 @@ enum class AssetDiagnosticCode : uint16 {
     // (SourceSamplesOutOfRange — detail = |peak| × 1000, u32 포화), 손실 원본의 앞 지연(priming)을
     // 디코더가 자르지 못했다(SourcePrimingUnknown — detail = 원본 codec 번호, LAME tag 없는 MP3).
     SourceSamplesOutOfRange,
-    SourcePrimingUnknown
+    SourcePrimingUnknown,
+    // Unreal 교환 인스턴스 override(UnrealExchange 8.7절 14번 UX4b1b3b1 4): 이름·종류가 맞는
+    // 파라미터가 부모 닫힘에 없어 옮기지 못했다(경고 — UE도 쓰이지 않는 override를 남긴다).
+    // detail은 위 32비트가 UE override 배열 번호, 아래 32비트가 원소 번호다.
+    UnmatchedParameterOverride
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

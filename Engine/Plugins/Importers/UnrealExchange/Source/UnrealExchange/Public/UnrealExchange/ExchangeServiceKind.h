@@ -15,8 +15,8 @@
 namespace rocks {
 
 // 서비스 임포트로 들이는 교환 클래스 수와 순서다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 +
-// 애니메이션 클립 + 머티리얼 + 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션).
-inline constexpr usize ExchangeServiceClassCount = 13;
+// 애니메이션 클립 + 머티리얼 + 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션 + 함수 인스턴스).
+inline constexpr usize ExchangeServiceClassCount = 14;
 inline constexpr ExchangeClass ExchangeServiceClasses[ExchangeServiceClassCount] = {
     ExchangeClass::Texture2D,
     ExchangeClass::TextureCube,
@@ -30,7 +30,8 @@ inline constexpr ExchangeClass ExchangeServiceClasses[ExchangeServiceClassCount]
     ExchangeClass::Material,
     ExchangeClass::PhysicalMaterial,
     ExchangeClass::MaterialFunction,
-    ExchangeClass::MaterialParameterCollection};
+    ExchangeClass::MaterialParameterCollection,
+    ExchangeClass::MaterialFunctionInstance};
 
 // 교환 클래스의 A2f 임포터 이름이다(4.6절 1번 표, 5.5절 10번, 6.4절 8번, 7.2절 7번, 8.7절 14번
 // UX4b1b2, 19.2절 UX9b). 표에 없는
