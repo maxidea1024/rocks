@@ -90,9 +90,12 @@ void SetDiagnostic(AssetDiagnosticCode* out, AssetDiagnosticCode code) noexcept 
     }
 }
 
-// graph Validate가 낸 byte 손상(InvalidArgument·CorruptData)을 CorruptData로 바꾼다.
+// graph Validate가 낸 byte 손상(InvalidArgument, byte에서 읽은 값의 수치 넘침 Overflow,
+// CorruptData)을 CorruptData로 바꾼다.
 ErrorCode BodyError(ErrorCode error) noexcept {
-    return error == ErrorCode::InvalidArgument ? ErrorCode::CorruptData : error;
+    return error == ErrorCode::InvalidArgument || error == ErrorCode::Overflow
+               ? ErrorCode::CorruptData
+               : error;
 }
 
 // 본문 인코딩의 graph hook이다: Soft 값 쓰임을 모으고 SoftEntityId 값의 entity를 모은다(저장은

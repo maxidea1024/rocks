@@ -219,7 +219,7 @@ BeginLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& typ
 
 // 2단계(어느 스레드): graph Validate 뒤 노드 타입 집합·버전·선언 subobject (소유 타입, Guid) 집합이
 // 표와 같은지 본다(다르면 CorruptData·CorruptPackage). 두 번 부르면 InvalidArgument. 오류: graph
-// Validate의 오류(byte 손상 InvalidArgument는 CorruptData·CorruptPackage로 바꾼다).
+// Validate의 오류(byte 손상 InvalidArgument·Overflow는 CorruptData·CorruptPackage로 바꾼다).
 ROCKS_LEVELASSETS_API Result<void> ValidateLevelBody(LevelBodyStage& stage) noexcept;
 
 // 3단계(소유 스레드): transaction에 본문 객체를 만들고(노드 1 = Level을 root로) 공개한다 — 생성·
