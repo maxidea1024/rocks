@@ -355,12 +355,9 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
             return masked;
         }
     } else {
-        auto value = Text::Invariant(allocator_, text);
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
+        Text value = Text::FromValue(text);
 
-        auto shaped = shaper_->Shape(*label_, value.Value(), size);
+        auto shaped = shaper_->Shape(*label_, value, size);
         if (!shaped) {
             return shaped;
         }
@@ -388,12 +385,9 @@ Result<void> EditableText::ShapePassword(StringView text, float size) noexcept {
     // 원문 UTF-8 경계에 대응시켜 마우스 선택과 삭제가 같은 위치를 사용하게 한다.
     auto& allocator = allocator_;
     TextLabel bullet(allocator);
-    auto value = Text::Invariant(allocator, "•");
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
+    Text value = Text::FromValue("•");
 
-    auto shaped = shaper_->Shape(bullet, value.Value(), size);
+    auto shaped = shaper_->Shape(bullet, value, size);
     if (!shaped) {
         return shaped;
     }

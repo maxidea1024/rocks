@@ -41,7 +41,7 @@ Observed Observe(Allocator& allocator, ProgressTaskId task, StringView expectedM
         }
 
         observed.fraction = view.selfFraction;
-        auto resolved = ResolveText(allocator, view.DisplayMessage(), CatalogSnapshot());
+        auto resolved = ResolveText(view.DisplayMessage(), CatalogSnapshot());
         observed.messageMatches = resolved && resolved.Value().value.View() == expectedMessage;
     }
 
@@ -55,14 +55,14 @@ struct BoundTask {
 
     BoundTask() noexcept {
         ready = static_cast<bool>(ProgressHub::Get().Initialize(allocator, {}));
-        auto title = Text::Invariant(allocator, "Starting Test");
-        if (!ready || !title) {
+        Text title = Text::FromValue("Starting Test");
+        if (!ready || !title.IsValid()) {
             ready = false;
             return;
         }
 
         ProgressTaskDesc desc;
-        desc.title = &title.Value();
+        desc.title = &title;
         auto begun = ProgressHub::Get().Begin(desc);
         ready = static_cast<bool>(begun);
         if (ready) {
@@ -119,7 +119,7 @@ TEST(Engine_ModuleStartProgressReportsModules) {
             uint64 cursor = 0;
             REQUIRE(ProgressHub::Get().Snapshot(snapshot, cursor));
             REQUIRE(snapshot.tasks.Size() == 1);
-            auto resolved = ResolveText(fixture.allocator, snapshot.tasks[0].DisplayMessage(),
+            auto resolved = ResolveText(snapshot.tasks[0].DisplayMessage(),
                                         CatalogSnapshot());
             REQUIRE(resolved);
             const StringView message = resolved.Value().value.View();

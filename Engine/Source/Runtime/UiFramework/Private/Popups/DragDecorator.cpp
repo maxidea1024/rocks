@@ -70,12 +70,9 @@ Result<void> DragDecorator::SetText(StringView text) noexcept {
         return Result<void>::Success();
     }
 
-    auto value = Text::Invariant(allocator_, text);
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
+    Text value = Text::FromValue(text);
 
-    auto shaped = shaper_->Shape(*label_, value.Value(), fontSize_);
+    auto shaped = shaper_->Shape(*label_, value, fontSize_);
     if (shaped) {
         InvalidateLayout();
     }

@@ -13,6 +13,16 @@
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
 
+LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 단계마다 리뷰를 받고, 쓰는 곳을 바꾸는 LZ1a는 끝나는 대로 바로 병합해 다른 세션과의 충돌 기간을 줄인다.
+
+| 하위 단계 | 내용 |
+|---|---|
+| LZ1a | 문구 allocator(4.8절)와 allocator 인자 삭제, `Text::Invariant` → `FromValue`, `Format`·`FromValue`·`Integer`가 `Text`를 돌려줌, `TextArgumentValue`(Text·정수·실수), `DeepClone` 삭제, `ResolveText`·`CatalogSnapshot::Create`의 allocator 삭제, 저장소 전체 쓰는 곳 변경과 시험 이전, 시험 전용 헤더 정책 `test-only-header` |
+| LZ1b | `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 키·UTF-8·길이 검사), intern 표(주소 빠른 길·모듈 내림 통지), 문구 allocator 누수 확인과 통계 함수(4.8절), TextId v2, 음성 컴파일 시험 자리, 컴파일 시간·변환 비용 측정 |
+| LZ1c | constexpr 서식 파서 하나(5.2절 — consteval 검사·해석 공용), 패턴 표지, `{{`·`}}` 폐지, `Invariant` 글자 그대로, `Format` 인자 이름 대조와 출처별 처리(4.6절), 임시 영어 규칙(5.5절) |
+| LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec |
+| LZ1e | `TextContextProvider`·`TextContextSnapshot`·`SourceTextContextProvider`, `ResolveText`의 문맥 인자(5.6·8.3절) |
+
 ### 11.2 순서와 선행
 
 - LZ1 → LZ2는 연달아 한다(하드코딩 문자열을 먼저 없앤다). LZ1은 Localization과 그 쓰는 곳(약 170곳의 `Text::Invariant`, allocator 인자)을 바꾸므로 여러 세션의 파일에 닿는다. 착수 전에 공지하고 짧게 끝낸다.

@@ -330,7 +330,7 @@ Result<void> AppendParsedElement(Array<Element>& target, const ParsedValue& pars
         return added.Value()->TryAssign(AssetId{parsed.guid}, parsed.text);
     } else if constexpr (IsSameV<Element, Text>) {
         // Text 원소(리플렉션 B9l)는 배열의 allocator(객체 allocator)로 노드를 만든다.
-        auto made = MakeParsedText(target.GetAllocator(), parsed);
+        auto made = MakeParsedText(parsed);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }

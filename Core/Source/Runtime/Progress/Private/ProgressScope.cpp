@@ -28,19 +28,14 @@ uint64 ScopeNextSerial(ProgressTaskRecord& record) noexcept {
     return record.nextStepSerial.FetchAdd<platform::MemoryOrder::Relaxed>(1);
 }
 
-// 깊이 depth의 문구 칸에 text를 Clone해 넣는다(문구 잠금). 실패하면 문구만 버린다.
+// 깊이 depth의 문구 칸에 text를 Clone해 넣는다(문구 잠금). 비어 있는 문구는 넣지 않는다.
 bool ScopeStoreMessage(ProgressTaskRecord& record, uint32 depth, const Text& text, bool step,
                        uint64 serial) noexcept {
-    auto clone = text.IsValid() ? text.Clone() : Result<Text>::Failure(ErrorCode::InvalidArgument);
-    if (!clone) {
-        if (text.IsValid()) {
-            detail::ProgressWarn(ProgressWarning::MessageClone,
-                                 "A progress message could not be kept; progress continues "
-                                 "without it");
-        }
-
+    if (!text.IsValid()) {
         return false;
     }
+
+    Text clone = text.Clone();
 
     Text previous;
     {
@@ -48,7 +43,7 @@ bool ScopeStoreMessage(ProgressTaskRecord& record, uint32 depth, const Text& tex
         detail::ProgressDepthMessage& message = record.depthMessages[depth];
         Text& slot = step ? message.stepText : message.defaultText;
         previous = Move(slot);
-        slot = Move(clone.Value());
+        slot = Move(clone);
         if (step) {
             message.stepTextSerial = serial;
         }
@@ -129,7 +124,7 @@ void ProgressScope::Open(double totalWork, const Text* defaultMessage) noexcept 
     if (depth_ < MaxTracedProgressDepth && TraceSpanChannel.IsEnabled()) {
         TraceSpanId span;
         if (defaultMessage != nullptr && defaultMessage->IsValid()) {
-            if (auto name = detail::ProgressSourceText(*record_->allocator, *defaultMessage)) {
+            if (auto name = detail::ProgressSourceText(*defaultMessage)) {
                 span = TraceBeginSpan(name.Value().value.View());
             }
         }

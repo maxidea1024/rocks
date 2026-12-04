@@ -104,12 +104,12 @@ Result<usize> HeaderRow::AddColumn(const HeaderColumnArgs& args) noexcept {
     SharedPtr<TextLabel> label;
     if (!args.label.IsEmpty()) {
         auto made = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-        auto text = Text::Invariant(allocator_, args.label);
-        if (!made || !text) {
+        Text text = Text::FromValue(args.label);
+        if (!made || !text.IsValid()) {
             return Result<usize>::Failure(ErrorCode::OutOfMemory);
         }
 
-        auto shaped = shaper_->Shape(*made.Value(), text.Value(), fontSize_);
+        auto shaped = shaper_->Shape(*made.Value(), text, fontSize_);
         if (!shaped) {
             return Result<usize>::Failure(shaped.Error());
         }
@@ -300,14 +300,14 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnToolTip(usize column) noexcept {
     }
 
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto text = Text::Invariant(allocator_, columns_[column].toolTip.View());
+    Text text = Text::FromValue(columns_[column].toolTip.View());
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !text || !tip) {
+    if (!label || !text.IsValid() || !tip) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
     auto shaped =
-        shaper_->Shape(*label.Value(), text.Value(), DefaultToolTipStyle().text.font.size);
+        shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

@@ -226,13 +226,8 @@ Result<void> CopyFieldValue(const FieldValue& value, FieldValue& out) noexcept {
         return assigned;
     }
 
-    // Text(리플렉션 B9l)는 out의 allocator로 새 노드를 만든다.
-    auto text = value.text.DeepClone(out.GetAllocator());
-    if (!text) {
-        return Result<void>::Failure(text.Error());
-    }
-
-    out.text = Move(text.Value());
+    // Text는 노드를 공유한다(문구 allocator가 프로세스 수명 — Docs/Design/Localization 4.8절).
+    out.text = value.text.Clone();
 
     out.kind = value.kind;
     out.boolean = value.boolean;

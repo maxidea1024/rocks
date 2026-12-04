@@ -105,7 +105,7 @@ bool StartupPoll(void* context, SplashStatus& out) noexcept {
         fraction = view->selfFraction > fraction ? view->selfFraction : fraction;
         if (const Text* picked = StartupPickMessage(*view)) {
             const CatalogSnapshot& catalog = source.catalog;
-            if (auto resolved = ResolveText(source.allocator, *picked, catalog)) {
+            if (auto resolved = ResolveText(*picked, catalog)) {
                 source.resolved = Move(resolved.Value().value);
                 message = source.resolved.View();
             }
@@ -333,27 +333,18 @@ Result<StartupProgress> StartupProgress::Begin(Allocator& allocator,
             continue;
         }
 
-        auto message = Text::Invariant(allocator, StringView(StartupStepMessages[index]));
-        if (!message) {
-            return Result<StartupProgress>::Failure(message.Error());
-        }
+        Text message = Text::FromValue(StringView(StartupStepMessages[index]));
 
-        state.stepMessages[index] = Move(message.Value());
+        state.stepMessages[index] = Move(message);
     }
 
-    auto pattern = Text::Invariant(allocator, StartupTitlePattern);
-    if (!pattern) {
-        return Result<StartupProgress>::Failure(pattern.Error());
-    }
+    Text pattern = Text::FromValue(StartupTitlePattern);
 
-    const TextArgument arguments[] = {{StartupTitleArgument, desc.appTitle}};
-    auto title = Text::Format(allocator, pattern.Value(), Span<const TextArgument>(arguments));
-    if (!title) {
-        return Result<StartupProgress>::Failure(title.Error());
-    }
+    const TextArgument arguments[] = {{StartupTitleArgument, *desc.appTitle}};
+    Text title = Text::Format(pattern, Span<const TextArgument>(arguments));
 
     ProgressTaskDesc task;
-    task.title = &title.Value();
+    task.title = &title;
     task.presentation = ProgressPresentation::Hidden;
     auto begun = ProgressHub::Get().Begin(task);
     if (!begun) {

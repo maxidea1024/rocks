@@ -222,9 +222,9 @@ void ColorPaletteCombo::RefreshDisplay() noexcept {
 
     (void)swatch_->SetColor(color);
     if (displayName_.View() != name.View() && displayName_.TryAssign(name.View())) {
-        auto text = Text::Invariant(allocator_, displayName_.View());
-        if (text) {
-            (void)shaper_->Shape(*nameLabel_, text.Value(), fontSize_);
+        Text text = Text::FromValue(displayName_.View());
+        if (text.IsValid()) {
+            (void)shaper_->Shape(*nameLabel_, text, fontSize_);
         }
 
         InvalidateLayout();

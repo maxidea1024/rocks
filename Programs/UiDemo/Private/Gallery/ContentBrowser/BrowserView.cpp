@@ -180,7 +180,7 @@ Result<SharedPtr<MenuAnchor>> BrowserView::MakeTextMenu(StringView label,
         return Result<SharedPtr<MenuAnchor>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = anchor.Value()->Construct({.content = text.Value()});
+    auto ready = anchor.Value()->Construct({.content = text});
     if (ready) {
         ready = anchor.Value()->SetStyle(style);
     }
@@ -738,10 +738,10 @@ void BrowserView::Navigate(uint32 folder, bool record) noexcept {
     SyncPath();
     StringBuilder<> hint(allocator_);
     if (hint.TryAppend(SearchHintPrefix) && hint.TryAppend(target->name.View())) {
-        auto text = Text::Invariant(allocator_, hint.View());
+        Text text = Text::FromValue(hint.View());
         WarnBrowserFailure(text, "make the search hint");
         if (text) {
-            WarnBrowserFailure(search_->Box()->Editor().SetHintText(text.Value()),
+            WarnBrowserFailure(search_->Box()->Editor().SetHintText(text),
                                "show the search hint");
         }
     } else {
@@ -980,8 +980,8 @@ bool BrowserView::ValidateName(uint64 key, StringView text, Text& error) noexcep
         return true;
     }
 
-    if (auto made = Text::Invariant(allocator_, message)) {
-        error = Move(made.Value());
+    if (Text made = Text::FromValue(message)) {
+        error = Move(made);
     }
 
     return false;

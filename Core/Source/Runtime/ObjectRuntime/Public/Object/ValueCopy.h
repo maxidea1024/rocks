@@ -255,18 +255,14 @@ struct ValueCopy<InstancedStruct<Base>> {
     }
 };
 
-// Text(리플렉션 B9l)는 DeepClone(allocator로 노드를 새로 만든다 — 원래 노드를 공유하지 않는다)이다.
+// Text는 노드를 공유한다(문구 allocator가 프로세스 수명이라 allocator가 필요 없다 —
+// Docs/Design/Localization 4.8절).
 template <>
 struct ValueCopy<Text> {
     static constexpr bool Supported = true;
 
-    static Result<void> Copy(Text& destination, const Text& source, Allocator& allocator) noexcept {
-        auto cloned = source.DeepClone(allocator);
-        if (!cloned) {
-            return Result<void>::Failure(cloned.Error());
-        }
-
-        destination = Move(cloned.Value());
+    static Result<void> Copy(Text& destination, const Text& source, Allocator&) noexcept {
+        destination = source.Clone();
         return Result<void>::Success();
     }
 };

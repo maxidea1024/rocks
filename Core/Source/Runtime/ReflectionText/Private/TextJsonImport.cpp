@@ -744,7 +744,7 @@ Result<bool> Importer::TextAt(JsonValue value, StringView pathText, FieldValue& 
                               "invalid localized text id or revision");
     }
 
-    auto made = Text::Localized(out.GetAllocator(), parsedId.Value().guid, parsedRevision.Value(),
+    auto made = Text::Localized(parsedId.Value().guid, parsedRevision.Value(),
                                 text.GetString());
     if (!made) {
         if (made.Error() == ErrorCode::OutOfMemory) {

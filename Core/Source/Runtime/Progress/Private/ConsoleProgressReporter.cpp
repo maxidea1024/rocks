@@ -60,7 +60,7 @@ Result<void> ConsoleProgressReporter::Pump(uint64 nowNanoseconds) noexcept {
 
     // 시작·끝 사건은 바로 낸다(Hidden 작업도).
     for (const ProgressEvent& event : snapshot_.events) {
-        if (!detail::ProgressSourceInto(allocator_, event.title, title_)) {
+        if (!detail::ProgressSourceInto(event.title, title_)) {
             continue;
         }
 
@@ -75,7 +75,7 @@ Result<void> ConsoleProgressReporter::Pump(uint64 nowNanoseconds) noexcept {
         (void)line.TryAppend(": ");
         (void)line.TryAppend(ConsoleOutcomeWord(event.outcome));
         if (event.detail.IsValid() &&
-            detail::ProgressSourceInto(allocator_, event.detail, message_) && !message_.IsEmpty()) {
+            detail::ProgressSourceInto(event.detail, message_) && !message_.IsEmpty()) {
             (void)line.TryAppend(" (");
             (void)line.TryAppend(message_.View());
             (void)line.TryAppend(")");
@@ -112,7 +112,7 @@ Result<void> ConsoleProgressReporter::Pump(uint64 nowNanoseconds) noexcept {
 }
 
 void ConsoleProgressReporter::WriteProgressLine(const ProgressTaskView& view) noexcept {
-    if (!detail::ProgressSourceInto(allocator_, view.title, title_)) {
+    if (!detail::ProgressSourceInto(view.title, title_)) {
         return;
     }
 
@@ -146,7 +146,7 @@ void ConsoleProgressReporter::WriteProgressLine(const ProgressTaskView& view) no
 
     // 한 줄 문구는 구간 문구 → 작업 문구다(제목은 이미 앞에 있다).
     const Text& message = view.DisplayMessage();
-    if (&message != &view.title && detail::ProgressSourceInto(allocator_, message, message_) &&
+    if (&message != &view.title && detail::ProgressSourceInto(message, message_) &&
         !message_.IsEmpty()) {
         (void)line.TryAppend(" - ");
         (void)line.TryAppend(message_.View());

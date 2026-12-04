@@ -48,9 +48,7 @@ struct Fixture {
         settings.clock = ReadFakeClock;
         settings.clockContext = &clock;
         ready = static_cast<bool>(ProgressHub::Get().Initialize(allocator, settings));
-        if (auto created = Text::Invariant(allocator, "Sandbox")) {
-            title = Move(created.Value());
-        }
+        title = Text::FromValue("Sandbox");
     }
 
     ~Fixture() noexcept {
@@ -140,16 +138,15 @@ TEST(StartupProgress_SplashSourceFollowsSteps) {
         CHECK(Near(engine.status.fraction, 10.0 / SandboxTotal));
         CHECK(engine.Message() == StringView("Starting the engine"));
 
-        auto innerText = Text::Invariant(fixture.allocator, "Starting module World");
-        REQUIRE(innerText);
+        Text innerText = Text::FromValue("Starting module World");
         ProgressScope inner(2.0);
-        inner.EnterStep(1.0, innerText.Value());
+        inner.EnterStep(1.0, innerText);
         inner.EnterStep(1.0);
         Polled nested = poller.Next();
         CHECK(Near(nested.status.fraction, (10.0 + 40.0 * 0.5) / SandboxTotal));
         // 둘째 단계는 문구가 없어 바깥(단계) 문구로 돌아간다.
         CHECK(nested.Message() == StringView("Starting the engine"));
-        inner.EnterStep(0.0, innerText.Value());
+        inner.EnterStep(0.0, innerText);
         CHECK(poller.Next().Message() == StringView("Starting module World"));
     }
 
@@ -165,10 +162,9 @@ TEST(StartupProgress_SplashSourceFollowsSteps) {
 
     // 시작 작업의 하위 작업은 비율에 섞이지 않는다(원천은 자기 진행만 본다).
     {
-        auto childTitle = Text::Invariant(fixture.allocator, "Child");
-        REQUIRE(childTitle);
+        Text childTitle = Text::FromValue("Child");
         ProgressTaskDesc child;
-        child.title = &childTitle.Value();
+        child.title = &childTitle;
         child.parent = progress.TaskId();
         auto task = ProgressHub::Get().Begin(child);
         REQUIRE(task);
@@ -204,10 +200,9 @@ TEST(StartupProgress_LongMessagesAreCutAtCodePoints) {
         REQUIRE(long3.TryAppend(StringView("\xEA\xB0\x80")));
     }
 
-    auto text = Text::Invariant(fixture.allocator, long3.View());
-    REQUIRE(text);
+    Text text = Text::FromValue(long3.View());
     {
-        ProgressScope scope(1.0, text.Value());
+        ProgressScope scope(1.0, text);
         const Polled polled = poller.Next();
         CHECK(polled.status.messageBytes <= MaxSplashLineBytes);
         CHECK(polled.status.messageBytes % 3 == 0);
@@ -271,7 +266,7 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     constexpr uint64 MessageRevision = 1;
     const CatalogEntry entries[] = {{MessageId, MessageRevision, "ìì§"}};
     auto catalog =
-        CatalogSnapshot::Create(fixture.allocator, "ko", 1, Span<const CatalogEntry>(entries));
+        CatalogSnapshot::Create("ko", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
     auto startup = fixture.Begin();
     REQUIRE(startup);
@@ -282,7 +277,7 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     const SplashStatusSource source = made.Value();
     Poller poller{source, {}};
     startup.Value().Enter(StartupStep::HostServices);
-    auto localized = Text::Localized(fixture.allocator, MessageId, MessageRevision, "Engine");
+    auto localized = Text::Localized(MessageId, MessageRevision, "Engine");
     REQUIRE(localized);
     {
         ProgressScope scope(1.0, localized.Value());

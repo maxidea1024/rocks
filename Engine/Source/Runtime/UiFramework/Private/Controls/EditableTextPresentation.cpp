@@ -52,20 +52,17 @@ void EditableText::PublishHint(SharedPtr<TextLabel> next) noexcept {
 }
 
 Result<void> EditableText::SetHintText(const Text& hint) noexcept {
-    auto copy = hint.IsValid() ? hint.DeepClone(allocator_) : Result<Text>::Success({});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = hint.Clone();
 
     // 빈 원문의 불변 글자는 지우기와 같다.
     TextPersistentView view;
-    if (copy.Value().TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
+    if (copy.TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
         view.source.IsEmpty()) {
-        copy.Value() = {};
+        copy = {};
     }
 
     if (label_) {
-        auto made = AddHint(copy.Value(), fontSize_);
+        auto made = AddHint(copy, fontSize_);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -73,7 +70,7 @@ Result<void> EditableText::SetHintText(const Text& hint) noexcept {
         PublishHint(Move(made.Value()));
     }
 
-    hintText_ = Move(copy.Value());
+    hintText_ = Move(copy);
     return Result<void>::Success();
 }
 

@@ -1,24 +1,96 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Localization/Catalog.h>
 
 namespace rocks {
 
 namespace detail {
 struct TextNode;
-}
+class TextResolver;
+} // namespace detail
 
 class Text;
 
-// Format 호출 동안만 빌린다. 이름은 복사하고 value의 불변 이력을 보존한다.
+// Text 하나가 받을 수 있는 원문 byte의 상한이다. FromValue·Format의 내부 한도이고, Localized는
+// TextCreateLimits로 더 좁힐 수 있다.
+inline constexpr usize MaxTextSourceBytes = usize{16} << 20;
+
+// 서식 인자의 최대 개수다.
+inline constexpr uint32 MaxTextArguments = 64;
+
+// 인자 이름의 최대 byte 수다.
+inline constexpr usize MaxTextArgumentNameBytes = 64;
+
+namespace detail {
+
+// 서식 인자로 받지 않는 문자 타입이다(실수로 숫자가 되지 않게 — Docs/Design/Localization 4.6절).
+// int8·uint8은 문자 타입이 아니므로 숫자로 받는다.
+template <typename T>
+inline constexpr bool IsTextCharType = IsSameV<T, char> || IsSameV<T, wchar_t> ||
+                                       IsSameV<T, char8_t> || IsSameV<T, char16_t> ||
+                                       IsSameV<T, char32_t>;
+
+template <typename T>
+inline constexpr bool IsTextIntegerArgument =
+    IsIntegralV<T> && !IsSameV<T, bool> && !IsTextCharType<T>;
+
+} // namespace detail
+
+// 서식 인자 값 하나다. Text·정수·실수를 받는다(Docs/Design/Localization 4.6절). Text는 Format
+// 호출 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자 그대로 넘긴다 — 문자열로 바꿔
+// 넘기면 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
+//
+// 사용 예:
+//   Text message = Text::Format(pattern, {{"Count", selection.Count()}, {"Name", name}});
+class TextArgumentValue {
+public:
+    TextArgumentValue(const Text& value) noexcept : kind_(Kind::Text), text_(&value) {
+    }
+
+    template <typename Integer>
+        requires detail::IsTextIntegerArgument<Integer>
+    TextArgumentValue(Integer value) noexcept {
+        if constexpr (IsSignedV<Integer>) {
+            kind_ = Kind::SignedInteger;
+            signed_ = static_cast<int64>(value);
+        } else {
+            kind_ = Kind::UnsignedInteger;
+            unsigned_ = static_cast<uint64>(value);
+        }
+    }
+
+    template <typename Real>
+        requires IsFloatingPointV<Real>
+    TextArgumentValue(Real value) noexcept : kind_(Kind::Real), real_(static_cast<double>(value)) {
+    }
+
+private:
+    enum class Kind : uint8 {
+        Text,
+        SignedInteger,
+        UnsignedInteger,
+        Real
+    };
+
+    Kind kind_ = Kind::Text;
+    const Text* text_ = nullptr;
+    int64 signed_ = 0;
+    uint64 unsigned_ = 0;
+    double real_ = 0.0;
+
+    friend class Text;
+};
+
+// 서식 인자 하나다. name은 원문의 {Name}이고 Format 호출 동안만 빌린다(노드가 복사한다).
 struct TextArgument {
     StringView name;
-    const Text* value = nullptr;
+    TextArgumentValue value;
 };
 
 struct TextCreateLimits {
     usize maxSourceBytes = 1024 * 1024;
-    uint32 maxArguments = 64;
+    uint32 maxArguments = MaxTextArguments;
 };
 
 struct TextResolveLimits {
@@ -28,7 +100,7 @@ struct TextResolveLimits {
 };
 
 // 저장할 수 있는 Text 형태다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 13절). 비어
-// 있음·Invariant·Localized 셋이고, Format·Integer 이력은 실행 중에 만든 조합 문구라 저장 대상이
+// 있음·Invariant·Localized 셋이고, Format·숫자 이력은 실행 중에 만든 조합 문구라 저장 대상이
 // 아니다. 값은 Serialization TextWireForm의 형태 byte와 같다(ObjectRuntime codec이 옮긴다).
 enum class TextPersistentForm : uint8 {
     Empty = 0,
@@ -46,10 +118,18 @@ struct TextPersistentView {
     uint64 sourceRevision = 0;
 };
 
-// 불변 문구 이력 DAG의 이동 전용 소유권이다. 이미 존재하는 노드만 참조하므로 cycle을 만들 수 없다.
-// Clone은 깊은 복사가 아닌 공유 보존이며 각 allocator는 마지막 노드 반환까지 살아 있어야 한다.
-// 별도 래퍼의 읽기/Clone/Reset은 동시 호출 가능하나 같은 래퍼의 변경은 동기화한다.
-// allocator는 실제 생성·해제 스레드를 지원해야 한다. allocator 콜백에서 같은 래퍼 변경은 금지한다.
+// 화면에 보일 문구다(UE FText 대응 — Docs/Design/Localization). 불변 문구 이력 DAG의 이동 전용
+// 소유권이다. 이미 존재하는 노드만 참조하므로 cycle을 만들 수 없다.
+//
+// 메모리: 노드는 Localization의 문구 allocator(프로세스 수명, 여러 스레드에서 써도 됨 —
+// Docs/Design/Localization 4.8절)에 만든다. 그래서 만들 때 allocator를 넘기지 않고, Clone이 노드를
+// 공유해도 수명 걱정이 없다. 문구 allocator의 할당 실패는 Fatal이다.
+//
+// 스레드: 별도 래퍼의 읽기·Clone·Reset은 동시에 불러도 된다. 같은 래퍼의 변경은 동기화한다.
+//
+// 사용 예:
+//   Text name = Text::FromValue(asset.Name());                 // 실행 중 값(번역 안 함)
+//   Text line = Text::Format(pattern, {{"Name", name}, {"Count", 3}});
 class ROCKS_LOCALIZATION_API Text {
 public:
     Text() noexcept = default;
@@ -59,24 +139,48 @@ public:
     Text& operator=(const Text&) = delete;
     ~Text() noexcept;
 
-    // 모든 원문 byte를 소유한다. source는 유효 UTF-8이어야 하며 내부 NUL도 길이 기반으로 보존한다.
-    static Result<Text> Invariant(Allocator&, StringView, TextCreateLimits = {}) noexcept;
-    static Result<Text> Localized(Allocator&, TextId, uint64 sourceRevision, StringView fallback,
-                                  TextCreateLimits = {}) noexcept;
-    // locale 독립 ASCII 10진수다. grouping/plural/통화 등 언어별 숫자 서식은 제공하지 않는다.
-    static Result<Text> Integer(Allocator&, int64) noexcept;
-    // 이름은 ASCII [A-Za-z_][A-Za-z0-9_]*, 최대 64 byte, 중복 금지다. value는 valid Text여야 한다.
-    // 이름/value 오류와 중복 이름은 InvalidArgument다.
-    // 초기 hard ceiling은 source 16 MiB, args 64개다. 실패해도 pattern/인자는 변경하지 않는다.
-    // 문법과 missing args는 번역 선택 후 Resolve에서 검사하며 unused args는 허용한다.
-    static Result<Text> Format(Allocator&, const Text& pattern, Span<const TextArgument>,
-                               TextCreateLimits = {}) noexcept;
-    Result<Text> Clone() const noexcept;
+    // 실행 중 값(사용자 입력, 파일 이름, 경로, 숫자 문자열)을 번역하지 않는 Text로 만든다. 모든
+    // byte를 복사한다. 내부 NUL도 길이 기반으로 보존한다.
+    // Fatal: value가 잘못된 UTF-8이거나 MaxTextSourceBytes를 넘으면(호출자가 검사할 계약이다 —
+    // String은 언제나 유효 UTF-8이다).
+    // 주의: 문자열 리터럴·고정 상수는 넘기지 않는다. 번역할 문구는 Loc, 번역하지 않는 고정 문구는
+    // Invariant를 쓴다(Docs/Design/Localization 3.5절 LP3).
+    static Text FromValue(StringView value) noexcept;
+
+    // 번역 대상 문구다. id·sourceRevision은 0이 아니어야 하고 fallback은 번역이 없을 때 보이는 원문이다.
+    // 오류: id나 sourceRevision이 0 InvalidArgument, fallback이 limits를 넘으면 CapacityExceeded,
+    // 잘못된 UTF-8은 그 검사 오류. 저장된 데이터를 읽는 경로(리플렉션 codec)가 쓰므로 Result다.
+    static Result<Text> Localized(TextId id, uint64 sourceRevision, StringView fallback,
+                                  TextCreateLimits limits = {}) noexcept;
+
+    // locale 독립 ASCII 10진수다. 언어별 숫자 표기는 Format 인자로 넘긴 숫자에서 한다.
+    static Text Integer(int64 value) noexcept;
+
+    // pattern의 {Name} 자리에 arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음).
+    // 이름은 ASCII [A-Za-z_][A-Za-z0-9_]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 문법과 빠진
+    // 인자는 해석 때 검사한다(ResolveText).
+    // Fatal(계약 위반 — 모든 구성): pattern이 비어 있음, 인자 이름이 규칙에 맞지 않거나 겹침, Text
+    // 인자가 비어 있음, 인자가 MaxTextArguments를 넘음.
+    //
+    // 사용 예:
+    //   Text line = Text::Format(pattern, {{"Name", playerName}, {"Score", 120}});
+    static Text Format(const Text& pattern, Span<const TextArgument> arguments) noexcept;
+
+    // 중괄호 목록을 그대로 받는다(배열 크기를 목록에서 추론한다 — 표준 initializer_list를 쓰지 않는다).
+    template <usize Count>
+    static Text Format(const Text& pattern, const TextArgument (&arguments)[Count]) noexcept {
+        return Format(pattern, Span<const TextArgument>(arguments, Count));
+    }
+
+    // 같은 노드를 공유하는 사본이다(할당 없음). 비어 있는 Text의 사본은 비어 있다. 참조 수(64비트)
+    // 넘침은 Fatal이다. 노드가 프로세스 수명 문구 allocator에 있으므로 사본이 원본보다 오래 살아도
+    // 된다(지금 없어진 DeepClone 자리 — Docs/Design/Localization 4.7절).
+    Text Clone() const noexcept;
     void Reset() noexcept;
     bool IsValid() const noexcept;
 
     // 저장할 수 있는 형태와 내용을 out에 둔다(리플렉션 B9l). 비어 있음(기본 생성·Reset)은 Empty,
-    // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. Format·Integer 이력은
+    // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. Format·숫자 이력은
     // Unsupported이고 out은 그대로다. 할당하지 않는다. out.source는 이 Text의 노드를 빌린다(이
     // Text를 바꾸거나 해제하기 전까지 유효).
     //
@@ -85,28 +189,13 @@ public:
     //   if (auto got = text.TryGetPersistentForm(view); got) { /* view.form·view.source를 쓴다 */ }
     Result<void> TryGetPersistentForm(TextPersistentView& out) const noexcept;
 
-    // allocator로 노드를 모두 새로 만든 깊은 사본이다(리플렉션 B9l). Clone은 노드를 공유해 원래
-    // allocator가 마지막 노드 반환까지 살아 있어야 하지만, DeepClone의 결과는 이 Text와 그
-    // allocator에 의존하지 않는다 — 값을 다른 수명의 소유자에게 넘길 때(리플렉션 FieldValue 읽기,
-    // Registry 사이 값 복사) 쓴다. 비어 있는 Text는 비어 있는 Text를 돌려준다. 형태(Format·Integer
-    // 포함)는 그대로 복사하고 공유 노드는 공유를 풀어 각각 만든다. limits.maxDepth(root = 1)를 넘는
-    // 깊이나 limits.maxWork(노드 방문 + 복사 byte)를 넘는 작업은 CapacityExceeded(64 초과
-    // maxDepth는 InvalidArgument — ResolveText와 같다), 할당 실패는 그 오류다. 실패하면 만든 노드를
-    // 모두 반환하고 부분 결과를 돌려주지 않는다.
-    //
-    // 사용 예:
-    //   auto copy = text.DeepClone(registry.ObjectAllocator());
-    Result<Text> DeepClone(Allocator& allocator, TextResolveLimits limits = {}) const noexcept;
-
     // other와 이력 구조가 같은지 본다(값 같음 — Docs/Design/ChangeNotification.ko.md CN-D15, UE
     // FText::IdenticalTo의 깊은 비교와 같은 자리). 같은 노드를 공유하면 바로 같다. 아니면
-    // 형태(Invariant· Localized·Format·Integer)·원문 byte·ID·source revision을 비교하고, Format은
-    // 패턴과 인자(이름 byte· 값)를 순서대로 재귀 비교한다. 둘 다 비어 있으면 같고 하나만 비어
-    // 있으면 다르다. 같은 원문을 가진 Invariant와 Localized는 다르다(저장 형태가 다르다).
-    // limits.maxDepth(root = 1)나 limits.maxWork(노드 방문 + 비교 byte — DeepClone과 같은 단위)를
-    // 넘으면, 그리고 maxDepth가 64를 넘으면 다르다로 본다 (보수적 — 같은데 다르다고 하면 한 번 더
-    // 알릴 뿐이다). 할당하지 않는다. 노드는 불변이라 다른 스레드의 Clone·Reset과 함께 불러도
-    // 된다(같은 래퍼의 변경과는 동기화한다).
+    // 형태·원문 byte·ID·source revision을 비교하고, Format은 패턴과 인자(이름 byte·값)를 순서대로
+    // 재귀 비교한다. 둘 다 비어 있으면 같고 하나만 비어 있으면 다르다. 같은 원문을 가진 Invariant와
+    // Localized는 다르다(저장 형태가 다르다). limits.maxDepth(root = 1)나 limits.maxWork(노드 방문
+    // + 비교 byte)를 넘으면, 그리고 maxDepth가 64를 넘으면 다르다로 본다(보수적 — 같은데 다르다고
+    // 하면 한 번 더 알릴 뿐이다). 할당하지 않는다.
     //
     // 사용 예:
     //   if (!current.IsIdentical(next)) { /* 바뀌었다 */ }
@@ -125,10 +214,9 @@ struct TextResolveDiagnostics {
     uint64 staleTranslations = 0;
 };
 
+// 해석 결과다. value는 문구 allocator의 String이다.
 struct ResolvedText {
-    explicit ResolvedText(Allocator& allocator) noexcept : value(allocator) {
-    }
-
+    ResolvedText() noexcept;
     ResolvedText(ResolvedText&&) noexcept = default;
     ResolvedText& operator=(ResolvedText&&) noexcept = default;
     ResolvedText(const ResolvedText&) = delete;
@@ -138,16 +226,15 @@ struct ResolvedText {
     TextResolveDiagnostics diagnostics;
 };
 
-// 명시 snapshot의 culture만 사용한다. invalid snapshot은 번역 없음이며 localized 원문으로
-// fallback한다. id 누락은 missing, sourceRevision 불일치는 stale를 방문 횟수대로 센다. invariant는
-// 진단 없이 해석한다. 문법은 {name}, {{, }}만 허용한다. 불완전 brace/없는 이름은 InvalidArgument다.
-// 삽입 인자의 결과에 있는 brace는 다시 파싱하지 않는다. 결과 String은 입력/스냅샷과 독립 소유다.
-// maxDepth는 root=1, pattern/인자 방문마다 +1이며 64 초과 설정은 InvalidArgument다.
-// work는 노드 방문·원문/패턴 byte 검사·출력 byte·catalog/arg 후보 방문·arg 이름 비교 byte를
-// 누적한다. output은 각 중간/최종 String의 payload 한도다. budget 초과는 CapacityExceeded, OOM은
-// OutOfMemory다. 실패는 부분 결과를 반환하지 않는다. 입력 래퍼와 allocator는 호출 동안 유효해야
-// 한다.
+// text를 catalog의 언어로 푼 문자열이다. 명시 snapshot의 culture만 사용한다. invalid snapshot은
+// 번역 없음이며 localized 원문으로 fallback한다. id 누락은 missing, sourceRevision 불일치는 stale를
+// 방문 횟수대로 센다. invariant는 진단 없이 해석한다. 문법은 {name}, {{, }}만 허용한다. 불완전
+// brace/없는 이름은 InvalidArgument다. 삽입 인자의 결과에 있는 brace는 다시 파싱하지 않는다. 결과
+// String은 입력/스냅샷과 독립 소유다. maxDepth는 root=1, pattern/인자 방문마다 +1이며 64 초과
+// 설정은 InvalidArgument다. work는 노드 방문·원문/패턴 byte 검사·출력 byte·catalog/arg 후보
+// 방문·arg 이름 비교 byte를 누적한다. output은 각 중간/최종 String의 payload 한도다. budget 초과는
+// CapacityExceeded다. 실패는 부분 결과를 반환하지 않는다.
 ROCKS_LOCALIZATION_API Result<ResolvedText>
-ResolveText(Allocator&, const Text&, const CatalogSnapshot&, TextResolveLimits = {}) noexcept;
+ResolveText(const Text&, const CatalogSnapshot&, TextResolveLimits = {}) noexcept;
 
 } // namespace rocks

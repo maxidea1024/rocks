@@ -14,7 +14,7 @@ namespace rocks {
 // 사용 예(명령 하나):
 //   ProgressHub& hub = ProgressHub::Get();
 //   (void)hub.Initialize(allocator, {});
-//   auto title = Text::Invariant(allocator, "Cooking packages");
+//   Text title = Text::FromValue("Cooking packages");
 //   ProgressTaskDesc desc;
 //   desc.title = &title.Value();
 //   desc.cancel = ProgressCancel::UserCancellable;

@@ -1,5 +1,5 @@
 #include "LocalizationInternal.h"
-#include <Core/ScopeExit.h>
+#include <Core/Text/StringBuilder.h>
 
 namespace rocks::detail {
 
@@ -51,7 +51,7 @@ void ReleaseText(TextNode* node) noexcept {
 }
 
 bool IsArgumentName(StringView name) noexcept {
-    if (name.IsEmpty() || name.ByteCount() > 64) {
+    if (name.IsEmpty() || name.ByteCount() > MaxTextArgumentNameBytes) {
         return false;
     }
     for (usize index = 0; index < name.ByteCount(); ++index) {
@@ -70,7 +70,10 @@ bool IsArgumentName(StringView name) noexcept {
 namespace rocks {
 namespace {
 
-Result<detail::TextNode*> NewNode(Allocator& allocator, detail::TextKind kind) noexcept {
+// 노드 하나를 문구 allocator에 만든다. 기본 문구 allocator는 실패하면 Fatal이므로, 실패는 시험이
+// ScopedTextAllocatorOverride로 바꾼 동안에만 돌아온다.
+Result<detail::TextNode*> NewNode(detail::TextKind kind) noexcept {
+    Allocator& allocator = detail::CurrentTextAllocator();
     auto memory = allocator.Allocate(sizeof(detail::TextNode), alignof(detail::TextNode));
     if (!memory) {
         return Result<detail::TextNode*>::Failure(memory.Error());
@@ -83,13 +86,93 @@ Result<detail::TextNode*> NewNode(Allocator& allocator, detail::TextKind kind) n
 }
 
 Result<void> CheckSource(StringView source, TextCreateLimits limits) noexcept {
-    if (limits.maxSourceBytes > 16 * 1024 * 1024 || limits.maxArguments > 64) {
+    if (limits.maxSourceBytes > MaxTextSourceBytes || limits.maxArguments > MaxTextArguments) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
     if (source.ByteCount() > limits.maxSourceBytes) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
     return source.ValidateUtf8();
+}
+
+// 원문을 가진 노드를 만든다. source는 검사를 마친 값이다. 실패(시험 override 동안의 할당 실패)는
+// 그 오류다.
+Result<detail::TextNode*> NewSourceNode(detail::TextKind kind, StringView source) noexcept {
+    auto allocation = NewNode(kind);
+    if (!allocation) {
+        return allocation;
+    }
+
+    detail::TextNode* node = allocation.Value();
+    auto copied = node->source.TryAssign(source);
+    if (!copied) {
+        detail::ReleaseText(node);
+        return Result<detail::TextNode*>::Failure(copied.Error());
+    }
+
+    return Result<detail::TextNode*>::Success(node);
+}
+
+// 부호 없는 정수의 10진 표기를 buffer 끝에서부터 쓰고 시작 위치를 돌려준다.
+constexpr usize DecimalBufferBytes = 21;
+
+usize WriteDecimal(char (&buffer)[DecimalBufferBytes], uint64 magnitude, bool negative) noexcept {
+    usize offset = DecimalBufferBytes;
+    do {
+        buffer[--offset] = static_cast<char>('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude != 0);
+    if (negative) {
+        buffer[--offset] = '-';
+    }
+
+    return offset;
+}
+
+Result<detail::TextNode*> NewSignedNode(int64 value) noexcept {
+    char buffer[DecimalBufferBytes];
+    // 최소 음수에 직접 부호를 반전하지 않아 signed overflow를 피한다.
+    const uint64 magnitude =
+        value < 0 ? static_cast<uint64>(-(value + 1)) + 1 : static_cast<uint64>(value);
+    const usize offset = WriteDecimal(buffer, magnitude, value < 0);
+    auto created = NewSourceNode(detail::TextKind::Integer,
+                                 StringView(buffer + offset, DecimalBufferBytes - offset));
+    if (created) {
+        created.Value()->signedValue = value;
+    }
+
+    return created;
+}
+
+Result<detail::TextNode*> NewUnsignedNode(uint64 value) noexcept {
+    char buffer[DecimalBufferBytes];
+    const usize offset = WriteDecimal(buffer, value, false);
+    auto created = NewSourceNode(detail::TextKind::Integer,
+                                 StringView(buffer + offset, DecimalBufferBytes - offset));
+    if (created) {
+        created.Value()->unsignedValue = value;
+        created.Value()->isUnsigned = true;
+    }
+
+    return created;
+}
+
+// 실수 표기의 최대 byte 수다(StringBuilder 기본 실수 표기 — 최단 왕복 표기의 가장 긴 형태보다 넉넉함).
+constexpr usize RealTextBytes = 64;
+
+Result<detail::TextNode*> NewRealNode(double value) noexcept {
+    char storage[RealTextBytes];
+    FixedStringBuilder text{Span<char>(storage)};
+    if (auto formatted = text.TryAppendFormat("{}", value); !formatted) {
+        platform::Fatal("Text real argument could not be formatted");
+    }
+
+    auto created = NewSourceNode(detail::TextKind::Real, text.View());
+    if (created) {
+        created.Value()->realValue = value;
+    }
+
+    return created;
 }
 
 } // namespace
@@ -122,128 +205,138 @@ bool Text::IsValid() const noexcept {
     return node_ != nullptr;
 }
 
-Result<Text> Text::Clone() const noexcept {
+Text Text::Clone() const noexcept {
     if (!node_) {
-        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+        return Text();
     }
-    auto retained = detail::RetainText(node_);
-    if (!retained) {
-        return Result<Text>::Failure(retained.Error());
+
+    if (!detail::RetainText(node_)) {
+        platform::Fatal("Text reference count overflow");
     }
-    return Result<Text>::Success(Text(node_));
+
+    return Text(node_);
 }
 
-Result<Text> Text::Invariant(Allocator& allocator, StringView source,
+Text Text::FromValue(StringView value) noexcept {
+    if (value.ByteCount() > MaxTextSourceBytes) {
+        platform::Fatal("Text::FromValue received more than MaxTextSourceBytes");
+    }
+
+    if (!value.ValidateUtf8()) {
+        platform::Fatal("Text::FromValue received invalid UTF-8");
+    }
+
+    auto created = NewSourceNode(detail::TextKind::Invariant, value);
+    return created ? Text(created.Value()) : Text();
+}
+
+Result<Text> Text::Localized(TextId id, uint64 sourceRevision, StringView fallback,
                              TextCreateLimits limits) noexcept {
-    auto valid = CheckSource(source, limits);
-    if (!valid) {
-        return Result<Text>::Failure(valid.Error());
-    }
-    auto allocation = NewNode(allocator, detail::TextKind::Invariant);
-    if (!allocation) {
-        return Result<Text>::Failure(allocation.Error());
-    }
-    Text owned(allocation.Value());
-    auto copied = owned.node_->source.TryAssign(source);
-    if (!copied) {
-        return Result<Text>::Failure(copied.Error());
-    }
-    return Result<Text>::Success(Move(owned));
-}
-
-Result<Text> Text::Localized(Allocator& allocator, TextId id, uint64 sourceRevision,
-                             StringView fallback, TextCreateLimits limits) noexcept {
     if (id == TextId{} || sourceRevision == 0) {
         return Result<Text>::Failure(ErrorCode::InvalidArgument);
     }
-    auto created = Invariant(allocator, fallback, limits);
-    if (!created) {
-        return created;
+
+    auto valid = CheckSource(fallback, limits);
+    if (!valid) {
+        return Result<Text>::Failure(valid.Error());
     }
+
+    auto created = NewSourceNode(detail::TextKind::Localized, fallback);
+    if (!created) {
+        return Result<Text>::Failure(created.Error());
+    }
+
     // 아직 외부에 게시하지 않은 단독 소유 노드의 초기화만 변경한다.
-    created.Value().node_->kind = detail::TextKind::Localized;
-    created.Value().node_->id = id;
-    created.Value().node_->sourceRevision = sourceRevision;
-    return created;
+    created.Value()->id = id;
+    created.Value()->sourceRevision = sourceRevision;
+    return Result<Text>::Success(Text(created.Value()));
 }
 
-Result<Text> Text::Integer(Allocator& allocator, int64 value) noexcept {
-    char buffer[21];
-    usize offset = sizeof(buffer);
-    // 최소 음수에 직접 부호를 반전하지 않아 signed overflow를 피한다.
-    uint64 magnitude =
-        value < 0 ? static_cast<uint64>(-(value + 1)) + 1 : static_cast<uint64>(value);
-    do {
-        buffer[--offset] = static_cast<char>('0' + magnitude % 10);
-        magnitude /= 10;
-    } while (magnitude != 0);
-    if (value < 0) {
-        buffer[--offset] = '-';
-    }
-    auto created = Invariant(allocator, StringView(buffer + offset, sizeof(buffer) - offset));
-    if (!created) {
-        return created;
-    }
-
-    // 아직 외부에 게시하지 않은 단독 소유 노드다. 해석은 Invariant와 같고 저장할 수 있는 형태만
-    // 아니다(TryGetPersistentForm).
-    created.Value().node_->kind = detail::TextKind::Integer;
-    return created;
+Text Text::Integer(int64 value) noexcept {
+    auto created = NewSignedNode(value);
+    return created ? Text(created.Value()) : Text();
 }
 
-Result<Text> Text::Format(Allocator& allocator, const Text& pattern,
-                          Span<const TextArgument> arguments, TextCreateLimits limits) noexcept {
-    auto validLimits = CheckSource({}, limits);
-    if (!validLimits) {
-        return Result<Text>::Failure(validLimits.Error());
-    }
+Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexcept {
+    // 계약 검사(모든 구성에서 Fatal — Base/Compiler.h 규칙). 할당 전에 모두 본다.
     if (!pattern.node_) {
-        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+        platform::Fatal("Text::Format received an empty pattern");
     }
-    if (arguments.Size() > limits.maxArguments) {
-        return Result<Text>::Failure(ErrorCode::CapacityExceeded);
+
+    if (arguments.Size() > MaxTextArguments) {
+        platform::Fatal("Text::Format received more than MaxTextArguments arguments");
     }
+
     for (usize index = 0; index < arguments.Size(); ++index) {
-        if (!detail::IsArgumentName(arguments[index].name) || !arguments[index].value ||
-            !arguments[index].value->node_) {
-            return Result<Text>::Failure(ErrorCode::InvalidArgument);
+        const TextArgument& argument = arguments[index];
+        if (!detail::IsArgumentName(argument.name)) {
+            platform::Fatal("Text::Format received an invalid argument name");
         }
+
+        if (argument.value.kind_ == TextArgumentValue::Kind::Text &&
+            (!argument.value.text_ || !argument.value.text_->node_)) {
+            platform::Fatal("Text::Format received an empty Text argument");
+        }
+
         for (usize prior = 0; prior < index; ++prior) {
-            if (arguments[prior].name == arguments[index].name) {
-                return Result<Text>::Failure(ErrorCode::InvalidArgument);
+            if (arguments[prior].name == argument.name) {
+                platform::Fatal("Text::Format received a duplicate argument name");
             }
         }
     }
-    auto allocation = NewNode(allocator, detail::TextKind::Format);
+
+    auto allocation = NewNode(detail::TextKind::Format);
     if (!allocation) {
-        return Result<Text>::Failure(allocation.Error());
+        return Text();
     }
+
+    // owned가 노드 하나의 참조를 가진다. 중간 실패(시험 override의 할당 실패)는 owned 소멸로 이미
+    // 이어 붙인 자식까지 함께 반환한다.
     Text owned(allocation.Value());
-    auto retained = detail::RetainText(pattern.node_);
-    if (!retained) {
-        return Result<Text>::Failure(retained.Error());
+    if (!detail::RetainText(pattern.node_)) {
+        platform::Fatal("Text reference count overflow");
     }
+
     owned.node_->pattern = pattern.node_;
-    auto reserved = owned.node_->arguments.TryReserve(arguments.Size());
-    if (!reserved) {
-        return Result<Text>::Failure(reserved.Error());
+    if (!owned.node_->arguments.TryReserve(arguments.Size())) {
+        return Text();
     }
+
     for (usize index = 0; index < arguments.Size(); ++index) {
-        auto added = owned.node_->arguments.TryEmplaceBack(allocator);
+        const TextArgument& argument = arguments[index];
+        auto added = owned.node_->arguments.TryEmplaceBack(*owned.node_->allocator);
         if (!added) {
-            return Result<Text>::Failure(added.Error());
+            return Text();
         }
-        auto copied = added.Value()->name.TryAssign(arguments[index].name);
-        if (!copied) {
-            return Result<Text>::Failure(copied.Error());
+
+        if (!added.Value()->name.TryAssign(argument.name)) {
+            return Text();
         }
-        auto held = detail::RetainText(arguments[index].value->node_);
-        if (!held) {
-            return Result<Text>::Failure(held.Error());
+
+        detail::TextNode* value = nullptr;
+        if (argument.value.kind_ == TextArgumentValue::Kind::Text) {
+            if (!detail::RetainText(argument.value.text_->node_)) {
+                platform::Fatal("Text reference count overflow");
+            }
+
+            value = argument.value.text_->node_;
+        } else {
+            auto made = argument.value.kind_ == TextArgumentValue::Kind::SignedInteger
+                            ? NewSignedNode(argument.value.signed_)
+                        : argument.value.kind_ == TextArgumentValue::Kind::UnsignedInteger
+                            ? NewUnsignedNode(argument.value.unsigned_)
+                            : NewRealNode(argument.value.real_);
+            if (!made) {
+                return Text();
+            }
+
+            value = made.Value();
         }
-        added.Value()->value = arguments[index].value->node_;
+
+        added.Value()->value = value;
     }
-    return Result<Text>::Success(Move(owned));
+
+    return owned;
 }
 
 Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept {
@@ -263,6 +356,7 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
         return Result<void>::Success();
     case detail::TextKind::Format:
     case detail::TextKind::Integer:
+    case detail::TextKind::Real:
         break;
     }
 
@@ -271,8 +365,8 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
 
 namespace {
 
-// DeepClone의 예산이다(노드 방문 + 복사 byte — ResolveText의 work와 같은 단위).
-struct DeepCloneBudget {
+// IsIdentical의 예산이다(노드 방문 + 비교 byte — ResolveText의 work와 같은 단위).
+struct CompareBudget {
     uint32 maxDepth = 0;
     uint64 remaining = 0;
 
@@ -286,95 +380,10 @@ struct DeepCloneBudget {
     }
 };
 
-// node의 깊은 사본을 allocator로 만든다(돌려준 노드의 reference 하나를 호출자가 소유한다). 깊이는
-// maxDepth(64 이하)로 막히므로 재귀 깊이도 그만큼이다. 실패하면 만든 노드를 모두 반환한다.
-Result<detail::TextNode*> CloneNode(Allocator& allocator, const detail::TextNode& node,
-                                    uint32 depth, DeepCloneBudget& budget) noexcept {
-    if (depth > budget.maxDepth || !budget.Spend(1) ||
-        !budget.Spend(node.source.View().ByteCount())) {
-        return Result<detail::TextNode*>::Failure(ErrorCode::CapacityExceeded);
-    }
-
-    auto allocation = NewNode(allocator, node.kind);
-    if (!allocation) {
-        return allocation;
-    }
-
-    detail::TextNode* copy = allocation.Value();
-    auto release = MakeScopeExit([&copy]() noexcept { detail::ReleaseText(copy); });
-    copy->id = node.id;
-    copy->sourceRevision = node.sourceRevision;
-    if (auto copied = copy->source.TryAssign(node.source.View()); !copied) {
-        return Result<detail::TextNode*>::Failure(copied.Error());
-    }
-
-    if (node.pattern) {
-        auto pattern = CloneNode(allocator, *node.pattern, depth + 1, budget);
-        if (!pattern) {
-            return pattern;
-        }
-
-        copy->pattern = pattern.Value();
-    }
-
-    if (auto reserved = copy->arguments.TryReserve(node.arguments.Size()); !reserved) {
-        return Result<detail::TextNode*>::Failure(reserved.Error());
-    }
-
-    for (usize index = 0; index < node.arguments.Size(); ++index) {
-        const detail::TextArgumentData& argument = node.arguments[index];
-        if (!budget.Spend(argument.name.View().ByteCount())) {
-            return Result<detail::TextNode*>::Failure(ErrorCode::CapacityExceeded);
-        }
-
-        auto added = copy->arguments.TryEmplaceBack(allocator);
-        if (!added) {
-            return Result<detail::TextNode*>::Failure(added.Error());
-        }
-
-        if (auto named = added.Value()->name.TryAssign(argument.name.View()); !named) {
-            return Result<detail::TextNode*>::Failure(named.Error());
-        }
-
-        auto value = CloneNode(allocator, *argument.value, depth + 1, budget);
-        if (!value) {
-            return value;
-        }
-
-        added.Value()->value = value.Value();
-    }
-
-    detail::TextNode* result = copy;
-    copy = nullptr;
-    return Result<detail::TextNode*>::Success(result);
-}
-
-} // namespace
-
-Result<Text> Text::DeepClone(Allocator& allocator, TextResolveLimits limits) const noexcept {
-    if (limits.maxDepth > 64) {
-        return Result<Text>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (!node_) {
-        return Result<Text>::Success(Text());
-    }
-
-    DeepCloneBudget budget{limits.maxDepth, limits.maxWork};
-    auto cloned = CloneNode(allocator, *node_, 1, budget);
-    if (!cloned) {
-        return Result<Text>::Failure(cloned.Error());
-    }
-
-    return Result<Text>::Success(Text(cloned.Value()));
-}
-
-namespace {
-
-// 두 노드의 이력 구조가 같은지 본다(Text::IsIdentical). 예산은 DeepClone과 같은 단위이고, 넘으면
-// 다르다로 답한다. 깊이는 maxDepth(64 이하)로 막히므로 재귀 깊이도 그만큼이다.
+// 두 노드의 이력 구조가 같은지 본다(Text::IsIdentical). 예산을 넘으면 다르다로 답한다. 깊이는
+// maxDepth(64 이하)로 막히므로 재귀 깊이도 그만큼이다.
 bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint32 depth,
-              DeepCloneBudget& budget) noexcept {
+              CompareBudget& budget) noexcept {
     if (&left == &right) {
         return true;
     }
@@ -423,7 +432,7 @@ bool Text::IsIdentical(const Text& other, TextResolveLimits limits) const noexce
         return false;
     }
 
-    DeepCloneBudget budget{limits.maxDepth, limits.maxWork};
+    CompareBudget budget{limits.maxDepth, limits.maxWork};
     return SameNode(*node_, *other.node_, 1, budget);
 }
 

@@ -172,8 +172,8 @@ TEST(UiFramework_SectionHeaderPlacesLines) {
     auto header = SharedPtr<SectionHeader>::TryMake(allocator, allocator);
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     REQUIRE(header && label);
-    auto text = Text::Invariant(allocator, "Title");
-    REQUIRE(text && shaper->Shape(*label.Value(), text.Value(), TestFontSize));
+    Text text = Text::FromValue("Title");
+    REQUIRE(text.IsValid() && shaper->Shape(*label.Value(), text, TestFontSize));
     CHECK(header.Value()->Initialize({}).Error() == ErrorCode::InvalidArgument);
     REQUIRE(header.Value()->Initialize(label.Value()));
     CHECK(header.Value()->Initialize(label.Value()).Error() == ErrorCode::AlreadyExists);
@@ -265,8 +265,8 @@ TEST(UiFramework_InlineErrorTextCollapsesAndRollsOut) {
                                                    Platform{}, false);
     REQUIRE(box && box.Value()->Initialize("", TestFontSize));
     REQUIRE(box.Value()->SetErrorReporter(error.Value()));
-    auto message = Text::Invariant(bench.allocator, "Too long");
-    REQUIRE(message && box.Value()->SetError(message.Value()));
+    Text message = Text::FromValue("Too long");
+    REQUIRE(message.IsValid() && box.Value()->SetError(message));
     CHECK(error.Value()->Error() == "Too long" && box.Value()->ErrorMarker() == nullptr);
 }
 

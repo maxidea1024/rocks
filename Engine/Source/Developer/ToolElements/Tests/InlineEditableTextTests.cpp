@@ -103,14 +103,12 @@ struct InlineBench {
             .maximumLength = InlineTestMaximumLength,
             .doubleSelectDelay = delay,
             .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
-                [this](StringView value, Text& error) noexcept {
+                [](StringView value, Text& error) noexcept {
                     if (value != "bad") {
                         return true;
                     }
 
-                    if (auto made = Text::Invariant(allocator, "Name is not allowed")) {
-                        error = Move(made.Value());
-                    }
+                    error = Text::FromValue("Name is not allowed");
 
                     return false;
                 }),

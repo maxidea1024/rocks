@@ -35,15 +35,11 @@ void ChildFlush(ProgressJsonlWriter& jsonl) noexcept {
     (void)jsonl.Flush(0);
 }
 
-ProgressTaskHandle ChildBegin(Allocator& allocator, StringView title, ProgressTaskId parent,
+ProgressTaskHandle ChildBegin(StringView title, ProgressTaskId parent,
                               ProgressCancel cancel) noexcept {
-    auto text = Text::Invariant(allocator, title);
-    if (!text) {
-        return {};
-    }
-
+    Text text = Text::FromValue(title);
     ProgressTaskDesc desc;
-    desc.title = &text.Value();
+    desc.title = &text;
     desc.parent = parent;
     desc.cancel = cancel;
     auto task = ProgressHub::Get().Begin(desc);
@@ -79,7 +75,7 @@ int ProgressChildProbe(int argc, const char* const* argv) noexcept {
         }
 
         ProgressTaskHandle work =
-            ChildBegin(allocator, "Child work", NoProgressTask, ProgressCancel::UserCancellable);
+            ChildBegin("Child work", NoProgressTask, ProgressCancel::UserCancellable);
         ChildFlush(jsonl);
         ParentControlListener control;
         const bool listens =
@@ -114,7 +110,7 @@ int ProgressChildProbe(int argc, const char* const* argv) noexcept {
 
             counter.Value().Add(2);
             ProgressTaskHandle step =
-                ChildBegin(allocator, "Child step", work.Id(), ProgressCancel::NotCancellable);
+                ChildBegin("Child step", work.Id(), ProgressCancel::NotCancellable);
             ChildFlush(jsonl);
             (void)step.Finish(ProgressOutcome::Succeeded);
             counter.Value().Add(2);
@@ -147,7 +143,7 @@ struct Hub {
 
     ProgressTaskHandle Begin(StringView title,
                              ProgressCancel cancel = ProgressCancel::NotCancellable) noexcept {
-        return ChildBegin(allocator, title, NoProgressTask, cancel);
+        return ChildBegin(title, NoProgressTask, cancel);
     }
 };
 
@@ -226,7 +222,7 @@ TEST(Progress_ChildReaderMirrorsLines) {
         CHECK(!cook.cancellable);
         CHECK(snapshot.tasks[2].parent == cook.id);
         CHECK(snapshot.tasks[2].presentation == ProgressPresentation::Hidden);
-        auto message = ResolveText(hub.allocator, cook.taskMessage, CatalogSnapshot());
+        auto message = ResolveText(cook.taskMessage, CatalogSnapshot());
         REQUIRE(message);
         CHECK(message.Value().value.View() == StringView("Maps/Arena"));
     }
@@ -477,9 +473,8 @@ TEST(Progress_ChildProcessForcedTermination) {
 TEST(Progress_JsonlRoundTripKeepsComposition) {
     Hub hub;
     REQUIRE(hub.ready);
-    const auto text = [&hub](StringView source) noexcept {
-        auto made = Text::Invariant(hub.allocator, source);
-        return made ? Move(made.Value()) : Text();
+    const auto text = [](StringView source) noexcept {
+        return Text::FromValue(source);
     };
     const Text workTitle = text("Work");
     const Text partTitle = text("Part");
@@ -539,7 +534,7 @@ TEST(Progress_JsonlRoundTripKeepsComposition) {
 
     // 미러된 Work는 parent 아래의 "Work" 하위 작업이다.
     for (const ProgressTaskView& view : snapshot.tasks) {
-        auto title = ResolveText(hub.allocator, view.title, CatalogSnapshot());
+        auto title = ResolveText(view.title, CatalogSnapshot());
         if (title && title.Value().value.View() == StringView("Work") &&
             view.id != work.Value().Id()) {
             mirrored = view.fraction;

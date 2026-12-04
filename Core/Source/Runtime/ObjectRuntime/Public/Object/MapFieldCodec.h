@@ -151,7 +151,7 @@ Result<E> MakeParsedValue(Allocator& allocator, const ParsedValue& parsed) noexc
         return Result<E>::Success(Move(value));
     } else if constexpr (IsSameV<E, Text>) {
         // Text 값(리플렉션 B9l)은 allocator로 노드를 만든다.
-        return MakeParsedText(allocator, parsed);
+        return MakeParsedText(parsed);
     } else {
         return Result<E>::Success(ParsedScalarValue<E>(parsed));
     }

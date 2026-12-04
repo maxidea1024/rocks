@@ -81,8 +81,8 @@ Result<SharedPtr<Element>> MakeMarkdownSample(GalleryContext& context,
         markdown.SetSelectable(true);
         markdown.SetPlatform({.readClipboardText = &platform::ReadClipboardText,
                               .writeClipboardText = &platform::WriteClipboardText});
-        auto text = Text::Invariant(allocator, MarkdownSampleText);
-        ready = text ? markdown.SetMarkdown(text.Value()) : Result<void>::Failure(text.Error());
+        Text text = Text::FromValue(MarkdownSampleText);
+        ready = text ? markdown.SetMarkdown(text) : Result<void>::Failure(text.Error());
     }
 
     if (ready) {

@@ -104,8 +104,8 @@ Platform DesktopPlatform() noexcept {
 
 // 힌트 글자를 붙인다.
 Result<void> SetHint(GalleryContext& context, EditableText& editor, StringView hint) noexcept {
-    auto text = Text::Invariant(context.allocator, hint);
-    return text ? editor.SetHintText(text.Value()) : Result<void>::Failure(text.Error());
+    Text text = Text::FromValue(hint);
+    return text ? editor.SetHintText(text) : Result<void>::Failure(text.Error());
 }
 
 // 상자를 만들어 text로 시작한다.
@@ -198,7 +198,7 @@ Result<SharedPtr<CheckBox>> MakeStyledCheckBox(GalleryContext& context, const Ch
     if (result && !label.IsEmpty()) {
         auto text = MakeText(context, label);
         result =
-            text ? check.Value()->TryAddChild(text.Value()) : Result<void>::Failure(text.Error());
+            text ? check.Value()->TryAddChild(text) : Result<void>::Failure(text.Error());
     }
 
     if (!result) {
@@ -361,10 +361,10 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     // 오류 표지와 팝업(UE SPopupErrorText — 22.6절).
     {
         auto box = MakeBox(context, shaper, "Untitled", false);
-        auto message = Text::Invariant(allocator, "Name is already in use");
+        Text message = Text::FromValue("Name is already in use");
         if (status.Take(box) && status.Take(message)) {
             box.Value()->SetAutoOpenErrorPopup(false);
-            auto set = box.Value()->SetError(message.Value());
+            auto set = box.Value()->SetError(message);
             if (status.Take(set, "Editable Text Box (error)")) {
                 one("Editable Text Box (error)", "EditableTextBox::SetError",
                     Wide(context, box.Value(), EditWidth));

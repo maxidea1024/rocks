@@ -83,8 +83,8 @@ Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noex
     }
 
     if (ready) {
-        auto hint = Text::Invariant(allocator_, InputHint);
-        ready = hint ? input.Value()->Editor().SetHintText(hint.Value())
+        Text hint = Text::FromValue(InputHint);
+        ready = hint ? input.Value()->Editor().SetHintText(hint)
                      : Result<void>::Failure(hint.Error());
     }
 
