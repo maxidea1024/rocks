@@ -36,6 +36,12 @@ struct EngineHostOptions {
     bool graphicsValidation = false;
     // 창 모드의 시작 화면(스플래시)을 띄우지 않는다(`--no-splash`, Docs/Design/SplashScreen 4절).
     bool noSplash = false;
+    // 화면 capture PNG 경로다(`--capture <path>`, Docs/Design/Renderer 23.7절 RS0b4e — 창 렌더
+    // 경로와 frames가 있어야 한다). 상태 패널은 끄고, captureFrame 번째 프레임부터 매 프레임
+    // capture해 실행 뒤 마지막 것을 RGBA8 PNG로 쓴다(쓰지 못하면 실행 실패).
+    const char* capturePath = nullptr;
+    // 0이면 frames − 1번째 프레임이다(`--capture-frame N`).
+    rocks::uint64 captureFrame = 0;
 };
 
 // 헤드리스 엔진 실행이다(Docs/Design/LoggingSystem.ko.md 5.1절 — tick이 있는 엔진 호스트는 Async,

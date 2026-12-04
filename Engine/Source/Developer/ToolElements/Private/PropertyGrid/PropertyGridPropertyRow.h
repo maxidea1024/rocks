@@ -1,0 +1,90 @@
+#pragma once
+
+#include "PropertyGridRow.h"
+
+namespace rocks::ui {
+
+class CheckBox;
+class ExpanderArrow;
+class Frame;
+class HorizontalStack;
+class MenuAnchor;
+class PropertyGridRowIndent;
+class ResetToDefaultButton;
+class Splitter;
+
+// 속성 행이다(Docs/Design/UiToolkit 35.3절 — UE SDetailSingleItemRow). 묶음·속성·배열 머리·배열
+// 원소가 이 행이다: [들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때) → 이름 → 이름 뒤
+// 확장] | 값 칸 | 오른쪽 열(되돌리기). 세 칸은 행 전체를 차지하는 분할 막대이고(들여쓰기·체크
+// 상자는 이름 칸 안 — 깊이와 상관없이 열 경계가 같다, UE NameColumnBox) 열 나눔은 격자
+// 공유(PropertyGridColumns)다. 한 행 전체 공장이 있으면 이름·값 대신 그것이다. 편집 조건이 꺼졌거나
+// enabled가 거짓이면 이름·값을 비활성으로 둔다. 배열 머리는 값 칸에 "{n} Array
+// element(s)"·더하기·비우기, 원소는 이름 "Index [n]"과 값 뒤 원소 메뉴(Insert·Delete·Duplicate)를
+// 둔다.
+class ROCKS_TOOLELEMENTS_API PropertyGridPropertyRow final : public PropertyGridRow {
+    ROCKS_UI_ELEMENT(PropertyGridPropertyRow, PropertyGridRow)
+
+public:
+    explicit PropertyGridPropertyRow(Allocator& allocator) noexcept;
+
+    Result<void> Bind(PropertyGrid& grid, const PropertyGrid::Node& node,
+                      const TableItem& item) noexcept override;
+    void Unbind() noexcept override;
+    // 항목 상태(되돌리기 다름·편집 조건·활성·읽기 전용)만 다시 적용한다 — 값 칸은 그대로 둔다
+    // (PropertyGrid::UpdateItemStates).
+    Result<void> ApplyState(const PropertyGridItem& data) noexcept;
+    // 열 나눔이 바뀌었다(분할 막대를 다시 배치한다).
+    void ColumnsChanged() noexcept;
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Vec2 MeasureForWidth(float width) noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    AccessibleState GetAccessibleState() const noexcept override;
+    StringView DefaultAccessibleText() const noexcept override;
+
+    // 시험 접근자다.
+    Splitter* Columns() const noexcept;
+    ResetToDefaultButton* ResetButton() const noexcept;
+    CheckBox* EditCondition() const noexcept;
+    TextLabel* NameLabel() const noexcept;
+    Element* ValueElement() const noexcept;
+    // 값 칸(Enter·F2가 첫 초점을 찾는 곳)이다.
+    const SharedPtr<Element>& ValueReference() const noexcept;
+    Button* ArrayAddButton() const noexcept;
+    Button* ArrayClearButton() const noexcept;
+    MenuAnchor* ElementMenu() const noexcept;
+
+private:
+    // 들여쓰기 띠·펼침 화살표·편집 조건 체크 상자를 target에 붙인다(묶을 때마다 새로 만든다).
+    Result<void> AddLead(PropertyGrid& grid, const PropertyGridItem& data, const TableItem& item,
+                         HorizontalStack& target) noexcept;
+    Result<SharedPtr<Element>> MakeName(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
+    Result<SharedPtr<Element>> MakeValue(PropertyGrid& grid, const PropertyGridItem& item) noexcept;
+    Result<SharedPtr<Element>> MakeArrayHeaderValue(PropertyGrid& grid,
+                                                    const PropertyGridItem& item) noexcept;
+    Result<SharedPtr<Button>> MakeIconButton(PropertyGrid& grid, VectorImageKey icon,
+                                             StringView toolTip) noexcept;
+    Result<SharedPtr<Element>> MakeElementMenu(PropertyGrid& grid) noexcept;
+    Result<SharedPtr<Splitter>> MakeColumns(PropertyGrid& grid, const SharedPtr<Element>& name,
+                                            const SharedPtr<Element>& value,
+                                            const SharedPtr<Element>& right) noexcept;
+
+    SharedPtr<HorizontalStack> stack_;
+    SharedPtr<PropertyGridRowIndent> indent_;
+    SharedPtr<ExpanderArrow> arrow_;
+    SharedPtr<CheckBox> editCondition_;
+    SharedPtr<Splitter> columns_;
+    SharedPtr<ResetToDefaultButton> reset_;
+    SharedPtr<TextLabel> name_;
+    // 이름 칸 전체(기본 이름 레이블·원본 이름 공장·배열 원소 "Index [n]")다.
+    SharedPtr<Element> nameElement_;
+    SharedPtr<Element> value_;
+    SharedPtr<Button> arrayAdd_;
+    SharedPtr<Button> arrayClear_;
+    SharedPtr<MenuAnchor> elementMenu_;
+    String accessibleName_;
+    bool expanded_ = false;
+    bool hasChildren_ = false;
+};
+
+} // namespace rocks::ui

@@ -10,6 +10,14 @@ uint64 TableRowSource::ChildKey(uint64, uint32) const noexcept {
     return 0;
 }
 
+uint32 TableRowSource::RowKind(const TableItem&) const noexcept {
+    return 0;
+}
+
+Result<SharedPtr<Element>> TableRowSource::CreateRowOfKind(uint32, Allocator& allocator) noexcept {
+    return CreateRow(allocator);
+}
+
 void TableRowSource::SetRowSelected(Element&, TableItem, bool) noexcept {
 }
 

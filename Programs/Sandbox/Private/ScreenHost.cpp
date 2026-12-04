@@ -573,7 +573,35 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
 
     packet.inspectorLayer = inspectorLayer_;
     packet.inspectorMip = inspectorMip_;
-    if (!lane_.SubmitFrame(Move(ticket.Value()), Move(packet), &RenderScreen)) {
+    // 게임 월드 렌더 장면(RS0b4d): 캐시를 올리고 packet을 만든다. 제출 결과를 Commit한다(실패면
+    // 다음 프레임에 다시 싣는다).
+    bool scenesBuilt = false;
+    if (scenes_ != nullptr && sceneCaches_ != nullptr) {
+        sceneCaches_->Update();
+        scenes_->Update();
+        sceneCamera_ = camera;
+        RenderSceneFrame frame;
+        if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
+            packet.scenes = frame.packets;
+            packet.removedScenes = frame.removedScenes;
+            scenesBuilt = true;
+        } else {
+            scenes_->Commit(false);
+            if (!scenesWarned_) {
+                scenesWarned_ = true;
+                Log::Warning(LogSandboxScreen, "Render scene packets could not be built: {Error}",
+                             ErrorCodeName(built.Error()));
+            }
+        }
+    }
+
+    const bool submitted =
+        lane_.SubmitFrame(Move(ticket.Value()), Move(packet), &RenderScreen).IsOk();
+    if (scenesBuilt) {
+        scenes_->Commit(submitted);
+    }
+
+    if (!submitted) {
         failed_ = true;
         Log::Error(LogSandboxScreen, "A screen frame could not be submitted");
         return;
@@ -617,6 +645,23 @@ uint32 ScreenHost::PendingUploads() const noexcept {
     return count;
 }
 
+bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept {
+    (void)world;
+    const auto& host = *static_cast<const ScreenHost*>(user);
+    if (host.width_ == 0 || host.height_ == 0) {
+        return false;
+    }
+
+    out.id = render::ViewId{SlotHandle{0, 1}};
+    out.cameraLocation = host.sceneCamera_.location;
+    out.cameraRotation = host.sceneCamera_.rotation;
+    out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
+    out.nearPlane = ScreenNearPlane;
+    out.renderSize = IntVec2(static_cast<int32>(host.width_), static_cast<int32>(host.height_));
+    out.bufferSize = out.renderSize;
+    return true;
+}
+
 void ScreenHost::ProcessNotices() noexcept {
     if (!started_) {
         return;
@@ -629,6 +674,10 @@ void ScreenHost::ProcessNotices() noexcept {
 
     if (cache_ != nullptr) {
         (void)cache_->HandleNotices(notices_.View());
+    }
+
+    if (sceneCaches_ != nullptr) {
+        (void)sceneCaches_->HandleNotices(notices_.View());
     }
 
     for (const render::RenderNotice& notice : notices_) {
@@ -1021,7 +1070,21 @@ void ScreenHost::BlockFrames() noexcept {
 }
 
 Result<void> ScreenHost::WaitFramesIdle() noexcept {
-    return started_ ? lane_.WaitFramesIdle() : Result<void>::Success();
+    if (!started_) {
+        return Result<void>::Success();
+    }
+
+    if (auto idle = lane_.WaitFramesIdle(); !idle) {
+        return idle;
+    }
+
+    // 프레임이 멈췄다 — Renderer 장면 도우미를 닫는다(그 Retire는 다음 DrainRetires가 끝낸다).
+    if (auto posted = lane_.PostResource(ScenesClose{}, &CloseScenesOnLane); !posted) {
+        return posted;
+    }
+
+    auto marker = lane_.PostMarker();
+    return marker ? lane_.WaitMarker(marker.Value()) : Result<void>::Failure(marker.Error());
 }
 
 Result<uint64> ScreenHost::DrainRetires() noexcept {

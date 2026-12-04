@@ -16,7 +16,13 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Physics/PhysicsWorldSubsystem.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -372,9 +378,63 @@ public:
 };
 
 // 기본 맵: 원점의 PlayerStart 하나.
+// 시험 콘텐츠 정적 메시다(Programs/Sandbox/TestContent/Content/Meshes — rocks-43 교환 임포트).
+// 쿠킹에 없으면(엔진 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다.
+constexpr AssetId SandboxCubeMesh{Guid{0x47af4bbbfb354535ull, 0x956f52a01b8ca40aull}};
+constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff7ull}};
+
+// 정적 메시 액터 하나를 둔다(카메라 앞 — Renderer 23.7절 RS0b4d 화면 연결).
+Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at) noexcept {
+    // Static mobility라 메시는 스폰을 끝내기 전에 넣는다(지연 스폰 — 초기화 뒤에는 바꿀 수 없다).
+    auto actor = world.SpawnActorDeferred<StaticMeshActor>(SpawnParams::At(at));
+    if (!actor) {
+        return Result<void>::Failure(actor.Error());
+    }
+
+    auto root = world.With<StaticMeshActor>(actor.Value(), [](StaticMeshActor& value) noexcept {
+        return value.StaticMeshComponentHandle();
+    });
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    SystemAllocator allocator;
+    SoftObjectRef<StaticMesh> reference(allocator);
+    reference.asset = mesh;
+    auto set =
+        world.With<StaticMeshComponent>(root.Value(), [&](StaticMeshComponent& component) noexcept {
+            return component.SetStaticMesh(reference);
+        });
+    if (!set) {
+        (void)world.DestroyActor(actor.Value());
+        return set;
+    }
+
+    return world.FinishSpawning(actor.Value());
+}
+
+// 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(cube·바닥 plane).
 Result<void> PopulateMain(World& world, void*) noexcept {
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
-    return start ? Result<void>::Success() : Result<void>::Failure(start.Error());
+    if (!start) {
+        return Result<void>::Failure(start.Error());
+    }
+
+    constexpr double MeshDistance = 400.0;
+    // 바닥은 cube 아래(cube −50 cm)에 두되 100 cm 격자 경계는 피한다(경계 위면 격자 parity가
+    // 부동소수 오차로 뒤집혀 줄이 생긴다).
+    constexpr double FloorHeight = -60.0;
+    constexpr double FloorScale = 6.0;
+    Transform cube = Transform::Identity();
+    cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
+    Transform floor = Transform::Identity();
+    floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
+    floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
+    if (auto spawned = SpawnMesh(world, SandboxCubeMesh, cube); !spawned) {
+        return spawned;
+    }
+
+    return SpawnMesh(world, SandboxPlaneMesh, floor);
 }
 
 } // namespace
@@ -384,6 +444,9 @@ SandboxGame::SandboxGame() noexcept {
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
     worldSubsystems[3] = rocks::BodyMaterialResolverSubsystem::Type();
+    // 게임 월드 렌더 장면(Docs/Design/Renderer 23.7절 RS0b4d — 호스트가 연결을 붙이면 정적 메시를
+    // 그린다).
+    worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

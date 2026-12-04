@@ -76,6 +76,9 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartOverlay.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/FlameHighlight.h",
+        // 시험이 디테일 격자 행의 편집 조건·되돌리기 단추를 직접 누른다(UW4d3).
+        "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h",
+        "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h"
     ];
 

@@ -1,0 +1,119 @@
+## 6. 문구의 출처
+
+### 6.1 공용 문구
+
+여러 모듈이 같이 쓰는 UI 문구는 UiFramework가 상수로 준다. 같은 문구를 한 번만 번역한다.
+
+```cpp
+// Engine/Source/Runtime/UiFramework/Public/UiFramework/Text/CommonText.h
+namespace rocks::ui::CommonText {
+inline constexpr TextLiteral Ok = Loc("Common.Ok", "OK");
+inline constexpr TextLiteral Cancel = Loc("Common.Cancel", "Cancel");
+inline constexpr TextLiteral Apply = Loc("Common.Apply", "Apply");
+inline constexpr TextLiteral Close = Loc("Common.Close", "Close");
+inline constexpr TextLiteral Yes = Loc("Common.Yes", "Yes");
+inline constexpr TextLiteral No = Loc("Common.No", "No");
+}
+```
+
+- 처음 목록은 LZ2에서 ToolElements·UiFramework의 중복 원문으로 정한다.
+- 서로 다른 키가 같은 원문이고 그 원문이 `CommonText`에 있으면 `text-check`가 공용 상수를 쓰라고 경고한다.
+
+### 6.2 리플렉션 메타데이터
+
+```cpp
+ROCKS_PROPERTY(Edit, Category = "Stats", DisplayName = "Max Health", Help = "Health when spawned.")
+float maxHealth = 100.0f;
+
+ROCKS_ENUM()
+enum class AdditiveType : uint8 {
+    None = 0,
+    LocalSpace ROCKS_ENUMERATOR(DisplayName = "Local Space") = 1,
+};
+```
+
+- 쓰는 사람이 따로 할 일은 없다. `DisplayName`·`Help`·`Category`는 지금처럼 영어 문자열이다([UiToolkit](../UiToolkit/07-CorePrerequisites.ko.md) 7장 언어 규칙).
+- `DisplayName`·`Help`의 TextId = `DeriveGuid("Rocks.Text.Meta.v1", [TypeId, 항목 id(FieldId·FunctionId·enum 값), 종류])`. 안정 ID를 쓰므로 필드 이름을 바꿔도 번역이 남는다(UE는 경로 키 — UiToolkit 7장 52행).
+- `Category`는 필드마다가 아니라 **분류 이름마다** 하나다. `|`로 나눈 계층(`Rendering|Lighting`)의 각 경로(`Rendering`, `Rendering|Lighting`)가 항목이고, TextId = `DeriveGuid("Rocks.Text.Category.v1", [경로 문자열])`. 같은 분류 이름은 모든 타입에서 한 번만 번역한다.
+- 메타데이터 문구는 패턴이 아니다(노드의 패턴 표지가 꺼짐 — 4.4·5.2절). `{`가 든 도움말이 깨지지 않게 원문도 번역문도 글자 그대로다.
+- 에디터 빌드에만 있다. 인스펙터·노드 그래프·enum 선택기가 표시할 때 `Text`를 만들어 쓴다. 메타데이터 조회 API가 `Text`를 돌려주는 것은 LZ5에서 리플렉션 쪽과 맞춘다.
+- 수집은 `text-sync`가 리플렉션 등록부를 순회해 한다(7.3절). 생성 파일을 따로 두지 않는다. 번역 파일의 항목 키는 TextId이고, 사람이 읽는 경로(`AnimationClip.AdditiveType.LocalSpace.DisplayName`)는 문맥 필드다(이름을 바꿔도 항목이 유지된다).
+
+### 6.3 Sparks 스크립트
+
+```sparks
+func UpdateHud(hp: int, maxHp: int, coins: int, killer: Text) {
+    hpLabel.SetText(Loc("Hud.Hp", "HP {Current}/{Max}", Current: hp, Max: maxHp))
+    coinLabel.SetText(Loc("Hud.Coins", "{Count, plural, one {# coin} other {# coins}}", Count: coins))
+    deathLabel.SetText(Loc("Hud.KilledBy", "Killed by {Killer}", Killer: killer))
+    okButton.SetText(Loc("Hud.Ok", "OK", Note: "Pause menu button.", MaxChars: 8))
+}
+```
+
+- C++과 같은 규칙이다: 키 필수, 원문 리터럴, 서식 문법(5.2절). 인자는 Sparks의 이름 있는 인자(PascalCase 라벨 — SparksLanguage 3.1절)이고 원문의 `{Current}`와 글자 그대로 같아야 한다.
+- 번역자용 정보는 예약 라벨 `Note:`·`MaxChars:`다. 이 둘은 서식 인자 이름으로 쓸 수 없다.
+- 인자가 이름 있는 문법이므로 Sparks 컴파일러는 원문의 인자 이름·형식(숫자·Text)과 넘긴 인자를 **컴파일 때** 대조한다. 틀리면 컴파일 오류다(C++보다 한 단계 빠르다).
+- 지금 문법([Sparks 언어](../SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절)의 `Loc("Hud.Hp", Current: hp)` — 키만 받고 원문은 catalog에서 찾는 꼴 — 을 이 꼴로 바꾼다(LD6). SE-G3의 "컴파일러용 catalog 사전 내보내기"는 필요 없어진다(원문이 코드에 있다).
+- 컴파일러는 `Loc`의 키·원문을 상수로 내고, 스크립트 모듈을 읽을 때 런타임이 그 상수마다 보통 노드(코드 문구·패턴 표지, 참조 계수)를 만들어 모듈의 상수 표가 쥔다. intern하지 않는다(reload마다 쌓이지 않게 — 4.4절). Text는 상수 풀의 byte를 가리키지 않으므로, 스크립트를 다시 읽거나 내려도 다른 곳이 쥔 Text는 유효하고 마지막 참조가 사라질 때 노드가 해제된다.
+- 수집은 SparksCompiler의 "스크립트의 Loc 목록" API로 한다(LZ6).
+- 별도 문구 표 에셋(UE StringTable — STR 109–137행)은 두지 않는다.
+
+### 6.4 에셋의 Text 필드
+
+```cpp
+ROCKS_STRUCT()
+struct ItemDefinition {
+    ROCKS_PROPERTY(Edit, Category = "Display")
+    Text displayName = Loc("Item.DefaultName", "Unnamed Item");
+
+    ROCKS_PROPERTY(Edit, Category = "Display")
+    Text description;
+};
+```
+
+**값의 세 종류**
+
+| 종류 | 어떻게 생기나 | 영속 형태 | 번역 |
+|---|---|---|---|
+| 코드 문구 | 필드 기본값이 `Loc`, 또는 에디터에서 "코드 문구 고르기"로 고름(목록은 원문 언어 JSON5 — 7.1절) | CodeLiteral(키 참조 — 4.9절) | 코드 문구의 원문·번역을 그대로. 에셋 수집·재발급 대상 아님 |
+| 에셋 문구 | 에디터에서 입력 | Localized(무작위 Guid) | 에셋 문구 파일(7.1절) |
+| 번역 안 함 | 에디터에서 "번역하지 않음" 선택 | Invariant | 없음 |
+
+**에셋 문구의 id**
+
+- **발급**: 인스펙터의 Text 편집기가 값을 처음 확정할 때 무작위 Guid를 발급한다. sourceRevision은 4.3절과 같은 원문 파생 값이다.
+- **원문 편집**: 원문을 고쳐도 id는 그대로다(번역은 낡음 표시). 단 같은 에셋 안에 같은 id를 가진 다른 자리가 있으면(같은 에셋 안 복사로 생김) 고친 자리가 새 id를 받는다. 한 id에 원문 하나라는 규칙을 지키기 위해서다.
+- **재발급**: 에셋 복제(Duplicate·Save As), 다른 에셋으로 붙여 넣기, 다른 에셋의 Text 값 복사에서 새 Guid를 받는다. 복제본 번역이 원본과 엮이지 않게 하려는 것이다(UE가 패키지 namespace가 어긋나면 키를 다시 받는 것 — 1.4절 — 과 같은 효과). 클립보드는 출처 에셋 id를 함께 적고, 붙여 넣는 곳의 에셋 id와 다르면 재발급한다.
+- **재발급하지 않는 경우**: 같은 에셋 안 복사(같은 문구), Tryout을 위한 월드 복제, 실행 중 spawn·복제, undo·redo(값 그대로 되돌림). UE도 PIE 복제에서는 발급하지 않는다(`Runtime/Core/Private/Internationalization/TextHistory.cpp` 870행).
+- **Prefab**: 인스턴스는 원형의 Text를 그대로 물려받는다(같은 id). 인스턴스에서 덮어쓰면 그 인스턴스 값이 새 id를 받는다.
+- **외부 데이터에서 다시 임포트하는 에셋**(CSV·JSON에서 만드는 표 에셋의 행 등): 임포트마다 무작위 id를 받으면 번역을 잃는다. 이 경우 id = `DeriveGuid("Rocks.Text.Imported.v1", [에셋 id, 행 키, 필드 경로])`로 결정적으로 만든다. 어느 임포터가 이 규칙을 쓰는지는 그 임포터 설계가 정한다.
+- **검사**: 서로 다른 에셋에 같은 id가 있으면 원문이 같아도 오류다(탐색기·git으로 파일을 복사한 경우). `text-check`가 보고한다. `RocksCommandlet text-fix-ids`는 결정적으로 고른다: 같은 id를 가진 에셋을 경로 순으로 늘어놓고 첫 에셋은 그대로, 나머지에 새 id를 준다. 기본은 미리보기(바꿀 목록만 출력)이고 `--apply`로 저장한다. 다른 쪽을 남겨야 하면 `--keep <경로>`로 사람이 고른다.
+- **입력 검사**: 에셋 문구의 원문은 패턴이므로 인스펙터가 확정할 때 서식 문법을 검사한다(5.2절).
+- **원문 편집 잠금**: 인스펙터의 Text 편집기는 언제나 원문을 편집한다. 에디터 UI 언어나 게임 미리보기 언어(8.4절)가 원문 언어가 아니어도 편집 칸은 원문이고, 현재 언어의 번역은 옆에 읽기 전용으로 보인다. 번역이 원문으로 저장되는 실수를 막는다(UE도 미리보기 중 편집을 잠근다 — TLM 296–298행 주석).
+- 지금 [리플렉션 확장](../ReflectionExtensions.ko.md) 20절의 열린 문제(TextId 정체성: 복제 때 유지·재발급, 누가 발급하는가)를 이것으로 닫는다.
+- UI 위젯 에셋(WidgetAsset)의 버튼·레이블 문구도 Text 속성이므로 같은 규칙이다.
+
+### 6.5 언어별 에셋 교체
+
+문자열이 아닌 대상은 같은 에셋의 언어별 판으로 바꾼다. 참조하는 쪽(코드·레벨·위젯)은 원본 경로만 안다.
+
+```text
+Content/Audio/Dialogue/Intro_01                      원본(원문 언어 음성)
+Content/Localized/ko/Audio/Dialogue/Intro_01         한국어 판
+Content/Localized/ja/Audio/Dialogue/Intro_01         일본어 판
+Content/Textures/Signs/ShopSign                      글자가 그려진 간판
+Content/Localized/ko/Textures/Signs/ShopSign
+```
+
+| 대상 | 방식 |
+|---|---|
+| 대사 음성 | 언어별 판. 자막은 대사 에셋의 `Text` 필드. 길이가 언어마다 다르므로 자막·입 모양 타이밍은 음성 판을 따른다 |
+| 글자가 그려진 텍스처(간판, 로고, 타이틀 이미지) | 언어별 판 |
+| 글꼴 | 교체 대상은 아니다. 언어에 따라 대체 글꼴 우선순위가 바뀐다(`CompositeFont::SetCulture`). CJK 대체 글꼴은 UI 작업 끝에 한다(기존 결정) |
+
+- 에셋 시스템이 경로를 풀 때 현재 언어의 판이 있으면 그것을 읽는다. 찾는 순서는 언어 사슬(8.2절)과 같다(`ko-KR` → `ko` → 원본).
+- 언어별 판은 원본과 같은 에셋 형식이어야 한다. 다르면 쿠킹 오류다.
+- 빠진 판은 `text-check --assets`가 언어별 목록으로 보고한다(오류 아님 — 원본을 쓰는 것이 정상일 수 있다).
+- 쿠킹은 프로젝트에 지정한 언어의 판만 넣는다(7.6절).
+- **언어를 바꿀 때**: UE와 같이 경로 해석 cache만 새 언어로 다시 만들고, 이미 로드한 에셋은 다시 로드하지 않는다(`Runtime/CoreUObject/Private/Internationalization/PackageLocalizationCache.cpp` 377–395행). 바꾼 뒤 새로 로드하는 에셋(다음에 재생하는 대사, 다음 레벨)부터 새 판이다. 재생 중인 소리와 GPU에 올라간 텍스처를 바꾸지 않는다. 게임은 보통 언어를 메뉴에서 바꾸고 레벨을 다시 읽으므로 충분하다.
+- 폴더 이름 `Localized`는 UE `L10N`(1.4절)의 자리다. 마운트 지점(`/Game`·`/Engine`)마다 하나다. 에셋 시스템과의 연결(경로 해석기, 쿠킹)은 LZ5에서 [에셋 시스템](../AssetSystem/README.ko.md)과 맞춘다.
