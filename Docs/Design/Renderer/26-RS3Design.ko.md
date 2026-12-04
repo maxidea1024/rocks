@@ -61,6 +61,8 @@
 - 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 VS가 필요한 조건은 WPO, PS가 필요한 조건은 마스크(UE `SDR:625–633`, `MaterialShared.cpp:4886–4895` — **PDO는 쓰지 않는다**, 카메라 기준 PDO는 광원 view에 뜻이 없다).
 - CPU 참조 시험: 무작위 인스턴스·광원에서 판정 결과 ⊇ 볼륨-구 엄격 교차(빠진 caster 0).
 
+- **구현 세부(RS3a 2차)**: `MeshPass`에 `ShadowDepth`(4)·`ShadowMaterial`(5)를 더하고(MeshPassCount 6) 장면 그리기 항목 키는 Draw section마다 그림자 키 하나를 늘 만든다(머티리얼 그림자 판정 `ShadowDepthMaterialNeeded` = WPO ∨ 마스크 — 플래그와 무관해 키 캐시가 플래그 변경에 다시 만들 필요가 없다). caster 판정이 `RenderInstanceCastShadow`·`RenderInstanceVisible` 행만 넣는다. `Renderer::ApplyFrame`이 view 결과 뒤에 장면 그림자 프레임(`Renderer::Shadows()` — `ShadowFrame`: 우선순위 순 그림자 view, 그림자 view별 묶음 범위, atlas 통계, directional·local 계수)을 만든다(`RendererShadows.cpp`). 그림자 묶음의 인스턴스 번호도 `InstanceIndices` 안이다. 설정은 `RendererDesc::shadows`(`ShadowSettings`), 생략·강등·계수는 값이 바뀔 때 Warning 한 번이다. atlas 한 변의 장치 한도 clamp는 RS3b(GPU 쪽)다.
+
 ### 26.6 그림자 depth pass(RS3b)
 
 - **그래프 위치**: 장면마다 light grid 직후, 첫 base pass(Forward+ base·GBuffer) 앞이다 — prepass 켬이면 prepass → light grid → 그림자 → velocity → base, 끔이면 light grid → 그림자 → base(깊이 씀) → velocity. atlas는 장면마다 한 번 지운다(1.0).
