@@ -172,7 +172,7 @@ public abstract class TestsModule : ModuleRules
         // The level body tests save and read the reflection fixture's declared-subobject owner (Docs/Design/LevelPackage 3.1).
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
         // The level editor tests reuse the editor package set scenes of the AssetDatabase tests (Docs/Design/LevelPackage 3.2).
-        ["LevelAssetsEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves"],
+        ["LevelAssetsEditor"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "WorldTestFixtures"],
         ["Material"] = ["AssetTestFixtures", "ContentHashing"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],

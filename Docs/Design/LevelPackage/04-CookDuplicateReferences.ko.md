@@ -24,6 +24,7 @@
 - **배치 참조 행**: Prefab D22의 행은 인코딩이 만들고 참조 주체를 graph weak 값(`WeakObjectRef`)으로 담는다(6.11절). 쿠킹은 Strip 뒤 다시 인코딩하므로 번호가 그 인코딩에서 매겨지고, Strip이 뺀 주체의 행은 버린다. 쿠킹 시험(EditorOnly 노드 뒤의 배치 참조가 맞게 풀림)을 둔다.
 - **프리팹 배치**: 1차는 배치 기록을 그대로 둔다(Prefab D9 (a)). 배치의 `prefab` Soft 값은 `assetReferences`에 들어가 레벨과 함께 상주한다.
 - **PrimaryAsset**: 레벨은 `CookSettings`의 alwaysCook·PrimaryAsset 규칙(타입 `Level`)으로 쿠킹 대상이 된다. 다른 레벨로의 `softReferences`·`entityLevels`는 `cookSoftReferences` 규칙으로 따라간다.
+- **LP4a 구현**(2026-12-04): `LevelAssetsEditor/LevelCook.h` `LevelCookProcessor`(`RegisterLevelCookProcessor` — `LevelAsset`에 등록). 에디터 본문을 에디터 Registry의 타입·이름 pool을 쓰는 정책 없는 임시 Registry에 세 단계로 해석해 `EncodeLevelBody(Cooked)`로 다시 인코딩하고, Soft 쓰임을 쿠킹 색인으로 다시 분류해(`ClassifyLevelReferences`) Hard 대상은 쿠커 의존 열기(`CookDependencyOpener`)로 연 패키지의 객체로 `assetReferences`(import)에, Soft는 `softReferences`에 둔다. 없는 대상은 쿠킹 경고 `MissingDependency`(Required 쓰임이면 오류). `entityLevels`는 Cooked 본문에 남은 행만, 본문 bulk는 `CookChainedBulkSource`의 Sidecar 배치(sidecar 출력이 없으면 패키지 안). 쓰기는 에디터 객체 필드를 쿠킹 값과 이동으로 맞바꾸고 쓴 뒤 성공·실패 모두 되돌린다. 남은 몫(LP4b 이후): EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이), cookKey의 본문 타입 지문 입력, 쿠커 대상 걷기의 `WorldObjectSoftReference`, sidecar 무압축 비용 측정.
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 
