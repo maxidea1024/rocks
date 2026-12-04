@@ -40,6 +40,9 @@ public:
 
     // 견본 트리에 type 위젯을 만들고 붙잡는다.
     Result<ObjectHandle> Construct(TypeId type, StringView name) noexcept;
+    // 견본 트리에 type 위젯을 만든다(붙잡지 않는다 — 다른 객체가 참조하면 루트를 놓는다. 목록
+    // 항목은 목록이 강한 참조를 가진다).
+    Result<RootRef<Widget>> ConstructRoot(TypeId type, StringView name) noexcept;
     // 템플릿 인스턴스(화면)를 붙잡는다. 화면이 컨테이너에서 빠지면 Release로 놓는다.
     Result<void> Keep(RootRef<UserWidget>&& instance) noexcept;
     void Release(ObjectHandle instance) noexcept;

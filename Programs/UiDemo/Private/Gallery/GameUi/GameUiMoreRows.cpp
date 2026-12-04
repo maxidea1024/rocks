@@ -1,0 +1,441 @@
+#include "GameUiMoreRows.h"
+
+#include "GameUiParts.h"
+
+#include <Curves/CurveTypes.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiScreens/HardwareVisibilityWidget.generated.h>
+#include <UiWidget/Animation/WidgetAnimation.generated.h>
+#include <UiWidget/Controls/ProgressBarWidget.generated.h>
+#include <UiWidget/Controls/SliderWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
+
+namespace rocks::ui::gallery {
+
+namespace {
+
+// 장치 단추 글자와 장치별 안내 글이다(ScreenInputDevice 순서 — mask bit 1·2·4).
+constexpr StringView DeviceNames[ScreenInputDeviceCount] = {"Keyboard & Mouse", "Gamepad", "Touch"};
+constexpr TextLiteral DeviceHints[ScreenInputDeviceCount] = {
+    Loc("Gallery.GameUi.MouseHint", "Click to continue"),
+    Loc("Gallery.GameUi.GamepadHint", "Press A to continue"),
+    Loc("Gallery.GameUi.TouchHint", "Tap to continue")};
+constexpr StringView DeviceHintNames[ScreenInputDeviceCount] = {"MouseHint", "GamepadHint",
+                                                                "TouchHint"};
+// 객체 목록 칸·행 높이와 처음 항목 수다.
+constexpr Vec2 ObjectListSize{200, 110};
+constexpr float ObjectListRowHeight = 22.0f;
+constexpr uint32 ObjectListInitialItems = 8;
+// 값 바인딩 진행 막대·슬라이더 칸이다.
+constexpr Vec2 BoundBarSize{200, 16};
+constexpr Vec2 ModelSliderSize{160, 20};
+// 애니메이션 칸이다(값은 GameUiMoreRows.h).
+constexpr Vec2 AnimationPanelSize{200, 40};
+
+// 목록 항목 객체(글자 위젯) 하나를 더한다. reveal이면 고르고 보이게 한다(목록 Element가 있을 때 —
+// 만들기 전 고르기·스크롤은 NotReady다).
+Result<void> AddListItem(GalleryContext& context, GameUiSample& sample, bool reveal) noexcept {
+    GalleryWidgetHost& host = sample.host;
+    StringBuilder<> name(context.allocator);
+    StringBuilder<> text(context.allocator);
+    const uint32 serial = ++sample.itemSerial;
+    auto made = name.TryAppendFormat("Item{}", serial);
+    if (made) {
+        made = text.TryAppendFormat("Item {}", serial);
+    }
+
+    // 항목은 목록이 강하게 참조한다 — 만든 루트는 이 함수가 끝나면 놓는다(지운 항목은 회수된다).
+    auto item = made ? MakeGameUiLabelRoot(host, name.View(), Text::FromValue(text.View()))
+                     : Result<RootRef<Widget>>::Failure(made.Error());
+    if (!item) {
+        return Result<void>::Failure(item.Error());
+    }
+
+    const ObjectHandle handle = item.Value().Handle();
+    return host.Edit<ListViewWidget>(sample.objectList, [&](ListViewWidget& list) noexcept {
+        auto added = list.AddItem(host.Objects(), handle);
+        if (!reveal) {
+            return added;
+        }
+
+        if (added) {
+            added = list.SetSelectedItem(handle);
+        }
+
+        if (added) {
+            added = list.ScrollObjectIntoView(handle);
+        }
+
+        return added;
+    });
+}
+
+// 입력 장치별 보이기(HardwareVisibilityWidget — UE CommonUI UCommonHardwareVisibilityBorder).
+void AddDeviceRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
+                  BuildStatus& status) noexcept {
+    GalleryWidgetHost& host = sample.host;
+    ObjectRegistry& objects = host.Objects();
+    auto state = SharedPtr<ScreenDeviceState>::TryMake(context.allocator, context.allocator,
+                                                       ScreenInputDevice::KeyboardMouse);
+    if (!status.Take(state, "Game UI device state")) {
+        return;
+    }
+
+    sample.deviceState = state.Value();
+    GameUiSample* self = &sample;
+    SharedPtr<Element> parts[ScreenInputDeviceCount * 2];
+    for (uint8 device = 0; device < ScreenInputDeviceCount; ++device) {
+        auto hint =
+            host.Construct(GeneratedType<HardwareVisibilityWidget>::Id(), DeviceHintNames[device]);
+        StringBuilder<> labelName(context.allocator);
+        auto named = labelName.TryAppendFormat("{}Text", DeviceHintNames[device]);
+        auto label = hint && named
+                         ? MakeGameUiLabel(host, labelName.View(), DeviceHints[device])
+                         : Result<ObjectHandle>::Failure(!hint ? hint.Error() : named.Error());
+        if (!status.Take(label, "Game UI device hint")) {
+            return;
+        }
+
+        auto built = host.Edit<HardwareVisibilityWidget>(
+            hint.Value(), [&](HardwareVisibilityWidget& visible) noexcept {
+                auto set = visible.SetContent(objects, label.Value());
+                if (set) {
+                    set = visible.SetDeviceMask(static_cast<uint8>(1u << device));
+                }
+
+                if (set) {
+                    set = visible.SetDeviceState(sample.deviceState);
+                }
+
+                return set;
+            });
+        auto element =
+            built ? host.Take(hint.Value()) : Result<SharedPtr<Element>>::Failure(built.Error());
+        auto button = MakeTextButton(context, DeviceNames[device], DefaultButtonStyle());
+        if (!status.Take(element, "Game UI device hint element") || !status.Take(button)) {
+            return;
+        }
+
+        sample.deviceHints[device] = element.Value();
+        sample.deviceButtons[device] = button.Value();
+        const auto chosen = static_cast<ScreenInputDevice>(device);
+        sample.deviceButtons[device]->SetOnClicked(Delegate<void()>::CreateLambda(
+            [self, chosen]() noexcept { self->deviceState->SetDevice(chosen); }));
+        parts[device] = sample.deviceButtons[device];
+        parts[ScreenInputDeviceCount + device] = sample.deviceHints[device];
+    }
+
+    rows.AddRow("Hardware Visibility", "HardwareVisibilityWidget + ScreenDeviceState::SetDevice",
+                parts);
+}
+
+// 객체 목록(ListViewWidget + Object 항목 — UE UListView).
+void AddObjectListRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
+                      BuildStatus& status) noexcept {
+    GalleryWidgetHost& host = sample.host;
+    ObjectRegistry& objects = host.Objects();
+    GameUiSample* self = &sample;
+    GalleryContext* ctx = &context;
+    auto list = host.Construct(GeneratedType<ListViewWidget>::Id(), "ObjectList");
+    if (!status.Take(list, "Game UI object list")) {
+        return;
+    }
+
+    sample.objectList = list.Value();
+    auto built = host.Edit<ListViewWidget>(sample.objectList, [&](ListViewWidget& view) noexcept {
+        auto ready = view.SetRowHeight(ObjectListRowHeight);
+        if (!ready) {
+            return ready;
+        }
+
+        // 행은 글자 레이블이고, 묶을 때 항목 객체(글자 위젯)의 글자를 보인다.
+        return view.UseObjectItems(
+            objects,
+            ListViewWidget::CreateEntry::CreateLambda(
+                [ctx](Allocator&) noexcept -> Result<SharedPtr<Element>> {
+                    auto label = MakeText(*ctx, {});
+                    if (!label) {
+                        return Result<SharedPtr<Element>>::Failure(label.Error());
+                    }
+
+                    return Result<SharedPtr<Element>>::Success(label.Value());
+                }),
+            ListViewWidget::BindEntry::CreateLambda(
+                [self](Element& row, ObjectHandle item) noexcept {
+                    // 항목 Text를 그대로 shaping한다(번역·서식 Text도 — 원문을 꺼내지 않는다).
+                    return self->host.Edit<TextLabelWidget>(
+                        item, [&](TextLabelWidget& widget) noexcept {
+                            return self->host.Shaper()->Shape(StaticElementCast<TextLabel>(row),
+                                                              widget.GetText(), NormalFontSize);
+                        });
+                }));
+    });
+    for (uint32 i = 0; built && i < ObjectListInitialItems; ++i) {
+        built = AddListItem(context, sample, false);
+    }
+
+    auto element =
+        built ? host.Take(sample.objectList) : Result<SharedPtr<Element>>::Failure(built.Error());
+    auto panel = element ? MakeGameUiPanel(context, element.Value(), ObjectListSize)
+                         : Result<SharedPtr<Element>>::Failure(element.Error());
+    auto add = MakeTextButton(context, "Add Item", DefaultButtonStyle());
+    auto remove = MakeTextButton(context, "Remove Last", DefaultButtonStyle());
+    auto bar = SharedPtr<CheckBox>::TryMake(context.allocator, context.allocator);
+    auto barLabel = MakeText(context, "Show Scroll Bar");
+    if (!status.Take(panel, "Game UI object list panel") || !status.Take(add) ||
+        !status.Take(remove) || !status.Take(bar) || !status.Take(barLabel)) {
+        return;
+    }
+
+    auto checked = bar.Value()->SetState(CheckState::Checked);
+    if (checked) {
+        checked = bar.Value()->TryAddChild(barLabel.Value());
+    }
+
+    if (!status.Take(checked, "Game UI object list scroll bar")) {
+        return;
+    }
+
+    sample.addItem = add.Value();
+    sample.removeItem = remove.Value();
+    sample.listBar = bar.Value();
+    sample.addItem->SetOnClicked(Delegate<void()>::CreateLambda([ctx, self]() noexcept {
+        WarnGameUiFailure(AddListItem(*ctx, *self, true), "add a list item");
+    }));
+    sample.removeItem->SetOnClicked(Delegate<void()>::CreateLambda([self]() noexcept {
+        WarnGameUiFailure(
+            self->host.Edit<ListViewWidget>(self->objectList,
+                                            [self](ListViewWidget& list) noexcept {
+                                                const Span<const ObjectHandle> items = list.Items();
+                                                if (items.IsEmpty()) {
+                                                    return Result<void>::Success();
+                                                }
+
+                                                return list.RemoveItem(self->host.Objects(),
+                                                                       items[items.Size() - 1]);
+                                            }),
+            "remove a list item");
+    }));
+    // 목록 막대 보이기(38.6 11번 위젯 속성)다.
+    sample.listBar->SetOnChanged(
+        Delegate<void(CheckState)>::CreateLambda([self](CheckState state) noexcept {
+            WarnGameUiFailure(self->host.Edit<ListViewWidget>(
+                                  self->objectList,
+                                  [state](ListViewWidget& list) noexcept {
+                                      list.SetShowScrollbar(state == CheckState::Checked);
+                                      return Result<void>::Success();
+                                  }),
+                              "change the list scroll bar");
+        }));
+    const SharedPtr<Element> parts[] = {panel.Value(), sample.addItem, sample.removeItem,
+                                        sample.listBar};
+    rows.AddRow("Object List", "ListViewWidget::UseObjectItems", parts);
+}
+
+// 값 바인딩(WidgetFieldBindings — UE UMG MVVM): 모델(슬라이더 위젯의 "value")이 바뀌면 묶인
+// 진행 막대가 따라온다.
+void AddBindingRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
+                   BuildStatus& status) noexcept {
+    GalleryWidgetHost& host = sample.host;
+    GameUiSample* self = &sample;
+    auto model = host.Construct(GeneratedType<SliderWidget>::Id(), "Model");
+    auto progress = host.Construct(GeneratedType<ProgressBarWidget>::Id(), "BoundProgress");
+    auto bindings = UniquePtr<WidgetFieldBindings>::TryMake(context.allocator, host.Objects());
+    auto slider = SharedPtr<Slider>::TryMake(context.allocator, context.allocator);
+    if (!status.Take(model, "Game UI model") || !status.Take(progress) || !status.Take(bindings) ||
+        !status.Take(slider)) {
+        return;
+    }
+
+    sample.model = model.Value();
+    sample.boundProgress = progress.Value();
+    sample.bindings = Move(bindings.Value());
+    sample.modelSlider = slider.Value();
+    auto bound = sample.bindings->Bind(sample.model, "value", sample.boundProgress,
+                                       WidgetSetter(&ProgressBarWidget::SetValue));
+    auto element = bound ? host.Take(sample.boundProgress)
+                         : Result<SharedPtr<Element>>::Failure(bound.Error());
+    auto bar = element ? Sized(context, element.Value(), BoundBarSize)
+                       : Result<SharedPtr<Element>>::Failure(element.Error());
+    auto sized = Sized(context, sample.modelSlider, ModelSliderSize);
+    if (!status.Take(bar, "Game UI bound progress") || !status.Take(sized)) {
+        return;
+    }
+
+    // 모델의 네이티브 setter로 바꾼 뒤 필드를 알린다(WidgetFieldBindings::NotifyNamed).
+    sample.modelSlider->SetOnChanged(
+        Delegate<void(float)>::CreateLambda([self](float value) noexcept {
+            auto written =
+                self->host.Edit<SliderWidget>(self->model, [value](SliderWidget& slider) noexcept {
+                    return slider.SetValue(value);
+                });
+            if (written) {
+                written = self->bindings->NotifyNamed(self->model, "value");
+            }
+
+            WarnGameUiFailure(written, "update the bound model");
+        }));
+    const SharedPtr<Element> parts[] = {sized.Value(), bar.Value()};
+    rows.AddRow("Value Binding", "WidgetFieldBindings::Bind + NotifyNamed", parts);
+}
+
+// 애니메이션을 mode로 재생한다. 이전 재생은 StopAllAnimations로 끝낸다(핸들을 놓아도 UserWidget이
+// 끝까지 소유한다 — UserWidgetAnimation.h). 새 재생 핸들은 self-test가 상태를 본다.
+Result<void> PlayAnimation(GameUiSample& sample, WidgetAnimationMode mode) noexcept {
+    GalleryWidgetHost& host = sample.host;
+    return host.Edit<UserWidget>(sample.animated, [&](UserWidget& owner) noexcept {
+        return host.Edit<WidgetAnimation>(
+            sample.animation.Handle(), [&](WidgetAnimation& clip) noexcept {
+                owner.StopAllAnimations();
+                auto played = owner.PlayAnimation(host.Objects(), clip, {.mode = mode});
+                if (!played) {
+                    return Result<void>::Failure(played.Error());
+                }
+
+                sample.player = played.Value();
+                return Result<void>::Success();
+            });
+    });
+}
+
+// UserWidget 애니메이션(UE UWidgetAnimation): 자기 불투명도와 글자 이동 트랙.
+void AddAnimationRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
+                     BuildStatus& status) noexcept {
+    GalleryWidgetHost& host = sample.host;
+    ObjectRegistry& objects = host.Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    GameUiSample* self = &sample;
+    auto user = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+    auto clip = objects.NewObject<WidgetAnimation>(access, GeneratedType<WidgetAnimation>::Id());
+    if (!status.Take(user, "Game UI animated widget") || !status.Take(clip)) {
+        return;
+    }
+
+    sample.animated = user.Value().Handle();
+    sample.animation = Move(clip.Value());
+    auto kept = host.Keep(Move(user.Value()));
+    ObjectHandle tree{};
+    if (kept) {
+        kept = host.Edit<UserWidget>(sample.animated, [&](UserWidget& widget) noexcept {
+            auto ready = widget.Initialize(objects);
+            tree = widget.Tree();
+            return ready;
+        });
+    }
+
+    if (kept) {
+        kept = host.ShareShaper(sample.animated);
+    }
+
+    Guid labelId{};
+    if (kept) {
+        kept = host.Edit<WidgetTree>(tree, [&](WidgetTree& widgets) noexcept {
+            auto label =
+                widgets.ConstructWidget(objects, GeneratedType<TextLabelWidget>::Id(), "Animated");
+            if (!label) {
+                return Result<void>::Failure(label.Error());
+            }
+
+            sample.animatedLabel = label.Value().Handle();
+            auto set = host.Edit<TextLabelWidget>(
+                sample.animatedLabel, [&](TextLabelWidget& widget) noexcept {
+                    labelId = widget.StableId();
+                    return widget.SetText(Loc("Gallery.GameUi.Animated", "Animated"));
+                });
+            if (!set) {
+                return set;
+            }
+
+            return widgets.SetRoot(objects, sample.animatedLabel);
+        });
+    }
+
+    TangentCurve opacity(context.allocator);
+    TangentCurve travel(context.allocator);
+    // 키마다 실제 오류를 넘긴다.
+    const auto key = [&kept](TangentCurve& curve, float time, float value) noexcept {
+        if (!kept) {
+            return;
+        }
+
+        auto added = curve.TryAddKey(time, value);
+        if (!added) {
+            kept = Result<void>::Failure(added.Error());
+        }
+    };
+    key(opacity, 0, GameUiAnimationStartOpacity);
+    key(opacity, GameUiAnimationSeconds, GameUiAnimationEndOpacity);
+    key(travel, 0, 0);
+    key(travel, GameUiAnimationSeconds, GameUiAnimationTravel);
+
+    if (kept) {
+        kept = host.Edit<WidgetAnimation>(
+            sample.animation.Handle(), [&](WidgetAnimation& animation) noexcept {
+                auto set = animation.SetDuration(GameUiAnimationSeconds);
+                if (set) {
+                    set = animation.SetTrack({}, WidgetAnimationChannel::Opacity, opacity);
+                }
+
+                if (set) {
+                    set = animation.SetTrack(labelId, WidgetAnimationChannel::TranslationX, travel);
+                }
+
+                return set;
+            });
+    }
+
+    auto element =
+        kept ? host.Take(sample.animated) : Result<SharedPtr<Element>>::Failure(kept.Error());
+    auto panel = element ? MakeGameUiPanel(context, element.Value(), AnimationPanelSize)
+                         : Result<SharedPtr<Element>>::Failure(element.Error());
+    auto forward = MakeTextButton(context, "Play", DefaultButtonStyle());
+    auto reverse = MakeTextButton(context, "Reverse", DefaultButtonStyle());
+    auto pingPong = MakeTextButton(context, "Ping Pong", DefaultButtonStyle());
+    if (!status.Take(panel, "Game UI animation panel") || !status.Take(forward) ||
+        !status.Take(reverse) || !status.Take(pingPong)) {
+        return;
+    }
+
+    sample.playForward = forward.Value();
+    sample.playReverse = reverse.Value();
+    sample.playPingPong = pingPong.Value();
+    sample.playForward->SetOnClicked(Delegate<void()>::CreateLambda([self]() noexcept {
+        WarnGameUiFailure(PlayAnimation(*self, WidgetAnimationMode::Forward), "play forward");
+    }));
+    sample.playReverse->SetOnClicked(Delegate<void()>::CreateLambda([self]() noexcept {
+        WarnGameUiFailure(PlayAnimation(*self, WidgetAnimationMode::Reverse), "play in reverse");
+    }));
+    sample.playPingPong->SetOnClicked(Delegate<void()>::CreateLambda([self]() noexcept {
+        WarnGameUiFailure(PlayAnimation(*self, WidgetAnimationMode::PingPong), "play ping pong");
+    }));
+    const SharedPtr<Element> parts[] = {panel.Value(), sample.playForward, sample.playReverse,
+                                        sample.playPingPong};
+    rows.AddRow("Widget Animation", "UserWidget::PlayAnimation", parts);
+}
+
+} // namespace
+
+void AddGameUiMoreRows(GalleryContext& context, GameUiSample& sample, GalleryGrid& rows,
+                       BuildStatus& status) noexcept {
+    AddDeviceRow(context, sample, rows, status);
+    if (status.Ok()) {
+        AddObjectListRow(context, sample, rows, status);
+    }
+
+    if (status.Ok()) {
+        AddBindingRow(context, sample, rows, status);
+    }
+
+    if (status.Ok()) {
+        AddAnimationRow(context, sample, rows, status);
+    }
+}
+
+} // namespace rocks::ui::gallery

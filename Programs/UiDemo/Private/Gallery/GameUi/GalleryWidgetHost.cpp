@@ -92,26 +92,41 @@ const SharedPtr<TextShaper>& GalleryWidgetHost::Shaper() const noexcept {
     return shaper_;
 }
 
-Result<ObjectHandle> GalleryWidgetHost::Construct(TypeId type, StringView name) noexcept {
+Result<RootRef<Widget>> GalleryWidgetHost::ConstructRoot(TypeId type, StringView name) noexcept {
     if (!initialized_) {
-        return Result<ObjectHandle>::Failure(ErrorCode::NotReady);
+        return Result<RootRef<Widget>>::Failure(ErrorCode::NotReady);
     }
 
-    ObjectHandle made{};
+    RootRef<Widget> made;
     auto built = Edit<WidgetTree>(tree_.Handle(), [&](WidgetTree& widgets) noexcept {
         auto widget = widgets.ConstructWidget(*objects_, type, name);
         if (!widget) {
             return Result<void>::Failure(widget.Error());
         }
 
-        made = widget.Value().Handle();
-        return widgets_.TryPushBack(Move(widget.Value()));
+        made = Move(widget.Value());
+        return Result<void>::Success();
     });
     if (!built) {
-        return Result<ObjectHandle>::Failure(built.Error());
+        return Result<RootRef<Widget>>::Failure(built.Error());
     }
 
-    return Result<ObjectHandle>::Success(made);
+    return Result<RootRef<Widget>>::Success(Move(made));
+}
+
+Result<ObjectHandle> GalleryWidgetHost::Construct(TypeId type, StringView name) noexcept {
+    auto made = ConstructRoot(type, name);
+    if (!made) {
+        return Result<ObjectHandle>::Failure(made.Error());
+    }
+
+    const ObjectHandle handle = made.Value().Handle();
+    auto kept = widgets_.TryPushBack(Move(made.Value()));
+    if (!kept) {
+        return Result<ObjectHandle>::Failure(kept.Error());
+    }
+
+    return Result<ObjectHandle>::Success(handle);
 }
 
 Result<void> GalleryWidgetHost::Keep(RootRef<UserWidget>&& instance) noexcept {

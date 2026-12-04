@@ -6,7 +6,12 @@
 #include "../GalleryParts.h"
 
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/Slider.h>
 #include <UiScreens/ScreenContainer.h>
+#include <UiScreens/ScreenDeviceState.h>
+#include <UiWidget/Animation/UserWidgetAnimation.h>
+#include <UiWidget/Animation/WidgetAnimation.h>
+#include <UiWidget/Binding/WidgetFieldBindings.h>
 #include <UiWidget/Core/WidgetTemplate.h>
 
 namespace rocks::ui::gallery {
@@ -46,6 +51,26 @@ struct GameUiSample {
     ObjectHandle safeZone{};
     SharedPtr<Element> safeZoneElement;
     SharedPtr<Element> safeContent;
+    // GL1d(39.7절) — 입력 장치별 보이기·객체 목록·값 바인딩·UserWidget 애니메이션이다.
+    SharedPtr<ScreenDeviceState> deviceState;
+    SharedPtr<Button> deviceButtons[ScreenInputDeviceCount];
+    SharedPtr<Element> deviceHints[ScreenInputDeviceCount];
+    ObjectHandle objectList{};
+    SharedPtr<Button> addItem;
+    SharedPtr<Button> removeItem;
+    SharedPtr<CheckBox> listBar;
+    uint32 itemSerial = 0;
+    UniquePtr<WidgetFieldBindings> bindings;
+    ObjectHandle model{};
+    ObjectHandle boundProgress{};
+    SharedPtr<Slider> modelSlider;
+    ObjectHandle animated{};
+    ObjectHandle animatedLabel{};
+    RootRef<WidgetAnimation> animation;
+    SharedPtr<UserWidgetAnimation> player;
+    SharedPtr<Button> playForward;
+    SharedPtr<Button> playReverse;
+    SharedPtr<Button> playPingPong;
     ObjectHandle tabList{};
     SharedPtr<Element> tabElement;
     ObjectHandle tabPages{};

@@ -200,7 +200,7 @@ UE 갤러리(`Runtime/AppFramework/Private/Framework/Testing/SStarshipGallery.cp
 | List Widgets | Lists | **있음**(39.2절 GL1b — 목록·타일·트리, Add·Remove, 설정 칸, 열 머리 목록) |
 | (없음) | Web Images·Layout·Behavior·Effects·Drag & Drop·Charts·Editor Parts·Outliner·Content Browser(안에 Details·Assets 탭)·Output Log, 따로 띄우는 Project Settings 창 | Rocks 추가. 에디터 패널 견본(Outliner·Content Browser·Details·Project Settings)은 UE 에디터 패널 모양 대조(16.11–16.14절)를 따른다 |
 
-Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3절 GL1c다(나머지 견본은 GL1d).
+Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1d다.
 
 ## 4. 남은 빈칸과 담당 단계
 
@@ -215,7 +215,7 @@ Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3절 GL1c다(나머�
 | G7 | 탭 아이콘·탭 오른쪽 클릭 메뉴·sidebar drawer·배치 선언 빌더·Window 메뉴 자동 생성 | Strata 셸 단계 |
 | G8 | 명령 아이콘·동작 형식 필드, 공용 명령 세트(`FGenericCommands`) | Strata 셸 단계(`MenuRegistry`와 함께) |
 | G9 | drop 칸 상태(Candidate·Active·Rejected·세션별) | DT1–DT3(36장) |
-| G10 | 갤러리 Lists·Game UI 탭 | 해소(GL1b·GL1c — 39장, 남은 Game UI 견본 넷은 GL1d) |
+| G10 | 갤러리 Lists·Game UI 탭 | 해소(GL1b–GL1d — 39장) |
 | G11 | 낮음: `SNumericDropDown`·`SScrollBorder`·`SResizeBox`·`SSpinningImage`·`SColorGradingWheel`·`SUniformWrapPanel`·겹친 이미지·`SWizard` | 쓰는 곳이 생길 때 |
 | G12 | 구문 강조·곡선 편집기·스플라인 | UT6·NG5 |
 | G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | 해소(LS1 — 38장) |

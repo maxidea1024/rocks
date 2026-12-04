@@ -1,6 +1,6 @@
 ## 39. 갤러리 Lists·Game UI 탭과 창 깜박임(GL1 — 15장 G10·G15)
 
-- 상태: 개정 3(2026-12-04 — 리뷰 반영, 39.6). 개정 2는 GL1a–GL1c 구현 완료(구현 중 정한 것 39.5, 남은 GL1d 39.4), 개정 1은 설계. 이 장이 GL1의 기준이다.
+- 상태: 개정 6(2026-12-04 — GL1d 리뷰 반영, 39.8). 개정 5는 GL1d 구현 완료(39.7). 개정 4는 GL1d 설계, 개정 3은 리뷰 반영(39.6). 개정 2는 GL1a–GL1c 구현 완료(구현 중 정한 것 39.5, 남은 GL1d 39.4), 개정 1은 설계. 이 장이 GL1의 기준이다.
 - 문제
   - 15장 G10: 갤러리에 UE "List Widgets" 탭 대응이 없다. Widget 층 전용 부품(UiWidget·UiScreens)을 보는 탭도 없다(16.2절 표의 Lists·Game UI 행은 예약만 있다).
   - 15장 G15: 창 주의 끌기(UE `SWindow::FlashWindow`·`DrawAttention`)가 없다.
@@ -61,15 +61,15 @@ UE는 정수 15개를 목록·타일·트리에 나란히 두고 Add(끝에 더�
 #### 39.3.2 견본 행
 
 1. **화면 스택**(`ScreenStack`, UE CommonUI `UCommonActivatableWidgetStack`)
-   - Push는 "Screen N" 제목 화면(WidgetAsset — controller `Screen`)을 쌓는다. 행의 Back 단추가 맨 위를 뺀다. Escape(`ScreenInputRouter`)는 GL1d에서 라우터를 탭에 이을 때다.
+   - Push는 "Screen N" 제목 화면(WidgetAsset — controller `Screen`)을 쌓는다. 행의 Back 단추가 맨 위를 뺀다. Escape·게임패드 뒤로는 게임 입력 앞단 `ScreenInputRouter` 경로라 갤러리에 없다(39.7 1번).
    - 상태 글자는 화면 수다. 빠진 화면의 붙잡음(RootRef)은 놓는다.
 2. **화면 대기열**(`ScreenQueue`)
    - Enqueue는 알림 화면을 넣고, Dismiss는 지금 화면을 닫아 다음을 보인다.
 3. **탭 목록**(`ScreenTabListWidget` + `WidgetSwitcherWidget` — UE CommonTabListWidgetBase + WidgetSwitcher)
    - 탭 셋이 일반 페이지 셋을 바꾼다(화면 전환 `ScreenSwitcherWidget`은 화면 객체 전용이라 페이지 견본에는 WidgetSwitcher다).
 4. **입력 장치별 보이기**(`HardwareVisibilityWidget`)
-   - 장치(Mouse·Gamepad·Touch)를 세그먼트로 바꾸면 해당 단추 표시만 보인다.
-   - 장치 상태는 `ScreenDeviceState`를 갤러리가 바꾼다(실제 패드 없이 보이기 위함).
+   - 장치 단추 셋(Keyboard & Mouse·Gamepad·Touch)으로 바꾸면 그 장치 안내만 보인다(39.7 1번).
+   - 장치 상태는 `ScreenDeviceState::SetDevice`로 갤러리가 바꾼다(실제 패드 없이 보이기 위함).
 5. **Safe zone**(`SafeZoneWidget`)
    - 흉내 inset 슬라이더(0–48)로 안쪽 내용이 비켜나는 것을 보인다.
 6. **캐러셀·점 막대**(`CarouselWidget`·`CarouselNavBarWidget`)
@@ -80,7 +80,7 @@ UE는 정수 15개를 목록·타일·트리에 나란히 두고 Add(끝에 더�
    - 항목 추가·고름·ScrollObjectIntoView.
    - 목록 막대 속성(38.6 11번)을 체크로 바꾼다.
 9. **값 바인딩**(`WidgetFieldBindings` — MVVM)
-   - 견본 모델 값(슬라이더)이 레이블·진행 막대에 묶여 바뀐다.
+   - 견본 모델 값(슬라이더 위젯 `value`)이 진행 막대에 묶여 바뀐다(39.7 3번).
 10. **UserWidget 애니메이션**(`UserWidgetAnimation`)
     - Play·Reverse로 불투명도·이동 트랙을 돌린다.
 
@@ -98,12 +98,12 @@ self-test는 행마다 핵심 동작 하나를 본다.
 - 캐러셀 다음 뒤 페이지.
 - 항목 상자 Add 뒤 수.
 - 객체 목록 추가·고름.
-- 모델 값 → 레이블 글자.
+- 모델 값 → 진행 막대 값(같음).
 - 애니메이션 끝 상태.
 
 ### 39.4 남은 것
 
-- **GL1d**(다음 단계): 39.3.2의 4(입력 장치별 보이기 — `ScreenDeviceState::SetDevice`가 `ScreenInputRouter` 전용이라 갤러리가 장치를 바꾸려면 라우터를 탭 Application에 잇는 길이 필요하다), 8(객체 목록), 9(값 바인딩), 10(UserWidget 애니메이션).
+- ~~GL1d~~: 39.7절에서 끝냈다.
 - Mac·Android `DrawAttention`(각 플랫폼 backend 단계).
 - Game UI 탭의 월드 위젯 견본(3D 뷰포트 탭이 생길 때 — 지금은 `--surface-test`의 `VerifyWorldWidgetPlane`).
 
@@ -128,3 +128,22 @@ self-test는 행마다 핵심 동작 하나를 본다.
 6. **self-test 보강**: Lists Remove 뒤 세 보기에서 그 항목이 사라짐, Game UI 탭은 둘째 탭 단추를 눌러 페이지 확인, 대기열은 Dismiss 전후 활성 화면, 항목 상자 수는 성공한 Add만, Widgets 표 되올리기 실패는 로그와 LayoutFailed.
 7. **파일 나눔·상수**: `NumberItem`·`ListsSample`을 자기 파일로, 이름 없는 수(위 칸 비율·보기 수·줄 묶음 수·플레이어 번호·시험 프레임 한도)를 상수로, 공개 사용 예에서 `(void)`를 뺐다.
 8. **반짝임 중 떼어 냄**: 떨어진 요소는 프레임 타이머가 돌지 않아 값이 그 자리에 머문다 — 떨어진 동안 그려지지 않고 다시 붙으면 이어서 끝나므로 그대로 둔다(요소 떼어 냄 알림은 엔진에 없다 — 붙음 알림만 있다). 시험이 멈춤·이어 끝남을 본다.
+
+### 39.7 GL1d — 남은 Game UI 견본 넷(개정 4)
+
+1. **입력 장치별 보이기**(39.3.2-4): 행에 장치 단추 셋(Keyboard & Mouse·Gamepad·Touch)과 `HardwareVisibilityWidget` 셋(장치마다 안내 글 — "Click to continue"·"Press A to continue"·"Tap to continue", mask 1·2·4)을 둔다. 장치 상태는 갤러리가 만든 `ScreenDeviceState` 하나를 셋이 함께 본다.
+   - 엔진 변경: `ScreenDeviceState::SetDevice`를 공개한다(UE `UCommonInputSubsystem::SetCurrentInputType`도 공개 — 도구·시험·설정 화면이 장치를 정할 수 있다). 같은 장치면 알리지 않게 바꾼다(전에는 늘 알렸고 중복 거름은 라우터에만 있었다). 범위 밖 값은 계약 위반(Fatal)이다. `ScreenInputRouter`는 상태를 구독해 바깥에서 정한 장치도 따른다(39.8 1번).
+   - Escape·게임패드 뒤로(39.3.2-1)는 게임 입력 앞단 `ScreenInputRouter` 경로라 에디터 갤러리 창 입력에는 없다 — UiScreens 시험 `UiScreens_StackQueuePoolAndBackArePlayerScoped`가 본다. 갤러리 스택은 Back 단추다.
+2. **객체 목록**(39.3.2-8): `ListViewWidget` + Object 항목(항목은 글자 위젯 객체 — 행은 그 글자를 보인다). Add Item(더한 항목을 고르고 보이게)·Remove Last, 목록 막대 보이기 체크(38.6 11번 속성). 처음 채우는 항목은 고르지 않는다(목록 Element 전 고르기·스크롤은 NotReady).
+3. **값 바인딩**(39.3.2-9): 모델은 슬라이더 위젯 객체의 "value" 필드(리플렉션 필드면 무엇이든 모델이다 — `WidgetFieldBindings`). 행의 Element 슬라이더가 모델의 네이티브 setter(`SliderWidget::SetValue`)로 쓰고 `NotifyNamed("value")`로 알리면 묶인 진행 막대(`ProgressBarWidget::SetValue`)가 따라온다.
+4. **UserWidget 애니메이션**(39.3.2-10): 글자 하나를 가진 UserWidget과 WidgetAnimation(1초 — 자기 불투명도 0.2 → 1, 글자 TranslationX 0 → 60). Play(Forward)·Reverse·Ping Pong 단추.
+- self-test 289 GameUiMoreFailed: 장치 Gamepad 뒤 게임패드 안내만 보임, 객체 목록 Add 뒤 항목 수·Remove, 모델 쓰기 뒤 진행 막대 값, 애니메이션 끝 뒤 글자 이동 60.
+
+### 39.8 GL1d 리뷰 반영(개정 6)
+
+1. **라우터와 장치 상태 하나로**: 라우터가 `ObserveDevice`로 준 상태를 구독해 `device_`·`OnDeviceChanged`를 맞추고, 입력 관찰은 상태의 `SetDevice`로 간다(전에는 바깥 `SetDevice` 뒤 라우터가 옛 장치를 기준으로 삼아 마우스 입력이 와도 상태가 Gamepad로 남았다). 라우터 소멸자가 구독을 끊는다. 시험 `UiScreens_RouterFollowsExternalDeviceState`.
+2. **선택 항목 조회**: `ListViewWidget::SelectedItem()`(UE `UListView::GetSelectedItem`)을 더했다(행 key ↔ 항목 handle 규칙은 `ObjectListRowKey` 한 곳). 시험 `UiWidget_ObjectListKeepsSelectedObjectWhenInsertingBeforeIt`에 단언을 더했다.
+3. **목록 항목은 붙잡지 않는다**: 항목 글자 위젯은 붙잡지 않는 RootRef(`GalleryWidgetHost::ConstructRoot`)로 만들고 목록에 넣은 뒤 놓는다(목록이 강한 참조 — 지운 항목은 회수된다).
+4. **Text 계약**: 고정 문구는 `Loc`(장치 안내·"Animated"·"Safe content"), 실행 중 값은 `Text::FromValue`다. 목록 행은 항목 Text를 그대로 shaping한다(원문을 꺼내지 않는다).
+5. **self-test 289 보강**: 장치 안내 셋 모두(고른 장치만 보임), Add 뒤 새 항목이 고른 항목, 진행 막대 값 = 모델 값, 애니메이션 끝의 불투명도 끝 값·글자 이동 끝 값·재생 Ended, 단계마다 Error 로그. 애니메이션 값은 `GameUiMoreRows.h` 공개 상수를 시험과 함께 쓴다.
+6. **그 밖**: 커브 키 오류를 그대로 넘김, PlayAnimation 주석(끝내기는 `StopAllAnimations`), 이름 없는 수 상수화, self-test 주석 자리·include 순서.
