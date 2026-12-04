@@ -12,6 +12,7 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // LevelAsset 쿠킹 처리기 시험이다(Docs/Design/LevelPackage 4.1절 LP4): World Level(SaveActor 둘 —
@@ -483,6 +484,67 @@ TEST(LevelCook_CooksLevelPackage) {
     NuggetKeyWriter writer;
     CHECK(unregistered.WriteDerivedKey(writer, *entry.Value(), project.index).Error() ==
           ErrorCode::InvalidArgument);
+}
+
+// cookKey가 기본값 변화에 반응한다(4.1절): 태그 Level.BodyType이 TunableActor인 항목의 유도 키는
+// 그 선언 subobject 기본값(InitSubobjectDefaults가 주는 logic.level)이 바뀌면 바뀌고, 되돌리면
+// 같다. 기본값 레코드는 타입 등록에 기억되므로(ClassDefaults.h) 바뀐 기본값은 새 등록 — 코드가 바뀐
+// 다음 실행 — 에서 보인다. 시험은 등록마다 새 AssetEnv로 그 실행을 흉내 낸다.
+namespace {
+
+bool DeriveTunableKey(int32 level, ContentHash& out) noexcept {
+    world_fixture::TunableActor::SetTunedLevel(level);
+    AssetEnv env;
+    if (!env.Ready() || !RegisterWorldTypes(env.modules) ||
+        !RegisterLevelAssetsTypes(env.modules) ||
+        !generated::WorldTestFixtures::RegisterModuleTypes(env.modules)) {
+        return false;
+    }
+
+    AssetIndexEntry entry(env.allocator);
+    auto text = TryFormat(env.allocator, "{}", GeneratedType<world_fixture::TunableActor>::Id());
+    PackageTag tag(env.allocator);
+    if (!text || !tag.key.TryAssign(LevelBodyTypeTagKey) ||
+        !tag.value.TryAssign(text.Value().View()) || !entry.tags.TryPushBack(Move(tag))) {
+        return false;
+    }
+
+    TempProject root("level-cook-defaults");
+    Project project(env.allocator, root.Root());
+    if (!root.made || !project.ready || !project.Rebuild()) {
+        return false;
+    }
+
+    LevelCookProcessor processor(env.allocator);
+    DefaultCookProcessor fallback;
+    CookProcessorTable table(env.allocator, env.types, fallback);
+    if (!RegisterLevelCookProcessor(&processor, table)) {
+        return false;
+    }
+
+    NuggetKeyWriter writer;
+    auto wrote = processor.WriteDerivedKey(writer, entry, project.index);
+    auto key = writer.Finish();
+    if (!wrote || !wrote.Value() || !key) {
+        return false;
+    }
+
+    out = key.Value();
+    return true;
+}
+
+} // namespace
+
+TEST(LevelCook_DerivedKeyReactsToDefaults) {
+    ContentHash original{};
+    ContentHash tuned{};
+    ContentHash restored{};
+    REQUIRE(DeriveTunableKey(0, original));
+    REQUIRE(DeriveTunableKey(5, tuned));
+    REQUIRE(DeriveTunableKey(0, restored));
+    world_fixture::TunableActor::SetTunedLevel(0);
+    CHECK(tuned != original);
+    CHECK(restored == original);
 }
 
 } // namespace level_cook_tests_file

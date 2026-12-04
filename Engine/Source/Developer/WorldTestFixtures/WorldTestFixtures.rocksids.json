@@ -128,6 +128,13 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::TunableActor::logic",
+      "id": "3e653827219845dcb11bc80f857c6cb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::world_fixture::NeedyActor",
       "id": "c58942cf148f4a5885a90f153833c055",
@@ -201,6 +208,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SubobjectUniqueComponent",
       "id": "1134c93b83aa40a9a0c2328a1f29902b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TunableActor",
+      "id": "44f7a0e2df654b1988addf0f85d0bca5",
       "aliases": [],
       "retired": false
     }

@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
+#include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
@@ -462,6 +463,74 @@ TEST(LevelBody_SkipsOwnerOfDeclaredSubobjectWithRequiredTarget) {
     CHECK(narrow.Unregister(needyActor.Value()));
     CHECK(narrow.Unregister(needyComponent.Value()));
     CHECK(modules.Unregister());
+}
+
+// 결정성(05 5.3절 LP2 — 다른 등록 순서·다른 메모리 배치): 고정 Entity ID로 같은 Level(SaveActor 둘
+// — 값·Soft 값·Component)을 두 World에 만들어 인코딩하면 같은 byte다. 둘째 World의 TypeRegistry는
+// LevelAssets 타입을 먼저 등록해 등록 순서가 다르고, allocator·Registry·handle이 다르다(프로세스가
+// 달라도 바뀌는 입력은 주소·handle·등록 순서뿐이라 그 대역이다).
+namespace {
+
+bool EncodeFixedLevel(bool levelAssetsFirst, Array<uint8>& out) noexcept {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    bool registered = true;
+    if (levelAssetsFirst) {
+        registered = RegisterLevelAssetsTypes(modules).IsOk();
+    }
+
+    registered = registered && RegisterWorldTypes(modules).IsOk() &&
+                 generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
+                 (levelAssetsFirst || RegisterLevelAssetsTypes(modules).IsOk());
+    bool encoded = false;
+    if (registered) {
+        WorldDesc desc;
+        desc.name = "LevelBodyDeterminism";
+        desc.context = {0x4c4244ull, levelAssetsFirst ? 2u : 1u};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (made && made.Value()->Initialize()) {
+            World& world = *made.Value();
+            auto level = world.CreateLevel("Fixed");
+            bool built = static_cast<bool>(level);
+            for (uint64 index = 0; built && index < 2; ++index) {
+                SpawnParams params;
+                params.level = level.Value();
+                params.entityGuid = Guid{0x0de7e5000000aa00ull, index + 1};
+                auto actor = world.SpawnActorDeferred<SaveActor>(params);
+                built = actor && world.AddComponent<SaveComponent>(actor.Value()) &&
+                        world.With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
+                            value.score = static_cast<int32>(index + 10);
+                            return value.label.TryAssign("fixed").IsOk() &&
+                                   value.asset.TryAssign(MeshAsset, "Body").IsOk();
+                        });
+            }
+
+            LevelBodyEncodeResult body(allocator);
+            encoded = built &&
+                      EncodeLevelBody(allocator, world.Objects(), types, world.Access(),
+                                      level.Value(), LevelSaveConfig::Editor, body)
+                          .IsOk() &&
+                      out.TryAppend(body.bytes.View()).IsOk();
+            encoded = world.Shutdown().IsOk() && encoded;
+        }
+    }
+
+    return modules.Unregister().IsOk() && encoded;
+}
+
+} // namespace
+
+TEST(LevelBody_EncodingIndependentOfRegistrationAndLayout) {
+    SystemAllocator allocator;
+    Array<uint8> first(allocator);
+    Array<uint8> second(allocator);
+    REQUIRE(EncodeFixedLevel(false, first));
+    REQUIRE(EncodeFixedLevel(true, second));
+    REQUIRE(!first.IsEmpty());
+    CHECK(first.Size() == second.Size() &&
+          platform::MemoryEquals(first.Data(), second.Data(), first.Size()));
 }
 
 } // namespace level_body_robustness_tests_file

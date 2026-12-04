@@ -660,4 +660,44 @@ TEST(LevelLoader_CancelShutdownAndArguments) {
     }
 }
 
+// 지문 다름(2.5절 — Cooked는 정확히 같아야 한다): 상주한 쿠킹 LevelAsset의 본문 타입 지문을 바꾸면
+// (다른 기본값으로 쿠킹한 데이터) 로드가 UnsupportedVersion이다(다시 쿠킹해야 한다). World에
+// Level이 생기지 않는다.
+TEST(LevelLoader_FingerprintMismatchIsUnsupported) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+    AssetRequest request;
+    request.id = FixedId(LevelId);
+    auto lease = scene.rig.manager->LoadBlocking(request, "LevelLoaderTests");
+    REQUIRE(lease);
+    bool changed = false;
+    REQUIRE(scene.rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = scene.rig.manager->Registry();
+        auto asset = registry.ResolveForWrite<LevelAsset>(registry.OwnerAccess(), object);
+        if (!asset) {
+            return;
+        }
+
+        auto value = asset.Value().Get();
+        if (value && !value.Value()->bodyTypes.IsEmpty()) {
+            value.Value()->bodyTypes[0].classDefaults.bytes[0] ^= 0xff;
+            changed = true;
+        }
+    }));
+    REQUIRE(changed);
+    usize levels = 0;
+    scene.world->ForEachLevel([&](ObjectHandle) noexcept { ++levels; });
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1 && record.error == ErrorCode::Unsupported);
+    usize after = 0;
+    scene.world->ForEachLevel([&](ObjectHandle) noexcept { ++after; });
+    CHECK(after == levels);
+    lease.Value() = AssetLease();
+}
+
 } // namespace level_loader_tests_file
