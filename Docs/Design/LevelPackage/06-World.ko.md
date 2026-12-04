@@ -165,7 +165,7 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept;
 - `AdoptLevel(root, Guid)` 오버로드는 없앤다(하위호환을 두지 않는다 — 호출자를 옵션 struct로 바꾼다).
 - **레벨 AssetId**(LP-W8): Level 레코드가 기억한다(Level 필드가 아니다 — 저장되는 값이 아니고, 같은 본문이 여러 인스턴스로 편입될 때도 패키지는 하나다). 4.4절 `entityLevels` 채우기는 `GetActorLevel` → `GetLevelAsset`이다. 빈 값(CreateLevel로 만든 Level의 Actor)은 4.4절의 "대상 레벨 모름" 경고로 간다. 같은 AssetId를 인스턴스 Guid 없이 두 번 편입하면 Entity ID 중복으로 거부된다(WE-D3 — Actor가 없는 레벨은 겹칠 값이 없어 거부되지 않는다).
 - **편집 World 모드**(LP-W9 — Prefab D18 (가) 계약): 편집 World(`WorldKind::Editor`)의 `FinishSpawning`은 등록만 한다 — OnRegister와 시스템 상태(렌더·물리 표현)까지이고 OnAwake·OnEnable·OnStart 같은 게임 hook을 부르지 않는다. `SpawnActor`·`AddComponent`·`AdoptLevel`이 같은 규칙이다(편입에 hook 끄기 칸을 따로 두지 않는다). UE 편집기 World도 BeginPlay를 하지 않는다. LP3w가 넣는다.
-- **편집 열기의 손실 금지**: 편집 열기(3.2절)에서 `AdoptLevel` 결과의 `failedActors`나 `droppedEntries`가 0이 아니면 `OpenLevel`은 실패하거나(기본) 읽기 전용으로 연다 — 그 상태로 저장하면 레벨 내용이 조용히 바뀌기 때문이다. 게임 로드는 지금처럼 결과로 알린다.
+- **편집 열기의 손실 금지**: 편집 열기(3.2절)에서 `AdoptLevel` 결과의 `failedActors`나 `droppedEntries`가 0이 아니면 `OpenLevel`은 Warning을 남기고 읽기 전용으로 연다(`MarkReadOnly` — 내용은 보여 주고 저장만 막는다. 이미 편입한 Level을 되돌려 실패시키는 것보다 원인을 보고 고칠 수 있다). 그 상태로 저장하면 레벨 내용이 조용히 바뀌기 때문이다. 게임 로드는 지금처럼 결과로 알린다.
 - **레벨 Transform**(LP-W10): 1차는 없다(본문 좌표 그대로). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스 배치·스트리밍(CR22)과 함께 정한다. 그때 `LevelAdoptOptions`에 칸을 더해 편입이 root Component의 상대 Transform에 곱하고, 저장은 역변환해 원래 좌표로 쓴다(UE와 같다).
 
 ## 6.7 생성 허가·Actor 묶음 편입
@@ -325,6 +325,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-04 | 6.6절 편집 열기 손실: 기본을 실패에서 Warning + 읽기 전용으로(rocks-73 연결 때 제안 — 03장과 맞춤) |
 | 6 | 2026-12-04 | LP3w 2차: 편집 World 모드(Spawn·AddComponent·편입이 등록까지만 — `ActorRecord::registeredOnly`), `SettleForSave`(우회 파괴 복구 포함)·`IsSaveSettled`, `ValidateLevelForSave`(`World/LevelSaveChecks.h` — 편집·쿠킹 구성 두 번 훑기, hook은 참조만 모으고 판정은 인코딩 뒤, 한도는 LevelAssets `MaxLevel*`와 같은 값), Strip이 검증 위반을 Error 로그로 남기고 거부, `JoinLevelCluster`(nodes를 Outer 순서로 — `DescribeOuter`의 outermost로 소속 판정)와 `LevelAdoptOptions::clustered`·Actor 레코드 `clustered`, 편집 World도 Tick 설정 검증 |
 | 5 | 2026-12-04 | LP3w 1차(편입 옵션): `LevelAdoptOptions`{levelInstanceGuid·levelAsset·keepAlive}(`WorldTypes.h`), `GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`) — 레코드를 지운 직후 소멸. `clustered`는 `JoinLevelCluster`와 함께 더한다 |
 | 4 | 2026-12-04 | LP2w 구현: 소속 판정은 색인 객체 `LevelMembershipMap`(참조마다 O(n) 피함), Strip은 파괴 요청 없이 배열에서만 뺀다(`removedObjects` 칸 없음 — 임시 Registry를 버린다), 편집 World 제거는 1차 O(n) 순서 보존 |

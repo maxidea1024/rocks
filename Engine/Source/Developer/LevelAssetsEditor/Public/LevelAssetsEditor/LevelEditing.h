@@ -12,8 +12,9 @@
 // 저장: 편집 World의 Level에서 Editor 본문을 인코딩하고 본문 Soft 쓰임을 의존 표로 나눠
 // (2.4절 — Hard·EditorOnly 대상은 패키지 집합에서 연 객체, Soft 대상은 값) 다른 Level을 가리키는
 // SoftEntityId의 대상 레벨 표(entityLevels — 4.4절)와 함께 LevelAsset에 쓴 뒤 패키지를 저장한다.
-// 레벨 저장 검증·안전 지점(6.4절 — World ValidateLevelForSave·SettleForSave)은 World LP3w 나머지가
-// 생기면 인코딩 전에 부른다.
+// 인코딩 전에 안전 지점(06-World 6.3절 — World::IsSaveSettled가 거짓이면 Busy, 편집기가
+// SettleForSave 뒤 다시 부른다)과 레벨 저장 검증(6.4절 — ValidateLevelForSave(EditorSave), 위반이면
+// 위반마다 Error 로그와 같은 이름의 AssetDiagnosticCode)을 본다. 저장은 World를 바꾸지 않는다.
 //
 // 열기: 패키지를 열어 본문을 Editor 구성으로 해석하고 모르는 타입은 건너뛰어(2.5절 LP9) 편집
 // World에 편입한다(레벨 패키지 AssetId를 Level 레코드에 둔다 — World::GetLevelAsset). 읽기 전용
@@ -40,7 +41,9 @@ struct LevelSaveResult {
 };
 
 // level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은
-// 쥔 에셋 DB 잠금이다. 오류(진단은 failure): set에 색인·hook 표 없음 InvalidArgument, 인코딩
+// 쥔 에셋 DB 잠금이다. 오류(진단은 failure): set에 색인·hook 표 없음 InvalidArgument, 안전 지점
+// 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, 저장 검증 위반 InvalidArgument(진단 = 첫 위반의
+// CrossLevelReference·EditorOnlyRoot 등, detail = 위반 수), 인코딩
 // 오류(외부 참조 InvalidArgument·한도 CapacityExceeded 등), Required Soft 대상 없음
 // MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, 저장 오류(읽기
 // 전용 NewerVersion 등), 할당 실패.

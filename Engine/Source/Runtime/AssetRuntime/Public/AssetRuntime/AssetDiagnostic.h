@@ -235,6 +235,18 @@ enum class AssetDiagnosticCode : uint16 {
     // Actor 또는 대상 레벨을 모르는 다른 Level 값 — detail = 값 수). 원본 레벨이 함께 상주하면 옛
     // 값이 원본 Actor로 풀릴 수 있다.
     UnresolvedEntityReference,
+    // 레벨 저장 검증(Docs/Design/LevelPackage/06-World.ko.md 6.4절 — World LevelDiagnosticCode의
+    // 같은 이름 값, 오류): 다른 Level·World 밖 객체를 Object 참조로 가리킨다(LD6), LevelScript 둘
+    // 이상·levelScript가 이 Level의 Actor가 아님(LD5), 배치 참조 행 무결성(Prefab D22),
+    // 비EditorOnly 객체의 부착 부모·root·강한 참조가 EditorOnly 클래스 객체다(쿠킹에서 사라진다).
+    // 편집기 저장과 쿠킹이 낸다(쿠킹 본문 로드 위반은 CorruptPackage).
+    CrossLevelReference,
+    DuplicateLevelScript,
+    LevelScriptNotInLevel,
+    PlacementReferenceRowInvalid,
+    EditorOnlyAttachment,
+    EditorOnlyRoot,
+    EditorOnlyStrongReference,
     // SoundGraph 쿠킹(AudioSystem 3.57.18절 AU10f4a): 문서를 컴파일하지 못했다(오류 — detail = 첫
     // Error 진단 코드, SoundGraphDiagnosticCode 또는 GI 번호), oneShot인데 OnFinished가 이어지지
     // 않았다(SoundGraphNoFinish — 경고, UE OneShot interface 경고와 같은 뜻).
