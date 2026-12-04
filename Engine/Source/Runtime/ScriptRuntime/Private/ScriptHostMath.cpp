@@ -254,7 +254,22 @@ sparks::VmFaultKind ScriptHost::CommitAggregate(sparks::VmHostCall& call, const 
         box.AcceptReadOnlyWrites(); // setter가 검증한다(CN-D14)
     }
 
-    if (written && source.math != nullptr) {
+    // Optional 필드(12절 EI2f5e): 없음이면 Reset하고 멤버를 쓰지 않는다. 있음이면 unset일 때만
+    // Emplace한다(이미 set이면 Emplace가 기본값으로 덮는다 — 숨은 멤버는 옛 값으로 남긴다).
+    const bool writeMembers = !source.optional || source.present;
+    if (written && source.optional && !source.present) {
+        written = PathResetOptional(*registry_, access_, PathTarget::Value(box), topPath);
+    } else if (written && source.optional) {
+        auto set = PathIsOptionalSet(*registry_, access_, PathTarget::Value(box), topPath);
+        written = !set ? Result<void>::Failure(set.Error())
+                  : set.Value()
+                      ? Result<void>::Success()
+                      : PathEmplaceOptional(*registry_, access_, PathTarget::Value(box), topPath);
+    }
+
+    if (!writeMembers) {
+        // 멤버를 쓰지 않는다.
+    } else if (written && source.math != nullptr) {
         const script_math::MathMirror& mirror = *binding.mirror;
         auto ids = MathLeafIds(mirror);
         written = ids ? Result<void>::Success() : Result<void>::Failure(ids.Error());

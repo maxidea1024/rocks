@@ -22,8 +22,8 @@ namespace {
 // 기대 줄이다(TypeId 순 — 2026-11-25 첫 빌드 출력으로 채웠고, 2026-11-28 graph 형식 3으로 지문을
 // 다시 고정했다, 2026-11-29 GetterWidget·GetterWidgetChild 추가, 2026-12-01 EditTarget·
 // EditTargetChild·EditHider 추가, 2026-12-02 콘텐츠 해시 BLAKE3 전환으로 다시 고정, 같은 날
-// ScoreKeeper·ScoreKeeperChild 추가, 2026-12-04 ResultTarget·SoftTarget·MathTarget·StructTarget
-// 추가).
+// ScoreKeeper·ScoreKeeperChild 추가, 2026-12-04 ResultTarget·SoftTarget·MathTarget·StructTarget·
+// OptionalTarget 추가).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -80,6 +80,9 @@ constexpr const char* GoldenLines[] = {
     "2a57318a-d0a6-4f0d-a745-8e7b1545328a present "
     "8ea823bdc234b1f7dc279214590f90b3f9ae5ef7d5612efc38302f40979e2321 "
     "ccf9e417c9acf74e2b384382ee498fdefe989963461aa7c6f8099d2840c39c61",
+    "2c9b8bcb-f065-4051-a68f-77de6f7161c8 present "
+    "20936136f13aead9be6d2d52afddb6ceeb65c70852b88319618953bc6728281b "
+    "ce37897fe6db6395a0216f4d9233533c42368ecfbbbbff9710e08a751bd28b0c",
     "36030e17-bde7-4902-bf08-e0222023b9da present "
     "eb66cd10b1f415cc4fa8048fd1552f885e40d2a1cd3053ee5bf5073ab0a7c931 "
     "23f2b0708ff3800033eef812508ce49849db599f27ce7bf5e19a2ca1281530e9",

@@ -160,8 +160,11 @@ private:
         const RuntimeFunctionOps* functionOps = nullptr;
         // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
-        // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max).
+        // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max). Optional 필드는
+        // 내부(element)의 것이다(EI2f5e).
         uint32 structLayout = NumericLimits<uint32>::Max();
+        // Field: Optional 필드의 내부 형식이다(12절 EI2f5e).
+        ValueType element{};
     };
 
     // 엔진 struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
@@ -215,6 +218,9 @@ private:
         const double* math = nullptr;
         const sparks::VmBuffer* structure = nullptr;
         usize layout = 0;
+        // Optional 필드다(EI2f5e — 상자 안에서 present면 unset일 때만 Emplace, 아니면 Reset).
+        bool optional = false;
+        bool present = true;
     };
 
     // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
@@ -287,6 +293,26 @@ private:
     // 재귀).
     Result<void> WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
                                     usize layout, const sparks::VmBuffer& value) noexcept;
+    // Optional 필드 읽기·쓰기다(12절 EI2f5e — 단일 값 내부는 FieldValue::present, 수학 미러·struct
+    // 내부는 PathIsOptionalSet·CommitAggregate의 Emplace·Reset).
+    sparks::VmFaultKind GetOptionalField(sparks::VmHostCall& call, const Binding& binding,
+                                         ObjectHandle object) noexcept;
+    sparks::VmFaultKind SetOptionalField(sparks::VmHostCall& call, const Binding& binding,
+                                         ObjectHandle object) noexcept;
+    // 창의 다음 단일 값 Optional(element 내부)을 FieldValue(kind 내부·present)로 옮긴다. 표지가
+    // 0·1 밖이거나 0이 아닌 slot을 단 없음이면 원인 로그 뒤 거짓이다.
+    bool ReadOptionalArgument(sparks::VmHostCall& call, const ValueType& element,
+                              WindowCursor& cursor, FieldValue& out) noexcept;
+    // 단일 값 Optional value(element 내부)를 결과 창 0번에 쓴다(없음은 0 slot·null).
+    sparks::VmFaultKind WriteOptionalResult(sparks::VmHostCall& call, const ValueType& element,
+                                            const FieldValue& value) noexcept;
+    // Optional의 없음을 결과 창 0번에 쓴다(건너뛴 호출 — B12).
+    sparks::VmFaultKind WriteOptionalZero(sparks::VmHostCall& call,
+                                          const ValueType& element) noexcept;
+    // object의 struct 필드(binding — Optional이면 set일 때)를 읽어 새 struct 버퍼로 만든다(참조
+    // 하나). 실패는 원인 로그 뒤 Failure, 할당 실패는 call.Fail 뒤 null(Success)이다.
+    Result<sparks::VmBuffer*> StructFieldBuffer(sparks::VmHostCall& call, const Binding& binding,
+                                                ObjectHandle object) noexcept;
     // 창 Buf 0번의 struct 값을 object의 struct 필드(binding)에 쓴다(12절 EI2f5c — 같은 값 판정 없이
     // aggregate 쓰기, 강한 참조를 담은 struct는 상자 분리가 거부한다 — f5f).
     sparks::VmFaultKind WriteStructField(sparks::VmHostCall& call, const Binding& binding,
