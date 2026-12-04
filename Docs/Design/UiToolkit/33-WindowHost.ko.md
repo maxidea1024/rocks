@@ -115,3 +115,4 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 - WH2 리뷰(권장 2·참고 5) 반영: Step 시작에서 제출 버퍼 비움, listener·창 반복을 자리 index로, 남은 listener·주 창 Remove·빈 창 Add를 크게 알림, 탭 되돌릴 곳은 `IsPrimary` 창.
 - 확인: UiDemo `--self-test` 0, `--snapshot` 12장이 전환 전 HEAD(79dbfa0e5) 빌드와 바이트 단위로 같다. 창 모드 기동·frame-stats 정상. 탭을 창 밖으로 끌어 띄우기·되돌리기는 사람 확인 항목이다.
 - WH3로 넘긴 것: 테마·앱 배율 전파(`SetTheme`·`SetApplicationScale`), 공유 `BindingManager`, 주입 시계, 33.9절 CPU 시험, 정책 경로. 그리고 `Standalone*` 묶음을 별도 모듈로 나눌지(지금은 RenderBase·ModuleLoader가 공개 의존이라 창 호스트만 쓰는 게임 모듈에도 전파된다 — WH2 리뷰 참고 7). UiDemo는 지금 이것을 쓰지 않아 동작 차이가 없다.
+- ST3a(Strata 뼈대 — RocksStrata 16장) 보강: `StandaloneShaderHost`를 두 단계로 나눴다(생성자 = 호스트 붙이기 + 엔진 모듈 묶음 시작, `Freeze()` = 등록 닫기 — 그 사이 동적으로 적재한 모듈이 셰이더 타입을 등록한다). 엔진 공용 UI 그림 등록 `RegisterEngineUiImages`(엔진 폴더 `Content/Ui/Icons` SVG + 계산 그림)를 `UiWindowHost/Rendering`에 두고 UiDemo `RegisterDemoIcons`·Strata 셸이 함께 쓴다(비공개 의존 HostConfig).

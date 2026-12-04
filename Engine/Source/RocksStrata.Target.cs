@@ -1,0 +1,25 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Rocks Strata, the engine editor (Docs/Design/RocksStrata section 6.1, counterpart of UE's Engine/Source/UnrealEditor.Target.cs). An Editor
+// target: Modular link (engine and editor modules are shared libraries), Debug and Development only. Build with
+// `dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=RocksStrata /p:Configuration=Development`.
+public sealed class RocksStrataTarget : TargetRules
+{
+    public override string Name => "RocksStrata";
+
+    public override TargetType Type => TargetType.Editor;
+
+    public override IReadOnlyList<string> Modules => ["RocksStrata"];
+
+    // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). The worker is built before the
+    // editor with its own rules and output (Docs/Design/BuildTargets section 3.11); the editor finds it in the sibling output.
+    public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets =>
+    [
+        new("ShaderCompileWorker")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        }
+    ];
+}

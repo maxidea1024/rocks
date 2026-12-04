@@ -14,23 +14,33 @@ namespace rocks::ui {
 // 엔진 셰이더 호스트(render::EngineShaderHost)를 호스트 서비스로 붙이고 엔진 모듈 묶음을 시작하면
 // 각 모듈이 셰이더 타입을 등록하고(RenderBase 엔진 타입, UiRender UI 타입) 개발 구성에서는
 // DevelopmentShaderProvider 모듈이 공급자를 붙인다. Freeze 뒤 장치마다 셰이더 집합을 연다
-// (StandaloneUiLaneProcessor). Release 실행 파일에는 공급자가 없어 집합을 열지 못한다(쿠킹된 셰이더
-// 라이브러리를 읽는 경로는 쿠킹 단계 몫). 엔진 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에
-// UiLaneRenderer를 단다.
+// (StandaloneUiLaneProcessor). 생성자가 붙이기와 묶음 시작을, Freeze가 등록 닫기를 한다 — 둘 사이에
+// 동적으로 적재하는 모듈(에디터 셸 — Docs/Design/RocksStrata 16.5절)이 셰이더 타입을 등록할 수
+// 있다. Release 실행 파일에는 공급자가 없어 집합을 열지 못한다(쿠킹된 셰이더 라이브러리를 읽는
+// 경로는 쿠킹 단계 몫). 엔진 렌더러를 쓰는 프로그램은 이것 대신 엔진 lane에 UiLaneRenderer를 단다.
 //
 // 사용 예:
 //   StandaloneShaderHost host(context.Modules());   // 프로세스 앞부분에서 한 번, 장치보다 먼저
-//   if (!host.IsReady()) { return 2; }
+//   if (!host.IsStarted() || !host.Freeze()) { return 2; }
 //   StandaloneUiLaneProcessor processor(allocator); // 렌더 lane 처리기(장치마다 집합을 연다)
 class ROCKS_UIWINDOWHOST_API StandaloneShaderHost {
 public:
-    // 호스트를 붙이고 엔진 모듈 묶음을 시작해 Freeze한다. 실패는 원인을 Error로 남기고
-    // IsReady가 거짓이다(붙인 것은 소멸자가 거꾸로 푼다).
+    // 호스트를 붙이고 엔진 모듈 묶음을 시작한다. 실패는 원인을 Error로 남기고 IsStarted가 거짓이다
+    // (붙인 것은 소멸자가 거꾸로 푼다).
     explicit StandaloneShaderHost(ModuleLoader& modules) noexcept;
     ~StandaloneShaderHost() noexcept;
 
     StandaloneShaderHost(const StandaloneShaderHost&) = delete;
     StandaloneShaderHost& operator=(const StandaloneShaderHost&) = delete;
+
+    // 붙이기와 엔진 모듈 묶음 시작이 끝났다(Freeze할 수 있다).
+    bool IsStarted() const noexcept {
+        return engineGroup_;
+    }
+
+    // 셰이더 타입 등록을 닫는다(그 뒤 장치 집합을 열 수 있다). 두 번째 호출은 성공이다. 오류: 시작
+    // 전 NotReady, 등록부 Freeze 오류는 그 오류(원인은 EngineShaderHost가 Error로 남긴다).
+    Result<void> Freeze() noexcept;
 
     // 등록부를 Freeze했다(장치 집합을 열 수 있다).
     bool IsReady() const noexcept {

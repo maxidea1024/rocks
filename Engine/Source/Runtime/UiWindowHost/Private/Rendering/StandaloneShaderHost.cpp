@@ -41,7 +41,24 @@ StandaloneShaderHost::StandaloneShaderHost(ModuleLoader& modules) noexcept : mod
     }
 
     engineGroup_ = true;
-    frozen_ = Host().Freeze().IsOk();
+}
+
+Result<void> StandaloneShaderHost::Freeze() noexcept {
+    if (!engineGroup_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (frozen_) {
+        return Result<void>::Success();
+    }
+
+    // 실패 원인(타입 이름)은 EngineShaderHost::Freeze가 Error로 남긴다.
+    if (auto frozen = Host().Freeze(); !frozen) {
+        return frozen;
+    }
+
+    frozen_ = true;
+    return Result<void>::Success();
 }
 
 StandaloneShaderHost::~StandaloneShaderHost() noexcept {

@@ -37,7 +37,8 @@ namespace rocks::graphics {
 //   그리기 상수는 루트 상수 register b13의 동적 상수 버퍼, 자원은 셰이더 layout의 register다.
 // - 래스터 앞면은 화면 반시계(FrontCounterClockwise = TRUE)이고 PipelineDesc::cullMode를 따른다.
 // - CalibrateClocks는 제출한 GPU 작업이 끝나기를 기다린다(D3D11에 queue clock calibration이 없다).
-Result<UniquePtr<Device>> CreateD3D11Device(Allocator& allocator, const DeviceDesc& desc,
-                                            DeviceCreateReport* report = nullptr) noexcept;
+ROCKS_D3D11GRAPHICS_API Result<UniquePtr<Device>>
+CreateD3D11Device(Allocator& allocator, const DeviceDesc& desc,
+                  DeviceCreateReport* report = nullptr) noexcept;
 
 } // namespace rocks::graphics

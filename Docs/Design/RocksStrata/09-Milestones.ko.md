@@ -122,4 +122,5 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST1b | 완료 — `EditorTests` 타깃(6.4절), 첫 Editor 모듈 `EditorBackend`와 같은 묶음 | ST4b 커밋 |
 | ST4a | 완료 — 15장 개정 2 | 15장 |
 | ST4b | 완료 — `EditorBackend` Transaction(15.12절 구현 기록), 선행 SP-RF7 | ST4b 커밋, a90628ab1 |
+| ST3a | 완료 — Editor 타깃 `RocksStrata`(Modular), 호스트, `EditorShellApi`, `EditorFramework` 첫 셸(빈 주 창·독), self-test(프레임 3) — 16장 | ST3a 커밋 |
 | World 선행 | SP-WD1·SP-WD2 구현(WE1a·WE2·WE3a·WE3b — [World 편집 기반](../WorldEditing.ko.md) 개정 5), SP-AS4 구현(에셋 세션) | 79dbfa0e5 |
