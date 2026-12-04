@@ -1,5 +1,6 @@
 #include "WorldInternal.h"
 
+#include <Base/NumericLimits.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionSettings.h>
 #include <Config/ConfigContext.h>
@@ -16,6 +17,7 @@
 #include <World/Physics/WorldGravity.h>
 #include <World/World.h>
 #include <World/World.module.generated.h>
+#include <World/WorldCreationPermit.h>
 #include <World/WorldLog.h>
 
 namespace rocks {
@@ -23,9 +25,11 @@ namespace rocks {
 namespace {
 
 // World Registry는 Level 클러스터를 쓴다(Docs/Design/GarbageCollectionScale.ko.md 13.3절).
-RegistryOptions WorldRegistryOptions(const WorldDesc& desc) noexcept {
+// WorldOnly 생성은 World가 준 키로만 된다(Docs/Design/LevelPackage/06-World.ko.md 6.7절).
+RegistryOptions WorldRegistryOptions(const WorldDesc& desc, const void* creationKey) noexcept {
     RegistryOptions options = desc.objects;
     options.clusters = options.clusters || desc.levelClusters;
+    options.policy.worldOnlyCreationKey = creationKey;
     return options;
 }
 
@@ -132,7 +136,8 @@ Result<void> RegisterWorldTypes(ModuleRegistration& registration) noexcept {
 }
 
 World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) noexcept
-    : allocator_(allocator), objects_(allocator, types, desc.context, WorldRegistryOptions(desc)),
+    : allocator_(allocator),
+      objects_(allocator, types, desc.context, WorldRegistryOptions(desc, &creationKeyTag_)),
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
       timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
       levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
@@ -141,6 +146,7 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       settings_(desc.settings), collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
+    registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
     auto named = name_.TryAssign(desc.name);
     (void)named;
@@ -232,6 +238,12 @@ Result<void> World::BuildWorldCollisionProfiles() noexcept {
 World::~World() {
     if (state_ != WorldState::Destroyed) {
         auto finished = Shutdown();
+        if (!finished && externalPermits_ != 0) {
+            Log::Error(LogWorld, "World destroyed with {Count} external creation permit(s) alive",
+                       externalPermits_);
+            platform::Fatal("World destroyed while external creation permits are alive");
+        }
+
         if (!finished) {
             platform::Fatal("World destroyed while objects are still borrowed or rooted outside");
         }
@@ -258,6 +270,23 @@ void World::ReleaseCVarScope() noexcept {
     cvarScope_ = {};
 }
 
+Result<WorldCreationPermit> World::BeginExternalCreation() noexcept {
+    if (state_ == WorldState::Created) {
+        return Result<WorldCreationPermit>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!CanMutate()) {
+        return Result<WorldCreationPermit>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (externalPermits_ == NumericLimits<uint32>::Max()) {
+        return Result<WorldCreationPermit>::Failure(ErrorCode::Overflow);
+    }
+
+    ++externalPermits_;
+    return Result<WorldCreationPermit>::Success(WorldCreationPermit(*this));
+}
+
 bool World::CanMutate() const noexcept {
     return state_ == WorldState::Initialized || state_ == WorldState::Playing ||
            state_ == WorldState::EndingPlay;
@@ -272,6 +301,15 @@ Result<void> World::Initialize() noexcept {
 
     if (hookDepth_ != 0 || inTick_) {
         return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // World registry는 World의 생성 키 정책이다(LevelPackage 6.7절). 호출자가 WorldDesc::objects에
+    // 다른 키나 rejectWorldOnly를 주면 World 객체를 만들 수 없으므로 거부한다(조용히 덮지 않는다).
+    if (registryPolicyConflict_ || objects_.Policy().rejectWorldOnly) {
+        Log::Error(LogWorld,
+                   "World registry options conflict with the world's creation key policy "
+                   "(WorldDesc::objects must not set worldOnlyCreationKey or rejectWorldOnly)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto policy = clock_.SetPolicy(timeStep_);
@@ -595,6 +633,13 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
     }
 
     if (inTick_ || hookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    // 바깥 생성 허가가 남아 있으면 그 허가로 만든 객체가 편입 전일 수 있다(LevelPackage 6.7절).
+    // 상태를 바꾸지 않고 Busy다(허가를 쥔 쪽이 편입을 끝낼 수 있게). 다시 시도하는 쪽(Engine)이
+    // 미룬 사실을 남긴다(inTick·hook의 Busy와 같다).
+    if (externalPermits_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

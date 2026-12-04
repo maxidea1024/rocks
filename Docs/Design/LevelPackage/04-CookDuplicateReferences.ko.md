@@ -30,6 +30,7 @@
 에셋 Duplicate(`EditorPackageSet::Duplicate` — AS 7.1절 17 A2e3b)는 원본 메모리 그래프를 두고 writer 복제 옵션으로 새 파일을 쓴다. writer는 본문 bulk 안을 모르므로, `LevelAsset`의 **복제 hook**이 본문을 새로 만든다(WE-D17, LP-D10).
 
 - **hook 표 확장**: `AssetTypeHookTable`에 복제 hook 칸을 더한다 — `Result<void> (*duplicate)(const AssetTypeHookContext&, AssetId newAsset, AssetDuplicateSink&)`. `AssetDuplicateSink`는 원본 bulk 읽기(`ReadBulk`)와 **복사본에 쓸 bulk 바꾸기**(`ReplaceBulk(ref, raw)` — 원본 패키지·메모리 객체는 바뀌지 않는다), 진단을 준다. Duplicate 서비스가 writer 복제 옵션으로 쓰기 직전에 부른다. hook이 없는 타입은 지금과 같다.
+- **LP7a 구현**(2026-12-04): hook 칸 `AssetTypeHooks::duplicate`(`AssetTypeHookTable::PrepareDuplicate` — base 사슬의 가장 가까운 hook), `AssetDuplicateSink`(`ReadBulk` 원본 bulk, `ReplaceBulk(original, raw)` — 같은 bulk 두 번은 InvalidArgument), writer 옵션 `PackageBulkReplacement`(원본 ref 자리에 대체 ref를 쓴다 — 복제 쓰기만, 아니면 InvalidArgument). `EditorPackageSet` 복제 쓰기(ID 수정 제외)가 hook을 부르고 대체 byte를 메모리 원본에 두어 writer에 넘긴다. `LevelAsset` hook 본체(LP7)는 LP7w `RemapEntities` 뒤다.
 - **`LevelAsset` hook**:
   1. 본문을 정책 없는 임시 Registry로 해석한다(Editor).
   2. Actor마다 `entityGuid`를, 프리팹 배치(`PrefabPlacement`)마다 `instanceGuid`를 `DeriveGuid(World::DuplicatedEntityDomain, newAsset, 옛 값)`로 바꾼다(`World::DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1"` — `LevelInstanceEntityDomain`과 같은 꼴). 펼친 프리팹 노드의 Entity ID는 `DeriveGuid(instanceGuid, 노드 주소)`라(WorldEditing 2.2절) 배치 Guid를 바꾸면 따라 바뀐다. 옛 값 → 새 값 대응표를 만든다.
@@ -46,7 +47,7 @@
 World 객체 참조 형식은 `SoftEntityId` 하나다(WorldEditing 2.5절 "형식 하나", LP-D8).
 
 - **정적 거부**: MetaCompiler가 `SoftObjectRef<T>`의 T가 WorldOnly 클래스(상속 포함)인 필드를 거부한다(새 RMC 코드, 영어 메시지 — 예 `SoftObjectRef<T> cannot target WorldOnly class 'Actor'; use SoftEntityId`). 배열·Set 원소·Map 키와 값도 같다(`Optional<SoftObjectRef>`는 원래 형식이 없다 — RMC2306. RMC2213 — LP1 구현). MetaCompiler를 지나지 않는 등록(Sparks host 필드·손 함수표)의 같은 규칙은 TypeRegistry 등록 검사로 둘지 후속에서 정한다.
-- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝(그때 마지막 값 뒤)에 붙인다.
+- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝에 붙였다(`SubstrateLimitExceeded` 뒤). LP3a 구현(2026-12-04): writer 옵션 `PackageSoftReferenceCheck`(Soft 값마다 부르고 거부하면 그 진단·related로 실패), hook 표지 `AssetTypeHooks::valueGraphRepresentative`(레벨·prefab 대표 타입 — base 사슬, `IsValueGraphRepresentative`), 에디터 저장(`EditorPackageSet`)이 색인 항목 타입과 표지로 판정한다. `LevelAsset`의 표지 등록은 LP3 `LevelAssetsEditor`, 쿠커 쪽 연결은 LP4다.
 - 경로가 빈 값(`LevelAsset` 자체 — "이 레벨을 연다")은 정상 참조다. 본문 안에서는 Soft 의존이다(2.4절).
 
 ## 4.4 다른 Level을 가리키는 `SoftEntityId`의 대상 레벨 — `entityLevels`

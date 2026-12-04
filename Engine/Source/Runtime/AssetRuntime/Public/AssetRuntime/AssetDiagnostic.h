@@ -218,7 +218,12 @@ enum class AssetDiagnosticCode : uint16 {
     // Unreal 교환 머티리얼(UnrealExchange 8.8절 9번 4): Substrate 트리의 연산 수(15) 또는
     // 깊이(48)가 UE 한도를 넘어 UE에서 컴파일되지 않는 머티리얼이다(경고 — Rocks는 번역한다).
     // detail은 위 32비트가 연산 수, 아래 32비트가 깊이다.
-    SubstrateLimitExceeded
+    SubstrateLimitExceeded,
+    // 저장(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절): Soft 참조 값이 본문을
+    // 값으로 담는 대표 에셋(레벨 — AssetTypeHooks::valueGraphRepresentative) 안 객체 경로를
+    // 가리킨다 (오류 — World 객체는 export가 아니라 풀리지 않는다. World 객체 참조는
+    // SoftEntityId다). related는 그 대상 에셋이다.
+    WorldObjectSoftReference
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -27,6 +27,7 @@ class ConfigContext;
 namespace rocks {
 
 class ConstructionContext;
+class WorldCreationPermit;
 class PhysicsScene;
 class BodyMaterialResolver;
 class World;
@@ -624,6 +625,24 @@ public:
     // actor가 속한 Level이다. 이 World의 Actor가 아니면 StaleHandle이다.
     Result<ObjectHandle> GetActorLevel(ObjectHandle actor) const noexcept;
 
+    // --- 바깥 생성 허가(Docs/Design/LevelPackage/06-World.ko.md 6.7절) ---
+
+    // World API 밖(레벨 로더·프리팹 spawn·붙여넣기·Tryout 복제·시험)에서 이 World registry에
+    // WorldOnly 객체를 만들 허가를 발급한다. World registry는 키 정책(RegistryPolicy::
+    // worldOnlyCreationKey)으로 만들어져 키 없는 WorldOnly 생성이 Unsupported다. 조건은
+    // SpawnActor와 같다(Initialized·Playing·EndingPlay — hook 안도 된다). 오류: Created
+    // InvalidArgument, 종료 이후 ShuttingDown. 허가를 쥔 동안 Shutdown은 Busy다.
+    //
+    // 사용 예:
+    //   auto permit = world.BeginExternalCreation();
+    //   auto context = permit.Value().CreateContext(allocator);
+    Result<WorldCreationPermit> BeginExternalCreation() noexcept;
+
+    // 살아 있는 바깥 생성 허가 수다(진단·시험).
+    uint32 ExternalCreationPermits() const noexcept {
+        return externalPermits_;
+    }
+
     // --- Level ---
 
     // 영구 Level이다. Initialize 전과 Shutdown 후에는 null handle이다. World가 끝날 때까지 파괴할
@@ -877,6 +896,7 @@ private:
     void ReleaseCVarScope() noexcept;
 
     friend class Actor;
+    friend class WorldCreationPermit;
     friend class Component;
     friend class SceneComponent;
 
@@ -1172,8 +1192,19 @@ private:
     // 새 객체의 타입이 클러스터 소속 조건(완전한 필드 배치)을 맞추는지다.
     static bool JoinsCluster(ConstructionContext& transaction, ObjectHandle object) noexcept;
     bool CanMutate() const noexcept;
+    // World registry의 WorldOnly 생성 키다(World 내부 생성과 허가가 쓴다).
+    const void* CreationKey() const noexcept {
+        return &creationKeyTag_;
+    }
 
     Allocator& allocator_;
+    // World registry의 WorldOnly 생성 키(RegistryPolicy::worldOnlyCreationKey)다. 이 멤버의 주소를
+    // 키로 쓴다(World마다 다르다 — 실수 방지 장치이지 비밀이 아니다, LevelPackage 6.7절).
+    uint8 creationKeyTag_ = 0;
+    // 살아 있는 바깥 생성 허가 수다(Shutdown이 0이어야 한다).
+    uint32 externalPermits_ = 0;
+    // WorldDesc::objects가 생성 키를 줬다(World 키로 덮였다 — Initialize가 거부한다).
+    bool registryPolicyConflict_ = false;
     // 레코드의 RootRef보다 먼저 생성되고 나중에 파괴되어야 하므로 레코드보다 앞에 선언한다.
     ObjectRegistry objects_;
     String name_;
