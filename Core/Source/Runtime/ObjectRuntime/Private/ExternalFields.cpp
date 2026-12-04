@@ -1,6 +1,7 @@
 #include "ExternalFields.h"
 
 #include <Object/ConstructionContext.h>
+#include <Object/ExternalFieldOps.h>
 #include <Object/FieldCodec.h>
 #include <Object/FieldEncodeContext.h>
 #include <Object/ObjectRegistry.h>
@@ -100,6 +101,24 @@ bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) 
     const bool convertible = slot->read != nullptr && slot->write != nullptr;
     const bool converterless = slot->read == nullptr && slot->write == nullptr;
     if (aggregate ? (!converterless || !external->enter) : !convertible) {
+        return false;
+    }
+
+    // 형식 지움 상자(XF-D15)는 함수표 표지(valueNativeType)와 상자 native 키가 함께이고 단일 값
+    // 필드에만 둔다.
+    const bool erasedMark = ops.valueNativeType == ErasedValueNativeType();
+    const bool erasedBox = slot->value->nativeType == ErasedValueNativeType();
+    if (erasedMark != erasedBox || (erasedMark && aggregate)) {
+        return false;
+    }
+
+    // 형식 지움 Optional<struct> 상자(XF-D17)는 함수표 inner와 함께, Optional<struct> 필드에만,
+    // inner native가 함수표 valueNativeType과 같아야 한다.
+    const bool optionalBox = slot->value->nativeType == ErasedOptionalStructNativeType();
+    if (optionalBox != (external->inner != nullptr) ||
+        (optionalBox &&
+         (field.value.kind != ValueKind::Optional || field.element.kind != ValueKind::Struct ||
+          external->inner->nativeType != ops.valueNativeType))) {
         return false;
     }
 

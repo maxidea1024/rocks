@@ -253,12 +253,13 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
     var Partner: Actor?;
     var Count = 1;
     var Gem: Soft<Pack>?;
+    var Spot = vec3(1.0, 2.0, 3.0);
 }
 )"));
         const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
         REQUIRE(module);
         const BytecodeClass& keeper = module->classes[0];
-        REQUIRE(keeper.fieldCount == 3);
+        REQUIRE(keeper.fieldCount == 4);
         const BytecodeTypeField& partner = module->classFields[keeper.firstField];
         const BytecodeTypeField& count = module->classFields[keeper.firstField + 1];
         const BytecodeTypeField& gem = module->classFields[keeper.firstField + 2];
@@ -285,9 +286,12 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
             return WriteBytecodeFile(changed, again) &&
                    !ReadBytecodeFile(again.View(), reread, why);
         };
-        read.classFields[read.classes[0].firstField + 1].targetId = BytecodeStableId{0, 9};
+        // 수학 필드(Scalar 3 slot, Soft 아님)에는 대상 TypeId가 없다(수 필드 1·2 slot은 enum,
+        // Buf 1 slot은 struct 대상일 수 있어 verifier가 받고 host가 판정한다 — ScriptRuntime 12절
+        // EI2f8b·f8c).
+        read.classFields[read.classes[0].firstField + 3].targetId = BytecodeStableId{0, 9};
         CHECK(rejects(read));
-        read.classFields[read.classes[0].firstField + 1].targetId = BytecodeStableId{};
+        read.classFields[read.classes[0].firstField + 3].targetId = BytecodeStableId{};
         read.classes[0].baseName = NoBytecodeIndex;
         CHECK(rejects(read));
     }

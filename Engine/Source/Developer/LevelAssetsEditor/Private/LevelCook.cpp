@@ -3,10 +3,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <Object/ConstructionContext.h>
 #include <World/LevelStrip.h>
+
+#include "LevelEntityOrder.h"
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage 4.1절 LP4).
 namespace rocks {
@@ -44,11 +47,6 @@ void SwapValue(T& left, T& right) noexcept {
     T held = Move(left);
     left = Move(right);
     right = Move(held);
-}
-
-// 본문 인코딩의 crossLevelEntities 정렬 순서다(LevelBody.cpp와 같다 — high, low).
-bool EntityLess(const Guid& left, const Guid& right) noexcept {
-    return left.high != right.high ? left.high < right.high : left.low < right.low;
 }
 
 // array의 원소를 targets로 바꾼다. 실패하면 previous로 되돌리기를 시도하고, 그것도 실패하면
@@ -153,9 +151,10 @@ Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code, Error
 // 에디터 본문(editorBytes, 에디터 표)을 registry 타입·이름으로 정책 없는 임시 Registry에 해석하고
 // EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects — 버릴 임시 Registry) Cooked 구성으로
 // 다시 인코딩한다. 실패하면 code에 본문 진단을 둔다.
-Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
+Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                         Span<const uint8> editorBytes, const LevelBodyTables& tables,
-                        LevelBodyEncodeResult& out, AssetDiagnosticCode& code) noexcept {
+                        LevelBodyEncodeResult& out, AssetDiagnosticCode& code,
+                        uint64& violations) noexcept {
     RegistryOptions options;
     options.names = registry.Names();
     ObjectRegistry temporary(allocator, registry.Types(), LevelCookRegistryContext, options);
@@ -174,19 +173,42 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
+            // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
+            Array<LevelDiagnostic> found(allocator);
             Result<LevelStripResult> stripped =
-                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle())
+                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
                      : Result<LevelStripResult>::Failure(root.Error());
             if (!root) {
                 error = root.Error();
             } else if (!stripped) {
-                // EditorOnly root Component 등(저장 검증이 먼저 막는다 — 6.4절).
+                if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
+                    LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
+                    code = LevelDiagnosticAssetCode(found[0].code);
+                    violations = found.Size();
+                } else {
+                    Log::Error(LogLevelCook,
+                               "Level {Level} could not be checked and stripped for cooking: "
+                               "{Error}",
+                               asset.value, ErrorCodeName(stripped.Error()));
+                }
+
                 error = stripped.Error();
-            } else if (auto encoded =
-                           EncodeLevelBody(allocator, temporary, registry.Types(), access,
-                                           root.Value().Handle(), LevelSaveConfig::Cooked, out);
-                       !encoded) {
-                error = encoded.Error();
+            } else {
+                if (stripped.Value().removedActors != 0 ||
+                    stripped.Value().removedComponents != 0) {
+                    Log::Info(LogLevelCook,
+                              "Level body cook removed {Actors} editor-only actors and "
+                              "{Components} editor-only components",
+                              stripped.Value().removedActors, stripped.Value().removedComponents);
+                }
+
+                if (auto encoded =
+                        EncodeLevelBody(allocator, temporary, registry.Types(), access,
+                                        root.Value().Handle(), LevelSaveConfig::Cooked, out);
+                    !encoded) {
+                    error = encoded.Error();
+                }
             }
         }
     }
@@ -209,21 +231,6 @@ bool HasEditorDependency(const AssetIndexEntry& entry, AssetId asset, bool soft)
     }
 
     return false;
-}
-
-bool ContainsEntity(Span<const Guid> sorted, const Guid& entity) noexcept {
-    usize low = 0;
-    usize high = sorted.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (EntityLess(sorted[middle], entity)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < sorted.Size() && sorted[low] == entity;
 }
 
 } // namespace
@@ -312,11 +319,17 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     LevelBodyEncodeResult cooked(allocator);
     {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        auto recoded = RecodeBody(allocator, registry, editorBytes.Value(),
+        uint64 violations = 0;
+        auto recoded = RecodeBody(allocator, registry, context.entry->id, editorBytes.Value(),
                                   LevelBodyTables{values.types.View(), values.subobjects.View()},
-                                  cooked, code);
+                                  cooked, code, violations);
         if (!recoded) {
-            return LevelCookFail(context, code, recoded.Error());
+            auto failed = LevelCookFail(context, code, recoded.Error());
+            if (violations != 0 && context.failure != nullptr) {
+                context.failure->detail = violations;
+            }
+
+            return failed;
         }
     }
 
@@ -398,7 +411,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 다른 Level 행은 Cooked 본문에 남은 값만 둔다.
     for (LevelEntityLevel& row : editorEntities) {
-        if (ContainsEntity(cooked.crossLevelEntities.View(), row.entity)) {
+        if (level_entity_order::Contains(cooked.crossLevelEntities.View(), row.entity)) {
             if (auto pushed = values.entities.TryPushBack(Move(row)); !pushed) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
             }
@@ -507,7 +520,7 @@ LevelCookProcessor::Fingerprint(TypeId type) const noexcept {
     usize high = fingerprints_.Size();
     while (low < high) {
         const usize middle = low + (high - low) / 2;
-        if (EntityLess(fingerprints_[middle].type, type)) {
+        if (level_entity_order::Less(fingerprints_[middle].type, type)) {
             low = middle + 1;
         } else {
             high = middle;
@@ -561,7 +574,7 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         }
     }
 
-    algo::Sort(bodyTypes.View(), &EntityLess);
+    algo::Sort(bodyTypes.View(), &level_entity_order::Less);
     usize unique = 0;
     for (usize at = 0; at < bodyTypes.Size(); ++at) {
         if (unique == 0 || bodyTypes[unique - 1] != bodyTypes[at]) {

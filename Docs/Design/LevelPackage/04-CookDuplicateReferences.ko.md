@@ -31,7 +31,7 @@
   - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
   - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
   - LP4e(2026-12-04): sidecar 본문 Zstd(02 2.6절 본문 codec — 측정으로 확정).
-  - LP4f(2026-12-04 — LP2w 뒤): 해석과 인코딩 사이에 `StripEditorOnlyLevelObjects`(EditorOnly 클래스 Actor·Component를 소유 배열에서 순서를 지키며 뺀다 — 실패는 쿠킹 오류). 남은 몫: 쿠킹 저장 검증(LP3w 나머지가 Strip 안에 더한다 — 쿠커 코드는 바뀌지 않는다).
+  - LP4f(2026-12-04 — LP2w 뒤): 해석과 인코딩 사이에 `StripEditorOnlyLevelObjects`(EditorOnly 클래스 Actor·Component를 소유 배열에서 순서를 지키며 뺀다 — 실패는 쿠킹 오류). 쿠킹 저장 검증(3단계 — LP3w 나머지 뒤 2026-12-04): `RecodeBody`가 Commit 뒤·Strip 전에 `ValidateLevelForSave(Cook)`를 돌려 위반이면 위반마다 Error 로그, 쿠킹 진단 = 첫 위반의 같은 이름 `AssetDiagnosticCode`, detail = 위반 수, `InvalidArgument`다. Strip도 같은 검증을 다시 돌려 거부한다(6.2절 — 다른 호출자 보호). 시험 `LevelCook_RejectsCookCheckViolations`(저장 검증을 거치지 않은 본문의 EditorOnly 강한 참조).
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 
@@ -48,6 +48,11 @@
 - 본문 안 `SoftObjectRef`와 `entityLevels`가 원본 레벨 자신의 AssetId를 가리키면 새 id로 바꾼다(writer 복제 옵션의 규칙을 본문에도 적용).
 - **결정성**: 같은 원본·같은 새 id면 같은 byte다. 서로 가리키는 두 Actor는 복제본 안에서 새 쌍끼리 풀린다.
 - **한계**: 대상이 이미 지워진 같은 Level 값은 대응표에 없어 옛 값으로 남는다. 원본 레벨이 함께 상주하면 World 색인 대체 조회로 원본의 Actor에 풀릴 수 있다. hook이 그런 값을 경고(값 수)로 알린다.
+- **LP7 구현**(2026-12-04): `RegisterLevelAssetHooks`가 `hooks.duplicate`를 단다(`LevelAssetsEditor.cpp` `DuplicateLevel`). 본문 codec이 None이 아니면 `Unsupported`(에디터 본문만), `ReadBulk` → 원본 Registry의 이름 풀을 쓰는 임시 Registry에 `BeginLevelBody`(Editor, `keepUnresolvedEventBindings`, 모르는 타입은 건너뛰지 않는다 — 복제가 데이터를 잃지 않게) → Validate → Commit → `RemapEntities`(노드 = `LevelBodyStage::Nodes()`, issue = `DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값)`) → `EncodeLevelBody(..., LevelBodySoftRewrite{원본 id, 사본 id})`(인코딩이 쓰는 Soft 값의 원본 자기 id를 사본 id로 — 쓰임 표 `softUses`는 바꾸기 전 값) → 임시 Registry Shutdown → `ReplaceBulk`. 타입·subobject 지문 표와 `entityLevels`는 대표 에셋 필드라 writer 복제가 옮긴다.
+  - **표 일치**: 대표 에셋 필드(`bodyTypes`·`bodySubobjects`·`objectCount`)는 writer 복제가 원본 그대로 옮기는데 본문은 지금 등록으로 다시 인코딩한다. 저장 뒤 클래스 배치(선언 subobject 추가)나 기본값이 바뀌어 다시 인코딩한 설명(`encoded.description`)이 원본 표와 다르면 사본이 열리지 않으므로(Validate `CorruptPackage`) 복제를 `Unsupported`와 오류 로그("원본을 다시 저장하라")로 거부한다. 사본 필드까지 바꾸는 sink 확장은 하지 않는다(다시 저장이 UE 흐름과 같다).
+  - **경고**: 다시 인코딩한 `crossLevelEntities` 가운데 원본 `entityLevels` 행이 없는 값(지워진 같은 Level Actor·대상 레벨을 모르는 다른 Level 값 — 둘은 본문만으로 가를 수 없다)의 수를 `AssetDuplicateSink::Warn(UnresolvedEntityReference, 값 수)`와 Warning 로그로 낸다. `AssetDuplicateSink`에 `Warn`을 더했고(경고 아닌 코드 `InvalidArgument`), `EditorPackageSet` 복제는 `EditorWarningKind::DuplicateWarning`(asset = 사본 id)으로 모았다가 교체가 성공한 뒤 경고 목록에 옮긴다(만들지 못한 사본의 경고가 남지 않게 — 자리는 `Warn`이 미리 잡는다). `AssetDiagnosticCode::UnresolvedEntityReference`는 경고다.
+  - **프리팹 배치**(2단계 `instanceGuid`·4단계 펼친 노드 파생 값): `PrefabPlacement`는 Prefab PF5가 만든다. 그때 hook이 `EntityRemapCallbacks::deriveExpanded`를 채우고 배치 `instanceGuid`를 issue로 바꾼다(`RemapEntities`는 그 callback 자리를 이미 둔다). 시험 `PrefabPlacement_DuplicateReissuesInstanceAndDerivedIds`(Prefab 05 PF5)가 그 몫이다.
+  - 시험 `LevelEditing_DuplicateRemapsEntities`: 원본·사본 둘(다른 id)을 한 World에 함께 열기(`AlreadyExists` 없음), 사본 Entity ID = 파생 값, 같은 Level 값은 새 쌍, 다른 Level 값(행 있음)은 그대로, 자기 id Soft 값은 사본 id, 행 없는 값 경고 1(sink·`EditorWarning` 둘 다), 같은 사본 id로 hook 두 번이면 같은 byte, 원본 메모리 본문 ref 그대로, 원본 표 지문이 어긋나면 복제 실패·사본 없음·hook 경고 없음.
 - **시험**(LP7): 복제본과 원본을 한 World에 함께 편입해도 `AlreadyExists`가 없다(프리팹 배치가 있는 레벨 포함), 새 id가 다르면 Guid가 다르다, 같은 id로 두 번 복제하면 byte가 같다, 상호 참조 쌍과 펼친 노드 참조가 복제본 안에서 풀린다, 다른 Level을 가리키는 값은 그대로다, 원본 패키지·메모리 그래프는 바뀌지 않는다, 자기 id Soft 값이 새 id가 된다, 대상 없는 같은 Level 값 경고.
 
 ## 4.3 World 객체를 가리키는 `SoftObjectRef` 금지
@@ -65,6 +70,6 @@ WorldEditing 2.5절이 이 문서에 넘긴 결정이다(LP-D9). `SoftEntityId` 
 - **표**: `LevelAsset.entityLevels`는 본문에서 다른 Level을 가리키는 `SoftEntityId` 값마다 (entity, 대상 레벨) 한 행이다(entity 정렬, 같은 entity는 하나). 안의 `SoftObjectRef<LevelAsset>`이라 writer Soft 수집이 Soft 의존으로 쓰고(로드 대조와 맞다), 쿠킹은 `cookSoftReferences` 규칙으로 따라가며(UE 액터 Soft 경로가 맵 패키지를 따라가는 것과 같은 효과), 레벨을 함께 읽지는 않는다.
 - **채우기**(저장 5단계): `EncodeLevelBody`가 다른 Level 값의 entity 목록(`crossLevelEntities`)을 낸다. 저장이 entity마다 World에서 대상 Actor를 찾아(Entity ID 색인) 그 Level의 레벨 패키지 AssetId(편입이 남긴 값 — 6장)를 담는다. 대상이 상주하지 않으면 이전 `entityLevels`의 같은 entity 행을 이어 쓴다. 둘 다 없으면 행을 두지 않고 경고(대상 레벨을 모름 — 값 수)를 낸다.
 - **정체성이 아니다**: `World::Resolve`는 보지 않는다. 대상 Actor를 다른 레벨로 옮겨 표가 낡아도 풀기는 맞다 — 낡은 행은 쿠킹 폐포·편집기 "대상 레벨 열기"에만 영향이고, 대상이 상주한 채 다시 저장하면 고쳐진다. 저장은 World를 바꾸지 않는다.
-- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정).
+- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정). LP6 구현(2026-12-04): `SaveLevel`이 행마다 색인 항목 타입을 보고(아직 색인에 없는 새 레벨은 건너뛴다 — 그 레벨을 저장한 뒤의 저장에서 본다) 틀리면 오류 로그와 `TypeMismatch`(related = 그 대상)다.
 - **범위**: 데이터 에셋(에셋 Registry 객체)의 `SoftEntityId` 필드는 이 표가 없다 — 그 에셋 저장은 World를 모른다. 데이터 에셋에서 다른 레벨 Actor를 가리키는 쓰임이 생기면(게임 데이터 단계) 같은 꼴의 표를 그 에셋 저장 hook이 채운다.
 - 버린 대안: `SoftEntityId`에 힌트 칸(`level`) — bulk 본문 안이라 writer Soft 수집이 보지 못하고(`PackageWriter.cpp:1576`은 `LevelAsset` 필드만 본다), `EntityRef`와의 `Assign`·`ToRef`에서 사라져 WE-D10과 어긋난다.

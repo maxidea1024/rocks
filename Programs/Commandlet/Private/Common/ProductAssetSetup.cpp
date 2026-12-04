@@ -3,6 +3,7 @@
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Material/MaterialAssetHooks.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <TextureTools/TextureImport.h>
@@ -43,6 +44,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     if (auto registered = RegisterSoundClipCookProcessor(&processors.soundClip, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterSoundGraphCookProcessor(&processors.soundGraph, table);
         !registered) {
         return registered;
     }
@@ -102,6 +108,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     }
 
     if (auto registered = RegisterCurveAtlasTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 머티리얼 빌드 의존·static 변형 색인 태그(MaterialSystem 12.11절 MS7c).
+    if (auto registered = RegisterMaterialAssetHooks(table, tokens); !registered) {
         return registered;
     }
 

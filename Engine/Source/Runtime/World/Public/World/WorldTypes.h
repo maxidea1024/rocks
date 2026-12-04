@@ -300,6 +300,9 @@ struct LevelAdoptOptions {
     // 레벨 패키지의 AssetId다(비면 패키지 없는 Level — 시험·도구). Level 레코드가 기억하고
     // World::GetLevelAsset으로 조회한다(편집 dirty·entityLevels가 쓴다).
     AssetId levelAsset{};
+    // 본문을 만든 트랜잭션에서 World::JoinLevelCluster가 Level을 클러스터 루트로 했는지다(그 결과를
+    // 그대로 넘긴다 — LevelPackage 6.9절). 참이면 이후 AddComponent가 클러스터에 가입한다.
+    bool clustered = false;
     // Level이 World에 있는 동안 살려 둘 것(레벨 패키지 lease 등)이다. 편입이 성공하면 Level
     // 레코드로 옮기고, 실패하면 그대로 둔다(호출자 소유).
     UniquePtr<LevelKeepAlive> keepAlive{};

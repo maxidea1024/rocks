@@ -1,0 +1,252 @@
+#include <Core/Assert.h>
+#include <Core/Text/NamePool.h>
+#include <Meta/GeneratedType.h>
+#include <SoundGraph/SoundGraphRecords.generated.h>
+#include <SoundGraph/SoundGraphRecords.h>
+#include <SoundGraphTools/SoundGraphCatalog.h>
+
+// SoundGraph 문서 도메인의 등록과 종류 조회다(Docs/Design/AudioSystem 3.57.17절).
+namespace rocks::soundgraph {
+
+namespace {
+
+// 값 편집이 없는 입력(Audio·Trigger)이다.
+bool IsSignalPin(SoundPinType type) noexcept {
+    return type == SoundPinType::Audio || type == SoundPinType::Trigger;
+}
+
+nodegraph::PinDescriptor CatalogInputPin(Name key, SoundPinType type,
+                                         StringView displayName) noexcept {
+    nodegraph::PinDescriptor pin =
+        nodegraph::InputPin(key, static_cast<nodegraph::PinTypeId>(type), displayName);
+    pin.valuePolicy =
+        IsSignalPin(type) ? nodegraph::PinValuePolicy::Hidden : nodegraph::PinValuePolicy::Editable;
+    return pin;
+}
+
+nodegraph::PinDescriptor CatalogOutputPin(Name key, SoundPinType type,
+                                          StringView displayName) noexcept {
+    return nodegraph::OutputPin(key, static_cast<nodegraph::PinTypeId>(type), displayName);
+}
+
+// 종류 하나의 핀 표를 out에 채운다(런타임 노드는 고정 설정의 설명에서).
+Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names,
+                              Array<nodegraph::PinDescriptor>& out) noexcept {
+    out.Clear();
+    const auto add = [&](bool input, StringView name, SoundPinType pinType) noexcept {
+        auto key = names.TryIntern(name);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        return out.TryPushBack(input ? CatalogInputPin(key.Value(), pinType, name)
+                                     : CatalogOutputPin(key.Value(), pinType, name));
+    };
+
+    switch (type.role) {
+    case SoundDocumentRole::OnPlay:
+        return add(false, SoundOnPlayPinName, SoundPinType::Trigger);
+    case SoundDocumentRole::StartTime:
+        return add(false, SoundStartTimePinName, SoundPinType::Time);
+    case SoundDocumentRole::Input:
+        return add(false, SoundInputValuePinName, type.valueType);
+    case SoundDocumentRole::Output: {
+        for (uint32 channel = 0; channel < audio::ChannelCount(type.format); ++channel) {
+            if (auto added = add(true, SoundOutputChannelPinNames[channel], SoundPinType::Audio);
+                !added) {
+                return added;
+            }
+        }
+
+        return add(true, SoundOutputFinishedPinName, SoundPinType::Trigger);
+    }
+    case SoundDocumentRole::Runtime:
+    case SoundDocumentRole::Constant:
+        break;
+    }
+
+    const SoundNodeType* runtime = FindSoundNodeType(type.runtimeId);
+    SoundNodeLayout layout;
+    if (runtime == nullptr || !runtime->describe(type.settings, layout)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (uint32 pin = 0; pin < layout.inputCount; ++pin) {
+        if (auto added = add(true, layout.inputs[pin].name, layout.inputs[pin].type); !added) {
+            return added;
+        }
+    }
+
+    for (uint32 pin = 0; pin < layout.outputCount; ++pin) {
+        if (auto added = add(false, layout.outputs[pin].name, layout.outputs[pin].type); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Guid CatalogPropertiesStruct(SoundDocumentRole role) noexcept {
+    switch (role) {
+    case SoundDocumentRole::Constant:
+        return GeneratedType<SoundConstantProperties>::Id();
+    case SoundDocumentRole::Input:
+        return GeneratedType<SoundGraphInputProperties>::Id();
+    default:
+        return Guid{};
+    }
+}
+
+} // namespace
+
+SoundGraphCatalog::SoundGraphCatalog(Allocator& allocator) noexcept
+    : allocator_(allocator), schema_(*this, allocator), entries_(allocator) {
+}
+
+SoundGraphCatalog::~SoundGraphCatalog() noexcept {
+    ROCKS_ASSERT(!registered_ && !schemaRegistered_);
+}
+
+Result<void> SoundGraphCatalog::Register(nodegraph::NodeTypeRegistry& registry,
+                                         ModuleLease lease) noexcept {
+    if (registered_ || schemaRegistered_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto domain = registry.Names().TryIntern(SoundGraphDomainName);
+    if (!domain) {
+        return Result<void>::Failure(domain.Error());
+    }
+
+    domain_ = domain.Value();
+    auto schema = registry.RegisterSchema(schema_, lease);
+    if (!schema) {
+        domain_ = Name();
+        return Result<void>::Failure(schema.Error());
+    }
+
+    schemaId_ = schema.Value();
+    schemaRegistered_ = true;
+    if (auto types = RegisterTypes(registry, Move(lease)); !types) {
+        Rollback(registry);
+        return types;
+    }
+
+    registered_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& registry,
+                                              ModuleLease lease) noexcept {
+    NamePool& names = registry.Names();
+    Array<nodegraph::PinDescriptor> pins(allocator_);
+    const Span<const SoundDocumentNodeType> types = SoundDocumentNodeTypes();
+    if (auto reserved = entries_.TryReserve(types.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SoundDocumentNodeType& type : types) {
+        auto name = names.TryIntern(type.type);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        if (auto built = BuildCatalogPins(type, names, pins); !built) {
+            return built;
+        }
+
+        nodegraph::NodeTypeDescriptor descriptor;
+        descriptor.type = name.Value();
+        descriptor.schemaVersion = SoundDocumentNodeVersion;
+        descriptor.propertiesStruct = CatalogPropertiesStruct(type.role);
+        descriptor.staticPins = pins.View();
+        descriptor.menu.displayName = type.displayName;
+        descriptor.menu.category = type.category;
+        if (type.role == SoundDocumentRole::Output) {
+            descriptor.capabilities = nodegraph::NodeCapabilities::CanDelete |
+                                      nodegraph::NodeCapabilities::SinglePerDocument;
+        }
+
+        auto registered = registry.RegisterNodeType(domain_, descriptor, lease);
+        if (!registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+
+        (void)entries_.TryPushBack(Entry{name.Value(), &type, registered.Value()});
+        if (type.role == SoundDocumentRole::OnPlay) {
+            onPlayType_ = name.Value();
+        } else if (type.role == SoundDocumentRole::Output &&
+                   type.format == audio::ChannelLayout::Mono) {
+            defaultOutputType_ = name.Value();
+        } else if (type.runtimeId == SoundConvertRuntimeId) {
+            convertTypes_[type.settings.ints[0]][type.settings.ints[1]] = name.Value();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void SoundGraphCatalog::Rollback(nodegraph::NodeTypeRegistry& registry) noexcept {
+    while (!entries_.IsEmpty()) {
+        (void)registry.UnregisterNodeType(entries_[entries_.Size() - 1].id);
+        (void)entries_.TryPopBack();
+    }
+
+    if (schemaRegistered_) {
+        (void)registry.UnregisterSchema(schemaId_);
+        schemaRegistered_ = false;
+    }
+
+    onPlayType_ = Name();
+    defaultOutputType_ = Name();
+    for (auto& row : convertTypes_) {
+        for (Name& name : row) {
+            name = Name();
+        }
+    }
+}
+
+Result<void> SoundGraphCatalog::Unregister(nodegraph::NodeTypeRegistry& registry) noexcept {
+    if (!registered_) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    while (!entries_.IsEmpty()) {
+        auto removed = registry.UnregisterNodeType(entries_[entries_.Size() - 1].id);
+        if (!removed && removed.Error() != ErrorCode::NotFound) {
+            return removed;
+        }
+
+        (void)entries_.TryPopBack();
+    }
+
+    auto schema = registry.UnregisterSchema(schemaId_);
+    if (!schema && schema.Error() != ErrorCode::NotFound) {
+        return schema;
+    }
+
+    schemaRegistered_ = false;
+    registered_ = false;
+    Rollback(registry);
+    return Result<void>::Success();
+}
+
+const SoundDocumentNodeType* SoundGraphCatalog::Find(Name type) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.type == type) {
+            return entry.document;
+        }
+    }
+
+    return nullptr;
+}
+
+Name SoundGraphCatalog::ConvertType(SoundPinType from, SoundPinType to) const noexcept {
+    const auto fromIndex = static_cast<uint32>(from);
+    const auto toIndex = static_cast<uint32>(to);
+    return fromIndex < SoundPinTypeCount && toIndex < SoundPinTypeCount
+               ? convertTypes_[fromIndex][toIndex]
+               : Name();
+}
+
+} // namespace rocks::soundgraph

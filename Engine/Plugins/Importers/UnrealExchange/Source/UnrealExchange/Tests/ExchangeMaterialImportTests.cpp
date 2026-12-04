@@ -143,6 +143,78 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
 
         CHECK(tool.Unreal(run) == 0);
         CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
+
+        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 받지
+        // 않는다(Unsupported 실패라 실행 결과는 건너뜀 — 10.5절 8번).
+        const StringView broken[] = {bundle.View(),
+                                     "--only=/Game/RxFunctions/M_TranslateError.M_TranslateError",
+                                     scene.project.View()};
+        CHECK(tool.Unreal(broken) == 0);
+        CHECK(tool.Error("MaterialTranslationFailed") &&
+              tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 함수 인스턴스(UX4b1b3b1): override 이름 하나가 기반 함수 닫힘의 자리마다 키로 펼쳐진다(공유
+// 파라미터는 빈 callPath, 레이어 용도 함수 안은 호출 노드 callPath), 맞는 자리 없음(같은 이름·다른
+// 종류 포함)·레이어 association은 경고, bOverride 거짓 static·null 텍스처는 쓰지 않고 같은 이름은
+// UE 조회를 통과한 처음 원소만 쓴다(앞의 레이어 원소·bOverride 거짓은 이름을 쓰지 않는다). 부모가
+// 함수 인스턴스여도 사슬 끝 함수로 펼친다. 부모 없음·원소 모양 오류는 실패다.
+TEST(UnrealExchangeMaterial_FunctionInstance) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux4b1b3b1-instances");
+        REQUIRE(scene.ready);
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(FixtureSourcePath("Functions.rxbundle", bundle));
+        Tool tool(allocator);
+        const StringView run[] = {bundle.View(), "--only=/Game/RxFunctions/MFI_Nested.MFI_Nested",
+                                  scene.project.View()};
+        CHECK(tool.Unreal(run) == 0);
+        CHECK(tool.Out("asset-import-unreal: 4 created, 0 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Error("UnmatchedParameterOverride") && tool.Error("UnsupportedSetting"));
+
+        const StringView params[] = {"/Game/Unreal/Game/RxFunctions/MFI_Params",
+                                     scene.project.View()};
+        CHECK(tool.Info(params) == 0);
+        CHECK(tool.Out("parent=/Game/Unreal/Game/RxFunctions/MF_Params") &&
+              tool.Out("scalarOverrides[0].key.scope.kind=Global") &&
+              tool.Out("scalarOverrides[0].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
+              tool.Out("scalarOverrides[0].value=0.75") &&
+              tool.Out("scalarOverrides[1].key.scope.kind=FunctionCall") &&
+              tool.Out("scalarOverrides[1].key.parameterId=00000015-0000-0000-0000-000000000000") &&
+              tool.Out("scalarOverrides[1].value=0.75") && !tool.Out("scalarOverrides[2]") &&
+              tool.Out("scalarOverrides[1].key.scope.callPath=") &&
+              tool.Out("vectorOverrides[0].value.g=0.5") && !tool.Out("vectorOverrides[1]") &&
+              tool.Out("staticSwitchOverrides[0].value=true") &&
+              tool.Out("staticSwitchOverrides[0].key.parameterId=0000000e-") &&
+              !tool.Out("staticSwitchOverrides[1]") && !tool.Out("textureOverrides[0]"));
+        const StringView nested[] = {"/Game/Unreal/Game/RxFunctions/MFI_Nested",
+                                     scene.project.View()};
+        CHECK(tool.Info(nested) == 0);
+        CHECK(tool.Out("parent=/Game/Unreal/Game/RxFunctions/MFI_Params") &&
+              tool.Out("scalarOverrides[1].value=0.5"));
+        const StringView importInfo[] = {"/Game/Unreal/Game/RxFunctions/MFI_Nested", "--import",
+                                         scene.project.View()};
+        CHECK(tool.Info(importInfo) == 0);
+        CHECK(tool.Out("import.importer=unreal_material_function_instance 1 current"));
+
+        CHECK(tool.Unreal(run) == 0);
+        CHECK(tool.Out("asset-import-unreal: 0 created, 4 reimported, 0 failed, 0 skipped"));
+
+        const StringView noParent[] = {bundle.View(),
+                                       "--only=/Game/RxFunctions/MFI_NoParent.MFI_NoParent",
+                                       scene.project.View()};
+        CHECK(tool.Unreal(noParent) != 0);
+        CHECK(tool.Error("MissingDependency"));
+        const StringView corrupt[] = {bundle.View(),
+                                      "--only=/Game/RxFunctions/MFI_Corrupt.MFI_Corrupt",
+                                      scene.project.View()};
+        CHECK(tool.Unreal(corrupt) != 0);
+        CHECK(tool.Error("CorruptBundle"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

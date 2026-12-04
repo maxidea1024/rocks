@@ -19,5 +19,7 @@ public sealed class World : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectRuntime", "CoreTypeBindings", "Config", "Collision"];
 
     // ContentHashing: DeriveGuid for level instance entity ids (Docs/Design/WorldEditing.ko.md section 2.3).
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ObjectSerialization: level save checks walk references with the graph encoder's external reference hook
+    // (Docs/Design/LevelPackage/06-World.ko.md section 6.4); the bytes are discarded.
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
 }

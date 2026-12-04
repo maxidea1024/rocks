@@ -28,7 +28,17 @@ void PathCursor::MarkAddedElementWritten() noexcept {
 
 bool PathCursor::AcceptsReadOnlyWrites() const noexcept {
     return root_ == PathTarget::Kind::Staged ||
-           (root_ == PathTarget::Kind::Detached && rootBox_->acceptsReadOnly_);
+           (root_ == PathTarget::Kind::Detached && rootBox_->acceptsReadOnly_) ||
+           (root_ == PathTarget::Kind::Struct && target_.AcceptsReadOnlyWrites());
+}
+
+const void* PathCursor::TargetStructNative() const noexcept {
+    const StructView target = Frame().target;
+    return target.IsEmpty() ? nullptr : target.StructOps().nativeType;
+}
+
+const RuntimeValueOps* PathCursor::RootBoxValueOps() const noexcept {
+    return root_ == PathTarget::Kind::Detached ? rootBox_->ops_ : nullptr;
 }
 
 Allocator& PathCursor::ValueAllocator() const noexcept {

@@ -1,3 +1,4 @@
+#include "ReferencesOnlyTestSupport.h"
 #include <ReflectionTestFixtures/ObjectRefMapFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -307,6 +308,11 @@ TEST(ObjectRefMapGraph_RoundTripKeysValuesOrderAndTrace) {
                 auto bytes =
                     SaveObjectGraph(allocator, source, source.OwnerAccess(), root.Value().Handle());
                 REQUIRE(bytes);
+                // 참조만 저장(LP3f)도 Map 값 참조를 따라간다.
+                usize onlyNodes = 0;
+                CHECK(test::references_only::MatchesFullSave(
+                    allocator, source, root.Value().Handle(), {}, &onlyNodes));
+                CHECK(onlyNodes > 1);
                 auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
                                               bytes.Value().View());
                 REQUIRE(loaded);

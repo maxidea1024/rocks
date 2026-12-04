@@ -128,7 +128,10 @@ enum class EditorWarningKind : uint8 {
     // 열기: 풀리지 않은 이벤트 바인딩(함수 없음·서명 다름)을 미해결 레코드로 보존했다(진단 asset =
     // 패키지, detail = 보존한 수 — ED24). 다시 저장하면 그대로 쓰이지만 호출되지 않고, 함수를
     // 고치거나 바인딩을 지우기 전에는 쿠킹이 거부한다.
-    UnresolvedEventBindings
+    UnresolvedEventBindings,
+    // 복제: 복제 hook의 경고다(진단 = 그 코드 — UnresolvedEntityReference, asset = 사본 id,
+    // detail — Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LP7).
+    DuplicateWarning
 };
 
 // 경고의 경로 텍스트 칸 크기다(논리 경로 상한 + NUL — 할당 없이 복사되는 경고).
@@ -342,6 +345,11 @@ public:
     // 열린 패키지가 바뀌었음을 알린다(세대를 올리고 dirty를 켠다). 오류: 열리지 않음 NotFound.
     Result<void> MarkDirty(AssetId id) noexcept;
 
+    // 열린 패키지를 읽기 전용으로 둔다(저장이 거부한다 — 되돌리는 길은 다시 열기). 소비자가 열린
+    // 내용이 파일과 같지 않다고 판정할 때 쓴다(Docs/Design/LevelPackage 2.5절 — 모르는 타입을
+    // 건너뛰고 연 레벨, 6.6절 LP-W9 — 편입이 원소를 정리한 레벨). 오류: 열리지 않음 NotFound.
+    Result<void> MarkReadOnly(AssetId id) noexcept;
+
     // 열린 패키지 id에 다음 저장이 쓸 bulk를 더하고 그 ref를 준다(raw는 소비된다 — 저장 단계가 만든
     // 값, Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 6: 레벨 본문). 원본 재구성 sink의
     // AddBulk와 같은 저장소다. dirty는 켜지 않는다(필드에 ref를 쓰는 WriteSaveFields가 켠다).
@@ -550,6 +558,11 @@ public:
 
     const EditorPackageInfo& At(usize index) const noexcept {
         return open_[index];
+    }
+
+    // 설정의 색인이다(없으면 null).
+    const AssetIndex* Index() const noexcept {
+        return config_.index;
     }
 
     // 설정의 타입 hook 표다(없으면 null — 쿠킹 실행기가 쓰기 검사를 만든다, LevelPackage 4.3절).

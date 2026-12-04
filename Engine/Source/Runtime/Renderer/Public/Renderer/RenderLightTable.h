@@ -1,0 +1,97 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/RenderView.h>
+
+namespace rocks::render {
+
+// view의 가시 광원이다(행 번호 — RenderLightTable). directional은 결정적 순서(우선순위 높은 순,
+// 같으면 id 순)로 RendererMaxDirectionalLights개까지, local은 행 순이다.
+struct ViewLights {
+    explicit ViewLights(Allocator& allocator) noexcept : directional(allocator), local(allocator) {
+    }
+
+    Array<uint32> directional;
+    Array<uint32> local;
+    // 상한을 넘어 뺀 directional 수다.
+    uint32 droppedDirectional = 0;
+};
+
+// 장면의 광원 표다(Docs/Design/Renderer 24.2절 — RS1a, UE FScene 광원 목록의 렌더 쪽). 행 =
+// RenderLightId.slot.index이고 장면마다 하나다. 변경 목록의 광원 부분을 제거 → 추가 → 값 교체 →
+// 변환 순으로 적용한다(인스턴스와 같은 규칙: 계약 위반은 그 명령만 무시하고 Log Error·계수).
+//
+// 사용 예(렌더러 — 렌더 lane):
+//   lights.Reserve(packet.changes);           // 할당 실패면 packet 전체가 바뀌지 않는다
+//   lights.Apply(packet.changes);
+//   ViewLights visible(allocator);
+//   lights.GatherViewLights(view, visible);
+//
+// 스레드: 렌더 lane 전용이다.
+class ROCKS_RENDERER_API RenderLightTable {
+public:
+    explicit RenderLightTable(Allocator& allocator) noexcept;
+
+    RenderLightTable(const RenderLightTable&) = delete;
+    RenderLightTable& operator=(const RenderLightTable&) = delete;
+
+    // 추가할 광원 행 용량을 확보한다(RenderIdIndexLimit 이상 index는 세지 않는다). 오류: 할당 실패.
+    Result<void> Reserve(const SceneChangeList& changes) noexcept;
+    // 광원 변경과 sky light를 적용한다. Reserve 뒤에 부른다(할당하지 않는다).
+    void Apply(const SceneChangeList& changes) noexcept;
+
+    uint32 RowCount() const noexcept {
+        return static_cast<uint32>(alive_.Size());
+    }
+
+    bool IsRowAlive(uint32 row) const noexcept {
+        return row < alive_.Size() && alive_[row];
+    }
+
+    const RenderLightDesc& Desc(uint32 row) const noexcept {
+        return descs_[row];
+    }
+
+    RenderLightId IdOf(uint32 row) const noexcept {
+        return RenderLightId{SlotHandle{row, generations_[row]}};
+    }
+
+    // 살아 있는 광원이다(없으면 nullptr).
+    const RenderLightDesc* Find(RenderLightId id) const noexcept;
+
+    uint32 LiveCount() const noexcept {
+        return liveCount_;
+    }
+
+    const RenderSkyLightDesc& SkyLight() const noexcept {
+        return skyLight_;
+    }
+
+    uint64 ContractViolations() const noexcept {
+        return contractViolations_;
+    }
+
+    // view의 가시 광원을 모은다(directional 전부 — 결정적 순서·상한, local은 감쇠 구가 frustum과
+    // 겹치는 것). out을 비우고 채운다. 오류: 할당 실패.
+    Result<void> GatherViewLights(const RenderView& view, ViewLights& out) const noexcept;
+
+    // 광원 기술 검사다(유한·종류·반경·원뿔·크기). 어긋나면 이유(영어 정적 문구), 맞으면 nullptr다.
+    static const char* ValidateDesc(const RenderLightDesc& desc) noexcept;
+
+private:
+    bool IsLive(RenderLightId id) const noexcept;
+    void Violation(const char* command, RenderLightId id, const char* reason) noexcept;
+
+    Array<uint32> generations_;
+    Array<bool> alive_;
+    Array<RenderLightDesc> descs_;
+    RenderSkyLightDesc skyLight_;
+    uint32 liveCount_ = 0;
+    uint64 contractViolations_ = 0;
+};
+
+} // namespace rocks::render

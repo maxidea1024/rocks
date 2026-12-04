@@ -4,10 +4,13 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Text/String.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
+#include <MaterialSchema/MaterialParameterType.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
 #include <UnrealExchange/ExchangeBundle.h>
 #include <UnrealExchange/ExchangeMaterialSettings.h>
@@ -36,6 +39,21 @@
 //       return context.Fail(failure.code, translated.Error(), failure.detail);
 //   }
 namespace rocks {
+
+// 함수 쪽 공유 파라미터 하나의 기본값이다(8.7절 14번 UX4b1b3b2 2). 임포터가 머티리얼 그래프의 함수
+// 호출 노드마다 그 함수 닫힘을 UE 순회 순서(호출된 함수 먼저)로 돌아 준다.
+struct ExchangeFunctionParameter {
+    explicit ExchangeFunctionParameter(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    // 함수 호출 노드의 data.nodes 번호다.
+    usize callNode = 0;
+    material::MaterialParameterType type = material::MaterialParameterType::Scalar;
+    String name;
+    // 수 기본값(scalar 하나·vector 넷·static 0/1)과 에셋 기본값(텍스처)이다.
+    double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
+    AssetId asset;
+};
 
 struct ExchangeMaterialGraphInput {
     // 머티리얼 교환 에셋(Ready — 문서를 읽은 것)이다.
@@ -70,6 +88,9 @@ struct ExchangeMaterialGraphInput {
     bool function = false;
     // 파라미터 노드에 shared 참을 쓴다(일반 용도 함수 — UX4b1b3a 3).
     bool sharedParameters = false;
+    // 함수 쪽 공유 파라미터 기본값이다(UE 순회 순서 — UX4b1b3b2 2). 같은 이름·종류의 머티리얼
+    // 파라미터 그룹의 UE 첫 값과 ParameterDefaultConflict 경고에 쓴다.
+    Span<const ExchangeFunctionParameter> functionParameters{};
 };
 
 // 노드 경고의 detail이 노드 번호가 아닌 경우다(임포터가 만든 노드·출력 칸).

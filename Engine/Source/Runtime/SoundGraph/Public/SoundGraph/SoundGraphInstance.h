@@ -1,0 +1,121 @@
+#pragma once
+
+#include <Audio/AudioGenerator.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <SoundGraph/SoundGraphProgram.h>
+
+// SoundGraph 인스턴스와 생성기다(Docs/Design/AudioSystem 3.57.5·3.57.6·3.57.8절).
+// - 인스턴스: 재생 하나의 칸·노드 상태 arena(제어 쪽에서 한 번 할당). RenderBlock·Reset은
+//   AudioRT에서 무할당·무잠금이다.
+// - 파라미터: 입력마다 64비트 원자 값 칸(값 타입 — 마지막 값만 의미)과 trigger 계수다. 제어 쪽이
+//   Set*·Trigger로 쓰고 AudioRT가 블록 시작에 읽는다(넘침 없음 — trigger는 블록에 최대 B개, 남은
+//   수는 다음 블록으로).
+// - 생성기: audio::AudioGenerator. 1배속으로 그래프 블록을 렌더해 요청 frame을 채우고, OnFinished
+//   frame에서 끝(EndFrame)을 정한다(그 frame부터 0).
+//
+// 스레드: TryCreate·Set*·Trigger·놓기는 제어 쪽, RenderBlock·Reset·생성기 함수는 AudioRT 하나.
+namespace rocks::soundgraph {
+
+class ROCKS_SOUNDGRAPH_API SoundGraphInstance {
+public:
+    // program의 인스턴스를 만든다(제어 쪽 — 할당). 노드 상태를 초기화하고 첫 블록에 OnPlay를 낸다.
+    // 오류: program null·PCM 없는 clip 칸(AddClipSlot)이 있음 InvalidArgument, 할당 실패
+    // OutOfMemory.
+    [[nodiscard]] static Result<UniquePtr<SoundGraphInstance>>
+    TryCreate(SharedPtr<const SoundGraphProgram> program, const SoundNodeEnvironment& environment,
+              Allocator& allocator) noexcept;
+
+    SoundGraphInstance(Allocator& allocator, SharedPtr<const SoundGraphProgram> program,
+                       const SoundNodeEnvironment& environment) noexcept;
+    ~SoundGraphInstance() noexcept;
+
+    SoundGraphInstance(const SoundGraphInstance&) = delete;
+    SoundGraphInstance& operator=(const SoundGraphInstance&) = delete;
+
+    const SoundGraphProgram& Program() const noexcept {
+        return *program_;
+    }
+
+    const SoundNodeEnvironment& Environment() const noexcept {
+        return environment_;
+    }
+
+    // --- 제어 쪽 ---
+
+    // 값 파라미터를 쓴다(입력 번호 — 타입이 다르면 InvalidArgument, 번호 밖 InvalidArgument).
+    // Clip은 제어 쪽이 쥐는 SoundGraphClip 주소다(그 값을 읽는 블록이 끝난 뒤에 놓아야 한다
+    // — 3.57.6절).
+    Result<void> SetValue(uint32 input, const SoundValue& value) noexcept;
+
+    // trigger 파라미터를 한 번 낸다(Trigger 입력만 — 아니면 InvalidArgument).
+    Result<void> Trigger(uint32 input) noexcept;
+
+    // --- AudioRT ---
+
+    // 그래프 블록 하나를 실행한다.
+    void RenderBlock() noexcept;
+
+    // 출력 채널 블록(B frame)이다(RenderBlock 뒤).
+    const float* Output(uint32 channel) const noexcept;
+
+    // 이번 블록의 OnFinished 첫 frame이다(없으면 NoSoundSlot).
+    uint32 FinishedFrame() const noexcept;
+
+    // 처음 상태로 되돌린다(노드 상태 초기화·칸 비움·다음 블록 OnPlay — 값 파라미터는 지금 값을
+    // 유지한다, 3.57.8절).
+    void Reset() noexcept;
+
+    // 블록 시작에 적용하지 못하고 다음 블록으로 넘긴 trigger 누계다(진단).
+    uint64 TriggerCarries() const noexcept {
+        return triggerCarries_;
+    }
+
+private:
+    void* SlotAddress(uint32 slot) const noexcept;
+    void ApplyConstants() noexcept;
+    void ApplyParameters() noexcept;
+    void InitializeNodes() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<const SoundGraphProgram> program_;
+    SoundNodeEnvironment environment_;
+    uint8* arena_ = nullptr;
+    usize arenaBytes_ = 0;
+    // 노드 실행 문맥의 칸 포인터 배열(program PinSlots 순)과 노드 상태 포인터(실행 순)다.
+    Array<void*> pinAddresses_;
+    Array<void*> nodeStates_;
+    // 입력마다 64비트 값 칸(원자 — 제어 쪽이 쓰고 RT가 블록 시작에 읽는다), trigger 계수와 RT가 본
+    // 계수다.
+    Array<uint64> values_;
+    Array<uint64> triggers_;
+    Array<uint64> triggersSeen_;
+    uint64 triggerCarries_ = 0;
+    bool playPending_ = true;
+};
+
+// 그래프 인스턴스 생성기다(3.57.8절).
+class ROCKS_SOUNDGRAPH_API SoundGraphGenerator final : public audio::AudioGenerator {
+public:
+    explicit SoundGraphGenerator(UniquePtr<SoundGraphInstance> instance) noexcept;
+
+    SoundGraphInstance& Instance() noexcept {
+        return *instance_;
+    }
+
+    uint32 Channels() const noexcept override;
+    uint32 SampleRate() const noexcept override;
+    void Generate(const audio::PlanarView& out) noexcept override;
+    uint64 EndFrame() const noexcept override;
+    void Reset() noexcept override;
+
+private:
+    UniquePtr<SoundGraphInstance> instance_;
+    // 지금 블록에서 아직 내지 않은 frame 위치(B면 다음 블록을 렌더한다)와 생성 누계·끝이다.
+    uint32 blockRead_ = SoundGraphBlockFrames;
+    uint32 blockValid_ = SoundGraphBlockFrames;
+    uint64 generated_ = 0;
+    uint64 end_ = audio::NoGeneratorEndFrame;
+};
+
+} // namespace rocks::soundgraph

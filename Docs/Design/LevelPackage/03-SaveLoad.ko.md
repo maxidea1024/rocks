@@ -51,7 +51,10 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 
 **새 레벨**: `asset-new --type LevelAsset`의 팩토리는 정책 없는 임시 Registry에 빈 Level 하나를 만들어 인코딩한 본문을 둔다(노드 1개). 편집기 "새 레벨"도 같은 팩토리다.
 
-**LP3c 구현**(2026-12-04): Developer 모듈 `LevelAssetsEditor` — `RegisterLevelAssetHooks`(값 본문 표지 + 태그 `Level.Objects`·`Level.Actors`), `ClassifyLevelReferences`(2.4절 표 — 레벨 대상은 Hard가 되지 않음, 없는 대상 Missing 경고·Required면 MissingDependency), `NewLevelAsset`(정책 없는 임시 Registry의 빈 Level을 인코딩 → `Create`·`StageBulk`·`WriteSaveFields`). `SaveLevel`·`OpenLevel`은 World 저장 검증·편입 옵션(LP3w) 뒤 같은 모듈에 더한다.
+**LP3c 구현**(2026-12-04): Developer 모듈 `LevelAssetsEditor` — `RegisterLevelAssetHooks`(값 본문 표지 + 태그 `Level.Objects`·`Level.Actors`), `ClassifyLevelReferences`(2.4절 표 — 레벨 대상은 Hard가 되지 않음, 없는 대상 Missing 경고·Required면 MissingDependency), `NewLevelAsset`(정책 없는 임시 Registry의 빈 Level을 인코딩 → `Create`·`StageBulk`·`WriteSaveFields`). **LP3d 구현**(2026-12-04 — LP3w 1차 뒤): `LevelAssetsEditor/LevelEditing.h` `SaveLevel(allocator, set, lock, world, level, asset)`·`OpenLevel(allocator, set, world, asset)`.
+  - 저장: Editor 인코딩 → 의존 분류(Hard·EditorOnly는 집합에서 연 객체 — 읽혀 있지 않으면 연다, Soft는 값, 색인에 없는 대상은 경고와 `missingReferences`) → `entityLevels`(`FindActorByEntityId` → `GetActorLevel` → `GetLevelAsset`, 상주하지 않으면 이전 행, 둘 다 없으면 경고와 `unresolvedEntityLevels` — LP6 채우기) → `StageBulk`·`WriteSaveFields`(값은 사본을 먼저 만들고 넣는다) → `Save`.
+  - **LP3e 구현**(2026-12-04 — LP3w 나머지 be4741a57 뒤): 인코딩 앞에 1단계 `World::IsSaveSettled`(거짓이면 Warning과 `Busy` — 저장은 World를 바꾸지 않는다, 편집기가 `SettleForSave` 뒤 다시 부른다)와 2단계 `ValidateLevelForSave(EditorSave)`(위반이면 위반마다 Error 로그, 진단 = 첫 위반의 같은 이름 `AssetDiagnosticCode`(`LevelAssets/LevelDiagnostics.h` `LevelDiagnosticAssetCode`), detail = 위반 수, `InvalidArgument`)를 둔다. 거부한 저장은 패키지를 바꾸지 않는다(dirty 아님). 편입(`AdoptLevelBody` — 열기·로더 공용)은 Commit 전 prepare에서 `World::JoinLevelCluster`(건너뛴 노드 null 자리는 뺀다)를 불러 결과를 `LevelAdoptOptions::clustered`로 넘긴다(6.9절). 시험 `LevelEditing_SaveChecksSettleAndViolations`(파괴 대기 Busy → 정리 뒤 저장, CrossLevelReference·EditorOnlyRoot 거부와 dirty 아님).
+  - 열기: 패키지 bulk 저장소에서 본문을 읽어 Editor 구성(미해결 이벤트 바인딩 보존, `skipUnknownTypes`)으로 해석하고 `LevelAdoptOptions{levelAsset}`로 편입한다. 새 스키마 읽기 전용·건너뛴 객체·`droppedEntries`·`failedActors` 가운데 하나라도 있으면 Warning과 함께 `EditorPackageSet::MarkReadOnly`(새 API — 저장 거부, 다시 열기로 풀린다)로 패키지를 읽기 전용으로 둔다(6.6절 LP-W9). 편집 World 모드의 나머지(LP3w)는 World 몫이다.
 
 **저장**(`LevelAssetsEditor::SaveLevel(world, level, asset)`):
 
@@ -75,7 +78,7 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 1. `EditorPackageSet`으로 `LevelAsset` 패키지를 연다(Hard·EditorOnly 의존이 함께 읽힌다).
 2. 패키지 bulk 저장소에서 본문 byte를 읽는다.
 3. `BeginLevelBody`(Editor) → `ValidateLevelBody` → `CommitLevelBody`(World가 준 생성 허가의 문맥 — 3.5절).
-4. `World::AdoptLevel(root, LevelAdoptOptions{levelAsset, clustered, keepAlive})`(편집 World 모드 — 게임 hook 없음, Prefab D18, 6.6절). 인스턴스 Guid는 없다(단독 편입). World의 Level 레코드가 레벨 패키지 AssetId를 기억한다(4.4절 — `GetLevelAsset`). `failedActors`·`droppedEntries`가 0이 아니면 열기는 실패한다(조용한 손실 금지 — 6.6절).
+4. `World::AdoptLevel(root, LevelAdoptOptions{levelAsset, clustered, keepAlive})`(편집 World 모드 — 게임 hook 없음, Prefab D18, 6.6절). 인스턴스 Guid는 없다(단독 편입). World의 Level 레코드가 레벨 패키지 AssetId를 기억한다(4.4절 — `GetLevelAsset`). `failedActors`·`droppedEntries`가 0이 아니면 조용히 잃지 않는다(6.6절): 편집기 열기는 Warning과 함께 패키지를 읽기 전용으로 둔다(`MarkReadOnly` — 저장 거부, 다시 열기로 풀린다). 이미 편입한 Level을 되돌리는 실패보다 내용을 보여 주되 저장을 막는 쪽을 골랐다(LP3d).
 5. 버전 축이 읽기 전용을 고르면(2.5절) 열기는 되고 저장은 `NewerVersion`으로 거부한다. 편집기가 읽기 전용 표시를 한다(Strata).
 
 ## 3.3 런타임 로드 — `LevelLoader`

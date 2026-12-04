@@ -77,18 +77,18 @@ struct TraceReportOptions {
 | `Command` 안 | `Examples` | 문자열 목록 `("…", "…")` | 예시 줄. 프로그램 이름을 빼고 쓴다 | **새 값 형태**: 지정자 문법에 문자열 목록을 더한다(`Specifiers.cs` 86–92·337행의 값 분류) |
 | `Command` 안 | `Global` | 플래그 | 공용 옵션 struct(모든 명령에서 받는다 — System.CommandLine의 Recursive) | `Name`·`Group`과 함께 쓰지 않는다 |
 | `Command` 안 | `Group` | 플래그 | 하위 명령 묶음의 설명만 선언한다(`Command(Name = "log", Group, Help = "Create log keys and decode or seal log files.")`). 필드가 없는 struct다 | 필드가 있으면 오류. 같은 이름의 묶음이 이미 자동으로 생기면 그 설명이 된다 |
-| PROPERTY | `Help` | 문자열 | 옵션·인자 설명. 계획된 함수 리플렉션의 `ROCKS_FUNCTION(…, Help = "…")`([CVar](../CVarSystem.ko.md) 14.3절)과 같은 키 이름이다 | `Hidden`이 아니면 필수 |
+| PROPERTY | `Help` | 문자열 | 옵션·인자 설명. 모든 리플렉션 필드가 쓰는 공용 키다([편집 메타데이터](../EditorMetadata/README.ko.md) 2.2절 — Command struct 전용이 아니다). 바인더 스키마 `help`로 생성한다 | Command 안에서는 `Hidden`이 아니면 필수 |
 | PROPERTY | `Alias` | 문자열(쉼표 목록) | 다른 이름. `-f`(한 글자) 또는 `--other-name` | 문법, 같은 명령·공용 옵션과 겹침 |
 | PROPERTY | `Argument` | 플래그 | 위치 인자. 선언 순서대로 받는다 | `Alias`와 함께 못 쓴다. 필수 인자는 선택 인자 앞, `Array` 위치 인자는 마지막 하나만 |
 | PROPERTY | `Mandatory` | 플래그 | 반드시 줘야 하는 옵션. 기존 `Required`(참조 non-null)와 뜻이 달라 다른 이름을 쓴다 | `Optional`·`Array`·`bool`에는 못 쓴다 |
 | PROPERTY | `ValueName` | 문자열 | 도움말의 `<값>` 자리 이름. 없으면 옵션 이름(대시 뺀 것) | 문법 |
-| PROPERTY | `Range` | 문자열 `"1..1000000"`, 한쪽만 `"0<..1000"`·`"1.."` | 수 범위. `<`는 그 끝을 뺀다. MetaCompiler가 필드 형식으로 양 끝을 해석해 검사한다 | 수 형식만, 최소 ≤ 최대 |
+| PROPERTY | `Min`·`Max` | 숫자 | 수 범위(양 끝 포함, 한쪽만 써도 된다). 공용 키다([편집 메타데이터](../EditorMetadata/02-Vocabulary.ko.md) 2.3절 — 같은 숫자 토큰·형식 범위 검사). 명령줄 해석은 범위 밖 값을 오류로 거부한다(Inspector처럼 자르지 않는다). 끝을 빼려면 `ExclusiveMin`·`ExclusiveMax` 플래그를 함께 쓴다(같은 2.3절) | 수 형식만, `Min` ≤ `Max` |
 | PROPERTY | `Hidden` | 플래그 | 도움말에 보이지 않는다(받기는 한다) | — |
 | PROPERTY | `Secret` | 플래그 | 로그용 명령줄에서 값을 가린다(12절) | `bool`에는 못 쓴다 |
 | PROPERTY | `NotInRelease` | 플래그 | Release 구성에서 받지 않는다(10.2절). 기존 설정 지정자 `DevelopmentOnly`(설정 전용, `Cheat`로 바뀔 예정 — 5.5절)와 다른 Command 전용 키다 | — |
 | PROPERTY | `Remaining` | 플래그 | 해석하지 않은 남은 인자를 원문 순서대로 받는다(14.1절, D29) | `Array<String>`만, 명령마다 하나, `Array` 위치 인자와 함께 못 쓴다, `Global`에는 못 쓴다 |
 
-- **Command 키는 Command struct 안에서만.** `Command` 묶음이 없는 struct의 필드에 위 PROPERTY 키(`Help`·`Alias`·`Argument`·`Mandatory`·`ValueName`·`Range`·`Hidden`·`Secret`·`NotInRelease`·`Remaining`)를 쓰면 RMC 오류다(설정 지정자의 RMC2210과 같은 방식). 거꾸로 Command struct의 필드에는 설정 지정자와 직렬화 지정자(`Transient`·`SaveGame` 등)를 쓸 수 없다.
+- **Command 키는 Command struct 안에서만.** `Command` 묶음이 없는 struct의 필드에 위 PROPERTY 키 가운데 Command 전용(`Alias`·`Argument`·`Mandatory`·`ValueName`·`Hidden`·`Secret`·`NotInRelease`·`Remaining`)을 쓰면 RMC 오류다(`Help`·`Min`·`Max`는 공용 키다 — 편집 메타데이터 EM-D13)(설정 지정자의 RMC2210과 같은 방식). 거꾸로 Command struct의 필드에는 설정 지정자와 직렬화 지정자(`Transient`·`SaveGame` 등)를 쓸 수 없다.
 - **위치 인자 필수 규칙.** `Optional`·`Array`가 아닌 위치 인자는 필수다. 따로 표시하지 않는다.
 - **도움말은 문서 주석에서 가져오지 않는다(D18).** 손으로 쓴 주석은 한국어이고 도움말은 실행 중 출력이라 영어다. 문서 주석을 가져오면 이 규칙이 깨진다. 주석 추출은 MetaCompiler에 Clang 주석 노드 수집을 새로 넣는 일이기도 하다.
 - **identity 면제(D30).** Command struct·명령줄 enum은 직렬화하지 않으므로 stable ID가 없다.
@@ -99,7 +99,7 @@ struct TraceReportOptions {
 - **생성 코드.** Command struct마다 `GeneratedCommand<S>`를 낸다(`CppEmitter.cs` 796–815의 `Settings()` 선례와 같은 자리).
   - `Schema()` → `CommandLineSchema`(아래).
   - 필드마다 바인더 함수: 값 텍스트 하나를 그 필드 형식으로 바꿔 넣거나(배열은 원소 추가) 형식 오류를 진단에 남긴다. 함수표 하나로 묶어 스키마 필드 순서로 찾는다.
-  - 필드마다 기본값 출력 함수(도움말 `[default: …]`)와 `Range` 검사 함수.
+  - 필드마다 기본값 출력 함수(도움말 `[default: …]`)와 `Min`·`Max` 범위 검사 함수.
   - `ValidateCommand`가 있으면 그것을 부르는 함수.
   - 생성 헤더는 `CommandLine/CommandLineSchema.h`만 include한다. ObjectRuntime 헤더를 보지 않는다.
   - 모듈 사이 import descriptor 왕복(`Programs/Rocks.MetaCompiler/ModuleDescriptor.cs:31,243–244,676–677`)에 Command 항목을 더한다(공용 옵션 struct를 다른 모듈의 명령이 쓴다).

@@ -1,0 +1,291 @@
+#include <Renderer/RenderLightTable.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/IntersectionContainment.h>
+#include <Core/Math/MathUtility.h>
+#include <Renderer/RendererLog.h>
+
+namespace rocks::render {
+
+namespace {
+
+bool IsFinite(const Vec3d& value) noexcept {
+    return value.IsFinite();
+}
+
+// 단위·수직 판정 허용 오차다(게임 lane의 double 회전 행렬 열 — 넉넉하다).
+constexpr double DirectionTolerance = 1e-3;
+
+bool IsUnit(const Vec3d& value) noexcept {
+    return math::Abs(value.Length() - 1.0) <= DirectionTolerance;
+}
+
+bool IsNonNegative(const Vec3d& value) noexcept {
+    return value.x >= 0.0 && value.y >= 0.0 && value.z >= 0.0;
+}
+
+// direction·tangent가 단위이고 서로 수직인가다.
+bool IsFrame(const Vec3d& direction, const Vec3d& tangent) noexcept {
+    return IsUnit(direction) && IsUnit(tangent) &&
+           math::Abs(Dot(direction, tangent)) <= DirectionTolerance;
+}
+
+} // namespace
+
+RenderLightTable::RenderLightTable(Allocator& allocator) noexcept
+    : generations_(allocator), alive_(allocator), descs_(allocator) {
+}
+
+const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept {
+    if (desc.kind != RenderLightKind::Directional && desc.kind != RenderLightKind::Point &&
+        desc.kind != RenderLightKind::Spot) {
+        return "unknown light kind";
+    }
+
+    if (!IsFinite(desc.position) || !IsFinite(desc.direction) || !IsFinite(desc.tangent) ||
+        !IsFinite(desc.color) || !math::IsFinite(desc.attenuationRadius) ||
+        !math::IsFinite(desc.falloffExponent) || !math::IsFinite(desc.cosOuterCone) ||
+        !math::IsFinite(desc.invCosConeDifference) || !math::IsFinite(desc.sourceRadius) ||
+        !math::IsFinite(desc.softSourceRadius) || !math::IsFinite(desc.sourceLength) ||
+        !math::IsFinite(desc.specularScale) || !math::IsFinite(desc.diffuseScale)) {
+        return "light values are not finite";
+    }
+
+    if (!IsFrame(desc.direction, desc.tangent)) {
+        return "light direction and tangent are not perpendicular unit vectors";
+    }
+
+    if ((desc.lightingChannels & ~RenderLightChannelMask) != 0) {
+        return "light lighting channels are out of range";
+    }
+
+    if (!IsNonNegative(desc.color)) {
+        return "light color is negative";
+    }
+
+    if (desc.sourceRadius < 0.0f || desc.softSourceRadius < 0.0f || desc.sourceLength < 0.0f ||
+        desc.falloffExponent < 0.0f) {
+        return "light size or falloff exponent is negative";
+    }
+
+    if (desc.kind != RenderLightKind::Directional && desc.attenuationRadius <= 0.0) {
+        return "local light attenuation radius is not positive";
+    }
+
+    if (desc.kind == RenderLightKind::Spot &&
+        (desc.cosOuterCone < -1.0f || desc.cosOuterCone > 1.0f ||
+         desc.invCosConeDifference <= 0.0f)) {
+        return "spot cone is out of range";
+    }
+
+    // 셰이더는 종류와 무관하게 원뿔 감쇠를 곱한다(UE) — point는 원뿔이 늘 1인 값이어야 한다.
+    if (desc.kind == RenderLightKind::Point &&
+        (desc.cosOuterCone != RenderPointLightCosOuterCone ||
+         desc.invCosConeDifference != RenderPointLightInvCosConeDifference)) {
+        return "point light cone is not the point default";
+    }
+
+    if (desc.kind == RenderLightKind::Directional &&
+        (desc.sourceRadius > 1.0f || desc.softSourceRadius > 1.0f)) {
+        return "directional source angle sine is above one";
+    }
+
+    return nullptr;
+}
+
+Result<void> RenderLightTable::Reserve(const SceneChangeList& changes) noexcept {
+    usize rows = alive_.Size();
+    for (const RenderLightAdd& add : changes.lightAdds) {
+        const uint32 index = add.id.slot.index;
+        if (!add.id.IsNull() && index < RenderIdIndexLimit && index + usize{1} > rows) {
+            rows = index + usize{1};
+        }
+    }
+
+    if (rows == alive_.Size()) {
+        return Result<void>::Success();
+    }
+
+    // 세 열의 용량을 모두 확보한 뒤 크기를 바꾼다(부분 실패로 열 크기가 어긋나지 않는다).
+    if (auto reserved = generations_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = alive_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = descs_.TryEnsureCapacity(rows); !reserved) {
+        return reserved;
+    }
+
+    (void)generations_.TryResize(rows);
+    (void)alive_.TryResize(rows);
+    (void)descs_.TryResize(rows);
+    return Result<void>::Success();
+}
+
+bool RenderLightTable::IsLive(RenderLightId id) const noexcept {
+    return !id.IsNull() && id.slot.index < alive_.Size() && alive_[id.slot.index] &&
+           generations_[id.slot.index] == id.slot.generation;
+}
+
+const RenderLightDesc* RenderLightTable::Find(RenderLightId id) const noexcept {
+    return IsLive(id) ? &descs_[id.slot.index] : nullptr;
+}
+
+void RenderLightTable::Violation(const char* command, RenderLightId id,
+                                 const char* reason) noexcept {
+    ++contractViolations_;
+    Log::Error(LogRenderer,
+               "Render light {Command} ignored for light {Index}:{Generation}: {Reason}", command,
+               id.slot.index, id.slot.generation, reason);
+}
+
+void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
+    for (const RenderLightId id : changes.lightRemoves) {
+        if (!IsLive(id)) {
+            Violation("remove", id, "light id is not live");
+            continue;
+        }
+
+        alive_[id.slot.index] = false;
+        --liveCount_;
+    }
+
+    for (const RenderLightAdd& add : changes.lightAdds) {
+        const uint32 row = add.id.slot.index;
+        if (add.id.IsNull() || row >= alive_.Size()) {
+            Violation("add", add.id, "null light id or index exceeds RenderIdIndexLimit");
+            continue;
+        }
+
+        if (alive_[row]) {
+            Violation("add", add.id, "light index is already live");
+            continue;
+        }
+
+        if (add.id.slot.generation <= generations_[row]) {
+            Violation("add", add.id, "generation is not newer than the removed light");
+            continue;
+        }
+
+        if (const char* reason = ValidateDesc(add.desc)) {
+            Violation("add", add.id, reason);
+            continue;
+        }
+
+        generations_[row] = add.id.slot.generation;
+        alive_[row] = true;
+        descs_[row] = add.desc;
+        ++liveCount_;
+    }
+
+    for (const RenderLightUpdate& update : changes.lightUpdates) {
+        if (!IsLive(update.id)) {
+            Violation("update", update.id, "light id is not live");
+            continue;
+        }
+
+        if (const char* reason = ValidateDesc(update.desc)) {
+            Violation("update", update.id, reason);
+            continue;
+        }
+
+        descs_[update.id.slot.index] = update.desc;
+    }
+
+    for (const RenderLightTransform& transform : changes.lightTransforms) {
+        if (!IsLive(transform.id)) {
+            Violation("transform", transform.id, "light id is not live");
+            continue;
+        }
+
+        if (!IsFinite(transform.position) || !IsFinite(transform.direction) ||
+            !IsFinite(transform.tangent) || !IsFrame(transform.direction, transform.tangent)) {
+            Violation("transform", transform.id,
+                      "light transform is not finite or not a perpendicular unit frame");
+            continue;
+        }
+
+        RenderLightDesc& desc = descs_[transform.id.slot.index];
+        desc.position = transform.position;
+        desc.direction = transform.direction;
+        desc.tangent = transform.tangent;
+    }
+
+    if (changes.skyLightChanged) {
+        const RenderSkyLightDesc& sky = changes.skyLight;
+        if (!IsFinite(sky.color) || !IsFinite(sky.lowerHemisphereColor) ||
+            !IsNonNegative(sky.color) || !IsNonNegative(sky.lowerHemisphereColor)) {
+            Violation("sky light", RenderLightId{}, "sky light color is not finite or negative");
+        } else {
+            skyLight_ = sky;
+        }
+    }
+}
+
+Result<void> RenderLightTable::GatherViewLights(const RenderView& view,
+                                                ViewLights& out) const noexcept {
+    out.directional.Clear();
+    out.local.Clear();
+    out.droppedDirectional = 0;
+    for (uint32 row = 0; row < alive_.Size(); ++row) {
+        if (!alive_[row]) {
+            continue;
+        }
+
+        const RenderLightDesc& desc = descs_[row];
+        if (desc.kind == RenderLightKind::Directional) {
+            if (auto pushed = out.directional.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        // 감쇠 구가 frustum(translated world — 카메라 상대)과 겹치면 가시다. 원근은 카메라에서
+        // 만나는 옆 평면 넷이라 뒤쪽 구는 빠지고 카메라를 감싼 구는 남는다. 직교는 옆 넷과 far라
+        // 카메라 뒤는 보수적으로 남고 far 너머가 빠진다. 거리 컬링(UE MaxDrawDistance)은 RS-T4다.
+        const Sphere<double> sphere(desc.position - view.cameraLocation, desc.attenuationRadius);
+        const Containment containment = ClassifyContainment(view.frustum, sphere);
+        if (containment != Containment::Inside && containment != Containment::Intersecting) {
+            continue;
+        }
+
+        if (auto pushed = out.local.TryPushBack(row); !pushed) {
+            return pushed;
+        }
+    }
+
+    // directional은 우선순위 높은 순, 같으면 id(행·세대) 순이다(삽입 정렬 — 수가 적다).
+    Array<uint32>& directional = out.directional;
+    for (usize index = 1; index < directional.Size(); ++index) {
+        const uint32 row = directional[index];
+        usize slot = index;
+        while (slot > 0) {
+            const uint32 previous = directional[slot - 1];
+            const int32 left = descs_[previous].forwardShadingPriority;
+            const int32 right = descs_[row].forwardShadingPriority;
+            const bool before = right > left || (right == left && row < previous);
+            if (!before) {
+                break;
+            }
+
+            directional[slot] = previous;
+            --slot;
+        }
+
+        directional[slot] = row;
+    }
+
+    if (directional.Size() > RendererMaxDirectionalLights) {
+        out.droppedDirectional =
+            static_cast<uint32>(directional.Size() - RendererMaxDirectionalLights);
+        (void)directional.TryResize(RendererMaxDirectionalLights);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

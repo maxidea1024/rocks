@@ -13,13 +13,21 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), materials_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
-      maxInstanceIndices_(desc.maxInstanceIndices), views_(allocator), history_(allocator) {
+      maxInstanceIndices_(desc.maxInstanceIndices), lightGrid_(desc.lightGrid),
+      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {
         platform::Fatal(
             "RendererDesc needs a scheduler, frameSlots in MinFrameSlots..MaxFrameSlots, a GPU "
             "Scene capacity and an instance index limit");
+    }
+
+    if (desc.lightGrid.pixelSize == 0 || desc.lightGrid.sizeZ < 2 ||
+        desc.lightGrid.maxLightsPerCell == 0 || !(desc.lightGrid.maxCullingDistance > 0.0) ||
+        desc.maxLightGridEntries == 0) {
+        platform::Fatal("RendererDesc light grid needs a pixel size, at least two depth slices, "
+                        "a per-cell list size, a culling distance and a list entry limit");
     }
 }
 
@@ -98,6 +106,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return applied;
     }
 
+    // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
+    scene.Lights().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     ApplyMaterialChanges();
@@ -390,6 +400,26 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.historyReset = desc.cut || entry == nullptr || entry->sceneFrame + 1 != sceneFrame;
         const RenderView previous = result.historyReset ? result.view : entry->previous;
         FillViewConstants(result.view, previous, frame, result.constants);
+        if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights);
+            !gathered) {
+            return gathered;
+        }
+
+        if (auto grid = BuildViewLightGrid(result.view, result.lights, scene.Lights(), lightGrid_,
+                                           maxLightGridEntries_, result.lightGrid);
+            !grid) {
+            return grid;
+        }
+
+        if (result.lights.droppedDirectional > 0 && !directionalCapLogged_) {
+            directionalCapLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} has {Count} directional lights over the "
+                         "limit of {Limit}; the lowest priority ones are ignored",
+                         desc.id.slot.index, desc.id.slot.generation,
+                         result.lights.droppedDirectional, RendererMaxDirectionalLights);
+        }
+
         if (auto visible = ComputeVisibleRows(scene, result.view, *scheduler_, *allocator_,
                                               result.visibleRows);
             !visible) {

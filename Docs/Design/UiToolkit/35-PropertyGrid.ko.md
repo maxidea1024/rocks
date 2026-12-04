@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 설계 개정 2(2026-12-02 — 교차 검증 지적 24건 반영, 35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -101,9 +101,9 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 
 ### 35.7 갤러리·self-test·단계
 
-- Editor Parts 탭 "Details Panel" 행: 견본 구조체 하나로 범주 Transform(TransformInputBox 세 행), Rendering(bool·enum 콤보·실수 슬라이더, advanced 둘), Appearance(색·문자열·편집 조건 행·범주 색 띠), Arrays(배열 머리·원소 셋·두 줄 값 행 — 가변 높이), 읽기 전용 행, 여러 대상 흉내 토글(undetermined·"Multiple Values"), "Go to error" 버튼(HighlightItem). 분할선 끌기, 검색, 보기 설정을 그대로 만져 본다.
+- Editor Parts 탭 "Details Panel" 행: 견본 구조체 하나로 범주 Transform(TransformInputBox 세 행), Rendering(bool·enum 콤보·실수 슬라이더, advanced 둘), Appearance(색·문자열·편집 조건 행·범주 색 띠), Arrays(배열 머리·원소 셋·두 줄 값 행 — 가변 높이), Collision(깊이 4 중첩 — 구조체 안 구조체 안 배열, 편집 조건 행: 깊이와 상관없는 열 경계를 본다, 35.11.31), 읽기 전용 행, 여러 대상 흉내 토글(undetermined·"Multiple Values"), "Go to error" 버튼(HighlightItem). 분할선 끌기, 검색, 보기 설정을 그대로 만져 본다.
 - self-test 268–272(16.8 표에 더함):
-  - 268 PropertyGridLayoutFailed: 범주·들여쓰기, 두 손잡이 공유 끌기, 가변 높이 행 위치.
+  - 268 PropertyGridLayoutFailed: 범주·들여쓰기, 두 손잡이 공유 끌기, 깊이 1–4·체크 상자 행의 같은 열 경계, 색 견본 채움, 가변 높이 행 위치.
   - 269 PropertyGridSearchFailed: AND 낱말 거르기, 조상 펼침·자식 보임, 검색 끝 펼침 복원, 빈 결과 문구, 맞은 글자 강조(Rocks 추가).
   - 270 PropertyGridResetFailed: 되돌리기 열 자리 유지, 다를 때 활성·누름 → 콜백, 편집 조건 끔 → 이름·값 비활성.
   - 271 PropertyGridAdvancedFailed: 고급 행 토글·검색 중 강제 펼침·비활성, Show Only Modified Properties.
@@ -120,3 +120,60 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 ### 35.9 교차 검증 반영(2026-12-02, 개정 2)
 
 1. 값 열 0.6(35.3). 2. 범주 간격 0·Card 미룸(35.3). 3. 고급 행 모양·위치·강제 펼침(35.3). 4. 배열 문구 복수형·버튼·원소 이름·`arrayIndex`(35.2·35.3). 5. 편집 조건 이름·값 비활성·위치(35.3). 6. 되돌리기 열 자리 유지·읽기 전용 Paste 비활성(35.3). 7. 톱니 아이콘·배지(35.4). 8. 검색어 강조는 Rocks 추가·선행 레이블 강조, UE 검색 테두리(35.4). 9. 키보드 이동은 Rocks 추가, Ctrl+Shift+X/C(35.5). 상수 표(35.3). 10. 보기 메뉴 확정·미룸(35.4). 11. 검색 규칙·펼침 저장 복원·빈 결과 문구·검색용 필드(35.2·35.4). 12. 메뉴 묶음·Reset 없음·Shift 누름 단축·CanPaste·범주 복사·반납 행 초점(35.2·35.5). 13. 펼침·열 폭 저장 키와 viewId(35.5). 14. 가변 높이 선행 d3a0(35.2). 15. 행 종류별 생성(35.2). 16. `key`·`persistId` 분리(35.2). 17. 공유 분할선 선행 d3a1·손잡이 둘(35.2). 18. `PropertyGridRowIndent`(35.1·35.3). 19. TransformInputBox 행별 API·Relative/World·Mirror를 ST6c로(35.6, 34.3 고침). 20. 이름·한 행 공장·값 폭·HighlightItem·Multiple Values 넣음, 나머지 ST6a 미룸(35.2·35.7). 21. 268–272 확인·설명 고침(35.7). 22. 15장 SDetailsSplitter 정정(35.1). 23. 출처 경로·줄(35.1). 24. 값 칸 재생성 규칙 유지·초점 처리(35.2).
+
+### 35.10 구현 반영(2026-12-04, 개정 3)
+
+1. **행 안 콜백의 갱신.** (개정 4에서 고침 — 35.11.1) `Refresh`는 노드를 바로 다시 짓고 행은 다음 배치에서 다시 묶으므로(`ListView::Refresh`가 다시 채우기를 배치로 미룬다) 행 안 콜백에서 불러도 된다 — `RequestRefresh`는 없앴다. 값 칸을 그대로 두는 가벼운 길은 `UpdateItemStates()`(서술을 다시 읽어 행 상태 — 되돌리기 다름·편집 조건·활성·읽기 전용 — 만 고친다, 값 칸은 그대로라 값 콜백 안에서 불러도 된다. UE가 `IsResetToDefaultVisible`·`IsEnabled`를 매 프레임 묻는 것과 같은 결과). 배열 더하기·비우기·원소 메뉴(Insert·Delete·Duplicate)는 격자가 원본 콜백 뒤 `Refresh`를 스스로 부른다. `UpdateItemStates`는 Show Only Modified 거름을 다시 하지 않는다(편집 중인 행이 사라지지 않게).
+2. **되돌리기 열.** `ResetToDefaultButton` 자리 유지 모드(다르지 않으면 빈 아이콘·비활성)를 그대로 쓴다. 읽기 전용 행은 `SetDiffers(false)`로 같은 모양이다(UE 1157–1161행의 숨김과 같은 결과 — 격자가 단추 보임을 덮지 않는다). 다를 때도 편집할 수 없으면 끈다.
+3. **들여쓰기.** 깊이 1(범주 바로 아래) 속성 이름은 범주 이름과 같은 x다(UE). 깊이 2부터 `PropertyGridRowIndent` 띠가 16씩 민다 — self-test 272가 배열 원소 "Index"와 머리 이름으로 확인한다.
+4. **이름 칸**은 행 높이 가운데(UE NameContent VAlign Center — 여러 줄 값 행에서도). 여백·자리용 Frame은 모두 투명 brush다(Frame 기본 brush는 흰 사각형).
+5. **행 초점 표시**는 Application이 Navigation 초점에만 켜는 외곽선이다 — 행이 스스로 켜지 않는다.
+6. **행 초점 키(35.5).** ↑/↓·←/→는 `TreeView` 이동 그대로다. 격자는 Enter·F2(행 → 값 칸 첫 초점 — 값 칸에 없을 때만 행 전체, 35.11.15)와 Escape(값 칸 → 행)만 더한다. 고급 행은 Enter·Space 토글, → 펼침, ← 접힘(35.11.17).
+7. **저장 키.** `MakePersistKey(item, advanced)` = "{viewId}/{persistId}"(고급은 "/Advanced"). 원본이 `OnExpansionChanged`·`InitialExpansion`에서 이 키로 저장·복원한다.
+8. **팝업.** 행 메뉴·보기 설정 메뉴는 창 루트(Overlay)의 팝업 층에 붙는다 — 격자를 Overlay 없는 루트에 바로 두면 메뉴가 NotFound다(시험은 Overlay로 감싼다).
+9. **원본 서술 수명.** `PropertyGridItem`의 글자(StringView)는 원본이 다음 `Refresh`·`UpdateItemStates`까지 유지한다. 격자는 그 뒤에 쓰지 않는다 — 툴팁 글자는 복사하고(`UpdateItemStates`가 다시 단다), 행 메뉴의 이름 복사·붙여넣기 가능 여부는 누를 때 그 키의 지금 서술로 본다(35.11.5).
+10. **갤러리 견본**(`DetailsPanelSample`)과 self-test 268–272는 35.7대로다. 268 분할선 끌기는 이름 칸 오른쪽 끝(손잡이 가운데)을 끌어 두 행의 이름 칸 폭이 같은지 본다.
+
+### 35.11 리뷰 반영(2026-12-04, 개정 4)
+
+UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
+
+1. **Refresh 실패.** 새 노드 표를 다 지은 뒤에만 바꾼다. 실패하면 격자를 비운다(노드·루트·보이는 루트 — 옛 서술 글자는 원본이 이미 바꿨을 수 있다) — 다음 배치가 옛 키를 묶어 매 프레임 실패하지 않는다. Error 로그. `RequestRefresh`·예약 타이머는 없앴다(35.10.1).
+2. **검색 끝 복원**은 검색이 끝나는 순간(검색 중 → 아님)에 늘 한다 — 모두 접은 채 검색해도 되돌린다. 저장은 키 → 펼침 표이고 검색 중 새로 생긴 키는 그대로 둔다.
+3. **펼침 저장 알림은 한 길이다.** `TreeView::SetOnExpansionChanged`(26.10)를 더해 화살표·범주 누름·키보드·모두 펼치기/접기·행 메뉴·HighlightItem이 모두 `OnExpansionChanged`로 간다. 고급 펼침은 격자의 `SetAdvancedState` 하나로 알린다. 검색 중(검색이 펼친 것)·검색 끝 복원·처음 펼침은 알리지 않는다.
+4. **종류 자리 검사.** 범주는 루트에만, 원소는 배열 머리 아래에만(어기면 InvalidArgument·Error 로그). 고급 펼침 행 노드는 Refresh가 미리 만들고 거르기는 표에 넣지 않는다(재귀 중 포인터 무효 없음). 노드는 원본 자식 목록(`sourceChildren`)을 갖고 거르기·메뉴는 그것만 본다.
+5. **원본 글자 수명**(35.10.9) — 툴팁 복사, 메뉴는 누를 때 조회.
+6. **붙여넣기 가능 여부**는 읽기 전용·비활성·편집 조건 끔·`CanPaste`를 모두 본다(UE `CanPasteProperty`) — 메뉴와 Shift+왼쪽 누름이 같다.
+7. **원소 메뉴**는 편집할 수 없는 행에서 꺼진다.
+8. **범주 행에는 Shift 누름 단축이 없다**(UE) — Shift+오른쪽은 메뉴를 연다.
+9. **값 열 비율 저장 알림**은 분할선 끌기를 놓을 때(`Splitter::SetOnFinishedResizing`) 비율이 실제로 바뀌었을 때만이다. 올림·끌기 걸음은 다시 배치만 한다.
+10. **모두 펼치기는 합집합**이다(걸러진 마디의 펼침이 남는다 — 26.10).
+11. **측정 높이**에 구분선 1 px을 더한다(배치가 빼는 만큼).
+12. **고급 행 키**는 `SetExpanded`·`SetAdvancedExpanded`가 NotFound다. HighlightItem은 범주 바로 아래 고급 항목일 때만 고급을 펼친다.
+13. 예약 Refresh가 남는 문제는 1로 없어졌다.
+14. **고급 항목만 가진 범주**는 처음 접힘(UE `DetailCategoryBuilderImpl.cpp` 1080행)이고 펼치면 고급 강제(1336행) — 둘 다 UE 5.8 그대로다. `InitialExpansion(item, advanced, defaultExpanded)`로 바꿔 격자가 기본값(범주 펼침·고급만 가진 범주 접힘·나머지 접힘)을 정하고 원본은 저장값이 있을 때만 바꾼다(UE `GConfig` 기본값과 같은 모양). 처음 펼침은 자식까지 다 읽은 뒤 묻는다.
+15. **Enter·F2**는 값 칸 안 첫 초점이 먼저다(편집 조건 체크 상자·이름 공장 요소보다).
+16. **빠졌던 모양**: 검색 중 트리 전체 검색 테두리(Primary 1 px — UE `Searching.SearchActiveBorder`, `IsSearchBorderShown`), 넘칠 때 스크롤 막대(칸 폭 16, 표 여백 (0, 0, 16, 1) — 없으면 (0, 0, 0, 1), UE `DetailsViewStyle.h` 306–311행), 행 올림 바탕 Header(범주 행은 늘 Header), 빈 결과 문구 여백 (2, 24, 2, 2)(UE `SDetailsView.cpp` 490행).
+17. **고급 행 키보드**: Enter·Space 토글, → 펼침, ← 접힘(접혀 있으면 트리가 부모로) — 토글 뒤 초점은 고급 행에 남는다.
+18. **원소 이름**은 "Index"·"["·"]" subdued, 번호는 보통 색. 더하기 아이콘은 `PlusCircle`(Rocks가 그림 — `Common/PlusCircle.svg`).
+19. **행 메뉴**는 오른쪽 누름 자리에 열린다(키보드·시험은 행 왼쪽 아래).
+20. 이유 없는 `(void)`·조용한 실패를 없앴다(실패는 경고·Error 로그 또는 오류 반환).
+21. 사용자용 주석을 실제와 맞췄다(`PropertyGridColumns` 예, 검색 상자 알림, 비율 알림 시점, 시험 절 번호).
+22. `PropertyGridViewOptions`를 자기 파일로 옮겼다.
+23. **시험**: 단위 시험 14개 — 종류 자리·실패 뒤 빈 격자, 저장값 처음 펼침·알림 없음, 원소 메뉴 실행·`CanArrayDuplicate`·읽기 전용 배열, 범주·키보드 펼침 알림, 묶음 이름 검색·모두 접은 채 검색 복원·검색 중 알림 없음·검색 테두리, 고급만 가진 범주의 HighlightItem, 비활성 행 붙여넣기 거부·범주 행 Shift 누름, 행 메뉴 항목(Paste 비활성·in Group·in Category·Expansion)·클립보드·커서 자리, 분할선 끌기 놓을 때 한 번 알림, 모두 펼치기 합집합·알림, 값 칸 우선 Enter·고급 행 키보드, 스크롤 막대·표 여백, 반납 행 초점 지움, 이름·한 행 공장. TreeView 펼침 알림 시험(UiFramework). self-test 268은 두 손잡이(이름|값·값|되돌리기)를 모두 끌고, 272는 원소 메뉴 Duplicate와 비우기를 누른다.
+
+사용자 확인(2026-12-04 — 갤러리 화면)으로 더 고친 것:
+
+24. **열 경계는 모든 행이 같다.** 들여쓰기 띠·펼침 화살표·편집 조건 체크 상자를 분할 막대 밖(행 앞)에 두어 깊은 행·체크 상자 행의 구분선이 밀렸다. UE처럼 분할 막대가 행 전체를 차지하고 [들여쓰기·화살표·편집 조건·이름·이름 뒤 확장]은 이름 칸 안이다(UE `SDetailSingleItemRow.cpp` NameColumnBox 473–565행). self-test 268이 깊이 1–4(Collision 중첩)·체크 상자 행의 값 칸·오른쪽 칸 시작 x가 모두 같은지 본다.
+25. **칸 잘림·말줄임.** 이름 칸·값 칸·오른쪽 칸은 자기 칸 밖에 그리지 않는다(UE Clipping OnDemand 474·584행). 이름·범주 이름·배열 머리 문구는 넘치면 "…"(격자 공용 표 `EllipsisMarker` — 35.3 "넘치면 말줄임"이 표지가 없어 동작하지 않던 것).
+26. **오른쪽 열 내용은 오른쪽 끝**(UE 773–786행 HAlign_Right). 값|되돌리기 손잡이로 오른쪽 열을 넓힐 수 있는 것은 UE와 같다(`DetailColumnSizeData` 오른쪽 비율).
+27. **이름 뒤 확장** `MakeNameExtension`(원본 공장 — 격자는 값 칸을 먼저 만든 뒤 부른다). 변환 배율 잠금은 UE처럼 이름 칸에 두고(왼쪽 여백 4 — `PropertyGridNameExtensionPadding`), 변환 값 칸은 375 고정 대신 값 칸을 채운다(다른 행과 오른쪽 끝 맞춤 — Rocks 개선, UE는 min = max 375).
+28. **글자 크기**는 UE `PropertyWindow.NormalFont`·`BoldFont` = Small·SmallBold 8(96 DPI 포인트)이다. `PropertyGridFontSize`가 11(px로 잘못 읽은 값 — 실제로는 약 14.7 px)이라 글자가 답답했다. 갤러리 견본 값 부품도 `GetDetailFont`(Small 8)로 맞췄다.
+29. **색 견본**은 UE 디테일 색 속성 모양(25.6)에 1 px 띠를 더했다.
+30. **스크롤 막대 칸**의 숨김은 Hidden이다(Collapsed면 측정에서 빠져, 보이게 바꾼 첫 배치에서 폭 0으로 그려지지 않았다).
+31. **갤러리 견본**에 Collision 범주를 더했다: Body Setup(구조체) → Mass·Response(구조체) → Profile Name·Notify Hits(편집 조건)·Channels(배열) → 원소(깊이 4), Generate Overlaps. 중첩 구조체는 처음 펼침(저장값 흉내)이고 패널 높이는 펼친 행 전부가 한 화면에 드는 940이다.
+32. **위 줄 숨김**(PGM — 16.11): `Args::showFilterArea`(기본 참). 거짓이면 검색 상자·보기 설정 단추를 만들지 않고 호출자가 자기 검색 상자 글자를 `SetSearchText`로 넘긴다(UE `bCustomFilterAreaLocation` — 프로젝트 설정 창).
+33. **처음 펼침은 처음 보는 항목마다 묻는다**(PGM): 자식이 없어도 묻는다 — 처음엔 빈 범주(폴더를 고른 Content Browser Details의 셋째 범주)에 나중에 자식이 생겨도 처음 펼침을 따른다. 원본 키는 항목의 정체라 다른 대상의 같은 자리 속성에 같은 키를 다시 쓰지 않는다(Content Browser 견본은 속성 키에 자산 id를 넣는다 — 같은 키가 처음엔 잎, 나중엔 배열이면 이미 본 키라 펼침을 다시 묻지 않는다).
+34. **배열 더하기는 펼친다**(PGM 리뷰): 머리의 더하기는 원본 `OnArrayAdd` 뒤 다시 읽고 그 머리와 조상을 펼쳐 새 원소를 보인다(UE `FPropertyEditor::OnAddItem` "Expand containers when an item is added to them" — `PropertyGrid::ArrayElementAdded`).
+35. **복사·붙여넣기는 원본이 켠다**(PGM 리뷰): `CanCopy`를 더하고 `CanCopy`·`CanPaste` 기본을 거짓으로 바꿨다 — 구현하지 않은 원본의 행 메뉴 Copy·Paste(범주 메뉴 포함)는 꺼지고 Shift 누름 단축은 맥박 없이 아무것도 하지 않는다(아무 일도 하지 않으면서 성공처럼 보이지 않게). 원소 메뉴 Insert는 `CanArrayInsert`(기본 참 — 원소 수 한도가 있는 원본이 끈다).
+36. **값 부품 콜백은 키로 다시 찾는다**(원본 쪽 규칙 — PGM 리뷰): 행은 다음 배치에서 풀리므로(초점 잃음 확정이 그때 온다) 값 콜백이 원본 저장소 포인터를 잡으면 자산이 바뀌거나 배열이 재할당된 뒤 옛 자리에 쓴다. 견본 원본은 콜백이 키를 잡고 부를 때 다시 찾으며, 없으면 경고하고 버린다.

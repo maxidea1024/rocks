@@ -1,0 +1,56 @@
+#pragma once
+
+#include <Base/Types.h>
+
+// SoundGraph 컴파일·연결 판정의 진단 코드다(Docs/Design/AudioSystem 3.57.17절). NodeGraph
+// GraphDiagnostic::code에 넣는다. 공통 불변식 위반(GI 번호 1–16)과 겹치지 않게 1000부터다.
+namespace rocks::soundgraph {
+
+enum class SoundGraphDiagnosticCode : uint32 {
+    // 문서 도메인이 `Sound`가 아니다.
+    WrongDomain = 1000,
+    // 접힌 노드가 비활성이다.
+    CollapsedDisabled = 1001,
+    // 하위 그래프 경계 입력 하나에 간선이 둘 이상이다.
+    CollapsedMultipleEdges = 1002,
+    // 하위 그래프 중첩이 문서 그래프 수를 넘는다(손상 문서).
+    CollapsedTooDeep = 1003,
+    // 모르는 노드 종류다(남은 Graph.Collapsed·Graph.Input·Graph.Output 포함).
+    UnknownNodeType = 1004,
+    // 노드 서술 버전이 이 빌드와 다르다(migration 전 문서).
+    NodeVersionMismatch = 1005,
+    // 출력 노드가 없다.
+    MissingOutput = 1006,
+    // 출력 노드가 둘 이상이다.
+    DuplicateOutput = 1007,
+    // 노드 속성 Record를 읽을 수 없다.
+    InvalidProperties = 1008,
+    // 입력 기본값 Record를 읽을 수 없거나 그 핀이 값을 갖지 않는다(Audio·Trigger).
+    InvalidPinValue = 1009,
+    // 핀 타입이 다르고 자동 변환이 없다.
+    TypeMismatch = 1010,
+    // 고아 핀(서술에서 사라진 핀)에 간선이 닿는다.
+    RetainedPinConnected = 1011,
+    // Clip 값의 에셋이 clip 표(에셋 `clips`)에 없다.
+    UnresolvedClip = 1012,
+    // 그래프 입력·출력과 닿지 않아 지운 노드다(Warning — UE NodePruned).
+    NodePruned = 1013,
+    // 순환이 있다(되먹임은 지연 변수로만).
+    Cycle = 1014,
+    // 그래프 입력 이름이 비었다.
+    EmptyInputName = 1015,
+    // 그래프 입력 이름이 예약어다(OnPlay·OnFinished·StartTime).
+    ReservedInputName = 1016,
+    // 그래프 입력 이름이 겹친다.
+    DuplicateInputName = 1017,
+    // 노드 수 한도(MaxSoundGraphNodes)를 넘는다.
+    TooManyNodes = 1018,
+    // 그래프 입력 수 한도(MaxSoundGraphInputs)를 넘는다.
+    TooManyInputs = 1019,
+    // 런타임 노드 설정이 잘못됐다(빌드 결함 — 종류 표).
+    InvalidSettings = 1020,
+    // 출력 노드에 이 출처를 이을 수 없다(그래프 입력 → 출력 등).
+    UnsupportedSource = 1021
+};
+
+} // namespace rocks::soundgraph

@@ -1,13 +1,39 @@
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
+#include <UiCore/Styles/ButtonStyle.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
 
 namespace {
 
+// 견본 모서리다(바깥 반경 4에서 여백 2를 뺀 동심 반경 — UE 견본은 4).
 constexpr Vec4 SwatchRadius{2, 2, 2, 2};
+
+// 견본 테두리 버튼이다(UE ColorStructCustomization 170–191행의 테두리 색 — 평소 InputOutline·올림
+// Hover, 541–546행): 입력 바탕 둥근 칸에 테두리 1을 두르고 여백 2 안에 견본을 둔다(테두리와 견본
+// 사이 1 px 입력 바탕 띠 — Rocks).
+ButtonStyle SwatchButtonStyle() noexcept {
+    const StyleBrush outline =
+        StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerButtonBorderRadius,
+                               ThemeSlot::InputOutline, ColorPickerButtonOutlineWidth);
+    const StyleBrush hover =
+        StyleBrush::RoundedBox(ThemeSlot::Input, ColorPickerButtonBorderRadius, ThemeSlot::Hover,
+                               ColorPickerButtonOutlineWidth);
+    return {.normal = outline,
+            .hovered = hover,
+            .pressed = hover,
+            .disabled = outline,
+            .normalPadding = ColorPickerButtonPadding,
+            .pressedPadding = ColorPickerButtonPadding};
+}
+
+ColorBlockAlphaMode SwatchAlphaMode(bool useAlpha) noexcept {
+    // 알파를 쓰면 앞 절반 알파 적용·뒤 절반 불투명(UE 디테일 Separate — 25.2절), 아니면 무시한다.
+    return useAlpha ? ColorBlockAlphaMode::Separate : ColorBlockAlphaMode::Ignore;
+}
 
 } // namespace
 
@@ -43,13 +69,17 @@ Result<void> ColorPickerButton::Initialize(float fontSize) noexcept {
     }
 
     block.SetShowAlphaBackground(true);
-    block.SetAlphaMode(ColorBlockAlphaMode::SeparateReverse);
+    block.SetAlphaMode(SwatchAlphaMode(useAlpha_));
     fontSize_ = fontSize;
     swatch_ = swatch.Value();
     auto built = Construct(
         {.content = swatch_,
          .makeMenu = MenuFactory::CreateLambda([this]() noexcept { return MakePicker(); }),
          .placement = MenuPlacement::Below});
+    if (built) {
+        built = SetStyle(SwatchButtonStyle());
+    }
+
     if (!built) {
         return built;
     }
@@ -137,6 +167,9 @@ LinearColor ColorPickerButton::GetColor() const noexcept {
 
 void ColorPickerButton::SetUseAlpha(bool useAlpha) noexcept {
     useAlpha_ = useAlpha;
+    if (swatch_) {
+        swatch_->SetAlphaMode(SwatchAlphaMode(useAlpha));
+    }
 }
 
 void ColorPickerButton::SetRefreshPolicy(bool onlyOnMouseUp, bool onlyOnOk) noexcept {

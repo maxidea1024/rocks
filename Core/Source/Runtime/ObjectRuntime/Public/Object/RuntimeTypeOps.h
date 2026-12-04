@@ -812,7 +812,21 @@ struct RuntimeExternalFieldOps {
                         PreparedExternalStore& prepared) noexcept = nullptr;
     void (*discardStore)(const RuntimeExternalFieldOps& self,
                          PreparedExternalStore& prepared) noexcept = nullptr;
+    // 형식 지움 Optional<struct> 상자의 내부 struct 값
+    // 연산이다(Docs/Design/ExternalFieldStorage.ko.md XF-D17 — decode 2단계가 빈 상자에 채운다). 그
+    // 밖의 함수표에서는 null이다.
+    const RuntimeValueOps* inner = nullptr;
 };
+
+namespace detail {
+// 형식 지움 객체 밖 상자의 native 키다(Docs/Design/ExternalFieldStorage.ko.md XF-D15 — 상자와
+// 함수표는 Object/ExternalFieldOps.h MakeErasedExternalFieldOps). 함수표 valueNativeType에 두면
+// 등록이 enum 대상의 native 형식 대조를 건너뛴다(그 필드는 단일 값 객체 밖 필드이고 상자가 형식
+// 지움 상자여야 한다 — 아니면 InvalidArgument).
+ROCKS_OBJECTRUNTIME_API const void* ErasedValueNativeType() noexcept;
+// 형식 지움 Optional<struct> 상자(detail::ErasedOptionalStruct — XF-D17)의 native 키다.
+ROCKS_OBJECTRUNTIME_API const void* ErasedOptionalStructNativeType() noexcept;
+} // namespace detail
 
 // host instance(객체 밖 필드 저장소·VM instance) 수명
 // hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach는 native 생성자 직후(선언

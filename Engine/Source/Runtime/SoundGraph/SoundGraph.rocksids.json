@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::clips",
+      "id": "e8208cf5166040799d3b9da9af56cfdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::document",
+      "id": "00bb6681840e48b9a3ae58d0f02d2a56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::layout",
+      "id": "69f0c72c65e94daa9c661678767acd84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::oneShot",
+      "id": "f73291d3e1aa47469252767d37f10199",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::program",
+      "id": "3a7ecf421d3148c39ec4d91c7c6821f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::boolValue",
+      "id": "414d5ceada3349858e4196de341182c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::floatValue",
+      "id": "2b347266ac7346908b83c589450abb67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::intValue",
+      "id": "9c23d0534ead4a3d99efe40a06c183a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::boolValue",
+      "id": "9f04ebadedad458eb27504fb3fd69f75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::clipAsset",
+      "id": "f31c3bace7364923aa04e4032b5a9dcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::floatValue",
+      "id": "c27e1375507f4f98a67bd5fe5bfb6f35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::intValue",
+      "id": "10059b7f3b9c40c09abdedb82402fcdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::name",
+      "id": "3fedf1ee107e41a9ad17233137c4b3ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::timeValue",
+      "id": "af87bcaef07944b28cd7c38a35b35fca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::boolValue",
+      "id": "2e0a070814cb420ca32971839c181b48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::clipAsset",
+      "id": "3cf0455af7af4a2f91196ac6dd51ba46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::floatValue",
+      "id": "8092e2050a484c4d99531ed865b9f0da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::intValue",
+      "id": "4e2a5db6adfb423e8d03d031376f614f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::timeValue",
+      "id": "0ac0f680c43e46309dd74825f871a984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundGraph",
+      "id": "aa2b030c197a45d7a2206bd30f985b5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundConstantProperties",
+      "id": "03a7e0f5ff5549b39a8f9755843070d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundGraphInputProperties",
+      "id": "64d9939ad78e47ada459f6cdba068df0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundPinValue",
+      "id": "f60d259efa4a47ec8bbc8d289801de5e",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

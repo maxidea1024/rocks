@@ -51,6 +51,9 @@ inline constexpr VectorImageKey WindowExitFullscreen =
     VectorImageKey::FromPath("CoreWidgets/Window/ExitFullscreen");
 inline constexpr VectorImageKey RocksLogo = VectorImageKey::FromPath("Common/RocksLogo");
 inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
+// 원 안 더하기다(UE "Icons.PlusCircle" — 디테일 격자 배열 더하기, Docs/Design/UiToolkit 35.3절,
+// Rocks가 그린 SVG).
+inline constexpr VectorImageKey PlusCircle = VectorImageKey::FromPath("Common/PlusCircle");
 inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
 inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
 // 잠금·풀림 아이콘이다(UE "Icons.Lock"·"Icons.Unlock" — 변환 입력 배율 잠금, 34.3절).

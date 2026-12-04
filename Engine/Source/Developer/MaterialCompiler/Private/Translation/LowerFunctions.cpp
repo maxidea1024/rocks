@@ -134,7 +134,7 @@ Result<IrValueId> FitFunctionInput(LoweringContext& context, IrValueId value, Ir
 }
 
 // previewValue(Vec4)다. 읽지 못하면 InvalidProperty를 진단하고 false다.
-Result<bool> ReadPreviewValue(LoweringContext& context, NodePropertyReader& properties,
+Result<bool> ReadPreviewValue(LoweringContext& context, nodegraph::NodePropertyReader& properties,
                               float (&components)[MaxIrComponents]) noexcept {
     auto preview = properties.OpenStruct("previewValue", GeneratedType<Vec4>::Schema());
     Result<void> read = preview ? Result<void>::Success() : Result<void>::Failure(preview.Error());

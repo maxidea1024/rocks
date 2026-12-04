@@ -1,9 +1,11 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
 
 #include "ClassicSurface.h"
 #include "CustomOutputTable.h"
 #include "LoweringContext.h"
+#include "SurfaceBudget.h"
 #include "SurfaceExporter.h"
 #include "SurfaceShadingModels.h"
 #include "Translator.h"
@@ -71,8 +73,37 @@ bool IsSurfaceTranslucent(BlendMode mode) noexcept {
 } // namespace
 
 Result<IrValueId> Translator::AddSurface(const SurfaceRecord& record) noexcept {
+    // UE 한도 셈(6.11절 LS1a): 자식 기록이 있으면 연산이다(연산 노드만 자식으로 내려가며 push한다).
+    SurfaceRecord counted = record;
+    uint32 sum = 0;
+    uint32 deepest = 0;
+    bool operation = false;
+    for (const IrValueId child : record.children) {
+        const SurfaceRecord* inner = FindSurface(child);
+        if (inner == nullptr) {
+            continue;
+        }
+
+        // 기능·예산 종류는 자식 합이고 Weight는 아래로 전한다(6.11절 LS-G3).
+        counted.features = static_cast<uint16>(counted.features | inner->features);
+        counted.budgetFlow = static_cast<uint16>(counted.budgetFlow | inner->budgetFlow);
+        counted.weightBelow =
+            counted.weightBelow || inner->weightBelow ||
+            (inner->kind == SurfaceKind::Operator && inner->op == SurfaceOperator::Weight);
+        operation = true;
+        sum = SaturatingSurfaceTally(sum, inner->operatorCount);
+        deepest = inner->operatorDepth > deepest ? inner->operatorDepth : deepest;
+    }
+
+    if (!operation && counted.budgetFlow == 0) {
+        counted.budgetFlow = record.flow;
+    }
+
+    counted.operatorCount =
+        operation && !record.parameterBlending ? SaturatingSurfaceTally(sum, 1) : 1;
+    counted.operatorDepth = operation ? SaturatingSurfaceTally(deepest, 1) : 0;
     const uint32 index = static_cast<uint32>(surfaces_.Size());
-    if (auto added = surfaces_.TryPushBack(record); !added) {
+    if (auto added = surfaces_.TryPushBack(counted); !added) {
         return Result<IrValueId>::Failure(added.Error());
     }
 
@@ -100,6 +131,8 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
 
     SurfaceRecord exported;
     IrValueId surface = NoIrValue;
+    // 예산 루프의 뿌리다(6.11절 LS-G3 — 표면 기록이 없으면 기본 slab으로 센다).
+    IrValueId budgetRoot = NoIrValue;
     if (input_.traits.useMaterialAttributes) {
         // FrontMaterial 칸이 있으면 그 표면, 없으면 고전 변환이다(6.12절 MS2e1 — UE 숨은 변환).
         const MaterialAttributeDefinition* front = FindAttributeByName("FrontMaterial");
@@ -162,12 +195,62 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
                           "Surface node is not valid for the material domain");
         }
 
+        // UE 한도(6.11절 LS1a): 깊이부터 본다(UE는 트리 생성 뒤 깊이, 파생 자료에서 연산 수). UE
+        // 스택은 뿌리 sentinel로 시작하므로(STC:279) 겹친 연산 N개는 단계 N + 1이다.
+        const uint32 levels = SaturatingSurfaceTally(record->operatorDepth, 1);
+        if (levels > SurfaceTreeMaxDepth || record->operatorCount > SurfaceMaxOperatorCount) {
+            StringBuilder<> message(allocator_);
+            if (levels > SurfaceTreeMaxDepth) {
+                message << "Surface operator tree is too deep: " << levels << " / "
+                        << SurfaceTreeMaxDepth << " levels.";
+            } else {
+                message << "Material has too many surface operators: " << record->operatorCount
+                        << " / " << SurfaceMaxOperatorCount
+                        << ". Please note that BSDFs also count as an operator. Use parameter "
+                           "blending to workaround that limitation.";
+            }
+
+            if (auto status = message.Status(); !status) {
+                return status;
+            }
+
+            return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                          MaterialDiagnosticCode::BudgetExceeded, record->node, Name(),
+                          message.View());
+        }
+
+        budgetRoot = surface;
         // 트리를 closure 하나로 접어 고전 칸으로 내보낸다(6.11절 MS2d2).
         SurfaceExporter exporter(*this, context);
         auto done = exporter.Export(surface, exported);
         if (!done || !done.Value()) {
             return done ? Result<void>::Success() : Result<void>::Failure(done.Error());
         }
+    }
+
+    // 저장 배치(6.11절 LS-G3 — UE 예산 루프, 배치는 LayeredSurface LS0 = UE 5.8)다.
+    // 읽은 예산 칸을 consultedTarget에 남긴다(대상 사이 번역 공유 판정 — 6.9절 MS2b3).
+    const MaterialTranslationTarget& budgetTarget = Target(MaterialTargetField::SurfaceStorage);
+    if (budgetTarget.surfaceStorage == MaterialSurfaceStorage::Adaptive) {
+        (void)Target(MaterialTargetField::SurfaceBytesPerPixel);
+        (void)Target(MaterialTargetField::SurfaceClosuresPerPixel);
+    }
+
+    auto budget = AnalyzeSurfaceBudget(*this, budgetRoot, budgetTarget, input_.traits.domain,
+                                       out_.surfaceLayout);
+    if (!budget) {
+        return Result<void>::Failure(budget.Error());
+    }
+
+    if (budget.Value() != SurfaceBudgetStatus::Fits) {
+        const SurfaceRecord* root = FindSurface(budgetRoot);
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::BudgetExceeded, root != nullptr ? root->node : Guid{},
+                      Name(),
+                      budget.Value() == SurfaceBudgetStatus::CannotSimplify
+                          ? StringView("Material could not be simplified to fit in surface per "
+                                       "pixel budget.")
+                          : StringView("Unknown surface material simplification status."));
     }
 
     // 추가 칸은 custom 출력이 쓴다(6.11절 MS2d3).

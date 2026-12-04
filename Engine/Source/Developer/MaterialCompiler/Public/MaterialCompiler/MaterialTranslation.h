@@ -8,6 +8,7 @@
 #include <MaterialCompiler/MaterialIrModule.h>
 #include <MaterialCompiler/MaterialTargetField.h>
 #include <MaterialCompiler/MaterialTranslationDependency.h>
+#include <MaterialSchema/MaterialSurfaceLayout.h>
 #include <NodeGraph/GraphDiagnostic.h>
 
 // 머티리얼 그래프 번역의 결과다(Docs/Design/MaterialSystem 6.8절). 오류 진단이 하나라도 있으면
@@ -34,6 +35,8 @@ struct MaterialTranslation {
     Array<Name> userSceneTextures;
     // 내보낸 shading model 집합 비트다(Renderer 14.2절 번호 — 6.11절, 8.3절 MaterialShaderTraits).
     uint32 shadingModels = 0;
+    // 표면 저장 배치다(6.11절 LS-G3 — 예산 루프 결과, traits.surface로 간다).
+    MaterialSurfaceLayout surfaceLayout{};
     // 결과가 있는 custom 출력 이름이다(6.11절 MS2d3 표 순서 — 8.3절 MaterialShaderTraits 거르기).
     // 정적 원문이다.
     Array<StringView> customOutputs;

@@ -176,6 +176,93 @@ uint16 ClassicFlow(rocks::ShadingModel model) noexcept {
     }
 }
 
+// shading model 집합에 model이 있는가.
+bool HasModel(uint32 models, rocks::ShadingModel model) noexcept {
+    return (models & (1u << static_cast<uint32>(model))) != 0;
+}
+
+// 고전 preset의 UE BSDF 기능이다(6.11절 LS-G3 — UE SubstrateGenerateMaterialTopologyTreeCommon
+// MES:632–773, AppendLegacyShadingModelToBSDFFeature MES:595–613). models는 닿는 shading model
+// 집합, fromExpression은 ShadingModel 입력으로 정하는가다.
+uint16 ClassicFeatures(uint32 models, bool fromExpression, bool anisotropy, bool irisNormal,
+                       bool irisTangent) noexcept {
+    const uint16 anisotropyBit = anisotropy ? SurfaceFeatureBit(SurfaceFeature::Anisotropy) : 0;
+    const uint16 iris = static_cast<uint16>(
+        (irisNormal ? SurfaceFeatureBit(SurfaceFeature::EyeIrisNormalPluggedIn) : 0) |
+        (irisTangent ? SurfaceFeatureBit(SurfaceFeature::EyeIrisTangentPluggedIn) : 0));
+    const uint32 unlitOnly = 1u << static_cast<uint32>(rocks::ShadingModel::Unlit);
+    const bool several = (models & (models - 1)) != 0;
+    if (several || fromExpression) {
+        if (models == unlitOnly) {
+            return 0;
+        }
+
+        uint16 features = 0;
+        const struct {
+            rocks::ShadingModel model;
+            uint16 feature;
+        } legacy[] = {
+            {rocks::ShadingModel::Eye, SurfaceFeatureBit(SurfaceFeature::Eye)},
+            {rocks::ShadingModel::Hair, SurfaceFeatureBit(SurfaceFeature::Hair)},
+            {rocks::ShadingModel::Cloth, SurfaceFeatureBit(SurfaceFeature::Fuzz)},
+            {rocks::ShadingModel::ClearCoat,
+             SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat)},
+            {rocks::ShadingModel::Subsurface, SurfaceFeatureBit(SurfaceFeature::Sss)},
+            {rocks::ShadingModel::SubsurfaceProfile, SurfaceFeatureBit(SurfaceFeature::Sss)},
+            {rocks::ShadingModel::TwoSidedFoliage, SurfaceFeatureBit(SurfaceFeature::Sss)},
+            {rocks::ShadingModel::Eye, SurfaceFeatureBit(SurfaceFeature::Sss)},
+        };
+        for (const auto& entry : legacy) {
+            if (HasModel(models, entry.model)) {
+                features = static_cast<uint16>(features | entry.feature);
+            }
+        }
+
+        // UE AddDefaultWorstCase는 Anisotropy 연결을 늘 더한다(MES:647 — Append의
+        // DefaultLit·ClearCoat 조건을 덮는다).
+        features = static_cast<uint16>(features | anisotropyBit);
+        if (HasModel(models, rocks::ShadingModel::Eye) || fromExpression) {
+            features = static_cast<uint16>(features | iris);
+        }
+
+        return features;
+    }
+
+    if (HasModel(models, rocks::ShadingModel::Hair)) {
+        return SurfaceFeatureBit(SurfaceFeature::Hair);
+    }
+
+    if (HasModel(models, rocks::ShadingModel::Eye)) {
+        return static_cast<uint16>(SurfaceFeatureBit(SurfaceFeature::Eye) | iris);
+    }
+
+    if (HasModel(models, rocks::ShadingModel::Unlit) ||
+        HasModel(models, rocks::ShadingModel::SingleLayerWater)) {
+        return 0;
+    }
+
+    if (HasModel(models, rocks::ShadingModel::ThinTranslucent)) {
+        return static_cast<uint16>(SurfaceFeatureBit(SurfaceFeature::MfpPluggedIn) | anisotropyBit);
+    }
+
+    if (HasModel(models, rocks::ShadingModel::Subsurface) ||
+        HasModel(models, rocks::ShadingModel::SubsurfaceProfile) ||
+        HasModel(models, rocks::ShadingModel::TwoSidedFoliage)) {
+        return static_cast<uint16>(SurfaceFeatureBit(SurfaceFeature::Sss) | anisotropyBit);
+    }
+
+    if (HasModel(models, rocks::ShadingModel::Cloth)) {
+        return static_cast<uint16>(SurfaceFeatureBit(SurfaceFeature::Fuzz) | anisotropyBit);
+    }
+
+    if (HasModel(models, rocks::ShadingModel::ClearCoat)) {
+        return static_cast<uint16>(
+            SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat) | anisotropyBit);
+    }
+
+    return anisotropyBit;
+}
+
 // 영역 쓰임의 흐르는 종류다.
 uint16 UsageFlow(SurfaceUsage usage) noexcept {
     switch (usage) {
@@ -401,6 +488,8 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
     }
 
     bool foliage = false;
+    // 기능 표지에 쓰는 shading model 집합과 입력으로 정하는가다(6.11절 LS-G3).
+    uint32 modelSet = 0;
     if (present) {
         if (modelInput.Value() == NoIrValue) {
             return Result<bool>::Success(false);
@@ -415,6 +504,11 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         }
 
         record.flow = SurfaceFlowBit(SurfaceFlow::Slab);
+        modelSet = reached.Value();
+        // 예산 루프는 slab 최악 경우 BSDF 하나다(Unlit 하나뿐이면 Unlit — UE MES:640–662).
+        record.budgetFlow = modelSet == (1u << static_cast<uint32>(rocks::ShadingModel::Unlit))
+                                ? SurfaceFlowBit(SurfaceFlow::Unlit)
+                                : SurfaceFlowBit(SurfaceFlow::Slab);
         // 컴파일된 집합에 TwoSidedFoliage가 있으면 SubSurfaceColor 기본값은 0이다(UE MADM:50–55).
         foliage = (reached.Value() &
                    (1u << static_cast<uint32>(rocks::ShadingModel::TwoSidedFoliage))) != 0;
@@ -443,6 +537,7 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         foliage =
             constant.immediate[0] == static_cast<uint64>(rocks::ShadingModel::TwoSidedFoliage);
         record.flow = ClassicFlow(static_cast<rocks::ShadingModel>(constant.immediate[0]));
+        modelSet = 1u << static_cast<uint32>(constant.immediate[0]);
     }
 
     if (record.flow == 0) {
@@ -574,6 +669,15 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         record.water[index] = value.Value();
     }
 
+    bool anisotropyConnected = false;
+    auto anisotropyInput = ClassicRead(source, "Anisotropy", anisotropyConnected);
+    if (!anisotropyInput) {
+        return Result<bool>::Failure(anisotropyInput.Error());
+    }
+
+    record.features =
+        ClassicFeatures(modelSet, present, anisotropyConnected, record.secondNormal != NoIrValue,
+                        record.customTangent != NoIrValue);
     return Result<bool>::Success(true);
 }
 
@@ -842,6 +946,8 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
     record.flow = UsageFlow(SurfaceUsage::Decal);
     record.children[0] = child.Value();
     record.operand = coverage.Value();
+    // UE ConvertToDecal은 늘 parameter blending이다(MES:2013 — 한도 셈, 6.11절 LS1a).
+    record.parameterBlending = true;
     return EmitSurface(context, record);
 }
 
@@ -1052,6 +1158,31 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     }
 
     slab[SlabValue::SimpleClearCoat] = simple.Value();
+    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). profile 둘은 위에서 늦은 진단이다.
+    const struct {
+        StringView key;
+        uint16 feature;
+    } connectedFeatures[] = {
+        {"F90", SurfaceFeatureBit(SurfaceFeature::EdgeColor)},
+        {"FuzzAmount", SurfaceFeatureBit(SurfaceFeature::Fuzz)},
+        {"SecondRoughnessWeight",
+         SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat)},
+        {"SSSMFP", static_cast<uint16>(SurfaceFeatureBit(SurfaceFeature::Sss) |
+                                       SurfaceFeatureBit(SurfaceFeature::MfpPluggedIn))},
+        {"Anisotropy", SurfaceFeatureBit(SurfaceFeature::Anisotropy)},
+        {"GlintValue", SurfaceFeatureBit(SurfaceFeature::Glint)},
+    };
+    for (const auto& entry : connectedFeatures) {
+        auto connected = context.IsConnected(entry.key);
+        if (!connected) {
+            return Result<void>::Failure(connected.Error());
+        }
+
+        if (connected.Value()) {
+            record.features = static_cast<uint16>(record.features | entry.feature);
+        }
+    }
+
     return EmitSurface(context, record);
 }
 
@@ -1061,6 +1192,8 @@ Result<void> LowerSurfaceSimpleClearCoat(LoweringContext& context) noexcept {
     SurfaceRecord record;
     record.kind = SurfaceKind::Slab;
     record.flow = SurfaceFlowBit(SurfaceFlow::Slab);
+    // UE는 이 노드를 늘 simple clear coat로 센다(MES:1508 — 6.11절 LS-G3).
+    record.features = SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat);
     SurfaceSlab& slab = record.slab;
     const SurfaceInput inputs[] = {
         {"DiffuseAlbedo", 3, SurfaceDefaultDiffuseAlbedo, &slab[SlabValue::DiffuseAlbedo]},
@@ -1118,6 +1251,7 @@ Result<void> LowerSurfaceHair(LoweringContext& context) noexcept {
     SurfaceRecord record;
     record.kind = SurfaceKind::Hair;
     record.flow = SurfaceFlowBit(SurfaceFlow::Hair);
+    record.features = SurfaceFeatureBit(SurfaceFeature::Hair);
     const SurfaceInput inputs[] = {
         {"BaseColor", 3, 0.0f, &record.Field(SurfaceField::BaseColor)},
         {"Scatter", 1, 0.0f, &record.Field(SurfaceField::Metallic)},
@@ -1188,6 +1322,18 @@ Result<void> LowerSurfaceEye(LoweringContext& context) noexcept {
     auto iris = ReadSecondNormal(context, "IrisNormal", record.secondNormal);
     if (!iris || !iris.Value()) {
         return iris ? Result<void>::Success() : Result<void>::Failure(iris.Error());
+    }
+
+    // UE Eye BSDF 기능(MES:2327–2336 — 6.11절 LS-G3).
+    record.features = SurfaceFeatureBit(SurfaceFeature::Eye);
+    if (record.secondNormal != NoIrValue) {
+        record.features = static_cast<uint16>(
+            record.features | SurfaceFeatureBit(SurfaceFeature::EyeIrisNormalPluggedIn));
+    }
+
+    if (record.customTangent != NoIrValue) {
+        record.features = static_cast<uint16>(
+            record.features | SurfaceFeatureBit(SurfaceFeature::EyeIrisTangentPluggedIn));
     }
 
     auto specular = context.FloatScalar(SurfaceEyeSpecular);

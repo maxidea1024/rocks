@@ -1,6 +1,10 @@
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceAddProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceAddProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceHorizontalMixProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceHorizontalMixProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
@@ -334,6 +338,157 @@ TEST(MaterialSurfaceOperator_ClassicUnderOperator) {
     MaterialTranslation hairOut(env.allocator);
     REQUIRE(Translate(hair, Traits(), hairOut));
     CHECK(HasOnlyErrorAt(hairOut, MaterialDiagnosticCode::UnsupportedCapability, weight));
+}
+
+// UE 한도에 닿는 Weight 사슬이다(slab 하나 위에 Weight count개 — 연산 수 count + 1, 깊이
+// count). 마지막 Weight를 돌려준다.
+Guid OperatorWeightChain(GraphFixture& fixture, usize count) noexcept {
+    Guid top = OperatorSlab(fixture);
+    for (usize index = 0; index < count; ++index) {
+        const Guid weight = fixture.Add("Material.SurfaceWeight");
+        fixture.Connect(top, "Result", weight, "A");
+        top = weight;
+    }
+
+    return top;
+}
+
+// LS1a(6.11절): 표면 연산 한도. 연산 수(BSDF 포함) 15는 통과하고 16은 V9, parameter blending
+// 연산 아래는 1개, 두 경로로 닿는 기록은 두 번, 겹친 연산 47은 통과하고 48(UE 단계 49 — 뿌리
+// sentinel 포함)은 V9다.
+TEST(MaterialSurfaceOperator_Limits) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](GraphFixture& fixture, MaterialTranslation& out) noexcept {
+        return Translate(fixture, Traits(), out);
+    };
+
+    // Weight 14개 + slab = 15개다.
+    GraphFixture fits(env);
+    fits.Connect(OperatorWeightChain(fits, 14), "Result", OutputNodeId, "Surface");
+    MaterialTranslation fitsOut(env.allocator);
+    REQUIRE(translate(fits, fitsOut));
+    CHECK(fitsOut.succeeded);
+
+    GraphFixture over(env);
+    over.Connect(OperatorWeightChain(over, 15), "Result", OutputNodeId, "Surface");
+    MaterialTranslation overOut(env.allocator);
+    REQUIRE(translate(over, overOut));
+    CHECK(!overOut.succeeded);
+    CHECK(OperatorMessage(overOut,
+                          "Material has too many surface operators: 16 / 15. Please note that "
+                          "BSDFs also count as an operator. Use parameter blending to workaround "
+                          "that limitation."));
+
+    // parameter blending Horizontal은 아래 트리(각 15개)를 하나로 센다. 끄면 1 + 15 + 15다.
+    const bool blendingModes[] = {true, false};
+    for (const bool blending : blendingModes) {
+        GraphFixture mixed(env);
+        SurfaceHorizontalMixProperties properties;
+        properties.useParameterBlending = blending;
+        const Guid mix = mixed.Add("Material.SurfaceHorizontalMix", mixed.env.Save(properties));
+        mixed.Connect(OperatorWeightChain(mixed, 14), "Result", mix, "Background");
+        mixed.Connect(OperatorWeightChain(mixed, 14), "Result", mix, "Foreground");
+        mixed.Connect(mix, "Result", OutputNodeId, "Surface");
+        MaterialTranslation mixedOut(env.allocator);
+        REQUIRE(translate(mixed, mixedOut));
+        CHECK(mixedOut.succeeded == blending);
+        CHECK(OperatorMessage(mixedOut,
+                              "Material has too many surface operators: 31 / 15. Please note "
+                              "that BSDFs also count as an operator. Use parameter blending to "
+                              "workaround that limitation.") == !blending);
+    }
+
+    // 같은 Weight 사슬(7개 = 연산 8)을 Add 두 입력에 이으면 1 + 8 + 8 = 17이다. 6개면 15다.
+    const usize lengths[] = {6, 7};
+    for (const usize length : lengths) {
+        GraphFixture shared(env);
+        SurfaceAddProperties properties;
+        const Guid add = shared.Add("Material.SurfaceAdd", shared.env.Save(properties));
+        const Guid chain = OperatorWeightChain(shared, length);
+        shared.Connect(chain, "Result", add, "A");
+        shared.Connect(chain, "Result", add, "B");
+        shared.Connect(add, "Result", OutputNodeId, "Surface");
+        MaterialTranslation sharedOut(env.allocator);
+        REQUIRE(translate(shared, sharedOut));
+        CHECK(sharedOut.succeeded == (length == 6));
+        CHECK(OperatorMessage(sharedOut,
+                              "Material has too many surface operators: 17 / 15. Please note "
+                              "that BSDFs also count as an operator. Use parameter blending to "
+                              "workaround that limitation.") == (length == 7));
+    }
+
+    // parameter blending Horizontal 사슬은 연산 1개이고 깊이만 쌓인다: 47은 통과, 48은 V9다.
+    const usize depths[] = {47, 48};
+    for (const usize depth : depths) {
+        GraphFixture deep(env);
+        SurfaceHorizontalMixProperties properties;
+        properties.useParameterBlending = true;
+        const Guid leaf = OperatorSlab(deep);
+        Guid top = leaf;
+        for (usize index = 0; index < depth; ++index) {
+            const Guid mix = deep.Add("Material.SurfaceHorizontalMix", deep.env.Save(properties));
+            deep.Connect(top, "Result", mix, "Background");
+            deep.Connect(leaf, "Result", mix, "Foreground");
+            top = mix;
+        }
+
+        deep.Connect(top, "Result", OutputNodeId, "Surface");
+        MaterialTranslation deepOut(env.allocator);
+        REQUIRE(translate(deep, deepOut));
+        CHECK(deepOut.succeeded == (depth == 47));
+        CHECK(OperatorMessage(deepOut, "Surface operator tree is too deep: 49 / 48 levels.") ==
+              (depth == 48));
+    }
+}
+
+// 기능 칸(F90 edge color·SSS MFP·second roughness·fuzz)을 모두 연결한 slab이다.
+Guid OperatorFeatureSlab(GraphFixture& fixture) noexcept {
+    const Guid slab = OperatorSlab(fixture);
+    const StringView features[] = {"F90", "SSSMFP", "SecondRoughnessWeight", "FuzzAmount"};
+    for (StringView key : features) {
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, key);
+    }
+
+    return slab;
+}
+
+// LS-G3(6.11절 개정 83): Blendable 예산은 closure 1·byte 20이고 slab 기능 byte를 세지 않는다(UE
+// GetClosurePerPixel — RenderUtils.cpp:2330, STC:1219–1224). 기능을 모두 켠 slab 넷을 섞지 않는
+// 연산(Horizontal·Vertical·Add — parameter blending 끔)으로 이어도 예산 실패 없이 closure 하나로
+// 접는다(UE 완전 단순화와 같다).
+TEST(MaterialSurfaceOperator_BlendableFullSimplification) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", mix, "Background");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", mix, "Foreground");
+    const Guid layer = fixture.Add("Material.SurfaceVerticalLayer");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", layer, "Top");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", layer, "Base");
+    const Guid add = fixture.Add("Material.SurfaceAdd");
+    fixture.Connect(mix, "Result", add, "A");
+    fixture.Connect(layer, "Result", add, "B");
+    fixture.Connect(add, "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(), out));
+    REQUIRE(out.succeeded);
+    for (const nodegraph::GraphDiagnostic& diagnostic : out.diagnostics.items) {
+        CHECK(diagnostic.code != ToDiagnosticCode(MaterialDiagnosticCode::BudgetExceeded));
+    }
+
+    // closure 하나: 칸마다 결과 하나이고 shading model은 상수 하나다.
+    const IrResult* model = OperatorEntry(out, IrEntry::Surface, "ShadingModel");
+    REQUIRE(model != nullptr);
+    CHECK(ValueOf(out, model->value).op == IrOp::Constant);
+    CHECK(out.shadingModels != 0 && (out.shadingModels & (out.shadingModels - 1)) == 0);
+    usize baseColors = 0;
+    for (const IrResult& result : out.module.Results()) {
+        baseColors += result.entry == IrEntry::Surface && result.slot == StringView("BaseColor");
+    }
+
+    CHECK(baseColors == 1);
 }
 
 // 도우미: MetalnessToDiffuseAlbedoF0(금속 1 → DiffuseAlbedo 0·F0 = BaseColor), 나머지 셋도 slab

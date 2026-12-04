@@ -3,8 +3,57 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::byKey",
+      "id": "a65de724a94646788ee1420167c9e405",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::list",
+      "id": "d0eebe6077ac42718381ca8489ed6b2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::maybe",
+      "id": "d26f457474e34b9290ea46eefe09798d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::NeedyComponent::needed",
       "id": "6cf66f7a989b4e579fab764ee617396e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReferenceProbeComponent::editorStrong",
+      "id": "f9be90a8053d4d8ba1941e460f580d0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReferenceProbeComponent::mapped",
+      "id": "d253494aef4b403bb41269dfb726853e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReferenceProbeComponent::strong",
+      "id": "0156350a33354cd78f1cf53f3d0d942d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ReferenceProbeComponent::weak",
+      "id": "3441f4e2bad34640a5c07ff04fcf682c",
       "aliases": [],
       "retired": false
     },
@@ -159,6 +208,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EntityLinksComponent",
+      "id": "9f75509c77fe43a3b21bc62967f2b132",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::NeedyActor",
       "id": "c58942cf148f4a5885a90f153833c055",
       "aliases": [],
@@ -168,6 +224,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::NeedyComponent",
       "id": "f9baff0c326a4661836c34668c854d16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ReferenceProbeComponent",
+      "id": "8fa1ba7ed1a145c4b2bf67fb2b97cb6a",
       "aliases": [],
       "retired": false
     },

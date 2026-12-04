@@ -6,7 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <MaterialCompiler/MaterialParameterDefaults.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <Platform/Memory.h>
 
 // 쿠킹 파라미터 표다(Docs/Design/MaterialSystem 12.8절 MS3d3 7단계·리뷰 반영).
@@ -65,8 +65,8 @@ Result<bool> ReadNode(const ParameterTableInputs& inputs, const nodegraph::Graph
         return Result<bool>::Success(false);
     }
 
-    auto reader = material::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
-                                                     definition->propertiesSchema());
+    auto reader = nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
+                                                      definition->propertiesSchema());
     if (!reader) {
         if (reader.Error() == ErrorCode::OutOfMemory) {
             return Result<bool>::Failure(reader.Error());

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "../GalleryGrid.h"
+#include "DetailsPanelSample.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Inputs/TransformInputBox.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <UiFramework/Controls/RotatorInputBox.h>
 #include <UiFramework/Application/Commands.h>
@@ -15,8 +17,9 @@
 // — Save·Undo·Redo 명령, Grid 체크 명령, Play 토글, Options 콤보, 검색 위젯 칸), Slim Toolbar(같은
 // 블록), Narrow Toolbar(폭 NarrowToolBarWidth — 넘침 버튼과 메뉴). UW4d2 행: Rotator Input(°·축
 // 색), Transform Input(배율 잠금·되돌리기·Copy/Paste), Color Property(색 막대 + 피커), Command
-// Bindings(툴바 명령 표 — 아래 상태 글자에 마지막 실행 명령과 실행 횟수). 메뉴 막대 견본은 창 위 주
-// 메뉴 막대다.
+// Bindings(툴바 명령 표 — 아래 상태 글자에 마지막 실행 명령과 실행 횟수). UW4d3 행: Details
+// Panel(35.7절 — 견본 구조체의 이름·값 격자, 위에 여러 대상 흉내 체크 상자와 "Go to error" 단추).
+// 메뉴 막대 견본은 창 위 주 메뉴 막대다.
 namespace rocks::ui::gallery {
 
 // 좁은 툴바 폭이다(넘침 견본 — 32.5절).
@@ -24,6 +27,9 @@ inline constexpr float NarrowToolBarWidth = 160.0f;
 // 명령 표 견본 크기다(갤러리 행 칸 폭 안 — 이름 칸 최소를 UE 500에서 줄인다, 34.7절).
 inline constexpr Vec2 BindingTableSampleSize{860.0f, 220.0f};
 inline constexpr float BindingTableSampleNameWidth = 380.0f;
+// 디테일 패널 견본 크기다(35.7절 — 변환 값 칸 375 + 이름 칸이 들어가는 폭, 높이는 처음 펼친 행
+// 전부 — 깊이 4 중첩까지 — 가 한 화면에 들어가는 크기).
+inline constexpr Vec2 DetailsPanelSampleSize{720.0f, 940.0f};
 
 // 툴바 견본의 명령·상태다(툴바가 빌린다 — 페이지가 툴바보다 오래 산다). self-test가 센다.
 struct EditorPartsData {
@@ -51,6 +57,8 @@ struct EditorPartsData {
 struct EditorPartsPage {
     // 툴바가 빌린 명령·상태다 — 맨 앞에 두어 툴바(root 이하)보다 나중에 풀린다.
     UniquePtr<EditorPartsData> data;
+    // 디테일 격자의 원본이다 — 격자(root 이하)보다 나중에 풀린다.
+    UniquePtr<DetailsPanelSample> details;
     SharedPtr<Element> root;
     UniquePtr<GalleryGrid> grid;
     SharedPtr<ToolBar> toolbar;
@@ -62,6 +70,9 @@ struct EditorPartsPage {
     SharedPtr<TransformInputBox> transform;
     SharedPtr<ColorPickerButton> color;
     SharedPtr<CommandBindingTable> bindingTable;
+    SharedPtr<PropertyGrid> detailsGrid;
+    SharedPtr<CheckBox> detailsMultiple;
+    SharedPtr<Button> detailsGoToError;
 };
 
 // 견본 명령 id다(self-test가 실행한다).

@@ -37,6 +37,12 @@ struct TypeSchema;
 //       MaterialNode("Material.Multiply")
 //           .Pins(multiplyPins)
 //           .Menu("Multiply", "Math", "*", "Multiplies two values component-wise.");
+namespace rocks::nodegraph {
+
+class NodePropertyReader;
+
+} // namespace rocks::nodegraph
+
 namespace rocks::material {
 
 // 비활성 노드의 통과 쌍 정의다(NodeGraph PassThroughPair의 정적 형식 — 키는 등록 때 intern한다).
@@ -76,12 +82,10 @@ struct MaterialPropertyTextDefault {
     StringView text;
 };
 
-class NodePropertyReader;
-
 // 파라미터 노드의 값·표시 정보를 읽는다(UE UMaterialExpression::GetParameterValue — 12.8절 MS3d1).
 // 읽었으면 true다. 오류: 속성 Record 오류(그래프 오류 — 부르는 쪽이 InvalidProperty로 진단한다),
 // 할당 실패. out의 문자열은 reader 버퍼를 빌린다.
-using MaterialParameterValueFn = Result<bool> (*)(NodePropertyReader& properties,
+using MaterialParameterValueFn = Result<bool> (*)(nodegraph::NodePropertyReader& properties,
                                                   MaterialParameterMetadata& out) noexcept;
 
 // 속성 struct의 생성 스키마를 돌려준다(GeneratedType<T>::Schema). 속성이 없는 노드는 nullptr이다.

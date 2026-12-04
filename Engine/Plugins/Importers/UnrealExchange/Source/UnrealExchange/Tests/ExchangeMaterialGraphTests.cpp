@@ -176,7 +176,8 @@ void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<co
 // 함수 그래프·참조가 있는 번역이다(UX4b1b3a). 함수면 설정 번역 없이 기본 traits다.
 void RunWith(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base,
              Span<const JsonEdit> edits, Attempt& attempt,
-             const OrderedMap<String, AssetId>* references, bool function, bool shared) noexcept {
+             const OrderedMap<String, AssetId>* references, bool function, bool shared,
+             Span<const ExchangeFunctionParameter> functionParameters = {}) noexcept {
     attempt.prepared = Edit(allocator, base, {}, edits, attempt.edited);
     if (!attempt.prepared) {
         return;
@@ -208,6 +209,7 @@ void RunWith(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base,
     input.targetState = &targets;
     input.function = function;
     input.sharedParameters = shared;
+    input.functionParameters = functionParameters;
     auto translated = TranslateExchangeMaterialGraph(input, attempt.document, attempt.layout,
                                                      attempt.warnings, attempt.failure);
     attempt.error = translated ? ErrorCode::None : translated.Error();
@@ -978,24 +980,21 @@ bool MakeChain(Allocator& allocator, ChainEdits& out, usize length, bool weight,
         "data.outputs.28.from", all.SliceBytes(outputStart, all.ByteCount() - outputStart)}));
 }
 
-// 한도 경고의 detail(연산 수 << 32 | 깊이)이다. 경고가 없으면 0.
+// 한도 실패의 detail(연산 수 << 32 | 깊이)이다. 한도 실패가 아니면 0.
 uint64 LimitDetail(const Attempt& attempt) noexcept {
-    for (const ExchangeSettingWarning& warning : attempt.warnings) {
-        if (warning.code == AssetDiagnosticCode::SubstrateLimitExceeded) {
-            return warning.detail;
-        }
-    }
-
-    return 0;
+    return attempt.error == ErrorCode::Unsupported &&
+                   attempt.failure.code == AssetDiagnosticCode::SubstrateLimitExceeded
+               ? attempt.failure.detail
+               : 0;
 }
 
 constexpr uint64 LimitShift = 32;
 
 } // namespace
 
-// Substrate 한도(8.8절 9번 4): 연산 15개는 경고 없음·16개 경고, parameter blending 사슬은 연산
-// 1개로 접히고 깊이 48은 경고 없음·49는 경고, 분기 노드는 입력 쪽 최대, ConvertToDecal은 늘 접고,
-// 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
+// Substrate 한도(8.8절 9번 4 — 개정 53부터 실패): 연산 15개는 성공·16개 실패, parameter blending
+// 사슬은 연산 1개로 접히고 깊이 48은 성공·49는 실패, 분기 노드는 입력 쪽 최대, ConvertToDecal은 늘
+// 접고, 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
 TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
     SystemAllocator allocator;
     {
@@ -1023,10 +1022,8 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
             REQUIRE(MakeChain(allocator, chain, item.length, item.weight));
             Attempt attempt(allocator);
             Run(env, allocator, asset, chain.edits.View(), attempt, DefaultTargets, true);
-            REQUIRE(attempt.error == ErrorCode::None);
-            CHECK(LimitDetail(attempt) == item.detail);
-            CHECK(CountWarnings(attempt, AssetDiagnosticCode::SubstrateLimitExceeded) ==
-                  (item.detail != 0 ? 1u : 0u));
+            CHECK(attempt.prepared && LimitDetail(attempt) == item.detail);
+            CHECK((attempt.error == ErrorCode::None) == (item.detail == 0));
         }
 
         // 분기: True 쪽 사슬(연산 16개)과 False 쪽 VerticalLayering(3개) 중 최대다.
@@ -1041,7 +1038,6 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
             R"( "outputs": [{"name": "", "mask": null}], "properties": {}})"}));
         Attempt switched(allocator);
         Run(env, allocator, asset, branched.edits.View(), switched, DefaultTargets, true);
-        REQUIRE(switched.error == ErrorCode::None);
         CHECK(LimitDetail(switched) == ((16ull << LimitShift) | 15));
 
         // ConvertToDecal은 늘 parameter blending이라 아래 사슬(연산 16개)을 하나로 접는다.
@@ -1057,16 +1053,14 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
             R"( [{"name": "", "mask": null}], "properties": {}})"}));
         Attempt decalRun(allocator);
         Run(env, allocator, asset, decal.edits.View(), decalRun, DefaultTargets, true);
-        REQUIRE(decalRun.error == ErrorCode::None);
-        CHECK(CountWarnings(decalRun, AssetDiagnosticCode::SubstrateLimitExceeded) == 0);
+        CHECK(decalRun.error == ErrorCode::None);
 
         // Substrate가 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
         ChainEdits legacy(allocator);
         REQUIRE(MakeChain(allocator, legacy, 13, true));
         Attempt legacyRun(allocator);
         Run(env, allocator, asset, legacy.edits.View(), legacyRun, DefaultTargets, false);
-        REQUIRE(legacyRun.error == ErrorCode::None);
-        CHECK(CountWarnings(legacyRun, AssetDiagnosticCode::SubstrateLimitExceeded) == 0);
+        CHECK(legacyRun.error == ErrorCode::None);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -1930,6 +1924,154 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
         Attempt counted(allocator);
         RunWith(env, allocator, user, unreached, counted, &references, false, false);
         CHECK(counted.error == ErrorCode::None);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 함수 쪽 값 맞춤(UX4b1b3b2 2): 그룹 첫 노드보다 앞선 호출의 함수 공유 파라미터가 UE 첫 값이라
+// 머티리얼 노드 기본값이 그 값이 되고, 첫 값과 다른 함수 쪽 값은 ParameterDefaultConflict(detail =
+// 호출 노드 번호)다. 머티리얼 노드가 앞서면 그 값 그대로이고, 종류가 다르면 상관없다.
+TEST(UnrealExchange_MaterialGraphFunctionValues) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Functions.rxbundle", bundle));
+        const ExchangeAsset& user = bundle.Assets()[FindAsset(bundle, FunctionUserPath)];
+        OrderedMap<String, AssetId> references(allocator);
+        const StringView paths[] = {FunctionPath, CollectionPath};
+        for (usize index = 0; index < 2; ++index) {
+            String path(allocator);
+            REQUIRE(path.TryAssign(paths[index]) &&
+                    references.Insert(Move(path), AssetId{Guid{0xF0ull, index + 1}}));
+        }
+
+        // 머티리얼 Tint(0.7)는 node 3이다(호출 node 1 뒤).
+        const JsonEdit tint[] = {
+            {"data.nodes.+",
+             R"({"name": "S0", "class": "MaterialExpressionScalarParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "Tint", "DefaultValue": 0.7, "ExpressionGUID": {"A": 9, "B": 0,)"
+             R"( "C": 0, "D": 0}}})"}};
+        const auto parameter = [&](usize call, material::MaterialParameterType type,
+                                   double value) noexcept {
+            ExchangeFunctionParameter item(allocator);
+            item.callNode = call;
+            item.type = type;
+            item.defaults[0] = value;
+            (void)item.name.TryAssign("tint");
+            return item;
+        };
+
+        const auto tintValue = [&](const Attempt& attempt) noexcept {
+            const nodegraph::GraphNode* node = FindType(env, attempt, "Material.ScalarParameter");
+            material::ScalarParameterProperties properties;
+            return node != nullptr && LoadScalar(env, allocator, *node, properties)
+                       ? properties.defaultValue
+                       : -1.0f;
+        };
+
+        // 호출이 앞서면 함수 값(0.25)이 첫 값이고, 다른 함수 값(0.5)과 값이 바뀐 첫 노드(0.7)가
+        // 경고다.
+        Array<ExchangeFunctionParameter> before(allocator);
+        REQUIRE(before.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.25)));
+        REQUIRE(before.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.5)));
+        Attempt adopted(allocator);
+        RunWith(env, allocator, user, tint, adopted, &references, false, false, before.View());
+        REQUIRE(adopted.error == ErrorCode::None);
+        CHECK(tintValue(adopted) == 0.25f);
+        CHECK(CountWarningKey(adopted, AssetDiagnosticCode::ParameterDefaultConflict, "Tint") == 2);
+
+        // 머티리얼 노드가 앞서면(호출 node 5) 그 값 그대로이고 다른 함수 값은 경고다.
+        Array<ExchangeFunctionParameter> after(allocator);
+        REQUIRE(after.TryPushBack(parameter(5, material::MaterialParameterType::Scalar, 0.25)));
+        Attempt kept(allocator);
+        RunWith(env, allocator, user, tint, kept, &references, false, false, after.View());
+        REQUIRE(kept.error == ErrorCode::None);
+        CHECK(tintValue(kept) == 0.7f);
+        CHECK(CountWarnings(kept, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+
+        // 같은 값·다른 종류는 경고가 없다.
+        Array<ExchangeFunctionParameter> quiet(allocator);
+        REQUIRE(quiet.TryPushBack(parameter(5, material::MaterialParameterType::Scalar, 0.7)));
+        REQUIRE(quiet.TryPushBack(parameter(1, material::MaterialParameterType::Vector, 0.1)));
+        Attempt same(allocator);
+        RunWith(env, allocator, user, tint, same, &references, false, false, quiet.View());
+        REQUIRE(same.error == ErrorCode::None);
+        CHECK(tintValue(same) == 0.7f);
+        CHECK(CountWarnings(same, AssetDiagnosticCode::ParameterDefaultConflict) == 0);
+
+        // 그룹 멤버는 첫 값(함수 0.25)과 비교한다: 0.25 멤버는 경고 없음, 바뀐 첫 노드(0.7)는 경고.
+        JsonEdit grouped[] = {
+            tint[0],
+            {"data.nodes.+",
+             R"({"name": "S1", "class": "MaterialExpressionScalarParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "TINT", "DefaultValue": 0.25, "ExpressionGUID": {"A": 10,)"
+             R"( "B": 0, "C": 0, "D": 0}}})"}};
+        Array<ExchangeFunctionParameter> single(allocator);
+        REQUIRE(single.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.25)));
+        Attempt members(allocator);
+        RunWith(env, allocator, user, grouped, members, &references, false, false, single.View());
+        REQUIRE(members.error == ErrorCode::None);
+        CHECK(CountWarnings(members, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+        bool leaderWarned = false;
+        for (const ExchangeSettingWarning& warning : members.warnings) {
+            leaderWarned =
+                leaderWarned || (warning.code == AssetDiagnosticCode::ParameterDefaultConflict &&
+                                 warning.detail == 3);
+        }
+
+        CHECK(leaderWarned);
+
+        // 머티리얼 그룹이 없는 함수 값끼리도 처음 값과 다르면 경고다.
+        Array<ExchangeFunctionParameter> functionsOnly(allocator);
+        REQUIRE(
+            functionsOnly.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.1)));
+        REQUIRE(
+            functionsOnly.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.9)));
+        Attempt lonely(allocator);
+        RunWith(env, allocator, user, {}, lonely, &references, false, false, functionsOnly.View());
+        REQUIRE(lonely.error == ErrorCode::None);
+        CHECK(CountWarnings(lonely, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+
+        // Vector 첫 값은 UE 색 모양으로 바꿔 넣는다.
+        const JsonEdit color[] = {
+            {"data.nodes.+",
+             R"({"name": "V0", "class": "MaterialExpressionVectorParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "RGB", "mask": [1, 1, 1, 0]}, {"name": "R",)"
+             R"( "mask": [1, 0, 0, 0]}, {"name": "G", "mask": [0, 1, 0, 0]}, {"name": "B", "mask":)"
+             R"( [0, 0, 1, 0]}, {"name": "A", "mask": [0, 0, 0, 1]}, {"name": "RGBA", "mask":)"
+             R"( [1, 1, 1, 1]}], "properties": {"ParameterName": "Tint", "DefaultValue": {"R": 0,)"
+             R"( "G": 0, "B": 0, "A": 1}, "ExpressionGUID": {"A": 11, "B": 0, "C": 0, "D": 0}}})"}};
+        Array<ExchangeFunctionParameter> vector(allocator);
+        ExchangeFunctionParameter red = parameter(1, material::MaterialParameterType::Vector, 1.0);
+        red.defaults[3] = 1.0;
+        REQUIRE(vector.TryPushBack(Move(red)));
+        Attempt colored(allocator);
+        RunWith(env, allocator, user, color, colored, &references, false, false, vector.View());
+        REQUIRE(colored.error == ErrorCode::None);
+        CHECK(CountWarnings(colored, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+        CHECK(CountWarnings(colored, AssetDiagnosticCode::UnsupportedSetting) == 0);
+
+        // 함수 기본 텍스처를 되돌릴 수 없으면 머티리얼 값을 두고 의존 경고다.
+        const JsonEdit texture[] = {
+            {"data.nodes.+",
+             R"({"name": "T0", "class": "MaterialExpressionTextureObjectParameter", "position":)"
+             R"( [0, 0], "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "Tint", "Texture": null, "ExpressionGUID": {"A": 12, "B": 0,)"
+             R"( "C": 0, "D": 0}}})"}};
+        Array<ExchangeFunctionParameter> textures(allocator);
+        ExchangeFunctionParameter far = parameter(1, material::MaterialParameterType::Texture, 0.0);
+        far.asset = AssetId{Guid{0xABCull, 1}};
+        REQUIRE(textures.TryPushBack(Move(far)));
+        Attempt unresolved(allocator);
+        RunWith(env, allocator, user, texture, unresolved, &references, false, false,
+                textures.View());
+        REQUIRE(unresolved.error == ErrorCode::None);
+        CHECK(CountWarnings(unresolved, AssetDiagnosticCode::MissingUnrealDependency) == 1);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

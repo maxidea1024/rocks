@@ -68,7 +68,7 @@
 
 **편차·한계(요약).** Blend의 표면 혼합은 막는다(MIR은 기본 slab). 함수 인스턴스 override는 MS6. 레이어 스택 인스턴스 override는 MS7. LayerStack의 레이어 체인은 호출 결과를 잇고 visible을 본다. 함수 재귀는 번역 오류다(UE는 편집 때 막는다).
 
-**하위 그래프 `Graph.Collapsed`(UE Composite — 개정 56, 교환 rocks-43 요청).** NodeGraph의 접힌 그래프(GD25 — 부모의 `Graph.Collapsed` 노드, 하위 그래프의 `Graph.Input`·`Graph.Output` 경계 노드, 핀 키 = 하위 그래프 `inputs`·`outputs`의 key)는 편집 구조일 뿐 의미가 없다(UE `UMaterialExpressionComposite`도 PinBase 사이를 잇는 표시 노드다 — `MaterialExpressionComposite.h`). 번역은 함수 펼치기 전에 작업 그래프를 평탄하게 만든다(`FlattenCollapsedGraphs` — MaterialCompiler 비공개):
+**하위 그래프 `Graph.Collapsed`(UE Composite — 개정 56, 교환 rocks-43 요청).** NodeGraph의 접힌 그래프(GD25 — 부모의 `Graph.Collapsed` 노드, 하위 그래프의 `Graph.Input`·`Graph.Output` 경계 노드, 핀 키 = 하위 그래프 `inputs`·`outputs`의 key)는 편집 구조일 뿐 의미가 없다(UE `UMaterialExpressionComposite`도 PinBase 사이를 잇는 표시 노드다 — `MaterialExpressionComposite.h`). 번역은 함수 펼치기 전에 작업 그래프를 평탄하게 만든다(`FlattenCollapsedGraphs` — NodeGraph `GraphFlatten.h` 공용, NodeGraph 개정 11에서 옮김):
 - 작업 그래프 = 주 그래프 사본. `Graph.Collapsed` 노드 C마다 `ownerNode == C`인 하위 그래프 S를 찾아 S의 경계 아닌 노드를 붙이고(노드 id는 문서에서 유일 — GI), 간선을 다시 잇는다: 부모 (X → C.k)와 S의 (Input.k → Y) → (X → Y), S의 (Z → Output.k)와 부모 (C.k → W) → (Z → W), S의 (Input.k → Output.k') 통과는 (X → W). 연결이 없는 경계 핀은 받는 쪽 입력이 연결 없음(기본값)이 된다. C와 경계 노드는 없앤다. 붙인 노드 안의 `Graph.Collapsed`(중첩)도 같은 반복이 만난다(깊이 상한 = 문서 그래프 수 — 넘으면 오류).
 - 연결 없는 경계 핀은 기본값을 넘긴다: C 입력 k의 `inputDefaults`는 Input.k를 받는 입력의, Graph.Output 입력 k의 기본값은 C.k를 받는 부모 입력의 기본값이 된다(통과면 C 입력 k의 기본값).
 - 문서 문제는 오류 진단(위치 C)이다: 비활성 C(NodeGraph가 Collapsed에 비활성을 허용하지 않는다 — `InvalidProperty`), 경계 입력 하나에 간선 둘 이상(머티리얼 입력은 간선 하나 — `InvalidProperty`), 중첩이 그래프 수를 넘음(`GraphTooDeep`). 그때는 주 그래프 그대로 번역해 다른 진단도 모은다. 하위 그래프를 찾지 못한 C(GI가 막는다)는 모르는 노드 `UnknownNode`다.

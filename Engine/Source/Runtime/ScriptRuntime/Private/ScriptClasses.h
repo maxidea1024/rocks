@@ -25,10 +25,20 @@ struct ScriptFieldRecord {
     ScriptClassRecord* owner = nullptr;
     Guid id{};
     ValueKind kind = ValueKind::Opaque;
+    // 엔진 필드 값 형식이다(enum이면 그 TypeId — 12절 EI2f8b).
+    ValueType value{};
     // 필드 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)과 수학 미러 필드의 표 항목(12절 EI2f8a —
     // 아니면 null)이다.
     StringView name;
     const script_math::MathMirror* mirror = nullptr;
+    // Optional 필드의 내부 형식이다(12절 EI2f8a2 — 수학 내부면 mirror가 그 표 항목).
+    ValueType element{};
+    // 엔진 struct 필드(12절 EI2f8c)의 struct lease(값 연산이 그 레코드를 가리킨다 — 함수표보다 오래
+    // 쥔다), 상자 값 연산·칸, host 배치 번호다.
+    TypeLease structType;
+    RuntimeValueOps structValueOps;
+    RuntimeParameterOps structSlot;
+    usize structLayout = 0;
     sparks::VmFieldLocation location;
     RuntimeExternalFieldOps ops;
 };

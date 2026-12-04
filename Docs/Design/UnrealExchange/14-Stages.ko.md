@@ -18,10 +18,11 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX4b1b1 | Rocks | 머티리얼 그래프 순수 변환(8.7절 14번 "UX4b1b 착수 세부" — 노드 찾기·id·속성·핀·연결·mask·상수·출력·파라미터 맞춤·잠정 구조 도달 판정·검증). **착수**(2026-12-01) | UX4b1a, UXR12(UXR13은 별칭 표, UXR18 전에는 속성 집합의 비DefaultLit 거부) |
 | UX4b1b2 | Rocks | A2f 임포터 `unreal_material`(8.7절 14번 UX4b1b2 착수 세부 — 옵션 `substrate`, 참조·`PreviewMesh`, Material 쓰기, 스키마 진단, 재임포트, 명령). **착수**(2026-12-01) | UX4b1b1, UX2b |
 | UX4b1b3a | Rocks | 함수 호출·컬렉션 노드, 함수 그래프, 함수·컬렉션 임포터(8.7절 14번 UX4b1b3a — 개정 47) | UX4b1b2, MaterialSystem MS6, UXR16 |
-| UX4b1b3b | Rocks | 다른 에셋을 읽는 몫 — 8번 함수 쪽 값 맞춤, 함수 호출 안 Substrate 셈, 함수 인스턴스(8.7절 14번 UX4b1b3b) | UX4b1b3a |
+| UX4b1b3b1 | Rocks | 함수 인스턴스 임포터·override 키 펼치기(8.7절 14번 UX4b1b3b1 — 개정 51) | UX4b1b3a |
+| UX4b1b3b2 | Rocks | 검증 번역(`MaterialTranslationFailed` — 함수 안 Substrate 한도 포함)·8번 함수 쪽 값 맞춤(8.7절 14번 UX4b1b3b2 — 개정 54) | UX4b1b3b1 |
 | UX4b1b4a | Rocks | 하위 그래프(8.7절 14번 UX4b1b4a — `Composite`·`PinBase` → `Graph.Collapsed`, 핀 reroute → 경계 핀). **착수**(2026-12-01) | UX4b1b1, MaterialSystem 하위 그래프 평탄화(개정 56) |
 | UX4b1b4b | Rocks | 결과 판정을 UXR14로 교체(8.7절 14번 8). **구현(2026-12-04, 개정 44 — 8.7절 14번 UX4b1b4b)** | UX4b1b4a, UXR14 |
-| UX4b2 | Rocks | 머티리얼 인스턴스(8.7절 11·12번 — 레이어는 MaterialSystem MS7a 뒤 11번 규칙 — override 키, trait override, 결과 따름, `resolved` 대조는 MS4 뒤). 물리 재질 override `bOverridePhysMaterial`·`PhysMaterial` → `overridePhysicalMaterial`·`physicalMaterial`(19.3절 3번 — `ImportReferenceField`, 개정 43) | UX4b1b3b, MaterialSystem MS6(대조는 MS4), UX9c |
+| UX4b2 | Rocks | 머티리얼 인스턴스(8.7절 11·12번 — 레이어는 MaterialSystem MS7a 뒤 11번 규칙 — override 키, trait override, 결과 따름, `resolved` 대조는 MS4 뒤). 물리 재질 override `bOverridePhysMaterial`·`PhysMaterial` → `overridePhysicalMaterial`·`physicalMaterial`(19.3절 3번 — `ImportReferenceField`, 개정 43) | UX4b1b3b1, MaterialSystem MS6(대조는 MS4), UX9c |
 | UX5a | UE | 속성 집합 머티리얼의 `FrontMaterial` 핀 덤프, Substrate 시험 프로젝트 `HostSubstrate`, golden `M_GoldenSubstrate`·`M_GoldenSubstrateAttributes`·`GoldenSubstrate.rxbundle`, 자기 시험 `RocksExport.SubstrateExtraction`(8.8절 6번). **명세**(2026-11-27, 8.8절). **구현**(2026-11-27, 8.8절 6번 "구현" — 미확인 두 항목은 개정 29에서 원본으로 확인) | UX4a |
 | UX5b1 | Rocks | Substrate 모드·출력·설정(8.8절 8번 1–5 — 모드 판정, 개별 핀 FrontMaterial → `Output.Surface`, 잇는 칸 표, 뿌리, ShadingModel 무시, `InactiveMaterialPin`) | UX5a, UX4b1b2, UXR17 |
 | UX5b2 | Rocks | Substrate 나머지(8.8절 9번 — 속성 집합 FrontMaterial `SetAttributes` 삽입, 핀 별칭, `bUseSSSDiffusion`, 한도 경고 `SubstrateLimitExceeded`, Toon·Decal 시험) | UX5b1 |

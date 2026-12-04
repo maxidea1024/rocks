@@ -245,4 +245,34 @@ TEST(UiFramework_TextLabelElisionPlanDrivesPaintAndHits) {
     CHECK(!label.IsElided() && label.VisibleRuns().IsEmpty());
 }
 
+// 강조 범위(검색어 강조 — 35.4절): 범위에 걸친 클러스터만 바탕을 얻고 다른 장식은 남는다. 빈 범위는
+// 바탕만 지우고, 원문 밖 범위는 InvalidArgument다.
+TEST(UiFramework_TextLabelHighlightRangesMarkOverlappingClusters) {
+    SystemAllocator allocator;
+    TextLabel label(allocator);
+    const text::TextCluster clusters[] = {{.byteEnd = 1, .advance = BaselineAdvance},
+                                          {.byteEnd = 2, .advance = BaselineAdvance},
+                                          {.byteEnd = 3, .advance = BaselineAdvance},
+                                          {.byteEnd = 4, .advance = BaselineAdvance}};
+    REQUIRE(label.SetShapedText("abcd", clusters, {}, BaselineLineHeight, false));
+    const LinearColor yellow{1, 1, 0, 1};
+    const LabelDecoration underlined[] = {{}, {}, {}, {.underline = LabelUnderline::Solid}};
+    REQUIRE(label.SetDecorations(underlined));
+    const TextByteRange found[] = {{1, 3}};
+    REQUIRE(label.SetHighlightRanges(found, ColorRef::Specified(yellow)));
+    Span<const LabelDecoration> marks = label.Decorations();
+    REQUIRE(marks.Size() == 4);
+    CHECK(!marks[0].highlight && marks[1].highlight && marks[2].highlight && !marks[3].highlight);
+    CHECK(marks[3].underline == LabelUnderline::Solid);
+
+    REQUIRE(label.SetHighlightRanges({}, ColorRef::Specified(yellow)));
+    marks = label.Decorations();
+    REQUIRE(marks.Size() == 4);
+    CHECK(!marks[1].highlight && marks[3].underline == LabelUnderline::Solid);
+
+    const TextByteRange outside[] = {{2, 5}};
+    CHECK(label.SetHighlightRanges(outside, ColorRef::Specified(yellow)).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 } // namespace rocks::ui

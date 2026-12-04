@@ -64,6 +64,35 @@ public:
         return Guid{hi, lo};
     }
 
+    // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
+    // EI2f4).
+    static constexpr usize MaxValueSlots = 10;
+
+    // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
+    // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
+    // 값이면 원인 로그 뒤 거짓이다. 스크립트 필드의 객체 밖 연산(enum — 12절 EI2f8b)도 쓴다.
+    bool ScalarsOf(const ValueType& type, const FieldValue& value,
+                   uint64 (&slots)[MaxValueSlots]) noexcept;
+    // VM slot들(SlotsOf(type.kind)개)을 type의 FieldValue로 옮긴다. VM이 만들 수 없는 값(없는
+    // enum case, 있음 표지가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
+    bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
+    // 엔진 struct type의 host 배치 번호다(처음이면 struct 스키마로 만든다 — 대응하는 멤버가 없으면
+    // Unsupported, struct가 아니면 NotFound).
+    Result<usize> StructLayoutIndex(TypeId type) noexcept;
+    // layout과 그 중첩 struct 멤버의 배치가 struct의 모든 멤버를 대응하는지다(배치 밖 멤버 — Name·
+    // 컨테이너·aggregate Optional 멤버 등 — 가 없으면 참, 12절 EI2f8c: 스크립트 struct 필드는 VM이
+    // 값을 쥐므로 배치 밖 멤버는 값이 사라진다).
+    bool LayoutCoversAllMembers(usize layout) noexcept;
+    // 엔진 struct 값(target — 그 struct 값에서 시작한 경로 대상, 깊이 0)을 host 배치 layout의 VM
+    // struct 버퍼로 만든다(스크립트 struct 필드의 객체 밖 준비 — 12절 EI2f8c). 읽기 실패는 그
+    // 오류, 할당 실패는 OutOfMemory.
+    Result<sparks::VmBuffer*> StructBufferOf(sparks::VmExecution& execution,
+                                             const PathTarget& target, usize layout) noexcept;
+    // VM struct 버퍼 value(layout 모양 — 어긋나면 TypeMismatch)의 멤버를 target(깊이 0)에 모두
+    // 쓴다(스크립트 struct 필드의 load — target이 AcceptingReadOnlyWrites면 ReadOnly 멤버도 쓴다).
+    Result<void> WriteStructValue(const PathTarget& target, usize layout,
+                                  const sparks::VmBuffer& value) noexcept;
+
     ObjectRegistry& Registry() const noexcept {
         return *registry_;
     }
@@ -212,6 +241,8 @@ private:
         uint32 memberCount = 0;
         uint16 slots[sparks::BytecodeBankCount] = {};
         uint32 defaults = NoImage;
+        // 모든 스키마 필드가 배치 멤버인지다(중첩 struct는 LayoutCoversAllMembers가 따로 본다).
+        bool complete = false;
     };
 
     // struct 값 그림 하나다(12절 EI2f5b — 기본값 캐시와 필드 읽기의 중간 값): Scalar·Ref slot은
@@ -269,18 +300,6 @@ private:
     // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
-    // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
-    // EI2f4).
-    static constexpr usize MaxValueSlots = 10;
-
-    // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
-    // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
-    // 값이면 원인 로그 뒤 거짓이다.
-    bool ScalarsOf(const ValueType& type, const FieldValue& value,
-                   uint64 (&slots)[MaxValueSlots]) noexcept;
-    // VM slot들(SlotsOf(type.kind)개)을 type의 FieldValue로 옮긴다. VM이 만들 수 없는 값(없는
-    // enum case, 있음 표지가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
-    bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
     // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).
@@ -393,9 +412,6 @@ private:
     // 한 번 — 12절 EI2f4).
     sparks::VmFaultKind WriteMathField(sparks::VmHostCall& call, const Binding& binding,
                                        ObjectHandle object) noexcept;
-    // 엔진 struct type의 host 배치 번호다(처음이면 struct 스키마로 만든다 — 대응하는 멤버가 없으면
-    // Unsupported, struct가 아니면 NotFound).
-    Result<usize> StructLayoutIndex(TypeId type) noexcept;
     // layout의 멤버 field다(배치에 없으면 null).
     const StructMember* FindStructMember(usize layout, Guid field) const noexcept;
     // target의 steps[0, depth) 아래 struct 값(layout)을 읽어 그림 하나를 만들고 그 번호를

@@ -919,10 +919,14 @@ public:
                 const BytecodeTypeField& field = module_.classFields[at];
                 // held 표지는 Ref 1 slot 필드에만(형식 v4).
                 const bool held = (field.flags & BytecodeFieldHeld) != 0;
-                // 대상 TypeId는 객체 필드(Ref 1 slot)와 Soft 필드(Scalar 3 slot, 표기 `Soft<…>?` —
-                // ScriptRuntime 12절 EI2f8a)에만 있다(형식 9).
+                // 대상 TypeId는 객체 필드(Ref 1 slot), enum 필드(Scalar 1·2 slot — ScriptRuntime
+                // 12절 EI2f8b, 무엇의 대상인지는 host가 레코드 종류로 본다)와 Soft 필드(Scalar 3
+                // slot, 표기 `Soft<…>?` — EI2f8a)에만 있다(형식 9).
                 const bool targeted =
                     (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
+                    (field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+                     (field.slots == 1 || field.slots == 2)) ||
+                    (field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1) ||
                     (field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
                      field.type < strings && module_.String(field.type).StartsWith("Soft<") &&
                      module_.String(field.type).EndsWith(">?"));

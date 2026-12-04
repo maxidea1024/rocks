@@ -296,17 +296,50 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                 const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
                                   field.slots == 3 && generic != NoSymbol &&
                                   c_.symbols_[generic].name == "Soft";
+                // enum 필드(`E`·`E?` — Scalar 1·2 slot)는 그 enum의 TypeId(엔진 enum은 schema id,
+                // Sparks enum은 manifest TypeId — 12절 EI2f8b).
+                const bool enumeration = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+                                         (field.slots == 1 || field.slots == 2) &&
+                                         generic != NoSymbol &&
+                                         (c_.symbols_[generic].kind == SymbolKind::Enum ||
+                                          (c_.symbols_[generic].kind == SymbolKind::EngineType &&
+                                           c_.symbols_[generic].index < c_.schemas_.Size() &&
+                                           c_.schemas_[c_.symbols_[generic].index]
+                                                   .schema.Types()[c_.symbols_[generic].item]
+                                                   .kind == SchemaTypeKind::Enum));
+                // struct 필드(`S`·`S?` — Buf 1 slot)는 그 struct의 TypeId(엔진 struct는 schema id,
+                // Sparks struct는 manifest TypeId — 12절 EI2f8c).
+                const bool structure = field.bank == static_cast<uint8>(BytecodeBank::Buf) &&
+                                       field.slots == 1 && generic != NoSymbol &&
+                                       (c_.symbols_[generic].kind == SymbolKind::Struct ||
+                                        (c_.symbols_[generic].kind == SymbolKind::EngineType &&
+                                         c_.symbols_[generic].index < c_.schemas_.Size() &&
+                                         c_.schemas_[c_.symbols_[generic].index]
+                                                 .schema.Types()[c_.symbols_[generic].item]
+                                                 .kind == SchemaTypeKind::Struct));
                 if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
-                    soft) {
+                    soft || enumeration || structure) {
                     const uint32 target =
                         checker_.SymbolOf(soft ? checker_.Argument(nonOptional, 0) : nonOptional);
                     if (target != NoSymbol && c_.symbols_[target].kind == SymbolKind::EngineType) {
                         BytecodeStableId owner;
                         EngineIds(target, field.targetId, owner);
                     } else if (target != NoSymbol &&
-                               c_.symbols_[target].kind == SymbolKind::Class &&
+                               (c_.symbols_[target].kind == SymbolKind::Class ||
+                                c_.symbols_[target].kind == SymbolKind::Enum ||
+                                c_.symbols_[target].kind == SymbolKind::Struct) &&
                                target < c_.symbolIds_.Size()) {
                         field.targetId = c_.symbolIds_[target];
+                    }
+
+                    // Sparks enum 필드의 enum은 TYPE 표에 늘 싣는다(host가 런타임 enum 등록에 case
+                    // 표를 쓴다 — 12절 EI2f8b·f8e).
+                    // TypeTable은 Sparks enum에 실패하면 원인(할당)을 이미 남겼다.
+                    if (target != NoSymbol &&
+                        (c_.symbols_[target].kind == SymbolKind::Enum ||
+                         c_.symbols_[target].kind == SymbolKind::Struct) &&
+                        TypeTable(target) == NoBytecodeIndex) {
+                        return NoBytecodeIndex;
                     }
                 }
 

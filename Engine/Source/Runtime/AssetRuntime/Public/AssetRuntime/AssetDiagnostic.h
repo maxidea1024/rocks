@@ -213,8 +213,8 @@ enum class AssetDiagnosticCode : uint16 {
     // 핀).
     InactiveMaterialPin,
     // Unreal 교환 머티리얼(UnrealExchange 8.8절 9번 4): Substrate 트리의 연산 수(15) 또는
-    // 깊이(48)가 UE 한도를 넘어 UE에서 컴파일되지 않는 머티리얼이다(경고 — Rocks는 번역한다).
-    // detail은 위 32비트가 연산 수, 아래 32비트가 깊이다.
+    // 깊이(48)가 UE 한도를 넘어 UE·Rocks 번역 모두 컴파일하지 않는 머티리얼이다(임포트 실패 —
+    // Unsupported). detail은 위 32비트가 연산 수, 아래 32비트가 깊이다.
     SubstrateLimitExceeded,
     // 저장(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절): Soft 참조 값이 본문을
     // 값으로 담는 대표 에셋(레벨 — AssetTypeHooks::valueGraphRepresentative) 안 객체 경로를
@@ -225,7 +225,33 @@ enum class AssetDiagnosticCode : uint16 {
     // (SourceSamplesOutOfRange — detail = |peak| × 1000, u32 포화), 손실 원본의 앞 지연(priming)을
     // 디코더가 자르지 못했다(SourcePrimingUnknown — detail = 원본 codec 번호, LAME tag 없는 MP3).
     SourceSamplesOutOfRange,
-    SourcePrimingUnknown
+    SourcePrimingUnknown,
+    // Unreal 교환 인스턴스 override(UnrealExchange 8.7절 14번 UX4b1b3b1 4): 이름·종류가 맞는
+    // 파라미터가 부모 닫힘에 없어 옮기지 못했다(경고 — UE도 쓰이지 않는 override를 남긴다).
+    // detail은 위 32비트가 UE override 배열 번호, 아래 32비트가 원소 번호다.
+    UnmatchedParameterOverride,
+    // 레벨 복제(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LP7, 경고): 사본
+    // 본문의 SoftEntityId 값이 사본의 Actor도 아니고 entityLevels 행도 없다(지워진 같은 Level
+    // Actor 또는 대상 레벨을 모르는 다른 Level 값 — detail = 값 수). 원본 레벨이 함께 상주하면 옛
+    // 값이 원본 Actor로 풀릴 수 있다.
+    UnresolvedEntityReference,
+    // 레벨 저장 검증(Docs/Design/LevelPackage/06-World.ko.md 6.4절 — World LevelDiagnosticCode의
+    // 같은 이름 값, 오류): 다른 Level·World 밖 객체를 Object 참조로 가리킨다(LD6), LevelScript 둘
+    // 이상·levelScript가 이 Level의 Actor가 아님(LD5), 배치 참조 행 무결성(Prefab D22),
+    // 비EditorOnly 객체의 부착 부모·root·강한 참조가 EditorOnly 클래스 객체다(쿠킹에서 사라진다).
+    // 편집기 저장과 쿠킹이 낸다(쿠킹 본문 로드 위반은 CorruptPackage).
+    CrossLevelReference,
+    DuplicateLevelScript,
+    LevelScriptNotInLevel,
+    PlacementReferenceRowInvalid,
+    EditorOnlyAttachment,
+    EditorOnlyRoot,
+    EditorOnlyStrongReference,
+    // SoundGraph 쿠킹(AudioSystem 3.57.18절 AU10f4a): 문서를 컴파일하지 못했다(오류 — detail = 첫
+    // Error 진단 코드, SoundGraphDiagnosticCode 또는 GI 번호), oneShot인데 OnFinished가 이어지지
+    // 않았다(SoundGraphNoFinish — 경고, UE OneShot interface 경고와 같은 뜻).
+    SoundGraphCompileFailed,
+    SoundGraphNoFinish
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

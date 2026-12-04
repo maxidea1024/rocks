@@ -1,6 +1,7 @@
 #pragma once
 #include <UiFramework/Scrolling/ScrollAlignment.h>
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Optional.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -14,9 +15,18 @@ enum class ListSelectionMode : uint8 {
     Multi
 };
 
-// 고정 높이 행을 사용한다. 소스는 뷰보다 오래 살아야 한다. 초점·수식자(Shift·Ctrl)는 쓸 때마다
-// 붙은 트리의 Application으로 묻는다(Docs/Design/UiToolkit 26.3절 — 다른 창으로 옮겨도 그 창의
-// Application을 본다).
+// 행 높이 방식이다(Docs/Design/UiToolkit 35.2절 d3a0). Fixed는 모든 행이 SetRowHeight 높이,
+// Measured는 보이는 행을 그 폭으로 재서(MeasureForWidth) 놓고 아직 재지 않은 행은 추정 높이(잰 행
+// 평균 — 없으면 SetRowHeight)로 스크롤 범위를 잡는다. Measured에서 SetRowHeight는 최소 높이다. 한
+// 열 목록만 쓴다.
+enum class ListRowHeightMode : uint8 {
+    Fixed,
+    Measured
+};
+
+// 가상화한 목록이다(보이는 행만 원본이 만들고 묶는다). 소스는 뷰보다 오래 살아야 한다.
+// 초점·수식자(Shift·Ctrl)는 쓸 때마다 붙은 트리의 Application으로 묻는다(Docs/Design/UiToolkit
+// 26.3절 — 다른 창으로 옮겨도 그 창의 Application을 본다).
 class ROCKS_UIFRAMEWORK_API ListView : public Element {
     ROCKS_UI_ELEMENT(ListView, Element)
 
@@ -30,6 +40,18 @@ public:
     // 명시 해제가 부른다. 다음 배치에서 행을 다시 만든다(소멸자는 원본을 부르지 않는다 — 21.4절).
     void ReleaseAllRows() noexcept;
     Result<void> SetRowHeight(float height) noexcept;
+    // 행 높이 방식을 바꾼다(다시 배치). Measured는 한 열 목록만 — 여러 열(TileView)은 배치가
+    // InvalidArgument다. 잰 높이는 항목 키로 기억하고 Refresh 뒤에도 같은 키면 다시 쓴다.
+    //
+    // 사용 예:
+    //   view->SetRowHeightMode(ListRowHeightMode::Measured);
+    //   (void)view->SetRowHeight(26);   // 최소 높이
+    void SetRowHeightMode(ListRowHeightMode mode) noexcept;
+    ListRowHeightMode RowHeightMode() const noexcept;
+    // Measured의 아직 재지 않은 행에 쓰는 추정 높이다(잰 행 평균, 없으면 SetRowHeight).
+    float EstimatedRowHeight() const noexcept;
+    // 잰 높이를 잊는다(행 내용이 높이를 바꿀 만큼 바뀌었을 때 — 다음 배치에서 다시 잰다).
+    void InvalidateRowHeights() noexcept;
     Result<void> SetScrollOffset(double offset) noexcept;
     double ScrollOffset() const noexcept;
     double MaxScrollOffset() const noexcept;
@@ -124,10 +146,37 @@ private:
     Result<void> SelectRange(uint32 first, uint32 last) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
     Result<void> ArrangeRows(const Geometry& geometry) noexcept;
+    // [start, end) 항목의 행이 붙어 있게 한다(바깥 행 반납·모자란 행 붙임 — Refresh 뒤면 모두
+    // 다시).
+    Result<void> SyncRows(uint32 start, uint32 end) noexcept;
+    // 배치 뒤 공통 마무리다(선택 다시 그리기, 요청 항목 알림·초점).
+    Result<void> FinishArrangement() noexcept;
+    // 요청 항목(top·bottom)이 보이게 offset_을 맞춘다(정렬 규칙 — ScrollIntoViewAlignment).
+    void AlignRequested(double top, double bottom, float viewHeight) noexcept;
+    // Measured 배치다(보이는 행을 재고 앞 행 기준으로 스크롤 위치를 지킨다).
+    Result<void> ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept;
+    // Measured에서 항목 index의 높이(잰 값 또는 추정)다.
+    float MeasuredHeight(uint32 index, float estimate) const noexcept;
+    // tops_를 다시 계산한다(tops_[i]는 항목 i의 위 y, 마지막은 전체 높이).
+    Result<void> RebuildTops(uint32 count) noexcept;
+    // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
+    usize FindSpare(uint32 kind) const noexcept;
     void RecycleRow(usize row) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
     Array<TableItem> items_;
+    // 붙은 행마다의 종류(items_와 같은 순서)와 반납 행·그 종류다.
+    Array<uint32> rowKinds_;
     Array<SharedPtr<Element>> spare_;
+    Array<uint32> spareKinds_;
+    ListRowHeightMode heightMode_ = ListRowHeightMode::Fixed;
+    // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
+    HashMap<uint64, float> measured_;
+    double measuredSum_ = 0;
+    Array<double> tops_;
+    // Measured: 지난 배치에서 맨 위에 보이던 항목과 그 행 위에서 화면 위까지의 거리다. 높이가 바뀐
+    // 다음 배치에서 이 항목이 같은 자리에 오게 한다(SetScrollOffset·스크롤 요청이 지운다).
+    Optional<uint64> anchorKey_;
+    double anchorDelta_ = 0;
     uint32 first_ = 0;
     float rowHeight_ = 24;
     double offset_ = 0;

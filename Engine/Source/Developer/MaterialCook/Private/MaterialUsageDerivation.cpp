@@ -1,6 +1,7 @@
 #include <Core/Algorithms.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <Material/MaterialStaticVariantRule.h>
 #include <MaterialCook/MaterialUsageDerivation.h>
 #include <MaterialSchema/VertexInputUsage.h>
 
@@ -46,6 +47,18 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
 
         for (const AssetIndexEntry* referencer : referencers) {
             if (referencer->type == instanceType) {
+                // static 변형은 자기 셰이더 집합이라 그 아래 사용 대상은 변형이 유도한다(12.10절
+                // MS7c — 색인 태그).
+                bool variant = false;
+                for (const PackageTag& tag : referencer->tags) {
+                    variant = variant || (tag.key.View() == MaterialStaticVariantTagKey &&
+                                          tag.value.View() == MaterialStaticVariantTagValue);
+                }
+
+                if (variant) {
+                    continue;
+                }
+
                 if (auto pushed = pending.TryPushBack(referencer->id); !pushed) {
                     return pushed;
                 }

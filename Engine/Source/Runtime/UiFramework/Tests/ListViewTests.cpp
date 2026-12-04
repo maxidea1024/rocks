@@ -72,6 +72,70 @@ public:
     bool cycle = false;
 };
 
+// 원하는 높이를 가진 행이다(Measured 시험 — 항목마다 높이가 다르다).
+class SizedRow final : public Element {
+    ROCKS_UI_ELEMENT(SizedRow, Element)
+
+public:
+    explicit SizedRow(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {10, height};
+    }
+
+    float height = 0;
+    uint32 kind = 0;
+};
+
+// 키 k(1부터)의 행 높이가 (k % 3 == 0 ? 50 : 20)이고, 키가 5의 배수면 종류 1인 원본이다.
+class SizedSource final : public TableRowSource {
+public:
+    uint32 RootCount() const noexcept override {
+        return roots;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        return index + 1;
+    }
+
+    uint32 RowKind(const TableItem& item) const noexcept override {
+        return item.key % 5 == 0 ? 1u : 0u;
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator&) noexcept override {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<SharedPtr<Element>> CreateRowOfKind(uint32 kind,
+                                               Allocator& allocator) noexcept override {
+        auto row = SharedPtr<SizedRow>::TryMake(allocator, allocator);
+        if (!row) {
+            return Result<SharedPtr<Element>>::Failure(row.Error());
+        }
+
+        row.Value()->kind = kind;
+        ++created[kind];
+        return Result<SharedPtr<Element>>::Success(Move(row.Value()));
+    }
+
+    Result<void> BindRow(Element& row, TableItem item) noexcept override {
+        auto& sized = StaticElementCast<SizedRow>(row);
+        if (sized.kind != RowKind(item)) {
+            ++wrongKind;
+        }
+
+        sized.height = item.key % 3 == 0 ? tall : 20.0f;
+        sized.InvalidateLayout();
+        return Result<void>::Success();
+    }
+
+    uint32 roots = 30;
+    float tall = 50;
+    uint32 created[2]{};
+    uint32 wrongKind = 0;
+};
+
 } // namespace
 
 TEST(UiFramework_ListRecyclesVisibleRowsAndReleasesFocus) {
@@ -379,6 +443,92 @@ TEST(UiFramework_ListRangeAnchorTileFixedWidthAndListIndex) {
     REQUIRE(app.UpdatePaintCache(treeArea, 1));
     CHECK(tree.Value()->ItemAtRow(2).key == 101 && tree.Value()->ItemAtRow(2).listIndex == 2);
     CHECK(tree.Value()->ItemAtRow(3).key == 2 && tree.Value()->ItemAtRow(3).listIndex == 3);
+    app.SetRoot({});
+}
+
+// Measured 행은 잰 높이로 놓이고(최소 SetRowHeight), 아직 재지 않은 행은 잰 행 평균으로 스크롤
+// 범위를 잡는다. 앞 행의 높이가 바뀌어도 보던 행은 화면에서 움직이지 않는다(35.2절 d3a0).
+TEST(UiFramework_ListMeasuredRowsUseMeasuredHeightsAndKeepTheAnchorRow) {
+    SystemAllocator allocator;
+    SizedSource source;
+    Application app(allocator);
+    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(view);
+    auto& list = *view.Value();
+    REQUIRE(list.SetRowHeight(10));
+    list.SetRowHeightMode(ListRowHeightMode::Measured);
+    CHECK(list.RowHeightMode() == ListRowHeightMode::Measured);
+    app.SetRoot(view.Value());
+    const auto viewport = Geometry::Root({100, 100}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    // 20, 20, 50(키 3) — 셋째 행이 100 안에 걸치고 넷째(90)부터 보인다.
+    REQUIRE(list.ChildCount() >= 4);
+    CHECK(list.ChildAt(0)->GetGeometry().size.y == 20);
+    CHECK(list.ChildAt(2)->GetGeometry().size.y == 50);
+    CHECK(list.ChildAt(3)->GetGeometry().WindowBounds().Value().min.y == 90);
+    // 잰 행 평균이 추정 높이다.
+    CHECK(list.EstimatedRowHeight() > 20 && list.EstimatedRowHeight() < 50);
+    const double estimatedMax = list.MaxScrollOffset();
+    CHECK(estimatedMax > 0);
+
+    // 아래로 내린 뒤 앞 행(이미 화면 밖)의 높이를 바꾸고 다시 재면, 보던 첫 행이 같은 자리에
+    // 남는다.
+    REQUIRE(list.SetScrollOffset(200));
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    const uint64 anchorKey = list.ItemAtRow(0).key;
+    const float anchorY = list.ChildAt(0)->GetGeometry().WindowBounds().Value().min.y;
+    source.tall = 80;
+    list.InvalidateRowHeights();
+    list.Refresh();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    usize row = list.ChildCount();
+    for (usize i = 0; i < list.ChildCount(); ++i) {
+        if (list.ItemAtRow(i).key == anchorKey) {
+            row = i;
+        }
+    }
+
+    REQUIRE(row < list.ChildCount());
+    CHECK(list.ChildAt(row)->GetGeometry().WindowBounds().Value().min.y == anchorY);
+
+    // 끝까지 내리면 마지막 행 아래가 화면 끝에 맞는다(잰 높이로 정확해진다).
+    REQUIRE(list.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    const auto* last = list.ChildAt(list.ChildCount() - 1);
+    CHECK(list.ItemAtRow(list.ChildCount() - 1).key == source.roots);
+    CHECK(last->GetGeometry().WindowBounds().Value().max.y == 100);
+    app.SetRoot({});
+}
+
+// 행 종류마다 반납 행을 따로 모아 같은 종류에만 다시 쓴다(35.2절).
+TEST(UiFramework_ListReusesRowsOnlyOfTheSameKind) {
+    SystemAllocator allocator;
+    SizedSource source;
+    source.roots = 200;
+    Application app(allocator);
+    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(view);
+    auto& list = *view.Value();
+    REQUIRE(list.SetRowHeight(20));
+    app.SetRoot(view.Value());
+    const auto viewport = Geometry::Root({100, 100}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    for (double offset = 0; offset < 2000; offset += 30) {
+        REQUIRE(list.SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(viewport, 1));
+    }
+
+    CHECK(source.wrongKind == 0);
+    CHECK(source.created[1] >= 1);
+    // 스크롤하며 계속 새로 만들지 않는다(보이는 수 + 종류 차이만큼).
+    CHECK(source.created[0] + source.created[1] < 20);
+    // 여러 열 목록은 Measured를 쓰지 않는다.
+    auto tiles = SharedPtr<TileView>::TryMake(allocator, allocator, source);
+    REQUIRE(tiles);
+    REQUIRE(tiles.Value()->SetTileWidth(20));
+    tiles.Value()->SetRowHeightMode(ListRowHeightMode::Measured);
+    CHECK(tiles.Value()->Arrange(viewport).Error() == ErrorCode::InvalidArgument);
     app.SetRoot({});
 }
 
