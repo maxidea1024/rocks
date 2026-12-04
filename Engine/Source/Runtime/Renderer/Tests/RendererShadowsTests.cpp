@@ -139,4 +139,46 @@ TEST(RendererShadows_LocalLimit) {
     CHECK(shadows.views[0].lightRow == 1 && shadows.droppedLocal == 1);
 }
 
+// atlas가 모자라면(두 view CSM 8개를 4096 atlas에) 낮은 우선 그림자를 내리고, 내린 그림자의
+// bias·snap은 그 해상도로 다시 계산한다(26.4절). directional은 priority가 같으면 밝은 것이다.
+TEST(RendererShadows_DemotionRecomputesBiasAndSnap) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.shadows.atlasMaxSize = 4096;
+    render::Renderer renderer(allocator, desc);
+    RenderLightDesc dim = Sun(0, true);
+    dim.color = Vec3d(0.2, 0.2, 0.2);
+    const RenderLightAdd adds[] = {{Light(0), dim}, {Light(1), Sun(0, true)}};
+    const render::ViewDesc views[] = {View(0, 0), View(1, 640)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{23, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    REQUIRE(shadows.views.Size() == 8);
+    CHECK(shadows.views[0].lightRow == 1 && shadows.droppedDirectional == 1);
+    CHECK(shadows.atlas.size == 4096 && shadows.atlas.demoted > 0);
+    uint32 lowered = 0;
+    for (const render::ShadowViewSetup& view : shadows.views) {
+        REQUIRE(view.placed);
+        if (view.tileResolution == 2048) {
+            continue;
+        }
+
+        ++lowered;
+        // 같은 해상도로 처음부터 만든 그림자 view와 bias·snap 원점이 같다.
+        render::ShadowSettings settings;
+        settings.csmResolution = view.tileResolution;
+        const render::ShadowViewSetup fresh = render::MakeCascadeShadow(
+            Sun(0, true), view.lightRow, view.viewIndex, view.index, view.cascade, settings);
+        CHECK(fresh.depthBias == view.depthBias && fresh.slopeBias == view.slopeBias);
+        CHECK(fresh.origin.x == view.origin.x && fresh.origin.y == view.origin.y &&
+              fresh.origin.z == view.origin.z);
+    }
+
+    CHECK(lowered == shadows.atlas.demoted);
+}
+
 } // namespace renderer_shadows_tests_file

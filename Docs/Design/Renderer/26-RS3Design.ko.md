@@ -20,9 +20,9 @@
 - `RenderLightDesc`에 칸을 더한다(UE 컴포넌트 값 그대로):
   - `castShadows`(UE `CastShadows && CastDynamicShadows` — 정적 그림자는 bake 단계), `shadowBias`·`shadowSlopeBias`(기본 0.5 — `GetUserShadowBias`·`GetUserShadowSlopeBias`), `shadowResolutionScale`, `shadowSharpen`.
   - directional만: `dynamicShadowDistance`(UE `DynamicShadowDistanceMovableLight` 기본 40000 — Movable는 `IsPrecomputedLightingValid`가 늘 참이라 컴포넌트 값 그대로, `LightSceneInfo.cpp:267–270`), `dynamicShadowCascades`(4), `cascadeDistributionExponent`(3), `cascadeTransitionFraction`, `shadowCascadeBiasDistribution`(UE 기본 1 — `DLC:1036`. 컴포넌트에 없으므로 `DirectionalLightComponent`에 더한다 — 엔진 런타임 컴포넌트 카탈로그 몫, 새 필드 `ids add --field`). `shadowDistanceFadeoutFraction`은 동적→정적 그림자 fade(UE `DistanceFadeMAD` — `DLC:510–531`, 기준 거리 max(CSM 거리, FarShadowDistance 300000))라 bake 단계에서 쓴다 — RS3은 읽지 않는다.
-- `RenderLightReader`가 채우고 `ValidateDesc`가 값 범위(UE ClampMin·Max)를 검사한다.
+- `RenderLightReader`가 채우고 `ValidateDesc`가 값 범위(UE ClampMin·Max)를 검사한다. 이동성(UE `ComputeWholeSceneDynamicShadowRadius` — `DLC:198–208`): Static 광원은 동적 그림자가 없고(`castShadows` 거짓), Stationary directional은 `DynamicShadowDistanceStationaryLight`(기본 0 — CSM 없음), Movable은 Movable 거리다.
 - **그림자 광원 선택**(교차 검증 반영): 가시 광원(`GatherViewLights` — light grid와 같은 view 가시 집합)만 그림자를 갖는다.
-  - directional은 그림자를 켠 것 하나만(Rocks 결정 — UE Deferred는 광원마다 CSM, forward만 하나): `forwardShadingPriority` 큰 것 → 밝기(색 휘도) 큰 것 → id 작은 것. 나머지 그림자 directional은 그림자 없이 그리고 Warning 한 번.
+  - directional은 장면 광원 표 전체(view의 directional 상한 4와 무관)에서 그림자를 켠 것 하나만(Rocks 결정 — UE Deferred는 광원마다 CSM, forward만 하나): `forwardShadingPriority` 큰 것 → 밝기(색 휘도) 큰 것 → id 작은 것. 나머지 그림자 directional은 그림자 없이 그리고 Warning 한 번.
   - local은 `render.shadow.max_local_lights`(기본 64) 상한 — 넘으면 화면 반지름 작은 것부터 그림자 없이(계수·Warning 한 번).
 
 ### 26.3 CPU 그림자 설정(RS3a — `Renderer/ShadowSetup.h`)
@@ -32,9 +32,9 @@
 - **전환·마지막 단 fade**(UE `GetShadowSplitBounds` — `DLC:944–967`): FadeExtension = (far − near) × `cascadeTransitionFraction` × clamp(`render.shadow.csm.transition_scale` 기본 1, 0, 2). 마지막 단이 아니면 far += FadeExtension, 마지막 단이면 FadePlane = far − FadeExtension(그 구간에서 그림자가 1로 사라진다). 단마다 (splitNear, splitFar, fadePlane, fadeLength)을 둔다.
 - **단 경계 구**(UE `GetShadowSplitBoundsDepthRange` 원근 분기): 단 frustum 꼭짓점 8개(view x·y 축·tan 반화각·비대칭 계수 `M[2][0]`·`M[2][1]`), 중심 z = clamp(far − ((near대각² − far대각²)/(2·길이) + 길이/2), near, far), 반지름 = 꼭짓점까지 최대 거리를 정수로 올림(UE `CeilToFloat` — `DLC:485`, 최소 1). 직교 view는 CSM 없음(UE는 π/4 근사로 만든다 — `DLC:850–851`. Rocks는 후속, 그림자 없음 + Warning 한 번).
 - **광원 투영과 subject 깊이 범위**(UE `SS:1052–1131`): directional 단은 광원 방향 직교 투영, 폭 2R. subject 깊이 범위 = [중심 z − r, 중심 z + r], r = max(R, 5000 cm)(UE `DepthRangeClamp`). caster 판정만 광원 쪽으로 무한히 늘린다(UE `MinLightW = min(−HALF_WORLD_MAX, −R)` — `DLC:499–503`). 범위 앞 caster는 VS가 근평면에 붙인다(pancaking — 26.6절). texel snap: 중심을 [−1, 1] 투영 공간에서 4 texel 단위(2·4/해상도)로 내린다(UE `SS:1084–1095`).
-- **spot**(UE `SpotLightSceneProxy.cpp:86–105`): 원근(화각 = 바깥 원뿔 × 2), 원뿔 경계 구(중심 z, R)로 near = max(중심 z − R, 0.1), far = 중심 z + R. **point**: 면 6개 순서 −X, +X, −Y, +Y, −Z, +Z(UE `CubeDirections` — `SS:1145–1153`), near 1·far 감쇠 반경(UE `FReversedZPerspectiveMatrix(π/4, 1, 1, 1, Radius)`). Rocks는 2D 타일이라 화각을 border texel만큼 넓힌다(guard band — 26.4절).
-- **해상도**(UE `SS:276–298, 3387–3405, 4310–4453`): CSM 단 = `render.shadow.csm.resolution`(기본 2048 — `r.Shadow.MaxCSMResolution`) − 2·border(`shadowResolutionScale`을 곱하지 않는다 — UE와 같다). local = `GetEffectiveScreenRadius`(spot은 원뿔 끝 내접 구, point는 반경 구) × `render.shadow.texels_per_pixel_point`(1.27324)(spot은 `render.shadow.texels_per_pixel_spot` 2 × 1.27324), 배율이 1보다 크면 상한 clamp 전에, 아니면 뒤에 곱하고(UE `ClampShadowResolution`), max(값, `render.shadow.min_resolution` 32), 2의 거듭제곱으로 내린 뒤 − 2·border(배치 안정 — 카메라 미세 이동에 재배치 없음), 상한 `render.shadow.max_resolution`(2048) − 2·border.
-- **해상도 fade**(UE `CalculateShadowFadeAlpha` — `SS:534–560, 4353`): fade 해상도 `render.shadow.fade_resolution` 64·min 32 사이에서 그림자 세기를 줄이고 alpha ≤ 1/256이면 그림자를 만들지 않는다(생략 계수에 넣지 않는다 — 의도된 fade). 그림자 view 데이터에 fade alpha를 둔다.
+- **spot**(UE `SpotLightSceneProxy.cpp:86–105`): 원근(화각 = 바깥 원뿔 × 2), 원뿔 경계 구(중심 z, R)로 near = max(중심 z − R, 0.1), far = min(중심 z + R, 감쇠 반경)(UE MaxSubjectZ = min(·, MaxDistanceToCastInLightW = Radius) — `SS:1071`). **point**: 면 6개 순서 −X, +X, −Y, +Y, −Z, +Z(UE `CubeDirections` — `SS:1145–1153`), near 1·far 감쇠 반경(UE `FReversedZPerspectiveMatrix(π/4, 1, 1, 1, Radius)`). Rocks는 2D 타일이라 타일 border가 같은 투영의 바깥을 담아 guard band가 된다(화각을 따로 넓히지 않는다 — 26.4절·구현 세부).
+- **해상도**(UE `SS:276–298, 3387–3405, 4310–4453`): CSM 단 = `render.shadow.csm.resolution`(기본 2048 — `r.Shadow.MaxCSMResolution`) − 2·border(`shadowResolutionScale`을 곱하지 않는다 — UE와 같다). local = `GetEffectiveScreenRadius`(spot은 원뿔 끝 내접 구, point는 반경 구) × `render.shadow.texels_per_pixel_point`(1.27324)(spot은 `render.shadow.texels_per_pixel_spot` 2 × 1.27324), 배율이 1보다 크면 상한 clamp 전에, 아니면 뒤에 곱하고(UE `ClampShadowResolution`), max(값, `render.shadow.min_resolution` 32)가 상한 `render.shadow.max_resolution`(2048) − 2·border 이상이면 그 상한, 아니면 그 값 이하의 가장 큰 2의 거듭제곱 − 2·border(UE `SS:4456–4457` — 해상도 변화가 늘 두 배·반이라 배치·필터가 안정된다). 화면 반지름의 투영 배율은 view 투영 M[0][0]·M[1][1](UE `ProjectionScale` — 직교 view도 같은 식)이다.
+- **해상도 fade**(UE `CalculateShadowFadeAlpha` — `SS:534–560, 4353`): fade는 배율·상한을 거친 해상도로 계산하고(UE `r.Shadow.DoesFadeUseResolutionScale` 기본 1), fade 해상도 `render.shadow.fade_resolution` 64·min 32 사이에서 그림자 세기를 줄이고 alpha ≤ 1/256이면 그림자를 만들지 않는다(생략 계수에 넣지 않는다 — 의도된 fade). 그림자 view 데이터에 fade alpha를 둔다. UE는 view마다 alpha를 두지만 Rocks는 공유 local 그림자에 하나(최대 화면 반지름 기준)다 — 분할 화면의 먼 view도 같은 세기다(단순화, RS-T8).
 - **bias**(UE `UpdateShaderDepthBias` — `SR:1957–2055`, CVar 기본값):
 
   | 종류 | depthBias | slope |
@@ -52,11 +52,11 @@
 - **장면마다 atlas 하나**(`AddScenePasses` 호출 하나 — 그 장면의 모든 view CSM과 공유 local). 크기는 그 프레임 요청 넓이를 담는 2의 거듭제곱 정사각(최소 1024) — 상한 `render.shadow.atlas_max_size`(기본 8192, GLES 장치 4096, 장치 텍스처 한도로 clamp). 형식 `D16Unorm`(설정 `render.shadow.atlas_32bit`면 `D32Float`). 그래프 일시 텍스처라 풀이 재사용한다.
 - **border**: 모든 타일 둘레 4 texel(UE `SHADOW_BORDER` — `SS:877`), 투영은 안쪽 해상도에 맞추고 표본 uv는 안쪽 사각형으로 clamp한다. point 면은 화각을 border만큼 넓혀(guard band) 면 경계에서 PCF가 이웃 면 대신 자기 타일의 넓힌 영역을 읽는다.
 - 배치 순서(우선순위): view 0의 CSM 단(가까운 단 먼저) → 다음 view의 CSM → local(화면 반지름 큰 것 먼저, 같으면 id). 줄 단위 선반(shelf) 배치, 큰 것부터(결정적).
-- 자리가 없으면 해상도를 반씩 내려 다시 시도하고(min 32까지), 그래도 없으면 그림자 없이 그린다. 강등 수·생략 수를 프레임 통계(`RenderViewResult`)와 Warning(상태가 바뀔 때 한 번)으로 낸다(9.2절 — 조용히 빠뜨리지 않는다). point 6면은 같은 해상도로 함께 배치한다(하나라도 안 되면 6면 함께 강등·생략).
+- 자리가 없으면 내릴 수 있는 그림자 가운데 가장 낮은 우선의 해상도를 반으로 내려 다시 시도하고(min 32까지), 모두 최소면 가장 낮은 우선 그림자를 그림자 없이 그린다. 내린 그림자의 bias·snap은 `ApplyShadowResolution`으로 새 해상도에 맞춰 다시 계산한다. 통계 demoted는 내린 그림자 수(point 광원은 하나, 생략된 것 제외)다. 정렬은 비교 정렬(결정적 — 같으면 목록 순서)이다. 강등 수·생략 수를 프레임 통계(`RenderViewResult`)와 Warning(상태가 바뀔 때 한 번)으로 낸다(9.2절 — 조용히 빠뜨리지 않는다). point 6면은 같은 해상도로 함께 배치한다(하나라도 안 되면 6면 함께 강등·생략).
 
 ### 26.5 caster 판정(RS3a — V5)
 
-- 그림자 view마다 판정이다. caster는 `RenderInstanceCastShadow` 인스턴스다.
+- 그림자 view마다 판정이다. caster는 `RenderInstanceCastShadow`·`RenderInstanceVisible` 인스턴스이고 그 후보 행 목록은 프레임마다 한 번 모은다. point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. **RS-T8(후속)**: 공간 색인(LooseOctree)·view 컬링 경로를 쓰는 판정(지금은 그림자 view × 후보 행 — 100만 인스턴스 규모에 필요), UE `r.Shadow.RadiusThreshold`(0.01) 작은 caster 생략, view별 fade alpha.
 - directional 단: 단 구를 광원 쪽으로 무한히 늘린 원기둥(sweep)과 인스턴스 bounds 구의 교차. spot: 원뿔 frustum, point: 반경 구 → 면 frustum으로 다시 거른다.
 - 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 VS가 필요한 조건은 WPO, PS가 필요한 조건은 마스크(UE `SDR:625–633`, `MaterialShared.cpp:4886–4895` — **PDO는 쓰지 않는다**, 카메라 기준 PDO는 광원 view에 뜻이 없다).
 - CPU 참조 시험: 무작위 인스턴스·광원에서 판정 결과 ⊇ 볼륨-구 엄격 교차(빠진 caster 0).
@@ -75,7 +75,7 @@
 
 - **자원**(교차 검증 반영): `ForwardLightResources`에 `shadowAtlas`(그래프 텍스처 SRV `Texture2D<float>`, 점 표본 Gather — 비교 샘플러가 아니다)와 `shadowData`(typed `Buffer<float4>`)를 더한다. 이 구조체는 `MeshPassParameters`·`DeferredLightingParameters`가 같이 쓰므로 두 바인딩 이름 표(`MeshPassBindingNames`·`DeferredLightingBindingNames`)에 shadowData slot을 더한다. 7.4절 SRV 예산 표를 +2(atlas·shadowData)로 고치고 머티리얼 텍스처 상한이 줄어든 형식에서 기존 TestContent가 쿠킹되는지 본다.
 - **광원 데이터**: `ForwardLightFloat4Count` 6 → 7(C++ `LightGrid.h`·셰이더 상수 함께). 7번째 float4 = (첫 그림자 view 번호, 그림자 view 수(0이면 그림자 없음), fade alpha, sharpen).
-- **그림자 view 데이터**(그림자 view마다 float4 6): translatedWorldToShadow 행렬 4행, atlas 안쪽 사각형(uv 배율·offset), (bias 관련, invMaxSubjectDepth, transitionScale, 해상도). CSM 단은 여기에 (splitNear, splitFar, fadePlane, fadeLength)을 더한다(단 전용 float4 하나 — 단은 float4 7).
+- **그림자 view 데이터**(그림자 view마다 float4 6): translatedWorldToShadow 행렬 4행(타일 clip — 26.3절 구현 세부), atlas 사상 = (타일 크기/atlas 크기, 타일 왼쪽 위/atlas 크기)로 uv = 타일 왼쪽 위 + (clip.xy·(0.5, −0.5) + 0.5)·타일 크기(타일 clip에 inner/tile을 다시 곱하지 않는다), 표본 uv는 안쪽 사각형(± border)으로 clamp, (bias 관련, invMaxSubjectDepth, transitionScale, 해상도). CSM 단은 여기에 (splitNear, splitFar, fadePlane, fadeLength)을 더한다(단 전용 float4 하나 — 단은 float4 7).
 - **그림자 항**(`ForwardLightContribution`이 곱한다 — UE `GetDynamicLightingSplit` SurfaceShadow): directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과 선형 보간, 마지막 단은 FadePlane부터 1로 fade. spot은 원근 투영, point는 주축으로 면 선택. **PCF는 UE manual PCF**(`SFC:160–176, 353–363`): 원시 깊이 Gather + 부드러운 전이 `saturate((stored − receiver)·transitionScale + 1)`, 커널은 `render.shadow.quality`(UE `r.ShadowQuality` 기본 5 → Manual5x5PCF 6×6 texel, 3 → Manual3x3PCF 4×4 texel). transitionScale은 UE `ComputeTransitionSize`(`r.Shadow.TransitionScale` 60, CSM은 depth bias·texel 크기). `shadowSharpen`은 UE 투영 식대로 적용한다.
 - **CPU 참조**(`Renderer/ShadowReference.h` — 시험용): 같은 투영·PCF 식.
 

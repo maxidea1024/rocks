@@ -292,6 +292,8 @@ private:
     uint32 lastShadowDropped_ = 0;
     uint32 lastShadowDroppedDirectional_ = 0;
     uint32 lastShadowDroppedLocal_ = 0;
+    // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
+    uint32 lastShadowSkipped_ = 0;
 };
 
 } // namespace rocks::render

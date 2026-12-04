@@ -20,16 +20,6 @@ struct LocalCandidate {
     double screenRadius = 0.0;
 };
 
-bool Contains(const Array<uint32>& rows, uint32 row) noexcept {
-    for (const uint32 existing : rows) {
-        if (existing == row) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 } // namespace
 
 Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept {
@@ -46,14 +36,6 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     Array<uint32> directional(*allocator_);
     Array<LocalCandidate> locals(*allocator_);
     for (const RenderViewResult& view : views) {
-        for (const uint32 row : view.lights.directional) {
-            if (lights.Desc(row).castShadows && !Contains(directional, row)) {
-                if (auto pushed = directional.TryPushBack(row); !pushed) {
-                    return pushed;
-                }
-            }
-        }
-
         // local은 view들 가운데 가장 큰 화면 반지름이다(UE ShadowSetup.cpp:4300–4344).
         for (const uint32 row : view.lights.local) {
             const RenderLightDesc& desc = lights.Desc(row);
@@ -72,6 +54,18 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
             if (!found) {
                 if (auto pushed = locals.TryPushBack(LocalCandidate{row, radius}); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    // directional은 view 상한(4)과 무관하게 장면 표 전체에서 고른다(directional은 늘 보인다).
+    if (!views.IsEmpty()) {
+        for (uint32 row = 0; row < lights.RowCount(); ++row) {
+            if (lights.IsRowAlive(row) && lights.Desc(row).kind == RenderLightKind::Directional &&
+                lights.Desc(row).castShadows) {
+                if (auto pushed = directional.TryPushBack(row); !pushed) {
                     return pushed;
                 }
             }
@@ -182,9 +176,30 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     }
 
     shadows_.atlas = packed.Value();
+    // 강등한 그림자의 bias·snap을 새 해상도로 다시 계산한다(26.4절).
+    for (ShadowViewSetup& setup : shadows_.views) {
+        if (setup.placed) {
+            ApplyShadowResolution(lights.Desc(setup.lightRow), shadowSettings_, setup);
+        }
+    }
 
-    // caster 판정과 묶음(26.5절): 그림자를 드리우고 그리는 행만.
+    // caster 판정과 묶음(26.5절): 그림자를 드리우고 그리는 행만 한 번 모으고, point 광원은 반경
+    // 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. 공간 색인을 쓰는 판정은 RS-T8이다.
+    Array<uint32> candidates(*allocator_);
+    Array<uint32> pointCandidates(*allocator_);
     Array<uint32> casters(*allocator_);
+    for (uint32 row = 0; row < scene.RowCount(); ++row) {
+        const uint32 flags = scene.Flags(row);
+        if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0 &&
+            (flags & RenderInstanceVisible) != 0) {
+            if (auto pushed = candidates.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    uint32 pointRow = 0;
+    bool pointReady = false;
     uint32 skipped = 0;
     if (auto reserved = shadows_.ranges.TryResize(shadows_.views.Size()); !reserved) {
         return reserved;
@@ -198,14 +213,31 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             continue;
         }
 
-        casters.Clear();
-        for (uint32 row = 0; row < scene.RowCount(); ++row) {
-            const uint32 flags = scene.Flags(row);
-            if (!scene.IsRowAlive(row) || (flags & RenderInstanceCastShadow) == 0 ||
-                (flags & RenderInstanceVisible) == 0) {
-                continue;
+        const Array<uint32>* source = &candidates;
+        if (setup.kind == ShadowViewKind::PointFace) {
+            if (!pointReady || pointRow != setup.lightRow) {
+                pointCandidates.Clear();
+                const RenderLightDesc& light = lights.Desc(setup.lightRow);
+                for (const uint32 row : candidates) {
+                    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+                    const double reach = light.attenuationRadius + bounds.sphereRadius;
+                    const Vec3d offset = bounds.origin - light.position;
+                    if (Dot(offset, offset) <= reach * reach) {
+                        if (auto pushed = pointCandidates.TryPushBack(row); !pushed) {
+                            return pushed;
+                        }
+                    }
+                }
+
+                pointRow = setup.lightRow;
+                pointReady = true;
             }
 
+            source = &pointCandidates;
+        }
+
+        casters.Clear();
+        for (const uint32 row : *source) {
             const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
             if (ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)) {
                 if (auto pushed = casters.TryPushBack(row); !pushed) {
@@ -235,14 +267,17 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         skipped += depth.Value() + material.Value();
     }
 
-    if (skipped > 0) {
-        skippedBatches_ += skipped;
+    skippedBatches_ += skipped;
+    // 그림자 묶음 생략은 수가 바뀔 때 한 번 알린다(view 묶음을 먼저 만들어 view 그리기는 밀리지
+    // 않는다).
+    if (skipped != lastShadowSkipped_ && skipped > 0) {
         Log::Error(LogRenderer,
                    "InstanceIndices exceed {Limit} entries: {Skipped} shadow draw batches were not "
                    "drawn this frame",
                    maxInstanceIndices_, skipped);
     }
 
+    lastShadowSkipped_ = skipped;
     // 생략·강등은 수가 바뀔 때 Warning 한 번이다(26.4절 — 조용히 빠뜨리지 않는다).
     if (shadows_.atlas.demoted != lastShadowDemoted_ ||
         shadows_.atlas.dropped != lastShadowDropped_) {
