@@ -15,7 +15,9 @@ public sealed class EditorFramework : EngineModuleRules
     // dependencies only (Docs/Design/ModuleLoader MD6).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    protected override string[] PublicDependencies => ["EditorShellApi"];
+    // Public: PanelRegistry (a public header) names dock and label element types.
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements"];
 
-    protected override string[] PrivateDependencies => ["ToolElements", "UiWindowHost", "RenderBase", "Graphics", "D3D11Graphics"];
+    protected override string[] PrivateDependencies =>
+        ["ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "D3D11Graphics"];
 }

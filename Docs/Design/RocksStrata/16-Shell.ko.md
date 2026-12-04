@@ -1,6 +1,6 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
 
-ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 3(2026-12-04 — ST3a 구현). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
+ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 4(2026-12-04 — ST3a·ST3b 구현). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
 ### 16.1 확인한 사실
 
@@ -23,7 +23,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 모듈 | 그룹·종류 | 의존 | 내용 |
 |---|---|---|---|
 | `EditorShellApi` | Editor, header-only(`HasSources => false`) | Core(`ModuleLoader`는 앞 선언) | `editor::EditorShell`(`ModuleImplementation` 파생 interface): `static constexpr const char* ModuleName = "EditorFramework"`, `virtual int32 RunShell(const EditorShellArgs&) noexcept = 0`. `EditorShellArgs`(구조체 — 포인터 칸): allocator, 모듈 로더, 명령줄 플래그(`selfTest`·`snapshot`·`frameStats`), 시작 화면을 닫을 수 있는지 묻고 닫는 함수 포인터 둘과 그 문맥 |
-| `EditorFramework` | Editor, LoadingPhase `PostEngineInit`(MD6 검사용 — 실제 시작은 `Load` 시점) | EditorShellApi, ToolElements, UiWindowHost, RenderBase, Graphics, D3D11Graphics(ST3a). ST3b에서 UiWidget·TextLayoutBackend·ToolFontSet(16.4절) | `EditorShell` 구현(셸 수명 객체), 주 창·셸 조립과 주 루프, 패널 등록, 셸 스타일 추가분. EditorBackend 의존은 처음 쓰는 단계(ST4c)에서 더한다(4.3절 — 빈 의존을 두지 않는다) |
+| `EditorFramework` | Editor, LoadingPhase `PostEngineInit`(MD6 검사용 — 실제 시작은 `Load` 시점) | 공개 EditorShellApi·ToolElements(`PanelRegistry` 공개 헤더가 독 영역·레이블 형식을 쓴다), 비공개 ToolFontSet(16.4절)·UiWindowHost·UiFramework·TextLayoutBackend·RenderBase·Graphics·D3D11Graphics | `EditorShell` 구현(셸 수명 객체), 주 창·셸 조립과 주 루프, 패널 등록, 셸 스타일 추가분. EditorBackend 의존은 처음 쓰는 단계(ST4c)에서 더한다(4.3절 — 빈 의존을 두지 않는다) |
 | `RocksStrata`(호스트) | Programs 실행 파일, `ApplicationKind::EngineHost` | Launch, EditorShellApi, SplashScreen, HostConfig, UiWindowHost, Release 밖에서 DevelopmentShaderProvider. `DynamicModules = [EditorFramework]` | 부트 순서만 쥔다(16.5절) |
 
 - 호스트는 에디터 모듈 헤더를 보지 않는다(interface 모듈만). 그래서 에디터 모듈은 실행 중 해제(ML6)와 게임·플러그인 에디터 모듈 적재(ST7)를 막지 않는다. 호스트가 링크하는 UiWindowHost·SplashScreen·HostConfig는 Runtime 모듈이다.
@@ -38,15 +38,16 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 1. 렌더: D3D11 장치(self-test·snapshot은 WARP) → `RenderLane` + `StandaloneUiLaneProcessor` → `LaneUiRenderer`. 셰이더 호스트는 호스트가 미리 붙이고 Freeze했다(16.5절). 장면이 붙는 ST9b에서 엔진 lane의 `UiLaneRenderer`로 바꾼다(UI 툴킷 33.7절).
 2. 글꼴: `ToolFontSet`(16.4절)으로 조합 글꼴을 만들고 `FontText`에 넘긴다.
 3. 창: `UiWindowSet`(앱 스타일 `EditorStyleName`) + `DockWindowController`. 주 창은 숨긴 채 만들고 첫 프레임을 그린 뒤 보인다. 시작 화면은 `UiWindowSetListener::OnWindowFrame`에서 프레임마다 `CanHide`를 물어 닫는다(최소 표시 시간 — `SplashScreen.h:96-104`).
-4. 셸 화면: 제목 막대 왼쪽 주 메뉴(`MenuBar` — 고정 항목 File·Edit·Window·Help, Edit은 Transaction 연결 전이라 비활성), 주 독 영역, 상태 표시줄(아래 한 줄 — 상태 문구와 진행 자리), 패널 둘(Log 자리·부품 갤러리 자리 — 빈 내용과 안내 문구).
-5. 패널 등록 `PanelRegistry`(`EditorFramework` 공개 — 4.2절): 항목 = id(Name)·표시 이름(Text)·만드는 함수·소유 모듈 이름. Window 메뉴가 등록 목록으로 패널을 열고, 소유 모듈이 내려가면 그 모듈의 패널을 닫고 등록을 푼다(ST5c `MenuRegistry` 전의 최소판).
+4. 셸 화면: 제목 막대 왼쪽 주 메뉴(`MenuBar` — 고정 항목 File·Edit·Window·Help, Edit은 Transaction 연결 전이라 비활성), 주 독 영역, 상태 표시줄(아래 한 줄 — 상태 문구. 진행 자리는 진행 표시 SP-AP3과 함께 ST5f), 패널 둘(Log 자리·부품 갤러리 자리 — 빈 내용과 안내 문구).
+5. 패널 등록 `PanelRegistry`(`EditorFramework` 공개 — 4.2절): 항목 = id·표시 이름·만드는 함수·소유 모듈 이름(ST3b는 문자열 — 지역화 `Text`는 ST3c). Window 메뉴가 등록 목록으로 패널을 연다. `CloseOwner`는 소유 모듈의 열린 패널을 닫는다. **ST3b 한계(ST5c에서 푼다):** 독 영역에 등록 해제가 없어 spawner 항목이 남는다(모듈 Shutdown 연결도 그때), 창 밖으로 띄운 패널은 등록째 그 창 영역으로 옮겨 가 Window 메뉴로 다시 열 수 없다(`Open`이 NotFound — 경고 로그).
 6. 배치: ST3은 기본 배치만 만든다(저장·복원은 ST5a).
 7. 창 아이콘·스포이드 커서 그림(SVG 래스터화 — UiDemo `DemoRasterImages`)은 16.10절 O2에서 공용 자리를 정한다.
 
 ### 16.4 공용으로 옮길 것
 
 - **글꼴 묶음:** `DemoFonts`의 구성 부분(ICU 데이터·글꼴 파일 읽기, 코드 포인트 범위별 보조 글꼴, 대체 글꼴로 `CompositeFontSpec` 만들기)을 Developer 모듈 `ToolFontSet`으로 옮긴다. 의존은 TextLayout(형식)·HostConfig(엔진 폴더)·Core(`ReadWholeFile`)다. backend 생성(`InitializeTextLibraries`·`CreateTextBackend` — ClientOnly)은 호출자(UiDemo·`EditorFramework`)가 하고 결과를 넘긴다(Developer는 ClientOnly에 의존할 수 없다 — BD25). 글꼴 파일 목록은 지금 UiDemo 상수(Roboto·나눔고딕·Noto Naskh Arabic·컬러 이모지)이고, 엔진 기본 글꼴 에셋(글꼴 설계 FT3)이 생기면 그것으로 바꾼다. Developer라 Game Release에 시험 글꼴 경로가 실리지 않는다.
-- **엔진 폴더 기준 파일 읽기:** UiDemo `DemoFiles::ReadEngineFile`을 `FindEngineDirectory` + `ReadWholeFile`로 바꾼다(UI 툴킷 33.4절 확인 항목의 답).
+- **엔진 폴더 기준 파일 읽기:** `FindEngineDirectory` + `ReadWholeFile` 조합을 HostConfig `ReadEngineFile`(`HostConfig/EngineFiles.h`, 상한 인자)로 두고 `ToolFontSet`과 UiDemo `DemoFiles::ReadEngineFile`(얇은 감쌈)이 함께 쓴다(UI 툴킷 33.4절 확인 항목의 답).
+- **ICU 데이터 수명:** `ToolFontSet`은 텍스트 라이브러리를 쓰는 동안 산다. 셸은 셸 모듈 수명 객체(`EditorFrameworkModule`)가 쥐어 `RunShell`이 끝난 뒤 호스트의 엔진 묶음 종료 동안에도 살아 있다. UiDemo는 main 수명이다.
 
 ### 16.5 부트·종료(ST3d)
 
@@ -97,7 +98,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 ### 16.10 열린 항목
 
 - O1: Editor 그룹 모듈의 기본 LoadingPhase를 `PostEngineInit`으로 둘지(13장 SO11 — ST1c). ST3은 `EditorFramework` 규칙에 명시한다.
-- O2: 창 아이콘·스포이드 커서 그림 읽기(UiDemo `DemoRasterImages` — SVG 래스터화)를 공용으로 옮길 자리(UiWindowHost 후보 — 창 그림이라 창 호스트 몫). ST3b에서 정한다.
+- O2(정함): 창 아이콘·스포이드 커서 그림 읽기(UiDemo `DemoRasterImages` — SVG 래스터화)는 UiWindowHost로 옮긴다(창 그림이라 창 호스트 몫 — 엔진 UI 그림 `RegisterEngineUiImages`와 같은 자리). 시작 화면·창 아이콘을 다루는 ST3d에서 옮기고 셸 창에 건다.
 - O3: `HostKind`(6.3절 실행 종류)는 ST3에서도 쓰지 않는다(SO9).
 
 ### 16.11 개정 기록
@@ -107,3 +108,4 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 1 | 초안(ST3 착수 — 사실 확인, 모듈 연결, 셸·부트·self-test·CI, 6장 정정 D1·D2) |
 | 2 | 교차 검증(리뷰어 1명, 필수 4·권장 9·참고 6) 반영: 부트 순서(셰이더 호스트 두 단계 — 동적 폐포의 셰이더 타입 등록이 Freeze 앞에 오게), 호스트 의존(DevelopmentShaderProvider·HostConfig·UiWindowHost), 시작 화면(`DecideSplashVisibility`·`CanHide`·숨긴 주 창), self-test 통과 기준을 구조·픽셀 표본으로(byte 비교 철회), 글꼴 묶음을 Developer `ToolFontSet`으로(backend 생성은 호출자), 엔진 경로 API 확정, EditorBackend 의존을 ST4c로, `Load` 의미, 오류 대화상자, D3D11 조건부 의존 불필요·macOS 범위 밖, 공개 헤더 검사 경로, 정정 D3 |
 | 3 | ST3a 구현과 리뷰(권장 4·참고 7) 반영: `EditorShellApi` 의존·인자 형태를 코드에 맞춤, `EditorFramework` 의존에 Graphics, 셰이더 호스트 두 단계의 근거 정정(ST3a 동적 폐포에는 셰이더 타입 등록 모듈이 없다), `--snapshot`은 ST3d 전까지 Unsupported, 창 실행은 고 DPI 인식, self-test는 한 번은 그렸는지 확인, Modular 링크용 export 매크로(DxgiGraphics·GraphicsTypes Sampler 이름 함수·D3D11 장치 생성), 엔진 UI 그림 등록 공용화(`RegisterEngineUiImages`) |
+| 4 | ST3b 구현과 리뷰(필수 2·권장 5·참고 6) 반영: `EditorFramework` 의존 표를 코드에 맞춤, `PanelRegistry` 한계(등록 해제·띄운 패널 다시 열기 — ST5c), 상태 표시줄 진행 자리는 ST5f, 공용 `ReadEngineFile`(HostConfig), ICU 데이터를 셸 모듈 수명으로, O2 결정(UiWindowHost, ST3d) |
