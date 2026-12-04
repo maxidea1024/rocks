@@ -249,8 +249,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             return;
         }
 
-        auto made = soundgraph::SoundGraphInstance::TryCreate(
-            graph->Program(), entry.graph->Environment(), allocator_);
+        auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this);
         if (!made) {
             ++stats_.graphReplaceFailures;
             Log::Warning(LogAudioSoundGraph,

@@ -100,6 +100,17 @@ constexpr SoundDocumentNodeType PlayerType(StringView type, audio::ChannelLayout
 
 constexpr SoundNodeSettings NoSettings{};
 
+// Random Get 노드다(설정 ints[0] = 배열 타입, ints[1] = 속성의 공유 범위 — 기본
+// SameNodeInComposition).
+constexpr SoundDocumentNodeType ArrayRandomType(StringView type, SoundPinType arrayType,
+                                                StringView displayName) noexcept {
+    SoundDocumentNodeType result =
+        RuntimeType(type, "Sound.ArrayRandomGet",
+                    DocumentSettings(static_cast<int32>(arrayType), 1), displayName, "Array");
+    result.properties = SoundDocumentProperties::ArrayRandom;
+    return result;
+}
+
 // Delay 노드다(설정 ints[0] = Delay Time 타입, floats[0] = 속성의 최대 지연).
 constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType,
                                           StringView displayName) noexcept {
@@ -831,24 +842,17 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     RuntimeType("Sound.ArraySubset.String", "Sound.ArraySubset",
                 DocumentSettings(static_cast<int32>(SoundPinType::StringArray), 0),
                 "Subset (String Array)", CategoryArrays),
-    RuntimeType("Sound.ArrayRandomGet.Float", "Sound.ArrayRandomGet",
-                DocumentSettings(static_cast<int32>(SoundPinType::FloatArray), 0),
-                "Random Get (Float Array)", CategoryArrays),
-    RuntimeType("Sound.ArrayRandomGet.Int", "Sound.ArrayRandomGet",
-                DocumentSettings(static_cast<int32>(SoundPinType::IntArray), 0),
-                "Random Get (Int Array)", CategoryArrays),
-    RuntimeType("Sound.ArrayRandomGet.Bool", "Sound.ArrayRandomGet",
-                DocumentSettings(static_cast<int32>(SoundPinType::BoolArray), 0),
-                "Random Get (Bool Array)", CategoryArrays),
-    RuntimeType("Sound.ArrayRandomGet.Time", "Sound.ArrayRandomGet",
-                DocumentSettings(static_cast<int32>(SoundPinType::TimeArray), 0),
-                "Random Get (Time Array)", CategoryArrays),
-    RuntimeType("Sound.ArrayRandomGet.Clip", "Sound.ArrayRandomGet",
-                DocumentSettings(static_cast<int32>(SoundPinType::ClipArray), 0),
-                "Random Get (Clip Array)", CategoryArrays),
-    RuntimeType("Sound.ArrayRandomGet.String", "Sound.ArrayRandomGet",
-                DocumentSettings(static_cast<int32>(SoundPinType::StringArray), 0),
-                "Random Get (String Array)", CategoryArrays),
+    ArrayRandomType("Sound.ArrayRandomGet.Float", SoundPinType::FloatArray,
+                    "Random Get (Float Array)"),
+    ArrayRandomType("Sound.ArrayRandomGet.Int", SoundPinType::IntArray, "Random Get (Int Array)"),
+    ArrayRandomType("Sound.ArrayRandomGet.Bool", SoundPinType::BoolArray,
+                    "Random Get (Bool Array)"),
+    ArrayRandomType("Sound.ArrayRandomGet.Time", SoundPinType::TimeArray,
+                    "Random Get (Time Array)"),
+    ArrayRandomType("Sound.ArrayRandomGet.Clip", SoundPinType::ClipArray,
+                    "Random Get (Clip Array)"),
+    ArrayRandomType("Sound.ArrayRandomGet.String", SoundPinType::StringArray,
+                    "Random Get (String Array)"),
     RuntimeType("Sound.ArrayShuffle.Float", "Sound.ArrayShuffle",
                 DocumentSettings(static_cast<int32>(SoundPinType::FloatArray), 0),
                 "Shuffle (Float Array)", CategoryArrays),
