@@ -11,6 +11,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 #include <World/Actor.generated.h>
+#include <World/LevelSaveChecks.h>
 #include <World/World.h>
 #include <stdio.h>
 
@@ -18,6 +19,9 @@
 // 수 N인 Level 하나를 만들어 단계마다 시간과 byte를 잰다:
 // - encode editor·cooked: EncodeLevelBody(Editor·Cooked)와 본문 byte
 // - begin·validate·adopt: 다른 World로 BeginLevelBody(Editor)·ValidateLevelBody·AdoptLevelBody
+// - check editorSave·cook: ValidateLevelForSave(EditorSave — 두 구성으로 훑는다·Cook)(저장·쿠킹 전
+// 검증
+//   비용 — LP3e)
 // - zstd: Cooked 본문의 기본 Zstd 압축 크기·시간(sidecar 무압축 비용 — LP4)
 // - peak: 해석·편입 동안 늘어난 살아 있는 할당 byte의 최대(이미 쥔 본문 byte 위로 — 할당자 집계)
 // 할당자는 해제가 O(1)이고 살아 있는 byte와 그 최대를 센다.
@@ -172,6 +176,21 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
         }
 
         const uint64 cookedEncode = platform::MonotonicNanoseconds() - started;
+        uint64 checks[2] = {};
+        const LevelCheckPoint points[2] = {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook};
+        for (usize index = 0; index < 2; ++index) {
+            Array<LevelDiagnostic> found(memory);
+            started = platform::MonotonicNanoseconds();
+            if (auto checked = ValidateLevelForSave(source->Objects(), types, source->Access(),
+                                                    level.Value(), points[index], found);
+                !checked) {
+                printf("save check failed: %s\n", ErrorCodeName(checked.Error()));
+                return 7;
+            }
+
+            checks[index] = platform::MonotonicNanoseconds() - started;
+        }
+
         // 원본 World는 해석 측정 전에 닫는다(최대 할당 byte가 해석·편입만 담게).
         if (!source->Shutdown()) {
             return 8;
@@ -245,6 +264,8 @@ int Measure(ModuleLoader& modules, uint32 actors) noexcept {
                Mebibytes(editor.bytes.Size()), Mebibytes(cookedBytes), Milliseconds(editorEncode),
                Milliseconds(cookedEncode), Milliseconds(begin), Milliseconds(validate),
                Milliseconds(adopt), Mebibytes(peak));
+        printf("  check: editorSave=%.1fms cook=%.1fms\n", Milliseconds(checks[0]),
+               Milliseconds(checks[1]));
         printf("  zstd(cooked body): %.2fMiB (%.1f%%) compress=%.1fms decompress=%.1fms\n",
                Mebibytes(zstdBytes),
                cookedBytes != 0
