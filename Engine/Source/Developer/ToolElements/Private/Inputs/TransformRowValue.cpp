@@ -99,14 +99,16 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
         WireVector();
     }
 
-    // 값 칸 폭(성분 125 × 3)을 고정하고, 배율 행은 잠금 버튼을 붙인다.
+    // 값 칸 폭(성분 125 × 3)을 고정하거나(채움이면 받은 폭 — 최소 폭은 격자 값 칸 설정) 배율 행은
+    // 잠금 버튼을 붙인다(값 칸 안이면).
     auto sized = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto rowStack = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     if (!sized || !rowStack) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto built = sized.Value()->SetWidthOverride(TransformValueWidth);
+    auto built = options.fillWidth ? Result<void>::Success()
+                                   : sized.Value()->SetWidthOverride(TransformValueWidth);
     if (built) {
         built = sized.Value()->TryAddChild(input);
     }
@@ -115,11 +117,14 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
         built = BuildLock();
     }
 
-    StackPanel::SlotArgs slots[2] = {{.align = StackAlignment::Center, .content = sized.Value()},
+    StackPanel::SlotArgs slots[2] = {{.size = options.fillWidth ? Fill(1) : Auto,
+                                      .align = StackAlignment::Center,
+                                      .content = sized.Value()},
                                      {.align = StackAlignment::Center, .content = lock_}};
+    const bool lockInside = lock_ && options.embedScaleLock;
     if (built) {
         built = rowStack.Value()->Construct(
-            {.slots = Span<const StackPanel::SlotArgs>(slots, lock_ ? 2u : 1u)});
+            {.slots = Span<const StackPanel::SlotArgs>(slots, lockInside ? 2u : 1u)});
     }
 
     if (built) {
@@ -349,6 +354,10 @@ Result<void> TransformRowValue::SetPreserveScaleRatio(bool preserve) noexcept {
 
 bool TransformRowValue::IsPreserveScaleRatio() const noexcept {
     return preserve_;
+}
+
+SharedPtr<CheckBox> TransformRowValue::ScaleLock() const noexcept {
+    return lock_;
 }
 
 void TransformRowValue::SetOnPreserveScaleRatioChanged(Delegate<void(bool)>&& callback) noexcept {

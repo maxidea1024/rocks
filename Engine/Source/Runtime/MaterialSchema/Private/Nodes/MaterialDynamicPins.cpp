@@ -174,9 +174,9 @@ Result<Name> OutputKey(const DynamicPinsInput& input, const PinList& out,
     return SuffixedKey(input, keyText);
 }
 
-Result<NodePropertyReader> Open(Allocator& scratch, const DynamicPinsInput& input,
-                                const TypeSchema& schema) noexcept {
-    return NodePropertyReader::Open(scratch, input.node.properties.bytes.View(), schema);
+Result<nodegraph::NodePropertyReader> Open(Allocator& scratch, const DynamicPinsInput& input,
+                                           const TypeSchema& schema) noexcept {
+    return nodegraph::NodePropertyReader::Open(scratch, input.node.properties.bytes.View(), schema);
 }
 
 // 함수 입력 값 종류의 핀 타입이다(UE

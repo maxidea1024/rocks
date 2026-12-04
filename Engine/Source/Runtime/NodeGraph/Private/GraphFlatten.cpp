@@ -1,16 +1,16 @@
-#include "FlattenCollapsed.h"
+#include <NodeGraph/GraphFlatten.h>
 
 #include <NodeGraph/GraphClone.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
-// 하위 그래프 평탄화다(Docs/Design/MaterialSystem 6.12절 개정 56).
-namespace rocks::material {
+// 하위 그래프 평탄화다(Docs/Design/NodeGraph 10.1절, 처음 쓴 곳은 MaterialSystem 6.12절 개정 56).
+namespace rocks::nodegraph {
 
 namespace {
 
-nodegraph::GraphEdge MakeEdge(Guid fromNode, Name fromPin, Guid toNode, Name toPin,
-                              uint32 order) noexcept {
-    nodegraph::GraphEdge edge;
+GraphEdge FlattenMakeEdge(Guid fromNode, Name fromPin, Guid toNode, Name toPin,
+                          uint32 order) noexcept {
+    GraphEdge edge;
     edge.fromNode = fromNode;
     edge.fromPin = fromPin;
     edge.toNode = toNode;
@@ -19,8 +19,8 @@ nodegraph::GraphEdge MakeEdge(Guid fromNode, Name fromPin, Guid toNode, Name toP
     return edge;
 }
 
-const nodegraph::PinValueEntry* FindDefault(const nodegraph::GraphNode& node, Name pin) noexcept {
-    for (const nodegraph::PinValueEntry& entry : node.inputDefaults) {
+const PinValueEntry* FlattenFindDefault(const GraphNode& node, Name pin) noexcept {
+    for (const PinValueEntry& entry : node.inputDefaults) {
         if (entry.pin == pin) {
             return &entry;
         }
@@ -30,21 +30,21 @@ const nodegraph::PinValueEntry* FindDefault(const nodegraph::GraphNode& node, Na
 }
 
 // nodes의 id 노드 입력 pin 기본값을 value로 바꾼다(없으면 더한다).
-Result<void> SetDefault(Array<nodegraph::GraphNode>& nodes, Guid id, Name pin,
-                        const nodegraph::PinValueEntry& value) noexcept {
-    for (nodegraph::GraphNode& node : nodes) {
+Result<void> FlattenSetDefault(Array<GraphNode>& nodes, Guid id, Name pin,
+                               const PinValueEntry& value) noexcept {
+    for (GraphNode& node : nodes) {
         if (!(node.id == id)) {
             continue;
         }
 
-        for (nodegraph::PinValueEntry& entry : node.inputDefaults) {
+        for (PinValueEntry& entry : node.inputDefaults) {
             if (entry.pin == pin) {
                 entry.value.bytes.Clear();
                 return entry.value.bytes.TryAppend(value.value.bytes.View());
             }
         }
 
-        nodegraph::PinValueEntry entry(node.inputDefaults.GetAllocator());
+        PinValueEntry entry(node.inputDefaults.GetAllocator());
         entry.pin = pin;
         if (auto copied = entry.value.bytes.TryAppend(value.value.bytes.View()); !copied) {
             return copied;
@@ -57,28 +57,28 @@ Result<void> SetDefault(Array<nodegraph::GraphNode>& nodes, Guid id, Name pin,
 }
 
 // 하위 그래프 sub의 경계 노드다(GI15 — 입력·출력 하나씩).
-struct Boundary {
-    const nodegraph::GraphNode* input = nullptr;
-    const nodegraph::GraphNode* output = nullptr;
+struct FlattenBoundary {
+    const GraphNode* input = nullptr;
+    const GraphNode* output = nullptr;
 };
 
 // out의 접힌 노드 at(하위 그래프 sub)을 sub의 내용으로 바꾼다. 경계 입력에 간선이 둘 이상이면
 // false(problem MultipleEdges)다.
-Result<bool> Splice(nodegraph::Graph& out, usize at, const nodegraph::Graph& sub, Name inputType,
-                    Name outputType, Array<FlattenedNodeOwner>& owners) noexcept {
+Result<bool> FlattenSplice(Graph& out, usize at, const Graph& sub, Name inputType, Name outputType,
+                           Array<FlattenedNodeOwner>& owners) noexcept {
     Allocator& allocator = out.nodes.GetAllocator();
-    nodegraph::GraphNode collapsed(allocator);
-    if (auto cloned = nodegraph::CloneGraphNode(out.nodes[at], collapsed); !cloned) {
+    GraphNode collapsed(allocator);
+    if (auto cloned = CloneGraphNode(out.nodes[at], collapsed); !cloned) {
         return Result<bool>::Failure(cloned.Error());
     }
 
-    Array<nodegraph::GraphEdge> parentIn(allocator);
-    Array<nodegraph::GraphEdge> parentOut(allocator);
-    Array<nodegraph::GraphEdge> kept(allocator);
-    for (const nodegraph::GraphEdge& edge : out.edges) {
-        Array<nodegraph::GraphEdge>& target = edge.toNode == collapsed.id     ? parentIn
-                                              : edge.fromNode == collapsed.id ? parentOut
-                                                                              : kept;
+    Array<GraphEdge> parentIn(allocator);
+    Array<GraphEdge> parentOut(allocator);
+    Array<GraphEdge> kept(allocator);
+    for (const GraphEdge& edge : out.edges) {
+        Array<GraphEdge>& target = edge.toNode == collapsed.id     ? parentIn
+                                   : edge.fromNode == collapsed.id ? parentOut
+                                                                   : kept;
         if (auto pushed = target.TryPushBack(edge); !pushed) {
             return Result<bool>::Failure(pushed.Error());
         }
@@ -96,15 +96,15 @@ Result<bool> Splice(nodegraph::Graph& out, usize at, const nodegraph::Graph& sub
         return Result<bool>::Failure(removed.Error());
     }
 
-    Boundary boundary;
-    for (const nodegraph::GraphNode& node : sub.nodes) {
+    FlattenBoundary boundary;
+    for (const GraphNode& node : sub.nodes) {
         if (node.type == inputType || node.type == outputType) {
             (node.type == inputType ? boundary.input : boundary.output) = &node;
             continue;
         }
 
-        nodegraph::GraphNode copy(allocator);
-        if (auto cloned = nodegraph::CloneGraphNode(node, copy); !cloned) {
+        GraphNode copy(allocator);
+        if (auto cloned = CloneGraphNode(node, copy); !cloned) {
             return Result<bool>::Failure(cloned.Error());
         }
 
@@ -125,30 +125,31 @@ Result<bool> Splice(nodegraph::Graph& out, usize at, const nodegraph::Graph& sub
     };
     // 경계 입력 k의 부모 쪽 값이다: 간선이면 그 간선, 아니면 접힌 노드 입력 k의 기본값(없으면 둘 다
     // null — 받는 쪽은 자기 기본값).
-    const auto parentSource = [&](Name key, const nodegraph::GraphEdge*& edge,
-                                  const nodegraph::PinValueEntry*& value) noexcept {
+    const auto parentSource = [&](Name key, const GraphEdge*& edge,
+                                  const PinValueEntry*& value) noexcept {
         edge = nullptr;
-        for (const nodegraph::GraphEdge& source : parentIn) {
+        for (const GraphEdge& source : parentIn) {
             edge = source.toPin == key ? &source : edge;
         }
 
-        value = edge == nullptr ? FindDefault(collapsed, key) : nullptr;
+        value = edge == nullptr ? FlattenFindDefault(collapsed, key) : nullptr;
     };
     // 받는 쪽 (node, pin)에 경계 입력 k의 부모 쪽 값을 잇는다.
     const auto feed = [&](Name key, Guid node, Name pin, uint32 order) noexcept -> Result<void> {
-        const nodegraph::GraphEdge* edge = nullptr;
-        const nodegraph::PinValueEntry* value = nullptr;
+        const GraphEdge* edge = nullptr;
+        const PinValueEntry* value = nullptr;
         parentSource(key, edge, value);
         if (edge != nullptr) {
-            return kept.TryPushBack(MakeEdge(edge->fromNode, edge->fromPin, node, pin, order));
+            return kept.TryPushBack(
+                FlattenMakeEdge(edge->fromNode, edge->fromPin, node, pin, order));
         }
 
-        return value != nullptr ? SetDefault(out.nodes, node, pin, *value)
+        return value != nullptr ? FlattenSetDefault(out.nodes, node, pin, *value)
                                 : Result<void>::Success();
     };
 
     // 하위 그래프 안 간선: 경계를 지나지 않으면 그대로, Input.k → Y는 부모 쪽 값으로 잇는다.
-    for (const nodegraph::GraphEdge& edge : sub.edges) {
+    for (const GraphEdge& edge : sub.edges) {
         if (isOutput(edge.toNode)) {
             continue;
         }
@@ -168,25 +169,25 @@ Result<bool> Splice(nodegraph::Graph& out, usize at, const nodegraph::Graph& sub
 
     // 부모의 C.k → W: 하위 그래프의 Z → Output.k로, 통과(Input.k' → Output.k)면 부모 쪽 값으로,
     // Output.k가 연결 없으면 Graph.Output 입력 k의 기본값으로 잇는다.
-    for (const nodegraph::GraphEdge& consumer : parentOut) {
-        const nodegraph::GraphEdge* inner = nullptr;
-        for (const nodegraph::GraphEdge& edge : sub.edges) {
+    for (const GraphEdge& consumer : parentOut) {
+        const GraphEdge* inner = nullptr;
+        for (const GraphEdge& edge : sub.edges) {
             inner = isOutput(edge.toNode) && edge.toPin == consumer.fromPin ? &edge : inner;
         }
 
         Result<void> linked = Result<void>::Success();
         if (inner == nullptr) {
-            const nodegraph::PinValueEntry* value =
-                boundary.output != nullptr ? FindDefault(*boundary.output, consumer.fromPin)
+            const PinValueEntry* value =
+                boundary.output != nullptr ? FlattenFindDefault(*boundary.output, consumer.fromPin)
                                            : nullptr;
             if (value != nullptr) {
-                linked = SetDefault(out.nodes, consumer.toNode, consumer.toPin, *value);
+                linked = FlattenSetDefault(out.nodes, consumer.toNode, consumer.toPin, *value);
             }
         } else if (isInput(inner->fromNode)) {
             linked = feed(inner->fromPin, consumer.toNode, consumer.toPin, consumer.order);
         } else {
-            linked = kept.TryPushBack(MakeEdge(inner->fromNode, inner->fromPin, consumer.toNode,
-                                               consumer.toPin, consumer.order));
+            linked = kept.TryPushBack(FlattenMakeEdge(
+                inner->fromNode, inner->fromPin, consumer.toNode, consumer.toPin, consumer.order));
         }
 
         if (!linked) {
@@ -200,19 +201,18 @@ Result<bool> Splice(nodegraph::Graph& out, usize at, const nodegraph::Graph& sub
 
 } // namespace
 
-Result<bool> FlattenCollapsedGraphs(const nodegraph::GraphDocument& document,
-                                    const nodegraph::Graph& main, NamePool& names,
-                                    nodegraph::Graph& out, Array<FlattenedNodeOwner>& owners,
+Result<bool> FlattenCollapsedGraphs(const GraphDocument& document, const Graph& main,
+                                    NamePool& names, Graph& out, Array<FlattenedNodeOwner>& owners,
                                     FlattenProblem& problem) noexcept {
     problem = FlattenProblem{};
-    auto collapsedName = names.TryFind(nodegraph::CollapsedNodeTypeName);
+    auto collapsedName = names.TryFind(CollapsedNodeTypeName);
     if (!collapsedName) {
         return Result<bool>::Success(false);
     }
 
     const Name collapsed = collapsedName.Value();
     bool any = false;
-    for (const nodegraph::GraphNode& node : main.nodes) {
+    for (const GraphNode& node : main.nodes) {
         any = any || node.type == collapsed;
     }
 
@@ -220,11 +220,11 @@ Result<bool> FlattenCollapsedGraphs(const nodegraph::GraphDocument& document,
         return Result<bool>::Success(false);
     }
 
-    auto inputName = names.TryFind(nodegraph::GraphInputNodeTypeName);
-    auto outputName = names.TryFind(nodegraph::GraphOutputNodeTypeName);
+    auto inputName = names.TryFind(GraphInputNodeTypeName);
+    auto outputName = names.TryFind(GraphOutputNodeTypeName);
     const Name inputType = inputName ? inputName.Value() : Name();
     const Name outputType = outputName ? outputName.Value() : Name();
-    if (auto cloned = nodegraph::CloneGraph(main, out); !cloned) {
+    if (auto cloned = CloneGraph(main, out); !cloned) {
         return Result<bool>::Failure(cloned.Error());
     }
 
@@ -232,27 +232,27 @@ Result<bool> FlattenCollapsedGraphs(const nodegraph::GraphDocument& document,
     usize spliced = 0;
     usize index = 0;
     while (index < out.nodes.Size()) {
-        const nodegraph::GraphNode& node = out.nodes[index];
+        const GraphNode& node = out.nodes[index];
         if (!(node.type == collapsed)) {
             ++index;
             continue;
         }
 
-        const nodegraph::Graph* sub = nullptr;
-        for (const nodegraph::Graph& graph : document.graphs) {
-            if (graph.role == nodegraph::GraphRole::Collapsed && graph.ownerNode == node.id) {
+        const Graph* sub = nullptr;
+        for (const Graph& graph : document.graphs) {
+            if (graph.role == GraphRole::Collapsed && graph.ownerNode == node.id) {
                 sub = &graph;
             }
         }
 
         if (sub == nullptr) {
-            // 하위 그래프가 없다(GI가 막는다) — 번역이 모르는 노드로 진단하게 둔다.
+            // 하위 그래프가 없다(GI가 막는다) — 컴파일러가 모르는 노드로 진단하게 둔다.
             ++index;
             continue;
         }
 
         const Guid id = node.id;
-        if (node.enableState == nodegraph::NodeEnableState::Disabled) {
+        if (node.enableState == NodeEnableState::Disabled) {
             problem = FlattenProblem{FlattenProblemKind::Disabled, id};
             return Result<bool>::Success(false);
         }
@@ -262,7 +262,7 @@ Result<bool> FlattenCollapsedGraphs(const nodegraph::GraphDocument& document,
             return Result<bool>::Success(false);
         }
 
-        auto done = Splice(out, index, *sub, inputType, outputType, owners);
+        auto done = FlattenSplice(out, index, *sub, inputType, outputType, owners);
         if (!done) {
             return Result<bool>::Failure(done.Error());
         }
@@ -276,4 +276,4 @@ Result<bool> FlattenCollapsedGraphs(const nodegraph::GraphDocument& document,
     return Result<bool>::Success(true);
 }
 
-} // namespace rocks::material
+} // namespace rocks::nodegraph

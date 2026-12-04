@@ -63,7 +63,9 @@ enum class AccessibleRole : uint8 {
     Toolbar,
     MenuItem,
     // Docs/Design/UiToolkit 34.7절(UW4d2)에서 더한 역할이다: 목록 안 항목 행(단축키 표 명령 행).
-    ListItem
+    ListItem,
+    // Docs/Design/UiToolkit 35.5절(UW4d3)에서 더한 역할이다: 펼침 계층 목록(디테일 격자).
+    Tree
 };
 // 접근성 체크 상태다(체크 상자·라디오·토글 세그먼트).
 enum class AccessibleCheck : uint8 {

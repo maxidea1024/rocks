@@ -18,9 +18,12 @@
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
+#include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorSpectrum.h>
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/Controls/ResetToDefaultButton.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBarButton.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/LinkService.h>
@@ -30,6 +33,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -39,10 +43,12 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
+#include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -53,6 +59,8 @@ namespace {
 
 // self-test 창 크기다(갤러리 기본 창과 같다).
 constexpr LogCategory LogGallerySelfTest{"UiDemo.SelfTest"};
+// 열 경계를 맞춰 본 디테일 격자 행 수의 하한이다(깊이 1–4가 모두 든 수).
+constexpr usize DetailsAlignedRowsMinimum = 20;
 constexpr Vec2 Viewport{1280, 800};
 // 탭 끌기 판정 거리(5)를 넘기는 중간 이동 거리다.
 constexpr float DragStep = 12;
@@ -162,7 +170,12 @@ enum Failure : int {
     ColorPropertyFailed = 265,
     BindingTableFailed = 266,
     BindingConflictFailed = 267,
-    // 268–272는 이름·값 격자(35.7절 — UW4d3d) 몫이다.
+    // 268–272는 이름·값 격자(35.7절 — UW4d3d)다.
+    PropertyGridLayoutFailed = 268,
+    PropertyGridSearchFailed = 269,
+    PropertyGridResetFailed = 270,
+    PropertyGridAdvancedFailed = 271,
+    PropertyGridArrayFailed = 272,
     // 273–285는 사용자 브랜치 병합분 검사다(Docs/Design/UiToolkit 16.8절 — 병합 검증에서 고유
     // 번호를 줌).
     BrowserViewSelectionFailed = 273,
@@ -2360,6 +2373,382 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
     return 0;
 }
 
+// 디테일 패널(Docs/Design/UiToolkit 35.7절): 범주·들여쓰기·공유 분할선 끌기·가변 높이 행(268),
+// 검색 AND·조상 펼침·빈 결과·강조·펼침 복원(269), 되돌리기 열·편집 조건(270), 고급 행·검색 강제
+// 펼침·수정된 것만 보기(271), 배열 머리 문구·더하기·비우기·원소 메뉴(272).
+int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& page,
+                       const Geometry& viewport) noexcept {
+    if (!page.details || !page.detailsGrid || !area.ActivateTab(GalleryWindow::EditorPartsTab) ||
+        !app.UpdatePaintCache(viewport, 1)) {
+        return PropertyGridLayoutFailed;
+    }
+
+    PropertyGrid& grid = *page.detailsGrid;
+    DetailsSampleData& data = page.details->Data();
+    // 프레임을 열고 그린다(타이머는 프레임 시작에 돌고, Refresh한 행은 이 배치에서 다시 묶인다).
+    const auto paint = [&app, &viewport]() noexcept {
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto row = [&grid](uint64 key) noexcept { return grid.RowElement(key); };
+    const auto left = [](const Element* element) noexcept {
+        auto bounds = element ? element->GetGeometry().WindowBounds()
+                              : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+        return bounds ? bounds.Value().min.x : -1.0f;
+    };
+    if (!Reveal(app, grid, viewport) || !paint()) {
+        return PropertyGridLayoutFailed;
+    }
+
+    // 268: 범주가 펼쳐져 있고 범주·속성 이름이 보인다(깊이 1은 범주 이름과 같은 자리 — UE, 더 깊은
+    // 들여쓰기는 272가 본다).
+    Element* category = row(DetailsTransformCategory);
+    Element* location = row(DetailsLocationKey);
+    Element* rotation = row(DetailsRotationKey);
+    TextLabel* categoryName = category ? FindLabel(*category, "Transform") : nullptr;
+    TextLabel* locationName = location ? FindLabel(*location, "Location") : nullptr;
+    if (!grid.IsExpanded(DetailsTransformCategory) || !categoryName || !locationName || !rotation) {
+        return PropertyGridLayoutFailed;
+    }
+
+    // 한 행의 이름|값 손잡이를 끌면 모든 행의 나눔이 같이 움직인다(끌 행을 창 안으로 옮긴다).
+    if (!Reveal(app, *location, viewport) || !paint()) {
+        return PropertyGridLayoutFailed;
+    }
+
+    Splitter* locationColumns = FindActive<Splitter>(*location);
+    Splitter* rotationColumns = FindActive<Splitter>(*rotation);
+    Element* locationNameColumn = locationColumns ? locationColumns->ChildAt(0) : nullptr;
+    Element* rotationNameColumn = rotationColumns ? rotationColumns->ChildAt(0) : nullptr;
+    auto nameBounds = locationNameColumn ? locationNameColumn->GetGeometry().WindowBounds()
+                                         : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    if (!rotationNameColumn || !nameBounds) {
+        return PropertyGridLayoutFailed;
+    }
+
+    const float ratioBefore = grid.Columns().ValueRatio();
+    const float handleX = nameBounds.Value().max.x + PropertyGridSplitterThickness * 0.5f;
+    const float handleY = (nameBounds.Value().min.y + nameBounds.Value().max.y) * 0.5f;
+    if (!Drag(app, {handleX, handleY}, {handleX + 40.0f, handleY}) || !paint() ||
+        !(grid.Columns().ValueRatio() < ratioBefore) ||
+        locationNameColumn->GetGeometry().size.x != rotationNameColumn->GetGeometry().size.x) {
+        return PropertyGridLayoutFailed;
+    }
+
+    grid.Columns().SetValueRatio(ratioBefore);
+    if (!paint()) {
+        return PropertyGridLayoutFailed;
+    }
+
+    // 값|되돌리기 손잡이도 모든 행이 함께 쓴다(오른쪽 열 폭).
+    Element* locationValueColumn =
+        locationColumns->ChildCount() > 2 ? locationColumns->ChildAt(1) : nullptr;
+    Element* locationRightColumn =
+        locationColumns->ChildCount() > 2 ? locationColumns->ChildAt(2) : nullptr;
+    Element* rotationRightColumn =
+        rotationColumns->ChildCount() > 2 ? rotationColumns->ChildAt(2) : nullptr;
+    auto valueBounds = locationValueColumn ? locationValueColumn->GetGeometry().WindowBounds()
+                                           : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    if (!locationRightColumn || !rotationRightColumn || !valueBounds) {
+        return PropertyGridLayoutFailed;
+    }
+
+    const float rightBefore = grid.Columns().RightWidth();
+    const float rightHandleX = valueBounds.Value().max.x + PropertyGridSplitterThickness * 0.5f;
+    if (!Drag(app, {rightHandleX, handleY}, {rightHandleX - 30.0f, handleY}) || !paint() ||
+        !(grid.Columns().RightWidth() > rightBefore) ||
+        locationRightColumn->GetGeometry().size.x != rotationRightColumn->GetGeometry().size.x) {
+        return PropertyGridLayoutFailed;
+    }
+
+    grid.Columns().SetRightWidth(rightBefore);
+    // 열 경계는 깊이·편집 조건 체크 상자·이름 뒤 확장과 상관없이 모든 행이 같다(들여쓰기는 이름 칸
+    // 안 — UE NameColumnBox). 깊이 4(Collision 중첩 배열 원소)까지 모두 펼쳐 본다.
+    if (!grid.SetExpanded(DetailsArraysCategory, true) || !grid.SetExpanded(DetailsTagsKey, true) ||
+        !grid.SetAdvancedExpanded(DetailsRenderingCategory, true) || !paint() ||
+        !grid.IsItemVisible(DetailsChannelsElementBase) || !grid.IsItemVisible(DetailsGlowKey) ||
+        !grid.IsItemVisible(DetailsTagsElementBase) || !grid.Tree()) {
+        return PropertyGridLayoutFailed;
+    }
+
+    Optional<float> valueStart;
+    Optional<float> rightStart;
+    usize checkedRows = 0;
+    for (usize i = 0; i < grid.Tree()->ChildCount(); ++i) {
+        Splitter* columns = FindActive<Splitter>(*grid.Tree()->ChildAt(i));
+        if (!columns || columns->ChildCount() < 3) {
+            continue;
+        }
+
+        auto value = columns->ChildAt(1)->GetGeometry().WindowBounds();
+        auto right = columns->ChildAt(2)->GetGeometry().WindowBounds();
+        if (!value || !right) {
+            return PropertyGridLayoutFailed;
+        }
+
+        if (!valueStart) {
+            valueStart = value.Value().min.x;
+            rightStart = right.Value().min.x;
+        }
+
+        if (value.Value().min.x != *valueStart || right.Value().min.x != *rightStart) {
+            return PropertyGridLayoutFailed;
+        }
+
+        ++checkedRows;
+    }
+
+    // 색 견본은 테두리 안 여백(테두리 1 + 띠 1)만 남기고 폭을 채운다(UE 디테일 색 속성 + Rocks 띠).
+    Element* tint = row(DetailsTintKey);
+    ColorPickerButton* tintButton = tint ? FindActive<ColorPickerButton>(*tint) : nullptr;
+    ColorBlock* tintSwatch = tintButton ? FindActive<ColorBlock>(*tintButton) : nullptr;
+    if (checkedRows < DetailsAlignedRowsMinimum || !row(DetailsChannelsElementBase) ||
+        !tintSwatch ||
+        tintSwatch->GetGeometry().size.x != tintButton->GetGeometry().size.x -
+                                                ColorPickerButtonPadding.x -
+                                                ColorPickerButtonPadding.z) {
+        return PropertyGridLayoutFailed;
+    }
+
+    if (!grid.SetAdvancedExpanded(DetailsRenderingCategory, false) ||
+        !grid.SetExpanded(DetailsTagsKey, false) ||
+        !grid.SetExpanded(DetailsArraysCategory, false) || !paint()) {
+        return PropertyGridLayoutFailed;
+    }
+
+    // 두 줄 값 행은 한 줄 행보다 높고, 다음 행은 그 아래에 붙는다.
+    if (!grid.SetExpanded(DetailsArraysCategory, true) || !paint()) {
+        return PropertyGridLayoutFailed;
+    }
+
+    Element* notes = row(DetailsNotesKey);
+    Element* tags = row(DetailsTagsKey);
+    auto notesBounds = notes ? notes->GetGeometry().WindowBounds()
+                             : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    auto tagsBounds = tags ? tags->GetGeometry().WindowBounds()
+                           : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    if (!notesBounds || !tagsBounds ||
+        !(notes->GetGeometry().size.y > tags->GetGeometry().size.y) ||
+        !(notesBounds.Value().min.y >= tagsBounds.Value().max.y)) {
+        return PropertyGridLayoutFailed;
+    }
+
+    // 269: 낱말 AND·조상 펼침·맞은 글자 강조·빈 결과·검색 끝 펼침 복원.
+    if (!grid.SetExpanded(DetailsRenderingCategory, false) || !grid.SetSearchText("shadow bias") ||
+        !paint() || !grid.IsItemVisible(DetailsShadowBiasKey) ||
+        grid.IsItemVisible(DetailsCastShadowKey) || grid.IsItemVisible(DetailsLocationKey) ||
+        !grid.IsExpanded(DetailsRenderingCategory)) {
+        return PropertyGridSearchFailed;
+    }
+
+    Element* bias = row(DetailsShadowBiasKey);
+    TextLabel* biasName = bias ? FindLabel(*bias, "Shadow Bias") : nullptr;
+    bool highlighted = false;
+    if (biasName) {
+        for (const LabelDecoration& decoration : biasName->Decorations()) {
+            highlighted |= static_cast<bool>(decoration.highlight);
+        }
+    }
+
+    if (!highlighted || !grid.SetSearchText("shadow zebra") || !paint() ||
+        grid.IsItemVisible(DetailsShadowBiasKey) || !grid.EmptyMessage() ||
+        grid.EmptyMessage()->GetVisibility() == Visibility::Collapsed) {
+        return PropertyGridSearchFailed;
+    }
+
+    if (!grid.SetSearchText({}) || !paint() || grid.IsExpanded(DetailsRenderingCategory) ||
+        !grid.IsItemVisible(DetailsLocationKey) ||
+        grid.EmptyMessage()->GetVisibility() != Visibility::Collapsed ||
+        !grid.SetExpanded(DetailsRenderingCategory, true) || !paint()) {
+        return PropertyGridSearchFailed;
+    }
+
+    // 270: 다른 값의 되돌리기 → 원본 콜백, 다시 묶인 행은 같음. 편집 조건 끔 → 이름·값 비활성.
+    rotation = row(DetailsRotationKey);
+    ResetToDefaultButton* reset = rotation ? FindActive<ResetToDefaultButton>(*rotation) : nullptr;
+    const Optional<Vec2> resetPoint = Center(reset);
+    if (!reset || !reset->Differs() || !reset->IsEnabled() || !resetPoint ||
+        !Click(app, *resetPoint) || data.rotation[1] != 0.0 || !paint()) {
+        return PropertyGridResetFailed;
+    }
+
+    // 같아진 행의 되돌리기는 자리만 남는다(빈 아이콘·비활성 — 열 맞춤).
+    rotation = row(DetailsRotationKey);
+    reset = rotation ? FindActive<ResetToDefaultButton>(*rotation) : nullptr;
+    if (!reset || reset->Differs() || reset->IsEnabled()) {
+        return PropertyGridResetFailed;
+    }
+
+    if (!grid.SetExpanded(DetailsAppearanceCategory, true) || !paint()) {
+        return PropertyGridResetFailed;
+    }
+
+    Element* glow = row(DetailsGlowKey);
+    CheckBox* glowCondition = glow ? FindActive<CheckBox>(*glow) : nullptr;
+    SpinBox* glowValue = glow ? FindActive<SpinBox>(*glow) : nullptr;
+    TextLabel* glowName = glow ? FindLabel(*glow, "Glow Amount") : nullptr;
+    if (!glowCondition || !glowValue || !glowName || glowValue->IsEnabled() ||
+        !(glowName->GetRenderOpacity() < 1.0f)) {
+        return PropertyGridResetFailed;
+    }
+
+    const Optional<Vec2> conditionPoint = Center(glowCondition);
+    if (!conditionPoint || !Click(app, *conditionPoint) || !paint() || !data.glowEnabled ||
+        !glowValue->IsEnabled() || glowName->GetRenderOpacity() != 1.0f) {
+        return PropertyGridResetFailed;
+    }
+
+    // 271: 고급 행 누름 → 고급 항목, 검색 중 강제 펼침, 수정된 것만 보기.
+    // 다른 범주를 접어 Rendering 행들이 격자 안에 보이게 하고 그 행을 창 안으로 옮긴다.
+    const uint64 advancedRow = DetailsRenderingCategory | PropertyGridAdvancedKeyBit;
+    if (!grid.SetExpanded(DetailsTransformCategory, false) ||
+        !grid.SetExpanded(DetailsAppearanceCategory, false) ||
+        !grid.SetExpanded(DetailsArraysCategory, false) || !paint() || !row(advancedRow) ||
+        !Reveal(app, *row(advancedRow), viewport)) {
+        return PropertyGridAdvancedFailed;
+    }
+
+    // 펼침 행은 누름(Down)에서 바뀐다 — 뗌은 처리하지 않는다(UE 범주 행과 같다).
+    const auto press = [&app](Vec2 point) noexcept {
+        auto down = app.RoutePointer({PointerEventType::Down, point});
+        auto up = app.RoutePointer({PointerEventType::Up, point});
+        return down && down.Value() && up;
+    };
+    const Optional<Vec2> advancedPoint = Center(row(advancedRow));
+    if (grid.IsItemVisible(DetailsCastShadowKey) || !advancedPoint || !press(*advancedPoint) ||
+        !paint() || !grid.IsItemVisible(DetailsCastShadowKey) ||
+        !grid.IsAdvancedExpanded(DetailsRenderingCategory)) {
+        return PropertyGridAdvancedFailed;
+    }
+
+    if (!grid.SetAdvancedExpanded(DetailsRenderingCategory, false) ||
+        !grid.SetSearchText("level of detail") || !paint() ||
+        !grid.IsItemVisible(DetailsLodScaleKey) ||
+        !grid.IsAdvancedForced(DetailsRenderingCategory) || !grid.SetSearchText({}) || !paint() ||
+        grid.IsItemVisible(DetailsLodScaleKey)) {
+        return PropertyGridAdvancedFailed;
+    }
+
+    PropertyGridViewOptions modified{};
+    modified.showOnlyModified = true;
+    if (!grid.SetExpanded(DetailsTransformCategory, true) || !grid.SetViewOptions(modified) ||
+        !paint() || !grid.IsItemVisible(DetailsLocationKey) ||
+        grid.IsItemVisible(DetailsRotationKey) || grid.IsItemVisible(DetailsVisibleKey) ||
+        !grid.SetViewOptions({}) || !paint() || !grid.IsItemVisible(DetailsRotationKey)) {
+        return PropertyGridAdvancedFailed;
+    }
+
+    // "Go to error"는 고급 LOD Scale을 펼쳐 보이고 강조한다(단추를 창 안으로 옮긴다).
+    if (!page.detailsGoToError || !Reveal(app, *page.detailsGoToError, viewport) || !paint()) {
+        return PropertyGridAdvancedFailed;
+    }
+
+    const Optional<Vec2> errorPoint = Center(page.detailsGoToError.Get());
+    if (!errorPoint || !Click(app, *errorPoint) || !paint() ||
+        !grid.IsItemVisible(DetailsLodScaleKey) || !grid.HighlightedItem() ||
+        *grid.HighlightedItem() != DetailsErrorKey || !grid.HighlightItem(0) ||
+        !grid.SetAdvancedExpanded(DetailsRenderingCategory, false) || !paint()) {
+        return PropertyGridAdvancedFailed;
+    }
+
+    // 272: 머리 문구 복수형, 더하기(원소 넷), 원소 메뉴 Duplicate(원소 다섯), 비우기(원소 0).
+    if (!grid.SetExpanded(DetailsTransformCategory, false) ||
+        !grid.SetExpanded(DetailsRenderingCategory, false) ||
+        !grid.SetExpanded(DetailsArraysCategory, true) || !grid.SetExpanded(DetailsTagsKey, true) ||
+        !Reveal(app, grid, viewport) || !paint()) {
+        return PropertyGridArrayFailed;
+    }
+
+    // 원소 이름 "Index"는 배열 머리 이름보다 안쪽이다(들여쓰기 띠). 누를 행을 창 안으로 옮긴다.
+    if (!row(DetailsTagsKey) || !Reveal(app, *row(DetailsTagsKey), viewport) || !paint()) {
+        return PropertyGridArrayFailed;
+    }
+
+    tags = row(DetailsTagsKey);
+    Element* firstTag = row(DetailsTagsElementBase);
+    TextLabel* tagsName = tags ? FindLabel(*tags, "Tags") : nullptr;
+    TextLabel* indexName = firstTag ? FindLabel(*firstTag, PropertyGridIndexLabel) : nullptr;
+    if (!tags || !FindLabel(*tags, "3 Array elements") || !tagsName || !indexName ||
+        !(left(indexName) > left(tagsName)) || !grid.IsItemVisible(DetailsTagsElementBase + 2)) {
+        return PropertyGridArrayFailed;
+    }
+
+    // 값 칸(분할 막대의 둘째 칸)의 첫 버튼이 더하기다.
+    const auto valueColumn = [](Element* line) noexcept -> Element* {
+        Splitter* columns = line ? FindActive<Splitter>(*line) : nullptr;
+        return columns && columns->ChildCount() > 1 ? columns->ChildAt(1) : nullptr;
+    };
+    usize addIndex = 0;
+    Element* tagsValue = valueColumn(tags);
+    Button* add = tagsValue ? FindButton(*tagsValue, addIndex) : nullptr;
+    const Optional<Vec2> addPoint = Center(add);
+    if (!addPoint || !Click(app, *addPoint) || data.tags.Size() != 4 || !paint() ||
+        !grid.IsItemVisible(DetailsTagsElementBase + 3)) {
+        return PropertyGridArrayFailed;
+    }
+
+    tags = row(DetailsTagsKey);
+    if (!tags || !FindLabel(*tags, "4 Array elements")) {
+        return PropertyGridArrayFailed;
+    }
+
+    Element* firstValue = valueColumn(row(DetailsTagsElementBase));
+    MenuAnchor* elementMenu = firstValue ? FindActive<MenuAnchor>(*firstValue) : nullptr;
+    const Optional<Vec2> menuPoint = Center(elementMenu);
+    if (!menuPoint || !Click(app, *menuPoint) || !paint() || !elementMenu->IsOpen()) {
+        return PropertyGridArrayFailed;
+    }
+
+    // 원소 메뉴의 Duplicate를 누른다(Insert·Delete·Duplicate 순서).
+    auto* elementPanel = elementMenu->MenuContent()
+                             ? StaticElementCast<MenuPanel>(elementMenu->MenuContent())
+                             : nullptr;
+    MenuRow* duplicate = nullptr;
+    for (usize i = 0; elementPanel && i < elementPanel->ChildCount(); ++i) {
+        auto* entry = ElementCast<MenuRow>(elementPanel->ChildAt(i));
+        if (entry && entry->LabelText() == "Duplicate") {
+            duplicate = entry;
+        }
+    }
+
+    const Optional<Vec2> duplicatePoint = Center(duplicate);
+    if (!duplicatePoint || !Click(app, *duplicatePoint) || data.tags.Size() != 5 || !paint() ||
+        !grid.IsItemVisible(DetailsTagsElementBase + 4) || !row(DetailsTagsKey) ||
+        !FindLabel(*row(DetailsTagsKey), "5 Array elements")) {
+        return PropertyGridArrayFailed;
+    }
+
+    // 비우기(값 칸 둘째 버튼)는 원소를 모두 지운다.
+    usize clearIndex = 1;
+    tagsValue = valueColumn(row(DetailsTagsKey));
+    Button* clear = tagsValue ? FindButton(*tagsValue, clearIndex) : nullptr;
+    const Optional<Vec2> clearPoint = Center(clear);
+    if (!clearPoint || !Click(app, *clearPoint) || !data.tags.IsEmpty() || !paint() ||
+        grid.IsItemVisible(DetailsTagsElementBase) || !row(DetailsTagsKey) ||
+        !FindLabel(*row(DetailsTagsKey), "0 Array elements")) {
+        return PropertyGridArrayFailed;
+    }
+
+    // 여러 대상 흉내: 배열 머리가 "Multiple Values"를 보이고 원소를 숨긴다.
+    if (!page.detailsMultiple || !Reveal(app, *page.detailsMultiple, viewport) || !paint()) {
+        return PropertyGridArrayFailed;
+    }
+
+    const Optional<Vec2> multiplePoint = Center(page.detailsMultiple.Get());
+    if (!multiplePoint || !Click(app, *multiplePoint) || !paint() || !data.multiple ||
+        !row(DetailsTagsKey) || !FindLabel(*row(DetailsTagsKey), PropertyGridMultipleValues) ||
+        grid.IsItemVisible(DetailsTagsElementBase) || !Click(app, *multiplePoint) || !paint() ||
+        data.multiple) {
+        return PropertyGridArrayFailed;
+    }
+
+    if (!page.details->Initialize() || !grid.Refresh() || !paint()) {
+        return PropertyGridArrayFailed;
+    }
+
+    return 0;
+}
+
 // 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
 // 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
 // 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
@@ -2969,6 +3358,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
 
     if (int checked = VerifyEditorInputs(app, *area, gallery.EditorParts(), viewport);
+        checked != 0) {
+        return checked;
+    }
+
+    if (int checked = VerifyDetailsPanel(app, *area, gallery.EditorParts(), viewport);
         checked != 0) {
         return checked;
     }

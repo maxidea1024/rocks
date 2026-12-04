@@ -37,6 +37,12 @@ struct TransformRowOptions {
     bool allowSpin = true;
     // 위치 단위(cm) 표시다(UE bDisplayUnitsOnComponentTransforms 기본 false). 회전 °는 늘 보인다.
     bool displayLocationUnits = false;
+    // 값 칸이 받은 폭을 채운다(디테일 격자 — 다른 행의 값 칸과 오른쪽 끝을 맞춘다, Rocks
+    // 개선 35.11). 끄면 UE처럼 성분 125 × 3 고정이다(TransformInputBox).
+    bool fillWidth = false;
+    // 배율 잠금 버튼을 값 칸 안 오른쪽에 둔다. 끄면 만들기만 하고 ScaleLock()으로 내준다(디테일
+    // 격자는 UE처럼 이름 칸에 둔다 — ComponentTransformDetails 249–268행).
+    bool embedScaleLock = true;
 };
 
 // 변환 행 하나의 값 칸이다(Docs/Design/UiToolkit 34.3·35.6절): 위치·배율은 VectorInputBox 3, 회전은
@@ -78,6 +84,9 @@ public:
     // TransformInput.PreserveScaleRatio — UE SelectionDetails.PreserveScaleRatio).
     Result<void> SetPreserveScaleRatio(bool preserve) noexcept;
     bool IsPreserveScaleRatio() const noexcept;
+    // 배율 잠금 버튼이다(배율 행만 — 다른 행은 빈 값). embedScaleLock이 거짓이면 호출자가 놓는다(이
+    // 값 요소보다 오래 쓰지 않는다 — 누름이 이 요소의 비율 고정을 바꾼다).
+    SharedPtr<CheckBox> ScaleLock() const noexcept;
     void SetOnPreserveScaleRatioChanged(Delegate<void(bool)>&& callback) noexcept;
 
     // 사용자 입력(끌기·글자) 콜백이다 — 성분 번호와 칸이 맞춘 값. 배율 잠금이면 비율로 바뀐 다른

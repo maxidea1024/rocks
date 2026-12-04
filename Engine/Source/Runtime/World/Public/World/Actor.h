@@ -19,6 +19,7 @@ namespace rocks {
 namespace detail {
 struct LevelGraphTestAccess;
 struct LevelStripAccess;
+struct EntityRemapAccess;
 } // namespace detail
 
 class SceneComponent;
@@ -381,6 +382,8 @@ private:
     friend struct detail::LevelGraphTestAccess;
     // 쿠킹 전처리가 소유 배열에서 EditorOnly 객체를 뺀다(LevelStrip.cpp — LevelPackage 6.2절).
     friend struct detail::LevelStripAccess;
+    // 복제 사본의 Entity ID를 다시 매긴다(WorldEntityRemap.cpp — LevelPackage 6.10절).
+    friend struct detail::EntityRemapAccess;
 
 protected:
     // --- 프레임워크 내부 hook(Docs/Design/EngineRuntime 17.8절 ERD19) ---

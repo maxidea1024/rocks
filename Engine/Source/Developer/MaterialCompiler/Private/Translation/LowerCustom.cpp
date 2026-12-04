@@ -254,7 +254,7 @@ Result<void> LowerCustomHlsl(LoweringContext& context) noexcept {
         return properties ? Result<void>::Success() : Result<void>::Failure(properties.Error());
     }
 
-    NodePropertyReader& reader = *properties.Value();
+    nodegraph::NodePropertyReader& reader = *properties.Value();
     constexpr StringView Unreadable = "Custom HLSL properties cannot be read";
     auto code = reader.ReadText("code");
     auto description = reader.ReadText("description");

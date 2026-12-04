@@ -1,0 +1,242 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
+#include <SoundGraph/SoundGraphTypes.h>
+
+// SoundGraph 프로그램과 빌더다(Docs/Design/AudioSystem 3.57.4절). 프로그램은 불변이고 재생들이
+// 공유한다. 빌더가 노드·간선·그래프 입출력을 받아 순환·타입을 검사하고 실행 순서(위상 정렬 — 같은
+// 깊이는 노드 번호 순, 결정적)와 칸(Audio 칸은 생존 구간으로 재사용)을 정한다. 컴파일러
+// (SoundGraphTools)는 문서를 빌더 호출로 옮긴다.
+//
+// 사용 예:
+//   SoundGraphBuilder builder(allocator);
+//   auto player = builder.AddNode("Sound.ClipPlayer", settings);
+//   (void)builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0);
+//   (void)builder.SetOutputFormat(audio::ChannelLayout::Mono);
+//   (void)builder.ConnectOutput(0, player.Value(), outputPin);
+//   auto program = builder.Build(allocator, error);
+namespace rocks::soundgraph {
+
+// 칸이 없다·노드가 없다는 표지다.
+inline constexpr uint32 NoSoundSlot = NumericLimits<uint32>::Max();
+
+// 기본 그래프 입력 번호다(OnPlay — Trigger, StartTime — Time, 3.57.3절). 사용자 입력은 그 뒤다.
+inline constexpr uint32 SoundGraphOnPlayInput = 0;
+inline constexpr uint32 SoundGraphStartTimeInput = 1;
+inline constexpr uint32 SoundGraphBuiltinInputs = 2;
+
+// 빌드 오류 코드다(3.57.4절 SoundGraphDiagnostic — 컴파일러가 문서 위치로 바꾼다).
+enum class SoundGraphBuildCode : uint8 {
+    None,
+    UnknownNodeType,
+    InvalidSettings,
+    PinOutOfRange,
+    TypeMismatch,
+    InputAlreadyConnected,
+    Cycle,
+    DuplicateInputName,
+    ReservedInputName,
+    MissingOutput,
+    TooManyNodes,
+    TooManyInputs
+};
+
+// 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
+struct SoundGraphBuildError {
+    SoundGraphBuildCode code = SoundGraphBuildCode::None;
+    uint32 node = NoSoundSlot;
+    uint32 pin = NoSoundSlot;
+};
+
+// 칸 하나다(인스턴스 arena 안 byte offset).
+struct SoundGraphSlot {
+    SoundPinType type = SoundPinType::Float;
+    uint32 offset = 0;
+};
+
+// 실행 순서의 노드 하나다.
+struct SoundGraphNodeRecord {
+    const SoundNodeType* type = nullptr;
+    SoundNodeSettings settings;
+    // 입력·출력 칸 번호는 pinSlots[firstPin ..)이다(입력 먼저, 다음 출력).
+    uint32 firstPin = 0;
+    uint32 inputCount = 0;
+    uint32 outputCount = 0;
+    uint32 stateOffset = 0;
+    uint32 stateBytes = 0;
+    // 빌더에 넣은 노드 번호다(진단 — 문서 노드로 되돌릴 때).
+    uint32 sourceNode = 0;
+};
+
+// 칸 초기값이다(연결 안 된 입력의 기본값·그래프 입력 기본값).
+struct SoundGraphConstant {
+    uint32 slot = 0;
+    SoundValue value;
+};
+
+// 그래프 입력이다(파라미터 — 3.57.6절).
+struct SoundGraphInput {
+    explicit SoundGraphInput(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    String name;
+    SoundPinType type = SoundPinType::Float;
+    SoundValue defaultValue;
+    uint32 slot = NoSoundSlot;
+};
+
+class ROCKS_SOUNDGRAPH_API SoundGraphProgram {
+public:
+    explicit SoundGraphProgram(Allocator& allocator) noexcept;
+
+    Span<const SoundGraphNodeRecord> Nodes() const noexcept {
+        return Span<const SoundGraphNodeRecord>(nodes_.Data(), nodes_.Size());
+    }
+
+    Span<const uint32> PinSlots() const noexcept {
+        return Span<const uint32>(pinSlots_.Data(), pinSlots_.Size());
+    }
+
+    Span<const SoundGraphSlot> Slots() const noexcept {
+        return Span<const SoundGraphSlot>(slots_.Data(), slots_.Size());
+    }
+
+    Span<const SoundGraphConstant> Constants() const noexcept {
+        return Span<const SoundGraphConstant>(constants_.Data(), constants_.Size());
+    }
+
+    Span<const SoundGraphInput> Inputs() const noexcept {
+        return Span<const SoundGraphInput>(inputs_.Data(), inputs_.Size());
+    }
+
+    // 이름의 입력 번호다(없으면 NoSoundSlot).
+    uint32 FindInput(StringView name) const noexcept;
+
+    audio::ChannelLayout OutputFormat() const noexcept {
+        return outputFormat_;
+    }
+
+    uint32 OutputChannels() const noexcept {
+        return audio::ChannelCount(outputFormat_);
+    }
+
+    // 출력 채널 칸(Audio)과 OnFinished 칸(없으면 NoSoundSlot)이다.
+    uint32 OutputSlot(uint32 channel) const noexcept {
+        return outputSlots_[channel];
+    }
+
+    uint32 FinishedSlot() const noexcept {
+        return finishedSlot_;
+    }
+
+    // 인스턴스 arena byte 수(칸 + 노드 상태)다.
+    usize ArenaBytes() const noexcept {
+        return arenaBytes_;
+    }
+
+    // 프로그램이 쥔 clip 상수다(제어 쪽 소유 — 칸 값은 이 표의 원소 주소다).
+    Span<const SoundGraphClip> Clips() const noexcept {
+        return Span<const SoundGraphClip>(clips_.Data(), clips_.Size());
+    }
+
+private:
+    friend class SoundGraphBuilder;
+    friend struct SoundGraphProgramAccess;
+
+    Array<SoundGraphNodeRecord> nodes_;
+    Array<uint32> pinSlots_;
+    Array<SoundGraphSlot> slots_;
+    Array<SoundGraphConstant> constants_;
+    Array<SoundGraphInput> inputs_;
+    Array<SoundGraphClip> clips_;
+    audio::ChannelLayout outputFormat_ = audio::ChannelLayout::Mono;
+    uint32 outputSlots_[audio::MaxOutputChannels] = {};
+    uint32 finishedSlot_ = NoSoundSlot;
+    usize arenaBytes_ = 0;
+};
+
+class ROCKS_SOUNDGRAPH_API SoundGraphBuilder {
+public:
+    explicit SoundGraphBuilder(Allocator& allocator) noexcept;
+
+    // 노드를 더한다(노드 번호). 오류: 모르는 종류 NotFound, 설정 범위 밖 InvalidArgument, 노드 수
+    // 초과 CapacityExceeded.
+    Result<uint32> AddNode(StringView typeId, const SoundNodeSettings& settings) noexcept;
+
+    // 사용자 그래프 입력을 더한다(입력 번호 — SoundGraphBuiltinInputs부터). 이름 중복·예약 이름
+    // (OnPlay·OnFinished·StartTime)·Audio·Trigger 아닌 타입 규칙 위반은 InvalidArgument다(Trigger
+    // 파라미터는 받는다).
+    Result<uint32> AddInput(StringView name, SoundPinType type,
+                            const SoundValue& defaultValue) noexcept;
+
+    // 노드 출력 → 노드 입력. 입력 하나는 한 번만 이을 수 있다.
+    Result<void> Connect(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin) noexcept;
+
+    // 그래프 입력 → 노드 입력.
+    Result<void> ConnectInput(uint32 input, uint32 toNode, uint32 toPin) noexcept;
+
+    // 이어지지 않은 노드 입력의 값이다(설명 기본값을 덮는다 — 값 타입만). Clip 값은 AddClip 번호를
+    // intValue에 둔다(clipValue는 쓰지 않는다).
+    Result<void> SetDefault(uint32 node, uint32 pin, const SoundValue& value) noexcept;
+
+    // 프로그램이 쥘 clip 상수를 더한다(번호). null pcm은 InvalidArgument다.
+    Result<uint32> AddClip(SharedPtr<const SoundPcm> pcm) noexcept;
+
+    // 출력 형식과 채널 연결, OnFinished 연결이다.
+    Result<void> SetOutputFormat(audio::ChannelLayout format) noexcept;
+    Result<void> ConnectOutput(uint32 channel, uint32 fromNode, uint32 fromPin) noexcept;
+    Result<void> ConnectFinished(uint32 fromNode, uint32 fromPin) noexcept;
+
+    // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
+    // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
+    Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
+                                                     SoundGraphBuildError& error) noexcept;
+
+    // 처음 생긴 오류다(없으면 None).
+    const SoundGraphBuildError& FirstError() const noexcept {
+        return firstError_;
+    }
+
+private:
+    struct PendingNode {
+        const SoundNodeType* type = nullptr;
+        SoundNodeSettings settings;
+        uint32 firstInput = 0;
+        uint32 inputCount = 0;
+        uint32 firstOutput = 0;
+        uint32 outputCount = 0;
+    };
+
+    // 입력 핀 하나의 원천이다(노드 출력·그래프 입력·기본값).
+    struct InputSource {
+        SoundPinType type = SoundPinType::Float;
+        uint32 fromNode = NoSoundSlot;
+        uint32 fromPin = NoSoundSlot;
+        uint32 fromInput = NoSoundSlot;
+        SoundValue value;
+        bool hasValue = false;
+    };
+
+    Result<void> Fail(SoundGraphBuildCode code, ErrorCode error, uint32 node, uint32 pin) noexcept;
+    Result<SoundPinType> OutputType(uint32 node, uint32 pin) noexcept;
+
+    Allocator& allocator_;
+    Array<PendingNode> nodes_;
+    Array<InputSource> sources_;
+    Array<SoundPinType> outputTypes_;
+    Array<SoundGraphInput> inputs_;
+    Array<SoundGraphClip> clips_;
+    audio::ChannelLayout outputFormat_ = audio::ChannelLayout::Mono;
+    bool formatSet_ = false;
+    uint32 outputNodes_[audio::MaxOutputChannels] = {};
+    uint32 outputPins_[audio::MaxOutputChannels] = {};
+    bool outputConnected_[audio::MaxOutputChannels] = {};
+    uint32 finishedNode_ = NoSoundSlot;
+    uint32 finishedPin_ = NoSoundSlot;
+    SoundGraphBuildError firstError_;
+};
+
+} // namespace rocks::soundgraph

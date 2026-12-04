@@ -69,7 +69,7 @@ int Usage() noexcept {
             "--audio-tone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
-            "[--no-splash] "
+            "[--no-splash] [--capture <png> [--capture-frame N]] "
             "[--config <file>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... "
             "[--trace-file <path>]\n");
@@ -187,6 +187,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--frames") && hasValue &&
                    ParseFrames(arguments[index + 1], options.frames)) {
             framesGiven = true;
+            ++index;
+        } else if (Is(argument, "--capture") && hasValue) {
+            options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-frame") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureFrame)) {
             ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();

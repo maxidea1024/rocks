@@ -1070,7 +1070,21 @@ void ScreenHost::BlockFrames() noexcept {
 }
 
 Result<void> ScreenHost::WaitFramesIdle() noexcept {
-    return started_ ? lane_.WaitFramesIdle() : Result<void>::Success();
+    if (!started_) {
+        return Result<void>::Success();
+    }
+
+    if (auto idle = lane_.WaitFramesIdle(); !idle) {
+        return idle;
+    }
+
+    // 프레임이 멈췄다 — Renderer 장면 도우미를 닫는다(그 Retire는 다음 DrainRetires가 끝낸다).
+    if (auto posted = lane_.PostResource(ScenesClose{}, &CloseScenesOnLane); !posted) {
+        return posted;
+    }
+
+    auto marker = lane_.PostMarker();
+    return marker ? lane_.WaitMarker(marker.Value()) : Result<void>::Failure(marker.Error());
 }
 
 Result<uint64> ScreenHost::DrainRetires() noexcept {

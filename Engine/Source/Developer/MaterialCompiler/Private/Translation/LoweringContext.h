@@ -18,7 +18,7 @@
 #include <MaterialSchema/MaterialAttributeDefinition.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
@@ -179,7 +179,7 @@ public:
     }
 
     // 속성 reader다. 정의에 속성이 없거나 Record를 읽지 못하면(InvalidProperty 진단) nullptr이다.
-    Result<NodePropertyReader*> Properties() noexcept;
+    Result<nodegraph::NodePropertyReader*> Properties() noexcept;
 
     // 속성 한 칸을 읽는다. 읽지 못하면 InvalidProperty를 진단하고 false다(out은 fallback).
     Result<bool> ReadFloat(StringView field, float fallback, float& out) noexcept;
@@ -339,7 +339,7 @@ private:
     const nodegraph::GraphNode& node_;
     const MaterialNodeDefinition& definition_;
     SystemAllocator scratch_;
-    Optional<NodePropertyReader> properties_;
+    Optional<nodegraph::NodePropertyReader> properties_;
     bool propertiesOpened_ = false;
     nodegraph::PinList dynamicPins_;
     bool dynamicPinsComputed_ = false;

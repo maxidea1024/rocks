@@ -1,0 +1,70 @@
+#pragma once
+
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <LevelAssets/LevelBody.h>
+#include <World/World.h>
+
+// 편집기 레벨 저장·열기다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 LP3, UE
+// UEditorEngine::Save/LoadMap 대응). 레벨 패키지는 EditorPackageSet으로 열고 쓰며, World 객체는
+// 본문 값으로만 담는다(LP-D1).
+//
+// 저장: 편집 World의 Level에서 Editor 본문을 인코딩하고 본문 Soft 쓰임을 의존 표로 나눠
+// (2.4절 — Hard·EditorOnly 대상은 패키지 집합에서 연 객체, Soft 대상은 값) 다른 Level을 가리키는
+// SoftEntityId의 대상 레벨 표(entityLevels — 4.4절)와 함께 LevelAsset에 쓴 뒤 패키지를 저장한다.
+// 레벨 저장 검증·안전 지점(6.4절 — World ValidateLevelForSave·SettleForSave)은 World LP3w 나머지가
+// 생기면 인코딩 전에 부른다.
+//
+// 열기: 패키지를 열어 본문을 Editor 구성으로 해석하고 모르는 타입은 건너뛰어(2.5절 LP9) 편집
+// World에 편입한다(레벨 패키지 AssetId를 Level 레코드에 둔다 — World::GetLevelAsset). 읽기 전용
+// 스키마, 건너뛴 객체, 편입이 정리한 원소·실패한 Actor가 있으면 패키지를 읽기 전용으로 둔다(저장이
+// 그것을 조용히 지우지 않게 — 6.6절 LP-W9).
+//
+// 사용 예(편집기):
+//   auto opened = OpenLevel(allocator, set, world, levelId);
+//   ...                                                       // 편집
+//   auto saved = SaveLevel(allocator, set, lock, world, opened.Value().level, levelId);
+//
+// 스레드: 편집기 게임 스레드(World·EditorPackageSet 소유 스레드) 전용이다.
+namespace rocks {
+
+// 저장 결과다.
+struct LevelSaveResult {
+    uint32 objects = 0;
+    uint32 actors = 0;
+    // 색인에 없는 대상이라 의존 표에 넣지 않은 Soft 값 수다(2.4절 — 경고, 값은 그대로).
+    uint32 missingReferences = 0;
+    // 대상 레벨을 정하지 못한 다른 Level SoftEntityId 값 수다(4.4절 — 상주하지 않고 이전 행도 없음,
+    // 경고).
+    uint32 unresolvedEntityLevels = 0;
+};
+
+// level(world의 편입한 Level)을 asset 레벨 패키지로 저장한다(asset이 열려 있지 않으면 연다). lock은
+// 쥔 에셋 DB 잠금이다. 오류(진단은 failure): set에 색인·hook 표 없음 InvalidArgument, 인코딩
+// 오류(외부 참조 InvalidArgument·한도 CapacityExceeded 등), Required Soft 대상 없음
+// MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, 저장 오류(읽기
+// 전용 NewerVersion 등), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<LevelSaveResult>
+SaveLevel(Allocator& allocator, EditorPackageSet& set, AssetDatabaseLock& lock, World& world,
+          ObjectHandle level, AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
+
+// 열기 결과다.
+struct LevelOpenResult {
+    ObjectHandle level{};
+    uint32 actors = 0;
+    // 모르는 타입이라 건너뛴 객체 수, 편입이 정리한 원소 수, 실패한 Actor 수다.
+    uint32 skippedObjects = 0;
+    uint32 droppedEntries = 0;
+    uint32 failedActors = 0;
+    // 패키지를 읽기 전용으로 두었는지다(새 스키마·위 셋 가운데 하나가 0이 아님).
+    bool readOnly = false;
+};
+
+// asset 레벨 패키지를 열어(열려 있지 않으면) world에 편입한다. 오류(진단은 failure): 패키지 열기
+// 오류, LevelAsset이 아님 TypeMismatch, 본문 읽기·해석 오류(CorruptPackage·UnsupportedVersion 등),
+// 편입 오류(같은 Entity ID AlreadyExists 등), 할당 실패.
+ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
+OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
+          AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

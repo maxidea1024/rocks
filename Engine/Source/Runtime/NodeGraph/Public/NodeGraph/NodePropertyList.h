@@ -7,15 +7,15 @@
 #include <Meta/TypeSchema.h>
 #include <Serialization/RecordList.h>
 
-// 노드 속성 Record의 struct 배열 필드 읽기다(Docs/Design/MaterialSystem 19.13.3절).
-// NodePropertyReader가 열고, 원소마다 NodePropertyReader를 돌려준다. 수명·스레드 규칙은
-// NodePropertyReader와 같다.
-namespace rocks::material {
+// 노드 속성 Record의 struct 배열 필드 읽기다(Docs/Design/NodeGraph 10.1절, 처음 쓴 곳은
+// MaterialSystem 19.13.3절). NodePropertyReader가 열고, 원소마다 NodePropertyReader를 돌려준다.
+// 수명·스레드 규칙은 NodePropertyReader와 같다.
+namespace rocks::nodegraph {
 
 class NodePropertyReader;
 
 // struct 배열 필드의 원소들이다(NodePropertyReader::OpenStructArray).
-class ROCKS_MATERIALSCHEMA_API NodePropertyList {
+class ROCKS_NODEGRAPH_API NodePropertyList {
 public:
     NodePropertyList(NodePropertyList&&) noexcept = default;
     NodePropertyList& operator=(NodePropertyList&&) noexcept = default;
@@ -39,4 +39,4 @@ private:
     Optional<RecordListReader> list_;
 };
 
-} // namespace rocks::material
+} // namespace rocks::nodegraph

@@ -421,7 +421,9 @@ Result<void> PopulateMain(World& world, void*) noexcept {
     }
 
     constexpr double MeshDistance = 400.0;
-    constexpr double FloorHeight = -100.0;
+    // 바닥은 cube 아래(cube −50 cm)에 두되 100 cm 격자 경계는 피한다(경계 위면 격자 parity가
+    // 부동소수 오차로 뒤집혀 줄이 생긴다).
+    constexpr double FloorHeight = -60.0;
     constexpr double FloorScale = 6.0;
     Transform cube = Transform::Identity();
     cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
