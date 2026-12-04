@@ -109,5 +109,12 @@ extern const SoundNodeType DelayPitchShiftNode;
 extern const SoundNodeType SubharmonizerNode;
 // f6e2 Plate Reverb(3.57.42절).
 extern const SoundNodeType PlateReverbNode;
+// f6f 공간·음악(3.57.43절).
+extern const SoundNodeType ItdPannerNode;
+extern const SoundNodeType MidSideEncodeNode;
+extern const SoundNodeType MidSideDecodeNode;
+extern const SoundNodeType LinearToLogFrequencyNode;
+extern const SoundNodeType MidiNoteQuantizerNode;
+extern const SoundNodeType ScaleToNoteArrayNode;
 
 } // namespace rocks::soundgraph::nodes
