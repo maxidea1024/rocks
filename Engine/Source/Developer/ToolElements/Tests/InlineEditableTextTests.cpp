@@ -1,3 +1,5 @@
+#include "ToolElementsTestShaper.h"
+
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
@@ -17,46 +19,6 @@
 namespace rocks::ui {
 
 namespace {
-
-// 코드 포인트마다 8 px 폭 클러스터 하나다.
-class InlineTestShaper final : public TextShaper {
-public:
-    explicit InlineTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        auto got = text.TryGetPersistentForm(view);
-        if (!got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        auto points = view.source.TryCodePoints();
-        if (!points) {
-            return Result<void>::Failure(points.Error());
-        }
-
-        usize index = 0;
-        for (char32_t point : points.Value()) {
-            (void)point;
-            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
 
 constexpr float InlineTestFontSize = 10.0f;
 constexpr Vec2 InlineTestWindow{300, 60};
@@ -82,7 +44,7 @@ struct InlineBench {
 
     // 선택 질의를 묶으면(managed) 행이 선택을 관리하는 경우다.
     bool Make(bool managed, double delay = InlineEditDoubleSelectDelaySeconds) noexcept {
-        auto shaper = SharedPtr<InlineTestShaper>::TryMake(allocator, allocator);
+        auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
         auto made = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
         if (!shaper || !made) {
             return false;

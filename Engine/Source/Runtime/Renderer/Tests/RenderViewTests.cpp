@@ -765,4 +765,83 @@ TEST(Renderer_HzbSizeFollowsUe) {
     CHECK(render::HzbMipCountFor(IntVec2(1, 1)) == 1);
 }
 
+// 시험 11(27.4–27.5절 RS4a): 후보 목록은 InstanceIndices와 나란하고 항목마다 (가시 행 번호 |
+// 간추리기 묶음 — depth·머티리얼 depth는 P1·P2, base·velocity는 F)이다. occlusion 허용의 CPU 몫은
+// 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가 같음이다.
+TEST(Renderer_InstanceCandidatesAndOcclusionHistory) {
+    const bool modes[] = {true, false};
+    for (const bool enabled : modes) {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+        desc.occlusion = enabled;
+        Renderer renderer(allocator, desc);
+        renderer_test::TestMaterialContext context;
+        renderer.SetMaterialContext(&context.context);
+        renderer_test::TestMaterial material(allocator, {});
+        REQUIRE(material.ready);
+        const render::RenderMaterialAdd materialAdds[] = {
+            {renderer_test::DrawMaterialId, material.Desc()}};
+        TestMesh mesh;
+        const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
+        const RenderInstanceAdd adds[] = {
+            {RenderInstanceId{SlotHandle{0, 1}},
+             InstanceAt(Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))},
+            {RenderInstanceId{SlotHandle{1, 1}},
+             InstanceAt(Mat4d::Translation(Vec3d(600.0, 100.0, 0.0)))},
+            {RenderInstanceId{SlotHandle{2, 1}},
+             InstanceAt(Mat4d::Translation(Vec3d(-600.0, 0.0, 0.0)))}};
+        ViewDesc view = PerspectiveView();
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.views = Span<const ViewDesc>(&view, 1);
+        packet.changes.materialAdds = materialAdds;
+        packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
+        packet.changes.adds = adds;
+        REQUIRE(renderer.ApplyFrame(packet, 1));
+        CHECK(!renderer.Views()[0].occlusionFromHistory);
+        REQUIRE(renderer.InstanceCandidates().Size() == renderer.InstanceIndices().Size());
+        const render::RenderViewResult& result = renderer.Views()[0];
+        const render::GpuScene& gpuScene = *renderer.FindGpuScene(Scene);
+        const auto checkGroup = [&](const Array<render::InstanceBatch>& batches,
+                                    uint32 group) noexcept {
+            uint32 entries = 0;
+            for (const render::InstanceBatch& batch : batches) {
+                for (uint32 index = 0; index < batch.count; ++index) {
+                    const uint32 candidate = renderer.InstanceCandidates()[batch.offset + index];
+                    const uint32 visible = candidate & render::InstanceCandidateIndexMask;
+                    CHECK((candidate & ~render::InstanceCandidateIndexMask) == group);
+                    if (visible >= result.visibleRows.Size()) {
+                        CHECK(false);
+                        continue;
+                    }
+
+                    CHECK(gpuScene.GpuRowOf(result.visibleRows[visible]) ==
+                          renderer.InstanceIndices()[batch.offset + index]);
+                    ++entries;
+                }
+            }
+
+            return entries;
+        };
+        CHECK(checkGroup(result.batches, render::InstanceCandidateDepthGroup) == 2);
+        CHECK(checkGroup(result.materialDepthBatches, render::InstanceCandidateDepthGroup) == 0);
+        CHECK(checkGroup(result.baseBatches, render::InstanceCandidateFinalGroup) == 2);
+
+        packet.changes = render::SceneChangeList{};
+        REQUIRE(renderer.ApplyFrame(packet, 2));
+        CHECK(renderer.Views()[0].occlusionFromHistory == enabled);
+        // renderSize가 바뀌면 직전 HZB가 맞지 않는다.
+        view.renderSize = IntVec2(1280, 720);
+        view.bufferSize = IntVec2(1280, 720);
+        REQUIRE(renderer.ApplyFrame(packet, 3));
+        CHECK(!renderer.Views()[0].occlusionFromHistory);
+        REQUIRE(renderer.ApplyFrame(packet, 4));
+        CHECK(renderer.Views()[0].occlusionFromHistory == enabled);
+        view.cut = true;
+        REQUIRE(renderer.ApplyFrame(packet, 5));
+        CHECK(!renderer.Views()[0].occlusionFromHistory);
+    }
+}
+
 } // namespace render_view_tests_file

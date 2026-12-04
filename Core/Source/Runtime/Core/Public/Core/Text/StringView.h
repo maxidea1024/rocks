@@ -301,6 +301,32 @@ constexpr bool EqualsIgnoringAsciiCase(StringView left, StringView right) noexce
     return true;
 }
 
+// ASCII 대소문자만 접은 byte 순서다(음수: left가 앞, 0: 같음, 양수: left가 뒤). 앞부분이 같으면
+// 짧은 쪽이 앞이다. EqualsIgnoringAsciiCase와 같은 접기이며, 이름을 대소문자 없이 정렬할 때 쓴다
+// (locale 없음).
+//
+// 사용 예:
+//   static_assert(CompareIgnoringAsciiCase("apple", "Banana") < 0);
+constexpr int CompareIgnoringAsciiCase(StringView left, StringView right) noexcept {
+    const usize shared =
+        left.ByteCount() < right.ByteCount() ? left.ByteCount() : right.ByteCount();
+    for (usize index = 0; index < shared; ++index) {
+        char a = left.Data()[index];
+        char b = right.Data()[index];
+        a = a >= 'A' && a <= 'Z' ? static_cast<char>(a + ('a' - 'A')) : a;
+        b = b >= 'A' && b <= 'Z' ? static_cast<char>(b + ('a' - 'A')) : b;
+        if (a != b) {
+            return static_cast<unsigned char>(a) < static_cast<unsigned char>(b) ? -1 : 1;
+        }
+    }
+
+    if (left.ByteCount() == right.ByteCount()) {
+        return 0;
+    }
+
+    return left.ByteCount() < right.ByteCount() ? -1 : 1;
+}
+
 // 검증된 UTF-8 view의 code point를 char32_t로 순회하는 range다. StringView::TryCodePoints로 만든다.
 //   auto points = view.TryCodePoints();
 //   if (points) { for (char32_t point : points.Value()) { ... } }

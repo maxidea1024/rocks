@@ -85,6 +85,8 @@ struct Importer {
     Result<bool> FlagNames(const TextScalarType& type, JsonValue value, StringView pathText,
                            FieldValue& out) noexcept;
     Result<bool> TextAt(JsonValue value, StringView pathText, FieldValue& out) noexcept;
+    Result<bool> CodeTextAt(JsonValue value, JsonValue key, StringView pathText,
+                            FieldValue& out) noexcept;
     Result<void> Assign(AssignmentKind kind, const TextSlot& slot, JsonValue at,
                         TextValue* value) noexcept;
 };
@@ -700,7 +702,9 @@ Result<bool> Importer::Scalar(const TextScalarType& type, JsonValue value, Strin
 
 // Text 값(리플렉션 B9l — 10.4절 JSON 열)을 읽는다: null은 비어 있음, 문자열은 Invariant
 // 원문(명령행과 같은 해석 — 빈 문자열은 비어 있음), 객체는 정확히 키 셋 `{"id": "<TextId>",
-// "revision": <u64>, "source": "<fallback>"}`의 Localized다. 그 밖의 모양·모르는 키·빠진 키·id
+// "revision": <u64>, "source": "<fallback>"}`의 Localized이거나 정확히 키 둘 `{"key": "<코드 문구
+// 키>", "source": "<저장 당시 원문>"}`의 코드 문구(CodeLiteral — Docs/Design/Localization 4.9절)다.
+// 코드 문구는 키로 지금 원문을 찾는다(Text::CodeLiteral). 그 밖의 모양·모르는 키·빠진 키·id
 // 0·revision 0·잘못된 원문은 InvalidValue 진단이다. 노드는 out의 allocator로 만든다.
 Result<bool> Importer::TextAt(JsonValue value, StringView pathText, FieldValue& out) noexcept {
     const TextSource source = TextSource::Json(value.Position());
@@ -716,6 +720,11 @@ Result<bool> Importer::TextAt(JsonValue value, StringView pathText, FieldValue& 
     if (!value.IsObject()) {
         return detail::Report(Context(), TextDiagnosticCode::InvalidValue, source, pathText,
                               "expected a string, null or a localized text object");
+    }
+
+    const JsonValue code = value.Find(detail::TextKeyKey);
+    if (code.IsValid()) {
+        return CodeTextAt(value, code, pathText, out);
     }
 
     const JsonValue id = value.Find(detail::TextIdKey);
@@ -752,6 +761,42 @@ Result<bool> Importer::TextAt(JsonValue value, StringView pathText, FieldValue& 
 
         return detail::Report(Context(), TextDiagnosticCode::InvalidValue, source, pathText,
                               "invalid localized text (zero id or revision, bad or long source)");
+    }
+
+    out.kind = ValueKind::Text;
+    out.present = true;
+    out.text = Move(made.Value());
+    return Result<bool>::Success(true);
+}
+
+// 코드 문구 객체 `{"key": ..., "source": ...}`를 읽는다(TextAt이 "key"를 보고 부른다).
+Result<bool> Importer::CodeTextAt(JsonValue value, JsonValue key, StringView pathText,
+                                  FieldValue& out) noexcept {
+    const TextSource source = TextSource::Json(value.Position());
+    const JsonValue text = value.Find(detail::TextSourceKey);
+    if (value.Size() != 2 || !key.IsString() || !text.IsValid() || !text.IsString()) {
+        return detail::Report(Context(), TextDiagnosticCode::InvalidValue, source, pathText,
+                              "expected exactly \"key\" and \"source\"");
+    }
+
+    if (auto started = Context().Start(); !started) {
+        return Result<bool>::Failure(started.Error());
+    }
+
+    if (auto charged =
+            Context().ChargeInput(key.GetString().ByteCount() + text.GetString().ByteCount());
+        !charged) {
+        return Result<bool>::Failure(charged.Error());
+    }
+
+    auto made = Text::CodeLiteral(key.GetString(), text.GetString());
+    if (!made) {
+        if (made.Error() == ErrorCode::OutOfMemory) {
+            return Result<bool>::Failure(made.Error());
+        }
+
+        return detail::Report(Context(), TextDiagnosticCode::InvalidValue, source, pathText,
+                              "invalid code text (bad key, or bad or long source)");
     }
 
     out.kind = ValueKind::Text;

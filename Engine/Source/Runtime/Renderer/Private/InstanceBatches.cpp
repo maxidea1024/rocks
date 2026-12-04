@@ -21,6 +21,8 @@ struct BatchEntry {
     uint32 gpuRow = 0;
     // 그 행 그리기 항목 목록 안 번호다(묶음 키를 다시 읽는다).
     uint32 item = 0;
+    // visibleRows 안 번호(후보 번호 — 27.4절)다.
+    uint32 candidate = 0;
 };
 
 bool SameKey(const BatchEntry& left, const BatchEntry& right) noexcept {
@@ -62,9 +64,11 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
 Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      Span<const uint32> visibleRows, MeshPass pass,
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
-                                     Array<InstanceBatch>& batches, bool movingOnly) noexcept {
+                                     Array<InstanceBatch>& batches, bool movingOnly,
+                                     Array<uint32>* candidates, uint32 candidateGroup) noexcept {
     Array<BatchEntry> entries(scratch);
-    for (const uint32 row : visibleRows) {
+    for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
+        const uint32 row = visibleRows[candidate];
         const uint32 gpuRow = gpuScene.GpuRowOf(row);
         if (gpuRow == NoGpuSceneRow || (movingOnly && !IsInstanceMoving(scene, row))) {
             continue;
@@ -80,7 +84,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             if (auto pushed = entries.TryPushBack(BatchEntry{
                     key.mesh.slot.index, key.mesh.slot.generation, static_cast<uint32>(key.cull),
                     key.material.slot.index, key.material.slot.generation, key.section, row, gpuRow,
-                    static_cast<uint32>(item)});
+                    static_cast<uint32>(item), static_cast<uint32>(candidate)});
                 !pushed) {
                 return Result<uint32>::Failure(pushed.Error());
             }
@@ -110,6 +114,13 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             return Result<uint32>::Failure(reserved.Error());
         }
 
+        if (candidates != nullptr) {
+            if (auto reserved = candidates->TryEnsureCapacity(candidates->Size() + count);
+                !reserved) {
+                return Result<uint32>::Failure(reserved.Error());
+            }
+        }
+
         const DrawItemKey& key = scene.DrawItems(entries[begin].sceneRow)[entries[begin].item];
         if (auto pushed = batches.TryPushBack(
                 InstanceBatch{pass, key.mesh, key.cull, key.material, key.section,
@@ -120,6 +131,10 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
 
         for (usize index = begin; index < end; ++index) {
             (void)indices.TryPushBack(entries[index].gpuRow);
+            if (candidates != nullptr) {
+                (void)candidates->TryPushBack(
+                    (entries[index].candidate & InstanceCandidateIndexMask) | candidateGroup);
+            }
         }
 
         begin = end;

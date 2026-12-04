@@ -35,9 +35,11 @@ struct ParsedValue {
     // ClassRef 값의 클래스가 Deprecated다(리플렉션 B9h2 — 값은 그대로 읽고 ReportParsedValue가
     // DeprecatedType 진단을 낸다).
     bool deprecatedClass = false;
-    // Text 값(리플렉션 B9l)의 형태와 Localized sourceRevision이다(원문은 text, textId는 guid).
+    // Text 값(리플렉션 B9l)의 형태와 Localized sourceRevision, CodeLiteral 키다(원문은 text,
+    // textId는 guid).
     TextWireForm textForm = TextWireForm::Empty;
     uint64 textRevision = 0;
+    StringView textKey;
 };
 
 // 해석한 Text 값(ReadValueWire의 Text 칸)으로 Text를 만든다(리플렉션 B9l — 단일 값 필드·배열·정적
@@ -55,6 +57,9 @@ inline Result<Text> MakeParsedText(const ParsedValue& parsed) noexcept {
     }
     case TextWireForm::Localized:
         return Text::Localized(parsed.guid, parsed.textRevision, parsed.text);
+    case TextWireForm::CodeLiteral:
+        // 키 문법은 1단계가 보았다. 지금 원문은 키로 찾는다(Docs/Design/Localization 4.9절).
+        return Text::CodeLiteral(parsed.textKey, parsed.text);
     }
 
     return Result<Text>::Failure(ErrorCode::CorruptData);
@@ -350,10 +355,18 @@ inline Result<void> ReadValueWire(ArchiveReader& reader, FieldDecodeContext& con
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 
+        // CodeLiteral 키 문법(Localization — wire는 길이만 본다)도 여기서 본다(2단계가 실패하지
+        // 않게).
+        if (decoded.Value().form == TextWireForm::CodeLiteral &&
+            !IsValidTextKey(decoded.Value().key)) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
         out.textForm = decoded.Value().form;
         out.text = decoded.Value().source;
         out.guid = decoded.Value().textId;
         out.textRevision = decoded.Value().sourceRevision;
+        out.textKey = decoded.Value().key;
         return Result<void>::Success();
     }
     case ValueKind::Struct:

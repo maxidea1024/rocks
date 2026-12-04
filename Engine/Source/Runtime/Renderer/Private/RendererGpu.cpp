@@ -242,6 +242,11 @@ struct DrawBatch {
     const graphics::Viewport* viewport = nullptr;
     const graphics::ScissorRect* scissor = nullptr;
     const SharedConstantBindings* bindings = nullptr;
+    // 간접 그리기(27.7절 RS4b): 있으면 section마다 인자 버퍼의 (firstArg + section)번째
+    // DrawIndexedIndirectArguments로 그린다(instanceCount는 GPU 간추리기 수).
+    bool indirect = false;
+    GraphBuffer indirectArgs;
+    uint32 firstArg = 0;
 };
 
 // 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
@@ -340,8 +345,14 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             0, Span<const graphics::VertexBufferBinding>(streams, draw.streamCount));
         commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat, draw.indexOffset);
         for (uint32 index = 0; index < draw.sectionCount; ++index) {
-            commands.DrawIndexed(draw.sections[index].indexCount, draw.instanceCount,
-                                 draw.sections[index].firstIndex);
+            if (draw.indirect) {
+                commands.DrawIndexedIndirect(pass.Buffer(draw.indirectArgs),
+                                             static_cast<uint64>(draw.firstArg + index) *
+                                                 sizeof(graphics::DrawIndexedIndirectArguments));
+            } else {
+                commands.DrawIndexed(draw.sections[index].indexCount, draw.instanceCount,
+                                     draw.sections[index].firstIndex);
+            }
         }
     }
 }
@@ -512,6 +523,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     pipelines_.Clear();
     hzb_ = HzbPipeline{};
     lightGrid_ = LightGridPipelines{};
+    instanceCulling_ = InstanceCullingPipelines{};
     if (project_ == nullptr) {
         Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
                                "depth passes are not drawn");
@@ -621,6 +633,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     meshStates_.Clear();
     hzb_ = HzbPipeline{};
     lightGrid_ = LightGridPipelines{};
+    instanceCulling_ = InstanceCullingPipelines{};
     deferredLighting_ = DeferredLightingShaders{};
     deferredLightingOpen_ = false;
     shaders_ = nullptr;
@@ -1363,6 +1376,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    if (auto prepared = PrepareInstanceCullingPipelines(*shaders_, cache, instanceCulling_);
+        !prepared) {
+        return prepared;
+    }
+
     SceneBuffers& buffers = *found;
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
@@ -1438,6 +1456,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
+    // InstanceIndices와 나란한 후보 목록(27.4절 — 간추리기 입력)이다.
+    auto entryCandidates =
+        UploadUintBuffer(graph, renderer_->InstanceCandidates(), "InstanceCandidates");
+    if (!entryCandidates) {
+        return Result<void>::Failure(entryCandidates.Error());
+    }
+
+    const RenderScene* renderScene = renderer_->FindScene(scene);
+    const GpuScene* gpuScene = renderer_->FindGpuScene(scene);
+    if (renderScene == nullptr || gpuScene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
@@ -2047,9 +2077,359 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(depth.Error());
         }
 
-        // depth prepass: 깊이를 0(reversed-Z 먼 평면)으로 지우고 위치 전용 묶음, 그다음 머티리얼
-        // depth 묶음(마스크·WPO·PDO — 23.5절)을 쓴다.
-        if (prepass) {
+        // HZB 생성(22.9.1절): 장면 깊이(view 사각형)에서 두 피라미드의 mip을 차례로 만든다. RS4는
+        // 1차 깊이로 한 번(V3 — 2차 판정)과 최종 깊이로 한 번(다음 프레임 직전 HZB) 부른다(27.4절).
+        struct HzbPyramid {
+            GraphTexture furthest;
+            GraphTexture closest;
+            IntVec2 size;
+            uint32 mips = 0;
+        };
+
+        const auto buildHzb = [&](const char* furthestName,
+                                  const char* closestName) noexcept -> Result<HzbPyramid> {
+            const IntVec2 hzbSize = HzbSizeFor(view.view.renderSize);
+            graphics::TextureDesc hzbDesc;
+            hzbDesc.width = static_cast<uint32>(hzbSize.x);
+            hzbDesc.height = static_cast<uint32>(hzbSize.y);
+            hzbDesc.mipLevels = HzbMipCountFor(hzbSize);
+            hzbDesc.format = hzb_.format;
+            hzbDesc.usage = graphics::TextureUsage::Storage;
+            auto furthest = graph.CreateTexture(hzbDesc, furthestName);
+            auto closest = graph.CreateTexture(hzbDesc, closestName);
+            auto depthRead = graph.CreateTextureView(depth.Value(), graphics::TextureViewDesc{});
+            if (!furthest || !closest || !depthRead) {
+                return Result<HzbPyramid>::Failure(!furthest  ? furthest.Error()
+                                                   : !closest ? closest.Error()
+                                                              : depthRead.Error());
+            }
+
+            for (uint32 mip = 0; mip < hzbDesc.mipLevels; ++mip) {
+                HzbDispatch dispatch;
+                dispatch.pipeline = hzb_.pipeline;
+                dispatch.furthestSourceSlot = hzb_.furthestSourceSlot;
+                dispatch.closestSourceSlot = hzb_.closestSourceSlot;
+                dispatch.furthestSource = depthRead.Value();
+                dispatch.closestSource = depthRead.Value();
+                graphics::TextureViewDesc sourceDesc;
+                if (mip > 0) {
+                    sourceDesc.firstMip = mip - 1;
+                    sourceDesc.mipCount = 1;
+                    auto furthestSource = graph.CreateTextureView(furthest.Value(), sourceDesc);
+                    auto closestSource = graph.CreateTextureView(closest.Value(), sourceDesc);
+                    if (!furthestSource || !closestSource) {
+                        return Result<HzbPyramid>::Failure(!furthestSource ? furthestSource.Error()
+                                                                           : closestSource.Error());
+                    }
+
+                    dispatch.furthestSource = furthestSource.Value();
+                    dispatch.closestSource = closestSource.Value();
+                }
+
+                graphics::TextureViewDesc targetDesc;
+                targetDesc.firstMip = mip;
+                targetDesc.mipCount = 1;
+                targetDesc.access = graphics::ViewAccess::ReadWrite;
+                auto furthestTarget = graph.CreateTextureView(furthest.Value(), targetDesc);
+                auto closestTarget = graph.CreateTextureView(closest.Value(), targetDesc);
+                if (!furthestTarget || !closestTarget) {
+                    return Result<HzbPyramid>::Failure(!furthestTarget ? furthestTarget.Error()
+                                                                       : closestTarget.Error());
+                }
+
+                dispatch.furthestTarget = furthestTarget.Value();
+                dispatch.closestTarget = closestTarget.Value();
+                // 원본 사각형: mip 0은 view 사각형, mip k는 앞 mip 전체(끝은 제외).
+                if (mip == 0) {
+                    dispatch.constants.sourceRect = {
+                        view.view.viewRectMin.x, view.view.viewRectMin.y,
+                        view.view.viewRectMin.x + view.view.renderSize.x,
+                        view.view.viewRectMin.y + view.view.renderSize.y};
+                } else {
+                    dispatch.constants.sourceRect = {
+                        0, 0, static_cast<int32>(graphics::MipExtent(hzbDesc.width, mip - 1)),
+                        static_cast<int32>(graphics::MipExtent(hzbDesc.height, mip - 1))};
+                }
+
+                const uint32 width = graphics::MipExtent(hzbDesc.width, mip);
+                const uint32 height = graphics::MipExtent(hzbDesc.height, mip);
+                dispatch.constants.destination = {
+                    width, height, graphics::TextureViewBaseMip(device.Caps().features, sourceDesc),
+                    mip == 0 ? 1u : 0u};
+                dispatch.groups =
+                    GroupCountFor(width, height, HzbBuildGroupSide, HzbBuildGroupSide);
+                GraphPassAccesses hzbAccesses(graph);
+                hzbAccesses.TextureView(dispatch.furthestSource,
+                                        graphics::ResourceAccess::SrvCompute);
+                if (mip > 0) {
+                    hzbAccesses.TextureView(dispatch.closestSource,
+                                            graphics::ResourceAccess::SrvCompute);
+                }
+
+                hzbAccesses
+                    .TextureView(dispatch.furthestTarget, graphics::ResourceAccess::UavCompute)
+                    .TextureView(dispatch.closestTarget, graphics::ResourceAccess::UavCompute);
+                if (auto added = graph.AddPass(HzbPassName, GraphPassKind::Compute,
+                                               GraphPassFlags::None, hzbAccesses,
+                                               [dispatch](GraphPassContext& pass) noexcept {
+                                                   ExecuteHzb(pass, dispatch);
+                                               });
+                    !added) {
+                    return Result<HzbPyramid>::Failure(added.Error());
+                }
+            }
+
+            return Result<HzbPyramid>::Success(
+                HzbPyramid{furthest.Value(), closest.Value(), hzbSize, hzbDesc.mipLevels});
+        };
+
+        // GPU 인스턴스 culling 입력(27.4절 RS4b): view 항목 범위·항목마다 묶음 시작, 판정 후보(GPU
+        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 표지.
+        InstanceCullingInputs culling;
+        culling.sceneData = instanceDataView.Value();
+        culling.indices = instanceIndicesView.Value();
+        culling.entryCandidates = entryCandidates.Value();
+        culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
+        {
+            const Array<InstanceBatch>* lists[] = {&view.batches, &view.materialDepthBatches,
+                                                   &view.velocityBatches, &view.baseBatches};
+            uint32 begin = culling.totalIndices;
+            uint32 end = 0;
+            for (const Array<InstanceBatch>* list : lists) {
+                for (const InstanceBatch& batch : *list) {
+                    if (batch.count > 0) {
+                        begin = batch.offset < begin ? batch.offset : begin;
+                        end = batch.offset + batch.count > end ? batch.offset + batch.count : end;
+                    }
+                }
+            }
+
+            if (begin > end) {
+                begin = end;
+            }
+
+            culling.entryBegin = begin;
+            culling.entryCount = end - begin;
+            auto starts =
+                graph.Arena().TryNewArray<uint32>(culling.entryCount > 0 ? culling.entryCount : 1u);
+            auto rows = graph.Arena().TryNewArray<uint32>(
+                view.visibleRows.Size() > 0 ? view.visibleRows.Size() : 1u);
+            if (!starts || !rows) {
+                return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
+            }
+
+            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록을
+            // 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야 간추리기가
+            // 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
+            uint32 covered = 0;
+            for (const Array<InstanceBatch>* list : lists) {
+                for (const InstanceBatch& batch : *list) {
+                    covered += batch.count;
+                }
+            }
+
+            if (covered != culling.entryCount) {
+                Log::Error(LogRenderer,
+                           "Renderer view {View} instance batches are not contiguous ({Covered} of "
+                           "{Count} entries); the view is not drawn",
+                           view.view.id.slot.index, covered, culling.entryCount);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            for (uint32 index = 0; index < culling.entryCount; ++index) {
+                starts.Value()[index] = 0;
+            }
+
+            for (const Array<InstanceBatch>* list : lists) {
+                for (const InstanceBatch& batch : *list) {
+                    for (uint32 index = 0; index < batch.count; ++index) {
+                        starts.Value()[batch.offset - begin + index] = batch.offset;
+                    }
+                }
+            }
+
+            for (usize index = 0; index < view.visibleRows.Size(); ++index) {
+                const uint32 row = view.visibleRows[index];
+                const uint32 gpuRow = gpuScene->GpuRowOf(row);
+                const bool always = gpuRow == NoGpuSceneRow || renderScene->OcclusionExempt(row);
+                rows.Value()[index] = (gpuRow == NoGpuSceneRow ? 0u : gpuRow) |
+                                      (always ? InstanceCullAlwaysVisibleBit : 0u);
+            }
+
+            auto startsView = UploadUintBuffer(
+                graph, Span<const uint32>(starts.Value().Data(), culling.entryCount),
+                "InstanceBatchStarts");
+            auto rowsView = UploadUintBuffer(
+                graph, Span<const uint32>(rows.Value().Data(), view.visibleRows.Size()),
+                "InstanceCullCandidates");
+            culling.candidateCount = static_cast<uint32>(view.visibleRows.Size());
+            auto flags = CreateUintBuffer(graph, culling.candidateCount, "InstanceCullFlags");
+            if (!startsView || !rowsView || !flags) {
+                return Result<void>::Failure(!startsView ? startsView.Error()
+                                             : !rowsView ? rowsView.Error()
+                                                         : flags.Error());
+            }
+
+            culling.batchStarts = startsView.Value();
+            culling.cullCandidates = rowsView.Value();
+            culling.flags = flags.Value();
+        }
+
+        // occlusion 허용(27.5절): prepass 켬 ∧ CPU 몫(설정·이어짐·크기) ∧ 직전 HZB 있음.
+        RendererHzbHandles previousHzb;
+        for (const HzbEntry& entry : buffers.previousHzb) {
+            if (entry.view == view.view.id) {
+                previousHzb = entry.handles;
+            }
+        }
+
+        const bool occlusion = prepass && view.occlusionFromHistory && !previousHzb.IsNull();
+        // 단계 view 값(translated world → clip 네 행, 카메라 위치 상위·하위)과 투영 상수다.
+        const auto cullView = [&](const shader::ShaderFloat4x4& toClip,
+                                  const shader::ShaderFloat3& high,
+                                  const shader::ShaderFloat3& low) noexcept
+            -> Result<Span<const shader::ShaderFloat4>> {
+            auto values = graph.Arena().TryNewArray<shader::ShaderFloat4>(6);
+            if (!values) {
+                return Result<Span<const shader::ShaderFloat4>>::Failure(values.Error());
+            }
+
+            for (usize row = 0; row < 4; ++row) {
+                values.Value()[row] = shader::ShaderFloat4{toClip[row][0], toClip[row][1],
+                                                           toClip[row][2], toClip[row][3]};
+            }
+
+            values.Value()[4] = shader::ShaderFloat4{high.x, high.y, high.z, 0.0f};
+            values.Value()[5] = shader::ShaderFloat4{low.x, low.y, low.z, 0.0f};
+            return Result<Span<const shader::ShaderFloat4>>::Success(
+                Span<const shader::ShaderFloat4>(values.Value().Data(), 6));
+        };
+        const auto cullConstants = [&](const shader::ShaderFloat4x4& viewToClip, IntVec2 hzbExtent,
+                                       uint32 mips) noexcept {
+            InstanceCullConstants constants;
+            constants.counts = {0u, 0u, 1u, mips};
+            // 판정 사각형은 그 단계 HZB의 view 크기다 — 1차는 직전 renderSize지만 허용 조건이 크기
+            // 같음을 요구한다(27.5절 — Renderer occlusionFromHistory).
+            constants.sizes = {view.view.renderSize.x, view.view.renderSize.y, hzbExtent.x,
+                               hzbExtent.y};
+            constants.projection = {viewToClip[2][2], viewToClip[3][2],
+                                    viewToClip[3][3] >= 1.0f ? 1.0f : 0.0f, 0.0f};
+            return constants;
+        };
+
+        if (occlusion) {
+            // 1차(V2): 직전 HZB, 이전 변환·직전 카메라·직전 행렬(jitter 포함 — 27.3절).
+            GraphImportOptions importOptions;
+            importOptions.mipLevels = HzbMipCountFor(previousHzb.size);
+            auto previous = graph.ImportTexture(previousHzb.furthest, "HzbPrevious", importOptions);
+            auto previousView =
+                previous ? graph.CreateTextureView(previous.Value(), graphics::TextureViewDesc{})
+                         : Result<GraphTextureView>::Failure(previous.Error());
+            auto rows = cullView(view.constants.prevTranslatedWorldToClip,
+                                 view.constants.prevCameraPositionHigh,
+                                 view.constants.prevCameraPositionLow);
+            if (!previousView || !rows) {
+                return Result<void>::Failure(!previousView ? previousView.Error() : rows.Error());
+            }
+
+            if (auto added = AddInstanceCullPass(
+                    graph, instanceCulling_, culling, 1u, rows.Value(), previousView.Value(),
+                    cullConstants(view.constants.prevViewToClip, previousHzb.size,
+                                  HzbMipCountFor(previousHzb.size)));
+                !added) {
+                return added;
+            }
+        } else if (culling.candidateCount > 0) {
+            // 허용되지 않으면 모두 1차 보임이다(판정 dispatch 없이 표지를 1로 올린다).
+            auto ones = graph.Arena().TryNewArray<uint32>(culling.candidateCount);
+            if (!ones) {
+                return Result<void>::Failure(ones.Error());
+            }
+
+            for (uint32 index = 0; index < culling.candidateCount; ++index) {
+                ones.Value()[index] = 1u;
+            }
+
+            if (auto uploaded = graph.UploadBuffer(
+                    culling.flags.buffer,
+                    Span<const uint8>(reinterpret_cast<const uint8*>(ones.Value().Data()),
+                                      culling.candidateCount * sizeof(uint32)));
+                !uploaded) {
+                return uploaded;
+            }
+        }
+
+        // 그리기마다 간접 인자(27.7절): section마다 template(indexCount, firstIndex, 묶음
+        // 시작·수)을 만들고 인자 pass를 더한 뒤 그리기를 간접으로 바꾼다.
+        const auto makeIndirect = [&](DrawBatch* draws, usize count,
+                                      const InstanceList& list) noexcept -> Result<GraphBuffer> {
+            usize sections = 0;
+            for (usize index = 0; index < count; ++index) {
+                sections += draws[index].sectionCount;
+            }
+
+            auto templates = graph.Arena().TryNewArray<uint32>(
+                sections > 0 ? sections * IndirectArgsTemplateUints : 1u);
+            if (!templates) {
+                return Result<GraphBuffer>::Failure(templates.Error());
+            }
+
+            usize at = 0;
+            for (usize index = 0; index < count; ++index) {
+                const DrawBatch& draw = draws[index];
+                for (uint32 section = 0; section < draw.sectionCount; ++section) {
+                    templates.Value()[at++] = draw.sections[section].indexCount;
+                    templates.Value()[at++] = draw.sections[section].firstIndex;
+                    templates.Value()[at++] = draw.instanceOffset;
+                    templates.Value()[at++] = draw.instanceCount;
+                }
+            }
+
+            auto args = AddIndirectArgsPass(
+                graph, instanceCulling_, culling, list,
+                Span<const uint32>(templates.Value().Data(), sections * IndirectArgsTemplateUints));
+            if (!args) {
+                return args;
+            }
+
+            // 그릴 section이 있는데 인자가 없으면(항목이 없는 목록) 계약 위반이다(묶음은 늘 항목
+            // 범위 안 — 조용히 넘기지 않는다).
+            if (args.Value().IsNull() && sections > 0) {
+                Log::Error(LogRenderer,
+                           "Renderer instance culling produced no indirect arguments for {Count} "
+                           "draw sections; the view draws are not recorded",
+                           sections);
+                return Result<GraphBuffer>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            uint32 firstArg = 0;
+            for (usize index = 0; index < count; ++index) {
+                draws[index].indirect = true;
+                draws[index].indirectArgs = args.Value();
+                draws[index].firstArg = firstArg;
+                firstArg += draws[index].sectionCount;
+            }
+
+            return args;
+        };
+        const auto copyDraws = [&](Span<const DrawBatch> source) noexcept -> Result<DrawBatch*> {
+            auto copied =
+                graph.Arena().TryNewArray<DrawBatch>(source.Size() > 0 ? source.Size() : 1u);
+            if (!copied) {
+                return Result<DrawBatch*>::Failure(copied.Error());
+            }
+
+            for (usize index = 0; index < source.Size(); ++index) {
+                copied.Value()[index] = source[index];
+            }
+
+            return Result<DrawBatch*>::Success(copied.Value().Data());
+        };
+
+        // depth prepass(23.5절): 위치 전용 묶음, 그다음 머티리얼 depth 묶음(마스크·WPO·PDO)이다.
+        // list는 그 단계 간추린 목록이고 load면 앞 단계 깊이에 이어 그린다(27.4절 P2).
+        const auto addDepthPrepass = [&](const InstanceList& list,
+                                         bool load) noexcept -> Result<void> {
             GraphPassAccesses depthAccesses(graph);
             auto positionDraws =
                 recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses);
@@ -2068,39 +2448,123 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDepthDraws = made.Value();
             }
 
-            auto combined = graph.Arena().TryNewArray<DrawBatch>(positionDraws.Value().Size() +
-                                                                 materialDepthDraws.Size());
+            const usize count = positionDraws.Value().Size() + materialDepthDraws.Size();
+            auto combined = graph.Arena().TryNewArray<DrawBatch>(count > 0 ? count : 1u);
             if (!combined) {
                 return Result<void>::Failure(combined.Error());
             }
 
-            usize count = 0;
+            usize at = 0;
             for (const DrawBatch& draw : positionDraws.Value()) {
-                combined.Value()[count++] = draw;
+                combined.Value()[at++] = draw;
             }
 
             for (const DrawBatch& draw : materialDepthDraws) {
-                combined.Value()[count++] = draw;
+                combined.Value()[at++] = draw;
             }
 
+            auto args = makeIndirect(combined.Value().Data(), count, list);
+            MeshPassParameters* depthParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!args || depthParameters == nullptr) {
+                return Result<void>::Failure(!args ? args.Error() : ErrorCode::OutOfMemory);
+            }
+
+            *depthParameters = *parameters;
+            depthParameters->sceneResources.instanceIndices.view = list.listRead;
             GraphDepthTarget depthTarget;
             depthTarget.texture = depth.Value();
-            depthTarget.clearDepth = 0.0f;
+            if (load) {
+                depthTarget.depthLoad = GraphLoadAction::Load;
+            } else {
+                depthTarget.clearDepth = 0.0f;
+            }
+
             depthAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-            record.draws = Span<const DrawBatch>(combined.Value().Data(), count);
-            if (auto added = graph.AddPass(
-                    DepthPrepassName, GraphPassKind::Raster, GraphPassFlags::None, depthAccesses,
-                    [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+                .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
+            if (!args.Value().IsNull()) {
+                depthAccesses.Buffer(args.Value(), graphics::ResourceAccess::IndirectArgs);
+            }
+
+            MeshPassRecord depthRecord = record;
+            depthRecord.parameters = depthParameters;
+            depthRecord.draws = Span<const DrawBatch>(combined.Value().Data(), count);
+            if (auto added = graph.AddPass(DepthPrepassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, depthAccesses,
+                                           [depthRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, depthRecord);
+                                           });
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
+
+            return Result<void>::Success();
+        };
+
+        if (prepass) {
+            // P1: 1차 보임(occlusion이 없으면 모두)이다. 깊이를 0(reversed-Z 먼 평면)으로 지운다.
+            auto p1 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 1u,
+                                            InstanceCandidateDepthGroup, "InstanceListP1");
+            if (!p1) {
+                return Result<void>::Failure(p1.Error());
+            }
+
+            if (auto added = addDepthPrepass(p1.Value(), false); !added) {
+                return added;
+            }
+        }
+
+        GraphTexture occlusionHzb;
+        if (occlusion) {
+            // V3: 1차 깊이의 현재 HZB, 2차(V4): 1차에서 가린 후보를 현재 HZB·현재 변환으로 다시
+            // 본다.
+            auto current = buildHzb("HzbOcclusionFurthest", "HzbOcclusionClosest");
+            if (!current) {
+                return Result<void>::Failure(current.Error());
+            }
+
+            occlusionHzb = current.Value().furthest;
+            auto currentView =
+                graph.CreateTextureView(current.Value().furthest, graphics::TextureViewDesc{});
+            auto rows =
+                cullView(view.constants.translatedWorldToClip, view.constants.cameraPositionHigh,
+                         view.constants.cameraPositionLow);
+            if (!currentView || !rows) {
+                return Result<void>::Failure(!currentView ? currentView.Error() : rows.Error());
+            }
+
+            if (auto added = AddInstanceCullPass(
+                    graph, instanceCulling_, culling, 2u, rows.Value(), currentView.Value(),
+                    cullConstants(view.constants.viewToClip, current.Value().size,
+                                  current.Value().mips));
+                !added) {
+                return added;
+            }
+
+            auto p2 = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 2u,
+                                            InstanceCandidateDepthGroup, "InstanceListP2");
+            if (!p2) {
+                return Result<void>::Failure(p2.Error());
+            }
+
+            if (auto added = addDepthPrepass(p2.Value(), true); !added) {
+                return added;
+            }
+        }
+
+        // F: 1차 ∨ 2차 보임 — velocity·base pass가 읽는다(27.4절).
+        auto finalList = AddInstanceListPasses(graph, instanceCulling_, lightGrid_, culling, 3u,
+                                               InstanceCandidateFinalGroup, "InstanceListF");
+        if (!finalList) {
+            return Result<void>::Failure(finalList.Error());
         }
 
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
         output.shadowAtlas = shadowAtlas;
+        output.cullingFlags = culling.flags.buffer;
+        output.occlusion = occlusion;
+        output.occlusionHzb = occlusionHzb;
         // light grid(24.4절 RS1c2): 광원 데이터 업로드와 셀 목록 CS다(base pass가 읽는다 — RS1d).
         LightGridGraphOutput lightGridOutput;
         if (auto added =
@@ -2120,6 +2584,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                  baseAccesses, deferred);
             if (!baseDraws) {
                 return Result<void>::Failure(baseDraws.Error());
+            }
+
+            auto baseCopy = copyDraws(baseDraws.Value());
+            if (!baseCopy) {
+                return Result<void>::Failure(baseCopy.Error());
+            }
+
+            auto baseArgs =
+                makeIndirect(baseCopy.Value(), baseDraws.Value().Size(), finalList.Value());
+            if (!baseArgs) {
+                return Result<void>::Failure(baseArgs.Error());
             }
 
             graphics::TextureDesc colorDesc;
@@ -2173,18 +2648,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             *baseParameters = *parameters;
+            baseParameters->sceneResources.instanceIndices.view = finalList.Value().listRead;
             baseParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             baseParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             baseParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics);
+            if (!baseArgs.Value().IsNull()) {
+                baseAccesses.Buffer(baseArgs.Value(), graphics::ResourceAccess::IndirectArgs);
+            }
+
             MeshPassRecord baseRecord = record;
             baseRecord.parameters = baseParameters;
-            baseRecord.draws = baseDraws.Value();
+            baseRecord.draws = Span<const DrawBatch>(baseCopy.Value(), baseDraws.Value().Size());
             baseRecord.failures = baseFailures.Value();
             baseRecord.passLabel = "base pass";
             if (auto added = graph.AddPass(BasePassName, GraphPassKind::Raster,
@@ -2217,6 +2697,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(velocityDraws.Error());
             }
 
+            auto velocityCopy = copyDraws(velocityDraws.Value());
+            MeshPassParameters* velocityParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (!velocityCopy || velocityParameters == nullptr) {
+                return Result<void>::Failure(!velocityCopy ? velocityCopy.Error()
+                                                           : ErrorCode::OutOfMemory);
+            }
+
+            auto velocityArgs =
+                makeIndirect(velocityCopy.Value(), velocityDraws.Value().Size(), finalList.Value());
+            if (!velocityArgs) {
+                return Result<void>::Failure(velocityArgs.Error());
+            }
+
+            *velocityParameters = *parameters;
+            velocityParameters->sceneResources.instanceIndices.view = finalList.Value().listRead;
+
             graphics::TextureDesc velocityDesc;
             velocityDesc.width = depthDesc.width;
             velocityDesc.height = depthDesc.height;
@@ -2238,9 +2734,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             velocityAccesses.ColorTarget(colorTarget)
                 .DepthTarget(readDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+                .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
+            if (!velocityArgs.Value().IsNull()) {
+                velocityAccesses.Buffer(velocityArgs.Value(),
+                                        graphics::ResourceAccess::IndirectArgs);
+            }
+
             MeshPassRecord velocityRecord = record;
-            velocityRecord.draws = velocityDraws.Value();
+            velocityRecord.parameters = velocityParameters;
+            velocityRecord.draws =
+                Span<const DrawBatch>(velocityCopy.Value(), velocityDraws.Value().Size());
             velocityRecord.slotMap = velocityShaders_.slotMap;
             velocityRecord.resourceMap = velocityShaders_.resourceMap.Get();
             velocityRecord.failures = velocityFailures.Value();
@@ -2285,95 +2788,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // HZB: 장면 깊이(view 사각형 — prepass 또는 base pass가 쓴 것)에서 두 피라미드의 mip을
-        // 차례로 만든다(22.9.1절).
-        const IntVec2 hzbSize = HzbSizeFor(view.view.renderSize);
-        graphics::TextureDesc hzbDesc;
-        hzbDesc.width = static_cast<uint32>(hzbSize.x);
-        hzbDesc.height = static_cast<uint32>(hzbSize.y);
-        hzbDesc.mipLevels = HzbMipCountFor(hzbSize);
-        hzbDesc.format = hzb_.format;
-        hzbDesc.usage = graphics::TextureUsage::Storage;
-        auto furthest = graph.CreateTexture(hzbDesc, "HzbFurthest");
-        auto closest = graph.CreateTexture(hzbDesc, "HzbClosest");
-        auto depthRead = graph.CreateTextureView(depth.Value(), graphics::TextureViewDesc{});
-        if (!furthest || !closest || !depthRead) {
-            return Result<void>::Failure(!furthest  ? furthest.Error()
-                                         : !closest ? closest.Error()
-                                                    : depthRead.Error());
+        auto finalHzb = buildHzb("HzbFurthest", "HzbClosest");
+        if (!finalHzb) {
+            return Result<void>::Failure(finalHzb.Error());
         }
 
-        for (uint32 mip = 0; mip < hzbDesc.mipLevels; ++mip) {
-            HzbDispatch dispatch;
-            dispatch.pipeline = hzb_.pipeline;
-            dispatch.furthestSourceSlot = hzb_.furthestSourceSlot;
-            dispatch.closestSourceSlot = hzb_.closestSourceSlot;
-            dispatch.furthestSource = depthRead.Value();
-            dispatch.closestSource = depthRead.Value();
-            graphics::TextureViewDesc sourceDesc;
-            if (mip > 0) {
-                sourceDesc.firstMip = mip - 1;
-                sourceDesc.mipCount = 1;
-                auto furthestSource = graph.CreateTextureView(furthest.Value(), sourceDesc);
-                auto closestSource = graph.CreateTextureView(closest.Value(), sourceDesc);
-                if (!furthestSource || !closestSource) {
-                    return Result<void>::Failure(!furthestSource ? furthestSource.Error()
-                                                                 : closestSource.Error());
-                }
-
-                dispatch.furthestSource = furthestSource.Value();
-                dispatch.closestSource = closestSource.Value();
-            }
-
-            graphics::TextureViewDesc targetDesc;
-            targetDesc.firstMip = mip;
-            targetDesc.mipCount = 1;
-            targetDesc.access = graphics::ViewAccess::ReadWrite;
-            auto furthestTarget = graph.CreateTextureView(furthest.Value(), targetDesc);
-            auto closestTarget = graph.CreateTextureView(closest.Value(), targetDesc);
-            if (!furthestTarget || !closestTarget) {
-                return Result<void>::Failure(!furthestTarget ? furthestTarget.Error()
-                                                             : closestTarget.Error());
-            }
-
-            dispatch.furthestTarget = furthestTarget.Value();
-            dispatch.closestTarget = closestTarget.Value();
-            // 원본 사각형: mip 0은 view 사각형, mip k는 앞 mip 전체(끝은 제외).
-            if (mip == 0) {
-                dispatch.constants.sourceRect = {view.view.viewRectMin.x, view.view.viewRectMin.y,
-                                                 view.view.viewRectMin.x + view.view.renderSize.x,
-                                                 view.view.viewRectMin.y + view.view.renderSize.y};
-            } else {
-                dispatch.constants.sourceRect = {
-                    0, 0, static_cast<int32>(graphics::MipExtent(hzbDesc.width, mip - 1)),
-                    static_cast<int32>(graphics::MipExtent(hzbDesc.height, mip - 1))};
-            }
-
-            const uint32 width = graphics::MipExtent(hzbDesc.width, mip);
-            const uint32 height = graphics::MipExtent(hzbDesc.height, mip);
-            dispatch.constants.destination = {
-                width, height, graphics::TextureViewBaseMip(device.Caps().features, sourceDesc),
-                mip == 0 ? 1u : 0u};
-            dispatch.groups = GroupCountFor(width, height, HzbBuildGroupSide, HzbBuildGroupSide);
-            GraphPassAccesses hzbAccesses(graph);
-            hzbAccesses.TextureView(dispatch.furthestSource, graphics::ResourceAccess::SrvCompute);
-            if (mip > 0) {
-                hzbAccesses.TextureView(dispatch.closestSource,
-                                        graphics::ResourceAccess::SrvCompute);
-            }
-
-            hzbAccesses.TextureView(dispatch.furthestTarget, graphics::ResourceAccess::UavCompute)
-                .TextureView(dispatch.closestTarget, graphics::ResourceAccess::UavCompute);
-            if (auto added = graph.AddPass(
-                    HzbPassName, GraphPassKind::Compute, GraphPassFlags::None, hzbAccesses,
-                    [dispatch](GraphPassContext& pass) noexcept { ExecuteHzb(pass, dispatch); });
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-
-        auto furthestHandle = graph.ExportTexture(furthest.Value());
-        auto closestHandle = graph.ExportTexture(closest.Value());
+        const IntVec2 hzbSize = finalHzb.Value().size;
+        auto furthestHandle = graph.ExportTexture(finalHzb.Value().furthest);
+        auto closestHandle = graph.ExportTexture(finalHzb.Value().closest);
         if (!furthestHandle || !closestHandle) {
             return Result<void>::Failure(!furthestHandle ? furthestHandle.Error()
                                                          : closestHandle.Error());
@@ -2389,8 +2811,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return pushed;
         }
 
-        output.hzbFurthest = furthest.Value();
-        output.hzbClosest = closest.Value();
+        output.hzbFurthest = finalHzb.Value().furthest;
+        output.hzbClosest = finalHzb.Value().closest;
         if (auto pushed = outputs.TryPushBack(output); !pushed) {
             return pushed;
         }

@@ -12,11 +12,11 @@ namespace rocks::render {
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), materials_(allocator), scenes_(allocator), gpuScenes_(allocator),
-      instanceIndices_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
-      maxInstanceIndices_(desc.maxInstanceIndices), lightGrid_(desc.lightGrid),
-      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator),
-      shadowSettings_(desc.shadows), shadowAtlasMaxSize_(desc.shadows.atlasMaxSize),
-      shadows_(allocator) {
+      instanceIndices_(allocator), instanceCandidates_(allocator),
+      gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
+      lightGrid_(desc.lightGrid), maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator),
+      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {
@@ -43,6 +43,7 @@ Renderer::~Renderer() {
 Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept {
     viewCount_ = 0;
     instanceIndices_.Clear();
+    instanceCandidates_.Clear();
     sceneConstants_ = SceneConstants{};
     // 프레임 번호는 장면마다 단조 증가한다(장면을 만들거나 메시를 추가하기 전에 본다 — 실패하면
     // 아무것도 바꾸지 않는다).
@@ -125,6 +126,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
         viewCount_ = 0;
         instanceIndices_.Clear();
+        instanceCandidates_.Clear();
         shadows_.views.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
@@ -134,6 +136,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
         viewCount_ = 0;
         instanceIndices_.Clear();
+        instanceCandidates_.Clear();
         shadows_.views.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
@@ -413,6 +416,9 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         const ViewHistoryEntry* entry = FindHistory(scene.Id(), desc.id);
         result.historyReset = desc.cut || entry == nullptr || entry->sceneFrame + 1 != sceneFrame;
         const RenderView previous = result.historyReset ? result.view : entry->previous;
+        // occlusion 허용의 CPU 몫(27.5절): 직전 HZB는 직전 renderSize의 것이라 크기가 같아야 한다.
+        result.occlusionFromHistory =
+            occlusion_ && !result.historyReset && previous.renderSize == result.view.renderSize;
         FillViewConstants(result.view, previous, frame, result.constants);
         if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights);
             !gathered) {
@@ -477,15 +483,19 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         struct PassBatches {
             MeshPass pass;
             Array<InstanceBatch>* batches;
+            // 간추리기 묶음(27.4절 — depth는 P1·P2, base는 F)이다.
+            uint32 group;
         };
 
-        const PassBatches passes[] = {{MeshPass::PositionDepth, &result.batches},
-                                      {MeshPass::MaterialDepth, &result.materialDepthBatches},
-                                      {MeshPass::BasePass, &result.baseBatches}};
+        const PassBatches passes[] = {
+            {MeshPass::PositionDepth, &result.batches, InstanceCandidateDepthGroup},
+            {MeshPass::MaterialDepth, &result.materialDepthBatches, InstanceCandidateDepthGroup},
+            {MeshPass::BasePass, &result.baseBatches, InstanceCandidateFinalGroup}};
         for (const PassBatches& entry : passes) {
-            auto appended = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                                  entry.pass, maxInstanceIndices_, *allocator_,
-                                                  instanceIndices_, *entry.batches);
+            auto appended =
+                AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(), entry.pass,
+                                      maxInstanceIndices_, *allocator_, instanceIndices_,
+                                      *entry.batches, false, &instanceCandidates_, entry.group);
             if (!appended) {
                 return Result<void>::Failure(appended.Error());
             }
@@ -495,7 +505,8 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         if (!result.historyReset) {
             auto velocity = AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,
-                *allocator_, instanceIndices_, result.velocityBatches, true);
+                *allocator_, instanceIndices_, result.velocityBatches, true, &instanceCandidates_,
+                InstanceCandidateFinalGroup);
             if (!velocity) {
                 return Result<void>::Failure(velocity.Error());
             }

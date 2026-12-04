@@ -78,12 +78,7 @@ Result<void> AddDispatch(RenderGraph& graph, TraceScopeName& name,
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-// uint32 원소 elements개(최소 1)의 typed 버퍼와 읽기·쓰기 view다.
-struct UintBuffer {
-    GraphBuffer buffer;
-    GraphBufferView read;
-    GraphBufferView write;
-};
+} // namespace
 
 Result<UintBuffer> CreateUintBuffer(RenderGraph& graph, uint32 elements,
                                     const char* name) noexcept {
@@ -107,6 +102,8 @@ Result<UintBuffer> CreateUintBuffer(RenderGraph& graph, uint32 elements,
 
     return Result<UintBuffer>::Success(UintBuffer{buffer.Value(), read.Value(), write.Value()});
 }
+
+namespace {
 
 // float4 원소를 올린 읽기 전용 typed 버퍼다(비어 있으면 0 하나 — view는 0원소일 수 없다).
 Result<GraphBuffer> UploadFloat4Buffer(RenderGraph& graph, Span<const shader::ShaderFloat4> values,
@@ -215,6 +212,72 @@ Result<void> PrepareLightGridPipelines(ShaderSet& shaders, PipelineCache& cache,
     return Result<void>::Success();
 }
 
+Result<UintBuffer> AddExclusiveScanPasses(RenderGraph& graph, const LightGridPipelines& pipelines,
+                                          GraphBufferView input, uint32 count,
+                                          const char* name) noexcept {
+    // 다단계 배타 scan: values[0] = 결과, values[k] = 단계 k − 1 그룹 합의 scan.
+    UintBuffer values[MaxScanLevels];
+    uint32 sizes[MaxScanLevels] = {};
+    uint32 levels = 0;
+    uint32 size = count;
+    for (;;) {
+        if (levels == MaxScanLevels) {
+            Log::Error(LogRenderer, "Renderer prefix scan needs more than {Levels} levels",
+                       MaxScanLevels);
+            return Result<UintBuffer>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        const uint32 groups = GroupsFor(size, LightGridScanGroupSize);
+        auto output = CreateUintBuffer(graph, size, name);
+        auto sums = CreateUintBuffer(graph, groups, "LightGridScanSums");
+        if (!output || !sums) {
+            return Result<UintBuffer>::Failure(!output ? output.Error() : sums.Error());
+        }
+
+        LightGridDispatch scan;
+        scan.pipeline = pipelines.scanGroup;
+        scan.reads[0] = input;
+        scan.readCount = 1;
+        scan.writes[0] = output.Value().write;
+        scan.writes[1] = sums.Value().write;
+        scan.writeCount = 2;
+        scan.scan = true;
+        scan.scanConstants.counts = {size, 0u, 0u, 0u};
+        scan.groups = WrapGroupCount(groups);
+        if (auto added = AddDispatch(graph, LightGridScanGroupPassName, scan); !added) {
+            return Result<UintBuffer>::Failure(added.Error());
+        }
+
+        values[levels] = output.Value();
+        sizes[levels] = size;
+        ++levels;
+        if (groups == 1) {
+            break;
+        }
+
+        input = sums.Value().read;
+        size = groups;
+    }
+
+    // 위 단계부터 그룹 합의 scan을 아래 단계에 더한다.
+    for (uint32 level = levels - 1; level > 0; --level) {
+        LightGridDispatch add;
+        add.pipeline = pipelines.scanAdd;
+        add.reads[0] = values[level].read;
+        add.readCount = 1;
+        add.writes[0] = values[level - 1].write;
+        add.writeCount = 1;
+        add.scan = true;
+        add.scanConstants.counts = {sizes[level - 1], 0u, 0u, 0u};
+        add.groups = WrapGroupCount(GroupsFor(sizes[level - 1], LightGridScanGroupSize));
+        if (auto added = AddDispatch(graph, LightGridScanAddPassName, add); !added) {
+            return Result<UintBuffer>::Failure(added.Error());
+        }
+    }
+
+    return Result<UintBuffer>::Success(values[0]);
+}
+
 Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pipelines,
                                 const RenderView& view, const ViewLightGrid& grid,
                                 LightGridGraphOutput& out) noexcept {
@@ -301,65 +364,11 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
         return added;
     }
 
-    // 2. 다단계 배타 scan: values[0] = 셀 시작, values[k] = 단계 k − 1 그룹 합의 scan.
-    UintBuffer values[MaxScanLevels];
-    uint32 sizes[MaxScanLevels] = {};
-    uint32 levels = 0;
-    GraphBufferView input = counts.Value().read;
-    uint32 size = cells;
-    for (;;) {
-        if (levels == MaxScanLevels) {
-            Log::Error(LogRenderer, "Renderer light grid scan needs more than {Levels} levels",
-                       MaxScanLevels);
-            return Result<void>::Failure(ErrorCode::CapacityExceeded);
-        }
-
-        const uint32 groups = GroupsFor(size, LightGridScanGroupSize);
-        auto output = CreateUintBuffer(graph, size, "LightGridScan");
-        auto sums = CreateUintBuffer(graph, groups, "LightGridScanSums");
-        if (!output || !sums) {
-            return Result<void>::Failure(!output ? output.Error() : sums.Error());
-        }
-
-        LightGridDispatch scan;
-        scan.pipeline = pipelines.scanGroup;
-        scan.reads[0] = input;
-        scan.readCount = 1;
-        scan.writes[0] = output.Value().write;
-        scan.writes[1] = sums.Value().write;
-        scan.writeCount = 2;
-        scan.scan = true;
-        scan.scanConstants.counts = {size, 0u, 0u, 0u};
-        scan.groups = WrapGroupCount(groups);
-        if (auto added = AddDispatch(graph, LightGridScanGroupPassName, scan); !added) {
-            return added;
-        }
-
-        values[levels] = output.Value();
-        sizes[levels] = size;
-        ++levels;
-        if (groups == 1) {
-            break;
-        }
-
-        input = sums.Value().read;
-        size = groups;
-    }
-
-    // 위 단계부터 그룹 합의 scan을 아래 단계에 더한다.
-    for (uint32 level = levels - 1; level > 0; --level) {
-        LightGridDispatch add;
-        add.pipeline = pipelines.scanAdd;
-        add.reads[0] = values[level].read;
-        add.readCount = 1;
-        add.writes[0] = values[level - 1].write;
-        add.writeCount = 1;
-        add.scan = true;
-        add.scanConstants.counts = {sizes[level - 1], 0u, 0u, 0u};
-        add.groups = WrapGroupCount(GroupsFor(sizes[level - 1], LightGridScanGroupSize));
-        if (auto added = AddDispatch(graph, LightGridScanAddPassName, add); !added) {
-            return added;
-        }
+    // 2. 다단계 배타 scan(셀 시작).
+    auto offsets =
+        AddExclusiveScanPasses(graph, pipelines, counts.Value().read, cells, "LightGridScan");
+    if (!offsets) {
+        return Result<void>::Failure(offsets.Error());
     }
 
     // 3. 셀 머리와 목록.
@@ -367,7 +376,7 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
     writeDispatch.pipeline = pipelines.write;
     writeDispatch.reads[0] = cullingView;
     writeDispatch.reads[1] = counts.Value().read;
-    writeDispatch.reads[2] = values[0].read;
+    writeDispatch.reads[2] = offsets.Value().read;
     writeDispatch.readCount = 3;
     writeDispatch.writes[0] = gridBuffer.Value().write;
     writeDispatch.writeCount = 1;

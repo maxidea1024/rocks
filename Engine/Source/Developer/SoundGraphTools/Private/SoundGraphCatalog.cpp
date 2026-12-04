@@ -105,6 +105,14 @@ Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
         return GeneratedType<SoundSuperOscillatorProperties>::Id();
     }
 
+    if (type.properties == SoundDocumentProperties::StereoDelay) {
+        return GeneratedType<SoundStereoDelayProperties>::Id();
+    }
+
+    if (type.properties == SoundDocumentProperties::GrainDelay) {
+        return GeneratedType<SoundGrainDelayProperties>::Id();
+    }
+
     switch (type.role) {
     case SoundDocumentRole::Constant:
         return GeneratedType<SoundConstantProperties>::Id();

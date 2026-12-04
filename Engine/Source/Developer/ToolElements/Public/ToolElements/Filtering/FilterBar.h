@@ -1,0 +1,116 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Text/String.h>
+#include <ToolElements/Filtering/FilterBarItem.h>
+#include <UiCore/Element.h>
+
+namespace rocks::ui {
+
+class Button;
+class FilterChip;
+class MenuAnchor;
+class TextShaper;
+class WrapStack;
+
+// 켤 수 있는 필터 칩 줄이다(Docs/Design/UiToolkit 41.1절 — UE SBasicFilterBar·SFilter).
+// - 앞의 깔때기 아이콘 단추(툴팁 "Open the Add Filter Menu to add or manage filters.")는 필터
+//   목록 메뉴를 연다: 맨 위 "Reset Filters"(칩을 모두 지움 — 칩이 없으면 쓸 수 없음), 그 아래 범주
+//   묶음마다 체크 항목(고르면 칩을 더하고 켜며, 체크된 것을 고르면 칩을 지운다).
+// - 칩은 색 띠 + 이름이다. 누르면 켬·끔(꺼진 칩은 흐리다), Ctrl+누름은 모두 켬, Alt+누름은 모두 끔,
+//   두 번 누름은 이것만 켬, 가운데 단추는 지움이다.
+// - 칩 문맥 메뉴(오른쪽 단추·Shift+F10): "Filter Options"(Remove: 이름, Enable Only This: 이름),
+//   "Bulk Filter Options"(Enable All Filters, Disable All Filters, Remove All Filters, Remove All
+//   But This: 이름).
+// - 칩은 더한 순서로 받은 폭에서 줄바꿈해 놓인다. 칩 집합이나 켬이 바뀌면 onChanged다(같은 범주는
+//   OR, 다른 범주는 AND — 판정은 앱 몫, UE FFilterCategory).
+//
+// 사용 예:
+//   const FilterBarItem items[] = {{"Mesh", "Type", ThemeSlot::AccentBlue}, ...};
+//   auto bar = SharedPtr<FilterBar>::TryMake(allocator, allocator, shaper);
+//   auto built = bar.Value()->Construct({.filters = items, .onChanged = ...});
+//   if (bar.Value()->IsEnabled(0)) { ... }
+//
+// 수명: allocator·shaper는 막대보다 오래 산다. 메뉴·칩 delegate는 막대를 가리키며 막대와 함께
+// 사라진다.
+class ROCKS_TOOLELEMENTS_API FilterBar final : public Element {
+    ROCKS_UI_ELEMENT(FilterBar, Element)
+
+public:
+    struct Args {
+        // 필터 목록이다(이름·범주는 복사한다).
+        Span<const FilterBarItem> filters{};
+        // 0이면 NormalFontSize다.
+        float fontSize = 0;
+        // 칩 집합·켬이 바뀐 직후 동기로 부른다. 콜백 안에서 막대를 바꿔도 된다(다시 알린다).
+        Delegate<void()> onChanged{};
+    };
+
+    FilterBar(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
+
+    // 단추·메뉴 자리를 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 음수·비유한이면
+    // InvalidArgument, shaper가 없으면 NotReady다.
+    Result<void> Construct(Args&& args) noexcept;
+    usize FilterCount() const noexcept;
+    // 칩을 더한다(이미 있으면 켬만 바꾼다). 범위 밖은 InvalidArgument다.
+    Result<void> AddFilter(usize index, bool enabled = true) noexcept;
+    // 칩을 지운다(없으면 NotFound — 줄에서 떼지 못하면 Error 로그와 NotFound, 상태는 그대로).
+    Result<void> RemoveFilter(usize index) noexcept;
+    // 칩 켬·끔이다(칩이 없으면 NotFound).
+    Result<void> SetFilterEnabled(usize index, bool enabled) noexcept;
+    // 이 칩만 켜고 나머지는 끈다(UE EnableOnly — 칩이 없으면 NotFound).
+    Result<void> EnableOnly(usize index) noexcept;
+    void EnableAll() noexcept;
+    void DisableAll() noexcept;
+    // 칩을 모두 지운다(UE RemoveAllFilters·Reset Filters). 떼지 못한 칩은 Error 로그와 함께 남는다.
+    void RemoveAll() noexcept;
+    // 이 칩만 남긴다(UE RemoveAllButThis — 칩이 없으면 NotFound).
+    Result<void> RemoveAllBut(usize index) noexcept;
+    bool HasAnyFilters() const noexcept;
+    bool IsAdded(usize index) const noexcept;
+    bool IsEnabled(usize index) const noexcept;
+    // 시험·자동화: 추가 단추, 칩(없으면 nullptr), 칩 문맥 메뉴 자리.
+    MenuAnchor* AddButton() const noexcept;
+    Button* Chip(usize index) const noexcept;
+    MenuAnchor* ChipMenu() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+
+private:
+    struct Entry {
+        explicit Entry(Allocator& allocator) noexcept : name(allocator), category(allocator) {
+        }
+
+        String name;
+        String category;
+        ThemeSlot color = ThemeSlot::Primary;
+        SharedPtr<FilterChip> chip;
+        bool enabled = false;
+    };
+
+    Result<SharedPtr<FilterChip>> MakeChip(usize index) noexcept;
+    Result<SharedPtr<Element>> MakeAddMenu() noexcept;
+    Result<SharedPtr<Element>> MakeChipMenu() noexcept;
+    void OpenChipMenu(usize index, Vec2 chipLocal, uint32 user, FocusCause cause) noexcept;
+    // 칩을 줄에서 뗀다(떼지 못하면 Error 로그와 거짓).
+    bool DetachChip(Entry& entry) noexcept;
+    // 모든 칩의 켬을 enabled로 맞춘다(바뀐 것이 있으면 참).
+    bool SetAllEnabled(bool enabled) noexcept;
+    void ApplyChipLook(Entry& entry) noexcept;
+    void Changed() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    Array<Entry> entries_;
+    float fontSize_ = 0;
+    Delegate<void()> changed_;
+    SharedPtr<WrapStack> row_;
+    SharedPtr<MenuAnchor> addButton_;
+    SharedPtr<MenuAnchor> chipMenu_;
+    // 문맥 메뉴가 가리키는 칩 번호다.
+    usize menuChip_ = 0;
+};
+
+} // namespace rocks::ui

@@ -14,7 +14,7 @@ namespace {
 
 // pattern을 진단에 적을 이름이다(키·TextId·Invariant).
 void ReportPatternProblem(const TextNode& pattern, StringView problem, StringView name) noexcept {
-    if (pattern.interned && pattern.kind == TextKind::Localized) {
+    if (pattern.codeLiteral) {
         Log::Error(LogLocalization,
                    "Text format arguments do not match the source of '{Key}': {Problem} {Name}",
                    pattern.key.View(), problem, name);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Localization/Text.h>
+#include <Localization/TextKey.h>
 #include <Platform/Memory.h>
 
 // 코드에 쓰는 화면 문구다(Docs/Design/Localization 4장). 번역할 문구는 Loc("키", "원문"), 번역하지
@@ -16,9 +17,6 @@
 // rocks namespace 밖의 코드는 rocks::Loc을 쓰거나 함수 안에서 using rocks::Loc;을 쓴다(cpp의
 // namespace 범위 using 선언은 유니티 빌드 규칙으로 금지).
 namespace rocks {
-
-// 문구 키의 최대 byte 수다(4.3절).
-inline constexpr usize MaxTextKeyBytes = 128;
 
 // 코드 문구 원문의 최대 byte 수다(4.5절 — 실행 중 값의 상한 MaxTextSourceBytes보다 훨씬 작다).
 inline constexpr usize MaxTextLiteralBytes = 4096;

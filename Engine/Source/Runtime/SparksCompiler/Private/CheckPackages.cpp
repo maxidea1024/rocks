@@ -93,24 +93,6 @@ char ToLowerAscii(char value) noexcept {
     return detail::IsUpperAsciiLetter(value) ? static_cast<char>(value - 'A' + 'a') : value;
 }
 
-// ASCII 대소문자를 접은 byte 순서다.
-int CompareIgnoringAsciiCase(StringView left, StringView right) noexcept {
-    const usize count = left.ByteCount() < right.ByteCount() ? left.ByteCount() : right.ByteCount();
-    for (usize index = 0; index < count; ++index) {
-        const uint8 a = static_cast<uint8>(ToLowerAscii(left.Data()[index]));
-        const uint8 b = static_cast<uint8>(ToLowerAscii(right.Data()[index]));
-        if (a != b) {
-            return a < b ? -1 : 1;
-        }
-    }
-
-    if (left.ByteCount() == right.ByteCount()) {
-        return 0;
-    }
-
-    return left.ByteCount() < right.ByteCount() ? -1 : 1;
-}
-
 } // namespace
 
 CompilationChecker::CompilationChecker(Compilation& compilation,
