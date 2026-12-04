@@ -1,0 +1,36 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Object/ObjectHandle.h>
+#include <RenderData/RenderLightDesc.h>
+
+namespace rocks {
+
+class World;
+
+// 광원 컴포넌트의 장면 역할이다(Docs/Design/Renderer 24.3절 RS1b — 송신 때 정한다).
+enum class RenderLightRole : uint8 {
+    // 아직 읽지 않았다.
+    Unresolved,
+    // directional·point·spot(RenderLightDesc로 보낸다).
+    Light,
+    // sky light(장면에 하나 — 가장 최근 것).
+    Sky,
+    // RS9까지 보내지 않는다(rect).
+    Unsupported,
+    // 광원 컴포넌트가 아니거나 사라졌다.
+    Missing
+};
+
+// 컴포넌트에서 읽은 렌더 값이다.
+struct RenderLightRead {
+    RenderLightRole role = RenderLightRole::Missing;
+    render::RenderLightDesc light;
+    render::RenderSkyLightDesc sky;
+};
+
+// component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source
+// 각). 컴포넌트를 빌리는 동안 부르지 않는다.
+RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept;
+
+} // namespace rocks

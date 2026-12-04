@@ -4,10 +4,14 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Engine/Engine.h>
+#include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LightComponentBase.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+
+#include "RenderLightReader.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
 
@@ -39,7 +43,9 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), freePrimitives_(allocator),
-      instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator) {
+      instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
+      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
+      freeLightIds_(allocator), lightRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -62,17 +68,27 @@ WorldSubsystemType RenderSceneSubsystem::Type() noexcept {
 
 Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
     world_ = &world;
+    // 광원 컴포넌트의 접점이다(24.3절 — 연결이 없으면 AddLight가 null handle).
+    if (auto set = world.SetRenderLightScene(this); !set) {
+        world_ = nullptr;
+        return set;
+    }
+
     // 엔진 연결은 Initialize에서만 찾을 수 있다(조회 창 — Deinitialize에서는 닫혀 있다).
     if (auto* engine = GetEngineSubsystem<RenderSceneEngineSubsystem>(world)) {
-        return AttachConnection(engine->Connection());
+        if (auto attached = AttachConnection(engine->Connection()); !attached) {
+            (void)world.SetRenderLightScene(nullptr);
+            world_ = nullptr;
+            return attached;
+        }
     }
 
     return Result<void>::Success();
 }
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
-    (void)world;
     (void)AttachConnection(nullptr);
+    (void)world.SetRenderLightScene(nullptr);
     world_ = nullptr;
 }
 
@@ -92,6 +108,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         removes_.Clear();
         removesInFlight_ = 0;
+        ClearLights();
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
     }
@@ -130,6 +147,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
             for (usize index = 0; index < visible; ++index) {
                 (void)world_->With<StaticMeshComponent>(
                     components[index], [](StaticMeshComponent& component) noexcept {
+                        (void)component.MarkSystemStateDirty(SystemStateKind::Render);
+                    });
+                (void)world_->With<LightComponentBase>(
+                    components[index], [](LightComponentBase& component) noexcept {
                         (void)component.MarkSystemStateDirty(SystemStateKind::Render);
                     });
             }
@@ -459,7 +480,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
-    return Result<void>::Success();
+    return BuildLightChanges(arena, out);
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
@@ -490,6 +511,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
     removesInFlight_ = 0;
     defaultInFlight_ = false;
+    CommitLights(accepted);
 }
 
 uint32 RenderSceneSubsystem::LivePrimitives() const noexcept {
@@ -499,6 +521,319 @@ uint32 RenderSceneSubsystem::LivePrimitives() const noexcept {
     }
 
     return count;
+}
+
+uint32 RenderSceneSubsystem::LiveLights() const noexcept {
+    uint32 count = 0;
+    for (const Light& light : lights_) {
+        count += light.live ? 1u : 0u;
+    }
+
+    return count;
+}
+
+Result<SlotHandle> RenderSceneSubsystem::AddLight(ObjectHandle component) noexcept {
+    if (connection_ == nullptr) {
+        return Result<SlotHandle>::Success(SlotHandle{});
+    }
+
+    auto id = AllocateLightId();
+    if (!id) {
+        return Result<SlotHandle>::Failure(id.Error());
+    }
+
+    uint32 index = 0;
+    if (!freeLights_.IsEmpty()) {
+        index = freeLights_[freeLights_.Size() - 1];
+        (void)freeLights_.TryPopBack();
+    } else {
+        if (auto added = lights_.TryPushBack(Light{}); !added) {
+            (void)freeLightIds_.TryPushBack(id.Value().slot.index);
+            return Result<SlotHandle>::Failure(added.Error());
+        }
+
+        index = static_cast<uint32>(lights_.Size() - 1);
+    }
+
+    Light& light = lights_[index];
+    const uint32 generation = light.generation + 1;
+    light = Light{};
+    light.live = true;
+    light.generation = generation;
+    light.component = component;
+    light.role = static_cast<uint8>(RenderLightRole::Unresolved);
+    light.order = ++nextLightOrder_;
+    light.id = id.Value();
+    return Result<SlotHandle>::Success(SlotHandle{index, generation});
+}
+
+RenderSceneSubsystem::Light* RenderSceneSubsystem::FindLight(SlotHandle light) noexcept {
+    if (light.IsNull() || light.index >= lights_.Size()) {
+        return nullptr;
+    }
+
+    Light& entry = lights_[light.index];
+    return entry.live && entry.generation == light.generation ? &entry : nullptr;
+}
+
+void RenderSceneSubsystem::RemoveLight(SlotHandle handle) noexcept {
+    Light* light = FindLight(handle);
+    if (light == nullptr) {
+        return;
+    }
+
+    if (connection_ != nullptr && connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderScene, "A render light was removed between BuildFrame and Commit");
+    }
+
+    if (light->addSent && !lightRemoves_.TryPushBack(light->id)) {
+        // 제거를 잃으면 렌더러에 광원이 남는다 — 계약을 지킬 수 없다.
+        Log::Fatal(LogRenderScene, "Render scene could not queue a light removal");
+    }
+
+    if (light->role == static_cast<uint8>(RenderLightRole::Sky)) {
+        skyDirty_ = true;
+    }
+
+    // 광원 id index는 바로 다시 쓴다(렌더러는 제거를 추가보다 먼저 적용한다 — 24.2절).
+    (void)freeLightIds_.TryPushBack(light->id.slot.index);
+    light->live = false;
+    (void)freeLights_.TryPushBack(handle.index);
+}
+
+void RenderSceneSubsystem::MarkLightTransformDirty(SlotHandle handle) noexcept {
+    if (Light* light = FindLight(handle); light != nullptr) {
+        light->transformDirty = true;
+    }
+}
+
+void RenderSceneSubsystem::MarkLightValuesDirty(SlotHandle handle) noexcept {
+    if (Light* light = FindLight(handle); light != nullptr) {
+        light->valuesDirty = true;
+        if (light->role == static_cast<uint8>(RenderLightRole::Sky)) {
+            skyDirty_ = true;
+        }
+    }
+}
+
+Result<render::RenderLightId> RenderSceneSubsystem::AllocateLightId() noexcept {
+    uint32 index = 0;
+    if (!freeLightIds_.IsEmpty()) {
+        index = freeLightIds_[freeLightIds_.Size() - 1];
+        (void)freeLightIds_.TryPopBack();
+    } else {
+        if (lightIdGenerations_.Size() >= render::RenderIdIndexLimit) {
+            return Result<render::RenderLightId>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        if (auto pushed = lightIdGenerations_.TryPushBack(0); !pushed) {
+            return Result<render::RenderLightId>::Failure(pushed.Error());
+        }
+
+        index = static_cast<uint32>(lightIdGenerations_.Size() - 1);
+    }
+
+    const uint32 generation = ++lightIdGenerations_[index];
+    return Result<render::RenderLightId>::Success(
+        render::RenderLightId{SlotHandle{index, generation}});
+}
+
+void RenderSceneSubsystem::ResolveLights() noexcept {
+    uint32 skies = 0;
+    for (Light& light : lights_) {
+        if (!light.live) {
+            continue;
+        }
+
+        if (light.role == static_cast<uint8>(RenderLightRole::Unresolved)) {
+            const RenderLightRead read = ReadRenderLight(*world_, light.component);
+            light.role = static_cast<uint8>(read.role);
+            if (read.role == RenderLightRole::Sky) {
+                skyDirty_ = true;
+            } else if (read.role == RenderLightRole::Unsupported && !rectReported_) {
+                rectReported_ = true;
+                Log::Info(LogRenderScene,
+                          "Rect lights are not rendered yet; they are ignored by the render scene");
+            }
+        }
+
+        skies += light.role == static_cast<uint8>(RenderLightRole::Sky) ? 1u : 0u;
+    }
+
+    if (skies > 1 && !multipleSkyReported_) {
+        multipleSkyReported_ = true;
+        Log::Warning(LogRenderScene,
+                     "World has {Count} sky lights; the most recently added one is used",
+                     static_cast<uint64>(skies));
+    }
+}
+
+Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
+                                                     render::SceneChangeList& out) noexcept {
+    ResolveLights();
+    constexpr uint8 LightRole = static_cast<uint8>(RenderLightRole::Light);
+    usize addCount = 0;
+    usize updateCount = 0;
+    usize transformCount = 0;
+    for (const Light& light : lights_) {
+        if (!light.live || light.role != LightRole) {
+            continue;
+        }
+
+        addCount += light.addSent ? 0u : 1u;
+        updateCount += light.addSent && light.valuesDirty ? 1u : 0u;
+        transformCount += light.addSent && !light.valuesDirty && light.transformDirty ? 1u : 0u;
+    }
+
+    auto adds = arena.TryNewArray<render::RenderLightAdd>(addCount);
+    auto updates = arena.TryNewArray<render::RenderLightUpdate>(updateCount);
+    auto transforms = arena.TryNewArray<render::RenderLightTransform>(transformCount);
+    if (!adds || !updates || !transforms) {
+        return Result<void>::Failure(!adds      ? adds.Error()
+                                     : !updates ? updates.Error()
+                                                : transforms.Error());
+    }
+
+    usize add = 0;
+    usize update = 0;
+    usize transform = 0;
+    for (Light& light : lights_) {
+        if (!light.live || light.role != LightRole) {
+            continue;
+        }
+
+        const bool needsAdd = !light.addSent;
+        const bool needsUpdate = light.addSent && light.valuesDirty;
+        const bool needsTransform = light.addSent && !light.valuesDirty && light.transformDirty;
+        if (!needsAdd && !needsUpdate && !needsTransform) {
+            continue;
+        }
+
+        // 최종 값을 한 번 읽는다(한 프레임 여러 변경은 항목 하나 — 23.7절과 같다).
+        const RenderLightRead read = ReadRenderLight(*world_, light.component);
+        if (read.role != RenderLightRole::Light) {
+            if (!light.readReported) {
+                light.readReported = true;
+                Log::Warning(LogRenderScene,
+                             "A render light component could not be read; the light is not sent");
+            }
+
+            continue;
+        }
+
+        if (read.light.sourceLength != 0.0f && !capsuleReported_) {
+            capsuleReported_ = true;
+            Log::Info(LogRenderScene,
+                      "Light source length is not rendered yet; lights are shaded as spheres");
+        }
+
+        // dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이의 변경을 잃지
+        // 않는다).
+        if (needsAdd) {
+            adds.Value()[add++] = render::RenderLightAdd{light.id, read.light};
+            light.addInFlight = true;
+            light.valuesDirty = false;
+            light.transformDirty = false;
+        } else if (needsUpdate) {
+            // 값 교체는 전체 desc라 같은 프레임 변환도 담는다.
+            updates.Value()[update++] = render::RenderLightUpdate{light.id, read.light};
+            light.valuesInFlight = true;
+            light.transformInFlight = light.transformDirty;
+            light.valuesDirty = false;
+            light.transformDirty = false;
+        } else {
+            transforms.Value()[transform++] = render::RenderLightTransform{
+                light.id, read.light.position, read.light.direction, read.light.tangent};
+            light.transformInFlight = true;
+            light.transformDirty = false;
+        }
+    }
+
+    auto removes = CopyToArena<render::RenderLightId>(arena, lightRemoves_.View());
+    if (!removes) {
+        return Result<void>::Failure(removes.Error());
+    }
+
+    lightRemovesInFlight_ = lightRemoves_.Size();
+    out.lightAdds = Span<const render::RenderLightAdd>(adds.Value().Data(), add);
+    out.lightUpdates = Span<const render::RenderLightUpdate>(updates.Value().Data(), update);
+    out.lightTransforms =
+        Span<const render::RenderLightTransform>(transforms.Value().Data(), transform);
+    out.lightRemoves = removes.Value();
+    if (skyDirty_) {
+        // 가장 최근에 추가된 sky light다(UE FScene::SetSkyLight 쌓기). 없으면 끈다.
+        const Light* active = nullptr;
+        for (const Light& light : lights_) {
+            if (light.live && light.role == static_cast<uint8>(RenderLightRole::Sky) &&
+                (active == nullptr || light.order > active->order)) {
+                active = &light;
+            }
+        }
+
+        out.skyLightChanged = true;
+        out.skyLight = render::RenderSkyLightDesc{};
+        if (active != nullptr) {
+            const RenderLightRead read = ReadRenderLight(*world_, active->component);
+            if (read.role == RenderLightRole::Sky) {
+                out.skyLight = read.sky;
+            }
+        }
+
+        skyInFlight_ = true;
+        skyDirty_ = false;
+    }
+
+    return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
+    for (Light& light : lights_) {
+        if (accepted && light.addInFlight) {
+            light.addSent = true;
+        }
+
+        // 거부되면 실은 변경을 되돌린다(추가는 addSent가 거짓이라 다음 packet에 전체 desc로 다시).
+        if (!accepted) {
+            light.valuesDirty = light.valuesDirty || light.valuesInFlight;
+            light.transformDirty = light.transformDirty || light.transformInFlight;
+        }
+
+        light.addInFlight = false;
+        light.valuesInFlight = false;
+        light.transformInFlight = false;
+    }
+
+    if (accepted) {
+        // 실은 앞부분만 지운다(BuildChanges 뒤에 쌓인 제거는 남는다).
+        Array<render::RenderLightId> kept(allocator_);
+        for (usize index = lightRemovesInFlight_; index < lightRemoves_.Size(); ++index) {
+            (void)kept.TryPushBack(lightRemoves_[index]);
+        }
+
+        lightRemoves_ = Move(kept);
+    } else {
+        skyDirty_ = skyDirty_ || skyInFlight_;
+    }
+
+    lightRemovesInFlight_ = 0;
+    skyInFlight_ = false;
+}
+
+void RenderSceneSubsystem::ClearLights() noexcept {
+    // 연결을 떼면 장면이 사라진다 — 광원은 새 연결에서 다시 만들어진다(generation은 유지).
+    for (usize index = 0; index < lights_.Size(); ++index) {
+        if (lights_[index].live) {
+            lights_[index].live = false;
+            (void)freeLights_.TryPushBack(static_cast<uint32>(index));
+        }
+    }
+
+    lightIdGenerations_.Clear();
+    freeLightIds_.Clear();
+    lightRemoves_.Clear();
+    lightRemovesInFlight_ = 0;
+    skyDirty_ = false;
+    skyInFlight_ = false;
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {
