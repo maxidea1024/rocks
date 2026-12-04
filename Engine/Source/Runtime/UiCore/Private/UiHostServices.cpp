@@ -160,6 +160,14 @@ Result<void> UiHostServices::SetStyles(SharedPtr<StyleRegistry> registry,
     return Result<void>::Success();
 }
 
+void UiHostServices::NoteInputPathChanged() const noexcept {
+    ++inputPathRevision_;
+}
+
+uint64 UiHostServices::InputPathRevision() const noexcept {
+    return inputPathRevision_;
+}
+
 uint64 UiHostServices::StyleRevision() const noexcept {
     return styleChanges_ + (registry_ ? registry_->Revision() : 0);
 }
