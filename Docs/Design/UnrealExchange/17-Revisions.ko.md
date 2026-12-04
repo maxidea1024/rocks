@@ -55,3 +55,4 @@
 - 개정 53(2026-12-04): Substrate 한도 초과를 경고에서 임포트 실패(`SubstrateLimitExceeded` / `Unsupported`)로 바꿨다(8.8절 9번 4 — Rocks 번역이 MaterialSystem LS1a로 한도를 오류로 낸다). UXR13 충족(MaterialSystem 개정 81·82 — 핀 표시 이름이 UE GetInputName과 같아졌다, 번호·접미 별칭은 유지).
 - 개정 54(2026-12-04): UX4b1b3b2 착수 세부 — 머티리얼 임포트의 검증 번역(원본을 모아 대상마다 TranslateMaterial, 오류면 쿠킹과 같은 코드 `MaterialTranslationFailed` — 함수 호출 안 Substrate 셈을 대신한다)과 8번 함수 쪽 값 맞춤(`functionParameters` — UE 순회 첫 값).
 - 개정 55(2026-12-04): UX4b1b3b2 리뷰 반영 — 그룹 충돌 경고를 첫 값 기준으로, 텍스처 되돌리기 실패 경고, 함수끼리 충돌, 비트 비교, 실패한 호출 값 버림, 자리 모으기는 노드 순서 한 번(인스턴스 출력 순서 복원), 검증 번역의 한계 기록.
+- 개정 56(2026-12-04): UX4b2 착수 세부(8.7절 14번) — 머티리얼 인스턴스 임포터, 사슬 끝 Material 닫힘 자리로 override 키 펼치기(공용 변환), static 위치, trait override 표, 물리 재질, 그 밖의 키 표. 레이어는 MS7a 뒤.

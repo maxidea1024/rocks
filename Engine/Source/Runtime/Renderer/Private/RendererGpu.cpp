@@ -449,6 +449,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     velocityShaders_ = Move(velocity);
     pipelines_.Clear();
     hzb_ = HzbPipeline{};
+    lightGrid_ = LightGridPipelines{};
     if (project_ == nullptr) {
         Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
                                "depth passes are not drawn");
@@ -553,6 +554,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     pipelines_.Clear();
     meshStates_.Clear();
     hzb_ = HzbPipeline{};
+    lightGrid_ = LightGridPipelines{};
     shaders_ = nullptr;
     project_ = nullptr;
 }
@@ -1224,6 +1226,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return prepared;
     }
 
+    if (auto prepared = PrepareLightGridPipelines(*shaders_, cache, lightGrid_); !prepared) {
+        return prepared;
+    }
+
     SceneBuffers& buffers = *found;
     const Span<const RenderViewResult> frameViews = renderer_->Views();
     // 직전 HZB: 이번 프레임에도 있고 이어지며(historyReset 아님) 크기가 같고 handle이 Ready인(직전
@@ -1710,6 +1716,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
+        // light grid(24.4절 RS1c2): 광원 데이터 업로드와 셀 목록 CS다(base pass가 읽는다 — RS1d).
+        LightGridGraphOutput lightGridOutput;
+        if (auto added =
+                AddLightGridPasses(graph, lightGrid_, view.view, view.lightGrid, lightGridOutput);
+            !added) {
+            return added;
+        }
+
+        output.lightData = lightGridOutput.lightData;
+        output.lightGrid = lightGridOutput.grid;
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
         // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
         const auto addBasePass = [&]() noexcept -> Result<void> {

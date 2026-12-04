@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/LightGridGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -92,6 +93,9 @@ struct RendererSceneOutput {
     GraphTexture hzbFurthest;
     GraphTexture hzbClosest;
     GraphTexture sceneColor;
+    // GPU 광원 데이터와 light grid 버퍼(24.4절 RS1c2 — LightGridGraphOutput)다.
+    GraphBuffer lightData{};
+    GraphBuffer lightGrid{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -376,6 +380,8 @@ private:
     RenderHandle defaultStream_;
     uint32 defaultStreamVertices_ = 0;
     HzbPipeline hzb_;
+    // light grid CS 파이프라인(첫 AddScenePasses가 만든다 — 24.4절 RS1c2)이다.
+    LightGridPipelines lightGrid_;
 };
 
 } // namespace rocks::render

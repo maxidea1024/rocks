@@ -151,6 +151,36 @@ struct alignas(16) HzbBuildConstants {
     shader::ShaderUint4 destination;
 };
 
+// light grid 셀 판정 CS(개수·쓰기)의 dispatch별 상수다(96 byte, Renderer 24.4절 RS1c2 — 생성 HLSL
+// /Engine/Generated/RendererShaders/LightGridConstants.rsh, 셰이더는 LightGrid.<멤버>로 읽는다).
+//
+// 사용 예:
+//   render::LightGridConstants constants;
+//   constants.gridSize = {layout.sizeX, layout.sizeY, layout.sizeZ, layout.pixelSize};
+ROCKS_SHADER_PARAMETERS(Name = "LightGrid", RootConstants)
+struct alignas(16) LightGridConstants {
+    // 셀 수 x·y·z와 pixel size다.
+    shader::ShaderUint4 gridSize;
+    // Z 분포 b·o·s(slice = log2(z·b + o)·s)와 near(cm)다.
+    shader::ShaderFloat4 zParams;
+    // 셀 bounds 투영 계수 x축 a·b·c·d와 y축 같은 넷이다(view x = ndc·(z·a + b) + (z·c + d) —
+    // LightGridProjectionOf).
+    shader::ShaderFloat4 projectionX;
+    shader::ShaderFloat4 projectionY;
+    // 타일 ndc 크기 x(2·pixel/폭)·y(−2·pixel/높이), 마지막 단 깊이(cm), 예약 0이다.
+    shader::ShaderFloat4 tile;
+    // local 광원 수, 목록 용량, 셀 수, 예약 0이다.
+    shader::ShaderUint4 counts;
+};
+
+// light grid 다단계 scan CS(그룹 prefix·그룹 합 더하기)의 dispatch별 상수다(16 byte, 24.4절 RS1c2 —
+// 셰이더는 LightGridScan.<멤버>로 읽는다).
+ROCKS_SHADER_PARAMETERS(Name = "LightGridScan", RootConstants)
+struct alignas(16) LightGridScanConstants {
+    // 이 단계의 원소 수와 예약 0 셋이다.
+    shader::ShaderUint4 counts;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {

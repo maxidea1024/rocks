@@ -157,6 +157,25 @@ bool LightGridOverlapsLight(const LightGridCellBounds& cell, const LightGridLigh
     return !(distance > extentRadius - margin);
 }
 
+LightGridProjection LightGridProjectionOf(const RenderView& view) noexcept {
+    // 행 벡터: clip.x = x·P00 + z·P20 + P30, clip.w = z·P23 + P33 → x = (ndc·w − z·P20 − P30)/P00.
+    const Mat4d& p = view.viewToClip;
+    const auto axis = [&p](int index) noexcept {
+        const double scale = 1.0 / p.At(index, index);
+        LightGridAxisProjection out;
+        out.a = p.At(2, 3) * scale;
+        out.b = p.At(3, 3) * scale;
+        out.c = -p.At(2, index) * scale;
+        out.d = -p.At(3, index) * scale;
+        return out;
+    };
+
+    LightGridProjection projection;
+    projection.x = axis(0);
+    projection.y = axis(1);
+    return projection;
+}
+
 void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocation,
                           shader::ShaderFloat4* out) noexcept {
     const bool local = desc.kind != RenderLightKind::Directional;
@@ -184,18 +203,32 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     out.localCulling.Clear();
     out.localLights.Clear();
     out.directionalCount = static_cast<uint32>(lights.directional.Size());
-    out.localCount = static_cast<uint32>(lights.local.Size());
-    const usize total = lights.directional.Size() + lights.local.Size();
+    // local 상한: 광원 데이터(×6)·판정 데이터(×2)가 장치 typed buffer 안이고, 셀 × local 합이 2³²
+    // 미만이다(셀 수는 pixel size 올림 전 최대 — 보수적). 넘으면 뒤를 자른다(24.4절).
+    const uint64 maxCells =
+        static_cast<uint64>(
+            DivideRoundUp(static_cast<uint32>(view.renderSize.x), settings.pixelSize)) *
+        DivideRoundUp(static_cast<uint32>(view.renderSize.y), settings.pixelSize) * settings.sizeZ;
+    const uint64 dataLimit = texelBufferElements / ForwardLightFloat4Count;
+    const uint64 byData = dataLimit > out.directionalCount ? dataLimit - out.directionalCount : 0;
+    const uint64 byCulling = texelBufferElements / LightCullingFloat4Count;
+    const uint64 byList = maxCells > 0 ? (uint64{1} << 32) / maxCells - 1 : byCulling;
+    uint64 maxLocal = byData < byCulling ? byData : byCulling;
+    maxLocal = byList < maxLocal ? byList : maxLocal;
+    const usize localTotal = lights.local.Size();
+    const usize kept = localTotal > maxLocal ? static_cast<usize>(maxLocal) : localTotal;
+    out.droppedLocal = static_cast<uint32>(localTotal - kept);
+    out.localCount = static_cast<uint32>(kept);
+    const usize total = lights.directional.Size() + kept;
     if (auto resized = out.forwardLightData.TryResize(total * ForwardLightFloat4Count); !resized) {
         return resized;
     }
 
-    if (auto resized = out.localCulling.TryResize(lights.local.Size() * LightCullingFloat4Count);
-        !resized) {
+    if (auto resized = out.localCulling.TryResize(kept * LightCullingFloat4Count); !resized) {
         return resized;
     }
 
-    if (auto resized = out.localLights.TryResize(lights.local.Size()); !resized) {
+    if (auto resized = out.localLights.TryResize(kept); !resized) {
         return resized;
     }
 
@@ -207,7 +240,7 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
 
     // 판정 데이터와 가장 먼 광원(UE FurthestLight — 하한 1000, view z + 반경의 최대)이다.
     double furthest = LightGridFurthestLightMinimum;
-    for (usize index = 0; index < lights.local.Size(); ++index) {
+    for (usize index = 0; index < kept; ++index) {
         const RenderLightDesc& desc = table.Desc(lights.local[index]);
         PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count]);
@@ -244,15 +277,34 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
     }
 
     LightGridLayout& layout = out.layout;
-    layout.pixelSize = settings.pixelSize;
-    layout.sizeX = DivideRoundUp(static_cast<uint32>(view.renderSize.x), settings.pixelSize);
-    layout.sizeY = DivideRoundUp(static_cast<uint32>(view.renderSize.y), settings.pixelSize);
+    // 머리(2·셀) + 셀당 최소 1이 장치 상한 안에 들도록 pixel size를 올린다(24.4절 RS1c2).
+    const uint32 width = static_cast<uint32>(view.renderSize.x);
+    const uint32 height = static_cast<uint32>(view.renderSize.y);
+    uint32 pixelSize = settings.pixelSize;
+    out.pixelSizeRaised = false;
+    uint64 cells = 0;
+    for (;;) {
+        cells = static_cast<uint64>(DivideRoundUp(width, pixelSize)) *
+                DivideRoundUp(height, pixelSize) * settings.sizeZ;
+        if (cells * (LightGridHeaderUints + 1) <= texelBufferElements ||
+            (pixelSize >= width && pixelSize >= height)) {
+            break;
+        }
+
+        pixelSize *= 2;
+        out.pixelSizeRaised = true;
+    }
+
+    layout.pixelSize = pixelSize;
+    layout.sizeX = DivideRoundUp(width, pixelSize);
+    layout.sizeY = DivideRoundUp(height, pixelSize);
     layout.sizeZ = settings.sizeZ;
     layout.nearPlane = view.nearPlane;
     layout.zParams = CalculateLightGridZParams(view.nearPlane, farPlane, settings.sizeZ);
-    const uint64 wanted = static_cast<uint64>(layout.CellCount()) * settings.maxLightsPerCell;
-    layout.listCapacity =
-        static_cast<uint32>(wanted < texelBufferElements ? wanted : texelBufferElements);
+    const uint64 headers = cells * LightGridHeaderUints;
+    const uint64 room = texelBufferElements > headers ? texelBufferElements - headers : 0;
+    const uint64 wanted = cells * settings.maxLightsPerCell;
+    layout.listCapacity = static_cast<uint32>(wanted < room ? wanted : room);
     return Result<void>::Success();
 }
 
