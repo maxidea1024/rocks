@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 41 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7 구현(EI2f8–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 42 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a 구현(EI2f8a2–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 42(2026-12-04): EI2f8a 구현(12절 — 수학 미러·Soft 스크립트 필드).
 - 개정 41(2026-12-04): EI2f8 설계(12절 — f8a–f8e 나눔, f8a 수학 미러·Soft 스크립트 필드, 리뷰 반영: Optional 필드 f8a2, 같은 묶음 Soft 대상, 인라인 준비, Color 줄임 진단, verifier 구조 판정, NeedsInit 0 값 구간).
 - 개정 40(2026-12-04): EI2f7 계산 속성 구현(12절 — 형식 10, host 묶기·GETF·SETF, CallNative 인자·결과 공용화).
 - 개정 39(2026-12-04): EI2f7 계산 속성 설계(12절 — 형식 10 REFS getter·setter ID, 리뷰 반영: 계산 속성 명시, B31 모양·같은 클래스·ValueType 대조, setter OOM, 파괴 지연·가상 접근자·파생·Changed).
@@ -395,3 +396,9 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - **그 밖:** FieldFlags·Notify·Transient·SaveGame·ReadOnly는 10절 그대로. 레코드 대조(EI2d3 탐침)·그래프 왕복·raw load(클래스 기본값 레코드)는 새 형식도 같은 경로를 탄다.
   - **NeedsInit의 0 값 구간:** 캡처가 없는 클래스(NeedsInit)는 attach가 저장소를 0으로 채운다. 수학 필드면 `quat`(0, 0, 0, 0)·`Transform`(회전 0·scale 0)처럼 엔진이 보면 무효인 값이다. 이 값이 엔진에 보이는 구간은 attach와 `Initialize`(RunInit — EI3가 생성 직후 OnConstruct 앞에서 부른다) 사이뿐이다: 새 spawn의 생성 트랜잭션 안 decode·override는 그 값을 덮고(로드는 저장 값), 레코드 대조 탐침은 NeedsInit을 대조하지 않으며, raw load는 Unsupported다(ExternalDefaults). 그 구간에 엔진이 그 필드를 읽는 것(생성 hook 안의 C++ 읽기)은 f5e `string` 불변식과 같은 알려진 구간으로 둔다 — Initialize가 바로 이어 덮는다.
   - **f8a 시험:** 수학 일곱·Soft 필드를 가진 Sparks 클래스 등록(엔진 필드 형식·대상), 캡처 초기값의 엔진 읽기(raw·게시), 엔진 경로 쓰기 → VM 읽기(통지), VM 쓰기 → Flush → 엔진 읽기, 수학 잎 경로(`Spot.x` — 상자 진입), 비유한 성분 거부(값 유지), `Color` 줄임과 범위 밖 쓰기의 Flush 경고·load 실패 문구, `Transform`(블록)과 4 slot(인라인) 준비, 경로 있는 Soft 거부, Soft 대상 0·미등록 엔진 타입 거부, 같은 묶음 Sparks 클래스 대상 Soft, 그래프 저장·로드 왕복, 수학 필드의 차이 저장(같은 값 생략, Transform 멤버 단위 차이), 레코드 대조 통과, verifier: Soft 아닌 Scalar 필드의 targetId 거부(SparksStableIdTests). f8a2 시험은 그 단계에서 정한다(단일 값·문자열·수학 내부 Optional — 없음·있음 왕복, 엔진 경로 Emplace·Reset).
+- **EI2f8a 구현(개정 42):**
+  - ScriptClasses.cpp: `MathFieldMirror`(타입 표기 → double 판 미러), `IsSoftFieldType`, `PreparedSlot`(count·`owned` — Buf 버퍼 또는 Transform 블록, 4 slot 인라인 `values`), `LoadMath`·`PrepareMath`·`MathOpsOf<T>`, Soft `Load`·`Prepare`(경로 거부), Commit·Discard의 다중 slot 교환·블록 반환, `WarnUnstorable`(FlushFieldWrites가 부른다). ScriptMath `MathMirror::fromBox`·`toBox`. `ScriptHost::AssetSlots`·`AssetOfSlots`를 public으로(객체 밖 연산이 같은 한 쌍을 쓴다).
+  - 구현 중 정한 것: struct 형식 객체 밖 필드는 함수표에 `valueNativeType`(상자 native 키)을 실어야 등록이 struct 대상의 native 형식을 대조한다(비우면 InvalidArgument) — 상속 필드를 다시 실을 때도 싣는다. 비 Optional `Soft<T>`(2 slot — null 없음) 필드는 EI5다(기본값이 필수이고 그 기본값이 EI5 `Asset` 리터럴 — 그때 Scalar 2 slot 대응: 엔진 null 쓰기는 원인 로그 뒤 InvalidArgument, load는 에셋만, 컴파일러 `targetId`·verifier `targeted`를 Scalar 2 slot·`Soft<…>` 표기까지 넓힌다). 등록 거부 문구에 싣는다. 리뷰 반영: Flush 미리 경고는 instance가 없으면 건너뛰고 로그 없는 판정(`SlotsFitEngine`)을 쓴다, `MathOpsFor`는 일곱 형식을 명시 비교하고 그 밖은 계약 위반 Fatal(조용히 Transform으로 보내지 않는다). 시험 로그 수집(ScriptRuntimeTestSupport)이 "ScriptRuntime" 범주도 받는다.
+  - 컴파일러 BcClasses.cpp: `Soft<T>?` 필드(Scalar 3 slot, 일반형 기호 `Soft`)의 `targetId` = T의 TypeId. verifier: `targetId`는 객체 필드와 `Soft<…>?` Scalar 3 slot 필드에만.
+  - 시험: ScriptFieldTypeTests(`MathAndSoftFields` — 일곱 수학·두 Soft 필드 등록 형식·대상, 같은 묶음 뒤 클래스 대상 Soft, 파생 Sparks 클래스의 상속 수학 필드, 캡처 잎 읽기, 인라인·블록 잎 쓰기, NaN 거부, VM 쓰기 → 엔진 읽기, Color 줄임과 범위 밖의 Flush 경고·load 실패 문구, Soft 왕복·경로 거부, 그래프 왕복, 차이 저장의 Atomic 통째·Transform 멤버 단위; `RefusesUnregisteredSoftTarget`), SparksStableIdTests(Soft 필드 `targetId` 싣기·왕복).
+  - 남은 시험: Soft 대상 0(발급 대기) 등록 거부, Transform 블록 준비의 할당 실패가 아무것도 남기지 않음(NFail allocator), 엔진 경로로 Color 넓힘 뒤 VM 읽기 정밀도, VM 진입 안에서 회수된 객체의 Flush 미리 경고 건너뜀.

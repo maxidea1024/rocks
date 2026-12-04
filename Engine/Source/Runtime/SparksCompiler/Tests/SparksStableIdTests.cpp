@@ -26,6 +26,7 @@ constexpr StringView EngineSchema =
   { "name": "Heft", "computed": true, "getter": "5a7e0000000000000000000000000302", "setter": "5a7e0000000000000000000000000303", "type": "float64", "access": "readWrite" },
   { "name": "Tally", "computed": true, "getter": "5a7e0000000000000000000000000304", "type": "int32", "access": "read" } ] },
 { "name": "World", "id": "5a7e0000000000000000000000000006", "kind": "object" },
+{ "name": "Pack", "id": "5a7e0000000000000000000000000008", "kind": "asset" },
 { "name": "Usable", "id": "5a7e0000000000000000000000000007", "kind": "interface", "functions": [ { "name": "Use", "id": "5a7e0000000000000000000000000701" } ] }
 ] })";
 
@@ -251,17 +252,23 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         REQUIRE(fixture.Build(R"(class Keeper : ScriptableComponent {
     var Partner: Actor?;
     var Count = 1;
+    var Gem: Soft<Pack>?;
 }
 )"));
         const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
         REQUIRE(module);
         const BytecodeClass& keeper = module->classes[0];
-        REQUIRE(keeper.fieldCount == 2);
+        REQUIRE(keeper.fieldCount == 3);
         const BytecodeTypeField& partner = module->classFields[keeper.firstField];
         const BytecodeTypeField& count = module->classFields[keeper.firstField + 1];
+        const BytecodeTypeField& gem = module->classFields[keeper.firstField + 2];
         CHECK(partner.targetId.high == 0x5a7e000000000000ull);
         CHECK(partner.targetId.low == 0x1);
         CHECK(count.targetId.IsZero());
+        // `Soft<T>?` 필드(Scalar 3 slot)도 대상 TypeId를 싣는다(ScriptRuntime 12절 EI2f8a).
+        CHECK(gem.slots == 3);
+        CHECK(gem.targetId.high == 0x5a7e000000000000ull);
+        CHECK(gem.targetId.low == 0x8);
 
         Array<uint8> bytes(allocator);
         REQUIRE(WriteBytecodeFile(*module, bytes));
@@ -269,6 +276,7 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         BytecodeRejection rejection;
         REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
         CHECK(read.classFields[read.classes[0].firstField].targetId.low == 0x1);
+        CHECK(read.classFields[read.classes[0].firstField + 2].targetId.low == 0x8);
 
         const auto rejects = [&](BytecodeModule& changed) noexcept {
             Array<uint8> again(allocator);
