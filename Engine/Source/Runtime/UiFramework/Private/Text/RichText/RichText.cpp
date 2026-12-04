@@ -48,7 +48,7 @@ RichText::~RichText() noexcept {
 }
 
 RichText::LinkRecord::LinkRecord(Allocator& allocator) noexcept
-    : data(allocator), fields(allocator) {
+    : data(allocator), fields(allocator), text(allocator) {
 }
 
 Result<void> RichText::Initialize(const TextStyle& style) noexcept {
@@ -586,6 +586,46 @@ Result<void> RichText::Rebuild() noexcept {
         }
     }
 
+    // 접근 글자: 객체 자리를 alt로 바꾼 원문이다. 레이블을 바꾸기 전에 만든다(할당 실패면 레이블·
+    // 링크가 앞 마크업 그대로 남는다).
+    String accessible(allocator_);
+    usize copied = 0;
+    for (const ObjectRecord& object : objects) {
+        auto appended = accessible.TryAppend(plain.View().SliceBytes(copied, object.byte - copied));
+        if (appended) {
+            appended =
+                accessible.TryAppend(altText.View().SliceBytes(object.altOffset, object.altLength));
+        }
+
+        if (!appended) {
+            return appended;
+        }
+
+        copied = object.byte + RichTextObjectText.ByteCount();
+    }
+
+    if (auto appended = accessible.TryAppend(
+            plain.View().SliceBytes(copied, plain.View().ByteCount() - copied));
+        !appended) {
+        return appended;
+    }
+
+    // 링크 접근 글자: 링크가 가장 안쪽인 구간의 원문이다(객체는 alt — 27.7절).
+    usize segmentBegin = 0;
+    for (const Segment& segment : segments) {
+        if (segment.link < links.Size()) {
+            const StringView part =
+                segment.object ? altText.View().SliceBytes(objects[segment.index].altOffset,
+                                                           objects[segment.index].altLength)
+                               : plain.View().SliceBytes(segmentBegin, segment.end - segmentBegin);
+            if (auto appended = links[segment.link].text.TryAppend(part); !appended) {
+                return appended;
+            }
+        }
+
+        segmentBegin = segment.end;
+    }
+
     Result<void> shaped = Result<void>::Success();
     if (plain.View().IsEmpty()) {
         auto height = shaper_->MeasureLineHeight(allocator_, style_.font.size);
@@ -686,29 +726,6 @@ Result<void> RichText::Rebuild() noexcept {
 
     if (auto decorated = label_->SetDecorations(decorations.View()); !decorated) {
         return decorated;
-    }
-
-    // 접근 글자: 객체 자리를 alt로 바꾼 원문이다.
-    String accessible(allocator_);
-    usize copied = 0;
-    for (const ObjectRecord& object : objects) {
-        auto appended = accessible.TryAppend(plain.View().SliceBytes(copied, object.byte - copied));
-        if (appended) {
-            appended =
-                accessible.TryAppend(altText.View().SliceBytes(object.altOffset, object.altLength));
-        }
-
-        if (!appended) {
-            return appended;
-        }
-
-        copied = object.byte + RichTextObjectText.ByteCount();
-    }
-
-    if (auto appended = accessible.TryAppend(
-            plain.View().SliceBytes(copied, plain.View().ByteCount() - copied));
-        !appended) {
-        return appended;
     }
 
     // 자식 교체: 앞 인라인 Element·링크 초점 자식을 떼고 새 것을 붙인다(순서: 레이블 → 인라인

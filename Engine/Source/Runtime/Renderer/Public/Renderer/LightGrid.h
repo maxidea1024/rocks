@@ -24,6 +24,10 @@ struct ViewLights;
 
 // GPU 광원 데이터의 광원당 float4 수다(24.4절 표).
 inline constexpr uint32 ForwardLightFloat4Count = 6;
+// grid 버퍼(R32Uint)의 셀 머리 uint 수(시작, 개수 | 넘침 bit)와 넘침 bit다(24.4절 RS1c2 — 머리
+// 2·셀 수 뒤에 index 목록).
+inline constexpr uint32 LightGridHeaderUints = 2;
+inline constexpr uint32 LightGridOverflowBit = 1u << 31;
 // 판정용 local 광원 데이터의 광원당 float4 수다((view 위치, 반경), (원뿔 축, tan)).
 inline constexpr uint32 LightCullingFloat4Count = 2;
 // GPU 광원 데이터 칸 2의 w는 정수 값 float(종류 + 이 배수 × lighting channel 비트)다 — 셰이더가
@@ -78,8 +82,13 @@ struct LightGridLayout {
     uint32 pixelSize = LightGridDefaultPixelSize;
     LightGridZParams zParams;
     double nearPlane = 0.0;
-    // 목록 용량(셀 index 총 수)이다.
+    // 목록 용량(셀 index 총 수 — grid 버퍼에서 머리 뒤)이다.
     uint32 listCapacity = 0;
+
+    // grid 버퍼 원소 수(머리 + 목록)다.
+    uint32 GridElements() const noexcept {
+        return CellCount() * LightGridHeaderUints + listCapacity;
+    }
 
     uint32 CellCount() const noexcept {
         return sizeX * sizeY * sizeZ;
@@ -143,18 +152,41 @@ struct ViewLightGrid {
     Array<LightGridLight> localLights;
     uint32 directionalCount = 0;
     uint32 localCount = 0;
+    // 장치 상한에 맞추려 pixel size를 올렸는가다(렌더러가 Warning 한 번).
+    bool pixelSizeRaised = false;
+    // 장치 typed buffer·셀 목록 2³² 상한으로 잘라낸 local 광원 수다(렌더러가 Warning 한 번
+    // — 24.4절).
+    uint32 droppedLocal = 0;
     // 가장 먼 광원 view 깊이(cm — z + 반경의 최대, 하한 LightGridFurthestLightMinimum)다.
     double furthestLight = LightGridFurthestLightMinimum;
 };
 
 // view의 light grid 입력을 만든다(24.4절): 광원 데이터 묶기(directional 먼저), 판정 데이터, 먼
-// 평면과 Z 분포, 셀 크기, 목록 용량 = min(셀 수 × maxLightsPerCell, texelBufferElements). out을
-// 비우고 채운다. 오류: 할당 실패.
+// 평면과 Z 분포, 셀 크기, 목록 용량 = min(셀 수 × maxLightsPerCell, texelBufferElements − 2·셀 수).
+// 3·셀 수가 상한을 넘으면 pixel size를 두 배씩 올린다(pixelSizeRaised). out을 비우고 채운다. 오류:
+// 할당 실패.
 ROCKS_RENDERER_API Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,
                                                    const RenderLightTable& table,
                                                    const LightGridSettings& settings,
                                                    uint32 texelBufferElements,
                                                    ViewLightGrid& out) noexcept;
+
+// GPU 셀 bounds 투영 계수다(24.4절 — 축마다 view = ndc·(z·a + b) + (z·c + d), 행 벡터 viewToClip
+// P에서 a = P23/P00, b = P33/P00, c = −P20/P00, d = −P30/P00, y는 P11·P21·P31).
+// off-center·jitter·직교 이동 항을 담는다(x·y 섞임 항이 없다는 전제).
+struct LightGridAxisProjection {
+    double a = 0.0;
+    double b = 0.0;
+    double c = 0.0;
+    double d = 0.0;
+};
+
+struct LightGridProjection {
+    LightGridAxisProjection x;
+    LightGridAxisProjection y;
+};
+
+ROCKS_RENDERER_API LightGridProjection LightGridProjectionOf(const RenderView& view) noexcept;
 
 // GPU 광원 데이터 한 광원(ForwardLightFloat4Count개)을 묶는다(24.4절 표 — 위치는 카메라 상대).
 ROCKS_RENDERER_API void PackForwardLightData(const RenderLightDesc& desc,

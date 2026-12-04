@@ -109,7 +109,6 @@ public:
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
     Result<SharedPtr<TextLabel>> MakeLabel(StringView text, float fontSize) noexcept;
-    Result<SharedPtr<Element>> MakeTextToolTip(StringView text) noexcept;
     Result<SharedPtr<Image>> MakeIcon(VectorImageKey icon) noexcept;
     Result<SharedPtr<MenuAnchor>> MakeHiddenAnchor() noexcept;
     Result<void> BuildCombo() noexcept;

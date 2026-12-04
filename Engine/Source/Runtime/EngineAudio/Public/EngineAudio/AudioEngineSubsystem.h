@@ -197,6 +197,17 @@ public:
     Result<void> SetTimeParameter(PlaybackHandle handle, StringView name, double seconds) noexcept;
     Result<void> TriggerParameter(PlaybackHandle handle, StringView name) noexcept;
 
+    // SoundGraph 재생 교체다(3.57.10절). 도는 재생의 그래프를 sound의 그래프로 바꾸고 fadeSeconds
+    // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
+    // 파라미터는 같은 이름·타입이 새 그래프에 있으면 다시 적용하고 trigger는 다시 내지 않는다.
+    // voice가 없는(가상·시작 전) 재생은 다음 인스턴스부터 새 그래프다. 다른 사운드 값(volume·감쇠
+    // 등)은 그대로다. 끝난 재생은 아무 일도 하지 않는다. 제어 쪽에서 새 인스턴스를 만들지 못하거나
+    // 앞 교체가 끝나지 않았으면 옛 그래프를 두고 Warning·graphReplaceFailures다. 오류: 잘못된
+    // handle· 그래프 재생이 아님·sound가 그래프가 아님·출력 채널이 다름·범위 밖 fade(음수·비유한·
+    // MaxGraphReplaceFadeSeconds 초과) InvalidArgument, 할당 실패.
+    Result<void> ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
+                              float fadeSeconds) noexcept;
+
     // 신호 버스(Docs/Design/AudioSystem 3.54.4절)다. 대상은 SignalBus·SignalBusSound 에셋의
     // Target()(키·채널)이다. 다음 프레임 끝 묶음에 실린다.
     // - StartSignalBus: 버스를 수동으로 켠다(UE UAudioBusSubsystem::StartAudioBus). send·원본
@@ -292,6 +303,8 @@ public:
     Result<void> DescribeBuses(StringBuilderBase& out) const noexcept;
     // 신호 버스 통계와 수동으로 켠 버스 키다(콘솔 audio.signalbuses — 3.54.4절).
     Result<void> DescribeSignalBuses(StringBuilderBase& out) const noexcept;
+    // SoundGraph 통계와 그래프 재생마다 노드·입력 수다(콘솔 audio.graphs — 3.57.13절).
+    Result<void> DescribeGraphs(StringBuilderBase& out) const noexcept;
     void SetBusMetering(bool enabled) noexcept {
         busMetering_ = enabled;
     }

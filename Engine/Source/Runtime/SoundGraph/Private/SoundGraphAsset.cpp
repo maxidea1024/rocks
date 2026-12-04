@@ -58,8 +58,10 @@ Result<void> SoundGraph::FillPlayable(SoundPlayable& playable) const noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 생성기 원본은 non-loop다. loop 그래프(oneShot 거짓)의 가상화는 f4c에서 엔진이 맡는다.
-    playable.looping = false;
+    // loop 그래프(oneShot 거짓)는 Stop까지 돌고 가상화 대상이다(UE IsLooping — 3.57.8절). 가상이
+    // 되면 인스턴스를 놓고 실현 때 OnPlay부터 다시 돈다(Restart, 값 파라미터는 엔진 캐시로 다시
+    // 적용).
+    playable.looping = !oneShot;
     playable.revision = programRevision_;
     return Result<void>::Success();
 }

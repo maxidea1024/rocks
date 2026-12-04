@@ -134,6 +134,11 @@ Result<void> EditableText::SetText(StringView text) noexcept {
 
     if (assigned) {
         ClearHistory();
+        // 초점 없는 상자는 caret을 따라가지 않고 글자 앞을 보인다(UE SetEditableText — 22.7a절).
+        if (!focused_) {
+            followCaret_ = false;
+            scroll_ = {};
+        }
     }
 
     return assigned;
@@ -607,6 +612,9 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
         SelectAllText();
         // 초점 받음의 전체 선택은 스크롤하지 않는다(UE HandleFocusReceived 912–917행 — 22.7a절).
         followCaret_ = false;
+    } else {
+        // 초점 없이 바뀐 글자는 앞을 보였다 — 이제 타자할 caret 자리를 보인다(22.7a절).
+        RequestCaretInView();
     }
 
     textInput_ = FindTextInputService();

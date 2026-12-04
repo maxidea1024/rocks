@@ -85,6 +85,18 @@ struct AudioControlStats {
     // SoundGraph 파라미터 중 그래프 재생이 아니거나 이름이 없거나 타입이 다른 것(누계 — 3.57.6절,
     // UE도 무시)이다.
     uint64 graphParameterUnknown = 0;
+    // SoundGraph(3.57.13절): voice가 있는 그래프 재생·인스턴스 수·인스턴스 arena byte(현재값), 살아
+    // 있는 인스턴스의 블록 평균·최대 실행 시간(µs), 블록 예산으로 멈춘 재생 수(누계)다.
+    uint32 graphVoices = 0;
+    uint32 graphInstances = 0;
+    uint64 graphInstanceBytes = 0;
+    double graphBlockMicroseconds = 0.0;
+    double graphBlockMaxMicroseconds = 0.0;
+    uint64 graphBudgetStops = 0;
+    // 재생 교체(3.57.10절): 적용한 수와 새 인스턴스를 만들지 못했거나 앞 교체가 끝나지 않아 버린
+    // 수(누계)다.
+    uint64 graphReplacements = 0;
+    uint64 graphReplaceFailures = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

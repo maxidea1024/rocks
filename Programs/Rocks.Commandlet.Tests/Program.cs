@@ -2188,13 +2188,11 @@ try
         clipCreated.StdOut.Contains("asset-import-unreal: 1 created, 1 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
         clipCreated);
 
-    // 머티리얼 인스턴스는 종류별 임포터가 아직 없다(UX4b2 전 — 생기면 다른 클래스로 바꾼다). Hard 닫힘의 M_Golden·
-    // PM_Golden은 만들어진다.
-    ProcessResult noImporter = await RunUnreal("asset-import-unreal", golden, "--only=/Game/RxGolden/MI_Golden.MI_Golden", projectOption);
-    ReportUnreal("asset-import-unreal skips a class without a kind importer", noImporter.ExitCode == 0 &&
-        noImporter.StdOut.Contains("asset-import-unreal: skipped /Game/RxGolden/MI_Golden.MI_Golden no-importer", StringComparison.Ordinal) &&
-        noImporter.StdOut.Contains("asset-import-unreal: 2 created, 0 reimported, 0 failed, 1 skipped", StringComparison.Ordinal) &&
-        noImporter.StdErr.Contains("warning NoKindImporter MaterialInstanceConstant", StringComparison.Ordinal), noImporter);
+    // 머티리얼 인스턴스(UnrealExchange 8.7절 14번 UX4b2): Hard 닫힘의 M_Golden·PM_Golden과 함께 셋이 만들어진다.
+    // (모든 교환 클래스에 종류별 임포터가 생겨 "임포터 없음" 경로는 C++ ExchangeImportRun 시험이 맡는다.)
+    ProcessResult instance = await RunUnreal("asset-import-unreal", golden, "--only=/Game/RxGolden/MI_Golden.MI_Golden", projectOption);
+    ReportUnreal("asset-import-unreal material instance created", instance.ExitCode == 0 &&
+        instance.StdOut.Contains("asset-import-unreal: 3 created, 0 reimported, 0 failed, 0 skipped", StringComparison.Ordinal), instance);
 
     ProcessResult unrealHelp = await RunUnreal("asset-import-unreal", "--help");
     ReportUnreal("asset-import-unreal help", unrealHelp.ExitCode == 0 &&

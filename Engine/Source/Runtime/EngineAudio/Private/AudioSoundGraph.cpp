@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
 
 // SoundGraph 재생 파라미터의 제어 쪽이다(Docs/Design/AudioSystem 3.57.6·3.57.18절 — AU10f4b).
 // 게임 쪽이 이름을 입력 번호로 바꿔 보낸다. 제어 쪽은 재생마다 마지막 값·보내지 못한 trigger를
@@ -61,8 +62,11 @@ void AudioDeviceContext::ApplySetGraphParameter(const ControlCommand& command) n
 
     soundgraph::SoundGraphInstance* instance = record->graphInstance;
     if (command.graphTrigger) {
-        // voice가 없으면 voice를 받을 때 낸다(시작 전 trigger — 3.57.6절).
-        if (instance == nullptr || !instance->Trigger(command.graphInput)) {
+        // voice가 없으면: 시작 전이면 voice를 받을 때 내고, 가상화 동안이면 버린다(UE MPT 273–277 —
+        // 3.57.8절).
+        if (instance == nullptr) {
+            value->pendingTriggers += record->everStarted ? 0u : 1u;
+        } else if (!instance->Trigger(command.graphInput)) {
             ++value->pendingTriggers;
         }
 
@@ -119,6 +123,109 @@ void AudioDeviceContext::PruneGraphCaches() noexcept {
 
         (void)graphCaches_.TryRemoveAt(index);
     }
+}
+
+void AudioDeviceContext::RemapGraphCache(const Record& record,
+                                         const soundgraph::SoundGraphProgram& from,
+                                         const soundgraph::SoundGraphProgram& to) noexcept {
+    const PlaybackHandle handle{static_cast<uint32>(&record - records_.Data()), record.generation};
+    for (GraphParameterCache& cache : graphCaches_) {
+        if (!(cache.handle == handle)) {
+            continue;
+        }
+
+        usize index = 0;
+        while (index < cache.values.Size()) {
+            GraphCachedValue& value = cache.values[index];
+            const soundgraph::SoundGraphInput& input = from.Inputs()[value.input];
+            const uint32 found = to.FindInput(input.name.View());
+            // 같은 이름·타입의 사용자 입력만 남긴다. trigger는 다시 내지 않는다(3.57.10절).
+            if (found != soundgraph::NoSoundSlot && found >= soundgraph::SoundGraphBuiltinInputs &&
+                to.Inputs()[found].type == input.type && value.hasValue) {
+                value.input = found;
+                value.pendingTriggers = 0;
+                ++index;
+                continue;
+            }
+
+            (void)cache.values.TryRemoveAt(index);
+        }
+    }
+}
+
+void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64 now) noexcept {
+    (void)now;
+    Record* record = FindRecord(command.handle);
+    if (record == nullptr || !command.sound.IsValid() || !command.sound.Get()->generator) {
+        return;
+    }
+
+    soundgraph::SoundGraphGeneratorFactory* graph =
+        command.sound.Get()->generator.Get()->AsSoundGraph();
+    const SoundSourceRef& current =
+        record->graphReplacement.IsValid() ? record->graphReplacement : record->sound;
+    soundgraph::SoundGraphGeneratorFactory* previous =
+        current.Get()->generator ? current.Get()->generator.Get()->AsSoundGraph() : nullptr;
+    if (graph == nullptr || previous == nullptr) {
+        return;
+    }
+
+    const soundgraph::SoundGraphProgram& from = *previous->Program();
+    const soundgraph::SoundGraphProgram& to = *graph->Program();
+    if (record->graphInstance != nullptr) {
+        ClipEntry& entry = clips_[record->clip];
+        entry.graphGenerator->CollectRetired();
+        if (entry.graphGenerator->LiveInstances() != 1) {
+            ++stats_.graphReplaceFailures;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph replacement ignored: the previous replacement is still "
+                         "fading");
+            return;
+        }
+
+        auto made = soundgraph::SoundGraphInstance::TryCreate(
+            graph->Program(), entry.graph->Environment(), allocator_);
+        if (!made) {
+            ++stats_.graphReplaceFailures;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph replacement instance could not be created ({Error}); the "
+                         "playback keeps its graph",
+                         ErrorCodeName(made.Error()));
+            return;
+        }
+
+        RemapGraphCache(*record, from, to);
+        soundgraph::SoundGraphInstance* fresh = made.Value().Get();
+        const PlaybackHandle handle = command.handle;
+        for (const GraphParameterCache& cache : graphCaches_) {
+            if (!(cache.handle == handle)) {
+                continue;
+            }
+
+            for (const GraphCachedValue& value : cache.values) {
+                (void)fresh->SetValue(value.input, value.value);
+            }
+        }
+
+        const auto fadeFrames = static_cast<uint32>(
+            static_cast<double>(command.seconds) * static_cast<double>(mixer_.Config().sampleRate));
+        if (auto offered = entry.graphGenerator->OfferReplacement(Move(made.Value()), fadeFrames);
+            !offered) {
+            ++stats_.graphReplaceFailures;
+            Log::Warning(LogAudioSoundGraph, "Sound graph replacement was rejected ({Error})",
+                         ErrorCodeName(offered.Error()));
+            return;
+        }
+
+        entry.graph = fresh;
+        record->graphInstance = fresh;
+    } else {
+        // voice가 없으면 다음 인스턴스부터 새 그래프다.
+        RemapGraphCache(*record, from, to);
+    }
+
+    record->graphReplacement = command.sound;
+    ++stats_.graphReplacements;
 }
 
 } // namespace rocks

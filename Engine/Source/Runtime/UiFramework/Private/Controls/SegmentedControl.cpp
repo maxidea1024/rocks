@@ -172,7 +172,9 @@ Result<void> SegmentedControl::MakeSegment(const SegmentOption& option, usize in
     }
 
     if (built) {
-        built = button.Value()->Construct({.content = row.Value()});
+        built = button.Value()->Construct({.content = row.Value(),
+                                           .horizontalAlignment = option.horizontalAlignment,
+                                           .verticalAlignment = StackAlignment::Center});
     }
 
     if (built && !entry.toolTip.IsEmpty()) {

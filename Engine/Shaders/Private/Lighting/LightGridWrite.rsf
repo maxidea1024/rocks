@@ -1,0 +1,44 @@
+// light grid 3단계: 셀 머리와 index 목록을 grid 버퍼 하나에 쓴다(엔진 셰이더 타입 LightGridWriteCompute —
+// Docs/Design/Renderer 24.4절 RS1c2). grid 버퍼 앞 2·셀 수는 셀 머리 (시작, 개수 | 넘침 bit 31), 뒤는 목록이다.
+// 시작 + 개수가 목록 용량을 넘는 셀은 넘침 bit만 쓰고 목록은 쓰지 않는다(셰이딩이 그 셀에서 가시 local 전체를
+// 순회한다 — 8.1절 보수 대체). 시작은 셀 순으로 단조라 첫 넘침 뒤 셀도 넘친다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Lighting/LightGridCommon.rsh"
+
+Buffer<uint> LightGridCounts;
+Buffer<uint> LightGridOffsets;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> LightGridOut;
+
+static const uint LightGridOverflowBit = 0x80000000u;
+
+[numthreads(64, 1, 1)]
+void LightGridWriteCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint cell = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint cellCount = LightGrid.counts.z;
+    if (cell >= cellCount) {
+        return;
+    }
+
+    const uint count = LightGridCounts[cell];
+    const uint start = LightGridOffsets[cell];
+    const uint capacity = LightGrid.counts.y;
+    LightGridOut[cell * 2u] = start;
+    if (start > capacity || count > capacity - start) {
+        LightGridOut[cell * 2u + 1u] = count | LightGridOverflowBit;
+        return;
+    }
+
+    const uint listBase = cellCount * 2u + start;
+    const LightGridCellBounds bounds = LightGridComputeCellBounds(LightGridCellCoordinate(cell));
+    uint written = 0u;
+    for (uint light = 0u; light < LightGrid.counts.x && written < count; ++light) {
+        if (LightGridOverlapsLight(bounds, light)) {
+            LightGridOut[listBase + written] = light;
+            ++written;
+        }
+    }
+
+    // 머리 개수는 실제로 쓴 수다(개수 CS와 판정이 어긋나도 목록 끝 쓰레기 index를 읽지 않는다 — 24.4절).
+    LightGridOut[cell * 2u + 1u] = written;
+}

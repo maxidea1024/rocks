@@ -2,6 +2,8 @@
 #include <MaterialSchema/MaterialTraitsDesc.generated.h>
 #include <UnrealExchange/ExchangeMaterialSettings.h>
 
+#include "ExchangeMaterialValueTables.h"
+
 #include "ExchangeMeshCommon.h"
 #include "ExchangeMeshSettingTables.h"
 
@@ -463,6 +465,18 @@ Result<void> TranslateExchangeMaterialSettings(const ExchangeMaterialSettingsInp
     failure.code = meshFailure.code;
     failure.detail = meshFailure.detail;
     return translated;
+}
+
+Span<const ExchangeSettingRow> ExchangeShadingModelValues() noexcept {
+    return Span<const ExchangeSettingRow>(exchange_material_settings::ShadingModelValues);
+}
+
+Span<const ExchangeSettingRow> ExchangeBlendModeValues() noexcept {
+    return Span<const ExchangeSettingRow>(exchange_material_settings::BlendValues);
+}
+
+Span<const ExchangeSettingRow> ExchangeBlendableLocationValues() noexcept {
+    return Span<const ExchangeSettingRow>(exchange_material_settings::BlendableLocationValues);
 }
 
 } // namespace rocks

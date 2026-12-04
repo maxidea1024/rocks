@@ -37,14 +37,24 @@ public:
     void OnFocusReceived(uint32 user) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
     const StyleBrush* FocusOutlineBrush() const noexcept override;
+    // 접근성 노드는 Link 역할, 글자는 그 링크가 가장 안쪽인 원문(객체는 alt — 비면 href, 그것도
+    // 없으면 id)이다. 소유자와 끊겼거나 말줄임으로 숨은 링크는 노드를 내지 않는다(접근성 Excluded —
+    // 27.7절).
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    StringView DefaultAccessibleText() const noexcept override;
 
 private:
+    // 접근성 제외를 지금 소유자·보이기에 맞춘다(실패는 경고 — 노드가 남을 뿐이다).
+    void SyncAccessibility() noexcept;
+
     RichText* owner_ = nullptr;
     usize index_ = 0;
     uint32 focusCount_ = 0;
     uint32 focusUser_ = 0;
     // 배치 전에는 보이는 것으로 둔다(마크업을 바꿀 때 초점을 옮길 수 있게 — Arrange가 바로잡는다).
     bool shown_ = true;
+    // SetAccessibility로 접근성 Excluded를 적용했는지다.
+    bool accessibilityExcluded_ = false;
 };
 
 } // namespace rocks::ui

@@ -23,6 +23,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <ToolElements/Controls/Timeline.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Layout/VerticalStack.h>
 
@@ -479,20 +480,6 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     }
 }
 
-// 글자 툴팁이다(밝은 바탕 위 검은 글자 — DefaultToolTipStyle).
-Result<SharedPtr<Element>> MakeTextToolTip(GalleryContext& context, StringView text) noexcept {
-    const ToolTipStyle& style = DefaultToolTipStyle();
-    auto label = MakeText(context, text, style.text.font);
-    auto tip = SharedPtr<ToolTip>::TryMake(context.allocator, context.allocator);
-    if (const ErrorCode error = FirstError(label, tip); error != ErrorCode::None) {
-        return Result<SharedPtr<Element>>::Failure(error);
-    }
-
-    auto built = tip.Value()->Construct({.text = label.Value()});
-    return built ? Result<SharedPtr<Element>>::Success(tip.Value())
-                 : Result<SharedPtr<Element>>::Failure(built.Error());
-}
-
 // 제목·단축키·설명 툴팁이다(어두운 바탕 — ToolTip 표준 API, ContentToolTipStyle).
 Result<SharedPtr<Element>> MakeContentToolTip(GalleryContext& context) noexcept {
     const ToolTipStyle& style = ContentToolTipStyle();
@@ -759,13 +746,12 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
     {
         auto plain = MakeTextButton(context, "Hover me", DefaultButtonStyle());
         auto rich = MakeTextButton(context, "Rich tip", DefaultButtonStyle());
-        if (status.Take(plain) && status.Take(rich)) {
-            auto set = plain.Value()->SetToolTipFactory(
-                Element::ToolTipFactory::CreateLambda(
-                    [target = &context]() noexcept -> Result<SharedPtr<Element>> {
-                        return MakeTextToolTip(*target, "Plain text tool tip");
-                    }),
-                "Plain text tool tip");
+        auto tipShaper =
+            SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+        if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
+            // 글자 툴팁은 공용 도우미(밝은 바탕 위 검은 글자 — DefaultToolTipStyle)다.
+            auto set = SetTextToolTip(*plain.Value(), context.allocator, tipShaper.Value(),
+                                      "Plain text tool tip");
             if (status.Take(set)) {
                 set = rich.Value()->SetToolTipFactory(
                     Element::ToolTipFactory::CreateLambda(

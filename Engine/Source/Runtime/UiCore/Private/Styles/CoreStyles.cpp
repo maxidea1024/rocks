@@ -543,6 +543,24 @@ const SplitterStyle& DefaultSplitterPanelStyle() noexcept {
     return style;
 }
 
+const HyperlinkStyle& DefaultHyperlinkStyle() noexcept {
+    // 버튼은 바탕 없음·여백 0·전경 상속(UE "Hyperlink" UnderlineStyle — ButtonStyle 기본값과 같다).
+    static const HyperlinkStyle style{};
+    return style;
+}
+
+const ExpandableAreaStyle& DefaultExpandableAreaStyle() noexcept {
+    // 멤버 기본값이 UE 값이다(ExpandableAreaStyle.h).
+    static const ExpandableAreaStyle style{};
+    return style;
+}
+
+const NoticeBoxStyle& DefaultNoticeBoxStyle() noexcept {
+    // 멤버 기본값이 UE 값이다(NoticeBoxStyle.h).
+    static const NoticeBoxStyle style{};
+    return style;
+}
+
 const ScrollBarStyle& DefaultScrollBarStyle() noexcept {
     static const ScrollBarStyle style{
         StyleBrush::None(), StyleBrush::RoundedBox(ThemeSlot::Hover, ButtonCornerRadius),

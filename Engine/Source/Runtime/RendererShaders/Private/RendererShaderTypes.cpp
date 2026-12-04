@@ -21,6 +21,10 @@ constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePa
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
 constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
+constexpr char LightGridCountSource[] = "/Engine/Private/Lighting/LightGridCount.rsf";
+constexpr char LightGridScanGroupSource[] = "/Engine/Private/Lighting/LightGridScanGroup.rsf";
+constexpr char LightGridScanAddSource[] = "/Engine/Private/Lighting/LightGridScanAdd.rsf";
+constexpr char LightGridWriteSource[] = "/Engine/Private/Lighting/LightGridWrite.rsf";
 constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
 
@@ -154,10 +158,40 @@ constexpr shader::ShaderTypeDesc MakeHzbBuildCompute() noexcept {
 
 constexpr shader::ShaderTypeDesc HzbBuildComputeDesc = MakeHzbBuildCompute();
 
+// light grid CS다(24.4절 RS1c2 — 퍼뮤테이션 없음, 모든 형식).
+constexpr shader::ShaderParameterLayout LightGridLayouts[] = {
+    shader::ShaderParameterLayoutOf<LightGridConstants>()};
+constexpr shader::ShaderParameterLayout LightGridScanLayouts[] = {
+    shader::ShaderParameterLayoutOf<LightGridScanConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeLightGridCompute(const shader::ShaderTypeName& type,
+                                                      const char* source, const char* entry,
+                                                      bool scan) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    if (scan) {
+        desc.parameterLayouts = LightGridScanLayouts;
+    } else {
+        desc.parameterLayouts = LightGridLayouts;
+    }
+
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightGridCountComputeDesc = MakeLightGridCompute(
+    LightGridCountComputeType, LightGridCountSource, "LightGridCountCompute", false);
+constexpr shader::ShaderTypeDesc LightGridScanGroupComputeDesc = MakeLightGridCompute(
+    LightGridScanGroupComputeType, LightGridScanGroupSource, "LightGridScanGroupCompute", true);
+constexpr shader::ShaderTypeDesc LightGridScanAddComputeDesc = MakeLightGridCompute(
+    LightGridScanAddComputeType, LightGridScanAddSource, "LightGridScanAddCompute", true);
+constexpr shader::ShaderTypeDesc LightGridWriteComputeDesc = MakeLightGridCompute(
+    LightGridWriteComputeType, LightGridWriteSource, "LightGridWriteCompute", false);
+
 constexpr const shader::ShaderTypeDesc* Types[] = {
     &DepthPassVertexDesc,           &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
     &ForwardOpaquePixelDesc,        &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
-    &VelocityPositionOnlyPixelDesc, &HzbBuildComputeDesc};
+    &VelocityPositionOnlyPixelDesc, &HzbBuildComputeDesc,         &LightGridCountComputeDesc,
+    &LightGridScanGroupComputeDesc, &LightGridScanAddComputeDesc, &LightGridWriteComputeDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};

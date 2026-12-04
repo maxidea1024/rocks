@@ -48,6 +48,16 @@
       "file": "assets/Game/RxFunctions/MF_Params.json"
     },
     {
+      "objectPath": "/Game/RxFunctions/MI_A.MI_A",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxFunctions/MI_A.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MI_B.MI_B",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxFunctions/MI_B.json"
+    },
+    {
       "objectPath": "/Game/RxFunctions/MPC_Golden.MPC_Golden",
       "class": "MaterialParameterCollection",
       "file": "assets/Game/RxFunctions/MPC_Golden.json"
@@ -56,6 +66,11 @@
       "objectPath": "/Game/RxFunctions/M_FunctionUser.M_FunctionUser",
       "class": "Material",
       "file": "assets/Game/RxFunctions/M_FunctionUser.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/M_ParamUser.M_ParamUser",
+      "class": "Material",
+      "file": "assets/Game/RxFunctions/M_ParamUser.json"
     },
     {
       "objectPath": "/Game/RxFunctions/M_TranslateError.M_TranslateError",

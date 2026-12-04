@@ -53,7 +53,7 @@
 
 ### 31.5 UW4c3 SegmentedControl
 
-- 선택지 `SegmentOption{value(uint64), text, icon(선택), toolTip, visible}`. 내용은 아이콘 + 간격 8(둘 다 있을 때) + 글자(SmallButtonText). `UniformGrid` 칸마다 체크 상자 하나 — 체크 상자 여백 (8, 3), 상태 색 없음(평소)·Hover(올림)·Header(눌림)·Dropdown(고름 — 고른 칸의 올림·눌림도 Hover·Header, UE 1751–1776행), 첫·가운데·끝 스타일 셋(UE Starship은 같다). 바탕 Input 둥근 InputFocusRadius, 칸 여백 UniformPadding 1(오른쪽 0 — 바탕 오른쪽 여백으로), 줄당 칸 수(0 = 한 줄). 칸 체크 상자는 초점을 받지 않는다(초점은 컨트롤 하나).
+- 선택지 `SegmentOption{value(uint64), text, icon(선택), toolTip, visible, horizontalAlignment}`. `horizontalAlignment`는 칸 안 내용 가로 정렬이다(기본 Center — UE `SSegmentedControl::FSlot` HAlign_Center, SSegmentedControl.h 37·307행; UW4e 갤러리 대조에서 더함). 체크 상자 여백(스타일)은 Button 파생 형식 여백 칸에 들어 `Construct`의 내용 여백이 덮지 않는다(UW4e — 앞서 여백이 지워져 좁은 칸의 글자가 옆 칸으로 넘쳤다). 내용은 아이콘 + 간격 8(둘 다 있을 때) + 글자(SmallButtonText). `UniformGrid` 칸마다 체크 상자 하나 — 체크 상자 여백 (8, 3), 상태 색 없음(평소)·Hover(올림)·Header(눌림)·Dropdown(고름 — 고른 칸의 올림·눌림도 Hover·Header, UE 1751–1776행), 첫·가운데·끝 스타일 셋(UE Starship은 같다). 바탕 Input 둥근 InputFocusRadius, 칸 여백 UniformPadding 1(오른쪽 0 — 바탕 오른쪽 여백으로), 줄당 칸 수(0 = 한 줄). 칸 체크 상자는 초점을 받지 않는다(초점은 컨트롤 하나).
 - 고름: 하나(기본) 또는 여럿(`multiSelect` — Shift·Ctrl+누름이 더하기·빼기, 그냥 누름은 그것 하나만). `allowEmpty`는 여럿 고름에서 수정키로 마지막 하나를 뺄 때만 의미가 있다(UE CommitValue 499–535행 — 수정키 없이 누르면 다시 고른다).
 - 콜백: `OnValueChanged(value)`(고름이 바뀐 그냥 누름), `OnValuesChanged(values)`(고름 집합이 바뀔 때마다), `OnValueChecked(value, state)` — Rocks는 실제로 바뀐 값만 정확한 상태로 알린다(UE는 여럿 고름에서 고른 칸을 그냥 누르면 선택이 남는데도 Unchecked를 보낸다 — 557행, 개선).
 - 키보드(Rocks 개선 — UE는 체크 상자마다 초점): 컨트롤이 초점을 받고 ←·→가 하나 고름을 옮긴다(여럿 고름이면 초점 칸만 옮기고 Space가 토글, Shift·Ctrl+Space는 수정키 규칙). 접근성 역할 RadioGroup(하나)·Group(여럿), 칸은 RadioButton·CheckBox와 체크 상태.
@@ -95,3 +95,15 @@
 - 진행(2026-12-02): UW4c4(이 커밋 — `TableItem` 필드(hasChildren·expanded·lastChild·wires — 기본값이 있어 기존 `{key, depth}` 그대로)·`MaxTableWireDepth`, TreeView 재구성에서 계산, `ExpanderArrow`(TreeView는 약한 참조 대신 부모를 거슬러 찾는다 — 행 수명과 무관, 화살표 누름의 올림도 처리), `ExpandableArea` Element(자식 0 머리 버튼·1 펼침 상자, 테두리는 자기가 그림, `HeaderSlot`·`BodySlot`), `RolloutBox::SetOnFinished`(접힘 끝 → 본문 Collapsed), UiWidget `ExpandableAreaWidget`이 Element를 감쌈(위젯 SetExpanded는 notify = false — 이중 통지 없음), Outliner 견본 행이 `ExpanderArrow`(10·16 — `ExpanderPoint`로 self-test), 시험 3개). Content Browser 폴더 행의 손수 만든 화살표도 같은 방식으로 바꿀 후속(UW4c6에서). 다음 UW4c5.
 - 진행(2026-12-02): UW4c5(이 커밋 — `TextComboBox`(final ComboBox를 감쌈, 선택지 복사·같은 글자 따라가기), `EditableComboBox`(UE 구조 — 콤보·이름 바꾸기 ↔ 편집 상자·확인, 더하기·지우기, 편집기는 Escape에 되돌리기만 하므로 키 가로채기로 취소를 받는다, 생성자에 Platform), `SuggestionTextBox`(편집 상자 + 숨은 문맥 anchor `Open`(초점 유지)·바깥 누름 안 가로챔, 행은 버튼 + 고른 행 Select 바탕, 앞부분 Highlight 장식, 생성자에 Platform), 시험 3개 — 시험의 기록 문자열은 시험대보다 먼저 만든다: 시험대가 풀릴 때 초점 잃은 편집기가 FocusLost로 확정한다). 다음 UW4c6.
 - 진행(2026-12-02): UW4c6(이 커밋 — UiDemo `Gallery/EditorBasicsRows`(Widgets 탭 행: Segmented Control·Section Header·Separator·Hyperlink·Action Buttons·Text Combo / Editable Combo·Suggestion Text Box·Error Text / Error Hint / Notice Box·Expandable Area — 펼침 영역도 Widgets 탭에 둔다), `GalleryWindow::WidgetsSamples`, self-test `VerifyEditorBasics` 250–257(애니메이션은 1/60초 걸음 — Application이 프레임 간격을 자른다, 끝에 Widgets 스크롤을 되돌린다), Content Browser 폴더 행도 `ExpanderArrow`(옛 `ToggleFolderExpansion` 삭제), 세그먼트 누름이 키보드 자리를 옮긴다, 16장 표·self-test 행 갱신). UW4c 구현 끝 — 다음 리뷰어.
+
+### 31.10 스타일 형식 등록(UW4e — 2026-12-04)
+
+UW4c에서 미룬 결정(링크·펼침 영역·알림 상자 값이 부품 헤더 상수였다)을 다른 Element 스타일과 같은 틀로 옮긴다: UiCore에 형식과 기본값(`Default*Style()`), 앱 StyleSet에 키 등록, 부품은 `SetStyle`(명시 — 앱 스타일보다 앞선다)이 없으면 `ApplyStyles`에서 활성 앱 스타일의 키를 찾는다(없으면 내장 기본값 — ScrollBar와 같은 규칙, 20.11절).
+
+- `LabelUnderline`(None·Solid·Dotted)은 UiCore `Styles/LabelUnderline.h`로 옮긴다(스타일 형식이 쓰므로 — 정의는 하나, UiFramework 쪽 헤더는 없앤다).
+- `HyperlinkStyle`(UE `FHyperlinkStyle` — UnderlineStyle·TextStyle·Padding, 키 "Hyperlink" StarshipCoreStyle.cpp 527–538행): `button`(바탕 없음·여백 0·전경 상속), 밑줄 `normal` Dotted·`hovered` Solid·`pressed` None, `underlineThickness` 1, `dotLength` 1·`dotStep` 2. 글자 크기는 지금처럼 `Args::fontSize`다.
+- `ExpandableAreaStyle`(UE `FExpandableAreaStyle` 키 "ExpandableArea" — RolloutAnimationSeconds, 그리고 `SExpandableArea` 고정값): `headerPadding` (4, 2), `bodyPadding` 1, `arrowGap` 3, `border` RB(Panel, 4)("ExpandableArea.Border"), `rolloutSeconds` 0.1. `Args::border`·`bodyBrush`는 그대로 스타일보다 앞선다.
+- `NoticeBoxStyle`(Rocks 키 "NoticeBox" — UE `SWarningOrErrorBox` 고정값과 RoundedWarning·RoundedError 브러시): `padding` 16, `iconGap` 16, `cornerRadius` 4, `outline` 1, 종류 색 `warning` Warning·`error` Error·`info` Primary.
+- 부품 헤더의 옛 상수(`HyperlinkUnderlineThickness`·`Expandable*`·`NoticeBox*`)는 없앤다(하위 호환 없음 — 스타일 기본값이 대신한다).
+- 시험: 앱 스타일 키를 바꾸면 부품이 그 값을 쓰고, 명시 `SetStyle`이 앞선다(세 부품).
+

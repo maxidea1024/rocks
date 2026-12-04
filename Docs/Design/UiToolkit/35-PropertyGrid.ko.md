@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -32,7 +32,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
   - 정체: `key`(uint64 — 뷰 안에서 유일, 소스 계약 — 중복이면 Refresh가 InvalidArgument와 Error 로그), `persistId`(StringView — 펼침 저장용 안정 이름, 경로 형식 "Category/Field/Sub").
   - 종류: `kind`(Category·Group·Property·AdvancedToggle·ArrayHeader·ArrayElement), `containerKind`(Array·Set·Map — 머리 문구), `arrayIndex`, `depth`, `hasChildren`·`expanded`, `advanced`, `categoryColor`(Optional — 왼쪽 2px 띠).
   - 표시: `displayName`, `internalName`(검색·"Copy Internal Name"), `toolTip`, `valueText`(검색용 값 글자 — 컨테이너·자식 있는 구조체는 비움), `filterText`(사용자 정의 행 검색용).
-  - 상태: `enabled`, `editConditionToggle`(`Optional<bool>`), `differsFromDefault`, `customResetVisible`(사용자 정의 되돌리기 — Show Only Modified 판정), `undetermined`(여러 대상 값이 다름 — 배열 머리는 "Multiple Values"), `readOnly`, `valueMinWidth`·`valueMaxWidth`(Optional — UE ValueContent 폭).
+  - 상태: `enabled`, `editConditionToggle`(`Optional<CheckState>` — 꺼짐·켜짐·섞임, 35.12), `differsFromDefault`, `customResetVisible`(사용자 정의 되돌리기 — Show Only Modified 판정), `undetermined`(여러 대상 값이 다름 — 배열 머리는 "Multiple Values"), `readOnly`, `valueMinWidth`·`valueMaxWidth`(Optional — UE ValueContent 폭).
 - 공장(행이 가상화로 다시 쓰일 때 다시 만든다 — UE도 보일 때 OnGenerateRow): `MakeValueElement(item, allocator)`(필수), `MakeNameElement(item, allocator)`(선택 — 없으면 기본 이름 칸), `MakeWholeRowElement(item, allocator)`(선택 — 이름·값 대신 한 행 전체, UE WholeRowContent). 행을 반납할 때 그 안에 초점이 있으면 지운다(UE `ClearKeyboardFocusIfWithin`, `SDetailsViewBase.cpp` 180–183행). 값 바꿈·커밋은 값 부품 콜백이 호출자에게 바로 간다 — 격자는 값을 모른다.
 - 콜백: `OnResetToDefault(key)`, `OnEditConditionChanged(key, bool)`, `OnArrayAdd`·`OnArrayClear`·`OnArrayInsert`·`OnArrayDelete`·`OnArrayDuplicate(key)`·`CanArrayDuplicate(key)`, `OnCopy`·`OnPaste`·`CanPaste(key)`(클립보드가 맞지 않으면 비활성 — 동적), `OnCopyCategory`·`OnPasteCategory(key)`, `customMenuItems(key, MenuBuilder&)`, `OnExpansionChanged(key, bool)`(AdvancedToggle 항목이면 고급 펼침).
 - `HighlightItem(key)`: 조상을 펼치고 그 행으로 스크롤한 뒤 강조 테두리(35.3 `PropertyGridHighlight`)를 보인다(UE `HighlightProperty` — 검증 오류에서 그 속성으로 이동).
@@ -61,7 +61,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 | 배열 값 칸 폭 | 170 고정 | `SPropertyEditorArray.cpp` 54–58행 |
 
 - 범주 행: 행 어디든 왼쪽 누름·두 번 누름이면 펼침 토글(Shift는 넘김). 펼침 기본 켬, advanced만 가진 범주는 접힘(UE `DetailCategoryBuilderImpl.cpp` 1080행).
-- 속성 행: 들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때, 왼쪽 2 — 없으면 Collapsed) → 이름 | 값 칸 | 오른쪽 열(되돌리기). 편집 조건이 false면 이름·값 모두 비활성이고 체크 상자만 활성(UE 436–453·548–557행). `enabled=false`도 이름·값 흐림.
+- 속성 행: 들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때, 왼쪽 2 — 없으면 Collapsed) → 이름 | 값 칸 | 오른쪽 열(되돌리기). 편집 조건이 꺼짐(Unchecked)이면 이름·값 모두 비활성이고 체크 상자만 활성(UE 436–453·548–557행). 섞임(Indeterminate — 여러 대상의 값이 갈림)이면 체크 상자는 미정 모양이고 이름·값은 편집 가능으로 보인다(35.12). `enabled=false`도 이름·값 흐림.
 - 되돌리기 열은 늘 자리를 둔다: 기본과 같으면 빈 아이콘 + 비활성(모든 행 열 맞춤 — UE 739–757행), 값이 비활성이면 누를 수 없다(733–736행). 툴팁 "Reset this property to its default value."(34.4 `ResetToDefaultButton`의 행 모드). 읽기 전용 행도 자리 유지·비표시, Copy만 되고 Paste 비활성(UE 1157–1161행).
 - 고급 펼침 행: TreeArrow(subdued) + 글자 "Advanced"(범주 글자 스타일, 높이 26), 툴팁 "Show Advanced"/"Hide Advanced", 행 어디든 누르면 토글. 일반 행 바로 뒤에 놓이고 펼치면 advanced 행이 그 아래 붙는다. 보이는 advanced 자식이 있을 때만 행이 보이고, 검색 중·"Show All Advanced Details" 켬·advanced만 가진 범주에서는 강제로 펼치고 버튼 비활성(UE `DetailAdvancedDropdownNode.cpp` 41–193행, `DetailCategoryBuilderImpl.cpp` 751–758·1305–1336행).
 - 배열 머리 행: "{n} Array element(s)" — 한 개면 "element", 아니면 "elements"(Set·Map은 "Set"·"Map"), 대상마다 다르면 "Multiple Values". 더하기(툴팁 "Add Element", 아이콘 `PlusCircle` — 없으면 이 단계에서 그림), 비우기(툴팁 "Remove All Elements", 아이콘 `Delete`). 원소 행 이름은 "Index" "[" n "]"("Index"와 괄호는 subdued, 사이 3)이고 값 칸 뒤 원소 메뉴(아래 화살표 SimpleCombo, 여백 2 — Insert·Delete·Duplicate, Duplicate는 `CanArrayDuplicate`).
@@ -177,3 +177,12 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 34. **배열 더하기는 펼친다**(PGM 리뷰): 머리의 더하기는 원본 `OnArrayAdd` 뒤 다시 읽고 그 머리와 조상을 펼쳐 새 원소를 보인다(UE `FPropertyEditor::OnAddItem` "Expand containers when an item is added to them" — `PropertyGrid::ArrayElementAdded`).
 35. **복사·붙여넣기는 원본이 켠다**(PGM 리뷰): `CanCopy`를 더하고 `CanCopy`·`CanPaste` 기본을 거짓으로 바꿨다 — 구현하지 않은 원본의 행 메뉴 Copy·Paste(범주 메뉴 포함)는 꺼지고 Shift 누름 단축은 맥박 없이 아무것도 하지 않는다(아무 일도 하지 않으면서 성공처럼 보이지 않게). 원소 메뉴 Insert는 `CanArrayInsert`(기본 참 — 원소 수 한도가 있는 원본이 끈다).
 36. **값 부품 콜백은 키로 다시 찾는다**(원본 쪽 규칙 — PGM 리뷰): 행은 다음 배치에서 풀리므로(초점 잃음 확정이 그때 온다) 값 콜백이 원본 저장소 포인터를 잡으면 자산이 바뀌거나 배열이 재할당된 뒤 옛 자리에 쓴다. 견본 원본은 콜백이 키를 잡고 부를 때 다시 찾으며, 없으면 경고하고 버린다.
+
+### 35.12 편집 조건 세 상태(개정 5 — 2026-12-04, rocks-e8 요청)
+
+- 근거: 편집 메타데이터(Docs/Design/EditorMetadata 3.4절)에서 여러 대상의 편집 조건 값이 갈리면 Indeterminate다. `Optional<bool>`로는 섞임을 나타낼 수 없었다.
+- `PropertyGridItem::editConditionToggle`은 `Optional<CheckState>`다(없으면 체크 상자 없음). `CheckState`는 UiFramework `Controls/CheckState.h`로 떼어(체크 상자 전체를 끌어오지 않게) `CheckBox.h`가 include한다.
+- 섞임: 체크 상자는 미정 모양(`CheckState::Indeterminate`), 이름·값은 편집 가능으로 보인다(꺼짐만 비활성 — 붙여넣기 가능 여부도 같다).
+- 누름: 섞임에서 누르면 켜짐이다 — 원본 콜백 `OnEditConditionChanged(key, true)`(모든 대상에 true를 쓰는 것은 원본 몫). UE `FPropertyNode::ToggleEditConditionState`(PropertyNode.cpp 1617–1625행)는 대상을 돌며 누적 AND를 뒤집어 그 자리에서 쓰므로 섞임이 남을 수 있다(예: 참·거짓 → 거짓·참) — Rocks는 모두 켬으로 정해 그 결함을 따르지 않는다. 켜짐 → 꺼짐, 꺼짐 → 켜짐은 그대로다.
+- 시험: `ToolElements_PropertyGridEditConditionIndeterminate`(섞임 모양·편집 가능·누르면 true).
+

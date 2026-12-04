@@ -44,6 +44,29 @@ inline constexpr char HzbClosestTargetName[] = "HzbClosestTarget";
 // HZB 생성 CS의 group 한 변이다([numthreads(8, 8, 1)]).
 inline constexpr uint32 HzbBuildGroupSide = 8;
 
+// light grid CS 넷이다(Renderer 24.4절 RS1c2, 원문 /Engine/Private/Lighting/LightGrid*.rsf).
+// 개수·쓰기는 LightGridConstants, scan 둘은 LightGridScanConstants다. 큰 dispatch는
+// WrapGroupCount로 감싼다.
+ROCKS_SHADER_TYPE_NAME(LightGridCountComputeType, "LightGridCountCompute");
+ROCKS_SHADER_TYPE_NAME(LightGridScanGroupComputeType, "LightGridScanGroupCompute");
+ROCKS_SHADER_TYPE_NAME(LightGridScanAddComputeType, "LightGridScanAddCompute");
+ROCKS_SHADER_TYPE_NAME(LightGridWriteComputeType, "LightGridWriteCompute");
+
+// light grid 자원 이름이다(읽기 Buffer·쓰기 RWBuffer, 모두 typed).
+inline constexpr char LightGridCullingName[] = "LightGridCulling";
+inline constexpr char LightGridCountsOutName[] = "LightGridCountsOut";
+inline constexpr char LightGridCountsName[] = "LightGridCounts";
+inline constexpr char LightGridOffsetsName[] = "LightGridOffsets";
+inline constexpr char LightGridOutName[] = "LightGridOut";
+inline constexpr char LightGridScanInputName[] = "LightGridScanInput";
+inline constexpr char LightGridScanOutputName[] = "LightGridScanOutput";
+inline constexpr char LightGridScanGroupSumsName[] = "LightGridScanGroupSums";
+inline constexpr char LightGridScanGroupOffsetsName[] = "LightGridScanGroupOffsets";
+// 셀 판정 CS(셀당 스레드)와 scan CS의 그룹 스레드 수다(scan은 GLES computeGroupInvocations 최소
+// 128 안).
+inline constexpr uint32 LightGridCellGroupSize = 64;
+inline constexpr uint32 LightGridScanGroupSize = 128;
+
 // HZB 텍스처 형식 퍼뮤테이션 값이다(HZB_FORMAT — 결정 RA6).
 enum class HzbFormat : uint8 {
     R16f,

@@ -6,8 +6,6 @@
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/StackPanel.h>
-#include <UiFramework/Popups/ToolTip.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiFramework/Text/TextShapeRun.h>
 
@@ -65,40 +63,6 @@ Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator, TextShaper& sha
     label.Value()->SetOverflow(TextOverflow::End);
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
     return label;
-}
-
-Result<void> SetGridToolTip(Element& target, Allocator& allocator,
-                            const SharedPtr<TextShaper>& shaper, StringView text) noexcept {
-    if (text.IsEmpty()) {
-        return target.SetToolTipFactory({});
-    }
-
-    // 글자는 복사해 쥔다(원본 서술의 글자는 다음 Refresh 뒤 사라질 수 있다 — 35.10.9).
-    auto owned = SharedPtr<String>::TryMake(allocator, allocator);
-    if (!owned) {
-        return Result<void>::Failure(owned.Error());
-    }
-
-    if (auto assigned = owned.Value()->TryAssign(text); !assigned) {
-        return assigned;
-    }
-
-    SharedPtr<String> copy = owned.Value();
-    return target.SetToolTipFactory(
-        Element::ToolTipFactory::CreateLambda([&allocator, shaper,
-                                               copy]() noexcept -> Result<SharedPtr<Element>> {
-            auto label = MakePlainLabel(allocator, *shaper, copy->View(),
-                                        DefaultToolTipStyle().text.font.size);
-            auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
-            if (!label || !tip) {
-                return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
-            }
-
-            auto constructed = tip.Value()->Construct({.text = label.Value()});
-            return constructed ? Result<SharedPtr<Element>>::Success(tip.Value())
-                               : Result<SharedPtr<Element>>::Failure(constructed.Error());
-        }),
-        text);
 }
 
 void ClearStack(StackPanel& stack) noexcept {
