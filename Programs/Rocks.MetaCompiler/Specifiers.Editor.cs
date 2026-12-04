@@ -53,19 +53,24 @@ internal sealed record FieldEditorSpec
     // 후보 함수(EditorMetadata 2.5절)다: "Function"(같은 클래스·기반의 멤버) 또는 "Type::Function"(그 타입의 static).
     public string Options { get; init; } = "";
 
+    // 편집 조건 원문(EditorMetadata 3장 — 없으면 "")이다. 형식 검사·후위 표 생성은 SchemaValidator·EditConditionCompiler가 한다.
+    public string EnableIf { get; init; } = "";
+
+    public string ShowIf { get; init; } = "";
+
     public bool HasFlag(string name) => Flags.Contains(name);
 
     public bool IsEmpty => Exposure.Length == 0 && Scope.Length == 0 && Help.Length == 0 && Flags.Count == 0 && Min.Length == 0 &&
         Max.Length == 0 && SliderMin.Length == 0 && SliderMax.Length == 0 && Step.Length == 0 && SliderExponent.Length == 0 &&
         Units.Length == 0 && ElementTitle.Length == 0 && DisplayAfter.Length == 0 && AllowedTypes.Count == 0 && ExcludedTypes.Count == 0 &&
-        MustImplement.Length == 0 && Options.Length == 0;
+        MustImplement.Length == 0 && Options.Length == 0 && EnableIf.Length == 0 && ShowIf.Length == 0;
 
     public bool Equals(FieldEditorSpec? other) =>
         other is not null && Exposure == other.Exposure && Scope == other.Scope && Help == other.Help && Flags.SequenceEqual(other.Flags) &&
         Min == other.Min && Max == other.Max && SliderMin == other.SliderMin && SliderMax == other.SliderMax && Step == other.Step &&
         SliderExponent == other.SliderExponent && Units == other.Units && ElementTitle == other.ElementTitle && DisplayAfter == other.DisplayAfter &&
         AllowedTypes.SequenceEqual(other.AllowedTypes) && ExcludedTypes.SequenceEqual(other.ExcludedTypes) && MustImplement == other.MustImplement &&
-        Options == other.Options;
+        Options == other.Options && EnableIf == other.EnableIf && ShowIf == other.ShowIf;
 
     public override int GetHashCode() => HashCode.Combine(Exposure, Scope, Help, Flags.Count, Min, Max, Units, DisplayAfter);
 }
@@ -77,13 +82,14 @@ internal static class EditorSpecifiers
         ["Advanced", "InlineToggle", "NoInlineToggle", "MultiLine", "FixedUnits", "NoClear", "AllowAbstract", "FixedSize", "FixedOrder",
          "NoDuplicate", "FlattenStruct", "NoAlpha", "NoReset", "RebuildOnChange", "ExclusiveMin", "ExclusiveMax"];
 
-    // 받는 플래그다(InlineToggle·NoInlineToggle는 편집 조건 CU1c와 같이 받는다).
+    // 받는 플래그다.
     private static readonly string[] AcceptedFlags =
-        ["Advanced", "MultiLine", "FixedUnits", "NoClear", "AllowAbstract", "FixedSize", "FixedOrder", "NoDuplicate", "FlattenStruct", "NoAlpha",
+        ["Advanced", "InlineToggle", "NoInlineToggle", "MultiLine", "FixedUnits", "NoClear", "AllowAbstract", "FixedSize", "FixedOrder", "NoDuplicate", "FlattenStruct", "NoAlpha",
          "NoReset", "RebuildOnChange", "ExclusiveMin", "ExclusiveMax"];
 
     private static readonly string[] TextKeys =
-        ["EditScope", "Help", "Units", "ElementTitle", "DisplayAfter", "AllowedTypes", "ExcludedTypes", "MustImplement", "Options"];
+        ["EditScope", "Help", "Units", "ElementTitle", "DisplayAfter", "AllowedTypes", "ExcludedTypes", "MustImplement", "Options", "EnableIf",
+         "ShowIf"];
 
     // 타입 필터 목록 하나의 상한이다(런타임 MaxEditTypeFilters와 같다).
     public const int MaxEditTypeFilters = 64;
@@ -97,6 +103,10 @@ internal static class EditorSpecifiers
     public const int MaxCategorySegmentBytes = 64;
     public const int MaxCategoryBytes = 256;
     public const int MaxElementTitleBytes = 256;
+
+    // 편집 조건 원문·표 길이 상한이다(런타임 MaxEditConditionBytes·MaxEditConditionOps와 같다 — EditorMetadata 3.3절).
+    public const int MaxEditConditionBytes = 256;
+    public const int MaxEditConditionOps = 64;
 
     // 런타임 DisplayUnit 열거자 이름이다(Core/Math/DisplayUnit.h — None 제외, 같은 순서. 값 = 위치 + 1).
     public static readonly string[] UnitNames =
@@ -205,6 +215,16 @@ internal static class EditorSpecifiers
             throw new MetadataException($"{symbol}: Options must name a function (Function or Type::Function)", "RMC3414");
         }
 
+        foreach (string key in new[] { "EnableIf", "ShowIf" })
+        {
+            if (texts.TryGetValue(key, out string? condition) &&
+                (string.IsNullOrWhiteSpace(condition) || !IsDisplayText(condition, MaxEditConditionBytes, allowNewline: false)))
+            {
+                throw new MetadataException($"{symbol}: {key} must be a non-empty expression without control characters and at most {MaxEditConditionBytes} bytes", "RMC3410",
+                    "Docs/Design/EditorMetadata section 3.2.");
+            }
+        }
+
         foreach (string key in NumberKeys)
         {
             if (numbers.TryGetValue(key, out string? literal) && literal is not null && !IsNumberToken(literal))
@@ -237,6 +257,8 @@ internal static class EditorSpecifiers
             ExcludedTypes = excluded,
             MustImplement = mustImplement,
             Options = options,
+            EnableIf = texts.GetValueOrDefault("EnableIf") ?? "",
+            ShowIf = texts.GetValueOrDefault("ShowIf") ?? "",
         };
     }
 
