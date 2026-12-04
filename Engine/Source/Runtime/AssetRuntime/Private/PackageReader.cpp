@@ -1289,6 +1289,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "EditorOnlyRoot";
     case AssetDiagnosticCode::EditorOnlyStrongReference:
         return "EditorOnlyStrongReference";
+    case AssetDiagnosticCode::SoundGraphCompileFailed:
+        return "SoundGraphCompileFailed";
+    case AssetDiagnosticCode::SoundGraphNoFinish:
+        return "SoundGraphNoFinish";
     }
 
     return "Unknown";
@@ -1309,6 +1313,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::SourcePrimingUnknown:
     case AssetDiagnosticCode::UnmatchedParameterOverride:
     case AssetDiagnosticCode::UnresolvedEntityReference:
+    case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::EncoderUnavailable:
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:

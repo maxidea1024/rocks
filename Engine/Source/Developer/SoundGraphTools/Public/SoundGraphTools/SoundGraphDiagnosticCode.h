@@ -31,7 +31,7 @@ enum class SoundGraphDiagnosticCode : uint32 {
     TypeMismatch = 1010,
     // 고아 핀(서술에서 사라진 핀)에 간선이 닿는다.
     RetainedPinConnected = 1011,
-    // Clip 에셋을 찾지 못했다(resolver 없음·실패).
+    // Clip 값의 에셋이 clip 표(에셋 `clips`)에 없다.
     UnresolvedClip = 1012,
     // 그래프 입력·출력과 닿지 않아 지운 노드다(Warning — UE NodePruned).
     NodePruned = 1013,

@@ -172,6 +172,15 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
         layout.slots[bank] = static_cast<uint16>(counts[bank]);
     }
 
+    // 모든 스키마 필드가 배치 멤버이고 EditorOnly 멤버가 없어야 완전하다(EditorOnly 멤버는 에디터
+    // 데이터 빌드에만 있어 빌드마다 판정이 갈린다 — 게임 빌드에도 남는 editorOnlyFieldIds로 본다,
+    // 12절 EI2f8c).
+    bool editorOnly = lease.Value().Schema().editorOnlyFieldIds.Size() != 0;
+    for (const FieldSchema& field : fields) {
+        editorOnly = editorOnly || HasFlag(field.flags, FieldFlags::EditorOnly);
+    }
+
+    layout.complete = layout.memberCount == fields.Size() && !editorOnly;
     if (auto pushed = structLayouts_.TryPushBack(layout); !pushed) {
         static_cast<void>(structMembers_.TryRemoveAt(layout.firstMember, layout.memberCount));
         return Result<usize>::Failure(pushed.Error());
@@ -606,6 +615,57 @@ bool ScriptHost::StructShapeMatches(const sparks::VmBuffer* value, usize layout)
     return true;
 }
 
+bool ScriptHost::LayoutCoversAllMembers(usize layout) noexcept {
+    if (layout >= structLayouts_.Size() || !structLayouts_[layout].complete) {
+        return false;
+    }
+
+    // 중첩 엔진 struct 멤버도 모두 대응해야 한다(배치는 번호로 다시 찾는다 — 재귀가 배치를 늘릴
+    // 수 있다).
+    const uint32 first = structLayouts_[layout].firstMember;
+    const uint32 count = structLayouts_[layout].memberCount;
+    for (uint32 at = 0; at < count; ++at) {
+        const ValueType value = structMembers_[first + at].value;
+        if (value.kind != ValueKind::Struct || script_math::FindMathMirror(value.type) != nullptr) {
+            continue;
+        }
+
+        auto nested = StructLayoutIndex(value.type);
+        if (!nested || !LayoutCoversAllMembers(nested.Value())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<sparks::VmBuffer*> ScriptHost::StructBufferOf(sparks::VmExecution& execution,
+                                                     const PathTarget& target,
+                                                     usize layout) noexcept {
+    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size()};
+    PathStep steps[MaxPropertyPathSteps];
+    auto image = BuildImage(target, steps, 0, layout);
+    if (!image) {
+        TruncateImages(sizes);
+        return Result<sparks::VmBuffer*>::Failure(image.Error());
+    }
+
+    auto made = MaterializeImage(execution, image.Value());
+    TruncateImages(sizes);
+    return made;
+}
+
+Result<void> ScriptHost::WriteStructValue(const PathTarget& target, usize layout,
+                                          const sparks::VmBuffer& value) noexcept {
+    if (!StructShapeMatches(&value, layout)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    return WriteStructMembers(target, steps, 0, layout, value);
+}
+
 Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
                                             usize layout, const sparks::VmBuffer& value) noexcept {
     // 모양은 호출자가 대조했다(StructShapeMatches). VM이 만들 수 없는 값(없는 enum case·float 범위
@@ -620,7 +680,8 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
     for (uint32 at = 0; at < memberCount; ++at) {
         const StructMember member = structMembers_[structLayouts_[layout].firstMember + at];
         // ReadOnly 멤버는 스크립트가 바꿀 수 없다 — 숨은 멤버처럼 엔진 값을 둔다(12절 EI2f5f).
-        if (member.readOnly) {
+        // 저장된 값의 복원(ReadOnly를 허용한 대상 — 스크립트 struct 필드 load, 12절 EI2f8c)은 쓴다.
+        if (member.readOnly && !target.AcceptsReadOnlyWrites()) {
             continue;
         }
 

@@ -286,6 +286,15 @@ public:
     // (NativeTypeKey<S>)인지(StaticTypeMismatch — MatchesStructView와 같은 형태).
     Result<void> CheckStruct(const void* nativeType) noexcept;
 
+    // 지금 단계 대상 struct(배열이면 원소 struct)의 native 키다(없으면 null). 형식 지움 struct
+    // 진입(Docs/Design/ExternalFieldStorage.ko.md XF-D16)이 쓴다 — 등록이 함수표 valueNativeType과
+    // 그 레코드를 이미 대조했다.
+    const void* TargetStructNative() const noexcept;
+
+    // 분리 상자 루트의 값 연산이다(형식 지움 진입의 끝 단계 Detach·Attach — 분리 상자 루트가 아니면
+    // null).
+    const RuntimeValueOps* RootBoxValueOps() const noexcept;
+
     // 정적 대조: struct 멤버 thunk가 받은 struct 값의 타입(바로 바깥 단계의 대상 struct)이
     // structNative(NativeTypeKey<S>)인지(StaticTypeMismatch).
     Result<void> CheckMemberOwner(const void* structNative) noexcept;
