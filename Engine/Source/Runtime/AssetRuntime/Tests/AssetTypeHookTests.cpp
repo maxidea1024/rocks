@@ -203,6 +203,35 @@ TEST(AssetTypeHooks_Errors) {
     CHECK(orphan.CallBaseBuildDependencies(dependencies).Error() == ErrorCode::NotFound);
 }
 
+// 값 본문 대표 에셋 표지(Docs/Design/LevelPackage 4.3절): 표지만으로도 등록되고, 그 타입과 파생이
+// 참이며(base 사슬), 등록을 놓으면 거짓이다. 다른 hook만 있는 등록은 표지가 아니다. 미등록 타입은
+// NotFound다.
+TEST(AssetTypeHooks_ValueGraphRepresentative) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetTypeHookTable table(env.allocator, env.types);
+    const TypeId base = IdOf<BaseGameAsset>();
+    const TypeId derived = IdOf<DerivedGameAsset>();
+    auto before = table.IsValueGraphRepresentative(derived);
+    REQUIRE(before);
+    CHECK(!before.Value());
+    AssetTypeHooks flag;
+    flag.valueGraphRepresentative = true;
+    auto registration = table.Register(base, flag);
+    REQUIRE(registration);
+    auto tagsOnly = table.Register(derived, {&DerivedTagsAlone, nullptr, nullptr});
+    REQUIRE(tagsOnly);
+    auto onBase = table.IsValueGraphRepresentative(base);
+    auto onDerived = table.IsValueGraphRepresentative(derived);
+    REQUIRE(onBase && onDerived);
+    CHECK(onBase.Value() && onDerived.Value());
+    CHECK(table.IsValueGraphRepresentative(Guid{0x7E57, 0x0002}).Error() == ErrorCode::NotFound);
+    registration.Value().Release();
+    auto after = table.IsValueGraphRepresentative(derived);
+    REQUIRE(after);
+    CHECK(!after.Value());
+}
+
 // 등록 수명(7.1절 15): handle을 Release하거나 소멸시키면 항목이 빠진다. 이동한 handle은 비활성이고
 // 이동 대입은 앞 등록을 놓는다. 자기 대입은 무동작이다.
 TEST(AssetTypeHooks_RegistrationLifetime) {

@@ -8,9 +8,20 @@
 
 namespace rocks {
 
-// 발사체 궤적이다(UE UProjectileMovementComponent — Docs/Design/EngineRuntime 26.5절). 중력·homing·
-// 최대 속도·substep은 끝까지 동작한다. 충돌·bounce 데이터(shouldBounce·bounciness 등)는 영속만 하고
-// sweep이 없어 쓰이지 않는다(물리 CR16 때 붙는다).
+// 막는 hit 처리 결과다(UE UProjectileMovementComponent::EHandleBlockingHitResult — Docs/Design/
+// EngineRuntime 34.3절).
+enum class ProjectileHitHandling : uint8 {
+    // bounce·미끄러짐으로 속도를 바꾸고 남은 시간을 이어 간다(HandleDeflection).
+    Deflect,
+    // 이 hit를 무시하고 다음 substep으로 간다.
+    AdvanceNextSubstep,
+    // 이번 Tick 시뮬레이션을 끝낸다.
+    Abort
+};
+
+// 발사체 궤적이다(UE UProjectileMovementComponent — Docs/Design/EngineRuntime 26.5절·34.3절).
+// 중력(World 중력 × scale)·homing·최대 속도·substep에 충돌 sweep·bounce·미끄러짐이 붙는다. 막는
+// hit에 shouldBounce면 튀고(projectileBounced), 아니면 멈춘다(projectileStopped).
 //
 // 사용 예(Actor OnAwake):
 //   auto shot = GetWorld().AddComponent<ProjectileMovementComponent>(Handle());
@@ -40,6 +51,12 @@ public:
     // 성분(cm/s, UE FRepMovement 양자화 1)이다.
     static constexpr double MinTickTime = 1.0e-6;
     static constexpr double RotationVelocityTolerance = 1.0;
+    // 충돌 판정 상수(34.3절 — UE 리터럴): 이 hit time 이하는 같은 자리 다중 hit·재적분 생략
+    // (UE_KINDA_SMALL_NUMBER), 미끄러짐으로 보는 속도·법선 내적 상한(0.01), 같은 면으로 보는 법선
+    // 내적 하한(UE FVector::Coincident 기본 THRESH_NORMALS_ARE_PARALLEL — cos 1°)이다.
+    static constexpr double HitTimeTolerance = 1.0e-4;
+    static constexpr double SlidingDotTolerance = 0.01;
+    static constexpr double CoincidentNormalCosine = 0.999845;
 
     explicit ProjectileMovementComponent(Allocator& allocator) noexcept;
 
@@ -143,7 +160,8 @@ public:
     // 오류: [1, MaxSimulationIterationsLimit] 밖.
     Result<void> SetMaxSimulationIterations(int32 iterations) noexcept;
 
-    // 충돌 데이터(sweep 전에는 쓰이지 않는다).
+    // --- 충돌(34.3절) ---
+
     bool ShouldBounce() const noexcept {
         return shouldBounce_;
     }
@@ -164,24 +182,49 @@ public:
 
     Result<void> SetFriction(double friction) noexcept;
 
+    // 이 속도(cm/s) 아래로 튀면 멈춘다.
     double BounceVelocityStopSimulatingThreshold() const noexcept {
         return bounceVelocityStopSimulatingThreshold_;
     }
 
+    Result<void> SetBounceVelocityStopSimulatingThreshold(double speed) noexcept;
+
+    // 입사각으로 줄인 마찰의 하한 비율이다(bounceAngleAffectsFriction일 때).
     double MinFrictionFraction() const noexcept {
         return minFrictionFraction_;
     }
+
+    // 오류: [0, 1] 밖·비유한.
+    Result<void> SetMinFrictionFraction(double fraction) noexcept;
 
     bool BounceAngleAffectsFriction() const noexcept {
         return bounceAngleAffectsFriction_;
     }
 
+    void SetBounceAngleAffectsFriction(bool affects) noexcept {
+        bounceAngleAffectsFriction_ = affects;
+    }
+
+    // 이동을 sweep하는지다(끄면 겹침 갱신만 하고 벽을 지난다).
     bool SweepsCollision() const noexcept {
         return sweepCollision_;
     }
 
+    void SetSweepCollision(bool sweep) noexcept {
+        sweepCollision_ = sweep;
+    }
+
+    // 처음 몇 번의 충돌까지 반복 수를 늘려 남은 시간을 쓰는지다.
     int32 BounceAdditionalIterations() const noexcept {
         return bounceAdditionalIterations_;
+    }
+
+    // 오류: [0, MaxBounceAdditionalIterations] 밖.
+    Result<void> SetBounceAdditionalIterations(int32 iterations) noexcept;
+
+    // 지금 면을 따라 미끄러지는 중인지다(UE bIsSliding — 영속하지 않음).
+    bool IsSliding() const noexcept {
+        return sliding_;
     }
 
     // --- 동작 ---
@@ -196,6 +239,12 @@ public:
     // v + a·t를 최대 속도·평면 제약으로 자른다(UE ComputeVelocity).
     Vec3d ComputeVelocity(const Vec3d& initialVelocity, double deltaSeconds) const noexcept;
 
+    // 최대 속도(> 0일 때)로 자르고 평면 제약한다(UE LimitVelocity).
+    Vec3d LimitVelocity(const Vec3d& velocity) const noexcept;
+
+    // |velocity| < bounceVelocityStopSimulatingThreshold다(UE IsVelocityUnderSimulationThreshold).
+    bool IsVelocityUnderSimulationThreshold() const noexcept;
+
     // velocity Verlet 이동량 v0·t + (v1 − v0)·t/2다(UE ComputeMoveDelta).
     Vec3d ComputeMoveDelta(const Vec3d& initialVelocity, double deltaSeconds) const noexcept;
 
@@ -208,13 +257,25 @@ public:
     // 대상이 없거나 컴포넌트가 꺼져 있다(UE HasStoppedSimulation).
     bool HasStoppedSimulation() const noexcept;
 
-    // velocity·힘을 0으로, 대상 해제(Tick 꺼짐), OnProjectileStop() 뒤 projectileStopped(UE
-    // StopSimulating).
-    void StopSimulating() noexcept;
+    // velocity·힘을 0으로, 대상 해제(Tick 꺼짐), OnProjectileStop(hit) 뒤 projectileStopped(UE
+    // StopSimulating). hit는 멈춘 충돌이다(충돌 없이 멈추면 빈 HitResult).
+    void StopSimulating(const HitResult& hit) noexcept;
 
-    // 투사체가 멈췄다(UE OnProjectileStop — Docs/Design/EngineRuntime 26.1절). 충돌 없는 이동이라
-    // impactResult는 빈 HitResult다. hook OnProjectileStop 바로 뒤에 발행한다.
+    // 막는 hit 응답이다(UE HandleImpact — 34.3절): shouldBounce면 ComputeBounceResult →
+    // OnProjectileBounce·projectileBounced → LimitVelocity, 임계 아래면 멈춘다. bounce가 아니면
+    // 멈춘다.
+    void HandleImpact(const HitResult& hit, double timeSlice,
+                      const Vec3d& moveDelta) noexcept override;
+
+    // 투사체가 멈췄다(UE OnProjectileStop — 26.1절·34.8절). impactResult는 멈춘 충돌이다. hook
+    // OnProjectileStop 바로 뒤에 발행한다.
     ROCKS_PROPERTY(Params = "impactResult") Event<const HitResult&> projectileStopped;
+
+    // 투사체가 튀었다(UE OnProjectileBounce — 34.8절). impactVelocity는 튀기 전 속도(cm/s)다. 받는
+    // 쪽이 velocity를 바꿀 수 있다(그 뒤 LimitVelocity·멈춤 판정). hook OnProjectileBounce 바로
+    // 뒤에 발행한다.
+    ROCKS_PROPERTY(Params = "impactResult,impactVelocity")
+    Event<const HitResult&, Vec3d> projectileBounced;
 
 protected:
     // 초기 속도·회전을 정한다(UE InitializeComponent — 26.5절).
@@ -222,8 +283,34 @@ protected:
     void OnTick(const TickContext& context) noexcept override;
 
     // StopSimulating 뒤 불린다(UE OnProjectileStop delegate 자리 — 26.1절).
-    virtual void OnProjectileStop() noexcept {
+    virtual void OnProjectileStop(const HitResult& hit) noexcept {
+        (void)hit;
     }
+
+    // bounce 속도를 정한 뒤 불린다(UE OnProjectileBounce delegate 자리 — 34.8절).
+    virtual void OnProjectileBounce(const HitResult& hit, const Vec3d& impactVelocity) noexcept {
+        (void)hit;
+        (void)impactVelocity;
+    }
+
+    // 막는 hit를 처리한다(UE HandleBlockingHit — 34.3절): 소유 Actor 없음·HandleImpact 뒤 정지·시작
+    // 겹침이면 Abort, 아니면 subTickRemaining = timeTick × (1 − time)으로 두고 Deflect.
+    virtual ProjectileHitHandling HandleBlockingHit(const HitResult& hit, double timeTick,
+                                                    const Vec3d& moveDelta,
+                                                    double& subTickRemaining) noexcept;
+
+    // 튄 속도다(UE ComputeBounceResult — 34.3절): 면으로 들어가는 성분을 bounciness로 되돌리고 접선
+    // 성분에 마찰을 준다.
+    virtual Vec3d ComputeBounceResult(const HitResult& hit, double timeSlice,
+                                      const Vec3d& moveDelta) noexcept;
+
+    // 튄 뒤에도 면으로 들어가면 면을 따라 미끄러진다(UE HandleDeflection — 34.3절). 거짓이면
+    // 멈췄다.
+    virtual bool HandleDeflection(HitResult& hit, const Vec3d& oldVelocity, int32 numBounces,
+                                  double& subTickRemaining) noexcept;
+
+    // 면에 평행한 속도로 남은 시간을 간다(UE HandleSliding — 34.3절). 거짓이면 멈췄다.
+    virtual bool HandleSliding(HitResult& hit, double& subTickRemaining) noexcept;
 
 private:
     Vec3d ComputeAcceleration(const Vec3d& velocity) const noexcept;
@@ -260,6 +347,10 @@ private:
     ROCKS_NATIVE() ObjectHandle homingTarget_;
     ROCKS_NATIVE() Vec3d pendingForce_;
     ROCKS_NATIVE() Vec3d pendingForceThisUpdate_;
+    // 미끄러짐 상태다(UE bIsSliding·PreviousHitTime·PreviousHitNormal — 영속하지 않음).
+    ROCKS_NATIVE() bool sliding_ = false;
+    ROCKS_NATIVE() double previousHitTime_ = 1.0;
+    ROCKS_NATIVE() Vec3d previousHitNormal_ = Vec3d(0.0, 0.0, 1.0);
 };
 
 } // namespace rocks

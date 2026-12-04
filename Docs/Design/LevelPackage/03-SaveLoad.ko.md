@@ -60,6 +60,7 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 6. `LevelAsset`을 바꾼다 — 새 EditorPackageSet API(LP3):
    - `StageBulk(AssetId, Array<uint8>&& raw) → Result<BulkDataRef>`: 다음 저장에 쓸 bulk를 패키지 bulk 저장소에 더한다(rebuild hook sink의 `AddBulk`와 같은 저장소).
    - `WriteSaveFields(AssetId, 쓰기 함수)`: ReadOnly 필드를 이 단계가 직접 쓰고 패키지를 dirty로 표시한다. 편집 Transaction에 기록하지 않는다(저장 산출물이다 — 레벨 편집 undo는 World 쪽 Transaction이다).
+   - LP3b 구현(2026-12-04): `StageBulk`는 열린 패키지 bulk 저장소의 `AddUnsaved`이고 dirty를 켜지 않는다. `WriteSaveFields(id, write, user)`의 write는 `(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle 대표 에셋, void*)`를 받아 값은 `ResolveForWrite`, 참조 필드는 Registry 참조 API로 쓰고, 성공하면 dirty다(실패면 dirty 아님).
    - `assetReferences`·`editorAssetReferences`는 이미 찾은 handle만 담으므로 미해결 import가 생기지 않는다. 저장 단계의 `dropUnresolved`(EditorPackageSet.h:349-350)가 지울 항목이 없다.
 7. 패키지 저장(AS 5.5절). 태그 hook이 `Level.Objects`·`Level.Actors`를 낸다.
 

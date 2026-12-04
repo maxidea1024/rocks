@@ -997,6 +997,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PathMoverComponent::checkIfStillInWorld_",
+      "id": "7a2a6dadffc34a8588ab01f2689b4b3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PathMoverComponent::controlPoints_",
       "id": "253a4de4c3ed4070b3cd0f1ac9c147ab",
       "aliases": [],
@@ -1053,6 +1060,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PathMoverComponent::pathWaitBegan",
+      "id": "90e147e83cd44c089d237a1280989f0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathMoverComponent::pathWaitEnded",
+      "id": "8398206f0d7e45c084ab2b42cd877aa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PathMoverComponent::pauseOnImpact_",
       "id": "399d48dedc4f4ffca31e4a61b8649dc9",
       "aliases": [],
@@ -1069,6 +1090,13 @@
       "kind": "field",
       "name": "rocks::PathMoverComponent::sweep_",
       "id": "495b2e45369945f9bc0fdcd61d107191",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathMoverComponent::teleportType_",
+      "id": "e76226c44c564223887997e77370fbe2",
       "aliases": [],
       "retired": false
     },
@@ -2208,6 +2236,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ProjectileMovementComponent::projectileBounced",
+      "id": "8485dfd76e444a2390d72c6dacf9e924",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ProjectileMovementComponent::projectileGravityScale_",
       "id": "dd1fdf68827e49b4bd8b46ac2e980c30",
       "aliases": [],
@@ -2889,6 +2924,13 @@
       "kind": "field",
       "name": "rocks::SpringArmComponent::inheritYaw_",
       "id": "d476b76e64fd4b08ab53b6ed57a756a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpringArmComponent::probeChannel_",
+      "id": "aa7ed973e35a4f72a9b9116b94a24a49",
       "aliases": [],
       "retired": false
     },
@@ -3610,6 +3652,13 @@
       "kind": "type",
       "name": "rocks::SpringArmComponent",
       "id": "93f053473fe24bdfa89873e9a8c45c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TeleportMode",
+      "id": "afa9875902ea4aefb69807369ceafe09",
       "aliases": [],
       "retired": false
     },

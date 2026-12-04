@@ -5,6 +5,7 @@
 #include <Object/Event.h>
 #include <World/Movement/MovementComponent.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/TeleportMode.h>
 #include <World/Movement/RotatingMovementComponent.h>
 
 namespace rocks {
@@ -32,8 +33,9 @@ struct PathControlPoint {
 };
 
 // 제어점 사이를 일정 시간에 선형으로 오가는 이동이다(UE UInterpToMovementComponent — 이름은
-// Docs/Design/ComponentCatalog CD6, 동작은 Docs/Design/EngineRuntime 26.6절). 충돌 sweep 없이
-// 움직인다 (pauseOnImpact·sweep은 데이터만 — 물리 CR16 때 쓴다).
+// Docs/Design/ComponentCatalog CD6, 동작은 Docs/Design/EngineRuntime 26.6절·34.4절). sweep이면 막는
+// 것에 닿아 동작에 따라 멈추거나 되돌아가고, pauseOnImpact면 막힌 동안 기다렸다가(pathWaitBegan)
+// 비키면 이어 간다(pathWaitEnded).
 //
 // 사용 예(Actor OnAwake):
 //   auto mover = GetWorld().AddComponent<PathMoverComponent>(Handle());
@@ -123,12 +125,40 @@ public:
 
     Result<void> SetMaxSimulationIterations(int32 iterations) noexcept;
 
+    // 막히면 기다리는지다(거짓이면 동작에 따라 멈춤·반전·처음으로).
     bool PausesOnImpact() const noexcept {
         return pauseOnImpact_;
     }
 
+    void SetPauseOnImpact(bool pause) noexcept {
+        pauseOnImpact_ = pause;
+    }
+
+    // 이동을 sweep하는지다(끄면 겹침 갱신만 하고 지난다).
     bool Sweeps() const noexcept {
         return sweep_;
+    }
+
+    void SetSweep(bool sweep) noexcept {
+        sweep_ = sweep;
+    }
+
+    // 대상 body를 옮기는 방식이다(UE TeleportType — 기본 None).
+    TeleportMode TeleportType() const noexcept {
+        return teleportType_;
+    }
+
+    // 오류: 범위 밖 enum.
+    Result<void> SetTeleportType(TeleportMode mode) noexcept;
+
+    // KillZ·월드 경계 검사를 할지다(UE bCheckIfStillInWorld — Rocks에 KillZ가 생길 때 쓴다,
+    // 34.10절).
+    bool ChecksIfStillInWorld() const noexcept {
+        return checkIfStillInWorld_;
+    }
+
+    void SetCheckIfStillInWorld(bool check) noexcept {
+        checkIfStillInWorld_ = check;
     }
 
     // --- 상태 ---
@@ -147,18 +177,36 @@ public:
         return stopped_;
     }
 
+    // pauseOnImpact로 막혀 기다리는 중인지다(UE bIsWaiting).
+    bool IsWaiting() const noexcept {
+        return waiting_;
+    }
+
     // 처음부터 다시 간다(UE RestartMovement — direction 1이 정방향).
     void RestartMovement(float initialDirection = 1.0f) noexcept;
 
-    // 멈추고 OnPathStop(지금 시간)·pathStopped를 낸다(UE StopMovementImmediately).
+    // 멈추고 OnPathStop(빈 hit, 지금 시간)·pathStopped를 낸다(UE StopMovementImmediately). 대상은
+    // 그대로 둔다.
     void StopMovementImmediately() noexcept override;
 
-    // UE delegate다(26.1절 — OnInterpToReverse·OnInterpToStop·OnResetDelegate). 같은 자리의 hook
-    // 바로 뒤에 발행한다. 충돌 없는 이동이라 impactResult는 빈 HitResult, time은 경로 시간 [0,
-    // 1]이다.
+    // 대상을 풀고(Tick 꺼짐) velocity 0, OnPathStop(hit, 지금 시간)·pathStopped를 낸다(UE
+    // StopSimulating).
+    void StopSimulating(const HitResult& hit) noexcept;
+
+    // 막는 hit 응답이다(UE HandleImpact — 34.4절): pauseOnImpact면 대기 시작, 아니면 OneShot 정지,
+    // OneShotReverse는 돌아오는 중이면 정지·아니면 반전, LoopReset은 처음으로, PingPong은 반전.
+    void HandleImpact(const HitResult& hit, double timeSlice,
+                      const Vec3d& moveDelta) noexcept override;
+
+    // UE delegate다(26.1절·34.8절 — OnInterpToReverse·OnInterpToStop·OnResetDelegate·
+    // OnWaitBeginDelegate·OnWaitEndDelegate). 같은 자리의 hook 바로 뒤에 발행한다. impactResult는
+    // 그 일을 낸 이동 결과(끝 도달은 그 이동의 hit, 방향 반전의 끝 도달과 StopMovementImmediately는
+    // 빈 HitResult), time은 경로 시간 [0, 1]이다.
     ROCKS_PROPERTY(Params = "impactResult,time") Event<const HitResult&, float> pathReversed;
     ROCKS_PROPERTY(Params = "impactResult,time") Event<const HitResult&, float> pathStopped;
     ROCKS_PROPERTY(Params = "impactResult,time") Event<const HitResult&, float> pathReset;
+    ROCKS_PROPERTY(Params = "impactResult,time") Event<const HitResult&, float> pathWaitBegan;
+    ROCKS_PROPERTY(Params = "impactResult,time") Event<const HitResult&, float> pathWaitEnded;
 
     // 시간 t의 위치까지의 이동량이다(UE ComputeMoveDelta — 점은 지금 월드 회전으로 돌린다).
     Vec3d ComputeMoveDelta(float time) const noexcept;
@@ -167,24 +215,42 @@ protected:
     void OnStart() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
 
-    // UE delegate 자리다(26.1절): 방향 반전·정지·처음으로 되돌림.
-    virtual void OnPathReverse(float time) noexcept {
+    // UE delegate 자리다(26.1절·34.8절): 방향 반전·정지·처음으로 되돌림·대기 시작·대기 끝.
+    virtual void OnPathReverse(const HitResult& hit, float time) noexcept {
+        (void)hit;
         (void)time;
     }
 
-    virtual void OnPathStop(float time) noexcept {
+    virtual void OnPathStop(const HitResult& hit, float time) noexcept {
+        (void)hit;
         (void)time;
     }
 
-    virtual void OnPathReset(float time) noexcept {
+    virtual void OnPathReset(const HitResult& hit, float time) noexcept {
+        (void)hit;
+        (void)time;
+    }
+
+    virtual void OnPathWaitBegin(const HitResult& hit, float time) noexcept {
+        (void)hit;
+        (void)time;
+    }
+
+    virtual void OnPathWaitEnd(const HitResult& hit, float time) noexcept {
+        (void)hit;
         (void)time;
     }
 
 private:
     // hook을 부르고 같은 이벤트를 낸다(World 장부 밖이면 이벤트 없음).
-    void NotifyPathReverse(float time) noexcept;
-    void NotifyPathStop(float time) noexcept;
-    void NotifyPathReset(float time) noexcept;
+    void NotifyPathReverse(const HitResult& hit, float time) noexcept;
+    void NotifyPathStop(const HitResult& hit, float time) noexcept;
+    void NotifyPathReset(const HitResult& hit, float time) noexcept;
+    void NotifyPathWaitBegin(const HitResult& hit, float time) noexcept;
+    void NotifyPathWaitEnd(const HitResult& hit, float time) noexcept;
+
+    // 방향을 뒤집고 반전을 알린다(UE ReverseDirection).
+    void ReverseDirection(const HitResult& hit, float time) noexcept;
 
     // 점별 캐시다(UE FInterpControlPoint의 StartTime·DistanceToNext·Percentage).
     struct Segment {
@@ -194,7 +260,7 @@ private:
     };
 
     void UpdateControlPoints() noexcept;
-    float CalculateNewTime(float timeNow, float delta, bool& stopped,
+    float CalculateNewTime(float timeNow, float delta, const HitResult& hit, bool& stopped,
                            float& timeRemainder) noexcept;
     double SimulationTimeStep(double remainingSeconds, int32 iteration) const noexcept;
 
@@ -204,6 +270,8 @@ private:
     PathMoverBehaviour behaviour_ = PathMoverBehaviour::OneShot;
     ROCKS_PROPERTY(ReadOnly, Name = "pauseOnImpact") bool pauseOnImpact_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "sweep") bool sweep_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "teleportType") TeleportMode teleportType_ = TeleportMode::None;
+    ROCKS_PROPERTY(ReadOnly, Name = "checkIfStillInWorld") bool checkIfStillInWorld_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "forceSubStepping") bool forceSubStepping_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationTimeStep")
     double maxSimulationTimeStep_ = DefaultMaxSimulationTimeStep;
@@ -217,6 +285,7 @@ private:
     ROCKS_NATIVE() float timeMultiplier_ = 1.0f;
     ROCKS_NATIVE() float currentDirection_ = 1.0f;
     ROCKS_NATIVE() bool stopped_ = false;
+    ROCKS_NATIVE() bool waiting_ = false;
     ROCKS_NATIVE() bool pointsFinalized_ = false;
 };
 

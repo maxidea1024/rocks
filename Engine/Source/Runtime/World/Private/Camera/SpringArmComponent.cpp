@@ -1,3 +1,4 @@
+#include <Collision/CollisionShape.h>
 #include <Core/Math/InterpTo.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
@@ -7,9 +8,10 @@
 #include <World/SceneComponent.generated.h>
 #include <World/Camera/SpringArmComponent.generated.h>
 #include <World/Camera/SpringArmComponent.h>
+#include <World/Physics/WorldCollision.h>
 #include <World/World.h>
 
-// SpringArmComponent다(UE USpringArmComponent — Docs/Design/EngineRuntime 26.7절, D4).
+// SpringArmComponent다(UE USpringArmComponent — Docs/Design/EngineRuntime 26.7절 D4, 34.5절 probe).
 namespace rocks {
 
 namespace {
@@ -129,9 +131,34 @@ Rotator<double> SpringArmComponent::TargetRotation() noexcept {
     return rotation;
 }
 
-void SpringArmComponent::UpdateDesiredArmLocation(bool locationLag, bool rotationLag,
+Result<void> SpringArmComponent::SetProbeSize(double radius) noexcept {
+    if (!math::IsFinite(radius) || radius < 0.0) {
+        return InvalidArmValue();
+    }
+
+    probeSize_ = radius;
+    return Result<void>::Success();
+}
+
+Result<void> SpringArmComponent::SetProbeChannel(CollisionChannel channel) noexcept {
+    if (static_cast<uint32>(channel) >= CollisionChannelCount) {
+        return InvalidArmValue();
+    }
+
+    probeChannel_ = channel;
+    return Result<void>::Success();
+}
+
+Vec3d SpringArmComponent::BlendLocations(const Vec3d& desiredArmLocation,
+                                         const Vec3d& traceHitLocation, bool hitSomething,
+                                         double) noexcept {
+    // UE BlendLocations(:227).
+    return hitSomething ? traceHitLocation : desiredArmLocation;
+}
+
+void SpringArmComponent::UpdateDesiredArmLocation(bool doTrace, bool locationLag, bool rotationLag,
                                                   double deltaSeconds) noexcept {
-    // UE UpdateDesiredArmLocation(SpringArmComponent.cpp:93–225), 충돌 시험 없음.
+    // UE UpdateDesiredArmLocation(SpringArmComponent.cpp:93–225).
     Rotator<double> desiredRotation = TargetRotation();
     if (rotationLag) {
         if (useCameraLagSubstepping_ && deltaSeconds > cameraLagMaxTimeStep_ &&
@@ -198,15 +225,32 @@ void SpringArmComponent::UpdateDesiredArmLocation(bool locationLag, bool rotatio
     previousArmOrigin_ = armOrigin;
     previousDesiredLocation_ = desiredLocation;
 
-    // 팔 끝 = 시작 − 앞쪽 × 길이 + 팔 회전 공간 socketOffset. 충돌 시험은 하지 않는다(26.7절).
+    // 팔 끝 = 시작 − 앞쪽 × 길이 + 팔 회전 공간 socketOffset.
     const Quatd armRotation = desiredRotation.ToQuaternion();
     desiredLocation = desiredLocation - desiredRotation.Vector() * targetArmLength_;
     desiredLocation = desiredLocation + armRotation.RotateVector(socketOffset_);
 
+    // 세상에 박히지 않게 팔 시작에서 끝까지 probe 구를 쓴다(UE SweepSingleByChannel — 단위 회전,
+    // complex 아님, 소유 Actor 무시, 채널 응답은 기본 Block).
+    Vec3d resultLocation = desiredLocation;
+    cameraFixed_ = false;
+    unfixedCameraPosition_ = desiredLocation;
+    if (doTrace && targetArmLength_ != 0.0 && HasWorld()) {
+        const ObjectHandle owner = GetOwner();
+        QueryParams params;
+        params.ignoreActors = Span<const ObjectHandle>(&owner, 1);
+        HitResult hit;
+        const bool blocked = ShapeTraceFirst(GetWorld(), armOrigin, desiredLocation,
+                                             Quatd::Identity(), CollisionShape::Sphere(probeSize_),
+                                             QueryFilter::ByChannel(probeChannel_), params, hit);
+        resultLocation = BlendLocations(desiredLocation, hit.location, blocked, deltaSeconds);
+        cameraFixed_ = !(resultLocation == desiredLocation);
+    }
+
     // 컴포넌트 월드 기준 상대 Transform(UE GetRelativeTransform)이다.
     auto inverse = WorldMatrix().TryInverse();
-    relativeSocketLocation_ = inverse ? inverse.Value().TransformPoint(desiredLocation)
-                                      : desiredLocation - WorldLocation();
+    relativeSocketLocation_ =
+        inverse ? inverse.Value().TransformPoint(resultLocation) : resultLocation - WorldLocation();
     auto relativeRotation = (WorldQuaternion().Conjugate() * armRotation).TryNormalize();
     relativeSocketRotation_ = relativeRotation ? relativeRotation.Value() : Quatd::Identity();
     NotifyChildSocketsChanged();
@@ -240,18 +284,20 @@ Result<void> SpringArmComponent::OnRegister() noexcept {
     // UE OnRegister(:239–249): 하한을 걸고 이전 값을 지연 없이 채운다.
     cameraLagMaxTimeStep_ = math::Max(cameraLagMaxTimeStep_, MinLagMaxTimeStep);
     cameraLagSpeed_ = math::Max(cameraLagSpeed_, 0.0);
-    UpdateDesiredArmLocation(false, false, 0.0);
+    UpdateDesiredArmLocation(false, false, false, 0.0);
     return Result<void>::Success();
 }
 
 void SpringArmComponent::OnStart() noexcept {
     // Rocks는 AddComponent(OnRegister) 뒤에 부착하므로 시작 때 지연 기준값을 다시 채운다(UE는
-    // SetupAttachment가 OnRegister 전이다 — 26.7절).
-    UpdateDesiredArmLocation(false, false, 0.0);
+    // SetupAttachment가 OnRegister 전이다 — 26.7절). OnRegister처럼 trace하지 않는다.
+    UpdateDesiredArmLocation(false, false, false, 0.0);
 }
 
 void SpringArmComponent::OnTick(const TickContext& context) noexcept {
-    UpdateDesiredArmLocation(enableCameraLag_, enableCameraRotationLag_, context.deltaSeconds);
+    // UE TickComponent(:256).
+    UpdateDesiredArmLocation(doCollisionTest_, enableCameraLag_, enableCameraRotationLag_,
+                             context.deltaSeconds);
 }
 
 } // namespace rocks
