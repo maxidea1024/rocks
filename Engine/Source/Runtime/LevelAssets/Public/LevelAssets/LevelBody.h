@@ -7,6 +7,7 @@
 #include <LevelAssets/LevelAsset.h>
 #include <Object/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <World/LevelSaveConfig.h>
 
 // 레벨 본문(graph v2 byte)의 표 만들기와
 // 해석이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.1절). 편집기 저장·열기, 쿠커, 게임 로더가
@@ -65,6 +66,57 @@ ROCKS_LEVELASSETS_API Result<void>
 DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                   const ObjectAccessContext& access, Span<const uint8> bytes,
                   ClassDefaultsConfiguration configuration, LevelBodyDescription& out) noexcept;
+
+// 본문 Soft 값 하나의 쓰임 표지다(2.4절 분류의 입력 — 같은 (asset, 경로)의 쓰임을 합친다).
+struct LevelBodySoftUse {
+    explicit LevelBodySoftUse(Allocator& allocator) noexcept : value(allocator) {
+    }
+
+    SoftObjectRef<> value;
+    // EditorOnly도 LazyLoad도 아닌 쓰임이 있다(Hard 후보).
+    bool plain = false;
+    // EditorOnly가 아닌 LazyLoad 쓰임이 있다(Soft 후보).
+    bool lazy = false;
+    // EditorOnly 쓰임이 있다.
+    bool editorOnly = false;
+    // Required 위치의 쓰임이 있다.
+    bool required = false;
+};
+
+// EncodeLevelBody의 결과다.
+struct LevelBodyEncodeResult {
+    explicit LevelBodyEncodeResult(Allocator& allocator) noexcept
+        : bytes(allocator), description(allocator), softUses(allocator),
+          crossLevelEntities(allocator) {
+    }
+
+    // graph v2 본문(2.3절 — NodeTable, 노드 1 = Level).
+    Array<uint8> bytes;
+    // 본문 byte에서 만든 타입 표·노드 수(DescribeLevelBody와 같다).
+    LevelBodyDescription description;
+    // 본문 Soft 값과 쓰임 표지((asset, 경로) byte 순 정렬, 같은 값은 하나 — 2.4절).
+    Array<LevelBodySoftUse> softUses;
+    // 다른 Level을 가리키는 SoftEntityId 값의 entity다(이 본문 Actor의 entityGuid가 아닌 null 아닌
+    // 값 — 정렬, 중복 없음 — 4.4절 entityLevels의 입력).
+    Array<Guid> crossLevelEntities;
+    // Level actors의 Actor 수다.
+    uint32 actorCount = 0;
+};
+
+// level(World registry 또는 쿠커 임시 Registry의 Level)을 config 구성으로 인코딩한다(3.1절). 노드는
+// level 하나에서 graph Include 발견이다(6.2절 — 너비 우선·필드 순·Outer 조상 먼저, Transient 필드는
+// 따라가지 않는다). 호출자가 먼저 레벨 저장 검증(6.4절)을 하고, Cooked는 Strip한 임시 Registry의
+// Level만 넘긴다(EditorOnly 클래스 객체가 남아 있으면 graph Exclude가 그 객체를 빼고 참조를 null로
+// 쓴다). 소유 스레드 전용이다. 같은 값이면 같은 byte다.
+//
+// 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
+// Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 할당
+// 실패.
+ROCKS_LEVELASSETS_API Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects,
+                                                   TypeRegistry& types,
+                                                   const ObjectAccessContext& access,
+                                                   ObjectHandle level, LevelSaveConfig config,
+                                                   LevelBodyEncodeResult& out) noexcept;
 
 // 해석 옵션이다.
 struct LevelBodyLoadOptions {
