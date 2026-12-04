@@ -102,7 +102,7 @@
   | 단계 | 내용 | 완료 기준 |
   |---|---|---|
   | RS0b3a | 렌더러: 머티리얼 depth·base pass 묶음, `render.depth_prepass`, 머티리얼 GPU 자원, 정점 stream 배치, 공용 기본 stream, 파이프라인 깊이 상태, 장면 색 — **끝(2026-12-04)**, 리뷰 반영(중요 1: 머티리얼 자원 놓기 지연) | Renderer 단위 시험(묶음 셋, 설정, 정점 배치), RenderBase(`pixelSet`, 자원 지도 external), Sandbox `--renderer-self-test` 1–3부가 그대로 통과(8장치) |
-  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 | 쿠킹 결과에 머티리얼 7개와 Project 라이브러리 묶음(형식마다) |
+  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 — **끝(2026-12-04)**: 시험 텍스처 `T_MaterialChecker`(Checker.png, EditorIcon 비압축 sRGB, NoMipmaps, Nearest)·`T_MaterialMask`(AlphaMask.png, 같은 설정 linear), 머티리얼 7종(사용 대상 `usage.vertexInputs = StaticMesh` 선언 — 시험 메시가 에셋이 아니다), `CookSettings.json`에 `/Game/Materials/` | 쿠킹 결과에 머티리얼 7개와 Project 라이브러리 묶음(형식 3개 — Masked·Pdo 4타입, Wpo 3타입, 나머지 2타입) |
   | RS0b3c | Sandbox self-test 4부(쿠킹 TestContent로 장면 D) | 8장치 장면 색 CPU 참조 대조, 깊이 bit 일치 |
 
   - **CPU 묶음.** `RenderViewResult`에 `materialDepthBatches`(`MeshPass::MaterialDepth`)와 `baseBatches`(`MeshPass::BasePass`)를 더한다. 렌더러는 넷을 늘 만들고, prepass를 그릴지는 GPU 쪽(`depthPrepass`)이 정한다. velocity 묶음은 그대로 위치 전용이다(RB7).

@@ -1,0 +1,100 @@
+// Renderer RS0b3 self-test material: masked (clip 0.3333), opacity mask = T_MaterialMask R (linear), emissive = constant (0.9, 0.3, 0.1).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Masked",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0b3c-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0b3c-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0b3c-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b3c-0003-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b3c-0003-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b3c-0003-000000000004",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "LinearColor",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0b3c-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b3c-0003-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b3c-0003-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b3c-0003-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b3c-0003-000000000004",
+              "R"
+            ],
+            "to": [
+              "00000000-0000-0b3c-0003-000000000001",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
