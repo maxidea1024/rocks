@@ -1,7 +1,6 @@
 #include <WorldIntegration/Materials/MaterialTextureTable.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Material/Material.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -50,18 +49,18 @@ TextureKind KindOf(ObjectRegistry& registry, const ObjectAccessContext& access,
 } // namespace
 
 Result<void> BuildMaterialTextureTable(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                       const Material& root,
+                                       Span<const ObjectHandle> baseTextures,
                                        Span<const ObjectHandle> parameterTextures,
                                        Array<material::MaterialParameterInfo>& parameters,
                                        Array<ObjectHandle>& table) noexcept {
     table.Clear();
-    const usize rootCount = root.referencedTextures.Size();
+    const usize rootCount = baseTextures.Size();
     if (auto reserved = table.TryEnsureCapacity(rootCount); !reserved) {
         return reserved;
     }
 
     for (usize index = 0; index < rootCount; ++index) {
-        (void)table.TryPushBack(root.referencedTextures[index]);
+        (void)table.TryPushBack(baseTextures[index]);
     }
 
     for (usize index = 0; index < parameters.Size() && index < parameterTextures.Size(); ++index) {
