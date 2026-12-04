@@ -6,6 +6,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <Object/ConstructionContext.h>
+#include <World/LevelStrip.h>
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage 4.1절 LP4).
 namespace rocks {
@@ -149,8 +150,9 @@ Result<void> LevelCookFail(CookContext& context, AssetDiagnosticCode code, Error
     return Result<void>::Failure(error);
 }
 
-// 에디터 본문(editorBytes, 에디터 표)을 registry 타입·이름으로 정책 없는 임시 Registry에 해석해
-// Cooked 구성으로 다시 인코딩한다. 실패하면 code에 본문 진단을 둔다.
+// 에디터 본문(editorBytes, 에디터 표)을 registry 타입·이름으로 정책 없는 임시 Registry에 해석하고
+// EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects — 버릴 임시 Registry) Cooked 구성으로
+// 다시 인코딩한다. 실패하면 code에 본문 진단을 둔다.
 Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
                         Span<const uint8> editorBytes, const LevelBodyTables& tables,
                         LevelBodyEncodeResult& out, AssetDiagnosticCode& code) noexcept {
@@ -172,8 +174,14 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            Result<LevelStripResult> stripped =
+                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle())
+                     : Result<LevelStripResult>::Failure(root.Error());
             if (!root) {
                 error = root.Error();
+            } else if (!stripped) {
+                // EditorOnly root Component 등(저장 검증이 먼저 막는다 — 6.4절).
+                error = stripped.Error();
             } else if (auto encoded =
                            EncodeLevelBody(allocator, temporary, registry.Types(), access,
                                            root.Value().Handle(), LevelSaveConfig::Cooked, out);
@@ -300,8 +308,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorBytes.Error());
     }
 
-    // 에디터 본문 해석 → Cooked 인코딩. EditorOnly 클래스 객체 빼기(World
-    // StripEditorOnlyLevelObjects)와 쿠킹 저장 검증은 World LP2w·LP3w 뒤 이 사이에 더한다.
+    // 에디터 본문 해석 → EditorOnly 클래스 객체 빼기(RecodeBody 안 — World Strip) → Cooked 인코딩.
     LevelBodyEncodeResult cooked(allocator);
     {
         AssetDiagnosticCode code = AssetDiagnosticCode::None;

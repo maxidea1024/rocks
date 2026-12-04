@@ -14,6 +14,7 @@
 #include <Task/WorkerScheduler.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -85,6 +86,9 @@ struct CookSetup {
     bool withHard = false;
     // 참이면 Actor 하나(두 번째)가 색인에 없는 에셋을 가리킨다(쿠킹 경고, 의존 목록 밖).
     bool withMissing = false;
+    // 참이면 편집 World에서 EditorOnly Actor 하나와 첫 Actor의 EditorOnly Component를 더한다(쿠킹
+    // Strip이 뺀다).
+    bool withEditorOnly = false;
 };
 
 // 편집 World 레벨(SaveActor LevelActors개 — 값·Component)을 에디터 패키지로 저장하고 쿠킹한다.
@@ -100,6 +104,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     {
         WorldDesc desc;
         desc.name = "LevelLoaderSource";
+        desc.kind = setup.withEditorOnly ? WorldKind::Editor : WorldKind::Game;
         desc.context = {0x4c4c53ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
@@ -127,6 +132,20 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
                     return !setup.withHard || index != 0 ||
                            value.asset.TryAssign(FixedId(BaseId), "").IsOk();
                 })) {
+                return false;
+            }
+        }
+
+        if (setup.withEditorOnly) {
+            auto marker = world.SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
+            ObjectHandle first{};
+            world.ForEachActor([&](ObjectHandle actor) noexcept {
+                if (first.IsNull()) {
+                    first = actor;
+                }
+            });
+            if (!marker || first.IsNull() ||
+                !world.AddComponent<world_fixture::EditorMarkerComponent>(first)) {
                 return false;
             }
         }
@@ -503,6 +522,47 @@ TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
     CHECK(record.calls == 1 && record.error == ErrorCode::None &&
           record.level.Actors() == LevelActors);
     CHECK(baseResidentAtCallback);
+    // lease는 World Level 레코드가 쥔다(6.8절): 레벨이 있는 동안 상주하고, 내리고 정리된 뒤 놓인다.
+    auto levelAsset = scene.world->GetLevelAsset(record.level.Level());
+    CHECK(levelAsset && levelAsset.Value() == FixedId(LevelId));
+    REQUIRE(scene.rig.Settle());
+    CHECK(scene.rig.IsLoaded(LevelId) && scene.rig.IsLoaded(BaseId));
+    const ObjectHandle unloaded = record.level.Level();
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+    REQUIRE(scene.world->Tick(1.0 / 60.0));
+    CHECK(!scene.world->HasLevel(unloaded));
+    // 레벨 패키지가 내려가고, 그 객체를 에셋 Registry GC가 회수하면 Base로 가는 Hard 간선이 사라져
+    // 다음 Pump가 Base도 내린다(엔진은 프레임 끝 GC 조각 — EngineAssets).
+    REQUIRE(scene.rig.Settle());
+    CHECK(!scene.rig.IsLoaded(LevelId));
+    REQUIRE(scene.rig.manager->Registry().Collect(scene.rig.manager->Registry().OwnerAccess()));
+    REQUIRE(scene.rig.Settle());
+    CHECK(!scene.rig.IsLoaded(LevelId) && !scene.rig.IsLoaded(BaseId));
+}
+
+// 쿠킹 Strip(LP-W6): 편집 World의 EditorOnly Actor·Component는 쿠킹이 빼므로 게임 World에는 보통
+// Actor만 편입되고 EditorOnly 객체가 없다.
+TEST(LevelLoader_CookStripsEditorOnlyObjects) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::None, true};
+    setup.withEditorOnly = true;
+    REQUIRE(scene.Start(setup));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(record.level.Actors() == LevelActors && record.level.SkippedObjects() == 0);
+    usize editorOnly = 0;
+    scene.world->ForEachActor([&](ObjectHandle actor) noexcept {
+        editorOnly += scene.world->With<world_fixture::EditorMarkerActor>(
+                          actor, [](world_fixture::EditorMarkerActor&) noexcept { return true; })
+                          ? 1
+                          : 0;
+    });
+    CHECK(editorOnly == 0);
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
 }
 

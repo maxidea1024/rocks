@@ -204,8 +204,8 @@ TEST(LevelBody_AdoptIntoWorld) {
     {
         auto stage = begin();
         REQUIRE(stage);
-        auto instanced =
-            AdoptLevelBody(source.allocator, target, *stage.Value(), Guid{0x1a57a2ce, 0x2});
+        auto instanced = AdoptLevelBody(source.allocator, target, *stage.Value(),
+                                        LevelAdoptOptions{Guid{0x1a57a2ce, 0x2}, AssetId{}, {}});
         REQUIRE(instanced);
         CHECK(instanced.Value().actors == 2);
     }
