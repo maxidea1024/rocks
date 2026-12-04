@@ -160,6 +160,17 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         auto entry = project.index.FindById(FixedId(MainId));
         REQUIRE(entry);
         CHECK(HasTag(*entry.Value(), LevelActorsTagKey, "2"));
+        // entityLevels 행의 레벨은 Soft 의존이다(4.4절 — 함께 읽지 않는다), Base는 Hard다.
+        bool otherSoft = false;
+        bool baseHard = false;
+        for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
+            otherSoft = otherSoft || (dependency.asset == FixedId(OtherId) &&
+                                      dependency.kind == PackageDependencyKind::Soft);
+            baseHard = baseHard || (dependency.asset == FixedId(BaseId) &&
+                                    dependency.kind == PackageDependencyKind::Hard);
+        }
+
+        CHECK(otherSoft && baseHard);
         REQUIRE(world->Shutdown());
     }
 
@@ -187,11 +198,44 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         REQUIRE(asset->entityLevels.Size() == 1);
         CHECK(asset->entityLevels[0].level.asset == FixedId(OtherId));
 
-        // 읽기 전용 표시한 패키지는 저장이 거부한다.
+        // 행 검증(4.4절): 이전 행의 대상이 레벨이 아니면(Base) 저장이 TypeMismatch다.
+        {
+            struct WrongRow {
+                Guid entity;
+                AssetId level;
+            };
+            const WrongRow wrong{asset->entityLevels[0].entity, FixedId(BaseId)};
+            auto rewrite = [](ObjectRegistry& owner, const ObjectAccessContext& context,
+                              ObjectHandle handle, void* user) noexcept -> Result<void> {
+                const WrongRow& row = *static_cast<const WrongRow*>(user);
+                auto borrowed = owner.ResolveForWrite<LevelAsset>(context, handle);
+                if (!borrowed) {
+                    return Result<void>::Failure(borrowed.Error());
+                }
+
+                LevelAsset& level = *borrowed.Value().Get().Value();
+                return level.entityLevels[0].level.TryAssign(row.level, StringView());
+            };
+            REQUIRE(set.WriteSaveFields(FixedId(MainId), rewrite, const_cast<WrongRow*>(&wrong)));
+            AssetDiagnostic mismatch;
+            CHECK(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId),
+                            &mismatch)
+                      .Error() == ErrorCode::TypeMismatch);
+            CHECK(mismatch.code == AssetDiagnosticCode::TypeMismatch &&
+                  mismatch.related == FixedId(BaseId));
+        }
+
+        // 다른 레벨 패키지로 편입한 Level은 이 패키지에 덮어쓰지 않는다.
+        CHECK(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(OtherId))
+                  .Error() == ErrorCode::InvalidArgument);
+
+        // 읽기 전용 표시한 패키지는 메모리를 바꾸기 전에 저장이 거부한다(NewerVersion).
         REQUIRE(set.MarkReadOnly(FixedId(MainId)));
         AssetDiagnostic failure;
-        CHECK(!SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId),
-                         &failure));
+        CHECK(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId),
+                        &failure)
+                  .Error() == ErrorCode::Unsupported);
+        CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
         CHECK(set.MarkReadOnly(FixedId(MissingAssetId)).Error() == ErrorCode::NotFound);
         REQUIRE(world->Shutdown());
     }

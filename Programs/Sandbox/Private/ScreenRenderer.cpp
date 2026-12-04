@@ -674,6 +674,14 @@ void WaitSurfaceRelease(render::RenderLaneContext& context, SurfaceReleaseWait&)
     (void)context.Device().WaitIdle();
 }
 
+void CloseScenesOnLane(render::RenderLaneContext& context, ScenesClose&) noexcept {
+    auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
+    if (renderer.scenes_.IsOpen()) {
+        renderer.scenes_.Close(context.Device(), renderer.sceneRetired_);
+        renderer.RetireSceneHandles(context);
+    }
+}
+
 void CreateCapture(render::RenderLaneContext& context, CaptureCreate& value) noexcept {
     auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
     graphics::TextureDesc desc;

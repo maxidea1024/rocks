@@ -29,6 +29,8 @@ struct ScriptFieldRecord {
     // 아니면 null)이다.
     StringView name;
     const script_math::MathMirror* mirror = nullptr;
+    // Optional 필드의 내부 형식이다(12절 EI2f8a2 — 수학 내부면 mirror가 그 표 항목).
+    ValueType element{};
     sparks::VmFieldLocation location;
     RuntimeExternalFieldOps ops;
 };

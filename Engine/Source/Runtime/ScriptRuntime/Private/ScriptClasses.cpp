@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
@@ -248,6 +249,23 @@ struct ScriptClassOps {
         }
     }
 
+    // 엔진 실수 값이 VM에 넣을 수 있는 유한 값인지다(host 경계의 VM 실수는 유한 — SparksVm V8,
+    // 12절 EI2f4 양방향 규칙). 실수가 아니면 늘 참이다. 아니면 필드 이름과 함께 원인 로그를 남긴다.
+    template <class T>
+    static bool FiniteForVm(const ScriptFieldRecord& field, const T& value) noexcept {
+        if constexpr (IsSameV<T, float> || IsSameV<T, double>) {
+            if (!math::IsFinite(static_cast<double>(value))) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script field {Field} of {Class} was rejected: the "
+                           "value is not finite",
+                           field.name, field.owner->name.View());
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     template <class T>
     static uint64 ToScalar(const T& value) noexcept {
         if constexpr (IsSameV<T, bool>) {
@@ -370,6 +388,10 @@ struct ScriptClassOps {
                 ScriptHost::AssetSlots(value.asset.value, slot.values[1], slot.values[2]);
             }
         } else {
+            if (!FiniteForVm(field, value)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             slot.values[0] = ToScalar(value);
         }
 
@@ -552,6 +574,261 @@ struct ScriptClassOps {
         platform::Fatal("Script math field type has no external field ops");
     }
 
+    // ---- Optional 필드(12절 EI2f8a2) ----
+
+    // [있음, 값…](없음은 모든 slot 0) 또는 Buf(null = 없음) → Optional<U> 상자.
+    template <class U, bool Math>
+    static Result<void> LoadOptional(const RuntimeExternalFieldOps& self,
+                                     const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Optional<U>& out = *static_cast<Optional<U>*>(box);
+        const uint32 at = field.location.at;
+        if constexpr (IsSameV<U, String>) {
+            const sparks::VmBuffer* buffer = storage.Value().buffers[at];
+            if (buffer == nullptr) {
+                out.Reset();
+                return Result<void>::Success();
+            }
+
+            // 빈 Optional 상자에는 allocator가 없다 — 경로의 빈 자리 새 값과 같이 엔진 Object
+            // allocator로 만든다(PropertyPath "빈 자리에 만드는 새 값", String이 자기 allocator로
+            // 놓는다).
+            String& text = out.Emplace(field.owner->runtime->host_.Registry().ObjectAllocator());
+            return text.TryAssign(sparks::VmStringOf(buffer));
+        } else {
+            const uint64* slots = storage.Value().scalars.Data() + at;
+            // 표지는 0·1이고 없음은 모든 slot이 0이다(host OptionalFlag와 같은 규칙 — VM이 만들 수
+            // 없는 값은 원인 로그 뒤 load 실패).
+            bool valid = slots[0] <= 1;
+            for (usize index = 1; valid && slots[0] == 0 && index < field.location.slots; ++index) {
+                valid = slots[index] == 0;
+            }
+
+            if (!valid) {
+                Log::Error(LogScriptClass,
+                           "Script field {Field} of {Class} holds an optional value with flag "
+                           "{Flag} that the VM does not make",
+                           field.name, field.owner->name.View(), slots[0]);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (slots[0] == 0) {
+                out.Reset();
+                return Result<void>::Success();
+            }
+
+            if constexpr (Math) {
+                double values[script_math::MaxMathSlots] = {};
+                if (!script_math::ValuesFromSlots(*field.mirror, slots + 1, values)) {
+                    Log::Error(LogScriptClass,
+                               "Script field {Field} of {Class} holds a value its engine field "
+                               "cannot store",
+                               field.name, field.owner->name.View());
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                field.mirror->toBox(values, &out.Emplace());
+            } else {
+                FromScalar(slots[1], out.Emplace());
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
+    // Optional<U> 상자 → 없음(모든 slot 0·null) 또는 [1, 값…]·새 VM 문자열.
+    template <class U, bool Math>
+    static Result<void> PrepareOptional(const RuntimeExternalFieldOps& self,
+                                        const ExternalFieldTarget& target, void* box,
+                                        PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        const Optional<U>& value = *static_cast<const Optional<U>*>(box);
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = runtime.host_.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = field.location.bank;
+        if constexpr (IsSameV<U, String>) {
+            // 없음은 null(owned 그대로), 있음은 빈 문자열도 새 VM 문자열이다.
+            if (value.HasValue()) {
+                auto made = runtime.session_.Execution().NewString(value.Value().View());
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                if (!runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+                    runtime.session_.Execution().Release(made.Value());
+                    Log::Warning(LogScriptClass,
+                                 "Engine write to script field {Field} of {Class} exceeds the "
+                                 "script instance memory budget",
+                                 field.name, field.owner->name.View());
+                    return Result<void>::Failure(ErrorCode::CapacityExceeded);
+                }
+
+                slot.owned = made.Value();
+            }
+        } else {
+            slot.count = field.location.slots;
+            if (slot.count > InlineSlots) {
+                auto block =
+                    runtime.allocator_->Allocate(slot.count * sizeof(uint64), alignof(uint64));
+                if (!block) {
+                    return Result<void>::Failure(block.Error());
+                }
+
+                slot.owned = block.Value();
+            }
+
+            uint64* values = PreparedValues(slot);
+            for (usize index = 0; index < slot.count; ++index) {
+                values[index] = 0;
+            }
+
+            if (value.HasValue()) {
+                values[0] = 1;
+                if constexpr (Math) {
+                    double components[script_math::MaxMathSlots] = {};
+                    field.mirror->fromBox(&value.Value(), components);
+                    if (!script_math::SlotsFromValues(*field.mirror, components, values + 1)) {
+                        if (slot.owned != nullptr) {
+                            static_cast<void>(runtime.allocator_->Deallocate(slot.owned));
+                        }
+
+                        Log::Error(LogScriptClass,
+                                   "Engine write to script field {Field} of {Class} was rejected: "
+                                   "the value is not finite",
+                                   field.name, field.owner->name.View());
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+                } else {
+                    if (!FiniteForVm(field, value.Value())) {
+                        if (slot.owned != nullptr) {
+                            static_cast<void>(runtime.allocator_->Deallocate(slot.owned));
+                        }
+
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+
+                    values[1] = ToScalar(value.Value());
+                }
+            }
+        }
+
+        WritePrepared(prepared, slot);
+        return Result<void>::Success();
+    }
+
+    template <class U, bool Math = false>
+    static RuntimeExternalFieldOps OptionalOpsOf() noexcept {
+        // 경로 thunk의 대상 종류는 Optional 내부 종류다(생성 코드와 같다 — FieldAccessKind).
+        RuntimeExternalFieldOps ops =
+            MakeExternalFieldOps<Optional<U>, FieldAccessKind<Optional<U>>()>();
+        ops.load = &LoadOptional<U, Math>;
+        ops.prepareStore = &PrepareOptional<U, Math>;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
+    // 수학 내부 Optional의 함수표와 내부 native 키다(생성 코드 Optional<Inner>와 같다).
+    static RuntimeExternalFieldOps OptionalMathOpsFor(TypeId type,
+                                                      const void*& nativeType) noexcept {
+        if (type == TypeIdOf<Vec2d>()) {
+            nativeType = NativeTypeKey<Vec2d>();
+            return OptionalOpsOf<Vec2d, true>();
+        }
+
+        if (type == TypeIdOf<Vec3d>()) {
+            nativeType = NativeTypeKey<Vec3d>();
+            return OptionalOpsOf<Vec3d, true>();
+        }
+
+        if (type == TypeIdOf<Vec4d>()) {
+            nativeType = NativeTypeKey<Vec4d>();
+            return OptionalOpsOf<Vec4d, true>();
+        }
+
+        if (type == TypeIdOf<Quatd>()) {
+            nativeType = NativeTypeKey<Quatd>();
+            return OptionalOpsOf<Quatd, true>();
+        }
+
+        if (type == TypeIdOf<Rotator<double>>()) {
+            nativeType = NativeTypeKey<Rotator<double>>();
+            return OptionalOpsOf<Rotator<double>, true>();
+        }
+
+        if (type == TypeIdOf<LinearColor>()) {
+            nativeType = NativeTypeKey<LinearColor>();
+            return OptionalOpsOf<LinearColor, true>();
+        }
+
+        if (type == TypeIdOf<Transform>()) {
+            nativeType = NativeTypeKey<Transform>();
+            return OptionalOpsOf<Transform, true>();
+        }
+
+        platform::Fatal("Script optional math field type has no external field ops");
+    }
+
+    static RuntimeExternalFieldOps OptionalOpsFor(const ScriptFieldRecord& field,
+                                                  const void*& nativeType) noexcept {
+        switch (field.element.kind) {
+        case ValueKind::Bool:
+            return OptionalOpsOf<bool>();
+        case ValueKind::Int8:
+            return OptionalOpsOf<int8>();
+        case ValueKind::Int16:
+            return OptionalOpsOf<int16>();
+        case ValueKind::Int32:
+            return OptionalOpsOf<int32>();
+        case ValueKind::Int64:
+            return OptionalOpsOf<int64>();
+        case ValueKind::UInt8:
+            return OptionalOpsOf<uint8>();
+        case ValueKind::UInt16:
+            return OptionalOpsOf<uint16>();
+        case ValueKind::UInt32:
+            return OptionalOpsOf<uint32>();
+        case ValueKind::UInt64:
+            return OptionalOpsOf<uint64>();
+        case ValueKind::Float32:
+            return OptionalOpsOf<float>();
+        case ValueKind::Float64:
+            return OptionalOpsOf<double>();
+        case ValueKind::Utf8String:
+            return OptionalOpsOf<String>();
+        case ValueKind::Struct:
+            return OptionalMathOpsFor(field.element.type, nativeType);
+        default:
+            platform::Fatal("Script optional field inner type has no external field ops");
+        }
+    }
+
     // VM이 바꾼 필드를 엔진 필드가 담을 수 있는지 미리 본다(WarnUnstorableScriptField).
     static void WarnUnstorable(ScriptRuntime& runtime, uint64 handle,
                                const ScriptClassRecord& record, const Guid& id) noexcept {
@@ -577,13 +854,22 @@ struct ScriptClassOps {
         }
 
         const sparks::VmInstanceStorage storage = runtime.session_.InstanceStorage(instance);
-        if (usize(found->location.at) + found->mirror->slots > storage.scalars.Size()) {
+        if (usize(found->location.at) + found->location.slots > storage.scalars.Size()) {
             return;
         }
 
+        // Optional 내부는 있음일 때만 성분을 본다(12절 EI2f8a2 — [있음, 값…]).
+        const uint64* slots = storage.scalars.Data() + found->location.at;
+        if (found->kind == ValueKind::Optional) {
+            if (slots[0] == 0) {
+                return;
+            }
+
+            ++slots;
+        }
+
         // 미리 경고는 아직 실패가 아니라 로그 없는 판정으로 본다(load 실패의 원인 로그는 그때).
-        if (!script_math::SlotsFitEngine(*found->mirror,
-                                         storage.scalars.Data() + found->location.at)) {
+        if (!script_math::SlotsFitEngine(*found->mirror, slots)) {
             Log::Warning(LogScriptClass,
                          "Script field {Field} of {Class} was set to a value its engine field "
                          "cannot store; saving or reading it from the engine will fail",
@@ -601,9 +887,17 @@ struct ScriptClassOps {
         return ops;
     }
 
-    static RuntimeExternalFieldOps OpsFor(const ScriptFieldRecord& field) noexcept {
+    // nativeType은 enum·struct 대상의 값 native 키다(등록이 대조한다 — 그 밖은 null로 둔다).
+    static RuntimeExternalFieldOps OpsFor(const ScriptFieldRecord& field,
+                                          const void*& nativeType) noexcept {
+        if (field.kind == ValueKind::Optional) {
+            return OptionalOpsFor(field, nativeType);
+        }
+
         if (field.mirror != nullptr) {
-            return MathOpsFor(field.mirror->type);
+            RuntimeExternalFieldOps ops = MathOpsFor(field.mirror->type);
+            nativeType = ops.slot->value->nativeType;
+            return ops;
         }
 
         switch (field.kind) {
@@ -805,6 +1099,7 @@ struct ScriptClassOps {
             }
 
             ValueType value{};
+            ValueType element{};
             const StringView type =
                 field.type == sparks::NoBytecodeIndex ? StringView() : bytecode.String(field.type);
             if (field.slots == 1 && field.bank == ScalarBank) {
@@ -856,12 +1151,29 @@ struct ScriptClassOps {
                 }
 
                 value = ValueType{ValueKind::SoftObjectReference, target};
+            } else if (type.EndsWith("?") && type.ByteCount() > 1) {
+                // Optional 필드(12절 EI2f8a2): 수·string·수학 내부.
+                const StringView inner(type.Data(), type.ByteCount() - 1);
+                const ValueKind scalar = ScalarKindOf(inner);
+                const script_math::MathMirror* mirror = MathFieldMirror(inner);
+                if (scalar != ValueKind::Opaque && field.bank == ScalarBank && field.slots == 2) {
+                    element = ValueType{scalar, TypeId{}};
+                } else if (inner == "string" && field.bank == BufBank && field.slots == 1) {
+                    element = ValueType{ValueKind::Utf8String, TypeId{}};
+                } else if (mirror != nullptr && field.bank == ScalarBank &&
+                           field.slots == 1 + mirror->slots) {
+                    element = ValueType{ValueKind::Struct, mirror->type};
+                }
+
+                if (element.kind != ValueKind::Opaque) {
+                    value = ValueType{ValueKind::Optional, TypeId{}};
+                }
             }
 
             if (value.kind == ValueKind::Opaque) {
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (Optional: EI2f8a2, "
-                              "enum: EI2f8b, struct: EI2f8c, containers: EI2f8d, Name and "
+                              "a field type has no engine value mapping yet (enum and enum?: "
+                              "EI2f8b, struct and struct?: EI2f8c, containers: EI2f8d, Name and "
                               "non-optional Soft: EI5)");
             }
 
@@ -875,13 +1187,17 @@ struct ScriptClassOps {
             script.id = GuidOf(field.id);
             script.kind = value.kind;
             script.name = bytecode.String(field.name);
+            script.element = element;
             script.mirror =
-                value.kind == ValueKind::Struct ? script_math::FindMathMirror(value.type) : nullptr;
+                value.kind == ValueKind::Struct     ? script_math::FindMathMirror(value.type)
+                : element.kind == ValueKind::Struct ? script_math::FindMathMirror(element.type)
+                                                    : nullptr;
             if (!runtime.session_.FieldLocation(linked, classIndex, at, script.location)) {
                 return refuse(ErrorCode::InvalidArgument, "a field has no storage location");
             }
 
-            script.ops = OpsFor(script);
+            const void* nativeType = nullptr;
+            script.ops = OpsFor(script, nativeType);
             script.ops.context = &script;
             // FieldFlags(10절): 모두 Notify, `@edit`·`@save`가 없으면 Transient, `@save`는
             // SaveGame, `let`은 ReadOnly.
@@ -900,13 +1216,13 @@ struct ScriptClassOps {
             const StringView name = bytecode.String(field.name);
             schema.name = Span<const char>(name.Data(), name.ByteCount());
             schema.value = value;
+            schema.element = element;
             RuntimeFieldOps ops;
             ops.fieldId = script.id;
             ops.external = &script.ops;
-            // enum·struct 대상은 등록이 값 native 형식을 대조한다(수학 미러 상자 — 12절 EI2f8a).
-            if (value.kind == ValueKind::Struct) {
-                ops.valueNativeType = script.ops.slot->value->nativeType;
-            }
+            // enum·struct 대상(필드·Optional 내부)은 등록이 값 native 형식을 대조한다(12절
+            // EI2f8a·a2).
+            ops.valueNativeType = nativeType;
             static_cast<void>(record.fields.TryPushBack(schema));
             static_cast<void>(record.fieldOps.TryPushBack(ops));
             static_cast<void>(record.scriptFields.TryPushBack(Move(fieldMade.Value())));

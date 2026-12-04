@@ -183,6 +183,47 @@ Span<const LabelDecoration> TextLabel::Decorations() const noexcept {
     return decorations_.View();
 }
 
+Result<void> TextLabel::SetHighlightRanges(Span<const TextByteRange> ranges,
+                                           ColorRef color) noexcept {
+    const usize length = GetText().ByteCount();
+    for (const TextByteRange& range : ranges) {
+        if (range.begin > range.end || range.end > length) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (ranges.IsEmpty() && decorations_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<LabelDecoration> next(allocator_);
+    if (auto sized = next.TryResize(clusters_.Size()); !sized) {
+        return sized;
+    }
+
+    usize start = 0;
+    bool any = false;
+    for (usize i = 0; i < clusters_.Size(); ++i) {
+        LabelDecoration decor = decorations_.IsEmpty() ? LabelDecoration{} : decorations_[i];
+        const usize end = clusters_[i].byteEnd;
+        bool hit = false;
+        for (const TextByteRange& range : ranges) {
+            hit |= range.begin < end && start < range.end;
+        }
+
+        decor.highlight = hit ? Optional<ColorRef>(color) : Optional<ColorRef>{};
+        any |= decor != LabelDecoration{};
+        next[i] = decor;
+        start = end;
+    }
+
+    if (!any) {
+        next.Clear();
+    }
+
+    return SetDecorations(next.View());
+}
+
 Result<void> TextLabel::SetObjectMetrics(usize clusterIndex, float advance, float ascent,
                                          float descent) noexcept {
     if (clusterIndex >= clusters_.Size() || !math::IsFinite(advance) || advance < 0 ||
