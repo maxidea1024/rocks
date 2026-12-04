@@ -202,8 +202,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       MaterialDomain::DeferredDecal};
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
-    const uint32 shadingModels[] = {0u, Bit(ShadingModel::Unlit), Bit(ShadingModel::DefaultLit),
-                                    Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit)};
+    // RS1d(24.5절)부터 Unlit·DefaultLit을 지원한다 — Subsurface가 섞이면 지원하지 않는다.
+    const uint32 shadingModels[] = {0u,
+                                    Bit(ShadingModel::Unlit),
+                                    Bit(ShadingModel::DefaultLit),
+                                    Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit),
+                                    Bit(ShadingModel::Subsurface),
+                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Subsurface)};
     const MaterialCapabilityTier tiers[] = {
         MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
@@ -231,7 +236,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                             const bool supported =
                                 domain == MaterialDomain::Surface &&
                                 (blend == BlendMode::Opaque || blend == BlendMode::Masked) &&
-                                models != 0 && (models & ~Bit(ShadingModel::Unlit)) == 0 &&
+                                models != 0 &&
+                                (models & ~(Bit(ShadingModel::Unlit) |
+                                            Bit(ShadingModel::DefaultLit))) == 0 &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             const bool defaultMaterial = traits.engineDefaultMaterial;
                             const bool expectDepthVertex =
@@ -265,7 +272,7 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 4u * 3u * 16u);
+    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 16u);
 
     // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
     MaterialShaderTraits supported(manager_test::TestAllocator());

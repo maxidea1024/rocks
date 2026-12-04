@@ -112,6 +112,15 @@
 - **양면 머티리얼**은 뒷면에서 법선을 뒤집는다(UE `TwoSidedSign` — 문맥 `twoSidedSign`).
 - **합**: `color = emissive + Σ_directional + Σ_local(grid 셀)`, 광원마다 `Diffuse·diffuseScale + Specular·specularScale`에 `color·mask`를 곱하고 lighting channel 마스크(기본 채널 0)를 본다. sky light 확산은 `SH(N)·skyLightColor·DiffuseColor`이고 RS1은 SH 0이라 0이다(24.2절). UE sky light는 기본 `SLS_CapturedScene`이라 레벨 로드 때 capture해 실제 UE 장면에는 거의 늘 값이 있다 — RS1e 기준 영상은 UE보다 그늘이 어둡고 RS7에서 바뀐다. 결과 × pre-exposure.
 - **그림자**는 RS3이다(그림자 항 1).
+- **RS1d 구현 세부.**
+  - **자원**: 장면 공유 자원 구조체 `ForwardLightResources`(멤버 `lightData` Buffer<float4>, `lightGrid` Buffer<uint>)를 `MeshPassParameters::forwardLight`로 넣는다(HLSL `forwardLight_lightData`·`forwardLight_lightGrid`, 버퍼 view 이름 slot 2·3). base pass만 view마다 파라미터 사본에 그 view의 광원 데이터·grid view를 넣는다(depth·velocity는 쓰지 않는다 — 자리 없는 항목).
+  - **View 상수**(`ViewConstants` 끝): `forwardLightCounts`(directional 수, local 수, grid pixel size, 예약), `lightGridSize`(x, y, z, 예약), `lightGridZParams`(b, o, s, 예약). 셀 좌표 = ((svPosition.xy − viewRectMin) / pixel size, view z의 단), 셀 index = UE `ComputeLightGridCellIndex`.
+  - **셰이딩**(`/Engine/Private/Lighting/ForwardLighting.rsh`): UE `DefaultLitBxDF`·`SpecularGGX`·`EnergyNormalization`·`New_a2`·`SphereMaxNoH`(Newton 한 번)·`SphereHorizonCosWrap`(Hermite)·`GetCapsule`(DistBiasSqr 1)·`GetLocalLightAttenuation`·`RadialAttenuation`·`SpotAttenuation`을 그대로 옮긴다. 기존 엔진 셰이더 항을 쓴다: `DistributionGgx`(α = roughness², UE `D_GGX(a2)`와 같은 식), `VisibilitySmithJointGgxApprox`(UE `Vis_SmithJointApprox`와 같은 식), Schlick은 UE `F_Schlick`(F90 = saturate(50·F0.g)). roughness 하한 0.02(UE `View.MinRoughness` 기본 — `MinimumGgxRoughness`). 에너지 보존 항은 UE 기본처럼 끈다. directional은 ToLight = direction(단위, falloff 1), local은 ToLight = 광원 − 표면.
+  - **입력**: 법선 = `pixelNormal`(정규화 world — 양면 부호는 머티리얼 쪽 MSR21), V = `cameraVector`(표면 → 카메라), 위치 = `translatedWorldPosition`, DiffuseColor·SpecularColor = UE ComputeF0(`MakeShadingParameters`와 같은 식). shading model이 DefaultLit인 픽셀만 조명하고 Unlit은 emissive만이다(픽셀마다 고르는 머티리얼은 `surface.shadingModel`).
+  - **lighting channel**: 프리미티브 채널은 아직 없어 채널 0으로 본다 — 광원 채널 bit 0이 없으면 건너뛴다(프리미티브 채널은 GPU Scene 항목이 생길 때).
+  - **넘친 셀**은 가시 local 전체를 순회한다(8.1절). local 수 0이면 grid를 읽지 않는다.
+  - **slice 인자**: 셀 단 = `arg > 0 ? log2(arg)·s : 0`(arg = z·b + o — near + 9.5 cm 앞은 0 이하라 NaN의 max·uint 변환이 SPIR-V·GLSL에서 정의되지 않는다, 리뷰 반영 — CPU `LightGridSliceFromDepth`와 같다).
+  - **검증**: renderer self-test 5부 — TestContent `M_LitConstant`(DefaultLit, 상수 baseColor·roughness·metallic·specular) 메시를 directional·point·spot 광원 장면에서 그려 CPU 참조 조명(같은 식의 C++ — Sandbox)과 채널 ±2/255·2% 안에서 대조한다. 장면에 near 바로 뒤 plane(0단 경로)·soft source 반경 광원을 두고, depth prepass를 끈 실행은 셀당 목록 1로 넘친 셀을 만들어 같은 색인지 본다. CPU 참조는 닫힌 꼴(roughness 1·수직 입사: 확산 DiffuseColor/π, 반사 F0/(4π))로 따로 확인한다(리뷰 반영).
 
 ### 24.6 시험과 확인(RS1 전체)
 

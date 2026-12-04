@@ -40,12 +40,17 @@ TraceScopeName BasePassName("Renderer.BasePass");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
 constexpr uint32 InstanceIndicesSlot = 1;
+// Forward+ 광원 자원 slot이다(24.5절 RS1d — base pass만 읽는다).
+constexpr uint32 ForwardLightDataSlot = 2;
+constexpr uint32 ForwardLightGridSlot = 3;
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 
 graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[InstanceDataSlot] = "sceneResources_instanceData";
     names.bufferViews[InstanceIndicesSlot] = "sceneResources_instanceIndices";
+    names.bufferViews[ForwardLightDataSlot] = "forwardLight_lightData";
+    names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
     return names;
 }
 
@@ -1758,11 +1763,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 depthTarget.clearDepth = 0.0f;
             }
 
+            // view마다 광원 자원이 달라 파라미터 사본에 넣는다(24.5절 RS1d).
+            MeshPassParameters* baseParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (baseParameters == nullptr) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            *baseParameters = *parameters;
+            baseParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
+            baseParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             baseAccesses.ColorTarget(colorTarget)
                 .DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord baseRecord = record;
+            baseRecord.parameters = baseParameters;
             baseRecord.draws = baseDraws.Value();
             baseRecord.failures = baseFailures.Value();
             baseRecord.passLabel = "base pass";
