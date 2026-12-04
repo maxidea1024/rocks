@@ -1,0 +1,571 @@
+#pragma once
+
+#include <Collision/CollisionShape.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/RandomStream.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
+#include <Gameplay/Components/PawnMovementComponent.h>
+#include <Gameplay/GameplayTypes.h>
+#include <Meta/Annotations.h>
+#include <Object/Event.h>
+#include <World/Physics/HitResult.h>
+
+namespace rocks {
+
+class Character;
+
+// 캐릭터 이동 모드다(UE EMovementMode — Docs/Design/EngineRuntime 35.4절).
+ROCKS_ENUM()
+enum class MovementMode : uint8 {
+    // 움직이지 않는다(속도·힘을 버린다).
+    None,
+    // 걸을 수 있는 바닥 위에서 걷는다.
+    Walking,
+    // 내비게이션 메시 위 걷기다(내비 CR30 전에는 Walking으로 바뀐다).
+    NavWalking,
+    // 중력으로 떨어진다(점프 포함).
+    Falling,
+    // 물 안에서 헤엄친다(CM13c).
+    Swimming,
+    // 중력 없이 난다.
+    Flying,
+    // 파생이 PhysCustom으로 정의한다(customMovementMode가 부 모드다).
+    Custom
+};
+
+// 바닥 찾기 결과다(UE FFindFloorResult — Docs/Design/EngineRuntime 35.3절).
+struct FindFloorResult {
+    // 막는 hit가 있었는지다(걸을 수 없는 면 포함).
+    bool blockingHit = false;
+    // 걸을 수 있는 바닥인지다.
+    bool walkableFloor = false;
+    // 바닥 결과가 line trace에서 왔는지다(lineDist가 유효하다).
+    bool lineTrace = false;
+    // capsule 바닥에서 sweep으로 잰 바닥까지 거리(cm)다(음수는 침투).
+    double floorDist = 0.0;
+    // line trace로 잰 거리(cm)다(lineTrace일 때).
+    double lineDist = 0.0;
+    // 바닥 hit다.
+    HitResult hitResult;
+
+    bool IsWalkableFloor() const noexcept {
+        return blockingHit && walkableFloor;
+    }
+
+    void Clear() noexcept {
+        *this = FindFloorResult{};
+    }
+
+    // line trace면 lineDist, 아니면 floorDist다(UE GetDistanceToFloor).
+    double DistanceToFloor() const noexcept {
+        return lineTrace ? lineDist : floorDist;
+    }
+
+    void SetFromSweep(const HitResult& hit, double sweepFloorDist, bool isWalkable) noexcept {
+        blockingHit = hit.IsValidBlockingHit();
+        walkableFloor = isWalkable;
+        lineTrace = false;
+        floorDist = sweepFloorDist;
+        lineDist = 0.0;
+        hitResult = hit;
+    }
+
+    void SetFromLineTrace(const HitResult& hit, double sweepFloorDist, double lineFloorDist,
+                          bool isWalkable) noexcept {
+        // UE: sweep 결과가 막는 hit였을 때만 line 결과로 덮는다.
+        if (hitResult.blockingHit && hit.blockingHit) {
+            const HitResult oldHit = hitResult;
+            hitResult = hit;
+            // 거리·시간·끝점은 sweep 것을 둔다(UE SetFromLineTrace).
+            hitResult.time = oldHit.time;
+            hitResult.impactPoint = oldHit.impactPoint;
+            hitResult.location = oldHit.location;
+            hitResult.traceStart = oldHit.traceStart;
+            hitResult.traceEnd = oldHit.traceEnd;
+            lineTrace = true;
+            floorDist = sweepFloorDist;
+            lineDist = lineFloorDist;
+            walkableFloor = isWalkable;
+        }
+    }
+};
+
+// step up 결과다(UE FStepDownResult).
+struct StepDownResult {
+    bool computedFloor = false;
+    FindFloorResult floorResult;
+};
+
+// 캐릭터 이동 조정 값이다(UE UCharacterMovementComponent 속성 — 이름·기본값·범위는 UE 그대로,
+// CharacterMovementComponent.cpp:653–829. Docs/Design/EngineRuntime 35.3절 ERD93). 단위: 거리 cm,
+// 속도 cm/s, 가속 cm/s², 각 도.
+ROCKS_STRUCT()
+struct CharacterMovementSettings {
+    ROCKS_GENERATED_BODY()
+
+    // --- 일반 ---
+    ROCKS_PROPERTY() double gravityScale = 1.0;
+    ROCKS_PROPERTY() double maxAcceleration = 2048.0;
+    ROCKS_PROPERTY() double brakingFrictionFactor = 2.0;
+    ROCKS_PROPERTY() double brakingFriction = 0.0;
+    ROCKS_PROPERTY() double brakingSubStepTime = 1.0 / 33.0;
+    ROCKS_PROPERTY() bool useSeparateBrakingFriction = false;
+    ROCKS_PROPERTY() double mass = 100.0;
+    ROCKS_PROPERTY() bool forceMaxAccel = false;
+    ROCKS_PROPERTY() bool runPhysicsWithNoController = false;
+    ROCKS_PROPERTY() MovementMode defaultLandMovementMode = MovementMode::Walking;
+    ROCKS_PROPERTY() MovementMode defaultWaterMovementMode = MovementMode::Swimming;
+    // 회전(도/s — 음수는 즉시)과 그 방식이다.
+    ROCKS_PROPERTY() Rotator<double> rotationRate = Rotator<double>(0.0, 360.0, 0.0);
+    ROCKS_PROPERTY() bool useControllerDesiredRotation = false;
+    ROCKS_PROPERTY() bool orientRotationToMovement = false;
+    ROCKS_PROPERTY() bool requestedMoveUseAcceleration = true;
+
+    // --- 걷기 ---
+    ROCKS_PROPERTY() double maxStepHeight = 45.0;
+    // 걸을 수 있는 바닥 법선 Z 하한이다(UE WalkableFloorZ — 각도는 acos).
+    ROCKS_PROPERTY() double walkableFloorZ = 0.71;
+    ROCKS_PROPERTY() double groundFriction = 8.0;
+    ROCKS_PROPERTY() double maxWalkSpeed = 600.0;
+    ROCKS_PROPERTY() double maxWalkSpeedCrouched = 300.0;
+    ROCKS_PROPERTY() double minAnalogWalkSpeed = 0.0;
+    ROCKS_PROPERTY() double brakingDecelerationWalking = 2048.0;
+    ROCKS_PROPERTY() bool canWalkOffLedges = true;
+    ROCKS_PROPERTY() bool canWalkOffLedgesWhenCrouching = false;
+    ROCKS_PROPERTY() double perchRadiusThreshold = 0.0;
+    ROCKS_PROPERTY() double perchAdditionalHeight = 40.0;
+    ROCKS_PROPERTY() double ledgeCheckThreshold = 4.0;
+    ROCKS_PROPERTY() bool maintainHorizontalGroundVelocity = true;
+    ROCKS_PROPERTY() bool alwaysCheckFloor = true;
+    ROCKS_PROPERTY() bool useFlatBaseForFloorChecks = false;
+    ROCKS_PROPERTY() double crouchedHalfHeight = 40.0;
+
+    // --- 점프·낙하 ---
+    ROCKS_PROPERTY() double jumpZVelocity = 420.0;
+    ROCKS_PROPERTY() double jumpOffJumpZFactor = 0.5;
+    ROCKS_PROPERTY() double brakingDecelerationFalling = 0.0;
+    ROCKS_PROPERTY() double airControl = 0.05;
+    ROCKS_PROPERTY() double airControlBoostMultiplier = 2.0;
+    ROCKS_PROPERTY() double airControlBoostVelocityThreshold = 25.0;
+    ROCKS_PROPERTY() double fallingLateralFriction = 0.0;
+    ROCKS_PROPERTY() bool dontFallBelowJumpZVelocityDuringJump = true;
+    ROCKS_PROPERTY() bool applyGravityWhileJumping = true;
+    ROCKS_PROPERTY() bool impartBaseVelocityX = true;
+    ROCKS_PROPERTY() bool impartBaseVelocityY = true;
+    ROCKS_PROPERTY() bool impartBaseVelocityZ = true;
+    ROCKS_PROPERTY() bool impartBaseAngularVelocity = true;
+
+    // --- 헤엄·비행·custom ---
+    ROCKS_PROPERTY() double maxSwimSpeed = 300.0;
+    ROCKS_PROPERTY() double brakingDecelerationSwimming = 0.0;
+    ROCKS_PROPERTY() double buoyancy = 1.0;
+    ROCKS_PROPERTY() double maxOutOfWaterStepHeight = 40.0;
+    ROCKS_PROPERTY() double outOfWaterZ = 420.0;
+    ROCKS_PROPERTY() double jumpOutOfWaterPitch = 11.25;
+    ROCKS_PROPERTY() double maxFlySpeed = 600.0;
+    ROCKS_PROPERTY() double brakingDecelerationFlying = 0.0;
+    ROCKS_PROPERTY() double maxCustomMovementSpeed = 600.0;
+
+    // --- 시뮬레이션 ---
+    ROCKS_PROPERTY() double maxSimulationTimeStep = 0.05;
+    ROCKS_PROPERTY() int32 maxSimulationIterations = 8;
+    ROCKS_PROPERTY() int32 maxJumpApexAttemptsPerSimulation = 2;
+    ROCKS_PROPERTY() double maxDepenetrationWithGeometry = 500.0;
+    ROCKS_PROPERTY() double maxDepenetrationWithPawn = 100.0;
+
+    // --- 물리 상호작용(CM13b) ---
+    ROCKS_PROPERTY() bool enablePhysicsInteraction = true;
+    ROCKS_PROPERTY() bool touchForceScaledToMass = true;
+    ROCKS_PROPERTY() bool pushForceScaledToMass = false;
+    ROCKS_PROPERTY() bool pushForceUsingZOffset = false;
+    ROCKS_PROPERTY() bool scalePushForceToVelocity = true;
+    ROCKS_PROPERTY() double standingDownwardForceScale = 1.0;
+    ROCKS_PROPERTY() double initialPushForceFactor = 500.0;
+    ROCKS_PROPERTY() double pushForceFactor = 750000.0;
+    ROCKS_PROPERTY() double pushForcePointZOffsetFactor = -0.75;
+    ROCKS_PROPERTY() double touchForceFactor = 1.0;
+    ROCKS_PROPERTY() double minTouchForce = -1.0;
+    ROCKS_PROPERTY() double maxTouchForce = 250.0;
+    ROCKS_PROPERTY() double repulsionForce = 2.5;
+};
+
+// Character를 걷고·뛰고·떨어지고·날게 하는 이동이다(UE UCharacterMovementComponent —
+// Docs/Design/EngineRuntime 35장, CM13). 갱신 대상은 소유 Character의 capsule이다. 로컬
+// Controller가 조종하면(또는 runPhysicsWithNoController) 매 Tick 입력을 가속으로 바꾸고 이동 모드별
+// 물리 (PhysWalking·PhysFalling·PhysFlying·PhysCustom)로 움직인 뒤 회전을 맞춘다. 중력 방향을 바꿀
+// 수 있고 모든 "위·아래" 계산은 중력 공간에서 한다(ERD89).
+//
+// 사용 예(Character 파생 OnAwake 뒤):
+//   world.With<CharacterMovementComponent>(character.CharacterMovementHandle(), [](auto& move) {
+//       (void)move.SetMaxWalkSpeed(450.0);
+//       move.SetOrientRotationToMovement(true);
+//   });
+//   // 입력 바인딩: character.AddMovementInput(forward, axis); character.Jump();
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS()
+class ROCKS_GAMEPLAY_API CharacterMovementComponent : public PawnMovementComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // UE 상수(CharacterMovementComponent.cpp:93–101): 최소 시뮬레이션 시간, 바닥 거리 범위(cm),
+    // 제동 정지 속도(cm/s), 가장자리 거부 거리(cm), 계단 옆면 법선 Z 상한, 수직 경사 법선 Z.
+    static constexpr double MinTickTime = 1.0e-6;
+    static constexpr double MinFloorDist = 1.9;
+    static constexpr double MaxFloorDist = 2.4;
+    static constexpr double BrakeToStopVelocity = 10.0;
+    static constexpr double SweepEdgeRejectDistance = 0.15;
+    static constexpr double MaxStepSideZ = 0.08;
+    static constexpr double VerticalSlopeNormalZ = 0.001;
+    // UE 리터럴: 작은 수(UE_KINDA_SMALL_NUMBER·UE_SMALL_NUMBER), 회전 비교 허용 오차(도), 꼭대기
+    // substep 최소 시간(초), 제동 substep 범위(초), perch 최소 반지름(cm).
+    static constexpr double KindaSmallNumber = 1.0e-4;
+    static constexpr double SmallNumber = 1.0e-8;
+    static constexpr double RotationAngleTolerance = 1.0e-3;
+    static constexpr double ApexTimeMinimum = 1.0e-4;
+    static constexpr double MinBrakingSubStepTime = 1.0 / 75.0;
+    static constexpr double MaxBrakingSubStepTime = 1.0 / 20.0;
+    static constexpr double MinPerchRadius = 0.11;
+    // UE 기본 물리 볼륨 값(UPhysicsSettingsCore — 종단 속도 cm/s, 유체 마찰, ERD91)이다.
+    static constexpr double DefaultTerminalVelocity = 4000.0;
+    static constexpr double DefaultFluidFriction = 0.3;
+    // 시뮬레이션 단계 범위(UE ClampMin·Max)다.
+    static constexpr double MinSimulationTimeStep = 0.0166;
+    static constexpr double MaxSimulationTimeStepLimit = 0.50;
+    static constexpr int32 MaxSimulationIterationsLimit = 25;
+    // UE ClampMin·Max: 제동 substep 시간(초), 꼭대기 substep 시도 수.
+    static constexpr double MinBrakingSubStepSetting = 0.0166;
+    static constexpr double MaxBrakingSubStepSetting = 0.05;
+    static constexpr int32 MaxJumpApexAttemptsLimit = 4;
+
+    explicit CharacterMovementComponent(Allocator& allocator) noexcept;
+
+    // --- 설정 ---
+
+    const CharacterMovementSettings& Settings() const noexcept {
+        return settings_;
+    }
+
+    // 범위를 검사해 통째로 바꾼다(UE ClampMin·Max — 음수가 아니어야 하는 값, walkableFloorZ [0, 1],
+    // 시뮬레이션 단계·반복 범위). 오류: 범위 밖·비유한(InvalidArgument — 바뀌지 않는다).
+    Result<void> SetSettings(const CharacterMovementSettings& settings) noexcept;
+
+    // 자주 바꾸는 값의 단축 setter다(오류는 SetSettings와 같다).
+    Result<void> SetMaxWalkSpeed(double speed) noexcept;
+    Result<void> SetJumpZVelocity(double velocity) noexcept;
+    void SetOrientRotationToMovement(bool orient) noexcept {
+        settings_.orientRotationToMovement = orient;
+    }
+
+    // 걸을 수 있는 최대 경사(도, [0, 90])다(UE SetWalkableFloorAngle — walkableFloorZ = cos).
+    double WalkableFloorAngle() const noexcept;
+    Result<void> SetWalkableFloorAngle(double degrees) noexcept;
+
+    // --- 중력 ---
+
+    // 중력 방향(단위 벡터, 기본 −Z)이다(UE SetGravityDirection). 0 벡터·비유한은 InvalidArgument다.
+    const Vec3d& GravityDirection() const noexcept {
+        return gravityDirection_;
+    }
+
+    Result<void> SetGravityDirection(const Vec3d& direction) noexcept;
+
+    bool HasCustomGravity() const noexcept {
+        return hasCustomGravity_;
+    }
+
+    // 중력 크기(cm/s²) × gravityScale이다(UE GetGravityZ — 중력 방향으로의 값, 보통 음수).
+    double GravityZ() const noexcept override;
+
+    // 중력 공간 도우미다(UE CharacterMovementComponent.h:1728–1743).
+    Vec3d ProjectToGravityFloor(const Vec3d& vector) const noexcept;
+    double GravitySpaceZ(const Vec3d& vector) const noexcept;
+    Vec3d GravitySpaceComponentZ(const Vec3d& vector) const noexcept;
+    void SetGravitySpaceZ(Vec3d& vector, double z) const noexcept;
+    // 중력 공간 벡터를 월드로(UE RotateGravityToWorld), 월드를 중력 공간으로 돌린다.
+    Vec3d RotateGravityToWorld(const Vec3d& vector) const noexcept;
+    Vec3d RotateWorldToGravity(const Vec3d& vector) const noexcept;
+
+    // --- 이동 모드 ---
+
+    MovementMode GetMovementMode() const noexcept {
+        return movementMode_;
+    }
+
+    uint8 CustomMovementMode() const noexcept {
+        return customMovementMode_;
+    }
+
+    // 모드를 바꾼다(UE SetMovementMode — Custom이 아니면 부 모드는 0, NavWalking은 내비 전까지
+    // Walking). 같으면 아무것도 하지 않는다. 대상이 있으면 OnMovementModeChanged를 부른다.
+    void SetMovementMode(MovementMode mode, uint8 customMode = 0) noexcept;
+
+    // 물이면 기본 물 모드, 아니면 기본 땅 모드(Walking인데 바닥이 없으면 Falling)다(UE
+    // SetDefaultMovementMode).
+    void SetDefaultMovementMode() noexcept;
+
+    bool IsMovingOnGround() const noexcept override;
+    bool IsFalling() const noexcept override;
+    bool IsSwimming() const noexcept override;
+    bool IsFlying() const noexcept override;
+    bool IsCrouching() const noexcept override;
+    bool IsWalking() const noexcept {
+        return IsMovingOnGround();
+    }
+
+    // --- 속도·가속 ---
+
+    double MaxSpeed() const noexcept override;
+    double MinAnalogSpeed() const noexcept;
+    double MaxAcceleration() const noexcept {
+        return settings_.maxAcceleration;
+    }
+
+    double MaxBrakingDeceleration() const noexcept;
+
+    // 이번 프레임 가속(cm/s²)이다(입력 × maxAcceleration).
+    const Vec3d& CurrentAcceleration() const noexcept {
+        return acceleration_;
+    }
+
+    double AnalogInputModifier() const noexcept {
+        return analogInputModifier_;
+    }
+
+    // 걷기·낙하는 위아래 입력을 버린다(UE ConstrainInputAcceleration).
+    Vec3d ConstrainInputAcceleration(const Vec3d& inputAcceleration) const noexcept;
+    // maxAcceleration × clamp(입력, 1)이다(UE ScaleInputAcceleration).
+    Vec3d ScaleInputAcceleration(const Vec3d& inputAcceleration) const noexcept;
+    // |가속| / maxAcceleration을 [0, 1]로 자른다(UE ComputeAnalogInputModifier).
+    double ComputeAnalogInputModifier() const noexcept;
+
+    // 마찰·제동·입력 가속으로 속도를 갱신한다(UE CalcVelocity — 35.5절).
+    virtual void CalcVelocity(double deltaSeconds, double friction, bool fluid,
+                              double brakingDeceleration) noexcept;
+    // 가속이 없을 때 마찰·감속으로 멈춘다(UE ApplyVelocityBraking).
+    virtual void ApplyVelocityBraking(double deltaSeconds, double friction,
+                                      double brakingDeceleration) noexcept;
+
+    // 경로 추종 요청(UE RequestDirectMove·RequestPathMove 재정의).
+    void RequestDirectMove(const Vec3d& moveVelocity, bool forceMaxSpeed) noexcept override;
+    void RequestPathMove(const Vec3d& moveInput) noexcept override;
+
+    // --- 힘 ---
+
+    // 다음 이동에 더할 충격량(kg·cm/s, velocityChange면 cm/s)·힘(N 대응 kg·cm/s²)이다(UE
+    // AddImpulse·AddForce — mass로 나눈다). 모드 None·0 벡터·비유한은 무시한다.
+    void AddImpulse(const Vec3d& impulse, bool velocityChange = false) noexcept;
+    void AddForce(const Vec3d& force) noexcept;
+    // 다음 이동에서 속도를 이 값으로 두고 Falling으로 바꾼다(UE Launch).
+    void Launch(const Vec3d& launchVelocity) noexcept;
+    void ClearAccumulatedForces() noexcept;
+
+    // --- 바닥 ---
+
+    const FindFloorResult& CurrentFloor() const noexcept {
+        return currentFloor_;
+    }
+
+    // capsule 위치에서 바닥을 찾는다(UE FindFloor — 35.6절).
+    void FindFloor(const Vec3d& capsuleLocation, FindFloorResult& outFloor,
+                   bool canUseCachedLocation,
+                   const HitResult* downwardSweep = nullptr) const noexcept;
+    // sweep·line으로 바닥 거리를 잰다(UE ComputeFloorDist).
+    void ComputeFloorDist(const Vec3d& capsuleLocation, double lineDistance, double sweepDistance,
+                          FindFloorResult& outFloor, double sweepRadius,
+                          const HitResult* downwardSweep = nullptr) const noexcept;
+    // 걸을 수 있는 면인지다(UE IsWalkable — walkableSlope 덮어쓰기 포함).
+    virtual bool IsWalkable(const HitResult& hit) const noexcept;
+    // 착지할 수 있는 자리인지다(UE IsValidLandingSpot).
+    virtual bool IsValidLandingSpot(const Vec3d& capsuleLocation,
+                                    const HitResult& hit) const noexcept;
+    // impactPoint가 capsule 가장자리에서 충분히 안쪽인지다(UE IsWithinEdgeTolerance).
+    bool IsWithinEdgeTolerance(const Vec3d& capsuleLocation, const Vec3d& impactPoint,
+                               double capsuleRadius) const noexcept;
+    // 지금 base(바닥 컴포넌트)다(CM13b가 따라 움직인다).
+    ObjectHandle MovementBase() const noexcept {
+        return movementBase_;
+    }
+
+    // --- 점프 ---
+
+    // Character가 부른다: 점프할 수 있으면 위로 jumpZVelocity를 주고 Falling(UE DoJump).
+    virtual bool DoJump(double deltaSeconds) noexcept;
+    // 점프를 시도할 수 있는 상태다(UE CanAttemptJump).
+    bool CanAttemptJump() const noexcept;
+    // 꼭대기 알림을 켠다(UE bNotifyApex — 다음 하강에서 Character OnJumpApex).
+    void SetNotifyApex(bool notify) noexcept {
+        notifyApex_ = notify;
+    }
+
+    // --- 충돌 응답 재정의(UE CharacterMovementComponent 재정의 — 35.7절) ---
+
+    void HandleImpact(const HitResult& hit, double timeSlice,
+                      const Vec3d& moveDelta) noexcept override;
+    double SlideAlongSurface(const Vec3d& delta, double time, const Vec3d& normal, HitResult& hit,
+                             bool handleImpact) noexcept override;
+    Vec3d ComputeSlideVector(const Vec3d& delta, double time, const Vec3d& normal,
+                             const HitResult& hit) const noexcept override;
+    void TwoWallAdjust(Vec3d& delta, const HitResult& hit,
+                       const Vec3d& oldHitNormal) const noexcept override;
+    Vec3d GetPenetrationAdjustment(const HitResult& hit) const noexcept override;
+    Result<bool> ResolvePenetration(const Vec3d& adjustment, const HitResult& hit,
+                                    const Quatd& rotation) noexcept override;
+
+    // 대상이 Character capsule이어야 한다(오류: 소유가 Character가 아님 — TypeMismatch).
+    Result<void> SetUpdatedComponent(ObjectHandle component) noexcept override;
+
+    // 소유 Character다(대상이 없으면 null).
+    ObjectHandle CharacterOwner() const noexcept {
+        return PawnOwner();
+    }
+
+    // 이동 한 번을 끝낸 뒤 발행한다(UE ACharacter::OnCharacterMovementUpdated — deltaSeconds, 옛
+    // 위치, 옛 속도). hook OnMovementUpdated 뒤.
+    ROCKS_PROPERTY(Params = "deltaSeconds,oldLocation,oldVelocity")
+    Event<double, Vec3d, Vec3d> movementUpdated;
+
+protected:
+    Result<void> OnRegister() noexcept override;
+    void OnTick(const TickContext& context) noexcept override;
+
+    // --- 흐름(35.4절) ---
+    virtual void ControlledCharacterMove(const Vec3d& inputVector, double deltaSeconds) noexcept;
+    virtual void PerformMovement(double deltaSeconds) noexcept;
+    virtual void StartNewPhysics(double deltaSeconds, int32 iterations) noexcept;
+    virtual void PhysWalking(double deltaSeconds, int32 iterations) noexcept;
+    virtual void PhysFalling(double deltaSeconds, int32 iterations) noexcept;
+    virtual void PhysFlying(double deltaSeconds, int32 iterations) noexcept;
+    // 기본은 아무것도 하지 않는다(UE PhysCustom).
+    virtual void PhysCustom(double deltaSeconds, int32 iterations) noexcept;
+    virtual void OnMovementModeChanged(MovementMode previousMode,
+                                       uint8 previousCustomMode) noexcept;
+    // 이동을 마친 뒤 hook이다(UE OnMovementUpdated — 기본 빈).
+    virtual void OnMovementUpdated(double deltaSeconds, const Vec3d& oldLocation,
+                                   const Vec3d& oldVelocity) noexcept;
+    virtual void PhysicsRotation(double deltaSeconds) noexcept;
+    Rotator<double> GetDeltaRotation(double deltaSeconds) const noexcept;
+    virtual Rotator<double>
+    ComputeOrientToMovementRotation(const Rotator<double>& currentRotation, double deltaSeconds,
+                                    Rotator<double>& deltaRotation) const noexcept;
+    virtual bool ShouldRemainVertical() const noexcept;
+    double SimulationTimeStep(double remainingSeconds, int32 iterations) const noexcept;
+    void ApplyAccumulatedForces(double deltaSeconds) noexcept;
+    bool HandlePendingLaunch() noexcept;
+    bool ApplyRequestedMove(double deltaSeconds, double maxAccel, double maxSpeed, double friction,
+                            double brakingDeceleration, Vec3d& outAcceleration,
+                            double& outRequestedSpeed) noexcept;
+
+    // --- 바닥·걷기(35.6·35.7절) ---
+    void AdjustFloorHeight() noexcept;
+    void SetBaseFromFloor(const FindFloorResult& floor) noexcept;
+    bool FloorSweepTest(HitResult& outHit, const Vec3d& start, const Vec3d& end,
+                        const CollisionShape& shape) const noexcept;
+    bool ShouldComputePerchResult(const HitResult& hit, bool checkRadius) const noexcept;
+    // 캐시 바닥을 써도 되는 base인지다(UE FindFloor 캐시 분기의 force 조건).
+    bool CachedBaseStillBlocks() const noexcept;
+    bool ComputePerchResult(double testRadius, const HitResult& hit, double maxFloorDist,
+                            FindFloorResult& outPerchFloor) const noexcept;
+    double PerchRadiusThreshold() const noexcept;
+    double ValidPerchRadius() const noexcept;
+    virtual void MoveAlongFloor(const Vec3d& velocity, double deltaSeconds,
+                                StepDownResult* outStepDown) noexcept;
+    Vec3d ComputeGroundMovementDelta(const Vec3d& delta, const HitResult& rampHit,
+                                     bool hitFromLineTrace) const noexcept;
+    void MaintainHorizontalGroundVelocity() noexcept;
+    virtual bool StepUp(const Vec3d& gravityDirection, const Vec3d& delta, const HitResult& hit,
+                        StepDownResult* outStepDown) noexcept;
+    virtual bool CanStepUp(const HitResult& hit) const noexcept;
+    bool CheckFall(const FindFloorResult& oldFloor, const HitResult& hit, const Vec3d& delta,
+                   const Vec3d& oldLocation, double remainingTime, double timeTick,
+                   int32 iterations, bool mustJump) noexcept;
+    void StartFalling(int32 iterations, double remainingTime, double timeTick, const Vec3d& delta,
+                      const Vec3d& subLocation) noexcept;
+    virtual void HandleWalkingOffLedge(const Vec3d& previousFloorImpactNormal,
+                                       const Vec3d& previousFloorContactNormal,
+                                       const Vec3d& previousLocation, double timeDelta) noexcept;
+    Vec3d GetLedgeMove(const Vec3d& oldLocation, const Vec3d& delta,
+                       const FindFloorResult& oldFloor) noexcept;
+    bool CheckLedgeDirection(const Vec3d& oldLocation, const Vec3d& sideStep,
+                             const FindFloorResult& oldFloor) const noexcept;
+    bool CanWalkOffLedges() const noexcept;
+    virtual bool ShouldCatchAir(const FindFloorResult& oldFloor,
+                                const FindFloorResult& newFloor) noexcept;
+    void RevertMove(const Vec3d& oldLocation, ObjectHandle oldBase, const FindFloorResult& oldFloor,
+                    bool failMove) noexcept;
+    virtual void OnCharacterStuckInGeometry(const HitResult* hit) noexcept;
+
+    // --- 낙하(35.7절) ---
+    Vec3d GetFallingLateralAcceleration(double deltaSeconds) noexcept;
+    Vec3d GetAirControl(double deltaSeconds, double tickAirControl,
+                        const Vec3d& fallAcceleration) noexcept;
+    double BoostAirControl(double deltaSeconds, double tickAirControl,
+                           const Vec3d& fallAcceleration) noexcept;
+    bool ShouldLimitAirControl(double deltaSeconds, const Vec3d& fallAcceleration) const noexcept;
+    Vec3d LimitAirControl(double deltaSeconds, const Vec3d& fallAcceleration, const HitResult& hit,
+                          bool checkForValidLandingSpot) const noexcept;
+    Vec3d NewFallVelocity(const Vec3d& initialVelocity, const Vec3d& gravity,
+                          double deltaSeconds) const noexcept;
+    bool ShouldCheckForValidLandingSpot(double deltaSeconds, const Vec3d& delta,
+                                        const HitResult& hit) const noexcept;
+    virtual void ProcessLanded(const HitResult& hit, double remainingTime,
+                               int32 iterations) noexcept;
+    void SetPostLandedPhysics(const HitResult& hit) noexcept;
+    Vec3d HandleSlopeBoosting(const Vec3d& slideResult, const Vec3d& delta, double time,
+                              const Vec3d& normal, const HitResult& hit) const noexcept;
+    void NotifyJumpApex() noexcept;
+
+    // --- 도우미 ---
+    // 소유 Character capsule의 크기(cm — scale 적용)다. 없으면 거짓.
+    bool CapsuleSize(double& radius, double& halfHeight) const noexcept;
+    // capsule 질의 형상과 질의 조건(대상 채널·응답, 소유 Actor 무시)이다.
+    CollisionShape PawnCapsuleShape() const noexcept;
+    bool SweepCapsule(const Vec3d& start, const Vec3d& end, const Quatd& rotation,
+                      const CollisionShape& shape, HitResult& outHit) const noexcept;
+    bool LineTraceFloor(const Vec3d& start, const Vec3d& end, HitResult& outHit) const noexcept;
+    bool HasValidData() const noexcept;
+    bool IsUpdatedQueryCollisionEnabled() const noexcept;
+    bool HasController() const noexcept;
+    bool IsLocallyControlled() const noexcept;
+    // gravityDirection_에서 변환·customGravity를 다시 만든다(SetGravityDirection·OnRegister).
+    void RefreshGravityTransforms() noexcept;
+
+private:
+    ROCKS_PROPERTY(ReadOnly, Name = "settings") CharacterMovementSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "gravityDirection")
+    Vec3d gravityDirection_ = Vec3d(0.0, 0.0, -1.0);
+
+    // 상태(영속하지 않음 — 35.3절).
+    ROCKS_NATIVE() MovementMode movementMode_ = MovementMode::None;
+    ROCKS_NATIVE() uint8 customMovementMode_ = 0;
+    ROCKS_NATIVE() MovementMode groundMovementMode_ = MovementMode::Walking;
+    ROCKS_NATIVE() Vec3d acceleration_;
+    ROCKS_NATIVE() double analogInputModifier_ = 0.0;
+    ROCKS_NATIVE() FindFloorResult currentFloor_;
+    ROCKS_NATIVE() Vec3d pendingImpulseToApply_;
+    ROCKS_NATIVE() Vec3d pendingForceToApply_;
+    ROCKS_NATIVE() Vec3d pendingLaunchVelocity_;
+    ROCKS_NATIVE() Vec3d requestedVelocity_;
+    ROCKS_NATIVE() bool hasRequestedVelocity_ = false;
+    ROCKS_NATIVE() bool requestedMoveWithMaxSpeed_ = false;
+    ROCKS_NATIVE() bool justTeleported_ = true;
+    ROCKS_NATIVE() bool forceNextFloorCheck_ = true;
+    ROCKS_NATIVE() bool movementInProgress_ = false;
+    ROCKS_NATIVE() bool notifyApex_ = false;
+    ROCKS_NATIVE() int32 numJumpApexAttempts_ = 0;
+    ROCKS_NATIVE() Vec3d lastUpdateLocation_;
+    ROCKS_NATIVE() Quatd lastUpdateRotation_ = Quatd::Identity();
+    ROCKS_NATIVE() Vec3d lastUpdateVelocity_;
+    ROCKS_NATIVE() Quatd worldToGravity_ = Quatd::Identity();
+    ROCKS_NATIVE() Quatd gravityToWorld_ = Quatd::Identity();
+    ROCKS_NATIVE() bool hasCustomGravity_ = false;
+    ROCKS_NATIVE() ObjectHandle movementBase_;
+    // 이동 중 갱신 대상을 바꾸면 이동 끝에 적용한다(UE bDeferUpdateMoveComponent).
+    ROCKS_NATIVE() bool deferUpdateMoveComponent_ = false;
+    ROCKS_NATIVE() ObjectHandle deferredUpdatedComponent_;
+    // 끼인 자리 탈출의 무작위 속도다(UE RandomStream — 고정 seed, 35.7절).
+    ROCKS_NATIVE() RandomStream random_;
+};
+
+} // namespace rocks

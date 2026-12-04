@@ -397,6 +397,11 @@ public:
     // 오류: 범위 밖 enum.
     Result<void> SetCanCharacterStepUpOn(rocks::CanBeCharacterBase value) noexcept;
 
+    // pawn이 이 컴포넌트에 올라설 수 있는지다(UE CanCharacterStepUp — PrimitiveComponent.cpp:5287,
+    // Docs/Design/EngineRuntime 35.2절): canCharacterStepUpOn이 Owner가 아니면 그 값, Owner면 소유
+    // Actor의 CanBeBaseForCharacter(소유가 없으면 거짓).
+    bool CanCharacterStepUp(ObjectHandle pawn) const noexcept;
+
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;
 
