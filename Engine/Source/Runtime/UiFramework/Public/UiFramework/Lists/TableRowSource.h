@@ -32,6 +32,11 @@ public:
     virtual uint32 ChildCount(uint64 parent) const noexcept;
     virtual uint64 ChildKey(uint64 parent, uint32 index) const noexcept;
     virtual Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept = 0;
+    // 행 종류다(Docs/Design/UiToolkit 35.2절 — 범주·속성·배열 행처럼 서로 다른 Element). 목록은
+    // 종류마다 반납 행을 따로 모아 같은 종류에만 다시 쓴다. 기본은 모두 종류 0이다.
+    virtual uint32 RowKind(const TableItem& item) const noexcept;
+    // kind 종류의 새 행을 만든다. 기본은 CreateRow(allocator)다(종류를 쓰는 원본이 재정의한다).
+    virtual Result<SharedPtr<Element>> CreateRowOfKind(uint32 kind, Allocator& allocator) noexcept;
     virtual Result<void> BindRow(Element& row, TableItem item) noexcept = 0;
     // 모델은 이 알림에서 행의 선택 표시를 갱신한다. 재사용한 행도 새 항목의 상태를 전달받는다.
     virtual void SetRowSelected(Element& row, TableItem item, bool selected) noexcept;
