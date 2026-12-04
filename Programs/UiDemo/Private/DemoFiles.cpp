@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
+#include <HostConfig/EngineFiles.h>
 #include <HostConfig/HostSettings.h>
 #include <Platform/File.h>
 #include <UiRender/VectorImageAtlas.h>
@@ -51,43 +52,8 @@ Optional<usize> ParentLength(const char* path, usize length) noexcept {
 } // namespace
 
 Result<void> ReadEngineFile(StringView relative, Array<uint8>& out) noexcept {
-    char engine[PathBytes] = {};
-    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
-    if (!found) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    const StringView base(engine, found.Value());
-    if (base.ByteCount() + 1 + relative.ByteCount() + 1 > PathBytes) {
-        return Result<void>::Failure(ErrorCode::Overflow);
-    }
-
-    char path[PathBytes] = {};
-    usize length = 0;
-    for (char byte : base) {
-        path[length++] = byte;
-    }
-
-    path[length++] = '/';
-    for (char byte : relative) {
-        path[length++] = byte;
-    }
-
-    platform::File file;
-    if (!file.Open(path, platform::FileOpenMode::ReadExisting)) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    uint64 size = 0;
-    bool ok = static_cast<bool>(file.Size(size)) &&
-              static_cast<bool>(out.TryResize(static_cast<usize>(size)));
-    if (ok && size != 0) {
-        ok = static_cast<bool>(file.ReadExact(out.Data(), static_cast<usize>(size)).status);
-    }
-
-    const bool closed = static_cast<bool>(file.Close());
-    return ok && closed ? Result<void>::Success()
-                        : Result<void>::Failure(ErrorCode::DependencyFailed);
+    // 엔진 폴더 기준 읽기는 공용 함수다(HostConfig — Docs/Design/RocksStrata 16.4절).
+    return rocks::ReadEngineFile(relative, DefaultMaxEngineFileBytes, out);
 }
 
 Result<usize> RegisterDemoIcons(VectorImageAtlas& atlas) noexcept {

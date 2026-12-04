@@ -16,7 +16,7 @@ public sealed class UiDemoProgram : ModuleRules
             ModuleDirectory = "Programs/UiDemo",
             Kind = NativeModuleKind.Executable,
             Sources = context.Sources("Programs/UiDemo/Private"),
-            PublicDependencies = ["Launch", "PlatformWindow", "D3D11Graphics", "UiFramework", "ToolElements", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",
+            PublicDependencies = ["Launch", "PlatformWindow", "D3D11Graphics", "UiFramework", "ToolElements", "ToolFontSet", "UiWindowHost", "UiRender", "UiWidget", "RenderBase", "ShaderCore", "ModuleLoader",
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
             PrivateDependencies = ["AssetDatabase", "UiWorld", "TextLayoutBackend", "HostConfig"]
         };
