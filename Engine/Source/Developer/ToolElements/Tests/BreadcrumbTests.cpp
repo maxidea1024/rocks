@@ -1,3 +1,5 @@
+#include "ToolElementsTestShaper.h"
+
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
@@ -17,53 +19,13 @@ namespace rocks::ui {
 
 namespace {
 
-// 코드 포인트마다 8 px 폭 클러스터 하나다.
-class CrumbTestShaper final : public TextShaper {
-public:
-    explicit CrumbTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        auto got = text.TryGetPersistentForm(view);
-        if (!got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        auto points = view.source.TryCodePoints();
-        if (!points) {
-            return Result<void>::Failure(points.Error());
-        }
-
-        usize index = 0;
-        for (char32_t point : points.Value()) {
-            (void)point;
-            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
-
 constexpr float CrumbTestFontSize = 10.0f;
 
 } // namespace
 
 TEST(ToolElements_BreadcrumbPushesClicksAndCollapsesOverflow) {
     SystemAllocator allocator;
-    auto shaper = SharedPtr<CrumbTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
     REQUIRE(shaper && root && canvas);
@@ -119,7 +81,7 @@ TEST(ToolElements_BreadcrumbPushesClicksAndCollapsesOverflow) {
 
 TEST(ToolElements_BreadcrumbDelimiterMenuOpensForItsCrumb) {
     SystemAllocator allocator;
-    auto shaper = SharedPtr<CrumbTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
     auto canvas = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
     REQUIRE(shaper && root && canvas);

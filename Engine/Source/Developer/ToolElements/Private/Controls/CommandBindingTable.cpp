@@ -43,47 +43,6 @@ StringView Unquote(StringView value, bool& exact) noexcept {
     return exact ? StringView(value.Data() + 1, value.ByteCount() - 2) : value;
 }
 
-char AsciiLower(char c) noexcept {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-// ASCII 대소문자 무시 비교다(UE 단축키 표 검색·정렬 — 명령 이름은 ASCII 영문이 기본).
-int CompareIgnoreCase(StringView a, StringView b) noexcept {
-    const usize count = a.ByteCount() < b.ByteCount() ? a.ByteCount() : b.ByteCount();
-    for (usize i = 0; i < count; ++i) {
-        const char x = AsciiLower(a.Data()[i]);
-        const char y = AsciiLower(b.Data()[i]);
-        if (x != y) {
-            return static_cast<unsigned char>(x) < static_cast<unsigned char>(y) ? -1 : 1;
-        }
-    }
-
-    return a.ByteCount() == b.ByteCount() ? 0 : (a.ByteCount() < b.ByteCount() ? -1 : 1);
-}
-
-bool EqualsIgnoreCase(StringView a, StringView b) noexcept {
-    return a.ByteCount() == b.ByteCount() && CompareIgnoreCase(a, b) == 0;
-}
-
-bool StartsWithIgnoreCase(StringView text, StringView prefix) noexcept {
-    return text.ByteCount() >= prefix.ByteCount() &&
-           EqualsIgnoreCase(StringView(text.Data(), prefix.ByteCount()), prefix);
-}
-
-bool ContainsIgnoreCase(StringView text, StringView needle) noexcept {
-    if (needle.IsEmpty()) {
-        return true;
-    }
-
-    for (usize at = 0; at + needle.ByteCount() <= text.ByteCount(); ++at) {
-        if (EqualsIgnoreCase(StringView(text.Data() + at, needle.ByteCount()), needle)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 토큰 값 부분이다(접두 뒤 — 따옴표면 떼고 exact를 참으로).
 StringView TokenValue(StringView token, StringView prefix, bool& exact) noexcept {
     return Unquote(
@@ -98,16 +57,16 @@ StringView SortText(const CommandInfo& info) noexcept {
 
 // a가 b 앞이면 true다(범주 → 기본 글자 → 이름, ASCII 대소문자 무시 — UE 77–126행).
 bool SortsBefore(const CommandInfo& a, const CommandInfo& b) noexcept {
-    if (const int category = CompareIgnoreCase(a.category.View(), b.category.View());
+    if (const int category = CompareIgnoringAsciiCase(a.category.View(), b.category.View());
         category != 0) {
         return category < 0;
     }
 
-    if (const int primary = CompareIgnoreCase(SortText(a), SortText(b)); primary != 0) {
+    if (const int primary = CompareIgnoringAsciiCase(SortText(a), SortText(b)); primary != 0) {
         return primary < 0;
     }
 
-    return CompareIgnoreCase(a.label.View(), b.label.View()) < 0;
+    return CompareIgnoringAsciiCase(a.label.View(), b.label.View()) < 0;
 }
 
 // 공백으로 낱말을 나눈다(따옴표 안 공백은 낱말 안 — keybind:"Ctrl+Shift S" 같은 입력).
@@ -321,30 +280,27 @@ bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
     }
 
     return ForEachToken(query_.View(), [&](StringView token) noexcept {
-        if (EqualsIgnoreCase(token, TokenUnbound)) {
+        if (EqualsIgnoringAsciiCase(token, TokenUnbound)) {
             return primary.IsEmpty() && secondary.IsEmpty();
         }
 
-        if (StartsWithIgnoreCase(token, TokenKeybind)) {
+        if (token.StartsWith(TokenKeybind)) {
             bool exact = false;
             const StringView chord = TokenValue(token, TokenKeybind, exact);
-            return exact ? EqualsIgnoreCase(primary.View(), chord) ||
-                               EqualsIgnoreCase(secondary.View(), chord)
-                         : ContainsIgnoreCase(primary.View(), chord) ||
-                               ContainsIgnoreCase(secondary.View(), chord);
+            return exact ? EqualsIgnoringAsciiCase(primary.View(), chord) ||
+                               EqualsIgnoringAsciiCase(secondary.View(), chord)
+                         : primary.View().Contains(chord) || secondary.View().Contains(chord);
         }
 
-        if (StartsWithIgnoreCase(token, TokenContext)) {
+        if (token.StartsWith(TokenContext)) {
             bool exact = false;
             const StringView category = TokenValue(token, TokenContext, exact);
-            return exact ? EqualsIgnoreCase(info.category.View(), category)
-                         : ContainsIgnoreCase(info.category.View(), category);
+            return exact ? EqualsIgnoringAsciiCase(info.category.View(), category)
+                         : info.category.View().Contains(category);
         }
 
-        return ContainsIgnoreCase(info.label.View(), token) ||
-               ContainsIgnoreCase(info.description.View(), token) ||
-               ContainsIgnoreCase(primary.View(), token) ||
-               ContainsIgnoreCase(secondary.View(), token);
+        return info.label.View().Contains(token) || info.description.View().Contains(token) ||
+               primary.View().Contains(token) || secondary.View().Contains(token);
     });
 }
 

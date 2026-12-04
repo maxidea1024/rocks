@@ -1,9 +1,16 @@
 #include "MenuPopupLayer.h"
 #include <Core/ScopeExit.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Application/Application.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogMenuAnchor{"UiFramework.MenuAnchor"};
+
+} // namespace
 
 MenuAnchor::MenuAnchor(Allocator& allocator) noexcept : Button(allocator), allocator_(allocator) {
 }
@@ -208,6 +215,10 @@ void MenuAnchor::SetKeepOpenWhileHidden(bool keep) noexcept {
     keepWhileHidden_ = keep;
 }
 
+void MenuAnchor::SetFocusMenuOnOpen(bool focus) noexcept {
+    focusOnOpen_ = focus;
+}
+
 void MenuAnchor::SetFitInWindow(bool fit) noexcept {
     fit_ = fit;
     if (layer_) {
@@ -276,8 +287,18 @@ bool MenuAnchor::IsOpen() const noexcept {
 void MenuAnchor::OnActivated() noexcept {
     if (IsOpen()) {
         Close();
-    } else {
-        (void)Open();
+        return;
+    }
+
+    auto opened = focusOnOpen_ ? OpenFocused(ActivatingUser(), ActivatingCause()) : Open();
+    if (!opened) {
+        // 메뉴가 없는 상태(빈 콤보 등 — NotReady)는 정상이다. 그 밖의 실패만 경고한다.
+        if (opened.Error() == ErrorCode::NotReady) {
+            Log::Debug(LogMenuAnchor, "The menu has nothing to open");
+        } else {
+            Log::Warning(LogMenuAnchor, "The menu could not open: {Error}",
+                         ErrorCodeName(opened.Error()));
+        }
     }
 }
 

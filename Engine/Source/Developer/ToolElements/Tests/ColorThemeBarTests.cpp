@@ -1,3 +1,5 @@
+#include "ToolElementsTestShaper.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
@@ -28,46 +30,6 @@ namespace rocks::ui {
 
 namespace {
 
-// 코드 포인트마다 8 px 폭 클러스터 하나다.
-class ThemeBarTestShaper final : public TextShaper {
-public:
-    explicit ThemeBarTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        auto got = text.TryGetPersistentForm(view);
-        if (!got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        auto points = view.source.TryCodePoints();
-        if (!points) {
-            return Result<void>::Failure(points.Error());
-        }
-
-        usize index = 0;
-        for (char32_t point : points.Value()) {
-            (void)point;
-            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
-
 constexpr float ThemeBarFontSize = 10.0f;
 // 끌기 문턱(5)을 넘는 이동이다.
 constexpr float ThemeBarDragStep = 10.0f;
@@ -81,7 +43,7 @@ struct ThemeBarBench {
     }
 
     Result<void> Build(Allocator& allocator) noexcept {
-        auto shaper = SharedPtr<ThemeBarTestShaper>::TryMake(allocator, allocator);
+        auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
         auto made = shaper ? SharedPtr<ColorThemeBar>::TryMake(allocator, allocator, shaper.Value(),
                                                                Platform{})
                            : Result<SharedPtr<ColorThemeBar>>::Failure(shaper.Error());
@@ -390,7 +352,7 @@ TEST(ToolElements_ColorThemeBarDragMovesSwatches) {
 // 기본 끌기 장식: 아이콘 + 글자, 바꾸기, 아이콘 접기.
 TEST(ToolElements_DragDecoratorShowsIconAndText) {
     SystemAllocator allocator;
-    auto shaper = SharedPtr<ThemeBarTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto made = SharedPtr<DragDecorator>::TryMake(allocator, allocator, shaper.Value());
     REQUIRE(made);
@@ -450,7 +412,7 @@ TEST(ToolElements_ColorThemeBarAcceptsOtherSource) {
     ColorThemeStore other(allocator);
     REQUIRE(other.SelectTheme(0));
     REQUIRE(other.AddColor({200, 1, 1, 1}));
-    auto shaper = SharedPtr<ThemeBarTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto made = SharedPtr<ColorThemeBar>::TryMake(allocator, allocator, shaper.Value(), Platform{});
     REQUIRE(made && made.Value()->Initialize({.store = &other, .fontSize = ThemeBarFontSize}));
