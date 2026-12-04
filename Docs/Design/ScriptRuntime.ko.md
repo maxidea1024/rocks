@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 53 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b 구현(EI2f8d2·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 54 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b 구현(EI2f8d2·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 54(2026-12-04): EI2f8d2 설계(12절 — f8d2a Set, f8d2b Map·형식 11 CLAS 대상 두 칸; 리뷰 반영: 객체 키 Unsupported, 키 종류 단계 문구, enum 키 표지, 값 없는 넣기, Flush 경고, decode 중복 해시).
 - 개정 53(2026-12-04): EI2f8d1b 구현(12절 — enum·struct 원소 배열).
 - 개정 52(2026-12-04): EI2f8d1a 구현(12절 — 고정 원소 형식 배열 스크립트 필드).
 - 개정 51(2026-12-04): EI2f8d1을 f8d1a(고정 원소 형식 배열 — 기존 템플릿 상자)·f8d1b(enum·struct 원소 — XF8)로 나눔, 형식 11 대상 목록은 f8d2로(12절).
@@ -487,3 +488,12 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 리뷰 반영: interface 대상 원소는 Unsupported(EI2f10 — 단일 객체 필드와 같다), weak 원소의 다른 Registry 객체 원인 로그, Flush 미리 경고에 배열 길이(`MaxArrayElements` 초과)와 Color 원소 범위 밖.
   - 남은 시험: 생성 `Array<T>` 필드와의 wire byte 대조(같은 코드라 구조로 같다 — 확인 시험), 상한 길이 경계·미리 경고, 분리 상자 원소 경로, NeedsInit null 버퍼, 다른 Registry 원소 WrongContext, interface 원소 거부, 상속한 수학 배열. `Array<T>?`(Optional 배열)는 SL 허용 여부를 확인해 단계 이름을 문구에 넣는다.
 - **EI2f8d1b 구현(개정 53):** ScriptClasses.cpp 배열 등록의 enum 원소(Flags 거부)·엔진 struct 원소(f8c와 같은 판정 — 강한 참조·배치 밖·EditorOnly 멤버 거부), `LoadErasedArray`(VM case → enumerator `FromScalars`, VM struct 버퍼 → 원소 `WriteStructValue` — ReadOnly 복원)·`PrepareErasedArray`(enumerator → case `ScalarsOf` — Hidden 거부, 원소 → `StructBufferOf`, 컨테이너는 빌려 준 뒤 놓기)·`ErasedArrayOps`. 시험: ScriptFieldTypeTests `ErasedArrayFields`(등록 형식, 레코드, 캡처 enum·struct 원소, enum 원소 쓰기·넣기·빼기 → VM, Hidden 원소 거부·값 유지, struct 원소 멤버 쓰기·기본 원소 넣기 → VM, VM Add → 엔진, 그래프 왕복).
+- **EI2f8d2 설계(Set·Map 스크립트 필드 — 개정 54):**
+  - **f8d2a Set:** `Set<T>`(Buf 1 slot — VM Set은 원소를 key 자리에 둔다, EI2f6). SL 키 규칙(`TypeFacts::IsEquatable`)은 정수·bool·문자열·Tag·InputAction·Soft·Row·Clock·enum(Sparks·엔진)·객체(엔진·Sparks class·interface)를 받고 실수를 막는다. 지원(리뷰 반영): 정수·bool·문자열·Soft·엔진 enum. 고정 원소(정수·bool·문자열·Soft)는 배열과 같이 기존 `MakeExternalFieldOps<OrderedSet<T>>`(원소당 한 벌 — 생성 codec·경로 그대로)이고 host가 VM Set ↔ `OrderedSet<T>`를 바꾼다. enum 원소는 XF9의 형식 지움 집합이다(f8d2b와 같은 상자 — 키만 있는 Map). 거부(문구에 단계): 객체 키는 Unsupported(엔진 형식은 weak 키인데 죽은 대상이 여럿이면 VM → 엔진에서 null 키가 겹친다 — EI2f6 필수 2와 같은 문제, 죽은 대상 키를 VM에서 걷어 내는 파괴 통지(EI3) 뒤 정한다), Tag·Row·InputAction·Clock 키는 EI5, Sparks enum·class 키는 f8e.
+  - **f8d2b Map:** `Map<K, V>`. K × V 조합이 폭증하므로 모두 XF9 형식 지움 Map이다(ExternalFieldStorage 17절 XF-D19). 키는 Set 원소와 같은 종류, 값은 배열 원소와 같은 종류(수·문자열·Soft·weak·enum·엔진 struct·수학 미러).
+  - **형식 11(CLAS 대상 두 칸 — 리뷰 반영):** 엔진 필드 모양에서 대상이 가장 많은 것은 Map(키·값)의 둘이다(중첩 컨테이너는 엔진이 받지 않고, Optional은 내부 하나, struct 멤버는 struct 스키마가 준다). 그래서 목록 대신 CLAS 필드에 `valueTargetId`(16 byte — Map 값 대상) 한 칸을 더한다: `targetId`는 단일 값·원소·Map 키, `valueTargetId`는 Map 값이다. verifier는 Map이 아닌 필드의 `valueTargetId`가 0인지 본다(Map 판정은 Buf 1 slot이고 표기가 `Map<`로 시작). 덤프 ` value-target <hex>`, Codegen golden 갱신.
+  - **엔진 쪽 성능(기록):** 객체 밖 Map은 키 하나에 접근해도 상자 전체 load다(O(N) — XF8과 같다). 그래서 XF9 상자의 경로 키 찾기는 선형 탐색으로 시작한다(넣은 순서 보존 — OrderedMap과 같다). decode(그래프 로드)의 키 중복 판정은 선형이면 O(N²)이므로 처음부터 해시로 한다(리뷰 반영).
+  - **enum 키 표지(리뷰 반영):** 생성 `OrderedMap<E, V>`의 enum 키는 함수표 `keyNativeType`으로 대조된다. 형식 지움 Map은 키 enum이면 `keyNativeType`에도 `ErasedValueNativeType()`을 싣고, `ResolveValueTypes`가 키 enum의 native 대조도 건너뛰며, `IsValidExternalField`에 Map 상자 규칙(키 표지·값 `inner`·값 표지)을 둔다(XF9).
+  - **값 없는 넣기(리뷰 반영):** 엔진 `PathInsertKey`가 기본 값을 넣으면 Soft 값은 null, enum 값은 0이 된다 — 그 값 종류에서는 prepare가 원인 로그 뒤 InvalidArgument로 거부한다(배열 원소와 같다). struct 값은 기본 값이 유효하다(ReadOnly 멤버 load 복원·배치 밖 멤버 거부는 f8c 그대로).
+  - **Flush 미리 경고:** Set·Map 길이 상한(`MaxArrayElements`)과 Color 값 원소의 범위 밖은 배열과 같이 미리 알린다.
+  - 시험: Set(정수·문자열·Soft·enum 원소) 등록·캡처·엔진 Contains·InsertKey·EraseKey·Clear ↔ VM·그래프 왕복, Map(정수·문자열·enum·Soft 키 × 수·문자열·struct·weak 값) 등록·키 읽기·쓰기·넣기(값 없는 Soft·enum 값 거부)·지우기·값 struct 멤버 경로·그래프 왕복, enum 키 등록 대조, 객체 키 거부 문구, 형식 11 verifier 규칙, 생성 `OrderedMap`·`OrderedSet`과 wire byte 대조(키 enum 폭 포함), 큰 Map decode(해시 중복 판정).
