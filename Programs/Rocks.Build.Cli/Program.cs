@@ -16,7 +16,11 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    return await BuildCommand.RunAsync(args, cancellation.Token);
+    int exit = await BuildCommand.RunAsync(args, cancellation.Token);
+    // 파일 해시 기억을 다음 빌드에 남긴다(FileHashCache — BuildCommand가 붙였을 때만).
+    FileHashCache.BuildInputs.Save();
+    FileHashCache.SourceSnapshots.Save();
+    return exit;
 }
 catch (OperationCanceledException)
 {
@@ -26,6 +30,8 @@ catch (OperationCanceledException)
 catch (Exception error)
 {
     Console.Error.WriteLine($"ROCKS-BUILD-ERROR: {error.Message}");
+    FileHashCache.BuildInputs.Save();
+    FileHashCache.SourceSnapshots.Save();
     // Visual Studio NMake 빌드(Build/IdeBuild.ps1)에서는 오류 목록에 잡히는 정규 형식 한 줄을 더 낸다(Docs/Design/ProjectFiles.ko.md 7.1절).
     if (Environment.GetEnvironmentVariable("ROCKS_IDE_BUILD") == "1")
     {
@@ -300,6 +306,8 @@ namespace Rocks.Build.Cli
             }
 
             Directory.CreateDirectory(Path.Combine(output, "Generated"));
+            // 파일 해시를 빌드 사이에 기억한다(Docs/Design/ReflectionHeaderParser.ko.md HP7c — 툴체인·입력 파일 재해시). 작업 사본의 out 하나를 모든 대상이 함께 쓴다.
+            FileHashCache.BuildInputs.Attach(Path.Combine(root, "out", ".rocks-file-hashes.json"));
             var evidence = await BuildEvidence.StartAsync(root, Path.GetRelativePath(Path.Combine(root, "out"), output), toolchain.Environment);
             evidence.SetConfiguration(configuration.ToString(), targetName, configuration == NativeConfiguration.Asan ? "address" : "none", toolchain.CompilerPath, toolchain.Identity);
             evidence.SetToolchainVerified(toolchain.ToolchainVerified, toolchain.StlClangCheck);
@@ -485,6 +493,11 @@ namespace Rocks.Build.Cli
 
                 AtomicFile.WriteIfChanged(Path.Combine(output, "action-report.json"), JsonSerializer.Serialize(result, JsonOptions));
                 evidence.RecordStep("native", ["Rocks.Build", targetName, configuration.ToString()], result.Succeeded ? 0 : 1, nativeElapsed);
+                foreach (NativeBuildPhase phase in result.Phases)
+                {
+                    evidence.RecordStep("native." + phase.Name, ["Rocks.Build", targetName, phase.Name], 0, phase.Duration);
+                }
+
                 if (!result.Succeeded)
                 {
                     if (profile is not null)

@@ -565,6 +565,15 @@ public:
     Result<uint64> MutationStamp(const ObjectAccessContext& access,
                                  ObjectHandle owner) const noexcept;
 
+    // owner의 변경 표지(MutationStamp)를 올린다 — Registry 밖 저장소(객체 밖 필드 — Docs/Design/
+    // ExternalFieldStorage.ko.md)를 host가 직접 바꿨음을 알린다(Sparks VM의 필드 쓰기 —
+    // ScriptRuntime SR-D7). 엔진 경로 쓰기는 쓰기용 Borrow가 이미 올리므로 부르지 않는다. 오류는
+    // MutationStamp와 같다.
+    //
+    // 사용 예(VM 진입이 끝난 뒤 바뀐 객체마다):
+    //   (void)registry.MarkExternalWrite(access, owner);
+    Result<void> MarkExternalWrite(const ObjectAccessContext& access, ObjectHandle owner) noexcept;
+
     // owner의 묶음 게시 구간에 들어간다(ObjectBatchPublish.h). 그 뒤의 게시는 할당·실패가 없으므로
     // 실패할 수 있는 검사를 모두 여기서 한다. 순서와 오류(실패하면 아무것도 바뀌지 않는다):
     //   1. 접근(WrongThread·WrongContext) → 종료(ShuttingDown) → 재진입·다른 구간(Busy).
@@ -786,6 +795,12 @@ public:
     // 적용 중 표시를 바꾼다(ApplyUndo만 부른다 — 소유 스레드).
     void SetApplyingUndo(bool applying) noexcept {
         applyingUndo_ = applying;
+    }
+
+    // 다음 편집 일련번호다(EditBatch::serial — 편집 진입점 호출마다 하나, 1부터. 편집 진입점만
+    // 부른다 — 소유 스레드).
+    uint64 NextEditSerial() noexcept {
+        return ++editSerial_;
     }
 
     // 객체가 지금 클러스터 소속인지다(진단·시험용 — 장기 smoke가 경계 비율 안전장치의 해체를 모델에
@@ -1617,6 +1632,8 @@ private:
     EditObservers* editObservers_ = nullptr;
     uint32 interactiveEdits_ = 0;
     bool applyingUndo_ = false;
+    // 마지막으로 낸 편집 일련번호다(NextEditSerial).
+    uint64 editSerial_ = 0;
     Array<PendingNotify> notifyPending_;
     // (슬롯 index << 32 | 통지 번호) → 모은 handle이다(중복 판정).
     HashMap<uint64, ObjectHandle> notifyPendingIndex_;

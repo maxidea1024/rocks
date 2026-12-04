@@ -374,6 +374,13 @@ TEST(BatchPublish_MutationStampTracksWrites) {
         // 대상 없는 표지 조회는 생존 규칙을 따른다.
         CHECK(ErrorOf(fixture.registry.MutationStamp(access, ObjectHandle{})) ==
               ErrorCode::StaleHandle);
+
+        // 객체 밖 저장소의 쓰기 알림(MarkExternalWrite — ScriptRuntime SR-D7)도 표지를 올리고,
+        // 같은 생존 규칙을 따른다.
+        REQUIRE(fixture.registry.MarkExternalWrite(access, node));
+        CHECK(fixture.Stamp(node).Value() > grown);
+        CHECK(ErrorOf(fixture.registry.MarkExternalWrite(access, ObjectHandle{})) ==
+              ErrorCode::StaleHandle);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

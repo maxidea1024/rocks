@@ -4,7 +4,9 @@
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialImportDependencyOpener.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -89,6 +91,29 @@ Result<void> ValidateSchema(AssetImportContext& context, const MaterialCookCatal
 
 } // namespace unreal_material_import
 
+namespace unreal_material_import {
+
+// 번역 못 한 노드의 도달 판정 대상이다(8.7절 14번 UX4b1b4b 2 — 엔진 형식 정의마다, 품질 None).
+// 판정이 필요할 때만 불린다.
+Result<void> LoadReachTargets(void*, Array<material::MaterialTranslationTarget>& out) noexcept {
+    Array<shader::ShaderFormatFacts> formats(out.GetAllocator());
+    if (auto loaded = LoadMaterialCookFormats(out.GetAllocator(), formats); !loaded) {
+        return loaded;
+    }
+
+    for (const shader::ShaderFormatFacts& facts : formats) {
+        if (auto pushed = out.TryPushBack(
+                MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace unreal_material_import
+
 UnrealMaterialImporter::UnrealMaterialImporter() noexcept {
     using namespace unreal_material_import;
     info_.id = ImporterId;
@@ -157,6 +182,9 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         }
     }
 
+    // 설정 번역이 낸 경고 수(Substrate 모드 ShadingModel 되돌림의 범위 — 8.8절 8번 4).
+    const usize settingWarnings = warnings.Size();
+
     // 그래프 번역(UX4b1b1 — 등록부는 쿠킹과 같은 구성).
     MaterialCookCatalog catalog(allocator, *names);
     if (auto ready = catalog.Initialize(); !ready) {
@@ -174,12 +202,21 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     graph.access = context.Access();
     graph.references = &options->references;
     graph.allocator = &allocator;
+    graph.loadTargets = &LoadReachTargets;
+    graph.substrate = options->substrate;
+    bool substrateMode = false;
+    graph.substrateMode = &substrateMode;
     if (auto translated =
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {
         // 실패 앞의 경고(번역 못 한 노드 목록 등)도 남긴다.
         (void)ForwardWarnings(context, warnings.View());
         return Fail(context, failure.code, translated.Error(), failure.detail);
+    }
+
+    // Substrate 모드면 ShadingModel 설정을 옮기지 않는다(8.8절 8번 4).
+    if (substrateMode) {
+        DropExchangeShadingModelSetting(traits, warnings, settingWarnings);
     }
 
     if (auto forwarded = ForwardWarnings(context, warnings.View()); !forwarded) {

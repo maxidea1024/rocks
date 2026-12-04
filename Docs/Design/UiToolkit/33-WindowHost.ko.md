@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 3(2026-12-04 — WH1·WH2 구현, 33.12절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -25,8 +25,9 @@
 |---|---|
 | 이름·위치 | `UiWindowHost` · `Engine/Source/Runtime/UiWindowHost` |
 | type | Runtime(기본). TextLayoutBackend(ClientOnly)에 의존하지 않는다 — 글꼴 backend는 호출자가 만들어 넘긴다(33.4절). 그래서 Developer 모듈(`ToolElements`)이 이 모듈에 의존할 수 있다 |
-| 공개 의존 | UiFramework, UiRender, PlatformWindow |
-| 비공개 의존 | TextLayout, RenderBase, ModuleLoader, PlatformBase |
+| 공개 의존 | UiFramework, UiRender, PlatformWindow, TextLayout, RenderBase, ModuleLoader(공개 헤더 `StandaloneShaderHost`·`StandaloneUiLaneProcessor`가 쓴다) |
+| 비공개 의존 | Localization |
+| LoadingPhase | Default(PlatformWindow와 같다 — MD6). 이 모듈에 기대는 ToolElements도 Default다 |
 | 금지 | 독·메뉴 막대 같은 도구 부품(ToolElements), Object·World·에셋 |
 
 ### 33.3 창 서비스(UiDemo `Demo*`에서 옮김)
@@ -103,3 +104,15 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 |---|---|
 | 1 | 초안 |
 | 2 | rocks-51 리뷰 10건: self-test 번호는 16.8절 표 전체, 편집 구간 둘로 나눔과 `Gallery/*` 치환 뒤 편집 허용, 스타일 집합 소유(UiWindowSet)와 Application별 등록부 참조, 테마·앱 배율 전파 지점, 공유되는 것은 `BindingManager`이고 `CommandList`는 창·패널마다, 시계 주입과 `Step` 순서 고정, 창을 넘는 일반 drag는 후속(WH4), TSF COM STA 초기화 책임, CJK 대체 글꼴을 받는 입력 형식(`CompositeFontSpec`), 접근성 브리지는 범위 밖 |
+| 3 | WH2 구현 기록(33.12절): listener 확장 지점, `Standalone*` 이름, 공개 의존·LoadingPhase, WH3로 넘긴 항목 |
+
+### 33.12 구현 기록(WH2)
+
+- 파일: `UiWindowHost/Window/UiWindow.h`·`UiWindowSet.h`·`UiWindowSetListener.h`·`FrameStats.h`(UiDemo에서 이동), `UiWindowHost/Rendering/StandaloneShaderHost.h`·`StandaloneUiLaneProcessor.h`(33.7절 묶음 — UiDemo `DemoShaderHost`·`OpenDemoShaders`·`DemoLaneProcessor`), `UiWindowHost/WindowHostLog.h`(`LogUiWindowHost`), `ToolElements/Docking/DockWindowController.h`, `ToolElements/ToolElementsLog.h`(`LogToolElements`).
+- 확장 지점은 `UiWindowSetListener`(`AddListener`)다: `OnWindowAdded`, `OnWindowFrame(창, visible)`(영역 지도 게시 뒤·그리기 목록 갱신 전, 크기 조절 중 그리기 포함 — 끌기 그림 갱신이 쓴다), `ShouldCloseWindow`(독은 탭이 빈 떠 있는 창), `OnWindowClosing(창, closeRequested)`(실패하면 Step은 닫기 요청을 지우고 Run 끝은 오류), `OnWindowRemoved`. 데스크톱 좌표의 창 찾기는 독 컨트롤러가 자기 항목으로 한다(`WindowAt`는 두지 않았다 — 쓰는 곳이 생기면 더한다).
+- `Step`은 기다리지 않는다. `Run`이 그린 것이 없을 때 다음 타이머 마감까지 기다린다. 주 창은 첫 `Add`다. 스포이드 커서 그림은 `SetWindowImages`로 받아 `Add`가 창마다 건다(UiDemo `ApplyEyeDropperCursor` 삭제).
+- 탭 띄우기 실패는 이제 `LogToolElements` 경고로 남는다(전에는 조용히 원래 창에 남았다). 창 루프 오류는 UiDemo가 종료 코드 9와 함께 Error로 남긴다.
+- WH2 리뷰(권장 2·참고 5) 반영: Step 시작에서 제출 버퍼 비움, listener·창 반복을 자리 index로, 남은 listener·주 창 Remove·빈 창 Add를 크게 알림, 탭 되돌릴 곳은 `IsPrimary` 창.
+- 확인: UiDemo `--self-test` 0, `--snapshot` 12장이 전환 전 HEAD(79dbfa0e5) 빌드와 바이트 단위로 같다. 창 모드 기동·frame-stats 정상. 탭을 창 밖으로 끌어 띄우기·되돌리기는 사람 확인 항목이다.
+- WH3로 넘긴 것: 테마·앱 배율 전파(`SetTheme`·`SetApplicationScale`), 공유 `BindingManager`, 주입 시계, 33.9절 CPU 시험, 정책 경로. 그리고 `Standalone*` 묶음을 별도 모듈로 나눌지(지금은 RenderBase·ModuleLoader가 공개 의존이라 창 호스트만 쓰는 게임 모듈에도 전파된다 — WH2 리뷰 참고 7). UiDemo는 지금 이것을 쓰지 않아 동작 차이가 없다.
+- ST3a(Strata 뼈대 — RocksStrata 16장) 보강: `StandaloneShaderHost`를 두 단계로 나눴다(생성자 = 호스트 붙이기 + 엔진 모듈 묶음 시작, `Freeze()` = 등록 닫기 — 그 사이 동적으로 적재한 모듈이 셰이더 타입을 등록한다). 엔진 공용 UI 그림 등록 `RegisterEngineUiImages`(엔진 폴더 `Content/Ui/Icons` SVG + 계산 그림)를 `UiWindowHost/Rendering`에 두고 UiDemo `RegisterDemoIcons`·Strata 셸이 함께 쓴다(비공개 의존 HostConfig).

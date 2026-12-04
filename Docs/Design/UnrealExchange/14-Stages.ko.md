@@ -19,10 +19,11 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX4b1b2 | Rocks | A2f 임포터 `unreal_material`(8.7절 14번 UX4b1b2 착수 세부 — 옵션 `substrate`, 참조·`PreviewMesh`, Material 쓰기, 스키마 진단, 재임포트, 명령). **착수**(2026-12-01) | UX4b1b1, UX2b |
 | UX4b1b3 | Rocks | 함수·컬렉션(8.7절 9번, 8번 함수 쪽) | UX4b1b2, MaterialSystem MS6, UXR16 |
 | UX4b1b4a | Rocks | 하위 그래프(8.7절 14번 UX4b1b4a — `Composite`·`PinBase` → `Graph.Collapsed`, 핀 reroute → 경계 핀). **착수**(2026-12-01) | UX4b1b1, MaterialSystem 하위 그래프 평탄화(개정 56) |
-| UX4b1b4b | Rocks | 결과 판정을 UXR14로 교체(8.7절 14번 8) | UX4b1b4a, UXR14 |
+| UX4b1b4b | Rocks | 결과 판정을 UXR14로 교체(8.7절 14번 8). **구현(2026-12-04, 개정 44 — 8.7절 14번 UX4b1b4b)** | UX4b1b4a, UXR14 |
 | UX4b2 | Rocks | 머티리얼 인스턴스(8.7절 11·12번 — override 키, trait override, 결과 따름, `resolved` 대조는 MS4 뒤). 물리 재질 override `bOverridePhysMaterial`·`PhysMaterial` → `overridePhysicalMaterial`·`physicalMaterial`(19.3절 3번 — `ImportReferenceField`, 개정 43) | UX4b1b3, MaterialSystem MS6(대조는 MS4), UX9c |
 | UX5a | UE | 속성 집합 머티리얼의 `FrontMaterial` 핀 덤프, Substrate 시험 프로젝트 `HostSubstrate`, golden `M_GoldenSubstrate`·`M_GoldenSubstrateAttributes`·`GoldenSubstrate.rxbundle`, 자기 시험 `RocksExport.SubstrateExtraction`(8.8절 6번). **명세**(2026-11-27, 8.8절). **구현**(2026-11-27, 8.8절 6번 "구현" — 미확인 두 항목은 개정 29에서 원본으로 확인) | UX4a |
-| UX5b | Rocks | Substrate 번역(8.8절 1–5·7번 — 모드 판정, FrontMaterial → `Output.Surface`·속성 집합 FrontMaterial 칸, 잇는 핀 표, 설정, 핀 별칭, 한도 경고) | UX5a, UX4b1b2, UXR17 |
+| UX5b1 | Rocks | Substrate 모드·출력·설정(8.8절 8번 1–5 — 모드 판정, 개별 핀 FrontMaterial → `Output.Surface`, 잇는 칸 표, 뿌리, ShadingModel 무시, `InactiveMaterialPin`) | UX5a, UX4b1b2, UXR17 |
+| UX5b2 | Rocks | Substrate 나머지(8.8절 8번 — 속성 집합 FrontMaterial `SetAttributes` 삽입, 핀 별칭, 한도 경고 `SubstrateLimitExceeded`, Toon·Decal 시험) | UX5b1 |
 | UX6a | UE | 굽기(8.9절 1·2번 — `-BakeMaterials`·`-BakeSize`, `FRocksMaterialBaker`, `data.baked`, `environment`, 자기 시험 `RocksExport.MaterialBaking`, Rocks 리더 구조 검사). **명세**(2026-11-27, 8.9절). **구현**(2026-11-27 — 8.9절 9번) | UX4a |
 | UX6b | Rocks | 굽기 대체(8.9절 3–8번 — 결과 2번 구운 표면 그래프·보조 출력 텍스처·경로 충돌 계획 검사, 결과 3번 `MaterialSample` 그래프, 결과 태그, 인스턴스, 재임포트) | UX6a, UX4b2, UX2b, UXR15 |
 | UX7a | UE | 스켈레톤·스킨 메시 추출(6절 — 본 계층·커브, 스킨 가중치·morph, 생성 LOD 복원). Rocks 리더 왕복과 MA4a 스켈레톤 검증·병합 판정, MA5a 스킨 빌드로 확인한다. **구현**(2026-11-22, 6.3절) | UX3a |

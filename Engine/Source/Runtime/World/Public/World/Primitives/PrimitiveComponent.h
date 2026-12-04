@@ -721,6 +721,16 @@ public:
         ignoreRadialForce_ = ignore;
     }
 
+    // MoveComponent sweep hit에 물리 재질을 실을지다(UE bReturnMaterialOnMove — 기본 거짓,
+    // PhysicsModule 7.1.32절 PH7b3). OnHit 이벤트가 받는 hit도 같다.
+    bool GetReturnMaterialOnMove() const noexcept {
+        return returnMaterialOnMove_;
+    }
+
+    void SetReturnMaterialOnMove(bool value) noexcept {
+        returnMaterialOnMove_ = value;
+    }
+
     // 이 컴포넌트를 delta만큼 옮기고 rotation으로 돌린다(UE MoveComponent —
     // Docs/Design/PhysicsModule 5.1절·7.1.10절). sweep이면 자기 body 형상으로 쓸고 가(채널·응답은
     // 자기 것, 자기 Actor와 이동 무시 목록은 뺀다) 막는 hit 앞(pullback)에 멈추고 hit를
@@ -977,6 +987,12 @@ protected:
     // 밀도·질량 거듭제곱은 body에 들어간 값을 두고 다음 물리 상태 재생성 때 새 값이 들어간다.
     void RefreshBodyContactMaterial() noexcept;
 
+    // 삼각형 슬롯별 재질 표를 out 끝에 더한다(PhysicsModule 7.1.32절 PH7b2 — UE
+    // GetComplexPhysicalMaterials: body override면 비운다, 아니면 컴포넌트 머티리얼 슬롯마다).
+    // body를 만들 때·weld할 때와 재질이 바뀔 때 부른다. 기본은 비움(삼각형이 없거나 슬롯 재질을
+    // 모르는 컴포넌트 — 모든 삼각형이 부분 재질). 오류: 할당 실패.
+    virtual Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept;
+
     // 재질을 기다리느라 만들지 않은 body를 만든다(등록돼 있고 상태가 없으며 이제 원할 때 — 실패는
     // Warning SystemStateRecreateFailed). 만들면 루트로서 자손을 합친다(UE ApplyWeldOnChildren).
     void CreateDeferredBody() noexcept;
@@ -1023,6 +1039,8 @@ private:
     // Warning PhysMaterialUnresolved). 놓기는 World 연결로 판단한다(OnUnregister에서도 부른다).
     void RequestOverrideMaterial() noexcept;
     void ReleaseOverrideMaterial() noexcept;
+    // body가 있으면 삼각형 슬롯별 재질 표를 장면에 보낸다(접촉 값만 — 할당 실패는 Warning).
+    void PushTriangleMaterials() noexcept;
     // 접점이 override 요청을 기다리는지다(등록 표지를 보지 않는다 — 등록 중 body 생성 판정이
     // 쓴다, 등록 해제가 요청을 놓는다).
     bool OverrideRequestPending() const noexcept;
@@ -1121,6 +1139,7 @@ private:
     ROCKS_NATIVE() BodyMaterial sceneMaterial_;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "returnMaterialOnMove") bool returnMaterialOnMove_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).
     ROCKS_NATIVE() PhysicsBodyHandle bodyHandle_;
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).

@@ -7,6 +7,7 @@
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Source.h>
 #include <SparksVm/Bytecode.h>
+#include <TestSupport/Test.h>
 
 // ScriptRuntime 시험의 공용 도구다(Docs/Design/ScriptRuntime.ko.md 4절 — 시험에서 SparksCompiler로
 // 소스를 컴파일한다, SR-D1).
@@ -21,8 +22,11 @@ public:
           compilation_(allocator, sources_) {
     }
 
+    // manifest가 있으면 패키지의 안정 ID manifest(`Game/Game.rocksids.json` — 클래스 TypeId·필드
+    // FieldId, 이름 키는 `Game/<파일 경로에서 .spark를 뺀 것>.<클래스>[.<필드>]`)로 둔다.
     const sparks::BytecodeModule* Build(StringView schema, StringView program,
-                                        StringView file = "Main.spark") noexcept {
+                                        StringView file = "Main.spark",
+                                        StringView manifest = StringView()) noexcept {
         if (!schema.IsEmpty()) {
             auto bindings = sources_.TryAdd("Schema/Fixture.sparkbind.json", schema, diagnostics_);
             if (!bindings || !compilation_.AddBindingSchema(bindings.Value())) {
@@ -41,8 +45,18 @@ public:
         }
 
         auto added = compilation_.AddPackage(package.Value());
-        if (!added || !compilation_.AddModule(added.Value(), main.Value(), file) ||
-            !compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
+        if (!added || !compilation_.AddModule(added.Value(), main.Value(), file)) {
+            return nullptr;
+        }
+
+        if (!manifest.IsEmpty()) {
+            auto ids = sources_.TryAdd("Game/Game.rocksids.json", manifest, diagnostics_);
+            if (!ids || !compilation_.AddIdManifest(added.Value(), ids.Value())) {
+                return nullptr;
+            }
+        }
+
+        if (!compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
             return nullptr;
         }
 
@@ -60,6 +74,16 @@ private:
     sparks::DiagnosticList diagnostics_;
     sparks::Compilation compilation_;
 };
+
+// 시험 준비 실패의 사유(진단·링크 거부 글자)를 실패 기록으로 남기고 거짓을 돌려준다(CHECK는 식만
+// 보이므로 — 실패할 때만 부른다).
+inline bool FailWith(const char* stage, StringView detail) noexcept {
+    char buffer[512];
+    FixedStringBuilder text(Span<char>(buffer, sizeof(buffer)));
+    text.Append(detail);
+    ::rocks::test::RecordFailure(text.CString(), stage, 0);
+    return false;
+}
 
 // 이름(`Name` 또는 메서드 `Class.Name`)의 함수 번호다(없으면 NoBytecodeIndex).
 inline uint32 FunctionNamed(const sparks::BytecodeModule& module, StringView name) noexcept {

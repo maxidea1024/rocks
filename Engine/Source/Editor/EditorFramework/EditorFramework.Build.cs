@@ -1,0 +1,21 @@
+using Rocks.Build;
+using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
+
+// Rocks Strata shell (Docs/Design/RocksStrata sections 4 and 16): implements the EditorShell interface, assembles the main window, dock area,
+// menus and panels over the window host, and runs the main loop. It links the graphics backend that creates the device (Direct3D 11 - there is
+// no backend registry yet, section 16.9 D1). Loaded at run time by the RocksStrata host (DynamicModules).
+public sealed class EditorFramework : EngineModuleRules
+{
+    protected override string Group => "Editor";
+
+    protected override string ModuleName => "EditorFramework";
+
+    // The host loads it after the engine module group started (Docs/Design/RocksStrata section 6.3 step 4); the phase is checked against its
+    // dependencies only (Docs/Design/ModuleLoader MD6).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
+
+    protected override string[] PublicDependencies => ["EditorShellApi"];
+
+    protected override string[] PrivateDependencies => ["ToolElements", "UiWindowHost", "RenderBase", "Graphics", "D3D11Graphics"];
+}

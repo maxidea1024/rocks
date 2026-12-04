@@ -98,6 +98,8 @@ public:
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
+    void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
+                                  Span<const BodyMaterial> materials) noexcept override;
     bool ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
                             const Vec3d& position, const Quatd& rotation,
                             MtdResult& out) const noexcept override;
@@ -451,6 +453,19 @@ private:
     // 접촉 하위 형상의 부분 물리 재질이다(7.1.31절 PH7a1 — 원소 표지의 부분, 표지가 없으면 루트).
     // 우리 body가 아니면 null이다. 접촉 listener(job 스레드)가 step 동안 읽는다 — 부분 표는 step
     // 밖에서만 바뀐다.
+    // 삼각형 슬롯별 재질 표를 만든다(비면 null). 오류: 값 하나라도 범위 밖(InvalidArgument — 부르는
+    // 쪽이 Warning), 할당 실패.
+    Result<SharedPtr<const TriangleMaterialTable>>
+    MakeTriangleMaterials(Span<const BodyMaterial> materials) const noexcept;
+
+    // 부분 part에서 root 형상의 하위 형상 subShape가 쓰는 재질이다(삼각형이면 슬롯 재질, 아니면
+    // 부분 재질 — 7.1.32절 PH7b2).
+    static const BodyMaterial& PartMaterialAt(const BodyPart& part, const JPH::Shape& root,
+                                              const JPH::SubShapeID& subShape) noexcept;
+
+    // 질의 hit에 맞은 표면의 물리 재질·표면 종류를 채운다(7.1.32절 PH7b3).
+    void FillHitMaterial(const QueryHitRecord& record, HitResult& hit) const noexcept;
+
     const BodyMaterial* ContactMaterial(const JPH::Body& body,
                                         const JPH::SubShapeID& subShape) const noexcept;
 
@@ -521,9 +536,10 @@ private:
                            const QueryHitRecord& record) const noexcept;
 
     // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). queryKind가 Line이면
-    // line hit로 바꾼다. 반환 값은 보고된 막는 hit가 있는지다. 오류: all 할당 실패.
+    // line hit로 바꾼다. material이면 hit 재질을 채운다(7.1.32절 PH7b3). 반환 값은 보고된 막는
+    // hit가 있는지다. 오류: all 할당 실패.
     Result<bool> FlushAllHits(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
-                              Array<HitResult>& all) const noexcept;
+                              bool material, Array<HitResult>& all) const noexcept;
 
     // 접점 쓰기가 step 밖인지 확인한다(3.2절 — step 안의 job thread가 응답 묶음 표·body를 읽는다,
     // 7.1.6절). step 안에서 부르면 Fatal이다.

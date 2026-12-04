@@ -684,12 +684,18 @@ TEST(StaticMeshCook_Nuggets) {
 }
 
 // 너겟 머리 물리 꼬리 시험 값이다: convex 둘(byte 수 HeaderConvexBytes·0)과 삼각형
-// HeaderTriangleBytes. 꼬리는 convex 수 u32 + convex마다 u64 + 삼각형 u64 + 삼각형 기대 u8이고,
-// convex 수 칸의 최상위 byte 자리가 HeaderConvexCountHighByte다.
+// HeaderTriangleBytes, 삼각형 슬롯 둘(HeaderSlotA·HeaderSlotB — 판 4). 꼬리는 convex 수 u32 +
+// convex마다 u64 + 삼각형 u64 + 삼각형 기대 u8 + 슬롯 수 u32 + 슬롯마다 u16이고, convex 수 칸의
+// 최상위 byte 자리가 HeaderConvexCountHighByte다.
 constexpr uint64 HeaderConvexBytes = 16;
 constexpr uint64 HeaderTriangleBytes = 32;
-constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1;
+constexpr uint16 HeaderSlotA = 3;
+constexpr uint16 HeaderSlotB = 7;
+constexpr usize HeaderSlotTailBytes = 4 + 2 * 2;
+constexpr usize HeaderPhysicsTailBytes = 4 + 2 * 8 + 8 + 1 + HeaderSlotTailBytes;
 constexpr usize HeaderConvexCountHighByte = 3;
+// 슬롯 수 칸을 상한(StaticMeshNuggetMaxTriangleSlots) 너머로 바꾸는 값이다.
+constexpr uint8 HeaderSlotCountBeyond = StaticMeshNuggetMaxTriangleSlots + 1;
 
 // 너겟 머리 왕복과 손상(버전·LOD 수·남는 byte·flag 값·물리 꼬리).
 TEST(StaticMeshCook_NuggetHeader) {
@@ -714,6 +720,8 @@ TEST(StaticMeshCook_NuggetHeader) {
     REQUIRE(physics.convexBytes.TryPushBack(0));
     physics.triangleBytes = HeaderTriangleBytes;
     physics.trianglesExpected = true;
+    REQUIRE(physics.triangleSlots.TryPushBack(HeaderSlotA));
+    REQUIRE(physics.triangleSlots.TryPushBack(HeaderSlotB));
     Array<uint8> header(allocator);
     REQUIRE(
         WriteStaticMeshNuggetHeader(data, Span<const MeshCookWarning>(warnings), physics, header));
@@ -725,12 +733,15 @@ TEST(StaticMeshCook_NuggetHeader) {
     REQUIRE(readPhysics.convexBytes.Size() == 2);
     CHECK(readPhysics.convexBytes[0] == HeaderConvexBytes && readPhysics.convexBytes[1] == 0 &&
           readPhysics.triangleBytes == HeaderTriangleBytes && readPhysics.trianglesExpected);
+    REQUIRE(readPhysics.triangleSlots.Size() == 2);
+    CHECK(readPhysics.triangleSlots[0] == HeaderSlotA &&
+          readPhysics.triangleSlots[1] == HeaderSlotB);
     CHECK(readWarnings[0].code == AssetDiagnosticCode::MaterialSlotFallback);
     CHECK(read.box.min.z == -3.0 && read.sphereRadius == 4.0 && read.lods[0].vertexCount == 4 &&
           read.lods[0].data.rawBytes == 128 && read.lods[0].texCoords.Size() == 1 &&
           read.lods[0].texCoords[0].offset == 80 && read.lods[0].sections[0].forceOpaque);
     // 손상: 버전(판 1 포함), LOD 수(9), 마지막 byte 더함·뺌, 섹션 flag 2(물리 꼬리 앞 마지막 byte),
-    // convex 수 상한 초과.
+    // convex 수 상한 초과, 삼각형 기대 flag 2, 슬롯 수 상한 초과.
     auto rejects = [&](void (*mutate)(Array<uint8>&) noexcept) noexcept {
         Array<uint8> broken(allocator);
         CHECK(broken.TryAppend(header.View()));
@@ -750,7 +761,10 @@ TEST(StaticMeshCook_NuggetHeader) {
     CHECK(rejects([](Array<uint8>& b) noexcept {
         b[b.Size() - HeaderPhysicsTailBytes + HeaderConvexCountHighByte] = 0xff;
     }));
-    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - 1] = 2; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept { b[b.Size() - HeaderSlotTailBytes - 1] = 2; }));
+    CHECK(rejects([](Array<uint8>& b) noexcept {
+        b[b.Size() - HeaderSlotTailBytes] = HeaderSlotCountBeyond;
+    }));
 }
 
 // 자동 화면 크기(UE 식 — 2.0, 0.75^i)와 색·장치 판정, 처리기 등록.
@@ -925,12 +939,18 @@ TEST(StaticMeshCook_PhysicsShapes) {
     REQUIRE(lodBytes);
     Array<Vec3d> vertices(scene.allocator);
     Array<uint32> indices(scene.allocator);
-    REQUIRE(ExtractStaticMeshCollisionTriangles(lod, lodBytes.Value(), vertices, indices));
+    Array<uint16> slots(scene.allocator);
+    REQUIRE(ExtractStaticMeshCollisionTriangles(lod, lodBytes.Value(), vertices, indices, &slots));
     CookedShape expectedTriangles(scene.allocator);
-    REQUIRE(CookTriangleMeshShape(vertices.View(), indices.View(), settings, expectedTriangles));
+    REQUIRE(CookTriangleMeshShape(vertices.View(), indices.View(), settings, expectedTriangles,
+                                  slots.View()));
     auto triangleBytes = package->BulkBytes(cooked.triangles);
     REQUIRE(triangleBytes);
     CHECK(SameBytes(triangleBytes.Value(), expectedTriangles.bytes.View()));
+    // 삼각형 슬롯 표(PhysicsModule 7.1.32절 PH7b2b — 시험 섹션은 슬롯 0 하나).
+    REQUIRE(cooked.triangleSlots.Size() == expectedTriangles.materialSlots.Size());
+    REQUIRE(cooked.triangleSlots.Size() == 1);
+    CHECK(cooked.triangleSlots[0] == 0);
     CHECK(scene.EditorUntouched());
 
     // 너겟: 미적중 → 적중(빌드 없음, 같은 패키지) → verify. 머리 판 1 값은 미적중이다.

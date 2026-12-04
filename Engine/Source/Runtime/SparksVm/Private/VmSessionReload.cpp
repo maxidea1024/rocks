@@ -1201,6 +1201,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
 
         staging_.module = fresh;
         staging_.classIndex = classIndex;
+        staging_.mode = StagingMode::SingleClass;
         staging_.scalars = stored.scalars.Data();
         staging_.refs = stored.refs.Data();
         staging_.buffers = stored.buffers.Data();

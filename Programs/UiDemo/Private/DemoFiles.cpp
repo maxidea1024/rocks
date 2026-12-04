@@ -4,8 +4,8 @@
 #include <Core/Optional.h>
 #include <HostConfig/HostSettings.h>
 #include <Platform/File.h>
-#include <UiRender/GeneratedUiImages.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Rendering/EngineUiImages.h>
 
 namespace rocks::ui {
 
@@ -14,8 +14,6 @@ namespace {
 // 경로 버퍼 byte 수다.
 constexpr usize PathBytes = 1024;
 
-// 엔진 폴더 기준 아이콘 폴더다.
-constexpr StringView IconDirectory = "Content/Ui/Icons";
 // 저장소 루트(엔진 폴더의 부모) 기준 데모 아이콘 폴더다(Docs/Design/UiToolkit 26.13 D3 — 키는
 // UiDemo/로 시작한다).
 constexpr StringView DemoIconDirectory = "Programs/UiDemo/Content/Icons";
@@ -93,49 +91,38 @@ Result<void> ReadEngineFile(StringView relative, Array<uint8>& out) noexcept {
 }
 
 Result<usize> RegisterDemoIcons(VectorImageAtlas& atlas) noexcept {
-    char engine[PathBytes] = {};
-    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    // 엔진 공용 그림(아이콘·계산 그림)은 창 호스트가 등록한다(UI 툴킷 33장).
+    auto engineImages = RegisterEngineUiImages(atlas);
+    if (!engineImages) {
+        return engineImages;
+    }
+
+    // 데모 아이콘은 저장소 루트 기준이다(26.13 D3).
+    char demo[PathBytes] = {};
+    auto found = FindEngineDirectory(Span<char>(demo, sizeof(demo)));
     if (!found) {
         Log::Warning(LogDemoFiles, "The engine directory was not found; icons are not registered");
         return Result<usize>::Failure(ErrorCode::NotFound);
     }
 
-    // 엔진 공용 아이콘은 엔진 폴더, 데모 아이콘은 저장소 루트 기준이다(26.13 D3).
-    char demo[PathBytes] = {};
-    for (usize i = 0; i < found.Value(); ++i) {
-        demo[i] = engine[i];
-    }
-
     const Optional<usize> root = ParentLength(demo, found.Value());
-    const Optional<usize> enginePath = JoinPath(engine, found.Value(), IconDirectory);
     const Optional<usize> demoPath =
         root ? JoinPath(demo, *root, DemoIconDirectory) : Optional<usize>{};
-    if (!enginePath || !demoPath) {
-        Log::Warning(LogDemoFiles, "The icon directories could not be formed from {Engine}",
-                     StringView(engine, found.Value()));
+    if (!demoPath) {
+        Log::Warning(LogDemoFiles, "The demo icon directory could not be formed from {Engine}",
+                     StringView(demo, found.Value()));
         return Result<usize>::Failure(ErrorCode::Overflow);
     }
 
-    const StringView directories[] = {StringView(engine, *enginePath), StringView(demo, *demoPath)};
-    usize total = 0;
-    for (StringView directory : directories) {
-        auto registered = atlas.RegisterDirectory(platform::PhysicalFileSystem(), directory);
-        if (!registered) {
-            Log::Warning(LogDemoFiles, "Icons in {Directory} could not be registered: {Error}",
-                         directory, ErrorCodeName(registered.Error()));
-            return registered;
-        }
-
-        total += registered.Value();
+    const StringView directory(demo, *demoPath);
+    auto registered = atlas.RegisterDirectory(platform::PhysicalFileSystem(), directory);
+    if (!registered) {
+        Log::Warning(LogDemoFiles, "Icons in {Directory} could not be registered: {Error}",
+                     directory, ErrorCodeName(registered.Error()));
+        return registered;
     }
 
-    // 색상환처럼 화소를 계산하는 엔진 그림도 함께 등록한다(Docs/Design/UiToolkit 25.2절).
-    auto generated = RegisterGeneratedUiImages(atlas);
-    if (!generated) {
-        return Result<usize>::Failure(generated.Error());
-    }
-
-    return Result<usize>::Success(total + generated.Value());
+    return Result<usize>::Success(engineImages.Value() + registered.Value());
 }
 
 } // namespace rocks::ui

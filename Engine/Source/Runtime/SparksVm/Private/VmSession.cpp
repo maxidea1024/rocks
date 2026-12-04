@@ -1,4 +1,5 @@
 #include <SparksVm/VmSession.h>
+#include "VmValues.h"
 
 // session·instance의 구현이다(Docs/Design/SparksRuntime.ko.md 2.2절, LC6a).
 
@@ -156,9 +157,8 @@ bool VmSession::RegionStart(const VmLinkedModule& module, uint32 classIndex,
     return false;
 }
 
-Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& module,
-                                         uint32 classIndex, VmCallResult& init) noexcept {
-    init = VmCallResult();
+Result<uint32> VmSession::NewInstance(uint64 handle, const VmLinkedModule& module,
+                                      uint32 classIndex, bool requireAlive) noexcept {
     if (closed_ || execution_.running_) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument); // 종료 뒤 admission 없음
     }
@@ -169,7 +169,7 @@ Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& mo
     }
 
     if (!known || classIndex >= module.Module().classes.Size() || Find(handle) != VmNoInstance ||
-        handle == 0 || host_ == nullptr || !host_->IsAlive(handle)) {
+        handle == 0 || host_ == nullptr || (requireAlive && !host_->IsAlive(handle))) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -243,25 +243,15 @@ Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& mo
         return Result<uint32>::Failure(inserted.Error());
     }
 
-    // 기반 먼저 `$init`(기반 사슬을 모은 뒤 뒤에서부터).
-    const VmLinkedModule* chainModules[VmSessionMaxBaseDepth] = {};
-    uint32 chainClasses[VmSessionMaxBaseDepth] = {};
-    uint32 depth = 0;
-    const VmLinkedModule* current = &module;
-    uint32 currentClass = classIndex;
-    while (depth < VmSessionMaxBaseDepth) {
-        chainModules[depth] = current;
-        chainClasses[depth] = currentClass;
-        ++depth;
-        const VmLinkedModule* baseModule = nullptr;
-        uint32 baseClass = NoBytecodeIndex;
-        if (!BaseOf(*current, currentClass, baseModule, baseClass)) {
-            break;
-        }
+    return Result<uint32>::Success(number);
+}
 
-        current = baseModule;
-        currentClass = baseClass;
-    }
+Result<void> VmSession::RunInitializers(uint32 number, VmCallResult& init) noexcept {
+    init = VmCallResult();
+    const VmLinkedModule* chainModules[MaxBaseDepth] = {};
+    uint32 chainClasses[MaxBaseDepth] = {};
+    const uint32 depth = Chain(number, chainModules, chainClasses);
+    const uint64 handle = instances_[number].handle;
 
     // 사슬의 모든 `$init` 기록·명령 수를 모은다(LC6a 리뷰 B4 — RunHook과 같은 규칙). 초기화의
     // 쓰기는 Changed를 내지 않는다(SL 5.3절).
@@ -279,6 +269,7 @@ Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& mo
             session.initializing_ = false;
         }
     } keepLogs{*this};
+    // 기반 먼저 `$init`(사슬의 뒤에서부터).
     for (uint32 at = depth; at > 0; --at) {
         const BytecodeClass& link = chainModules[at - 1]->Module().classes[chainClasses[at - 1]];
         if (link.initializer == NoBytecodeIndex) {
@@ -289,8 +280,7 @@ Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& mo
         auto called = execution_.Call(*chainModules[at - 1], link.initializer, {},
                                       Span<const uint64>(self, 1), {}, FragmentLimits(false));
         if (!called) {
-            static_cast<void>(Detach(number));
-            return Result<uint32>::Failure(called.Error());
+            return Result<void>::Failure(called.Error());
         }
 
         const uint64 steps = init.steps + called.Value().steps;
@@ -298,9 +288,31 @@ Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& mo
         init.steps = steps;
         execution_.ReleaseReturned();
         if (init.outcome != VmOutcome::Returned) {
-            static_cast<void>(Detach(number));
-            return Result<uint32>::Success(VmNoInstance);
+            break;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& module,
+                                         uint32 classIndex, VmCallResult& init) noexcept {
+    init = VmCallResult();
+    auto created = NewInstance(handle, module, classIndex, true);
+    if (!created) {
+        return created;
+    }
+
+    const uint32 number = created.Value();
+    if (auto ran = RunInitializers(number, init); !ran) {
+        static_cast<void>(Detach(number));
+        return Result<uint32>::Failure(ran.Error());
+    }
+
+    // fault면 instance를 만들지 않는다.
+    if (init.outcome != VmOutcome::Returned) {
+        static_cast<void>(Detach(number));
+        return Result<uint32>::Success(VmNoInstance);
     }
 
     return Result<uint32>::Success(number);
@@ -768,19 +780,25 @@ uint32 VmSession::ClassOf(uint32 instance) const noexcept {
 bool VmSession::FieldSlots(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
                            uint32 bank, uint32 offset, uint32 slots, uint64*& values,
                            VmBuffer**& buffers, uint32& instanceOut, uint32& atOut) noexcept {
-    // reload 기본값 계산(SparksReload 5절): 그 클래스 임시 저장소다(instance 번호 없음 — Changed
-    // 기록·instance 메모리 예산·쓰기 bit를 건너뛴다).
+    // 임시 저장소(reload 기본값 계산 — SparksReload 5절, 초기값 캡처 — ScriptRuntime 9절)다
+    // (instance 번호 없음 — Changed 기록·instance 메모리 예산·쓰기 bit를 건너뛴다). SingleClass는
+    // 그 클래스 구역이라 위치가 offset 그대로, Chain은 사슬 전체라 그 클래스 구역 시작을 더한다.
     if (IsStaging(module, classIndex)) {
-        if (bank >= BytecodeBankCount || usize(offset) + slots > staging_.sizes[bank]) {
+        uint32 start[BytecodeBankCount] = {};
+        if (bank >= BytecodeBankCount ||
+            (staging_.mode == StagingMode::Chain && !RegionStart(module, classIndex, start))) {
             return false;
         }
 
-        values = bank == 0   ? staging_.scalars + offset
-                 : bank == 1 ? staging_.refs + offset
-                             : nullptr;
-        buffers = bank == 2 ? staging_.buffers + offset : nullptr;
+        const uint32 at = start[bank] + offset;
+        if (usize(at) + slots > staging_.sizes[bank]) {
+            return false;
+        }
+
+        values = bank == 0 ? staging_.scalars + at : bank == 1 ? staging_.refs + at : nullptr;
+        buffers = bank == 2 ? staging_.buffers + at : nullptr;
         instanceOut = VmNoInstance;
-        atOut = offset;
+        atOut = at;
         return true;
     }
 
@@ -1235,6 +1253,10 @@ uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
 }
 
 } // namespace
+
+uint64 VmBufferLogicalBytes(const VmBuffer* buffer) noexcept {
+    return VmLogicalBytes(buffer);
+}
 
 bool VmSession::FitsInstanceMemory(uint32 instance, uint32 at,
                                    const VmBuffer* incoming) const noexcept {

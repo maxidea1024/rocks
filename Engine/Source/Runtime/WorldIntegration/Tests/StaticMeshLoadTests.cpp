@@ -2698,4 +2698,32 @@ TEST(MeshMaterial_OverrideSettlingAndFailures) {
     CHECK(registered && registered.Value());
 }
 
+// PhysicsModule 7.1.32절 PH7b2 삼각형 슬롯: 렌더 LOD에서 읽은 삼각형마다 섹션 머티리얼 슬롯 번호가
+// 실린다(UE FTriMeshCollisionData::MaterialIndices — 시험 섹션은 슬롯 0).
+TEST(MeshMaterial_TriangleSlotsFromSections) {
+    MeshLoadLogs logs;
+    LogInstallScope installed(logs.logs);
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld(true, true, true));
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshTri, actor, mesh));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        const SharedPtr<TriangleMeshData>& triangles = target.LoadedMeshInfo().triangles;
+        CHECK(triangles);
+        if (!triangles) {
+            return Result<void>::Success();
+        }
+
+        CHECK(triangles->materialSlots.Size() ==
+              triangles->indices.Size() / TriangleMeshIndicesPerTriangle);
+        for (const uint16 slot : triangles->materialSlots) {
+            CHECK(slot == 0);
+        }
+
+        return Result<void>::Success();
+    }));
+}
+
 } // namespace static_mesh_load_tests_file

@@ -91,9 +91,9 @@ AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
       delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
       readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
-      reverbZones_(allocator), busMeters_(allocator), capturePath_(allocator),
-      activeReverbs_(allocator), deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
-      pendingSceneRemovals_(allocator), freeBatches_(allocator) {
+      manualSignalBuses_(allocator), reverbZones_(allocator), busMeters_(allocator),
+      capturePath_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
+      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -1065,6 +1065,106 @@ Result<void> AudioEngineSubsystem::SetBusSend(PlaybackHandle handle, const MixBu
     return Result<void>::Success();
 }
 
+namespace {
+
+bool IsValidSignalBusTarget(const SignalBusTarget& bus) noexcept {
+    return bus.IsValid() && IsSignalBusChannelCount(bus.channels);
+}
+
+} // namespace
+
+Result<void> AudioEngineSubsystem::StartSignalBus(const SignalBusTarget& bus) noexcept {
+    if (!IsValidSignalBusTarget(bus)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsSignalBusActive(bus)) {
+        return Result<void>::Success();
+    }
+
+    if (manualSignalBuses_.Size() >= audio::MaxSignalBuses) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    if (!manualSignalBuses_.TryPushBack(bus.key)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::StartSignalBus;
+    command.signalBus = bus;
+    if (auto pushed = PushMixCommand(command); !pushed) {
+        (void)manualSignalBuses_.TryPopBack();
+        return pushed;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::StopSignalBus(const SignalBusTarget& bus) noexcept {
+    if (!IsValidSignalBusTarget(bus)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize found = manualSignalBuses_.Size();
+    for (usize index = 0; index < manualSignalBuses_.Size(); ++index) {
+        found = manualSignalBuses_[index] == bus.key ? index : found;
+    }
+
+    if (found == manualSignalBuses_.Size()) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::StopSignalBus;
+    command.signalBus = bus;
+    command.fadeFrames = audio::DefaultStopFadeFrames;
+    if (auto pushed = PushMixCommand(command); !pushed) {
+        return pushed;
+    }
+
+    (void)manualSignalBuses_.TryRemoveAtSwap(found);
+    return Result<void>::Success();
+}
+
+bool AudioEngineSubsystem::IsSignalBusActive(const SignalBusTarget& bus) const noexcept {
+    for (const uint64 key : manualSignalBuses_) {
+        if (key == bus.key && bus.key != 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> AudioEngineSubsystem::SetSignalBusSend(PlaybackHandle handle,
+                                                    audio::AudioSignalStage stage,
+                                                    const SignalBusTarget& bus,
+                                                    float level) noexcept {
+    if (!handle.IsValid() || !IsValidSignalBusTarget(bus) ||
+        static_cast<uint8>(stage) > static_cast<uint8>(audio::AudioSignalStage::PostAttenuation) ||
+        !engine_audio_detail::IsFiniteInRange(level, 0.0f, NumericLimits<float>::Max())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetSignalBusSend;
+    command.handle = handle;
+    command.signalSendCount = 1;
+    command.signalSends[0] = PlaySignalBusSend{bus, stage, level};
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AudioEngineSubsystem::SetBusEffectChainOverride(const MixBusRef& bus,
                                                              BusEffectChainRef chain,
                                                              float fadeSeconds) noexcept {
@@ -1615,6 +1715,27 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         }
     }
 
+    // 신호 버스 원본(SignalBusSound — 3.54.4절)은 처음부터만 재생한다(박자 재생도 같다 — 시작
+    // 위치가 없는 실시간 신호다).
+    if (playable->signalSource && (options.startFrame != 0 || playable->signalSampleRate == 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 재생 단위 신호 send(3.54.4절).
+    if (options.signalBusSendCount > MaxSoundSignalBusSends) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (uint32 index = 0; index < options.signalBusSendCount; ++index) {
+        const PlaySignalBusSend& send = options.signalBusSends[index];
+        if (!send.bus.IsValid() || !IsSignalBusChannelCount(send.bus.channels) ||
+            static_cast<uint8>(send.stage) >
+                static_cast<uint8>(audio::AudioSignalStage::PostAttenuation) ||
+            !engine_audio_detail::IsFiniteInRange(send.level, 0.0f, NumericLimits<float>::Max())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     // 재생 층 모듈레이션(3.53.4절)이다.
     if (options.modulation) {
         if (auto valid = ValidateSoundModulationValue(options.modulation.Value()); !valid) {
@@ -1666,13 +1787,42 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
     return Result<void>::Success();
 }
 
-Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
+Result<SoundSourceRef>
+AudioEngineSubsystem::MakeSignalPlayable(const SoundSourceRef& sound) const noexcept {
+    // 길이는 mix rate frame이다(무한이면 1 frame loop — PCM 전제 경로가 그대로 쓰게). 장치가
+    // 없으면 기본 rate로 잰다(재생은 Ignored로 끝난다).
+    SoundPlayable playable = *sound.Get();
+    const uint32 rate =
+        device_ != nullptr ? device_->Mixer().Config().sampleRate : audio::DefaultMixSampleRate;
+    const double frames = math::Round(static_cast<double>(playable.signalDuration) * rate);
+    const double maxFrames = static_cast<double>(NumericLimits<uint32>::Max());
+    playable.signalSampleRate = rate;
+    playable.signalFrameCount =
+        playable.looping ? 1u : static_cast<uint32>(math::Clamp(frames, 1.0, maxFrames));
+    return SoundSourceRef::TryCreate(allocator_, playable);
+}
+
+Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& requested,
                                                     PlayOptions& options, AudioSceneId scene,
                                                     const Placement& placement) noexcept {
     using Accepted = Result<PlaybackHandle>;
     if (!accepting_) {
         return Accepted::Failure(ErrorCode::ShuttingDown);
     }
+
+    // 신호 버스 원본은 mix rate 길이를 채운 사본으로 재생한다(3.54.4절).
+    SoundSourceRef converted;
+    if (requested.Get() != nullptr && requested.Get()->signalSource &&
+        requested.Get()->signalSampleRate == 0) {
+        auto made = MakeSignalPlayable(requested);
+        if (!made) {
+            return Accepted::Failure(made.Error());
+        }
+
+        converted = Move(made.Value());
+    }
+
+    const SoundSourceRef& sound = converted.IsValid() ? converted : requested;
 
     if (auto valid = ValidateOptions(sound, options); !valid) {
         return Accepted::Failure(valid.Error());
@@ -1761,6 +1911,11 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& sound,
         command.busSendCount = options.busSendCount;
         for (uint32 index = 0; index < options.busSendCount; ++index) {
             command.busSends[index] = Move(options.busSends[index]);
+        }
+
+        command.signalSendCount = options.signalBusSendCount;
+        for (uint32 index = 0; index < options.signalBusSendCount; ++index) {
+            command.signalSends[index] = options.signalBusSends[index];
         }
 
         AudioReadyTicket beatTicket;
@@ -2055,6 +2210,7 @@ void AudioEngineSubsystem::Drain() noexcept {
     beatTickets_ = 0;
 
     ignored_.Clear();
+    manualSignalBuses_.Clear();
     delivering_.Clear();
 }
 

@@ -168,7 +168,9 @@ public:
     virtual VmFaultKind SetField(VmHostCall& call, uint64 object) noexcept = 0;
     // native 함수를 부른다.
     virtual VmFaultKind CallNative(VmHostCall& call) noexcept = 0;
-    // 리터럴 값을 결과 bank 창 0번에 만든다(이름 지정 인자는 창에 있다).
+    // 리터럴 값을 결과 bank 창 0번에 만든다(이름 지정 인자는 창에 있다) 부작용 없는 결정적
+    // 생성이어야 한다(Registry·session 상태를 바꾸지 않고 같은 입력에 같은 값 — 초기값 캡처가 이
+    // 호출을 허용한다, ScriptRuntime 9절).
     virtual VmFaultKind MakeLiteral(VmHostCall& call) noexcept = 0;
 
     // ---- LC5d2(6.5절) — 기본 구현은 계약 위반·거짓·0 값이다. ----
@@ -184,6 +186,14 @@ public:
     virtual bool AppendName(uint64 value, StringBuilderBase& out) noexcept;
     // 엔진 enum(Type 묶음 type)의 case 이름을 붙인다. 모르는 값은 false(ContractViolation).
     virtual bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept;
+
+    // ---- ScriptRuntime 9절(EI2d1) — 기본 구현은 아무것도 하지 않는다. ----
+    // 같은 모듈 Sparks 클래스 필드의 SETF가 handle instance의 값을 바꿨다(같은 값이면 부르지 않는다
+    // — Scalar·Ref 비트, Buf는 값 비교). module은 실행 중 모듈, field는 그 모듈의 CLAS 필드 절대
+    // 번호(classIndex 클래스 범위 안)다. `$init`·초기값 캡처·reload 기본값 계산에서는 부르지
+    // 않는다. VM을 다시 부르지 않고 할당하지 않는다(표지만 — 통지는 VM 진입이 끝난 뒤 host가 한다).
+    virtual void OnFieldWritten(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
+                                uint32 field) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.
@@ -247,6 +257,7 @@ private:
         uint8 slots = 0;
         uint32 offset = 0; // 클래스 구역 안 위치
         bool held = false; // 유지 자원 필드(쓰기가 이전 값을 해제 — SparksRuntime 2.6절)
+        uint32 field = NoBytecodeIndex; // CLAS 필드 절대 번호(OnFieldWritten — ScriptRuntime 9절)
     };
 
     // ImportedFunction·VirtualFunction 참조 서술자의 함수 모양(bank별 매개변수 slot 수와 반환 —

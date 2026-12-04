@@ -2,6 +2,7 @@
 #include <SparksVm/Vm.h>
 #include <SparksVm/VmHost.h>
 #include <SparksVm/VmSession.h>
+#include "VmValues.h"
 
 // host 명령(GETF·SETF·GETCTX·CALLN·NEWLIT)의 실행이다(Docs/Design/SparksVm.ko.md 6.2절, LC5d1).
 // 창을 VmHostCall로 만들어 링크한 host를 부른다.
@@ -17,6 +18,10 @@ constexpr uint32 VmNewLitCountShift = 16;
 constexpr uint32 VmNewLitCountMask = 0x3F;
 
 } // namespace
+
+bool VmExecution::HostCallsBlocked() const noexcept {
+    return session_ != nullptr && session_->capturing_;
+}
 
 bool VmExecution::Alive(uint64 handle) noexcept {
     // 0이 아니고 host가 살아 있다고 답한 handle만 있음이다(SL 4.1절 — 파괴된 객체는 null).
@@ -48,6 +53,11 @@ VmFaultKind VmExecution::ResolveVirtualCall(uint32 ref, const Banks& banks, VmVi
 
     VmFaultKind fault = host->ResolveVirtual(call, receiver, target);
     if (fault == VmFaultKind::None && call.error_ == ErrorCode::None && target.native) {
+        // 초기값 캡처 중에는 엔진 함수를 부르지 않는다(ScriptRuntime 9절).
+        if (HostCallsBlocked()) {
+            return VmFaultKind::ContractViolation;
+        }
+
         call.binding_ = target.binding;
         fault = host->CallNative(call);
     } else if (fault == VmFaultKind::None && call.error_ == ErrorCode::None) {
@@ -81,6 +91,11 @@ VmFaultKind VmExecution::EmitEvent(uint32 word, const Banks& banks, ErrorCode& e
         return VmFaultKind::ContractViolation;
     }
 
+    // 초기값 캡처 중에는 발행하지 않는다(ScriptRuntime 9절).
+    if (HostCallsBlocked()) {
+        return VmFaultKind::ContractViolation;
+    }
+
     const BytecodeFunction& current = module_->functions[frames_[frames_.Size() - 1].function];
     return session_->EnqueueFromScript(
         *link_, ref, Span<const uint64>(banks.s + current.registers[0], shape.parameters[0]),
@@ -93,6 +108,15 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
     VmHost* host = link_->host_;
     if (host == nullptr) {
         return VmFaultKind::ContractViolation; // 링크가 막는다 — 안전장치
+    }
+
+    // 초기값 캡처 중에는 host 호출을 막는다(필드 명령은 아래에서 임시 저장소 필드만 받는다). 검증
+    // 리터럴(`NEWLIT` — Tag·Asset 등, 필드 초기값의 상수식)은 값 생성이라 허용한다(MakeLiteral은
+    // 부작용 없는 결정적 생성 — ScriptRuntime 9절).
+    const bool field = op == Opcode::GetFS || op == Opcode::GetFR || op == Opcode::GetFB ||
+                       op == Opcode::SetFS || op == Opcode::SetFR || op == Opcode::SetFB;
+    if (!field && op != Opcode::NewLit && HostCallsBlocked()) {
+        return VmFaultKind::ContractViolation;
     }
 
     const uint32 a = DecodeA(word);
@@ -143,6 +167,11 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         // reload 기본값 계산(SparksReload 5절)은 임시 저장소를 쓰므로 host 객체를 보지 않는다.
         const bool staging = session_ != nullptr && local.classIndex != NoBytecodeIndex &&
                              session_->IsStaging(*link_, local.classIndex);
+        if (!staging && HostCallsBlocked()) {
+            dropNew(0);
+            return VmFaultKind::ContractViolation; // 캡처는 임시 저장소 필드만(9절)
+        }
+
         if (!staging && !Alive(object)) {
             dropNew(0);
             return VmFaultKind::ContractViolation; // 꺼낸 참조에만 낸다(6.2절)
@@ -177,6 +206,21 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                 }
             }
 
+            // 값이 바뀌는지(OnFieldWritten — ScriptRuntime 9절, Changed와 같은 비교): 유지 자원
+            // 해제가 이전 값을 지우기 전에 본다(null로 비우는 쓰기도 바뀜이다). `$init`·임시 저장소
+            // 쓰기는 알리지 않는다.
+            bool changed = false;
+            if (!get && !staging && !session_->initializing_) {
+                for (uint32 slot = 0; slot < c && !changed; ++slot) {
+                    if (bank == static_cast<uint32>(BytecodeBank::Buf)) {
+                        changed = !VmValuesSame(buffers[slot], banks.b[bb + slot]);
+                    } else {
+                        const uint64* registers = bank == 0 ? banks.s : banks.r;
+                        changed = values[slot] != registers[bb + slot];
+                    }
+                }
+            }
+
             // 유지 자원 필드: 새 자원(우변 — 이미 획득)을 저장하기 전에 이전 값을 멈춘다(획득 →
             // 이전 해제 → 저장, SL 7.1절).
             if (!get && local.held && bank == static_cast<uint32>(BytecodeBank::Ref) &&
@@ -207,6 +251,10 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
             // spawn 뒤 쓰기 bit(SparksReload K5 — 새 기본값은 쓰지 않은 필드에만).
             if (!get && !staging) {
                 session_->MarkWritten(instance, bank, where, c);
+            }
+
+            if (changed) {
+                host->OnFieldWritten(object, *link_, local.classIndex, local.field);
             }
 
             return VmFaultKind::None;

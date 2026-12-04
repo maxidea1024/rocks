@@ -1,11 +1,8 @@
 #include "DemoColorThemes.h"
 #include "DemoFonts.h"
-#include "DemoLane.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
-#include "DemoShaders.h"
 #include "DemoRasterImages.h"
-#include "DockWindows.h"
 #include "GameHud.h"
 #include "Gallery/GalleryCapture.h"
 #include "Gallery/GallerySelfTest.h"
@@ -21,8 +18,12 @@
 #include <Core/ScopeExit.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <Launch/EntryPoint.h>
+#include <ToolElements/Docking/DockWindowController.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Rendering/StandaloneShaderHost.h>
+#include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace {
 
@@ -119,8 +120,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     // 엔진 셰이더 호스트(셰이더 타입 등록·Development 공급자 — RenderBase 9.12절 RR11)다.
-    DemoShaderHost shaderHost(context.Modules());
-    if (!shaderHost.IsReady()) {
+    StandaloneShaderHost shaderHost(context.Modules());
+    if (!shaderHost.IsStarted() || !shaderHost.Freeze()) {
         return 2;
     }
 
@@ -132,12 +133,12 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 장치는 렌더 lane이 소유하고 UI는 LaneUiRenderer로만 그린다(Docs/Design/UiToolkit 18.5절).
     // --lane=inline은 lane 작업을 이 스레드에서 돌린다(Thread 모드와 같은 결과인지 비교할 때).
-    DemoLaneProcessor processor(allocator);
+    StandaloneUiLaneProcessor processor(allocator);
     render::RenderLane lane(allocator, *created.Value());
     render::RenderLaneConfig laneConfig;
     laneConfig.mode = inlineLane ? render::RenderLaneMode::Inline : render::RenderLaneMode::Thread;
     laneConfig.processor = &processor;
-    laneConfig.pump = DemoLaneProcessor::Pump();
+    laneConfig.pump = StandaloneUiLaneProcessor::Pump();
     if (auto started = lane.Start(laneConfig); !started) {
         Log::Error(LogUiDemo, "The render lane could not start: {Error}",
                    ErrorCodeName(started.Error()));
@@ -264,8 +265,6 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 8;
     }
 
-    ApplyEyeDropperCursor(*window.Value(), eyeDropperCursor.Images());
-
     if (auto saving = colorThemes.EnableSaving(); !saving) {
         Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})",
                      ErrorCodeName(saving.Error()));
@@ -300,9 +299,9 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     {
-        DockWindows windows(
+        UiWindowSet windows(
             allocator, renderer, gallery.Commands(), icons,
-            DockWindows::TitleFactory::CreateLambda(
+            UiWindowSet::TitleFactory::CreateLambda(
                 [&allocator, &font](StringView title, const FontStyle& style) noexcept
                     -> Result<SharedPtr<TextLabel>> {
                     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -315,20 +314,38 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
-        windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images());
+        windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
+                                EyeDropperCursorHotspot);
         auto mainArea = area.Value();
-        if (!windows.Run(Move(window.Value()), area.Value(), GalleryTitle,
-                         DockWindows::MainMenuFactory::CreateLambda(
-                             [&gallery, mainArea](
-                                 Application& app,
+        windows.SetMainMenu(UiWindowSet::MainMenuFactory::CreateLambda(
+            [&gallery, mainArea](Application& app,
                                  platform::Window& owner) noexcept -> Result<SharedPtr<Element>> {
-                                 auto bar = gallery.BuildMainMenu(app, owner, mainArea);
-                                 if (!bar) {
-                                     return Result<SharedPtr<Element>>::Failure(bar.Error());
-                                 }
+                auto bar = gallery.BuildMainMenu(app, owner, mainArea);
+                if (!bar) {
+                    return Result<SharedPtr<Element>>::Failure(bar.Error());
+                }
 
-                                 return Result<SharedPtr<Element>>::Success(bar.Value());
-                             }))) {
+                return Result<SharedPtr<Element>>::Success(bar.Value());
+            }));
+        auto primary = windows.Add(Move(window.Value()), mainArea, GalleryTitle);
+        if (!primary) {
+            Log::Error(LogUiDemo, "The gallery window could not be created: {Error}",
+                       ErrorCodeName(primary.Error()));
+            return 9;
+        }
+
+        // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(Docs/Design/UiToolkit 33.6절). 집합보다 먼저
+        // 부서진다(선언 순서).
+        DockWindowController docks(allocator, windows);
+        if (auto attached = docks.Attach(*primary.Value(), mainArea); !attached) {
+            Log::Error(LogUiDemo, "The dock window controller could not attach: {Error}",
+                       ErrorCodeName(attached.Error()));
+            return 9;
+        }
+
+        if (auto ran = windows.Run(); !ran) {
+            Log::Error(LogUiDemo, "The gallery window loop stopped: {Error}",
+                       ErrorCodeName(ran.Error()));
             return 9;
         }
     }

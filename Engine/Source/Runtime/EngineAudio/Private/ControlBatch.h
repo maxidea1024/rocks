@@ -52,7 +52,11 @@ enum class ControlCommandType : uint8 {
     UpdateBusEffectPreset,
     // 재생 중 모듈레이션 routing(3.53.4절 — handle·modulationDestination·modulationEdit, 바꿀 값은
     // modulation의 그 대상).
-    SetModulationRouting
+    SetModulationRouting,
+    // 신호 버스(3.54.4절): 수동 시작·멈춤(signalBus·fadeFrames), 재생 단위 send(handle·signalSend).
+    StartSignalBus,
+    StopSignalBus,
+    SetSignalBusSend
 };
 
 // 재생 중 모듈레이션 routing 바꾸기 방식이다(UE SetModulationRouting·Add·Remove).
@@ -100,6 +104,11 @@ struct ControlCommand {
     // Play: 재생 층 모듈레이션(3.53.4절). SetModulationRouting: 대상 하나·방식(값은 modulation).
     bool hasModulation = false;
     SoundModulationValue modulation;
+    // Play: 재생 단위 신호 send(3.54.4절). StartSignalBus·StopSignalBus: signalBus.
+    // SetSignalBusSend: signalSends[0].
+    uint32 signalSendCount = 0;
+    PlaySignalBusSend signalSends[MaxSoundSignalBusSends];
+    SignalBusTarget signalBus;
     audio::ControlDestination modulationDestination = audio::ControlDestination::Volume;
     ModulationRoutingEdit modulationEdit = ModulationRoutingEdit::Set;
     // Play: 분류 사슬과 재생 옵션(3.43.1절 — 사슬은 옵션 > 사운드 > 엔진 기본).

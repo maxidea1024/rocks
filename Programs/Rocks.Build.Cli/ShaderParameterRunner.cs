@@ -27,7 +27,8 @@ public static class ShaderParameterRunner
         var byName = plan.Modules.ToDictionary(module => module.Name, StringComparer.OrdinalIgnoreCase);
         HashSet<string> entryModules = ModuleDefinitions.EntryModules(plan.Modules);
         string? toolId = session?.Records == true ? session.ToolId(compilerTool) : null;
-        foreach (ShaderParameterModule run in plan.ShaderParameters)
+        // 모듈마다 출력 루트가 따로이고 서로 기대지 않으므로 함께 돌린다(Docs/Design/ReflectionHeaderParser.ko.md HP7c). 실패는 모듈 순서에서 가장 앞선 것이다.
+        async Task<int?> RunOneAsync(ShaderParameterModule run)
         {
             cancellationToken.ThrowIfCancellationRequested();
             NativeModuleInput owner = byName[run.Name];
@@ -105,7 +106,7 @@ public static class ShaderParameterRunner
                     ["decision"] = MetadataRunner.Decision(judgement),
                     ["skipped"] = true
                 });
-                continue;
+                return null;
             }
 
             // shadow 대조용으로 지난 출력 기록을 생성 전에 잡아 둔다(MetaCompiler가 출력 루트에 직접 쓴다).
@@ -159,8 +160,11 @@ public static class ShaderParameterRunner
                         read.Files, read.Enumerations, read.Probes));
                 }
             }
+
+            return null;
         }
 
-        return 0;
+        int?[] results = await Task.WhenAll(plan.ShaderParameters.Select(RunOneAsync));
+        return results.FirstOrDefault(result => result is not null) ?? 0;
     }
 }
