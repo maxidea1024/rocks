@@ -1,5 +1,6 @@
 #include <AssetCooker/CookBulkSource.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -10,6 +11,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogLevelCook{"LevelAssets"};
 
 // 에디터 본문을 해석하는 임시 Registry의 문맥 값이다.
 constexpr ContextId LevelCookRegistryContext{0x4c45564c434f4f4bull, 1};
@@ -23,6 +26,8 @@ struct LevelCookValues {
     }
 
     BulkDataRef body{};
+    LevelBodyCodec codec = LevelBodyCodec::None;
+    uint64 rawBytes = 0;
     Array<LevelBodyType> types;
     Array<LevelBodySubobject> subobjects;
     Array<SoftObjectRef<>> soft;
@@ -45,20 +50,22 @@ bool EntityLess(const Guid& left, const Guid& right) noexcept {
     return left.high != right.high ? left.high < right.high : left.low < right.low;
 }
 
-// array의 원소를 targets로 바꾼다(실패하면 previous로 되돌리기를 시도한다).
+// array의 원소를 targets로 바꾼다. 실패하면 previous로 되돌리기를 시도하고, 그것도 실패하면
+// restored를 거짓으로 둔다(배열이 섞인 상태 — 호출자가 크게 알린다).
 Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
                                ObjectHandle asset, ObjectRefArray<Object>& array,
-                               Span<const ObjectHandle> targets,
-                               Span<const ObjectHandle> previous) noexcept {
+                               Span<const ObjectHandle> targets, Span<const ObjectHandle> previous,
+                               bool& restored) noexcept {
+    restored = true;
     if (auto cleared = registry.ClearReferences(access, asset, array); !cleared) {
         return cleared;
     }
 
     for (const ObjectHandle target : targets) {
         if (auto added = registry.AddReference(access, asset, array, target); !added) {
-            (void)registry.ClearReferences(access, asset, array);
+            restored = registry.ClearReferences(access, asset, array).IsOk();
             for (const ObjectHandle old : previous) {
-                (void)registry.AddReference(access, asset, array, old);
+                restored = restored && registry.AddReference(access, asset, array, old).IsOk();
             }
 
             return added;
@@ -68,12 +75,39 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
     return Result<void>::Success();
 }
 
-// asset의 쿠킹 값 필드와 assetReferences를 values와 맞바꾼다(두 번 부르면 되돌린다). 참조 배열은
-// Registry 참조 API로 바꾸고 옛 원소를 values.references로 옮긴다. scratch는 옛 원소 수만큼
-// 예약해 둔다. 실패하면 asset은 그대로다(참조 되돌리기가 다시 실패하는 할당 실패 말고).
+// asset의 쿠킹 값 필드를 values와 맞바꾼다(할당하지 않는다 — 두 번 부르면 되돌린다).
 Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 ObjectHandle asset, LevelCookValues& values,
-                                 Array<ObjectHandle>& scratch) noexcept {
+                                 ObjectHandle asset, LevelCookValues& values) noexcept {
+    auto borrowed = registry.ResolveForWrite<LevelAsset>(access, asset);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto pointer = borrowed.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    LevelAsset& level = *pointer.Value();
+    SwapValue(level.body, values.body);
+    SwapValue(level.bodyCodec, values.codec);
+    SwapValue(level.bodyRawBytes, values.rawBytes);
+    SwapValue(level.bodyTypes, values.types);
+    SwapValue(level.bodySubobjects, values.subobjects);
+    SwapValue(level.softReferences, values.soft);
+    SwapValue(level.entityLevels, values.entities);
+    SwapValue(level.objectCount, values.objectCount);
+    SwapValue(level.actorCount, values.actorCount);
+    return Result<void>::Success();
+}
+
+// asset의 assetReferences를 values.references와 맞바꾼다(Registry 참조 API — 옛 원소는
+// values.references로, scratch는 두 방향 원소 수만큼 예약해 둔다). 실패하면 배열은 그대로이고,
+// 배열 되돌리기까지 실패하면 restored가 거짓이다.
+Result<void> ExchangeLevelReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     ObjectHandle asset, LevelCookValues& values,
+                                     Array<ObjectHandle>& scratch, bool& restored) noexcept {
+    restored = true;
     auto borrowed = registry.ResolveForWrite<LevelAsset>(access, asset);
     if (!borrowed) {
         return Result<void>::Failure(borrowed.Error());
@@ -93,19 +127,12 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     }
 
     if (auto replaced = ReplaceReferences(registry, access, asset, level.assetReferences,
-                                          values.references.View(), scratch.View());
+                                          values.references.View(), scratch.View(), restored);
         !replaced) {
         return replaced;
     }
 
     SwapValue(values.references, scratch);
-    SwapValue(level.body, values.body);
-    SwapValue(level.bodyTypes, values.types);
-    SwapValue(level.bodySubobjects, values.subobjects);
-    SwapValue(level.softReferences, values.soft);
-    SwapValue(level.entityLevels, values.entities);
-    SwapValue(level.objectCount, values.objectCount);
-    SwapValue(level.actorCount, values.actorCount);
     return Result<void>::Success();
 }
 
@@ -163,6 +190,19 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }
 
+// entry의 저장 의존에 asset이 있는지다(soft면 Hard·Soft, 아니면 Hard만).
+bool HasEditorDependency(const AssetIndexEntry& entry, AssetId asset, bool soft) noexcept {
+    for (const PackageDependencyEntry& dependency : entry.dependencies) {
+        if (dependency.asset == asset &&
+            (dependency.kind == PackageDependencyKind::Hard ||
+             (soft && dependency.kind == PackageDependencyKind::Soft))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool ContainsEntity(Span<const Guid> sorted, const Guid& entity) noexcept {
     usize low = 0;
     usize high = sorted.Size();
@@ -181,8 +221,9 @@ bool ContainsEntity(Span<const Guid> sorted, const Guid& entity) noexcept {
 } // namespace
 
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
-    if (context.allocator == nullptr || context.registry == nullptr || context.index == nullptr ||
-        context.dependencies == nullptr || context.bulkSource == nullptr) {
+    if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
+        context.index == nullptr || context.hooks == nullptr || context.dependencies == nullptr ||
+        context.bulkSource == nullptr) {
         return LevelCookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
 
@@ -199,6 +240,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     LevelCookValues values(allocator);
     Array<LevelEntityLevel> editorEntities(allocator);
     BulkDataRef editorBody{};
+    LevelBodyCodec editorCodec = LevelBodyCodec::None;
+    uint64 editorRawBytes = 0;
     usize editorReferences = 0;
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, asset);
@@ -217,6 +260,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
         const LevelAsset& level = *pointer.Value();
         editorBody = level.body;
+        editorCodec = level.bodyCodec;
+        editorRawBytes = level.bodyRawBytes;
         editorReferences = level.assetReferences.Size();
         for (const LevelBodyType& row : level.bodyTypes) {
             if (auto pushed = values.types.TryPushBack(row); !pushed) {
@@ -243,7 +288,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    auto editorBytes = context.bulkSource->ReadBulk(editorBody);
+    auto editorStored = context.bulkSource->ReadBulk(editorBody);
+    if (!editorStored) {
+        return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorStored.Error());
+    }
+
+    Array<uint8> editorScratch(allocator);
+    auto editorBytes =
+        DecodeLevelBodyBytes(editorCodec, editorRawBytes, editorStored.Value(), editorScratch);
     if (!editorBytes) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorBytes.Error());
     }
@@ -261,16 +313,11 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
-    // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절).
-    AssetTypeHookTable hooks(allocator, registry.Types());
-    if (auto registration = RegisterLevelAssetHooks(hooks); !registration) {
-        return LevelCookFail(context, AssetDiagnosticCode::None, registration.Error());
-    }
-
+    // 본문 Soft 쓰임을 쿠킹 색인으로 다시 분류한다(2.4절 — 저장·쓰기 검사와 같은 hook 표).
     Array<LevelReferenceRow> rows(allocator);
     {
         AssetDiagnostic classified;
-        if (auto done = ClassifyLevelReferences(allocator, *context.index, hooks,
+        if (auto done = ClassifyLevelReferences(allocator, *context.index, *context.hooks,
                                                 cooked.softUses.View(), rows, &classified);
             !done) {
             return LevelCookFail(context, classified.code, done.Error(), classified.related);
@@ -293,6 +340,21 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             continue;
         }
 
+        if (row.kind != LevelReferenceKind::Hard && row.kind != LevelReferenceKind::Soft) {
+            continue;
+        }
+
+        // 쿠킹 의존은 저장한 의존의 부분집합이다(LP4d — 쿠커 걷기·cookKey는 색인만 본다).
+        if (!HasEditorDependency(*context.entry, row.value.asset,
+                                 row.kind == LevelReferenceKind::Soft)) {
+            Log::Error(LogLevelCook,
+                       "Level {Level} uses asset {Target} that its saved dependency list does not "
+                       "contain; resave the level to refresh its dependencies before cooking",
+                       context.entry->id.value, row.value.asset.value);
+            return LevelCookFail(context, AssetDiagnosticCode::MissingDependency,
+                                 ErrorCode::NotFound, row.value.asset);
+        }
+
         if (row.kind == LevelReferenceKind::Soft) {
             SoftObjectRef<> value(allocator);
             if (auto assigned = value.TryAssign(row.value); !assigned) {
@@ -303,10 +365,6 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
             }
 
-            continue;
-        }
-
-        if (row.kind != LevelReferenceKind::Hard) {
             continue;
         }
 
@@ -341,8 +399,23 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     // Cooked 본문은 sidecar 배치다(sidecar 출력이 없으면 쓰기가 패키지 안으로 돌린다 — 3.4절).
+    // sidecar 항목은 압축이 없으므로 프로필 bulkCodec이 Zstd면 본문 자체를 압축한다(2.6절 본문
+    // codec — 패키지 안 배치는 패키지 bulk codec이 맡는다).
+    Array<uint8> packed(allocator);
+    Span<const uint8> stored = cooked.bytes.View();
+    if (context.sidecar != nullptr && context.profile != nullptr &&
+        context.profile->bulkCodec == CookBulkCodec::Zstd) {
+        if (auto compressed = CompressLevelBodyBytes(cooked.bytes.View(), packed); !compressed) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, compressed.Error());
+        }
+
+        stored = packed.View();
+        values.codec = LevelBodyCodec::Zstd;
+        values.rawBytes = cooked.bytes.Size();
+    }
+
     CookChainedBulkSource bulk(allocator, context.bulkSource);
-    auto body = bulk.Add(cooked.bytes.View(), PackageBulkPlacement::Sidecar);
+    auto body = bulk.Add(stored, PackageBulkPlacement::Sidecar);
     if (!body) {
         return LevelCookFail(context, AssetDiagnosticCode::None, body.Error());
     }
@@ -364,9 +437,26 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return LevelCookFail(context, AssetDiagnosticCode::None, reserved.Error());
     }
 
-    if (auto exchanged = ExchangeLevelValues(registry, access, asset, values, scratch);
-        !exchanged) {
-        return LevelCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    {
+        bool intact = true;
+        if (auto exchanged =
+                ExchangeLevelReferences(registry, access, asset, values, scratch, intact);
+            !exchanged) {
+            if (!intact) {
+                Log::Error(LogLevelCook,
+                           "Level {Level} cook could not restore the editor asset references after "
+                           "a failed swap ({Error}); the open editor package is no longer valid",
+                           context.entry->id.value, ErrorCodeName(exchanged.Error()));
+            }
+
+            return LevelCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+        }
+
+        // 값 맞바꾸기는 할당하지 않는다(실패는 조회뿐 — 그때 참조를 되돌린다).
+        if (auto exchanged = ExchangeLevelValues(registry, access, asset, values); !exchanged) {
+            (void)ExchangeLevelReferences(registry, access, asset, values, scratch, intact);
+            return LevelCookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+        }
     }
 
     ErrorCode writeError = ErrorCode::None;
@@ -380,13 +470,25 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         context.bulkSource = editorSource;
     }
 
-    const Result<void> restored = ExchangeLevelValues(registry, access, asset, values, scratch);
-    if (writeError != ErrorCode::None) {
-        return Result<void>::Failure(writeError);
+    // 되돌리기(성공·실패 모두): 값을 먼저(할당 없음), 참조를 다음에. 되돌리기 실패는 쓰기
+    // 오류보다 앞세워 크게 알린다(에디터 객체가 쿠킹 값을 쥔 채 남는다).
+    bool intact = true;
+    Result<void> restored = ExchangeLevelValues(registry, access, asset, values);
+    if (restored) {
+        restored = ExchangeLevelReferences(registry, access, asset, values, scratch, intact);
     }
 
     if (!restored) {
+        Log::Error(LogLevelCook,
+                   "Level {Level} cook could not restore the editor asset after writing ({Error}); "
+                   "the open editor package now holds cooked values and must be closed without "
+                   "saving",
+                   context.entry->id.value, ErrorCodeName(restored.Error()));
         return LevelCookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    if (writeError != ErrorCode::None) {
+        return Result<void>::Failure(writeError);
     }
 
     return Result<void>::Success();
@@ -430,6 +532,10 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
                                                  const AssetIndexEntry& entry,
                                                  const AssetIndex& index) const noexcept {
     (void)index;
+    if (types_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
     Array<TypeId> bodyTypes(*allocator_);
     uint32 invalid = 0;
     for (const PackageTag& tag : entry.tags) {
@@ -489,8 +595,17 @@ Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return table.Register(GeneratedType<LevelAsset>::Id(),
-                          *static_cast<const LevelCookProcessor*>(state));
+    LevelCookProcessor& processor = *static_cast<LevelCookProcessor*>(state);
+    if (auto registered = table.Register(GeneratedType<LevelAsset>::Id(), processor); !registered) {
+        return registered;
+    }
+
+    if (processor.types_ != &table.Types()) {
+        processor.fingerprints_.Clear();
+        processor.types_ = &table.Types();
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

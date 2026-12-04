@@ -17,4 +17,7 @@ public sealed class LevelAssets : EngineModuleRules
     // ObjectRuntime for the reflected classes and references, ObjectSerialization for the graph stages in the public header,
     // AssetRuntime for the Asset base and BulkDataRef, World for LevelSaveConfig and the level types the body encoding reads.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World"];
+
+    // Compression for the Zstd level body codec of cooked sidecar bodies (Docs/Design/LevelPackage section 2.6).
+    protected override string[] PrivateDependencies => ["Compression"];
 }

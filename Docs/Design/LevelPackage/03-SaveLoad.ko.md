@@ -114,7 +114,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 | 패키지 | 배치 | 로드 |
 |---|---|---|
 | 에디터 | 패키지 안 bulk, Zstd | 패키지 bulk 저장소(`FilePackageBulkStore`)가 읽기 때 푼다 |
-| 쿠킹(클라이언트 프로필 — sidecar 생성) | sidecar, 압축 없음(AS 20절) | `OpenStreamedBulk`로 한 번 읽고 버린다. 상주하지 않는다 |
+| 쿠킹(클라이언트 프로필 — sidecar 생성) | sidecar(항목 codec None — AS 20절). 프로필 `bulkCodec`이 Zstd면 본문 자체가 Zstd frame(`bodyCodec` — 2.6절) | `OpenStreamedBulk`로 한 번 읽어 `DecodeLevelBodyBytes`로 풀고 버린다. 상주하지 않는다 |
 | 쿠킹(서버 프로필 — sidecar 없음, AS 20절) | 패키지 안 bulk | `Package::BulkBytes`. `LevelAsset`이 상주하는 동안 본문 byte도 상주한다(전용 서버의 메모리 비용 — LP5에서 재서 문제면 서버 프로필에 본문 전용 sidecar를 연다). 본문 byte(최대 1 GiB)가 로더의 bulk raw byte 예산(AS 11절)을 지나야 하므로 서버 설정의 예산이 가장 큰 레벨 본문보다 커야 한다(넘으면 로드가 예산 오류 — 쿠커가 프로필 예산보다 큰 본문을 경고) |
 
 ## 3.5 World registry의 WorldOnly 생성 정책 — `worldOnlyCreationKey`

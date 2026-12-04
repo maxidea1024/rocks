@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialCookRunBinding.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
@@ -32,7 +33,8 @@ namespace rocks {
 // 수명 객체가 등록한다).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+        : level(allocator), material(allocator, {}, nullptr), formats(allocator),
+          bundles(allocator) {
     }
 
     TextureCookProcessor texture;
@@ -41,6 +43,8 @@ struct ProductCookProcessors {
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
     CurveTableCookProcessor curveTable;
+    // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
+    LevelCookProcessor level;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
@@ -59,8 +63,8 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
 // 텍스처 hook(설정 정규화·원본 재구성), 애니메이션 hook(Build 의존), 메시 hook(정점 입력
 // 태그·complex 충돌 Build 의존 — MeshAnimationAssets 5.6절), 색 커브 atlas hook(굽기·Build
-// 의존·정규화 — CurveAssets 4.3절)을 table에 등록한다(state는 쓰지 않는다). 오류: 처음 실패한
-// 등록의 오류.
+// 의존·정규화 — CurveAssets 4.3절), 레벨 hook(값 본문 대표 에셋 표지·본문 태그 — LevelPackage
+// 2.4·4.1절)을 table에 등록한다(state는 쓰지 않는다). 오류: 처음 실패한 등록의 오류.
 Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
                                       Array<AssetTypeHookRegistration>& tokens) noexcept;
 
