@@ -62,6 +62,7 @@ struct EditConditionOp {
     EditConditionOpCode code;
     Guid field{};          // LoadField
     Guid function{};       // CallFunction(FunctionId)
+    TypeId functionType{}; // CallFunction 조회 시작 타입(멤버 함수는 필드를 선언한 타입, static은 Type::의 Type — CU1c2)
     bool staticCall = false;
     EditNumber number{};   // PushInt·PushUInt·PushFloat·PushEnum(값은 int64)
     bool boolean = false;  // PushBool
@@ -95,6 +96,33 @@ Result<EditConditionResult> EvaluateEditCondition(const EditConditionTarget&, co
 - **실패:** `EnableIf`는 편집 가능, `ShowIf`는 보임으로 보되 Error 로그(필드 경로·원문·원인)를 남긴다(EM-D7 — 같은 필드·원인은 한 번). 형식 검사를 지난 표라 실패는 계약 위반(스키마 불일치·함수 오류)뿐이다.
 - 평가 시점은 소비처가 정한다(UiToolkit 35장 `UpdateItemStates` — UE도 프레임마다 묻는다).
 
+#### 3.4.1 평가 대상과 API(CU1c2)
+
+```cpp
+// 식을 가진 필드의 주인 하나다. 클래스 필드면 target이 객체이고 ownerPath는 비어 있다. struct 멤버면
+// ownerPath가 target에서 그 struct 값까지의 경로다(객체 안 struct 필드·컨테이너 원소), 또는 target이
+// 분리된 struct 값(PathTarget::Value)이고 ownerPath가 비어 있다.
+struct EditConditionOwner {
+    PathTarget target;
+    PropertyPath ownerPath{};
+};
+
+struct EditConditionTarget {
+    ObjectRegistry* registry = nullptr;
+    const ObjectAccessContext* access = nullptr;
+    TypeRegistry* types = nullptr;        // CallFunction 조회(FindFunction(functionType, function))
+    Allocator* allocator = nullptr;       // 읽기 값·호출 frame
+    Span<const EditConditionOwner> owners{};
+    TypeId ownerType{};                   // 필드를 선언한 타입(진단)
+    Guid field{};                         // 식을 가진 필드(진단·로그 한 번 판정)
+};
+```
+
+- 필드는 `PathRead(registry, access, target, ownerPath + 필드 단계)`로 읽는다. 경로 단계 한도(`MaxPropertyPathSteps`)를 넘으면 InvalidArgument다.
+- 멤버 함수는 주인이 객체일 때만 부른다(`Invoke(…, handle)`). struct 주인에 멤버 호출 표가 오면 계약 위반(InvalidArgument)이다 — MetaCompiler가 거부한 형식이다.
+- 값 비교: 부호 있는 정수·enum은 int64, 부호 없는 정수는 uint64, 실수는 double(Float32는 float를 넓힌 값)로 비교한다. `BitTest`는 두 값의 비트 AND가 0이 아니면 참이다. 참조 `null` 비교는 Object·Weak는 handle, Class는 TypeId, Soft는 asset ID와 경로가 모두 비었는지다.
+- 실패의 Error 로그는 (필드, 오류 코드)마다 프로세스에서 한 번이다(고정 크기 표 — 가득 차면 더 적지 않고 로그 시스템의 rate limit에 맡긴다). 로그 카테고리는 `Object.EditCondition`이다.
+
 ### 3.5 인라인 토글
 
 - 대상 필드 F의 `EnableIf`가 참조하는 이름이 bool 필드 B 하나뿐이고(`B`·`!B`·`B == false` 등 — UE `GetSingleBoolProperty`도 bool 토큰 하나뿐인 어떤 식이든 받는다, `EditConditionContext.cpp:29-64`) B에 `InlineToggle`이 있으면, B의 행은 숨고 F의 행에 체크 상자가 나온다. 체크 상자는 식의 값을 보이고, 누르면 B를 뒤집는다(편집 Transaction 하나 — `PropertyNode.cpp:1556-1705`).
@@ -102,3 +130,16 @@ Result<EditConditionResult> EvaluateEditCondition(const EditConditionTarget&, co
 - `InlineToggle` bool을 참조하는 `EnableIf`가 하나도 없으면 오류다(보이지 않는 필드가 된다). 둘 이상의 필드가 같은 B를 쓰면 각 행에 체크 상자가 나온다.
 - `InlineToggle`은 bool 필드에만, `EditScope`는 대상 필드와 같아야 한다(위치가 다르면 체크 상자를 누를 수 없는 문맥이 생긴다).
 - UE의 레거시 동작(편집 불가 bool이 메타 없이도 토글을 띄움 — `PropertyNode.cpp:39-44, 1576-1586`)은 두지 않는다.
+
+### 3.6 MetaCompiler 판정 세부(CU1c1)
+
+3.2절 표를 구현할 때 정한 것이다.
+
+- **비교의 피연산자는 원자다.** 필드·함수 호출·리터럴(괄호로 감싼 원자 포함)만 비교 양쪽에 온다. `(a && b) == c`는 오류다(RMC3412). 리터럴은 어느 쪽에 와도 되지만 양쪽이 모두 리터럴이면 오류다(상수 식).
+- **숫자 비교:** 정수 필드와 실수 리터럴(`1.5`)은 오류다. 정수 리터럴은 필드 형식 범위 안이어야 한다(2.3절 `FitsInteger`와 같다). `Float32` 필드와 비교하는 리터럴은 float로 반올림한 값이다(2.3절 범위 한정자와 같은 규칙 — `x > 0.1`이 `x = 0.1f`에서 참이 되지 않게). 두 숫자 필드는 같은 분류(부호 있는 정수·부호 없는 정수·실수)여야 한다.
+- **enum 리터럴의 타입 이름**은 상대 필드 enum의 도구 이름, C++ 정규 이름(`rocks::LightMode`), 한정하지 않은 C++ 이름(`LightMode`) 셋 중 하나다. Flags enum은 `&`만 받는다(`==`는 오류). 값이 0인 열거자와의 비트 시험은 늘 거짓이라 오류다.
+- **대상 필드:** 컨테이너(배열·Map·Set·Optional·정적 배열)·struct·문자열 필드는 식에 쓸 수 없다. 자기 자신을 가리키는 식은 오류다(RMC3411 — 거짓이 되면 다시 켤 수 없다).
+- **`NoInlineToggle`**은 `EnableIf`가 있는 필드에만 쓴다. `EnableIf`가 `InlineToggle` bool 하나만 가리키는 필드에 `NoInlineToggle`을 쓰면 그 bool을 편집할 곳이 없으므로 오류다(RMC3413).
+- **`InlineToggle` bool 자신**에는 `EnableIf`·`ShowIf`를 쓸 수 없다(행이 숨으므로 뜻이 없다 — RMC3413).
+- **상속 필드:** 식은 필드를 선언한 타입(기반 포함) 기준으로 푼다. 파생 모듈은 descriptor의 원문(`editor.enableIf`·`showIf` — descriptor 18)을 같은 규칙으로 다시 컴파일해 같은 표를 낸다(필드·함수·열거자 ID와 값은 descriptor에서 온다).
+- **원문 한도:** 256 byte(`MaxEditConditionBytes`), 제어 문자 없음. 넘으면 RMC3410이다. 표 길이 64 초과는 RMC3412다.

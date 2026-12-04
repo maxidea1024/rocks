@@ -1,9 +1,11 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 18 · 상태: XF1–XF9 구현
+기준일: 2026-12-02 · 개정 20 · 상태: XF1–XF9 구현, XF10 설계
 
 ## 개정 이력
 
+- 개정 20(2026-12-04): XF10 설계 리뷰 반영(21절 — 재배치 계약, 직접 construct 호출 막기, 값 연산 사본, size·정렬 신고, Atomic 아님, native 키).
+- 개정 19(2026-12-04): XF10 설계(21절 — C++ 형식 없는 런타임 struct: 생성 문맥, 자기 서술 저장소, 기본 이미지).
 - 개정 18(2026-12-04): XF9 구현(20절).
 - 개정 17(2026-12-04): XF9 상세 설계(19절 — 형식 지움 Set·Map 상자 `detail::ErasedMap`, OrderedMap 재사용; 리뷰 반영: weak 값 포함(대상 TypeId는 host가 본다), 칸 정규형, 생성과 다른 규칙 기록).
 - 개정 16(2026-12-04): XF8 구현(18절 — 범위는 C++ 형식 없는 enum·struct 원소만, 고정 원소 배열은 기존 템플릿).
@@ -334,3 +336,22 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - `Private/ErasedExternalMap.cpp`: `ErasedSlot`(이동 생성은 출처를 비우고 이동 대입은 칸 교환 — 옛 값은 출처 칸이 소멸할 때 반환, 같은 allocator 칸끼리만), `ErasedSlotHash`(bits·guid·text의 SipHash)·`ErasedSlotEqual`(이질 조회), `ErasedMap`(형식 + `OrderedMap<ErasedSlot, ErasedSlot>`·`OrderedSet<ErasedSlot>`), 공유 값 연산(복사는 새 상자 뒤 교환), codec(생성 `EncodeMapField`·`DecodeMapField`와 같은 순서 — 칸 → FieldValue `SlotValue`, 1단계 중복 판정 `OrderedSet<ErasedSlotView>`, 2단계 몫에 struct 값 저장소를 더한다), 경로 `PathEnterErasedMap`(생성과 같은 연산 — 저장소 준비·확인은 생성 `ReserveForInsertion` 템플릿 재사용, EraseKey는 고정 뒤 늘 owner 확인, 키는 생성과 같이 Erase 안에서 소멸). 칸 변환 `AssignErasedSlot`·`CopyErasedSlotValue`·`MakeErasedStructSlot`·`ErasedMapShapeOf`를 공개했다(host가 같은 정규형을 쓴다 — ScriptRuntime f8d2b3). `IsValidExternalField` Map 상자 규칙(`keyNativeType` 표지 포함 — 다른 상자는 키 표지를 거부), `ResolveValueTypes`가 키 enum의 형식 지움 표지를 받는다. XF5 파일의 지역 상수 `ErasedSlot`은 `ErasedValueSlot`으로 바꿨다(이름 충돌).
 - 시험 `ErasedExternalMap_SetAndMapFields`(가짜 host — 상자 여섯: enum Set, String → int32, enum → struct, uint8 → enum, int8 → float64, Soft → String): 등록 거부 셋(Map enum 키 표지 없음, struct 값 inner 없음, Set enum 원소 표지 없음), Contains·InsertKey(있는 키 0, 미선언 enum 키 거부)·EraseKey(removed)·지운 뒤 다시 넣은 키가 끝으로·ReadKeys, 단일 값 Map 값 읽기·쓰기(previous, 없는 키 넣기 previous present = false, 없는 키 읽기 거부, InsertKey 거부), struct 값 멤버 쓰기·새 키 기본 값·있는 키 InsertKey 교체(결과 0, 기본 값), 정규형 교차(음수 int8 키 부호 확장 비트, Soft 키 asset만과 경로 있는 키는 다른 키 — 경로로 넣고 저장·로드한 상자에서 찾는다), 그래프 왕복 순서 보존, Clear(형식은 둔다), 클래스 기본값 레코드.
 - 남은 시험(리뷰 우선순위): 생성 `OrderedMap`·`OrderedSet` 필드와 wire byte 대조(키 enum 밑 정수 폭 둘, 값 struct·enum·String), 1단계 거부(bool 키 항목 셋 파일, 파일 안 중복 키, 미선언 enum 키 CorruptData, 값 enum 미선언 정책), weak 값(죽은 대상), 실수 NaN bit 패턴 유지, String 키 조회 할당 0, 경계 크기 decode, host가 넣은 키를 경로로 지우는 교차(ScriptRuntime f8d2b3 시험).
+
+## 21. 설계(XF10 — 런타임 struct)
+
+- **배경:** Sparks struct(ScriptRuntime EI2f8e3)는 C++ 형식이 없는 struct다. Core `RegisterStruct`는 `RuntimeStructOps`(size·alignment·nativeType·construct·destroy·copy·swap·멤버 함수표)를 받는데, 멤버 thunk(`RuntimeStructFieldOps` encode·decode·path)와 값 연산(`construct(void*, Allocator&)` 등)에 타입 문맥 인자가 없다 — 생성 코드는 C++ 형식마다 함수가 따로 있어 필요 없었다.
+- **XF-D21 자기 서술 저장소:** 런타임 struct 값은 머리에 배치 포인터(`const ErasedStructLayout*`)를 두고 그 뒤에 멤버 칸(`ErasedSlot` — XF9 칸 정규형)을 둔다. 멤버 thunk·destroy·copy·swap·validateTree는 값 머리에서 배치를 읽고 `self.fieldId`로 멤버를 찾는다(배치가 FieldId → 칸 번호 표를 쥔다). 그래서 함수는 모든 런타임 struct가 하나씩 공유한다.
+- **XF-D22 생성 문맥(정공법 — Core 확장):** 빈 저장소에는 배치 포인터가 없어 `construct`만 타입을 알 수 없다. `RuntimeStructOps`·`RuntimeValueOps`에 선택 칸 `constructContext`(`const void*`)와 `constructWith(void* storage, Allocator&, const void* context)`를 더하고, Core 안의 생성 호출(지금 25곳 — 배열·Map·Optional·InstancedStruct·분리 상자·기본값 레코드·함수 호출 칸 등)을 공용 `detail::ConstructValue(ops, storage, allocator)`(constructWith가 있으면 문맥과 함께, 없으면 construct)로 바꾼다. 생성 코드(`MakeRuntimeStructOps`)는 그대로 construct만 채운다. 등록은 둘 중 정확히 하나를 요구한다. 대안(함수 K개짜리 trampoline 풀 — 런타임 struct 수 상한 K)은 인위적 상한이라 택하지 않는다.
+- **XF-D23 기본 이미지:** SL struct 멤버 초기값은 컴파일러가 생성 자리에서 내리고 TYPE 표에 없다. 엔진이 만드는 기본 값(배열·Map 기본 원소, Optional Emplace, 그래프 로드의 빠진 멤버)이 SL 초기값과 다르면 조용히 어긋나므로, 배치는 기본 이미지(멤버 칸 한 벌)를 쥐고 `constructWith`가 그것을 복사한다. 기본 이미지는 등록하는 쪽(host)이 채운다(ScriptRuntime f8e3 — 컴파일러가 struct마다 내는 기본값 함수를 VM으로 불러 칸으로 옮긴다).
+- **멤버 범위(나눔):** XF10a는 단일 값 멤버(정수·실수·bool·String·Soft·weak 객체·enum)와 struct 멤버(런타임·엔진 struct — 칸 `structure` + inner, 수학 미러 포함)다. XF10b는 컨테이너·Optional 멤버(칸 `structure`에 XF8·XF9·Optional 상자를 inner로 — 그 상자의 codec·경로를 멤버 thunk가 부른다)다.
+- **codec·경로:** 멤버 encode·decode는 XF9 칸 변환(`SlotValue`·`ParsedView`)과 같은 `WriteValueWire`·`ReadValueWire`를 쓰고 struct 멤버는 `EncodeStructRecord`·`DecodeStructValue`(inner 레코드 — 등록 struct의 함수표)를 부른다. 경로는 단일 값 끝(Read·Write — XF9 `ValueAccess`와 같은 규칙)과 struct 멤버 Descend다. 값 연산은 멤버 칸마다(복사는 새 값 뒤 교환 — 강한 보장).
+- **등록 계약:** 배치는 멤버 스키마(FieldSchema — id·name·value·element·flags)·칸 번호·멤버 struct의 값 연산(inner)·기본 이미지를 쥐고, 등록된 동안 살아 있어야 한다(host 소유). Core는 `MakeErasedStructOps(layout)`(RuntimeStructOps)와 멤버 함수표 배열을 준다. 멤버 struct는 먼저 등록되어야 한다(Core 규칙 그대로 — host가 의존 순으로 등록).
+- **시험(Core — 가짜 배치):** 생성 문맥(ConstructValue — 생성 코드 struct는 그대로, 런타임 struct는 기본 이미지), 멤버 읽기·쓰기·Descend, 클래스 필드·배열 원소·Map 값·Optional로 쓴 런타임 struct(분리 상자 포함), 그래프 왕복, 생성 struct와 같은 멤버의 wire byte 대조, 등록 거부(constructWith·construct 둘 다·둘 다 없음).
+- **리뷰 반영(개정 20):**
+  - **재배치:** Core가 struct 값을 바이트로 옮기는 곳이 있어도 런타임 struct 값은 안전하다 — 머리 배치 포인터는 값 밖을 가리키고, 멤버 칸의 String은 힙 버퍼만 쥔다(인라인 저장 없음 — 자기 안을 가리키는 포인터가 없다), struct 멤버는 칸의 `structure` 포인터(힙)다. 그래서 "런타임 struct 값은 바이트 재배치 가능"을 계약으로 적고, 구현에서 XF8 배열·분리 상자 인라인 저장소·PreparedAttach·FunctionCall 칸이 값 연산(construct·swap)만 쓰는지 확인한다(String 멤버 struct 원소의 배열 성장·Insert·Remove·Map 재해시 시험).
+  - **직접 construct 호출 막기:** 런타임 struct의 `construct`는 Fatal trampoline("construct called without context — use detail::ConstructValue")으로 채워 앞으로의 직접 호출이 조용히 null을 부르지 않게 하고, 등록은 `constructWith`가 있으면 construct가 그 trampoline인지 본다. `RuntimeStructOps` → `RuntimeValueOps` 사본을 만드는 곳(XF6 `StructValueOps` 등 — XF7·XF8·XF9 inner)도 `constructWith`·`constructContext`를 함께 옮긴다(교체 목록에 넣는다).
+  - **size·정렬:** 등록 계약 — `RuntimeStructOps::size` = 머리 + 멤버 수 × `sizeof(ErasedSlot)`(정렬 올림), `alignment` = `alignof(ErasedSlot)`와 포인터 정렬 중 큰 것.
+  - **멤버 단위(Atomic 아님):** Sparks struct는 UE USTRUCT 기본과 같이 멤버 단위다(차이 저장·prefab override가 멤버로 내려간다).
+  - **native 키:** 배치 기록 주소(enum과 같은 방식 — 등록된 동안 산다).
+  - **강한 참조 없음:** weak 멤버만(XF-D5) — `ContainsStrongReference`는 거짓이다.
+  - **메모리(기록):** 멤버당 `ErasedSlot` 하나(대략 64 byte). 측정 뒤 압축을 검토한다.

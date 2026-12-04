@@ -1937,6 +1937,17 @@ internal static partial class CppEmitter
                 }
             }
 
+            // 편집 조건 후위 표도 블록 앞의 정적 배열이다(Docs/Design/EditorMetadata 3.3절). 식은 필드를 선언한 타입 기준으로 다시 컴파일한다
+            // (상속 필드는 descriptor 원문 — 3.6절).
+            foreach ((string prefix, string key, string text) in new[] { ("rocksFieldEnableIf", "EnableIf", field.Spec.Editor.EnableIf),
+                ("rocksFieldShowIf", "ShowIf", field.Spec.Editor.ShowIf) })
+            {
+                if (text.Length != 0)
+                {
+                    lists += $"static const EditConditionOp {prefix}{fieldIndex}[] = {{{string.Join(", ", CompileCondition(schema, type, field, key, text).Ops.Select(EditConditionOpInitializer))}}};\n";
+                }
+            }
+
             string block = lists + $"static const FieldEditorMeta rocksFieldEditor{fieldIndex}{FieldEditorInitializer(schema, type, field, fieldIndex)};";
             Line(Guard(field, $"#if {EditorDataCondition}\n{block}\n#endif"));
         }
@@ -1995,7 +2006,7 @@ internal static partial class CppEmitter
         }
 
         string numberKind = SchemaValidator.EditNumberKind(field, schema.Find);
-        bool float32 = field.TargetKind == "Float32";
+        bool float32 = SchemaValidator.EditFloat32(field, schema.Find);
         string Number(string token)
         {
             if (token.Length == 0)
@@ -2028,22 +2039,51 @@ internal static partial class CppEmitter
         string options = "Guid{}, false";
         if (editor.Options.Length != 0)
         {
-            FunctionModel function = SchemaValidator.ResolveEditorOptions(type, editor.Options, schema.TryFind)!;
+            // 검사기와 같이 필드를 선언한 타입부터 푼다(상속 필드가 파생 타입의 같은 이름 함수를 잡지 않게).
+            FunctionModel function = SchemaValidator.ResolveEditorOptions(schema.TryFind(field.Owner) ?? type, editor.Options, schema.TryFind)!;
             options = $"{GuidValue(function.Id)}, {(function.IsStatic ? "true" : "false")}";
         }
 
+        string Program(string prefix, string key, string text) => text.Length == 0
+            ? "{}"
+            : $"EditConditionProgram{{Span<const EditConditionOp>({prefix}{fieldIndex}, {CompileCondition(schema, type, field, key, text).Ops.Count}), {View(text)}}}";
         string allowed = editor.AllowedTypes.Count == 0 ? "{}" : $"Span<const Guid>(rocksFieldAllowed{fieldIndex}, {editor.AllowedTypes.Count})";
         string excluded = editor.ExcludedTypes.Count == 0 ? "{}" : $"Span<const Guid>(rocksFieldExcluded{fieldIndex}, {editor.ExcludedTypes.Count})";
         string mustImplement = editor.MustImplement.Length == 0 ? "Guid{}" : GuidValue(schema.Find(editor.MustImplement).Id);
         return $"{{EditExposure::{exposure}, EditScope::{scope}, {flags}u, {View(field.Spec.Category)}, {View(editor.Help)}, " +
             $"{Number(editor.Min)}, {Number(editor.Max)}, {Number(editor.SliderMin)}, {Number(editor.SliderMax)}, {Number(editor.Step)}, {exponent}, " +
-            $"DisplayUnit::{units}, {{}}, {{}}, {options}, {allowed}, {excluded}, {mustImplement}, {after}, {View(editor.ElementTitle)}, " +
+            $"DisplayUnit::{units}, {Program("rocksFieldEnableIf", "EnableIf", editor.EnableIf)}, {Program("rocksFieldShowIf", "ShowIf", editor.ShowIf)}, {options}, {allowed}, {excluded}, {mustImplement}, {after}, {View(editor.ElementTitle)}, " +
             $"{View(field.Spec.AssetBundles)}}}";
     }
 
-    // 숫자 토큰을 C++ double 리터럴로 쓴다(정수 토큰이면 ".0"을 붙인다).
-    private static string RealLiteral(string token) =>
-        token.Contains('.') || token.Contains('e') || token.Contains('E') ? token : token + ".0";
+    // field의 편집 조건을 필드를 선언한 타입(없으면 type) 기준으로 컴파일한다(검증이 이미 통과시킨 식 — 같은 입력이면 같은 표).
+    private static CompiledEditCondition CompileCondition(SchemaModel schema, ClassModel type, FieldModel field, string key, string text) =>
+        EditConditionCompiler.Compile(schema.TryFind(field.Owner) ?? type, field, key, text, schema.Find, schema.TryFind);
+
+    // EditConditionOp의 위치 초기화다(칸 순서는 Meta/EditorMetadata.h 선언 순서: code, field, function, staticCall, boolean, number).
+    private static string EditConditionOpInitializer(EditConditionOp op)
+    {
+        string number = op.Code switch
+        {
+            EditConditionOpCode.PushInt or EditConditionOpCode.PushEnum => op.Number == "-9223372036854775808"
+                ? "EditNumber{EditNumber::Kind::Int, NumericLimits<int64>::Min(), 0ull, 0.0}"
+                : $"EditNumber{{EditNumber::Kind::Int, {op.Number}ll, 0ull, 0.0}}",
+            EditConditionOpCode.PushUInt => $"EditNumber{{EditNumber::Kind::UInt, 0ll, {op.Number}ull, 0.0}}",
+            EditConditionOpCode.PushFloat => op.Float32
+                ? $"EditNumber{{EditNumber::Kind::Float, 0ll, 0ull, static_cast<double>(static_cast<float>({RealLiteral(op.Number)}))}}"
+                : $"EditNumber{{EditNumber::Kind::Float, 0ll, 0ull, {RealLiteral(op.Number)}}}",
+            _ => "{}",
+        };
+        return $"{{EditConditionOpCode::{op.Code}, {GuidValue(op.FieldId)}, {GuidValue(op.FunctionId)}, {(op.StaticCall ? "true" : "false")}, " +
+            $"{(op.Boolean ? "true" : "false")}, {number}}}";
+    }
+
+    // 원문 대신 파싱한 double의 왕복 표기를 쓴다(1e-400처럼 범위 밖 원문이 C++ 리터럴 경고가 되지 않게 — 검사기와 같은 값).
+    private static string RealLiteral(string token)
+    {
+        string text = EditorSpecifiers.ParseReal(token).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        return text.Contains('.') || text.Contains('E') ? text : text + ".0";
+    }
 
     // FieldSchema::editor 칸의 식이다(편집 데이터가 꺼진 조합은 ROCKS_EDITOR_META가 nullptr로 바꾼다).
     private static string FieldEditorPointer(FieldModel field, int fieldIndex) =>

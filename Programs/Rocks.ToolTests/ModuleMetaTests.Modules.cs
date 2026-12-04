@@ -599,11 +599,15 @@ internal static partial class ModuleMetaTests
 
             layout.ApiValues.Clear();
 
-            // 이전 schema descriptor(schema 9 — subobjects 이전)는 거부한다.
+            // 이전 schema descriptor(지금 버전보다 하나 낮은 값)는 거부한다. 버전은 파일에서 읽는다(올릴 때마다 고치지 않게).
             Verify.Equal(0, (await layout.RunLowerAsync()).ExitCode, "lower module again");
             string mutated = layout.Generated("Mutated", "schema1.rocksmeta.json");
             Directory.CreateDirectory(Path.GetDirectoryName(mutated)!);
-            File.WriteAllText(mutated, File.ReadAllText(layout.Descriptor("Lower")).Replace("\"schema\": 15", "\"schema\": 14", StringComparison.Ordinal));
+            string lowerText = File.ReadAllText(layout.Descriptor("Lower"));
+            System.Text.RegularExpressions.Match current = System.Text.RegularExpressions.Regex.Match(lowerText, "\"schema\": ([0-9]+)");
+            Verify.That(current.Success, "descriptor schema version");
+            int version = int.Parse(current.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            File.WriteAllText(mutated, lowerText.Replace(current.Value, $"\"schema\": {version - 1}", StringComparison.Ordinal));
             await Reject(layout.RunUpperAsync(imports: [mutated]), "RMC1000", "schema");
         });
 
