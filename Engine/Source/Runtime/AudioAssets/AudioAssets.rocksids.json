@@ -339,6 +339,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AttenuationSettings::pluginSettings",
+      "id": "60b5da79dbc047559c737901239f4337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AttenuationSettings::priorityAttenuationDistanceMax",
       "id": "1d8e90ed40df48e8abd2327c6dad27d1",
       "aliases": [],
@@ -418,6 +425,13 @@
       "kind": "field",
       "name": "rocks::AttenuationSettings::shapeExtents",
       "id": "d3362b7ae21f41c2a4238859d6f40149",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AttenuationSettings::spatialization",
+      "id": "b2164d27643c4511a21db2bf7f11a4f0",
       "aliases": [],
       "retired": false
     },
@@ -1137,6 +1151,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MixBus::format",
+      "id": "14f1cf18582747189b43067d74552831",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MixBus::muteWhenBackgrounded",
       "id": "776e2f0a34434721896f2d78b37e3ff4",
       "aliases": [],
@@ -1755,6 +1776,13 @@
       "kind": "field",
       "name": "rocks::SoundClip::hasFileLoop",
       "id": "9fc04f89ee8a4d4f86a735249f81388b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundClip::isAmbisonics",
+      "id": "deb68ea886fd4c27b09fb81050b187d7",
       "aliases": [],
       "retired": false
     },
@@ -2481,6 +2509,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::MixBusFormat",
+      "id": "e1d816f481174179ab007ccf8d28600c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::MixBusSend",
       "id": "4a3019ef7e8a437a97d4ff3f72c5957a",
       "aliases": [],
@@ -2761,6 +2796,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SoundSpatializationMethod",
+      "id": "feb810bd1ecd4feda356809f0ee16623",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SoundStarvationPolicy",
       "id": "13cdf0cda1b6493b8d301d8e9a20eeee",
       "aliases": [],
@@ -2777,6 +2819,13 @@
       "kind": "type",
       "name": "rocks::SoundVirtualizationMode",
       "id": "c95e4ae97c2b47c2b3733be5bbfa70a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpatializerSourceSettings",
+      "id": "9e6a75f0ed944803b3444ec5fb4b830a",
       "aliases": [],
       "retired": false
     }

@@ -69,6 +69,20 @@ public:
         return ChannelCount(config_.layout);
     }
 
+    // 공간화 plugin(3.55.2절)이 있는지와 그 원천 채널 상한·external 표지다(TryCreate 때 읽은 값 —
+    // 제어 쪽이 plugin voice를 판정한다). plugin이 없으면 0·거짓이다.
+    bool HasSpatializer() const noexcept {
+        return spatializer_ != nullptr;
+    }
+
+    uint32 SpatializerMaxChannels() const noexcept {
+        return spatializerMaxChannels_;
+    }
+
+    bool IsSpatializerExternal() const noexcept {
+        return spatializerExternal_;
+    }
+
     // --- 제어 쪽 ---
 
     // clip을 등록한다. 채널 1–2, frame 1 이상, rate [MinClipSampleRate, MaxClipSampleRate], loop

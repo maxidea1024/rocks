@@ -82,7 +82,8 @@ class SceneComponent;
 // 기본값, 시작 때 한 번 등록하므로 시작 뒤 변경은 반영하지 않는다)다. World 포인터·소속 Level·
 // Tick 등록 handle은 ROCKS_NATIVE(저장하지 않는 런타임 상태)다. 영속 상태를 더하는 파생은
 // ROCKS_CLASS(WorldOnly 상속)로 리플렉션 헤더에 선언하고, 영속 상태가 없는 런타임 전용 파생은
-// 위처럼 ROCKS_NATIVE_TYPE으로 둔다(그 객체가 든 그래프는 저장할 수 없다).
+// 위처럼 ROCKS_NATIVE_TYPE으로 둔다(그 객체는 리플렉션 조상 배치로 저장된다 — 파생 C++ 멤버는
+// 저장하지 않는다, Object/NativeClass.h).
 //
 // 소유: Level이 Actor를, Actor가 자기 Component를 강한 GC 간선 목록(ObjectRefArray)으로 소유한다.
 // native 파생 클래스가 다른 객체로의 강한 간선(ObjectRef·ObjectRefArray)을 더하면

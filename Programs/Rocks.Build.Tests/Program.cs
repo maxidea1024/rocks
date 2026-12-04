@@ -426,6 +426,7 @@ try
     // 긴 명령줄의 response file과 드라이브 루트 경로 포함 판정. 하위 묶음마다 PASS를 센다.
     await ResponseFileTests.RunAsync(request, root, Pass);
     await DirectoryPathTests.RunAsync(request, root, Pass);
+    ReflectionHeaderScanTests.Run(root, Pass);
 
     string marker = Path.Combine(root, "child.pid");
     string dotnet = NativeEnvironment.FindExecutable("dotnet", toolchain.Environment);

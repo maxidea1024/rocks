@@ -136,7 +136,17 @@ public:
     template <class T>
     Result<RootRef<T>> NewObject(const ObjectAccessContext& access, TypeId type, ObjectHandle outer,
                                  StringView name) noexcept {
-        auto root = NewRoot(access, type, NativeTypeKey<T>(), outer, name);
+        return NewObject<T>(access, type, outer, name, nullptr);
+    }
+
+    // 위와 같고 WorldOnly 생성 키(RegistryPolicy::worldOnlyCreationKey — World registry)를 낸다.
+    //
+    // 사용 예(World가 허가한 문맥 — 키는 World가 준다):
+    //   auto level = registry.NewObject<Level>(access, LevelType, {}, {}, worldKey);
+    template <class T>
+    Result<RootRef<T>> NewObject(const ObjectAccessContext& access, TypeId type, ObjectHandle outer,
+                                 StringView name, const void* worldOnlyCreationKey) noexcept {
+        auto root = NewRoot(access, type, NativeTypeKey<T>(), outer, name, worldOnlyCreationKey);
         if (!root) {
             return Result<RootRef<T>>::Failure(root.Error());
         }
@@ -1322,14 +1332,17 @@ private:
                                      ObjectRef<T>& field, ObjectHandle target) noexcept;
 
     Result<RootRef<Object>> NewRoot(const ObjectAccessContext&, TypeId, const void*,
-                                    ObjectHandle outer, StringView name) noexcept;
+                                    ObjectHandle outer, StringView name,
+                                    const void* worldOnlyCreationKey) noexcept;
     Result<uint64> BeginConstruction(const ObjectAccessContext&) noexcept;
     // 생성 오류 순서 1–12(Docs/Design/ObjectFoundations.ko.md 1.5절)를 따른다. 0단계(트랜잭션
     // 상태·저널 예약)는 ConstructionContext가 먼저 한다.
     // origin은 슬롯의 생성 출처다(Object/ObjectOrigin.h — 선언 subobject만 ClassSubobject).
+    // creationKey는 생성이 낸 WorldOnly 생성 키다(RegistryPolicy::worldOnlyCreationKey 판정).
     Result<ObjectHandle> CreatePending(const ObjectAccessContext&, TypeId, uint64, const void*,
                                        ObjectHandle outer, StringView name,
-                                       ObjectOrigin origin = ObjectOrigin::Default) noexcept;
+                                       ObjectOrigin origin = ObjectOrigin::Default,
+                                       const void* creationKey = nullptr) noexcept;
     Result<void*> GetPending(const ObjectAccessContext&, ObjectHandle, uint64,
                              const void*) noexcept;
     // ConstructionContext::AcquireType의 본문이다: 생존(Alive, cutoff 아님) 또는 transaction의 공개

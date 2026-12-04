@@ -1,3 +1,5 @@
+using Rocks.Tooling.Common;
+
 namespace Rocks.Build;
 
 // Inputs는 내용이 key에 들어가는 파일(번역 단위의 소스, archive·link의 object·라이브러리)이고, HeaderDirectories는 헤더 이름 목록이 key에
@@ -115,8 +117,8 @@ internal static class ActionGraph
             throw new ArgumentException("MaxParallelism must be positive.");
         }
 
-        string root = Path.GetFullPath(request.RootDirectory);
-        string output = Path.GetFullPath(request.OutputDirectory, root);
+        string root = DirectoryPath.Full(request.RootDirectory);
+        string output = DirectoryPath.Full(request.OutputDirectory, root);
         bool ide = request.PlanMode == NativePlanMode.Ide;
         string[] targetArguments = TargetCompileArguments(request, root).ToArray();
         var modules = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
@@ -199,7 +201,7 @@ internal static class ActionGraph
             ordered = [.. ordered.Where(module => module.Kind != NativeModuleKind.Executable), .. ordered.Where(module => module.Kind == NativeModuleKind.Executable)];
         }
 
-        string Absolute(string path) => Path.GetFullPath(path, root);
+        string Absolute(string path) => DirectoryPath.Full(path, root);
         var actions = new List<NativeAction>();
         var logicalCompiles = new List<LogicalCompile>();
         var unityBatches = new List<UnityBatch>();
@@ -883,7 +885,7 @@ internal static class ActionGraph
     /// </summary>
     internal static string CoverageRuntimeLibrary(string compilerPath, string module)
     {
-        string resource = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(compilerPath)!, "..", "lib", "clang"));
+        string resource = DirectoryPath.Full(Path.Combine(Path.GetDirectoryName(compilerPath)!, "..", "lib", "clang"));
         string[] candidates = Directory.Exists(resource)
             ? Directory.EnumerateFiles(resource, "clang_rt.profile*.lib", SearchOption.AllDirectories)
                 .Where(path => path.Contains("x86_64", StringComparison.OrdinalIgnoreCase) && !path.Contains("i686", StringComparison.OrdinalIgnoreCase))
@@ -930,7 +932,7 @@ internal static class ActionGraph
         var prefixes = new List<string> { root };
         if (request.SdkDirectory is not null)
         {
-            prefixes.Add(Path.GetFullPath(request.SdkDirectory));
+            prefixes.Add(DirectoryPath.Full(request.SdkDirectory));
         }
 
         // 경로는 host 철자다(Windows host의 Android 교차 빌드도 '\'). 대상이 아니라 host 구분자를 붙인다.

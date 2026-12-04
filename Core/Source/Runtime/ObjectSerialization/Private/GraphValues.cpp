@@ -37,7 +37,10 @@ Result<void> ValidateLayout(const TypeLease& type, Budget& budget) noexcept {
         eventFields += IsEventField(field) ? 1 : 0;
     }
 
-    if (!ops.completeFieldLayout || schema.fields.Size() != ops.fields.Size() + eventFields) {
+    // 조상 배치 선언(native 파생 — RuntimeTypeOps::ancestorFieldLayout)도 저장·복원할 수 있는
+    // 배치다(빌린 조상 필드만 쓴다).
+    const bool savable = ops.completeFieldLayout || ops.ancestorFieldLayout;
+    if (!savable || schema.fields.Size() != ops.fields.Size() + eventFields) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

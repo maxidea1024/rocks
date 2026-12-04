@@ -9,7 +9,7 @@
 1. 에디터 패키지를 쿠커의 에셋 Registry로 읽는다(Hard 대상도 함께). 쿠킹 대상 걷기는 에디터 패키지의 Dependencies로 한다(10.2절) — Hard는 따라가고 EditorOnly는 따라가지 않는다(2.4절).
 2. 본문을 정책 없는 임시 Registry(names pool 있음, Sparks 클래스가 있으면 session — 3.7절)로 해석한다(`BeginLevelBody`(Editor) → `ValidateLevelBody` → `CommitLevelBody`, 편입하지 않는다). 임시 Registry는 처리 뒤 버린다.
 3. 레벨 저장 검증을 Cooked로 한다(6장 규칙 — 실패는 쿠킹 오류, 진단 이름은 AS 4.6절).
-4. 저장 집합을 Cooked 구성으로 고른다(6장 함수 — 편입하지 않은 객체에서도 돈다). **EditorOnly 클래스** 객체(`ROCKS_CLASS(EditorOnly)` 상속 — UE `AActor::IsEditorOnly`)와 그 부분 트리는 빠지고, 그것을 담던 소유 배열(`actors`·`components`)은 원소를 뺀 값으로 쓴다(null 원소를 남기지 않는다).
+4. `StripEditorOnlyLevelObjects`(6.2절 — 임시 Registry 전처리)가 **EditorOnly 클래스** 객체(`ROCKS_CLASS(EditorOnly)` 상속 — UE `AActor::IsEditorOnly`. 판정은 클래스 플래그 하나 — LP-W5)와 그 부분 트리를 빼고, 그것을 담던 소유 배열(`actors`·`components`)을 원소를 뺀 값으로 고친다(null 원소를 남기지 않는다). 그 뒤 노드는 Include 발견(Cooked)이다.
    - 빠진 객체를 가리키던 weak 참조는 null이 된다. 레벨마다 그 수를 쿠킹 로그 한 줄(Display)로 남긴다.
    - 빠진 객체를 강한 참조로 가리키는 일(소유 배열 밖)이나 EditorOnly가 아닌 Component가 EditorOnly 부모에 붙은 일, EditorOnly Component가 root인 일은 6장 저장 검증이 막는다(그대로 쿠킹하면 `attachParent`가 null이 되어 Transform이 바뀐다 — 편집기 저장에서 먼저 오류로 알린다).
    - Rocks의 EditorOnly는 클래스 단위다. UE의 인스턴스 단위 `bIsEditorOnlyActor`는 없다(1.4절).
@@ -19,9 +19,9 @@
 
 - **Hard 폐포**: `assetReferences`가 import라 쿠커의 대상 걷기(Hard)가 레벨이 쓰는 에셋을 따라간다. 그 대상이 쿠킹 제외(neverCook·EditorOnly 클래스·`/Engine/Editor` — AS 10.5절)면 `NeverCookReferenced` 오류다. EditorOnly 쓰임은 1단계 걷기에서부터 EditorOnly 의존이라 오류가 아니다.
 - **cookKey**: 처리기 정체성 판에 더해, 본문 bulk의 콘텐츠 해시와 Cooked `bodyTypes`·`bodySubobjects` 목록을 키 입력에 넣는다. 클래스·subobject 기본값이나 스키마가 바뀌면 그 타입을 쓰는 레벨이 다시 쿠킹된다.
-- **결정성**: 같은 에디터 패키지·같은 타입 등록에서 같은 cooked byte다(시험: 두 번 쿠킹 byte 비교, 다른 프로세스, 편집기에서 Cooked 구성으로 직접 인코딩한 본문과 쿠커 결과가 같다).
+- **결정성**: 같은 에디터 패키지·같은 타입 등록에서 같은 cooked byte다(시험: 두 번 쿠킹 byte 비교, 다른 프로세스, 편집 World 저장 본문을 임시 Registry로 읽어 Strip → Cooked 인코딩한 결과와 쿠커 결과가 같다).
 - **cooked 로드 재검사**: LevelScript LD5(`levelScript` 일관성)는 cooked 로드도 다시 본다(`CorruptPackage` — 출시 빌드도 끄지 않는다). `LevelLoader`가 편입 전에 6장 검증 함수의 cooked 몫을 부른다(3.3절 5단계).
-- **노드 번호로 가리키는 표**: Prefab D22의 `placementNodeReferences`는 참조하는 객체를 "레벨 graph v2 노드 번호"로 담는다(Prefab 3.6절). 쿠킹이 EditorOnly 노드를 빼면 번호가 밀린다. 그 칸을 `WeakObjectRef`로 바꾸거나(graph가 번호를 매긴다) 저장 집합 함수가 다시 매기게 해야 한다 — 6장·Prefab에 요청하고, 쿠킹 시험(EditorOnly 노드 뒤의 배치 참조가 맞게 풀림)을 둔다.
+- **배치 참조 행**: Prefab D22의 행은 인코딩이 만들고 참조 주체를 graph weak 값(`WeakObjectRef`)으로 담는다(6.11절). 쿠킹은 Strip 뒤 다시 인코딩하므로 번호가 그 인코딩에서 매겨지고, Strip이 뺀 주체의 행은 버린다. 쿠킹 시험(EditorOnly 노드 뒤의 배치 참조가 맞게 풀림)을 둔다.
 - **프리팹 배치**: 1차는 배치 기록을 그대로 둔다(Prefab D9 (a)). 배치의 `prefab` Soft 값은 `assetReferences`에 들어가 레벨과 함께 상주한다.
 - **PrimaryAsset**: 레벨은 `CookSettings`의 alwaysCook·PrimaryAsset 규칙(타입 `Level`)으로 쿠킹 대상이 된다. 다른 레벨로의 `softReferences`·`entityLevels`는 `cookSoftReferences` 규칙으로 따라간다.
 
@@ -45,7 +45,7 @@
 
 World 객체 참조 형식은 `SoftEntityId` 하나다(WorldEditing 2.5절 "형식 하나", LP-D8).
 
-- **정적 거부**: MetaCompiler가 `SoftObjectRef<T>`의 T가 WorldOnly 클래스(상속 포함)인 필드를 거부한다(새 RMC 코드, 영어 메시지 — 예 `SoftObjectRef<T> cannot target WorldOnly class 'Actor'; use SoftEntityId`). 배열·Map·Optional 원소도 같다.
+- **정적 거부**: MetaCompiler가 `SoftObjectRef<T>`의 T가 WorldOnly 클래스(상속 포함)인 필드를 거부한다(새 RMC 코드, 영어 메시지 — 예 `SoftObjectRef<T> cannot target WorldOnly class 'Actor'; use SoftEntityId`). 배열·Set 원소·Map 키와 값도 같다(`Optional<SoftObjectRef>`는 원래 형식이 없다 — RMC2306. RMC2213 — LP1 구현). MetaCompiler를 지나지 않는 등록(Sparks host 필드·손 함수표)의 같은 규칙은 TypeRegistry 등록 검사로 둘지 후속에서 정한다.
 - **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝(그때 마지막 값 뒤)에 붙인다.
 - 경로가 빈 값(`LevelAsset` 자체 — "이 레벨을 연다")은 정상 참조다. 본문 안에서는 Soft 의존이다(2.4절).
 

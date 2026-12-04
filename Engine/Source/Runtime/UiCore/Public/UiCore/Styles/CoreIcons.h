@@ -53,6 +53,12 @@ inline constexpr VectorImageKey RocksLogo = VectorImageKey::FromPath("Common/Roc
 inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
 inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
 inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
+// 잠금·풀림 아이콘이다(UE "Icons.Lock"·"Icons.Unlock" — 변환 입력 배율 잠금, 34.3절).
+inline constexpr VectorImageKey Lock = VectorImageKey::FromPath("Common/Lock");
+inline constexpr VectorImageKey Unlock = VectorImageKey::FromPath("Common/Unlock");
+// 기본값 되돌리기 화살표다(UE "PropertyWindow.DiffersFromDefault" = Starship/Common/ResetToDefault
+// 16 — Docs/Design/UiToolkit 34.4절, Rocks가 그린 SVG).
+inline constexpr VectorImageKey ResetToDefault = VectorImageKey::FromPath("Common/ResetToDefault");
 // 툴바 넘침 버튼의 펼침 아이콘이다(UE WrapButtonStyle ExpandBrush "Common/menu" — Docs/Design/
 // UiToolkit 32.2절 ToolBarWrapButtonStyle).
 inline constexpr VectorImageKey Menu = VectorImageKey::FromPath("Common/Menu");

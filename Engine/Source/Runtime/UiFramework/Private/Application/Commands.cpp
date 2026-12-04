@@ -110,19 +110,30 @@ Result<void> WriteChord(JsonWriter& writer, KeyChord chord) noexcept {
     return written;
 }
 
-// null이면 빈 chord, 객체면 키 이름·보조 키다. 모양이 틀리면 CorruptData다.
-Result<KeyChord> ReadChord(JsonValue value) noexcept {
-    if (!value.IsValid() || value.IsNull()) {
+// null이면 빈 chord, 객체면 키 이름·보조 키다. 키가 없거나 모양이 틀리면 CorruptData이고 무엇이
+// 틀렸는지 Warning을 남긴다(index는 bindings 항목 번호, slot은 필드 이름).
+Result<KeyChord> ReadChord(JsonValue value, usize index, StringView slot) noexcept {
+    if (!value.IsValid()) {
+        Log::Warning(LogCommands, "Key binding {Index} has no '{Slot}' field (use null to unbind)",
+                     index, slot);
+        return Result<KeyChord>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (value.IsNull()) {
         return Result<KeyChord>::Success({});
     }
 
     const JsonValue key = value.IsObject() ? value.Find("key") : JsonValue();
     if (!key.IsValid() || !key.IsString()) {
+        Log::Warning(LogCommands, "Key binding {Index} '{Slot}' is not a chord with a 'key' name",
+                     index, slot);
         return Result<KeyChord>::Failure(ErrorCode::CorruptData);
     }
 
     auto found = FindChordKey(key.GetString());
     if (!found) {
+        Log::Warning(LogCommands, "Key binding {Index} '{Slot}' names unknown key '{Key}'", index,
+                     slot, key.GetString());
         return Result<KeyChord>::Failure(ErrorCode::CorruptData);
     }
 
@@ -142,6 +153,8 @@ Result<KeyChord> ReadChord(JsonValue value) noexcept {
     };
     if (!flag("shift", chord.shift) || !flag("control", chord.control) || !flag("alt", chord.alt) ||
         !flag("super", chord.super)) {
+        Log::Warning(LogCommands, "Key binding {Index} '{Slot}' has a modifier that is not a bool",
+                     index, slot);
         return Result<KeyChord>::Failure(ErrorCode::CorruptData);
     }
 
@@ -245,7 +258,7 @@ bool CommandSet::IsRelatedTo(const CommandSet& other) const noexcept {
 }
 
 BindingManager::BindingManager(Allocator& allocator) noexcept
-    : entries_(allocator), sets_(allocator), listeners_(allocator) {
+    : entries_(allocator), sets_(allocator), changed_(allocator) {
 }
 
 Result<void> BindingManager::Register(const CommandSet& set) noexcept {
@@ -261,13 +274,30 @@ Result<void> BindingManager::Register(const CommandSet& set) noexcept {
 void BindingManager::Unregister(const CommandSet& set) noexcept {
     for (usize i = 0; i < sets_.Size(); ++i) {
         if (sets_[i] == &set) {
-            (void)sets_.TryRemoveAt(i);
+            if (!sets_.TryRemoveAt(i)) {
+                Log::Warning(LogCommands, "A command set could not be unregistered");
+            }
+
             return;
         }
     }
 }
 
-Result<void> BindingManager::Store(const CommandInfo& command, CommandChords chords) noexcept {
+namespace {
+
+// SetChord 규칙이다: 칸 번호, 키보드 chord, 두 칸이 같은 chord가 아님.
+bool SlotChordsAllowed(const CommandChords& chords) noexcept {
+    return Valid(chords) && !(chords.primary != KeyChord{} && chords.primary == chords.secondary);
+}
+
+KeyChord& SlotOf(CommandChords& chords, uint32 slot) noexcept {
+    return slot == CommandPrimarySlot ? chords.primary : chords.secondary;
+}
+
+} // namespace
+
+Result<void> BindingManager::Store(const CommandInfo& command, CommandChords chords,
+                                   bool& changed) noexcept {
     usize index = 0;
     while (index < entries_.Size() && GuidLess(entries_[index].id, command.id)) {
         ++index;
@@ -281,7 +311,10 @@ Result<void> BindingManager::Store(const CommandInfo& command, CommandChords cho
 
     if (SameChords(chords, command.defaults)) {
         // 기본과 같아지면 덮어쓰기를 지운다(기본과 다름 판정이 항목 유무와 같아진다).
-        (void)entries_.TryRemoveAt(index);
+        auto removed = entries_.TryRemoveAt(index);
+        if (!removed) {
+            return removed;
+        }
     } else if (present) {
         entries_[index].chords = chords;
     } else {
@@ -291,7 +324,7 @@ Result<void> BindingManager::Store(const CommandInfo& command, CommandChords cho
         }
     }
 
-    NotifyChanged();
+    changed = true;
     return Result<void>::Success();
 }
 
@@ -302,26 +335,80 @@ Result<void> BindingManager::SetChord(const CommandInfo& command, uint32 slot,
     }
 
     CommandChords chords = Chords(command);
-    (slot == CommandPrimarySlot ? chords.primary : chords.secondary) = chord;
-    if (chords.primary != KeyChord{} && chords.primary == chords.secondary) {
+    SlotOf(chords, slot) = chord;
+    if (!SlotChordsAllowed(chords)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Store(command, chords);
+    bool changed = false;
+    auto stored = Store(command, chords, changed);
+    if (changed) {
+        NotifyChanged();
+    }
+
+    return stored;
 }
 
 Result<void> BindingManager::Override(const CommandInfo& command, CommandChords chords) noexcept {
-    if (command.id == Guid{} || !Valid(chords)) {
+    if (command.id == Guid{} || !SlotChordsAllowed(chords)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Store(command, chords);
+    bool changed = false;
+    auto stored = Store(command, chords, changed);
+    if (changed) {
+        NotifyChanged();
+    }
+
+    return stored;
+}
+
+Result<void> BindingManager::Reassign(const CommandInfo& from, uint32 fromSlot,
+                                      const CommandInfo& to, uint32 toSlot,
+                                      KeyChord chord) noexcept {
+    if (from.id == Guid{} || to.id == Guid{} || fromSlot > CommandSecondarySlot ||
+        toSlot > CommandSecondarySlot || !Valid(chord) ||
+        (from.id == to.id && fromSlot == toSlot)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 두 결과를 먼저 계산해 함께 검사한다(같은 명령이면 한 결과 — 칸 이동).
+    const bool same = from.id == to.id;
+    CommandChords fromChords = Chords(from);
+    SlotOf(fromChords, fromSlot) = {};
+    CommandChords toChords = same ? fromChords : Chords(to);
+    SlotOf(toChords, toSlot) = chord;
+    if (!SlotChordsAllowed(toChords) || (!same && !SlotChordsAllowed(fromChords))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 항목 자리를 미리 잡아 두 번째 Store가 할당으로 실패하지 않게 한다.
+    auto reserved = entries_.TryReserve(entries_.Size() + 2);
+    if (!reserved) {
+        return reserved;
+    }
+
+    bool changed = false;
+    auto stored = same ? Result<void>::Success() : Store(from, fromChords, changed);
+    if (stored) {
+        stored = Store(to, toChords, changed);
+    }
+
+    if (changed) {
+        NotifyChanged();
+    }
+
+    return stored;
 }
 
 bool BindingManager::RestoreDefault(Guid id) noexcept {
     for (usize i = 0; i < entries_.Size(); ++i) {
         if (entries_[i].id == id) {
-            (void)entries_.TryRemoveAt(i);
+            if (!entries_.TryRemoveAt(i)) {
+                Log::Warning(LogCommands, "The key binding override could not be removed");
+                return false;
+            }
+
             NotifyChanged();
             return true;
         }
@@ -388,41 +475,16 @@ Optional<CommandChordMatch> BindingManager::FindByChord(KeyChord chord,
     return {};
 }
 
-Result<uint64> BindingManager::AddOnChanged(ChangedHandler&& handler) noexcept {
-    if (!handler.IsBound()) {
-        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const uint64 handle = nextListener_++;
-    auto added = listeners_.TryPushBack({handle, Move(handler)});
-    if (!added) {
-        return Result<uint64>::Failure(added.Error());
-    }
-
-    return Result<uint64>::Success(handle);
+Result<DelegateHandle> BindingManager::AddOnChanged(ChangedHandler&& handler) noexcept {
+    return changed_.TryAdd(Move(handler));
 }
 
-void BindingManager::RemoveOnChanged(uint64 handle) noexcept {
-    for (usize i = 0; i < listeners_.Size(); ++i) {
-        if (listeners_[i].handle == handle) {
-            (void)listeners_.TryRemoveAt(i);
-            return;
-        }
-    }
+void BindingManager::RemoveOnChanged(DelegateHandle handle) noexcept {
+    (void)changed_.Remove(handle);
 }
 
 void BindingManager::NotifyChanged() noexcept {
-    // 알림 안에서 구독을 더하거나 뗄 수 있다 — 번호로 다시 찾는다.
-    for (usize i = 0; i < listeners_.Size(); ++i) {
-        const uint64 handle = listeners_[i].handle;
-        listeners_[i].handler.ExecuteIfBound();
-        if (i >= listeners_.Size() || listeners_[i].handle != handle) {
-            for (i = 0; i < listeners_.Size() && listeners_[i].handle <= handle; ++i) {
-            }
-
-            --i;
-        }
-    }
+    changed_.Broadcast();
 }
 
 const CommandInfo* BindingManager::FindRegistered(Guid id) const noexcept {
@@ -510,7 +572,7 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
     const JsonError error = document.Parse(text, options);
     const JsonValue root = document.Root();
     if (error.code != JsonErrorCode::None || !root.IsValid() || !root.IsObject()) {
-        Log::Warning(LogCommands, "Key bindings are not valid JSON5 and were ignored");
+        Log::Warning(LogCommands, "Key bindings are not a valid JSON5 object and were ignored");
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -519,6 +581,7 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
                       ? version.TryGetInt64()
                       : Result<int64>::Failure(ErrorCode::CorruptData);
     if (!number) {
+        Log::Warning(LogCommands, "Key bindings have no integer 'version' and were ignored");
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -531,6 +594,7 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
 
     const JsonValue bindings = root.Find("bindings");
     if (!bindings.IsValid() || !bindings.IsArray()) {
+        Log::Warning(LogCommands, "Key bindings have no 'bindings' array and were ignored");
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
@@ -541,16 +605,25 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
         auto id = command.IsValid() && command.IsString()
                       ? TryParseGuid(command.GetString())
                       : Result<Guid>::Failure(ErrorCode::CorruptData);
-        auto primary = id ? ReadChord(entry.Find("primary"))
-                          : Result<KeyChord>::Failure(ErrorCode::CorruptData);
-        auto secondary = primary ? ReadChord(entry.Find("secondary"))
-                                 : Result<KeyChord>::Failure(ErrorCode::CorruptData);
-        if (!id || !primary || !secondary || id.Value() == Guid{}) {
+        if (!id || id.Value() == Guid{}) {
+            Log::Warning(LogCommands, "Key binding {Index} has no valid 'command' GUID", i);
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        auto primary = ReadChord(entry.Find("primary"), i, "primary");
+        if (!primary) {
+            return Result<void>::Failure(primary.Error());
+        }
+
+        auto secondary = ReadChord(entry.Find("secondary"), i, "secondary");
+        if (!secondary) {
+            return Result<void>::Failure(secondary.Error());
+        }
+
         const CommandChords chords{primary.Value(), secondary.Value()};
-        if (!Valid(chords)) {
+        if (!SlotChordsAllowed(chords)) {
+            Log::Warning(LogCommands,
+                         "Key binding {Index} is not a keyboard chord pair with distinct slots", i);
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
@@ -566,12 +639,25 @@ Result<void> BindingManager::Deserialize(StringView text) noexcept {
         }
 
         if (index < loaded.Size() && loaded[index].id == id.Value()) {
+            Log::Warning(LogCommands, "Key binding {Index} repeats command {Command}", i,
+                         command.GetString());
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
         auto inserted = loaded.TryInsert({id.Value(), chords}, index);
         if (!inserted) {
             return inserted;
+        }
+    }
+
+    // 기본과 같은 항목은 남기지 않는다(DiffersFromDefault = 항목 유무). 같은 GUID 검사 뒤에 거른다.
+    for (usize i = loaded.Size(); i > 0; --i) {
+        const CommandInfo* known = FindRegistered(loaded[i - 1].id);
+        if (known && SameChords(loaded[i - 1].chords, known->defaults)) {
+            auto removed = loaded.TryRemoveAt(i - 1);
+            if (!removed) {
+                return removed;
+            }
         }
     }
 

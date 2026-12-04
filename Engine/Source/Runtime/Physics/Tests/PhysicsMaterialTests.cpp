@@ -79,6 +79,10 @@ constexpr double DeadBounce = 0.1;
 constexpr double StripWidth = 100.0;
 constexpr usize TrianglesPerStrip = 2;
 constexpr usize StripsBeyondJoltLimit = 33;
+// 나뉜 메시 경계 미끄럼 시험: 시작 띠(경계 띠 32보다 둘 앞)와 미는 step 수(경계는 넘고 바닥 끝
+// 3300 cm에는 닿지 않는 200 cm)다.
+constexpr usize BoundaryStartStrip = StripsBeyondJoltLimit - 3;
+constexpr int BoundarySlideSteps = 24;
 // hit 재질 시험(PH7b3): 바닥·구의 표면 종류, line trace 높이(cm)다.
 constexpr uint8 FloorSurface = 3;
 constexpr uint8 BallSurface = 5;
@@ -366,6 +370,52 @@ double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table
     }
 
     return scene.Read(moving).linearVelocity.x;
+}
+
+// 슬롯 33개 띠 바닥(모든 슬롯 마찰 0·Min — 실행 중 메시) 위에서 띠 30 가운데의 상자를 +y로 밀어 띠
+// 32(나뉜 메시 경계)를 넘긴 뒤의 속도다. split이 거짓이면 모든 삼각형을 슬롯 0으로 둬 메시 하나다
+// (기준). 실행 중 메시 구성(RuntimeMeshes)에서만 쓴다.
+[[maybe_unused]] Vec3d StripCrossVelocity(bool split) noexcept {
+    MaterialScene scene;
+    if (!scene.scene) {
+        return Vec3d::Zero();
+    }
+
+    SharedPtr<TriangleMeshData> floor = SlotStrips(scene.allocator, StripsBeyondJoltLimit);
+    if (!floor) {
+        return Vec3d::Zero();
+    }
+
+    if (!split) {
+        for (uint16& slot : floor->materialSlots) {
+            slot = 0;
+        }
+    }
+
+    BodyMaterial table[StripsBeyondJoltLimit];
+    for (BodyMaterial& material : table) {
+        material = WithSource(0.0, CombineMode::Min);
+    }
+
+    const BodyShapeElement ground[] = {BodyShapeElement::TriangleMesh(Move(floor))};
+    const BodyShapeElement cube[] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    const double start = (static_cast<double>(BoundaryStartStrip) + 0.5) * StripWidth;
+    (void)scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, BodyMaterial{}, nullptr, table);
+    const PhysicsBodyHandle moving =
+        scene.Add(cube, Vec3d(0.0, start, BoxHalf), BodyMotion::Dynamic, BodyMaterial{});
+    if (moving.IsNull() || !scene.Steps(SettleSteps)) {
+        return Vec3d::Zero();
+    }
+
+    scene.scene->SetBodyLinearVelocity(moving, Vec3d(0.0, SlideSpeed, 0.0), true);
+    if (!scene.Steps(BoundarySlideSteps)) {
+        return Vec3d::Zero();
+    }
+
+    const BodyKinematics state = scene.Read(moving);
+    // 경계를 넘었어야 한다(넘지 못했으면 0을 돌려 시험이 드러낸다).
+    const double boundary = static_cast<double>(StripsBeyondJoltLimit - 1) * StripWidth;
+    return state.location.y > boundary + BoxHalf ? state.linearVelocity : Vec3d::Zero();
 }
 
 // 바닥에 떨어뜨린 구의 튀는 속도 비(튄 직후 위 속도 / 닿기 직전 아래 속도)다.
@@ -684,6 +734,19 @@ TEST(PhysicsMaterial_WeldTriangleTableValidation) {
     const BodyMaterial good[1];
     weld.triangleMaterials = good;
     CHECK(scene.scene->WeldBody(root, weld));
+}
+
+// 나뉜 메시 경계 미끄럼(PH7b2a 한계 확인): 슬롯 33개로 나뉜 메시의 경계를 넘는 마찰 없는 상자는
+// 나누지 않은 메시와 같은 속도로 지나간다(경계 모서리에 걸려 서거나 튀지 않는다). 실행 중 메시
+// 구성만이다.
+TEST(PhysicsMaterial_SplitMeshBoundarySlide) {
+    if constexpr (RuntimeMeshes) {
+        const Vec3d split = StripCrossVelocity(true);
+        const Vec3d single = StripCrossVelocity(false);
+        CHECK(single.y > SlideSpeed - FrictionlessTolerance);
+        CHECK(math::Abs(split.y - single.y) <= FrictionlessTolerance);
+        CHECK(math::Abs(split.z) <= FrictionlessTolerance);
+    }
 }
 
 // 쿠킹 삼각형 슬롯(PH7b2b): 슬롯과 함께 구운 띠 바닥(쿠킹 형상만)도 슬롯 재질을 쓴다. 쿠킹 표는

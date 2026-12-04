@@ -667,39 +667,66 @@ TEST(ObjectIdentity_CheckNewObjectIdentityIsAPureRuleFunction) {
         const OuterSummary newPackage = OuterSummary::ForNewOutermost(true);
         OuterSummary notPackage = OuterSummary::ForNewOutermost(false);
 
-        CHECK(detail::CheckNewObjectIdentity(policy, package.Value(), nullptr, {}, allocator));
-        CHECK(detail::CheckNewObjectIdentity(policy, asset.Value(), &newPackage, {}, allocator));
-        CHECK(
-            detail::CheckNewObjectIdentity(policy, asset.Value(), &newPackage, "Body", allocator));
+        CHECK(detail::CheckNewObjectIdentity(policy, nullptr, package.Value(), nullptr, {},
+                                             allocator));
+        CHECK(detail::CheckNewObjectIdentity(policy, nullptr, asset.Value(), &newPackage, {},
+                                             allocator));
+        CHECK(detail::CheckNewObjectIdentity(policy, nullptr, asset.Value(), &newPackage, "Body",
+                                             allocator));
         // outermost가 패키지가 아니면 거부한다.
-        CHECK(detail::CheckNewObjectIdentity(policy, asset.Value(), &notPackage, "Body", allocator)
+        CHECK(detail::CheckNewObjectIdentity(policy, nullptr, asset.Value(), &notPackage, "Body",
+                                             allocator)
                   .Error() == ErrorCode::InvalidArgument);
-        CHECK(detail::CheckNewObjectIdentity(none, asset.Value(), &notPackage, "Body", allocator));
-        CHECK(detail::CheckNewObjectIdentity(policy, world.Value(), &newPackage, "W", allocator)
+        CHECK(detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), &notPackage, "Body",
+                                             allocator));
+        CHECK(detail::CheckNewObjectIdentity(policy, nullptr, world.Value(), &newPackage, "W",
+                                             allocator)
                   .Error() == ErrorCode::Unsupported);
-        CHECK(detail::CheckNewObjectIdentity(none, world.Value(), nullptr, {}, allocator));
+        CHECK(detail::CheckNewObjectIdentity(none, nullptr, world.Value(), nullptr, {}, allocator));
         // 이름 형식(7)은 패키지 규칙(8)보다 먼저다.
-        CHECK(
-            detail::CheckNewObjectIdentity(policy, package.Value(), nullptr, "bad name", allocator)
-                .Error() == ErrorCode::InvalidArgument);
-        CHECK(detail::CheckNewObjectIdentity(none, asset.Value(), nullptr, "CON", allocator)
+        CHECK(detail::CheckNewObjectIdentity(policy, nullptr, package.Value(), nullptr, "bad name",
+                                             allocator)
                   .Error() == ErrorCode::InvalidArgument);
+        CHECK(
+            detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), nullptr, "CON", allocator)
+                .Error() == ErrorCode::InvalidArgument);
         // 대표 자식 규칙과 경로 길이(9).
         notPackage.hasNamedInners = true;
-        CHECK(detail::CheckNewObjectIdentity(none, asset.Value(), &notPackage, {}, allocator)
-                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(
+            detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), &notPackage, {}, allocator)
+                .Error() == ErrorCode::InvalidArgument);
         notPackage.hasNamedInners = false;
         notPackage.hasRepresentative = true;
-        CHECK(detail::CheckNewObjectIdentity(none, asset.Value(), &notPackage, "Named", allocator)
+        CHECK(detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), &notPackage, "Named",
+                                             allocator)
                   .Error() == ErrorCode::InvalidArgument);
         OuterSummary deep;
         deep.pathBytes = MaxObjectPathBytes - 3;
-        CHECK(detail::CheckNewObjectIdentity(none, asset.Value(), &deep, "ab", allocator));
+        CHECK(detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), &deep, "ab", allocator));
+        CHECK(detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), &deep, "abc", allocator)
+                  .Error() == ErrorCode::CapacityExceeded);
+        CHECK(detail::CheckNewObjectIdentity(none, nullptr, asset.Value(), &deep, {}, allocator)
+                  .Error() == ErrorCode::InvalidArgument);
+        // WorldOnly 생성 키(6): 키 정책이면 WorldOnly 타입은 같은 키만, 그 밖 타입은 키와 무관하다.
+        static char worldKey = 0;
+        static char otherKey = 0;
+        RegistryPolicy keyed{};
+        keyed.worldOnlyCreationKey = &worldKey;
+        CHECK(detail::CheckNewObjectIdentity(keyed, &worldKey, world.Value(), nullptr, {},
+                                             allocator));
+        CHECK(detail::CheckNewObjectIdentity(keyed, nullptr, world.Value(), nullptr, {}, allocator)
+                  .Error() == ErrorCode::Unsupported);
         CHECK(
-            detail::CheckNewObjectIdentity(none, asset.Value(), &deep, "abc", allocator).Error() ==
-            ErrorCode::CapacityExceeded);
-        CHECK(detail::CheckNewObjectIdentity(none, asset.Value(), &deep, {}, allocator).Error() ==
-              ErrorCode::InvalidArgument);
+            detail::CheckNewObjectIdentity(keyed, &otherKey, world.Value(), nullptr, {}, allocator)
+                .Error() == ErrorCode::Unsupported);
+        CHECK(
+            detail::CheckNewObjectIdentity(keyed, nullptr, asset.Value(), nullptr, {}, allocator));
+        CHECK(
+            detail::CheckNewObjectIdentity(none, &otherKey, world.Value(), nullptr, {}, allocator));
+        // 키 판정(6)은 이름 형식(7)보다 먼저다.
+        CHECK(detail::CheckNewObjectIdentity(keyed, nullptr, world.Value(), nullptr, "bad name",
+                                             allocator)
+                  .Error() == ErrorCode::Unsupported);
         package.Value().Reset();
         asset.Value().Reset();
         world.Value().Reset();
@@ -733,6 +760,81 @@ TEST(ObjectIdentity_RegistryWithoutPolicyKeepsPreviousCreationRules) {
         package.Value().Reset();
         nested.Value().Reset();
         REQUIRE(registry.Shutdown(access));
+        REQUIRE(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// World registry 정책(worldOnlyCreationKey — LevelPackage 3.5절): WorldOnly 타입은 같은 키를 낸
+// 생성(ConstructionContext·NewObject)만 되고, 키 없음·다른 키는 Unsupported이며 트랜잭션을 그
+// 오류로 고정한다. WorldOnly가 아닌 타입은 키 없이 된다. rejectWorldOnly와 함께 켠 Registry는 생성
+// 트랜잭션 시작이 InvalidArgument다.
+TEST(ObjectIdentity_WorldOnlyCreationKeyPolicy) {
+    SystemAllocator allocator;
+    {
+        static char worldKey = 0;
+        static char otherKey = 0;
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        RegistryOptions options;
+        options.policy.worldOnlyCreationKey = &worldKey;
+        ObjectRegistry registry(allocator, types, {0x4f490a, 1}, options);
+        const auto access = registry.OwnerAccess();
+        CHECK(registry.Policy().worldOnlyCreationKey == &worldKey);
+
+        auto bare = registry.NewObject<IdentityWorld>(access, WorldType);
+        CHECK(!bare && bare.Error() == ErrorCode::Unsupported);
+        auto wrong =
+            registry.NewObject<IdentityWorldDerived>(access, WorldDerivedType, {}, {}, &otherKey);
+        CHECK(!wrong && wrong.Error() == ErrorCode::Unsupported);
+        auto keyed = registry.NewObject<IdentityWorld>(access, WorldType, {}, "Level", &worldKey);
+        REQUIRE(keyed);
+        auto asset = registry.NewObject<IdentityAsset>(access, AssetType);
+        REQUIRE(asset);
+
+        {
+            // 키를 낸 트랜잭션: Outer 아래 상속 타입도 된다.
+            ConstructionContext transaction(registry, access, &worldKey);
+            CHECK(transaction.WorldOnlyCreationKey() == &worldKey);
+            auto child = transaction.Create<IdentityWorldDerived>(
+                WorldDerivedType, keyed.Value().Handle(), "Actor_0");
+            REQUIRE(child);
+            REQUIRE(transaction.Commit());
+        }
+
+        {
+            // 키 없는 트랜잭션: 실패가 트랜잭션을 고정하고 만든 것이 없다.
+            ConstructionContext transaction(registry, access);
+            CHECK(transaction.WorldOnlyCreationKey() == nullptr);
+            auto child =
+                transaction.Create<IdentityWorld>(WorldType, keyed.Value().Handle(), "Actor_1");
+            CHECK(!child && child.Error() == ErrorCode::Unsupported);
+            auto after = transaction.Create<IdentityAsset>(AssetType);
+            CHECK(!after && after.Error() == ErrorCode::Unsupported);
+        }
+
+        auto taken = registry.IsNameTaken(access, keyed.Value().Handle(), "Actor_1");
+        REQUIRE(taken);
+        CHECK(!taken.Value());
+        keyed.Value().Reset();
+        asset.Value().Reset();
+        REQUIRE(registry.Shutdown(access));
+
+        RegistryOptions both;
+        both.policy.rejectWorldOnly = true;
+        both.policy.worldOnlyCreationKey = &worldKey;
+        ObjectRegistry conflicting(allocator, types, {0x4f490b, 1}, both);
+        const auto conflictingAccess = conflicting.OwnerAccess();
+        auto none = conflicting.NewObject<IdentityAsset>(conflictingAccess, AssetType);
+        CHECK(!none && none.Error() == ErrorCode::InvalidArgument);
+        {
+            ConstructionContext transaction(conflicting, conflictingAccess, &worldKey);
+            auto created = transaction.Create<IdentityAsset>(AssetType);
+            CHECK(!created && created.Error() == ErrorCode::InvalidArgument);
+        }
+
+        REQUIRE(conflicting.Shutdown(conflictingAccess));
         REQUIRE(types.Shutdown());
     }
 

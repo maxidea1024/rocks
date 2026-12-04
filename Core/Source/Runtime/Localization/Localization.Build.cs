@@ -10,4 +10,7 @@ public sealed class Localization : CoreModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["Core"];
+
+    // Code text keys derive their TextId and source revision from the engine content hash.
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

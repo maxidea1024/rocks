@@ -84,6 +84,13 @@ SpatialParams ComputeSpatialParams(const SoundAttenuation& attenuation, uint32 c
     }
 
     params.azimuthDegrees = azimuth;
+    // 앙각(3.55.5절): 수평 거리와 높이의 각이다(정확히 위·아래면 ±90°).
+    if (distance > 0.0f) {
+        const float horizontal = PlatformMath::Sqrt(local.x * local.x + local.y * local.y);
+        params.elevationDegrees =
+            static_cast<float>(math::RadiansToDegrees(PlatformMath::Atan2(local.z, horizontal)));
+    }
+
     if (channelCount == 1) {
         return params;
     }

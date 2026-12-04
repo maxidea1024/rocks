@@ -2,6 +2,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/LocalizedTextDesc.h>
 
 namespace rocks::editor {
 
@@ -16,12 +17,13 @@ constexpr bool PanelClosable = true;
 } // namespace
 
 PanelRegistry::PanelRegistry(Allocator& allocator, ui::DockManager& area,
-                             PanelLabelFactory&& makeLabel) noexcept
-    : allocator_(allocator), area_(area), makeLabel_(Move(makeLabel)), entries_(allocator) {
+                             const CatalogSnapshot& catalog, PanelLabelFactory&& makeLabel) noexcept
+    : allocator_(allocator), area_(area), catalog_(catalog), makeLabel_(Move(makeLabel)),
+      entries_(allocator) {
 }
 
 Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
-    if (desc.id.IsEmpty() || !desc.makeContent.IsBound()) {
+    if (desc.id.IsEmpty() || desc.displayName.key.IsEmpty() || !desc.makeContent.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -39,8 +41,14 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     Entry& entry = *made.Value();
     Result<void> copied = entry.id.TryAssign(desc.id);
     if (copied) {
-        copied =
-            entry.displayName.TryAssign(desc.displayName.IsEmpty() ? desc.id : desc.displayName);
+        auto resolved = ResolveLocalizedText(allocator_, desc.displayName, catalog_);
+        if (!resolved) {
+            Log::Error(LogEditorFramework, "Panel '{Panel}' name could not be resolved ({Error})",
+                       desc.id, ErrorCodeName(resolved.Error()));
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        entry.displayName = Move(resolved.Value());
     }
 
     if (copied) {

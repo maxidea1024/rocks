@@ -4,6 +4,7 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
@@ -17,6 +18,7 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
+#include <UiCore/StyleRegistry.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Rendering/EngineUiImages.h>
@@ -63,6 +65,8 @@ bool CheckShellStructure(const ShellContent& content, const ui::MenuBar* menu) n
         }
     };
     expect(menu != nullptr && menu->MenuCount() == ShellMenuCount, "main menu has the fixed menus");
+    expect(content.statusBar->GetStyleBrush().HasValue(),
+           "the status bar background comes from StrataStyle");
     expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(PartsPanelId),
            "the default panels are open");
     // 배치 오차를 받아 주는 거리(창 픽셀)다.
@@ -103,11 +107,61 @@ PanelLabelFactory MakeLabelFactory(Allocator& allocator, ui::FontText& font) noe
         });
 }
 
+// 셸 스타일 등록부와 그 안의 StrataStyle 집합이다(집합은 셸 수명 동안 SharedPtr로 쥔다 — 등록부의
+// FindSetRaw 주소는 다음 등록까지만 유효하다).
+struct ShellStyles {
+    SharedPtr<ui::StyleRegistry> registry;
+    SharedPtr<ui::StyleSet> strata;
+};
+
+// 셸 스타일 등록부를 만든다: 표준 집합 위에 StrataStyle(부모 EditorStyle)을 등록한다(16.13절).
+Result<ShellStyles> MakeShellStyles(Allocator& allocator) noexcept {
+    auto registry = ui::CreateStandardStyleRegistry(allocator);
+    if (!registry) {
+        return Result<ShellStyles>::Failure(registry.Error());
+    }
+
+    auto strata = SharedPtr<ui::StyleSet>::TryMake(allocator, allocator);
+    if (!strata) {
+        return Result<ShellStyles>::Failure(strata.Error());
+    }
+
+    Result<void> added = AddStrataStyles(*strata.Value());
+    if (added) {
+        added = registry.Value()->Register(StrataStyleName, strata.Value());
+    }
+
+    if (!added) {
+        return Result<ShellStyles>::Failure(added.Error());
+    }
+
+    return Result<ShellStyles>::Success({.registry = registry.Value(), .strata = strata.Value()});
+}
+
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
                  ui::FontText& font) noexcept {
     Allocator& allocator = *args.allocator;
     const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
+    // 셸 문자열 catalog다. 번역 catalog 파일·culture 설정은 SO10 후속이라 지금은 비어 원문이
+    // 보인다(16.13절).
+    const CatalogSnapshot catalog;
+    ShellTexts texts(allocator);
+    if (auto resolved = texts.Resolve(catalog); !resolved) {
+        Log::Error(LogEditorFramework, "The shell texts could not be resolved ({Error})",
+                   ErrorCodeName(resolved.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    auto styles = MakeShellStyles(allocator);
+    if (!styles) {
+        Log::Error(LogEditorFramework, "The shell styles could not be registered ({Error})",
+                   ErrorCodeName(styles.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    const ShellResources resources{
+        .texts = texts, .styles = *styles.Value().registry, .strata = *styles.Value().strata};
     ui::VectorImageAtlas icons(allocator, renderer);
     // 창 테두리·독·도구 부품이 엔진 공용 그림을 쓴다.
     if (auto registered = ui::RegisterEngineUiImages(icons); !registered) {
@@ -116,25 +170,34 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    auto content = BuildShellContent(allocator, makeLabel);
+    auto content = BuildShellContent(allocator, makeLabel, resources);
     if (!content) {
         Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
                    ErrorCodeName(content.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(독 영역 spawner가 등록 항목을 가리킨다 —
-    // 창·독 영역이 먼저 사라져야 한다).
-    PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, font));
+    // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(창 안 독 탭이 spawner로 등록 항목을 가리킨다 —
+    // 창이 먼저 사라져야 한다). 독 영역(content)은 등록부보다 오래 살지만 부술 때 spawner를
+    // 부르지 않는다.
+    PanelRegistry panels(allocator, *content.Value().area, catalog,
+                         MakeLabelFactory(allocator, font));
     ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
     windows.SetFrameStats(args.frameStats);
+    if (auto styled = windows.SetStyleRegistry(styles.Value().registry); !styled) {
+        Log::Error(LogEditorFramework, "The shell styles could not be set ({Error})",
+                   ErrorCodeName(styled.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    windows.SetAppStyle(StrataStyleName);
     // 주 메뉴는 창 조립 때 만들어진다(제목 막대 왼쪽). self-test가 검사하려고 붙잡는다.
     SharedPtr<ui::MenuBar> menu;
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
-        [&allocator, &panels, &makeLabel,
+        [&allocator, &panels, &makeLabel, &texts,
          &menu](ui::Application& app,
                 platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
-            auto built = BuildShellMenu(allocator, app, owner, panels, makeLabel);
+            auto built = BuildShellMenu(allocator, app, owner, panels, makeLabel, texts);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
@@ -181,7 +244,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = RegisterShellPanels(panels, makeLabel); !registered) {
+    if (auto registered = RegisterShellPanels(panels, makeLabel, resources); !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
 
