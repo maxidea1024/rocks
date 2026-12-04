@@ -1,0 +1,50 @@
+// Deferred GBuffer base pass다(머티리얼 셰이더 타입 GBufferVertex·GBufferPixel — Docs/Design/Renderer 7.2절·
+// 25.3절 RS2a, UE BasePassVertexShader.usf·BasePassPixelShader.usf의 GBuffer 출력). 정점 경로는
+// ForwardOpaqueVertex와 같다(위치 불변 — depth prepass와 Equal 깊이). 픽셀은 표면을 평가해 MRT0
+// SceneColor(RGBA16Float)에 emissive × pre-exposure를, MRT1–3에 GBuffer A·B·C(Deferred/GBufferEncoding.rsh)를
+// 쓴다. 직접광은 Deferred 조명 pass가 더한다(RS2b). 마스크면 늘 clip하고, PDO면 prepass와 같은 깊이를
+// 쓴다(Deferred 조명은 그 깊이에서 위치를 복원한다). 렌더 경로 집합에 Deferred가 있을 때만 컴파일한다
+// (25.2절).
+
+#define RENDER_PATH_DEFERRED 1
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+
+VertexInputVaryings GBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                  out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
+                  out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+                  ,
+                  out float depth : SV_Depth
+#endif
+) {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
+    // alpha는 0이다(Forward+와 같다 — SSS 분리용 확산 세기는 SSS 모델이 생길 때).
+    sceneColor = float4(surface.emissive * preExposure, 0.0);
+    // 법선은 양면 부호를 적용한 픽셀 노멀이다(UE GBuffer.WorldNormal = MaterialParameters.WorldNormal —
+    // Forward+ 조명과 같은 법선).
+    GBufferData data;
+    data.normal = inputs.pixelNormal;
+    data.baseColor = surface.baseColor;
+    data.metallic = surface.metallic;
+    data.specular = surface.specular;
+    data.roughness = surface.roughness;
+    data.ambientOcclusion = surface.ambientOcclusion;
+    data.shadingModel = surface.shadingModel;
+    data.perObjectData = 0.0;
+    const GBufferTargets targets = EncodeGBuffer(data);
+    gbufferA = targets.a;
+    gbufferB = targets.b;
+    gbufferC = targets.c;
+}

@@ -69,8 +69,8 @@ const shader::ShaderFormatFacts* FormatFacts(Span<const shader::ShaderFormatFact
 }
 
 // 엔진 기본 머티리얼 묶음이 형식 facts에서 완결인가(11.3절 EC3 — 머티리얼 셰이더 타입 전부(개발
-// 전용 제외, 요구 기능을 형식이 갖춘 것) × 머티리얼 정점 입력 전부(usedWithMaterials — 개정 63)).
-// 빠진 조합은 영어 Log로 남긴다.
+// 전용 제외, 형식에서 쓰이는 것 — 요구 기능·렌더 경로, ShaderTypeAvailableInFormat) × 머티리얼 정점
+// 입력 전부(usedWithMaterials — 개정 63)). 빠진 조합은 영어 Log로 남긴다.
 Result<bool> DefaultMaterialComplete(Allocator& allocator,
                                      const shader::ShaderTypeRegistry& shaderTypes,
                                      const shader::ShaderFormatFacts& facts,
@@ -87,7 +87,7 @@ Result<bool> DefaultMaterialComplete(Allocator& allocator,
     for (const shader::ShaderTypeDesc* type : shaderTypes.Types()) {
         if ((type->flags & shader::ShaderTypeMaterialShader) == 0 ||
             (type->flags & shader::ShaderTypeDevelopmentOnly) != 0 ||
-            (type->requiredFeatures & ~facts.features) != 0) {
+            !shader::ShaderTypeAvailableInFormat(*type, facts)) {
             continue;
         }
 
@@ -372,6 +372,17 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
     const bool includeDevelopment =
         request.settings != nullptr && request.settings->cookDevelopmentShaders;
+    // 쿠킹 렌더 경로(Renderer 25.2절 — 셰이더 라이브러리 단계가 형식 사실에 싣는 값과 같다)다. job
+    // 셈·엔진 기본 머티리얼 완결 검사가 경로 밖 타입을 보지 않는다. 설정 읽기가 이미 검사했다.
+    uint32 renderPaths = shader::ShaderRenderPathForwardPlus;
+    if (request.settings != nullptr) {
+        uint32 failedIndex = 0;
+        if (!CookRenderPathBits(*request.settings, renderPaths, failedIndex)) {
+            Log::Error(LogMaterialCook, "Cook settings renderPaths[{Index}] is invalid",
+                       failedIndex);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
     JobCounter counter(allocator);
     // 머티리얼 하나의 넘길 묶음이다(셈과 상한 대조 뒤에 넘긴다 — 값은 Record·allInputs가 쥔다).
     Array<shader::MaterialShaderBundle> pending(allocator);
@@ -533,7 +544,14 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
 
             for (const String& format : list->formats) {
                 counter.BeginFormat();
-                const shader::ShaderFormatFacts* facts = FormatFacts(formats_, format.View());
+                const shader::ShaderFormatFacts* listed = FormatFacts(formats_, format.View());
+                shader::ShaderFormatFacts cookFacts;
+                if (listed != nullptr) {
+                    cookFacts = *listed;
+                    cookFacts.renderPaths = renderPaths;
+                }
+
+                const shader::ShaderFormatFacts* facts = listed != nullptr ? &cookFacts : nullptr;
                 bool found = false;
                 for (const MaterialShaderBundleEntry& entry : record->entries) {
                     if (!(entry.formatId.View() == format.View())) {

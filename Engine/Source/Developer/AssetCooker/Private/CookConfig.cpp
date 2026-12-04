@@ -8,6 +8,7 @@
 #include <Core/FileError.h>
 #include <Object/AssetId.h>
 #include <Object/TypeRegistry.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <TargetProfiles/TargetProfile.generated.h>
 
 namespace rocks {
@@ -237,6 +238,13 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
         }
     }
 
+    uint32 renderPathBits = 0;
+    uint32 renderPathFailure = 0;
+    if (!CookRenderPathBits(out, renderPathBits, renderPathFailure)) {
+        return Fail(failure, CookConfigFile::CookSettings, CookConfigField::RenderPaths,
+                    ErrorCode::InvalidArgument, renderPathFailure);
+    }
+
     for (usize index = 0; index < out.primaryAssets.Size(); ++index) {
         const PrimaryAssetRule& rule = out.primaryAssets[index];
         const StringView name = rule.type.View();
@@ -277,6 +285,37 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
     }
 
     return Result<void>::Success();
+}
+
+bool CookRenderPathBits(const CookSettings& settings, uint32& bits, uint32& failedIndex) noexcept {
+    struct NamedPath {
+        StringView name;
+        uint32 bit;
+    };
+    const NamedPath paths[] = {{"ForwardPlus", shader::ShaderRenderPathForwardPlus},
+                               {"Deferred", shader::ShaderRenderPathDeferred}};
+    bits = 0;
+    for (usize index = 0; index < settings.renderPaths.Size(); ++index) {
+        uint32 bit = 0;
+        for (const NamedPath& path : paths) {
+            if (settings.renderPaths[index].View() == path.name) {
+                bit = path.bit;
+            }
+        }
+
+        if (bit == 0 || (bits & bit) != 0) {
+            failedIndex = static_cast<uint32>(index);
+            return false;
+        }
+
+        bits |= bit;
+    }
+
+    if (bits == 0) {
+        bits = shader::ShaderRenderPathForwardPlus;
+    }
+
+    return true;
 }
 
 Result<ContentHash> HashTargetProfile(const CookConfigContext& context,

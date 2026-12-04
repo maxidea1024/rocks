@@ -59,7 +59,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterInterface(const TypeSchema& 
         schema.baseType == schema.id || (schema.flags & ~KnownInterfaceFlags) != 0 ||
         schema.fields.Size() != 0 || schema.subobjects.Size() != 0 ||
         schema.interfaces.Size() != 0 || schema.editorOnlyFieldIds.Size() != 0 ||
-        schema.withinType != TypeId{} || ops.nativeType == nullptr ||
+        schema.withinType != TypeId{} || schema.editor != nullptr || ops.nativeType == nullptr ||
         hasBase != (ops.nativeBaseType != nullptr)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }

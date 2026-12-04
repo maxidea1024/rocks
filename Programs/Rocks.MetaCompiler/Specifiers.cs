@@ -90,6 +90,9 @@ internal sealed record PropertySpec(bool Transient, bool ReadOnly, string Catego
 
     public string ToolName { get; init; } = "";
 
+    // 편집 메타데이터 지정자다(Docs/Design/EditorMetadata 2장 — 노출·편집 위치·도움말·표시 플래그·숫자 범위·단위·배열 제목·표시 순서).
+    public FieldEditorSpec Editor { get; init; } = FieldEditorSpec.None;
+
     public uint MaxElements { get; init; }
 
     // 에셋 bundle 이름 목록 AssetBundles="a,b"(Docs/Design/AssetSystem 10.2절 A4e2a — UE meta=(AssetBundles=…))의 정규 텍스트다
@@ -206,7 +209,8 @@ internal static class Specifiers
 {
     // 값은 문자열(Text)·정수(Number)·묶음(Group — `Settings(Branch="…", Section="…")`처럼 괄호 안의 지정자 목록) 중 하나다. 묶음은
     // 받는 지정자(STRUCT Settings)만 쓰고, 그 밖의 자리에서는 Text·Number가 없어 모르는 값으로 거부된다.
-    private sealed record Value(string? Text, uint? Number, Dictionary<string, Value?>? Group = null);
+    // Number는 1–2³¹−1 정수 값(MaxElements·Version), Literal은 모든 숫자 토큰의 원문(편집 한정자 Min·Max 등 — 부호·0·소수·지수)이다.
+    private sealed record Value(string? Text, uint? Number, Dictionary<string, Value?>? Group = null, string? Literal = null);
 
     public static ClassSpec Class(string text, string symbol)
     {
@@ -366,12 +370,34 @@ internal static class Specifiers
                 "ScriptReadOnly" or "ScriptWritable" or "ScriptAssignable" or "Notify" or "Subobject" or "Root" or "LazyLoad";
             bool label = key is "Category" or "DisplayName" or "Name" or "ConsoleName" or "AssetBundles" or "ScriptName" or "Params" or "AttachParent" or "Apply" or "Getter";
             bool number = key is "MaxElements";
-            if ((!flag && !label && !number) || (flag && value is not null) || (label && value?.Text is null) ||
-                (number && value?.Number is null))
+            // 편집 메타데이터 지정자(Docs/Design/EditorMetadata 2장)는 값 모양만 여기서 본다(규칙은 EditorSpecifiers·SchemaValidator.Editor).
+            bool editorFlag = EditorSpecifiers.IsFlagKey(key);
+            bool editorText = EditorSpecifiers.IsTextKey(key);
+            bool editorNumber = EditorSpecifiers.NumberKeys.Contains(key);
+            if ((!flag && !label && !number && !editorFlag && !editorText && !editorNumber) || ((flag || editorFlag) && value is not null) ||
+                ((label || editorText) && value?.Text is null) || (number && value?.Number is null) || (editorNumber && value?.Literal is null))
             {
                 throw new MetadataException($"{symbol}: unsupported PROPERTY specifier/value {key}");
             }
         }
+
+        // 표시 문자열 규칙(EditorMetadata 1.2절 — 하위 호환 없이 좁혔다): 범주 경로 문법, 표시 이름은 비어 있지 않고 제어 문자 없음·128 byte 이하.
+        if (values.GetValueOrDefault("Category")?.Text is string categoryText && (categoryText.Length == 0 || !EditorSpecifiers.IsCategoryPath(categoryText)))
+        {
+            throw new MetadataException($"{symbol}: Category must be a category path (segments separated by '|', no empty segment, no leading or trailing space, at most {EditorSpecifiers.MaxCategoryDepth} segments)", "RMC3405",
+                "Write Category = \"A|B\" (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (d)).");
+        }
+
+        if (values.GetValueOrDefault("DisplayName")?.Text is string displayText &&
+            (displayText.Length == 0 || !EditorSpecifiers.IsDisplayText(displayText, EditorSpecifiers.MaxDisplayNameBytes, allowNewline: false)))
+        {
+            throw new MetadataException($"{symbol}: DisplayName must be non-empty UTF-8 text without control characters and at most {EditorSpecifiers.MaxDisplayNameBytes} bytes", "RMC3404");
+        }
+
+        FieldEditorSpec editor = EditorSpecifiers.ParseField(
+            values.Where(pair => EditorSpecifiers.IsTextKey(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value?.Text),
+            values.Where(pair => EditorSpecifiers.NumberKeys.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value?.Literal),
+            values.Keys.Where(EditorSpecifiers.IsFlagKey).ToHashSet(StringComparer.Ordinal), symbol);
 
         string toolName = values.GetValueOrDefault("Name")?.Text ?? "";
         if (values.ContainsKey("Name") && !IsAsciiIdentifier(toolName))
@@ -475,6 +501,7 @@ internal static class Specifiers
         return new(values.ContainsKey("Transient"), values.ContainsKey("ReadOnly") || subobject,
             values.GetValueOrDefault("Category")?.Text ?? "", values.GetValueOrDefault("DisplayName")?.Text ?? "")
         {
+            Editor = editor,
             Subobject = subobject,
             SubobjectRoot = values.ContainsKey("Root"),
             AttachParent = attachParent,
@@ -805,9 +832,10 @@ internal static class Specifiers
             {
                 ++cursor;
                 Space();
-                if (cursor < text.Length && char.IsAsciiDigit(text[cursor]))
+                if (cursor < text.Length && (char.IsAsciiDigit(text[cursor]) || text[cursor] == '-'))
                 {
-                    value = new(null, Number(ref cursor));
+                    string literal = NumberToken(ref cursor);
+                    value = new(null, CountValue(literal), null, literal);
                 }
                 else if (cursor < text.Length && text[cursor] == '"')
                 {
@@ -815,7 +843,7 @@ internal static class Specifiers
                 }
                 else
                 {
-                    throw new MetadataException($"{symbol}: specifier values must be quoted strings or unsigned decimal integers");
+                    throw new MetadataException($"{symbol}: specifier values must be quoted strings or decimal numbers");
                 }
 
                 Space();
@@ -889,24 +917,28 @@ internal static class Specifiers
             throw new MetadataException($"{symbol}: unterminated specifier group");
         }
 
-        // 부호 없는 10진 정수: 앞자리 0 금지, 1–2³¹−1.
-        uint Number(ref int position)
+        // 숫자 토큰(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? — EditorMetadata 2.3절)을 읽는다. 뒤에 글자·밑줄·점이 붙으면 문법 오류다.
+        string NumberToken(ref int position)
         {
             int begin = position;
-            while (position < text.Length && char.IsAsciiDigit(text[position]))
+            while (position < text.Length && (char.IsAsciiDigit(text[position]) || text[position] is '-' or '+' or '.' or 'e' or 'E'))
             {
                 ++position;
             }
 
-            string digits = text[begin..position];
-            if (digits[0] == '0' || digits.Length > 10 || !uint.TryParse(digits, out uint number) || number > int.MaxValue ||
-                (position < text.Length && (char.IsAsciiLetter(text[position]) || text[position] is '_' or '.')))
+            string token = text[begin..position];
+            if (!EditorSpecifiers.IsNumberToken(token) || (position < text.Length && (char.IsAsciiLetter(text[position]) || text[position] == '_')))
             {
-                throw new MetadataException($"{symbol}: integer specifier values must be decimal 1..2147483647 without leading zeros");
+                throw new MetadataException($"{symbol}: invalid number specifier value {token}");
             }
 
-            return number;
+            return token;
         }
+
+        // 개수 값(1–2³¹−1, 앞자리 0 없는 정수)이면 그 값, 아니면 null이다(개수 지정자는 null을 거부한다).
+        static uint? CountValue(string token) =>
+            EditorSpecifiers.IsIntegerToken(token) && token[0] != '-' && token != "0" && token.Length <= 10 && uint.TryParse(token, out uint number) &&
+            number <= int.MaxValue ? number : null;
 
         string Quoted(ref int position)
         {

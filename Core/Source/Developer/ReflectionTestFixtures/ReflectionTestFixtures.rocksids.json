@@ -1665,6 +1665,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaEntry::rank",
+      "id": "eb7c420fb7db4ffe992f75247acbf12b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaEntry::weight",
+      "id": "686ec949a1c94290ae334af6bbdec87a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::bytes",
+      "id": "416cfa8bc65c471d9d636fb653b5ef7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::delay",
+      "id": "4e00bbf26bb7400ea8d01b007085d0ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::entries",
+      "id": "be4695d272b7498d8d1f746f70755a19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::hidden",
+      "id": "58191a6f37b143999b5857f713d76150",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::note",
+      "id": "072019610ea8405eaaf651f534660ff9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::offset",
+      "id": "5c8436a73d5544c9896d96e322060456",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::ratio",
+      "id": "b13cb8153510452aab5246384603db06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EnumFields::bias",
       "id": "143574e2d2e246afb4434737709cc37b",
       "aliases": [],
@@ -6114,6 +6177,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::EditTargetChild",
       "id": "b766a47b31f54861a4201d157186e0e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaEntry",
+      "id": "c2663a24992b443aac9142858008a597",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaHolder",
+      "id": "36cba16043144952ae95c205cb841009",
       "aliases": [],
       "retired": false
     },

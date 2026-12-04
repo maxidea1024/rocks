@@ -27,7 +27,7 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | UX5b1 | Rocks | Substrate 모드·출력·설정(8.8절 8번 1–5 — 모드 판정, 개별 핀 FrontMaterial → `Output.Surface`, 잇는 칸 표, 뿌리, ShadingModel 무시, `InactiveMaterialPin`) | UX5a, UX4b1b2, UXR17 |
 | UX5b2 | Rocks | Substrate 나머지(8.8절 9번 — 속성 집합 FrontMaterial `SetAttributes` 삽입, 핀 별칭, `bUseSSSDiffusion`, 한도 경고 `SubstrateLimitExceeded`, Toon·Decal 시험) | UX5b1 |
 | UX6a | UE | 굽기(8.9절 1·2번 — `-BakeMaterials`·`-BakeSize`, `FRocksMaterialBaker`, `data.baked`, `environment`, 자기 시험 `RocksExport.MaterialBaking`, Rocks 리더 구조 검사). **명세**(2026-11-27, 8.9절). **구현**(2026-11-27 — 8.9절 9번) | UX4a |
-| UX6b | Rocks | 굽기 대체(8.9절 3–8번 — 결과 2번 구운 표면 그래프·보조 출력 텍스처·경로 충돌 계획 검사, 결과 3번 `MaterialSample` 그래프, 결과 태그, 인스턴스, 재임포트) | UX6a, UX4b2, UX2b, UXR15 |
+| UX6b | Rocks | 굽기 대체(8.9절 10번 — UX6b1 결과 3번·태그, UX6b2 결과 2번, UX6b3 재임포트 결과 변화; 8.9절 3–8번 — 결과 2번 구운 표면 그래프·보조 출력 텍스처·경로 충돌 계획 검사, 결과 3번 `MaterialSample` 그래프, 결과 태그, 인스턴스, 재임포트) | UX6a, UX4b2, UX2b, UXR15 |
 | UX7a | UE | 스켈레톤·스킨 메시 추출(6절 — 본 계층·커브, 스킨 가중치·morph, 생성 LOD 복원). Rocks 리더 왕복과 MA4a 스켈레톤 검증·병합 판정, MA5a 스킨 빌드로 확인한다. **구현**(2026-11-22, 6.3절) | UX3a |
 | UX7a2 | UE | 스킨 메시 머티리얼 슬롯 `data.materials`(6.3절 13번 — transient `Materials`), 자기 시험, golden 다시 내보내기 | UX7a |
 | UX7b1 | Rocks | 스켈레톤·스킨 메시 순수 변환(6.4절 1–7번 — `ExchangeSkeleton`·`ExchangeSkeletalMesh`, 설정 행 `EnumMap`, 공용 `ExchangeMeshCommon`) | UX7a2, UX3b, MA4b–MA5 |
