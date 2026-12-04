@@ -30,8 +30,8 @@ namespace rocks::soundgraph {
 
 // 문서가 쓰는 SoundClip 에셋 id 집합(id 순, 중복 없음, 0 제외)을 out에 채운다(out은 먼저 비운다).
 // Clip 값은 입력 기본값(SoundPinValue.clipAsset)과 Clip 입력 노드 기본값
-// (SoundGraphInputProperties.clipAsset)이다. 다른 schema의 Record는 보지 않는다. 오류: Record
-// 손상(그 Record의 오류), 할당 실패.
+// (SoundGraphInputProperties.clipAsset), Clip 변수 처음 값(SoundVariableProperties.clipAsset)이다.
+// 다른 schema의 Record는 보지 않는다. 오류: Record 손상(그 Record의 오류), 할당 실패.
 ROCKS_SOUNDGRAPHTOOLS_API Result<void>
 CollectSoundGraphClipIds(const nodegraph::GraphDocument& document, Allocator& allocator,
                          Array<Guid>& out) noexcept;

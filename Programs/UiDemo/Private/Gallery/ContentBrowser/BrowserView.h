@@ -64,15 +64,18 @@ public:
     TreeView* FolderTree() const noexcept;
     // 지금 보이는 자산 보기(타일이면 TileView, 목록이면 ListView)다.
     ListView* AssetView() const noexcept;
-    // OS 파일 끌기 강조다(Docs/Design/UiToolkit 36장 — 후보: 끄는 중 받을 수 있음, over: 지금
-    // 위에 있음). 지금 보기 방식(타일·목록)의 판만 강조한다. SetOsFileDragOver(x)는 둘 다 x다.
-    void SetOsFileDragOver(bool over) noexcept;
-    void SetOsFileDragState(bool candidate, bool over) noexcept;
-    bool IsOsFileDragCandidate() const noexcept;
-    bool IsOsFileDragOver() const noexcept;
-    // 창 좌표 window·맞은 요소 hit 아래의 폴더 행 id다(자산 보기 폴더 또는 폴더 트리 — 루트 제외).
-    // 폴더 행이 아니면 BrowserNoItem(놓으면 지금 폴더로 간다).
-    uint32 OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept;
+    // 지금 보기 방식(타일·목록) 자산 판이 그리는 OS 파일 드롭 표시다(Docs/Design/UiToolkit 36.10절
+    // — 시험용).
+    DropHintState AssetDropHint() const noexcept;
+    // 폴더 행(자산 보기 폴더 카드·목록 행, 트리 폴더 행)의 OS 파일 끌기 응답이다(36.2.2·36.10절 DT3
+    // — 행이 OnDragOver·OnDragLeave·OnDrop에서 부른다). id가 폴더(가상 루트 제외)이고 inside면 그
+    // 폴더를 놓을 곳으로 강조하고 Accept, 아니면 그 행의 강조를 지우고 Unhandled다(자산 판이 지금
+    // 폴더로 받는다). OS 파일이 아니면 Unhandled다.
+    DragOverReply OsFileDragOverFolder(const DragEvent& event, uint32 id, bool tree,
+                                       bool inside) noexcept;
+    void OsFileDragLeaveFolder(uint32 id, bool tree) noexcept;
+    // 행에 놓았다 — 위 판정이 받는 자리면 그 폴더에 파일을 더한다(처리했으면 참).
+    bool OsFileDropOnFolder(const DragEvent& event, uint32 id, bool tree, bool inside) noexcept;
     // 지금 강조한 놓을 폴더 id다(없으면 BrowserNoItem).
     uint32 OsFileDropFolder() const noexcept;
     // 행 key가 놓을 폴더로 강조 중인가(tree: 폴더 트리 행인가 — 같은 폴더가 두 곳에 보인다).

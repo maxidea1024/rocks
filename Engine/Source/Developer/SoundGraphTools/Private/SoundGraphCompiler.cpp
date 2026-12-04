@@ -26,6 +26,8 @@ struct CompileNode {
     uint32 builderNode = NoSoundSlot;
     // 그래프 입력 번호(OnPlay·StartTime·Input)다.
     uint32 graphInput = NoSoundSlot;
+    // 변수 번호(Get·Set·Get Delayed — variables_ 안)다.
+    uint32 variable = NoSoundSlot;
     // 들어오는 간선 구간(incoming_ 안)이다.
     uint32 firstEdge = 0;
     uint32 edgeCount = 0;
@@ -42,6 +44,79 @@ struct CompileLink {
     uint32 from = 0;
     uint32 to = 0;
 };
+
+// 핀에 이을 값의 출처다(빌더 노드 출력·그래프 입력·고정 값 — 변수 Get은 Set 값의 출처로 바뀐다).
+enum class ValueSourceKind : uint8 {
+    Literal,
+    Node,
+    Input
+};
+
+struct ValueSource {
+    ValueSourceKind kind = ValueSourceKind::Literal;
+    SoundPinType type = SoundPinType::Float;
+    uint32 builderNode = NoSoundSlot;
+    uint32 pin = 0;
+    uint32 graphInput = NoSoundSlot;
+    // Literal 값이다(Audio·Trigger는 무음·trigger 없음 — 잇지 않는다).
+    SoundValue value;
+};
+
+enum class VariableResolve : uint8 {
+    Pending,
+    Resolving,
+    Resolved,
+    Failed
+};
+
+// 이름으로 묶은 변수 하나다(3.57.28절).
+struct CompileVariable {
+    Name name;
+    SoundPinType type = SoundPinType::Float;
+    SoundValue initial;
+    uint32 setNode = NoCompileNode;
+    VariableResolve resolve = VariableResolve::Pending;
+    // 이 블록의 변수 값 출처다(Set 입력의 출처, Set 기본값, 없으면 처음 값).
+    ValueSource source;
+    // Get Delayed가 쓰는 store·delayed 빌더 노드와 그것을 만든 Get Delayed다.
+    uint32 storeNode = NoSoundSlot;
+    uint32 delayedNode = NoSoundSlot;
+    uint32 delayedOrigin = NoCompileNode;
+};
+
+// 속성·핀 값 Record의 값 칸을 읽은 결과다.
+enum class ValueRead : uint8 {
+    Read,
+    Invalid,
+    // Clip이 clip 표에 없어 진단을 남겼다.
+    Reported
+};
+
+bool IsVariableRole(SoundDocumentRole role) noexcept {
+    return role == SoundDocumentRole::VariableGet || role == SoundDocumentRole::VariableSet ||
+           role == SoundDocumentRole::VariableGetDelayed;
+}
+
+bool HasLiteralValue(SoundPinType type) noexcept {
+    return type != SoundPinType::Audio && type != SoundPinType::Trigger;
+}
+
+// 같은 변수의 처음 값이 같은가(타입이 쓰는 칸만).
+bool SameVariableValue(const SoundValue& left, const SoundValue& right) noexcept {
+    switch (left.type) {
+    case SoundPinType::Float:
+        return left.floatValue == right.floatValue;
+    case SoundPinType::Int:
+    case SoundPinType::Clip:
+        return left.intValue == right.intValue;
+    case SoundPinType::Bool:
+        return left.boolValue == right.boolValue;
+    case SoundPinType::Time:
+        return left.timeValue == right.timeValue;
+    default:
+        return true;
+    }
+}
 
 // 그래프 입력 노드가 내는 값의 타입이다.
 SoundPinType InterfaceType(const SoundDocumentNodeType& type) noexcept {
@@ -119,7 +194,8 @@ public:
                           nodegraph::GraphDiagnosticList& diagnostics) noexcept
         : input_(input), allocator_(allocator), diagnostics_(diagnostics), flat_(allocator),
           owners_(allocator), nodes_(allocator), order_(allocator), incoming_(allocator),
-          links_(allocator), builder_(allocator), builderOrigins_(allocator) {
+          links_(allocator), variables_(allocator), builder_(allocator),
+          builderOrigins_(allocator) {
     }
 
     Result<SharedPtr<const SoundGraphProgram>> Run() noexcept;
@@ -137,6 +213,23 @@ private:
     uint32 IndexOf(Guid id) const noexcept;
     Result<void> ClassifyNodes() noexcept;
     Result<void> ReadConstant(uint32 index) noexcept;
+    Result<void> ReadDelayProperties(uint32 index) noexcept;
+    Result<void> ReadVariable(uint32 index) noexcept;
+    Result<ValueRead> ReadValueFields(nodegraph::NodePropertyReader& reader, SoundPinType type,
+                                      uint32 index, Name pin, SoundValue& out) noexcept;
+    Result<bool> ReadPinDefault(uint32 index, Name key, SoundPinType type,
+                                SoundValue& out) noexcept;
+    Result<bool> SourceOf(const PinSource& source, ValueSource& out) noexcept;
+    Result<bool> ResolveVariable(uint32 variable) noexcept;
+    Result<bool> ConvertSource(uint32 origin, Name pin, ValueSource& source,
+                               SoundPinType to) noexcept;
+    Result<void> FeedSource(uint32 origin, const ValueSource& source, uint32 toNode,
+                            uint32 toPin) noexcept;
+    Result<void> ConnectResolved(uint32 origin, Name pin, const ValueSource& source, uint32 toNode,
+                                 uint32 toPin, SoundPinType toType) noexcept;
+    Result<void> AddVariableDelayed(uint32 index) noexcept;
+    Result<void> ConnectVariables() noexcept;
+    Result<bool> Diagnosed(Result<void> reported) noexcept;
     const nodegraph::GraphEdge* FindIncoming(uint32 node, Name pin) const noexcept;
     PinSource Trace(const nodegraph::GraphEdge& edge) const noexcept;
     Result<void> Prune() noexcept;
@@ -169,6 +262,7 @@ private:
     // 노드마다 들어오는 간선(노드 색인 순 구간)이다.
     Array<const nodegraph::GraphEdge*> incoming_;
     Array<CompileLink> links_;
+    Array<CompileVariable> variables_;
     SoundGraphBuilder builder_;
     // 빌더 노드 번호 → 문서 노드 색인(변환 노드는 받는 노드)이다.
     Array<uint32> builderOrigins_;
@@ -362,6 +456,168 @@ Result<void> SoundGraphCompilation::ReadConstant(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
+// Delay 속성(최대 지연 초)을 설정 floats[0]에 둔다(런타임이 [0.001, 1000]으로 자른다).
+Result<void> SoundGraphCompilation::ReadDelayProperties(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
+                                            GeneratedType<SoundDelayProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The delay node properties cannot be read");
+    }
+
+    auto value = reader.Value().ReadFloat("maxDelayTime", SoundDelayProperties{}.maxDelayTime);
+    if (!value) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The delay node properties cannot be read");
+    }
+
+    node.settings.floats[0] = value.Value();
+    return Result<void>::Success();
+}
+
+Result<bool> SoundGraphCompilation::Diagnosed(Result<void> reported) noexcept {
+    return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+}
+
+// 값 칸(floatValue·intValue·boolValue·timeValue·clipAsset — SoundPinValue·
+// SoundGraphInputProperties·SoundVariableProperties 공통)을 type대로 읽는다. Audio·Trigger는 값이
+// 없다(Read), String·배열은 아직 없다(Invalid).
+Result<ValueRead> SoundGraphCompilation::ReadValueFields(nodegraph::NodePropertyReader& reader,
+                                                         SoundPinType type, uint32 index, Name pin,
+                                                         SoundValue& out) noexcept {
+    out = SoundValue::Of(type);
+    bool ok = true;
+    switch (type) {
+    case SoundPinType::Float: {
+        auto read = reader.ReadFloat("floatValue", 0.0f);
+        ok = static_cast<bool>(read);
+        out.floatValue = ok ? read.Value() : 0.0f;
+        break;
+    }
+    case SoundPinType::Int: {
+        auto read = reader.ReadInteger("intValue", 0);
+        ok = read && read.Value() >= NumericLimits<int32>::Min() &&
+             read.Value() <= NumericLimits<int32>::Max();
+        out.intValue = ok ? static_cast<int32>(read.Value()) : 0;
+        break;
+    }
+    case SoundPinType::Bool: {
+        auto read = reader.ReadBool("boolValue", false);
+        ok = static_cast<bool>(read);
+        out.boolValue = ok && read.Value();
+        break;
+    }
+    case SoundPinType::Time: {
+        auto read = reader.ReadDouble("timeValue", 0.0);
+        ok = static_cast<bool>(read);
+        out.timeValue = ok ? read.Value() : 0.0;
+        break;
+    }
+    case SoundPinType::Clip: {
+        auto read = reader.ReadGuid("clipAsset", Guid{});
+        ok = static_cast<bool>(read);
+        if (ok) {
+            auto clip = ReadClip(index, pin, read.Value(), out);
+            if (!clip) {
+                return Result<ValueRead>::Failure(clip.Error());
+            }
+
+            if (!clip.Value()) {
+                return Result<ValueRead>::Success(ValueRead::Reported);
+            }
+        }
+
+        break;
+    }
+    case SoundPinType::Audio:
+    case SoundPinType::Trigger:
+        break;
+    default:
+        ok = false;
+        break;
+    }
+
+    return Result<ValueRead>::Success(ok ? ValueRead::Read : ValueRead::Invalid);
+}
+
+// 변수 노드 속성을 읽어 이름으로 묶는다. 같은 이름은 타입·처음 값이 같아야 하고 Set은 하나다(UE).
+Result<void> SoundGraphCompilation::ReadVariable(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    const SoundPinType type = node.document->valueType;
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
+                                            GeneratedType<SoundVariableProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The variable node properties cannot be read");
+    }
+
+    auto text = reader.Value().ReadText("name");
+    SoundValue initial;
+    auto read = ReadValueFields(reader.Value(), type, index, Name(), initial);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (read.Value() == ValueRead::Reported) {
+        return Result<void>::Success();
+    }
+
+    if (!text || read.Value() == ValueRead::Invalid) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The variable node properties cannot be read");
+    }
+
+    if (text.Value().IsEmpty()) {
+        return Report(SoundGraphDiagnosticCode::VariableEmptyName, index, Name(),
+                      "The variable has no name");
+    }
+
+    auto name = input_.names.TryIntern(text.Value());
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    uint32 found = NoSoundSlot;
+    for (uint32 variable = 0; variable < variables_.Size(); ++variable) {
+        found = variables_[variable].name == name.Value() ? variable : found;
+    }
+
+    if (found == NoSoundSlot) {
+        CompileVariable added;
+        added.name = name.Value();
+        added.type = type;
+        added.initial = initial;
+        if (!variables_.TryPushBack(added)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        found = static_cast<uint32>(variables_.Size() - 1);
+    } else if (variables_[found].type != type ||
+               !SameVariableValue(variables_[found].initial, initial)) {
+        return Report(SoundGraphDiagnosticCode::VariableMismatch, index, Name(),
+                      "Another node of this variable has a different type or initial value");
+    }
+
+    node.variable = found;
+    if (node.document->role == SoundDocumentRole::VariableSet) {
+        if (variables_[found].setNode != NoCompileNode) {
+            return Report(SoundGraphDiagnosticCode::VariableMultipleSet, index, Name(),
+                          "The variable already has a set node");
+        }
+
+        variables_[found].setNode = index;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
     uint32 outputs = 0;
     for (uint32 position = 0; position < order_.Size(); ++position) {
@@ -407,6 +663,28 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
             continue;
         }
 
+        if (IsVariableRole(role)) {
+            if (auto read = ReadVariable(index); !read) {
+                return read;
+            }
+
+            if (role == SoundDocumentRole::VariableGetDelayed) {
+                // 같은 변수의 Get Delayed는 한 delayed 노드를 함께 쓴다(출력 핀 찾기용 설명).
+                node.runtime = FindSoundNodeType(SoundVariableDelayedRuntimeId);
+                node.settings.ints[0] = static_cast<int32>(node.document->valueType);
+                if (node.runtime == nullptr) {
+                    if (auto reported =
+                            Report(SoundGraphDiagnosticCode::InvalidSettings, index, Name(),
+                                   "The runtime node type is missing from this build");
+                        !reported) {
+                        return reported;
+                    }
+                }
+            }
+
+            continue;
+        }
+
         if (role != SoundDocumentRole::Runtime && role != SoundDocumentRole::Constant) {
             continue;
         }
@@ -425,6 +703,10 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
 
         if (role == SoundDocumentRole::Constant) {
             if (auto read = ReadConstant(index); !read) {
+                return read;
+            }
+        } else if (node.document->properties == SoundDocumentProperties::Delay) {
+            if (auto read = ReadDelayProperties(index); !read) {
                 return read;
             }
         }
@@ -478,6 +760,19 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
                 !links_.TryPushBack(CompileLink{source.node, index})) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
+        }
+    }
+
+    // 변수: Set → 같은 변수의 Get·Get Delayed(값이 Set 출처를 따른다 — 3.57.28절).
+    for (uint32 index = 0; index < nodes_.Size(); ++index) {
+        const CompileNode& node = nodes_[index];
+        if (node.variable == NoSoundSlot || node.document->role == SoundDocumentRole::VariableSet) {
+            continue;
+        }
+
+        const uint32 set = variables_[node.variable].setNode;
+        if (set != NoCompileNode && !links_.TryPushBack(CompileLink{set, index})) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
@@ -589,55 +884,17 @@ Result<void> SoundGraphCompilation::AddGraphInput(uint32 index) noexcept {
     }
 
     auto name = reader.Value().ReadText("name");
-    SoundValue value = SoundValue::Of(document.valueType);
-    bool ok = static_cast<bool>(name);
-    switch (document.valueType) {
-    case SoundPinType::Float: {
-        auto read = reader.Value().ReadFloat("floatValue", 0.0f);
-        ok = ok && read;
-        value.floatValue = read ? read.Value() : 0.0f;
-        break;
-    }
-    case SoundPinType::Int: {
-        auto read = reader.Value().ReadInteger("intValue", 0);
-        ok = ok && read && read.Value() >= NumericLimits<int32>::Min() &&
-             read.Value() <= NumericLimits<int32>::Max();
-        value.intValue = ok ? static_cast<int32>(read.Value()) : 0;
-        break;
-    }
-    case SoundPinType::Bool: {
-        auto read = reader.Value().ReadBool("boolValue", false);
-        ok = ok && read;
-        value.boolValue = read && read.Value();
-        break;
-    }
-    case SoundPinType::Time: {
-        auto read = reader.Value().ReadDouble("timeValue", 0.0);
-        ok = ok && read;
-        value.timeValue = read ? read.Value() : 0.0;
-        break;
-    }
-    case SoundPinType::Clip: {
-        auto read = reader.Value().ReadGuid("clipAsset", Guid{});
-        ok = ok && read;
-        if (ok) {
-            auto clip = ReadClip(index, Name(), read.Value(), value);
-            if (!clip) {
-                return Result<void>::Failure(clip.Error());
-            }
-
-            if (!clip.Value()) {
-                return Result<void>::Success();
-            }
-        }
-
-        break;
-    }
-    default:
-        break;
+    SoundValue value;
+    auto read = ReadValueFields(reader.Value(), document.valueType, index, Name(), value);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
     }
 
-    if (!ok) {
+    if (read.Value() == ValueRead::Reported) {
+        return Result<void>::Success();
+    }
+
+    if (!name || read.Value() == ValueRead::Invalid) {
         return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
                       "The graph input properties cannot be read");
     }
@@ -713,86 +970,325 @@ Result<bool> SoundGraphCompilation::FindOutputPin(uint32 index, Name pin, uint32
     return Result<bool>::Success(false);
 }
 
+// 출처 노드 핀의 값 출처다(false = 앞에서 진단한 노드거나 지금 진단함). 변수 Get은 그 변수의 이
+// 블록 값 출처(Set 입력의 출처·Set 기본값·처음 값)로 바뀐다.
+Result<bool> SoundGraphCompilation::SourceOf(const PinSource& source, ValueSource& out) noexcept {
+    const CompileNode& from = nodes_[source.node];
+    if (from.document == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    if (from.document->role == SoundDocumentRole::VariableGet) {
+        if (from.variable == NoSoundSlot) {
+            return Result<bool>::Success(false);
+        }
+
+        auto key = PinKey(SoundVariableValuePinName);
+        if (!key) {
+            return Result<bool>::Failure(key.Error());
+        }
+
+        if (!(key.Value() == source.pin)) {
+            return Diagnosed(Report(SoundGraphDiagnosticCode::RetainedPinConnected, source.node,
+                                    source.pin, "An edge starts at a pin the node no longer has"));
+        }
+
+        auto resolved = ResolveVariable(from.variable);
+        if (!resolved || !resolved.Value()) {
+            return resolved;
+        }
+
+        out = variables_[from.variable].source;
+        return Result<bool>::Success(true);
+    }
+
+    if (from.graphInput != NoSoundSlot) {
+        auto key = PinKey(InterfacePinName(*from.document));
+        if (!key) {
+            return Result<bool>::Failure(key.Error());
+        }
+
+        if (!(key.Value() == source.pin)) {
+            return Diagnosed(Report(SoundGraphDiagnosticCode::RetainedPinConnected, source.node,
+                                    source.pin, "An edge starts at a pin the node no longer has"));
+        }
+
+        out = ValueSource{};
+        out.kind = ValueSourceKind::Input;
+        out.type = InterfaceType(*from.document);
+        out.graphInput = from.graphInput;
+        return Result<bool>::Success(true);
+    }
+
+    if (from.builderNode == NoSoundSlot) {
+        // 앞 단계에서 진단한 노드다(모르는 종류·설정 오류).
+        return Result<bool>::Success(false);
+    }
+
+    uint32 pin = 0;
+    SoundPinType type = SoundPinType::Float;
+    auto found = FindOutputPin(source.node, source.pin, pin, type);
+    if (!found) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Diagnosed(Report(SoundGraphDiagnosticCode::RetainedPinConnected, source.node,
+                                source.pin, "An edge starts at a pin the node no longer has"));
+    }
+
+    out = ValueSource{};
+    out.kind = ValueSourceKind::Node;
+    out.type = type;
+    out.builderNode = from.builderNode;
+    out.pin = pin;
+    return Result<bool>::Success(true);
+}
+
+// 변수의 이 블록 값 출처를 정한다(한 번 — UE Get은 Set의 Value 입력을 그대로 가리킨다). Set 입력이
+// 다른 타입이면 변환 노드를 하나 넣는다(Set 값은 변수 타입이다). Set이 자기 변수 Get에 닿으면
+// 순환이다(되먹임은 Get Delayed로).
+Result<bool> SoundGraphCompilation::ResolveVariable(uint32 index) noexcept {
+    CompileVariable& variable = variables_[index];
+    switch (variable.resolve) {
+    case VariableResolve::Resolved:
+        return Result<bool>::Success(true);
+    case VariableResolve::Failed:
+        return Result<bool>::Success(false);
+    case VariableResolve::Resolving:
+        variable.resolve = VariableResolve::Failed;
+        return Diagnosed(
+            Report(SoundGraphDiagnosticCode::Cycle, variable.setNode, Name(),
+                   "The variable value depends on itself (use Get Delayed for feedback)"));
+    case VariableResolve::Pending:
+        break;
+    }
+
+    variable.resolve = VariableResolve::Resolving;
+    ValueSource source;
+    source.type = variable.type;
+    source.value = variable.initial;
+    bool ok = true;
+    if (variable.setNode != NoCompileNode) {
+        auto key = PinKey(SoundVariableValuePinName);
+        if (!key) {
+            return Result<bool>::Failure(key.Error());
+        }
+
+        const nodegraph::GraphEdge* edge = FindIncoming(variable.setNode, key.Value());
+        const PinSource traced = edge != nullptr ? Trace(*edge) : PinSource{};
+        if (traced.node != NoCompileNode) {
+            auto found = SourceOf(traced, source);
+            if (!found) {
+                return found;
+            }
+
+            ok = found.Value();
+            if (ok && source.type != variable.type) {
+                auto converted =
+                    ConvertSource(variable.setNode, key.Value(), source, variable.type);
+                if (!converted) {
+                    return converted;
+                }
+
+                ok = converted.Value();
+            }
+        } else {
+            SoundValue value;
+            auto read = ReadPinDefault(variable.setNode, key.Value(), variable.type, value);
+            if (!read) {
+                return read;
+            }
+
+            source.value = read.Value() ? value : source.value;
+        }
+    }
+
+    // 안쪽 순환 진단이 Failed로 바꿨을 수 있다.
+    ok = ok && variable.resolve == VariableResolve::Resolving;
+    variable.source = source;
+    variable.resolve = ok ? VariableResolve::Resolved : VariableResolve::Failed;
+    return Result<bool>::Success(ok);
+}
+
+// source를 to 타입으로 바꾸는 변환 노드를 넣는다(UE 자동 변환 노드). 변환이 없으면 TypeMismatch다.
+Result<bool> SoundGraphCompilation::ConvertSource(uint32 origin, Name pin, ValueSource& source,
+                                                  SoundPinType to) noexcept {
+    if (!IsSoundConvertible(source.type, to)) {
+        return Diagnosed(Report(SoundGraphDiagnosticCode::TypeMismatch, origin, pin,
+                                "The pin types differ and no conversion exists"));
+    }
+
+    SoundNodeSettings settings;
+    settings.ints[0] = static_cast<int32>(source.type);
+    settings.ints[1] = static_cast<int32>(to);
+    auto converter = AddBuilderNode(SoundConvertRuntimeId, settings, origin);
+    if (!converter) {
+        return Result<bool>::Failure(converter.Error());
+    }
+
+    if (converter.Value() == NoSoundSlot) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto fed = FeedSource(origin, source, converter.Value(), 0); !fed) {
+        return Result<bool>::Failure(fed.Error());
+    }
+
+    source = ValueSource{};
+    source.kind = ValueSourceKind::Node;
+    source.type = to;
+    source.builderNode = converter.Value();
+    return Result<bool>::Success(true);
+}
+
+// 같은 타입의 출처를 빌더 입력에 잇는다(Literal은 기본값 — Audio·Trigger는 잇지 않아 무음·trigger
+// 없음이다).
+Result<void> SoundGraphCompilation::FeedSource(uint32 origin, const ValueSource& source,
+                                               uint32 toNode, uint32 toPin) noexcept {
+    Result<void> fed = Result<void>::Success();
+    switch (source.kind) {
+    case ValueSourceKind::Node:
+        fed = builder_.Connect(source.builderNode, source.pin, toNode, toPin);
+        break;
+    case ValueSourceKind::Input:
+        fed = builder_.ConnectInput(source.graphInput, toNode, toPin);
+        break;
+    case ValueSourceKind::Literal:
+        if (HasLiteralValue(source.type)) {
+            fed = builder_.SetDefault(toNode, toPin, source.value);
+        }
+
+        break;
+    }
+
+    if (!fed) {
+        return fed.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(fed.Error())
+                                                     : ReportBuilderError(origin);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraphCompilation::ConnectResolved(uint32 origin, Name pin,
+                                                    const ValueSource& source, uint32 toNode,
+                                                    uint32 toPin, SoundPinType toType) noexcept {
+    ValueSource fed = source;
+    if (fed.type != toType) {
+        auto converted = ConvertSource(origin, pin, fed, toType);
+        if (!converted) {
+            return Result<void>::Failure(converted.Error());
+        }
+
+        if (!converted.Value()) {
+            return Result<void>::Success();
+        }
+    }
+
+    return FeedSource(origin, fed, toNode, toPin);
+}
+
 Result<void> SoundGraphCompilation::ConnectPin(uint32 index, const nodegraph::GraphEdge& edge,
                                                uint32 toNode, uint32 toPin,
                                                SoundPinType toType) noexcept {
-    const PinSource source = Trace(edge);
-    if (source.node == NoCompileNode) {
+    const PinSource traced = Trace(edge);
+    if (traced.node == NoCompileNode) {
         // 들어오는 간선이 없는 Reroute 사슬 — 연결 없음이다.
         return Result<void>::Success();
     }
 
-    const CompileNode& from = nodes_[source.node];
-    if (from.document == nullptr ||
-        (from.graphInput == NoSoundSlot && from.builderNode == NoSoundSlot)) {
-        // 앞 단계에서 진단한 노드다(모르는 종류·설정 오류).
+    ValueSource source;
+    auto found = SourceOf(traced, source);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
         return Result<void>::Success();
     }
 
-    SoundPinType fromType = SoundPinType::Float;
-    uint32 fromPin = 0;
-    if (from.graphInput != NoSoundSlot) {
-        auto key = PinKey(InterfacePinName(*from.document));
-        if (!key) {
-            return Result<void>::Failure(key.Error());
-        }
+    return ConnectResolved(index, edge.toPin, source, toNode, toPin, toType);
+}
 
-        if (!(key.Value() == source.pin)) {
-            return Report(SoundGraphDiagnosticCode::RetainedPinConnected, source.node, source.pin,
-                          "An edge starts at a pin the node no longer has");
-        }
-
-        fromType = InterfaceType(*from.document);
-    } else {
-        auto found = FindOutputPin(source.node, source.pin, fromPin, fromType);
-        if (!found) {
-            return Result<void>::Failure(found.Error());
-        }
-
-        if (!found.Value()) {
-            return Report(SoundGraphDiagnosticCode::RetainedPinConnected, source.node, source.pin,
-                          "An edge starts at a pin the node no longer has");
-        }
+// Get Delayed가 쓰는 변수의 store·delayed 짝을 만든다(변수마다 한 번 — 같은 변수의 Get Delayed는
+// 한 delayed 노드를 함께 쓴다).
+Result<void> SoundGraphCompilation::AddVariableDelayed(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    if (node.variable == NoSoundSlot || node.runtime == nullptr) {
+        return Result<void>::Success();
     }
 
-    uint32 targetNode = toNode;
-    uint32 targetPin = toPin;
-    if (fromType != toType) {
-        if (!IsSoundConvertible(fromType, toType)) {
-            return Report(SoundGraphDiagnosticCode::TypeMismatch, index, edge.toPin,
-                          "The pin types differ and no conversion exists");
-        }
-
-        // UE 자동 변환 노드처럼 변환 노드를 넣는다.
+    CompileVariable& variable = variables_[node.variable];
+    if (variable.delayedNode == NoSoundSlot) {
         SoundNodeSettings settings;
-        settings.ints[0] = static_cast<int32>(fromType);
-        settings.ints[1] = static_cast<int32>(toType);
-        auto converter = AddBuilderNode(SoundConvertRuntimeId, settings, index);
-        if (!converter) {
-            return Result<void>::Failure(converter.Error());
+        settings.ints[0] = static_cast<int32>(variable.type);
+        auto store = AddBuilderNode(SoundVariableStoreRuntimeId, settings, index);
+        if (!store) {
+            return Result<void>::Failure(store.Error());
         }
 
-        if (converter.Value() == NoSoundSlot) {
+        auto delayed = AddBuilderNode(SoundVariableDelayedRuntimeId, settings, index);
+        if (!delayed) {
+            return Result<void>::Failure(delayed.Error());
+        }
+
+        if (store.Value() == NoSoundSlot || delayed.Value() == NoSoundSlot) {
             return Result<void>::Success();
         }
 
-        auto linked = builder_.Connect(converter.Value(), 0, toNode, toPin);
-        if (!linked) {
-            return linked.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(linked.Error())
-                                                            : ReportBuilderError(index);
-        }
-
-        targetNode = converter.Value();
-        targetPin = 0;
+        variable.storeNode = store.Value();
+        variable.delayedNode = delayed.Value();
+        variable.delayedOrigin = index;
     }
 
-    auto connected = from.graphInput != NoSoundSlot
-                         ? builder_.ConnectInput(from.graphInput, targetNode, targetPin)
-                         : builder_.Connect(from.builderNode, fromPin, targetNode, targetPin);
-    if (!connected) {
-        return connected.Error() == ErrorCode::OutOfMemory
-                   ? Result<void>::Failure(connected.Error())
-                   : ReportBuilderError(index);
+    node.builderNode = variable.delayedNode;
+    return Result<void>::Success();
+}
+
+// store 입력 ← 변수의 이 블록 값, delayed Initial ← 처음 값, delayed Stored ← store(지연 연결 —
+// delayed가 먼저 돌아 직전 블록 값을 읽는다).
+Result<void> SoundGraphCompilation::ConnectVariables() noexcept {
+    auto key = PinKey(SoundVariableValuePinName);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    for (uint32 index = 0; index < variables_.Size(); ++index) {
+        if (variables_[index].delayedNode == NoSoundSlot) {
+            continue;
+        }
+
+        auto resolved = ResolveVariable(index);
+        if (!resolved) {
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        if (!resolved.Value()) {
+            continue;
+        }
+
+        const CompileVariable& variable = variables_[index];
+        const uint32 origin =
+            variable.setNode != NoCompileNode ? variable.setNode : variable.delayedOrigin;
+        if (auto stored = ConnectResolved(origin, key.Value(), variable.source, variable.storeNode,
+                                          0, variable.type);
+            !stored) {
+            return stored;
+        }
+
+        ValueSource initial;
+        initial.type = variable.type;
+        initial.value = variable.initial;
+        if (auto fed = FeedSource(variable.delayedOrigin, initial, variable.delayedNode, 0); !fed) {
+            return fed;
+        }
+
+        auto linked = builder_.ConnectDelayed(variable.storeNode, 0, variable.delayedNode, 1);
+        if (!linked) {
+            return linked.Error() == ErrorCode::OutOfMemory
+                       ? Result<void>::Failure(linked.Error())
+                       : ReportBuilderError(variable.delayedOrigin);
+        }
     }
 
     return Result<void>::Success();
@@ -825,78 +1321,57 @@ Result<void> SoundGraphCompilation::CheckRetainedEdges(uint32 index,
     return Result<void>::Success();
 }
 
-Result<void> SoundGraphCompilation::ApplyDefault(uint32 index, uint32 pin, Name key,
-                                                 SoundPinType type) noexcept {
+// 입력 기본값 Record를 읽는다(true = 값 있음, false = 기본값 없음 또는 진단함).
+Result<bool> SoundGraphCompilation::ReadPinDefault(uint32 index, Name key, SoundPinType type,
+                                                   SoundValue& out) noexcept {
     const nodegraph::PinValueEntry* entry = nullptr;
     for (const nodegraph::PinValueEntry& value : nodes_[index].node->inputDefaults) {
         entry = value.pin == key ? &value : entry;
     }
 
     if (entry == nullptr) {
-        return Result<void>::Success();
+        return Result<bool>::Success(false);
     }
 
     auto reader = nodegraph::NodePropertyReader::Open(allocator_, entry->value.bytes.View(),
                                                       GeneratedType<SoundPinValue>::Schema());
     if (!reader && reader.Error() == ErrorCode::OutOfMemory) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
     }
 
-    SoundValue value = SoundValue::Of(type);
-    bool ok = static_cast<bool>(reader);
-    if (ok) {
-        switch (type) {
-        case SoundPinType::Float: {
-            auto read = reader.Value().ReadFloat("floatValue", 0.0f);
-            ok = static_cast<bool>(read);
-            value.floatValue = ok ? read.Value() : 0.0f;
-            break;
+    ValueRead read = ValueRead::Invalid;
+    if (reader && HasLiteralValue(type)) {
+        auto fields = ReadValueFields(reader.Value(), type, index, key, out);
+        if (!fields) {
+            return Result<bool>::Failure(fields.Error());
         }
-        case SoundPinType::Int: {
-            auto read = reader.Value().ReadInteger("intValue", 0);
-            ok = read && read.Value() >= NumericLimits<int32>::Min() &&
-                 read.Value() <= NumericLimits<int32>::Max();
-            value.intValue = ok ? static_cast<int32>(read.Value()) : 0;
-            break;
-        }
-        case SoundPinType::Bool: {
-            auto read = reader.Value().ReadBool("boolValue", false);
-            ok = static_cast<bool>(read);
-            value.boolValue = ok && read.Value();
-            break;
-        }
-        case SoundPinType::Time: {
-            auto read = reader.Value().ReadDouble("timeValue", 0.0);
-            ok = static_cast<bool>(read);
-            value.timeValue = ok ? read.Value() : 0.0;
-            break;
-        }
-        case SoundPinType::Clip: {
-            auto read = reader.Value().ReadGuid("clipAsset", Guid{});
-            ok = static_cast<bool>(read);
-            if (ok) {
-                auto clip = ReadClip(index, key, read.Value(), value);
-                if (!clip) {
-                    return Result<void>::Failure(clip.Error());
-                }
 
-                if (!clip.Value()) {
-                    return Result<void>::Success();
-                }
-            }
-
-            break;
-        }
-        default:
-            // Audio·Trigger(값 없음)와 f3에 없는 값 타입이다.
-            ok = false;
-            break;
-        }
+        read = fields.Value();
     }
 
-    if (!ok) {
-        return Report(SoundGraphDiagnosticCode::InvalidPinValue, index, key,
-                      "The input value cannot be read or the pin takes no value");
+    if (read == ValueRead::Reported) {
+        return Result<bool>::Success(false);
+    }
+
+    if (read == ValueRead::Invalid) {
+        // Audio·Trigger(값 없음)와 아직 없는 값 타입이다.
+        return Diagnosed(Report(SoundGraphDiagnosticCode::InvalidPinValue, index, key,
+                                "The input value cannot be read or the pin takes no value"));
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<void> SoundGraphCompilation::ApplyDefault(uint32 index, uint32 pin, Name key,
+                                                 SoundPinType type) noexcept {
+    SoundValue value;
+    auto read = ReadPinDefault(index, key, type, value);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (!read.Value()) {
+        return Result<void>::Success();
     }
 
     auto set = builder_.SetDefault(nodes_[index].builderNode, pin, value);
@@ -961,14 +1436,23 @@ Result<void> SoundGraphCompilation::ConnectOutput(uint32 index) noexcept {
             continue;
         }
 
-        const CompileNode& from = nodes_[source.node];
-        if (from.document == nullptr || from.builderNode == NoSoundSlot) {
-            if (from.graphInput == NoSoundSlot) {
-                continue;
-            }
+        ValueSource from;
+        auto found = SourceOf(source, from);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
 
-            if (auto reported = Report(SoundGraphDiagnosticCode::UnsupportedSource, index,
-                                       key.Value(), "A graph input cannot feed the graph output");
+        if (!found.Value()) {
+            continue;
+        }
+
+        if (from.kind != ValueSourceKind::Node) {
+            if (auto reported =
+                    Report(SoundGraphDiagnosticCode::UnsupportedSource, index, key.Value(),
+                           from.kind == ValueSourceKind::Input
+                               ? StringView("A graph input cannot feed the graph output")
+                               : StringView("A variable without a set value cannot "
+                                            "feed the graph output"));
                 !reported) {
                 return reported;
             }
@@ -976,24 +1460,14 @@ Result<void> SoundGraphCompilation::ConnectOutput(uint32 index) noexcept {
             continue;
         }
 
-        uint32 fromPin = 0;
-        SoundPinType fromType = SoundPinType::Float;
-        auto found = FindOutputPin(source.node, source.pin, fromPin, fromType);
-        if (!found) {
-            return Result<void>::Failure(found.Error());
-        }
-
         const SoundPinType expected = finished ? SoundPinType::Trigger : SoundPinType::Audio;
         Result<void> linked = Result<void>::Success();
-        if (!found.Value()) {
-            linked = Report(SoundGraphDiagnosticCode::RetainedPinConnected, source.node, source.pin,
-                            "An edge starts at a pin the node no longer has");
-        } else if (fromType != expected) {
+        if (from.type != expected) {
             linked = Report(SoundGraphDiagnosticCode::TypeMismatch, index, key.Value(),
                             "The graph output pin takes a different type");
         } else {
-            linked = finished ? builder_.ConnectFinished(from.builderNode, fromPin)
-                              : builder_.ConnectOutput(pin, from.builderNode, fromPin);
+            linked = finished ? builder_.ConnectFinished(from.builderNode, from.pin)
+                              : builder_.ConnectOutput(pin, from.builderNode, from.pin);
             if (!linked && linked.Error() != ErrorCode::OutOfMemory) {
                 linked = ReportBuilderError(index);
             }
@@ -1073,6 +1547,8 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
             added = AddGraphInput(index);
         } else if (role == SoundDocumentRole::Runtime || role == SoundDocumentRole::Constant) {
             added = AddRuntimeNode(index);
+        } else if (role == SoundDocumentRole::VariableGetDelayed) {
+            added = AddVariableDelayed(index);
         }
 
         if (!added) {
@@ -1083,13 +1559,18 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
     for (uint32 position = 0; position < order_.Size(); ++position) {
         const uint32 index = order_[position];
         const CompileNode& node = nodes_[index];
-        if (!node.kept || node.reroute || node.builderNode == NoSoundSlot) {
+        if (!node.kept || node.reroute || node.builderNode == NoSoundSlot ||
+            node.document->role == SoundDocumentRole::VariableGetDelayed) {
             continue;
         }
 
         if (auto connected = ConnectRuntimeNode(index); !connected) {
             return Compiled::Failure(connected.Error());
         }
+    }
+
+    if (auto variables = ConnectVariables(); !variables) {
+        return Compiled::Failure(variables.Error());
     }
 
     if (auto output = ConnectOutput(outputNode_); !output) {

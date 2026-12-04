@@ -5,21 +5,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiCore/OsFileDragOperation.h>
-#include <UiFramework/Layout/Frame.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/DragDrop/DropHintPaint.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 
 namespace rocks::ui::gallery {
-
-namespace {
-
-// OS 파일 드롭 강조다(후보는 옅게, 활성은 진하게 — 테마 Primary).
-constexpr float DropCandidateFillOpacity = 0.08f;
-constexpr float DropActiveFillOpacity = 0.22f;
-constexpr float DropCandidateOutline = 1.0f;
-constexpr float DropActiveOutline = 2.0f;
-
-} // namespace
 
 BrowserScrollPanel::BrowserScrollPanel(Allocator& allocator) noexcept
     : Element(allocator), allocator_(allocator) {
@@ -41,23 +32,13 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
     }
 
     auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
-    auto highlight = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    if (!bar || !highlight) {
-        return Result<void>::Failure(!bar ? bar.Error() : highlight.Error());
+    if (!bar) {
+        return Result<void>::Failure(bar.Error());
     }
 
     auto added = TryAddChild(content);
     if (added) {
         added = TryAddChild(bar.Value());
-    }
-
-    if (added) {
-        added = highlight.Value()->SetStyleBrush(StyleBrush::None());
-    }
-
-    if (added) {
-        highlight.Value()->SetVisibility(Visibility::HitTestInvisible);
-        added = TryAddChild(highlight.Value());
     }
 
     if (!added) {
@@ -66,7 +47,6 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
 
     content_ = content;
     bar_ = bar.Value();
-    dropHighlight_ = highlight.Value();
     list_ = &list;
     bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda([this](float offset) noexcept {
         const double extent = list_->MaxScrollOffset() + list_->GetGeometry().size.y;
@@ -114,58 +94,94 @@ Result<void> BrowserScrollPanel::Arrange(const Geometry& geometry) noexcept {
     }
 
     const float top = inverse.Apply(listGeometry.render.Apply({0, 0})).y;
-    arranged = bar_->ArrangeIfNeeded(
+    return bar_->ArrangeIfNeeded(
         geometry.MakeChild({width, listGeometry.size.y}, {1, 0, 0, 1, contentSize.x, top}, {}, {}));
-    if (arranged) {
-        arranged = dropHighlight_->ArrangeIfNeeded(listGeometry);
-    }
-
-    return arranged;
 }
 
 ScrollBar* BrowserScrollPanel::Bar() const noexcept {
     return bar_.Get();
 }
 
-void BrowserScrollPanel::SetOsFileDragOver(bool over) noexcept {
-    SetOsFileDragState(over, over);
+void BrowserScrollPanel::SetFileDrop(CanDropFiles&& canDrop, DropFilesHandler&& drop) noexcept {
+    canDrop_ = Move(canDrop);
+    drop_ = Move(drop);
 }
 
-void BrowserScrollPanel::SetOsFileDragState(bool candidate, bool over) noexcept {
-    if (!dropHighlight_ || (fileCandidate_ == candidate && fileOver_ == over)) {
-        return;
-    }
-
-    fileCandidate_ = candidate;
-    fileOver_ = over;
-    // 후보는 테마 Primary로 옅게, 포인터가 올라오면 진하게·굵게 그린다(36.2.1절).
-    StyleBrush brush = StyleBrush::None();
-    if (candidate) {
-        brush = StyleBrush::RoundedBox(ThemeSlot::Primary, 0, ThemeSlot::Primary,
-                                       over ? DropActiveOutline : DropCandidateOutline);
-        brush.opacity = over ? DropActiveFillOpacity : DropCandidateFillOpacity;
-    }
-
-    if (auto set = dropHighlight_->SetStyleBrush(brush); !set) {
-        Log::Warning(LogUiDemo, "The drop highlight could not be set: {Error}",
-                     ErrorCodeName(set.Error()));
+void BrowserScrollPanel::SetDropHintSuppressed(bool suppressed) noexcept {
+    if (suppressed_ != suppressed) {
+        suppressed_ = suppressed;
+        UpdateDropHighlight();
     }
 }
 
-bool BrowserScrollPanel::IsOsFileDragCandidate() const noexcept {
-    return fileCandidate_;
+DropHintState BrowserScrollPanel::DropHint() const noexcept {
+    return shown_;
 }
 
-bool BrowserScrollPanel::IsOsFileDragOver() const noexcept {
-    return fileOver_;
+void BrowserScrollPanel::UpdateDropHighlight() noexcept {
+    const DropHintState shown = suppressed_ ? DropHintState::None : hint_;
+    if (shown != shown_) {
+        shown_ = shown;
+        InvalidatePaint();
+    }
+}
+
+void BrowserScrollPanel::SetClearDropFolder(ClearDropFolder&& clear) noexcept {
+    clearFolder_ = Move(clear);
+}
+
+void BrowserScrollPanel::ClearFolderHighlight() noexcept {
+    clearFolder_.ExecuteIfBound();
+}
+
+Result<void> BrowserScrollPanel::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
+    // 표시 brush는 앱 스타일 "DropTarget"이다(36.10절 — 후보는 옅게, 활성은 진하게, 거부는 Error).
+    if (!list_) {
+        return Result<void>::Success();
+    }
+
+    return PaintDropHint(list, layer, list_->GetGeometry(), shown_, dropStyle_);
+}
+
+void BrowserScrollPanel::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    const DropTargetStyle* style = host.FindStyle<DropTargetStyle>("DropTarget");
+    const DropTargetStyle& next = style ? *style : DefaultDropTargetStyle();
+    if (!(dropStyle_ == next)) {
+        dropStyle_ = next;
+        // 같은 상태도 새 brush로 다시 그린다.
+        InvalidatePaint();
+    }
 }
 
 bool BrowserScrollPanel::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
     return operation.IsA<OsFileDragOperation>();
 }
 
-void BrowserScrollPanel::OnDragCandidateChanged(bool candidate) noexcept {
-    SetOsFileDragState(candidate, candidate && fileOver_);
+void BrowserScrollPanel::OnDropHintChanged(DropHintState state) noexcept {
+    hint_ = state;
+    UpdateDropHighlight();
+}
+
+DragOverReply BrowserScrollPanel::OnDragOver(const DragEvent& event) noexcept {
+    if (!event.operation || !event.operation->IsA<OsFileDragOperation>()) {
+        return DragOverReply::Unhandled;
+    }
+
+    // 폴더 행이 받지 않은 자리다 — 남은 폴더 강조를 지우고 지금 폴더로 놓는다(가상 루트면 거부 —
+    // 36.2.2).
+    ClearFolderHighlight();
+    return canDrop_.IsBound() && canDrop_.Execute() ? DragOverReply::Accept : DragOverReply::Reject;
+}
+
+void BrowserScrollPanel::OnDragLeave(const DragEvent&) noexcept {
+    ClearFolderHighlight();
+}
+
+bool BrowserScrollPanel::OnDrop(const DragEvent& event) noexcept {
+    ClearFolderHighlight();
+    const auto* files = DragOperationCast<OsFileDragOperation>(event.operation.Get());
+    return files && drop_.IsBound() && drop_.Execute(files->Paths());
 }
 
 } // namespace rocks::ui::gallery

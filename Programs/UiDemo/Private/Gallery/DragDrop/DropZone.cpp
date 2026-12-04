@@ -100,31 +100,6 @@ void DropZone::ShowFiles(Span<const String> paths) noexcept {
     status_->Report(contents_.View());
 }
 
-void DropZone::SetOsFileDragOver(bool over) noexcept {
-    if (!osFilesOnly_) {
-        return;
-    }
-
-    if (over == verdict_.HasValue() && (!over || verdict_.Value())) {
-        return;
-    }
-
-    if (over) {
-        verdict_ = true;
-    } else {
-        verdict_.Reset();
-    }
-
-    InvalidatePaint();
-}
-
-void DropZone::SetOsFileDragCandidate(bool candidate) noexcept {
-    if (osFilesOnly_ && osCandidate_ != candidate) {
-        osCandidate_ = candidate;
-        InvalidatePaint();
-    }
-}
-
 usize DropZone::DropCount() const noexcept {
     return drops_;
 }
@@ -157,7 +132,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     const ThemeColors& theme = list.Theme();
     LinearColor outline = theme.Get(ThemeSlot::DropdownOutline);
     float width = DropZoneOutline;
-    if (candidate_ || osCandidate_) {
+    if (candidate_) {
         outline = theme.Get(ThemeSlot::Primary);
         outline.a *= DropZoneCandidateOutlineAlpha;
         width = DropZoneVerdictOutline;
@@ -169,7 +144,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     }
 
     LinearColor fill = theme.Get(ThemeSlot::Recessed);
-    if (candidate_ || osCandidate_ || (osFilesOnly_ && verdict_ && verdict_.Value())) {
+    if (candidate_ || (osFilesOnly_ && verdict_ && verdict_.Value())) {
         const LinearColor accent = theme.Get(ThemeSlot::Primary);
         const float strength =
             verdict_ && verdict_.Value() ? DropZoneAcceptTint : DropZoneCandidateTint;
@@ -183,16 +158,21 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
 }
 
 bool DropZone::Accepts(const DragOperation* operation) const noexcept {
-    return !osFilesOnly_ &&
-           (colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
-                        : DragOperationCast<GalleryDragOperation>(operation) != nullptr);
+    if (osFilesOnly_) {
+        return DragOperationCast<OsFileDragOperation>(operation) != nullptr;
+    }
+
+    return colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
+                       : DragOperationCast<GalleryDragOperation>(operation) != nullptr;
 }
 
 bool DropZone::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
-    return osFilesOnly_ ? operation.IsA<OsFileDragOperation>() : Accepts(&operation);
+    return Accepts(&operation);
 }
 
-void DropZone::OnDragCandidateChanged(bool candidate) noexcept {
+void DropZone::OnDropHintChanged(DropHintState state) noexcept {
+    // 이 칸은 판정 테두리(Enter·Over)를 직접 그리므로 후보 여부만 쓴다.
+    const bool candidate = state != DropHintState::None;
     if (candidate_ != candidate) {
         candidate_ = candidate;
         InvalidatePaint();
@@ -223,6 +203,17 @@ DragOverReply DropZone::OnDragOver(const DragEvent& event) noexcept {
 }
 
 bool DropZone::OnDrop(const DragEvent& event) noexcept {
+    // OS 파일 칸은 드롭 때 연산에 담긴 경로를 보인다(36.10절 DT3).
+    if (osFilesOnly_) {
+        const auto* files = DragOperationCast<OsFileDragOperation>(event.operation.Get());
+        if (!files || files->Paths().IsEmpty()) {
+            return false;
+        }
+
+        ShowFiles(files->Paths());
+        return true;
+    }
+
     auto* operation = DragOperationCast<GalleryDragOperation>(event.operation.Get());
     if (!operation || !Accepts(operation)) {
         return false;

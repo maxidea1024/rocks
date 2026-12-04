@@ -38,7 +38,7 @@ struct ShaderLibraryCombination {
 // types(등록부 순서 — 이름 해시 순) 가운데 library 소속이고 형식 facts에서 컴파일되는 조합을 결정적
 // 순서(타입 → 정점 입력 타입 → 퍼뮤테이션 ID)로 out에 담는다(묶음 id 0). 머티리얼 셰이더 타입
 // (ShaderTypeMaterialShader)은 건너뛴다 — 머티리얼 묶음마다 EnumerateMaterialShaderCombinations로
-// 곱한다(16.5절 SSD88). 거르기: (1) 요구 기능 ⊆ 형식 기능,
+// 곱한다(16.5절 SSD88). 거르기: (1) ShaderTypeAvailableInFormat(요구 기능 ⊆ 형식 기능, 렌더 경로),
 // (2) 개발 전용 타입·퍼뮤테이션은 includeDevelopment일 때만, 개발 전용 PS는 형식에 debugPixelUav가
 // 있을 때만(16.1절 SSD34), (3) 타입 거르기, (4) 정점 입력 축이면 정점 입력 타입 거르기. inputs는
 // 등록부의 VertexInputTypes()(Freeze 뒤 id 순)다. 실패: 퍼뮤테이션 도메인 위반은 그 오류, 할당 실패
@@ -68,6 +68,15 @@ ROCKS_SHADERCORE_API Result<void> EnumerateMaterialShaderCombinations(
     Span<const ShaderTypeDesc* const> types, Span<const ShaderVertexInputType> inputs,
     const ShaderFormatFacts& facts, Span<const uint8> materialTraits, uint64 bundleId,
     bool includeDevelopment, Array<ShaderLibraryCombination>& out) noexcept;
+
+// 타입이 형식 facts에서 쓰이는가(거르기 (1)): 요구 기능 ⊆ 형식 기능이고, 렌더 경로 조건이 있으면
+// 형식의 렌더 경로와 겹친다(12.2절 SSD25 개정 75). 쿠킹 열거·엔진 기본 머티리얼 완결 검사(EC3)·
+// 런타임 완결성 검사·렌더러 묶음 판정이 이 판정 하나를 쓴다.
+constexpr bool ShaderTypeAvailableInFormat(const ShaderTypeDesc& type,
+                                           const ShaderFormatFacts& facts) noexcept {
+    return (type.requiredFeatures & ~facts.features) == 0 &&
+           (type.renderPaths == 0 || (type.renderPaths & facts.renderPaths) != 0);
+}
 
 // 조합의 요구 기능이다(타입 요구 기능 + 개발 전용 PS의 진단 버퍼 — 16.1절 SSD34·SSD35).
 constexpr uint32

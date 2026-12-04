@@ -5,7 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <PlatformWindow/Window.h>
-#include <UiCore/DragOperation.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
@@ -97,12 +97,16 @@ private:
     // 크기 조절 modal 루프 안의 실시간 그리기가 실패한 원인이다(다음 Step이 돌려준다). OS 파일
     // 드래그 중 바로 그리기의 실패도 여기에 둔다.
     ErrorCode liveResizeError_ = ErrorCode::None;
-    // OS 파일 드래그 후보다(Docs/Design/UiToolkit 33.13절 — UiWindowSet::SetOsFileDragHandler가
-    // 있을 때만). 마지막 판정이 받아들임이었는지도 둔다(바뀌면 바로 다시 그린다).
-    SharedPtr<DragOperation> osFileDrag_;
+    // OS 파일 끌기 연산이다(Docs/Design/UiToolkit 33.13·36.10절 —
+    // UiWindowSet::SetOsFileDragEnabled가 켰을 때만). 마지막 판정이 받아들임이었는지도 둔다(바뀌면
+    // 바로 다시 그린다).
+    SharedPtr<OsFileDragOperation> osFileDrag_;
     bool osFileDragOver_ = false;
-    // OS 끌기 세션이 이 창에 들어와 후보를 둔 동안이다(Enter ~ Leave·Drop).
+    // OS 끌기 세션(Enter ~ Leave·Drop)이 이 창에 있는 동안이다 — 이 사이 앱 세션이 취소됐으면(입력
+    // 끊김) Drop은 거부다. 없을 때 오는 Drop은 실시간 피드백 없는 드롭만 경로(WM_DROPFILES)다.
     bool osFileDragSession_ = false;
+    // 끄는 중 마지막으로 바로 그린 루트 그리기 revision(하위 그리기 + 배치 계획)이다.
+    uint64 osFileDragRendered_ = 0;
     // OS 끌기 처리기 콜백 안이다(그 동안의 Remove는 removePending_으로 미룬다).
     bool osFileDragDispatching_ = false;
     bool removePending_ = false;

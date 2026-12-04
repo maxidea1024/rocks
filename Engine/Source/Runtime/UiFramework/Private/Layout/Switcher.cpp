@@ -13,6 +13,8 @@ Result<void> Switcher::SetActiveIndex(usize index) noexcept {
     if (activeIndex_ != index) {
         activeIndex_ = index;
         InvalidateLayout();
+        // 활성 자식만 바꾸므로 입력 경로 바뀜을 직접 알린다(36.10절 DT2).
+        NoteInputPathChanged();
     }
 
     return Result<void>::Success();

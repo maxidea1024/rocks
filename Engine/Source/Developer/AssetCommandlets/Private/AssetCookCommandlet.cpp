@@ -232,6 +232,9 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
             "invalid requiredAssets[{}].{}", failure.index,
             failure.item < RequiredAssetFieldCount ? RequiredAssetFieldNames[failure.item] : "?");
     }
+    case CookConfigField::RenderPaths:
+        return out.TryAppendFormat("invalid renderPaths[{}] (ForwardPlus or Deferred, once each)",
+                                   failure.index);
     case CookConfigField::None:
         break;
     }

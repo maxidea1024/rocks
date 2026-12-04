@@ -568,11 +568,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             [&gallery]() noexcept { return gallery.PumpRemoteImages(); }));
         // 프로젝트 설정은 독 연결 없는 독립 창이다(33.13절).
         DemoProjectSettingsWindow projectSettings(allocator, windows, gallery);
-        // 아래 두 처리기는 projectSettings를 잡는다 — projectSettings보다 먼저 뗀다(gallery는 이
-        // 블록 밖에서도 산다).
+        // 아래 처리기는 projectSettings를 잡는다 — projectSettings보다 먼저 뗀다(gallery는 이 블록
+        // 밖에서도 산다).
         ROCKS_ON_SCOPE_EXIT {
             gallery.SetProjectSettingsOpen({});
-            windows.SetOsFileDragHandler({});
         };
         gallery.SetProjectSettingsOpen(
             Delegate<void()>::CreateLambda([&projectSettings]() noexcept {
@@ -581,25 +580,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                                  ErrorCodeName(opened.Error()));
                 }
             }));
-        // OS 파일 드래그는 독 영역 창만 받는다(프로젝트 설정 창 제외 — 33.13절).
-        windows.SetOsFileDragHandler(UiWindowSet::OsFileDragHandler::CreateLambda(
-            [&gallery, &projectSettings](UiWindow& window, platform::OsFileDragPhase phase,
-                                         Vec2 position, Span<const String> paths,
-                                         bool& repaint) noexcept {
-                DockManager* target = ElementCast<DockManager>(window.Content().Get());
-                if (!target || projectSettings.IsSettingsWindow(window)) {
-                    return false;
-                }
-
-                if (phase == platform::OsFileDragPhase::Drop) {
-                    const bool handled = gallery.HandleOsFileDrop(*target, position, paths);
-                    (void)gallery.UpdateOsFileDrag(*target, position, false, &repaint);
-                    return handled;
-                }
-
-                return gallery.UpdateOsFileDrag(
-                    *target, position, phase != platform::OsFileDragPhase::Leave, &repaint);
-            }));
+        // OS 파일 끌기는 창 Application의 외부 끌기로 가고 받는 요소(Content Browser·파일 칸)가
+        // 판정한다(36.10절 DT3 — 프로젝트 설정 창에는 받는 요소가 없어 거부다).
+        windows.SetOsFileDragEnabled(true);
         auto mainArea = area.Value();
         windows.SetMainMenu(UiWindowSet::MainMenuFactory::CreateLambda(
             [&gallery, mainArea](Application& app,

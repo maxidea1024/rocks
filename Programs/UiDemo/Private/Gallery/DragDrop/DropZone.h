@@ -9,8 +9,8 @@ namespace rocks::ui::gallery {
 inline constexpr Vec2 DropZoneSize{170, 64};
 
 // 놓을 곳이다(Docs/Design/UiToolkit 29.6절). "Colors only"는 칩(ChipDragOperation)만, "Anything"은
-// 갤러리 연산 모두를 받는다. osFilesOnly면 갤러리 끌기는 받지 않고 OS 파일만 받는다(36장 — 창
-// 호스트가 ShowFiles·SetOsFileDrag*를 부른다). 끄는 것이 위에 있으면 테두리가 판정 색(받음
+// 갤러리 연산 모두를 받는다. osFilesOnly면 갤러리 끌기는 받지 않고 OS 파일만 받는다(36.10절 DT3 —
+// 외부 끌기가 OnDragOver·OnDrop으로 온다). 끄는 것이 위에 있으면 테두리가 판정 색(받음
 // Primary·거부 Error)이고, 받으면 놓인 이름을 보인다. 이동(Ctrl 없음)으로 받으면 원천에서 뺀다.
 // 끌기 후보(받을 수 있는 끌기가 진행 중)이면 옅게 강조한다.
 //
@@ -43,13 +43,9 @@ public:
     DragOverReply OnDragOver(const DragEvent& event) noexcept override;
     bool OnDrop(const DragEvent& event) noexcept override;
     bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept override;
-    void OnDragCandidateChanged(bool candidate) noexcept override;
+    void OnDropHintChanged(DropHintState state) noexcept override;
     // OS에서 놓은 파일 이름(경로 끝)을 보이고 상태 줄에 알린다(osFilesOnly 칸 — 놓은 수를 센다).
     void ShowFiles(Span<const String> paths) noexcept;
-    // OS 파일 끌기가 위에 있는가(받음 판정 테두리)·진행 중인가(후보 강조)다. osFilesOnly가 아니면
-    // SetOsFileDragOver는 무시한다.
-    void SetOsFileDragOver(bool over) noexcept;
-    void SetOsFileDragCandidate(bool candidate) noexcept;
 
 protected:
     // 붙은 창의 Application에 끌기 후보로 등록한다(DragCandidateLink).
@@ -64,7 +60,6 @@ private:
     bool colorsOnly_;
     bool osFilesOnly_;
     bool candidate_ = false;
-    bool osCandidate_ = false;
     String title_;
     String contents_;
     usize drops_ = 0;

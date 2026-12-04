@@ -206,7 +206,8 @@ Result<void> ShaderLibraryReloader::Build(StringView formatId, ShaderLibraryCook
                                           const ShaderCompileControl& control) noexcept {
     using namespace library_reloader_detail;
     if (!state_ || !state_->valid || state_->desc.registry == nullptr ||
-        state_->desc.manager == nullptr || formatId.IsEmpty()) {
+        state_->desc.manager == nullptr || formatId.IsEmpty() || state_->desc.renderPaths == 0 ||
+        (state_->desc.renderPaths & ~AllShaderRenderPaths) != 0) {
         return Result<void>::Failure(state_ ? ErrorCode::InvalidArgument : ErrorCode::OutOfMemory);
     }
 
@@ -232,6 +233,8 @@ Result<void> ShaderLibraryReloader::Build(StringView formatId, ShaderLibraryCook
     if (!LoadShaderFormatSnapshot(directory, formatId, format.snapshot)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
+
+    format.snapshot.definition.renderPaths = state.desc.renderPaths;
 
     const ShaderFormatSnapshot* snapshot = &format.snapshot;
     const ShaderLibraryCookDesc cook = state.CookDesc(snapshot, control);

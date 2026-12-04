@@ -118,6 +118,10 @@ struct ShaderTypeDesc {
     uint32 stage = 0;
     // 요구 형식 기능 비트(ShaderFeatureBits)다.
     uint32 requiredFeatures = 0;
+    // 렌더 경로 비트(ShaderRenderPathBits — 12.2절 SSD25 개정 75)다. 0이면 경로와 무관하고, 아니면
+    // 형식 사실 renderPaths와 겹칠 때만 컴파일한다(UE r.ForwardShading이 base pass 타입을 고르듯 —
+    // 쓰지 않는 경로의 타입을 컴파일하지 않는다). 판정은 ShaderTypeAvailableInFormat 하나다.
+    uint32 renderPaths = 0;
     // ShaderTypeFlagBits다.
     uint32 flags = 0;
     ShaderTypeOwner owner = ShaderTypeOwner::Engine;

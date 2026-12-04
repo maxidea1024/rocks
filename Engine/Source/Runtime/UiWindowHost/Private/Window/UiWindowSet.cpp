@@ -21,6 +21,8 @@ constexpr uint32 BackgroundUpdateMilliseconds = 16;
 constexpr double MillisecondsPerSecond = 1000.0;
 // 창 하나의 입력 큐 용량(이벤트 수)이다. 넘치면 오래된 것부터 버리고 수를 센다.
 constexpr usize InputQueueCapacity = 1024;
+// OS 끌기 바로 그리기의 최대 횟수다(그리는 동안의 콜백이 다시 무효화하면 한 번 더 — 36.10절).
+constexpr uint32 OsFileDragRenderPasses = 2;
 
 } // namespace
 
@@ -544,16 +546,16 @@ void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
     backgroundUpdate_ = Move(update);
 }
 
-void UiWindowSet::SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept {
-    osFileDrag_ = Move(handler);
+void UiWindowSet::SetOsFileDragEnabled(bool enabled) noexcept {
+    osFileDragEnabled_ = enabled;
 }
 
 Result<void> UiWindowSet::AttachOsFileDrag(UiWindow& window) noexcept {
-    if (!osFileDrag_.IsBound()) {
+    if (!osFileDragEnabled_) {
         return Result<void>::Success();
     }
 
-    auto operation = SharedPtr<OsFileDragOperation>::TryMake(allocator_);
+    auto operation = SharedPtr<OsFileDragOperation>::TryMake(allocator_, allocator_);
     if (!operation) {
         return Result<void>::Failure(operation.Error());
     }
@@ -584,35 +586,111 @@ Result<void> UiWindowSet::AttachOsFileDrag(UiWindow& window) noexcept {
     return Result<void>::Success();
 }
 
+namespace {
+
+// 루트의 그리기 revision이다(하위 그리기 무효화와 배치 계획 — 둘 다 늘기만 하므로 합이 같으면
+// 그대로다).
+uint64 RootVisualRevision(const Application& app) noexcept {
+    const SharedPtr<Element>& root = app.GetRoot();
+    return root ? root->SubtreePaintRevision() + root->PaintPlanRevision() : 0;
+}
+
+} // namespace
+
 bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase phase,
                                    IntVec2 position, Span<const String> paths) noexcept {
-    bool repaint = false;
     const Vec2 point{static_cast<float>(position.x), static_cast<float>(position.y)};
+    Application& app = window.app_;
+    const bool sessionBefore = app.IsExternalDragging();
+    // 요소 콜백 안의 Remove는 removePending_으로 미룬다 — 바로 그리기(그 안의 드롭 표시·경로 재판정
+    // 콜백)가 끝날 때까지 이 창이 쓰인다.
     window.osFileDragDispatching_ = true;
-    const bool accepted =
-        osFileDrag_.IsBound() && osFileDrag_.Execute(window, phase, point, paths, repaint);
-    window.osFileDragDispatching_ = false;
-    const bool ending =
-        phase == platform::OsFileDragPhase::Leave || phase == platform::OsFileDragPhase::Drop;
-    // 후보는 세션이 창에 들어올 때 두고 끝 신호에서 지운다(포인터가 대상 밖이어도 후보는 보인다
-    // — 36.2.1절). 받아들임은 활성 표시에만 쓴다.
-    bool changed = false;
-    if (phase == platform::OsFileDragPhase::Enter && !window.osFileDragSession_) {
+    bool accepted = false;
+    switch (phase) {
+    case platform::OsFileDragPhase::Enter: {
         window.osFileDragSession_ = true;
-        window.app_.SetOsDragCandidate(window.osFileDrag_);
-        changed = true;
-    } else if (ending && window.osFileDragSession_) {
+        // 플랫폼이 Enter부터 경로를 주면 둔다(UE FExternalDragOperation — 받는 요소가 형식으로 고를
+        // 수 있다). 주지 않으면 드롭 때 온다.
+        if (auto stored = window.osFileDrag_->SetPaths(paths); !stored) {
+            Log::Warning(LogUiWindowHost, "The dragged file paths could not be stored: {Error}",
+                         ErrorCodeName(stored.Error()));
+        }
+
+        if (auto began = app.BeginExternalDrag(window.osFileDrag_, point); began) {
+            accepted = began.Value();
+        } else {
+            Log::Warning(LogUiWindowHost, "An OS file drag could not start: {Error}",
+                         ErrorCodeName(began.Error()));
+        }
+
+        break;
+    }
+    case platform::OsFileDragPhase::Over:
+        accepted = app.UpdateExternalDrag(point);
+        break;
+    case platform::OsFileDragPhase::Leave:
         window.osFileDragSession_ = false;
-        window.app_.SetOsDragCandidate({});
-        changed = true;
+        app.LeaveExternalDrag();
+        break;
+    case platform::OsFileDragPhase::Drop: {
+        const bool hadSession = window.osFileDragSession_;
+        window.osFileDragSession_ = false;
+        if (!app.IsExternalDragging()) {
+            if (hadSession) {
+                // 끄는 동안 앱 세션이 취소됐다(입력 끊김 — 36.10절) — 놓기를 받지 않는다.
+                Log::Info(LogUiWindowHost, "An OS file drop arrived after its drag was cancelled; "
+                                           "it is rejected");
+                break;
+            }
+
+            // 실시간 피드백 없이 드롭만 오는 경로(WM_DROPFILES)는 여기서 세션을 연다(36.5절).
+            if (auto began = app.BeginExternalDrag(window.osFileDrag_, point); !began) {
+                Log::Warning(LogUiWindowHost, "An OS file drop could not start a drag: {Error}",
+                             ErrorCodeName(began.Error()));
+                break;
+            }
+        }
+
+        if (auto stored = window.osFileDrag_->SetPaths(paths); stored) {
+            accepted = app.DropExternalDrag(point);
+        } else {
+            Log::Warning(LogUiWindowHost, "The dropped file paths could not be stored: {Error}",
+                         ErrorCodeName(stored.Error()));
+            app.LeaveExternalDrag();
+        }
+
+        break;
+    }
     }
 
-    const bool over = accepted && !ending;
-    if (repaint || changed || window.osFileDragOver_ != over) {
+    // 끝 신호 뒤에는 경로를 쥐지 않는다(OnDrop 안에서만 유효 — OsFileDragOperation).
+    if (!window.osFileDragSession_) {
+        if (auto cleared = window.osFileDrag_->SetPaths({}); !cleared) {
+            Log::Warning(LogUiWindowHost, "The dragged file paths could not be cleared: {Error}",
+                         ErrorCodeName(cleared.Error()));
+        }
+    }
+
+    // 끄는 중에는 Step이 돌지 않는다 — 세션이 시작·끝났거나 받아들임이 바뀌었거나 마지막으로 그린
+    // 뒤 그리기 revision이 바뀌었을 때만 그 창을 바로 그린다(36.4절 — 같은 표시면 GPU 제출을
+    // 반복하지 않는다). 그리는 동안의 콜백(드롭 표시·경로 재판정)이 다시 무효화하면 한 번 더
+    // 그린다.
+    const bool over = accepted && phase != platform::OsFileDragPhase::Drop;
+    if (sessionBefore != app.IsExternalDragging() || window.osFileDragOver_ != over ||
+        RootVisualRevision(app) != window.osFileDragRendered_) {
         window.osFileDragOver_ = over;
-        RenderNow(window);
+        for (uint32 pass = 0; pass < OsFileDragRenderPasses; ++pass) {
+            const uint64 before = RootVisualRevision(app);
+            RenderNow(window);
+            if (RootVisualRevision(app) == before) {
+                break;
+            }
+        }
+
+        window.osFileDragRendered_ = RootVisualRevision(app);
     }
 
+    window.osFileDragDispatching_ = false;
     return accepted;
 }
 

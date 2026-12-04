@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 15 · 상태: XF1–XF7 구현, XF8·XF9 설계
+기준일: 2026-12-02 · 개정 16 · 상태: XF1–XF8 구현, XF9 설계
 
 ## 개정 이력
 
+- 개정 16(2026-12-04): XF8 구현(18절 — 범위는 C++ 형식 없는 enum·struct 원소만, 고정 원소 배열은 기존 템플릿).
 - 개정 15(2026-12-04): XF8(형식 지움 배열)·XF9(형식 지움 Set·Map) 설계(17절 — ScriptRuntime EI2f8d; 리뷰 반영: 정책 템플릿 일반화, 원소 종류별 압축 저장, weak 원소, O(N) 한계).
 - 개정 14(2026-12-04): XF7 구현(16절).
 - 개정 13(2026-12-04): XF7 설계(15절 — XF-D17 형식 지움 Optional<struct> 상자, ScriptRuntime EI2f8c2; 리뷰 반영: 공유 validateTree, 복사·decode의 allocator는 대상 상자의 것, inner가 다른 복사, 관찰 상자 계약, 등록 aggregate 조건).
@@ -305,3 +306,9 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 등록: 함수표 `valueNativeType` = 원소 enum이면 `ErasedValueNativeType()`(XF5 예외 — 원소 대상), struct 원소면 그 레코드 native, 그 밖은 null. `IsValidExternalField`가 배열 상자 native ↔ 함수표 원소 정보 ↔ Array 필드를 함께 본다.
 - **XF-D19 형식 지움 Set·Map(XF9).** 상자 `detail::ErasedMap`(Set은 값 없음): 키는 단일 값(FieldValue — 같음은 wire 같음과 같은 `SameFieldValue` 규칙, 해시는 그 값으로), 값은 단일 값 또는 struct. 순서는 OrderedMap·OrderedSet처럼 넣은 순서. codec은 MapFieldCodec과 같은 wire, 경로는 `PathKeyedContainer`와 같은 연산(key 단계 Read·Write·InsertKey·EraseKey·Contains·ReadKeys, 값 struct Descend). 설계 세부는 XF8 구현 뒤 그 일반화 결과로 정한다.
 - **나눔:** XF8(배열) → ScriptRuntime f8d1, XF9(Set·Map) → f8d2. 각 단계는 Core 시험(가짜 host — 생성 같은 원소 배열 필드와 wire byte 대조 포함)과 ScriptRuntime 시험을 둔다.
+
+## 18. 구현(XF8)
+
+- **범위 조정:** 배열은 원소 형식당 인스턴스 하나라 조합 폭증이 없으므로, 고정 C++ 원소(수·문자열·Soft·weak·수학 미러)는 기존 `MakeExternalFieldOps<Array<T>>`(생성 codec·경로 그대로)를 쓰고, 형식 지움 배열은 C++ 형식이 없는 enum·엔진 struct 원소만 맡는다(ScriptRuntime f8d1a·f8d1b). 그래서 정책 템플릿 일반화는 하지 않고, 원소와 무관한 공용 함수(`ValueArrayWriter`·`RecordListWriter`·`PrepareEnumElements`·`ReadValueWire`·`ResolveUndeclaredEnum`·`ReportParsedValue`·`ReserveArrayApply`·`ArrayGrowthCapacity`)를 같이 쓰는 별도 몸통이다(리뷰의 차선책 — 생성과 같은 wire는 시험으로 지킨다).
+- `Private/ErasedExternalArray.cpp`: `detail::ErasedArray`(enum 원소 int64·struct 원소 inner 값 연산 — 옮김은 생성 + inner swap, memcpy 없음), 공유 값 연산(복사는 새 배열 뒤 교환), codec(enum 원소 ValueArray — enum 판정 집합, struct 원소 RecordList — 프레임 struct native 대조), 경로 `PathEnterErasedArray`(Length·Clear·원소 Read·Write(enum)·Insert(용량 안·성장)·Remove, struct 원소 Descend, 끝 Detach·Attach는 루트 상자 값 연산). `IsValidExternalField`의 상자별 규칙을 하나로 정리했다(FieldValue 상자·Optional<struct>·배열·고정 형식).
+- 시험: `ErasedExternalField_ArrayElements`(가짜 host — struct 원소 inner 없는 함수표 거부, enum 원소 읽기·쓰기·넣기·빼기·선언 안 된 값 거부, struct 원소 멤버 쓰기·기본 원소 넣기·비우기, 그래프 왕복, 레코드), ScriptRuntime `ErasedArrayFields`. 리뷰 반영: struct 원소 Remove는 옛 원소를 지역 자리로 옮겨 배열을 먼저 일관되게 한 뒤 소멸(생성과 같은 순서), enum 원소 Write는 CheckOwner → 대입 → ReleasePin → 게시. 수용 한계 차이(기록): enum 원소의 2단계 몫은 저장 크기 8 byte로 세므로(생성은 밑 정수 크기) wire는 같아도 몫 상한 근처의 같은 데이터를 생성 필드는 받고 형식 지움 필드는 거부할 수 있다. 남은 시험: 생성 `Array<E>`(같은 enum·struct, 밑 정수 폭 uint8·int64) 필드와 wire byte 대조, 성장 경로의 할당 실패, 분리 상자 원소 경로, String 멤버 struct 원소 Remove의 소멸이 게시 뒤인지.
