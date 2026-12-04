@@ -213,7 +213,11 @@ enum class AssetDiagnosticCode : uint16 {
     // Unreal 교환 머티리얼(UnrealExchange 8.8절 8번): UE가 그 모드에서 읽지 않는 출력 칸이 이어져
     // 있어 잇지 않았다(경고 — Substrate가 꺼진 프로젝트의 FrontMaterial, Substrate 모드의 옛 표면
     // 핀).
-    InactiveMaterialPin
+    InactiveMaterialPin,
+    // Unreal 교환 머티리얼(UnrealExchange 8.8절 9번 4): Substrate 트리의 연산 수(15) 또는
+    // 깊이(48)가 UE 한도를 넘어 UE에서 컴파일되지 않는 머티리얼이다(경고 — Rocks는 번역한다).
+    // detail은 위 32비트가 연산 수, 아래 32비트가 깊이다.
+    SubstrateLimitExceeded
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

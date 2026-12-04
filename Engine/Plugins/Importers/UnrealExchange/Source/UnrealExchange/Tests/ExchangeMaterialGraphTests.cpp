@@ -36,6 +36,8 @@ constexpr StringView SubstratePath = "/Game/RxGoldenSubstrate/M_GoldenSubstrate.
 constexpr StringView SubstrateAttributesPath =
     "/Game/RxGoldenSubstrate/M_GoldenSubstrateAttributes.M_GoldenSubstrateAttributes";
 constexpr StringView SubstrateClassicPath = "/Game/RxGoldenSubstrate/M_Golden.M_Golden";
+// 내장 속성 FrontMaterial(Guid 5973A03E-13A7-4E08-92D0-CEDDF2936CF8)의 SetAttributes 입력 key다.
+constexpr StringView FrontAttributePin = "A_5973a03e13a74e0892d0ceddf2936cf8";
 constexpr StringView LightFunctionPath =
     "/Engine/EngineMaterials/DefaultLightFunctionMaterial.DefaultLightFunctionMaterial";
 
@@ -208,6 +210,32 @@ bool HasEdge(GraphEnv& env, const Attempt& attempt, const nodegraph::GraphNode* 
     }
 
     return false;
+}
+
+// to 노드의 toPin으로 들어오는 연결이 있는가.
+bool HasEdgeInto(GraphEnv& env, const Attempt& attempt, const nodegraph::GraphNode* to,
+                 StringView toPin) noexcept {
+    auto toName = env.names.TryFind(toPin);
+    if (to == nullptr || !toName) {
+        return false;
+    }
+
+    for (const nodegraph::GraphEdge& edge : Main(attempt).edges) {
+        if (edge.toNode == to->id && edge.toPin == toName.Value()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+usize CountWarningKey(const Attempt& attempt, AssetDiagnosticCode code, StringView key) noexcept {
+    usize count = 0;
+    for (const ExchangeSettingWarning& warning : attempt.warnings) {
+        count += warning.code == code && warning.key == key ? 1 : 0;
+    }
+
+    return count;
 }
 
 usize CountWarnings(const Attempt& attempt, AssetDiagnosticCode code) noexcept {
@@ -582,7 +610,7 @@ TEST(UnrealExchange_MaterialGraphGolden) {
 }
 
 // 엔진 LightFunction 머티리얼: 표면 노드 없이 EmissiveColor → SurfaceLightFunction.Color → 출력.
-// GoldenSubstrate: Substrate 모드·옛 핀 모드·잇는 칸·속성 집합(UX5b2 전 실패 — 8.8절 8번).
+// GoldenSubstrate: Substrate 모드·옛 핀 모드·잇는 칸·속성 집합·Decal·Toon·별칭(8.8절 8·9번).
 TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
     SystemAllocator allocator;
     {
@@ -667,14 +695,125 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         CHECK(CountType(env, substrateDecal, "Material.SurfaceToDecal") == 0);
         CHECK(CountWarnings(substrateDecal, AssetDiagnosticCode::InactiveMaterialPin) == 1);
 
-        // 속성 집합 + Substrate 모드는 UX5b2 전이라 실패한다.
+        // 속성 집합 + Substrate 모드(8.8절 9번 1): SetAttributes가 FrontMaterial 칸을 집합에
+        // 넣는다.
         const uint32 attributeAsset = FindAsset(substrate, SubstrateAttributesPath);
         REQUIRE(attributeAsset < substrate.Assets().Size());
         Attempt attributeSet(allocator);
         Run(env, allocator, substrate.Assets()[attributeAsset], {}, attributeSet, DefaultTargets,
+            true, &mode);
+        REQUIRE(attributeSet.error == ErrorCode::None);
+        CHECK(mode);
+        const nodegraph::GraphNode* setFront =
+            FindType(env, attributeSet, "Material.SetAttributes");
+        CHECK(CountType(env, attributeSet, "Material.SetAttributes") == 1);
+        CHECK(HasEdge(env, attributeSet, setFront, "Result",
+                      FindType(env, attributeSet, "Material.Output"), "Attributes"));
+        CHECK(HasEdge(env, attributeSet, FindType(env, attributeSet, "Material.MakeAttributes"),
+                      "Result", setFront, "MaterialAttributes"));
+        CHECK(HasEdge(env, attributeSet, FindType(env, attributeSet, "Material.SurfaceSlab"),
+                      "Result", setFront, FrontAttributePin));
+        CHECK(CountType(env, attributeSet, "Material.SurfaceFromAttributes") == 0);
+        CHECK(attributeSet.warnings.IsEmpty());
+
+        // 같은 머티리얼의 다른 domain도 속성 집합 칸을 잇는다(UE는 domain이 읽는 속성만 꺼낸다).
+        Attempt attributeDecal(allocator);
+        Run(env, allocator, substrate.Assets()[attributeAsset], decalDomain, attributeDecal,
+            DefaultTargets, true);
+        REQUIRE(attributeDecal.error == ErrorCode::None);
+        CHECK(CountWarnings(attributeDecal, AssetDiagnosticCode::InactiveMaterialPin) == 0);
+        CHECK(HasEdge(env, attributeDecal, FindType(env, attributeDecal, "Material.SetAttributes"),
+                      "Result", FindType(env, attributeDecal, "Material.Output"), "Attributes"));
+
+        // Decal domain의 Substrate 그래프(8.8절 9번 5): Slab 사슬 → ConvertToDecal →
+        // Output.Surface.
+        const JsonEdit convertDecal[] = {
+            {"settings.MaterialDomain", R"("MD_DeferredDecal")"},
+            {"data.nodes.+",
+             R"({"name": "C0", "class": "MaterialExpressionSubstrateConvertToDecal", "position":)"
+             R"( [0, 0], "inputs": [{"name": "DecalMaterial", "from": {"node":)"
+             R"( "MaterialExpressionSubstrateVerticalLayering_0", "output": 0}, "mask": null},)"
+             R"( {"name": "Coverage", "from": null, "mask": null}], "outputs": [{"name": "",)"
+             R"( "mask": null}], "properties": {}})"},
+            {"data.outputs.28.from", R"({"node": "C0", "output": 0})"}};
+        Attempt converted(allocator);
+        Run(env, allocator, substrate.Assets()[slab], convertDecal, converted, DefaultTargets,
             true);
-        CHECK(Rejected(attributeSet, AssetDiagnosticCode::UnsupportedSetting,
-                       ErrorCode::Unsupported, ExchangeMaterialGraphOutputDetail));
+        REQUIRE(converted.error == ErrorCode::None);
+        const nodegraph::GraphNode* convertedDecal =
+            FindType(env, converted, "Material.SurfaceToDecal");
+        CHECK(CountType(env, converted, "Material.SurfaceToDecal") == 1);
+        CHECK(HasEdge(env, converted, FindType(env, converted, "Material.SurfaceVerticalLayer"),
+                      "Result", convertedDecal, "DecalMaterial"));
+        CHECK(HasEdge(env, converted, convertedDecal, "Result",
+                      FindType(env, converted, "Material.Output"), "Surface"));
+
+        // Toon BSDF(머티리얼 쪽 TODO)가 출력에 닿으면 번역 못 한 노드로 실패한다(결과 3번).
+        const JsonEdit toon[] = {
+            {"data.nodes.+",
+             R"({"name": "T0", "class": "MaterialExpressionSubstrateToonBSDF", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {}})"},
+            {"data.outputs.28.from", R"({"node": "T0", "output": 0})"}};
+        Attempt toonRun(allocator);
+        Run(env, allocator, substrate.Assets()[slab], toon, toonRun, DefaultTargets, true);
+        CHECK(Rejected(toonRun, AssetDiagnosticCode::UntranslatedMaterialNode,
+                       ErrorCode::Unsupported, 1));
+
+        // bUseSSSDiffusion(8.8절 9번 3): Substrate 프로젝트는 버리고, 꺼진 프로젝트의 참은 경고다.
+        CHECK(CountWarningKey(front, AssetDiagnosticCode::UnsupportedSetting, "bUseSSSDiffusion") ==
+              0);
+        CHECK(CountWarningKey(legacy, AssetDiagnosticCode::UnsupportedSetting,
+                              "bUseSSSDiffusion") == 2);
+        const JsonEdit diffusionOff[] = {{"data.nodes.0.properties.bUseSSSDiffusion", "false"},
+                                         {"data.nodes.2.properties.bUseSSSDiffusion", "false"}};
+        Attempt diffusionRun(allocator);
+        Run(env, allocator, substrate.Assets()[slab], diffusionOff, diffusionRun, DefaultTargets,
+            false);
+        REQUIRE(diffusionRun.error == ErrorCode::None);
+        CHECK(CountWarningKey(diffusionRun, AssetDiagnosticCode::UnsupportedSetting,
+                              "bUseSSSDiffusion") == 0);
+
+        // 핀 별칭(8.8절 9번 2): Slab ` (Disabled)` 접미를 떼고, ShadingModels 9번은 번호로 맞춘다.
+        const JsonEdit glint[] = {
+            {"data.nodes.0.inputs.16.from",
+             R"({"node": "MaterialExpressionConstant3Vector_2", "output": 0})"}};
+        Attempt glintRun(allocator);
+        Run(env, allocator, substrate.Assets()[slab], glint, glintRun, DefaultTargets, true);
+        REQUIRE(glintRun.error == ErrorCode::None);
+        // Slab 둘 중 어느 쪽이든(정규화가 순서를 정한다) 하나에 들어온다.
+        CHECK(HasEdgeInto(env, glintRun, FindType(env, glintRun, "Material.SurfaceSlab"),
+                          "GlintValue") ||
+              HasEdgeInto(env, glintRun, FindType(env, glintRun, "Material.SurfaceSlab", 1),
+                          "GlintValue"));
+        const JsonEdit shadingModels[] = {
+            {"data.nodes.+",
+             R"({"name": "S0", "class": "MaterialExpressionSubstrateShadingModels", "position":)"
+             R"( [0, 0], "inputs": [{"name": "BaseColor", "from": null, "mask": null}, {"name":)"
+             R"( "Metallic", "from": null, "mask": null}, {"name": "Specular", "from": null,)"
+             R"( "mask": null}, {"name": "Roughness", "from": null, "mask": null}, {"name":)"
+             R"( "Anisotropy", "from": null, "mask": null}, {"name": "Emissive Color", "from":)"
+             R"( null, "mask": null}, {"name": "Normal", "from": null, "mask": null}, {"name":)"
+             R"( "Tangent", "from": null, "mask": null}, {"name": "Subsurface Color", "from":)"
+             R"( null, "mask": null}, {"name": "Unused", "from": {"node":)"
+             R"( "MaterialExpressionConstant3Vector_2", "output": 0}, "mask": null}], "outputs":)"
+             R"( [{"name": "", "mask": null}], "properties": {}})"},
+            {"data.outputs.28.from", R"({"node": "S0", "output": 0})"}};
+        Attempt shadingRun(allocator);
+        // 같은 9번 입력이 ShadingModel 핀 연결이면 `Custom0`이다(번호로 맞추므로 결과가 같다).
+        Attempt custom(allocator);
+        JsonEdit customEdits[3] = {
+            shadingModels[0], shadingModels[1], {"data.nodes.6.inputs.9.name", R"("Custom0")"}};
+        Run(env, allocator, substrate.Assets()[slab], customEdits, custom, DefaultTargets, true);
+        REQUIRE(custom.error == ErrorCode::None);
+        CHECK(HasEdgeInto(env, custom, FindType(env, custom, "Material.SurfaceFromShadingModel"),
+                          "ClearCoat"));
+
+        Run(env, allocator, substrate.Assets()[slab], shadingModels, shadingRun, DefaultTargets,
+            true);
+        REQUIRE(shadingRun.error == ErrorCode::None);
+        CHECK(HasEdgeInto(env, shadingRun,
+                          FindType(env, shadingRun, "Material.SurfaceFromShadingModel"),
+                          "ClearCoat"));
 
         // 같은 묶음의 M_Golden(FrontMaterial 없음)은 Substrate 프로젝트에서도 옛 핀 모드다.
         const uint32 classic = FindAsset(substrate, SubstrateClassicPath);
@@ -709,6 +848,174 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         REQUIRE(unlit.error == ErrorCode::None);
         CHECK(unlit.traits.shadingModel == material::ShadingModelPreset::Unlit);
         CHECK(CountType(env, unlit, "Material.SurfaceFromShadingModel") == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
+// Substrate 연산 사슬 편집이다: 이름 W0…, W0의 입력은 VerticalLayering(연산 3개·깊이 2), 끝 노드가
+// FrontMaterial이다(8.8절 9번 4). weight면 Weight(연산 1개씩 더함), 아니면 parameter blending Add.
+struct ChainEdits {
+    explicit ChainEdits(Allocator& allocator) noexcept : text(allocator), edits(allocator) {
+    }
+
+    StringBuilder<8192> text;
+    Array<JsonEdit> edits;
+};
+
+constexpr usize MaxChain = 64;
+constexpr StringView ChainBase = "MaterialExpressionSubstrateVerticalLayering_0";
+constexpr StringView ChainSlab = "MaterialExpressionSubstrateSlabBSDF_1";
+
+bool MakeChain(Allocator& allocator, ChainEdits& out, usize length, bool weight,
+               StringView last = {}) noexcept {
+    if (length == 0 || length > MaxChain) {
+        return false;
+    }
+
+    usize ends[MaxChain + 1] = {};
+    for (usize at = 0; at < length; ++at) {
+        StringBuilder<64> previous(allocator);
+        const bool named = static_cast<bool>(at == 0 ? previous.TryAppendFormat("{}", ChainBase)
+                                                     : previous.TryAppendFormat("W{}", at - 1));
+        if (!named) {
+            return false;
+        }
+
+        const bool written = static_cast<bool>(
+            weight
+                ? out.text.TryAppendFormat(
+                      R"({{"name": "W{}", "class": "MaterialExpressionSubstrateWeight",)"
+                      R"( "position": [0, 0], "inputs": [{{"name": "A", "from": {{"node": "{}",)"
+                      R"( "output": 0}}, "mask": null}}, {{"name": "Weight", "from": null,)"
+                      R"( "mask": null}}], "outputs": [{{"name": "", "mask": null}}],)"
+                      R"( "properties": {{}}}})",
+                      at, previous.View())
+                : out.text.TryAppendFormat(
+                      R"({{"name": "W{}", "class": "MaterialExpressionSubstrateAdd", "position":)"
+                      R"( [0, 0], "inputs": [{{"name": "A", "from": {{"node": "{}", "output":)"
+                      R"( 0}}, "mask": null}}, {{"name": "B", "from": {{"node": "{}", "output":)"
+                      R"( 0}}, "mask": null}}], "outputs": [{{"name": "", "mask": null}}],)"
+                      R"( "properties": {{"bUseParameterBlending": true}}}})",
+                      at, previous.View(), ChainSlab));
+        if (!written) {
+            return false;
+        }
+
+        ends[at + 1] = out.text.View().ByteCount();
+    }
+
+    const usize outputStart = out.text.View().ByteCount();
+    const bool output = static_cast<bool>(
+        last.IsEmpty() ? out.text.TryAppendFormat(R"({{"node": "W{}", "output": 0}})", length - 1)
+                       : out.text.TryAppendFormat(R"({{"node": "{}", "output": 0}})", last));
+    if (!output) {
+        return false;
+    }
+
+    const StringView all = out.text.View();
+    for (usize at = 0; at < length; ++at) {
+        if (!out.edits.TryPushBack(
+                JsonEdit{"data.nodes.+", all.SliceBytes(ends[at], ends[at + 1] - ends[at])})) {
+            return false;
+        }
+    }
+
+    return static_cast<bool>(out.edits.TryPushBack(JsonEdit{
+        "data.outputs.28.from", all.SliceBytes(outputStart, all.ByteCount() - outputStart)}));
+}
+
+// 한도 경고의 detail(연산 수 << 32 | 깊이)이다. 경고가 없으면 0.
+uint64 LimitDetail(const Attempt& attempt) noexcept {
+    for (const ExchangeSettingWarning& warning : attempt.warnings) {
+        if (warning.code == AssetDiagnosticCode::SubstrateLimitExceeded) {
+            return warning.detail;
+        }
+    }
+
+    return 0;
+}
+
+constexpr uint64 LimitShift = 32;
+
+} // namespace
+
+// Substrate 한도(8.8절 9번 4): 연산 15개는 경고 없음·16개 경고, parameter blending 사슬은 연산
+// 1개로 접히고 깊이 48은 경고 없음·49는 경고, 분기 노드는 입력 쪽 최대, ConvertToDecal은 늘 접고,
+// 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
+TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle substrate(allocator);
+        REQUIRE(OpenFixture(allocator, "GoldenSubstrate.rxbundle", substrate));
+        const uint32 slab = FindAsset(substrate, SubstratePath);
+        REQUIRE(slab < substrate.Assets().Size());
+        const ExchangeAsset& asset = substrate.Assets()[slab];
+
+        struct Case {
+            usize length;
+            bool weight;
+            uint64 detail;
+        };
+        const Case cases[] = {
+            {12, true, 0},
+            {13, true, (16ull << LimitShift) | 15},
+            {46, false, 0},
+            {47, false, (1ull << LimitShift) | 49},
+        };
+        for (const Case& item : cases) {
+            ChainEdits chain(allocator);
+            REQUIRE(MakeChain(allocator, chain, item.length, item.weight));
+            Attempt attempt(allocator);
+            Run(env, allocator, asset, chain.edits.View(), attempt, DefaultTargets, true);
+            REQUIRE(attempt.error == ErrorCode::None);
+            CHECK(LimitDetail(attempt) == item.detail);
+            CHECK(CountWarnings(attempt, AssetDiagnosticCode::SubstrateLimitExceeded) ==
+                  (item.detail != 0 ? 1u : 0u));
+        }
+
+        // 분기: True 쪽 사슬(연산 16개)과 False 쪽 VerticalLayering(3개) 중 최대다.
+        ChainEdits branched(allocator);
+        REQUIRE(MakeChain(allocator, branched, 13, true, "X0"));
+        REQUIRE(branched.edits.TryPushBack(JsonEdit{
+            "data.nodes.+",
+            R"({"name": "X0", "class": "MaterialExpressionStaticSwitch", "position": [0, 0],)"
+            R"( "inputs": [{"name": "True", "from": {"node": "W12", "output": 0}, "mask": null},)"
+            R"( {"name": "False", "from": {"node": "MaterialExpressionSubstrateVerticalLayering_0",)"
+            R"( "output": 0}, "mask": null}, {"name": "Value", "from": null, "mask": null}],)"
+            R"( "outputs": [{"name": "", "mask": null}], "properties": {}})"}));
+        Attempt switched(allocator);
+        Run(env, allocator, asset, branched.edits.View(), switched, DefaultTargets, true);
+        REQUIRE(switched.error == ErrorCode::None);
+        CHECK(LimitDetail(switched) == ((16ull << LimitShift) | 15));
+
+        // ConvertToDecal은 늘 parameter blending이라 아래 사슬(연산 16개)을 하나로 접는다.
+        ChainEdits decal(allocator);
+        REQUIRE(MakeChain(allocator, decal, 13, true, "C0"));
+        REQUIRE(
+            decal.edits.TryPushBack(JsonEdit{"settings.MaterialDomain", R"("MD_DeferredDecal")"}));
+        REQUIRE(decal.edits.TryPushBack(JsonEdit{
+            "data.nodes.+",
+            R"({"name": "C0", "class": "MaterialExpressionSubstrateConvertToDecal", "position":)"
+            R"( [0, 0], "inputs": [{"name": "DecalMaterial", "from": {"node": "W12", "output": 0},)"
+            R"( "mask": null}, {"name": "Coverage", "from": null, "mask": null}], "outputs":)"
+            R"( [{"name": "", "mask": null}], "properties": {}})"}));
+        Attempt decalRun(allocator);
+        Run(env, allocator, asset, decal.edits.View(), decalRun, DefaultTargets, true);
+        REQUIRE(decalRun.error == ErrorCode::None);
+        CHECK(CountWarnings(decalRun, AssetDiagnosticCode::SubstrateLimitExceeded) == 0);
+
+        // Substrate가 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
+        ChainEdits legacy(allocator);
+        REQUIRE(MakeChain(allocator, legacy, 13, true));
+        Attempt legacyRun(allocator);
+        Run(env, allocator, asset, legacy.edits.View(), legacyRun, DefaultTargets, false);
+        REQUIRE(legacyRun.error == ErrorCode::None);
+        CHECK(CountWarnings(legacyRun, AssetDiagnosticCode::SubstrateLimitExceeded) == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
