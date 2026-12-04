@@ -305,8 +305,30 @@ SharedPtr<TriangleMeshData> SlotStrips(Allocator& allocator, usize strips) noexc
     return Move(made.Value());
 }
 
+// 실행 중 메시를 만드는 구성인지다(Release는 쿠킹 형상만 — PhysicsModule 7.1.30절 PH6e3b).
+constexpr bool RuntimeMeshes = ROCKS_BUILD_RELEASE == 0;
+
+// 띠 바닥 메시 원소다(SlotStrips). cooked면 슬롯과 함께 구운 쿠킹 형상만 쓴다(원천 없음 — Release
+// 경로, PH7b2b). 쿠킹이 실패하면 빈 메시 원소다(body 만들기가 실패해 시험이 드러낸다).
+BodyShapeElement StripsElement(Allocator& allocator, usize strips, bool cooked) noexcept {
+    SharedPtr<TriangleMeshData> floor = SlotStrips(allocator, strips);
+    if (!floor || !cooked) {
+        return BodyShapeElement::TriangleMesh(Move(floor));
+    }
+
+    auto shape = SharedPtr<CookedShape>::TryMake(allocator, allocator);
+    if (!shape ||
+        !CookTriangleMeshShape(floor->vertices.View(), floor->indices.View(), TestSettings(),
+                               *shape.Value(), floor->materialSlots.View())) {
+        return BodyShapeElement::TriangleMesh(SharedPtr<TriangleMeshData>());
+    }
+
+    return BodyShapeElement::CookedTriangleMesh(Move(shape.Value()));
+}
+
 // 띠 바닥(SlotStrips — 부분 재질 part, 슬롯 재질 표 table) 위 띠 slide에서 상자(기본 재질)를
-// SlideSpeed로 민 뒤의 수평 속도다. retable이 있으면 밀기 전에 표를 그것으로 바꾼다.
+// SlideSpeed로 민 뒤의 수평 속도다. retable이 있으면 밀기 전에 표를 그것으로 바꾼다. Release는 늘
+// 쿠킹 형상이다.
 double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table,
                        const BodyMaterial& part, const Span<const BodyMaterial>* retable = nullptr,
                        bool cooked = false) noexcept {
@@ -315,24 +337,8 @@ double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table
         return -1.0;
     }
 
-    SharedPtr<TriangleMeshData> floor = SlotStrips(scene.allocator, strips);
-    if (!floor) {
-        return -1.0;
-    }
-
-    // cooked면 띠를 슬롯과 함께 구워 쿠킹 형상만 쓴다(원천 없음 — Release 경로, PH7b2b).
-    BodyShapeElement element = BodyShapeElement::TriangleMesh(floor);
-    if (cooked) {
-        auto shape = SharedPtr<CookedShape>::TryMake(scene.allocator, scene.allocator);
-        if (!shape ||
-            !CookTriangleMeshShape(floor->vertices.View(), floor->indices.View(), TestSettings(),
-                                   *shape.Value(), floor->materialSlots.View())) {
-            return -1.0;
-        }
-
-        element = BodyShapeElement::CookedTriangleMesh(Move(shape.Value()));
-    }
-
+    const BodyShapeElement element =
+        StripsElement(scene.allocator, strips, cooked || !RuntimeMeshes);
     const BodyShapeElement ground[] = {element};
     uint32 tag = 0;
     const PhysicsBodyHandle mesh =
@@ -665,9 +671,7 @@ TEST(PhysicsMaterial_WeldTriangleTableValidation) {
     const PhysicsBodyHandle root =
         scene.Add(cube, Vec3d::Zero(), BodyMotion::Dynamic, BodyMaterial{});
     REQUIRE(!root.IsNull());
-    SharedPtr<TriangleMeshData> strips = SlotStrips(scene.allocator, 1);
-    REQUIRE(strips);
-    const BodyShapeElement mesh[] = {BodyShapeElement::TriangleMesh(Move(strips))};
+    const BodyShapeElement mesh[] = {StripsElement(scene.allocator, 1, !RuntimeMeshes)};
     BodyMaterial bad[1];
     bad[0].restitution = 2.0;
     BodyWeldDesc weld;
@@ -732,12 +736,15 @@ TEST(PhysicsMaterial_TriangleSlotsBeyondJoltLimit) {
     REQUIRE(probe.scene);
     BodyMaterial table[StripsBeyondJoltLimit];
     table[StripsBeyondJoltLimit - 1] = WithSource(0.0, CombineMode::Min);
-    const double last =
-        StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 1, table, BodyMaterial{});
-    const double before =
-        StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 2, table, BodyMaterial{});
-    CHECK(math::Abs(last - SlideSpeed) <= FrictionlessTolerance);
-    CHECK(before >= 0.0 && before < SlideSpeed - FrictionlessTolerance);
+    // 쿠킹 형상은 32개 넘는 슬롯을 싣지 않으므로(슬롯 없이 굽는다) 실행 중 메시 구성에서만 본다.
+    if constexpr (RuntimeMeshes) {
+        const double last = StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 1, table,
+                                            BodyMaterial{});
+        const double before = StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 2,
+                                              table, BodyMaterial{});
+        CHECK(math::Abs(last - SlideSpeed) <= FrictionlessTolerance);
+        CHECK(before >= 0.0 && before < SlideSpeed - FrictionlessTolerance);
+    }
 
     SharedPtr<TriangleMeshData> floor = SlotStrips(probe.allocator, 2);
     REQUIRE(floor);
@@ -836,13 +843,11 @@ TEST(PhysicsMaterial_HitMaterials) {
 TEST(PhysicsMaterial_TriangleHitMaterial) {
     MaterialScene scene;
     REQUIRE(scene.scene);
-    SharedPtr<TriangleMeshData> floor = SlotStrips(scene.allocator, 2);
-    REQUIRE(floor);
     BodyMaterial table[2];
     table[0].source = MaterialAsset;
     table[1].source = OtherMaterialAsset;
     table[1].surfaceType = BallSurface;
-    const BodyShapeElement ground[] = {BodyShapeElement::TriangleMesh(Move(floor))};
+    const BodyShapeElement ground[] = {StripsElement(scene.allocator, 2, !RuntimeMeshes)};
     REQUIRE(!scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, BodyMaterial{}, nullptr, table)
                  .IsNull());
     QueryParams params;
