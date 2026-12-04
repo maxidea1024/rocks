@@ -195,7 +195,10 @@ TEST(ShadowSetup_LocalProjections) {
     // cos(π/5) ≥ cos(π/4)라 구 반지름 = R/(2cos), 중심 z = 그 값 → nearest 0.1(최소), far =
     // 2·반지름.
     const double sphere = spot.attenuationRadius / (2.0 * cosOuter);
-    CHECK(Near(spotSetup.nearZ, render::ShadowSpotMinNear) && Near(spotSetup.farZ, 2.0 * sphere));
+    // 원평면은 감쇠 반경으로 자른다(UE MaxSubjectZ = min(·, Radius) — 구 끝 2·반지름 = R/cos > R).
+    CHECK(2.0 * sphere > spot.attenuationRadius);
+    CHECK(Near(spotSetup.nearZ, render::ShadowSpotMinNear) &&
+          Near(spotSetup.farZ, spot.attenuationRadius));
     CHECK(Near(spotSetup.cotHalfFov, cosOuter / sinOuter));
     CHECK(spotSetup.tileResolution == 504 + 2 * render::ShadowBorder);
     const double spotBias =
@@ -237,8 +240,17 @@ TEST(ShadowSetup_LocalResolutionAndFade) {
     auto scaled = render::ComputeLocalShadowResolution(700.0, 2.0f, settings);
     CHECK(scaled.innerResolution == 1024 - border);
     // 배율 0.5: 상한 뒤에 곱해 5000 → 2040 × 0.5 = 1020 → 타일 1024.
+    // 배율 0.5: 상한 뒤에 곱해 2040 × 0.5 = 1020 → 1020 이하 2의 거듭제곱 512(UE 식).
     auto lowered = render::ComputeLocalShadowResolution(5000.0, 0.5f, settings);
-    CHECK(lowered.innerResolution == 1024 - border);
+    CHECK(lowered.innerResolution == 512 - border);
+    // [2^k − 8, 2^k) 구간: 250 → 128(UE는 desired 이하 2의 거듭제곱 − border).
+    auto band = render::ComputeLocalShadowResolution(250.0, 1.0f, settings);
+    CHECK(band.innerResolution == 128 - border);
+    // fade는 배율을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 1): 100 × 0.5 =
+    // 50은 fade 구간이다.
+    auto faded = render::ComputeLocalShadowResolution(100.0, 0.5f, settings);
+    CHECK(faded.fadeAlpha > 0.0f && faded.fadeAlpha < 1.0f);
+    CHECK(render::ComputeLocalShadowResolution(100.0, 1.0f, settings).fadeAlpha == 1.0f);
     // fade 구간(32–64): alpha가 0과 1 사이이고 해상도는 최소 32 위 타일이다.
     auto fading = render::ComputeLocalShadowResolution(48.0, 1.0f, settings);
     CHECK(fading.fadeAlpha > 0.0f && fading.fadeAlpha < 1.0f);
@@ -305,6 +317,11 @@ TEST(ShadowSetup_CasterOverlapIsConservative) {
     }
 
     CHECK(insideCount > 100);
+    // cascade는 광원 쪽으로 무한하다: 아주 먼 광원 쪽 caster도 겹친다(받는 쪽 너머는 아니다).
+    const ShadowViewSetup& cascade = setups[0];
+    CHECK(render::ShadowCasterOverlaps(cascade, cascade.origin - cascade.axisZ * 1.0e6, 10.0));
+    CHECK(!render::ShadowCasterOverlaps(
+        cascade, cascade.origin + cascade.axisZ * (cascade.depthRange + 100.0), 10.0));
 }
 
 // atlas: 겹침 없음·크기 안, 2의 거듭제곱 한 변, 넘치면 뒤(낮은 우선)부터 반씩 강등, 최소 아래면
@@ -345,7 +362,8 @@ TEST(ShadowSetup_AtlasPacking) {
         }
     }
 
-    // atlas 4096: CSM 넷(2048² × 4)이 이미 가득이라 point 면 여섯을 함께 반씩 내리다 생략한다.
+    // atlas 4096: CSM 넷(2048² × 4)이 이미 가득이라 point 면 여섯을 함께 최소까지 내리고, 그래도 안
+    // 되면 그다음 낮은 우선(CSM 마지막 단)을 내린다 — 생략은 모두 최소일 때만이다.
     for (usize index = 4; index < views.Size(); ++index) {
         views[index].tileResolution = 1024;
         views[index].innerResolution = 1024 - 2 * render::ShadowBorder;
@@ -353,14 +371,17 @@ TEST(ShadowSetup_AtlasPacking) {
 
     auto small = render::PackShadowAtlas(Allocator_(), views.View(), 4096, 32);
     REQUIRE(small);
-    CHECK(small.Value().size == 4096 && small.Value().dropped >= 1);
-    for (usize index = 0; index < 4; ++index) {
+    CHECK(small.Value().size == 4096 && small.Value().dropped == 0);
+    // 내린 그림자는 point 광원(면 여섯 — 하나로 센다)과 CSM 마지막 단이다.
+    CHECK(small.Value().demoted == 2);
+    for (usize index = 0; index < 3; ++index) {
         CHECK(views[index].placed && views[index].tileResolution == 2048);
     }
 
-    for (usize index = 5; index < views.Size(); ++index) {
-        CHECK(views[index].placed == views[4].placed &&
-              views[index].tileResolution == views[4].tileResolution);
+    CHECK(views[3].placed && views[3].tileResolution == 1024);
+    for (usize index = 4; index < views.Size(); ++index) {
+        CHECK(views[index].placed && views[index].tileResolution == views[4].tileResolution &&
+              views[index].tileResolution < 1024);
     }
 
     // 넉넉하면 최소 크기(1024) atlas다.

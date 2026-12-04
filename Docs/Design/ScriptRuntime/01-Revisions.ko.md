@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 59(2026-12-04): EI2f8d2b3 구현(host Map·enum Set — 12절).
+- 개정 58(2026-12-04): EI2f8d2b2 구현(XF9 Core — ExternalFieldStorage 20절).
 - 개정 57(2026-12-04): EI2f8d2b1 구현(형식 11)과 weak 대상 TypeId 확인(12절).
 - 개정 56(2026-12-04): EI2f8d2b를 b1(형식 11)·b2(XF9 Core)·b3(host Map·enum Set)으로 나눔, weak Map 값은 f8d2c로(12절).
 - 개정 55(2026-12-04): EI2f8d2a 구현(12절 — 고정 원소 Set).

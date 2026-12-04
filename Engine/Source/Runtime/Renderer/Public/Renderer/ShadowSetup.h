@@ -150,6 +150,12 @@ ROCKS_RENDERER_API ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& ligh
                                                      const CsmCascade& cascade,
                                                      const ShadowSettings& settings) noexcept;
 
+// 해상도에 따라 정해지는 값(bias·slope bias, CSM은 4 texel snap 원점)을 innerResolution으로 다시
+// 계산한다. Make*가 부르고, atlas 강등 뒤에 렌더러가 다시 부른다(26.4절).
+ROCKS_RENDERER_API void ApplyShadowResolution(const RenderLightDesc& light,
+                                              const ShadowSettings& settings,
+                                              ShadowViewSetup& setup) noexcept;
+
 // local 광원의 view 화면 반지름(픽셀)이다(UE GetEffectiveScreenRadius — spot은 원뿔 끝 내접 구,
 // point는 반경 구).
 ROCKS_RENDERER_API double LocalLightScreenRadius(const RenderView& view,
@@ -206,6 +212,8 @@ struct ShadowAtlasStats {
 // atlas 한 변 = 요청 넓이를 담는 2의 거듭제곱(최소 ShadowAtlasMinSize, 상한 maxSize). 자리가 없으면
 // 뒤(낮은 우선) 그림자부터 해상도를 반씩 내리고(최소 minResolution), 그래도 없으면 placed =
 // false다. point 면은 같은 lightRow·PointFace끼리 함께 강등·생략한다. 결과는 결정적이다.
+// 통계 demoted는 내린 그림자 수(생략된 것 제외), dropped는 생략 수(point 면 묶음은 하나)다. 내린
+// 그림자의 bias·snap은 호출자가 ApplyShadowResolution으로 다시 계산한다.
 ROCKS_RENDERER_API Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator,
                                                             Span<ShadowViewSetup> views,
                                                             uint32 maxSize,

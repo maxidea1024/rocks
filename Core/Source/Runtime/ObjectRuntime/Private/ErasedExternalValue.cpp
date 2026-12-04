@@ -99,7 +99,7 @@ Result<void> ReadSlot(const void* slot, FieldValue& value) noexcept {
     return Result<void>::Success();
 }
 
-const RuntimeParameterOps ErasedSlot = {&ErasedValueOps, &WriteSlot, &ReadSlot, nullptr};
+const RuntimeParameterOps ErasedValueSlot = {&ErasedValueOps, &WriteSlot, &ReadSlot, nullptr};
 
 // 범용 단일 값 wire(생성 codec과 같다 — Optional은 present byte, enum은 FieldEnum)다.
 Result<uint32> EncodeValue(const RuntimeExternalFieldOps&, const void* box, ArchiveWriter& out,
@@ -586,7 +586,7 @@ const void* ErasedValueNativeType() noexcept {
 
 RuntimeExternalFieldOps MakeErasedExternalFieldOps(bool optional) noexcept {
     RuntimeExternalFieldOps ops;
-    ops.slot = &ErasedSlot;
+    ops.slot = &ErasedValueSlot;
     ops.enter = optional ? &PathEnterErasedOptional : &PathEnterErasedValue;
     ops.encodeValue = &EncodeValue;
     ops.decodeValue = &DecodeValue;

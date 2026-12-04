@@ -80,6 +80,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayRandomProperties::sharedStateBehavior",
+      "id": "d43e3ef6efe24579b8b9756c8ec3f123",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundConstantProperties::arrayValue",
       "id": "a377a6ac3ee843248e9178db4a981d91",
       "aliases": [],
@@ -306,6 +313,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundArrayElementValue",
       "id": "2aeb84bd6703419eaef4a02fc5f1854c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundArrayRandomProperties",
+      "id": "b0b91e937d0e4236856c6179e8f867c6",
       "aliases": [],
       "retired": false
     },

@@ -108,7 +108,7 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         }
 
         auto made = SharedPtr<soundgraph::SoundGraphGeneratorFactory>::TryMake(
-            *allocator_, Move(read.Value()), audio::DefaultMixSampleRate);
+            *allocator_, *allocator_, Move(read.Value()), audio::DefaultMixSampleRate);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }

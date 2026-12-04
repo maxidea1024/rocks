@@ -3,6 +3,7 @@
 #include <SoundGraph/SoundGraphProgram.h>
 #include <SoundGraph/SoundGraphProgramFormat.h>
 #include <SoundGraph/SoundGraphInstance.h>
+#include <SoundGraph/SoundGraphParameterValue.h>
 #include <TestSupport/Test.h>
 
 // AU10f5d1 배열·String 노드와 값 칸 시험이다(Docs/Design/AudioSystem 3.57.29절 — UE 5.8 의미): Num·
@@ -320,6 +321,67 @@ TEST(SoundGraph_ArrayConstantsRoundTrip) {
 
     CHECK(renders(built.Value()));
     CHECK(renders(read.Value()));
+}
+
+// 파라미터 값 소유자(3.57.31절): 원소·주소가 안에 있고, 같은 내용 비교, 잘못된 타입·상한은 오류,
+// 인스턴스 String 배열 입력에 넣으면 Num이 원소 수다.
+TEST(SoundGraph_ParameterValueHolders) {
+    SystemAllocator allocator;
+    const StringView names[] = {"a", "b"};
+    auto strings =
+        SoundGraphParameterValue::MakeStringArray(allocator, Span<const StringView>(names));
+    auto again =
+        SoundGraphParameterValue::MakeStringArray(allocator, Span<const StringView>(names));
+    REQUIRE(strings && again);
+    const SoundValue& value = strings.Value()->Value();
+    CHECK(value.type == SoundPinType::StringArray && value.arrayValue != nullptr);
+    CHECK(SoundArrayElement(value.type, value.arrayValue->View(), 1).stringValue->text.View() ==
+          "b");
+    CHECK(strings.Value()->SameContent(*again.Value()));
+    auto other = SoundGraphParameterValue::MakeString(allocator, "a");
+    REQUIRE(other);
+    CHECK(!strings.Value()->SameContent(*other.Value()));
+    const SoundValue wrong[] = {SoundValue::Int(1)};
+    CHECK(SoundGraphParameterValue::MakeScalarArray(allocator, SoundPinType::FloatArray,
+                                                    Span<const SoundValue>(wrong))
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(SoundGraphParameterValue::MakeScalarArray(allocator, SoundPinType::StringArray,
+                                                    Span<const SoundValue>())
+              .Error() == ErrorCode::InvalidArgument);
+    auto noClip = SoundGraphParameterValue::MakeClip(allocator, SharedPtr<const SoundPcm>());
+    REQUIRE(noClip);
+    CHECK(noClip.Value()->Value().clipValue == nullptr);
+
+    SoundGraphBuilder builder(allocator);
+    const uint32 input =
+        builder
+            .AddInput("Names", SoundPinType::StringArray, SoundValue::Of(SoundPinType::StringArray))
+            .Value();
+    const uint32 num =
+        builder.AddNode("Sound.ArrayNum", ArrayOf(SoundPinType::StringArray)).Value();
+    SoundNodeSettings intToFloat;
+    intToFloat.ints[0] = static_cast<int32>(SoundPinType::Int);
+    intToFloat.ints[1] = static_cast<int32>(SoundPinType::Float);
+    SoundNodeSettings floatToAudio;
+    floatToAudio.ints[0] = static_cast<int32>(SoundPinType::Float);
+    floatToAudio.ints[1] = static_cast<int32>(SoundPinType::Audio);
+    const uint32 toFloat = builder.AddNode("Sound.Convert", intToFloat).Value();
+    const uint32 toAudio = builder.AddNode("Sound.Convert", floatToAudio).Value();
+    REQUIRE(builder.ConnectInput(input, num, 0));
+    REQUIRE(builder.Connect(num, 0, toFloat, 0));
+    REQUIRE(builder.Connect(toFloat, 0, toAudio, 0));
+    REQUIRE(builder.SetOutputFormat(audio::ChannelLayout::Mono));
+    REQUIRE(builder.ConnectOutput(0, toAudio, 0));
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    REQUIRE(built);
+    auto instance = SoundGraphInstance::TryCreate(built.Value(), SoundNodeEnvironment{}, allocator);
+    REQUIRE(instance);
+    instance.Value()->RenderBlock();
+    CHECK(instance.Value()->Output(0)[0] == 0.0f);
+    REQUIRE(instance.Value()->SetValue(input, value));
+    instance.Value()->RenderBlock();
+    CHECK(instance.Value()->Output(0)[0] == 2.0f);
 }
 
 } // namespace sound_graph_array_node_tests_file

@@ -80,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 15);
+    REQUIRE(types.Size() == 19);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -119,6 +119,26 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
                                       "VelocityPositionOnlyPixel"};
+    // 그림자 depth(26.6절 RS3b): 머티리얼 둘·엔진 메시 pass 둘, 파라미터는 메시 pass 넷 +
+    // ShadowDepth.
+    const StringView shadowMaterialTypes[] = {"ShadowDepthVertex", "ShadowDepthPixel"};
+    const StringView shadowEngineTypes[] = {"ShadowDepthPositionOnlyVertex",
+                                            "ShadowDepthLinearPixel"};
+    for (const StringView name : shadowMaterialTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->flags ==
+              (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
+        CHECK(type->materialShouldCompile != nullptr && type->parameterLayouts.Size() == 5 &&
+              type->renderPaths == 0);
+    }
+
+    for (const StringView name : shadowEngineTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->flags == shader::ShaderTypeVertexInputAxis && type->shouldCompile != nullptr);
+        CHECK(type->parameterLayouts.Size() == 5 && type->renderPaths == 0);
+    }
     // HZB 생성 CS(22.9.1절)는 정점 입력 축이 없는 엔진 compute 타입이고 퍼뮤테이션 HZB_FORMAT은
     // GLES에서 R32f만 남긴다.
     const shader::ShaderTypeDesc* hzb = FindType("HzbBuildCompute");
@@ -174,7 +194,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
             false, combinations));
         constexpr usize LightGridTypeCount = 4;
-        REQUIRE(combinations.Size() == 3 + expected.hzbPermutations + LightGridTypeCount);
+        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
+        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -231,8 +252,10 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* forwardPixel = FindType("ForwardOpaquePixel");
     const shader::ShaderTypeDesc* gbufferVertex = FindType("GBufferVertex");
     const shader::ShaderTypeDesc* gbufferPixel = FindType("GBufferPixel");
+    const shader::ShaderTypeDesc* shadowVertex = FindType("ShadowDepthVertex");
+    const shader::ShaderTypeDesc* shadowPixel = FindType("ShadowDepthPixel");
     REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
-            gbufferPixel);
+            gbufferPixel && shadowVertex && shadowPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -305,6 +328,14 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                        facts) == supported);
                             CHECK(gbufferPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                       facts) == supported);
+                            // 그림자 depth는 WPO·마스크(PDO 아님)와 엔진 기본 머티리얼이다(26.5절).
+                            const bool expectShadow =
+                                supported &&
+                                (defaultMaterial || traits.usesWpo || traits.usesOpacityMask);
+                            CHECK(shadowVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                      facts) == expectShadow);
+                            CHECK(shadowPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                     facts) == expectShadow);
                             // StaticMesh가 아닌 정점 입력은 늘 빠진다.
                             CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
                                                                         facts));
@@ -351,12 +382,12 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         usize unlitCount;
         usize defaultCount;
     } cases[] = {
-        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 4},
-        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 4},
+        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 6},
+        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 6},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"},
          4,
-         6}};
+         8}};
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");

@@ -547,14 +547,14 @@ TEST(ScriptClass_RefusesAndRollsBack) {
         const Case cases[] = {
             {"Mixed.spark",
              "class Fine : CallTarget {\n    var A = 1;\n}\n\nclass Bad : CallTarget {\n    var "
-             "Items: Map<int, int> = [];\n}\n",
+             "Items: Array<Array<int>> = [];\n}\n",
              R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Mixed.Fine", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Mixed.Bad", "id": "00000000000000000000000000000302", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Mixed.Fine.A", "id": "00000000000000000000000000000303", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Mixed.Bad.Items", "id": "00000000000000000000000000000304", "aliases": [], "retired": false }
 ] })json",
-             ErrorCode::Unsupported, "no engine value mapping yet"},
+             ErrorCode::Unsupported, "nested containers have no engine field type"},
             {"Pending.spark", "class Pending : CallTarget {\n    var A = 1;\n}\n", StringView(),
              ErrorCode::InvalidArgument, "has no stable TypeId"},
             // interface 대상 객체 필드는 엔진 참조 검사가 interface를 받을 때까지(EI2f) 거부한다.

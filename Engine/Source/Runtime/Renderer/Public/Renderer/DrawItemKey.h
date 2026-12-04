@@ -18,10 +18,15 @@ enum class MeshPass : uint8 {
     // 위치 전용 velocity다(마스크·WPO·PDO section은 빠진다 — 결정 RB7).
     Velocity = 2,
     // base pass다(모든 Draw section — ForwardOpaque*).
-    BasePass = 3
+    BasePass = 3,
+    // 그림자 depth(위치 + 법선 — WPO·마스크를 쓰지 않는 section, Renderer 26.5절)다. caster 판정이
+    // RenderInstanceCastShadow 행만 넣는다.
+    ShadowDepth = 4,
+    // 머티리얼 그림자 depth(WPO 또는 마스크 section — ShadowDepthVertex·ShadowDepthPixel)다.
+    ShadowMaterial = 5
 };
 
-inline constexpr uint32 MeshPassCount = 4;
+inline constexpr uint32 MeshPassCount = 6;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

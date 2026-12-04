@@ -2,6 +2,7 @@
 
 #include "AudioModulationTypes.h"
 #include "AudioBeatScheduler.h"
+#include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
@@ -147,6 +148,8 @@ struct ControlCommand {
     uint64 graphSeed = 0;
     uint32 graphInput = 0;
     soundgraph::SoundValue graphValue;
+    // Clip·String·배열 값의 소유자다(graphValue는 그 안 주소 — 3.57.31절).
+    SharedPtr<const soundgraph::SoundGraphParameterValue> graphHolder;
     bool graphTrigger = false;
     // Play: 재생 단위 버스 send. SetBusSend: busSends[0] 하나(3.45.7절).
     uint32 busSendCount = 0;

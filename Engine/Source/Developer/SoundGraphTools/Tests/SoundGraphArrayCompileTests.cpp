@@ -169,4 +169,31 @@ TEST(SoundGraphTools_StringVariableInitials) {
     CHECK(mismatch);
 }
 
+// 배열 그래프 입력(3.57.31절): 기본값은 값 Record의 arrayValue이고 파라미터 이름으로 찾는다.
+TEST(SoundGraphTools_ArrayGraphInput) {
+    SoundToolsEnv env;
+    REQUIRE(env.ready);
+    SoundDocument document(env);
+    Allocator& allocator = env.objects.ObjectAllocator();
+    SoundGraphInputProperties properties(allocator);
+    REQUIRE(properties.name.TryAssign("Levels"));
+    SoundArrayElementValue element(allocator);
+    element.floatValue = 0.5f;
+    REQUIRE(properties.arrayValue.TryPushBack(Move(element)));
+    const Guid input = document.Add("Sound.Input.FloatArray", env.Save(properties));
+    const Guid get = document.Add("Sound.ArrayGet.Float");
+    document.Connect(input, "Value", get, "Array");
+    OutputFloat(document, get, "Element");
+    REQUIRE(document.ready);
+    nodegraph::GraphDiagnosticList diagnostics(env.allocator);
+    auto compiled = document.Compile(diagnostics, {});
+    REQUIRE(compiled);
+    const uint32 found = compiled.Value()->FindInput("Levels");
+    REQUIRE(found != NoSoundSlot);
+    CHECK(compiled.Value()->Inputs()[found].type == SoundPinType::FloatArray);
+    UniquePtr<SoundGraphInstance> instance = Instantiate(compiled.Value(), env.allocator);
+    instance->RenderBlock();
+    CHECK(instance->Output(0)[0] == 0.5f);
+}
+
 } // namespace sound_graph_array_compile_tests_file
