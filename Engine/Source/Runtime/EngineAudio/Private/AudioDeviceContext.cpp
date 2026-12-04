@@ -14,6 +14,7 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogAudioStreamClips{"AudioStreamClips"};
+inline constexpr LogCategory LogAudioDevice{"AudioDevice"};
 
 // CollectFinished 한 번에 받는 terminal 수다(다 받을 때까지 반복한다).
 constexpr usize TerminalBatch = 64;
@@ -602,6 +603,10 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
     for (const Record& record : records_) {
         stats.signalBusVoices += record.state != RecordState::Inactive && record.sound.IsValid() &&
                                          record.sound.Get()->signalSource
+                                     ? 1u
+                                     : 0u;
+        stats.generatorVoices += record.state != RecordState::Inactive && record.sound.IsValid() &&
+                                         record.sound.Get()->generator
                                      ? 1u
                                      : 0u;
     }
@@ -1319,6 +1324,22 @@ void AudioDeviceContext::ReclaimVoices() noexcept {
 
 void AudioDeviceContext::ReclaimClips() noexcept {
     for (ClipEntry& entry : clips_) {
+        // 생성기 원본은 믹서가 돌려준 생성기를 여기(제어 쪽)서 놓는다(3.57.8절).
+        if (entry.generator) {
+            if (entry.registered && entry.users == 0) {
+                auto released = mixer_.UnregisterGenerator(entry.id);
+                if (released) {
+                    entry = ClipEntry{};
+                } else if (released.Error() != ErrorCode::Busy) {
+                    Log::Error(LogAudioDevice, "Generator clip release failed ({Error})",
+                               ErrorCodeName(released.Error()));
+                    entry = ClipEntry{};
+                }
+            }
+
+            continue;
+        }
+
         if (entry.registered && entry.users == 0 && mixer_.UnregisterClip(entry.id)) {
             if (!entry.hasStreamSlot) {
                 // 신호 버스 원본 clip은 그 버스 참조를 놓는다(3.54.4절).
@@ -1428,6 +1449,10 @@ Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, ui
         return AcquireSignalClip(playable, startFrame);
     }
 
+    if (playable.generator) {
+        return AcquireGeneratorClip(playable);
+    }
+
     const SoundPcm* pcm = playable.pcm.Get();
     usize freeEntry = clips_.Size();
     for (usize index = 0; index < clips_.Size(); ++index) {
@@ -1484,6 +1509,51 @@ Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, ui
     entry.users = 1;
     entry.registered = true;
     return Result<uint32>::Success(static_cast<uint32>(freeEntry));
+}
+
+Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& playable) noexcept {
+    using Acquired = Result<uint32>;
+    usize freeEntry = clips_.Size();
+    for (usize index = 0; index < clips_.Size(); ++index) {
+        if (!clips_[index].registered && !clips_[index].draining) {
+            freeEntry = index;
+            break;
+        }
+    }
+
+    if (freeEntry == clips_.Size() &&
+        (clips_.Size() >= clips_.Capacity() || !clips_.TryPushBack(ClipEntry{}))) {
+        return Acquired::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 생성기는 재생마다 만든다(제어 쪽 할당). 팩토리가 알린 채널·rate와 다르면 거부한다.
+    auto made = playable.generator->Create(allocator_);
+    if (!made) {
+        Log::Warning(LogAudioDevice, "Sound generator could not be created ({Error})",
+                     ErrorCodeName(made.Error()));
+        return Acquired::Failure(made.Error());
+    }
+
+    if (made.Value()->Channels() != playable.generator->Channels() ||
+        made.Value()->SampleRate() != playable.generator->SampleRate()) {
+        Log::Warning(LogAudioDevice,
+                     "Sound generator format differs from its factory ({Channels} ch {Rate} Hz)",
+                     made.Value()->Channels(), made.Value()->SampleRate());
+        return Acquired::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto registered = mixer_.RegisterGenerator(Move(made.Value()), allocator_);
+    if (!registered) {
+        return Acquired::Failure(registered.Error());
+    }
+
+    ClipEntry& entry = clips_[freeEntry];
+    entry = ClipEntry{};
+    entry.id = registered.Value();
+    entry.users = 1;
+    entry.registered = true;
+    entry.generator = true;
+    return Acquired::Success(static_cast<uint32>(freeEntry));
 }
 
 Result<uint32> AudioDeviceContext::AcquireStreamClip(const SoundPlayable& playable,

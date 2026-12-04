@@ -534,6 +534,11 @@ public:
     // 형식을 바꾸면 새 판 이름을 쓴다).
     static constexpr StringView LevelInstanceEntityDomain = "Rocks.World.LevelInstanceEntity.v1";
 
+    // 레벨 에셋 복제의 Entity Guid 다시 매기기 도메인이다(Docs/Design/LevelPackage/06-World.ko.md
+    // 6.10절, WE-D17 — DeriveGuid(DuplicatedEntityDomain, 새 AssetId, 옛 값). 형식을 바꾸면 새 판
+    // 이름을 쓴다 — WE-D18).
+    static constexpr StringView DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1";
+
     // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
     // InvalidArgument).
     static constexpr StringView EntityRefPathSeparator = ".";
@@ -671,17 +676,26 @@ public:
     // 위반(그 오류)·할당 실패(OutOfMemory). 오류면 만든 레코드를 되돌려 아무것도 바꾸지
     // 않는다(그래프 정리는 성공이 확정된 뒤에 한다).
     //
-    // 사용 예:
-    //   auto root = LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes);
-    //   auto adopted = world.AdoptLevel(Move(root.Value()));
+    // 사용 예(World registry로 읽기는 바깥 생성 허가가 있어야 한다 — LevelPackage 6.7절):
+    //   auto permit = world.BeginExternalCreation();
+    //   ObjectGraphLoadOptions load;
+    //   load.worldOnlyCreationKey = permit.Value().CreationKey();
+    //   auto root = LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes,
+    //   load); LevelAdoptOptions options; options.levelAsset = levelAssetId; auto adopted =
+    //   world.AdoptLevel(Move(root.Value()), Move(options)); permit.Value().Release();
     //   // adopted.Value().level은 CreateLevel로 만든 Level처럼 쓴다
-    // levelInstanceGuid를 주면 레벨 인스턴스로 편입한다: Actor의 World 안 Entity ID가
+    // options.levelInstanceGuid를 주면 레벨 인스턴스로 편입한다: Actor의 World 안 Entity ID가
     // DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, entityGuid)가 되어 같은 레벨
     // 패키지를 여러 번 편입할 수 있다(Docs/Design/WorldEditing.ko.md 2.3절). Actor의 entityGuid가
     // 비어 있으면 CorruptData, 같은 Entity ID가 이 Level 안이나 World에 이미 있으면
-    // AlreadyExists다(둘 다 아무것도 바꾸지 않고 원인을 로그로 남긴다).
+    // AlreadyExists다(둘 다 아무것도 바꾸지 않고 원인을 로그로 남긴다). 성공하면
+    // options.keepAlive와 levelAsset이 Level 레코드로 간다(실패하면 keepAlive는 options에 남는다).
     Result<LevelAdoption> AdoptLevel(RootRef<Object>&& loaded,
-                                     Guid levelInstanceGuid = {}) noexcept;
+                                     LevelAdoptOptions&& options = {}) noexcept;
+
+    // level을 편입할 때 받은 레벨 패키지 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
+    // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
+    Result<AssetId> GetLevelAsset(ObjectHandle level) const noexcept;
 
     // 이 World에 레코드가 있는 Level인지다(파괴 대기 포함).
     bool HasLevel(ObjectHandle level) const noexcept;
@@ -965,6 +979,11 @@ private:
         bool clustered = false;
         // 레벨 인스턴스로 편입했으면 그 Guid다(단독 편입·CreateLevel은 빈 값 — WorldEditing 2.3절).
         Guid instanceGuid;
+        // 편입한 레벨 패키지의 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
+        // LevelPackage 6.6절).
+        AssetId levelAsset;
+        // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
+        UniquePtr<LevelKeepAlive> keepAlive;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.

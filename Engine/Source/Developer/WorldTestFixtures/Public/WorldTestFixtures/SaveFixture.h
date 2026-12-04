@@ -32,11 +32,11 @@ class SaveActor final : public Actor {
 
 public:
     explicit SaveActor(Allocator& allocator) noexcept
-        : Actor(allocator), label(allocator), asset(allocator), target(allocator) {
+        : Actor(allocator), caption(allocator), asset(allocator), target(allocator) {
     }
 
     ROCKS_PROPERTY() int32 score = 0;
-    ROCKS_PROPERTY() String label;
+    ROCKS_PROPERTY() String caption;
     ROCKS_PROPERTY() SoftObjectRef<> asset;
     // World 객체 영속 참조다(Docs/Design/WorldEditing.ko.md 2.5절 — 저장 왕복 시험).
     ROCKS_PROPERTY() SoftEntityId target;

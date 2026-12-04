@@ -344,6 +344,10 @@ public:
         token.target = static_cast<uint32>(local.Value());
         token.expectation = found;
         token.weak = weak;
+        token.requiredSingle =
+            !weak && (EffectiveFlags() & static_cast<uint32>(FieldFlags::Required)) != 0 &&
+            Current() != nullptr && Current()->field != nullptr &&
+            Current()->field->value.kind == ValueKind::ObjectReference;
         if (!node_->tokens.TryPushBack(token)) {
             return Result<DecodedReference>::Failure(ErrorCode::OutOfMemory);
         }
@@ -862,6 +866,11 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
 namespace graph_detail {
 
 Result<void> CheckLoadOptions(const ObjectGraphLoadOptions& options) noexcept {
+    // 건너뛰기는 진단을 받을 곳이 있어야 한다(진단 없이 버리지 않는다).
+    if (options.skipUnknownNodeTypes && options.hooks == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 값을 바꾸거나 모르는 내용을 건너뛰는 정책은 진단을 받을 곳이 있어야 한다. 노드 수·외부 참조
     // 수 상한은 local ID·외부 번호가 외부 참조 비트와 겹치지 않게 2^31 − 1 이하다(저장과 같다).
     if ((!options.hooks &&
@@ -1016,6 +1025,40 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
     usize nameBytes = 0;
     usize declaredSubobjects = 0;
     for (usize index = 0; index < nodes.Size(); ++index) {
+        // 건너뛰기(skipUnknownNodeTypes — LevelPackage 2.5절 LP9): Outer가 건너뛴 노드인 노드,
+        // 타입이 미등록인 객체 노드. outer 범위 손상은 건너뛰지 않고 아래 검사가 거부한다.
+        if (options.skipUnknownNodeTypes) {
+            LoadNode& node = nodes[index];
+            int64 reason = 0;
+            if (node.outer != 0 && node.outer <= index && nodes[node.outer - 1].skipped) {
+                reason = UnknownNodeSkippedOuter;
+            } else if (node.kind == NodeKindObject && node.type != TypeId{}) {
+                auto probe = types.Acquire(node.type);
+                if (!probe && probe.Error() == ErrorCode::NotFound) {
+                    reason = UnknownNodeSkippedType;
+                }
+            }
+
+            if (reason != 0) {
+                if (index == 0) {
+                    return Output::Failure(ErrorCode::NotFound);
+                }
+
+                node.skipped = true;
+                identity.Skip(node);
+                FieldDiagnostic diagnostic;
+                diagnostic.kind = FieldDiagnosticKind::UnknownNodeSkipped;
+                diagnostic.objectType = reason == UnknownNodeSkippedType ? node.type : TypeId{};
+                diagnostic.objectIndex = static_cast<uint32>(index);
+                diagnostic.value = reason;
+                if (auto reported = options.hooks->Report(diagnostic); !reported) {
+                    return Output::Failure(reported.Error());
+                }
+
+                continue;
+            }
+        }
+
         if (auto resolved = ResolveDeclaredSubobjectNode(nodes, index); !resolved) {
             return Output::Failure(resolved.Error());
         }
@@ -1032,6 +1075,63 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         // 생성 몫이다(노드마다 MaxClassSubobjects 이하).
         if (nodes[index].kind == NodeKindObject) {
             declaredSubobjects += nodes[index].lease.Schema().subobjects.Size();
+        }
+    }
+
+    // Required 단일 참조의 대상이 건너뛴 노드면 그 노드도 건너뛰고, Outer를 따라 자손도
+    // 건너뛴다(LP9 — 바뀌지 않을 때까지 노드 순서로 되풀이해 결정적이다. 훑는 일은 예산으로
+    // 청구한다).
+    for (bool changed = options.skipUnknownNodeTypes; changed;) {
+        changed = false;
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            LoadNode& node = nodes[index];
+            if (node.skipped) {
+                continue;
+            }
+
+            if (auto spent = data.budget.Spend(uint64{node.tokens.Size()} + 1); !spent) {
+                return Output::Failure(spent.Error());
+            }
+
+            int64 reason = 0;
+            if (node.outer != 0 && nodes[node.outer - 1].skipped) {
+                reason = UnknownNodeSkippedOuter;
+            } else {
+                for (const ReferenceToken& token : node.tokens) {
+                    if (token.requiredSingle && ExternalIndexOf(token) == 0 &&
+                        nodes[token.target - 1].skipped) {
+                        reason = UnknownNodeSkippedRequiredTarget;
+                        break;
+                    }
+                }
+            }
+
+            if (reason == 0) {
+                continue;
+            }
+
+            // 선언 subobject 노드는 소유 객체가 만들 때 함께 생기므로 그것만 뺄 수 없다 — Required
+            // 대상 때문이면 소유 노드를 건너뛴다(그 노드는 다음 훑기에서 Outer 규칙으로 따라간다).
+            usize victim = index;
+            if (reason == UnknownNodeSkippedRequiredTarget &&
+                node.kind == NodeKindDeclaredSubobject) {
+                victim = node.outer - 1;
+            }
+
+            if (victim == 0) {
+                return Output::Failure(ErrorCode::NotFound);
+            }
+
+            nodes[victim].skipped = true;
+            changed = true;
+            FieldDiagnostic diagnostic;
+            diagnostic.kind = FieldDiagnosticKind::UnknownNodeSkipped;
+            diagnostic.objectType = nodes[victim].type;
+            diagnostic.objectIndex = static_cast<uint32>(victim);
+            diagnostic.value = reason;
+            if (auto reported = options.hooks->Report(diagnostic); !reported) {
+                return Output::Failure(reported.Error());
+            }
         }
     }
 

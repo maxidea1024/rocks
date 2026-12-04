@@ -1,6 +1,11 @@
 #include <Base/Compiler.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialReferenceTables.h>
+#include <MaterialCook/MaterialLayerResolve.h>
+#include <MaterialCook/MaterialStaticVariant.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Texture/Texture.generated.h>
 #include <MaterialCook/MaterialReferenceSync.h>
@@ -195,6 +200,194 @@ Result<bool> MaterialReferencesInSync(const MaterialCookGatherContext& context,
     }
 
     return Result<bool>::Success(false);
+}
+
+namespace {
+
+// handle 목록에 handle이 있는가.
+bool HasHandle(Span<const ObjectHandle> list, ObjectHandle handle) noexcept {
+    for (ObjectHandle item : list) {
+        if (item == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// sources의 참조 가운데 tables에 없는 첫 것의 AssetId다(없으면 null).
+AssetId FirstMissing(const MaterialCookSources& sources, Span<const ObjectHandle> textures,
+                     Span<const ObjectHandle> collections) noexcept {
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.object.IsNull()) {
+            continue;
+        }
+
+        if (IsTextureRole(reference.role) && !HasHandle(textures, reference.object)) {
+            return reference.asset;
+        }
+
+        if (reference.role == material::MaterialAssetReferenceRole::Collection &&
+            !HasHandle(collections, reference.object)) {
+            return reference.asset;
+        }
+    }
+
+    return AssetId{};
+}
+
+} // namespace
+
+Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& context,
+                                            ObjectHandle instance, bool& changed) noexcept {
+    changed = false;
+#if ROCKS_WITH_EDITOR_DATA
+    if (context.registry == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectRegistry& registry = *context.registry;
+    Allocator& allocator = registry.ObjectAllocator();
+    ObjectHandle parent{};
+    bool layered = false;
+    {
+        auto borrow = registry.Resolve<MaterialInstance>(context.access, instance);
+        auto pointer =
+            borrow ? borrow.Value().Get() : Result<MaterialInstance*>::Failure(borrow.Error());
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        parent = pointer.Value()->parent.Handle();
+        layered = pointer.Value()->overridesLayerStack;
+    }
+
+    Array<ObjectHandle> textures(allocator);
+    Array<ObjectHandle> collections(allocator);
+    // 유효 입력(레이어 스택·루트)은 한 번 푼다(덮지 않으면 표를 비운다).
+    MaterialStaticVariantInputs inputs(allocator);
+    if (layered) {
+        if (auto resolved =
+                ResolveMaterialStaticVariantInputs(registry, context.access, instance, inputs);
+            !resolved) {
+            return resolved;
+        }
+    }
+
+    if (!inputs.layers.IsEmpty()) {
+        // 조상 번호 공간(루트 표 ++ 부모까지의 레이어 표)이다.
+        Array<ObjectHandle> ancestorTextures(allocator);
+        Array<ObjectHandle> ancestorCollections(allocator);
+        if (auto tables = ResolveMaterialReferenceTables(registry, context.access, parent,
+                                                         ancestorTextures, ancestorCollections);
+            !tables) {
+            return tables;
+        }
+
+        Array<MaterialCookReference> extra(allocator);
+        for (const material::MaterialLayerOverride& layer : inputs.layers) {
+            const Guid functions[] = {layer.layer, layer.blend};
+            for (const Guid function : functions) {
+                if (!(function == Guid{})) {
+                    if (auto pushed = extra.TryPushBack(MaterialCookReference{
+                            material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
+                        !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        MaterialCookSources sources(allocator);
+        {
+            auto borrow = registry.Resolve<Material>(context.access, inputs.root);
+            auto pointer =
+                borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
+            if (!pointer) {
+                return Result<void>::Failure(pointer.Error());
+            }
+
+            if (auto gathered = sources.Gather(context, pointer.Value()->graph, extra.View());
+                !gathered) {
+                return gathered;
+            }
+        }
+
+        Array<ObjectHandle> all(allocator);
+        if (auto collected = HandlesOf(sources, true, all); !collected) {
+            return collected;
+        }
+
+        for (ObjectHandle handle : all) {
+            if (!HasHandle(ancestorTextures.View(), handle)) {
+                if (auto pushed = textures.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        all.Clear();
+        if (auto collected = HandlesOf(sources, false, all); !collected) {
+            return collected;
+        }
+
+        for (ObjectHandle handle : all) {
+            if (!HasHandle(ancestorCollections.View(), handle)) {
+                if (auto pushed = collections.TryPushBack(handle); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    auto borrow = registry.Resolve<MaterialInstance>(context.access, instance);
+    auto pointer =
+        borrow ? borrow.Value().Get() : Result<MaterialInstance*>::Failure(borrow.Error());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    MaterialInstance& value = *pointer.Value();
+    if (!SameHandles(value.layerTextures, textures)) {
+        if (auto replaced = Replace(context, instance, value.layerTextures, textures); !replaced) {
+            return replaced;
+        }
+
+        changed = true;
+    }
+
+    if (!SameHandles(value.layerCollections, collections)) {
+        if (auto replaced = Replace(context, instance, value.layerCollections, collections);
+            !replaced) {
+            return replaced;
+        }
+
+        changed = true;
+    }
+
+    return Result<void>::Success();
+#else
+    (void)context;
+    (void)instance;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+#endif
+}
+
+Result<bool> MaterialInstanceReferencesInSync(const MaterialCookGatherContext& context,
+                                              ObjectHandle instance,
+                                              const MaterialCookSources& sources,
+                                              AssetId& missing) noexcept {
+    Allocator& allocator = context.registry->ObjectAllocator();
+    Array<ObjectHandle> textures(allocator);
+    Array<ObjectHandle> collections(allocator);
+    if (auto tables = ResolveMaterialReferenceTables(*context.registry, context.access, instance,
+                                                     textures, collections);
+        !tables) {
+        return Result<bool>::Failure(tables.Error());
+    }
+
+    missing = FirstMissing(sources, textures.View(), collections.View());
+    return Result<bool>::Success(missing == AssetId{});
 }
 
 } // namespace rocks

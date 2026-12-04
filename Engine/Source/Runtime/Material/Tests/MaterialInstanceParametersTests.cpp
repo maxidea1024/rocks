@@ -9,6 +9,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialStaticPermutation.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
@@ -434,8 +435,24 @@ TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
     REQUIRE(resolve(leaf));
     CHECK(warnings.Take() == 0);
 
-    // 변형 표의 텍스처 번호도 루트 referencedTextures 범위 안이어야 하고, 표는 정렬·유일이어야
-    // 한다.
+    // MS7a2: 번호가 루트 표 크기 이상이면 주인 사슬의 layerTextures다(루트 표 ++ 레이어 표).
+    REQUIRE(fillPermutation(variant, 1, true));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            return source.AddReference(access, variant, value.layerTextures, overrideTexture)
+                .IsOk();
+        }));
+    auto layered = resolve(variant);
+    REQUIRE(layered && layered.Value().artifactOwner == variant);
+    CHECK(textures[1] == overrideTexture);
+    Array<ObjectHandle> tableTextures(env.allocator);
+    Array<ObjectHandle> tableCollections(env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(source, access, leaf, tableTextures, tableCollections));
+    REQUIRE(tableTextures.Size() == 2);
+    CHECK(tableTextures[0] == rootTexture);
+    CHECK(tableTextures[1] == overrideTexture);
+
+    // 변형 표의 텍스처 번호도 번호 공간 범위 안이어야 하고, 표는 정렬·유일이어야 한다.
     REQUIRE(fillPermutation(variant, 3, true));
     CHECK(resolve(leaf).Error() == ErrorCode::CorruptData);
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(

@@ -1,6 +1,9 @@
 #include "AudioAssetsValidation.h"
 
+#include <Audio/AudioFormat.h>
+#include <Audio/AudioMixerTypes.h>
 #include <Base/NumericLimits.h>
+#include <Core/Move.h>
 #include <Core/Math/MathUtility.h>
 #include <AudioAssets/SoundSourceRef.h>
 
@@ -166,8 +169,17 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
     const bool hasPcm = pcm != nullptr;
     const bool hasStream = playable.stream.Get() != nullptr;
     // pcm·stream·신호 버스 원본 중 정확히 하나다(3.54.2절).
-    const uint32 sources =
-        (hasPcm ? 1u : 0u) + (hasStream ? 1u : 0u) + (playable.signalSource ? 1u : 0u);
+    const bool hasGenerator = playable.generator.Get() != nullptr;
+    const uint32 sources = (hasPcm ? 1u : 0u) + (hasStream ? 1u : 0u) +
+                           (playable.signalSource ? 1u : 0u) + (hasGenerator ? 1u : 0u);
+    // 생성기 원본(3.57.11절)은 non-loop, loop 구간 없음, 채널·rate가 clip 규칙 안이다.
+    if (hasGenerator && (playable.looping || playable.loopBegin != 0 || playable.loopEnd != 0 ||
+                         !audio::IsSupportedClipChannelCount(playable.generator->Channels()) ||
+                         playable.generator->SampleRate() < audio::MinClipSampleRate ||
+                         playable.generator->SampleRate() > audio::MaxClipSampleRate)) {
+        return Created::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (playable.signalSource &&
         (!playable.signalBus.IsValid() || !IsSignalBusChannelCount(playable.signalBus.channels) ||
          (playable.signalChannels != 1 && playable.signalChannels != 2) ||
@@ -271,6 +283,51 @@ Result<SoundSourceRef> SoundSourceRef::TryCreate(Allocator& allocator,
 
 uint64 SoundSourceRef::UseCount() const noexcept {
     return playable_.UseCount();
+}
+
+} // namespace rocks
+
+namespace rocks {
+
+namespace {
+
+// PCM 큐 팩토리다(3.57.11절).
+class PcmQueueFactory final : public SoundGeneratorFactory {
+public:
+    explicit PcmQueueFactory(SharedPtr<audio::AudioPcmQueue> queue) noexcept : queue_(Move(queue)) {
+    }
+
+    uint32 Channels() const noexcept override {
+        return queue_->Channels();
+    }
+
+    uint32 SampleRate() const noexcept override {
+        return queue_->SampleRate();
+    }
+
+    Result<UniquePtr<audio::AudioGenerator>> Create(Allocator& allocator) noexcept override {
+        return audio::CreatePcmQueueGenerator(queue_, allocator);
+    }
+
+private:
+    SharedPtr<audio::AudioPcmQueue> queue_;
+};
+
+} // namespace
+
+Result<SharedPtr<SoundGeneratorFactory>> MakePcmQueueFactory(SharedPtr<audio::AudioPcmQueue> queue,
+                                                             Allocator& allocator) noexcept {
+    using Made = Result<SharedPtr<SoundGeneratorFactory>>;
+    if (!queue) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = SharedPtr<PcmQueueFactory>::TryMake(allocator, Move(queue));
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    return Made::Success(SharedPtr<SoundGeneratorFactory>(Move(made.Value())));
 }
 
 } // namespace rocks

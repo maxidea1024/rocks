@@ -57,10 +57,10 @@ struct LevelLoadOptions {
     LoadPriority priority = LoadPriority::Normal;
 };
 
-// 편입한 레벨이다(move-only). Level handle과 LevelAsset lease를 쥔다(LP3w LevelKeepAlive가 생기면
-// lease는 World Level 레코드로 간다). UnloadLevel에 넘겨 내린다 — 넘기지 않고 소멸하면 lease만
-// 놓이고 Level은 World에 남는다(World 종료가 정리한다 — 그동안 assetReferences Hard 의존이 내려갈
-// 수 있다). lease를 쥐므로 AssetManager보다 먼저 놓아야 한다(아니면 AssetManager 파괴가 Fatal).
+// 편입한 레벨이다(move-only — Level handle과 수). LevelAsset lease는 World Level 레코드의
+// keepAlive가 쥔다(6.8절 LP-W13 — 소속 Actor가 모두 정리되고 레코드를 지운 뒤 놓인다).
+// UnloadLevel에 넘겨 내린다 — 넘기지 않고 소멸하면 Level은 World에 남는다(World 종료가 정리한다).
+// World가 lease를 쥐므로 World를 AssetManager보다 먼저 파괴한다(EngineAssets 종료 계약).
 class ROCKS_LEVELASSETS_API LoadedLevel {
 public:
     LoadedLevel() noexcept = default;
@@ -92,6 +92,11 @@ public:
         return failedActors_;
     }
 
+    // 모르는 타입이라 건너뛴 객체 수다(2.5절 LP9 — 0이 아니면 패키징에서 모듈이 빠진 것이다).
+    uint32 SkippedObjects() const noexcept {
+        return skippedObjects_;
+    }
+
 private:
     friend class LevelLoader;
 
@@ -99,7 +104,7 @@ private:
     AssetId asset_{};
     uint32 actors_ = 0;
     uint32 failedActors_ = 0;
-    AssetLease lease_;
+    uint32 skippedObjects_ = 0;
 };
 
 // 결과 callback이다(Game에서 정확히 한 번 — 티켓을 먼저 놓으면 오지 않는다).
@@ -140,6 +145,11 @@ struct LevelLoaderStats {
     uint64 loaded = 0;
     uint64 failed = 0;
     uint64 cancelled = 0;
+    // 편입한 레벨에서 모르는 타입이라 건너뛴 객체 누적 수다(2.5절 LP9).
+    uint64 skippedObjects = 0;
+    // 편입한 레벨 본문의 Soft 값 가운데 의존 목록(assetReferences·softReferences)에 없는 것의 누적
+    // 수다(02 2.4절 — 레벨마다 Warning 한 줄).
+    uint64 outsideSoftReferences = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };
@@ -186,8 +196,8 @@ public:
                                          const LevelLoadOptions& options,
                                          LevelLoadCallback&& callback) noexcept;
 
-    // 편입한 레벨을 내린다(World::DestroyLevel 뒤 lease를 놓는다). 오류: 빈 값 InvalidArgument,
-    // DestroyLevel의 오류(그때도 lease는 놓는다).
+    // 편입한 레벨을 내린다(World::DestroyLevel — lease는 Level 레코드가 지워진 뒤 놓인다). 오류: 빈
+    // 값 InvalidArgument, DestroyLevel의 오류.
     Result<void> UnloadLevel(LoadedLevel&& level) noexcept;
 
     // 끝난 단계를 다음으로 넘긴다(OnTick과 같다 — 틱 없는 도구·시험).

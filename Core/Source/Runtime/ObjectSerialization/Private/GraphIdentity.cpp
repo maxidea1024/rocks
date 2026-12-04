@@ -49,6 +49,15 @@ const OuterSummary* NodeIdentityCheck::OuterOf(uint32 outer, OuterSummary& summa
     return &summary;
 }
 
+void NodeIdentityCheck::Skip(const LoadNode& node) noexcept {
+    NodeShape shape;
+    shape.outer = node.outer;
+    // Reserve가 노드 수만큼 잡았다.
+    if (!shapes_.TryPushBack(shape)) {
+        platform::Fatal("Object graph identity shape reservation failed");
+    }
+}
+
 Result<void> NodeIdentityCheck::Check(const LoadNode& node, Budget& budget) noexcept {
     const auto local = static_cast<uint32>(shapes_.Size() + 1);
     const StringView name = node.name;
@@ -161,7 +170,7 @@ Result<void> CheckCreatePreconditions(Allocator& allocator, ConstructionContext&
     if (policy.worldOnlyCreationKey != nullptr &&
         transaction.WorldOnlyCreationKey() != policy.worldOnlyCreationKey) {
         for (const LoadNode& node : nodes) {
-            if (HasFlag(node.lease.Schema().flags, TypeFlags::WorldOnly)) {
+            if (!node.skipped && HasFlag(node.lease.Schema().flags, TypeFlags::WorldOnly)) {
                 return Result<void>::Failure(ErrorCode::Unsupported);
             }
         }
@@ -172,7 +181,7 @@ Result<void> CheckCreatePreconditions(Allocator& allocator, ConstructionContext&
         // Outer 없는 이름 있는 노드는 최상위 이름 공간을 점유한다(이름 없는 outermost는 색인에
         // 없다).
         for (const LoadNode& node : nodes) {
-            if (node.outer != 0 || node.name.IsEmpty()) {
+            if (node.skipped || node.outer != 0 || node.name.IsEmpty()) {
                 continue;
             }
 
@@ -206,7 +215,7 @@ Result<void> CheckCreatePreconditions(Allocator& allocator, ConstructionContext&
     // 판정한다. 앞선 기준 Outer 노드는 그 Inner로 더한다(1단계와 같은 누적).
     OuterSummary running = actual.Value();
     for (const LoadNode& node : nodes) {
-        if (node.outer != 0) {
+        if (node.skipped || node.outer != 0) {
             continue;
         }
 
@@ -222,7 +231,7 @@ Result<void> CheckCreatePreconditions(Allocator& allocator, ConstructionContext&
 
     // 이름 점유: 대표 노드는 빈 비교 키로 본다(기준 Outer에 이미 대표 자식이 있으면 점유).
     for (const LoadNode& node : nodes) {
-        if (node.outer != 0) {
+        if (node.skipped || node.outer != 0) {
             continue;
         }
 

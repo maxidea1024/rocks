@@ -162,13 +162,26 @@ void World::ReleaseLevel(usize index) noexcept {
     });
     (void)cleared;
     RootRef<Level> root = Move(levels_[index].root);
+    // 살려 둔 것(레벨 패키지 lease 등)은 레코드를 지운 뒤 소멸시킨다(LevelPackage 6.8절 — 소속
+    // Actor는 이미 정리됐다. 소멸자는 World를 부르지 않는다).
+    UniquePtr<LevelKeepAlive> keepAlive = Move(levels_[index].keepAlive);
     auto removed = levels_.TryRemoveAt(index);
     (void)removed;
     levelSlots_.Erase(handle.slot);
     RequestDestroyOwned(handle);
     root.Reset();
+    keepAlive.Reset();
     gcPending_ = true;
     destroyedDuringCycle_ = true;
+}
+
+Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<AssetId>::Success(record->levelAsset);
 }
 
 void World::FinishLevelDestroys() noexcept {
@@ -180,9 +193,9 @@ void World::FinishLevelDestroys() noexcept {
 }
 
 void World::DetachFromLevel(ObjectHandle level, const ActorRecord& record) noexcept {
-    // 끝 원소를 이 Actor 자리로 옮기고 끝을 지운다(O(1) — RemoveReferenceAtSwap은 옮기는 원소를
-    // 다시 검증하지 않으므로 끝 Actor가 World API 밖에서 파괴돼 DestroyRequested여도 성공한다).
-    // 옮긴 Actor의 위치를 고친다. 이 경로의 실패(파괴 정리는 안전 지점에서만 하고 World
+    // 게임 World는 끝 원소를 이 Actor 자리로 옮기고 끝을 지운다(O(1) — RemoveReferenceAtSwap은
+    // 옮기는 원소를 다시 검증하지 않으므로 끝 Actor가 World API 밖에서 파괴돼 DestroyRequested여도
+    // 성공한다). 옮긴 Actor의 위치를 고친다. 이 경로의 실패(파괴 정리는 안전 지점에서만 하고 World
     // Registry에는 관찰자가 없다)는 일어날 수 없으므로 Fatal로 막는다 — 버리면 지울 Actor가 배열에
     // 남는다.
     auto detached = With<Level>(level, [&](Level& owner) noexcept {
@@ -190,6 +203,28 @@ void World::DetachFromLevel(ObjectHandle level, const ActorRecord& record) noexc
         if (owner.actors_.IsEmpty() || at >= owner.actors_.Size() ||
             owner.actors_[at] != record.handle) {
             platform::Fatal("Actor record position diverged from its Level array");
+        }
+
+        // 편집 World는 순서를 지켜 뗀다(Docs/Design/LevelPackage/06-World.ko.md 6.2절 — 소유 배열
+        // 순서는 저장 값이라 삭제 → undo → 저장이 byte를 바꾸지 않게. UE는 자리를 null로 두고
+        // 순서를 지켜 압축한다). 뒤 원소가 당겨지므로 그 Actor들의 위치를 고친다(O(n) — 큰 레벨의
+        // 대량 삭제가 느리면 일괄 압축으로 바꾼다).
+        if (Kind() == WorldKind::Editor) {
+            if (auto removed = objects_.RemoveReferenceAt(Access(), level, owner.actors_, at);
+                !removed) {
+                platform::Fatal(detail::LevelDetachFailureMessage(removed.Error()));
+            }
+
+            for (usize index = at; index < owner.actors_.Size(); ++index) {
+                ActorRecord* shifted = FindActorRecord(owner.actors_[index]);
+                if (shifted == nullptr) {
+                    platform::Fatal("Level array holds an actor without a record");
+                }
+
+                shifted->levelPosition = static_cast<uint32>(index);
+            }
+
+            return;
         }
 
         const usize last = owner.actors_.Size() - 1;

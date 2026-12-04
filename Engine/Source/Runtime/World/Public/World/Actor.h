@@ -18,7 +18,8 @@ namespace rocks {
 
 namespace detail {
 struct LevelGraphTestAccess;
-}
+struct LevelStripAccess;
+} // namespace detail
 
 class SceneComponent;
 
@@ -121,7 +122,12 @@ public:
     // allocator는 Registry allocator다(Object 생성 시 주입). 파생 클래스 생성자도 받아서 넘긴다.
     explicit Actor(Allocator& allocator) noexcept
         : actorHit(allocator), actorOverlapBegan(allocator), actorOverlapEnded(allocator),
-          components_(allocator), tags_(allocator) {
+          components_(allocator), tags_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          label_(allocator)
+#endif
+    {
     }
 
     virtual ~Actor() noexcept = default;
@@ -225,6 +231,26 @@ public:
     // 태그 목록을 통째로 바꾼다(중복은 그대로 둔다). 원소마다 AddTag와 같은 검사를 하고, 하나라도
     // 거부하면 값 그대로다. 오류는 AddTag와 같다.
     Result<void> SetTags(Span<const Name> tags) noexcept;
+
+    // 표시 이름(label)의 byte 상한이다(Docs/Design/LevelPackage/06-World.ko.md 6.1절).
+    static constexpr usize MaxLabelBytes = 256;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 표시 이름이다(UE ActorLabel — 편집 전용, LevelPackage 6.1절 LP-W2). 정체성이 아니고 유일하지
+    // 않아도 된다. 비어 있으면 편집기가 타입 도구 이름을 보인다. 쿠킹 본문·에디터 데이터 없는
+    // 빌드에는 없다.
+    StringView Label() const noexcept {
+        return label_.View();
+    }
+
+    // label을 바꾼다(편집·경로 쓰기는 필드를 바로 쓴다). Level 안에서 겹치지 않게 짓는 일은 편집기
+    // 생성 명령 몫이다. 오류: MaxLabelBytes를 넘으면 InvalidArgument,
+    // 파괴 요청된 Actor Destroyed, 할당 실패 OutOfMemory(값은 그대로).
+    //
+    // 사용 예:
+    //   (void)actor.SetLabel("Main Door");
+    Result<void> SetLabel(StringView label) noexcept;
+#endif
 
     // 대표 SceneComponent다. 없으면 null handle이다.
     ObjectHandle RootComponent() const noexcept {
@@ -353,6 +379,8 @@ private:
     friend class World;
     // 편입 시험이 장부 밖 그래프를 손상시킨다(Private/LevelGraphTestAccess.h — Tests/ 전용).
     friend struct detail::LevelGraphTestAccess;
+    // 쿠킹 전처리가 소유 배열에서 EditorOnly 객체를 뺀다(LevelStrip.cpp — LevelPackage 6.2절).
+    friend struct detail::LevelStripAccess;
 
 protected:
     // --- 프레임워크 내부 hook(Docs/Design/EngineRuntime 17.8절 ERD19) ---
@@ -426,6 +454,12 @@ private:
     // 태그다(31.4절 — 바꾸기는 AddTag·RemoveTag·SetTags, 편집·경로 쓰기는 setter).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "tags") Array<Name> tags_;
     ROCKS_SETTER(AssignTags, tags_)
+#if ROCKS_WITH_EDITOR_DATA
+    // 표시 이름이다(EditorOnly 필드 — 쿠킹 본문에 없다, LevelPackage 6.1절 LP-W2). 부수 효과가 없어
+    // 편집 경로가 바로 쓴다(EditorOnly 필드는 Notify를 달 수 없다 — RMC2901. 편집기는 Transaction
+    // 통지로 다시 그린다).
+    ROCKS_PROPERTY(EditorOnly, Name = "label") String label_;
+#endif
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint8 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;
