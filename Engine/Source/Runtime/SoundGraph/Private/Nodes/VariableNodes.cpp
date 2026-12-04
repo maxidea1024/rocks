@@ -13,30 +13,49 @@ namespace rocks::soundgraph::nodes {
 namespace {
 
 bool IsVariableNodeType(SoundPinType type) noexcept {
-    switch (type) {
-    case SoundPinType::Audio:
-    case SoundPinType::Trigger:
-    case SoundPinType::Float:
-    case SoundPinType::Int:
-    case SoundPinType::Bool:
-    case SoundPinType::Time:
-    case SoundPinType::Clip:
-        return true;
-    default:
-        return false;
+    return static_cast<uint32>(type) < SoundPinTypeCount;
+}
+
+// 배열 변수의 원소 버퍼다(원천 노드 버퍼는 블록 안에서 바뀌어 깊은 복사가 필요하다).
+struct VariableArrayBuffer {
+    uint64 storage[MaxSoundGraphArray] = {};
+};
+
+usize VariableArrayBytes(const SoundNodeSettings& settings) noexcept {
+    return IsSoundArrayType(static_cast<SoundPinType>(settings.ints[0]))
+               ? sizeof(VariableArrayBuffer)
+               : 0;
+}
+
+// 칸 하나를 옮긴다(Audio 블록, TriggerBuffer, 값 8 byte — 배열은 원소를 buffer로 깊은 복사하고
+// view를 buffer로 바꾼다).
+void CopyVariableSlot(void* to, const void* from, SoundPinType type, void* buffer) noexcept {
+    if (!IsSoundArrayType(type)) {
+        platform::MemoryCopy(to, from, SoundSlotBytes(type));
+        return;
     }
+
+    const SoundArrayView& source = *static_cast<const SoundArrayView*>(from);
+    const uint32 count = source.count < MaxSoundGraphArray ? source.count : MaxSoundGraphArray;
+    if (count != 0 && source.data != buffer) {
+        platform::MemoryCopy(buffer, source.data,
+                             static_cast<usize>(count) *
+                                 SoundArrayElementBytes(SoundArrayElementType(type)));
+    }
+
+    *static_cast<SoundArrayView*>(to) = SoundArrayView{buffer, count};
 }
 
-// 칸 하나를 통째로 옮긴다(타입별 칸 크기 — Audio 블록, TriggerBuffer, 값 8 byte).
-void CopyVariableSlot(void* to, const void* from, SoundPinType type) noexcept {
-    platform::MemoryCopy(to, from, SoundSlotBytes(type));
+usize VariableStoreStateBytes(const SoundNodeSettings& settings,
+                              const SoundNodeEnvironment&) noexcept {
+    return VariableArrayBytes(settings);
 }
 
-usize NoVariableStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return 0;
-}
-
-void NoVariableStateInit(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
+void InitVariableStore(void* state, const SoundNodeSettings& settings,
+                       const SoundNodeEnvironment&) noexcept {
+    if (VariableArrayBytes(settings) != 0) {
+        (void)ConstructAt<VariableArrayBuffer>(state);
+    }
 }
 
 Result<void> DescribeVariableStore(const SoundNodeSettings& settings,
@@ -51,14 +70,20 @@ Result<void> DescribeVariableStore(const SoundNodeSettings& settings,
     return Result<void>::Success();
 }
 
-void ExecuteVariableStore(void*, const SoundNodeContext& context) noexcept {
+void ExecuteVariableStore(void* state, const SoundNodeContext& context) noexcept {
     CopyVariableSlot(context.outputs[0], context.inputs[0],
-                     static_cast<SoundPinType>(context.settings->ints[0]));
+                     static_cast<SoundPinType>(context.settings->ints[0]), state);
 }
 
+// 배열 타입이면 VariableArrayBuffer가 뒤따른다.
 struct VariableDelayedState {
     bool started = false;
 };
+
+// 상태 뒤 배열 버퍼 위치다(8 byte 정렬).
+constexpr usize VariableDelayedBufferOffset = 8;
+static_assert(sizeof(VariableDelayedState) <= VariableDelayedBufferOffset,
+              "Variable delayed state must fit before its array buffer");
 
 Result<void> DescribeVariableDelayed(const SoundNodeSettings& settings,
                                      SoundNodeLayout& layout) noexcept {
@@ -73,13 +98,18 @@ Result<void> DescribeVariableDelayed(const SoundNodeSettings& settings,
     return Result<void>::Success();
 }
 
-usize VariableDelayedStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
-    return sizeof(VariableDelayedState);
+usize VariableDelayedStateBytes(const SoundNodeSettings& settings,
+                                const SoundNodeEnvironment&) noexcept {
+    return VariableDelayedBufferOffset + VariableArrayBytes(settings);
 }
 
-void InitVariableDelayed(void* state, const SoundNodeSettings&,
+void InitVariableDelayed(void* state, const SoundNodeSettings& settings,
                          const SoundNodeEnvironment&) noexcept {
     (void)ConstructAt<VariableDelayedState>(state);
+    if (VariableArrayBytes(settings) != 0) {
+        (void)ConstructAt<VariableArrayBuffer>(static_cast<uint8*>(state) +
+                                               VariableDelayedBufferOffset);
+    }
 }
 
 void ExecuteVariableDelayed(void* state, const SoundNodeContext& context) noexcept {
@@ -87,14 +117,15 @@ void ExecuteVariableDelayed(void* state, const SoundNodeContext& context) noexce
     const uint32 from = delayed.started ? 1u : 0u;
     delayed.started = true;
     CopyVariableSlot(context.outputs[0], context.inputs[from],
-                     static_cast<SoundPinType>(context.settings->ints[0]));
+                     static_cast<SoundPinType>(context.settings->ints[0]),
+                     static_cast<uint8*>(state) + VariableDelayedBufferOffset);
 }
 
 } // namespace
 
 const SoundNodeType VariableStoreNode{"Sound.VariableStore",  1,
-                                      &DescribeVariableStore, &NoVariableStateBytes,
-                                      &NoVariableStateInit,   &ExecuteVariableStore};
+                                      &DescribeVariableStore, &VariableStoreStateBytes,
+                                      &InitVariableStore,     &ExecuteVariableStore};
 
 const SoundNodeType VariableDelayedNode{"Sound.VariableDelayed",  1,
                                         &DescribeVariableDelayed, &VariableDelayedStateBytes,

@@ -5,6 +5,7 @@
 #include <AssetCooker/CookConfig.generated.h>
 #include <AssetCooker/CookConfig.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <string.h>
@@ -245,7 +246,22 @@ TEST(CookConfig_SettingsFields) {
     CookSettings settings(scene.env.allocator);
     REQUIRE(scene.Settings(settings, nullptr));
     CHECK(settings.alwaysCook.IsEmpty() && settings.neverCook.IsEmpty() &&
-          settings.primaryAssets.IsEmpty() && !settings.cookSoftReferences);
+          settings.primaryAssets.IsEmpty() && !settings.cookSoftReferences &&
+          settings.renderPaths.IsEmpty());
+    // 렌더 경로가 비면 ForwardPlus다(Renderer 25.2절).
+    uint32 renderPaths = 0;
+    uint32 renderPathFailure = 0;
+    CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
+          renderPaths == shader::ShaderRenderPathForwardPlus);
+    REQUIRE(scene.Write("Project/CookSettings.json",
+                        "{\"renderPaths\": [\"Deferred\", \"ForwardPlus\"]}"));
+    REQUIRE(scene.Settings(settings, nullptr));
+    CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
+          renderPaths == shader::AllShaderRenderPaths);
+    REQUIRE(scene.Write("Project/CookSettings.json", "{\"renderPaths\": [\"Deferred\"]}"));
+    REQUIRE(scene.Settings(settings, nullptr));
+    CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
+          renderPaths == shader::ShaderRenderPathDeferred);
     REQUIRE(scene.Write("Project/CookSettings.json",
                         "{\"alwaysCook\": [\"/Game/Maps/\", \"/Game/Boot\"], "
                         "\"neverCook\": [\"/Game/Dev/\"], \"cookSoftReferences\": true, "
@@ -330,6 +346,10 @@ TEST(CookConfig_SettingsRejects) {
         {"{\"alwaysCook\": [\"/Game/A\",]}", CookConfigField::Json, 0},
         {"{\"alwaysCook\": \"/Game/A\"}", CookConfigField::Text, 0},
         {"{\"cookSoft\": true}", CookConfigField::Text, 0},
+        // 렌더 경로: 모르는 이름·중복(순번).
+        {"{\"renderPaths\": [\"ForwardPlus\", \"Mobile\"]}", CookConfigField::RenderPaths, 1},
+        {"{\"renderPaths\": [\"Deferred\", \"Deferred\"]}", CookConfigField::RenderPaths, 1},
+        {"{\"renderPaths\": [\"forwardplus\"]}", CookConfigField::RenderPaths, 0},
     };
     for (const Case& item : cases) {
         REQUIRE(scene.Write("Project/CookSettings.json", item.text));

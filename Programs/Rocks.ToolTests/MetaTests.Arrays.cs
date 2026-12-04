@@ -92,7 +92,7 @@ internal static partial class MetaTests
             foreach ((string expected, string reason) in new[]
             {
                 ("#include <Object/NativeMemberTraits.h>", "struct specializations include the member trait header"),
-                ("{ValueKind::Array, Guid{}}, Span<const char>(\"\", 0), Span<const char>(\"\", 0), Span<const char>(\"\", 0), {ValueKind::Int32, Guid{}}, 65536u}", "array schema with element and default maxElements"),
+                ("{ValueKind::Array, Guid{}}, nullptr, Span<const char>(\"\", 0), Span<const char>(\"\", 0), {ValueKind::Int32, Guid{}}, 65536u}", "array schema with element and default maxElements"),
                 ("{ValueKind::Utf8String, Guid{}}, 8u}", "explicit MaxElements"),
                 (", 1048576u}", "largest MaxElements"),
                 ("FieldKind::ObjectReference, 8u, Span<const char>(\"refs\", 4)", "ObjectRefArray field kind and Required flag"),

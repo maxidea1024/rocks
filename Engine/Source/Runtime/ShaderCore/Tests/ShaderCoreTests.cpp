@@ -259,6 +259,7 @@ TEST(ShaderCore_RegistryRejectsInvalidTypes) {
             desc.stage = ShaderStageVertex | ShaderStagePixel;
         }),
         other([](ShaderTypeDesc& desc) noexcept { desc.requiredFeatures = 1u << 30; }),
+        other([](ShaderTypeDesc& desc) noexcept { desc.renderPaths = 1u << 2; }),
         other([](ShaderTypeDesc& desc) noexcept { desc.flags = 1u << 30; }),
         other(
             [](ShaderTypeDesc& desc) noexcept { desc.hlsl2021 = static_cast<ShaderHlsl2021>(7); }),
@@ -473,6 +474,48 @@ TEST(ShaderCore_RegistryVertexInputTypes) {
           registry.FindVertexInputType(InputBName.hash) == nullptr &&
           registry.VertexInputTypes().Size() == 1);
     CHECK(services.Unregister(registry));
+}
+
+// 타입의 렌더 경로 조건(12.2절 SSD25 개정 75): 0이면 늘, 아니면 형식 renderPaths와 겹칠 때만
+// 열거한다. 요구 기능과 함께 ShaderTypeAvailableInFormat 하나가 판정한다.
+TEST(ShaderCore_TypeRenderPathsFilterEnumeration) {
+    ShaderTypeDesc deferredOnly = TestPixel;
+    deferredOnly.renderPaths = ShaderRenderPathDeferred;
+    ShaderTypeDesc anyPath = TestPixel;
+    const ShaderVertexInputType inputs[] = {InputA};
+    const struct {
+        uint32 formatPaths;
+        bool deferredListed;
+    } cases[] = {{ShaderRenderPathForwardPlus, false},
+                 {ShaderRenderPathDeferred, true},
+                 {AllShaderRenderPaths, true}};
+    for (const auto& expected : cases) {
+        ShaderFormatFacts facts;
+        REQUIRE(SetShaderFormatFactsId(facts, "D3D12_SM6"));
+        facts.renderPaths = expected.formatPaths;
+        CHECK(ShaderTypeAvailableInFormat(deferredOnly, facts) == expected.deferredListed);
+        CHECK(ShaderTypeAvailableInFormat(anyPath, facts));
+        const ShaderTypeDesc* const deferredTypes[] = {&deferredOnly};
+        Array<ShaderLibraryCombination> plans(TestAllocator());
+        REQUIRE(EnumerateShaderLibraryCombinations(deferredTypes, inputs, facts,
+                                                   ShaderLibraryKind::Engine, false, plans));
+        CHECK(plans.Size() == (expected.deferredListed ? 1u : 0u));
+        const ShaderTypeDesc* const anyTypes[] = {&anyPath};
+        plans.Clear();
+        REQUIRE(EnumerateShaderLibraryCombinations(anyTypes, inputs, facts,
+                                                   ShaderLibraryKind::Engine, false, plans));
+        CHECK(plans.Size() == 1u);
+    }
+
+    // 요구 기능이 없으면 경로가 맞아도 쓰이지 않는다.
+    ShaderFormatFacts facts;
+    REQUIRE(SetShaderFormatFactsId(facts, "D3D12_SM6"));
+    facts.renderPaths = ShaderRenderPathDeferred;
+    deferredOnly.requiredFeatures = ShaderFeatureCompute;
+    facts.features = 0;
+    CHECK(!ShaderTypeAvailableInFormat(deferredOnly, facts));
+    facts.features = ShaderFeatureCompute;
+    CHECK(ShaderTypeAvailableInFormat(deferredOnly, facts));
 }
 
 namespace {

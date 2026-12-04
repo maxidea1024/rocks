@@ -7,9 +7,6 @@
 // SoundGraphTypes.cpp가 만든다.
 namespace rocks::soundgraph::nodes {
 
-extern const SoundNodeType ConstantFloatNode;
-extern const SoundNodeType ConstantIntNode;
-extern const SoundNodeType ConstantBoolNode;
 extern const SoundNodeType AddAudioNode;
 extern const SoundNodeType MultiplyAudioNode;
 extern const SoundNodeType GainNode;
@@ -64,5 +61,14 @@ extern const SoundNodeType DelayNode;
 // f5c2 지연 변수(3.57.28절).
 extern const SoundNodeType VariableStoreNode;
 extern const SoundNodeType VariableDelayedNode;
+// f5d1 배열(3.57.29절).
+extern const SoundNodeType ArrayNumNode;
+extern const SoundNodeType ArrayLastIndexNode;
+extern const SoundNodeType ArrayGetNode;
+extern const SoundNodeType ArraySetNode;
+extern const SoundNodeType ArrayConcatenateNode;
+extern const SoundNodeType ArraySubsetNode;
+extern const SoundNodeType ArrayRandomGetNode;
+extern const SoundNodeType ArrayShuffleNode;
 
 } // namespace rocks::soundgraph::nodes

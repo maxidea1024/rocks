@@ -24,7 +24,7 @@
 
 | 그림자 | 방식 | 표본 | 단계 |
 |---|---|---|---|
-| directional | CSM, 1차 최대 4단(설정), shadow atlas 타일(단마다 하나), 직교 투영 | 조명 함수 안 직접 PCF(비교 샘플러, SX13) | RS3 |
+| directional | CSM, 1차 최대 4단(설정), shadow atlas 타일(단마다 하나), 직교 투영 | 조명 함수 안 직접 PCF(UE manual PCF — 원시 깊이 Gather + 부드러운 전이, 26.7절. 개정 60에서 비교 샘플러를 바꿈) | RS3 |
 | spot | atlas 타일, 원근 투영 | 직접 PCF | RS3 |
 | point | atlas 타일 6개(면마다 그리기 1회) | 면 선택 후 직접 PCF | RS3 |
 | rect | spot과 같은 반구 투영(근사) | 직접 PCF | RS9 |

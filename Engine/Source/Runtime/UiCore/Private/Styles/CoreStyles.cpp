@@ -568,6 +568,12 @@ const DropTargetStyle& DefaultDropTargetStyle() noexcept {
     return style;
 }
 
+const OutputLogStyle& DefaultOutputLogStyle() noexcept {
+    // 멤버 기본값이 UE 값이다(OutputLogStyle.h).
+    static const OutputLogStyle style{};
+    return style;
+}
+
 const ScrollBarStyle& DefaultScrollBarStyle() noexcept {
     static const ScrollBarStyle style{
         StyleBrush::None(), StyleBrush::RoundedBox(ThemeSlot::Hover, ButtonCornerRadius),

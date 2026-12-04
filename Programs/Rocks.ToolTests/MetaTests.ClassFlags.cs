@@ -70,7 +70,7 @@ internal static partial class MetaTests
             Preamble + "ROCKS_CLASS(EditorOnly = 1)\nstruct Value : public rocks::Object {};\n}\n"],
             "RMC2000", "unsupported");
         // 필드 AssetBundles(에셋 A4e2a)는 소프트 참조·struct·InstancedStruct 값과 Map 소프트 키에 쓰고, 이름 앞뒤 공백을 뗀 정규 텍스트가
-        // descriptor(assetBundles)와 생성 스키마(FieldSchema 마지막 칸)에 닿는다. 지정하지 않은 필드는 빈 텍스트다.
+        // descriptor(assetBundles)와 생성 편집 블록(FieldEditorMeta 마지막 칸 — Docs/Design/EditorMetadata 1.1절)에 닿는다. 지정하지 않은 필드는 빈 텍스트다.
         suite.Add("Meta.AssetBundlesReachDescriptorAndSchema", async () =>
         {
             using Probe probe = new(options, actualEnvironment, generator, compiler);

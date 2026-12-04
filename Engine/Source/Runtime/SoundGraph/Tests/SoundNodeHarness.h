@@ -93,6 +93,24 @@ public:
     }
 
     // 입력 trigger를 비운다.
+    // 배열 입력 view다(원소 저장소는 호출자 소유 — Run 동안 살아 있어야 한다).
+    void SetArray(uint32 pin, const SoundArrayView& view) noexcept {
+        *reinterpret_cast<SoundArrayView*>(slots_[pin].bytes) = view;
+    }
+
+    void SetString(uint32 pin, const SoundGraphString* text) noexcept {
+        *reinterpret_cast<const SoundGraphString**>(slots_[pin].bytes) = text;
+    }
+
+    SoundArrayView ArrayOut(uint32 pin) noexcept {
+        return *reinterpret_cast<const SoundArrayView*>(slots_[layout_.inputCount + pin].bytes);
+    }
+
+    const SoundGraphString* StringOut(uint32 pin) noexcept {
+        return *reinterpret_cast<const SoundGraphString* const*>(
+            slots_[layout_.inputCount + pin].bytes);
+    }
+
     void ClearTriggers() noexcept {
         for (uint32 pin = 0; pin < layout_.inputCount; ++pin) {
             if (layout_.inputs[pin].type == SoundPinType::Trigger) {

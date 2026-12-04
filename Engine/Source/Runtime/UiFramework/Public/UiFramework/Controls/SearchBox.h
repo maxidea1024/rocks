@@ -45,6 +45,7 @@ public:
     struct Args {
         StringView hint = SearchBoxDefaultHint;
         StringView text{};
+        // 0이면 NormalFontSize다.
         float fontSize = 0;
         bool delayChanges = true;
         double delaySeconds = SearchBoxChangeDelaySeconds;

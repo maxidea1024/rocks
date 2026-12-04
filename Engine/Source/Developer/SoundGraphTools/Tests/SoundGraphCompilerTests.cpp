@@ -97,7 +97,7 @@ PlayerDocument BuildPlayerDocument(SoundDocument& document) noexcept {
     nodes.gain = document.Add("Sound.Gain");
     nodes.volume = document.AddInput("Sound.Input.Float", "Volume", VolumeDefault);
     nodes.output = document.Add("Sound.Output.Mono");
-    SoundPinValue clip;
+    SoundPinValue clip(document.env.objects.ObjectAllocator());
     clip.clipAsset = ClipAssetId;
     document.SetValue(nodes.player, "Clip", clip);
     document.Connect(nodes.onPlay, "On Play", nodes.player, "Play");
@@ -259,7 +259,7 @@ TEST(SoundGraphTools_CompileFlattensCollapsedGraphs) {
     const Guid player = document.Add("Sound.ClipPlayer.Mono");
     const Guid volume = document.AddInput("Sound.Input.Float", "Volume", VolumeDefault);
     const Guid output = document.Add("Sound.Output.Mono");
-    SoundPinValue clipValue;
+    SoundPinValue clipValue(env.objects.ObjectAllocator());
     clipValue.clipAsset = ClipAssetId;
     document.SetValue(player, "Clip", clipValue);
     document.Connect(onPlay, "On Play", player, "Play");
@@ -315,7 +315,8 @@ TEST(SoundGraphTools_CompileInsertsConversionsAndPrunes) {
     PlayerDocument nodes = BuildPlayerDocument(document);
     const Guid steps = document.AddInput("Sound.Input.Int", "Steps", 1.0f);
     // 속성 struct가 있는 종류는 속성 Record가 있어야 한다(GI13).
-    const Guid unused = document.Add("Sound.Constant.Bool", env.Save(SoundConstantProperties{}));
+    const Guid unused = document.Add(
+        "Sound.Constant.Bool", env.Save(SoundConstantProperties(env.objects.ObjectAllocator())));
     nodegraph::Graph& main = document.Graph(SoundMainGraphId);
     for (nodegraph::GraphEdge& edge : main.edges) {
         if (edge.toNode == nodes.gain && edge.toPin == env.Intern("Gain")) {

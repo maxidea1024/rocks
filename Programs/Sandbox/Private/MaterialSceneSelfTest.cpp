@@ -40,6 +40,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/GBufferEncoding.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Task/WorkerScheduler.h>
@@ -846,7 +847,9 @@ constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMateri
 // 한 번의 장면 실행 결과다(장면 D view 하나).
 struct SceneRun {
     explicit SceneRun(Allocator& allocator) noexcept
-        : depth(allocator), color(allocator), swappedColor(allocator), litColor(allocator) {
+        : depth(allocator), color(allocator), swappedColor(allocator), litColor(allocator),
+          deferredColor(allocator), deferredLitColor(allocator), litDepth(allocator),
+          deferredLitDepth(allocator), gbufferA(allocator) {
     }
 
     render::RenderView view;
@@ -858,6 +861,13 @@ struct SceneRun {
     // 둘째 프레임 장면 E(광원 장면)의 장면 색과 view다.
     Array<uint8> litColor;
     render::RenderView litView;
+    // 같은 프레임의 Deferred view(25.5절 RS2c — 같은 카메라, 같은 packet)다: 장면 D·E 장면 색, 장면
+    // E 두 경로의 깊이(D32Float)와 Deferred GBufferA(RGB10A2Unorm).
+    Array<uint8> deferredColor;
+    Array<uint8> deferredLitColor;
+    Array<uint8> litDepth;
+    Array<uint8> deferredLitDepth;
+    Array<uint8> gbufferA;
     bool ok = false;
 };
 
@@ -968,6 +978,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
     view.renderSize = IntVec2(SceneSize, SceneSize);
     view.bufferSize = IntVec2(SceneSize, SceneSize);
+    // 장면 D·E는 같은 카메라의 Deferred view도 그린다(25.5절 RS2c — 두 경로 대조, 출력은 Forward+
+    // 다음).
+    render::ViewDesc deferredView = view;
+    deferredView.id = render::ViewId{SlotHandle{1, 1}};
+    deferredView.renderPath = render::RenderPath::Deferred;
+    const render::ViewDesc bothPaths[] = {view, deferredView};
     const render::RenderSceneId idD{3, 1, 0};
     const render::RenderSceneId idB{3, 2, 0};
     const render::RenderSceneId idE{3, 3, 0};
@@ -979,17 +995,22 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RenderHandle exportedColor;
     render::RenderHandle exportedSwapped;
     render::RenderHandle exportedLit;
+    render::RenderHandle exportedDeferred;
+    render::RenderHandle exportedDeferredLit;
+    render::RenderHandle exportedLitDepth;
+    render::RenderHandle exportedDeferredLitDepth;
+    render::RenderHandle exportedGBufferA;
     const uint64 swapFrame = FirstFrame + 1;
     for (uint64 frame = FirstFrame; frame <= swapFrame + 1; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
-        packetD.views = Span<const render::ViewDesc>(&view, 1);
+        packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
         render::RendererFramePacket packetB;
         packetB.scene = idB;
         packetB.views = Span<const render::ViewDesc>(&view, 1);
         render::RendererFramePacket packetE;
         packetE.scene = idE;
-        packetE.views = Span<const render::ViewDesc>(&view, 1);
+        packetE.views = Span<const render::ViewDesc>(bothPaths, 2);
         if (frame == FirstFrame) {
             packetE.changes.adds = addsE;
             packetE.changes.lightAdds = lightsE;
@@ -1029,7 +1050,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 error = added.Error();
             }
 
-            ok = error == ErrorCode::None && outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
+            ok = error == ErrorCode::None && outputs.Size() == 2 &&
+                 !outputs[0].sceneColor.IsNull() && !outputs[1].sceneColor.IsNull() &&
+                 !outputs[1].gbufferA.IsNull() && outputs[0].gbufferA.IsNull();
             if (!ok) {
                 printf(
                     "    scene D frame %llu: failed at %s (%s), outputs %u, scene color %s, graph "
@@ -1053,14 +1076,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                  gpu.UploadScene(device, handles, idB).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, idB, outputs, frameRetired)
                      .IsOk() &&
-                 outputs.Size() == 2;
+                 outputs.Size() == 3;
             Check(ok, "scene B applies and draws into the same graph");
             // 장면 E(광원 장면 — 24.5절)도 같은 그래프에 그린다.
             ok = ok && renderer.ApplyFrame(packetE, frame).IsOk() &&
                  gpu.UploadScene(device, handles, idE).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, idE, outputs, frameRetired)
                      .IsOk() &&
-                 outputs.Size() == 3;
+                 outputs.Size() == 5 && !outputs[4].gbufferA.IsNull();
             Check(ok, "scene E (lights) applies and draws into the same graph");
             if (ok && frame == swapFrame) {
                 out.litView = renderer.Views()[0].view;
@@ -1076,9 +1099,20 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 Check(built && (depthPrepass ||
                                 litReference.indices.Size() > litGrid.layout.listCapacity),
                       "the small light list overflows cells in the run without a depth prepass");
-                auto lit = graph.ExportTexture(outputs[2].sceneColor);
-                ok = lit.IsOk();
+                auto lit = graph.ExportTexture(outputs[3].sceneColor);
+                auto deferredLit = graph.ExportTexture(outputs[4].sceneColor);
+                auto litDepth = graph.ExportTexture(outputs[3].depth);
+                auto deferredLitDepth = graph.ExportTexture(outputs[4].depth);
+                auto gbufferA = graph.ExportTexture(outputs[4].gbufferA);
+                auto deferredD = graph.ExportTexture(outputs[1].sceneColor);
+                ok = lit && deferredLit && litDepth && deferredLitDepth && gbufferA && deferredD;
                 exportedLit = lit ? lit.Value() : render::RenderHandle{};
+                exportedDeferredLit = deferredLit ? deferredLit.Value() : render::RenderHandle{};
+                exportedLitDepth = litDepth ? litDepth.Value() : render::RenderHandle{};
+                exportedDeferredLitDepth =
+                    deferredLitDepth ? deferredLitDepth.Value() : render::RenderHandle{};
+                exportedGBufferA = gbufferA ? gbufferA.Value() : render::RenderHandle{};
+                exportedDeferred = deferredD ? deferredD.Value() : render::RenderHandle{};
             }
             if (ok && frame == swapFrame) {
                 auto depth = graph.ExportTexture(outputs[0].depth);
@@ -1129,6 +1163,26 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
              device.ReadTexture(colorTexture.Value(), 0, 0, out.color.View()).IsOk() &&
              device.ReadTexture(swappedTexture.Value(), 0, 0, out.swappedColor.View()).IsOk();
     Check(out.ok, "the scene depth and scene colors read back");
+    // Deferred view 값(25.5절 RS2c)이다.
+    const struct {
+        render::RenderHandle handle;
+        Array<uint8>* bytes;
+        usize texelBytes;
+    } deferredReads[] = {{exportedDeferred, &out.deferredColor, 4 * sizeof(uint16)},
+                         {exportedDeferredLit, &out.deferredLitColor, 4 * sizeof(uint16)},
+                         {exportedLitDepth, &out.litDepth, sizeof(float)},
+                         {exportedDeferredLitDepth, &out.deferredLitDepth, sizeof(float)},
+                         {exportedGBufferA, &out.gbufferA, sizeof(uint32)}};
+    bool deferredRead = out.ok;
+    for (const auto& read : deferredReads) {
+        auto texture = handles.Texture(read.handle);
+        deferredRead = deferredRead && texture && read.bytes->TryResize(pixels * read.texelBytes) &&
+                       device.ReadTexture(texture.Value(), 0, 0, read.bytes->View()).IsOk();
+        RetireHandle(device, handles, read.handle, removals);
+    }
+
+    Check(deferredRead, "the deferred view colors, depths and GBufferA read back");
+    out.ok = out.ok && deferredRead;
     RetireHandle(device, handles, exportedDepth, removals);
     RetireHandle(device, handles, exportedColor, removals);
     RetireHandle(device, handles, exportedSwapped, removals);
@@ -1249,7 +1303,12 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
     const usize pixels = static_cast<usize>(width) * height;
     Array<uint32> ids(allocator);
     Array<Vec3d> expected(allocator);
-    if (!ids.TryResize(pixels) || !expected.TryResize(pixels)) {
+    // Deferred 참조(25.5절 RS2c): CPU 법선과 GBuffer 양자화를 거친
+    // 표면(DecodeGBuffer(EncodeGBuffer))의 조명이다.
+    Array<Vec3d> normals(allocator);
+    Array<Vec3d> expectedDeferred(allocator);
+    if (!ids.TryResize(pixels) || !expected.TryResize(pixels) || !normals.TryResize(pixels) ||
+        !expectedDeferred.TryResize(pixels)) {
         Check(false, "the lit CPU reference allocates");
         return;
     }
@@ -1305,13 +1364,49 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             ids[pixel] = bestInstance * 8 + face;
             expected[pixel] =
                 Vec3d(emissive[0] + lighting.x, emissive[1] + lighting.y, emissive[2] + lighting.z);
+            normals[pixel] = bestNormal;
+            render::GBufferSurface encoded;
+            encoded.normal =
+                Vec3(static_cast<float>(bestNormal.x), static_cast<float>(bestNormal.y),
+                     static_cast<float>(bestNormal.z));
+            encoded.baseColor = Vec3(static_cast<float>(surface.baseColor.x),
+                                     static_cast<float>(surface.baseColor.y),
+                                     static_cast<float>(surface.baseColor.z));
+            encoded.metallic = static_cast<float>(surface.metallic);
+            encoded.specular = static_cast<float>(surface.specular);
+            encoded.roughness = static_cast<float>(surface.roughness);
+            const render::GBufferSurface stored =
+                render::DecodeGBuffer(render::EncodeGBuffer(encoded));
+            ReferenceSurface quantized = surface;
+            quantized.baseColor = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+            quantized.metallic = stored.metallic;
+            quantized.specular = stored.specular;
+            quantized.roughness = stored.roughness;
+            const Vec3d deferredLighting = ReferenceDirectLighting(
+                quantized, world, Vec3d(stored.normal.x, stored.normal.y, stored.normal.z),
+                toCamera, Span<const render::RenderLightDesc>(lights, SceneELightCount));
+            expectedDeferred[pixel] =
+                Vec3d(emissive[0] + deferredLighting.x, emissive[1] + deferredLighting.y,
+                      emissive[2] + deferredLighting.z);
         }
     }
 
     const Span<const uint16> halves(reinterpret_cast<const uint16*>(run.litColor.Data()),
                                     run.litColor.Size() / sizeof(uint16));
+    const Span<const uint16> deferredHalves(
+        reinterpret_cast<const uint16*>(run.deferredLitColor.Data()),
+        run.deferredLitColor.Size() / sizeof(uint16));
+    const uint32* gbufferA = reinterpret_cast<const uint32*>(run.gbufferA.Data());
     uint32 compared = 0;
     uint32 mismatches = 0;
+    // Deferred 대조(25.5절 RS2c): 양자화 표면 CPU 참조, Forward+와의 차이(채널 8/255 + 2% — 중간
+    // roughness 장면 조건, MRD10), GBufferA 법선(10 bit — 각 오차 상한).
+    uint32 deferredMismatches = 0;
+    uint32 pathMismatches = 0;
+    uint32 normalMismatches = 0;
+    constexpr double PathTolerance = 8.0 / 255.0;
+    constexpr double PathRelativeTolerance = 0.02;
+    constexpr double GBufferNormalAngleBound = 0.002;
     uint32 perInstance[SceneECount] = {};
     for (int32 y = 1; y + 1 < height; ++y) {
         for (int32 x = 1; x + 1 < width; ++x) {
@@ -1342,6 +1437,42 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
                 same = same && math::Abs(actual[channel] - want) <= tolerance;
             }
 
+            bool deferredSame = true;
+            bool pathSame = true;
+            float deferredActual[3];
+            for (int channel = 0; channel < 3; ++channel) {
+                deferredActual[channel] = Float16{deferredHalves[pixel * 4 + channel]}.ToFloat();
+                const double want = expectedDeferred[pixel][channel];
+                deferredSame = deferredSame && math::Abs(deferredActual[channel] - want) <=
+                                                   2.0 / 255.0 + 0.02 * want;
+                pathSame = pathSame && math::Abs(deferredActual[channel] - actual[channel]) <=
+                                           PathTolerance + PathRelativeTolerance * actual[channel];
+            }
+
+            const render::GBufferTexels texels{gbufferA[pixel], {}, {}};
+            const Vec3 decoded = render::DecodeGBuffer(texels).normal;
+            const double cosine =
+                math::Clamp(decoded.x * normals[pixel].x + decoded.y * normals[pixel].y +
+                                decoded.z * normals[pixel].z,
+                            -1.0, 1.0);
+            const bool normalSame = math::Acos(cosine) <= GBufferNormalAngleBound;
+            if (!deferredSame || !pathSame || !normalSame) {
+                if (deferredMismatches + pathMismatches + normalMismatches < 4) {
+                    printf("    %s deferred (%d, %d) id %u: (%.4f, %.4f, %.4f) forward (%.4f, "
+                           "%.4f, %.4f) expected (%.4f, %.4f, %.4f), normal (%.4f, %.4f, %.4f) "
+                           "expected (%.4f, %.4f, %.4f)\n",
+                           label, x, y, ids[pixel], deferredActual[0], deferredActual[1],
+                           deferredActual[2], actual[0], actual[1], actual[2],
+                           expectedDeferred[pixel].x, expectedDeferred[pixel].y,
+                           expectedDeferred[pixel].z, decoded.x, decoded.y, decoded.z,
+                           normals[pixel].x, normals[pixel].y, normals[pixel].z);
+                }
+
+                deferredMismatches += deferredSame ? 0u : 1u;
+                pathMismatches += pathSame ? 0u : 1u;
+                normalMismatches += normalSame ? 0u : 1u;
+            }
+
             if (!same) {
                 if (mismatches < 4) {
                     printf("    %s lit (%d, %d) id %u: (%.4f, %.4f, %.4f) expected (%.4f, %.4f, "
@@ -1366,6 +1497,20 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
     if (mismatches != 0) {
         printf("    %s lit: %u of %u pixels differ\n", label, mismatches, compared);
     }
+
+    Check(deferredMismatches == 0,
+          "deferred scene color matches the CPU lighting reference of the quantized GBuffer");
+    Check(pathMismatches == 0, "deferred and Forward+ scene colors agree within 8/255 + 2%");
+    Check(normalMismatches == 0, "GBufferA normals match the CPU normals within 10 bits");
+    if (deferredMismatches + pathMismatches + normalMismatches != 0) {
+        printf("    %s deferred: %u reference, %u path, %u normal mismatches of %u pixels\n", label,
+               deferredMismatches, pathMismatches, normalMismatches, compared);
+    }
+
+    // 두 경로는 같은 depth prepass(또는 같은 위치 불변 base pass)라 깊이가 bit로 같다.
+    Check(run.litDepth.Size() == run.deferredLitDepth.Size() &&
+              memcmp(run.litDepth.Data(), run.deferredLitDepth.Data(), run.litDepth.Size()) == 0,
+          "deferred and Forward+ scene depths are bit identical");
 }
 
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
@@ -1387,6 +1532,11 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     (void)swappedLabel.TryAppend(StringView(" after the texture swap"));
     CheckColors(swappedLabel.CStr(), run, run.swappedColor.View(), swapped.View());
     CheckLitScene(label, run, allocator);
+    // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
+    // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
+    Check(run.color.Size() == run.deferredColor.Size() &&
+              memcmp(run.color.Data(), run.deferredColor.Data(), run.color.Size()) == 0,
+          "deferred scene D (unlit materials) matches Forward+ bit for bit");
     // 머티리얼마다 비교한 픽셀이 있다(단면 뒷면 인스턴스는 보이지 않아야 한다).
     uint32 perInstance[SceneDCount] = {};
     for (usize pixel = 0; pixel < pixels; ++pixel) {

@@ -31,12 +31,14 @@ void ValueStateInit(void* state, const SoundNodeSettings&, const SoundNodeEnviro
 
 struct HeldValueState {
     double value = 0.0;
+    // String 변형의 값이다(주소 — 3.57.29절).
+    const SoundGraphString* text = nullptr;
     bool initialized = false;
 };
 
 Result<void> DescribeValue(const SoundNodeSettings& settings, SoundNodeLayout& layout) noexcept {
     const auto type = static_cast<SoundPinType>(settings.ints[0]);
-    if (!IsValueNodeType(type)) {
+    if (!IsValueNodeType(type) && type != SoundPinType::String) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -53,8 +55,10 @@ Result<void> DescribeValue(const SoundNodeSettings& settings, SoundNodeLayout& l
 void ExecuteValue(void* state, const SoundNodeContext& context) noexcept {
     HeldValueState& held = *static_cast<HeldValueState*>(state);
     const auto type = static_cast<SoundPinType>(context.settings->ints[0]);
+    const bool text = type == SoundPinType::String;
     if (!held.initialized) {
-        held.value = ReadScalar(context, 2, type);
+        held.value = text ? 0.0 : ReadScalar(context, 2, type);
+        held.text = text ? context.StringIn(2) : nullptr;
         held.initialized = true;
     }
 
@@ -64,11 +68,13 @@ void ExecuteValue(void* state, const SoundNodeContext& context) noexcept {
     onReset.Clear();
     // 블록 단위다(UE): Reset 뒤 Set — 둘 다 있으면 Set이 이긴다.
     if (context.TriggerIn(1).IsTriggered()) {
-        held.value = ReadScalar(context, 2, type);
+        held.value = text ? 0.0 : ReadScalar(context, 2, type);
+        held.text = text ? context.StringIn(2) : nullptr;
     }
 
     if (context.TriggerIn(0).IsTriggered()) {
-        held.value = ReadScalar(context, 3, type);
+        held.value = text ? 0.0 : ReadScalar(context, 3, type);
+        held.text = text ? context.StringIn(3) : nullptr;
     }
 
     const TriggerBuffer& reset = context.TriggerIn(1);
@@ -81,7 +87,11 @@ void ExecuteValue(void* state, const SoundNodeContext& context) noexcept {
         onSet.Add(set.frames[index]);
     }
 
-    WriteScalar(context, 2, type, held.value);
+    if (text) {
+        context.StringOut(2) = held.text;
+    } else {
+        WriteScalar(context, 2, type, held.value);
+    }
 }
 
 // --- Random(Bool·Float·Int·Time) ---

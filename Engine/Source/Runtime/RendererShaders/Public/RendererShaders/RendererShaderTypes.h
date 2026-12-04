@@ -8,7 +8,7 @@
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <ShaderCore/ShaderType.h>
 
-// 렌더러 셰이더 타입이다(Docs/Design/Renderer 21.3–21.5절, RS0a1). 머티리얼 pass 타입 넷은
+// 렌더러 셰이더 타입이다(Docs/Design/Renderer 21.3–21.5절, RS0a1). 머티리얼 pass 타입 여섯은
 // ShaderTypeMaterialShader라 머티리얼 쿠킹이 머티리얼마다 곱한다. 엔진 타입(위치 전용
 // depth·velocity)은 엔진 라이브러리에 들어간다. 모듈 수명 객체가 호스트 등록부(ShaderTypeRegistry
 // 서비스)에 넣고, 등록부를 직접 만드는 호스트(시험)는
@@ -23,11 +23,21 @@ namespace rocks::render {
 
 class ShaderSet;
 
-// 머티리얼 pass 타입(21.3절 표)이다.
+// 머티리얼 pass 타입(21.3절 표)이다. base pass는 렌더 경로마다 하나다(25.2절 — 타입 desc의
+// renderPaths: ForwardOpaque*는 ForwardPlus, GBuffer*는 Deferred가 쿠킹 렌더 경로 집합에 있을 때만
+// 컴파일한다). depth pass는 두 경로가 같이 쓴다.
 ROCKS_SHADER_TYPE_NAME(DepthPassVertexType, "DepthPassVertex");
 ROCKS_SHADER_TYPE_NAME(DepthPassPixelType, "DepthPassPixel");
 ROCKS_SHADER_TYPE_NAME(ForwardOpaqueVertexType, "ForwardOpaqueVertex");
 ROCKS_SHADER_TYPE_NAME(ForwardOpaquePixelType, "ForwardOpaquePixel");
+// Deferred GBuffer base pass다(25.3절 RS2a, 원문 /Engine/Private/BasePass/GBufferPass.rsf). PS
+// 출력은 SV_Target0 SceneColor(emissive)·1–3 GBuffer A·B·C(Renderer/GBufferEncoding.h 배치)다.
+ROCKS_SHADER_TYPE_NAME(GBufferVertexType, "GBufferVertex");
+ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
+// Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
+// 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
+// View·DeferredLighting, 출력은 SceneColor 가산이다.
+ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
 // 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
@@ -107,18 +117,20 @@ DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept
 
 // 머티리얼 묶음 판정이다(23.3절 RS0b1).
 enum class MaterialBundleState : uint8 {
-    // base pass(ForwardOpaqueVertex·ForwardOpaquePixel)와 traits가 요구하는 depth pass 타입이 있다.
+    // 집합의 쿠킹 렌더 경로마다 base pass 둘과 traits가 요구하는 depth pass 타입이 있다.
     Complete,
     // 요구하는 pass 타입이 빠졌다(머티리얼 단위 대체 — 23.6절).
     Incomplete
 };
 
 // Project 셰이더 집합에서 머티리얼 묶음(bundleId)의 정점 입력 vertexInputType 조합을 판정한다:
-// ForwardOpaqueVertex·ForwardOpaquePixel은 늘, DepthPassVertex·DepthPassPixel은 traits가 요구할
+// 집합 라이브러리의 렌더 경로(형식 사실 renderPaths — 25.2절)마다 그 경로의 base pass 둘
+// (ForwardPlus면 ForwardOpaqueVertex·ForwardOpaquePixel, Deferred면 GBufferVertex·GBufferPixel)은
+// 늘, DepthPassVertex·DepthPassPixel은 traits가 요구할
 // 때(DepthPassVertexNeeded·DepthPassPixelNeeded)만 있어야 한다. 쿠킹이 거른 조합(traits가 요구하지
-// 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 넷 모두를
-// 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다). 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션
-// 차원은 RS1 — 14.3절, 그때 넓힌다).
+// 않는 pass)은 판정에 들지 않는다. 엔진 기본 머티리얼(traits.engineDefaultMaterial)은 집합의
+// 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
+// 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션 차원은 RS1 — 14.3절, 그때 넓힌다).
 //
 // 사용 예(렌더러가 머티리얼을 표에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=

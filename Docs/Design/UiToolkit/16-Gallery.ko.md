@@ -34,7 +34,7 @@ UiDemo가 보여 주는 UI 갤러리의 페이지 구성이다(9.1절 UW4의 상
 | Icons | "Icons" | 등록한 SVG 아이콘 전부를 16·20·32 px로 키 문자열과 함께 보이고 tint(Foreground·Primary·Warning)를 바꿔 본다(17.4절). UE 탭은 엔진 아이콘 폴더 PNG 목록이지만 Rocks는 자체 제작 SVG 세트를 보인다 | UW4s |
 | Outliner | (UE 에디터 "Outliner" 탭 — 갤러리에는 없음) | 견본 UE `SSceneOutliner` 액터 보기(26.11절): 검색·설정·열 머리(눈·Item Label·Type)·트리·바닥 줄, 제자리 이름 편집, 문맥 메뉴, F2·Delete | UW4w10 |
 | Content Browser | (UE 에디터 "Content Browser" — 갤러리에는 없음) | 견본 UE `SContentBrowser`(26.12절): 도구 막대(Add·Import·Save All·뒤로·앞으로·경로·Settings), 폴더 트리 | 자산 보기(타일·목록 + 열 머리, Filters·검색, 바닥 줄), 이름 편집·문맥 메뉴, 안쪽 도킹의 Details 패널(16.14절), OS 파일 끌어 놓기(36장) | UW4w11, UWM |
-| Output Log | (UE 에디터 "Output Log" — 갤러리에는 없음) | 견본 Output Log(16.13절): 최근 로그 줄, 명령 입력 | UWM(엔진 부품은 OL1) |
+| Output Log | (UE 에디터 "Output Log" — 갤러리에는 없음) | Output Log 탭(16.13절 — 엔진 `OutputLog` 부품, 37장) | OL1 완료 |
 | Drag & Drop | (없음 — Rocks 추가) | 드래그·드롭 틀(9.1절 UW4g)의 견본: 목록 행 → drop 칸(형식이 맞으면 받음·안 맞으면 거부 표시), 같은 목록 안 순서 바꾸기(끼워 넣을 자리 표시), 커서 옆 장식(아이콘 + "Move"/"Copy" 문구, Ctrl로 복사 전환), 문턱(5 px) 전 놓기 = 클릭, Escape 취소, 놓을 곳 밖·창 밖 놓기는 아무것도 바꾸지 않음(받지 않음), 목록 키보드 대안 Alt+위·아래, 받은 결과 레이블(29.6절) | UW4g |
 | Charts | (없음 — Rocks 추가, UE Trace Insights 대응) | 차트 부품(30장 UW4h)의 견본: 선·영역(10만 점 LOD), 막대·히스토그램, 산점, 계단, sparkline, flame chart(구간 5만 개), 휠 확대·끌기 이동·범례 숨김·hover 판독·구간 고름 | UW4h |
 | Editor Parts | (없음 — Rocks 추가) | 16.7절 | UW4d1–UW4d3, 그 뒤 |
@@ -139,7 +139,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 - **메뉴·툴바**: 메뉴 막대(펼침 메뉴, 하위 메뉴, 단축키 표시, 체크 항목, 구분선, 머리글), 툴바(아이콘·레이블 단추, 토글, 콤보 단추, 구분선), 오른쪽 클릭 문맥 메뉴.
 - **명령·단축키(UW4d2 — 34.5–34.7절)**: `CommandBindingTable`(범주·bundle 머리, 주·보조 chord `ChordEditBox`, 충돌 팝업·Override, 검색 토큰, 기본값 되돌리기, Reset All, JSON5 즉시 저장) — UE 단축키 편집기(`SChordEditBox`) 대응. 실행 횟수는 갤러리 행이 표 아래 상태 글자로 보인다.
 - Content Browser 조각과 열 있는 Outliner 트리는 견본 탭(Outliner·Content Browser — 26.11·26.12절)으로 옮겼다(UW4w).
-- **예약 행(부품이 생기면 이 자리)**: Output Log 부품(Mono, 수준별 색, 필터, 자동 완성 콘솔 입력 — 지금은 견본 탭 16.13절, 부품은 OL1), 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
+- **예약 행(부품이 생기면 이 자리)**: 알림 toast(진행·성공·실패, 버튼·하이퍼링크 — ProgressReporting 설계), 모달 대화상자(`SCustomDialog`·`SMessageDialog`), 객체·클래스 고르기(`SObjectPropertyEntryBox` — 썸네일·드롭다운 picker), 창 틀(제목 표시줄, 상태 표시줄·drawer `SStatusBar`·`SWidgetDrawer`, 탭 sidebar `STabDrawer`, Major 탭 스타일 `Docking.MajorTab` 1902–1923행·탭 문맥 메뉴), viewport 위 도구 모음, 커브 편집기·NodeGraph `GraphView`(NG5–NG7)·시간 막대(각 설계 문서를 가리킨다).
 
 ### 16.8 확인
 
@@ -238,11 +238,15 @@ UE Project Settings 창(`SSettingsEditor`·`SSettingsEditorCategoryTree`·`SSett
 
 ### 16.13 Output Log 탭
 
-UE `SOutputLog` 모양의 견본이다(엔진 부품은 OL1 — 9장).
+엔진 `OutputLog` 부품(ToolElements — 37장 OL1)을 담은 탭이다.
 
-- 위는 읽기 전용 출력(최근 `OutputLogLineCapacity` 1000줄 고리 버퍼 `LogBuffer` — 로그 스레드에서 `GalleryLogSink`가 `[수준][범주] 메시지` 꼴로 넣는다), 아래는 명령 입력이다. 출력은 `OutputLogRefreshSeconds`(0.2초)마다 바뀐 판만 다시 읽고, 끝에 있었으면 끝을 따라간다.
-- 명령: `help`, `clear`, `log <내용>`(Info로 남김), 그 밖은 ConfigContext가 있으면 엔진 콘솔 명령(CVar)으로 보낸다.
-- 확인: self-test 281 OutputLogFailed(sink 형식·고리 버퍼·명령·끝 따라가기 — 시계는 `ManualClock`으로 넘긴다).
+- 부품: 위 검색 "Search Log"·"Filters" 메뉴, Mono 9 줄 목록(경고·오류 색), 아래 콘솔 입력이다. 로그는 Core `RingLogSink`(최근 `GalleryOutputLogCapacity` 1000줄)이고 UiDemo가 도구 로그 시스템에 단다.
+- 명령(UiDemo `OutputLogView`): `help`, `clear`, `log <내용>`(Info로 남김)이다. 그 밖은 ConfigContext가 있으면 엔진 콘솔 명령(CVar)으로 보낸다. 명령 메아리·답은 분류 "Console" 줄로 sink에 바로 쓴다. 제안은 명령 이름 셋, 이력은 실행한 명령이다.
+- 확인: self-test 281 OutputLogFailed.
+  - sink 줄이 목록에 나타난다.
+  - Messages None이 정보 줄을 숨긴다.
+  - 명령 입력이 답 줄을 더한다.
+  - 시계는 `ManualClock`으로 넘긴다.
 
 ### 16.14 견본 자산 형식 이름(UE 대응)
 

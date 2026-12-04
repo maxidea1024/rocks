@@ -3,6 +3,7 @@
 #include "ExchangeParameterOverrides.h"
 
 #include <Material/Material.generated.h>
+#include <Material/EngineMaterialIds.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookFormats.h>
@@ -11,6 +12,7 @@
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialImportDependencyOpener.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialTranslation.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <NodeGraph/GraphDiagnostic.h>
@@ -36,6 +38,10 @@ constexpr StringView BlobRolePrefixes[] = {UnrealExchangeBlobRolePrefix};
 constexpr StringView PreviewMeshKey = "PreviewMesh";
 // 물리 재질 설정 키와 Rocks 필드다(19.3절 1번).
 constexpr StringView PhysMaterialKey = "PhysMaterial";
+// 결과 태그와 값이다(8.9절 5번 — 결과 1·3번, 결과 2번 Baked는 UX6b2).
+constexpr StringView MaterialResultTag = "UnrealExchange.MaterialResult";
+constexpr StringView MaterialResultTranslated = "Translated";
+constexpr StringView MaterialResultDefault = "Default";
 constexpr StringView PhysicalMaterialField = "physicalMaterial";
 constexpr StringView ObjectPathKey = "objectPath";
 // 덤프 노드의 함수 호출 칸이다(UX4b1b3b2 2).
@@ -272,13 +278,52 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     }
 
     graph.functionParameters = functionParameters.View();
+    // 결과 3번(8.9절 10번 UX6b1): Unsupported 번역 실패면 Surface 엔진 기본 머티리얼 그래프다.
+    bool defaulted = false;
+    const auto useDefault = [&](AssetDiagnosticCode code, uint64 detail) noexcept -> Result<void> {
+        // 사유가 경고 코드가 아니면 번역 경고로 남긴다(MaterialTranslationFailed는 detail이 진단
+        // 코드, ParameterKindConflict는 V8 — 8.9절 10번 UX6b1 3).
+        ExchangeSettingWarning reason;
+        reason.code = code;
+        reason.detail = detail;
+        if (!AssetDiagnosticIsWarning(code)) {
+            reason.code = AssetDiagnosticCode::MaterialTranslationWarning;
+            reason.detail =
+                code == AssetDiagnosticCode::ParameterKindConflict
+                    ? static_cast<uint64>(material::MaterialDiagnosticCode::ParameterConflict)
+                    : detail;
+        }
+        if (auto pushed = warnings.TryPushBack(reason); !pushed) {
+            return pushed;
+        }
+
+        ExchangeMaterialFailure defaultFailure;
+        if (auto built = TranslateExchangeDefaultMaterialGraph(
+                graph, EngineDefaultSurfaceMaterialId, document, layout, defaultFailure);
+            !built) {
+            return exchange_detail::FailTranslation(context, defaultFailure.code, built.Error(),
+                                                    defaultFailure.detail);
+        }
+
+        defaulted = true;
+        return Result<void>::Success();
+    };
+
     if (auto translated =
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {
-        // 실패 앞의 경고(번역 못 한 노드 목록 등)도 남긴다.
-        (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
-        return exchange_detail::FailTranslation(context, failure.code, translated.Error(),
-                                                failure.detail);
+        if (translated.Error() != ErrorCode::Unsupported ||
+            traits.domain != MaterialDomain::Surface) {
+            // 실패 앞의 경고(번역 못 한 노드 목록 등)도 남긴다.
+            (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+            return exchange_detail::FailTranslation(context, failure.code, translated.Error(),
+                                                    failure.detail);
+        }
+
+        if (auto fallback = useDefault(failure.code, failure.detail); !fallback) {
+            (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+            return fallback;
+        }
     }
 
     // Substrate 모드면 ShadingModel 설정을 옮기지 않는다(8.8절 8번 4).
@@ -291,17 +336,34 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         return forwarded;
     }
 
-    // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다).
+    // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다, 결과 3번 그래프는 엔진
+    // 머티리얼이라 하지 않는다).
     uint64 translationError = 0;
-    if (auto validated =
-            ValidateTranslation(context, catalog, *names, document, traits, translationError);
-        !validated) {
-        return validated;
+    if (!defaulted) {
+        if (auto validated =
+                ValidateTranslation(context, catalog, *names, document, traits, translationError);
+            !validated) {
+            return validated;
+        }
     }
 
     if (translationError != 0) {
-        return context.Fail(AssetDiagnosticCode::MaterialTranslationFailed, ErrorCode::Unsupported,
-                            translationError);
+        if (traits.domain != MaterialDomain::Surface) {
+            return context.Fail(AssetDiagnosticCode::MaterialTranslationFailed,
+                                ErrorCode::Unsupported, translationError);
+        }
+
+        warnings.Clear();
+        if (auto fallback =
+                useDefault(AssetDiagnosticCode::MaterialTranslationFailed, translationError);
+            !fallback) {
+            return fallback;
+        }
+
+        if (auto forwarded = exchange_detail::ForwardSettingWarnings(context, warnings.View());
+            !forwarded) {
+            return forwarded;
+        }
     }
 
     auto output = context.Output({}, info_.outputType);
@@ -355,6 +417,13 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
 
     if (!(opener.missing == AssetId{})) {
         return context.Fail(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0);
+    }
+
+    // 결과 태그(8.9절 5번).
+    if (auto tagged = context.AddTag(MaterialResultTag,
+                                     defaulted ? MaterialResultDefault : MaterialResultTranslated);
+        !tagged) {
+        return tagged;
     }
 
     return exchange_detail::AddExchangeTags(context, *options);
