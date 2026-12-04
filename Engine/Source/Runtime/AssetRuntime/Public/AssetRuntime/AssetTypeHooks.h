@@ -167,6 +167,11 @@ struct AssetTypeHooks {
     AssetBuildDependencyHook buildDependencies = nullptr;
     AssetSettingsNormalizeHook normalizeSettings = nullptr;
     AssetSourceRebuildHook rebuildSource = nullptr;
+    // 이 타입(과 파생)이 World 데이터를 값(graph 본문)으로 담는 대표 에셋인지다 — 레벨·prefab
+    // (Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절). 그런 패키지의 export는
+    // 대표 에셋뿐이라 객체 경로가 있는 Soft 참조는 풀리지 않으므로 저장이
+    // WorldObjectSoftReference로 거부한다(경로가 빈 값 — 에셋 자체 — 은 정상이다).
+    bool valueGraphRepresentative = false;
 };
 
 // 등록 handle이다. 소멸하거나 Release하면 표에서 그 항목을 지운다(모듈 등록 수명에 묶는다).
@@ -200,8 +205,8 @@ public:
     AssetTypeHookTable(const AssetTypeHookTable&) = delete;
     AssetTypeHookTable& operator=(const AssetTypeHookTable&) = delete;
 
-    // type의 hook을 등록한다. 오류: 0 type·모두 null인 hooks InvalidArgument, 이미 등록한 type
-    // AlreadyExists, 할당 실패. 표는 등록 handle보다 오래 살아야 한다.
+    // type의 hook을 등록한다. 오류: 0 type·모두 null이고 표지도 없는 hooks InvalidArgument, 이미
+    // 등록한 type AlreadyExists, 할당 실패. 표는 등록 handle보다 오래 살아야 한다.
     Result<AssetTypeHookRegistration> Register(TypeId type, AssetTypeHooks hooks) noexcept;
 
     // object(대표 에셋 — 타입 type)의 태그·Build 의존을 sink에 모은다. type에서 base 사슬로 가장
@@ -227,6 +232,10 @@ public:
                                Span<const StringView> assignedFields,
                                AssetSourceRebuildSink& sink) const noexcept;
 
+    // type(또는 그 base 사슬)이 valueGraphRepresentative로 등록됐는지다. 오류: 사슬의 타입 조회
+    // 오류(미등록 타입은 그 오류).
+    Result<bool> IsValueGraphRepresentative(TypeId type) const noexcept;
+
     usize Count() const noexcept {
         return entries_.Size();
     }
@@ -246,6 +255,7 @@ private:
         BuildDependencies,
         NormalizeSettings,
         RebuildSource,
+        ValueGraph,
     };
 
     static bool HasHook(const AssetTypeHooks& hooks, HookKind kind) noexcept;

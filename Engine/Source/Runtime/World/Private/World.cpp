@@ -13,6 +13,8 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Physics/PhysicsScene.h>
+#include <World/Physics/WorldGravity.h>
 #include <World/World.h>
 #include <World/World.module.generated.h>
 #include <World/WorldCreationPermit.h>
@@ -148,6 +150,10 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
     auto named = name_.TryAssign(desc.name);
     (void)named;
+}
+
+double World::GravityZ() const noexcept {
+    return physicsScene_ != nullptr ? physicsScene_->GravityZ() : DefaultGravityZ;
 }
 
 Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {

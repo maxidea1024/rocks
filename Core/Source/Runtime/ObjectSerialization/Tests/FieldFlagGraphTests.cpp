@@ -19,6 +19,7 @@ using reflection_fixture::FlagSaveAtom;
 using reflection_fixture::FlagSaveList;
 using reflection_fixture::FlagSaveSlot;
 using reflection_fixture::FlagSlot;
+using reflection_fixture::LazyHolder;
 
 namespace {
 
@@ -343,4 +344,67 @@ TEST(FieldFlagGraph_IncludeFlagsReachContainerStructMembers) {
     REQUIRE(objects.Collect(objects.OwnerAccess()));
     REQUIRE(objects.Shutdown(objects.OwnerAccess()));
 }
+// LazyLoad(LevelPackage 2.4절 — FieldFlags 1024): 생성 스키마가 비트를 싣고, Soft 수집 hook의 유효
+// 플래그가 필드·배열 원소·struct 멤버(전파)에서 LazyLoad를 담는다. 플래그 없는 Soft 필드는 담지
+// 않는다.
+TEST(FieldFlagGraph_LazyLoadReachesSoftReferenceUses) {
+    constexpr uint32 LazyFlag = static_cast<uint32>(FieldFlags::LazyLoad);
+    static_assert(LazyFlag == 1024);
+    SystemAllocator allocator;
+    {
+        FlagFixture fixture(allocator);
+        {
+            auto lease = fixture.types.Acquire(TypeIdOf<LazyHolder>());
+            REQUIRE(lease);
+            uint32 lazyFields = 0;
+            for (const FieldSchema& field : lease.Value().Schema().fields) {
+                lazyFields += HasFlag(field.flags, FieldFlags::LazyLoad) ? 1 : 0;
+            }
+
+            CHECK(lazyFields == 3);
+        }
+
+        struct Uses final : FieldCodecHooks {
+            Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
+                const uint64 key = info.asset.value.low;
+                if (key < 8) {
+                    lazy[key] = HasFlag(info.effectiveFlags, FieldFlags::LazyLoad);
+                    seen[key] = true;
+                }
+
+                return Result<void>::Success();
+            }
+
+            bool lazy[8] = {};
+            bool seen[8] = {};
+        } uses;
+
+        ObjectRegistry objects(allocator, fixture.types, {0x1a2b, 1});
+        {
+            auto holder =
+                objects.NewObject<LazyHolder>(objects.OwnerAccess(), TypeIdOf<LazyHolder>());
+            REQUIRE(holder);
+            With<LazyHolder>(objects, holder.Value().Handle(), [&](LazyHolder& value) noexcept {
+                REQUIRE(value.lazy.TryAssign(AssetId{Guid{0xa5, 1}}, {}));
+                SoftObjectRef<> element(allocator);
+                REQUIRE(element.TryAssign(AssetId{Guid{0xa5, 2}}, {}));
+                REQUIRE(value.lazyList.TryPushBack(Move(element)));
+                REQUIRE(value.lazySlot.target.TryAssign(AssetId{Guid{0xa5, 3}}, {}));
+                REQUIRE(value.eager.TryAssign(AssetId{Guid{0xa5, 4}}, {}));
+            });
+            ObjectGraphSaveOptions options;
+            options.hooks = &uses;
+            REQUIRE(SaveObjectGraph(allocator, objects, objects.OwnerAccess(),
+                                    holder.Value().Handle(), options));
+        }
+
+        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(uses.seen[1] && uses.seen[2] && uses.seen[3] && uses.seen[4]);
+        CHECK(uses.lazy[1] && uses.lazy[2] && uses.lazy[3]);
+        CHECK(!uses.lazy[4]);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace field_flag_graph_tests_file

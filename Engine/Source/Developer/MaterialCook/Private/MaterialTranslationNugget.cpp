@@ -258,6 +258,9 @@ Result<void> WriteParts(const MaterialTranslationValue& value, uint32 index,
                 WriteGuid(writer, call);
             }
 
+            // 함수 인스턴스 override 출처다(12.9절 MS6c 3항 — 값은 담지 않는다).
+            WriteGuid(writer, origin.overrideFunction);
+            writer.WriteLittleEndian<uint32>(origin.overrideCalls);
             if (auto text = WriteText(writer, origin.name.View()); !text) {
                 return text;
             }
@@ -510,8 +513,9 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
         break;
     case 13: {
         uint32 count = 0;
-        // 정체·소유·ParameterId·layer(Guid 넷), scope, 경로 수, 이름 길이.
-        constexpr usize OriginBytes = GuidBytes * 4 + 1 + CountBytes + CountBytes;
+        // 정체·소유·ParameterId·layer·override 함수(Guid 다섯), scope, 경로 수, override 호출 수,
+        // 이름 길이.
+        constexpr usize OriginBytes = GuidBytes * 5 + 1 + CountBytes + sizeof(uint32) + CountBytes;
         if (!ReadCount(reader, OriginBytes, count)) {
             return false;
         }
@@ -542,7 +546,9 @@ bool ReadPart(Span<const uint8> bytes, uint32 index, uint32 diagnostics,
                 }
             }
 
-            if (!ReadText(reader, origin.name, outOfMemory)) {
+            origin.overrideFunction = ReadGuid(reader);
+            origin.overrideCalls = reader.ReadLittleEndian<uint32>();
+            if (reader.Failed() || !ReadText(reader, origin.name, outOfMemory)) {
                 return false;
             }
 
@@ -676,6 +682,8 @@ bool Consistent(const MaterialTranslationValue& value) noexcept {
         if ((index > 0 && !GuidBefore(value.origins[index - 1].identity, origin.identity)) ||
             (origin.scope == material::ParameterScopeKind::FunctionCall &&
              origin.callPath.IsEmpty()) ||
+            origin.overrideCalls > origin.callPath.Size() ||
+            (origin.overrideFunction == Guid{} && origin.overrideCalls != 0) ||
             ((origin.scope == material::ParameterScopeKind::Global ||
               origin.scope == material::ParameterScopeKind::FunctionCall) &&
              !(origin.layer == Guid{}))) {

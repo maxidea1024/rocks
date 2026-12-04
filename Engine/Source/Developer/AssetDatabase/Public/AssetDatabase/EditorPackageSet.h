@@ -342,6 +342,29 @@ public:
     // 열린 패키지가 바뀌었음을 알린다(세대를 올리고 dirty를 켠다). 오류: 열리지 않음 NotFound.
     Result<void> MarkDirty(AssetId id) noexcept;
 
+    // 열린 패키지 id에 다음 저장이 쓸 bulk를 더하고 그 ref를 준다(raw는 소비된다 — 저장 단계가 만든
+    // 값, Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 6: 레벨 본문). 원본 재구성 sink의
+    // AddBulk와 같은 저장소다. dirty는 켜지 않는다(필드에 ref를 쓰는 WriteSaveFields가 켠다).
+    // 오류: 열리지 않음 NotFound, 저장소의 오류(할당 실패 등).
+    //
+    // 사용 예(레벨 저장):
+    //   auto body = set.StageBulk(levelId, Move(encoded.bytes));
+    Result<BulkDataRef> StageBulk(AssetId id, Array<uint8>&& raw) noexcept;
+
+    // 열린 패키지 id의 대표 에셋에 저장 산출물 필드(ReadOnly — 레벨 본문 ref·지문 표·의존 표)를
+    // 쓴다(3.2절 6). write는 Registry·소유 문맥·대표 에셋 handle을 받아 값은 ResolveForWrite로,
+    // 참조 필드는 Registry 참조 API(AssignReferences 등)로 쓴다. 편집 기록·변경 통지를 만들지
+    // 않는다 (저장 산출물이다 — 레벨 편집 undo는 World 쪽 Transaction이다). 성공하면 dirty를 켠다.
+    // 오류: 열리지 않음 NotFound, 대표 에셋 조회 오류, write의 오류(그때 dirty를 켜지 않는다 —
+    // write가 일부를 썼으면 호출자가 되돌린다).
+    //
+    // 사용 예:
+    //   auto written = set.WriteSaveFields(levelId, &WriteLevelFields, &fields);
+    Result<void> WriteSaveFields(AssetId id,
+                                 Result<void> (*write)(ObjectRegistry&, const ObjectAccessContext&,
+                                                       ObjectHandle asset, void* user) noexcept,
+                                 void* user) noexcept;
+
     // 열린 패키지를 저장한다(5.5절 1–8, 7.1절 15 A2c2b). lock은 이 프로젝트의 잡은 쓰기 잠금이다.
     // warnings가 있으면 경고를 붙인다(DroppedUnresolvedImport·NotDurable·OrphanNotDeleted).
     //

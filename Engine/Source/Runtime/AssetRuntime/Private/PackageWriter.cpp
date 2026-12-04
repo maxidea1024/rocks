@@ -67,6 +67,15 @@ public:
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
+        if (softCheck_ != nullptr) {
+            AssetDiagnosticCode code = AssetDiagnosticCode::None;
+            if (auto checked = softCheck_->Check(info, code); !checked) {
+                rejectedSoft_ = code;
+                rejectedSoftAsset_ = info.asset;
+                return checked;
+            }
+        }
+
         if (info.asset == self_) {
             return Result<void>::Success();
         }
@@ -161,6 +170,19 @@ public:
         return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
     }
 
+    void SetSoftCheck(PackageSoftReferenceCheck* check) noexcept {
+        softCheck_ = check;
+    }
+
+    // Soft 참조 검사가 거부한 진단 코드와 대상이다(거부가 없으면 None).
+    AssetDiagnosticCode RejectedSoft() const noexcept {
+        return rejectedSoft_;
+    }
+
+    AssetId RejectedSoftAsset() const noexcept {
+        return rejectedSoftAsset_;
+    }
+
     Span<const DependencyUse> SoftUses() const noexcept {
         return softUses_.View();
     }
@@ -193,6 +215,9 @@ private:
     AssetId self_;
     AssetId source_;
     Array<DependencyUse> softUses_;
+    PackageSoftReferenceCheck* softCheck_ = nullptr;
+    AssetDiagnosticCode rejectedSoft_ = AssetDiagnosticCode::None;
+    AssetId rejectedSoftAsset_{};
     Array<BulkDraft> bulk_;
     // 옛 bulkId → 새 bulkId다(참조 수에 비례하게 — 같은 옛 id를 찾느라 bulk_를 훑지 않는다).
     HashMap<uint32, uint32> bulkIds_;
@@ -1439,6 +1464,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
 
     // 2. Objects(graph v2).
     WriterHooks hooks(allocator, registry, access, package, selfId, sourceId);
+    hooks.SetSoftCheck(options.softReferenceCheck);
     ObjectGraphSaveOptions save;
     save.unsaveable = UnsaveablePolicy::Exclude;
     save.unsaveableTypeFlags = unsaveableMask;
@@ -1455,6 +1481,16 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     save.overrides = options.kind == PackageKind::Cooked ? nullptr : options.overrides;
     auto saved = SaveObjectGraphSet(allocator, registry, access, exports.View(), save);
     if (!saved) {
+        if (hooks.RejectedSoft() != AssetDiagnosticCode::None) {
+            auto failed = FailAsset<Out>(failure, hooks.RejectedSoft(), saved.Error(), selfId,
+                                         static_cast<uint32>(PackageSectionKind::Objects), 0);
+            if (failure != nullptr) {
+                failure->related = hooks.RejectedSoftAsset();
+            }
+
+            return failed;
+        }
+
         if (hooks.SawUnpackaged()) {
             return FailAsset<Out>(failure, AssetDiagnosticCode::UnpackagedReference, saved.Error(),
                                   selfId, static_cast<uint32>(PackageSectionKind::Objects), 0);

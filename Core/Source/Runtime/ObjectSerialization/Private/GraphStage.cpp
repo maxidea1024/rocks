@@ -149,6 +149,25 @@ Result<uint32> ObjectGraphStage::StoredVersion(usize node) const noexcept {
     return Result<uint32>::Success(data_->envelope.nodes[node].version);
 }
 
+usize ObjectGraphStage::NodeCount() const noexcept {
+    return data_ ? data_->envelope.nodes.Size() : 0;
+}
+
+Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcept {
+    if (!data_ || node >= data_->envelope.nodes.Size()) {
+        return Result<GraphNodeSummary>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const LoadNode& source = data_->envelope.nodes[node];
+    GraphNodeSummary summary;
+    summary.type = source.type;
+    summary.outer = source.outer;
+    summary.declaredSubobject = source.kind != NodeKindObject;
+    summary.subobjectId = source.subobjectId;
+    summary.version = source.version;
+    return Result<GraphNodeSummary>::Success(summary);
+}
+
 Span<const GraphExternalUse> ObjectGraphStage::ExternalUses() const noexcept {
     return data_ ? data_->externalUses.View() : Span<const GraphExternalUse>{};
 }

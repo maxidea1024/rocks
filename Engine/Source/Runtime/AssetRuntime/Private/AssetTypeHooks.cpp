@@ -176,9 +176,9 @@ AssetTypeHookTable::~AssetTypeHookTable() {
 Result<AssetTypeHookRegistration> AssetTypeHookTable::Register(TypeId type,
                                                                AssetTypeHooks hooks) noexcept {
     using Out = AssetTypeHookRegistration;
-    if (type == TypeId{} ||
-        (hooks.tags == nullptr && hooks.buildDependencies == nullptr &&
-         hooks.normalizeSettings == nullptr && hooks.rebuildSource == nullptr)) {
+    if (type == TypeId{} || (hooks.tags == nullptr && hooks.buildDependencies == nullptr &&
+                             hooks.normalizeSettings == nullptr && hooks.rebuildSource == nullptr &&
+                             !hooks.valueGraphRepresentative)) {
         return Result<Out>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -217,6 +217,8 @@ bool AssetTypeHookTable::HasHook(const AssetTypeHooks& hooks, HookKind kind) noe
         return hooks.normalizeSettings != nullptr;
     case HookKind::RebuildSource:
         return hooks.rebuildSource != nullptr;
+    case HookKind::ValueGraph:
+        return hooks.valueGraphRepresentative;
     }
 
     return false;
@@ -244,6 +246,15 @@ Result<const AssetTypeHookTable::Entry*> AssetTypeHookTable::Find(TypeId start, 
     }
 
     return Result<Out>::Success(nullptr);
+}
+
+Result<bool> AssetTypeHookTable::IsValueGraphRepresentative(TypeId type) const noexcept {
+    auto entry = Find(type, HookKind::ValueGraph, false);
+    if (!entry) {
+        return Result<bool>::Failure(entry.Error());
+    }
+
+    return Result<bool>::Success(entry.Value() != nullptr);
 }
 
 Result<void> AssetTypeHookTable::CollectTags(ObjectRegistry& registry,

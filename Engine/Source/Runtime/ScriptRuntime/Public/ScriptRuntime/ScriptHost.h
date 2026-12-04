@@ -11,6 +11,7 @@
 
 namespace rocks {
 
+class FunctionCall;
 class ObjectRegistry;
 class PathTarget;
 struct FieldValue;
@@ -159,6 +160,8 @@ private:
         const RuntimeFunctionOps* functionOps = nullptr;
         // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
+        // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max).
+        uint32 structLayout = NumericLimits<uint32>::Max();
     };
 
     // 엔진 struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
@@ -201,6 +204,18 @@ private:
     };
 
     static constexpr uint32 NoImage = NumericLimits<uint32>::Max();
+
+    // 필드 쓰기 방식 표지다(FieldWriteKind — 생성 setter·읽기 getter가 있는지).
+    static constexpr uint8 SetterField = 1;
+    static constexpr uint8 GetterField = 2;
+
+    // 상자에 쓸 aggregate 값이다: 수학 성분(엔진 정밀도 — 미러 slot 수) 또는 VM struct
+    // 버퍼(모양을 대조한 것)와 그 host 배치 번호(12절 EI2f4·EI2f5c).
+    struct AggregateSource {
+        const double* math = nullptr;
+        const sparks::VmBuffer* structure = nullptr;
+        usize layout = 0;
+    };
 
     // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
     struct WindowCursor {
@@ -257,6 +272,25 @@ private:
     Result<const Guid*> MathLeafIds(const script_math::MathMirror& mirror) noexcept;
     // object의 수학 미러 필드(binding)를 잎마다 경로로 읽어 out(slot 수만큼 — VM 순서 f64)에 둔다.
     Result<void> ReadMathField(ObjectHandle object, const Binding& binding, double* out) noexcept;
+    // object 필드 field의 쓰기 방식(SetterField·GetterField 표지)이다. 객체 밖 필드는
+    // Unsupported다.
+    Result<uint8> FieldWriteKind(ObjectHandle object, Guid field) noexcept;
+    // source를 object의 aggregate 필드(binding)에 넣는다: 필드를 상자로 분리해 모든 멤버를 쓴 뒤
+    // setter면 setter 한 번, 아니면 자리 교환과 통지 한 번(12절 EI2f4·EI2f5c). 값 거부는 B33 경고.
+    sparks::VmFaultKind CommitAggregate(sparks::VmHostCall& call, const Binding& binding,
+                                        ObjectHandle object, bool setter,
+                                        const AggregateSource& source) noexcept;
+    // VM struct 버퍼 value(layout 배치)가 그 배치와 같은 모양인지다(null 아님·kind Struct·구역 크기
+    // — 중첩 struct 자식도 재귀로, 12절 EI2f5 버퍼 모양 대조).
+    bool StructShapeMatches(const sparks::VmBuffer* value, usize layout) noexcept;
+    // target의 steps[0, depth) 아래 struct(layout)의 멤버를 value에서 모두 쓴다(중첩 struct는
+    // 재귀).
+    Result<void> WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
+                                    usize layout, const sparks::VmBuffer& value) noexcept;
+    // 창 Buf 0번의 struct 값을 object의 struct 필드(binding)에 쓴다(12절 EI2f5c — 같은 값 판정 없이
+    // aggregate 쓰기, 강한 참조를 담은 struct는 상자 분리가 거부한다 — f5f).
+    sparks::VmFaultKind WriteStructField(sparks::VmHostCall& call, const Binding& binding,
+                                         ObjectHandle object) noexcept;
     // 창 Scalar 0번부터의 수학 값을 object의 필드(binding)에 쓴다(일반 필드는 같은 값이면 아무것도
     // 하지 않는다, 모든 잎을 상자 하나에 쓴 뒤 setter 필드는 setter 한 번, 아니면 자리 교환과 통지
     // 한 번 — 12절 EI2f4).
@@ -277,6 +311,17 @@ private:
     // 그림 image의 Buf 자식 index를 VM 버퍼로 만든다(null 자식이면 null).
     Result<sparks::VmBuffer*> MaterializeChild(sparks::VmExecution& execution, uint32 image,
                                                uint32 index) noexcept;
+    // layout의 schema 기본값 그림 번호다(처음이면 기본 생성한 struct 값에서 만들어 캐시한다).
+    Result<uint32> DefaultImage(usize layout) noexcept;
+    // 엔진 struct 인자 index에 VM struct 값을 넣는다(모양 대조 → 칸에 멤버 경로 쓰기 — 12절
+    // EI2f5d).
+    sparks::VmFaultKind SetStructArgument(sparks::VmHostCall& call, const Binding& binding,
+                                          FunctionCall& invocation, usize index,
+                                          const sparks::VmBuffer* value) noexcept;
+    // 엔진 struct 반환 칸을 VM struct 버퍼로 만든다(참조 하나). 형식·읽기 실패는 원인 로그 뒤
+    // Failure, 할당 실패는 call.Fail 뒤 null(Success)이다.
+    Result<sparks::VmBuffer*> StructResultBuffer(sparks::VmHostCall& call, const Binding& binding,
+                                                 const FunctionCall& invocation) noexcept;
     // 그림 배열을 sizes(images·slots·children·strings 크기)로 되돌린다(임시 그림을 지운다).
     void TruncateImages(const usize (&sizes)[4]) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).

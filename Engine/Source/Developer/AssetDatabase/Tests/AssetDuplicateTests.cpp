@@ -305,6 +305,47 @@ TEST(AssetDuplicate_CopiesMemoryState) {
 // ImportRecord: 소유 기록은 owner와 원본 자신의 출력만 사본 id로 남겨 쓰고(형제 출력은 빠진다 —
 // 원본·임포터 그대로), 참조 기록은 사본에서 기록과 ImportOwner 의존을 버리고 경고
 // ImportRecordDropped (related = 소유자, 경고 목록 없이도 성공).
+// 저장의 World 객체 Soft 참조 거부(Docs/Design/LevelPackage 4.3절): 색인 항목의 대표 타입이 값 본문
+// 대표 에셋(hook 표지 — 여기서는 Derived 타입에 단다)이면 그 안 객체 경로를 가리키는 Soft 값의
+// 저장을 WorldObjectSoftReference(related = 대상)로 거부하고 파일은 그대로다. 경로가 빈 값과 표지
+// 없는 대상의 경로 값은 저장된다.
+TEST(AssetDuplicate_SaveRejectsWorldObjectSoftReference) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-world-soft");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetTypeHooks flag;
+    flag.valueGraphRepresentative = true;
+    auto registration = scene.hooks.Register(IdOf<DerivedGameAsset>(), flag);
+    REQUIRE(registration);
+    String out(env.allocator);
+    REQUIRE(service.Info("/Game/Dir/Hero", AssetInfoOptions{}, out));
+    TestAsset* hero = Representative(service.Packages(), FixedId(HeroId));
+    REQUIRE(hero != nullptr);
+    const Array<uint8> before = Copy(env.allocator, scene.files.Bytes("Content/Dir/Hero.rasset"));
+    REQUIRE(hero->soft.TryAssign(FixedId(DerivedId), "Inside.Actor_3"));
+    REQUIRE(service.Packages().MarkDirty(FixedId(HeroId)));
+    AssetDiagnostic failure;
+    CHECK(!service.Packages().Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}, nullptr,
+                                   &failure));
+    CHECK(failure.code == AssetDiagnosticCode::WorldObjectSoftReference &&
+          failure.related == FixedId(DerivedId));
+    CHECK(SameBytes(scene.files.Bytes("Content/Dir/Hero.rasset"), before.View()));
+    // 경로 없는 값(레벨 자체)은 저장된다.
+    REQUIRE(hero->soft.TryAssign(FixedId(DerivedId), ""));
+    CHECK(service.Packages().Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}, nullptr,
+                                  &failure));
+    // 표지 없는 대상(Base)의 경로 값도 저장된다(경로 판정은 이 검사의 몫이 아니다).
+    REQUIRE(hero->soft.TryAssign(FixedId(BaseId), "Body"));
+    REQUIRE(service.Packages().MarkDirty(FixedId(HeroId)));
+    CHECK(service.Packages().Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}, nullptr,
+                                  &failure));
+}
+
 TEST(AssetDuplicate_ImportRecords) {
     const bool shapes[] = {true, false};
     for (bool owned : shapes) {

@@ -433,6 +433,20 @@ struct ObjectGraphInput {
     Span<const TypeId> importTypes;
 };
 
+// Validate가 읽은 노드 하나의 요약이다(레벨 본문 타입 표 — Docs/Design/LevelPackage/
+// 02-PackageFormat.ko.md 2.5절).
+struct GraphNodeSummary {
+    // 노드 객체의 타입이다(선언 subobject 노드는 소유 타입 표 항목의 subobject 타입).
+    TypeId type{};
+    // 0 = 그래프 밖, 1..자기 번호 − 1 = 노드(선언 subobject 노드는 소유 노드).
+    uint32 outer = 0;
+    // 선언 subobject 노드(graph 형식 3 종류 1)인지와 그 SubobjectGuid다.
+    bool declaredSubobject = false;
+    Guid subobjectId{};
+    // Record 저장 버전이다.
+    uint32 version = 0;
+};
+
 // 외부 참조 하나의 쓰임이다(1단계가 그래프 안 외부 참조 값으로 모은다 — 저장의 GraphExternal과 같은
 // 집계 규칙, A1 Dependencies 대조용).
 struct GraphExternalUse {
@@ -632,6 +646,18 @@ public:
     // node 위치(local ID − 1)의 Record 저장 버전이다(A1 Summary 대조). Validate가 성공한 뒤에만
     // 되고(그 전이나 범위 밖은 InvalidArgument) 이후 단계의 실패와 무관하다.
     Result<uint32> StoredVersion(usize node) const noexcept;
+
+    // Validate가 읽은 노드 수다(성공 전에는 0). 이후 단계의 실패와 무관하다.
+    usize NodeCount() const noexcept;
+
+    // node 위치(local ID − 1)의 노드 요약이다(레벨 본문 타입 표 대조 — LevelPackage 2.5절).
+    // StoredVersion과 같은 규칙이다(Validate 성공 전이나 범위 밖은 InvalidArgument).
+    //
+    // 사용 예:
+    //   for (usize node = 0; node < stage.NodeCount(); ++node) {
+    //       auto summary = stage.NodeSummary(node);   // type·outer·선언 subobject·version
+    //   }
+    Result<GraphNodeSummary> NodeSummary(usize node) const noexcept;
 
     // 2b: 1단계가 보관한 필드를 staged 객체에 쓴다(노드 참조는 2a의 handle로, 외부 참조 i는
     // imports[i − 1]로 바꾼다). imports는 생존 객체 또는 이 트랜잭션의 객체(같은 트랜잭션에 올린

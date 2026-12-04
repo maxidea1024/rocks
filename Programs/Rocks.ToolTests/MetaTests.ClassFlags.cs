@@ -139,6 +139,11 @@ internal static partial class MetaTests
             "#include <Core/Containers/OrderedSet.h>\n" + BundlePreamble + worldHolder + valueHead +
                 "ROCKS_PROPERTY() rocks::OrderedSet<rocks::SoftObjectRef<Holder>> soft;\n};\n}\n"],
             "RMC2213", "SoftObjectRef cannot target WorldOnly class");
+        // LazyLoad(LevelPackage 2.4절)는 소프트 참조·struct·InstancedStruct 값과 그 컨테이너에만 쓴다(RMC2202).
+        AddRejectGroup(context, "Meta.LazyLoadNeedsSoftReference", [
+            Preamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(LazyLoad) rocks::int32 count = 0;\n};\n}\n",
+            Preamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(LazyLoad) rocks::ObjectRef<rocks::Object> next;\n};\n}\n"],
+            "RMC2202", "LazyLoad applies only");
         AddRejectGroup(context, "Meta.WithinMustNarrowBaseWithin", [
             Preamble + "ROCKS_CLASS()\nstruct Holder : public rocks::Object {};\n" +
                 "ROCKS_CLASS()\nstruct Other : public rocks::Object {};\n" +

@@ -2729,6 +2729,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::eager",
+      "id": "02fab56470274269aeada393d427674f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::lazy",
+      "id": "0484972bbd4d409f814f6595e8ebb3e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::lazyList",
+      "id": "da7dc3ff612a433498de7a9f4f1ce713",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::lazySlot",
+      "id": "9255ec33af1644709ecb13b461e7aebb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazySlot::target",
+      "id": "12e83919d5c6447fa06f416b758a46cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::MapBag::points",
       "id": "9d7ad406e976494f999c968a9011a534",
       "aliases": [],
@@ -5220,6 +5255,27 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::Make",
+      "id": "6cbc753dc52d429dbe35926a5fd5547f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::MakeChecked",
+      "id": "c8fe2448841a4e8189f45ecd92399e47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::Sum",
+      "id": "b76272d95d8a45258d7fbd0616fa2dfa",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::reflection_fixture::SubobjectOwner::arm",
       "id": "cefdd342c0794b389922d427cb0ec590",
@@ -6324,6 +6380,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::KindBase",
       "id": "fa56cb138bff42e3a21cd940aa268446",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LazyHolder",
+      "id": "5684c85cfd7a4de294e20815ca8eb3f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LazySlot",
+      "id": "1588ee30752d4a9cad25b72c65240791",
       "aliases": [],
       "retired": false
     },

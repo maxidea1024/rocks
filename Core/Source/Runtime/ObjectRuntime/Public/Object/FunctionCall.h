@@ -217,6 +217,24 @@ public:
         return static_cast<const T*>(ResultDescribed(detail::BindingSlotLayoutOf<T>()));
     }
 
+    // 형식 무관 struct 칸이다(Docs/Design/FunctionReflection.ko.md FD9 개정 6 — C++ 형식을 모르는
+    // 호출자, Sparks host). 매개변수 index·반환 칸의 값 형식이 Struct이고 그 TypeId와 native 형식이
+    // lease(AcquireValueType(id, TypeKind::Struct))와 같을 때 칸 주소다(아니면·준비 전·범위 밖
+    // null — Optional·배열 칸은 받지 않는다). 호출자는 PathTarget::Value(lease, lease.Struct(), 칸,
+    // allocator)로 멤버를 경로로 쓰고 읽는다 — allocator는 이 FunctionCall의 allocator여야 한다(칸
+    // 안 값과 새 자리 값을 frame 소멸이 그 allocator로 놓는다). Prepare가 칸을 기본값으로 만들어
+    // 두므로 쓰지 않은 멤버는 기본값이다. StructResult의 칸은 경로 읽기만 한다(쓰지 않는다).
+    //
+    // 사용 예:
+    //   auto lease = types.AcquireValueType(paramsId, TypeKind::Struct);
+    //   void* slot = call.StructArgument(0, lease.Value());
+    //   auto written = PathWrite(registry, access,
+    //                            PathTarget::Value(lease.Value(), lease.Value().Struct(), slot,
+    //                                              allocator),
+    //                            countPath, count);
+    void* StructArgument(usize index, const TypeLease& lease) noexcept;
+    const void* StructResult(const TypeLease& lease) const noexcept;
+
     // 마지막 Invoke에서 함수가 돌려준 실패 코드다(Result 함수가 아니거나 성공이면 None).
     ErrorCode FunctionError() const noexcept;
 
