@@ -349,6 +349,12 @@ public:
     // (StaticTypeMismatch)다.
     Result<void> CheckWeakTarget(const void* staticNative) noexcept;
 
+    // weak 참조 쓰기·삽입의 대상이 기대 TypeId expected(기반 사슬·interface 구현)인지다 — 형식 지움
+    // 칸(XF9 Map 값·XF10 런타임 struct 멤버)은 정적 대상이 없어 native 파생 대신 TypeId로 본다(같은
+    // C++ 기반의 다른 런타임 클래스를 가른다). null·expected 0이면 성공, 아니면 TypeMismatch
+    // (StaticTypeMismatch)다.
+    Result<void> CheckWeakTargetType(TypeId expected) noexcept;
+
     // ClassRef 쓰기·삽입(Input()의 guid)의 클래스가 정적 Base staticNative(NativeTypeKey<Base>)의
     // C++ 파생인지다(리플렉션 B9d2). 등록·스키마 Base 파생은 검증 지점(PathRunner —
     // ValidateClassReference)이 이미 봤고 그 클래스 lease를 쥐었다. null이면 성공, 아니면

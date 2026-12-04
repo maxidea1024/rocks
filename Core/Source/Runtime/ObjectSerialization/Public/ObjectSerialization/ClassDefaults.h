@@ -231,6 +231,16 @@ ApplyRevert(ObjectRegistry& registry, const ObjectAccessContext& access, ObjectH
 // 구현·시험 전용이다(편집 진입점 EditRevertToClassDefault가 쓴다).
 namespace detail {
 
+// PlanRevert의 본체다(객체 대신 타입 lease — 클래스 기본값 레코드에서 path의 기본값 연산을 만든다).
+// inspect는 검사 모드다(편집 기본값 검사 CheckEditDefaults — 되돌리기는 거짓): ReadOnly
+// 위치도 읽고, 기본값 위치가 없는 컨테이너(배열·정적 배열·Map·Set)와 스키마를 모르는 struct 멤버는
+// 연산 없이 건너뛴다.
+// out.object는 건드리지 않는다. 오류는 PlanRevert와 같다.
+ROCKS_OBJECTSERIALIZATION_API Result<void>
+PlanDefaultValues(TypeRegistry& types, NamePool* names, const TypeLease& type,
+                  const PropertyPathBuffer& path, Allocator& scratch, RevertPlan& out,
+                  ClassDefaultsDiagnostic* diagnostic, bool inspect) noexcept;
+
 // ApplyRevert(object)이고 applied에 적용한 연산 수를 둔다(편집 결과의 Partial 판정 — throughSetter
 // 계획은 setter가 넣을 때 전부라 0 또는 전부다).
 ROCKS_OBJECTSERIALIZATION_API Result<void>

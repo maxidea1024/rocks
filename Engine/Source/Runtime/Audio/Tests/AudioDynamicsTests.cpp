@@ -542,4 +542,66 @@ TEST(Audio_DSP2_LargeBlockIsProcessedInChunks) {
     empty.Process(none);
 }
 
+// 이득 출력(3.57.41절): lookahead 0이면 출력 = 입력 × 내보낸 이득이고, 큰 블록(MaxBlockFrames
+// 넘음)도 조각마다 이어 쓴다. link Peak는 두 채널 이득이 같고, key audition은 1이다.
+TEST(Audio_DynamicsGainOutput) {
+    constexpr uint32 Frames = MaxBlockFrames + 300;
+    SystemAllocator allocator;
+    DynamicsSettings settings;
+    settings.mode = DynamicsMode::Compressor;
+    settings.ratio = 4.0f;
+    settings.lookaheadMs = 0.0f;
+    settings.attackMs = 1.0f;
+    settings.thresholdDb = -12.0f;
+    DynamicsProcessor processor = MakeProcessor(2, settings, allocator);
+    static float left[Frames];
+    static float right[Frames];
+    static float inputLeft[Frames];
+    static float gainLeft[Frames];
+    static float gainRight[Frames];
+    for (uint32 frame = 0; frame < Frames; ++frame) {
+        inputLeft[frame] = frame % 2 == 0 ? 0.9f : -0.9f;
+        left[frame] = inputLeft[frame];
+        right[frame] = 0.1f;
+    }
+
+    PlanarView view;
+    view.channelCount = 2;
+    view.frameCount = Frames;
+    view.channels[0] = left;
+    view.channels[1] = right;
+    PlanarView gains = view;
+    gains.channels[0] = gainLeft;
+    gains.channels[1] = gainRight;
+    processor.Process(view, nullptr, &gains);
+    bool reduced = false;
+    for (uint32 frame = 0; frame < Frames; ++frame) {
+        CHECK(math::Abs(left[frame] - inputLeft[frame] * gainLeft[frame]) < 1.0e-6f);
+        CHECK(math::Abs(right[frame] - 0.1f * gainRight[frame]) < 1.0e-6f);
+        reduced = reduced || gainLeft[frame] < 0.9f;
+    }
+
+    CHECK(reduced);
+    CHECK(gainLeft[Frames - 1] < gainRight[Frames - 1]);
+
+    settings.linkMode = DynamicsLinkMode::Peak;
+    DynamicsProcessor linked = MakeProcessor(2, settings, allocator);
+    for (uint32 frame = 0; frame < Frames; ++frame) {
+        left[frame] = inputLeft[frame];
+        right[frame] = 0.1f;
+    }
+
+    linked.Process(view, nullptr, &gains);
+    for (uint32 frame = 0; frame < Frames; ++frame) {
+        CHECK(gainLeft[frame] == gainRight[frame]);
+    }
+
+    settings.linkMode = DynamicsLinkMode::Disabled;
+    settings.keyAudition = true;
+    DynamicsProcessor audition = MakeProcessor(2, settings, allocator);
+    audition.Process(view, nullptr, &gains);
+    CHECK(gainLeft[0] == 1.0f);
+    CHECK(gainRight[Frames - 1] == 1.0f);
+}
+
 } // namespace audio_dynamics_tests_file

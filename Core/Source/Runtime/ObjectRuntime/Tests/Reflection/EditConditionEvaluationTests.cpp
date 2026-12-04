@@ -5,6 +5,7 @@
 #include <Platform/Memory.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/EditCondition.h>
+#include <Object/EditOptions.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -362,6 +363,57 @@ TEST(EditCondition_ReferencesNanAndMixedOwners) {
                                    fixture.schema->id,
                                    FieldNamed(*fixture.schema, "strength")->id};
         CHECK(Is(EvaluateEditCondition(target, Slice(show, 17, 1)), EditConditionResult::True));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 후보 함수(Options — CU1e1): 대상마다 부르고 첫 대상 순서의 교집합, 후보 함수 없음 NotFound,
+// struct 주인의 멤버 함수 InvalidArgument.
+TEST(EditCondition_CallEditOptions) {
+    SystemAllocator allocator;
+    {
+        ConditionFixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(
+            fixture.Change(fixture.second, [](EditorMetaHolder& holder) { holder.delay = 200; }));
+        const FieldEditorMeta& preset = fixture.Meta("preset");
+        EditConditionOwner owners[2] = {{PathTarget(fixture.first)}, {PathTarget(fixture.second)}};
+        EditConditionTarget target{&fixture.registry,
+                                   &fixture.access,
+                                   &fixture.types,
+                                   &allocator,
+                                   Span<const EditConditionOwner>(owners + 1, 1),
+                                   fixture.schema->id,
+                                   FieldNamed(*fixture.schema, "preset")->id};
+        Array<String> choices(allocator);
+        REQUIRE(CallEditOptions(target, preset, choices));
+        REQUIRE(choices.Size() == 3);
+        CHECK(choices[0].View() == StringView("Low") && choices[2].View() == StringView("Ultra"));
+
+        target.owners = Span<const EditConditionOwner>(owners, 2);
+        REQUIRE(CallEditOptions(target, preset, choices));
+        REQUIRE(choices.Size() == 2);
+        CHECK(choices[0].View() == StringView("Low") && choices[1].View() == StringView("High"));
+
+        CHECK(CallEditOptions(target, fixture.Meta("delay"), choices).Error() ==
+              ErrorCode::NotFound);
+        CHECK(choices.Size() == 0);
+        const PathStep entryStep{FieldNamed(*fixture.schema, "entries")->id, 0,
+                                 PathSelector::Index};
+        EditConditionOwner structOwner{PathTarget(fixture.first),
+                                       PropertyPath{Span<const PathStep>(&entryStep, 1)}};
+        target.owners = Span<const EditConditionOwner>(&structOwner, 1);
+        CHECK(CallEditOptions(target, preset, choices).Error() == ErrorCode::InvalidArgument);
+
+        // 반환 형식이 문자열·Name 배열이 아니면 TypeMismatch(IsTunable — bool), 문맥 누락은
+        // InvalidArgument다.
+        FieldEditorMeta wrong = preset;
+        wrong.options = fixture.Meta("strength").showIf.ops[15].function;
+        target.owners = Span<const EditConditionOwner>(owners, 1);
+        CHECK(CallEditOptions(target, wrong, choices).Error() == ErrorCode::TypeMismatch);
+        target.types = nullptr;
+        CHECK(CallEditOptions(target, preset, choices).Error() == ErrorCode::InvalidArgument);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

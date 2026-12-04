@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundGrainDelayProperties::maxDelayTime",
+      "id": "021d5343c1d8479b8e693624e85b13ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundGraphInputProperties::arrayValue",
       "id": "6a9ced48d313460a83d2ed1b0fab15c9",
       "aliases": [],
@@ -243,6 +250,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundPinValue::timeValue",
       "id": "0ac0f680c43e46309dd74825f871a984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundStereoDelayProperties::maxDelayTime",
+      "id": "d881b3bda33f470fbdd0f0d472b13952",
       "aliases": [],
       "retired": false
     },
@@ -353,6 +367,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::soundgraph::SoundGrainDelayProperties",
+      "id": "392b435e9504446d851a5e747850ee9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::soundgraph::SoundGraphInputProperties",
       "id": "64d9939ad78e47ada459f6cdba068df0",
       "aliases": [],
@@ -362,6 +383,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundPinValue",
       "id": "f60d259efa4a47ec8bbc8d289801de5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundStereoDelayProperties",
+      "id": "e8953cf94efb4f839bec829b6e8b587e",
       "aliases": [],
       "retired": false
     },

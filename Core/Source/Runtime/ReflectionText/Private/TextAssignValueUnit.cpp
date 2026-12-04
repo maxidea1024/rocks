@@ -289,8 +289,7 @@ Result<void> Apply::ResetStruct() noexcept {
     }
 
     if (box && relative.steps.Size() == 1) {
-        box->ResetToDefault();
-        return Result<void>::Success();
+        return box->ResetToDefault();
     }
 
     // 더한 원소 블록 안의 참조 struct는 떼어 낼 수 없으므로(강한 참조는 복사할 수 없다) 멤버마다
@@ -371,7 +370,10 @@ Result<void> Apply::ResetAt(PropertyPath at) noexcept {
         return Failed(detached.Error());
     }
 
-    inner.ResetToDefault();
+    if (auto reset = inner.ResetToDefault(); !reset) {
+        return Failed(reset.Error());
+    }
+
     PreparedAttach attach;
     if (auto located =
             PathPrepareAttach(Registry(), Access(), Start(), at, inner, attach, &failure);

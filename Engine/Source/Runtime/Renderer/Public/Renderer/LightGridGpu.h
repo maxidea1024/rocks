@@ -24,6 +24,25 @@ struct LightGridPipelines {
 ROCKS_RENDERER_API Result<void> PrepareLightGridPipelines(ShaderSet& shaders, PipelineCache& cache,
                                                           LightGridPipelines& out) noexcept;
 
+// uint32 원소의 typed(R32Uint) 그래프 버퍼와 읽기·쓰기 view다.
+struct UintBuffer {
+    GraphBuffer buffer;
+    GraphBufferView read;
+    GraphBufferView write;
+};
+
+// elements개(최소 1)의 UintBuffer를 만든다(용도 ShaderRead | ShaderWrite). 오류: 그래프 생성 실패.
+ROCKS_RENDERER_API Result<UintBuffer> CreateUintBuffer(RenderGraph& graph, uint32 elements,
+                                                       const char* name) noexcept;
+
+// input(R32Uint, count개)의 배타 prefix scan을 그래프에 더한다(light grid scan CS 둘 — 그룹 scan →
+// 그룹 합 scan → 더하기, 원자 연산 없음, 24.4절·27.4절). 결과 버퍼는 count개다. 오류: 단계
+// 상한(그룹 128의 8단) CapacityExceeded, 그래프 생성 실패.
+ROCKS_RENDERER_API Result<UintBuffer> AddExclusiveScanPasses(RenderGraph& graph,
+                                                             const LightGridPipelines& pipelines,
+                                                             GraphBufferView input, uint32 count,
+                                                             const char* name) noexcept;
+
 // view 하나의 light grid 그래프 결과다(RS1d base pass가 묶고 self-test가 export해 읽는다).
 struct LightGridGraphOutput {
     // GPU 광원 데이터(RGBA32Float typed — directional 다음 local, 광원당

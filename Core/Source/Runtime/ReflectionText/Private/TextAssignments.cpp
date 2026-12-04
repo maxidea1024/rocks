@@ -771,7 +771,12 @@ Result<PublishedAssignments> PreparedAssignments::Publish() noexcept {
             return PublishResult::Failure(memory.Error());
         }
 
-        ::rocks::detail::ConstructValue(ops, memory.Value(), valueAllocator);
+        if (auto made = ::rocks::detail::ConstructValue(ops, memory.Value(), valueAllocator);
+            !made) {
+            static_cast<void>(valueAllocator.Deallocate(memory.Value()));
+            return PublishResult::Failure(made.Error());
+        }
+
         rootCopy.ops = &ops;
         rootCopy.allocator = &valueAllocator;
         rootCopy.storage = memory.Value();

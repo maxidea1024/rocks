@@ -126,8 +126,9 @@ struct Exporter {
 };
 
 // Text 값(리플렉션 B9l — 10.4절 JSON 열)은 비어 있으면 null, Invariant면 원문 문자열, Localized면
-// `{"id": "<TextId>", "revision": <sourceRevision>, "source": "<fallback>"}`이다. Format·Integer
-// 이력은 Unsupported다(저장 형태가 없다).
+// `{"id": "<TextId>", "revision": <sourceRevision>, "source": "<fallback>"}`, 코드 문구(CodeLiteral
+// — Docs/Design/Localization 4.9절)면 `{"key": "<키>", "source": "<지금 원문>"}`이다.
+// Format·Integer 이력은 Unsupported다(저장 형태가 없다).
 Result<void> Exporter::WriteText(const Text& value) noexcept {
     TextPersistentView view;
     if (auto got = value.TryGetPersistentForm(view); !got) {
@@ -140,6 +141,31 @@ Result<void> Exporter::WriteText(const Text& value) noexcept {
 
     if (view.form == TextPersistentForm::Invariant) {
         return writer.String(view.source);
+    }
+
+    if (view.form == TextPersistentForm::CodeLiteral) {
+        Result<void> code = writer.BeginObject();
+        if (code) {
+            code = writer.Key(detail::TextKeyKey);
+        }
+
+        if (code) {
+            code = writer.String(view.key);
+        }
+
+        if (code) {
+            code = writer.Key(detail::TextSourceKey);
+        }
+
+        if (code) {
+            code = writer.String(view.source);
+        }
+
+        if (!code) {
+            return code;
+        }
+
+        return writer.EndObject();
     }
 
     StringBuilder<64> id(allocator);

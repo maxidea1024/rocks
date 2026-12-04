@@ -84,7 +84,11 @@ public:
             return Result<void>::Failure(memory.Error());
         }
 
-        ::rocks::detail::ConstructValue(ops, memory.Value(), *allocator_);
+        if (auto made = ::rocks::detail::ConstructValue(ops, memory.Value(), *allocator_); !made) {
+            static_cast<void>(allocator_->Deallocate(memory.Value()));
+            return made;
+        }
+
         lease_ = &lease;
         memory_ = memory.Value();
         return Result<void>::Success();

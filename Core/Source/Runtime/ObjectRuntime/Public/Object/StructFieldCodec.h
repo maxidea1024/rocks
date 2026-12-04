@@ -288,7 +288,11 @@ inline Result<void> DecodeStructValue(StructView view, ConstructionContext* cons
             return Result<void>::Failure(memory.Error());
         }
 
-        ConstructValue(structOps, memory.Value(), scratch);
+        if (auto made = ConstructValue(structOps, memory.Value(), scratch); !made) {
+            static_cast<void>(scratch.Deallocate(memory.Value()));
+            return made;
+        }
+
         temporary.ops = &structOps;
         temporary.allocator = &scratch;
         temporary.memory = memory.Value();

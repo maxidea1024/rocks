@@ -401,7 +401,11 @@ Result<void*> ErasedOptionalStruct::Emplace() noexcept {
         return Result<void*>::Failure(memory.Error());
     }
 
-    ConstructValue(*inner_, memory.Value(), *allocator_);
+    if (auto made = ConstructValue(*inner_, memory.Value(), *allocator_); !made) {
+        static_cast<void>(allocator_->Deallocate(memory.Value()));
+        return Result<void*>::Failure(made.Error());
+    }
+
     value_ = memory.Value();
     return Result<void*>::Success(value_);
 }

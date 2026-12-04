@@ -83,9 +83,11 @@ public:
     //
     // 사용 예:
     //   if (!box.IsEmpty()) {
-    //       box.ResetToDefault();
+    //       if (auto reset = box.ResetToDefault(); !reset) { return reset; }
     //   }
-    void ResetToDefault() noexcept;
+    // 새 기본 값을 따로 만든 뒤 맞바꾼다(런타임 struct 생성의 할당 실패는 OutOfMemory — 상자는
+    // 그대로다).
+    [[nodiscard]] Result<void> ResetToDefault() noexcept;
 
     // 이 상자 위의 경로 쓰기가 ReadOnly를 막지 않는지다. staged 객체(또는 그 상자)에서 분리한
     // 상자(staged 객체 대상의 ReadOnly 허용 — Docs/Design/ReflectionExtensions.ko.md 10.2절)와

@@ -62,13 +62,26 @@ Result<void> DetachedValue::ValidateTree() const noexcept {
     return detail::StructValidationResult(ops_->validateTree(storage_));
 }
 
-void DetachedValue::ResetToDefault() noexcept {
+Result<void> DetachedValue::ResetToDefault() noexcept {
     if (!storage_) {
         platform::Fatal("Resetting an empty detached value");
     }
 
-    ops_->destroy(storage_);
-    detail::ConstructValue(*ops_, storage_, *allocator_);
+    // 새 기본 값을 따로 만든 뒤 맞바꾼다 — 생성이 실패(런타임 struct의 할당)해도 상자는 그대로다.
+    auto memory = allocator_->Allocate(ops_->size, ops_->alignment);
+    if (!memory) {
+        return Result<void>::Failure(memory.Error());
+    }
+
+    if (auto made = detail::ConstructValue(*ops_, memory.Value(), *allocator_); !made) {
+        static_cast<void>(allocator_->Deallocate(memory.Value()));
+        return made;
+    }
+
+    ops_->swap(storage_, memory.Value());
+    ops_->destroy(memory.Value());
+    static_cast<void>(allocator_->Deallocate(memory.Value()));
+    return Result<void>::Success();
 }
 
 PreparedAttach::~PreparedAttach() {
@@ -193,7 +206,11 @@ Result<void> PathCursor::DetachValue(const RuntimeValueOps& ops, const void* val
     }
 
     void* storage = memory.Value();
-    detail::ConstructValue(ops, storage, allocator);
+    if (auto made = detail::ConstructValue(ops, storage, allocator); !made) {
+        box.ReleaseStorage(storage);
+        return Fail(made.Error());
+    }
+
     // getter 있는 최상위 필드의 게시된 객체 분리는 getter 값을 담는다(Docs/Design/
     // ChangeNotification.ko.md CN-D25 — 읽기 Borrow·고정 아래, 호출자 문맥을 실행 scope로). 하위
     // 경로의 분리는 PathRunner::Run이 이 분리 위에서 한다.
@@ -297,7 +314,11 @@ Result<void> PathCursor::AttachExternal() noexcept {
         return Fail(memory.Error());
     }
 
-    detail::ConstructValue(ops, memory.Value(), allocator);
+    if (auto made = detail::ConstructValue(ops, memory.Value(), allocator); !made) {
+        static_cast<void>(allocator.Deallocate(memory.Value()));
+        return Fail(made.Error());
+    }
+
     const auto release = [&]() noexcept {
         ops.destroy(memory.Value());
         (void)allocator.Deallocate(memory.Value());

@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 21 · 상태: XF1–XF9 구현, XF10 설계
+기준일: 2026-12-02 · 개정 22 · 상태: XF1–XF9·XF10a 구현, XF10b 설계
 
 ## 개정 이력
 
+- 개정 22(2026-12-05): XF10a 구현(23절 — 런타임 struct).
 - 개정 21(2026-12-04): XF-D22 생성 문맥 구현(22절 — ScriptRuntime f8e3a).
 - 개정 20(2026-12-04): XF10 설계 리뷰 반영(21절 — 재배치 계약, 직접 construct 호출 막기, 값 연산 사본, size·정렬 신고, Atomic 아님, native 키).
 - 개정 19(2026-12-04): XF10 설계(21절 — C++ 형식 없는 런타임 struct: 생성 문맥, 자기 서술 저장소, 기본 이미지).
@@ -363,3 +364,10 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - 교체한 struct·값 생성: Core — 형식 지움 배열(성장·끝 넣기·자리 넣기·지울 원소 붙잡기), 형식 지움 Map struct 값, 형식 지움 Optional<struct> Emplace, 객체 밖 상자(ExternalBox), 분리 상자(DetachedValue 셋), InstancedStruct(둘), struct 멤버 codec 관찰 임시 값, StructRecord, ReflectionText 대입; Engine — AssetDatabase import 값, NodeGraphTools 레코드 텍스트, ScriptHost struct 기본값 그림. 그대로 둔 것: 클래스 객체 생성(`RuntimeTypeOps::construct` — 객체), 함수 호출 칸(`FunctionOps`), `StructElementOps`(참조 struct 원소 — C++ struct만, 런타임 struct는 강한 참조가 없어 오지 않는다), C++ 정적 `ValueOpsOf<T>`(이벤트·함수 묶기).
 - 시험 `ConstructContext_RuntimeStructCarriesContext`(construct가 Fatal 함수가 아니면 등록 거부, 레코드·값 연산 사본이 문맥을 옮기고 ConstructValue가 문맥으로 만든다 — 형식 지움 배열 기본 원소·성장, Optional<struct> Emplace, Map struct 칸 포함). Foundation 전체·Engine Script·Asset·NodeGraph·Sparks 시험 통과.
 - 리뷰 반영: UnrealExchange 머티리얼 그래프의 등록 struct 생성도 교체했고, 직접 construct 호출은 policy 검사 `struct-construct-calls`(PolicyChecks.StructConstructCalls — 허용 목록: RuntimeTypeOps.h 자신, 클래스 객체 생성 둘, 함수 frame, StructElementOps 둘, C++ ValueOpsOf 둘 — 이유와 함께)가 막는다. `constructWith`가 있고 `constructContext`가 null인 등록은 받는다(문맥 없이도 되는 런타임 생성 — 등록은 construct가 Fatal 함수인지만 본다). 남은 시험: InstancedStruct·StructRecord decode의 빠진 멤버·분리 상자 대상·TextAssignments 상자가 문맥으로 만드는지(f8e3c 런타임 struct로).
+
+## 23. 구현(XF10a — f8e3c)
+
+- `Private/ErasedExternalStruct.cpp`: `ErasedStructLayout`(멤버 `ErasedStructMember{id, type, inner}`·기본 이미지 칸 — `Assign`이 0 값 칸과 struct 멤버의 inner 기본 값을 만든다, `IndexOf`·`ValueSize`·`ValueAlignment`), 값 = 머리(배치 주소) + 멤버 칸(정렬 올림), `ErasedStructSlots`·`ErasedStructLayoutOf`, `MakeErasedStructOps(layout, nativeType, fields)`(construct = `ConstructWithoutContext`, constructWith = 기본 이미지 복사 — construct는 실패를 돌려줄 수 없어 할당 실패는 Fatal, destroy·copy(새 칸 뒤 칸 교환 — 강한 보장, 같은 배치만)·swap(칸 교환)·validateTree(struct 멤버), 멤버 thunk: encode(단일 값은 `ErasedSlotWireValue` + `EncodeFieldWire`, struct 멤버는 프레임 native 대조 뒤 `EncodeStructRecord`)·decode(1단계는 필드 스키마로 검증, 2단계 단일 값은 `ParseFieldValue` + `AssignErasedSlot`, struct 멤버는 `DecodeStructField`)·path(단일 값 끝 Read·Write는 `PathErasedSlotValue` — XF9와 같은 규칙, struct 멤버는 Descend), valueNativeType(enum은 형식 지움 표지, struct는 inner native)). XF9 칸 공용 연산을 공개했다(`ErasedSlotWireValue`·`CopyErasedSlot`·`PathErasedSlotValue`).
+- 범위 밖(XF10b와 함께 — 사유와 함께 거부): 멤버 struct를 통째로 다루는 끝 단계(Read·Write AggregateValue), 멤버 단위 분리·붙이기(NoPathAccess), 컨테이너·Optional 멤버.
+- 시험 `ErasedStruct_RuntimeStructValues`(int32·String·enum·엔진 struct 멤버, 기본 이미지 생성, 멤버 경로 읽기·쓰기·struct 멤버 Descend, `SaveStructRecord`·`LoadStructRecord` 왕복, 복사·교환). Foundation 전체 통과.
+- 리뷰 반영: (1) weak 칸 쓰기(XF9 Map 값·XF10 struct 멤버)는 `PathCursor::CheckWeakTargetType`(TypeId 기반 사슬·interface — 같은 C++ 기반의 다른 런타임 클래스를 가른다)으로 본다. (2) 생성 문맥은 실패를 돌려준다 — `constructWith`·`ConstructValue`가 `Result<void>`(런타임 struct 기본 이미지 복사의 할당 실패는 OutOfMemory, 만든 칸은 소멸), Core·Engine 생성 지점은 모두 실패를 전파하고 저장소를 반환한다(형식 지움 배열 성장은 새 자리를 모두 만든 뒤 옮긴다 — 실패해도 옛 원소 그대로, `DetachedValue::ResetToDefault`는 새 값을 따로 만든 뒤 맞바꾸고 `Result`를 돌려준다). (3) struct 멤버의 끝 단계 분리·붙이기는 멤버 값 연산(분리 상자 진입은 `PathEnterErasedStruct`). (5) swap은 배치가 다르면 Fatal(무실패 계약 위반), 서로 다른 allocator의 값끼리는 칸 교환이 String·struct 저장소를 allocator와 함께 옮겨 안전하다. 단일 값 멤버의 끝 단계 분리·붙이기는 NoPathAccess로 남긴다(FieldValue 상자 — XF10b 때 정한다). 미선언 enum 멤버 decode는 `ParseFieldValue`의 필드 정책을 따른다. 남은 시험: weak 멤버 다른 클래스 거부, 기본 이미지 할당 실패 전파, struct 멤버 분리·붙이기, 다른 배치 copy TypeMismatch, 다른 allocator swap 뒤 소멸, 생성 struct와 wire byte 대조, 중첩 validateTree.

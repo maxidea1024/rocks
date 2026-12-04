@@ -1,0 +1,29 @@
+// 인스턴스 목록 간추리기의 쓰기다(엔진 셰이더 타입 InstanceListWriteCompute — Docs/Design/Renderer 27.4절).
+// 선택된 항목 e(묶음 시작 s)를 출력[s + S[e] − S[s]]에 쓴다(S는 view 항목 범위의 배타 scan — 원자 연산 없이 CPU
+// 목록 순서 그대로). 출력 목록은 CPU InstanceIndices와 같은 offset이라 그리기의 루트 상수 offset이 같다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/InstanceListConstants.rsh"
+
+// CPU InstanceIndices(GPU Scene 행)다.
+Buffer<uint> InstanceListIndices;
+// 항목마다 그 묶음의 시작(InstanceIndices 안 절대 위치)이다.
+Buffer<uint> InstanceListBatchStarts;
+Buffer<uint> InstanceListSelection;
+Buffer<uint> InstanceListPrefix;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> InstanceListOutput;
+
+static const uint InstanceListGroupSize = 128u;
+
+[numthreads(128, 1, 1)]
+void InstanceListWriteCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId) * InstanceListGroupSize + groupIndex;
+    if (index >= InstanceList.counts.y || InstanceListSelection[index] == 0u) {
+        return;
+    }
+
+    const uint entry = InstanceList.counts.x + index;
+    const uint start = InstanceListBatchStarts[index];
+    const uint position = start + InstanceListPrefix[index] - InstanceListPrefix[start - InstanceList.counts.x];
+    InstanceListOutput[position] = InstanceListIndices[entry];
+}

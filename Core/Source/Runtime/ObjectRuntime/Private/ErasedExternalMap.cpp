@@ -182,7 +182,11 @@ Result<void> MakeStructSlot(const RuntimeValueOps& inner, Allocator& allocator,
         return Result<void>::Failure(memory.Error());
     }
 
-    ConstructValue(inner, memory.Value(), allocator);
+    if (auto made = ConstructValue(inner, memory.Value(), allocator); !made) {
+        static_cast<void>(allocator.Deallocate(memory.Value()));
+        return made;
+    }
+
     slot.structure = memory.Value();
     slot.inner = &inner;
     return Result<void>::Success();
@@ -881,6 +885,12 @@ Result<void> InsertMapValue(PathCursor& cursor, ErasedMap& map) noexcept {
     }
 
     const ValueType& type = map.Shape().value;
+    if (type.kind == ValueKind::WeakObjectReference) {
+        if (auto checked = cursor.CheckWeakTargetType(type.type); !checked) {
+            return checked;
+        }
+    }
+
     ErasedSlot value = map.MakeSlot();
     if (auto written = AssignInput(type.kind, *cursor.Input(), value); !written) {
         return cursor.FailValue(written.Error());
@@ -1101,8 +1111,14 @@ Result<void> ValueAccess(PathCursor& cursor, const ValueType& type, ErasedSlot& 
         return cursor.PublishRead(candidate);
     }
 
-    // 할당하지 않는 쓰기다(옛 값 복사도 할당 없음 — 정적 weak 대상이 없어 CheckWeakTarget은
-    // 건너뛴다, 19절).
+    // 할당하지 않는 쓰기다(옛 값 복사도 할당 없음). weak 대상은 정적 C++ 대상이 없어 TypeId로
+    // 본다(CheckWeakTargetType — 같은 C++ 기반의 다른 런타임 클래스를 가른다, 21절 리뷰 반영).
+    if (type.kind == ValueKind::WeakObjectReference) {
+        if (auto checked = cursor.CheckWeakTargetType(type.type); !checked) {
+            return checked;
+        }
+    }
+
     FieldValue* previous = cursor.Output();
     FieldValue captured(previous ? previous->GetAllocator() : cursor.Input()->GetAllocator());
     if (previous) {
@@ -1122,6 +1138,20 @@ Result<void> ValueAccess(PathCursor& cursor, const ValueType& type, ErasedSlot& 
 } // namespace
 
 // ---- ErasedSlot·ErasedMap ----
+
+void ErasedSlotWireValue(const ValueType& type, const ErasedSlot& slot, FieldValue& value,
+                         StringView& text) noexcept {
+    SlotValue(type, slot, value, text);
+}
+
+Result<void> CopyErasedSlot(const ErasedSlot& from, ErasedSlot& to) noexcept {
+    return CopySlot(from, to);
+}
+
+Result<void> PathErasedSlotValue(PathCursor& cursor, const ValueType& type,
+                                 ErasedSlot& slot) noexcept {
+    return ValueAccess(cursor, type, slot);
+}
 
 Result<void> AssignErasedSlot(ValueKind kind, const FieldValue& value, ErasedSlot& slot) noexcept {
     return AssignInput(kind, value, slot);

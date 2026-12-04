@@ -58,7 +58,7 @@ constexpr usize RaceLiteralCount = 2000;
 constexpr LiteralSet<RaceLiteralCount> RaceLiterals =
     MakeLiterals<'R'>(MakeIndexSequence<RaceLiteralCount>{});
 
-// literal이 만든 Text가 그 키·원문의 코드 문구(Localized, TextId v2)인지 본다.
+// literal이 만든 Text가 그 키·원문의 코드 문구(CodeLiteral, TextId v2)인지 본다.
 bool IsCodeText(const Text& text, const TextLiteral& literal) noexcept {
     TextPersistentView view;
     if (!text.TryGetPersistentForm(view)) {
@@ -69,8 +69,9 @@ bool IsCodeText(const Text& text, const TextLiteral& literal) noexcept {
         return view.form == TextPersistentForm::Invariant && view.source == literal.Source();
     }
 
-    return view.form == TextPersistentForm::Localized && view.source == literal.Source() &&
-           view.id == CodeKeyTextId(literal.Key()) &&
+    // 코드 문구는 키 참조로 저장한다(CodeLiteral — 4.9절).
+    return view.form == TextPersistentForm::CodeLiteral && view.key == literal.Key() &&
+           view.source == literal.Source() && view.id == CodeKeyTextId(literal.Key()) &&
            view.sourceRevision == CodeTextSourceRevision(literal.Source());
 }
 

@@ -59,6 +59,8 @@ struct TextNode {
     bool interned = false;
     // 서식 문구다(Localized — 해석이 원문·번역을 서식 문법으로 읽는다). Invariant·숫자는 거짓이다.
     bool patternSyntax = false;
+    // 코드 문구(Loc의 intern 노드와 CodeLiteral로 읽은 노드)다. 영속 형태가 CodeLiteral이다(4.9절).
+    bool codeLiteral = false;
     // 코드 문구의 키다(intern한 Loc 노드만 — Invariant와 다른 노드는 비어 있다).
     String key;
     String source;
@@ -107,6 +109,23 @@ Allocator& DefaultTextAllocator() noexcept;
 // Docs/Design/Localization 4.8절). owner가 기본 문구 allocator가 아니면(시험 override) 세지 않는다.
 void NoteTextObjectCreated(const Allocator& owner) noexcept;
 void NoteTextObjectDestroyed(const Allocator& owner) noexcept;
+
+// 이 프로세스가 intern한 Loc 노드를 키로 찾는다(없으면 nullptr — CodeLiteral 읽기가 쓴다).
+TextNode* FindInternedCodeText(StringView key) noexcept;
+
+// 코드 문구 등록부 조회 결과다(CodeTextRegistry.cpp).
+struct CodeTextLookup {
+    // 찾았다(원문은 out에 복사했다).
+    bool found = false;
+    // 못 찾았고 이 키를 처음 알린다(같은 키는 한 번만 — 로드마다 로그가 쌓이지 않게).
+    bool firstMiss = false;
+    // 등록부를 채운 적이 있다(아니면 원문 언어 데이터를 아직 읽지 않은 것이다 — 키가 없어도 지운
+    // 문구라고 할 수 없다).
+    bool loaded = false;
+};
+
+// 코드 문구 등록부에서 키의 원문을 찾아 out에 복사한다.
+CodeTextLookup FindRegisteredCodeText(StringView key, String& out) noexcept;
 
 // intern 표의 노드 수·리터럴 주소 항목 수다(TextIntern.cpp — 통계).
 uint64 InternedTextNodeCount() noexcept;
