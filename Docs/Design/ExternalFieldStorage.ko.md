@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 9 · 상태: XF1–XF4 구현, XF5 설계
+기준일: 2026-12-02 · 개정 10 · 상태: XF1–XF5 구현
 
 ## 개정 이력
 
+- 개정 10(2026-12-04): XF5 구현(12절).
 - 개정 9(2026-12-04): XF5 설계(11절 — XF-D15 형식 지움 단일 값 상자: C++ 형식 없이 런타임 TypeId로만 아는 enum·Optional<enum> 객체 밖 필드, ScriptRuntime EI2f8b; 리뷰 반영: 형식 지움 경로 진입, 교환·생성의 할당 없음, wire·진단 동일성 시험).
 - 개정 8(2026-12-02): XF4 리뷰 반영 — XF-D11 대조는 host가 revision마다 한 번(ScriptRuntime SR-D13), reload 기본값 전파·쿠커 표 경계, 시험 추가.
 - 개정 7(2026-12-02): XF4 구현(10절) — 레코드는 기존 빌더 그대로(객체 밖 필드의 encode가 원본 모드에서 host 초기값을 읽는다), host가 초기값을 주지 못하면 `FieldEncodeContext::ReportExternalDefaultsUnavailable`로 이유 `ExternalDefaults`(레코드 없는 정상 타입·기억), `generatedFieldCodecs`는 객체 밖 필드를 생성 codec과 같이 센다. XF-D11의 Debug 대조는 C++ 생성자 대조가 아직 없어 그것과 함께 후속.
@@ -244,3 +245,10 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **등록(XF-D5 보강):** 함수표의 `valueNativeType`이 `ErasedValueNativeType()`이면 객체 밖 필드이고 상자 값 연산이 형식 지움 상자이며 필드가 단일 값(aggregate 아님)이어야 한다(아니면 InvalidArgument). 그런 필드의 Enum 대상은 `ResolveValueTypes`가 native 형식 대조를 건너뛴다(대상 레코드가 Enum인지·등록돼 있는지는 그대로 본다 — 의존 계수도 같다). 상속 필드를 다시 실을 때도 같은 표지를 싣는다.
 - **그 밖의 경로:** 최상위 단일 값 읽기·쓰기는 dispatcher(`load` → `read`, `write` → `prepareStore`)다. Detach·Attach는 상자 값 연산(같은 native 키라 상자 형식 대조가 맞다)이다. 같음(XF-D8)은 `read`로 얻은 FieldValue 비교다.
 - **시험(Core — 가짜 host, XF-D12):** enum·Optional<enum> 형식 지움 필드의 등록(표지가 없으면 TypeMismatch, aggregate 필드·고정 상자에 표지면 InvalidArgument), 경로 읽기·쓰기(선언 안 된 값은 검증이 거부), Detach → 상자 `PathWrite`·`PathRead` → Attach, 그래프 왕복과 wire 동일성(같은 스키마의 생성 필드와 byte가 같다 — `E`, `Optional<E>`의 있음·없음, 밑 정수 폭이 다른 enum uint8·int64), decode 1단계의 선언 안 된 값 거부 오류가 생성 codec과 같음, 클래스 기본값 레코드(raw load), 상자 복사의 대상 밖 kind Unsupported.
+
+## 12. 구현(XF5)
+
+- `Private/ErasedExternalValue.cpp`: 상자 값 연산(FieldValue — 값 칸만 복사·교환), 칸 변환, 범용 wire codec, 진입 `PathEnterErasedValue`·`PathEnterErasedOptional`, `MakeErasedExternalFieldOps(optional)`. `ErasedValueNativeType()` 선언은 `RuntimeTypeOps.h`(등록 코드가 템플릿 헤더를 끌어오지 않게), 함수표는 `ExternalFieldOps.h`.
+- 등록: `IsValidExternalField`가 표지와 상자 native 키가 함께인지·단일 값인지 보고, `ResolveValueTypes`가 형식 지움 Enum 대상의 native 대조를 건너뛴다.
+- wire 동일성: 생성 codec도 단일 값·Optional 단일 값을 `CopyFieldValue` → `EncodeFieldWire`로 쓰므로(GeneratedFieldCodec·OptionalFieldCodec) 형식 지움 상자의 `EncodeFieldWire`와 같은 함수를 지난다(구조로 같다). decode도 같은 `ParseFieldValue`다.
+- 시험: ScriptRuntime ScriptFieldTypeTests `EnumFields`(실제 host — 등록, 경로 읽기·쓰기, 분리 상자 PathDetach → 상자 PathRead·PathWrite → PathPrepareAttach, 그래프 왕복, 레코드). Core 시험 ObjectSerialization `ErasedExternalFieldTests`(가짜 host — 등록 규칙: 표지 없음·고정 상자에 표지·aggregate에 표지는 InvalidArgument, 상자 값 연산: 값 칸만 교환·대상 밖 kind 복사 Unsupported, 게시 읽기·쓰기·선언 안 된 값 거부, 분리 상자 unset 쓰기의 값 칸 비우기, 그래프 왕복, 레코드). 리뷰 반영: Write는 생성 thunk와 같은 순서(CheckOwner → 대입 → ReleasePin → PublishOutput), unset 쓰기는 값 칸을 0으로, 상자 kind·type 불변식을 헤더에. 남은 시험: 밑 정수 폭이 다른 enum(int64)의 생성 필드와 wire byte 대조, decode 1단계 거부 오류 대조.

@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 44 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2 구현(EI2f8b–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 45 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b 구현(EI2f8c–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 45(2026-12-04): EI2f8b 구현(12절).
 - 개정 44(2026-12-04): EI2f8b 설계(12절 — 엔진 enum·enum? 스크립트 필드, ExternalFieldStorage XF5 형식 지움 상자 위; 리뷰 반영: Hidden 값 로드 실패 결정, Flags enum 거부, Sparks enum 판정, 수 필드 targetId 거부 시험).
 - 개정 43(2026-12-04): EI2f8a2 설계·구현(12절 — Optional 스크립트 필드, 리뷰 반영: 표지 검사, 엔진 Emplace·Reset 경로 확인, none → "" 통지, string? allocator, 거부 문구).
 - 개정 42(2026-12-04): EI2f8a 구현(12절 — 수학 미러·Soft 스크립트 필드).
@@ -426,3 +427,8 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - prepareStore: 상자 kind가 Enum이고 type이 필드 enum이어야 한다(아니면 원인 로그 뒤 TypeMismatch). enumerator 값 → case 번호(`ScalarsOf` — Hidden이거나 선언 안 된 값은 원인 로그 뒤 InvalidArgument, 값 유지). `E?`의 present = false는 [0, 0].
   - Hidden 값의 로드(리뷰 반영 — 결정): 선언된 Hidden enumerator는 decode 1단계(선언 여부)를 지나 2단계 prepare에서 거부되므로 그 객체의 로드가 실패한다. 이를 의도로 둔다 — 스크립트 필드에 Hidden 값은 엔진 쓰기가 막으므로 저장 데이터에 생기는 경우는 enumerator가 나중에 Hidden이 된 데이터 이전뿐이고, 조용히 다른 case로 바꾸지 않는다(no silent fallback). 원인 로그(필드·enum·값)로 알리고, 이전은 enum 쪽의 값 이전(재지정)으로 한다. NeedsInit 0 값은 `E`는 case 0(첫 비Hidden enumerator), `E?`는 없음이라 유효하다.
   - 시험: 엔진 enum `E`·`E?` 스크립트 필드 등록(형식·대상), 캡처 기본값(enumerator 값으로 읽힘), 엔진 쓰기 → VM case, VM 쓰기 → 엔진 enumerator, Hidden enumerator 쓰기 거부(값 유지)와 Hidden 값을 담은 그래프 로드 실패·원인 로그, 선언 안 된 값 거부, 그래프 왕복, 레코드 대조, 수 필드의 `targetId` 거부(손으로 만든 CLAS), Flags enum 대상 거부, Sparks enum 필드는 f8e Unsupported 문구, 분리 상자 경로(대입 묶음 또는 PathDetach·PathAttach).
+- **EI2f8b 구현(개정 45):**
+  - ScriptClasses.cpp: 등록의 enum 분기(Scalar 1·2 slot + `targetId` — 수 표기면 InvalidArgument, 엔진 enum 아님이면 같은 모듈 TYPE 표 enum 이름은 Unsupported(f8e)·그 밖 NotFound, Flags enum Unsupported), `LoadEnum`·`PrepareEnum`·`EnumOps`(형식 지움 상자 위), `ScriptFieldRecord::value`. ScriptHost `ScalarsOf`·`FromScalars`·`MaxValueSlots`를 public으로(객체 밖 연산이 enum 대응을 공용으로 쓴다).
+  - 컴파일러 BcClasses.cpp: enum 필드(`E`·`E?` — Sparks enum·엔진 enum 기호)의 `targetId`, Sparks enum 필드의 enum은 TYPE 표에 늘 싣는다(참조가 없어도 — f8e가 case 표를 쓴다, Codegen Objects golden에 `type1 = enum Mode`). verifier: `targetId`를 Scalar 1·2 slot에도 허용.
+  - 시험: ScriptFieldTypeTests `EnumFields`(등록 형식·대상, 캡처 enumerator 값(Bias −2), 엔진 쓰기 → VM case(폭 uint8·int32), Hidden 거부·값 유지·원인 로그, `E?` VM 쓰기·엔진 없음 쓰기, 분리 상자 경로, 그래프 왕복, 손으로 만든 CLAS의 수 필드 targetId 거부, Sparks enum Unsupported), SparksStableIdTests(문자열 필드 targetId 거부로 바꿈).
+  - 남은 시험: Hidden 값을 담은 그래프 로드 실패(저장 데이터를 손으로 만들어야 한다), Flags enum 대상 거부(binding schema가 Flags enum을 노출하지 않아 손으로 만든 CLAS·등록이 필요), 표지 위반 `E?` load.
