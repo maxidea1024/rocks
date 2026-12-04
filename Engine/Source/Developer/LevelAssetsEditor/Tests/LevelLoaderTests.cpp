@@ -524,6 +524,49 @@ TEST(LevelLoader_CancelledValidationFails) {
     CHECK(scene.loader->Stats().live == 0);
 }
 
+// 취소 창 두 곳: 에셋 대기 중(티켓을 놓으면 에셋 요청을 거두고 준비 통지가 와도 버린다)과 검증
+// 중(worker task가 끝난 뒤에야 요청이 사라진다). 둘 다 callback이 없다.
+TEST(LevelLoader_CancelWhileWaitingAndValidating) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        ticket.Value().Release();
+        CHECK(scene.loader->Stats().cancelled == 1);
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 0 && scene.loader->Stats().live == 0);
+    }
+
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}, false, true));
+        auto blocker = Function<void(WorkerTaskContext&)>::TryCreate(
+            env.allocator, [](WorkerTaskContext& context) noexcept {
+                while (!context.IsCancellationRequested()) {
+                }
+            });
+        REQUIRE(blocker);
+        auto held = scene.scheduler.Submit(Move(blocker.Value()));
+        REQUIRE(held);
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        ticket.Value().Release();
+        scene.loader->Advance();
+        // 검증 task가 끝나지 않아 요청이 남는다.
+        CHECK(scene.loader->Stats().live == 1 && record.calls == 0);
+        REQUIRE(scene.scheduler.Shutdown(WorkerShutdownMode::Cancel));
+        scene.schedulerStarted = false;
+        scene.loader->Advance();
+        CHECK(scene.loader->Stats().live == 0 && record.calls == 0);
+    }
+}
+
 // 손상 sidecar: 본문 읽기가 CorruptData이고 World에 Level이 생기지 않는다.
 TEST(LevelLoader_CorruptSidecarFails) {
     AssetEnv env;
