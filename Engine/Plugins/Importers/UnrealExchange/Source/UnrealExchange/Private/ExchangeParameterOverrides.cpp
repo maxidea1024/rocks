@@ -29,8 +29,14 @@ constexpr StringView AssetIdField = "assetId";
 constexpr StringView SharedField = "shared";
 // 함수 호출 깊이 상한이다(MaterialCompiler MaxFunctionCallDepth — 번역도 넘으면 V9 오류다).
 constexpr uint32 MaxCallDepth = 64;
-// 함수 그래프 순회 단계 수다(호출 먼저, 다음 파라미터 — UX4b1b3b2 2).
-constexpr usize VisitPasses = 2;
+// 함수 그래프 노드 순회 범위다(기본값 모으기는 호출 먼저, 다음 파라미터 — UX4b1b3b2 2).
+enum NodeFilter : uint8 {
+    AllNodes,
+    CallNodes,
+    ParameterNodes
+};
+
+constexpr NodeFilter DefaultsPasses[] = {CallNodes, ParameterNodes};
 // 함수 인스턴스 부모 사슬 상한이다(머티리얼 인스턴스 사슬과 같은 상한 — 순환 방지).
 constexpr usize MaxParentChain = MaxMaterialInstanceChain;
 
@@ -286,11 +292,17 @@ struct SiteCollector {
         }
 
         const nodegraph::GraphDocument& document = pointer.Value()->graph;
-        // 호출된 함수 먼저, 다음 이 함수의 파라미터다(UE 순회 — MaterialCachedData.cpp:430-458).
-        for (usize pass = 0; pass < VisitPasses; ++pass) {
-            const bool calls = pass == 0;
-            if (auto visited = VisitNodes(document, owner.Value(), path, calls); !visited) {
+        // 기본값 모으기면 호출된 함수 먼저, 다음 이 함수의 파라미터다(UE 순회 —
+        // MaterialCachedData.cpp:430-458). 자리 모으기는 노드 순서 한 번이다(출력 순서가 그대로다).
+        if (defaults == nullptr) {
+            if (auto visited = VisitNodes(document, owner.Value(), path, AllNodes); !visited) {
                 return visited;
+            }
+        } else {
+            for (const NodeFilter filter : DefaultsPasses) {
+                if (auto visited = VisitNodes(document, owner.Value(), path, filter); !visited) {
+                    return visited;
+                }
             }
         }
 
@@ -298,13 +310,14 @@ struct SiteCollector {
         return Result<void>::Success();
     }
 
-    // document 노드 가운데 calls면 함수 호출만, 아니면 파라미터만 처리한다.
+    // document 노드 가운데 filter에 맞는 것을 처리한다.
     Result<void> VisitNodes(const nodegraph::GraphDocument& document, AssetId owner,
-                            Array<Guid>& path, bool calls) noexcept {
+                            Array<Guid>& path, NodeFilter filter) noexcept {
         Allocator& allocator = out.GetAllocator();
         for (const nodegraph::Graph& graph : document.graphs) {
             for (const nodegraph::GraphNode& node : graph.nodes) {
-                if ((node.type == callType) != calls) {
+                const bool call = node.type == callType;
+                if ((filter == CallNodes && !call) || (filter == ParameterNodes && call)) {
                     continue;
                 }
 

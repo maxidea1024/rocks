@@ -1,0 +1,181 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/RenderView.h>
+#include <ShaderCore/ShaderParameterTypes.h>
+
+// Forward+ light grid의 CPU 쪽이다(Docs/Design/Renderer 24.4절 RS1c1 — UE LightGridInjection.cpp·
+// LightGridInjection.usf와 같은 식): Z 분포, 셀 크기와 bounds, 셀·광원 판정, GPU 광원 데이터 묶기,
+// CPU 참조 grid(시험·self-test 대조).
+//
+// 사용 예(렌더러 — view마다):
+//   ViewLightGrid grid(allocator);
+//   BuildViewLightGrid(view, lights, table, settings, texelBufferElements, grid);
+//   // grid.forwardLightData·grid.localCulling을 GPU에 올리고 grid.layout으로 CS를 돌린다.
+namespace rocks::render {
+
+class RenderLightTable;
+struct ViewLights;
+
+// GPU 광원 데이터의 광원당 float4 수다(24.4절 표).
+inline constexpr uint32 ForwardLightFloat4Count = 6;
+// 판정용 local 광원 데이터의 광원당 float4 수다((view 위치, 반경), (원뿔 축, tan)).
+inline constexpr uint32 LightCullingFloat4Count = 2;
+// GPU 광원 데이터 칸 2의 w는 정수 값 float(종류 + 이 배수 × lighting channel 비트)다 — 셰이더가
+// uint로 바꿔 bit 0–1 종류, bit 2–4 channel로 읽는다(denormal asfloat 회피 — 24.4절).
+inline constexpr uint32 ForwardLightChannelScale = 4;
+// CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
+inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
+// 역반경의 반경 하한이다(UE 1/max(1e-5, R)).
+inline constexpr double ForwardLightMinRadius = 1e-5;
+
+// light grid 기본값과 UE 상수다(UE LightGridInjection.cpp·RenderUtils.h).
+inline constexpr uint32 LightGridDefaultPixelSize = 64;
+inline constexpr uint32 LightGridDefaultSizeZ = 32;
+inline constexpr uint32 LightGridDefaultMaxLightsPerCell = 32;
+// UE UE_OLD_HALF_WORLD_MAX / 5(cm)다.
+inline constexpr double LightCullingDefaultMaxDistance = 1048576.0 / 5.0;
+// near 앞 여유(cm — UE NearOffset .095·100)와 분포 배율(UE DepthDistributionScale)이다.
+inline constexpr double LightGridNearOffset = 9.5;
+inline constexpr double LightGridDepthDistributionScale = 4.05;
+// 가장 먼 광원 거리의 하한(cm)과 먼 평면 여유(cm)다(UE FurthestLight = 1000, FarPlane + 10).
+inline constexpr double LightGridFurthestLightMinimum = 1000.0;
+inline constexpr double LightGridFarPadding = 10.0;
+// 마지막 단의 먼 깊이(cm — UE ComputeCellNearViewDepthFromZSlice)다.
+inline constexpr double LightGridLastSliceDepth = 2000000.0;
+// spot 원뿔 판정을 하는 각 상한이다(UE GetTanRadAngleOrZero — π/2.001 이상이면 판정 없음).
+inline constexpr double LightGridAcuteConeLimitDivisor = 2.001;
+
+// light grid 설정이다(render.light_grid.* — RendererSettings가 읽는다).
+struct LightGridSettings {
+    uint32 pixelSize = LightGridDefaultPixelSize;
+    uint32 sizeZ = LightGridDefaultSizeZ;
+    uint32 maxLightsPerCell = LightGridDefaultMaxLightsPerCell;
+    double maxCullingDistance = LightCullingDefaultMaxDistance;
+};
+
+// slice = log2(z·b + o)·s다(UE CalculateGridZParams).
+struct LightGridZParams {
+    double b = 0.0;
+    double o = 1.0;
+    double s = LightGridDepthDistributionScale;
+};
+
+// UE GetLightGridZParams(near, far)다(단 수 인자 = sizeZ − 1 — 마지막 단은 먼 곳 전부).
+ROCKS_RENDERER_API LightGridZParams CalculateLightGridZParams(double nearPlane, double farPlane,
+                                                              uint32 sizeZ) noexcept;
+
+// 셀 격자 모양이다.
+struct LightGridLayout {
+    uint32 sizeX = 1;
+    uint32 sizeY = 1;
+    uint32 sizeZ = 1;
+    uint32 pixelSize = LightGridDefaultPixelSize;
+    LightGridZParams zParams;
+    double nearPlane = 0.0;
+    // 목록 용량(셀 index 총 수)이다.
+    uint32 listCapacity = 0;
+
+    uint32 CellCount() const noexcept {
+        return sizeX * sizeY * sizeZ;
+    }
+
+    // UE ComputeLightGridCellIndex다.
+    uint32 CellIndex(uint32 x, uint32 y, uint32 z) const noexcept {
+        return (z * sizeY + y) * sizeX + x;
+    }
+};
+
+// 단 slice의 가까운 깊이(cm)다(UE ComputeCellNearViewDepthFromZSlice — 0단은 near, sizeZ는
+// LightGridLastSliceDepth).
+ROCKS_RENDERER_API double LightGridSliceDepth(const LightGridLayout& layout, uint32 slice) noexcept;
+
+// 깊이의 단이다(UE ComputeLightGridCellCoordinate의 z — [0, sizeZ − 1]).
+ROCKS_RENDERER_API uint32 LightGridSliceFromDepth(const LightGridLayout& layout,
+                                                  double depth) noexcept;
+
+// view 공간 셀 AABB다(UE FCellBounds의 중심·반 크기).
+struct LightGridCellBounds {
+    Vec3d center;
+    Vec3d extent;
+};
+
+// 셀 (x, y, z)의 view 공간 bounds다(UE ComputeCellBounds — 타일 네 모서리를 가까운·먼 깊이에서
+// clipToView로 되돌린 xy 범위와 z 범위).
+ROCKS_RENDERER_API LightGridCellBounds ComputeLightGridCellBounds(const RenderView& view,
+                                                                  const LightGridLayout& layout,
+                                                                  uint32 x, uint32 y,
+                                                                  uint32 z) noexcept;
+
+// 판정용 local 광원이다(view 공간).
+struct LightGridLight {
+    Vec3d viewPosition;
+    double radius = 0.0;
+    // spot이 비추는 방향(view 공간 단위)과 tan(outer) — 0이면 원뿔 판정 없음(point·둔각)이다.
+    Vec3d viewAxis{0.0, 0.0, 1.0};
+    double tanConeAngle = 0.0;
+};
+
+// 셀과 광원이 겹치는가다(UE OverlapsLight — 구 vs AABB 거리² < R², spot은 원뿔 분리 평면 근사).
+// relativeMargin > 0이면 ε = relativeMargin·max(|광원 위치|, 반경, |셀 중심| + |셀 반 크기|)만큼
+// 엄격하게 본다(구 반경 − ε, 원뿔 분리 거리 > 반 크기 투영 − ε — CPU 참조, 24.4절).
+ROCKS_RENDERER_API bool LightGridOverlapsLight(const LightGridCellBounds& cell,
+                                               const LightGridLight& light,
+                                               double relativeMargin = 0.0) noexcept;
+
+// view 하나의 light grid 입력이다(렌더러가 view마다 채운다 — RenderViewResult::lightGrid).
+struct ViewLightGrid {
+    explicit ViewLightGrid(Allocator& allocator) noexcept
+        : forwardLightData(allocator), localCulling(allocator), localLights(allocator) {
+    }
+
+    LightGridLayout layout;
+    // directional 다음 local 순의 GPU 광원 데이터(광원당 ForwardLightFloat4Count)다.
+    Array<shader::ShaderFloat4> forwardLightData;
+    // local 광원의 판정 데이터(광원당 LightCullingFloat4Count)다.
+    Array<shader::ShaderFloat4> localCulling;
+    // 같은 판정 데이터의 double 값이다(CPU 참조).
+    Array<LightGridLight> localLights;
+    uint32 directionalCount = 0;
+    uint32 localCount = 0;
+    // 가장 먼 광원 view 깊이(cm — z + 반경의 최대, 하한 LightGridFurthestLightMinimum)다.
+    double furthestLight = LightGridFurthestLightMinimum;
+};
+
+// view의 light grid 입력을 만든다(24.4절): 광원 데이터 묶기(directional 먼저), 판정 데이터, 먼
+// 평면과 Z 분포, 셀 크기, 목록 용량 = min(셀 수 × maxLightsPerCell, texelBufferElements). out을
+// 비우고 채운다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,
+                                                   const RenderLightTable& table,
+                                                   const LightGridSettings& settings,
+                                                   uint32 texelBufferElements,
+                                                   ViewLightGrid& out) noexcept;
+
+// GPU 광원 데이터 한 광원(ForwardLightFloat4Count개)을 묶는다(24.4절 표 — 위치는 카메라 상대).
+ROCKS_RENDERER_API void PackForwardLightData(const RenderLightDesc& desc,
+                                             const Vec3d& cameraLocation,
+                                             shader::ShaderFloat4* out) noexcept;
+
+// CPU 참조 grid다(셀마다 개수와 시작, local index 목록 — 셀 순·광원 순). 넘침 처리는 하지 않는다
+// (용량과 무관한 전체 목록). 오류: 할당 실패.
+struct LightGridReference {
+    explicit LightGridReference(Allocator& allocator) noexcept
+        : counts(allocator), starts(allocator), indices(allocator) {
+    }
+
+    Array<uint32> counts;
+    Array<uint32> starts;
+    Array<uint32> indices;
+};
+
+ROCKS_RENDERER_API Result<void> BuildLightGridReference(const RenderView& view,
+                                                        const ViewLightGrid& grid,
+                                                        double relativeMargin,
+                                                        LightGridReference& out) noexcept;
+
+} // namespace rocks::render

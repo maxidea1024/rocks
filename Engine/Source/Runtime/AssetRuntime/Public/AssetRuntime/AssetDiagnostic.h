@@ -246,7 +246,12 @@ enum class AssetDiagnosticCode : uint16 {
     PlacementReferenceRowInvalid,
     EditorOnlyAttachment,
     EditorOnlyRoot,
-    EditorOnlyStrongReference
+    EditorOnlyStrongReference,
+    // SoundGraph 쿠킹(AudioSystem 3.57.18절 AU10f4a): 문서를 컴파일하지 못했다(오류 — detail = 첫
+    // Error 진단 코드, SoundGraphDiagnosticCode 또는 GI 번호), oneShot인데 OnFinished가 이어지지
+    // 않았다(SoundGraphNoFinish — 경고, UE OneShot interface 경고와 같은 뜻).
+    SoundGraphCompileFailed,
+    SoundGraphNoFinish
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

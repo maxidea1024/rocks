@@ -4,6 +4,7 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Text/String.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialParameterType.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
@@ -50,7 +51,7 @@ struct ExchangeFunctionParameter {
     material::MaterialParameterType type = material::MaterialParameterType::Scalar;
     String name;
     // 수 기본값(scalar 하나·vector 넷·static 0/1)과 에셋 기본값(텍스처)이다.
-    double defaults[4] = {0.0, 0.0, 0.0, 0.0};
+    double defaults[material::MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
     AssetId asset;
 };
 

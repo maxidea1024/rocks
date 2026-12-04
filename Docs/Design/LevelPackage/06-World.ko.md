@@ -66,15 +66,16 @@ struct LevelStripResult {
 };
 
 // 편입하지 않은 level에서 EditorOnly 클래스 객체를 뺀다. 편입한 Level(World 장부에 있음 —
-// Level::IsAdopted)이면 InvalidArgument, EditorOnly root면 InvalidArgument. LP3w부터 먼저
-// ValidateLevelForSave(Cook)를 다시 돌려 실패면 그 오류다.
+// Level::IsAdopted)이면 InvalidArgument. 배열을 고치기 전에 ValidateLevelForSave(Cook)를 돌려
+// 위반을 found에 담고 InvalidArgument다(쿠커는 따로 검증하지 않고 found를 진단으로 낸다 — 검증 한 번).
 Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry&, const ObjectAccessContext&,
-                                                     ObjectHandle level) noexcept;
+                                                     ObjectHandle level,
+                                                     Array<LevelDiagnostic>& found) noexcept;
 ```
 
   1. `actors`에서 EditorOnly 클래스 Actor 원소를 뺀다(순서 유지, null을 남기지 않는다). 남은 Actor마다 `components`에서 EditorOnly 클래스 Component를 같은 방식으로 뺀다. 뺀 객체는 어디에서도 강한 참조로 닿지 않으므로 Include 발견이 찾지 않는다(파괴 요청은 하지 않는다 — 임시 Registry를 통째로 버린다).
   2. 그 객체를 가리키던 weak는 인코딩 때 graph 규칙대로 null이 된다(집합 밖). 수는 인코딩 진단으로 세어 쿠커가 레벨마다 한 줄(Display)로 남긴다(4.1절).
-  3. 소유 배열 밖 강한 참조·EditorOnly 부모에 붙은 비EditorOnly Component·EditorOnly root는 6.4절 검증(Cook)이 막는다. LP3w부터 Strip은 첫 단계에서 그 검증을 다시 돌린다(LP2w의 Strip은 EditorOnly root만 스스로 거부하고 — 배열을 바꾸기 전에 판정한다 — 소유 배열 밖 강한 참조는 막지 않는다).
+  3. 소유 배열 밖 강한 참조·EditorOnly 부모에 붙은 비EditorOnly Component·EditorOnly root는 6.4절 검증(Cook)이 막는다. LP3w부터 Strip은 첫 단계에서 그 검증을 돌려 위반을 `found`로 돌려준다. 쿠커가 Strip 전에 따로 검증하면 1M Actor에서 쿠킹 검증이 두 번 돌아 쿠킹이 약 2.5배가 되었다(LevelBench — 02장 2.6절) — 쿠커는 Strip의 결과만 쓴다(LP2w의 Strip은 EditorOnly root만 스스로 거부하고 — 배열을 바꾸기 전에 판정한다 — 소유 배열 밖 강한 참조는 막지 않는다).
   - 쿠커·복제 hook처럼 버릴 임시 Registry에서만 부른다. Tryout 복제(ST10)도 편입 전 사본에 쓴다(Tryout World는 EditorOnly Component를 거부한다 — `WorldComponents.cpp:731`).
   - 4.1절 결정성 시험의 "편집기에서 Cooked 구성으로 직접 인코딩한 본문과 쿠커 결과가 같다"는 "편집 World 저장 본문을 임시 Registry로 읽어 Strip → Cooked 인코딩한 결과와 쿠커 결과가 같다"로 바꾼다 — Cooked 본문은 늘 임시 Registry에서 만든다.
 
@@ -133,7 +134,7 @@ Result<void> ValidateLevelForSave(ObjectRegistry&, TypeRegistry&, const ObjectAc
 | Prefab D22 행 무결성 | ○ | ○ | — |
 | EditorOnly 부착·root·강한 참조 | ○ | ○ | — |
 
-- 참조를 보는 길은 graph 인코더의 외부 참조 hook이다(LP3w): 소속 객체(Level·`actors`·그 Outer 아래 — Cook이면 EditorOnly 클래스 부분 트리를 뺀 집합)를 노드로 `SaveObjectGraphSet(externals = Admit)`을 돌려 집합 밖 참조마다 `AdmitExternalReference`(대상·참조한 노드·필드 경로·weak·유효 플래그)로 판정한다. 인코더와 같은 필드 규칙(Transient·구성별 EditorOnly 필드 제외)으로 훑으므로 Include 발견과 어긋나지 않는다. 그래서 World는 ObjectSerialization에 비공개로 의존한다(byte는 버린다 — 큰 레벨 비용은 재서 문제면 byte 없는 방문 모드를 graph에 연다). ObjectRuntime 공용 방문기는 두지 않는다(검증은 참조의 집합만 보면 된다).
+- 참조를 보는 길은 graph 인코더의 외부 참조 hook이다(LP3w): 소속 객체(Level·`actors`·그 Outer 아래 — Cook이면 EditorOnly 클래스 부분 트리를 뺀 집합)를 노드로 `SaveObjectGraphSet(externals = Admit)`을 돌려 집합 밖 참조마다 `AdmitExternalReference`(대상·참조한 노드·필드 경로·weak·유효 플래그)로 판정한다. 인코더와 같은 필드 규칙(Transient·구성별 EditorOnly 필드 제외)으로 훑으므로 Include 발견과 어긋나지 않는다. 그래서 World는 ObjectSerialization에 비공개로 의존한다(byte는 버린다). 편집기 저장의 쿠킹 구성 훑기는 EditorOnly 소속 객체가 없으면 건너뛴다(EditorOnly 규칙의 대상이 없다). 큰 레벨 비용은 graph 참조만 저장 모드(`ObjectGraphSaveOptions::referencesOnly` — 02장 2.6절 LP3f: 참조를 담을 수 없는 필드는 encode하지 않고 출력 byte를 만들지 않는다)로 줄인다(LevelBench 1M 측정 — 02장 2.6절). ObjectRuntime 공용 방문기는 두지 않는다(검증은 참조의 집합만 보면 된다).
 - **펼친 프리팹 노드**: weak가 `ExpandedPrefab` 소속 객체를 가리키면 위반이 아니다 — 인코딩이 Record를 null로 쓰고 배치 참조 행을 만든다(Prefab D22·LD17, 6.11절). 강한 참조는 위반(`CrossLevelReference`)이다.
 - **EditorOnly 강한 참조 예외**: 유효 EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA` 필드 — Cooked에서 쓰이지 않는다)가 EditorOnly 객체를 가리키는 일은 정상이라 검사에서 뺀다. 선언 subobject는 대상이 EditorOnly 클래스면 MetaCompiler가 필드와 상관없이 이미 거부한다(RMC3002 — `SchemaValidator.cs:1805`). 그래서 UE 스프라이트 Component처럼 EditorOnly 필드에 EditorOnly 선언 subobject를 두는 일은 지금 없다 — 허용하려면 subobject 표 생성·instancing·쿠킹을 편집 데이터 조건부로 바꿔야 해서 Prefab 후속 항목으로 따로 정한다.
 - **LD6과 `SoftEntityId`**: 일반 객체의 다른 Level `SoftEntityId`는 허용한다(WE-D19 — `entityLevels`). LevelScript는 LD6 (가)가 다른 Level 참조를 `SoftEntityId`로도 거부한다(LevelScript.ko.md 431-436행 — 레벨 사이 연락은 World 이벤트). 이 검사는 `levelScript` 필드가 생기는 LevelScript 단계에서 넣는다. WorldEditing 7장이 약속한 LD6 개정은 "WP 셀 참조만 `SoftEntityId`로 허용, 다른 Level은 그대로 거부"로 LevelScript 담당에게 넘긴다.
@@ -325,6 +326,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-04 | 검증 비용(rocks-73 LevelBench 1M: 편집기 저장 검증 = Editor 인코딩 1.27배, 쿠킹 검증 두 번): Strip이 검증 결과 `found`를 돌려주고 쿠커는 따로 검증하지 않는다, EditorOnly 소속이 없으면 편집기 저장의 쿠킹 구성 훑기를 건너뛴다 |
 | 7 | 2026-12-04 | 6.6절 편집 열기 손실: 기본을 실패에서 Warning + 읽기 전용으로(rocks-73 연결 때 제안 — 03장과 맞춤) |
 | 6 | 2026-12-04 | LP3w 2차: 편집 World 모드(Spawn·AddComponent·편입이 등록까지만 — `ActorRecord::registeredOnly`), `SettleForSave`(우회 파괴 복구 포함)·`IsSaveSettled`, `ValidateLevelForSave`(`World/LevelSaveChecks.h` — 편집·쿠킹 구성 두 번 훑기, hook은 참조만 모으고 판정은 인코딩 뒤, 한도는 LevelAssets `MaxLevel*`와 같은 값), Strip이 검증 위반을 Error 로그로 남기고 거부, `JoinLevelCluster`(nodes를 Outer 순서로 — `DescribeOuter`의 outermost로 소속 판정)와 `LevelAdoptOptions::clustered`·Actor 레코드 `clustered`, 편집 World도 Tick 설정 검증 |
 | 5 | 2026-12-04 | LP3w 1차(편입 옵션): `LevelAdoptOptions`{levelInstanceGuid·levelAsset·keepAlive}(`WorldTypes.h`), `GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`) — 레코드를 지운 직후 소멸. `clustered`는 `JoinLevelCluster`와 함께 더한다 |

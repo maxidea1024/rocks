@@ -16,6 +16,7 @@
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <SoundGraphTools/SoundGraphCook.h>
 #include <TextureTools/TextureCook.h>
 
 // 제품 명령 실행 파일의 에셋 처리기·타입 hook 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
@@ -33,8 +34,8 @@ namespace rocks {
 // 수명 객체가 등록한다).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : level(allocator), material(allocator, {}, nullptr), formats(allocator),
-          bundles(allocator) {
+        : soundGraph(allocator), level(allocator), material(allocator, {}, nullptr),
+          formats(allocator), bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook이 쿠킹 프로젝트 층을 넣은
@@ -45,6 +46,7 @@ struct ProductCookProcessors {
     SkeletalMeshCookProcessor skeletalMesh;
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
+    SoundGraphCookProcessor soundGraph;
     CurveTableCookProcessor curveTable;
     // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
     LevelCookProcessor level;

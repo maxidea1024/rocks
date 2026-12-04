@@ -66,7 +66,7 @@
   |---|---|---|
   | 0 | translated world 위치 | 역반경 `1/max(1e-5, 반경)` |
   | 1 | 색(선형 × pre-exposure 전) | falloffExponent |
-  | 2 | direction | asfloat(종류 bit 0–1 · lighting channel bit 8–10) |
+  | 2 | direction | 종류 + 4·lighting channel 비트(정수 값 float — 셰이더는 uint로 바꿔 bit 0–1 종류, bit 2–4 channel. UE asfloat 묶음은 denormal이라 GLES texel fetch·FTZ에서 0이 될 수 있어 쓰지 않는다, 리뷰 반영) |
   | 3 | cosOuter, invCosConeDiff, sourceRadius | softSourceRadius |
   | 4 | tangent | sourceLength |
   | 5 | specularScale, diffuseScale, 예약(RS3 그림자 index·VSM id) | 예약(RS5 volumetric scattering·IES·light function index) |
@@ -76,6 +76,13 @@
 - **판정**(UE `OverlapsLight`, :252–333): 구 vs AABB(`거리² < R²`), spot은 추가로 원뿔 분리 평면 근사(`IsAabbOutsideInfiniteAcuteConeApprox`, :239–250 — `tan(outer)`, 각이 π/2.001 이상이면 0 = 판정 없음, `LightGridInjection.cpp:616–623`). CPU 참조는 같은 식의 C++ 함수다(시험: GPU 셀 목록 ⊇ CPU 판정 — float 경계 차이를 위해 CPU 쪽은 반경을 ε만큼 줄여 판정한다).
 - **목록 생성**(8.1절 — UE 연결 목록 대신 두 단계, 같은 효과): CS1 셀마다 개수(`R32Uint` 셀 개수 버퍼, atomic 없음 — 셀당 스레드 하나가 광원을 순회), CS2 prefix sum(다단계 — 그룹 합 → 그룹 합의 합 → 더하기, 셀 수 상한 없음: 4K·64 px·32단이 65,280이라 한 그룹 가정은 8K나 32 px에서 깨진다), CS3 셀마다 시작 위치에 index를 쓴다. 셀 머리 = (시작, 개수) `R32Uint` 2칸, index 목록 `R32Uint`. 목록 용량은 `texelBufferElements` 이하이고 넘치면 넘친 셀에 넘침 표지(개수 최상위 bit)와 계측, 셰이더는 그 셀에서 가시 local 전체를 순회한다(보수 대체 — 8.1절). 넘침은 view마다 처음 한 번 Info로 알린다(GLES는 texel buffer 최소 크기가 작아 흔하다 — 성능 절벽 진단). 셀 index = `(z·SizeY + y)·SizeX + x`(UE `LightGridCommon.ush:51`).
 - **빈 grid.** 가시 local이 0이면 CS를 건너뛰고 1×1×1 내장 빈 grid를 묶는다(17절 RS1 (b)). directional만 있는 장면이 그렇다.
+- **RS1c 구현 나눔.** c1 CPU(이 절의 식 — `Renderer/LightGrid.h`: Z 분포·셀 크기·셀 bounds·판정·GPU 광원 데이터 묶기·CPU 참조 grid, view 결과에 담기) → c2 셰이더·GPU pass(CS 셋과 다단계 prefix, 빈 grid, 넘침 Info) → c3 self-test(GPU readback ⊇ CPU 참조, 넘침 수).
+- **설정**(Boot CVar — UE r.Forward.*): `render.light_grid.pixel_size`(8–256, 기본 64 — UE와 달리 2의 거듭제곱이 아니어도 된다: 셰이더는 shift 대신 나눗셈), `render.light_grid.size_z`(2–256, 기본 32), `render.light_grid.max_lights_per_cell`(1–1024, 기본 32 — UE `r.Forward.MaxCulledLightsPerCell`: 목록 용량 = 셀 수 × 이 값, 장치 `texelBufferElements`로 줄인다), `render.light_culling_max_distance`(cm, 기본 209,715.2 = UE `UE_OLD_HALF_WORLD_MAX/5`).
+- **판정용 광원 데이터**(UE `LightViewSpacePositionAndRadius`·`LightViewSpaceDirAndPreprocAngle`): local마다 float4 둘 — (view 공간 위치, 반경), (view 공간 원뿔 축 = −direction, `tan(outer)` 또는 0). 셀 목록의 index는 local 목록 안 번호(0부터)이고 셰이더는 `(directionalCount + index)·6`에서 광원 데이터를 읽는다.
+- **CPU 참조 여유**(리뷰 반영): GPU float와 CPU double의 경계 차이를 덮도록 참조 판정은 상대 여유 `ε = 2⁻¹⁶·max(|광원 위치|, 반경, |셀 중심| + |셀 반 크기|)`만큼 엄격하다 — 구 반경을 ε 줄이고, 원뿔은 `dot(D, N) > dot(e, |N|) − ε`면 밖이다. 그래서 GPU 목록 ⊇ CPU 참조가 성립한다.
+- **먼 평면 하한**: near가 커서 F ≤ N + 1이면 F = N + `LightGridFurthestLightMinimum`으로 둔다(UE는 같은 가정을 두지만 막지 않는다 — Z 분포 퇴화 방지).
+- **장치 상한**: 목록 용량과 셀 수 버퍼는 장치 `texelBufferElements` 안이어야 한다 — RendererGpu가 Open에서 렌더러에 장치 값을 넘긴다(c2).
+- **셀 bounds 계산**은 view 행렬로 한다: 깊이 z의 device z = `(0, 0, z, 1)·viewToClip`의 z/w, 모서리 = `(ndc.x, ndc.y, deviceZ, 1)·clipToView`의 xy/w(UE `ConvertToDeviceZ`·`ClipToView`와 같은 뜻 — 원근·직교 모두). 타일 ndc 크기 = `(2, −2)·pixelSize/renderSize`, 시작 (−1, 1).
 
 ### 24.5 DefaultLit 셰이딩(RS1d)
 
