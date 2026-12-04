@@ -72,6 +72,20 @@ void GalleryWindow::SetProjectSettingsOpen(Delegate<void()>&& callback) noexcept
     openProjectSettings_ = Move(callback);
 }
 
+Result<void> GalleryWindow::ShareDockShaper(DockManager& area) noexcept {
+    if (!dockShaper_) {
+        auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
+        if (!shaper) {
+            return Result<void>::Failure(shaper.Error());
+        }
+
+        dockShaper_ = shaper.Value();
+    }
+
+    area.SetTextShaper(dockShaper_);
+    return Result<void>::Success();
+}
+
 Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
     if (!projectSettings_) {
         auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
@@ -96,6 +110,10 @@ Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
     auto dock = SharedPtr<DockManager>::TryMake(allocator_, allocator_, DockTabMode::Fixed);
     if (!dock) {
         return dock;
+    }
+
+    if (auto shared = ShareDockShaper(*dock.Value()); !shared) {
+        return Result<SharedPtr<DockManager>>::Failure(shared.Error());
     }
 
     auto added = AddTab(*dock.Value(), ProjectSettingsTab, projectSettings_);
@@ -351,6 +369,10 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         return Result<SharedPtr<DockManager>>::Failure(error);
     }
 
+    if (auto shared = ShareDockShaper(*area.Value()); !shared) {
+        return Result<SharedPtr<DockManager>>::Failure(shared.Error());
+    }
+
     commands_ = Move(list.Value());
     auto colors = BuildColorsPage(context_, DefaultThemeColors());
     if (!colors) {
@@ -492,6 +514,10 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         auto detailsHeader = MakeText(context_, DetailsTab);
         if (!browserDock) {
             return Fail("content browser dock", browserDock);
+        }
+
+        if (auto shared = ShareDockShaper(*browserDock.Value()); !shared) {
+            return Fail("content browser dock shaper", shared);
         }
 
         if (!assetsHeader) {

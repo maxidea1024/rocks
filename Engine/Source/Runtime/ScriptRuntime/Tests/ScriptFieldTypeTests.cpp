@@ -1132,6 +1132,23 @@ constexpr StringView StructSchemaText =
 constexpr StringView StructProgram = R"(open class Packed : CallTarget {
     @save var Pack = Bundle(Value: 1, Fixed: 9);
     @save var Leaf = Inner(Depth: 4);
+    @save var Spare: Inner?;
+
+    fn SetSpare(d: int32) {
+        Spare = Inner(Depth: d);
+    }
+
+    fn ClearSpare() {
+        Spare = null;
+    }
+
+    fn SpareDepth(): int32 {
+        if (let s = Spare) {
+            return s.Depth;
+        }
+
+        return -1;
+    }
 
     fn SetFixed(f: int32) {
         Pack.Fixed = f;
@@ -1154,12 +1171,14 @@ constexpr TypeId PackedType{0, 0xa01};
 constexpr TypeId SubPackedType{0, 0xa02};
 constexpr Guid PackId{0, 0xa11};
 constexpr Guid LeafId{0, 0xa12};
+constexpr Guid SpareId{0, 0xa13};
 
 constexpr StringView StructManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Packed.Packed", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Packed.SubPacked", "id": "00000000000000000000000000000a02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Packed.Packed.Pack", "id": "00000000000000000000000000000a11", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Packed.Packed.Leaf", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Packed.Packed.Leaf", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Packed.Packed.Spare", "id": "00000000000000000000000000000a13", "aliases": [], "retired": false }
 ] })json";
 
 FieldValue IntOf(Allocator& allocator, int32 value) noexcept {
@@ -1219,6 +1238,10 @@ TEST(ScriptFieldTypes_StructFields) {
             REQUIRE(pack);
             CHECK(pack->value.kind == ValueKind::Struct && pack->value.type == bundle);
             CHECK(FieldOf(lease.Value(), LeafId)->value.type == inner);
+            const FieldSchema* spare = FieldOf(lease.Value(), SpareId);
+            REQUIRE(spare);
+            CHECK(spare->value.kind == ValueKind::Optional);
+            CHECK(spare->element.kind == ValueKind::Struct && spare->element.type == inner);
             auto status = ClassifyClassDefaults(lease.Value(), allocator);
             REQUIRE(status);
             CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
@@ -1308,6 +1331,32 @@ TEST(ScriptFieldTypes_StructFields) {
             REQUIRE(ReadPath(registry, handle, {PackId, point, x}, read));
             CHECK(read.signedInteger == 3);
 
+            // `S?`(12절 EI2f8c2): 캡처 없음, 엔진 Emplace·멤버 쓰기·Reset ↔ VM, VM 쓰기·지우기 →
+            // 엔진.
+            const PathStep spareStep{SpareId};
+            const PropertyPath sparePath{Span<const PathStep>(&spareStep, 1)};
+            auto spareSet = PathIsOptionalSet(registry, access, handle, sparePath);
+            REQUIRE(spareSet);
+            CHECK(!spareSet.Value());
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(static_cast<int64>(returned(0)) == -1);
+            REQUIRE(PathEmplaceOptional(registry, access, handle, sparePath));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(returned(0) == 7);
+            REQUIRE(WritePath(registry, handle, {SpareId, depth}, IntOf(allocator, 8)));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(returned(0) == 8);
+            REQUIRE(PathResetOptional(registry, access, handle, sparePath));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(static_cast<int64>(returned(0)) == -1);
+            const uint64 six[] = {6};
+            REQUIRE(call("SetSpare", six));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {SpareId, depth}, read));
+            CHECK(read.signedInteger == 6);
+            REQUIRE(ReadPath(registry, handle, {SpareId, tag}, read));
+            CHECK(read.string.View() == StringView("inner"));
+
             // 그래프 왕복.
             auto bytes = SaveObjectGraph(allocator, registry, access, handle);
             REQUIRE(bytes);
@@ -1316,6 +1365,8 @@ TEST(ScriptFieldTypes_StructFields) {
                     LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
                 REQUIRE(loaded);
                 const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(ReadPath(registry, copy, {SpareId, depth}, read));
+                CHECK(read.signedInteger == 6);
                 REQUIRE(ReadPath(registry, copy, {PackId, value}, read));
                 CHECK(read.signedInteger == 5);
                 REQUIRE(ReadPath(registry, copy, {PackId, fixedId}, read));
@@ -1325,6 +1376,13 @@ TEST(ScriptFieldTypes_StructFields) {
                 REQUIRE(ReadPath(registry, copy, {LeafId, tag}, read));
                 CHECK(read.string.View() == StringView("inner"));
             }
+
+            // VM 지우기 → 엔진 없음.
+            REQUIRE(call("ClearSpare", {}));
+            runtime.FlushFieldWrites();
+            spareSet = PathIsOptionalSet(registry, access, handle, sparePath);
+            REQUIRE(spareSet);
+            CHECK(!spareSet.Value());
         }
 
         REQUIRE(registry.Shutdown(access));

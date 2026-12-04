@@ -4,6 +4,7 @@
 #include <MaterialSchema/MaterialContextFeature.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
+#include <MaterialSchema/MaterialSurfaceLayout.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <RenderData/MaterialEnums.h>
 
@@ -37,6 +38,7 @@ struct MaterialShaderTraitsFixed {
     uint32 customOutputCount = 0;
     bool engineDefaultMaterial = false;
     MaterialQualityLevel quality = MaterialQualityLevel::None;
+    MaterialSurfaceLayout surface{};
 };
 
 } // namespace rocks::material

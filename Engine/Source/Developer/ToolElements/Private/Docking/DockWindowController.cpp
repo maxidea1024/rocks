@@ -190,6 +190,9 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
         return Result<void>::Failure(area.Error());
     }
 
+    // 떼어 낸 창의 탭 머리도 같은 셰이퍼로 툴팁을 단다.
+    area.Value()->SetTextShaper(source.area->GetTextShaper());
+
     auto added = windows_.Add(Move(window.Value()), area.Value(), id);
     if (!added) {
         return Result<void>::Failure(added.Error());

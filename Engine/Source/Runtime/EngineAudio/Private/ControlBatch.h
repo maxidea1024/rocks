@@ -2,6 +2,7 @@
 
 #include "AudioModulationTypes.h"
 #include "AudioBeatScheduler.h"
+#include <SoundGraph/SoundGraphTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
@@ -42,6 +43,8 @@ enum class ControlCommandType : uint8 {
     SetCategoryDistanceScale,
     // 재생 단위 버스 send(3.45.9절 — handle·busSends[0]).
     SetBusSend,
+    // SoundGraph 재생 파라미터(3.57.6절 — handle·graphInput·graphValue·graphTrigger).
+    SetGraphParameter,
     // 출력 캡처 시작(3.49.4절 — capture)·중단.
     StartCapture,
     StopCapture,
@@ -136,6 +139,13 @@ struct ControlCommand {
     uint64 owner = 0;
     uint32 concurrencyCount = 0;
     SoundConcurrencyEntry concurrency[MaxConcurrencyGroups];
+    // Play: SoundGraph seed(hasGraphSeed가 거짓이면 엔진 seed 흐름 — 3.57.5절). SetGraphParameter:
+    // 입력 번호(NoSoundSlot = 그래프가 아님·모르는 이름·다른 타입)·값·trigger다(3.57.6절).
+    bool hasGraphSeed = false;
+    uint64 graphSeed = 0;
+    uint32 graphInput = 0;
+    soundgraph::SoundValue graphValue;
+    bool graphTrigger = false;
     // Play: 재생 단위 버스 send. SetBusSend: busSends[0] 하나(3.45.7절).
     uint32 busSendCount = 0;
     PlayBusSend busSends[audio::MaxVoiceSends];
@@ -163,6 +173,16 @@ inline constexpr float DefaultVirtualUpdateMinSeconds = 0.1f;
 inline constexpr float DefaultVirtualUpdateMaxSeconds = 3.0f;
 inline constexpr float DefaultVirtualPerfDistance = 15000.0f;
 inline constexpr float DefaultVirtualForceUpdateDistance = 2500.0f;
+
+// SoundGraph 설정이다(Docs/Design/AudioSystem 3.57.5·3.57.8절 — audio.graph.*).
+struct GraphSettings {
+    // seed 흐름의 시작값이다(audio.graph.seed — 바뀌면 흐름을 그 값에서 다시 시작한다).
+    uint64 seed = 0;
+    // 블록 예산(블록 기간 대비 %)과 연속 블록 수다(audio.graph.budgetpercent·budgetblocks — 0이면
+    // 끔).
+    float budgetPercent = 50.0f;
+    uint32 budgetBlocks = 8;
+};
 
 // 가상화 설정이다(Docs/Design/AudioSystem 3.41.3절, UE au.VirtualLoops.* —
 // AudioVirtualLoop.cpp:9–42).
@@ -282,6 +302,7 @@ struct ControlBatch {
     float concurrencyMinDistanceDelta = 0.0f;
     // audio.virtual.* 값이다(3.41.3절 — 묶음마다 읽는다).
     VirtualizationSettings virtualization;
+    GraphSettings graph;
     // 장치 전체 focus 배수와 audio.focus.initializeonfirstupdate다(3.42.5절).
     GlobalFocusSettings focus;
     bool focusInitializeOnFirstUpdate = true;

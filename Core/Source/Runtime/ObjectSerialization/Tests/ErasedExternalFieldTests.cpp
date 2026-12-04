@@ -22,6 +22,8 @@
 // 레코드(raw load)를 본다. C++ enum 형식(TextQuality)은 대상 레코드로만 쓴다 — 상자는 FieldValue다.
 // 형식 지움 struct 상자(XF-D16 — XF6)도 본다: struct 값 연산(StructValueOps)·멤버 경로(중첩)·
 // ReadOnly 멤버(경로 쓰기 거부, struct 루트 AcceptingReadOnlyWrites는 허용)·분리 상자·그래프 왕복.
+// 형식 지움 Optional<struct> 상자(XF-D17 — XF7)도 본다: 상자 값 연산(inner 없는 Emplace 거부·복사·
+// 교환), 등록 규칙(inner 없음 거부), Emplace·Reset·Query·멤버 경로·OptionalUnset, 그래프 왕복.
 using namespace rocks;
 using reflection_fixture::TextQuality;
 namespace erased_external_field_tests_file {
@@ -689,6 +691,283 @@ TEST(ErasedExternalField_StructPathsAndGraph) {
         }
 
         CHECK(world.types.Unregister(world.token));
+        world.host.structType = TypeLease{};
+        CHECK(world.registration.Unregister());
+        CHECK(world.types.Shutdown());
+    }
+}
+
+namespace {
+
+constexpr TypeId OptionalBundledType{0x584665, 3};
+constexpr Guid MaybeBundleId{0x584665, 0x30};
+
+// 가짜 Optional<struct> host다(handle별 있음 표지와 AssignInner 값 — attach는 없음).
+struct OptionalHost {
+    struct Slot {
+        ObjectHandle handle{};
+        bool present = false;
+        AssignInner value;
+    };
+
+    Slot slots[MaxInstances];
+    usize count = 0;
+    RuntimeValueOps inner;
+    RuntimeParameterOps slot;
+    TypeLease structType;
+
+    Slot* Find(ObjectHandle handle) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (slots[index].handle == handle) {
+                return &slots[index];
+            }
+        }
+
+        return nullptr;
+    }
+};
+
+OptionalHost& OptionalHostOf(const void* context) noexcept {
+    return *static_cast<OptionalHost*>(const_cast<void*>(context));
+}
+
+Result<void> AttachOptional(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                            Object&) noexcept {
+    OptionalHost& host = OptionalHostOf(self.context);
+    if (host.count == MaxInstances) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    OptionalHost::Slot& slot = host.slots[host.count++];
+    slot = OptionalHost::Slot{};
+    slot.handle = handle;
+    return Result<void>::Success();
+}
+
+void ReleaseOptional(const RuntimeExternalInstanceOps& self, ObjectHandle handle) noexcept {
+    OptionalHost& host = OptionalHostOf(self.context);
+    for (usize index = 0; index < host.count; ++index) {
+        if (host.slots[index].handle == handle) {
+            host.slots[index] = host.slots[host.count - 1];
+            --host.count;
+            return;
+        }
+    }
+}
+
+Result<void> LoadOptionalStruct(const RuntimeExternalFieldOps& self,
+                                const ExternalFieldTarget& target, void* box) noexcept {
+    OptionalHost& host = OptionalHostOf(self.context);
+    detail::ErasedOptionalStruct& out = *static_cast<detail::ErasedOptionalStruct*>(box);
+    out.SetInner(host.inner);
+    const bool raw = target.registry == nullptr && target.construction == nullptr;
+    OptionalHost::Slot* slot = raw ? nullptr : host.Find(target.handle);
+    if (!raw && slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (raw || !slot->present) {
+        out.Reset();
+        return Result<void>::Success();
+    }
+
+    auto made = out.Emplace();
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    return host.inner.copy(made.Value(), &slot->value, out.GetAllocator());
+}
+
+struct PreparedOptional {
+    OptionalHost::Slot* target = nullptr;
+    bool present = false;
+    AssignInner value;
+};
+
+static_assert(sizeof(PreparedOptional) <= PreparedExternalStoreBytes);
+
+Result<void> PrepareOptionalStruct(const RuntimeExternalFieldOps& self,
+                                   const ExternalFieldTarget& target, void* box,
+                                   PreparedExternalStore& prepared) noexcept {
+    OptionalHost::Slot* slot = OptionalHostOf(self.context).Find(target.handle);
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const detail::ErasedOptionalStruct& value =
+        *static_cast<const detail::ErasedOptionalStruct*>(box);
+    PreparedOptional ready;
+    ready.target = slot;
+    ready.present = value.HasValue();
+    if (ready.present) {
+        ready.value = *static_cast<const AssignInner*>(value.Value());
+    }
+
+    platform::MemoryCopy(prepared.bytes, &ready, sizeof(ready));
+    return Result<void>::Success();
+}
+
+void CommitOptionalStruct(const RuntimeExternalFieldOps&,
+                          PreparedExternalStore& prepared) noexcept {
+    PreparedOptional ready;
+    platform::MemoryCopy(&ready, prepared.bytes, sizeof(ready));
+    ready.target->present = ready.present;
+    ready.target->value = ready.value;
+}
+
+struct OptionalWorld {
+    explicit OptionalWorld(Allocator& allocator) noexcept
+        : types(allocator), registration(types, allocator) {
+    }
+
+    // withInner가 거짓이면 내부 연산 없는 함수표로 등록을 시도한다(거부 시험).
+    Result<TypeRegistrationToken> Register(bool withInner = true) noexcept {
+        auto lease = types.AcquireValueType(GeneratedType<AssignInner>::Id(), TypeKind::Struct);
+        if (!lease) {
+            return Result<TypeRegistrationToken>::Failure(lease.Error());
+        }
+
+        host.structType = Move(lease.Value());
+        detail::StructValueOps(host.structType, host.inner);
+        host.slot = RuntimeParameterOps{};
+        host.slot.value = &detail::ErasedOptionalStructValueOps();
+        ops = detail::MakeErasedOptionalStructExternalFieldOps(host.slot, host.inner);
+        if (!withInner) {
+            ops.inner = nullptr;
+        }
+
+        ops.context = &host;
+        ops.load = &LoadOptionalStruct;
+        ops.prepareStore = &PrepareOptionalStruct;
+        ops.commitStore = &CommitOptionalStruct;
+        ops.discardStore = &Discard;
+        field = FieldSchema{};
+        field.id = MaybeBundleId;
+        field.name = {"MaybeBundle", 11};
+        field.value = {ValueKind::Optional, TypeId{}};
+        field.element = {ValueKind::Struct, GeneratedType<AssignInner>::Id()};
+        fieldOps = RuntimeFieldOps{};
+        fieldOps.fieldId = MaybeBundleId;
+        fieldOps.external = &ops;
+        fieldOps.valueNativeType = host.inner.nativeType;
+        auto runtime = MakeRuntimeTypeOps<Erased>();
+        runtime.fields = Span<const RuntimeFieldOps>(&fieldOps, 1);
+        runtime.completeFieldLayout = true;
+        runtime.generatedFieldCodecs = true;
+        runtime.externalInstance.context = &host;
+        runtime.externalInstance.attach = &AttachOptional;
+        runtime.externalInstance.release = &ReleaseOptional;
+        return types.Register(
+            {OptionalBundledType, 1, Span<const FieldSchema>(&field, 1), {"OptionalBundled", 15}},
+            Move(runtime));
+    }
+
+    TypeRegistry types;
+    ModuleRegistration registration;
+    OptionalHost host;
+    RuntimeExternalFieldOps ops;
+    FieldSchema field;
+    RuntimeFieldOps fieldOps;
+};
+
+} // namespace
+
+// 형식 지움 Optional<struct> 상자: 값 연산, 등록 규칙, Emplace·Reset·Query·멤버 경로, 그래프 왕복.
+TEST(ErasedExternalField_OptionalStruct) {
+    SystemAllocator allocator;
+    {
+        OptionalWorld world(allocator);
+        REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(world.registration));
+        // 내부 연산 없는 함수표는 거부한다.
+        CHECK(world.Register(false).Error() == ErrorCode::InvalidArgument);
+        auto registered = world.Register();
+        REQUIRE(registered);
+
+        // 상자 값 연산: inner 없는 Emplace 거부, 복사는 inner를 옮긴다, 교환은 세 칸.
+        {
+            detail::ErasedOptionalStruct empty(allocator);
+            CHECK(empty.Emplace().Error() == ErrorCode::InvalidArgument);
+            detail::ErasedOptionalStruct source(allocator);
+            source.SetInner(world.host.inner);
+            auto made = source.Emplace();
+            REQUIRE(made);
+            static_cast<AssignInner*>(made.Value())->value = 42;
+            const RuntimeValueOps& ops = detail::ErasedOptionalStructValueOps();
+            REQUIRE(ops.copy(&empty, &source, allocator));
+            REQUIRE(empty.HasValue());
+            CHECK(empty.Inner() == &world.host.inner);
+            CHECK(static_cast<AssignInner*>(empty.Value())->value == 42);
+            detail::ErasedOptionalStruct other(allocator);
+            ops.swap(&empty, &other);
+            CHECK(!empty.HasValue() && other.HasValue());
+            CHECK(ops.validateTree(&other));
+        }
+
+        const Guid value = MemberId(world.types, GeneratedType<AssignInner>::Id(), "value");
+        {
+            ObjectRegistry registry(allocator, world.types, {0x584665, 3});
+            const ObjectAccessContext access = registry.OwnerAccess();
+            {
+                auto object = registry.NewObject<Erased>(access, OptionalBundledType);
+                REQUIRE(object);
+                const ObjectHandle handle = object.Value().Handle();
+                OptionalHost::Slot* slot = world.host.Find(handle);
+                REQUIRE(slot);
+                const PathStep top{MaybeBundleId};
+                const PropertyPath topPath{Span<const PathStep>(&top, 1)};
+                const PathStep member[] = {{MaybeBundleId}, {value}};
+                const PropertyPath memberPath{Span<const PathStep>(member, 2)};
+
+                // 없음: Query 0, 멤버 경로는 OptionalUnset.
+                auto set = PathIsOptionalSet(registry, access, handle, topPath);
+                REQUIRE(set);
+                CHECK(!set.Value());
+                FieldValue read(allocator);
+                CHECK(PathRead(registry, access, handle, memberPath, read).Error() ==
+                      ErrorCode::NotFound);
+
+                // Emplace → 멤버 쓰기 → host.
+                REQUIRE(PathEmplaceOptional(registry, access, handle, topPath));
+                CHECK(slot->present);
+                REQUIRE(PathWrite(registry, access, handle, memberPath, IntValue(allocator, 6)));
+                CHECK(slot->value.value == 6);
+
+                // 그래프 왕복(있음).
+                auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+                REQUIRE(bytes);
+                {
+                    auto loaded = LoadObjectGraph(allocator, registry, world.types, access,
+                                                  bytes.Value().View());
+                    REQUIRE(loaded);
+                    OptionalHost::Slot* copy = world.host.Find(loaded.Value().Handle());
+                    REQUIRE(copy);
+                    CHECK(copy->present && copy->value.value == 6);
+                }
+
+                // Reset → host 없음, 그래프 왕복(없음).
+                REQUIRE(PathResetOptional(registry, access, handle, topPath));
+                CHECK(!slot->present);
+                auto unsetBytes = SaveObjectGraph(allocator, registry, access, handle);
+                REQUIRE(unsetBytes);
+                {
+                    auto loaded = LoadObjectGraph(allocator, registry, world.types, access,
+                                                  unsetBytes.Value().View());
+                    REQUIRE(loaded);
+                    OptionalHost::Slot* copy = world.host.Find(loaded.Value().Handle());
+                    REQUIRE(copy);
+                    CHECK(!copy->present);
+                    // 없음으로 decode된 객체에도 Emplace가 된다(inner 불변식).
+                    REQUIRE(
+                        PathEmplaceOptional(registry, access, loaded.Value().Handle(), topPath));
+                    CHECK(copy->present);
+                }
+            }
+
+            REQUIRE(registry.Shutdown(access));
+        }
+
+        CHECK(world.types.Unregister(registered.Value()));
         world.host.structType = TypeLease{};
         CHECK(world.registration.Unregister());
         CHECK(world.types.Shutdown());

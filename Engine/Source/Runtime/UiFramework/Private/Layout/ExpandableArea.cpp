@@ -30,7 +30,7 @@ bool IsValidLength(float value) noexcept {
 
 ExpandableArea::ExpandableArea(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)),
-      border_(StyleBrush::RoundedBox(ThemeSlot::Panel, ExpandableCornerRadius)) {
+      border_(DefaultExpandableAreaStyle().border) {
     // 최대 높이로 자를 때 넘친 본문이 밖에 그려지지 않게 한다.
     SetClipToBounds(true);
 }
@@ -86,7 +86,7 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
     arrow.Value()->SetDesiredSize(icons::Icon16);
     arrow.Value()->SetVisibility(Visibility::HitTestInvisible);
     StackSlot arrowSlot = Auto;
-    arrowSlot.after = ExpandableArrowGap;
+    arrowSlot.after = style_.arrowGap;
     const StackPanel::SlotArgs slots[] = {
         {.size = arrowSlot, .align = StackAlignment::Center, .content = arrow.Value()},
         {.size = Fill(1), .align = StackAlignment::Center, .content = headerSlot.Value()}};
@@ -97,12 +97,12 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
     if (built) {
         built = header.Value()->Construct({.content = row.Value(),
                                            .style = NoBorderButtonStyle(),
-                                           .contentPadding = ExpandableHeaderPadding});
+                                           .contentPadding = style_.headerPadding});
     }
 
     if (built) {
         built = bodyFrame.Value()->Construct(
-            {.content = bodySlot.Value(), .padding = ExpandableBodyPadding});
+            {.content = bodySlot.Value(), .padding = style_.bodyPadding});
     }
 
     if (built && args.bodyBrush) {
@@ -131,7 +131,9 @@ Result<void> ExpandableArea::Initialize(Args&& args) noexcept {
     rollout_ = rollout.Value();
     bodyFrame_ = bodyFrame.Value();
     bodySlot_ = bodySlot.Value();
-    border_ = args.border ? *args.border : border_;
+    row_ = row.Value();
+    borderOverride_ = args.border;
+    border_ = args.border ? *args.border : style_.border;
     bodyDiffers_ = args.bodyBrush.HasValue();
     animate_ = args.animate;
     maxHeight_ = args.maxHeight;
@@ -228,7 +230,7 @@ void ExpandableArea::ChangeExpansion(bool expanded, bool notify, bool animate) n
 
     const float target = expanded_ ? 1.0f : 0.0f;
     if (animate) {
-        rollout_->AnimateTo(target, ExpandableRolloutSeconds,
+        rollout_->AnimateTo(target, style_.rolloutSeconds,
                             expanded_ ? RolloutEasing::CubicOut : RolloutEasing::CubicIn);
     } else {
         rollout_->SetScale(target);
@@ -309,6 +311,88 @@ Result<void> ExpandableArea::OnPaint(PaintList& list, int32 layer) const noexcep
     return list.TryAddBrush(geometry.MakeChild(size, {}, {}, {}),
                             border_.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor(1, 1, 1, 1), layer);
+}
+
+Result<void> ExpandableArea::SetStyle(const ExpandableAreaStyle& style) noexcept {
+    auto applied = ApplyExpandableStyle(style);
+    if (applied) {
+        styleExplicit_ = true;
+    }
+
+    return applied;
+}
+
+const ExpandableAreaStyle& ExpandableArea::GetStyle() const noexcept {
+    return style_;
+}
+
+void ExpandableArea::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (styleExplicit_) {
+        return;
+    }
+
+    // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값이다(20.11절).
+    const ExpandableAreaStyle* style = host.FindStyle<ExpandableAreaStyle>("ExpandableArea");
+    if (auto applied = ApplyExpandableStyle(style ? *style : DefaultExpandableAreaStyle());
+        !applied) {
+        Log::Warning(LogExpandableArea, "The app expandable area style is invalid: {Error}",
+                     ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<void> ExpandableArea::ApplyExpandableStyle(const ExpandableAreaStyle& style) noexcept {
+    const auto validPadding = [](Vec4 padding) noexcept {
+        return IsValidLength(padding.x) && IsValidLength(padding.y) && IsValidLength(padding.z) &&
+               IsValidLength(padding.w);
+    };
+    if (!validPadding(style.headerPadding) || !validPadding(style.bodyPadding) ||
+        !IsValidLength(style.arrowGap) || !math::IsFinite(style.rolloutSeconds) ||
+        style.rolloutSeconds < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (style_ == style) {
+        return Result<void>::Success();
+    }
+
+    // 만든 뒤면 머리 여백·본문 여백·화살표 뒤 간격을 그 칸에 적용한다. 중간에 실패하면 앞 스타일
+    // 값으로 되돌려 칸들이 서로 다른 스타일에 머물지 않게 한다.
+    if (header_) {
+        const auto applyCells = [this](const ExpandableAreaStyle& cells) noexcept {
+            auto applied = header_->SetContentPadding(cells.headerPadding);
+            if (applied) {
+                applied = bodyFrame_->SetPadding(cells.bodyPadding);
+            }
+
+            if (applied) {
+                StackSlot arrowSlot = Auto;
+                arrowSlot.after = cells.arrowGap;
+                arrowSlot.alignment = StackAlignment::Center;
+                applied = row_->SetSlotLayout(*arrow_, arrowSlot);
+            }
+
+            return applied;
+        };
+        if (auto applied = applyCells(style); !applied) {
+            if (auto restored = applyCells(style_); !restored) {
+                Log::Warning(LogExpandableArea,
+                             "The expandable area style could not be restored: {Error}",
+                             ErrorCodeName(restored.Error()));
+            }
+
+            return applied;
+        }
+    }
+
+    style_ = style;
+    border_ = borderOverride_ ? *borderOverride_ : style.border;
+    InvalidateLayout();
+    return Result<void>::Success();
+}
+
+const StyleBrush& ExpandableArea::Border() const noexcept {
+    return border_;
 }
 
 AccessibleState ExpandableArea::GetAccessibleState() const noexcept {

@@ -18,6 +18,7 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextEntryPopup.h>
 #include <UiFramework/Popups/ToolTip.h>
@@ -124,21 +125,6 @@ Result<SharedPtr<TextLabel>> ColorThemeBar::MakeLabel(StringView value, float fo
     }
 
     return label;
-}
-
-Result<SharedPtr<Element>> ColorThemeBar::MakeTextToolTip(StringView value) noexcept {
-    auto label = MakeLabel(value, DefaultToolTipStyle().text.font.size);
-    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !tip) {
-        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
-    }
-
-    auto built = tip.Value()->Construct({.text = label.Value()});
-    if (!built) {
-        return Result<SharedPtr<Element>>::Failure(built.Error());
-    }
-
-    return Result<SharedPtr<Element>>::Success(tip.Value());
 }
 
 Result<SharedPtr<Image>> ColorThemeBar::MakeIcon(VectorImageKey icon) noexcept {
@@ -272,8 +258,7 @@ Result<void> ColorThemeBar::BuildCombo() noexcept {
         return padded;
     }
 
-    return combo_->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
-        [this]() noexcept { return MakeTextToolTip(ComboToolTipText); }));
+    return SetTextToolTip(*combo_, allocator_, shaper_, ComboToolTipText);
 }
 
 Result<void> ColorThemeBar::BuildAddButton() noexcept {
@@ -299,8 +284,7 @@ Result<void> ColorThemeBar::BuildAddButton() noexcept {
     addButton_->SetOnClicked(
         Delegate<void()>::CreateLambda([this]() noexcept { AddActiveColor(); }));
     ApplyButtonStyles();
-    return addButton_->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
-        [this]() noexcept { return MakeTextToolTip(AddToolTipText); }));
+    return SetTextToolTip(*addButton_, allocator_, shaper_, AddToolTipText);
 }
 
 void ColorThemeBar::ApplyButtonStyles() noexcept {

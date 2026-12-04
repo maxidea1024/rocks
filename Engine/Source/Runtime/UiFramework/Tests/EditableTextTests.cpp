@@ -120,6 +120,28 @@ void Press(EditableText& editor, input::Key key, KeyChord chord = {}) noexcept {
 
 } // namespace
 
+// 초점 없는 좁은 칸의 외부 SetText는 caret(끝)을 따라 스크롤하지 않고 글자 앞을 보인다(UE
+// SetEditableText — 22.7a절). 초점을 받으면 타자할 caret 자리로 스크롤한다.
+TEST(UiFramework_EditableTextExternalSetTextShowsStartWhenUnfocused) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("", EditFontSize));
+    const Geometry narrow = Geometry::Root({30, 20}, {});
+    REQUIRE(editor.Arrange(narrow));
+    REQUIRE(editor.SetText("abcdefghijklmnopqrstuvwxyz"));
+    REQUIRE(editor.Arrange(narrow));
+    const auto labelLeft = [&]() noexcept {
+        return editor.Label().GetGeometry().render.tx - editor.GetGeometry().render.tx;
+    };
+    CHECK(labelLeft() >= 0);
+    editor.OnFocusReceived(EditUser);
+    REQUIRE(editor.Arrange(narrow));
+    CHECK(labelLeft() < 0);
+    editor.OnFocusLost(EditUser);
+}
+
 TEST(UiFramework_EditableTextOwnsItsTextAndReportsOnlyUserEdits) {
     SystemAllocator allocator;
     EditBench bench(allocator);
@@ -845,11 +867,15 @@ TEST(UiFramework_EditableTextBoxShowsScrollBarOnlyWhenOverflowing) {
     CHECK(bar->GetGeometry().layout.tx == 200 - thickness - padding.z);
     CHECK(bar->GetGeometry().layout.ty == padding.y);
     CHECK(bar->GetGeometry().size == Vec2(thickness, 100 - padding.y - padding.w));
-    // 막대는 편집기 스크롤을 보인다(SetText 뒤 caret이 끝이라 맨 아래).
+    // 막대는 편집기 스크롤을 보인다. 초점 없는 SetText는 맨 위를 보이고(22.7a절), 맨 아래로
+    // 스크롤하면 막대도 따라간다.
     const float content = editor.ContentHeight();
     const float view = editor.ViewHeight();
     REQUIRE(content > view);
     CHECK(bar->ThumbSize() == view / content);
+    CHECK(editor.ScrollOffset() == 0 && bar->Offset() == 0);
+    editor.SetScrollOffset(content - view);
+    REQUIRE(app.PrepareLayout(area, 1));
     CHECK(editor.ScrollOffset() == content - view);
     CHECK(bar->Offset() == (content - view) / content);
     // 막대를 맨 위로 끌면 편집기가 맨 위로 스크롤하고, 다음 배치에도 남는다.

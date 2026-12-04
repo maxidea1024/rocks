@@ -19,6 +19,7 @@
 #include <Core/Math/MathUtility.h>
 #include <EngineAudio/AudioEngineSettings.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <ModuleLoader/HostServices.h>
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
@@ -631,6 +632,8 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     current_->virtualization = engine.Settings() != nullptr
                                    ? engine_audio_detail::VirtualizationFromSettings()
                                    : VirtualizationSettings{};
+    current_->graph =
+        engine.Settings() != nullptr ? engine_audio_detail::GraphFromSettings() : GraphSettings{};
     current_->focus = focusSettings_;
     if (engine.Settings() != nullptr) {
         using namespace engine_audio_detail;
@@ -1140,6 +1143,91 @@ Result<void> AudioEngineSubsystem::SetBusSend(PlaybackHandle handle, const MixBu
     }
 
     return Result<void>::Success();
+}
+
+Result<void>
+AudioEngineSubsystem::SendGraphParameter(PlaybackHandle handle, StringView name,
+                                         soundgraph::SoundPinType type,
+                                         const soundgraph::SoundValue& value) noexcept {
+    if (!handle.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_) {
+        return Result<void>::Success();
+    }
+
+    // 사용자 입력만 받는다(OnPlay·StartTime은 엔진이 낸다). 이름이 없거나 타입이 다르면 무시한다.
+    uint32 input = soundgraph::NoSoundSlot;
+    if (playback->graph) {
+        const uint32 found = playback->graph->FindInput(name);
+        input = found != soundgraph::NoSoundSlot && found >= soundgraph::SoundGraphBuiltinInputs &&
+                        playback->graph->Inputs()[found].type == type
+                    ? found
+                    : soundgraph::NoSoundSlot;
+    }
+
+    if (input == soundgraph::NoSoundSlot && !playback->graphWarned) {
+        playback->graphWarned = true;
+        Log::Warning(LogEngineAudio,
+                     "Sound graph parameter '{Name}' is not an input of this playback's graph "
+                     "(or has another type); it is ignored",
+                     name);
+    }
+
+    ControlCommand command;
+    command.type = ControlCommandType::SetGraphParameter;
+    command.handle = handle;
+    command.graphInput = input;
+    command.graphValue = value;
+    command.graphTrigger = type == soundgraph::SoundPinType::Trigger;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AudioEngineSubsystem::SetFloatParameter(PlaybackHandle handle, StringView name,
+                                                     float value) noexcept {
+    if (!engine_audio_detail::IsFiniteInRange(value, -NumericLimits<float>::Max(),
+                                              NumericLimits<float>::Max())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return SendGraphParameter(handle, name, soundgraph::SoundPinType::Float,
+                              soundgraph::SoundValue::Float(value));
+}
+
+Result<void> AudioEngineSubsystem::SetIntParameter(PlaybackHandle handle, StringView name,
+                                                   int32 value) noexcept {
+    return SendGraphParameter(handle, name, soundgraph::SoundPinType::Int,
+                              soundgraph::SoundValue::Int(value));
+}
+
+Result<void> AudioEngineSubsystem::SetBoolParameter(PlaybackHandle handle, StringView name,
+                                                    bool value) noexcept {
+    return SendGraphParameter(handle, name, soundgraph::SoundPinType::Bool,
+                              soundgraph::SoundValue::Bool(value));
+}
+
+Result<void> AudioEngineSubsystem::SetTimeParameter(PlaybackHandle handle, StringView name,
+                                                    double seconds) noexcept {
+    if (!(seconds == seconds) || seconds > NumericLimits<double>::Max() ||
+        seconds < -NumericLimits<double>::Max()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return SendGraphParameter(handle, name, soundgraph::SoundPinType::Time,
+                              soundgraph::SoundValue::Time(seconds));
+}
+
+Result<void> AudioEngineSubsystem::TriggerParameter(PlaybackHandle handle,
+                                                    StringView name) noexcept {
+    return SendGraphParameter(handle, name, soundgraph::SoundPinType::Trigger,
+                              soundgraph::SoundValue::Of(soundgraph::SoundPinType::Trigger));
 }
 
 namespace {
@@ -1799,7 +1887,9 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
     }
 
     // 생성기 원본(3.57.11절)은 처음부터만 재생한다(시작 위치가 없는 절차 원본이다).
-    if (playable->generator && options.startFrame != 0) {
+    // SoundGraph는 시작 위치를 그래프 입력 StartTime으로 넘긴다(3.57.8절).
+    if (playable->generator && options.startFrame != 0 &&
+        playable->generator.Get()->AsSoundGraph() == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1976,6 +2066,8 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
         command.pitch = options.pitch;
         command.startFrame = options.startFrame;
         command.fadeInFrames = options.fadeInFrames;
+        command.hasGraphSeed = options.graphSeed.HasValue();
+        command.graphSeed = command.hasGraphSeed ? options.graphSeed.Value() : 0;
         command.priority =
             options.priority.HasValue() ? options.priority.Value() : sound.Get()->priority;
         command.remainActiveIfDropped = options.remainActiveIfDropped;
@@ -2052,6 +2144,11 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
     playback.onEvent = Move(options.onEvent);
     playback.asset = sound.Get()->asset;
     playback.revision = sound.Get()->revision;
+    soundgraph::SoundGraphGeneratorFactory* graphFactory =
+        sound.Get()->generator ? sound.Get()->generator.Get()->AsSoundGraph() : nullptr;
+    playback.graph = graphFactory != nullptr ? graphFactory->Program()
+                                             : SharedPtr<const soundgraph::SoundGraphProgram>{};
+    playback.graphWarned = false;
     playback.hasEvent = false;
     TraceAudioPlaybackRequested(handle, scene.index, playback.asset, playback.revision);
     return Accepted::Success(handle);

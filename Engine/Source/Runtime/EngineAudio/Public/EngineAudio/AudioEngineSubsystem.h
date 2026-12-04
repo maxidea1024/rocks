@@ -28,6 +28,7 @@
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <SoundGraph/SoundGraphProgram.h>
 
 // 엔진에 오디오 장치를 붙이는 Subsystem이다(Docs/Design/AudioSystem 3.8·3.35절, UE FAudioDevice·
 // FAudioDeviceManager의 엔진 쪽 대응). 장치(실 backend 또는 Null)와 제어 pipe(AudioControl lane)를
@@ -184,6 +185,18 @@ public:
     Result<void> SetBusDryLevel(const MixBusRef& bus, float level) noexcept;
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
 
+    // SoundGraph 재생 파라미터다(3.57.6절 — UE SetFloatParameter·SetIntParameter·SetBoolParameter·
+    // SetTimeParameter(초)·ExecuteTriggerParameter). name은 그래프 입력 이름이다. 값은 블록 시작에
+    // 적용되고(마지막 값만 의미), 재생이 voice를 받기 전에 낸 값·trigger도 첫 블록 전에 적용된다.
+    // 그래프 재생이 아니거나 이름이 없거나 타입이 다르면 무시하고 계수 graphParameterUnknown과
+    // 재생마다 한 번 Warning이다(UE도 무시). 끝난 재생은 아무 일도 하지 않는다. 오류: 잘못된
+    // handle·비유한 값 InvalidArgument, 할당 실패.
+    Result<void> SetFloatParameter(PlaybackHandle handle, StringView name, float value) noexcept;
+    Result<void> SetIntParameter(PlaybackHandle handle, StringView name, int32 value) noexcept;
+    Result<void> SetBoolParameter(PlaybackHandle handle, StringView name, bool value) noexcept;
+    Result<void> SetTimeParameter(PlaybackHandle handle, StringView name, double seconds) noexcept;
+    Result<void> TriggerParameter(PlaybackHandle handle, StringView name) noexcept;
+
     // 신호 버스(Docs/Design/AudioSystem 3.54.4절)다. 대상은 SignalBus·SignalBusSound 에셋의
     // Target()(키·채널)이다. 다음 프레임 끝 묶음에 실린다.
     // - StartSignalBus: 버스를 수동으로 켠다(UE UAudioBusSubsystem::StartAudioBus). send·원본
@@ -279,6 +292,8 @@ public:
     Result<void> DescribeBuses(StringBuilderBase& out) const noexcept;
     // 신호 버스 통계와 수동으로 켠 버스 키다(콘솔 audio.signalbuses — 3.54.4절).
     Result<void> DescribeSignalBuses(StringBuilderBase& out) const noexcept;
+    // SoundGraph 통계와 그래프 재생마다 노드·입력 수다(콘솔 audio.graphs — 3.57.13절).
+    Result<void> DescribeGraphs(StringBuilderBase& out) const noexcept;
     void SetBusMetering(bool enabled) noexcept {
         busMetering_ = enabled;
     }
@@ -600,6 +615,10 @@ private:
         // 박자 재생의 내부 준비 티켓(sidecar 청크를 미리 쥔다 — Started·Ended에
         // 놓는다, 3.52.4절)이다.
         AudioReadyTicket beatTicket;
+        // SoundGraph 재생의 프로그램(이름 → 입력 번호 조회 — 3.57.6절)과 모르는 파라미터 Warning을
+        // 냈는지다.
+        SharedPtr<const soundgraph::SoundGraphProgram> graph;
+        bool graphWarned = false;
     };
 
     struct GameReadyTicket {
@@ -703,6 +722,10 @@ private:
     // 모든 티켓(scene이 있으면 그 scene 티켓만)을 해제한다.
     void ReleaseReadyTickets(const AudioSceneId* scene) noexcept;
     GamePlayback* FindLive(PlaybackHandle handle) noexcept;
+    // SoundGraph 파라미터 명령을 넣는다(이름 조회·타입 검사는 여기서 — 3.57.6절).
+    Result<void> SendGraphParameter(PlaybackHandle handle, StringView name,
+                                    soundgraph::SoundPinType type,
+                                    const soundgraph::SoundValue& value) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
     void FreeSlot(uint32 slot) noexcept;

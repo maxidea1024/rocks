@@ -1,10 +1,12 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 47 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c 구현(EI2f8c2·f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 49 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2 구현(EI2f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 49(2026-12-04): EI2f8c2 구현(12절).
+- 개정 48(2026-12-04): EI2f8c2 설계(12절 — `S?` 엔진 struct Optional 스크립트 필드, ExternalFieldStorage XF7 위).
 - 개정 47(2026-12-04): EI2f8c 구현(12절).
 - 개정 46(2026-12-04): EI2f8c 설계(12절 — 엔진 struct 스크립트 필드, ExternalFieldStorage XF6 위; `S?`는 f8c2; 리뷰 반영: 배치 밖 멤버 struct 거부, load의 ReadOnly 멤버 복원, 모양 어긋남 필드 로그).
 - 개정 45(2026-12-04): EI2f8b 구현(12절).
@@ -450,3 +452,11 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 시험: ScriptFieldTypeTests `StructFields`(등록 형식, 캡처 멤버 읽기 — 중첩·문자열 기본값·ReadOnly 캡처 복원, 엔진 멤버 쓰기 → VM, ReadOnly 멤버 엔진 쓰기 거부·값 유지, VM의 ReadOnly 멤버 쓰기 → 엔진 읽기, 분리 상자 중첩 멤버 경로, 그래프 왕복, 상속, 배치 밖 멤버(Name) struct 거부), SparksStableIdTests(수학 필드 targetId 거부로 바꿈).
   - 리뷰 반영: EditorOnly 멤버(스키마 `editorOnlyFieldIds` 또는 flag)가 있는 struct도 배치가 완전하지 않은 것으로 거부한다(에디터 데이터 빌드에만 있는 멤버라 빌드마다 판정·스크립트 필드 집합이 갈리지 않게 — XF-D5 EditorOnly 규칙과 같은 취지).
   - 남은 시험: 강한 참조 struct 거부 문구, 약한 참조 멤버 struct, struct 검증 hook(validateTree) 거부의 값 유지, 예산 초과 CapacityExceeded, Sparks struct f8e 문구, 중첩 struct 안에만 배치 밖 멤버, EditorOnly 멤버 struct 거부, NeedsInit null 버퍼 load.
+- **EI2f8c2 설계(`S?` 스크립트 필드 — 개정 48):**
+  - 기반: ExternalFieldStorage XF7(XF-D17 형식 지움 Optional<struct> 상자 — 상자가 내부 값 연산을 쥔다).
+  - 등록: f8c와 같은 판정(Buf 1 + `targetId`, 엔진 struct·배치 완전·강한 참조 없음)에 타입 표기 끝 `?` → `{Optional}` + element `{Struct, id}`. 함수표는 `MakeErasedOptionalStructExternalFieldOps(slot, struct 값 연산)` + host 연산, `valueNativeType` = struct 레코드 native.
+  - load: 상자 `inner`를 채운다. VM 버퍼 null(없음 — `S?`의 VM 없음)이면 상자를 비운다. 있으면 상자에 값을 만들고(`inner->construct`) f8c처럼 `WriteStructValue`(ReadOnly 복원 허용) — 모양 어긋남은 필드 로그 뒤 load 실패.
+  - prepareStore: 없음이면 prepared Buf null(교환으로 VM null), 있음이면 `StructBufferOf`(값 대상) → 예산 검사.
+  - NeedsInit 0 값(null)은 유효한 없음이다.
+  - 시험: `S?` 필드 등록 형식(value Optional·element struct), 캡처 없음·있음, 엔진 Emplace·Reset·멤버 쓰기 → VM, VM 쓰기·지우기 → 엔진, 분리 상자, 그래프 왕복(없음 유지), 상속.
+- **EI2f8c2 구현(개정 49):** ScriptClasses.cpp `LoadOptionalStruct`(inner를 늘 채우고 null이면 Reset, 있으면 Emplace 뒤 `WriteStructValue` — ReadOnly 복원)·`PrepareOptionalStruct`(없음은 null 준비)·`OptionalStructOps`, 등록 struct 분기의 `S?`(value Optional·element struct, slot은 공유 Optional<struct> 값 연산). 시험: `StructFields`의 `Spare: Inner?`(등록 형식, 캡처 없음, 엔진 Emplace(기본 값)·멤버 쓰기·Reset ↔ VM, VM 쓰기 → 엔진(문자열 기본값 포함), 그래프 왕복, VM 지우기 → 엔진 없음).

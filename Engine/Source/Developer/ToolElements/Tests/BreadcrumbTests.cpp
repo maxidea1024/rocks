@@ -107,6 +107,9 @@ TEST(ToolElements_BreadcrumbPushesClicksAndCollapsesOverflow) {
     // 접힌 조각은 초점을 받지 않고(Tab이 보이지 않는 단추에 가지 않는다), 남은 조각은 받는다.
     CHECK(!trail.CrumbButton(0)->SupportsKeyboardFocus());
     CHECK(trail.CrumbButton(trail.CrumbCount() - 1)->SupportsKeyboardFocus());
+    // 폭 0 자리의 접힌 조각은 글자가 넘쳐 그려지지 않게 잘리고, 보이는 조각은 자르지 않는다(26장).
+    CHECK(trail.CrumbButton(0)->ClipsToBounds());
+    CHECK(!trail.CrumbButton(trail.CrumbCount() - 1)->ClipsToBounds());
     // Pop·Clear.
     CHECK(trail.PopCrumb().Value() == 3 && trail.CrumbCount() == 2);
     trail.ClearCrumbs();

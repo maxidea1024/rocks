@@ -8,6 +8,7 @@
 
 namespace rocks::ui {
 
+class TextShaper;
 class UiTimer;
 
 // 도킹 트리 깊이 상한이다(저장 배치 읽기·분할이 이보다 깊으면 거부한다).
@@ -83,6 +84,10 @@ public:
                          DockTabMode tabMode = DockTabMode::Dockable) noexcept;
     ~DockManager() noexcept override;
 
+    // 탭 머리 글자(닫기 버튼 툴팁 "Close Tab")에 쓸 셰이퍼다(Docs/Design/UiToolkit 6.1절). 탭을
+    // 열기 전에 준다 — 없으면 툴팁이 없다. 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다.
+    void SetTextShaper(SharedPtr<TextShaper> shaper) noexcept;
+    const SharedPtr<TextShaper>& GetTextShaper() const noexcept;
     Result<void> RegisterTab(const DockTab& tab) noexcept;
     Result<void> RegisterSpawner(StringView id, StringView displayName, StringView group,
                                  DockRole role, bool listed, bool closable,
@@ -230,6 +235,7 @@ private:
     SharedPtr<UiTimer> closeTimer_;
     bool overDesktop_ = false;
     bool showOuterGuides_ = false;
+    SharedPtr<TextShaper> textShaper_;
 };
 
 } // namespace rocks::ui

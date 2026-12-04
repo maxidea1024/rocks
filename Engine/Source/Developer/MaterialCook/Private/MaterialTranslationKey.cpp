@@ -60,6 +60,10 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     writer.WriteBool(target.proxyBake);
     writer.WriteBool(target.lightBake);
     writer.WriteBool(target.simulateMobileForLowQuality);
+    // 표면 예산(6.11절 LS-G3 — 키 layout 5).
+    writer.WriteU32(static_cast<uint32>(target.surfaceStorage));
+    writer.WriteU32(target.surfaceBytesPerPixel);
+    writer.WriteU32(target.surfaceClosuresPerPixel);
 }
 
 namespace {

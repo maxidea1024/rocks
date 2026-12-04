@@ -362,7 +362,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
     case DetailsGlowKey:
         out.persistId = "Glow";
         out.displayName = "Glow Amount";
-        out.editConditionToggle = data_.glowEnabled;
+        out.editConditionToggle = ToCheckState(data_.glowEnabled);
         return true;
     case DetailsTagsKey:
         out.kind = PropertyGridItemKind::ArrayHeader;
@@ -406,7 +406,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
     case DetailsNotifyKey:
         out.persistId = "BodySetup/Response/Notify";
         out.displayName = "Notify Hits";
-        out.editConditionToggle = data_.notifyEnabled;
+        out.editConditionToggle = ToCheckState(data_.notifyEnabled);
         return true;
     case DetailsChannelsKey:
         out.kind = PropertyGridItemKind::ArrayHeader;

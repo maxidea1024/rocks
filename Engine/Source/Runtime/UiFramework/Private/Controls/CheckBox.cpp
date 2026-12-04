@@ -20,7 +20,7 @@ CheckBox::CheckBox(Allocator& allocator) noexcept
     : Button(allocator), state_(*this, CheckState::Unchecked) {
     // 상자는 CheckBoxStyle로 그리므로 버튼 brush·여백은 쓰지 않는다.
     (void)SetStyle(ButtonStyle{});
-    UpdateContentPadding();
+    UpdateBoxPadding();
     // 상자 오른쪽 내용은 세로 가운데다(UE SCheckBox 내용 슬롯 VAlign_Center, 558행).
     SetContentAlignment(StackAlignment::Fill, StackAlignment::Center);
 }
@@ -83,7 +83,7 @@ Result<void> CheckBox::ApplyCheckBoxStyle(const CheckBoxStyle& style) noexcept {
     if (checkStyle_ != style) {
         checkStyle_ = style;
         InvalidatePaint();
-        UpdateContentPadding();
+        UpdateBoxPadding();
     }
 
     return Result<void>::Success();
@@ -93,16 +93,18 @@ const CheckBoxStyle& CheckBox::GetCheckBoxStyle() const noexcept {
     return checkStyle_;
 }
 
-void CheckBox::UpdateContentPadding() noexcept {
+void CheckBox::UpdateBoxPadding() noexcept {
+    // 여백·상자 크기는 ApplyCheckBoxStyle이 검사했으므로(기본 스타일도 유효) 설정은 실패하지
+    // 않는다.
     const Vec4 padding = checkStyle_.padding;
     if (checkStyle_.type == CheckBoxType::ToggleButton) {
         // 토글: 상태 이미지가 바탕이고 내용은 사방 여백 안이다(UE SBorder Padding).
-        (void)SetContentPadding(padding);
+        (void)SetDerivedPadding(padding);
         SetDesiredSize({});
         return;
     }
 
-    (void)SetContentPadding({checkStyle_.boxSize.x + padding.x, padding.y, padding.z, padding.w});
+    (void)SetDerivedPadding({checkStyle_.boxSize.x + padding.x, padding.y, padding.z, padding.w});
     SetDesiredSize(checkStyle_.boxSize);
 }
 
