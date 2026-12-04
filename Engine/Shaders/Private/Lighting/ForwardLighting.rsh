@@ -11,6 +11,8 @@
 
 #define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 
 // 머티리얼 표면의 직접광이다. 법선은 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩 위치
