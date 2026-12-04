@@ -155,6 +155,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 상태 통지의 title은 발행마다 복사한다(구독자가 기록부를 바꿔도 뒤 구독자가 받는 값이 살아 있게).
 - 취소된 id는 최근 `MaxRememberedCanceledIds`(64)개만 기억하고 Reset에도 남긴다(바깥 범위의 늦은 End가 오류가 되지 않게).
 - 예산 기본값: `DefaultMaxTransactions`(100)·`DefaultMaxTransactionBoxes`(65536).
+- 정책 `editor-backend-headless`(4.3절): `EditorBackend.Build.cs`의 의존 목록에 `Ui*`·`ToolElements`·`PlatformWindow`·그래픽 backend 모듈이 들어가면 거부한다(`PolicyChecks.EditorBackendHeadless`, self 시험 `Policy.EditorBackendHeadlessControls`).
 - 리뷰에서 남긴 항목(후속):
   - 일시 실패(할당)로 기록하지 못한 필드가 같은 Transaction의 다음 편집에서 중간 값으로 기록될 수 있다. `incomplete` 표지는 철회된 편집의 실패도 남긴다.
   - `FindTarget`이 선형이다. 큰 다중 선택에서는 색인을 둔다.
