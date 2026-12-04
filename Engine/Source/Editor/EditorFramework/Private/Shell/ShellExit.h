@@ -1,0 +1,24 @@
+#pragma once
+
+#include <Base/Types.h>
+
+namespace rocks::editor {
+
+// 셸 종료 코드다(호스트가 그대로 돌려준다 — Docs/Design/RocksStrata 16.6절, 모두 255 이하).
+enum class ShellExit : int32 {
+    Success = 0,
+    InvalidArguments = 2,
+    DeviceFailed = 3,
+    LaneFailed = 4,
+    WindowFailed = 5,
+    LoopFailed = 6,
+    FontsFailed = 8,
+    SelfTestFailed = 9,
+    SnapshotFailed = 10
+};
+
+inline int32 ExitCode(ShellExit exit) noexcept {
+    return static_cast<int32>(exit);
+}
+
+} // namespace rocks::editor

@@ -1,0 +1,202 @@
+#include "ShellSelfTest.h"
+
+#include "ShellExit.h"
+#include "ShellPixelChecks.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+
+#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/Diagnostics/Log.h>
+#include <UiCore/ThemeColors.h>
+#include <UiWindowHost/Capture/PpmImage.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
+constexpr uint32 ShellCheckFrames = 3;
+// 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
+// 다시 찍는 횟수다.
+constexpr uint32 MaxCaptureAttempts = 3;
+// 배치 오차를 받아 주는 거리(창 픽셀)다.
+constexpr float LayoutTolerance = 0.5f;
+// 스냅샷 자리다(현재 폴더 기준 — UiDemo Saved/UiDemo와 같은 자리).
+constexpr StringView SnapshotDirectory = "Saved/RocksStrata";
+constexpr StringView SnapshotFileName = "Shell.ppm";
+
+// 캡처한 주 창이다.
+struct ShellImage {
+    explicit ShellImage(Allocator& allocator) noexcept : rgba(allocator) {
+    }
+
+    ShellImageView View() const noexcept {
+        return {rgba.View(), width, height};
+    }
+
+    Array<uint8> rgba;
+    uint32 width = 0;
+    uint32 height = 0;
+};
+
+// 셸을 몇 프레임 그린다. 한 번도 그리지 않았거나 프레임이 실패하면 Error 로그와 거짓이다.
+bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
+    bool painted = false;
+    for (uint32 frame = 0; frame < ShellCheckFrames; ++frame) {
+        auto stepped = windows.Step();
+        if (!stepped) {
+            Log::Error(LogEditorFramework, "The shell frame failed ({Error})",
+                       ErrorCodeName(stepped.Error()));
+            return false;
+        }
+
+        painted = painted || stepped.Value();
+    }
+
+    if (!painted) {
+        Log::Error(LogEditorFramework, "The shell drew no frame");
+    }
+
+    return painted;
+}
+
+// 주 창을 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
+bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image) noexcept {
+    for (uint32 attempt = 1;; ++attempt) {
+        auto captured = windows.CaptureWindow(primary, image.rgba, image.width, image.height);
+        if (captured) {
+            return true;
+        }
+
+        if (captured.Error() != ErrorCode::NotReady || attempt == MaxCaptureAttempts) {
+            Log::Error(LogEditorFramework,
+                       "The main window could not be captured ({Error}, attempt {Attempt})",
+                       ErrorCodeName(captured.Error()), attempt);
+            return false;
+        }
+
+        if (auto stepped = windows.Step(); !stepped) {
+            Log::Error(LogEditorFramework, "The shell frame failed before capture ({Error})",
+                       ErrorCodeName(stepped.Error()));
+            return false;
+        }
+    }
+}
+
+// 구조 검사다(16.6절): 메뉴 수, 기본 패널 둘이 열리고 탭 머리가 있음, 독 영역이 상태 표시줄 위에
+// 있고 둘 다 크기가 있다, 상태 표시줄 바탕이 스타일에서 왔다. 픽셀 검사를 해도 되면 참이다.
+bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
+                    const auto& expect) noexcept {
+    const bool headers = content.area->TabHeader(LogPanelId) != nullptr &&
+                         content.area->TabHeader(PartsPanelId) != nullptr;
+    expect(menu != nullptr && menu->MenuCount() == ShellMenuCount, "main menu has the fixed menus");
+    expect(content.statusBar->GetStyleBrush().HasValue(),
+           "the status bar background comes from StrataStyle");
+    expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(PartsPanelId),
+           "the default panels are open");
+    expect(headers, "the default panels have tab headers");
+    auto area = content.area->GetGeometry().WindowBounds();
+    auto status = content.statusBar->GetGeometry().WindowBounds();
+    const bool areaSized =
+        area && area.Value().max.x > area.Value().min.x && area.Value().max.y > area.Value().min.y;
+    const bool statusSized = status && status.Value().max.x > status.Value().min.x &&
+                             status.Value().max.y > status.Value().min.y;
+    expect(areaSized, "the dock area has a size");
+    expect(statusSized, "the status bar has a size");
+    expect(areaSized && statusSized && area.Value().max.y <= status.Value().min.y + LayoutTolerance,
+           "the status bar is below the dock area");
+    return areaSized && statusSized && menu != nullptr && headers;
+}
+
+// 픽셀 표본 검사다(16.14절): 메뉴 막대·독 영역·상태 표시줄을 그렸고(가운데가 창 바탕이 아님), 메뉴
+// 이름·상태 표시줄 글자·두 탭 머리 글자를 그렸다(그 영역의 바탕과 다른 화소가 있음).
+void CheckPixels(const ShellImageView& image, Color background, const ShellContent& content,
+                 const ui::MenuBar& menu, const auto& expect) noexcept {
+    const auto rectOf = [&image](const ui::Element& element) noexcept {
+        auto bounds = element.GetGeometry().WindowBounds();
+        return bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+    };
+    const PixelRect menuRect = rectOf(menu);
+    const PixelRect areaRect = rectOf(*content.area);
+    const PixelRect statusRect = rectOf(*content.statusBar);
+    expect(IsPaintedOver(image, menuRect, background), "the menu bar is painted");
+    expect(IsPaintedOver(image, areaRect, background), "the dock area is painted");
+    expect(IsPaintedOver(image, statusRect, background), "the status bar is painted");
+    expect(HasMarksOnOwnBackground(image, menuRect), "the menu names are drawn");
+    expect(HasMarksOnOwnBackground(image, statusRect), "the status bar text is drawn");
+    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(LogPanelId))),
+           "the Output Log tab header is drawn");
+    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(PartsPanelId))),
+           "the Tool Parts tab header is drawn");
+}
+
+} // namespace
+
+int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       const ShellContent& content, const ui::MenuBar* menu) noexcept {
+    if (!DrawShellFrames(windows)) {
+        return ExitCode(ShellExit::LoopFailed);
+    }
+
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorFramework, "Shell self-test check failed: {Check}", what);
+            passed = false;
+        }
+    };
+    if (!CheckStructure(content, menu, expect)) {
+        return ExitCode(ShellExit::SelfTestFailed);
+    }
+
+    ShellImage image(allocator);
+    if (!Capture(windows, primary, image)) {
+        return ExitCode(ShellExit::SelfTestFailed);
+    }
+
+    // 캡처 타깃은 sRGB라 테마 바탕(선형)을 sRGB로 바꿔 비교한다.
+    const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
+    CheckPixels(image.View(), background, content, *menu, expect);
+    if (!passed) {
+        return ExitCode(ShellExit::SelfTestFailed);
+    }
+
+    Log::Info(LogEditorFramework, "Shell self-test passed");
+    return ExitCode(ShellExit::Success);
+}
+
+int32 WriteShellSnapshot(Allocator& allocator, ui::UiWindowSet& windows,
+                         ui::UiWindow& primary) noexcept {
+    ShellImage image(allocator);
+    if (!DrawShellFrames(windows) || !Capture(windows, primary, image)) {
+        return ExitCode(ShellExit::SnapshotFailed);
+    }
+
+    Array<uint8> ppm(allocator);
+    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
+        Log::Error(LogEditorFramework, "The shell snapshot could not be encoded ({Error})",
+                   ErrorCodeName(encoded.Error()));
+        return ExitCode(ShellExit::SnapshotFailed);
+    }
+
+    // 원자 교체로 쓴다(실패해도 이전 스냅샷이 반쯤 잘린 채 남지 않는다).
+    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
+                                       SnapshotFileName, ppm.View());
+    if (!written) {
+        Log::Error(LogEditorFramework,
+                   "The shell snapshot could not be written to {Directory}/{File} ({Error})",
+                   SnapshotDirectory, SnapshotFileName, ErrorCodeName(written.Error()));
+        return ExitCode(ShellExit::SnapshotFailed);
+    }
+
+    if (written.Value().notDurable) {
+        Log::Warning(LogEditorFramework,
+                     "The shell snapshot was written but the directory sync was not confirmed");
+    }
+
+    Log::Info(LogEditorFramework, "Shell snapshot written to {Directory}/{File} ({Width}x{Height})",
+              SnapshotDirectory, SnapshotFileName, image.width, image.height);
+    return ExitCode(ShellExit::Success);
+}
+
+} // namespace rocks::editor

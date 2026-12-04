@@ -96,6 +96,20 @@ public:
     // 주 창이 닫힐 때까지 Step을 돈다. 끝나면 남은 창마다 OnWindowClosing(창, false)을 부른다.
     Result<void> Run() noexcept;
 
+    // window의 마지막 batch를 같은 크기 오프스크린 타깃에 창 바탕(테마 Background)과 함께 그려
+    // RGBA(위에서 아래, 4 byte/픽셀)로 rgba에 읽고 크기를 width·height에 쓴다(self-test 픽셀 표본·
+    // 스냅샷 — Docs/Design/RocksStrata 16.14절). 숨긴 창도 된다. Step 밖에서 부른다. 오류: 한 번도
+    // 그리지 않은 창·크기 0, 마지막 batch가 지금 창 크기나 아이콘 atlas와 맞지 않음(크기 조절 반영
+    // 전·atlas 비움 뒤 — Step을 한 번 더 돌고 다시 부른다) NotReady, 타깃 생성·그리기·읽기 오류는
+    // 그 오류.
+    //
+    // 사용 예(self-test):
+    //   Array<uint8> rgba(allocator);
+    //   uint32 width = 0, height = 0;
+    //   if (auto captured = windows.CaptureWindow(*primary, rgba, width, height); captured) { ... }
+    Result<void> CaptureWindow(UiWindow& window, Array<uint8>& rgba, uint32& width,
+                               uint32& height) noexcept;
+
     // 주 창이다(창이 없으면 nullptr).
     UiWindow* Primary() noexcept;
 

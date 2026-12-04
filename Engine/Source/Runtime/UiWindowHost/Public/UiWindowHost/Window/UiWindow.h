@@ -82,6 +82,11 @@ private:
     uint64 frameNumber_ = 0;
     UiWindowSurfaceId surface_{};
     uint64 batchRevision_ = 0;
+    // 마지막으로 그린 batch의 창 크기와 그때 아이콘 atlas revision이다(CaptureWindow가 batch가 지금
+    // 창·atlas와 맞는지 본다 — 크기 조절 전이거나 atlas가 비워졌으면 NotReady).
+    uint32 presentedWidth_ = 0;
+    uint32 presentedHeight_ = 0;
+    uint64 presentedIconsRevision_ = 0;
     bool presented_ = false;
     bool primary_ = false;
     // 집합 안 자리다(UiWindowSet::Remove).

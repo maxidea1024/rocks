@@ -101,6 +101,18 @@ jobs:
       - name: Build EngineTests (Windows)
         if: runner.os == 'Windows'
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineTests /p:NativeOutput=out/ci-engine /v:minimal
+      # Rocks Strata (Docs/Design/RocksStrata section 16.7, ST3e): the first Editor target. Development build, then the shell self-test (hidden
+      # window on the WARP device, structure and pixel sample checks). Editor module tests run through the EditorTests runner.
+      - name: Build and self-test Rocks Strata (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=RocksStrata /p:NativeOutput=out/ci-strata /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./out/ci-strata/bin/RocksStrata.exe --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test Editor modules (Windows)
+        if: runner.os == 'Windows'
+        run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EditorTests /p:NativeOutput=out/ci-editor /v:minimal
       - name: Build and test headless commandlet
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Commandlet /p:NativeOutput=out/ci-commandlet /v:minimal
