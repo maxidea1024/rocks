@@ -124,6 +124,12 @@ struct RendererSceneOutput {
     GraphTexture gbufferC{};
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
+    // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 표지(R32Uint, 그 view
+    // RenderViewResult::visibleRows 순 — 비트 0 1차 보임, 비트 1 2차 보임), occlusion을 했는가, 1차
+    // 깊이의 현재 HZB furthest(V3 — occlusion일 때만)다.
+    GraphBuffer cullingFlags{};
+    bool occlusion = false;
+    GraphTexture occlusionHzb{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
