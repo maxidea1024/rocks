@@ -89,5 +89,8 @@ extern const SoundNodeType BiquadFilterNode;
 extern const SoundNodeType StateVariableFilterNode;
 extern const SoundNodeType LadderFilterNode;
 extern const SoundNodeType QToBandwidthNode;
+// f6b2 Dynamic Filter·Band Splitter(3.57.39절).
+extern const SoundNodeType DynamicFilterNode;
+extern const SoundNodeType BandSplitterNode;
 
 } // namespace rocks::soundgraph::nodes
