@@ -24,6 +24,7 @@ internal static partial class RemoteImageTests
         DiskCase[] cases =
         [
             new("fresh", ["rgba", "rgba"], [1, 1]),
+            new("clear", ["rgba", "clear", "gray-alpha", "gray-alpha"], [1, 1, 2, 2]),
             new("etag-304", ["rgba", "rgba", "rgba"], [1, 2, 2]),
             new("etag-replaced", ["rgba", "gray-alpha", "gray-alpha"], [1, 2, 2]),
             new("mismatched-304", ["rgba", "gray-alpha", "gray-alpha"], [1, 3, 3]),
@@ -46,6 +47,10 @@ internal static partial class RemoteImageTests
         string executable)
     {
         using TemporaryDirectory directory = new();
+        if (test.Name == "clear")
+        {
+            directory.Write("unrelated.txt", "preserve me");
+        }
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -68,6 +73,12 @@ internal static partial class RemoteImageTests
                 if (pass == 0)
                 {
                     InspectDiskEntries(directory, test.Name);
+                }
+                if (test.Pixels[pass] == "clear")
+                {
+                    Verify.Equal(0, Directory.GetFiles(directory.Root, "*.http", SearchOption.AllDirectories).Length,
+                        "cleared persistent entries");
+                    Verify.Equal("preserve me", File.ReadAllText(directory.FilePath("unrelated.txt")), "unrelated file");
                 }
             }
             if (test.Name == "orphan-304")
@@ -174,6 +185,7 @@ internal static partial class RemoteImageTests
             "etag-304" or "etag-replaced" or "mismatched-304" or "deleted-while-validating" =>
                 Revalidate + $"ETag: {Tag}\r\nLast-Modified: {Modified}\r\n",
             "modified-304" => Revalidate + $"Last-Modified: {Modified}\r\n",
+            "clear" => Fresh + $"ETag: {Tag}\r\nLast-Modified: {Modified}\r\n",
             "no-store" => "Cache-Control: no-store, max-age=300\r\n",
             "private" => "Cache-Control: private, max-age=300\r\n",
             "set-cookie" => Fresh + "Set-Cookie: session=fixture-only\r\n",

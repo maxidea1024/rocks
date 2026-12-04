@@ -42,6 +42,24 @@ TEST(HttpRequest_RequestOwnsAndValidatesValues) {
     CHECK(request.Body().Size() == 4);
 }
 
+TEST(HttpRequest_UrlEscapesSpacesAndUtf8WithoutDoubleEncoding) {
+    SystemAllocator allocator;
+    HttpRequest request(allocator);
+    REQUIRE(request.TrySetUrl("https://example.test/Orion and/%EB%8B%AC/달?q=a+b c&v=%2f#x y"));
+    CHECK(request.Url() ==
+          "https://example.test/Orion%20and/%EB%8B%AC/%EB%8B%AC?q=a+b%20c&v=%2f#x%20y");
+    REQUIRE(request.TrySetUrl(request.Url()));
+    CHECK(!request.TrySetUrl("http://bad host/image.jpg"));
+    CHECK(!request.TrySetUrl("http://host/bad\tname"));
+    CHECK(!request.TrySetUrl("http://host/bad \xff"));
+
+    constexpr StringView wire = "http://host/a%20b";
+    HttpRequest limited(allocator, {.maxUrlBytes = wire.ByteCount()});
+    REQUIRE(limited.TrySetUrl("http://host/a b"));
+    CHECK(limited.TrySetUrl("http://host/a  b").Error() == ErrorCode::CapacityExceeded);
+    CHECK(limited.Url() == wire);
+}
+
 TEST(HttpRequest_RequestBodyFailureAndSelfViewPreserveState) {
     SystemAllocator system;
     test::NFailAllocator allocator(system);

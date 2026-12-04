@@ -24,8 +24,9 @@ public:
     HttpRequest(HttpRequest&& other) noexcept;
     HttpRequest& operator=(HttpRequest&& other) = delete;
 
-    // HTTP/HTTPS scheme과 제어 문자를 검사한다. 전체 URL의 해석은 전송 백엔드가 수행한다.
-    // 실패하면 이전 URL을 보존한다.
+    // HTTP/HTTPS 경로·쿼리·fragment의 공백과 UTF-8 비ASCII 바이트를 %HH로 인코딩한다.
+    // 기존 %HH와 구분자는 그대로 두며 authority의 공백과 제어 문자는 거부한다.
+    // maxUrlBytes는 전송할 URL에 적용한다. 실패하면 이전 URL을 보존한다.
     Result<void> TrySetUrl(StringView url) noexcept;
 
     // RFC token 형식의 method를 복사한다. 설정하지 않으면 GET이다.

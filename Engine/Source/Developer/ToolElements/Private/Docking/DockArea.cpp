@@ -441,6 +441,9 @@ void DockManager::UpdateTarget(Vec2 local) noexcept {
 
 Result<void> DockManager::AcceptDrop(DockManager& source, StringView id,
                                      Vec2 windowPoint) noexcept {
+    if (tabMode_ == DockTabMode::Fixed || source.tabMode_ == DockTabMode::Fixed) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
     if (this == &source || !source.IsOpen(id) || !GetGeometry().Contains(windowPoint)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -508,7 +511,8 @@ Vec2 DockManager::TrackTarget(Vec2 point, Vec2 local) noexcept {
     DockManager* area = this;
     if (destination || overDesktop_) {
         ClearTarget();
-        if (!destination || destination->dragTab_ != MaxSize || !destination->dragSplit_.IsNull() ||
+        if (!destination || destination->tabMode_ == DockTabMode::Fixed ||
+            destination->dragTab_ != MaxSize || !destination->dragSplit_.IsNull() ||
             (destination->previewOwner_ && destination->previewOwner_ != this) ||
             destination->FindTab(tabs_[dragTab_].id.View()) != MaxSize ||
             !destination->LocalPoint(destinationPoint, local)) {
@@ -619,6 +623,9 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
                 }
 
                 (void)ActivateTab(tabs_[i].id.View());
+                if (tabMode_ == DockTabMode::Fixed) {
+                    return {.handled = true};
+                }
                 dragTab_ = i;
                 break;
             }

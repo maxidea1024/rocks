@@ -26,7 +26,9 @@ int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringVi
 
     RemoteImagePresenter presenter(allocator, images, renderer);
     auto view = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
-    if (!view || !view.Value()->Arrange(Geometry::Root({extent, extent}, {})) ||
+    // 색공간 검사는 전환 중의 합성이 아닌 완성된 이미지 픽셀을 비교한다.
+    if (!view || !view.Value()->SetFadeInDuration(0) ||
+        !view.Value()->Arrange(Geometry::Root({extent, extent}, {})) ||
         !presenter.SetUrl(view.Value(), url) ||
         view.Value()->State() != image::RemoteImageState::Loading) {
         return fail("request");

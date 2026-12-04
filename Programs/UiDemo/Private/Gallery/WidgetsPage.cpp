@@ -126,6 +126,46 @@ Result<SharedPtr<EditableTextBox>> MakeBox(GalleryContext& context,
     return box;
 }
 
+Result<WebImageSamples> AddWebImageRows(GalleryContext& context, GalleryGrid& rows) noexcept {
+    using Return = Result<WebImageSamples>;
+    Allocator& allocator = context.allocator;
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
+    if (!shaper) {
+        return Return::Failure(shaper.Error());
+    }
+
+    auto url = MakeBox(context, shaper.Value(), SampleImageUrl, false);
+    auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
+    auto clear = MakeTextButton(context, "Clear Cache", DefaultButtonStyle());
+    auto image = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    auto custom = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    auto status = MakeText(context, "");
+    if (const auto error = FirstError(url, load, clear, image, custom, status);
+        error != ErrorCode::None) {
+        return Return::Failure(error);
+    }
+
+    Brush checker;
+    checker.resource = context.textures.Checker();
+    const auto& colors = DefaultThemeColors();
+    const Brush failure = Brush::Vector(VectorImageKey::FromPath("Common/BrokenImage"), {32, 32},
+                                        colors.Get(ThemeSlot::Error));
+    auto brushes = custom.Value()->SetPlaceholderBrushes(checker, failure);
+    auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
+    auto field = Wide(context, url.Value(), EditWidth);
+    if (const auto error = FirstError(brushes, hint, field); error != ErrorCode::None) {
+        return Return::Failure(error);
+    }
+
+    const SharedPtr<Element> controls[] = {field.Value(), load.Value(), clear.Value(),
+                                           image.Value(), status.Value()};
+    rows.AddRow("Web Image", "Load NASA's Blue Marble or enter an image URL", controls);
+    rows.AddRow("Web Image Loading Brush", "Checkerboard placeholder for the same request",
+                custom.Value());
+    return Return::Success({Move(url.Value()), Move(load.Value()), Move(clear.Value()),
+                            Move(image.Value()), Move(custom.Value()), Move(status.Value())});
+}
+
 // 값 레이블에 "prefix: value"를 보인다.
 void ShowValue(GalleryContext& context, const WeakPtr<TextLabel>& target, StringView prefix,
                StringView value) noexcept {
@@ -704,43 +744,15 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         }
     }
 
-    // 에디터 기본 부품(31.8절)이다.
-    SharedPtr<RemoteImageView> remoteImage;
-    SharedPtr<TextLabel> remoteImageStatus;
+    WebImageSamples webImage;
     if (context.remoteImages && status.Ok()) {
-        auto view = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
-        auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
-        auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
-        auto caption = MakeText(context, "");
-        if (status.Take(view) && status.Take(shaper) && status.Take(load) && status.Take(caption)) {
-            auto url = MakeBox(context, shaper.Value(), SampleImageUrl, false);
-            if (status.Take(url)) {
-                auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
-                auto field = Wide(context, url.Value(), EditWidth);
-                if (status.Take(hint) && status.Take(field)) {
-                    auto* presenter = context.remoteImages;
-                    auto show = [presenter, image = view.Value()](StringView value) noexcept {
-                        (void)presenter->SetUrl(image, value);
-                    };
-                    load.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
-                        [show, box = url.Value()]() noexcept { show(box->Editor().GetText()); }));
-                    url.Value()->Editor().SetOnTextCommitted(
-                        Delegate<void(StringView, TextCommitReason)>::CreateLambda(
-                            [show](StringView value, TextCommitReason reason) noexcept {
-                                if (reason == TextCommitReason::Enter) {
-                                    show(value);
-                                }
-                            }));
-                    const SharedPtr<Element> parts[] = {field.Value(), load.Value(), view.Value(),
-                                                        caption.Value()};
-                    rows.AddRow("Web Image", "Load NASA's Blue Marble or enter an image URL", parts);
-                    remoteImage = view.Value();
-                    remoteImageStatus = caption.Value();
-                }
-            }
+        auto samples = AddWebImageRows(context, rows);
+        if (status.Take(samples)) {
+            webImage = Move(samples.Value());
         }
     }
 
+    // 에디터 기본 부품(31.8절)이다.
     EditorBasicsSamples editorBasics;
     AddEditorBasicsRows(context, rows, status, editorBasics);
 
@@ -781,9 +793,9 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         return Result<WidgetsPage>::Failure(root.Error());
     }
 
-    return Result<WidgetsPage>::Success(
-        {root.Value(), Move(grid.Value()), Move(textInput), Move(checks), Move(numeric),
-         Move(comboSample), Move(editorBasics), Move(remoteImage), Move(remoteImageStatus)});
+    return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
+                                         Move(checks), Move(numeric), Move(comboSample),
+                                         Move(editorBasics), Move(webImage)});
 }
 
 } // namespace rocks::ui::gallery

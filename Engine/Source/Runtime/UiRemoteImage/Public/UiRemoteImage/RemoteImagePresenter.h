@@ -31,6 +31,11 @@ public:
     // 새 요청이 기존 요청을 교체한다. 빈 URL은 표시와 관찰을 즉시 해제한다.
     Result<void> SetUrl(const SharedPtr<RemoteImageView>& view, StringView url) noexcept;
 
+    // 서비스가 삭제를 수락하면 이 presenter의 뷰와 교체 대기 중인 이전 텍스처를 비운다.
+    // 삭제 중에는 Pump를 계속 호출한다. 삭제 완료만으로 URL을 다시 요청하지 않는다.
+    Result<void> BeginClearCache() noexcept;
+    Result<bool> PollClearCache() const noexcept;
+
     // 호스트 당 프레임에 한 번 호출한다. 네트워크·디코드·GPU 작업의 완료를 기다리지 않는다.
     // 반환값이 true이면 호스트가 유휴 상태여도 다음 갱신을 예약한다.
     bool Pump() noexcept;
@@ -38,8 +43,8 @@ public:
 private:
     friend class RemoteImageView;
     double Now() const noexcept;
-    Result<SharedPtr<detail::RemoteTexture>> FindOrCreate(const image::RemoteImageHandle& source,
-                                                          StringView url) noexcept;
+    Result<SharedPtr<detail::RemoteTexture>>
+    FindOrCreate(const image::RemoteImageHandle& source) noexcept;
     bool Advance(detail::RemoteTexture& texture, uint32& uploadsLeft, uint64& bytesLeft) noexcept;
     void ResetViews(ErrorCode error) noexcept;
 

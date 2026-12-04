@@ -45,6 +45,8 @@ Result<SharedPtr<RemoteImageView>> MakeView(Allocator& allocator) noexcept {
         return view;
     }
     auto& image = *view.Value();
+    // 기존 자원·수명 검사는 전환 시각과 독립적으로 한다. 전환은 Reveal에서 수동 시계로 검사한다.
+    (void)image.SetFadeInDuration(0);
     auto result = image.SetImageSize(ViewSize);
     if (result) {
         result = image.SetPlaceholderBrushes(Brush::RoundedBox(LoadingColor, 0),
@@ -170,27 +172,63 @@ int ReplaceWhileLoading(RemoteImageService& service, NullUiRenderer& renderer, A
                : 26;
 }
 
+class PlaceholderResolver final : public VectorImageResolver {
+public:
+    Result<ResolvedVectorImage> Resolve(VectorImageKey key, uint32 width,
+                                        uint32 height) noexcept override {
+        if (width && height) {
+            if (key == VectorImageKey::FromPath("Common/Image")) {
+                return Result<ResolvedVectorImage>::Success({SlotHandle{7, 1}, {{0, 0}, {1, 1}}});
+            }
+            if (key == VectorImageKey::FromPath("Common/BrokenImage")) {
+                return Result<ResolvedVectorImage>::Success({SlotHandle{8, 1}, {{0, 0}, {1, 1}}});
+            }
+        }
+        return Result<ResolvedVectorImage>::Failure(ErrorCode::NotFound);
+    }
+
+    uint64 Revision() const noexcept override {
+        return 0;
+    }
+};
+
 int FailureBrush(RemoteImageService& service, NullUiRenderer& renderer, Allocator& allocator,
-                 const char* const* urls) noexcept {
+                 const char* const* urls, ErrorCode expected) noexcept {
     auto image = MakeView(allocator);
-    if (!image) {
+    auto standard = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    if (!image || !standard || !standard.Value()->Arrange(Geometry::Root(ViewSize, {})) ||
+        !standard.Value()->SetFadeInDuration(0)) {
         return 30;
     }
 
     RemoteImagePresenter presenter(allocator, service, renderer);
     PaintList list(allocator);
-    if (!presenter.SetUrl(image.Value(), urls[0]) || !WaitForView(presenter, *image.Value()) ||
-        image.Value()->State() != RemoteImageState::Failed ||
-        image.Value()->Error() != ErrorCode::NotFound || renderer.LiveTextures() != 0 ||
-        !ShowsPlaceholder(*image.Value(), list, FailureColor)) {
+    PlaceholderResolver icons;
+    list.SetVectorImageResolver(&icons);
+    if (!presenter.SetUrl(image.Value(), urls[0]) || !presenter.SetUrl(standard.Value(), urls[0]) ||
+        !WaitForView(presenter, *image.Value()) ||
+        image.Value()->State() != RemoteImageState::Failed || image.Value()->Error() != expected ||
+        renderer.LiveTextures() != 0 || !ShowsPlaceholder(*image.Value(), list, FailureColor)) {
         return 31;
     }
-
-    if (!presenter.SetUrl(image.Value(), urls[1]) ||
+    list.Clear();
+    if (!standard.Value()->OnPaint(list, Layer) || list.Boxes().Size() != 2 ||
+        list.Boxes()[1].resource != SlotHandle{8, 1} ||
+        standard.Value()->ShouldShowLoadingIndicator()) {
+        return 32;
+    }
+    const auto retry = expected == ErrorCode::CorruptData ? urls[0] : urls[1];
+    if (!presenter.SetUrl(image.Value(), retry) || !presenter.SetUrl(standard.Value(), retry) ||
         !ShowsPlaceholder(*image.Value(), list, LoadingColor) ||
         !WaitForView(presenter, *image.Value()) || image.Value()->Error() != ErrorCode::None ||
-        DrawnTexture(*image.Value(), list).IsNull()) {
-        return 32;
+        DrawnTexture(*image.Value(), list).IsNull() ||
+        standard.Value()->State() != RemoteImageState::Ready) {
+        return 33;
+    }
+    list.Clear();
+    if (!standard.Value()->OnPaint(list, Layer) || list.Boxes().Size() != 1 ||
+        list.Boxes()[0].resource.IsNull() || list.Boxes()[0].resource == SlotHandle{8, 1}) {
+        return 34;
     }
     return 0;
 }
@@ -329,6 +367,74 @@ bool PumpUntil(RemoteImagePresenter& presenter, Condition done) noexcept {
 
 bool PaintsResource(const RemoteImageView& view, PaintList& list, UiTextureId id) noexcept {
     return PaintOne(view, list) && list.Boxes()[0].resource == id;
+}
+
+// GPU 완료 전에는 대체 화면을 유지하고, 마지막 요청 완료 뒤에도 호스트를 깨워
+// 전환을 끝낸다. 실제 대기 시간 대신 시계와 업로드 완료를 각각 조절한다.
+int Reveal(RemoteImageService& service, Allocator& allocator, StringView url) noexcept {
+    UploadProbeRenderer renderer(allocator);
+    renderer.hold = true;
+    ManualClock clock(100.0);
+    RemoteImagePresenter presenter(allocator, service, renderer, {}, clock.Function());
+    auto made = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    auto cached = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    PaintList list(allocator);
+    PlaceholderResolver icons;
+    list.SetVectorImageResolver(&icons);
+    if (!made || !cached || !made.Value()->Arrange(Geometry::Root(ViewSize, {})) ||
+        !cached.Value()->Arrange(Geometry::Root(ViewSize, {}))) {
+        return 90;
+    }
+    auto& view = *made.Value();
+    const auto paint = [&]() noexcept {
+        list.Clear();
+        return view.OnPaint(list, Layer).IsOk();
+    };
+    if (!paint() || list.Boxes().Size() != 2 || !list.Boxes()[0].resource.IsNull() ||
+        list.Boxes()[1].resource != SlotHandle{7, 1} || view.SetFadeInDuration(-1) ||
+        !presenter.SetUrl(made.Value(), url) ||
+        !PumpUntil(presenter, [&]() noexcept { return renderer.uploads == 1; })) {
+        return 91;
+    }
+    clock.Advance(0.2);
+    if (!presenter.Pump() || !paint() || list.Boxes().Size() != 4) {
+        return 92;
+    }
+    const auto firstDot = list.Boxes()[1];
+    clock.Advance(0.1);
+    if (!presenter.Pump() || !paint() || list.Boxes().Size() != 4 ||
+        view.State() != RemoteImageState::Loading || firstDot.color == list.Boxes()[1].color) {
+        return 93;
+    }
+    renderer.hold = false;
+    if (!presenter.Pump() || view.State() != RemoteImageState::Ready || !paint() ||
+        list.Boxes().Size() != 5 || list.Boxes()[4].resource.IsNull() ||
+        list.Boxes()[4].color.a != 0) {
+        return 94;
+    }
+    const auto texture = list.Boxes()[4].resource;
+    clock.Advance(0.12);
+    if (!presenter.Pump() || !paint() || list.Boxes().Size() != 5 ||
+        list.Boxes()[4].resource != texture || list.Boxes()[4].color.a < 0.49f ||
+        list.Boxes()[4].color.a > 0.51f || list.Boxes()[0].color.a < 0.49f ||
+        list.Boxes()[0].color.a > 0.51f) {
+        return 95;
+    }
+    // 이미 준비된 GPU 결과는 새 뷰에도 지연 없이 표시하고 원래 뷰의 진행을 되감지 않는다.
+    if (!presenter.SetUrl(cached.Value(), url) || !cached.Value()->OnPaint(list, Layer) ||
+        list.Boxes()[list.Boxes().Size() - 1].color.a != 1 ||
+        !presenter.SetUrl(made.Value(), url) || !paint() || list.Boxes().Size() != 5 ||
+        list.Boxes()[4].color.a < 0.49f) {
+        return 96;
+    }
+    clock.Advance(0.121);
+    if (presenter.Pump() || !paint() || list.Boxes().Size() != 1 ||
+        list.Boxes()[0].resource != texture || list.Boxes()[0].color.a != 1 ||
+        !presenter.SetUrl(made.Value(), {}) || !paint() || list.Boxes().Size() != 2 ||
+        presenter.Pump()) {
+        return 97;
+    }
+    return 0;
 }
 
 int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView scenario,
@@ -552,6 +658,47 @@ int LoadingIndicator(RemoteImageService& service, NullUiRenderer& renderer, Allo
                : 74;
 }
 
+int ClearCache(RemoteImageService& service, NullUiRenderer& renderer, Allocator& allocator,
+               const char* const* urls) noexcept {
+    RemoteImagePresenter presenter(allocator, service, renderer);
+    auto ready = MakeView(allocator);
+    auto loading = MakeView(allocator);
+    if (!ready || !loading || !presenter.SetUrl(ready.Value(), urls[0]) ||
+        !WaitForView(presenter, *ready.Value())) {
+        return 80;
+    }
+
+    PaintList list(allocator);
+    const auto old = DrawnTexture(*ready.Value(), list);
+    auto pending = service.Request(urls[1]);
+    if (old.IsNull() || !pending || !presenter.SetUrl(loading.Value(), urls[1]) ||
+        !presenter.BeginClearCache()) {
+        return 81;
+    }
+    if (ready.Value()->State() != RemoteImageState::Empty ||
+        loading.Value()->State() != RemoteImageState::Empty ||
+        pending.Value().State() != RemoteImageState::Failed ||
+        pending.Value().Error() != ErrorCode::Cancelled || renderer.DescribeTexture(old) ||
+        renderer.LiveTextures() != 0 || presenter.BeginClearCache().Error() != ErrorCode::Busy ||
+        presenter.SetUrl(ready.Value(), urls[0]).Error() != ErrorCode::Busy) {
+        return 82;
+    }
+    if (!PumpUntil(presenter, [&]() noexcept {
+            auto clear = presenter.PollClearCache();
+            return !clear || clear.Value();
+        })) {
+        return 83;
+    }
+    const auto cleared = presenter.PollClearCache();
+    if (!cleared || !cleared.Value() || !presenter.SetUrl(ready.Value(), urls[0]) ||
+        ready.Value()->State() != RemoteImageState::Loading ||
+        !WaitForView(presenter, *ready.Value())) {
+        return 84;
+    }
+    const auto next = DrawnTexture(*ready.Value(), list);
+    return !next.IsNull() && next != old && renderer.LiveTextures() == 1 ? 0 : 85;
+}
+
 int PresenterProbe(int argc, const char* const* argv) noexcept {
     if (argc != 7 && argc != 8) {
         return 2;
@@ -572,6 +719,12 @@ int PresenterProbe(int argc, const char* const* argv) noexcept {
     if (!service.Initialize(options)) {
         return 3;
     }
+    if (scenario == "ui-clear") {
+        return ClearCache(service, renderer, allocator, argv + 4);
+    }
+    if (scenario == "ui-reveal") {
+        return Reveal(service, allocator, argv[4]);
+    }
     if (scenario == "ui-reload-slow") {
         return LoadingIndicator(service, renderer, allocator, argv + 4);
     }
@@ -584,8 +737,10 @@ int PresenterProbe(int argc, const char* const* argv) noexcept {
     if (scenario == "ui-replace") {
         return ReplaceWhileLoading(service, renderer, allocator, argv + 4);
     }
-    if (scenario == "ui-failure") {
-        return FailureBrush(service, renderer, allocator, argv + 4);
+    if (scenario == "ui-failure" || scenario == "ui-corrupt") {
+        return FailureBrush(service, renderer, allocator, argv + 4,
+                            scenario == "ui-corrupt" ? ErrorCode::CorruptData
+                                                     : ErrorCode::NotFound);
     }
     if (scenario == "ui-upload-budget") {
         return UploadBudget(service, renderer, allocator, argv + 4);

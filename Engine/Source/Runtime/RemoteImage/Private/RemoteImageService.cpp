@@ -10,6 +10,10 @@
 namespace rocks::image::detail {
 
 struct RemoteImageEntry {
+    explicit RemoteImageEntry(Allocator& allocator) noexcept : url(allocator) {
+    }
+
+    String url;
     RemoteImageState state = RemoteImageState::Loading;
     ErrorCode error = ErrorCode::None;
     SharedPtr<RemoteImagePixels> pixels;
@@ -18,10 +22,6 @@ struct RemoteImageEntry {
 // 작업은 소유 스레드의 레코드에 접근하지 않는다. 워커의 terminal 상태를 확인한 뒤에만
 // 픽셀을 entry에 게시하므로 핸들은 불완전한 이미지나 이동 중인 배열을 볼 수 없다.
 struct ImageRequest {
-    explicit ImageRequest(Allocator& allocator) noexcept : url(allocator) {
-    }
-
-    String url;
     SharedPtr<RemoteImageEntry> entry;
     SharedPtr<RemoteImagePixels> decoding;
     WorkerTaskHandle task;
@@ -43,6 +43,7 @@ struct RemoteImageServiceState {
     WorkerScheduler workers;
     http::CachedHttpClient http;
     Array<ImageRequest> requests;
+    bool clearing = false;
 };
 
 } // namespace rocks::image::detail
@@ -73,6 +74,21 @@ void Cancel(RemoteImageServiceState& state, ImageRequest& request) noexcept {
     }
     if (request.task.IsValid()) {
         (void)request.task.RequestCancel();
+    }
+}
+
+void DiscardClearedRequests(RemoteImageServiceState& state) noexcept {
+    for (usize i = state.requests.Size(); i > 0; --i) {
+        const auto& task = state.requests[i - 1].task;
+        if (task.IsValid()) {
+            const auto status = task.Status();
+            if (!status || (status.Value().state != WorkerTaskState::Succeeded &&
+                            status.Value().state != WorkerTaskState::Failed &&
+                            status.Value().state != WorkerTaskState::Cancelled)) {
+                continue;
+            }
+        }
+        (void)state.requests.TryRemoveAtSwap(i - 1);
     }
 }
 
@@ -186,6 +202,10 @@ ErrorCode RemoteImageHandle::Error() const noexcept {
     return entry_ ? entry_->error : ErrorCode::None;
 }
 
+StringView RemoteImageHandle::Url() const noexcept {
+    return entry_ ? entry_->url.View() : StringView{};
+}
+
 uint32 RemoteImageHandle::Width() const noexcept {
     return entry_ && entry_->pixels ? entry_->pixels->width : 0;
 }
@@ -250,7 +270,15 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
     if (!state_) {
         return Return::Failure(ErrorCode::NotReady);
     }
+    if (state_->clearing) {
+        return Return::Failure(ErrorCode::Busy);
+    }
 
+    http::HttpRequest httpRequest(allocator_);
+    if (auto valid = httpRequest.TrySetUrl(url); !valid) {
+        return Return::Failure(valid.Error());
+    }
+    const auto wireUrl = httpRequest.Url();
     auto& items = state_->requests;
     // 마지막 구독자가 닫힌 뒤 다음 프레임 전에 취소가 끝났을 수 있다.
     if (items.Size() == state_->options.maxEntries) {
@@ -263,7 +291,7 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
         const bool loading = item.entry->state == RemoteImageState::Loading;
         const bool reusable =
             item.httpId != 0 || (item.entry->state != RemoteImageState::Failed && Fresh(item, now));
-        if (!item.cancelled && reusable && item.url.View() == url) {
+        if (!item.cancelled && reusable && item.entry->url.View() == wireUrl) {
             item.lastUseMs = now;
             return Return::Success(RemoteImageHandle(item.entry));
         }
@@ -272,22 +300,17 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
         }
     }
 
-    http::HttpRequest httpRequest(allocator_);
-    if (auto valid = httpRequest.TrySetUrl(url); !valid) {
-        return Return::Failure(valid.Error());
-    }
-
     const bool replace = items.Size() == state_->options.maxEntries;
     if (replace && oldest == items.Size()) {
         return Return::Failure(ErrorCode::CapacityExceeded);
     }
-    ImageRequest item(allocator_);
-    if (auto saved = item.url.TryAssign(url); !saved) {
-        return Return::Failure(saved.Error());
-    }
-    auto entry = SharedPtr<detail::RemoteImageEntry>::TryMake(allocator_);
+    ImageRequest item;
+    auto entry = SharedPtr<detail::RemoteImageEntry>::TryMake(allocator_, allocator_);
     if (!entry) {
         return Return::Failure(entry.Error());
+    }
+    if (auto saved = entry.Value()->url.TryAssign(wireUrl); !saved) {
+        return Return::Failure(saved.Error());
     }
     item.entry = entry.Value();
     item.lastUseMs = now;
@@ -313,6 +336,39 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
     return Return::Success(RemoteImageHandle(Move(entry.Value())));
 }
 
+Result<void> RemoteImageService::BeginClearCache() noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+    auto& state = *state_;
+    if (state.clearing) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+    if (auto started = state.http.BeginClearCache(); !started) {
+        return started;
+    }
+
+    state.clearing = true;
+    for (auto& request : state.requests) {
+        if (request.entry->state == RemoteImageState::Loading) {
+            Fail(request, ErrorCode::Cancelled);
+        }
+        if (request.task.IsValid()) {
+            (void)request.task.RequestCancel();
+            (void)request.task.TryRevoke();
+        }
+    }
+    DiscardClearedRequests(state);
+    return Result<void>::Success();
+}
+
+Result<bool> RemoteImageService::PollClearCache() const noexcept {
+    if (!state_) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+    return state_->clearing ? Result<bool>::Success(false) : state_->http.PollClearCache();
+}
+
 bool RemoteImageService::Pump() noexcept {
     if (!state_) {
         return false;
@@ -321,12 +377,24 @@ bool RemoteImageService::Pump() noexcept {
     bool pending = state.http.Pump();
     for (auto result = state.http.TryTakeCompletion(); result;
          result = state.http.TryTakeCompletion()) {
+        if (state.clearing) {
+            continue;
+        }
         for (auto& item : state.requests) {
             if (item.httpId == result.Value().response.id) {
                 StartDecode(state, item, Move(result.Value()));
                 break;
             }
         }
+    }
+
+    if (state.clearing) {
+        // 이전 디코딩의 결과는 게시하지 않는다. 워커가 예산과 캡처를 반환한 뒤
+        // 새 요청이 같은 메모리 예산을 사용할 수 있다.
+        DiscardClearedRequests(state);
+        const auto cleared = state.http.PollClearCache();
+        state.clearing = !state.requests.IsEmpty() || (cleared && !cleared.Value());
+        return pending || state.clearing;
     }
 
     const uint64 now = NowMs();

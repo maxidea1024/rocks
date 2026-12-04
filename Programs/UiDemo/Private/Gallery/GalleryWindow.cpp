@@ -10,6 +10,7 @@
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "TextPage.h"
+#include "WebImages/WebImagesPage.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Layout/Frame.h>
@@ -99,7 +100,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
         projectSettings_ = view.Value();
     }
 
-    auto dock = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
+    auto dock = SharedPtr<DockManager>::TryMake(allocator_, allocator_, DockTabMode::Fixed);
     if (!dock) {
         return dock;
     }
@@ -120,24 +121,72 @@ const GalleryGrid* GalleryWindow::Widgets() const noexcept {
     return widgets_.grid.Get();
 }
 
+void GalleryWindow::LoadWebImage() noexcept {
+    if (clearingCache_) {
+        return;
+    }
+
+    auto& sample = widgets_.webImage;
+    cacheMessage_ = {};
+    const auto url = sample.url->Editor().GetText();
+    (void)context_.remoteImages->SetUrl(sample.image, url);
+    (void)context_.remoteImages->SetUrl(sample.customImage, url);
+}
+
+void GalleryWindow::SetWebImageCacheStatus(bool clearing, StringView message) noexcept {
+    clearingCache_ = clearing;
+    cacheMessage_ = message;
+    widgets_.webImage.load->SetEnabled(!clearing);
+    widgets_.webImage.clear->SetEnabled(!clearing);
+    webImages_->SetCacheStatus(clearing, message);
+}
+
+void GalleryWindow::ClearWebImageCache() noexcept {
+    if (clearingCache_) {
+        return;
+    }
+
+    auto begun = context_.remoteImages->BeginClearCache();
+    if (!begun) {
+        SetWebImageCacheStatus(false, ErrorCodeName(begun.Error()));
+        return;
+    }
+
+    (void)context_.remoteImages->SetUrl(widgets_.webImage.image, {});
+    (void)context_.remoteImages->SetUrl(widgets_.webImage.customImage, {});
+    webImages_->Reset();
+    SetWebImageCacheStatus(true, "Clearing cache...");
+}
+
 bool GalleryWindow::PumpRemoteImages() noexcept {
     if (!context_.remoteImages) {
         return false;
     }
+
     const bool pending = context_.remoteImages->Pump();
-    if (widgets_.remoteImage && widgets_.remoteImageStatus) {
-        StringView caption;
-        if (widgets_.remoteImage->ShouldShowLoadingIndicator()) {
-            caption = "Loading...";
-        } else if (widgets_.remoteImage->State() == image::RemoteImageState::Failed) {
-            caption = ErrorCodeName(widgets_.remoteImage->Error());
-        }
-        if (caption != remoteCaption_ &&
-            context_.text.SetText(*widgets_.remoteImageStatus, caption, NormalFont)) {
-            remoteCaption_ = caption;
+    if (clearingCache_) {
+        auto cleared = context_.remoteImages->PollClearCache();
+        if (!cleared) {
+            SetWebImageCacheStatus(false, ErrorCodeName(cleared.Error()));
+        } else if (cleared.Value()) {
+            SetWebImageCacheStatus(false, "Cache cleared");
         }
     }
-    return pending;
+
+    const bool batchPending = webImages_->Pump();
+    const auto& sample = widgets_.webImage;
+    StringView caption = cacheMessage_;
+    if (caption.IsEmpty()) {
+        if (sample.image->ShouldShowLoadingIndicator()) {
+            caption = "Loading...";
+        } else if (sample.image->State() == image::RemoteImageState::Failed) {
+            caption = ErrorCodeName(sample.image->Error());
+        }
+    }
+    if (caption != remoteCaption_ && context_.text.SetText(*sample.status, caption, NormalFont)) {
+        remoteCaption_ = caption;
+    }
+    return pending || batchPending || clearingCache_;
 }
 
 const WidgetsPage& GalleryWindow::WidgetsSamples() const noexcept {
@@ -287,7 +336,7 @@ Result<void> GalleryWindow::AddTab(DockManager& area, StringView id,
     return area.OpenTab(id);
 }
 
-Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
+Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> catalog) noexcept {
     if (auto loaded = strings_.Load(); !loaded) {
         return Fail("string table", loaded);
     }
@@ -346,6 +395,28 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create() noexcept {
 
     if (result) {
         result = AddTab(dock, WidgetsTab, widgets_.root);
+    }
+
+    if (result && context_.remoteImages) {
+        widgets_.webImage.load->SetOnClicked(
+            Delegate<void()>::CreateLambda([this]() noexcept { LoadWebImage(); }));
+        widgets_.webImage.url->Editor().SetOnTextCommitted(
+            Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+                [this](StringView, TextCommitReason reason) noexcept {
+                    if (reason == TextCommitReason::Enter) {
+                        LoadWebImage();
+                    }
+                }));
+        widgets_.webImage.clear->SetOnClicked(
+            Delegate<void()>::CreateLambda([this]() noexcept { ClearWebImageCache(); }));
+        auto page = WebImagesPage::Create(
+            context_, catalog,
+            Delegate<void()>::CreateLambda([this]() noexcept { ClearWebImageCache(); }));
+        if (!page) {
+            return Fail("web images page", page);
+        }
+        webImages_ = Move(page.Value());
+        result = AddTab(dock, WebImagesTab, webImages_->Root());
     }
 
     if (result) {

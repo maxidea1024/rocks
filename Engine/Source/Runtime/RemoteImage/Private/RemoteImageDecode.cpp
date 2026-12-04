@@ -69,12 +69,60 @@ uint8 Sample(const uint8* pixel, usize index, usize bytes) noexcept {
     return static_cast<uint8>((LoadLittleEndian<uint16>(pixel + index * bytes) + 128u) / 257u);
 }
 
+Result<void> MakeThumbnail(uint32 limit, RemoteImagePixels& output) noexcept {
+    const uint32 longest = output.width > output.height ? output.width : output.height;
+    if (!limit || longest <= limit) {
+        return Result<void>::Success();
+    }
+    const uint32 scaledWidth = static_cast<uint32>(uint64{output.width} * limit / longest);
+    const uint32 scaledHeight = static_cast<uint32>(uint64{output.height} * limit / longest);
+    const uint32 width = scaledWidth ? scaledWidth : 1;
+    const uint32 height = scaledHeight ? scaledHeight : 1;
+    Array<uint8> pixels(*output.budget);
+    if (auto sized = pixels.TryResize(static_cast<usize>(width) * height * 4); !sized) {
+        output.budgetDenied = sized.Error() == ErrorCode::CapacityExceeded;
+        return sized;
+    }
+    for (uint32 y = 0; y < height; ++y) {
+        const uint32 top = static_cast<uint32>(uint64{y} * output.height / height);
+        const uint32 bottom = static_cast<uint32>(uint64{y + 1} * output.height / height);
+        for (uint32 x = 0; x < width; ++x) {
+            const uint32 left = static_cast<uint32>(uint64{x} * output.width / width);
+            const uint32 right = static_cast<uint32>(uint64{x + 1} * output.width / width);
+            uint64 sum[4]{};
+            for (uint32 sourceY = top; sourceY < bottom; ++sourceY) {
+                for (uint32 sourceX = left; sourceX < right; ++sourceX) {
+                    const auto* source = output.rgba.Data() +
+                                         (static_cast<usize>(sourceY) * output.width + sourceX) * 4;
+                    sum[3] += source[3];
+                    for (usize channel = 0; channel < 3; ++channel) {
+                        sum[channel] += uint64{source[channel]} * source[3];
+                    }
+                }
+            }
+            auto* target = pixels.Data() + (static_cast<usize>(y) * width + x) * 4;
+            const uint64 count = uint64{bottom - top} * (right - left);
+            target[3] = static_cast<uint8>((sum[3] + count / 2) / count);
+            for (usize channel = 0; channel < 3; ++channel) {
+                target[channel] =
+                    sum[3] ? static_cast<uint8>((sum[channel] + sum[3] / 2) / sum[3]) : 0;
+            }
+        }
+    }
+    output.rgba = Move(pixels);
+    output.width = width;
+    output.height = height;
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> DecodeRemoteImage(const RemoteImageOptions& options,
                                RemoteImagePixels& output) noexcept {
     const auto encoded = output.encoded.View();
     output.budgetDenied = false;
+    output.rgba.Empty();
+    output.width = output.height = 0;
     if (encoded.Size() < 2) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -131,6 +179,9 @@ Result<void> DecodeRemoteImage(const RemoteImageOptions& options,
 
     output.width = source.width;
     output.height = source.height;
+    if (auto scaled = MakeThumbnail(options.maxOutputDimension, output); !scaled) {
+        return scaled;
+    }
     output.encoded.Empty();
     return Result<void>::Success();
 }

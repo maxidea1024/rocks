@@ -242,15 +242,7 @@ BuildMainMenu(GalleryContext& context, Application& app, CommandSet& definitions
                      })});
                 // 탭 항목은 그 탭을 앞으로 가져온다(라디오 — 지금 앞에 있는 탭).
                 menu.BeginSection("Tabs");
-                constexpr StringView Tabs[] = {
-                    GalleryWindow::ColorsTab,   GalleryWindow::TextTab,
-                    GalleryWindow::WidgetsTab,  GalleryWindow::LayoutTab,
-                    GalleryWindow::BehaviorTab, GalleryWindow::EffectsTab,
-                    GalleryWindow::IconsTab,    GalleryWindow::DragDropTab,
-                    GalleryWindow::ChartsTab,   GalleryWindow::EditorPartsTab,
-                    GalleryWindow::OutlinerTab, GalleryWindow::ContentBrowserTab,
-                    GalleryWindow::OutputLogTab};
-                for (StringView id : Tabs) {
+                for (StringView id : GalleryWindow::TopLevelTabs) {
                     menu.AddEntry(id,
                                   {.execute = Delegate<void()>::CreateLambda(
                                        [activate, id]() noexcept { (void)activate->OpenTab(id); }),

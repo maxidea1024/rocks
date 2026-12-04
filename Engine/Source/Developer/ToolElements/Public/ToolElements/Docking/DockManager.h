@@ -25,6 +25,12 @@ enum class DockRole : uint8 {
     Document
 };
 
+// Fixed는 탭 선택과 닫기를 유지하고 드래그와 창 사이의 탭 이동을 막는다.
+enum class DockTabMode : uint8 {
+    Dockable,
+    Fixed
+};
+
 struct DockTab {
     StringView id;
     SharedPtr<Element> header;
@@ -64,7 +70,8 @@ class ROCKS_TOOLELEMENTS_API DockManager final : public Element {
     ROCKS_UI_ELEMENT(DockManager, Element)
 
 public:
-    explicit DockManager(Allocator& allocator) noexcept;
+    explicit DockManager(Allocator& allocator,
+                         DockTabMode tabMode = DockTabMode::Dockable) noexcept;
     ~DockManager() noexcept override;
 
     Result<void> RegisterTab(const DockTab& tab) noexcept;
@@ -185,6 +192,7 @@ private:
     void EndDrag() noexcept;
 
     Allocator& allocator_;
+    const DockTabMode tabMode_;
     DockTabStyle tabStyle_ = DefaultDockTabStyle();
     Array<Tab> tabs_;
     SlotArray<Node> nodes_;

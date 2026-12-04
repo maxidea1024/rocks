@@ -57,6 +57,41 @@ TEST(ToolElements_DockTabCloseButtonFollowsSelectionAndPointer) {
     app.SetRoot({});
 }
 
+TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
+    SystemAllocator allocator;
+    auto dialog = SharedPtr<DockManager>::TryMake(allocator, allocator, DockTabMode::Fixed);
+    REQUIRE(dialog);
+    DockManager workspace(allocator);
+    auto add = [&](DockManager& area, StringView id) {
+        auto header = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!header || !body) {
+            return false;
+        }
+        header.Value()->SetDesiredSize({80, 16});
+        return area.RegisterTab({id, header.Value(), body.Value()}) && area.OpenTab(id);
+    };
+    REQUIRE(add(*dialog.Value(), "General"));
+    REQUIRE(add(*dialog.Value(), "Input"));
+    REQUIRE(add(workspace, "Inspector"));
+    REQUIRE(dialog.Value()->ActivateTab("Input"));
+
+    Application app(allocator);
+    app.SetRoot(dialog.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({400, 240}, {}), 1));
+    const auto& bounds = dialog.Value()->TabHeader("General")->GetGeometry();
+    const Vec2 point = bounds.render.Apply(bounds.size * 0.5f);
+    REQUIRE(app.RoutePointer({PointerEventType::Down, point}));
+    CHECK(dialog.Value()->IsActive("General"));
+    CHECK(!app.HasAnyPointerCapture());
+    CHECK(dialog.Value()->AcceptDrop(workspace, "Inspector", point).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(workspace.TransferTabTo("Inspector", *dialog.Value()).Error() == ErrorCode::Unsupported);
+    CHECK(dialog.Value()->TransferTabTo("General", workspace).Error() == ErrorCode::Unsupported);
+    CHECK(workspace.IsOpen("Inspector"));
+    CHECK(dialog.Value()->IsOpen("General"));
+}
+
 TEST(ToolElements_DockTransferAndRestorePreserveOpenTabs) {
     SystemAllocator allocator;
     DockManager main(allocator);

@@ -12,9 +12,9 @@ DockManager::Tab::Tab(Allocator& allocator) noexcept
     : id(allocator), displayName(allocator), group(allocator) {
 }
 
-DockManager::DockManager(Allocator& allocator) noexcept
-    : Element(allocator), allocator_(allocator), tabs_(allocator), nodes_(allocator),
-      visible_(allocator) {
+DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
+    : Element(allocator), allocator_(allocator), tabMode_(tabMode), tabs_(allocator),
+      nodes_(allocator), visible_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -461,6 +461,9 @@ void DockManager::SetOnExternalDrop(Delegate<void(StringView, Vec2)>&& callback)
 
 Result<void> DockManager::TransferTabTo(StringView id, DockManager& destination,
                                         StringView relativeTo, DockSide side) noexcept {
+    if (tabMode_ == DockTabMode::Fixed || destination.tabMode_ == DockTabMode::Fixed) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
     if (spawning_ || destination.spawning_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }

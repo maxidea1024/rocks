@@ -2354,6 +2354,17 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
             return false;
         }
 
+        const auto tab = Center(dock.Value()->TabHeader("Project Settings"));
+        const Vec2 outside{-40, 80};
+        FloatingTabPreview preview{};
+        if (!tab || !app.RoutePointer({PointerEventType::Down, *tab}) ||
+            app.HasAnyPointerCapture() || !app.RoutePointer({PointerEventType::Move, outside}) ||
+            dock.Value()->GetFloatingPreview(preview) ||
+            !app.RoutePointer({PointerEventType::Up, outside}) ||
+            !dock.Value()->IsActive("Project Settings")) {
+            return false;
+        }
+
         settingsView = FindActive<ProjectSettingsView>(*dock.Value());
         if (!settingsView || settingsView->SelectedSection() != 1 ||
             !FindLabel(*settingsView, "Default GameMode") ||
@@ -2992,13 +3003,7 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return LayoutFailed;
     }
 
-    constexpr StringView tabs[] = {
-        GalleryWindow::ColorsTab,      GalleryWindow::TextTab,     GalleryWindow::WidgetsTab,
-        GalleryWindow::LayoutTab,      GalleryWindow::BehaviorTab, GalleryWindow::EffectsTab,
-        GalleryWindow::IconsTab,       GalleryWindow::DragDropTab, GalleryWindow::ChartsTab,
-        GalleryWindow::EditorPartsTab, GalleryWindow::OutlinerTab, GalleryWindow::ContentBrowserTab,
-        GalleryWindow::OutputLogTab};
-    for (StringView id : tabs) {
+    for (StringView id : GalleryWindow::TopLevelTabs) {
         if (!area->OpenTab(id) || !app.UpdatePaintCache(viewport, 1)) {
             return TabHeaderMissing;
         }

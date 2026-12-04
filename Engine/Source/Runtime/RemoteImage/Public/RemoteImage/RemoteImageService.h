@@ -43,6 +43,8 @@ public:
 
     RemoteImageState State() const noexcept;
     ErrorCode Error() const noexcept;
+    // 전송에 쓰는 인코딩된 URL이다. 빈 핸들은 빈 뷰를 반환한다. 수명은 핸들과 같다.
+    StringView Url() const noexcept;
     uint32 Width() const noexcept;
     uint32 Height() const noexcept;
     Span<const uint8> Pixels() const noexcept;
@@ -76,6 +78,9 @@ struct RemoteImageOptions {
     uint32 maxTransfers = 4;
     uint32 decodeWorkers = 2;
     uint32 maxDimension = 4096;
+    // 표시용 축소의 긴 변 상한이다. 0이면 원본 크기를 유지하고, 확대하지 않는다.
+    // 워커에서 알파를 고려한 영역 평균으로 축소하며 원본 디코드 제한은 별도로 적용한다.
+    uint32 maxOutputDimension = 0;
     usize maxEncodedBytes = 8 * 1024 * 1024;
     uint64 maxPixelBytes = 32 * 1024 * 1024;
     uint64 decodeBudgetBytes = 128 * 1024 * 1024;
@@ -94,6 +99,12 @@ public:
 
     Result<void> Initialize(RemoteImageOptions options = {}) noexcept;
     Result<RemoteImageHandle> Request(StringView url) noexcept;
+    // 소유 스레드에서 삭제를 시작한다. 이미 받은 Ready 핸들의 픽셀은 유효하다.
+    // 진행 중인 핸들은 Cancelled로 끝나며, 삭제 중 Request와 중복 시작은 Busy다.
+    Result<void> BeginClearCache() noexcept;
+    // 시작 전에는 NotReady다. Pump가 이전 디코딩과 HTTP 캐시 삭제를 마치면
+    // true 또는 삭제 오류를 반환하며, 다음 삭제까지 그 결과를 유지한다.
+    Result<bool> PollClearCache() const noexcept;
     // 취소된 요청까지 계속 수거해야 하면 true다. 캐시된 Ready 핸들만 남으면 false다.
     bool Pump() noexcept;
     void Shutdown() noexcept;

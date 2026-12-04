@@ -8,6 +8,9 @@ namespace Rocks.ToolTests;
 
 internal static partial class RemoteImageTests
 {
+    private const string RawImagePath = "/Orion and Earth/thumb%2F1.jpg?q=full size&v=a+b";
+    private const string EscapedImagePath = "/Orion%20and%20Earth/thumb%2F1.jpg?q=full%20size&v=a+b";
+
     // 한 픽셀짜리 독립 기준 이미지. PNG는 RGBA8(200,101,33,129) 및 GA16(0x4444,0x8888),
     // baseline JPEG는 중립 회색(128) DC 블록과 EOB만 가진 단일 성분 이미지다.
     private static readonly byte[] RgbaPng = Convert.FromBase64String(
@@ -15,6 +18,11 @@ internal static partial class RemoteImageTests
 
     private static readonly byte[] GrayAlphaPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAQAAADljNBBAAAADUlEQVR4nGNwcenoAAADeQGZZv+8EwAAAABJRU5ErkJggg==");
+
+    // 4x2 RGBA: 왼쪽은 빨강과 완전 투명 파랑, 오른쪽은 불투명 초록이다.
+    // 2x1 축소가 종횡비와 알파 가중 평균을 모두 유지하는지 확인한다.
+    private static readonly byte[] ThumbnailPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEUlEQVR4nGP4z8AAQzCIKgAA5D0N89nGcoUAAAAASUVORK5CYII=");
 
     private static readonly byte[] GrayJpeg = Convert.FromBase64String(
         "/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwA//9k=");
@@ -37,16 +45,21 @@ internal static partial class RemoteImageTests
         }
 
         foreach (string scenario in new[] { "shared-cache", "no-store", "out-of-order", "http-error", "corrupt",
-                                            "shutdown", "bounded-entries", "encoded-limit", "pixel-limit",
-                                            "ui-share", "ui-replace", "ui-failure", "ui-upload-budget", "decode-budget",
+                                            "shutdown", "bounded-entries", "encoded-limit", "pixel-limit", "thumbnail",
+                                            "ui-share", "ui-replace", "ui-failure", "ui-corrupt", "ui-upload-budget", "decode-budget",
                                             "ui-reload-disk", "ui-reload-304", "ui-reload-changed", "ui-reload-failure",
                                             "ui-reload-budget", "ui-reload-shared-budget", "ui-reload-device-loss",
-                                            "ui-reload-interrupt", "ui-reload-slow" })
+                                            "ui-reload-interrupt", "ui-reload-slow", "ui-clear", "ui-reveal" })
         {
             suite.Add("Native.RemoteImage." + scenario, () => RunAsync(scenario, options, environment, executable));
         }
 
         RegisterDiskTests(suite, options, environment, executable);
+        if (options.Programs.TryGetValue("UiDemo", out string? uiDemo))
+        {
+            suite.Add("Native.RemoteImage.gallery", () => RunGalleryAsync(environment, Path.GetFullPath(uiDemo, options.Root)));
+            suite.Add("Native.RemoteImage.gallery-priority", () => RunPriorityGalleryAsync(environment, Path.GetFullPath(uiDemo, options.Root)));
+        }
     }
 
     private static async Task RunAsync(string scenario, Options options, IReadOnlyDictionary<string, string?> environment,
@@ -65,6 +78,11 @@ internal static partial class RemoteImageTests
         {
             string probe = scenario.StartsWith("ui-", StringComparison.Ordinal) ? "ui-remote-image" : "remote-image";
             string[] arguments = ["--process-probe", probe, scenario, origin + "/first", origin + "/second", origin + "/release"];
+            if (scenario == "shared-cache")
+            {
+                arguments[3] = origin + RawImagePath;
+                arguments[4] = origin + EscapedImagePath;
+            }
             if (cache is not null)
             {
                 arguments = [.. arguments, cache.Root];
@@ -83,7 +101,8 @@ internal static partial class RemoteImageTests
         int first = scenario switch
         {
             "ui-reload-interrupt" => 3,
-            "http-error" or "corrupt" or "no-store" or "bounded-entries" or "decode-budget"
+            "ui-clear" => 2,
+            "http-error" or "corrupt" or "ui-corrupt" or "no-store" or "bounded-entries" or "decode-budget"
                 or "ui-reload-304" or "ui-reload-changed" or "ui-reload-failure" or "ui-reload-budget"
                 or "ui-reload-shared-budget" or "ui-reload-device-loss" => 2,
             _ => 1
@@ -91,8 +110,15 @@ internal static partial class RemoteImageTests
         int second = scenario is "out-of-order" or "shutdown" or "bounded-entries" or "ui-replace" or "ui-failure"
             or "ui-upload-budget" or "decode-budget" or "ui-reload-disk" or "ui-reload-interrupt" ? 1 : 0;
         int release = scenario is "out-of-order" or "ui-replace" or "ui-reload-slow" ? 1 : 0;
-        Verify.Equal(first, server.Count("/first"), "HTTP requests for first image");
-        Verify.Equal(second, server.Count("/second"), "HTTP requests for second image");
+        Verify.Equal(first, server.Count(scenario == "shared-cache" ? EscapedImagePath : "/first"), "HTTP requests for first image");
+        if (scenario == "ui-clear")
+        {
+            Verify.That(server.Count("/second") <= 1, "cancelled image must not be retried");
+        }
+        else
+        {
+            Verify.Equal(second, server.Count("/second"), "HTTP requests for second image");
+        }
         Verify.Equal(release, server.Count("/release"), "HTTP requests releasing delayed image");
     }
 
@@ -110,7 +136,7 @@ internal static partial class RemoteImageTests
         private async Task<LoopbackReply> RespondAsync(string path, IReadOnlyDictionary<string, string> requestHeaders,
             CancellationToken stop)
         {
-            Verify.That(path is "/first" or "/second" or "/release" or DiskPath, "unexpected image URL " + path);
+            Verify.That(path is "/first" or "/second" or "/release" or DiskPath or EscapedImagePath, "unexpected image URL " + path);
             int ordinal = counts.AddOrUpdate(path, 1, (_, count) => count + 1);
             if (path == "/first")
             {
@@ -159,11 +185,15 @@ internal static partial class RemoteImageTests
 
         private (string Status, string Type, byte[] Body) Response(string path, int ordinal)
         {
+            if (scenario == "thumbnail")
+            {
+                return ("200 OK", "image/png", ThumbnailPng);
+            }
             if (scenario == "decode-budget")
             {
                 return ("200 OK", "image/png", TransparentPng);
             }
-            if (path == "/second" || (ordinal > 1 && scenario is "http-error" or "corrupt"))
+            if (path == "/second" || (ordinal > 1 && scenario is "http-error" or "corrupt" or "ui-corrupt"))
             {
                 return ("200 OK", "image/jpeg", GrayJpeg);
             }
@@ -176,7 +206,7 @@ internal static partial class RemoteImageTests
                 // 디코딩 가능한 본문도 HTTP 오류를 성공 이미지로 바꿀 수 없다.
                 return ("404 Not Found", "image/png", RgbaPng);
             }
-            if (scenario == "corrupt")
+            if (scenario is "corrupt" or "ui-corrupt")
             {
                 return ("200 OK", "image/png", RgbaPng[..16]);
             }

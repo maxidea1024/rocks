@@ -40,8 +40,8 @@ void RemoteImagePresenter::ResetViews(ErrorCode error) noexcept {
     pending_.Clear();
 }
 
-Result<SharedPtr<RemoteTexture>> RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source,
-                                                                    StringView url) noexcept {
+Result<SharedPtr<RemoteTexture>>
+RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
     for (usize i = 0; i < textures_.Size();) {
         auto texture = textures_[i].Lock();
         if (!texture) {
@@ -60,7 +60,7 @@ Result<SharedPtr<RemoteTexture>> RemoteImagePresenter::FindOrCreate(const Remote
         return made;
     }
 
-    if (auto saved = made.Value()->url.TryAssign(url); !saved) {
+    if (auto saved = made.Value()->url.TryAssign(source.Url()); !saved) {
         return Result<SharedPtr<RemoteTexture>>::Failure(saved.Error());
     }
 
@@ -111,7 +111,7 @@ Result<void> RemoteImagePresenter::SetUrl(const SharedPtr<RemoteImageView>& view
         return fail(source.Error());
     }
 
-    auto found = FindOrCreate(source.Value(), url);
+    auto found = FindOrCreate(source.Value());
     if (!found) {
         return fail(found.Error());
     }
@@ -136,11 +136,24 @@ Result<void> RemoteImagePresenter::SetUrl(const SharedPtr<RemoteImageView>& view
         view->SetPresentation(RemoteImageState::Ready, found.Value(), found.Value());
     } else {
         const auto& shown = view->displayed_;
-        const bool retain = shown && &shown->presenter == this && shown->url.View() == url;
+        const bool retain =
+            shown && &shown->presenter == this && shown->url.View() == texture.url.View();
         view->SetPresentation(RemoteImageState::Loading, found.Value(),
                               retain ? shown : SharedPtr<RemoteTexture>{});
     }
     return Result<void>::Success();
+}
+
+Result<void> RemoteImagePresenter::BeginClearCache() noexcept {
+    auto started = service_.BeginClearCache();
+    if (started) {
+        ResetViews(ErrorCode::None);
+    }
+    return started;
+}
+
+Result<bool> RemoteImagePresenter::PollClearCache() const noexcept {
+    return service_.PollClearCache();
 }
 
 bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
@@ -249,7 +262,24 @@ bool RemoteImagePresenter::Pump() noexcept {
         }
     }
     (void)pending_.TryResize(retained);
-    return servicePending || !pending_.IsEmpty();
+    // 마지막 다운로드 뒤에도 페이드가 끝날 때까지 프레임을 예약한다. 약한 참조만
+    // 순회하므로 화면에서 없어진 뷰나 취소한 요청의 애니메이션은 붙잡지 않는다.
+    const double now = Now();
+    bool animating = false;
+    for (usize index = 0; index < textures_.Size();) {
+        const auto texture = textures_[index].Lock();
+        if (!texture) {
+            (void)textures_.TryRemoveAtSwap(index);
+            continue;
+        }
+        for (const auto& observer : texture->views) {
+            if (const auto view = observer.Lock(); view && view->request_ == texture) {
+                animating |= view->AdvancePresentation(now);
+            }
+        }
+        ++index;
+    }
+    return servicePending || !pending_.IsEmpty() || animating;
 }
 
 } // namespace rocks::ui

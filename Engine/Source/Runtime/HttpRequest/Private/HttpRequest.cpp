@@ -2,7 +2,16 @@
 
 #include "HttpSyntax.h"
 
+#include <Core/Text/Uri.h>
+
 namespace rocks::http {
+namespace {
+
+bool NeedsUrlEscape(uint8 byte) noexcept {
+    return byte == ' ' || byte >= 0x80;
+}
+
+} // namespace
 
 HttpRequest::HttpRequest(Allocator& allocator, HttpRequestLimits limits) noexcept
     : allocator_(allocator), limits_(limits), url_(allocator), method_(allocator), body_(allocator),
@@ -26,14 +35,49 @@ Result<void> HttpRequest::TrySetUrl(StringView url) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (char byte : url) {
-        const uint8 value = static_cast<uint8>(byte);
-        if (value <= 0x20 || value == 0x7f) {
+    // authority 뒤에서만 표시용 문자를 이스케이프한다. 구분자와 이미 인코딩된 %HH는 보존한다.
+    usize suffix = https ? 8 : 7;
+    while (suffix < length && url.Data()[suffix] != '/' && url.Data()[suffix] != '?' &&
+           url.Data()[suffix] != '#') {
+        ++suffix;
+    }
+    usize wireLength = length;
+    for (usize i = 0; i < length; ++i) {
+        const uint8 value = static_cast<uint8>(url.Data()[i]);
+        if (value < 0x20 || value == 0x7f || (value == ' ' && i < suffix)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+        if (i >= suffix && NeedsUrlEscape(value)) {
+            if (limits_.maxUrlBytes - wireLength < 2) {
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+            wireLength += 2;
+        }
     }
-
-    return url_.TryAssign(url);
+    if (wireLength == length) {
+        return url_.TryAssign(url);
+    }
+    if (auto valid = url.ValidateUtf8(); !valid) {
+        return valid;
+    }
+    Array<char> wire(allocator_);
+    auto bytes = wire.TryAppendUninitialized(wireLength);
+    if (!bytes) {
+        return Result<void>::Failure(bytes.Error());
+    }
+    usize offset = 0;
+    for (usize i = 0; i < length; ++i) {
+        if (i >= suffix && NeedsUrlEscape(static_cast<uint8>(url.Data()[i]))) {
+            auto encoded = TryPercentEncode(url.SliceBytes(i, 1), bytes.Value().Slice(offset, 3));
+            if (!encoded) {
+                return Result<void>::Failure(encoded.Error());
+            }
+            offset += encoded.Value();
+        } else {
+            bytes.Value()[offset++] = url.Data()[i];
+        }
+    }
+    return url_.TryAssign({wire.Data(), wire.Size()});
 }
 
 Result<void> HttpRequest::TrySetMethod(StringView method) noexcept {

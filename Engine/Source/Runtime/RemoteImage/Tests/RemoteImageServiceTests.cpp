@@ -51,11 +51,11 @@ bool Failed(const RemoteImageHandle& handle) noexcept {
            handle.Pixels().IsEmpty() && handle.Width() == 0 && handle.Height() == 0;
 }
 
-int SharedAndCached(RemoteImageService& service, StringView url) noexcept {
-    auto first = service.Request(url);
-    auto second = service.Request(url);
+int SharedAndCached(RemoteImageService& service, StringView raw, StringView wire) noexcept {
+    auto first = service.Request(raw);
+    auto second = service.Request(wire);
     if (!first || !second || first.Value().State() != RemoteImageState::Loading ||
-        second.Value().State() != RemoteImageState::Loading) {
+        first.Value() != second.Value() || first.Value().Url() != wire) {
         return 10;
     }
 
@@ -65,7 +65,7 @@ int SharedAndCached(RemoteImageService& service, StringView url) noexcept {
     }
 
     second.Value() = {};
-    auto warm = service.Request(url);
+    auto warm = service.Request(raw);
     return warm && Shows(warm.Value(), RgbaPng) ? 0 : 12;
 }
 
@@ -203,11 +203,20 @@ int DiskLoad(RemoteImageService& service, StringView url, StringView expected) n
     if (!image || !WaitForResult(service, image.Value())) {
         return 80;
     }
-    const bool correct = expected == "failed"
-                             ? Failed(image.Value())
-                             : Shows(image.Value(), expected == "rgba" ? RgbaPng : GrayAlphaPng);
+    const bool clear = expected == "clear";
+    const bool correct =
+        expected == "failed"
+            ? Failed(image.Value())
+            : Shows(image.Value(), expected == "rgba" || clear ? RgbaPng : GrayAlphaPng);
     if (!correct) {
         return 81;
+    }
+    if (clear) {
+        if (service.PollClearCache().Error() != ErrorCode::NotReady || !service.BeginClearCache() ||
+            service.Request(url).Error() != ErrorCode::Busy ||
+            service.BeginClearCache().Error() != ErrorCode::Busy) {
+            return 83;
+        }
     }
 
     // 비동기 쓰기까지 완료한 뒤 프로세스를 끝낸다. 다음 프로세스는 같은 디렉터리만 받는다.
@@ -218,6 +227,12 @@ int DiskLoad(RemoteImageService& service, StringView url, StringView expected) n
             return 82;
         }
         platform::SleepFor(1);
+    }
+    if (clear) {
+        const auto cleared = service.PollClearCache();
+        if (!cleared || !cleared.Value() || !Shows(image.Value(), RgbaPng)) {
+            return 84;
+        }
     }
     return 0;
 }
@@ -233,6 +248,8 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
     if (scenario == "disk") {
         options.cacheDirectory = argv[5];
         options.maxDiskBytes = 1024 * 1024;
+    } else if (scenario == "thumbnail") {
+        options.maxOutputDimension = 2;
     } else if (scenario == "decode-budget") {
         options.decodeBudgetBytes = 640 * 1024;
     } else if (scenario == "bounded-entries") {
@@ -251,11 +268,26 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
     if (scenario == "disk") {
         return DiskLoad(service, argv[4], argv[6]);
     }
+    if (scenario == "thumbnail") {
+        auto image = service.Request(argv[4]);
+        if (!image || !WaitForResult(service, image.Value()) ||
+            image.Value().State() != RemoteImageState::Ready || image.Value().Width() != 2 ||
+            image.Value().Height() != 1 || image.Value().Pixels().Size() != 8) {
+            return 100;
+        }
+        const uint8 expected[] = {255, 0, 0, 128, 0, 255, 0, 255};
+        for (usize channel = 0; channel < sizeof(expected); ++channel) {
+            if (image.Value().Pixels()[channel] != expected[channel]) {
+                return 101;
+            }
+        }
+        return 0;
+    }
     if (scenario == "decode-budget") {
         return DecodeBudget(service, argv + 4);
     }
     if (scenario == "shared-cache") {
-        return SharedAndCached(service, argv[4]);
+        return SharedAndCached(service, argv[4], argv[5]);
     }
     if (scenario == "no-store") {
         return NoStore(service, argv[4]);

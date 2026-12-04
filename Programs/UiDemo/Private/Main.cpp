@@ -18,6 +18,7 @@
 #include "LineSelfTest.h"
 #include "SurfaceSelfTest.h"
 #include "RemoteImageSelfTest.h"
+#include "WebImagesGalleryTest.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
@@ -86,9 +87,14 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool surfaceTest = false;
     bool inlineLane = false;
     bool frameStats = false;
+    bool webImagesPriorityTest = false;
     StringView startTab;
     StringView webImageTestUrl;
+    StringView webImagesGalleryTestUrl;
     for (StringView argument : context.Arguments()) {
+        if (argument == "--web-images-priority-test") {
+            webImagesPriorityTest = true;
+        }
         if (argument == "--surface-test") {
             surfaceTest = true;
         }
@@ -99,6 +105,16 @@ int Run(launch::ApplicationContext& context) noexcept {
                 argument.SliceBytes(webImageTestArgument.ByteCount(),
                                     argument.ByteCount() - webImageTestArgument.ByteCount());
             if (webImageTestUrl.IsEmpty()) {
+                return 2;
+            }
+        }
+
+        constexpr StringView webImagesGalleryTestArgument = "--web-images-gallery-test=";
+        if (argument.StartsWith(webImagesGalleryTestArgument)) {
+            webImagesGalleryTestUrl = argument.SliceBytes(
+                webImagesGalleryTestArgument.ByteCount(),
+                argument.ByteCount() - webImagesGalleryTestArgument.ByteCount());
+            if (webImagesGalleryTestUrl.IsEmpty()) {
                 return 2;
             }
         }
@@ -161,7 +177,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     };
 
-    if (!snapshot && !selfTest && !surfaceTest && webImageTestUrl.IsEmpty()) {
+    const bool offscreen = snapshot || selfTest || surfaceTest || !webImageTestUrl.IsEmpty() ||
+                           !webImagesGalleryTestUrl.IsEmpty();
+    if (!offscreen) {
         (void)platform::EnableHighDpiAwareness();
     }
 
@@ -171,9 +189,7 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
-    auto created = graphics::CreateD3D11Device(
-        allocator,
-        {.preferSoftware = snapshot || selfTest || surfaceTest || !webImageTestUrl.IsEmpty()});
+    auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
     if (!created) {
         return 1;
     }
@@ -265,6 +281,11 @@ int Run(launch::ApplicationContext& context) noexcept {
             Log::Error(LogUiDemo, "The demo folder icons could not be rendered");
             return 11;
         }
+        if (!icons.Resolve(VectorImageKey::FromPath("Common/Image"), 38, 38) ||
+            !icons.Resolve(VectorImageKey::FromPath("Common/BrokenImage"), 38, 38)) {
+            Log::Error(LogUiDemo, "The web image placeholder icons could not be rendered");
+            return 11;
+        }
     }
 
     // 색 선택기 테마·최근 색이다(Docs/Design/UiToolkit 25.7절). 저장은 창을 열 때 켠다(자체
@@ -275,6 +296,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     image::RemoteImageService remoteService(allocator);
     image::RemoteImageOptions remoteOptions;
     remoteOptions.cacheDirectory = "Saved/UiDemo/Cache/WebImages";
+    remoteOptions.maxOutputDimension = 256;
     const auto remoteReady = remoteService.Initialize(remoteOptions);
     RemoteImagePresenter remoteImages(allocator, remoteService, renderer);
     if (!remoteReady) {
@@ -282,13 +304,35 @@ int Run(launch::ApplicationContext& context) noexcept {
                      ErrorCodeName(remoteReady.Error()));
     }
 
+    gallery::WebImagesGalleryTestCatalog fixture(allocator);
+    if (!webImagesGalleryTestUrl.IsEmpty() && !fixture.Initialize(webImagesGalleryTestUrl)) {
+        return 2;
+    }
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
                                    logBuffer.Value(), config, &remoteImages);
-    auto area = gallery.Create();
+    auto area =
+        webImagesGalleryTestUrl.IsEmpty() ? gallery.Create() : gallery.Create(fixture.Samples());
     if (!area) {
         return 6;
     }
 
+    if (!webImagesGalleryTestUrl.IsEmpty()) {
+        const auto verified =
+            webImagesPriorityTest
+                ? gallery::VerifyWebImagesPriority(gallery, area.Value(), webImagesGalleryTestUrl)
+                : gallery::VerifyWebImagesGallery(gallery, webImagesGalleryTestUrl);
+        if (!verified) {
+            return 1;
+        }
+        if (snapshot) {
+            constexpr StringView tab[] = {gallery::GalleryWindow::WebImagesTab};
+            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tab,
+                                           GalleryWidth, snapshotHeight)
+                       ? 0
+                       : 7;
+        }
+        return 0;
+    }
     if (selfTest) {
         return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
     }
@@ -309,15 +353,8 @@ int Run(launch::ApplicationContext& context) noexcept {
                 (void)browser->AssetView()->SetItemSelection(mesh, true);
             }
         }
-        const StringView tabs[] = {
-            gallery::GalleryWindow::ColorsTab,   gallery::GalleryWindow::TextTab,
-            gallery::GalleryWindow::WidgetsTab,  gallery::GalleryWindow::LayoutTab,
-            gallery::GalleryWindow::BehaviorTab, gallery::GalleryWindow::EffectsTab,
-            gallery::GalleryWindow::IconsTab,    gallery::GalleryWindow::DragDropTab,
-            gallery::GalleryWindow::ChartsTab,   gallery::GalleryWindow::EditorPartsTab,
-            gallery::GalleryWindow::OutlinerTab, gallery::GalleryWindow::ContentBrowserTab,
-            gallery::GalleryWindow::OutputLogTab};
-        return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tabs, GalleryWidth,
+        return gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
+                                       gallery::GalleryWindow::TopLevelTabs, GalleryWidth,
                                        snapshotHeight)
                    ? 0
                    : 7;

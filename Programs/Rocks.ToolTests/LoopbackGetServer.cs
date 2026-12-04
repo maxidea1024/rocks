@@ -37,7 +37,12 @@ internal sealed class LoopbackGetServer(
                 NetworkStream stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, false, leaveOpen: true);
                 string? requestLine = await reader.ReadLineAsync(stop);
-                string[] fields = (requestLine ?? "").Split(' ');
+                // 취소가 연결 직후 도착하면 GET을 쓰기 전에 TCP를 정상적으로 닫을 수 있다.
+                if (requestLine is null)
+                {
+                    return;
+                }
+                string[] fields = requestLine.Split(' ');
                 Verify.That(fields.Length == 3 && fields[0] == "GET" && fields[2] == "HTTP/1.1",
                     "unexpected GET request: " + requestLine);
                 string path = fields[1];
