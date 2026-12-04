@@ -12,8 +12,8 @@
 #include <World/World.h>
 #include <World/ComponentValueChecks.h>
 
-// 이동 컴포넌트 기반·회전·발사체다(Docs/Design/EngineRuntime 26.3–26.5절, D4). 충돌 sweep 없이
-// 움직인다.
+// 회전 이동이다(Docs/Design/EngineRuntime 26.4절, D4). UE처럼 sweep 없이 움직인다(34.2절 —
+// RotatingMovementComponent.cpp:49 bEnableCollision = false, 겹침 갱신만).
 namespace rocks {
 
 Result<void> RotatingMovementComponent::SetRotationRate(const Rotator<double>& rate) noexcept {
@@ -57,7 +57,8 @@ void RotatingMovementComponent::OnTick(const TickContext& context) noexcept {
                         newRotation.RotateVector(pivotTranslation_);
     }
 
-    (void)MoveUpdatedComponent(deltaLocation, newRotation);
+    // UE MoveUpdatedComponent(Δ, 회전, bEnableCollision = false).
+    (void)MoveUpdatedComponent(deltaLocation, newRotation, false, nullptr, TeleportMode::None);
 }
 
 } // namespace rocks

@@ -225,6 +225,32 @@ Result<IrValueId> AssetTexture(LoweringContext& context, Guid asset, uint8 sampl
 // 쓰였으면 V8이다.
 Result<IrValueId> ParameterTexture(LoweringContext& context, Guid parameter, Guid asset,
                                    uint8 samplerType) noexcept {
+    // 함수 인스턴스 override가 기본 텍스처를 덮는다(12.9절 MS6c 2항 — UE 텍스처 파라미터의
+    // GetParameterOverrideValueForCurrentFunction — 노드의 원래 parameterId로 찾는다).
+    {
+        auto overridden = context.FunctionOverride(MaterialParameterType::Texture);
+        if (!overridden) {
+            return Result<IrValueId>::Failure(overridden.Error());
+        }
+
+        // 기본 텍스처와 종류·VT가 다르면 오류다(조용히 다른 종류로 번역하지 않는다).
+        if (overridden.Value() != nullptr && !(overridden.Value()->texture == asset)) {
+            const MaterialTextureFacts* original = context.FindTexture(asset);
+            const MaterialTextureFacts* replaced = context.FindTexture(overridden.Value()->texture);
+            if (original != nullptr && replaced != nullptr &&
+                (original->kind != replaced->kind ||
+                 original->virtualTexture != replaced->virtualTexture)) {
+                return context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                     "Function instance texture override does not match the "
+                                     "parameter texture type")
+                           ? Result<IrValueId>::Success(NoIrValue)
+                           : Result<IrValueId>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            asset = overridden.Value()->texture;
+        }
+    }
+
     const MaterialTextureFacts* facts = context.FindTexture(asset);
     if (facts == nullptr) {
         return AssetTexture(context, asset, samplerType);
@@ -853,6 +879,19 @@ Result<void> LowerParameterSample(LoweringContext& context,
     auto read = ReadSampleSettings(context, settings);
     if (!read || !read.Value()) {
         return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+    }
+
+    // 함수 인스턴스 텍스처 override를 검사 전에 적용한다(12.9절 MS6c 2항 — 종류·VT·sampler 검사가
+    // override 텍스처로 돈다, UE는 인스턴스 에디터·ValidateTextureOverrides가 막는다).
+    {
+        auto overridden = context.FunctionOverride(MaterialParameterType::Texture);
+        if (!overridden) {
+            return Result<void>::Failure(overridden.Error());
+        }
+
+        if (overridden.Value() != nullptr) {
+            settings.texture = overridden.Value()->texture;
+        }
     }
 
     SystemAllocator scratch;

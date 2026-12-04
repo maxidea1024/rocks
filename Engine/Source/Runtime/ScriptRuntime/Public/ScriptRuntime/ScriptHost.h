@@ -11,6 +11,7 @@
 
 namespace rocks {
 
+class FunctionCall;
 class ObjectRegistry;
 class PathTarget;
 struct FieldValue;
@@ -310,6 +311,17 @@ private:
     // 그림 image의 Buf 자식 index를 VM 버퍼로 만든다(null 자식이면 null).
     Result<sparks::VmBuffer*> MaterializeChild(sparks::VmExecution& execution, uint32 image,
                                                uint32 index) noexcept;
+    // layout의 schema 기본값 그림 번호다(처음이면 기본 생성한 struct 값에서 만들어 캐시한다).
+    Result<uint32> DefaultImage(usize layout) noexcept;
+    // 엔진 struct 인자 index에 VM struct 값을 넣는다(모양 대조 → 칸에 멤버 경로 쓰기 — 12절
+    // EI2f5d).
+    sparks::VmFaultKind SetStructArgument(sparks::VmHostCall& call, const Binding& binding,
+                                          FunctionCall& invocation, usize index,
+                                          const sparks::VmBuffer* value) noexcept;
+    // 엔진 struct 반환 칸을 VM struct 버퍼로 만든다(참조 하나). 형식·읽기 실패는 원인 로그 뒤
+    // Failure, 할당 실패는 call.Fail 뒤 null(Success)이다.
+    Result<sparks::VmBuffer*> StructResultBuffer(sparks::VmHostCall& call, const Binding& binding,
+                                                 const FunctionCall& invocation) noexcept;
     // 그림 배열을 sizes(images·slots·children·strings 크기)로 되돌린다(임시 그림을 지운다).
     void TruncateImages(const usize (&sizes)[4]) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).

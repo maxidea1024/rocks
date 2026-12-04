@@ -7,7 +7,8 @@
 #include <World/SceneComponent.h>
 #include <World/World.h>
 
-// PathMoverComponent다(UE UInterpToMovementComponent — Docs/Design/EngineRuntime 26.6절, D4).
+// PathMoverComponent다(UE UInterpToMovementComponent — Docs/Design/EngineRuntime 26.6절 D4, 34.4절
+// CM12 충돌·대기).
 namespace rocks {
 
 namespace {
@@ -20,7 +21,8 @@ Result<void> InvalidPathValue() noexcept {
 
 PathMoverComponent::PathMoverComponent(Allocator& allocator) noexcept
     : MovementComponent(allocator), pathReversed(allocator), pathStopped(allocator),
-      pathReset(allocator), controlPoints_(allocator), segments_(allocator) {
+      pathReset(allocator), pathWaitBegan(allocator), pathWaitEnded(allocator),
+      controlPoints_(allocator), segments_(allocator) {
 }
 
 Result<void> PathMoverComponent::AddControlPoint(const Vec3d& position,
@@ -61,6 +63,15 @@ Result<void> PathMoverComponent::SetBehaviour(PathMoverBehaviour behaviour) noex
     return Result<void>::Success();
 }
 
+Result<void> PathMoverComponent::SetTeleportType(TeleportMode mode) noexcept {
+    if (static_cast<uint8>(mode) > static_cast<uint8>(TeleportMode::ResetPhysics)) {
+        return InvalidPathValue();
+    }
+
+    teleportType_ = mode;
+    return Result<void>::Success();
+}
+
 Result<void> PathMoverComponent::SetSpeedMultiplier(float multiplier) noexcept {
     if (!math::IsFinite(multiplier)) {
         return InvalidPathValue();
@@ -90,41 +101,126 @@ Result<void> PathMoverComponent::SetMaxSimulationIterations(int32 iterations) no
 }
 
 void PathMoverComponent::RestartMovement(float initialDirection) noexcept {
-    // UE RestartMovement(:575).
+    // UE RestartMovement(:575). 대기도 푼다(UE는 남긴다 — 34.10절).
     currentDirection_ = initialDirection;
     currentTime_ = 0.0f;
     stopped_ = false;
+    waiting_ = false;
 }
 
-void PathMoverComponent::NotifyPathReverse(float time) noexcept {
-    OnPathReverse(time);
+void PathMoverComponent::NotifyPathReverse(const HitResult& hit, float time) noexcept {
+    OnPathReverse(hit, time);
     if (HasWorld()) {
         World& world = GetWorld();
-        pathReversed.Broadcast({world.Objects(), world.Access(), Handle()}, HitResult{}, time);
+        pathReversed.Broadcast({world.Objects(), world.Access(), Handle()}, hit, time);
     }
 }
 
-void PathMoverComponent::NotifyPathStop(float time) noexcept {
-    OnPathStop(time);
+void PathMoverComponent::NotifyPathStop(const HitResult& hit, float time) noexcept {
+    OnPathStop(hit, time);
     if (HasWorld()) {
         World& world = GetWorld();
-        pathStopped.Broadcast({world.Objects(), world.Access(), Handle()}, HitResult{}, time);
+        pathStopped.Broadcast({world.Objects(), world.Access(), Handle()}, hit, time);
     }
 }
 
-void PathMoverComponent::NotifyPathReset(float time) noexcept {
-    OnPathReset(time);
+void PathMoverComponent::NotifyPathReset(const HitResult& hit, float time) noexcept {
+    OnPathReset(hit, time);
     if (HasWorld()) {
         World& world = GetWorld();
-        pathReset.Broadcast({world.Objects(), world.Access(), Handle()}, HitResult{}, time);
+        pathReset.Broadcast({world.Objects(), world.Access(), Handle()}, hit, time);
     }
+}
+
+void PathMoverComponent::NotifyPathWaitBegin(const HitResult& hit, float time) noexcept {
+    OnPathWaitBegin(hit, time);
+    if (HasWorld()) {
+        World& world = GetWorld();
+        pathWaitBegan.Broadcast({world.Objects(), world.Access(), Handle()}, hit, time);
+    }
+}
+
+void PathMoverComponent::NotifyPathWaitEnd(const HitResult& hit, float time) noexcept {
+    OnPathWaitEnd(hit, time);
+    if (HasWorld()) {
+        World& world = GetWorld();
+        pathWaitEnded.Broadcast({world.Objects(), world.Access(), Handle()}, hit, time);
+    }
+}
+
+void PathMoverComponent::ReverseDirection(const HitResult& hit, float time) noexcept {
+    // UE ReverseDirection(:525): 알린 뒤 뒤집는다.
+    NotifyPathReverse(hit, time);
+    currentDirection_ = -currentDirection_;
 }
 
 void PathMoverComponent::StopMovementImmediately() noexcept {
-    // UE StopMovementImmediately(:36): 정지 + 정지 hook, 그다음 velocity 0.
+    // UE StopMovementImmediately(:36): 정지 + 정지 hook(빈 hit), 그다음 velocity 0. 대상은 둔다.
     stopped_ = true;
-    NotifyPathStop(currentTime_);
+    NotifyPathStop(HitResult{}, currentTime_);
     MovementComponent::StopMovementImmediately();
+}
+
+void PathMoverComponent::StopSimulating(const HitResult& hit) noexcept {
+    // UE StopSimulating(:297): 대상 해제(Tick 꺼짐) → velocity 0 → 정지 알림. 대기도 푼다.
+    (void)SetUpdatedComponent({});
+    velocity_ = Vec3d();
+    waiting_ = false;
+    NotifyPathStop(hit, currentTime_);
+}
+
+void PathMoverComponent::HandleImpact(const HitResult& hit, double, const Vec3d&) noexcept {
+    // UE HandleImpact(:321). 이벤트 time은 경로 시간이고 OneShot 정지는 한 번 알린다(ERD84).
+    if (pauseOnImpact_) {
+        if (!waiting_) {
+            NotifyPathWaitBegin(hit, currentTime_);
+            waiting_ = true;
+        }
+
+        return;
+    }
+
+    // 같은 이동에서 끝 도달이 이미 멈췄거나 처음으로 보냈으면 다시 알리지 않는다(UE는 두 번 —
+    // 34.10절).
+    const bool alreadyStopped = stopped_;
+    switch (behaviour_) {
+    case PathMoverBehaviour::OneShot:
+        stopped_ = true;
+        if (alreadyStopped) {
+            (void)SetUpdatedComponent({});
+            velocity_ = Vec3d();
+            return;
+        }
+
+        StopSimulating(hit);
+        return;
+    case PathMoverBehaviour::OneShotReverse:
+        if (currentDirection_ < 0.0f || alreadyStopped) {
+            stopped_ = true;
+            if (alreadyStopped) {
+                (void)SetUpdatedComponent({});
+                velocity_ = Vec3d();
+                return;
+            }
+
+            StopSimulating(hit);
+            return;
+        }
+
+        ReverseDirection(hit, currentTime_);
+        return;
+    case PathMoverBehaviour::LoopReset:
+        if (currentTime_ != 0.0f) {
+            currentTime_ = 0.0f;
+            NotifyPathReset(hit, currentTime_);
+        }
+
+        return;
+    case PathMoverBehaviour::PingPong:
+    default:
+        ReverseDirection(hit, currentTime_);
+        return;
+    }
 }
 
 void PathMoverComponent::UpdateControlPoints() noexcept {
@@ -240,9 +336,9 @@ Vec3d PathMoverComponent::ComputeMoveDelta(float time) const noexcept {
     return currentPosition == newPosition ? Vec3d() : newPosition - currentPosition;
 }
 
-float PathMoverComponent::CalculateNewTime(float timeNow, float delta, bool& stopped,
-                                           float& timeRemainder) noexcept {
-    // UE CalculateNewTime(:190–246).
+float PathMoverComponent::CalculateNewTime(float timeNow, float delta, const HitResult& hit,
+                                           bool& stopped, float& timeRemainder) noexcept {
+    // UE CalculateNewTime(:190–246): 정지·처음으로는 이 이동의 hit, 반전은 빈 hit(UE DummyHit).
     timeRemainder = 0.0f;
     stopped = false;
     float newTime = timeNow + delta * timeMultiplier_ * currentDirection_;
@@ -251,25 +347,23 @@ float PathMoverComponent::CalculateNewTime(float timeNow, float delta, bool& sto
         if (behaviour_ == PathMoverBehaviour::OneShot) {
             newTime = 1.0f;
             stopped = true;
-            NotifyPathStop(newTime);
+            NotifyPathStop(hit, newTime);
         } else if (behaviour_ == PathMoverBehaviour::LoopReset) {
             newTime = 0.0f;
-            NotifyPathReset(newTime);
+            NotifyPathReset(hit, newTime);
         } else {
             newTime = 1.0f;
-            NotifyPathReverse(newTime);
-            currentDirection_ = -currentDirection_;
+            ReverseDirection(HitResult{}, newTime);
         }
     } else if (newTime < 0.0f) {
         timeRemainder = -newTime;
         if (behaviour_ == PathMoverBehaviour::OneShotReverse) {
             newTime = 0.0f;
             stopped = true;
-            NotifyPathStop(newTime);
+            NotifyPathStop(hit, newTime);
         } else if (behaviour_ == PathMoverBehaviour::PingPong) {
             newTime = 0.0f;
-            NotifyPathReverse(newTime);
-            currentDirection_ = -currentDirection_;
+            ReverseDirection(HitResult{}, newTime);
         }
     }
 
@@ -287,9 +381,15 @@ double PathMoverComponent::SimulationTimeStep(double remainingSeconds,
 }
 
 void PathMoverComponent::OnTick(const TickContext& context) noexcept {
-    // UE TickComponent(:47–188), 충돌 분기 제외(충돌 시간은 늘 1).
+    // UE TickComponent(:47–188).
     MovementComponent::OnTick(context);
-    if (UpdatedComponent().IsNull() || ShouldSkipUpdate() || stopped_ || controlPoints_.IsEmpty()) {
+    if (UpdatedComponent().IsNull() || ShouldSkipUpdate()) {
+        return;
+    }
+
+    // 소유 Actor가 없거나 물리가 대상을 움직이면 끝이다(UE ActorOwner·IsSimulatingPhysics).
+    if (UpdatedOwner().IsNull() || IsUpdatedSimulatingPhysics() || stopped_ ||
+        controlPoints_.IsEmpty()) {
         return;
     }
 
@@ -300,6 +400,7 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
 
     int32 bounces = 0;
     int32 iterations = 0;
+    HitResult hit;
     while (remaining >= MinTickTime && iterations < maxSimulationIterations_ &&
            !UpdatedComponent().IsNull() && IsEnabled()) {
         ++iterations;
@@ -311,25 +412,66 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
                                          0.0f, 1.0f);
         const Vec3d delta = ComputeMoveDelta(target);
         velocity_ = delta * (1.0 / step);
-        (void)MoveUpdatedComponent(delta, UpdatedRotation());
-        if (UpdatedComponent().IsNull() || !IsEnabled()) {
+        const Quatd rotation = UpdatedRotation();
+        hit = HitResult{};
+        if (!pauseOnImpact_ && behaviour_ != PathMoverBehaviour::OneShot) {
+            // 되돌아갈 수 있으면 박힌 데서 빠져나와도 된다.
+            (void)SafeMoveUpdatedComponent(delta, rotation, sweep_, hit, teleportType_);
+        } else {
+            // 멈추거나 기다릴 것이면 시작 겹침도 막는 hit다.
+            MoveOptions options;
+            options.neverIgnoreBlockingOverlaps = true;
+            options.teleport = teleportType_;
+            (void)MoveUpdatedComponentWith(delta, rotation, sweep_, &hit, options);
+        }
+
+        // trigger가 파괴·정지시켰으면 끝이다.
+        if (UpdatedComponent().IsNull() || !IsEnabled() || UpdatedOwner().IsNull()) {
             return;
         }
 
         float alphaRemainder = 0.0f;
-        currentTime_ =
-            CalculateNewTime(currentTime_, static_cast<float>(step), stopped_, alphaRemainder);
-        if (stopped_) {
-            velocity_ = Vec3d();
-            break;
+        if (!waiting_) {
+            // hit까지 쓴 시간만큼 경로 시간을 나아간다(대기 중에는 멈춰 있다).
+            currentTime_ = CalculateNewTime(currentTime_, static_cast<float>(step * hit.time), hit,
+                                            stopped_, alphaRemainder);
+        }
+
+        // 막히지 않고 움직였으면 대기가 끝났다(UE는 hit.time ≠ 0 — 막힌 채 float 오차로 조금
+        // 움직여도 끝나 대기 시작·끝이 매 프레임 번갈아 난다, 34.10절).
+        if (!hit.blockingHit && waiting_) {
+            NotifyPathWaitEnd(hit, currentTime_);
+            waiting_ = false;
         }
 
         double subTickRemaining = 0.0;
-        if (alphaRemainder != 0.0f) {
+        if (!hit.blockingHit) {
+            if (stopped_) {
+                velocity_ = Vec3d();
+                break;
+            }
+
+            // 끝을 지나친 몫은 반사처럼 반대 방향으로 더 간다.
+            if (alphaRemainder != 0.0f) {
+                ++bounces;
+                subTickRemaining = static_cast<double>(alphaRemainder * duration_);
+            }
+        } else {
+            // UE HandleHitWall(:304): 소유가 사라졌거나 응답이 대상을 풀었으면 끝이다.
+            if (UpdatedOwner().IsNull()) {
+                break;
+            }
+
+            HandleImpact(hit, step, delta);
+            if (UpdatedComponent().IsNull() || UpdatedOwner().IsNull()) {
+                break;
+            }
+
             ++bounces;
-            subTickRemaining = static_cast<double>(alphaRemainder * duration_);
+            subTickRemaining = step * (1.0 - hit.time);
         }
 
+        // 처음 몇 번의 반사는 시간과 반복을 더 준다.
         if (bounces <= MaxBounces && subTickRemaining >= MinTickTime) {
             remaining += subTickRemaining;
             --iterations;

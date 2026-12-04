@@ -381,6 +381,11 @@ public:
         return physicsScene_;
     }
 
+    // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/EngineRuntime 34.2절 ERD82): 물리 장면이
+    // 있으면 그 설정 값(시뮬레이션 body와 같다), 없으면 DefaultGravityZ(−980). World 설정
+    // override와 물리 볼륨은 아직 없다.
+    double GravityZ() const noexcept;
+
     // Physics 단계의 고정 스텝 루프 안인지다(사용자 Fixed hook·PhysicsSimulate — 엔진 런타임
     // 15.4절). 힘 API가 고정 스텝 하나에만 줄지(참) 프레임의 모든 고정 스텝에 줄지(거짓 — UE
     // bAllowSubstepping, PhysicsModule 7.1.17절) 정할 때 쓴다.

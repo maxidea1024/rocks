@@ -198,6 +198,10 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
             return 0.0;
         }
 
+        double GravityZ() const noexcept override {
+            return 0.0;
+        }
+
         Result<bool> TraceLine(const Vec3d&, const Vec3d&, const QueryFilter&, const QueryParams&,
                                TraceMode, HitResult*, Array<HitResult>*) const noexcept override {
             return Result<bool>::Success(false);

@@ -87,8 +87,9 @@ const char* LetterOfKind(ValueKind kind) noexcept {
 // 대응이 없다).
 const char* LetterOf(const ValueType& type) noexcept {
     if (type.kind == ValueKind::Struct) {
+        // 수학 미러가 아닌 엔진 struct는 struct 버퍼(`st` — Buf 1, 12절 EI2f5c·d).
         const script_math::MathMirror* mirror = script_math::FindMathMirror(type.type);
-        return mirror == nullptr ? nullptr : mirror->letter;
+        return mirror == nullptr ? "st" : mirror->letter;
     }
 
     return LetterOfKind(type.kind);
@@ -99,7 +100,7 @@ const char* LetterOf(const ValueType& type) noexcept {
 usize SlotsOf(const ValueType& type) noexcept {
     if (type.kind == ValueKind::Struct) {
         const script_math::MathMirror* mirror = script_math::FindMathMirror(type.type);
-        return mirror == nullptr ? 0 : mirror->slots;
+        return mirror == nullptr ? 1 : mirror->slots;
     }
 
     return type.kind == ValueKind::SoftObjectReference ? 3 : 1;
@@ -118,9 +119,16 @@ uint8 BankOf(const ValueType& type) noexcept {
         return RefBank;
     case ValueKind::Utf8String:
         return BufBank;
+    case ValueKind::Struct:
+        return script_math::FindMathMirror(type.type) == nullptr ? BufBank : ScalarBank;
     default:
         return LetterOf(type) == nullptr ? NoBank : ScalarBank;
     }
+}
+
+// 수학 미러가 아닌 엔진 struct 값 형식인지다(12절 EI2f5).
+bool IsEngineStruct(const ValueType& type) noexcept {
+    return type.kind == ValueKind::Struct && script_math::FindMathMirror(type.type) == nullptr;
 }
 
 bool IsUnsignedKind(ValueKind kind) noexcept {
@@ -375,8 +383,16 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                               "a parameter type has no script value mapping yet (EI2f)");
             }
 
+            if (IsEngineStruct(parameter.value) && !StructLayoutIndex(parameter.value.type)) {
+                return refuse(ErrorCode::Unsupported, "a struct parameter has no script layout");
+            }
+
             expected.Append(first ? "" : ",").Append(letter);
             first = false;
+        }
+
+        if (IsEngineStruct(schema.result.value) && !StructLayoutIndex(schema.result.value.type)) {
+            return refuse(ErrorCode::Unsupported, "the struct result has no script layout");
         }
 
         expected.Append(returnsResult ? ">R<" : ">");
@@ -803,6 +819,22 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
             continue;
         }
 
+        // 엔진 struct 인자는 칸(Prepare가 기본값으로 만든 struct)에 멤버를 경로로 쓴다(12절
+        // EI2f5d).
+        if (IsEngineStruct(schema.parameters[index].value)) {
+            if (cursor.buf >= call.Buffers().Size()) {
+                return StopOf(call, binding.name);
+            }
+
+            const sparks::VmFaultKind fault =
+                SetStructArgument(call, binding, invocation, index, call.Buffers()[cursor.buf++]);
+            if (fault != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
+                return fault;
+            }
+
+            continue;
+        }
+
         FieldValue argument(*allocator_);
         if (!ReadArgument(call, schema.parameters[index].value, cursor, argument)) {
             return StopOf(call, binding.name);
@@ -834,6 +866,22 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
             return WriteOutcome(call, schema.result.value, 0, nullptr);
         }
 
+        // 엔진 struct 결과는 결과 칸에서 그림을 읽어 struct 버퍼로 만든다(12절 EI2f5d).
+        if (IsEngineStruct(schema.result.value)) {
+            auto made = StructResultBuffer(call, binding, invocation);
+            if (!made) {
+                return sparks::VmFaultKind::ContractViolation; // 원인은 StructResultBuffer가 남겼다
+            }
+
+            if (made.Value() == nullptr) {
+                return sparks::VmFaultKind::None; // 할당 실패를 알렸다
+            }
+
+            const uint64 slots[] = {static_cast<uint64>(reinterpret_cast<usize>(made.Value()))};
+            return Reported(WriteOutcome(call, schema.result.value, 0, nullptr, slots),
+                            binding.name, "convert the result");
+        }
+
         // 수학 값은 frame 결과 칸(T)에서 읽는다 — 실패 코드는 위에서 먼저 봤다(12절 EI2f4).
         if (const script_math::MathMirror* mirror = MirrorOf(schema.result.value)) {
             uint64 slots[MaxValueSlots] = {};
@@ -856,6 +904,20 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
 
     if (schema.result.value.kind == ValueKind::Opaque) {
         return sparks::VmFaultKind::None;
+    }
+
+    if (IsEngineStruct(schema.result.value)) {
+        auto made = StructResultBuffer(call, binding, invocation);
+        if (!made) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        if (made.Value() == nullptr) {
+            return sparks::VmFaultKind::None;
+        }
+
+        return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                               : sparks::VmFaultKind::ContractViolation;
     }
 
     if (const script_math::MathMirror* mirror = MirrorOf(schema.result.value)) {
@@ -949,7 +1011,10 @@ sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const Val
 
     sparks::VmExecution& execution = call.Execution();
     sparks::VmBuffer* text = nullptr;
-    if (code == 0) {
+    if (code == 0 && valueSlots != nullptr) {
+        // 이미 만든 Buf 값(struct 버퍼 — 12절 EI2f5d)을 넘겨받는다.
+        text = reinterpret_cast<sparks::VmBuffer*>(static_cast<usize>(valueSlots[0]));
+    } else if (code == 0) {
         auto made = execution.NewString(value == nullptr ? StringView() : value->string.View());
         if (!made) {
             call.Fail(made.Error());
@@ -959,7 +1024,7 @@ sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const Val
         text = made.Value();
     }
 
-    const uint64 slots[] = {reinterpret_cast<uint64>(text)};
+    const uint64 slots[] = {static_cast<uint64>(reinterpret_cast<usize>(text))};
     auto result = execution.NewResult(
         code, BufBank, code == 0 ? Span<const uint64>(slots, 1) : Span<const uint64>());
     if (!result) {
@@ -1233,6 +1298,26 @@ sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,
                                           const ValueType& type) noexcept {
     // 0 값: 수는 0, enum은 첫 case(번호 0), 객체는 null, 문자열은 빈 글자, 수학 값은 모든 성분
     // 0이다.
+    if (IsEngineStruct(type)) {
+        // 엔진 struct의 0 값은 schema 기본값 struct다(멤버를 읽을 수 있는 값 — null이면 멤버 읽기가
+        // 계약 위반이 된다).
+        auto layout = StructLayoutIndex(type.type);
+        auto image =
+            layout ? DefaultImage(layout.Value()) : Result<uint32>::Failure(layout.Error());
+        if (!image) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        auto made = MaterializeImage(call.Execution(), image.Value());
+        if (!made) {
+            call.Fail(made.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                               : sparks::VmFaultKind::ContractViolation;
+    }
+
     if (type.kind == ValueKind::Struct) {
         const usize count = SlotsOf(type);
         if (count == 0 || call.Scalars().Size() < count) {
