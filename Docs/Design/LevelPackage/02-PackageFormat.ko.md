@@ -55,7 +55,7 @@ struct LevelEntityLevel {
 ## 2.3 본문(graph v2)
 
 - 형식: ObjectFoundations 5.1절 graph v2(형식 3), **NodeTable 있음**, BaseOuter 없음. 노드 Record는 클래스 기본값 레코드 대비 차이(선언 subobject 노드는 subobject 기본값 레코드 대비 — Prefab 10.4절)다. 클래스 기본값이 없는 타입은 전체 Record다(`IsClassWithoutDefaults`).
-- 노드 1은 `Level`이다. 나머지 노드와 순서는 World 몫의 저장 집합 함수가 정한다(6장 — 편집 순서와 무관한 결정적 순서. 같은 World 상태에서 같은 byte, 다른 프로세스·다른 타입 등록 순서에서도 같은 byte).
+- 노드 1은 `Level`이다. 나머지 노드와 순서는 graph Include 발견이 정한다(6.2절 LP-W3 — 너비 우선·필드 metadata 순·Outer 조상 먼저. 순서는 객체 값에서만 나와 같은 값이면 같은 byte이고, 다른 프로세스·다른 타입 등록 순서에서도 같다. 소유 배열 순서는 값이며 편집 World는 그 순서를 지켜 뗀다).
 - 외부 참조(`externalCount`)는 0이다. 본문은 에셋 객체를 강한 참조로 가리킬 수 없고(AS 6.3절), 다른 Level·World 객체는 `SoftEntityId`로만 가리킨다(WorldEditing 2.5절). 외부 참조가 있으면 저장은 `InvalidArgument`, 로드는 `CorruptPackage`다.
 - weak 참조(`WeakObjectRef` — 부착 부모 등)는 같은 본문 안 대상만 보존한다(밖이면 null + 진단 — 기존 graph 규칙).
 - 이벤트 바인딩(EV3a)은 graph 규칙대로 저장되고, 해석 뒤 `BindEvents`가 잇는다(3.1절).

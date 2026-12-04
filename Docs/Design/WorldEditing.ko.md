@@ -1,6 +1,6 @@
 # World 편집 기반 — 객체 영속 ID와 필드 편집 경로
 
-기준일: 2026-12-02 · 개정 5 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
+기준일: 2026-12-04 · 개정 6 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
 
 에디터(Rocks Strata)가 World를 편집하려면 세 가지가 먼저 있어야 한다. 편집 명령·Transaction·저장이 객체를 가리킬 **영속 ID**(Strata 선행 SP-WD1), Inspector·undo가 World 필드를 쓸 **편집 경로**(SP-WD2), World를 에디터 패키지로 저장하고 다시 여는 **레벨 패키지**(SP-AS2)다. 이 문서는 앞의 둘을 정하고, 레벨 패키지의 World 쪽 몫은 요구와 순서만 적는다(패키지 형식은 [에셋 시스템](AssetSystem/README.ko.md) 쪽과 함께 따로 쓴다). 담당: 에디터 세션(2026-12-02 사용자 결정 — 맡을 세션이 없던 항목).
 
@@ -53,7 +53,7 @@
 | 레벨 로드(편입 — `AdoptLevel`, 레벨 패키지) | 저장된 값 유지 | Serialize 유지 |
 | 저장된 값이 없음(옛 데이터) | 거부 — `CorruptData`와 원인 로그(WE-D3) | 경로 기반 결정적 GUID로 보충 |
 | 편집 복제·붙여넣기·Duplicate 명령(메모리 그래프가 있는 경우) | 복제한 그래프의 Actor마다 새 무작위 Guid — 복제 기능이 복제 뒤 `ReissueEntityGuids(그래프)`를 부른다. 같은 그래프 안의 Entity 참조도 대응표로 고친다(2.5절 — WE-D4) | `PPF_Duplicate`의 `NewGuid`, 붙여넣기의 `TextExportTransient` |
-| 레벨 에셋 복제(`EditorPackageSet::Duplicate`) | 쓰기 시점 결정적 변환 `DeriveGuid("Rocks.World.DuplicatedEntity.v1", 새 AssetId, entityGuid)`. 에셋 Duplicate는 원본 메모리 그래프를 두고 writer 복제 옵션으로 새 파일을 쓰므로(`PackageWriteOptions::duplicateId`) 그래프를 고치는 방식이 맞지 않는다. 같은 패키지 안의 Entity 참조도 같은 함수로 바꾼다(대응표가 필요 없다). writer 쪽 칸은 레벨 패키지 스펙(에셋 몫)이 둔다(WE-D17) | Duplicate의 `NewGuid` |
+| 레벨 에셋 복제(`EditorPackageSet::Duplicate`) | 쓰기 시점 결정적 변환 `DeriveGuid(World::DuplicatedEntityDomain, 새 AssetId, entityGuid)`(`"Rocks.World.DuplicatedEntity.v1"`). 에셋 Duplicate는 원본 메모리 그래프를 두고 writer 복제 옵션으로 새 파일을 쓰므로 `LevelAsset` 복제 hook이 본문을 임시 Registry로 읽어 바꾸고 다시 인코딩한다(레벨 패키지 4.2절, LP-D10). Guid 바꾸기와 같은 Level 참조 고치기는 `RemapEntities`(레벨 패키지 6.10절 — 메모리 복제의 `ReissueEntityGuids`와 공용)다(WE-D17) | Duplicate의 `NewGuid` |
 | Tryout 복제 | 유지(Tryout World 안에서 원본과 같은 ID — 원본 대응표·Apply Simulation Changes가 쓴다). Tryout 복제 기능이 생길 때(Strata ST10) 시험한다 | PIE 복제 유지 |
 | 액터 교체(클래스 바꾸기)·삭제 undo로 다시 만들기 | 옛 값을 `SpawnParams::entityGuid`로 이어받음 | 교체·재인스턴싱의 `OverrideActorGuid` |
 | 프리팹이 펼친 Actor | `DeriveGuid(PrefabInstanceGuid, PrefabNodeAddress)`(프리팹 3.4절 — 저장하지 않고 펼칠 때마다 같은 값) | `FActorInstanceGuid` 결합 |
@@ -94,9 +94,9 @@
   - 대상이 **다른 Level**이면 대상의 Entity ID(인스턴스 결합 값)를 쓴다. 중첩 인스턴스는 편입이 결합 사슬을 한 Guid로 계산해 두므로(바깥부터 `DeriveGuid`를 거듭) 형식은 같다.
 - 풀기: `World::Resolve(const EntityRef&, ObjectHandle referrerLevel) → ObjectHandle` — 먼저 그 Level의 인스턴스 Guid로 결합한 Entity ID를 찾아 그 Level의 Actor면 그것을, 아니면 값 그대로 World Entity ID 색인을 찾고 `subPath`를 `FindChild`로 내려간다. 상주하지 않으면 빈 handle(약한 풀기 — EIP 957행). 편집 명령·Transaction 기록처럼 Level 문맥이 없는 값은 늘 Entity ID로 만들고 `referrerLevel` 없이 푼다.
 - 만들기: `World::MakeEntityRef(ObjectHandle target, ObjectHandle referrerLevel = {}) → Result<EntityRef>` — 위 범위 규칙대로 값을 고르고, Actor 아래 객체면 가장 가까운 Actor까지 올라가며 경로를 만든다. World 밖 객체·Level은 `InvalidArgument`.
-- **다시 매기기와 참조**: `ReissueEntityGuids`(메모리 그래프)는 옛 값 → 새 값 대응표를 만들고, 그 그래프 안의 `SoftEntityId`·`EntityRef` 값 중 대응표에 든 것을 함께 고친다. 레벨 에셋 복제는 결정적 함수(2.2절)라 같은 패키지 안 참조를 같은 함수로 바꾼다. 서로 가리키는 두 Actor를 복제하면 새 쌍끼리 풀린다(WE2 시험).
-- **패키지 의존**: `SoftEntityId`는 패키지 정보를 담지 않아 에셋 색인 참조·쿠킹 폐포를 만들지 않는다. 대상 레벨을 힌트로 담을지(`levelAssetId` — 정체성 아님)는 레벨 패키지 스펙에서 정한다(UE 액터 Soft 경로는 레벨 패키지 경로를 담아 쿠킹이 따라간다).
-- **형식 하나**: 레벨 패키지 안 World 객체(WorldOnly)를 `SoftObjectRef`(AssetId + 객체 경로)로 가리키는 저장은 거부한다(PackageWriter 진단 — 레벨 패키지 스펙). 인스턴스가 여럿이면 경로 참조는 모호하고, 같은 Actor에 참조 형식이 둘이 되지 않게 World 객체 참조는 `SoftEntityId`만 쓴다.
+- **다시 매기기와 참조**: `ReissueEntityGuids`(메모리 그래프)는 옛 값 → 새 값 대응표를 만들고, 그 그래프 안의 `SoftEntityId`·`EntityRef` 값 중 대응표에 든 것을 함께 고친다. 레벨 에셋 복제도 같은 다시 매기기 함수(`RemapEntities` — 레벨 패키지 6.10절)를 쓰고 새 값 함수만 결정적이다(2.2절). 대응표에 든 값(같은 Level 안 원래 값과 펼친 프리팹 노드의 파생 값)만 고치고 다른 Level의 Entity ID는 그대로다. 서로 가리키는 두 Actor를 복제하면 새 쌍끼리 풀린다(WE2 시험).
+- **패키지 의존**: `SoftEntityId`는 패키지 정보를 담지 않는다(형식 그대로 — WE-D10). 다른 Level 값의 대상 레벨은 레벨 패키지의 `LevelAsset.entityLevels` 표가 담는다(Soft 의존, 정체성 아님 — [레벨 패키지](LevelPackage/04-CookDuplicateReferences.ko.md) 4.4절, LP-D9). UE 액터 Soft 경로가 맵 패키지 경로를 담아 쿠킹이 따라가는 것과 같은 효과다.
+- **형식 하나**: 레벨 패키지 안 World 객체(WorldOnly)를 `SoftObjectRef`(AssetId + 객체 경로)로 가리키는 일은 MetaCompiler가 형식으로, 모든 에셋 저장(`EditorPackageSet` 저장 단계)과 쿠커가 값으로 거부한다(`WorldObjectSoftReference` — 레벨 패키지 4.3절, LP-D8). 인스턴스가 여럿이면 경로 참조는 모호하고, 같은 Actor에 참조 형식이 둘이 되지 않게 World 객체 참조는 `SoftEntityId`만 쓴다.
 - 셀 사이 참조 거부(엔진 런타임 4.6절 레벨 저장 검증 (b), 레벨 스크립트 LD6)는 `SoftEntityId`가 생기면(WE2) 그 형식의 참조를 허용하도록 바뀐다 — 그 문서 개정은 WE2와 함께 한다.
 
 ## 3. 필드 편집 경로(SP-WD2)
@@ -137,13 +137,13 @@
 | Level | `actors` | 구조 명령 | Registry 참조 |
 | 파생 컴포넌트(광원·메시·물리 등) | 각자의 편집 필드 | setter | WE3 뒤 컴포넌트 카탈로그 순서대로. 이 표의 공통 필드가 먼저다 |
 
-## 4. 레벨 패키지의 World 몫(SP-AS2 — 요구와 순서)
+## 4. 레벨 패키지의 World 몫(SP-AS2 = WE4)
 
-패키지 형식·쿠킹·Registry 정책은 에셋 쪽(rocks-73)과 함께 별도 문서로 쓴다. World 쪽이 정할 것만 적는다.
+[레벨 패키지](LevelPackage/README.ko.md) 문서가 정본이다(에셋 몫 1–5장 rocks-73, World 몫 6장). 이 장은 막힌 이유와 답의 대응만 둔다.
 
-- **지금 막힌 이유**: (a) 에셋 Registry가 WorldOnly 생성을 거부한다(`RegistryPolicy::rejectWorldOnly` — `AssetManager.cpp:110`·`EditorPackageSet.cpp:239`), (b) `WritePackage`는 Package 아래 `CollectInners`로 export를 모으는데 Actor·Level은 Outer·이름이 없어 들어가지 않는다(`PackageWriter.cpp:1311-1333`), (c) native 파생 Actor 타입은 graph 저장에서 `Unsupported`, (d) 레벨 패키지 형식과 staged 생성 키(`worldOnlyCreationKey`)가 없다.
-- **World가 정할 것**: Actor·Level의 Outer와 이름(둘 다 생성 때 정해져 바뀌지 않는다 — 레벨 패키지에 들어갈 Actor는 Level 아래 Outer와 `<타입>_<n>` 이름을 받는다. 이름은 Level 안 유일성만 지고 정체성이 아니며 `entityGuid`에서 만들지 않는다. 붙여넣기는 대상 Level에서 새 이름), Outliner 이름 바꾸기용 표시 이름 필드(`label` — UE `ActorLabel`, 정체성이 아니다), 저장 대상 집합(Level과 그 Actor·Component — Transient 목록과 프리팹이 펼친 노드 제외, 프리팹 D15·D22), 부착 관계(`attachParent` — ER 29장), 편입 계약(`AdoptLevel` — 이미 있다)과 Entity ID 유일성 검사(2.3절), 레벨 에셋 복제의 `ReissueEntityGuids`(2.2절).
-- **순서**: WE1(entityGuid) → 레벨 패키지 스펙(에셋과 함께 — 위 항목의 결정 포함) → 구현. 레벨 패키지가 생기면 Strata ST4e(World 문서)·ST9a(Outliner·Level 열기·저장)가 풀린다.
+- **지금 막힌 이유와 답**(레벨 패키지 1.2절): (a) 에셋 Registry의 WorldOnly 거부는 그대로 두고 Level·Actor·Component는 대표 에셋 `LevelAsset`의 본문(graph v2 값)으로 담아 World registry로 바로 읽는다(LP-D1). (b) Level 객체는 export가 아니다 — 본문 노드는 Level에서 graph Include 발견이 정한다(레벨 패키지 6.2절). (c) native 파생은 리플렉션 조상 배치로 저장한다(LP-D7). (d) 형식은 레벨 패키지 2장, 생성 키는 World가 발급하는 생성 허가다(레벨 패키지 6.7절, LP-D6).
+- **World가 정한 것**(레벨 패키지 6장): Actor·Level은 Outer·객체 이름이 없다(LP-W1 — Prefab D14 (가) 유지. 이 장의 옛 "Level 아래 Outer와 `<타입>_<n>` 이름" 요구는 export 수집 때문이었고 LP-D1로 사라졌다), 표시 이름 `label`은 EditorOnly 필드(LP-W2), 본문 노드·Level 소속과 쿠킹 제외(Strip), 저장 안전 지점, 레벨 저장 검증, 편입 옵션(레벨 AssetId)·편집 World 모드(Prefab D18 (가))·lease 자리·GC 클러스터, 생성 허가·Actor 묶음 편입, 레벨 복제의 다시 매기기(WE-D17 — `ReissueEntityGuids`와 같은 함수, 새 값 함수만 결정적).
+- **순서**: 레벨 패키지 5.2절 LP1 → LP1w → LP2w → LP2 → LP3w → LP3 …. LP3 뒤 Strata ST4e(World 문서)·ST9a(Outliner·Level 열기·저장)가 풀린다.
 
 ## 5. 결정
 
@@ -154,7 +154,7 @@
 | WE-D1 | Actor에 `entityGuid` 필드 | Entity 클래스를 새로 둔다 — Actor가 이미 Entity 역할이다 |
 | WE-D2 | `entityGuid`는 실행 중에도 있는 일반 필드 | UE처럼 에디터 전용 + 쿠킹 때 따로 싣기 — 같은 값을 두 길로 다루게 된다 |
 | WE-D3 | 값 없는 옛 데이터·편입 중복은 거부(원인 로그) | 경로 기반 결정적 값으로 보충, 중복은 새로 발급 — 조용한 대체는 하지 않는다 |
-| WE-D4 | 복제 표지를 달지 않고, 편집 복제·레벨 에셋 복제는 복제 뒤 `ReissueEntityGuids`, Tryout 복제는 유지 | `NonTryoutDuplicateTransient` — 에셋 Duplicate가 0을 써서 편입이 거부된다 |
+| WE-D4 | 복제 표지를 달지 않고, 편집 복제는 복제 뒤 `ReissueEntityGuids`, 레벨 에셋 복제는 쓰기 시점 결정적 변환(WE-D17), Tryout 복제는 유지 | `NonTryoutDuplicateTransient` — 에셋 Duplicate가 0을 써서 편입이 거부된다 |
 | WE-D5 | World마다 Entity ID 색인 | 매번 Actor 목록을 훑기 — 편집 명령마다 O(n) |
 | WE-D6 | Component는 Guid 없이 (Actor Entity ID, 객체 경로), 복원은 이름 지정 생성 | Component마다 Guid — 이름이 불변이라 필요 없고, UE와도 같다 |
 | WE-D7 | setter `Apply`가 부수 효과를 갖고, 실행 중 API는 검사 뒤 생성 setter를 부른다 | 편집 경로 전용 부수 효과 — 두 길이 어긋나고 실행 중 변경이 통지되지 않는다 |
@@ -180,7 +180,7 @@
 | WE2 | `EntityRef`와 `Resolve`·`MakeEntityRef`(범위 규칙), Level 레코드의 인스턴스 Guid, `SoftEntityId` 리플렉션 값 형식(`ids add --type`, 직렬화·경로·값 같음) — `ReissueEntityGuids`의 참조 고치기는 WE1b와 함께 | 시험: Actor·Component·하위 객체 왕복, 상주하지 않으면 빈 handle, World 밖 객체 거부, 저장 왕복, 같은 레벨을 인스턴스 둘로 편입했을 때 패키지 안 참조가 각 인스턴스 안으로 풀림, 다른 Level에서 인스턴스 안 Actor 참조, 서로 가리키는 두 Actor를 복제한 뒤 새 쌍끼리 풀림 |
 | WE3a | `relativeTransform` setter(`AssignRelativeTransform` — ReadOnly 유지, Notify, `Apply = OnRelativeTransformAssigned`), 실행 중 `SetRelativeTransform`이 검사 뒤 setter를 부르고 전파를 바로 끝냄, `Apply`는 전파 대기만 표시하고 World 대기열에 넣음 → `World::FlushDeferredEditEffects`(편집 기반이 편집·undo 뒤 부르고 Tick 시작에서도 돈다), 무효 값은 `Apply`가 경고(편집 경로는 받는다 — WE-D8), `SceneComponent::BeforeEdit`(Tryout·게임 World에서 시작한 Static·Stationary의 변환 편집 거부) | 시험: 멤버 경로(`relativeTransform.translation.x`) `EditField`가 setter를 지나 전파가 미뤄졌다가 flush 뒤 월드 Transform 반영, 비유한 값은 실행 중 API가 거부·편집 경로는 받고 경고 1건, `ApplyUndo`가 되돌리고 전파를 미룸, 게임 World Static 편집 거부 |
 | WE3b | 3.2절 나머지 공통 필드(절대 플래그·가시성·`enabled`·`tags`·`tickSettings`·Level `name`)의 setter·`Apply`·통지, 실행 중 API가 setter를 부르게, 활성 전환·overlap 같은 사용자 콜백을 사후 대기열로, `tickSettings` 다시 등록 | 시험: 필드마다 편집·undo·실행 중 API가 같은 결과, 사용자 콜백이 묶음 밖에서 돈다, Registry 참조 필드 쓰기 거부 |
-| WE4 | 레벨 패키지(4장) — 에셋 쪽과 별도 스펙 | 그 스펙 |
+| WE4 | 레벨 패키지(4장) — [레벨 패키지](LevelPackage/README.ko.md) LP1w·LP2w·LP3w·LP7w | 그 문서 6.13절 |
 
 WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1b는 쓰는 곳(복제 기능·구조 undo)과 같이 한다. WE3은 편집의 핵심인 변환(WE3a)을 먼저 하고 나머지 필드(WE3b)를 잇는다. WE2·WE3은 WE1 뒤 차례로 한다.
 
@@ -200,6 +200,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-02 | 첫 초안. 조사 둘(Rocks World 식별·저장·필드 편집 현황, UE 5.8 액터 식별·레벨 저장·변환 편집) 바탕 |
+| 6 | 2026-12-04 | 레벨 패키지 문서 확정에 맞춤(그 문서 5.4절 요청): 4장을 레벨 패키지 문서 요약으로, 레벨 에셋 복제는 복제 hook + `RemapEntities`(WE-D17), 대상 레벨 힌트는 `entityLevels`(LP-D9), `SoftObjectRef` 거부 자리는 MetaCompiler·저장·쿠커(LP-D8), Actor Outer·이름 없음(LP-W1)·`label` EditorOnly(LP-W2) |
 | 5 | 2026-12-02 | WE3b 구현과 리뷰(필수 2·권장 4·참고 4) 반영: 미룬 편집 효과를 객체별 비트(`EditEffect`)로 일반화, 실행 중 API는 비트를 먼저 켜고(대기열 안 씀) 쓰였을 때만 끈다, Tick은 제자리 갱신(`TickScheduler::RegistrationOf`), 파괴 요청 객체 편집 거부, 태그 편집 경로 한계 |
 | 4 | 2026-12-02 | WE3a 구현 중 정정: WE-D8의 Transform `Validate`를 철회(형식 hook은 decode에서도 돌아 무효 convex transform을 경고로 받는 쿠킹 데이터가 로드되지 않았다). `relativeTransform` 편집 경로는 무효 값을 받고 경고(UE 5.8 `SetRelativeLocationAndRotation`과 같다), 실행 중 API는 거부 |
 | 3 | 2026-12-02 | 에셋 세션(rocks-73) 리뷰(필수 3·권장 4·참고 2) 반영: 레벨 에셋 복제는 쓰기 시점 결정적 변환(WE-D17 — 에셋 Duplicate는 메모리 그래프를 만들지 않는다), 다시 매기기 집합 안의 Entity 참조도 함께 고침, 레벨 인스턴스와 저장 참조의 범위 규칙과 Level 원래 값 색인(WE-D19), `SoftEntityId`는 패키지 의존을 만들지 않음(힌트는 레벨 패키지 스펙), World 객체 대상 `SoftObjectRef` 저장 거부, `DeriveGuid` 변경은 새 도메인(WE-D18), Actor export 이름은 `<타입>_<n>`·정체성 아님, 쿠커 키 규칙과 처리기 버전 |
