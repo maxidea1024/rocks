@@ -319,7 +319,7 @@ uint8 ConvertComponents(int64 type) noexcept {
 }
 
 // 원소 reader의 LinearColor 칸이다.
-Result<void> ReadElementColor(NodePropertyReader& element, StringView field,
+Result<void> ReadElementColor(nodegraph::NodePropertyReader& element, StringView field,
                               float (&out)[MaxIrComponents]) noexcept {
     auto color = element.OpenStruct(field, GeneratedType<LinearColor>::Schema());
     if (!color) {
@@ -346,7 +346,7 @@ struct ConvertSide {
 };
 
 // Convert 속성 배열 field를 sides에 읽는다. 그래프 오류면 false다(진단은 부르는 쪽).
-Result<bool> ReadConvertSides(NodePropertyReader& reader, StringView field,
+Result<bool> ReadConvertSides(nodegraph::NodePropertyReader& reader, StringView field,
                               const TypeSchema& schema, Array<ConvertSide>& sides) noexcept {
     auto list = reader.OpenStructArray(field, schema);
     if (!list) {
@@ -389,7 +389,8 @@ struct ConvertLink {
     int64 outputComponent = 0;
 };
 
-Result<bool> ReadConvertLinks(NodePropertyReader& reader, Array<ConvertLink>& links) noexcept {
+Result<bool> ReadConvertLinks(nodegraph::NodePropertyReader& reader,
+                              Array<ConvertLink>& links) noexcept {
     auto list = reader.OpenStructArray("convertMappings", GeneratedType<ConvertMapping>::Schema());
     if (!list) {
         return list.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(list.Error())
