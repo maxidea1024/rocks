@@ -294,6 +294,48 @@ ObjectGraphLimits MakeLevelGraphLimits() noexcept {
     return limits;
 }
 
+Result<void> LevelTypeFingerprints(Allocator& allocator, TypeRegistry& types, TypeId type,
+                                   ClassDefaultsConfiguration configuration,
+                                   LevelTypeFingerprint& out) noexcept {
+    out.subobjects.Clear();
+    auto lease = types.Acquire(type);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto fingerprint = TypeFingerprint(lease.Value(), configuration, allocator);
+    if (!fingerprint) {
+        return Result<void>::Failure(fingerprint.Error());
+    }
+
+    out.schemaVersion = lease.Value().Schema().version;
+    out.classDefaults = fingerprint.Value();
+    if (lease.Value().Schema().subobjects.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    ClassDefaultsDiagnostic diagnostic;
+    auto entries = AcquireSubobjectDefaults(lease.Value(), allocator, &diagnostic);
+    if (!entries) {
+        return entries.Error() == ErrorCode::Unsupported ? Result<void>::Success()
+                                                         : Result<void>::Failure(entries.Error());
+    }
+
+    if (auto reserved = out.subobjects.TryReserve(entries.Value().Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < entries.Value().Size(); ++index) {
+        if (auto pushed =
+                out.subobjects.TryPushBack(entries.Value()[index].Fingerprint(configuration));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                                const ObjectAccessContext& access, Span<const uint8> bytes,
                                ClassDefaultsConfiguration configuration,

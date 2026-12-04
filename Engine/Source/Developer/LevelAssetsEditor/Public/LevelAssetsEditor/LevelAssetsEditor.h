@@ -16,10 +16,13 @@ namespace rocks {
 // AssetIndex 태그 키다(2.1절 — 레벨 브라우저·검색용, 정체성 아님).
 inline constexpr StringView LevelObjectsTagKey = "Level.Objects";
 inline constexpr StringView LevelActorsTagKey = "Level.Actors";
+// 본문 타입 태그 키다(bodyTypes 행마다 하나, 값 = 타입 Guid 표준 문자열 — 4.1절 cookKey 입력,
+// 쿠커 키가 패키지를 열지 않고 본문 타입을 안다).
+inline constexpr StringView LevelBodyTypeTagKey = "Level.BodyType";
 
 // LevelAsset의 hook을 table에 등록한다: 값 본문 대표 에셋 표지(경로 있는 Soft 참조 거부 — 4.3절)와
-// 태그(Level.Objects = objectCount, Level.Actors = actorCount). 반환 handle을 모듈 수명 동안 쥔다.
-// 오류: table.Register의 오류(이미 등록 AlreadyExists 등).
+// 태그(Level.Objects = objectCount, Level.Actors = actorCount, bodyTypes 행마다 Level.BodyType).
+// 반환 handle을 모듈 수명 동안 쥔다. 오류: table.Register의 오류(이미 등록 AlreadyExists 등).
 //
 // 사용 예:
 //   auto hooks = RegisterLevelAssetHooks(table);
