@@ -115,6 +115,65 @@ SoundSourceRef LevelGraphSound(Allocator& allocator, bool looping = false,
     return sound ? sound.Value() : SoundSourceRef{};
 }
 
+// OnPlay → Clip Player(1.0 상수 clip) → Gain(Level = 배열 입력 Levels[0] — Get, trigger 입력 Pick)
+// → mono 출력이다(3.57.31절 배열 파라미터).
+SoundSourceRef ArrayLevelGraphSound(Allocator& allocator) noexcept {
+    const uint32 frames = TestRate * GraphClipSeconds;
+    auto pcm = SoundPcm::TryAllocate(allocator, 1, frames, TestRate);
+    if (!pcm) {
+        return SoundSourceRef{};
+    }
+
+    Span<float> samples = pcm.Value()->MutableChannel(0);
+    for (uint32 frame = 0; frame < frames; ++frame) {
+        samples[frame] = 1.0f;
+    }
+
+    SoundGraphBuilder builder(allocator);
+    SoundNodeSettings mono;
+    mono.ints[0] = 1;
+    SoundNodeSettings floatArray;
+    floatArray.ints[0] = static_cast<int32>(SoundPinType::FloatArray);
+    auto player = builder.AddNode("Sound.ClipPlayer", mono);
+    auto get = builder.AddNode("Sound.ArrayGet", floatArray);
+    auto gain = builder.AddNode("Sound.Gain", {});
+    auto clip = builder.AddClip(SharedPtr<const SoundPcm>(Move(pcm.Value())));
+    auto levels = builder.AddInput("Levels", SoundPinType::FloatArray,
+                                   SoundValue::Of(SoundPinType::FloatArray));
+    auto pick =
+        builder.AddInput("Pick", SoundPinType::Trigger, SoundValue::Of(SoundPinType::Trigger));
+    if (!player || !get || !gain || !clip || !levels || !pick) {
+        return SoundSourceRef{};
+    }
+
+    SoundValue clipValue = SoundValue::Of(SoundPinType::Clip);
+    clipValue.intValue = static_cast<int32>(clip.Value());
+    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+                    builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
+                    builder.ConnectInput(pick.Value(), get.Value(), 0).IsOk() &&
+                    builder.ConnectInput(levels.Value(), get.Value(), 1).IsOk() &&
+                    builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
+                    builder.Connect(get.Value(), 0, gain.Value(), 1).IsOk() &&
+                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+                    builder.ConnectOutput(0, gain.Value(), 0).IsOk();
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    if (!ok || !built) {
+        return SoundSourceRef{};
+    }
+
+    auto factory =
+        SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, Move(built.Value()), TestRate);
+    if (!factory) {
+        return SoundSourceRef{};
+    }
+
+    SoundPlayable playable;
+    playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    return sound ? sound.Value() : SoundSourceRef{};
+}
+
 } // namespace
 
 // 파라미터: 시작 전에 낸 값은 첫 블록 전에 적용되고, 재생 중 값은 다음 블록부터다. 모르는 이름·다른
@@ -273,6 +332,57 @@ TEST(EngineAudio_SoundGraphReplace) {
     REQUIRE(fixture.audio->Stop(handle, 0));
     REQUIRE(fixture.RunUntilIdle());
     CHECK(fixture.audio->ControlStats().graphInstances == 0);
+}
+
+// 배열 파라미터(3.57.31절): 시작 전 배열은 첫 블록 전에, 새 배열은 Pick 뒤에 나온다. 같은 내용은
+// 쥔 소유자를 다시 써 상한에 닿지 않고, 다른 내용이 MaxGraphValueHolds를 넘으면 버리고 센다.
+// 타입이 다르면 무시하고 센다, 원소 상한·비유한 수는 InvalidArgument다.
+TEST(EngineAudio_SoundGraphArrayParameters) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = ArrayLevelGraphSound(fixture.allocator);
+    REQUIRE(sound.IsValid());
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    const float first[] = {FirstLevel};
+    const float second[] = {SecondLevel};
+    REQUIRE(fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(first)));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphNear(GraphPeak(fixture), FirstLevel * GraphDirectGain));
+    REQUIRE(fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(second)));
+    REQUIRE(fixture.audio->TriggerParameter(handle, "Pick"));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphNear(GraphPeak(fixture), SecondLevel * GraphDirectGain));
+
+    constexpr uint32 Repeats = 300;
+    for (uint32 repeat = 0; repeat < Repeats; ++repeat) {
+        REQUIRE(fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(second)));
+    }
+
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().graphParameterDropped == 0);
+    for (uint32 repeat = 0; repeat < Repeats; ++repeat) {
+        const float distinct[] = {static_cast<float>(repeat) * 1.0e-3f};
+        REQUIRE(
+            fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(distinct)));
+    }
+
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().graphParameterDropped > 0);
+
+    REQUIRE(fixture.audio->SetStringParameter(handle, "Levels", "wrong type"));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().graphParameterUnknown == 1);
+    float tooMany[MaxSoundGraphArray + 1] = {};
+    CHECK(fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(tooMany))
+              .Error() == ErrorCode::InvalidArgument);
+    const float largest = NumericLimits<float>::Max();
+    const float notFinite[] = {largest * 2.0f};
+    CHECK(fixture.audio->SetFloatArrayParameter(handle, "Levels", Span<const float>(notFinite))
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.audio->SetClipParameter(handle, "Levels", nullptr));
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().generatorVoices == 0);
 }
 
 } // namespace audio_sound_graph_engine_tests_file

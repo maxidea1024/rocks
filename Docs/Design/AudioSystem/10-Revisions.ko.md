@@ -22,6 +22,7 @@
 - 개정 35(2026-11-27): 3.38절 읽기 손상 오류 `CorruptData` 이전(AssetSystem 19장 규칙) — 분류표(플랫폼 데이터·PCM16·ADPCM·Opus 디코더·원본 디코더·Ogg), 호출 순서·인자 위반과 payload 길이 ≠ 청크 표는 `InvalidArgument` 유지, 형식 판 불일치 `Unsupported`, `LoadCookedPcm`의 InvalidArgument→CorruptData 매핑 제거. 앞 절의 "손상은 InvalidArgument" 문장을 대체한다.
 - 개정 36(2026-11-27): 3.39절 AU5d 플랫폼 쿠킹 재정의 — TargetProfile `audioCook`(이름 있는 rate 칸 다섯·검증), `SoundClip::sampleRateQuality`, 인코딩 rate(PCM16·ADPCM만, min(표, 원본))·실효 품질(floor·clamp), 너겟 키에 인코딩 rate·실효 품질. 서버 payload 제외는 `AllowAudioVisualData` 대응 칸과 함께 전용 서버 단계(BS7)로, 스트리밍 임계는 AU6으로 미룸(3.37.2절 서버 한계 문장 갱신).
 - 개정 71(2026-12-02): 3.49절 AU8a 진단 설계 — trace 채널 audio·Audio.Playback·카운터, 버스 meter(peak·RMS), WAV 캡처(믹서 tap), 콘솔 명령 audio.stats·playbacks·playback·buses·capture.
+- 개정 115(2026-12-04): 3.57.31절 AU10f5d2 — Clip·String·배열 파라미터(SoundGraphParameterValue, 재생 clip 칸 보유, 엔진 API, 그래프 입력 String·배열).
 - 개정 114(2026-12-04): 3.57.30절 AU10f5d1 — String·배열 값 칸·빌더 표·형식 2판, 배열 노드 8종·Value(String)·배열 변수, 상수 별칭(런타임 상수 노드 지움), 값 Record 공통 칸.
 - 개정 113(2026-12-04): 3.57.29절 AU10f5d 설계 — String·배열 값 칸·상수 별칭·배열 노드 8종·TimeArray, d1–d3 나눔, String 자동 변환 거둠.
 - 개정 112(2026-12-04): 3.57.28절 AU10f5c2 — 그래프 변수 Get·Set·Get Delayed(이름 묶음, Get 별칭, store·delayed 짝), 빌더 지연 연결, 진단 1022–1024.
