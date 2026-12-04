@@ -386,8 +386,9 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         eventFields += IsEventField(field) ? 1 : 0;
     }
 
+    const bool savableLayout = ops.completeFieldLayout || ops.ancestorFieldLayout;
     if (typedFields != ops.fields.Size() ||
-        (ops.completeFieldLayout && typedFields + eventFields != schema.fields.Size())) {
+        (savableLayout && typedFields + eventFields != schema.fields.Size())) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -429,9 +430,10 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
 
     detail::InterfaceBlockLayout interfaceBlock = interfacesChecked.Value();
 
-    // 완전한 필드 배치를 선언한 타입은 그래프에 저장할 수 있어야 하므로 Transient가 아닌 모든
-    // 필드에 codec(encode·decode)이 있어야 한다(Docs/Design/ReflectionFoundations.ko.md 6.4절).
-    if (ops.completeFieldLayout) {
+    // 완전한 필드 배치(조상 배치 선언 포함)를 선언한 타입은 그래프에 저장할 수 있어야 하므로
+    // Transient가 아닌 모든 필드에 codec(encode·decode)이 있어야 한다(Docs/Design/
+    // ReflectionFoundations.ko.md 6.4절).
+    if (savableLayout) {
         for (usize schemaIndex = 0; schemaIndex < schema.fields.Size(); ++schemaIndex) {
             const auto& schemaField = schema.fields[schemaIndex];
             if (HasFlag(schemaField.flags, FieldFlags::Transient) || IsEventField(schemaField)) {

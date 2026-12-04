@@ -113,8 +113,8 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 
 엔진 런타임 4.6절 "World registry의 외부 생성 거부(정책 자리)"를 채운다(LP-D6).
 
-- **ObjectRuntime**: `RegistryPolicy`에 `const void* worldOnlyCreationKey = nullptr`를 더한다. null이 아니면 그 Registry에서 WorldOnly 타입(상속 플래그)을 만드는 모든 길이 같은 키를 함께 받아야 한다. 키가 없거나 다르면 `Unsupported`다(생성 오류 순서 6 — `rejectWorldOnly`와 같은 자리, 키 판정이 그 뒤). WorldOnly가 아닌 타입은 키와 무관하다. `rejectWorldOnly`와 함께 켜면 Registry 생성 `InvalidArgument`다.
-  - 키를 받는 칸: `ConstructionContext` 생성 옵션(Stage·graph 생성이 이 문맥을 쓴다), `NewObject`의 새 오버로드(지금 옵션 struct가 없다 — `ObjectRegistry.h:123·137`), Validate 사전 판정용 `ObjectGraphLoadOptions` 칸. 키는 비교만 하고 역참조하지 않는다.
+- **ObjectRuntime**: `RegistryPolicy`에 `const void* worldOnlyCreationKey = nullptr`를 더한다. null이 아니면 그 Registry에서 WorldOnly 타입(상속 플래그)을 만드는 모든 길이 같은 키를 함께 받아야 한다. 키가 없거나 다르면 `Unsupported`다(생성 오류 순서 6 — `rejectWorldOnly`와 같은 자리). WorldOnly가 아닌 타입은 키와 무관하다. `rejectWorldOnly`와 함께 켜면 생성 트랜잭션 시작(`BeginConstruction`)이 `InvalidArgument`다(Registry 생성자는 실패를 돌려주지 않는다 — `maxSlots` 0과 같은 자리).
+  - 키를 받는 칸: `ConstructionContext(registry, access, key)`(Stage 2a·편의 복원이 이 트랜잭션을 쓴다), `NewObject`의 새 오버로드(마지막 인자), 편의 복원 `ObjectGraphLoadOptions::worldOnlyCreationKey`. graph 1단계(Validate)는 키를 판정하지 않는다 — 키는 파일이 아니라 호출 문맥의 속성이라 2a의 실제 Create가 트랜잭션 키로 본다. 키는 비교만 하고 역참조하지 않는다. LP1에서 구현했다(2026-12-04).
 - **World**: World registry를 키와 함께 만든다. World API(Spawn·AddComponent·CreateLevel·프리팹 spawn)는 그 키를 넘긴다. 바깥 로더는 World가 발급하는 **생성 허가**로 키가 든 문맥을 얻는다 — `World::BeginExternalCreation() → WorldCreationPermit`(move-only). 허가가 살아 있는 동안 만든 WorldOnly 객체는 편입하거나 버려야 한다(장부 밖 객체 — 4.6절). 허가의 모양(발급 조건·남은 허가가 있는 채 종료할 때의 처리)과, 지금 World API 밖에서 World 타입을 만드는 내부 경로(Tryout 복제, ST4c 구조 복원, 붙여넣기·`ReissueEntityGuids`, 프리팹 spawn) 목록은 6장에서 World가 확정한다.
 - 결과: 시험·도구가 World registry에 직접 `NewObject`로 Actor를 만들던 길은 허가를 받도록 바뀐다(장부 밖 규칙의 시험 — 4.6절 — 은 허가로 만든다).
 
