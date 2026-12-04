@@ -612,4 +612,66 @@ TEST(RenderMaterial_TextureSwapBumpsRevision) {
     CHECK(row->verdict == RenderMaterialVerdict::Draw);
 }
 
+// 시험 13: 판정 문맥을 붙이면 머티리얼 없는 section이 Wait에서 MissingDefault로 바뀌고(리뷰 —
+// 문맥 변경은 모든 행을 다시 만든다), 기본 머티리얼의 판정이 Skip으로 바뀌면 대체 section도
+// MissingDefault가 되며, own이 Draw로 돌아오면 Own이다. 행을 지우면 0이다.
+TEST(RenderMaterial_EngineDefaultFollowsContextAndVerdicts) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial own(bench.allocator, {});
+    renderer_test::TestMaterial fallback(bench.allocator, fallbackOptions);
+    REQUIRE(bench.AddMaterial(Material(0), own));
+    REQUIRE(bench.AddMaterial(Material(1), fallback));
+    bench.materials.SetContext(nullptr);
+    const RenderMaterialId sections[] = {Material(0), RenderMaterialId{}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::Wait);
+    CHECK(bench.scene.MissingDefaultSections() == 0);
+
+    // 문맥을 붙인다(기본 머티리얼은 아직 없음) — 다음 적용에서 MissingDefault다.
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::MissingDefault);
+    CHECK(bench.scene.MissingDefaultSections() == 1);
+
+    REQUIRE(bench.materials.SetEngineDefault(Material(1)));
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MissingDefaultSections() == 0);
+
+    // 모든 묶음이 불완전해지면(기본 머티리얼 포함) own도 Skip이라 두 section 모두 MissingDefault다.
+    bench.context.bundle = render::MaterialBundleState::Incomplete;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MissingDefaultSections() == 2);
+
+    // 기본 머티리얼의 묶음만 되살리면 둘 다 대체다.
+    bench.context.completeBundle = bench.materials.Find(Material(1))->bundleId;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MissingDefaultSections() == 0);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+
+    // own이 Draw로 돌아온다.
+    bench.context.bundle = render::MaterialBundleState::Complete;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::Own);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+
+    // 기본 머티리얼을 다시 없앨 수는 없으므로 MissingDefault 행을 만든 뒤 지워 0을 본다.
+    bench.context.bundle = render::MaterialBundleState::Incomplete;
+    bench.context.completeBundle = 0;
+    bench.materials.SetContext(&bench.context.context);
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MissingDefaultSections() == 2);
+    SceneChangeList removal;
+    const RenderInstanceId removes[] = {Instance(0)};
+    removal.removes = removes;
+    REQUIRE(bench.Apply(removal));
+    CHECK(bench.scene.MissingDefaultSections() == 0);
+}
+
 } // namespace render_material_tests_file
