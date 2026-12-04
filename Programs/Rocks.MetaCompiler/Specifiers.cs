@@ -201,7 +201,11 @@ internal sealed record EnumSpec(string ToolPrefix, bool Flags, string Binds = ""
 
 // ENUMERATOR 지정자 결과다. ToolName은 Name="…"의 값이고 C++ 이름과 같거나 없으면 ""다. Hidden은 저장 값으로는
 // 유효하지만 도구 설정이 받지 않는 열거자다.
-internal sealed record EnumeratorSpec(string ToolName, string DisplayName, bool Hidden);
+internal sealed record EnumeratorSpec(string ToolName, string DisplayName, bool Hidden)
+{
+    // 열거자 도움말(Help — Docs/Design/EditorMetadata 2.8절, UE UMETA(ToolTip))이다. 편집 메타데이터 블록에만 간다.
+    public string Help { get; init; } = "";
+}
 
 // C++ 원문 파서가 아니다. Clang이 확정한 annotation 문자열의 작은 specifier 문법만 처리한다(Docs/Design/
 // ReflectionFoundations.ko.md 2.1절). 값은 JSON escape 문자열 또는 부호 없는 10진 정수(앞자리 0 금지, 1–2³¹−1)다.
@@ -693,7 +697,7 @@ internal static class Specifiers
         foreach ((string key, Value? value) in values)
         {
             bool flag = key is "Hidden";
-            bool label = key is "Name" or "DisplayName";
+            bool label = key is "Name" or "DisplayName" or "Help";
             if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported ENUMERATOR specifier/value {key}");
@@ -707,8 +711,14 @@ internal static class Specifiers
                 "Use letters, digits and underscores for the enumerator tool name (a leading digit is allowed), or omit Name.");
         }
 
+        string help = values.GetValueOrDefault("Help")?.Text ?? "";
+        if (values.ContainsKey("Help") && (help.Length == 0 || !EditorSpecifiers.IsDisplayText(help, EditorSpecifiers.MaxHelpBytes, allowNewline: true)))
+        {
+            throw new MetadataException($"{symbol}: Help must be non-empty UTF-8 text without control characters (except new line) and at most {EditorSpecifiers.MaxHelpBytes} bytes", "RMC3404");
+        }
+
         // C++ 이름과 같은 Name은 지정하지 않은 것과 같다.
-        return new(toolName == name ? "" : toolName, values.GetValueOrDefault("DisplayName")?.Text ?? "", values.ContainsKey("Hidden"));
+        return new(toolName == name ? "" : toolName, values.GetValueOrDefault("DisplayName")?.Text ?? "", values.ContainsKey("Hidden")) { Help = help };
     }
 
     // CLASS·STRUCT의 Sparks 노출 지정자다. 같은 축의 켜기·끄기를 함께 쓰면 RMC2603이다(Docs/Design/SparksBinding.ko.md B10).

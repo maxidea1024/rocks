@@ -181,6 +181,8 @@ public static class MetadataRunner
                     }
                 }
 
+                // 엔진 저장소 모듈(Core·Engine 아래, 시험 fixture 제외)이면 엔진 규칙(노출 필드 범주 필수 — EditorMetadata 1.6절)을 켠다.
+                arguments.AddRange(["--module-kind", IsEngineModule(owner) ? "engine" : "other"]);
                 arguments.AddRange(["--output-root", StageRoot(run.Name), "--descriptor", StageDescriptor(run.Name), "--binding-schema", StageBindingSchema(run.Name),
                     "--identity-manifest", run.Manifest, "--identity-inventory", Inventory(run.Name), "--compiler", toolchain.CompilerPath]);
                 foreach (NativeModuleInput dependency in importScope)
@@ -578,6 +580,14 @@ public static class MetadataRunner
     // 메타 action key(Docs/Design/BuildReuse 2.3절)다. arguments는 응답 파일의 인자(도구 경로 제외)다.
     // produced는 이번 메타 단계가 나중에 쓰는 출력 루트다 — 그 이름 목록은 단계 안에서 바뀌므로 key에 넣지 않는다(그 아래 연 파일은 의존 기록이
     // 직접 해시한다).
+    // 모듈 폴더(저장소 루트 기준)가 Core/·Engine/ 아래이고 시험 fixture 모듈(<이름>TestFixtures)이 아닌지다.
+    internal static bool IsEngineModule(NativeModuleInput module)
+    {
+        string directory = (module.ModuleDirectory ?? "").Replace('\\', '/').TrimStart('/');
+        return (directory.StartsWith("Core/", StringComparison.Ordinal) || directory.StartsWith("Engine/", StringComparison.Ordinal)) &&
+            !module.Name.EndsWith("TestFixtures", StringComparison.Ordinal);
+    }
+
     private static IReadOnlyList<StepKeyPart> ReflectionKey(MetadataSession session, MetadataModule run, IReadOnlyList<string> arguments, string stage,
         string toolId, string? definitions, IReadOnlyList<string> produced, bool headerFrontEnd)
     {

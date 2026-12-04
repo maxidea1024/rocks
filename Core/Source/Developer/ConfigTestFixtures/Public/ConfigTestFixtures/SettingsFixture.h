@@ -126,7 +126,8 @@ struct GameplaySettings {
     }
 
     ROCKS_PROPERTY(UserConfig, ConsoleName = "game.input.sensitivity") float sensitivity = 1.0f;
-    ROCKS_PROPERTY(ConsoleName = "game.rules.score_limit") int64 scoreLimit = 100;
+    ROCKS_PROPERTY(ConsoleName = "game.rules.score_limit", Help = "Points needed to win")
+    int64 scoreLimit = 100;
     ROCKS_PROPERTY(ConsoleName = "game.rules.title") String title;
     ROCKS_PROPERTY(ConsoleName = "game.rules.map") Name map;
     ROCKS_PROPERTY(StartupOnly, ConsoleName = "game.rules.seed") int32 seed = 7;

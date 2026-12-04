@@ -148,7 +148,10 @@ internal sealed partial class ClangAstParser
             }
 
             EnumeratorSpec enumeratorSpec = Specifiers.Enumerator(annotation is null ? "" : (string)annotation[0]!, symbol, constantName);
-            EnumeratorModel model = new(constantName, enumeratorSpec.ToolName, enumeratorSpec.DisplayName, (long)value, enumeratorSpec.Hidden);
+            EnumeratorModel model = new(constantName, enumeratorSpec.ToolName, enumeratorSpec.DisplayName, (long)value, enumeratorSpec.Hidden)
+            {
+                Help = enumeratorSpec.Help
+            };
             EnumeratorModel? alias = enumerators.FirstOrDefault(other => other.Value == model.Value);
             if (alias is not null)
             {
