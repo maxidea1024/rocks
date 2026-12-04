@@ -178,12 +178,12 @@ MatchShaderVertexInputs(const shader::ShaderBindingLayout& vertex, const VertexL
                         char (&error)[PipelineSlotErrorBytes]) noexcept;
 
 // 그래픽 파이프라인 셰이더 쌍을 찾고 검사한다: 두 handle이 표에 있고 단계가 VS·PS이며 단계 사이
-// 연결(ShaderCore CheckShaderStageLink)이 맞아야 한다. 실패는 InvalidArgument(error)다.
-ROCKS_GRAPHICS_API Result<void> FindPipelineShaders(const DeviceShaderTable& table,
-                                                    const PipelineDesc& desc,
-                                                    const DeviceShaderCode*& vertex,
-                                                    const DeviceShaderCode*& pixel,
-                                                    char (&error)[PipelineSlotErrorBytes]) noexcept;
+// 연결(ShaderCore CheckShaderStageLink — backend의 rule, ShaderStageLinkRuleFor)이 맞아야 한다.
+// 실패는 InvalidArgument(error)다.
+ROCKS_GRAPHICS_API Result<void>
+FindPipelineShaders(const DeviceShaderTable& table, const PipelineDesc& desc,
+                    shader::ShaderStageLinkRule rule, const DeviceShaderCode*& vertex,
+                    const DeviceShaderCode*& pixel, char (&error)[PipelineSlotErrorBytes]) noexcept;
 
 // compute 파이프라인 셰이더를 찾는다(단계 Compute). 실패는 InvalidArgument(error)다.
 ROCKS_GRAPHICS_API Result<void> FindComputeShader(const DeviceShaderTable& table,

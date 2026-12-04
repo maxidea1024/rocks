@@ -403,8 +403,14 @@ ShaderReadStatus DecodeShaderBindingLayout(Span<const uint8> bytes,
     return ShaderReadStatus::Success();
 }
 
+ShaderStageLinkRule ShaderStageLinkRuleFor(ShaderBackend backend) noexcept {
+    return backend == ShaderBackend::D3D12 || backend == ShaderBackend::D3D11
+               ? ShaderStageLinkRule::Prefix
+               : ShaderStageLinkRule::Location;
+}
+
 bool CheckShaderStageLink(const ShaderBindingLayout& vertex, const ShaderBindingLayout& pixel,
-                          const char** reason) noexcept {
+                          const char** reason, ShaderStageLinkRule rule) noexcept {
     const auto fail = [&](const char* why) noexcept {
         if (reason != nullptr) {
             *reason = why;
@@ -417,6 +423,15 @@ bool CheckShaderStageLink(const ShaderBindingLayout& vertex, const ShaderBinding
     }
 
     if (pixel.interStageMask == 0) {
+        return true;
+    }
+
+    if (rule == ShaderStageLinkRule::Location) {
+        if ((pixel.interStageMask & ~vertex.interStageMask) != 0) {
+            return fail("pixel shader inputs must be TEXCOORDn outputs of the vertex shader "
+                        "(ShaderSystem 7.2 item 7)");
+        }
+
         return true;
     }
 

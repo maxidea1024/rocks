@@ -8,11 +8,8 @@
 // OpenEXRCore가 받는 대로 쓴다. 할당은 디코더와 같은 스레드별 묶음(컨텍스트 alloc_fn·free_fn)이고
 // 실패 표지로 OutOfMemory를 가른다.
 namespace rocks::image {
-namespace {
 
-using detail::ExternalAllocate;
-using detail::ExternalAllocationScope;
-using detail::ExternalFree;
+namespace {
 
 // 원소 byte 수다(Half 2, Uint·Float 4).
 usize ExrWriteElementBytes(ExrPixelType type) noexcept {
@@ -181,7 +178,7 @@ Result<void> EncodeExr(Allocator& allocator, const ExrWriteImage& image,
         }
     }
 
-    ExternalAllocationScope scope(allocator);
+    raster::detail::ExternalAllocationScope scope(allocator);
     ExrWriteMemory file(out);
     // 오류는 할당 실패를 앞세운다: OpenEXRCore 할당(묶음 표지), 출력 버퍼, 그다음 error(0 버퍼 할당
     // 실패나 OpenEXRCore 거부 InvalidArgument). 할당 실패 뒤의 OpenEXRCore 실패는 거부가 아니다.
@@ -200,8 +197,8 @@ Result<void> EncodeExr(Allocator& allocator, const ExrWriteImage& image,
     };
     exr_context_initializer_t initializer = EXR_DEFAULT_CONTEXT_INITIALIZER;
     initializer.error_handler_fn = ExrWriteMessage;
-    initializer.alloc_fn = ExternalAllocate;
-    initializer.free_fn = ExternalFree;
+    initializer.alloc_fn = raster::detail::ExternalAllocate;
+    initializer.free_fn = raster::detail::ExternalFree;
     initializer.user_data = &file;
     initializer.write_fn = ExrWriteStream;
     exr_context_t context = nullptr;

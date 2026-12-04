@@ -147,6 +147,17 @@ Result<DragDropPage> BuildDragDropPage(GalleryContext& context) noexcept {
         }
     }
 
+    {
+        auto fileZone = SharedPtr<DropZone>::TryMake(allocator, context, parts.status, false, true);
+        if (build.Take(fileZone, "file drop zone")) {
+            auto ready = fileZone.Value()->Initialize("Drop files here");
+            if (build.Take(ready, "file drop zone")) {
+                parts.fileZone = fileZone.Value();
+                rows.AddRow("External Files", "Drop files from the desktop", fileZone.Value());
+            }
+        }
+    }
+
     if (build.Ok()) {
         rows.AddRow("Status", "last result", parts.status->Label());
     }

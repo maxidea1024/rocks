@@ -16,5 +16,6 @@ public sealed class LevelAssetsEditor : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // LevelAssets: LevelAsset and the body encode and decode. AssetDatabase: the editor package set, the index and the hook table.
-    protected override string[] PublicDependencies => ["Core", "LevelAssets", "AssetDatabase", "AssetRuntime", "World"];
+    // AssetCooker: the LevelAsset cook processor.
+    protected override string[] PublicDependencies => ["Core", "LevelAssets", "AssetDatabase", "AssetRuntime", "AssetCooker", "World"];
 }

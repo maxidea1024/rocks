@@ -20,12 +20,15 @@ inline constexpr StringView Report = "Saved/Cooked/Windows/CookReport.json";
 
 // 프로젝트 장면이다: 디스크 임시 루트(잠금)와 그 루트의 메모리 파일 시스템(Content에 Sources 여덟).
 struct ProjectScene {
-    // registerTypes가 거짓이면 AssetCooker 타입(보고서 struct)을 등록하지 않는다.
-    ProjectScene(AssetEnv& sceneEnv, const char* tag, bool registerTypes = true) noexcept
+    // registerTypes가 거짓이면 AssetCooker 타입(보고서 struct)을 등록하지 않는다. sceneHooks는
+    // 에디터 패키지 집합의 hook 표다(빌림 — 없으면 null).
+    ProjectScene(AssetEnv& sceneEnv, const char* tag, bool registerTypes = true,
+                 const AssetTypeHookTable* sceneHooks = nullptr) noexcept
         : env(sceneEnv), sources(env.allocator), root(tag), layout(env.allocator),
           files(env.allocator, Initialized(layout, root)), index(env.allocator, layout),
-          set(env.allocator, SetConfig()), processors(env.allocator, env.types, processor),
-          profile(env.allocator), settings(env.allocator), engineContent(env.allocator) {
+          hooks(sceneHooks), set(env.allocator, SetConfig()),
+          processors(env.allocator, env.types, processor), profile(env.allocator),
+          settings(env.allocator), engineContent(env.allocator) {
         String everything(env.allocator);
         ready = (!registerTypes || RegisterCookerTypes(env)) && MakeSources(env, sources) &&
                 root.made && files.Ready() && files.AddDirectory("Content") &&
@@ -65,6 +68,7 @@ struct ProjectScene {
         config.read.engineVersion = TestEngineVersion;
         config.registryContext = ContextId{0x434f4f4b50524a31ull, 1};
         config.registryOptions.names = &env.names;
+        config.hooks = hooks;
         return config;
     }
 
@@ -117,6 +121,7 @@ struct ProjectScene {
     ProjectLayout layout;
     MemoryFileSystem files;
     AssetIndex index;
+    const AssetTypeHookTable* hooks;
     EditorPackageSet set;
     DefaultCookProcessor processor;
     CookProcessorTable processors;

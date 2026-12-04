@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiRemoteImage/RemoteImageView.h>
 
 // 위젯 탭이다(UE SStarshipGallery::ConstructWidgetGallery, 716–1400행). UE 순서로
 // 버튼(Primary·기본· Simple), 체크 상자 세 상태, 그 밖의 기본 입력 위젯을 행마다 놓는다. 아직 UE
@@ -33,6 +34,16 @@ struct CheckSamples {
     SharedPtr<CheckBox> radios[RadioSampleCount];
 };
 
+// 같은 URL을 요청하는 두 뷰다. customImage는 쇼케이스 텍스처를 로딩 브러시로 사용한다.
+struct WebImageSamples {
+    SharedPtr<EditableTextBox> url;
+    SharedPtr<Button> load;
+    SharedPtr<Button> clear;
+    SharedPtr<RemoteImageView> image;
+    SharedPtr<RemoteImageView> customImage;
+    SharedPtr<TextLabel> status;
+};
+
 struct WidgetsPage {
     SharedPtr<Element> root;
     // self-test가 행의 활성 상태를 바꿔 본다.
@@ -44,6 +55,7 @@ struct WidgetsPage {
     SharedPtr<ComboBox> combo;
     // 에디터 기본 부품 행이다(31.8절 — self-test 250–257).
     EditorBasicsSamples editorBasics;
+    WebImageSamples webImage;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

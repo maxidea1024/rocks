@@ -8,6 +8,9 @@ namespace rocks::ui {
 
 namespace {
 
+// 반올림 치우침이다(Floor(x + 0.5) = 가장 가까운 정수).
+constexpr float PixelRoundingBias = 0.5f;
+
 constexpr StringView SplitterStyleKey = "Splitter";
 
 bool IsValidLength(float value) noexcept {
@@ -43,7 +46,10 @@ StackDirection Splitter::GetOrientation() const noexcept {
 }
 
 void Splitter::SetResizeMode(SplitterResizeMode mode) noexcept {
-    resizeMode_ = mode;
+    if (resizeMode_ != mode) {
+        resizeMode_ = mode;
+        InvalidateLayout();
+    }
 }
 
 Result<void> Splitter::SetMinimumSlotSize(float size) noexcept {
@@ -195,6 +201,11 @@ bool Splitter::IsCollapsed(usize index) const noexcept {
 bool Splitter::CanResize(usize index) const noexcept {
     // UE FSlot::CanBeResized — 내용 크기 칸은 크기 콜백이 있을 때만 끈다.
     const SlotState& slot = slots_[index];
+    if (resizeMode_ == SplitterResizeMode::Independent) {
+        return slot.resizable && slot.sizeRule == SplitterSizeRule::SizeToContent &&
+               slot.onResized.IsBound();
+    }
+
     return slot.resizable &&
            (slot.sizeRule == SplitterSizeRule::FractionOfParent || slot.onResized.IsBound());
 }
@@ -230,8 +241,7 @@ void Splitter::Layout(Vec2 size) noexcept {
     }
 
     // 비율 칸은 손잡이와 내용 칸을 뺀 나머지를 나눈다(UE 200–201행).
-    const float handles = static_cast<float>(visible > 0 ? visible - 1 : 0) * style_.handleSize;
-    const float space = Component(size, axis) - handles - contentSpace;
+    const float space = Component(size, axis) - HandleSpace(visible) - contentSpace;
     float extra = 0.0f;
     for (usize i = 0; i < count; ++i) {
         if (IsCollapsed(i)) {
@@ -282,7 +292,7 @@ void Splitter::Layout(Vec2 size) noexcept {
     for (usize i = 0; i < count; ++i) {
         offsets_[i] = offset;
         if (!IsCollapsed(i)) {
-            offset += math::Floor(lengths_[i] + style_.handleSize + 0.5f);
+            offset += SnappedSlotSpan(i);
         }
     }
 }
@@ -303,8 +313,7 @@ Vec2 Splitter::ComputeDesiredSize(float) const noexcept {
                      math::Max(Component(desired, 1 - axis), Component(child, 1 - axis)));
     }
 
-    const float handles = static_cast<float>(visible > 0 ? visible - 1 : 0) * style_.handleSize;
-    SetComponent(desired, axis, Component(desired, axis) + handles);
+    SetComponent(desired, axis, Component(desired, axis) + HandleSpace(visible));
     return desired;
 }
 
@@ -331,43 +340,45 @@ Result<void> Splitter::Arrange(const Geometry& geometry) noexcept {
     return Result<void>::Success();
 }
 
-Optional<usize> Splitter::HandleAt(Vec2 local) const noexcept {
-    // 보이는 칸 쌍 사이 손잡이다(UE GetHandleBeingResizedFromMousePosition — 판정 두께가 손잡이보다
-    // 크면 양쪽으로 넓힌다).
-    const usize axis = Axis();
-    const float grow = (style_.hitSize - style_.handleSize) * 0.5f;
-    Optional<usize> previous{};
-    for (usize i = 0; i < slots_.Size(); ++i) {
-        if (IsCollapsed(i)) {
-            continue;
-        }
-
-        if (previous) {
-            const usize p = previous.Value();
-            const float start = offsets_[p] + lengths_[p] - grow;
-            const float end = offsets_[i] + grow;
-            if (Component(local, axis) > start && Component(local, axis) < end) {
-                return p;
-            }
-        }
-
-        previous = i;
-    }
-
-    return {};
+float Splitter::HandleSpace(usize visibleSlots) const noexcept {
+    const usize count = visibleSlots > 0 && resizeMode_ != SplitterResizeMode::Independent
+                            ? visibleSlots - 1
+                            : visibleSlots;
+    return static_cast<float>(count) * style_.handleSize;
 }
 
-Optional<usize> Splitter::ResizableBefore(usize handle) const noexcept {
-    // 손잡이 바로 앞의 보이는 칸만 끈다(Rocks — UE FindResizeableSlotBeforeHandle은 앞 칸이
-    // 고정이면 더 앞 칸을 찾아 키워 손잡이 쪽 칸이 통째로 밀려난다: 열 머리
-    // Name|Type(고정)|Path에서 Type 오른쪽 경계를 끌면 Name이 커졌다). 바로 앞 칸이 고정이면
-    // 손잡이가 아니다(커서도 바뀌지 않는다).
-    for (usize i = handle + 1; i > 0; --i) {
-        if (IsCollapsed(i - 1)) {
-            continue;
+usize Splitter::HandleSlotLimit() const noexcept {
+    // 일반 분할 막대는 마지막으로 보이는 칸 앞까지만 손잡이를 그린다.
+    if (resizeMode_ != SplitterResizeMode::Independent) {
+        for (usize i = slots_.Size(); i > 0; --i) {
+            if (!IsCollapsed(i - 1)) {
+                return i - 1;
+            }
         }
+    }
 
-        return CanResize(i - 1) ? Optional<usize>(i - 1) : Optional<usize>{};
+    return slots_.Size();
+}
+
+float Splitter::SnappedSlotSpan(usize slot) const noexcept {
+    // 칸 길이 + 손잡이를 가장 가까운 픽셀로 맞춘다(다음 칸의 시작이 픽셀 경계에 온다).
+    return math::Floor(lengths_[slot] + style_.handleSize + PixelRoundingBias);
+}
+
+float Splitter::HandleCenter(usize slot) const noexcept {
+    // Layout이 다음 칸의 시작을 픽셀에 맞추는 것과 같은 위치를 그리기와 입력에 쓴다.
+    const float end = offsets_[slot] + SnappedSlotSpan(slot);
+    return end - style_.handleSize * 0.5f;
+}
+
+Optional<usize> Splitter::HandleAt(Vec2 local) const noexcept {
+    const float position = Component(local, Axis());
+    const usize limit = HandleSlotLimit();
+    for (usize i = 0; i < limit; ++i) {
+        if (!IsCollapsed(i) && math::Abs(position - HandleCenter(i)) < style_.hitSize * 0.5f &&
+            CanResize(i) && (resizeMode_ == SplitterResizeMode::Independent || ResizableAfter(i))) {
+            return i;
+        }
     }
 
     return {};
@@ -401,9 +412,14 @@ void Splitter::SetSlotSize(usize index, float coefficients, float length, float 
 }
 
 void Splitter::ResizeByDelta(usize handle, float delta) noexcept {
-    // UE HandleResizingDelta(686–831행)다. 기준은 마지막 배치의 칸 길이다.
-    const Optional<usize> before = ResizableBefore(handle);
-    if (!before) {
+    if (handle >= slots_.Size() || IsCollapsed(handle) || !CanResize(handle)) {
+        return;
+    }
+
+    // 독립 모드는 이 칸의 원하는 길이만 갱신한다. 다음 배치에서 뒤 칸들은 너비 그대로 이동한다.
+    if (resizeMode_ == SplitterResizeMode::Independent) {
+        slots_[handle].onResized.Execute(ClampSlot(handle, lengths_[handle] + delta));
+        InvalidateLayout();
         return;
     }
 
@@ -433,7 +449,7 @@ void Splitter::ResizeByDelta(usize handle, float delta) noexcept {
 
     const usize afterCount = after.Size();
 
-    const usize previous = before.Value();
+    const usize previous = handle;
     const float previousLength = lengths_[previous];
     float newPrevious = ClampSlot(previous, previousLength + delta);
     delta = newPrevious - previousLength;
@@ -477,22 +493,9 @@ void Splitter::ResizeByDelta(usize handle, float delta) noexcept {
 }
 
 void Splitter::ResizeByPointer(usize handle, Vec2 local) noexcept {
-    // 손잡이 가운데와 포인터의 차이다(UE HandleResizingByMousePosition).
-    Optional<usize> next{};
-    for (usize i = handle + 1; i < slots_.Size(); ++i) {
-        if (!IsCollapsed(i)) {
-            next = i;
-            break;
-        }
+    if (handle < slots_.Size()) {
+        ResizeByDelta(handle, Component(local, Axis()) - grabOffset_ - HandleCenter(handle));
     }
-
-    if (!next) {
-        return;
-    }
-
-    const usize axis = Axis();
-    const float handleCenter = offsets_[next.Value()] - style_.handleSize * 0.5f;
-    ResizeByDelta(handle, Component(local, axis) - grabOffset_ - handleCenter);
 }
 
 PointerReply Splitter::OnPreviewPointerDown(const PointerEvent& event) noexcept {
@@ -506,7 +509,7 @@ PointerReply Splitter::OnPreviewPointerDown(const PointerEvent& event) noexcept 
     // 커서(QueryMouseCursor)와 같은 판정이다 — 판정 띠가 이웃 칸과 겹쳐도 손잡이가 먼저 받는다.
     const Vec2 local = inverse.Apply(event.position);
     const Optional<usize> handle = HandleAt(local);
-    if (!handle || !ResizableBefore(handle.Value()) || !ResizableAfter(handle.Value())) {
+    if (!handle) {
         return Element::OnPreviewPointerDown(event);
     }
 
@@ -514,24 +517,13 @@ PointerReply Splitter::OnPreviewPointerDown(const PointerEvent& event) noexcept 
     // 두 번 누르기는 묶인 최대 크기로 앞 칸을 맞춘다(UE OnMouseButtonDoubleClick).
     if (event.clickCount >= 2 && maxSlotSize_.IsBound()) {
         if (const Optional<Vec2> wanted = maxSlotSize_.Execute(handle.Value())) {
-            const Optional<usize> before = ResizableBefore(handle.Value());
-            if (before) {
-                ResizeByDelta(handle.Value(),
-                              Component(wanted.Value(), Axis()) - lengths_[before.Value()]);
-            }
-
+            ResizeByDelta(handle.Value(),
+                          Component(wanted.Value(), Axis()) - lengths_[handle.Value()]);
             return {.handled = true};
         }
     }
 
-    // 누른 자리와 손잡이 가운데의 차이를 기억한다(다음 보이는 칸 앞이 손잡이 끝이다).
-    grabOffset_ = 0.0f;
-    for (usize i = handle.Value() + 1; i < slots_.Size(); ++i) {
-        if (!IsCollapsed(i)) {
-            grabOffset_ = Component(local, Axis()) - (offsets_[i] - style_.handleSize * 0.5f);
-            break;
-        }
-    }
+    grabOffset_ = Component(local, Axis()) - HandleCenter(handle.Value());
 
     resizing_ = true;
     resizeSource_ = event.source;
@@ -548,15 +540,6 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
     }
 
     const Vec2 local = inverse.Apply(event.position);
-    const auto handleUnder = [&]() noexcept -> Optional<usize> {
-        const Optional<usize> handle = HandleAt(local);
-        // 앞이나 뒤에 끌 수 있는 칸이 없으면 손잡이가 아니다(UE 512–518행).
-        if (!handle || !ResizableBefore(handle.Value()) || !ResizableAfter(handle.Value())) {
-            return {};
-        }
-
-        return handle;
-    };
     switch (event.type) {
     case PointerEventType::Move:
         if (resizing_) {
@@ -568,7 +551,7 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
             return {.handled = true};
         }
 
-        if (const Optional<usize> handle = handleUnder(); handle != hovered_) {
+        if (const Optional<usize> handle = HandleAt(local); handle != hovered_) {
             hovered_ = handle;
             InvalidatePaint();
         }
@@ -579,7 +562,7 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
             event.pointerId == resizePointer_) {
             EndResize();
             // 놓은 자리의 손잡이로 올림 표시를 다시 정한다(끄는 동안은 끌던 손잡이였다).
-            hovered_ = event.type == PointerEventType::Up ? handleUnder() : Optional<usize>{};
+            hovered_ = event.type == PointerEventType::Up ? HandleAt(local) : Optional<usize>{};
             return {.handled = true, .releaseCapture = true};
         }
         break;
@@ -629,11 +612,8 @@ input::MouseCursor Splitter::QueryMouseCursor(Vec2 position) const noexcept {
     }
 
     AffineTransform2D inverse;
-    if (GetGeometry().render.TryInverse(inverse)) {
-        const Optional<usize> handle = HandleAt(inverse.Apply(position));
-        if (handle && ResizableBefore(handle.Value()) && ResizableAfter(handle.Value())) {
-            return resize;
-        }
+    if (GetGeometry().render.TryInverse(inverse) && HandleAt(inverse.Apply(position))) {
+        return resize;
     }
 
     return Element::QueryMouseCursor(position);
@@ -643,31 +623,28 @@ Result<void> Splitter::OnPaintOverlay(PaintList& list, int32 layer) const noexce
     // 손잡이는 자식 위에 그린다(UE OnPaint MaxLayerId + 1). 올린·끄는 손잡이는 강조 brush다.
     const usize axis = Axis();
     const Vec2 size = GetGeometry().size;
-    Optional<usize> previous{};
-    for (usize i = 0; i < slots_.Size(); ++i) {
+    const usize limit = HandleSlotLimit();
+    for (usize i = 0; i < limit; ++i) {
         if (IsCollapsed(i)) {
             continue;
         }
 
-        if (previous) {
-            const bool highlighted = hovered_ && hovered_.Value() == previous.Value();
-            const StyleBrush& brush = highlighted ? style_.handleHighlight : style_.handle;
-            if (brush.mode != BrushMode::None && style_.handleSize > 0.0f) {
-                Vec2 at{};
-                Vec2 extent = size;
-                SetComponent(at, axis, offsets_[i] - style_.handleSize);
-                SetComponent(extent, axis, style_.handleSize);
-                auto painted = list.TryAddBrush(
-                    GetGeometry().MakeChild(extent, {1, 0, 0, 1, at.x, at.y}, {}, {}),
-                    brush.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1},
-                    layer);
-                if (!painted) {
-                    return painted;
-                }
-            }
+        const bool highlighted = hovered_ && hovered_.Value() == i;
+        const StyleBrush& brush = highlighted ? style_.handleHighlight : style_.handle;
+        if (brush.mode == BrushMode::None || style_.handleSize <= 0.0f) {
+            continue;
         }
 
-        previous = i;
+        Vec2 at{};
+        Vec2 extent = size;
+        SetComponent(at, axis, HandleCenter(i) - style_.handleSize * 0.5f);
+        SetComponent(extent, axis, style_.handleSize);
+        auto painted = list.TryAddBrush(
+            GetGeometry().MakeChild(extent, {1, 0, 0, 1, at.x, at.y}, {}, {}),
+            brush.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1}, layer);
+        if (!painted) {
+            return painted;
+        }
     }
 
     return Result<void>::Success();

@@ -44,6 +44,8 @@ struct UiTextureDesc {
     UiTextureFormat format = UiTextureFormat::Rgba8Srgb;
     UiTextureUsage usage = UiTextureUsage::Static;
     UiTextureSampling sampling = UiTextureSampling::Image;
+    // 초기 픽셀의 GPU 업로드 완료를 조회할 정적 텍스처에만 지정한다.
+    bool trackInitialUpload = false;
 };
 
 // 형식 한 픽셀의 byte 수다.

@@ -337,6 +337,10 @@ private:
     void RetireRemovedMaterials() noexcept;
     void RetireMaterial(UniquePtr<MaterialGpu>&& material) noexcept;
     // 이번 Renderer 프레임보다 앞 프레임에 옮긴 머티리얼 자원을 놓는다(all이면 모두 — Close).
+    // 계약: Renderer 프레임 번호(ApplyFrame의 frame)가 오르는 것은 앞 번호의 그래프 기록이 모두
+    // 끝나 실행에 넘어갔다는 뜻이다(렌더 lane — 한 lane 프레임에 그래프 하나). 놓는 것은 장치
+    // Retire라 GPU가 그 그래프를 마칠 때까지 장치가 미룬다. 프레임 번호가 그대로인 동안(같은
+    // 그래프에 장면 여럿) 옮긴 자원은 놓지 않는다.
     void FlushRetiringMaterials(graphics::Device& device, bool all) noexcept;
     // 공용 기본 stream 버퍼가 vertexCount 정점 이상인지 보장한다(21.5절).
     Result<RenderHandle> DefaultStream(graphics::Device& device, RenderHandleTable& handles,

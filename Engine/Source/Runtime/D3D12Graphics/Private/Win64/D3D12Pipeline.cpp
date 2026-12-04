@@ -177,7 +177,9 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
     const DeviceShaderCode* vertex = nullptr;
     const DeviceShaderCode* pixel = nullptr;
     PipelineSlots slots;
-    if (!FindPipelineShaders(shaders_, desc, vertex, pixel, error)) {
+    if (!FindPipelineShaders(shaders_, desc,
+                             shader::ShaderStageLinkRuleFor(shader::ShaderBackend::D3D12), vertex,
+                             pixel, error)) {
         return FailCode<PipelineHandle>(ErrorCode::InvalidArgument, error);
     }
 

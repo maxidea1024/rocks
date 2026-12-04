@@ -37,6 +37,7 @@
 - 손잡이: 두께 5(`SplitterHandleSize`), 판정 두께 5, 최소 칸 길이 20, 커서 ResizeLeftRight·ResizeUpDown(조절 가능한 손잡이 위·끄는 중). 그리기는 자식 위에 손잡이 brush — 보통 Background, 올림·끄는 중 Secondary(UE "Splitter" 651–654행 — UE 그리기 코드가 두 brush의 색을 엇갈려 곱하는 것은 따라 하지 않는다, 스타일 값 그대로 보통·올림). 스타일 `SplitterStyle`(보통·올림 brush, 두께) 키 "Splitter"와 "SplitterPanel"(Panel·(96,96,96)).
 - 두 번 누르기 최대 크기(UE `OnGetMaxSlotSize`)는 묶였을 때만 — 손잡이 앞 칸을 그 크기로 맞춘다.
 - 끌기 끝은 놓기·취소(Cancel)·capture 잃음 모두 같은 길이다(`EndResize` — 끝 콜백 한 번, 취소도 capture를 놓는다). 놓으면 그 자리의 손잡이로 올림 표시를 다시 정하고, 취소는 지운다. capture 잃음은 올림 표시를 그대로 둔다(포인터가 아직 그 자리일 수 있다 — 다음 이동이 정한다, R17).
+- **독립 모드 `SplitterResizeMode::Independent`**(Rocks 확장 — UE `ESplitterResizeMode`는 FixedPosition·FixedSize·Fill뿐, 사용자 브랜치 2026-12-03·병합 검증 2026-12-04): 크기 콜백이 있는 내용 크기 칸만 자기 끝 손잡이를 갖고(마지막 칸 포함), 끌면 그 칸 길이만 콜백으로 바뀌고 뒤 칸들은 너비 그대로 옮겨 간다(전체 길이가 바뀐다). 비율 칸·콜백 없는 칸·접힌 칸은 손잡이가 없다. 쓰는 곳은 열 머리의 수동 너비 열(26.5절 — 표 열 끝을 끌어 그 열만 넓히는 일반 표 편집기 동작, UE `SHeaderRow`가 Fill로 앞뒤 열을 함께 바꾸는 한계를 고침). 손잡이 위치와 다음 칸 시작은 같은 픽셀 맞춤 길이(`SnappedSlotSpan`)를 쓴다. 시험 `UiFramework_SplitterIndependentResizesOnlyItsOwnSlot`.
 - 시험: 비율 배치·내용 크기 칸·접힌 칸·최소에서 빌리기·손잡이 판정·세 모드 끌기·최소 막힘 재분배·콜백 모드·커서.
 
 ### 26.5 열 머리(`HeaderRow` — UE `SHeaderRow`, UW4w4)
@@ -47,6 +48,7 @@
 - 모양(UE "TableView.Header" 2284–2293행): 바탕 Recessed, 열 Header·올림 Dropdown, 정렬 화살표 12 px(sort-up/down-arrow SVG — 자체 아이콘 `CoreWidgets/TableView/SortUp`·`SortDown`), 경계 두께 1(Recessed), 아래 구분선 2(Recessed), 글자 전경색.
 - 열 오른쪽 클릭 메뉴(열 숨기기·보이기 — UE `bCanSelectGeneratedColumn`)는 행 정렬 메뉴와 함께 둔다: 숨길 수 있는 열 목록(체크)만.
 - 시험: 너비 규칙 배치·끌기(Fill)·고정 열 고정·정렬 순환과 콜백·숨김·열 배치 값·화살표 그리기.
+- 사용자 브랜치 보강(2026-12-03): `HeaderRow::Initialize(fontSize, resizeMode)` — 독립 모드면 수동 열의 오른쪽 끝을 끌어 그 열만 바꾼다(26.4절). 구분선 두 번 누르기 자동 맞춤 `SetOnGetColumnContentWidth`(열 데이터의 최대 폭 질의 — 헤더 글자 폭과 큰 쪽, 질의 실패는 Warning 후 지금 폭 유지; UE `SHeaderRow::OnGetMaxRowSizeForColumn`). 펼침 화살표 연결선(`ExpanderArrow`)은 깊이 0 행에 선을 그리지 않는다 — UE `SExpanderArrow::OnPaint`(89–120행)는 level 0부터 그리지만 그 막대는 x = −3(행 밖)이라 보이지 않는다. Rocks는 보이지 않는 막대를 그리지 않는다(같은 화면, 그리기 명령만 줄임).
 
 ### 26.6 검색 상자(`SearchBox` — UE `SSearchBox`, UW4w5)
 

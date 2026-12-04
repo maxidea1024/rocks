@@ -458,4 +458,139 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
     REQUIRE(types.Shutdown());
 }
 
+namespace {
+
+constexpr StringView LinkSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "StructTarget", "id": @{StructTarget}, "kind": "object" },
+{ "name": "Link", "id": @{ScriptLink}, "kind": "struct", "fields": [
+  { "name": "Target", "id": @{ScriptLink.target}, "type": "StructTarget?", "access": "readWrite" },
+  { "name": "Count", "id": @{ScriptLink.count}, "type": "int32", "access": "readWrite" } ] },
+{ "name": "LinkTarget", "id": @{LinkTarget}, "kind": "object", "scriptExtensible": true, "fields": [
+  { "name": "Chain", "id": @{LinkTarget.link}, "type": "Link", "access": "readWrite" } ] }
+] })";
+
+constexpr StringView LinkProgram = R"(class Linker : LinkTarget {
+    fn SetLink(t: StructTarget?) {
+        var l = Chain;
+        l.Target = t;
+        l.Count = 3;
+        Chain = l;
+    }
+
+    fn ClearLink() {
+        var l = Chain;
+        l.Target = null;
+        Chain = l;
+    }
+
+    fn TargetIsSet(): bool {
+        return Chain.Target != null;
+    }
+}
+)";
+
+constexpr StringView LinkManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Link.Linker", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId LinkerType{0, 0xa01};
+
+} // namespace
+
+// 강한 참조를 담은 struct 필드(12절 EI2f5f): 참조·값 쓰기(통지 한 번), null 쓰기, 죽은 handle의
+// null, 읽기.
+TEST(ScriptStruct_WritesReferenceStructs) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x534C, 7});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, LinkSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), LinkProgram, "Link.spark", LinkManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        {
+            auto linker =
+                registry.NewObject<reflection_fixture::LinkTarget>(access, LinkerType, {}, {});
+            auto target =
+                registry.NewObject<StructTarget>(access, TypeIdOf<StructTarget>(), {}, {});
+            auto doomed =
+                registry.NewObject<StructTarget>(access, TypeIdOf<StructTarget>(), {}, {});
+            REQUIRE(linker);
+            REQUIRE(target);
+            REQUIRE(doomed);
+            const ObjectHandle handle = linker.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto method = [&](StringView name, Span<const uint64> refs) noexcept {
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, name), {}, refs, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto read = [&]() noexcept {
+                auto borrow = registry.Resolve<reflection_fixture::LinkTarget>(access, handle);
+                const reflection_fixture::LinkTarget* fields =
+                    borrow && borrow.Value().Get() ? borrow.Value().Get().Value() : nullptr;
+                return fields == nullptr ? ObjectHandle{} : fields->link.target.Handle();
+            };
+            int32 changes = 0;
+            Guid linkId{};
+            {
+                auto lease = types.Acquire(TypeIdOf<reflection_fixture::LinkTarget>());
+                REQUIRE(lease);
+                for (const FieldSchema& entry : lease.Value().Schema().fields) {
+                    if (StringView(entry.name.Data(), entry.name.Size()) == StringView("link")) {
+                        linkId = entry.id;
+                    }
+                }
+            }
+
+            auto subscribed = registry.TrySubscribe(
+                access, handle, NotifyTarget{linkId},
+                FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept { ++changes; }));
+            REQUIRE(subscribed);
+
+            const uint64 targetRef[] = {runtime.Host().ToVm(target.Value().Handle()).Value()};
+            REQUIRE(method("Linker.SetLink", targetRef));
+            CHECK(read() == target.Value().Handle());
+            CHECK(changes == 1);
+            REQUIRE(method("Linker.TargetIsSet", {}));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 1);
+            REQUIRE(method("Linker.ClearLink", {}));
+            CHECK(read().IsNull());
+            CHECK(changes == 2);
+
+            // 죽은 대상은 null로 쓴다(VM 계약 — 생존은 쓸 때 판정).
+            const uint64 doomedRef[] = {runtime.Host().ToVm(doomed.Value().Handle()).Value()};
+            REQUIRE(registry.RequestDestroy(access, doomed.Value().Handle()));
+            REQUIRE(method("Linker.SetLink", doomedRef));
+            CHECK(read().IsNull());
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
 } // namespace script_struct_tests_file

@@ -9,9 +9,8 @@
 // 실패 표지로 OutOfMemory를 가른다. Rocks 쪽 할당(출력 파일·줄·tile 버퍼)은 묶음 밖이므로 그 오류를
 // 따로 들고 와 libtiff의 뒤따른 실패보다 앞세운다.
 namespace rocks::image {
-namespace {
 
-using detail::ExternalAllocationScope;
+namespace {
 
 // libtiff가 읽고 쓰는 메모리 파일이다.
 struct TiffWriteFile {
@@ -218,7 +217,7 @@ Result<void> EncodeTiff(Allocator& allocator, const TiffWriteImage& image,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ExternalAllocationScope scope(allocator);
+    raster::detail::ExternalAllocationScope scope(allocator);
     detail::TiffAllocatorBinding tiffBinding;
     detail::JpegAllocatorBinding jpegBinding;
     TiffWriteFile file(out);

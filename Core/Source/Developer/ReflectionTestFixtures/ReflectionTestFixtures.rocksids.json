@@ -2764,6 +2764,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::LinkTarget::link",
+      "id": "edd65709c9804226a532c0b6cea574cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::MapBag::points",
       "id": "9d7ad406e976494f999c968a9011a534",
       "aliases": [],
@@ -4194,6 +4201,20 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ScriptInner::tag",
       "id": "b8b92f1740794e529da061154c56b3f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptLink::count",
+      "id": "bec5f515543849479e21862fccb40469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptLink::target",
+      "id": "044be58414a7470a844ba99855d59d27",
       "aliases": [],
       "retired": false
     },
@@ -6455,6 +6476,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::LinkTarget",
+      "id": "c9a6f5c366734f18952d67a75fe8192c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::MapAccess",
       "id": "fd6c253281f74afd8aea79721fa72bf0",
       "aliases": [],
@@ -6856,6 +6884,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptInner",
       "id": "5925956a41fc41f983faa65f376ae564",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptLink",
+      "id": "8bd770e09cdc4b5ab0f9f30636e6a86a",
       "aliases": [],
       "retired": false
     },

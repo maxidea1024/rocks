@@ -12,15 +12,19 @@
 
 namespace rocks::ui {
 
+class Application;
 class Breadcrumb;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
+class ScrollView;
+class ScrollBar;
 class SearchBox;
 class Splitter;
 class TextShaper;
 class TileView;
 class TreeView;
+class DockManager;
 class UiTimer;
 class VerticalStack;
 
@@ -31,6 +35,8 @@ namespace rocks::ui::gallery {
 class BrowserAssetRow;
 class BrowserAssetSource;
 class BrowserFolderSource;
+class BrowserDetails;
+class BrowserScrollPanel;
 
 // 목록 보기 열 머리의 열 번호다(26.12절 — Name, Type, Path).
 inline constexpr usize BrowserNameColumn = 0;
@@ -53,9 +59,27 @@ public:
     Result<void> Initialize() noexcept;
 
     BrowserModel& Model() noexcept;
+    const SharedPtr<BrowserDetails>& Details() const noexcept;
+    void SetDetailsDock(DockManager* dock) noexcept;
     TreeView* FolderTree() const noexcept;
     // 지금 보이는 자산 보기(타일이면 TileView, 목록이면 ListView)다.
     ListView* AssetView() const noexcept;
+    // OS 파일 끌기 강조다(Docs/Design/UiToolkit 36장 — 후보: 끄는 중 받을 수 있음, over: 지금
+    // 위에 있음). 지금 보기 방식(타일·목록)의 판만 강조한다. SetOsFileDragOver(x)는 둘 다 x다.
+    void SetOsFileDragOver(bool over) noexcept;
+    void SetOsFileDragState(bool candidate, bool over) noexcept;
+    bool IsOsFileDragCandidate() const noexcept;
+    bool IsOsFileDragOver() const noexcept;
+    // 창 좌표 window·맞은 요소 hit 아래의 폴더 행 id다(자산 보기 폴더 또는 폴더 트리 — 루트 제외).
+    // 폴더 행이 아니면 BrowserNoItem(놓으면 지금 폴더로 간다).
+    uint32 OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept;
+    // 지금 강조한 놓을 폴더 id다(없으면 BrowserNoItem).
+    uint32 OsFileDropFolder() const noexcept;
+    // 행 key가 놓을 폴더로 강조 중인가(tree: 폴더 트리 행인가 — 같은 폴더가 두 곳에 보인다).
+    bool IsOsFileDropTarget(uint64 key, bool tree) const noexcept;
+    // 놓을 폴더 강조를 바꾼다(BrowserNoItem은 해제). 바뀌었으면 참(다시 그린다).
+    bool SetOsFileDropFolder(uint32 folder, bool tree = false) noexcept;
+    ScrollBar* AssetScrollBar() const noexcept;
     HeaderRow* Header() const noexcept;
     Breadcrumb* Path() const noexcept;
     SearchBox* Search() const noexcept;
@@ -84,6 +108,10 @@ public:
     // 지금 폴더에 type 항목을 만들고 고른 뒤 이름 편집을 연다(Add 메뉴).
     void CreateItem(const BrowserAssetType& type, uint32 user) noexcept;
     void Import() noexcept;
+    // OS에서 놓은 파일들을 견본 자산으로 만든다(folder가 BrowserNoItem이면 지금 폴더). 확장자로
+    // 형식을 고르고(모르면 DataAsset으로 하고 경고), 이름이 겹치면 _1, _2를 붙인다. 놓을 곳이
+    // 폴더가 아니거나 루트면 거짓, 하나라도 만들었으면 그것을 선택해 보이고 참이다.
+    bool DropFiles(Span<const String> paths, uint32 folder = BrowserNoItem) noexcept;
     void SaveAll() noexcept;
     void DeleteSelection() noexcept;
     void BeginRename(uint32 user, bool deferred) noexcept;
@@ -144,7 +172,11 @@ private:
     SharedPtr<MenuAnchor> filters_;
     SharedPtr<SearchBox> search_;
     SharedPtr<TileView> tiles_;
-    SharedPtr<VerticalStack> listColumn_;
+    SharedPtr<BrowserScrollPanel> tilePanel_;
+    SharedPtr<BrowserScrollPanel> listPanel_;
+    SharedPtr<BrowserDetails> details_;
+    DockManager* detailsDock_ = nullptr;
+    SharedPtr<ScrollView> listScroll_;
     SharedPtr<HeaderRow> header_;
     SharedPtr<ListView> list_;
     SharedPtr<TextLabel> footer_;
@@ -155,11 +187,14 @@ private:
     Array<uint32> history_;
     usize historyIndex_ = 0;
     uint32 current_ = BrowserNoItem;
+    uint32 osFileDropFolder_ = BrowserNoItem;
+    bool osFileDropTree_ = false;
     uint32 typeMask_ = 0;
     BrowserViewMode mode_ = BrowserViewMode::Tiles;
     BrowserSortColumn sortColumn_ = BrowserSortColumn::Name;
     bool sortAscending_ = true;
     bool syncingFolders_ = false;
+    bool switchingView_ = false;
     uint64 menuKey_ = BrowserNoItem;
     uint32 menuUser_ = 0;
     // 미룬 일을 프레임마다 보는 타이머다(26.12절). 할 일이 없으면 놓는다.

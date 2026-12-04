@@ -266,8 +266,11 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
     }
 
     const char* reason = "";
+    // 연결 규칙은 형식 backend의 것이다(D3D 앞부분, Vulkan·GLES location — ShaderSystem 7.2절 7항).
+    const shader::ShaderStageLinkRule rule =
+        shader::ShaderStageLinkRuleFor(set.Library().Facts().backend);
     if (!shader::CheckShaderStageLink(*set.BindingLayout(request.vertexEntry),
-                                      *pixelSet.BindingLayout(request.pixelEntry), &reason)) {
+                                      *pixelSet.BindingLayout(request.pixelEntry), &reason, rule)) {
         linkFailure_ = reason;
         return Outcome::Failure(ErrorCode::InvalidArgument);
     }

@@ -2,6 +2,7 @@
 
 - 상태: 설계 개정 3(2026-12-02 — 개정 3 구현 리뷰 반영: 버린 연산 통지·이동 시점 감지 검사·다른 버튼 놓음 라우팅·scope 기억·hover 복원 대체·분리 요소 건너뜀·끌기 번호·수정키 OnDragged. 개정 1 초안, 개정 2 교차 검증 반영: 끝 이유(놓음·받지 않음·취소)와 사건, 놓기 재진입·연산 수명, 장식 층(루트 anchor·닫기 제외·접근성 제외), 창 밖 놓기·놓기 버튼, Leave → OnDropped 순서, 감지 순서·capture 구분·터치 팬, 터치 문턱 상수, hover 처리, Over 응답 셋, 수정키, scope 라우팅·실패 로그, 시험 보강, 테마 막대 끌기). 이 장이 UW4g의 기준이다. 3.10절 계약과 15장 1.10절 빈칸("없음")을 채운다.
 - 목표: 모든 끌어 놓기의 기반 — 포인터별 끌기 감지(UE `FReply::DetectDrag`), 끌기 연산 객체(UE `FDragDropOperation`), Element 가상 함수 `OnDragDetected`·`OnDragEnter`·`OnDragOver`·`OnDragLeave`·`OnDrop`(UE `SWidget`과 같은 뜻), Application 라우팅(놓기 bubble, Escape·입력 끊김 취소), 커서 옆 장식(UE `FDecoratedDragDropOp`의 창 없는 장식). 갤러리 Drag & Drop 탭(16.2절)이 견본이고, 색 선택기 테마 막대 끌기(25.7절)가 첫 실제 사용처다.
+- 후속: 끄는 동안 받을 수 있는 대상의 후보 표시(`RegisterDragCandidate`·`CanAcceptDragCandidate`·`OnDragCandidateChanged`)와 OS 파일 끌기(`OsFileDragOperation`)는 36장이다.
 
 ### 29.1 UE 대응과 차이
 

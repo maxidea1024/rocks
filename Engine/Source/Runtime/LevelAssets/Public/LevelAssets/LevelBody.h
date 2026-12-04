@@ -67,6 +67,28 @@ DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& 
                   const ObjectAccessContext& access, Span<const uint8> bytes,
                   ClassDefaultsConfiguration configuration, LevelBodyDescription& out) noexcept;
 
+// 타입 하나의 현재 등록 지문이다(LevelTypeFingerprints 결과 — 4.1절 cookKey 입력).
+struct LevelTypeFingerprint {
+    explicit LevelTypeFingerprint(Allocator& allocator) noexcept : subobjects(allocator) {
+    }
+
+    uint32 schemaVersion = 0;
+    // configuration 구성의 클래스 기본값 지문이다(레코드 없는 타입은 0 — 2.5절).
+    ContentHash classDefaults{};
+    // 선언 subobject 기본값 지문이다(소유 타입 subobject 표 순). 기본값 레코드를 만들 수 없는 소유
+    // 타입(추상·불완전 배치 등 — 그 노드는 전부 저장한다)은 비어 있다.
+    Array<ContentHash> subobjects;
+};
+
+// type의 현재 등록 스키마 버전·클래스 기본값 지문·선언 subobject 기본값 지문을 out에 둔다(본문 표의
+// 지문과 같은 계산 — 쿠커 키가 본문을 열지 않고 기본값 변화에 반응한다, 4.1절). 오류: 미등록
+// NotFound 등 TypeRegistry Acquire의 오류, 클래스·subobject 기본값 레코드 실패(그 진단 오류), 할당
+// 실패.
+ROCKS_LEVELASSETS_API Result<void> LevelTypeFingerprints(Allocator& allocator, TypeRegistry& types,
+                                                         TypeId type,
+                                                         ClassDefaultsConfiguration configuration,
+                                                         LevelTypeFingerprint& out) noexcept;
+
 // 본문 Soft 값 하나의 쓰임 표지다(2.4절 분류의 입력 — 같은 (asset, 경로)의 쓰임을 합친다).
 struct LevelBodySoftUse {
     explicit LevelBodySoftUse(Allocator& allocator) noexcept : value(allocator) {
