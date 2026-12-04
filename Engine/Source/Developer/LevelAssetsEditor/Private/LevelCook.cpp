@@ -8,6 +8,8 @@
 #include <Object/ConstructionContext.h>
 #include <World/LevelStrip.h>
 
+#include "LevelEntityOrder.h"
+
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage 4.1절 LP4).
 namespace rocks {
 
@@ -44,11 +46,6 @@ void SwapValue(T& left, T& right) noexcept {
     T held = Move(left);
     left = Move(right);
     right = Move(held);
-}
-
-// 본문 인코딩의 crossLevelEntities 정렬 순서다(LevelBody.cpp와 같다 — high, low).
-bool EntityLess(const Guid& left, const Guid& right) noexcept {
-    return left.high != right.high ? left.high < right.high : left.low < right.low;
 }
 
 // array의 원소를 targets로 바꾼다. 실패하면 previous로 되돌리기를 시도하고, 그것도 실패하면
@@ -225,21 +222,6 @@ bool HasEditorDependency(const AssetIndexEntry& entry, AssetId asset, bool soft)
     return false;
 }
 
-bool ContainsEntity(Span<const Guid> sorted, const Guid& entity) noexcept {
-    usize low = 0;
-    usize high = sorted.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (EntityLess(sorted[middle], entity)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < sorted.Size() && sorted[low] == entity;
-}
-
 } // namespace
 
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
@@ -412,7 +394,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 다른 Level 행은 Cooked 본문에 남은 값만 둔다.
     for (LevelEntityLevel& row : editorEntities) {
-        if (ContainsEntity(cooked.crossLevelEntities.View(), row.entity)) {
+        if (level_entity_order::Contains(cooked.crossLevelEntities.View(), row.entity)) {
             if (auto pushed = values.entities.TryPushBack(Move(row)); !pushed) {
                 return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
             }
@@ -521,7 +503,7 @@ LevelCookProcessor::Fingerprint(TypeId type) const noexcept {
     usize high = fingerprints_.Size();
     while (low < high) {
         const usize middle = low + (high - low) / 2;
-        if (EntityLess(fingerprints_[middle].type, type)) {
+        if (level_entity_order::Less(fingerprints_[middle].type, type)) {
             low = middle + 1;
         } else {
             high = middle;
@@ -575,7 +557,7 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         }
     }
 
-    algo::Sort(bodyTypes.View(), &EntityLess);
+    algo::Sort(bodyTypes.View(), &level_entity_order::Less);
     usize unique = 0;
     for (usize at = 0; at < bodyTypes.Size(); ++at) {
         if (unique == 0 || bodyTypes[unique - 1] != bodyTypes[at]) {

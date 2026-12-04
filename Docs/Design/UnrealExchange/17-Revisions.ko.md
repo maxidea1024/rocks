@@ -52,3 +52,4 @@
 - 개정 50(2026-12-04): 함수 표시 문구 칸의 Localization LZ5 전환 규칙(Localized + 결정적 id, 8.7절 14번 UX4b1b3a 4)을 기록했다.
 - 개정 51(2026-12-04): UX4b1b3b를 b1(함수 인스턴스 — 지금)·b2(값 맞춤·Substrate 셈)로 나누고 b1 착수 세부를 정했다(8.7절 14번) — UE FI 조회 규칙(Global association·bOverride·null 값), 기반 함수 닫힘의 이름 → (parameterId, callPath) 펼치기, 새 경고 `UnmatchedParameterOverride`, 부모 없음 실패.
 - 개정 52(2026-12-04): UX4b1b3b1 리뷰 반영 — 같은 이름 처음 것 판정은 UE 조회를 통과한 원소만, 원소의 모르는 멤버·atlas 위치 경고, 실패 앞 경고 전달, 부모 없음 판정을 사슬 끝 찾기로 한정, 버리는 키 목록, 경고 key 한계 기록.
+- 개정 53(2026-12-04): Substrate 한도 초과를 경고에서 임포트 실패(`SubstrateLimitExceeded` / `Unsupported`)로 바꿨다(8.8절 9번 4 — Rocks 번역이 MaterialSystem LS1a로 한도를 오류로 낸다). UXR13 충족(MaterialSystem 개정 81·82 — 핀 표시 이름이 UE GetInputName과 같아졌다, 번호·접미 별칭은 유지).
