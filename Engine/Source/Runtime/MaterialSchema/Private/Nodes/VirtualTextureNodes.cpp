@@ -18,7 +18,7 @@ namespace {
 constexpr MaterialPinDefinition RuntimeVirtualTextureSamplePins[] = {
     MaterialInput("Coordinates", MaterialPinType::Numeric, "Coordinates", {},
                   MaterialPinFlags::HideValue),
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("BaseColor", MaterialPinType::Float3, "BaseColor"),
     MaterialOutput("Specular", MaterialPinType::Numeric, "Specular"),
@@ -35,7 +35,7 @@ constexpr StringView RuntimeVirtualTextureSampleParameterNonSemantic[] = {"virtu
 constexpr MaterialPinDefinition RuntimeVirtualTextureSampleParameterPins[] = {
     MaterialInput("Coordinates", MaterialPinType::Numeric, "Coordinates", {},
                   MaterialPinFlags::HideValue),
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("BaseColor", MaterialPinType::Float3, "BaseColor"),
     MaterialOutput("Specular", MaterialPinType::Numeric, "Specular"),

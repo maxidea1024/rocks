@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <MaterialCompiler/MaterialIrValue.h>
 
@@ -89,6 +90,18 @@ enum class SurfaceField : uint8 {
 
 inline constexpr usize SurfaceFieldCount = 14;
 
+// UE Substrate 한도다(6.11절 LS1a): 연산 수 SUBSTRATE_MAX_OPERATOR_COUNT
+// (Shaders/Shared/SubstrateDefinitions.h:22), 겹친 연산 깊이 SUBSTRATE_TREE_MAX_DEPTH
+// (EngineTypes.h:840).
+inline constexpr uint32 SurfaceMaxOperatorCount = 15;
+inline constexpr uint32 SurfaceTreeMaxDepth = 48;
+
+// 한도 셈의 포화 덧셈이다(경로가 많은 트리에서 넘치지 않게).
+inline constexpr uint32 SaturatingSurfaceTally(uint32 left, uint32 right) noexcept {
+    return left > NumericLimits<uint32>::Max() - right ? NumericLimits<uint32>::Max()
+                                                       : left + right;
+}
+
 struct SurfaceRecord {
     SurfaceKind kind = SurfaceKind::Classic;
     SurfaceUsage usage = SurfaceUsage::Surface;
@@ -130,6 +143,15 @@ struct SurfaceRecord {
     // MS2d3 ThinTranslucentMaterialOutput 출력)이다.
     IrValueId thinTransmittance = NoIrValue;
     IrValueId thinCoverage = NoIrValue;
+    // 연산이 parameter blending으로 아래 트리를 BSDF 하나로 접는가(UE bUseParameterBlending —
+    // Add·HorizontalMix·VerticalLayer는 속성, Select·Decal은 늘 참). 한도 셈에만 쓴다(6.11절 LS1a —
+    // 접기는 늘 전부 섞는다).
+    bool parameterBlending = false;
+    // UE 한도 셈이다(6.11절 LS1a — Translator::AddSurface가 자식 기록에서 채운다): 버리지 않는 연산
+    // 수(BSDF 포함, UE STC:1146–1155)와 겹친 연산 깊이(BSDF 잎 0 — UE
+    // SubstrateNodeIdentifierStack).
+    uint32 operatorCount = 0;
+    uint32 operatorDepth = 0;
 
     IrValueId& Field(SurfaceField field) noexcept {
         return fields[static_cast<usize>(field)];
