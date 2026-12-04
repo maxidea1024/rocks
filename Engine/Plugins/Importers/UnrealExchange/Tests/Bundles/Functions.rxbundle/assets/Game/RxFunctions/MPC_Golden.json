@@ -1,0 +1,79 @@
+{
+  "objectPath": "/Game/RxFunctions/MPC_Golden.MPC_Golden",
+  "class": "MaterialParameterCollection",
+  "ueClass": "/Script/Engine.MaterialParameterCollection",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "StateId": {
+      "A": 1654490607,
+      "B": 1318132418,
+      "C": -1281465158,
+      "D": 288182347
+    },
+    "ScalarParameters": [
+      {
+        "DefaultValue": 1,
+        "ParameterName": "RenderMotionVectorMultiply",
+        "Id": {
+          "A": 1996276097,
+          "B": 1295354985,
+          "C": 453202076,
+          "D": -170808784
+        }
+      },
+      {
+        "DefaultValue": 0,
+        "ParameterName": "OrthoFOV",
+        "Id": {
+          "A": 1697586323,
+          "B": 1145830083,
+          "C": -1526181447,
+          "D": 1218279687
+        }
+      }
+    ],
+    "VectorParameters": [
+      {
+        "DefaultValue": {
+          "R": 0,
+          "G": 0,
+          "B": 1,
+          "A": 0
+        },
+        "ParameterName": "CameraForwardAxis",
+        "Id": {
+          "A": -948185304,
+          "B": 1279662999,
+          "C": 1662721454,
+          "D": -1794038040
+        }
+      },
+      {
+        "DefaultValue": {
+          "R": 0,
+          "G": 0,
+          "B": 0,
+          "A": 0
+        },
+        "ParameterName": "BlueprintLocation",
+        "Id": {
+          "A": -1665860475,
+          "B": 1137406433,
+          "C": -421772410,
+          "D": -1037912192
+        }
+      }
+    ],
+    "Base": null,
+    "BaseStateId": {
+      "A": 0,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    },
+    "ScalarParameterBaseOverrides": [],
+    "VectorParameterBaseOverrides": []
+  },
+  "data": {}
+}

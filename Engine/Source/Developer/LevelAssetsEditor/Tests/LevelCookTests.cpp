@@ -363,6 +363,29 @@ TEST(LevelCook_CooksLevelPackage) {
           platform::MemoryEquals(second.sidecar.Bytes().Data(), first.sidecar.Bytes().Data(),
                                  first.sidecar.Bytes().Size()));
 
+    // 프로필 bulkCodec Zstd: sidecar 본문은 Zstd frame이고(다른 byte), 다시 쿠킹하면 같은 byte다.
+    // 에디터 객체의 codec은 None 그대로다.
+    {
+        profile.bulkCodec = CookBulkCodec::Zstd;
+        CookOutput packedFirst(env.allocator);
+        CookOutput packedSecond(env.allocator);
+        REQUIRE(cook(packedFirst, true));
+        REQUIRE(cook(packedSecond, true));
+        profile.bulkCodec = CookBulkCodec::None;
+        CHECK(!packedFirst.sidecar.Bytes().IsEmpty());
+        CHECK(packedFirst.sidecar.Bytes().Size() != first.sidecar.Bytes().Size() ||
+              !platform::MemoryEquals(packedFirst.sidecar.Bytes().Data(),
+                                      first.sidecar.Bytes().Data(), first.sidecar.Bytes().Size()));
+        CHECK(packedSecond.sidecar.Bytes().Size() == packedFirst.sidecar.Bytes().Size() &&
+              platform::MemoryEquals(packedSecond.sidecar.Bytes().Data(),
+                                     packedFirst.sidecar.Bytes().Data(),
+                                     packedFirst.sidecar.Bytes().Size()));
+        asset = Pointer<LevelAsset>(registry, representative.Value());
+        REQUIRE(asset != nullptr);
+        CHECK(asset->bodyCodec == LevelBodyCodec::None && asset->bodyRawBytes == 0 &&
+              asset->body == editorBody);
+    }
+
     // cookKey 유도 입력: 색인 태그는 본문 타입마다 하나이고, 같은 태그 목록이면 같은 키, 중복
     // 태그는 하나로, 미등록 타입·해석할 수 없는 값은 키를 막지 않고 바꾼다.
     usize bodyTypeTags = 0;

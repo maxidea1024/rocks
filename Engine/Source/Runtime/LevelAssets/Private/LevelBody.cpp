@@ -1,6 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelBody.h>
+#include <Compression/Compression.h>
 #include <Core/Algorithms.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <World/Actor.generated.h>
@@ -295,6 +296,48 @@ ObjectGraphLimits MakeLevelGraphLimits() noexcept {
                           uint64{MaxLevelBodyBytes});
     limits.maxMigrationBytes = MaxLevelValueBytes;
     return limits;
+}
+
+Result<Span<const uint8>> DecodeLevelBodyBytes(LevelBodyCodec codec, uint64 rawBytes,
+                                               Span<const uint8> stored,
+                                               Array<uint8>& scratch) noexcept {
+    using Out = Result<Span<const uint8>>;
+    if (codec == LevelBodyCodec::None) {
+        return rawBytes == 0 ? Out::Success(stored) : Out::Failure(ErrorCode::CorruptData);
+    }
+
+    if (codec != LevelBodyCodec::Zstd || rawBytes == 0 || rawBytes > MaxLevelBodyBytes) {
+        return Out::Failure(ErrorCode::CorruptData);
+    }
+
+    scratch.Clear();
+    auto restored =
+        TryDecompressAppend(CompressionFormat::Zstd, stored, static_cast<usize>(rawBytes), scratch);
+    if (!restored) {
+        return Out::Failure(restored.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
+                                                                       : ErrorCode::CorruptData);
+    }
+
+    if (scratch.Size() != rawBytes) {
+        return Out::Failure(ErrorCode::CorruptData);
+    }
+
+    return Out::Success(scratch.View());
+}
+
+Result<void> CompressLevelBodyBytes(Span<const uint8> raw, Array<uint8>& out) noexcept {
+    out.Clear();
+    if (raw.IsEmpty() || raw.Size() > MaxLevelBodyBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto settings = CompressionSettings::TryDefault(CompressionFormat::Zstd);
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    auto packed = TryCompressAppend(settings.Value(), raw, out);
+    return packed ? Result<void>::Success() : Result<void>::Failure(packed.Error());
 }
 
 Result<void> LevelTypeFingerprints(Allocator& allocator, TypeRegistry& types, TypeId type,

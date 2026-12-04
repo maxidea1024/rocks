@@ -153,6 +153,20 @@
 - 기본 머티리얼 에셋 들어옴(머티리얼 EC4 push 32c6d80cf): `<Material/EngineMaterialIds.h>` `rocks::EngineDefaultSurfaceMaterialId`(740a1bef-3301-4c55-bd57-1e11ac78a5f3) = `/Engine/Materials/M_DefaultSurface`, `Engine/Config/EngineContent.json` 필수 항목이라 모든 쿠킹에 든다(EC3 완결 검사 통과 — D3D12_SM6). 시험 머티리얼 원본은 `.rmaterial`(임포터 `material_source`, MaterialSystem 4.7절 — 예: `Engine/SourceArt/Materials/M_DefaultSurface.rmaterial`)로 쓴다.
 - 기본 머티리얼은 고정 AssetId `EngineDefaultSurfaceMaterialId`(AssetSystem 10.4 EC4 — 상수와 `EngineContent.json` 항목 대조 시험)이고 게임 lane이 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 `engineDefaultMaterial` 머티리얼로 보낸다(렌더러 lease — 표에서 지우지 않는다). 대체가 필요한 그리기가 생겼는데 기본 머티리얼이 표에 없거나 base pass 묶음이 불완전하면 Fatal이다(EC3의 쿠킹 완결 검사를 통과한 결과와 시작 gate를 지킨 게임 쪽에서는 일어나지 않는다 — 21.4절).
 - 시험: 대체 넷과 `Wait` 비대체(판정 함수 단위 시험), 기본 머티리얼 없음의 Fatal 판정(판정 함수 — death test·probe 대화상자 금지).
+- **구현(개정 36).**
+  - 판정 함수 `ChooseSectionMaterial(own, engineDefault, hasContext)`(`Renderer/RenderMaterialTable.h`, 순수 함수) → `SectionMaterialChoice`:
+    | section 머티리얼 | 기본 머티리얼 | 결과 |
+    |---|---|---|
+    | `Draw` | — | `Own` |
+    | `Wait` | — | `Wait`(그리지 않음) |
+    | 없음(null·표에 없음) 또는 `Skip` | `Draw` | `EngineDefault` |
+    | 〃 | `Wait` | `Wait` |
+    | 〃 | 없음 또는 `Skip` | 문맥 없으면 `Wait`, 있으면 `MissingDefault` |
+  - `SceneChangeList::engineDefaultMaterial`(null이면 그대로): 같은 packet의 머티리얼 추가 뒤 `RenderMaterialTable::SetEngineDefault`가 받는다. 표가 사용자 하나를 잡아 그 머티리얼은 지워지지 않는다(바꾸면 옛 것의 사용자를 놓는다). 살아 있지 않은 id는 계약 위반(Log Error, 그대로)이다. 바꾸면 그 id를 바뀐 목록에 넣어 `Skip` section이 있는 행을 다시 만든다. 기본 머티리얼의 판정이 바뀔 때도 같다(`RebuildRowsUsing`이 기본 머티리얼 id를 `Skip` section의 사용으로 본다).
+  - `RenderScene` section 상태는 section 머티리얼 자신의 판정·원인에 `choice`를 더한다. 대체한 section의 그리기 항목은 기본 머티리얼 id로 만들고 컬·material depth 여부도 기본 머티리얼 것이다. 상태가 바뀔 때 `EngineDefault`는 Warning("drawn with the engine default material"), `MissingDefault`는 Error 로그다. 장면은 `MissingDefault` section 수를 센다.
+  - 리뷰 반영(개정 38): 판정 문맥을 붙이거나 떼면(`SetContext`) 다음 적용에서 모든 장면의 모든 행을 다시 만든다(문맥 유무가 머티리얼 없는 section의 `Wait`·`MissingDefault`를 가른다 — 빠지면 Fatal 검출이 조용히 빠진다). 기본 머티리얼은 교체만 있고 해제는 없다(렌더러 전역 — 월드를 내려도 남고 표와 함께 사라진다). 게임 lane은 기본 머티리얼을 **어느 장면이든 렌더러에 처음 적용되는 packet**에 싣는다(렌더러 전역이라 다른 장면 packet에 실으면 앞 장면 적용이 Fatal). Project 셰이더 집합 교체(감시 재컴파일)는 아직 없다 — 생기면 새 집합을 모두 연 뒤 문맥을 바꿔 그 사이 기본 머티리얼이 `Incomplete`로 판정되지 않게 한다.
+  - `Renderer::ApplyFrame`은 머티리얼 변경을 반영한 뒤 어느 장면이든 `MissingDefault` section이 있으면 `Log::Fatal`이다(쿠킹 완결 검사와 시작 gate를 지킨 게임에서는 일어나지 않는 계약 위반 — 21.4절). 판정 시험은 함수 단위로만 한다.
+  - self-test 4부: 장면 D 뒤에 머티리얼 없는 plane 벽(카메라 앞 550 cm, 격자 칸 경계를 피한 x)을 두고, 첫 packet이 `M_DefaultSurface`를 추가하며 `engineDefaultMaterial`로 보낸다. CPU 참조는 월드 위치 격자 parity(`floor(x/100)+floor(y/100)+floor(z/100)` 짝수 0.2, 홀수 0.5)이고 격자선 근처는 경계로 뺀다. 두 색이 모두 나와야 한다(MD15 — 월드 위치를 공급하지 않으면 한 색). 벽이 배경을 채우므로 PDO 깊이 확인도 id 경계(이웃 8 픽셀)를 뺀다(전에는 배경 깊이 0이 가장자리 덮임 차이를 가렸다). 결과: 장치 6개 PASS, GLES NOT RUN.
 
 ### 23.7 RS0b4 — 화면 연결
 
@@ -162,6 +176,14 @@
 - **TestContent 메시(선행).** TestContent에 StaticMesh 에셋(cube·plane — 법선·tangent 포함, 메시 임포트 경로로 쿠킹)을 더한다. 임포트 도구가 없으면 메시 세션에 요청한다.
 - **Sandbox.** `--engine`의 `ScreenRenderer` 장면을 Renderer 처리기로 바꾼다(UI 덧그리기·capture는 유지). 시작 레벨에 TestContent 메시·머티리얼을 둔다.
 - **기준 영상 (d).** D3D12·Vulkan·GLES 미리보기 Unlit 장면을 기준 PNG와 대조(채널 ±8, 2% — RenderBase 8절). 기준 영상은 D3D12로 만들고 사람 확인 뒤 커밋한다(사람 확인 항목은 마지막에 한꺼번에).
+- **나눔(개정 37).** RS0b4a 메시 변환·업로드 캐시 → RS0b4b 장면 송신기 → RS0b4c lane 처리기 → RS0b4d Sandbox 연결(TestContent 메시 — rocks-43에 요청함 2026-12-04) → RS0b4e 기준 영상. a–c는 에셋 없이 단위 시험으로 닫는다.
+- **RS0b4a 구현.**
+  - `MakeStaticMeshRenderDesc(lod, bulk, bounds, out)`(`WorldIntegration/Meshes/StaticMeshRenderDesc.h`): 쿠킹 LOD 하나와 그 덩어리 전체를 담은 버퍼(`RenderBufferRef`)로 `StaticMeshRenderStreams`(stream 칸 8·section 표·`RenderMeshDesc`)를 채운다. desc의 span은 `out` 안을 가리킨다(옮기지 않는다).
+    - location 0 위치(Float3 필수), 1 tangent·2 법선(tangentBasis 한 stream의 두 원소 — Byte4Snorm stride 8 offset +0·+4, Short4Snorm stride 16 offset +0·+8), 3–6 UV 쌍(texCoords 원소마다 — Half4·Float4는 두 채널, 마지막 Half2·Float2는 한 채널), 7 색(Bgra8Unorm·UByte4Unorm, 없으면 생략).
+    - index 형식은 `IndexFormatFromNumber(lod.indexFormat)`, section은 `{firstIndex, triangleCount × 3}`(LOD section 순 — 인스턴스 section 머티리얼 순서와 같다), `texCoordCount`는 채널 수, `vertexCount`는 LOD 값, bounds는 메시 확장 bounds(`StaticMeshExtendedBounds`).
+    - 거부(InvalidArgument — 쿠킹 계약 위반): 위치 형식이 Float3가 아님·tangentBasis 형식 밖·UV 원소 형식 밖·UV 쌍 5개 이상·홀수 채널 원소가 마지막이 아님·색 형식 밖·index 형식 번호 밖·section 없음·stream 구간이 덩어리 밖. 같은 규칙의 쿠킹 쪽 검사(`ValidateStaticMeshRenderData`)를 지난 데이터는 걸리지 않는다.
+  - `StaticMeshRenderCache`(`WorldIntegration/Meshes/StaticMeshRenderCache.h`): `TextureRenderCache`와 같은 수명·상태(Loading → Uploading → Ready/Failed, 사용자 수, 통지 대조, Shutdown). 메시 에셋마다 LOD 0 덩어리를 bulk에서 읽어 `RenderBlob`으로 복사하고 버퍼 handle을 예약해 `PostResource(CreateMeshBufferOnLane)`로 올린다(Vertex|Index 용도 버퍼 하나). desc는 `Find`가 돌려주는 항목이 갖는다(handle 자리를 가리킨다). 렌더 메시 id는 송신기(RS0b4b)가 정한다.
+  - 버퍼 생성 lane 작업 `CreateRenderBufferOnLane`(`RenderBase/RenderBufferUpload.h`): `{RenderHandle, BufferDesc, RenderBlob}`을 받아 장치 버퍼를 만들고 handle에 잇거나 Failed로 바꾸고 통지한다(텍스처 작업과 같은 통지 규칙).
 
 ### 23.8 시험 요약
 

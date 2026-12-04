@@ -1,0 +1,32 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-12-04T00:00:00Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxFunctions/MF_BreakOut.MF_BreakOut",
+      "class": "MaterialFunction",
+      "file": "assets/Game/RxFunctions/MF_BreakOut.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MPC_Golden.MPC_Golden",
+      "class": "MaterialParameterCollection",
+      "file": "assets/Game/RxFunctions/MPC_Golden.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/M_FunctionUser.M_FunctionUser",
+      "class": "Material",
+      "file": "assets/Game/RxFunctions/M_FunctionUser.json"
+    }
+  ],
+  "redirects": []
+}

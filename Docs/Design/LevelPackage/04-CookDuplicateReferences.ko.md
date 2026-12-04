@@ -30,7 +30,8 @@
   - **되돌리기 실패**: 에디터 객체 되돌리기가 실패하면(관찰자 Registry의 참조 API 할당 실패) 오류 로그를 내고 그 오류를 쓰기 오류보다 앞세워 돌려준다(조용히 넘기지 않는다).
   - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
   - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
-  - 남은 몫: EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이), sidecar 무압축 비용 측정.
+  - LP4e(2026-12-04): sidecar 본문 Zstd(02 2.6절 본문 codec — 측정으로 확정).
+  - 남은 몫: EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이).
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 

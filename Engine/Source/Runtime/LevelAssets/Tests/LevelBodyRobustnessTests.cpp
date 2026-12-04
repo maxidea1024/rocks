@@ -286,4 +286,43 @@ TEST(LevelBody_AllocationFailures) {
     CHECK(target.Shutdown(target.OwnerAccess()));
 }
 
+// 본문 codec(02 2.6절): Zstd 왕복은 같은 byte, None은 저장 byte 그대로다. 손상(CorruptData):
+// None인데 rawBytes가 있음, Zstd인데 rawBytes 0·상한 초과·푼 크기 다름, frame 손상·잘림, 모르는
+// codec 값. 빈 본문 압축은 InvalidArgument다.
+TEST(LevelBody_BodyCodecRoundTripAndCorruption) {
+    BodyWorld fixture;
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(fixture.Encode(body));
+    const Span<const uint8> raw = body.bytes.View();
+    Array<uint8> packed(fixture.allocator);
+    REQUIRE(CompressLevelBodyBytes(raw, packed));
+    Array<uint8> scratch(fixture.allocator);
+    {
+        auto decoded =
+            DecodeLevelBodyBytes(LevelBodyCodec::Zstd, raw.Size(), packed.View(), scratch);
+        REQUIRE(decoded);
+        CHECK(decoded.Value().Size() == raw.Size() &&
+              platform::MemoryEquals(decoded.Value().Data(), raw.Data(), raw.Size()));
+        auto plain = DecodeLevelBodyBytes(LevelBodyCodec::None, 0, raw, scratch);
+        REQUIRE(plain);
+        CHECK(plain.Value().Data() == raw.Data() && plain.Value().Size() == raw.Size());
+    }
+
+    auto corrupt = [&](LevelBodyCodec codec, uint64 rawBytes, Span<const uint8> stored) noexcept {
+        return DecodeLevelBodyBytes(codec, rawBytes, stored, scratch).Error() ==
+               ErrorCode::CorruptData;
+    };
+    CHECK(corrupt(LevelBodyCodec::None, raw.Size(), raw));
+    CHECK(corrupt(LevelBodyCodec::Zstd, 0, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, uint64{MaxLevelBodyBytes} + 1, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size() + 1, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size() - 1, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size(),
+                  Span<const uint8>(packed.Data(), packed.Size() / 2)));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size(), raw));
+    CHECK(corrupt(static_cast<LevelBodyCodec>(7), 0, raw));
+    Array<uint8> empty(fixture.allocator);
+    CHECK(CompressLevelBodyBytes(Span<const uint8>(), empty).Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace level_body_robustness_tests_file

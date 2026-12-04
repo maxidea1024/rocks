@@ -24,6 +24,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::bodyCodec",
+      "id": "9d25cca061fa47d98009870816f46037",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::bodyRawBytes",
+      "id": "2c90a564dd3645fd95396eca7daa7ae7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::bodySubobjects",
       "id": "e238379135344228859bbca536004531",
       "aliases": [],
@@ -124,6 +138,13 @@
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelBodyCodec",
+      "id": "53e24b6f9f5d4d45983d551527bc74c2",
       "aliases": [],
       "retired": false
     },
