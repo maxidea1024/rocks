@@ -17,6 +17,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/RenderMaterialTable.h>
@@ -70,6 +71,12 @@ inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 // 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
 inline constexpr graphics::PixelFormat RendererSceneColorFormat =
     graphics::PixelFormat::RGBA16Float;
+// GBuffer A·B·C 형식이다(25.3절 — UE r.GBufferFormat 1, Renderer/GBufferEncoding.h 배치). 모두
+// 0으로 지운다(A = 0·B.a = Unlit — 조명 pass가 건너뛴다).
+inline constexpr graphics::PixelFormat RendererGBufferAFormat = graphics::PixelFormat::RGB10A2Unorm;
+inline constexpr graphics::PixelFormat RendererGBufferBFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat RendererGBufferCFormat =
+    graphics::PixelFormat::RGBA8UnormSrgb;
 
 // HZB 크기다(22.9.1절 — UE SceneTextureReductions.cpp:136–138): 축마다 renderSize를 2의
 // 거듭제곱으로 올린 뒤 절반(최소 1).
@@ -96,6 +103,11 @@ struct RendererSceneOutput {
     // GPU 광원 데이터와 light grid 버퍼(24.4절 RS1c2 — LightGridGraphOutput)다.
     GraphBuffer lightData{};
     GraphBuffer lightGrid{};
+    // Deferred view의 GBuffer A·B·C다(25.4절 RS2b — Forward+ view·머티리얼 pass가 없으면 비어
+    // 있다).
+    GraphTexture gbufferA{};
+    GraphTexture gbufferB{};
+    GraphTexture gbufferC{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -294,7 +306,7 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), depth(allocator), textures(allocator) {
+            : base(allocator), gbuffer(allocator), depth(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -302,7 +314,10 @@ private:
         // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 revision마다 한 번 로그).
         bool ready = false;
         graphics::ConstantBufferHandle constants;
+        // 경로별 base pass다(25.4절 RS2b): base는 ForwardOpaque(Project 라이브러리 경로에
+        // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
+        MaterialPassShaders gbuffer;
         MaterialPassShaders depth;
         bool hasDepth = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
@@ -368,6 +383,11 @@ private:
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
+    // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
+    DeferredLightingShaders deferredLighting_;
+    bool deferredLightingOpen_ = false;
+    // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
+    bool renderPathMissingReported_[2] = {};
     Array<UniquePtr<SceneBuffers>> scenes_;
     Array<PipelineKey> pipelines_;
     Array<MeshState> meshStates_;
