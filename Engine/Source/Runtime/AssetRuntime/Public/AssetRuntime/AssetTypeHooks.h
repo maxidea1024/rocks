@@ -134,6 +134,10 @@ public:
     // InvalidArgument, 할당 실패.
     virtual Result<void> ReplaceBulk(const BulkDataRef& original, Array<uint8>&& raw) noexcept = 0;
 
+    // 복제 결과 경고를 남긴다(EditorPackageSet 경고 DuplicateWarning — 복제는 계속된다). 오류:
+    // 경고가 아닌 코드(AssetDiagnosticIsWarning) InvalidArgument, 할당 실패.
+    virtual Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept = 0;
+
 protected:
     ~AssetDuplicateSink() = default;
 };

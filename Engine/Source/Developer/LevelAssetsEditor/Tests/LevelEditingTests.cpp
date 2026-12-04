@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -29,6 +30,10 @@ namespace {
 constexpr uint64 OtherId = 5401;
 constexpr uint64 MainId = 5402;
 constexpr uint64 MissingAssetId = 5499;
+constexpr uint64 CopyId = 5403;
+constexpr uint64 SecondCopyId = 5404;
+constexpr uint64 StaleCopyId = 5405;
+constexpr Guid ForeignEntity{0x0f0e0000aa550000ull, 0x42};
 
 UniquePtr<World> MakeEditorWorld(AssetEnv& env, uint64 salt) noexcept {
     WorldDesc desc;
@@ -238,6 +243,234 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
         CHECK(set.MarkReadOnly(FixedId(MissingAssetId)).Error() == ErrorCode::NotFound);
         REQUIRE(world->Shutdown());
+    }
+}
+
+// 복제 hook 결과를 담는 sink다(결정성 — 같은 입력이면 같은 byte). ReadBulk는 원본 패키지
+// 저장소에서 읽는다.
+class CaptureDuplicate final : public AssetDuplicateSink {
+public:
+    CaptureDuplicate(Allocator& allocator, PackageBulkSource& source) noexcept
+        : source_(source), bytes(allocator) {
+    }
+
+    Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override {
+        return source_.ReadBulk(ref);
+    }
+
+    Result<void> ReplaceBulk(const BulkDataRef&, Array<uint8>&& raw) noexcept override {
+        bytes = Move(raw);
+        return Result<void>::Success();
+    }
+
+    Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
+        warned = code;
+        warnedDetail = detail;
+        return Result<void>::Success();
+    }
+
+private:
+    PackageBulkSource& source_;
+
+public:
+    Array<uint8> bytes;
+    AssetDiagnosticCode warned = AssetDiagnosticCode::None;
+    uint64 warnedDetail = 0;
+};
+
+// 레벨 복제(4.2절 LP7 — LevelAsset 복제 hook): Main(Actor 셋 — 첫째는 둘째, 둘째는 Other의 Actor,
+// 셋째는 어디에도 없는 Entity ID를 가리키고, 첫째는 자기 레벨 패키지를 Soft로 가리킨다)을 복제하면
+// 사본의 Entity ID는 DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값)이고, 같은 Level 값은 새
+// 쌍으로, 다른 Level 값은 그대로, 자기 레벨 Soft 값은 사본 id가 된다. 행 없는 값(셋째)은 경고
+// UnresolvedEntityReference(값 수 1)다. 원본과 사본을 한 World에 함께 열어도 AlreadyExists가 없다.
+// 다른 사본 id면 Entity ID가 다르고, 같은 사본 id면 hook byte가 같다. 원본 메모리 객체는 바뀌지
+// 않는다.
+TEST(LevelEditing_DuplicateRemapsEntities) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-duplicate");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto otherPath = ParseLogicalPath(env.allocator, "/Game/Maps/Other");
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/Main");
+    REQUIRE(otherPath && mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, otherPath.Value(), FixedId(OtherId)));
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(MainId)));
+
+    Guid firstEntity{};
+    Guid secondEntity{};
+    Guid thirdEntity{};
+    Guid otherEntity{};
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 3);
+        REQUIRE(world.Get() != nullptr);
+        auto other = OpenLevel(env.allocator, set, *world, FixedId(OtherId));
+        REQUIRE(other);
+        SpawnParams inOther;
+        inOther.level = other.Value().level;
+        auto otherActor = world->SpawnActor<SaveActor>(inOther);
+        REQUIRE(otherActor);
+        otherEntity = world->GetEntityId(otherActor.Value());
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, other.Value().level, FixedId(OtherId)));
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+        REQUIRE(main);
+        SpawnParams inMain;
+        inMain.level = main.Value().level;
+        auto first = world->SpawnActor<SaveActor>(inMain);
+        auto second = world->SpawnActor<SaveActor>(inMain);
+        auto third = world->SpawnActor<SaveActor>(inMain);
+        REQUIRE(first && second && third);
+        firstEntity = world->GetEntityId(first.Value());
+        secondEntity = world->GetEntityId(second.Value());
+        thirdEntity = world->GetEntityId(third.Value());
+        REQUIRE(world->With<SaveActor>(first.Value(), [&](SaveActor& actor) noexcept {
+            actor.target.entity = secondEntity;
+            return actor.asset.TryAssign(FixedId(MainId), "").IsOk();
+        }));
+        REQUIRE(world->With<SaveActor>(second.Value(), [&](SaveActor& actor) noexcept {
+            actor.target.entity = otherEntity;
+            return true;
+        }));
+        REQUIRE(world->With<SaveActor>(third.Value(), [&](SaveActor& actor) noexcept {
+            actor.target.entity = ForeignEntity;
+            return true;
+        }));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId)));
+        REQUIRE(world->Shutdown());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    BulkDataRef originalBody{};
+    {
+        auto package = set.Open(FixedId(MainId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(access, package.Value(), StringView());
+        REQUIRE(representative);
+        const LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+        REQUIRE(asset != nullptr);
+        originalBody = asset->body;
+        CHECK(asset->entityLevels.Size() == 1);
+
+        // 결정성: 같은 사본 id로 hook을 두 번 부르면 byte가 같다.
+        const EditorPackageInfo* info = set.Find(FixedId(MainId));
+        REQUIRE(info != nullptr && info->store != nullptr);
+        auto type = registry.AcquireType(access, representative.Value());
+        REQUIRE(type);
+        CaptureDuplicate once(env.allocator, *info->store);
+        CaptureDuplicate twice(env.allocator, *info->store);
+        REQUIRE(hooks.PrepareDuplicate(registry, access, representative.Value(), type.Value().Id(),
+                                       FixedId(CopyId), once));
+        REQUIRE(hooks.PrepareDuplicate(registry, access, representative.Value(), type.Value().Id(),
+                                       FixedId(CopyId), twice));
+        bool same = !once.bytes.IsEmpty() && once.bytes.Size() == twice.bytes.Size();
+        for (usize index = 0; same && index < once.bytes.Size(); ++index) {
+            same = once.bytes[index] == twice.bytes[index];
+        }
+
+        CHECK(same);
+        CHECK(once.warned == AssetDiagnosticCode::UnresolvedEntityReference &&
+              once.warnedDetail == 1);
+    }
+
+    auto copyPath = ParseLogicalPath(env.allocator, "/Game/Maps/MainCopy");
+    auto secondPath = ParseLogicalPath(env.allocator, "/Game/Maps/MainCopy2");
+    REQUIRE(copyPath && secondPath);
+    Array<EditorWarning> warnings(env.allocator);
+    REQUIRE(set.Duplicate(FixedId(MainId), copyPath.Value(), FixedId(CopyId), lock, &warnings));
+    usize duplicateWarnings = 0;
+    for (const EditorWarning& warning : warnings) {
+        if (warning.kind == EditorWarningKind::DuplicateWarning) {
+            ++duplicateWarnings;
+            CHECK(warning.diagnostic.code == AssetDiagnosticCode::UnresolvedEntityReference);
+            CHECK(warning.diagnostic.asset == FixedId(CopyId) && warning.diagnostic.detail == 1);
+        }
+    }
+    CHECK(duplicateWarnings == 1);
+    REQUIRE(set.Duplicate(FixedId(MainId), secondPath.Value(), FixedId(SecondCopyId), lock));
+
+    // 원본 메모리 객체는 바뀌지 않는다.
+    {
+        auto package = set.Open(FixedId(MainId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(access, package.Value(), StringView());
+        REQUIRE(representative);
+        const LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+        REQUIRE(asset != nullptr);
+        CHECK(asset->body == originalBody);
+    }
+
+    UniquePtr<World> world = MakeEditorWorld(env, 4);
+    REQUIRE(world.Get() != nullptr);
+    auto original = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+    auto copy = OpenLevel(env.allocator, set, *world, FixedId(CopyId));
+    auto secondCopy = OpenLevel(env.allocator, set, *world, FixedId(SecondCopyId));
+    REQUIRE(original && copy && secondCopy);
+    CHECK(copy.Value().actors == 3 && !copy.Value().readOnly);
+    const Guid newFirst =
+        DeriveGuid(World::DuplicatedEntityDomain, FixedId(CopyId).value, firstEntity);
+    const Guid newSecond =
+        DeriveGuid(World::DuplicatedEntityDomain, FixedId(CopyId).value, secondEntity);
+    const ObjectHandle copiedFirst = world->FindActorByEntityId(newFirst);
+    const ObjectHandle copiedSecond = world->FindActorByEntityId(newSecond);
+    const ObjectHandle copiedThird = world->FindActorByEntityId(
+        DeriveGuid(World::DuplicatedEntityDomain, FixedId(CopyId).value, thirdEntity));
+    REQUIRE(!copiedFirst.IsNull() && !copiedSecond.IsNull() && !copiedThird.IsNull());
+    auto copiedLevel = world->GetActorLevel(copiedFirst);
+    CHECK(copiedLevel && copiedLevel.Value() == copy.Value().level);
+    CHECK(world->With<SaveActor>(copiedFirst, [&](SaveActor& actor) noexcept {
+        return actor.target.entity == newSecond && actor.asset.asset == FixedId(CopyId);
+    }));
+    CHECK(world->With<SaveActor>(copiedSecond, [&](SaveActor& actor) noexcept {
+        return actor.target.entity == otherEntity;
+    }));
+    CHECK(world->With<SaveActor>(copiedThird, [&](SaveActor& actor) noexcept {
+        return actor.target.entity == ForeignEntity;
+    }));
+    // 원본은 옛 값 그대로, 다른 사본은 다른 값이다.
+    CHECK(!world->FindActorByEntityId(firstEntity).IsNull());
+    CHECK(!world
+               ->FindActorByEntityId(DeriveGuid(World::DuplicatedEntityDomain,
+                                                FixedId(SecondCopyId).value, firstEntity))
+               .IsNull());
+    REQUIRE(world->Shutdown());
+
+    // 저장 뒤 클래스 기본값이 바뀐 것처럼 원본 표 지문이 다시 인코딩한 본문과 어긋나면 복제는
+    // Unsupported로 거부한다(사본이 열리지 않게 되므로 — 원본을 다시 저장해야 한다). 사본은 없고
+    // hook 경고도 남지 않는다.
+    {
+        auto package = set.Open(FixedId(MainId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(access, package.Value(), StringView());
+        REQUIRE(representative);
+        auto borrowed = registry.ResolveForWrite<LevelAsset>(access, representative.Value());
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value && !value.Value()->bodyTypes.IsEmpty());
+        value.Value()->bodyTypes[0].classDefaults.bytes[0] ^= 1;
+    }
+
+    auto stalePath = ParseLogicalPath(env.allocator, "/Game/Maps/MainStale");
+    REQUIRE(stalePath);
+    Array<EditorWarning> staleWarnings(env.allocator);
+    CHECK(!set.Duplicate(FixedId(MainId), stalePath.Value(), FixedId(StaleCopyId), lock,
+                         &staleWarnings));
+    CHECK(set.Find(FixedId(StaleCopyId)) == nullptr);
+    for (const EditorWarning& warning : staleWarnings) {
+        CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
     }
 }
 

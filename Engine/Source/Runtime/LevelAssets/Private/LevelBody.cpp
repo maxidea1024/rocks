@@ -103,8 +103,13 @@ ErrorCode BodyError(ErrorCode error) noexcept {
 // 값을 바꾸지 않는다).
 class EncodeHooks final : public FieldCodecHooks {
 public:
-    explicit EncodeHooks(Allocator& allocator) noexcept
-        : allocator_(allocator), uses_(allocator), entities_(allocator) {
+    EncodeHooks(Allocator& allocator, LevelBodySoftRewrite rewrite) noexcept
+        : allocator_(allocator), rewrite_(rewrite), uses_(allocator), entities_(allocator) {
+    }
+
+    Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
+        const bool self = !rewrite_.from.IsNull() && info.asset == rewrite_.from;
+        return Result<AssetId>::Success(self ? rewrite_.to : info.asset);
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -146,6 +151,7 @@ public:
 
 private:
     Allocator& allocator_;
+    LevelBodySoftRewrite rewrite_;
     Array<LevelBodySoftUse> uses_;
     Array<Guid> entities_;
 };
@@ -163,7 +169,8 @@ bool SoftUseLess(const LevelBodySoftUse& left, const LevelBodySoftUse& right) no
 
 Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                              const ObjectAccessContext& access, ObjectHandle level,
-                             LevelSaveConfig config, LevelBodyEncodeResult& out) noexcept {
+                             LevelSaveConfig config, LevelBodyEncodeResult& out,
+                             LevelBodySoftRewrite rewrite) noexcept {
     out.bytes.Clear();
     out.softUses.Clear();
     out.crossLevelEntities.Clear();
@@ -208,7 +215,7 @@ Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, Type
         }
     }
 
-    EncodeHooks hooks(allocator);
+    EncodeHooks hooks(allocator, rewrite);
     ObjectGraphSaveOptions options;
     options.limits = MakeLevelGraphLimits();
     options.hooks = &hooks;
