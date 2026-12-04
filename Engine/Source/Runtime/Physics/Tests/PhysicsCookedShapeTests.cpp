@@ -274,7 +274,8 @@ bool NearRelative(double value, double expected) noexcept {
     return math::Abs(value - expected) <= MassTolerance * math::Abs(expected);
 }
 
-bool SameVector(const Vec3d& left, const Vec3d& right) noexcept {
+// 실행 중 형상을 만드는 구성(RuntimeShapes)에서만 쓴다.
+[[maybe_unused]] bool SameVector(const Vec3d& left, const Vec3d& right) noexcept {
     return left.x == right.x && left.y == right.y && left.z == right.z;
 }
 

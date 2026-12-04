@@ -78,8 +78,11 @@ Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& 
 // 둔다(UE GetCookInfoConvex — BodySetup.cpp:285-296, 쿠킹과 같은 BakeConvexPoints). transform이
 // 유효하지 않으면 UE처럼 단위 transform이고 Warning이다. shape는 그 convex의 쿠킹 형상(없으면
 // 빈다 — 7.1.30절 PH6e3b)이고 원천 점과 함께 원소에 붙는다(개발 구성 — 불일치 대체 원천).
-Result<void> ReadConvexElement(const CollisionConvex& convex, usize index, const Package& package,
-                               SharedPtr<CookedShape> shape, StaticMeshLoadInfo& out) noexcept {
+// 실행 중 hull을 만드는 구성(RuntimeConvexHulls — Release 아님)에서만 부른다.
+[[maybe_unused]] Result<void> ReadConvexElement(const CollisionConvex& convex, usize index,
+                                                const Package& package,
+                                                SharedPtr<CookedShape> shape,
+                                                StaticMeshLoadInfo& out) noexcept {
     Allocator& allocator = out.collisionElements.GetAllocator();
     ConvexGeometry geometry(allocator);
     CollisionDiagnostic failure;
