@@ -194,6 +194,12 @@
   - **엔진 기본 머티리얼**: 렌더 연결이 시작할 때 `MaterialRenderCache`로 `EngineDefaultSurfaceMaterialId`를 요청하고 Ready 전에는 장면 packet을 보내지 않는다(엔진 시작 gate가 생길 때까지의 대용). Failed면 `Log::Fatal`이다(쿠킹 필수 항목 — RS0b5 MissingDefault와 같은 계약 위반). 각 월드의 첫 packet과 렌더러를 새로 만든 뒤(연결 세대가 바뀐 뒤) 첫 packet에 `engineDefaultMaterial`을 싣는다(같은 id 반복은 무동작). 게임 쪽 Ready여도 렌더러 판정은 텍스처 Pending이면 Wait다 — Wait는 대체하지 않고 Fatal도 아니다(23.6절 판정 표).
   - **송신**: 렌더 연결(`RenderSceneConnection` — 캐시 셋·lane·view 공급 함수)이 프레임 끝(`EngineLoopHooks::EndFrame`)에 `Update`(캐시 통지·Update, 표지 도달한 Release 처리) → 월드마다 `BuildPacket(arena, packet)`(쌓인 변경을 프레임 arena로 복사) → `SubmitFrame` 성공이면 변경을 비우고 Release 대기 항목에 표지를 단다. view는 연결이 받는 공급 함수가 채운다(WorldIntegration은 Gameplay를 모른다 — Sandbox가 플레이어 카메라를 넘긴다).
   - 렌더러 메시 상태 로그: 버퍼 Pending은 스트리밍 중 정상이라 Info, Failed는 Error다.
+  - **구현 나눔(개정 40).** RS0b4b1(push c16718a51): World 변환 규칙, `MaterialRenderCache`, `BuildMaterialTextureTable`(parameter 단위 표 — 시험 `WorldIntegration_MaterialTextureTableIsPerParameter`). RS0b4b2: 아래 구조.
+    - **메시·머티리얼 id는 연결이 정한다**(렌더러 메시·머티리얼 표는 렌더러 전역 — 월드마다 정하면 두 월드가 같은 머티리얼을 각자 추가해 AlreadyExists). `RenderSceneConnection`이 에셋 → `RenderMeshId`·`RenderMaterialId` 표(모든 월드의 사용자 수, 보냄 표지, Release 대기)를 갖고, 월드 `RenderSceneSubsystem`은 프리미티브와 인스턴스 id만 갖는다. 한 프레임의 packet은 월드 순서이며 전역 추가(메시·머티리얼)는 첫 packet, 전역 제거는 마지막 packet에 싣는다(인스턴스 제거 뒤 — 렌더러 적용 순서 23.4절).
+    - 연결의 자원 접근은 `RenderSceneResources` 인터페이스(메시·머티리얼 Acquire·Release·Find)로 둔다. 실제 구현 `RenderSceneCaches`가 `StaticMeshRenderCache`·`MaterialRenderCache`를 갖고, 시험은 가짜 구현으로 장면·연결 규칙을 본다.
+    - 메시 slot 기본 머티리얼 에셋 id는 메시마다 불변이라 공유 `StaticMeshLoadInfo::renderSlotMaterials`에 둔다(물리 슬롯 재질과 같은 읽기 자리). 컴포넌트 `RenderMaterialAsset(slot)` = override 에셋(비어 있지 않으면) 또는 그 값.
+    - 연결은 엔진 서브시스템 `RenderSceneEngineSubsystem`이 들고(호스트가 `Attach`), 월드 서브시스템은 `Initialize`에서 그것을 찾아 연결에 등록한다(없으면 렌더 없음 — 무동작).
+    - 호스트는 프레임 packet을 만들 때 `RenderSceneConnection::BuildPackets(arena, view 공급, out)`로 월드 packet들을 받아 자기 lane 프레임(UI와 같은 그래프 — RS0b4c)에 싣고, 제출 결과를 `Commit(accepted)`로 알린다. 받아들여지면 그 뒤 `PostMarker`를 Release 대기 항목에 단다.
   - 시험(WorldIntegration, 기록 장치·Inline lane): 컴포넌트 등록 → 메시·머티리얼 준비 전 대기 → 준비 뒤 추가 packet, 한 프레임 여러 이동 → 변환 항목 하나(다시 만들기 없음), 숨은 컴포넌트 미추가, 머티리얼 override 바꿈 → 다시 만들기(제거+추가), 해제 → 제거 packet 뒤 표지 도달 후 Release, 제출 실패 프레임의 변경이 다음 packet에 실림, 기본 머티리얼 Ready 전 packet 없음·Failed Fatal은 판정 함수 단위, 같은 텍스처를 두 parameter가 쓰는 루트에서 한 parameter override.
 
 ### 23.8 시험 요약
