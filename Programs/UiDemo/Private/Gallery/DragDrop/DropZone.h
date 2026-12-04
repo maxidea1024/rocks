@@ -14,7 +14,8 @@ class DropZone final : public Element {
     ROCKS_UI_ELEMENT(DropZone, Element)
 
 public:
-    DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly) noexcept;
+    DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
+             bool osFilesOnly = false) noexcept;
 
     Result<void> Initialize(StringView title) noexcept;
     // 놓인 이름을 지운다(Reset).
@@ -22,6 +23,9 @@ public:
     usize DropCount() const noexcept;
     // 끄는 것이 위에 있으면 판정(받음·거부)이다.
     Optional<bool> Verdict() const noexcept;
+    bool IsDragCandidate() const noexcept {
+        return candidate_;
+    }
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -30,6 +34,11 @@ public:
     void OnDragLeave(const DragEvent& event) noexcept override;
     DragOverReply OnDragOver(const DragEvent& event) noexcept override;
     bool OnDrop(const DragEvent& event) noexcept override;
+    bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept override;
+    void OnDragCandidateChanged(bool candidate) noexcept override;
+    void ShowFiles(Span<const String> paths) noexcept;
+    void SetOsFileDragOver(bool over) noexcept;
+    void SetOsFileDragCandidate(bool candidate) noexcept;
 
 private:
     bool Accepts(const DragOperation* operation) const noexcept;
@@ -38,6 +47,9 @@ private:
     GalleryContext& context_;
     SharedPtr<DragDropStatus> status_;
     bool colorsOnly_;
+    bool osFilesOnly_;
+    bool candidate_ = false;
+    bool osCandidate_ = false;
     String title_;
     String contents_;
     usize drops_ = 0;

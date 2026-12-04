@@ -79,6 +79,13 @@ void ListView::SetSelectOnNavigation(bool enabled) noexcept {
     selectOnNavigation_ = enabled;
 }
 
+void ListView::SetSelectionOverlayEnabled(bool enabled) noexcept {
+    if (selectionOverlayEnabled_ != enabled) {
+        selectionOverlayEnabled_ = enabled;
+        InvalidatePaint();
+    }
+}
+
 Result<void> ListView::SetWheelMultiplier(float multiplier) noexcept {
     if (!math::IsFinite(multiplier) || multiplier < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -240,6 +247,22 @@ Result<void> ListView::SetItemSelection(uint64 key, bool selected) noexcept {
     return Result<void>::Success();
 }
 
+Optional<uint64> ListView::RangeAnchorKey() const noexcept {
+    if (!rangeAnchor_ || *rangeAnchor_ >= ItemCount()) {
+        return {};
+    }
+    return ItemAt(*rangeAnchor_).key;
+}
+
+Result<void> ListView::SetRangeAnchorKey(uint64 key) noexcept {
+    auto index = FindIndex(key);
+    if (!index) {
+        return Result<void>::Failure(index.Error());
+    }
+    rangeAnchor_ = index.Value();
+    return Result<void>::Success();
+}
+
 Result<void> ListView::SelectRange(uint32 first, uint32 last) noexcept {
     const uint32 begin = first < last ? first : last;
     const uint32 end = first < last ? last : first;
@@ -356,6 +379,10 @@ uint32 ListView::Columns(float) const noexcept {
     return 1;
 }
 
+float ListView::ColumnWidth(float availableWidth, uint32 columns) const noexcept {
+    return availableWidth / static_cast<float>(columns);
+}
+
 Result<void> ListView::PrepareItems() noexcept {
     return Result<void>::Success();
 }
@@ -365,7 +392,7 @@ uint32 ListView::ItemCount() const noexcept {
 }
 
 TableItem ListView::ItemAt(uint32 index) const noexcept {
-    return {source_.RootKey(index), 0};
+    return {.key = source_.RootKey(index), .listIndex = index};
 }
 
 TableItem ListView::ItemAtRow(usize row) const noexcept {
@@ -561,7 +588,7 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
     }
 
     spare_.Clear();
-    const float cellWidth = geometry.size.x / static_cast<float>(columns);
+    const float cellWidth = ColumnWidth(geometry.size.x, columns);
     for (usize i = 0; i < items_.Size(); ++i) {
         const auto index = first_ + static_cast<uint32>(i);
         const float x = static_cast<float>(index % columns) * cellWidth;
@@ -617,7 +644,7 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
 }
 
 Result<void> ListView::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
-    if (!selected_.IsEmpty()) {
+    if (selectionOverlayEnabled_ && !selected_.IsEmpty()) {
         for (usize i = 0; i < items_.Size(); ++i) {
             if (IsSelected(items_[i].key)) {
                 auto added = list.TryAddBox(

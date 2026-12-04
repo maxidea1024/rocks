@@ -3,6 +3,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/VerticalStack.h>
@@ -14,6 +15,8 @@ namespace {
 
 // 기다릴 마감이 없을 때 쉬는 상한(ms)과 초 → ms 배율이다.
 constexpr uint32 MaxIdleWaitMilliseconds = 1000;
+// 백그라운드 작업이 남았을 때의 유휴 대기 상한이다(약 한 프레임 — Docs/Design/UiToolkit 33.13절).
+constexpr uint32 BackgroundUpdateMilliseconds = 16;
 constexpr double MillisecondsPerSecond = 1000.0;
 // 창 하나의 입력 큐 용량(이벤트 수)이다. 넘치면 오래된 것부터 버리고 수를 센다.
 constexpr usize InputQueueCapacity = 1024;
@@ -268,34 +271,12 @@ Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
 
     host.surface_ = surface.Value();
     // 창 테두리를 끄는 동안 호스트 루프가 멈추므로 창이 이 콜백으로 그 창만 다시 그리게 한다.
-    host.window_->SetLiveResizeHandler(
-        platform::Window::LiveResizeHandler::CreateLambda([this, source = &host]() noexcept {
-            if (source->liveResizeError_ != ErrorCode::None) {
-                return;
-            }
+    host.window_->SetLiveResizeHandler(platform::Window::LiveResizeHandler::CreateLambda(
+        [this, source = &host]() noexcept { RenderNow(*source); }));
+    if (auto attached = AttachOsFileDrag(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
 
-            // 루프의 공용 버퍼는 이 콜백 바깥(PumpMessages를 부른 Step)이 쓰는 중이라 지역 버퍼로
-            // 그 창만 그린다. 그 프레임의 present까지 기다린다(OS 크기 변경 루프가 다음 메시지로
-            // 가기 전 — Docs/Design/UiToolkit 18.5절).
-            UiDrawBuffer buffer(allocator_);
-            // 크기 조절 루프 동안에도 프레임 시각이 흐른다(Docs/Design/UiToolkit 20.3절).
-            source->app_.BeginFrame();
-            auto rendered = Render(*source, false, buffer);
-            Result<void> drawn = Result<void>::Success();
-            if (rendered) {
-                drawn = DrawFrame(buffer);
-            }
-
-            if (rendered && rendered.Value() && drawn) {
-                drawn = renderer_.Flush();
-            }
-
-            if (!rendered) {
-                source->liveResizeError_ = rendered.Error();
-            } else if (!drawn) {
-                source->liveResizeError_ = drawn.Error();
-            }
-        }));
     auto slot = windows_.TryAdd(Move(created.Value()));
     if (!slot) {
         return Result<UiWindow*>::Failure(slot.Error());
@@ -507,6 +488,98 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     return Result<bool>::Success(true);
 }
 
+void UiWindowSet::RenderNow(UiWindow& window) noexcept {
+    if (window.liveResizeError_ != ErrorCode::None) {
+        return;
+    }
+
+    // 루프의 공용 버퍼는 이 콜백 바깥(PumpMessages를 부른 Step)이 쓰는 중이라 지역 버퍼로 그 창만
+    // 그린다. 그 프레임의 present까지 기다린다(OS 크기 변경·드래그 루프가 다음 메시지로 가기 전 —
+    // Docs/Design/UiToolkit 18.5절).
+    UiDrawBuffer buffer(allocator_);
+    // modal 루프 동안에도 프레임 시각이 흐른다(Docs/Design/UiToolkit 20.3절).
+    window.app_.BeginFrame();
+    auto rendered = Render(window, false, buffer);
+    Result<void> drawn = Result<void>::Success();
+    if (rendered) {
+        drawn = DrawFrame(buffer);
+    }
+
+    if (rendered && rendered.Value() && drawn) {
+        drawn = renderer_.Flush();
+    }
+
+    if (!rendered) {
+        window.liveResizeError_ = rendered.Error();
+    } else if (!drawn) {
+        window.liveResizeError_ = drawn.Error();
+    }
+}
+
+void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
+    backgroundUpdate_ = Move(update);
+}
+
+void UiWindowSet::SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept {
+    osFileDrag_ = Move(handler);
+}
+
+Result<void> UiWindowSet::AttachOsFileDrag(UiWindow& window) noexcept {
+    if (!osFileDrag_.IsBound()) {
+        return Result<void>::Success();
+    }
+
+    auto operation = SharedPtr<OsFileDragOperation>::TryMake(allocator_);
+    if (!operation) {
+        return Result<void>::Failure(operation.Error());
+    }
+
+    window.osFileDrag_ = operation.Value();
+    auto dropped =
+        window.window_->SetOsFileDropHandler(platform::Window::OsFileDropHandler::CreateLambda(
+            [this, target = &window](IntVec2 position, Span<const String> paths) noexcept {
+                (void)HandleOsFileDrag(*target, platform::OsFileDragPhase::Drop, position, paths);
+            }));
+    // 지원하지 않는 플랫폼은 기능이 꺼질 뿐이다(그 밖의 오류는 창을 더하지 못한다).
+    if (!dropped && dropped.Error() != ErrorCode::Unsupported) {
+        return dropped;
+    }
+
+    auto tracked =
+        window.window_->SetOsFileDragHandler(platform::Window::OsFileDragHandler::CreateLambda(
+            [this, target = &window](platform::OsFileDragPhase phase, IntVec2 position,
+                                     Span<const String> paths) noexcept {
+                return HandleOsFileDrag(*target, phase, position, paths);
+            }));
+    if (!tracked && tracked.Error() != ErrorCode::Unsupported) {
+        // drop은 되고 끄는 동안의 후보 표시만 없다 — 원인을 남긴다.
+        Log::Warning(LogUiWindowHost, "Live file drag feedback is unavailable: {Error}",
+                     ErrorCodeName(tracked.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase phase,
+                                   IntVec2 position, Span<const String> paths) noexcept {
+    bool repaint = false;
+    const Vec2 point{static_cast<float>(position.x), static_cast<float>(position.y)};
+    const bool accepted =
+        osFileDrag_.IsBound() && osFileDrag_.Execute(window, phase, point, paths, repaint);
+    const bool ending =
+        phase == platform::OsFileDragPhase::Leave || phase == platform::OsFileDragPhase::Drop;
+    const bool over = accepted && !ending;
+    // 받아들인 동안만 후보를 둔다(등록된 대상이 후보 표시를 한다 — 29장).
+    window.app_.SetOsDragCandidate(over ? window.osFileDrag_ : SharedPtr<DragOperation>{});
+    if (repaint || ending || window.osFileDragOver_ != over ||
+        phase == platform::OsFileDragPhase::Enter) {
+        window.osFileDragOver_ = over;
+        RenderNow(window);
+    }
+
+    return accepted;
+}
+
 uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
     double wait = NoTimerDeadline;
     for (const auto& window : windows_) {
@@ -516,8 +589,8 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
     // 마감이 없으면 상한까지만 기다린다(창 밖 상태 변화를 늦게나마 본다). 올림해서 마감 전에 깨지
     // 않게 한다.
     const double milliseconds = math::Ceil(wait * MillisecondsPerSecond);
-    return milliseconds >= MaxIdleWaitMilliseconds ? MaxIdleWaitMilliseconds
-                                                   : static_cast<uint32>(milliseconds);
+    const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
+    return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
 
 Result<bool> UiWindowSet::Step() noexcept {
@@ -525,6 +598,8 @@ Result<bool> UiWindowSet::Step() noexcept {
         return Result<bool>::Failure(ErrorCode::NotReady);
     }
 
+    // 비동기 작업의 완료를 이번 바퀴에 반영한다(33.13절 — 남은 작업이 있으면 Run이 짧게 기다린다).
+    backgroundPending_ = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();

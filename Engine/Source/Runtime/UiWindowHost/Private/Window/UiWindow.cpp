@@ -85,6 +85,13 @@ UiWindow::UiWindow(Allocator& allocator, UiRenderer& renderer, UniquePtr<platfor
 UiWindow::~UiWindow() noexcept {
     // 창이 멤버 중 거의 마지막에 파괴되므로 그 전에 이 객체를 가리키는 콜백을 먼저 끊는다.
     window_->SetLiveResizeHandler({});
+    // OS 파일 drop·drag 처리기도 이 창과 집합을 잡는다(Docs/Design/UiToolkit 33.13절). 처리기를
+    // 걸지 않은 창이나 지원하지 않는 플랫폼에서 비우기는 할 일이 없다.
+    if (osFileDrag_) {
+        (void)window_->SetOsFileDropHandler({});
+        (void)window_->SetOsFileDragHandler({});
+    }
+
     // 팝업 공급자는 이 객체를 잡는다 — 내용이 더 오래 살 수 있어 먼저 뗀다.
     (void)app_.SetPopupWorkArea({});
     // 편집 요소가 서비스를 더 오래 쥘 수 있어 창과의 연결을 먼저 끊는다.

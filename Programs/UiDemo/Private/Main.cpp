@@ -2,25 +2,36 @@
 #include "DemoEditorSettings.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
+#include "DemoProjectSettingsWindow.h"
 #include "DemoRasterImages.h"
 #include "GameHud.h"
 #include "Gallery/GalleryCapture.h"
 #include "Gallery/GallerySelfTest.h"
+#include "Gallery/ContentBrowser/BrowserAssetType.h"
+#include "Gallery/ContentBrowser/BrowserView.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
+#include <UiRemoteImage/RemoteImagePresenter.h>
+#include "Gallery/OutputLog/LogBuffer.h"
 #include "LineSelfTest.h"
 #include "SurfaceSelfTest.h"
+#include "RemoteImageSelfTest.h"
+#include "WebImagesGalleryTest.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Config/ConfigContext.h>
 #include <Core/Text/NumberText.h>
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <Launch/EntryPoint.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
@@ -38,15 +49,20 @@ constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다 — 3: Editor Parts 탭).
-constexpr uint32 LayoutVersion = 3;
+constexpr uint32 LayoutVersion = 4;
+constexpr uint32 PreviousLayoutVersion = 3;
 constexpr StringView LayoutDirectory = "Saved/UiDemo";
 // 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다.
 constexpr StringView LayoutFile = "GalleryLayout.json";
 constexpr StringView LayoutPath = "Saved/UiDemo/GalleryLayout.json";
+constexpr StringView BrowserLayoutFile = "ContentBrowserLayout.json";
+constexpr StringView BrowserLayoutPath = "Saved/UiDemo/ContentBrowserLayout.json";
+constexpr uint32 BrowserLayoutVersion = 1;
 constexpr usize LayoutFileLimit = 1024 * 1024;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
+constexpr StringView SnapshotAssetArgument = "--snapshot-asset=";
 // 렌더 lane 작업을 게임 스레드에서 돌린다(RenderLaneMode::Inline — Thread 모드 결과와 비교용).
 constexpr StringView InlineLaneArgument = "--lane=inline";
 // 창마다 단계별 프레임 시간을 로그로 남긴다(Docs/Design/UiToolkit 19.5절 — 진단용).
@@ -70,14 +86,42 @@ int Run(launch::ApplicationContext& context) noexcept {
     auto& allocator = context.DefaultAllocator();
     bool snapshot = false;
     uint32 snapshotHeight = GalleryHeight;
+    StringView snapshotAsset = "SM_Column";
     bool selfTest = false;
     bool surfaceTest = false;
     bool inlineLane = false;
     bool frameStats = false;
+    bool webImagesPriorityTest = false;
     StringView startTab;
+    StringView webImageTestUrl;
+    StringView webImagesGalleryTestUrl;
     for (StringView argument : context.Arguments()) {
+        if (argument == "--web-images-priority-test") {
+            webImagesPriorityTest = true;
+        }
+
         if (argument == "--surface-test") {
             surfaceTest = true;
+        }
+
+        constexpr StringView webImageTestArgument = "--web-image-test=";
+        if (argument.StartsWith(webImageTestArgument)) {
+            webImageTestUrl =
+                argument.SliceBytes(webImageTestArgument.ByteCount(),
+                                    argument.ByteCount() - webImageTestArgument.ByteCount());
+            if (webImageTestUrl.IsEmpty()) {
+                return 2;
+            }
+        }
+
+        constexpr StringView webImagesGalleryTestArgument = "--web-images-gallery-test=";
+        if (argument.StartsWith(webImagesGalleryTestArgument)) {
+            webImagesGalleryTestUrl = argument.SliceBytes(
+                webImagesGalleryTestArgument.ByteCount(),
+                argument.ByteCount() - webImagesGalleryTestArgument.ByteCount());
+            if (webImagesGalleryTestUrl.IsEmpty()) {
+                return 2;
+            }
         }
 
         if (argument == "--self-test") {
@@ -92,6 +136,12 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         if (argument == "--snapshot") {
             snapshot = true;
+        }
+
+        if (argument.StartsWith(SnapshotAssetArgument)) {
+            snapshotAsset =
+                argument.SliceBytes(SnapshotAssetArgument.ByteCount(),
+                                    argument.ByteCount() - SnapshotAssetArgument.ByteCount());
         }
 
         if (argument == InlineLaneArgument) {
@@ -117,7 +167,26 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 창을 띄우는 실행은 모니터별 DPI를 인식한다(Docs/Design/UiToolkit 19.2절). 결정적이어야 하는
     // 시험·캡처는 배율 1로 둔다.
-    if (!snapshot && !selfTest && !surfaceTest) {
+    auto logBuffer = SharedPtr<gallery::LogBuffer>::TryMake(allocator, allocator);
+    if (!logBuffer) {
+        return 2;
+    }
+
+    gallery::GalleryLogSink galleryLog(logBuffer.Value());
+    LogSystem* logSystem = context.ToolLog();
+    if (logSystem && !logSystem->AddSink(galleryLog)) {
+        return 2;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        if (logSystem) {
+            (void)logSystem->RemoveSink(galleryLog);
+        }
+    };
+
+    const bool offscreen = snapshot || selfTest || surfaceTest || !webImageTestUrl.IsEmpty() ||
+                           !webImagesGalleryTestUrl.IsEmpty();
+    if (!offscreen) {
         (void)platform::EnableHighDpiAwareness();
     }
 
@@ -127,8 +196,7 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
-    auto created = graphics::CreateD3D11Device(
-        allocator, {.preferSoftware = snapshot || selfTest || surfaceTest});
+    auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
     if (!created) {
         return 1;
     }
@@ -155,6 +223,10 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     };
     LaneUiRenderer renderer(allocator, lane, processor.Ui());
+    if (!webImageTestUrl.IsEmpty()) {
+        return VerifyRemoteImagePixels(allocator, renderer, webImageTestUrl);
+    }
+
     if (selfTest) {
         if (const int checked = RunGameHudSelfTest(allocator, renderer); checked != 0) {
             return checked;
@@ -221,24 +293,84 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 11;
     }
 
+    if (selfTest) {
+        for (const auto* type : gallery::browser_types::Filterable) {
+            if (!icons.Resolve(type->icon, 16, 16) || !icons.Resolve(type->icon, 64, 64)) {
+                Log::Error(LogUiDemo, "The demo icon for {Type} could not be rendered", type->name);
+                return 11;
+            }
+        }
+
+        if (!icons.Resolve(gallery::browser_types::Folder.icon, 16, 16) ||
+            !icons.Resolve(VectorImageKey::FromPath("UiDemo/Browser/FolderOpen"), 16, 16)) {
+            Log::Error(LogUiDemo, "The demo folder icons could not be rendered");
+            return 11;
+        }
+
+        if (!icons.Resolve(VectorImageKey::FromPath("Common/Image"), 38, 38) ||
+            !icons.Resolve(VectorImageKey::FromPath("Common/BrokenImage"), 38, 38)) {
+            Log::Error(LogUiDemo, "The web image placeholder icons could not be rendered");
+            return 11;
+        }
+    }
+
     // 색 선택기 테마·최근 색이다(Docs/Design/UiToolkit 25.7절). 저장은 창을 열 때 켠다(자체
     // 시험·캡처는 사용자 파일을 바꾸지 않는다).
     DemoColorThemes colorThemes(allocator);
     colorThemes.Load();
-    gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store());
-    auto area = gallery.Create();
+    auto* config = context.Modules().Services().Find<config::ConfigContext>();
+    image::RemoteImageService remoteService(allocator);
+    image::RemoteImageOptions remoteOptions;
+    remoteOptions.cacheDirectory = "Saved/UiDemo/Cache/WebImages";
+    remoteOptions.maxOutputDimension = 256;
+    const auto remoteReady = remoteService.Initialize(remoteOptions);
+    RemoteImagePresenter remoteImages(allocator, remoteService, renderer);
+    if (!remoteReady) {
+        Log::Warning(LogUiDemo, "Web images are unavailable ({Error})",
+                     ErrorCodeName(remoteReady.Error()));
+    }
+
+    gallery::WebImagesGalleryTestCatalog fixture(allocator);
+    if (!webImagesGalleryTestUrl.IsEmpty() && !fixture.Initialize(webImagesGalleryTestUrl)) {
+        return 2;
+    }
+
+    gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
+                                   logBuffer.Value(), config, &remoteImages);
+    auto area =
+        webImagesGalleryTestUrl.IsEmpty() ? gallery.Create() : gallery.Create(fixture.Samples());
     if (!area) {
         return 6;
     }
 
-    // 편집기 설정(단축키·배율 잠금 — Docs/Design/UiToolkit 34.8절)이다. 자체 시험·캡처는 사용자
-    // 파일을 읽지도 쓰지도 않는다(결과가 사용자 설정에 기대지 않는다).
+    // 편집기 설정(단축키·배율 잠금 — Docs/Design/UiToolkit 34.8절)이다. 자체 시험·캡처·웹 이미지
+    // 시험은 사용자 파일을 읽지도 쓰지도 않는다(결과가 사용자 설정에 기대지 않는다).
     gallery::EditorPartsPage& editorParts = gallery.EditorParts();
     DemoEditorSettings editorSettings(
         allocator, editorParts.data->bindings,
         editorParts.transform ? editorParts.transform->RowValue(TransformRow::Scale) : nullptr);
-    if (!selfTest && !snapshot) {
+    if (!offscreen) {
         editorSettings.Load();
+    }
+
+    if (!webImagesGalleryTestUrl.IsEmpty()) {
+        const auto verified =
+            webImagesPriorityTest
+                ? gallery::VerifyWebImagesPriority(gallery, area.Value(), webImagesGalleryTestUrl)
+                : gallery::VerifyWebImagesGallery(gallery, webImagesGalleryTestUrl);
+        if (!verified) {
+            return 1;
+        }
+
+        if (snapshot) {
+            constexpr StringView tab[] = {gallery::GalleryWindow::WebImagesTab};
+            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tab,
+                                           GalleryWidth, snapshotHeight)
+                       ? 0
+                       : 7;
+        }
+
+        return 0;
     }
 
     if (selfTest) {
@@ -246,14 +378,25 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     if (snapshot) {
-        const StringView tabs[] = {
-            gallery::GalleryWindow::ColorsTab,   gallery::GalleryWindow::TextTab,
-            gallery::GalleryWindow::WidgetsTab,  gallery::GalleryWindow::LayoutTab,
-            gallery::GalleryWindow::BehaviorTab, gallery::GalleryWindow::EffectsTab,
-            gallery::GalleryWindow::IconsTab,    gallery::GalleryWindow::DragDropTab,
-            gallery::GalleryWindow::ChartsTab,   gallery::GalleryWindow::EditorPartsTab,
-            gallery::GalleryWindow::OutlinerTab, gallery::GalleryWindow::ContentBrowserTab};
-        return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tabs, GalleryWidth,
+        if (auto* browser = gallery.ContentBrowser()) {
+            uint32 folder = gallery::BrowserNoItem;
+            uint32 mesh = gallery::BrowserNoItem;
+            for (const auto& item : browser->Model().Items()) {
+                if (item.name.View() == "Showcase" && item.folder) {
+                    folder = item.id;
+                } else if (item.name.View() == snapshotAsset) {
+                    mesh = item.id;
+                }
+            }
+
+            if (folder != gallery::BrowserNoItem && mesh != gallery::BrowserNoItem) {
+                browser->Navigate(folder, false);
+                (void)browser->AssetView()->SetItemSelection(mesh, true);
+            }
+        }
+
+        return gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
+                                       gallery::GalleryWindow::TopLevelTabs, GalleryWidth,
                                        snapshotHeight)
                    ? 0
                    : 7;
@@ -315,13 +458,37 @@ int Run(launch::ApplicationContext& context) noexcept {
                      ErrorCodeName(layoutRead.Error()));
     } else if (exists) {
         // 갤러리 탭 구성이 바뀌면 판을 올리고 옛 배치는 버린다(26.13 D2 — 하위 호환 없음).
-        if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
-            !restored) {
+        auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
+        if (!restored && restored.Error() == ErrorCode::Unsupported) {
+            restored = area.Value()->RestoreLayout(PreviousLayoutVersion, layoutBytes.View());
+        }
+
+        if (restored && area.Value()->IsOpen(gallery::GalleryWindow::DetailsTab)) {
+            restored = area.Value()->CloseTab(gallery::GalleryWindow::DetailsTab);
+        }
+
+        if (!restored) {
             Log::Warning(LogUiDemo,
                          "The saved tab layout was not restored ({Error}); using the "
                          "default layout",
                          ErrorCodeName(restored.Error()));
         }
+    }
+
+    Array<uint8> browserLayoutBytes(allocator);
+    bool browserLayoutExists = false;
+    auto browserLayoutRead = ReadWholeFile(files, BrowserLayoutPath, LayoutFileLimit,
+                                           browserLayoutBytes, browserLayoutExists);
+    if (browserLayoutRead && browserLayoutExists) {
+        if (auto restored = gallery.BrowserDocking()->RestoreLayout(BrowserLayoutVersion,
+                                                                    browserLayoutBytes.View());
+            !restored) {
+            Log::Warning(LogUiDemo, "The content browser layout could not be restored: {Error}",
+                         ErrorCodeName(restored.Error()));
+        }
+    } else if (!browserLayoutRead) {
+        Log::Warning(LogUiDemo, "The content browser layout could not be read: {Error}",
+                     ErrorCodeName(browserLayoutRead.Error()));
     }
 
     if (!startTab.IsEmpty()) {
@@ -350,6 +517,37 @@ int Run(launch::ApplicationContext& context) noexcept {
         windows.SetFrameStats(frameStats);
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
+        // 원격 이미지 완료를 유휴 중에도 반영한다(Docs/Design/UiToolkit 33.13절).
+        windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
+            [&gallery]() noexcept { return gallery.PumpRemoteImages(); }));
+        // 프로젝트 설정은 독 연결 없는 독립 창이다(33.13절).
+        DemoProjectSettingsWindow projectSettings(allocator, windows, gallery);
+        gallery.SetProjectSettingsOpen(
+            Delegate<void()>::CreateLambda([&projectSettings]() noexcept {
+                if (auto opened = projectSettings.Open(); !opened) {
+                    Log::Warning(LogUiDemo, "The Project Settings window could not open: {Error}",
+                                 ErrorCodeName(opened.Error()));
+                }
+            }));
+        // OS 파일 드래그는 독 영역 창만 받는다(프로젝트 설정 창 제외 — 33.13절).
+        windows.SetOsFileDragHandler(UiWindowSet::OsFileDragHandler::CreateLambda(
+            [&gallery, &projectSettings](UiWindow& window, platform::OsFileDragPhase phase,
+                                         Vec2 position, Span<const String> paths,
+                                         bool& repaint) noexcept {
+                DockManager* target = ElementCast<DockManager>(window.Content().Get());
+                if (!target || projectSettings.IsSettingsWindow(window)) {
+                    return false;
+                }
+
+                if (phase == platform::OsFileDragPhase::Drop) {
+                    const bool handled = gallery.HandleOsFileDrop(*target, position, paths);
+                    (void)gallery.UpdateOsFileDrag(*target, position, false, &repaint);
+                    return handled;
+                }
+
+                return gallery.UpdateOsFileDrag(
+                    *target, position, phase != platform::OsFileDragPhase::Leave, &repaint);
+            }));
         auto mainArea = area.Value();
         windows.SetMainMenu(UiWindowSet::MainMenuFactory::CreateLambda(
             [&gallery, mainArea](Application& app,
@@ -382,6 +580,21 @@ int Run(launch::ApplicationContext& context) noexcept {
                        ErrorCodeName(ran.Error()));
             return 9;
         }
+    }
+
+    if (auto saved = gallery.BrowserDocking()->SaveLayout(BrowserLayoutVersion, browserLayoutBytes);
+        !saved) {
+        Log::Error(LogUiDemo, "The content browser layout could not be serialized: {Error}",
+                   ErrorCodeName(saved.Error()));
+        return 10;
+    }
+
+    if (auto written = WriteFileAtomically(files, allocator, LayoutDirectory, BrowserLayoutFile,
+                                           browserLayoutBytes.View());
+        !written) {
+        Log::Error(LogUiDemo, "The content browser layout could not be saved: {Error}",
+                   ErrorCodeName(written.Error()));
+        return 10;
     }
 
     if (auto saved = area.Value()->SaveLayout(LayoutVersion, layoutBytes); !saved) {

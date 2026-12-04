@@ -12,9 +12,9 @@ DockManager::Tab::Tab(Allocator& allocator) noexcept
     : id(allocator), displayName(allocator), group(allocator) {
 }
 
-DockManager::DockManager(Allocator& allocator) noexcept
-    : Element(allocator), allocator_(allocator), tabs_(allocator), nodes_(allocator),
-      visible_(allocator) {
+DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
+    : Element(allocator), allocator_(allocator), tabMode_(tabMode), tabs_(allocator),
+      nodes_(allocator), visible_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -92,13 +92,13 @@ Result<void> DockManager::RegisterTab(const DockTab& tab) noexcept {
         return result;
     }
 
+    record.closable = tab.closable;
     result = AttachViews(record, {tab.header, tab.content});
     if (!result) {
         return result;
     }
 
     record.role = tab.role;
-    record.closable = tab.closable;
     return tabs_.TryPushBack(Move(record));
 }
 
@@ -112,18 +112,42 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
     // SDockTab처럼 탭 여백·상태별 brush·전경색을 맡는 DockTabHeader로 감싼다(스스로 자른다).
     auto header = SharedPtr<DockTabHeader>::TryMake(allocator_, allocator_, DefaultDockTabStyle());
     auto body = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
+    auto title = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     if (!header) {
         return Result<void>::Failure(header.Error());
     }
 
-    if (!body) {
-        return Result<void>::Failure(body.Error());
+    if (!body || !title) {
+        return Result<void>::Failure(!body ? body.Error() : title.Error());
     }
 
     body.Value()->SetClipToBounds(true);
-    auto added = header.Value()->TryAddChild(views.header);
+    title.Value()->SetClipToBounds(true);
+    auto added = title.Value()->TryAddChild(views.header);
+    if (added) {
+        added = header.Value()->TryAddChild(title.Value());
+    }
     if (!added) {
         return added;
+    }
+
+    if (tab.closable) {
+        DockTabHeader* raw = header.Value().Get();
+        added = raw->AddCloseButton(Delegate<void()>::CreateLambda([raw]() noexcept {
+            auto* owner = ElementCast<DockManager>(raw->Parent());
+            if (!owner) {
+                return;
+            }
+            for (const Tab& candidate : owner->tabs_) {
+                if (candidate.header.Get() == raw) {
+                    (void)owner->CloseTab(candidate.id.View());
+                    return;
+                }
+            }
+        }));
+        if (!added) {
+            return added;
+        }
     }
 
     added = body.Value()->TryAddChild(views.content);
@@ -437,6 +461,9 @@ void DockManager::SetOnExternalDrop(Delegate<void(StringView, Vec2)>&& callback)
 
 Result<void> DockManager::TransferTabTo(StringView id, DockManager& destination,
                                         StringView relativeTo, DockSide side) noexcept {
+    if (tabMode_ == DockTabMode::Fixed || destination.tabMode_ == DockTabMode::Fixed) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
     if (spawning_ || destination.spawning_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }

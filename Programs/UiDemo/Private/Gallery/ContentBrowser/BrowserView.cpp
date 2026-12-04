@@ -1,9 +1,13 @@
 #include "BrowserView.h"
+#include <UiFramework/Application/Application.h>
 
 #include "BrowserAssetRow.h"
 #include "BrowserAssetSource.h"
+#include "BrowserDetails.h"
 #include "BrowserFolderRow.h"
 #include "BrowserFolderSource.h"
+#include "BrowserScrollPanel.h"
+#include "../SampleNames.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
@@ -14,6 +18,7 @@
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -25,6 +30,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui::gallery {
 
@@ -32,13 +38,14 @@ namespace {
 
 constexpr LogCategory LogBrowser{"UiDemo.ContentBrowser"};
 // UE SContentBrowser 수치·문구다(26.12절).
-constexpr float BrowserSourcesFraction = 0.25f;
-constexpr float BrowserTileWidth = 104.0f;
-constexpr float BrowserTileHeight = 120.0f;
+constexpr float BrowserSourcesFraction = 0.18f;
+constexpr float BrowserTileWidth = 122.0f;
+constexpr float BrowserTileHeight = 164.0f;
 constexpr float BrowserListRowHeight = 22.0f;
+constexpr float BrowserNameColumnWidth = 300.0f;
 constexpr float BrowserTypeColumnWidth = 110.0f;
-constexpr float BrowserNameColumnWeight = 2.0f;
-constexpr float BrowserPathColumnWeight = 2.0f;
+constexpr float BrowserPathColumnWidth = 360.0f;
+constexpr float BrowserColumnMinimumWidth = 40.0f;
 constexpr Vec2 BrowserToolIconSize{16, 16};
 constexpr Vec4 BrowserBarPadding{4, 4, 4, 4};
 constexpr float BrowserBarGap = 4.0f;
@@ -300,10 +307,15 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     auto listSource = SharedPtr<BrowserAssetSource>::TryMake(allocator_, *this, context_, shaper_,
                                                              BrowserViewMode::List);
     auto listColumn = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+    auto tilePanel = SharedPtr<BrowserScrollPanel>::TryMake(allocator_, allocator_);
+    auto listPanel = SharedPtr<BrowserScrollPanel>::TryMake(allocator_, allocator_);
+    auto details = SharedPtr<BrowserDetails>::TryMake(allocator_, allocator_, context_, shaper_);
+    auto listScroll =
+        SharedPtr<ScrollView>::TryMake(allocator_, allocator_, StackDirection::Horizontal);
     auto header = SharedPtr<HeaderRow>::TryMake(allocator_, allocator_, shaper_);
     auto footer = MakeText(context_, {}, NormalFont, ColorRef::FromTheme(ThemeSlot::White25));
     if (!right || !filterBar || !filters || !search || !tileSource || !listSource || !listColumn ||
-        !header || !footer) {
+        !listScroll || !tilePanel || !listPanel || !details || !header || !footer) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -338,19 +350,27 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
         ready = filterBar.Value()->TryAddSlot(search.Value(), Fill(1));
     }
 
-    // 목록 보기 열 머리: Name(채움)·Type(사용자 조절 고정 폭)·Path(채움) — UE SAssetView 열(모든
-    // 열을 끌 수 있다).
     if (ready) {
-        ready = header.Value()->Initialize(NormalFontSize);
+        ready = header.Value()->Initialize(NormalFontSize, SplitterResizeMode::Independent);
     }
 
     const HeaderColumnArgs columns[] = {
-        {.id = "Name", .label = "Name", .width = BrowserNameColumnWeight, .hideable = false},
+        {.id = "Name",
+         .label = "Name",
+         .sizing = HeaderColumnSizing::Manual,
+         .width = BrowserNameColumnWidth,
+         .minWidth = BrowserColumnMinimumWidth,
+         .hideable = false},
         {.id = "Type",
          .label = "Type",
          .sizing = HeaderColumnSizing::Manual,
-         .width = BrowserTypeColumnWidth},
-        {.id = "Path", .label = "Path", .width = BrowserPathColumnWeight},
+         .width = BrowserTypeColumnWidth,
+         .minWidth = BrowserColumnMinimumWidth},
+        {.id = "Path",
+         .label = "Path",
+         .sizing = HeaderColumnSizing::Manual,
+         .width = BrowserPathColumnWidth,
+         .minWidth = BrowserColumnMinimumWidth},
     };
     for (const HeaderColumnArgs& column : columns) {
         if (ready) {
@@ -360,7 +380,8 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     }
 
     if (ready) {
-        ready = tiles.Value()->SetTileWidth(BrowserTileWidth);
+        tiles.Value()->SetSelectionOverlayEnabled(false);
+        ready = tiles.Value()->SetTileWidth(BrowserTileWidth, false);
     }
 
     if (ready) {
@@ -384,11 +405,24 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     }
 
     if (ready) {
-        ready = right.Value()->TryAddSlot(tiles.Value(), Fill(1));
+        ready = tilePanel.Value()->Initialize(tiles.Value(), *tiles.Value());
     }
 
     if (ready) {
-        ready = right.Value()->TryAddSlot(listColumn.Value(), Fill(1));
+        ready = right.Value()->TryAddSlot(tilePanel.Value(), Fill(1));
+    }
+
+    if (ready) {
+        // 열 너비의 합이 보이는 영역을 넘으면 머리와 행을 함께 가로로 스크롤한다.
+        ready = listScroll.Value()->TryAddChild(listColumn.Value());
+    }
+
+    if (ready) {
+        ready = listPanel.Value()->Initialize(listScroll.Value(), *list.Value());
+    }
+
+    if (ready) {
+        ready = right.Value()->TryAddSlot(listPanel.Value(), Fill(1));
     }
 
     if (ready) {
@@ -399,11 +433,19 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
         ready = splitter_->AddSlot(right.Value(), {.value = 1.0f - BrowserSourcesFraction});
     }
 
+    if (ready) {
+        ready = details.Value()->Initialize();
+    }
+
     if (!ready) {
         return ready;
     }
 
     header.Value()->SetCanSelectColumns(true);
+    header.Value()->SetOnGetColumnContentWidth(
+        HeaderRow::ColumnContentWidthQuery::CreateLambda([self](usize column) noexcept {
+            return BrowserAssetRow::MeasureListColumn(*self, self->context_, column);
+        }));
     header.Value()->SetOnSort(HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ColumnSortMode mode) noexcept { self->ApplySort(column, mode); }));
     header.Value()->SetOnColumnsChanged(Delegate<void()>::CreateLambda([self]() noexcept {
@@ -414,8 +456,11 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     ListView* views[] = {tiles.Value().Get(), list.Value().Get()};
     for (ListView* view : views) {
         view->SetSelectionMode(ListSelectionMode::Multi);
-        view->SetOnSelectionChanged(
-            Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateFooter(); }));
+        view->SetOnSelectionChanged(Delegate<void()>::CreateLambda([self]() noexcept {
+            if (!self->switchingView_) {
+                self->UpdateFooter();
+            }
+        }));
         // 두 번 누르기: 폴더면 그 폴더로 간다(자산은 편집기가 없어 아무것도 하지 않는다).
         view->SetOnItemDoubleClicked(
             Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
@@ -429,8 +474,11 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     filters_ = filters.Value();
     search_ = search.Value();
     tiles_ = tiles.Value();
+    tilePanel_ = tilePanel.Value();
+    listPanel_ = listPanel.Value();
+    details_ = details.Value();
     list_ = list.Value();
-    listColumn_ = listColumn.Value();
+    listScroll_ = listScroll.Value();
     header_ = header.Value();
     footer_ = footer.Value();
     return Result<void>::Success();
@@ -438,6 +486,14 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
 
 BrowserModel& BrowserView::Model() noexcept {
     return model_;
+}
+
+const SharedPtr<BrowserDetails>& BrowserView::Details() const noexcept {
+    return details_;
+}
+
+void BrowserView::SetDetailsDock(DockManager* dock) noexcept {
+    detailsDock_ = dock;
 }
 
 TreeView* BrowserView::FolderTree() const noexcept {
@@ -450,6 +506,40 @@ ListView* BrowserView::AssetView() const noexcept {
     }
 
     return list_.Get();
+}
+
+void BrowserView::SetOsFileDragOver(bool over) noexcept {
+    SetOsFileDragState(over, over);
+}
+
+Result<void> BrowserView::RegisterOsFileDragCandidates(Application& app) noexcept {
+    auto result = app.RegisterDragCandidate(tilePanel_);
+    return result ? app.RegisterDragCandidate(listPanel_) : Move(result);
+}
+
+void BrowserView::SetOsFileDragState(bool candidate, bool over) noexcept {
+    if (tilePanel_) {
+        tilePanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::Tiles,
+                                       over && mode_ == BrowserViewMode::Tiles);
+    }
+    if (listPanel_) {
+        listPanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::List,
+                                       over && mode_ == BrowserViewMode::List);
+    }
+}
+
+bool BrowserView::IsOsFileDragCandidate() const noexcept {
+    const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
+    return panel && panel->IsOsFileDragCandidate();
+}
+
+bool BrowserView::IsOsFileDragOver() const noexcept {
+    const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
+    return panel && panel->IsOsFileDragOver();
+}
+
+ScrollBar* BrowserView::AssetScrollBar() const noexcept {
+    return mode_ == BrowserViewMode::Tiles ? tilePanel_->Bar() : listPanel_->Bar();
 }
 
 HeaderRow* BrowserView::Header() const noexcept {
@@ -542,6 +632,60 @@ uint64 BrowserView::AssetKeyAt(Vec2 window) const noexcept {
     }
 
     return BrowserNoItem;
+}
+
+uint32 BrowserView::OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept {
+    // hit grid가 찾은 경로만 따라가므로 보이는 행 전체를 매 이동마다 순회하지 않는다.
+    for (const Element* current = hit; current && current != this; current = current->Parent()) {
+        if (const auto* row = ElementCast<BrowserAssetRow>(current)) {
+            const auto* item = model_.Find(static_cast<uint32>(row->Key()));
+            return row->ContainsDropPoint(window) && item && item->folder ? item->id
+                                                                          : BrowserNoItem;
+        }
+        if (const auto* row = ElementCast<BrowserFolderRow>(current)) {
+            const auto id = static_cast<uint32>(row->Key());
+            const auto* item = model_.Find(id);
+            return row->GetGeometry().Contains(window) && item && item->folder &&
+                           id != model_.RootId()
+                       ? id
+                       : BrowserNoItem;
+        }
+    }
+    return BrowserNoItem;
+}
+
+uint32 BrowserView::OsFileDropFolder() const noexcept {
+    return osFileDropFolder_;
+}
+
+bool BrowserView::IsOsFileDropTarget(uint64 key, bool tree) const noexcept {
+    return osFileDropFolder_ != BrowserNoItem && key == osFileDropFolder_ &&
+           tree == osFileDropTree_;
+}
+
+bool BrowserView::SetOsFileDropFolder(uint32 folder, bool tree) noexcept {
+    if (osFileDropFolder_ == folder && osFileDropTree_ == tree) {
+        return false;
+    }
+    const uint32 previous = osFileDropFolder_;
+    osFileDropFolder_ = folder;
+    osFileDropTree_ = tree;
+    ListView* views[] = {AssetView(), folders_.Get()};
+    for (ListView* view : views) {
+        if (!view) {
+            continue;
+        }
+        for (usize i = 0; i < view->ChildCount(); ++i) {
+            Element* child = view->ChildAt(i);
+            const auto* asset = ElementCast<BrowserAssetRow>(child);
+            const auto* tree = ElementCast<BrowserFolderRow>(child);
+            const uint64 key = asset ? asset->Key() : tree ? tree->Key() : BrowserNoItem;
+            if (key == previous || key == folder) {
+                child->InvalidatePaint();
+            }
+        }
+    }
+    return true;
 }
 
 void BrowserView::Navigate(uint32 folder, bool record) noexcept {
@@ -684,19 +828,40 @@ void BrowserView::SyncPath() noexcept {
 }
 
 void BrowserView::SetViewMode(BrowserViewMode mode) noexcept {
+    ListView* previous = AssetView();
+    const bool changed = mode != mode_;
+    const Optional<uint64> anchor =
+        changed && previous ? previous->RangeAnchorKey() : Optional<uint64>{};
+    switchingView_ = changed;
     mode_ = mode;
-    tiles_->SetVisibility(mode == BrowserViewMode::Tiles ? Visibility::Visible
-                                                         : Visibility::Collapsed);
-    listColumn_->SetVisibility(mode == BrowserViewMode::List ? Visibility::Visible
+    tilePanel_->SetVisibility(mode == BrowserViewMode::Tiles ? Visibility::Visible
                                                              : Visibility::Collapsed);
+    listPanel_->SetVisibility(mode == BrowserViewMode::List ? Visibility::Visible
+                                                            : Visibility::Collapsed);
+    if (changed && previous) {
+        ListView* current = AssetView();
+        current->ClearSelection();
+        for (const uint64 key : previous->SelectedKeys()) {
+            WarnBrowserFailure(current->SetItemSelection(key, true), "restore the selection");
+        }
+    }
     // 타일 보기는 Name 오름차순이다 — 그 밖의 정렬은 되돌린다(D14).
     if (mode == BrowserViewMode::Tiles &&
         (sortColumn_ != BrowserSortColumn::Name || !sortAscending_)) {
         ApplySort(BrowserNameColumn, ColumnSortMode::Ascending);
+        if (anchor) {
+            WarnBrowserFailure(AssetView()->SetRangeAnchorKey(*anchor),
+                               "restore the selection anchor");
+        }
+        switchingView_ = false;
         return;
     }
 
     RefreshAssets();
+    if (anchor) {
+        WarnBrowserFailure(AssetView()->SetRangeAnchorKey(*anchor), "restore the selection anchor");
+    }
+    switchingView_ = false;
 }
 
 void BrowserView::ApplySort(usize column, ColumnSortMode mode) noexcept {
@@ -765,6 +930,18 @@ void BrowserView::UpdateFooter() noexcept {
 
     const usize count = shown_.Size();
     const usize selected = view->SelectedKeys().Size();
+    if (details_ && !switchingView_) {
+        const BrowserItem* item =
+            selected == 1 ? model_.Find(static_cast<uint32>(view->SelectedKeys()[0])) : nullptr;
+        StringBuilder<> path(allocator_);
+        if (item && !model_.AppendFolderPath(item->id, path)) {
+            Log::Warning(LogBrowser, "The selected asset path could not be shown");
+        }
+        if (auto shownDetails = details_->Show(item, path.View(), selected); !shownDetails) {
+            Log::Warning(LogBrowser, "The selected asset details could not be shown: {Error}",
+                         ErrorCodeName(shownDetails.Error()));
+        }
+    }
     // UE SAssetView::GetAssetCountText(6020–6045행) 문구다.
     StringBuilder<> text(allocator_);
     Result<void> written = Result<void>::Success();
@@ -944,6 +1121,95 @@ void BrowserView::Import() noexcept {
     RevealAsset(created.Value());
 }
 
+bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
+    const uint32 destination = folder == BrowserNoItem ? current_ : folder;
+    const BrowserItem* target = model_.Find(destination);
+    if (!target || !target->folder || destination == model_.RootId()) {
+        return false;
+    }
+    uint32 last = BrowserNoItem;
+    usize imported = 0;
+    for (const String& path : paths) {
+        const StringView text = path.View();
+        usize start = 0;
+        usize dot = text.ByteCount();
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            if (text.Data()[i] == '/' || text.Data()[i] == '\\') {
+                start = i + 1;
+                dot = text.ByteCount();
+            } else if (text.Data()[i] == '.') {
+                dot = i;
+            }
+        }
+        if (start == text.ByteCount()) {
+            continue;
+        }
+        const bool hasExtension = dot > start && dot < text.ByteCount();
+        const usize stemEnd = hasExtension ? dot : text.ByteCount();
+        const StringView stem = text.SliceBytes(start, stemEnd - start);
+        const StringView extension =
+            hasExtension ? text.SliceBytes(dot + 1, text.ByteCount() - dot - 1) : StringView{};
+        const auto is = [extension](StringView value) noexcept {
+            return CompareNamesNoCase(extension, value) == 0;
+        };
+        const BrowserAssetType* type = &browser_types::DataAsset;
+        if (is("png") || is("jpg") || is("jpeg") || is("tga") || is("bmp") || is("webp")) {
+            type = &browser_types::Texture;
+        } else if (is("fbx") || is("gltf") || is("glb") || is("obj")) {
+            type = &browser_types::StaticMesh;
+        } else if (is("wav") || is("ogg") || is("mp3") || is("flac")) {
+            type = &browser_types::Sound;
+        } else if (is("ttf") || is("otf")) {
+            type = &browser_types::Font;
+        } else if (is("csv")) {
+            type = &browser_types::DataTable;
+        } else if (is("json")) {
+            type = &browser_types::DataAsset;
+        }
+        auto created = model_.Create(destination, *type);
+        if (!created) {
+            Log::Warning(LogBrowser, "A dropped showcase item could not be created: {Error}",
+                         ErrorCodeName(created.Error()));
+            continue;
+        }
+        StringBuilder<> name(allocator_);
+        StringBuilder<> error(allocator_);
+        bool renamed = false;
+        for (uint32 suffix = 0; suffix < 10000; ++suffix) {
+            name.Clear();
+            const auto built =
+                suffix == 0 ? name.TryAppend(stem) : name.TryAppendFormat("{}_{}", stem, suffix);
+            if (!built) {
+                break;
+            }
+            if (model_.ValidateName(created.Value(), name.View(), error).IsEmpty()) {
+                renamed = static_cast<bool>(model_.Rename(created.Value(), name.View()));
+                break;
+            }
+        }
+        if (!renamed) {
+            (void)model_.Remove(created.Value());
+            Log::Warning(LogBrowser, "A dropped showcase item could not be named: {Path}", text);
+            continue;
+        }
+        last = created.Value();
+        ++imported;
+    }
+    if (last != BrowserNoItem) {
+        if (destination != current_) {
+            Navigate(destination, true);
+        } else {
+            RefreshAssets();
+        }
+        ListView* view = AssetView();
+        view->ClearSelection();
+        WarnBrowserFailure(view->SetItemSelection(last, true), "select the dropped item");
+        RevealAsset(last);
+    }
+    Log::Info(LogBrowser, "Added {Count} showcase items from dropped files", imported);
+    return imported != 0;
+}
+
 void BrowserView::SaveAll() noexcept {
     model_.SaveAll();
     RefreshAssets();
@@ -1078,6 +1344,23 @@ Result<SharedPtr<Element>> BrowserView::MakeSettingsMenu() noexcept {
     };
     menu.AddEntry("Tiles", mode(BrowserViewMode::Tiles));
     menu.AddEntry("List", mode(BrowserViewMode::List));
+    menu.BeginSection("Panels");
+    menu.AddEntry("Details", {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                  if (!self->detailsDock_) {
+                                      return;
+                                  }
+                                  if (self->detailsDock_->IsOpen("Details")) {
+                                      (void)self->detailsDock_->CloseTab("Details");
+                                  } else {
+                                      (void)self->detailsDock_->Dock("Details", "Assets",
+                                                                     DockSide::Right, 0.18f);
+                                  }
+                              }),
+                              .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                  return self->detailsDock_ &&
+                                         self->detailsDock_->IsOpen("Details");
+                              }),
+                              .check = MenuCheckKind::Check});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

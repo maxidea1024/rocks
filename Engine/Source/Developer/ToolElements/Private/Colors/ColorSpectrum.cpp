@@ -13,7 +13,7 @@ constexpr float SpectrumMiddle = 0.5f;
 LinearColor SpectrumColor(Vec2 normalized, float alpha) noexcept {
     const float x = math::Clamp(normalized.x, 0.0f, 1.0f);
     const float y = math::Clamp(normalized.y, 0.0f, 1.0f);
-    const float hue = WrapHue(HueDegreesPerTurn * x);
+    const float hue = math::Min(HueDegreesPerTurn * x, HueSliderEnd);
     if (y > SpectrumMiddle) {
         return {hue, 1.0f, 2.0f * (1.0f - y), alpha};
     }

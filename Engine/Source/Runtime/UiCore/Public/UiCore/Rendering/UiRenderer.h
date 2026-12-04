@@ -50,6 +50,12 @@ public:
     // 텍스처 설명이다. 모르는 id는 NotFound다.
     virtual Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept = 0;
 
+    // 추적을 요청한 정적 텍스처의 초기 업로드를 대기 없이 조회한다. 진행 중이면 false,
+    // 사용할 수 있으면 true다. 생성 실패, 장치 손실, 해제된 ID는 오류로 구별한다.
+    virtual Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept;
+    // 장치 손실 이후에는 캐시에 남은 텍스처도 표시를 중단한다. 헤드리스 렌더러는 false다.
+    virtual bool IsDeviceLost() const noexcept;
+
     // buffer의 대상을 그린다. 내용은 돌아오기 전에 복사된다. 대상이 없으면 아무것도 하지 않는다.
     // 실패: 모르는 창 표면·오프스크린 대상 NotFound, 오프스크린 대상이 렌더 타깃이 아니거나 크기가
     // 다르면 InvalidArgument. 모르는(해제된) 표면 pass 대상은 그 pass만 건너뛰고, 모르는 텍스처

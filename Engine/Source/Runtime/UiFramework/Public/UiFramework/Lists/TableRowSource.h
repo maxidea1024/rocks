@@ -18,6 +18,8 @@ struct TableItem {
     bool expanded = false;
     bool lastChild = false;
     uint64 wires = 0;
+    // 스크롤 위치와 무관한 목록 인덱스. 트리에서는 펼쳐진 행 순서다.
+    uint32 listIndex = 0;
 };
 
 // 키는 모델 안에서 유일해야 한다. 원본이 바뀌면 뷰의 Refresh를 호출한다.

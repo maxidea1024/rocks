@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/HeaderRowStyle.h>
+#include <UiFramework/Layout/SplitterResizeMode.h>
 #include <UiFramework/Lists/HeaderColumnArgs.h>
 #include <UiFramework/Lists/HeaderColumnLayout.h>
 
@@ -36,13 +37,16 @@ class ROCKS_UIFRAMEWORK_API HeaderRow final : public Element {
 public:
     // 정렬 요청이다(열 번호, 요청한 다음 상태).
     using SortRequest = Delegate<void(usize, ColumnSortMode)>;
+    // 열의 데이터가 요구하는 최대 폭(UI 단위)이다. 빈 목록이면 0, 측정 실패면 오류를 반환한다.
+    using ColumnContentWidthQuery = Delegate<Result<float>(usize)>;
 
     HeaderRow(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
     ~HeaderRow() noexcept override;
 
     // 분할 막대를 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 양의 유한수가 아니면
-    // InvalidArgument다.
-    Result<void> Initialize(float fontSize) noexcept;
+    // InvalidArgument다. Independent에서는 수동 열의 오른쪽 끝을 끌어 그 열의 폭만 바꾼다.
+    Result<void> Initialize(float fontSize,
+                            SplitterResizeMode resizeMode = SplitterResizeMode::Fill) noexcept;
     // 열을 뒤에 더하고 그 번호다. id가 비었거나 겹치면 InvalidArgument, 폭·최소가 0 이상 유한수가
     // 아니면 InvalidArgument다.
     Result<usize> AddColumn(const HeaderColumnArgs& args) noexcept;
@@ -59,6 +63,9 @@ public:
     HeaderColumnLayout ColumnLayout(usize column) const noexcept;
 
     void SetOnSort(SortRequest&& callback) noexcept;
+    // 구분선을 두 번 누르면 왼쪽 열을 헤더와 데이터 중 더 넓은 쪽에 맞춘다.
+    // 콜백이 없거나 측정에 실패하면 현재 너비를 유지한다.
+    void SetOnGetColumnContentWidth(ColumnContentWidthQuery&& query) noexcept;
     // 열 너비·보이기가 바뀌면 부른다(끌기·열 선택 메뉴·SetColumnVisible). 콜백 안에서
     // ColumnLayout은 아직 앞 배치 값이다 — 새 값은 다음 배치 뒤에 유효하므로 행은 다시 배치만
     // 요청한다(InvalidateArrangement).
@@ -102,6 +109,7 @@ private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
     void ApplyHeaderStyle() noexcept;
     void HandleResized(usize column, float value) noexcept;
+    Optional<Vec2> MeasureColumn(usize column) noexcept;
     Result<SharedPtr<Element>> MakeColumnToolTip(usize column) noexcept;
     Result<SharedPtr<Element>> MakeColumnMenu() noexcept;
     bool AreAllColumnsVisible() const noexcept;
@@ -117,6 +125,7 @@ private:
     bool canSelectColumns_ = false;
     Array<Column> columns_;
     SortRequest sort_;
+    ColumnContentWidthQuery contentWidth_;
     Delegate<void()> columnsChanged_;
 };
 

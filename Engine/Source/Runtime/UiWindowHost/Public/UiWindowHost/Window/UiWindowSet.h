@@ -42,6 +42,11 @@ public:
     // 주 창 제목 막대 왼쪽(OS 테두리면 내용 위 줄)에 둘 주 메뉴를 만든다(그 창의 Application과 창
     // — UiToolkit 9.1절 UW7c).
     using MainMenuFactory = Delegate<Result<SharedPtr<Element>>(Application&, platform::Window&)>;
+    // OS 파일 드래그 판정이다(Docs/Design/UiToolkit 33.13절): 창, 단계, 창 클라이언트 점, 파일
+    // 경로(Enter·Over에서 비어 있을 수 있다 — 플랫폼이 Drop 전에 경로를 주지 않으면), 다시 그리기
+    // 요청. 받아들이면 참이다(Drop이면 처리했으면 참).
+    using OsFileDragHandler = Delegate<bool(UiWindow&, platform::OsFileDragPhase, Vec2,
+                                            Span<const String>, bool& repaint)>;
 
     UiWindowSet(Allocator& allocator, UiRenderer& renderer, const SharedPtr<CommandList>& commands,
                 VectorImageAtlas& icons, TitleFactory&& makeTitle) noexcept;
@@ -61,6 +66,17 @@ public:
 
     // 주 창(첫 창)의 주 메뉴다. 주 창을 더하기 전에 부른다(비우면 메뉴 없이).
     void SetMainMenu(MainMenuFactory&& makeMenu) noexcept;
+
+    // 백그라운드 갱신이다(33.13절): Step 맨 앞에서 부르고, 참(비동기 작업이 남음)이면 Run의 유휴
+    // 대기 상한을 BackgroundUpdateMilliseconds로 줄인다. 원격 이미지 완료 반영 같은 일에 쓴다.
+    // 잡은 대상은 집합보다 오래 살아야 한다.
+    void SetBackgroundUpdate(Delegate<bool()>&& update) noexcept;
+
+    // OS 파일 드래그 처리기다(33.13절). 창을 더하기 전에 부른다 — Add가 창마다 OS drop·drag
+    // 처리기를 걸고, 처리기가 받아들이면 그 창 Application의 OS 드래그 후보를 두며, 드래그
+    // 중(Step이 돌지 않는 OS 모달 루프)에는 후보가 바뀌거나 repaint를 요청하면 그 창만 바로 그린다.
+    // 잡은 대상은 집합보다 오래 살아야 한다.
+    void SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
 
     // 창 Application의 앱 스타일 이름이다(기본 EditorStyleName). 첫 창을 더하기 전에 부른다.
     // name은 이 객체보다 오래 살아야 한다(상수).
@@ -126,6 +142,13 @@ private:
     Result<void> DrawFrame(UiDrawBuffer& buffer) noexcept;
     // 모든 창의 다음 타이머 마감까지 기다릴 시간(ms)이다(상한 있음).
     uint32 IdleWaitMilliseconds() const noexcept;
+    // Step 밖에서 그 창만 바로 그린다(크기 조절 modal 루프·OS 파일 드래그 — 지역 버퍼, present까지
+    // 기다림). 실패는 창의 liveResizeError_에 두고 다음 Step이 돌려준다.
+    void RenderNow(UiWindow& window) noexcept;
+    // 창에 OS 파일 drop·drag 처리기를 건다(처리기가 있을 때만). 지원하지 않는 플랫폼은 그대로 둔다.
+    Result<void> AttachOsFileDrag(UiWindow& window) noexcept;
+    bool HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase phase, IntVec2 position,
+                          Span<const String> paths) noexcept;
     void RemoveAt(SlotHandle slot) noexcept;
     void NotifyFrame(UiWindow& window, bool visible) noexcept;
 
@@ -135,6 +158,10 @@ private:
     VectorImageAtlas& icons_;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
+    Delegate<bool()> backgroundUpdate_;
+    OsFileDragHandler osFileDrag_;
+    // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
+    bool backgroundPending_ = false;
     StringView appStyle_ = EditorStyleName;
     SlotArray<UniquePtr<UiWindow>> windows_;
     Array<UiWindowSetListener*> listeners_;

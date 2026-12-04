@@ -5,6 +5,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui::gallery {
@@ -23,10 +24,11 @@ constexpr StringView ContentsSeparator = ", ";
 
 } // namespace
 
-DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status,
-                   bool colorsOnly) noexcept
+DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
+                   bool osFilesOnly) noexcept
     : Element(context.allocator), context_(context), status_(Move(status)), colorsOnly_(colorsOnly),
-      title_(context.allocator), contents_(context.allocator) {
+      osFilesOnly_(osFilesOnly), title_(context.allocator), contents_(context.allocator) {
+    SetClipToBounds(true);
 }
 
 Result<void> DropZone::Initialize(StringView title) noexcept {
@@ -61,6 +63,49 @@ void DropZone::Clear() noexcept {
     ShowContents();
 }
 
+void DropZone::ShowFiles(Span<const String> paths) noexcept {
+    contents_.Clear();
+    for (const String& path : paths) {
+        const StringView text = path.View();
+        usize start = 0;
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            if (text.Data()[i] == '/' || text.Data()[i] == '\\') {
+                start = i + 1;
+            }
+        }
+        if ((!contents_.IsEmpty() && !contents_.TryAppend(ContentsSeparator)) ||
+            !contents_.TryAppend(text.SliceBytes(start, text.ByteCount() - start))) {
+            Log::Warning(LogDropZone, "Dropped file names could not be displayed");
+            break;
+        }
+    }
+    drops_ += paths.Size();
+    ShowContents();
+    status_->Report(contents_.View());
+}
+
+void DropZone::SetOsFileDragOver(bool over) noexcept {
+    if (!osFilesOnly_) {
+        return;
+    }
+    if (over == verdict_.HasValue() && (!over || verdict_.Value())) {
+        return;
+    }
+    if (over) {
+        verdict_ = true;
+    } else {
+        verdict_.Reset();
+    }
+    InvalidatePaint();
+}
+
+void DropZone::SetOsFileDragCandidate(bool candidate) noexcept {
+    if (osFilesOnly_ && osCandidate_ != candidate) {
+        osCandidate_ = candidate;
+        InvalidatePaint();
+    }
+}
+
 usize DropZone::DropCount() const noexcept {
     return drops_;
 }
@@ -93,19 +138,43 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     const ThemeColors& theme = list.Theme();
     LinearColor outline = theme.Get(ThemeSlot::DropdownOutline);
     float width = DropZoneOutline;
+    if (candidate_ || osCandidate_) {
+        outline = theme.Get(ThemeSlot::Primary);
+        outline.a *= 0.8f;
+        width = DropZoneVerdictOutline;
+    }
     if (verdict_) {
         outline = theme.Get(verdict_.Value() ? ThemeSlot::Primary : ThemeSlot::Error);
         width = DropZoneVerdictOutline;
     }
 
-    const Brush box =
-        Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), DropZoneRadius, outline, width);
+    LinearColor fill = theme.Get(ThemeSlot::Recessed);
+    if (candidate_ || osCandidate_ || (osFilesOnly_ && verdict_ && verdict_.Value())) {
+        const LinearColor accent = theme.Get(ThemeSlot::Primary);
+        const float strength = verdict_ && verdict_.Value() ? 0.28f : 0.14f;
+        fill.r = fill.r * (1.0f - strength) + accent.r * strength;
+        fill.g = fill.g * (1.0f - strength) + accent.g * strength;
+        fill.b = fill.b * (1.0f - strength) + accent.b * strength;
+    }
+    const Brush box = Brush::RoundedBox(fill, DropZoneRadius, outline, width);
     return list.TryAddBrush(GetGeometry(), box, LinearColor{1, 1, 1, 1}, layer);
 }
 
 bool DropZone::Accepts(const DragOperation* operation) const noexcept {
-    return colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
-                       : DragOperationCast<GalleryDragOperation>(operation) != nullptr;
+    return !osFilesOnly_ &&
+           (colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
+                        : DragOperationCast<GalleryDragOperation>(operation) != nullptr);
+}
+
+bool DropZone::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
+    return osFilesOnly_ ? operation.IsA<OsFileDragOperation>() : Accepts(&operation);
+}
+
+void DropZone::OnDragCandidateChanged(bool candidate) noexcept {
+    if (candidate_ != candidate) {
+        candidate_ = candidate;
+        InvalidatePaint();
+    }
 }
 
 void DropZone::OnDragEnter(const DragEvent& event) noexcept {

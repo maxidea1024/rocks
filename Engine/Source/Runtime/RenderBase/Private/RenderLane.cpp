@@ -1011,6 +1011,10 @@ bool RenderLane::IsExecutingLaneTask() const noexcept {
     return lane_.IsExecutingTask();
 }
 
+bool RenderLane::IsDeviceLost() const noexcept {
+    return device_.IsLost();
+}
+
 ErrorCode RenderLane::Failure() const noexcept {
     platform::LockGuard lock(gate_);
     return failure_;

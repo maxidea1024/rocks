@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <PlatformWindow/Window.h>
+#include <UiCore/DragOperation.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiCore/Rendering/SurfaceRecorder.h>
@@ -88,8 +89,13 @@ private:
     SlotHandle slot_{};
     // 창에 마지막으로 게시한 영역 지도다(바뀐 때만 다시 게시한다).
     input::WindowRegionMap regions_;
-    // 크기 조절 modal 루프 안의 실시간 그리기가 실패한 원인이다(다음 Step이 돌려준다).
+    // 크기 조절 modal 루프 안의 실시간 그리기가 실패한 원인이다(다음 Step이 돌려준다). OS 파일
+    // 드래그 중 바로 그리기의 실패도 여기에 둔다.
     ErrorCode liveResizeError_ = ErrorCode::None;
+    // OS 파일 드래그 후보다(Docs/Design/UiToolkit 33.13절 — UiWindowSet::SetOsFileDragHandler가
+    // 있을 때만). 마지막 판정이 받아들임이었는지도 둔다(바뀌면 바로 다시 그린다).
+    SharedPtr<DragOperation> osFileDrag_;
+    bool osFileDragOver_ = false;
     // 창 서비스다(33.3절 — 만들지 못한 서비스는 비어 있고 그 기능이 꺼진다).
     SharedPtr<WindowTextInput> textInput_;
     SharedPtr<WindowCursor> cursor_;

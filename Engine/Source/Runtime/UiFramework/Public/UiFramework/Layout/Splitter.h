@@ -94,8 +94,10 @@ private:
     float ClampSlot(usize index, float proposed) const noexcept;
     // 배치 계산(UE ArrangeChildrenForLayout) — 칸마다 시작·길이를 lengths_·offsets_에 쓴다.
     void Layout(Vec2 size) noexcept;
+    float HandleSpace(usize visibleSlots) const noexcept;
+    usize HandleSlotLimit() const noexcept;
+    float HandleCenter(usize slot) const noexcept;
     Optional<usize> HandleAt(Vec2 local) const noexcept;
-    Optional<usize> ResizableBefore(usize handle) const noexcept;
     Optional<usize> ResizableAfter(usize handle) const noexcept;
     void ResizeByDelta(usize handle, float delta) noexcept;
     void ResizeByPointer(usize handle, Vec2 local) noexcept;

@@ -694,7 +694,7 @@ Result<SharedPtr<DockManager>> MakeDocking(GalleryContext& context) noexcept {
         }
 
         auto registered = dock.Value()->RegisterTab(
-            {Panels[i].id, header.Value(), padded.Value(), Panels[i].role, false});
+            {Panels[i].id, header.Value(), padded.Value(), Panels[i].role, true});
         if (!registered) {
             return Result<SharedPtr<DockManager>>::Failure(registered.Error());
         }

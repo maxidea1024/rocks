@@ -735,6 +735,7 @@ private:
     platform::Mutex gate_;
     platform::ManualResetEvent acquireOpen_{true};
     uint64 fenceValue_ = 0;
+    bool pendingTextureUpload_ = false;
     uint64 reclaimed_ = 0;
     uint64 ownershipTransfers_ = 0;
     uint64 failedResizes_ = 0;
