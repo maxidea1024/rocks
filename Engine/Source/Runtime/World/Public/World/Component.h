@@ -189,17 +189,13 @@ public:
     // Warning SystemStateRecreateFailed).
     Result<void> RecreateSystemStateNow(SystemStateKind kind) noexcept;
 
-    // --- 타입 규칙·EditorOnly(23.2절 CR5·CR6) ---
+    // --- 타입 규칙(23.2절 CR5). EditorOnly(CR6)는 클래스 플래그(ROCKS_CLASS(EditorOnly))로만
+    // 정한다 — Game·Tryout World의 AddComponent가 Unsupported로 거부하고 쿠킹이
+    // 뺀다(LevelPackage 6.2절 LP-W5 — 인스턴스 판정을 두지 않는다) ---
 
     // 이 타입의 규칙이다(인스턴스 virtual — World가 만든 직후 등록 전에 묻는다). 기본은 규칙 없음.
     virtual ComponentTypeRules TypeRules() const noexcept {
         return {};
-    }
-
-    // 편집 전용 Component인지다(UE bIsEditorOnly). 참이면 Game·Tryout World의 AddComponent가
-    // Unsupported로 거부한다(편집·미리보기 World는 만든다).
-    virtual bool IsEditorOnly() const noexcept {
-        return false;
     }
 
 protected:

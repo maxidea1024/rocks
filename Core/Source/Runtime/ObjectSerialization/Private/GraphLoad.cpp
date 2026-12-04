@@ -1110,16 +1110,24 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
                 continue;
             }
 
-            if (index == 0) {
+            // 선언 subobject 노드는 소유 객체가 만들 때 함께 생기므로 그것만 뺄 수 없다 — Required
+            // 대상 때문이면 소유 노드를 건너뛴다(그 노드는 다음 훑기에서 Outer 규칙으로 따라간다).
+            usize victim = index;
+            if (reason == UnknownNodeSkippedRequiredTarget &&
+                node.kind == NodeKindDeclaredSubobject) {
+                victim = node.outer - 1;
+            }
+
+            if (victim == 0) {
                 return Output::Failure(ErrorCode::NotFound);
             }
 
-            node.skipped = true;
+            nodes[victim].skipped = true;
             changed = true;
             FieldDiagnostic diagnostic;
             diagnostic.kind = FieldDiagnosticKind::UnknownNodeSkipped;
-            diagnostic.objectType = node.type;
-            diagnostic.objectIndex = static_cast<uint32>(index);
+            diagnostic.objectType = nodes[victim].type;
+            diagnostic.objectIndex = static_cast<uint32>(victim);
             diagnostic.value = reason;
             if (auto reported = options.hooks->Report(diagnostic); !reported) {
                 return Output::Failure(reported.Error());

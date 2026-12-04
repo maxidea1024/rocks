@@ -31,6 +31,9 @@ inline constexpr uint32 MaxClipChannels = 8;
 inline constexpr uint32 MaxStreamChannels = 8;
 inline constexpr uint32 NarrowStreamChannels = 2;
 inline constexpr uint32 MinClipSampleRate = 1000;
+// 생성기 FIFO 용량(frame)이다(3.57.8절): 소비 뒤 FIFO 앞이 늘 voice cursor라 믹서 조각 하나의
+// 입력(resampler 앞 읽기 포함 ≤ MaxBlockFrames)이면 된다.
+inline constexpr uint32 GeneratorFifoFrames = MaxBlockFrames;
 inline constexpr uint32 MaxClipSampleRate = 384000;
 
 // voice 파라미터 범위다. pitch는 UE GlobalMin/MaxPitchScale 기본값이다.

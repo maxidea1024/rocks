@@ -7,6 +7,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialReferenceTables.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
@@ -71,23 +72,27 @@ bool OverrideFirst(ObjectRegistry& source, ObjectHandle instance, ObjectHandle r
         });
 }
 
-// material을 풀고 표를 만든다. parameters·table을 채운다.
-bool Build(ObjectRegistry& source, ObjectHandle material, ObjectHandle root,
+// material을 풀고(인스턴스 사슬·artifact 주인의 번호 공간 — MS7a 5항) 표를 만든다.
+// parameters·table을 채운다.
+bool Build(ObjectRegistry& source, ObjectHandle material,
            Array<material::MaterialParameterInfo>& parameters, Array<ObjectHandle>& table,
            Allocator& allocator) noexcept {
     const ObjectAccessContext access = source.OwnerAccess();
     Array<ObjectHandle> textures(allocator);
-    if (!ResolveMaterialInstanceParameters(source, access, material, parameters, textures)) {
+    auto resolved =
+        ResolveMaterialInstanceParameters(source, access, material, parameters, textures);
+    if (!resolved) {
         return false;
     }
 
-    bool built = false;
-    (void)asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
-        built = BuildMaterialTextureTable(source, access, value, textures.View(), parameters, table)
-                    .IsOk();
-        return true;
-    });
-    return built;
+    Array<ObjectHandle> base(allocator);
+    Array<ObjectHandle> collections(allocator);
+    return ResolveMaterialReferenceTables(source, access, resolved.Value().artifactOwner, base,
+                                          collections)
+               .IsOk() &&
+           BuildMaterialTextureTable(source, access, base.View(), textures.View(), parameters,
+                                     table)
+               .IsOk();
 }
 
 // 루트는 표가 referencedTextures 그대로다. 한 parameter만 override한 인스턴스는 그 텍스처를
@@ -119,18 +124,18 @@ TEST(WorldIntegration_MaterialTextureTableIsPerParameter) {
     SystemAllocator allocator;
     Array<material::MaterialParameterInfo> parameters(allocator);
     Array<ObjectHandle> table(allocator);
-    REQUIRE(Build(source, root, root, parameters, table, allocator));
+    REQUIRE(Build(source, root, parameters, table, allocator));
     REQUIRE(table.Size() == 1 && parameters.Size() == 2);
     CHECK(table[0] == rootTexture);
     CHECK(parameters[0].texture == 0 && parameters[1].texture == 0);
 
-    REQUIRE(Build(source, instance, root, parameters, table, allocator));
+    REQUIRE(Build(source, instance, parameters, table, allocator));
     REQUIRE(table.Size() == 2);
     CHECK(table[0] == rootTexture && table[1] == overrideTexture);
     CHECK(parameters[0].texture == 1);
     CHECK(parameters[1].texture == 0);
 
-    REQUIRE(Build(source, wrongKind, root, parameters, table, allocator));
+    REQUIRE(Build(source, wrongKind, parameters, table, allocator));
     REQUIRE(table.Size() == 1);
     CHECK(parameters[0].texture == 0 && parameters[1].texture == 0);
 }

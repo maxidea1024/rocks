@@ -619,6 +619,8 @@ private:
         bool draining = false;
         // 신호 버스 원본 clip이면 그 버스 칸이다(3.54.4절 — 재생마다 하나, 공유하지 않는다).
         uint32 signalBus = NoSignalBus;
+        // 생성기 원본 clip이다(3.57.11절 — 재생마다 하나, 해제 때 믹서가 돌려준 생성기를 놓는다).
+        bool generator = false;
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
@@ -1041,6 +1043,8 @@ private:
     Record* FindRecord(PlaybackHandle handle) noexcept;
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;
     // startNow는 스트림 clip의 SkipToNow다(상주 clip은 무시 — 3.46.11절).
+    // 생성기 원본 clip이다(팩토리로 재생마다 생성기를 만든다 — 3.57.11절).
+    Result<uint32> AcquireGeneratorClip(const SoundPlayable& playable) noexcept;
     Result<uint32> AcquireClip(const SoundPlayable& playable, uint32 startFrame, bool startNow,
                                bool& slotRejected) noexcept;
     Result<uint32> AcquireStreamClip(const SoundPlayable& playable, uint32 startFrame,

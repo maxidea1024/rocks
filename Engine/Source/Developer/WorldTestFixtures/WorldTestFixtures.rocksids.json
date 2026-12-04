@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::NeedyComponent::needed",
+      "id": "6cf66f7a989b4e579fab764ee617396e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SaveActor::asset",
       "id": "3c26e0afd09349a2900c53d3e3e50119",
       "aliases": [],
@@ -10,9 +17,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::world_fixture::SaveActor::label",
+      "name": "rocks::world_fixture::SaveActor::caption",
       "id": "9ac5757e31774595b3d81cc8575c7739",
-      "aliases": [],
+      "aliases": [
+        "rocks::world_fixture::SaveActor::label"
+      ],
       "retired": false
     },
     {
@@ -54,6 +63,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::SubobjectSceneComponent::setting",
       "id": "5ac793ad210840c3a90ac0b4ab7fa067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::NeedyActor::needy",
+      "id": "344791e63f6a43ca99f841a7c0cd36e7",
       "aliases": [],
       "retired": false
     },
@@ -110,6 +126,41 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::SubobjectStaticPartActor::root",
       "id": "2afa7f8954b24616b5b2b8515baeffb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerActor",
+      "id": "b0923e12cc3a427099df5771ac4229ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerComponent",
+      "id": "bdd75a6793cf4c2eaf30f9e39bcf870d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerScene",
+      "id": "4a7fd5b970114e2b9138abd4152bc10d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NeedyActor",
+      "id": "c58942cf148f4a5885a90f153833c055",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NeedyComponent",
+      "id": "f9baff0c326a4661836c34668c854d16",
       "aliases": [],
       "retired": false
     },

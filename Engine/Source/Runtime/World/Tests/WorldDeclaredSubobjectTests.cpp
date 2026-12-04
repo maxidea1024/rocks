@@ -38,6 +38,13 @@ using world_fixture::SubobjectSceneComponent;
 
 namespace {
 
+// 레벨 인스턴스 편입 옵션이다(LevelPackage 6.6절 LevelAdoptOptions).
+LevelAdoptOptions InstanceOptions(Guid instance) noexcept {
+    LevelAdoptOptions options;
+    options.levelInstanceGuid = instance;
+    return options;
+}
+
 // 원본 Level이 살아 있는 World에 저장본을 다시 편입하므로 레벨 인스턴스로 편입한다(Entity ID가
 // 겹치지 않게 — Docs/Design/WorldEditing.ko.md 2.3절).
 constexpr Guid ReloadInstance{0x5B0B1EC700000000ull, 1};
@@ -371,7 +378,7 @@ TEST(DefaultSubobject_LevelRoundTripAdoptsDeclaredSubobjects) {
                                   bytes.Value().View(), loadOptions);
     REQUIRE(loaded);
     const ObjectHandle level = loaded.Value().Handle();
-    auto adopted = world.AdoptLevel(Move(loaded.Value()), ReloadInstance);
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), InstanceOptions(ReloadInstance));
     permit.Value().Release();
     REQUIRE(adopted);
     CHECK(adopted.Value().droppedEntries == 0);
@@ -478,7 +485,7 @@ TEST(DefaultSubobject_EngineActorRootSavedAsSubobject) {
                                   bytes.Value().View(), loadOptions);
     REQUIRE(loaded);
     const ObjectHandle level = loaded.Value().Handle();
-    auto adopted = world.AdoptLevel(Move(loaded.Value()), ReloadInstance);
+    auto adopted = world.AdoptLevel(Move(loaded.Value()), InstanceOptions(ReloadInstance));
     permit.Value().Release();
     REQUIRE(adopted);
     CHECK(adopted.Value().failedActors == 0);
