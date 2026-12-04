@@ -909,7 +909,7 @@ struct ExchangeMaterialGraphBuilder {
     }
 
     // 8.8절 9번 4: Substrate 모드에서 FrontMaterial 출발의 연산 수·깊이가 UE 한도를 넘으면
-    // SubstrateLimitExceeded 경고다(셈은 포화, 순환은 끊는다 — 검증이 실패시킨다).
+    // SubstrateLimitExceeded 실패다(셈은 포화, 순환은 끊는다 — 검증이 실패시킨다).
     Result<void> CheckSubstrateLimits(JsonValue outputs) noexcept {
         using namespace exchange_material_graph;
         if (!substrateMode) {
@@ -1018,8 +1018,10 @@ struct ExchangeMaterialGraphBuilder {
             return Result<void>::Success();
         }
 
-        return Warn(AssetDiagnosticCode::SubstrateLimitExceeded,
-                    (total.operators << SubstrateLimitDetailShift) | total.depth, FrontSlot);
+        // Rocks 번역도 한도를 오류(V9)로 낸다(MaterialSystem LS1a) — 쿠킹을 막지 않게 임포트가
+        // 실패한다(결과 3번 대체는 UX6b — 8.8절 9번 4, 개정 53).
+        return Fail(AssetDiagnosticCode::SubstrateLimitExceeded, ErrorCode::Unsupported,
+                    (total.operators << SubstrateLimitDetailShift) | total.depth);
     }
 
     // stack에서 시작해 입력 연결과 이름 있는 reroute 사용 → 선언을 따라 닿는 노드에 flag를 켠다.
