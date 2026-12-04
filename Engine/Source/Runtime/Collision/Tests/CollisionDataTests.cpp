@@ -734,4 +734,35 @@ TEST(Collision_ProjectLayerAddsChannelsAndProfiles) {
     CHECK(projectile->objectType == CollisionChannel::WorldDynamic);
 }
 
+// 물리 표면 이름 표(PhysicsModule 7.1.32절 PH7b3 — UE PhysicalSurfaces): 0은 "Default", 표에 있는
+// 번호는 그 이름, 없는 번호는 빈 이름이다. 번호 0·62 초과·중복·빈 이름은 검사가 거부한다.
+TEST(Collision_PhysicalSurfaceNames) {
+    SystemAllocator allocator;
+    CollisionSettings settings(allocator);
+    CHECK(PhysicalSurfaceNameOf(settings, 0) == StringView("Default"));
+    auto added = settings.physicalSurfaces.TryEmplaceBack(allocator);
+    REQUIRE(added);
+    added.Value()->type = 1;
+    REQUIRE(added.Value()->name.TryAssign(StringView("Ice")));
+    CHECK(ValidatePhysicalSurfaces(settings));
+    CHECK(PhysicalSurfaceNameOf(settings, 1) == StringView("Ice"));
+    CHECK(PhysicalSurfaceNameOf(settings, 2).IsEmpty());
+
+    auto duplicate = settings.physicalSurfaces.TryEmplaceBack(allocator);
+    REQUIRE(duplicate);
+    duplicate.Value()->type = 1;
+    REQUIRE(duplicate.Value()->name.TryAssign(StringView("Snow")));
+    CHECK(ValidatePhysicalSurfaces(settings).Error() == ErrorCode::InvalidArgument);
+    usize bad = 0;
+    CHECK(ValidatePhysicalSurfaces(settings, &bad).Error() == ErrorCode::InvalidArgument);
+    CHECK(bad == 1);
+    duplicate.Value()->type = MaxPhysicalSurface + 1;
+    CHECK(ValidatePhysicalSurfaces(settings).Error() == ErrorCode::InvalidArgument);
+    duplicate.Value()->type = 0;
+    CHECK(ValidatePhysicalSurfaces(settings).Error() == ErrorCode::InvalidArgument);
+    duplicate.Value()->type = 2;
+    duplicate.Value()->name.Clear();
+    CHECK(ValidatePhysicalSurfaces(settings).Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace collision_data_tests_file

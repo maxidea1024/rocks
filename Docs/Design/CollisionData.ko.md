@@ -1,6 +1,6 @@
 # Rocks 충돌 데이터: 채널·응답·profile·body 값
 
-기준일: 2026-12-02, 개정 3(CD1 구현). 개정 3: body 값에 `physMaterialOverride`(6.3절 — PhysicsModule PH7a2). 개정 2: CD1 구현과 리뷰어 1명의 UE 대조(치명 0, 중요 4, 경미 9) 반영 — 새 모듈 `Collision`(CDD1), redirect 우선순위·중복 규칙을 UE와 맞춤, 없는 profile 해석의 UE 차이와 CD2 의무, UE와 다른 점 표(4.1절), CD3 항목 보강.
+기준일: 2026-12-04, 개정 4(CD1 구현). 개정 4: 설정 섹션 Collision에 물리 표면 이름 표 `physicalSurfaces`(`PhysicalSurfaceName{type 1–62, name}` — UE `UPhysicsSettings::PhysicalSurfaces`, `PhysicalSurfaceNameOf`·`ValidatePhysicalSurfaces` — PhysicsModule 7.1.32절 PH7b3). 개정 3: body 값에 `physMaterialOverride`(6.3절 — PhysicsModule PH7a2). 개정 2: CD1 구현과 리뷰어 1명의 UE 대조(치명 0, 중요 4, 경미 9) 반영 — 새 모듈 `Collision`(CDD1), redirect 우선순위·중복 규칙을 UE와 맞춤, 없는 profile 해석의 UE 차이와 CD2 의무, UE와 다른 점 표(4.1절), CD3 항목 보강.
 
 이 문서는 물리 시스템 없이 정할 수 있는 충돌 데이터를 정한다. 다루는 것은 충돌 채널·응답·충돌 켬 상태, profile 표(UE `UCollisionProfile`), 컴포넌트의 body 값(UE `FBodyInstance`의 영속 필드)이다. 물리 모듈(CR16)과 Jolt 어댑터는 이 데이터를 읽기만 한다. 상태 표기는 **설계**(코드 없음)와 **구현**(단계 표 9절)이다. UE 경로 약어는 `E/` = `Engine/Source/Runtime/Engine/`, `PC/` = `Engine/Source/Runtime/PhysicsCore/`, `Config/` = UE `Engine/Config/`(UE 5.8.4)다.
 
@@ -84,6 +84,7 @@
 | `channels` | `CollisionChannelSetup`: `channel`(8–63, 기본 `WorldStatic` — 빠뜨리면 설정할 수 없는 채널로 진단, UE 기본값과 같다), `name`, `defaultResponse`(기본 `Block`), `traceType`(거짓 = object), `staticObject` | `DefaultChannelResponses`·`FCustomChannelSetup`(`:96-120`) |
 | `profileEdits` | `CollisionProfileEdit`: `name`, `customResponses` | `EditProfiles`·`FCustomProfile`(`:142-153`) |
 | `profileRedirects`·`channelRedirects` | `CollisionNameRedirect`: `oldName`, `newName` | `ProfileRedirects`·`CollisionChannelRedirects`(`FRedirector`) |
+| `physicalSurfaces` | `PhysicalSurfaceName`: `type`(1–62), `name` | `UPhysicsSettings::PhysicalSurfaces`(`FPhysicalSurfaceName` — PhysicsModule 7.1.32절 PH7b3, 이름 조회 `PhysicalSurfaceNameOf`·검사 `ValidatePhysicalSurfaces`) |
 
 - 이름은 `String`이고 비교는 ASCII 대소문자 무시다(UE `FName` 비교와 같고, D2의 `collisionProfileName`과 같은 규칙). Rocks `Name`을 쓰지 않는 이유: `Name`은 실행 세션 pool 토큰이라 설정 struct·표가 pool 수명에 묶인다. 이름 수가 적어 문자열 비교 비용이 문제 되지 않는다.
 - bool 필드에 `b` 접두를 붙이지 않는다(Rocks 규칙 — `canModify`·`traceType`·`staticObject`).

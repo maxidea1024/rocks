@@ -184,6 +184,29 @@ public:
     Result<void> SetBusDryLevel(const MixBusRef& bus, float level) noexcept;
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
 
+    // 신호 버스(Docs/Design/AudioSystem 3.54.4절)다. 대상은 SignalBus·SignalBusSound 에셋의
+    // Target()(키·채널)이다. 다음 프레임 끝 묶음에 실린다.
+    // - StartSignalBus: 버스를 수동으로 켠다(UE UAudioBusSubsystem::StartAudioBus). send·원본
+    // 재생이
+    //   없어도 StopSignalBus까지 남는다. 이미 켰으면 아무 일도 하지 않는다.
+    // - StopSignalBus: 수동으로 켠 버스를 끈다(UE StopAudioBus). 이 버스를 읽는 SignalBusSound
+    // 재생은
+    //   짧은 정지 fade로 끝난다(UE는 바로 끊는다). send·follower가 남아 있으면 버스는 자동 버스로
+    //   남는다. 켜지 않은 버스는 아무 일도 하지 않는다.
+    // - IsSignalBusActive: 수동으로 켰는지다(UE IsAudioBusActive와 같이 자동 버스는 거짓). 장치가
+    //   없어도 게임 쪽 표로 답한다.
+    // - SetSignalBusSend: 재생 단위 신호 send(UE SetAudioBusSendPreEffect·PostEffect·
+    //   PostAttenuation)다. 같은 대상·지점 send가 있으면 level만 바꾸고 없으면 덧붙인다(재생마다
+    //   MaxSoundSignalBusSends — 넘으면 Warning과 함께 뺀다). level은 [0, 1]로 자른다. 끝난 재생은
+    //   아무 일도 하지 않는다(SetBusSend와 같다). send를 지우는 API는 없다(level 0 — UE와 같다).
+    // 오류: 잘못된 대상(키 0·채널 1–8 밖)·비유한 level·잘못된 handle은 InvalidArgument, 수동 표
+    // (MaxSignalBuses)가 차면 CapacityExceeded, 명령 칸 할당 실패는 OutOfMemory다.
+    Result<void> StartSignalBus(const SignalBusTarget& bus) noexcept;
+    Result<void> StopSignalBus(const SignalBusTarget& bus) noexcept;
+    bool IsSignalBusActive(const SignalBusTarget& bus) const noexcept;
+    Result<void> SetSignalBusSend(PlaybackHandle handle, audio::AudioSignalStage stage,
+                                  const SignalBusTarget& bus, float level) noexcept;
+
     // 버스 효과(Docs/Design/AudioSystem 3.47.6절)다. 다음 프레임 끝 묶음에 실린다. 장치가 없거나
     // 제어가 서기 전이면 아무 일도 하지 않는다(Success — 믹스 명령과 같다).
     // - SetBusEffectChainOverride: 버스의 효과 체인을 chain(MakeBusEffectChainValue)으로 바꾼다(UE
@@ -254,6 +277,8 @@ public:
     Result<void> DescribePlaybacks(StringBuilderBase& out) const noexcept;
     Result<void> DescribePlayback(uint32 slot, StringBuilderBase& out) const noexcept;
     Result<void> DescribeBuses(StringBuilderBase& out) const noexcept;
+    // 신호 버스 통계와 수동으로 켠 버스 키다(콘솔 audio.signalbuses — 3.54.4절).
+    Result<void> DescribeSignalBuses(StringBuilderBase& out) const noexcept;
     void SetBusMetering(bool enabled) noexcept {
         busMetering_ = enabled;
     }
@@ -653,6 +678,8 @@ private:
     void SnapshotScenes() noexcept;
     Result<void> ValidateOptions(const SoundSourceRef& sound,
                                  const PlayOptions& options) const noexcept;
+    // 신호 버스 원본(SignalBusSound)을 mix rate의 길이로 바꾼 사본을 만든다(3.54.4절).
+    Result<SoundSourceRef> MakeSignalPlayable(const SoundSourceRef& sound) const noexcept;
     // FailIfNotReady 검사다(시작 수위를 덮는 청크가 모두 캐시에 있는지 — 아니면 NotReady).
     Result<void> CheckStartReady(const SoundSourceRef& sound, uint32 startFrame) const noexcept;
     GameReadyTicket* FindReadyTicket(AudioReadyTicket ticket) noexcept;
@@ -750,6 +777,8 @@ private:
     MixBusRef baseDefaultBus_;
     bool busSettingsDirty_ = false;
     Array<GameBusModifier> busModifiers_;
+    // 수동으로 켠 신호 버스 키(3.54.4절 — IsSignalBusActive가 본다)다.
+    Array<uint64> manualSignalBuses_;
     // 장치 리버브(3.48.3절): 켠 리버브 표(켠 순서 order), 기본 리버브, 다음 묶음에 목표를 실을지다.
     struct GameActiveReverb {
         uint64 tag = 0;

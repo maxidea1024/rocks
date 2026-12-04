@@ -250,7 +250,7 @@ enum class OutputTarget : uint8 {
     Output,
     // 둘 다(Opacity — UE는 표면 쪽 Opacity도 읽는다).
     Both,
-    // FrontMaterial(UX5b — 연결되어 있으면 실패).
+    // FrontMaterial(Substrate 모드의 표면 — 8.8절 8번 3).
     Front
 };
 
@@ -310,6 +310,18 @@ constexpr OutputSlot OutputSlots[] = {
     {AttributesSlot, "Attributes", OutputTarget::Output, DomainInput::None, false},
     {FrontSlot, {}, OutputTarget::Front, DomainInput::None, false},
 };
+
+// Substrate 모드에서 domain이 읽는 출력 칸이다(8.8절 8번 3 — UE IsPropertyActive_Internal의
+// Substrate 분기에서 조건을 뗀 것, CustomizedUVs는 접두로 본다).
+constexpr StringView CustomizedUvPrefix = "CustomizedUVs[";
+constexpr StringView SubstrateSurfaceSlots[] = {
+    "Refraction",          "Opacity",         "OpacityMask",      "AmbientOcclusion",
+    "WorldPositionOffset", "Displacement",    "PixelDepthOffset", "SurfaceThickness",
+    AttributesSlot,        CustomizedUvPrefix};
+constexpr StringView SubstrateDecalSlots[] = {"WorldPositionOffset", "AmbientOcclusion", "Opacity"};
+constexpr StringView SubstratePostProcessSlots[] = {"Opacity"};
+constexpr StringView SubstrateInterfaceSlots[] = {"WorldPositionOffset", "OpacityMask", "Opacity",
+                                                  CustomizedUvPrefix};
 
 // 핀 별칭(UE 입력 이름 → Rocks 핀 key — UXR13이 메울 때까지)이다.
 struct PinAlias {

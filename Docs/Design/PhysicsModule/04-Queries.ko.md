@@ -50,7 +50,7 @@ struct QueryFilter {
 | `traceComplex` | 거짓 | 참이면 complex(삼각형) 형상과 판정 |
 | `findInitialOverlaps` | 참 | shape trace 시작점 겹침을 hit로 돌려준다 |
 | `returnFaceIndex` | 거짓 | complex hit의 삼각형 번호 |
-| `returnPhysicalMaterial` | 거짓 | hit의 물리 재질(6.6절 — 재질 에셋 뒤) |
+| `returnPhysicalMaterial` | 거짓 | hit의 물리 재질·표면 종류(7.1.32절 PH7b3 — 삼각형이면 슬롯 재질) |
 | `ignoreBlocks`·`ignoreTouches` | 거짓 | 막음·겹침 hit를 버린다 |
 | `mobility` | Any | Static·Dynamic 하나만 질의(UE `MobilityType`) |
 | `ignoreComponents`·`ignoreActors` | 빈 | 무시할 컴포넌트·Actor(약한 참조 → body handle 집합으로 바꿔 Jolt BodyFilter) |

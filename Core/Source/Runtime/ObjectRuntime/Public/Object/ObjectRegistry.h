@@ -797,6 +797,12 @@ public:
         applyingUndo_ = applying;
     }
 
+    // 다음 편집 일련번호다(EditBatch::serial — 편집 진입점 호출마다 하나, 1부터. 편집 진입점만
+    // 부른다 — 소유 스레드).
+    uint64 NextEditSerial() noexcept {
+        return ++editSerial_;
+    }
+
     // 객체가 지금 클러스터 소속인지다(진단·시험용 — 장기 smoke가 경계 비율 안전장치의 해체를 모델에
     // 맞춘다). 클러스터를 켜지 않은 Registry는 언제나 false다. handle·접근 규칙과 오류는
     // InspectLifecycle과 같다(cutoff white는 false). 결과는 반환 후에도 바뀔 수 있다.
@@ -1626,6 +1632,8 @@ private:
     EditObservers* editObservers_ = nullptr;
     uint32 interactiveEdits_ = 0;
     bool applyingUndo_ = false;
+    // 마지막으로 낸 편집 일련번호다(NextEditSerial).
+    uint64 editSerial_ = 0;
     Array<PendingNotify> notifyPending_;
     // (슬롯 index << 32 | 통지 번호) → 모은 handle이다(중복 판정).
     HashMap<uint64, ObjectHandle> notifyPendingIndex_;

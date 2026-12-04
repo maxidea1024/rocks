@@ -33,6 +33,9 @@ namespace {
 
 constexpr StringView GoldenMaterialPath = "/Game/RxGolden/M_Golden.M_Golden";
 constexpr StringView SubstratePath = "/Game/RxGoldenSubstrate/M_GoldenSubstrate.M_GoldenSubstrate";
+constexpr StringView SubstrateAttributesPath =
+    "/Game/RxGoldenSubstrate/M_GoldenSubstrateAttributes.M_GoldenSubstrateAttributes";
+constexpr StringView SubstrateClassicPath = "/Game/RxGoldenSubstrate/M_Golden.M_Golden";
 constexpr StringView LightFunctionPath =
     "/Engine/EngineMaterials/DefaultLightFunctionMaterial.DefaultLightFunctionMaterial";
 
@@ -125,8 +128,8 @@ Result<void> CopyTargets(void* state, Array<material::MaterialTranslationTarget>
 }
 
 void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<const JsonEdit> edits,
-         Attempt& attempt,
-         Span<const material::MaterialTranslationTarget> targets = DefaultTargets) noexcept {
+         Attempt& attempt, Span<const material::MaterialTranslationTarget> targets = DefaultTargets,
+         bool substrate = false, bool* substrateMode = nullptr) noexcept {
     attempt.prepared = Edit(allocator, base, {}, edits, attempt.edited);
     if (!attempt.prepared) {
         return;
@@ -150,6 +153,8 @@ void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<co
     input.allocator = &allocator;
     input.loadTargets = &CopyTargets;
     input.targetState = &targets;
+    input.substrate = substrate;
+    input.substrateMode = substrateMode;
     auto translated = TranslateExchangeMaterialGraph(input, attempt.document, attempt.layout,
                                                      attempt.warnings, attempt.failure);
     attempt.error = translated ? ErrorCode::None : translated.Error();
@@ -577,7 +582,7 @@ TEST(UnrealExchange_MaterialGraphGolden) {
 }
 
 // 엔진 LightFunction 머티리얼: 표면 노드 없이 EmissiveColor → SurfaceLightFunction.Color → 출력.
-// M_GoldenSubstrate: FrontMaterial이 연결되어 UX5b 전이라 실패.
+// GoldenSubstrate: Substrate 모드·옛 핀 모드·잇는 칸·속성 집합(UX5b2 전 실패 — 8.8절 8번).
 TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
     SystemAllocator allocator;
     {
@@ -602,10 +607,84 @@ TEST(UnrealExchange_MaterialGraphDomainsAndSubstrate) {
         REQUIRE(OpenFixture(allocator, "GoldenSubstrate.rxbundle", substrate));
         const uint32 slab = FindAsset(substrate, SubstratePath);
         REQUIRE(slab < substrate.Assets().Size());
+        // Substrate 모드(8.8절 8번): FrontMaterial → Output.Surface, 표면·domain 변환 노드 없음,
+        // 읽지 않는 BaseColor는 잇지 않고 경고.
+        bool mode = false;
         Attempt front(allocator);
-        Run(env, allocator, substrate.Assets()[slab], {}, front);
-        CHECK(Rejected(front, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                       ExchangeMaterialGraphOutputDetail));
+        Run(env, allocator, substrate.Assets()[slab], {}, front, DefaultTargets, true, &mode);
+        REQUIRE(front.error == ErrorCode::None);
+        CHECK(mode);
+        CHECK(CountType(env, front, "Material.SurfaceFromShadingModel") == 0);
+        CHECK(HasEdge(env, front, FindType(env, front, "Material.SurfaceVerticalLayer"), "Result",
+                      FindType(env, front, "Material.Output"), "Surface"));
+        CHECK(CountWarnings(front, AssetDiagnosticCode::InactiveMaterialPin) == 1);
+
+        // 프로젝트 Substrate가 꺼졌으면 옛 핀 모드이고 FrontMaterial이 경고다.
+        Attempt legacy(allocator);
+        Run(env, allocator, substrate.Assets()[slab], {}, legacy, DefaultTargets, false, &mode);
+        REQUIRE(legacy.error == ErrorCode::None);
+        CHECK(!mode);
+        CHECK(CountType(env, legacy, "Material.SurfaceFromShadingModel") == 1);
+        CHECK(CountWarnings(legacy, AssetDiagnosticCode::InactiveMaterialPin) == 1);
+
+        // FrontMaterial이 앞이 끊긴 reroute에만 이어지면 연결 없음이다(옛 핀 모드, 경고 없음).
+        const JsonEdit dangling[] = {
+            {"data.nodes.+",
+             R"({"name": "R0", "class": "MaterialExpressionReroute", "position": [0, 0], "inputs":)"
+             R"( [{"name": "", "from": null, "mask": null}], "outputs": [{"name": "", "mask":)"
+             R"( null}], "properties": {}})"},
+            {"data.outputs.28.from", R"({"node": "R0", "output": 0})"}};
+        Attempt rerouted(allocator);
+        Run(env, allocator, substrate.Assets()[slab], dangling, rerouted, DefaultTargets, true,
+            &mode);
+        REQUIRE(rerouted.error == ErrorCode::None);
+        CHECK(!mode);
+        CHECK(CountWarnings(rerouted, AssetDiagnosticCode::InactiveMaterialPin) == 0);
+
+        // 이름 있는 reroute 사용 → 입력 없는 선언도 연결 없음이다(UE TraceInputsToRealExpression).
+        const JsonEdit namedDangling[] = {
+            {"data.nodes.+",
+             R"({"name": "D0", "class": "MaterialExpressionNamedRerouteDeclaration", "position":)"
+             R"( [0, 0], "inputs": [{"name": "Input", "from": null, "mask": null}], "outputs":)"
+             R"( [{"name": "", "mask": null}], "properties": {"Name": "R"}})"},
+            {"data.nodes.+",
+             R"({"name": "U0", "class": "MaterialExpressionNamedRerouteUsage", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties":)"
+             R"( {"Declaration": {"subobject": "M_GoldenSubstrate:D0"}}})"},
+            {"data.outputs.28.from", R"({"node": "U0", "output": 0})"}};
+        Attempt named(allocator);
+        Run(env, allocator, substrate.Assets()[slab], namedDangling, named, DefaultTargets, true,
+            &mode);
+        REQUIRE(named.error == ErrorCode::None);
+        CHECK(!mode);
+
+        // domain별 잇는 칸(8.8절 8번 3): DeferredDecal은 BaseColor를 읽지 않고 변환 노드도 없다.
+        const JsonEdit decalDomain[] = {{"settings.MaterialDomain", R"("MD_DeferredDecal")"}};
+        Attempt substrateDecal(allocator);
+        Run(env, allocator, substrate.Assets()[slab], decalDomain, substrateDecal, DefaultTargets,
+            true);
+        REQUIRE(substrateDecal.error == ErrorCode::None);
+        CHECK(CountType(env, substrateDecal, "Material.SurfaceToDecal") == 0);
+        CHECK(CountWarnings(substrateDecal, AssetDiagnosticCode::InactiveMaterialPin) == 1);
+
+        // 속성 집합 + Substrate 모드는 UX5b2 전이라 실패한다.
+        const uint32 attributeAsset = FindAsset(substrate, SubstrateAttributesPath);
+        REQUIRE(attributeAsset < substrate.Assets().Size());
+        Attempt attributeSet(allocator);
+        Run(env, allocator, substrate.Assets()[attributeAsset], {}, attributeSet, DefaultTargets,
+            true);
+        CHECK(Rejected(attributeSet, AssetDiagnosticCode::UnsupportedSetting,
+                       ErrorCode::Unsupported, ExchangeMaterialGraphOutputDetail));
+
+        // 같은 묶음의 M_Golden(FrontMaterial 없음)은 Substrate 프로젝트에서도 옛 핀 모드다.
+        const uint32 classic = FindAsset(substrate, SubstrateClassicPath);
+        REQUIRE(classic < substrate.Assets().Size());
+        Attempt classicRun(allocator);
+        Run(env, allocator, substrate.Assets()[classic], {}, classicRun, DefaultTargets, true,
+            &mode);
+        REQUIRE(classicRun.error == ErrorCode::None);
+        CHECK(!mode);
+        CHECK(Main(classicRun).nodes.Size() == 4);
 
         // Decal domain: 표면 결과 → SurfaceToDecal.DecalMaterial → 출력.
         ExchangeBundle bundle(allocator);

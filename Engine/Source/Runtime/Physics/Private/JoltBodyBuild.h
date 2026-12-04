@@ -24,6 +24,7 @@
 
 // Jolt.h가 Jolt의 모든 헤더보다 먼저 와야 한다(Core.h의 설정).
 // clang-format off
+#include <Physics/PhysicsShapeCook.h>
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Reference.h>
 #include <Jolt/Physics/Body/MotionType.h>
@@ -226,7 +227,7 @@ struct ElementShape {
 
 // Jolt MeshShape 하나의 재질 수 상한이다(삼각형 재질 index 5 bit — MeshShape.h:212
 // FLAGS_MATERIAL_BITS, 넘으면 MeshShapeSettings가 실패한다 — MeshShape.cpp:161–164).
-inline constexpr usize MaxMeshShapeMaterials = 32;
+inline constexpr usize MaxMeshShapeMaterials = MaxCookedTriangleSlots;
 
 // 삼각형 슬롯별 재질 표다(7.1.32절 PH7b2 — UE 복잡 재질 목록, 슬롯 번호로 고른다).
 struct TriangleMaterialTable {

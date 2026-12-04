@@ -145,3 +145,8 @@
 | 장치 교체의 채널 | 채널 수가 바뀌면 `UpdateDeviceChannelCount`로 믹서 채널 맵을 바로 다시 만듦 | 믹서 레이아웃은 엔진 시작까지 유지하고 다른 장치에는 콜백에서 AC-3 이득 행렬로 줄이거나 넓힘(3.50.8절) | 믹서·제어 상태 재전송 없이 교체 |
 | 장치 교체 스레드 | 오디오 렌더 스레드·플랫폼 스레드 | 게임 스레드는 gate만 닫고 장치 작업 스레드가 Stop·Close·Open(3.50.8절) | 게임 프레임 막힘 방지 |
 | 오디오 품질 | 시작 때 `AudioQualityLevel` → `QualityLevels[i].MaxChannels`(기본 32), 실행 중 배율 둘(CVar × API)과 `au.SetAudioChannelCount`(시작 때 MaxSources를 늘릴 수도 — 시험용) | 부팅 값은 기기 프로필, 실행 중 `audio.voices.scale`(배율 하나)·`audio.voices.count`(늘리지 않음)와 품질 묶음 `quality.audio`(Rocks 새 묶음)(3.50.9절) | Rocks 설정 층·품질 묶음 체계에 맞춤 |
+| 공간화 plugin을 못 쓰는 재생 | 조용히 일반 패닝 | 일반 패닝 + 원인 Warning(사운드마다 한 번)·`spatializerFallbacks` 계수(3.55.2절) | 조용한 대체 금지 |
+| 점 원천 FOA 인코드 방향 | radian을 도로 다시 바꾸고 방위·극각이 뒤바뀌며 emitter 회전을 청자 회전처럼 섞음(SOB 384–430, SFR 622–645) | 청자 기준 방향으로 인코드해 decode 왕복이 방위를 보존(3.55.3절) | UE 식은 방향 의미가 맞지 않음 |
+| 앰비소닉 버스 장의 기준 | world 고정, 부모로 decode할 때 그 블록 마지막 원천의 청자 회전을 검 | 청자 기준 장(원천을 넣을 때 청자 × 원천 회전), 부모로는 회전 없이 decode(3.55.3절) | 청자 여럿인 scene에서 뜻이 있게 |
+| 앰비소닉 차수·효과 | 버스 1–5차, soundfield effect 체인 | 1차만, 앰비소닉 버스 효과 체인 없음(InvalidArgument — 3.55.3절, 2–5차는 후속) | UE 기본 decode·회전이 1차 전제 |
+| 앰비소닉 계수 규약 | ACN·N3D 크기·Y·X 부호 반전(AmbiX SN3D 원본을 변환 없이 받음) | 같음(3.55.3절) | UE 출력과 같게 |
