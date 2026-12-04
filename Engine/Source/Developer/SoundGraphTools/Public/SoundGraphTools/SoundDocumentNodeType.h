@@ -1,0 +1,81 @@
+#pragma once
+
+#include <Audio/AudioFormat.h>
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
+#include <SoundGraph/SoundGraphTypes.h>
+
+// SoundGraph 문서(노드 그래프 도메인 `Sound`)의 노드 종류 표다(Docs/Design/AudioSystem 3.57.17절).
+//
+// 설정이 핀을 바꾸는 런타임 노드는 UE처럼 변형 종류로 등록한다(Mono·Stereo Mixer 2–8, Clip Player
+// 다섯 형식). 종류마다 핀이 고정이고 핀 키는 런타임 노드 설명의 핀 이름 그대로다. 컴파일러는 종류 →
+// (런타임 id, 고정 설정)을 이 표에서 읽는다.
+//
+// 사용 예:
+//   for (const SoundDocumentNodeType& type : SoundDocumentNodeTypes()) {
+//       if (type.role == SoundDocumentRole::Runtime) { ... type.runtimeId, type.settings ... }
+//   }
+namespace rocks::soundgraph {
+
+// 문서 도메인 이름이다.
+inline constexpr StringView SoundGraphDomainName = "Sound";
+// 문서 노드 종류의 서술 버전이다(f3 — 모두 1).
+inline constexpr uint32 SoundDocumentNodeVersion = 1;
+// 자동 변환 런타임 노드 id다(설정 ints[0] = 원래 타입, ints[1] = 바꿀 타입 — SoundPinType 값).
+inline constexpr StringView SoundConvertRuntimeId = "Sound.Convert";
+
+// 그래프 인터페이스 노드의 핀 이름이다.
+inline constexpr StringView SoundOnPlayPinName = "On Play";
+inline constexpr StringView SoundStartTimePinName = "Start Time";
+inline constexpr StringView SoundInputValuePinName = "Value";
+inline constexpr StringView SoundOutputFinishedPinName = "On Finished";
+// 출력 노드의 채널 입력 핀 이름이다(채널 번호 순).
+inline constexpr StringView SoundOutputChannelPinNames[audio::MaxOutputChannels] = {
+    "Out 0", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7"};
+
+// 문서 노드 종류의 역할이다.
+enum class SoundDocumentRole : uint8 {
+    // 런타임 노드 하나(runtimeId·settings).
+    Runtime,
+    // 상수 노드(속성 SoundConstantProperties → 설정, runtimeId).
+    Constant,
+    // 그래프 입력 OnPlay(Trigger).
+    OnPlay,
+    // 그래프 입력 StartTime(Time).
+    StartTime,
+    // 사용자 파라미터(속성 SoundGraphInputProperties, valueType).
+    Input,
+    // 그래프 출력(format — 문서에 하나).
+    Output
+};
+
+// 문서 노드 종류 하나다. 문자열은 정적 data다.
+struct SoundDocumentNodeType {
+    StringView type;
+    SoundDocumentRole role = SoundDocumentRole::Runtime;
+    // Runtime·Constant의 런타임 노드 id다.
+    StringView runtimeId;
+    // Runtime의 고정 설정이다(Constant는 속성이 채운다).
+    SoundNodeSettings settings;
+    // Constant·Input의 값 타입이다.
+    SoundPinType valueType = SoundPinType::Float;
+    // Output의 출력 형식이다.
+    audio::ChannelLayout format = audio::ChannelLayout::Mono;
+    // 영어 메뉴 이름·분류다.
+    StringView displayName;
+    StringView category;
+};
+
+// 이 빌드의 문서 노드 종류 전체다(정적 표).
+ROCKS_SOUNDGRAPHTOOLS_API Span<const SoundDocumentNodeType> SoundDocumentNodeTypes() noexcept;
+
+// from 값을 to 입력에 잇는 자동 변환이 있는가(Float·Int·Bool·Time 사이, 다른 타입).
+ROCKS_SOUNDGRAPHTOOLS_API bool IsSoundConvertible(SoundPinType from, SoundPinType to) noexcept;
+
+// from → to 자동 변환 문서 종류 이름이다(`Sound.Convert.<From>To<To>`). 변환이 없으면 빈
+// 문자열이다.
+ROCKS_SOUNDGRAPHTOOLS_API StringView SoundConvertNodeType(SoundPinType from,
+                                                          SoundPinType to) noexcept;
+
+} // namespace rocks::soundgraph

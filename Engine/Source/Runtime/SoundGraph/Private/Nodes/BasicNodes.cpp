@@ -296,6 +296,77 @@ void ExecuteBpmToSeconds(void*, const SoundNodeContext& context) noexcept {
                              : 0.0;
 }
 
+// --- 자동 변환(Sound.Convert — 3.57.17절, UE TAutoConverterNode) ---
+
+// 설정 ints[0] = 원래 타입, ints[1] = 바꿀 타입(SoundPinType 값 — Float·Int·Bool·Time 사이, 다름).
+bool IsConvertScalar(int32 type) noexcept {
+    return type == static_cast<int32>(SoundPinType::Float) ||
+           type == static_cast<int32>(SoundPinType::Int) ||
+           type == static_cast<int32>(SoundPinType::Bool) ||
+           type == static_cast<int32>(SoundPinType::Time);
+}
+
+Result<void> DescribeConvert(const SoundNodeSettings& settings, SoundNodeLayout& layout) noexcept {
+    if (!IsConvertScalar(settings.ints[0]) || !IsConvertScalar(settings.ints[1]) ||
+        settings.ints[0] == settings.ints[1]) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    layout.AddInput("In", static_cast<SoundPinType>(settings.ints[0]));
+    layout.AddOutput("Out", static_cast<SoundPinType>(settings.ints[1]));
+    return Result<void>::Success();
+}
+
+// 입력 값을 double로 읽는다(Bool은 1·0).
+double ConvertInputValue(const SoundNodeContext& context, SoundPinType from) noexcept {
+    switch (from) {
+    case SoundPinType::Int:
+        return static_cast<double>(context.IntIn(0));
+    case SoundPinType::Bool:
+        return context.BoolIn(0) ? 1.0 : 0.0;
+    case SoundPinType::Time:
+        return context.TimeIn(0);
+    default:
+        return static_cast<double>(context.FloatIn(0));
+    }
+}
+
+// 0 쪽으로 버리고 int32 범위로 자른다(NaN은 0 — UE static_cast의 미정의 범위를 정한다).
+int32 ConvertToInt(double value) noexcept {
+    if (!(value == value)) {
+        return 0;
+    }
+
+    if (value >= static_cast<double>(NumericLimits<int32>::Max())) {
+        return NumericLimits<int32>::Max();
+    }
+
+    if (value <= static_cast<double>(NumericLimits<int32>::Min())) {
+        return NumericLimits<int32>::Min();
+    }
+
+    return static_cast<int32>(value);
+}
+
+void ExecuteConvert(void*, const SoundNodeContext& context) noexcept {
+    const double value =
+        ConvertInputValue(context, static_cast<SoundPinType>(context.settings->ints[0]));
+    switch (static_cast<SoundPinType>(context.settings->ints[1])) {
+    case SoundPinType::Int:
+        context.IntOut(0) = ConvertToInt(value);
+        break;
+    case SoundPinType::Bool:
+        context.BoolOut(0) = value != 0.0;
+        break;
+    case SoundPinType::Time:
+        context.TimeOut(0) = value;
+        break;
+    default:
+        context.FloatOut(0) = static_cast<float>(value);
+        break;
+    }
+}
+
 } // namespace
 
 const SoundNodeType ConstantFloatNode{
@@ -330,5 +401,7 @@ const SoundNodeType FrequencyToMidiNode{
     "Sound.FrequencyToMidi", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteFrequencyToMidi};
 const SoundNodeType BpmToSecondsNode{
     "Sound.BpmToSeconds", 1, &DescribeBpmToSeconds, &NoState, &NoInit, &ExecuteBpmToSeconds};
+const SoundNodeType ConvertNode{"Sound.Convert", 1,       &DescribeConvert,
+                                &NoState,        &NoInit, &ExecuteConvert};
 
 } // namespace rocks::soundgraph::nodes

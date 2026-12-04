@@ -146,8 +146,11 @@ Result<uint32> SoundGraphBuilder::AddInput(StringView name, SoundPinType type,
     }
 
     // 그래프 입력은 파라미터라 값 타입과 Trigger만 된다(Audio 입력 형식은 Patch — f9).
+    const bool badClip =
+        type == SoundPinType::Clip && defaultValue.intValue != NoSoundClip &&
+        (defaultValue.intValue < 0 || static_cast<usize>(defaultValue.intValue) >= clips_.Size());
     if (name.IsEmpty() || type == SoundPinType::Audio ||
-        (IsValueType(type) && defaultValue.type != type)) {
+        (IsValueType(type) && defaultValue.type != type) || badClip) {
         (void)Fail(SoundGraphBuildCode::TypeMismatch, ErrorCode::InvalidArgument, NoSoundSlot,
                    input);
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
@@ -231,7 +234,7 @@ Result<void> SoundGraphBuilder::SetDefault(uint32 node, uint32 pin,
 
     InputSource& source = sources_[nodes_[node].firstInput + pin];
     if (!IsValueType(source.type) || value.type != source.type ||
-        (value.type == SoundPinType::Clip &&
+        (value.type == SoundPinType::Clip && value.intValue != NoSoundClip &&
          (value.intValue < 0 || static_cast<usize>(value.intValue) >= clips_.Size()))) {
         return Fail(SoundGraphBuildCode::TypeMismatch, ErrorCode::InvalidArgument, node, pin);
     }

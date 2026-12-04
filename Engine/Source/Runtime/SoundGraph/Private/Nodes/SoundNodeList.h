@@ -23,6 +23,7 @@ extern const SoundNodeType RatioToSemitoneNode;
 extern const SoundNodeType MidiToFrequencyNode;
 extern const SoundNodeType FrequencyToMidiNode;
 extern const SoundNodeType BpmToSecondsNode;
+extern const SoundNodeType ConvertNode;
 extern const SoundNodeType ClipPlayerNode;
 
 } // namespace rocks::soundgraph::nodes
