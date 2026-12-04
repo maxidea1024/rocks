@@ -463,6 +463,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     deferredLightingOpen_ = deferredOpen;
     renderPathMissingReported_[0] = false;
     renderPathMissingReported_[1] = false;
+    deferredBlendMissingReported_ = false;
     slots_ = &slots;
     depthShaders_ = Move(depth);
     velocityShaders_ = Move(velocity);
@@ -1705,7 +1706,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             renderPathMissingReported_[deferred ? 1 : 0] = true;
         }
 
-        const bool drawMaterials = materials && pathCooked;
+        // Deferred 조명은 SceneColor 가산 블렌드가 필요하다(25.4절 — 형식 능력 Blendable, GLES는 ES
+        // 3.2 core가 RGBA16F 블렌드를 준다). 없으면 그 장치에서 Deferred view는 머티리얼 pass 없이
+        // 렌더러마다 Error 한 번이다(Unsupported — 장면 전체를 실패시키지 않는다).
+        const bool deferredSupported =
+            !deferred ||
+            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
+                                         graphics::PixelFormatCaps::Blendable);
+        if (pathCooked && !deferredSupported && !deferredBlendMissingReported_) {
+            Log::Error(LogRenderer,
+                       "A view uses the Deferred render path, but this device cannot blend the "
+                       "scene color format; its material passes are not drawn (Unsupported)");
+            deferredBlendMissingReported_ = true;
+        }
+
+        const bool drawMaterials = materials && pathCooked && deferredSupported;
         prepass = desc_.depthPrepass || !drawMaterials;
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).

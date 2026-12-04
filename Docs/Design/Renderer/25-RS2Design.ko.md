@@ -48,7 +48,9 @@
   - view 경로가 쓰이지 않으면(Project 라이브러리 경로에 없음, Deferred인데 엔진 집합에 `DeferredLightingPixel`이 없음) 그 view의 머티리얼 pass(base·GBuffer·조명)를 넣지 않고 `sceneColor`가 비며(Project 집합이 없을 때와 같다) 렌더러마다 경로별 Error 한 번이다. depth prepass·velocity·HZB·light grid는 그대로다.
   - 파라미터 `DeferredLightingParameters`(이름 `DeferredLighting`): `sceneDepth`(그래프 텍스처 SRV `Texture2D<float>`), `gbufferA`·`gbufferB`·`gbufferC`(그래프 텍스처 SRV), `forwardLight`(`ForwardLightResources` — HLSL 이름이 Forward+와 같아 직접광 매크로도 같다). 엔진 타입 `DeferredLightingPixel`(`renderPaths` Deferred, 레이아웃 View·DeferredLighting), VS는 엔진 `FullscreenTriangleVertex`, 파이프라인은 `FullscreenPipelineRequest`(SceneColor `RGBA16Float`) + `AdditiveBlend`, viewport·scissor는 view 사각형이다. 텍스처는 `Load`로 읽는다(표본기 없음).
   - 그래프 코드는 `Renderer/DeferredLightingGpu.h`(`OpenDeferredLighting`·`AddDeferredLightingPass` — light grid처럼 RendererGpu 밖 파일)다. GBuffer base pass는 Forward+ base pass와 같은 기록 경로(머티리얼 묶음·정점 배치)에 색 타깃 넷만 다르다.
-  - 시험: view 검사(경로 기본·모르는 값), 엔진 타입 등록(Deferred 조건)·형식별 컴파일(RendererShaders 컴파일 시험이 모든 타입을 컴파일), 그래프·조명 결과는 RS2c self-test가 본다(renderer self-test 기존 장면은 Forward+로 그대로 통과).
+  - 장치가 SceneColor 형식을 블렌드하지 못하면(`PixelFormatCaps::Blendable` 없음) Deferred view는 머티리얼 pass 없이 렌더러마다 Error 한 번이다(장면의 다른 view는 그대로 — 리뷰 반영). `OpenDeferredLighting`이 NotFound 밖의 이유(공유 상수·자원 지도)로 실패하면 `RendererGpu::Open`이 실패한다 — 쿠킹 셰이더와 렌더러 계약이 어긋난 것이라 크게 알린다.
+  - 위치 복원은 `clipToTranslatedWorld`(= jitter 포함 `translatedWorldToClip`의 역)를 쓴다. RS6에서 jitter를 넣을 때 두 행렬을 함께 jitter해야 한다(UE `SvPositionToTranslatedWorld`도 jitter 포함 역행렬).
+  - 시험: view 검사(경로 기본·모르는 값), 엔진 타입 등록(Deferred 조건)·형식별 컴파일(RendererShaders 컴파일 시험이 모든 타입을 컴파일), pass 순서·조명 결과는 RS2c self-test(prepass 켬·끔 두 실행, 같은 그래프의 Forward+·Deferred view)가 본다. 기록 장치 그래프 선언 단위 시험은 RS-T7이다(25.1절 표의 "그래프 선언"은 self-test로 대신했다).
 - **Unlit 머티리얼**도 GBuffer pass로 그린다(UE도 Unlit을 GBuffer에 Unlit 번호로 쓴다) — 조명 pass가 건너뛰어 emissive만 남는다.
 
 ### 25.5 시험(RS2c)
@@ -63,7 +65,7 @@
 - 교차 검증 반영 빈틈: depth prepass 끔 Deferred의 순서와 결과, 한 프레임에 Forward+ view와 Deferred view가 같이 있는 경우(view별 light grid·파라미터 사본), 직교·view 사각형 offset Deferred view, 마스크(Equal + clip)·양면 뒷면 법선 GBuffer, PDO DefaultLit 두 경로, 쿠킹하지 않은 경로를 고른 view의 판정.
 
 - **RS2c 구현**: Sandbox material scene self-test가 장면 D·E packet에 같은 카메라의 Deferred view(view id 1)를 더해 같은 그래프에서 두 경로를 그린다. 대조: 장면 E Deferred 색 대 양자화 표면 CPU 참조(채널 2/255 + 2%), Deferred 대 Forward+(채널 8/255 + 2% — 비교는 면 경계를 뺀 픽셀), GBufferA 법선 대 CPU 법선(각 0.002 rad), 장면 E 두 경로 깊이 bit 일치, 장면 D(Unlit 전부 — 마스크·양면·WPO·PDO) 두 경로 색 bit 일치. prepass 켬·끔 두 실행 모두다. 8장치 PASS(GLES는 쿠킹 형식 없음 NOT RUN).
-- **RS-T7(후속 시험 빈틈)**: 직교·view 사각형 offset Deferred view, 양면 DefaultLit 뒷면 법선 GBuffer, PDO DefaultLit 두 경로(시험 머티리얼 추가 필요), 쿠킹하지 않은 경로를 고른 view의 판정(Error 한 번·sceneColor 없음)의 self-test, Forward+ view와 Deferred view가 다른 장면에 섞인 경우. 지금은 같은 packet의 두 경로 view만 본다.
+- **RS-T7(후속 시험 빈틈)**: 직교·view 사각형 offset Deferred view, 양면 DefaultLit 뒷면 법선 GBuffer, PDO DefaultLit 두 경로(시험 머티리얼 추가 필요), 쿠킹하지 않은 경로를 고른 view의 판정(Error 한 번·sceneColor 없음)의 self-test, Forward+ view와 Deferred view가 다른 장면에 섞인 경우. 지금은 같은 packet의 두 경로 view만 본다. 기록 장치 그래프 선언 단위 시험(두 prepass 순서, 경로 미쿠킹 view의 prepass 강제·Error 한 번), 블렌드 못 하는 장치의 Deferred view(Unsupported 한 번) 시험도 여기다.
 
 ### 25.6 남는 것
 

@@ -388,6 +388,8 @@ private:
     bool deferredLightingOpen_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
+    // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.
+    bool deferredBlendMissingReported_ = false;
     Array<UniquePtr<SceneBuffers>> scenes_;
     Array<PipelineKey> pipelines_;
     Array<MeshState> meshStates_;
