@@ -24,7 +24,7 @@
 namespace rocks {
 
 // 값 형식 버전이다(배치가 바뀌면 올린다 — MaterialTranslationNuggetId 버전도 바꾼다).
-inline constexpr uint32 MaterialTranslationValueVersion = 3;
+inline constexpr uint32 MaterialTranslationValueVersion = 4;
 // 값 part 수다(머리 포함).
 inline constexpr uint32 MaterialTranslationValueParts = 15;
 // 셰이더 집합 형식 버전이다(8.6절 — 바꾸면 모든 셰이더 집합 id가 바뀐다).

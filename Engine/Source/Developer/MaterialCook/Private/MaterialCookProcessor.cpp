@@ -21,6 +21,7 @@
 #include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialTranslator.h>
+#include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookProcessor.h>
@@ -166,15 +167,18 @@ public:
           assetId_(context.entry != nullptr ? context.entry->id : AssetId{}), graphAsset_(assetId_),
           sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
           artifactRecords_(*context.allocator), seen_(*context.allocator),
-          statics_(*context.allocator) {
+          statics_(*context.allocator), textureTable_(*context.allocator),
+          collectionTable_(*context.allocator) {
     }
 
     // static 변형 인스턴스의 실행으로 바꾼다(12.9절 MS6b 8항 — 그래프·참조·선언 사용 대상은 루트
     // Material, traits·static 값·사용 대상 override는 variant, 번역·파라미터 소유는 루트 AssetId,
     // 묶음 Record 키·Log 대상은 인스턴스). variant는 실행보다 오래 산다.
-    Result<void> SetVariant(const MaterialStaticVariantInputs& variant, AssetId root) noexcept {
+    Result<void> SetVariant(const MaterialStaticVariantInputs& variant, AssetId root,
+                            ObjectHandle instance) noexcept {
         variant_ = &variant;
         graphAsset_ = root;
+        instance_ = instance;
         statics_.Clear();
         return statics_.TryAppend(variant.statics.View());
     }
@@ -232,17 +236,21 @@ public:
             return CookFail(context_, AssetDiagnosticCode::None, gathered.Error());
         }
 
+        // 변형은 인스턴스 번호 공간(루트 표 ++ 사슬 레이어 표 — 12.10절 MS7a 5항)으로 대조한다.
         AssetId missing{};
-        auto inSync = MaterialReferencesInSync(gather, asset, sources_, missing);
+        auto inSync = variant_ != nullptr
+                          ? MaterialInstanceReferencesInSync(gather, instance_, sources_, missing)
+                          : MaterialReferencesInSync(gather, asset, sources_, missing);
         if (!inSync) {
             return CookFail(context_, AssetDiagnosticCode::None, inSync.Error());
         }
 
         if (!inSync.Value()) {
-            if (variant_ != nullptr && variant_->overridesLayers) {
+            if (variant_ != nullptr) {
                 Log::Error(LogMaterialCook,
-                           "Material instance {Asset}: its layer stack references {Missing} that "
-                           "is not in the root material {Root} reference fields",
+                           "Material instance {Asset} references {Missing} that is not in the root "
+                           "material {Root} or the instance layer references; save the instance "
+                           "again",
                            assetId_, missing, graphAsset_);
             } else {
                 Log::Error(LogMaterialCook,
@@ -253,6 +261,15 @@ public:
 
             return CookFail(context_, AssetDiagnosticCode::MaterialReferencesOutOfSync,
                             ErrorCode::InvalidArgument, missing);
+        }
+
+        // artifact 텍스처·컬렉션 번호 공간이다(Material은 자기 표, 변형은 루트 표 ++ 사슬 레이어
+        // 표).
+        if (auto tables = ResolveMaterialReferenceTables(*context_.registry, context_.access,
+                                                         variant_ != nullptr ? instance_ : asset,
+                                                         textureTable_, collectionTable_);
+            !tables) {
+            return CookFail(context_, AssetDiagnosticCode::None, tables.Error());
         }
 
         // 변형 static 값은 루트 기본값과 다른 것만 번역 입력이다(12.9절 MS6b 3항).
@@ -309,7 +326,7 @@ public:
         }
 
         const auto textureIndex = [&](Guid asset) noexcept {
-            return ReferenceIndex(material.referencedTextures, asset, true);
+            return ReferenceIndex(textureTable_, asset, true);
         };
         if (auto emitted = table.Emit(*context_.registry->Names(), textureIndex, parameters);
             !emitted) {
@@ -319,7 +336,7 @@ public:
         // 값마다 artifact(정규 byte가 같으면 하나)다.
         Array<uint32> artifactOf(allocator_);
         for (const UniquePtr<MaterialTranslationValue>& value : values_) {
-            auto index = ArtifactFor(material, inputs, table, *value);
+            auto index = ArtifactFor(inputs, table, *value);
             if (!index) {
                 return CookFail(context_, AssetDiagnosticCode::None, index.Error());
             }
@@ -860,7 +877,7 @@ private:
     }
 
     // 값 하나의 artifact 번호다(같은 artifact가 있으면 그 번호).
-    Result<uint32> ArtifactFor(const Material& material, const detail::ParameterTableInputs& inputs,
+    Result<uint32> ArtifactFor(const detail::ParameterTableInputs& inputs,
                                const detail::ParameterTable& table,
                                const MaterialTranslationValue& value) noexcept {
         Array<uint32> parameterLinks(allocator_);
@@ -902,7 +919,7 @@ private:
                 textureAsset = table.DefaultTexture(parameter);
             }
 
-            const uint32 texture = ReferenceIndex(material.referencedTextures, textureAsset, true);
+            const uint32 texture = ReferenceIndex(textureTable_, textureAsset, true);
             if (texture == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,
                            "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
@@ -921,8 +938,7 @@ private:
         }
 
         for (const material::IrCollection& collection : value.collections) {
-            const uint32 index =
-                ReferenceIndex(material.parameterCollections, collection.asset, false);
+            const uint32 index = ReferenceIndex(collectionTable_, collection.asset, false);
             if (index == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,
                            "Material {Asset}: parameter collection {Collection} is not in the "
@@ -1042,7 +1058,12 @@ private:
     Array<const MaterialTranslationDiagnostic*> seen_;
     // 변형 입력(null이면 Material)과 루트 기본값과 다른 static 값이다.
     const MaterialStaticVariantInputs* variant_ = nullptr;
+    // 변형 인스턴스 handle이다(참조 대조·번호 공간).
+    ObjectHandle instance_{};
     Array<material::MaterialStaticParameterValue> statics_;
+    // artifact 번호 공간이다(Gather가 채운다).
+    Array<ObjectHandle> textureTable_;
+    Array<ObjectHandle> collectionTable_;
 };
 #endif
 
@@ -1298,7 +1319,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
             return CookFail(context, AssetDiagnosticCode::None, rootId.Error());
         }
 
-        if (auto set = run.SetVariant(inputs, rootId.Value()); !set) {
+        if (auto set = run.SetVariant(inputs, rootId.Value(), asset); !set) {
             return CookFail(context, AssetDiagnosticCode::None, set.Error());
         }
 

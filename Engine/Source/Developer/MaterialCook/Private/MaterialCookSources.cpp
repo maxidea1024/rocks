@@ -644,8 +644,23 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         return collected;
     }
 
-    graph.snapshot = material::MaterialGraphSnapshot{asset, graph.name.View(), &graph.document,
-                                                     usage, graph.overrides.View()};
+    graph.snapshot = material::MaterialGraphSnapshot{asset, graph.name.View(),      &graph.document,
+                                                     usage, graph.overrides.View(), Guid{}};
+#if ROCKS_WITH_EDITOR_DATA
+    // 함수 인스턴스면 기반 함수 id다(레이어 scope 파라미터 소유 — 12.10절 MS7a 6항).
+    if (instanceCount > 0) {
+        const AssetId base = PackageOf(registry, context.access, source);
+        if (base == AssetId{}) {
+            // 레이어 파라미터 키 소유를 정할 수 없다(조용히 인스턴스로 바꾸지 않는다).
+            Log::Error(LogMaterialCook,
+                       "Material function instance {Asset}: the base function has no package",
+                       AssetId{asset});
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        graph.snapshot.baseAsset = base.value;
+    }
+#endif
     Array<MaterialGraphReference> found(*allocator_);
     if (auto collected = CollectMaterialGraphReferences(*registry.Names(), graph.document, found);
         !collected) {

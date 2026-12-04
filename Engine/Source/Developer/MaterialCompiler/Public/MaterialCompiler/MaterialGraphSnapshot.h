@@ -26,6 +26,9 @@ struct MaterialGraphSnapshot {
     // 함수 인스턴스로 부른 함수면 그 인스턴스 사슬의 파라미터 override 표다(12.9절 MS6c 1항 —
     // (parameterId, callPath, type) 순·유일, 아니면 빈다).
     Span<const MaterialFunctionParameterOverride> overrides{};
+    // 함수 인스턴스로 부른 함수면 그 사슬 끝 기반 함수의 에셋 id다(레이어 scope 파라미터 키의 소유
+    // — 12.10절 MS7a 6항). null이면 asset과 같다.
+    Guid baseAsset{};
 };
 
 } // namespace rocks::material

@@ -273,6 +273,9 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     CHECK(!first.engineDefaultMaterial.IsNull());
     REQUIRE(first.materialAdds.Size() == 1);
     CHECK(first.materialAdds[0].id == first.engineDefaultMaterial);
+    // 메시는 준비돼 있어 첫 packet에 추가된다(인스턴스는 머티리얼을 기다린다).
+    REQUIRE(first.meshAdds.Size() == 1);
+    const render::RenderMeshId meshId = first.meshAdds[0].id;
     rig.connection->Commit(true);
     CHECK(rig.scene->PendingPrimitives() == 1 && rig.scene->LivePrimitives() == 0);
 
@@ -280,9 +283,9 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& second = frame.packets[0].changes;
     CHECK(second.engineDefaultMaterial.IsNull());
-    REQUIRE(second.adds.Size() == 1 && second.meshAdds.Size() == 1 &&
+    REQUIRE(second.adds.Size() == 1 && second.meshAdds.IsEmpty() &&
             second.materialAdds.Size() == 1);
-    CHECK(second.adds[0].desc.mesh == second.meshAdds[0].id);
+    CHECK(second.adds[0].desc.mesh == meshId);
     REQUIRE(second.adds[0].desc.sectionMaterials.Size() == 1);
     CHECK(second.adds[0].desc.sectionMaterials[0] == second.materialAdds[0].id);
     const render::RenderInstanceId instance = second.adds[0].id;
@@ -315,6 +318,11 @@ TEST(WorldIntegration_RenderSceneSendsWhenReadyAndRetiresAfterMarker) {
 
     // 지우면 인스턴스·메시·머티리얼 제거가 한 packet에 실리고 자원은 표지 뒤에 놓인다.
     REQUIRE(rig.world->DestroyComponent(component));
+    // 거부된 프레임의 제거는 다음 packet에 다시 실린다(slot은 받아들여진 뒤에만 다시 쓴다).
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.meshRemoves.Size() == 1);
+    rig.connection->Commit(false);
+    CHECK(rig.connection->PendingReleases() == 2);
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& removed = frame.packets[0].changes;
     REQUIRE(removed.removes.Size() == 1);
@@ -350,7 +358,13 @@ TEST(WorldIntegration_RenderSceneSkipsHiddenComponents) {
     REQUIRE(rig.world->With<StaticMeshComponent>(
         component, [](StaticMeshComponent& value) noexcept { value.SetVisibility(true); }));
     REQUIRE(rig.Frame(frame));
-    CHECK(frame.packets[0].changes.adds.Size() == 1);
+    // 같은 프레임에 준비된 인스턴스의 메시·머티리얼 추가가 같은 packet에 함께 실린다(리뷰 — 전역
+    // 추가는 모든 월드 Prepare 뒤에 정한다).
+    const render::SceneChangeList& shown = frame.packets[0].changes;
+    REQUIRE(shown.adds.Size() == 1);
+    REQUIRE(shown.meshAdds.Size() == 1 && shown.materialAdds.Size() == 1);
+    CHECK(shown.adds[0].desc.mesh == shown.meshAdds[0].id);
+    CHECK(shown.adds[0].desc.sectionMaterials[0] == shown.materialAdds[0].id);
     rig.connection->Commit(true);
 }
 

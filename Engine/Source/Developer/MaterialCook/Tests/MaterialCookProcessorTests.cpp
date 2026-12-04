@@ -28,6 +28,7 @@
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.h>
+#include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialModule.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
@@ -1397,6 +1398,128 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     REQUIRE(overridden->sets.Size() == 1);
     CHECK(overridden->sets[0].shaderSetId != rootRecord->sets[0].shaderSetId);
     CHECK(linked->sets.IsEmpty());
+
+    // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 인스턴스 참조를 동기화하기 전에는
+    // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다.
+    constexpr uint64 TexturedLayerIdValue = 0xa34;
+    constexpr uint64 TwinIdValue = 0xa35;
+    RootRef<Package> extraPackages[2];
+    const uint64 extraIds[2] = {TexturedLayerIdValue, TwinIdValue};
+    for (usize index = 0; index < 2; ++index) {
+        auto made =
+            NewPackage(registry, access, asset_test::FixedId(extraIds[index]), PackageKind::Editor);
+        REQUIRE(made);
+        extraPackages[index] = Move(made.Value());
+        REQUIRE(
+            scene.opener.Add(asset_test::FixedId(extraIds[index]), extraPackages[index].Handle()));
+    }
+
+    const ObjectHandle textured = asset_test::Make<MaterialFunction>(
+        registry, GeneratedType<MaterialFunction>::Id(), extraPackages[0].Handle(), "");
+    const ObjectHandle twin = asset_test::Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(),
+                                                          extraPackages[1].Handle(), "");
+    REQUIRE(!textured.IsNull() && !twin.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        registry, textured, [&](MaterialFunction& graph) noexcept {
+            graph.usage = material::MaterialFunctionUsage::Layer;
+            graph.graph.domain = names.TryIntern("MaterialFunction").Value();
+            graph.graph.mainGraph = FunctionGraphId;
+            nodegraph::Graph main(registry.ObjectAllocator());
+            main.id = FunctionGraphId;
+            if (!graph.graph.graphs.TryPushBack(Move(main))) {
+                return false;
+            }
+
+            material::TextureSampleProperties sample(registry.ObjectAllocator());
+            sample.texture.assetId = asset_test::FixedId(TwinIdValue);
+            material::LayerOutputProperties output(registry.ObjectAllocator());
+            output.outputName = names.TryIntern("Result").Value();
+            output.id = LayerOutputId;
+            const Guid sampleNode{0x12, 40};
+            const Guid makeNode{0x12, 41};
+            const Guid outputNode{0x12, 42};
+            return scene.AddNode(graph.graph, sampleNode, "Material.TextureSample", &sample) &&
+                   scene.AddNode<material::ConstantProperties>(
+                       graph.graph, makeNode, "Material.MakeAttributes", nullptr) &&
+                   scene.AddNode(graph.graph, outputNode, "Material.LayerOutput", &output) &&
+                   scene.Connect(graph.graph, sampleNode, "RGB", makeNode, "BaseColor") &&
+                   scene.Connect(graph.graph, makeNode, "Result", outputNode, "A");
+        }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, handles[2], [&](MaterialInstance& value) noexcept {
+            return registry
+                .SetElementReference(access, handles[2], value.layerStack.layers, 0,
+                                     value.layerStack.layers[0].layer, textured)
+                .IsOk();
+        }));
+    {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(packages[2].Handle(), OverriddenIdValue, out);
+        CHECK(!instances.Cook(context));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialReferencesOutOfSync);
+        CHECK(out.failure.related == asset_test::FixedId(TwinIdValue));
+    }
+
+    const MaterialCookGatherContext gather{&registry, access, &scene.opener};
+    bool changed = false;
+    REQUIRE(SyncMaterialInstanceReferences(gather, handles[2], changed));
+    CHECK(changed);
+    REQUIRE(SyncMaterialInstanceReferences(gather, handles[2], changed));
+    CHECK(!changed);
+    Array<ObjectHandle> textures(scene.env.allocator);
+    Array<ObjectHandle> collections(scene.env.allocator);
+    REQUIRE(ResolveMaterialReferenceTables(registry, access, handles[2], textures, collections));
+    usize rootTextures = 0;
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
+            rootTextures = value.referencedTextures.Size();
+            return true;
+        }));
+    REQUIRE(textures.Size() == rootTextures + 1);
+    CHECK(textures[rootTextures] == twin);
+    // 부모 레이어에 연결한 형제 인스턴스는 레이어 참조가 없다(루트 표 밖 참조가 없다).
+    REQUIRE(SyncMaterialInstanceReferences(gather, handles[3], changed));
+    CHECK(!changed);
+    {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(packages[2].Handle(), OverriddenIdValue, out);
+        REQUIRE(instances.Cook(context));
+    }
+
+    // 3단 사슬: 레이어를 덮은 인스턴스 아래 trait만 다른 변형은 조상 레이어 표를 번호 공간으로 이어
+    // 받고(자기 표는 빈다) 쿠킹된다.
+    constexpr uint64 ChildIdValue = 0xa36;
+    RootRef<Package> childPackage;
+    auto childMade =
+        NewPackage(registry, access, asset_test::FixedId(ChildIdValue), PackageKind::Editor);
+    REQUIRE(childMade);
+    childPackage = Move(childMade.Value());
+    REQUIRE(scene.opener.Add(asset_test::FixedId(ChildIdValue), childPackage.Handle()));
+    const ObjectHandle child = asset_test::Make<MaterialInstance>(
+        registry, GeneratedType<MaterialInstance>::Id(), childPackage.Handle(), "");
+    REQUIRE(!child.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, child, [&](MaterialInstance& value) noexcept {
+            value.traitOverrides.blendMode = BlendMode::Masked;
+            return registry.SetReference(access, child, value.parent, handles[2]).IsOk();
+        }));
+    REQUIRE(SyncMaterialInstanceReferences(gather, child, changed));
+    CHECK(!changed);
+    Array<ObjectHandle> childTextures(scene.env.allocator);
+    Array<ObjectHandle> childCollections(scene.env.allocator);
+    REQUIRE(
+        ResolveMaterialReferenceTables(registry, access, child, childTextures, childCollections));
+    REQUIRE(childTextures.Size() == textures.Size());
+    CHECK(childTextures[rootTextures] == twin);
+    {
+        CookOut out(scene.env.allocator);
+        CookContext context = scene.Context(childPackage.Handle(), ChildIdValue, out);
+        REQUIRE(instances.Cook(context));
+        const MaterialShaderBundleRecord* childRecord =
+            table.Find(asset_test::FixedId(ChildIdValue), cookKey);
+        REQUIRE(childRecord != nullptr);
+        CHECK(childRecord->sets.Size() == 1);
+    }
 }
 
 // static 변형 판정(UE InitStaticPermutation): 부모가 있어야 하고, 기본 속성은

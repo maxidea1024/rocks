@@ -24,10 +24,11 @@ inline constexpr usize MaxMaterialInstanceChain = 64;
 //   Material::parameters)와 같은 순서·길이의 사본이다. 키가 같은 override 가운데 잎에 가장 가까운
 //   것의 값이 defaults에 들어간다(Scalar·Vector·DoubleVector·DynamicBool) —
 //   MaterialConstantInputs.parameters에 그대로 넣는다.
-// - textures: parameters와 같은 길이다. Texture 파라미터면 가장 가까운 override 텍스처 또는 루트
-//   referencedTextures[texture](변형 표도 루트 번호다), 아니면 null이다. 렌더는 텍스처 slot의
-//   parameter 번호로 이 표를 본다 — parameters[i].texture는 루트 번호 그대로라 override를 담지
-//   않는다. 값이 null인 텍스처 override는 건너뛴다(UE IsValidParameterValue). override 텍스처
+// - textures: parameters와 같은 길이다. Texture 파라미터면 가장 가까운 override 텍스처 또는 표의
+//   texture 번호(주인 번호 공간 — ResolveMaterialReferenceTables, 12.10절 MS7a 5항)의 텍스처,
+//   아니면 null이다. 렌더는 텍스처 slot의 parameter 번호로 이 표를 본다 — parameters[i].texture는
+//   번호 그대로라 override를 담지 않는다. 값이 null인 텍스처 override는 건너뛴다(UE
+//   IsValidParameterValue). override 텍스처
 //   종류가 slot kind와 맞는지는 렌더가 대조한다(UE ValidateTextureOverrides — 이 함수는 slot을
 //   모른다).
 // 종류가 다른 같은 키 override와 아직 적용하지 않는 종류(TextureCollection·Font·

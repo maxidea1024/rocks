@@ -244,6 +244,11 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
 
     const ExpandedOrigin* own = origins_.Find(node);
     origin.owner = own != nullptr ? snapshots_[own->snapshot]->asset : Guid{};
+    // 레이어 scope 파라미터의 소유는 기반 함수다(12.10절 MS7a 6항 — 레이어 자리의 F를 FI(F)로
+    // 바꿔도 머티리얼 인스턴스 override 키가 남는다, UE는 (이름, 레이어 index)로 찾는다).
+    const Guid baseOwner = own != nullptr && !(snapshots_[own->snapshot]->baseAsset == Guid{})
+                               ? snapshots_[own->snapshot]->baseAsset
+                               : origin.owner;
     if (!shared) {
         // 원본 id다(사본이면 그 원본, 주 그래프 노드면 그대로).
         const auto original = [&](Guid at) noexcept {
@@ -295,6 +300,8 @@ Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid pa
         if (!layered) {
             origin.scope = origin.callPath.IsEmpty() ? ParameterScopeKind::Global
                                                      : ParameterScopeKind::FunctionCall;
+        } else {
+            origin.owner = baseOwner;
         }
     }
 
