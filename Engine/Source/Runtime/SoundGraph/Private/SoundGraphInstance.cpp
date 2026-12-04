@@ -1,0 +1,344 @@
+#include <SoundGraph/SoundGraphInstance.h>
+
+#include <Core/Move.h>
+#include <Platform/Atomics.h>
+#include <Platform/Memory.h>
+
+// SoundGraph 인스턴스와 생성기다(Docs/Design/AudioSystem 3.57.5·3.57.6·3.57.8절).
+namespace rocks::soundgraph {
+
+namespace {
+
+// arena 정렬(byte)과 노드 상태 정렬이다.
+constexpr usize InstanceArenaAlignment = 64;
+constexpr usize NodeStateAlignment = 16;
+
+usize AlignInstanceBytes(usize value, usize alignment) noexcept {
+    return (value + alignment - 1) / alignment * alignment;
+}
+
+// 값을 64비트 칸 표현으로 바꾼다(Float·Int·Bool·Time·Clip).
+uint64 EncodeSoundValue(const SoundValue& value) noexcept {
+    uint64 bits = 0;
+    switch (value.type) {
+    case SoundPinType::Float:
+        platform::MemoryCopy(&bits, &value.floatValue, sizeof(float));
+        break;
+    case SoundPinType::Int:
+        platform::MemoryCopy(&bits, &value.intValue, sizeof(int32));
+        break;
+    case SoundPinType::Bool:
+        bits = value.boolValue ? 1u : 0u;
+        break;
+    case SoundPinType::Time:
+        platform::MemoryCopy(&bits, &value.timeValue, sizeof(double));
+        break;
+    case SoundPinType::Clip:
+        static_assert(sizeof(value.clipValue) <= sizeof(bits),
+                      "Clip pointers must fit a 64-bit slot");
+        platform::MemoryCopy(&bits, &value.clipValue, sizeof(value.clipValue));
+        break;
+    default:
+        break;
+    }
+
+    return bits;
+}
+
+// 64비트 칸 표현을 그 타입 칸에 쓴다.
+void StoreSoundBits(void* slot, SoundPinType type, uint64 bits) noexcept {
+    switch (type) {
+    case SoundPinType::Float:
+        platform::MemoryCopy(slot, &bits, sizeof(float));
+        break;
+    case SoundPinType::Int:
+        platform::MemoryCopy(slot, &bits, sizeof(int32));
+        break;
+    case SoundPinType::Bool:
+        *static_cast<bool*>(slot) = bits != 0;
+        break;
+    case SoundPinType::Time:
+        platform::MemoryCopy(slot, &bits, sizeof(double));
+        break;
+    case SoundPinType::Clip:
+        platform::MemoryCopy(slot, &bits, sizeof(const SoundGraphClip*));
+        break;
+    default:
+        break;
+    }
+}
+
+bool IsSoundValueType(SoundPinType type) noexcept {
+    return type == SoundPinType::Float || type == SoundPinType::Int || type == SoundPinType::Bool ||
+           type == SoundPinType::Time || type == SoundPinType::Clip;
+}
+
+} // namespace
+
+SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
+                                       SharedPtr<const SoundGraphProgram> program,
+                                       const SoundNodeEnvironment& environment) noexcept
+    : allocator_(allocator), program_(Move(program)), environment_(environment),
+      pinAddresses_(allocator), nodeStates_(allocator), values_(allocator), triggers_(allocator),
+      triggersSeen_(allocator) {
+}
+
+SoundGraphInstance::~SoundGraphInstance() noexcept {
+    if (arena_ != nullptr) {
+        (void)allocator_.Deallocate(arena_);
+    }
+}
+
+Result<UniquePtr<SoundGraphInstance>>
+SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
+                              const SoundNodeEnvironment& environment,
+                              Allocator& allocator) noexcept {
+    using Made = Result<UniquePtr<SoundGraphInstance>>;
+    if (!program || environment.blockFrames != SoundGraphBlockFrames) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made =
+        UniquePtr<SoundGraphInstance>::TryMake(allocator, allocator, Move(program), environment);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    SoundGraphInstance& instance = *made.Value();
+    const SoundGraphProgram& graph = *instance.program_;
+    const Span<const SoundGraphNodeRecord> nodes = graph.Nodes();
+    // 노드 상태 크기는 환경(mix rate)에 따르므로 인스턴스가 정한다.
+    usize bytes = graph.ArenaBytes();
+    if (!instance.nodeStates_.TryResize(nodes.Size()) ||
+        !instance.pinAddresses_.TryResize(graph.PinSlots().Size()) ||
+        !instance.values_.TryResize(graph.Inputs().Size()) ||
+        !instance.triggers_.TryResize(graph.Inputs().Size()) ||
+        !instance.triggersSeen_.TryResize(graph.Inputs().Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        bytes = AlignInstanceBytes(bytes, NodeStateAlignment);
+        bytes += nodes[index].type->stateBytes(nodes[index].settings, environment);
+    }
+
+    instance.arenaBytes_ = AlignInstanceBytes(bytes == 0 ? 1 : bytes, NodeStateAlignment);
+    auto arena = allocator.Allocate(instance.arenaBytes_, InstanceArenaAlignment);
+    if (!arena) {
+        return Made::Failure(arena.Error());
+    }
+
+    instance.arena_ = static_cast<uint8*>(arena.Value());
+    usize stateOffset = graph.ArenaBytes();
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        stateOffset = AlignInstanceBytes(stateOffset, NodeStateAlignment);
+        instance.nodeStates_[index] = instance.arena_ + stateOffset;
+        stateOffset += nodes[index].type->stateBytes(nodes[index].settings, environment);
+    }
+
+    const Span<const uint32> pinSlots = graph.PinSlots();
+    for (usize index = 0; index < pinSlots.Size(); ++index) {
+        instance.pinAddresses_[index] = instance.SlotAddress(pinSlots[index]);
+    }
+
+    const Span<const SoundGraphInput> inputs = graph.Inputs();
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        instance.values_[index] = EncodeSoundValue(inputs[index].defaultValue);
+        instance.triggers_[index] = 0;
+        instance.triggersSeen_[index] = 0;
+    }
+
+    instance.Reset();
+    return Made::Success(Move(made.Value()));
+}
+
+void* SoundGraphInstance::SlotAddress(uint32 slot) const noexcept {
+    return arena_ + program_->Slots()[slot].offset;
+}
+
+Result<void> SoundGraphInstance::SetValue(uint32 input, const SoundValue& value) noexcept {
+    const Span<const SoundGraphInput> inputs = program_->Inputs();
+    if (input >= inputs.Size() || inputs[input].type != value.type ||
+        !IsSoundValueType(value.type)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    platform::AtomicStore<platform::MemoryOrder::Release>(&values_[input], EncodeSoundValue(value));
+    return Result<void>::Success();
+}
+
+Result<void> SoundGraphInstance::Trigger(uint32 input) noexcept {
+    const Span<const SoundGraphInput> inputs = program_->Inputs();
+    if (input >= inputs.Size() || inputs[input].type != SoundPinType::Trigger) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 count = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&triggers_[input]);
+    platform::AtomicStore<platform::MemoryOrder::Release>(&triggers_[input], count + 1);
+    return Result<void>::Success();
+}
+
+void SoundGraphInstance::ApplyConstants() noexcept {
+    for (const SoundGraphConstant& constant : program_->Constants()) {
+        StoreSoundBits(SlotAddress(constant.slot), constant.value.type,
+                       EncodeSoundValue(constant.value));
+    }
+}
+
+void SoundGraphInstance::InitializeNodes() noexcept {
+    const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        nodes[index].type->init(nodeStates_[index], nodes[index].settings, environment_);
+    }
+}
+
+void SoundGraphInstance::ApplyParameters() noexcept {
+    // 값은 지금 값을 칸에 쓰고, trigger는 계수 차이를 frame 0, 1, …로 낸다(블록에 최대 B개 — 남은
+    // 수는 다음 블록, 3.57.6절). OnPlay는 첫 블록 frame 0이다.
+    const Span<const SoundGraphInput> inputs = program_->Inputs();
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        const SoundGraphInput& input = inputs[index];
+        void* slot = SlotAddress(input.slot);
+        if (input.type != SoundPinType::Trigger) {
+            StoreSoundBits(slot, input.type,
+                           platform::AtomicLoad<platform::MemoryOrder::Acquire>(&values_[index]));
+            continue;
+        }
+
+        TriggerBuffer& buffer = *static_cast<TriggerBuffer*>(slot);
+        buffer.Clear();
+        const uint64 total =
+            platform::AtomicLoad<platform::MemoryOrder::Acquire>(&triggers_[index]);
+        uint64 pending = total - triggersSeen_[index];
+        if (index == SoundGraphOnPlayInput && playPending_) {
+            buffer.Add(0);
+        }
+
+        if (pending > SoundGraphBlockFrames - buffer.count) {
+            ++triggerCarries_;
+            pending = SoundGraphBlockFrames - buffer.count;
+        }
+
+        const uint32 first = buffer.count;
+        for (uint64 at = 0; at < pending; ++at) {
+            buffer.Add(first + static_cast<uint32>(at));
+        }
+
+        triggersSeen_[index] += pending;
+    }
+
+    playPending_ = false;
+}
+
+void SoundGraphInstance::RenderBlock() noexcept {
+    ApplyParameters();
+    const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        const SoundGraphNodeRecord& node = nodes[index];
+        SoundNodeContext context;
+        context.inputs = pinAddresses_.Data() + node.firstPin;
+        context.outputs = pinAddresses_.Data() + node.firstPin + node.inputCount;
+        context.settings = &node.settings;
+        context.environment = &environment_;
+        context.frames = SoundGraphBlockFrames;
+        node.type->execute(nodeStates_[index], context);
+    }
+}
+
+const float* SoundGraphInstance::Output(uint32 channel) const noexcept {
+    return static_cast<const float*>(SlotAddress(program_->OutputSlot(channel)));
+}
+
+uint32 SoundGraphInstance::FinishedFrame() const noexcept {
+    const uint32 slot = program_->FinishedSlot();
+    if (slot == NoSoundSlot) {
+        return NoSoundSlot;
+    }
+
+    const TriggerBuffer& buffer = *static_cast<const TriggerBuffer*>(SlotAddress(slot));
+    return buffer.count != 0 ? buffer.frames[0] : NoSoundSlot;
+}
+
+void SoundGraphInstance::Reset() noexcept {
+    // 칸·노드 상태를 처음으로(무할당), 상수를 다시 쓰고 다음 블록에 OnPlay를 낸다. 그동안 온
+    // trigger는 버린다(가상화 중 trigger 폐기 — 3.57.8절). 값 파라미터는 지금 값을 유지한다.
+    platform::MemoryZero(arena_, arenaBytes_);
+    ApplyConstants();
+    InitializeNodes();
+    for (usize index = 0; index < triggers_.Size(); ++index) {
+        triggersSeen_[index] =
+            platform::AtomicLoad<platform::MemoryOrder::Acquire>(&triggers_[index]);
+    }
+
+    playPending_ = true;
+}
+
+SoundGraphGenerator::SoundGraphGenerator(UniquePtr<SoundGraphInstance> instance) noexcept
+    : instance_(Move(instance)) {
+}
+
+uint32 SoundGraphGenerator::Channels() const noexcept {
+    return instance_->Program().OutputChannels();
+}
+
+uint32 SoundGraphGenerator::SampleRate() const noexcept {
+    return instance_->Environment().mixRate;
+}
+
+void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
+    const uint32 channels = out.channelCount;
+    uint32 written = 0;
+    while (written < out.frameCount) {
+        if (blockRead_ >= blockValid_) {
+            // 끝 뒤는 0이다(그래프를 더 돌리지 않는다).
+            if (end_ != audio::NoGeneratorEndFrame) {
+                for (uint32 channel = 0; channel < channels; ++channel) {
+                    platform::MemoryZero(out.channels[channel] + written,
+                                         static_cast<usize>(out.frameCount - written) *
+                                             sizeof(float));
+                }
+
+                generated_ += out.frameCount - written;
+                return;
+            }
+
+            instance_->RenderBlock();
+            const uint32 finished = instance_->FinishedFrame();
+            blockRead_ = 0;
+            blockValid_ = finished == NoSoundSlot ? SoundGraphBlockFrames : finished;
+            if (finished != NoSoundSlot) {
+                // OnFinished frame f: [0, f)를 내고 f부터 끝이다(3.57.5절).
+                end_ = generated_ + finished;
+            }
+
+            continue;
+        }
+
+        const uint32 available = blockValid_ - blockRead_;
+        const uint32 rest = out.frameCount - written;
+        const uint32 count = available < rest ? available : rest;
+        for (uint32 channel = 0; channel < channels; ++channel) {
+            platform::MemoryCopy(out.channels[channel] + written,
+                                 instance_->Output(channel) + blockRead_,
+                                 static_cast<usize>(count) * sizeof(float));
+        }
+
+        blockRead_ += count;
+        written += count;
+        generated_ += count;
+    }
+}
+
+uint64 SoundGraphGenerator::EndFrame() const noexcept {
+    return end_;
+}
+
+void SoundGraphGenerator::Reset() noexcept {
+    instance_->Reset();
+    blockRead_ = SoundGraphBlockFrames;
+    blockValid_ = SoundGraphBlockFrames;
+    generated_ = 0;
+    end_ = audio::NoGeneratorEndFrame;
+}
+
+} // namespace rocks::soundgraph
