@@ -15,7 +15,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       instanceIndices_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
       maxInstanceIndices_(desc.maxInstanceIndices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator),
-      shadowSettings_(desc.shadows), shadows_(allocator) {
+      shadowSettings_(desc.shadows), shadowAtlasMaxSize_(desc.shadows.atlasMaxSize),
+      shadows_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {

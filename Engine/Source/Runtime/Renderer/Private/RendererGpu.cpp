@@ -1,5 +1,6 @@
 #include <Renderer/RendererGpu.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/ConstantBuffer.h>
@@ -236,6 +237,11 @@ struct DrawBatch {
     uint32 instanceOffset = 0;
     uint32 instanceCount = 0;
     const MaterialDraw* material = nullptr;
+    // 그리기마다 다른 viewport·scissor·공유 상수 묶음(그림자 atlas 타일 — 26.6절)이다. null이면
+    // pass 값이다.
+    const graphics::Viewport* viewport = nullptr;
+    const graphics::ScissorRect* scissor = nullptr;
+    const SharedConstantBindings* bindings = nullptr;
 };
 
 // 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
@@ -295,6 +301,11 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
     commands.SetViewport(record.viewport);
     commands.SetScissor(record.scissor);
     for (const DrawBatch& draw : record.draws) {
+        if (draw.viewport != nullptr) {
+            commands.SetViewport(*draw.viewport);
+            commands.SetScissor(*draw.scissor);
+        }
+
         commands.SetPipeline(draw.pipeline);
         const MaterialDraw* material = draw.material;
         const SharedConstantSlotMap& slotMap =
@@ -302,7 +313,9 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         const ShaderResourceMap& resources =
             material != nullptr ? *material->resourceMap : *record.resourceMap;
         // 상수·자원 묶기가 실패한 그리기는 건너뛴다(틀린 값을 조용히 쓰지 않는다).
-        if (!record.bindings.Apply(commands, slotMap) ||
+        const SharedConstantBindings& bindings =
+            draw.bindings != nullptr ? *draw.bindings : record.bindings;
+        if (!bindings.Apply(commands, slotMap) ||
             !pass.SetParameters(resources, record.parameters) ||
             (material != nullptr && !BindMaterial(pass, *material))) {
             if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
@@ -1753,6 +1766,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // viewport에 caster를 그린다(view pass 앞 — base pass·Deferred 조명이 읽는다). 그림자 pass의
     // View 상수는 view 0이고 행렬도 view 0 카메라 기준 translated world다.
     GraphTexture shadowAtlas;
+    // 그림자 pass가 view 0 View 블록을 이미 채웠는가(PerFrame 블록을 한 프레임에 두 번 Commit하지
+    // 않는다)다.
+    bool viewZeroCommitted = false;
     const ShadowFrame& shadowFrame = renderer_->Shadows();
     bool anyShadow = false;
     for (const ShadowViewSetup& setup : shadowFrame.views) {
@@ -1785,6 +1801,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(!atlas ? atlas.Error() : ErrorCode::OutOfMemory);
         }
 
+        viewZeroCommitted = true;
         if (auto set = shadowViewBlock.Value()->SetStruct(views[0].constants); !set) {
             return set;
         }
@@ -1795,7 +1812,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         shadowAtlas = atlas.Value();
         const Vec3d camera = views[0].view.cameraLocation;
-        bool firstShadow = true;
+        // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다 viewport만
+        // 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을 붙인다.
+        GraphPassAccesses shadowAccesses(graph);
+        Array<DrawBatch> shadowDraws(*allocator_);
+        const Span<const InstanceBatch> batches = shadowFrame.batches.View();
         for (usize index = 0; index < shadowFrame.views.Size(); ++index) {
             const ShadowViewSetup& setup = shadowFrame.views[index];
             if (!setup.placed) {
@@ -1804,8 +1825,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             const ShadowViewBatches& range = shadowFrame.ranges[index];
             auto block = ShadowConstantBlock(buffers, index);
-            if (!block) {
-                return Result<void>::Failure(block.Error());
+            auto tileBindings = graph.Arena().TryNew<SharedConstantBindings>(*slots_);
+            auto tileViewport = graph.Arena().TryNew<graphics::Viewport>(graphics::Viewport{
+                static_cast<float>(setup.atlasX), static_cast<float>(setup.atlasY),
+                static_cast<float>(setup.tileResolution), static_cast<float>(setup.tileResolution),
+                0.0f, 1.0f});
+            auto tileScissor = graph.Arena().TryNew<graphics::ScissorRect>(graphics::ScissorRect{
+                setup.atlasX, setup.atlasY, setup.tileResolution, setup.tileResolution});
+            if (!block || !tileBindings || !tileViewport || !tileScissor) {
+                return Result<void>::Failure(!block ? block.Error() : ErrorCode::OutOfMemory);
             }
 
             ShadowDepthConstants constants;
@@ -1828,15 +1856,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return committed;
             }
 
-            SharedConstantBindings shadowBindings(*slots_);
-            if (!shadowBindings.Bind("View", shadowViewBlock.Value()) ||
-                !shadowBindings.Bind("Scene", buffers.sceneConstants.Get()) ||
-                !shadowBindings.Bind("ShadowDepth", block.Value())) {
+            SharedConstantBindings& tile = *tileBindings.Value();
+            if (!tile.Bind("View", shadowViewBlock.Value()) ||
+                !tile.Bind("Scene", buffers.sceneConstants.Get()) ||
+                !tile.Bind("ShadowDepth", block.Value())) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            GraphPassAccesses shadowAccesses(graph);
-            const Span<const InstanceBatch> batches = shadowFrame.batches.View();
             auto depthDraws =
                 recordDraws(MeshPass::ShadowDepth,
                             batches.Slice(range.depthOffset, range.depthCount), shadowAccesses);
@@ -1856,56 +1882,52 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 materialDraws = made.Value();
             }
 
-            auto combined = graph.Arena().TryNewArray<DrawBatch>(depthDraws.Value().Size() +
-                                                                 materialDraws.Size());
-            if (!combined) {
-                return Result<void>::Failure(combined.Error());
+            for (const Span<const DrawBatch> group : {depthDraws.Value(), materialDraws}) {
+                for (DrawBatch draw : group) {
+                    draw.viewport = tileViewport.Value();
+                    draw.scissor = tileScissor.Value();
+                    draw.bindings = tileBindings.Value();
+                    if (auto pushed = shadowDraws.TryPushBack(draw); !pushed) {
+                        return pushed;
+                    }
+                }
             }
+        }
 
-            usize count = 0;
-            for (const DrawBatch& draw : depthDraws.Value()) {
-                combined.Value()[count++] = draw;
-            }
+        auto combined = graph.Arena().TryNewArray<DrawBatch>(shadowDraws.Size());
+        if (!combined) {
+            return Result<void>::Failure(combined.Error());
+        }
 
-            for (const DrawBatch& draw : materialDraws) {
-                combined.Value()[count++] = draw;
-            }
+        for (usize index = 0; index < shadowDraws.Size(); ++index) {
+            combined.Value()[index] = shadowDraws[index];
+        }
 
-            GraphDepthTarget atlasTarget;
-            atlasTarget.texture = shadowAtlas;
-            if (firstShadow) {
-                atlasTarget.clearDepth = 1.0f;
-            } else {
-                atlasTarget.depthLoad = GraphLoadAction::Load;
-            }
-
-            shadowAccesses.DepthTarget(atlasTarget)
-                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-            const MeshPassRecord shadowRecord{
-                Span<const DrawBatch>(combined.Value().Data(), count),
-                shadowBindings,
-                shadowShaders_.slotMap,
-                shadowShaders_.resourceMap.Get(),
-                parameters,
-                graphics::Viewport{static_cast<float>(setup.atlasX),
-                                   static_cast<float>(setup.atlasY),
-                                   static_cast<float>(setup.tileResolution),
-                                   static_cast<float>(setup.tileResolution), 0.0f, 1.0f},
-                graphics::ScissorRect{setup.atlasX, setup.atlasY, setup.tileResolution,
-                                      setup.tileResolution},
-                shadowFailures.Value(),
-                "shadow depth pass"};
-            if (auto added = graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster,
-                                           GraphPassFlags::None, shadowAccesses,
-                                           [shadowRecord](GraphPassContext& pass) noexcept {
-                                               ExecuteMeshPass(pass, shadowRecord);
-                                           });
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            firstShadow = false;
+        GraphDepthTarget atlasTarget;
+        atlasTarget.texture = shadowAtlas;
+        atlasTarget.clearDepth = 1.0f;
+        shadowAccesses.DepthTarget(atlasTarget)
+            .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+        SharedConstantBindings passBindings(*slots_);
+        const MeshPassRecord shadowRecord{
+            Span<const DrawBatch>(combined.Value().Data(), shadowDraws.Size()),
+            passBindings,
+            shadowShaders_.slotMap,
+            shadowShaders_.resourceMap.Get(),
+            parameters,
+            graphics::Viewport{0.0f, 0.0f, static_cast<float>(shadowFrame.atlas.size),
+                               static_cast<float>(shadowFrame.atlas.size), 0.0f, 1.0f},
+            graphics::ScissorRect{0, 0, shadowFrame.atlas.size, shadowFrame.atlas.size},
+            shadowFailures.Value(),
+            "shadow depth pass"};
+        if (auto added = graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster,
+                                       GraphPassFlags::None, shadowAccesses,
+                                       [shadowRecord](GraphPassContext& pass) noexcept {
+                                           ExecuteMeshPass(pass, shadowRecord);
+                                       });
+            !added) {
+            return Result<void>::Failure(added.Error());
         }
     }
 
@@ -1916,12 +1938,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(viewBlock.Error());
         }
 
-        if (auto set = viewBlock.Value()->SetStruct(view.constants); !set) {
-            return set;
-        }
+        if (!(viewIndex == 0 && viewZeroCommitted)) {
+            if (auto set = viewBlock.Value()->SetStruct(view.constants); !set) {
+                return set;
+            }
 
-        if (auto committed = viewBlock.Value()->Commit(device); !committed) {
-            return committed;
+            if (auto committed = viewBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
         }
 
         SharedConstantBindings bindings(*slots_);

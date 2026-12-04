@@ -29,8 +29,11 @@ float ShadowDepthLinear(float3 translatedWorldPosition) {
 
 // 저장할 깊이다: 선형 깊이 + 상수 bias + slope·slope bias(UE ComputeDepthBiasDirectionalSpot).
 float ShadowDepthValue(float3 translatedWorldPosition) {
-    const float3 faceNormal = normalize(cross(ddx(translatedWorldPosition), ddy(translatedWorldPosition)));
-    const float NoL = abs(dot(faceNormal, shadowLightAxis.xyz));
+    // 이웃 화소 위치 차가 0이면(아주 큰 좌표·퇴화) 면 법선이 없다 — slope 상한을 쓴다.
+    const float3 faceCross = cross(ddx(translatedWorldPosition), ddy(translatedWorldPosition));
+    const float crossLengthSquared = dot(faceCross, faceCross);
+    const float NoL = crossLengthSquared > 0.0 ? abs(dot(faceCross, shadowLightAxis.xyz)) * rsqrt(crossLengthSquared)
+                                               : 0.0;
     const float maxSlope = shadowDepthBias.z;
     const float slope = clamp(NoL > 0.0 ? sqrt(saturate(1.0 - NoL * NoL)) / NoL : maxSlope, 0.0, maxSlope);
     return saturate(ShadowDepthLinear(translatedWorldPosition) + shadowDepthBias.x + slope * shadowDepthBias.y);

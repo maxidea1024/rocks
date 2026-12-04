@@ -65,8 +65,8 @@
 
 ### 26.6 그림자 depth pass(RS3b)
 
-- **그래프 위치**: 장면마다 light grid 직후, 첫 base pass(Forward+ base·GBuffer) 앞이다 — prepass 켬이면 prepass → light grid → 그림자 → velocity → base, 끔이면 light grid → 그림자 → base(깊이 씀) → velocity. atlas는 장면마다 한 번 지운다(1.0).
-- **엔진 타입**: `ShadowDepthPositionNormalVertex`(위치 + 법선 stream — slope bias가 정점 법선을 쓴다, UE PositionAndNormalOnly `SDR:645–649`)와 `ShadowDepthLinearPixel`(spot·point의 선형 깊이 + bias를 `SV_Depth`로 — UE `SDPS:81–85`). directional은 PS 없음(VS가 깊이를 쓴다).
+- **그래프 위치**: 장면마다 view pass들 앞에 그림자 pass 하나다(base pass·Deferred 조명보다 앞 — 의존만 맞으면 된다). atlas는 그 pass가 지운다(1.0).
+- **엔진 타입**: `ShadowDepthPositionOnlyVertex`·`ShadowDepthLinearPixel`(구현 세부(RS3b) — UE는 위치 + 법선 stream과 directional VS 깊이·null PS, Rocks 1차는 위치 전용 + 모든 종류 PS `SV_Depth`).
 - **머티리얼 pass 타입**: `ShadowDepthVertex`(WPO)·`ShadowDepthPixel`(마스크 clip, spot·point면 선형 깊이도) — `renderPaths` 0, 거르기 = 지원 머티리얼 ∧ (WPO 또는 마스크)(엔진 기본 머티리얼은 늘).
 - **깊이 식**(UE `SDVS:97–139`): NoL = |광원 z축·법선|, slope = clamp(√(1 − NoL²)/NoL, 0, maxSlope), bias = 상수 + slope·slopeBias. directional: VS가 선형 정규화 깊이 + bias를 쓰고 근평면 앞 정점은 근평면에 붙인다(pancaking — UE `bClampToNearPlane`, 깊이 clamp 능력과 무관). spot·point: PS가 `saturate((z − minZ)/(maxZ − minZ) + bias)`. 비교는 `LessEqual`·clear 1(9.2절 — UE 저장값과 같은 near 0 선형 깊이).
 - **상수**: 그림자 view 상수 블록 `ShadowDepthConstants`(translatedWorldToShadowClip·광원 z축·(bias, slopeBias, maxSlope, invMaxSubjectDepth)·(minZ, pancake 여부))를 그림자 view마다 하나.
@@ -75,7 +75,12 @@
   - 엔진 타입은 `ShadowDepthPositionOnlyVertex`·`ShadowDepthLinearPixel`(위 `PositionNormal` 이름을 바꿈 — 위치 전용 정점 입력, VS·PS 모두 정점 입력 축 메시 pass 타입, velocity와 같다)이고 원문은 `/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf`, 머티리얼 타입 원문은 `/Engine/Private/Shadow/ShadowDepthMaterial.rsf`, 공통 식은 `Shadow/ShadowDepthCommon.rsh`다. **slope bias의 법선은 PS가 화면 미분으로 구한 면 법선**이다(정점 법선을 읽으려면 위치 전용이 아닌 엔진 정점 입력 조합이 필요하다 — UE는 PositionAndNormalOnly 정점 법선. 평면에서 같고 곡면에서 면 단위로 다르다). 모든 종류가 PS에서 `SV_Depth` = saturate(선형 깊이 + bias + slope·slopeBias)를 쓰고, 머티리얼 PS는 VS 위치 varying으로 같은 값을 계산한다.
   - 그림자 view 상수는 공유 상수 slot `ShadowDepth`(`ShadowDepthConstants` — 타일 clip 행렬, 광원 축과 directional 표지, (bias, slope bias, slope 상한), local (near, 1/(far − near)))이고 그림자 view마다 블록 하나(장면 버퍼 `shadowConstants`)다. 메시 pass 파라미터 넷 + ShadowDepth가 그림자 타입의 레이아웃이다.
   - 머티리얼 묶음 판정(`MaterialBundlePasses`)은 그림자 머티리얼 타입 둘도 요구한다(WPO·마스크·엔진 기본). 머티리얼 GPU 자원에 `shadow` pass 셰이더를 연다.
-  - 그래프: 장면마다 view pass들 앞에 그림자 pass를 넣는다(첫 그림자 pass가 atlas 전체를 1로 지우고 뒤는 Load, 타일 viewport·scissor). 그림자 pass의 View 상수는 view 0이고 행렬도 view 0 카메라 기준 translated world다. atlas가 장치 2D 텍스처 한도(`textureSize2D`)를 넘으면 그림자 없이 Error 한 번이다. `RendererSceneOutput::shadowAtlas`로 내보낸다(장면의 view들이 같다). cull은 caster 묶음의 cull 그대로다(광원 기저가 카메라와 같은 손잡이 — X × Y = Z).
+  - **성능 편차(리뷰 반영)**: directional도 PS `SV_Depth`라 early-Z·HiZ가 없다(UE는 VS 깊이·null PS). MR1 측정 항목이고, **RS-T9(후속)**: 위치 + 법선 엔진 정점 입력 조합을 만들어 directional을 UE처럼 VS 깊이로 되돌린다.
+  - 머티리얼 그림자 pass의 머티리얼 문맥(View 상수)은 view 0이다 — 카메라 거리 WPO·Fresnel 마스크·화면 디더가 그림자에서 view 0 기준으로 평가된다(UE는 그림자 depth view를 따로 만든다 — RS-T9).
+  - 그림자 타입이 생겨 모든 쿠킹을 다시 해야 하고(묶음 판정이 요구한다), 마스크·WPO 머티리얼마다 셰이더 job이 둘 는다(셰이더 컴파일 시간 측정 대상).
+  - 그래프: 장면 그림자는 render pass 하나다(UE atlas 렌더처럼 한 번 열고 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을 붙인다 — `DrawBatch` viewport·scissor·bindings 칸). 그 pass가 atlas를 1로 지운다. view 0 View 블록은 그림자 pass가 채우면 view 루프가 다시 Commit하지 않는다.
+  - atlas 배치 상한은 min(`atlasMaxSize`, 장치 `textureSize2D`)다(`Renderer::SetShadowAtlasDeviceLimit` — 렌더 lane이 장치 값을 넘긴다, 넘치면 낮은 우선부터 강등). 그래도 넘는 결과(설정 오류)는 그림자 없이 Error 한 번이다.
+  - 그림자가 없을 때 `shadowAtlas`는 비어 있다 — RS3c가 표본할 때 1×1 clear-1 대체 텍스처를 묶는다. D32Float atlas 설정(`render.shadow.atlas_32bit`)은 후속이다. 그림자 pass의 View 상수는 view 0이고 행렬도 view 0 카메라 기준 translated world다. atlas가 장치 2D 텍스처 한도(`textureSize2D`)를 넘으면 그림자 없이 Error 한 번이다. `RendererSceneOutput::shadowAtlas`로 내보낸다(장면의 view들이 같다). cull은 caster 묶음의 cull 그대로다(광원 기저가 카메라와 같은 손잡이 — X × Y = Z).
 
 ### 26.7 그림자 표본(RS3c)
 
