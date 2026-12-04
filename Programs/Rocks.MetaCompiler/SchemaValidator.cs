@@ -71,7 +71,7 @@ internal static partial class SchemaValidator
     // base·참조 대상은 이 모듈 타입 → import 타입 순으로 정규 이름을 찾는다. 다른 모듈의 private 타입은
     // 쓸 수 없다(RMC2006). base·참조 대상은 클래스여야 하고, Enum·Struct 필드의 타입은 리플렉션 enum·struct여야
     // 한다. import 타입은 LinkImported로 이미 이어져 있다.
-    public static SchemaModel Validate(Dictionary<string, ClassModel> classes, IReadOnlyDictionary<string, ClassModel> imported)
+    public static SchemaModel Validate(Dictionary<string, ClassModel> classes, IReadOnlyDictionary<string, ClassModel> imported, bool engineModule = false)
     {
         string Resolve(string spelling, string owner, SourceSite site)
         {
@@ -1710,7 +1710,7 @@ internal static partial class SchemaValidator
         }
 
         // 편집 메타데이터 지정자의 형식별 규칙(Docs/Design/EditorMetadata 4.1절 — 상속 필드까지 모은 뒤에 본다: DisplayAfter).
-        ValidateEditorFields(classes, Find, name => classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name));
+        ValidateEditorFields(classes, Find, name => classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name), engineModule);
         return new(classes, ordered, imported);
     }
 

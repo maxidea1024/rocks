@@ -1494,7 +1494,7 @@ internal static partial class CppEmitter
             Body("static const SettingsFieldSchema settingsFields[] = {");
             foreach (FieldModel field in fields)
             {
-                Body(Guard(field, $"{{{GuidValue(field.Id)}, {field.Spec.SettingsFlags}u, {View(field.Spec.ConsoleName)}}},"));
+                Body(Guard(field, $"{{{GuidValue(field.Id)}, {field.Spec.SettingsFlags}u, {View(field.Spec.ConsoleName)}, {View(field.Spec.Editor.Help)}}},"));
             }
 
             Body("};");
@@ -2160,7 +2160,18 @@ internal static partial class CppEmitter
         }
 
         Body("};");
-        Body($"static const EnumSchema schema{{Id(), {View(type.Name)}, ValueKind::{type.Underlying}, {(type.FlagsEnum ? 1 : 0)}u, Span<const EnumeratorSchema>(values, {type.Enumerators.Count}), {View(type.ToolPrefix)}}};");
+        // 열거자 도움말이 있으면 편집 메타데이터 블록(EnumEditorMeta — 편집 데이터 조합에만)을 낸다(Docs/Design/EditorMetadata 2.8절).
+        string editor = "nullptr";
+        if (type.Enumerators.Any(value => value.Help.Length != 0))
+        {
+            Body($"#if {EditorDataCondition}");
+            Body("static const Span<const char> rocksEnumeratorHelp[] = {" + string.Join(", ", type.Enumerators.Select(value => View(value.Help))) + "};");
+            Body($"static const EnumEditorMeta rocksEnumEditor{{{{}}, {{}}, {{}}, Span<const Span<const char>>(rocksEnumeratorHelp, {type.Enumerators.Count})}};");
+            Body("#endif");
+            editor = "ROCKS_EDITOR_META(&rocksEnumEditor)";
+        }
+
+        Body($"static const EnumSchema schema{{Id(), {View(type.Name)}, ValueKind::{type.Underlying}, {(type.FlagsEnum ? 1 : 0)}u, Span<const EnumeratorSchema>(values, {type.Enumerators.Count}), {View(type.ToolPrefix)}, {editor}}};");
         Body("return schema;");
         Body("}");
         // TypeRegistry 없이도(staged 쓰기·복원) 같은 규칙으로 값을 검증한다(IsDeclaredEnumValue와 같다).

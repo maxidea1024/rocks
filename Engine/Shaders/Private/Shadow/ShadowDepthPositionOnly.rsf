@@ -1,0 +1,26 @@
+// 위치 전용 그림자 depth다(엔진 타입 ShadowDepthPositionOnlyVertex·ShadowDepthLinearPixel — Docs/Design/
+// Renderer 26.6절 RS3b). WPO·마스크를 쓰지 않는 caster section을 그린다. VS는 그림자 clip(directional
+// pancaking), PS는 선형 깊이 + bias를 SV_Depth로 쓴다(UE ShadowDepthPixelShader.usf — Rocks는 모든 종류).
+
+#define VERTEX_INPUT_POSITION_ONLY 1
+#define VERTEX_INPUT_MATERIAL_PASS 0
+#include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+
+struct ShadowDepthPositionVaryings {
+    precise float4 position : SV_Position;
+    float3 translatedWorldPosition : TEXCOORD0;
+};
+
+ShadowDepthPositionVaryings ShadowDepthPositionOnlyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GpuSceneInstanceIndex(instanceId));
+    const float3 translated = GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input));
+    ShadowDepthPositionVaryings varyings;
+    varyings.position = ShadowDepthClipPosition(translated);
+    varyings.translatedWorldPosition = translated;
+    return varyings;
+}
+
+float ShadowDepthLinearPixel(ShadowDepthPositionVaryings varyings) : SV_Depth {
+    return ShadowDepthValue(varyings.translatedWorldPosition);
+}

@@ -69,6 +69,10 @@ internal sealed class CompilerOptions
     // 같은 것을 확인한다 — 같은 문서 2.7절). 두 앞단 비교(shadow)는 빌드가 같은 모듈을 두 앞단으로 돌려 출력을 대조한다.
     public MetaFrontEnd FrontEnd { get; init; } = MetaFrontEnd.Clang;
 
+    // 엔진 저장소 모듈(Core·Engine·엔진 플러그인, 시험 fixture 제외)인지다(--module-kind engine — Docs/Design/EditorMetadata 1.6절).
+    // 엔진 모듈의 Inspector 노출 필드는 Category가 있어야 한다(RMC3403). 빌드가 모듈 폴더로 정해 넘기고, 없으면 거짓이다.
+    public bool EngineModule { get; init; }
+
     public List<string> Imports { get; } = [];
 
     public List<string> IncludeDirectories { get; } = [];
@@ -169,7 +173,7 @@ internal sealed class CompilerOptions
             string key = equals < 0 ? argument : argument[..equals];
             if (key is not ("--module" or "--input" or "--include" or "--private" or "--output-root" or "--descriptor" or "--binding-schema" or "--import" or
                 "--compiler" or "--include-dir" or "--clang-arg" or "--identity-manifest" or "--identity-inventory" or "--jobs" or "--definitions-header" or
-                "--dependency-record" or "--phase-report" or "--frontend-dump" or "--frontend"))
+                "--dependency-record" or "--phase-report" or "--frontend-dump" or "--frontend" or "--module-kind"))
             {
                 throw new MetadataException($"unknown option {key}", "RMC1000", "Use --module, paired --input/--include, --output-root, --descriptor and documented optional arguments.");
             }
@@ -220,6 +224,11 @@ internal sealed class CompilerOptions
             {
                 throw new MetadataException($"required option missing: {key}", "RMC1000", "Supply --module, --output-root and --descriptor.");
             }
+        }
+
+        if (single.TryGetValue("--module-kind", out string? moduleKind) && moduleKind is not ("engine" or "other"))
+        {
+            throw new MetadataException("invalid --module-kind " + moduleKind, "RMC1000", "Use --module-kind engine or other.");
         }
 
         string module = single["--module"];
@@ -397,6 +406,7 @@ internal sealed class CompilerOptions
 
         CompilerOptions options = new()
         {
+            EngineModule = single.TryGetValue("--module-kind", out string? kind) && kind == "engine",
             FrontEnd = frontEnd,
             DefinitionsHeader = definitionsHeader,
             DependencyRecord = single.TryGetValue("--dependency-record", out string? recordText) ? Path.GetFullPath(recordText) : null,

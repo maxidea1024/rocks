@@ -144,6 +144,15 @@ public:
         }
     }
 
+    // 그림자 atlas 한 변의 장치 상한(장치 textureSize2D — 26.4절)을 바꾼다. 배치 상한은
+    // min(RendererDesc::shadows.atlasMaxSize, 이 값)이다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetShadowAtlasDeviceLimit(uint32 limit) noexcept {
+        if (limit != 0) {
+            shadowSettings_.atlasMaxSize =
+                limit < shadowAtlasMaxSize_ ? limit : shadowAtlasMaxSize_;
+        }
+    }
+
     // 장면을 버린다(인스턴스를 지우고 메시 사용자 수를 내린다, 그 장면의 ViewHistory도 버린다).
     // 없으면 NotFound다.
     Result<void> RemoveScene(RenderSceneId id) noexcept;
@@ -286,6 +295,8 @@ private:
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
     bool directionalCapLogged_ = false;
     ShadowSettings shadowSettings_;
+    // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
+    uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
     // 그림자 생략·강등 수가 바뀔 때 Warning 한 번이다(26.4절 — 직전 값).
     uint32 lastShadowDemoted_ = 0;
