@@ -1,5 +1,6 @@
 #include "TextureSceneSelfTest.h"
 
+#include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
@@ -26,8 +27,6 @@ namespace {
 
 using namespace rocks;
 
-// 시험 콘텐츠 프로젝트의 엔진 디렉터리 기준 상대 경로와 쿠킹 루트 아래 경로다.
-constexpr char TestContentFromEngine[] = "/../Programs/Sandbox/TestContent/Saved/Cooked/";
 // 엔진 프레임 상한이다(준비 gate가 먼저 끝낸다 — 넘으면 실패).
 constexpr uint64 MaxCookedFrames = 4096;
 constexpr double FrameSeconds = 1.0 / 60.0;
@@ -44,34 +43,6 @@ void CookedCheck(bool condition, const char* device, const char* what) noexcept 
         ++cookedFailures;
         printf("  [FAIL] %s cooked textures: %s\n", device, what);
     }
-}
-
-// 쿠킹 루트(<엔진>/../Programs/Sandbox/TestContent/Saved/Cooked/<프로필>)를 찾는다. 매니페스트가
-// 없으면 false다.
-bool FindTestContentCook(String& root) noexcept {
-    char engine[MaxPathBytes];
-    auto found = FindEngineDirectory(Span<char>(engine));
-    if (!found) {
-        return false;
-    }
-
-    root.Clear();
-    if (!root.TryAppend(StringView(engine, found.Value())) ||
-        !root.TryAppend(TestContentFromEngine) ||
-        !root.TryAppend(ResolveRuntimeProfile(StringView()))) {
-        return false;
-    }
-
-    String manifest(root.GetAllocator());
-    if (!manifest.TryAppend(root.View()) || !manifest.TryAppend("/") ||
-        !manifest.TryAppend(CookedManifestFileName)) {
-        return false;
-    }
-
-    bool exists = false;
-    return platform::PhysicalFileSystem().FileExists(manifest.CStr(), manifest.View().ByteCount(),
-                                                     exists) &&
-           exists;
 }
 
 // 텍스처 하나의 표시 프레임 둘이다: mip 0(capture 자리 = 요청 번호)과 가장 작은 mip(자리 = 요청 수

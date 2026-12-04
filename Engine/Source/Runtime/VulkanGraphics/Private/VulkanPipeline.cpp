@@ -679,7 +679,9 @@ Result<PipelineHandle> VulkanDevice::CreatePipeline(const PipelineDesc& desc) no
     const DeviceShaderCode* vertex = nullptr;
     const DeviceShaderCode* pixel = nullptr;
     PipelineSlots slots;
-    if (!FindPipelineShaders(shaders_, desc, vertex, pixel, error)) {
+    if (!FindPipelineShaders(shaders_, desc,
+                             shader::ShaderStageLinkRuleFor(shader::ShaderBackend::Vulkan), vertex,
+                             pixel, error)) {
         auto failed = Reject(error);
         return Result<PipelineHandle>::Failure(failed.Error());
     }
