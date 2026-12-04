@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 73(초안) | 2026-12-04 | 12.9절 MS6c 함수 인스턴스 override 설계(UE 교차 검증 반영 — 호출 스택 조회·FI 기준 상대 callPath 키·출처는 FI id만·static 편차·공유 파라미터 충돌 편차·KeepChangedStatics 정정), 12.8절 기본값 해석 문구 |
 | 72(초안) | 2026-12-04 | 12.9절 MS6b3 로드 확장(`MaterialInstanceResolution` — 가장 가까운 변형 주인의 표·artifact), 12.6절 6항 |
 | 71(초안) | 2026-12-04 | 12.9절 MS6b2 구현(변형 인스턴스 쿠킹 — `staticPermutation`, 빈 Record, 변형은 늘 자기 집합, 정점 입력은 변형 아래 유도), 12.4·12.6·12.8절 정리 |
 | 70(초안) | 2026-12-04 | 12.9절 MS6b1 구현 `IsMaterialStaticVariant`(부모 사슬 대비 변형 판정) |
