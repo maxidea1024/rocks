@@ -58,7 +58,7 @@
 
 - 그림자 view마다 판정이다. caster는 `RenderInstanceCastShadow`·`RenderInstanceVisible` 인스턴스이고 그 후보 행 목록은 프레임마다 한 번 모은다. point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. **RS-T8(후속)**: 공간 색인(LooseOctree)·view 컬링 경로를 쓰는 판정(지금은 그림자 view × 후보 행 — 100만 인스턴스 규모에 필요), UE `r.Shadow.RadiusThreshold`(0.01) 작은 caster 생략, view별 fade alpha.
 - directional 단: 단 구를 광원 쪽으로 무한히 늘린 원기둥(sweep)과 인스턴스 bounds 구의 교차. spot: 원뿔 frustum, point: 반경 구 → 면 frustum으로 다시 거른다.
-- 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 VS가 필요한 조건은 WPO, PS가 필요한 조건은 마스크(UE `SDR:625–633`, `MaterialShared.cpp:4886–4895` — **PDO는 쓰지 않는다**, 카메라 기준 PDO는 광원 view에 뜻이 없다).
+- 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 그림자 셰이더 선택 조건은 UE와 같다(`SDR:2190–2193` — 위치를 바꾸는 머티리얼 `MaterialModifiesMeshPosition` = WPO·PDO(`HLSLMaterialTranslator.cpp:1730`, displacement·first person 출력은 traits에 아직 없다) 또는 모든 화소를 쓰지 않는 머티리얼 = 마스크 — 머티리얼 세션 확인 반영, 개정 66). 그림자 depth 값에 PDO는 적용하지 않는다(UE `ShadowDepthPixelShader.usf`도 적용하지 않는다 — 카메라 기준 PDO는 광원 view에 뜻이 없다).
 - CPU 참조 시험: 무작위 인스턴스·광원에서 판정 결과 ⊇ 볼륨-구 엄격 교차(빠진 caster 0).
 
 - **구현 세부(RS3a 2차)**: `MeshPass`에 `ShadowDepth`(4)·`ShadowMaterial`(5)를 더하고(MeshPassCount 6) 장면 그리기 항목 키는 Draw section마다 그림자 키 하나를 늘 만든다(머티리얼 그림자 판정 `ShadowDepthMaterialNeeded` = WPO ∨ 마스크 — 플래그와 무관해 키 캐시가 플래그 변경에 다시 만들 필요가 없다). caster 판정이 `RenderInstanceCastShadow`·`RenderInstanceVisible` 행만 넣는다. `Renderer::ApplyFrame`이 view 결과 뒤에 장면 그림자 프레임(`Renderer::Shadows()` — `ShadowFrame`: 우선순위 순 그림자 view, 그림자 view별 묶음 범위, atlas 통계, directional·local 계수)을 만든다(`RendererShadows.cpp`). 그림자 묶음의 인스턴스 번호도 `InstanceIndices` 안이다. 설정은 `RendererDesc::shadows`(`ShadowSettings`), 생략·강등·계수는 값이 바뀔 때 Warning 한 번이다. atlas 한 변의 장치 한도 clamp는 RS3b(GPU 쪽)다.
