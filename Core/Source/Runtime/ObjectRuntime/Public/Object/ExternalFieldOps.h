@@ -130,4 +130,33 @@ ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedValue(PathCursor& cursor, vo
 ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedOptional(PathCursor& cursor,
                                                              void* value) noexcept;
 
+// ---- 형식 지움 struct 상자(Docs/Design/ExternalFieldStorage.ko.md XF-D16) ----
+
+// struct 레코드(structType — TypeKind::Struct lease)의 RuntimeStructOps로 상자 값 연산 out을
+// 채운다(크기·정렬·native 키·생성·소멸·복사·교환·validateTree). out의 포인터는 그 레코드를
+// 가리키므로 호출자는 lease를 out보다 오래 쥔다.
+ROCKS_OBJECTRUNTIME_API void StructValueOps(const TypeLease& structType,
+                                            RuntimeValueOps& out) noexcept;
+
+// 상자가 그 struct의 C++ 값인 함수표다(C++ 형식 없이 런타임 TypeId로만 아는 엔진 struct). slot은
+// 호출자가 소유한다({&StructValueOps로 채운 값 연산, read·write null} — aggregate라 값 변환이
+// 없다). codec은 지금 위치 프레임의 struct view(필드 스키마)와 상자 native 키를 대조한 뒤
+// EncodeStructRecord·DecodeStructField(생성 codec과 같다), 경로 진입은 PathEnterErasedStruct다.
+// host는 context·load·prepareStore·commitStore·discardStore만 채우고 함수표 valueNativeType에 그
+// struct 레코드의 native 키를 둔다(일반 struct 대조를 그대로 지난다).
+//
+// 사용 예:
+//   detail::StructValueOps(structLease, record.valueOps);
+//   record.slot = RuntimeParameterOps{&record.valueOps};
+//   RuntimeExternalFieldOps ops = detail::MakeErasedStructExternalFieldOps(record.slot);
+//   ops.context = &record;   // load·prepareStore·commitStore·discardStore를 채운다
+ROCKS_OBJECTRUNTIME_API RuntimeExternalFieldOps
+MakeErasedStructExternalFieldOps(const RuntimeParameterOps& slot) noexcept;
+
+// 형식 지움 struct 상자의 경로 진입이다(첫 단계는 상자에 담은 필드 자신): 끝이 아니면 대상 struct로
+// 내려가 멤버 thunk를 부르고, 끝 단계 통째 읽기·쓰기는 AggregateValue, 끝 단계 Detach·Attach는
+// 분리 상자 루트의 값 연산으로 한다.
+ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedStruct(PathCursor& cursor,
+                                                           void* value) noexcept;
+
 } // namespace rocks::detail

@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 11 · 상태: XF1–XF5 구현, XF6 설계
+기준일: 2026-12-02 · 개정 12 · 상태: XF1–XF6 구현
 
 ## 개정 이력
 
+- 개정 12(2026-12-04): XF6 구현(14절).
 - 개정 11(2026-12-04): XF6 설계(13절 — XF-D16 형식 지움 struct 상자: 런타임 TypeId로만 아는 엔진 struct 객체 밖 필드, ScriptRuntime EI2f8c; 리뷰 반영: struct 루트 ReadOnly 허용, 끝 단계 Detach·Attach는 루트 상자 값 연산).
 - 개정 10(2026-12-04): XF5 구현(12절).
 - 개정 9(2026-12-04): XF5 설계(11절 — XF-D15 형식 지움 단일 값 상자: C++ 형식 없이 런타임 TypeId로만 아는 enum·Optional<enum> 객체 밖 필드, ScriptRuntime EI2f8b; 리뷰 반영: 형식 지움 경로 진입, 교환·생성의 할당 없음, wire·진단 동일성 시험).
@@ -265,3 +266,9 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **struct 루트의 ReadOnly 허용(리뷰 반영):** host가 저장된 값을 상자로 복원하는 쓰기(ScriptRuntime f8c load — 사용자 편집이 아니다)는 ReadOnly 멤버도 써야 한다. `PathTarget::AcceptingReadOnlyWrites()`(struct 값 시작 위치 `Value(lease, view, …)`에만 — 분리 상자의 `AcceptReadOnlyWrites`와 같은 의미)를 두고 `PathCursor::AcceptsReadOnlyWrites`가 그 표지도 본다.
 - **대상 밖:** Optional<struct>·struct 배열·Map 값 struct(형식 지움 컨테이너·Optional 상자)는 다음 단계(ScriptRuntime f8c2·f8d)다.
 - **시험(Core — 가짜 host):** 형식 지움 struct 필드(C++ fixture struct를 대상 레코드로) 등록, 멤버 경로 읽기·쓰기(상자 진입 — 중첩 struct·문자열 멤버), 분리 상자 위 멤버 경로, 그래프 왕복과 같은 struct의 생성 필드와 wire 대조, 클래스 기본값 레코드, encode의 struct view 어긋남 TypeMismatch.
+
+## 14. 구현(XF6)
+
+- `ErasedExternalValue.cpp`: `StructValueOps`(RuntimeStructOps → RuntimeValueOps), `MakeErasedStructExternalFieldOps`, codec(프레임 struct view와 상자 native 대조 → `EncodeStructRecord`·`DecodeStructField`), 진입 `PathEnterErasedStruct`(끝이 아니면 `CheckStruct(TargetStructNative())` → `Descend`, 끝 통째 읽기·쓰기 AggregateValue, 끝 Detach·Attach는 `RootBoxValueOps()`).
+- `PathTarget::AcceptingReadOnlyWrites`·`AcceptsReadOnlyWrites`(struct 루트만), `PathCursor::AcceptsReadOnlyWrites`가 그 표지도 본다, `PathCursor::TargetStructNative`·`RootBoxValueOps`.
+- 시험: `ErasedExternalField_StructPathsAndGraph`(가짜 host — 값 연산으로만 상자를 채운다, 중첩 멤버 경로, ReadOnly 멤버 경로 쓰기 거부, struct 루트 ReadOnly 허용 쓰기, 분리 상자 멤버 경로, 그래프 왕복, 레코드), ScriptRuntime `StructFields`(실제 host). 남은 시험: 분리 상자 루트에서 같은 필드 통째 재분리, encode 프레임 struct view 어긋남 TypeMismatch, 레코드 Unregister가 값 연산 lease로 막힘.

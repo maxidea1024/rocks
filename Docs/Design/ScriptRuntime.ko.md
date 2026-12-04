@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 46 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b 구현(EI2f8c–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 47 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c 구현(EI2f8c2·f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 47(2026-12-04): EI2f8c 구현(12절).
 - 개정 46(2026-12-04): EI2f8c 설계(12절 — 엔진 struct 스크립트 필드, ExternalFieldStorage XF6 위; `S?`는 f8c2; 리뷰 반영: 배치 밖 멤버 struct 거부, load의 ReadOnly 멤버 복원, 모양 어긋남 필드 로그).
 - 개정 45(2026-12-04): EI2f8b 구현(12절).
 - 개정 44(2026-12-04): EI2f8b 설계(12절 — 엔진 enum·enum? 스크립트 필드, ExternalFieldStorage XF5 형식 지움 상자 위; 리뷰 반영: Hidden 값 로드 실패 결정, Flags enum 거부, Sparks enum 판정, 수 필드 targetId 거부 시험).
@@ -442,3 +443,10 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - ScriptHost 공개 진입(ScriptClasses가 쓴다): 상자 대상의 `StructValueFromBuffer`(쓰기)·`StructBufferFromValue`(만들기) — 내부는 위 함수들.
   - 시험: 엔진 struct `S` 스크립트 필드 등록(형식·대상), 캡처 기본값(멤버 경로 읽기 — 중첩 struct·문자열·Optional 멤버), 엔진 멤버 쓰기 → VM 읽기, VM 쓰기 → Flush → 엔진 읽기, 분리 상자 멤버 경로, 그래프 왕복, 레코드 대조, 거부(문자열 표기의 대상, 강한 참조 struct, Sparks struct f8e 문구), 상속.
   - **f8c2(다음):** `S?`(Buf 1 null = 없음) — 형식 지움 Optional<struct> 상자(Core)가 먼저다.
+- **EI2f8c 구현(개정 47):**
+  - ScriptClasses.cpp: 등록의 struct 분기(Buf 1 + `targetId` — 문자열 표기 InvalidArgument, 엔진 struct 아님이면 같은 모듈 TYPE struct 이름 Unsupported(f8e)·그 밖 NotFound, `S?` Unsupported(f8c2), 강한 참조 Unsupported, 배치 밖 멤버 Unsupported), `LoadStruct`(상자 대상 `AcceptingReadOnlyWrites` 위 `WriteStructValue` — null 버퍼는 기본 값), `PrepareStruct`(`StructBufferOf` → 예산 검사 → Buf 준비), `StructOps`, `ScriptFieldRecord`의 struct lease·값 연산·칸·배치. `IsModuleType`(enum·struct 공용).
+  - ScriptHost: `StructLayoutIndex` public, `LayoutCoversAllMembers`(배치 `complete` + 중첩 재귀), `StructBufferOf`·`WriteStructValue`(공개 진입), `WriteStructMembers`는 대상이 ReadOnly를 허용하면 ReadOnly 멤버도 쓴다.
+  - 컴파일러: struct 필드(`S`·`S?` — Buf 1)의 `targetId`, Sparks struct 필드의 struct는 TYPE 표에 늘 싣는다. verifier: `targetId`를 Buf 1 slot에도.
+  - 시험: ScriptFieldTypeTests `StructFields`(등록 형식, 캡처 멤버 읽기 — 중첩·문자열 기본값·ReadOnly 캡처 복원, 엔진 멤버 쓰기 → VM, ReadOnly 멤버 엔진 쓰기 거부·값 유지, VM의 ReadOnly 멤버 쓰기 → 엔진 읽기, 분리 상자 중첩 멤버 경로, 그래프 왕복, 상속, 배치 밖 멤버(Name) struct 거부), SparksStableIdTests(수학 필드 targetId 거부로 바꿈).
+  - 리뷰 반영: EditorOnly 멤버(스키마 `editorOnlyFieldIds` 또는 flag)가 있는 struct도 배치가 완전하지 않은 것으로 거부한다(에디터 데이터 빌드에만 있는 멤버라 빌드마다 판정·스크립트 필드 집합이 갈리지 않게 — XF-D5 EditorOnly 규칙과 같은 취지).
+  - 남은 시험: 강한 참조 struct 거부 문구, 약한 참조 멤버 struct, struct 검증 hook(validateTree) 거부의 값 유지, 예산 초과 CapacityExceeded, Sparks struct f8e 문구, 중첩 struct 안에만 배치 밖 멤버, EditorOnly 멤버 struct 거부, NeedsInit null 버퍼 load.
