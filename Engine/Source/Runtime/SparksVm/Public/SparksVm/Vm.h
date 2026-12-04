@@ -108,6 +108,29 @@ enum class VmLogLevel : uint8 {
 
 ROCKS_SPARKSVM_API const char* VmLogLevelName(VmLogLevel level) noexcept;
 
+// Sparks `Error` case다(SL 03.08 표준 API — 엔진 닫힌 enum, case는 끝에만 더한다).
+enum class VmScriptError : uint64 {
+    NotFound,
+    InvalidArgument,
+    LoadFailed,
+    SpawnFailed,
+    NotAuthority,
+    AlreadyTraveling,
+    ModuleUnloading,
+    Unsupported,
+    Busy,
+    Failed
+};
+
+// Result의 실패 코드다(`Error` case + 1 — 0은 성공, VM `ERR`·`TRY`·`ENDEXEC`와 같은 규칙).
+constexpr uint64 VmErrorResultCode(uint64 errorCase) noexcept {
+    return errorCase + 1;
+}
+
+constexpr uint64 VmErrorResultCode(VmScriptError error) noexcept {
+    return VmErrorResultCode(static_cast<uint64>(error));
+}
+
 struct VmCallResult {
     VmOutcome outcome = VmOutcome::Returned;
     VmFault fault;        // Faulted일 때
@@ -176,6 +199,14 @@ public:
     // 정규형은 Call의 Scalar 인자와 같은 호출자 책임이다.
     Result<VmBuffer*> NewContainer(VmBufferKind kind, uint32 marker,
                                    Span<const uint64> elements) noexcept;
+
+    // host의 Buf Result 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime
+    // 12절). code는 0이면 성공(values가 값 slot — valueBank의 묶음), 아니면 VmErrorResultCode의
+    // 실패이고 그때 values는 비어야 한다(VM `OK`·`ERR`와 같은 배치). Buf 값 slot의 버퍼 참조는 늘
+    // 넘겨받는다 (실패해도 놓는다 — 호출자는 다시 쥐지 않는다). ledger가 세고 예산은 보지
+    // 않는다(host 입력이다). 실패: bank가 범위 밖이거나 값 slot이 31을 넘거나 실패 코드에 값이
+    // 있으면 InvalidArgument, 할당 실패는 OutOfMemory.
+    Result<VmBuffer*> NewResult(uint64 code, uint8 valueBank, Span<const uint64> values) noexcept;
 
     // 참조 하나를 더한다(host가 버퍼를 보관할 때 — 6.2절). null이면 아무것도 하지 않는다.
     void Retain(VmBuffer* buffer) noexcept {

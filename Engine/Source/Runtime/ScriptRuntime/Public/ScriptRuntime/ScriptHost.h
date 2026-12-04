@@ -102,6 +102,10 @@ public:
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
 
+    // error가 Result 함수 실패 분류(12절 EI2f1 — VM 실패·계약 위반·`Error` case 표)에 있는지다(새
+    // ErrorCode를 표에 빠뜨리지 않게 시험이 전 범위를 본다).
+    static bool KnowsErrorCode(ErrorCode error) noexcept;
+
     // 지금까지 묶은 수다. 실패한 모듈 추가가 그 모듈의 묶음을 되돌린다(TruncateBindings).
     usize BindingCount() const noexcept {
         return bindings_.Size();
@@ -158,8 +162,18 @@ private:
     // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
+    // Scalar 값 형식 value의 VM slot이다(실수는 f64 비트, enum은 case 번호). 대응하는 case가 없는
+    // enum 값이면 거짓이다.
+    bool ScalarOf(const ValueType& type, const FieldValue& value, uint64& slot) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+    // Result 반환의 결과를 창에 쓴다(12절 EI2f1 — code 0 성공(value가 값, null이면 0 값), 아니면
+    // `Error` case + 1).
+    sparks::VmFaultKind WriteOutcome(sparks::VmHostCall& call, const ValueType& type, uint64 code,
+                                     const FieldValue* value) noexcept;
+    // 엔진 함수의 실패 코드를 Sparks `Error` case + 1로 바꾼다(같은 이름이 없으면 InvalidArgument와
+    // 원인 경고).
+    uint64 ErrorCaseCode(const Binding& binding, ErrorCode error) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은

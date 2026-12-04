@@ -3954,6 +3954,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ResultTarget::hits",
+      "id": "58c53750e5ab40ed9bab3d0e90a199c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::SceneFixture::relative",
       "id": "3df48c7fcbdc4a1ab6cd18440b28898b",
       "aliases": [],
@@ -4873,6 +4880,48 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::NotifyWidget::Total",
       "id": "0efa1158e3584580906eafe14d25a975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Check",
+      "id": "fdb77d6de6b94ef1b1c08a2aa45876c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Describe",
+      "id": "7285f9d1ed3e4500be6bad014fed99af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Half",
+      "id": "5e7ba0089c444cb0a1d2f5900ac74d13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Mode",
+      "id": "3111dd54e4ca4f7ba95517c95135bbd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Scale",
+      "id": "86e8e1856dfb4f2db2176285ee75d668",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Touch",
+      "id": "975cb4c42a02498689648fc5d32046ba",
       "aliases": [],
       "retired": false
     },
@@ -6352,6 +6401,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::RefMapTarget",
       "id": "6220af7fde0f48ee9383a9dfc79c240c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ResultTarget",
+      "id": "bff5416d979045bd966850ab26514042",
       "aliases": [],
       "retired": false
     },

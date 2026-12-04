@@ -1,6 +1,9 @@
 #include "EditorFrameworkModule.h"
 
+#include "Shell/ShellContent.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
@@ -8,12 +11,15 @@
 #include <D3D11Graphics/D3D11Device.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
+#include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockWindowController.h>
+#include <ToolFontSet/ToolFontSet.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Rendering/EngineUiImages.h>
 #include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
+#include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
 namespace rocks::editor {
@@ -35,16 +41,71 @@ enum class ShellExit : int32 {
     LaneFailed = 4,
     WindowFailed = 5,
     LoopFailed = 6,
-    Unsupported = 7
+    Unsupported = 7,
+    FontsFailed = 8,
+    SelfTestFailed = 9
 };
 
 int32 ExitCode(ShellExit exit) noexcept {
     return static_cast<int32>(exit);
 }
 
-// 주 창을 만들고 셸 루프를 돈다(렌더러가 살아 있는 범위 — 16.3절).
-int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer) noexcept {
+// self-test 구조 검사다(16.6절 — 픽셀 표본은 ST3d): 메뉴 수, 기본 패널 둘이 열림, 독 영역이 상태
+// 표시줄 위에 있고 둘 다 크기가 있다.
+bool CheckShellStructure(const ShellContent& content, const ui::MenuBar* menu) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorFramework, "Shell self-test check failed: {Check}", what);
+            passed = false;
+        }
+    };
+    expect(menu != nullptr && menu->MenuCount() == ShellMenuCount, "main menu has the fixed menus");
+    expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(PartsPanelId),
+           "the default panels are open");
+    // 배치 오차를 받아 주는 거리(창 픽셀)다.
+    constexpr float LayoutTolerance = 0.5f;
+    auto area = content.area->GetGeometry().WindowBounds();
+    auto status = content.statusBar->GetGeometry().WindowBounds();
+    expect(area && area.Value().max.x > area.Value().min.x &&
+               area.Value().max.y > area.Value().min.y,
+           "the dock area has a size");
+    expect(status && status.Value().max.x > status.Value().min.x &&
+               status.Value().max.y > status.Value().min.y,
+           "the status bar has a size");
+    expect(area && status && area.Value().max.y <= status.Value().min.y + LayoutTolerance,
+           "the status bar is below the dock area");
+    return passed;
+}
+
+// 글자 레이블을 셸 글꼴로 셰이핑해 만드는 함수다(제목·메뉴·탭·패널 — 셰이핑 실패는 원인을
+// 남긴다). Delegate는 복사되지 않으므로 쓰는 곳마다 새로 만든다.
+PanelLabelFactory MakeLabelFactory(Allocator& allocator, ui::FontText& font) noexcept {
+    ui::FontText* shaper = &font;
+    Allocator* labels = &allocator;
+    return PanelLabelFactory::CreateLambda(
+        [labels, shaper](StringView text,
+                         const ui::FontStyle& style) noexcept -> Result<SharedPtr<ui::TextLabel>> {
+            auto label = SharedPtr<ui::TextLabel>::TryMake(*labels, *labels);
+            if (!label) {
+                return label;
+            }
+
+            if (auto shaped = shaper->SetText(*label.Value(), text, style); !shaped) {
+                Log::Error(LogEditorFramework, "Shell text could not be shaped ({Error}): {Text}",
+                           ErrorCodeName(shaped.Error()), text);
+                return Result<SharedPtr<ui::TextLabel>>::Failure(shaped.Error());
+            }
+
+            return label;
+        });
+}
+
+// 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
+int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
+                 ui::FontText& font) noexcept {
     Allocator& allocator = *args.allocator;
+    const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
     ui::VectorImageAtlas icons(allocator, renderer);
     // 창 테두리·독·도구 부품이 엔진 공용 그림을 쓴다.
     if (auto registered = ui::RegisterEngineUiImages(icons); !registered) {
@@ -53,8 +114,34 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer) noexcept
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    ui::UiWindowSet windows(allocator, renderer, {}, icons, {});
+    auto content = BuildShellContent(allocator, makeLabel);
+    if (!content) {
+        Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
+                   ErrorCodeName(content.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 등록부는 창 집합보다 먼저 만들어 나중에 부순다(독 영역 spawner가 등록 항목을 가리킨다 —
+    // 창·독 영역이 먼저 사라져야 한다).
+    PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, font));
+    ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
     windows.SetFrameStats(args.frameStats);
+    // 주 메뉴는 창 조립 때 만들어진다(제목 막대 왼쪽). self-test가 검사하려고 붙잡는다.
+    SharedPtr<ui::MenuBar> menu;
+    windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
+        [&allocator, &panels, &makeLabel,
+         &menu](ui::Application& app,
+                platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto built = BuildShellMenu(allocator, app, owner, panels, makeLabel);
+            if (!built) {
+                Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
+                           ErrorCodeName(built.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(built.Error());
+            }
+
+            menu = built.Value();
+            return Result<SharedPtr<ui::Element>>::Success(built.Value());
+        }));
 
     platform::WindowDesc desc;
     desc.title = ShellTitle;
@@ -77,14 +164,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer) noexcept
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
-    if (!area) {
-        Log::Error(LogEditorFramework, "The main dock area could not be created ({Error})",
-                   ErrorCodeName(area.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
-
-    auto primary = windows.Add(Move(window.Value()), area.Value(), ShellTitle);
+    auto primary = windows.Add(Move(window.Value()), content.Value().root, ShellTitle);
     if (!primary) {
         Log::Error(LogEditorFramework, "The main window could not be assembled ({Error})",
                    ErrorCodeName(primary.Error()));
@@ -93,14 +173,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer) noexcept
 
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);
-    if (auto attached = docks.Attach(*primary.Value(), area.Value()); !attached) {
+    if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
         Log::Error(LogEditorFramework, "The dock window controller could not attach ({Error})",
                    ErrorCodeName(attached.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    if (auto registered = RegisterShellPanels(panels, makeLabel); !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     if (args.selfTest) {
-        // 구조·픽셀 검사(16.6절)는 ST3d다. 지금은 프레임이 오류 없이 돌고 한 번은 그렸는지 본다.
+        // 프레임이 오류 없이 돌고 한 번은 그렸는지, 셸 구조가 맞는지 본다(픽셀 표본은 ST3d).
         bool painted = false;
         for (uint32 frame = 0; frame < SelfTestFrames; ++frame) {
             auto stepped = windows.Step();
@@ -116,6 +200,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer) noexcept
         if (!painted) {
             Log::Error(LogEditorFramework, "The shell self-test drew no frame");
             return ExitCode(ShellExit::LoopFailed);
+        }
+
+        if (!CheckShellStructure(content.Value(), menu.Get())) {
+            return ExitCode(ShellExit::SelfTestFailed);
         }
 
         Log::Info(LogEditorFramework, "Shell self-test passed");
@@ -183,7 +271,44 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         }
     };
     ui::LaneUiRenderer renderer(allocator, lane, processor.Ui());
-    return RunWindows(args, renderer);
+    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
+    // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
+    if (!fonts_) {
+        auto made = UniquePtr<ui::ToolFontSet>::TryMake(allocator, allocator);
+        if (!made) {
+            Log::Error(LogEditorFramework, "The shell font set could not be allocated ({Error})",
+                       ErrorCodeName(made.Error()));
+            return ExitCode(ShellExit::FontsFailed);
+        }
+
+        fonts_ = Move(made.Value());
+        // 실패 원인은 ToolFontSet이 Error로 남긴다.
+        if (!fonts_->Load()) {
+            return ExitCode(ShellExit::FontsFailed);
+        }
+
+        if (auto ready = text::InitializeTextLibraries(fonts_->IcuData()); !ready) {
+            Log::Error(LogEditorFramework, "The text libraries could not be initialized ({Error})",
+                       ErrorCodeName(ready.Error()));
+            return ExitCode(ShellExit::FontsFailed);
+        }
+    }
+
+    ui::FontText font(allocator, renderer);
+    auto backend = text::CreateTextBackend({.allocator = &allocator});
+    if (!backend) {
+        Log::Error(LogEditorFramework, "The text backend could not be created ({Error})",
+                   ErrorCodeName(backend.Error()));
+        return ExitCode(ShellExit::FontsFailed);
+    }
+
+    if (auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec()); !initialized) {
+        Log::Error(LogEditorFramework, "The shell font could not be initialized ({Error})",
+                   ErrorCodeName(initialized.Error()));
+        return ExitCode(ShellExit::FontsFailed);
+    }
+
+    return RunWindows(args, renderer, font);
 }
 
 } // namespace rocks::editor

@@ -53,8 +53,10 @@ namespace Rocks.Build.Cli
         // sdkAssembly가 있으면 다중 구성 SDK 내보내기(SdkExportCommand)가 부른 구성 하나의 sdk 빌드다. 빌드가 끝나면 그 구성을 조립에 더한다.
         // prerequisites가 false면 선행 타깃을 빌드하지 않는다(Docs/Design/BuildTargets 3.11절 — 주 빌드가 평탄한 목록으로 이미 빌드한
         // 선행 타깃의 안쪽 빌드다).
+        // knownToolchain은 같은 옵션으로 이미 찾은 툴체인이다(선행 타깃 빌드가 주 빌드의 것을 받는다 — 툴체인 탐색의 프로세스 탐침·VS 환경 준비를 한 빌드에서
+        // 두 번 하지 않는다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
         internal static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken, UnityProfileRun? profile,
-            SdkAssembly? sdkAssembly = null, bool prerequisites = true)
+            SdkAssembly? sdkAssembly = null, bool prerequisites = true, NativeToolchain? knownToolchain = null)
         {
             if (args.Length == 0)
             {
@@ -233,9 +235,9 @@ namespace Rocks.Build.Cli
             // 않는다 — 넣으면 버전을 올릴 때마다 모든 compile key가 바뀐다.
             var engineVersion = EngineVersion.Read(EngineVersion.PathIn(root));
 
-            var toolchain = android
+            var toolchain = knownToolchain ?? (android
                 ? await NativeToolchains.DiscoverAndroidAsync(androidAbi, androidApi, options.GetValueOrDefault("android-ndk"), cancellationToken)
-                : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken);
+                : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken));
             if (NativeToolchains.EnvironmentNotice(toolchain) is string notice)
             {
                 Console.WriteLine(notice);
@@ -344,7 +346,8 @@ namespace Rocks.Build.Cli
                             : []];
                     Console.WriteLine($"Prerequisite target {prerequisite.Name}: building before {targetName}.");
                     var prerequisiteStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                    int prerequisiteExit = await RunAsync(prerequisiteArguments, cancellationToken, null, null, prerequisites: false);
+                    // 선행 빌드는 주 빌드와 같은 컴파일러·플랫폼 옵션이라 같은 툴체인이다(다시 찾지 않는다).
+                    int prerequisiteExit = await RunAsync(prerequisiteArguments, cancellationToken, null, null, prerequisites: false, knownToolchain: toolchain);
                     evidence.RecordStep("prerequisite", prerequisiteArguments, prerequisiteExit,
                         System.Diagnostics.Stopwatch.GetElapsedTime(prerequisiteStart));
                     if (prerequisiteExit != 0)
