@@ -62,6 +62,7 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
     options.bulkAlignment =
         profileAlignment < minimumBulkAlignment ? minimumBulkAlignment : profileAlignment;
     options.bulkSource = context.bulkSource;
+    options.softReferenceCheck = context.softReferenceCheck;
     options.sidecar = context.sidecar;
     options.optionalSidecar = context.optionalSidecar;
     Optional<PlacementFallback> fallback;
