@@ -20,6 +20,8 @@ enum class EditorMetaMode : uint8 {
     Off = 0,
     Fast = 1,
     Slow = 2,
+    // 숫자로 시작하는 열거자 도구 이름도 식에서 쓴다(EditorMetadata 3.6절).
+    Double ROCKS_ENUMERATOR(Name = "2x") = 3,
 };
 
 ROCKS_ENUM(Flags)
@@ -96,6 +98,9 @@ public:
                             "rocks::reflection_fixture::EditorMetaHolder::AlwaysShown()")
     float strength = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Conditions") bool advancedMode = false;
+    ROCKS_PROPERTY(Edit, Category = "Conditions", ShowIf = "mode == EditorMetaMode::2x")
+    int32 boost = 0;
+    ROCKS_PROPERTY(Edit, Category = "Refs") WeakObjectRef<Object> watch;
     ROCKS_PROPERTY(Edit, Category = "Conditions", EnableIf = "advancedMode == false",
                    NoInlineToggle)
     int32 fallback = 0;

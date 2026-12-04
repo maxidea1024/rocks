@@ -1686,6 +1686,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::boost",
+      "id": "eafe282181084e50814af0abeff2ff3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::bytes",
       "id": "416cfa8bc65c471d9d636fb653b5ef7f",
       "aliases": [],
@@ -1793,6 +1800,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::useLimit",
       "id": "c155901c8df340bb9d849b4b97a10ecb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::watch",
+      "id": "a87f69c55eb64a3bb0a571cbca7513c1",
       "aliases": [],
       "retired": false
     },

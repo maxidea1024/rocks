@@ -33,6 +33,9 @@ internal sealed record EditConditionOp(EditConditionOpCode Code)
 
     public string? FunctionId { get; init; }
 
+    // CallFunction 조회 시작 타입 ID다(멤버 함수는 식을 가진 필드를 선언한 타입, static은 Type::의 Type).
+    public string? FunctionTypeId { get; init; }
+
     public bool StaticCall { get; init; }
 
     public bool Boolean { get; init; }
@@ -104,7 +107,9 @@ internal static class EditConditionCompiler
                 continue;
             }
 
-            if (char.IsAsciiLetter(c) || c == '_')
+            // '::' 뒤는 숫자로 시작하는 이름(열거자 도구 이름 8BitData)도 이름이다(3.6절).
+            bool afterScope = tokens.Count != 0 && tokens[^1] is { Kind: TokenKind.Symbol, Text: "::" };
+            if (char.IsAsciiLetter(c) || c == '_' || (afterScope && char.IsAsciiDigit(c)))
             {
                 int start = position;
                 while (position < text.Length && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_'))
@@ -571,7 +576,8 @@ internal static class EditConditionCompiler
         {
             FunctionModel function = ResolveCall(call);
             HasCalls = true;
-            Ops.Add(new(EditConditionOpCode.CallFunction) { FunctionId = function.Id, StaticCall = function.IsStatic });
+            string typeId = call.Type is null ? owner.Id : tryFind(call.Type)!.Id;
+            Ops.Add(new(EditConditionOpCode.CallFunction) { FunctionId = function.Id, FunctionTypeId = typeId, StaticCall = function.IsStatic });
         }
 
         private FunctionModel ResolveCall(CallNode call)

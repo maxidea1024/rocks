@@ -2014,6 +2014,8 @@ internal static partial class CppEmitter
                 return "{}";
             }
 
+            // 정수 "-0"은 0이다(부호 없는 리터럴 -0ull이 MSVC C4146이 되지 않게).
+            token = numberKind is "Int" or "UInt" && token == "-0" ? "0" : token;
             return numberKind switch
             {
                 "Int" => token == "-9223372036854775808"
@@ -2036,12 +2038,16 @@ internal static partial class CppEmitter
             after = GuidValue(target.Id);
         }
 
-        string options = "Guid{}, false";
+        string options = "Guid{}, Guid{}, false";
         if (editor.Options.Length != 0)
         {
             // 검사기와 같이 필드를 선언한 타입부터 푼다(상속 필드가 파생 타입의 같은 이름 함수를 잡지 않게).
-            FunctionModel function = SchemaValidator.ResolveEditorOptions(schema.TryFind(field.Owner) ?? type, editor.Options, schema.TryFind)!;
-            options = $"{GuidValue(function.Id)}, {(function.IsStatic ? "true" : "false")}";
+            ClassModel declaring = schema.TryFind(field.Owner) ?? type;
+            FunctionModel function = SchemaValidator.ResolveEditorOptions(declaring, editor.Options, schema.TryFind)!;
+            // 조회 시작 타입: "Type::Function"은 Type, 아니면 필드를 선언한 타입(EditorMetadata 2.5절).
+            int split = editor.Options.LastIndexOf("::", StringComparison.Ordinal);
+            string lookup = split < 0 ? declaring.Id : schema.Find(editor.Options[..split]).Id;
+            options = $"{GuidValue(function.Id)}, {GuidValue(lookup)}, {(function.IsStatic ? "true" : "false")}";
         }
 
         string Program(string prefix, string key, string text) => text.Length == 0
@@ -2060,9 +2066,12 @@ internal static partial class CppEmitter
     private static CompiledEditCondition CompileCondition(SchemaModel schema, ClassModel type, FieldModel field, string key, string text) =>
         EditConditionCompiler.Compile(schema.TryFind(field.Owner) ?? type, field, key, text, schema.Find, schema.TryFind);
 
-    // EditConditionOp의 위치 초기화다(칸 순서는 Meta/EditorMetadata.h 선언 순서: code, field, function, staticCall, boolean, number).
+    // EditConditionOp의 위치 초기화다(칸 순서는 Meta/EditorMetadata.h 선언 순서: code, field, function, functionType, staticCall, boolean,
+    // number).
     private static string EditConditionOpInitializer(EditConditionOp op)
     {
+        // 정수 "-0"은 0이다(부호 없는 리터럴 -0ull이 MSVC C4146이 되지 않게).
+        op = op.Number == "-0" && op.Code is EditConditionOpCode.PushInt or EditConditionOpCode.PushUInt ? op with { Number = "0" } : op;
         string number = op.Code switch
         {
             EditConditionOpCode.PushInt or EditConditionOpCode.PushEnum => op.Number == "-9223372036854775808"
@@ -2074,7 +2083,8 @@ internal static partial class CppEmitter
                 : $"EditNumber{{EditNumber::Kind::Float, 0ll, 0ull, {RealLiteral(op.Number)}}}",
             _ => "{}",
         };
-        return $"{{EditConditionOpCode::{op.Code}, {GuidValue(op.FieldId)}, {GuidValue(op.FunctionId)}, {(op.StaticCall ? "true" : "false")}, " +
+        return $"{{EditConditionOpCode::{op.Code}, {GuidValue(op.FieldId)}, {GuidValue(op.FunctionId)}, {GuidValue(op.FunctionTypeId)}, " +
+            $"{(op.StaticCall ? "true" : "false")}, " +
             $"{(op.Boolean ? "true" : "false")}, {number}}}";
     }
 
