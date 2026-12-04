@@ -170,7 +170,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 - 견본 탭 self-test는 구조(자식 순서·개수)가 아니라 부품 접근자(`GalleryWindow::Outliner()`·`ContentBrowser()`)로 확인한다(26.14절 D22).
 
 - `--self-test`: 탭 전환(탭 머리를 실제 좌표로 누름), 행 비활성(활성 체크 상자를 누르면 행이 비활성 brush·전경색으로 그려짐), 올림 상태 전경색(단순 버튼 레이블), 도킹 분할선 끌기·탭 이동을 단언한다.
-- `--snapshot`: 탭마다 `Saved/UiDemo/Gallery-<탭>.ppm`을 쓴다.
+- `--snapshot`: 탭마다 `Saved/UiDemo/Gallery-<탭>.ppm`을 쓴다. 프로젝트 설정 창(독립 창 — 16.11절)도 `Gallery-Project Settings.ppm`으로 쓴다.
 - 웹 이미지 시험(`--web-image-test`·`--web-images-gallery-test`)은 Rocks.ToolTests가 로컬 시험 서버를 띄워 자동으로 돌린다. 시한은 그 바깥 실행에만 둔다.
 - 사람 확인: UE 5.8 갤러리(SlateViewer 프로그램이 기본으로 연다 — Programs/SlateViewer/Private/SlateViewerApp.cpp 75–78행 `RestoreStarshipSuite`, 또는 Unreal Insights 메뉴 "Starship Test Suite" — InsightsMenuBuilder.cpp 161–171행)와 나란히 보고 다른 점을 이 장이나 15장에 적는다.
 
@@ -220,11 +220,12 @@ UE Project Settings 창(`SSettingsEditor`·`SSettingsEditorCategoryTree`·`SSett
 
 - **열기**: View > Project Settings...가 크기 조절되는 비모달 창을 연다(`DemoProjectSettingsWindow`). 열려 있으면 새로 만들지 않고 그 창을 앞으로 가져온다. 닫은 뒤 다시 열면 같은 보기(`ProjectSettingsView`)를 새 창에 담아 편집한 값이 남는다. 이 창은 OS 파일 끌기를 받지 않는다(`IsSettingsWindow`로 거른다).
 - **탐색**: 왼쪽에 All Settings와 Project·Game·Engine·Platforms·Plugins 범주, 범주 아래 설정 항목. 범주 제목은 고를 수 없고 항목을 고른다. 처음 고른 항목은 Project의 Maps & Modes다. 고른 항목은 SelectInactive 바탕이다. 다른 항목을 고르면 검색어를 지운다.
-- **오른쪽**: 검색 상자, "범주 - 항목" 제목, 설명, 견본 안내, 묶음(펼침 — 묶음 안 묶음 하나: Selected Game Director). 검색은 속성 이름과 묶음 이름(조상 묶음 포함)으로 거르고, 결과가 없으면 "No matching settings"를 보인다. 검색 중에는 맞는 묶음을 펼치고, 검색을 지우면 전의 펼침 상태로 돌린다. All Settings는 모든 항목을 한 쪽에 범주 제목과 함께 보이고 검색 범위도 전체다.
-- **속성 줄**: 이름 | 값 두 열과 세로·가로 구분선, 값 종류는 글자·체크 상자·선택(콤보)·숫자(실수·부호 있는 정수·양의 정수 — 범위 제한)·배열(개수, 더하기·비우기 아이콘 버튼 — UE `PropertyCustomizationHelpers` Add·Empty). 줄마다 기본값 되돌리기 버튼(`ResetToDefault` 아이콘). Local Multiplayer의 Use Splitscreen을 끄면 분할 배치 줄이 꺼진다. Import·Export 버튼은 자리만 보이고 꺼 둔다.
+- **오른쪽**(UE `SSettingsEditor` — 디테일 뷰 위에 자기 검색 상자, `bCustomFilterAreaLocation`): 검색 상자, "범주 - 항목" 제목·설명·Import/Export(자리만, 꺼 둠), 견본 안내, 그 아래 이름·값 격자(35장 `PropertyGrid` — 위 줄 숨김 `showFilterArea = false`, 검색 상자 글자를 `SetSearchText`로 넘긴다). 원본은 `ProjectSettingsSource`(FieldSpec 표 → 격자 항목, 값은 원본이 쥔다 — 섹션을 바꾸거나 창을 닫았다 열어도 남는다).
+- **격자 구성**: 섹션 하나를 고르면 루트 = 그 섹션의 묶음(범주 — UE 설정 객체의 Category), Selected Game Director는 Default Modes 아래 묶음(Group)이다. All Settings는 UE의 여러 최상위 객체(`bAllowMultipleTopLevelObjects`) 대신 루트 = 섹션("Project - Maps & Modes" 범주), 그 아래 묶음(Group)이다(여러 최상위 객체 머리는 ST6a로 미룸 — 35.7). 섹션을 바꾸면 검색을 지우고 Refresh한다.
+- **검색**: 격자 검색 그대로(낱말 AND, 속성·묶음 이름 — 섹션 하나를 볼 때 묶음은 범주라 보기 설정 "Show Child On Category Match"를 켜 둔다, 맞은 조상 펼침·끝나면 복원, 맞은 글자 강조). 검색 상자는 늦춘 알림이다(UE `DelayChangeNotificationsWhileTyping`). 결과가 없으면 격자 빈 결과 문구(UE "All results have been filtered...").
+- **값 종류**: 글자·체크 상자·선택(콤보 — Default Maps는 레벨 썸네일 + 콤보)·숫자(실수·부호 있는 정수·양의 정수 — 범위 제한)·배열(격자 배열 머리·원소 — 더하기·비우기·원소 메뉴, Editor Template Map Overrides 원소는 글자). 되돌리기는 격자 오른쪽 열(기본과 다를 때). Use Splitscreen을 끄면 분할 배치 행이 비활성(UE `EditCondition`이 다른 속성 — 체크 상자 없이 행만 꺼진다). 배열에 더하면 머리가 펼쳐진다(35.11.34). 행 메뉴 Copy·Paste는 값 글자다(참·거짓 "True"·"False", 선택지 이름, 숫자 — 맞지 않는 글자는 경고하고 바꾸지 않는다).
 - **이름**: 견본 값은 Rocks 이름을 쓴다(16.14절 표 — Game Director·Game HUD·Pawn, 프리팹 접두사 PF_).
-- **이후**: 이름·값 격자(35장 UW4d3)가 생기면 이 보기를 그 위로 옮긴다(PGM — 9장).
-- **확인**: self-test 279 ProjectSettingsFailed — 열기, 항목 고르기, 검색·지우기, 값 편집 뒤 다시 방문, 스크롤, 창 닫기·다시 열기. 사람 확인: 다른 크기·DPI에서 구분선과 내용.
+- **확인**: self-test 279 ProjectSettingsFailed — 열기, 항목 고르기, 값 편집 뒤 다른 항목에 갔다 와도 원본 값·새 행 값이 같음, 정수 종류·범위, All Settings 검색·빈 결과 문구, 창 닫기·다시 열기 뒤 값 유지. 사람 확인: 다른 크기·DPI에서 구분선과 내용.
 
 ### 16.12 Web Images 탭
 
@@ -261,4 +262,4 @@ Content Browser·Details·프로젝트 설정 견본은 Rocks 이름만 보인�
 | HUD | GameHud | UiDemo `GameHud` 견본 |
 
 - GameInstance·PlayerController·Pawn·WorldStatic·Material·StaticMesh 등 UE와 같은 이름은 Rocks 설계가 같은 이름을 쓴다.
-- Details 견본(`BrowserDetails`)은 고른 자산 형식에 맞는 속성 줄을 보인다. 값은 편집할 수 있지만 견본 안에서만 바뀌고 저장하지 않는다. 배열 머리의 펼침 화살표는 caret 아이콘(UE TreeArrow), 더하기·비우기는 Plus·Delete 아이콘이다.
+- Details 견본(`BrowserDetails`)은 고른 자산 형식에 맞는 속성 줄을 이름·값 격자(35장 `PropertyGrid`, 원본 `BrowserDetailsSource`)로 보인다(PGM). 머리(아이콘·이름·여러 개 선택 글자)와 동작 단추(Reimport·Find Source)는 격자 밖이다. 범주: Asset(Type·Path 읽기 전용), 형식별 넷(General·둘째·셋째·넷째 — 셋째 안에 묶음 두 단계). 값 종류는 글자·체크 상자·숫자·선택·참조(형식 아이콘 + 콤보)·색(ColorPickerButton)·배열(격자 배열 머리·원소 "Index [n]" — 더하기·비우기·원소 메뉴). 값은 편집할 수 있지만 견본 안에서만 바뀌고(같은 선택이면 보기 전환에도 남는다) 저장하지 않는다. 고른 것이 없으면 Asset 범주만 Type·Path "-"다. 속성·원소 키에는 자산 id가 들고(다른 자산의 같은 자리 속성과 펼침을 나누지 않는다), 범주·안 묶음 키는 이름으로 정한다(UE처럼 범주 이름으로 펼침을 기억). 행 메뉴 Copy·Paste는 값 글자다(색·배열 머리는 없다). 되돌리기는 격자 오른쪽 열, 검색·보기 설정은 격자 위 줄이다. self-test 277은 배열 펼침·더하기, 숫자·체크 편집 유지, 검색, 묶음 펼침, 색 선택기 열기를 격자 API(`Grid()`·`PropertyKey`)로 본다.

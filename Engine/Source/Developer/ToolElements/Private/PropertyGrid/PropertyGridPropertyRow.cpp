@@ -228,7 +228,7 @@ PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
     PropertyGrid* owner = &grid;
     arrayAdd_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
         owner->Source().OnArrayAdd(key);
-        RefreshStructure(*owner);
+        owner->ArrayElementAdded(key);
     }));
     arrayClear_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
         owner->Source().OnArrayClear(key);
@@ -298,11 +298,14 @@ Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid
                  PropertyGridSource* source = &gridPointer->Source();
                  MenuBuilder menu(context.Value(), owner);
                  menu.BeginSection();
-                 menu.AddEntry("Insert", {.execute = Delegate<void()>::CreateLambda(
-                                              [gridPointer, key]() noexcept {
-                                                  gridPointer->Source().OnArrayInsert(key);
-                                                  RefreshStructure(*gridPointer);
-                                              })});
+                 menu.AddEntry(
+                     "Insert",
+                     {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
+                          gridPointer->Source().OnArrayInsert(key);
+                          RefreshStructure(*gridPointer);
+                      }),
+                      .canExecute = Delegate<bool()>::CreateLambda(
+                          [source, key]() noexcept { return source->CanArrayInsert(key); })});
                  menu.AddEntry("Delete", {.execute = Delegate<void()>::CreateLambda(
                                               [gridPointer, key]() noexcept {
                                                   gridPointer->Source().OnArrayDelete(key);

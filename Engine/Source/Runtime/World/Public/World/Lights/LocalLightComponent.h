@@ -57,6 +57,10 @@ public:
     static float UnitsConversionFactor(LightUnits from, LightUnits to,
                                        float cosHalfConeAngle = -1.0f) noexcept;
 
+    // 반경 > 0이어야 장면에 넣는다(Docs/Design/Renderer 24.3절 — 반경 0은 영향이 없고 렌더러 표가
+    // 계약 위반으로 본다).
+    bool ShouldAddToRenderScene() const noexcept override;
+
     // 영향 경계 구다(월드 위치 중심, 반지름 attenuationRadius — UE GetBoundingSphere).
     virtual Sphere<double> BoundingSphere() const noexcept;
 

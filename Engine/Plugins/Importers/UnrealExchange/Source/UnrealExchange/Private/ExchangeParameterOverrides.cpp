@@ -29,6 +29,8 @@ constexpr StringView AssetIdField = "assetId";
 constexpr StringView SharedField = "shared";
 // 함수 호출 깊이 상한이다(MaterialCompiler MaxFunctionCallDepth — 번역도 넘으면 V9 오류다).
 constexpr uint32 MaxCallDepth = 64;
+// 함수 그래프 순회 단계 수다(호출 먼저, 다음 파라미터 — UX4b1b3b2 2).
+constexpr usize VisitPasses = 2;
 // 함수 인스턴스 부모 사슬 상한이다(머티리얼 인스턴스 사슬과 같은 상한 — 순환 방지).
 constexpr usize MaxParentChain = MaxMaterialInstanceChain;
 
@@ -162,6 +164,9 @@ struct SiteCollector {
     Name callType;
     // 지금 도는 호출 사슬의 함수 객체다(순환 검사).
     Array<ObjectHandle> stack;
+    // 기본값 모으기(UX4b1b3b2 2)면 공유 파라미터 기본값을 더한다.
+    Array<ExchangeFunctionParameter>* defaults = nullptr;
+    usize defaultsCall = 0;
 
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept {
         ExchangeSettingWarning warning;
@@ -206,6 +211,22 @@ struct SiteCollector {
         }
 
         return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<void> AddDefault(const material::MaterialParameterMetadata& metadata) noexcept {
+        ExchangeFunctionParameter parameter(defaults->GetAllocator());
+        parameter.callNode = defaultsCall;
+        parameter.type = metadata.type;
+        parameter.asset = AssetId{metadata.texture};
+        for (usize at = 0; at < material::MaterialParameterComponents; ++at) {
+            parameter.defaults[at] = metadata.defaults[at];
+        }
+
+        if (auto assigned = parameter.name.TryAssign(metadata.name); !assigned) {
+            return assigned;
+        }
+
+        return defaults->TryPushBack(Move(parameter));
     }
 
     Result<void> AddSite(material::MaterialParameterType type, StringView name, Guid parameterId,
@@ -264,10 +285,29 @@ struct SiteCollector {
             return pushed;
         }
 
-        Allocator& allocator = out.GetAllocator();
         const nodegraph::GraphDocument& document = pointer.Value()->graph;
+        // 호출된 함수 먼저, 다음 이 함수의 파라미터다(UE 순회 — MaterialCachedData.cpp:430-458).
+        for (usize pass = 0; pass < VisitPasses; ++pass) {
+            const bool calls = pass == 0;
+            if (auto visited = VisitNodes(document, owner.Value(), path, calls); !visited) {
+                return visited;
+            }
+        }
+
+        (void)stack.TryPopBack();
+        return Result<void>::Success();
+    }
+
+    // document 노드 가운데 calls면 함수 호출만, 아니면 파라미터만 처리한다.
+    Result<void> VisitNodes(const nodegraph::GraphDocument& document, AssetId owner,
+                            Array<Guid>& path, bool calls) noexcept {
+        Allocator& allocator = out.GetAllocator();
         for (const nodegraph::Graph& graph : document.graphs) {
             for (const nodegraph::GraphNode& node : graph.nodes) {
+                if ((node.type == callType) != calls) {
+                    continue;
+                }
+
                 const material::MaterialNodeDefinition* definition = catalog.Find(node.type);
                 if (definition == nullptr || definition->propertiesSchema == nullptr) {
                     continue;
@@ -319,16 +359,21 @@ struct SiteCollector {
                     continue;
                 }
 
+                if (defaults != nullptr && shared.Value()) {
+                    if (auto added = AddDefault(metadata); !added) {
+                        return added;
+                    }
+                }
+
                 const Span<const Guid> sitePath = shared.Value() ? Span<const Guid>() : path.View();
-                if (auto added = AddSite(metadata.type, metadata.name, metadata.parameterId,
-                                         owner.Value(), sitePath);
+                if (auto added = AddSite(metadata.type, metadata.name, metadata.parameterId, owner,
+                                         sitePath);
                     !added) {
                     return added;
                 }
             }
         }
 
-        (void)stack.TryPopBack();
         return Result<void>::Success();
     }
 
@@ -607,6 +652,35 @@ Result<void> CollectFunctionParameterSites(AssetImportContext& context,
     auto base = collector.BaseFunction(function);
     if (!base) {
         parentMissing = base.Error() != ErrorCode::OutOfMemory;
+        return Result<void>::Failure(base.Error());
+    }
+
+    Array<Guid> path(out.GetAllocator());
+    return collector.Visit(base.Value(), path);
+}
+
+Result<void> CollectFunctionDefaults(AssetImportContext& context,
+                                     const material::MaterialNodeCatalog& catalog,
+                                     ObjectHandle function, usize callNode,
+                                     Array<ExchangeFunctionParameter>& out,
+                                     Array<ExchangeSettingWarning>& warnings) noexcept {
+    NamePool* names = context.Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto callType = names->TryIntern(FunctionCallType);
+    if (!callType) {
+        return Result<void>::Failure(callType.Error());
+    }
+
+    Array<ParameterSite> sites(out.GetAllocator());
+    SiteCollector collector{context,  catalog,          sites,
+                            warnings, callType.Value(), Array<ObjectHandle>(out.GetAllocator())};
+    collector.defaults = &out;
+    collector.defaultsCall = callNode;
+    auto base = collector.BaseFunction(function);
+    if (!base) {
         return Result<void>::Failure(base.Error());
     }
 

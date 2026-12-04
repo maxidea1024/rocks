@@ -60,10 +60,14 @@ public:
     virtual void OnArrayDelete(uint64 key) noexcept;
     virtual void OnArrayDuplicate(uint64 key) noexcept;
     virtual bool CanArrayDuplicate(uint64 key) const noexcept;
-    // 복사·붙여넣기(행 메뉴·Shift+오른쪽/왼쪽 누름)다. CanPaste가 거짓이면 Paste를 끈다(읽기 전용
-    // 행은 격자가 늘 끈다).
+    // 원소 메뉴 Insert를 켤지다(기본 참 — 원소 수 한도가 있는 원본이 거짓으로 둔다).
+    virtual bool CanArrayInsert(uint64 key) const noexcept;
+    // 복사·붙여넣기(행 메뉴·Shift+오른쪽/왼쪽 누름 — 범주 메뉴의 범주 복사·붙여넣기 포함)다. 기본은
+    // 둘 다 거짓이다 — 구현한 원본만 켠다(아무것도 하지 않는 항목을 켜 두지 않는다). CanPaste가
+    // 참이어도 읽기 전용·비활성·편집 조건 끔 행은 격자가 끈다.
     virtual void OnCopy(uint64 key) noexcept;
     virtual void OnPaste(uint64 key) noexcept;
+    virtual bool CanCopy(uint64 key) const noexcept;
     virtual bool CanPaste(uint64 key) const noexcept;
     virtual void OnCopyCategory(uint64 key) noexcept;
     virtual void OnPasteCategory(uint64 key) noexcept;

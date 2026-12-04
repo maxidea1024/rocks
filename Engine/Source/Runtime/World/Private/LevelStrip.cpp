@@ -1,8 +1,11 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
+#include <World/WorldLog.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Object/ObjectAccessContext.h>
 
 namespace rocks {
@@ -96,6 +99,44 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
                                                      const ObjectAccessContext& access,
                                                      ObjectHandle level) noexcept {
     ObjectAccessScope scope(access);
+    // 편입한 Level은 World 장부가 소유 배열을 따라간다 — 쿠킹 사본(임시 Registry)만 고친다.
+    {
+        auto borrowed = registry.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Result<LevelStripResult>::Failure(borrowed.Error());
+        }
+
+        auto owner = borrowed.Value().Get();
+        if (!owner) {
+            return Result<LevelStripResult>::Failure(owner.Error());
+        }
+
+        if (owner.Value()->IsAdopted()) {
+            return Result<LevelStripResult>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 쿠킹 검증을 다시 돌린다(6.2절 3항 — 소유 배열 밖 강한 참조·EditorOnly root·부모가 있으면 빼면
+    // 깨진다). 쿠커가 먼저 돌려 진단을 냈어야 하므로 여기서는 위반을 Error 로그로 남기고 거부한다.
+    {
+        Array<LevelDiagnostic> found(registry.ObjectAllocator());
+        auto checked = ValidateLevelForSave(registry, registry.Types(), access, level,
+                                            LevelCheckPoint::Cook, found);
+        if (!checked) {
+            for (const LevelDiagnostic& diagnostic : found) {
+                Log::Error(
+                    LogWorld,
+                    "Level #{Slot} cannot be stripped for cooking: {Code} at object #{Object} "
+                    "field '{Field}'",
+                    level.slot, LevelDiagnosticCodeName(diagnostic.code), diagnostic.object.slot,
+                    diagnostic.fieldPath.View());
+            }
+
+            return Result<LevelStripResult>::Failure(checked.Error());
+        }
+    }
+
+    // 검증(인코딩)이 끝난 뒤 배열을 고칠 borrow를 쥔다.
     auto borrowed = registry.Resolve<Level>(access, level);
     if (!borrowed) {
         return Result<LevelStripResult>::Failure(borrowed.Error());
@@ -104,11 +145,6 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry& registry,
     auto owner = borrowed.Value().Get();
     if (!owner) {
         return Result<LevelStripResult>::Failure(owner.Error());
-    }
-
-    // 편입한 Level은 World 장부가 소유 배열을 따라간다 — 쿠킹 사본(임시 Registry)만 고친다.
-    if (owner.Value()->IsAdopted()) {
-        return Result<LevelStripResult>::Failure(ErrorCode::InvalidArgument);
     }
 
     LevelStripResult result;

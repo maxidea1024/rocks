@@ -21,12 +21,16 @@
 - **종류.** `RenderLightKind`: Directional·Point·Spot(Rect는 RS9 — 광원 컴포넌트는 있지만 Rect 광원은 RS9까지 보내지 않고 Info 한 번). UE light type 번호(0 dir·1 point·2 spot·3 rect, `Sh/Shared/LightDefinitions.h:5–8`)와 같은 값이다.
 - **`RenderLightDesc`**(게임 lane이 보내는 값 — 단위 변환 뒤 셰이더 값):
   - `kind`, `position`(world, double), `direction`(광원이 비추는 방향의 반대 — UE `-GetDirection()`, `S/Runtime/Engine/Private/PointLightSceneProxy.cpp:52`), `tangent`.
-  - `color`(선형, 단위 변환·온도·밝기 반영 — `MakeLightShaderColor`), `attenuationRadius`(cm, local), `falloffExponent`(역제곱이면 0 — UE `LightGridInjection.cpp:1310–1313`), `inverseSquared`.
-  - spot `cosOuterCone`, `invCosConeDifference`(UE `SpotLightSceneProxy.cpp:20–23`; point는 (−2, 1)).
+  - `color`(선형, 단위 변환·온도·밝기 반영 — `MakeLightShaderColor`), `attenuationRadius`(cm, local), `falloffExponent`(역제곱이면 0 — UE `LightGridInjection.cpp:1310–1313`과 같이 역제곱 표지를 따로 두지 않는다).
+  - spot `cosOuterCone`, `invCosConeDifference`(UE `SpotLightSceneProxy.cpp:20–23`; point는 (−2, 1) — 셰이더가 종류와 무관하게 원뿔 감쇠를 곱하므로 point의 다른 값은 거부한다).
   - `sourceRadius`, `softSourceRadius`, `sourceLength`(RS1은 0만 정확 — 0이 아니면 Info 한 번, 캡슐은 RS9), `specularScale`, `diffuseScale`, `lightingChannels`.
+  - `lightingChannels`는 비트 0–2(`RenderLightChannelMask`), `forwardShadingPriority`(directional 순서 — 24.4절).
   - directional은 `sourceRadius = sin(0.5·LightSourceAngle)`, `softSourceRadius = sin(0.5·LightSourceSoftAngle)`(UE `DirectionalLightComponent.cpp:402–403` — 기본 0.5357°라 약 0.0047, 0이 아니다). 셰이더는 같은 구 광원 경로(InvDist = 1)로 태양 하이라이트를 넓힌다(교차 검증 반영).
 - **변경 목록.** `SceneChangeList::lightAdds`·`lightUpdates`(값 교체 — id 유지: 색·세기·온도·반경·원뿔 등, UE `UpdateColorAndBrightness`·`UpdateLightTransform`은 proxy를 다시 만들지 않는다)·`lightTransforms`(위치·방향만)·`lightRemoves`. 렌더러 적용 순서(23.4절)의 인스턴스 다음이다. `RenderLightId`는 장면 안 id다(slot + generation).
-- **sky light.** `SceneChangeList::skyLight`(있음·없음, `color`·`intensity`, lower hemisphere 표지). UE는 capture가 없으면 SH가 0이라 기여가 없다(`S/Runtime/Renderer/Private/ReflectionEnvironment.cpp:797–805` — 상수 색 대체 없음). RS1은 값만 받아 Scene 상수에 두고 SH 버퍼는 0이다. capture와 SH 계산은 RS7이다.
+- **장면 광원 표**(`RenderLightTable`, 장면마다 하나 — `RenderScene`이 소유). 행 = `RenderLightId.slot.index`. 적용은 제거 → 추가 → 값 교체 → 변환 → sky light다. 용량 확보는 장면 `Reserve` 안에서 세 열을 모두 `TryEnsureCapacity`한 뒤 크기를 바꾼다(부분 실패로 열 크기가 어긋나지 않는다). 원자성 범위는 인스턴스와 같다 — 할당 실패면 packet 전체를 다시 보낸다. 계약 위반(죽은 id, 살아 있는 index 추가, 옛 generation, 상한 index, 기술 검사 실패)은 그 명령만 무시하고 Log Error·계수한다(인스턴스 규칙과 같다).
+- **기술 검사**(`RenderLightTable::ValidateDesc`): 종류(Rect 거부), 모든 값 유한, `direction`·`tangent` 단위이고 서로 수직, 색·크기·falloff 음수 금지, local 반경 > 0, spot 원뿔 `cosOuterCone ∈ [−1, 1]`·역차 > 0, point 원뿔 (−2, 1), directional `sourceRadius`·`softSourceRadius` ≤ 1(sin 값), `lightingChannels` 비트 0–2. sky light는 색이 유한·음수 아님이어야 한다(아니면 무시·계수).
+- **view 가시 광원**(`GatherViewLights` → `RenderViewResult::lights`): directional은 전부 모아 우선순위 높은 순·같으면 행 순으로 정렬하고 `RendererMaxDirectionalLights`를 넘으면 뒤를 빼며 렌더러마다 Warning 한 번이다. 행 순서는 게임 쪽 id 할당 순서(컴포넌트 등록 순)를 따른다. local은 감쇠 구(translated world)를 view frustum과 `ClassifyContainment`로 보아 Outside만 뺀다 — 원근 frustum은 카메라에서 만나는 옆 평면 넷이라 뒤쪽 구는 걸러지고 카메라를 감싼 구는 남는다. 직교 frustum은 옆 평면 넷과 far 평면이라(near 없음 — 메시 컬링과 같은 frustum) 카메라 뒤 광원은 보수적으로 남고 far 너머 광원은 빠진다. UE local 광원 거리 컬링(`MaxDrawDistance`·`MaxDistanceFadeRange`)은 RS-T4(후속 — 컴포넌트 값 송신과 fade 곱)다.
+- **sky light.** `SceneChangeList::skyLightChanged`·`skyLight`(있음·없음, `color` = 색 × 세기, lower hemisphere 표지·색 — 바뀐 packet만 덮는다). UE는 capture가 없으면 SH가 0이라 기여가 없다(`S/Runtime/Renderer/Private/ReflectionEnvironment.cpp:797–805` — 상수 색 대체 없음). RS1은 값만 받아 Scene 상수에 두고 SH 버퍼는 0이다. capture와 SH 계산은 RS7이다.
 - **단위 변환**(`Renderer/LightUnits` 순수 함수, UE 표 그대로):
   | 광원 | 단위 | 셰이더 색 배율 |
   |---|---|---|
@@ -46,7 +50,14 @@
 
 - **World 접점.** World 모듈에 추상 `RenderLightScene`(`World/Lights/RenderLightScene.h`): `AddLight(component) → id`, `RemoveLight(id)`, `MarkLightTransformDirty(id)`, `MarkLightValuesDirty(id)`. `World::SetRenderLightScene`·`GetRenderLightScene`은 `SetPhysicsScene`과 같은 규칙이다(빌림, Initialized 상태에서만). WorldIntegration `RenderSceneSubsystem`이 구현해 `Initialize`에서 꽂고 `Deinitialize`에서 뗀다.
 - **광원 컴포넌트 Render 상태**(World 모듈, UE `ULightComponent::CreateRenderState_Concurrent` → `Scene->AddLight`): `LightComponentBase::WantsSystemState(Render)`; `CreateSystemState(Render)`는 `affectsWorld`·`IsVisible()`·세기 > 0이고 접점이 있으면 `AddLight`(UE는 세기 0 이하를 `AddInvisibleLight`로 그리지 않는다); `DestroySystemState` → `RemoveLight`; `OnTransformUpdated` → `MarkLightTransformDirty`(23.7절 RS0b4b 변환 규칙과 같다). 값 setter(세기·색·온도·반경·원뿔·falloff·source 크기·scale)는 `MarkLightValuesDirty`(`lightUpdates` — id 유지, 프레임 끝 한 번)다. 다시 만들기(Render 상태 dirty)는 `affectsWorld`·가시성·세기 0 경계 넘나듦·종류 변경에만 둔다(교차 검증 반영 — 깜빡이는 광원이 매 프레임 id를 바꾸면 RS3 그림자 캐시가 무효화된다).
-- **송신.** `RenderSceneSubsystem`이 광원 표(컴포넌트 handle → `RenderLightId`)를 갖고, `BuildChanges`에서 컴포넌트를 읽어 `RenderLightDesc`(단위 변환 포함)를 만든다. 변환 dirty는 프레임 끝 최종 변환 한 번이다. 받아들여질 때까지 쌓는 규칙(23.7절)도 같다. sky light 컴포넌트는 월드당 하나(여럿이면 첫 것 — Warning)다.
+- **송신.** `RenderSceneSubsystem`이 광원 표(컴포넌트 handle → `RenderLightId`)를 갖고, `BuildChanges`에서 컴포넌트를 읽어 `RenderLightDesc`(단위 변환 포함)를 만든다. 변환 dirty는 프레임 끝 최종 변환 한 번이다. 받아들여질 때까지 쌓는 규칙(23.7절)도 같다. sky light는 UE `FScene::SetSkyLight`처럼 쌓아 두고 **가장 최근에 추가된 것**을 쓴다(UE `RendererScene.cpp:2412–2448` — 빼면 남은 것 중 마지막, 여럿이면 월드마다 Warning 한 번).
+- **RS1b 구현 세부.**
+  - World `RenderLightScene` 접점의 id는 `SlotHandle`이다(World는 RenderData에 의존하지 않는다). 연결이 없으면 `AddLight`가 null handle이다. `World::SetRenderLightScene`은 `RenderSceneSubsystem::Initialize`가 꽂고 `Deinitialize`가 뗀다(World 정리 끝에서 null로 되돌린다 — 물리 장면과 같다).
+  - `LightComponentBase::ShouldAddToRenderScene()`: `affectsWorld`·`IsVisible()`, `LightComponent`는 더해 `intensity > 0` 또는 단위 EV(UE `LightComponent.cpp:971`), local 광원은 더해 `attenuationRadius > 0`(컴포넌트는 0을 받고 UE는 영향 없는 광원으로 넣지만 — GPU `1/max(1e-5, R)` — 렌더러 표는 반경 0을 계약 위반으로 보므로 게임 쪽이 넣지 않는다, 리뷰 반영). 단위를 바꾸는 setter는 값 대입 뒤 세기를 clamp하지만 다시 만들기·값 읽기가 모두 프레임 끝이라 최종 값으로 판정한다. sky light는 세기를 보지 않는다(UE `SkyLightComponent.cpp:438` — 지정 cubemap 유효성은 cubemap 필드가 생길 때).
+  - 값 바뀜(`MarkLightDataChanged`): Render 상태가 있고 만들 때의 추가 조건과 지금 조건이 같으면 추가된 광원에 `MarkLightValuesDirty`, 다르면 Render 상태 dirty(다시 만들기)다. `affectsWorld`는 늘 다시 만들기다. 접점이 없어 추가되지 않은 광원은 setter마다 다시 만들지 않는다(조건이 그대로면 무동작).
+  - 종류는 송신 때 정한다(컴포넌트를 빌린 채 `AddLight`가 다시 빌리지 않는다): Directional·Spot·Point·Sky, Rect는 RS9까지 보내지 않고 월드마다 Info 한 번이다.
+  - 송신: 추가(전체 desc), 값 dirty면 `lightUpdates`(전체 desc — 같은 프레임 변환도 담는다), 변환만이면 `lightTransforms`, 제거는 추가가 받아들여진 광원만 `lightRemoves`다. 광원 id index는 제거 즉시 다시 쓴다(렌더러가 제거를 먼저 적용 — 인스턴스와 같다). 받아들여지지 않은 packet의 변경은 다음 packet에 다시 싣는다. dirty 표지는 실을 때 지우고 거부되면 되돌린다(BuildFrame~Commit 사이에 생긴 변경을 잃지 않는다 — 리뷰 반영). `sourceLength`가 0이 아니면 월드마다 Info 한 번(캡슐은 RS9), 컴포넌트를 읽지 못한 광원은 Warning 한 번이다.
+  - desc: `direction = −X축`(정규화), `tangent`는 Z축을 direction에 수직으로 정규화(Gram-Schmidt — 퇴화면 direction에 수직인 아무 단위 벡터), 색 = `LinearLightColor × ComputeLightBrightness × 온도 색`, spot 원뿔은 `ClampedConeAngles`(UE `SpotLightSceneProxy`), point는 원뿔 (−2, 1)·역제곱이면 falloff 0, directional source = `sin(0.5·angle)`. sky 색 = `LinearLightColor × intensity`.
 
 ### 24.4 light grid(RS1c)
 

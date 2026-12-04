@@ -56,7 +56,15 @@ void PropertyGridSource::OnCopy(uint64) noexcept {
 void PropertyGridSource::OnPaste(uint64) noexcept {
 }
 
+bool PropertyGridSource::CanCopy(uint64) const noexcept {
+    return false;
+}
+
 bool PropertyGridSource::CanPaste(uint64) const noexcept {
+    return false;
+}
+
+bool PropertyGridSource::CanArrayInsert(uint64) const noexcept {
     return true;
 }
 

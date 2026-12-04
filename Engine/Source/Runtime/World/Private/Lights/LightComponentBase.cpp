@@ -8,6 +8,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/ComponentValueChecks.h>
 #include "LightUnitMath.h"
+#include <World/Lights/RenderLightScene.h>
+#include <World/World.h>
 
 // 광원 컴포넌트다(Docs/Design/EngineRuntime 24.2절, D1). 데이터·순수 계산만 있고 렌더 연결은 RS
 // 단계다.
@@ -91,6 +93,79 @@ Result<void> LightComponentBase::SetVolumetricScatteringIntensity(float intensit
 
     return ChangeLightData(volumetricScatteringIntensity_, intensity,
                            "volumetricScatteringIntensity");
+}
+
+bool LightComponentBase::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || SceneComponent::WantsSystemState(kind);
+}
+
+Result<void> LightComponentBase::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return SceneComponent::CreateSystemState(kind);
+    }
+
+    renderLightWanted_ = ShouldAddToRenderScene();
+    RenderLightScene* scene = HasWorld() ? GetWorld().GetRenderLightScene() : nullptr;
+    if (!renderLightWanted_ || scene == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddLight(Handle());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    renderLightIndex_ = added.Value().index;
+    renderLightGeneration_ = added.Value().generation;
+    return Result<void>::Success();
+}
+
+void LightComponentBase::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        SceneComponent::DestroySystemState(kind);
+        return;
+    }
+
+    if (renderLightGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->RemoveLight(SlotHandle{renderLightIndex_, renderLightGeneration_});
+        }
+    }
+
+    renderLightIndex_ = 0;
+    renderLightGeneration_ = 0;
+    renderLightWanted_ = false;
+}
+
+void LightComponentBase::OnTransformUpdated() noexcept {
+    SceneComponent::OnTransformUpdated();
+    if (renderLightGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->MarkLightTransformDirty(SlotHandle{renderLightIndex_, renderLightGeneration_});
+        }
+    }
+}
+
+bool LightComponentBase::ShouldAddToRenderScene() const noexcept {
+    return affectsWorld_ && IsVisible();
+}
+
+void LightComponentBase::MarkLightDataChanged() noexcept {
+    if (!HasSystemState(SystemStateKind::Render)) {
+        return;
+    }
+
+    // 추가 조건을 넘나들면(세기 0 경계 등) 다시 만든다. 같으면 들어가 있는 광원만 값 dirty다.
+    if (ShouldAddToRenderScene() != renderLightWanted_) {
+        MarkRenderStateDirtyIfPresent();
+        return;
+    }
+
+    if (renderLightGeneration_ != 0 && HasWorld()) {
+        if (RenderLightScene* scene = GetWorld().GetRenderLightScene()) {
+            scene->MarkLightValuesDirty(SlotHandle{renderLightIndex_, renderLightGeneration_});
+        }
+    }
 }
 
 bool LightComponentBase::HasStaticLighting() const noexcept {

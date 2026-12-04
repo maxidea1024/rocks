@@ -378,6 +378,14 @@ TEST(LevelBody_SkipsUnknownTypes) {
         REQUIRE(adopted);
         CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0 &&
               adopted.Value().droppedEntries >= 3);
+        // 클러스터 가입(06-World 6.9절)은 건너뛴 노드(null) 자리를 빼고 한다: 남은 Actor가
+        // 소속이다.
+        usize members = 0;
+        target.ForEachActor([&](ObjectHandle actor) noexcept {
+            auto member = target.Objects().InspectClusterMembership(target.Access(), actor);
+            members += member && member.Value() ? 1 : 0;
+        });
+        CHECK(members == 2);
         stage.Value().Reset();
         REQUIRE(target.Shutdown());
     }

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
 #include <World/Actor.h>
 #include <World/Component.h>
 #include <World/SceneComponent.h>
@@ -37,6 +39,27 @@ class EditorMarkerActor final : public Actor {
 public:
     explicit EditorMarkerActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
+};
+
+// 저장 검증 참조 fixture다(Docs/Design/LevelPackage/06-World.ko.md 6.4절 LP3w — 강한·weak·
+// EditorOnly 필드 참조가 소속 밖·EditorOnly 객체를 가리키는 경우를 만든다).
+ROCKS_CLASS()
+class ReferenceProbeComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReferenceProbeComponent(Allocator& allocator) noexcept
+        : Component(allocator), mapped(allocator) {
+    }
+
+    ROCKS_PROPERTY() ObjectRef<Object> strong;
+    ROCKS_PROPERTY() WeakObjectRef<Object> weak;
+    // 인코더가 항목을 Index 단계로 적는 Map이다(진단 경로는 맨 위 필드 + "[...]").
+    ROCKS_PROPERTY() ObjectRefMap<int32, Object> mapped;
+#if ROCKS_WITH_EDITOR_DATA
+    // 쿠킹에 쓰이지 않으므로 EditorOnly 객체를 가리켜도 EditorOnly 규칙 위반이 아니다.
+    ROCKS_PROPERTY(EditorOnly) ObjectRef<Object> editorStrong;
+#endif
 };
 
 } // namespace rocks::world_fixture

@@ -8,6 +8,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/LevelMembership.h>
+#include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -15,8 +16,9 @@
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// 레벨 패키지의 World 몫 LP2w 시험이다(Docs/Design/LevelPackage/06-World.ko.md 6.1·6.2절): 표시
-// 이름 label, Level 소속 판정, 쿠킹 전처리 Strip, 편집 World의 순서 보존 제거, 복제 도메인 상수.
+// 레벨 패키지의 World 몫 LP2w·LP3w 시험이다(Docs/Design/LevelPackage/06-World.ko.md 6.1·6.2·6.4절):
+// 표시 이름 label, Level 소속 판정, 쿠킹 전처리 Strip, 편집 World의 순서 보존 제거, 복제 도메인
+// 상수, 저장 검증(LD6·EditorOnly 규칙).
 using namespace rocks;
 namespace world_level_package_tests_file {
 
@@ -71,6 +73,73 @@ Result<RootRef<Object>> ReloadDetached(PackageFixture& fixture, ObjectRegistry& 
 
     return LoadObjectGraph(fixture.allocator, scratch, fixture.types, scratch.OwnerAccess(),
                            bytes.Value().View());
+}
+
+// probe의 강한 참조 필드를 target으로 쓴다.
+Result<void> SetProbeStrong(World& world, ObjectHandle probe, ObjectHandle target) noexcept {
+    return world.With<world_fixture::ReferenceProbeComponent>(
+        probe, [&](world_fixture::ReferenceProbeComponent& value) noexcept {
+            return world.Objects().SetReference(world.Access(), probe, value.strong, target);
+        });
+}
+
+Result<void> SetProbeWeak(World& world, ObjectHandle probe, ObjectHandle target) noexcept {
+    return world.With<world_fixture::ReferenceProbeComponent>(
+        probe, [&](world_fixture::ReferenceProbeComponent& value) noexcept {
+            value.weak = WeakObjectRef<Object>(target);
+        });
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SetProbeEditorStrong(World& world, ObjectHandle probe, ObjectHandle target) noexcept {
+    return world.With<world_fixture::ReferenceProbeComponent>(
+        probe, [&](world_fixture::ReferenceProbeComponent& value) noexcept {
+            return world.Objects().SetReference(world.Access(), probe, value.editorStrong, target);
+        });
+}
+#endif
+
+// level을 point로 검사해 진단을 돌려준다(성공 여부는 passed).
+struct CheckOutcome {
+    explicit CheckOutcome(Allocator& allocator) noexcept : found(allocator) {
+    }
+
+    bool passed = false;
+    ErrorCode error = ErrorCode::None;
+    Array<LevelDiagnostic> found;
+
+    // code 진단의 수다.
+    usize Count(LevelDiagnosticCode code) const noexcept {
+        usize count = 0;
+        for (const LevelDiagnostic& diagnostic : found) {
+            count += diagnostic.code == code ? 1 : 0;
+        }
+
+        return count;
+    }
+
+    // code·object·target·fieldPath가 모두 같은 진단이 있는지다.
+    bool Has(LevelDiagnosticCode code, ObjectHandle object, ObjectHandle target,
+             StringView field) const noexcept {
+        for (const LevelDiagnostic& diagnostic : found) {
+            if (diagnostic.code == code && diagnostic.object == object &&
+                diagnostic.target == target && diagnostic.fieldPath.View() == field) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+};
+
+CheckOutcome RunCheck(PackageFixture& fixture, ObjectHandle level, LevelCheckPoint point) noexcept {
+    CheckOutcome outcome(fixture.allocator);
+    World& world = *fixture.world;
+    auto checked = ValidateLevelForSave(world.Objects(), fixture.types, world.Access(), level,
+                                        point, outcome.found);
+    outcome.passed = checked.IsOk();
+    outcome.error = checked ? ErrorCode::None : checked.Error();
+    return outcome;
 }
 
 } // namespace
@@ -375,6 +444,178 @@ TEST(LevelPackage_EditorWorldKeepsOrderOnBatchedDestroys) {
     REQUIRE(after.Size() == 2);
     CHECK(after[0] == spawned[3]);
     CHECK(after[1] == spawned[4]);
+    REQUIRE(world.Shutdown());
+}
+
+// 소속 안 참조·소유 배열의 EditorOnly 객체·EditorOnly 필드의 EditorOnly 참조·EditorOnly 객체를
+// 가리키는 weak는 위반이 아니다(세 지점 모두 통과).
+TEST(LevelPackage_SaveChecksPassCleanLevel) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto actor = world.SpawnActor<Actor>();
+    auto other = world.SpawnActor<Actor>();
+    auto marker = world.SpawnActor<world_fixture::EditorMarkerActor>();
+    REQUIRE(actor && other && marker);
+    auto scene = world.AddComponent<SceneComponent>(actor.Value());
+    auto child = world.AddComponent<SceneComponent>(actor.Value());
+    auto editorOnly = world.AddComponent<world_fixture::EditorMarkerComponent>(actor.Value());
+    auto probe = world.AddComponent<world_fixture::ReferenceProbeComponent>(actor.Value());
+    REQUIRE(scene && child && editorOnly && probe);
+    REQUIRE(world.With<SceneComponent>(child.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(scene.Value());
+    }));
+    REQUIRE(SetProbeStrong(world, probe.Value(), other.Value()));
+    REQUIRE(SetProbeWeak(world, probe.Value(), marker.Value()));
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(SetProbeEditorStrong(world, probe.Value(), editorOnly.Value()));
+#endif
+
+    for (LevelCheckPoint point :
+         {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook, LevelCheckPoint::CookedLoad}) {
+        const CheckOutcome outcome = RunCheck(fixture, level, point);
+        CHECK(outcome.passed);
+        CHECK(outcome.found.IsEmpty());
+    }
+
+    // Level이 아니면 TypeMismatch다.
+    const CheckOutcome notLevel = RunCheck(fixture, actor.Value(), LevelCheckPoint::EditorSave);
+    CHECK(notLevel.error == ErrorCode::TypeMismatch);
+    REQUIRE(world.Shutdown());
+}
+
+// EditorOnly root·EditorOnly 부모·소유 배열 밖 강한 참조는 편집기 저장과 쿠킹에서 위반이고 쿠킹
+// 본문 로드는 보지 않는다. Strip도 같은 위반으로 거부한다.
+TEST(LevelPackage_SaveChecksReportEditorOnlyRules) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto markerScene = world.AddComponent<world_fixture::EditorMarkerScene>(actor.Value());
+    auto child = world.AddComponent<SceneComponent>(actor.Value());
+    auto editorOnly = world.AddComponent<world_fixture::EditorMarkerComponent>(actor.Value());
+    auto probe = world.AddComponent<world_fixture::ReferenceProbeComponent>(actor.Value());
+    REQUIRE(markerScene && child && editorOnly && probe);
+    REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(markerScene.Value());
+    }));
+    REQUIRE(world.With<SceneComponent>(child.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(markerScene.Value());
+    }));
+    REQUIRE(SetProbeStrong(world, probe.Value(), editorOnly.Value()));
+
+    for (LevelCheckPoint point : {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook}) {
+        const CheckOutcome outcome = RunCheck(fixture, level, point);
+        CHECK(!outcome.passed);
+        CHECK(outcome.error == ErrorCode::InvalidArgument);
+        CHECK(outcome.found.Size() == 3);
+        CHECK(outcome.Has(LevelDiagnosticCode::EditorOnlyRoot, actor.Value(), markerScene.Value(),
+                          "rootComponent"));
+        CHECK(outcome.Has(LevelDiagnosticCode::EditorOnlyAttachment, child.Value(),
+                          markerScene.Value(), "attachParent"));
+        CHECK(outcome.Has(LevelDiagnosticCode::EditorOnlyStrongReference, probe.Value(),
+                          editorOnly.Value(), "strong"));
+        CHECK(outcome.Count(LevelDiagnosticCode::CrossLevelReference) == 0);
+    }
+
+    const CheckOutcome cookedLoad = RunCheck(fixture, level, LevelCheckPoint::CookedLoad);
+    CHECK(cookedLoad.passed);
+
+    // 강한 참조만 남겨도(root·부모를 되돌려) Strip이 쿠킹 검증으로 거부한다.
+    REQUIRE(world.With<SceneComponent>(
+        child.Value(), [](SceneComponent& value) noexcept { return value.Detach(); }));
+    REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(child.Value());
+    }));
+    const CheckOutcome strongOnly = RunCheck(fixture, level, LevelCheckPoint::Cook);
+    CHECK(strongOnly.found.Size() == 1);
+    CHECK(strongOnly.Count(LevelDiagnosticCode::EditorOnlyStrongReference) == 1);
+
+    ObjectRegistry scratch(fixture.allocator, fixture.types, {0x4c505343ull, 1});
+    const ObjectAccessContext access = scratch.OwnerAccess();
+    auto copy = ReloadDetached(fixture, scratch, level);
+    REQUIRE(copy);
+    auto stripped = StripEditorOnlyLevelObjects(scratch, access, copy.Value().Handle());
+    CHECK(!stripped && stripped.Error() == ErrorCode::InvalidArgument);
+
+    // 참조를 비우면 통과하고 Strip이 EditorOnly Component를 뺀다.
+    REQUIRE(SetProbeStrong(world, probe.Value(), ObjectHandle{}));
+    const CheckOutcome cleared = RunCheck(fixture, level, LevelCheckPoint::Cook);
+    CHECK(cleared.passed);
+    ObjectRegistry scratchAgain(fixture.allocator, fixture.types, {0x4c505344ull, 1});
+    const ObjectAccessContext againAccess = scratchAgain.OwnerAccess();
+    auto clean = ReloadDetached(fixture, scratchAgain, level);
+    REQUIRE(clean);
+    auto strippedAgain =
+        StripEditorOnlyLevelObjects(scratchAgain, againAccess, clean.Value().Handle());
+    REQUIRE(strippedAgain);
+    CHECK(strippedAgain.Value().removedComponents == 2);
+    REQUIRE(world.Shutdown());
+}
+
+// 다른 Level 객체를 가리키는 강한·weak 참조는 LD6 위반이다. EditorOnly 필드의 참조는 편집기
+// 저장만 위반이다(쿠킹에는 쓰이지 않는다).
+TEST(LevelPackage_SaveChecksReportCrossLevelReferences) {
+    PackageFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto other = world.CreateLevel("Other");
+    REQUIRE(other);
+    SpawnParams inOther;
+    inOther.level = other.Value();
+    auto foreign = world.SpawnActor<Actor>(inOther);
+    REQUIRE(foreign);
+    auto foreignScene = world.AddComponent<SceneComponent>(foreign.Value());
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(foreignScene && actor);
+    auto probe = world.AddComponent<world_fixture::ReferenceProbeComponent>(actor.Value());
+    REQUIRE(probe);
+    REQUIRE(SetProbeStrong(world, probe.Value(), foreign.Value()));
+    REQUIRE(SetProbeWeak(world, probe.Value(), foreignScene.Value()));
+    usize editorFieldReferences = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(SetProbeEditorStrong(world, probe.Value(), other.Value()));
+    editorFieldReferences = 1;
+#endif
+
+    const CheckOutcome editorSave = RunCheck(fixture, level, LevelCheckPoint::EditorSave);
+    CHECK(editorSave.error == ErrorCode::InvalidArgument);
+    CHECK(editorSave.found.Size() == 2 + editorFieldReferences);
+    CHECK(editorSave.Has(LevelDiagnosticCode::CrossLevelReference, probe.Value(), foreign.Value(),
+                         "strong"));
+    CHECK(editorSave.Has(LevelDiagnosticCode::CrossLevelReference, probe.Value(),
+                         foreignScene.Value(), "weak"));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(editorSave.Has(LevelDiagnosticCode::CrossLevelReference, probe.Value(), other.Value(),
+                         "editorStrong"));
+#endif
+
+    const CheckOutcome cook = RunCheck(fixture, level, LevelCheckPoint::Cook);
+    CHECK(cook.error == ErrorCode::InvalidArgument);
+    CHECK(cook.found.Size() == 2);
+    CHECK(cook.Count(LevelDiagnosticCode::CrossLevelReference) == 2);
+
+    // Map 항목 참조도 위반이다(경로는 텍스트로 쓸 수 없어 맨 위 필드 + "[...]").
+    REQUIRE(world.With<world_fixture::ReferenceProbeComponent>(
+        probe.Value(), [&](world_fixture::ReferenceProbeComponent& value) noexcept {
+            return world.Objects().SetMapReference(world.Access(), probe.Value(), value.mapped, 7,
+                                                   foreign.Value());
+        }));
+    const CheckOutcome mapped = RunCheck(fixture, level, LevelCheckPoint::Cook);
+    CHECK(mapped.found.Size() == 3);
+    CHECK(mapped.Has(LevelDiagnosticCode::CrossLevelReference, probe.Value(), foreign.Value(),
+                     "mapped[...]"));
+
+    // 다른 Level 쪽에서 보면 그 Level 안 참조는 없다(probe는 이 Level 소속이 아니다).
+    const CheckOutcome fromOther = RunCheck(fixture, other.Value(), LevelCheckPoint::EditorSave);
+    CHECK(fromOther.passed);
     REQUIRE(world.Shutdown());
 }
 

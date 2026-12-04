@@ -14,6 +14,11 @@
 // 단계다.
 namespace rocks {
 
+bool LightComponent::ShouldAddToRenderScene() const noexcept {
+    return LightComponentBase::ShouldAddToRenderScene() &&
+           (intensity_ > 0.0f || IntensityUnits() == LightUnits::EV);
+}
+
 Vec3d LightComponent::Direction() const noexcept {
     // UE GetComponentTransform().GetUnitAxis(X): 월드 행렬 0행(scale 포함)을 정규화한다.
     auto axis = WorldMatrix().GetScaledAxis(0).TryNormalize();
@@ -120,7 +125,7 @@ Result<void> LightComponent::SetLightingChannels(const rocks::LightingChannels& 
     // UE SetLightingChannels는 Mobility를 보지 않는다(LightComponent.cpp:1366).
     if (!(lightingChannels_ == channels)) {
         lightingChannels_ = channels;
-        MarkRenderStateDirtyIfPresent();
+        MarkLightDataChanged();
     }
 
     return Result<void>::Success();

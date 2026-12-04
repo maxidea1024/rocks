@@ -133,8 +133,29 @@ public:
     // Movable이 아니고 소유 Actor가 있다(UE HasStaticShadowing).
     bool HasStaticShadowing() const noexcept;
 
+    // Render 상태(Docs/Design/Renderer 24.3절 RS1b — UE
+    // ULightComponent::CreateRenderState_Concurrent· SendRenderTransform_Concurrent): 추가 조건이
+    // 맞고 World에 광원 접점이 있으면 장면에 넣고, 변환은 표지만 세운다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
+    // 렌더 장면에 넣을 조건이다: affectsWorld이고 보인다(UE
+    // ShouldComponentAddToScene·ShouldRender). LightComponent는 세기 조건을 더한다.
+    virtual bool ShouldAddToRenderScene() const noexcept;
+
+    // 장면 접점에 들어가 있는지다(접점이 없거나 조건이 안 맞으면 거짓).
+    bool HasRenderLight() const noexcept {
+        return renderLightGeneration_ != 0;
+    }
+
 protected:
-    // Mobility 검사 → 대입 → 바뀌었으면 Render 다시 보내기 표시다. 값 검증은 호출 전에 한다.
+    // 광원 값이 바뀐 뒤 부른다(24.3절): Render 상태를 만들 때의 추가 조건과 지금 조건이 같으면
+    // 들어가 있는 광원에 값 dirty(id 유지), 다르면 Render 상태를 다시 만든다.
+    void MarkLightDataChanged() noexcept;
+
+    // Mobility 검사 → 대입 → 바뀌었으면 MarkLightDataChanged다. 값 검증은 호출 전에 한다.
     template <typename T>
     Result<void> ChangeLightData(T& field, const T& value, const char* property,
                                  bool blockStationary = false) noexcept {
@@ -144,7 +165,7 @@ protected:
 
         if (!(field == value)) {
             field = value;
-            MarkRenderStateDirtyIfPresent();
+            MarkLightDataChanged();
         }
 
         return Result<void>::Success();
@@ -165,6 +186,13 @@ protected:
     float indirectLightingIntensity_ = 1.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "volumetricScatteringIntensity")
     float volumetricScatteringIntensity_ = 1.0f;
+
+private:
+    // 장면 접점의 광원 handle이다(generation 0 = 없음).
+    ROCKS_NATIVE() uint32 renderLightIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderLightGeneration_ = 0;
+    // Render 상태를 만들 때 추가 조건이 맞았는지다(값 바뀜이 조건을 넘나드는지 본다).
+    ROCKS_NATIVE() bool renderLightWanted_ = false;
 };
 
 } // namespace rocks
