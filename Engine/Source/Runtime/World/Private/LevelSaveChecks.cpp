@@ -241,7 +241,7 @@ Result<void> CollectLevelNodes(ObjectRegistry& registry, const ObjectAccessConte
     return Result<void>::Success();
 }
 
-// 한 구성으로 인코딩해 집합 밖 참조를 모은다(byte는 버린다).
+// 한 구성으로 참조만 저장해 집합 밖 참조를 모은다(byte를 만들지 않는다).
 Result<void> CollectOutsideReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       Span<const ObjectHandle> nodes, bool cooked,
                                       Allocator& allocator,
@@ -249,6 +249,8 @@ Result<void> CollectOutsideReferences(ObjectRegistry& registry, const ObjectAcce
     ObjectGraphSaveOptions options;
     options.externals = GraphExternalPolicy::Admit;
     options.hooks = &collector;
+    // 참조만 본다(LevelPackage 02 2.6절 LP3f — 참조를 담을 수 없는 필드는 encode하지 않는다).
+    options.referencesOnly = true;
     options.limits.maxObjects = CheckMaxObjects;
     options.limits.maxExternalReferences = 0;
     options.limits.maxTotalFields = CheckMaxTotalFields;
