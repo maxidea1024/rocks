@@ -146,7 +146,8 @@ sparks::VmFaultKind StopOf(const sparks::VmHostCall& call) noexcept {
 
 ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
                        const ObjectAccessContext& access) noexcept
-    : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator) {
+    : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
+      scriptClasses_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -177,6 +178,37 @@ Result<void> ScriptHost::SetContext(ObjectHandle context) noexcept {
 
     context_ = context;
     return Result<void>::Success();
+}
+
+Result<void> ScriptHost::AddScriptClasses(const sparks::BytecodeModule& module) noexcept {
+    if (auto reserved = scriptClasses_.TryReserve(scriptClasses_.Size() + module.classes.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (const sparks::BytecodeClass& entry : module.classes) {
+        if (!entry.id.IsZero()) {
+            static_cast<void>(scriptClasses_.TryPushBack(GuidOf(entry.id)));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ScriptHost::IsScriptClass(Guid id) const noexcept {
+    for (const Guid& script : scriptClasses_) {
+        if (script == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ScriptHost::TruncateScriptClasses(usize count) noexcept {
+    if (count < scriptClasses_.Size()) {
+        static_cast<void>(scriptClasses_.TryRemoveAt(count, scriptClasses_.Size() - count));
+    }
 }
 
 void ScriptHost::TruncateBindings(usize count) noexcept {
@@ -316,14 +348,21 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         break;
     }
     case sparks::BytecodeRefKind::Type: {
-        // TYPE 구역 없는 타입 참조만 host에 온다(Sparks 타입은 VM이 모듈 안에서 묶는다).
+        // TYPE 구역 없는 타입 참조만 host에 온다. ID가 없으면 엔진 의미가 없는 타입(언어 타입 —
+        // `Array<int>` 같은 컨테이너 원소 표기, 발급 대기 Sparks 클래스)이라 묶음만 만든다(IsA·
+        // AppendEnumName은 거짓). ID가 있으면 등록된 엔진·Sparks 타입이거나, 이 runtime이 더한
+        // 모듈의 Sparks 클래스(RegisterClasses가 나중에 등록한다)여야 한다.
         if (request.id.IsZero()) {
-            return refuse(ErrorCode::Unsupported, "the engine type has no stable ID");
+            break;
         }
 
         const TypeId id = GuidOf(request.id);
-        const bool known = types.Acquire(id) || types.AcquireValueType(id, TypeKind::Enum) ||
-                           types.AcquireValueType(id, TypeKind::Interface);
+        bool known = types.Acquire(id) || types.AcquireValueType(id, TypeKind::Enum) ||
+                     types.AcquireValueType(id, TypeKind::Interface);
+        for (const Guid& script : scriptClasses_) {
+            known = known || script == id;
+        }
+
         if (!known) {
             return types.AcquireValueType(id, TypeKind::Struct)
                        ? refuse(ErrorCode::Unsupported, "engine struct types arrive in EI2f")
@@ -515,11 +554,12 @@ sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall&) noexcept {
 }
 
 bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
-    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type) {
+    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type ||
+        bindings_[type].owner == TypeId{}) {
         return false;
     }
 
-    // 엔진 클래스는 기반 사슬, 엔진 interface는 구현 표다(SR-D4).
+    // 엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현 표다(SR-D4).
     auto lease = registry_->AcquireType(access_, FromVm(handle));
     if (!lease) {
         return false;
@@ -548,6 +588,20 @@ bool ScriptHost::AppendEnumName(uint64 type, uint64 value, StringBuilderBase& ou
     const Span<const char> name = entry->toolName.IsEmpty() ? entry->name : entry->toolName;
     out.Append(StringView(name.Data(), name.Size()));
     return true;
+}
+
+void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32,
+                                uint32 field) noexcept {
+    // 유지 자원 필드는 엔진 필드가 아니다(VM 전용 — 10절). FieldId로 runtime에 넘긴다(옛 revision
+    // 번호·다른 모듈 기반 필드도 같은 FieldId다).
+    const sparks::BytecodeModule& bytecode = module.Module();
+    if (writeSink_ == nullptr || field >= bytecode.classFields.Size() ||
+        (bytecode.classFields[field].flags & sparks::BytecodeFieldHeld) != 0) {
+        return;
+    }
+
+    const sparks::BytecodeStableId& id = bytecode.classFields[field].id;
+    writeSink_(writeContext_, handle, Guid{id.high, id.low});
 }
 
 bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,

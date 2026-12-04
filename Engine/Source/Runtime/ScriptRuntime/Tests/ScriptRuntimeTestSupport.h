@@ -22,8 +22,11 @@ public:
           compilation_(allocator, sources_) {
     }
 
+    // manifest가 있으면 패키지의 안정 ID manifest(`Game/Game.rocksids.json` — 클래스 TypeId·필드
+    // FieldId, 이름 키는 `Game/<파일 경로에서 .spark를 뺀 것>.<클래스>[.<필드>]`)로 둔다.
     const sparks::BytecodeModule* Build(StringView schema, StringView program,
-                                        StringView file = "Main.spark") noexcept {
+                                        StringView file = "Main.spark",
+                                        StringView manifest = StringView()) noexcept {
         if (!schema.IsEmpty()) {
             auto bindings = sources_.TryAdd("Schema/Fixture.sparkbind.json", schema, diagnostics_);
             if (!bindings || !compilation_.AddBindingSchema(bindings.Value())) {
@@ -42,8 +45,18 @@ public:
         }
 
         auto added = compilation_.AddPackage(package.Value());
-        if (!added || !compilation_.AddModule(added.Value(), main.Value(), file) ||
-            !compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
+        if (!added || !compilation_.AddModule(added.Value(), main.Value(), file)) {
+            return nullptr;
+        }
+
+        if (!manifest.IsEmpty()) {
+            auto ids = sources_.TryAdd("Game/Game.rocksids.json", manifest, diagnostics_);
+            if (!ids || !compilation_.AddIdManifest(added.Value(), ids.Value())) {
+                return nullptr;
+            }
+        }
+
+        if (!compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
             return nullptr;
         }
 

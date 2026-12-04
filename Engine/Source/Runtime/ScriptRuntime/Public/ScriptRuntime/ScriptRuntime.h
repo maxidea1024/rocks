@@ -1,33 +1,46 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <SparksVm/VmSession.h>
 
 namespace rocks {
 
-// Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime.ko.md SR-D2·4절 EI2b): host(ScriptHost),
-// 링크한 모듈들, VM session을 가진다. ObjectRegistry 하나에 묶이고 Registry 소유 스레드에서만 쓴다.
-// 편집기 World와 Tryout World는 이 묶음을 공유하지 않는다.
+namespace detail {
+struct ScriptClassRecord;
+struct ScriptClassOps;
+} // namespace detail
+
+// Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
+// (ScriptHost), 링크한 모듈들, VM session, 등록한 Sparks 클래스 타입을 가진다. ObjectRegistry
+// 하나에 묶이고 Registry 소유 스레드에서만 쓴다. 편집기 World와 Tryout World는 이 묶음을 공유하지
+// 않는다.
 //
 // 종료 순서(SR-D2 — 계약): (1) 스크립트 클래스 객체를 모두 파괴·회수한다(`registry.Shutdown` 포함 —
-// release hook이 session Detach를 부른다), (2) 이 묶음이 등록한 스크립트 타입을 해제한다(EI2d —
-// 함수표 context가 이 묶음을 가리킨다), (3) 이 묶음을 소멸한다, (4) Registry를 소멸한다. 소멸할 때
-// 붙은 instance가 남아 있으면 계약 위반이라 Fatal이다(엔진 객체의 attach 표지가 남아 이중 release가
-// 된다). 새 Registry가 같은 slot·generation을 다시 쓰므로, 옛 Registry의 Ref가 session에 남은 채
-// 다른 Registry에 쓰지 않는다.
+// release hook이 session Detach를 부른다), (2) 이 묶음이 등록한 스크립트 타입을 해제한다
+// (UnregisterClasses — 함수표 context가 이 묶음을 가리킨다), (3) 이 묶음을 소멸한다, (4) Registry를
+// 소멸한다. 소멸할 때 붙은 instance나 등록이 남아 있으면 계약 위반이라 Fatal이다(엔진 객체의 attach
+// 표지·타입 함수표가 해제된 문맥을 가리킨다). 새 Registry가 같은 slot·generation을 다시 쓰므로, 옛
+// Registry의 Ref가 session에 남은 채 다른 Registry에 쓰지 않는다.
 //
 // 사용 예:
 //   ScriptRuntime runtime(allocator, registry, registry.OwnerAccess());
 //   StringBuilder<256> reason(allocator);
 //   auto linked = runtime.AddModule(bytecode, reason);   // bytecode는 runtime보다 오래 산다
-//   auto called = runtime.Session().CallFunction(*linked.Value(), function, {}, {}, {});
+//   auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+//   auto object = registry.NewObject<Object>(access, classTypeId);   // attach가 instance를 붙인다
+//   ...
+//   runtime.FlushFieldWrites();                          // VM 진입이 끝난 뒤(VM 실행 밖)
+//   (void)registry.Shutdown(access);
+//   (void)runtime.UnregisterClasses();
 class ROCKS_SCRIPTRUNTIME_API ScriptRuntime final {
 public:
     ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                   const ObjectAccessContext& access) noexcept;
-    // 붙은 instance가 남아 있으면 Fatal(종료 순서 위반)이고, 아니면 session을 닫고 모듈을 놓는다.
+    // 붙은 instance나 등록한 클래스가 남아 있으면 Fatal(종료 순서 위반)이고, 아니면 session을 닫고
+    // 모듈을 놓는다.
     ~ScriptRuntime() noexcept;
 
     ScriptRuntime(const ScriptRuntime&) = delete;
@@ -49,10 +62,60 @@ public:
     Result<const sparks::VmLinkedModule*> AddModule(const sparks::BytecodeModule& module,
                                                     StringBuilderBase& reason) noexcept;
 
+    // linked(AddModule 결과)의 클래스를 기반 먼저 런타임 타입으로 등록한다(10절 — TypeSchema·함수표
+    // 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처). 다른 모듈 Sparks 기반은 이 runtime이 먼저
+    // 등록했어야 한다. 모두 성공하거나 이 호출이 등록한 것을 되돌린다. 실패(reason에 클래스와
+    // 사유): TypeId·기반 TypeId 발급 대기 InvalidArgument, 기반·객체 필드 대상이 없음 NotFound,
+    // 기반이 클래스가 아님 TypeMismatch, 지원하지 않는 필드 형식·component 생성 필드·C++ 추상 기반
+    // Unsupported(EI2f), 등록 거부는 그 오류(AlreadyExists 등), 할당 실패 OutOfMemory.
+    Result<void> RegisterClasses(const sparks::VmLinkedModule& linked,
+                                 StringBuilderBase& reason) noexcept;
+
+    // 등록한 클래스를 파생 먼저 해제하고 캡처를 놓는다(종료 순서 (2)). 객체가 남은 타입은
+    // TypeRegistry가 Busy를 돌려주고 그 타입과 기반은 그대로 둔다(뒤에 다시 부른다).
+    Result<void> UnregisterClasses() noexcept;
+
+    // 등록한 클래스 수다.
+    usize ClassCount() const noexcept {
+        return classes_.Size();
+    }
+
+    // handle 객체의 `$init`을 돌린다(SR-D10 — NeedsInit 클래스의 새 spawn, EI3가 OnConstruct 앞에서
+    // 부른다). 캡처한 클래스는 할 일이 없다(Returned·0 steps). 결과는 초기화 실행 결과다(fault면 그
+    // 결과 — instance는 남는다). 스크립트 instance가 없는 handle은 InvalidArgument다.
+    Result<sparks::VmCallResult> Initialize(ObjectHandle handle) noexcept;
+
+    // VM이 바꾼 스크립트 필드를 알린다(SR-D7): 통지 묶음 안에서 바뀐 객체마다 변경 표지
+    // (MarkExternalWrite)와 바뀐 필드의 NotifyIfTarget을 낸다. 그 사이 파괴 요청·회수된 객체는
+    // 건너뛴다. VM 실행 밖에서만 부른다(구독자가 VM을 다시 부를 수 있다 — VM 진입을 감싸는 host가
+    // 진입이 끝날 때마다 부른다).
+    void FlushFieldWrites() noexcept;
+
 private:
+    friend struct detail::ScriptClassOps;
+
+    // 붙은 instance의 host 상태다(VM Ref 값으로 찾는다): 클래스 기록, 바뀐 필드(attach 때 그 클래스
+    // 사슬의 필드 수만큼 잡는다 — hook은 할당하지 않는다), 대기열에 있는지.
+    struct InstanceState {
+        explicit InstanceState(Allocator& allocator) noexcept : dirty(allocator) {
+        }
+
+        detail::ScriptClassRecord* record = nullptr;
+        Array<Guid> dirty;
+        bool queued = false;
+    };
+
+    static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
+    // 이 호출이 등록한 first번째부터의 클래스를 되돌린다(RegisterClasses 실패).
+    void RollbackClasses(usize first) noexcept;
+
     Allocator* allocator_;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
+    Array<UniquePtr<detail::ScriptClassRecord>> classes_;
+    HashMap<uint64, InstanceState> instances_;
+    // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다).
+    Array<uint64> dirty_;
     // 마지막 멤버라 먼저 소멸한다(모듈·host보다 먼저 — instance가 모듈을 가리킨다).
     sparks::VmSession session_;
 };
