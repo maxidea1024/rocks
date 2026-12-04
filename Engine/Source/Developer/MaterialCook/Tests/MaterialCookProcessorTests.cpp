@@ -72,10 +72,14 @@
 #include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.generated.h>
 #include <MaterialSchema/Nodes/Switches/SamplerBudgetSwitchProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
+#include <MaterialSchema/StaticComponentMaskOverride.h>
+#include <MaterialSchema/StaticEnumOverride.h>
 #include <MaterialSchema/StaticSwitchOverride.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <Platform/File.h>
@@ -89,9 +93,10 @@
 // 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 표·artifact(두 형식이 한
 // artifact를 공유)·(형식, 품질) 표·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟 적중·미적중이
 // 같은 패키지 byte인지(MS-T1), 셰이더 묶음 Record가 (AssetId, cookKey)로 적중하는지, 참조 동기화
-// 누락·적중 때 파라미터 충돌·형 불일치가 실패하는지, static 변형 인스턴스가 경고하는지, 설정 키가
-// 형식 사실을 담는지 본다. MS3d5: 진단 재생(대상 사이 한 번), 함수 안 파라미터의 적중·미적중,
-// 에디터 패키지 집합 위 다시 만들기 통합, 묶음 원천 경계(Record 손상·형식 누락·hook 없는 verify).
+// 누락·적중 때 파라미터 충돌·형 불일치가 실패하는지, static 변형 인스턴스가 자기 집합을 쿠킹하는지,
+// 설정 키가 형식 사실을 담는지 본다. MS3d5: 진단 재생(대상 사이 한 번), 함수 안 파라미터의
+// 적중·미적중, 에디터 패키지 집합 위 다시 만들기 통합, 묶음 원천 경계(Record 손상·형식 누락·hook
+// 없는 verify).
 using namespace rocks;
 namespace material_cook_processor_tests_file {
 
@@ -101,7 +106,6 @@ namespace {
 
 constexpr uint64 MaterialIdValue = 0x9c0;
 constexpr uint64 BrickIdValue = 0x9c1;
-constexpr uint64 InstanceIdValue = 0x9c2;
 constexpr uint64 FunctionIdValue = 0x9c3;
 constexpr uint64 RebuiltIdValue = 0x9c4;
 constexpr Guid MainGraphId{0x10, 1};
@@ -943,98 +947,490 @@ TEST(MaterialCook_ProcessorFailures) {
     }
 }
 
-// static 변형 인스턴스는 MaterialStaticVariantPending 경고(related = 부모)와 함께 쓴다.
-TEST(MaterialCook_InstanceStaticVariantWarns) {
-    ProcessorScene scene;
-    REQUIRE(scene.ready);
-    const ObjectHandle instance = scene.MakeAsset<MaterialInstance>(InstanceIdValue, 2);
-    REQUIRE(!instance.IsNull());
-    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
-        *scene.env.source, instance, [&](MaterialInstance& value) noexcept {
-            material::StaticSwitchOverride flag(scene.env.source->ObjectAllocator());
-            return scene.env.source
-                       ->SetReference(scene.env.source->OwnerAccess(), instance, value.parent,
-                                      scene.material)
-                       .IsOk() &&
-                   value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
-        }));
-    MaterialInstanceCookProcessor processor;
-    CookOut out(scene.env.allocator);
-    CookContext context = scene.Context(scene.packages[2].Handle(), InstanceIdValue, out);
-    REQUIRE(processor.Cook(context));
-    REQUIRE(out.warnings.Size() == 1);
-    CHECK(out.warnings[0].code == AssetDiagnosticCode::MaterialStaticVariantPending);
-    CHECK(out.warnings[0].related == asset_test::FixedId(MaterialIdValue));
-    CHECK(!out.sink.Bytes().IsEmpty());
-}
+// 인스턴스 쿠킹 장면이다(12.9절 MS6b2): 머티리얼의 첫 간선(Gloss → PixelDepthOffset)을 static
+// 스위치(기본 false — 참이면 상수 2, 거짓이면 Gloss)로 바꾸고, 인스턴스 패키지를 따로 만든다.
+struct VariantScene {
+    static constexpr usize Count = 8;
 
-// static 변형 판정(UE InitStaticPermutation): 부모가 있어야 하고, 기본 속성은
-// HasOverridenBaseProperties의 11칸만 센다(maxWorldPositionOffset 등은 값만 덮는다).
-TEST(MaterialCook_InstanceStaticVariantRules) {
-    const auto warnings = [](auto&& edit, bool parent) noexcept -> usize {
-        ProcessorScene scene;
-        if (!scene.ready) {
-            return SIZE_MAX;
-        }
+    VariantScene() noexcept
+        : table(scene.env.allocator),
+          materials(scene.env.allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
+                    nullptr),
+          instances(materials) {
+        materials.SetBundleTable(&table);
+        ready = scene.ready && SwitchGraph() && MakeInstances();
+    }
 
-        const ObjectHandle instance = scene.MakeAsset<MaterialInstance>(InstanceIdValue, 2);
-        const bool edited = asset_test::WithBorrow<MaterialInstance>(
-            *scene.env.source, instance, [&](MaterialInstance& value) noexcept {
-                if (parent && !scene.env.source
-                                   ->SetReference(scene.env.source->OwnerAccess(), instance,
-                                                  value.parent, scene.material)
-                                   .IsOk()) {
+    bool SwitchGraph() noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        return asset_test::WithBorrow<Material>(
+            registry, scene.material, [&](Material& value) noexcept {
+                material::StaticSwitchParameterProperties flag;
+                flag.parameterName = registry.Names()->TryIntern("UseConstant").Value();
+                flag.parameterId = StaticFlagId;
+                material::ConstantProperties two;
+                two.r = 2.0f;
+                auto result = registry.Names()->TryIntern("Result");
+                if (!result ||
+                    !scene.AddNode(value.graph, SwitchNodeId, "Material.StaticSwitchParameter",
+                                   &flag) ||
+                    !scene.AddNode(value.graph, TwoNodeId, "Material.Constant", &two) ||
+                    !scene.Connect(value.graph, TwoNodeId, "Result", SwitchNodeId, "A") ||
+                    !scene.Connect(value.graph, ParameterNodeId, "Result", SwitchNodeId, "B")) {
                     return false;
                 }
 
-                return edit(scene, value);
+                nodegraph::GraphEdge& edge = value.graph.graphs[0].edges[0];
+                edge.fromNode = SwitchNodeId;
+                edge.fromPin = result.Value();
+                return true;
             });
-        if (!edited) {
-            return SIZE_MAX;
+    }
+
+    bool MakeInstances() noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        for (usize index = 0; index < Count; ++index) {
+            const AssetId id = asset_test::FixedId(FirstIdValue + index);
+            auto made = NewPackage(registry, registry.OwnerAccess(), id, PackageKind::Editor);
+            if (!made) {
+                return false;
+            }
+
+            packages[index] = Move(made.Value());
+            handles[index] = asset_test::Make<MaterialInstance>(
+                registry, GeneratedType<MaterialInstance>::Id(), packages[index].Handle(), "");
+            if (handles[index].IsNull() || !scene.opener.Add(id, packages[index].Handle())) {
+                return false;
+            }
         }
 
-        MaterialInstanceCookProcessor processor;
+        return true;
+    }
+
+    // index 인스턴스의 부모를 걸고 flag(0·1, 음수면 없음) static 값과 edit을 적용한다.
+    template <typename Edit>
+    bool Setup(usize index, ObjectHandle parent, int32 flag, Edit&& edit) noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        return asset_test::WithBorrow<MaterialInstance>(
+            registry, handles[index], [&](MaterialInstance& value) noexcept {
+                if (flag >= 0) {
+                    material::StaticSwitchOverride item(registry.ObjectAllocator());
+                    item.key.ownerAssetId = asset_test::FixedId(MaterialIdValue);
+                    item.key.parameterId = StaticFlagId;
+                    item.value = flag != 0;
+                    if (!value.staticSwitchOverrides.TryPushBack(Move(item))) {
+                        return false;
+                    }
+                }
+
+                if (!edit(registry, value)) {
+                    return false;
+                }
+
+                return parent.IsNull() || registry
+                                              .SetReference(registry.OwnerAccess(), handles[index],
+                                                            value.parent, parent)
+                                              .IsOk();
+            });
+    }
+
+    Result<void> Cook(usize index, CookOut& out) noexcept {
+        CookContext context = scene.Context(packages[index].Handle(), FirstIdValue + index, out);
+        return instances.Cook(context);
+    }
+
+    const MaterialShaderBundleRecord* Record(uint64 id) const noexcept {
+        return table.Find(asset_test::FixedId(id), ContentHasher::Hash(Span<const uint8>()));
+    }
+
+    static constexpr uint64 FirstIdValue = 0x9d0;
+    static constexpr Guid StaticFlagId{0x67, 9};
+    ProcessorScene scene;
+    MaterialShaderBundleTable table;
+    MaterialCookProcessor materials;
+    MaterialInstanceCookProcessor instances;
+    RootRef<Package> packages[Count];
+    ObjectHandle handles[Count];
+    bool ready = false;
+};
+
+constexpr auto NoEdit = [](ObjectRegistry&, MaterialInstance&) noexcept { return true; };
+
+// static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
+// 쓴다(12.9절 MS6b2). 변형이 아닌 자식은 빈 Record, 루트 기본값으로 되돌린 자식·루트 그래프에 없는
+// static 키·StaticEnum만인 변형은 자기 집합이 루트와 같은 집합 id다. trait·사용 대상 변형은
+// traits·정점 입력(추가·루트 선언 제거)이 바뀐다. 레이어 스택 override는 자기든 조상이든
+// MaterialStaticVariantPending 경고 뒤 빈 Record다.
+TEST(MaterialCook_InstanceStaticVariantCooks) {
+    VariantScene variants;
+    REQUIRE(variants.ready);
+    ProcessorScene& scene = variants.scene;
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern("MaterialCookRootInput");
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    CookOut root(scene.env.allocator);
+    REQUIRE(scene.Cook(root, nullptr, false, &variants.table));
+    const MaterialShaderBundleRecord* rootRecord = variants.Record(MaterialIdValue);
+    REQUIRE(rootRecord != nullptr && rootRecord->sets.Size() == 1);
+    const uint64 rootInput = shader::ShaderTypeNameHash("MaterialCookRootInput");
+
+    // 0: 변형(참), 1: 0의 override 없는 자식, 2: 0을 루트 기본값(거짓)으로 되돌린 자식, 3: 루트
+    // 아래 trait·사용 대상 변형, 4: 레이어 스택 override, 5: 루트 그래프에 없는 static 키.
+    REQUIRE(variants.Setup(0, scene.material, 1, NoEdit));
+    REQUIRE(variants.Setup(1, variants.handles[0], -1, NoEdit));
+    REQUIRE(variants.Setup(2, variants.handles[0], 0, NoEdit));
+    REQUIRE(variants.Setup(
+        3, scene.material, -1, [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+            value.traitOverrides.blendMode = BlendMode::Masked;
+            auto input = registry.Names()->TryIntern("MaterialCookVariantInput");
+            auto removed = registry.Names()->TryIntern("MaterialCookRootInput");
+            return input && removed &&
+                   value.traitOverrides.addedVertexInputs.TryPushBack(input.Value()).IsOk() &&
+                   value.traitOverrides.removedVertexInputs.TryPushBack(removed.Value()).IsOk();
+        }));
+    REQUIRE(variants.Setup(4, scene.material, -1,
+                           [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                               value.overridesLayerStack = true;
+                               return true;
+                           }));
+    REQUIRE(variants.Setup(5, scene.material, -1,
+                           [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+                               material::StaticSwitchOverride item(registry.ObjectAllocator());
+                               item.key.parameterId = Guid{0x67, 10};
+                               item.value = true;
+                               return value.staticSwitchOverrides.TryPushBack(Move(item)).IsOk();
+                           }));
+    // 6: StaticEnum만(판정은 변형, 번역 입력은 비어 루트와 같다), 7: 레이어 override 4의 static
+    // 변형 자식.
+    REQUIRE(variants.Setup(6, scene.material, -1,
+                           [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+                               material::StaticEnumOverride item(registry.ObjectAllocator());
+                               item.key.parameterId = Guid{0x67, 12};
+                               item.value = 3;
+                               return value.staticEnumOverrides.TryPushBack(Move(item)).IsOk();
+                           }));
+    REQUIRE(variants.Setup(7, variants.handles[4], 1, NoEdit));
+    CookOut outs[VariantScene::Count] = {
+        CookOut(scene.env.allocator), CookOut(scene.env.allocator), CookOut(scene.env.allocator),
+        CookOut(scene.env.allocator), CookOut(scene.env.allocator), CookOut(scene.env.allocator),
+        CookOut(scene.env.allocator), CookOut(scene.env.allocator)};
+    for (usize index = 0; index < VariantScene::Count; ++index) {
+        REQUIRE(variants.Cook(index, outs[index]));
+        CHECK(!outs[index].sink.Bytes().IsEmpty());
+    }
+
+    const ContentHash rootSet = rootRecord->sets[0].shaderSetId;
+    const MaterialShaderBundleRecord* records[VariantScene::Count] = {};
+    for (usize index = 0; index < VariantScene::Count; ++index) {
+        records[index] = variants.Record(VariantScene::FirstIdValue + index);
+        REQUIRE(records[index] != nullptr);
+    }
+
+    REQUIRE(records[0]->sets.Size() == 1);
+    CHECK(records[0]->sets[0].shaderSetId != rootSet);
+    CHECK(records[0]->entries.Size() == TestFormats);
+    CHECK(records[1]->sets.IsEmpty() && records[1]->entries.IsEmpty());
+    REQUIRE(records[2]->sets.Size() == 1);
+    CHECK(records[2]->sets[0].shaderSetId == rootSet);
+    REQUIRE(records[3]->sets.Size() == 1);
+    CHECK(records[3]->sets[0].shaderSetId != rootSet);
+    bool added = false;
+    for (const uint64 id : records[3]->vertexInputTypes) {
+        added = added || id == shader::ShaderTypeNameHash("MaterialCookVariantInput");
+    }
+
+    CHECK(added);
+    // 루트 선언 입력은 변형 0에 그대로, 변형 3에서는 빠진다.
+    const auto hasInput = [&](const MaterialShaderBundleRecord& record) noexcept {
+        bool found = false;
+        for (const uint64 id : record.vertexInputTypes) {
+            found = found || id == rootInput;
+        }
+
+        return found;
+    };
+    CHECK(hasInput(*rootRecord));
+    CHECK(hasInput(*records[0]));
+    CHECK(!hasInput(*records[3]));
+    CHECK(records[4]->sets.IsEmpty());
+    REQUIRE(outs[4].warnings.Size() == 1);
+    CHECK(outs[4].warnings[0].code == AssetDiagnosticCode::MaterialStaticVariantPending);
+    CHECK(outs[4].warnings[0].related == asset_test::FixedId(MaterialIdValue));
+    // 루트 그래프에 없는 static 키는 번역 입력이 비어 루트와 같은 집합이다.
+    REQUIRE(records[5]->sets.Size() == 1);
+    CHECK(records[5]->sets[0].shaderSetId == rootSet);
+    REQUIRE(records[6]->sets.Size() == 1);
+    CHECK(records[6]->sets[0].shaderSetId == rootSet);
+    // 조상의 레이어 override는 변형 쿠킹을 막고 그 조상을 related로 알린다.
+    CHECK(records[7]->sets.IsEmpty());
+    REQUIRE(outs[7].warnings.Size() == 1);
+    CHECK(outs[7].warnings[0].code == AssetDiagnosticCode::MaterialStaticVariantPending);
+    CHECK(outs[7].warnings[0].related == asset_test::FixedId(VariantScene::FirstIdValue + 4));
+    for (usize index = 0; index < VariantScene::Count; ++index) {
+        CHECK(index == 4 || index == 7 || outs[index].warnings.IsEmpty());
+    }
+
+    // 에디터 객체는 그대로다(쓰기 동안만 채운다).
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        *scene.env.source, variants.handles[0], [](MaterialInstance& value) noexcept {
+            return value.staticPermutation.artifacts.IsEmpty() &&
+                   value.staticPermutation.parameters.IsEmpty() &&
+                   value.staticPermutation.formatArtifacts.IsEmpty();
+        }));
+
+    // 다시 만들기(BuildBundles)는 같은 Record다 — 변형이 아닌 자식은 빈 Record다.
+    const auto rebuild = [&](usize index, MaterialShaderBundleRecord& out) noexcept {
+        CookOut ignored(scene.env.allocator);
+        CookContext context = scene.Context(variants.packages[index].Handle(),
+                                            VariantScene::FirstIdValue + index, ignored);
+        return variants.materials.BuildBundles(context, out);
+    };
+    MaterialShaderBundleRecord rebuilt(scene.env.allocator);
+    REQUIRE(rebuild(0, rebuilt));
+    REQUIRE(rebuilt.sets.Size() == 1);
+    CHECK(rebuilt.sets[0].shaderSetId == records[0]->sets[0].shaderSetId);
+    REQUIRE(rebuild(1, rebuilt));
+    CHECK(rebuilt.sets.IsEmpty() && rebuilt.entries.IsEmpty());
+
+    // Material 처리기의 Cook은 인스턴스를 받지 않는다(CookInstance만).
+    {
         CookOut out(scene.env.allocator);
-        CookContext context = scene.Context(scene.packages[2].Handle(), InstanceIdValue, out);
-        return processor.Cook(context) ? out.warnings.Size() : SIZE_MAX;
+        CookContext context =
+            scene.Context(variants.packages[0].Handle(), VariantScene::FirstIdValue, out);
+        CHECK(variants.materials.Cook(context).Error() == ErrorCode::TypeMismatch);
+        CookOut material(scene.env.allocator);
+        CookContext rootContext =
+            scene.Context(scene.packages[0].Handle(), MaterialIdValue, material);
+        CHECK(variants.materials.CookInstance(rootContext).Error() == ErrorCode::TypeMismatch);
+        CHECK(material.failure.code == AssetDiagnosticCode::TypeMismatch);
+    }
+
+    // 쿠킹 로드: 변형 0의 staticPermutation은 상수 가지라 파라미터가 없고 artifact 하나다.
+    DefaultCookProcessor textures;
+    CookOut brick(scene.env.allocator);
+    CookContext brickContext = scene.Context(scene.packages[1].Handle(), BrickIdValue, brick);
+    REQUIRE(textures.Cook(brickContext));
+    Array<uint8> files[3] = {asset_test::Copy(scene.env.allocator, outs[0].sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, root.sink.Bytes()),
+                             asset_test::Copy(scene.env.allocator, brick.sink.Bytes())};
+    RootRef<Object> loaded[3];
+    ObjectHandle loadedHandles[3];
+    REQUIRE(asset_test::LoadAll(scene.env, *scene.env.target, files, PackageKind::Cooked, nullptr,
+                                loaded, loadedHandles));
+    auto found = scene.env.target->FindObject(scene.env.target->OwnerAccess(), loadedHandles[0],
+                                              StringView());
+    REQUIRE(found);
+    const MaterialInstance* cooked =
+        asset_test::Pointer<MaterialInstance>(*scene.env.target, found.Value());
+    REQUIRE(cooked != nullptr);
+    const MaterialStaticPermutation& permutation = cooked->staticPermutation;
+    CHECK(permutation.parameters.IsEmpty());
+    REQUIRE(permutation.artifacts.Size() == 1);
+    CHECK(permutation.artifacts[0].parameters.IsEmpty());
+    CHECK(permutation.artifacts[0].shaderSetId == records[0]->sets[0].shaderSetId);
+    REQUIRE(permutation.formatArtifacts.Size() == TestFormats);
+    auto rootFound = scene.env.target->FindObject(scene.env.target->OwnerAccess(), loadedHandles[1],
+                                                  StringView());
+    REQUIRE(rootFound);
+    const Material* cookedRoot =
+        asset_test::Pointer<Material>(*scene.env.target, rootFound.Value());
+    REQUIRE(cookedRoot != nullptr);
+    REQUIRE(cookedRoot->parameters.Size() == 1);
+    CHECK(material::ValidateCookedMaterial(
+        permutation.parameters.View(), permutation.artifacts.View(),
+        permutation.formatArtifacts.View(), cookedRoot->referencedTextures.Size(),
+        cookedRoot->parameterCollections.Size()));
+}
+
+// static 변형 판정(UE InitStaticPermutation): 부모가 있어야 하고, 기본 속성은
+// HasOverridenBaseProperties의 11칸만 센다(maxWorldPositionOffset 등은 값만 덮는다). 변형이면 자기
+// 셰이더 집합이 있는 Record다.
+TEST(MaterialCook_InstanceStaticVariantRules) {
+    const auto cooksVariant = [](auto&& edit, bool parent) noexcept -> int32 {
+        VariantScene variants;
+        if (!variants.ready) {
+            return -1;
+        }
+
+        ProcessorScene& scene = variants.scene;
+        CookOut root(scene.env.allocator);
+        if (!scene.Cook(root, nullptr, false, &variants.table) ||
+            !variants.Setup(0, parent ? scene.material : ObjectHandle{}, -1, edit)) {
+            return -1;
+        }
+
+        CookOut out(scene.env.allocator);
+        if (!variants.Cook(0, out) || !out.warnings.IsEmpty()) {
+            return -1;
+        }
+
+        const MaterialShaderBundleRecord* record = variants.Record(VariantScene::FirstIdValue);
+        return record == nullptr ? -1 : (record->sets.IsEmpty() ? 0 : 1);
     };
 
     // 값만 덮는 칸은 변형이 아니다.
-    CHECK(warnings(
-              [](ProcessorScene&, MaterialInstance& value) noexcept {
+    CHECK(cooksVariant(
+              [](ObjectRegistry&, MaterialInstance& value) noexcept {
                   value.traitOverrides.maxWorldPositionOffset = 12.5f;
                   value.traitOverrides.blendablePriority = 2;
                   value.traitOverrides.surfaceCacheSharing = true;
                   return true;
               },
               true) == 0);
-    // 변형을 만드는 칸(블렌드 모드·마스크 기준값)은 변형이다.
-    CHECK(warnings(
-              [](ProcessorScene&, MaterialInstance& value) noexcept {
+    // 변형을 만드는 칸(블렌드 모드·마스크 기준값·테셀레이션·사용 대상)은 변형이다.
+    CHECK(cooksVariant(
+              [](ObjectRegistry&, MaterialInstance& value) noexcept {
                   value.traitOverrides.blendMode = BlendMode::Masked;
                   return true;
               },
               true) == 1);
-    CHECK(warnings(
-              [](ProcessorScene&, MaterialInstance& value) noexcept {
+    CHECK(cooksVariant(
+              [](ObjectRegistry&, MaterialInstance& value) noexcept {
                   value.traitOverrides.opacityMaskClipValue = 0.25f;
                   return true;
               },
               true) == 1);
-    CHECK(warnings(
-              [](ProcessorScene& scene, MaterialInstance& value) noexcept {
-                  auto skinned = scene.env.source->Names()->TryIntern("SkinnedMesh");
+    CHECK(cooksVariant(
+              [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                  value.traitOverrides.enableTessellation = true;
+                  return true;
+              },
+              true) == 1);
+    // 루트 traits와 같은 테셀레이션 값은 변형이 아니다(루트 칸은 traits.displacement).
+    CHECK(cooksVariant(
+              [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                  value.traitOverrides.enableTessellation = false;
+                  return true;
+              },
+              true) == 0);
+    CHECK(cooksVariant(
+              [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+                  auto skinned = registry.Names()->TryIntern("SkinnedMesh");
                   return skinned.IsOk() &&
                          value.traitOverrides.addedVertexInputs.TryPushBack(skinned.Value()).IsOk();
               },
               true) == 1);
     // 부모가 없으면 static 값이 있어도 변형이 아니다.
-    CHECK(warnings(
-              [](ProcessorScene& scene, MaterialInstance& value) noexcept {
-                  material::StaticSwitchOverride flag(scene.env.source->ObjectAllocator());
+    CHECK(cooksVariant(
+              [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
+                  material::StaticSwitchOverride flag(registry.ObjectAllocator());
                   return value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
               },
               false) == 0);
+}
+
+// 변형 유효 입력(12.9절 MS6b 8항): static 값은 잎 쪽 처음 것, traits는 잎 쪽이 덮고, 사용 대상은
+// 이름마다 잎 쪽 결정이다. 엔진 기본 머티리얼 루트는 trait·사용 대상 override를 쓰지 않는다.
+TEST(MaterialCook_StaticVariantInputs) {
+    VariantScene variants;
+    REQUIRE(variants.ready);
+    ProcessorScene& scene = variants.scene;
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const Guid maskId{0x67, 11};
+    auto first = registry.Names()->TryIntern("MaterialCookFirstInput");
+    auto second = registry.Names()->TryIntern("MaterialCookSecondInput");
+    REQUIRE(first && second);
+    REQUIRE(variants.Setup(
+        0, scene.material, 1, [&](ObjectRegistry& owner, MaterialInstance& value) noexcept {
+            value.traitOverrides.blendMode = BlendMode::Masked;
+            value.traitOverrides.twoSided = true;
+            value.traitOverrides.displacementMagnitude = 7.0f;
+            material::StaticComponentMaskOverride mask(owner.ObjectAllocator());
+            mask.key.parameterId = maskId;
+            mask.g = true;
+            return value.staticComponentMaskOverrides.TryPushBack(Move(mask)).IsOk() &&
+                   value.traitOverrides.addedVertexInputs.TryPushBack(first.Value()).IsOk();
+        }));
+    REQUIRE(variants.Setup(
+        1, variants.handles[0], 0, [&](ObjectRegistry&, MaterialInstance& value) noexcept {
+            value.traitOverrides.blendMode = BlendMode::Translucent;
+            return value.traitOverrides.removedVertexInputs.TryPushBack(first.Value()).IsOk() &&
+                   value.traitOverrides.addedVertexInputs.TryPushBack(second.Value()).IsOk();
+        }));
+
+    MaterialStaticVariantInputs inputs(scene.env.allocator);
+    REQUIRE(ResolveMaterialStaticVariantInputs(registry, access, variants.handles[1], inputs));
+    CHECK(inputs.root == scene.material);
+    CHECK(inputs.traits.blendMode == BlendMode::Translucent);
+    CHECK(inputs.traits.twoSided);
+    CHECK(inputs.traits.displacement.magnitude == 7.0f);
+    CHECK(!inputs.traits.engineDefaultMaterial);
+    REQUIRE(inputs.statics.Size() == 2);
+    for (const material::MaterialStaticParameterValue& value : inputs.statics) {
+        if (value.kind == material::MaterialStaticParameterKind::Bool) {
+            CHECK(value.parameterId == VariantScene::StaticFlagId);
+            CHECK(!value.value);
+        } else {
+            CHECK(value.parameterId == maskId);
+            CHECK(!value.mask[0] && value.mask[1] && !value.mask[2] && !value.mask[3]);
+        }
+    }
+
+    REQUIRE(inputs.addedVertexInputs.Size() == 1);
+    CHECK(inputs.addedVertexInputs[0] == second.Value());
+    REQUIRE(inputs.removedVertexInputs.Size() == 1);
+    CHECK(inputs.removedVertexInputs[0] == first.Value());
+    CHECK(inputs.layered.IsNull());
+
+    // 테셀레이션은 루트 traits.displacement 값과 비교한다(루트가 켰으면 켬 override는 변형이
+    // 아니고 끔 override는 변형이다).
+    REQUIRE(variants.Setup(3, scene.material, -1,
+                           [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                               value.traitOverrides.enableTessellation = true;
+                               return true;
+                           }));
+    REQUIRE(variants.Setup(4, scene.material, -1,
+                           [](ObjectRegistry&, MaterialInstance& value) noexcept {
+                               value.traitOverrides.enableTessellation = false;
+                               return true;
+                           }));
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [](Material& value) noexcept {
+            value.traits.displacement.enableTessellation = true;
+            return true;
+        }));
+    const auto judged = [&](usize index) noexcept {
+        auto result = IsMaterialStaticVariant(registry, access, variants.handles[index]);
+        return result ? (result.Value() ? 1 : 0) : -1;
+    };
+    CHECK(judged(3) == 0);
+    CHECK(judged(4) == 1);
+
+    // 판정은 parameterId 기준이다(유효 입력과 같다): 0 아래 5가 소유가 다른 키로 같은 parameterId를
+    // 거짓으로 덮어 변형이면, 5 아래에서 원래 키로 참(0과 같은 값)으로 되돌린 6도 변형이다.
+    REQUIRE(variants.Setup(5, variants.handles[0], -1,
+                           [](ObjectRegistry& owner, MaterialInstance& value) noexcept {
+                               material::StaticSwitchOverride item(owner.ObjectAllocator());
+                               item.key.ownerAssetId = asset_test::FixedId(0x9e0);
+                               item.key.parameterId = VariantScene::StaticFlagId;
+                               item.value = false;
+                               return value.staticSwitchOverrides.TryPushBack(Move(item)).IsOk();
+                           }));
+    REQUIRE(variants.Setup(6, variants.handles[5], 1, NoEdit));
+    CHECK(judged(5) == 1);
+    CHECK(judged(6) == 1);
+
+    // 엔진 기본 머티리얼 루트: static 값만 쓰고 traits는 루트 그대로(표지만 끈다).
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [](Material& value) noexcept {
+            value.traits.engineDefaultMaterial = true;
+            return true;
+        }));
+    REQUIRE(ResolveMaterialStaticVariantInputs(registry, access, variants.handles[1], inputs));
+    CHECK(inputs.traits.blendMode == BlendMode::Opaque);
+    CHECK(!inputs.traits.twoSided);
+    CHECK(!inputs.traits.engineDefaultMaterial);
+    CHECK(inputs.statics.Size() == 2);
+    CHECK(inputs.addedVertexInputs.IsEmpty() && inputs.removedVertexInputs.IsEmpty());
+
+    CHECK(ResolveMaterialStaticVariantInputs(registry, access, ObjectHandle{}, inputs).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(
+        ResolveMaterialStaticVariantInputs(registry, access, variants.handles[2], inputs).Error() ==
+        ErrorCode::NotFound);
 }
 
 // 같은 키 노드의 이름이 대소문자만 다르면 byte 순으로 작은 이름이다(노드 저장 순서와 무관 — 뒤에
@@ -1266,6 +1662,72 @@ TEST(MaterialCook_ShaderBundlesCollect) {
         CHECK(sink.formats.IsEmpty());
         REQUIRE(sink.reports.Size() == 1);
         CHECK(sink.reports[0] == AssetDiagnosticCode::NuggetMismatch);
+    }
+
+    source.Unbind();
+}
+
+// 셰이더 묶음 원천의 인스턴스 패키지(12.9절 MS6b 4항): 변형 Record는 묶음을 넘기고(루트와 따로
+// 센다), 변형이 아닌 인스턴스의 빈 Record는 넘기지도 세지도 않으며, Record가 없는 인스턴스는
+// MaterialShaderSetMissing이다.
+TEST(MaterialCook_ShaderBundlesCollectInstances) {
+    VariantScene variants;
+    REQUIRE(variants.ready);
+    ProcessorScene& scene = variants.scene;
+    shader::ShaderTypeRegistry emptyTypes(scene.env.allocator);
+    REQUIRE(emptyTypes.Freeze());
+    CookOut root(scene.env.allocator);
+    REQUIRE(scene.Cook(root, nullptr, false, &variants.table));
+    REQUIRE(variants.Setup(0, scene.material, 1, NoEdit));
+    REQUIRE(variants.Setup(1, variants.handles[0], -1, NoEdit));
+    CookOut outs[2] = {CookOut(scene.env.allocator), CookOut(scene.env.allocator)};
+    REQUIRE(variants.Cook(0, outs[0]));
+    REQUIRE(variants.Cook(1, outs[1]));
+
+    const ContentHash cookKey = ContentHasher::Hash(Span<const uint8>());
+    CookedManifestEntry entries[3] = {CookedManifestEntry(scene.env.allocator),
+                                      CookedManifestEntry(scene.env.allocator),
+                                      CookedManifestEntry(scene.env.allocator)};
+    entries[0].asset = asset_test::FixedId(MaterialIdValue);
+    entries[0].type = GeneratedType<Material>::Id();
+    for (usize index = 1; index < 3; ++index) {
+        entries[index].asset = asset_test::FixedId(VariantScene::FirstIdValue + index - 1);
+        entries[index].type = GeneratedType<MaterialInstance>::Id();
+    }
+
+    for (CookedManifestEntry& entry : entries) {
+        entry.cookKey = cookKey;
+    }
+
+    const CookedManifestEntry* packages[] = {&entries[0], &entries[1], &entries[2]};
+    CookArtifactRequest request;
+    request.allocator = &scene.env.allocator;
+    request.profile = &scene.profile;
+    request.packages = Span<const CookedManifestEntry* const>(packages);
+    Array<MaterialShaderJobCounts> jobs(scene.env.allocator);
+    MaterialShaderBundles source;
+    REQUIRE(source.Bind(&variants.table, nullptr,
+                        Span<const shader::ShaderFormatFacts>(scene.formats), &jobs));
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        REQUIRE(sink.formats.Size() == 2 * TestFormats);
+        CHECK(sink.sets[0] != sink.sets[TestFormats]);
+        CHECK(sink.reports.IsEmpty());
+        REQUIRE(jobs.Size() == 2);
+        CHECK(jobs[0].asset == entries[0].asset);
+        CHECK(jobs[1].asset == entries[1].asset);
+    }
+
+    // Record가 없는 인스턴스(다른 cookKey)는 조용히 빼지 않는다.
+    const uint8 otherKey[] = {1};
+    entries[2].cookKey = ContentHasher::Hash(Span<const uint8>(otherKey));
+    {
+        TestBundleSink sink(scene.env.allocator);
+        REQUIRE(source.Collect(request, emptyTypes, sink));
+        CHECK(sink.formats.Size() == 2 * TestFormats);
+        REQUIRE(sink.reports.Size() == 1);
+        CHECK(sink.reports[0] == AssetDiagnosticCode::MaterialShaderSetMissing);
     }
 
     source.Unbind();

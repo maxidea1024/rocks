@@ -70,9 +70,19 @@ public:
     // None).
     Result<void> Cook(CookContext& context) const noexcept override;
 
-    // Cook의 1–9단계와 같은 길로 셰이더 묶음 Record만 out에 만든다(12.8절 MS3d4b 다시 만들기 —
-    // 너겟 Put·실행 안 표·패키지 쓰기를 하지 않는다, 늘 새로 번역하려면 context.nuggets를 null로
-    // 둔다). context.sink는 쓰지 않는다. 오류: Cook과 같다(context.failure).
+    // MaterialInstance 쿠킹이다(12.9절 MS6b 8항 — MaterialInstanceCookProcessor가 부른다). static
+    // 변형이면 루트 Material 그래프를 유효 traits·static 값으로 Cook과 같은 길로 번역해
+    // staticPermutation에 쓰고 셰이더 묶음 Record를 (인스턴스 AssetId, cookKey)로 둔다. 변형이
+    // 아니면 빈 Record와 빈 staticPermutation이다. 레이어 스택 override는
+    // MaterialStaticVariantPending 경고(related = 부모) 뒤 변형이 아닌 것처럼 쓴다(MS7). 오류: 대표
+    // 에셋이 MaterialInstance가 아님 TypeMismatch, 사슬이 MaterialInstance·Material이 아닌 객체에
+    // 닿음 TypeMismatch(code None), 사슬 초과 CorruptData, 그 밖은 Cook과 같다.
+    Result<void> CookInstance(CookContext& context) const noexcept;
+
+    // Cook(Material)·CookInstance(MaterialInstance)의 1–9단계와 같은 길로 셰이더 묶음 Record만
+    // out에 만든다(12.8절 MS3d4b 다시 만들기 — 너겟 Put·실행 안 표·패키지 쓰기를 하지 않는다, 늘
+    // 새로 번역하려면 context.nuggets를 null로 둔다). context.sink는 쓰지 않는다. 오류: Cook과
+    // 같다(context.failure).
     //
     // 사용 예:
     //   MaterialShaderBundleRecord record(allocator);
@@ -80,8 +90,20 @@ public:
     Result<void> BuildBundles(CookContext& context, MaterialShaderBundleRecord& out) const noexcept;
 
 private:
-    // Cook·BuildBundles의 공용 길이다(bundlesOut이 있으면 묶음만 넘기고 끝낸다).
-    Result<void> Run(CookContext& context, MaterialShaderBundleRecord* bundlesOut) const noexcept;
+    // 대표 에셋으로 받는 타입이다.
+    enum class Accept : uint8 {
+        Material,
+        Instance,
+        Both
+    };
+
+    // Cook·CookInstance·BuildBundles의 공용 길이다(bundlesOut이 있으면 묶음만 넘기고 끝낸다).
+    Result<void> Run(CookContext& context, MaterialShaderBundleRecord* bundlesOut,
+                     Accept accept) const noexcept;
+    // Run의 MaterialInstance 길이다(asset = 대표 인스턴스).
+    Result<void> RunInstance(CookContext& context, ObjectHandle asset,
+                             const MaterialCookCatalog& catalog,
+                             MaterialShaderBundleRecord* bundlesOut) const noexcept;
 
     // Registry NamePool의 노드 카탈로그다(처음 Cook 때 만든다 — 키·모으기·번역이 같은 풀을 쓴다).
     Result<const MaterialCookCatalog*> CatalogFor(NamePool& names) const noexcept;

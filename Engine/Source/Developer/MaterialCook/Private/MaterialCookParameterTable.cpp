@@ -331,6 +331,96 @@ Result<bool> ParameterTable::AddPrimitiveData(const ParameterTableInputs& inputs
     return Result<bool>::Success(conflict);
 }
 
+Result<void> ParameterTable::KeepChangedStatics(
+    const ParameterTableInputs& inputs,
+    Array<material::MaterialStaticParameterValue>& statics) noexcept {
+    if (statics.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 값마다 (노드가 있는가, 기본값과 다른 노드가 있는가)다.
+    Array<uint8> found(*allocator_);
+    Array<uint8> changed(*allocator_);
+    if (auto sized = found.TryResize(statics.Size()); !sized) {
+        return sized;
+    }
+
+    if (auto sized = changed.TryResize(statics.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < statics.Size(); ++index) {
+        found[index] = 0;
+        changed[index] = 0;
+    }
+
+    const auto visit = [&](const nodegraph::GraphDocument& document, AssetId owner) noexcept {
+        auto scanned = Scan(inputs, document, owner);
+        if (!scanned) {
+            return Result<void>::Failure(scanned.Error());
+        }
+
+        for (const NodeValue& node : scanned.Value()->nodes) {
+            const bool mask = node.type == material::MaterialParameterType::StaticComponentMask;
+            if (node.type != material::MaterialParameterType::StaticSwitch && !mask) {
+                continue;
+            }
+
+            const material::MaterialStaticParameterKind kind =
+                mask ? material::MaterialStaticParameterKind::ComponentMask
+                     : material::MaterialStaticParameterKind::Bool;
+            for (usize index = 0; index < statics.Size(); ++index) {
+                const material::MaterialStaticParameterValue& value = statics[index];
+                if (value.parameterId != node.parameterId || value.kind != kind) {
+                    continue;
+                }
+
+                bool same = true;
+                if (mask) {
+                    for (usize channel = 0; channel < material::MaterialParameterComponents;
+                         ++channel) {
+                        same = same && value.mask[channel] == (node.defaults[channel] != 0.0);
+                    }
+                } else {
+                    same = value.value == (node.defaults[0] != 0.0);
+                }
+
+                found[index] = 1;
+                changed[index] = changed[index] != 0 || !same ? 1 : 0;
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    if (auto visited = visit(*inputs.root, inputs.rootAsset); !visited) {
+        return visited;
+    }
+
+    for (usize index = 0; index < inputs.sources->GraphCount(); ++index) {
+        const material::MaterialGraphSnapshot& snapshot = inputs.sources->Graph(index);
+        if (snapshot.document == nullptr) {
+            continue;
+        }
+
+        if (auto visited = visit(*snapshot.document, AssetId{snapshot.asset}); !visited) {
+            return visited;
+        }
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < statics.Size(); ++index) {
+        if (found[index] != 0 && changed[index] != 0) {
+            statics[kept++] = statics[index];
+        }
+    }
+
+    // 축소는 실패하지 않는다.
+    (void)statics.TryResize(kept);
+
+    return Result<void>::Success();
+}
+
 uint32 ParameterTable::IndexOf(const ParameterTableInputs& inputs,
                                const material::IrParameterOrigin& origin) const noexcept {
     const AssetId owner = OwnerAsset(inputs, origin.owner);

@@ -72,9 +72,9 @@ public:
     }
 
     void Apply() noexcept {
-        // static 변형 인스턴스(MS6 뒤쪽)는 아직 자기 셰이더 집합이 없어 부모 것을 쓴다 — 쿠킹은
-        // MaterialStaticVariantPending으로 알리고, 쿠킹하지 않는 경로(에디터·Tryout)도 여기서
-        // 알린다.
+        // static 변형 인스턴스는 쿠킹이 자기 셰이더 집합(staticPermutation — MS6b2)을 만들지만
+        // 로드가 아직 그것을 고르지 않아 부모 것을 쓴다(MS6b3) — 쿠킹하지 않는
+        // 경로(에디터·Tryout)도 여기서 알린다.
         if (!instance_.staticSwitchOverrides.IsEmpty() ||
             !instance_.staticComponentMaskOverrides.IsEmpty() ||
             !instance_.staticEnumOverrides.IsEmpty() ||
