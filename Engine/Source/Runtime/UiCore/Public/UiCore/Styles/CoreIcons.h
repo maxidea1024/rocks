@@ -72,6 +72,12 @@ inline constexpr VectorImageKey Menu = VectorImageKey::FromPath("Common/Menu");
 inline constexpr VectorImageKey Warning = VectorImageKey::FromPath("Common/Warning");
 inline constexpr VectorImageKey Error = VectorImageKey::FromPath("Common/Error");
 inline constexpr VectorImageKey Info = VectorImageKey::FromPath("Common/Info");
+// 성공 원 체크다(UE "Icons.SuccessWithColor" — 흰 판, 색은 tint, 알림 완료 상태 41.2절).
+inline constexpr VectorImageKey Success = VectorImageKey::FromPath("Common/Success");
+// 도는 진행 고리다(UE "NotificationList.Throbber" — Rocks가 그린 열린 고리, 41.2절).
+inline constexpr VectorImageKey Throbber = VectorImageKey::FromPath("Common/Throbber");
+// 복사다(UE "Icons.Clipboard"·GenericCommands Copy — 알림 복사 단추 41.2절).
+inline constexpr VectorImageKey Copy = VectorImageKey::FromPath("Common/Copy");
 // 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
 // ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).
 inline constexpr VectorImageKey ColorPickerEyeDropper =

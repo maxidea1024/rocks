@@ -151,4 +151,68 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
     return Result<void>::Success();
 }
 
+Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
+                                  const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
+                                  StringView tab, const SharedPtr<NotificationList>& notifications,
+                                  Delegate<void()>&& show, uint32 width, uint32 height) noexcept {
+    auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer.ReleaseTexture(target.Value());
+    };
+    ManualClock clock;
+    Application app(allocator);
+    app.SetClock(clock.Function());
+    auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    if (!host || !notifications) {
+        return Result<void>::Failure(!host ? host.Error() : ErrorCode::InvalidArgument);
+    }
+
+    auto added = host.Value()->TryAddSlot(area, 0);
+    if (added) {
+        added = host.Value()->TryAddSlot(notifications, 1);
+    }
+
+    if (!added) {
+        return added;
+    }
+
+    app.SetRoot(host.Value());
+    app.SetVectorImageResolver(&icons);
+    app.SetNotificationList(notifications);
+    if (auto activated = area->ActivateTab(tab); !activated) {
+        return activated;
+    }
+
+    const Geometry viewport =
+        Geometry::Root(Vec2(static_cast<float>(width), static_cast<float>(height)), {});
+    app.BeginFrame();
+    if (auto arranged = app.PrepareLayout(viewport, 1); !arranged) {
+        return arranged;
+    }
+
+    // 알림을 띄우고 나타남이 끝날 때까지 돌린다(그리기 없이 배치·타이머만).
+    show.ExecuteIfBound();
+    for (double done = 0; done < NotificationCaptureSeconds; done += CaptureFrameSeconds) {
+        clock.Advance(CaptureFrameSeconds);
+        app.BeginFrame();
+        if (auto arranged = app.PrepareLayout(viewport, 1); !arranged) {
+            return arranged;
+        }
+    }
+
+    Array<uint8> rgba(allocator);
+    auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, width,
+                           height, 0, rgba);
+    app.SetRoot({});
+    if (!rendered) {
+        return rendered;
+    }
+
+    return WritePpm(allocator, "Gallery-Notifications.ppm", rgba.View(), width, height);
+}
+
 } // namespace rocks::ui::gallery

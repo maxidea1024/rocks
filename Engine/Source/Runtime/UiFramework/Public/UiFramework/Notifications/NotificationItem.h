@@ -1,0 +1,182 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Text/String.h>
+#include <Localization/Text.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Application/Platform.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
+
+namespace rocks::ui {
+
+class Button;
+class CheckBox;
+class Frame;
+class Hyperlink;
+class NotificationList;
+class TextLabel;
+class TextShaper;
+class UiTimer;
+
+// 알림 시간 값이다(UE SNotificationItemImpl::Fadein·SetCompletionState — 41.2절).
+inline constexpr float NotificationIntroScaleYEnd = 0.2f;
+inline constexpr float NotificationIntroScaleXStart = 0.2f;
+inline constexpr float NotificationIntroScaleXDuration = 0.3f;
+inline constexpr float NotificationIntroGlowStart = 0.5f;
+inline constexpr float NotificationIntroGlowDuration = 0.55f;
+inline constexpr float NotificationGlowDuration = 0.75f;
+inline constexpr float NotificationThrobberPeriod = 1.0f;
+
+// 알림 상자 하나다(Docs/Design/UiToolkit 41.2절 — UE SNotificationItem·SNotificationItemImpl).
+// NotificationList::AddNotification이 만든다. 바탕(둥근 Notifications 상자·로고 워터마크) 안에
+// 아이콘 칸(throbber 고리·상태 아이콘)과 글자 열(글자·복사·보조 글자·하이퍼링크·체크 상자·단추
+// 줄)을 둔다. 나타나는 동안 원하는 크기가 배율로 줄고 내용은 잘려 드러난다(UE DesiredSizeScale·
+// ClipToBounds).
+//
+// 시간: 움직일 것(나타남·지속·사라짐·throbber·glow)이 있는 동안만 Application 프레임 타이머를
+// 쥔다. 사라짐이 끝나면 목록에서 빠지고 onFadedOut을 알린다.
+//
+// 수명: 목록이 알림을 쥔다. 돌려받은 SharedPtr를 쥐어도 되지만 오래 쥘 때는 WeakPtr를 권한다(UE
+// TWeakPtr<SNotificationItem> 관례). 목록이 먼저 사라지면 알림은 목록에서 끊기고(움직임 멈춤) 이
+// 뒤의 호출은 상태만 바꾼다.
+//
+// 사용 예:
+//   auto item = list->AddNotification(Move(info));
+//   item.Value()->SetCompletionState(NotificationCompletionState::Success);
+//   item.Value()->ExpireAndFadeout();
+class ROCKS_UIFRAMEWORK_API NotificationItem final : public Element {
+    ROCKS_UI_ELEMENT(NotificationItem, Element)
+
+public:
+    NotificationItem(Allocator& allocator, SharedPtr<TextShaper> shaper,
+                     Platform platform) noexcept;
+    ~NotificationItem() noexcept override;
+
+    // 내용을 만든다(목록이 부른다 — 한 번만, AlreadyExists). 시간이 음수·비유한이거나 폭이 음수·
+    // 비유한이면 InvalidArgument, shaper가 없으면 NotReady, 셰이핑·할당 실패는 그 오류다.
+    Result<void> Construct(NotificationInfo&& info) noexcept;
+
+    // 글자·보조 글자를 바꾼다(빈 보조 글자는 접힌다). Construct 전이면 NotReady, Text 풀기·셰이핑
+    // 실패는 그 오류다.
+    Result<void> SetText(const Text& text) noexcept;
+    Result<void> SetSubText(const Text& text) noexcept;
+    // 하이퍼링크를 바꾼다. text가 비어 있으면(기본 생성 — IsValid 거짓) 글자는 그대로다(UE
+    // SetHyperlink). 콜백이 비면 숨는다. Construct 전이면 NotReady다.
+    Result<void> SetHyperlink(Delegate<void()>&& onHyperlink, const Text& text = {}) noexcept;
+    // 음수·비유한은 InvalidArgument다.
+    Result<void> SetExpireDuration(float seconds) noexcept;
+    Result<void> SetFadeInDuration(float seconds) noexcept;
+    Result<void> SetFadeOutDuration(float seconds) noexcept;
+    NotificationCompletionState GetCompletionState() const noexcept;
+    // 상태를 바꾼다(Success·Fail은 glow — 41.2절). 단추 보임·사용 가능을 다시 맞춘다.
+    void SetCompletionState(NotificationCompletionState state) noexcept;
+    // 단추 보임·사용 가능 delegate를 다시 묻는다. 상태가 바뀔 때와 움직이는 프레임마다 저절로
+    // 묻는다(UE attribute는 매 프레임 — 멈춘 알림의 외부 조건이 바뀌면 이것을 부른다).
+    void RefreshButtons() noexcept;
+    // 나타난 뒤 fadeIn + expire가 지나면 사라진다(UE ExpireAndFadeout — 부른 때부터 센다).
+    void ExpireAndFadeout() noexcept;
+    // 사라짐을 처음부터 시작한다(UE Fadeout — 불투명도 1에서). fadeOut이 0이면 이 호출 안에서
+    // 목록에서 빠진다(onFadedOut).
+    void Fadeout() noexcept;
+    // color로 0.75초 glow다(UE Pulse).
+    void Pulse(LinearColor color) noexcept;
+    void SetOnFadedOut(Delegate<void()>&& callback) noexcept;
+
+    // 시험·진단: 지금 불투명도, 크기 배율, glow 알파와 색(바탕 외곽선 = 색 × 알파), 사라지는 중,
+    // 타이머를 쥐었는지, throbber 각도.
+    float Opacity() const noexcept;
+    Vec2 Scale() const noexcept;
+    float GlowAlpha() const noexcept;
+    LinearColor GlowColor() const noexcept;
+    bool IsFadingOut() const noexcept;
+    bool IsTicking() const noexcept;
+    float ThrobberAngle() const noexcept;
+    // 시험: 단추(정보 순서), 하이퍼링크·체크 상자·복사 단추·상태 아이콘·throbber·글자(없으면
+    // nullptr).
+    Button* ButtonAt(usize index) const noexcept;
+    Hyperlink* HyperlinkElement() const noexcept;
+    CheckBox* CheckBoxElement() const noexcept;
+    Button* CopyButton() const noexcept;
+    Frame* IconElement() const noexcept;
+    Frame* ThrobberElement() const noexcept;
+    TextLabel* TextElement() const noexcept;
+    TextLabel* SubTextLabel() const noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const Geometry& geometry) noexcept override;
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+
+private:
+    friend class NotificationList;
+
+    struct ButtonEntry {
+        SharedPtr<Button> button;
+        Optional<NotificationCompletionState> visibleIn;
+        Delegate<bool(NotificationCompletionState)> isVisible;
+        Delegate<bool(NotificationCompletionState)> isEnabled;
+    };
+
+    // 목록이 붙인 뒤 부른다(나타남 시작 — UE Fadein).
+    void FadeIn(NotificationList& owner) noexcept;
+    // 목록이 사라질 때 부른다(목록 포인터·타이머를 끊는다).
+    void Detach() noexcept;
+    Result<SharedPtr<Element>> BuildContent(NotificationInfo& info) noexcept;
+    // 글자를 셰이핑한다. kept가 있으면 푼 글자를 남기고(복사 단추), wrap이면 줄바꿈 폭을 건다.
+    Result<SharedPtr<TextLabel>> MakeLabel(const Text& text, bool bold, bool wrap,
+                                           String* kept = nullptr) noexcept;
+    Result<void> ShapeLabel(TextLabel& label, const Text& text, bool bold, bool wrap,
+                            String* kept = nullptr) noexcept;
+    Result<void> CopyToClipboard() noexcept;
+    void ApplyState() noexcept;
+    void Step(double delta) noexcept;
+    bool NeedsTicking() const noexcept;
+    void UpdateTicking() noexcept;
+    void FinishFadeOut() noexcept;
+    SharedPtr<Element> Self() const noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<TextShaper> shaper_;
+    Platform platform_;
+    NotificationList* owner_ = nullptr;
+    SharedPtr<Element> content_;
+    SharedPtr<TextLabel> text_;
+    SharedPtr<TextLabel> subText_;
+    SharedPtr<Hyperlink> hyperlink_;
+    SharedPtr<CheckBox> checkBox_;
+    SharedPtr<Button> copy_;
+    SharedPtr<Frame> icon_;
+    SharedPtr<Frame> throbber_;
+    Array<ButtonEntry> buttons_;
+    SharedPtr<UiTimer> timer_;
+    Delegate<void()> hyperlinkAction_;
+    Delegate<void()> fadedOut_;
+    // 복사 단추가 쓰는 푼 글자다(UE OnCopyTextToClipboard).
+    String textValue_;
+    String subTextValue_;
+    VectorImageKey baseImage_{};
+    LinearColor pulseColor_{1, 1, 1, 1};
+    NotificationCompletionState state_ = NotificationCompletionState::None;
+    float fadeInDuration_ = NotificationDefaultFadeIn;
+    float fadeOutDuration_ = NotificationDefaultFadeOut;
+    float expireDuration_ = NotificationDefaultExpire;
+    float wrapWidth_ = 0;
+    float widthOverride_ = 0;
+    // 시간(초)이다: 나타난 뒤, 자동 사라짐 계산, 사라짐, glow, throbber.
+    double introTime_ = 0;
+    double expireTime_ = 0;
+    double fadeTime_ = 0;
+    double glowTime_ = 0;
+    double throbberTime_ = 0;
+    bool useThrobber_ = true;
+    bool useSuccessFailIcons_ = true;
+    bool shown_ = false;
+    bool autoExpire_ = false;
+    bool fadingOut_ = false;
+    bool glowing_ = false;
+    // 완료 상태·Pulse glow가 나타남 glow를 영구히 대신했다(UE GlowCurve 핸들 교체).
+    bool introGlowReplaced_ = false;
+    bool finished_ = false;
+};
+
+} // namespace rocks::ui

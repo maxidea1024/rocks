@@ -1812,6 +1812,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::cache",
+      "id": "a7d7cec46baf456db066acbb396b057a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::count",
+      "id": "6fce22e7f79f416fb3f0c1bcdfe6ba34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::entry",
+      "id": "48dad7d8ea924e45ac77df3c0d8b7459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::fine",
+      "id": "0faa733e215a442fb0bf3c2c5bf268e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::locked",
+      "id": "d7f01f87a6d64395a27b685aade03687",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::maybe",
+      "id": "c904731642e444c9939fa99fa548337f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange::scale",
+      "id": "6bc4f2b20fd349ab8dae0e3de8f99b60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRangeEntry::level",
+      "id": "226d8afeae4140e498f6eaeb225990b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRangeEntry::ok",
+      "id": "a767998c2e0b4588a0781b72e68d1298",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EnumFields::bias",
       "id": "143574e2d2e246afb4434737709cc37b",
       "aliases": [],
@@ -6317,6 +6380,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::EditorMetaMode",
       "id": "39e659d722a245d1abe1dc2a42f4c606",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRange",
+      "id": "968115b4d014434092a34c3ef6508bd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaOutOfRangeEntry",
+      "id": "43ff9bb6515c4cfe939835c69c35b0d7",
       "aliases": [],
       "retired": false
     },

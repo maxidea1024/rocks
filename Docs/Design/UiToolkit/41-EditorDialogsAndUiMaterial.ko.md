@@ -1,6 +1,6 @@
 ## 41. 편집 거르기·알림·모달과 UI 머티리얼(UW4u — 15장 G4–G6, 9장 UW4u)
 
-- 상태: 개정 2(2026-12-05 — a1 구현·리뷰 반영 완료, 41.5절). 개정 1은 설계. 이 장이 UW4u의 기준이다.
+- 상태: 개정 3(2026-12-05 — a2 구현 완료, 41.6절). 개정 2는 a1 구현·리뷰 반영(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
 - 범위: 15장 빈칸 G4(필터 식·필터 칩·검색 콤보)·G5(알림 toast)·G6(모달·대화상자)와 9장 UW4u(UI 머티리얼 연결)다.
 - 나눔:
   - UW4u-a는 머티리얼이 필요 없는 편집 부품이다(ToolElements). a1 거르기, a2 알림, a3 모달·대화상자.
@@ -57,27 +57,35 @@
 
 ### 41.2 UW4u-a2 알림(G5)
 
-UE `FSlateNotificationManager`·`SNotificationList`·`SNotificationItem`(`NotificationManager.h`, `SNotificationList.h`)을 따른다.
+UE `FSlateNotificationManager`·`SNotificationList`·`SNotificationItemImpl`·`SNotificationBackground`(Runtime/Slate — `NotificationManager.cpp`, `SNotificationList.cpp`, `SNotificationBackground.cpp`)을 따른다. UE처럼 런타임 층(UiFramework `Notifications/`)에 둔다(게임 UI도 쓴다).
 
-- ToolElements `NotificationManager`는 창마다 하나다. 창 오른쪽 아래에 알림 목록(쌓임 — 새 것이 아래)을 둔다.
-  - 창 내용 위 overlay 층이다. 입력은 알림 상자만 받는다.
-- `AddNotification(NotificationInfo) → SharedPtr<NotificationItem>`. `NotificationInfo`는 다음을 담는다.
-  - 글자, 보조 글자
-  - 아이콘(없으면 상태 아이콘)
-  - 지속(`expireDuration` — 기본 5초, 0이면 수동)
-  - `fadeIn`·`fadeOut`(0.15초·1초 — UE 기본)
-  - 완료 상태 사용 여부
-  - 단추들(글자·콜백·보일 상태)
-  - 하이퍼링크
-  - 닫기 단추 여부
-  - 접힘 체크 상자(`Don't show again`)
-- `NotificationItem`
-  - `SetCompletionState(Pending·Success·Fail)`: Pending은 throbber, Success는 녹색 체크, Fail은 빨간 X다.
-  - `SetText`, `ExpireAndFadeout`, `Fadeout`
-  - 사라짐 알림(`OnExpired`)
-- 시간은 Application 프레임 시계다(20.3절 — self-test는 수동 시계). 알림이 없으면 타이머가 없다.
-- 갤러리: Editor Parts 탭 "Notifications" 묶음 — 보통·Pending → Success·Fail·단추 둘·하이퍼링크·수동 닫기.
-- 시험: 쌓임 순서·지속 뒤 사라짐·fade 불투명도·상태 아이콘·단추 콜백·수동 닫기·창 크기 바뀜 뒤 자리. self-test 1건.
+1. **목록**: UiFramework `NotificationList`는 창마다 하나다. 앱이 창 루트 Overlay 맨 위에 둔다. 창 Application 트리에 붙지 않은 목록의 `AddNotification`은 NotReady다(움직이지 못하는 알림을 남기지 않는다).
+   - 창 오른쪽 아래에서 위로 쌓는다. 새 알림이 맨 아래이고 앞의 것은 위로 밀린다(UE `FRegionalNotificationList::Arrange` — 마지막부터 아래). 모서리 여백은 UE `NotificationOffset`(15, 20)이다.
+   - 목록 자신은 입력을 받지 않고 알림 상자만 받는다(SelfHitTestInvisible). 창 위로 넘친 알림은 숨긴다(UE HideWindow). 목록이 사라지면 남은 알림은 끊긴다(목록 포인터·타이머 — UE MyList TWeakPtr).
+   - `Application::SetNotificationList`·`NotificationList::Find(element)`로 트리 어디서나 찾는다(UE `FSlateNotificationManager::Get()` 대응 — 전역 없이 창의 Application).
+   - UE는 알림마다 작업 영역 모서리의 OS 창을 띄운다. Rocks는 창 안 층이다(게임·편집 같은 경로, OS 창 없는 플랫폼) — 41.6절.
+2. **`NotificationInfo`**(UE `FNotificationInfo` — 기본값도 UE와 같다)
+   - `text`(굵게 12)·`subText`(보통 글자 — 비면 접힘)
+   - `image`(비우면 Rocks 로고 — UE `UnrealCircle.Thick`), 32×32
+   - `fadeInDuration` 0.5초·`fadeOutDuration` 2초·`expireDuration` 1초
+   - `useThrobber` 참·`useSuccessFailIcons` 참·`useCopyToClipboard` 거짓
+   - `widthOverride` 320(0이면 내용 폭)
+   - `fireAndForget` 참(더하자마자 ExpireAndFadeout)
+   - `defaultState`(None이 아니면 더한 뒤 그 상태)
+   - `buttons`: 글자·툴팁·콜백·보일 상태(한 상태 — UE `FNotificationButtonInfo` 생성자 1) 또는 상태별 보임·사용 가능 delegate(생성자 2)
+   - `checkBoxText`·`checkBoxState`·`onCheckBoxChanged`(콜백이 있을 때만 보인다)
+   - `hyperlinkText`(기본 "Show Log")·`onHyperlink`(있을 때만 보인다)
+3. **`NotificationItem`**(UE `SNotificationItem`)
+   - `SetText`·`SetSubText`·`SetHyperlink`·`SetExpireDuration`·`SetFadeInDuration`·`SetFadeOutDuration`
+   - `SetCompletionState(None·Pending·Success·Fail)`: Pending은 도는 throbber(1초 한 바퀴 — 40×40 고리, 41.6절 3번), Success는 초록 체크 원, Fail은 빨간 X 원(UE `Icons.SuccessWithColor.Large`·`ErrorWithColor.Large`). 단추 보임·사용 가능이 상태를 따른다.
+   - `ExpireAndFadeout`(나타난 뒤 expire가 지나면 사라짐)·`Fadeout`(바로 사라짐)·`Pulse(색)`
+   - 나타남: 불투명도 0→1(fadeIn), 원하는 크기 배율 Y 0→1(0–0.2초)·X(0.2–0.5초, QuadOut) — 내용은 제 크기이고 잘려 드러난다(UE SBorder DesiredSizeScale·ClipToBounds). 사라짐: 불투명도 1→0(fadeOut). 사라짐이 끝나면 목록에서 빠지고 `onFadedOut`을 알린다.
+   - glow: UE 5.8 표준 알림(`SNotificationItemImpl`)은 glow 곡선(완료 상태·Pulse 0.75초, 나타남 0.5–0.55초)을 계산하지만 그리지 않는다(`GetGlowColor`는 사용자 내용 알림 `SNotificationItemExternalImpl`의 테두리만 쓴다). Rocks는 표준 알림 바탕 외곽선 색으로 그린다(Success 초록, Fail 빨강, 그 밖은 Pulse 색 — 알파 1→0). 완료 상태·Pulse glow가 시작되면 나타남 glow로 돌아가지 않는다(UE GlowCurve 핸들 교체) — 41.6절.
+   - 배치(UE `ConstructInternals`): 바탕(`SNotificationBackground` — Notifications 색 둥근 상자 5, 검정 외곽선 1, 왼쪽 위 (4, 4)에 로고 워터마크 크기 clamp(높이×2.5, 130, 220)·색 Notifications×1.15, 안 여백 (16, 8)). 그 안: 아이콘 칸(throbber·상태 아이콘·기본 아이콘 겹침, 위 정렬), 10 떨어져 글자 열 — 글자(+복사 단추), 보조 글자·하이퍼링크·체크 상자(위 10·아래 2), 단추 줄(위 5, 오른쪽 정렬, 단추마다 오른쪽 4 — 단추가 없어도 빈 줄). 하이퍼링크·체크 상자·단추는 글자 툴팁이다. 글자는 `widthOverride − 50`에서 줄바꿈한다.
+   - 복사 단추(UE "Copy to Clipboard"): 글자와 보조 글자를 줄바꿈으로 이어 클립보드에 쓴다.
+4. **시간**: 알림마다 Application 프레임 타이머(`StartFrameTimer`)로 움직인다. 움직일 것(나타남·지속·사라짐·throbber·glow)이 없으면 타이머를 놓는다. 시험·self-test는 수동 시계다.
+5. **갤러리**: Editor Parts 탭 "Notifications" 묶음 — 단추 넷으로 띄운다: Info(UE 기본 — 1초 지속), Pending(throbber — 안의 Complete는 Success 뒤 사라짐, Fail 뒤에는 Retry·Dismiss), Details(보조 글자·하이퍼링크·체크 상자·복사), Manual(사라지지 않음 — Dismiss로 Fadeout). 아래 글자에 마지막 사건을 남긴다.
+6. **시험**: 쌓임 순서·자리(창 크기 바뀜 뒤), 나타남·지속·사라짐 시간과 불투명도·크기 배율, 상태 아이콘·throbber, 단추 보임(상태)·콜백, 하이퍼링크·체크 상자·복사, Fadeout·Pulse 외곽선, 사라짐 뒤 목록에서 빠짐·onFadedOut, 움직임 없으면 타이머 없음, Find. self-test 1건.
 
 ### 41.3 UW4u-a3 모달·대화상자(G6)
 
@@ -126,3 +134,16 @@ UE `FSlateNotificationManager`·`SNotificationList`·`SNotificationItem`(`Notifi
 8. **아직 없는 것**: 추가 단추의 켜짐 배지(`Icons.BadgeModified`)·저장된 검색·사용자 정의 텍스트 필터(15장 G4 — Strata 콘텐츠 브라우저 단계).
 9. **갤러리**: Editor Parts 탭 "Filter Search"(검색 상자 — 늦춤 없음, 필터 막대 — Mesh·Sound 칩이 꺼진 채 있다, 개수 글자, 자산 30개 목록, 오류 글자는 글자 번호), "Searchable Combo"(`T_<재질>_<채널>` 60개, 고른 항목 글자).
 10. **시험**: `ToolElements_TextFilterExpression*`(4건), `ToolElements_SearchableComboBox*`(2건), `UiFramework_ComboBox*` 거르기 3건(`ComboFilterTests.cpp`), `ToolElements_FilterBar*`(3건), self-test 290 `FilteringFailed`(친 식·OR·키 비교·수 비교·칩 OR/AND·오류 표시와 빈 목록·검색 콤보 Enter). ToolElements 시험의 같은 글꼴 대역 7개는 `ToolElementsTestShaper.h` 하나로 합쳤다.
+
+### 41.6 a2 구현 중 정한 것(개정 3)
+
+1. **자리**: `NotificationList`·`NotificationItem`·`NotificationInfo`·`NotificationButtonInfo`·`NotificationCompletionState`는 UiFramework `Notifications/`다(UE Slate 런타임). 목록은 `Application::SetNotificationList`로 약하게 달고 `NotificationList::Find(element)`가 찾는다(창에 목록이 없으면 nullptr — 부르는 쪽이 경고한다).
+2. **창 안 층**: UE는 알림마다 작업 영역 모서리의 OS 창이다. Rocks는 창 내용 위 층이다. 갤러리는 창 내용 Overlay에 독 영역과 목록을 겹친다(`GalleryWindow::MakeNotificationList`). 창 호스트(UiWindowSet)가 창마다 자동으로 두는 것은 Strata 셸 단계다(15장 G5).
+3. **throbber**: Rocks `Common/Throbber.svg`(열린 고리 — `icons::Throbber`)를 40×40으로 돌린다(1초 한 바퀴). 아이콘 키는 CoreIcons(`RocksLogo`·`Success`·`Error`·`Throbber`·`Copy`)다. 아이콘 칸은 늘 40×40이고 32×32 아이콘을 가운데에 둔다(UE는 32 칸에 throbber가 보일 때만 왼쪽 −6 — 칸 폭이 2 다르다).
+4. **glow**: 표준 알림 바탕 외곽선 색을 glow 색 × 알파로 그린다(평소 검정 — 41.2절). `GlowColor`·`GlowAlpha`로 시험한다.
+5. **배율**: 크기 배율(나타남)은 원하는 크기에만 곱하고 내용은 제 크기로 놓으며, 알림이 경계에서 잘라 드러낸다(UE SBorder DesiredSizeScale·SNotificationBackground ClipToBounds). 다시 재는 것은 배율이 바뀌는 0.5초뿐이다.
+6. **빈 글자**: 빈 글자는 run 없이 셰이핑한다(길이 0 run은 셰이퍼가 거부한다 — 문단 글꼴이 줄 높이를 준다). 빈 보조 글자는 접힌다.
+7. **글자**: 표시 글자는 `Text`다(하이퍼링크 기본 `Loc("UiFramework.Notification.ShowLog", "Show Log")`, 복사 단추 툴팁 `Loc("UiFramework.Notification.CopyToClipboard", "Copy to Clipboard")`). Text는 만들 때 한 번 풀어 셰이핑한다 — 언어가 바뀌면 다시 풀지 않는다(현지화 LZ2의 UI API Text 전환 때 따라간다).
+8. **수명·단추**: `Fadeout`은 fadeOut 0이면 그 호출 안에서 목록에서 빠진다 — 끝날 때까지 자기를 붙잡는다. 단추 delegate(isVisible·isEnabled)는 상태가 바뀔 때와 움직이는 프레임마다 묻고, 멈춘 알림은 `RefreshButtons`로 다시 묻는다. 갤러리 견본의 단추는 알림마다 자기 대상(WeakPtr 홀더)을 잡는다.
+9. **스냅샷**: `--snapshot`이 `Gallery-Notifications.ppm`도 찍는다(Editor Parts 탭 위 Details·Pending·Info — 나타남이 끝난 0.8초 뒤, `CaptureNotifications`).
+10. **시험**: `UiFramework_Notification*`(6건 — 쌓임·자리·창 크기·넘침 숨김, 나타남·지속·사라짐, 시간 0·나중 ExpireAndFadeout·Fadeout 다시 시작, 상태 아이콘·throbber 끔·아이콘 끔, glow 색·Pulse, 단추 visibleIn·isEnabled·RefreshButtons, 하이퍼링크·체크 상자·복사·SetText 뒤 복사·빈 보조 글자, 폭 0·줄바꿈, 목록 소멸 뒤 쥔 알림, 미부착 목록 NotReady, Find, 구성 오류), self-test 291 `NotificationsFailed`(Info 사라짐, Pending Complete·Fail·Retry·Dismiss, Pending 둘의 단추 대상, Details 하이퍼링크·체크 상자, Manual Dismiss).

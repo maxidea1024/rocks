@@ -531,4 +531,89 @@ ROCKS_OBJECTRUNTIME_API RuntimeExternalFieldOps MakeErasedMapExternalFieldOps(
 // 형식 지움 Set·Map 상자의 경로 진입이다(생성 PathKeyedContainer와 같은 연산).
 ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedMap(PathCursor& cursor, void* value) noexcept;
 
+// 칸 공용 연산(XF9 — 런타임 struct XF10a도 쓴다): 칸을 type의 wire 입력(value·text — 할당 없음)으로
+// 옮기기, 칸 깊은 복사(to의 allocator — struct 칸은 inner copy, OutOfMemory), 경로 끝 단일 값 칸의
+// 읽기·쓰기(생성 PathValue와 같은 규칙).
+ROCKS_OBJECTRUNTIME_API void ErasedSlotWireValue(const ValueType& type, const ErasedSlot& slot,
+                                                 FieldValue& value, StringView& text) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<void> CopyErasedSlot(const ErasedSlot& from,
+                                                    ErasedSlot& to) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<void> PathErasedSlotValue(PathCursor& cursor, const ValueType& type,
+                                                         ErasedSlot& slot) noexcept;
+
+// ---- 런타임 struct(Docs/Design/ExternalFieldStorage.ko.md 21절 XF10 — XF10a) ----
+
+// 런타임 struct 멤버 하나다: 안정 ID, 형식(단일 값 — 정수·실수·bool·String·Soft·weak·enum — 또는
+// struct), struct 멤버의 값 연산(inner — 런타임·엔진 struct, 수학 미러 포함 — 그 밖은 null).
+struct ErasedStructMember {
+    Guid id{};
+    ValueType type{};
+    const RuntimeValueOps* inner = nullptr;
+};
+
+// 런타임 struct의 배치다(XF-D21·XF-D23): 멤버 목록과 기본 이미지(멤버 칸 한 벌 — 등록하는 쪽이
+// 채운다, 기본 생성이 복사한다). 값은 머리에 이 배치의 주소를, 그 뒤에 멤버 칸(ErasedSlot)을 둔다.
+// 등록된 동안 살아 있어야 한다(등록하는 쪽 소유 — 주소가 native 키 후보다). 소유 스레드 전용.
+class ROCKS_OBJECTRUNTIME_API ErasedStructLayout {
+public:
+    static constexpr usize NoMember = NumericLimits<usize>::Max();
+
+    explicit ErasedStructLayout(Allocator& allocator) noexcept
+        : members_(allocator), defaults_(allocator), allocator_(&allocator) {
+    }
+
+    ErasedStructLayout(const ErasedStructLayout&) = delete;
+    ErasedStructLayout& operator=(const ErasedStructLayout&) = delete;
+
+    // 멤버를 정하고 기본 이미지를 0 값 칸으로 만든다(struct 멤버는 inner 기본 값 — OutOfMemory).
+    Result<void> Assign(Span<const ErasedStructMember> members) noexcept;
+
+    usize MemberCount() const noexcept {
+        return members_.Size();
+    }
+
+    const ErasedStructMember& Member(usize index) const noexcept {
+        return members_[index];
+    }
+
+    // id 멤버의 번호다(없으면 NoMember).
+    usize IndexOf(const Guid& id) const noexcept;
+
+    // 기본 이미지의 index 멤버 칸이다(등록 전에 채운다 — 정규형은 AssignErasedSlot).
+    ErasedSlot& DefaultSlot(usize index) noexcept {
+        return defaults_[index];
+    }
+
+    const ErasedSlot& DefaultSlot(usize index) const noexcept {
+        return defaults_[index];
+    }
+
+    // 값 한 개의 byte 수·정렬이다(머리 + 멤버 칸 — RuntimeStructOps size·alignment).
+    usize ValueSize() const noexcept;
+    static usize ValueAlignment() noexcept;
+
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
+
+private:
+    Array<ErasedStructMember> members_;
+    Array<ErasedSlot> defaults_;
+    Allocator* allocator_;
+};
+
+// 런타임 struct 값의 멤버 칸(머리 뒤)과 배치다.
+ROCKS_OBJECTRUNTIME_API ErasedSlot* ErasedStructSlots(void* value) noexcept;
+ROCKS_OBJECTRUNTIME_API const ErasedSlot* ErasedStructSlots(const void* value) noexcept;
+ROCKS_OBJECTRUNTIME_API const ErasedStructLayout* ErasedStructLayoutOf(const void* value) noexcept;
+
+// 런타임 struct의 함수표다(RegisterStruct에 넘긴다): size·alignment·nativeType(호출자 — 보통 배치
+// 주소)·construct(ConstructWithoutContext)·constructWith·constructContext(배치)·destroy·copy·swap·
+// validateTree. fields는 멤버 수만큼(멤버 순서)이고 호출자 소유다(등록이 깊게 복사한다) — 멤버마다
+// fieldId·encode·decode·path·valueNativeType(enum은 ErasedValueNativeType, struct는 inner native)을
+// 채운다. 등록 스키마의 필드는 같은 순서·ID여야 한다.
+ROCKS_OBJECTRUNTIME_API RuntimeStructOps
+MakeErasedStructOps(const ErasedStructLayout& layout, const void* nativeType,
+                    Span<RuntimeStructFieldOps> fields) noexcept;
+
 } // namespace rocks::detail

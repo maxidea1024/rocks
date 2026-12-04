@@ -209,6 +209,29 @@ struct EnumEditorMeta {
     Span<const Span<const char>> enumeratorHelp{};
 };
 
+// 끌기 범위다(EditorMetadata 2.3절 결합 규칙 1·3). low·high는 끌기 값이 없으면 강제 값이고,
+// ranged는 양 끝이 다 정해졌을 때만 참이다(범위 슬라이더). 한쪽만 있으면 범위 없는 끌기이고 강제
+// 범위는 그대로 지킨다.
+struct EditSliderRange {
+    EditNumber low{};
+    EditNumber high{};
+    bool ranged = false;
+};
+
+// meta의 실효 끌기 범위다.
+//
+// 사용 예(숫자 입력 부품):
+//   const EditSliderRange slider = EffectiveSliderRange(*field.editor);
+//   if (slider.ranged) { /* 슬라이더 막대 low..high */ }
+constexpr EditSliderRange EffectiveSliderRange(const FieldEditorMeta& meta) noexcept {
+    EditSliderRange range;
+    range.low = meta.sliderMin.kind != EditNumber::Kind::None ? meta.sliderMin : meta.min;
+    range.high = meta.sliderMax.kind != EditNumber::Kind::None ? meta.sliderMax : meta.max;
+    range.ranged =
+        range.low.kind != EditNumber::Kind::None && range.high.kind != EditNumber::Kind::None;
+    return range;
+}
+
 } // namespace rocks
 
 // 생성 코드가 편집 블록 포인터를 쓰는 자리다. 편집 데이터가 꺼진 빌드에서는 블록 변수를 만들지

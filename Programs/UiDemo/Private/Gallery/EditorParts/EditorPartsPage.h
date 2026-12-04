@@ -3,6 +3,7 @@
 #include "../GalleryGrid.h"
 #include "DetailsPanelSample.h"
 #include "FilteringSample.h"
+#include "NotificationsSample.h"
 
 #include <Core/Memory/UniquePtr.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
@@ -21,6 +22,7 @@
 // Bindings(툴바 명령 표 — 아래 상태 글자에 마지막 실행 명령과 실행 횟수). UW4d3 행: Details
 // Panel(35.7절 — 견본 구조체의 이름·값 격자, 위에 여러 대상 흉내 체크 상자와 "Go to error" 단추).
 // UW4u-a1 행(41.1절): Filter Search(필터 식 검색 상자·필터 막대·견본 자산 목록), Searchable Combo.
+// UW4u-a2 행(41.2절): Notifications(창 알림 띄우기 단추 넷과 마지막 사건 글자).
 // 메뉴 막대 견본은 창 위 주 메뉴 막대다.
 namespace rocks::ui::gallery {
 
@@ -63,6 +65,8 @@ struct EditorPartsPage {
     UniquePtr<DetailsPanelSample> details;
     // 거르기 견본이다(41.1절 — 검색 상자·칩 막대·콤보가 빌린다) — root 이하보다 나중에 풀린다.
     UniquePtr<FilteringSample> filtering;
+    // 알림 견본이다(41.2절 — 띄우기 단추 콜백이 빌린다).
+    UniquePtr<NotificationsSample> notifications;
     SharedPtr<Element> root;
     UniquePtr<GalleryGrid> grid;
     SharedPtr<ToolBar> toolbar;
