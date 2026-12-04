@@ -48,7 +48,7 @@ UE처럼 에디터 전용 엔진 루프를 따로 두지 않는다. 호스트는
 
 ### 6.4 시험 타깃
 
-- **`EditorTests`**: `Programs/FoundationTests`의 새 Program 타깃. `CompileWithEditor => true`, Monolithic, 공개 헤더 검사 켬. **Editor 그룹 모듈의 `Tests/`만** 모은다(STD11). 지금 시험 모듈 구조처럼 하위 층 시험을 함께 넣으면 에디터 조합에서 통과할 수 없는 시험(`Core/Tests/BuildInfoTests.cpp`의 `ROCKS_WITH_EDITOR == 0`)이 걸린다. 지금 저장소에 `CompileWithEditor`를 쓰는 타깃이 없으므로 이 타깃이 첫 사용처다.
+- **`EditorTests`**: `Programs/FoundationTests`의 Program 타깃(`EditorTestsTarget`, 시험 모듈 `EditorTests` — `TestLayer.Editor`). `CompileWithEditor => true`, Monolithic, 공개 헤더 검사 켬. **Core 층 시험과 Editor 그룹 모듈의 `Tests/`**를 모은다(STD11). Core 층 시험이 들어가는 까닭은 공용 러너(`Programs/FoundationTests/Private/Main.cpp`)가 그 시험 파일의 negative control·process probe를 직접 부르기 때문이다(빼면 링크가 안 된다). Object·Engine 층 시험은 넣지 않는다. 에디터 조합에서 걸리던 `Core/Tests/BuildInfoTests.cpp`의 `ROCKS_WITH_EDITOR == 0`은 "에디터 코드가 켜지면 에디터 데이터도 켜진다"로 바꿨다(ST1b, 구현 2026-12-04). 시험 묶음 include 범위는 `TestGroupModules["EditorBackend"] = [ObjectSerialization, ReflectionTestFixtures]`다. 이 타깃이 `CompileWithEditor`의 첫 사용처다.
 - 비용: `EditorTests`는 Monolithic이라 Modular인 `RocksStrata`와 object를 나누지 못하고 에디터 조합을 한 번 더 컴파일한다. CI에 넣을 범위는 13장 SO3에서 정한다.
 - `EditorBackend`의 시험은 창·GPU 없이 돈다. Transaction·선택·명령은 전부 이 타깃에서 검증한다.
 - `ToolElements`의 시험은 Developer 모듈이라 기존 `EngineTests`에 들어간다.

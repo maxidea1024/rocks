@@ -1,0 +1,48 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::editor {
+
+// Transaction 기록부 상태 변화의 종류다(UE ETransactionStateEventType·UndoBufferChangedDelegate
+// 대응 — Docs/Design/RocksStrata/15-Transactions.ko.md 15.2절).
+enum class TransactionEventKind : uint8 {
+    // 새 Transaction을 열었다(중첩 깊이 0 → 1).
+    Started,
+    // 확정된 기록이 있는 Transaction을 닫았다.
+    Finalized,
+    // Transaction을 취소했거나(Cancel — 기록을 되돌렸다) 확정된 기록 없이 닫아 버렸다(End).
+    Canceled,
+    // undo·redo를 적용했다(뒤에 HistoryChanged가 온다).
+    UndoApplied,
+    RedoApplied,
+    // undo·redo 목록이 바뀌었다(Finalized·Canceled·적용·Reset 뒤 — 메뉴·기록 패널 갱신).
+    HistoryChanged
+};
+
+// 상태 통지 하나다. title은 통지 동안만 유효하다(HistoryChanged·Reset은 비어 있다).
+struct TransactionEvent {
+    TransactionEventKind kind = TransactionEventKind::HistoryChanged;
+    uint64 id = 0;
+    StringView title{};
+};
+
+// 기록부 상태 구독자다(Strata Edit 메뉴·undo 기록 패널). 소유 스레드에서 불린다. 발행 중 추가는
+// 다음 발행부터, 제거는 즉시다(EditObservers와 같은 규칙). 콜백 안에서 기록부 연산은 적용 중이면
+// Busy다(15.7절).
+//
+// 사용 예:
+//   class UndoMenu final : public TransactionListener {
+//       void OnTransactionEvent(const TransactionEvent& event) noexcept override { Refresh(); }
+//   };
+//   (void)history.AddListener(menu);
+class TransactionListener {
+public:
+    virtual void OnTransactionEvent(const TransactionEvent& event) noexcept = 0;
+
+protected:
+    ~TransactionListener() = default;
+};
+
+} // namespace rocks::editor

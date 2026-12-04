@@ -48,6 +48,26 @@ public sealed class EngineTestsTarget : TargetRules
     public override IReadOnlyList<string> CompanionTargets => ["ShaderCompileWorker"];
 }
 
+// Editor module test target (Docs/Design/RocksStrata section 6.4, ST1b): a CompileWithEditor program, so Editor group modules link into it and
+// ROCKS_WITH_EDITOR is 1. It runs the Editor group module tests (EditorBackend transactions) without a window or device, plus the Core layer
+// tests the shared runner needs.
+public sealed class EditorTestsTarget : TargetRules
+{
+    public override string Name => "EditorTests";
+
+    // Development tool and test executable (not subject to the Release exclusion policy).
+    public override TargetType Type => TargetType.Program;
+
+    // Links Editor modules (UE bCompileAgainstEditor): editor code and editor data are both on.
+    public override bool CompileWithEditor => true;
+
+    public override IReadOnlyList<string> Modules => ["EditorTests"];
+
+    public override bool CheckPublicHeaders => true;
+
+    public override string TestExecutable => "EditorTests";
+}
+
 // SDK target holding only the reflection fixture modules (and their dependencies). Exported when Rocks.Build.IntegrationTests tests SDK descriptor import
 // (an external game module derives from and references reflection types of SDK modules without regenerating those modules).
 // ObjectSerialization: the game saves and restores array fields of SDK types as a graph (B5c integration test).
