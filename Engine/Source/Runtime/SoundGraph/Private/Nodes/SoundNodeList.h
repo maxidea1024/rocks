@@ -25,5 +25,27 @@ extern const SoundNodeType FrequencyToMidiNode;
 extern const SoundNodeType BpmToSecondsNode;
 extern const SoundNodeType ConvertNode;
 extern const SoundNodeType ClipPlayerNode;
+// f5a trigger·값 노드(3.57.24절).
+extern const SoundNodeType TriggerAccumulateNode;
+extern const SoundNodeType TriggerAnyNode;
+extern const SoundNodeType TriggerChanceNode;
+extern const SoundNodeType TriggerCompareNode;
+extern const SoundNodeType TriggerControlNode;
+extern const SoundNodeType TriggerCounterNode;
+extern const SoundNodeType TriggerDelayNode;
+extern const SoundNodeType TriggerOnThresholdNode;
+extern const SoundNodeType TriggerOnValueChangeNode;
+extern const SoundNodeType TriggerOnceNode;
+extern const SoundNodeType TriggerPipeNode;
+extern const SoundNodeType TriggerRepeatNode;
+extern const SoundNodeType TriggerRouteNode;
+extern const SoundNodeType TriggerSelectNode;
+extern const SoundNodeType TriggerSequenceNode;
+extern const SoundNodeType TriggerToggleNode;
+extern const SoundNodeType TriggerOnNanNode;
+extern const SoundNodeType ValueNode;
+extern const SoundNodeType RandomNode;
+extern const SoundNodeType InterpToNode;
+extern const SoundNodeType SampleAndHoldNode;
 
 } // namespace rocks::soundgraph::nodes

@@ -196,7 +196,10 @@ void SoundGraphInstance::ApplyConstants() noexcept {
 void SoundGraphInstance::InitializeNodes() noexcept {
     const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
     for (usize index = 0; index < nodes.Size(); ++index) {
-        nodes[index].type->init(nodeStates_[index], nodes[index].settings, environment_);
+        // 노드마다 자기 번호를 받는다(seed −1 난수 노드가 노드마다 다른 stream을 쓴다 — 3.57.5절).
+        SoundNodeEnvironment nodeEnvironment = environment_;
+        nodeEnvironment.node = nodes[index].sourceNode;
+        nodes[index].type->init(nodeStates_[index], nodes[index].settings, nodeEnvironment);
     }
 }
 
