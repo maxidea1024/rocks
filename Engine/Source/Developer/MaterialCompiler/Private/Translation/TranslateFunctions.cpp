@@ -11,7 +11,7 @@
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallOutput.generated.h>
 #include <MaterialSchema/MaterialPinType.h>
@@ -43,7 +43,8 @@ constexpr uint32 NoCallSnapshot = NumericLimits<uint32>::Max();
 
 // 구조체 배열 field 원소마다의 id다(FunctionCall inputs·outputs).
 template <typename Element>
-Result<void> ReadCallIds(NodePropertyReader& reader, StringView field, Array<Guid>& out) noexcept {
+Result<void> ReadCallIds(nodegraph::NodePropertyReader& reader, StringView field,
+                         Array<Guid>& out) noexcept {
     auto list = reader.OpenStructArray(field, GeneratedType<Element>::Schema());
     if (!list) {
         return Result<void>::Failure(list.Error());
@@ -428,8 +429,8 @@ Result<void> Translator::ExpandCall(usize index, bool sample) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto reader = NodePropertyReader::Open(scratch, expanded_.nodes[index].properties.bytes.View(),
-                                           definition->propertiesSchema());
+    auto reader = nodegraph::NodePropertyReader::Open(
+        scratch, expanded_.nodes[index].properties.bytes.View(), definition->propertiesSchema());
     Result<void> read = reader ? Result<void>::Success() : Result<void>::Failure(reader.Error());
     if (read) {
         auto reference =
@@ -494,15 +495,15 @@ Translator::FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
     }
 
     // 함수 그래프 노드의 진단은 호출 노드 위치로 올라가므로 원래 그래프는 기록하지 않는다.
-    Array<FlattenedNodeOwner> owners(allocator_);
-    FlattenProblem problem;
-    auto flat =
-        FlattenCollapsedGraphs(document, main, input_.names, *made.Value(), owners, problem);
+    Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
+    nodegraph::FlattenProblem problem;
+    auto flat = nodegraph::FlattenCollapsedGraphs(document, main, input_.names, *made.Value(),
+                                                  owners, problem);
     if (!flat) {
         return Result<const nodegraph::Graph*>::Failure(flat.Error());
     }
 
-    if (problem.kind != FlattenProblemKind::None) {
+    if (problem.kind != nodegraph::FlattenProblemKind::None) {
         if (auto reported = ReportFlattenProblem(problem); !reported) {
             return Result<const nodegraph::Graph*>::Failure(reported.Error());
         }
@@ -620,8 +621,8 @@ Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
             continue;
         }
 
-        auto reader = NodePropertyReader::Open(scratch, node.properties.bytes.View(),
-                                               definition->propertiesSchema());
+        auto reader = nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
+                                                          definition->propertiesSchema());
         if (!reader) {
             if (reader.Error() == ErrorCode::OutOfMemory) {
                 return Result<void>::Failure(reader.Error());
@@ -631,7 +632,7 @@ Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
             continue;
         }
 
-        NodePropertyReader& properties = reader.Value();
+        nodegraph::NodePropertyReader& properties = reader.Value();
         auto id = properties.ReadGuid("id", Guid{});
         auto priority = properties.ReadInteger("sortPriority", 0);
         auto name = properties.ReadText(input ? "inputName" : "outputName");
@@ -756,10 +757,10 @@ Result<bool> Translator::OutputIsAttributes(const nodegraph::GraphDocument* docu
             return Result<bool>::Success(false);
         }
 
-        Optional<NodePropertyReader> properties;
+        Optional<nodegraph::NodePropertyReader> properties;
         if (definition->propertiesSchema != nullptr) {
-            auto opened = NodePropertyReader::Open(scratch, from->properties.bytes.View(),
-                                                   definition->propertiesSchema());
+            auto opened = nodegraph::NodePropertyReader::Open(
+                scratch, from->properties.bytes.View(), definition->propertiesSchema());
             if (!opened) {
                 return opened.Error() == ErrorCode::OutOfMemory
                            ? Result<bool>::Failure(opened.Error())
@@ -1168,8 +1169,8 @@ Result<IrValueId> Translator::LowerCallOutput(const nodegraph::GraphNode& node, 
             StringView outputName;
             const MaterialNodeDefinition* definition = input_.catalog.Find(output->type);
             if (definition != nullptr && definition->propertiesSchema != nullptr) {
-                auto opened = NodePropertyReader::Open(scratch, output->properties.bytes.View(),
-                                                       definition->propertiesSchema());
+                auto opened = nodegraph::NodePropertyReader::Open(
+                    scratch, output->properties.bytes.View(), definition->propertiesSchema());
                 auto text = opened ? opened.Value().ReadText("outputName")
                                    : Result<StringView>::Failure(opened.Error());
                 outputName = text ? text.Value() : StringView();

@@ -44,7 +44,8 @@
 | MS6 | 함수·Attributes·컬렉션·인스턴스 static 변형·Dynamic Bool·Component Mask | 계획 MT06(함수·인스턴스), MS-T9 | MAT2 |
 | MS7 | 레이어 스택·레이어 인스턴스(머티리얼 — 12.10절). SF2(반투명 블렌드 모드)·DeferredDecal·PostProcess·UserInterface 영역은 번역·쿠킹 기반이 MS2·MS3에서 끝났고(개정 76) 남은 pass·기준 영상은 Renderer·엔진 셰이더·UI 단계 몫 | 계획 MT06(레이어), 12.10절 MS7 시험. 영역별 기준 영상은 Renderer RS5·RS7·SL7·SL8·UW4u | MAT3 |
 | MS8 | SF3 표면(고급 shading model preset·slab 직접 입력·표면 연산 — 번역·쿠킹은 MS2d에서 끝, 12.11절 개정 79). 남은 profile 에셋·toon은 렌더러 단계 | 기준 영상(Renderer RS9), GLES Deferred 거르기(결정 RN4) | MAT4 |
-| MS9 | SF4 여러 closure 저장, Hair(P3) | 필수 후속 [LayeredSurface](../LayeredSurface.ko.md)(LS1은 SF3 뒤)·계획 11.1절 P3 gate 판정 | 필수 후속 |
+| MS9 | SF4 여러 closure 저장, Hair(P3). LS1 끝(LS1a 표면 연산 한도 — 6.11절 개정 82, LS-G3은 Blendable에서 완전 단순화 — 개정 83). Adaptive 예산 단순화는 LS2 | 필수 후속 [LayeredSurface](../LayeredSurface.ko.md)(LS1은 SF3 뒤)·계획 11.1절 P3 gate 판정 | 필수 후속 |
+| MS10 | 핀 UE 표시 이름의 빈틈(UnrealExchange UXR13, 19.13.3절 개정 81): 정적 핀 표시 이름을 동적 핀 함수가 속성·연결에 따라 바꿈(`PinList::SetDisplayName`), Operator 27번째부터 "Input <n>" | 노드마다 속성·연결 값별 표시 이름 시험(UE GetInputName과 같은 글자), 키·순서 불변 | — |
 
 ### 15.3 시험
 

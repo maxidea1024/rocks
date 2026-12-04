@@ -10,6 +10,7 @@
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
+#include <UnrealExchange/UnrealMaterialFunctionInstanceImporter.h>
 #include <UnrealExchange/UnrealMaterialImporter.h>
 #include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
@@ -184,6 +185,8 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealMaterialFunctionImporterName;
     case ExchangeClass::MaterialParameterCollection:
         return UnrealParameterCollectionImporterName;
+    case ExchangeClass::MaterialFunctionInstance:
+        return UnrealMaterialFunctionInstanceImporterName;
     default:
         break;
     }

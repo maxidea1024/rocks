@@ -7,16 +7,16 @@
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
-#include <MaterialSchema/NodePropertyList.h>
+#include <NodeGraph/NodePropertyList.h>
 #include <Meta/TypeSchema.h>
 #include <Serialization/Record.h>
 
-// 노드 속성 Record의 필드 읽기다(Docs/Design/MaterialSystem 19.13.3절, NodeGraph 6.2절). 동적 핀
-// 함수(nodegraph::DynamicPinsFn)는 문서 view와 NamePool만 받으므로 객체 Registry 없이 속성 바이트를
-// 직접 읽는다. 필드는 리플렉션 schema의 필드 이름으로 찾고(id는 schema가 준다), 값은 리플렉션
-// codec이 쓴 wire 그대로 읽는다. Record에 없는 필드는 기본값이다(누락 = 기준 — Docs/Design/
-// ObjectFoundations.ko.md 4절). 읽은 문자열은 입력 바이트를 빌린다: NodeGraph 6.2절대로 동적 핀의
-// 표시 이름은 노드 속성 바이트를 가리킬 수 있다.
+// 노드 속성 Record의 필드 읽기다(Docs/Design/NodeGraph 6.2·10.1절, 처음 쓴 곳은
+// MaterialSystem 19.13.3절). 동적 핀 함수(nodegraph::DynamicPinsFn)는 문서 view와 NamePool만
+// 받으므로 객체 Registry 없이 속성 바이트를 직접 읽는다. 필드는 리플렉션 schema의 필드 이름으로
+// 찾고(id는 schema가 준다), 값은 리플렉션 codec이 쓴 wire 그대로 읽는다. Record에 없는 필드는
+// 기본값이다(누락 = 기준 — Docs/Design/ ObjectFoundations.ko.md 4절). 읽은 문자열은 입력 바이트를
+// 빌린다: NodeGraph 6.2절대로 동적 핀의 표시 이름은 노드 속성 바이트를 가리킬 수 있다.
 //
 // 수명: reader와 그것이 돌려준 StringView·하위 reader는 입력 바이트와 allocator보다 먼저 끝난다.
 // 스레드: 한 reader를 여러 스레드가 함께 쓰지 않는다.
@@ -29,9 +29,9 @@
 //       auto element = inputs.Value().Element(index);
 //       auto name = element.Value().ReadText("inputName");
 //   }
-namespace rocks::material {
+namespace rocks::nodegraph {
 
-class ROCKS_MATERIALSCHEMA_API NodePropertyReader {
+class ROCKS_NODEGRAPH_API NodePropertyReader {
 public:
     // bytes가 비어 있으면 모든 필드가 기본값인 reader다(속성을 쓰지 않은 노드 — NodeGraph GD23).
     // 오류: Record schema가 schema.id가 아니면 TypeMismatch, schema 버전이 1..schema.version 밖이면
@@ -84,4 +84,4 @@ private:
     Optional<RecordReader> record_;
 };
 
-} // namespace rocks::material
+} // namespace rocks::nodegraph

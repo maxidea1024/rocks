@@ -75,6 +75,37 @@ LinearColor LinearColor::LinearRGBToHSV() const noexcept {
                        static_cast<float>(maximum), a);
 }
 
+LinearColor LinearColor::FromColorTemperature(float kelvin) noexcept {
+    // UE 5.8 FColorSpace::MakeFromColorTemperature(작업 색공간 — ColorSpace.cpp:271–288)와 같다:
+    // Planckian 근사(float) → XYZ(Y = 1, double) → 작업 색공간 XYZToRgb(double). 행렬은 UE
+    // CalcRgbToXYZ가 sRGB 원색(0.64, 0.33)·(0.30, 0.60)·(0.15, 0.06)과 D65(0.3127, 0.3290)로 만드는
+    // 것의 역행렬이다(행 벡터 — RGB = XYZ · M).
+    constexpr double XyzToRgb[3][3] = {
+        {3.240969941904521, -0.9692436362808798, 0.05563007969699365},
+        {-1.537383177570093, 1.8759675015077206, -0.20397695888897655},
+        {-0.4986107602930032, 0.04155505740717563, 1.0569715142428786}};
+    constexpr float MinKelvin = 1000.0f;
+    constexpr float MaxKelvin = 15000.0f;
+    const float t = kelvin < MinKelvin ? MinKelvin : (kelvin > MaxKelvin ? MaxKelvin : kelvin);
+    const float u = (0.860117757f + 1.54118254e-4f * t + 1.28641212e-7f * t * t) /
+                    (1.0f + 8.42420235e-4f * t + 7.08145163e-7f * t * t);
+    const float v = (0.317398726f + 4.22806245e-5f * t + 4.20481691e-8f * t * t) /
+                    (1.0f - 2.89741816e-5f * t + 1.61456053e-7f * t * t);
+    const float x = 3.0f * u / (2.0f * u - 8.0f * v + 4.0f);
+    const float y = 2.0f * v / (2.0f * u - 8.0f * v + 4.0f);
+    const float z = 1.0f - x - y;
+    const double xyz[3] = {1.0 / y * x, 1.0, 1.0 / y * z};
+    float rgb[3] = {};
+    for (int channel = 0; channel < 3; ++channel) {
+        const double value = xyz[0] * XyzToRgb[0][channel] + xyz[1] * XyzToRgb[1][channel] +
+                             xyz[2] * XyzToRgb[2][channel];
+        const float narrowed = static_cast<float>(value);
+        rgb[channel] = narrowed > 0.0f ? narrowed : 0.0f;
+    }
+
+    return LinearColor(rgb[0], rgb[1], rgb[2], 1.0f);
+}
+
 LinearColor LinearColor::HSVToLinearRGB() const noexcept {
     if (!PlatformMath::IsFinite(r)) {
         return LinearColor(QuietNaN, QuietNaN, QuietNaN, a);

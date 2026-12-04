@@ -454,6 +454,15 @@ struct ROCKS_CORE_API LinearColor {
     // 동작이 된다. 색 공간의 지각적 균일성은 없는 단순 기하 변환이며 선형 RGB 값에 직접 적용된다.
     LinearColor HSVToLinearRGB() const noexcept;
 
+    // 색 온도(K)의 선형 RGB다(UE 5.8 FColorSpace::MakeFromColorTemperature — 광원이 쓰는 작업
+    // 색공간 판: CIE 1960 UCS의 Planckian 궤적 근사 → XYZ(Y = 1) → 작업 색공간(sRGB 원색·D65) RGB,
+    // 음수는 0으로). 온도는 [1000, 15000]으로 자른다. alpha는 1이다. 광원 색
+    // 온도(Docs/Design/Renderer 24.2절)에 쓴다.
+    //
+    // 사용 예:
+    //   const LinearColor warm = LinearColor::FromColorTemperature(3200.0f);
+    static LinearColor FromColorTemperature(float kelvin) noexcept;
+
     // ---- 이름 있는 색: 선형 값이며 Color의 같은 이름과 sRGB 변환으로 대응한다. ----
     static constexpr LinearColor White() noexcept {
         return LinearColor(1.0f, 1.0f, 1.0f);

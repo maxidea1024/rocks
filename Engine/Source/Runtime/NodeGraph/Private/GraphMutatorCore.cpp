@@ -598,7 +598,8 @@ Result<void> GraphMutatorCore::RecordNodeChanges(Guid graph, const GraphNode& be
                 const PinDescriptor& right = newPins.View()[index];
                 differ = !(left.key == right.key) || left.direction != right.direction ||
                          left.type != right.type || left.kind != right.kind ||
-                         left.maxEdges != right.maxEdges || left.ordered != right.ordered;
+                         left.maxEdges != right.maxEdges || left.ordered != right.ordered ||
+                         left.displayName != right.displayName;
             }
 
             if (differ) {

@@ -27,6 +27,8 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialAssetHooks.h>
+#include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/MaterialModule.h>
@@ -1164,8 +1166,10 @@ TEST(MaterialCook_InstanceStaticVariantCooks) {
     CHECK(hasInput(*rootRecord));
     CHECK(hasInput(*records[0]));
     CHECK(!hasInput(*records[3]));
-    // 레이어 노드가 없는 루트의 레이어 스택 override는 무시한다(12.10절 MS7a 1항 — Warning Log).
-    CHECK(records[4]->sets.IsEmpty());
+    // 레이어 노드가 없는 루트의 레이어 스택 override는 번역 입력에서 무시하지만(12.10절 MS7a 1항 —
+    // Warning Log) 레이어 override라 변형이다(MS7c UE 규칙 — 루트와 같은 집합).
+    REQUIRE(records[4]->sets.Size() == 1);
+    CHECK(records[4]->sets[0].shaderSetId == rootSet);
     // 루트 그래프에 없는 static 키는 번역 입력이 비어 루트와 같은 집합이다.
     REQUIRE(records[5]->sets.Size() == 1);
     CHECK(records[5]->sets[0].shaderSetId == rootSet);
@@ -1397,7 +1401,10 @@ TEST(MaterialCook_InstanceLayerStackVariant) {
     REQUIRE(rootRecord->sets.Size() == 1);
     REQUIRE(overridden->sets.Size() == 1);
     CHECK(overridden->sets[0].shaderSetId != rootRecord->sets[0].shaderSetId);
-    CHECK(linked->sets.IsEmpty());
+    // 부모 레이어에 그대로 연결한 인스턴스도 레이어 override라 변형이지만(UE 규칙 — 12.11절 MS7c)
+    // 유효 스택이 루트와 같아 루트와 같은 셰이더 집합이다.
+    REQUIRE(linked->sets.Size() == 1);
+    CHECK(linked->sets[0].shaderSetId == rootRecord->sets[0].shaderSetId);
 
     // MS7a2: 루트에 없는 텍스처를 쓰는 레이어 함수로 끊으면, 인스턴스 참조를 동기화하기 전에는
     // 참조 누락이고 동기화 뒤에는 layerTextures에 들어 번호 공간이 루트 표 뒤에 잇는다.
@@ -1576,13 +1583,13 @@ TEST(MaterialCook_InstanceStaticVariantRules) {
                   return true;
               },
               true) == 1);
-    // 루트 traits와 같은 테셀레이션 값은 변형이 아니다(루트 칸은 traits.displacement).
+    // 루트 traits와 같은 테셀레이션 값도 자기 override라 변형이다(UE 규칙 — 12.11절 MS7c).
     CHECK(cooksVariant(
               [](ObjectRegistry&, MaterialInstance& value) noexcept {
                   value.traitOverrides.enableTessellation = false;
                   return true;
               },
-              true) == 0);
+              true) == 1);
     CHECK(cooksVariant(
               [](ObjectRegistry& registry, MaterialInstance& value) noexcept {
                   auto skinned = registry.Names()->TryIntern("SkinnedMesh");
@@ -1674,7 +1681,8 @@ TEST(MaterialCook_StaticVariantInputs) {
         auto result = IsMaterialStaticVariant(registry, access, variants.handles[index]);
         return result ? (result.Value() ? 1 : 0) : -1;
     };
-    CHECK(judged(3) == 0);
+    // UE 규칙(12.11절 MS7c): 루트와 같은 테셀레이션 값도 자기 override라 변형이다.
+    CHECK(judged(3) == 1);
     CHECK(judged(4) == 1);
 
     // 판정은 parameterId 기준이다(유효 입력과 같다): 0 아래 5가 소유가 다른 키로 같은 parameterId를
@@ -1691,18 +1699,22 @@ TEST(MaterialCook_StaticVariantInputs) {
     CHECK(judged(5) == 1);
     CHECK(judged(6) == 1);
 
-    // 엔진 기본 머티리얼 루트: static 값만 쓰고 traits는 루트 그대로(표지만 끈다).
+    // 엔진 기본 머티리얼 루트도 trait·사용 대상 override를 적용하고 표지만 끈다(12.11절 MS7c
+    // 편차 — 변형 집합은 대체 머티리얼이 아니다).
     REQUIRE(
         asset_test::WithBorrow<Material>(registry, scene.material, [](Material& value) noexcept {
             value.traits.engineDefaultMaterial = true;
             return true;
         }));
     REQUIRE(ResolveMaterialStaticVariantInputs(registry, access, variants.handles[1], inputs));
-    CHECK(inputs.traits.blendMode == BlendMode::Opaque);
-    CHECK(!inputs.traits.twoSided);
+    CHECK(inputs.traits.blendMode == BlendMode::Translucent);
+    CHECK(inputs.traits.twoSided);
     CHECK(!inputs.traits.engineDefaultMaterial);
     CHECK(inputs.statics.Size() == 2);
-    CHECK(inputs.addedVertexInputs.IsEmpty() && inputs.removedVertexInputs.IsEmpty());
+    REQUIRE(inputs.addedVertexInputs.Size() == 1);
+    CHECK(inputs.addedVertexInputs[0] == second.Value());
+    REQUIRE(inputs.removedVertexInputs.Size() == 1);
+    CHECK(inputs.removedVertexInputs[0] == first.Value());
 
     CHECK(ResolveMaterialStaticVariantInputs(registry, access, ObjectHandle{}, inputs).Error() ==
           ErrorCode::InvalidArgument);
@@ -3673,6 +3685,7 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
     AssetTypeHookTable hooks(allocator, scene.env.types);
     Array<AssetTypeHookRegistration> tokens(allocator);
     REQUIRE(RegisterMeshTypeHooks(nullptr, hooks, tokens));
+    REQUIRE(RegisterMaterialAssetHooks(hooks, tokens));
     EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
     config.hooks = &hooks;
     EditorPackageSet set(allocator, config);
@@ -3784,6 +3797,95 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
 
         CHECK(found);
     }
+
+    // 12.11절 MS7c: 인스턴스를 static 변형으로 저장하면(색인 태그) 머티리얼 유도는 그 아래로
+    // 내려가지 않고, skinned 입력은 변형 자기 유도로 간다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        set.Registry(), instance, [&](MaterialInstance& value) noexcept {
+            material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
+            return value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(MeshInstanceIdValue), lock, EditorSaveOptions{}));
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    REQUIRE(derived.Size() == 1);
+    CHECK(derived[0].View() == material::StaticMeshVertexInputName);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(MeshInstanceIdValue),
+                                       derived));
+    REQUIRE(derived.Size() == 2);
+    CHECK(derived[0].View() == material::SkinnedMeshVertexInputName);
+    CHECK(derived[1].View() == material::SkinnedMeshMorphVertexInputName);
+    const auto variantTag = [&](uint64 id) noexcept {
+        auto entry = project.index.FindById(asset_test::FixedId(id));
+        if (!entry) {
+            return -1;
+        }
+
+        int found = 0;
+        for (const PackageTag& tag : entry.Value()->tags) {
+            found += tag.key.View() == MaterialStaticVariantTagKey &&
+                     tag.value.View() == MaterialStaticVariantTagValue;
+        }
+
+        return found;
+    };
+    CHECK(variantTag(MeshInstanceIdValue) == 1);
+    CHECK(variantTag(MeshMaterialIdValue) == 0);
+
+    // 변형 아래의 변형 아닌 인스턴스는 변형 유도에 들어간다(skinned 메시가 그 인스턴스를 쓴다).
+    constexpr uint64 InnerInstanceIdValue = 0x9e4;
+    const ObjectHandle inner =
+        create("/Game/InnerInstance", GeneratedType<MaterialInstance>::Id(), InnerInstanceIdValue);
+    REQUIRE(!inner.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        set.Registry(), inner, [&](MaterialInstance& value) noexcept {
+            return set.Registry().SetReference(set.Access(), inner, value.parent, instance).IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(InnerInstanceIdValue), lock, EditorSaveOptions{}));
+    REQUIRE(asset_test::WithBorrow<SkeletalMesh>(
+        set.Registry(), skinnedMesh, [&](SkeletalMesh& value) noexcept {
+            return set.Registry()
+                .SetElementReference(set.Access(), skinnedMesh, value.materialSlots, 0,
+                                     value.materialSlots[0].material, inner)
+                .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(SkinnedMeshIdValue), lock, EditorSaveOptions{}));
+    CHECK(variantTag(InnerInstanceIdValue) == 0);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(MeshInstanceIdValue),
+                                       derived));
+    CHECK(derived.Size() == 2);
+
+    // trait만 덮은 중첩 인스턴스도 변형이다(태그) — 바깥 변형 유도는 그 아래로 내려가지 않는다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        set.Registry(), inner, [](MaterialInstance& value) noexcept {
+            value.traitOverrides.blendMode = BlendMode::Masked;
+            return true;
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(InnerInstanceIdValue), lock, EditorSaveOptions{}));
+    CHECK(variantTag(InnerInstanceIdValue) == 1);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(MeshInstanceIdValue),
+                                       derived));
+    CHECK(derived.IsEmpty());
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(InnerInstanceIdValue),
+                                       derived));
+    CHECK(derived.Size() == 2);
+
+    // override를 지우면 태그가 사라지고 유도가 다시 위로 모인다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(set.Registry(), inner,
+                                                     [](MaterialInstance& value) noexcept {
+                                                         value.traitOverrides.blendMode.Reset();
+                                                         return true;
+                                                     }));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(set.Registry(), instance,
+                                                     [](MaterialInstance& value) noexcept {
+                                                         value.staticSwitchOverrides.Clear();
+                                                         return true;
+                                                     }));
+    REQUIRE(set.Save(asset_test::FixedId(InnerInstanceIdValue), lock, EditorSaveOptions{}));
+    REQUIRE(set.Save(asset_test::FixedId(MeshInstanceIdValue), lock, EditorSaveOptions{}));
+    CHECK(variantTag(InnerInstanceIdValue) == 0);
+    CHECK(variantTag(MeshInstanceIdValue) == 0);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    CHECK(derived.Size() == 3);
 
     tokens.Clear();
 }
@@ -3996,22 +4098,26 @@ TEST(MaterialCook_StaticVariantAgainstParent) {
         value.traitOverrides.blendMode = BlendMode::Masked;
         return true;
     }));
+    // UE 규칙(12.11절 MS7c): 자기 static·변형 trait override가 있으면 부모와 같은 값이어도
+    // 변형이다.
     CHECK(variant(0) == 1);
     CHECK(variant(1) == 0);
-    CHECK(variant(2) == 0);
+    CHECK(variant(2) == 1);
     CHECK(variant(3) == 1);
-    CHECK(variant(4) == 0);
-    CHECK(variant(5) == 0);
+    CHECK(variant(4) == 1);
+    CHECK(variant(5) == 1);
     CHECK(variant(6) == 1);
 
-    // 엔진 기본 머티리얼 루트: trait는 세지 않고 static 값은 센다.
+    // 엔진 기본 머티리얼 루트에서도 trait override는 변형이다(12.11절 MS7c 편차 — 태그와 같은
+    // 규칙, UE는 엔진 특수 머티리얼에서 trait를 세지 않는다).
     REQUIRE(
         asset_test::WithBorrow<Material>(registry, scene.material, [](Material& value) noexcept {
             value.traits.engineDefaultMaterial = true;
             return true;
         }));
-    CHECK(variant(6) == 0);
+    CHECK(variant(6) == 1);
     CHECK(variant(0) == 1);
+    CHECK(variant(1) == 0);
     CHECK(IsMaterialStaticVariant(registry, access, ObjectHandle{}).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(IsMaterialStaticVariant(registry, access, scene.material).Error() ==

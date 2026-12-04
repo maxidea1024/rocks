@@ -2,6 +2,7 @@
 
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
+#include <UnrealExchange/UnrealMaterialFunctionInstanceImporter.h>
 #include <UnrealExchange/UnrealMaterialImporter.h>
 #include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
@@ -20,8 +21,8 @@
 namespace rocks {
 
 // 임포터 수다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 + 애니메이션 클립 + 머티리얼 +
-// 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션).
-inline constexpr usize UnrealExchangeImporterCount = UnrealTextureImporterCount + 8;
+// 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션 + 머티리얼 함수 인스턴스).
+inline constexpr usize UnrealExchangeImporterCount = UnrealTextureImporterCount + 9;
 
 class ROCKS_UNREALEXCHANGE_API UnrealExchangeImporterSet {
 public:
@@ -56,6 +57,10 @@ public:
         return materialFunction_;
     }
 
+    UnrealMaterialFunctionInstanceImporter& MaterialFunctionInstanceImporter() noexcept {
+        return materialFunctionInstance_;
+    }
+
     UnrealParameterCollectionImporter& ParameterCollectionImporter() noexcept {
         return parameterCollection_;
     }
@@ -74,11 +79,13 @@ private:
     UnrealPhysicalMaterialImporter physicalMaterial_;
     UnrealMaterialFunctionImporter materialFunction_;
     UnrealParameterCollectionImporter parameterCollection_;
+    UnrealMaterialFunctionInstanceImporter materialFunctionInstance_;
 };
 
 // state(UnrealExchangeImporterSet*)의 임포터를 모두 table에 등록하고 토큰을 tokens에 둔다. 옵션
 // 타입(UnrealExchangeImportOptions)과 출력 타입(텍스처·StaticMesh·Skeleton·SkeletalMesh·
-// AnimationClip·Material·PhysicalMaterial·MaterialFunction·ParameterCollection)이 table의
+// AnimationClip·Material·PhysicalMaterial·MaterialFunction·ParameterCollection·
+// MaterialFunctionInstance)이 table의
 // TypeRegistry에 있어야 한다(없으면 NotFound). 오류: null state InvalidArgument, 등록 오류, 할당
 // 실패.
 ROCKS_UNREALEXCHANGE_API Result<void>
