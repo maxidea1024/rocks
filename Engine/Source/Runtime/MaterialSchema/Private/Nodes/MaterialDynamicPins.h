@@ -3,7 +3,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <MaterialSchema/MaterialPinType.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
 #include <NodeGraph/NodeTypeDescriptor.h>

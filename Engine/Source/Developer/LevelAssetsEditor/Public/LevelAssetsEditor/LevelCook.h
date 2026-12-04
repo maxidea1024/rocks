@@ -20,9 +20,9 @@
 // - cookKey 유도 입력(WriteDerivedKey)은 색인 태그 Level.BodyType의 타입마다 현재 스키마 버전·
 //   Cooked 클래스 기본값 지문·선언 subobject 기본값 지문이다(기본값이 바뀌면 그 타입을 쓰는 레벨만
 //   다시 쿠킹된다). 지문은 명령 동안 타입별로 기억한다.
-// EditorOnly 클래스 객체 빼기(World StripEditorOnlyLevelObjects)와 쿠킹 저장 검증(6.4절)은 World
-// LP2w·LP3w가 생기면 해석과 인코딩 사이에 더한다(그 전에는 graph Exclude가 EditorOnly 클래스 객체를
-// 빼고 참조를 null로 쓴다).
+// 해석과 인코딩 사이에 EditorOnly 클래스 객체를 뺀다(World StripEditorOnlyLevelObjects — LP-W6,
+// Level actors·Actor components에서 순서를 지키며). 쿠킹 저장 검증(6.4절 — 소유 배열 밖 강한 참조
+// 거부)은 World LP3w 나머지가 그 함수 안에 더한다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
 //   LevelCookProcessor levelCook(allocator);

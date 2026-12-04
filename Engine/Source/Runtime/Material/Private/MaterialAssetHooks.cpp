@@ -14,7 +14,7 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.generated.h>

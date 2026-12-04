@@ -35,6 +35,13 @@ struct LabelDecoration {
     bool operator==(const LabelDecoration&) const noexcept = default;
 };
 
+// 원문 byte 구간 [begin, end)다(강조 범위 — TextLabel::SetHighlightRanges).
+struct TextByteRange {
+    usize begin = 0;
+    usize end = 0;
+    bool operator==(const TextByteRange&) const noexcept = default;
+};
+
 class ROCKS_UIFRAMEWORK_API TextLabel : public Element {
     ROCKS_UI_ELEMENT(TextLabel, Element)
 
@@ -56,6 +63,14 @@ public:
     // 지금 클러스터 장식이다(비었으면 없음). 셰이퍼가 채운 밑줄 자리·두께를 읽어 색·밑줄을 더할 때
     // 쓴다(27.9절). 다음 SetShapedText·SetDecorations까지 유효하다.
     Span<const LabelDecoration> Decorations() const noexcept;
+    // 원문 byte 구간들에 걸친 클러스터의 바탕을 color로 칠한다(Docs/Design/UiToolkit 35.4절 —
+    // 검색어 강조, UE에 없는 Rocks 추가). 다른 장식(글자색·밑줄)은 그대로 두고 바탕만 바꾸며, 빈
+    // ranges는 강조를 지운다. 배치는 바꾸지 않는다. begin > end·원문 밖은 InvalidArgument다.
+    //
+    // 사용 예(검색어 "loc"가 "Location"의 0–3 byte에 맞음):
+    //   const TextByteRange found[] = {{0, 3}};
+    //   (void)label.SetHighlightRanges(found, ColorRef::FromTheme(ThemeSlot::Highlight));
+    Result<void> SetHighlightRanges(Span<const TextByteRange> ranges, ColorRef color) noexcept;
     // 선택 바탕이다(Docs/Design/UiToolkit 27.8절 — 읽기 전용 리치 텍스트의 선택). 원문 byte 구간
     // [begin, end)에 든 클러스터(시작이 begin 이상이고 끝이 end 이하)마다 줄 높이 상자를 바탕
     // highlight 위·글리프 아래에 그린다. begin == end면 선택이 없다. opacity(0–1)는 색 알파에

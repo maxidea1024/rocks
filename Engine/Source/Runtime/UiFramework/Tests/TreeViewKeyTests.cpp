@@ -7,6 +7,7 @@
 // 트리 키·행 단추 시험이다(Docs/Design/UiToolkit 26.10절 — UE STreeView::OnKeyDown·STableRow):
 // 오른쪽(펼치기 → 첫 자식, 자식 없음은 그대로), 왼쪽(접기 → 부모), Shift와 함께 하위까지
 // 펼치기·접기, Alt는 처리하지 않음, 행 안 단추 누름은 선택을 바꾸지 않고 나머지 자리는 고른다.
+// 펼침 알림(바뀐 키마다)과 모두 펼치기 합집합.
 
 namespace rocks::ui {
 
@@ -166,6 +167,46 @@ TEST(UiFramework_TreeViewArrowKeysExpandCollapseAndMoveAndRowButtonsKeepSelectio
     (void)app.RoutePointer({.type = PointerEventType::Up, .position = {50, 5}});
     CHECK(doubleClicked == 1 && selected() == 1);
     app.SetRoot({});
+}
+
+// 펼침 알림(26.10절 — UE STreeView OnExpansionChanged): 바뀐 키마다 한 번이고 같으면 없다. 모두
+// 펼치기는 이미 펼친 것을 그대로 두고(합집합 — 지금 순회에 없는 키의 펼침도 남는다) 새로 펼친 것만
+// 알린다. 모두 접기는 접힌 키마다, Shift 재귀는 바뀐 자손마다 알린다.
+TEST(UiFramework_TreeViewReportsExpansionChanges) {
+    SystemAllocator allocator;
+    TreeKeySource source;
+    auto made = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    TreeView& tree = *made.Value();
+    Array<uint64> opened(allocator);
+    Array<uint64> closed(allocator);
+    uint32 lost = 0;
+    tree.SetOnExpansionChanged(Delegate<void(uint64, bool)>::CreateLambda(
+        [&opened, &closed, &lost](uint64 key, bool expanded) noexcept {
+            if (!(expanded ? opened : closed).TryPushBack(key)) {
+                ++lost;
+            }
+        }));
+    REQUIRE(tree.SetExpanded(1, true));
+    REQUIRE(tree.SetExpanded(1, true));
+    REQUIRE(opened.Size() == 1);
+    CHECK(opened[0] == 1);
+    REQUIRE(tree.ExpandAll());
+    REQUIRE(opened.Size() == 2);
+    CHECK(opened[1] == 10);
+    tree.CollapseAll();
+    CHECK(closed.Size() == 2 && !tree.IsExpanded(1) && !tree.IsExpanded(10));
+    REQUIRE(tree.SetExpandedRecursive(1, true));
+    CHECK(opened.Size() == 4 && tree.IsExpanded(10));
+    REQUIRE(tree.SetExpandedRecursive(1, false));
+    CHECK(closed.Size() == 4);
+
+    // 원본에 지금 없는 키(걸러진 마디)의 펼침은 모두 펼치기가 지우지 않는다.
+    constexpr uint64 HiddenKey = 77;
+    REQUIRE(tree.SetExpanded(HiddenKey, true));
+    REQUIRE(tree.ExpandAll());
+    CHECK(tree.IsExpanded(HiddenKey) && tree.IsExpanded(1));
+    CHECK(lost == 0);
 }
 
 } // namespace rocks::ui

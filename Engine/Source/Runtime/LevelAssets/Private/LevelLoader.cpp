@@ -10,6 +10,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
+#include <World/LevelKeepAlive.h>
 #include <Task/WorkerScheduler.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
@@ -92,6 +93,12 @@ public:
     // 의존 목록의 AssetId다(정렬).
     Array<AssetId> known;
     uint32 outside = 0;
+};
+
+// 레벨 패키지 lease를 World Level 레코드에 맡긴다(6.8절 LP-W13 — 소속 Actor가 모두 정리되고
+// 레코드를 지운 뒤 소멸해 lease를 놓는다).
+struct LevelLeaseKeepAlive final : LevelKeepAlive {
+    AssetLease lease;
 };
 
 void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
@@ -343,9 +350,7 @@ Result<void> LevelLoader::UnloadLevel(LoadedLevel&& level) noexcept {
     }
 
     LoadedLevel taken = Move(level);
-    auto destroyed = world_->DestroyLevel(taken.level_);
-    taken.lease_ = AssetLease();
-    return destroyed;
+    return world_->DestroyLevel(taken.level_);
 }
 
 void LevelLoader::Advance() noexcept {
@@ -733,8 +738,20 @@ LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& reques
 void LevelLoader::FinishAdopt(Request& request) noexcept {
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
     const uint32 skipped = request.stage->SkippedNodes();
-    auto adopted =
-        AdoptLevelBody(allocator_, *world_, *request.stage, request.options.levelInstanceGuid);
+    auto keepAlive = UniquePtr<LevelLeaseKeepAlive>::TryMake(allocator_);
+    if (!keepAlive) {
+        request.stage.Reset();
+        Fail(request, keepAlive.Error());
+        return;
+    }
+
+    keepAlive.Value()->lease = Move(request.lease);
+    LevelAdoptOptions adopt;
+    adopt.levelInstanceGuid = request.options.levelInstanceGuid;
+    adopt.levelAsset = request.asset;
+    adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
+    // 편입이 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
+    auto adopted = AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt));
     request.stage.Reset();
     request.buffer.Clear();
     request.decoded.Clear();
@@ -759,7 +776,6 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
                      request.asset.value, request.softCounter.outside);
     }
 
-    loaded.lease_ = Move(request.lease);
     ROCKS_TRACE_MARK("LevelLoad {} adopted {} actors total {} us", request.serial,
                      static_cast<uint64>(loaded.actors_), MicrosecondsSince(request.requestedAt));
     request.state = Request::State::Finished;

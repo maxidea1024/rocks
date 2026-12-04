@@ -23,7 +23,7 @@
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
 
 // 인스턴스 유효 레이어 스택이다(Docs/Design/MaterialSystem 12.10절 MS7a 1항).
@@ -36,7 +36,7 @@ constexpr usize NoParentLayer = IndexNone;
 
 #if ROCKS_WITH_EDITOR_DATA
 // MaterialAssetReference 칸의 AssetId 값이다.
-Result<Guid> ReadReference(material::NodePropertyReader& reader, StringView field) noexcept {
+Result<Guid> ReadReference(nodegraph::NodePropertyReader& reader, StringView field) noexcept {
     auto reference =
         reader.OpenStruct(field, GeneratedType<material::MaterialAssetReference>::Schema());
     if (!reference) {
@@ -69,14 +69,14 @@ Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
                 stack ? GeneratedType<material::LayerStackProperties>::Schema()
                       : GeneratedType<material::AttributeLayersProperties>::Schema();
             auto reader =
-                material::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
+                nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
             auto defaults =
                 reader ? reader.Value().OpenStruct(
                              "defaultLayers", GeneratedType<material::LayerStackDefaults>::Schema())
-                       : Result<material::NodePropertyReader>::Failure(reader.Error());
+                       : Result<nodegraph::NodePropertyReader>::Failure(reader.Error());
             auto list = defaults ? defaults.Value().OpenStructArray(
                                        "layers", GeneratedType<material::LayerStackLayer>::Schema())
-                                 : Result<material::NodePropertyList>::Failure(defaults.Error());
+                                 : Result<nodegraph::NodePropertyList>::Failure(defaults.Error());
             Result<void> read =
                 list ? Result<void>::Success() : Result<void>::Failure(list.Error());
             for (usize at = 0; read && at < list.Value().Count(); ++at) {

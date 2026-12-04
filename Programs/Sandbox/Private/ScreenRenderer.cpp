@@ -118,7 +118,10 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
-      captured_(allocator) {
+      captured_(allocator), scheduler_(allocator),
+      scenes_(allocator, render::RendererDesc{&scheduler_, render::DefaultFrameSlots},
+              render::RendererGpuDesc{}),
+      sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {
         for (uint32 slot = 0; slot < MaxCaptureSlots; ++slot) {
@@ -232,6 +235,16 @@ Result<void> ScreenRenderer::OnLaneStart(render::RenderLaneContext& context) noe
         return prepared;
     }
 
+    // Renderer 장면 도우미(RS0b4d — Project 머티리얼 집합이 있으면 base pass)다. 열지 못하면 내장
+    // 장면만 그린다(원인 Warning).
+    if (auto scenes = scenes_.Open(context.Handles(), *resources_.Shaders(),
+                                   resources_.ProjectShaders(), host_.SharedConstantSlots());
+        !scenes) {
+        Log::Warning(LogSandboxScreen,
+                     "Renderer scenes are not available; the built-in scene is drawn: {Error}",
+                     ErrorCodeName(scenes.Error()));
+    }
+
     // 자기 그래프에 UI pass를 더하므로 집합 판으로 열고 교체는 프레임 처음에 스스로
     // 받는다(UiToolkit 18.4절).
     if (auto opened = ui_.Open(device, *resources_.Shaders(), OutputFormat); !opened) {
@@ -250,6 +263,11 @@ void ScreenRenderer::OnLaneStop(render::RenderLaneContext& context) noexcept {
     if (cache_) {
         cache_->Clear();
         cache_.Reset();
+    }
+
+    if (scenes_.IsOpen()) {
+        scenes_.Close(device, sceneRetired_);
+        RetireSceneHandles(context);
     }
 
     if (pool_) {
@@ -291,6 +309,68 @@ bool ScreenRenderer::ApplyShaderSwap(render::RenderFrameContext& context) noexce
 }
 
 // 그래프를 실행하고 capture를 읽는다(그래프 실패는 lane 실패로 남긴다).
+bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
+                                       render::RenderGraph& graph,
+                                       graphics::SwapChainHandle swapChain,
+                                       const ScreenPacket& packet) noexcept {
+    if (!scenes_.IsOpen() || (packet.scenes.IsEmpty() && packet.removedScenes.IsEmpty())) {
+        return false;
+    }
+
+    sceneOutputs_.Clear();
+    if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
+                                       context.FrameNumber(), packet.scenes, packet.removedScenes,
+                                       sceneOutputs_, sceneRetired_);
+        !recorded && !scenesWarned_) {
+        scenesWarned_ = true;
+        Log::Warning(LogSandboxScreen, "A renderer scene could not be recorded: {Error}",
+                     ErrorCodeName(recorded.Error()));
+    }
+
+    for (const render::RendererSceneOutput& output : sceneOutputs_) {
+        if (!output.sceneColor.IsNull()) {
+            if (!AddTonemapPass(graph, output.sceneColor, swapChain, packet)) {
+                return false;
+            }
+
+            ++stats_.rendererSceneFrames;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool ScreenRenderer::AddTonemapPass(render::RenderGraph& graph, render::GraphTexture sceneColor,
+                                    graphics::SwapChainHandle swapChain,
+                                    const ScreenPacket& packet) noexcept {
+    const render::TonemapConstants tonemap = packet.tonemap;
+    auto bindTonemap = [sceneColor, tonemap,
+                        slot = tonemapTextureSlot_](render::GraphPassContext& pass) noexcept {
+        pass.Commands().SetTexture(graphics::ShaderStage::Pixel, slot, pass.Texture(sceneColor));
+        (void)pass.Commands().SetDrawConstants(Bytes(&tonemap, sizeof(tonemap)));
+    };
+    render::GraphPassAccesses present(graph);
+    present.Texture(sceneColor, graphics::ResourceAccess::SrvGraphics)
+        .SwapChainTarget(swapChain, render::GraphLoadAction::Clear, packet.clear);
+    // 이 pass가 스왑체인 첫 pass다(뒤 UI·capture pass는 Load).
+    if (!graph.AddFullscreenPass(TonemapName, render::GraphPassFlags::None, present, *cache_,
+                                 tonemapRequest_, bindTonemap)) {
+        ++stats_.graphFailures;
+        return false;
+    }
+
+    return true;
+}
+
+void ScreenRenderer::RetireSceneHandles(render::RenderLaneContext& context) noexcept {
+    for (const render::RenderHandle handle : sceneRetired_) {
+        (void)context.Lane().Retire(handle);
+    }
+
+    sceneRetired_.Clear();
+}
+
 bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
                                  graphics::TextureHandle capture, uint32 slot) noexcept {
     graphics::Device& device = context.Device();
@@ -475,23 +555,7 @@ bool ScreenRenderer::AddScenePasses(render::RenderFrameContext& context, render:
                 commands.DrawIndexed(item.mesh->indexCount);
             }
         });
-    const render::TonemapConstants tonemap = packet.tonemap;
-    auto bindTonemap = [sceneColor, tonemap,
-                        slot = tonemapTextureSlot_](render::GraphPassContext& pass) noexcept {
-        pass.Commands().SetTexture(graphics::ShaderStage::Pixel, slot, pass.Texture(sceneColor));
-        (void)pass.Commands().SetDrawConstants(Bytes(&tonemap, sizeof(tonemap)));
-    };
-    render::GraphPassAccesses present(graph);
-    present.Texture(sceneColor, graphics::ResourceAccess::SrvGraphics)
-        .SwapChainTarget(swapChain, render::GraphLoadAction::Clear, packet.clear);
-    // 이 pass가 스왑체인 첫 pass다(뒤 UI·capture pass는 Load).
-    if (!graph.AddFullscreenPass(TonemapName, render::GraphPassFlags::None, present, *cache_,
-                                 tonemapRequest_, bindTonemap)) {
-        ++stats_.graphFailures;
-        return false;
-    }
-
-    return true;
+    return AddTonemapPass(graph, sceneColor, swapChain, packet);
 }
 
 void ScreenRenderer::AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
@@ -580,17 +644,26 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     renderer.width_ = packet.width;
     renderer.height_ = packet.height;
     render::RenderGraph graph(render::MakeRenderGraphDesc(context, *renderer.pool_));
-    const bool added = packet.inspecting
-                           ? renderer.AddInspectorPass(context, graph, swapChain, packet)
-                           : renderer.AddScenePasses(context, graph, swapChain, packet);
+    bool added = false;
+    if (packet.inspecting) {
+        added = renderer.AddInspectorPass(context, graph, swapChain, packet);
+    } else {
+        added = renderer.AddRendererScenes(context, graph, swapChain, packet) ||
+                renderer.AddScenePasses(context, graph, swapChain, packet);
+    }
+
     if (!added) {
+        renderer.RetireSceneHandles(context);
         return;
     }
 
     renderer.AddUiPasses(context, graph, packet);
     const graphics::TextureHandle capture =
         renderer.AddCapturePass(context, graph, swapChain, packet);
-    if (renderer.FinishFrame(context, graph, capture, packet.captureSlot) && packet.inspecting) {
+    const bool finished = renderer.FinishFrame(context, graph, capture, packet.captureSlot);
+    // 장면 도우미의 handle(직전 HZB 등)은 이 그래프가 실행된 뒤 회수한다.
+    renderer.RetireSceneHandles(context);
+    if (finished && packet.inspecting) {
         ++renderer.stats_.inspectorFrames;
     }
 }
@@ -599,6 +672,14 @@ void WaitSurfaceRelease(render::RenderLaneContext& context, SurfaceReleaseWait&)
     // 표면을 돌려주기 전에 그 표면을 쓰는 GPU 일과 회수를 끝낸다(5.3절 예외 1 — 스왑체인은 앞선 창
     // 표면 파괴 작업이 Retire했다).
     (void)context.Device().WaitIdle();
+}
+
+void CloseScenesOnLane(render::RenderLaneContext& context, ScenesClose&) noexcept {
+    auto& renderer = *static_cast<ScreenRenderer*>(context.Processor());
+    if (renderer.scenes_.IsOpen()) {
+        renderer.scenes_.Close(context.Device(), renderer.sceneRetired_);
+        renderer.RetireSceneHandles(context);
+    }
 }
 
 void CreateCapture(render::RenderLaneContext& context, CaptureCreate& value) noexcept {

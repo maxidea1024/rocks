@@ -9,7 +9,7 @@
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
 #include "CustomOutputTable.h"
@@ -859,8 +859,8 @@ Result<void> Translator::CollectDependencies(usize node, Array<Dependency>& out)
         const MaterialNodeDefinition* definition = input_.catalog.Find(consumer.type);
         if (definition != nullptr && definition->propertiesSchema != nullptr) {
             SystemAllocator scratch;
-            auto reader = NodePropertyReader::Open(scratch, consumer.properties.bytes.View(),
-                                                   definition->propertiesSchema());
+            auto reader = nodegraph::NodePropertyReader::Open(
+                scratch, consumer.properties.bytes.View(), definition->propertiesSchema());
             if (reader) {
                 auto declaration = reader.Value().ReadGuid("declaration", Guid{});
                 if (declaration) {
@@ -1059,8 +1059,8 @@ Result<void> Translator::CheckParameterNames() noexcept {
             continue;
         }
 
-        auto reader = NodePropertyReader::Open(scratch, node.properties.bytes.View(),
-                                               definition->propertiesSchema());
+        auto reader = nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
+                                                          definition->propertiesSchema());
         if (!reader) {
             // 속성을 읽지 못하는 노드는 그 노드의 lowering이 진단한다.
             continue;
@@ -1993,22 +1993,22 @@ Result<void> Translator::Run() noexcept {
     }
 
     // 하위 그래프(Graph.Collapsed)를 평탄하게 만든다(6.12절 개정 56 — 함수 펼치기 전).
-    Array<FlattenedNodeOwner> owners(allocator_);
-    FlattenProblem problem;
-    auto flattened =
-        FlattenCollapsedGraphs(input_.document, *graph_, input_.names, flattened_, owners, problem);
+    Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
+    nodegraph::FlattenProblem problem;
+    auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, input_.names,
+                                                       flattened_, owners, problem);
     if (!flattened) {
         return Result<void>::Failure(flattened.Error());
     }
 
-    if (problem.kind != FlattenProblemKind::None) {
+    if (problem.kind != nodegraph::FlattenProblemKind::None) {
         // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
         if (auto reported = ReportFlattenProblem(problem); !reported) {
             return reported;
         }
     } else if (flattened.Value()) {
         graph_ = &flattened_;
-        for (const FlattenedNodeOwner& owner : owners) {
+        for (const nodegraph::FlattenedNodeOwner& owner : owners) {
             if (auto inserted = collapsedOwners_.InsertOrAssign(owner.node, owner.graph);
                 !inserted) {
                 return Result<void>::Failure(inserted.Error());
@@ -2161,21 +2161,21 @@ Result<void> Translator::Run() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Translator::ReportFlattenProblem(const FlattenProblem& problem) noexcept {
+Result<void> Translator::ReportFlattenProblem(const nodegraph::FlattenProblem& problem) noexcept {
     switch (problem.kind) {
-    case FlattenProblemKind::Disabled:
+    case nodegraph::FlattenProblemKind::Disabled:
         return Report(nodegraph::GraphDiagnosticSeverity::Error,
                       MaterialDiagnosticCode::InvalidProperty, problem.node, Name(),
                       "Collapsed graph nodes cannot be disabled");
-    case FlattenProblemKind::MultipleEdges:
+    case nodegraph::FlattenProblemKind::MultipleEdges:
         return Report(nodegraph::GraphDiagnosticSeverity::Error,
                       MaterialDiagnosticCode::InvalidProperty, problem.node, Name(),
                       "A collapsed graph input has more than one connection");
-    case FlattenProblemKind::TooDeep:
+    case nodegraph::FlattenProblemKind::TooDeep:
         return Report(nodegraph::GraphDiagnosticSeverity::Error,
                       MaterialDiagnosticCode::GraphTooDeep, problem.node, Name(),
                       "Collapsed graphs nest deeper than the document has graphs");
-    case FlattenProblemKind::None:
+    case nodegraph::FlattenProblemKind::None:
         break;
     }
 

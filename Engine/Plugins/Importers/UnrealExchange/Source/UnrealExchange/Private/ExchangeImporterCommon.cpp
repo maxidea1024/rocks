@@ -237,6 +237,12 @@ Result<void> ImportTranslatedJson(AssetImportContext& context,
 
 } // namespace
 
+Result<void> ImportExchangeJson(AssetImportContext& context,
+                                const UnrealExchangeImportOptions& options, StringView text,
+                                ObjectHandle output, Allocator& allocator) noexcept {
+    return ImportTranslatedJson(context, options, text, output, allocator);
+}
+
 Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,
                                    const UnrealExchangeImportOptions& options,
                                    Span<const ExchangeSettingRow> rows, ObjectHandle output,

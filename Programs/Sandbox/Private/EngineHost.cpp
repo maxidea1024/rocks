@@ -1,11 +1,19 @@
 #include "EngineHost.h"
 
+#include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "GraphicsDeviceTraits.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "ScreenHost.h"
 
+#include <Platform/File.h>
+#include <RasterCodec/RasterDecode.h>
+#include <RasterCodec/RasterEncode.h>
+#include <WorldIntegration/Rendering/RenderSceneCaches.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <Base/PlacementNew.h>
 #include <Collision/CollisionSettings.h>
 #include <Core/Containers/Array.h>
@@ -254,6 +262,8 @@ public:
         // 시작 화면 Shaders 단계(선택)다. 첫 프레임을 낸 뒤 끝낸다(SplashScreen 8.3절). hook보다
         // 오래 산다.
         StartupShaderStep* shaderStep = nullptr;
+        // 0이 아니면 이 번째 프레임 끝에서 화면 capture를 요청한다(`--capture` — RS0b4e).
+        uint64 captureAtFrame = 0;
     };
 
     HostLoopBridge(input::InputQueue& queue, const Options& options) noexcept
@@ -273,6 +283,11 @@ public:
     // 쿠킹 텍스처 목록을 붙인다(18.5절 7·8항). 프레임 끝에 텍스처 렌더 캐시를 갱신해 준비된
     // 텍스처를 화면에 올리고, 엔진 종료 시작에 handle을 Retire한 뒤 lease를 놓는다(EngineAssets
     // 종료 계약 — AssetSystem 11.8절 6).
+    // 게임 월드 렌더 장면 캐시다(종료 hook이 텍스처 캐시보다 먼저 끝낸다 — 텍스처 사용자를 놓는다).
+    void AttachSceneCaches(RenderSceneCaches* caches) noexcept {
+        sceneCaches_ = caches;
+    }
+
     void AttachTextures(CookedTextureLibrary* textures) noexcept {
         textures_ = textures;
     }
@@ -373,6 +388,13 @@ public:
             }
 
             screen_->HandleInspectorInput(input_);
+            if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
+                if (auto requested = screen_->RequestCapture(); !requested) {
+                    Log::Error(LogSandboxHost, "The screen capture could not be requested: {Error}",
+                               ErrorCodeName(requested.Error()));
+                }
+            }
+
             screen_->SubmitFrame(options_.client);
         }
 
@@ -433,6 +455,10 @@ public:
 
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
+        if (sceneCaches_ != nullptr) {
+            sceneCaches_->Shutdown();
+        }
+
         if (textures_ != nullptr) {
             textures_->Release();
         }
@@ -474,6 +500,7 @@ private:
     bool windowShown_ = false;
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
+    RenderSceneCaches* sceneCaches_ = nullptr;
     input::InputState input_;
     uint64 pumped_ = 0;
     // 지난 프레임까지 본 큐 손실 수다.
@@ -669,6 +696,49 @@ private:
 // (Docs/Design/EngineRuntime 21.5절). 헤드리스는 고정 delta로 options.frames만큼, 창 모드는 실제
 // 시간으로 창이 닫히거나 frames(0이면 상한 없음)까지 돈다. 프레임 입력 상태를 첫 LocalPlayer의 입력
 // 원천으로 건다. 엔진 실패 원인은 엔진이 한 번 기록한다(호스트는 다시 기록하지 않는다).
+// 마지막 화면 capture를 RGBA8 PNG로 쓴다(`--capture` — Docs/Design/Renderer 23.7절 RS0b4e). lane이
+// 멈춘 뒤 부른다. 실패는 Error 로그 후 false다.
+bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
+                        const char* path) noexcept {
+    if (screen == nullptr) {
+        Log::Error(LogSandboxHost, "No screen capture: the window render path did not start");
+        return false;
+    }
+
+    const screen::ScreenRenderer& renderer = screen->Renderer();
+    const Array<uint8>& pixels = renderer.CapturedPixels(0);
+    if (pixels.IsEmpty() || renderer.CaptureWidth() == 0) {
+        Log::Error(LogSandboxHost,
+                   "No screen capture was taken (frames too few or capture failed)");
+        return false;
+    }
+
+    raster::RasterImage image(allocator);
+    image.format = raster::PixelFormat::RGBA8;
+    image.width = renderer.CaptureWidth();
+    image.height = renderer.CaptureHeight();
+    Array<uint8> png(allocator);
+    platform::File file;
+    if (!image.pixels.TryAppend(pixels.View()) || !raster::EncodePng(image, allocator, png) ||
+        !file.Open(path, platform::FileOpenMode::CreateAlways)) {
+        Log::Error(LogSandboxHost, "The screen capture could not be encoded or opened: {Path}",
+                   StringView(path));
+        return false;
+    }
+
+    const platform::FileTransfer written = file.WriteAll(png.Data(), png.Size());
+    const bool closed = static_cast<bool>(file.Close());
+    if (!written.status || written.bytes != png.Size() || !closed) {
+        Log::Error(LogSandboxHost, "The screen capture could not be written: {Path}",
+                   StringView(path));
+        return false;
+    }
+
+    Log::Info(LogSandboxHost, "Screen capture written: {Path} ({Width}x{Height})", StringView(path),
+              image.width, image.height);
+    return true;
+}
+
 int RunEngine(Allocator& allocator, const EngineHostOptions& options,
               config::ConfigContext& settings, ModuleLoader& modules, StringView engineDirectory,
               splash::SplashScreen* splash, splash::StartupProgress* startup) noexcept {
@@ -679,9 +749,12 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     EngineAssetsSubsystem::SetEngineOnlyDirectory(engineDirectory);
     const bool engineCook = HasEngineCook(allocator, engineDirectory, settings);
     // 오디오는 늘 넣고(장치가 없으면 Null — 3.35.9절), EngineAssets는 엔진 쿠킹이 있을 때만 넣는다.
-    const EngineSubsystemType withAssets[] = {EngineAssetsSubsystemType(),
-                                              AudioEngineSubsystemType()};
-    const EngineSubsystemType audioOnly[] = {AudioEngineSubsystemType()};
+    // 렌더 장면 연결 자리(Docs/Design/Renderer 23.7절 RS0b4d)는 늘 넣는다(연결은 렌더 lane을 연 뒤
+    // 붙인다 — 그 뒤 만드는 월드가 연결에 등록된다).
+    const EngineSubsystemType withAssets[] = {
+        EngineAssetsSubsystemType(), AudioEngineSubsystemType(), RenderSceneEngineSubsystemType()};
+    const EngineSubsystemType audioOnly[] = {AudioEngineSubsystemType(),
+                                             RenderSceneEngineSubsystemType()};
     AudioHostRegistries audioRegistries(modules.Services());
     CookedShaderAttachment cooked(shaders::Host());
     UniquePtr<platform::Window> window;
@@ -693,6 +766,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 쿠킹 텍스처 목록이다(18.5절 7항). 준비 callback이 가리키므로 엔진(AssetManager Shutdown)보다
     // 먼저 선언해 뒤에 파괴한다.
     UniquePtr<CookedTextureLibrary> textures;
+    // 게임 월드 렌더 장면 캐시·연결이다(RS0b4d). 월드(엔진 Shutdown)보다 오래 살고 텍스처 목록보다
+    // 먼저 부서진다.
+    UniquePtr<RenderSceneCaches> sceneCaches;
+    UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
         auto created = CreateSandboxWindow(allocator, splash == nullptr);
         if (!created) {
@@ -724,6 +801,13 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     const bool shaderStepDeclared = startup != nullptr && options.window && options.render;
     StartupShaderStep shaderStep(shaderStepDeclared ? startup : nullptr, shaders::Host());
     hookOptions.shaderStep = shaderStepDeclared ? &shaderStep : nullptr;
+    const bool capturing = options.capturePath != nullptr;
+    if (capturing) {
+        hookOptions.captureAtFrame =
+            options.captureFrame != 0 ? options.captureFrame
+                                      : (options.frames > 1 ? options.frames - 1 : options.frames);
+    }
+
     HostLoopBridge bridge(queue, hookOptions);
     EngineConfig config;
     config.hooks = &bridge;
@@ -790,7 +874,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
                                                                shaders::Host());
             // 창 화면에는 상태 패널(UI overlay)을 켠다(Docs/Design/RenderBase 18.5절 9항 — F1).
-            if (host) {
+            if (host && !capturing) {
                 host.Value()->EnableOverlay();
             }
 
@@ -809,6 +893,47 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 if (library && library.Value()->RequestAll()) {
                     textures = Move(library.Value());
                     bridge.AttachTextures(textures.Get());
+                }
+
+                // 게임 월드 정적 메시를 Renderer로 그린다(RS0b4d): 메시·머티리얼 캐시와 연결을
+                // 만들어 화면과 이미 있는 월드에 붙인다.
+                if (textures) {
+                    auto caches = UniquePtr<RenderSceneCaches>::TryMake(
+                        allocator, allocator, assets->Manager(), screenHost->Lane(),
+                        textures->Cache());
+                    auto connection =
+                        caches ? UniquePtr<RenderSceneConnection>::TryMake(
+                                     allocator, allocator, *caches.Value(), screenHost->Lane())
+                               : Result<UniquePtr<RenderSceneConnection>>::Failure(caches.Error());
+                    if (connection && connection.Value()->Start()) {
+                        sceneCaches = Move(caches.Value());
+                        sceneConnection = Move(connection.Value());
+                        bridge.AttachSceneCaches(sceneCaches.Get());
+                        screenHost->AttachRenderScenes(sceneConnection.Get(), sceneCaches.Get());
+                        if (auto* scenes = engine.GetSubsystem<RenderSceneEngineSubsystem>()) {
+                            scenes->Attach(sceneConnection.Get());
+                        }
+
+                        (void)client.WithInstance([&](GameInstance& instance) noexcept {
+                            World* world = instance.CurrentWorld();
+                            auto* scene = world != nullptr
+                                              ? world->GetSubsystem<RenderSceneSubsystem>()
+                                              : nullptr;
+                            if (scene != nullptr) {
+                                if (auto attached = scene->AttachConnection(sceneConnection.Get());
+                                    !attached) {
+                                    Log::Warning(LogSandboxHost,
+                                                 "The world render scene could not be attached: "
+                                                 "{Error}",
+                                                 ErrorCodeName(attached.Error()));
+                                }
+                            }
+                        });
+                    } else {
+                        Log::Warning(LogSandboxHost,
+                                     "World meshes are not rendered: the render scene connection "
+                                     "could not start");
+                    }
                 }
             }
         }
@@ -841,6 +966,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (!engine.Shutdown()) {
+        exitCode = 1;
+    }
+
+    if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
         exitCode = 1;
     }
 
@@ -1467,6 +1596,148 @@ uint32 CheckStartupShaderStep() noexcept {
     return passed ? 0u : 1u;
 }
 
+// 화면 비교 기준이다(RenderBase 8절 — backend 사이·기준 영상 대조): 채널 ±8, 어긋난 픽셀 2% 이하.
+constexpr uint32 WorldScreenChannelTolerance = 8;
+constexpr double WorldScreenMaxMismatchRatio = 0.02;
+constexpr uint32 WorldScreenFrames = 60;
+
+bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
+    platform::File file;
+    uint64 size = 0;
+    return file.Open(path, platform::FileOpenMode::ReadExisting) && file.Size(size) &&
+           out.TryResize(static_cast<usize>(size)) && file.ReadExact(out.Data(), out.Size()).status;
+}
+
+bool LoadPng(Allocator& allocator, const char* path, raster::DecodeResult& out) noexcept {
+    Array<uint8> bytes(allocator);
+    return ReadWholeFile(path, bytes) && raster::DecodePng(allocator, bytes.View(), {}, out) &&
+           out.image.format == raster::PixelFormat::RGBA8;
+}
+
+// 두 RGBA8 이미지의 어긋난 픽셀 비율(RGB 채널 차이 > 허용)이다. 크기가 다르면 1이다.
+double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage& right) noexcept {
+    if (left.width != right.width || left.height != right.height || left.width == 0) {
+        return 1.0;
+    }
+
+    usize mismatched = 0;
+    const usize pixels = usize{left.width} * left.height;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        for (usize channel = 0; channel < 3; ++channel) {
+            const int32 a = left.pixels[pixel * 4 + channel];
+            const int32 b = right.pixels[pixel * 4 + channel];
+            if (static_cast<uint32>(a > b ? a - b : b - a) > WorldScreenChannelTolerance) {
+                ++mismatched;
+                break;
+            }
+        }
+    }
+
+    return static_cast<double>(mismatched) / static_cast<double>(pixels);
+}
+
+// 게임 월드 화면 시험이다(Docs/Design/Renderer 23.7절 RS0b4e): TestContent 쿠킹으로 backend마다
+// 창 엔진을 자식으로 돌려 화면을 capture하고 (가) D3D12와 다른 backend가 같은 기준(±8·2%) 안이고
+// (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준 안인지 본다.
+// 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
+uint32 CheckWorldScreen() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: world screen (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    String assignment(allocator);
+    String reference(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View()) ||
+        !reference.TryAppend(root.View()) ||
+        !reference.TryAppend("/../../../Reference/WorldScene.png")) {
+        return 1;
+    }
+
+    struct Backend {
+        const char* name;
+        const char* argument;
+        bool optional;
+    };
+    const Backend backends[] = {{"d3d12", "--graphics=d3d12", false},
+                                {"d3d11", "--graphics=d3d11", false},
+                                {"vulkan", "--graphics=vulkan", true}};
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", WorldScreenFrames);
+    raster::DecodeResult first(allocator);
+    uint32 failures = 0;
+    for (usize index = 0; index < sizeof(backends) / sizeof(backends[0]); ++index) {
+        const Backend& backend = backends[index];
+        String capture(allocator);
+        if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../WorldScreen-") ||
+            !capture.TryAppend(StringView(backend.name)) || !capture.TryAppend(".png")) {
+            return 1;
+        }
+
+        const platform::ProcessArgument arguments[] = {
+            {"--engine", 8},
+            {"--window", 8},
+            {"--no-splash", 11},
+            {"--frames", 8},
+            {frames, framesText.ByteCount()},
+            {backend.argument, StringView(backend.argument).ByteCount()},
+            {"--capture", 9},
+            {capture.CStr(), capture.View().ByteCount()},
+            {assignment.CStr(), assignment.View().ByteCount()}};
+        static char errorText[SelfTestOutputBytes];
+        const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+        raster::DecodeResult decoded(allocator);
+        const bool captured =
+            child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
+        if (!captured) {
+            if (backend.optional) {
+                printf("  [NOT RUN] engine host: world screen %s (the backend did not run)\n",
+                       backend.name);
+                continue;
+            }
+
+            printf("  [FAIL] engine host: world screen %s capture (exit %u)\n%.*s\n", backend.name,
+                   child.code, static_cast<int>(child.stderrText.ByteCount()),
+                   child.stderrText.Data());
+            ++failures;
+            continue;
+        }
+
+        if (index == 0) {
+            first.image.width = decoded.image.width;
+            first.image.height = decoded.image.height;
+            first.image.format = decoded.image.format;
+            (void)first.image.pixels.TryAppend(decoded.image.pixels.View());
+            raster::DecodeResult expected(allocator);
+            if (!LoadPng(allocator, reference.CStr(), expected)) {
+                printf("  [NOT RUN] engine host: world screen reference image (missing — make it "
+                       "with --capture on D3D12 and confirm it)\n");
+            } else {
+                const double ratio = MismatchRatio(decoded.image, expected.image);
+                const bool same = ratio <= WorldScreenMaxMismatchRatio;
+                printf("  [%s] engine host: world screen d3d12 matches the reference image "
+                       "(%.4f%% differing pixels)\n",
+                       same ? "PASS" : "FAIL", ratio * 100.0);
+                failures += same ? 0u : 1u;
+            }
+
+            continue;
+        }
+
+        const double ratio = MismatchRatio(decoded.image, first.image);
+        const bool same = ratio <= WorldScreenMaxMismatchRatio;
+        printf("  [%s] engine host: world screen %s matches d3d12 (%.4f%% differing pixels)\n",
+               same ? "PASS" : "FAIL", backend.name, ratio * 100.0);
+        failures += same ? 0u : 1u;
+    }
+
+    return failures != 0 ? 1u : 0u;
+}
+
 uint32 RunEngineHostSelfTest() noexcept {
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
@@ -1525,8 +1796,10 @@ uint32 RunEngineHostSelfTest() noexcept {
            shaderStep == 0   ? "PASS"
            : shaderStep == 2 ? "NOT RUN"
                              : "FAIL");
+    const uint32 worldScreen = CheckWorldScreen();
     return (passed ? 0u : 1u) + (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
-           (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u);
+           (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
+           (worldScreen == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

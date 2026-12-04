@@ -1,0 +1,430 @@
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PathKey.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/EntityRemap.h>
+#include <World/SoftEntityId.generated.h>
+
+// Entity ID 다시 매기기다(Docs/Design/LevelPackage/06-World.ko.md 6.10절 LP7w).
+namespace rocks {
+
+namespace detail {
+
+// Actor의 Entity ID 칸에 닿는 문이다(setter가 없다 — 편입하지 않은 사본에서만 바꾼다).
+struct EntityRemapAccess {
+    static Guid EntityGuid(const Actor& actor) noexcept {
+        return actor.entityGuid_;
+    }
+
+    static void SetEntityGuid(Actor& actor, Guid value) noexcept {
+        actor.entityGuid_ = value;
+    }
+
+    static bool IsAdopted(const Actor& actor) noexcept {
+        return actor.world_ != nullptr;
+    }
+};
+
+} // namespace detail
+
+namespace {
+
+constexpr LogCategory LogEntityRemap{"World"};
+
+bool RemapGuidLess(const Guid& left, const Guid& right) noexcept {
+    return left.high != right.high ? left.high < right.high : left.low < right.low;
+}
+
+// 대응표(from 정렬)에서 value의 새 값을 찾는다(없으면 null).
+const EntityRemap* FindRemap(Span<const EntityRemap> table, const Guid& value) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (RemapGuidLess(table[middle].from, value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < table.Size() && table[low].from == value ? &table[low] : nullptr;
+}
+
+// 객체 하나의 SoftEntityId 값을 리플렉션 경로로 찾아 대응표로 고친다(struct 멤버·배열·StaticArray·
+// Map 값·Optional·InstancedStruct 안 — 경로 단계는 struct 깊이만큼, 원소 index·key는 단계를 늘리지
+// 않는다).
+class SoftEntityRewriter {
+public:
+    SoftEntityRewriter(Allocator& allocator, ObjectRegistry& registry,
+                       const ObjectAccessContext& access, Span<const EntityRemap> table,
+                       TypeId softEntityType, Guid entityField) noexcept
+        : allocator_(allocator), registry_(registry), access_(access), table_(table),
+          softEntityType_(softEntityType), entityField_(entityField), keyWires_(allocator),
+          keys_(allocator) {
+    }
+
+    Result<void> Rewrite(ObjectHandle object, const TypeLease& lease) noexcept {
+        object_ = object;
+        keyWires_.Clear();
+        keys_.Clear();
+        return Visit(lease, 0);
+    }
+
+    uint32 Rewritten() const noexcept {
+        return rewritten_;
+    }
+
+private:
+    // source(TypeLease·StructView)의 필드를 depth 단계에서 본다.
+    template <class Source>
+    Result<void> Visit(const Source& source, uint32 depth) noexcept {
+        if (depth >= MaxPropertyPathSteps) {
+            return Result<void>::Success();
+        }
+
+        const TypeSchema& schema = source.Schema();
+        for (usize index = 0; index < schema.fields.Size(); ++index) {
+            const FieldSchema& field = schema.fields[index];
+            const ValueKind kind = field.value.kind;
+            const bool structValue = kind == ValueKind::Struct;
+            const bool structElement = field.element.kind == ValueKind::Struct;
+            if (!structValue && kind != ValueKind::InstancedStruct &&
+                !((kind == ValueKind::Array || kind == ValueKind::StaticArray ||
+                   kind == ValueKind::Map || kind == ValueKind::Optional) &&
+                  structElement)) {
+                continue;
+            }
+
+            const StructView inner = source.FieldStruct(index);
+            const TypeId innerType = structValue ? field.value.type : field.element.type;
+            steps_[depth] = PathStep{field.id, 0, PathSelector::None};
+            if (structValue) {
+                if (auto visited = Enter(inner, innerType, depth); !visited) {
+                    return visited;
+                }
+
+                continue;
+            }
+
+            if (kind == ValueKind::Optional) {
+                auto set = PathIsOptionalSet(registry_, access_, object_, Path(depth + 1));
+                if (!set) {
+                    return Result<void>::Failure(set.Error());
+                }
+
+                if (set.Value()) {
+                    if (auto visited = Enter(inner, innerType, depth); !visited) {
+                        return visited;
+                    }
+                }
+
+                continue;
+            }
+
+            if (kind == ValueKind::InstancedStruct) {
+                auto content = PathReadInstancedType(registry_, access_, object_, Path(depth + 1));
+                if (!content) {
+                    // 비어 있는 InstancedStruct다.
+                    if (content.Error() == ErrorCode::NotFound) {
+                        continue;
+                    }
+
+                    return Result<void>::Failure(content.Error());
+                }
+
+                if (!content.Value().IsValid()) {
+                    continue;
+                }
+
+                if (content.Value().Id() == softEntityType_) {
+                    if (auto leaf = Leaf(depth); !leaf) {
+                        return leaf;
+                    }
+                } else if (auto visited = Visit(content.Value().Struct(), depth + 1); !visited) {
+                    return visited;
+                }
+
+                continue;
+            }
+
+            if (kind == ValueKind::Map) {
+                if (auto visited = VisitMap(field, inner, innerType, depth); !visited) {
+                    return visited;
+                }
+
+                continue;
+            }
+
+            // 배열(Array·StaticArray)이다.
+            auto count = PathCount(registry_, access_, object_, Path(depth + 1));
+            if (!count) {
+                return Result<void>::Failure(count.Error());
+            }
+
+            for (usize element = 0; element < count.Value(); ++element) {
+                steps_[depth] =
+                    PathStep{field.id, static_cast<uint32>(element), PathSelector::Index};
+                if (auto visited = Enter(inner, innerType, depth); !visited) {
+                    return visited;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // steps_[depth]가 가리키는 struct 값으로 들어간다(SoftEntityId면 고친다).
+    Result<void> Enter(const StructView& inner, TypeId innerType, uint32 depth) noexcept {
+        if (innerType == softEntityType_) {
+            return Leaf(depth);
+        }
+
+        return inner.IsEmpty() ? Result<void>::Success() : Visit(inner, depth + 1);
+    }
+
+    Result<void> VisitMap(const FieldSchema& field, const StructView& inner, TypeId innerType,
+                          uint32 depth) noexcept {
+        Array<FieldValue> keys(allocator_);
+        if (auto read = PathReadKeys(registry_, access_, object_, Path(depth + 1), keys); !read) {
+            return read;
+        }
+
+        const usize keyBase = keys_.Size();
+        for (const FieldValue& key : keys) {
+            PathKeyValue value;
+            value.kind = key.kind;
+            value.boolean = key.boolean;
+            value.unsignedInteger = key.unsignedInteger;
+            value.signedInteger = key.signedInteger;
+            value.guid = key.guid;
+            value.digest = key.digest;
+            value.text = key.string.View();
+            NameLease lease;
+            if (key.kind == ValueKind::Name && registry_.Names() != nullptr) {
+                auto acquired = registry_.Names()->Acquire(key.name);
+                if (!acquired) {
+                    return Result<void>::Failure(acquired.Error());
+                }
+
+                lease = Move(acquired.Value());
+                value.text = lease.View();
+            } else if (key.kind == ValueKind::ClassReference) {
+                value.guid = key.type;
+            }
+
+            Array<uint8> wire(allocator_);
+            if (auto made = AppendPathKey(value, wire); !made) {
+                return made;
+            }
+
+            if (!keyWires_.TryPushBack(Move(wire)) ||
+                !keys_.TryPushBack(PathKey{key.kind, keyWires_[keyWires_.Size() - 1].View()})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            steps_[depth] =
+                PathStep{field.id, static_cast<uint32>(keys_.Size() - 1), PathSelector::Key};
+            if (auto visited = Enter(inner, innerType, depth); !visited) {
+                return visited;
+            }
+
+            // 다음 키는 같은 자리를 쓴다(앞 단계의 키는 그대로).
+            (void)keys_.TryRemoveAt(keyBase, keys_.Size() - keyBase);
+            (void)keyWires_.TryRemoveAt(keyBase, keyWires_.Size() - keyBase);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // steps_[0..depth]가 가리키는 SoftEntityId 값의 entity를 고친다.
+    Result<void> Leaf(uint32 depth) noexcept {
+        if (depth + 1 >= MaxPropertyPathSteps) {
+            return Result<void>::Success();
+        }
+
+        steps_[depth + 1] = PathStep{entityField_, 0, PathSelector::None};
+        FieldValue value(allocator_);
+        if (auto read = PathRead(registry_, access_, object_, Path(depth + 2), value); !read) {
+            return read;
+        }
+
+        const EntityRemap* remap = FindRemap(table_, value.guid);
+        if (remap == nullptr) {
+            return Result<void>::Success();
+        }
+
+        value.guid = remap->to;
+        if (auto written = PathWrite(registry_, access_, object_, Path(depth + 2), value);
+            !written) {
+            return written;
+        }
+
+        ++rewritten_;
+        return Result<void>::Success();
+    }
+
+    PropertyPath Path(uint32 steps) const noexcept {
+        return PropertyPath{Span<const PathStep>(steps_, steps), keys_.View()};
+    }
+
+    Allocator& allocator_;
+    ObjectRegistry& registry_;
+    const ObjectAccessContext& access_;
+    Span<const EntityRemap> table_;
+    TypeId softEntityType_;
+    Guid entityField_;
+    ObjectHandle object_{};
+    PathStep steps_[MaxPropertyPathSteps];
+    // Key 단계의 키 wire(앞 단계부터 — PathKey가 빌린다)다.
+    Array<Array<uint8>> keyWires_;
+    Array<PathKey> keys_;
+    uint32 rewritten_ = 0;
+};
+
+} // namespace
+
+Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
+                           const ObjectAccessContext& access, Span<const ObjectHandle> nodes,
+                           const EntityRemapCallbacks& callbacks,
+                           Array<EntityRemap>& issued) noexcept {
+    issued.Clear();
+    if (callbacks.issue == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = issued.GetAllocator();
+    // 1. Actor entityGuid의 새 값(바꾸기 전에 모두 정하고 검사한다).
+    Array<ObjectHandle> actors(allocator);
+    for (const ObjectHandle node : nodes) {
+        auto actor = registry.Resolve<Actor>(access, node);
+        if (!actor) {
+            if (actor.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto pointer = actor.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        if (detail::EntityRemapAccess::IsAdopted(*pointer.Value())) {
+            Log::Error(LogEntityRemap,
+                       "Entity remap was given an actor that is adopted by a world; remap only "
+                       "copies that are not in a world");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Guid old = detail::EntityRemapAccess::EntityGuid(*pointer.Value());
+        if (old == Guid{}) {
+            continue;
+        }
+
+        auto fresh = callbacks.issue(callbacks.user, old);
+        if (!fresh) {
+            return Result<void>::Failure(fresh.Error());
+        }
+
+        if (fresh.Value() == Guid{}) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!issued.TryPushBack(EntityRemap{old, fresh.Value()}) || !actors.TryPushBack(node)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 2. 프리팹 배치·펼친 노드 파생 값(배치가 없으면 비어 있다 — 배치 형식은 Prefab PF5).
+    if (callbacks.deriveExpanded != nullptr) {
+        if (auto derived = callbacks.deriveExpanded(callbacks.user, {}, issued); !derived) {
+            return derived;
+        }
+    }
+
+    // 3. 대응표 정렬과 겹침 검사(from·to 모두 유일).
+    algo::Sort(issued.View(), [](const EntityRemap& left, const EntityRemap& right) noexcept {
+        return RemapGuidLess(left.from, right.from);
+    });
+    Array<Guid> targets(allocator);
+    if (!targets.TryReserve(issued.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < issued.Size(); ++index) {
+        if (index != 0 && issued[index - 1].from == issued[index].from) {
+            issued.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        (void)targets.TryPushBack(issued[index].to);
+    }
+
+    algo::Sort(targets.View(), &RemapGuidLess);
+    for (usize index = 1; index < targets.Size(); ++index) {
+        if (targets[index - 1] == targets[index]) {
+            issued.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 4. Actor entityGuid를 바꾼다.
+    for (const ObjectHandle node : actors) {
+        auto actor = registry.ResolveForWrite<Actor>(access, node);
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto pointer = actor.Value().Get();
+        if (!pointer) {
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        const EntityRemap* remap =
+            FindRemap(issued.View(), detail::EntityRemapAccess::EntityGuid(*pointer.Value()));
+        if (remap != nullptr) {
+            detail::EntityRemapAccess::SetEntityGuid(*pointer.Value(), remap->to);
+        }
+    }
+
+    // 5. 같은 그래프 값인 SoftEntityId를 고친다.
+    auto softEntity = types.AcquireValueType(GeneratedType<SoftEntityId>::Id(), TypeKind::Struct);
+    if (!softEntity) {
+        return Result<void>::Failure(softEntity.Error());
+    }
+
+    const StructView softView = softEntity.Value().Struct();
+    Guid entityField{};
+    for (const FieldSchema& field : softView.Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "entity") {
+            entityField = field.id;
+        }
+    }
+
+    if (entityField == Guid{}) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    SoftEntityRewriter rewriter(allocator, registry, access, issued.View(),
+                                GeneratedType<SoftEntityId>::Id(), entityField);
+    for (const ObjectHandle node : nodes) {
+        auto lease = registry.AcquireType(access, node);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        if (auto rewritten = rewriter.Rewrite(node, lease.Value()); !rewritten) {
+            return rewritten;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks

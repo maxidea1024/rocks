@@ -16,8 +16,18 @@ public:
     TreeView(Allocator& allocator, TableRowSource& source) noexcept;
     TreeView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept;
     Result<void> SetExpanded(uint64 key, bool expanded) noexcept;
+    // 자식이 있는 모든 마디를 펼친다(이미 펼친 것은 그대로 — 지금 보이지 않는 마디의 펼침도
+    // 남는다).
     Result<void> ExpandAll() noexcept;
     void CollapseAll() noexcept;
+    // 펼침이 바뀐 키마다 부른다(UE STreeView OnExpansionChanged — 펼침 저장). SetExpanded·
+    // SetExpandedRecursive·ExpandAll·CollapseAll·키보드 왼쪽·오른쪽·펼침 화살표 모두 이 하나로
+    // 온다. 바뀌지 않은 키는 부르지 않는다. 콜백 안에서 펼침을 바꿔도 된다(다시 알린다).
+    //
+    // 사용 예:
+    //   tree->SetOnExpansionChanged(Delegate<void(uint64, bool)>::CreateLambda(
+    //       [&settings](uint64 key, bool expanded) noexcept { settings.Save(key, expanded); }));
+    void SetOnExpansionChanged(Delegate<void(uint64, bool)>&& callback) noexcept;
     bool IsExpanded(uint64 key) const noexcept;
     // key와 그 모든 자손을 펼치거나 접는다(UE 펼침 화살표 Shift 누름 — Shift+오른쪽·왼쪽). 할당
     // 실패는 그 오류이고 그때까지 바꾼 것은 남는다. 순환 키는 한 번만 본다.
@@ -34,7 +44,10 @@ private:
     Result<void> RebuildHierarchy(bool expandAll) noexcept;
     // 키보드 자리 항목에 왼쪽·오른쪽을 적용한다. 자리가 없으면 거짓(목록 기본 처리)이다.
     bool ApplyExpansionKey(uint32 user, bool right) noexcept;
+    // 바뀐 키들을 알린다(알림 중 펼침이 바뀌어도 이 목록은 그대로다).
+    void NotifyExpansion(Span<const uint64> keys, bool expanded) noexcept;
     HashSet<uint64> expanded_;
+    Delegate<void(uint64, bool)> expansionChanged_;
     Array<TableItem> visible_;
     bool hierarchyDirty_ = true;
     bool expandAllPending_ = false;

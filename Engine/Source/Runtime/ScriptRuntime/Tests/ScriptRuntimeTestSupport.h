@@ -230,7 +230,8 @@ public:
     static constexpr usize TextBytes = 256;
 
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.category != "ScriptHost" || count == MaxRecords) {
+        if ((event.category != "ScriptHost" && event.category != "ScriptRuntime") ||
+            count == MaxRecords) {
             return Result<void>::Success();
         }
 

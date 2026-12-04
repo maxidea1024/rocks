@@ -8,6 +8,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
@@ -36,6 +38,10 @@ constexpr StringView EditBundle = "Edit";
 constexpr StringView ViewBundle = "View";
 // 색 속성 견본 색이다(디테일 행 색 막대).
 constexpr LinearColor ColorPropertySample{0.2f, 0.55f, 0.9f, 1.0f};
+
+// 디테일 패널 견본 위 조작 줄의 간격이다.
+constexpr float DetailsControlGap = 12.0f;
+constexpr float DetailsControlsBottom = 4.0f;
 
 // 편집기의 클립보드는 창 세션의 것이다(변환 Copy·Paste).
 Platform EditorPartsPlatform() noexcept {
@@ -195,6 +201,85 @@ Result<SharedPtr<ToolBar>> MakeSampleToolBar(EditorPartsData& data, Allocator& a
     return builder.MakeToolBar();
 }
 
+// 디테일 패널 행이다: [여러 대상 흉내 체크 상자, Go to error 단추] 아래 고정 크기 격자.
+Result<void> BuildDetailsPanel(GalleryContext& context, EditorPartsPage& page,
+                               const SharedPtr<TextShaper>& shaper, Platform platform) noexcept {
+    Allocator& allocator = context.allocator;
+    auto details = UniquePtr<DetailsPanelSample>::TryMake(allocator, allocator, shaper, platform);
+    auto grid = SharedPtr<PropertyGrid>::TryMake(allocator, allocator, shaper, platform);
+    auto multiple = SharedPtr<CheckBox>::TryMake(allocator, allocator);
+    auto multipleLabel = MakeText(context, "Multiple objects");
+    auto goToError = MakeTextButton(context, "Go to error", DefaultButtonStyle());
+    auto controls = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    if (const ErrorCode error =
+            FirstError(details, grid, multiple, multipleLabel, goToError, controls, column);
+        error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    page.details = Move(details.Value());
+    page.detailsGrid = grid.Value();
+    page.detailsMultiple = multiple.Value();
+    page.detailsGoToError = goToError.Value();
+    DetailsPanelSample* sample = page.details.Get();
+    auto made = sample->Initialize();
+    if (made) {
+        made = page.detailsMultiple->TryAddChild(multipleLabel.Value());
+    }
+
+    if (made) {
+        made = page.detailsGrid->Initialize({.source = sample, .viewId = "GalleryDetails"});
+    }
+
+    if (!made) {
+        return made;
+    }
+
+    sample->SetGrid(page.detailsGrid.Get());
+    PropertyGrid* gridPointer = page.detailsGrid.Get();
+    page.detailsMultiple->SetOnChanged(
+        Delegate<void(CheckState)>::CreateLambda([sample](CheckState state) noexcept {
+            if (auto set = sample->SetMultiple(state == CheckState::Checked); !set) {
+                Log::Warning(LogUiDemo, "The details sample could not switch objects: {Error}",
+                             ErrorCodeName(set.Error()));
+            }
+        }));
+    page.detailsGoToError->SetOnClicked(Delegate<void()>::CreateLambda([gridPointer]() noexcept {
+        if (auto shown = gridPointer->HighlightItem(DetailsErrorKey); !shown) {
+            Log::Warning(LogUiDemo, "The details sample could not show the error row: {Error}",
+                         ErrorCodeName(shown.Error()));
+        }
+    }));
+    made =
+        controls.Value()->TryAddSlot(page.detailsMultiple, {.alignment = StackAlignment::Center});
+    if (made) {
+        made = controls.Value()->TryAddSlot(
+            page.detailsGoToError,
+            {.before = DetailsControlGap, .alignment = StackAlignment::Center});
+    }
+
+    auto sized = made ? Sized(context, page.detailsGrid, DetailsPanelSampleSize)
+                      : Result<SharedPtr<Element>>::Failure(made.Error());
+    if (!sized) {
+        return Result<void>::Failure(sized.Error());
+    }
+
+    made = column.Value()->TryAddSlot(
+        controls.Value(), {.after = DetailsControlsBottom, .alignment = StackAlignment::Start});
+    if (made) {
+        made = column.Value()->TryAddSlot(sized.Value(), {.alignment = StackAlignment::Start});
+    }
+
+    if (made) {
+        page.grid->AddRow("Details Panel",
+                          "PropertyGrid (categories, advanced, arrays, search, view options)",
+                          column.Value());
+    }
+
+    return made;
+}
+
 } // namespace
 
 Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
@@ -348,6 +433,12 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
                               "CommandBindingTable (search, rebind, conflicts, reset all)",
                               column.Value());
         }
+    }
+
+    // UW4d3 행(35.7절): 디테일 패널.
+    if (build.Ok()) {
+        auto details = BuildDetailsPanel(context, page, textShaper, platform);
+        build.Take(details, "details panel");
     }
 
     if (!build.Ok()) {

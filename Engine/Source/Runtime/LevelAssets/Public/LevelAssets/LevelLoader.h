@@ -57,10 +57,10 @@ struct LevelLoadOptions {
     LoadPriority priority = LoadPriority::Normal;
 };
 
-// 편입한 레벨이다(move-only). Level handle과 LevelAsset lease를 쥔다(LP3w LevelKeepAlive가 생기면
-// lease는 World Level 레코드로 간다). UnloadLevel에 넘겨 내린다 — 넘기지 않고 소멸하면 lease만
-// 놓이고 Level은 World에 남는다(World 종료가 정리한다 — 그동안 assetReferences Hard 의존이 내려갈
-// 수 있다). lease를 쥐므로 AssetManager보다 먼저 놓아야 한다(아니면 AssetManager 파괴가 Fatal).
+// 편입한 레벨이다(move-only — Level handle과 수). LevelAsset lease는 World Level 레코드의
+// keepAlive가 쥔다(6.8절 LP-W13 — 소속 Actor가 모두 정리되고 레코드를 지운 뒤 놓인다).
+// UnloadLevel에 넘겨 내린다 — 넘기지 않고 소멸하면 Level은 World에 남는다(World 종료가 정리한다).
+// World가 lease를 쥐므로 World를 AssetManager보다 먼저 파괴한다(EngineAssets 종료 계약).
 class ROCKS_LEVELASSETS_API LoadedLevel {
 public:
     LoadedLevel() noexcept = default;
@@ -105,7 +105,6 @@ private:
     uint32 actors_ = 0;
     uint32 failedActors_ = 0;
     uint32 skippedObjects_ = 0;
-    AssetLease lease_;
 };
 
 // 결과 callback이다(Game에서 정확히 한 번 — 티켓을 먼저 놓으면 오지 않는다).
@@ -197,8 +196,8 @@ public:
                                          const LevelLoadOptions& options,
                                          LevelLoadCallback&& callback) noexcept;
 
-    // 편입한 레벨을 내린다(World::DestroyLevel 뒤 lease를 놓는다). 오류: 빈 값 InvalidArgument,
-    // DestroyLevel의 오류(그때도 lease는 놓는다).
+    // 편입한 레벨을 내린다(World::DestroyLevel — lease는 Level 레코드가 지워진 뒤 놓인다). 오류: 빈
+    // 값 InvalidArgument, DestroyLevel의 오류.
     Result<void> UnloadLevel(LoadedLevel&& level) noexcept;
 
     // 끝난 단계를 다음으로 넘긴다(OnTick과 같다 — 틱 없는 도구·시험).

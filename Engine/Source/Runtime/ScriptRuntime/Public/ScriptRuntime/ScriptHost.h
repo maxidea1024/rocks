@@ -52,6 +52,18 @@ public:
     ScriptHost(const ScriptHost&) = delete;
     ScriptHost& operator=(const ScriptHost&) = delete;
 
+    // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
+    // EI2f3)이다. 필드·인자·반환(EI2f3), 스크립트 Soft 필드의 객체 밖 연산(EI2f8a), 로드 요청
+    // StartLoad(EI4), Asset 리터럴·Assets.Find(EI5)가 모두 이 한 쌍을 쓴다.
+    static void AssetSlots(const Guid& asset, uint64& lo, uint64& hi) noexcept {
+        lo = asset.low;
+        hi = asset.high;
+    }
+
+    static Guid AssetOfSlots(uint64 lo, uint64 hi) noexcept {
+        return Guid{hi, lo};
+    }
+
     ObjectRegistry& Registry() const noexcept {
         return *registry_;
     }
@@ -260,18 +272,6 @@ private:
     // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
     // EI2f4).
     static constexpr usize MaxValueSlots = 10;
-
-    // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
-    // EI2f3)이다. 필드·인자·반환(EI2f3), 로드 요청 StartLoad(EI4), Asset 리터럴·Assets.Find(EI5)가
-    // 모두 이 한 쌍을 쓴다.
-    static void AssetSlots(const Guid& asset, uint64& lo, uint64& hi) noexcept {
-        lo = asset.low;
-        hi = asset.high;
-    }
-
-    static Guid AssetOfSlots(uint64 lo, uint64 hi) noexcept {
-        return Guid{hi, lo};
-    }
 
     // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
     // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
