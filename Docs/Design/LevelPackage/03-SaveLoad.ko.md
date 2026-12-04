@@ -102,6 +102,15 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 6. **결과** `LoadedLevel`: Level handle을 쥔다(move-only). `LevelAsset` lease는 `LevelKeepAlive` 파생에 넣어 편입 옵션으로 Level 레코드에 단다 — World가 소속 Actor를 모두 정리한 뒤 소멸시킨다(6.8절, 회수 통지 없음). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel`만 부른다. 로더는 World Subsystem이라 World 종료 때 남은 티켓을 끝낸다(6.7절).
 
 - **LP5a 구현**(2026-12-04): 5단계의 핵심 `AdoptLevelBody(allocator, world, stage, levelInstanceGuid)`(`LevelAssets/LevelAdopt.h`) — 생성 허가(`BeginExternalCreation`·`CreateContext`)로 `CommitLevelBody`를 하고 허가를 놓은 뒤 `World::AdoptLevel`. LP3w의 편입 옵션(`LevelAdoptOptions` — 레벨 AssetId·클러스터·keepAlive)과 cooked LD5 재검사가 생기면 이 함수가 그것을 넘긴다. 에셋 요청·본문 읽기·Subsystem(`LevelLoaderSubsystem`)은 LP4 쿠킹 뒤 LP5b다.
+- **LP5b 구현 결정**(2026-12-04 — 위 의사 코드의 실제 모양):
+  - `LevelLoader`는 `LevelAssets` 모듈의 World Subsystem이다(`LevelLoader::Type()` — `ComponentAssetLoader`와 같은 꼴). 초기화 때 엔진 Subsystem `EngineAssetsSubsystem`이 있으면 그 `AssetManager`에 묶고, 없으면 호스트가 `BindManager`로 묶는다(도구·시험). 진행은 tickable Subsystem의 `OnTick`(LateUpdate 시작 — 에셋 Pump는 프레임 시작)이 한다. 한 틱에 끝난 단계는 다음 단계로 이어 간다.
+  - `RequestLevel(const SoftObjectRef<LevelAsset>&, const LevelLoadOptions&, LevelLoadCallback&&) → Result<LevelLoadTicket>`(World는 Subsystem의 World). 객체 경로가 있는 값은 `InvalidArgument`(레벨은 대표 에셋), 묶인 manager 없음 `Unsupported`, World 종료 뒤 `ShuttingDown`.
+  - callback은 Game에서 정확히 한 번이다(성공 `LoadedLevel`, 실패 그 단계의 오류). 다만 결과 전에 티켓을 놓으면 취소이고 callback은 오지 않는다(`ComponentAssetLoader::Release`와 같다 — 취소한 쪽은 결과를 기다리지 않는다).
+  - 단계: 에셋(`RequestAsset` + `OnReady`) → 본문 읽기(`OpenStreamedBulk` 한 번 Read — worker callback은 완료 표지만 세우고 Game `OnTick`이 본다. 패키지 안 본문이면 `OpenStreamedBulk`가 `Unsupported`라 `Package::BulkBytes` span — lease가 쥔다) → 해석 시작(`DecodeLevelBodyBytes` + `BeginLevelBody(Cooked)` — world.Objects()) → 검증(`World::GcScheduler()`가 있으면 그 worker에 `ValidateLevelBody`를 제출, 없으면 `OnTick` 안에서 — 호스트 구성이지 실패 대체가 아니다) → 편입(`AdoptLevelBody`).
+  - `LoadedLevel`(move-only)은 Level handle과 lease를 쥔다. LP3w `LevelAdoptOptions::keepAlive`가 생기면 lease를 World Level 레코드로 옮긴다(그 전에는 `LoadedLevel`이 쥔다). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel` 뒤 lease를 놓는다.
+  - 취소 창: 에셋 대기(LoadTicket을 놓는다 — 요청 회수), 본문 읽기(`BulkReadHandle::Cancel` — callback이 돌아온 뒤 버퍼를 놓는다), 검증(worker가 끝난 뒤 Stage를 놓는다). 항목은 걸린 비동기 일이 끝나야 지운다.
+  - 종료(`Deinitialize`): 취소되지 않은 항목은 `ShuttingDown` callback을 받고, 걸린 읽기는 취소한 뒤 callback 완료를, 걸린 검증은 worker 완료를 기다린다(그 뒤 버퍼·Stage를 놓는다).
+  - 측정 Trace 구간(에셋 상주·본문 읽기·해석 시작·검증·편입)은 LP5c다.
 - 같은 `LevelAsset`을 인스턴스 Guid를 달리해 여러 번 읽으면 lease를 나눠 쥔다(`DuplicateLease`). 본문은 편입마다 다시 읽는다(sidecar는 상주하지 않으므로).
 - **레벨 Transform**: 1차는 없다(본문 좌표 그대로 편입). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스·스트리밍과 함께 6장·CR22에서 정한다.
 - **취소**: 티켓을 놓으면 실제로 기다리는 창에서 멈춘다 — 에셋 대기(요청을 거둔다), 본문 읽기(`BulkReadHandle` 취소), worker 검증(끝난 뒤 결과를 버리고 Stage를 놓는다). 5단계는 한 Game lane 작업이라 중간 취소가 없다. 편입 뒤에는 취소가 없다(결과로 온다).
