@@ -413,7 +413,10 @@ internal sealed partial class HeaderFrontEnd
                 throw error.At(site);
             }
 
-            EnumeratorModel model = new(constant.Name, enumeratorSpec.ToolName, enumeratorSpec.DisplayName, (long)value, enumeratorSpec.Hidden);
+            EnumeratorModel model = new(constant.Name, enumeratorSpec.ToolName, enumeratorSpec.DisplayName, (long)value, enumeratorSpec.Hidden)
+            {
+                Help = enumeratorSpec.Help
+            };
             if (enumerators.FirstOrDefault(other => other.Value == model.Value) is EnumeratorModel alias)
             {
                 throw new MetadataException($"{symbol}: value {value} aliases {qualified}::{alias.Name}", "RMC2401",

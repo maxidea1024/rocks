@@ -81,6 +81,16 @@
       "objectPath": "/Game/RxFunctions/M_TranslateError.M_TranslateError",
       "class": "Material",
       "file": "assets/Game/RxFunctions/M_TranslateError.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/M_TranslateErrorDecal.M_TranslateErrorDecal",
+      "class": "Material",
+      "file": "assets/Game/RxFunctions/M_TranslateErrorDecal.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/M_Untranslated.M_Untranslated",
+      "class": "Material",
+      "file": "assets/Game/RxFunctions/M_Untranslated.json"
     }
   ],
   "redirects": []

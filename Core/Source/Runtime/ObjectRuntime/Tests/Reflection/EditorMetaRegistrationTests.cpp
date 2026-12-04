@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
+#include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <Core/Math/DisplayUnitNames.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -402,6 +403,29 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
               HasFlag(bytes->flags, FieldEditFlags::FixedUnits));
         CHECK(field("hidden").editor == nullptr);
 
+        // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절).
+        const FieldEditorMeta* link = field("link").editor;
+        REQUIRE(link != nullptr);
+        REQUIRE(link->allowedTypes.Size() == 1);
+        CHECK(link->allowedTypes[0] == GeneratedType<EditorMetaHolder>::Id());
+        CHECK(HasFlag(link->flags, FieldEditFlags::NoClear));
+        const FieldEditorMeta* kind = field("kind").editor;
+        REQUIRE(kind != nullptr);
+        CHECK(HasFlag(kind->flags, FieldEditFlags::AllowAbstract));
+        CHECK(kind->mustImplement == TypeIdOf<reflection_fixture::IFixtureMarked>());
+        const FieldEditorMeta* preset = field("preset").editor;
+        REQUIRE(preset != nullptr);
+        CHECK(!preset->optionsStatic);
+        bool optionsFound = false;
+        for (const FunctionSchema& function : schema.functions) {
+            optionsFound =
+                optionsFound || (function.id == preset->options &&
+                                 StringView(function.name.Data(), function.name.Size()) ==
+                                     StringView("PresetOptions"));
+        }
+
+        CHECK(optionsFound);
+
         auto entry = types.AcquireValueType(GeneratedType<EditorMetaEntry>::Id(), TypeKind::Struct);
         REQUIRE(entry);
         const FieldEditorMeta* rank = nullptr;
@@ -425,6 +449,24 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 열거자 Help는 enum 편집 블록의 열거자 도움말로 간다(EditorMetadata 2.8절 — 편집 데이터가 꺼진
+// 빌드는 블록이 없다).
+TEST(EditorMeta_EnumeratorHelpReachesTheEnumBlock) {
+    const EnumSchema& schema = GeneratedType<TextureGroup>::Schema();
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(schema.editor != nullptr);
+    REQUIRE(schema.editor->enumeratorHelp.Size() == schema.values.Size());
+    for (usize index = 0; index < schema.values.Size(); ++index) {
+        const Span<const char> help = schema.editor->enumeratorHelp[index];
+        const bool eightBit = schema.values[index].value == 7;
+        CHECK(StringView(help.Data(), help.Size()) ==
+              (eightBit ? StringView("Eight-bit data textures") : StringView()));
+    }
+#else
+    CHECK(schema.editor == nullptr);
+#endif
 }
 
 } // namespace editor_meta_registration_tests_file

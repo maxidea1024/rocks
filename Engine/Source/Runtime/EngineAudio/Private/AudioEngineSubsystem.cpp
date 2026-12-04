@@ -1145,10 +1145,10 @@ Result<void> AudioEngineSubsystem::SetBusSend(PlaybackHandle handle, const MixBu
     return Result<void>::Success();
 }
 
-Result<void>
-AudioEngineSubsystem::SendGraphParameter(PlaybackHandle handle, StringView name,
-                                         soundgraph::SoundPinType type,
-                                         const soundgraph::SoundValue& value) noexcept {
+Result<void> AudioEngineSubsystem::SendGraphParameter(
+    PlaybackHandle handle, StringView name, soundgraph::SoundPinType type,
+    const soundgraph::SoundValue& value,
+    SharedPtr<const soundgraph::SoundGraphParameterValue> holder) noexcept {
     if (!handle.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1182,6 +1182,7 @@ AudioEngineSubsystem::SendGraphParameter(PlaybackHandle handle, StringView name,
     command.handle = handle;
     command.graphInput = input;
     command.graphValue = value;
+    command.graphHolder = Move(holder);
     command.graphTrigger = type == soundgraph::SoundPinType::Trigger;
     if (!current_->commands.TryPushBack(Move(command))) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1228,6 +1229,166 @@ Result<void> AudioEngineSubsystem::TriggerParameter(PlaybackHandle handle,
                                                     StringView name) noexcept {
     return SendGraphParameter(handle, name, soundgraph::SoundPinType::Trigger,
                               soundgraph::SoundValue::Of(soundgraph::SoundPinType::Trigger));
+}
+
+Result<void> AudioEngineSubsystem::SendGraphHolder(
+    PlaybackHandle handle, StringView name,
+    Result<SharedPtr<const soundgraph::SoundGraphParameterValue>> made) noexcept {
+    if (!made) {
+        return Result<void>::Failure(made.Error() == ErrorCode::CapacityExceeded
+                                         ? ErrorCode::InvalidArgument
+                                         : made.Error());
+    }
+
+    const soundgraph::SoundValue value = made.Value()->Value();
+    return SendGraphParameter(handle, name, value.type, value, Move(made.Value()));
+}
+
+Result<soundgraph::SoundGraphClip>
+AudioEngineSubsystem::GraphClipOf(const SoundClip* clip) noexcept {
+    using Made = Result<soundgraph::SoundGraphClip>;
+    if (clip == nullptr) {
+        return Made::Success(soundgraph::SoundGraphClip{});
+    }
+
+    if (!clip->Pcm()) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    auto info = soundgraph::MakeSoundGraphClipInfo(allocator_,
+                                                   Span<const SoundCuePoint>(clip->cues.View()));
+    if (!info) {
+        return Made::Failure(info.Error());
+    }
+
+    return Made::Success(soundgraph::SoundGraphClip{clip->Pcm(), Move(info.Value())});
+}
+
+Result<void> AudioEngineSubsystem::SetClipParameter(PlaybackHandle handle, StringView name,
+                                                    const SoundClip* clip) noexcept {
+    auto graphClip = GraphClipOf(clip);
+    if (!graphClip) {
+        return Result<void>::Failure(graphClip.Error());
+    }
+
+    return SendGraphHolder(
+        handle, name,
+        soundgraph::SoundGraphParameterValue::MakeClip(allocator_, Move(graphClip.Value())));
+}
+
+Result<void> AudioEngineSubsystem::SetStringParameter(PlaybackHandle handle, StringView name,
+                                                      StringView text) noexcept {
+    return SendGraphHolder(handle, name,
+                           soundgraph::SoundGraphParameterValue::MakeString(allocator_, text));
+}
+
+namespace {
+
+// 수 배열 파라미터 소유자를 만든다(toValue가 원소를 검사·변환한다).
+template <class T, class ToValue>
+Result<SharedPtr<const soundgraph::SoundGraphParameterValue>>
+MakeScalarArrayParameter(Allocator& allocator, soundgraph::SoundPinType arrayType,
+                         Span<const T> values, ToValue&& toValue) noexcept {
+    using Made = Result<SharedPtr<const soundgraph::SoundGraphParameterValue>>;
+    if (values.Size() > soundgraph::MaxSoundGraphArray) {
+        return Made::Failure(ErrorCode::InvalidArgument);
+    }
+
+    soundgraph::SoundValue elements[soundgraph::MaxSoundGraphArray];
+    for (usize index = 0; index < values.Size(); ++index) {
+        auto converted = toValue(values[index]);
+        if (!converted) {
+            return Made::Failure(converted.Error());
+        }
+
+        elements[index] = converted.Value();
+    }
+
+    return soundgraph::SoundGraphParameterValue::MakeScalarArray(
+        allocator, arrayType, Span<const soundgraph::SoundValue>(elements, values.Size()));
+}
+
+} // namespace
+
+Result<void> AudioEngineSubsystem::SetFloatArrayParameter(PlaybackHandle handle, StringView name,
+                                                          Span<const float> values) noexcept {
+    return SendGraphHolder(
+        handle, name,
+        MakeScalarArrayParameter(
+            allocator_, soundgraph::SoundPinType::FloatArray, values, [](float value) noexcept {
+                using Converted = Result<soundgraph::SoundValue>;
+                return engine_audio_detail::IsFiniteInRange(value, -NumericLimits<float>::Max(),
+                                                            NumericLimits<float>::Max())
+                           ? Converted::Success(soundgraph::SoundValue::Float(value))
+                           : Converted::Failure(ErrorCode::InvalidArgument);
+            }));
+}
+
+Result<void> AudioEngineSubsystem::SetIntArrayParameter(PlaybackHandle handle, StringView name,
+                                                        Span<const int32> values) noexcept {
+    return SendGraphHolder(
+        handle, name,
+        MakeScalarArrayParameter(
+            allocator_, soundgraph::SoundPinType::IntArray, values, [](int32 value) noexcept {
+                return Result<soundgraph::SoundValue>::Success(soundgraph::SoundValue::Int(value));
+            }));
+}
+
+Result<void> AudioEngineSubsystem::SetBoolArrayParameter(PlaybackHandle handle, StringView name,
+                                                         Span<const bool> values) noexcept {
+    return SendGraphHolder(
+        handle, name,
+        MakeScalarArrayParameter(
+            allocator_, soundgraph::SoundPinType::BoolArray, values, [](bool value) noexcept {
+                return Result<soundgraph::SoundValue>::Success(soundgraph::SoundValue::Bool(value));
+            }));
+}
+
+Result<void> AudioEngineSubsystem::SetTimeArrayParameter(PlaybackHandle handle, StringView name,
+                                                         Span<const double> seconds) noexcept {
+    return SendGraphHolder(
+        handle, name,
+        MakeScalarArrayParameter(
+            allocator_, soundgraph::SoundPinType::TimeArray, seconds, [](double value) noexcept {
+                using Converted = Result<soundgraph::SoundValue>;
+                return value == value && value <= NumericLimits<double>::Max() &&
+                               value >= -NumericLimits<double>::Max()
+                           ? Converted::Success(soundgraph::SoundValue::Time(value))
+                           : Converted::Failure(ErrorCode::InvalidArgument);
+            }));
+}
+
+Result<void> AudioEngineSubsystem::SetStringArrayParameter(PlaybackHandle handle, StringView name,
+                                                           Span<const StringView> texts) noexcept {
+    return SendGraphHolder(
+        handle, name, soundgraph::SoundGraphParameterValue::MakeStringArray(allocator_, texts));
+}
+
+Result<void>
+AudioEngineSubsystem::SetClipArrayParameter(PlaybackHandle handle, StringView name,
+                                            Span<const SoundClip* const> clips) noexcept {
+    if (clips.Size() > soundgraph::MaxSoundGraphArray) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<soundgraph::SoundGraphClip> graphClips(allocator_);
+    if (!graphClips.TryReserve(clips.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const SoundClip* clip : clips) {
+        auto graphClip = GraphClipOf(clip);
+        if (!graphClip) {
+            return Result<void>::Failure(graphClip.Error());
+        }
+
+        (void)graphClips.TryPushBack(Move(graphClip.Value()));
+    }
+
+    return SendGraphHolder(
+        handle, name,
+        soundgraph::SoundGraphParameterValue::MakeClipArray(
+            allocator_, Span<const soundgraph::SoundGraphClip>(graphClips.View())));
 }
 
 Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,

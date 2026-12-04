@@ -1,0 +1,222 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/RenderView.h>
+
+// CPU 그림자 설정이다(Docs/Design/Renderer 26.3–26.5절 RS3a — UE DirectionalLightComponent.cpp
+// GetSplitDistance·GetShadowSplitBounds·GetShadowSplitBoundsDepthRange, ShadowSetup.cpp
+// SetupWholeSceneProjection·CalculateShadowFadeAlpha·ClampShadowResolution, ShadowRendering.cpp
+// UpdateShaderDepthBias, Local·SpotLightSceneProxy GetEffectiveScreenRadius). 장치 없이 계산만 하고
+// 렌더러가 프레임마다 그림자 view 목록·atlas 배치·caster 판정을 만든다.
+//
+// 그림자 투영 규약(26.6절): 광원 기저(axisX, axisY, axisZ — axisZ는 빛이 나아가는 방향)와 원점에서
+// directional은 직교 clip = (dot(p − o, X)/R, dot(p − o, Y)/R, 선형 깊이, 1), spot·point는 원근
+// clip = (x·c, y·c, (z − n)·f/(f − n), z)다(보통 Z — 가까움 0, LessEqual, clear 1). 저장 깊이는 둘
+// 다 선형 (directional: clip z, local: (z − n)/(f − n))이다. 타일 안쪽 해상도에 맞추고 둘레
+// border는 같은 투영의 바깥을 담는다(PCF가 이웃 타일을 읽지 않는다 — point 면의 guard band도 된다).
+//
+// 사용 예(렌더러가 view마다 CSM, 장면에 local):
+//   render::CsmCascade cascades[render::MaxShadowCascades];
+//   const uint32 count = render::ComputeCsmCascades(view, light, settings, cascades);
+//   render::ShadowViewSetup setup = render::MakeCascadeShadow(view, light, cascades[0], settings);
+namespace rocks::render {
+
+// 타일 둘레 texel 수(UE SHADOW_BORDER — ShadowSetup.cpp:877)다.
+inline constexpr uint32 ShadowBorder = 4;
+// directional subject 깊이 범위의 최소 반폭(cm — UE DepthRangeClamp 5000)이다.
+inline constexpr double ShadowMinDepthRange = 5000.0;
+// CSM 중심 snap 단위 texel 수(UE MaxDownsampleFactor 4 — ShadowSetup.cpp:1084–1095)다.
+inline constexpr double ShadowSnapTexels = 4.0;
+// RS3의 단 수 상한(26.3절 — render.shadow.csm.max_cascades 상한)이다.
+inline constexpr uint32 MaxShadowCascades = 4;
+// spot 근평면 최솟값(cm — UE MinLightW 0.1)과 point 근평면(cm — UE 1)이다.
+inline constexpr double ShadowSpotMinNear = 0.1;
+inline constexpr double ShadowPointNear = 1.0;
+// point 면 수와 면 순서(UE CubeDirections — −X, +X, −Y, +Y, −Z, +Z)다.
+inline constexpr uint32 ShadowPointFaceCount = 6;
+// 해상도 fade alpha가 이보다 작으면 그림자를 만들지 않는다(UE 1/256 — ShadowSetup.cpp:4353)다.
+inline constexpr float ShadowMinFadeAlpha = 1.0f / 256.0f;
+// atlas 최소 크기다(26.4절).
+inline constexpr uint32 ShadowAtlasMinSize = 1024;
+
+// 그림자 설정이다(render.shadow.* — 기본값은 UE CVar 기본값, 26.3절 표).
+struct ShadowSettings {
+    uint32 csmMaxCascades = MaxShadowCascades;
+    // UE
+    // r.Shadow.MaxCSMResolution·r.Shadow.MaxResolution·r.Shadow.MinResolution·r.Shadow.FadeResolution.
+    uint32 csmResolution = 2048;
+    uint32 maxResolution = 2048;
+    uint32 minResolution = 32;
+    uint32 fadeResolution = 64;
+    // UE r.Shadow.FadeExponent.
+    float fadeExponent = 0.25f;
+    // UE r.Shadow.DistanceScale·r.Shadow.CSM.TransitionScale(둘 다 [0, 2]로 자른다).
+    float distanceScale = 1.0f;
+    float csmTransitionScale = 1.0f;
+    // UE r.Shadow.TexelsPerPixelPointlight·TexelsPerPixelSpotlight.
+    float texelsPerPixelPoint = 1.27324f;
+    float texelsPerPixelSpot = 2.0f * 1.27324f;
+    // UE
+    // r.Shadow.CSMDepthBias·CSMSlopeScaleDepthBias·SpotLightDepthBias·SpotLightSlopeScaleDepthBias·
+    // ShadowMaxSlopeScaleDepthBias.
+    float csmDepthBias = 10.0f;
+    float csmSlopeScaleDepthBias = 3.0f;
+    float spotDepthBias = 3.0f;
+    float spotSlopeScaleDepthBias = 3.0f;
+    float maxSlopeScaleDepthBias = 1.0f;
+    // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
+    uint32 maxLocalLights = 64;
+    uint32 atlasMaxSize = 8192;
+};
+
+// CSM 단 하나의 분할이다(view 깊이 cm — 26.3절).
+struct CsmCascade {
+    double splitNear = 0.0;
+    double splitFar = 0.0;
+    // 마지막 단이면 fadePlane부터 splitFar까지 그림자가 1로 사라진다(아니면 fadePlane = splitFar).
+    double fadePlane = 0.0;
+    double fadeLength = 0.0;
+    // world 공간 단 경계 구다.
+    Vec3d center;
+    double radius = 1.0;
+};
+
+enum class ShadowViewKind : uint8 {
+    Cascade,
+    Spot,
+    PointFace
+};
+
+// 그림자 view 하나의 투영·해상도·bias다(atlas 자리는 PackShadowAtlas가 채운다).
+struct ShadowViewSetup {
+    ShadowViewKind kind = ShadowViewKind::Spot;
+    // 장면 광원 표 행이다.
+    uint32 lightRow = 0;
+    // cascade면 그 view 번호와 단 번호, point면 면 번호다.
+    uint32 viewIndex = 0;
+    uint32 index = 0;
+    // world 공간 투영 원점과 광원 기저(axisZ = 빛이 나아가는 방향)다.
+    Vec3d origin;
+    Vec3d axisX{1.0, 0.0, 0.0};
+    Vec3d axisY{0.0, 1.0, 0.0};
+    Vec3d axisZ{0.0, 0.0, 1.0};
+    // directional: 반폭 R과 깊이 범위 [−depthRange, depthRange](원점 기준 axisZ). local:
+    // cot(반화각), near·far(cm).
+    double halfWidth = 1.0;
+    double depthRange = ShadowMinDepthRange;
+    double cotHalfFov = 1.0;
+    double nearZ = 1.0;
+    double farZ = 1.0;
+    // 안쪽 해상도(투영이 덮는 texel)와 타일 한 변(+ 2·border)이다.
+    uint32 innerResolution = 0;
+    uint32 tileResolution = 0;
+    // 깊이 bias(정규화 깊이), slope bias, slope 상한, 해상도 fade alpha(26.3절)다.
+    float depthBias = 0.0f;
+    float slopeBias = 0.0f;
+    float maxSlopeBias = 1.0f;
+    float fadeAlpha = 1.0f;
+    // cascade 분할(view 깊이)이다.
+    CsmCascade cascade;
+    // atlas 타일 왼쪽 위(texel)와 배치 여부다.
+    uint32 atlasX = 0;
+    uint32 atlasY = 0;
+    bool placed = false;
+};
+
+// CSM 분할 거리다(UE GetSplitDistance — 누적 등비 가중): near + A(index)·(distance − near).
+ROCKS_RENDERER_API double CsmSplitDistance(double nearPlane, double distance, double exponent,
+                                           uint32 cascadeCount, uint32 index) noexcept;
+
+// view·directional 광원의 CSM 단을 out에 채우고 수를 돌려준다(원근 view만 — 직교면 0). 단 수 =
+// min(light.dynamicShadowCascades, settings.csmMaxCascades, MaxShadowCascades), 거리 =
+// dynamicShadowDistance × clamp(distanceScale, 0, 2), 마지막 단이 아니면 far를 전환 폭만큼 늘리고
+// 마지막 단은 fadePlane을 당긴다(UE GetShadowSplitBounds). 구는 UE
+// GetShadowSplitBoundsDepthRange다.
+ROCKS_RENDERER_API uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
+                                             const ShadowSettings& settings,
+                                             CsmCascade (&out)[MaxShadowCascades]) noexcept;
+
+// CSM 단의 그림자 view다(해상도 csmResolution − 2·border, subject 깊이 ±max(R, 5000), 4 texel snap,
+// bias UE 식). light.direction은 광원 쪽(빛이 나아가는 방향의 반대)이다.
+ROCKS_RENDERER_API ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow,
+                                                     uint32 viewIndex, uint32 cascadeIndex,
+                                                     const CsmCascade& cascade,
+                                                     const ShadowSettings& settings) noexcept;
+
+// 해상도에 따라 정해지는 값(bias·slope bias, CSM은 4 texel snap 원점)을 innerResolution으로 다시
+// 계산한다. Make*가 부르고, atlas 강등 뒤에 렌더러가 다시 부른다(26.4절).
+ROCKS_RENDERER_API void ApplyShadowResolution(const RenderLightDesc& light,
+                                              const ShadowSettings& settings,
+                                              ShadowViewSetup& setup) noexcept;
+
+// local 광원의 view 화면 반지름(픽셀)이다(UE GetEffectiveScreenRadius — spot은 원뿔 끝 내접 구,
+// point는 반경 구).
+ROCKS_RENDERER_API double LocalLightScreenRadius(const RenderView& view,
+                                                 const RenderLightDesc& light) noexcept;
+
+// 미보정 해상도(화면 반지름 × texel 비율)에서 안쪽 해상도와 fade alpha를 낸다(UE
+// ClampShadowResolution·CalculateShadowFadeAlpha, 2의 거듭제곱으로 내린 뒤 − 2·border). fade
+// alpha가 ShadowMinFadeAlpha보다 작으면 안쪽 해상도 0(그림자 없음)이다.
+struct LocalShadowResolution {
+    uint32 innerResolution = 0;
+    float fadeAlpha = 0.0f;
+};
+
+ROCKS_RENDERER_API LocalShadowResolution ComputeLocalShadowResolution(
+    double unclampedResolution, float resolutionScale, const ShadowSettings& settings) noexcept;
+
+// spot 광원의 그림자 view다(원뿔 경계 구로 near·far — UE SpotLightSceneProxy).
+ROCKS_RENDERER_API ShadowViewSetup MakeSpotShadow(const RenderLightDesc& light, uint32 lightRow,
+                                                  uint32 innerResolution, float fadeAlpha,
+                                                  const ShadowSettings& settings) noexcept;
+
+// point 광원 면 face(0–5)의 그림자 view다(90°, near 1·far 반경).
+ROCKS_RENDERER_API ShadowViewSetup MakePointFaceShadow(const RenderLightDesc& light,
+                                                       uint32 lightRow, uint32 face,
+                                                       uint32 innerResolution, float fadeAlpha,
+                                                       const ShadowSettings& settings) noexcept;
+
+// world 점 p를 그림자 clip으로 보낸다(규약은 머리 주석, 행 벡터 — translated 계산은 원점 차이만
+// 뺀다). 시험·CPU 참조용이고 셰이더는 같은 식의 행렬을 쓴다.
+ROCKS_RENDERER_API Vector4<double> ShadowClipOf(const ShadowViewSetup& setup,
+                                                const Vec3d& worldPoint) noexcept;
+
+// 그림자 view의 world → clip 행렬을 camera 원점 기준 translated world로 낸다(행 벡터 clip = p·M).
+ROCKS_RENDERER_API Mat4d TranslatedWorldToShadowClip(const ShadowViewSetup& setup,
+                                                     const Vec3d& cameraLocation) noexcept;
+
+// 저장할 선형 깊이다(directional clip z, local (w − n)/(f − n)).
+ROCKS_RENDERER_API double ShadowLinearDepth(const ShadowViewSetup& setup,
+                                            const Vector4<double>& clip) noexcept;
+
+// world bounds 구(center, radius)가 그림자 view의 caster 볼륨과 겹치는가(보수 판정 — 26.5절):
+// cascade는 광원 쪽으로 무한히 늘린 각기둥, spot·point 면은 border까지 넓힌 frustum.
+ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
+                                             double radius) noexcept;
+
+// atlas 배치 결과다(26.4절).
+struct ShadowAtlasStats {
+    uint32 size = 0;
+    uint32 demoted = 0;
+    uint32 dropped = 0;
+};
+
+// views를 우선순위 순(목록 순서)으로 atlas에 놓는다: 줄 단위 선반, 큰 타일부터(같으면 목록 순서),
+// atlas 한 변 = 요청 넓이를 담는 2의 거듭제곱(최소 ShadowAtlasMinSize, 상한 maxSize). 자리가 없으면
+// 뒤(낮은 우선) 그림자부터 해상도를 반씩 내리고(최소 minResolution), 그래도 없으면 placed =
+// false다. point 면은 같은 lightRow·PointFace끼리 함께 강등·생략한다. 결과는 결정적이다.
+// 통계 demoted는 내린 그림자 수(생략된 것 제외), dropped는 생략 수(point 면 묶음은 하나)다. 내린
+// 그림자의 bias·snap은 호출자가 ApplyShadowResolution으로 다시 계산한다.
+ROCKS_RENDERER_API Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator,
+                                                            Span<ShadowViewSetup> views,
+                                                            uint32 maxSize,
+                                                            uint32 minResolution) noexcept;
+
+} // namespace rocks::render

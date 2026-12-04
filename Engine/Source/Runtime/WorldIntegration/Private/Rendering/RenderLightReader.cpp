@@ -63,6 +63,14 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc) noex
     desc.specularScale = light.SpecularScale();
     desc.diffuseScale = light.DiffuseScale();
     desc.lightingChannels = ChannelBits(light.LightingChannels());
+    // 그림자(Renderer 26.2절 — 정적 그림자는 bake 단계라 동적만). Static 광원은 동적 그림자가
+    // 없다(UE — 정적 광원은 bake만).
+    desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
+                       light.Mobility() != ComponentMobility::Static;
+    desc.shadowBias = light.ShadowBias();
+    desc.shadowSlopeBias = light.ShadowSlopeBias();
+    desc.shadowResolutionScale = light.ShadowResolutionScale();
+    desc.shadowSharpen = light.ShadowSharpen();
 }
 
 // point·spot 공통(반경, falloff, source 크기)이다.
@@ -133,6 +141,17 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.light.softSourceRadius =
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceSoftAngle()));
             read.light.forwardShadingPriority = sun.ForwardShadingPriority();
+            // UE ComputeWholeSceneDynamicShadowRadius(DirectionalLightComponent.cpp:198–208):
+            // Movable이면 Movable 거리, 아니면 Stationary 거리(기본 0 — CSM 없음).
+            read.light.dynamicShadowDistance = sun.Mobility() == ComponentMobility::Movable
+                                                   ? sun.DynamicShadowDistanceMovableLight()
+                                                   : sun.DynamicShadowDistanceStationaryLight();
+            read.light.dynamicShadowCascades =
+                sun.DynamicShadowCascades() > 0 ? static_cast<uint32>(sun.DynamicShadowCascades())
+                                                : 0u;
+            read.light.cascadeDistributionExponent = sun.CascadeDistributionExponent();
+            read.light.cascadeTransitionFraction = sun.CascadeTransitionFraction();
+            read.light.shadowCascadeBiasDistribution = sun.ShadowCascadeBiasDistribution();
         });
     return read;
 }

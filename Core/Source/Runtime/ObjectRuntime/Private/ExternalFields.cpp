@@ -104,12 +104,13 @@ bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) 
         return false;
     }
 
-    // 형식 지움 상자(XF-D15·XF-D17·XF-D18)는 상자 native 키로 가린다. 각 상자는 맞는 필드 모양과
-    // 함수표 표지(valueNativeType — enum 대상은 ErasedValueNativeType, struct 대상은 그 레코드
-    // native)·inner(struct 내부 값 연산)를 함께 가져야 하고, 고정 형식 상자는 형식 지움
+    // 형식 지움 상자(XF-D15·XF-D17·XF-D18·XF-D20)는 상자 native 키로 가린다. 각 상자는 맞는 필드
+    // 모양과 함수표 표지(valueNativeType — enum 대상은 ErasedValueNativeType, struct 대상은 그
+    // 레코드 native)·inner(struct 내부 값 연산)를 함께 가져야 하고, 고정 형식 상자는 형식 지움
     // 표지·inner를 갖지 않는다.
     const void* box = slot->value->nativeType;
     const bool erasedMark = ops.valueNativeType == ErasedValueNativeType();
+    const bool erasedKeyMark = ops.keyNativeType == ErasedValueNativeType();
     const RuntimeValueOps* inner = external->inner;
     if (box == ErasedValueNativeType()) {
         if (!erasedMark || aggregate || inner != nullptr) {
@@ -128,7 +129,35 @@ bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) 
                        : inner != nullptr || !erasedMark)) {
             return false;
         }
-    } else if (erasedMark || inner != nullptr) {
+    } else if (box == ErasedMapNativeType()) {
+        // Set 원소(element)·Map 키(key)·Map 값(element) 표지(19절): enum이면 형식 지움 표지, Map 값
+        // struct면 inner와 그 native, 그 밖은 표지·inner 없음.
+        const bool set = field.value.kind == ValueKind::Set;
+        if (!set && field.value.kind != ValueKind::Map) {
+            return false;
+        }
+
+        if (set) {
+            if (inner != nullptr || erasedKeyMark ||
+                (field.element.kind == ValueKind::Enum) != erasedMark ||
+                (!erasedMark && ops.valueNativeType != nullptr)) {
+                return false;
+            }
+        } else {
+            const bool keyEnum = field.key.kind == ValueKind::Enum;
+            const bool structure = field.element.kind == ValueKind::Struct;
+            const bool valueEnum = field.element.kind == ValueKind::Enum;
+            if (keyEnum != erasedKeyMark || (!keyEnum && ops.keyNativeType != nullptr)) {
+                return false;
+            }
+
+            if (structure ? inner == nullptr || inner->nativeType != ops.valueNativeType
+                          : inner != nullptr || valueEnum != erasedMark ||
+                                (!valueEnum && ops.valueNativeType != nullptr)) {
+                return false;
+            }
+        }
+    } else if (erasedMark || erasedKeyMark || inner != nullptr) {
         return false;
     }
 

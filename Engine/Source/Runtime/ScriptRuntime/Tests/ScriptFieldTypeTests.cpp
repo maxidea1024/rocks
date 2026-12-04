@@ -46,7 +46,10 @@
 // 원소 거부 문구. EI2f8d2a(고정 원소 Set 스크립트 필드)도 본다: 정수·bool·uint64·문자열·Soft
 // 원소 Set의 등록(Set 형식·원소·상한), 캡처, 엔진 Contains·InsertKey(있는 키는 그대로)·EraseKey·
 // Clear ↔ VM, 경로 있는 Soft 원소 거부(값 유지), VM Add → 엔진, 그래프 왕복, 거부 문구(미등록 Soft
-// 대상, 엔진 enum은 f8d2b, Sparks enum은 f8e, 객체는 EI3).
+// 대상, Sparks enum은 f8e, 객체는 EI3, Tag는 EI5 — 실수 키는 SL이 막는다). EI2f8d2b3(형식 지움
+// Set·Map 스크립트 필드)도 본다: enum 원소 Set, String → int32·enum → struct·int32 → vec3·Soft →
+// string·string → 객체 Map의 등록(키·값 형식·표지), 캡처, 엔진 키 연산·값 쓰기·struct 값 멤버 ↔ VM,
+// VM 쓰기 → 엔진, 경로 있는 Soft 키·다른 클래스 객체 값 거부(값 유지), 그래프 왕복.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -2238,13 +2241,13 @@ TEST(ScriptFieldTypes_SetRefusals) {
 { "kind": "type", "name": "Game/Lost.Lost", "id": "00000000000000000000000000000f01", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Lost.Lost.A", "id": "00000000000000000000000000000f02", "aliases": [], "retired": false }
 ] })json",
-         ErrorCode::NotFound, "a set element's target type is not registered"},
-        {"Graded.spark", "class Graded : CallTarget {\n    var A: Set<Quality> = [];\n}\n",
+         ErrorCode::NotFound, "a set element's or map key's target type is not registered"},
+        {"Graded.spark", "class Graded : CallTarget {\n    var A: Set<Tag> = [];\n}\n",
          R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Graded.Graded", "id": "00000000000000000000000000000f03", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Graded.Graded.A", "id": "00000000000000000000000000000f04", "aliases": [], "retired": false }
 ] })json",
-         ErrorCode::Unsupported, "EI2f8d2b"},
+         ErrorCode::Unsupported, "EI5"},
         {"Moody.spark",
          "enum Mood {\n    Calm,\n    Wild\n}\n\nclass Moody : CallTarget {\n    var A: "
          "Set<Mood> = [];\n}\n",
@@ -2262,6 +2265,30 @@ TEST(ScriptFieldTypes_SetRefusals) {
 { "kind": "field", "name": "Game/Linked.Linked.A", "id": "00000000000000000000000000000f0b", "aliases": [], "retired": false }
 ] })json",
          ErrorCode::Unsupported, "EI3"},
+        // Map(12절 EI2f8d2b3): 객체 키는 EI3, 중첩 값은 엔진 형식이 없다, Sparks enum 값은 f8e.
+        {"Keyed.spark", "class Keyed : CallTarget {\n    var A: Map<CallTarget, int> = [];\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Keyed.Keyed", "id": "00000000000000000000000000000f0c", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Keyed.Keyed.A", "id": "00000000000000000000000000000f0d", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "EI3"},
+        {"Nested.spark", "class Nested : CallTarget {\n    var A: Map<int, Array<int>> = [];\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Nested.Nested", "id": "00000000000000000000000000000f0e", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Nested.Nested.A", "id": "00000000000000000000000000000f0f", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "nested containers"},
+        {"Moods.spark",
+         "enum Feel {\n    Calm,\n    Wild\n}\n\nclass Moods : CallTarget {\n    var A: "
+         "Map<int, Feel> = [];\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Moods.Feel", "id": "00000000000000000000000000000f10", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Moods.Feel.Calm", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Moods.Feel.Wild", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Moods.Moods", "id": "00000000000000000000000000000f13", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Moods.Moods.A", "id": "00000000000000000000000000000f14", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "EI2f8e"},
     };
     for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
         const Case& entry = cases[index];
@@ -2290,6 +2317,341 @@ TEST(ScriptFieldTypes_SetRefusals) {
 
         CHECK(runtime.ClassCount() == 0);
         REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView MapSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "Quality", "id": @{Quality}, "kind": "enum", "cases": [ "Low", "High" ] },
+{ "name": "Inner", "id": @{ScriptInner}, "kind": "struct", "fields": [
+  { "name": "Depth", "id": @{ScriptInner.depth}, "type": "int32", "access": "readWrite" },
+  { "name": "Tag", "id": @{ScriptInner.tag}, "type": "string", "access": "readWrite" } ] },
+{ "name": "Pack", "id": @{SoftTarget}, "kind": "asset" }
+] })";
+
+constexpr StringView MapProgram = R"(class Atlas : CallTarget {
+    @save var Grades: Set<Quality> = [Quality.High];
+    @save var Scores: Map<string, int32> = ["a": 1];
+    @save var Layers: Map<Quality, Inner> = [Quality.Low: Inner(Depth: 2)];
+    @save var Spots: Map<int32, vec3> = [1: vec3(1.0, 2.0, 3.0)];
+    @save var Packs: Map<Soft<Pack>, string> = [];
+    var Mates: Map<string, Atlas> = [];
+
+    fn GradeCount(): int {
+        return Grades.Count;
+    }
+
+    fn HasHigh(): bool {
+        return Grades.Contains(Quality.High);
+    }
+
+    fn ScoreSum(): int32 {
+        var total: int32 = 0;
+        for (v in Scores.Values()) {
+            total = total + v;
+        }
+
+        return total;
+    }
+
+    fn AddScore(v: int32) {
+        Scores["z"] = v;
+    }
+
+    fn DepthSum(): int32 {
+        var total: int32 = 0;
+        for (l in Layers.Values()) {
+            total = total + l.Depth;
+        }
+
+        return total;
+    }
+
+    fn PackCount(): int {
+        return Packs.Count;
+    }
+}
+)";
+
+constexpr TypeId AtlasType{0, 0xf21};
+constexpr Guid GradesSetId{0, 0xf22};
+constexpr Guid ScoresId{0, 0xf23};
+constexpr Guid LayersMapId{0, 0xf24};
+constexpr Guid SpotsMapId{0, 0xf25};
+constexpr Guid PacksMapId{0, 0xf26};
+constexpr Guid MatesMapId{0, 0xf27};
+
+constexpr StringView MapManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Atlas.Atlas", "id": "00000000000000000000000000000f21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Atlas.Atlas.Grades", "id": "00000000000000000000000000000f22", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Atlas.Atlas.Scores", "id": "00000000000000000000000000000f23", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Atlas.Atlas.Layers", "id": "00000000000000000000000000000f24", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Atlas.Atlas.Spots", "id": "00000000000000000000000000000f25", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Atlas.Atlas.Packs", "id": "00000000000000000000000000000f26", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Atlas.Atlas.Mates", "id": "00000000000000000000000000000f27", "aliases": [], "retired": false }
+] })json";
+
+// key 단계 binary 경로다(wire는 이 값이 쥔다 — Soft 키는 텍스트 hook이 없어 binary로).
+struct BinaryKeyPath {
+    explicit BinaryKeyPath(Allocator& allocator) noexcept : wire(allocator) {
+    }
+
+    PropertyPath Make(Guid field, const PathKeyValue& value, Guid member = Guid{}) noexcept {
+        wire.Clear();
+        if (!AppendPathKey(value, wire)) {
+            platform::Fatal("test path key encoding failed");
+        }
+
+        steps[0] = PathStep{field, 0, PathSelector::Key};
+        steps[1] = PathStep{member};
+        keys[0] = PathKey{value.kind, wire.View()};
+        return PropertyPath{Span<const PathStep>(steps, member == Guid{} ? 1 : 2),
+                            Span<const PathKey>(keys, 1)};
+    }
+
+    Array<uint8> wire;
+    PathStep steps[2] = {};
+    PathKey keys[1] = {};
+};
+
+PathKeyValue EnumKey(int64 value) noexcept {
+    PathKeyValue key;
+    key.kind = ValueKind::Enum;
+    key.signedInteger = value;
+    return key;
+}
+
+PathKeyValue StringKey(StringView text) noexcept {
+    PathKeyValue key;
+    key.kind = ValueKind::Utf8String;
+    key.text = text;
+    return key;
+}
+
+PathKeyValue IntKey(int32 value) noexcept {
+    PathKeyValue key;
+    key.kind = ValueKind::Int32;
+    key.signedInteger = value;
+    return key;
+}
+
+PathKeyValue AssetKey(Guid asset, StringView path) noexcept {
+    PathKeyValue key;
+    key.kind = ValueKind::SoftObjectReference;
+    key.guid = asset;
+    key.text = path;
+    return key;
+}
+
+} // namespace
+
+// 형식 지움 Set·Map 스크립트 필드의 등록·캡처·엔진 연산 ↔ VM·거부·그래프 왕복.
+TEST(ScriptFieldTypes_MapFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    const TypeId quality = GeneratedType<reflection_fixture::TextQuality>::Id();
+    const TypeId inner = GeneratedType<reflection_fixture::ScriptInner>::Id();
+    const NamedTypeId named[] = {{"Quality", quality}};
+    const Guid depth = MemberOf(types, inner, "depth");
+    const Guid y = MemberOf(types, TypeIdOf<Vec3d>(), "y");
+    const int64 low = static_cast<int64>(reflection_fixture::TextQuality::Low);
+    const int64 high = static_cast<int64>(reflection_fixture::TextQuality::High);
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 20});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, named, MapSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), MapProgram, "Atlas.spark", MapManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (auto registered = runtime.RegisterClasses(*linked.Value(), reason); !registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        REQUIRE(types.Acquire(AtlasType));
+        {
+            auto lease = types.Acquire(AtlasType);
+            REQUIRE(lease);
+            const FieldSchema* grades = FieldOf(lease.Value(), GradesSetId);
+            const FieldSchema* scores = FieldOf(lease.Value(), ScoresId);
+            const FieldSchema* layers = FieldOf(lease.Value(), LayersMapId);
+            const FieldSchema* spots = FieldOf(lease.Value(), SpotsMapId);
+            const FieldSchema* packs = FieldOf(lease.Value(), PacksMapId);
+            const FieldSchema* mates = FieldOf(lease.Value(), MatesMapId);
+            REQUIRE(grades && scores && layers && spots && packs && mates);
+            CHECK(grades->value.kind == ValueKind::Set);
+            CHECK(grades->element.kind == ValueKind::Enum && grades->element.type == quality);
+            CHECK(scores->value.kind == ValueKind::Map);
+            CHECK(scores->key.kind == ValueKind::Utf8String);
+            CHECK(scores->element.kind == ValueKind::Int32);
+            CHECK(scores->maxElements == MaxArrayElements);
+            CHECK(layers->key.kind == ValueKind::Enum && layers->key.type == quality);
+            CHECK(layers->element.kind == ValueKind::Struct && layers->element.type == inner);
+            CHECK(spots->element.type == TypeIdOf<Vec3d>());
+            CHECK(packs->key.kind == ValueKind::SoftObjectReference);
+            CHECK(packs->key.type == TypeIdOf<SoftTarget>());
+            CHECK(mates->element.kind == ValueKind::WeakObjectReference);
+            CHECK(mates->element.type == AtlasType);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, AtlasType, {}, {});
+            REQUIRE(made);
+            auto other = registry.NewObject<CallTarget>(access, AtlasType, {}, {});
+            REQUIRE(other);
+            auto plain = registry.NewObject<CallTarget>(access, TypeIdOf<CallTarget>(), {}, {});
+            REQUIRE(plain);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Atlas.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+            BinaryKeyPath path(allocator);
+            FieldValue read(allocator);
+            const auto count = [&](Guid field) noexcept {
+                const PathStep top{field};
+                auto counted = PathCount(registry, access, handle,
+                                         PropertyPath{Span<const PathStep>(&top, 1)});
+                return counted ? counted.Value() : usize(-1);
+            };
+
+            // 캡처.
+            auto found =
+                PathContains(registry, access, handle, path.Make(GradesSetId, EnumKey(high)));
+            REQUIRE(found);
+            CHECK(found.Value());
+            REQUIRE(PathRead(registry, access, handle, path.Make(ScoresId, StringKey("a")), read));
+            CHECK(read.signedInteger == 1);
+            REQUIRE(PathRead(registry, access, handle, path.Make(LayersMapId, EnumKey(low), depth),
+                             read));
+            CHECK(read.signedInteger == 2);
+            REQUIRE(PathRead(registry, access, handle, path.Make(SpotsMapId, IntKey(1), y), read));
+            CHECK(read.float64 == 2.0);
+
+            // enum Set: 넣기·지우기 → VM.
+            REQUIRE(PathInsertKey(registry, access, handle, path.Make(GradesSetId, EnumKey(low))));
+            REQUIRE(call("GradeCount", {}));
+            CHECK(returned(0) == 2);
+            REQUIRE(PathEraseKey(registry, access, handle, path.Make(GradesSetId, EnumKey(high))));
+            REQUIRE(call("HasHigh", {}));
+            CHECK(returned(0) == 0);
+
+            // String → int32: 있는 키·없는 키 쓰기 → VM, VM 쓰기 → 엔진.
+            REQUIRE(PathWrite(registry, access, handle, path.Make(ScoresId, StringKey("a")),
+                              IntOf(allocator, 5)));
+            REQUIRE(PathWrite(registry, access, handle, path.Make(ScoresId, StringKey("bb")),
+                              IntOf(allocator, 7)));
+            REQUIRE(call("ScoreSum", {}));
+            CHECK(returned(0) == 12);
+            const uint64 three[] = {3};
+            REQUIRE(call("AddScore", three));
+            runtime.FlushFieldWrites();
+            CHECK(count(ScoresId) == 3);
+            REQUIRE(PathRead(registry, access, handle, path.Make(ScoresId, StringKey("z")), read));
+            CHECK(read.signedInteger == 3);
+
+            // enum → struct: 새 키 기본 값(depth 7)·멤버 쓰기 → VM.
+            REQUIRE(PathInsertKey(registry, access, handle, path.Make(LayersMapId, EnumKey(high))));
+            REQUIRE(call("DepthSum", {}));
+            CHECK(returned(0) == 9);
+            REQUIRE(PathWrite(registry, access, handle,
+                              path.Make(LayersMapId, EnumKey(high), depth), IntOf(allocator, 4)));
+            REQUIRE(call("DepthSum", {}));
+            CHECK(returned(0) == 6);
+
+            // int32 → vec3: 새 키(0 벡터)·멤버 쓰기.
+            REQUIRE(PathInsertKey(registry, access, handle, path.Make(SpotsMapId, IntKey(2))));
+            FieldValue five(allocator);
+            five.kind = ValueKind::Float64;
+            five.float64 = 5.0;
+            REQUIRE(PathWrite(registry, access, handle, path.Make(SpotsMapId, IntKey(2), y), five));
+            REQUIRE(PathRead(registry, access, handle, path.Make(SpotsMapId, IntKey(2), y), read));
+            CHECK(read.float64 == 5.0);
+
+            // Soft 키: 에셋 하나는 받고 경로 있는 키는 거부한다(값 유지).
+            FieldValue word(allocator);
+            word.kind = ValueKind::Utf8String;
+            REQUIRE(word.string.TryAssign("x"));
+            REQUIRE(PathWrite(registry, access, handle,
+                              path.Make(PacksMapId, AssetKey(Guid{0x55, 0x66}, {})), word));
+            CHECK(!PathWrite(registry, access, handle,
+                             path.Make(PacksMapId, AssetKey(Guid{0x55, 0x66}, "Sub")), word));
+            REQUIRE(call("PackCount", {}));
+            CHECK(returned(0) == 1);
+
+            // weak 값: Sparks 클래스 대상에 다른 클래스 객체는 거부, 같은 클래스는 받는다.
+            FieldValue mate(allocator);
+            mate.kind = ValueKind::WeakObjectReference;
+            mate.reference = plain.Value().Handle();
+            CHECK(
+                !PathWrite(registry, access, handle, path.Make(MatesMapId, StringKey("m")), mate));
+            CHECK(count(MatesMapId) == 0);
+            mate.reference = other.Value().Handle();
+            REQUIRE(
+                PathWrite(registry, access, handle, path.Make(MatesMapId, StringKey("m")), mate));
+            REQUIRE(
+                PathRead(registry, access, handle, path.Make(MatesMapId, StringKey("m")), read));
+            CHECK(read.reference == other.Value().Handle());
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                found = PathContains(registry, access, copy, path.Make(GradesSetId, EnumKey(low)));
+                REQUIRE(found);
+                CHECK(found.Value());
+                REQUIRE(
+                    PathRead(registry, access, copy, path.Make(ScoresId, StringKey("bb")), read));
+                CHECK(read.signedInteger == 7);
+                REQUIRE(PathRead(registry, access, copy,
+                                 path.Make(LayersMapId, EnumKey(high), depth), read));
+                CHECK(read.signedInteger == 4);
+                REQUIRE(
+                    PathRead(registry, access, copy, path.Make(SpotsMapId, IntKey(2), y), read));
+                CHECK(read.float64 == 5.0);
+                REQUIRE(PathRead(registry, access, copy,
+                                 path.Make(PacksMapId, AssetKey(Guid{0x55, 0x66}, {})), read));
+                CHECK(read.string.View() == StringView("x"));
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
     }
 
     REQUIRE(registration.Unregister());

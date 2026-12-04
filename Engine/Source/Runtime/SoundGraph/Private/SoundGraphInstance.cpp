@@ -109,8 +109,8 @@ SoundGraphInstance::~SoundGraphInstance() noexcept {
 
 Result<UniquePtr<SoundGraphInstance>>
 SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
-                              const SoundNodeEnvironment& environment,
-                              Allocator& allocator) noexcept {
+                              const SoundNodeEnvironment& environment, Allocator& allocator,
+                              SharedPtr<SoundGraphSharedStates> shared) noexcept {
     using Made = Result<UniquePtr<SoundGraphInstance>>;
     if (!program || environment.blockFrames != SoundGraphBlockFrames) {
         return Made::Failure(ErrorCode::InvalidArgument);
@@ -130,6 +130,8 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
     }
 
     SoundGraphInstance& instance = *made.Value();
+    // 미리 듣기는 공유하지 않는다(UE).
+    instance.shared_ = environment.preview ? SharedPtr<SoundGraphSharedStates>() : Move(shared);
     const SoundGraphProgram& graph = *instance.program_;
     const Span<const SoundGraphNodeRecord> nodes = graph.Nodes();
     // 노드 상태 크기는 환경(mix rate)에 따르므로 인스턴스가 정한다.
@@ -216,6 +218,7 @@ void SoundGraphInstance::InitializeNodes() noexcept {
         // 노드마다 자기 번호를 받는다(seed −1 난수 노드가 노드마다 다른 stream을 쓴다 — 3.57.5절).
         SoundNodeEnvironment nodeEnvironment = environment_;
         nodeEnvironment.node = nodes[index].sourceNode;
+        nodeEnvironment.shared = shared_ ? shared_->Block(static_cast<uint32>(index)) : nullptr;
         nodes[index].type->init(nodeStates_[index], nodes[index].settings, nodeEnvironment);
     }
 }

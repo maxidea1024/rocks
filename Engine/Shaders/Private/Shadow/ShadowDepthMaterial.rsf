@@ -1,0 +1,21 @@
+// 머티리얼 그림자 depth다(머티리얼 셰이더 타입 ShadowDepthVertex·ShadowDepthPixel — Docs/Design/Renderer
+// 26.5–26.6절 RS3b). WPO(VS)·마스크(PS) section과 엔진 기본 머티리얼만 컴파일된다. PDO는 쓰지 않는다(UE
+// ShadowDepthRendering.cpp:625–633). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+
+VertexInputVaryings ShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
+    MaterialVertexResult result;
+    const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
+    return VertexInputGetVaryings(input, intermediates, result, translated, ShadowDepthClipPosition(translated));
+}
+
+void ShadowDepthPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace, out float depth : SV_Depth) {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    depth = ShadowDepthValue(varyings.translatedWorldPosition);
+}

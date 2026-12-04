@@ -85,6 +85,16 @@ Result<void> DirectionalLightComponent::SetCascadeTransitionFraction(float fract
     return ChangeLightData(cascadeTransitionFraction_, fraction, "cascadeTransitionFraction");
 }
 
+Result<void>
+DirectionalLightComponent::SetShadowCascadeBiasDistribution(float distribution) noexcept {
+    if (!component_checks::InRange(distribution, 0.0f, 1.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(shadowCascadeBiasDistribution_, distribution,
+                           "shadowCascadeBiasDistribution");
+}
+
 Result<void> DirectionalLightComponent::SetShadowDistanceFadeoutFraction(float fraction) noexcept {
     if (!component_checks::InRange(fraction, 0.0f, 1.0f)) {
         return component_checks::Invalid();

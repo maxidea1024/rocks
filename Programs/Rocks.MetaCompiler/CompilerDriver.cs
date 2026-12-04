@@ -215,7 +215,7 @@ internal static class CompilerDriver
             }
             // 앞단 비교 자료(Docs/Design/ReflectionHeaderParser.ko.md HP2 — 환경 변수가 있을 때만, 결과에 영향 없음).
             FrontEndModelDump.WriteIfRequested("clang", options, declared);
-            schema = SchemaValidator.Validate(declared, imported);
+            schema = SchemaValidator.Validate(declared, imported, options.EngineModule);
             CheckEditorOnlyStructMembers(schema);
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

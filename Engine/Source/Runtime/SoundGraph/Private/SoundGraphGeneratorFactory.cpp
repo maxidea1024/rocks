@@ -3,9 +3,15 @@
 // SoundGraph 재생 원본이다(Docs/Design/AudioSystem 3.57.18절).
 namespace rocks::soundgraph {
 
-SoundGraphGeneratorFactory::SoundGraphGeneratorFactory(SharedPtr<const SoundGraphProgram> program,
+SoundGraphGeneratorFactory::SoundGraphGeneratorFactory(Allocator& allocator,
+                                                       SharedPtr<const SoundGraphProgram> program,
                                                        uint32 sampleRate) noexcept
-    : program_(Move(program)), sampleRate_(sampleRate) {
+    : program_(Move(program)), sampleRate_(sampleRate), scopes_(allocator) {
+    if (program_) {
+        for (const SoundGraphNodeRecord& node : program_->Nodes()) {
+            hasShared_ = hasShared_ || node.type->sharedBytes != nullptr;
+        }
+    }
 }
 
 uint32 SoundGraphGeneratorFactory::Channels() const noexcept {
@@ -29,11 +35,47 @@ SoundGraphGeneratorFactory::Create(Allocator& allocator) noexcept {
     return Made::Success(UniquePtr<audio::AudioGenerator>(Move(made.Value())));
 }
 
-Result<UniquePtr<SoundGraphGenerator>>
-SoundGraphGeneratorFactory::CreateGraph(Allocator& allocator,
-                                        const SoundNodeEnvironment& environment) noexcept {
+Result<SharedPtr<SoundGraphSharedStates>>
+SoundGraphGeneratorFactory::SharedStatesFor(Allocator& allocator, const void* scope) noexcept {
+    using Made = Result<SharedPtr<SoundGraphSharedStates>>;
+    if (scope == nullptr || !hasShared_ || !program_) {
+        return Made::Success(SharedPtr<SoundGraphSharedStates>());
+    }
+
+    platform::LockGuard lock(scopesMutex_);
+    for (const SharedScope& entry : scopes_) {
+        if (entry.scope == scope) {
+            return Made::Success(entry.states);
+        }
+    }
+
+    auto made = SoundGraphSharedStates::TryCreate(*program_, allocator);
+    if (!made) {
+        return made;
+    }
+
+    if (auto added = scopes_.TryPushBack(SharedScope{scope, made.Value()}); !added) {
+        return Made::Failure(added.Error());
+    }
+
+    return made;
+}
+
+Result<UniquePtr<SoundGraphInstance>> SoundGraphGeneratorFactory::CreateInstance(
+    Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope) noexcept {
+    using Made = Result<UniquePtr<SoundGraphInstance>>;
+    auto shared = SharedStatesFor(allocator, scope);
+    if (!shared) {
+        return Made::Failure(shared.Error());
+    }
+
+    return SoundGraphInstance::TryCreate(program_, environment, allocator, Move(shared.Value()));
+}
+
+Result<UniquePtr<SoundGraphGenerator>> SoundGraphGeneratorFactory::CreateGraph(
+    Allocator& allocator, const SoundNodeEnvironment& environment, const void* scope) noexcept {
     using Made = Result<UniquePtr<SoundGraphGenerator>>;
-    auto instance = SoundGraphInstance::TryCreate(program_, environment, allocator);
+    auto instance = CreateInstance(allocator, environment, scope);
     if (!instance) {
         return Made::Failure(instance.Error());
     }

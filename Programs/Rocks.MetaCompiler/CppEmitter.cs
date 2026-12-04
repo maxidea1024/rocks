@@ -1494,7 +1494,7 @@ internal static partial class CppEmitter
             Body("static const SettingsFieldSchema settingsFields[] = {");
             foreach (FieldModel field in fields)
             {
-                Body(Guard(field, $"{{{GuidValue(field.Id)}, {field.Spec.SettingsFlags}u, {View(field.Spec.ConsoleName)}}},"));
+                Body(Guard(field, $"{{{GuidValue(field.Id)}, {field.Spec.SettingsFlags}u, {View(field.Spec.ConsoleName)}, {View(field.Spec.Editor.Help)}}},"));
             }
 
             Body("};");
@@ -1926,7 +1926,18 @@ internal static partial class CppEmitter
                 continue;
             }
 
-            string block = $"static const FieldEditorMeta rocksFieldEditor{fieldIndex}{FieldEditorInitializer(schema, type, field)};";
+            // 타입 필터 목록은 블록 앞의 정적 배열이다(블록의 Span이 가리킨다).
+            string lists = "";
+            foreach ((string prefix, IReadOnlyList<string> names) in new[] { ("rocksFieldAllowed", field.Spec.Editor.AllowedTypes),
+                ("rocksFieldExcluded", field.Spec.Editor.ExcludedTypes) })
+            {
+                if (names.Count != 0)
+                {
+                    lists += $"static const Guid {prefix}{fieldIndex}[] = {{{string.Join(", ", names.Select(name => GuidValue(schema.Find(name).Id)))}}};\n";
+                }
+            }
+
+            string block = lists + $"static const FieldEditorMeta rocksFieldEditor{fieldIndex}{FieldEditorInitializer(schema, type, field, fieldIndex)};";
             Line(Guard(field, $"#if {EditorDataCondition}\n{block}\n#endif"));
         }
 
@@ -1972,7 +1983,7 @@ internal static partial class CppEmitter
         field.Spec.Category.Length != 0 || field.Spec.AssetBundles.Length != 0 || !field.Spec.Editor.IsEmpty;
 
     // FieldEditorMeta의 위치 초기화다(칸 순서는 Meta/EditorMetadata.h 선언 순서 — 바꾸면 여기와 같이 바꾼다).
-    private static string FieldEditorInitializer(SchemaModel schema, ClassModel type, FieldModel field)
+    private static string FieldEditorInitializer(SchemaModel schema, ClassModel type, FieldModel field, int fieldIndex)
     {
         FieldEditorSpec editor = field.Spec.Editor;
         string exposure = editor.Exposure.Length == 0 ? "None" : editor.Exposure;
@@ -2014,9 +2025,20 @@ internal static partial class CppEmitter
             after = GuidValue(target.Id);
         }
 
+        string options = "Guid{}, false";
+        if (editor.Options.Length != 0)
+        {
+            FunctionModel function = SchemaValidator.ResolveEditorOptions(type, editor.Options, schema.TryFind)!;
+            options = $"{GuidValue(function.Id)}, {(function.IsStatic ? "true" : "false")}";
+        }
+
+        string allowed = editor.AllowedTypes.Count == 0 ? "{}" : $"Span<const Guid>(rocksFieldAllowed{fieldIndex}, {editor.AllowedTypes.Count})";
+        string excluded = editor.ExcludedTypes.Count == 0 ? "{}" : $"Span<const Guid>(rocksFieldExcluded{fieldIndex}, {editor.ExcludedTypes.Count})";
+        string mustImplement = editor.MustImplement.Length == 0 ? "Guid{}" : GuidValue(schema.Find(editor.MustImplement).Id);
         return $"{{EditExposure::{exposure}, EditScope::{scope}, {flags}u, {View(field.Spec.Category)}, {View(editor.Help)}, " +
             $"{Number(editor.Min)}, {Number(editor.Max)}, {Number(editor.SliderMin)}, {Number(editor.SliderMax)}, {Number(editor.Step)}, {exponent}, " +
-            $"DisplayUnit::{units}, {{}}, {{}}, Guid{{}}, false, {{}}, {{}}, Guid{{}}, {after}, {View(editor.ElementTitle)}, {View(field.Spec.AssetBundles)}}}";
+            $"DisplayUnit::{units}, {{}}, {{}}, {options}, {allowed}, {excluded}, {mustImplement}, {after}, {View(editor.ElementTitle)}, " +
+            $"{View(field.Spec.AssetBundles)}}}";
     }
 
     // 숫자 토큰을 C++ double 리터럴로 쓴다(정수 토큰이면 ".0"을 붙인다).
@@ -2138,7 +2160,18 @@ internal static partial class CppEmitter
         }
 
         Body("};");
-        Body($"static const EnumSchema schema{{Id(), {View(type.Name)}, ValueKind::{type.Underlying}, {(type.FlagsEnum ? 1 : 0)}u, Span<const EnumeratorSchema>(values, {type.Enumerators.Count}), {View(type.ToolPrefix)}}};");
+        // 열거자 도움말이 있으면 편집 메타데이터 블록(EnumEditorMeta — 편집 데이터 조합에만)을 낸다(Docs/Design/EditorMetadata 2.8절).
+        string editor = "nullptr";
+        if (type.Enumerators.Any(value => value.Help.Length != 0))
+        {
+            Body($"#if {EditorDataCondition}");
+            Body("static const Span<const char> rocksEnumeratorHelp[] = {" + string.Join(", ", type.Enumerators.Select(value => View(value.Help))) + "};");
+            Body($"static const EnumEditorMeta rocksEnumEditor{{{{}}, {{}}, {{}}, Span<const Span<const char>>(rocksEnumeratorHelp, {type.Enumerators.Count})}};");
+            Body("#endif");
+            editor = "ROCKS_EDITOR_META(&rocksEnumEditor)";
+        }
+
+        Body($"static const EnumSchema schema{{Id(), {View(type.Name)}, ValueKind::{type.Underlying}, {(type.FlagsEnum ? 1 : 0)}u, Span<const EnumeratorSchema>(values, {type.Enumerators.Count}), {View(type.ToolPrefix)}, {editor}}};");
         Body("return schema;");
         Body("}");
         // TypeRegistry 없이도(staged 쓰기·복원) 같은 규칙으로 값을 검증한다(IsDeclaredEnumValue와 같다).

@@ -1707,6 +1707,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::kind",
+      "id": "160cf837969b4aac9d9308b8b5d496b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::link",
+      "id": "83101800b81f4dd38e40bec79a13e2c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::note",
       "id": "072019610ea8405eaaf651f534660ff9",
       "aliases": [],
@@ -1716,6 +1730,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::offset",
       "id": "5c8436a73d5544c9896d96e322060456",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::preset",
+      "id": "a520f9d5503140d1a3aa0b2bd399adde",
       "aliases": [],
       "retired": false
     },
@@ -5419,6 +5440,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ComputedTarget::StaticLevel",
       "id": "15958a4ed17d4d9aaf3612053fbf0b3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::PresetOptions",
+      "id": "bc5112122812419e9c7ff75255a591a7",
       "aliases": [],
       "retired": false
     },

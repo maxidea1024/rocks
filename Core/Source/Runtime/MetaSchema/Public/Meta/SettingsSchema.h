@@ -53,11 +53,14 @@ constexpr bool HasFlag(uint32 flags, SettingsFieldFlags flag) noexcept {
 
 // 설정 struct 직접 멤버 하나의 설정 지정자다. field는 그 멤버의 FieldSchema::id다. consoleName은
 // 비어 있거나 콘솔 설정 이름(소문자 점 경로 `render.graph.immediate` — 영역 이름 공간 표 판정은
-// 설정 계층이 등록 때 한다)이다. 이름은 생성 코드의 정적 문자열을 빌린다.
+// 설정 계층이 등록 때 한다)이다. help는 그 멤버의 Help(편집 메타데이터 — 비면 없음)를 실행
+// 스키마에도 둔 것이다(게임 빌드의 콘솔 설정 도움말이 쓴다 — Docs/Design/EditorMetadata 1.1절).
+// 문자열은 생성 코드의 정적 문자열을 빌린다.
 struct SettingsFieldSchema {
     Guid field{};
     uint32 flags = 0;
     Span<const char> consoleName{};
+    Span<const char> help{};
 };
 
 // 설정 struct 하나의 설정 메타데이터다. branch는 파일 단위 이름(`Render`), section은 그 파일의

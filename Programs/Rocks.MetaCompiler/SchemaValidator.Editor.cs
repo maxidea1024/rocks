@@ -36,14 +36,137 @@ internal static partial class SchemaValidator
         _ => "",
     };
 
-    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find)
+    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind,
+        bool engineModule)
     {
         foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum && !model.Imported).OrderBy(model => model.Name, StringComparer.Ordinal))
         {
             foreach (FieldModel field in model.OwnFields)
             {
-                ValidateEditorField(model, field, find);
+                ValidateEditorField(model, field, find, tryFind, engineModule);
+                ValidateEditorFilters(model, field, tryFind);
             }
+        }
+    }
+
+    // name이 baseName이거나 그 파생인지다(기반 사슬 — rocks::Object는 모든 클래스의 기반).
+    private static bool IsEditorTypeA(string name, string baseName, Func<string, ClassModel?> tryFind)
+    {
+        if (baseName == "rocks::Object" || name == baseName)
+        {
+            return true;
+        }
+
+        string current = name;
+        for (int depth = 0; depth < 64 && tryFind(current) is ClassModel type && type.Base.Length != 0; ++depth)
+        {
+            if (type.Base == baseName)
+            {
+                return true;
+            }
+
+            current = type.Base;
+        }
+
+        return false;
+    }
+
+    // 후보 함수(Options — EditorMetadata 2.5절)를 찾는다: "Function"이면 model과 기반의 함수, "Type::Function"이면 그 타입(과 기반)의
+    // 함수다. 없으면 null이다. 생성 코드(FunctionId·static)가 같은 함수로 찾는다.
+    internal static FunctionModel? ResolveEditorOptions(ClassModel model, string options, Func<string, ClassModel?> tryFind)
+    {
+        int split = options.LastIndexOf("::", StringComparison.Ordinal);
+        ClassModel? owner = split < 0 ? model : tryFind(options[..split]);
+        string name = split < 0 ? options : options[(split + 2)..];
+        for (int depth = 0; depth < 64 && owner is not null; ++depth)
+        {
+            if (owner.Functions.FirstOrDefault(function => function.Name == name) is FunctionModel found)
+            {
+                return found;
+            }
+
+            owner = owner.Base.Length != 0 && owner.Base != "rocks::Object" ? tryFind(owner.Base) : null;
+        }
+
+        return null;
+    }
+
+    // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절 — RMC3408·RMC3414·RMC3415).
+    private static void ValidateEditorFilters(ClassModel model, FieldModel field, Func<string, ClassModel?> tryFind)
+    {
+        FieldEditorSpec editor = field.Spec.Editor;
+        string where = $"{field.Owner}::{field.Name}";
+        string? target = field.TargetKind;
+        bool referenceTarget = target is "ObjectReference" or "WeakObjectReference" or "SoftObjectReference" or "ClassReference";
+        bool filterTarget = referenceTarget || target is "AssetId" or "InstancedStruct";
+        bool hasFilters = editor.AllowedTypes.Count != 0 || editor.ExcludedTypes.Count != 0 || editor.MustImplement.Length != 0;
+        if ((hasFilters || editor.Options.Length != 0) && editor.Exposure.Length == 0)
+        {
+            throw new MetadataException($"{where}: editor specifiers need Edit or DisplayOnly", "RMC3401").At(field.Site);
+        }
+
+        if (hasFilters && !filterTarget)
+        {
+            throw new MetadataException($"{where}: AllowedTypes, ExcludedTypes and MustImplement apply only to object, class, soft and weak reference, AssetId and InstancedStruct fields", "RMC3415",
+                "Docs/Design/EditorMetadata section 2.6.").At(field.Site);
+        }
+
+        foreach (string name in editor.AllowedTypes.Concat(editor.ExcludedTypes))
+        {
+            ClassModel? type = tryFind(name);
+            if (type is null || type.IsEnum || (target == "InstancedStruct") != type.IsStruct)
+            {
+                string expected = target == "InstancedStruct" ? "a reflected struct" : "a reflected class or interface";
+                throw new MetadataException($"{where}: type filter {name} is not {expected} visible to this module", "RMC3415",
+                    "Use the C++ qualified name of a reflected type from this module or a module it depends on.").At(field.Site);
+            }
+
+            // 기대 타입과 무관한 클래스(파생도 조상도 아님)는 아무것도 고르지 않는다. interface는 구현 클래스로 넓힌다(UE와 같다).
+            if (referenceTarget && !type.IsInterface && field.Reference is string expectedType &&
+                !IsEditorTypeA(name, expectedType, tryFind) && !IsEditorTypeA(expectedType, name, tryFind))
+            {
+                throw new MetadataException($"{where}: type filter {name} is unrelated to the field type {expectedType}", "RMC3415").At(field.Site);
+            }
+        }
+
+        if (editor.MustImplement.Length != 0 && (tryFind(editor.MustImplement) is not { IsInterface: true } || target == "InstancedStruct"))
+        {
+            throw new MetadataException($"{where}: MustImplement {editor.MustImplement} is not a reflected interface usable on this field", "RMC3415").At(field.Site);
+        }
+
+        if (editor.HasFlag("AllowAbstract") && target != "ClassReference")
+        {
+            throw new MetadataException($"{where}: AllowAbstract applies only to class reference fields", "RMC3408").At(field.Site);
+        }
+
+        if (editor.HasFlag("NoClear") && !filterTarget)
+        {
+            throw new MetadataException($"{where}: NoClear applies only to reference, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
+        }
+
+        if (editor.Options.Length == 0)
+        {
+            return;
+        }
+
+        if (target is not ("Utf8String" or "Name"))
+        {
+            throw new MetadataException($"{where}: Options applies only to String and Name fields and their containers", "RMC3414").At(field.Site);
+        }
+
+        bool qualified = editor.Options.Contains("::", StringComparison.Ordinal);
+        if (model.IsStruct && !qualified)
+        {
+            throw new MetadataException($"{where}: a struct member needs a static Options function (Type::Function)", "RMC3414",
+                "A struct has no owner object to call a member function on (Docs/Design/EditorMetadata section 2.5).").At(field.Site);
+        }
+
+        FunctionModel? function = ResolveEditorOptions(model, editor.Options, tryFind);
+        if (function is null || (qualified && !function.IsStatic) || !function.Spec.Pure || function.Parameters.Count != 0 || function.Spec.EditorOnly ||
+            function.ReturnsResult || function.Result is not { IsArray: true, ElementKind: "Utf8String" or "Name" })
+        {
+            throw new MetadataException($"{where}: Options {editor.Options} must be a ROCKS_FUNCTION(Pure) without parameters returning Array<String> or Array<Name> (not EditorOnly{(qualified ? ", static" : "")})", "RMC3414",
+                "Docs/Design/EditorMetadata section 2.5.").At(field.Site);
         }
     }
 
@@ -83,7 +206,8 @@ internal static partial class SchemaValidator
         return common;
     }
 
-    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find)
+    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind,
+        bool engineModule)
     {
         FieldEditorSpec editor = field.Spec.Editor;
         string where = $"{field.Owner}::{field.Name}";
@@ -105,10 +229,18 @@ internal static partial class SchemaValidator
                 "Remove Edit/DisplayOnly; events are bound in the event binding UI (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
         }
 
-        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스 필드와 struct 멤버만(Widget 판정은 CU1b2에서 기반 체인으로 — 지금은 WorldOnly·struct).
-        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly)
+        // 엔진 모듈의 노출 필드는 범주가 있어야 한다(UE와 같다 — UhtProperty.cs:2552-2560, EditorMetadata 2.1절).
+        if (engineModule && exposed && field.Spec.Category.Length == 0)
         {
-            throw new MetadataException($"{where}: EditScope applies only to WorldOnly class fields and struct members", "RMC3402",
+            throw new MetadataException($"{where}: an exposed field of an engine module needs a Category", "RMC3403",
+                "Add Category = \"A|B\" (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
+        }
+
+        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스(기반 체인에 rocks::Widget) 필드와 struct 멤버만(EditorMetadata 1.6절).
+        bool widget = !model.IsStruct && IsEditorTypeA(model.Name, "rocks::Widget", tryFind);
+        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly && !widget)
+        {
+            throw new MetadataException($"{where}: EditScope applies only to WorldOnly and widget class fields and struct members", "RMC3402",
                 "Archetype and instance are separate only for prefab nodes (WorldOnly classes) and UI widgets; remove EditScope here (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (a)).").At(field.Site);
         }
 

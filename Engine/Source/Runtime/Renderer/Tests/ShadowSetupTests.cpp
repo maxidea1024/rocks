@@ -1,0 +1,396 @@
+#include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/ViewDesc.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/ShadowSetup.h>
+#include <TestSupport/Test.h>
+
+// RS3a CPU 그림자 설정 시험이다(Docs/Design/Renderer 26.3–26.5·26.8절): UE CSM 분할 값(Movable
+// 기본), 전환·마지막 단 FadePlane, 단 구가 단 frustum 꼭짓점을 담음, subject 깊이 범위, 4 texel
+// snap 불변, 행렬과 CPU clip 식 일치(세 종류), spot 원뿔 경계 구 near·far, local 해상도(2의
+// 거듭제곱·border·배율 앞뒤·fade), bias 값, caster 판정 보수성, atlas 배치(겹침
+// 없음·강등·생략·point 면 묶음).
+using namespace rocks;
+
+namespace shadow_setup_tests_file {
+
+using render::CsmCascade;
+using render::RenderLightDesc;
+using render::ShadowSettings;
+using render::ShadowViewKind;
+using render::ShadowViewSetup;
+
+namespace {
+
+constexpr double Tolerance = 1e-6;
+
+SystemAllocator& Allocator_() noexcept {
+    static SystemAllocator allocator;
+    return allocator;
+}
+
+render::RenderView PerspectiveView(const Vec3d& location, double yaw) noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.cameraLocation = location;
+    desc.cameraRotation = Rotator<double>(-10.0, yaw, 0.0);
+    desc.renderSize = IntVec2(1280, 720);
+    desc.bufferSize = IntVec2(1280, 720);
+    desc.nearPlane = 10.0;
+    return render::MakeRenderView(desc).Value();
+}
+
+RenderLightDesc Sun() noexcept {
+    RenderLightDesc light;
+    light.kind = render::RenderLightKind::Directional;
+    // 광원 쪽(빛이 나아가는 방향의 반대) — 위·앞에서 비춘다.
+    light.direction = Vec3d(-0.4, 0.2, 0.8).TryNormalize().Value();
+    const Vec3d helper(0.0, 0.0, 1.0);
+    light.tangent =
+        (helper - light.direction * Dot(helper, light.direction)).TryNormalize().Value();
+    light.castShadows = true;
+    return light;
+}
+
+RenderLightDesc LocalLight(render::RenderLightKind kind) noexcept {
+    RenderLightDesc light;
+    light.kind = kind;
+    light.position = Vec3d(500.0, 200.0, 300.0);
+    light.direction = Vec3d(0.0, 0.0, 1.0);
+    light.tangent = Vec3d(1.0, 0.0, 0.0);
+    light.attenuationRadius = 1500.0;
+    light.castShadows = true;
+    if (kind == render::RenderLightKind::Spot) {
+        light.cosOuterCone = static_cast<float>(math::Cos(math::Pi<double> / 5.0));
+        light.invCosConeDifference = 10.0f;
+    }
+
+    return light;
+}
+
+bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(value - expected) <= tolerance * math::Max(1.0, math::Abs(expected));
+}
+
+// 행렬(행 벡터, translated)과 CPU 식이 같은 clip을 낸다.
+void CheckMatrixMatches(const ShadowViewSetup& setup, const Vec3d& camera) noexcept {
+    const Mat4d matrix = render::TranslatedWorldToShadowClip(setup, camera);
+    const Vec3d points[] = {setup.origin + setup.axisZ * 300.0,
+                            setup.origin + setup.axisX * 120.0 + setup.axisZ * 700.0,
+                            setup.origin - setup.axisY * 250.0 + setup.axisZ * 40.0,
+                            Vec3d(10.0, -20.0, 30.0)};
+    for (const Vec3d& point : points) {
+        const Vec3d translated = point - camera;
+        const Vector4<double> viaMatrix =
+            Vector4<double>(translated.x, translated.y, translated.z, 1.0) * matrix;
+        const Vector4<double> direct = render::ShadowClipOf(setup, point);
+        CHECK(Near(viaMatrix.x, direct.x, 1e-9) && Near(viaMatrix.y, direct.y, 1e-9) &&
+              Near(viaMatrix.z, direct.z, 1e-9) && Near(viaMatrix.w, direct.w, 1e-9));
+    }
+}
+
+} // namespace
+
+// UE GetSplitDistance(Movable 기본 4단·exponent 3·40000): 가중 1, 3, 9, 27 — 누적 1/40, 4/40,
+// 13/40, 1.
+TEST(ShadowSetup_CsmSplitsMatchUe) {
+    const double nearPlane = 10.0;
+    const double distance = 40000.0;
+    const double expected[] = {0.0, 1.0 / 40.0, 4.0 / 40.0, 13.0 / 40.0, 1.0};
+    for (uint32 index = 0; index <= 4; ++index) {
+        CHECK(Near(render::CsmSplitDistance(nearPlane, distance, 3.0, 4, index),
+                   nearPlane + expected[index] * (distance - nearPlane)));
+    }
+
+    const render::RenderView view = PerspectiveView(Vec3d(100.0, -50.0, 200.0), 30.0);
+    const RenderLightDesc sun = Sun();
+    const ShadowSettings settings;
+    CsmCascade cascades[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, sun, settings, cascades) == 4);
+    for (uint32 index = 0; index < 4; ++index) {
+        const CsmCascade& cascade = cascades[index];
+        const double split = render::CsmSplitDistance(10.0, 40000.0, 3.0, 4, index + 1);
+        const double length = split - render::CsmSplitDistance(10.0, 40000.0, 3.0, 4, index);
+        // 전환 폭 = 길이 × 0.1(기본 fraction) × 1(transition scale).
+        CHECK(Near(cascade.fadeLength, length * 0.1));
+        if (index < 3) {
+            CHECK(Near(cascade.splitFar, split + length * 0.1) && Near(cascade.fadePlane, split));
+        } else {
+            CHECK(Near(cascade.splitFar, split) && Near(cascade.fadePlane, split - length * 0.1));
+        }
+
+        // 단 구는 단 frustum 꼭짓점 여덟을 담는다(반지름은 정수로 올림).
+        CHECK(cascade.radius == math::Ceil(cascade.radius));
+        const double tanX = 1.0 / view.invTanHalfFov[0];
+        const double tanY = 1.0 / view.invTanHalfFov[1];
+        for (const double depth : {cascade.splitNear, cascade.splitFar}) {
+            for (const double sx : {-1.0, 1.0}) {
+                for (const double sy : {-1.0, 1.0}) {
+                    const Vec3d corner = view.cameraLocation +
+                                         view.viewToTranslatedWorld.TransformVector(
+                                             Vec3d(sx * depth * tanX, sy * depth * tanY, depth));
+                    CHECK((corner - cascade.center).Length() <= cascade.radius + 1e-6);
+                }
+            }
+        }
+    }
+
+    // 직교 view·단 0은 CSM이 없다.
+    render::ViewDesc ortho;
+    ortho.id = render::ViewId{SlotHandle{1, 1}};
+    ortho.projection = render::ViewProjection::Orthographic;
+    ortho.orthoWidth = 1000.0;
+    ortho.renderSize = IntVec2(64, 64);
+    ortho.bufferSize = IntVec2(64, 64);
+    CHECK(render::ComputeCsmCascades(render::MakeRenderView(ortho).Value(), sun, settings,
+                                     cascades) == 0);
+    RenderLightDesc none = sun;
+    none.dynamicShadowCascades = 0;
+    CHECK(render::ComputeCsmCascades(view, none, settings, cascades) == 0);
+}
+
+// CSM 그림자 view: 해상도(2048 − 2·border), subject 깊이 ±max(R, 5000), bias UE 식, 4 texel snap
+// 불변, 행렬 = CPU 식.
+TEST(ShadowSetup_CascadeProjection) {
+    const render::RenderView view = PerspectiveView(Vec3d(0.0, 0.0, 0.0), 0.0);
+    const RenderLightDesc sun = Sun();
+    const ShadowSettings settings;
+    CsmCascade cascades[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, sun, settings, cascades) == 4);
+    const ShadowViewSetup nearest = render::MakeCascadeShadow(sun, 3, 0, 0, cascades[0], settings);
+    CHECK(nearest.kind == ShadowViewKind::Cascade && nearest.lightRow == 3);
+    CHECK(nearest.tileResolution == 2048 &&
+          nearest.innerResolution == 2048 - 2 * render::ShadowBorder);
+    CHECK(nearest.depthRange == math::Max(cascades[0].radius, render::ShadowMinDepthRange));
+    // bias = 10/(2·depthRange)를 world texel(R/inner) 쪽으로 1만큼 보간 × 0.5.
+    const double baseBias = 10.0 / (2.0 * nearest.depthRange);
+    const double bias = baseBias * (cascades[0].radius / nearest.innerResolution) * 0.5;
+    CHECK(Near(nearest.depthBias, bias, 1e-5));
+    CHECK(Near(nearest.slopeBias, bias * 3.0 * 0.5, 1e-5) && nearest.maxSlopeBias == 1.0f);
+    CheckMatrixMatches(nearest, view.cameraLocation);
+
+    // 단 중심을 snap 격자보다 작게 옮기면 투영 원점의 광원 평면 성분이 같다(떨림 없음).
+    const double step =
+        2.0 * render::ShadowSnapTexels * cascades[0].radius / nearest.innerResolution;
+    CsmCascade moved = cascades[0];
+    const double base = Dot(moved.center, nearest.axisX);
+    const double into = base - math::Floor(base / step) * step;
+    moved.center = moved.center + nearest.axisX * ((step - into) * 0.5);
+    const ShadowViewSetup shifted = render::MakeCascadeShadow(sun, 3, 0, 0, moved, settings);
+    CHECK(Near(Dot(shifted.origin, nearest.axisX), Dot(nearest.origin, nearest.axisX), 1e-9));
+    CHECK(Near(Dot(shifted.origin, nearest.axisY), Dot(nearest.origin, nearest.axisY), 1e-9));
+}
+
+// spot·point: 원뿔 경계 구의 near·far(UE ComputeBoundingSphereForCone), point 면 축, 행렬 = CPU 식,
+// bias(spot 식 — 0.1 상한).
+TEST(ShadowSetup_LocalProjections) {
+    const ShadowSettings settings;
+    const RenderLightDesc spot = LocalLight(render::RenderLightKind::Spot);
+    const ShadowViewSetup spotSetup = render::MakeSpotShadow(spot, 1, 504, 1.0f, settings);
+    const double cosOuter = spot.cosOuterCone;
+    const double sinOuter = math::Sqrt(1.0 - cosOuter * cosOuter);
+    // cos(π/5) ≥ cos(π/4)라 구 반지름 = R/(2cos), 중심 z = 그 값 → nearest 0.1(최소), far =
+    // 2·반지름.
+    const double sphere = spot.attenuationRadius / (2.0 * cosOuter);
+    // 원평면은 감쇠 반경으로 자른다(UE MaxSubjectZ = min(·, Radius) — 구 끝 2·반지름 = R/cos > R).
+    CHECK(2.0 * sphere > spot.attenuationRadius);
+    CHECK(Near(spotSetup.nearZ, render::ShadowSpotMinNear) &&
+          Near(spotSetup.farZ, spot.attenuationRadius));
+    CHECK(Near(spotSetup.cotHalfFov, cosOuter / sinOuter));
+    CHECK(spotSetup.tileResolution == 504 + 2 * render::ShadowBorder);
+    const double spotBias =
+        math::Min(3.0 * 512.0 / ((spotSetup.farZ - spotSetup.nearZ) * 504.0) * 2.0 * 0.5, 0.1);
+    CHECK(Near(spotSetup.depthBias, spotBias, 1e-5));
+    CheckMatrixMatches(spotSetup, Vec3d(-300.0, 40.0, 10.0));
+    // 축 위 점의 선형 깊이: near에서 0, far에서 1.
+    const auto depthAt = [&](double distance) noexcept {
+        return render::ShadowLinearDepth(
+            spotSetup, render::ShadowClipOf(spotSetup, spot.position + spotSetup.axisZ * distance));
+    };
+    CHECK(Near(depthAt(spotSetup.nearZ), 0.0, 1e-9) && Near(depthAt(spotSetup.farZ), 1.0, 1e-9));
+
+    const RenderLightDesc point = LocalLight(render::RenderLightKind::Point);
+    const Vec3d axes[] = {{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0},  {0.0, -1.0, 0.0},
+                          {0.0, 1.0, 0.0},  {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}};
+    for (uint32 face = 0; face < render::ShadowPointFaceCount; ++face) {
+        const ShadowViewSetup setup =
+            render::MakePointFaceShadow(point, 2, face, 248, 1.0f, settings);
+        CHECK(setup.kind == ShadowViewKind::PointFace && setup.index == face);
+        CHECK(Near(Dot(setup.axisZ, axes[face]), 1.0) && Near(Dot(setup.axisX, setup.axisZ), 0.0) &&
+              Near(Dot(setup.axisY, setup.axisZ), 0.0));
+        CHECK(Near(setup.nearZ, render::ShadowPointNear) &&
+              Near(setup.farZ, point.attenuationRadius));
+        CheckMatrixMatches(setup, Vec3d(0.0, 0.0, 0.0));
+    }
+}
+
+// local 해상도(UE): 화면 반지름 × texel 비율, 배율 > 1이면 상한 앞, 2의 거듭제곱 타일 − 2·border,
+// fade 해상도 아래는 fade, 1/256 아래는 그림자 없음.
+TEST(ShadowSetup_LocalResolutionAndFade) {
+    const ShadowSettings settings;
+    const uint32 border = 2 * render::ShadowBorder;
+    auto large = render::ComputeLocalShadowResolution(700.0, 1.0f, settings);
+    CHECK(large.fadeAlpha == 1.0f && large.innerResolution == 512 - border);
+    auto clamped = render::ComputeLocalShadowResolution(5000.0, 1.0f, settings);
+    CHECK(clamped.innerResolution == 2048 - border);
+    // 배율 2: 상한 앞에 곱해 700 × 2 = 1400 → 타일 1024.
+    auto scaled = render::ComputeLocalShadowResolution(700.0, 2.0f, settings);
+    CHECK(scaled.innerResolution == 1024 - border);
+    // 배율 0.5: 상한 뒤에 곱해 5000 → 2040 × 0.5 = 1020 → 타일 1024.
+    // 배율 0.5: 상한 뒤에 곱해 2040 × 0.5 = 1020 → 1020 이하 2의 거듭제곱 512(UE 식).
+    auto lowered = render::ComputeLocalShadowResolution(5000.0, 0.5f, settings);
+    CHECK(lowered.innerResolution == 512 - border);
+    // [2^k − 8, 2^k) 구간: 250 → 128(UE는 desired 이하 2의 거듭제곱 − border).
+    auto band = render::ComputeLocalShadowResolution(250.0, 1.0f, settings);
+    CHECK(band.innerResolution == 128 - border);
+    // fade는 배율을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 1): 100 × 0.5 =
+    // 50은 fade 구간이다.
+    auto faded = render::ComputeLocalShadowResolution(100.0, 0.5f, settings);
+    CHECK(faded.fadeAlpha > 0.0f && faded.fadeAlpha < 1.0f);
+    CHECK(render::ComputeLocalShadowResolution(100.0, 1.0f, settings).fadeAlpha == 1.0f);
+    // fade 구간(32–64): alpha가 0과 1 사이이고 해상도는 최소 32 위 타일이다.
+    auto fading = render::ComputeLocalShadowResolution(48.0, 1.0f, settings);
+    CHECK(fading.fadeAlpha > 0.0f && fading.fadeAlpha < 1.0f);
+    CHECK(fading.innerResolution + border >= 32);
+    auto tiny = render::ComputeLocalShadowResolution(20.0, 1.0f, settings);
+    CHECK(tiny.fadeAlpha == 0.0f && tiny.innerResolution == 0);
+
+    // 화면 반지름(UE): point는 반경/거리 × 화면 배율, spot은 원뿔 끝 내접 구.
+    const render::RenderView view = PerspectiveView(Vec3d(0.0, 0.0, 0.0), 0.0);
+    const RenderLightDesc point = LocalLight(render::RenderLightKind::Point);
+    const double scale =
+        math::Max(1280.0 * 0.5 * view.invTanHalfFov[0], 720.0 * 0.5 * view.invTanHalfFov[1]);
+    CHECK(Near(render::LocalLightScreenRadius(view, point),
+               scale * 1500.0 / point.position.Length()));
+}
+
+// caster 판정은 보수적이다: 구 안의 표본 점 하나라도 그림자 타일 볼륨 안이면 겹친다고 한다.
+TEST(ShadowSetup_CasterOverlapIsConservative) {
+    const ShadowSettings settings;
+    const render::RenderView view = PerspectiveView(Vec3d(0.0, 0.0, 0.0), 0.0);
+    CsmCascade cascades[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, Sun(), settings, cascades) == 4);
+    const ShadowViewSetup setups[] = {
+        render::MakeCascadeShadow(Sun(), 0, 0, 1, cascades[1], settings),
+        render::MakeSpotShadow(LocalLight(render::RenderLightKind::Spot), 1, 248, 1.0f, settings),
+        render::MakePointFaceShadow(LocalLight(render::RenderLightKind::Point), 2, 3, 248, 1.0f,
+                                    settings)};
+    uint32 seed = 12345;
+    const auto next = [&seed]() noexcept {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+    };
+    uint32 insideCount = 0;
+    for (const ShadowViewSetup& setup : setups) {
+        const double extent =
+            setup.kind == ShadowViewKind::Cascade ? setup.halfWidth * 1.5 : setup.farZ * 1.2;
+        for (uint32 sample = 0; sample < 2000; ++sample) {
+            const Vec3d center = setup.origin + setup.axisX * ((next() * 2.0 - 1.0) * extent) +
+                                 setup.axisY * ((next() * 2.0 - 1.0) * extent) +
+                                 setup.axisZ * ((next() * 2.0 - 1.0) * extent);
+            const double radius = next() * extent * 0.1;
+            bool anyInside = false;
+            for (uint32 probe = 0; probe < 16 && !anyInside; ++probe) {
+                const Vec3d offset((next() * 2.0 - 1.0), (next() * 2.0 - 1.0),
+                                   (next() * 2.0 - 1.0));
+                const Vec3d point =
+                    center + offset.NormalizedOr(Vec3d(1.0, 0.0, 0.0)) * (radius * next());
+                const Vector4<double> clip = render::ShadowClipOf(setup, point);
+                if (setup.kind == ShadowViewKind::Cascade) {
+                    // 광원 쪽(clip z < 0)은 caster 판정에서 무한하다.
+                    anyInside =
+                        math::Abs(clip.x) <= 1.0 && math::Abs(clip.y) <= 1.0 && clip.z <= 1.0;
+                } else {
+                    anyInside = clip.w > 0.0 && math::Abs(clip.x) <= clip.w &&
+                                math::Abs(clip.y) <= clip.w && clip.w <= setup.farZ;
+                }
+            }
+
+            if (anyInside) {
+                ++insideCount;
+                CHECK(render::ShadowCasterOverlaps(setup, center, radius));
+            }
+        }
+    }
+
+    CHECK(insideCount > 100);
+    // cascade는 광원 쪽으로 무한하다: 아주 먼 광원 쪽 caster도 겹친다(받는 쪽 너머는 아니다).
+    const ShadowViewSetup& cascade = setups[0];
+    CHECK(render::ShadowCasterOverlaps(cascade, cascade.origin - cascade.axisZ * 1.0e6, 10.0));
+    CHECK(!render::ShadowCasterOverlaps(
+        cascade, cascade.origin + cascade.axisZ * (cascade.depthRange + 100.0), 10.0));
+}
+
+// atlas: 겹침 없음·크기 안, 2의 거듭제곱 한 변, 넘치면 뒤(낮은 우선)부터 반씩 강등, 최소 아래면
+// 생략, point 면 여섯은 함께.
+TEST(ShadowSetup_AtlasPacking) {
+    const ShadowSettings settings;
+    const RenderLightDesc point = LocalLight(render::RenderLightKind::Point);
+    Array<ShadowViewSetup> views(Allocator_());
+    for (uint32 index = 0; index < 4; ++index) {
+        ShadowViewSetup cascade;
+        cascade.kind = ShadowViewKind::Cascade;
+        cascade.index = index;
+        cascade.tileResolution = 2048;
+        cascade.innerResolution = 2048 - 2 * render::ShadowBorder;
+        REQUIRE(views.TryPushBack(cascade));
+    }
+
+    for (uint32 face = 0; face < render::ShadowPointFaceCount; ++face) {
+        REQUIRE(views.TryPushBack(render::MakePointFaceShadow(
+            point, 7, face, 1024 - 2 * render::ShadowBorder, 1.0f, settings)));
+    }
+
+    auto packed = render::PackShadowAtlas(Allocator_(), views.View(), 8192, 32);
+    REQUIRE(packed);
+    CHECK(packed.Value().size == 8192 && packed.Value().demoted == 0 &&
+          packed.Value().dropped == 0);
+    for (usize left = 0; left < views.Size(); ++left) {
+        const ShadowViewSetup& a = views[left];
+        CHECK(a.placed && a.atlasX + a.tileResolution <= 8192 &&
+              a.atlasY + a.tileResolution <= 8192);
+        for (usize right = left + 1; right < views.Size(); ++right) {
+            const ShadowViewSetup& b = views[right];
+            const bool separate = a.atlasX + a.tileResolution <= b.atlasX ||
+                                  b.atlasX + b.tileResolution <= a.atlasX ||
+                                  a.atlasY + a.tileResolution <= b.atlasY ||
+                                  b.atlasY + b.tileResolution <= a.atlasY;
+            CHECK(separate);
+        }
+    }
+
+    // atlas 4096: CSM 넷(2048² × 4)이 이미 가득이라 point 면 여섯을 함께 최소까지 내리고, 그래도 안
+    // 되면 그다음 낮은 우선(CSM 마지막 단)을 내린다 — 생략은 모두 최소일 때만이다.
+    for (usize index = 4; index < views.Size(); ++index) {
+        views[index].tileResolution = 1024;
+        views[index].innerResolution = 1024 - 2 * render::ShadowBorder;
+    }
+
+    auto small = render::PackShadowAtlas(Allocator_(), views.View(), 4096, 32);
+    REQUIRE(small);
+    CHECK(small.Value().size == 4096 && small.Value().dropped == 0);
+    // 내린 그림자는 point 광원(면 여섯 — 하나로 센다)과 CSM 마지막 단이다.
+    CHECK(small.Value().demoted == 2);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(views[index].placed && views[index].tileResolution == 2048);
+    }
+
+    CHECK(views[3].placed && views[3].tileResolution == 1024);
+    for (usize index = 4; index < views.Size(); ++index) {
+        CHECK(views[index].placed && views[index].tileResolution == views[4].tileResolution &&
+              views[index].tileResolution < 1024);
+    }
+
+    // 넉넉하면 최소 크기(1024) atlas다.
+    Array<ShadowViewSetup> one(Allocator_());
+    REQUIRE(one.TryPushBack(
+        render::MakeSpotShadow(LocalLight(render::RenderLightKind::Spot), 0, 120, 1.0f, settings)));
+    auto minimal = render::PackShadowAtlas(Allocator_(), one.View(), 8192, 32);
+    REQUIRE(minimal);
+    CHECK(minimal.Value().size == render::ShadowAtlasMinSize && one[0].placed);
+}
+
+} // namespace shadow_setup_tests_file

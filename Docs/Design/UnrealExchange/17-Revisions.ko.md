@@ -58,3 +58,4 @@
 - 개정 56(2026-12-04): UX4b2 착수 세부(8.7절 14번) — 머티리얼 인스턴스 임포터, 사슬 끝 Material 닫힘 자리로 override 키 펼치기(공용 변환), static 위치, trait override 표, 물리 재질, 그 밖의 키 표. 레이어는 MS7a 뒤.
 - 개정 57(2026-12-04): UX4b2 리뷰 반영 — 자리 구분에 owner, UserSceneTextureOverrides·LightmassSettings(켜진 것만) 옮김, 코드가 읽는 구조의 모르는 멤버 경고, terrain 배열 경고, Substrate ColoredTransmittance 경고, FI owner 문구.
 - 개정 58(2026-12-04): UX6b를 b1(결과 3번·결과 태그)·b2(결과 2번)·b3(재임포트 결과 변화)로 나누고 UX6b1 착수 세부(8.9절 10번)를 정했다 — `Unsupported` 실패면 Surface 엔진 기본 머티리얼(`EngineDefaultSurfaceMaterialId`)의 MaterialSample 그래프, 다른 domain은 UXR15 남은 몫이라 실패.
+- 개정 59(2026-12-04): UX6b1 리뷰 반영 — 결과 3번 그래프도 검증 번역, 대체 대상 코드 목록 한정, 사유 경고를 먼저·Log 경고, 시험 보강.

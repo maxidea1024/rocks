@@ -1,7 +1,10 @@
 #include "LocalizationInternal.h"
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/BinnedAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/LocalizationLog.h>
 #include <Localization/TextAllocatorOverride.h>
+#include <Localization/TextMemory.h>
 
 namespace rocks::detail {
 
@@ -55,27 +58,51 @@ struct TextAllocatorStorage {
         auto* system = InitializeAt<SystemAllocator>(systemBytes);
         BinnedAllocatorConfig config;
         config.reserveBytes = TextReserveBytes;
-        auto* binned = InitializeAt<BinnedAllocator>(binnedBytes, *system, config);
+        binned = InitializeAt<BinnedAllocator>(binnedBytes, *system, config);
         facade = InitializeAt<FatalOnFailureAllocator>(facadeBytes, *binned);
     }
 
     alignas(SystemAllocator) unsigned char systemBytes[sizeof(SystemAllocator)];
     alignas(BinnedAllocator) unsigned char binnedBytes[sizeof(BinnedAllocator)];
     alignas(FatalOnFailureAllocator) unsigned char facadeBytes[sizeof(FatalOnFailureAllocator)];
+    BinnedAllocator* binned = nullptr;
     FatalOnFailureAllocator* facade = nullptr;
 };
 
+TextAllocatorStorage& Storage() noexcept {
+    static TextAllocatorStorage storage;
+    return storage;
+}
+
 thread_local constinit Allocator* textAllocatorOverride = nullptr;
 
+// 기본 문구 allocator에 살아 있는 보통 객체(intern 아닌 노드·catalog) 수다(4.8절 누수 확인).
+constinit platform::Atomic<uint64> liveTextObjects{0};
+
 } // namespace
+
+Allocator& DefaultTextAllocator() noexcept {
+    return *Storage().facade;
+}
 
 Allocator& CurrentTextAllocator() noexcept {
     if (textAllocatorOverride) {
         return *textAllocatorOverride;
     }
 
-    static TextAllocatorStorage storage;
-    return *storage.facade;
+    return DefaultTextAllocator();
+}
+
+void NoteTextObjectCreated(const Allocator& owner) noexcept {
+    if (&owner == &DefaultTextAllocator()) {
+        (void)liveTextObjects.FetchAdd<platform::MemoryOrder::Relaxed>(1);
+    }
+}
+
+void NoteTextObjectDestroyed(const Allocator& owner) noexcept {
+    if (&owner == &DefaultTextAllocator()) {
+        (void)liveTextObjects.FetchSub<platform::MemoryOrder::Relaxed>(1);
+    }
 }
 
 } // namespace rocks::detail
@@ -89,6 +116,29 @@ ScopedTextAllocatorOverride::ScopedTextAllocatorOverride(Allocator& allocator) n
 
 ScopedTextAllocatorOverride::~ScopedTextAllocatorOverride() noexcept {
     detail::textAllocatorOverride = previous_;
+}
+
+TextMemoryStats GetTextMemoryStats() noexcept {
+    TextMemoryStats stats;
+    stats.allocator = detail::Storage().binned->Stats();
+    stats.liveObjects = detail::liveTextObjects.Load<platform::MemoryOrder::Relaxed>();
+    stats.internedNodes = detail::InternedTextNodeCount();
+    stats.literalAddresses = detail::InternedLiteralAddressCount();
+    stats.literalAddressCapacity = detail::InternedLiteralAddressCapacity();
+    return stats;
+}
+
+bool ReportTextLeaks() noexcept {
+    const uint64 live = detail::liveTextObjects.Load<platform::MemoryOrder::Relaxed>();
+    if (live == 0) {
+        return true;
+    }
+
+    Log::Error(LogLocalization,
+               "{Count} Text objects (Text nodes or catalogs) are still alive; a Text or "
+               "CatalogSnapshot was not released",
+               live);
+    return false;
 }
 
 } // namespace rocks

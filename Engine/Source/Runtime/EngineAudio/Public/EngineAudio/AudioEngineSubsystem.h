@@ -28,6 +28,7 @@
 #include <EngineAudio/AudioPlayback.h>
 #include <EngineAudio/AudioRunTraits.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <SoundGraph/SoundGraphParameterValue.h>
 #include <SoundGraph/SoundGraphProgram.h>
 
 // 엔진에 오디오 장치를 붙이는 Subsystem이다(Docs/Design/AudioSystem 3.8·3.35절, UE FAudioDevice·
@@ -196,6 +197,29 @@ public:
     Result<void> SetBoolParameter(PlaybackHandle handle, StringView name, bool value) noexcept;
     Result<void> SetTimeParameter(PlaybackHandle handle, StringView name, double seconds) noexcept;
     Result<void> TriggerParameter(PlaybackHandle handle, StringView name) noexcept;
+
+    // Clip·String·배열 파라미터다(3.57.31절 — UE SetObjectParameter·SetStringParameter·
+    // Set*ArrayParameter). 값은 여기서 복사해 소유자(SoundGraphParameterValue)로 보내고, 제어 쪽이
+    // 재생이 끝날 때까지 쥔다(같은 내용은 다시 쓴다 — 재생마다 MaxGraphValueHolds를 넘으면 버리고
+    // Warning·graphParameterDropped). 이름·타입 규칙은 값 파라미터와 같다. clip은 null이면 clip
+    // 없음이고 상주 PCM이 있어야 한다(준비는 호출자 책임). 오류: 잘못된 handle·원소가
+    // MaxSoundGraphArray 초과·비유한 수 InvalidArgument, PCM이 없는 clip NotReady, 할당 실패.
+    Result<void> SetClipParameter(PlaybackHandle handle, StringView name,
+                                  const SoundClip* clip) noexcept;
+    Result<void> SetStringParameter(PlaybackHandle handle, StringView name,
+                                    StringView text) noexcept;
+    Result<void> SetFloatArrayParameter(PlaybackHandle handle, StringView name,
+                                        Span<const float> values) noexcept;
+    Result<void> SetIntArrayParameter(PlaybackHandle handle, StringView name,
+                                      Span<const int32> values) noexcept;
+    Result<void> SetBoolArrayParameter(PlaybackHandle handle, StringView name,
+                                       Span<const bool> values) noexcept;
+    Result<void> SetTimeArrayParameter(PlaybackHandle handle, StringView name,
+                                       Span<const double> seconds) noexcept;
+    Result<void> SetStringArrayParameter(PlaybackHandle handle, StringView name,
+                                         Span<const StringView> texts) noexcept;
+    Result<void> SetClipArrayParameter(PlaybackHandle handle, StringView name,
+                                       Span<const SoundClip* const> clips) noexcept;
 
     // SoundGraph 재생 교체다(3.57.10절). 도는 재생의 그래프를 sound의 그래프로 바꾸고 fadeSeconds
     // 동안 옛·새 인스턴스를 교차 페이드한다(같은 voice — 옛 꼬리가 끊기지 않는다, 0이면 바로). 값
@@ -734,9 +758,16 @@ private:
     void ReleaseReadyTickets(const AudioSceneId* scene) noexcept;
     GamePlayback* FindLive(PlaybackHandle handle) noexcept;
     // SoundGraph 파라미터 명령을 넣는다(이름 조회·타입 검사는 여기서 — 3.57.6절).
-    Result<void> SendGraphParameter(PlaybackHandle handle, StringView name,
-                                    soundgraph::SoundPinType type,
-                                    const soundgraph::SoundValue& value) noexcept;
+    Result<void>
+    SendGraphParameter(PlaybackHandle handle, StringView name, soundgraph::SoundPinType type,
+                       const soundgraph::SoundValue& value,
+                       SharedPtr<const soundgraph::SoundGraphParameterValue> holder = {}) noexcept;
+    // clip 에셋의 그래프 clip 값(PCM·cue 정보 — null은 clip 없음)이다. PCM이 없으면 NotReady.
+    Result<soundgraph::SoundGraphClip> GraphClipOf(const SoundClip* clip) noexcept;
+    // 소유자 값 파라미터다(만들기 실패는 그 오류).
+    Result<void>
+    SendGraphHolder(PlaybackHandle handle, StringView name,
+                    Result<SharedPtr<const soundgraph::SoundGraphParameterValue>> made) noexcept;
     const GamePlayback* FindLive(PlaybackHandle handle) const noexcept;
     void Deliver(const PlaybackEvent& event) noexcept;
     void FreeSlot(uint32 slot) noexcept;

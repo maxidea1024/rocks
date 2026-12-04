@@ -8,9 +8,11 @@ namespace rocks {
 namespace detail {
 struct TextNode;
 class TextResolver;
+class TextInterner;
 } // namespace detail
 
 class Text;
+class TextLiteral;
 
 // Text 하나가 받을 수 있는 원문 byte의 상한이다. FromValue·Format의 내부 한도이고, Localized는
 // TextCreateLimits로 더 좁힐 수 있다.
@@ -37,9 +39,9 @@ inline constexpr bool IsTextIntegerArgument =
 
 } // namespace detail
 
-// 서식 인자 값 하나다. Text·정수·실수를 받는다(Docs/Design/Localization 4.6절). Text는 Format
-// 호출 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자 그대로 넘긴다 — 문자열로 바꿔
-// 넘기면 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
+// 서식 인자 값 하나다. Text·코드 문구(TextLiteral)·정수·실수를 받는다(Docs/Design/Localization
+// 4.6절). Text·TextLiteral은 Format 호출 동안만 빌리고, Format이 이력 노드로 보존한다. 숫자는 숫자
+// 그대로 넘긴다 — 문자열로 바꿔 넘기면 언어를 바꿀 때 복수형·숫자 표기가 다시 계산되지 않는다.
 //
 // 사용 예:
 //   Text message = Text::Format(pattern, {{"Count", selection.Count()}, {"Name", name}});
@@ -47,6 +49,11 @@ class TextArgumentValue {
 public:
     TextArgumentValue(const Text& value) noexcept : kind_(Kind::Text), text_(&value) {
     }
+
+    // 코드 문구 인자다(Loc·Invariant — intern 노드를 공유한다). 리터럴의 키·원문 뷰를 값으로 담는다
+    // (Loc(...)은 언제나 임시 값이라 주소를 담으면 선언문이 끝날 때 허상이 된다). 정의는
+    // Localization/Loc.h에 있다.
+    TextArgumentValue(const TextLiteral& value) noexcept;
 
     template <typename Integer>
         requires detail::IsTextIntegerArgument<Integer>
@@ -68,6 +75,7 @@ public:
 private:
     enum class Kind : uint8 {
         Text,
+        Literal,
         SignedInteger,
         UnsignedInteger,
         Real
@@ -75,6 +83,9 @@ private:
 
     Kind kind_ = Kind::Text;
     const Text* text_ = nullptr;
+    // 코드 문구 인자의 키(Invariant이면 데이터가 null)와 원문이다(정적 저장소의 리터럴).
+    StringView literalKey_{};
+    StringView literalSource_{};
     int64 signed_ = 0;
     uint64 unsigned_ = 0;
     double real_ = 0.0;
@@ -209,6 +220,7 @@ private:
 
     detail::TextNode* node_ = nullptr;
     friend class detail::TextResolver;
+    friend class detail::TextInterner;
 };
 
 struct TextResolveDiagnostics {

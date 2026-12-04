@@ -558,6 +558,9 @@ internal static class EnumRules
 // enum 열거자 하나다. ToolName은 Name 지정자(C++ 이름과 같거나 없으면 "")다.
 internal sealed record EnumeratorModel(string Name, string ToolName, string DisplayName, long Value, bool Hidden)
 {
+    // 열거자 도움말이다(편집 메타데이터 — 생성 EnumEditorMeta::enumeratorHelp, descriptor에는 싣지 않는다: enum 스키마는 선언 모듈만 낸다).
+    public string Help { get; init; } = "";
+
     public string EffectiveToolName => ToolName.Length != 0 ? ToolName : Name;
 }
 
@@ -1007,6 +1010,10 @@ internal sealed record SubobjectModel(string Id, string Field, string ToolName, 
 internal sealed record SchemaModel(IReadOnlyDictionary<string, ClassModel> Classes, IReadOnlyList<ClassModel> Ordered,
     IReadOnlyDictionary<string, ClassModel> Imported)
 {
+    // name의 리플렉션 타입(이 모듈 또는 import)이다. 없으면 null이다.
+    public ClassModel? TryFind(string name) =>
+        Classes.TryGetValue(name, out ClassModel? own) ? own : Imported.GetValueOrDefault(name);
+
     public ClassModel Find(string name) =>
         Classes.TryGetValue(name, out ClassModel? own) ? own : Imported[name];
 }
