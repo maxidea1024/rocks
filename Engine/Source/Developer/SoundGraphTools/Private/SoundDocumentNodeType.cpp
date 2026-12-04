@@ -111,6 +111,15 @@ constexpr SoundDocumentNodeType ArrayRandomType(StringView type, SoundPinType ar
     return result;
 }
 
+// Super Oscillator 노드다(설정 ints[0] voice 수·ints[1] 모양은 속성, ints[2] stereo).
+constexpr SoundDocumentNodeType SuperOscillatorType(StringView type, int32 stereo,
+                                                    StringView displayName) noexcept {
+    SoundDocumentNodeType result = RuntimeType(
+        type, "Sound.SuperOscillator", DocumentSettings3(3, 0, stereo), displayName, "Generators");
+    result.properties = SoundDocumentProperties::SuperOscillator;
+    return result;
+}
+
 // Delay 노드다(설정 ints[0] = Delay Time 타입, floats[0] = 속성의 최대 지연).
 constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType,
                                           StringView displayName) noexcept {
@@ -909,6 +918,11 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "Perlin Noise (Audio, Clock)", CategoryGenerators),
     RuntimeType("Sound.EnvelopeFollower", "Sound.EnvelopeFollower", NoSettings, "Envelope Follower",
                 CategoryEnvelopes),
+    // f6a3 Super Oscillator·Additive Synth(3.57.38절)
+    SuperOscillatorType("Sound.SuperOscillator.Mono", 0, "Super Oscillator (Mono)"),
+    SuperOscillatorType("Sound.SuperOscillator.Stereo", 1, "Super Oscillator (Stereo)"),
+    RuntimeType("Sound.AdditiveSynth", "Sound.AdditiveSynth", NoSettings, "Additive Synth",
+                CategoryGenerators),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

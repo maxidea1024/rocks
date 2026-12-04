@@ -72,7 +72,9 @@ enum class SoundDocumentProperties : uint8 {
     // SoundDelayProperties.maxDelayTime → settings.floats[0].
     Delay,
     // SoundArrayRandomProperties.sharedStateBehavior → settings.ints[1](3.57.32절).
-    ArrayRandom
+    ArrayRandom,
+    // SoundSuperOscillatorProperties voices·waveshape → settings.ints[0]·ints[1](3.57.38절).
+    SuperOscillator
 };
 
 // 문서 노드 종류 하나다. 문자열은 정적 data다.

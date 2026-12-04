@@ -79,5 +79,8 @@ extern const SoundNodeType NoiseNode;
 extern const SoundNodeType LfNoiseNode;
 extern const SoundNodeType PerlinNoiseNode;
 extern const SoundNodeType EnvelopeFollowerNode;
+// f6a3 Super Oscillator·Additive Synth(3.57.38절).
+extern const SoundNodeType SuperOscillatorNode;
+extern const SoundNodeType AdditiveSynthNode;
 
 } // namespace rocks::soundgraph::nodes
