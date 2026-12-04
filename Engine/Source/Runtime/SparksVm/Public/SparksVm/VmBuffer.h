@@ -88,6 +88,15 @@ inline const VmBuffer* VmStructChildAt(const VmBuffer* buffer, uint32 index) noe
     return reinterpret_cast<const VmBuffer*>(static_cast<usize>(bits));
 }
 
+// 컨테이너 버퍼(Array·Map·Set)의 원소 index slot이다(key slot 뒤 값 slot — LC5b2, 원소 수는
+// count, 배치는 valueBank·valueSlots·keyBank·keySlots). 전제: kind가 컨테이너이고 index < count —
+// 호출자(host의 모양 대조 — ScriptRuntime 12절 EI2f6)가 확인한다. Buf slot은 원소 버퍼 참조
+// 비트다(빌려 읽는다).
+inline const uint64* VmContainerElement(const VmBuffer* buffer, uint32 index) noexcept {
+    return reinterpret_cast<const uint64*>(buffer->Bytes()) +
+           uint64(index) * (uint32(buffer->keySlots) + buffer->valueSlots);
+}
+
 // 문자열 버퍼의 내용이다(null이면 빈 view). 버퍼가 살아 있는 동안 유효하다.
 inline StringView VmStringOf(const VmBuffer* buffer) noexcept {
     return buffer == nullptr ? StringView() : StringView(buffer->Bytes(), buffer->count);

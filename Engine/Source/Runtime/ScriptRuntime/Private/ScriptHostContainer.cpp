@@ -1,0 +1,661 @@
+#include <ScriptRuntime/ScriptHost.h>
+
+#include "ScriptMath.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PathKey.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
+#include <SparksVm/Opcode.h>
+#include <SparksVm/Vm.h>
+
+// ScriptHost의 컨테이너 필드(Array·Map·Set) 읽기·쓰기다(Docs/Design/ScriptRuntime.ko.md 12절
+// EI2f6a): 원소마다 경로로 읽어 VM 컨테이너(NewContainer)를 만들고, 쓰기는 상자 안에서 Clear 뒤
+// 원소마다 넣는다(CommitAggregate — setter 한 번 또는 자리 교환·통지 한 번).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogScriptHostContainer{"ScriptHost"};
+
+constexpr uint8 ContainerScalarBank = 0;
+constexpr uint8 ContainerRefBank = 1;
+constexpr uint8 ContainerBufBank = 2;
+
+// 원소·키·값 하나의 VM 모양 종류다(struct 멤버와 같은 규칙 — 원소에는 `?`가 없다).
+enum class ElementKind : uint8 {
+    None,
+    Scalar,
+    Soft,
+    Math,
+    Weak,
+    String,
+    Struct
+};
+
+ElementKind ElementKindOf(const ValueType& type) noexcept {
+    switch (type.kind) {
+    case ValueKind::Bool:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+    case ValueKind::Enum:
+        return ElementKind::Scalar;
+    case ValueKind::SoftObjectReference:
+        return ElementKind::Soft;
+    case ValueKind::WeakObjectReference:
+        return ElementKind::Weak;
+    case ValueKind::Utf8String:
+        return ElementKind::String;
+    case ValueKind::Struct:
+        return script_math::FindMathMirror(type.type) != nullptr ? ElementKind::Math
+                                                                 : ElementKind::Struct;
+    default:
+        return ElementKind::None;
+    }
+}
+
+// 원소 모양의 VM bank·slot 수다(Soft 원소는 AssetLo·AssetHi 2 — `zs2`).
+void ElementShape(const ValueType& type, uint8& bank, uint8& slots) noexcept {
+    switch (ElementKindOf(type)) {
+    case ElementKind::Scalar:
+        bank = ContainerScalarBank;
+        slots = 1;
+        return;
+    case ElementKind::Soft:
+        bank = ContainerScalarBank;
+        slots = 2;
+        return;
+    case ElementKind::Math:
+        bank = ContainerScalarBank;
+        slots = script_math::FindMathMirror(type.type)->slots;
+        return;
+    case ElementKind::Weak:
+        bank = ContainerRefBank;
+        slots = 1;
+        return;
+    default:
+        bank = ContainerBufBank;
+        slots = 1;
+        return;
+    }
+}
+
+sparks::VmBufferKind ContainerKindOf(ValueKind kind) noexcept {
+    return kind == ValueKind::Map   ? sparks::VmBufferKind::Map
+           : kind == ValueKind::Set ? sparks::VmBufferKind::Set
+                                    : sparks::VmBufferKind::Array;
+}
+
+// key(Map 키·Set 원소 FieldValue)의 경로 키 wire다(wire는 경로를 쓰는 동안 살아 있어야 한다).
+Result<void> KeyWire(const FieldValue& key, Array<uint8>& wire) noexcept {
+    PathKeyValue value;
+    value.kind = key.kind;
+    value.boolean = key.boolean;
+    value.unsignedInteger = key.unsignedInteger;
+    value.signedInteger = key.signedInteger;
+    value.guid = key.guid;
+    value.text = key.string.View();
+    return AppendPathKey(value, wire);
+}
+
+uint64 BufferBits(const sparks::VmBuffer* buffer) noexcept {
+    return static_cast<uint64>(reinterpret_cast<usize>(buffer));
+}
+
+const sparks::VmBuffer* BufferOf(uint64 bits) noexcept {
+    return reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(bits));
+}
+
+} // namespace
+
+Result<void> ScriptHost::ReadElement(sparks::VmExecution& execution, const PathTarget& target,
+                                     PropertyPath path, const ValueType& type, uint32 layout,
+                                     uint64* slots, Array<sparks::VmBuffer*>& children) noexcept {
+    const ElementKind kind = ElementKindOf(type);
+    if (kind == ElementKind::Struct) {
+        // struct 원소는 그림으로 읽는다(접두는 배열 원소 단계 — Map 값 struct는 묶기에서 거부한다).
+        if (!path.keys.IsEmpty() || path.steps.Size() >= MaxPropertyPathSteps) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        for (usize index = 0; index < path.steps.Size(); ++index) {
+            steps[index] = path.steps[index];
+        }
+
+        const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                               imageStrings_.Size()};
+        auto image = BuildImage(target, steps, path.steps.Size(), layout);
+        if (!image) {
+            TruncateImages(sizes);
+            return Result<void>::Failure(image.Error());
+        }
+
+        auto made = MaterializeImage(execution, image.Value());
+        TruncateImages(sizes);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto pushed = children.TryPushBack(made.Value()); !pushed) {
+            execution.Release(made.Value());
+            return pushed;
+        }
+
+        slots[0] = BufferBits(made.Value());
+        return Result<void>::Success();
+    }
+
+    if (kind == ElementKind::Math) {
+        const script_math::MathMirror& mirror = *script_math::FindMathMirror(type.type);
+        auto ids = MathLeafIds(mirror);
+        if (!ids) {
+            return Result<void>::Failure(ids.Error());
+        }
+
+        if (path.steps.Size() + script_math::MaxLeafDepth > MaxPropertyPathSteps) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        double values[script_math::MaxMathSlots] = {};
+        PathStep steps[MaxPropertyPathSteps];
+        for (usize index = 0; index < path.steps.Size(); ++index) {
+            steps[index] = path.steps[index];
+        }
+
+        for (uint32 leaf = 0; leaf < mirror.slots; ++leaf) {
+            const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
+            usize count = path.steps.Size();
+            steps[count++] = PathStep{entry[0]};
+            if (!(entry[1] == Guid{})) {
+                steps[count++] = PathStep{entry[1]};
+            }
+
+            FieldValue value(*allocator_);
+            if (auto read =
+                    PathRead(*registry_, access_, target,
+                             PropertyPath{Span<const PathStep>(steps, count), path.keys}, value);
+                !read) {
+                return read;
+            }
+
+            values[leaf] = value.kind == ValueKind::Float32 ? value.float32 : value.float64;
+        }
+
+        return script_math::SlotsFromValues(mirror, values, slots)
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    FieldValue value(*allocator_);
+    if (auto read = PathRead(*registry_, access_, target, path, value); !read) {
+        return read;
+    }
+
+    switch (kind) {
+    case ElementKind::Scalar: {
+        uint64 scalar[MaxValueSlots] = {};
+        if (!ScalarsOf(type, value, scalar)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        slots[0] = scalar[0];
+        return Result<void>::Success();
+    }
+    case ElementKind::Soft:
+        // 원소 `Soft<T>`에는 없음이 없고 에셋 단위다(12절 EI2f3·f6 — null·경로 있는 값은 계약
+        // 위반).
+        if (value.guid == Guid{} || value.string.ByteCount() != 0) {
+            Log::Error(LogScriptHostContainer,
+                       "An engine soft reference element is null or has an object path; a Sparks "
+                       "Soft element cannot hold it");
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        AssetSlots(value.guid, slots[0], slots[1]);
+        return Result<void>::Success();
+    case ElementKind::Weak: {
+        auto encoded = ToVm(value.reference);
+        if (!encoded) {
+            return Result<void>::Failure(encoded.Error());
+        }
+
+        slots[0] = encoded.Value();
+        return Result<void>::Success();
+    }
+    case ElementKind::String: {
+        auto made = execution.NewString(value.string.View());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto pushed = children.TryPushBack(made.Value()); !pushed) {
+            execution.Release(made.Value());
+            return pushed;
+        }
+
+        slots[0] = BufferBits(made.Value());
+        return Result<void>::Success();
+    }
+    default:
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+}
+
+Result<void> ScriptHost::WriteElement(const PathTarget& target, PropertyPath path,
+                                      const ValueType& type, uint32 layout,
+                                      const uint64* slots) noexcept {
+    const ElementKind kind = ElementKindOf(type);
+    if (kind == ElementKind::Struct) {
+        if (!path.keys.IsEmpty() || path.steps.Size() >= MaxPropertyPathSteps) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        for (usize index = 0; index < path.steps.Size(); ++index) {
+            steps[index] = path.steps[index];
+        }
+
+        return WriteStructMembers(target, steps, path.steps.Size(), layout, *BufferOf(slots[0]));
+    }
+
+    if (kind == ElementKind::Math) {
+        const script_math::MathMirror& mirror = *script_math::FindMathMirror(type.type);
+        auto ids = MathLeafIds(mirror);
+        if (!ids) {
+            return Result<void>::Failure(ids.Error());
+        }
+
+        double values[script_math::MaxMathSlots] = {};
+        if (!script_math::ValuesFromSlots(mirror, slots, values)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (path.steps.Size() + script_math::MaxLeafDepth > MaxPropertyPathSteps) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        for (usize index = 0; index < path.steps.Size(); ++index) {
+            steps[index] = path.steps[index];
+        }
+
+        for (uint32 leaf = 0; leaf < mirror.slots; ++leaf) {
+            const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
+            usize count = path.steps.Size();
+            steps[count++] = PathStep{entry[0]};
+            if (!(entry[1] == Guid{})) {
+                steps[count++] = PathStep{entry[1]};
+            }
+
+            FieldValue component(*allocator_);
+            if (mirror.narrow) {
+                component.kind = ValueKind::Float32;
+                component.float32 = static_cast<float>(values[leaf]);
+            } else {
+                component.kind = ValueKind::Float64;
+                component.float64 = values[leaf];
+            }
+
+            if (auto written = PathWrite(
+                    *registry_, access_, target,
+                    PropertyPath{Span<const PathStep>(steps, count), path.keys}, component);
+                !written) {
+                return written;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    FieldValue value(*allocator_);
+    if (auto made = ElementValue(type, slots, value); !made) {
+        return made;
+    }
+
+    return PathWrite(*registry_, access_, target, path, value);
+}
+
+Result<void> ScriptHost::ElementValue(const ValueType& type, const uint64* slots,
+                                      FieldValue& out) noexcept {
+    out.kind = type.kind;
+    out.type = type.type;
+    switch (ElementKindOf(type)) {
+    case ElementKind::Scalar:
+        return FromScalars(type, slots, out) ? Result<void>::Success()
+                                             : Result<void>::Failure(ErrorCode::TypeMismatch);
+    case ElementKind::Soft:
+        out.guid = AssetOfSlots(slots[0], slots[1]);
+        out.string.Clear();
+        if (out.guid == Guid{}) {
+            Log::Error(LogScriptHostContainer,
+                       "Script Soft element without an asset is not a value the VM makes");
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        return Result<void>::Success();
+    case ElementKind::Weak:
+        out.reference = slots[0] != 0 && IsAlive(slots[0]) ? FromVm(slots[0]) : ObjectHandle{};
+        return Result<void>::Success();
+    case ElementKind::String:
+        return out.string.TryAssign(sparks::VmStringOf(BufferOf(slots[0])));
+    default:
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+}
+
+sparks::VmFaultKind ScriptHost::GetContainerField(sparks::VmHostCall& call, const Binding& binding,
+                                                  ObjectHandle object) noexcept {
+    const PathStep top{binding.member};
+    const PropertyPath path{Span<const PathStep>(&top, 1)};
+    const bool map = binding.value.kind == ValueKind::Map;
+    const bool set = binding.value.kind == ValueKind::Set;
+    auto count = PathCount(*registry_, access_, object, path);
+    if (!count) {
+        return Fault(call, binding, "read the field", count.Error());
+    }
+
+    uint8 valueBank = 0;
+    uint8 valueSlots = 0;
+    uint8 keyBank = 0;
+    uint8 keySlots = 0;
+    ElementShape(binding.element, valueBank, valueSlots);
+    if (map) {
+        ElementShape(binding.key, keyBank, keySlots);
+    }
+
+    const usize stride = usize(valueSlots) + keySlots;
+    sparks::VmExecution& execution = call.Execution();
+    Array<uint64> elements(*allocator_);
+    Array<sparks::VmBuffer*> children(*allocator_);
+    const auto release = [&]() noexcept {
+        for (sparks::VmBuffer* child : children) {
+            execution.Release(child);
+        }
+    };
+    if (auto reserved = elements.TryResize(count.Value() * stride); !reserved) {
+        call.Fail(reserved.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    Result<void> read = Result<void>::Success();
+    if (!map && !set) {
+        for (usize index = 0; read && index < count.Value(); ++index) {
+            const PathStep step{binding.member, static_cast<uint32>(index), PathSelector::Index};
+            read = ReadElement(execution, object, PropertyPath{Span<const PathStep>(&step, 1)},
+                               binding.element, binding.structLayout,
+                               elements.Data() + index * stride, children);
+            if (!read) {
+                Log::Error(LogScriptHostContainer, "Engine field '{Member}' element {Index} failed",
+                           binding.name, index);
+            }
+        }
+    } else {
+        Array<FieldValue> keys(*allocator_);
+        read = PathReadKeys(*registry_, access_, object, path, keys);
+        // 같은 소유 스레드라 키 수는 원소 수와 같다(다르면 0 slot이 남아 중복 key가 된다 — 계약
+        // 위반).
+        if (read && keys.Size() != count.Value()) {
+            read = Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize index = 0; read && index < keys.Size() && index < count.Value(); ++index) {
+            uint64* slots = elements.Data() + index * stride;
+            // Set은 원소를 값 자리에 둔다(NewContainer — keySlots 0).
+            const ValueType& keyType = map ? binding.key : binding.element;
+            Array<uint8> wire(*allocator_);
+            if (auto made = KeyWire(keys[index], wire); !made) {
+                read = Result<void>::Failure(made.Error());
+                break;
+            }
+
+            const PathKey key{keys[index].kind, wire.View()};
+            const PathStep step{binding.member, 0, PathSelector::Key};
+            const PropertyPath keyed{Span<const PathStep>(&step, 1), Span<const PathKey>(&key, 1)};
+            // 키 slot: 값을 이미 읽었으므로 그 FieldValue에서 바꾼다.
+            if (ElementKindOf(keyType) == ElementKind::String) {
+                auto made = execution.NewString(keys[index].string.View());
+                if (!made) {
+                    read = Result<void>::Failure(made.Error());
+                    break;
+                }
+
+                if (auto pushed = children.TryPushBack(made.Value()); !pushed) {
+                    execution.Release(made.Value());
+                    read = Result<void>::Failure(pushed.Error());
+                    break;
+                }
+
+                slots[0] = BufferBits(made.Value());
+            } else if (ElementKindOf(keyType) == ElementKind::Soft) {
+                if (keys[index].guid == Guid{} || keys[index].string.ByteCount() != 0) {
+                    Log::Error(LogScriptHostContainer,
+                               "Engine field '{Member}' key {Index} is a soft reference that is "
+                               "null or has an object path; a Sparks Soft key cannot hold it",
+                               binding.name, index);
+                    read = Result<void>::Failure(ErrorCode::TypeMismatch);
+                    break;
+                }
+
+                AssetSlots(keys[index].guid, slots[0], slots[1]);
+            } else {
+                uint64 scalar[MaxValueSlots] = {};
+                if (!ScalarsOf(keyType, keys[index], scalar)) {
+                    read = Result<void>::Failure(ErrorCode::TypeMismatch);
+                    break;
+                }
+
+                slots[0] = scalar[0];
+            }
+
+            if (map) {
+                read = ReadElement(execution, object, keyed, binding.element, binding.structLayout,
+                                   slots + keySlots, children);
+            }
+        }
+    }
+
+    if (!read) {
+        release();
+        Log::Error(LogScriptHostContainer,
+                   "Engine container field '{Member}' could not be read into a script value "
+                   "({Error}); the element log above names the element",
+                   binding.name, ErrorCodeName(read.Error()));
+        if (read.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(read.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        return Fault(call, binding, "read the field", read.Error());
+    }
+
+    // Set은 원소를 값 자리에 둔다(NewContainer — keySlots 0). Buf 원소는 빌려 주므로 만든 것을
+    // 성공·실패와 무관하게 놓는다(NewStruct의 소유 이전과 반대).
+    const uint32 marker =
+        sparks::EncodeContainerMarker(valueBank, valueSlots, map ? keyBank : 0, map ? keySlots : 0);
+    auto made =
+        execution.NewContainer(ContainerKindOf(binding.value.kind), marker, elements.View());
+    release();
+    if (!made) {
+        if (made.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(made.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        return Fault(call, binding, "make the container value", made.Error());
+    }
+
+    return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                           : sparks::VmFaultKind::ContractViolation;
+}
+
+sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, const Binding& binding,
+                                                  ObjectHandle object) noexcept {
+    if (call.Buffers().Size() == 0) {
+        return Fault(call, binding, "read the script value window", ErrorCode::InvalidArgument);
+    }
+
+    // 모양 대조: null은 빈 컨테이너, 아니면 종류와 (원소가 있으면) 원소 배치가 같아야 한다.
+    const sparks::VmBuffer* value = call.Buffers()[0];
+    const bool map = binding.value.kind == ValueKind::Map;
+    uint8 valueBank = 0;
+    uint8 valueSlots = 0;
+    uint8 keyBank = 0;
+    uint8 keySlots = 0;
+    ElementShape(binding.element, valueBank, valueSlots);
+    if (map) {
+        ElementShape(binding.key, keyBank, keySlots);
+    }
+
+    // VM의 Set은 원소를 key 자리에 둔다(LC5b2 — NewContainer도 Set 표지의 값 자리를 key로 옮긴다).
+    const bool set = binding.value.kind == ValueKind::Set;
+    const bool layoutMatches = set ? value != nullptr && value->keyBank == valueBank &&
+                                         value->keySlots == valueSlots && value->valueSlots == 0
+                                   : value != nullptr && value->valueBank == valueBank &&
+                                         value->valueSlots == valueSlots &&
+                                         value->keyBank == (map ? keyBank : 0) &&
+                                         value->keySlots == (map ? keySlots : 0);
+    bool shaped = value == nullptr || (value->kind == ContainerKindOf(binding.value.kind) &&
+                                       (value->count == 0 || layoutMatches));
+    const uint32 count = value == nullptr ? 0 : value->count;
+    for (uint32 index = 0; shaped && index < count; ++index) {
+        const uint64* slots = sparks::VmContainerElement(value, index);
+        const ElementKind kinds[] = {map ? ElementKindOf(binding.key) : ElementKind::None,
+                                     ElementKindOf(binding.element)};
+        const uint64* places[] = {slots, slots + (map ? keySlots : 0)};
+        for (usize part = 0; shaped && part < 2; ++part) {
+            const sparks::VmBuffer* child = BufferOf(places[part][0]);
+            if (kinds[part] == ElementKind::String) {
+                shaped = child == nullptr || child->kind == sparks::VmBufferKind::String;
+            } else if (kinds[part] == ElementKind::Struct) {
+                shaped = StructShapeMatches(child, binding.structLayout);
+            }
+        }
+    }
+
+    if (!shaped) {
+        return Fault(call, binding, "convert a script container value", ErrorCode::TypeMismatch);
+    }
+
+    // 원소 수가 필드 상한을 넘으면 상자를 분리하기 전에 거부한다(B33 경고·값 유지 — 엔진의 데이터
+    // 상한, 12절 EI2f6).
+    if (binding.maxElements != 0 && count > binding.maxElements) {
+        Log::Warning(LogScriptHostContainer,
+                     "Script assignment to engine field '{Member}' has {Count} elements, over its "
+                     "limit {Limit}; the field keeps its value",
+                     binding.name, count, binding.maxElements);
+        return sparks::VmFaultKind::None;
+    }
+
+    auto kind = FieldWriteKind(object, binding.member);
+    if (!kind) {
+        return Fault(call, binding, "write the field", kind.Error());
+    }
+
+    // 빈 컨테이너(null)도 넣는다 — Clear만 한다.
+    AggregateSource source;
+    source.containerWrite = true;
+    source.container = value;
+    return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+}
+
+Result<void> ScriptHost::FillContainer(const PathTarget& box, const Binding& binding,
+                                       const sparks::VmBuffer* value) noexcept {
+    const PathStep top{binding.member};
+    if (auto cleared =
+            PathClear(*registry_, access_, box, PropertyPath{Span<const PathStep>(&top, 1)});
+        !cleared) {
+        return cleared;
+    }
+
+    const bool map = binding.value.kind == ValueKind::Map;
+    const bool set = binding.value.kind == ValueKind::Set;
+    uint8 keyBank = 0;
+    uint8 keySlots = 0;
+    if (map) {
+        ElementShape(binding.key, keyBank, keySlots);
+    }
+
+    const uint32 count = value == nullptr ? 0 : value->count;
+    for (uint32 index = 0; index < count; ++index) {
+        const uint64* slots = sparks::VmContainerElement(value, index);
+        if (!map && !set) {
+            const PathStep step{binding.member, index, PathSelector::Index};
+            const PropertyPath path{Span<const PathStep>(&step, 1)};
+            const ElementKind kind = ElementKindOf(binding.element);
+            if (kind == ElementKind::Struct || kind == ElementKind::Math) {
+                // aggregate 원소는 기본 원소를 넣은 뒤 멤버를 쓴다(숨은·ReadOnly 멤버는 기본값).
+                if (auto inserted = PathInsertElement(*registry_, access_, box, path, nullptr);
+                    !inserted) {
+                    return inserted;
+                }
+
+                if (auto written =
+                        WriteElement(box, path, binding.element, binding.structLayout, slots);
+                    !written) {
+                    return written;
+                }
+
+                continue;
+            }
+
+            FieldValue element(*allocator_);
+            if (auto made = ElementValue(binding.element, slots, element); !made) {
+                return made;
+            }
+
+            if (auto inserted = PathInsertElement(*registry_, access_, box, path, &element);
+                !inserted) {
+                return inserted;
+            }
+
+            continue;
+        }
+
+        // Map 키·Set 원소: 경로 키로 넣는다(Set은 원소가 값 자리).
+        FieldValue key(*allocator_);
+        if (auto made = ElementValue(map ? binding.key : binding.element, slots, key); !made) {
+            return made;
+        }
+
+        Array<uint8> wire(*allocator_);
+        if (auto made = KeyWire(key, wire); !made) {
+            return made;
+        }
+
+        const PathKey pathKey{key.kind, wire.View()};
+        const PathStep step{binding.member, 0, PathSelector::Key};
+        const PropertyPath keyed{Span<const PathStep>(&step, 1), Span<const PathKey>(&pathKey, 1)};
+        // Set 원소와 aggregate 값(수학 미러)의 Map 항목은 키를 넣는다. 단일 값 Map 항목은 경로
+        // 쓰기가 넣기·교체를 함께 한다(PropertyPath.h — Sparks `m[k] = v`).
+        const bool aggregateValue = map && ElementKindOf(binding.element) == ElementKind::Math;
+        if (!map || aggregateValue) {
+            if (auto inserted = PathInsertKey(*registry_, access_, box, keyed); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        if (map) {
+            if (auto written = WriteElement(box, keyed, binding.element, binding.structLayout,
+                                            slots + keySlots);
+                !written) {
+                return written;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks
