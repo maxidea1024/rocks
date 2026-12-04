@@ -13,6 +13,8 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogAudioSoundGraph{"AudioSoundGraph"};
+// 재생 하나가 쥘 수 있는 Clip·String·배열 파라미터 값 수다(3.57.31절).
+inline constexpr usize MaxGraphValueHolds = 256;
 
 } // namespace
 
@@ -74,9 +76,21 @@ void AudioDeviceContext::ApplySetGraphParameter(const ControlCommand& command) n
     }
 
     value->value = command.graphValue;
+    value->holder = command.graphHolder;
     value->hasValue = true;
     if (instance != nullptr) {
-        (void)instance->SetValue(command.graphInput, command.graphValue);
+        if (value->holder) {
+            SharedPtr<const soundgraph::SoundGraphParameterValue> held =
+                HoldGraphValue(*record, value->holder);
+            if (!held) {
+                return;
+            }
+
+            value->value = held->Value();
+            value->holder = Move(held);
+        }
+
+        (void)instance->SetValue(command.graphInput, value->value);
     }
 }
 
@@ -102,6 +116,14 @@ void AudioDeviceContext::ApplyGraphStart(Record& record) noexcept {
         }
 
         for (GraphCachedValue& value : cache.values) {
+            if (value.hasValue && value.holder) {
+                SharedPtr<const soundgraph::SoundGraphParameterValue> held =
+                    HoldGraphValue(record, value.holder);
+                value.hasValue = static_cast<bool>(held);
+                value.value = held ? held->Value() : value.value;
+                value.holder = Move(held);
+            }
+
             if (value.hasValue) {
                 (void)instance->SetValue(value.input, value.value);
             }
@@ -110,6 +132,50 @@ void AudioDeviceContext::ApplyGraphStart(Record& record) noexcept {
                 (void)instance->Trigger(value.input);
             }
         }
+    }
+}
+
+SharedPtr<const soundgraph::SoundGraphParameterValue> AudioDeviceContext::HoldGraphValue(
+    Record& record, const SharedPtr<const soundgraph::SoundGraphParameterValue>& holder) noexcept {
+    usize held = 0;
+    for (const GraphValueHold& hold : graphValueHolds_) {
+        if (hold.clip != record.clip) {
+            continue;
+        }
+
+        if (hold.value.Get() == holder.Get() || hold.value->SameContent(*holder)) {
+            return hold.value;
+        }
+
+        ++held;
+    }
+
+    if (held >= MaxGraphValueHolds ||
+        !graphValueHolds_.TryPushBack(GraphValueHold{record.clip, holder})) {
+        ++stats_.graphParameterDropped;
+        if (!record.graphHoldWarned) {
+            record.graphHoldWarned = true;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph playback holds too many clip, string or array parameter "
+                         "values ({Count}); the new value is dropped",
+                         held);
+        }
+
+        return SharedPtr<const soundgraph::SoundGraphParameterValue>();
+    }
+
+    return holder;
+}
+
+void AudioDeviceContext::ReleaseGraphValueHolds(uint32 clip) noexcept {
+    usize index = 0;
+    while (index < graphValueHolds_.Size()) {
+        if (graphValueHolds_[index].clip == clip) {
+            (void)graphValueHolds_.TryRemoveAt(index);
+            continue;
+        }
+
+        ++index;
     }
 }
 

@@ -85,6 +85,9 @@ struct AudioControlStats {
     // SoundGraph 파라미터 중 그래프 재생이 아니거나 이름이 없거나 타입이 다른 것(누계 — 3.57.6절,
     // UE도 무시)이다.
     uint64 graphParameterUnknown = 0;
+    // Clip·String·배열 파라미터 값 중 재생마다 쥘 수 있는 수(MaxGraphValueHolds)를 넘어 버린
+    // 것(누계 — 3.57.31절)이다.
+    uint64 graphParameterDropped = 0;
     // SoundGraph(3.57.13절): voice가 있는 그래프 재생·인스턴스 수·인스턴스 arena byte(현재값), 살아
     // 있는 인스턴스의 블록 평균·최대 실행 시간(µs), 블록 예산으로 멈춘 재생 수(누계)다.
     uint32 graphVoices = 0;
