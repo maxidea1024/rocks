@@ -16,6 +16,9 @@ namespace {
 
 inline constexpr LogCategory LogAudioStreamClips{"AudioStreamClips"};
 inline constexpr LogCategory LogAudioDevice{"AudioDevice"};
+// 블록 예산 계산(초 × % → ns)과 µs 환산이다.
+inline constexpr double GraphBudgetNanosecondsPerPercentSecond = 1.0e7;
+inline constexpr double GraphNanosecondsPerMicrosecond = 1.0e3;
 
 // CollectFinished 한 번에 받는 terminal 수다(다 받을 때까지 반복한다).
 constexpr usize TerminalBatch = 64;
@@ -152,6 +155,12 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     const uint64 now = mixer_.CompletedMixFrame();
     minDistanceDelta_ = batch.concurrencyMinDistanceDelta;
     virtual_ = batch.virtualization;
+    graph_ = batch.graph;
+    // seed 흐름은 audio.graph.seed가 바뀌면 그 값에서 다시 시작한다(3.57.5절).
+    if (graph_.seed != graphSeedBase_) {
+        graphSeedBase_ = graph_.seed;
+        graphSeedCounter_ = graph_.seed;
+    }
     focus_ = batch.focus;
     focusInitializeOnFirstUpdate_ = batch.focusInitializeOnFirstUpdate;
     occlusion_ = batch.occlusion;
@@ -613,7 +622,33 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
                                          record.sound.Get()->generator
                                      ? 1u
                                      : 0u;
+        stats.graphVoices +=
+            record.state != RecordState::Inactive && record.graphInstance != nullptr ? 1u : 0u;
     }
+
+    // SoundGraph 인스턴스(생성기 clip 칸 — 3.57.13절).
+    uint64 graphBlocks = 0;
+    uint64 graphNanoseconds = 0;
+    uint64 graphMaxNanoseconds = 0;
+    for (const ClipEntry& entry : clips_) {
+        if (!entry.registered || entry.graphGenerator == nullptr) {
+            continue;
+        }
+
+        ++stats.graphInstances;
+        stats.graphInstanceBytes += entry.graph->ArenaBytes();
+        graphBlocks += entry.graphGenerator->RenderedBlocks();
+        graphNanoseconds += entry.graphGenerator->BlockNanoseconds();
+        const uint64 peak = entry.graphGenerator->MaxBlockNanoseconds();
+        graphMaxNanoseconds = peak > graphMaxNanoseconds ? peak : graphMaxNanoseconds;
+    }
+
+    stats.graphBlockMicroseconds = graphBlocks != 0 ? static_cast<double>(graphNanoseconds) /
+                                                          static_cast<double>(graphBlocks) /
+                                                          GraphNanosecondsPerMicrosecond
+                                                    : 0.0;
+    stats.graphBlockMaxMicroseconds =
+        static_cast<double>(graphMaxNanoseconds) / GraphNanosecondsPerMicrosecond;
 
     stats.signalBusDropped = signalBusDropped_;
     stats.signalBusChannelMismatches = signalBusChannelMismatches_;
@@ -1336,6 +1371,19 @@ void AudioDeviceContext::ReclaimClips() noexcept {
             if (entry.registered && entry.users == 0) {
                 auto released = mixer_.UnregisterGenerator(entry.id);
                 if (released) {
+                    // 블록 예산으로 멈춘 그래프다(3.57.8절 — AudioRT 인라인 실행이 장치 xrun을 내지
+                    // 않게).
+                    if (entry.graphGenerator != nullptr && entry.graphGenerator->BudgetStopped()) {
+                        ++stats_.graphBudgetStops;
+                        Log::Error(
+                            LogAudioDevice,
+                            "Sound graph playback stopped: {Blocks} blocks in a row over the "
+                            "{Percent}% block budget (max block {Micros} us)",
+                            graph_.budgetBlocks, graph_.budgetPercent,
+                            static_cast<double>(entry.graphGenerator->MaxBlockNanoseconds()) /
+                                GraphNanosecondsPerMicrosecond);
+                    }
+
                     entry = ClipEntry{};
                 } else if (released.Error() != ErrorCode::Busy) {
                     Log::Error(LogAudioDevice, "Generator clip release failed ({Error})",
@@ -1550,6 +1598,13 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         }
 
         soundgraph::SoundGraphInstance* instance = &created.Value()->Instance();
+        soundgraph::SoundGraphGenerator* generator = created.Value().Get();
+        // 블록 예산(3.57.8절): 블록 기간(B / mix rate)의 audio.graph.budgetpercent %다.
+        const double blockSeconds = static_cast<double>(soundgraph::SoundGraphBlockFrames) /
+                                    static_cast<double>(environment.mixRate);
+        generator->SetBudget(static_cast<uint64>(blockSeconds * graph_.budgetPercent *
+                                                 GraphBudgetNanosecondsPerPercentSecond),
+                             graph_.budgetBlocks);
         auto registered = mixer_.RegisterGenerator(
             UniquePtr<audio::AudioGenerator>(Move(created.Value())), allocator_);
         if (!registered) {
@@ -1563,6 +1618,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         entry.registered = true;
         entry.generator = true;
         entry.graph = instance;
+        entry.graphGenerator = generator;
         return Acquired::Success(static_cast<uint32>(freeEntry));
     }
 

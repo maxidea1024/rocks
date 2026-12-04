@@ -1,6 +1,8 @@
 #include "AudioEngineTestSupport.h"
 
 #include <AudioAssets/SoundPcm.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <EngineAudio/AudioEngineSettings.h>
 #include <Core/Math/MathUtility.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <SoundGraph/SoundGraphProgram.h>
@@ -26,6 +28,9 @@ constexpr float SecondLevel = 0.75f;
 constexpr uint32 GraphClipSeconds = 4;
 // Gain은 블록 ramp라 값이 바뀐 뒤 몇 블록 지나 잰다.
 constexpr uint32 SettleFrames = 8;
+// loop 그래프 감쇠의 내부 반경과 가청 거리 밖 위치(cm — 기본 falloff 3600)다.
+constexpr float GraphInnerRadius = 400.0f;
+constexpr double GraphFarDistance = 60000.0;
 
 bool GraphNear(float actual, float expected) noexcept {
     return math::Abs(actual - expected) <= GraphLevelTolerance;
@@ -41,7 +46,10 @@ float GraphPeak(AudioEngine& fixture) noexcept {
 }
 
 // OnPlay → Clip Player(1.0 상수 clip) → Gain(파라미터 Level) → mono 출력인 재생 원본이다.
-SoundSourceRef LevelGraphSound(Allocator& allocator) noexcept {
+// looping이면 loop 그래프(가상화 대상 — 감쇠 1인 넓은 내부 반경의 비공간 감쇠)다.
+SoundSourceRef
+LevelGraphSound(Allocator& allocator, bool looping = false,
+                SoundVirtualizationMode mode = SoundVirtualizationMode::Restart) noexcept {
     const uint32 frames = TestRate * GraphClipSeconds;
     auto pcm = SoundPcm::TryAllocate(allocator, 1, frames, TestRate);
     if (!pcm) {
@@ -87,6 +95,15 @@ SoundSourceRef LevelGraphSound(Allocator& allocator) noexcept {
 
     SoundPlayable playable;
     playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    playable.looping = looping;
+    playable.virtualizationMode = mode;
+    if (looping) {
+        SoundAttenuation attenuation;
+        attenuation.spatialize = false;
+        attenuation.shapeExtents.x = GraphInnerRadius;
+        playable.attenuation = attenuation;
+    }
+
     auto sound = SoundSourceRef::TryCreate(allocator, playable);
     return sound ? sound.Value() : SoundSourceRef{};
 }
@@ -136,6 +153,83 @@ TEST(EngineAudio_SoundGraphStartTime) {
     REQUIRE(played);
     REQUIRE(fixture.Frames(SettleFrames));
     CHECK(GraphNear(GraphPeak(fixture), DefaultLevel * GraphDirectGain));
+}
+
+// loop 그래프(oneShot 거짓): 가청 거리 밖이면 voice 없이 가상으로 시작하고(인스턴스 없음), 가상
+// 동안 낸 값은 캐시에 남아 실현 때 적용된다(Restart — OnPlay부터). SeekRestart loop 그래프는 원본
+// 검사가 거부한다.
+TEST(EngineAudio_SoundGraphLoopVirtualization) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    CHECK(
+        !LevelGraphSound(fixture.allocator, true, SoundVirtualizationMode::SeekRestart).IsValid());
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator, true);
+    REQUIRE(sound.IsValid());
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    auto played = fixture.audio->PlayAtInScene(scene, sound, Vec3d(GraphFarDistance, 0.0, 0.0));
+    REQUIRE(played);
+    const PlaybackHandle handle = played.Value();
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().virtualPlaybacks == 1);
+    CHECK(fixture.audio->ControlStats().registeredClips == 0);
+
+    // 가상 동안 낸 값(Level 0.5 → 0.25)은 실현 때 적용된다.
+    REQUIRE(fixture.audio->SetFloatParameter(handle, "Level", FirstLevel));
+    fixture.audio->SetSceneListener(scene, Vec3d(GraphFarDistance, 0.0, 0.0), Quatd::Identity());
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().virtualPlaybacks == 0);
+    CHECK(fixture.audio->ControlStats().generatorVoices == 1);
+    const float quarter = GraphPeak(fixture);
+    REQUIRE(fixture.audio->SetFloatParameter(handle, "Level", DefaultLevel));
+    REQUIRE(fixture.Frames(SettleFrames));
+    const float half = GraphPeak(fixture);
+    CHECK(quarter > 0.0f);
+    CHECK(GraphNear(half, quarter * 2.0f));
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().generatorVoices == 0);
+}
+
+// 블록 예산(3.57.8절): 예산 0 %(모든 블록이 넘는다 — 시간에 기대지 않는 결정적 시험)·연속 1블록이면
+// 첫 블록에서 끝나고 graphBudgetStops를 센다. audio.graph.seed는 seed 흐름의 시작값이다. 통계는
+// 인스턴스 수·arena byte를 센다.
+TEST(EngineAudio_SoundGraphBudgetStop) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.graph.budgetpercent",
+                                  "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.graph.budgetblocks",
+                                  "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator);
+    REQUIRE(sound.IsValid());
+    REQUIRE(fixture.audio->Play2D(sound));
+    REQUIRE(fixture.Frames(SettleFrames));
+    REQUIRE(fixture.RunUntilIdle());
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.graphBudgetStops == 1);
+    CHECK(stats.graphInstances == 0 && stats.generatorVoices == 0);
+}
+
+// 통계: 도는 그래프의 인스턴스 수·arena byte·voice 수다.
+TEST(EngineAudio_SoundGraphStats) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator);
+    REQUIRE(sound.IsValid());
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    REQUIRE(fixture.Frames(SettleFrames));
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.graphVoices == 1 && stats.graphInstances == 1);
+    CHECK(stats.graphInstanceBytes > 0);
+    CHECK(stats.graphBudgetStops == 0);
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().graphInstances == 0);
 }
 
 } // namespace audio_sound_graph_engine_tests_file

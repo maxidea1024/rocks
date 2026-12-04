@@ -292,6 +292,8 @@ public:
     Result<void> DescribeBuses(StringBuilderBase& out) const noexcept;
     // 신호 버스 통계와 수동으로 켠 버스 키다(콘솔 audio.signalbuses — 3.54.4절).
     Result<void> DescribeSignalBuses(StringBuilderBase& out) const noexcept;
+    // SoundGraph 통계와 그래프 재생마다 노드·입력 수다(콘솔 audio.graphs — 3.57.13절).
+    Result<void> DescribeGraphs(StringBuilderBase& out) const noexcept;
     void SetBusMetering(bool enabled) noexcept {
         busMetering_ = enabled;
     }

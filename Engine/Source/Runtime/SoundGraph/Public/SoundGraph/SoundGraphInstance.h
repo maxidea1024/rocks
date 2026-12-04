@@ -71,6 +71,11 @@ public:
         return triggerCarries_;
     }
 
+    // 인스턴스 arena 크기(칸 + 노드 상태 — 진단 graphInstanceBytes)다.
+    usize ArenaBytes() const noexcept {
+        return arenaBytes_;
+    }
+
 private:
     void* SlotAddress(uint32 slot) const noexcept;
     void ApplyConstants() noexcept;
@@ -109,8 +114,27 @@ public:
     uint64 EndFrame() const noexcept override;
     void Reset() noexcept override;
 
+    // 블록 예산이다(3.57.8절 — 제어 쪽이 재생 전에 정한다). 블록 실행 시간이 blockNanoseconds
+    // 이상인 블록이 연속 blocks개면 그 블록에서 끝낸다(EndFrame = 지금까지 낸 frame, 뒤는 0).
+    // blocks 0은 끔이다.
+    void SetBudget(uint64 blockNanoseconds, uint32 blocks) noexcept;
+
+    // 진단 계수다(AudioRT가 쓰고 제어 쪽이 읽는다 — 원자): 렌더한 블록 수, 블록 시간 합·최대(ns),
+    // 예산으로 끝났는지.
+    uint64 RenderedBlocks() const noexcept;
+    uint64 BlockNanoseconds() const noexcept;
+    uint64 MaxBlockNanoseconds() const noexcept;
+    bool BudgetStopped() const noexcept;
+
 private:
     UniquePtr<SoundGraphInstance> instance_;
+    uint64 budgetNanoseconds_ = 0;
+    uint32 budgetBlocks_ = 0;
+    uint32 overBudget_ = 0;
+    uint64 renderedBlocks_ = 0;
+    uint64 blockNanoseconds_ = 0;
+    uint64 maxBlockNanoseconds_ = 0;
+    uint32 budgetStopped_ = 0;
     // 지금 블록에서 아직 내지 않은 frame 위치(B면 다음 블록을 렌더한다)와 생성 누계·끝이다.
     uint32 blockRead_ = SoundGraphBlockFrames;
     uint32 blockValid_ = SoundGraphBlockFrames;
