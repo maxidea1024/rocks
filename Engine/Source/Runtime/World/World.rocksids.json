@@ -2054,6 +2054,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::traceComplexOnMove_",
+      "id": "9c31f09b8d7c4d28828ec4cf7a8e02c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::translucencySortDistanceOffset_",
       "id": "4d6fe33d6c8345ff90ceacf01b4d5dd3",
       "aliases": [],
