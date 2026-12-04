@@ -1,6 +1,9 @@
 #include "LocalizationInternal.h"
+#include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
+#include <Localization/LocalizationLog.h>
 
 namespace rocks::detail {
 
@@ -265,6 +268,56 @@ Result<Text> Text::Localized(TextId id, uint64 sourceRevision, StringView fallba
     return Result<Text>::Success(Text(created.Value()));
 }
 
+Result<Text> Text::CodeLiteral(StringView key, StringView storedSource,
+                               TextCreateLimits limits) noexcept {
+    if (!IsValidTextKey(key)) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = CheckSource(storedSource, limits); !valid) {
+        return Result<Text>::Failure(valid.Error());
+    }
+
+    // 이 프로세스가 이미 바꾼 Loc이면 그 intern 노드다(할당 없음 — 4.4절).
+    if (detail::TextNode* interned = detail::FindInternedCodeText(key)) {
+        return Result<Text>::Success(Text(interned));
+    }
+
+    // 등록부의 지금 원문, 없으면 저장된 원문이다. 같은 키는 한 번만 알린다(로드마다 쌓이지 않게).
+    // 등록부를 채운 뒤에도 없으면 코드에서 지운 문구라 Error, 원문 언어 데이터를 아직 읽지 않았으면
+    // Warning이다(4.9절).
+    String registered(detail::DefaultTextAllocator());
+    const detail::CodeTextLookup lookup = detail::FindRegisteredCodeText(key, registered);
+    if (lookup.firstMiss && lookup.loaded) {
+        Log::Error(LogLocalization,
+                   "Code text '{Key}' is not in the code text registry (removed from code?); "
+                   "showing the source stored with the value",
+                   key);
+    } else if (lookup.firstMiss) {
+        Log::Warning(LogLocalization,
+                     "Code text '{Key}' was read before the source-language data was loaded; "
+                     "showing the source stored with the value",
+                     key);
+    }
+
+    const StringView source = lookup.found ? registered.View() : storedSource;
+    auto created = NewSourceNode(detail::TextKind::Localized, source);
+    if (!created) {
+        return Result<Text>::Failure(created.Error());
+    }
+
+    Text owned(created.Value());
+    if (auto copied = owned.node_->key.TryAssign(key); !copied) {
+        return Result<Text>::Failure(copied.Error());
+    }
+
+    owned.node_->patternSyntax = true;
+    owned.node_->codeLiteral = true;
+    owned.node_->id = CodeKeyTextId(key);
+    owned.node_->sourceRevision = CodeTextSourceRevision(source);
+    return Result<Text>::Success(Move(owned));
+}
+
 Text Text::Integer(int64 value) noexcept {
     auto created = NewSignedNode(value, detail::TextKind::Integer);
     return created ? Text(created.Value()) : Text();
@@ -385,8 +438,10 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
         out = TextPersistentView{TextPersistentForm::Invariant, node_->source.View(), TextId{}, 0};
         return Result<void>::Success();
     case detail::TextKind::Localized:
-        out = TextPersistentView{TextPersistentForm::Localized, node_->source.View(), node_->id,
-                                 node_->sourceRevision};
+        out = TextPersistentView{node_->codeLiteral ? TextPersistentForm::CodeLiteral
+                                                    : TextPersistentForm::Localized,
+                                 node_->source.View(), node_->id, node_->sourceRevision,
+                                 node_->codeLiteral ? node_->key.View() : StringView()};
         return Result<void>::Success();
     case detail::TextKind::Format:
     case detail::TextKind::Integer:
@@ -426,7 +481,7 @@ bool SameNode(const detail::TextNode& left, const detail::TextNode& right, uint3
         return false;
     }
 
-    if (left.kind != right.kind || left.id != right.id ||
+    if (left.kind != right.kind || left.codeLiteral != right.codeLiteral || left.id != right.id ||
         left.sourceRevision != right.sourceRevision ||
         left.arguments.Size() != right.arguments.Size() ||
         (left.pattern == nullptr) != (right.pattern == nullptr)) {

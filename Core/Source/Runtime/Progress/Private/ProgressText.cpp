@@ -38,7 +38,10 @@ void ProgressPersistentId(const Text& text, StringBuilderBase& id, uint64& revis
     }
 
     TextPersistentView view;
-    if (!text.TryGetPersistentForm(view) || view.form != TextPersistentForm::Localized) {
+    // 번역 자리(TextId)가 있는 형태다: 에셋 문구(Localized)와 코드 문구(CodeLiteral — 키에서 파생한
+    // id).
+    if (!text.TryGetPersistentForm(view) || (view.form != TextPersistentForm::Localized &&
+                                             view.form != TextPersistentForm::CodeLiteral)) {
         return;
     }
 

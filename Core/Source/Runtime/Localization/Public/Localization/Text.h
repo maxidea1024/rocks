@@ -111,17 +111,22 @@ struct TextResolveLimits {
 enum class TextPersistentForm : uint8 {
     Empty = 0,
     Invariant = 1,
-    Localized = 2
+    Localized = 2,
+    // 코드 문구(Loc) 참조다. 키로 저장하고 읽을 때 지금 원문을 찾는다(Docs/Design/Localization
+    // 4.9절 — 코드에서 원문을 고치면 에셋에 저장된 값도 새 원문을 보인다).
+    CodeLiteral = 3
 };
 
 // Text의 영속 형태 뷰다(TryGetPersistentForm의 출력). source는 그 Text 노드의 원문을 빌린다 — 뷰를
 // 얻은 Text(또는 같은 노드를 공유하는 사본)가 살아 있는 동안만 유효하다. id·sourceRevision은
-// Localized에서만 0이 아니다.
+// Localized·CodeLiteral에서만 0이 아니고(CodeLiteral은 키에서 파생한 값 — 저장하지 않는다), key는
+// CodeLiteral에서만 있다.
 struct TextPersistentView {
     TextPersistentForm form = TextPersistentForm::Empty;
     StringView source{};
     TextId id{};
     uint64 sourceRevision = 0;
+    StringView key{};
 };
 
 // 화면에 보일 문구다(UE FText 대응 — Docs/Design/Localization). 불변 문구 이력 DAG의 이동 전용
@@ -160,6 +165,19 @@ public:
     static Result<Text> Localized(TextId id, uint64 sourceRevision, StringView fallback,
                                   TextCreateLimits limits = {}) noexcept;
 
+    // 저장된 코드 문구 참조(영속 형태 CodeLiteral — Docs/Design/Localization 4.9절)로 Text를
+    // 만든다. 지금 원문은 키로 찾는다: 이 프로세스가 이미 바꾼 Loc(같은 intern 노드 — 할당 없음),
+    // 코드 문구 등록부(Localization/CodeTextRegistry.h), 둘 다 없으면 storedSource(저장 당시
+    // 원문)를 쓰고 Error 로그를 남긴다(코드에서 지운 문구). 결과는 언제나 코드 문구라 다시 저장하면
+    // CodeLiteral이다. 오류: key가 키 문법(IsValidTextKey) 밖이면 InvalidArgument, storedSource가
+    // limits를 넘으면 CapacityExceeded, 잘못된 UTF-8은 그 검사 오류. 저장된 데이터를 읽는
+    // 경로(리플렉션 codec)가 쓴다.
+    //
+    // 사용 예:
+    //   auto text = Text::CodeLiteral("Item.DefaultName", "Unnamed Item");
+    static Result<Text> CodeLiteral(StringView key, StringView storedSource,
+                                    TextCreateLimits limits = {}) noexcept;
+
     // locale 독립 ASCII 10진수다. 언어별 숫자 표기는 Format 인자로 넘긴 숫자에서 한다.
     static Text Integer(int64 value) noexcept;
 
@@ -195,7 +213,8 @@ public:
     bool IsValid() const noexcept;
 
     // 저장할 수 있는 형태와 내용을 out에 둔다(리플렉션 B9l). 비어 있음(기본 생성·Reset)은 Empty,
-    // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. Format·숫자 이력은
+    // Invariant·Localized는 그 형태와 원문·id·sourceRevision이다. 코드 문구(Loc과 CodeLiteral로
+    // 읽은 값)는 CodeLiteral과 키·지금 원문·파생 id·revision이다. Format·숫자 이력은
     // Unsupported이고 out은 그대로다. 할당하지 않는다. out.source는 이 Text의 노드를 빌린다(이
     // Text를 바꾸거나 해제하기 전까지 유효).
     //

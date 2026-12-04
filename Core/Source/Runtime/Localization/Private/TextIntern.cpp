@@ -57,6 +57,12 @@ struct InternState {
     TextNode** contentSlots = nullptr;
     usize contentCapacity = 0;
     platform::Atomic<uint64> contentCount{0};
+    // 키 표: 키 → intern한 Loc 노드(gate 아래 — CodeLiteral 읽기가 찾는다). 같은 키의 새 노드(다른
+    // 원문 — 모듈을 다시 읽어 원문이 바뀐 Loc)가 생기면 그것으로 바꾼다(지금 코드의 원문이 이긴다,
+    // 4.9절). 한 바이너리 안의 같은 키·다른 원문은 text-check가 오류로 보고한다(4.3절).
+    TextNode** keySlots = nullptr;
+    usize keyCapacity = 0;
+    usize keyCount = 0;
 };
 
 constinit InternState internState;
@@ -263,6 +269,73 @@ void CollectPatternArguments(TextNode& node) noexcept {
     }
 }
 
+// 키 표에서 키로 찾는다(gate 아래).
+TextNode* FindKey(const InternState& state, StringView key) noexcept {
+    if (state.keyCapacity == 0) {
+        return nullptr;
+    }
+
+    const usize mask = state.keyCapacity - 1;
+    usize index = static_cast<usize>(MixHash(HashStringBytes(key))) & mask;
+    for (;; index = (index + 1) & mask) {
+        TextNode* node = state.keySlots[index];
+        if (!node || node->key.View() == key) {
+            return node;
+        }
+    }
+}
+
+void PlaceKey(TextNode** slots, usize capacity, TextNode* node) noexcept {
+    const usize mask = capacity - 1;
+    usize index = static_cast<usize>(MixHash(HashStringBytes(node->key.View()))) & mask;
+    while (slots[index]) {
+        index = (index + 1) & mask;
+    }
+
+    slots[index] = node;
+}
+
+// Loc 노드를 키 표에 둔다(gate 아래). 같은 키가 있으면 새 노드로 바꾼다. 절반을 넘으면 두 배로
+// 옮긴다.
+void AddKey(InternState& state, TextNode* node) noexcept {
+    if (state.keyCapacity != 0) {
+        const usize mask = state.keyCapacity - 1;
+        usize index = static_cast<usize>(MixHash(HashStringBytes(node->key.View()))) & mask;
+        for (; state.keySlots[index]; index = (index + 1) & mask) {
+            if (state.keySlots[index]->key.View() == node->key.View()) {
+                state.keySlots[index] = node;
+                return;
+            }
+        }
+    }
+
+    if ((state.keyCount + 1) * 2 > state.keyCapacity) {
+        const usize capacity =
+            state.keyCapacity == 0 ? InitialInternContentCapacity : state.keyCapacity * 2;
+        auto** slots = static_cast<TextNode**>(
+            InternAllocate(sizeof(TextNode*) * capacity, alignof(TextNode*)));
+        for (usize index = 0; index < capacity; ++index) {
+            slots[index] = nullptr;
+        }
+
+        for (usize index = 0; index < state.keyCapacity; ++index) {
+            if (state.keySlots[index]) {
+                PlaceKey(slots, capacity, state.keySlots[index]);
+            }
+        }
+
+        if (state.keySlots && !DefaultTextAllocator().Deallocate(state.keySlots)) {
+            platform::Fatal("Text intern table ownership mismatch");
+        }
+
+        state.keySlots = slots;
+        state.keyCapacity = capacity;
+    }
+
+    PlaceKey(state.keySlots, state.keyCapacity, node);
+    ++state.keyCount;
+}
+
 // intern 노드를 만든다. id·revision을 미리 채운다(4.3절).
 TextNode* NewInternNode(bool invariant, StringView key, StringView source) noexcept {
     Allocator& allocator = DefaultTextAllocator();
@@ -276,6 +349,7 @@ TextNode* NewInternNode(bool invariant, StringView key, StringView source) noexc
 
     if (!invariant) {
         node->patternSyntax = true;
+        node->codeLiteral = true;
         node->id = CodeKeyTextId(key);
         node->sourceRevision = CodeTextSourceRevision(source);
         CollectPatternArguments(*node);
@@ -310,10 +384,18 @@ Text InternTextLiteral(StringView key, StringView source) noexcept {
     if (!node) {
         node = NewInternNode(invariant, key, source);
         AddContent(state, node);
+        if (!invariant) {
+            AddKey(state, node);
+        }
     }
 
     AddAddress(state, key.Data(), source.Data(), node);
     return TextInterner::Wrap(node);
+}
+
+TextNode* FindInternedCodeText(StringView key) noexcept {
+    platform::LockGuard lock(internState.gate);
+    return FindKey(internState, key);
 }
 
 uint64 InternedTextNodeCount() noexcept {

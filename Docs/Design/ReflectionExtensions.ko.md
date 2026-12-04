@@ -80,7 +80,7 @@ Map 키 대상: 지금 등록·lease·codec frame은 필드당 대상 하나다(
 | Set | 15 | u32 원소 wire, u32 count, 원소 payload × count |
 | Map | 16 | u32 키 wire, u32 값 wire, u32 count, (키 payload, 값 payload) × count. 값이 Record면 u64 길이 + Record. 값이 InstancedStruct면 u64 길이 + (0이면 비어 있음, 아니면 Record) |
 | InstancedStruct | 17 | 필드 값으로는 빈 payload(0 byte) = 비어 있음, 아니면 Record(schema = 실제 struct ID, version = 저장 당시 struct 버전). ValueArray 원소·Map 값 자리에서는 u64 길이 + 같은 내용 |
-| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback). 그 밖은 InvalidArgument |
+| Text | 18 | u8 형태. 0 = 비어 있음, 1 = Invariant(String), 2 = Localized(Guid textId, U64 sourceRevision, String fallback), 3 = CodeLiteral(String 키 — 비어 있지 않고 128 byte 이하, String 저장 당시 원문 — 현지화 LZ1d, [현지화](Localization/README.ko.md) 4.9절). 그 밖은 CorruptData |
 
 - ValueArray·Set·Map 원소·키·값으로 받는 tag는 Bool·U32·U64·I64·F32·F64·Guid·String·Bytes·SoftObjectReference(지금, RF 5.4절)와 InstancedStruct(17)·Text(18)이고, 자리마다 1.3절 성질 표로 좁힌다(B9a3 — 아래 "구현(B9a3)에서 정한 점"의 자리 표): Set 원소·Map 키는 실수·InstancedStruct·Text를 받지 않고, Map 값은 Record(값 struct)도 받는다. Record·RecordList·ValueArray·Optional·Set·Map은 원소·키 tag가 아니다. struct 원소 배열은 지금처럼 RecordList다.
 - reader는 tag가 schema 종류의 wire와 같은지 보고, count를 할당 전에 schema 종류의 최소 크기(InstancedStruct 8, Map 값 Record 52 = u64 길이 + Record header 44, Text 1, 그 밖은 RF 5.4절)로 남은 byte와 비교하며, count만큼 work를 먼저 청구한다.
@@ -1002,7 +1002,7 @@ public:
 | struct | 경로 대입 `<f>.<m>=v`, 기본값으로 `<f>={}` | 객체(키 = 필드 도구 이름) |
 | struct 원소 컨테이너 | `a=`(비움), `a[i]={}`(i = 길이면 끝에 기본 원소 추가, 작으면 기본값으로 초기화), `m[k]={}`(기본값 삽입·초기화), 이어서 멤버 경로 | 배열·객체 |
 | InstancedStruct | `<f>=<타입 도구 이름>`(형 바꾸기, 기본값), `<f>.<m>=v`, 비움은 `none` | `{"_structType": "<타입 도구 이름>", …}`, 비어 있음은 null(입력은 `{}`도 받는다) |
-| Text | Invariant 원문(명령행은 Invariant만 — 사용자 결정 U7) | 문자열 = Invariant, 객체 `{"id","revision","source"}` = Localized, null = 비어 있음 |
+| Text | Invariant 원문(명령행은 Invariant만 — 사용자 결정 U7) | 문자열 = Invariant, 객체 `{"id","revision","source"}` = Localized, 객체 `{"key","source"}` = 코드 문구(CodeLiteral — 현지화 LZ1d), null = 비어 있음 |
 
 - 명령행 대입 종류: `<경로>=<값>`(Set), `--unset=<경로 목록>`(Optional unset), `--erase=<경로 목록>`(Map 키·Set 원소 제거 — `Downscale.perPlatform[Android]`). 목록 옵션이라 "같은 옵션 두 번"에 걸리지 않는다. AS 13절 문법을 함께 고친다(21절).
 - `none`은 참조·ClassRef·InstancedStruct의 null 전용이다. 논리 경로(`/`로 시작)·36자 AssetId·타입 도구 이름(`none` 예약)과 겹치지 않는다. enum 열거자 `None`·Name `None`과는 종류가 달라 모호하지 않다.
@@ -1091,6 +1091,8 @@ public:
 
 ## 13. Text(B9l)
 
+> 현지화 LZ1d(2026-12-05, [현지화](Localization/README.ko.md) 4.9절) 이후: wire Text(18)에 형태 3 CodeLiteral(String 키 + String 저장 당시 원문 — 코드 문구 참조, textId·revision은 키에서 파생)이 있다. Loc으로 만든 값은 이 형태로 저장되고 읽을 때 키로 지금 원문을 찾는다. JSON은 `{"key", "source"}` 객체다.
+
 > 현지화 LZ1a(2026-12-04, [현지화](Localization/README.ko.md) 4.7·4.8절) 이후: Text 노드는 프로세스 수명의 문구 allocator에 있다. `Text::DeepClone`과 Text 쓰기의 `valueAllocator` 의존은 없어졌고, 읽기·쓰기·Registry 사이 복사는 노드를 공유하는 `Clone`(빈 Text의 사본은 빈 Text)이다. `Text::Invariant(Allocator&, ...)`는 `Text::FromValue(StringView)`다. 아래의 DeepClone·allocator 수명 서술은 B9l 당시 기록이다.
 
 - C++ `rocks::Text`(Core/Source/Runtime/Localization/Public/Localization/Text.h:28-59 — 불변 DAG, 이동 전용). 기본 생성은 비어 있음. 클래스 필드·struct 멤버·Array·StaticArray 원소·Map 값.
@@ -1104,7 +1106,7 @@ public:
 - encode: Format·Integer 이력은 Unsupported(경로와 함께 오류). 런타임에 만든 조합 문구는 저장 대상이 아니다.
 - 같음: wire byte. GC 없음. Required 거부.
 - 경로: 단일 값(`FieldValue.text`, 읽기는 DeepClone).
-- 영속 범위: 잎 형태 셋(비어 있음·Invariant·Localized)과 형태 byte만 둔다. 새 형태(문자열 표 등)는 형태 값 하나와 codec 함수 하나로 더한다. 형식 지식은 Localization의 `TryGetPersistentForm`·생성 함수와 codec 한 곳에만 있다.
+- 영속 범위: 잎 형태 셋(비어 있음·Invariant·Localized — 현지화 LZ1d가 넷째 CodeLiteral을 이 규칙대로 형태 값 하나와 codec 함수로 더했다)과 형태 byte만 둔다. 새 형태(문자열 표 등)는 형태 값 하나와 codec 함수 하나로 더한다. 형식 지식은 Localization의 `TryGetPersistentForm`·생성 함수와 codec 한 곳에만 있다.
 - TextId의 정체성(복제 때 유지·재발급, 누가 발급하는가)은 지역화 설계와 함께 정한다(20절 열린 문제).
 
 구현(B9l)에서 정한 점:
