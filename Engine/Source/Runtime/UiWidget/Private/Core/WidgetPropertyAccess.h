@@ -11,9 +11,11 @@ struct WidgetPropertyAccess {
     Result<void> (*apply)(ConstructionContext&, ObjectHandle, const FieldValue&,
                           Allocator&) noexcept;
     WidgetFieldBindings::Setter (*live)() noexcept;
-    bool notifies;
 };
 
+// 바인딩을 검사한다(Docs/Design/UiToolkit 40.6절): 형식 일치, 대상 setter, once가 아니면 원천
+// 필드가 Notify(변경을 받을 수 있어야 한다 — 아니면 InvalidArgument), 양방향이면 대상 필드도
+// Notify다.
 Result<WidgetPropertyAccess>
 ValidateWidgetPropertyBinding(const TypeLease& source, const TypeLease& target,
                               const WidgetPropertyBinding& binding) noexcept;

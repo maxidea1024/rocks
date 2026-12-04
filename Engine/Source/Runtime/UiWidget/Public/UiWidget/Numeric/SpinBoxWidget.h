@@ -52,7 +52,7 @@ protected:
 private:
     Result<void> ApplyRanges(SpinBox& box) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "value") float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "hasMinValue") bool hasMinValue_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "minValue") float minValue_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "hasMaxValue") bool hasMaxValue_ = false;

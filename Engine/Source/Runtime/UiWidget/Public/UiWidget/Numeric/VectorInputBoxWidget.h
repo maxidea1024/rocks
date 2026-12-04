@@ -42,12 +42,14 @@ private:
     float* ComponentField(uint32 component) noexcept;
     bool* ComponentFlag(uint32 component) noexcept;
     void StoreComponent(uint32 component, float value) noexcept;
+    // 성분 필드(x·y·z·w — Notify)의 바뀜을 알린다.
+    void NotifyComponent(uint32 component) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "componentCount") int32 componentCount_ = 3;
-    ROCKS_PROPERTY(ReadOnly, Name = "x") float x_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "y") float y_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "z") float z_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "w") float w_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "x", Notify) float x_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "y", Notify) float y_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "z", Notify) float z_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "w", Notify) float w_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "hasX") bool hasX_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "hasY") bool hasY_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "hasZ") bool hasZ_ = true;

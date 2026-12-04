@@ -1,4 +1,4 @@
-#include <UiWidget/Core/Widget.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/PanelWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiFramework/Application/Application.h>
@@ -40,7 +40,7 @@ Result<void> Widget::SetRenderOpacity(float opacity) noexcept {
     }
 
     renderOpacity_ = opacity;
-    NotifyPropertyChanged("renderOpacity");
+    LogNotifyFailure(NotifyChanged<&Widget::renderOpacity_>(), "renderOpacity");
     return Result<void>::Success();
 }
 

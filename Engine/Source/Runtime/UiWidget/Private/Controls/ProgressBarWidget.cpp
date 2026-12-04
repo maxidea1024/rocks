@@ -70,11 +70,16 @@ Result<void> ProgressBarWidget::SetFillColor(LinearColor color) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (color == fillColor_) {
+        return Result<void>::Success();
+    }
+
     fillColor_ = color;
     if (bar_) {
         bar_->SetFillColor(color);
     }
 
+    LogNotifyFailure(NotifyChanged<&ProgressBarWidget::fillColor_>(), "fillColor");
     return Result<void>::Success();
 }
 
@@ -106,7 +111,7 @@ void ProgressBarWidget::SetMarquee(bool enabled) noexcept {
         bar_->SetMarquee(enabled);
     }
 
-    NotifyPropertyChanged("marquee");
+    LogNotifyFailure(NotifyChanged<&ProgressBarWidget::marquee_>(), "marquee");
 }
 
 bool ProgressBarWidget::IsMarquee() const noexcept {
@@ -132,7 +137,7 @@ Result<void> ProgressBarWidget::SetValue(float value) noexcept {
         }
 
         value_ = next;
-        NotifyPropertyChanged("value");
+        LogNotifyFailure(NotifyChanged<&ProgressBarWidget::value_>(), "value");
     }
 
     return Result<void>::Success();

@@ -29,10 +29,10 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "value") float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "direction") uint8 direction_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "marquee") bool marquee_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "fillColor") LinearColor fillColor_ { 1, 1, 1, 1 };
+    ROCKS_PROPERTY(ReadOnly, Name = "marquee", Notify) bool marquee_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "fillColor", Notify) LinearColor fillColor_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(ReadOnly, Name = "borderPadding") Vec2 borderPadding_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "fillStyle") uint8 fillStyle_ = 0;
     ROCKS_NATIVE() Brush fillBrush_ {};

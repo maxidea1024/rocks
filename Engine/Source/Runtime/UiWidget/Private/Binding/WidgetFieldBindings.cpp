@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <UiWidget/Binding/WidgetFieldBindings.h>
 
@@ -5,13 +6,19 @@ namespace rocks::ui {
 
 namespace {
 
-struct FieldConnection {
-    FieldConnection(ObjectHandle sourceHandle, ObjectHandle targetHandle,
-                    WidgetFieldBindings::Setter callback) noexcept
+constexpr LogCategory LogWidgetBinding{"UiWidget.Binding"};
+
+} // namespace
+
+// 구독 하나다. 구독 delegate가 이 연결을 강하게 잡는다(전달 중 구독이 지워져도 그 호출 동안
+// 살아 있다 — CN-D7). 묶음 포인터는 생존 표지를 본 뒤에만 쓴다.
+struct WidgetFieldBindings::Connection {
+    Connection(ObjectHandle sourceHandle, ObjectHandle targetHandle, Setter callback) noexcept
         : source(sourceHandle), target(targetHandle), setter(Move(callback)) {
     }
 
     Result<void> Apply(ObjectRegistry& objects) noexcept {
+        // 적용이 다시 같은 통지를 부르는 순환(대상 setter가 원천을 바꿈)을 막는다.
         if (applying) {
             return Result<void>::Failure(ErrorCode::CycleDetected);
         }
@@ -35,38 +42,46 @@ struct FieldConnection {
 
     ObjectHandle source;
     ObjectHandle target;
-    WidgetFieldBindings::Setter setter;
+    Setter setter;
     PropertyPathBuffer path;
-    DelegateHandle handle;
+    FieldNotifyHandle handle;
     bool applying = false;
 };
 
-} // namespace
-
 WidgetFieldBindings::WidgetFieldBindings(ObjectRegistry& objects) noexcept
-    : objects_(objects), changed_(objects.ObjectAllocator()) {
+    : objects_(objects), connections_(objects.ObjectAllocator()) {
 }
 
-Result<DelegateHandle> WidgetFieldBindings::Bind(ObjectHandle source, StringView path,
-                                                 ObjectHandle target, Setter setter) noexcept {
+WidgetFieldBindings::~WidgetFieldBindings() noexcept {
+    // 전달 중인 delegate가 이 묶음에 더 닿지 않게 생존 표지를 먼저 놓는다.
+    life_.Reset();
+    // 구독 delegate가 이 묶음을 가리킨다 — 남기지 않는다(객체가 이미 파괴됐으면 false — 할 일
+    // 없음).
+    for (const SharedPtr<Connection>& connection : connections_) {
+        objects_.Unsubscribe(objects_.OwnerAccess(), connection->handle);
+    }
+}
+
+Result<FieldNotifyHandle> WidgetFieldBindings::Bind(ObjectHandle source, StringView path,
+                                                    ObjectHandle target, Setter setter) noexcept {
     if (!setter.IsBound()) {
-        return Result<DelegateHandle>::Failure(ErrorCode::InvalidArgument);
+        return Result<FieldNotifyHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     PropertyPathBuffer resolved;
     auto parsed = ParsePropertyPath(objects_, objects_.OwnerAccess(), source, path, resolved);
     if (!parsed) {
-        return Result<DelegateHandle>::Failure(parsed.Error());
+        return Result<FieldNotifyHandle>::Failure(parsed.Error());
     }
 
     return Connect(source, resolved, target, Move(setter), true);
 }
 
-Result<DelegateHandle> WidgetFieldBindings::SubscribeField(ObjectHandle source, Guid field,
-                                                           ObjectHandle target,
-                                                           Setter setter) noexcept {
+Result<FieldNotifyHandle> WidgetFieldBindings::SubscribeField(ObjectHandle source, Guid field,
+                                                              ObjectHandle target,
+                                                              Setter setter) noexcept {
     if (!setter.IsBound() || field == Guid{}) {
-        return Result<DelegateHandle>::Failure(ErrorCode::InvalidArgument);
+        return Result<FieldNotifyHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     PropertyPathBuffer resolved;
@@ -75,51 +90,99 @@ Result<DelegateHandle> WidgetFieldBindings::SubscribeField(ObjectHandle source, 
     return Connect(source, resolved, target, Move(setter), false);
 }
 
-Result<DelegateHandle> WidgetFieldBindings::Connect(ObjectHandle source,
-                                                    const PropertyPathBuffer& path,
-                                                    ObjectHandle target, Setter setter,
-                                                    bool initial) noexcept {
-    auto made = SharedPtr<FieldConnection>::TryMake(objects_.ObjectAllocator(), source, target,
-                                                    Move(setter));
-    if (!made) {
-        return Result<DelegateHandle>::Failure(made.Error());
+Result<FieldNotifyHandle> WidgetFieldBindings::Connect(ObjectHandle source,
+                                                       const PropertyPathBuffer& path,
+                                                       ObjectHandle target, Setter setter,
+                                                       bool initial) noexcept {
+    PruneDead();
+    if (!life_) {
+        auto life = SharedPtr<uint8>::TryMake(objects_.ObjectAllocator(), uint8{0});
+        if (!life) {
+            return Result<FieldNotifyHandle>::Failure(life.Error());
+        }
+
+        life_ = life.Value();
     }
 
-    auto& entry = *made.Value();
-    entry.path = path;
-    auto subscribed =
-        changed_.TryAddLambda([this, binding = made.Value()](ObjectHandle changed, Guid field,
-                                                             ErrorCode& first) noexcept {
-            if (binding->source != changed || binding->path.steps[0].fieldId != field) {
-                return;
-            }
+    auto reserved = connections_.TryEnsureCapacity(connections_.Size() + 1);
+    if (!reserved) {
+        return Result<FieldNotifyHandle>::Failure(reserved.Error());
+    }
 
-            auto result = binding->Apply(objects_);
-            if (!result) {
-                const auto error = result.Error();
-                if (error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle) {
-                    changed_.Remove(binding->handle);
-                } else if (first == ErrorCode::None) {
-                    first = error;
-                }
+    auto made =
+        SharedPtr<Connection>::TryMake(objects_.ObjectAllocator(), source, target, Move(setter));
+    if (!made) {
+        return Result<FieldNotifyHandle>::Failure(made.Error());
+    }
+
+    Connection& entry = *made.Value();
+    entry.path = path;
+    // 구독을 먼저 건다(Notify가 아닌 원천은 첫 값 전에 거부 — InvalidArgument), 첫 값은 그 뒤다.
+    auto subscribed = objects_.TrySubscribe(
+        objects_.OwnerAccess(), source, NotifyTarget{path.steps[0].fieldId},
+        FieldChangeDelegate::CreateLambda([this, registry = &objects_, life = WeakPtr<uint8>(life_),
+                                           connection = made.Value()](ObjectHandle, Guid) noexcept {
+            auto result = connection->Apply(*registry);
+            // setter가 이 묶음을 부쉈으면 묶음에 닿지 않는다.
+            if (!result && life.Lock()) {
+                HandleFailure(*connection, result.Error());
             }
-        });
+        }));
     if (!subscribed) {
         return subscribed;
     }
 
     entry.handle = subscribed.Value();
-    if (!initial) {
-        return subscribed;
+    if (initial) {
+        auto applied = entry.Apply(objects_);
+        if (!applied) {
+            objects_.Unsubscribe(objects_.OwnerAccess(), entry.handle);
+            return Result<FieldNotifyHandle>::Failure(applied.Error());
+        }
     }
 
-    auto applied = entry.Apply(objects_);
-    if (!applied) {
-        changed_.Remove(entry.handle);
-        return Result<DelegateHandle>::Failure(applied.Error());
+    // 용량은 위에서 확보했다.
+    auto stored = connections_.TryPushBack(made.Value());
+    if (!stored) {
+        objects_.Unsubscribe(objects_.OwnerAccess(), entry.handle);
+        return Result<FieldNotifyHandle>::Failure(stored.Error());
     }
 
     return subscribed;
+}
+
+void WidgetFieldBindings::HandleFailure(Connection& connection, ErrorCode error) noexcept {
+    if (error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle) {
+        // 대상(또는 setter 주인)이 사라졌다 — 더 부르지 않는다.
+        Unbind(connection.handle);
+        return;
+    }
+
+    Log::Warning(LogWidgetBinding,
+                 "A widget binding from object slot {Source} to slot {Target} could not apply a "
+                 "field change: {Error}",
+                 connection.source.slot, connection.target.slot, ErrorCodeName(error));
+}
+
+bool WidgetFieldBindings::IsAlive(ObjectHandle object) const noexcept {
+    auto state = objects_.InspectLifecycle(objects_.OwnerAccess(), object);
+    return state && state.Value() == ObjectLifecycle::Alive;
+}
+
+void WidgetFieldBindings::PruneDead() noexcept {
+    for (usize i = connections_.Size(); i > 0; --i) {
+        if (IsAlive(connections_[i - 1]->source)) {
+            continue;
+        }
+
+        // 구독은 이미 사라졌다(CN-D11) — 연결만 놓는다(없는 구독 해제는 false로 끝난다).
+        objects_.Unsubscribe(objects_.OwnerAccess(), connections_[i - 1]->handle);
+        auto removed = connections_.TryRemoveAt(i - 1);
+        if (!removed) {
+            Log::Warning(LogWidgetBinding, "A dead widget binding could not be released: {Error}",
+                         ErrorCodeName(removed.Error()));
+        }
+    }
 }
 
 Result<void> WidgetFieldBindings::ApplyOnce(ObjectHandle source, StringView path,
@@ -128,7 +191,7 @@ Result<void> WidgetFieldBindings::ApplyOnce(ObjectHandle source, StringView path
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    FieldConnection entry(source, target, Move(setter));
+    Connection entry(source, target, Move(setter));
     auto parsed = ParsePropertyPath(objects_, objects_.OwnerAccess(), source, path, entry.path);
     if (!parsed) {
         return parsed;
@@ -137,53 +200,35 @@ Result<void> WidgetFieldBindings::ApplyOnce(ObjectHandle source, StringView path
     return entry.Apply(objects_);
 }
 
-void WidgetFieldBindings::Unbind(DelegateHandle handle) noexcept {
-    changed_.Remove(handle);
+void WidgetFieldBindings::Unbind(const FieldNotifyHandle& handle) noexcept {
+    for (usize i = 0; i < connections_.Size(); ++i) {
+        const FieldNotifyHandle& held = connections_[i]->handle;
+        if (held.object == handle.object && held.delegate == handle.delegate &&
+            held.serial == handle.serial && held.target == handle.target) {
+            // 통지 안에서 불릴 수 있다 — 구독은 바로 빠지고(CN-D7) 연결은 delegate 사본이 쥔다.
+            objects_.Unsubscribe(objects_.OwnerAccess(), held);
+            auto removed = connections_.TryRemoveAt(i);
+            if (!removed) {
+                Log::Warning(LogWidgetBinding, "A widget binding could not be released: {Error}",
+                             ErrorCodeName(removed.Error()));
+            }
+
+            return;
+        }
+    }
 }
 
-Result<void> WidgetFieldBindings::Notify(ObjectHandle source, Guid field) noexcept {
-    ErrorCode first = ErrorCode::None;
-    changed_.Broadcast(source, field, first);
-    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
+usize WidgetFieldBindings::BindingCount() const noexcept {
+    usize alive = 0;
+    for (const SharedPtr<Connection>& connection : connections_) {
+        alive += IsAlive(connection->source) ? 1 : 0;
+    }
+
+    return alive;
 }
 
 ObjectRegistry& WidgetFieldBindings::Registry() const noexcept {
     return objects_;
-}
-
-Result<void> WidgetFieldBindings::NotifyNamed(ObjectHandle source, StringView fieldName) noexcept {
-    if (!changed_.IsBound()) {
-        return Result<void>::Success();
-    }
-
-    auto type = objects_.AcquireType(objects_.OwnerAccess(), source);
-    if (!type) {
-        return Result<void>::Failure(type.Error());
-    }
-
-    for (const auto& field : type.Value().Schema().fields) {
-        // 이벤트 필드는 값 속성이 아니다(EventReflection ED9 — 변경 통지 대상이 아니다).
-        if (IsEventField(field)) {
-            continue;
-        }
-
-        auto name = field.toolName.IsEmpty() ? field.name : field.toolName;
-        if (StringView(name.Data(), name.Size()) == fieldName) {
-            return Notify(source, field.id);
-        }
-    }
-
-    return Result<void>::Failure(ErrorCode::NotFound);
-}
-
-Result<void> WidgetFieldBindings::Write(ObjectHandle source, PropertyPath path,
-                                        const FieldValue& value) noexcept {
-    auto written = PathWrite(objects_, objects_.OwnerAccess(), source, path, value);
-    if (!written) {
-        return written;
-    }
-
-    return Notify(source, path.steps[0].fieldId);
 }
 
 } // namespace rocks::ui

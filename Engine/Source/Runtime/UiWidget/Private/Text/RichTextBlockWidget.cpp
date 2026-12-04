@@ -1,4 +1,4 @@
-#include <UiWidget/Text/RichTextBlockWidget.h>
+#include <UiWidget/Text/RichTextBlockWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
@@ -105,6 +105,7 @@ Result<void> RichTextBlockWidget::SetText(const Text& value) noexcept {
     }
 
     text_ = Move(copy);
+    LogNotifyFailure(NotifyChanged<&RichTextBlockWidget::text_>(), "text");
     return Result<void>::Success();
 }
 
@@ -191,7 +192,7 @@ Result<void> RichTextBlockWidget::SetSelectable(bool selectable) noexcept {
     }
 
     selectable_ = selectable;
-    NotifyPropertyChanged("selectable");
+    LogNotifyFailure(NotifyChanged<&RichTextBlockWidget::selectable_>(), "selectable");
     return Result<void>::Success();
 }
 
@@ -212,7 +213,11 @@ Result<void> RichTextBlockWidget::SetFontSize(float size) noexcept {
         }
     }
 
-    fontSize_ = size;
+    if (fontSize_ != size) {
+        fontSize_ = size;
+        LogNotifyFailure(NotifyChanged<&RichTextBlockWidget::fontSize_>(), "fontSize");
+    }
+
     return Result<void>::Success();
 }
 
@@ -231,7 +236,7 @@ Result<void> RichTextBlockWidget::SetEllipsis(bool enabled) noexcept {
     }
 
     ellipsis_ = enabled;
-    NotifyPropertyChanged("ellipsis");
+    LogNotifyFailure(NotifyChanged<&RichTextBlockWidget::ellipsis_>(), "ellipsis");
     return Result<void>::Success();
 }
 

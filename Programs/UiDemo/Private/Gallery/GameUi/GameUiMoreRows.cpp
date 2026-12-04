@@ -268,21 +268,17 @@ void AddBindingRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& r
         return;
     }
 
-    // 모델의 네이티브 setter로 바꾼 뒤 필드를 알린다(WidgetFieldBindings::NotifyNamed).
+    // 모델의 setter가 Notify 필드 통지를 낸다(40.1절) — 묶인 진행 막대가 따라온다.
     sample.modelSlider->SetOnChanged(
         Delegate<void(float)>::CreateLambda([self](float value) noexcept {
-            auto written =
-                self->host.Edit<SliderWidget>(self->model, [value](SliderWidget& slider) noexcept {
-                    return slider.SetValue(value);
-                });
-            if (written) {
-                written = self->bindings->NotifyNamed(self->model, "value");
-            }
-
-            WarnGameUiFailure(written, "update the bound model");
+            WarnGameUiFailure(self->host.Edit<SliderWidget>(self->model,
+                                                            [value](SliderWidget& slider) noexcept {
+                                                                return slider.SetValue(value);
+                                                            }),
+                              "update the bound model");
         }));
     const SharedPtr<Element> parts[] = {sized.Value(), bar.Value()};
-    rows.AddRow("Value Binding", "WidgetFieldBindings::Bind + NotifyNamed", parts);
+    rows.AddRow("Value Binding", "WidgetFieldBindings::Bind (Notify field)", parts);
 }
 
 // 애니메이션을 mode로 재생한다. 이전 재생은 StopAllAnimations로 끝낸다(핸들을 놓아도 UserWidget이
