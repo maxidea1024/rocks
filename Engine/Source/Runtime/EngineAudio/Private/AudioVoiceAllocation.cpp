@@ -422,8 +422,10 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     record.resume.Set(fadeIn ? 0.0f : 1.0f);
     record.resumePending = fadeIn;
 
-    auto play = mixer_.PreparePlay(record.voice, clips_[record.clip].id, start, playable.looping,
-                                   ParamsFor(record, now), route);
+    // 신호 버스 원본 clip은 남은 길이로 열었으니 늘 0부터다(3.54.3절).
+    auto play =
+        mixer_.PreparePlay(record.voice, clips_[record.clip].id, playable.signalSource ? 0u : start,
+                           playable.looping, ParamsFor(record, now), route);
     if (!play) {
         (void)mixer_.ReleaseVoice(record.voice);
         ReleaseClipUser(record.clip);
@@ -693,6 +695,7 @@ void AudioDeviceContext::EndVoiceless(uint32 slot, PlaybackEndReason reason,
     Emit(batch, PlaybackHandle{slot, record.generation}, PlaybackEventKind::Ended, reason,
          mixFrame);
     ReleaseRecordModulation(record);
+    ReleaseRecordSignalSends(record);
     record = Record{};
 }
 

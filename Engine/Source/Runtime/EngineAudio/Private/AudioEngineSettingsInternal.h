@@ -71,6 +71,7 @@ extern cvar::CVar<int32> ReverbMultichannelVar;
 extern cvar::ConsoleCommand AudioStatsCommand;
 extern cvar::ConsoleCommand AudioBeatClocksCommand;
 extern cvar::ConsoleCommand AudioModulationCommand;
+extern cvar::ConsoleCommand AudioSignalBusesCommand;
 extern cvar::ConsoleCommand AudioPlaybacksCommand;
 extern cvar::ConsoleCommand AudioPlaybackCommand;
 extern cvar::ConsoleCommand AudioBusesCommand;

@@ -242,6 +242,9 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::StartCapture:
     case ControlCommandType::StopCapture:
     case ControlCommandType::SetModulationRouting:
+    case ControlCommandType::StartSignalBus:
+    case ControlCommandType::StopSignalBus:
+    case ControlCommandType::SetSignalBusSend:
         return false;
     }
 
@@ -295,6 +298,9 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::StartCapture:
     case ControlCommandType::StopCapture:
     case ControlCommandType::SetModulationRouting:
+    case ControlCommandType::StartSignalBus:
+    case ControlCommandType::StopSignalBus:
+    case ControlCommandType::SetSignalBusSend:
         break;
     }
 }

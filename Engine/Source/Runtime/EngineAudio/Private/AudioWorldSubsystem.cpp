@@ -164,6 +164,18 @@ Result<void> AudioWorldSubsystem::SetBusSend(PlaybackHandle handle, const MixBus
     return engine_->SetBusSend(handle, bus, level);
 }
 
+Result<void> AudioWorldSubsystem::SetSignalBusSend(PlaybackHandle handle,
+                                                   audio::AudioSignalStage stage,
+                                                   const SignalBusTarget& bus,
+                                                   float level) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetSignalBusSend(handle, stage, bus, level);
+}
+
 Result<void> AudioWorldSubsystem::SetModulationRouting(PlaybackHandle handle,
                                                        audio::ControlDestination destination,
                                                        Span<const ControlModulatorRef> modulators,

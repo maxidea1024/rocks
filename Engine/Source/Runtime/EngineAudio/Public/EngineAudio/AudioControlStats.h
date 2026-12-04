@@ -75,6 +75,13 @@ struct AudioControlStats {
     uint32 controlMixes = 0;
     uint64 modulationDropped = 0;
     uint64 modulationNonFinite = 0;
+    // 신호 버스(3.54.4절): 칸·원본 재생·follower 수(현재값), 칸이 없어 뺀 send·원본 수와 채널이
+    // 다른 요청 수(누계).
+    uint32 signalBuses = 0;
+    uint32 signalBusVoices = 0;
+    uint32 signalBusFollowers = 0;
+    uint64 signalBusDropped = 0;
+    uint64 signalBusChannelMismatches = 0;
     // 믹서의 읽지 않은 누적을 읽지 못해 커서 진행을 다음 묶음으로 미룬 수다(누계 — 3.44.6절).
     uint64 cursorUnreadRetries = 0;
     // 버스(3.45.8절): 지금 plan에 든 버스 수(Master 제외), plan 게시 수·미채택이 차서 미룬 수,
