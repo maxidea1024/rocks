@@ -49,4 +49,31 @@ struct SoundGraphInputProperties {
     ROCKS_PROPERTY() Guid clipAsset;
 };
 
+// 변수 노드(Sound.VariableGet·VariableSet·VariableGetDelayed.*)의 속성이다(3.57.28절 — UE 그래프
+// 변수). 같은 이름의 노드는 한 변수이고 타입·처음 값이 같아야 한다. 처음 값은 노드 타입이 쓰는
+// 칸만 의미다(Audio·Trigger는 없음 — 무음·trigger 없음).
+ROCKS_STRUCT()
+struct SoundVariableProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundVariableProperties(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY() float floatValue = 0.0f;
+    ROCKS_PROPERTY() int32 intValue = 0;
+    ROCKS_PROPERTY() bool boolValue = false;
+    ROCKS_PROPERTY() double timeValue = 0.0;
+    ROCKS_PROPERTY() Guid clipAsset;
+};
+
+// Delay 노드(Sound.Delay·Sound.Delay.Audio)의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time,
+// [0.001, 1000]으로 자른다).
+ROCKS_STRUCT()
+struct SoundDelayProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() float maxDelayTime = 5.0f;
+};
+
 } // namespace rocks::soundgraph

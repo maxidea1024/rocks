@@ -53,7 +53,12 @@ const SoundNodeType* const RegisteredSoundNodes[] = {&nodes::ConstantFloatNode,
                                                      &nodes::MapRangeNode,
                                                      &nodes::CrossfadeNode,
                                                      &nodes::SwitchAndRampNode,
-                                                     &nodes::StereoPannerNode};
+                                                     &nodes::StereoPannerNode,
+                                                     &nodes::AdEnvelopeNode,
+                                                     &nodes::AdsrEnvelopeNode,
+                                                     &nodes::DelayNode,
+                                                     &nodes::VariableStoreNode,
+                                                     &nodes::VariableDelayedNode};
 
 // 값 칸 byte 수(64비트 값 하나)다.
 constexpr usize SoundValueSlotBytes = 8;

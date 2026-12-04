@@ -57,5 +57,12 @@ extern const SoundNodeType MapRangeNode;
 extern const SoundNodeType CrossfadeNode;
 extern const SoundNodeType SwitchAndRampNode;
 extern const SoundNodeType StereoPannerNode;
+// f5c envelope·Delay(3.57.24절).
+extern const SoundNodeType AdEnvelopeNode;
+extern const SoundNodeType AdsrEnvelopeNode;
+extern const SoundNodeType DelayNode;
+// f5c2 지연 변수(3.57.28절).
+extern const SoundNodeType VariableStoreNode;
+extern const SoundNodeType VariableDelayedNode;
 
 } // namespace rocks::soundgraph::nodes
