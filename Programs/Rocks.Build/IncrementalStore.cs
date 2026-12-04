@@ -98,8 +98,7 @@ internal sealed class IncrementalStore
 
             foreach (DependencyEntry dependency in dependencies)
             {
-                if (!File.Exists(dependency.Path) ||
-                    (inputs is null ? Fingerprints.FileHash(dependency.Path) : inputs.Content(dependency.Path)) != dependency.Hash)
+                if (!DependencyCurrent(dependency, inputs))
                 {
                     return false;
                 }
@@ -117,6 +116,22 @@ internal sealed class IncrementalStore
         }
 
         return true;
+    }
+
+    // 의존 파일이 있고 내용이 기록과 같은가다. 빌드 시작 때 있던 파일이 빌드 중에 지워졌으면(입력 메모는 있다고 기억한다) 읽기가
+    // FileNotFound·DirectoryNotFound로 끝난다 — 그때도 "현재 아님"(다시 실행)이다. 안정 검사가 그 변화를 따로 보고한다.
+    private static bool DependencyCurrent(DependencyEntry dependency, BuildInputs? inputs)
+    {
+        try
+        {
+            return inputs is null
+                ? File.Exists(dependency.Path) && Fingerprints.FileHash(dependency.Path) == dependency.Hash
+                : inputs.Exists(dependency.Path) && inputs.Content(dependency.Path) == dependency.Hash;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
     }
 
     public void Publish(NativeAction action, string key, BuildInputs? inputs = null)
@@ -173,7 +188,7 @@ internal static class Fingerprints
     // 파일 정체가 같으면 기억한 해시를 쓴다(FileHashCache.BuildInputs — 출력 판정과 같은 기준). 파일 ID를 얻지 못하면 기억하지 않는다.
     public static string FileHash(string path)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         return Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.Get(full, stamp, ComputeFileHash, Stamp) : ComputeFileHash(full);
     }
 
@@ -218,7 +233,7 @@ internal static class Fingerprints
     {
         var pending = new Stack<string>();
         var visited = new HashSet<string>(NativeToolchains.PathComparer);
-        pending.Push(Path.GetFullPath(root));
+        pending.Push(DirectoryPath.Full(root));
         while (pending.Count != 0)
         {
             string directory = pending.Pop();
@@ -238,7 +253,7 @@ internal static class Fingerprints
             {
                 if (!headersOnly || HeaderExtensions.Contains(Path.GetExtension(file)))
                 {
-                    yield return Path.GetFullPath(file);
+                    yield return DirectoryPath.Full(file);
                 }
             }
 
@@ -290,7 +305,7 @@ internal static class Fingerprints
     {
         lock (ReportedWorkingCopies)
         {
-            if (!ReportedWorkingCopies.Add(Path.GetFullPath(directory)))
+            if (!ReportedWorkingCopies.Add(DirectoryPath.Full(directory)))
             {
                 return;
             }
