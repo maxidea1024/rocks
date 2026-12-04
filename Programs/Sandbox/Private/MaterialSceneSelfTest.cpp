@@ -264,7 +264,8 @@ render::RenderLightDesc SceneELight(uint32 index) noexcept {
         const double cosInner = math::Cos(math::DegreesToRadians(20.0));
         desc.cosOuterCone = static_cast<float>(cosOuter);
         desc.invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
-        desc.color = Vec3d(90000.0, 90000.0, 120000.0);
+        // 그림자를 빼먹으면 허용 오차를 넘을 만큼 밝다(RS3d 덮임 판정).
+        desc.color = Vec3d(360000.0, 360000.0, 480000.0);
         break;
     }
     case 3:
@@ -975,6 +976,44 @@ void ReadLitShadows(const render::Renderer& renderer, SceneRun& out) noexcept {
 
         printf("\n");
     }
+
+    // view마다 광원 데이터의 그림자 칸(RS3d 리뷰 — 두 view는 각자 CSM): directional은 그 view의
+    // cascade 데이터(PackShadowViewData 그대로)를, local은 두 view가 같은 수·fade를 가리킨다.
+    bool viewData = renderer.Views().Size() == 2;
+    for (usize viewIndex = 0; viewData && viewIndex < renderer.Views().Size(); ++viewIndex) {
+        const render::RenderViewResult& result = renderer.Views()[viewIndex];
+        const Span<const shader::ShaderFloat4> data = result.lightGrid.forwardLightData.View();
+        const shader::ShaderFloat4 sun = data[6];
+        const usize base = static_cast<usize>(sun.x);
+        uint32 cascades = 0;
+        for (const render::ShadowViewSetup& setup : frame.views) {
+            if (setup.kind != render::ShadowViewKind::Cascade || setup.viewIndex != viewIndex) {
+                continue;
+            }
+
+            shader::ShaderFloat4 packed[render::ShadowViewFloat4Count];
+            render::PackShadowViewData(setup, SceneELight(setup.lightRow), renderer.ShadowConfig(),
+                                       result.view.cameraLocation, frame.atlas.size, packed);
+            const usize at = base + static_cast<usize>(setup.index) * render::ShadowViewFloat4Count;
+            viewData = viewData && at + render::ShadowViewFloat4Count <= data.Size() &&
+                       memcmp(&data[at], packed, sizeof(packed)) == 0;
+            ++cascades;
+        }
+
+        viewData = viewData && result.lights.directional.Size() == 1 &&
+                   static_cast<uint32>(sun.y) == cascades && cascades > 0;
+        const Span<const shader::ShaderFloat4> first =
+            renderer.Views()[0].lightGrid.forwardLightData.View();
+        for (uint32 index = 0; index < result.lightGrid.localCount; ++index) {
+            const usize at = (1 + index) * render::ForwardLightFloat4Count + 6;
+            viewData = viewData &&
+                       result.lights.local[index] == renderer.Views()[0].lights.local[index] &&
+                       data[at].y == first[at].y && data[at].z == first[at].z;
+        }
+    }
+
+    Check(viewData, "each scene E view points its directional shadow at its own cascades and "
+                    "shares the local shadows");
     const render::RenderViewResult& view = renderer.Views()[0];
     const auto cell = [&](usize slot) noexcept {
         return view.lightGrid.forwardLightData[slot * render::ForwardLightFloat4Count + 6];
@@ -1435,10 +1474,13 @@ constexpr double ShadowRayOffset = 0.5;
 constexpr double PenumbraTexels = 6.0;
 constexpr double PenumbraMargin = 1.0;
 constexpr uint32 PenumbraSamples = 8;
-// 광원마다(와 pancaking cube가) 가린 대조 픽셀이 이보다 많아야 한다. 가림을 세는 픽셀은 그 광원의
-// 그림자 없는 기여(채널 최대)가 이보다 큰 곳이다.
+// 수신면 기울기: PCF 번짐은 texel ÷ (n·L)로 늘어난다 — n·L은 이 값 아래로 내리지 않는다(리뷰).
+constexpr double PenumbraMinCosine = 0.25;
+// 광원마다(와 pancaking cube가) 가린 대조 픽셀이 이보다 많아야 한다. 가림을 세는 픽셀은 그 광원
+// 그림자를 빼먹었을 때의 차이(기여 × fade)가 어느 채널에서 허용 오차의 이 배수를 넘는 곳이다 —
+// 덮임 확인이 곧 "그림자를 빼먹으면 불일치"다(리뷰).
 constexpr uint32 MinShadowedPixels = 100;
-constexpr double ShadowCoverageContribution = 0.04;
+constexpr double ShadowCoverageToleranceMultiple = 2.0;
 // 가림 표지 비트: 광원 i는 1 << i, pancaking cube가 directional을 가림은 이 비트다.
 constexpr uint32 PancakeShadowBit = 1u << SceneELightCount;
 
@@ -1449,18 +1491,28 @@ uint32 ShadowOccluder(const Vec3d& translated, const Vec3d& normal,
                       const Mat4d (&inverses)[SceneECount], double frontSign) noexcept {
     Vec3d toLight = light.direction;
     double maxT = 1e300;
+    const Vec3d lightPosition = light.position - cameraLocation;
     if (light.kind != render::RenderLightKind::Directional) {
-        const Vec3d offset = light.position - cameraLocation - translated;
+        const Vec3d offset = lightPosition - translated;
         const double distance = offset.Length();
-        if (!(distance > 2.0 * ShadowRayOffset)) {
+        if (!(distance > 4.0 * ShadowRayOffset)) {
             return NoHit;
         }
 
         toLight = offset / distance;
-        maxT = distance - ShadowRayOffset;
     }
 
-    const Vec3d origin = translated + normal * ShadowRayOffset + toLight * ShadowRayOffset;
+    const Vec3d start = translated + normal * ShadowRayOffset + toLight * ShadowRayOffset;
+    Vec3d direction = toLight;
+    if (light.kind != render::RenderLightKind::Directional) {
+        // 띄운 시작점에서 광원까지다(광원을 지나지 않는다 — 리뷰).
+        const Vec3d offset = lightPosition - start;
+        maxT = offset.Length();
+        direction = offset / maxT;
+    }
+
+    const Vec3d origin = start;
+    toLight = direction;
     double bestT = maxT;
     uint32 occluder = NoHit;
     for (uint32 index = 0; index < SceneECount; ++index) {
@@ -1608,6 +1660,9 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
                                 .Value();
             const Vec3d bitangent = Cross(bestNormal, tangent);
             Vec3d lighting;
+            // 광원마다 그림자를 빼먹었을 때 늘어날 값(덮임 판정)과 pancaking cube 가림이다.
+            Vec3d missing[SceneELightCount];
+            bool pancaked = false;
             for (uint32 light = 0; light < SceneELightCount; ++light) {
                 shadowFactors[light] = 1.0;
                 const Vec3d unshadowed =
@@ -1626,9 +1681,16 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
                     const double pixelSize = 2.0 * viewDepth / (view.viewToClip.At(0, 0) * width);
                     contributesBits[pixel] |= 1u << light;
                     occludedBits[pixel] |= occluder != NoHit ? 1u << light : 0u;
+                    const Vec3d lightDirection =
+                        lights[light].kind == render::RenderLightKind::Directional
+                            ? lights[light].direction
+                            : (lights[light].position - world) / lightDistance;
+                    const double slope =
+                        1.0 / math::Max(Dot(bestNormal, lightDirection), PenumbraMinCosine);
                     for (uint32 path = 0; path < LitPathCount; ++path) {
                         const double radius = PenumbraRadius(run, light, lights[light], viewDepth,
-                                                             lightDistance, path);
+                                                             lightDistance, path) *
+                                              slope;
                         penumbraPixels[(pixel * SceneELightCount + light) * LitPathCount + path] =
                             static_cast<float>(radius / math::Max(pixelSize, 1e-6));
                         const uint32 pathBit = 1u << path;
@@ -1636,9 +1698,10 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
                              sample < PenumbraSamples && (penumbra[pixel] & pathBit) == 0;
                              ++sample) {
                             const double angle = 2.0 * math::Pi<double> * sample / PenumbraSamples;
+                            // 여덟 점 사이 호로 경계가 빠지지 않게 반경을 1/cos(π/8)만큼 늘린다.
                             const Vec3d offset =
                                 (tangent * math::Cos(angle) + bitangent * math::Sin(angle)) *
-                                radius;
+                                (radius / math::Cos(math::Pi<double> / PenumbraSamples));
                             const bool occluded =
                                 ShadowOccluder(translated + offset, bestNormal, lights[light],
                                                view.cameraLocation, inverses, frontSign) != NoHit;
@@ -1648,14 +1711,8 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
 
                     if (occluder != NoHit) {
                         shadowFactors[light] = 1.0 - run.shadows[light].fade;
-                        const double strongest =
-                            math::Max(unshadowed.x, math::Max(unshadowed.y, unshadowed.z));
-                        if (strongest > ShadowCoverageContribution) {
-                            shadowBits[pixel] |= 1u << light;
-                            if (light == 0 && occluder == PancakeInstance) {
-                                shadowBits[pixel] |= PancakeShadowBit;
-                            }
-                        }
+                        missing[light] = unshadowed * run.shadows[light].fade;
+                        pancaked = pancaked || (light == 0 && occluder == PancakeInstance);
                     }
                 }
 
@@ -1669,6 +1726,20 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             expected[pixel] =
                 Vec3d(emissive[0] + lighting.x, emissive[1] + lighting.y, emissive[2] + lighting.z);
             normals[pixel] = bestNormal;
+            for (uint32 light = 0; light < SceneELightCount; ++light) {
+                bool detectable = false;
+                for (int channel = 0; channel < 3; ++channel) {
+                    const double tolerance = 2.0 / 255.0 + 0.02 * expected[pixel][channel];
+                    detectable = detectable || missing[light][channel] >
+                                                   ShadowCoverageToleranceMultiple * tolerance;
+                }
+
+                if (detectable) {
+                    shadowBits[pixel] |= 1u << light;
+                    shadowBits[pixel] |= light == 0 && pancaked ? PancakeShadowBit : 0u;
+                }
+            }
+
             render::GBufferSurface encoded;
             encoded.normal =
                 Vec3(static_cast<float>(bestNormal.x), static_cast<float>(bestNormal.y),
@@ -1864,19 +1935,24 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
         }
     }
 
-    if (!(perInstance[0] > 1000 && perInstance[1] > 100 && perInstance[2] > 100)) {
+    // 작은 atlas 실행은 cube를 비추는 local 그림자가 64 타일까지 강등되어 반그림자가 cube를 덮는다
+    // — cube 대조 수는 강등 없는 실행에서만 요구한다(RS3d 26.8절).
+    const bool shown = perInstance[0] > 1000 && perInstance[2] > 100 &&
+                       (run.smallShadowAtlas || perInstance[1] > 100);
+    if (!shown) {
         printf("    %s lit: compared pixels per instance %u, %u, %u\n", label, perInstance[0],
                perInstance[1], perInstance[2]);
     }
 
-    Check(perInstance[0] > 1000 && perInstance[1] > 100 && perInstance[2] > 100,
-          "scene E shows the lit wall, the lit cube and the plane just past the near plane");
+    Check(shown, "scene E shows the lit wall, the lit cube and the plane just past the near plane");
     // 그림자 덮임(RS3d 26.8절 — 강등 없는 실행): directional·point·spot과 pancaking cube가 대조
     // 픽셀을 가린다.
-    const bool covered =
-        run.smallShadowAtlas ||
-        (shadowed[0] > MinShadowedPixels && shadowed[1] > MinShadowedPixels &&
-         shadowed[2] > MinShadowedPixels && shadowed[SceneELightCount] > MinShadowedPixels);
+    // 작은 atlas 실행은 강등된 local을 빼고 Forward+ directional(view 0 CSM은 강등되지 않는다)과
+    // pancaking만 본다.
+    const bool covered = shadowed[0] > MinShadowedPixels &&
+                         shadowed[SceneELightCount] > MinShadowedPixels &&
+                         (run.smallShadowAtlas ||
+                          (shadowed[1] > MinShadowedPixels && shadowed[2] > MinShadowedPixels));
     Check(covered, "scene E shadows from the directional, point and spot lights and the pancaked "
                    "far caster cover compared pixels");
     if (!covered) {
