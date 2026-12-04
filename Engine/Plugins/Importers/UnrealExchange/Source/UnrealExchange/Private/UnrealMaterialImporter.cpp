@@ -182,6 +182,9 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         }
     }
 
+    // 설정 번역이 낸 경고 수(Substrate 모드 ShadingModel 되돌림의 범위 — 8.8절 8번 4).
+    const usize settingWarnings = warnings.Size();
+
     // 그래프 번역(UX4b1b1 — 등록부는 쿠킹과 같은 구성).
     MaterialCookCatalog catalog(allocator, *names);
     if (auto ready = catalog.Initialize(); !ready) {
@@ -200,12 +203,20 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     graph.references = &options->references;
     graph.allocator = &allocator;
     graph.loadTargets = &LoadReachTargets;
+    graph.substrate = options->substrate;
+    bool substrateMode = false;
+    graph.substrateMode = &substrateMode;
     if (auto translated =
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {
         // 실패 앞의 경고(번역 못 한 노드 목록 등)도 남긴다.
         (void)ForwardWarnings(context, warnings.View());
         return Fail(context, failure.code, translated.Error(), failure.detail);
+    }
+
+    // Substrate 모드면 ShadingModel 설정을 옮기지 않는다(8.8절 8번 4).
+    if (substrateMode) {
+        DropExchangeShadingModelSetting(traits, warnings, settingWarnings);
     }
 
     if (auto forwarded = ForwardWarnings(context, warnings.View()); !forwarded) {

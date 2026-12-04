@@ -24,13 +24,26 @@ bool SameSend(const audio::AudioVoiceSend& a, const audio::AudioVoiceSend& b) no
            a.highPassCutoffHz == b.highPassCutoffHz;
 }
 
+bool SameSignalSend(const audio::AudioSignalSend& a, const audio::AudioSignalSend& b) noexcept {
+    return a.bus == b.bus && a.level == b.level && a.stage == b.stage &&
+           a.lowPassEnabled == b.lowPassEnabled && a.lowPassCutoffHz == b.lowPassCutoffHz &&
+           a.highPassEnabled == b.highPassEnabled && a.highPassCutoffHz == b.highPassCutoffHz;
+}
+
 bool SameRoute(const audio::AudioVoiceRoute& a, const audio::AudioVoiceRoute& b) noexcept {
-    if (a.sendCount != b.sendCount) {
+    if (a.sendCount != b.sendCount || a.signalSendCount != b.signalSendCount) {
         return false;
     }
 
     for (uint32 index = 0; index < a.sendCount; ++index) {
         if (!SameSend(a.sends[index], b.sends[index])) {
+            return false;
+        }
+    }
+
+    // 신호 send(3.54.4절)도 바뀌면 다시 낸다.
+    for (uint32 index = 0; index < a.signalSendCount; ++index) {
+        if (!SameSignalSend(a.signalSends[index], b.signalSends[index])) {
             return false;
         }
     }
@@ -600,6 +613,13 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
                 }
             }
         }
+    }
+
+    // 신호 send(3.54.4절 — 거리 방법이면 공간 갱신마다 다시 낸다).
+    AddSignalSends(record, route, distance);
+    for (uint32 index = 0; index < record.signalSendCount; ++index) {
+        record.distanceSends = record.distanceSends || record.signalSends[index].levelMethod !=
+                                                           MixBusSendLevelMethod::Constant;
     }
 
     // 새 버스는 plan을 게시한 뒤에만 라우팅에 쓴다(3.45.4절).

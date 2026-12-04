@@ -1263,6 +1263,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "OnlyFirstMipIgnored";
     case AssetDiagnosticCode::NonOptionalMipsNotDuplicated:
         return "NonOptionalMipsNotDuplicated";
+    case AssetDiagnosticCode::InactiveMaterialPin:
+        return "InactiveMaterialPin";
     }
 
     return "Unknown";
@@ -1291,6 +1293,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::ParameterIdCollision:
     case AssetDiagnosticCode::OnlyFirstMipIgnored:
     case AssetDiagnosticCode::NonOptionalMipsNotDuplicated:
+    case AssetDiagnosticCode::InactiveMaterialPin:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:

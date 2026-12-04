@@ -40,10 +40,14 @@ TEST(BuildInfo_FingerprintHexRoundTrip) {
 }
 
 // 시험 실행 파일은 Program 타깃이다(Docs/Design/BuildTargets 3.2절 BS2a). 빌드 정보 TU가 타깃
-// 종류를 주고 타깃 매크로와 맞는지 static_assert로 확인한다.
+// 종류를 주고 타깃 매크로와 맞는지 static_assert로 확인한다. 에디터 코드는 CompileWithEditor
+// Program인 EditorTests 러너(Docs/Design/RocksStrata 6.4절 — 러너 규칙이 ROCKS_TEST_EDITOR_RUNNER를
+// 준다)에서만 켜지고, 켜지면 에디터 데이터도 켜진다.
 TEST(BuildInfo_CurrentTargetTypeIsProgram) {
     CHECK(build::CurrentTargetType() == build::TargetType::Program);
-    CHECK(ROCKS_WITH_SERVER_CODE == 1 && ROCKS_WITH_CLIENT_CODE == 1 && ROCKS_WITH_EDITOR == 0);
+    CHECK(ROCKS_WITH_SERVER_CODE == 1 && ROCKS_WITH_CLIENT_CODE == 1);
+    CHECK(ROCKS_WITH_EDITOR == ROCKS_TEST_EDITOR_RUNNER);
+    CHECK(ROCKS_WITH_EDITOR == 0 || ROCKS_WITH_EDITOR_DATA == 1);
 }
 
 // 주입한 엔진 버전의 불변식이다. 기대 값(Build/Build.version과 같음)은 빌드 도구 시험이 생성 TU와
