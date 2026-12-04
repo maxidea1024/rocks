@@ -126,10 +126,13 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        // 스키마로 해석한 대상과 정적 thunk의 C++ 타입이 어긋나지 않게 한다.
+        // 스키마로 해석한 대상과 정적 thunk의 C++ 타입이 어긋나지 않게 한다. 형식 지움 상자(객체 밖
+        // enum 필드 — Docs/Design/ExternalFieldStorage.ko.md XF-D15)는 C++ 타입이 없어 대조하지
+        // 않는다(표지는 IsValidExternalField가 단일 값 객체 밖 필드에만 허락한다).
         const TypeKind expected = enumeration ? TypeKind::Enum : TypeKind::Struct;
-        if (target->kind != expected ||
-            thunkType(context, field.id, false) != target->ops.nativeType) {
+        const void* thunk = thunkType(context, field.id, false);
+        const bool erased = enumeration && thunk == detail::ErasedValueNativeType();
+        if (target->kind != expected || (!erased && thunk != target->ops.nativeType)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 

@@ -105,7 +105,7 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     // Actor가 이미 깨어 있으면(OnAwake 이후) 지금 Actor 단계까지 진행한다. 아직 Constructed이거나
     // OnAwake 실행 중이면 FinishSpawning이 OnAwake 뒤에 진행한다.
     record = FindActorRecord(actor);
-    if (record != nullptr && record->awake) {
+    if (record != nullptr && (record->awake || record->registeredOnly)) {
         HookScope hooks(*this);
         auto advanced = AdvanceComponent(actor, handle);
         if (!advanced) {
@@ -131,6 +131,27 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component)
             (void)destroyed;
             return registered;
         }
+    }
+
+    // 편집 World 모드는 등록까지만 한다(LevelPackage 6.6절 LP-W9 — 게임 hook 없음). Tick 설정
+    // 검증은 hook이 아니라 데이터 검증이라 같이 한다(게임 편입에서 떨어질 값을 편집기가 받아
+    // 저장하지 않게).
+    if (!RunsGameplayHooks()) {
+        auto valid = With<Component>(component, [](Component& value) noexcept {
+            return value.state_ == ComponentState::PendingDestroy ||
+                   IsValidTickSettings(value.tickSettings_);
+        });
+        if (!valid) {
+            return Result<void>::Failure(valid.Error());
+        }
+
+        if (!valid.Value()) {
+            auto destroyed = DestroyComponent(component);
+            (void)destroyed;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Success();
     }
 
     // 2) OnAwake와 Tick 설정 검증.

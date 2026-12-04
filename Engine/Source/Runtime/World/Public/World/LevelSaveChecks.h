@@ -1,0 +1,90 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
+#include <Object/ObjectRegistry.h>
+
+namespace rocks {
+
+class TypeRegistry;
+
+// 레벨 저장 검증을 부르는 지점이다(Docs/Design/LevelPackage/06-World.ko.md 6.4절 LP-W7). 지점마다
+// 켜는 규칙이 다르다(6.4절 표).
+enum class LevelCheckPoint : uint8 {
+    // 편집기 저장(LevelAssets SaveLevel — 쿠킹이 막힐 것을 저장 때 먼저 알린다).
+    EditorSave,
+    // 쿠킹(쿠커·Strip 전 — 임시 Registry의 사본).
+    Cook,
+    // 쿠킹 본문 로드(LD5만 — 출시 빌드도 끄지 않는다).
+    CookedLoad
+};
+
+// 저장 검증 위반 종류다. World는 AssetRuntime에 의존하지 않으므로 World enum이고, LevelAssets가
+// AssetDiagnosticCode의 같은 이름 값으로 옮겨 낸다.
+enum class LevelDiagnosticCode : uint16 {
+    // LD6 — 다른 Level·World 밖 객체를 Object 참조(강한·weak)로 가리킨다. 펼친 프리팹 소속
+    // 객체(ExpandedPrefab)는 강한 참조만 위반이다.
+    CrossLevelReference,
+    // LD5 — LevelScript 둘 이상(levelScript 필드가 생기는 LevelScript 단계에서 넣는다).
+    DuplicateLevelScript,
+    // LD5 — levelScript가 이 Level의 Actor가 아니다(같은 단계).
+    LevelScriptNotInLevel,
+    // Prefab D22 배치 참조 행 무결성(배치 참조 행이 생기는 PF3에서 넣는다).
+    PlacementReferenceRowInvalid,
+    // 비EditorOnly SceneComponent의 attachParent가 EditorOnly 클래스(또는 그 아래) 객체다(쿠킹에서
+    // 부모가 사라진다).
+    EditorOnlyAttachment,
+    // 비EditorOnly Actor의 rootComponent가 EditorOnly 클래스(또는 그 아래) 객체다(쿠킹에서 위치
+    // 기준이 사라진다).
+    EditorOnlyRoot,
+    // 소유 배열(Level actors·Actor components) 밖의 강한 참조가 EditorOnly 클래스(또는 그 아래)
+    // 객체를 가리킨다. EditorOnly 필드(쿠킹에서 쓰지 않는다)의 참조는 위반이 아니다.
+    EditorOnlyStrongReference,
+};
+
+// 위반 하나다.
+struct LevelDiagnostic {
+    explicit LevelDiagnostic(Allocator& allocator) noexcept : fieldPath(allocator) {
+    }
+
+    LevelDiagnosticCode code = LevelDiagnosticCode::CrossLevelReference;
+    // 위반한 객체(필드 주인)다.
+    ObjectHandle object;
+    // 참조 대상이다(없으면 null).
+    ObjectHandle target;
+    // 필드 경로다(FormatPropertyPath 꼴 — "components[2]". 텍스트로 쓸 수 없는 Map·Set 항목
+    // 경로는 맨 위 필드 이름 뒤에 "[...]"를 붙인다 — 인코더는 항목을 key가 아닌 Index로 적는다).
+    String fieldPath;
+};
+
+// level을 point 구성으로 검사해 모든 위반을 out 끝에 담는다(Docs/Design/LevelPackage/
+// 06-World.ko.md 6.4절). 위반이 있으면 InvalidArgument다(out에 이유). 편입한 Level(World
+// registry)과 편입하지 않은 Level(쿠커 임시 Registry) 모두에 쓴다. 소유 스레드에서 부르고
+// Registry를 바꾸지 않는다.
+//
+// 참조는 graph 인코더의 외부 참조 hook으로 본다: 소속 객체(Level·actors·그 아래 — 저장 불가 클래스
+// 부분 트리 제외)를 노드로 SaveObjectGraphSet(Admit)을 돌려 집합 밖 참조를 모으고(byte는 버린다)
+// 소속 판정(LevelMembershipMap)으로 가른다. 그래서 저장 인코더와 같은 필드 규칙(Transient·구성별
+// EditorOnly 필드 제외)으로 훑는다.
+// - EditorSave: 편집 구성으로 LD6을, 쿠킹 구성(EditorOnly 부분 트리·EditorOnly 필드 제외)으로
+//   EditorOnly 규칙을 본다(두 번 훑는다).
+// - Cook: 쿠킹 구성 한 번으로 LD6과 EditorOnly 규칙을 본다.
+// - CookedLoad: LD5만이다(levelScript 필드가 생길 때 넣는다 — 지금은 검사 없이 성공).
+//
+// 오류: 위반 InvalidArgument, level이 Level이 아니면 TypeMismatch, 객체 접근 오류(StaleHandle·
+// Destroyed·WrongThread)는 그 오류, 인코더 한도(CapacityExceeded)·할당 실패(OutOfMemory)는 그 오류.
+//
+// 사용 예(편집기 저장 1단계):
+//   Array<LevelDiagnostic> found(allocator);
+//   auto checked = ValidateLevelForSave(world.Objects(), types, world.Access(), level,
+//                                       LevelCheckPoint::EditorSave, found);
+//   if (!checked) { /* found를 AssetDiagnosticCode로 옮겨 sink에 낸다 */ }
+ROCKS_WORLD_API Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
+                                                  const ObjectAccessContext& access,
+                                                  ObjectHandle level, LevelCheckPoint point,
+                                                  Array<LevelDiagnostic>& out) noexcept;
+
+// 진단 종류의 영어 이름이다(로그·시험).
+ROCKS_WORLD_API StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept;
+
+} // namespace rocks
