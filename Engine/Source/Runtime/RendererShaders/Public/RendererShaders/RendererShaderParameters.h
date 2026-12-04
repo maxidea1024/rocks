@@ -218,6 +218,29 @@ struct alignas(16) LightGridScanConstants {
     shader::ShaderUint4 counts;
 };
 
+// 인스턴스 HZB occlusion 판정 CS의 dispatch별 상수다(48 byte, Renderer 27.6절 RS4b — 셰이더는
+// InstanceCull.<멤버>로 읽는다).
+ROCKS_SHADER_PARAMETERS(Name = "InstanceCull", RootConstants)
+struct alignas(16) InstanceCullConstants {
+    // 후보 수, 단계(1 직전 HZB·이전 변환, 2 현재), occlusion 허용(0·1), HZB mip 수다.
+    shader::ShaderUint4 counts;
+    // view renderSize x·y와 HZB 크기 x·y다(판정 사각형은 view 상대 — 27.3절).
+    shader::ShaderInt4 sizes;
+    // 단계 viewToClip의 M22·M32, 직교 여부(1), 예약 0이다.
+    shader::ShaderFloat4 projection;
+};
+
+// 인스턴스 목록 간추리기 CS(선택·쓰기·간접 인자)의 dispatch별 상수다(32 byte, Renderer 27.4절 —
+// 셰이더는 InstanceList.<멤버>로 읽는다).
+ROCKS_SHADER_PARAMETERS(Name = "InstanceList", RootConstants)
+struct alignas(16) InstanceListConstants {
+    // view 항목 범위 시작(InstanceIndices 안 절대 위치), 항목 수, 표지 마스크(1 P1·2 P2·3 F), 묶음
+    // 비트(InstanceCandidateDepthGroup·FinalGroup)다.
+    shader::ShaderUint4 counts;
+    // 그리기 수와 예약 0 셋이다.
+    shader::ShaderUint4 draws;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {

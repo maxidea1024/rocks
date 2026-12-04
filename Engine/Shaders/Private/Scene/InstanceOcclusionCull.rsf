@@ -1,0 +1,168 @@
+// 인스턴스 HZB occlusion 판정이다(엔진 셰이더 타입 InstanceOcclusionCullCompute — Docs/Design/Renderer 27.3·27.4절).
+// view의 V1 후보마다 스레드 하나: 1차는 직전 HZB·이전 변환·직전 행렬로 표지 비트 0(보임)을 쓰고, 2차는 비트 0이
+// 아닌 후보만 현재 HZB·현재 변환·현재 행렬로 다시 보고 보이면 비트 1을 쓴다. 판정 식은 UE NaniteHZBCull.ush
+// BoxCullFrustum·GetScreenRect(발자국 4)·MipLevelForRect·IsVisibleHZB(4×4)와 같고 CPU 참조
+// Renderer/OcclusionCull.h가 같은 식이다. HZB는 원점이 view 사각형 시작점이라 판정 사각형은 view 상대
+// (0, 0, renderSize)이고, Load(명시 mip, mip 크기로 clamp)로 읽는다(샘플러 없음 — GLES R32F 필터 불가 형식).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Generated/RendererShaders/InstanceCullConstants.rsh"
+
+// GPU Scene 항목(RGBA32Float — 21.7절)이다.
+Buffer<float4> InstanceCullSceneData;
+// 후보마다 GPU Scene 행(하위 31비트)과 늘 보임 비트(31 — WPO 인스턴스·27.3절)다.
+Buffer<uint> InstanceCullCandidates;
+// 단계 view 값: 0–3 translated world → clip 행, 4 카메라 위치 상위, 5 하위(단계의 카메라 — 1차는 직전)다.
+Buffer<float4> InstanceCullView;
+// HZB furthest 피라미드(단계의 것)다.
+Texture2D<float> InstanceCullHzb;
+// 후보마다 표지(비트 0 1차 보임, 비트 1 2차 보임)다.
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> InstanceCullFlags;
+
+static const uint InstanceCullGroupSize = 64u;
+static const uint InstanceCullAlwaysVisibleBit = 0x80000000u;
+static const uint InstanceCullFootprint = 4u;
+
+// value 이상의 가장 작은 fp16 값이다(음이 아닌 값 — BuildHzb.rsf RoundUpF16과 같다).
+float InstanceCullRoundUpF16(float value) {
+    if (value < 6.103515625e-05) {
+        return ceil(value * 16777216.0) / 16777216.0;
+    }
+
+    const uint bits = asuint(value);
+    const uint down = bits & ~0x1FFFu;
+    return asfloat(down == bits ? bits : down + 0x2000u);
+}
+
+// 가장 높은 1 비트 번호(0이면 −1)다.
+int InstanceCullFirstBitHigh(int value) {
+    return value <= 0 ? -1 : (int)firstbithigh((uint)value);
+}
+
+// translated 위치다(단계의 변환과 카메라 — GpuSceneRead.rsh의 위치 식과 같다).
+float3 InstanceCullTranslated(float3 high, float4 column0, float4 column1, float4 column2, float3 local,
+                              float3 cameraHigh, float3 cameraLow) {
+    const float4 homogeneous = float4(local, 1.0);
+    const float3 relative = float3(dot(homogeneous, column0), dot(homogeneous, column1), dot(homogeneous, column2));
+    return (high - cameraHigh) + (relative - cameraLow);
+}
+
+bool InstanceCullVisible(uint row) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const bool previous = InstanceCull.counts.y == 1u;
+    const float4 position =
+        InstanceCullSceneData[base + (previous ? GpuScenePreviousPositionFloat4 : GpuSceneCurrentPositionFloat4)];
+    const uint matrixBase = base + (previous ? GpuScenePreviousMatrixFloat4 : GpuSceneCurrentMatrixFloat4);
+    const float4 column0 = InstanceCullSceneData[matrixBase];
+    const float4 column1 = InstanceCullSceneData[matrixBase + 1u];
+    const float4 column2 = InstanceCullSceneData[matrixBase + 2u];
+    const float3 center = InstanceCullSceneData[base + GpuSceneBoundsCenterFloat4].xyz;
+    const float3 extent = InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].xyz;
+    const float4x4 toClip = float4x4(InstanceCullView[0], InstanceCullView[1], InstanceCullView[2], InstanceCullView[3]);
+    const float3 cameraHigh = InstanceCullView[4].xyz;
+    const float3 cameraLow = InstanceCullView[5].xyz;
+    const bool ortho = InstanceCull.projection.z > 0.5;
+
+    // UE BoxCullFrustum: 모서리 여덟의 clip 좌표(직교는 w = 1이라 같은 최소·최대가 중심 ± 축 합과 같다).
+    float minW = 1e30;
+    float maxW = -1e30;
+    float3 rectMin = float3(1.0e30, 1.0e30, 1.0e30);
+    float3 rectMax = float3(-1.0e30, -1.0e30, -1.0e30);
+    for (uint corner = 0u; corner < 8u; ++corner) {
+        const float3 local = center + float3((corner & 1u) != 0u ? extent.x : -extent.x,
+                                             (corner & 2u) != 0u ? extent.y : -extent.y,
+                                             (corner & 4u) != 0u ? extent.z : -extent.z);
+        const float3 translated =
+            InstanceCullTranslated(position.xyz, column0, column1, column2, local, cameraHigh, cameraLow);
+        const float4 clip = mul(float4(translated, 1.0), toClip);
+        minW = min(minW, clip.w);
+        maxW = max(maxW, clip.w);
+        const float3 projected = clip.xyz / clip.w;
+        rectMin = min(rectMin, projected);
+        rectMax = max(rectMax, projected);
+    }
+
+    bool crossesNear;
+    bool between;
+    if (ortho) {
+        crossesNear = rectMax.z > 1.0;
+        between = rectMax.z > 0.0 && rectMin.z < 1.0;
+    } else {
+        const float minZ = maxW * InstanceCull.projection.x + InstanceCull.projection.y;
+        const float maxZ = minW * InstanceCull.projection.x + InstanceCull.projection.y;
+        crossesNear = minW <= maxZ;
+        between = maxW > minZ && 0.0 < maxZ;
+        if (minW <= 0.0 && maxW > 0.0) {
+            rectMin = float3(-1.0, -1.0, -1.0);
+            rectMax = float3(1.0, 1.0, 1.0);
+        } else {
+            rectMin.z = minZ / maxW;
+            rectMax.z = maxZ / minW;
+        }
+    }
+
+    // UE는 근·원평면 사이이고 근평면을 걸치지 않을 때만 HZB를 본다.
+    if (crossesNear || !between) {
+        return true;
+    }
+
+    // UE GetScreenRect(view 상대): 픽셀 중심을 덮는 픽셀, HZB mip 0은 반 해상도.
+    const int2 viewSize = InstanceCull.sizes.xy;
+    const float4 uv = saturate(float4(rectMin.xy, rectMax.xy) * float2(0.5, -0.5).xyxy + 0.5).xwzy;
+    int4 pixels = int4(uv * float4(viewSize.xy, viewSize.xy) + float4(0.5, 0.5, -0.5, -0.5));
+    pixels.xy = max(pixels.xy, int2(0, 0));
+    pixels.zw = min(pixels.zw, viewSize - 1);
+    if (any(pixels.zw < pixels.xy)) {
+        // 픽셀 중심을 덮지 않는다(직전 화면 밖·작은 상자 — Rocks 편차, 보임).
+        return true;
+    }
+
+    int4 texels = int4(pixels.xy, max(pixels.xy, pixels.zw)) >> 1;
+    // UE MipLevelForRect(발자국 4).
+    const int maxOffset = (int)InstanceCullFootprint - 1;
+    int level = max(max(InstanceCullFirstBitHigh(texels.z - texels.x), InstanceCullFirstBitHigh(texels.w - texels.y)) - 1, 0);
+    level += any((texels.zw >> level) - (texels.xy >> level) > maxOffset) ? 1 : 0;
+    level = min(level, (int)InstanceCull.counts.w - 1);
+    texels >>= level;
+    const int2 hzbSize = max(InstanceCull.sizes.zw >> level, int2(1, 1));
+    float minimum = 0.0;
+    for (uint j = 0u; j < InstanceCullFootprint; ++j) {
+        const int y = min(min(texels.y + (int)j, texels.w), hzbSize.y - 1);
+        for (uint i = 0u; i < InstanceCullFootprint; ++i) {
+            const int x = min(min(texels.x + (int)i, texels.z), hzbSize.x - 1);
+            const float depth = InstanceCullHzb.Load(int3(x, y, level));
+            minimum = (i == 0u && j == 0u) ? depth : min(minimum, depth);
+        }
+    }
+
+    // reversed-Z: 상자의 가장 가까운 깊이(올림)가 4×4의 가장 먼 깊이 이상이면 보인다.
+    return InstanceCullRoundUpF16(rectMax.z) >= minimum;
+}
+
+[numthreads(64, 1, 1)]
+void InstanceOcclusionCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId) * InstanceCullGroupSize + groupIndex;
+    if (index >= InstanceCull.counts.x) {
+        return;
+    }
+
+    const uint candidate = InstanceCullCandidates[index];
+    const bool alwaysVisible = (candidate & InstanceCullAlwaysVisibleBit) != 0u;
+    const uint row = candidate & ~InstanceCullAlwaysVisibleBit;
+    if (InstanceCull.counts.y == 1u) {
+        // 1차: occlusion이 허용되지 않으면 모두 보임이다.
+        const bool visible = InstanceCull.counts.z == 0u || alwaysVisible || InstanceCullVisible(row);
+        InstanceCullFlags[index] = visible ? 1u : 0u;
+        return;
+    }
+
+    // 2차: 1차에서 보인 것은 다시 보지 않는다.
+    if (InstanceCullFlags[index] != 0u) {
+        return;
+    }
+
+    if (InstanceCullVisible(row)) {
+        InstanceCullFlags[index] = 2u;
+    }
+}

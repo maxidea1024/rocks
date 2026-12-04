@@ -19,6 +19,7 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <ShaderCore/ShaderType.h>
@@ -431,6 +432,8 @@ private:
     HzbPipeline hzb_;
     // light grid CS 파이프라인(첫 AddScenePasses가 만든다 — 24.4절 RS1c2)이다.
     LightGridPipelines lightGrid_;
+    // 인스턴스 occlusion culling·간추리기·간접 인자 파이프라인(27.6절 RS4b)이다.
+    InstanceCullingPipelines instanceCulling_;
 };
 
 } // namespace rocks::render

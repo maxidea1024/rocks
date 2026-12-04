@@ -140,6 +140,12 @@ public:
         return rows_[row].items.View();
     }
 
+    // HZB occlusion 판정에서 빼는가(Draw section에 WPO 머티리얼이 있다 — bounds 밖으로 움직일 수
+    // 있다, Renderer 27.3절)다.
+    bool OcclusionExempt(uint32 row) const noexcept {
+        return rows_[row].occlusionExempt;
+    }
+
     // section 순 머티리얼과 판정이다.
     Span<const RenderMaterialId> SectionMaterials(uint32 row) const noexcept {
         return rows_[row].materials.View();
@@ -218,6 +224,8 @@ private:
         uint32 velocityExcluded = 0;
         // 지금 MissingDefault인 section 수다.
         uint32 missingDefault = 0;
+        // Draw section에 WPO 머티리얼이 있는가(occlusion 제외 — 27.3절)다.
+        bool occlusionExempt = false;
     };
 
     Allocator* allocator_;
