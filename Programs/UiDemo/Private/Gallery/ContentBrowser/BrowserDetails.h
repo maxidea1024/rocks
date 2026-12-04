@@ -4,6 +4,7 @@
 #include "BrowserItem.h"
 
 namespace rocks::ui {
+
 class VerticalStack;
 class Frame;
 class EditableTextBox;
@@ -14,6 +15,7 @@ class TextComboBox;
 class ExpandableArea;
 class ColorPickerButton;
 class TextShaper;
+
 } // namespace rocks::ui
 
 namespace rocks::ui::gallery {

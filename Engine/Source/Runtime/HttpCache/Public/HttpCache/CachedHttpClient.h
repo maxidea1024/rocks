@@ -4,11 +4,14 @@
 #include <HttpRequest/HttpClient.h>
 
 namespace rocks {
+
 class WorkerScheduler;
 }
 
 namespace rocks::http {
+
 namespace detail {
+
 struct CachedHttpState;
 }
 

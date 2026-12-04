@@ -6,6 +6,7 @@
 #include <UiRemoteImage/RemoteImagePresenter.h>
 
 namespace rocks::ui {
+
 class TileView;
 }
 

@@ -28,9 +28,11 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
     if (added) {
         added = TryAddChild(bar.Value());
     }
+
     if (added) {
         added = highlight.Value()->SetStyleBrush(StyleBrush::None());
     }
+
     if (added) {
         highlight.Value()->SetVisibility(Visibility::HitTestInvisible);
         added = TryAddChild(highlight.Value());
@@ -91,6 +93,7 @@ Result<void> BrowserScrollPanel::Arrange(const Geometry& geometry) noexcept {
     if (arranged) {
         arranged = dropHighlight_->ArrangeIfNeeded(listGeometry);
     }
+
     return arranged;
 }
 
@@ -106,6 +109,7 @@ void BrowserScrollPanel::SetOsFileDragState(bool candidate, bool over) noexcept 
     if (!dropHighlight_ || (fileCandidate_ == candidate && fileOver_ == over)) {
         return;
     }
+
     fileCandidate_ = candidate;
     fileOver_ = over;
     auto brush =
@@ -115,6 +119,7 @@ void BrowserScrollPanel::SetOsFileDragState(bool candidate, bool over) noexcept 
     if (candidate) {
         brush.outlineColor = ColorRef::FromTheme(ThemeSlot::Primary);
     }
+
     (void)dropHighlight_->SetStyleBrush(brush);
 }
 

@@ -35,6 +35,7 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
         timeoutMs > static_cast<uint32>(NumericLimits<long>::Max())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     initializeAttempted_ = true;
     backend_ = &backend;
     ++backend.liveTransfers_;
@@ -69,6 +70,7 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
     if (urlCode == CURLUE_OK) {
         urlCode = curl_url_get(parsed, CURLUPART_HOST, &host, 0);
     }
+
     const CURLUcode userCode = curl_url_get(parsed, CURLUPART_USER, &user, 0);
     const CURLUcode passwordCode = curl_url_get(parsed, CURLUPART_PASSWORD, &password, 0);
     const bool validUrl = urlCode == CURLUE_OK && host != nullptr && host[0] != '\0' &&
@@ -104,12 +106,14 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
         if (!added) {
             return added;
         }
+
         for (uint8 byte : field.value) {
             added = line.TryPushBack(static_cast<char>(byte));
             if (!added) {
                 return added;
             }
         }
+
         added = line.TryPushBack('\0');
         if (!added) {
             return added;
@@ -119,6 +123,7 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
         if (list == nullptr) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
         requestHeaders_ = list;
     }
 
@@ -126,6 +131,7 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
     if (easy == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     easy_ = easy;
 
     // 하나라도 실패하면 전송을 시작하지 않는다. easy와 header 목록은 소멸자가 회수한다.
@@ -163,12 +169,14 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
             payload.IsEmpty() ? "" : reinterpret_cast<const char*>(payload.Data()));
         set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(payload.Size()));
     }
+
     set(CURLOPT_CUSTOMREQUEST, method_.CStr());
 
     if (option != CURLE_OK) {
         backendCode_ = static_cast<int>(option);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -178,12 +186,14 @@ Result<void> CurlTransfer::SetTimeout(uint32 timeoutMs) noexcept {
         timeoutMs > static_cast<uint32>(NumericLimits<long>::Max())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     const CURLcode result = curl_easy_setopt(static_cast<CURL*>(easy_), CURLOPT_TIMEOUT_MS,
                                              static_cast<long>(timeoutMs));
     if (result != CURLE_OK) {
         backendCode_ = static_cast<int>(result);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     return Result<void>::Success();
 }
 
@@ -193,16 +203,19 @@ usize CurlTransfer::Append(Array<uint8>& output, usize limit, char* data, usize 
         error_ = ErrorCode::Overflow;
         return 0;
     }
+
     const usize bytes = size * count;
     if (output.Size() > limit || bytes > limit - output.Size()) {
         error_ = ErrorCode::CapacityExceeded;
         return 0;
     }
+
     auto result = output.TryAppend(Span<const uint8>(reinterpret_cast<const uint8*>(data), bytes));
     if (!result) {
         error_ = result.Error();
         return 0;
     }
+
     return bytes;
 }
 
@@ -219,15 +232,19 @@ usize CurlTransfer::WriteHeader(char* data, usize size, usize count, void* conte
 Span<const uint8> CurlTransfer::Body() const noexcept {
     return body_.View();
 }
+
 Span<const uint8> CurlTransfer::RawHeaders() const noexcept {
     return headers_.View();
 }
+
 ErrorCode CurlTransfer::Error() const noexcept {
     return error_;
 }
+
 long CurlTransfer::StatusCode() const noexcept {
     return statusCode_;
 }
+
 int CurlTransfer::BackendCode() const noexcept {
     return backendCode_;
 }
@@ -252,12 +269,14 @@ Result<void> CurlBackend::Initialize() noexcept {
     if (globalInitialized_ || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     globalInitialized_ = true;
     multi_ = curl_multi_init();
     if (multi_ == nullptr) {
         Shutdown();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     return Result<void>::Success();
 }
 
@@ -266,10 +285,12 @@ Result<void> CurlBackend::Add(CurlTransfer& transfer) noexcept {
         transfer.attached_ || transfer.completed_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     if (curl_multi_add_handle(static_cast<CURLM*>(multi_), static_cast<CURL*>(transfer.easy_)) !=
         CURLM_OK) {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     transfer.attached_ = true;
     return Result<void>::Success();
 }
@@ -278,10 +299,12 @@ Result<void> CurlBackend::Remove(CurlTransfer& transfer) noexcept {
     if (multi_ == nullptr || transfer.backend_ != this || !transfer.attached_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     if (curl_multi_remove_handle(static_cast<CURLM*>(multi_), static_cast<CURL*>(transfer.easy_)) !=
         CURLM_OK) {
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     transfer.attached_ = false;
     return Result<void>::Success();
 }
@@ -314,21 +337,25 @@ CurlTransfer* CurlBackend::TakeCompleted() noexcept {
     if (multi_ == nullptr) {
         return nullptr;
     }
+
     int remaining = 0;
     CURLMsg* message = curl_multi_info_read(static_cast<CURLM*>(multi_), &remaining);
     if (message == nullptr || message->msg != CURLMSG_DONE) {
         return nullptr;
     }
+
     CurlTransfer* transfer = nullptr;
     if (curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, &transfer) != CURLE_OK ||
         transfer == nullptr) {
         platform::Fatal("Curl transfer missing private context");
     }
+
     transfer->backendCode_ = static_cast<int>(message->data.result);
     transfer->completed_ = true;
     if (message->data.result != CURLE_OK && transfer->error_ == ErrorCode::None) {
         transfer->error_ = ErrorCode::IoError;
     }
+
     (void)curl_easy_getinfo(message->easy_handle, CURLINFO_RESPONSE_CODE, &transfer->statusCode_);
     return transfer;
 }
@@ -337,10 +364,12 @@ void CurlBackend::Shutdown() noexcept {
     if (liveTransfers_ != 0) {
         platform::Fatal("CurlBackend shutdown before transfer destruction");
     }
+
     if (multi_ != nullptr) {
         curl_multi_cleanup(static_cast<CURLM*>(multi_));
         multi_ = nullptr;
     }
+
     if (globalInitialized_) {
         curl_global_cleanup();
         globalInitialized_ = false;

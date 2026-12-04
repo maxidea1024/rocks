@@ -114,6 +114,7 @@ void CreateTextureOnLane(render::RenderLaneContext& context, UiTextureCreateTask
         if (task.upload) {
             task.upload->error = created.Error();
         }
+
         (void)context.Handles().MarkFailed(task.handle, created.Error());
         notice.kind = render::RenderNoticeKind::ResourceFailed;
         notice.error = created.Error();
@@ -305,6 +306,7 @@ Result<UiTextureId> LaneUiRenderer::CreateTexture(const UiTextureDesc& desc,
         if (!made) {
             return Result<UiTextureId>::Failure(made.Error());
         }
+
         upload = Move(made.Value());
     }
 
@@ -394,9 +396,11 @@ Result<bool> LaneUiRenderer::IsInitialUploadComplete(UiTextureId texture) const 
     if (!entry) {
         return Result<bool>::Failure(ErrorCode::NotFound);
     }
+
     if (!entry->initialUpload) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
+
     if (const auto failure = lane_.Failure(); failure != ErrorCode::None) {
         return Result<bool>::Failure(failure);
     }
@@ -405,6 +409,7 @@ Result<bool> LaneUiRenderer::IsInitialUploadComplete(UiTextureId texture) const 
     if (!state) {
         return Result<bool>::Failure(state.Error());
     }
+
     switch (state.Value()) {
     case render::RenderResourceState::Pending:
         return Result<bool>::Success(false);
@@ -412,6 +417,7 @@ Result<bool> LaneUiRenderer::IsInitialUploadComplete(UiTextureId texture) const 
         if (entry->initialUpload->device->IsLost()) {
             return Result<bool>::Failure(ErrorCode::Destroyed);
         }
+
         return entry->initialUpload->device->IsFenceComplete(entry->initialUpload->point);
     case render::RenderResourceState::Failed:
         return Result<bool>::Failure(entry->initialUpload->error);

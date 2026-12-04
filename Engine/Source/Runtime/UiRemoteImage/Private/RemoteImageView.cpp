@@ -8,6 +8,7 @@ namespace rocks::ui {
 using image::RemoteImageState;
 
 namespace {
+
 constexpr double LoadingIndicatorDelaySeconds = 0.150;
 constexpr double LoadingDotPeriodSeconds = 1.0;
 constexpr usize LoadingDotCount = 3;
@@ -21,6 +22,7 @@ constexpr float PlaceholderIconOpacity = 0.24f;
 constexpr VectorImageKey PlaceholderIcon = VectorImageKey::FromPath("Common/Image");
 constexpr float BrokenImageIconOpacity = 0.75f;
 constexpr VectorImageKey BrokenImageIcon = VectorImageKey::FromPath("Common/BrokenImage");
+
 } // namespace
 
 RemoteImageView::RemoteImageView(Allocator& allocator) noexcept : Element(allocator) {
@@ -41,6 +43,7 @@ Result<void> RemoteImageView::SetImageSize(Vec2 size) noexcept {
         size_ = size;
         InvalidateLayout();
     }
+
     return Result<void>::Success();
 }
 
@@ -61,10 +64,12 @@ Result<void> RemoteImageView::SetFadeInDuration(double seconds) noexcept {
     if (!math::IsFinite(seconds) || seconds < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     fadeDuration_ = seconds;
     if (displayed_) {
         (void)AdvancePresentation(displayed_->presenter.Now());
     }
+
     return Result<void>::Success();
 }
 
@@ -89,6 +94,7 @@ void RemoteImageView::SetPresentation(RemoteImageState state,
             fadeStart_ = displayed->presenter.Now();
         }
     }
+
     state_ = state;
     error_ = error;
     request_ = request;
@@ -109,12 +115,15 @@ bool RemoteImageView::AdvancePresentation(double now) noexcept {
             imageOpacity_ = opacity;
             InvalidatePaint();
         }
+
         return imageOpacity_ < 1;
     }
+
     if (useDefaultPlaceholders_ && ShouldShowLoadingIndicator()) {
         InvalidatePaint();
         return true;
     }
+
     return false;
 }
 
@@ -164,6 +173,7 @@ Result<void> RemoteImageView::PaintPlaceholder(PaintList& list, int32 layer,
             icon, Brush::Vector(failed ? BrokenImageIcon : PlaceholderIcon, {side, side}), tint,
             layer);
     }
+
     const double elapsed = request_->presenter.Now() - loadingStart_;
     const auto color = list.Theme().Get(ThemeSlot::Primary);
     // 작은 슬롯에서도 점이 넘치지 않게 그리기만 줄이고 레이아웃 크기는 유지한다.
@@ -191,6 +201,7 @@ Result<void> RemoteImageView::PaintPlaceholder(PaintList& list, int32 layer,
             return painted;
         }
     }
+
     return painted;
 }
 
@@ -199,6 +210,7 @@ Result<void> RemoteImageView::OnPaint(PaintList& list, int32 layer) const noexce
     if (!displayed_) {
         return PaintPlaceholder(list, layer, 1);
     }
+
     if (imageOpacity_ < 1) {
         if (auto placeholder = PaintPlaceholder(list, layer, 1 - imageOpacity_); !placeholder) {
             return placeholder;

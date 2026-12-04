@@ -5,6 +5,7 @@
 #include <RasterCodec/RasterDecode.h>
 
 namespace rocks::image::detail {
+
 namespace {
 
 // zlib/libjpeg의 C 할당 콜백은 실패를 nullptr로만 보고한다. 실제 예산 거부를 기록해
@@ -19,6 +20,7 @@ public:
         if (!result && result.Error() == ErrorCode::CapacityExceeded) {
             denied_ = true;
         }
+
         return result;
     }
 
@@ -74,6 +76,7 @@ Result<void> MakeThumbnail(uint32 limit, RemoteImagePixels& output) noexcept {
     if (!limit || longest <= limit) {
         return Result<void>::Success();
     }
+
     const uint32 scaledWidth = static_cast<uint32>(uint64{output.width} * limit / longest);
     const uint32 scaledHeight = static_cast<uint32>(uint64{output.height} * limit / longest);
     const uint32 width = scaledWidth ? scaledWidth : 1;
@@ -83,6 +86,7 @@ Result<void> MakeThumbnail(uint32 limit, RemoteImagePixels& output) noexcept {
         output.budgetDenied = sized.Error() == ErrorCode::CapacityExceeded;
         return sized;
     }
+
     for (uint32 y = 0; y < height; ++y) {
         const uint32 top = static_cast<uint32>(uint64{y} * output.height / height);
         const uint32 bottom = static_cast<uint32>(uint64{y + 1} * output.height / height);
@@ -100,6 +104,7 @@ Result<void> MakeThumbnail(uint32 limit, RemoteImagePixels& output) noexcept {
                     }
                 }
             }
+
             auto* target = pixels.Data() + (static_cast<usize>(y) * width + x) * 4;
             const uint64 count = uint64{bottom - top} * (right - left);
             target[3] = static_cast<uint8>((sum[3] + count / 2) / count);
@@ -109,6 +114,7 @@ Result<void> MakeThumbnail(uint32 limit, RemoteImagePixels& output) noexcept {
             }
         }
     }
+
     output.rgba = Move(pixels);
     output.width = width;
     output.height = height;
@@ -136,6 +142,7 @@ Result<void> DecodeRemoteImage(const RemoteImageOptions& options,
     } else if (encoded[0] == 0xff && encoded[1] == 0xd8) {
         result = raster::DecodeJpeg(scratch, encoded, limits, decoded);
     }
+
     if (!result) {
         output.budgetDenied =
             scratch.BudgetDenied() || (result.Error() == ErrorCode::CapacityExceeded &&
@@ -143,6 +150,7 @@ Result<void> DecodeRemoteImage(const RemoteImageOptions& options,
         if (output.budgetDenied) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
+
         return result;
     }
 
@@ -159,6 +167,7 @@ Result<void> DecodeRemoteImage(const RemoteImageOptions& options,
         if (channels.count == 0) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
+
         auto pixels = output.rgba.TryAppendUninitialized(static_cast<usize>(area) * 4);
         if (!pixels) {
             output.budgetDenied = pixels.Error() == ErrorCode::CapacityExceeded;
@@ -182,6 +191,7 @@ Result<void> DecodeRemoteImage(const RemoteImageOptions& options,
     if (auto scaled = MakeThumbnail(options.maxOutputDimension, output); !scaled) {
         return scaled;
     }
+
     output.encoded.Empty();
     return Result<void>::Success();
 }

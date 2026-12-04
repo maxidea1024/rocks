@@ -372,6 +372,7 @@ public:
     usize LiveConstantBuffers() const noexcept {
         return constantBuffers_.Size();
     }
+
     void Retire(graphics::TextureHandle texture) noexcept override;
     void Retire(graphics::PipelineHandle pipeline) noexcept override;
     void Retire(graphics::ShaderHandle shader) noexcept override;
@@ -405,6 +406,7 @@ public:
     void SetReadbackFill(uint8 value) noexcept {
         readbackFill_ = value;
     }
+
     graphics::GpuFencePoint LastSubmittedFence(
         graphics::QueueKind queue = graphics::QueueKind::Graphics) const noexcept override;
     Result<void> QueueWait(graphics::QueueKind queue,

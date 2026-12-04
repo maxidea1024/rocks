@@ -68,6 +68,7 @@ TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
         if (!header || !body) {
             return false;
         }
+
         header.Value()->SetDesiredSize({80, 16});
         return area.RegisterTab({id, header.Value(), body.Value()}) && area.OpenTab(id);
     };

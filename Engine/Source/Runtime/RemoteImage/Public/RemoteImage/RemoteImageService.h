@@ -5,9 +5,12 @@
 #include <Core/Text/StringView.h>
 
 namespace rocks::image {
+
 namespace detail {
+
 struct RemoteImageEntry;
 struct RemoteImageServiceState;
+
 } // namespace detail
 
 class RemoteImageHandle;

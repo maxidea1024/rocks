@@ -29,6 +29,7 @@ void DockTabHeader::SetForeground(bool foreground) noexcept {
                                                              : AccessibleBehavior::Excluded,
                                                  AccessibleBehavior::Excluded, false);
         }
+
         UpdateCloseButtonVisibility();
         InvalidatePaint();
     }
@@ -48,6 +49,7 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose) noexcept 
     if (!icon || !button) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     icon.Value()->SetDesiredSize({16, 16});
     auto result = icon.Value()->SetStyleBrush(
         StyleBrush::SvgForeground(VectorImageKey::FromPath("Common/Close"), {16, 16}));
@@ -59,15 +61,18 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose) noexcept 
                                             .onClicked = Move(onClose),
                                             .focusable = foreground_});
     }
+
     if (result) {
         result = button.Value()->SetAccessibility("Close tab", {},
                                                   foreground_ ? AccessibleBehavior::Custom
                                                               : AccessibleBehavior::Excluded,
                                                   AccessibleBehavior::Excluded, false);
     }
+
     if (result) {
         result = TryAddChild(button.Value());
     }
+
     if (result) {
         closeButton_ = button.Value();
         UpdateCloseButtonVisibility();
@@ -141,6 +146,7 @@ Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
                                      padding.y + (inner.y - closeHeight) * 0.5f},
                                     {}, {}));
     }
+
     return result;
 }
 

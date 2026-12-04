@@ -6,6 +6,7 @@
 #include <Core/Time/DateTime.h>
 
 namespace rocks::http {
+
 namespace {
 
 constexpr uint64 MillisecondsPerSecond = 1000;
@@ -46,6 +47,7 @@ bool IsFieldName(StringView name) noexcept {
             return false;
         }
     }
+
     return true;
 }
 
@@ -56,6 +58,7 @@ bool IsFieldValue(StringView value) noexcept {
             return false;
         }
     }
+
     return true;
 }
 
@@ -110,6 +113,7 @@ bool ReadDateMs(StringView text, Optional<uint64>& field) noexcept {
         if (!utc || days[static_cast<usize>(utc.Value().GetDayOfWeek())] != text.SliceBytes(0, 3)) {
             return false;
         }
+
         const int64 seconds = utc.Value().ToUnixSeconds();
         if (seconds < 0) {
             return false;
@@ -118,6 +122,7 @@ bool ReadDateMs(StringView text, Optional<uint64>& field) noexcept {
         field.Emplace(static_cast<uint64>(seconds) * MillisecondsPerSecond);
         return true;
     }
+
     return false;
 }
 
@@ -166,19 +171,23 @@ bool IsEntityTag(StringView value) noexcept {
     if (value.ByteCount() > MaxEntityTagBytes) {
         return false;
     }
+
     if (value.StartsWith("W/", StringComparison::CaseSensitive)) {
         value = value.SliceBytes(2, value.ByteCount() - 2);
     }
+
     if (value.ByteCount() < 2 || value.Data()[0] != '"' ||
         value.Data()[value.ByteCount() - 1] != '"') {
         return false;
     }
+
     for (usize i = 1; i + 1 < value.ByteCount(); ++i) {
         const auto byte = static_cast<uint8>(value.Data()[i]);
         if (byte < 0x21 || byte == 0x22 || byte == 0x7f) {
             return false;
         }
     }
+
     return true;
 }
 
@@ -187,6 +196,7 @@ bool ReadRepresentationField(StringView value, StringView& field) noexcept {
     if (value.IsEmpty() || !field.IsEmpty() || value.ByteCount() > MaxRepresentationFieldBytes) {
         return false;
     }
+
     field = value;
     return true;
 }
@@ -201,6 +211,7 @@ bool ReadVary(StringView value) noexcept {
             !EqualsIgnoringAsciiCase(name, "Accept-Language")) {
             return false;
         }
+
         if (!more) {
             return true;
         }
@@ -212,44 +223,56 @@ bool ReadField(StringView name, StringView value, FreshnessFields& fields) noexc
         fields.hasVary = true;
         return ReadVary(value);
     }
+
     if (EqualsIgnoringAsciiCase(name, "Content-Type")) {
         return ReadRepresentationField(value, fields.contentType);
     }
+
     if (EqualsIgnoringAsciiCase(name, "Content-Encoding")) {
         return ReadRepresentationField(value, fields.contentEncoding);
     }
+
     if (EqualsIgnoringAsciiCase(name, "Content-Language")) {
         return ReadRepresentationField(value, fields.contentLanguage);
     }
+
     if (EqualsIgnoringAsciiCase(name, "ETag")) {
         if (!fields.etag.IsEmpty() || !IsEntityTag(value)) {
             return false;
         }
+
         fields.etag = value;
         return true;
     }
+
     if (EqualsIgnoringAsciiCase(name, "Last-Modified")) {
         Optional<uint64> millis;
         if (!fields.lastModified.IsEmpty() || !ReadDateMs(value, millis)) {
             return false;
         }
+
         fields.lastModified = value;
         return true;
     }
+
     // hop-by-hop 필드로 지정된 ETag나 캐시 정책은 디스크에 남기지 않는다.
     if (EqualsIgnoringAsciiCase(name, "Connection")) {
         return EqualsIgnoringAsciiCase(value, "close") ||
                EqualsIgnoringAsciiCase(value, "keep-alive");
     }
+
     if (EqualsIgnoringAsciiCase(name, "Cache-Control")) {
         return ReadCacheControl(value, fields);
     }
+
     if (EqualsIgnoringAsciiCase(name, "Age")) {
         return ReadDeltaMs(value, fields.age);
     }
+
     if (EqualsIgnoringAsciiCase(name, "Date")) {
         return ReadDateMs(value, fields.date);
     }
+
     if (EqualsIgnoringAsciiCase(name, "Expires")) {
         return ReadDateMs(value, fields.expires);
     }
@@ -278,6 +301,7 @@ int StatusCode(StringView line) noexcept {
     if (!IsDigit(code[0]) || !IsDigit(code[1]) || !IsDigit(code[2])) {
         return 0;
     }
+
     return (code[0] - '0') * 100 + (code[1] - '0') * 10 + code[2] - '0';
 }
 
@@ -285,6 +309,7 @@ bool ReadFinalResponse(Span<const uint8> bytes, int expected, FreshnessFields& f
     if (bytes.IsEmpty() || bytes.Size() > MaxHeadersBytes) {
         return false;
     }
+
     StringView raw(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
     StringView line;
     while (raw.Split("\r\n", line, raw)) {
@@ -299,6 +324,7 @@ bool ReadFinalResponse(Span<const uint8> bytes, int expected, FreshnessFields& f
             if (!raw.Split("\r\n", line, raw)) {
                 return false;
             }
+
             if (line.IsEmpty()) {
                 break;
             }
@@ -309,11 +335,13 @@ bool ReadFinalResponse(Span<const uint8> bytes, int expected, FreshnessFields& f
                 return false;
             }
         }
+
         if (!informational) {
             fields.block = block;
             return raw.IsEmpty();
         }
     }
+
     return false;
 }
 
@@ -322,6 +350,7 @@ uint64 FreshLifetimeMs(const FreshnessFields& fields, uint64 receivedUtcMs,
     if (fields.noCache) {
         return 0;
     }
+
     const uint64 date = fields.date.ValueOr(receivedUtcMs);
     const uint64 expires = fields.expires.ValueOr(date);
     uint64 lifetime = fields.maxAge.ValueOr(expires > date ? expires - date : 0);
@@ -334,10 +363,12 @@ uint64 FreshLifetimeMs(const FreshnessFields& fields, uint64 receivedUtcMs,
     if (!TryAdd(fields.age.ValueOr(0), requestElapsedMs, age)) {
         return 0;
     }
+
     const uint64 apparentAge = receivedUtcMs > date ? receivedUtcMs - date : 0;
     if (apparentAge > age) {
         age = apparentAge;
     }
+
     return lifetime > age ? lifetime - age : 0;
 }
 
@@ -353,15 +384,18 @@ bool MatchesValidator(const FreshnessFields& stored, const FreshnessFields& upda
         if (update.etag.IsEmpty()) {
             return false;
         }
+
         if (!update.etag.StartsWith("W/", StringComparison::CaseSensitive)) {
             return update.etag == stored.etag;
         }
+
         const StringView opaque = update.etag.SliceBytes(2, update.etag.ByteCount() - 2);
         const StringView old = stored.etag;
         return opaque == (old.StartsWith("W/", StringComparison::CaseSensitive)
                               ? old.SliceBytes(2, old.ByteCount() - 2)
                               : old);
     }
+
     // 서버가 새 ETag를 제시하면 해당 태그와 저장본의 동일성을 확정할 수 없다.
     return update.etag.IsEmpty() && !stored.lastModified.IsEmpty() &&
            stored.lastModified == update.lastModified;
@@ -373,30 +407,39 @@ bool KeepStoredField(StringView name, const FreshnessFields* update) noexcept {
     if (EqualsIgnoringAsciiCase(name, "Vary")) {
         return !update || !update->hasVary;
     }
+
     if (EqualsIgnoringAsciiCase(name, "Cache-Control")) {
         return !update || !update->hasControl;
     }
+
     if (EqualsIgnoringAsciiCase(name, "Age") || EqualsIgnoringAsciiCase(name, "Date")) {
         return !update;
     }
+
     if (EqualsIgnoringAsciiCase(name, "Expires")) {
         return !update || !update->expires;
     }
+
     if (EqualsIgnoringAsciiCase(name, "ETag")) {
         return !update || update->etag.IsEmpty();
     }
+
     if (EqualsIgnoringAsciiCase(name, "Last-Modified")) {
         return !update || update->lastModified.IsEmpty();
     }
+
     if (EqualsIgnoringAsciiCase(name, "Content-Type")) {
         return !update || update->contentType.IsEmpty();
     }
+
     if (EqualsIgnoringAsciiCase(name, "Content-Language")) {
         return !update || update->contentLanguage.IsEmpty();
     }
+
     if (EqualsIgnoringAsciiCase(name, "Content-Encoding")) {
         return !update || update->contentEncoding.IsEmpty();
     }
+
     return false;
 }
 
@@ -404,6 +447,7 @@ Result<void> AppendText(Array<uint8>& output, StringView text) noexcept {
     if (text.ByteCount() > MaxHeadersBytes - output.Size()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
+
     return output.TryAppend({reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()});
 }
 
@@ -417,11 +461,13 @@ Result<void> AppendStoredFields(Array<uint8>& output, StringView block,
             if (!field) {
                 return field;
             }
+
             if (auto end = AppendText(output, "\r\n"); !end) {
                 return end;
             }
         }
     }
+
     return Result<void>::Success();
 }
 
@@ -432,15 +478,19 @@ Result<void> StoreFields(const FreshnessFields& stored, const FreshnessFields* u
     if (result) {
         result = AppendStoredFields(next, stored.block, update);
     }
+
     if (result && update) {
         result = AppendStoredFields(next, update->block, nullptr);
     }
+
     if (result) {
         result = AppendText(next, "\r\n");
     }
+
     if (result) {
         out = Move(next);
     }
+
     return result;
 }
 
@@ -452,6 +502,7 @@ HttpCachePolicy InspectCacheResponse(Span<const uint8> headers200, uint64 receiv
     if (!ReadFinalResponse(headers200, 200, fields) || !HasStorageReason(fields)) {
         return {};
     }
+
     return {true, FreshLifetimeMs(fields, receivedUtcMs, requestElapsedMs), fields.etag,
             fields.lastModified};
 }
@@ -461,6 +512,7 @@ Result<void> MakeStoredCacheHeaders(Span<const uint8> headers200, Array<uint8>& 
     if (!ReadFinalResponse(headers200, 200, fields) || !HasStorageReason(fields)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
+
     return StoreFields(fields, nullptr, out);
 }
 
@@ -473,6 +525,7 @@ Result<void> MergeValidatedCacheHeaders(Span<const uint8> stored200, Span<const 
          !EqualsIgnoringAsciiCase(stored.contentEncoding, update.contentEncoding))) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
+
     return StoreFields(stored, &update, out);
 }
 

@@ -40,6 +40,7 @@ Result<SharedPtr<Element>> MakePropertyRow(Allocator& allocator, const SharedPtr
     if (ready) {
         ready = rowLine.Value()->SetStyleBrush(StyleBrush::Color(ThemeSlot::Recessed));
     }
+
     if (ready) {
         ready = row.Value()->TryAddSlot(name, {.rule = StackSizeRule::Fill,
                                                .weight = DetailsNameColumnFraction,
@@ -49,9 +50,11 @@ Result<SharedPtr<Element>> MakePropertyRow(Allocator& allocator, const SharedPtr
                                                .crossAfter = 2,
                                                .alignment = StackAlignment::Center});
     }
+
     if (ready) {
         ready = row.Value()->TryAddSlot(columnLine.Value(), {});
     }
+
     if (ready) {
         ready = row.Value()->TryAddSlot(value, {.rule = StackSizeRule::Fill,
                                                 .weight = 1.0f - DetailsNameColumnFraction,
@@ -61,15 +64,19 @@ Result<SharedPtr<Element>> MakePropertyRow(Allocator& allocator, const SharedPtr
                                                 .crossAfter = 2,
                                                 .alignment = StackAlignment::Center});
     }
+
     if (ready) {
         ready = container.Value()->TryAddSlot(row.Value(), {});
     }
+
     if (ready) {
         ready = container.Value()->TryAddSlot(rowLine.Value(), {});
     }
+
     if (!ready) {
         return Result<SharedPtr<Element>>::Failure(ready.Error());
     }
+
     return Result<SharedPtr<Element>>::Success(container.Value());
 }
 
@@ -102,6 +109,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Pickup Radius", "150.0"},
                  {"Display Color", "Color"}}};
     }
+
     if (&type == &t::StaticMesh || &type == &t::SkeletalMesh) {
         return {{{"LOD Group", "None"},
                  {"Minimum LOD", "0"},
@@ -116,6 +124,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Generate Overlap Events", "True"},
                  {"Navigation Relevant", "True"}}};
     }
+
     if (&type == &t::Texture || &type == &t::TextureCube || &type == &t::RenderTarget) {
         return {{{"sRGB", "True"},
                  {"Compression Settings", "Default"},
@@ -130,6 +139,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Vibrance", "0.0"},
                  {"Flip Green Channel", "False"}}};
     }
+
     if (&type == &t::Material || &type == &t::MaterialInstance) {
         return {{{"Material Domain", "Surface"},
                  {"Blend Mode", "Opaque"},
@@ -144,6 +154,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Use Material Attributes", "False"},
                  {"Base Color", "Color"}}};
     }
+
     if (&type == &t::Sound || &type == &t::SoundCue || &type == &t::SoundAttenuation) {
         return {{{"Volume", "1.0"},
                  {"Pitch", "1.0"},
@@ -154,6 +165,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Priority", "1.0"},
                  {"Virtualize", "False"}}};
     }
+
     if (&type == &t::AnimationSequence || &type == &t::AnimationMontage ||
         &type == &t::BlendSpace || &type == &t::AnimationGraph) {
         return {{{"Rate Scale", "1.0"},
@@ -165,6 +177,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Preview Mesh", "SK_Hero"},
                  {"Skeleton", "SKEL_Hero"}}};
     }
+
     if (&type == &t::Skeleton) {
         return {{{"Preview Mesh", "SK_Hero"},
                  {"Bones", "72"},
@@ -175,6 +188,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Blend Profiles", "1"},
                  {"Slot Groups", "2"}}};
     }
+
     if (&type == &t::PhysicsAsset) {
         return {{{"Preview Mesh", "SK_Hero"},
                  {"Bodies", "18"},
@@ -185,6 +199,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Mass Scale", "1.0"},
                  {"Gravity", "True"}}};
     }
+
     if (&type == &t::ParticleSystem) {
         return {{{"Auto Activate", "True"},
                  {"Looping", "True"},
@@ -195,6 +210,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Cast Shadow", "False"},
                  {"Scalability", "Default"}}};
     }
+
     if (&type == &t::PostProcess) {
         return {{{"Bloom Intensity", "0.675"},
                  {"Exposure Compensation", "1.0"},
@@ -205,6 +221,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Depth of Field", "False"},
                  {"Blend Weight", "1.0"}}};
     }
+
     if (&type == &t::Sequence || &type == &t::Timeline || &type == &t::Curve) {
         return {{{"Playback Rate", "1.0"},
                  {"Looping", "False"},
@@ -215,6 +232,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"End Time", "5.0"},
                  {"Snap to Frames", "True"}}};
     }
+
     return {};
 }
 
@@ -222,6 +240,7 @@ bool ParseNumber(StringView text, double& value) noexcept {
     if (text.IsEmpty()) {
         return false;
     }
+
     double number = 0;
     double fraction = 0.1;
     bool decimal = false;
@@ -240,6 +259,7 @@ bool ParseNumber(StringView text, double& value) noexcept {
             return false;
         }
     }
+
     value = number;
     return true;
 }
@@ -250,24 +270,31 @@ const BrowserAssetType* ReferenceType(StringView name) noexcept {
     if (name == "Skeleton" || name == "Character Skeleton") {
         return &t::Skeleton;
     }
+
     if (name == "Preview Mesh" || name == "Skeletal Mesh" || name == "Character Mesh") {
         return &t::SkeletalMesh;
     }
+
     if (name == "Physics Asset") {
         return &t::PhysicsAsset;
     }
+
     if (name == "Parent" || name == "Material" || name == "Default Material") {
         return &t::Material;
     }
+
     if (name == "Default Texture") {
         return &t::Texture;
     }
+
     if (name == "Attenuation") {
         return &t::SoundAttenuation;
     }
+
     if (name == "Enter Ragdoll Sound") {
         return &t::SoundCue;
     }
+
     return name == "Character Identity" ? &t::DataAsset : nullptr;
 }
 
@@ -284,12 +311,15 @@ StringView ArraySampleValue(StringView name, usize index) noexcept {
     if (name == "Material Slots") {
         return materials[index];
     }
+
     if (name == "Possessed Pickups") {
         return pickups[index];
     }
+
     if (name == "Scalar Parameters") {
         return scalars[index];
     }
+
     return name == "Texture Parameters" ? textures[index] : StringView("None");
 }
 
@@ -309,24 +339,42 @@ Span<const StringView> OptionsFor(StringView name) noexcept {
     static constexpr StringView presets[] = {"CharacterMesh", "BlockAll", "OverlapAll", "Custom"};
     static constexpr StringView objectTypes[] = {"Pawn", "WorldStatic", "WorldDynamic",
                                                  "PhysicsBody"};
-    if (name == "Collision Complexity")
+    if (name == "Collision Complexity") {
         return collision;
-    if (name == "Collision Preset")
+    }
+
+    if (name == "Collision Preset") {
         return presets;
-    if (name == "Object Type")
+    }
+
+    if (name == "Object Type") {
         return objectTypes;
-    if (name == "Blend Mode")
+    }
+
+    if (name == "Blend Mode") {
         return blend;
-    if (name == "Material Domain" || name == "Domain")
+    }
+
+    if (name == "Material Domain" || name == "Domain") {
         return domain;
-    if (name == "Shading Model" || name == "Shading")
+    }
+
+    if (name == "Shading Model" || name == "Shading") {
         return shading;
-    if (name == "Compression" || name == "Compression Settings")
+    }
+
+    if (name == "Compression" || name == "Compression Settings") {
         return compression;
-    if (name == "Filter")
+    }
+
+    if (name == "Filter") {
         return filter;
-    if (name == "Interpolation")
+    }
+
+    if (name == "Interpolation") {
         return interpolation;
+    }
+
     return {};
 }
 
@@ -338,151 +386,177 @@ SampleProperties PropertiesFor(const BrowserAssetType& type) noexcept {
                  {"Clear Color", "Color"},
                  {"Mipmaps", "Disabled"}}};
     }
+
     if (&type == &t::TextureCube) {
         return {{{"Face Size", "1024 x 1024"},
                  {"Format", "HDR"},
                  {"Mipmaps", "Enabled"},
                  {"Source", "Cubemap"}}};
     }
+
     if (&type == &t::SkeletalMesh) {
         return {{{"Skeleton", "SKEL_Hero"},
                  {"LOD Count", "3"},
                  {"Material Slots", "2"},
                  {"Physics Asset", "PA_Hero"}}};
     }
+
     if (&type == &t::Prefab) {
         return {{{"Objects", "4"}, {"Root", "Scene"}, {"Mobility", "Static"}, {"Overrides", "0"}}};
     }
+
     if (&type == &t::Skeleton) {
         return {{{"Bones", "72"},
                  {"Sockets", "4"},
                  {"Preview Mesh", "SK_Hero"},
                  {"Retargeting", "Enabled"}}};
     }
+
     if (&type == &t::BlendSpace) {
         return {{{"Skeleton", "SKEL_Hero"},
                  {"Horizontal Axis", "Speed"},
                  {"Vertical Axis", "Direction"},
                  {"Samples", "8"}}};
     }
+
     if (&type == &t::AnimationGraph) {
         return {{{"Skeleton", "SKEL_Hero"},
                  {"Preview Mesh", "SK_Hero"},
                  {"States", "5"},
                  {"Transitions", "8"}}};
     }
+
     if (&type == &t::MaterialInstance) {
         return {{{"Parent", "M_Stone"},
                  {"Scalar Parameters", "3"},
                  {"Texture Parameters", "2"},
                  {"Overrides", "Enabled"}}};
     }
+
     if (&type == &t::PostProcess) {
         return {{{"Exposure", "Auto"},
                  {"Bloom", "Enabled"},
                  {"Color Grading", "Default"},
                  {"Vignette", "0.4"}}};
     }
+
     if (&type == &t::SoundCue) {
         return {{{"Sound Nodes", "3"},
                  {"Volume", "1.0"},
                  {"Pitch", "1.0"},
                  {"Attenuation", "SA_Ambience"}}};
     }
+
     if (&type == &t::SoundAttenuation) {
         return {{{"Shape", "Sphere"},
                  {"Inner Radius", "400"},
                  {"Falloff", "3600"},
                  {"Spatialization", "Enabled"}}};
     }
+
     if (&type == &t::PhysicsAsset) {
         return {{{"Skeletal Mesh", "SK_Hero"},
                  {"Bodies", "18"},
                  {"Constraints", "17"},
                  {"Simulation", "Enabled"}}};
     }
+
     if (&type == &t::Font) {
         return {{{"Typeface", "Regular"},
                  {"Default Size", "16"},
                  {"Font Cache", "Runtime"},
                  {"Fallback", "Default"}}};
     }
+
     if (&type == &t::DataTable) {
         return {
             {{"Row Type", "ItemData"}, {"Rows", "24"}, {"Import Format", "CSV"}, {"Version", "1"}}};
     }
+
     if (&type == &t::DataAsset) {
         return {{{"Character Identity", "DA_CharacterIdentity"},
                  {"Character Mesh", "SK_Hero"},
                  {"Character Skeleton", "SKEL_Hero"},
                  {"Display Name", "Player"}}};
     }
+
     if (&type == &t::UserInterface) {
         return {{{"Root Widget", "Canvas"},
                  {"Widgets", "12"},
                  {"Size", "1920 x 1080"},
                  {"Visibility", "Visible"}}};
     }
+
     if (&type == &t::Landscape) {
         return {{{"Components", "64"},
                  {"Section Size", "63 x 63"},
                  {"Material", "M_Landscape"},
                  {"Collision", "Enabled"}}};
     }
+
     if (&type == &t::Texture) {
         return {{{"Dimensions", "2048 x 2048"},
                  {"Format", "RGBA8"},
                  {"Mipmaps", "Enabled"},
                  {"Compression", "Default"}}};
     }
+
     if (&type == &t::StaticMesh) {
         return {{{"LOD Count", "3"},
                  {"Material Slots", "2"},
                  {"Collision", "Enabled"},
                  {"Bounds", "100 x 100 x 100"}}};
     }
+
     if (&type == &t::AnimationSequence || &type == &t::AnimationMontage) {
         return {{{"Skeleton", "SKEL_Hero"},
                  {"Duration", "2.50 s"},
                  {"Frame Rate", "30 fps"},
                  {"Preview Mesh", "SK_Hero"}}};
     }
+
     if (&type == &t::Material) {
         return {{{"Domain", "Surface"},
                  {"Blend Mode", "Opaque"},
                  {"Shading", "Default Lit"},
                  {"Two Sided", "False"}}};
     }
+
     if (&type == &t::Sound) {
         return {{{"Duration", "2.50 s"},
                  {"Sample Rate", "48 kHz"},
                  {"Channels", "Stereo"},
                  {"Streaming", "Enabled"}}};
     }
+
     if (&type == &t::ParticleSystem) {
         return {{{"Emitters", "3"},
                  {"Simulation", "GPU"},
                  {"Looping", "True"},
                  {"Preview", "Enabled"}}};
     }
+
     if (&type == &t::Level) {
         return {{{"World Type", "Game"},
                  {"Streaming", "Enabled"},
                  {"Lighting", "Baked"},
                  {"Bounds", "1000 x 1000"}}};
     }
+
     if (&type == &t::Sequence || &type == &t::Timeline || &type == &t::Curve) {
         return {{{"Duration", "5.00 s"},
                  {"Frame Rate", "30 fps"},
                  {"Tracks", "3"},
                  {"Interpolation", "Linear"}}};
     }
+
     if (&type == &t::Folder) {
         return {{{"Kind", "Folder"},
                  {"Location", "Content"},
                  {"Access", "Read / Write"},
                  {"Status", "Ready"}}};
     }
+
     return {
         {{"Asset Class", type.name}, {"Version", "1"}, {"Status", "Ready"}, {"Source", "UiDemo"}}};
 }
@@ -507,10 +581,12 @@ Result<void> BrowserDetails::AddProperty(StringView name, SharedPtr<TextLabel>& 
     if (!row) {
         return Result<void>::Failure(row.Error());
     }
+
     auto added = stack_->TryAddSlot(row.Value(), {});
     if (added) {
         value = text.Value();
     }
+
     return added;
 }
 
@@ -531,6 +607,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
         !scroll || !search) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     stack_ = stack.Value();
     title_ = title.Value();
     title_->SetClipToBounds(true);
@@ -541,18 +618,23 @@ Result<void> BrowserDetails::Initialize() noexcept {
     if (ready) {
         ready = identity.Value()->TryAddSlot(title_, Fill(1));
     }
+
     if (ready) {
         ready = assetBar.Value()->TryAddChild(asset.Value());
     }
+
     if (ready) {
         ready = assetBar.Value()->SetStyleBrush(StyleBrush::Color(ThemeSlot::Header));
     }
+
     if (ready) {
         ready = assetBar.Value()->SetPadding({10, 6, 8, 6});
     }
+
     if (ready) {
         ready = stack_->TryAddSlot(identity.Value(), {.before = 8, .after = 12, .crossBefore = 10});
     }
+
     if (ready) {
         ready =
             search.Value()->Initialize({.hint = "Search",
@@ -560,20 +642,25 @@ Result<void> BrowserDetails::Initialize() noexcept {
                                         .onTextChanged = Delegate<void(StringView)>::CreateLambda(
                                             [this](StringView query) noexcept { Filter(query); })});
     }
+
     if (ready) {
         search_ = search.Value();
         ready = stack_->TryAddSlot(search_,
                                    {.before = 4, .after = 6, .crossBefore = 6, .crossAfter = 6});
     }
+
     if (ready) {
         ready = stack_->TryAddSlot(assetBar.Value(), {.before = 4, .after = 4});
     }
+
     if (ready) {
         ready = AddProperty("Type", type_);
     }
+
     if (ready) {
         ready = AddProperty("Path", path_);
     }
+
     SharedPtr<VerticalStack> propertyBody;
     for (usize i = 0; ready && i < PropertyCount; ++i) {
         if (i % 4 == 0) {
@@ -582,12 +669,14 @@ Result<void> BrowserDetails::Initialize() noexcept {
             if (!body || !area) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
+
             propertyBody = body.Value();
             const StringView titles[] = {"General", "Settings", "Advanced", "More"};
             auto heading = MakeText(context_, titles[i / 4], SmallBoldFont);
             if (!heading) {
                 return Result<void>::Failure(heading.Error());
             }
+
             categories_[i / 4] = heading.Value();
             categoryAreas_[i / 4] = area.Value();
             ready = area.Value()->Initialize({.header = heading.Value(),
@@ -600,6 +689,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
                 ready = propertyStack.Value()->TryAddSlot(area.Value(), {.before = 2});
             }
         }
+
         // 세 번째 카테고리에서 두 단계의 접이식 하위 섹션을 보여준다.
         if (ready && (i == 8 || i == 10)) {
             auto body = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
@@ -608,6 +698,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
             if (!body || !area || !title) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
+
             const usize nested = i == 8 ? 0 : 1;
             nestedTitles_[nested] = title.Value();
             nestedAreas_[nested] = area.Value();
@@ -620,11 +711,14 @@ Result<void> BrowserDetails::Initialize() noexcept {
             if (ready) {
                 ready = propertyBody->TryAddSlot(area.Value(), {.crossBefore = 10});
             }
+
             propertyBody = body.Value();
         }
+
         if (!ready) {
             break;
         }
+
         auto name = MakeText(context_, "", NormalFont, ColorRef::FromTheme(ThemeSlot::White25));
         auto value =
             SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, clipboard, false);
@@ -655,6 +749,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
             !removeIcon) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
         resetIcon.Value()->SetDesiredSize({12, 12});
         ready = resetIcon.Value()->SetStyleBrush(StyleBrush::Svg(
             VectorImageKey::FromPath("Common/Undo"), {12, 12}, ThemeSlot::Foreground));
@@ -664,9 +759,11 @@ Result<void> BrowserDetails::Initialize() noexcept {
                                               .horizontalAlignment = StackAlignment::Center,
                                               .verticalAlignment = StackAlignment::Center});
         }
+
         if (!ready) {
             return ready;
         }
+
         removeIcon.Value()->SetDesiredSize({12, 12});
         ready = removeIcon.Value()->SetStyleBrush(StyleBrush::Svg(
             VectorImageKey::FromPath("Common/Delete"), {12, 12}, ThemeSlot::Foreground));
@@ -676,9 +773,11 @@ Result<void> BrowserDetails::Initialize() noexcept {
                                                .horizontalAlignment = StackAlignment::Center,
                                                .verticalAlignment = StackAlignment::Center});
         }
+
         if (!ready) {
             return ready;
         }
+
         names_[i] = name.Value();
         values_[i] = value.Value();
         checks_[i] = check.Value();
@@ -698,6 +797,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
         if (!ready) {
             return ready;
         }
+
         ready = spins_[i]->Initialize(NormalFontSize);
         if (ready) {
             constexpr StringView initialOptions[] = {"Default"};
@@ -706,37 +806,47 @@ Result<void> BrowserDetails::Initialize() noexcept {
                 ready = referenceCombos_[i]->Initialize({.options = initialOptions, .selected = 0});
             }
         }
+
         if (ready) {
             ready = colors_[i]->Initialize(SmallFontSize);
             colors_[i]->SetThemeStore(context_.colorThemes);
         }
+
         if (!ready) {
             return ready;
         }
+
         referenceIcon.Value()->SetDesiredSize({36, 36});
         ready = reference.Value()->TryAddSlot(referenceIcon.Value(), {.after = 5});
         if (ready) {
             ready = reference.Value()->TryAddSlot(referenceCombos_[i], Fill(1));
         }
+
         if (ready) {
             ready = toggle.Value()->Construct(
                 {.content = arrayArrow.Value(), .style = SimpleButtonStyle()});
         }
+
         if (ready) {
             ready = arrayHeader.Value()->TryAddSlot(toggle.Value(), {.after = 3});
         }
+
         if (ready) {
             ready = arrayHeader.Value()->TryAddSlot(arrayCount.Value(), Fill(1));
         }
+
         if (ready) {
             ready = arrayHeader.Value()->TryAddSlot(add.Value(), {.before = 2});
         }
+
         if (ready) {
             ready = arrayHeader.Value()->TryAddSlot(remove.Value(), {.before = 4});
         }
+
         if (ready) {
             ready = array.Value()->TryAddSlot(arrayHeader.Value(), {});
         }
+
         for (usize element = 0; ready && element < 3; ++element) {
             const StringView labels[] = {"Element 0", "Element 1", "Element 2"};
             auto elementName = MakeText(context_, labels[element], SmallFont,
@@ -746,6 +856,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
             if (!elementName || !elementValue) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
+
             ready = elementValue.Value()->Initialize("None", NormalFontSize);
             if (ready) {
                 auto elementRow =
@@ -753,11 +864,13 @@ Result<void> BrowserDetails::Initialize() noexcept {
                 if (!elementRow) {
                     return Result<void>::Failure(elementRow.Error());
                 }
+
                 arrayElements_[i][element] = elementRow.Value();
                 arrayValues_[i][element] = elementValue.Value();
                 ready = arrayBody.Value()->TryAddSlot(elementRow.Value(), {.crossBefore = 12});
             }
         }
+
         add.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this, i]() noexcept {
             (void)SetArrayCount(i, arrayCount_[i] < 3 ? arrayCount_[i] + 1 : 3);
         }));
@@ -772,24 +885,31 @@ Result<void> BrowserDetails::Initialize() noexcept {
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(values_[i], Fill(1));
         }
+
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(checks_[i], {});
         }
+
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(spins_[i], Fill(1));
         }
+
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(combos_[i], Fill(1));
         }
+
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(references_[i], Fill(1));
         }
+
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(colors_[i], Fill(1));
         }
+
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(arrays_[i], Fill(1));
         }
+
         if (ready) {
             reset.Value()->SetOnClicked(
                 Delegate<void()>::CreateLambda([this, i]() noexcept { (void)ResetProperty(i); }));
@@ -797,31 +917,38 @@ Result<void> BrowserDetails::Initialize() noexcept {
             if (!resetSize) {
                 return Result<void>::Failure(resetSize.Error());
             }
+
             ready = valueSlot.Value()->TryAddSlot(
                 resetSize.Value(), {.before = 2, .alignment = StackAlignment::Center});
         }
+
         if (ready) {
             auto row = MakePropertyRow(allocator_, names_[i], valueSlot.Value());
             auto container = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
             if (!row || !container) {
                 return Result<void>::Failure(FirstError(row, container));
             }
+
             rows_[i] = container.Value();
             ready = container.Value()->TryAddSlot(row.Value(), {});
             if (ready) {
                 ready = container.Value()->TryAddSlot(arrayBody.Value(), {});
             }
+
             if (ready) {
                 ready = propertyBody->TryAddSlot(container.Value(), {});
             }
         }
     }
+
     if (ready) {
         ready = scroll.Value()->TryAddChild(propertyStack.Value());
     }
+
     if (ready) {
         ready = stack_->TryAddSlot(scroll.Value(), Fill(1));
     }
+
     auto actions = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto actionButtons = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto actionSpacer = SharedPtr<Frame>::TryMake(allocator_, allocator_);
@@ -831,6 +958,7 @@ Result<void> BrowserDetails::Initialize() noexcept {
     if (!actions || !actionButtons || !actionSpacer || !actionStatus || !reimport || !source) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     actions_ = actions.Value();
     actionStatus_ = actionStatus.Value();
     actionStatus_->SetClipToBounds(true);
@@ -843,32 +971,41 @@ Result<void> BrowserDetails::Initialize() noexcept {
     if (ready) {
         ready = actionSpacer.Value()->SetStyleBrush(StyleBrush::None());
     }
+
     if (ready) {
         ready = actionButtons.Value()->TryAddSlot(actionSpacer.Value(), Fill(1));
     }
+
     if (ready) {
         ready = actionButtons.Value()->TryAddSlot(reimport.Value(), {.after = 5});
     }
+
     if (ready) {
         ready = actionButtons.Value()->TryAddSlot(source.Value(), {});
     }
+
     if (ready) {
         ready =
             actions.Value()->TryAddSlot(actionStatus.Value(), {.crossBefore = 6, .crossAfter = 6});
     }
+
     if (ready) {
         ready = actions.Value()->TryAddSlot(
             actionButtons.Value(), {.before = 5, .after = 5, .crossBefore = 6, .crossAfter = 6});
     }
+
     if (ready) {
         ready = stack_->TryAddSlot(actions.Value(), {});
     }
+
     if (ready) {
         ready = TryAddChild(stack_);
     }
+
     if (!ready) {
         return ready;
     }
+
     return Show(nullptr, {}, 0);
 }
 
@@ -885,22 +1022,27 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
                !appended) {
         return appended;
     }
+
     auto result = context_.text.SetText(*title_, title.View(), NormalBoldFont);
     actions_->SetVisibility(item && !item->folder ? Visibility::Visible : Visibility::Collapsed);
     if (result) {
         result = context_.text.SetText(*actionStatus_, "", SmallFont);
     }
+
     icon_->SetVisibility(item ? Visibility::HitTestInvisible : Visibility::Collapsed);
     if (result && item) {
         result =
             icon_->SetStyleBrush(StyleBrush::Svg(item->type->icon, {32, 32}, item->type->tint));
     }
+
     if (result) {
         result = set(*type_, item ? item->type->name : "-");
     }
+
     if (result) {
         result = set(*path_, item ? path : "-");
     }
+
     const SampleProperties fields =
         item ? PropertiesFor(*item->type)
              : SampleProperties{{{"", ""}, {"", ""}, {"", ""}, {"", ""}}};
@@ -946,22 +1088,28 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
             nested = "Collision Settings";
             deeper = "Collision Responses";
         }
+
         if (result) {
             result = context_.text.SetText(*categories_[1], second, SmallBoldFont);
         }
+
         if (result) {
             result = context_.text.SetText(*categories_[2], third, SmallBoldFont);
         }
+
         if (result) {
             result = context_.text.SetText(*categories_[3], fourth, SmallBoldFont);
         }
+
         if (result) {
             result = context_.text.SetText(*nestedTitles_[0], nested, SmallFont);
         }
+
         if (result) {
             result = context_.text.SetText(*nestedTitles_[1], deeper, SmallFont);
         }
     }
+
     for (usize i = 0; result && i < PropertyCount; ++i) {
         const SampleProperty field = i < 4 ? fields.fields[i] : additional.fields[i - 4];
         propertyNames_[i] = field.name;
@@ -999,6 +1147,7 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
                 if (result) {
                     result = referenceCombos_[i]->SetOptions(choices);
                 }
+
                 if (result) {
                     result = referenceCombos_[i]->Select(0);
                 }
@@ -1008,6 +1157,7 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
                     result = arrayValues_[i][element]->Editor().SetText(
                         ArraySampleValue(field.name, element));
                 }
+
                 if (result) {
                     result = context_.text.SetText(*arrayArrows_[i], "v", SmallFont);
                 }
@@ -1031,6 +1181,7 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
             }
         }
     }
+
     Filter(search_ ? search_->GetText() : StringView{});
     return result;
 }
@@ -1043,6 +1194,7 @@ void BrowserDetails::Filter(StringView query) noexcept {
         rows_[i]->SetVisibility(visible ? Visibility::Visible : Visibility::Collapsed);
         categoryVisible[i / 4] |= visible;
     }
+
     nestedAreas_[0]->SetVisibility(categoryVisible[2] ? Visibility::Visible
                                                       : Visibility::Collapsed);
     nestedAreas_[1]->SetVisibility((rows_[10]->GetVisibility() == Visibility::Visible ||
@@ -1060,6 +1212,7 @@ Result<void> BrowserDetails::ResetProperty(usize index) noexcept {
     if (references_[index]->GetVisibility() == Visibility::Visible) {
         return referenceCombos_[index]->Select(0);
     }
+
     if (arrays_[index]->GetVisibility() == Visibility::Visible) {
         double count = 0;
         auto result = SetArrayCount(
@@ -1068,20 +1221,25 @@ Result<void> BrowserDetails::ResetProperty(usize index) noexcept {
             result = arrayValues_[index][element]->Editor().SetText(
                 ArraySampleValue(propertyNames_[index], element));
         }
+
         return result;
     }
+
     if (colors_[index]->GetVisibility() == Visibility::Visible) {
         return colors_[index]->SetColor({0.32f, 0.55f, 0.8f, 1.0f});
     }
+
     if (checks_[index]->GetVisibility() == Visibility::Visible) {
         return checks_[index]->SetState(
             value == "True" || value == "Enabled" ? CheckState::Checked : CheckState::Unchecked);
     }
+
     if (spins_[index]->GetVisibility() == Visibility::Visible) {
         double number = 0;
         return ParseNumber(value, number) ? spins_[index]->SetValue(number)
                                           : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     if (combos_[index]->GetVisibility() == Visibility::Visible) {
         for (usize i = 0; i < combos_[index]->OptionCount(); ++i) {
             if (combos_[index]->OptionAt(i) == value) {
@@ -1089,6 +1247,7 @@ Result<void> BrowserDetails::ResetProperty(usize index) noexcept {
             }
         }
     }
+
     return values_[index]->Editor().SetText(value);
 }
 
@@ -1096,16 +1255,19 @@ Result<void> BrowserDetails::SetArrayCount(usize index, usize count) noexcept {
     if (index >= PropertyCount || count > 3) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     arrayCount_[index] = count;
     for (usize element = 0; element < 3; ++element) {
         arrayElements_[index][element]->SetVisibility(element < count ? Visibility::Visible
                                                                       : Visibility::Collapsed);
     }
+
     StringBuilder<> label(allocator_);
     auto result = label.TryAppendFormat("{} elements", count);
     if (!result) {
         return result;
     }
+
     return context_.text.SetText(*arrayCounts_[index], label.View(), SmallFont);
 }
 

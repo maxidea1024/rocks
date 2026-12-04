@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 
 namespace rocks::ui {
+
 class SearchBox;
 class TextShaper;
 class CheckBox;
@@ -13,6 +14,7 @@ class TextComboBox;
 class EditableTextBox;
 class VerticalStack;
 class ScrollView;
+
 } // namespace rocks::ui
 
 namespace rocks::ui::gallery {

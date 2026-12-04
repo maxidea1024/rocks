@@ -444,6 +444,7 @@ Result<void> DockManager::AcceptDrop(DockManager& source, StringView id,
     if (tabMode_ == DockTabMode::Fixed || source.tabMode_ == DockTabMode::Fixed) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
+
     if (this == &source || !source.IsOpen(id) || !GetGeometry().Contains(windowPoint)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -626,6 +627,7 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
                 if (tabMode_ == DockTabMode::Fixed) {
                     return {.handled = true};
                 }
+
                 dragTab_ = i;
                 break;
             }

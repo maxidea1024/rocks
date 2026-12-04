@@ -131,9 +131,11 @@ Element* Application::HitTest(Vec2 position) const noexcept {
     if (!root_) {
         return nullptr;
     }
+
     if (hitGrid_.HasSnapshot()) {
         return hitGrid_.Find(position, *root_).Get();
     }
+
     return root_->HitTest(position);
 }
 

@@ -8,6 +8,7 @@
 #include <UiRemoteImage/RemoteImagePresenter.h>
 
 namespace rocks::test {
+
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 }
@@ -31,11 +32,14 @@ bool WaitForView(RemoteImagePresenter& presenter, const RemoteImageView& view) n
         if (!presenter.Pump() && view.State() == RemoteImageState::Loading) {
             return false;
         }
+
         if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
             return false;
         }
+
         platform::SleepFor(1);
     }
+
     return true;
 }
 
@@ -44,6 +48,7 @@ Result<SharedPtr<RemoteImageView>> MakeView(Allocator& allocator) noexcept {
     if (!view) {
         return view;
     }
+
     auto& image = *view.Value();
     // 기존 자원·수명 검사는 전환 시각과 독립적으로 한다. 전환은 Reveal에서 수동 시계로 검사한다.
     (void)image.SetFadeInDuration(0);
@@ -52,9 +57,11 @@ Result<SharedPtr<RemoteImageView>> MakeView(Allocator& allocator) noexcept {
         result = image.SetPlaceholderBrushes(Brush::RoundedBox(LoadingColor, 0),
                                              Brush::RoundedBox(FailureColor, 0));
     }
+
     if (result) {
         result = image.Arrange(Geometry::Root(ViewSize, {}));
     }
+
     return result ? Move(view) : Result<SharedPtr<RemoteImageView>>::Failure(result.Error());
 }
 
@@ -77,6 +84,7 @@ UiTextureId DrawnTexture(const RemoteImageView& view, PaintList& list) noexcept 
     if (view.State() != RemoteImageState::Ready || !PaintOne(view, list)) {
         return {};
     }
+
     const auto& box = list.Boxes()[0];
     const auto bounds = box.geometry.WindowBounds();
     // 정사각형 원본은 96x48 슬롯에서 48x48로 가운데 정렬된다.
@@ -84,6 +92,7 @@ UiTextureId DrawnTexture(const RemoteImageView& view, PaintList& list) noexcept 
         bounds.Value().max != Vec2(72, 48)) {
         return {};
     }
+
     return box.resource;
 }
 
@@ -116,11 +125,13 @@ int SharedTexture(RemoteImageService& service, NullUiRenderer& renderer, Allocat
     if (!presenter.SetUrl(first.Value(), {}) || first.Value()->State() != RemoteImageState::Empty) {
         return 13;
     }
+
     second.Value().Reset();
     if (renderer.LiveTextures() != 1 || DrawnTexture(*third.Value(), list) != texture ||
         !renderer.DescribeTexture(texture)) {
         return 14;
     }
+
     third.Value().Reset();
     return renderer.LiveTextures() == 0 && !renderer.DescribeTexture(texture) ? 0 : 15;
 }
@@ -142,6 +153,7 @@ int ReplaceWhileLoading(RemoteImageService& service, NullUiRenderer& renderer, A
             !WaitForView(presenter, *current.Value())) {
             return 21;
         }
+
         const auto currentTexture = DrawnTexture(*current.Value(), list);
         if (currentTexture.IsNull() || other.Value()->State() != RemoteImageState::Loading ||
             !ShowsPlaceholder(*other.Value(), list, LoadingColor)) {
@@ -153,12 +165,14 @@ int ReplaceWhileLoading(RemoteImageService& service, NullUiRenderer& renderer, A
         if (!release || !WaitForView(presenter, *other.Value())) {
             return 23;
         }
+
         const auto previousTexture = DrawnTexture(*other.Value(), list);
         if (previousTexture.IsNull() || previousTexture == currentTexture ||
             DrawnTexture(*current.Value(), list) != currentTexture ||
             renderer.LiveTextures() != 2) {
             return 24;
         }
+
         other.Value().Reset();
         if (renderer.LiveTextures() != 1 || renderer.DescribeTexture(previousTexture)) {
             return 25;
@@ -180,10 +194,12 @@ public:
             if (key == VectorImageKey::FromPath("Common/Image")) {
                 return Result<ResolvedVectorImage>::Success({SlotHandle{7, 1}, {{0, 0}, {1, 1}}});
             }
+
             if (key == VectorImageKey::FromPath("Common/BrokenImage")) {
                 return Result<ResolvedVectorImage>::Success({SlotHandle{8, 1}, {{0, 0}, {1, 1}}});
             }
         }
+
         return Result<ResolvedVectorImage>::Failure(ErrorCode::NotFound);
     }
 
@@ -211,12 +227,14 @@ int FailureBrush(RemoteImageService& service, NullUiRenderer& renderer, Allocato
         renderer.LiveTextures() != 0 || !ShowsPlaceholder(*image.Value(), list, FailureColor)) {
         return 31;
     }
+
     list.Clear();
     if (!standard.Value()->OnPaint(list, Layer) || list.Boxes().Size() != 2 ||
         list.Boxes()[1].resource != SlotHandle{8, 1} ||
         standard.Value()->ShouldShowLoadingIndicator()) {
         return 32;
     }
+
     const auto retry = expected == ErrorCode::CorruptData ? urls[0] : urls[1];
     if (!presenter.SetUrl(image.Value(), retry) || !presenter.SetUrl(standard.Value(), retry) ||
         !ShowsPlaceholder(*image.Value(), list, LoadingColor) ||
@@ -225,11 +243,13 @@ int FailureBrush(RemoteImageService& service, NullUiRenderer& renderer, Allocato
         standard.Value()->State() != RemoteImageState::Ready) {
         return 33;
     }
+
     list.Clear();
     if (!standard.Value()->OnPaint(list, Layer) || list.Boxes().Size() != 1 ||
         list.Boxes()[0].resource.IsNull() || list.Boxes()[0].resource == SlotHandle{8, 1}) {
         return 34;
     }
+
     return 0;
 }
 
@@ -240,6 +260,7 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
     if (!first || !second) {
         return 40;
     }
+
     constexpr uint64 timeoutNs = 10'000'000'000ull;
     const uint64 startNs = platform::MonotonicNanoseconds();
     while (first.Value().State() == RemoteImageState::Loading ||
@@ -248,8 +269,10 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
         if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
             return 41;
         }
+
         platform::SleepFor(1);
     }
+
     if (first.Value().State() != RemoteImageState::Ready ||
         second.Value().State() != RemoteImageState::Ready) {
         return 42;
@@ -261,6 +284,7 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
     if (!a || !b) {
         return 43;
     }
+
     {
         // 두 CPU 결과를 미리 준비해 네트워크 도착 순서가 업로드 한도 시험에 영향을 주지 않는다.
         RemoteImagePresenter presenter(allocator, service, renderer, {.maxUploadsPerPump = 1});
@@ -270,12 +294,14 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
                 (b.Value()->State() == RemoteImageState::Ready)) {
             return 44;
         }
+
         (void)presenter.Pump();
         if (renderer.LiveTextures() != 2 || DrawnTexture(*a.Value(), list).IsNull() ||
             DrawnTexture(*b.Value(), list).IsNull()) {
             return 45;
         }
     }
+
     RemoteImagePresenter constrained(allocator, service, renderer, {.maxResidentBytes = 3});
     if (!constrained.SetUrl(a.Value(), urls[0]) || !WaitForView(constrained, *a.Value()) ||
         a.Value()->State() != RemoteImageState::Failed ||
@@ -283,6 +309,7 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
         !ShowsPlaceholder(*a.Value(), list, FailureColor) || renderer.LiveTextures() != 0) {
         return 46;
     }
+
     return 0;
 }
 
@@ -304,48 +331,63 @@ public:
         if (result) {
             ++uploads;
         }
+
         return result;
     }
+
     void ReleaseTexture(UiTextureId id) noexcept override {
         renderer.ReleaseTexture(id);
     }
+
     Result<UiTextureDesc> DescribeTexture(UiTextureId id) const noexcept override {
         return renderer.DescribeTexture(id);
     }
+
     Result<bool> IsInitialUploadComplete(UiTextureId id) const noexcept override {
         return hold ? Result<bool>::Success(false) : renderer.IsInitialUploadComplete(id);
     }
+
     bool IsDeviceLost() const noexcept override {
         return lost;
     }
+
     Result<UiWindowSurfaceId>
     CreateWindowSurface(const UiWindowSurfaceDesc& desc) noexcept override {
         return renderer.CreateWindowSurface(desc);
     }
+
     Result<void> ResizeWindowSurface(UiWindowSurfaceId id, uint32 w, uint32 h) noexcept override {
         return renderer.ResizeWindowSurface(id, w, h);
     }
+
     Result<void> DestroyWindowSurface(UiWindowSurfaceId id) noexcept override {
         return renderer.DestroyWindowSurface(id);
     }
+
     Result<void> UpdateTexture(UiTextureId id, Span<const uint8> pixels) noexcept override {
         return renderer.UpdateTexture(id, pixels);
     }
+
     Result<void> ResizeRenderTarget(UiTextureId id, uint32 w, uint32 h) noexcept override {
         return renderer.ResizeRenderTarget(id, w, h);
     }
+
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override {
         return renderer.DrawWindows(buffer);
     }
+
     Result<uint64> RequestCapture(UiTextureId id) noexcept override {
         return renderer.RequestCapture(id);
     }
+
     Result<void> WaitCapture(uint64 id) noexcept override {
         return renderer.WaitCapture(id);
     }
+
     Result<void> TakeCapture(uint64 id, Array<uint8>& rgba) noexcept override {
         return renderer.TakeCapture(id, rgba);
     }
+
     Result<void> Flush() noexcept override {
         return renderer.Flush();
     }
@@ -360,8 +402,10 @@ bool PumpUntil(RemoteImagePresenter& presenter, Condition done) noexcept {
         if (platform::MonotonicNanoseconds() - start >= timeoutNs) {
             return false;
         }
+
         platform::SleepFor(1);
     }
+
     return true;
 }
 
@@ -385,6 +429,7 @@ int Reveal(RemoteImageService& service, Allocator& allocator, StringView url) no
         !cached.Value()->Arrange(Geometry::Root(ViewSize, {}))) {
         return 90;
     }
+
     auto& view = *made.Value();
     const auto paint = [&]() noexcept {
         list.Clear();
@@ -396,22 +441,26 @@ int Reveal(RemoteImageService& service, Allocator& allocator, StringView url) no
         !PumpUntil(presenter, [&]() noexcept { return renderer.uploads == 1; })) {
         return 91;
     }
+
     clock.Advance(0.2);
     if (!presenter.Pump() || !paint() || list.Boxes().Size() != 4) {
         return 92;
     }
+
     const auto firstDot = list.Boxes()[1];
     clock.Advance(0.1);
     if (!presenter.Pump() || !paint() || list.Boxes().Size() != 4 ||
         view.State() != RemoteImageState::Loading || firstDot.color == list.Boxes()[1].color) {
         return 93;
     }
+
     renderer.hold = false;
     if (!presenter.Pump() || view.State() != RemoteImageState::Ready || !paint() ||
         list.Boxes().Size() != 5 || list.Boxes()[4].resource.IsNull() ||
         list.Boxes()[4].color.a != 0) {
         return 94;
     }
+
     const auto texture = list.Boxes()[4].resource;
     clock.Advance(0.12);
     if (!presenter.Pump() || !paint() || list.Boxes().Size() != 5 ||
@@ -420,6 +469,7 @@ int Reveal(RemoteImageService& service, Allocator& allocator, StringView url) no
         list.Boxes()[0].color.a > 0.51f) {
         return 95;
     }
+
     // 이미 준비된 GPU 결과는 새 뷰에도 지연 없이 표시하고 원래 뷰의 진행을 되감지 않는다.
     if (!presenter.SetUrl(cached.Value(), url) || !cached.Value()->OnPaint(list, Layer) ||
         list.Boxes()[list.Boxes().Size() - 1].color.a != 1 ||
@@ -427,6 +477,7 @@ int Reveal(RemoteImageService& service, Allocator& allocator, StringView url) no
         list.Boxes()[4].color.a < 0.49f) {
         return 96;
     }
+
     clock.Advance(0.121);
     if (presenter.Pump() || !paint() || list.Boxes().Size() != 1 ||
         list.Boxes()[0].resource != texture || list.Boxes()[0].color.a != 1 ||
@@ -434,6 +485,7 @@ int Reveal(RemoteImageService& service, Allocator& allocator, StringView url) no
         presenter.Pump()) {
         return 97;
     }
+
     return 0;
 }
 
@@ -446,6 +498,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
     if (budget || shared) {
         limits.maxResidentBytes = 4;
     }
+
     ManualClock clock(10.0);
     RemoteImagePresenter presenter(allocator, service, renderer, limits, clock.Function());
     PaintList list(allocator);
@@ -454,13 +507,16 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
     if (!made || !peer || !presenter.SetUrl(made.Value(), urls[0])) {
         return 50;
     }
+
     auto& view = *made.Value();
     if (shared && !presenter.SetUrl(peer.Value(), urls[0])) {
         return 51;
     }
+
     if (!WaitForView(presenter, view)) {
         return 52;
     }
+
     const auto previous = DrawnTexture(view, list);
     if (previous.IsNull() || view.ShouldShowLoadingIndicator()) {
         return 53;
@@ -476,6 +532,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             !PumpUntil(presenter, [&]() noexcept { return renderer.uploads >= 3; })) {
             return 54;
         }
+
         // B도 아직 표시되기 전이다. A로 돌아와도 과거 A나 늦은 B를 다시 붙이지 않는다.
         if (!presenter.SetUrl(made.Value(), urls[0]) ||
             !ShowsPlaceholder(view, list, LoadingColor) ||
@@ -483,6 +540,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             !PaintsResource(view, list, {}) || !presenter.SetUrl(made.Value(), {})) {
             return 68;
         }
+
         renderer.hold = false;
         (void)presenter.Pump();
         if (view.State() != RemoteImageState::Empty || !PaintsResource(view, list, {}) ||
@@ -490,6 +548,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             !WaitForView(presenter, view) || DrawnTexture(view, list).IsNull()) {
             return 69;
         }
+
         // 같은 URL도 다른 presenter에 유지용 GPU 자원을 넘기지 않는다.
         RemoteImagePresenter other(allocator, service, renderer);
         if (!other.SetUrl(made.Value(), urls[1]) || !ShowsPlaceholder(view, list, LoadingColor) ||
@@ -498,6 +557,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             !PaintsResource(view, list, {}) || renderer.renderer.LiveTextures() != 0) {
             return 55;
         }
+
         return 0;
     }
 
@@ -518,6 +578,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
         !PaintsResource(view, list, previous) || view.ShouldShowLoadingIndicator()) {
         return 57;
     }
+
     clock.Advance(1.0);
     bool continuous = true;
     const auto inspect = [&]() noexcept {
@@ -530,19 +591,23 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
                     PaintsResource(view, list, previous) && !view.ShouldShowLoadingIndicator();
             }
         }
+
         return !continuous || renderer.uploads == 2 || view.State() != RemoteImageState::Loading;
     };
     if (!PumpUntil(presenter, inspect) || !continuous) {
         return 58;
     }
+
     if (shared || scenario == "ui-reload-failure") {
         const ErrorCode expected = shared ? ErrorCode::CapacityExceeded : ErrorCode::NotFound;
         if (view.State() != RemoteImageState::Failed || view.Error() != expected ||
             !ShowsPlaceholder(view, list, FailureColor) || view.ShouldShowLoadingIndicator()) {
             return 59;
         }
+
         return !shared || DrawnTexture(*peer.Value(), list) == previous ? 0 : 60;
     }
+
     if (scenario == "ui-reload-device-loss") {
         renderer.lost = true;
         (void)presenter.Pump();
@@ -552,10 +617,12 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
                    ? 0
                    : 61;
     }
+
     if (view.State() != RemoteImageState::Loading ||
         renderer.renderer.LiveTextures() != static_cast<usize>(budget ? 1 : 2)) {
         return 62;
     }
+
     // 한 프레임을 더 잡아 둬도 화면에 그리는 리소스는 바뀌지 않는다.
     if (scenario == "ui-reload-disk") {
         // CPU에는 디스크에서 읽은 같은 결과가 있지만 GPU는 아직 준비되지 않았다.
@@ -566,6 +633,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             }
         }
     }
+
     (void)presenter.Pump();
     (void)inspect();
     renderer.hold = false;
@@ -578,10 +646,12 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
         renderer.DescribeTexture(previous) || renderer.renderer.LiveTextures() != 1) {
         return 63;
     }
+
     if (scenario == "ui-reload-disk") {
         if (!presenter.SetUrl(made.Value(), {}) || !PaintsResource(view, list, {})) {
             return 64;
         }
+
         auto second = service.Request(urls[1]);
         if (!second ||
             !PumpUntil(
@@ -590,11 +660,13 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             second.Value().State() != RemoteImageState::Ready) {
             return 65;
         }
+
         // 이번에는 유지할 GPU 이미지가 없다. 149ms 이내 디스크 적중을 모든 프레임에서 본다.
         if (!presenter.SetUrl(made.Value(), urls[0]) || view.State() != RemoteImageState::Loading ||
             !PaintsResource(view, list, {})) {
             return 66;
         }
+
         clock.Advance(0.149);
         if (!PumpUntil(presenter,
                        [&]() noexcept {
@@ -605,6 +677,7 @@ int ReloadProbe(RemoteImageService& service, Allocator& allocator, StringView sc
             return 67;
         }
     }
+
     return 0;
 }
 
@@ -616,6 +689,7 @@ int LoadingIndicator(RemoteImageService& service, NullUiRenderer& renderer, Allo
     if (!made || !presenter.SetUrl(made.Value(), urls[0])) {
         return 70;
     }
+
     auto& view = *made.Value();
     if (view.ShouldShowLoadingIndicator()) {
         return 71;
@@ -627,30 +701,36 @@ int LoadingIndicator(RemoteImageService& service, NullUiRenderer& renderer, Allo
     if (view.ShouldShowLoadingIndicator()) {
         return 72;
     }
+
     clock.Advance(0.002);
     (void)presenter.Pump();
     if (!view.ShouldShowLoadingIndicator()) {
         return 72;
     }
+
     // 두 presenter의 시계 원점이 다르다. 같은 진행 중 요청에 새로 바인딩한 시점부터 다시 잰다.
     ManualClock nextClock(1000.0);
     RemoteImagePresenter other(allocator, service, renderer, {}, nextClock.Function());
     if (!other.SetUrl(made.Value(), urls[0]) || view.ShouldShowLoadingIndicator()) {
         return 76;
     }
+
     nextClock.Advance(0.149);
     if (view.ShouldShowLoadingIndicator()) {
         return 77;
     }
+
     nextClock.Advance(0.002);
     if (!view.ShouldShowLoadingIndicator()) {
         return 78;
     }
+
     auto release = service.Request(urls[2]);
     if (!release || !WaitForView(other, view) || view.State() != RemoteImageState::Ready ||
         view.ShouldShowLoadingIndicator()) {
         return 73;
     }
+
     // 이미 표시 가능한 캐시는 SetUrl 직후부터 안내가 없어야 한다.
     return other.SetUrl(made.Value(), urls[0]) && view.State() == RemoteImageState::Ready &&
                    !view.ShouldShowLoadingIndicator()
@@ -675,6 +755,7 @@ int ClearCache(RemoteImageService& service, NullUiRenderer& renderer, Allocator&
         !presenter.BeginClearCache()) {
         return 81;
     }
+
     if (ready.Value()->State() != RemoteImageState::Empty ||
         loading.Value()->State() != RemoteImageState::Empty ||
         pending.Value().State() != RemoteImageState::Failed ||
@@ -683,18 +764,21 @@ int ClearCache(RemoteImageService& service, NullUiRenderer& renderer, Allocator&
         presenter.SetUrl(ready.Value(), urls[0]).Error() != ErrorCode::Busy) {
         return 82;
     }
+
     if (!PumpUntil(presenter, [&]() noexcept {
             auto clear = presenter.PollClearCache();
             return !clear || clear.Value();
         })) {
         return 83;
     }
+
     const auto cleared = presenter.PollClearCache();
     if (!cleared || !cleared.Value() || !presenter.SetUrl(ready.Value(), urls[0]) ||
         ready.Value()->State() != RemoteImageState::Loading ||
         !WaitForView(presenter, *ready.Value())) {
         return 84;
     }
+
     const auto next = DrawnTexture(*ready.Value(), list);
     return !next.IsNull() && next != old && renderer.LiveTextures() == 1 ? 0 : 85;
 }
@@ -703,6 +787,7 @@ int PresenterProbe(int argc, const char* const* argv) noexcept {
     if (argc != 7 && argc != 8) {
         return 2;
     }
+
     SystemAllocator allocator;
     RemoteImageService service(allocator);
     NullUiRenderer renderer(allocator);
@@ -711,40 +796,51 @@ int PresenterProbe(int argc, const char* const* argv) noexcept {
     if (argc == 8) {
         options.cacheDirectory = argv[7];
     }
+
     if (scenario == "ui-reload-disk") {
         options.maxEntries = 1;
         options.maxTransfers = 1;
         options.decodeWorkers = 1;
     }
+
     if (!service.Initialize(options)) {
         return 3;
     }
+
     if (scenario == "ui-clear") {
         return ClearCache(service, renderer, allocator, argv + 4);
     }
+
     if (scenario == "ui-reveal") {
         return Reveal(service, allocator, argv[4]);
     }
+
     if (scenario == "ui-reload-slow") {
         return LoadingIndicator(service, renderer, allocator, argv + 4);
     }
+
     if (scenario.StartsWith("ui-reload-")) {
         return ReloadProbe(service, allocator, scenario, argv + 4);
     }
+
     if (scenario == "ui-share") {
         return SharedTexture(service, renderer, allocator, argv[4]);
     }
+
     if (scenario == "ui-replace") {
         return ReplaceWhileLoading(service, renderer, allocator, argv + 4);
     }
+
     if (scenario == "ui-failure" || scenario == "ui-corrupt") {
         return FailureBrush(service, renderer, allocator, argv + 4,
                             scenario == "ui-corrupt" ? ErrorCode::CorruptData
                                                      : ErrorCode::NotFound);
     }
+
     if (scenario == "ui-upload-budget") {
         return UploadBudget(service, renderer, allocator, argv + 4);
     }
+
     return 4;
 }
 

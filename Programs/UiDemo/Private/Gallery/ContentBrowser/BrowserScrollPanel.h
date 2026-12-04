@@ -3,9 +3,11 @@
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
+
 class ListView;
 class ScrollBar;
 class Frame;
+
 } // namespace rocks::ui
 
 namespace rocks::ui::gallery {

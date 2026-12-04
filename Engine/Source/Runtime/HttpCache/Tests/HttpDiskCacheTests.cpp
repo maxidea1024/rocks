@@ -10,6 +10,7 @@
 #include <TestSupport/TestGate.h>
 
 namespace http_disk_cache_tests_file {
+
 using namespace rocks;
 using namespace rocks::http;
 namespace {
@@ -38,11 +39,13 @@ struct Fixture {
                                                      temporary, sizeof(temporary), length)) {
             return false;
         }
+
         auto path = TryFormat(allocator, "{}/RocksHttpCacheTest-{}", StringView(temporary, length),
                               guid.Value());
         if (!path) {
             return false;
         }
+
         directory = Move(path.Value());
         ownsDirectory =
             static_cast<bool>(files.MakeDirectory(directory.Data(), directory.ByteCount()));
@@ -64,6 +67,7 @@ struct Fixture {
         if (!path) {
             return path;
         }
+
         String name(allocator);
         auto visit = [](const platform::DirectoryEntry& entry, void* storage) noexcept {
             StringView file(entry.name, entry.nameBytes);
@@ -71,6 +75,7 @@ struct Fixture {
                 (void)static_cast<String*>(storage)->TryAssign(file);
                 return false;
             }
+
             return true;
         };
         auto scan =
@@ -87,6 +92,7 @@ ErrorCode PublishMissing(HttpDiskCache& cache, Span<const uint8> bytes) noexcept
             return stored.Error();
         }
     }
+
     return ErrorCode::Busy;
 }
 
@@ -98,8 +104,10 @@ Result<bool> WaitForClear(CachedHttpClient& client) noexcept {
         if (!status || status.Value()) {
             return status;
         }
+
         platform::SleepFor(1);
     }
+
     return Result<bool>::Failure(ErrorCode::IoError);
 }
 
@@ -274,6 +282,7 @@ TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     if (!initialized && initialized.Error() == ErrorCode::Unsupported) {
         return;
     }
+
     REQUIRE(initialized);
     CHECK(client.PollClearCache().Error() == ErrorCode::NotReady);
     HttpRequest previous(fixture.allocator);

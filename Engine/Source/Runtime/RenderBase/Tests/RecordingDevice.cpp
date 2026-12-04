@@ -1016,6 +1016,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
         frameSwapChain_ = {};
         presentOnEnd_ = false;
     }
+
     bool hold = false;
     {
         platform::LockGuard lock(gate_);

@@ -19,6 +19,7 @@
 #include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui::gallery {
+
 namespace {
 
 constexpr LogCategory LogSettings{"UiDemo.ProjectSettings"};

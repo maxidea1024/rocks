@@ -11,6 +11,7 @@
 namespace rocks::ui::gallery {
 
 namespace {
+
 constexpr LogCategory LogOutput{"UiDemo.OutputLog"};
 constexpr double RefreshInterval = 0.2;
 
@@ -48,29 +49,36 @@ Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noex
     if (!stack || !output || !input || !buffer_) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
+
     auto ready = output.Value()->Initialize("", NormalFontSize);
     if (ready) {
         ready = input.Value()->Initialize("", NormalFontSize);
     }
+
     if (ready) {
         auto hint = Text::Invariant(allocator_, "Enter command (help for options)");
         ready = hint ? input.Value()->Editor().SetHintText(hint.Value())
                      : Result<void>::Failure(hint.Error());
     }
+
     if (ready) {
         output.Value()->Editor().SetReadOnly(true);
         ready =
             output.Value()->Editor().Label().SetLayoutOptions(0, text::TextAlignment::Left, true);
     }
+
     if (ready) {
         ready = stack.Value()->TryAddSlot(output.Value(), Fill(1));
     }
+
     if (ready) {
         ready = stack.Value()->TryAddSlot(input.Value(), {.before = 4});
     }
+
     if (ready) {
         ready = TryAddChild(stack.Value());
     }
+
     if (!ready) {
         return ready;
     }
@@ -83,10 +91,12 @@ Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noex
             if (reason != TextCommitReason::Enter) {
                 return;
             }
+
             String copy(allocator_);
             if (!copy.TryAssign(text)) {
                 return;
             }
+
             (void)input_->Editor().SetText("");
             Execute(copy.View());
         }));
@@ -99,6 +109,7 @@ void OutputLogView::Execute(StringView command) noexcept {
     if (command.IsEmpty()) {
         return;
     }
+
     if (command == "clear") {
         buffer_->Clear();
         Refresh();
@@ -109,6 +120,7 @@ void OutputLogView::Execute(StringView command) noexcept {
     if (line.TryAppendFormat("> {}", command)) {
         (void)buffer_->Append(line.View());
     }
+
     if (command == "help") {
         (void)buffer_->Append("Commands: help, clear, log <message>. Engine console commands are "
                               "forwarded when a ConfigContext is available.");
@@ -128,6 +140,7 @@ void OutputLogView::Execute(StringView command) noexcept {
     } else {
         (void)buffer_->Append("Engine console is unavailable in this UiDemo session.");
     }
+
     Refresh();
 }
 
@@ -135,12 +148,14 @@ void OutputLogView::Refresh() noexcept {
     if (!output_) {
         return;
     }
+
     EditableText& editor = output_->Editor();
     const bool atEnd = editor.ScrollOffset() + editor.ViewHeight() >= editor.ContentHeight() - 2;
     if (followTail_) {
         editor.SetScrollOffset(editor.ContentHeight());
         followTail_ = false;
     }
+
     String text(allocator_);
     auto changed = buffer_->Read(text, revision_);
     if (changed && changed.Value() && editor.SetText(text.View())) {
@@ -162,6 +177,7 @@ Result<void> OutputLogView::Arrange(const Geometry& geometry) noexcept {
     if (!stack_) {
         return Result<void>::Success();
     }
+
     auto arranged = stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
     if (arranged && !timer_) {
         Application* app = Application::Find(*this);
@@ -175,6 +191,7 @@ Result<void> OutputLogView::Arrange(const Geometry& geometry) noexcept {
             }
         }
     }
+
     return arranged;
 }
 

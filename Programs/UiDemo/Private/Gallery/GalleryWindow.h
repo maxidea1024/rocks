@@ -29,6 +29,7 @@
 //   (void)docks.Attach(*primary.Value(), area.Value());
 //   (void)windows.Run();
 namespace rocks::config {
+
 class ConfigContext;
 }
 
@@ -91,6 +92,7 @@ public:
     WebImagesPage* WebImages() const noexcept {
         return webImages_.Get();
     }
+
     // 견본 Outliner 본체다(26.14절 — self-test 접근자).
     OutlinerView* Outliner() const noexcept;
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).

@@ -40,8 +40,10 @@ int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringVi
         if (platform::MonotonicNanoseconds() - start >= timeoutNs) {
             return fail("timeout");
         }
+
         platform::SleepFor(1);
     }
+
     if (view.Value()->State() != image::RemoteImageState::Ready) {
         return fail(ErrorCodeName(view.Value()->Error()));
     }
@@ -50,6 +52,7 @@ int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringVi
     if (!target) {
         return fail("render target");
     }
+
     ROCKS_ON_SCOPE_EXIT {
         renderer.ReleaseTexture(target.Value());
     };
@@ -71,10 +74,12 @@ int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringVi
                 return fail("sRGB");
             }
         }
+
         if (pixels[offset + 3] != 255) {
             return fail("alpha");
         }
     }
+
     return 0;
 }
 

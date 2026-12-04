@@ -99,15 +99,18 @@ Result<void> Application::RegisterDragCandidate(const SharedPtr<Element>& elemen
     if (!element) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     for (const auto& candidate : dragCandidates_) {
         if (candidate.element.Lock().Get() == element.Get()) {
             return Result<void>::Success();
         }
     }
+
     auto added = dragCandidates_.TryPushBack({WeakPtr<Element>(element), false});
     if (added) {
         RefreshDragCandidates();
     }
+
     return added;
 }
 
@@ -124,6 +127,7 @@ void Application::UnregisterDragCandidate(const Element& element) noexcept {
             ++i;
         }
     }
+
     if (refreshingDragCandidates_) {
         dragCandidatesDirty_ = true;
     }
@@ -134,6 +138,7 @@ void Application::RefreshDragCandidates() noexcept {
         dragCandidatesDirty_ = true;
         return;
     }
+
     refreshingDragCandidates_ = true;
     do {
         dragCandidatesDirty_ = false;
@@ -143,10 +148,12 @@ void Application::RefreshDragCandidates() noexcept {
                 (void)dragCandidates_.TryRemoveAt(i);
                 continue;
             }
+
             bool visible = false;
             if (osDragCandidate_ && root_ && target->IsInputPathActive(*root_, true, true)) {
                 visible = target->CanAcceptDragCandidate(*osDragCandidate_);
             }
+
             for (const auto& drag : drags_) {
                 const auto root = DragRoot(drag);
                 if (root && target->IsInputPathActive(*root, true, true) &&
@@ -155,6 +162,7 @@ void Application::RefreshDragCandidates() noexcept {
                     break;
                 }
             }
+
             if (dragCandidates_[i].visible != visible) {
                 dragCandidates_[i].visible = visible;
                 target->OnDragCandidateChanged(visible);
@@ -162,6 +170,7 @@ void Application::RefreshDragCandidates() noexcept {
                     break;
                 }
             }
+
             ++i;
         }
     } while (dragCandidatesDirty_);

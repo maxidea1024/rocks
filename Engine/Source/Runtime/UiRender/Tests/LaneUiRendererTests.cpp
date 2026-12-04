@@ -125,6 +125,7 @@ TEST(UiRender_InitialUploadTracksGraphicsFence) {
         CHECK(renderer.IsInitialUploadComplete(failing.Value()).Error() == ErrorCode::OutOfMemory);
         renderer.ReleaseTexture(failing.Value());
     }
+
     REQUIRE(bench.lane.Shutdown());
 }
 
@@ -146,6 +147,7 @@ TEST(UiRender_InitialUploadDropsReadyOnDeviceLoss) {
         CHECK(renderer.IsInitialUploadComplete(image.Value()).Error() == ErrorCode::Destroyed);
         renderer.ReleaseTexture(image.Value());
     }
+
     (void)bench.lane.Shutdown();
     CHECK(!bench.lane.Stats().running);
 }

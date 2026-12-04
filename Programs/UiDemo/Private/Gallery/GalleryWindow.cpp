@@ -60,12 +60,15 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         if (registered) {
             registered = app.RegisterDragCandidate(dragDrop_.sample->anyZone);
         }
+
         if (registered) {
             registered = app.RegisterDragCandidate(dragDrop_.sample->fileZone);
         }
+
         if (registered && contentBrowser_) {
             registered = contentBrowser_->RegisterOsFileDragCandidates(app);
         }
+
         if (!registered) {
             return Result<SharedPtr<MenuBar>>::Failure(registered.Error());
         }
@@ -183,9 +186,11 @@ bool GalleryWindow::PumpRemoteImages() noexcept {
             caption = ErrorCodeName(sample.image->Error());
         }
     }
+
     if (caption != remoteCaption_ && context_.text.SetText(*sample.status, caption, NormalFont)) {
         remoteCaption_ = caption;
     }
+
     return pending || batchPending || clearingCache_;
 }
 
@@ -218,6 +223,7 @@ bool GalleryWindow::HandleOsFileDrop(DockManager& area, Vec2 position,
     if (paths.IsEmpty()) {
         return false;
     }
+
     Application* app = Application::Find(area);
     Element* hit = app ? app->HitTest(position) : nullptr;
     const bool browserAssets = contentBrowser_ && contentBrowser_->AssetView() &&
@@ -230,11 +236,13 @@ bool GalleryWindow::HandleOsFileDrop(DockManager& area, Vec2 position,
     if (browserAssets || (browserTree && folder != BrowserNoItem)) {
         return contentBrowser_->DropFiles(paths, folder);
     }
+
     if (dragDrop_.sample && dragDrop_.sample->fileZone &&
         IsActiveDropTarget(area, *dragDrop_.sample->fileZone, hit)) {
         dragDrop_.sample->fileZone->ShowFiles(paths);
         return true;
     }
+
     return false;
 }
 
@@ -265,6 +273,7 @@ bool GalleryWindow::UpdateOsFileDrag(DockManager& area, Vec2 position, bool acti
                         contentBrowser_->IsOsFileDragCandidate() != showAssetCandidate)) {
             *repaint = true;
         }
+
         contentBrowser_->SetOsFileDragState(showAssetCandidate, overAssets);
         if (contentBrowser_->SetOsFileDropFolder(browser ? folder : BrowserNoItem,
                                                  browser && treeArea) &&
@@ -272,14 +281,17 @@ bool GalleryWindow::UpdateOsFileDrag(DockManager& area, Vec2 position, bool acti
             *repaint = true;
         }
     }
+
     if (dragDrop_.sample && dragDrop_.sample->fileZone) {
         const auto previous = dragDrop_.sample->fileZone->Verdict();
         if (repaint && previous.ValueOr(false) != zone) {
             *repaint = true;
         }
+
         dragDrop_.sample->fileZone->SetOsFileDragCandidate(zoneCandidate);
         dragDrop_.sample->fileZone->SetOsFileDragOver(zone);
     }
+
     return browser || zone;
 }
 
@@ -415,6 +427,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         if (!page) {
             return Fail("web images page", page);
         }
+
         webImages_ = Move(page.Value());
         result = AddTab(dock, WebImagesTab, webImages_->Root());
     }
@@ -488,6 +501,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         if (!browserDock || !assetsHeader || !detailsHeader) {
             return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
         }
+
         browserDock_ = browserDock.Value();
         contentBrowser_->SetDetailsDock(browserDock_.Get());
         result = browserDock_->RegisterTab(
@@ -496,12 +510,15 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
             result = browserDock_->RegisterTab({DetailsTab, detailsHeader.Value(),
                                                 contentBrowser_->Details(), DockRole::Panel, true});
         }
+
         if (result) {
             result = browserDock_->OpenTab(BrowserAssetsTab);
         }
+
         if (result) {
             result = browserDock_->Dock(DetailsTab, BrowserAssetsTab, DockSide::Right, 0.25f);
         }
+
         if (result) {
             result = AddTab(dock, ContentBrowserTab, browserDock_);
         }
@@ -514,6 +531,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         if (!legacy || !header) {
             return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
         }
+
         result =
             dock.RegisterTab({DetailsTab, header.Value(), legacy.Value(), DockRole::Panel, true});
     }
@@ -525,6 +543,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         if (!shaper || !output) {
             return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
         }
+
         result = output.Value()->Initialize(shaper.Value());
         if (result) {
             outputLog_ = output.Value();

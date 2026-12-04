@@ -16,6 +16,7 @@ ErrorCode CompletionError(const RemoteImageView& view) noexcept {
     if (view.State() == RemoteImageState::Ready) {
         return ErrorCode::None;
     }
+
     const auto error = view.Error();
     return error != ErrorCode::None ? error : ErrorCode::InvalidArgument;
 }
@@ -31,10 +32,12 @@ Result<SharedPtr<WebImagesPage>> WebImagesPage::Create(GalleryContext& context,
     if (catalog.Size() > NumericLimits<uint32>::Max()) {
         return Result<SharedPtr<WebImagesPage>>::Failure(ErrorCode::CapacityExceeded);
     }
+
     auto page = SharedPtr<WebImagesPage>::TryMake(context.allocator, context);
     if (!page) {
         return page;
     }
+
     auto built =
         page.Value()->Initialize(WeakPtr<WebImagesPage>(page.Value()), catalog, Move(onClearCache));
     return built ? Move(page) : Result<SharedPtr<WebImagesPage>>::Failure(built.Error());
@@ -48,10 +51,12 @@ Result<void> WebImagesPage::Initialize(const WeakPtr<WebImagesPage>& self,
     if (!rows) {
         return Result<void>::Failure(rows.Error());
     }
+
     rows_ = rows.Value();
     if (auto sized = rows_->items.TryResize(catalog.Size()); !sized) {
         return sized;
     }
+
     auto load = MakeTextButton(context_, "Load All", PrimaryButtonStyle());
     auto stop = MakeTextButton(context_, "Stop", DefaultButtonStyle());
     auto clear = MakeTextButton(context_, "Clear Cache", DefaultButtonStyle());
@@ -88,27 +93,33 @@ Result<void> WebImagesPage::Initialize(const WeakPtr<WebImagesPage>& self,
             built = toolbar.Value()->TryAddChild(button);
         }
     }
+
     if (built) {
         built = toolbar.Value()->TryAddSlot(progress_,
                                             {.before = 6, .alignment = StackAlignment::Center});
     }
+
     if (built) {
         built = stack.Value()->TryAddSlot(
             toolbar.Value(), {.before = 8, .after = 5, .crossBefore = 8, .crossAfter = 8});
     }
+
     if (built) {
         built = stack.Value()->TryAddSlot(cacheStatus_, {.after = 3, .crossBefore = 8});
     }
+
     if (built) {
         built = stack.Value()->TryAddSlot(
             grid.Value(), {.rule = StackSizeRule::Fill, .crossBefore = 4, .crossAfter = 4});
     }
+
     if (built) {
         root_ = stack.Value();
         cacheStatus_->SetVisibility(Visibility::Collapsed);
         counts_.queued = catalog.Size();
         UpdateControls();
     }
+
     return built;
 }
 
@@ -132,6 +143,7 @@ void WebImagesPage::SetCacheStatus(bool clearing, StringView message) noexcept {
     if (clearing && running_) {
         Stop();
     }
+
     clearing_ = clearing;
     cacheStatus_->SetVisibility(message.IsEmpty() ? Visibility::Collapsed : Visibility::Visible);
     (void)context_.text.SetText(*cacheStatus_, message, NormalFont);
@@ -154,10 +166,12 @@ void WebImagesPage::Start() noexcept {
     if (running_ || clearing_ || !context_.remoteImages || rows_->items.IsEmpty()) {
         return;
     }
+
     counts_ = {.queued = rows_->items.Size()};
     for (usize i = 0; i < rows_->items.Size(); ++i) {
         rows_->SetState(i, WebImageItemState::Queued);
     }
+
     running_ = true;
     UpdateControls();
 }
@@ -166,6 +180,7 @@ void WebImagesPage::Stop() noexcept {
     if (!running_) {
         return;
     }
+
     for (usize i = 0; i < counts_.active; ++i) {
         const auto index = active_[i];
         auto& item = rows_->items[index];
@@ -173,12 +188,15 @@ void WebImagesPage::Stop() noexcept {
             Finish(index, CompletionError(*item.request));
             continue;
         }
+
         (void)context_.remoteImages->SetUrl(item.request, {});
         if (item.request == item.image) {
             (void)rows_->Show(index, {});
         }
+
         item.request.Reset();
     }
+
     running_ = false;
     counts_ = {};
     for (usize i = 0; i < rows_->items.Size(); ++i) {
@@ -196,6 +214,7 @@ void WebImagesPage::Stop() noexcept {
             rows_->SetState(i, WebImageItemState::Queued);
         }
     }
+
     UpdateControls();
 }
 
@@ -206,13 +225,16 @@ void WebImagesPage::Reset() noexcept {
         if (item.request) {
             (void)context_.remoteImages->SetUrl(item.request, {});
         }
+
         if (item.image && item.image != item.request) {
             (void)context_.remoteImages->SetUrl(item.image, {});
         }
+
         item.request.Reset();
         (void)rows_->Show(i, {});
         rows_->SetState(i, WebImageItemState::Queued);
     }
+
     counts_ = {.queued = rows_->items.Size()};
     UpdateControls();
 }
@@ -223,6 +245,7 @@ void WebImagesPage::Finish(usize index, ErrorCode error) noexcept {
         error = shown.Error();
         (void)rows_->Show(index, {});
     }
+
     item.request.Reset();
     if (error == ErrorCode::None) {
         ++counts_.ready;
@@ -241,25 +264,30 @@ void WebImagesPage::Submit(usize index) noexcept {
         Finish(index, view.Error());
         return;
     }
+
     item.request = view.Value();
     if (item.image && item.image->State() == RemoteImageState::Ready) {
         (void)item.request->SetFadeInDuration(0);
     }
+
     if (auto requested = context_.remoteImages->SetUrl(item.request, rows_->catalog[index].url);
         !requested) {
         Finish(index, requested.Error());
         return;
     }
+
     if (item.request->State() != RemoteImageState::Loading) {
         Finish(index, CompletionError(*item.request));
         return;
     }
+
     if (!item.image || item.image->State() != RemoteImageState::Ready) {
         if (auto shown = rows_->Show(index, item.request); !shown) {
             Finish(index, shown.Error());
             return;
         }
     }
+
     rows_->SetState(index, WebImageItemState::Loading);
     active_[counts_.active++] = index;
 }
@@ -268,6 +296,7 @@ bool WebImagesPage::Pump() noexcept {
     if (!running_) {
         return false;
     }
+
     bool changed = false;
     for (usize slot = 0; slot < counts_.active;) {
         const auto index = active_[slot];
@@ -276,6 +305,7 @@ bool WebImagesPage::Pump() noexcept {
             ++slot;
             continue;
         }
+
         Finish(index, CompletionError(*request));
         active_[slot] = active_[--counts_.active];
         changed = true;
@@ -286,6 +316,7 @@ bool WebImagesPage::Pump() noexcept {
     for (usize index = rows_->visibleFirst; index < rows_->visibleEnd; ++index) {
         visibleQueued += rows_->items[index].state == WebImageItemState::Queued;
     }
+
     usize available = MaxActive - counts_.active;
     // 화면 밖의 느린 요청이 슬롯을 전부 막으면 이 탭의 구독을 내려놓고 다시 대기시킨다.
     // 다른 뷰가 같은 URL을 구독하고 있으면 그 요청까지 취소하지 않는다.
@@ -296,15 +327,18 @@ bool WebImagesPage::Pump() noexcept {
             changed = true;
         }
     }
+
     for (usize started = 0; started < MaxActive && counts_.active < MaxActive && counts_.queued;
          ++started) {
         Submit(NextQueued());
         changed = true;
     }
+
     running_ = counts_.active || counts_.queued;
     if (changed) {
         UpdateControls();
     }
+
     return running_;
 }
 
@@ -314,11 +348,13 @@ usize WebImagesPage::NextQueued() const noexcept {
             return index;
         }
     }
+
     for (usize index = 0; index < rows_->items.Size(); ++index) {
         if (rows_->items[index].state == WebImageItemState::Queued) {
             return index;
         }
     }
+
     return IndexNone;
 }
 
@@ -329,6 +365,7 @@ void WebImagesPage::Suspend(usize slot) noexcept {
     if (item.request == item.image) {
         (void)rows_->Show(index, {});
     }
+
     item.request.Reset();
     rows_->SetState(index, WebImageItemState::Queued);
     active_[slot] = active_[--counts_.active];

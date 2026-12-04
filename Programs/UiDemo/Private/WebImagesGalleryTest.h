@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 
 namespace rocks::ui {
+
 class DockManager;
 }
 

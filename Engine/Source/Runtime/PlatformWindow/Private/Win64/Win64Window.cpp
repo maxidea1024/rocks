@@ -310,13 +310,16 @@ public:
     Win64FileDropTarget(Allocator& allocator, Win64Window& window) noexcept
         : allocator_(allocator), window_(&window) {
     }
+
     void Detach() noexcept {
         window_ = nullptr;
     }
+
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override;
     ULONG STDMETHODCALLTYPE AddRef() override {
         return ++references_;
     }
+
     ULONG STDMETHODCALLTYPE Release() override;
     HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL point,
                                         DWORD* effect) override;
@@ -404,16 +407,19 @@ public:
             DisableOsFileDrag();
             return Result<void>::Success();
         }
+
         if (osFileDropTarget_) {
             osFileDrag_ = Move(handler);
             return Result<void>::Success();
         }
+
         const HRESULT initialized = OleInitialize(nullptr);
         if (FAILED(initialized)) {
             Log::Warning(LogWin64Window, "OLE initialization failed for file dragging: {Code}",
                          static_cast<int32>(initialized));
             return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
+
         oleInitialized_ = true;
         auto storage =
             allocator_.Allocate(sizeof(Win64FileDropTarget), alignof(Win64FileDropTarget));
@@ -421,6 +427,7 @@ public:
             DisableOsFileDrag();
             return Result<void>::Failure(storage.Error());
         }
+
         osFileDropTarget_ = InitializeAt<Win64FileDropTarget>(storage.Value(), allocator_, *this);
         DragAcceptFiles(window_, FALSE);
         const HRESULT registered = RegisterDragDrop(window_, osFileDropTarget_);
@@ -430,6 +437,7 @@ public:
             DisableOsFileDrag();
             return Result<void>::Failure(ErrorCode::DependencyFailed);
         }
+
         osFileDropRegistered_ = true;
         osFileDrag_ = Move(handler);
         return Result<void>::Success();
@@ -442,14 +450,17 @@ public:
             if (osFileDropRegistered_) {
                 (void)RevokeDragDrop(window_);
             }
+
             osFileDropRegistered_ = false;
             osFileDropTarget_->Release();
             osFileDropTarget_ = nullptr;
         }
+
         if (oleInitialized_) {
             OleUninitialize();
             oleInitialized_ = false;
         }
+
         if (window_ && osFileDrop_) {
             DragAcceptFiles(window_, TRUE);
         }
@@ -459,10 +470,12 @@ public:
         if (!osFileDrag_) {
             return false;
         }
+
         POINT point{screen.x, screen.y};
         if (phase != OsFileDragPhase::Leave && !ScreenToClient(window_, &point)) {
             return false;
         }
+
         return osFileDrag_.Execute(phase, {point.x, point.y}, paths);
     }
 
@@ -473,11 +486,13 @@ public:
             if (!length) {
                 continue;
             }
+
             Array<wchar_t> wide(allocator_);
             if (!wide.TryResize(static_cast<usize>(length) + 1) ||
                 DragQueryFileW(drop, i, wide.Data(), length + 1) != length) {
                 return false;
             }
+
             const int needed =
                 WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.Data(),
                                     static_cast<int>(length), nullptr, 0, nullptr, nullptr);
@@ -488,12 +503,14 @@ public:
                                     nullptr) != needed) {
                 return false;
             }
+
             String path(allocator_);
             if (!path.TryAssign(StringView(utf8.Data(), utf8.Size())) ||
                 !paths.TryPushBack(Move(path))) {
                 return false;
             }
         }
+
         return !paths.IsEmpty();
     }
 
@@ -504,10 +521,12 @@ public:
         if (!osFileDrop_) {
             return;
         }
+
         POINT position{};
         if (!DragQueryPoint(drop, &position)) {
             return;
         }
+
         Array<String> paths(allocator_);
         const UINT count = DragQueryFileW(drop, 0xFFFFFFFFu, nullptr, 0);
         for (UINT i = 0; i < count; ++i) {
@@ -515,12 +534,14 @@ public:
             if (!length) {
                 continue;
             }
+
             Array<wchar_t> wide(allocator_);
             if (!wide.TryResize(static_cast<usize>(length) + 1) ||
                 DragQueryFileW(drop, i, wide.Data(), length + 1) != length) {
                 Log::Warning(LogWin64Window, "A dropped file path could not be read");
                 return;
             }
+
             const int needed =
                 WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.Data(),
                                     static_cast<int>(length), nullptr, 0, nullptr, nullptr);
@@ -532,6 +553,7 @@ public:
                 Log::Warning(LogWin64Window, "A dropped file path could not be converted to UTF-8");
                 return;
             }
+
             String path(allocator_);
             if (!path.TryAssign(StringView(utf8.Data(), utf8.Size())) ||
                 !paths.TryPushBack(Move(path))) {
@@ -539,6 +561,7 @@ public:
                 return;
             }
         }
+
         if (!paths.IsEmpty()) {
             osFileDrop_.Execute({position.x, position.y}, paths.View());
         }
@@ -2713,10 +2736,12 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::QueryInterface(REFIID id, void** 
     if (!object) {
         return E_POINTER;
     }
+
     if (!IsEqualIID(id, IID_IUnknown) && !IsEqualIID(id, IID_IDropTarget)) {
         *object = nullptr;
         return E_NOINTERFACE;
     }
+
     *object = static_cast<IDropTarget*>(this);
     AddRef();
     return S_OK;
@@ -2728,6 +2753,7 @@ ULONG STDMETHODCALLTYPE Win64FileDropTarget::Release() {
         Allocator& allocator = allocator_;
         (void)allocator.Deallocate(this);
     }
+
     return remaining;
 }
 
@@ -2736,6 +2762,7 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragEnter(IDataObject* data, DWOR
     if (!effect) {
         return E_POINTER;
     }
+
     FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     files_ = data && SUCCEEDED(data->QueryGetData(&format));
     copyAllowed_ = (*effect & DROPEFFECT_COPY) != 0;
@@ -2749,10 +2776,12 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragOver(DWORD, POINTL point, DWO
     if (!effect) {
         return E_POINTER;
     }
+
     copyAllowed_ = (*effect & DROPEFFECT_COPY) != 0;
     if ((!files_ || !copyAllowed_) && window_) {
         (void)window_->OsFileDrag(OsFileDragPhase::Leave, {});
     }
+
     const bool accepted =
         files_ && copyAllowed_ && window_ && window_->OsFileDrag(OsFileDragPhase::Over, point);
     *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
@@ -2763,6 +2792,7 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragLeave() {
     if (window_) {
         (void)window_->OsFileDrag(OsFileDragPhase::Leave, {});
     }
+
     files_ = false;
     copyAllowed_ = false;
     return S_OK;
@@ -2773,6 +2803,7 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::Drop(IDataObject* data, DWORD, PO
     if (!effect) {
         return E_POINTER;
     }
+
     bool accepted = false;
     // Drop의 입력 effect는 DoDragDrop의 결과 값이다. 허용 효과는 DragEnter/Over에서 보존한다.
     if (window_ && data && files_ && copyAllowed_ &&
@@ -2785,12 +2816,15 @@ HRESULT STDMETHODCALLTYPE Win64FileDropTarget::Drop(IDataObject* data, DWORD, PO
                 window_->ReadOsFileDrop(reinterpret_cast<HDROP>(medium.hGlobal), paths)) {
                 accepted = window_->OsFileDrag(OsFileDragPhase::Drop, point, paths.View());
             }
+
             ReleaseStgMedium(&medium);
         }
     }
+
     if (window_) {
         (void)window_->OsFileDrag(OsFileDragPhase::Leave, {});
     }
+
     files_ = false;
     copyAllowed_ = false;
     *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;

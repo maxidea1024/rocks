@@ -8,6 +8,7 @@ namespace rocks::ui {
 class RemoteImagePresenter;
 
 namespace detail {
+
 struct RemoteTexture;
 }
 

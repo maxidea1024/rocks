@@ -9,7 +9,9 @@ namespace rocks::ui {
 class UiLaneRenderer;
 
 namespace detail {
+
 struct UiUploadFence;
+
 } // namespace detail
 
 // RenderLane 위의 UiRenderer 구현이다(게임 lane, Docs/Design/UiToolkit 18.4절). 텍스처·렌더 타깃은

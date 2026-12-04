@@ -522,6 +522,7 @@ void BrowserView::SetOsFileDragState(bool candidate, bool over) noexcept {
         tilePanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::Tiles,
                                        over && mode_ == BrowserViewMode::Tiles);
     }
+
     if (listPanel_) {
         listPanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::List,
                                        over && mode_ == BrowserViewMode::List);
@@ -642,6 +643,7 @@ uint32 BrowserView::OsFileDropFolderAt(Vec2 window, const Element* hit) const no
             return row->ContainsDropPoint(window) && item && item->folder ? item->id
                                                                           : BrowserNoItem;
         }
+
         if (const auto* row = ElementCast<BrowserFolderRow>(current)) {
             const auto id = static_cast<uint32>(row->Key());
             const auto* item = model_.Find(id);
@@ -651,6 +653,7 @@ uint32 BrowserView::OsFileDropFolderAt(Vec2 window, const Element* hit) const no
                        : BrowserNoItem;
         }
     }
+
     return BrowserNoItem;
 }
 
@@ -667,6 +670,7 @@ bool BrowserView::SetOsFileDropFolder(uint32 folder, bool tree) noexcept {
     if (osFileDropFolder_ == folder && osFileDropTree_ == tree) {
         return false;
     }
+
     const uint32 previous = osFileDropFolder_;
     osFileDropFolder_ = folder;
     osFileDropTree_ = tree;
@@ -675,6 +679,7 @@ bool BrowserView::SetOsFileDropFolder(uint32 folder, bool tree) noexcept {
         if (!view) {
             continue;
         }
+
         for (usize i = 0; i < view->ChildCount(); ++i) {
             Element* child = view->ChildAt(i);
             const auto* asset = ElementCast<BrowserAssetRow>(child);
@@ -685,6 +690,7 @@ bool BrowserView::SetOsFileDropFolder(uint32 folder, bool tree) noexcept {
             }
         }
     }
+
     return true;
 }
 
@@ -845,6 +851,7 @@ void BrowserView::SetViewMode(BrowserViewMode mode) noexcept {
             WarnBrowserFailure(current->SetItemSelection(key, true), "restore the selection");
         }
     }
+
     // 타일 보기는 Name 오름차순이다 — 그 밖의 정렬은 되돌린다(D14).
     if (mode == BrowserViewMode::Tiles &&
         (sortColumn_ != BrowserSortColumn::Name || !sortAscending_)) {
@@ -853,6 +860,7 @@ void BrowserView::SetViewMode(BrowserViewMode mode) noexcept {
             WarnBrowserFailure(AssetView()->SetRangeAnchorKey(*anchor),
                                "restore the selection anchor");
         }
+
         switchingView_ = false;
         return;
     }
@@ -861,6 +869,7 @@ void BrowserView::SetViewMode(BrowserViewMode mode) noexcept {
     if (anchor) {
         WarnBrowserFailure(AssetView()->SetRangeAnchorKey(*anchor), "restore the selection anchor");
     }
+
     switchingView_ = false;
 }
 
@@ -937,11 +946,13 @@ void BrowserView::UpdateFooter() noexcept {
         if (item && !model_.AppendFolderPath(item->id, path)) {
             Log::Warning(LogBrowser, "The selected asset path could not be shown");
         }
+
         if (auto shownDetails = details_->Show(item, path.View(), selected); !shownDetails) {
             Log::Warning(LogBrowser, "The selected asset details could not be shown: {Error}",
                          ErrorCodeName(shownDetails.Error()));
         }
     }
+
     // UE SAssetView::GetAssetCountText(6020–6045행) 문구다.
     StringBuilder<> text(allocator_);
     Result<void> written = Result<void>::Success();
@@ -1127,6 +1138,7 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
     if (!target || !target->folder || destination == model_.RootId()) {
         return false;
     }
+
     uint32 last = BrowserNoItem;
     usize imported = 0;
     for (const String& path : paths) {
@@ -1141,9 +1153,11 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
                 dot = i;
             }
         }
+
         if (start == text.ByteCount()) {
             continue;
         }
+
         const bool hasExtension = dot > start && dot < text.ByteCount();
         const usize stemEnd = hasExtension ? dot : text.ByteCount();
         const StringView stem = text.SliceBytes(start, stemEnd - start);
@@ -1166,12 +1180,14 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
         } else if (is("json")) {
             type = &browser_types::DataAsset;
         }
+
         auto created = model_.Create(destination, *type);
         if (!created) {
             Log::Warning(LogBrowser, "A dropped showcase item could not be created: {Error}",
                          ErrorCodeName(created.Error()));
             continue;
         }
+
         StringBuilder<> name(allocator_);
         StringBuilder<> error(allocator_);
         bool renamed = false;
@@ -1182,30 +1198,36 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
             if (!built) {
                 break;
             }
+
             if (model_.ValidateName(created.Value(), name.View(), error).IsEmpty()) {
                 renamed = static_cast<bool>(model_.Rename(created.Value(), name.View()));
                 break;
             }
         }
+
         if (!renamed) {
             (void)model_.Remove(created.Value());
             Log::Warning(LogBrowser, "A dropped showcase item could not be named: {Path}", text);
             continue;
         }
+
         last = created.Value();
         ++imported;
     }
+
     if (last != BrowserNoItem) {
         if (destination != current_) {
             Navigate(destination, true);
         } else {
             RefreshAssets();
         }
+
         ListView* view = AssetView();
         view->ClearSelection();
         WarnBrowserFailure(view->SetItemSelection(last, true), "select the dropped item");
         RevealAsset(last);
     }
+
     Log::Info(LogBrowser, "Added {Count} showcase items from dropped files", imported);
     return imported != 0;
 }
@@ -1349,6 +1371,7 @@ Result<SharedPtr<Element>> BrowserView::MakeSettingsMenu() noexcept {
                                   if (!self->detailsDock_) {
                                       return;
                                   }
+
                                   if (self->detailsDock_->IsOpen("Details")) {
                                       (void)self->detailsDock_->CloseTab("Details");
                                   } else {

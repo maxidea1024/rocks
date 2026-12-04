@@ -6,6 +6,7 @@
 #include <TestSupport/Test.h>
 
 namespace rocks::test {
+
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 }
@@ -34,6 +35,7 @@ bool Fetch(CachedHttpClient& client, Allocator& allocator, StringView url,
         (!extraHeader.IsEmpty() && !request.Headers().TryAdd(extraHeader, Bytes(extraValue)))) {
         return false;
     }
+
     auto submitted = client.Submit(Move(request));
     if (!submitted) {
         return false;
@@ -48,6 +50,7 @@ bool Fetch(CachedHttpClient& client, Allocator& allocator, StringView url,
             if (completed.Error() != ErrorCode::NotReady) {
                 return false;
             }
+
             platform::SleepFor(1);
             continue;
         }
@@ -59,15 +62,18 @@ bool Fetch(CachedHttpClient& client, Allocator& allocator, StringView url,
             response.statusCode != 200 || response.body.Size() != variant.body.Size()) {
             return false;
         }
+
         for (usize i = 0; i < variant.body.Size(); ++i) {
             if (response.body[i] != variant.body[i]) {
                 return false;
             }
         }
+
         const StringView headers(reinterpret_cast<const char*>(response.rawHeaders.Data()),
                                  response.rawHeaders.Size());
         return headers.Contains(variant.mediaType, StringComparison::IgnoreAsciiCase);
     }
+
     return false;
 }
 
@@ -75,11 +81,13 @@ int CacheClientProbe(int argc, const char* const* argv) noexcept {
     if (argc != 5) {
         return 2;
     }
+
     SystemAllocator allocator;
     WorkerScheduler io(allocator);
     if (!io.Start()) {
         return 3;
     }
+
     CachedHttpClient client(allocator);
     if (!client.Initialize({}, io, argv[4], 1024 * 1024)) {
         return 4;
@@ -90,6 +98,7 @@ int CacheClientProbe(int argc, const char* const* argv) noexcept {
     if (!post.TrySetUrl(argv[3]) || !post.TrySetMethod("POST") || !post.TrySetBody(payload)) {
         return 5;
     }
+
     auto rejected = client.Submit(Move(post));
     if (rejected || rejected.Error() != ErrorCode::Unsupported || post.Method() != "POST" ||
         post.Url() != StringView(argv[3]) || post.Body().Size() != payload.Size() ||
@@ -117,6 +126,7 @@ int CacheClientProbe(int argc, const char* const* argv) noexcept {
                 return 10 + phase;
             }
         }
+
         ++phase;
     }
 
@@ -146,6 +156,7 @@ bool StarvedResponse(CachedHttpClient& client, Allocator& allocator, StringView 
         !barrier.Headers().TryAdd("X-Barrier", Bytes("yes"))) {
         return false;
     }
+
     auto first = client.Submit(Move(primary));
     auto second = client.Submit(Move(barrier));
     if (!first || !second) {
@@ -163,27 +174,33 @@ bool StarvedResponse(CachedHttpClient& client, Allocator& allocator, StringView 
             if (done.Error() != ErrorCode::NotReady) {
                 return false;
             }
+
             platform::SleepFor(1);
             continue;
         }
+
         if (done.Value().response.id == second.Value()) {
             if (sawBarrier || done.Value().response.statusCode != 200 ||
                 done.Value().response.outcome != HttpOutcome::Succeeded) {
                 return false;
             }
+
             sawBarrier = true;
             if (cancel) {
                 if (!client.Cancel(first.Value())) {
                     return false;
                 }
+
                 // 스케줄러를 비우거나 다음 프레임까지 기다릴 필요 없이 완료를 소비한다.
                 auto cancelled = client.TryTakeCompletion();
                 return cancelled && cancelled.Value().response.id == first.Value() &&
                        cancelled.Value().response.outcome == HttpOutcome::Cancelled &&
                        !client.Pump() && !client.TryTakeCompletion();
             }
+
             continue;
         }
+
         const auto& response = done.Value().response;
         return sawBarrier && response.id == first.Value() &&
                done.Value().source == HttpCacheSource::Network &&
@@ -193,6 +210,7 @@ bool StarvedResponse(CachedHttpClient& client, Allocator& allocator, StringView 
                           response.body.Size()) == "ready" &&
                !client.Pump() && !client.TryTakeCompletion();
     }
+
     return false;
 }
 
@@ -200,11 +218,13 @@ int StarvedCacheProbe(int argc, const char* const* argv) noexcept {
     if (argc != 4) {
         return 2;
     }
+
     SystemAllocator allocator;
     WorkerScheduler io(allocator);
     if (!io.Start({.workerCount = 1, .maxInFlight = 1})) {
         return 3;
     }
+
     auto blocked = io.TryCreateEvent();
     CachedHttpClient client(allocator);
     HttpClientOptions options;
@@ -213,10 +233,12 @@ int StarvedCacheProbe(int argc, const char* const* argv) noexcept {
     if (!blocked || !client.Initialize(options, io)) {
         return 4;
     }
+
     if (!StarvedResponse(client, allocator, argv[3], true) ||
         !StarvedResponse(client, allocator, argv[3], false)) {
         return 5;
     }
+
     return io.Stats().inFlight == 1 ? 0 : 6;
 }
 

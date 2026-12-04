@@ -22,6 +22,7 @@ Result<void> Decode(Decoder decoder, Allocator& allocator, Span<const uint8> byt
         out.image.width = 0;
         out.image.height = 0;
     }
+
     return result;
 }
 

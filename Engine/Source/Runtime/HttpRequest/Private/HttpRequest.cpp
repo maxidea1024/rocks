@@ -5,6 +5,7 @@
 #include <Core/Text/Uri.h>
 
 namespace rocks::http {
+
 namespace {
 
 bool NeedsUrlEscape(uint8 byte) noexcept {
@@ -41,30 +42,37 @@ Result<void> HttpRequest::TrySetUrl(StringView url) noexcept {
            url.Data()[suffix] != '#') {
         ++suffix;
     }
+
     usize wireLength = length;
     for (usize i = 0; i < length; ++i) {
         const uint8 value = static_cast<uint8>(url.Data()[i]);
         if (value < 0x20 || value == 0x7f || (value == ' ' && i < suffix)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+
         if (i >= suffix && NeedsUrlEscape(value)) {
             if (limits_.maxUrlBytes - wireLength < 2) {
                 return Result<void>::Failure(ErrorCode::CapacityExceeded);
             }
+
             wireLength += 2;
         }
     }
+
     if (wireLength == length) {
         return url_.TryAssign(url);
     }
+
     if (auto valid = url.ValidateUtf8(); !valid) {
         return valid;
     }
+
     Array<char> wire(allocator_);
     auto bytes = wire.TryAppendUninitialized(wireLength);
     if (!bytes) {
         return Result<void>::Failure(bytes.Error());
     }
+
     usize offset = 0;
     for (usize i = 0; i < length; ++i) {
         if (i >= suffix && NeedsUrlEscape(static_cast<uint8>(url.Data()[i]))) {
@@ -72,11 +80,13 @@ Result<void> HttpRequest::TrySetUrl(StringView url) noexcept {
             if (!encoded) {
                 return Result<void>::Failure(encoded.Error());
             }
+
             offset += encoded.Value();
         } else {
             bytes.Value()[offset++] = url.Data()[i];
         }
     }
+
     return url_.TryAssign({wire.Data(), wire.Size()});
 }
 

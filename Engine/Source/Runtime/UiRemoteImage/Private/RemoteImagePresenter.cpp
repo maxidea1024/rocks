@@ -36,6 +36,7 @@ void RemoteImagePresenter::ResetViews(ErrorCode error) noexcept {
             }
         }
     }
+
     textures_.Clear();
     pending_.Clear();
 }
@@ -48,9 +49,11 @@ RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
             (void)textures_.TryRemoveAtSwap(i);
             continue;
         }
+
         if (texture->error == ErrorCode::None && texture->identity.Matches(source)) {
             return Result<SharedPtr<RemoteTexture>>::Success(Move(texture));
         }
+
         ++i;
     }
 
@@ -68,6 +71,7 @@ RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
     if (auto stored = textures_.TryPushBack(weak); !stored) {
         return Result<SharedPtr<RemoteTexture>>::Failure(stored.Error());
     }
+
     // Pump 사이에 같은 뷰를 여러 번 교체해도 이미 해제된 작업이 누적되지 않는다.
     usize retained = 0;
     for (usize i = 0; i < pending_.Size(); ++i) {
@@ -75,9 +79,11 @@ RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
             if (retained != i) {
                 pending_[retained] = Move(pending_[i]);
             }
+
             ++retained;
         }
     }
+
     (void)pending_.TryResize(retained);
     if (auto queued = pending_.TryPushBack(weak); !queued) {
         (void)textures_.TryPopBack();
@@ -106,6 +112,7 @@ Result<void> RemoteImagePresenter::SetUrl(const SharedPtr<RemoteImageView>& view
     if (renderer_.IsDeviceLost()) {
         return fail(ErrorCode::Destroyed);
     }
+
     auto source = service_.Request(url);
     if (!source) {
         return fail(source.Error());
@@ -141,6 +148,7 @@ Result<void> RemoteImagePresenter::SetUrl(const SharedPtr<RemoteImageView>& view
         view->SetPresentation(RemoteImageState::Loading, found.Value(),
                               retain ? shown : SharedPtr<RemoteTexture>{});
     }
+
     return Result<void>::Success();
 }
 
@@ -149,6 +157,7 @@ Result<void> RemoteImagePresenter::BeginClearCache() noexcept {
     if (started) {
         ResetViews(ErrorCode::None);
     }
+
     return started;
 }
 
@@ -169,8 +178,10 @@ bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
             if (texture.error == ErrorCode::None) {
                 texture.error = ErrorCode::Cancelled;
             }
+
             return true;
         }
+
         const auto pixels = texture.source.Pixels();
         const uint64 bytes = pixels.Size();
         if (!limits_.maxUploadsPerPump || bytes > limits_.maxBytesPerPump ||
@@ -178,6 +189,7 @@ bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
             texture.error = ErrorCode::CapacityExceeded;
             return true;
         }
+
         if (!uploadsLeft || bytes > bytesLeft) {
             return false;
         }
@@ -192,6 +204,7 @@ bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
                     }
                 }
             }
+
             if (bytes > limits_.maxResidentBytes - residentBytes_) {
                 texture.error = ErrorCode::CapacityExceeded;
                 return true;
@@ -209,6 +222,7 @@ bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
             texture.error = uploaded.Error();
             return true;
         }
+
         texture.texture = uploaded.Value();
         texture.width = desc.width;
         texture.height = desc.height;
@@ -233,6 +247,7 @@ bool RemoteImagePresenter::Pump() noexcept {
     if ((residentBytes_ || !pending_.IsEmpty()) && renderer_.IsDeviceLost()) {
         ResetViews(ErrorCode::Destroyed);
     }
+
     const bool servicePending = service_.Pump();
     uint32 uploadsLeft = limits_.maxUploadsPerPump;
     uint64 bytesLeft = limits_.maxBytesPerPump;
@@ -244,9 +259,11 @@ bool RemoteImagePresenter::Pump() noexcept {
             if (retained != i) {
                 pending_[retained] = Move(pending_[i]);
             }
+
             ++retained;
             continue;
         }
+
         if (texture) {
             texture->source = {};
             for (const auto& observer : texture->views) {
@@ -261,6 +278,7 @@ bool RemoteImagePresenter::Pump() noexcept {
             }
         }
     }
+
     (void)pending_.TryResize(retained);
     // 마지막 다운로드 뒤에도 페이드가 끝날 때까지 프레임을 예약한다. 약한 참조만
     // 순회하므로 화면에서 없어진 뷰나 취소한 요청의 애니메이션은 붙잡지 않는다.
@@ -272,13 +290,16 @@ bool RemoteImagePresenter::Pump() noexcept {
             (void)textures_.TryRemoveAtSwap(index);
             continue;
         }
+
         for (const auto& observer : texture->views) {
             if (const auto view = observer.Lock(); view && view->request_ == texture) {
                 animating |= view->AdvancePresentation(now);
             }
         }
+
         ++index;
     }
+
     return servicePending || !pending_.IsEmpty() || animating;
 }
 

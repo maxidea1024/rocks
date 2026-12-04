@@ -4,6 +4,7 @@
 #include "WebImageCatalog.h"
 
 namespace rocks::ui {
+
 class RemoteImageView;
 }
 

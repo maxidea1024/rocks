@@ -3,6 +3,7 @@
 #include <RasterCodec/RasterDecode.h>
 
 namespace rocks::image::detail {
+
 namespace {
 
 TextureSourceFormat ImportFormat(raster::PixelFormat format) noexcept {
@@ -57,6 +58,7 @@ Result<void> Decode(Decoder decoder, Allocator& allocator, Span<const uint8> fil
     if (decoded.nonSrgbSource) {
         return Warn(out, AssetDiagnosticCode::NonSrgbSource, 0);
     }
+
     return Result<void>::Success();
 }
 

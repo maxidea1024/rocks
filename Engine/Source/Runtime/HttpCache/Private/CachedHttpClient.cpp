@@ -10,6 +10,7 @@
 #include <Task/WorkerScheduler.h>
 
 namespace rocks::http::detail {
+
 namespace {
 
 uint64 MonotonicMs() noexcept {
@@ -21,6 +22,7 @@ bool UtcMs(uint64& result) noexcept {
     if (!platform::TryUtcTicks(ticks) || ticks < DateTime::UnixEpochTicks) {
         return false;
     }
+
     result = static_cast<uint64>(ticks - DateTime::UnixEpochTicks) / TimeSpan::TicksPerMillisecond;
     return true;
 }
@@ -117,13 +119,16 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
         if (requestsPending) {
             return;
         }
+
         if (!state.diskConfigured) {
             FinishClear(state, ErrorCode::None);
             return;
         }
+
         state.clear = ClearState::Deleting;
         state.clearQueuedMs = now;
     }
+
     if (state.clear != ClearState::Deleting) {
         return;
     }
@@ -134,11 +139,13 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
             FinishClear(state, ErrorCode::Busy);
             return;
         }
+
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
             state.jobs.GetAllocator(), [&disk = state.disk](WorkerTaskContext& context) noexcept {
                 if (context.IsCancellationRequested()) {
                     return;
                 }
+
                 if (auto cleared = disk.Clear(); !cleared) {
                     context.Fail(cleared.Error());
                 }
@@ -147,14 +154,17 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
             FinishClear(state, body.Error());
             return;
         }
+
         auto submitted = state.workers.Submit(Move(body.Value()));
         if (!submitted) {
             if (submitted.Error() != ErrorCode::Busy &&
                 submitted.Error() != ErrorCode::CapacityExceeded) {
                 FinishClear(state, submitted.Error());
             }
+
             return;
         }
+
         state.clearTask = Move(submitted.Value());
     }
 
@@ -168,12 +178,14 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
             return;
         }
     }
+
     auto status = state.clearTask.Status();
     if (!status) {
         // 유효한 핸들은 외부 스케줄러 종료 후에도 terminal을 조회할 수 있다.
         // Status 실패가 작업 회수를 확인한 것은 아니므로 장벽을 유지한다.
         return;
     }
+
     const auto phase = status.Value().state;
     if (phase == WorkerTaskState::Succeeded || phase == WorkerTaskState::Failed ||
         phase == WorkerTaskState::Cancelled) {
@@ -188,6 +200,7 @@ bool Eligible(const HttpRequest& request) noexcept {
     if (request.Method() != "GET" || !request.Body().IsEmpty() || request.Headers().Count() > 2) {
         return false;
     }
+
     auto uri = TryParseUri(request.Url());
     if (!uri || !uri.Value().hasAuthority || uri.Value().hasUserInfo ||
         uri.Value().host.IsEmpty()) {
@@ -203,17 +216,21 @@ bool Eligible(const HttpRequest& request) noexcept {
             field.value.Size() > 4096) {
             return false;
         }
+
         for (uint8 byte : field.value) {
             if (byte > 0x7e) {
                 return false;
             }
         }
+
         bool& seen = isAccept ? accept : language;
         if (seen) {
             return false;
         }
+
         seen = true;
     }
+
     return true;
 }
 
@@ -224,19 +241,23 @@ Result<void> MakeKey(const HttpRequest& request, String& key) noexcept {
     if (result) {
         result = key.TryAppend(request.Url());
     }
+
     const StringView names[] = {"Accept", "Accept-Language"};
     for (StringView name : names) {
         if (!result) {
             return result;
         }
+
         if (const auto* field = request.Headers().FindFirst(name)) {
             result = key.TryAppend("\n");
             if (result) {
                 result = key.TryAppend(name);
             }
+
             if (result) {
                 result = key.TryAppend(":");
             }
+
             if (result) {
                 const StringView value(reinterpret_cast<const char*>(field->value.Data()),
                                        field->value.Size());
@@ -244,6 +265,7 @@ Result<void> MakeKey(const HttpRequest& request, String& key) noexcept {
             }
         }
     }
+
     return result;
 }
 
@@ -259,6 +281,7 @@ void Fail(CachedRequest& job, ErrorCode error) noexcept {
         response.outcome = HttpOutcome::TimedOut;
         response.error = ErrorCode::IoError;
     }
+
     response.id = job.id;
     job.result.freshMs = 0;
     job.stage = CacheStage::Complete;
@@ -276,6 +299,7 @@ void DeliverRecord(CachedRequest& job, HttpCacheRecord& record, HttpCacheSource 
     if (source == HttpCacheSource::DiskCache) {
         response.completedNs = platform::MonotonicNanoseconds();
     }
+
     job.result.source = source;
     job.ioResult = IoResult::Deliver;
 }
@@ -286,6 +310,7 @@ void ReadStored(CachedHttpState& state, CachedRequest& job) noexcept {
         if (stored.Error() != ErrorCode::NotFound) {
             job.result.cacheError = stored.Error();
         }
+
         return;
     }
 
@@ -295,6 +320,7 @@ void ReadStored(CachedHttpState& state, CachedRequest& job) noexcept {
     if (!UtcMs(now)) {
         return;
     }
+
     auto policy = InspectCacheResponse(record.headers.View(), record.storedUtcMs, 0);
     if (!policy.storable) {
         (void)state.disk.Remove(job.key.View(), &record.revision);
@@ -328,6 +354,7 @@ void RemoveObserved(CachedHttpState& state, CachedRequest& job) noexcept {
             removed.Error() != ErrorCode::NotFound) {
             job.result.cacheError = removed.Error();
         }
+
         job.revision.Reset();
     }
 }
@@ -348,6 +375,7 @@ void ProcessResponse(CachedHttpState& state, CachedRequest& job) noexcept {
             job.ioResult = IoResult::Send;
             return;
         }
+
         DeliverRecord(job, stored.Value(), HttpCacheSource::Revalidated);
     }
 
@@ -356,6 +384,7 @@ void ProcessResponse(CachedHttpState& state, CachedRequest& job) noexcept {
             response.statusCode == 410) {
             RemoveObserved(state, job);
         }
+
         return;
     }
 
@@ -365,6 +394,7 @@ void ProcessResponse(CachedHttpState& state, CachedRequest& job) noexcept {
         RemoveObserved(state, job);
         return;
     }
+
     result.freshMs = policy.freshMs;
     if (job.persistent) {
         Array<uint8> headers(state.jobs.GetAllocator());
@@ -374,6 +404,7 @@ void ProcessResponse(CachedHttpState& state, CachedRequest& job) noexcept {
             RemoveObserved(state, job);
             return;
         }
+
         // cold miss 두 건이 겹쳐도 먼저 게시한 완전한 레코드는 보존한다.
         auto stored =
             job.revision
@@ -401,10 +432,12 @@ Result<void> QueueIo(CachedHttpState& state, CachedRequest& job, IoFunction func
     if (!body) {
         return Result<void>::Failure(body.Error());
     }
+
     auto task = state.workers.Submit(Move(body.Value()));
     if (!task) {
         return Result<void>::Failure(task.Error());
     }
+
     job.task = Move(task.Value());
     return Result<void>::Success();
 }
@@ -419,6 +452,7 @@ Result<uint64> Send(CachedHttpState& state, CachedRequest& job) noexcept {
         if (submitted) {
             job.original.Reset();
         }
+
         return submitted;
     }
 
@@ -429,10 +463,12 @@ Result<uint64> Send(CachedHttpState& state, CachedRequest& job) noexcept {
         const auto& field = *original.Headers().At(i);
         prepared = conditional.Headers().TryAdd(field.name.View(), field.value.View());
     }
+
     if (prepared) {
         prepared = conditional.Headers().TryAdd(job.useEtag ? "If-None-Match" : "If-Modified-Since",
                                                 job.validator.View());
     }
+
     job.validator.Clear();
     if (prepared) {
         auto submitted = state.transport.Submit(Move(conditional));
@@ -446,6 +482,7 @@ Result<uint64> Send(CachedHttpState& state, CachedRequest& job) noexcept {
     if (submitted) {
         job.original.Reset();
     }
+
     return submitted;
 }
 
@@ -455,6 +492,7 @@ void StartNetwork(CachedHttpState& state, CachedRequest& job) noexcept {
         Fail(job, ErrorCode::IoError);
         return;
     }
+
     auto submitted = Send(state, job);
     if (submitted) {
         job.transportId = submitted.Value();
@@ -470,6 +508,7 @@ void SkipIo(CachedHttpState& state, CachedRequest& job, ErrorCode error) noexcep
         state.persistent = false;
         job.persistent = false;
     }
+
     if (job.cancelled) {
         Fail(job, ErrorCode::Cancelled);
     } else if (job.stage == CacheStage::Reading ||
@@ -487,14 +526,17 @@ void ScheduleIo(CachedHttpState& state, CachedRequest& job) noexcept {
         job.retriedIoAllocation = false;
         return;
     }
+
     const ErrorCode error = queued.Error();
     if (error == ErrorCode::CapacityExceeded || error == ErrorCode::Busy) {
         return;
     }
+
     if (error == ErrorCode::OutOfMemory && !job.retriedIoAllocation) {
         job.retriedIoAllocation = true;
         return;
     }
+
     SkipIo(state, job, error);
 }
 
@@ -504,11 +546,13 @@ bool RevokeWaitingIo(CachedRequest& job) noexcept {
     if (!job.task.IsValid()) {
         return true;
     }
+
     auto revoked = job.task.TryRevoke();
     if (revoked && revoked.Value()) {
         job.task.Reset();
         return true;
     }
+
     return false;
 }
 
@@ -520,10 +564,12 @@ void Received(CachedHttpState& state, CachedRequest& job, HttpCompletion&& respo
     if (!job.cancelled && completionMs - job.submittedMs >= state.options.timeoutMs) {
         job.timedOut = true;
     }
+
     if (job.cancelled || job.timedOut) {
         Fail(job, ErrorCode::Cancelled);
         return;
     }
+
     job.result.receivedMs = completionMs;
     const uint64 deliveryDelay = MonotonicMs() - completionMs;
     uint64 utcNow = 0;
@@ -533,6 +579,7 @@ void Received(CachedHttpState& state, CachedRequest& job, HttpCompletion&& respo
         job.stage = CacheStage::Complete;
         return;
     }
+
     job.stage = CacheStage::Processing;
     job.processQueuedMs = MonotonicMs();
 }
@@ -543,16 +590,19 @@ void PollIo(CachedHttpState& state, CachedRequest& job) noexcept {
         Fail(job, status.Error());
         return;
     }
+
     if (status.Value().state != WorkerTaskState::Succeeded &&
         status.Value().state != WorkerTaskState::Failed &&
         status.Value().state != WorkerTaskState::Cancelled) {
         return;
     }
+
     job.task.Reset();
     if (job.cancelled || job.timedOut) {
         Fail(job, ErrorCode::Cancelled);
         return;
     }
+
     if (status.Value().state != WorkerTaskState::Succeeded) {
         // 외부 스케줄러가 작업을 취소한 경우에도 네트워크 결과는 살린다.
         if (job.stage == CacheStage::Reading ||
@@ -586,13 +636,16 @@ void CancelRequest(CachedHttpState& state, CachedRequest& job) noexcept {
         SkipIo(state, job, ErrorCode::Cancelled);
         return;
     }
+
     if (job.stage == CacheStage::Reading && RevokeWaitingIo(job)) {
         Fail(job, ErrorCode::Cancelled);
         return;
     }
+
     if (job.task.IsValid() && job.stage != CacheStage::Processing) {
         (void)job.task.RequestCancel();
     }
+
     if (job.transportId) {
         (void)state.transport.Cancel(job.transportId);
     }
@@ -615,14 +668,17 @@ Result<void> CachedHttpClient::Initialize(HttpClientOptions options, WorkerSched
     if (state_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
+
     if (ioWorkers.IsCurrentWorker()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
+
     auto created =
         SharedPtr<detail::CachedHttpState>::TryMake(allocator_, allocator_, ioWorkers, options);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
+
     auto& state = *created.Value();
     if (!cacheDirectory.IsEmpty()) {
         auto disk =
@@ -631,13 +687,16 @@ Result<void> CachedHttpClient::Initialize(HttpClientOptions options, WorkerSched
         if (!disk) {
             return disk;
         }
+
         state.persistent = true;
         state.diskConfigured = true;
     }
+
     auto transport = state.transport.Initialize(options);
     if (!transport) {
         return transport;
     }
+
     state_ = Move(created.Value());
     return Result<void>::Success();
 }
@@ -646,17 +705,21 @@ Result<uint64> CachedHttpClient::Submit(HttpRequest&& request) noexcept {
     if (!state_ || state_->stopping) {
         return Result<uint64>::Failure(state_ ? ErrorCode::ShuttingDown : ErrorCode::NotReady);
     }
+
     auto& state = *state_;
     if (detail::IsClearing(state)) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
+
     if (request.Method() != "GET") {
         return Result<uint64>::Failure(ErrorCode::Unsupported);
     }
+
     if (state.jobs.Size() >= state.options.maxRequests || state.nextId == 0) {
         return Result<uint64>::Failure(state.nextId ? ErrorCode::CapacityExceeded
                                                     : ErrorCode::Overflow);
     }
+
     usize bytes = request.Body().Size();
     if (!TryAdd(bytes, request.Method().ByteCount(), bytes) ||
         !TryAdd(bytes, request.Url().ByteCount(), bytes) ||
@@ -669,6 +732,7 @@ Result<uint64> CachedHttpClient::Submit(HttpRequest&& request) noexcept {
     if (!node) {
         return Result<uint64>::Failure(node.Error());
     }
+
     auto& job = *node.Value();
     job.eligible = detail::Eligible(request);
     job.persistent = job.eligible && state.persistent;
@@ -678,10 +742,12 @@ Result<uint64> CachedHttpClient::Submit(HttpRequest&& request) noexcept {
             return Result<uint64>::Failure(key.Error());
         }
     }
+
     auto added = state.jobs.TryPushBack(Move(node.Value()));
     if (!added) {
         return Result<uint64>::Failure(added.Error());
     }
+
     job.submittedMs = detail::MonotonicMs();
     if (!job.persistent) {
         job.sentMs = job.submittedMs;
@@ -690,17 +756,20 @@ Result<uint64> CachedHttpClient::Submit(HttpRequest&& request) noexcept {
             (void)state.jobs.TryRemoveAt(state.jobs.Size() - 1);
             return Result<uint64>::Failure(transport.Error());
         }
+
         job.transportId = transport.Value();
         job.stage = detail::CacheStage::Sending;
     } else {
         job.original.Emplace(Move(request));
     }
+
     job.id = state.nextId++;
     job.requestBytes = bytes;
     state.requestBytes += bytes;
     if (job.persistent) {
         detail::ScheduleIo(state, job);
     }
+
     return Result<uint64>::Success(job.id);
 }
 
@@ -713,6 +782,7 @@ Result<void> CachedHttpClient::Cancel(uint64 id) noexcept {
             }
         }
     }
+
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
@@ -720,6 +790,7 @@ bool CachedHttpClient::Pump() noexcept {
     if (!state_ || state_->stopping) {
         return false;
     }
+
     auto& state = *state_;
     for (auto result = state.transport.TryTakeCompletion(); result;
          result = state.transport.TryTakeCompletion()) {
@@ -737,6 +808,7 @@ bool CachedHttpClient::Pump() noexcept {
         if (job->task.IsValid()) {
             detail::PollIo(state, *job);
         }
+
         if (!job->cancelled && !job->timedOut &&
             (job->stage == detail::CacheStage::Reading ||
              job->stage == detail::CacheStage::Sending) &&
@@ -744,6 +816,7 @@ bool CachedHttpClient::Pump() noexcept {
             job->timedOut = true;
             (void)Cancel(job->id);
         }
+
         if (job->stage == detail::CacheStage::Processing &&
             now - job->processQueuedMs >= state.options.timeoutMs &&
             detail::RevokeWaitingIo(*job)) {
@@ -756,8 +829,10 @@ bool CachedHttpClient::Pump() noexcept {
                 detail::ScheduleIo(state, *job);
             }
         }
+
         pending |= job->stage != detail::CacheStage::Complete;
     }
+
     detail::PumpClear(state, pending, now);
     return pending || detail::IsClearing(state);
 }
@@ -766,6 +841,7 @@ Result<void> CachedHttpClient::BeginClearCache() noexcept {
     if (!state_ || state_->stopping) {
         return Result<void>::Failure(state_ ? ErrorCode::ShuttingDown : ErrorCode::NotReady);
     }
+
     auto& state = *state_;
     if (detail::IsClearing(state)) {
         return Result<void>::Failure(ErrorCode::Busy);
@@ -778,6 +854,7 @@ Result<void> CachedHttpClient::BeginClearCache() noexcept {
             detail::CancelRequest(state, *job);
         }
     }
+
     return Result<void>::Success();
 }
 
@@ -785,9 +862,11 @@ Result<bool> CachedHttpClient::PollClearCache() const noexcept {
     if (!state_ || state_->clear == detail::ClearState::Idle) {
         return Result<bool>::Failure(ErrorCode::NotReady);
     }
+
     if (detail::IsClearing(*state_)) {
         return Result<bool>::Success(false);
     }
+
     return state_->clearError == ErrorCode::None ? Result<bool>::Success(true)
                                                  : Result<bool>::Failure(state_->clearError);
 }
@@ -805,6 +884,7 @@ Result<CachedHttpCompletion> CachedHttpClient::TryTakeCompletion() noexcept {
             }
         }
     }
+
     return Result<CachedHttpCompletion>::Failure(ErrorCode::NotReady);
 }
 
@@ -812,6 +892,7 @@ void CachedHttpClient::Shutdown() noexcept {
     if (!state_ || state_->stopping) {
         return;
     }
+
     auto& state = *state_;
     state.stopping = true;
     if (detail::IsClearing(state)) {
@@ -821,21 +902,26 @@ void CachedHttpClient::Shutdown() noexcept {
                 (void)state.clearTask.RequestCancel();
                 (void)state.clearTask.Wait();
             }
+
             state.clearTask.Reset();
         }
+
         detail::FinishClear(state, ErrorCode::Cancelled);
     }
+
     for (auto& job : state.jobs) {
         if (job->task.IsValid()) {
             (void)job->task.RequestCancel();
         }
     }
+
     state.transport.Shutdown();
     for (auto& job : state.jobs) {
         if (job->task.IsValid()) {
             (void)job->task.Wait();
             job->task.Reset();
         }
+
         if (job->stage != detail::CacheStage::Complete) {
             detail::Fail(*job, ErrorCode::Cancelled);
         }

@@ -13,6 +13,7 @@
 #include <string.h>
 
 namespace rocks::test {
+
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 }
@@ -29,6 +30,7 @@ int HttpCurlProbe(int argc, const char* const* argv) noexcept {
     if (argc < 5) {
         return 2;
     }
+
     const bool post = strcmp(argv[3], "post") == 0;
     const bool limited = strcmp(argv[3], "limited") == 0;
     SystemAllocator allocator;
@@ -36,6 +38,7 @@ int HttpCurlProbe(int argc, const char* const* argv) noexcept {
     if (!request.TrySetUrl(argv[4])) {
         return 3;
     }
+
     if (post) {
         constexpr uint8 payload[] = {0x41, 0, 0xff, 0x42};
         constexpr uint8 header[] = {'o', 'n', 'e'};
@@ -49,10 +52,12 @@ int HttpCurlProbe(int argc, const char* const* argv) noexcept {
     if (!backend.Initialize()) {
         return 5;
     }
+
     CurlTransfer transfer(allocator, request, limited ? 2 : 1024, 4096);
     if (!transfer.Initialize(backend, 3000, 5000) || !backend.Add(transfer)) {
         return 6;
     }
+
     const uint64 deadline = platform::MonotonicNanoseconds() + 10'000'000'000ull;
     CurlTransfer* completed = nullptr;
     while (completed == nullptr && platform::MonotonicNanoseconds() < deadline) {
@@ -60,23 +65,28 @@ int HttpCurlProbe(int argc, const char* const* argv) noexcept {
             (void)backend.Remove(transfer);
             return 7;
         }
+
         completed = backend.TakeCompleted();
         if (completed == nullptr && !backend.Wait(100)) {
             (void)backend.Remove(transfer);
             return 8;
         }
     }
+
     if (!backend.Remove(transfer) || completed != &transfer) {
         return 9;
     }
+
     if (limited) {
         return transfer.Error() == ErrorCode::CapacityExceeded ? 0 : 10;
     }
+
     if (transfer.Error() != ErrorCode::None || transfer.StatusCode() != 404 ||
         transfer.Body().Size() != 4 || transfer.Body()[0] != 't' || transfer.Body()[1] != 'e' ||
         transfer.Body()[2] != 's' || transfer.Body()[3] != 't') {
         return 11;
     }
+
     const auto raw = transfer.RawHeaders();
     const StringView rawText(reinterpret_cast<const char*>(raw.Data()), raw.Size());
     return rawText.Contains("X-Reply: yes", StringComparison::CaseSensitive) ? 0 : 12;
@@ -88,6 +98,7 @@ int HttpClientProbe(int argc, const char* const* argv) noexcept {
     if (argc < 5) {
         return 2;
     }
+
     const bool post = strcmp(argv[3], "post") == 0;
     const bool limited = strcmp(argv[3], "limited") == 0;
     SystemAllocator allocator;
@@ -98,10 +109,12 @@ int HttpClientProbe(int argc, const char* const* argv) noexcept {
     if (!client.Initialize(options)) {
         return 3;
     }
+
     HttpRequest request(allocator);
     if (!request.TrySetUrl(argv[4])) {
         return 4;
     }
+
     if (post) {
         constexpr uint8 payload[] = {0x41, 0, 0xff, 0x42};
         constexpr uint8 header[] = {'o', 'n', 'e'};
@@ -110,10 +123,12 @@ int HttpClientProbe(int argc, const char* const* argv) noexcept {
             return 5;
         }
     }
+
     auto submitted = client.Submit(Move(request));
     if (!submitted) {
         return 6;
     }
+
     const uint64 deadline = platform::MonotonicNanoseconds() + 10'000'000'000ull;
     while (platform::MonotonicNanoseconds() < deadline) {
         auto result = client.TryTakeCompletion();
@@ -121,29 +136,35 @@ int HttpClientProbe(int argc, const char* const* argv) noexcept {
             if (result.Error() != ErrorCode::NotReady) {
                 return 7;
             }
+
             platform::SleepFor(1);
             continue;
         }
+
         const HttpCompletion& response = result.Value();
         if (response.id != submitted.Value() || response.completedNs == 0 ||
             response.completedNs > platform::MonotonicNanoseconds()) {
             return 8;
         }
+
         if (limited) {
             return response.outcome == HttpOutcome::Failed &&
                            response.error == ErrorCode::CapacityExceeded
                        ? 0
                        : 9;
         }
+
         if (response.outcome != HttpOutcome::Succeeded || response.error != ErrorCode::None ||
             response.statusCode != 404 || response.body.Size() != 4 || response.body[0] != 't' ||
             response.body[1] != 'e' || response.body[2] != 's' || response.body[3] != 't') {
             return 10;
         }
+
         const auto raw = response.rawHeaders.View();
         const StringView rawText(reinterpret_cast<const char*>(raw.Data()), raw.Size());
         return rawText.Contains("X-Reply: yes", StringComparison::CaseSensitive) ? 0 : 11;
     }
+
     return 12;
 }
 
@@ -158,6 +179,7 @@ void CancelAndShutdown(void* context) noexcept {
     for (uint64 id = 1; id <= 32; ++id) {
         (void)client.Cancel(id);
     }
+
     client.Shutdown();
 }
 
@@ -165,6 +187,7 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
     if (argc < 5) {
         return 2;
     }
+
     SystemAllocator allocator;
     HttpClient client(allocator);
     HttpClientOptions options;
@@ -174,11 +197,13 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
     if (!client.Initialize(options)) {
         return 3;
     }
+
     for (uint64 id = 1; id <= 4; ++id) {
         HttpRequest request(allocator);
         if (!request.TrySetUrl(argv[3])) {
             return 4;
         }
+
         auto submitted = client.Submit(Move(request));
         if (!submitted || submitted.Value() != id) {
             return 5;
@@ -191,10 +216,12 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
     if (!barrier.Initialize()) {
         return 6;
     }
+
     HttpRequest signal(allocator);
     if (!signal.TrySetUrl(argv[4]) || !barrier.Submit(Move(signal))) {
         return 7;
     }
+
     const uint64 deadline = platform::MonotonicNanoseconds() + 8'000'000'000ull;
     bool ready = false;
     while (platform::MonotonicNanoseconds() < deadline) {
@@ -204,11 +231,14 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
                     result.Value().statusCode == 200;
             break;
         }
+
         if (result.Error() != ErrorCode::NotReady) {
             return 8;
         }
+
         platform::SleepFor(1);
     }
+
     if (!ready) {
         return 9;
     }
@@ -219,15 +249,19 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
         if (thread.Start(&CancelAndShutdown, &client) != platform::ThreadStatus::Success) {
             break;
         }
+
         ++started;
     }
+
     bool joined = true;
     for (usize index = 0; index < started; ++index) {
         joined = threads[index].Join() == platform::ThreadStatus::Success && joined;
     }
+
     if (started != 4 || !joined) {
         return 10;
     }
+
     const uint64 shutdownReturnedNs = platform::MonotonicNanoseconds();
     bool seen[4]{};
     for (usize index = 0; index < 4; ++index) {
@@ -237,8 +271,10 @@ int HttpClientShutdownProbe(int argc, const char* const* argv) noexcept {
             result.Value().outcome != HttpOutcome::Cancelled || seen[result.Value().id - 1]) {
             return 11;
         }
+
         seen[result.Value().id - 1] = true;
     }
+
     return client.TryTakeCompletion() ? 12 : 0;
 }
 
@@ -308,12 +344,15 @@ TEST(HttpRequest_ClientConcurrentShutdownKeepsEveryAcceptedCompletion) {
         if (thread.Start(&CancelAndShutdown, &client) != platform::ThreadStatus::Success) {
             break;
         }
+
         ++started;
     }
+
     bool joined = true;
     for (usize index = 0; index < started; ++index) {
         joined = threads[index].Join() == platform::ThreadStatus::Success && joined;
     }
+
     REQUIRE(started == 4);
     REQUIRE(joined);
 
@@ -328,6 +367,7 @@ TEST(HttpRequest_ClientConcurrentShutdownKeepsEveryAcceptedCompletion) {
         CHECK(result.Value().outcome == HttpOutcome::Cancelled ||
               result.Value().outcome == HttpOutcome::Failed);
     }
+
     CHECK(!client.TryTakeCompletion());
 }
 

@@ -64,6 +64,7 @@ void ApplyContentUpdate(RenderLaneContext& context, ContentUpdate& update) noexc
                 context.ReportFailure(updated.Error());
             }
         }
+
         return;
     }
 

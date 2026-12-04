@@ -5,6 +5,7 @@
 namespace rocks::ui::gallery {
 
 namespace {
+
 constexpr usize MaxLogLines = 1000;
 }
 
@@ -23,9 +24,11 @@ Result<void> LogBuffer::Append(StringView text) noexcept {
     if (!added) {
         return added;
     }
+
     if (lines_.Size() > MaxLogLines) {
         (void)lines_.TryRemoveAt(0);
     }
+
     ++revision_;
     return Result<void>::Success();
 }
@@ -42,13 +45,16 @@ Result<bool> LogBuffer::Read(String& text, uint64& revision) noexcept {
         if (added) {
             added = all.TryAppend("\n");
         }
+
         if (!added) {
             return Result<bool>::Failure(added.Error());
         }
     }
+
     if (auto copied = text.TryAssign(all.View()); !copied) {
         return Result<bool>::Failure(copied.Error());
     }
+
     revision = revision_;
     return Result<bool>::Success(true);
 }
@@ -76,6 +82,7 @@ Result<void> GalleryLogSink::Write(const LogEvent& event) noexcept {
     if (auto formatted = line.Status(); !formatted) {
         return formatted;
     }
+
     return buffer_->Append(line.View().TrimAscii());
 }
 

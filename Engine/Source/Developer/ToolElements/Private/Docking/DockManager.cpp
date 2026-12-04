@@ -127,6 +127,7 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
     if (added) {
         added = header.Value()->TryAddChild(title.Value());
     }
+
     if (!added) {
         return added;
     }
@@ -138,6 +139,7 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
             if (!owner) {
                 return;
             }
+
             for (const Tab& candidate : owner->tabs_) {
                 if (candidate.header.Get() == raw) {
                     (void)owner->CloseTab(candidate.id.View());
@@ -464,6 +466,7 @@ Result<void> DockManager::TransferTabTo(StringView id, DockManager& destination,
     if (tabMode_ == DockTabMode::Fixed || destination.tabMode_ == DockTabMode::Fixed) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
+
     if (spawning_ || destination.spawning_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }

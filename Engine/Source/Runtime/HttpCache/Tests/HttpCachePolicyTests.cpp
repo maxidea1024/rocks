@@ -6,6 +6,7 @@
 #include <TestSupport/Test.h>
 
 namespace http_cache_policy_tests_file {
+
 using namespace rocks;
 
 // Sun, 06 Nov 1994 08:49:37 GMT.
@@ -142,6 +143,7 @@ TEST(HttpCachePolicy_EntityTagLengthBoundary) {
     for (usize i = 0; i < quotedLimit - 2; ++i) {
         REQUIRE(raw.TryPushBack('x'));
     }
+
     const usize endOfTag = raw.Size();
     REQUIRE(raw.TryAppend(Bytes("\"\r\n\r\n")));
     CHECK(http::InspectCacheResponse(raw.View(), ReceivedMs, 0).etag.ByteCount() == quotedLimit);

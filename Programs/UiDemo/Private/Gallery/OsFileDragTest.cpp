@@ -11,6 +11,7 @@
 #include <Platform/Win64/WindowsHeadersEnd.h>
 
 namespace rocks::ui::gallery {
+
 namespace {
 
 // 실제 CF_HDROP 메모리 형식을 제공하는 단일 파일 데이터 객체다.
@@ -23,21 +24,26 @@ public:
             *object = nullptr;
             return E_NOINTERFACE;
         }
+
         *object = static_cast<IDataObject*>(this);
         AddRef();
         return S_OK;
     }
+
     ULONG STDMETHODCALLTYPE AddRef() override {
         return ++refs_;
     }
+
     ULONG STDMETHODCALLTYPE Release() override {
         return --refs_;
     }
+
     HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* format) override {
         return format && format->cfFormat == CF_HDROP && (format->tymed & TYMED_HGLOBAL)
                    ? S_OK
                    : DV_E_FORMATETC;
     }
+
     HRESULT STDMETHODCALLTYPE GetData(FORMATETC* format, STGMEDIUM* medium) override {
         if (!medium || FAILED(QueryGetData(format)))
             return DV_E_FORMATETC;
@@ -51,6 +57,7 @@ public:
             GlobalFree(memory);
             return E_OUTOFMEMORY;
         }
+
         drop->pFiles = sizeof(DROPFILES);
         drop->fWide = TRUE;
         auto* names =
@@ -63,24 +70,31 @@ public:
         medium->pUnkForRelease = nullptr;
         return S_OK;
     }
+
     HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override {
         return E_NOTIMPL;
     }
+
     HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC*) override {
         return E_NOTIMPL;
     }
+
     HRESULT STDMETHODCALLTYPE SetData(FORMATETC*, STGMEDIUM*, BOOL) override {
         return E_NOTIMPL;
     }
+
     HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD, IEnumFORMATETC**) override {
         return E_NOTIMPL;
     }
+
     HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override {
         return OLE_E_ADVISENOTSUPPORTED;
     }
+
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override {
         return OLE_E_ADVISENOTSUPPORTED;
     }
+
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override {
         return OLE_E_ADVISENOTSUPPORTED;
     }
@@ -109,6 +123,7 @@ bool VerifyOsFileDrag(Allocator& allocator) noexcept {
                 utf8 = paths.Size() == 1 &&
                        paths[0].View() == "C:\\Samples\\\xED\x95\x9C\xEA\xB8\x80.png";
             }
+
             return phase != platform::OsFileDragPhase::Leave && point.x >= 100;
         }));
     if (!registered)
@@ -138,6 +153,7 @@ bool VerifyOsFileDrag(Allocator& allocator) noexcept {
 } // namespace rocks::ui::gallery
 #else
 namespace rocks::ui::gallery {
+
 bool VerifyOsFileDrag(Allocator&) noexcept {
     return true;
 }

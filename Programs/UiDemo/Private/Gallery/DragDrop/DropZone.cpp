@@ -73,12 +73,14 @@ void DropZone::ShowFiles(Span<const String> paths) noexcept {
                 start = i + 1;
             }
         }
+
         if ((!contents_.IsEmpty() && !contents_.TryAppend(ContentsSeparator)) ||
             !contents_.TryAppend(text.SliceBytes(start, text.ByteCount() - start))) {
             Log::Warning(LogDropZone, "Dropped file names could not be displayed");
             break;
         }
     }
+
     drops_ += paths.Size();
     ShowContents();
     status_->Report(contents_.View());
@@ -88,14 +90,17 @@ void DropZone::SetOsFileDragOver(bool over) noexcept {
     if (!osFilesOnly_) {
         return;
     }
+
     if (over == verdict_.HasValue() && (!over || verdict_.Value())) {
         return;
     }
+
     if (over) {
         verdict_ = true;
     } else {
         verdict_.Reset();
     }
+
     InvalidatePaint();
 }
 
@@ -143,6 +148,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
         outline.a *= 0.8f;
         width = DropZoneVerdictOutline;
     }
+
     if (verdict_) {
         outline = theme.Get(verdict_.Value() ? ThemeSlot::Primary : ThemeSlot::Error);
         width = DropZoneVerdictOutline;
@@ -156,6 +162,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
         fill.g = fill.g * (1.0f - strength) + accent.g * strength;
         fill.b = fill.b * (1.0f - strength) + accent.b * strength;
     }
+
     const Brush box = Brush::RoundedBox(fill, DropZoneRadius, outline, width);
     return list.TryAddBrush(GetGeometry(), box, LinearColor{1, 1, 1, 1}, layer);
 }

@@ -251,6 +251,7 @@ Optional<uint64> ListView::RangeAnchorKey() const noexcept {
     if (!rangeAnchor_ || *rangeAnchor_ >= ItemCount()) {
         return {};
     }
+
     return ItemAt(*rangeAnchor_).key;
 }
 
@@ -259,6 +260,7 @@ Result<void> ListView::SetRangeAnchorKey(uint64 key) noexcept {
     if (!index) {
         return Result<void>::Failure(index.Error());
     }
+
     rangeAnchor_ = index.Value();
     return Result<void>::Success();
 }

@@ -49,6 +49,7 @@ struct RemoteImageServiceState {
 } // namespace rocks::image::detail
 
 namespace rocks::image {
+
 namespace {
 
 using detail::ImageRequest;
@@ -72,6 +73,7 @@ void Cancel(RemoteImageServiceState& state, ImageRequest& request) noexcept {
     if (request.httpId) {
         (void)state.http.Cancel(request.httpId);
     }
+
     if (request.task.IsValid()) {
         (void)request.task.RequestCancel();
     }
@@ -88,6 +90,7 @@ void DiscardClearedRequests(RemoteImageServiceState& state) noexcept {
                 continue;
             }
         }
+
         (void)state.requests.TryRemoveAtSwap(i - 1);
     }
 }
@@ -107,11 +110,13 @@ void QueueDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept
         Fail(request, body.Error());
         return;
     }
+
     auto task = state.workers.Submit(Move(body.Value()));
     if (!task) {
         Fail(request, task.Error());
         return;
     }
+
     request.task = Move(task.Value());
 }
 
@@ -123,10 +128,12 @@ void StartDecode(RemoteImageServiceState& state, ImageRequest& request,
         Fail(request, ErrorCode::Cancelled);
         return;
     }
+
     if (completion.outcome != http::HttpOutcome::Succeeded) {
         Fail(request, completion.error);
         return;
     }
+
     if (completion.statusCode != 200) {
         Fail(request, completion.statusCode == 404 ? ErrorCode::NotFound : ErrorCode::IoError);
         return;
@@ -159,6 +166,7 @@ bool ReleaseIdlePixels(RemoteImageServiceState& state) noexcept {
             released = true;
         }
     }
+
     return released;
 }
 
@@ -168,6 +176,7 @@ void PollDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept 
         Fail(request, status.Error());
         return;
     }
+
     switch (status.Value().state) {
     case WorkerTaskState::Succeeded:
         request.entry->pixels = Move(request.decoding);
@@ -181,6 +190,7 @@ void PollDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept 
             QueueDecode(state, request);
             return;
         }
+
         Fail(request, status.Value().error);
         break;
     case WorkerTaskState::Cancelled:
@@ -189,6 +199,7 @@ void PollDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept 
     default:
         return;
     }
+
     request.task.Reset();
 }
 
@@ -229,6 +240,7 @@ Result<void> RemoteImageService::Initialize(RemoteImageOptions options) noexcept
     if (state_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
+
     if (!options.maxEntries || !options.maxTransfers || !options.decodeWorkers ||
         options.maxTransfers > options.maxEntries || !options.maxDimension ||
         !options.maxPixelBytes || !options.maxEncodedBytes || !options.decodeBudgetBytes) {
@@ -239,12 +251,14 @@ Result<void> RemoteImageService::Initialize(RemoteImageOptions options) noexcept
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
+
     auto& state = *created.Value();
     auto budget =
         SharedPtr<BudgetAllocator>::TryMake(allocator_, allocator_, options.decodeBudgetBytes);
     if (!budget) {
         return Result<void>::Failure(budget.Error());
     }
+
     state.budget = Move(budget.Value());
     http::HttpClientOptions httpOptions;
     httpOptions.maxRequests = options.maxEntries;
@@ -255,11 +269,13 @@ Result<void> RemoteImageService::Initialize(RemoteImageOptions options) noexcept
     if (!workers) {
         return workers;
     }
+
     auto http = state.http.Initialize(httpOptions, state.workers, options.cacheDirectory,
                                       options.maxDiskBytes);
     if (!http) {
         return http;
     }
+
     state.options.cacheDirectory = {};
     state_ = Move(created.Value());
     return Result<void>::Success();
@@ -270,6 +286,7 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
     if (!state_) {
         return Return::Failure(ErrorCode::NotReady);
     }
+
     if (state_->clearing) {
         return Return::Failure(ErrorCode::Busy);
     }
@@ -278,12 +295,14 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
     if (auto valid = httpRequest.TrySetUrl(url); !valid) {
         return Return::Failure(valid.Error());
     }
+
     const auto wireUrl = httpRequest.Url();
     auto& items = state_->requests;
     // 마지막 구독자가 닫힌 뒤 다음 프레임 전에 취소가 끝났을 수 있다.
     if (items.Size() == state_->options.maxEntries) {
         (void)Pump();
     }
+
     const uint64 now = NowMs();
     usize oldest = items.Size();
     for (usize i = 0; i < items.Size(); ++i) {
@@ -295,6 +314,7 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
             item.lastUseMs = now;
             return Return::Success(RemoteImageHandle(item.entry));
         }
+
         if (!loading && (oldest == items.Size() || item.lastUseMs < items[oldest].lastUseMs)) {
             oldest = i;
         }
@@ -304,14 +324,17 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
     if (replace && oldest == items.Size()) {
         return Return::Failure(ErrorCode::CapacityExceeded);
     }
+
     ImageRequest item;
     auto entry = SharedPtr<detail::RemoteImageEntry>::TryMake(allocator_, allocator_);
     if (!entry) {
         return Return::Failure(entry.Error());
     }
+
     if (auto saved = entry.Value()->url.TryAssign(wireUrl); !saved) {
         return Return::Failure(saved.Error());
     }
+
     item.entry = entry.Value();
     item.lastUseMs = now;
     ImageRequest* record = &item;
@@ -320,19 +343,24 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
         if (!added) {
             return Return::Failure(added.Error());
         }
+
         record = added.Value();
     }
+
     auto submitted = state_->http.Submit(Move(httpRequest));
     if (!submitted) {
         if (!replace) {
             (void)items.TryRemoveAt(items.Size() - 1);
         }
+
         return Return::Failure(submitted.Error());
     }
+
     record->httpId = submitted.Value();
     if (replace) {
         items[oldest] = Move(item);
     }
+
     return Return::Success(RemoteImageHandle(Move(entry.Value())));
 }
 
@@ -340,10 +368,12 @@ Result<void> RemoteImageService::BeginClearCache() noexcept {
     if (!state_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
+
     auto& state = *state_;
     if (state.clearing) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
+
     if (auto started = state.http.BeginClearCache(); !started) {
         return started;
     }
@@ -353,11 +383,13 @@ Result<void> RemoteImageService::BeginClearCache() noexcept {
         if (request.entry->state == RemoteImageState::Loading) {
             Fail(request, ErrorCode::Cancelled);
         }
+
         if (request.task.IsValid()) {
             (void)request.task.RequestCancel();
             (void)request.task.TryRevoke();
         }
     }
+
     DiscardClearedRequests(state);
     return Result<void>::Success();
 }
@@ -366,6 +398,7 @@ Result<bool> RemoteImageService::PollClearCache() const noexcept {
     if (!state_) {
         return Result<bool>::Failure(ErrorCode::NotReady);
     }
+
     return state_->clearing ? Result<bool>::Success(false) : state_->http.PollClearCache();
 }
 
@@ -373,6 +406,7 @@ bool RemoteImageService::Pump() noexcept {
     if (!state_) {
         return false;
     }
+
     auto& state = *state_;
     bool pending = state.http.Pump();
     for (auto result = state.http.TryTakeCompletion(); result;
@@ -380,6 +414,7 @@ bool RemoteImageService::Pump() noexcept {
         if (state.clearing) {
             continue;
         }
+
         for (auto& item : state.requests) {
             if (item.httpId == result.Value().response.id) {
                 StartDecode(state, item, Move(result.Value()));
@@ -403,6 +438,7 @@ bool RemoteImageService::Pump() noexcept {
         if (item.task.IsValid()) {
             PollDecode(state, item);
         }
+
         if (item.entry->state == RemoteImageState::Loading) {
             pending = true;
             if (!item.cancelled && item.entry.UseCount() == 1) {
@@ -413,6 +449,7 @@ bool RemoteImageService::Pump() noexcept {
             (void)state.requests.TryRemoveAtSwap(i - 1);
         }
     }
+
     return pending;
 }
 
@@ -420,11 +457,13 @@ void RemoteImageService::Shutdown() noexcept {
     if (!state_) {
         return;
     }
+
     for (auto& item : state_->requests) {
         if (item.entry->state == RemoteImageState::Loading) {
             Fail(item, ErrorCode::Cancelled);
         }
     }
+
     state_->http.Shutdown();
     (void)state_->workers.Shutdown(WorkerShutdownMode::Cancel);
     state_.Reset();

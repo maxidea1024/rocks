@@ -9,6 +9,7 @@
 #include <Platform/Memory.h>
 
 namespace rocks::http {
+
 namespace {
 
 using platform::File;
@@ -43,6 +44,7 @@ Result<String> RecordPath(const String& directory, ContentHash key) noexcept {
             return Result<String>::Failure(suffix.Error());
         }
     }
+
     return path;
 }
 
@@ -62,11 +64,13 @@ Result<void> CheckDirectory(FileSystem& files, const String& directory, bool cre
             return Result<void>::Failure(FileErrorCode(made));
         }
     }
+
     FileInfo info;
     auto status = files.Stat(directory.Data(), directory.ByteCount(), info);
     if (!status) {
         return Result<void>::Failure(FileErrorCode(status));
     }
+
     return !info.isLink && info.type == FileType::Directory
                ? Result<void>::Success()
                : Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -78,12 +82,15 @@ Result<bool> RegularFile(FileSystem& files, const String& path) noexcept {
     if (status.code == FileCode::NotFound) {
         return Result<bool>::Success(false);
     }
+
     if (!status) {
         return Result<bool>::Failure(FileErrorCode(status));
     }
+
     if (info.isLink || info.type != FileType::File) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
+
     return Result<bool>::Success(true);
 }
 
@@ -93,10 +100,12 @@ Result<void> LockWriter(FileSystem& files, const String& directory,
     if (!path) {
         return Result<void>::Failure(path.Error());
     }
+
     auto regular = RegularFile(files, path.Value());
     if (!regular) {
         return Result<void>::Failure(regular.Error());
     }
+
     auto status = lock.Acquire(path.Value().Data(), path.Value().ByteCount(), WriterWaitMs);
     return status ? Result<void>::Success() : Result<void>::Failure(FileErrorCode(status));
 }
@@ -105,10 +114,12 @@ Result<void> ReadExact(File& file, Span<uint8> out) noexcept {
     if (out.IsEmpty()) {
         return Result<void>::Success();
     }
+
     const auto read = file.ReadExact(out.Data(), out.Size());
     if (read.status.code == FileCode::EndOfFile) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
+
     return read.status ? Result<void>::Success()
                        : Result<void>::Failure(FileErrorCode(read.status));
 }
@@ -119,22 +130,27 @@ Result<void> CheckRevision(FileSystem& files, const String& path,
     if (!exists) {
         return Result<void>::Failure(exists.Error());
     }
+
     if (!expected) {
         return Result<void>::Success();
     }
+
     if (!exists.Value()) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
+
     File file;
     auto opened = file.Open(files, path.CStr(), FileOpenMode::ReadExisting);
     if (!opened) {
         return Result<void>::Failure(FileErrorCode(opened));
     }
+
     uint8 header[HeaderSize];
     auto read = ReadExact(file, header);
     if (!read && read.Error() != ErrorCode::NotFound) {
         return read;
     }
+
     return read && platform::MemoryCompare(expected->bytes, header + DigestOffset,
                                            ContentHash::Bytes) == 0
                ? Result<void>::Success()
@@ -166,38 +182,46 @@ bool Collect(const platform::DirectoryEntry& entry, void* context) noexcept {
     if (entry.info.isLink || entry.info.type != FileType::File) {
         return true;
     }
+
     if (name == StagingName) {
         usage.hasStaging = true;
         return true;
     }
+
     if (name.ByteCount() != ContentHash::HexBytes + RecordSuffix.ByteCount() ||
         !name.EndsWith(RecordSuffix)) {
         return true;
     }
+
     // 게시한 이름만 인식한다. 유사한 이름, 디렉터리, link, 임의 파일은 건드리지 않는다.
     const StringView hex = name.SliceBytes(0, ContentHash::HexBytes);
     auto hash = ContentHash::ParseHex(hex);
     if (!hash || (usage.target && hash.Value() == *usage.target)) {
         return true;
     }
+
     char canonical[ContentHash::HexBytes + 1];
     hash.Value().ToHex(canonical);
     if (hex != StringView(canonical)) {
         return true;
     }
+
     if (!TryAdd(usage.bytes, entry.info.size, usage.bytes)) {
         usage.error = ErrorCode::Overflow;
         return false;
     }
+
     if (!usage.collectCandidates) {
         return true;
     }
+
     auto added =
         usage.candidates.TryPushBack({hash.Value(), entry.info.size, entry.info.modifiedTicks});
     if (!added) {
         usage.error = added.Error();
         return false;
     }
+
     return true;
 }
 
@@ -222,13 +246,16 @@ Result<void> MakeRoom(FileSystem& files, const String& directory, ContentHash ke
     if (auto error = EnumerateManaged(files, directory, usage); error != ErrorCode::None) {
         return Result<void>::Failure(error);
     }
+
     if (usage.bytes <= remaining) {
         return Result<void>::Success();
     }
+
     usage.collectCandidates = true;
     if (auto error = EnumerateManaged(files, directory, usage); error != ErrorCode::None) {
         return Result<void>::Failure(error);
     }
+
     usage.candidates.Sort(
         [](const StoredFile& a, const StoredFile& b) noexcept { return a.written < b.written; });
     for (const auto& victim : usage.candidates) {
@@ -236,14 +263,17 @@ Result<void> MakeRoom(FileSystem& files, const String& directory, ContentHash ke
         if (!path) {
             return Result<void>::Failure(path.Error());
         }
+
         if (auto erased = DeleteIfPresent(files, path.Value()); !erased) {
             return erased;
         }
+
         usage.bytes -= victim.bytes;
         if (usage.bytes <= remaining) {
             break;
         }
     }
+
     return Result<void>::Success();
 }
 
@@ -254,17 +284,20 @@ Result<void> WriteStage(FileSystem& files, const String& path, Span<const uint8>
     if (!exists) {
         return Result<void>::Failure(exists.Error());
     }
+
     if (exists.Value()) {
         auto removed = files.Delete(path.Data(), path.ByteCount());
         if (!removed) {
             return Result<void>::Failure(FileErrorCode(removed));
         }
     }
+
     File file;
     auto status = file.Open(files, path.CStr(), FileOpenMode::CreateNew);
     if (!status) {
         return Result<void>::Failure(FileErrorCode(status));
     }
+
     const Span<const uint8> segments[] = {prefix, headers, body};
     for (auto segment : segments) {
         if (!segment.IsEmpty()) {
@@ -274,14 +307,17 @@ Result<void> WriteStage(FileSystem& files, const String& path, Span<const uint8>
             }
         }
     }
+
     if (status) {
         status = file.Flush();
     }
+
     auto closed = file.Close();
     if (!status || !closed) {
         (void)files.Delete(path.Data(), path.ByteCount());
         return Result<void>::Failure(FileErrorCode(status ? closed : status));
     }
+
     return Result<void>::Success();
 }
 
@@ -293,21 +329,26 @@ Result<HttpCacheRecord> ReadRecord(FileSystem& files, const String& path, Conten
     if (!exists || !exists.Value()) {
         return Return::Failure(exists ? ErrorCode::NotFound : exists.Error());
     }
+
     File file;
     if (auto opened = file.Open(files, path.CStr(), FileOpenMode::ReadExisting); !opened) {
         return Return::Failure(FileErrorCode(opened));
     }
+
     uint64 size = 0;
     if (auto stat = file.Size(size); !stat) {
         return Return::Failure(FileErrorCode(stat));
     }
+
     if (size < HeaderSize) {
         return Return::Failure(ErrorCode::NotFound);
     }
+
     uint8 prefix[HeaderSize];
     if (auto read = ReadExact(file, prefix); !read) {
         return Return::Failure(read.Error());
     }
+
     const uint64 headerLength = LoadLittleEndian<uint64>(prefix + 24);
     const uint64 bodyLength = LoadLittleEndian<uint64>(prefix + 32);
     if (LoadLittleEndian<uint32>(prefix) != Magic ||
@@ -316,29 +357,36 @@ Result<HttpCacheRecord> ReadRecord(FileSystem& files, const String& path, Conten
         headerLength > size - HeaderSize || bodyLength != size - HeaderSize - headerLength) {
         return Return::Failure(ErrorCode::NotFound);
     }
+
     if (size > maxDiskBytes || headerLength > maxHeaderBytes || bodyLength > maxBodyBytes) {
         return Return::Failure(ErrorCode::CapacityExceeded);
     }
+
     HttpCacheRecord record(path.GetAllocator());
     auto headers = record.headers.TryAppendUninitialized(static_cast<usize>(headerLength));
     if (!headers) {
         return Return::Failure(headers.Error());
     }
+
     auto body = record.body.TryAppendUninitialized(static_cast<usize>(bodyLength));
     if (!body) {
         return Return::Failure(body.Error());
     }
+
     if (auto read = ReadExact(file, headers.Value()); !read) {
         return Return::Failure(read.Error());
     }
+
     if (auto read = ReadExact(file, body.Value()); !read) {
         return Return::Failure(read.Error());
     }
+
     record.revision = Revision(prefix, record.headers.View(), record.body.View());
     if (platform::MemoryCompare(prefix + DigestOffset, record.revision.bytes, ContentHash::Bytes) !=
         0) {
         return Return::Failure(ErrorCode::NotFound);
     }
+
     record.storedUtcMs = LoadLittleEndian<uint64>(prefix + 8);
     record.freshMs = LoadLittleEndian<uint64>(prefix + 16);
     return Return::Success(Move(record));
@@ -351,13 +399,16 @@ Result<void> HttpDiskCache::Initialize(StringView directory, uint64 maxDiskBytes
     if (!directory_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
+
     if (directory.IsEmpty() || maxDiskBytes < HeaderSize || !maxBodyBytes || !maxHeaderBytes) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     auto managed = Path::Join(directory_.GetAllocator(), directory, "RocksHttpCache-v1");
     if (!managed) {
         return Result<void>::Failure(managed.Error());
     }
+
     directory_ = Move(managed.Value());
     maxDiskBytes_ = maxDiskBytes;
     maxBodyBytes_ = maxBodyBytes;
@@ -370,15 +421,18 @@ Result<HttpCacheRecord> HttpDiskCache::Read(StringView key) const noexcept {
     if (directory_.IsEmpty() || key.IsEmpty()) {
         return Return::Failure(ErrorCode::InvalidArgument);
     }
+
     auto& files = platform::PhysicalFileSystem();
     if (auto checked = CheckDirectory(files, directory_, false); !checked) {
         return Return::Failure(checked.Error());
     }
+
     const ContentHash keyHash = HashKey(key);
     auto path = RecordPath(directory_, keyHash);
     if (!path) {
         return Return::Failure(path.Error());
     }
+
     return ReadRecord(files, path.Value(), keyHash, maxDiskBytes_, maxHeaderBytes_, maxBodyBytes_);
 }
 
@@ -402,6 +456,7 @@ Result<void> HttpDiskCache::WriteRecord(StringView key, Span<const uint8> header
     if (directory_.IsEmpty() || key.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     if (headers.Size() > maxHeaderBytes_ || body.Size() > maxBodyBytes_ ||
         !TryAdd(total, static_cast<uint64>(headers.Size()), total) ||
         !TryAdd(total, static_cast<uint64>(body.Size()), total) || total > maxDiskBytes_) {
@@ -425,29 +480,35 @@ Result<void> HttpDiskCache::WriteRecord(StringView key, Span<const uint8> header
     if (!path || !staging) {
         return Result<void>::Failure(path ? staging.Error() : path.Error());
     }
+
     auto& files = platform::PhysicalFileSystem();
     if (auto checked = CheckDirectory(files, directory_, true); !checked) {
         return checked;
     }
+
     platform::FileLock lock;
     if (auto held = LockWriter(files, directory_, lock); !held) {
         return held;
     }
+
     if (requireMissing) {
         auto present =
             ReadRecord(files, path.Value(), keyHash, maxDiskBytes_, maxHeaderBytes_, maxBodyBytes_);
         if (present || present.Error() == ErrorCode::CapacityExceeded) {
             return Result<void>::Failure(ErrorCode::StaleHandle);
         }
+
         if (present.Error() != ErrorCode::NotFound) {
             return Result<void>::Failure(present.Error());
         }
     } else if (auto current = CheckRevision(files, path.Value(), expectedRevision); !current) {
         return current;
     }
+
     if (auto written = WriteStage(files, staging.Value(), prefix, headers, body); !written) {
         return written;
     }
+
     auto room = MakeRoom(files, directory_, keyHash, maxDiskBytes_ - total);
     if (room) {
         auto published = files.Replace(staging.Value().Data(), staging.Value().ByteCount(),
@@ -455,8 +516,10 @@ Result<void> HttpDiskCache::WriteRecord(StringView key, Span<const uint8> header
         if (published || published.code == FileCode::NotDurable) {
             return Result<void>::Success();
         }
+
         room = Result<void>::Failure(FileErrorCode(published));
     }
+
     (void)files.Delete(staging.Value().Data(), staging.Value().ByteCount());
     return room;
 }
@@ -466,25 +529,31 @@ Result<void> HttpDiskCache::Remove(StringView key,
     if (directory_.IsEmpty() || key.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     auto& files = platform::PhysicalFileSystem();
     if (auto checked = CheckDirectory(files, directory_, false); !checked) {
         if (checked.Error() == ErrorCode::NotFound) {
             return expectedRevision ? Result<void>::Failure(ErrorCode::StaleHandle)
                                     : Result<void>::Success();
         }
+
         return checked;
     }
+
     auto path = RecordPath(directory_, HashKey(key));
     if (!path) {
         return Result<void>::Failure(path.Error());
     }
+
     platform::FileLock lock;
     if (auto held = LockWriter(files, directory_, lock); !held) {
         return held;
     }
+
     if (auto current = CheckRevision(files, path.Value(), expectedRevision); !current) {
         return current;
     }
+
     return DeleteIfPresent(files, path.Value());
 }
 
@@ -511,20 +580,24 @@ Result<void> HttpDiskCache::Clear() const noexcept {
     if (auto error = EnumerateManaged(files, directory_, usage); error != ErrorCode::None) {
         return Result<void>::Failure(error);
     }
+
     for (const auto& record : usage.candidates) {
         auto path = RecordPath(directory_, record.key);
         if (!path) {
             return Result<void>::Failure(path.Error());
         }
+
         if (auto removed = DeleteIfPresent(files, path.Value()); !removed) {
             return removed;
         }
     }
+
     if (usage.hasStaging) {
         auto staging = directory_ / StagingName;
         if (!staging) {
             return Result<void>::Failure(staging.Error());
         }
+
         return DeleteIfPresent(files, staging.Value());
     }
 

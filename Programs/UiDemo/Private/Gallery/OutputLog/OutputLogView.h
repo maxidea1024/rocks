@@ -7,10 +7,12 @@
 #include <Config/ConfigContext.h>
 
 namespace rocks::ui {
+
 class EditableTextBox;
 class TextShaper;
 class UiTimer;
 class VerticalStack;
+
 } // namespace rocks::ui
 
 namespace rocks::ui::gallery {

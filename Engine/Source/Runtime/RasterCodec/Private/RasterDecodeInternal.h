@@ -50,9 +50,11 @@ inline Result<void> AllocateImage(const DecodeLimits& limits, PixelFormat format
     if (width == 0 || height == 0 || PixelBytes(format) == 0) {
         return Invalid(out, 0);
     }
+
     if (width > limits.maxDimension || height > limits.maxDimension || limits.maxSlices == 0) {
         return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, 0);
     }
+
     const uint64 cap = limits.maxPixelBytes < NumericLimits<usize>::Max()
                            ? limits.maxPixelBytes
                            : static_cast<uint64>(NumericLimits<usize>::Max());
@@ -60,6 +62,7 @@ inline Result<void> AllocateImage(const DecodeLimits& limits, PixelFormat format
     if (rowBytes > cap / height) {
         return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, 0);
     }
+
     out.image.format = format;
     out.image.width = width;
     out.image.height = height;
@@ -67,6 +70,7 @@ inline Result<void> AllocateImage(const DecodeLimits& limits, PixelFormat format
     if (!resized) {
         return Resource(out, resized.Error());
     }
+
     return Result<void>::Success();
 }
 

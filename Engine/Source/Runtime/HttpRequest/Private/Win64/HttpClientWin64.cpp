@@ -6,6 +6,7 @@
 #include <Platform/Thread.h>
 
 namespace rocks::http {
+
 namespace {
 
 enum class RequestState : uint8 {
@@ -85,6 +86,7 @@ void Finish(ClientState& state, RequestNode& node, ErrorCode error,
                                   : error == ErrorCode::None ? HttpOutcome::Succeeded
                                                              : HttpOutcome::Failed;
     }
+
     node.completion.completedNs = platform::MonotonicNanoseconds();
     node.state = RequestState::Completed;
 }
@@ -114,6 +116,7 @@ void WorkerMain(void* context) noexcept {
             state.startError = initialized.Error();
         }
     }
+
     state.ready.Signal();
     if (!initialized) {
         return;
@@ -137,9 +140,11 @@ void WorkerMain(void* context) noexcept {
                 if (node->state == RequestState::Completed) {
                     continue;
                 }
+
                 if (state.stopping) {
                     node->cancelled = true;
                 }
+
                 if (node->state == RequestState::Pending || node->state == RequestState::Running) {
                     const uint64 elapsedMs = (now - node->submittedNs) / 1'000'000;
                     const bool expired = elapsedMs >= state.options.timeoutMs;
@@ -150,15 +155,19 @@ void WorkerMain(void* context) noexcept {
                             actionExpired = expired;
                             break;
                         }
+
                         if (urgent == nullptr) {
                             urgent = node;
                         }
+
                         continue;
                     }
+
                     if (pending == nullptr && node->state == RequestState::Pending &&
                         active < state.options.maxConcurrent) {
                         pending = node;
                     }
+
                     const uint32 remaining =
                         state.options.timeoutMs - static_cast<uint32>(elapsedMs);
                     if (remaining < waitMs) {
@@ -166,6 +175,7 @@ void WorkerMain(void* context) noexcept {
                     }
                 }
             }
+
             if (action == nullptr) {
                 action =
                     pending != nullptr && (urgent == nullptr || preferPending) ? pending : urgent;
@@ -173,6 +183,7 @@ void WorkerMain(void* context) noexcept {
                     preferPending = !preferPending;
                 }
             }
+
             if (action != nullptr) {
                 action->state = RequestState::Processing;
             } else if ((state.stopping || backendFailed) && active == 0) {
@@ -184,10 +195,12 @@ void WorkerMain(void* context) noexcept {
         if (shouldExit) {
             break;
         }
+
         auto processAction = [&]() noexcept {
             if (action == nullptr) {
                 return;
             }
+
             if (wasRunning) {
                 RemoveTransfer(backend, *action);
                 --active;
@@ -203,6 +216,7 @@ void WorkerMain(void* context) noexcept {
                 platform::LockGuard lock(state.gate);
                 cancelled = action->cancelled;
             }
+
             if (cancelled || backendFailed) {
                 Finish(state, *action,
                        backendFailed ? ErrorCode::DependencyFailed : ErrorCode::Cancelled);
@@ -215,6 +229,7 @@ void WorkerMain(void* context) noexcept {
                 Finish(state, *action, ErrorCode::IoError, true);
                 return;
             }
+
             const uint32 remainingMs = state.options.timeoutMs - static_cast<uint32>(elapsedMs);
             auto* transfer = InitializeAt<detail::CurlTransfer>(
                 action->transferStorage, state.allocator, action->request,
@@ -230,18 +245,21 @@ void WorkerMain(void* context) noexcept {
                     Finish(state, *action, ErrorCode::IoError, true);
                     return;
                 }
+
                 created = transfer->SetTimeout(state.options.timeoutMs -
                                                static_cast<uint32>(afterInitMs));
                 if (created) {
                     created = backend.Add(*transfer);
                 }
             }
+
             if (!created) {
                 const ErrorCode error = created.Error();
                 DestroyTransfer(*action);
                 Finish(state, *action, error);
                 return;
             }
+
             ++active;
             {
                 platform::LockGuard lock(state.gate);
@@ -266,6 +284,7 @@ void WorkerMain(void* context) noexcept {
                 }
             }
         }
+
         if (expiredRunning) {
             continue;
         }
@@ -276,6 +295,7 @@ void WorkerMain(void* context) noexcept {
             state.failed = true;
             continue;
         }
+
         bool completedAny = false;
         while (detail::CurlTransfer* completed = backend.TakeCompleted()) {
             completedAny = true;
@@ -290,9 +310,11 @@ void WorkerMain(void* context) noexcept {
                     }
                 }
             }
+
             if (owner == nullptr) {
                 platform::Fatal("HTTP completion has no owning request");
             }
+
             RemoveTransfer(backend, *owner);
             --active;
             owner->completion.statusCode = completed->StatusCode();
@@ -308,6 +330,7 @@ void WorkerMain(void* context) noexcept {
             DestroyTransfer(*owner);
             Finish(state, *owner, timedOut ? ErrorCode::IoError : error, timedOut);
         }
+
         if (action == nullptr && !completedAny && !backend.Wait(waitMs)) {
             backendFailed = true;
             platform::LockGuard lock(state.gate);
@@ -340,6 +363,7 @@ HttpClient::~HttpClient() noexcept {
         state->requests = node->next;
         DestroyNode(*state, node);
     }
+
     DestroyAt(state);
     if (!allocator_.Deallocate(state)) {
         platform::Fatal("HTTP client allocation deallocation was refused");
@@ -350,10 +374,12 @@ Result<void> HttpClient::Initialize(HttpClientOptions options) noexcept {
     if (state_ != nullptr || !ValidOptions(options)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     auto memory = allocator_.Allocate(sizeof(ClientState), alignof(ClientState));
     if (!memory) {
         return Result<void>::Failure(memory.Error());
     }
+
     auto* state = InitializeAt<ClientState>(memory.Value(), allocator_, options);
     if (state->worker.Start(&WorkerMain, state, {.name = "HttpRequest"}) !=
         platform::ThreadStatus::Success) {
@@ -361,28 +387,34 @@ Result<void> HttpClient::Initialize(HttpClientOptions options) noexcept {
         (void)allocator_.Deallocate(state);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     if (state->ready.Wait() != platform::WaitResult::Signaled) {
         {
             platform::LockGuard lock(state->gate);
             state->stopping = true;
             WakeLocked(*state);
         }
+
         if (state->worker.Join() != platform::ThreadStatus::Success) {
             platform::Fatal("HTTP worker thread could not be joined after startup failure");
         }
+
         DestroyAt(state);
         (void)allocator_.Deallocate(state);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
+
     if (state->startError != ErrorCode::None) {
         const ErrorCode error = state->startError;
         if (state->worker.Join() != platform::ThreadStatus::Success) {
             platform::Fatal("HTTP worker thread could not be joined after startup failure");
         }
+
         DestroyAt(state);
         (void)allocator_.Deallocate(state);
         return Result<void>::Failure(error);
     }
+
     state_ = state;
     return Result<void>::Success();
 }
@@ -392,6 +424,7 @@ Result<uint64> HttpClient::Submit(HttpRequest&& request) noexcept {
     if (state == nullptr) {
         return Result<uint64>::Failure(ErrorCode::NotReady);
     }
+
     usize bytes = request.Body().Size();
     const usize sizes[] = {request.Url().ByteCount(), request.Method().ByteCount(),
                            request.Headers().TotalBytes()};
@@ -399,6 +432,7 @@ Result<uint64> HttpClient::Submit(HttpRequest&& request) noexcept {
         if (size > MaxSize - bytes) {
             return Result<uint64>::Failure(ErrorCode::Overflow);
         }
+
         bytes += size;
     }
 
@@ -406,6 +440,7 @@ Result<uint64> HttpClient::Submit(HttpRequest&& request) noexcept {
     if (!memory) {
         return Result<uint64>::Failure(memory.Error());
     }
+
     uint64 id = 0;
     ErrorCode error = ErrorCode::None;
     {
@@ -431,18 +466,22 @@ Result<uint64> HttpClient::Submit(HttpRequest&& request) noexcept {
             } else {
                 state->requests = node;
             }
+
             state->tail = node;
             ++state->requestCount;
             state->requestBytes += bytes;
             WakeLocked(*state);
         }
     }
+
     if (error != ErrorCode::None) {
         if (!allocator_.Deallocate(memory.Value())) {
             platform::Fatal("HTTP request allocation deallocation was refused");
         }
+
         return Result<uint64>::Failure(error);
     }
+
     return Result<uint64>::Success(id);
 }
 
@@ -451,6 +490,7 @@ Result<void> HttpClient::Cancel(uint64 id) noexcept {
     if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
+
     platform::LockGuard lock(state->gate);
     for (RequestNode* node = state->requests; node != nullptr; node = node->next) {
         if (node->completion.id == id && node->state != RequestState::Completed) {
@@ -459,6 +499,7 @@ Result<void> HttpClient::Cancel(uint64 id) noexcept {
             return Result<void>::Success();
         }
     }
+
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
@@ -467,6 +508,7 @@ Result<HttpCompletion> HttpClient::TryTakeCompletion() noexcept {
     if (state == nullptr) {
         return Result<HttpCompletion>::Failure(ErrorCode::NotReady);
     }
+
     RequestNode* node = nullptr;
     {
         platform::LockGuard lock(state->gate);
@@ -476,17 +518,21 @@ Result<HttpCompletion> HttpClient::TryTakeCompletion() noexcept {
             previous = *cursor;
             cursor = &(*cursor)->next;
         }
+
         if (*cursor == nullptr) {
             return Result<HttpCompletion>::Failure(ErrorCode::NotReady);
         }
+
         node = *cursor;
         *cursor = node->next;
         if (state->tail == node) {
             state->tail = previous;
         }
+
         --state->requestCount;
         state->requestBytes -= node->requestBytes;
     }
+
     HttpCompletion completion(Move(node->completion));
     DestroyNode(*state, node);
     return Result<HttpCompletion>::Success(Move(completion));
@@ -497,12 +543,14 @@ void HttpClient::Shutdown() noexcept {
     if (state == nullptr) {
         return;
     }
+
     platform::LockGuard shutdownLock(state->shutdownGate);
     {
         platform::LockGuard lock(state->gate);
         state->stopping = true;
         WakeLocked(*state);
     }
+
     if (state->worker.IsJoinable() && state->worker.Join() != platform::ThreadStatus::Success) {
         platform::Fatal("HTTP worker thread could not be joined");
     }

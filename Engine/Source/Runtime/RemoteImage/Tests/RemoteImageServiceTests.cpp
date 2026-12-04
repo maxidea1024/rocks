@@ -5,6 +5,7 @@
 #include <TestSupport/Test.h>
 
 namespace rocks::test {
+
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 }
@@ -22,8 +23,10 @@ bool WaitForResult(RemoteImageService& service, const RemoteImageHandle& handle)
         if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
             return false;
         }
+
         platform::SleepFor(1);
     }
+
     return true;
 }
 
@@ -81,6 +84,7 @@ int NoStore(RemoteImageService& service, StringView url) noexcept {
         !WaitForResult(service, second.Value()) || !Shows(second.Value(), GrayAlphaPng)) {
         return 21;
     }
+
     return Shows(first.Value(), RgbaPng) ? 0 : 22;
 }
 
@@ -95,6 +99,7 @@ int OutOfOrder(RemoteImageService& service, const char* const* urls) noexcept {
     if (!next) {
         return 31;
     }
+
     current = next.Value();
     if (!WaitForResult(service, current) || !Shows(current, GrayJpeg) ||
         previous.Value().State() != RemoteImageState::Loading) {
@@ -108,6 +113,7 @@ int OutOfOrder(RemoteImageService& service, const char* const* urls) noexcept {
         !Shows(release.Value(), GrayAlphaPng)) {
         return 33;
     }
+
     return Shows(current, GrayJpeg) ? 0 : 34;
 }
 
@@ -116,10 +122,12 @@ int FailedThenRetry(RemoteImageService& service, StringView url) noexcept {
     if (!failed || !WaitForResult(service, failed.Value()) || !Failed(failed.Value())) {
         return 40;
     }
+
     auto retried = service.Request(url);
     if (!retried || !WaitForResult(service, retried.Value()) || !Shows(retried.Value(), GrayJpeg)) {
         return 41;
     }
+
     return Failed(failed.Value()) ? 0 : 42;
 }
 
@@ -135,6 +143,7 @@ int ShutdownWhileLoading(RemoteImageService& service, const char* const* urls) n
     if (!Failed(pending.Value()) || !Shows(barrier.Value(), GrayJpeg)) {
         return 51;
     }
+
     return service.Request(urls[0]) ? 52 : 0;
 }
 
@@ -145,6 +154,7 @@ int BoundedEntries(RemoteImageService& service, const char* const* urls) noexcep
     if (!first || !duplicate || rejected || rejected.Error() != ErrorCode::CapacityExceeded) {
         return 60;
     }
+
     if (!WaitForResult(service, first.Value()) || !Shows(duplicate.Value(), RgbaPng)) {
         return 61;
     }
@@ -162,6 +172,7 @@ int BoundedEntries(RemoteImageService& service, const char* const* urls) noexcep
         !WaitForResult(service, evicted.Value()) || !Shows(evicted.Value(), RgbaPng)) {
         return 63;
     }
+
     return 0;
 }
 
@@ -177,11 +188,13 @@ int DecodeBudget(RemoteImageService& service, const char* const* urls) noexcept 
         if (!first || !WaitForResult(service, first.Value()) || !decoded(first.Value())) {
             return 90;
         }
+
         auto cached = service.Request(urls[0]);
         if (!cached || !decoded(cached.Value())) {
             return 91;
         }
     }
+
     {
         // 이전 픽셀은 이제 캐시만 보유한다. 새 이미지의 디코딩 최고 사용량을 충족하려면
         // 이전 픽셀을 내보내야 하며, 같은 HTTP 본문을 다시 요청할 필요는 없다.
@@ -190,11 +203,13 @@ int DecodeBudget(RemoteImageService& service, const char* const* urls) noexcept 
             return 92;
         }
     }
+
     auto evicted = service.Request(urls[0]);
     if (!evicted || evicted.Value().State() != RemoteImageState::Loading ||
         !WaitForResult(service, evicted.Value()) || !decoded(evicted.Value())) {
         return 93;
     }
+
     return 0;
 }
 
@@ -203,6 +218,7 @@ int DiskLoad(RemoteImageService& service, StringView url, StringView expected) n
     if (!image || !WaitForResult(service, image.Value())) {
         return 80;
     }
+
     const bool clear = expected == "clear";
     const bool correct =
         expected == "failed"
@@ -211,6 +227,7 @@ int DiskLoad(RemoteImageService& service, StringView url, StringView expected) n
     if (!correct) {
         return 81;
     }
+
     if (clear) {
         if (service.PollClearCache().Error() != ErrorCode::NotReady || !service.BeginClearCache() ||
             service.Request(url).Error() != ErrorCode::Busy ||
@@ -226,14 +243,17 @@ int DiskLoad(RemoteImageService& service, StringView url, StringView expected) n
         if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
             return 82;
         }
+
         platform::SleepFor(1);
     }
+
     if (clear) {
         const auto cleared = service.PollClearCache();
         if (!cleared || !cleared.Value() || !Shows(image.Value(), RgbaPng)) {
             return 84;
         }
     }
+
     return 0;
 }
 
@@ -241,6 +261,7 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
     if (argc != 7) {
         return 2;
     }
+
     SystemAllocator allocator;
     RemoteImageService service(allocator);
     const StringView scenario(argv[3]);
@@ -261,6 +282,7 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "pixel-limit") {
         options.maxPixelBytes = 3;
     }
+
     if (!service.Initialize(options)) {
         return 3;
     }
@@ -268,6 +290,7 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
     if (scenario == "disk") {
         return DiskLoad(service, argv[4], argv[6]);
     }
+
     if (scenario == "thumbnail") {
         auto image = service.Request(argv[4]);
         if (!image || !WaitForResult(service, image.Value()) ||
@@ -275,35 +298,45 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
             image.Value().Height() != 1 || image.Value().Pixels().Size() != 8) {
             return 100;
         }
+
         const uint8 expected[] = {255, 0, 0, 128, 0, 255, 0, 255};
         for (usize channel = 0; channel < sizeof(expected); ++channel) {
             if (image.Value().Pixels()[channel] != expected[channel]) {
                 return 101;
             }
         }
+
         return 0;
     }
+
     if (scenario == "decode-budget") {
         return DecodeBudget(service, argv + 4);
     }
+
     if (scenario == "shared-cache") {
         return SharedAndCached(service, argv[4], argv[5]);
     }
+
     if (scenario == "no-store") {
         return NoStore(service, argv[4]);
     }
+
     if (scenario == "out-of-order") {
         return OutOfOrder(service, argv + 4);
     }
+
     if (scenario == "http-error" || scenario == "corrupt") {
         return FailedThenRetry(service, argv[4]);
     }
+
     if (scenario == "shutdown") {
         return ShutdownWhileLoading(service, argv + 4);
     }
+
     if (scenario == "bounded-entries") {
         return BoundedEntries(service, argv + 4);
     }
+
     if (scenario == "encoded-limit" || scenario == "pixel-limit") {
         auto limited = service.Request(argv[4]);
         return limited && WaitForResult(service, limited.Value()) && Failed(limited.Value()) &&
@@ -311,6 +344,7 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
                    ? 0
                    : 70;
     }
+
     return 4;
 }
 

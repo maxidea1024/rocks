@@ -6,6 +6,7 @@
 #include <UiFramework/Popups/ToolTip.h>
 
 namespace rocks::ui::gallery {
+
 namespace {
 
 StringView ItemCaption(const WebImageItem& item) noexcept {
@@ -19,6 +20,7 @@ StringView ItemCaption(const WebImageItem& item) noexcept {
     case WebImageItemState::Failed:
         return ErrorCodeName(item.error);
     }
+
     return {};
 }
 
@@ -41,10 +43,12 @@ Result<SharedPtr<Element>> WebImageRows::CreateRow(Allocator& allocator) noexcep
     if (!frame) {
         return Result<SharedPtr<Element>>::Failure(frame.Error());
     }
+
     auto padded = frame.Value()->SetBrush(Brush{.mode = BrushMode::None});
     if (padded) {
         padded = frame.Value()->SetPadding({5, 5, 5, 5});
     }
+
     return padded ? Result<SharedPtr<Element>>::Success(frame.Value())
                   : Result<SharedPtr<Element>>::Failure(padded.Error());
 }
@@ -69,21 +73,26 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
     if (built) {
         built = picture.Value()->TryAddChild(item.image ? item.image : placeholder.Value());
     }
+
     if (built) {
         built = stack.Value()->TryAddSlot(picture.Value(), {.rule = StackSizeRule::Fill});
     }
+
     if (built) {
         built = stack.Value()->TryAddSlot(title.Value(), {.before = 8, .after = 2});
     }
+
     if (built) {
         built = stack.Value()->TryAddChild(status.Value());
     }
+
     if (built) {
         built =
             card.Value()->Construct({.content = stack.Value(),
                                      .brush = Brush::RoundedBox(colors.Get(ThemeSlot::Panel), 7),
                                      .padding = {8, 8, 8, 8}});
     }
+
     if (built) {
         built = card.Value()->SetToolTipFactory(
             Element::ToolTipFactory::CreateLambda(
@@ -96,6 +105,7 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
                     if (error != ErrorCode::None) {
                         return Result<SharedPtr<Element>>::Failure(error);
                     }
+
                     auto made = tip.Value()->Construct(
                         {.title = title.Value(), .description = credit.Value()});
                     return made ? Result<SharedPtr<Element>>::Success(tip.Value())
@@ -103,12 +113,14 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
                 }),
             catalog[index].title);
     }
+
     if (built) {
         item.card = card.Value();
         item.placeholder = placeholder.Value();
         item.pictureFrame = picture.Value();
         item.statusLabel = status.Value();
     }
+
     return built;
 }
 
@@ -119,6 +131,7 @@ Result<void> WebImageRows::BindRow(Element& row, TableItem item) noexcept {
             return built;
         }
     }
+
     return row.TryAddChild(entry.card);
 }
 
@@ -133,6 +146,7 @@ Result<void> WebImageRows::Show(usize index, const SharedPtr<RemoteImageView>& i
     if (item.image == image) {
         return Result<void>::Success();
     }
+
     if (item.pictureFrame) {
         const auto previous = item.image ? item.image : item.placeholder;
         const auto next = image ? image : item.placeholder;
@@ -142,6 +156,7 @@ Result<void> WebImageRows::Show(usize index, const SharedPtr<RemoteImageView>& i
             return added;
         }
     }
+
     item.image = image;
     return Result<void>::Success();
 }
@@ -152,21 +167,25 @@ void WebImageRows::UpdateVisibleRange() noexcept {
     if (!view || !view->ChildCount()) {
         return;
     }
+
     for (const Element* element = view.Get(); element; element = element->Parent()) {
         if (element->GetVisibility() == Visibility::Hidden ||
             element->GetVisibility() == Visibility::Collapsed) {
             return;
         }
+
         if (const auto* parent = element->Parent()) {
             bool active = false;
             for (const auto& child : parent->ActiveChildren()) {
                 active |= child.Get() == element;
             }
+
             if (!active) {
                 return;
             }
         }
     }
+
     visibleFirst = view->ItemAtRow(0).listIndex;
     visibleEnd = view->ItemAtRow(view->ChildCount() - 1).listIndex + 1;
 }
@@ -180,6 +199,7 @@ void WebImageRows::SetState(usize index, WebImageItemState state, ErrorCode erro
     if (item.state == state && item.error == error) {
         return;
     }
+
     item.state = state;
     item.error = error;
     if (item.statusLabel) {
