@@ -158,7 +158,7 @@ bool VmSession::RegionStart(const VmLinkedModule& module, uint32 classIndex,
 }
 
 Result<uint32> VmSession::NewInstance(uint64 handle, const VmLinkedModule& module,
-                                      uint32 classIndex) noexcept {
+                                      uint32 classIndex, bool requireAlive) noexcept {
     if (closed_ || execution_.running_) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument); // 종료 뒤 admission 없음
     }
@@ -169,7 +169,7 @@ Result<uint32> VmSession::NewInstance(uint64 handle, const VmLinkedModule& modul
     }
 
     if (!known || classIndex >= module.Module().classes.Size() || Find(handle) != VmNoInstance ||
-        handle == 0 || host_ == nullptr || !host_->IsAlive(handle)) {
+        handle == 0 || host_ == nullptr || (requireAlive && !host_->IsAlive(handle))) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -298,7 +298,7 @@ Result<void> VmSession::RunInitializers(uint32 number, VmCallResult& init) noexc
 Result<uint32> VmSession::CreateInstance(uint64 handle, const VmLinkedModule& module,
                                          uint32 classIndex, VmCallResult& init) noexcept {
     init = VmCallResult();
-    auto created = NewInstance(handle, module, classIndex);
+    auto created = NewInstance(handle, module, classIndex, true);
     if (!created) {
         return created;
     }

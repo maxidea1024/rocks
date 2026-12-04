@@ -100,6 +100,7 @@ using mixer_internal::NextGeneration;
 using mixer_internal::PlanBufferCount;
 using mixer_internal::PlanWordBufferBits;
 using mixer_internal::SeqlockWritingBit;
+using mixer_internal::WithChannels;
 using platform::AtomicLoad;
 using platform::AtomicStore;
 using platform::AtomicThreadFence;
@@ -336,6 +337,11 @@ Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links,
         }
     }
 
+    // 버스 형식 검사(3.55.3절 — 앰비소닉 버스의 효과·key·스피커 버스의 앰비소닉 부모).
+    if (auto formats = ValidatePlanFormats(links, masterEffects); !formats) {
+        return formats;
+    }
+
     // 효과 검사(3.47.6절)와 처리 순서(자식 → 부모·key 버스 → 사용 버스 위상 정렬). 순서는 아래에서
     // 고른 plan 버퍼에 쓴다(실패는 버퍼를 건드리기 전이다 — 순서 scratch는 planOrder_다).
     if (auto effects = ValidatePlanEffects(links, masterEffects); !effects) {
@@ -370,10 +376,14 @@ Result<void> AudioMixer::PublishBusPlan(Span<const AudioBusLink> links,
     }
 
     plan.generation[MasterBusIndex] = MasterBusGeneration;
+    plan.format[MasterBusIndex] = static_cast<uint8>(AudioBusFormat::Speakers);
+    plan.ambisonicCount = 0;
     for (const AudioBusLink& link : links) {
         plan.generation[link.bus.index] = link.bus.generation;
         plan.parent[link.bus.index] = link.parent.index;
         plan.initial[link.bus.index] = link.initialParams;
+        plan.format[link.bus.index] = static_cast<uint8>(link.format);
+        plan.ambisonicCount += link.format == AudioBusFormat::Ambisonics ? 1u : 0u;
     }
 
     // 위상 정렬 순서다(자식·key 버스 먼저, Master 마지막).
@@ -612,6 +622,7 @@ void AudioMixer::ApplyRoute(VoiceSlot& slot, const AudioVoiceRoute& route,
         if (want.lowPassEnabled) {
             const float hz = ClampCounted(want.lowPassCutoffHz, MinSendFilterHz, MaxSendFilterHz,
                                           MaxSendFilterHz, clamped);
+            target->lowPassHz = hz;
             if (!target->lowPassEnabled) {
                 // 켤 때 상태를 초기화한다(UE Init). 인자는 늘 유효하다.
                 auto created = OnePoleLowPass::TryCreate(config_.sampleRate, outputs);
@@ -626,6 +637,7 @@ void AudioMixer::ApplyRoute(VoiceSlot& slot, const AudioVoiceRoute& route,
         if (want.highPassEnabled) {
             const float hz = ClampCounted(want.highPassCutoffHz, MinSendFilterHz, MaxSendFilterHz,
                                           MinSendFilterHz, clamped);
+            target->highPassHz = hz;
             if (!target->highPassEnabled) {
                 auto created = OnePoleHighPass::TryCreate(config_.sampleRate, outputs);
                 ROCKS_ASSERT(created);
@@ -667,9 +679,35 @@ bool AudioMixer::HasPreSend(const VoiceSlot& slot) const noexcept {
     return false;
 }
 
+bool AudioMixer::HasAmbisonicSend(const VoiceSlot& slot, AudioSendStage stage) const noexcept {
+    if (plans_[rtPlan_].ambisonicCount == 0) {
+        return false;
+    }
+
+    for (const SendSlot& send : slot.sends) {
+        if (send.used && send.stage == stage &&
+            (send.level.IsRamping() || send.level.Current() != 0.0f) &&
+            send.bus.index < rtBuses_.Size() &&
+            rtBuses_[send.bus.index].generation == send.bus.generation &&
+            IsAmbisonicBus(send.bus.index)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool AudioMixer::IsAmbisonicBus(uint32 index) const noexcept {
+    return plans_[rtPlan_].format[index] == static_cast<uint8>(AudioBusFormat::Ambisonics);
+}
+
+uint32 AudioMixer::BusChannelCount(uint32 index) const noexcept {
+    return IsAmbisonicBus(index) ? FoaChannelCount : OutputChannelCount();
+}
+
 void AudioMixer::MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarView* pre,
-                          uint32 offset, uint32 frames) noexcept {
-    const uint32 outputs = OutputChannelCount();
+                          const PlanarView* foaPost, const PlanarView* foaPre, uint32 offset,
+                          uint32 frames) noexcept {
     for (SendSlot& send : slot.sends) {
         if (!send.used || (!send.level.IsRamping() && send.level.Current() == 0.0f)) {
             continue;
@@ -683,17 +721,39 @@ void AudioMixer::MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarV
             continue;
         }
 
+        // 앰비소닉 버스는 FOA 인코드, 스피커 버스는 pan한 출력이다(3.55.3절).
         const bool usePre = send.stage == AudioSendStage::PreAttenuation;
-        ROCKS_ASSERT(!usePre || pre != nullptr);
-        PlanarView source = usePre ? *pre : post;
+        const bool ambisonic = IsAmbisonicBus(send.bus.index);
+        const PlanarView* chosen = ambisonic ? (usePre ? foaPre : foaPost) : (usePre ? pre : &post);
+        ROCKS_ASSERT(chosen != nullptr);
+        PlanarView source = *chosen;
         if (send.lowPassEnabled || send.highPassEnabled) {
-            const PlanarView filtered = sendScratch_.View(frames);
+            const PlanarView filtered =
+                WithChannels(sendScratch_.View(frames), source.channelCount);
             CopyView(filtered, source);
+            // 필터 채널 수는 버스 채널 수를 따른다(앰비소닉 버스로 옮겨 간 send는 다시 만든다 —
+            // 상태 초기화, UE Init과 같다).
             if (send.lowPassEnabled) {
+                if (send.lowPass.ChannelCount() != source.channelCount) {
+                    auto created =
+                        OnePoleLowPass::TryCreate(config_.sampleRate, source.channelCount);
+                    ROCKS_ASSERT(created);
+                    send.lowPass = created.Value();
+                    (void)send.lowPass.SetCutoff(send.lowPassHz, 0);
+                }
+
                 send.lowPass.Process(filtered);
             }
 
             if (send.highPassEnabled) {
+                if (send.highPass.ChannelCount() != source.channelCount) {
+                    auto created =
+                        OnePoleHighPass::TryCreate(config_.sampleRate, source.channelCount);
+                    ROCKS_ASSERT(created);
+                    send.highPass = created.Value();
+                    (void)send.highPass.SetCutoff(send.highPassHz, 0);
+                }
+
                 send.highPass.Process(filtered);
             }
 
@@ -701,7 +761,7 @@ void AudioMixer::MixSends(VoiceSlot& slot, const PlanarView& post, const PlanarV
         }
 
         const PlanarView destination = BusInput(send.bus.index);
-        for (uint32 output = 0; output < outputs; ++output) {
+        for (uint32 output = 0; output < source.channelCount; ++output) {
             GainRamp level = send.level;
             level.MixAdd(source.channels[output], destination.channels[output] + offset, frames);
         }
@@ -731,7 +791,8 @@ void AudioMixer::FreeFinishedSends(VoiceSlot& slot, bool all) noexcept {
 // --- RT 쪽: plan·버스 ---
 
 PlanarView AudioMixer::BusInput(uint32 index) noexcept {
-    return index == MasterBusIndex ? master_.View() : busInputs_[index].View();
+    return index == MasterBusIndex ? master_.View()
+                                   : WithChannels(busInputs_[index].View(), BusChannelCount(index));
 }
 
 void AudioMixer::AdoptPlan() noexcept {
@@ -776,6 +837,7 @@ void AudioMixer::AdoptPlan() noexcept {
     }
 
     counters_.activeBuses = active;
+    counters_.ambisonicBuses = plan.ambisonicCount;
     // 체인 fade를 id로 잇는다(fresh 칸은 새로 — 3.47.6절).
     AdoptPlanEffects(plan);
     AtomicStore<MemoryOrder::Release>(&adoptedPlanSerial_, serial);
@@ -885,7 +947,7 @@ void AudioMixer::ProcessBuses() noexcept {
         const float dryNow = bus.dry.Current();
         const bool dryActive = math::Abs(bus.dry.Target() - dryNow) > NegligibleBusGain ||
                                math::Abs(dryNow) > NegligibleBusGain;
-        const PlanarView dry = dryScratch_.View(frames);
+        const PlanarView dry = WithChannels(dryScratch_.View(frames), input.channelCount);
         if (dryActive) {
             CopyView(dry, input);
             bus.dry.Apply(dry);
@@ -917,7 +979,13 @@ void AudioMixer::ProcessBuses() noexcept {
         PublishBusTail(slot, plan, bus);
         if (slot != MasterBusIndex) {
             const uint32 parent = plan.parent[slot];
-            MixAdd(BusInput(parent), input, 1.0f);
+            // 앰비소닉 버스 → 스피커 부모는 회전 없는 가상 decode다(장이 청자 기준 — 3.55.3절).
+            if (IsAmbisonicBus(slot) && !IsAmbisonicBus(parent)) {
+                DecodeAmbisonicBus(input, BusInput(parent));
+            } else {
+                MixAdd(BusInput(parent), input, 1.0f);
+            }
+
             rtBuses_[parent].touched = true;
         }
     }

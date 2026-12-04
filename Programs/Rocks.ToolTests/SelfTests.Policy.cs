@@ -588,6 +588,7 @@ internal static partial class SelfTests
         RegisterCVarRegistration(suite, options);
         RegisterForeignEngineBoundary(suite, options);
         RegisterUiRenderBoundary(suite, options);
+        RegisterEditorBackendHeadless(suite, options);
         RegisterUiElementCasts(suite, options);
         RegisterUiDestructors(suite, options);
         RegisterPluginPolicy(suite, options);

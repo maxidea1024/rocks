@@ -76,6 +76,15 @@ public:
         pendingContext_ = context;
     }
 
+    // VM이 Sparks 클래스 필드의 값을 바꿨을 때(OnFieldWritten — handle은 VM Ref 값, fieldId는 그
+    // 필드의 FieldId) 부를 함수다(ScriptRuntime 10절 — runtime이 표지만 켜고 FlushFieldWrites가
+    // 통지한다). 할당하지 않고 VM을 다시 부르지 않아야 한다. null이면 버린다.
+    using FieldWriteSink = void (*)(void* context, uint64 handle, Guid fieldId) noexcept;
+    void SetFieldWriteSink(FieldWriteSink sink, void* context) noexcept {
+        writeSink_ = sink;
+        writeContext_ = context;
+    }
+
     // ---- VmHost ----
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
@@ -90,6 +99,12 @@ public:
     sparks::VmFaultKind MakeLiteral(sparks::VmHostCall& call) noexcept override;
     bool IsA(uint64 handle, uint64 type) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
+    void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
+                        uint32 field) noexcept override;
+
+    // error가 Result 함수 실패 분류(12절 EI2f1 — VM 실패·계약 위반·`Error` case 표)에 있는지다(새
+    // ErrorCode를 표에 빠뜨리지 않게 시험이 전 범위를 본다).
+    static bool KnowsErrorCode(ErrorCode error) noexcept;
 
     // 지금까지 묶은 수다. 실패한 모듈 추가가 그 모듈의 묶음을 되돌린다(TruncateBindings).
     usize BindingCount() const noexcept {
@@ -98,6 +113,20 @@ public:
 
     // 묶음 표를 count개로 줄인다(그 뒤에 묶은 것을 버린다 — ScriptRuntime::AddModule 실패).
     void TruncateBindings(usize count) noexcept;
+
+    // module의 Sparks 클래스 TypeId를 아는 클래스로 더한다(링크 전 — 타입 참조가 아직 등록되지 않은
+    // Sparks 클래스를 가리켜도 묶는다, 10절). 할당 실패는 OutOfMemory.
+    Result<void> AddScriptClasses(const sparks::BytecodeModule& module) noexcept;
+
+    // 아는 Sparks 클래스 수와 그 표를 count개로 줄이기(AddModule 실패의 되돌림)다.
+    usize ScriptClassCount() const noexcept {
+        return scriptClasses_.Size();
+    }
+
+    void TruncateScriptClasses(usize count) noexcept;
+
+    // id가 이 runtime이 더한 모듈의 Sparks 클래스 TypeId인지다(등록 전 대상도 받는다 — 10절).
+    bool IsScriptClass(Guid id) const noexcept;
 
 private:
     // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
@@ -133,8 +162,38 @@ private:
     // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
+    // Scalar 값 하나의 최대 slot 수다(`Soft<T>?` — 있음·AssetLo·AssetHi, 12절 EI2f3).
+    static constexpr usize MaxValueSlots = 3;
+
+    // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
+    // EI2f3)이다. 필드·인자·반환(EI2f3), 로드 요청 StartLoad(EI4), Asset 리터럴·Assets.Find(EI5)가
+    // 모두 이 한 쌍을 쓴다.
+    static void AssetSlots(const Guid& asset, uint64& lo, uint64& hi) noexcept {
+        lo = asset.low;
+        hi = asset.high;
+    }
+
+    static Guid AssetOfSlots(uint64 lo, uint64 hi) noexcept {
+        return Guid{hi, lo};
+    }
+
+    // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
+    // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
+    // 값이면 원인 로그 뒤 거짓이다.
+    bool ScalarsOf(const ValueType& type, const FieldValue& value,
+                   uint64 (&slots)[MaxValueSlots]) noexcept;
+    // VM slot들(SlotsOf(type.kind)개)을 type의 FieldValue로 옮긴다. VM이 만들 수 없는 값(없는
+    // enum case, 있음 표지가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
+    bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+    // Result 반환의 결과를 창에 쓴다(12절 EI2f1 — code 0 성공(value가 값, null이면 0 값), 아니면
+    // `Error` case + 1).
+    sparks::VmFaultKind WriteOutcome(sparks::VmHostCall& call, const ValueType& type, uint64 code,
+                                     const FieldValue* value) noexcept;
+    // 엔진 함수의 실패 코드를 Sparks `Error` case + 1로 바꾼다(같은 이름이 없으면 InvalidArgument와
+    // 원인 경고).
+    uint64 ErrorCaseCode(const Binding& binding, ErrorCode error) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
@@ -148,7 +207,11 @@ private:
     ObjectHandle context_{};
     PendingDestroyQuery pendingQuery_ = nullptr;
     void* pendingContext_ = nullptr;
+    FieldWriteSink writeSink_ = nullptr;
+    void* writeContext_ = nullptr;
     Array<Binding> bindings_;
+    // 이 runtime이 더한 모듈의 Sparks 클래스 TypeId(타입 참조 묶기 — 10절).
+    Array<Guid> scriptClasses_;
 };
 
 } // namespace rocks

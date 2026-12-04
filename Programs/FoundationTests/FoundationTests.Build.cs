@@ -4,12 +4,21 @@ using Rocks.Build.Rules;
 /// <summary>
 /// Rule that bundles engine module tests into one executable. Builds each module's Tests/ folder, the test runner (this folder's
 /// Private/) and the test support code (Core/Source/Developer/TestSupport) together.
-/// To add tests of a new module, put the module name in the list of its layer (RuntimeTestModules, ObjectTestModules or EngineTestModules).
+/// To add tests of a new module, put the module name in the list of its layer (RuntimeTestModules, ObjectTestModules, EngineTestModules or
+/// EditorTestModules).
 /// </summary>
 public abstract class TestsModule : ModuleRules
 {
-    /// <summary>Layer included by a test executable. A higher layer includes all tests of the lower layers.</summary>
-    protected enum TestLayer { Core, Foundation, Engine }
+    /// <summary>
+    /// Layer included by a test executable. A higher layer includes all tests of the lower layers, except Editor: the EditorTests runner
+    /// (a CompileWithEditor program, Docs/Design/RocksStrata section 6.4) builds the Core layer tests (the runner's Main calls their
+    /// negative controls and process probes) and the Editor group module tests on the Foundation dependencies, not the Object or Engine
+    /// layer tests.
+    /// </summary>
+    protected enum TestLayer { Core, Foundation, Engine, Editor }
+
+    // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
+    private static readonly string[] EditorTestModules = ["EditorBackend"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];
@@ -140,6 +149,7 @@ public abstract class TestsModule : ModuleRules
         // The atlas cook test opens and saves editor packages with the AssetDatabase test scenes (Tests headers) and cooks the atlas with
         // the texture processor (CurveAssets 4.3, AssetSystem 12.14 A5j2c); the hook tests register the Texture hooks under the atlas hooks.
         ["CurveAtlasTools"] = ["AssetTestFixtures", "AssetDatabase", "AssetCooker", "TargetProfiles", "TextureTools", "CoreTypeBindings", "Curves"],
+        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         ["Renderer"] = ["ConfigTestFixtures"],
@@ -257,10 +267,16 @@ public abstract class TestsModule : ModuleRules
     {
         const string support = "Core/Source/Developer/TestSupport";
         bool objects = Layer != TestLayer.Core;
+        bool editor = Layer == TestLayer.Editor;
         var directories = new List<string> { "Programs/FoundationTests/Private" };
         directories.AddRange(RuntimeTestModules.Select(module => $"Core/Source/Runtime/{module}/Tests"));
         directories.AddRange(DeveloperTestModules.Select(module => $"Core/Source/Developer/{module}/Tests"));
-        if (objects)
+        if (editor)
+        {
+            directories.AddRange(EditorTestModules.Select(module => $"Engine/Source/Editor/{module}/Tests"));
+        }
+
+        if (objects && !editor)
         {
             directories.AddRange(ObjectTestModules.Select(module => $"Core/Source/Runtime/{module}/Tests"));
         }
@@ -306,6 +322,7 @@ public abstract class TestsModule : ModuleRules
         {
             TestLayer.Core => ["Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules],
             TestLayer.Foundation => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules],
+            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules],
             _ => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules,
                 .. EngineTestDependencies, .. (PluginTests ? PluginTestModules.Select(PluginModuleName).ToArray() : Array.Empty<string>())]
         };
@@ -319,7 +336,7 @@ public abstract class TestsModule : ModuleRules
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
-            TestLayer.Foundation => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures"],
+            TestLayer.Foundation or TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
                 "InputActionsTestFixtures", "CurveAssetsTestFixtures"]
         };
@@ -337,8 +354,10 @@ public abstract class TestsModule : ModuleRules
             PrivateIncludeDirectories = [context.PathInRoot("Core/Source/Runtime"), context.PathInRoot($"{support}/Public"),
                 .. (Layer == TestLayer.Engine ? [context.PathInRoot("Engine/Source/Runtime"), context.PathInRoot("Engine/Source/Developer")]
                     : Array.Empty<string>()),
+                .. (editor ? [context.PathInRoot("Engine/Source/Editor")] : Array.Empty<string>()),
                 .. (PluginTests ? PluginTestModules.Select(module => context.PathInRoot(PluginSourceDirectory(module))).ToArray() : Array.Empty<string>())],
-            PrivateDefines = ["ROCKS_TESTING=1"],
+            // ROCKS_TEST_EDITOR_RUNNER: whether this runner is the CompileWithEditor EditorTests (BuildInfo tests check the editor macro against it).
+            PrivateDefines = ["ROCKS_TESTING=1", editor ? "ROCKS_TEST_EDITOR_RUNNER=1" : "ROCKS_TEST_EDITOR_RUNNER=0"],
             // Third-party libraries the engine runner's adapter tests include directly (Docs/Design/BuildTargets section 3.5 BS3a).
             PrivateDependencies = Layer != TestLayer.Engine ? [] :
                 Modular ? EngineThirdPartyHeaders.Except(GlobalStateThirdPartyHeaders).ToArray() : EngineThirdPartyHeaders,
@@ -371,6 +390,14 @@ public sealed class EngineTests : TestsModule
     protected override TestLayer Layer => TestLayer.Engine;
 
     protected override string ExecutableName => "EngineTests";
+}
+
+// Editor module test runner (Docs/Design/RocksStrata section 6.4, ST1b): only the Editor group module tests, without a window or device.
+public sealed class EditorTests : TestsModule
+{
+    protected override TestLayer Layer => TestLayer.Editor;
+
+    protected override string ExecutableName => "EditorTests";
 }
 
 // Engine layer runner of the Modular engine test target (EngineModular): the EngineTests sources, engine plugin tests included (Docs/Design/BuildTargets

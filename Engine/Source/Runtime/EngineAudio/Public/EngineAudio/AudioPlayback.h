@@ -7,6 +7,7 @@
 #include <Core/Optional.h>
 #include <EngineAudio/AudioBeatClock.h>
 #include <AudioAssets/MixBusData.h>
+#include <AudioAssets/SignalBus/SignalBusData.h>
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
@@ -110,6 +111,15 @@ struct PlayBusSend {
     float level = 1.0f;
 };
 
+// 재생 단위 신호 버스 send다(UE SetAudioBusSendPreEffect·PostEffect·PostAttenuation — 3.54.4절):
+// 사운드에 같은 대상·지점 send가 있으면 level만 바꾸고, 없으면 Constant·필터 없음으로 덧붙인다.
+// level은 [0, 1]로 자른다.
+struct PlaySignalBusSend {
+    SignalBusTarget bus;
+    audio::AudioSignalStage stage = audio::AudioSignalStage::PostEffect;
+    float level = 1.0f;
+};
+
 // 스트림 재생의 시작 청크가 아직 없을 때의 정책이다(3.12.4·3.46.11절).
 enum class PlayNotReadyPolicy : uint8 {
     // 시작 수위를 채울 때까지 기다렸다가 시작한다(기본 — 기다린 frame은 streamStartDelayFrames).
@@ -175,6 +185,9 @@ struct PlayOptions {
     // 음수·비유한은 InvalidArgument, 수 초과는 CapacityExceeded다.
     uint32 busSendCount = 0;
     PlayBusSend busSends[audio::MaxVoiceSends];
+    // 재생 단위 신호 버스 send(3.54.4절)다.
+    uint32 signalBusSendCount = 0;
+    PlaySignalBusSend signalBusSends[MaxSoundSignalBusSends];
     // 시작 청크가 아직 없을 때의 정책이다(스트림 재생만 — 3.46.11절). FailIfNotReady는 수락 때만
     // 보고, 가상화 실현·재시작은 StartWhenReady처럼 기다린다.
     PlayNotReadyPolicy notReady = PlayNotReadyPolicy::StartWhenReady;

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Collision/BodyMaterial.h>
 #include <Collision/CollisionTypes.h>
 #include <Meta/Annotations.h>
 #include <Object/ModuleRegistration.h>
@@ -103,6 +104,19 @@ struct CollisionNameRedirect {
     ROCKS_PROPERTY() String newName;
 };
 
+// 물리 표면 종류 이름 한 칸이다(UE FPhysicalSurfaceName — PhysicsSettings.h:361 PhysicalSurfaces,
+// PhysicsModule 7.1.32절 PH7b3). type은 1–62(0 = Default는 고정 이름이라 적지 않는다).
+ROCKS_STRUCT()
+struct PhysicalSurfaceName {
+    ROCKS_GENERATED_BODY()
+
+    explicit PhysicalSurfaceName(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    ROCKS_PROPERTY() uint8 type = 0;
+    ROCKS_PROPERTY() String name;
+};
+
 // 충돌 profile 설정 섹션이다(branch Engine, 섹션 Collision). 등록은 Collision 모듈 진입점의
 // RegisterSettings가 한다.
 ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Collision"))
@@ -111,7 +125,7 @@ struct CollisionSettings {
 
     explicit CollisionSettings(Allocator& allocator) noexcept
         : profiles(allocator), channels(allocator), profileEdits(allocator),
-          profileRedirects(allocator), channelRedirects(allocator) {
+          profileRedirects(allocator), channelRedirects(allocator), physicalSurfaces(allocator) {
     }
 
     ROCKS_PROPERTY() Array<CollisionProfileSetup> profiles;
@@ -119,7 +133,29 @@ struct CollisionSettings {
     ROCKS_PROPERTY() Array<CollisionProfileEdit> profileEdits;
     ROCKS_PROPERTY() Array<CollisionNameRedirect> profileRedirects;
     ROCKS_PROPERTY() Array<CollisionNameRedirect> channelRedirects;
+    // 물리 표면 종류 이름 표다(UE UPhysicsSettings::PhysicalSurfaces — 재질 에셋 surfaceType과 hit
+    // surfaceType의 이름, PhysicsModule 7.1.32절 PH7b3). 재질 에셋·World가 Physics에 기대지 않도록
+    // Collision에 둔다. World가 설정을 읽을 때 ValidatePhysicalSurfaces로 검사하고 Warning을
+    // 남긴다.
+    ROCKS_PROPERTY() Array<PhysicalSurfaceName> physicalSurfaces;
 };
+
+// 표면 종류 0의 이름이다(UE SurfaceType_Default — 번호는 DefaultPhysicalSurface, 상한은
+// MaxPhysicalSurface — BodyMaterial.h).
+inline constexpr const char* DefaultPhysicalSurfaceName = "Default";
+
+// 표면 종류 type의 이름이다(PhysicsModule 7.1.32절 PH7b3 — 0은 "Default", 표에 없으면 빈 이름 —
+// 같은 번호가 여럿이면 첫 칸). 뷰는 settings가 사는 동안 유효하다.
+//
+// 사용 예:
+//   StringView name = PhysicalSurfaceNameOf(settings, hit.surfaceType);   // "Ice"
+ROCKS_COLLISION_API StringView PhysicalSurfaceNameOf(const CollisionSettings& settings,
+                                                     uint8 type) noexcept;
+
+// 표면 이름 표를 검사한다. badIndex가 있으면 처음 틀린 칸 번호를 쓴다. 오류: 번호 0 또는 62
+// 초과·같은 번호 둘·빈 이름(InvalidArgument — UE는 편집기가 막는다).
+ROCKS_COLLISION_API Result<void> ValidatePhysicalSurfaces(const CollisionSettings& settings,
+                                                          usize* badIndex = nullptr) noexcept;
 
 // Collision 모듈의 리플렉션 타입(채널·응답·충돌 켬 enum, 설정 struct, BodySettings)을 등록한다(생성
 // 집계 함수 generated::Collision::RegisterModuleTypes — 의존 모듈 타입도 함께). 이 모듈에 의존하는

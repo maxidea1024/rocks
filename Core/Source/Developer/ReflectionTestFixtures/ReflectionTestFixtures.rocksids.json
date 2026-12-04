@@ -3954,6 +3954,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ResultTarget::hits",
+      "id": "58c53750e5ab40ed9bab3d0e90a199c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::SceneFixture::relative",
       "id": "3df48c7fcbdc4a1ab6cd18440b28898b",
       "aliases": [],
@@ -3963,6 +3970,20 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ScoreKeeper::score",
       "id": "a43985974c0c40b2a6e50716914df1ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::SoftTarget::asset",
+      "id": "6c2fccf4d3854a28872a8cb2cddc59c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::SoftTarget::calls",
+      "id": "e44c59ac21a94b86a1c442c32f01cc41",
       "aliases": [],
       "retired": false
     },
@@ -4878,6 +4899,48 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Check",
+      "id": "fdb77d6de6b94ef1b1c08a2aa45876c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Describe",
+      "id": "7285f9d1ed3e4500be6bad014fed99af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Half",
+      "id": "5e7ba0089c444cb0a1d2f5900ac74d13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Mode",
+      "id": "3111dd54e4ca4f7ba95517c95135bbd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Scale",
+      "id": "86e8e1856dfb4f2db2176285ee75d668",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ResultTarget::Touch",
+      "id": "975cb4c42a02498689648fc5d32046ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScoreKeeper::Score",
       "id": "b53e597f6c9248b6a772d9a714eb78cb",
       "aliases": [],
@@ -4887,6 +4950,34 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScoreKeeperChild::Spend",
       "id": "1c84f6488256487287e49f8345077b79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Exact",
+      "id": "cb9e234647044fec8ff3d60e0ca0edfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Holds",
+      "id": "a5c2a8d5ed8c4285a1b1133b4d6179e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Lookup",
+      "id": "4e302795cdaf48538d4986b5bf6880bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Same",
+      "id": "99abca6a083e402b81ef5393e5f7920e",
       "aliases": [],
       "retired": false
     },
@@ -6357,6 +6448,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ResultTarget",
+      "id": "bff5416d979045bd966850ab26514042",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::SceneFixture",
       "id": "8b12e84f72fd456ab92aecdf51a66685",
       "aliases": [],
@@ -6380,6 +6478,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ShortOffset",
       "id": "75dc400fb368452cb61b0544c12b7a2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::SoftTarget",
+      "id": "e0f881ae145f4fe1acfab84dc0a1b37e",
       "aliases": [],
       "retired": false
     },

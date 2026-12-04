@@ -122,6 +122,7 @@ uint32 ModulationSystem::Acquire(const ControlModulatorRef& modulator) noexcept 
     } else if (modulator->kind == ControlModulatorKind::EnvelopeFollower) {
         // 버스 값이 오기 전은 0(invert면 1)이다(UE SoundModulationEnvelopeFollower.cpp:66–69).
         entry.value = modulator->follower.invert ? 1.0f : 0.0f;
+        entry.follower = AcquireFollower(*modulator);
     }
 
     uint32 children[MaxEntryChildren] = {};
@@ -147,6 +148,13 @@ void ModulationSystem::ReplaceData(uint32 index, const ControlModulatorRef& modu
     uint32 oldChildren[MaxEntryChildren] = {};
     for (uint32 child = 0; child < oldCount; ++child) {
         oldChildren[child] = entry.children[child];
+    }
+
+    // envelope follower는 설정이 바뀌면 믹서 칸을 새로 잡는다.
+    if (modulator->kind == ControlModulatorKind::EnvelopeFollower) {
+        const uint32 renewed = AcquireFollower(*modulator);
+        ReleaseFollower(entry.follower);
+        entry.follower = renewed;
     }
 
     const bool loopingChanged = modulator->kind == ControlModulatorKind::Lfo &&
@@ -185,6 +193,7 @@ void ModulationSystem::Release(uint32 index) noexcept {
         children[child] = entry.children[child];
     }
 
+    ReleaseFollower(entry.follower);
     entries_[index] = Entry{};
     --liveEntries_;
     // 가득에서 충분히 벗어난 뒤에만 다시 경고한다(가득·여유를 오가며 묶음마다 반복하지 않게).
@@ -709,6 +718,15 @@ void ModulationSystem::Update(uint64 mixFrame) noexcept {
             entry.value = audio::StepControlLfo(entry.data->lfo, entry.lfo, seconds);
         } else if (entry.data->kind == ControlModulatorKind::AdEnvelope) {
             entry.value = audio::StepControlAd(entry.data->ad, entry.ad, seconds);
+        } else if (entry.data->kind == ControlModulatorKind::EnvelopeFollower) {
+            // 믹서가 블록 끝에 게시한 peak(채널 최댓값)를 [0, 1]로 자르고 invert한다(UE EF
+            // 187–193).
+            float follower = 0.0f;
+            if (entry.follower != InvalidModulatorEntry && followerHooks_.value != nullptr) {
+                follower = ClampUnit(followerHooks_.value(followerHooks_.context, entry.follower));
+            }
+
+            entry.value = entry.data->follower.invert ? 1.0f - follower : follower;
         }
 
         changed = changed || before != entry.value;
@@ -840,6 +858,20 @@ void ModulationSystem::TakeMixEnded(Array<ModulationMixEnded>& out) noexcept {
     }
 
     ended_.Clear();
+}
+
+uint32 ModulationSystem::AcquireFollower(const ControlModulatorData& data) noexcept {
+    if (followerHooks_.acquire == nullptr || !data.follower.bus.IsValid()) {
+        return InvalidModulatorEntry;
+    }
+
+    return followerHooks_.acquire(followerHooks_.context, data.follower);
+}
+
+void ModulationSystem::ReleaseFollower(uint32 slot) noexcept {
+    if (slot != InvalidModulatorEntry && followerHooks_.release != nullptr) {
+        followerHooks_.release(followerHooks_.context, slot);
+    }
 }
 
 uint32 ModulationSystem::LiveModulators() const noexcept {

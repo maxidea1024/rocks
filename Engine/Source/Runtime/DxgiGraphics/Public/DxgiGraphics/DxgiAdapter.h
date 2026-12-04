@@ -16,12 +16,12 @@ namespace rocks::graphics::dxgi {
 //
 // 사용 예:
 //   limits.bufferBytes = dxgi::GuaranteedResourceBytes(adapterDesc.DedicatedVideoMemory);
-uint64 GuaranteedResourceBytes(uint64 dedicatedVideoMemory) noexcept;
+ROCKS_DXGIGRAPHICS_API uint64 GuaranteedResourceBytes(uint64 dedicatedVideoMemory) noexcept;
 
 // adapter에 연결된 디스플레이 가운데 HDR10(ST.2084·BT.2020) 색 공간으로 출력 중인 것이 있는지다
 // (IDXGIOutput6::GetDesc1, UE WindowsD3D12Device.cpp:573–602·WindowsD3D11Device.cpp:453과 같은
 // 판정). adapter가 null이거나 출력이 없으면 거짓이다. Windows 빌드에만 있다.
-bool AdapterHasHdrOutput(IDXGIAdapter* adapter) noexcept;
+ROCKS_DXGIGRAPHICS_API bool AdapterHasHdrOutput(IDXGIAdapter* adapter) noexcept;
 
 // adapter의 설명 이름(DXGI_ADAPTER_DESC1::Description, UTF-16)을 UTF-8로 바꿔 name에 담는다. 장치
 // 정보(DeviceInfo::adapterName)와 로그에 쓴다. Windows 빌드에만 있다.
@@ -31,6 +31,7 @@ bool AdapterHasHdrOutput(IDXGIAdapter* adapter) noexcept;
 // 사용 예:
 //   auto named = dxgi::AssignAdapterName(adapter.Get(), adapterName_);
 //   (void)named; // 이름은 진단용이라 실패해도 장치 생성은 계속한다
-Result<void> AssignAdapterName(IDXGIAdapter1* adapter, String& name) noexcept;
+ROCKS_DXGIGRAPHICS_API Result<void> AssignAdapterName(IDXGIAdapter1* adapter,
+                                                      String& name) noexcept;
 
 } // namespace rocks::graphics::dxgi

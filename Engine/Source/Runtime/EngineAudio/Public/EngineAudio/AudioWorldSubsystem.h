@@ -83,6 +83,9 @@ public:
                               uint32 rampFrames = audio::DefaultParamRampFrames) noexcept;
     // 이 World 재생의 버스 send다(AudioEngineSubsystem::SetBusSend — 3.45.9절).
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
+    // 이 World 재생의 신호 버스 send다(AudioEngineSubsystem::SetSignalBusSend — 3.54.4절).
+    Result<void> SetSignalBusSend(PlaybackHandle handle, audio::AudioSignalStage stage,
+                                  const SignalBusTarget& bus, float level) noexcept;
     // 이 World 재생의 모듈레이션 routing이다(AudioEngineSubsystem::SetModulationRouting 등
     // — 3.53.4절).
     Result<void> SetModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,

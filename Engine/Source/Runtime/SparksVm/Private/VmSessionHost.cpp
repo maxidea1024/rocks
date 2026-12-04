@@ -219,7 +219,8 @@ Result<uint32> VmSession::AttachInstance(uint64 handle, const VmLinkedModule& mo
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto created = NewInstance(handle, module, classIndex);
+    // 엔진 instance hook이 생성 중 객체(아직 살아 있지 않다)에 붙이므로 생존을 보지 않는다.
+    auto created = NewInstance(handle, module, classIndex, false);
     if (!created || initial == nullptr) {
         return created;
     }
@@ -287,6 +288,12 @@ bool VmSession::FieldLocation(const VmLinkedModule& module, uint32 classIndex, u
     out.slots = slot.slots;
     out.at = start[slot.bank] + slot.offset;
     return true;
+}
+
+bool VmSession::InstanceBufferFits(uint32 instance, uint32 at,
+                                   const VmBuffer* incoming) const noexcept {
+    return instance < instances_.Size() && instances_[instance].attached &&
+           FitsInstanceMemory(instance, at, incoming);
 }
 
 VmInstanceStorage VmSession::InstanceStorage(uint32 instance) noexcept {

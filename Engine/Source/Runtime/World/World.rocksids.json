@@ -640,8 +640,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::HitResult::physicalMaterial",
+      "id": "cf18ba685b524393b22583a20cb5d426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HitResult::startPenetrating",
       "id": "0f4817f5514b4ba78b5e00cc7f562ec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::HitResult::surfaceType",
+      "id": "b728f7ac4ada4fb5b685bf5d09b41a05",
       "aliases": [],
       "retired": false
     },
@@ -2014,6 +2028,13 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::renderInMainPass_",
       "id": "d0d1991ca5da4ff7aefd9c1bbd5a01a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::returnMaterialOnMove_",
+      "id": "22ae0523fd41464081312d8a2340c6d4",
       "aliases": [],
       "retired": false
     },

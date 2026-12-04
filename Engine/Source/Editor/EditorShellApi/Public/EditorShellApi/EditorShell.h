@@ -1,0 +1,54 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Module/ModuleImplementation.h>
+#include <GraphicsTypes/GraphicsBackend.h>
+
+namespace rocks {
+
+class ModuleLoader;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+// 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
+// 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
+// hideSplash로 닫는다.
+struct EditorShellArgs {
+    Allocator* allocator = nullptr;
+    ModuleLoader* modules = nullptr;
+    // 창을 띄우지 않고(WARP 장치) 셸을 조립·검사한 뒤 끝낸다(16.6절).
+    bool selfTest = false;
+    // 셸 화면을 오프스크린으로 캡처해 사람 확인 그림을 쓴다(16.6절 — 통과 기준이 아니다).
+    bool snapshot = false;
+    // 창마다 단계별 프레임 시간을 로그로 남긴다(UI 툴킷 19.5절).
+    bool frameStats = false;
+    // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부
+    // (graphics::GraphicsBackendRegistry — 모듈 로더 서비스)에 장치 생성 함수가 있다(16.12절).
+    graphics::Backend graphicsBackend = graphics::Backend::D3D11;
+    bool (*canHideSplash)(void* splash) noexcept = nullptr;
+    void (*hideSplash)(void* splash) noexcept = nullptr;
+    void* splash = nullptr;
+};
+
+// Rocks Strata 셸의 공개 interface다(Docs/Design/RocksStrata 16.2절 — UE IMainFrameModule 대응). 셸
+// 모듈 EditorFramework의 수명 객체가 구현한다. 호스트는 그 모듈을 DynamicModules로 두어 헤더를 볼
+// 수 없으므로 이 interface와 로더의 Find<EditorShell>(ModuleName)으로 셸을 부른다.
+//
+// 사용 예(호스트):
+//   ModuleLoadReport loaded = modules.Load(EditorShell::ModuleName);
+//   EditorShell* shell = modules.Find<EditorShell>(EditorShell::ModuleName);
+//   const int32 code = shell ? shell->RunShell(args) : 1;
+class EditorShell : public ModuleImplementation {
+public:
+    // 이 interface를 구현하는 모듈의 이름이다(빌드의 모듈 이름과 같다).
+    static constexpr const char* ModuleName = "EditorFramework";
+
+    // 셸을 조립하고 주 창이 닫힐 때까지 주 루프를 돈다(self-test는 검사 뒤 끝난다). 종료 코드다(0
+    // 정상). 호스트는 셰이더 등록을 닫은 뒤(16.5절 5) 부른다.
+    virtual int32 RunShell(const EditorShellArgs& args) noexcept = 0;
+};
+
+} // namespace rocks::editor
