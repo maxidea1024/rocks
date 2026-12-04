@@ -13,7 +13,7 @@
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/ParameterKey.generated.h>
 
 // 인스턴스 override 변환이다(Docs/Design/UnrealExchange 8.7절 14번 UX4b1b3b1 3–5).
@@ -251,7 +251,7 @@ struct SiteCollector {
                     continue;
                 }
 
-                auto reader = material::NodePropertyReader::Open(
+                auto reader = nodegraph::NodePropertyReader::Open(
                     allocator, node.properties.bytes.View(), definition->propertiesSchema());
                 if (!reader) {
                     if (reader.Error() == ErrorCode::OutOfMemory) {
@@ -310,7 +310,7 @@ struct SiteCollector {
         return Result<void>::Success();
     }
 
-    Result<void> VisitCall(material::NodePropertyReader& reader, Guid callNode,
+    Result<void> VisitCall(nodegraph::NodePropertyReader& reader, Guid callNode,
                            Array<Guid>& path) noexcept {
         auto reference = reader.OpenStruct(
             MaterialFunctionField, GeneratedType<material::MaterialAssetReference>::Schema());
