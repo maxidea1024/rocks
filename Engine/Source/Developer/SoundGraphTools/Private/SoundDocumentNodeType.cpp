@@ -16,6 +16,7 @@ constexpr StringView CategoryGenerators = "Generators";
 constexpr StringView CategoryTriggers = "Triggers";
 constexpr StringView CategoryValues = "Values";
 constexpr StringView CategoryFilters = "Filters";
+constexpr StringView CategorySpatial = "Spatialization";
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -25,6 +26,12 @@ constexpr SoundNodeSettings DocumentSettings(int32 first, int32 second) noexcept
     SoundNodeSettings settings;
     settings.ints[0] = first;
     settings.ints[1] = second;
+    return settings;
+}
+
+constexpr SoundNodeSettings DocumentSettings3(int32 first, int32 second, int32 third) noexcept {
+    SoundNodeSettings settings = DocumentSettings(first, second);
+    settings.ints[2] = third;
     return settings;
 }
 
@@ -92,7 +99,7 @@ constexpr SoundDocumentNodeType PlayerType(StringView type, audio::ChannelLayout
 
 constexpr SoundNodeSettings NoSettings{};
 
-// 자동 변환 12쌍이다(UE TAutoConverterNode — bool·int32·float와 Time 사이).
+// 자동 변환 14쌍이다(UE TAutoConverterNode — bool·int32·float와 Time 사이, Float ↔ Audio).
 constexpr SoundDocumentNodeType ConvertTypes[] = {
     ConvertType("Sound.Convert.FloatToInt", SoundPinType::Float, SoundPinType::Int, "Float To Int"),
     ConvertType("Sound.Convert.FloatToBool", SoundPinType::Float, SoundPinType::Bool,
@@ -110,6 +117,10 @@ constexpr SoundDocumentNodeType ConvertTypes[] = {
                 "Time To Float"),
     ConvertType("Sound.Convert.TimeToInt", SoundPinType::Time, SoundPinType::Int, "Time To Int"),
     ConvertType("Sound.Convert.TimeToBool", SoundPinType::Time, SoundPinType::Bool, "Time To Bool"),
+    ConvertType("Sound.Convert.FloatToAudio", SoundPinType::Float, SoundPinType::Audio,
+                "Float To Audio"),
+    ConvertType("Sound.Convert.AudioToFloat", SoundPinType::Audio, SoundPinType::Float,
+                "Audio To Float"),
 };
 
 constexpr SoundDocumentNodeType DocumentTypes[] = {
@@ -418,6 +429,162 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 CategoryValues),
     RuntimeType("Sound.SampleAndHold", "Sound.SampleAndHold", DocumentSettings(0, 0),
                 "Sample And Hold", CategoryFilters),
+    // f5b 수학·혼합(UE 등록 변형 그대로 — 3.57.24절, f2에 있는 Add·Multiply Audio·Float와 Gain
+    // 제외)
+    RuntimeType("Sound.Add.Int", "Sound.Math",
+                DocumentSettings3(0, static_cast<int32>(SoundPinType::Int),
+                                  static_cast<int32>(SoundPinType::Int)),
+                "Add (Int)", CategoryMath),
+    RuntimeType("Sound.Add.Time", "Sound.Math",
+                DocumentSettings3(0, static_cast<int32>(SoundPinType::Time),
+                                  static_cast<int32>(SoundPinType::Time)),
+                "Add (Time)", CategoryMath),
+    RuntimeType("Sound.Add.AudioFloat", "Sound.Math",
+                DocumentSettings3(0, static_cast<int32>(SoundPinType::Audio),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Add (Float to Audio)", CategoryMath),
+    RuntimeType("Sound.Subtract.Float", "Sound.Math",
+                DocumentSettings3(1, static_cast<int32>(SoundPinType::Float),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Subtract (Float)", CategoryMath),
+    RuntimeType("Sound.Subtract.Int", "Sound.Math",
+                DocumentSettings3(1, static_cast<int32>(SoundPinType::Int),
+                                  static_cast<int32>(SoundPinType::Int)),
+                "Subtract (Int)", CategoryMath),
+    RuntimeType("Sound.Subtract.Time", "Sound.Math",
+                DocumentSettings3(1, static_cast<int32>(SoundPinType::Time),
+                                  static_cast<int32>(SoundPinType::Time)),
+                "Subtract (Time)", CategoryMath),
+    RuntimeType("Sound.Subtract.Audio", "Sound.Math",
+                DocumentSettings3(1, static_cast<int32>(SoundPinType::Audio),
+                                  static_cast<int32>(SoundPinType::Audio)),
+                "Subtract (Audio)", CategoryMath),
+    RuntimeType("Sound.Multiply.Int", "Sound.Math",
+                DocumentSettings3(2, static_cast<int32>(SoundPinType::Int),
+                                  static_cast<int32>(SoundPinType::Int)),
+                "Multiply (Int)", CategoryMath),
+    RuntimeType("Sound.Multiply.TimeFloat", "Sound.Math",
+                DocumentSettings3(2, static_cast<int32>(SoundPinType::Time),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Multiply (Time by Float)", CategoryMath),
+    RuntimeType("Sound.Divide.Float", "Sound.Math",
+                DocumentSettings3(3, static_cast<int32>(SoundPinType::Float),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Divide (Float)", CategoryMath),
+    RuntimeType("Sound.Divide.Int", "Sound.Math",
+                DocumentSettings3(3, static_cast<int32>(SoundPinType::Int),
+                                  static_cast<int32>(SoundPinType::Int)),
+                "Divide (Int)", CategoryMath),
+    RuntimeType("Sound.Divide.TimeFloat", "Sound.Math",
+                DocumentSettings3(3, static_cast<int32>(SoundPinType::Time),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Divide (Time by Float)", CategoryMath),
+    RuntimeType("Sound.Modulo.Int", "Sound.Math",
+                DocumentSettings3(4, static_cast<int32>(SoundPinType::Int),
+                                  static_cast<int32>(SoundPinType::Int)),
+                "Modulo (Int)", CategoryMath),
+    RuntimeType("Sound.Power.Float", "Sound.Math",
+                DocumentSettings3(5, static_cast<int32>(SoundPinType::Float),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Power (Float)", CategoryMath),
+    RuntimeType("Sound.Log.Float", "Sound.Math",
+                DocumentSettings3(6, static_cast<int32>(SoundPinType::Float),
+                                  static_cast<int32>(SoundPinType::Float)),
+                "Log (Float)", CategoryMath),
+    RuntimeType("Sound.Abs.Int", "Sound.Abs",
+                DocumentSettings(static_cast<int32>(SoundPinType::Int), 0), "Abs (Int)",
+                CategoryMath),
+    RuntimeType("Sound.Abs.Float", "Sound.Abs",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0), "Abs (Float)",
+                CategoryMath),
+    RuntimeType("Sound.Abs.Time", "Sound.Abs",
+                DocumentSettings(static_cast<int32>(SoundPinType::Time), 0), "Abs (Time)",
+                CategoryMath),
+    RuntimeType("Sound.Abs.Audio", "Sound.Abs",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0), "Abs (Audio)",
+                CategoryMath),
+    RuntimeType("Sound.Min.Int", "Sound.Min",
+                DocumentSettings(static_cast<int32>(SoundPinType::Int), 0), "Min (Int)",
+                CategoryMath),
+    RuntimeType("Sound.Min.Float", "Sound.Min",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0), "Min (Float)",
+                CategoryMath),
+    RuntimeType("Sound.Min.Audio", "Sound.Min",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0), "Min (Audio)",
+                CategoryMath),
+    RuntimeType("Sound.Max.Int", "Sound.Max",
+                DocumentSettings(static_cast<int32>(SoundPinType::Int), 0), "Max (Int)",
+                CategoryMath),
+    RuntimeType("Sound.Max.Float", "Sound.Max",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0), "Max (Float)",
+                CategoryMath),
+    RuntimeType("Sound.Max.Audio", "Sound.Max",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0), "Max (Audio)",
+                CategoryMath),
+    RuntimeType("Sound.Clamp.Int", "Sound.Clamp",
+                DocumentSettings(static_cast<int32>(SoundPinType::Int), 0), "Clamp (Int)",
+                CategoryMath),
+    RuntimeType("Sound.Clamp.Float", "Sound.Clamp",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0), "Clamp (Float)",
+                CategoryMath),
+    RuntimeType("Sound.Clamp.Audio", "Sound.Clamp",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0), "Clamp (Audio)",
+                CategoryMath),
+    RuntimeType("Sound.MapRange.Int", "Sound.MapRange",
+                DocumentSettings(static_cast<int32>(SoundPinType::Int), 0), "Map Range (Int)",
+                CategoryMath),
+    RuntimeType("Sound.MapRange.Float", "Sound.MapRange",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0), "Map Range (Float)",
+                CategoryMath),
+    RuntimeType("Sound.MapRange.Audio", "Sound.MapRange",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0), "Map Range (Audio)",
+                CategoryMath),
+    RuntimeType("Sound.Crossfade.Float2", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 2),
+                "Crossfade (Float, 2)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Float3", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 3),
+                "Crossfade (Float, 3)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Float4", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 4),
+                "Crossfade (Float, 4)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Float5", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 5),
+                "Crossfade (Float, 5)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Float6", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 6),
+                "Crossfade (Float, 6)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Float7", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 7),
+                "Crossfade (Float, 7)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Float8", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 8),
+                "Crossfade (Float, 8)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio2", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 2),
+                "Crossfade (Audio, 2)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio3", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 3),
+                "Crossfade (Audio, 3)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio4", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 4),
+                "Crossfade (Audio, 4)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio5", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 5),
+                "Crossfade (Audio, 5)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio6", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 6),
+                "Crossfade (Audio, 6)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio7", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 7),
+                "Crossfade (Audio, 7)", CategoryMix),
+    RuntimeType("Sound.Crossfade.Audio8", "Sound.Crossfade",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 8),
+                "Crossfade (Audio, 8)", CategoryMix),
+    RuntimeType("Sound.SwitchAndRamp", "Sound.SwitchAndRamp", DocumentSettings(0, 0),
+                "Switch And Ramp", CategoryFilters),
+    RuntimeType("Sound.StereoPanner", "Sound.StereoPanner", DocumentSettings(0, 0), "Stereo Panner",
+                CategorySpatial),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],
@@ -431,6 +598,8 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     ConvertTypes[9],
     ConvertTypes[10],
     ConvertTypes[11],
+    ConvertTypes[12],
+    ConvertTypes[13],
 };
 
 bool IsConvertScalarType(SoundPinType type) noexcept {
@@ -445,7 +614,10 @@ Span<const SoundDocumentNodeType> SoundDocumentNodeTypes() noexcept {
 }
 
 bool IsSoundConvertible(SoundPinType from, SoundPinType to) noexcept {
-    return from != to && IsConvertScalarType(from) && IsConvertScalarType(to);
+    // 스칼라끼리와 Float ↔ Audio다(UE 자동 변환 노드).
+    const bool audio = (from == SoundPinType::Float && to == SoundPinType::Audio) ||
+                       (from == SoundPinType::Audio && to == SoundPinType::Float);
+    return from != to && ((IsConvertScalarType(from) && IsConvertScalarType(to)) || audio);
 }
 
 StringView SoundConvertNodeType(SoundPinType from, SoundPinType to) noexcept {
