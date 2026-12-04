@@ -33,7 +33,9 @@
 // 틱 없는 도구는 Advance를 부른다.
 //
 // 스레드: World의 게임 스레드(AssetManager 소유 스레드와 같다) 전용이다. 읽기 완료 callback과 검증
-// task는 worker에서 돌고 완료 표지만 세운다.
+// task는 worker에서 돌고 완료 표지만 세운다(검증은 task 끝 상태). worker 검증이 Subsystem
+// allocator로 할당하므로 그 allocator(World allocator)는 동시 사용을 지원해야 한다. 풀기(Zstd)와
+// 해석 시작은 Game OnTick에서 돈다 — 큰 레벨의 프레임 비용은 LP5c 측정으로 본다.
 namespace rocks {
 
 class LevelLoader;
@@ -57,7 +59,8 @@ struct LevelLoadOptions {
 
 // 편입한 레벨이다(move-only). Level handle과 LevelAsset lease를 쥔다(LP3w LevelKeepAlive가 생기면
 // lease는 World Level 레코드로 간다). UnloadLevel에 넘겨 내린다 — 넘기지 않고 소멸하면 lease만
-// 놓이고 Level은 World에 남는다(World 종료가 정리한다).
+// 놓이고 Level은 World에 남는다(World 종료가 정리한다 — 그동안 assetReferences Hard 의존이 내려갈
+// 수 있다). lease를 쥐므로 AssetManager보다 먼저 놓아야 한다(아니면 AssetManager 파괴가 Fatal).
 class ROCKS_LEVELASSETS_API LoadedLevel {
 public:
     LoadedLevel() noexcept = default;
@@ -201,6 +204,14 @@ public:
 
 private:
     struct Request;
+
+    // 검증 결과다(ended가 거짓이면 아직 걸려 있다).
+    struct ValidationResult {
+        bool ended = false;
+        ErrorCode error = ErrorCode::None;
+    };
+
+    static ValidationResult ValidationEnded(const Request& request) noexcept;
 
     // 준비 callback(AssetManager Pump — Game)이다.
     void OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept;

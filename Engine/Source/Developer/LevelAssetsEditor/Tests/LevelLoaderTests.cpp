@@ -398,6 +398,33 @@ TEST(LevelLoader_PackageBodyAndWorkerValidation) {
     }
 }
 
+// 검증 task가 body 없이 끝나면(scheduler 취소) callback은 Cancelled다. worker 하나를 취소 요청까지
+// 붙잡는 앞선 task가 검증 task를 대기열에 남긴다(순서로 정해진다 — 시간에 기대지 않는다).
+TEST(LevelLoader_CancelledValidationFails) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}, false, true));
+    auto blocker = Function<void(WorkerTaskContext&)>::TryCreate(
+        env.allocator, [](WorkerTaskContext& context) noexcept {
+            while (!context.IsCancellationRequested()) {
+            }
+        });
+    REQUIRE(blocker);
+    auto held = scene.scheduler.Submit(Move(blocker.Value()));
+    REQUIRE(held);
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 0);
+    REQUIRE(scene.scheduler.Shutdown(WorkerShutdownMode::Cancel));
+    scene.schedulerStarted = false;
+    scene.loader->Advance();
+    CHECK(record.calls == 1 && record.error == ErrorCode::Cancelled);
+    CHECK(scene.loader->Stats().live == 0);
+}
+
 // 손상 sidecar: 본문 읽기가 CorruptData이고 World에 Level이 생기지 않는다.
 TEST(LevelLoader_CorruptSidecarFails) {
     AssetEnv env;
