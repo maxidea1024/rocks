@@ -11,7 +11,7 @@
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
 #include <RendererShaders/RendererShaderTypes.h>
-#include <initializer_list>
+#include <Base/InitializerList.h>
 #include <stdio.h>
 
 namespace sandbox {
