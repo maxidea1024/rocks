@@ -3975,6 +3975,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::SoftTarget::asset",
+      "id": "6c2fccf4d3854a28872a8cb2cddc59c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::SoftTarget::calls",
+      "id": "e44c59ac21a94b86a1c442c32f01cc41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::StructHolder::flag",
       "id": "6665b13a74cc43e1bd16b68cd5b33698",
       "aliases": [],
@@ -4936,6 +4950,34 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScoreKeeperChild::Spend",
       "id": "1c84f6488256487287e49f8345077b79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Exact",
+      "id": "cb9e234647044fec8ff3d60e0ca0edfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Holds",
+      "id": "a5c2a8d5ed8c4285a1b1133b4d6179e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Lookup",
+      "id": "4e302795cdaf48538d4986b5bf6880bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::SoftTarget::Same",
+      "id": "99abca6a083e402b81ef5393e5f7920e",
       "aliases": [],
       "retired": false
     },
@@ -6436,6 +6478,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ShortOffset",
       "id": "75dc400fb368452cb61b0544c12b7a2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::SoftTarget",
+      "id": "e0f881ae145f4fe1acfab84dc0a1b37e",
       "aliases": [],
       "retired": false
     },
