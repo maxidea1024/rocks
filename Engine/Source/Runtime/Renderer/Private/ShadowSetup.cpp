@@ -470,11 +470,33 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
     return 1.0 / math::Max(size, MinTransitionSize);
 }
 
+float ShadowReceiverDepthBias(const ShadowViewSetup& setup,
+                              const ShadowSettings& settings) noexcept {
+    float bias = setup.slopeBias;
+    if (setup.kind == ShadowViewKind::Cascade) {
+        bias = settings.csmReceiverBias;
+    } else if (setup.kind == ShadowViewKind::Spot) {
+        bias = settings.spotReceiverBias;
+    }
+
+    return static_cast<float>(1.0 - Clamp(static_cast<double>(bias), 0.0, 1.0));
+}
+
 void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& light,
                         const ShadowSettings& settings, const Vec3d& cameraLocation,
                         uint32 atlasSize, shader::ShaderFloat4* out) noexcept {
     for (uint32 row = 0; row < ShadowViewFloat4Count; ++row) {
         out[row] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    // 단 분할은 배치와 관계없이 채운다 — 빠진 단이 단 선택을 다음 단으로 넘기지 않고 그 범위는
+    // 가시도 1이다(26.7절).
+    const bool cascade = setup.kind == ShadowViewKind::Cascade;
+    if (cascade) {
+        out[7] = shader::ShaderFloat4{static_cast<float>(setup.cascade.splitNear),
+                                      static_cast<float>(setup.cascade.splitFar),
+                                      static_cast<float>(setup.cascade.fadePlane),
+                                      static_cast<float>(setup.cascade.fadeLength)};
     }
 
     if (!setup.placed || atlasSize == 0) {
@@ -499,19 +521,12 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
                                   static_cast<float>((setup.atlasY + ShadowBorder) / atlas),
                                   static_cast<float>((setup.atlasX + tile - ShadowBorder) / atlas),
                                   static_cast<float>((setup.atlasY + tile - ShadowBorder) / atlas)};
-    const bool cascade = setup.kind == ShadowViewKind::Cascade;
     out[6] =
         shader::ShaderFloat4{cascade ? 1.0f : 0.0f, static_cast<float>(setup.nearZ),
                              static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)),
                              static_cast<float>(ShadowTransitionScale(setup, light, settings))};
-    out[8] = shader::ShaderFloat4{static_cast<float>(atlas), static_cast<float>(1.0 / atlas), 0.0f,
-                                  0.0f};
-    if (cascade) {
-        out[7] = shader::ShaderFloat4{static_cast<float>(setup.cascade.splitNear),
-                                      static_cast<float>(setup.cascade.splitFar),
-                                      static_cast<float>(setup.cascade.fadePlane),
-                                      static_cast<float>(setup.cascade.fadeLength)};
-    }
+    out[8] = shader::ShaderFloat4{static_cast<float>(atlas), static_cast<float>(1.0 / atlas),
+                                  ShadowReceiverDepthBias(setup, settings), 0.0f};
 }
 
 Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSetup> views,

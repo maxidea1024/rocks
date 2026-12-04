@@ -2,7 +2,7 @@
 // pass가 같은 함수를 부른다). UE ForwardLightingCommon.ush·DeferredLightingCommon.ush
 // GetDynamicLightingSplit·GetLocalLightAttenuation, CapsuleLightIntegrate.ush CreateCapsuleIntegrateLight,
 // ShadingModels.ush DefaultLitBxDF·SpecularGGX·EnergyNormalization·New_a2, BRDF.ush SphereMaxNoH·D_GGX·
-// Vis_SmithJointApprox·F_Schlick, CapsuleLight.ush SphereHorizonCosWrap를 그대로 옮겼다. 그림자 항은 1(RS3),
+// Vis_SmithJointApprox·F_Schlick, CapsuleLight.ush SphereHorizonCosWrap를 그대로 옮겼다. 그림자 항은 26.7절(RS3c),
 // 에너지 보존 항은 UE 기본처럼 끈다. 광원 데이터 배치는 Renderer/LightGrid.h PackForwardLightData와 같다
 // (UE도 clustered deferred가 같은 ForwardLightData를 읽는다 — 이름은 그대로 둔다).
 //
@@ -12,6 +12,7 @@
 //   #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
 //   #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 //   #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+//   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -27,6 +28,13 @@
 #include "/Engine/Private/Shading/DiffuseTerms.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+
+#ifndef DIRECT_LIGHTING_RECEIVER_BIAS
+#define DIRECT_LIGHTING_RECEIVER_BIAS 0
+#endif
+
+// 수신자 깊이 상한이다(UE LightSpacePixelDepthForOpaque — clear 1로 남은 atlas 영역은 늘 빛).
+static const float ShadowMaxReceiverDepth = 0.99999;
 
 #if !defined(DIRECT_LIGHTING_LIGHT_DATA) || !defined(DIRECT_LIGHTING_LIGHT_GRID) ||                \
     !defined(DIRECT_LIGHTING_SHADOW_ATLAS) || !defined(DIRECT_LIGHTING_SHADOW_SAMPLER)
@@ -311,8 +319,10 @@ float ShadowManual5x5Pcf(float2 uv, float receiver, float scale, float2 atlasSiz
 }
 
 // 그림자 view 하나의 가시도다(1 = 빛 — base는 광원 데이터 안 그 그림자 view 데이터의 float4 위치).
-// 배치되지 않은 그림자 view(전이 배율 0)는 1이다.
-float ShadowViewVisibility(uint base, float3 P) {
+// 배치되지 않은 그림자 view(전이 배율 0)는 1이다. UE ShadowProjectionPixelShader 순서다(26.7절): 수신자
+// 깊이 clamp → PCF → sharpen → 과블러 보정 제곱(ApplyPCFOverBlurCorrection) → 해상도 fade. NoL은 Deferred
+// 수신자 bias에만 쓴다.
+float ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL) {
     const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
     if (!(parameters.w > 0.0)) {
         return 1.0;
@@ -322,22 +332,32 @@ float ShadowViewVisibility(uint base, float3 P) {
                                      DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
     const float4 clip = mul(float4(P, 1.0), toClip);
     // 저장 깊이와 같은 선형 깊이다(directional은 근평면 pancaking과 같게 0 아래는 0).
-    const float receiver = parameters.x > 0.5 ? max(clip.z, 0.0) : (clip.w - parameters.y) * parameters.z;
+    const float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : (clip.w - parameters.y) * parameters.z;
     if (!(clip.w > 0.0)) {
         return 1.0;
     }
+
+    const float receiver = min(linearDepth, ShadowMaxReceiverDepth);
+    float scale = parameters.w;
+#if DIRECT_LIGHTING_RECEIVER_BIAS
+    // UE Deferred: TransitionScale × lerp(ProjectionDepthBiasParameters.z, 1, NoL).
+    scale *= lerp(DIRECT_LIGHTING_LIGHT_DATA[base + 8u].z, 1.0, NoL);
+#endif
 
     const float4 mapping = DIRECT_LIGHTING_LIGHT_DATA[base + 4u];
     const float4 bounds = DIRECT_LIGHTING_LIGHT_DATA[base + 5u];
     const float2 ndc = clip.xy / clip.w;
     const float2 uv = clamp(float2(ndc.x * mapping.x + mapping.y, ndc.y * mapping.z + mapping.w), bounds.xy, bounds.zw);
-    return ShadowManual5x5Pcf(uv, receiver, parameters.w, DIRECT_LIGHTING_LIGHT_DATA[base + 8u].xy);
+    float shadow = ShadowManual5x5Pcf(uv, receiver, scale, DIRECT_LIGHTING_LIGHT_DATA[base + 8u].xy);
+    shadow = saturate((shadow - 0.5) * light.shadowSharpen + 0.5);
+    shadow = shadow * shadow;
+    return lerp(1.0, shadow, light.shadowFade);
 }
 
-// 광원의 그림자 가시도다(26.7절 — UE ShadowSharpen·fade). directional은 view 깊이로 단을 고르고 전환
-// 구간은 다음 단과 섞으며 마지막 단은 FadePlane부터 1로 사라진다. point는 주축으로 면을 고른다(면 순서
-// −X, +X, −Y, +Y, −Z, +Z).
-float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth) {
+// 광원의 그림자 가시도다(26.7절). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과 섞으며(두 단
+// 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor) 마지막 단은 FadePlane부터 1로 사라진다. point는
+// 주축으로 면을 고른다(면 순서 −X, +X, −Y, +Y, −Z, +Z).
+float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float NoL) {
     if (light.shadowCount == 0u) {
         return 1.0;
     }
@@ -358,10 +378,11 @@ float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth) {
 
         const uint view = light.shadowFirst + cascade * ShadowViewFloat4Count;
         const float4 split = DIRECT_LIGHTING_LIGHT_DATA[view + 7u];
-        shadow = ShadowViewVisibility(view, P);
+        shadow = ShadowViewVisibility(view, P, light, NoL);
         const float blend = split.w > 0.0 ? saturate((viewDepth - split.z) / split.w) : 0.0;
         if (blend > 0.0) {
-            const float next = cascade + 1u < light.shadowCount ? ShadowViewVisibility(view + ShadowViewFloat4Count, P) : 1.0;
+            const float next = cascade + 1u < light.shadowCount ? ShadowViewVisibility(view + ShadowViewFloat4Count, P, light, NoL)
+                                                                : 1.0;
             shadow = lerp(shadow, next, blend);
         }
     } else if (light.kind == ForwardLightKindPoint) {
@@ -376,14 +397,12 @@ float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth) {
             face = direction.z > 0.0 ? 5u : 4u;
         }
 
-        shadow = ShadowViewVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P);
+        shadow = ShadowViewVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL);
     } else {
-        shadow = ShadowViewVisibility(light.shadowFirst, P);
+        shadow = ShadowViewVisibility(light.shadowFirst, P, light, NoL);
     }
 
-    // UE ShadowProjectionPixelShader: sharpen 뒤 해상도 fade.
-    shadow = saturate((shadow - 0.5) * light.shadowSharpen + 0.5);
-    return lerp(1.0, shadow, light.shadowFade);
+    return shadow;
 }
 
 // 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × 그림자 × (확산·diffuseScale + 반사·
@@ -422,7 +441,7 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
     float3 diffuse;
     float3 specular;
     ForwardDefaultLitBxDF(shading, N, V, area, diffuse, specular);
-    const float shadow = ForwardLightShadow(light, P, viewDepth);
+    const float shadow = ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))));
     return light.color * (mask * shadow) * (diffuse * light.diffuseScale + specular * light.specularScale);
 }
 

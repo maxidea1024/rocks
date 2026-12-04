@@ -36,8 +36,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     Array<uint32> directional(*allocator_);
     Array<LocalCandidate> locals(*allocator_);
     for (const RenderViewResult& view : views) {
-        // local은 view들 가운데 가장 큰 화면 반지름이다(UE ShadowSetup.cpp:4300–4344).
-        for (const uint32 row : view.lights.local) {
+        // local은 view들 가운데 가장 큰 화면 반지름이다(UE ShadowSetup.cpp:4300–4344). view light
+        // grid에 실린 local(localCount까지)만 후보다 — 잘린 광원은 그림자 데이터를 읽지
+        // 않는다(26.7절).
+        for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
+            const uint32 row = view.lights.local[index];
             const RenderLightDesc& desc = lights.Desc(row);
             if (!desc.castShadows) {
                 continue;
@@ -183,15 +186,15 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
     }
 
-    // caster 판정과 묶음(26.5절): 그림자를 드리우고 그리는 행만 한 번 모으고, point 광원은 반경
-    // 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. 공간 색인을 쓰는 판정은 RS-T8이다.
+    // caster 판정과 묶음(26.5절): 그림자를 드리우는 행만 한 번 모으고(숨은 caster도 — Visible은
+    // 보지 않는다, 26.7절), point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. 공간
+    // 색인을 쓰는 판정은 RS-T8이다.
     Array<uint32> candidates(*allocator_);
     Array<uint32> pointCandidates(*allocator_);
     Array<uint32> casters(*allocator_);
     for (uint32 row = 0; row < scene.RowCount(); ++row) {
         const uint32 flags = scene.Flags(row);
-        if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0 &&
-            (flags & RenderInstanceVisible) != 0) {
+        if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0) {
             if (auto pushed = candidates.TryPushBack(row); !pushed) {
                 return pushed;
             }

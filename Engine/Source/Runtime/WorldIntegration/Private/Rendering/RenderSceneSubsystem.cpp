@@ -443,14 +443,22 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         Mat4d matrix;
         Vec3d location;
-        uint32 flags = render::RenderInstanceVisible;
+        uint32 flags = 0;
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
-                // 인스턴스 플래그(Renderer 26.3절): 동적 그림자 caster는 UE 프록시처럼
-                // castShadow && castDynamicShadow다. 플래그 setter는 render state를 다시 만든다.
-                if (component.CastsShadow() && component.CastsDynamicShadow()) {
+                // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼
+                // castShadow && castDynamicShadow이고 숨었으면 castHiddenShadow일 때만이다(숨은
+                // caster는 Visible 없이 그림자만 그린다). 플래그 setter는 render state를 다시
+                // 만든다.
+                const bool visible = component.IsVisible();
+                if (visible) {
+                    flags |= render::RenderInstanceVisible;
+                }
+
+                if (component.CastsShadow() && component.CastsDynamicShadow() &&
+                    (visible || component.CastsHiddenShadow())) {
                     flags |= render::RenderInstanceCastShadow;
                 }
 

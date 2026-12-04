@@ -170,6 +170,30 @@ TEST(RendererShadows_LocalLimit) {
     CHECK(shadows.views[0].lightRow == 1 && shadows.droppedLocal == 1);
 }
 
+// light grid가 local을 자르면(광원 데이터 상한 — 24.4절) 잘린 광원은 그림자 후보가 아니다(26.7절).
+TEST(RendererShadows_LocalCandidatesFollowLightGrid) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::Renderer renderer(allocator, desc);
+    // 광원 데이터 float4 7개 하나만 들어간다(local 하나).
+    renderer.SetMaxLightGridEntries(2 * render::ForwardLightFloat4Count - 1);
+    const RenderLightAdd adds[] = {
+        {Light(0), Local(render::RenderLightKind::Spot, Vec3d(300.0, 50.0, 0.0), true)},
+        {Light(1), Local(render::RenderLightKind::Spot, Vec3d(300.0, -50.0, 0.0), true)}};
+    const render::ViewDesc views[] = {View(0, 0)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{24, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::RenderViewResult& view = renderer.Views()[0];
+    REQUIRE(view.lightGrid.localCount == 1 && view.lights.local.Size() == 2);
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    REQUIRE(shadows.views.Size() == 1);
+    CHECK(shadows.views[0].lightRow == view.lights.local[0]);
+}
+
 // atlas가 모자라면(두 view CSM 8개를 4096 atlas에) 낮은 우선 그림자를 내리고, 내린 그림자의
 // bias·snap은 그 해상도로 다시 계산한다(26.4절). directional은 priority가 같으면 밝은 것이다.
 TEST(RendererShadows_DemotionRecomputesBiasAndSnap) {

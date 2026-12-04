@@ -1794,6 +1794,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         atlasDesc.height = shadowFrame.atlas.size;
         atlasDesc.format = RendererShadowAtlasFormat;
         atlasDesc.usage = graphics::TextureUsage::DepthStencil;
+        atlasDesc.sampler = RendererShadowAtlasSampler();
         auto atlas = graph.CreateTexture(atlasDesc, "ShadowAtlas");
         auto shadowViewBlock = ViewConstantBlock(buffers, 0);
         auto shadowFailures = graph.Arena().TryNew<PassFailures>();
@@ -1939,6 +1940,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         fallbackDesc.height = 1;
         fallbackDesc.format = RendererShadowAtlasFormat;
         fallbackDesc.usage = graphics::TextureUsage::DepthStencil;
+        fallbackDesc.sampler = RendererShadowAtlasSampler();
         auto fallback = graph.CreateTexture(fallbackDesc, "ShadowAtlasEmpty");
         if (!fallback) {
             return Result<void>::Failure(fallback.Error());
