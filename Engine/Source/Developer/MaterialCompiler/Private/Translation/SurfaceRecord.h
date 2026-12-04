@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <MaterialCompiler/MaterialIrValue.h>
+#include <MaterialSchema/MaterialSurfaceEnums.h>
 
 #include "SurfaceSlab.h"
 
@@ -152,6 +153,16 @@ struct SurfaceRecord {
     // SubstrateNodeIdentifierStack).
     uint32 operatorCount = 0;
     uint32 operatorDepth = 0;
+    // UE BSDF 기능 비트다(SurfaceFeature — 6.11절 LS-G3). 잎은 lowering이 연결로 정하고 연산은
+    // 자식 합이다(Translator::AddSurface — UE CombineFlagForParameterBlending).
+    uint16 features = 0;
+    // 예산 루프의 BSDF 종류 비트다(SurfaceFlow 비트 — UE 검증 MaterialType MTV_*, 6.11절 LS-G3).
+    // flow와 다른 곳: 입력으로 정하는 고전 preset은 Slab 하나(Unlit 하나에만 닿으면 Unlit — UE
+    // MES:632–662)이고 연산 차단용 후보 비트를 담지 않는다. 0이면 AddSurface가 flow로 채운다.
+    uint16 budgetFlow = 0;
+    // 아래 트리에 Weight 연산이 있는가다(parameter blending으로 버려지면 coverage < 1 — UE
+    // bMayHaveCoverageLessThan1, Translator::AddSurface가 채운다).
+    bool weightBelow = false;
 
     IrValueId& Field(SurfaceField field) noexcept {
         return fields[static_cast<usize>(field)];

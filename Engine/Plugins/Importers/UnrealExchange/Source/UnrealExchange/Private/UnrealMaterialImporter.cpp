@@ -1,14 +1,18 @@
 #include "ExchangeImporterCommon.h"
 #include "ExchangeJsonRead.h"
+#include "ExchangeParameterOverrides.h"
 
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialImportDependencyOpener.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCompiler/MaterialTranslation.h>
+#include <MaterialCompiler/MaterialTranslator.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSchema.h>
@@ -34,6 +38,12 @@ constexpr StringView PreviewMeshKey = "PreviewMesh";
 constexpr StringView PhysMaterialKey = "PhysMaterial";
 constexpr StringView PhysicalMaterialField = "physicalMaterial";
 constexpr StringView ObjectPathKey = "objectPath";
+// 덤프 노드의 함수 호출 칸이다(UX4b1b3b2 2).
+constexpr StringView NodesKey = "nodes";
+constexpr StringView ClassKey = "class";
+constexpr StringView PropertiesKey = "properties";
+constexpr StringView FunctionCallClass = "MaterialExpressionMaterialFunctionCall";
+constexpr StringView MaterialFunctionKey = "MaterialFunction";
 
 } // namespace unreal_material_import
 
@@ -52,6 +62,107 @@ Result<void> LoadReachTargets(void*, Array<material::MaterialTranslationTarget>&
                 MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts));
             !pushed) {
             return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 검증 번역이다(8.7절 14번 UX4b1b3b2 1): 원본을 모아 판정 대상마다 번역하고, 처음 오류의 진단
+// 코드를 first에 둔다(오류가 없으면 0).
+Result<void> ValidateTranslation(AssetImportContext& context, const MaterialCookCatalog& catalog,
+                                 NamePool& names, const nodegraph::GraphDocument& document,
+                                 const material::MaterialTraitsDesc& traits,
+                                 uint64& first) noexcept {
+    Allocator& allocator = context.Registry().ObjectAllocator();
+    first = 0;
+    MaterialImportDependencyOpener opener(context);
+    const MaterialCookGatherContext gather{&context.Registry(), context.Access(), &opener};
+    MaterialCookSources sources(allocator);
+    if (auto gathered = sources.Gather(gather, document); !gathered) {
+        return gathered;
+    }
+
+    Array<material::MaterialTranslationTarget> targets(allocator);
+    if (auto loaded = LoadReachTargets(nullptr, targets); !loaded) {
+        return loaded;
+    }
+
+    for (const material::MaterialTranslationTarget& target : targets) {
+        material::MaterialTranslationInput input{document, catalog.Catalog(), names, traits,
+                                                 Guid{}};
+        input.target = target;
+        input.collections = sources.Collections();
+        input.textures = sources.Textures();
+        input.sources = &sources;
+        material::MaterialTranslation translation(allocator);
+        if (auto translated = material::TranslateMaterial(allocator, input, translation);
+            !translated) {
+            return translated;
+        }
+
+        for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
+            if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
+                first = item.code;
+                return Result<void>::Success();
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 함수 쪽 공유 파라미터 기본값이다(8.7절 14번 UX4b1b3b2 2): 덤프의 함수 호출 노드마다(참조가 이번
+// 임포트에 있는 것) 그 함수 닫힘을 UE 순회 순서로 돈다. 열지 못하는 호출은 건너뛴다(그래프 번역이
+// 번역 못 한 노드로 진단한다).
+Result<void> CollectFunctionParameters(AssetImportContext& context,
+                                       const UnrealExchangeImportOptions& options,
+                                       const MaterialCookCatalog& catalog,
+                                       const ExchangeAsset& asset,
+                                       Array<ExchangeFunctionParameter>& out,
+                                       Array<ExchangeSettingWarning>& warnings) noexcept {
+    const JsonValue list = exchange_detail::Member(asset.data, NodesKey);
+    for (usize index = 0; list.IsArray() && index < list.Size(); ++index) {
+        const JsonValue node = list.At(index);
+        const JsonValue ueClass = exchange_detail::Member(node, ClassKey);
+        if (!ueClass.IsString() || ueClass.GetString() != FunctionCallClass) {
+            continue;
+        }
+
+        const JsonValue path = exchange_detail::Member(
+            exchange_detail::Member(exchange_detail::Member(node, PropertiesKey),
+                                    MaterialFunctionKey),
+            ObjectPathKey);
+        const AssetId* id = path.IsString() ? options.references.Find(path.GetString()) : nullptr;
+        if (id == nullptr) {
+            continue;
+        }
+
+        auto opened = context.OpenAsset(*id);
+        if (!opened) {
+            if (opened.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(opened.Error());
+            }
+
+            continue;
+        }
+
+        // 호출 하나를 임시로 모아 성공했을 때만 붙인다(실패한 순회의 일부 값을 남기지 않는다).
+        Array<ExchangeFunctionParameter> collectedValues(out.GetAllocator());
+        auto collected = exchange_detail::CollectFunctionDefaults(
+            context, catalog.Catalog(), opened.Value(), index, collectedValues, warnings);
+        if (!collected) {
+            if (collected.Error() == ErrorCode::OutOfMemory) {
+                return collected;
+            }
+
+            continue;
+        }
+
+        for (ExchangeFunctionParameter& value : collectedValues) {
+            if (auto pushed = out.TryPushBack(Move(value)); !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -153,6 +264,14 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     graph.substrate = options->substrate;
     bool substrateMode = false;
     graph.substrateMode = &substrateMode;
+    Array<ExchangeFunctionParameter> functionParameters(allocator);
+    if (auto collected = CollectFunctionParameters(context, *options, catalog, asset,
+                                                   functionParameters, warnings);
+        !collected) {
+        return collected;
+    }
+
+    graph.functionParameters = functionParameters.View();
     if (auto translated =
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {
@@ -170,6 +289,19 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     if (auto forwarded = exchange_detail::ForwardSettingWarnings(context, warnings.View());
         !forwarded) {
         return forwarded;
+    }
+
+    // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다).
+    uint64 translationError = 0;
+    if (auto validated =
+            ValidateTranslation(context, catalog, *names, document, traits, translationError);
+        !validated) {
+        return validated;
+    }
+
+    if (translationError != 0) {
+        return context.Fail(AssetDiagnosticCode::MaterialTranslationFailed, ErrorCode::Unsupported,
+                            translationError);
     }
 
     auto output = context.Output({}, info_.outputType);

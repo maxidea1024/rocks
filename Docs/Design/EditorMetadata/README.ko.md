@@ -1,0 +1,48 @@
+# 편집 메타데이터(CU1)
+
+기준일: 2026-12-04 · 개정 2 · 상태: **설계 확정**(교차 검증 반영)
+
+리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
+
+UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`)다. UE 경로는 `Engine/Source/` 아래 상대 경로로 쓴다.
+
+| 장 | 내용 |
+|---|---|
+| [1. 저장과 공통 규칙](01-Storage.ko.md) | 편집 메타 블록(필드·타입·enum), 편집 데이터가 꺼진 빌드, 문자열 규칙, 현지화 키, 기본 표시 이름, 모듈 사이(descriptor), Sparks 발급 |
+| [2. 어휘](02-Vocabulary.ko.md) | 지정자 전체 — 노출·표시·숫자 범위·단위·문자열·객체 필터·컨테이너·enum·타입 단위. UE 대응표 |
+| [3. 편집 조건](03-EditCondition.ko.md) | `EnableIf`·`ShowIf` 문법, 컴파일 형식, 평가, 인라인 토글 |
+| [4. 검증·단계·시험](04-ValidationStages.ko.md) | MetaCompiler 진단(RMC34xx), 소비 API, 단계 CU1a–CU1f, 엔진 필드 이관, 시험 |
+
+## 요약
+
+- **노출은 명시한다.** `Edit` 또는 `DisplayOnly`가 없는 필드는 Inspector에 나오지 않는다(UE `EditAnywhere`·`VisibleAnywhere`). 위치는 `EditScope = "Archetype" | "Instance"`(UiToolkit 7.3 (a)).
+- **범위 이름은 Rocks식이다.** `Min`·`Max`는 편집기 쓰기가 지키는 강제 범위(UE `ClampMin`·`ClampMax`), `SliderMin`·`SliderMax`는 끌기 범위(UE `UIMin`·`UIMax`), `Step`은 끌기·화살표 단위(UE `Delta`), `Units`는 저장 단위(UE `Units`·`ForceUnits`).
+- **편집 조건은 컴파일한다.** `EnableIf = "식"`(UE `EditCondition`)과 `ShowIf = "식"`(UE `EditCondition` + `EditConditionHides`)을 MetaCompiler가 파싱·형식 검사해 후위 연산 표로 생성한다. 편집기에 식 파서가 없다. UE는 이 식을 실행 중에만 파싱하고 오류를 로그로만 낸다(`Editor/PropertyEditor/Private/EditConditionParser.cpp:199-219`).
+- **모든 값을 빌드 때 검증한다.** UE UHT가 검사하지 않는 키(편집 조건·후보 함수·단위 고정·배열 제목·표시 순서 — 조사 기록 4.3절)도 Rocks는 MetaCompiler 오류로 막는다. 못 찾은 클래스 이름을 조용히 건너뛰는 UE 동작(`Editor/PropertyEditor/Private/PropertyCustomizationHelpers.cpp:1244-1290`)도 오류로 바꾼다.
+- **값이 없는 지정자는 존재만 뜻한다.** UE는 키마다 "존재"와 "값이 true"를 다르게 읽는다(`Runtime/CoreUObject/Public/UObject/Field.h:978-989`와 `Editor/PropertyEditor/Private/PropertyHandleImpl.cpp:3145-3154`). Rocks의 플래그 지정자는 값을 받지 않는다(`NoReset=false`는 오류).
+- **편집 데이터가 꺼진 빌드에는 블록이 없다.** `ROCKS_WITH_EDITOR_DATA=0`이면 생성 코드가 블록을 만들지 않아 포인터가 null이다(UE `WITH_METADATA` = `WITH_EDITORONLY_DATA`, `Runtime/Core/Public/Misc/CoreMiscDefines.h:29-31`). 실행 중 쓰는 값(필드 `displayName`, 설정·명령줄 `Help`)만 실행 스키마에 남는다.
+
+## 결정
+
+| ID | 결정 | 근거 |
+|---|---|---|
+| EM-D1 | 편집 값은 필드·타입·enum 스키마의 블록 포인터 하나에 둔다. 편집 데이터가 꺼진 빌드는 null | UiToolkit 7.3 공통 규칙, UE `WITH_METADATA` |
+| EM-D2 | 필드 `category`·`assetBundles`를 블록으로 옮긴다. `displayName`은 실행 스키마에 남는다 | 7.3 공통 규칙(콘솔 설정 도움말이 `displayName`을 쓴다 — `ConsoleSettings.cpp:642`), `TypeSchema.h:578-584` 주석의 예고 |
+| EM-D3 | 지정자 이름은 Rocks식이고 UE 이름은 2장 대응표에만 쓴다 | 저장소 용어 규칙 |
+| EM-D4 | 강제 범위는 편집기 쓰기 경로 전부(Inspector·붙여넣기·여러 대상 커밋·텍스트 가져오기)가 같은 함수로 지킨다. 실행 중 쓰기·로드는 지키지 않는다 | UE는 붙여넣기·여러 값 커밋이 범위를 건너뛴다(`PropertyHandleImpl.cpp:2829-2832`, `SPropertyEditorNumeric.h:541-563`). 실행 중 미적용은 UE와 같다 |
+| EM-D5 | 끌기 범위가 강제 범위 밖이면 빌드 오류다(UE는 교집합으로 조용히 줄인다 — `Editor/PropertyEditor/Public/NumericPropertyParams.h:75-81`) | 원문을 정규형으로 강제(7.3 (d)와 같은 태도) |
+| EM-D6 | 편집 조건은 MetaCompiler가 컴파일한다. 논리·비교 연산 우선순위는 C++와 같다(`&&`가 `||`보다 먼저) | UE는 둘이 같은 우선순위이고 오른쪽 결합이다(`EditConditionParser.cpp:774-775`, `Runtime/Core/Public/Misc/ExpressionParserTypes.h:588`) — 따라 하지 않는다 |
+| EM-D7 | 편집 조건 평가 실패는 편집 가능으로 보되 Error 로그를 남긴다(조용히 넘기지 않는다) | UE는 실패를 편집 가능으로 본다(`PropertyNode.cpp:1542-1554`) |
+| EM-D8 | 단위 이름은 UE `EUnit`과 같은 집합을 Rocks `DisplayUnit`으로 둔다. 저장 값은 늘 `Units` 기준이고 단위는 표시·입력 변환에만 쓴다 | 목록 `Runtime/Core/Public/Math/UnitConversion.h:19-97`, 표시·입력 변환 `Runtime/Slate/Public/Widgets/Input/NumericUnitTypeInterface.inl:19-97` |
+| EM-D9 | 표시 문자열(DisplayName·Help·Category)은 영어 원문을 블록에 저장하고 키는 안정 ID로 만든다. 조회는 함수 하나로 모은다 | Localization 6.2절(rocks-ed 합의), UiToolkit 7.3 지역화 |
+| EM-D10 | 사용 빈도가 낮거나 소비처가 아직 없는 UE 키는 2.10절 "미룸" 표에 적고 첫 소비처가 생길 때 더한다 | 조사 기록 5절 빈도 |
+| EM-D11 | 편집 블록은 모듈 descriptor에 실어 다른 모듈의 기반 필드·함수·타입을 보는 검사가 동작하게 한다(1.5절) | UiToolkit 7장 CU1 "버전 있는 manifest" |
+| EM-D12 | 편집 메타가 가리키는 함수(편집 조건·후보)는 EditorOnly가 아니어야 한다 | `ROCKS_WITH_EDITOR_DATA=1`·`ROCKS_WITH_EDITOR=0` 타깃(Commandlet·Foundation)에 EditorOnly 함수가 없다 |
+| EM-D13 | 명령줄 Command struct도 같은 지정자(`Help`·`Min`·`Max`)를 쓴다 — 범위 철자를 둘 두지 않는다 | [AppInfo·CommandLine](../AppInfoCommandLine/README.ko.md) 13장을 함께 고친다 |
+
+## 개정 기록
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 2 | 2026-12-04 | 교차 검증 반영(차단 2·중요 11·사소 15): descriptor 1.5절, 숨김·재생성 표지(2.2), 숫자 리터럴 문법(2.3), 기본값 범위 검사는 실행 중 검사로(4.4), EditorOnly 함수 금지(EM-D12), 실행 `Help` 위치(설정 스키마·명령줄 바인더), AppInfo 철자 통일(EM-D13), 모듈 종류·Widget 판정 입력(1.6), Sparks 발급 검증(1.7), 섞임 체크 상자(3.4 — 35장 요구), `Step` 맞춤 순서(2.3), static 함수(2.5·3.2), AssetId·InstancedStruct 필터(2.6), 기본 표시 이름을 UE 알고리즘으로(1.4), 문법 우선순위 서술 정정, 인라인 토글 UE 규칙, 끌기 범위 같은 끝 금지, Float32 반올림, 인용 줄 정정, RMC3418 제거 |
+| 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |

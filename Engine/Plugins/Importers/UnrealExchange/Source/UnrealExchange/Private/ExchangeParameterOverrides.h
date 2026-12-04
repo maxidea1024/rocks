@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterType.h>
+#include <UnrealExchange/ExchangeMaterialGraph.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
 // 인스턴스 override 변환이다(Docs/Design/UnrealExchange 8.7절 14번 UX4b1b3b1 3–5·7). UE override는
@@ -44,6 +45,17 @@ Result<void> CollectFunctionParameterSites(AssetImportContext& context,
                                            ObjectHandle function, Array<ParameterSite>& out,
                                            Array<ExchangeSettingWarning>& warnings,
                                            bool& parentMissing) noexcept;
+
+// 함수 호출 노드(callNode — data.nodes 번호)가 부르는 function의 닫힘에서 공유 파라미터 기본값을 UE
+// 순회 순서(함수 그래프마다 호출된 함수 먼저, 다음 그 함수의 파라미터)로 out 끝에 더한다
+// (UX4b1b3b2 2). 같은 함수 안 노드 순서는 Rocks 그래프의 정규 순서다(UE 식 배열 순서는 잃었다 —
+// 같은 함수 안 같은 이름은 함수 임포트가 이미 맞췄다). 경고·오류는 CollectFunctionParameterSites와
+// 같다.
+Result<void> CollectFunctionDefaults(AssetImportContext& context,
+                                     const material::MaterialNodeCatalog& catalog,
+                                     ObjectHandle function, usize callNode,
+                                     Array<ExchangeFunctionParameter>& out,
+                                     Array<ExchangeSettingWarning>& warnings) noexcept;
 
 // settings의 UE override 배열 11종을 writer의 열린 객체에 Rocks 필드 키·배열로 쓴다(덤프에 없는
 // 배열은 빈 배열 — UX4b1b3b1 3·5). 원소는 sites의 같은 이름(대소문자 무시)·종류 자리마다 하나다.

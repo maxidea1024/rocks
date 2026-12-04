@@ -1,0 +1,574 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/Fatal.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/RenderLightTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/Renderer.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <string.h>
+
+// RS1a 시험이다(Docs/Design/Renderer 24.2절): 장면 광원 표의 적용 순서(제거 → 추가 → 값 교체 →
+// 변환 → sky light), 계약 위반의 무시·계수, 기술 검사, view 가시 광원(directional 결정적 순서·상한,
+// local 감쇠 구 frustum 판정 — 원점에서 먼 카메라 포함), 렌더러 연결과 상한 Warning 한 번.
+using namespace rocks;
+
+namespace render_light_table_tests_file {
+
+using render::Renderer;
+using render::RendererFramePacket;
+using render::RenderLightAdd;
+using render::RenderLightDesc;
+using render::RenderLightId;
+using render::RenderLightKind;
+using render::RenderLightTable;
+using render::RenderLightTransform;
+using render::RenderLightUpdate;
+using render::RenderSceneId;
+using render::RenderView;
+using render::SceneChangeList;
+using render::ViewDesc;
+using render::ViewId;
+using render::ViewLights;
+
+constexpr RenderSceneId Scene{11, 1, 0};
+constexpr const char* DirectionalCapTemplate =
+    "Render view {Index}:{Generation} has {Count} directional lights over the limit of {Limit}; "
+    "the lowest priority ones are ignored";
+
+// 로그 수준·템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
+class TemplateCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 64;
+    static constexpr usize TextBytes = 192;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (count < MaxRecords) {
+            levels[count] = event.level;
+            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
+                                    ? event.messageTemplate.ByteCount()
+                                    : TextBytes - 1;
+            memcpy(templates[count], event.messageTemplate.Data(), bytes);
+            templates[count][bytes] = 0;
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 Count(LogLevel level, const char* text) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == level && strcmp(templates[index], text) == 0) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
+    LogLevel levels[MaxRecords]{};
+    char templates[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+struct CapturedLogs {
+    CapturedLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        if (!logs.Start() || !logs.AddSink(capture)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count(LogLevel level, const char* text) noexcept {
+        (void)logs.Pump();
+        return capture.Count(level, text);
+    }
+
+    SystemAllocator allocator;
+    TemplateCapture capture;
+    LogSystem logs;
+};
+
+RenderLightId Light(uint32 index, uint32 generation = 1) noexcept {
+    return RenderLightId{SlotHandle{index, generation}};
+}
+
+RenderLightDesc PointLight(const Vec3d& position, double radius) noexcept {
+    RenderLightDesc desc;
+    desc.kind = RenderLightKind::Point;
+    desc.position = position;
+    desc.color = Vec3d(1.0, 1.0, 1.0);
+    desc.attenuationRadius = radius;
+    return desc;
+}
+
+RenderLightDesc DirectionalLight(int32 priority) noexcept {
+    RenderLightDesc desc;
+    desc.kind = RenderLightKind::Directional;
+    desc.color = Vec3d(1.0, 1.0, 1.0);
+    desc.forwardShadingPriority = priority;
+    return desc;
+}
+
+// 적용 한 번이다(Reserve가 성공해야 한다).
+void Apply(RenderLightTable& table, const SceneChangeList& changes) noexcept {
+    REQUIRE(table.Reserve(changes));
+    table.Apply(changes);
+}
+
+// 원점에서 +X를 보는 직교 view다(near 0, far 5000, 폭 1000).
+RenderView MakeOrthographicView() noexcept {
+    ViewDesc desc;
+    desc.id = ViewId{SlotHandle{1, 1}};
+    desc.projection = render::ViewProjection::Orthographic;
+    desc.orthoWidth = 1000.0;
+    desc.orthoNearPlane = 0.0;
+    desc.orthoFarPlane = 5000.0;
+    desc.renderSize = IntVec2(100, 100);
+    desc.bufferSize = IntVec2(100, 100);
+    return render::MakeRenderView(desc).Value();
+}
+
+// 원점에서 +X(UE 전방)를 보는 90° 원근 view다.
+RenderView MakeView(const Vec3d& location = Vec3d()) noexcept {
+    ViewDesc desc;
+    desc.id = ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(1920, 1080);
+    desc.bufferSize = IntVec2(1920, 1080);
+    desc.cameraLocation = location;
+    return render::MakeRenderView(desc).Value();
+}
+
+bool Contains(Span<const uint32> rows, uint32 row) noexcept {
+    for (const uint32 value : rows) {
+        if (value == row) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 시험 1: 같은 packet 안에서 제거가 추가보다 먼저라 같은 index의 새 generation 추가가 되고, 값
+// 교체는 id를 유지하며, 변환은 위치·방향만 바꾼다. sky light는 바뀐 packet에서만 덮는다.
+TEST(RenderLightTable_ApplyOrderWithinPacket) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    {
+        const RenderLightAdd adds[] = {{Light(0), PointLight(Vec3d(100.0, 0.0, 0.0), 500.0)},
+                                       {Light(2), DirectionalLight(0)}};
+        SceneChangeList changes;
+        changes.lightAdds = adds;
+        changes.skyLightChanged = true;
+        changes.skyLight.present = true;
+        changes.skyLight.color = Vec3d(0.5, 0.25, 0.125);
+        Apply(table, changes);
+    }
+
+    CHECK(table.LiveCount() == 2);
+    CHECK(table.RowCount() == 3);
+    CHECK(!table.IsRowAlive(1));
+    CHECK(table.SkyLight().present);
+    CHECK(table.SkyLight().color.y == 0.25);
+    {
+        // 제거 → 같은 index 새 generation 추가 → 값 교체 → 변환(같은 packet)이다.
+        const RenderLightId removes[] = {Light(0)};
+        const RenderLightAdd adds[] = {{Light(0, 2), PointLight(Vec3d(0.0, 0.0, 0.0), 200.0)}};
+        RenderLightDesc brighter = PointLight(Vec3d(0.0, 0.0, 0.0), 300.0);
+        brighter.color = Vec3d(4.0, 4.0, 4.0);
+        const RenderLightUpdate updates[] = {{Light(0, 2), brighter}};
+        const RenderLightTransform transforms[] = {
+            {Light(0, 2), Vec3d(10.0, 20.0, 30.0), Vec3d(0.0, 1.0, 0.0), Vec3d(1.0, 0.0, 0.0)}};
+        SceneChangeList changes;
+        changes.lightRemoves = removes;
+        changes.lightAdds = adds;
+        changes.lightUpdates = updates;
+        changes.lightTransforms = transforms;
+        Apply(table, changes);
+    }
+
+    CHECK(table.ContractViolations() == 0);
+    CHECK(table.Find(Light(0)) == nullptr);
+    const RenderLightDesc* moved = table.Find(Light(0, 2));
+    REQUIRE(moved != nullptr);
+    CHECK(moved->attenuationRadius == 300.0);
+    CHECK(moved->color.x == 4.0);
+    CHECK(moved->position.z == 30.0);
+    CHECK(moved->direction.y == 1.0);
+    CHECK(table.IdOf(0) == Light(0, 2));
+    // sky light가 바뀌지 않은 packet은 값을 지우지 않는다.
+    CHECK(table.SkyLight().present);
+    {
+        SceneChangeList changes;
+        changes.skyLightChanged = true;
+        Apply(table, changes);
+    }
+
+    CHECK(!table.SkyLight().present);
+}
+
+// 시험 2: 계약 위반 명령은 그 명령만 무시하고 센다(죽은 id 제거·교체·변환, 살아 있는 index 추가,
+// 옛 generation 추가, 상한 넘는 index, 잘못된 기술). 다른 명령은 그대로 적용된다.
+TEST(RenderLightTable_ContractViolationsAreIgnored) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    {
+        const RenderLightAdd adds[] = {{Light(0, 3), PointLight(Vec3d(), 100.0)}};
+        SceneChangeList changes;
+        changes.lightAdds = adds;
+        Apply(table, changes);
+    }
+
+    RenderLightDesc notUnit = PointLight(Vec3d(), 100.0);
+    notUnit.direction = Vec3d(0.0, 0.0, 2.0);
+    const RenderLightId removes[] = {Light(5), Light(0, 2)};
+    const RenderLightAdd adds[] = {{Light(0, 4), PointLight(Vec3d(), 100.0)}, // index 0은 살아 있다
+                                   {Light(render::RenderIdIndexLimit), DirectionalLight(0)}, // 상한
+                                   {RenderLightId{}, DirectionalLight(0)},                   // null
+                                   {Light(1), notUnit},                    // 기술 검사
+                                   {Light(2), PointLight(Vec3d(), 50.0)}}; // 정상
+    RenderLightDesc negative = PointLight(Vec3d(), -1.0);
+    const RenderLightUpdate updates[] = {{Light(0, 3), negative}, {Light(7), DirectionalLight(0)}};
+    const RenderLightTransform transforms[] = {
+        {Light(0, 3), Vec3d(), Vec3d(0.0, 0.0, 0.5), Vec3d(1.0, 0.0, 0.0)},
+        {Light(2), Vec3d(1.0, 2.0, 3.0), Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0)}};
+    SceneChangeList changes;
+    changes.lightRemoves = removes;
+    changes.lightAdds = adds;
+    changes.lightUpdates = updates;
+    changes.lightTransforms = transforms;
+    Apply(table, changes);
+    CHECK(table.ContractViolations() == 9);
+    CHECK(table.RowCount() == 3);
+    CHECK(table.LiveCount() == 2);
+    CHECK(table.Find(Light(0, 3))->attenuationRadius == 100.0);
+    CHECK(table.Find(Light(2))->position.y == 2.0);
+    CHECK(logs.Count(LogLevel::Error,
+                     "Render light {Command} ignored for light {Index}:{Generation}: {Reason}") ==
+          9);
+    // 지운 index는 더 큰 generation만 다시 받는다.
+    {
+        const RenderLightId remove[] = {Light(2)};
+        SceneChangeList removal;
+        removal.lightRemoves = remove;
+        Apply(table, removal);
+        const RenderLightAdd stale[] = {{Light(2), PointLight(Vec3d(), 50.0)}};
+        SceneChangeList again;
+        again.lightAdds = stale;
+        Apply(table, again);
+    }
+
+    CHECK(table.ContractViolations() == 10);
+    CHECK(!table.IsRowAlive(2));
+}
+
+// 시험 3: 기술 검사는 종류별 조건을 본다.
+TEST(RenderLightTable_ValidateDesc) {
+    CHECK(RenderLightTable::ValidateDesc(PointLight(Vec3d(), 10.0)) == nullptr);
+    CHECK(RenderLightTable::ValidateDesc(DirectionalLight(0)) == nullptr);
+    // directional은 반경을 보지 않는다.
+    RenderLightDesc directional = DirectionalLight(0);
+    directional.attenuationRadius = 0.0;
+    CHECK(RenderLightTable::ValidateDesc(directional) == nullptr);
+    RenderLightDesc desc = PointLight(Vec3d(), 0.0);
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.kind = static_cast<RenderLightKind>(3);
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.color = Vec3d(1.0, -0.5, 1.0);
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.sourceRadius = platform::PlatformMath::QuietNaN<float>();
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.falloffExponent = -1.0f;
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    // spot 원뿔: point 기본값(−2)은 spot에서 범위 밖, (cos 30°, 양수 역차)는 맞다.
+    desc = PointLight(Vec3d(), 10.0);
+    desc.kind = RenderLightKind::Spot;
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc.cosOuterCone = 0.866f;
+    desc.invCosConeDifference = 10.0f;
+    CHECK(RenderLightTable::ValidateDesc(desc) == nullptr);
+    desc.invCosConeDifference = 0.0f;
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+}
+
+// 시험 4: view 가시 광원. directional은 우선순위 높은 순·같으면 id 순으로 상한까지, local은 감쇠
+// 구가 frustum과 겹치는 것만이다(카메라를 감싼 구, 옆으로 벗어난 구, 반경을 키운 구, 뒤쪽 구).
+TEST(RenderLightTable_GatherViewLights) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    const RenderLightAdd adds[] = {
+        {Light(0), DirectionalLight(0)},
+        {Light(1), PointLight(Vec3d(1000.0, 0.0, 0.0), 100.0)}, // 앞
+        {Light(2), DirectionalLight(5)},
+        {Light(3), PointLight(Vec3d(-1000.0, 0.0, 0.0), 100.0)}, // 뒤
+        {Light(4), DirectionalLight(0)},
+        {Light(5), PointLight(Vec3d(0.0, 0.0, 0.0), 100.0)}, // 카메라를 감싼다
+        {Light(6), DirectionalLight(-3)},
+        {Light(7), PointLight(Vec3d(1000.0, 3000.0, 0.0), 100.0)}, // 45° 밖
+        {Light(8), DirectionalLight(5)},
+        {Light(9), PointLight(Vec3d(1000.0, 3000.0, 0.0), 2000.0)}, // 반경이 닿는다
+        {Light(10), DirectionalLight(1)}};
+    SceneChangeList changes;
+    changes.lightAdds = adds;
+    Apply(table, changes);
+
+    ViewLights visible(allocator);
+    REQUIRE(table.GatherViewLights(MakeView(), visible));
+    // 우선순위 5(행 2, 8) → 1(행 10) → 0(행 0, 4) → −3(행 6)에서 앞 넷이다.
+    REQUIRE(visible.directional.Size() == render::RendererMaxDirectionalLights);
+    CHECK(visible.directional[0] == 2);
+    CHECK(visible.directional[1] == 8);
+    CHECK(visible.directional[2] == 10);
+    CHECK(visible.directional[3] == 0);
+    CHECK(visible.droppedDirectional == 2);
+    REQUIRE(visible.local.Size() == 3);
+    CHECK(visible.local[0] == 1);
+    CHECK(visible.local[1] == 5);
+    CHECK(visible.local[2] == 9);
+
+    // 원점에서 먼 카메라도 같은 판정이다(translated world).
+    const Vec3d far(1.0e7, -2.0e7, 5.0e6);
+    const RenderLightTransform transforms[] = {
+        {Light(1), far + Vec3d(1000.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0), Vec3d(1.0, 0.0, 0.0)},
+        {Light(3), far + Vec3d(-1000.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0), Vec3d(1.0, 0.0, 0.0)}};
+    SceneChangeList moved;
+    moved.lightTransforms = transforms;
+    Apply(table, moved);
+    REQUIRE(table.GatherViewLights(MakeView(far), visible));
+    REQUIRE(visible.local.Size() == 1);
+    CHECK(visible.local[0] == 1);
+    CHECK(visible.directional.Size() == render::RendererMaxDirectionalLights);
+}
+
+// 시험 5: 렌더러는 인스턴스 적용 뒤 광원을 적용하고 view 결과에 가시 광원을 담는다. directional
+// 상한 초과는 렌더러마다 Warning 한 번이다. 할당 확보가 장면 Reserve에 들어 있다.
+TEST(RenderLightTable_RendererIntegration) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    const RenderLightAdd adds[] = {
+        {Light(0), DirectionalLight(0)}, {Light(1), DirectionalLight(0)},
+        {Light(2), DirectionalLight(0)}, {Light(3), DirectionalLight(0)},
+        {Light(4), DirectionalLight(0)}, {Light(5), PointLight(Vec3d(500.0, 0.0, 0.0), 100.0)}};
+    ViewDesc views[1];
+    views[0].id = ViewId{SlotHandle{0, 1}};
+    views[0].horizontalFov = math::HalfPi<double>;
+    views[0].nearPlane = 10.0;
+    views[0].renderSize = IntVec2(64, 64);
+    views[0].bufferSize = IntVec2(64, 64);
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.FindScene(Scene) != nullptr);
+    CHECK(renderer.FindScene(Scene)->Lights().LiveCount() == 6);
+    REQUIRE(renderer.Views().Size() == 1);
+    CHECK(renderer.Views()[0].lights.directional.Size() == render::RendererMaxDirectionalLights);
+    CHECK(renderer.Views()[0].lights.droppedDirectional == 1);
+    REQUIRE(renderer.Views()[0].lights.local.Size() == 1);
+    CHECK(renderer.Views()[0].lights.local[0] == 5);
+
+    RendererFramePacket next;
+    next.scene = Scene;
+    next.views = views;
+    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
+    CHECK(renderer.Views()[0].lights.droppedDirectional == 1);
+    CHECK(logs.Count(LogLevel::Warning, DirectionalCapTemplate) == 1);
+}
+
+// 시험 6: 용량 확보가 어느 열에서 실패해도 표 크기가 바뀌지 않고(열 크기 어긋남 없음), 실패를
+// 끈 다음 packet은 그대로 적용된다(리뷰 반영 — 부분 확보 뒤 범위 밖 쓰기).
+TEST(RenderLightTable_ReserveFailureKeepsColumnsAligned) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    RenderLightTable table(allocator);
+    const RenderLightAdd adds[] = {{Light(4), PointLight(Vec3d(), 100.0)}};
+    SceneChangeList changes;
+    changes.lightAdds = adds;
+    // 열마다 새 표로 그 열의 첫 할당을 실패시킨다(앞 열은 확보된 채 남는다).
+    constexpr uint64 ColumnCount = 3;
+    for (uint64 attempt = 1; attempt <= ColumnCount; ++attempt) {
+        RenderLightTable partial(allocator);
+        allocator.FailOnAttempt(attempt);
+        CHECK(partial.Reserve(changes).Error() == ErrorCode::OutOfMemory);
+        CHECK(partial.RowCount() == 0);
+        allocator.DisableFailure();
+        Apply(partial, changes);
+        CHECK(partial.RowCount() == 5);
+        CHECK(partial.Find(Light(4)) != nullptr);
+    }
+
+    allocator.DisableFailure();
+    Apply(table, changes);
+    CHECK(table.RowCount() == 5);
+    CHECK(table.LiveCount() == 1);
+    CHECK(table.Find(Light(4)) != nullptr);
+    CHECK(table.ContractViolations() == 0);
+}
+
+// 시험 7: 기술 검사의 나머지 조건(리뷰 반영)이다 — lighting channel 범위, tangent 단위·수직,
+// point 원뿔 (−2, 1), directional source sin ≤ 1. 변환도 수직 단위 틀을 본다.
+TEST(RenderLightTable_ValidateDescFrameAndRanges) {
+    RenderLightDesc desc = PointLight(Vec3d(), 10.0);
+    desc.lightingChannels = render::RenderLightChannelMask;
+    CHECK(RenderLightTable::ValidateDesc(desc) == nullptr);
+    desc.lightingChannels = render::RenderLightChannelMask + 1;
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.tangent = Vec3d(2.0, 0.0, 0.0);
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc.tangent = Vec3d(0.0, 0.6, 0.8);
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    desc.tangent = Vec3d(0.0, 1.0, 0.0);
+    CHECK(RenderLightTable::ValidateDesc(desc) == nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.cosOuterCone = 0.5f;
+    CHECK(RenderLightTable::ValidateDesc(desc) != nullptr);
+    RenderLightDesc sun = DirectionalLight(0);
+    sun.sourceRadius = 0.0047f;
+    sun.softSourceRadius = 1.0f;
+    CHECK(RenderLightTable::ValidateDesc(sun) == nullptr);
+    sun.sourceRadius = 1.5f;
+    CHECK(RenderLightTable::ValidateDesc(sun) != nullptr);
+
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    {
+        const RenderLightAdd adds[] = {{Light(0), PointLight(Vec3d(), 10.0)}};
+        SceneChangeList changes;
+        changes.lightAdds = adds;
+        Apply(table, changes);
+    }
+
+    // 방향과 같은 tangent는 단위지만 수직이 아니다.
+    const RenderLightTransform transforms[] = {
+        {Light(0), Vec3d(5.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0)}};
+    SceneChangeList moved;
+    moved.lightTransforms = transforms;
+    Apply(table, moved);
+    CHECK(table.ContractViolations() == 1);
+    CHECK(table.Find(Light(0))->position.x == 0.0);
+}
+
+// 시험 8: sky light는 유한·음수 아님만 받고(아니면 무시·계수, 이전 값 유지), 끄고 다시 켤 수 있다.
+TEST(RenderLightTable_SkyLightValidation) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    SceneChangeList on;
+    on.skyLightChanged = true;
+    on.skyLight.present = true;
+    on.skyLight.color = Vec3d(1.0, 2.0, 3.0);
+    Apply(table, on);
+    CHECK(table.SkyLight().present);
+
+    SceneChangeList broken;
+    broken.skyLightChanged = true;
+    broken.skyLight.present = true;
+    broken.skyLight.color = Vec3d(platform::PlatformMath::QuietNaN<double>(), 0.0, 0.0);
+    Apply(table, broken);
+    broken.skyLight.color = Vec3d(1.0, 1.0, 1.0);
+    broken.skyLight.lowerHemisphereColor = Vec3d(0.0, -1.0, 0.0);
+    Apply(table, broken);
+    CHECK(table.ContractViolations() == 2);
+    CHECK(table.SkyLight().color.z == 3.0);
+
+    SceneChangeList off;
+    off.skyLightChanged = true;
+    Apply(table, off);
+    CHECK(!table.SkyLight().present);
+    Apply(table, on);
+    CHECK(table.SkyLight().present);
+    CHECK(table.SkyLight().color.y == 2.0);
+}
+
+// 시험 9: 값 교체로 종류가 바뀌면 가시 목록도 따라간다(directional ↔ point). 빈 표는 빈 목록이다.
+TEST(RenderLightTable_KindChangeAndEmptyTable) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    ViewLights visible(allocator);
+    REQUIRE(table.GatherViewLights(MakeView(), visible));
+    CHECK(visible.directional.Size() == 0);
+    CHECK(visible.local.Size() == 0);
+    CHECK(visible.droppedDirectional == 0);
+
+    const RenderLightAdd adds[] = {{Light(0), DirectionalLight(0)}};
+    SceneChangeList added;
+    added.lightAdds = adds;
+    Apply(table, added);
+    REQUIRE(table.GatherViewLights(MakeView(), visible));
+    CHECK(visible.directional.Size() == 1);
+    CHECK(visible.local.Size() == 0);
+
+    const RenderLightUpdate updates[] = {{Light(0), PointLight(Vec3d(800.0, 0.0, 0.0), 50.0)}};
+    SceneChangeList changed;
+    changed.lightUpdates = updates;
+    Apply(table, changed);
+    REQUIRE(table.GatherViewLights(MakeView(), visible));
+    CHECK(visible.directional.Size() == 0);
+    REQUIRE(visible.local.Size() == 1);
+    CHECK(visible.local[0] == 0);
+    CHECK(table.IdOf(0) == Light(0));
+}
+
+// 시험 10: 직교 view는 far 너머 광원을 빼고 카메라 뒤 광원은 보수적으로 남긴다(near 평면 없음 —
+// 메시 컬링과 같은 frustum). 같은 우선순위 directional은 행 순으로 상한까지다.
+TEST(RenderLightTable_OrthographicAndEqualPriority) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    const RenderLightAdd adds[] = {{Light(0), DirectionalLight(2)},
+                                   {Light(1), DirectionalLight(2)},
+                                   {Light(2), PointLight(Vec3d(500.0, 0.0, 0.0), 100.0)},
+                                   {Light(3), PointLight(Vec3d(-500.0, 0.0, 0.0), 100.0)},
+                                   {Light(7), PointLight(Vec3d(7000.0, 0.0, 0.0), 100.0)},
+                                   {Light(4), DirectionalLight(2)},
+                                   {Light(5), DirectionalLight(2)},
+                                   {Light(6), DirectionalLight(2)}};
+    SceneChangeList changes;
+    changes.lightAdds = adds;
+    Apply(table, changes);
+    ViewLights visible(allocator);
+    REQUIRE(table.GatherViewLights(MakeOrthographicView(), visible));
+    REQUIRE(visible.local.Size() == 2);
+    CHECK(visible.local[0] == 2);
+    CHECK(visible.local[1] == 3);
+    CHECK(!Contains(visible.local.View(), 7));
+    REQUIRE(visible.directional.Size() == render::RendererMaxDirectionalLights);
+    CHECK(visible.directional[0] == 0);
+    CHECK(visible.directional[1] == 1);
+    CHECK(visible.directional[2] == 4);
+    CHECK(visible.directional[3] == 5);
+    CHECK(visible.droppedDirectional == 1);
+}
+
+} // namespace render_light_table_tests_file

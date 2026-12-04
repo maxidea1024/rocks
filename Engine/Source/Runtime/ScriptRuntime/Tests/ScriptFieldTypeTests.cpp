@@ -1,7 +1,9 @@
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <ReflectionTestFixtures/MathFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
+#include <ReflectionTestFixtures/ScriptStructFixture.generated.h>
 #include <ReflectionTestFixtures/SoftFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
@@ -34,7 +36,10 @@
 // EI2f8b(엔진 enum 스크립트 필드 — 형식 지움 상자 ExternalFieldStorage XF-D15)도 본다: `E`·`E?`
 // 등록 형식·대상, 캡처의 enumerator 값, 엔진 쓰기 ↔ VM case, Hidden enumerator 거부(값 유지),
 // 분리 상자 경로(PathDetach → 상자 읽기·쓰기 → PathPrepareAttach), 그래프 왕복, 거부 문구(수 필드의
-// 대상 TypeId, Sparks enum은 f8e).
+// 대상 TypeId, Sparks enum은 f8e). EI2f8c(엔진 struct 스크립트 필드 — 형식 지움 struct 상자
+// XF-D16)도 본다: 등록 형식, 캡처 멤버 읽기(중첩·문자열·ReadOnly — load는 ReadOnly 멤버도
+// 복원한다), 엔진 멤버 쓰기 ↔ VM, ReadOnly 멤버의 엔진 쓰기 거부, 분리 상자 멤버 경로, 그래프 왕복,
+// 상속, 배치 밖 멤버 struct·강한 참조 struct 거부.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -1096,6 +1101,323 @@ TEST(ScriptFieldTypes_EnumFields) {
                                StringComparison::CaseSensitive) == StringView::NotFound) {
             FailWith("refusal", reason.View());
         }
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr usize StructSchemaBytes = 4096;
+
+constexpr StringView StructSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "Pair", "id": @{AssignPoint}, "kind": "struct", "fields": [
+  { "name": "X", "id": @{AssignPoint.x}, "type": "int32", "access": "readWrite" },
+  { "name": "Y", "id": @{AssignPoint.y}, "type": "int32", "access": "readWrite" } ] },
+{ "name": "Bundle", "id": @{AssignInner}, "kind": "struct", "fields": [
+  { "name": "Value", "id": @{AssignInner.value}, "type": "int32", "access": "readWrite" },
+  { "name": "Fixed", "id": @{AssignInner.fixed}, "type": "int32", "access": "readWrite" },
+  { "name": "Spot", "id": @{AssignInner.point}, "type": "Pair", "access": "readWrite" } ] },
+{ "name": "Inner", "id": @{ScriptInner}, "kind": "struct", "fields": [
+  { "name": "Depth", "id": @{ScriptInner.depth}, "type": "int32", "access": "readWrite" },
+  { "name": "Tag", "id": @{ScriptInner.tag}, "type": "string", "access": "readWrite" } ] },
+{ "name": "Point", "id": @{ScriptPoint}, "kind": "struct", "fields": [
+  { "name": "Count", "id": @{ScriptPoint.count}, "type": "int32", "access": "readWrite" } ] }
+] })";
+
+constexpr StringView StructProgram = R"(open class Packed : CallTarget {
+    @save var Pack = Bundle(Value: 1, Fixed: 9);
+    @save var Leaf = Inner(Depth: 4);
+    @save var Spare: Inner?;
+
+    fn SetSpare(d: int32) {
+        Spare = Inner(Depth: d);
+    }
+
+    fn ClearSpare() {
+        Spare = null;
+    }
+
+    fn SpareDepth(): int32 {
+        if (let s = Spare) {
+            return s.Depth;
+        }
+
+        return -1;
+    }
+
+    fn SetFixed(f: int32) {
+        Pack.Fixed = f;
+    }
+
+    fn GValue(): int32 {
+        return Pack.Value;
+    }
+
+    fn GDepth(): int32 {
+        return Leaf.Depth;
+    }
+}
+
+class SubPacked : Packed {
+}
+)";
+
+constexpr TypeId PackedType{0, 0xa01};
+constexpr TypeId SubPackedType{0, 0xa02};
+constexpr Guid PackId{0, 0xa11};
+constexpr Guid LeafId{0, 0xa12};
+constexpr Guid SpareId{0, 0xa13};
+
+constexpr StringView StructManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Packed.Packed", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Packed.SubPacked", "id": "00000000000000000000000000000a02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Packed.Packed.Pack", "id": "00000000000000000000000000000a11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Packed.Packed.Leaf", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Packed.Packed.Spare", "id": "00000000000000000000000000000a13", "aliases": [], "retired": false }
+] })json";
+
+FieldValue IntOf(Allocator& allocator, int32 value) noexcept {
+    FieldValue out(allocator);
+    out.kind = ValueKind::Int32;
+    out.signedInteger = value;
+    return out;
+}
+
+} // namespace
+
+// 엔진 struct `S` 스크립트 필드의 등록·캡처·엔진 경로·VM·분리 상자·그래프 왕복·상속·거부.
+TEST(ScriptFieldTypes_StructFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    const TypeId bundle = GeneratedType<reflection_fixture::AssignInner>::Id();
+    const TypeId pair = GeneratedType<reflection_fixture::AssignPoint>::Id();
+    const TypeId inner = GeneratedType<reflection_fixture::ScriptInner>::Id();
+    const Guid value = MemberOf(types, bundle, "value");
+    const Guid fixedId = MemberOf(types, bundle, "fixed");
+    const Guid point = MemberOf(types, bundle, "point");
+    const Guid x = MemberOf(types, pair, "x");
+    const Guid depth = MemberOf(types, inner, "depth");
+    const Guid tag = MemberOf(types, inner, "tag");
+    REQUIRE(value != Guid{} && fixedId != Guid{} && point != Guid{} && x != Guid{});
+    REQUIRE(depth != Guid{} && tag != Guid{});
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 6});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<StructSchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, StructSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), StructProgram, "Packed.spark", StructManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        REQUIRE(types.Acquire(PackedType));
+        {
+            auto lease = types.Acquire(PackedType);
+            REQUIRE(lease);
+            const FieldSchema* pack = FieldOf(lease.Value(), PackId);
+            REQUIRE(pack);
+            CHECK(pack->value.kind == ValueKind::Struct && pack->value.type == bundle);
+            CHECK(FieldOf(lease.Value(), LeafId)->value.type == inner);
+            const FieldSchema* spare = FieldOf(lease.Value(), SpareId);
+            REQUIRE(spare);
+            CHECK(spare->value.kind == ValueKind::Optional);
+            CHECK(spare->element.kind == ValueKind::Struct && spare->element.type == inner);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            // 파생 Sparks 클래스는 상속한 struct 필드를 같은 형식으로 싣는다.
+            auto sub = registry.NewObject<CallTarget>(access, SubPackedType, {}, {});
+            REQUIRE(sub);
+            FieldValue inherited(allocator);
+            REQUIRE(ReadPath(registry, sub.Value().Handle(), {PackId, value}, inherited));
+            CHECK(inherited.signedInteger == 1);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, PackedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Packed.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+
+            // 캡처: 멤버 경로 읽기(ReadOnly 멤버도 캡처 값으로 복원된다, 문자열은 엔진 기본값).
+            FieldValue read(allocator);
+            REQUIRE(ReadPath(registry, handle, {PackId, value}, read));
+            CHECK(read.signedInteger == 1);
+            REQUIRE(ReadPath(registry, handle, {PackId, fixedId}, read));
+            CHECK(read.signedInteger == 9);
+            REQUIRE(ReadPath(registry, handle, {PackId, point, x}, read));
+            CHECK(read.signedInteger == 0);
+            REQUIRE(ReadPath(registry, handle, {LeafId, depth}, read));
+            CHECK(read.signedInteger == 4);
+            REQUIRE(ReadPath(registry, handle, {LeafId, tag}, read));
+            CHECK(read.string.View() == StringView("inner"));
+
+            // 엔진 멤버 쓰기 → VM, ReadOnly 멤버의 엔진 쓰기는 거부.
+            REQUIRE(WritePath(registry, handle, {PackId, value}, IntOf(allocator, 5)));
+            REQUIRE(call("GValue", {}));
+            CHECK(returned(0) == 5);
+            CHECK(!WritePath(registry, handle, {PackId, fixedId}, IntOf(allocator, 3)));
+            REQUIRE(ReadPath(registry, handle, {PackId, fixedId}, read));
+            CHECK(read.signedInteger == 9);
+
+            // VM 쓰기(스크립트가 쥔 ReadOnly 멤버) → 엔진 읽기.
+            const uint64 eleven[] = {11};
+            REQUIRE(call("SetFixed", eleven));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {PackId, fixedId}, read));
+            CHECK(read.signedInteger == 11);
+
+            // 분리 상자: 중첩 멤버 경로로 읽고 쓴 뒤 붙인다.
+            {
+                const PathStep step{PackId};
+                const PropertyPath path{Span<const PathStep>(&step, 1)};
+                DetachedValue box(allocator);
+                REQUIRE(PathDetach(registry, access, handle, path, box));
+                const PathStep member[] = {{PackId}, {point}, {x}};
+                const PropertyPath memberPath{Span<const PathStep>(member, 3)};
+                REQUIRE(PathWrite(registry, access, PathTarget::Value(box), memberPath,
+                                  IntOf(allocator, 3)));
+                const PathStep valueStep[] = {{PackId}, {value}};
+                REQUIRE(PathRead(registry, access, PathTarget::Value(box),
+                                 PropertyPath{Span<const PathStep>(valueStep, 2)}, read));
+                CHECK(read.signedInteger == 5);
+                PreparedAttach prepared;
+                REQUIRE(PathPrepareAttach(registry, access, handle, path, box, prepared));
+                auto owner = registry.Resolve<Object>(access, handle);
+                REQUIRE(owner);
+                auto stamp = registry.MutationStamp(access, handle);
+                REQUIRE(stamp);
+                auto batch = registry.BeginBatchPublish(access, handle, stamp.Value(), {}, {});
+                REQUIRE(batch);
+                prepared.Publish(batch.Value());
+                batch.Value().End();
+            }
+
+            REQUIRE(ReadPath(registry, handle, {PackId, point, x}, read));
+            CHECK(read.signedInteger == 3);
+
+            // `S?`(12절 EI2f8c2): 캡처 없음, 엔진 Emplace·멤버 쓰기·Reset ↔ VM, VM 쓰기·지우기 →
+            // 엔진.
+            const PathStep spareStep{SpareId};
+            const PropertyPath sparePath{Span<const PathStep>(&spareStep, 1)};
+            auto spareSet = PathIsOptionalSet(registry, access, handle, sparePath);
+            REQUIRE(spareSet);
+            CHECK(!spareSet.Value());
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(static_cast<int64>(returned(0)) == -1);
+            REQUIRE(PathEmplaceOptional(registry, access, handle, sparePath));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(returned(0) == 7);
+            REQUIRE(WritePath(registry, handle, {SpareId, depth}, IntOf(allocator, 8)));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(returned(0) == 8);
+            REQUIRE(PathResetOptional(registry, access, handle, sparePath));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(static_cast<int64>(returned(0)) == -1);
+            const uint64 six[] = {6};
+            REQUIRE(call("SetSpare", six));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {SpareId, depth}, read));
+            CHECK(read.signedInteger == 6);
+            REQUIRE(ReadPath(registry, handle, {SpareId, tag}, read));
+            CHECK(read.string.View() == StringView("inner"));
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(ReadPath(registry, copy, {SpareId, depth}, read));
+                CHECK(read.signedInteger == 6);
+                REQUIRE(ReadPath(registry, copy, {PackId, value}, read));
+                CHECK(read.signedInteger == 5);
+                REQUIRE(ReadPath(registry, copy, {PackId, fixedId}, read));
+                CHECK(read.signedInteger == 11);
+                REQUIRE(ReadPath(registry, copy, {PackId, point, x}, read));
+                CHECK(read.signedInteger == 3);
+                REQUIRE(ReadPath(registry, copy, {LeafId, tag}, read));
+                CHECK(read.string.View() == StringView("inner"));
+            }
+
+            // VM 지우기 → 엔진 없음.
+            REQUIRE(call("ClearSpare", {}));
+            runtime.FlushFieldWrites();
+            spareSet = PathIsOptionalSet(registry, access, handle, sparePath);
+            REQUIRE(spareSet);
+            CHECK(!spareSet.Value());
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    {
+        // 배치 밖 멤버(Name)가 있는 struct는 값이 사라지므로 등록이 거부한다.
+        ObjectRegistry registry(allocator, types, {0x5346, 7});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<StructSchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, StructSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module = compiled.Build(
+            schema.View(), "class Lossy : CallTarget {\n    var P = Point(Count: 1);\n}\n",
+            "Lossy.spark", R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lossy.Lossy", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lossy.Lossy.P", "id": "00000000000000000000000000000b02", "aliases": [], "retired": false }
+] })json");
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+        CHECK(!registered && registered.Error() == ErrorCode::Unsupported);
+        if (reason.View().Find("members with no script value mapping",
+                               StringComparison::CaseSensitive) == StringView::NotFound) {
+            FailWith("refusal", reason.View());
+        }
+
         REQUIRE(registry.Shutdown(access));
     }
 

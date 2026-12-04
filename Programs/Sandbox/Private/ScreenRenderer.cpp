@@ -6,6 +6,7 @@
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/RendererSettings.h>
 
 namespace sandbox::screen {
 
@@ -114,13 +115,19 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
     return Span<const uint8>(static_cast<const uint8*>(data), size);
 }
 
+// 렌더러 기술이다(light grid는 CVar 값 — 24.4절).
+render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler) noexcept {
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.lightGrid = render::LightGridSettingsFromCVars();
+    return desc;
+}
+
 } // namespace
 
 ScreenRenderer::ScreenRenderer(Allocator& allocator, const render::EngineShaderHost& host) noexcept
     : allocator_(allocator), host_(host), resources_(allocator), ui_(allocator),
       captured_(allocator), scheduler_(allocator),
-      scenes_(allocator, render::RendererDesc{&scheduler_, render::DefaultFrameSlots},
-              render::RendererGpuDesc{}),
+      scenes_(allocator, MakeRendererDesc(scheduler_), render::RendererGpuDesc{}),
       sceneRetired_(allocator), sceneOutputs_(allocator) {
     // capture 자리는 미리 만든다(lane이 자리를 늘리지 않는다 — 할당 실패면 자리가 적을 뿐이다).
     if (captured_.TryReserve(MaxCaptureSlots)) {

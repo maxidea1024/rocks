@@ -30,6 +30,12 @@
 //   playable.looping = true;
 //   auto sound = SoundSourceRef::TryCreate(allocator, playable);
 //   (void)audio->Play2D(sound.Value());
+namespace rocks::soundgraph {
+
+class SoundGraphGeneratorFactory;
+
+} // namespace rocks::soundgraph
+
 namespace rocks {
 
 // 공간화 plugin 설정 스냅숏이다(SpatializerSourceSettings::MakeSettings — plugin이 TypeKey로 형식을
@@ -139,6 +145,12 @@ public:
 
     // 재생 하나의 생성기를 만든다(제어 쪽 — 할당). 오류는 그 재생 시작 실패다.
     virtual Result<UniquePtr<audio::AudioGenerator>> Create(Allocator& allocator) noexcept = 0;
+
+    // SoundGraph 팩토리면 그 팩토리다(엔진이 그래프 재생의 파라미터 접점·mix rate 인스턴스를 만든다
+    // — 3.57.18절). 그 밖은 null이다.
+    virtual soundgraph::SoundGraphGeneratorFactory* AsSoundGraph() noexcept {
+        return nullptr;
+    }
 };
 
 // PCM 큐 팩토리다(3.57.11절 — 큐 하나는 한 번에 한 재생만 읽는다: 앞 재생의 생성기가 남아 있으면

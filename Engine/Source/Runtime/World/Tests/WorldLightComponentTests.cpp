@@ -534,16 +534,19 @@ TEST(Light_MobilityGatesDataChanges) {
         (void)logs.Pump();
         CHECK(diagnostics.dataChanged == (game ? 8u : 0u));
 
-        // OnAwake 안의 Static 변경은 된다(Actor 초기화 전).
-        auto awake = world.SpawnActor<StaticLampActor>();
-        REQUIRE(awake);
-        auto awakeChecked = world.With<PointLightComponent>(
-            fixture.RootOf(awake.Value()), [](PointLightComponent& light) noexcept {
-                CHECK(light.Mobility() == ComponentMobility::Static);
-                CHECK(light.Intensity() == 1234.0f);
-                CHECK(light.HasStaticLighting() && light.HasStaticShadowing());
-            });
-        CHECK(awakeChecked);
+        // OnAwake 안의 Static 변경은 된다(Actor 초기화 전). 편집 World는 OnAwake를 부르지 않는다
+        // (LevelPackage 6.6절 LP-W9).
+        if (kind != WorldKind::Editor) {
+            auto awake = world.SpawnActor<StaticLampActor>();
+            REQUIRE(awake);
+            auto awakeChecked = world.With<PointLightComponent>(
+                fixture.RootOf(awake.Value()), [](PointLightComponent& light) noexcept {
+                    CHECK(light.Mobility() == ComponentMobility::Static);
+                    CHECK(light.Intensity() == 1234.0f);
+                    CHECK(light.HasStaticLighting() && light.HasStaticShadowing());
+                });
+            CHECK(awakeChecked);
+        }
         REQUIRE(world.Shutdown());
     }
 }

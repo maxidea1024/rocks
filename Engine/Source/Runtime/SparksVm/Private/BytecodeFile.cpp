@@ -926,6 +926,7 @@ public:
                     (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
                     (field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
                      (field.slots == 1 || field.slots == 2)) ||
+                    (field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1) ||
                     (field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
                      field.type < strings && module_.String(field.type).StartsWith("Soft<") &&
                      module_.String(field.type).EndsWith(">?"));

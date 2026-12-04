@@ -68,6 +68,8 @@ public:
         : FieldEncodeContext(options.policy, options.hooks, ReferenceWire), allocator_(allocator),
           registry_(registry), access_(access), nodes_(nodes), budget_(budget),
           externalPolicy_(options.externals), writeNodeTable_(options.writeNodeTable),
+          referencesOnly_(options.referencesOnly), referenceMaskAt_(allocator),
+          referenceMasks_(allocator),
           excludeUnsaveable_(options.unsaveable == UnsaveablePolicy::Exclude),
           unsaveableMask_(options.unsaveableTypeFlags),
           packagePolicy_(registry.Policy().packageNativeType != nullptr),
@@ -158,6 +160,15 @@ public:
     Array<uint32>& Positions() noexcept {
         return positions_;
     }
+
+    // 참조만 저장(LP3f)인지다.
+    bool ReferencesOnly() const noexcept {
+        return referencesOnly_;
+    }
+
+    // 참조만 저장에서 lease 타입의 필드마다 방문할지다(스키마 필드 순 — 타입마다 한 번 계산해
+    // 기억한다). 오류: struct 타입 조회 오류, 할당 실패.
+    Result<Span<const bool>> ReferenceFieldMask(const TypeLease& lease) noexcept;
 
     // 저장 집합(GraphSaveSet.cpp)이다.
     Result<void> AddSetNodes(Span<const ObjectHandle> set) noexcept;
@@ -263,6 +274,10 @@ private:
     Budget& budget_;
     GraphExternalPolicy externalPolicy_;
     bool writeNodeTable_;
+    bool referencesOnly_;
+    // 참조만 저장의 타입별 방문 표(TypeId → referenceMasks_ 안 시작 위치)다.
+    HashMap<TypeId, usize> referenceMaskAt_;
+    Array<bool> referenceMasks_;
     // UnsaveablePolicy::Exclude인지다(리플렉션 B9h2).
     bool excludeUnsaveable_;
     // 저장 불가 클래스 비트(ObjectGraphSaveOptions::unsaveableTypeFlags)다.
@@ -339,11 +354,12 @@ protected:
 // AddField를 한다. registry는 원본 모드(context.RawSource())면 null이다. payloadBytes에 더한 필드
 // byte(TLV 머리 28 + payload)의 합을 더한다. 오류: 함수표 찾기·encode·builder·예산의 오류, wire가
 // 스키마와 다름 TypeMismatch, byte 합 넘침 Overflow.
+// visit가 비어 있지 않으면 visit[i]가 거짓인 필드 i를 건너뛴다(참조만 저장 — LP3f).
 Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
                                 const ObjectAccessContext& access, ObjectHandle handle,
                                 Budget& budget, usize maxFieldBytes, FieldEncodeContext& context,
-                                RecordBuilder& record, ObjectFieldSink& sink,
-                                usize& payloadBytes) noexcept;
+                                RecordBuilder& record, ObjectFieldSink& sink, usize& payloadBytes,
+                                Span<const bool> visit = {}) noexcept;
 
 // 선언 subobject 노드를 가린다(GraphSaveSet.cpp — Docs/Design/Prefab 10.4절).
 Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncodeContext& context,

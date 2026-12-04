@@ -2,6 +2,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/Level.generated.h>
@@ -243,8 +244,42 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         }
     }
 
-    // 3·4. 본문(Editor 구성). 레벨 저장 검증·안전 지점(6.4절)은 World LP3w 나머지 뒤 여기 앞에
-    // 둔다.
+    // 1. 안전 지점(06-World 6.3절): 미룬 일이 남았으면 저장하지 않는다(정리 전이면 파괴 대기
+    // Actor가 함께 저장된다). 저장은 World를 바꾸지 않으므로 편집기가 SettleForSave 뒤 다시 부른다.
+    if (!world.IsSaveSettled()) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} cannot be saved while the world has pending edits or "
+                     "destroys; settle the world and save again",
+                     asset.value);
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Busy, asset);
+    }
+
+    // 2. 레벨 저장 검증(6.4절 — 쿠킹이 막힐 것을 저장 때 먼저 알린다).
+    {
+        Array<LevelDiagnostic> found(allocator);
+        auto checked =
+            ValidateLevelForSave(world.Objects(), world.Objects().Types(), world.Access(), level,
+                                 LevelCheckPoint::EditorSave, found);
+        if (!checked) {
+            if (checked.Error() != ErrorCode::InvalidArgument || found.IsEmpty()) {
+                Log::Error(LogLevelEditing, "Level {Level} save check failed: {Error}", asset.value,
+                           ErrorCodeName(checked.Error()));
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, checked.Error(),
+                                          asset);
+            }
+
+            LogLevelDiagnostics(asset, LevelCheckPoint::EditorSave, found.View());
+            auto failed = LevelEditFail<Out>(failure, LevelDiagnosticAssetCode(found[0].code),
+                                             ErrorCode::InvalidArgument, asset);
+            if (failure != nullptr) {
+                failure->detail = found.Size();
+            }
+
+            return failed;
+        }
+    }
+
+    // 3·4. 본문(Editor 구성).
     LevelBodyEncodeResult encoded(allocator);
     if (auto made = EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(),
                                     world.Access(), level, LevelSaveConfig::Editor, encoded);

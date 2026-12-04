@@ -3,6 +3,41 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::SoundGraph::clips",
+      "id": "e8208cf5166040799d3b9da9af56cfdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::document",
+      "id": "00bb6681840e48b9a3ae58d0f02d2a56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::layout",
+      "id": "69f0c72c65e94daa9c661678767acd84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::oneShot",
+      "id": "f73291d3e1aa47469252767d37f10199",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::program",
+      "id": "3a7ecf421d3148c39ec4d91c7c6821f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundConstantProperties::boolValue",
       "id": "414d5ceada3349858e4196de341182c6",
       "aliases": [],
@@ -96,6 +131,13 @@
       "kind": "field",
       "name": "rocks::soundgraph::SoundPinValue::timeValue",
       "id": "0ac0f680c43e46309dd74825f871a984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundGraph",
+      "id": "aa2b030c197a45d7a2206bd30f985b5b",
       "aliases": [],
       "retired": false
     },

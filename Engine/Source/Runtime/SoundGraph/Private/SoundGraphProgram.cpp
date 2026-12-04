@@ -257,6 +257,15 @@ Result<uint32> SoundGraphBuilder::AddClip(SharedPtr<const SoundPcm> pcm) noexcep
     return Result<uint32>::Success(index);
 }
 
+Result<uint32> SoundGraphBuilder::AddClipSlot() noexcept {
+    const uint32 index = static_cast<uint32>(clips_.Size());
+    if (!clips_.TryPushBack(SoundGraphClip{})) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<uint32>::Success(index);
+}
+
 Result<void> SoundGraphBuilder::SetOutputFormat(audio::ChannelLayout format) noexcept {
     if (audio::ChannelCount(format) == 0) {
         return Fail(SoundGraphBuildCode::PinOutOfRange, ErrorCode::InvalidArgument, NoSoundSlot,

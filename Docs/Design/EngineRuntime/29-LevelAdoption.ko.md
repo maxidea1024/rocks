@@ -37,7 +37,7 @@
    - Level `actors`와 Actor `components`의 null 원소를 뗀다.
    - Actor `rootComponent`가 `components` 밖이면 비운다.
 4. **장부(4절 (1)·(2)) — 정리(3)보다 먼저 한다.**
-   - Level 레코드를 만든다. `world_`를 연결하고, persistent는 아니며, 클러스터에 넣지 않는다(로드한 Level은 클러스터 루트가 아니다 — 13.3절 GC 클러스터는 레벨 패키지 단계에서).
+   - Level 레코드를 만든다. `world_`를 연결하고, persistent는 아니며, 클러스터 여부는 `LevelAdoptOptions::clustered`를 따른다(본문을 만든 트랜잭션의 prepare에서 `World::JoinLevelCluster`가 Level을 루트로 했을 때 참 — LevelPackage 6.9절).
    - Actor마다 `ActorRecord`를 만든다.
      - 상태 Constructed, `levelPosition`은 정리 뒤 배열 자리(null을 뺀 검증 순서), spawnOrder는 배열 순서다. Spawn Transform은 없다(저장한 root 상대 값을 쓴다).
      - `world_`·`level_`을 연결하고 색인에 넣는다.
@@ -63,7 +63,7 @@
 | ERD59 | 잘못된 부착 부모 | 끊는다(null) | 그래프 밖 weak가 null이 되는 규칙과 같다. 순환만 데이터 손상으로 거부한다 |
 
 - 한계:
-  - 편입한 Level은 GC 클러스터가 아니다.
+  - 편입한 Level의 GC 클러스터는 본문 생성 트랜잭션에서 정한다(`JoinLevelCluster` → `clustered` — LevelPackage 6.9절). 완전한 필드 배치 Actor가 소속이고 이후 `AddComponent`가 같은 판정으로 가입한다.
   - Actor `owner`·`instigator`(NATIVE)는 저장되지 않으므로 비어 있다.
   - Tick 설정(NATIVE)은 클래스 기본값이다(4절 — A5에서 리플렉션으로).
 - 시험(`LevelAdoption_` 접두 — 손상 그래프는 `Private/LevelGraphTestAccess.h`로 만든다):

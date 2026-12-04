@@ -10,6 +10,19 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LocalLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
+#include <World/Lights/RectLightComponent.generated.h>
+#include <World/Lights/RectLightComponent.h>
+#include <World/Lights/SkyLightComponent.generated.h>
+#include <World/Lights/SkyLightComponent.h>
+#include <World/Lights/SpotLightComponent.generated.h>
+#include <World/Lights/SpotLightComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -20,8 +33,8 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
-// 렌더 장면 송신 시험이다(Docs/Design/Renderer 23.7절 RS0b4b): 실제 월드·정적 메시 컴포넌트와 가짜
-// 렌더 자원, Inline 렌더 lane(표지)으로 연결 규칙을 본다.
+// 렌더 장면 송신 시험이다(Docs/Design/Renderer 23.7절 RS0b4b, 24.3절 RS1b): 실제 월드·정적
+// 메시·광원 컴포넌트와 가짜 렌더 자원, Inline 렌더 lane(표지)으로 연결 규칙을 본다.
 using namespace rocks;
 using rocks::render::testing::RecordingDevice;
 
@@ -222,6 +235,25 @@ struct SceneRig {
         return applied ? added.Value() : ObjectHandle{};
     }
 
+    // 새 액터에 광원 컴포넌트 T를 더한다(Movable — 게임 중 값·위치를 바꾼다).
+    template <class T>
+    ObjectHandle AddLight() noexcept {
+        auto spawned = world->SpawnActor<SceneActor>();
+        if (!spawned) {
+            return {};
+        }
+
+        auto added = world->AddComponent<T>(spawned.Value());
+        if (!added) {
+            return {};
+        }
+
+        (void)world->With<T>(added.Value(), [](T& light) noexcept {
+            light.SetMobility(ComponentMobility::Movable);
+        });
+        return added.Value();
+    }
+
     // 한 프레임: Tick(시스템 상태 다시 만들기) → 연결 Update → BuildFrame.
     bool Frame(RenderSceneFrame& frame) noexcept {
         (void)arena.Reset();
@@ -383,6 +415,370 @@ TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     REQUIRE(frame.packets.Size() == 1);
     CHECK(!frame.packets[0].changes.engineDefaultMaterial.IsNull());
     rig.connection->Commit(true);
+}
+
+constexpr double LightTolerance = 1e-3;
+
+bool Near(double value, double expected, double tolerance = LightTolerance) noexcept {
+    return value >= expected - tolerance && value <= expected + tolerance;
+}
+
+// point 광원(24.3절): 추가는 단위 변환한 셰이더 값(Unitless × 16, 역제곱이면 falloff 0, 원뿔 (−2,
+// 1)) 이다. 세기만 바꾸면 id를 유지한 값 교체, 한 프레임 여러 이동은 변환 하나, 값과 이동이 같은
+// 프레임이면 값 교체 하나(최종 위치)다. 받아들여지지 않으면 다시 실린다. 세기 0은 제거(다시
+// 만들기), 다시 켜면 새 id 추가, 컴포넌트를 지우면 제거다.
+TEST(WorldIntegration_RenderSceneSendsPointLight) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle light = rig.AddLight<PointLightComponent>();
+    REQUIRE(!light.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& added = frame.packets[0].changes;
+    REQUIRE(added.lightAdds.Size() == 1);
+    const render::RenderLightDesc& desc = added.lightAdds[0].desc;
+    const render::RenderLightId id = added.lightAdds[0].id;
+    CHECK(desc.kind == render::RenderLightKind::Point);
+    constexpr double LegacyUnitlessScale = 16.0;
+    CHECK(Near(desc.color.x, LocalLightComponent::DefaultLocalIntensity * LegacyUnitlessScale));
+    CHECK(desc.falloffExponent == 0.0f);
+    CHECK(desc.cosOuterCone == render::RenderPointLightCosOuterCone);
+    CHECK(desc.attenuationRadius == LocalLightComponent::DefaultAttenuationRadius);
+    CHECK(desc.lightingChannels == 1u);
+    CHECK(desc.direction.x == -1.0);
+    CHECK(desc.tangent.z == 1.0);
+    CHECK(added.lightUpdates.IsEmpty() && added.lightTransforms.IsEmpty());
+    rig.connection->Commit(true);
+    CHECK(rig.scene->LiveLights() == 1);
+
+    const auto set = [&](float intensity) noexcept {
+        return IsTrue(rig.world->With<PointLightComponent>(
+            light, [intensity](PointLightComponent& value) noexcept {
+                return value.SetIntensity(intensity).IsOk();
+            }));
+    };
+    const auto move = [&](double x) noexcept {
+        return IsTrue(
+            rig.world->With<PointLightComponent>(light, [x](PointLightComponent& value) noexcept {
+                return value.SetRelativeLocation(Vec3d(x, 0.0, 0.0)).IsOk();
+            }));
+    };
+
+    // 세기만 바꾸면 값 교체(같은 id)다.
+    REQUIRE(set(10.0f));
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& brighter = frame.packets[0].changes;
+    CHECK(brighter.lightAdds.IsEmpty() && brighter.lightRemoves.IsEmpty());
+    REQUIRE(brighter.lightUpdates.Size() == 1);
+    CHECK(brighter.lightUpdates[0].id == id);
+    CHECK(Near(brighter.lightUpdates[0].desc.color.y, 10.0 * LegacyUnitlessScale));
+    rig.connection->Commit(true);
+
+    // 두 번 이동 → 변환 하나(마지막 위치). 거부되면 다시 실린다.
+    REQUIRE(move(10.0));
+    REQUIRE(move(30.0));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightTransforms.Size() == 1);
+    CHECK(frame.packets[0].changes.lightTransforms[0].position.x == 30.0);
+    CHECK(frame.packets[0].changes.lightUpdates.IsEmpty());
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightTransforms.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightTransforms.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 값과 이동이 같은 프레임 → 값 교체 하나가 최종 위치를 담는다.
+    REQUIRE(set(20.0f));
+    REQUIRE(move(50.0));
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& both = frame.packets[0].changes;
+    CHECK(both.lightTransforms.IsEmpty());
+    REQUIRE(both.lightUpdates.Size() == 1);
+    CHECK(both.lightUpdates[0].desc.position.x == 50.0);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightUpdates.IsEmpty() &&
+          frame.packets[0].changes.lightTransforms.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 세기 0 → 다시 만들기로 제거, 다시 켜면 새 generation 추가(같은 index — 제거가 먼저).
+    REQUIRE(set(0.0f));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.lightRemoves[0] == id);
+    CHECK(frame.packets[0].changes.lightAdds.IsEmpty());
+    rig.connection->Commit(true);
+    CHECK(rig.scene->LiveLights() == 0);
+    REQUIRE(set(5.0f));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightId again = frame.packets[0].changes.lightAdds[0].id;
+    CHECK(again.slot.index == id.slot.index && again.slot.generation > id.slot.generation);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->DestroyComponent(light));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.lightRemoves[0] == again);
+    rig.connection->Commit(true);
+    CHECK(rig.scene->LiveLights() == 0);
+}
+
+// spot 원뿔(UE ClampedConeAngles → cos·역차), directional(−X 방향, source 반각 sin, 우선순위), 숨은
+// 광원은 넣지 않고 보이게 하면 들어간다. rect는 보내지 않는다(장면에는 있다).
+TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndSkipsRect) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle spot = rig.AddLight<SpotLightComponent>();
+    const ObjectHandle sun = rig.AddLight<DirectionalLightComponent>();
+    const ObjectHandle rect = rig.AddLight<RectLightComponent>();
+    const ObjectHandle hidden = rig.AddLight<PointLightComponent>();
+    REQUIRE(!spot.IsNull() && !sun.IsNull() && !rect.IsNull() && !hidden.IsNull());
+    REQUIRE(rig.world->With<DirectionalLightComponent>(
+        sun, [](DirectionalLightComponent& value) noexcept {
+            (void)value.SetForwardShadingPriority(3);
+        }));
+    REQUIRE(rig.world->With<PointLightComponent>(
+        hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& added = frame.packets[0].changes;
+    REQUIRE(added.lightAdds.Size() == 2);
+    CHECK(rig.scene->LiveLights() == 3);
+    const render::RenderLightDesc* spotDesc = nullptr;
+    const render::RenderLightDesc* sunDesc = nullptr;
+    for (const render::RenderLightAdd& entry : added.lightAdds) {
+        if (entry.desc.kind == render::RenderLightKind::Spot) {
+            spotDesc = &entry.desc;
+        } else if (entry.desc.kind == render::RenderLightKind::Directional) {
+            sunDesc = &entry.desc;
+        }
+    }
+
+    REQUIRE(spotDesc != nullptr && sunDesc != nullptr);
+    const double cosOuter = math::Cos(
+        math::DegreesToRadians(static_cast<double>(SpotLightComponent::DefaultOuterConeAngle)));
+    CHECK(Near(spotDesc->cosOuterCone, cosOuter, 1e-5));
+    CHECK(Near(spotDesc->invCosConeDifference, 1.0 / (1.0 - cosOuter), 1e-2));
+    CHECK(sunDesc->direction.x == -1.0);
+    CHECK(Near(sunDesc->sourceRadius,
+               math::Sin(0.5 * math::DegreesToRadians(static_cast<double>(
+                                   DirectionalLightComponent::DefaultLightSourceAngle))),
+               1e-6));
+    CHECK(sunDesc->forwardShadingPriority == 3);
+    CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->With<PointLightComponent>(
+        hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(true); }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.kind == render::RenderLightKind::Point);
+    rig.connection->Commit(true);
+}
+
+// sky light(UE FScene::SetSkyLight 쌓기): 가장 최근에 추가된 것을 보내고, 빼면 남은 것 중 마지막,
+// 모두 빼면 끈다. 값 바뀜은 다시 보낸다.
+TEST(WorldIntegration_RenderSceneSkyLightStack) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle first = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!first.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    CHECK(frame.packets[0].changes.skyLight.present);
+    CHECK(Near(frame.packets[0].changes.skyLight.color.x, SkyLightComponent::DefaultSkyIntensity));
+    CHECK(frame.packets[0].changes.lightAdds.IsEmpty());
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.skyLightChanged);
+    rig.connection->Commit(true);
+
+    const ObjectHandle second = rig.AddLight<SkyLightComponent>();
+    REQUIRE(rig.world->With<SkyLightComponent>(
+        second, [](SkyLightComponent& value) noexcept { (void)value.SetIntensity(4.0f); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    CHECK(Near(frame.packets[0].changes.skyLight.color.x, 4.0));
+    rig.connection->Commit(true);
+
+    // 값 바뀜은 다시 보낸다(받아들여지지 않으면 다음 packet에 다시).
+    REQUIRE(rig.world->With<SkyLightComponent>(
+        second, [](SkyLightComponent& value) noexcept { (void)value.SetIntensity(6.0f); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(Near(frame.packets[0].changes.skyLight.color.x, 6.0));
+    rig.connection->Commit(false);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->DestroyComponent(second));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    CHECK(Near(frame.packets[0].changes.skyLight.color.x, SkyLightComponent::DefaultSkyIntensity));
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->DestroyComponent(first));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.skyLightChanged);
+    CHECK(!frame.packets[0].changes.skyLight.present);
+    rig.connection->Commit(true);
+}
+
+// 연결 없이 만든 광원은 장면 handle이 없고, 연결이 늦게 붙으면 다시 만들어 들어간다.
+TEST(WorldIntegration_RenderSceneLateConnectionAddsLights) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    const ObjectHandle light = rig.AddLight<PointLightComponent>();
+    REQUIRE(!light.IsNull());
+    CHECK(!IsTrue(rig.world->With<PointLightComponent>(
+        light, [](PointLightComponent& value) noexcept { return value.HasRenderLight(); })));
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds.Size() == 1);
+    rig.connection->Commit(true);
+    CHECK(IsTrue(rig.world->With<PointLightComponent>(
+        light, [](PointLightComponent& value) noexcept { return value.HasRenderLight(); })));
+}
+
+// 추가 조건 경계(리뷰 반영): 감쇠 반경 0은 장면에서 빠지고 다시 키우면 새로 들어간다. EV 단위는
+// 0 이하 세기도 넣고(UE), EV에서 다른 단위로 바꾸면 세기가 0으로 clamp되어 빠진다.
+TEST(WorldIntegration_RenderSceneLightAddConditionBoundaries) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle light = rig.AddLight<PointLightComponent>();
+    REQUIRE(!light.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    rig.connection->Commit(true);
+    const auto apply = [&](auto&& change) noexcept {
+        return IsTrue(rig.world->With<PointLightComponent>(
+            light, [&](PointLightComponent& value) noexcept { return change(value).IsOk(); }));
+    };
+
+    REQUIRE(apply(
+        [](PointLightComponent& value) noexcept { return value.SetAttenuationRadius(0.0f); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates.IsEmpty());
+    rig.connection->Commit(true);
+    REQUIRE(apply(
+        [](PointLightComponent& value) noexcept { return value.SetAttenuationRadius(100.0f); }));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.attenuationRadius == 100.0);
+    rig.connection->Commit(true);
+
+    // EV로 바꾸고 세기 −2(EV는 0 이하도 유효 — 값 교체만), 그다음 Candelas면 0으로 clamp되어
+    // 빠진다.
+    REQUIRE(apply([](PointLightComponent& value) noexcept {
+        return value.SetIntensityUnits(LightUnits::EV);
+    }));
+    REQUIRE(apply([](PointLightComponent& value) noexcept { return value.SetIntensity(-2.0f); }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.IsEmpty());
+    CHECK(frame.packets[0].changes.lightUpdates.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(apply([](PointLightComponent& value) noexcept {
+        return value.SetIntensityUnits(LightUnits::Candelas);
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds.IsEmpty());
+    rig.connection->Commit(true);
+    // 세기 0인 비EV 광원을 EV로 바꾸면 다시 들어간다.
+    REQUIRE(apply([](PointLightComponent& value) noexcept {
+        return value.SetIntensityUnits(LightUnits::EV);
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightAdds.Size() == 1);
+    rig.connection->Commit(true);
+}
+
+// BuildFrame~Commit 사이에 생긴 값 바뀜을 잃지 않는다(리뷰 반영). 같은 프레임의 제거와 새 추가가
+// 한 packet에 실리고, 그 packet이 거부되면 둘 다 다시 실린다(컴포넌트 제거는 Tick에서 되므로 새
+// 광원이 먼저 id를 받는다 — index 재사용은 RenderSceneSendsPointLight가 본다).
+TEST(WorldIntegration_RenderSceneLightChangesAcrossCommit) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle first = rig.AddLight<PointLightComponent>();
+    REQUIRE(!first.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightId id = frame.packets[0].changes.lightAdds[0].id;
+    // 실은 뒤 Commit 전에 세기를 바꾼다 — 다음 packet에 값 교체가 남아야 한다.
+    REQUIRE(rig.world->With<PointLightComponent>(
+        first, [](PointLightComponent& value) noexcept { (void)value.SetIntensity(7.0f); }));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].id == id);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->DestroyComponent(first));
+    const ObjectHandle second = rig.AddLight<PointLightComponent>();
+    REQUIRE(!second.IsNull());
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        REQUIRE(rig.Frame(frame));
+        const render::SceneChangeList& swapped = frame.packets[0].changes;
+        REQUIRE(swapped.lightRemoves.Size() == 1 && swapped.lightAdds.Size() == 1);
+        CHECK(swapped.lightRemoves[0] == id);
+        CHECK(!(swapped.lightAdds[0].id == id));
+        rig.connection->Commit(attempt == 1);
+    }
+
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.lightRemoves.IsEmpty() &&
+          frame.packets[0].changes.lightAdds.IsEmpty());
+    rig.connection->Commit(true);
+}
+
+// desc 세부(리뷰 반영): 회전·비균등 scale 광원의 direction은 단위이고 tangent는 그에 수직이다.
+// spot inner == outer는 최소 간격으로 역차가 유한하다. lighting channel은 비트다. 연결을 떼었다
+// 다시 붙이면 광원이 새 장면에 다시 들어간다.
+TEST(WorldIntegration_RenderSceneLightDescDetailsAndReattach) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle spot = rig.AddLight<SpotLightComponent>();
+    REQUIRE(!spot.IsNull());
+    REQUIRE(rig.world->With<SpotLightComponent>(spot, [](SpotLightComponent& value) noexcept {
+        (void)value.SetRelativeRotation(Rotator<double>(30.0, 45.0, 10.0).ToQuaternion());
+        (void)value.SetRelativeScale(Vec3d(2.0, 0.5, 3.0));
+        (void)value.SetInnerConeAngle(30.0f);
+        (void)value.SetOuterConeAngle(30.0f);
+        LightingChannels channels;
+        channels.channel0 = true;
+        channels.channel2 = true;
+        (void)value.SetLightingChannels(channels);
+    }));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    const render::RenderLightDesc& desc = frame.packets[0].changes.lightAdds[0].desc;
+    CHECK(Near(desc.direction.Length(), 1.0, 1e-9));
+    CHECK(Near(desc.tangent.Length(), 1.0, 1e-9));
+    CHECK(Near(Dot(desc.direction, desc.tangent), 0.0, 1e-9));
+    CHECK(math::IsFinite(desc.invCosConeDifference) && desc.invCosConeDifference > 0.0f);
+    CHECK(desc.cosOuterCone < math::Cos(math::DegreesToRadians(30.0f)));
+    CHECK(desc.lightingChannels == 5u);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.scene->AttachConnection(nullptr));
+    CHECK(rig.scene->LiveLights() == 0);
+    REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds.Size() == 1);
+    rig.connection->Commit(true);
+    CHECK(rig.scene->LiveLights() == 1);
 }
 
 } // namespace render_scene_tests_file

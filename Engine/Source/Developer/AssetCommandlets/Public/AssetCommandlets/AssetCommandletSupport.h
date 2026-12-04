@@ -185,8 +185,8 @@ private:
 // 임포터 등록이 출력 타입을 찾으므로, 빠지면 asset-import가 임포터 등록 NotFound로 실패한다).
 // CurveAtlas는 색 커브 atlas(Texture2D 파생 — CurveAssets 4장)다. 그 hook 등록은 타입을 보지
 // 않으므로 빠지면 시작은 되지만 atlas 패키지 열기·asset-new가 모르는 타입으로 실패한다.
-inline constexpr StringView AssetTypeModules[] = {"Animation",   "Mesh",        "Texture",
-                                                  "AudioAssets", "CurveAssets", "CurveAtlas"};
+inline constexpr StringView AssetTypeModules[] = {
+    "Animation", "Mesh", "Texture", "AudioAssets", "SoundGraph", "CurveAssets", "CurveAtlas"};
 
 // 대입 진단 줄의 진단 이름이다(AS 13절 `<command>: <진단>: <경로>: <설명>`). 숨김 열거자 입력
 // (HiddenEnumerator — 저장 값으로만 유효한 값)은 에셋 설정 진단 InvalidSetting으로 낸다

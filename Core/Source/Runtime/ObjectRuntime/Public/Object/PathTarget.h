@@ -153,6 +153,26 @@ public:
         return added_;
     }
 
+    // struct 값 시작 위치(Value(lease, view, …))의 경로 쓰기가 ReadOnly를 막지 않게 한
+    // 사본이다(분리 상자의 DetachedValue::AcceptReadOnlyWrites와 같은 의미 — 저장된 값을 상자로
+    // 복원하는 host 경로용, Docs/Design/ExternalFieldStorage.ko.md XF-D16). 다른 시작 위치면 표지를
+    // 두지 않는다.
+    //
+    // 사용 예:
+    //   auto written = PathWrite(registry, access,
+    //                            PathTarget::Value(lease, view, box, allocator)
+    //                                .AcceptingReadOnlyWrites(),
+    //                            memberPath, value);
+    PathTarget AcceptingReadOnlyWrites() const noexcept {
+        PathTarget target = *this;
+        target.acceptsReadOnly_ = kind_ == Kind::Struct;
+        return target;
+    }
+
+    bool AcceptsReadOnlyWrites() const noexcept {
+        return acceptsReadOnly_;
+    }
+
 private:
     Kind kind_;
     ObjectHandle object_{};
@@ -164,6 +184,7 @@ private:
     DetachedValue* box_ = nullptr;
     PreparedReferences* references_ = nullptr;
     PreparedStructElements* added_ = nullptr;
+    bool acceptsReadOnly_ = false;
 };
 
 } // namespace rocks
