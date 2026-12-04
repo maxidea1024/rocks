@@ -6,7 +6,10 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
 #include <Material/MaterialPhysicalMaterial.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 #include <Meta/GeneratedType.h>
 #include <Platform/Atomics.h>
@@ -373,13 +376,27 @@ Result<void> CopyCollisionElements(const Array<BodyShapeElement>& source,
 Result<void> ReadSlotMaterials(ObjectRegistry& registry, const StaticMesh& mesh, AssetId asset,
                                StaticMeshLoadInfo& info) noexcept {
     info.slotMaterials.Clear();
-    if (!info.slotMaterials.TryReserve(mesh.materialSlots.Size())) {
+    info.renderSlotMaterials.Clear();
+    if (!info.slotMaterials.TryReserve(mesh.materialSlots.Size()) ||
+        !info.renderSlotMaterials.TryReserve(mesh.materialSlots.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
         BodyMaterial value;
         const ObjectHandle material = mesh.materialSlots[index].material.Handle();
+        // 렌더 몫: 슬롯 머티리얼 에셋 id다(머티리얼은 Asset — 대표 에셋이면 id, 아니면 null).
+        AssetId renderMaterial{};
+        if (!material.IsNull()) {
+            auto resolved = registry.Resolve<MaterialBase>(registry.OwnerAccess(), material);
+            auto value = resolved ? resolved.Value().Get()
+                                  : Result<MaterialBase*>::Failure(resolved.Error());
+            if (value) {
+                renderMaterial = value.Value()->Id();
+            }
+        }
+
+        (void)info.renderSlotMaterials.TryPushBack(renderMaterial);
         if (!material.IsNull()) {
             ErrorCode error = ErrorCode::None;
             auto physical =
@@ -736,7 +753,8 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.deferredTriangles = info.deferredTriangles;
     loadedMesh_.doubleSidedGeometry = info.doubleSidedGeometry;
     loadedMesh_.bodyMaterial = info.bodyMaterial;
-    if (!loadedMesh_.slotMaterials.TryAppend(info.slotMaterials.View())) {
+    if (!loadedMesh_.slotMaterials.TryAppend(info.slotMaterials.View()) ||
+        !loadedMesh_.renderSlotMaterials.TryAppend(info.renderSlotMaterials.View())) {
         loadedMesh_.Reset();
         ClearLoadedMeshInfo();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -846,6 +864,72 @@ bool StaticMeshComponent::IsMeshLoadPending() const noexcept {
 
     const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
     return loader != nullptr && loader->IsPending(Handle(), StaticMeshAssetSlot);
+}
+
+AssetId StaticMeshComponent::RenderMaterialAsset(uint32 slot) const noexcept {
+    if (const SoftObjectRef<MaterialBase>* material = OverrideMaterial(static_cast<int32>(slot));
+        material != nullptr && !material->asset.IsNull()) {
+        return material->asset;
+    }
+
+    if (loadedMeshInfo_ && slot < loadedMesh_.renderSlotMaterials.Size()) {
+        return loadedMesh_.renderSlotMaterials[slot];
+    }
+
+    return AssetId{};
+}
+
+bool StaticMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind == SystemStateKind::Render || MeshComponent::WantsSystemState(kind);
+}
+
+Result<void> StaticMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        return MeshComponent::CreateSystemState(kind);
+    }
+
+    // 숨은 컴포넌트는 장면에 넣지 않는다(UE ShouldComponentAddToScene). 가시성이 바뀌면 Render
+    // 상태를 다시 만든다.
+    auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
+    if (scene == nullptr || !IsVisible() || staticMesh_.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto added = scene->AddPrimitive(Handle());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    renderPrimitiveIndex_ = added.Value().slot.index;
+    renderPrimitiveGeneration_ = added.Value().slot.generation;
+    return Result<void>::Success();
+}
+
+void StaticMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
+    if (kind != SystemStateKind::Render) {
+        MeshComponent::DestroySystemState(kind);
+        return;
+    }
+
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->RemovePrimitive(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+
+    renderPrimitiveIndex_ = 0;
+    renderPrimitiveGeneration_ = 0;
+}
+
+void StaticMeshComponent::OnTransformUpdated() noexcept {
+    MeshComponent::OnTransformUpdated();
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->MarkTransformDirty(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
 }
 
 Result<void> StaticMeshComponent::OnRegister() noexcept {

@@ -1,0 +1,171 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/FrameArena.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RendererFramePacket.h>
+#include <WorldIntegration/Rendering/RenderSceneResources.h>
+
+namespace rocks {
+
+class RenderSceneSubsystem;
+class World;
+
+// 렌더 장면 연결이 한 프레임에 만든 값이다(프레임 arena 안).
+struct RenderSceneFrame {
+    // 월드 순 packet이다(전역 추가는 첫 packet, 전역 제거는 마지막 packet).
+    Span<const render::RendererFramePacket> packets;
+    // 지난 프레임 이후 사라진 월드의 장면이다(lane 처리기가 Renderer::RemoveScene).
+    Span<const render::RenderSceneId> removedScenes;
+};
+
+// 월드의 view를 채우는 함수다(참이면 view 하나 — 호스트가 플레이어 카메라를 넘긴다).
+using RenderSceneViewSource = bool (*)(void* user, World& world, render::ViewDesc& out) noexcept;
+
+// 게임 lane과 렌더러 사이의 장면 연결이다(Docs/Design/Renderer 23.7절 RS0b4b). 렌더러 전역 메시·
+// 머티리얼 id 표(모든 월드의 사용자 수)를 갖고, 월드마다 RenderSceneSubsystem의 변경을 모아 프레임
+// packet을 만든다.
+//
+// - 변경은 Commit(true)가 올 때까지 쌓인다(제출 실패·건너뛴 프레임은 다음 packet에 다시 싣는다).
+// - 전역 제거(메시·머티리얼)를 실은 packet이 받아들여지면 그 뒤 lane 표지를 달고, 표지가 도달한
+//   뒤(Update) 자원을 놓는다(UE FScene::RemovePrimitive 뒤 fence). id index는 제거가 받아들여진 뒤
+//   다시 쓴다.
+// - 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId)을 Start에서 요청하고 Ready 전에는 packet을
+//   만들지 않는다(엔진 시작 gate 대용). Failed면 Log::Fatal이다(쿠킹 필수 항목 — 계약 위반). 각
+//   월드의 첫 packet에 engineDefaultMaterial을 싣는다.
+//
+// 사용 예(호스트 — 게임 lane, 프레임 끝):
+//   connection.Update();                         // 자원 캐시 Update 뒤
+//   RenderSceneFrame frame;
+//   connection.BuildFrame(arena, &ViewOf, this, frame);
+//   const bool accepted = /* frame.packets를 실은 lane 프레임 SubmitFrame 결과 */;
+//   connection.Commit(accepted);
+//
+// 스레드: 게임 lane 전용이다. 수명: resources·lane은 이 객체보다 오래 산다. 월드 서브시스템은
+// Deinitialize에서 RemoveWorld를 부른다.
+class ROCKS_WORLDINTEGRATION_API RenderSceneConnection {
+public:
+    RenderSceneConnection(Allocator& allocator, RenderSceneResources& resources,
+                          render::RenderLane& lane) noexcept;
+    ~RenderSceneConnection() noexcept;
+
+    RenderSceneConnection(const RenderSceneConnection&) = delete;
+    RenderSceneConnection& operator=(const RenderSceneConnection&) = delete;
+
+    // 엔진 기본 머티리얼을 요청한다. 오류: 자원 요청 오류.
+    Result<void> Start() noexcept;
+
+    // --- 월드(RenderSceneSubsystem이 부른다) ---
+    Result<render::RenderSceneId> AddWorld(RenderSceneSubsystem& world) noexcept;
+    void RemoveWorld(RenderSceneSubsystem& world) noexcept;
+
+    // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
+    Result<render::RenderMeshId> UseMesh(AssetId mesh) noexcept;
+    void UnuseMesh(AssetId mesh) noexcept;
+    // material이 null이면 null id다(머티리얼 없음 — 기본 머티리얼로 대체).
+    Result<render::RenderMaterialId> UseMaterial(AssetId material) noexcept;
+    void UnuseMaterial(AssetId material) noexcept;
+    bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept;
+    bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
+
+    // --- 프레임 ---
+    // 표지가 도달한 Release 대기 자원을 놓는다. 기본 머티리얼이 Failed면 Fatal이다.
+    void Update() noexcept;
+    // 기본 머티리얼이 Ready인가다(아니면 BuildFrame은 빈 프레임).
+    bool IsReady() const noexcept;
+    // 모든 월드의 packet을 arena에 만든다(쌓인 변경을 싣는다 — Commit 전까지 지우지 않는다).
+    // 오류: arena 할당 실패, 월드 변경 만들기 오류.
+    Result<void> BuildFrame(FrameArena& arena, RenderSceneViewSource views, void* user,
+                            RenderSceneFrame& out) noexcept;
+    // 마지막 BuildFrame의 packet이 받아들여졌는지다. 참이면 실은 변경을 지우고 Release 대기 항목에
+    // lane 표지를 단다.
+    void Commit(bool accepted) noexcept;
+
+    uint32 WorldCount() const noexcept {
+        return static_cast<uint32>(worlds_.Size());
+    }
+
+    uint32 LiveMeshes() const noexcept {
+        return static_cast<uint32>(meshes_.Count());
+    }
+
+    uint32 LiveMaterials() const noexcept {
+        return static_cast<uint32>(materials_.Count());
+    }
+
+    // Release를 기다리는 자원 수다(표지 대기).
+    uint32 PendingReleases() const noexcept {
+        return static_cast<uint32>(releases_.Size());
+    }
+
+private:
+    struct AssetIdHash {
+        uint64 operator()(const AssetId& id) const noexcept {
+            return Hash<Guid>{}(id.value);
+        }
+    };
+
+    // 전역 자원 하나(메시 또는 머티리얼)다.
+    struct Shared {
+        SlotHandle slot;
+        uint32 users = 0;
+        // 렌더러에 추가를 보냈다(받아들여짐).
+        bool added = false;
+        // 이번 BuildFrame에 추가를 실었다.
+        bool addInFlight = false;
+    };
+
+    // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
+    struct Retiring {
+        AssetId asset{};
+        SlotHandle slot;
+        bool mesh = false;
+        // 렌더러에 제거를 실어야 한다(추가를 보냈던 것).
+        bool removeNeeded = false;
+        // 이번 BuildFrame에 제거를 실었다.
+        bool removeInFlight = false;
+        // 제거가 받아들여진 뒤의 lane 표지다(markerSet이 거짓이면 아직).
+        render::LaneMarker marker;
+        bool markerSet = false;
+    };
+
+    // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
+    struct SlotPool {
+        explicit SlotPool(Allocator& allocator) noexcept : generations(allocator), free(allocator) {
+        }
+
+        Array<uint32> generations;
+        Array<uint32> free;
+    };
+
+    Result<SlotHandle> Allocate(SlotPool& pool) noexcept;
+    void Free(SlotPool& pool, SlotHandle slot) noexcept;
+    Result<void> Use(HashMap<AssetId, Shared, AssetIdHash>& table, SlotPool& pool, AssetId asset,
+                     bool mesh, SlotHandle& out) noexcept;
+    void Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, AssetId asset, bool mesh) noexcept;
+    void ReleaseResource(const Retiring& entry) noexcept;
+
+    Allocator& allocator_;
+    RenderSceneResources& resources_;
+    render::RenderLane& lane_;
+    Array<RenderSceneSubsystem*> worlds_;
+    HashMap<AssetId, Shared, AssetIdHash> meshes_;
+    HashMap<AssetId, Shared, AssetIdHash> materials_;
+    SlotPool meshSlots_;
+    SlotPool materialSlots_;
+    Array<Retiring> releases_;
+    Array<render::RenderSceneId> removedScenes_;
+    // 이번 BuildFrame에 실은 사라진 장면 수다(Commit(true)가 앞에서 그만큼 지운다).
+    usize removedScenesInFlight_ = 0;
+    uint32 nextSceneIndex_ = 1;
+    bool started_ = false;
+    bool defaultFatalReported_ = false;
+};
+
+} // namespace rocks
