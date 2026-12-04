@@ -120,7 +120,7 @@ public:
     }
 
     Result<void> BindRow(Element& row, TableItem item) noexcept override {
-        auto& sized = static_cast<SizedRow&>(row);
+        auto& sized = StaticElementCast<SizedRow>(row);
         if (sized.kind != RowKind(item)) {
             ++wrongKind;
         }

@@ -42,7 +42,19 @@ Result<void> TreeView::SetExpanded(uint64 key, bool expanded) noexcept {
     }
 
     Refresh();
+    const uint64 changed[] = {key};
+    NotifyExpansion(changed, expanded);
     return Result<void>::Success();
+}
+
+void TreeView::SetOnExpansionChanged(Delegate<void(uint64, bool)>&& callback) noexcept {
+    expansionChanged_ = Move(callback);
+}
+
+void TreeView::NotifyExpansion(Span<const uint64> keys, bool expanded) noexcept {
+    for (uint64 key : keys) {
+        expansionChanged_.ExecuteIfBound(key, expanded);
+    }
 }
 
 bool TreeView::IsExpanded(uint64 key) const noexcept {
@@ -97,8 +109,22 @@ Result<void> TreeView::ExpandAll() noexcept {
 }
 
 void TreeView::CollapseAll() noexcept {
+    Array<uint64> collapsed(allocator_);
+    if (expansionChanged_.IsBound()) {
+        for (uint64 key : expanded_) {
+            if (auto stored = collapsed.TryPushBack(key); !stored) {
+                // 접기는 그대로 하고 알림만 빠진다 — 원인을 남긴다.
+                Log::Warning(LogTreeView, "The collapsed tree keys could not be listed: {Error}",
+                             ErrorCodeName(stored.Error()));
+                collapsed.Clear();
+                break;
+            }
+        }
+    }
+
     expanded_.Clear();
     Refresh();
+    NotifyExpansion(collapsed.View(), false);
 }
 
 Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
@@ -110,7 +136,8 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
     Array<Cursor> stack(allocator_);
     Array<TableItem> ordered(allocator_);
     HashSet<uint64> seen(allocator_);
-    HashSet<uint64> allExpanded(allocator_);
+    // 모두 펼치기가 새로 펼치는 키다(성공하면 expanded_에 더하고 알린다).
+    Array<uint64> newlyExpanded(allocator_);
     auto pushed = stack.TryPushBack({0, 0, source_.RootCount()});
     if (!pushed) {
         return pushed;
@@ -161,10 +188,9 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
 
         if (expandAll || expanded_.Contains(key)) {
             if (children) {
-                if (expandAll) {
-                    auto marked = allExpanded.Add(key);
-                    if (!marked) {
-                        return Result<void>::Failure(marked.Error());
+                if (expandAll && !expanded_.Contains(key)) {
+                    if (auto marked = newlyExpanded.TryPushBack(key); !marked) {
+                        return marked;
                     }
                 }
 
@@ -176,29 +202,44 @@ Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
         }
     }
 
-    if (expandAll) {
-        expanded_ = Move(allExpanded);
+    for (uint64 key : newlyExpanded) {
+        if (auto added = expanded_.Add(key); !added) {
+            return Result<void>::Failure(added.Error());
+        }
     }
 
     visible_ = Move(ordered);
     hierarchyDirty_ = false;
+    NotifyExpansion(newlyExpanded.View(), true);
     return Result<void>::Success();
 }
 
 Result<void> TreeView::SetExpandedRecursive(uint64 key, bool expanded) noexcept {
     Array<uint64> pending(allocator_);
     HashSet<uint64> seen(allocator_);
+    // 바꾼 키다(실패해도 그때까지 바꾼 것은 다시 채우고 알린다).
+    Array<uint64> changed(allocator_);
+    const auto finish = [this, &changed, expanded](Result<void> result) noexcept {
+        if (!changed.IsEmpty()) {
+            Refresh();
+            NotifyExpansion(changed.View(), expanded);
+        }
+
+        return result;
+    };
     if (auto pushed = pending.TryPushBack(key); !pushed) {
         return pushed;
     }
 
-    bool changed = false;
     while (!pending.IsEmpty()) {
         const uint64 current = pending[pending.Size() - 1];
-        (void)pending.TryRemoveAt(pending.Size() - 1);
+        if (auto popped = pending.TryRemoveAt(pending.Size() - 1); !popped) {
+            return finish(Move(popped));
+        }
+
         auto inserted = seen.Add(current);
         if (!inserted) {
-            return Result<void>::Failure(inserted.Error());
+            return finish(Result<void>::Failure(inserted.Error()));
         }
 
         if (inserted.Value() != InsertOutcome::Inserted) {
@@ -210,30 +251,33 @@ Result<void> TreeView::SetExpandedRecursive(uint64 key, bool expanded) noexcept 
             continue;
         }
 
-        if (expanded && !expanded_.Contains(current)) {
-            auto added = expanded_.Add(current);
-            if (!added) {
-                return Result<void>::Failure(added.Error());
+        if (expanded != expanded_.Contains(current)) {
+            if (auto noted = changed.TryPushBack(current); !noted) {
+                return finish(Move(noted));
             }
 
-            changed = true;
-        } else if (!expanded && expanded_.Contains(current)) {
-            expanded_.Erase(current);
-            changed = true;
+            if (expanded) {
+                if (auto added = expanded_.Add(current); !added) {
+                    // 펼치지 못한 키는 알림에서 뺀다(마지막 칸 지우기).
+                    if (auto removed = changed.TryRemoveAt(changed.Size() - 1); !removed) {
+                        return finish(Move(removed));
+                    }
+
+                    return finish(Result<void>::Failure(added.Error()));
+                }
+            } else {
+                expanded_.Erase(current);
+            }
         }
 
         for (uint32 child = 0; child < children; ++child) {
             if (auto pushed = pending.TryPushBack(source_.ChildKey(current, child)); !pushed) {
-                return pushed;
+                return finish(Move(pushed));
             }
         }
     }
 
-    if (changed) {
-        Refresh();
-    }
-
-    return Result<void>::Success();
+    return finish(Result<void>::Success());
 }
 
 NavigationBoundary TreeView::OnNavigation(uint32 user, FocusDirection direction) noexcept {

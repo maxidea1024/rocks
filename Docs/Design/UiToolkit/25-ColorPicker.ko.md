@@ -95,7 +95,7 @@
   - 닫힐 때 진행 중이면 상호작용 끝을 먼저 내고, 커서 잠금 capture를 풀고, 스포이드를 끝낸다(취소).
   - 인라인 형태는 확인이 없으므로 상호작용 끝마다 바뀐 색을 최근 색에 더한다(Rocks 결정 — UE 인라인은 최근 색이 쌓이지 않는다).
 - **시작 애니메이션**: UE의 0.25초 (0,0,0,0) → 목표 보간(표시 전용)은 두지 않는다 — 처음부터 목표 색을 보인다(결정적 시험·즉시 반응).
-- **여는 곳**(UE `OpenColorPicker`): `ColorPickerButton` — 색 견본을 보이는 MenuAnchor 파생 버튼(UE 디테일 패널의 색 견본 누름)이고, 누르면 선택기 팝업을 연다(UE bOpenAsMenu, 팝업 허용 영역 UW7d 규칙). 한 번에 하나다 — 다른 선택기 버튼을 누르는 것은 메뉴 바깥 누름이라 앞 선택기가 위 닫기 규칙으로 먼저 닫힌다(UE `DestroyColorPicker` — 별도 관리자를 두지 않는다). 확인·취소가 팝업을 닫아 선택기가 풀려도 그 호출이 끝날 때까지 선택기를 살려 둔다. 별도 OS 창 형태와 모달은 UiFramework에 창 생성 서비스가 생긴 뒤다(후속).
+- **여는 곳**(UE `OpenColorPicker`): `ColorPickerButton` — 색 견본을 보이는 MenuAnchor 파생 버튼(UE 디테일 패널의 색 견본 누름 — 모양은 UE `ColorStructCustomization.cpp` 170–191·541–546행: 입력 바탕 둥근 칸(반경 4)에 테두리 1(평소 InputOutline·올림 Hover), 견본 70×20 원하는 크기로 폭을 채움, 알파를 쓰면 Separate·아니면 Ignore. Rocks는 테두리와 견본 사이에 1 px 입력 바탕 띠를 남긴다(여백 2, 견본 반경 2 — UE는 여백 1이라 견본이 테두리에 붙어 답답하다, 사용자 확인 2026-12-04))이고, 누르면 선택기 팝업을 연다(UE bOpenAsMenu, 팝업 허용 영역 UW7d 규칙). 한 번에 하나다 — 다른 선택기 버튼을 누르는 것은 메뉴 바깥 누름이라 앞 선택기가 위 닫기 규칙으로 먼저 닫힌다(UE `DestroyColorPicker` — 별도 관리자를 두지 않는다). 확인·취소가 팝업을 닫아 선택기가 풀려도 그 호출이 끝날 때까지 선택기를 살려 둔다. 별도 OS 창 형태와 모달은 UiFramework에 창 생성 서비스가 생긴 뒤다(후속).
 - **설정 저장**: 모드·16진 모드·테마 막대 보이기·sRGB 미리보기는 `ColorPickerSettings`(값 구조체)로 앱이 저장·복원한다(UE ini `[ColorPickerUI]`). 선택한 테마 이름은 테마 저장소가 가진다.
 
 ### 25.7 테마·최근 색(`ColorThemeStore`·`ColorThemeBar` — UE `SColorThemes`)
