@@ -102,8 +102,8 @@
   | 단계 | 내용 | 완료 기준 |
   |---|---|---|
   | RS0b3a | 렌더러: 머티리얼 depth·base pass 묶음, `render.depth_prepass`, 머티리얼 GPU 자원, 정점 stream 배치, 공용 기본 stream, 파이프라인 깊이 상태, 장면 색 — **끝(2026-12-04)**, 리뷰 반영(중요 1: 머티리얼 자원 놓기 지연) | Renderer 단위 시험(묶음 셋, 설정, 정점 배치), RenderBase(`pixelSet`, 자원 지도 external), Sandbox `--renderer-self-test` 1–3부가 그대로 통과(8장치) |
-  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 — **끝(2026-12-04)**: 시험 텍스처 `T_MaterialChecker`(Checker.png, EditorIcon 비압축 sRGB, NoMipmaps, Nearest)·`T_MaterialMask`(AlphaMask.png, 같은 설정 linear), 머티리얼 7종(사용 대상 `usage.vertexInputs = StaticMesh` 선언 — 시험 메시가 에셋이 아니다), `CookSettings.json`에 `/Game/Materials/` | 쿠킹 결과에 머티리얼 7개와 Project 라이브러리 묶음(형식 3개 — Masked·Pdo 4타입, Wpo 3타입, 나머지 2타입) |
-  | RS0b3c | Sandbox self-test 4부(쿠킹 TestContent로 장면 D) | 8장치 장면 색 CPU 참조 대조, 깊이 bit 일치 |
+  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 — **끝(2026-12-04)**: 시험 텍스처 `T_MaterialChecker`(Checker.png, EditorIcon 비압축 sRGB, NoMipmaps, Nearest)·`T_MaterialMask`(AlphaMask.png, 같은 설정 linear), 머티리얼 7종(사용 대상 `usage.vertexInputs = StaticMesh` 선언 — 시험 메시가 에셋이 아니다), `CookSettings.json`에 `/Game/Materials/`. RS0b3c 리뷰에서 교체 텍스처 `T_MaterialCheckerAlt`(CheckerAlt.png, 체커와 같은 설정)와 `M_SharedSamplerClamp`를 더하고 공유 샘플러 둘을 UV × 2로 바꿨다(머티리얼 8종) | 쿠킹 결과에 머티리얼 8개와 Project 라이브러리 묶음(형식 3개 — Masked·Pdo 4타입, Wpo 3타입, 나머지 2타입) |
+  | RS0b3c | Sandbox self-test 4부(쿠킹 TestContent로 장면 D) — **끝(2026-12-04)** | 장치 6개(D3D12·D3D11 각 하드웨어·WARP, Vulkan 하드웨어·lavapipe) 장면 색 CPU 참조 대조, 깊이 bit 일치, PDO 깊이, 장면 둘·한 그래프의 머티리얼 갱신. OpenGL ES 둘은 Windows 쿠킹에 GLES 형식이 없어 NOT RUN |
 
   - **CPU 묶음.** `RenderViewResult`에 `materialDepthBatches`(`MeshPass::MaterialDepth`)와 `baseBatches`(`MeshPass::BasePass`)를 더한다. 렌더러는 넷을 늘 만들고, prepass를 그릴지는 GPU 쪽(`depthPrepass`)이 정한다. velocity 묶음은 그대로 위치 전용이다(RB7).
   - **설정.** Boot CVar `render.depth_prepass`(정수 0·1, 기본 1)와 `DepthPrepassSetting()`. `RendererGpuDesc::depthPrepass`가 받는다(lane 처리기는 설정 값, self-test는 켬·끔을 직접 준다).
@@ -113,7 +113,7 @@
     - 묶음 판정 hook은 `MaterialBundlePasses(project, bundle, StaticMesh, traits)`다.
     - 텍스처 상태·크기 hook은 handle 표(`RenderTextureRef` slot)에서 읽는다.
     - `Close`가 문맥을 뗀다.
-  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다. 머티리얼이 표에서 빠지면 Retire한다.
+  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다. revision은 판정·렌더 상태·상수가 바뀔 때와 **텍스처만 바꾼 갱신**(`RenderMaterialUpdate::textures`가 다름) 때 오른다(개정 35 — 올리지 않으면 GPU 자원이 옛 텍스처를 계속 묶는다, RS0b3c 리뷰에서 발견). 머티리얼이 표에서 빠지면 Retire한다.
     - 상수 버퍼: `ConstantBufferLifetime::MultiFrame`, `constants` float 수를 16 byte로 올린 크기. 상수가 없으면 만들지 않는다.
     - pass마다(base pass, 필요하면 머티리얼 depth) 묶음 항목 VS·PS와 그 binding layout에서 찾은 자리를 둔다.
       - `MaterialConstants`(단계마다 `FindConstantBufferSlot`).
@@ -135,6 +135,15 @@
   - **머티리얼 자원 수명(리뷰 반영).** 장면 여럿을 한 그래프에 기록하면 앞 장면 기록 뒤 다음 장면 packet이 머티리얼을 바꾸거나 지울 수 있다(머티리얼 표는 장면 공용). 그래서 바뀐(revision)·빠진 머티리얼의 GPU 자원(지도·상수 버퍼)은 바로 놓지 않고 놓을 목록에 옮긴 뒤, Renderer 프레임 번호가 넘어간 다음 `AddScenePasses`에서 놓는다(그 프레임 그래프는 실행됐다). 목록 용량은 옮기기 전에 확보한다(못 하면 그 프레임에는 옮기지 않는다). 공용 기본 stream을 늘릴 때 옛 버퍼 handle은 `retired`로 넘기고 주인이 그래프 실행 뒤 회수한다.
   - **실패 로그.** 머티리얼 준비 실패는 revision마다, 그리기 기록 실패(텍스처 import 등)는 머티리얼 revision마다, 정점 배치 실패는 메시마다, 기본 stream 생성 실패·머티리얼 할당 실패는 다시 성공할 때까지 한 번이다.
   - **공유 샘플러 필터.** UE `FSharedSamplerState`는 World 텍스처 그룹의 필터·최대 이방성(기기 프로필)을 쓴다(`SceneManagement.cpp:1393–1408`). Rocks에는 텍스처 그룹 설정이 아직 없으므로 Trilinear(확대·축소·mip 선형)·이방성 없음으로 고정하고, 텍스처 그룹 설정이 생기면 그 값으로 바꾼다.
+  - **self-test 4부 구현(RS0b3c).** `Programs/Sandbox/Private/MaterialSceneSelfTest.cpp`.
+    - 시험 콘텐츠 쿠킹의 엔진·Project 셰이더 집합은 쿠킹 셰이더 호스트(`CookedSelfTestShaders::TestContent`)로 연다. 이 호스트는 서비스가 아니라 Renderer 모듈 Startup이 하는 렌더러 공유 상수 slot(View·Scene) 등록을 직접 한다(빠지면 `AddScenePasses`가 InvalidArgument).
+    - 머티리얼·텍스처는 엔진(`EngineAssetsSubsystem`, 쿠킹 루트 지정)의 `AssetManager::LoadBlocking`으로 읽는다. 텍스처는 `MakePlatformTextureSource` → `PrepareCookedTexture` → 장치 생성으로 lane 없이 올린다.
+    - 메시는 내장 cube·plane 정점(위치·UV)에 tangent·법선 Byte4Snorm stream을 붙이고, 색은 공용 기본 stream이다.
+    - 장면 D(3 × 3 격자, 300 cm 앞, 256 × 256): 상수 cube, 텍스처 plane, 마스크 plane, 양면 머티리얼 뒷면, 단면 머티리얼 뒷면(안 보여야 함), 공유 wrap 샘플러 plane, WPO cube, PDO cube, 공유 clamp 샘플러 plane. 공유 샘플러 머티리얼 둘(M_SharedSampler·M_SharedSamplerClamp)은 UV × 2로 표본해 wrap(사분면 반복)과 clamp(가장자리 texel 연장)가 다른 그림이 된다.
+    - 장면 B(M_UnlitTexture plane)를 같은 그래프에 장면 D 뒤에 기록한다. 둘째 프레임에서 B packet이 M_UnlitTexture의 텍스처를 교체 체커(T_MaterialCheckerAlt)로 바꾼다. 둘째 프레임 장면 D는 옛 체커로(머티리얼 GPU 자원 놓기 지연), 셋째 프레임 장면 D는 새 체커로 그려져야 한다.
+    - CPU 참조는 내장 메시 삼각형 광선 교차(앞면 판정, 양면, 마스크 clip 0.3333, WPO +20 cm)와 사분면 텍스처 값이다. 텍스처 사분면 경계·가장자리 한 texel 안(clamp는 사분면 경계만)과 id 경계는 안쪽 대조에서 뺀다. 대신 보이는 영역(인스턴스 × 사분면)마다 안쪽 대조 픽셀이 6 이상이어야 하고, 뺀 경계 픽셀 가운데 어긋난 비율이 10% 이하여야 한다(한 픽셀 밀린 래스터를 잡는다).
+    - PDO 깊이는 셰이더 정의(UE `PODM_CAMERAVECTOR`)대로 view z가 offset × cos(광선과 시선 방향 사이 각)만큼 늘어난다.
+    - 발견·수정: Vulkan에서 텍스처 머티리얼 파이프라인이 단계 연결 검사에 걸렸다. SPIR-V PS 입력 location의 구멍 때문이며, ShaderSystem 개정 74로 연결 규칙을 backend별로 나눴다. 그리기 기록 실패 로그에는 실패 단계·오류·연결 실패 이유를 담는다. 리뷰에서 텍스처만 바꾼 머티리얼 갱신이 revision을 올리지 않는 결함을 찾아 고쳤다(단위 시험 `RenderMaterial_TextureSwapBumpsRevision`).
   - **정점 배치 함수.** `BuildMaterialVertexLayout`(`Renderer/MaterialVertexLayout.h`)은 순수 함수다(단위 시험 `MaterialVertexLayout_*`: 메시 stream, UV 되풀이, 기본 stream, 정점 수 없음·tangent 없음·표 밖 location).
 
 ### 23.6 RS0b5 — 엔진 기본 머티리얼 대체(21.4절)

@@ -62,3 +62,4 @@ Rocks의 게임 UI와 에디터(Rocks Strata)는 하나의 UI 툴킷을 사용�
 - [33. 창 호스트(UiWindowHost — 19장 후속)](33-WindowHost.ko.md)
 - [34. 회전·변환 입력과 명령 단축키 표(UW4d2 상세 설계)](34-EditorInputs.ko.md)
 - [35. 이름·값 격자 — 디테일 패널 부품(UW4d3 상세 설계)](35-PropertyGrid.ko.md)
+- [36. 드롭 후보 표시와 외부 파일 드래그(29장 후속)](36-DropTargets.ko.md)

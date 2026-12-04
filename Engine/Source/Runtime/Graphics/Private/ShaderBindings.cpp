@@ -508,7 +508,8 @@ Result<void> MatchShaderVertexInputs(const shader::ShaderBindingLayout& vertex,
 }
 
 Result<void> FindPipelineShaders(const DeviceShaderTable& table, const PipelineDesc& desc,
-                                 const DeviceShaderCode*& vertex, const DeviceShaderCode*& pixel,
+                                 shader::ShaderStageLinkRule rule, const DeviceShaderCode*& vertex,
+                                 const DeviceShaderCode*& pixel,
                                  char (&error)[PipelineSlotErrorBytes]) noexcept {
     vertex = table.Find(desc.vertexShader);
     pixel = table.Find(desc.pixelShader);
@@ -521,7 +522,7 @@ Result<void> FindPipelineShaders(const DeviceShaderTable& table, const PipelineD
     }
 
     const char* reason = "";
-    if (!shader::CheckShaderStageLink(vertex->Layout(), pixel->Layout(), &reason)) {
+    if (!shader::CheckShaderStageLink(vertex->Layout(), pixel->Layout(), &reason, rule)) {
         return Reject(error, "%s", reason);
     }
 

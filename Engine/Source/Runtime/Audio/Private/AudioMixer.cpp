@@ -864,6 +864,7 @@ AudioMixerCounters AudioMixer::CountersSnapshot() const noexcept {
     counters.ambisonicVoices = words[next++];
     counters.ambisonicBuses = words[next++];
     counters.spatialParamsStale = words[next++];
+    counters.effectResets = words[next++];
     return counters;
 }
 
@@ -2263,6 +2264,7 @@ void AudioMixer::PublishBlockEnd() noexcept {
     words[next++] = counters_.ambisonicVoices;
     words[next++] = counters_.ambisonicBuses;
     words[next++] = counters_.spatialParamsStale;
+    words[next++] = counters_.effectResets;
     for (uint32 word = 0; word < CounterSnapshotWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&counterSnapshot_[word], words[word]);
     }

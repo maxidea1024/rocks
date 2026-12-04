@@ -186,6 +186,38 @@ TEST(ToolElements_ColorSpectrumMapsRowsAndHidesUnreachableColors) {
     bench.app.Shutdown();
 }
 
+TEST(ToolElements_ColorSpectrumClampsDragAtBothHorizontalEdges) {
+    SystemAllocator allocator;
+    AreaBench<ColorSpectrum> bench(allocator);
+    REQUIRE(bench.Build(allocator));
+    REQUIRE(bench.area->SetSelectedColor({180, 1, 1, 0.5f}));
+    REQUIRE(bench.Pointer(PointerEventType::Down, {128, 128}));
+    REQUIRE(bench.Pointer(PointerEventType::Move, {500, 128}));
+    CHECK(AreaNear(bench.area->SelectedColor().r, HueSliderEnd));
+    CHECK(bench.area->SelectedColor().a == 0.5f);
+
+    PaintList rightPaint(allocator);
+    REQUIRE(bench.area->OnPaint(rightPaint, 0));
+    const PaintBox& rightSelector = rightPaint.Boxes()[rightPaint.Boxes().Size() - 1];
+    const Vec2 rightCenter =
+        rightSelector.geometry.render.Apply(rightSelector.geometry.size * 0.5f);
+    CHECK(AreaNear(rightCenter.x, ColorSpectrumSize.x, 0.01f));
+
+    REQUIRE(bench.Pointer(PointerEventType::Move, {255, 128}));
+    CHECK(bench.area->SelectedColor().r < HueSliderEnd && bench.area->SelectedColor().r > 350);
+    REQUIRE(bench.Pointer(PointerEventType::Move, {-100, 128}));
+    CHECK(AreaNear(bench.area->SelectedColor().r, 0));
+
+    PaintList leftPaint(allocator);
+    REQUIRE(bench.area->OnPaint(leftPaint, 0));
+    const PaintBox& leftSelector = leftPaint.Boxes()[leftPaint.Boxes().Size() - 1];
+    const Vec2 leftCenter = leftSelector.geometry.render.Apply(leftSelector.geometry.size * 0.5f);
+    CHECK(AreaNear(leftCenter.x, 0, 0.01f));
+    REQUIRE(bench.Pointer(PointerEventType::Up, {-100, 128}));
+    CHECK(!bench.area->IsDragging());
+    bench.app.Shutdown();
+}
+
 TEST(ToolElements_ColorSquareMapsSaturationValueAndHue) {
     SystemAllocator allocator;
     AreaBench<ColorSquare> bench(allocator);

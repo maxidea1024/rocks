@@ -90,9 +90,12 @@ void SetDiagnostic(AssetDiagnosticCode* out, AssetDiagnosticCode code) noexcept 
     }
 }
 
-// graph Validate가 낸 byte 손상(InvalidArgument·CorruptData)을 CorruptData로 바꾼다.
+// graph Validate가 낸 byte 손상(InvalidArgument, byte에서 읽은 값의 수치 넘침 Overflow,
+// CorruptData)을 CorruptData로 바꾼다.
 ErrorCode BodyError(ErrorCode error) noexcept {
-    return error == ErrorCode::InvalidArgument ? ErrorCode::CorruptData : error;
+    return error == ErrorCode::InvalidArgument || error == ErrorCode::Overflow
+               ? ErrorCode::CorruptData
+               : error;
 }
 
 // 본문 인코딩의 graph hook이다: Soft 값 쓰임을 모으고 SoftEntityId 값의 entity를 모은다(저장은
@@ -292,6 +295,48 @@ ObjectGraphLimits MakeLevelGraphLimits() noexcept {
                           uint64{MaxLevelBodyBytes});
     limits.maxMigrationBytes = MaxLevelValueBytes;
     return limits;
+}
+
+Result<void> LevelTypeFingerprints(Allocator& allocator, TypeRegistry& types, TypeId type,
+                                   ClassDefaultsConfiguration configuration,
+                                   LevelTypeFingerprint& out) noexcept {
+    out.subobjects.Clear();
+    auto lease = types.Acquire(type);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto fingerprint = TypeFingerprint(lease.Value(), configuration, allocator);
+    if (!fingerprint) {
+        return Result<void>::Failure(fingerprint.Error());
+    }
+
+    out.schemaVersion = lease.Value().Schema().version;
+    out.classDefaults = fingerprint.Value();
+    if (lease.Value().Schema().subobjects.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    ClassDefaultsDiagnostic diagnostic;
+    auto entries = AcquireSubobjectDefaults(lease.Value(), allocator, &diagnostic);
+    if (!entries) {
+        return entries.Error() == ErrorCode::Unsupported ? Result<void>::Success()
+                                                         : Result<void>::Failure(entries.Error());
+    }
+
+    if (auto reserved = out.subobjects.TryReserve(entries.Value().Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < entries.Value().Size(); ++index) {
+        if (auto pushed =
+                out.subobjects.TryPushBack(entries.Value()[index].Fingerprint(configuration));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,

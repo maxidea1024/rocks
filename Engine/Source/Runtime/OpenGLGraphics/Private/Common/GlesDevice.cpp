@@ -823,7 +823,9 @@ Result<PipelineHandle> GlesDevice::CreatePipeline(const PipelineDesc& desc) noex
     const DeviceShaderCode* pixel = nullptr;
     PipelineRecord record;
     record.drawConstantBytes = desc.drawConstantBytes;
-    if (!FindPipelineShaders(shaders_, desc, vertex, pixel, error)) {
+    if (!FindPipelineShaders(shaders_, desc,
+                             shader::ShaderStageLinkRuleFor(shader::ShaderBackend::OpenGL), vertex,
+                             pixel, error)) {
         Diagnostic message;
         message.Text(error);
         auto rejected = Reject(message, ErrorCode::InvalidArgument);

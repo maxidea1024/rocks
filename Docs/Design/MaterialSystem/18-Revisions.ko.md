@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 76(초안) | 2026-12-04 | 12.10절 MS7 범위 나눔(영역·SF2 번역 기반 끝 — 남은 pass·기준 영상은 렌더·셰이더·UI 몫)과 설계(UE 교차 검증 반영): MS7a0 레이어별 static 값 키, MS7a 유효 스택(ResolveParent 전사·정규화·Uninitialized 거부)·변형 판정·번역 입력·인스턴스 레이어 참조와 번호 공간, MS7b 레이어 인스턴스·레이어 키 owner = 기반 함수, 15장 MS7 행 |
 | 75(초안) | 2026-12-04 | 12.9절 MS6 마무리(컬렉션 override는 UE처럼 데이터만 — 렌더 소비처 없음 확인, MT06·MS-T9 완료 기준 대응) |
 | 74(초안) | 2026-12-04 | 12.9절 MS6c2 구현 메모(원래 parameterId 키 — 함수 안 static 값 결함 고침, overrideCalls, 값·키 버전, 리뷰 반영: 빈 callPath 값 키·텍스처 override 검사·표본 사본 static 제외), 6.12절·9장 static 값 키 문구 정정 |
 | 73(초안) | 2026-12-04 | 12.9절 MS6c 함수 인스턴스 override 설계(UE 교차 검증 반영 — 호출 스택 조회·FI 기준 상대 callPath 키·출처는 FI id만·static 편차·공유 파라미터 충돌 편차·KeepChangedStatics 정정), 12.8절 기본값 해석 문구 |

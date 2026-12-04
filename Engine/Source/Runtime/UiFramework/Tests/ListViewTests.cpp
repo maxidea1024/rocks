@@ -323,4 +323,63 @@ TEST(UiFramework_TilesReflowAndTreeFlattensOnlyExpandedNodes) {
     CHECK(tree.Value()->ChildCount() == 2);
     app.SetRoot({});
 }
+
+// 사용자 브랜치 보강(Docs/Design/UiToolkit 26.5절): 범위 선택 기준 키(다른 보기로 옮김 — 없는 키는
+// NotFound), 타일 고정 폭(stretchToFill 거짓은 남는 폭을 나누지 않음), 트리 listIndex(펼친 순서).
+TEST(UiFramework_ListRangeAnchorTileFixedWidthAndListIndex) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    app.SetRoot(list.Value());
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    REQUIRE(view.SetRowHeight(10));
+    const auto area = Geometry::Root({80, 60}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!view.RangeAnchorKey());
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 2}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 2}, 0}));
+    REQUIRE(view.RangeAnchorKey());
+    CHECK(view.RangeAnchorKey().Value() == 1);
+    CHECK(view.SetRangeAnchorKey(source.roots + 100).Error() == ErrorCode::NotFound);
+    CHECK(view.RangeAnchorKey().Value() == 1);
+    // 기준을 5로 옮기면 Shift 누름(셋째 행, 키 3)은 3–5를 고른다.
+    REQUIRE(view.SetRangeAnchorKey(5));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 22}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 22}, 0}));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(view.IsSelected(3) && view.IsSelected(4) && view.IsSelected(5) && !view.IsSelected(2));
+
+    // 타일: 늘리기(기본)는 140 폭에 두 개면 70씩, 고정이면 50 그대로다.
+    auto tiles = SharedPtr<TileView>::TryMake(allocator, allocator, source);
+    REQUIRE(tiles);
+    REQUIRE(tiles.Value()->SetTileWidth(50));
+    REQUIRE(tiles.Value()->SetRowHeight(20));
+    app.SetRoot(tiles.Value());
+    const auto tileArea = Geometry::Root({140, 40}, {});
+    REQUIRE(app.UpdatePaintCache(tileArea, 1));
+    REQUIRE(tiles.Value()->ChildCount() > 0);
+    CHECK(tiles.Value()->ChildAt(0)->GetGeometry().size.x == 70.0f);
+    REQUIRE(tiles.Value()->SetTileWidth(50, false));
+    REQUIRE(app.UpdatePaintCache(tileArea, 1));
+    CHECK(tiles.Value()->ChildAt(0)->GetGeometry().size.x == 50.0f);
+    CHECK(tiles.Value()->SetTileWidth(0).Error() == ErrorCode::InvalidArgument);
+
+    // 트리 listIndex는 펼친 행 순서다.
+    source.roots = 2;
+    auto tree = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(tree);
+    app.SetRoot(tree.Value());
+    const auto treeArea = Geometry::Root({80, 120}, {});
+    REQUIRE(tree.Value()->SetExpanded(1, true));
+    REQUIRE(app.UpdatePaintCache(treeArea, 1));
+    CHECK(tree.Value()->ItemAtRow(2).key == 101 && tree.Value()->ItemAtRow(2).listIndex == 2);
+    CHECK(tree.Value()->ItemAtRow(3).key == 2 && tree.Value()->ItemAtRow(3).listIndex == 3);
+    app.SetRoot({});
+}
+
 } // namespace rocks::ui

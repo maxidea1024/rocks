@@ -1,3 +1,4 @@
+#include <Core/Guid.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Object/ConstructionContext.h>
@@ -10,6 +11,9 @@ namespace {
 
 // 새 레벨 본문을 만드는 임시 Registry의 문맥 값이다(다른 Registry와 겹치지 않는 표지).
 constexpr ContextId NewLevelRegistryContext{0x4e45574c45564cull, 1};
+
+// Guid 표준 문자열(36자)을 담는 칸이다.
+constexpr usize GuidTextBytes = 40;
 
 // value를 10진 문자열로 buffer에 쓰고 그 view를 돌려준다.
 StringView Decimal(uint32 value, char (&buffer)[16]) noexcept {
@@ -44,7 +48,24 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         return added;
     }
 
-    return sink.Add(LevelActorsTagKey, Decimal(value.Value()->actorCount, actors));
+    if (auto added = sink.Add(LevelActorsTagKey, Decimal(value.Value()->actorCount, actors));
+        !added) {
+        return added;
+    }
+
+    for (const LevelBodyType& row : value.Value()->bodyTypes) {
+        char storage[GuidTextBytes];
+        FixedStringBuilder text{Span<char>(storage)};
+        if (auto formatted = text.TryAppendFormat("{}", row.type); !formatted) {
+            return formatted;
+        }
+
+        if (auto added = sink.Add(LevelBodyTypeTagKey, text.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 template <class T>

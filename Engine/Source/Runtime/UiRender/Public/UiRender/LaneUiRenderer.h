@@ -8,6 +8,13 @@ namespace rocks::ui {
 
 class UiLaneRenderer;
 
+namespace detail {
+
+struct UiUploadFence;
+struct UiUploadQueue;
+
+} // namespace detail
+
 // RenderLane 위의 UiRenderer 구현이다(게임 lane, Docs/Design/UiToolkit 18.4절). 텍스처·렌더 타깃은
 // 렌더 handle 예약 + 렌더 lane 생성 작업으로 만들고, DrawWindows는 draw buffer를 그 프레임 slot의
 // arena에 복사해 SubmitFrame한다. lane 쪽 짝(UiLaneRenderer)이 그래프로 기록한다.
@@ -17,6 +24,9 @@ class UiLaneRenderer;
 // - 크기를 바꾼 렌더 타깃은 id가 그대로이고 새 렌더 handle을 쓴다. 이미 넘긴 프레임은 옛 handle을
 //   쓰고, 옛 handle은 그 프레임의 GPU 완료 뒤 회수된다.
 // - 화면 읽기는 lane 작업으로 읽어 보관한다. WaitCapture는 lane 표지를 기다린다(결정적).
+// - 초기 업로드를 추적하는 텍스처(trackInitialUpload)는 텍스처마다 제출하지 않는다. 완료 지점은
+//   묶음 제출 작업 하나가 정하고, 완료를 처음 묻거나 UI 프레임을 만들 때 게시한다(RenderBase
+//   5.6절 개정 74).
 //
 // 스레드: 모든 함수가 lane.Start를 부른 게임 lane 전용이다. 수명: lane과 laneRenderer는 이 객체보다
 // 오래 살고, 이 객체를 부수기 전에 만든 자원을 돌려준다(남은 것은 소멸자가 Retire한다).
@@ -38,6 +48,8 @@ public:
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
+    Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
+    bool IsDeviceLost() const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
     Result<void> WaitCapture(uint64 capture) noexcept override;
@@ -64,6 +76,7 @@ private:
     struct TextureEntry {
         render::RenderHandle handle{};
         UiTextureDesc desc{};
+        SharedPtr<detail::UiUploadFence> initialUpload;
     };
 
     struct WindowEntry {
@@ -71,9 +84,13 @@ private:
         uint32 height = 0;
     };
 
-    Result<render::RenderHandle> CreateDeviceTexture(const UiTextureDesc& desc,
-                                                     Span<const uint8> pixels) noexcept;
+    Result<render::RenderHandle>
+    CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
+                        SharedPtr<detail::UiUploadFence> upload = {}) noexcept;
     Result<UiFrameBatch> CopyBatch(FrameArena& arena, const DrawBatch& batch) noexcept;
+    // 마지막 묶음 제출 뒤 게시한 추적 텍스처 생성이 있으면 묶음 제출 작업을 게시한다(게임 lane —
+    // 완료 질의가 const라 표지는 mutable이다).
+    void PostUploadSubmit() const noexcept;
 
     Allocator& allocator_;
     render::RenderLane& lane_;
@@ -85,6 +102,12 @@ private:
     Array<uint64> captures_;
     uint64 nextCapture_ = 0;
     uint64 framesSubmitted_ = 0;
+    // lane 쪽 추적 업로드 대기 목록이다(lane 작업만 만진다 — 할당 실패면 null이고 생성 작업이
+    // 텍스처마다 제출한다).
+    SharedPtr<detail::UiUploadQueue> uploadQueue_;
+    // 게시한 추적 텍스처 생성 수와, 묶음 제출을 게시했을 때의 그 수다.
+    uint64 trackedCreates_ = 0;
+    mutable uint64 submittedCreates_ = 0;
 };
 
 } // namespace rocks::ui

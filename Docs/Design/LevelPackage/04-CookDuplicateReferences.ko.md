@@ -18,12 +18,19 @@
 7. 쿠킹 `LevelAsset`을 쓴다. 본문 bulk 배치는 3.4절 표다. `bodyTypes`·`bodySubobjects`는 Cooked 지문이다.
 
 - **Hard 폐포**: `assetReferences`가 import라 쿠커의 대상 걷기(Hard)가 레벨이 쓰는 에셋을 따라간다. 그 대상이 쿠킹 제외(neverCook·EditorOnly 클래스·`/Engine/Editor` — AS 10.5절)면 `NeverCookReferenced` 오류다. EditorOnly 쓰임은 1단계 걷기에서부터 EditorOnly 의존이라 오류가 아니다.
-- **cookKey**: 처리기 정체성 판에 더해, 본문 bulk의 콘텐츠 해시와 Cooked `bodyTypes`·`bodySubobjects` 목록을 키 입력에 넣는다. 클래스·subobject 기본값이나 스키마가 바뀌면 그 타입을 쓰는 레벨이 다시 쿠킹된다.
+- **cookKey**: 처리기 정체성 판에 더해, 본문 bulk의 콘텐츠 해시와 Cooked `bodyTypes`·`bodySubobjects` 목록을 키 입력에 넣는다. 클래스·subobject 기본값이나 스키마가 바뀌면 그 타입을 쓰는 레벨이 다시 쿠킹된다. 쿠커 키는 색인만 보므로(AS 10.2절 결정 5 — 패키지를 열지 않는다) 본문 타입 목록을 색인 태그로 낸다: `LevelAsset` 태그 hook이 `bodyTypes` 행마다 `Level.BodyType` = 타입 Guid 표준 문자열 태그 하나를 쓰고(Bundle 태그와 같은 꼴), 처리기 `WriteDerivedKey`가 그 태그의 타입마다(Guid 순, 중복 하나) 현재 등록의 스키마 버전·Cooked 클래스 기본값 지문·선언 subobject 기본값 지문(소유 타입 표 순)을 쓴다. 스키마는 쿠커 타입 표 digest도 덮지만 기본값은 export 타입만 덮으므로 이 입력이 필요하다. 미등록·지문 실패 타입은 키를 막지 않고 표지(상태 값과 오류 코드)로 쓴다 — 쿠킹 자체가 그 진단으로 실패한다. 처리기는 지문을 명령 동안 타입별로 기억한다(레벨마다 다시 만들지 않는다).
 - **결정성**: 같은 에디터 패키지·같은 타입 등록에서 같은 cooked byte다(시험: 두 번 쿠킹 byte 비교, 다른 프로세스, 편집 World 저장 본문을 임시 Registry로 읽어 Strip → Cooked 인코딩한 결과와 쿠커 결과가 같다).
 - **cooked 로드 재검사**: LevelScript LD5(`levelScript` 일관성)는 cooked 로드도 다시 본다(`CorruptPackage` — 출시 빌드도 끄지 않는다). `LevelLoader`가 편입 전에 6장 검증 함수의 cooked 몫을 부른다(3.3절 5단계).
 - **배치 참조 행**: Prefab D22의 행은 인코딩이 만들고 참조 주체를 graph weak 값(`WeakObjectRef`)으로 담는다(6.11절). 쿠킹은 Strip 뒤 다시 인코딩하므로 번호가 그 인코딩에서 매겨지고, Strip이 뺀 주체의 행은 버린다. 쿠킹 시험(EditorOnly 노드 뒤의 배치 참조가 맞게 풀림)을 둔다.
 - **프리팹 배치**: 1차는 배치 기록을 그대로 둔다(Prefab D9 (a)). 배치의 `prefab` Soft 값은 `assetReferences`에 들어가 레벨과 함께 상주한다.
 - **PrimaryAsset**: 레벨은 `CookSettings`의 alwaysCook·PrimaryAsset 규칙(타입 `Level`)으로 쿠킹 대상이 된다. 다른 레벨로의 `softReferences`·`entityLevels`는 `cookSoftReferences` 규칙으로 따라간다.
+- **LP4a 구현**(2026-12-04): `LevelAssetsEditor/LevelCook.h` `LevelCookProcessor`(`RegisterLevelCookProcessor` — `LevelAsset`에 등록). 에디터 본문을 에디터 Registry의 타입·이름 pool을 쓰는 정책 없는 임시 Registry에 세 단계로 해석해 `EncodeLevelBody(Cooked)`로 다시 인코딩하고, Soft 쓰임을 쿠킹 색인으로 다시 분류해(`ClassifyLevelReferences`) Hard 대상은 쿠커 의존 열기(`CookDependencyOpener`)로 연 패키지의 객체로 `assetReferences`(import)에, Soft는 `softReferences`에 둔다. 없는 대상은 쿠킹 경고 `MissingDependency`(Required 쓰임이면 오류). `entityLevels`는 Cooked 본문에 남은 행만, 본문 bulk는 `CookChainedBulkSource`의 Sidecar 배치(sidecar 출력이 없으면 패키지 안). 쓰기는 에디터 객체 필드를 쿠킹 값과 이동으로 맞바꾸고 쓴 뒤 성공·실패 모두 되돌린다. LP4b(2026-12-04): 위 cookKey 항목의 `Level.BodyType` 태그·`WriteDerivedKey`·`LevelTypeFingerprints`. LP4c(2026-12-04): 쿠킹 쓰기의 `WorldObjectSoftReference`(4.3절). LP4d(리뷰 반영, 2026-12-04):
+  - **의존 부분집합**: 쿠킹 결과의 의존은 에디터 패키지 Dependencies(색인 항목)의 부분집합이어야 한다 — Hard 행 대상은 에디터 Hard 의존에, Soft 행 대상은 에디터 Hard·Soft 의존에 있어야 한다. 아니면(저장 뒤 대상이 새로 생기는 등 저장한 의존 표가 낡음) 쿠킹 오류 `MissingDependency`(related = 그 대상)와 "레벨을 다시 저장하라"는 오류 로그다. 까닭: 쿠커 대상 걷기·Hard 전파·cookKey는 색인의 에디터 의존만 보므로, 쿠킹이 새 의존을 더하면 그 대상이 매니페스트에 빠지거나 낡은 쿠킹 결과가 재사용된다.
+  - **hook 표 하나**: 분류는 쿠킹 문맥 `CookContext::hooks`(실행기가 에디터 패키지 집합의 hook 표로 채움 — 저장·쓰기 검사와 같은 표)를 쓴다. 없으면 `InvalidArgument`다.
+  - **되돌리기 실패**: 에디터 객체 되돌리기가 실패하면(관찰자 Registry의 참조 API 할당 실패) 오류 로그를 내고 그 오류를 쓰기 오류보다 앞세워 돌려준다(조용히 넘기지 않는다).
+  - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
+  - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
+  - 남은 몫: EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이), sidecar 무압축 비용 측정.
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 
@@ -47,7 +54,7 @@
 World 객체 참조 형식은 `SoftEntityId` 하나다(WorldEditing 2.5절 "형식 하나", LP-D8).
 
 - **정적 거부**: MetaCompiler가 `SoftObjectRef<T>`의 T가 WorldOnly 클래스(상속 포함)인 필드를 거부한다(새 RMC 코드, 영어 메시지 — 예 `SoftObjectRef<T> cannot target WorldOnly class 'Actor'; use SoftEntityId`). 배열·Set 원소·Map 키와 값도 같다(`Optional<SoftObjectRef>`는 원래 형식이 없다 — RMC2306. RMC2213 — LP1 구현). MetaCompiler를 지나지 않는 등록(Sparks host 필드·손 함수표)의 같은 규칙은 TypeRegistry 등록 검사로 둘지 후속에서 정한다.
-- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝에 붙였다(`SubstrateLimitExceeded` 뒤). LP3a 구현(2026-12-04): writer 옵션 `PackageSoftReferenceCheck`(Soft 값마다 부르고 거부하면 그 진단·related로 실패), hook 표지 `AssetTypeHooks::valueGraphRepresentative`(레벨·prefab 대표 타입 — base 사슬, `IsValueGraphRepresentative`), 에디터 저장(`EditorPackageSet`)이 색인 항목 타입과 표지로 판정한다. `LevelAsset`의 표지 등록은 LP3 `LevelAssetsEditor`, 쿠커 쪽 연결은 LP4다.
+- **값 거부**: 형식 없는 `SoftObjectRef<Object>` 값이 레벨 패키지 안을 가리키면(대상 AssetId의 대표 타입이 `LevelAsset`이고 객체 경로가 비어 있지 않음 — 본문 객체는 export가 아니라 풀리지 않는다) 오류 `WorldObjectSoftReference`로 거부한다. **모든 에셋 저장**(레벨 본문만이 아니라 데이터 에셋 등)과 쿠킹이 본다. 대표 타입은 AssetIndex 항목으로 판정한다 — writer는 색인을 모르므로 `EditorPackageSet` 저장 단계와 쿠커 대상 걷기가 본다(WorldEditing 2.5절의 "PackageWriter 진단"은 이 자리로 바뀐다). 진단 코드는 `AssetDiagnosticCode` 끝에 붙였다(`SubstrateLimitExceeded` 뒤). LP3a 구현(2026-12-04): writer 옵션 `PackageSoftReferenceCheck`(Soft 값마다 부르고 거부하면 그 진단·related로 실패), hook 표지 `AssetTypeHooks::valueGraphRepresentative`(레벨·prefab 대표 타입 — base 사슬, `IsValueGraphRepresentative`), 에디터 저장(`EditorPackageSet`)이 색인 항목 타입과 표지로 판정한다. `LevelAsset`의 표지 등록은 LP3 `LevelAssetsEditor`다. LP4c(쿠커 쪽): 검사는 AssetDatabase 공개 클래스 `WorldObjectSoftReferenceCheck`(색인 + hook 표)이고, 쿠킹 문맥 `CookContext::softReferenceCheck`를 쿠킹 실행기가 채워(색인과 에디터 패키지 집합의 hook 표가 있을 때) 기본 쓰기 `WriteCookedPackage`가 writer 옵션으로 넘긴다 — 쿠킹 쓰기가 저장과 같은 진단(`WorldObjectSoftReference`, related = 대상 에셋)으로 그 대상의 쿠킹을 실패시킨다. 대상 걷기 단계가 아니라 쓰기에서 보는 까닭: 값은 쓰기 때 writer Soft 수집이 이미 하나씩 방문한다(패키지를 두 번 걷지 않는다).
 - 경로가 빈 값(`LevelAsset` 자체 — "이 레벨을 연다")은 정상 참조다. 본문 안에서는 Soft 의존이다(2.4절).
 
 ## 4.4 다른 Level을 가리키는 `SoftEntityId`의 대상 레벨 — `entityLevels`

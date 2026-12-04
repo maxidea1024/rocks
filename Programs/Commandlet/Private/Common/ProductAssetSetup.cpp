@@ -2,6 +2,7 @@
 
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <TextureTools/TextureImport.h>
@@ -41,6 +42,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     if (auto registered = RegisterCurveTableCookProcessor(&processors.curveTable, table);
         !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;
     }
 
@@ -89,7 +94,16 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return registered;
     }
 
-    return RegisterCurveAtlasTypeHooks(state, table, tokens);
+    if (auto registered = RegisterCurveAtlasTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    auto level = RegisterLevelAssetHooks(table);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    return tokens.TryPushBack(Move(level.Value()));
 }
 
 } // namespace rocks

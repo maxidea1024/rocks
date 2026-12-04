@@ -4,7 +4,9 @@
 #include "DragDropReport.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/Path.h>
 #include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui::gallery {
@@ -16,6 +18,11 @@ constexpr float DropZoneRadius = 4;
 constexpr float DropZoneOutline = 1;
 // 판정 테두리 두께다(끄는 것이 위에 있을 때).
 constexpr float DropZoneVerdictOutline = 2;
+// 후보 테두리는 Primary를 조금 흐리게, 바탕은 Primary 쪽으로 이만큼 섞는다(받음 판정이면 더
+// 진하게).
+constexpr float DropZoneCandidateOutlineAlpha = 0.8f;
+constexpr float DropZoneCandidateTint = 0.14f;
+constexpr float DropZoneAcceptTint = 0.28f;
 constexpr Vec2 DropZoneTitleAt{8, 6};
 constexpr Vec2 DropZoneContentsAt{8, 30};
 constexpr StringView EmptyContents = "(empty)";
@@ -23,10 +30,20 @@ constexpr StringView ContentsSeparator = ", ";
 
 } // namespace
 
-DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status,
-                   bool colorsOnly) noexcept
+DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
+                   bool osFilesOnly) noexcept
     : Element(context.allocator), context_(context), status_(Move(status)), colorsOnly_(colorsOnly),
-      title_(context.allocator), contents_(context.allocator) {
+      osFilesOnly_(osFilesOnly), title_(context.allocator), contents_(context.allocator) {
+    SetClipToBounds(true);
+}
+
+DropZone::~DropZone() noexcept {
+    candidateLink_.Detach(*this);
+}
+
+void DropZone::OnUiHostServicesChanged() noexcept {
+    Element::OnUiHostServicesChanged();
+    candidateLink_.Attach(*this);
 }
 
 Result<void> DropZone::Initialize(StringView title) noexcept {
@@ -61,6 +78,53 @@ void DropZone::Clear() noexcept {
     ShowContents();
 }
 
+void DropZone::ShowFiles(Span<const String> paths) noexcept {
+    contents_.Clear();
+    for (const String& path : paths) {
+        const auto name = Path::FileName(path.View());
+        if (!name) {
+            Log::Warning(LogDropZone, "A dropped path could not be split ({Error}): {Path}",
+                         ErrorCodeName(name.Error()), path.View());
+            continue;
+        }
+
+        if ((!contents_.IsEmpty() && !contents_.TryAppend(ContentsSeparator)) ||
+            !contents_.TryAppend(name.Value())) {
+            Log::Warning(LogDropZone, "Dropped file names could not be displayed");
+            break;
+        }
+    }
+
+    drops_ += paths.Size();
+    ShowContents();
+    status_->Report(contents_.View());
+}
+
+void DropZone::SetOsFileDragOver(bool over) noexcept {
+    if (!osFilesOnly_) {
+        return;
+    }
+
+    if (over == verdict_.HasValue() && (!over || verdict_.Value())) {
+        return;
+    }
+
+    if (over) {
+        verdict_ = true;
+    } else {
+        verdict_.Reset();
+    }
+
+    InvalidatePaint();
+}
+
+void DropZone::SetOsFileDragCandidate(bool candidate) noexcept {
+    if (osFilesOnly_ && osCandidate_ != candidate) {
+        osCandidate_ = candidate;
+        InvalidatePaint();
+    }
+}
+
 usize DropZone::DropCount() const noexcept {
     return drops_;
 }
@@ -93,19 +157,46 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     const ThemeColors& theme = list.Theme();
     LinearColor outline = theme.Get(ThemeSlot::DropdownOutline);
     float width = DropZoneOutline;
+    if (candidate_ || osCandidate_) {
+        outline = theme.Get(ThemeSlot::Primary);
+        outline.a *= DropZoneCandidateOutlineAlpha;
+        width = DropZoneVerdictOutline;
+    }
+
     if (verdict_) {
         outline = theme.Get(verdict_.Value() ? ThemeSlot::Primary : ThemeSlot::Error);
         width = DropZoneVerdictOutline;
     }
 
-    const Brush box =
-        Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), DropZoneRadius, outline, width);
+    LinearColor fill = theme.Get(ThemeSlot::Recessed);
+    if (candidate_ || osCandidate_ || (osFilesOnly_ && verdict_ && verdict_.Value())) {
+        const LinearColor accent = theme.Get(ThemeSlot::Primary);
+        const float strength =
+            verdict_ && verdict_.Value() ? DropZoneAcceptTint : DropZoneCandidateTint;
+        const float alpha = fill.a;
+        fill = LinearColor::Lerp(fill, accent, strength);
+        fill.a = alpha;
+    }
+
+    const Brush box = Brush::RoundedBox(fill, DropZoneRadius, outline, width);
     return list.TryAddBrush(GetGeometry(), box, LinearColor{1, 1, 1, 1}, layer);
 }
 
 bool DropZone::Accepts(const DragOperation* operation) const noexcept {
-    return colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
-                       : DragOperationCast<GalleryDragOperation>(operation) != nullptr;
+    return !osFilesOnly_ &&
+           (colorsOnly_ ? DragOperationCast<ChipDragOperation>(operation) != nullptr
+                        : DragOperationCast<GalleryDragOperation>(operation) != nullptr);
+}
+
+bool DropZone::CanAcceptDragCandidate(const DragOperation& operation) const noexcept {
+    return osFilesOnly_ ? operation.IsA<OsFileDragOperation>() : Accepts(&operation);
+}
+
+void DropZone::OnDragCandidateChanged(bool candidate) noexcept {
+    if (candidate_ != candidate) {
+        candidate_ = candidate;
+        InvalidatePaint();
+    }
 }
 
 void DropZone::OnDragEnter(const DragEvent& event) noexcept {

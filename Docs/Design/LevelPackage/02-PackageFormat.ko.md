@@ -98,9 +98,9 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 
 ## 2.6 상한
 
-graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본문은 패키지 export 상한(4096)을 받지 않고 `LevelGraphLimits`를 쓴다(LP-D5). 값은 LP2에서 큰 장면으로 재고 확정한다.
+graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본문은 패키지 export 상한(4096)을 받지 않고 `LevelGraphLimits`를 쓴다(LP-D5). 값은 LP2에서 큰 장면으로 재어 확정했다(아래 측정).
 
-| 칸 | 값(초안) | 이름 있는 상수 |
+| 칸 | 값 | 이름 있는 상수 |
 |---|---|---|
 | `maxObjects` | 1,048,576 | `MaxLevelObjects` |
 | `maxExternalReferences` | 0 | — (2.3절) |
@@ -113,4 +113,14 @@ graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본�
 - 본문은 bulk라 비-Bulk 섹션 64 MiB 상한을 받지 않는다. 패키지 파일 상한(64 GiB)은 그대로다.
 - 넘으면 저장 `CapacityExceeded`(어느 한도인지 진단), 로드 `CorruptPackage`다.
 - 메모리 피크: 저장은 본문 byte의 약 2배(ObjectFoundations 5.6절 저장 피크와 같은 구조), 로드는 본문 byte + 생성 객체다. 1M 객체 규모는 엔진이 감당할 몫이다(측정은 LP2).
+- **LP2 측정**(2026-12-04, `Programs/LevelBench` — Development, Windows x64, 컴포넌트 없는 Actor N개의 Level 하나, 편집 본문을 다른 World로 해석·편입):
+
+  | Actor | 본문 | 인코딩(Editor) | Begin | Validate | 편입(Commit + AdoptLevel) | 해석·편입 최대 할당 |
+  |---|---|---|---|---|---|---|
+  | 10,000 | 1.23 MiB | 66 ms | 0.0 ms | 12 ms | 18 ms | 17.6 MiB |
+  | 100,000 | 12.3 MiB | 749 ms | 0.0 ms | 129 ms | 212 ms | 172 MiB |
+  | 1,000,000 | 123 MiB | 6,690 ms | 0.0 ms | 1,193 ms | 2,079 ms | 1,804 MiB |
+
+  모든 단계가 객체 수에 선형이다(Actor당 본문 약 129 byte, 인코딩 약 6.7 µs, 해석·편입 약 3.3 µs). 위 표의 값으로 확정한다(1M 객체 본문이 1 GiB의 1/8 — 컴포넌트가 붙은 실제 Actor도 같은 한도 안에 든다). 인코딩이 해석보다 두 배 느린 것은 저장 쪽 graph 발견·정렬 비용이고, 편집기 저장(Game 스레드 정지)이 1M에서 7초라 줄이는 일은 Strata 저장 UX(ST9a)와 함께 측정으로 본다.
+- **Level의 Actor 배열 상한**: 측정 중 `Level::actors_`가 리플렉션 기본 배열 상한(`DefaultMaxElements` 65,536)을 받아 Actor 65,537개부터 저장이 `CapacityExceeded`였다. 필드에 `MaxElements = 1048576`(= `MaxLevelObjects`)을 지정한다(UE `ULevel::Actors`는 상한이 없다 — 본문 한도가 실제 상한이다).
 - sidecar 항목은 압축이 없다(AS 20절 — codec None). 1 GiB 본문이 디스크에 무압축으로 놓이는 비용과 패키지 안 Zstd bulk(로드 때 한 번 풀고 버림)를 LP4에서 재고 고른다.

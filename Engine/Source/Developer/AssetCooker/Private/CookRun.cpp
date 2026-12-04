@@ -1,8 +1,10 @@
 #include <AssetCooker/CookRun.h>
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Optional.h>
 #include <Core/Graph/StrongComponents.h>
 #include <ContentHashing/ContentHasher.h>
 
@@ -220,6 +222,14 @@ private:
         context.warnings = &warnings_;
         EditorDependencyOpener dependencies(packages, result_.opens);
         context.dependencies = &dependencies;
+        // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 표가 있을 때).
+        context.hooks = packages.Hooks();
+        Optional<WorldObjectSoftReferenceCheck> softCheck;
+        if (request_.index != nullptr && packages.Hooks() != nullptr) {
+            softCheck.Emplace(*request_.index, *packages.Hooks());
+            context.softReferenceCheck = &softCheck.Value();
+        }
+
         auto cooked = processor.Value()->Cook(context);
         if (!cooked && cooked.Error() == ErrorCode::OutOfMemory) {
             return cooked;

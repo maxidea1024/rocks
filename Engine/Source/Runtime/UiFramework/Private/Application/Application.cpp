@@ -23,9 +23,10 @@ bool IsModifierKey(input::Key key) noexcept {
 } // namespace
 
 Application::Application(Allocator& allocator) noexcept
-    : dragDetects_(allocator), drags_(allocator), allocator_(allocator), cache_(allocator),
-      hitGrid_(allocator), timers_(allocator), toolTips_(allocator), hover_(allocator),
-      captures_(allocator), pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
+    : dragCandidates_(allocator), dragCandidateIndex_(allocator), dragDetects_(allocator),
+      drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
+      timers_(allocator), toolTips_(allocator), hover_(allocator), captures_(allocator),
+      pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
       commandScopes_(allocator), pressObservers_(allocator), windowCommands_(allocator),
       navigationConfigs_(allocator), appStyleName_(allocator) {
     cache_.SetTheme(&theme_);
@@ -125,6 +126,18 @@ const SharedPtr<Element>& Application::GetRoot() const noexcept {
 Application* Application::Find(const Element& element) noexcept {
     const UiHostServices* host = element.FindUiHostServices();
     return host ? static_cast<Application*>(host->FindOwner(&ApplicationOwnerKind)) : nullptr;
+}
+
+Element* Application::HitTest(Vec2 position) const noexcept {
+    if (!root_) {
+        return nullptr;
+    }
+
+    if (hitGrid_.HasSnapshot()) {
+        return hitGrid_.Find(position, *root_).Get();
+    }
+
+    return root_->HitTest(position);
 }
 
 UiHostServices* Application::EnsureHostServices() noexcept {

@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetBundleTags.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/ImportRecord.h>
+#include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
@@ -2220,50 +2221,6 @@ void EditorPackageSet::MergeOverrides(ObjectHandle object, const OverrideSet& pe
 }
 
 namespace {
-
-// 저장 그래프의 Soft 참조 값이 World 데이터를 값으로 담는 대표 에셋(레벨 — AssetTypeHooks::
-// valueGraphRepresentative) 안 객체 경로를 가리키면 거부한다(Docs/Design/LevelPackage/
-// 04-CookDuplicateReferences.ko.md 4.3절 — 그 패키지의 export는 대표 에셋뿐이라 풀리지 않는다).
-// 대상은 색인 항목의 대표 타입으로 판정한다. 색인에 없는 대상은 색인 검증(MissingDependency)이
-// 보고, 경로가 빈 값(에셋 자체)은 정상이다.
-class WorldObjectSoftReferenceCheck final : public PackageSoftReferenceCheck {
-public:
-    WorldObjectSoftReferenceCheck(const AssetIndex& index, const AssetTypeHookTable& hooks) noexcept
-        : index_(index), hooks_(hooks) {
-    }
-
-    Result<void> Check(const SoftReferenceInfo& info, AssetDiagnosticCode& code) noexcept override {
-        if (info.asset.IsNull() || info.objectPath.IsEmpty()) {
-            return Result<void>::Success();
-        }
-
-        auto entry = index_.FindById(info.asset);
-        if (!entry) {
-            return entry.Error() == ErrorCode::NotFound || entry.Error() == ErrorCode::AlreadyExists
-                       ? Result<void>::Success()
-                       : Result<void>::Failure(entry.Error());
-        }
-
-        auto value = hooks_.IsValueGraphRepresentative(entry.Value()->type);
-        if (!value) {
-            // 이 프로세스에 없는 대표 타입(로드되지 않은 모듈)은 판정할 수 없다 — 그 타입이 값 본문
-            // 에셋이면 그 모듈이 hook을 등록한다.
-            return value.Error() == ErrorCode::NotFound ? Result<void>::Success()
-                                                        : Result<void>::Failure(value.Error());
-        }
-
-        if (!value.Value()) {
-            return Result<void>::Success();
-        }
-
-        code = AssetDiagnosticCode::WorldObjectSoftReference;
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-private:
-    const AssetIndex& index_;
-    const AssetTypeHookTable& hooks_;
-};
 
 // 복제 hook의 sink이자 복제 쓰기의 bulk 원본·대체 표다(Docs/Design/LevelPackage/
 // 04-CookDuplicateReferences.ko.md 4.2절). hook이 준 대체 byte는 메모리 원본에 두고, writer가 원본

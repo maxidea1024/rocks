@@ -37,7 +37,7 @@ HeaderRow::HeaderRow(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcep
 
 HeaderRow::~HeaderRow() noexcept = default;
 
-Result<void> HeaderRow::Initialize(float fontSize) noexcept {
+Result<void> HeaderRow::Initialize(float fontSize, SplitterResizeMode resizeMode) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -51,8 +51,7 @@ Result<void> HeaderRow::Initialize(float fontSize) noexcept {
         return Result<void>::Failure(split.Error());
     }
 
-    // UE SHeaderRow는 열 경계를 Fill 모드 분할 막대로 끈다(ResizeMode 기본 Fill).
-    split.Value()->SetResizeMode(SplitterResizeMode::Fill);
+    split.Value()->SetResizeMode(resizeMode);
     auto ready = split.Value()->SetMinimumSlotSize(0.0f);
     if (ready) {
         ready = split.Value()->SetStyle(style_.splitter);
@@ -76,6 +75,8 @@ Result<void> HeaderRow::Initialize(float fontSize) noexcept {
 
     menu.Value()->SetMenuFactory(
         MenuAnchor::MenuFactory::CreateRaw(this, &HeaderRow::MakeColumnMenu));
+    split.Value()->SetOnGetMaxSlotSize(
+        Splitter::MaxSlotSizeQuery::CreateRaw(this, &HeaderRow::MeasureColumn));
     columnMenu_ = menu.Value();
     fontSize_ = fontSize;
     splitter_ = split.Value();
@@ -241,6 +242,26 @@ HeaderColumnLayout HeaderRow::ColumnLayout(usize column) const noexcept {
 
 void HeaderRow::SetOnSort(SortRequest&& callback) noexcept {
     sort_ = Move(callback);
+}
+
+void HeaderRow::SetOnGetColumnContentWidth(ColumnContentWidthQuery&& query) noexcept {
+    contentWidth_ = Move(query);
+}
+
+Optional<Vec2> HeaderRow::MeasureColumn(usize column) noexcept {
+    if (!contentWidth_.IsBound() || column >= columns_.Size()) {
+        return {};
+    }
+
+    auto width = contentWidth_.Execute(column);
+    if (!width || !IsValidHeaderLength(width.Value())) {
+        Log::Warning(LogHeaderRow, "Could not measure column {Column}: {Error}", ColumnId(column),
+                     ErrorCodeName(width ? ErrorCode::InvalidArgument : width.Error()));
+        return {};
+    }
+
+    const float headerWidth = columns_[column].cell->ContentWidth();
+    return Vec2{math::Ceil(math::Max(headerWidth, width.Value())), 0};
 }
 
 void HeaderRow::SetOnColumnsChanged(Delegate<void()>&& callback) noexcept {

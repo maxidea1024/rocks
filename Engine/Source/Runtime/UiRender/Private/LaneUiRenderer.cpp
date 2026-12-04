@@ -1,3 +1,5 @@
+#include <Core/Containers/Array.h>
+#include <Platform/Atomics.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
 
@@ -22,10 +24,38 @@ struct UiSurfaceDestroyTask {
     UiWindowSurfaceId id{};
 };
 
+// 추적 텍스처의 초기 업로드 표지다(RenderBase 5.6절 개정 74).
+// - device·error(생성 실패)는 생성 작업이 쓴 뒤 handle을 Ready·Failed로 게시한다. UI 쪽은 같은
+//   handle table의 보호된 상태 조회가 끝난 뒤에만 읽는다.
+// - point·submitError는 묶음 제출 작업이 쓴 뒤 submitted를 release로 세운다. UI 쪽은 submitted를
+//   acquire로 읽은 뒤에만 읽는다.
+struct UiUploadFence {
+    graphics::Device* device = nullptr;
+    graphics::GpuFencePoint point{};
+    ErrorCode error = ErrorCode::None;
+    ErrorCode submitError = ErrorCode::None;
+    platform::Atomic<bool> submitted{false};
+};
+
+// 묶음 제출을 기다리는 추적 업로드다(렌더 lane 작업만 만진다).
+struct UiUploadQueue {
+    explicit UiUploadQueue(Allocator& allocator) noexcept : pending(allocator) {
+    }
+
+    Array<SharedPtr<UiUploadFence>> pending;
+};
+
 struct UiTextureCreateTask {
     render::RenderHandle handle{};
     graphics::TextureDesc desc{};
     render::RenderBlob pixels;
+    SharedPtr<UiUploadFence> upload;
+    // 추적 업로드를 넣을 대기 목록이다(null이면 이 텍스처만 바로 제출한다).
+    SharedPtr<UiUploadQueue> queue;
+};
+
+struct UiUploadSubmitTask {
+    SharedPtr<UiUploadQueue> queue;
 };
 
 struct UiCaptureTask {
@@ -42,6 +72,7 @@ ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiSurfaceCreateTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiSurfaceResizeTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiSurfaceDestroyTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiTextureCreateTask);
+ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiUploadSubmitTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiCaptureTask);
 
 namespace rocks::ui {
@@ -53,6 +84,9 @@ using detail::UiSurfaceCreateTask;
 using detail::UiSurfaceDestroyTask;
 using detail::UiSurfaceResizeTask;
 using detail::UiTextureCreateTask;
+using detail::UiUploadFence;
+using detail::UiUploadQueue;
+using detail::UiUploadSubmitTask;
 
 graphics::PixelFormat ToPixelFormat(UiTextureFormat format) noexcept {
     switch (format) {
@@ -86,11 +120,51 @@ void DestroySurfaceOnLane(render::RenderLaneContext& context, UiSurfaceDestroyTa
     task.renderer->DestroyWindowSurface(task.id, context.Device());
 }
 
+// 쌓인 업로드를 한 번 제출하고 그 완료 지점을 fences에 게시한다. 쌓인 것이 없으면(그사이 다른
+// 제출이 이미 실었으면) 마지막 제출 지점이다 — fences의 업로드는 모두 그 앞에 기록됐다.
+void SubmitTrackedUploads(graphics::Device& device,
+                          Span<const SharedPtr<UiUploadFence>> fences) noexcept {
+    auto submitted = device.SubmitUploads();
+    graphics::GpuFencePoint point{};
+    if (submitted) {
+        point = submitted.Value().IsNull() ? device.LastSubmittedFence() : submitted.Value();
+    }
+
+    for (const SharedPtr<UiUploadFence>& fence : fences) {
+        fence->point = point;
+        fence->submitError = submitted ? ErrorCode::None : submitted.Error();
+        fence->submitted.Store<platform::MemoryOrder::Release>(true);
+    }
+}
+
+void SubmitUploadsOnLane(render::RenderLaneContext& context, UiUploadSubmitTask& task) noexcept {
+    if (task.queue->pending.IsEmpty()) {
+        return;
+    }
+
+    SubmitTrackedUploads(context.Device(), task.queue->pending.View());
+    task.queue->pending.Clear();
+}
+
 void CreateTextureOnLane(render::RenderLaneContext& context, UiTextureCreateTask& task) noexcept {
     auto created = context.Device().CreateTexture(task.desc, task.pixels.View());
     render::RenderNotice notice;
     notice.handle = task.handle;
+    if (created && task.upload) {
+        // 업로드는 장치 계약대로 다음 제출 앞에 실행되므로 handle은 바로 Ready다. 완료 지점은 묶음
+        // 제출 작업이 정한다(대기 목록 칸이 없으면 이 텍스처만 바로 제출한다).
+        task.upload->device = &context.Device();
+        if (!task.queue || !task.queue->pending.TryPushBack(task.upload)) {
+            SubmitTrackedUploads(context.Device(),
+                                 Span<const SharedPtr<UiUploadFence>>(&task.upload, 1));
+        }
+    }
+
     if (!created) {
+        if (task.upload) {
+            task.upload->error = created.Error();
+        }
+
         (void)context.Handles().MarkFailed(task.handle, created.Error());
         notice.kind = render::RenderNoticeKind::ResourceFailed;
         notice.error = created.Error();
@@ -138,9 +212,14 @@ LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
                                UiLaneRenderer& laneRenderer) noexcept
     : UiRenderer(allocator), allocator_(allocator), lane_(lane), laneRenderer_(laneRenderer),
       textures_(allocator), windows_(allocator), captures_(allocator) {
+    if (auto queue = SharedPtr<UiUploadQueue>::TryMake(allocator, allocator); queue) {
+        uploadQueue_ = Move(queue.Value());
+    }
 }
 
 LaneUiRenderer::~LaneUiRenderer() noexcept {
+    // 대기 중인 추적 업로드의 완료 지점을 handle Retire보다 먼저 정한다(lane FIFO).
+    PostUploadSubmit();
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (const TextureEntry* entry = textures_.FindAt(index)) {
             (void)lane_.Retire(entry->handle);
@@ -230,7 +309,8 @@ Result<void> LaneUiRenderer::DestroyWindowSurface(UiWindowSurfaceId surface) noe
 }
 
 Result<render::RenderHandle>
-LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels) noexcept {
+LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
+                                    SharedPtr<detail::UiUploadFence> upload) noexcept {
     auto reserved = lane_.ReserveHandle(render::RenderResourceKind::Texture);
     if (!reserved) {
         return reserved;
@@ -238,6 +318,12 @@ LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8>
 
     UiTextureCreateTask task;
     task.handle = reserved.Value();
+    const bool tracked = static_cast<bool>(upload);
+    task.upload = Move(upload);
+    if (tracked) {
+        task.queue = uploadQueue_;
+    }
+
     task.desc.width = desc.width;
     task.desc.height = desc.height;
     task.desc.format = ToPixelFormat(desc.format);
@@ -261,24 +347,47 @@ LaneUiRenderer::CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8>
         return Result<render::RenderHandle>::Failure(posted.Error());
     }
 
+    trackedCreates_ += tracked ? 1u : 0u;
     return reserved;
+}
+
+void LaneUiRenderer::PostUploadSubmit() const noexcept {
+    if (!uploadQueue_ || submittedCreates_ == trackedCreates_) {
+        return;
+    }
+
+    // 게시에 실패하면(lane 종료 중) 다음 질의·프레임이 다시 게시한다.
+    if (lane_.PostResource(UiUploadSubmitTask{uploadQueue_}, &SubmitUploadsOnLane)) {
+        submittedCreates_ = trackedCreates_;
+    }
 }
 
 Result<UiTextureId> LaneUiRenderer::CreateTexture(const UiTextureDesc& desc,
                                                   Span<const uint8> pixels) noexcept {
     if (desc.width == 0 || desc.height == 0 ||
+        (desc.trackInitialUpload && desc.usage != UiTextureUsage::Static) ||
         (!pixels.IsEmpty() && pixels.Size() != PixelBytes(desc)) ||
         (desc.usage == UiTextureUsage::RenderTarget &&
          (!pixels.IsEmpty() || desc.format != UiTextureFormat::Rgba8Srgb))) {
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto handle = CreateDeviceTexture(desc, pixels);
+    SharedPtr<detail::UiUploadFence> upload;
+    if (desc.trackInitialUpload) {
+        auto made = SharedPtr<detail::UiUploadFence>::TryMake(allocator_);
+        if (!made) {
+            return Result<UiTextureId>::Failure(made.Error());
+        }
+
+        upload = Move(made.Value());
+    }
+
+    auto handle = CreateDeviceTexture(desc, pixels, upload);
     if (!handle) {
         return Result<UiTextureId>::Failure(handle.Error());
     }
 
-    auto added = textures_.TryAdd({handle.Value(), desc});
+    auto added = textures_.TryAdd({handle.Value(), desc, Move(upload)});
     if (!added) {
         (void)lane_.Retire(handle.Value());
     }
@@ -350,6 +459,57 @@ Result<UiTextureDesc> LaneUiRenderer::DescribeTexture(UiTextureId texture) const
     return Result<UiTextureDesc>::Success(entry->desc);
 }
 
+bool LaneUiRenderer::IsDeviceLost() const noexcept {
+    return lane_.IsDeviceLost();
+}
+
+Result<bool> LaneUiRenderer::IsInitialUploadComplete(UiTextureId texture) const noexcept {
+    const auto* entry = textures_.Find(texture);
+    if (!entry) {
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!entry->initialUpload) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (const auto failure = lane_.Failure(); failure != ErrorCode::None) {
+        return Result<bool>::Failure(failure);
+    }
+
+    auto state = lane_.Handles().State(entry->handle);
+    if (!state) {
+        return Result<bool>::Failure(state.Error());
+    }
+
+    switch (state.Value()) {
+    case render::RenderResourceState::Pending:
+        return Result<bool>::Success(false);
+    case render::RenderResourceState::Ready: {
+        const UiUploadFence& upload = *entry->initialUpload;
+        if (upload.device->IsLost()) {
+            return Result<bool>::Failure(ErrorCode::Destroyed);
+        }
+
+        // 묶음 제출 전이면 제출 작업을 게시하고 아직 끝나지 않았다고 답한다.
+        if (!upload.submitted.Load<platform::MemoryOrder::Acquire>()) {
+            PostUploadSubmit();
+            return Result<bool>::Success(false);
+        }
+
+        if (upload.submitError != ErrorCode::None) {
+            return Result<bool>::Failure(upload.submitError);
+        }
+
+        return upload.device->IsFenceComplete(upload.point);
+    }
+    case render::RenderResourceState::Failed:
+        return Result<bool>::Failure(entry->initialUpload->error);
+    default:
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+}
+
 render::RenderHandle LaneUiRenderer::HandleOf(UiTextureId texture) const noexcept {
     const TextureEntry* entry = textures_.Find(texture);
     return entry ? entry->handle : render::RenderHandle{};
@@ -385,6 +545,9 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
 Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
                                                     UiDrawBuffer& buffer) noexcept {
     using ResultType = Result<UiFramePacket>;
+    // 프레임마다 대기 중인 추적 업로드의 완료 지점을 정한다(완료를 묻지 않는 호스트도 한 프레임
+    // 안에 정해진다).
+    PostUploadSubmit();
     const Span<const UiDrawTarget> sources = buffer.Targets();
     auto targets = arena.TryNewArray<UiFrameTarget>(sources.Size());
     if (!targets) {

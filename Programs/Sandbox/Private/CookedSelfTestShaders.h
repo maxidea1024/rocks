@@ -2,6 +2,7 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <RenderBase/CookedManifestShaderLibraries.h>
 #include <RenderBase/EngineShaderHost.h>
@@ -21,10 +22,19 @@
 // 서비스 자리를 가진다).
 namespace sandbox {
 
+// 시험 콘텐츠 쿠킹 루트(<엔진>/../Programs/Sandbox/TestContent/Saved/Cooked/<실행 프로파일> —
+// `asset-cook --profile=<id> --project=Programs/Sandbox/TestContent`의 결과)를 root에 둔다.
+// 매니페스트가 없으면 false다.
+bool FindTestContentCook(rocks::String& root) noexcept;
+
 class CookedSelfTestShaders {
 public:
-    // 처음 부르면 준비한다(로더 스레드).
+    // 엔진 쿠킹 루트의 호스트다. 처음 부르면 준비한다(로더 스레드).
     static CookedSelfTestShaders& Get() noexcept;
+
+    // 시험 콘텐츠 쿠킹 루트(FindTestContentCook)의 호스트다(엔진·Project 라이브러리 — Renderer
+    // 23.5절 RS0b3 self-test 4부). 처음 부르면 준비한다.
+    static CookedSelfTestShaders& TestContent() noexcept;
 
     CookedSelfTestShaders(const CookedSelfTestShaders&) = delete;
     CookedSelfTestShaders& operator=(const CookedSelfTestShaders&) = delete;
@@ -48,7 +58,8 @@ public:
 
 private:
     explicit CookedSelfTestShaders(rocks::Allocator& allocator) noexcept;
-    void Prepare() noexcept;
+    // root가 비었으면 엔진 쿠킹 루트를 쓴다.
+    void Prepare(bool testContent) noexcept;
 
     // 이유 버퍼 byte 수다.
     static constexpr rocks::usize ReasonBytes = 512;

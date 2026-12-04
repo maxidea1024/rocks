@@ -1507,10 +1507,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
                 material->textures.Size() * MaterialStageCount + 1);
             bool recorded = pipeline && indexBuffer && sections && drawMaterial && bindings;
+            // 실패 원인(첫 실패)이다 — Log Error에 남긴다.
+            const char* failedStep = !pipeline      ? "pipeline"
+                                     : !indexBuffer ? "index buffer import"
+                                                    : "frame arena";
+            ErrorCode failedError = !pipeline      ? pipeline.Error()
+                                    : !indexBuffer ? indexBuffer.Error()
+                                                   : ErrorCode::OutOfMemory;
             DrawBatch& draw = draws.Value()[drawCount];
             for (uint32 index = 0; recorded && index < layout.streamCount; ++index) {
                 auto buffer = ImportOnce(graph, imported, streamHandles[index], "MeshVertices");
                 recorded = buffer.IsOk();
+                if (!recorded) {
+                    failedStep = "vertex buffer import";
+                    failedError = buffer.Error();
+                }
+
                 if (recorded) {
                     accesses.Buffer(buffer.Value(), graphics::ResourceAccess::VertexOrIndex);
                     draw.streams[index] = buffer.Value();
@@ -1525,6 +1537,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 auto texture = ImportTextureOnce(graph, importedTextures, material->textures[slot]);
                 recorded = texture.IsOk();
                 if (!recorded) {
+                    failedStep = "texture import";
+                    failedError = texture.Error();
                     break;
                 }
 
@@ -1551,9 +1565,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (!material->recordFailureReported) {
                     Log::Error(LogRenderer,
                                "Render material {Index}:{Generation} draw could not be recorded "
-                               "(mesh {Mesh}); its draws are skipped",
+                               "(mesh {Mesh}, {Step}: {Error}{Link}); its draws are skipped",
                                batch.material.slot.index, batch.material.slot.generation,
-                               batch.mesh.slot.index);
+                               batch.mesh.slot.index, failedStep, ErrorCodeName(failedError),
+                               cache.LastLinkFailure());
                     material->recordFailureReported = true;
                 }
 

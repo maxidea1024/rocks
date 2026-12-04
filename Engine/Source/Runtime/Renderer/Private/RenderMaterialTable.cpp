@@ -202,12 +202,19 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         return reserved;
     }
 
+    // 텍스처를 바꾸면 판정·상수가 같아도 revision을 올린다(렌더러 GPU 자원이 revision으로 다시
+    // 만든다 — 올리지 않으면 옛 텍스처를 계속 묶는다).
+    bool texturesChanged = false;
+    for (usize index = 0; index < update.textures.Size(); ++index) {
+        texturesChanged = texturesChanged || !(material.textures[index] == update.textures[index]);
+    }
+
     if (auto copied = CopyTextures(material, update.textures); !copied) {
         return copied;
     }
 
     material.parameters = update.parameters;
-    Evaluate(update.id.slot.index);
+    Evaluate(update.id.slot.index, texturesChanged);
     return Result<void>::Success();
 }
 
@@ -288,7 +295,7 @@ void RenderMaterialTable::SetVerdict(uint32 row, RenderMaterialVerdict verdict,
     material.reason = reason;
 }
 
-void RenderMaterialTable::Evaluate(uint32 row) noexcept {
+void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     RenderMaterial& material = materials_[row];
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
@@ -299,8 +306,9 @@ void RenderMaterialTable::Evaluate(uint32 row) noexcept {
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
 
     const auto finish = [&]() noexcept {
-        const bool changed = material.verdict != oldVerdict || material.reason != oldReason ||
-                             !SameState(material.state, oldState) || !keptOld ||
+        const bool changed = texturesChanged || material.verdict != oldVerdict ||
+                             material.reason != oldReason || !SameState(material.state, oldState) ||
+                             !keptOld ||
                              !SameFloats(material.constants.View(), oldConstants.View());
         if (!changed) {
             return;

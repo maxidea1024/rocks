@@ -99,6 +99,10 @@ void HeaderColumnCell::SetFixedWidth(Optional<float> width) noexcept {
     InvalidateLayout();
 }
 
+float HeaderColumnCell::ContentWidth() const noexcept {
+    return Button::ComputeDesiredSize(MeasuredLayoutScale()).x;
+}
+
 Vec2 HeaderColumnCell::ComputeDesiredSize(float scale) const noexcept {
     const Vec2 content = Button::ComputeDesiredSize(scale);
     return {width_ ? width_.Value() : content.x, math::Max(content.y, headerStyle_.rowHeight)};

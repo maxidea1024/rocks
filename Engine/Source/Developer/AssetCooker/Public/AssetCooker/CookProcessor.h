@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Object/TypeRegistry.h>
 
@@ -89,6 +90,13 @@ struct CookContext {
     Allocator* scratch = nullptr;
     // 의존 패키지 열기다(MAS7 — null이면 처리기는 Build 의존을 열 수 없다).
     CookDependencyOpener* dependencies = nullptr;
+    // 쓰기의 Soft 참조 값 검사다(Docs/Design/LevelPackage 4.3절 — 레벨 패키지 안 객체 경로 거부,
+    // 실행기가 색인과 hook 표로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
+    // writer 옵션으로 넘긴다.
+    PackageSoftReferenceCheck* softReferenceCheck = nullptr;
+    // 에디터 패키지 집합의 타입 hook 표다(실행기가 채운다 — 없으면 null). 값 본문 대표 에셋 표지로
+    // 의존을 다시 분류하는 처리기(레벨 — LevelPackage 4.1절)가 저장·쓰기 검사와 같은 표를 쓴다.
+    const AssetTypeHookTable* hooks = nullptr;
     // 처리기 경고를 받는 곳이다(null이면 버린다 — 12.14절 10번). 처리기는 warning = true·asset =
     // 대상 id로 넣고, 실행기가 실행 진단으로 옮긴다(게시를 막지 않는다). push의 할당 실패는
     // OutOfMemory로 돌려준다.
@@ -127,9 +135,9 @@ public:
 
     // 쿠킹 패키지를 context.sink에 쓴다. 기본: WritePackage(kind Cooked, profileId·profileSettings·
     // cookerVersion, 프로파일 bulkCodec·bulkAlignment(0이면 PackageDefaultCookedBulkAlignment),
-    // bulkSource, sidecar·optionalSidecar — 출력이 null이면 Optional → Sidecar → Package로 배치를
-    // 바꿔 쓴다, AssetSystem 21.1 6). 오류:
-    // WritePackage의 오류(진단은 context.failure).
+    // bulkSource, softReferenceCheck, sidecar·optionalSidecar — 출력이 null이면 Optional → Sidecar
+    // → Package로 배치를 바꿔 쓴다, AssetSystem 21.1 6). 오류: WritePackage의 오류(진단은
+    // context.failure).
     virtual Result<void> Cook(CookContext& context) const noexcept;
 
 protected:
@@ -174,6 +182,12 @@ public:
 
     usize Count() const noexcept {
         return entries_.Size();
+    }
+
+    // 표가 타입을 조회하는 등록소다(처리기 등록 함수가 처리기에 건다 — 생성 때 등록소를 모르는
+    // 처리기).
+    TypeRegistry& Types() const noexcept {
+        return *types_;
     }
 
 private:

@@ -89,6 +89,7 @@ Result<void> RecordingDevice::UpdateBuffer(BufferHandle buffer, uint64 offset,
         return pushed;
     }
 
+    pendingUpload_ = true;
     Record(Op::UpdateBuffer, offset + data.Size());
     return Result<void>::Success();
 }
@@ -104,12 +105,19 @@ Result<void> RecordingDevice::UpdateTexture(TextureHandle texture, uint32 mipLev
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    pendingUpload_ = true;
     Record(Op::UpdateTexture, (static_cast<uint64>(mipLevel) << 32) | pixels.Size());
     return Result<void>::Success();
 }
 
 Result<GpuFencePoint> RecordingDevice::SubmitUploads() noexcept {
-    return Result<GpuFencePoint>::Success(GpuFencePoint{});
+    if (!pendingUpload_) {
+        return Result<GpuFencePoint>::Success(GpuFencePoint{});
+    }
+
+    pendingUpload_ = false;
+    SubmitInternal();
+    return Result<GpuFencePoint>::Success(timeline_.LastSubmitted());
 }
 
 UploadStats RecordingDevice::UploadStatistics() const noexcept {
@@ -129,6 +137,7 @@ Result<void> RecordingDevice::UploadTextureFromStaging(TextureHandle texture, ui
     }
 
     auto marked = staging_.MarkPending(staging);
+    pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, mipLevel);
     return marked;
 }
@@ -143,6 +152,7 @@ Result<void> RecordingDevice::UploadBufferFromStaging(BufferHandle buffer, uint6
     }
 
     auto marked = staging_.MarkPending(staging);
+    pendingUpload_ = pendingUpload_ || marked.IsOk();
     Record(Op::UploadFromStaging, size);
     return marked;
 }
@@ -618,7 +628,6 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(owner.Error());
     }
 
-    (void)pixels;
     if (createTextureError_ != ErrorCode::None) {
         return Result<TextureHandle>::Failure(createTextureError_);
     }
@@ -641,6 +650,7 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(added.Error());
     }
 
+    pendingUpload_ |= !pixels.IsEmpty();
     Record(Op::CreateTexture, (static_cast<uint64>(desc.width) << 32) | desc.height);
     return Result<TextureHandle>::Success(TextureHandle{added.Value()});
 }
@@ -982,6 +992,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
     // 끝나지 않은 분리 전이는 계약 위반이다.
     validationErrors_ += splits_.Close();
     pendingSplits_.Clear();
+    pendingUpload_ = false;
     const uint64 value = ++fenceValue_;
     for (Retired& entry : retired_) {
         if (entry.pending) {
@@ -1009,6 +1020,7 @@ Result<GpuFencePoint> RecordingDevice::EndFrame() noexcept {
         frameSwapChain_ = {};
         presentOnEnd_ = false;
     }
+
     bool hold = false;
     {
         platform::LockGuard lock(gate_);
