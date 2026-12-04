@@ -92,5 +92,11 @@ extern const SoundNodeType QToBandwidthNode;
 // f6b2 Dynamic Filter·Band Splitter(3.57.39절).
 extern const SoundNodeType DynamicFilterNode;
 extern const SoundNodeType BandSplitterNode;
+// f6c1 지연·변조 효과(3.57.40절).
+extern const SoundNodeType StereoDelayNode;
+extern const SoundNodeType FlangerNode;
+extern const SoundNodeType BitcrusherNode;
+extern const SoundNodeType RingModNode;
+extern const SoundNodeType WaveShaperNode;
 
 } // namespace rocks::soundgraph::nodes

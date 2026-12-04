@@ -133,4 +133,22 @@ struct SoundDelayProperties {
     ROCKS_PROPERTY() float maxDelayTime = 5.0f;
 };
 
+// Stereo Delay 노드의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time 기본 2.5, [0.001,
+// 1000]으로 자른다 — 3.57.40절).
+ROCKS_STRUCT()
+struct SoundStereoDelayProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() float maxDelayTime = 2.5f;
+};
+
+// Grain Delay 노드의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time 기본 2, [0.001, 1000]으로
+// 자른다 — 3.57.40절).
+ROCKS_STRUCT()
+struct SoundGrainDelayProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() float maxDelayTime = 2.0f;
+};
+
 } // namespace rocks::soundgraph

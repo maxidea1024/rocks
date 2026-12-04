@@ -223,7 +223,8 @@ private:
     uint32 IndexOf(Guid id) const noexcept;
     Result<void> ClassifyNodes() noexcept;
     Result<void> ReadConstant(uint32 index) noexcept;
-    Result<void> ReadDelayProperties(uint32 index) noexcept;
+    template <typename Properties>
+    Result<void> ReadMaxDelayProperties(uint32 index) noexcept;
     Result<void> ReadArrayRandomProperties(uint32 index) noexcept;
     Result<void> ReadSuperOscillatorProperties(uint32 index) noexcept;
     Result<void> ReadVariable(uint32 index) noexcept;
@@ -456,12 +457,13 @@ Result<void> SoundGraphCompilation::ReadConstant(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
-// Delay 속성(최대 지연 초)을 설정 floats[0]에 둔다(런타임이 [0.001, 1000]으로 자른다).
-Result<void> SoundGraphCompilation::ReadDelayProperties(uint32 index) noexcept {
+// 지연 속성(최대 지연 초 — Delay·Stereo Delay·Grain Delay)을 설정 floats[0]에 둔다(런타임이
+// [0.001, 1000]으로 자른다).
+template <typename Properties>
+Result<void> SoundGraphCompilation::ReadMaxDelayProperties(uint32 index) noexcept {
     CompileNode& node = nodes_[index];
-    auto reader =
-        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
-                                            GeneratedType<SoundDelayProperties>::Schema());
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, node.node->properties.bytes.View(), GeneratedType<Properties>::Schema());
     if (!reader) {
         return reader.Error() == ErrorCode::OutOfMemory
                    ? Result<void>::Failure(ErrorCode::OutOfMemory)
@@ -469,7 +471,7 @@ Result<void> SoundGraphCompilation::ReadDelayProperties(uint32 index) noexcept {
                             "The delay node properties cannot be read");
     }
 
-    auto value = reader.Value().ReadFloat("maxDelayTime", SoundDelayProperties{}.maxDelayTime);
+    auto value = reader.Value().ReadFloat("maxDelayTime", Properties{}.maxDelayTime);
     if (!value) {
         return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
                       "The delay node properties cannot be read");
@@ -836,7 +838,15 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
         }
 
         if (node.document->properties == SoundDocumentProperties::Delay) {
-            if (auto read = ReadDelayProperties(index); !read) {
+            if (auto read = ReadMaxDelayProperties<SoundDelayProperties>(index); !read) {
+                return read;
+            }
+        } else if (node.document->properties == SoundDocumentProperties::StereoDelay) {
+            if (auto read = ReadMaxDelayProperties<SoundStereoDelayProperties>(index); !read) {
+                return read;
+            }
+        } else if (node.document->properties == SoundDocumentProperties::GrainDelay) {
+            if (auto read = ReadMaxDelayProperties<SoundGrainDelayProperties>(index); !read) {
                 return read;
             }
         } else if (node.document->properties == SoundDocumentProperties::ArrayRandom) {

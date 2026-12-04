@@ -130,6 +130,13 @@ constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType
     return result;
 }
 
+// 속성 struct가 있는 Runtime 종류다(3.57.40절 — Stereo Delay·Grain Delay 최대 지연).
+constexpr SoundDocumentNodeType WithProperties(SoundDocumentNodeType type,
+                                               SoundDocumentProperties properties) noexcept {
+    type.properties = properties;
+    return type;
+}
+
 // 자동 변환 14쌍이다(UE TAutoConverterNode — bool·int32·float와 Time 사이, Float ↔ Audio).
 constexpr SoundDocumentNodeType ConvertTypes[] = {
     ConvertType("Sound.Convert.FloatToInt", SoundPinType::Float, SoundPinType::Int, "Float To Int"),
@@ -957,6 +964,14 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "Stereo 4-Band Splitter", CategoryFilters),
     RuntimeType("Sound.BandSplitter.Stereo.5", "Sound.BandSplitter", DocumentSettings(5, 2),
                 "Stereo 5-Band Splitter", CategoryFilters),
+    // f6c1 지연·변조 효과(3.57.40절)
+    WithProperties(RuntimeType("Sound.StereoDelay", "Sound.StereoDelay", NoSettings, "Stereo Delay",
+                               CategoryDelays),
+                   SoundDocumentProperties::StereoDelay),
+    RuntimeType("Sound.Flanger", "Sound.Flanger", NoSettings, "Flanger", CategoryFilters),
+    RuntimeType("Sound.Bitcrusher", "Sound.Bitcrusher", NoSettings, "Bitcrusher", CategoryFilters),
+    RuntimeType("Sound.RingMod", "Sound.RingMod", NoSettings, "Ring Modulator", CategoryFilters),
+    RuntimeType("Sound.WaveShaper", "Sound.WaveShaper", NoSettings, "WaveShaper", CategoryFilters),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],
