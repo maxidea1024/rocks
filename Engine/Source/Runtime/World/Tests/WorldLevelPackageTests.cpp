@@ -258,6 +258,7 @@ TEST(LevelPackage_MembershipClassifiesLevelObjects) {
 
 TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     PackageFixture fixture(WorldKind::Editor);
+    Array<LevelDiagnostic> stripFound(fixture.allocator);
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
@@ -272,14 +273,14 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     REQUIRE(keep && editorOnly && keepToo);
 
     // 편입한 Level은 고치지 않는다.
-    auto adopted = StripEditorOnlyLevelObjects(world.Objects(), world.Access(), level);
+    auto adopted = StripEditorOnlyLevelObjects(world.Objects(), world.Access(), level, stripFound);
     CHECK(!adopted && adopted.Error() == ErrorCode::InvalidArgument);
 
     ObjectRegistry scratch(fixture.allocator, fixture.types, {0x4c505354ull, 1});
     const ObjectAccessContext access = scratch.OwnerAccess();
     auto root = ReloadDetached(fixture, scratch, level);
     REQUIRE(root);
-    auto stripped = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle());
+    auto stripped = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle(), stripFound);
     REQUIRE(stripped);
     CHECK(stripped.Value().removedActors == 1);
     CHECK(stripped.Value().removedComponents == 1);
@@ -310,11 +311,11 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     }
 
     // 다시 해도 뺄 것이 없다.
-    auto again = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle());
+    auto again = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle(), stripFound);
     REQUIRE(again);
     CHECK(again.Value().removedActors == 0);
     CHECK(again.Value().removedComponents == 0);
-    auto notLevel = StripEditorOnlyLevelObjects(scratch, access, actors[0]);
+    auto notLevel = StripEditorOnlyLevelObjects(scratch, access, actors[0], stripFound);
     CHECK(!notLevel && notLevel.Error() == ErrorCode::TypeMismatch);
 
     // 뺀 사본을 다시 인코딩하면 EditorOnly 객체가 본문에 없다(Include 발견이 찾지 않는다).
@@ -339,6 +340,7 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
 
 TEST(LevelPackage_StripRejectsEditorOnlyRootWithoutChanges) {
     PackageFixture fixture(WorldKind::Editor);
+    Array<LevelDiagnostic> stripFound(fixture.allocator);
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
@@ -356,8 +358,10 @@ TEST(LevelPackage_StripRejectsEditorOnlyRootWithoutChanges) {
     const ObjectAccessContext access = scratch.OwnerAccess();
     auto root = ReloadDetached(fixture, scratch, world.PersistentLevel());
     REQUIRE(root);
-    auto stripped = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle());
+    auto stripped = StripEditorOnlyLevelObjects(scratch, access, root.Value().Handle(), stripFound);
     CHECK(!stripped && stripped.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(stripFound.Size() == 1);
+    CHECK(stripFound[0].code == LevelDiagnosticCode::EditorOnlyRoot);
 
     // root 판정은 배열을 바꾸기 전이라 Component 둘이 그대로다.
     ObjectAccessScope scope(access);
@@ -490,6 +494,7 @@ TEST(LevelPackage_SaveChecksPassCleanLevel) {
 // 본문 로드는 보지 않는다. Strip도 같은 위반으로 거부한다.
 TEST(LevelPackage_SaveChecksReportEditorOnlyRules) {
     PackageFixture fixture(WorldKind::Editor);
+    Array<LevelDiagnostic> stripFound(fixture.allocator);
     REQUIRE(fixture.registered && fixture.world);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
@@ -540,8 +545,11 @@ TEST(LevelPackage_SaveChecksReportEditorOnlyRules) {
     const ObjectAccessContext access = scratch.OwnerAccess();
     auto copy = ReloadDetached(fixture, scratch, level);
     REQUIRE(copy);
-    auto stripped = StripEditorOnlyLevelObjects(scratch, access, copy.Value().Handle());
+    auto stripped = StripEditorOnlyLevelObjects(scratch, access, copy.Value().Handle(), stripFound);
     CHECK(!stripped && stripped.Error() == ErrorCode::InvalidArgument);
+    REQUIRE(stripFound.Size() == 1);
+    CHECK(stripFound[0].code == LevelDiagnosticCode::EditorOnlyStrongReference);
+    stripFound.Clear();
 
     // 참조를 비우면 통과하고 Strip이 EditorOnly Component를 뺀다.
     REQUIRE(SetProbeStrong(world, probe.Value(), ObjectHandle{}));
@@ -552,7 +560,7 @@ TEST(LevelPackage_SaveChecksReportEditorOnlyRules) {
     auto clean = ReloadDetached(fixture, scratchAgain, level);
     REQUIRE(clean);
     auto strippedAgain =
-        StripEditorOnlyLevelObjects(scratchAgain, againAccess, clean.Value().Handle());
+        StripEditorOnlyLevelObjects(scratchAgain, againAccess, clean.Value().Handle(), stripFound);
     REQUIRE(strippedAgain);
     CHECK(strippedAgain.Value().removedComponents == 2);
     REQUIRE(world.Shutdown());

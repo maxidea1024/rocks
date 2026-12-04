@@ -62,7 +62,7 @@ Result<void> PointLightComponent::SetUseInverseSquaredFalloff(bool use) noexcept
         ClampIntensityForUnits();
     }
 
-    MarkRenderStateDirtyIfPresent();
+    MarkLightDataChanged();
     return Result<void>::Success();
 }
 

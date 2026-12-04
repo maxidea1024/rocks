@@ -186,6 +186,11 @@ public:
     // 프로그램이 쥘 clip 상수를 더한다(번호). null pcm은 InvalidArgument다.
     Result<uint32> AddClip(SharedPtr<const SoundPcm> pcm) noexcept;
 
+    // PCM 없는 clip 칸을 더한다(번호 — 직렬화 전용, 3.57.18절). 쿠킹·편집 도구가 에셋 clip 표
+    // 번호만 적은 프로그램을 쓸 때 쓴다. 이런 칸이 있는 프로그램은 인스턴스를 만들 수 없다(byte로
+    // 쓴 뒤 ReadSoundGraphProgram에 PCM을 준다).
+    Result<uint32> AddClipSlot() noexcept;
+
     // 출력 형식과 채널 연결, OnFinished 연결이다.
     Result<void> SetOutputFormat(audio::ChannelLayout format) noexcept;
     Result<void> ConnectOutput(uint32 channel, uint32 fromNode, uint32 fromPin) noexcept;

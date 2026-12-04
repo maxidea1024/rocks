@@ -183,20 +183,23 @@ TEST(SoundGraphTools_CompileMatchesBuilderProgram) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
     const SharedPtr<const SoundPcm> clip = RampClip(env.allocator);
-    TestClipResolver clips(ClipAssetId, clip);
+    const Guid clips[] = {ClipAssetId};
     SoundDocument document(env);
     (void)BuildPlayerDocument(document);
     REQUIRE(document.ready);
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
-    auto compiled = document.Compile(diagnostics, &clips);
+    auto compiled = document.Compile(diagnostics, Span<const Guid>(clips));
     REQUIRE(compiled);
     CHECK(diagnostics.items.IsEmpty());
-    CHECK(clips.calls == 1);
+    // 컴파일 결과는 PCM 없는 clip 칸이라 바로 실행할 수 없다(byte → PCM으로 읽는다).
+    CHECK(compiled.Value()->Clips().Size() == 1);
+    CHECK(SoundGraphInstance::TryCreate(compiled.Value(), SoundNodeEnvironment{}, env.allocator)
+              .Error() == ErrorCode::InvalidArgument);
     CHECK(compiled.Value()->FindInput("Volume") != NoSoundSlot);
-    CHECK(SameOutput(Render(compiled.Value(), env.allocator),
+    CHECK(SameOutput(Render(Runnable(*compiled.Value(), clip, env.allocator), env.allocator),
                      Render(ReferenceProgram(env.allocator, clip), env.allocator)));
 
-    auto again = document.Compile(diagnostics, &clips);
+    auto again = document.Compile(diagnostics, Span<const Guid>(clips));
     REQUIRE(again);
     Array<uint8> first(env.allocator);
     Array<uint8> second(env.allocator);
@@ -212,7 +215,7 @@ TEST(SoundGraphTools_CompileFollowsReroutes) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
     const SharedPtr<const SoundPcm> clip = RampClip(env.allocator);
-    TestClipResolver clips(ClipAssetId, clip);
+    const Guid clips[] = {ClipAssetId};
     SoundDocument document(env);
     PlayerDocument nodes = BuildPlayerDocument(document);
     // Gain → 출력 간선을 Reroute 둘로 바꾼다.
@@ -235,9 +238,9 @@ TEST(SoundGraphTools_CompileFollowsReroutes) {
     document.Connect(dangling, "Out", nodes.player, "Loop Start");
     REQUIRE(document.ready);
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
-    auto compiled = document.Compile(diagnostics, &clips);
+    auto compiled = document.Compile(diagnostics, Span<const Guid>(clips));
     REQUIRE(compiled);
-    CHECK(SameOutput(Render(compiled.Value(), env.allocator),
+    CHECK(SameOutput(Render(Runnable(*compiled.Value(), clip, env.allocator), env.allocator),
                      Render(ReferenceProgram(env.allocator, clip), env.allocator)));
 }
 
@@ -246,7 +249,7 @@ TEST(SoundGraphTools_CompileFlattensCollapsedGraphs) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
     const SharedPtr<const SoundPcm> clip = RampClip(env.allocator);
-    TestClipResolver clips(ClipAssetId, clip);
+    const Guid clips[] = {ClipAssetId};
     SoundDocument document(env);
     const Guid onPlay = document.Add("Sound.OnPlay");
     const Guid player = document.Add("Sound.ClipPlayer.Mono");
@@ -291,10 +294,10 @@ TEST(SoundGraphTools_CompileFlattensCollapsedGraphs) {
     document.Connect(collapsed, "Out0", output, "Out 0");
     REQUIRE(document.ready);
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
-    auto compiled = document.Compile(diagnostics, &clips);
+    auto compiled = document.Compile(diagnostics, Span<const Guid>(clips));
     REQUIRE(compiled);
     CHECK(diagnostics.items.IsEmpty());
-    CHECK(SameOutput(Render(compiled.Value(), env.allocator),
+    CHECK(SameOutput(Render(Runnable(*compiled.Value(), clip, env.allocator), env.allocator),
                      Render(ReferenceProgram(env.allocator, clip), env.allocator)));
 }
 
@@ -303,8 +306,7 @@ TEST(SoundGraphTools_CompileFlattensCollapsedGraphs) {
 TEST(SoundGraphTools_CompileInsertsConversionsAndPrunes) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
-    const SharedPtr<const SoundPcm> clip = RampClip(env.allocator);
-    TestClipResolver clips(ClipAssetId, clip);
+    const Guid clips[] = {ClipAssetId};
     SoundDocument document(env);
     PlayerDocument nodes = BuildPlayerDocument(document);
     const Guid steps = document.AddInput("Sound.Input.Int", "Steps", 1.0f);
@@ -319,7 +321,7 @@ TEST(SoundGraphTools_CompileInsertsConversionsAndPrunes) {
 
     REQUIRE(document.ready);
     nodegraph::GraphDiagnosticList diagnostics(env.allocator);
-    auto compiled = document.Compile(diagnostics, &clips);
+    auto compiled = document.Compile(diagnostics, Span<const Guid>(clips));
     REQUIRE(compiled);
     CHECK(HasRuntimeNode(*compiled.Value(), SoundConvertRuntimeId));
     CHECK(!HasRuntimeNode(*compiled.Value(), "Sound.Constant.Bool"));
@@ -336,12 +338,11 @@ TEST(SoundGraphTools_CompileInsertsConversionsAndPrunes) {
 TEST(SoundGraphTools_CompileReportsDocumentErrors) {
     SoundToolsEnv env;
     REQUIRE(env.ready);
-    const SharedPtr<const SoundPcm> clip = RampClip(env.allocator);
-    TestClipResolver clips(ClipAssetId, clip);
+    const Guid clips[] = {ClipAssetId};
     const auto expect = [&](SoundDocument& document, SoundGraphDiagnosticCode code,
-                            SoundGraphClipResolver* resolver) noexcept {
+                            Span<const Guid> table) noexcept {
         nodegraph::GraphDiagnosticList diagnostics(env.allocator);
-        auto compiled = document.Compile(diagnostics, resolver);
+        auto compiled = document.Compile(diagnostics, table);
         return document.ready && !compiled && compiled.Error() == ErrorCode::InvalidArgument &&
                HasDiagnostic(diagnostics, code);
     };
@@ -349,21 +350,21 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
     {
         SoundDocument document(env);
         (void)document.Add("Sound.OnPlay");
-        CHECK(expect(document, SoundGraphDiagnosticCode::MissingOutput, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::MissingOutput, Span<const Guid>(clips)));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
         (void)document.Add("Sound.Output.Stereo");
-        CHECK(expect(document, SoundGraphDiagnosticCode::DuplicateOutput, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::DuplicateOutput, Span<const Guid>(clips)));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
         (void)document.Add("Sound.NotANode");
-        CHECK(expect(document, SoundGraphDiagnosticCode::UnknownNodeType, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::UnknownNodeType, Span<const Guid>(clips)));
     }
 
     {
@@ -371,7 +372,7 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
         SoundDocument document(env);
         (void)document.Add("Sound.OnPlay");
         (void)document.Add("Sound.Output.Mono");
-        CHECK(expect(document, SoundGraphDiagnosticCode::MissingOutput, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::MissingOutput, Span<const Guid>(clips)));
     }
 
     {
@@ -389,7 +390,7 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
             }
         }
 
-        CHECK(expect(document, SoundGraphDiagnosticCode::TypeMismatch, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::TypeMismatch, Span<const Guid>(clips)));
     }
 
     {
@@ -409,28 +410,30 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
             }
         }
 
-        CHECK(expect(document, SoundGraphDiagnosticCode::Cycle, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::Cycle, Span<const Guid>(clips)));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
         (void)document.AddInput("Sound.Input.Float", "Volume", 1.0f);
-        CHECK(expect(document, SoundGraphDiagnosticCode::DuplicateInputName, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::DuplicateInputName,
+                     Span<const Guid>(clips)));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
         (void)document.AddInput("Sound.Input.Bool", "OnPlay", 0.0f);
-        CHECK(expect(document, SoundGraphDiagnosticCode::ReservedInputName, &clips));
+        CHECK(
+            expect(document, SoundGraphDiagnosticCode::ReservedInputName, Span<const Guid>(clips)));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
         (void)document.AddInput("Sound.Input.Trigger", "", 0.0f);
-        CHECK(expect(document, SoundGraphDiagnosticCode::EmptyInputName, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::EmptyInputName, Span<const Guid>(clips)));
     }
 
     {
@@ -441,7 +444,7 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
             document.AddTo(SoundMainGraphId, "Sound.Gain", Array<uint8>(env.allocator), 2);
         (void)newer;
         nodegraph::GraphDiagnosticList diagnostics(env.allocator);
-        auto compiled = document.Compile(diagnostics, &clips);
+        auto compiled = document.Compile(diagnostics, Span<const Guid>(clips));
         CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument &&
               !diagnostics.items.IsEmpty());
     }
@@ -456,20 +459,21 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
         retained.lastType = static_cast<uint32>(SoundPinType::Float);
         REQUIRE(document.Find(nodes.gain)->retainedPins.TryPushBack(Move(retained)));
         document.Connect(nodes.volume, "Value", nodes.gain, "Old");
-        CHECK(expect(document, SoundGraphDiagnosticCode::RetainedPinConnected, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::RetainedPinConnected,
+                     Span<const Guid>(clips)));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
-        CHECK(expect(document, SoundGraphDiagnosticCode::UnresolvedClip, nullptr));
+        CHECK(expect(document, SoundGraphDiagnosticCode::UnresolvedClip, Span<const Guid>{}));
     }
 
     {
         SoundDocument document(env);
         (void)BuildPlayerDocument(document);
         document.document.domain = env.Intern("Material");
-        CHECK(expect(document, SoundGraphDiagnosticCode::WrongDomain, &clips));
+        CHECK(expect(document, SoundGraphDiagnosticCode::WrongDomain, Span<const Guid>(clips)));
     }
 }
 

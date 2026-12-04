@@ -1,8 +1,8 @@
 #pragma once
 
-#include <AudioAssets/SoundPcm.h>
 #include <Base/Guid.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
@@ -23,22 +23,12 @@
 //
 // 사용 예:
 //   GraphDiagnosticList diagnostics(allocator);
-//   const SoundGraphCompileInput input{document, registry, catalog, names, &clips, assetId};
+//   const SoundGraphCompileInput input{document, registry, catalog, names, clipIds, assetId};
 //   auto program = CompileSoundGraph(input, allocator, diagnostics);
 //   if (!program && program.Error() == ErrorCode::InvalidArgument) {
 //       // diagnostics.items에 위치·코드가 있다
 //   }
 namespace rocks::soundgraph {
-
-// 문서의 Clip 값(SoundClip 에셋 id)을 PCM 스냅숏으로 바꾼다. 쿠킹은 의존 에셋에서, 에디터는 로드된
-// 에셋에서 준다.
-class SoundGraphClipResolver {
-public:
-    virtual ~SoundGraphClipResolver() noexcept = default;
-
-    // asset(0 아님)의 PCM이다. 실패는 진단 UnresolvedClip이 된다(null도 실패로 본다).
-    virtual Result<SharedPtr<const SoundPcm>> ResolveClip(Guid asset) noexcept = 0;
-};
 
 // 컴파일 입력이다. 모두 컴파일 동안 살아 있어야 한다.
 struct SoundGraphCompileInput {
@@ -48,8 +38,10 @@ struct SoundGraphCompileInput {
     const SoundGraphCatalog& catalog;
     // 문서 Name의 pool이다(registry와 같은 pool).
     NamePool& names;
-    // Clip 값이 있는 문서에 필요하다(nullptr이면 그 값은 UnresolvedClip).
-    SoundGraphClipResolver* clips = nullptr;
+    // 프로그램 clip 표다(에셋 `clips`의 SoundClip 에셋 id, 그 순서 — 3.57.18절). 프로그램은 이
+    // 순서의 PCM 없는 칸(AddClipSlot)을 갖고, 문서 Clip 값은 이 안 번호가 된다(없으면 진단
+    // UnresolvedClip). 실행은 byte로 쓴 뒤 같은 순서의 PCM으로 읽는다(ReadSoundGraphProgram).
+    Span<const Guid> clips;
     // 진단의 자산 id다.
     Guid asset;
 };

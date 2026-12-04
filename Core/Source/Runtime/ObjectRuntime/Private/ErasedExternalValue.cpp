@@ -3,6 +3,7 @@
 #include <Object/FieldValueParse.h>
 #include <Object/FieldValueWire.h>
 #include <Object/PathCursor.h>
+#include <Object/StructFieldCodec.h>
 
 // 형식 지움 단일 값 상자(Docs/Design/ExternalFieldStorage.ko.md XF-D15)다: 상자는 FieldValue이고,
 // C++ 형식 없이 런타임 TypeId로만 아는 단일 값(enum과 그 Optional)을 객체 밖 필드로 주고받는다.
@@ -195,7 +196,87 @@ Result<void> EnterErased(PathCursor& cursor, void* value, bool optional) noexcep
     }
 }
 
+// 지금 위치 프레임의 struct view가 상자 native 키와 같은지다(MatchesStructView와 같은 규칙).
+bool FrameStructMatches(const FieldCodecContext& context, const void* nativeType) noexcept {
+    const FieldCodecFrame* frame = context.Current();
+    return frame && !frame->structure.IsEmpty() &&
+           frame->structure.StructOps().nativeType == nativeType;
+}
+
+Result<uint32> EncodeStruct(const RuntimeExternalFieldOps& self, const void* box,
+                            ArchiveWriter& out, FieldEncodeContext& context) noexcept {
+    if (!FrameStructMatches(context, self.slot->value->nativeType)) {
+        return Result<uint32>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return EncodeStructRecord(context.Current()->structure, box, out, context);
+}
+
+Result<void> DecodeStruct(const RuntimeExternalFieldOps& self, ConstructionContext* construction,
+                          ObjectHandle owner, void* box, const FieldView& field,
+                          FieldDecodeContext& context) noexcept {
+    if (!FrameStructMatches(context, self.slot->value->nativeType)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return DecodeStructField(context.Current()->structure, construction, owner, box, field,
+                             context);
+}
+
 } // namespace
+
+void StructValueOps(const TypeLease& structType, RuntimeValueOps& out) noexcept {
+    const RuntimeStructOps& ops = structType.Struct().StructOps();
+    out = RuntimeValueOps{};
+    out.size = ops.size;
+    out.alignment = ops.alignment;
+    out.nativeType = ops.nativeType;
+    out.construct = ops.construct;
+    out.destroy = ops.destroy;
+    out.copy = ops.copy;
+    out.swap = ops.swap;
+    out.validateTree = ops.validateTree;
+}
+
+RuntimeExternalFieldOps MakeErasedStructExternalFieldOps(const RuntimeParameterOps& slot) noexcept {
+    RuntimeExternalFieldOps ops;
+    ops.slot = &slot;
+    ops.enter = &PathEnterErasedStruct;
+    ops.encodeValue = &EncodeStruct;
+    ops.decodeValue = &DecodeStruct;
+    return ops;
+}
+
+Result<void> PathEnterErasedStruct(PathCursor& cursor, void* value) noexcept {
+    if (auto checked = cursor.CheckTarget(ValueKind::Struct); !checked) {
+        return checked;
+    }
+
+    const void* native = cursor.TargetStructNative();
+    if (cursor.IsLast()) {
+        const PathOperation operation = cursor.Operation();
+        if (operation != PathOperation::Detach && operation != PathOperation::Attach) {
+            return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
+        }
+
+        // 분리 상자 루트에서 같은 필드를 통째로 다시 분리·부착한다(상자의 값 연산 — 고정 형식의
+        // PathDetachedMember와 같은 모양).
+        const RuntimeValueOps* ops = cursor.RootBoxValueOps();
+        if (ops == nullptr || ops->nativeType != native || !ops->copy || !ops->swap) {
+            return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
+        }
+
+        return operation == PathOperation::Detach
+                   ? cursor.DetachValue(*ops, value, &PathEnterErasedStruct)
+                   : cursor.AttachValue(*ops, value);
+    }
+
+    if (auto checked = cursor.CheckStruct(native); !checked) {
+        return checked;
+    }
+
+    return cursor.Descend(value);
+}
 
 const void* ErasedValueNativeType() noexcept {
     return &ErasedKey;

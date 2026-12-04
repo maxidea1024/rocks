@@ -173,35 +173,26 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId 
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
-            // 쿠킹 검증(06-World 6.4절): Strip 전에 돌려 위반을 에셋 진단으로 낸다(Strip도 다시
-            // 돌려 거부한다).
+            // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
+            // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
             Array<LevelDiagnostic> found(allocator);
-            Result<void> checked =
-                root ? ValidateLevelForSave(temporary, registry.Types(), access,
-                                            root.Value().Handle(), LevelCheckPoint::Cook, found)
-                     : Result<void>::Failure(root.Error());
             Result<LevelStripResult> stripped =
-                checked ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle())
-                        : Result<LevelStripResult>::Failure(checked.Error());
+                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
+                     : Result<LevelStripResult>::Failure(root.Error());
             if (!root) {
                 error = root.Error();
-            } else if (!checked) {
-                if (checked.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
+            } else if (!stripped) {
+                if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
                     LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
                     code = LevelDiagnosticAssetCode(found[0].code);
                     violations = found.Size();
                 } else {
-                    Log::Error(LogLevelCook, "Level {Level} cook check failed: {Error}",
-                               asset.value, ErrorCodeName(checked.Error()));
+                    Log::Error(LogLevelCook,
+                               "Level {Level} could not be checked and stripped for cooking: "
+                               "{Error}",
+                               asset.value, ErrorCodeName(stripped.Error()));
                 }
 
-                error = checked.Error();
-            } else if (!stripped) {
-                // EditorOnly root Component 등(저장 검증이 먼저 막는다 — 6.4절).
-                Log::Error(LogLevelCook,
-                           "Level body could not drop its editor-only objects ({Error}); an "
-                           "editor-only component may be the root of a game actor",
-                           ErrorCodeName(stripped.Error()));
                 error = stripped.Error();
             } else {
                 if (stripped.Value().removedActors != 0 ||

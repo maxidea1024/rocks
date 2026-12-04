@@ -14,6 +14,7 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <Platform/Fatal.h>
 #include <SoundGraph/SoundGraphModuleTypes.h>
+#include <SoundGraph/SoundGraphProgramFormat.h>
 #include <SoundGraph/SoundGraphRecords.generated.h>
 #include <SoundGraph/SoundGraphRecords.h>
 #include <SoundGraphTools/SoundGraphCatalog.h>
@@ -84,29 +85,6 @@ struct SoundToolsEnv {
     nodegraph::NodeTypeRegistry registry;
     SoundGraphCatalog catalog;
     bool ready = false;
-};
-
-// 시험 clip 표다(에셋 id → PCM).
-class TestClipResolver final : public SoundGraphClipResolver {
-public:
-    TestClipResolver(Guid asset, SharedPtr<const SoundPcm> pcm) noexcept
-        : asset_(asset), pcm_(Move(pcm)) {
-    }
-
-    Result<SharedPtr<const SoundPcm>> ResolveClip(Guid asset) noexcept override {
-        ++calls;
-        if (!(asset == asset_)) {
-            return Result<SharedPtr<const SoundPcm>>::Failure(ErrorCode::NotFound);
-        }
-
-        return Result<SharedPtr<const SoundPcm>>::Success(pcm_);
-    }
-
-    uint32 calls = 0;
-
-private:
-    Guid asset_;
-    SharedPtr<const SoundPcm> pcm_;
 };
 
 // 0, step, 2·step, … 인 mono clip이다.
@@ -211,7 +189,7 @@ struct SoundDocument {
 
     // 정규 순서로 맞추고 컴파일한다.
     Result<SharedPtr<const SoundGraphProgram>> Compile(nodegraph::GraphDiagnosticList& diagnostics,
-                                                       SoundGraphClipResolver* clips) noexcept {
+                                                       Span<const Guid> clips) noexcept {
         if (!nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)) {
             platform::Fatal("Sound graph tools test document was not canonicalized");
         }
@@ -226,6 +204,23 @@ struct SoundDocument {
     uint64 nextId = 0;
     bool ready = false;
 };
+
+// 컴파일 결과(PCM 없는 clip 칸)를 byte로 쓰고 clip PCM 하나로 읽은 실행 프로그램이다.
+inline SharedPtr<const SoundGraphProgram> Runnable(const SoundGraphProgram& program,
+                                                   const SharedPtr<const SoundPcm>& clip,
+                                                   Allocator& allocator) noexcept {
+    Array<uint8> bytes(allocator);
+    const SharedPtr<const SoundPcm> clips[] = {clip};
+    auto read = WriteSoundGraphProgram(program, bytes)
+                    ? ReadSoundGraphProgram(bytes.View(),
+                                            Span<const SharedPtr<const SoundPcm>>(clips), allocator)
+                    : Result<SharedPtr<const SoundGraphProgram>>::Failure(ErrorCode::OutOfMemory);
+    if (!read) {
+        platform::Fatal("Sound graph tools test program was not read back");
+    }
+
+    return read.Value();
+}
 
 // 진단 목록에 code가 있는가.
 inline bool HasDiagnostic(const nodegraph::GraphDiagnosticList& diagnostics,
