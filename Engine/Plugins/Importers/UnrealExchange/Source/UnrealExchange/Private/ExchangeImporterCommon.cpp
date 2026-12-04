@@ -345,4 +345,21 @@ Result<void> ValidateMaterialGraphSchema(AssetImportContext& context,
                   : Result<void>::Success();
 }
 
+Result<void> FailTranslation(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
+                             uint64 detail) noexcept {
+    return code == AssetDiagnosticCode::None ? Result<void>::Failure(error)
+                                             : context.Fail(code, error, detail);
+}
+
+Result<void> ForwardSettingWarnings(AssetImportContext& context,
+                                    Span<const ExchangeSettingWarning> warnings) noexcept {
+    for (const ExchangeSettingWarning& warning : warnings) {
+        if (auto warned = context.Warn(warning.code, warning.detail); !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::exchange_detail

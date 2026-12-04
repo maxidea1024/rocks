@@ -16,9 +16,6 @@ namespace rocks {
 
 namespace unreal_material_function_import {
 
-using namespace exchange_detail;
-using Kind = ExchangeSettingKind;
-
 // 임포터 id·버전이다(UX4b1b3a 4).
 constexpr Guid ImporterId{0x3b8e5f21c7a04d96ull, 0x8e2d41f06c9a7b35ull};
 constexpr uint32 ImporterVersion = 1;
@@ -30,49 +27,42 @@ constexpr StringView GeneralUsage = "Default";
 
 // UE EMaterialFunctionUsage → MaterialFunctionUsage.
 constexpr ExchangeSettingRow UsageValues[] = {
-    EnumValue(GeneralUsage, "General"),
-    EnumValue("MaterialLayer", "Layer"),
-    EnumValue("MaterialLayerBlend", "LayerBlend"),
+    exchange_detail::EnumValue(GeneralUsage, "General"),
+    exchange_detail::EnumValue("MaterialLayer", "Layer"),
+    exchange_detail::EnumValue("MaterialLayerBlend", "LayerBlend"),
 };
+
+// 값 이름 대응 표를 쓰는 enum 행이다.
+template <usize Count>
+constexpr ExchangeSettingRow EnumMapRow(StringView key, const ExchangeSettingRow (&values)[Count],
+                                        StringView rocksKey) noexcept {
+    return ExchangeSettingRow{key,     ExchangeSettingKind::EnumMap, 0, values, Count, StringView(),
+                              rocksKey};
+}
+
+// 버리는 행이다.
+constexpr ExchangeSettingRow IgnoreRow(StringView key) noexcept {
+    return exchange_detail::Row(key, ExchangeSettingKind::Ignore);
+}
 
 // 설정 행 표다(UX4b1b3a 4).
 constexpr ExchangeSettingRow FunctionRows[] = {
-    ExchangeSettingRow{UsageKey, Kind::EnumMap, 0, UsageValues, 3, StringView(), "usage"},
-    Row("Description"),
-    Row("UserExposedCaption"),
-    Row("bExposeToLibrary"),
-    Renamed("LibraryCategoriesText", "libraryCategories"),
+    EnumMapRow(UsageKey, UsageValues, "usage"),
+    exchange_detail::Row("Description"),
+    exchange_detail::Row("UserExposedCaption"),
+    exchange_detail::Row("bExposeToLibrary"),
+    exchange_detail::Renamed("LibraryCategoriesText", "libraryCategories"),
     // 파생·편집기 값이다.
-    Row("StateId", Kind::Ignore),
-    Row("EditorOnlyData", Kind::Ignore),
-    Row("ThumbnailInfo", Kind::Ignore),
-    Row("PreviewBlendMode", Kind::Ignore),
-    Row("PreviewMaterialDomain", Kind::Ignore),
-    Row("CombinedInputTypes", Kind::Ignore),
-    Row("CombinedOutputTypes", Kind::Ignore),
-    Row("DependentFunctionExpressionCandidates", Kind::Ignore),
-    Row("bEnableNewHLSLGenerator", Kind::Ignore),
+    IgnoreRow("StateId"),
+    IgnoreRow("EditorOnlyData"),
+    IgnoreRow("ThumbnailInfo"),
+    IgnoreRow("PreviewBlendMode"),
+    IgnoreRow("PreviewMaterialDomain"),
+    IgnoreRow("CombinedInputTypes"),
+    IgnoreRow("CombinedOutputTypes"),
+    IgnoreRow("DependentFunctionExpressionCandidates"),
+    IgnoreRow("bEnableNewHLSLGenerator"),
 };
-
-static_assert(sizeof(UsageValues) / sizeof(UsageValues[0]) == 3,
-              "usage value table must match its row count");
-
-Result<void> Fail(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
-                  uint64 detail) noexcept {
-    return code == AssetDiagnosticCode::None ? Result<void>::Failure(error)
-                                             : context.Fail(code, error, detail);
-}
-
-Result<void> ForwardWarnings(AssetImportContext& context,
-                             Span<const ExchangeSettingWarning> warnings) noexcept {
-    for (const ExchangeSettingWarning& warning : warnings) {
-        if (auto warned = context.Warn(warning.code, warning.detail); !warned) {
-            return warned;
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 } // namespace unreal_material_function_import
 
@@ -100,14 +90,15 @@ Result<void> UnrealMaterialFunctionImporter::Import(AssetImportContext& context)
     // 1–3. 문서·클래스·옵션 objectPath.
     ExchangeAsset asset(allocator);
     const UnrealExchangeImportOptions* options = nullptr;
-    if (auto read = ReadImportDocument(context, ExchangeClass::MaterialFunction, asset, options);
+    if (auto read = exchange_detail::ReadImportDocument(context, ExchangeClass::MaterialFunction,
+                                                        asset, options);
         !read) {
         return read;
     }
 
     // 4·5. blob 원본(함수 문서는 blob을 쓰지 않지만 같은 검사를 한다).
     Array<Span<const uint8>> blobs(allocator);
-    if (auto collected = CollectImportBlobs(context, asset, blobs); !collected) {
+    if (auto collected = exchange_detail::CollectImportBlobs(context, asset, blobs); !collected) {
         return collected;
     }
 
@@ -140,11 +131,13 @@ Result<void> UnrealMaterialFunctionImporter::Import(AssetImportContext& context)
     if (auto translated =
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {
-        (void)ForwardWarnings(context, warnings.View());
-        return Fail(context, failure.code, translated.Error(), failure.detail);
+        (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+        return exchange_detail::FailTranslation(context, failure.code, translated.Error(),
+                                                failure.detail);
     }
 
-    if (auto forwarded = ForwardWarnings(context, warnings.View()); !forwarded) {
+    if (auto forwarded = exchange_detail::ForwardSettingWarnings(context, warnings.View());
+        !forwarded) {
         return forwarded;
     }
 
@@ -153,9 +146,9 @@ Result<void> UnrealMaterialFunctionImporter::Import(AssetImportContext& context)
         return Result<void>::Failure(output.Error());
     }
 
-    if (auto applied = ApplyExchangeSettings(context, asset, *options,
-                                             Span<const ExchangeSettingRow>(FunctionRows),
-                                             output.Value(), allocator);
+    if (auto applied = exchange_detail::ApplyExchangeSettings(
+            context, asset, *options, Span<const ExchangeSettingRow>(FunctionRows), output.Value(),
+            allocator);
         !applied) {
         return applied;
     }
@@ -175,14 +168,14 @@ Result<void> UnrealMaterialFunctionImporter::Import(AssetImportContext& context)
         MaterialFunction& function = *pointer.Value();
         function.graph = rocks::Move(document);
         function.layout = rocks::Move(layout);
-        if (auto validated =
-                ValidateMaterialGraphSchema(context, catalog.Registry(), function.graph);
+        if (auto validated = exchange_detail::ValidateMaterialGraphSchema(
+                context, catalog.Registry(), function.graph);
             !validated) {
             return validated;
         }
     }
 
-    return AddExchangeTags(context, *options);
+    return exchange_detail::AddExchangeTags(context, *options);
 }
 
 } // namespace rocks

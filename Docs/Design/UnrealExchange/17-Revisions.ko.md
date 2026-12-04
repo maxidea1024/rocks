@@ -48,3 +48,4 @@
 - 개정 46(2026-12-04): UX5b2 착수 세부(8.8절 9번) — 속성 집합 FrontMaterial의 SetAttributes 삽입, 접미·번호 핀 별칭, `bUseSSSDiffusion` 규칙, 한도 셈(parameter blending·분기 최대·함수 호출은 UX4b1b3), 새 경고 코드 `SubstrateLimitExceeded`.
 - 개정 47(2026-12-04): MaterialSystem MS6 완료로 UX4b1b3을 UX4b1b3a(함수 호출·컬렉션 노드, 함수 그래프, 함수·컬렉션 임포터 — 지금)와 UX4b1b3b(다른 에셋을 읽는 몫)로 나누고 UX4b1b3a 착수 세부를 정했다(8.7절 14번). 함수 호출 입력 이름의 약자 괄호 규칙, 번호 핀 맞추기, 함수 `shared`, 컬렉션 상한. rocks-55 알림(MaterialSystem 개정 76)의 레이어 임포트 규칙을 11번에 적었다.
 - 개정 48(2026-12-04): 정적 메시 충돌 상자의 0 이상 2e-4 cm 미만 크기를 2e-4 cm로 올린다(5.5절 9번 — UE 실행 반폭 하한 `UE_KINDA_SMALL_NUMBER`, 엔진 Plane의 두께 0 상자). 렌더 TestContent의 SM_Cube·SM_Plane 임포트에서 드러났다.
+- 개정 49(2026-12-04): UX4b1b3a 리뷰 반영 — 함수 호출 입력 위쪽의 번역 못 한 노드는 구조 도달로 닿음(판정 번역이 호출 입력을 보지 않는다), 참조 칸 형식 오류는 `CorruptBundle`, 참조 없는 호출은 모양 검사 생략, 컬렉션 파라미터 원소 검사, 모르는 키 detail, `InputType` 접두 규칙. 추출기가 함수 덤프 전에 `UpdateFromFunctionResource`를 부른다(8.6절 12번).
