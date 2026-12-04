@@ -58,8 +58,10 @@ internal static partial class RemoteImageTests
                     Verify.That(initial.Count == 4 && visible.Count >= 4, "visible images did not bypass blocked transfers");
                     complete = true;
                 }
+
                 return new("200 OK", "image/png", RgbaPng, Fresh);
             }
+
             Verify.That(path.StartsWith("/sample/", StringComparison.Ordinal), "unexpected priority request " + path);
             int index = int.Parse(path.AsSpan("/sample/".Length), NumberStyles.None, CultureInfo.InvariantCulture);
             lock (sync)
@@ -72,12 +74,14 @@ internal static partial class RemoteImageTests
                         firstWave.TrySetResult();
                     }
                 }
+
                 if (index >= GallerySampleCount - 8)
                 {
                     Verify.That(initial.Count == 4, "last viewport was requested before the initial viewport");
                     visible.Add(index);
                 }
             }
+
             if (index == 64)
             {
                 await firstWave.Task.WaitAsync(TimeSpan.FromSeconds(10), stop);
@@ -87,6 +91,7 @@ internal static partial class RemoteImageTests
                 // 먼저 들어온 느린 응답은 끝내지 않는다. 새 화면의 요청이 도착하는지로 선점을 확인한다.
                 await Task.Delay(Timeout.InfiniteTimeSpan, stop);
             }
+
             return new("200 OK", "image/png", RgbaPng, Fresh);
         }
     }

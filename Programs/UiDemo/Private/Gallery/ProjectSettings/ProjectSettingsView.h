@@ -77,7 +77,9 @@ private:
     SharedPtr<TextLabel> mapOverrideCount_;
     SharedPtr<Button> mapOverrideAdd_;
     SharedPtr<Button> mapOverrideRemove_;
-    SharedPtr<EditableTextBox> mapOverrideFields_[3];
+    // Editor Template Map Overrides 견본 배열이 보이는 원소 수의 상한이다.
+    static constexpr usize MapOverrideCapacity = 3;
+    SharedPtr<EditableTextBox> mapOverrideFields_[MapOverrideCapacity];
     usize mapOverrideSize_ = 0;
     Array<FieldRow> fields_;
     Array<Group> groups_;

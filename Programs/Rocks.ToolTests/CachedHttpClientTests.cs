@@ -17,6 +17,7 @@ internal static class CachedHttpClientTests
         {
             return;
         }
+
         suite.Add("Native.HttpCache.NegotiatedRepresentations", () => RunAsync(options, environment, executable));
         suite.Add("Native.HttpCache.StarvedPolicyQueue", () => StarvedPolicyQueueAsync(options, environment, executable));
     }
@@ -47,6 +48,7 @@ internal static class CachedHttpClientTests
             await stop.CancelAsync();
             await serving;
         }
+
         Verify.Equal(4, received, "primary GET and FIFO barrier for each scenario");
     }
 
@@ -72,6 +74,7 @@ internal static class CachedHttpClientTests
             await stop.CancelAsync();
             await serving;
         }
+
         string[] keys = ["application/json|ko", "application/json|en", "application/octet-stream|ko",
                          "Authorization", "Cookie", "X-Profile"];
         foreach (string key in keys)

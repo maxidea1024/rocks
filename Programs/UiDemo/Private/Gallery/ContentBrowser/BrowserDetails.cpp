@@ -1,9 +1,13 @@
 #include "BrowserDetails.h"
+
 #include "../SampleNames.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
@@ -19,8 +23,28 @@ namespace rocks::ui::gallery {
 
 namespace {
 
+constexpr LogCategory LogDetails{"UiDemo.BrowserDetails"};
 constexpr float DetailsNameColumnFraction = 0.46f;
 constexpr float DetailsGridThickness = 1.0f;
+// 속성 줄 안 작은 아이콘(되돌리기·배열 펼침·추가·비우기)의 크기다.
+constexpr Vec2 DetailsIconSize{12, 12};
+// 견본 색 속성의 처음 값이다.
+constexpr LinearColor SampleColorValue{0.32f, 0.55f, 0.8f, 1.0f};
+
+// 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
+void WarnDetails(const Result<void>& result, StringView action) noexcept {
+    if (!result) {
+        Log::Warning(LogDetails, "The details panel could not {Action}: {Error}", action,
+                     ErrorCodeName(result.Error()));
+    }
+}
+
+// 배열 머리의 펼침 화살표를 펼침(아래)·접힘(오른쪽) 모양으로 둔다(UE SDetailExpanderArrow —
+// TreeArrow caret).
+Result<void> SetArrayArrow(Frame& arrow, bool expanded) noexcept {
+    return arrow.SetStyleBrush(StyleBrush::Svg(expanded ? icons::CaretDown : icons::CaretRight,
+                                               DetailsIconSize, ThemeSlot::Foreground));
+}
 
 // 언리얼 DetailsView.GridLine과 같은 테마 색으로 행과 이름/값 열을 구분한다.
 Result<SharedPtr<Element>> MakePropertyRow(Allocator& allocator, const SharedPtr<Element>& name,
@@ -155,19 +179,19 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Base Color", "Color"}}};
     }
 
-    if (&type == &t::Sound || &type == &t::SoundCue || &type == &t::SoundAttenuation) {
+    if (&type == &t::Sound || &type == &t::SoundEvent || &type == &t::AttenuationSettings) {
         return {{{"Volume", "1.0"},
                  {"Pitch", "1.0"},
                  {"Looping", "False"},
                  {"Streaming", "True"},
-                 {"Attenuation", "SA_Ambience"},
+                 {"Attenuation", "AT_Ambience"},
                  {"Spatialization", "True"},
                  {"Priority", "1.0"},
                  {"Virtualize", "False"}}};
     }
 
-    if (&type == &t::AnimationSequence || &type == &t::AnimationMontage ||
-        &type == &t::BlendSpace || &type == &t::AnimationGraph) {
+    if (&type == &t::AnimationClip || &type == &t::AnimationSlotClip ||
+        &type == &t::AnimationBlend || &type == &t::AnimationGraph) {
         return {{{"Rate Scale", "1.0"},
                  {"Enable Root Motion", "False"},
                  {"Looping", "True"},
@@ -200,7 +224,7 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
                  {"Gravity", "True"}}};
     }
 
-    if (&type == &t::ParticleSystem) {
+    if (&type == &t::Effect) {
         return {{{"Auto Activate", "True"},
                  {"Looping", "True"},
                  {"Warmup Time", "0.0"},
@@ -236,34 +260,6 @@ AdditionalProperties AdditionalFor(const BrowserAssetType& type) noexcept {
     return {};
 }
 
-bool ParseNumber(StringView text, double& value) noexcept {
-    if (text.IsEmpty()) {
-        return false;
-    }
-
-    double number = 0;
-    double fraction = 0.1;
-    bool decimal = false;
-    for (usize i = 0; i < text.ByteCount(); ++i) {
-        const char c = text.Data()[i];
-        if (c == '.' && !decimal) {
-            decimal = true;
-        } else if (c >= '0' && c <= '9') {
-            if (decimal) {
-                number += (c - '0') * fraction;
-                fraction *= 0.1;
-            } else {
-                number = number * 10 + c - '0';
-            }
-        } else {
-            return false;
-        }
-    }
-
-    value = number;
-    return true;
-}
-
 // UiDemo의 예제 속성에만 적용하는 참조 유형이다. 실제 애셋 로더나 에디터 데이터와 연결하지 않는다.
 const BrowserAssetType* ReferenceType(StringView name) noexcept {
     namespace t = browser_types;
@@ -288,11 +284,11 @@ const BrowserAssetType* ReferenceType(StringView name) noexcept {
     }
 
     if (name == "Attenuation") {
-        return &t::SoundAttenuation;
+        return &t::AttenuationSettings;
     }
 
     if (name == "Enter Ragdoll Sound") {
-        return &t::SoundCue;
+        return &t::SoundEvent;
     }
 
     return name == "Character Identity" ? &t::DataAsset : nullptr;
@@ -305,7 +301,7 @@ bool IsArrayProperty(StringView name) noexcept {
 
 StringView ArraySampleValue(StringView name, usize index) noexcept {
     static constexpr StringView materials[] = {"M_Stone", "MI_Stone_Wet", "None"};
-    static constexpr StringView pickups[] = {"BP_HealthPickup", "BP_AmmoPickup", "None"};
+    static constexpr StringView pickups[] = {"PF_HealthPickup", "PF_AmmoPickup", "None"};
     static constexpr StringView scalars[] = {"Roughness = 0.5", "Metallic = 0.0", "Opacity = 1.0"};
     static constexpr StringView textures[] = {"T_Stone_BaseColor", "T_Stone_Normal", "None"};
     if (name == "Material Slots") {
@@ -412,7 +408,7 @@ SampleProperties PropertiesFor(const BrowserAssetType& type) noexcept {
                  {"Retargeting", "Enabled"}}};
     }
 
-    if (&type == &t::BlendSpace) {
+    if (&type == &t::AnimationBlend) {
         return {{{"Skeleton", "SKEL_Hero"},
                  {"Horizontal Axis", "Speed"},
                  {"Vertical Axis", "Direction"},
@@ -440,14 +436,14 @@ SampleProperties PropertiesFor(const BrowserAssetType& type) noexcept {
                  {"Vignette", "0.4"}}};
     }
 
-    if (&type == &t::SoundCue) {
+    if (&type == &t::SoundEvent) {
         return {{{"Sound Nodes", "3"},
                  {"Volume", "1.0"},
                  {"Pitch", "1.0"},
-                 {"Attenuation", "SA_Ambience"}}};
+                 {"Attenuation", "AT_Ambience"}}};
     }
 
-    if (&type == &t::SoundAttenuation) {
+    if (&type == &t::AttenuationSettings) {
         return {{{"Shape", "Sphere"},
                  {"Inner Radius", "400"},
                  {"Falloff", "3600"},
@@ -480,7 +476,7 @@ SampleProperties PropertiesFor(const BrowserAssetType& type) noexcept {
                  {"Display Name", "Player"}}};
     }
 
-    if (&type == &t::UserInterface) {
+    if (&type == &t::WidgetAsset) {
         return {{{"Root Widget", "Canvas"},
                  {"Widgets", "12"},
                  {"Size", "1920 x 1080"},
@@ -508,7 +504,7 @@ SampleProperties PropertiesFor(const BrowserAssetType& type) noexcept {
                  {"Bounds", "100 x 100 x 100"}}};
     }
 
-    if (&type == &t::AnimationSequence || &type == &t::AnimationMontage) {
+    if (&type == &t::AnimationClip || &type == &t::AnimationSlotClip) {
         return {{{"Skeleton", "SKEL_Hero"},
                  {"Duration", "2.50 s"},
                  {"Frame Rate", "30 fps"},
@@ -529,7 +525,7 @@ SampleProperties PropertiesFor(const BrowserAssetType& type) noexcept {
                  {"Streaming", "Enabled"}}};
     }
 
-    if (&type == &t::ParticleSystem) {
+    if (&type == &t::Effect) {
         return {{{"Emitters", "3"},
                  {"Simulation", "GPU"},
                  {"Looping", "True"},
@@ -571,8 +567,8 @@ BrowserDetails::BrowserDetails(Allocator& allocator, GalleryContext& context,
 Result<void> BrowserDetails::AddProperty(StringView name, SharedPtr<TextLabel>& value) noexcept {
     auto label = MakeText(context_, name, NormalFont, ColorRef::FromTheme(ThemeSlot::White25));
     auto text = MakeText(context_, "", NormalFont);
-    if (!label || !text) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode failed = FirstError(label, text); failed != ErrorCode::None) {
+        return Result<void>::Failure(failed);
     }
 
     label.Value()->SetClipToBounds(true);
@@ -603,9 +599,10 @@ Result<void> BrowserDetails::Initialize() noexcept {
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, clipboard);
     auto asset =
         MakeText(context_, "ASSET", SmallBoldFont, ColorRef::FromTheme(ThemeSlot::White25));
-    if (!stack || !title || !asset || !identity || !icon || !assetBar || !propertyStack ||
-        !scroll || !search) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode failed = FirstError(stack, title, asset, identity, icon, assetBar,
+                                            propertyStack, scroll, search);
+        failed != ErrorCode::None) {
+        return Result<void>::Failure(failed);
     }
 
     stack_ = stack.Value();
@@ -666,8 +663,8 @@ Result<void> BrowserDetails::Initialize() noexcept {
         if (i % 4 == 0) {
             auto body = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
             auto area = SharedPtr<ExpandableArea>::TryMake(allocator_, allocator_, shaper_);
-            if (!body || !area) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            if (const ErrorCode failed = FirstError(body, area); failed != ErrorCode::None) {
+                return Result<void>::Failure(failed);
             }
 
             propertyBody = body.Value();
@@ -695,8 +692,8 @@ Result<void> BrowserDetails::Initialize() noexcept {
             auto body = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
             auto area = SharedPtr<ExpandableArea>::TryMake(allocator_, allocator_, shaper_);
             auto title = MakeText(context_, i == 8 ? "Settings" : "Advanced", SmallFont);
-            if (!body || !area || !title) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            if (const ErrorCode failed = FirstError(body, area, title); failed != ErrorCode::None) {
+                return Result<void>::Failure(failed);
             }
 
             const usize nested = i == 8 ? 0 : 1;
@@ -738,21 +735,23 @@ Result<void> BrowserDetails::Initialize() noexcept {
         auto arrayHeader = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
         auto arrayCount =
             MakeText(context_, "0 elements", SmallFont, ColorRef::FromTheme(ThemeSlot::White25));
-        auto arrayArrow = MakeText(context_, "v", SmallFont);
+        auto arrayArrow = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto toggle = SharedPtr<Button>::TryMake(allocator_, allocator_);
-        auto add = MakeTextButton(context_, "+", SimpleButtonStyle());
+        auto add = SharedPtr<Button>::TryMake(allocator_, allocator_);
+        auto addIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto remove = SharedPtr<Button>::TryMake(allocator_, allocator_);
         auto removeIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-        if (!name || !value || !check || !spin || !combo || !valueSlot || !reset || !resetIcon ||
-            !reference || !referenceIcon || !referenceCombo || !color || !array || !arrayBody ||
-            !arrayHeader || !arrayCount || !arrayArrow || !toggle || !add || !remove ||
-            !removeIcon) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (const ErrorCode failed =
+                FirstError(name, value, check, spin, combo, valueSlot, reset, resetIcon, reference,
+                           referenceIcon, referenceCombo, color, array, arrayBody, arrayHeader,
+                           arrayCount, arrayArrow, toggle, add, addIcon, remove, removeIcon);
+            failed != ErrorCode::None) {
+            return Result<void>::Failure(failed);
         }
 
-        resetIcon.Value()->SetDesiredSize({12, 12});
-        ready = resetIcon.Value()->SetStyleBrush(StyleBrush::Svg(
-            VectorImageKey::FromPath("Common/Undo"), {12, 12}, ThemeSlot::Foreground));
+        resetIcon.Value()->SetDesiredSize(DetailsIconSize);
+        ready = resetIcon.Value()->SetStyleBrush(
+            StyleBrush::Svg(icons::ResetToDefault, DetailsIconSize, ThemeSlot::Foreground));
         if (ready) {
             ready = reset.Value()->Construct({.content = resetIcon.Value(),
                                               .style = SimpleButtonStyle(),
@@ -764,15 +763,39 @@ Result<void> BrowserDetails::Initialize() noexcept {
             return ready;
         }
 
-        removeIcon.Value()->SetDesiredSize({12, 12});
-        ready = removeIcon.Value()->SetStyleBrush(StyleBrush::Svg(
-            VectorImageKey::FromPath("Common/Delete"), {12, 12}, ThemeSlot::Foreground));
+        removeIcon.Value()->SetDesiredSize(DetailsIconSize);
+        ready = removeIcon.Value()->SetStyleBrush(
+            StyleBrush::Svg(icons::Delete, DetailsIconSize, ThemeSlot::Foreground));
         if (ready) {
             ready = remove.Value()->Construct({.content = removeIcon.Value(),
                                                .style = SimpleButtonStyle(),
                                                .horizontalAlignment = StackAlignment::Center,
                                                .verticalAlignment = StackAlignment::Center});
         }
+
+        addIcon.Value()->SetDesiredSize(DetailsIconSize);
+        if (ready) {
+            ready = addIcon.Value()->SetStyleBrush(
+                StyleBrush::Svg(icons::Plus, DetailsIconSize, ThemeSlot::Foreground));
+        }
+
+        if (ready) {
+            ready = add.Value()->Construct({.content = addIcon.Value(),
+                                            .style = SimpleButtonStyle(),
+                                            .horizontalAlignment = StackAlignment::Center,
+                                            .verticalAlignment = StackAlignment::Center});
+        }
+
+        arrayArrow.Value()->SetDesiredSize(DetailsIconSize);
+        if (ready) {
+            ready = SetArrayArrow(*arrayArrow.Value(), true);
+        }
+
+        // 버튼 안 아이콘은 누름을 버튼에 넘긴다.
+        resetIcon.Value()->SetVisibility(Visibility::HitTestInvisible);
+        removeIcon.Value()->SetVisibility(Visibility::HitTestInvisible);
+        addIcon.Value()->SetVisibility(Visibility::HitTestInvisible);
+        arrayArrow.Value()->SetVisibility(Visibility::HitTestInvisible);
 
         if (!ready) {
             return ready;
@@ -791,6 +814,8 @@ Result<void> BrowserDetails::Initialize() noexcept {
         arrayBodies_[i] = arrayBody.Value();
         arrayCounts_[i] = arrayCount.Value();
         arrayArrows_[i] = arrayArrow.Value();
+        arrayToggles_[i] = toggle.Value();
+        arrayAdds_[i] = add.Value();
         names_[i]->SetClipToBounds(true);
         referenceCombos_[i]->SetClipToBounds(true);
         ready = values_[i]->Initialize("", NormalFontSize);
@@ -847,14 +872,15 @@ Result<void> BrowserDetails::Initialize() noexcept {
             ready = array.Value()->TryAddSlot(arrayHeader.Value(), {});
         }
 
-        for (usize element = 0; ready && element < 3; ++element) {
+        for (usize element = 0; ready && element < ArrayElementCapacity; ++element) {
             const StringView labels[] = {"Element 0", "Element 1", "Element 2"};
             auto elementName = MakeText(context_, labels[element], SmallFont,
                                         ColorRef::FromTheme(ThemeSlot::White25));
             auto elementValue = SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_,
                                                                     clipboard, false);
-            if (!elementName || !elementValue) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            if (const ErrorCode failed = FirstError(elementName, elementValue);
+                failed != ErrorCode::None) {
+                return Result<void>::Failure(failed);
             }
 
             ready = elementValue.Value()->Initialize("None", NormalFontSize);
@@ -872,15 +898,19 @@ Result<void> BrowserDetails::Initialize() noexcept {
         }
 
         add.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this, i]() noexcept {
-            (void)SetArrayCount(i, arrayCount_[i] < 3 ? arrayCount_[i] + 1 : 3);
+            WarnDetails(SetArrayCount(i, arrayCount_[i] < ArrayElementCapacity
+                                             ? arrayCount_[i] + 1
+                                             : ArrayElementCapacity),
+                        "add an array element");
         }));
-        remove.Value()->SetOnClicked(
-            Delegate<void()>::CreateLambda([this, i]() noexcept { (void)SetArrayCount(i, 0); }));
+        remove.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
+            [this, i]() noexcept { WarnDetails(SetArrayCount(i, 0), "clear the array"); }));
         toggle.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this, i]() noexcept {
             arrayExpanded_[i] = !arrayExpanded_[i];
             arrayBodies_[i]->SetVisibility(arrayExpanded_[i] ? Visibility::Visible
                                                              : Visibility::Collapsed);
-            (void)context_.text.SetText(*arrayArrows_[i], arrayExpanded_[i] ? "v" : ">", SmallFont);
+            WarnDetails(SetArrayArrow(*arrayArrows_[i], arrayExpanded_[i]),
+                        "change the array arrow");
         }));
         if (ready) {
             ready = valueSlot.Value()->TryAddSlot(values_[i], Fill(1));
@@ -911,8 +941,8 @@ Result<void> BrowserDetails::Initialize() noexcept {
         }
 
         if (ready) {
-            reset.Value()->SetOnClicked(
-                Delegate<void()>::CreateLambda([this, i]() noexcept { (void)ResetProperty(i); }));
+            reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
+                [this, i]() noexcept { WarnDetails(ResetProperty(i), "reset a property"); }));
             auto resetSize = Sized(context_, reset.Value(), {20, 20});
             if (!resetSize) {
                 return Result<void>::Failure(resetSize.Error());
@@ -955,18 +985,23 @@ Result<void> BrowserDetails::Initialize() noexcept {
     auto actionStatus = MakeText(context_, "", SmallFont, ColorRef::FromTheme(ThemeSlot::White25));
     auto reimport = MakeTextButton(context_, "Reimport", DefaultButtonStyle());
     auto source = MakeTextButton(context_, "Find Source", DefaultButtonStyle());
-    if (!actions || !actionButtons || !actionSpacer || !actionStatus || !reimport || !source) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode failed =
+            FirstError(actions, actionButtons, actionSpacer, actionStatus, reimport, source);
+        failed != ErrorCode::None) {
+        return Result<void>::Failure(failed);
     }
 
     actions_ = actions.Value();
     actionStatus_ = actionStatus.Value();
     actionStatus_->SetClipToBounds(true);
     reimport.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept {
-        (void)context_.text.SetText(*actionStatus_, "Reimport simulated (showcase)", SmallFont);
+        WarnDetails(
+            context_.text.SetText(*actionStatus_, "Reimport simulated (showcase)", SmallFont),
+            "show the reimport status");
     }));
     source.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept {
-        (void)context_.text.SetText(*actionStatus_, "No source file (showcase)", SmallFont);
+        WarnDetails(context_.text.SetText(*actionStatus_, "No source file (showcase)", SmallFont),
+                    "show the source file status");
     }));
     if (ready) {
         ready = actionSpacer.Value()->SetStyleBrush(StyleBrush::None());
@@ -1074,11 +1109,11 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
             fourth = "Material Properties";
             nested = "Rendering";
             deeper = "Usage Flags";
-        } else if (type == &t::Sound || type == &t::SoundCue || type == &t::SoundAttenuation) {
+        } else if (type == &t::Sound || type == &t::SoundEvent || type == &t::AttenuationSettings) {
             second = "Sound";
             third = "Attenuation";
-        } else if (type == &t::AnimationSequence || type == &t::AnimationMontage ||
-                   type == &t::BlendSpace || type == &t::AnimationGraph) {
+        } else if (type == &t::AnimationClip || type == &t::AnimationSlotClip ||
+                   type == &t::AnimationBlend || type == &t::AnimationGraph) {
             second = "Animation";
             third = "Preview";
         } else if (type == &t::DataAsset) {
@@ -1119,8 +1154,8 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
             const StringView value = field.value;
             const bool checked = value == "True" || value == "Enabled";
             const bool boolean = checked || value == "False" || value == "Disabled";
-            double number = 0;
-            const bool numeric = !boolean && ParseNumber(value, number);
+            const auto number = TryParseDouble(value);
+            const bool numeric = !boolean && number.IsOk();
             const Span<const StringView> options = OptionsFor(field.name);
             const bool enumeration = !options.IsEmpty();
             const BrowserAssetType* referenceType = ReferenceType(field.name);
@@ -1152,17 +1187,20 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
                     result = referenceCombos_[i]->Select(0);
                 }
             } else if (array) {
-                result = SetArrayCount(i, numeric && number <= 3 ? static_cast<usize>(number) : 0);
-                for (usize element = 0; result && element < 3; ++element) {
+                const auto count = TryParseUInt32(value);
+                result = SetArrayCount(i, count && count.Value() <= ArrayElementCapacity
+                                              ? static_cast<usize>(count.Value())
+                                              : 0);
+                for (usize element = 0; result && element < ArrayElementCapacity; ++element) {
                     result = arrayValues_[i][element]->Editor().SetText(
                         ArraySampleValue(field.name, element));
                 }
 
                 if (result) {
-                    result = context_.text.SetText(*arrayArrows_[i], "v", SmallFont);
+                    result = SetArrayArrow(*arrayArrows_[i], true);
                 }
             } else if (color) {
-                result = colors_[i]->SetColor({0.32f, 0.55f, 0.8f, 1.0f});
+                result = colors_[i]->SetColor(SampleColorValue);
             } else if (boolean) {
                 result =
                     checks_[i]->SetState(checked ? CheckState::Checked : CheckState::Unchecked);
@@ -1175,7 +1213,7 @@ Result<void> BrowserDetails::Show(const BrowserItem* item, StringView path, usiz
                     }
                 }
             } else if (numeric) {
-                result = spins_[i]->SetValue(number);
+                result = spins_[i]->SetValue(number.Value());
             } else {
                 result = values_[i]->Editor().SetText(value);
             }
@@ -1214,10 +1252,11 @@ Result<void> BrowserDetails::ResetProperty(usize index) noexcept {
     }
 
     if (arrays_[index]->GetVisibility() == Visibility::Visible) {
-        double count = 0;
-        auto result = SetArrayCount(
-            index, ParseNumber(value, count) && count <= 3 ? static_cast<usize>(count) : 0);
-        for (usize element = 0; result && element < 3; ++element) {
+        const auto count = TryParseUInt32(value);
+        auto result = SetArrayCount(index, count && count.Value() <= ArrayElementCapacity
+                                               ? static_cast<usize>(count.Value())
+                                               : 0);
+        for (usize element = 0; result && element < ArrayElementCapacity; ++element) {
             result = arrayValues_[index][element]->Editor().SetText(
                 ArraySampleValue(propertyNames_[index], element));
         }
@@ -1226,7 +1265,7 @@ Result<void> BrowserDetails::ResetProperty(usize index) noexcept {
     }
 
     if (colors_[index]->GetVisibility() == Visibility::Visible) {
-        return colors_[index]->SetColor({0.32f, 0.55f, 0.8f, 1.0f});
+        return colors_[index]->SetColor(SampleColorValue);
     }
 
     if (checks_[index]->GetVisibility() == Visibility::Visible) {
@@ -1235,9 +1274,9 @@ Result<void> BrowserDetails::ResetProperty(usize index) noexcept {
     }
 
     if (spins_[index]->GetVisibility() == Visibility::Visible) {
-        double number = 0;
-        return ParseNumber(value, number) ? spins_[index]->SetValue(number)
-                                          : Result<void>::Failure(ErrorCode::InvalidArgument);
+        const auto number = TryParseDouble(value);
+        return number ? spins_[index]->SetValue(number.Value())
+                      : Result<void>::Failure(number.Error());
     }
 
     if (combos_[index]->GetVisibility() == Visibility::Visible) {
@@ -1257,7 +1296,7 @@ Result<void> BrowserDetails::SetArrayCount(usize index, usize count) noexcept {
     }
 
     arrayCount_[index] = count;
-    for (usize element = 0; element < 3; ++element) {
+    for (usize element = 0; element < ArrayElementCapacity; ++element) {
         arrayElements_[index][element]->SetVisibility(element < count ? Visibility::Visible
                                                                       : Visibility::Collapsed);
     }
@@ -1279,6 +1318,27 @@ Result<void> BrowserDetails::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
     return stack_ ? stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}))
                   : Result<void>::Success();
+}
+
+usize BrowserDetails::ArrayIndex(StringView property) const noexcept {
+    for (usize i = 0; i < PropertyCount; ++i) {
+        if (propertyNames_[i] == property && arrays_[i] &&
+            arrays_[i]->GetVisibility() == Visibility::Visible) {
+            return i;
+        }
+    }
+
+    return PropertyCount;
+}
+
+Button* BrowserDetails::ArrayToggle(StringView property) const noexcept {
+    const usize index = ArrayIndex(property);
+    return index < PropertyCount ? arrayToggles_[index].Get() : nullptr;
+}
+
+Button* BrowserDetails::ArrayAddButton(StringView property) const noexcept {
+    const usize index = ArrayIndex(property);
+    return index < PropertyCount ? arrayAdds_[index].Get() : nullptr;
 }
 
 } // namespace rocks::ui::gallery

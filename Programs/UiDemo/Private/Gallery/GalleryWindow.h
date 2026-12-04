@@ -22,7 +22,7 @@
 //
 // 사용 예:
 //   gallery::GalleryWindow gallery(allocator, text);
-//   auto area = gallery.Create();
+//   auto area = gallery.Create(catalog.Samples());
 //   UiWindowSet windows(allocator, renderer, gallery.Commands(), icons, makeTitle);
 //   auto primary = windows.Add(Move(window), area.Value(), title);
 //   DockWindowController docks(allocator, windows);
@@ -61,6 +61,10 @@ public:
     static constexpr StringView DetailsTab = "Details";
     static constexpr StringView BrowserAssetsTab = "Assets";
     static constexpr StringView OutputLogTab = "Output Log";
+    // Content Browser 안 Details 패널이 차지하는 오른쪽 몫이다(처음 배치·다시 열 때 같다).
+    static constexpr float BrowserDetailsFraction = 0.25f;
+    // 프로젝트 설정 창의 제목이자 그 창 안 탭 이름이다(16.11절).
+    static constexpr StringView ProjectSettingsTab = "Project Settings";
     static constexpr StringView TopLevelTabs[] = {
         ColorsTab,      TextTab,     WidgetsTab,        WebImagesTab, LayoutTab,
         BehaviorTab,    EffectsTab,  IconsTab,          DragDropTab,  ChartsTab,
@@ -73,22 +77,29 @@ public:
                   SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
                   RemoteImagePresenter* remoteImages = nullptr) noexcept;
 
-    // 문자열 표를 읽고 탭을 만든다. 문자열 파일이 없으면 NotFound다.
-    Result<SharedPtr<DockManager>>
-    Create(Span<const WebImageSample> catalog = WebImageCatalog()) noexcept;
+    // 문자열 표를 읽고 탭을 만든다. catalog는 Web Images 탭 견본이며 창보다 오래 살아야 한다
+    // (WebImageCatalog::Samples 또는 시험 견본). 문자열 파일이 없으면 NotFound다.
+    Result<SharedPtr<DockManager>> Create(Span<const WebImageSample> catalog) noexcept;
     const SharedPtr<CommandList>& Commands() const noexcept;
     // 주 메뉴(File·Edit·View·Help)를 만든다(Create 뒤 — MainMenu.h). 명령은 갤러리 명령 목록에
     // 들어가 단축키로도 실행된다. 한 번만 부른다.
     Result<SharedPtr<MenuBar>> BuildMainMenu(Application& app, platform::Window& window,
                                              const SharedPtr<DockManager>& area) noexcept;
+    // View > Project Settings... 메뉴가 부를 함수다(창을 여는 쪽 — DemoProjectSettingsWindow). 빈
+    // delegate는 메뉴를 끈다. 창보다 먼저 사라지는 대상이면 그 전에 비워야 한다.
     void SetProjectSettingsOpen(Delegate<void()>&& callback) noexcept;
+    // 프로젝트 설정 창의 내용(탭 하나인 고정 도킹 영역)을 만든다(16.11절). 보기는 처음 한 번 만들고
+    // 다시 부르면 같은 보기를 새 영역에 담는다. 할당 실패는 그 오류다.
     Result<SharedPtr<DockManager>> CreateProjectSettings() noexcept;
 
     // 탭의 행 격자와 배치 탭의 도킹 영역이다(Create 뒤에만 유효하다 — self-test가 쓴다).
     const GalleryGrid* Widgets() const noexcept;
     // Widgets 탭 견본 전체다(에디터 기본 부품 self-test — 31.8절).
     const WidgetsPage& WidgetsSamples() const noexcept;
+    // 웹 이미지 결과를 화면에 올린다(프레임마다 — 원격 이미지 presenter가 없으면 거짓). 올린
+    // 것이 있으면 참(다시 그린다).
     bool PumpRemoteImages() noexcept;
+    // Web Images 탭 견본이다(self-test 접근자).
     WebImagesPage* WebImages() const noexcept {
         return webImages_.Get();
     }
@@ -97,10 +108,16 @@ public:
     OutlinerView* Outliner() const noexcept;
     // 견본 Content Browser 본체다(26.14절 — self-test 접근자).
     BrowserView* ContentBrowser() const noexcept;
+    // Content Browser 탭 안의 Assets·Details 도킹 영역이다(self-test 접근자).
     const SharedPtr<DockManager>& BrowserDocking() const noexcept;
+    // OS 파일을 area의 position(창 좌표)에 놓는다(36장). 그 아래가 Content Browser면 그 폴더로,
+    // Drag & Drop 탭의 OS 파일 칸이면 그 칸으로 보낸다. 받은 곳이 있으면 참이다.
     bool HandleOsFileDrop(DockManager& area, Vec2 position, Span<const String> paths) noexcept;
+    // OS 파일 끌기 중 강조를 갱신한다(active 거짓이면 모두 끈다 — Leave·Drop 뒤). position 아래가
+    // 받을 수 있는 곳이면 참이다. repaint가 있으면 강조가 바뀌었는지 쓴다.
     bool UpdateOsFileDrag(DockManager& area, Vec2 position, bool active,
                           bool* repaint = nullptr) noexcept;
+    // Output Log 탭 견본이다(self-test 접근자).
     OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
     GalleryRichTextSamples& RichText() noexcept;

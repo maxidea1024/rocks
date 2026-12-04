@@ -7,17 +7,19 @@
 namespace rocks::ui::gallery {
 
 void DragCandidateLink::Attach(Element& element) noexcept {
+    // 트리에서 떨어졌거나 앱이 사라지는 중이면(소멸자가 묶음을 뗀다) 약한 참조까지 놓는다 — 앱의
+    // allocator가 먼저 사라질 수 있다.
     Application* app = Application::Find(element);
-    auto current = app_.Lock();
-    Application* registered = current ? *current : nullptr;
-    if (registered == app) {
+    if (!app) {
+        Detach(element);
+        return;
+    }
+
+    if (auto current = app_.Lock(); current && *current == app) {
         return;
     }
 
     Detach(element);
-    if (!app) {
-        return;
-    }
 
     // 트리 안 자기 SharedPtr를 찾는다(등록은 약한 참조다).
     SharedPtr<Element> self =

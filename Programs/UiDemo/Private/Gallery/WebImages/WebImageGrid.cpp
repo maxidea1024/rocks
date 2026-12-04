@@ -1,11 +1,21 @@
+#include "WebImageGrid.h"
+
 #include "WebImageRows.h"
 
+#include "../../DemoLog.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 
 namespace rocks::ui::gallery {
 
 namespace {
+
+// 칸 크기(카드 + 바깥 여백)와 격자가 요구하는 최소 크기다.
+constexpr float WebImageTileWidth = 176;
+constexpr float WebImageTileHeight = 174;
+constexpr Vec2 WebImageGridDesiredSize{320, 240};
 
 // TileView는 화면에 보이는 타일만 배치하고 입력·휠 스크롤을 처리한다.
 class WebImageGrid final : public Element {
@@ -26,9 +36,9 @@ public:
         rows->viewport = WeakPtr<TileView>(tiles_);
         bar_ = scroll.Value();
         tiles_->SetSelectionMode(ListSelectionMode::None);
-        auto built = tiles_->SetTileWidth(176);
+        auto built = tiles_->SetTileWidth(WebImageTileWidth);
         if (built) {
-            built = tiles_->SetRowHeight(174);
+            built = tiles_->SetRowHeight(WebImageTileHeight);
         }
 
         if (built) {
@@ -43,14 +53,17 @@ public:
             [target = WeakPtr<TileView>(tiles_)](float fraction) noexcept {
                 if (auto view = target.Lock()) {
                     const double extent = view->GetGeometry().size.y + view->MaxScrollOffset();
-                    (void)view->SetScrollOffset(fraction * extent);
+                    if (auto scrolled = view->SetScrollOffset(fraction * extent); !scrolled) {
+                        Log::Warning(LogUiDemo, "The web image grid could not scroll ({Error})",
+                                     ErrorCodeName(scrolled.Error()));
+                    }
                 }
             }));
         return built;
     }
 
     Vec2 ComputeDesiredSize(float) const noexcept override {
-        return {320, 240};
+        return WebImageGridDesiredSize;
     }
 
     Result<void> Arrange(const Geometry& geometry) noexcept override {

@@ -1,5 +1,4 @@
 #include "BrowserView.h"
-#include <UiFramework/Application/Application.h>
 
 #include "BrowserAssetRow.h"
 #include "BrowserAssetSource.h"
@@ -7,18 +6,20 @@
 #include "BrowserFolderRow.h"
 #include "BrowserFolderSource.h"
 #include "BrowserScrollPanel.h"
+#include "../GalleryWindow.h"
 #include "../SampleNames.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
-#include <UiFramework/Application/Application.h>
-#include <UiFramework/Application/UiTimer.h>
 #include <ToolElements/Controls/Breadcrumb.h>
-#include <UiFramework/Controls/EditableText.h>
-#include <UiFramework/Controls/EditableTextBox.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -56,6 +57,8 @@ constexpr VectorImageKey BackIcon = VectorImageKey::FromPath("Common/ChevronLeft
 constexpr VectorImageKey ForwardIcon = VectorImageKey::FromPath("Common/ChevronRight");
 // 미룬 이름 편집이 행을 기다리는 최대 프레임 수다.
 constexpr uint32 BrowserRenameMaxFrames = 3;
+// 끌어 놓은 파일 이름이 겹칠 때 붙여 보는 번호(_1, _2, ...)의 상한이다.
+constexpr uint32 BrowserNameSuffixLimit = 10000;
 
 // 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
 template <typename T>
@@ -1138,30 +1141,23 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
     usize imported = 0;
     for (const String& path : paths) {
         const StringView text = path.View();
-        usize start = 0;
-        usize dot = text.ByteCount();
-        for (usize i = 0; i < text.ByteCount(); ++i) {
-            if (text.Data()[i] == '/' || text.Data()[i] == '\\') {
-                start = i + 1;
-                dot = text.ByteCount();
-            } else if (text.Data()[i] == '.') {
-                dot = i;
-            }
-        }
-
-        if (start == text.ByteCount()) {
+        const auto fileName = Path::FileName(text);
+        const auto baseName = Path::BaseFileName(text);
+        const auto extensionPart = Path::Extension(text);
+        if (!fileName || !baseName || !extensionPart || fileName.Value().IsEmpty()) {
+            Log::Warning(LogBrowser, "A dropped path has no file name and was skipped: {Path}",
+                         text);
             continue;
         }
 
-        const bool hasExtension = dot > start && dot < text.ByteCount();
-        const usize stemEnd = hasExtension ? dot : text.ByteCount();
-        const StringView stem = text.SliceBytes(start, stemEnd - start);
-        const StringView extension =
-            hasExtension ? text.SliceBytes(dot + 1, text.ByteCount() - dot - 1) : StringView{};
+        // 점으로 시작하는 이름(".config")은 이름 전체를 쓰고 확장자가 없다고 본다.
+        const bool dotName = baseName.Value().IsEmpty();
+        const StringView stem = dotName ? fileName.Value() : baseName.Value();
+        const StringView extension = dotName ? StringView{} : extensionPart.Value();
         const auto is = [extension](StringView value) noexcept {
             return CompareNamesNoCase(extension, value) == 0;
         };
-        const BrowserAssetType* type = &browser_types::DataAsset;
+        const BrowserAssetType* type = nullptr;
         if (is("png") || is("jpg") || is("jpeg") || is("tga") || is("bmp") || is("webp")) {
             type = &browser_types::Texture;
         } else if (is("fbx") || is("gltf") || is("glb") || is("obj")) {
@@ -1176,6 +1172,21 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
             type = &browser_types::DataAsset;
         }
 
+        if (!type) {
+            if (extension.IsEmpty()) {
+                Log::Warning(LogBrowser,
+                             "A dropped file has no extension and is shown as a data asset: {Path}",
+                             text);
+            } else {
+                Log::Warning(LogBrowser,
+                             "A dropped file has an unknown extension '{Extension}' and is shown "
+                             "as a data asset: {Path}",
+                             extension, text);
+            }
+
+            type = &browser_types::DataAsset;
+        }
+
         auto created = model_.Create(destination, *type);
         if (!created) {
             Log::Warning(LogBrowser, "A dropped showcase item could not be created: {Error}",
@@ -1186,7 +1197,7 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
         StringBuilder<> name(allocator_);
         StringBuilder<> error(allocator_);
         bool renamed = false;
-        for (uint32 suffix = 0; suffix < 10000; ++suffix) {
+        for (uint32 suffix = 0; suffix < BrowserNameSuffixLimit; ++suffix) {
             name.Clear();
             const auto built =
                 suffix == 0 ? name.TryAppend(stem) : name.TryAppendFormat("{}_{}", stem, suffix);
@@ -1201,8 +1212,8 @@ bool BrowserView::DropFiles(Span<const String> paths, uint32 folder) noexcept {
         }
 
         if (!renamed) {
-            (void)model_.Remove(created.Value());
             Log::Warning(LogBrowser, "A dropped showcase item could not be named: {Path}", text);
+            WarnBrowserFailure(model_.Remove(created.Value()), "remove the unnamed dropped item");
             continue;
         }
 
@@ -1362,23 +1373,28 @@ Result<SharedPtr<Element>> BrowserView::MakeSettingsMenu() noexcept {
     menu.AddEntry("Tiles", mode(BrowserViewMode::Tiles));
     menu.AddEntry("List", mode(BrowserViewMode::List));
     menu.BeginSection("Panels");
-    menu.AddEntry("Details", {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
-                                  if (!self->detailsDock_) {
-                                      return;
-                                  }
+    menu.AddEntry("Details",
+                  {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                       if (!self->detailsDock_) {
+                           return;
+                       }
 
-                                  if (self->detailsDock_->IsOpen("Details")) {
-                                      (void)self->detailsDock_->CloseTab("Details");
-                                  } else {
-                                      (void)self->detailsDock_->Dock("Details", "Assets",
-                                                                     DockSide::Right, 0.18f);
-                                  }
-                              }),
-                              .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                  return self->detailsDock_ &&
-                                         self->detailsDock_->IsOpen("Details");
-                              }),
-                              .check = MenuCheckKind::Check});
+                       using Tabs = GalleryWindow;
+                       if (self->detailsDock_->IsOpen(Tabs::DetailsTab)) {
+                           WarnBrowserFailure(self->detailsDock_->CloseTab(Tabs::DetailsTab),
+                                              "close the details panel");
+                       } else {
+                           WarnBrowserFailure(self->detailsDock_->Dock(
+                                                  Tabs::DetailsTab, Tabs::BrowserAssetsTab,
+                                                  DockSide::Right, Tabs::BrowserDetailsFraction),
+                                              "open the details panel");
+                       }
+                   }),
+                   .isChecked = Delegate<bool()>::CreateLambda([self]() noexcept {
+                       return self->detailsDock_ &&
+                              self->detailsDock_->IsOpen(GalleryWindow::DetailsTab);
+                   }),
+                   .check = MenuCheckKind::Check});
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                  : Result<SharedPtr<Element>>::Failure(panel.Error());

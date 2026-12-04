@@ -26,6 +26,7 @@ public:
     // 창을 연다(이미 있으면 앞으로). 오류: listener 등록·설정 내용·OS 창·창 표면을 만들지 못한
     // 원인.
     Result<void> Open() noexcept;
+    // window가 이 설정 창인가(OS 파일 끌기 처리기가 이 창을 거른다 — 설정 창은 파일을 받지 않는다).
     bool IsSettingsWindow(const UiWindow& window) const noexcept;
 
     void OnWindowRemoved(UiWindow& window) noexcept override;

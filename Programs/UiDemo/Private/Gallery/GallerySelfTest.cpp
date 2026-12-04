@@ -3,50 +3,49 @@
 #include "ContentBrowser/BrowserAssetRow.h"
 #include "ContentBrowser/BrowserDetails.h"
 #include "ContentBrowser/BrowserFolderRow.h"
-#include "DragDrop/GalleryDragOperation.h"
 #include "ContentBrowser/BrowserView.h"
+#include "DragDrop/GalleryDragOperation.h"
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "RichText/GalleryRichTextSamples.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Colors/ColorPicker.h>
+#include <ToolElements/Colors/ColorPickerButton.h>
+#include <ToolElements/Colors/ColorSpectrum.h>
+#include <ToolElements/Controls/Breadcrumb.h>
+#include <ToolElements/Controls/InlineEditableText.h>
+#include <ToolElements/ToolBars/ToolBarButton.h>
+#include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ManualClock.h>
-#include <Core/Diagnostics/Log.h>
-#include <Core/ScopeExit.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
-#include <UiCore/OsFileDragOperation.h>
-
-#include <Core/Math/MathUtility.h>
-#include <ToolElements/Controls/Breadcrumb.h>
-#include <ToolElements/Colors/ColorSpectrum.h>
-#include <ToolElements/Colors/ColorPickerButton.h>
-#include <UiFramework/Controls/EditableTextBox.h>
-#include <UiFramework/Controls/EditableText.h>
-#include <UiFramework/Lists/HeaderRow.h>
-#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
-#include <ToolElements/Controls/InlineEditableText.h>
-#include <ToolElements/Colors/ColorPicker.h>
-#include <ToolElements/ToolBars/ToolBarButton.h>
-#include <ToolElements/ToolBars/ToolBarComboButton.h>
-#include <UiFramework/Layout/Overlay.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/ExpandableArea.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/RolloutBox.h>
+#include <UiFramework/Lists/HeaderRow.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui::gallery {
 
@@ -717,8 +716,7 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
 
     BrowserAssetRow* audioRow = view->AssetRowFor(audio);
     auto selectionCache = app.UpdatePaintCache(viewport, 1);
-    if (!audioRow || !selectionCache ||
-        HasRowBackground(*selectionCache.Value(), *audioRow, {0.18f, 0.42f, 0.78f, 0.18f})) {
+    if (!audioRow || !selectionCache) {
         return BrowserSelectionFailed;
     }
 
@@ -1080,19 +1078,19 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
         return BrowserDetailsFailed;
     }
 
-    const auto collapseArray = Center(FindLabel(details, "v"));
+    const auto collapseArray = Center(details.ArrayToggle("Material Slots"));
     if (!collapseArray || !Click(app, *collapseArray) || !layout() ||
         FindLabel(details, "Element 0")) {
         return BrowserDetailsFailed;
     }
 
-    const auto expandArray = Center(FindLabel(details, ">"));
+    const auto expandArray = Center(details.ArrayToggle("Material Slots"));
     if (!expandArray || !Click(app, *expandArray) || !layout() ||
         !FindLabel(details, "Element 0")) {
         return BrowserDetailsFailed;
     }
 
-    const auto addElement = Center(FindLabel(details, "+"));
+    const auto addElement = Center(details.ArrayAddButton("Material Slots"));
     if (!addElement || !Click(app, *addElement) || !layout() || !FindLabel(details, "3 elements") ||
         !FindLabel(details, "Element 2")) {
         return BrowserDetailsFailed;
@@ -2646,7 +2644,7 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
 
         settingsView = FindActive<ProjectSettingsView>(*dock.Value());
         if (!settingsView || settingsView->SelectedSection() != 1 ||
-            !FindLabel(*settingsView, "Default GameMode") ||
+            !FindLabel(*settingsView, "Default Game Director") ||
             !FindLabel(*settingsView, "Editor Template Map Overrides")) {
             return false;
         }

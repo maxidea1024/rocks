@@ -3,8 +3,10 @@
 #include "../SampleNames.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -23,6 +25,54 @@ namespace rocks::ui::gallery {
 namespace {
 
 constexpr LogCategory LogSettings{"UiDemo.ProjectSettings"};
+// 속성 줄 안 작은 아이콘(되돌리기·배열 추가·비우기)의 크기다.
+constexpr Vec2 SettingsIconSize{12, 12};
+// 모든 설정 보기의 제목·설명, 빈 지도 덮어쓰기 값이다.
+constexpr StringView AllSettingsTitle = "All Settings";
+constexpr StringView AllSettingsDescription = "Browse all showcase settings.";
+constexpr StringView MapOverrideEmptyValue = "None";
+// 검색이 한 번에 거르는 설정 묶음 수의 상한이다(넘으면 거르지 않고 경고).
+constexpr usize MaxSettingsGroups = 64;
+// 다른 묶음 안에 접어 넣는 묶음이다(UE Maps & Modes의 Selected GameMode).
+constexpr StringView NestedSettingsGroup = "Selected Game Director";
+
+// 실패한 결과를 원인과 함께 경고한다(버리지 않는다 — 조용한 실패 금지).
+template <typename T>
+void WarnSettings(const Result<T>& result, StringView action) noexcept {
+    if (!result) {
+        Log::Warning(LogSettings, "Project Settings could not {Action}: {Error}", action,
+                     ErrorCodeName(result.Error()));
+    }
+}
+
+// 아이콘 하나만 든 작은 버튼이다(UE PropertyCustomizationHelpers MakeAddButton·MakeEmptyButton
+// 모양). 아이콘은 누름을 버튼에 넘긴다. 할당·brush 실패는 그 오류다.
+Result<SharedPtr<Button>> MakeIconButton(Allocator& allocator, VectorImageKey icon) noexcept {
+    auto button = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto image = SharedPtr<Frame>::TryMake(allocator, allocator);
+    if (!button) {
+        return Result<SharedPtr<Button>>::Failure(button.Error());
+    }
+
+    if (!image) {
+        return Result<SharedPtr<Button>>::Failure(image.Error());
+    }
+
+    image.Value()->SetDesiredSize(SettingsIconSize);
+    image.Value()->SetVisibility(Visibility::HitTestInvisible);
+    auto built = image.Value()->SetStyleBrush(
+        StyleBrush::Svg(icon, SettingsIconSize, ThemeSlot::Foreground));
+    if (built) {
+        built = button.Value()->Construct({.content = image.Value(),
+                                           .style = SimpleButtonStyle(),
+                                           .horizontalAlignment = StackAlignment::Center,
+                                           .verticalAlignment = StackAlignment::Center});
+    }
+
+    return built ? Result<SharedPtr<Button>>::Success(button.Value())
+                 : Result<SharedPtr<Button>>::Failure(built.Error());
+}
+
 enum class FieldKind : uint8 {
     Text,
     Check,
@@ -47,9 +97,9 @@ struct SectionSpec {
     Span<const FieldSpec> fields;
 };
 
-constexpr StringView GameModes[] = {"GameModeBase", "BP_GameMode", "None"};
+constexpr StringView GameDirectors[] = {"GameDirector", "PF_GameDirector", "None"};
 constexpr StringView Maps[] = {"Minimal_Default", "MainMenu", "None"};
-constexpr StringView Instances[] = {"GameInstance", "BP_GameInstance", "None"};
+constexpr StringView Instances[] = {"GameInstance", "PF_GameInstance", "None"};
 constexpr StringView TwoPlayerLayouts[] = {"Horizontal", "Vertical"};
 constexpr StringView ThreePlayerLayouts[] = {"Favor Top", "Favor Bottom", "Vertical", "Horizontal"};
 constexpr StringView FourPlayerLayouts[] = {"Grid", "Vertical", "Horizontal"};
@@ -66,10 +116,10 @@ constexpr FieldSpec Description[] = {
     {"Description", "Description", "A sample project", FieldKind::Text},
 };
 constexpr FieldSpec MapsModes[] = {
-    {"Default Modes", "Default GameMode", "GameModeBase", FieldKind::Choice, GameModes},
-    {"Selected GameMode", "Default Pawn Class", "DefaultPawn", FieldKind::Text},
-    {"Selected GameMode", "HUD Class", "HUD", FieldKind::Text},
-    {"Selected GameMode", "Player Controller Class", "PlayerController", FieldKind::Text},
+    {"Default Modes", "Default Game Director", "GameDirector", FieldKind::Choice, GameDirectors},
+    {"Selected Game Director", "Default Pawn Class", "Pawn", FieldKind::Text},
+    {"Selected Game Director", "Game HUD Class", "GameHud", FieldKind::Text},
+    {"Selected Game Director", "Player Controller Class", "PlayerController", FieldKind::Text},
     {"Default Maps", "Editor Startup Map", "Minimal_Default", FieldKind::Choice, Maps},
     {"Default Maps", "Editor Template Map Overrides", "0", FieldKind::Array},
     {"Default Maps", "Game Default Map", "Minimal_Default", FieldKind::Choice, Maps},
@@ -143,13 +193,13 @@ constexpr FieldSpec Browser[] = {
     {"Thumbnails", "Thumbnail Size", "Medium", FieldKind::Choice, Quality},
 };
 constexpr FieldSpec Effects[] = {
-    {"Niagara", "Enable Effect Systems", "True", FieldKind::Check},
+    {"Effects", "Enable Effect Systems", "True", FieldKind::Check},
     {"Scalability", "Default Effect Quality", "High", FieldKind::Choice, Quality},
     {"Scalability", "Maximum Instances", "1024", FieldKind::PositiveInteger},
 };
 constexpr SectionSpec Sections[] = {
     {"Project", "Description", "Information about this project.", Description},
-    {"Project", "Maps & Modes", "Default maps, game modes and local multiplayer settings.",
+    {"Project", "Maps & Modes", "Default maps, game directors and local multiplayer settings.",
      MapsModes},
     {"Project", "Packaging", "Settings for building and packaging the project.", Packaging},
     {"Project", "Target Hardware", "Choose the target hardware and graphics settings.", Hardware},
@@ -161,31 +211,9 @@ constexpr SectionSpec Sections[] = {
     {"Platforms", "Windows", "Settings for the Windows platform.", Windows},
     {"Platforms", "Android", "Settings for the Android platform.", Android},
     {"Plugins", "Content Browser", "Content browser presentation settings.", Browser},
-    {"Plugins", "Niagara", "Effect system and scalability settings.", Effects},
+    {"Plugins", "Effects", "Effect system and scalability settings.", Effects},
 };
 constexpr usize InitialSection = 1;
-
-double SampleNumber(StringView text) noexcept {
-    double value = 0;
-    double fraction = 0;
-    bool negative = false;
-    for (char digit : text) {
-        if (digit == '-') {
-            negative = true;
-        } else if (digit == '.') {
-            fraction = 0.1;
-        } else if (digit >= '0' && digit <= '9') {
-            if (fraction == 0) {
-                value = value * 10 + static_cast<double>(digit - '0');
-            } else {
-                value += static_cast<double>(digit - '0') * fraction;
-                fraction *= 0.1;
-            }
-        }
-    }
-
-    return negative ? -value : value;
-}
 
 Result<SharedPtr<Element>> MakeRow(Allocator& allocator, const SharedPtr<Element>& label,
                                    const SharedPtr<Element>& value) noexcept {
@@ -193,8 +221,9 @@ Result<SharedPtr<Element>> MakeRow(Allocator& allocator, const SharedPtr<Element
     auto outer = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     auto vertical = SharedPtr<Frame>::TryMake(allocator, allocator);
     auto horizontal = SharedPtr<Frame>::TryMake(allocator, allocator);
-    if (!row || !outer || !vertical || !horizontal) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode failed = FirstError(row, outer, vertical, horizontal);
+        failed != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(failed);
     }
 
     vertical.Value()->SetDesiredSize({1, 0});
@@ -269,9 +298,11 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                           ColorRef::FromTheme(ThemeSlot::White25));
     auto import = MakeTextButton(context_, "Import...", SimpleButtonStyle());
     auto exportButton = MakeTextButton(context_, "Export...", SimpleButtonStyle());
-    if (!root || !left || !right || !navScroll || !detailScroll || !nav || !body || !search ||
-        !heading || !title || !description || !notice || !empty || !import || !exportButton) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode failed =
+            FirstError(root, left, right, navScroll, detailScroll, nav, body, search, heading,
+                       title, description, notice, empty, import, exportButton);
+        failed != ErrorCode::None) {
+        return Result<void>::Failure(failed);
     }
 
     title_ = title.Value();
@@ -340,8 +371,9 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
         auto button = MakeTextButton(context_, spec.name, SimpleButtonStyle());
         auto frame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
         auto section = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
-        if (!button || !frame || !section) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (const ErrorCode failed = FirstError(button, frame, section);
+            failed != ErrorCode::None) {
+            return Result<void>::Failure(failed);
         }
 
         button.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
@@ -399,14 +431,15 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
 
             if (groupName != field.group) {
                 groupName = field.group;
-                const bool nested = groupName == "Selected GameMode" && s == InitialSection;
+                const bool nested = groupName == NestedSettingsGroup && s == InitialSection;
                 SharedPtr<VerticalStack> parentBody = nested ? groupBody : section.Value();
                 const int32 parentIndex = nested ? static_cast<int32>(groupIndex) : -1;
                 auto group = SharedPtr<ExpandableArea>::TryMake(allocator_, allocator_, shaper_);
                 auto bodyResult = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
                 auto groupTitle = MakeText(context_, groupName, SmallBoldFont);
-                if (!group || !bodyResult || !groupTitle) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                if (const ErrorCode failed = FirstError(group, bodyResult, groupTitle);
+                    failed != ErrorCode::None) {
+                    return Result<void>::Failure(failed);
                 }
 
                 groupBody = bodyResult.Value();
@@ -431,20 +464,10 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
             auto name = MakeText(context_, field.name, NormalFont,
                                  ColorRef::FromTheme(ThemeSlot::Foreground));
             auto valueRow = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-            auto reset = SharedPtr<Button>::TryMake(allocator_, allocator_);
-            auto resetIcon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-            if (!name || !valueRow || !reset || !resetIcon) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            resetIcon.Value()->SetDesiredSize({12, 12});
-            ready = resetIcon.Value()->SetStyleBrush(StyleBrush::Svg(
-                VectorImageKey::FromPath("Common/Undo"), {12, 12}, ThemeSlot::Foreground));
-            if (ready) {
-                ready = reset.Value()->Construct({.content = resetIcon.Value(),
-                                                  .style = SimpleButtonStyle(),
-                                                  .horizontalAlignment = StackAlignment::Center,
-                                                  .verticalAlignment = StackAlignment::Center});
+            auto reset = MakeIconButton(allocator_, icons::ResetToDefault);
+            if (const ErrorCode failed = FirstError(name, valueRow, reset);
+                failed != ErrorCode::None) {
+                return Result<void>::Failure(failed);
             }
 
             name.Value()->SetClipToBounds(true);
@@ -464,7 +487,7 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
 
                 reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
                     [this, check = check.Value(), initial]() noexcept {
-                        (void)check->SetState(initial);
+                        WarnSettings(check->SetState(initial), "reset a check box");
                         UpdateSplitControls();
                     }));
                 control = check.Value();
@@ -512,8 +535,10 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                     splitLayouts_[2] = combo.Value();
                 }
 
-                reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
-                    [combo = combo.Value(), initial]() noexcept { (void)combo->Select(initial); }));
+                reset.Value()->SetOnClicked(
+                    Delegate<void()>::CreateLambda([combo = combo.Value(), initial]() noexcept {
+                        WarnSettings(combo->Select(initial), "reset a choice");
+                    }));
                 control = combo.Value();
             } else if (field.kind == FieldKind::Number || field.kind == FieldKind::SignedInteger ||
                        field.kind == FieldKind::PositiveInteger) {
@@ -522,7 +547,15 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                     return Result<void>::Failure(spin.Error());
                 }
 
-                const double initial = SampleNumber(field.value);
+                const auto parsed = TryParseDouble(field.value);
+                if (!parsed) {
+                    Log::Error(LogSettings,
+                               "The sample setting '{Name}' has a non-numeric value '{Value}'",
+                               field.name, field.value);
+                    return Result<void>::Failure(parsed.Error());
+                }
+
+                const double initial = parsed.Value();
                 ready = spin.Value()->Initialize(NormalFontSize);
 
                 if (ready && field.kind == FieldKind::SignedInteger) {
@@ -540,29 +573,34 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                     ready = spin.Value()->SetValue(initial);
                 }
 
-                reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
-                    [spin = spin.Value(), initial]() noexcept { (void)spin->SetValue(initial); }));
+                reset.Value()->SetOnClicked(
+                    Delegate<void()>::CreateLambda([spin = spin.Value(), initial]() noexcept {
+                        WarnSettings(spin->SetValue(initial), "reset a number");
+                    }));
                 control = spin.Value();
             } else if (field.kind == FieldKind::Array) {
                 auto array = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
                 auto arrayHeader = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
                 auto count = MakeText(context_, "0 elements", SmallFont,
                                       ColorRef::FromTheme(ThemeSlot::Foreground));
-                auto add = MakeTextButton(context_, "+", SimpleButtonStyle());
-                auto remove = MakeTextButton(context_, "-", SimpleButtonStyle());
-                if (!array || !arrayHeader || !count || !add || !remove) {
-                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                auto add = MakeIconButton(allocator_, icons::Plus);
+                auto remove = MakeIconButton(allocator_, icons::Delete);
+                if (const ErrorCode failed = FirstError(array, arrayHeader, count, add, remove);
+                    failed != ErrorCode::None) {
+                    return Result<void>::Failure(failed);
                 }
 
                 mapOverrideCount_ = count.Value();
                 mapOverrideAdd_ = add.Value();
                 mapOverrideRemove_ = remove.Value();
                 add.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept {
-                    SetMapOverrideCount(mapOverrideSize_ < 3 ? mapOverrideSize_ + 1 : 3);
+                    SetMapOverrideCount(mapOverrideSize_ < MapOverrideCapacity
+                                            ? mapOverrideSize_ + 1
+                                            : MapOverrideCapacity);
                 }));
-                remove.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept {
-                    SetMapOverrideCount(mapOverrideSize_ > 0 ? mapOverrideSize_ - 1 : 0);
-                }));
+                // UE 배열 머리의 휴지통처럼 모든 원소를 지운다.
+                remove.Value()->SetOnClicked(
+                    Delegate<void()>::CreateLambda([this]() noexcept { SetMapOverrideCount(0); }));
                 reset.Value()->SetOnClicked(
                     Delegate<void()>::CreateLambda([this]() noexcept { SetMapOverrideCount(0); }));
                 if (ready) {
@@ -581,14 +619,14 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                     ready = array.Value()->TryAddSlot(arrayHeader.Value(), {});
                 }
 
-                for (usize i = 0; i < 3 && ready; ++i) {
+                for (usize i = 0; i < MapOverrideCapacity && ready; ++i) {
                     auto text = SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_,
                                                                     clipboard, false);
                     if (!text) {
                         return Result<void>::Failure(text.Error());
                     }
 
-                    ready = text.Value()->Initialize("None", NormalFontSize);
+                    ready = text.Value()->Initialize(MapOverrideEmptyValue, NormalFontSize);
                     text.Value()->SetVisibility(Visibility::Collapsed);
                     mapOverrideFields_[i] = text.Value();
                     if (ready) {
@@ -608,7 +646,7 @@ Result<void> ProjectSettingsView::Initialize() noexcept {
                 ready = text.Value()->Initialize(field.value, NormalFontSize);
                 reset.Value()->SetOnClicked(Delegate<void()>::CreateLambda(
                     [text = text.Value(), value = field.value]() noexcept {
-                        (void)text->Editor().SetText(value);
+                        WarnSettings(text->Editor().SetText(value), "reset a text value");
                     }));
                 control = text.Value();
             }
@@ -709,36 +747,39 @@ void ProjectSettingsView::SelectSection(int32 section) noexcept {
 
     selected_ = section;
     if (search_) {
-        (void)search_->SetText("");
+        WarnSettings(search_->SetText(""), "clear the search box");
     }
 
-    (void)query_.TryAssign("");
     StringBuilder<> title(allocator_);
-    if (section < 0) {
-        (void)title.TryAppend("All Settings");
-    } else {
-        (void)title.TryAppendFormat("{} - {}", Sections[section].category, Sections[section].name);
-    }
-
-    (void)context_.text.SetText(*title_, title.View(), LargeFont);
-    (void)context_.text.SetText(
-        *description_,
-        section < 0 ? "Browse all showcase settings." : Sections[section].description, SmallFont);
+    const auto titled = section < 0 ? title.TryAppend(AllSettingsTitle)
+                                    : title.TryAppendFormat("{} - {}", Sections[section].category,
+                                                            Sections[section].name);
+    WarnSettings(titled, "build the section title");
+    WarnSettings(context_.text.SetText(*title_, title.View(), LargeFont), "show the section title");
+    WarnSettings(
+        context_.text.SetText(*description_,
+                              section < 0 ? AllSettingsDescription : Sections[section].description,
+                              SmallFont),
+        "show the section description");
     for (usize i = 0; i < navigation_.Size(); ++i) {
-        (void)navigation_[i]->SetStyleBrush(i == static_cast<usize>(section)
-                                                ? StyleBrush::Color(ThemeSlot::SelectInactive)
-                                                : StyleBrush::None());
+        WarnSettings(
+            navigation_[i]->SetStyleBrush(i == static_cast<usize>(section)
+                                              ? StyleBrush::Color(ThemeSlot::SelectInactive)
+                                              : StyleBrush::None()),
+            "highlight the selected section");
     }
 
-    (void)allNavigation_->SetStyleBrush(section < 0 ? StyleBrush::Color(ThemeSlot::SelectInactive)
-                                                    : StyleBrush::None());
+    WarnSettings(allNavigation_->SetStyleBrush(section < 0
+                                                   ? StyleBrush::Color(ThemeSlot::SelectInactive)
+                                                   : StyleBrush::None()),
+                 "highlight All Settings");
     for (const auto& label : sectionHeaders_) {
         label->SetVisibility(section < 0 ? Visibility::Visible : Visibility::Collapsed);
     }
 
     Filter("");
     if (detailScroll_) {
-        (void)detailScroll_->SetScrollOffset(0);
+        WarnSettings(detailScroll_->SetScrollOffset(0), "scroll to the top");
     }
 }
 
@@ -750,7 +791,7 @@ void ProjectSettingsView::Filter(StringView query) noexcept {
 
     const bool nowSearching = !query_.IsEmpty();
     usize matches = 0;
-    bool visibleGroups[64]{};
+    bool visibleGroups[MaxSettingsGroups]{};
     bool visibleSections[sizeof(Sections) / sizeof(Sections[0])]{};
     if (groups_.Size() > sizeof(visibleGroups) / sizeof(visibleGroups[0])) {
         Log::Warning(LogSettings, "Too many settings groups to filter");
@@ -815,11 +856,12 @@ void ProjectSettingsView::Filter(StringView query) noexcept {
 }
 
 void ProjectSettingsView::SetMapOverrideCount(usize count) noexcept {
-    const usize next = count > 3 ? 3 : count;
-    for (usize i = 0; i < 3; ++i) {
+    const usize next = count < MapOverrideCapacity ? count : MapOverrideCapacity;
+    for (usize i = 0; i < MapOverrideCapacity; ++i) {
         if (mapOverrideFields_[i]) {
             if (i >= next && i < mapOverrideSize_) {
-                (void)mapOverrideFields_[i]->Editor().SetText("None");
+                WarnSettings(mapOverrideFields_[i]->Editor().SetText(MapOverrideEmptyValue),
+                             "clear a map override");
             }
 
             mapOverrideFields_[i]->SetVisibility(i < next ? Visibility::Visible
@@ -830,16 +872,23 @@ void ProjectSettingsView::SetMapOverrideCount(usize count) noexcept {
     mapOverrideSize_ = next;
 
     if (mapOverrideAdd_) {
-        mapOverrideAdd_->SetEnabled(next < 3);
+        mapOverrideAdd_->SetEnabled(next < MapOverrideCapacity);
     }
 
     if (mapOverrideRemove_) {
         mapOverrideRemove_->SetEnabled(next > 0);
     }
 
+    if (!mapOverrideCount_) {
+        return;
+    }
+
     StringBuilder<> label(allocator_);
-    if (mapOverrideCount_ && label.TryAppendFormat("{} elements", mapOverrideSize_)) {
-        (void)context_.text.SetText(*mapOverrideCount_, label.View(), SmallFont);
+    const auto counted = label.TryAppendFormat("{} elements", mapOverrideSize_);
+    WarnSettings(counted, "build the array count");
+    if (counted) {
+        WarnSettings(context_.text.SetText(*mapOverrideCount_, label.View(), SmallFont),
+                     "show the array count");
     }
 }
 

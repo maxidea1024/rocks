@@ -1,31 +1,30 @@
 #include "DemoColorThemes.h"
 #include "DemoEditorSettings.h"
-#include "DemoLog.h"
 #include "DemoFiles.h"
+#include "DemoLog.h"
 #include "DemoProjectSettingsWindow.h"
-#include "DemoSettingsFile.h"
 #include "DemoRasterImages.h"
-#include "GameHud.h"
-#include "Gallery/GalleryCapture.h"
-#include "Gallery/GallerySelfTest.h"
+#include "DemoSettingsFile.h"
 #include "Gallery/ContentBrowser/BrowserAssetType.h"
 #include "Gallery/ContentBrowser/BrowserView.h"
+#include "Gallery/GalleryCapture.h"
+#include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
-#include <UiRemoteImage/RemoteImagePresenter.h>
 #include "Gallery/OutputLog/GalleryLogSink.h"
+#include "GameHud.h"
 #include "LineSelfTest.h"
-#include "SurfaceSelfTest.h"
 #include "RemoteImageSelfTest.h"
+#include "SurfaceSelfTest.h"
 #include "WebImagesGalleryTest.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
-#include <Config/ConfigContext.h>
-#include <Core/Text/NumberText.h>
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
+#include <Core/Text/NumberText.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -33,6 +32,7 @@
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiRemoteImage/RemoteImagePresenter.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
@@ -59,12 +59,18 @@ constexpr StringView CorruptLayoutFile = "GalleryLayout.corrupt.json";
 constexpr StringView BrowserLayoutFile = "ContentBrowserLayout.json";
 constexpr StringView CorruptBrowserLayoutFile = "ContentBrowserLayout.corrupt.json";
 constexpr uint32 BrowserLayoutVersion = 1;
-// 시작 실패 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11은 시작 실패 공용, 12–14는 웹 이미지
-// 시험 실행 방식: 12 RemoteImagePixelsFailed, 13·14 아래).
+// 웹 이미지 견본의 디스크 캐시 위치·디코드 결과 최대 변 길이다(견본 칸은 이보다 작다 —
+// Docs/Design/UiToolkit RemoteImage 문서).
+constexpr StringView WebImageCacheDirectory = "Saved/UiDemo/Cache/WebImages";
+constexpr uint32 WebImageMaxDimension = 256;
+// 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11·15는 시작 실패 공용, 12–14는 웹 이미지 시험
+// 실행 방식: 12 RemoteImagePixelsFailed, 13·14 아래).
 constexpr int StartArgumentExitCode = 2;
 constexpr int LayoutSaveExitCode = 10;
 constexpr int WebImagesGalleryTestExitCode = 13;
 constexpr int WebImagesPriorityTestExitCode = 14;
+// 견본 목록 파일(Content/WebImages.json5)을 읽지 못했다(원인은 Error 로그).
+constexpr int WebImageCatalogExitCode = 15;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
@@ -335,8 +341,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     auto* config = context.Modules().Services().Find<config::ConfigContext>();
     image::RemoteImageService remoteService(allocator);
     image::RemoteImageOptions remoteOptions;
-    remoteOptions.cacheDirectory = "Saved/UiDemo/Cache/WebImages";
-    remoteOptions.maxOutputDimension = 256;
+    remoteOptions.cacheDirectory = WebImageCacheDirectory;
+    remoteOptions.maxOutputDimension = WebImageMaxDimension;
     const auto remoteReady = remoteService.Initialize(remoteOptions);
     RemoteImagePresenter remoteImages(allocator, remoteService, renderer);
     if (!remoteReady) {
@@ -353,10 +359,19 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
+    // Web Images 탭 견본 목록이다(Content/WebImages.json5 — 갤러리보다 오래 산다). 웹 이미지
+    // 시험은 시험 서버 견본을 쓴다.
+    gallery::WebImageCatalog webImageCatalog(allocator);
+    if (webImagesGalleryTestUrl.IsEmpty()) {
+        if (auto loaded = webImageCatalog.Load(); !loaded) {
+            return WebImageCatalogExitCode;
+        }
+    }
+
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
                                    logBuffer.Value(), config, &remoteImages);
-    auto area =
-        webImagesGalleryTestUrl.IsEmpty() ? gallery.Create() : gallery.Create(fixture.Samples());
+    auto area = gallery.Create(webImagesGalleryTestUrl.IsEmpty() ? webImageCatalog.Samples()
+                                                                 : fixture.Samples());
     if (!area) {
         return 6;
     }
@@ -374,7 +389,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (!webImagesGalleryTestUrl.IsEmpty()) {
         const auto verified =
             webImagesPriorityTest
-                ? gallery::VerifyWebImagesPriority(gallery, area.Value(), webImagesGalleryTestUrl)
+                ? gallery::VerifyWebImagesPriority(allocator, gallery, area.Value(),
+                                                   webImagesGalleryTestUrl)
                 : gallery::VerifyWebImagesGallery(gallery, webImagesGalleryTestUrl);
         if (!verified) {
             // 실패한 단계는 시험이 Error로 남겼다.

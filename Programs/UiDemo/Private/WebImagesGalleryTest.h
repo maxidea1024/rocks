@@ -18,7 +18,8 @@ class GalleryWindow;
 // 갤러리 검증이 끝날 때까지 루프백 URL의 문자열을 소유한다.
 class WebImagesGalleryTestCatalog {
 public:
-    static constexpr usize SampleCount = WebImageSampleCount;
+    // 시험 견본 수다(실제 목록과 같은 규모 — 격자 가상화·우선순위가 여러 화면에 걸치게).
+    static constexpr usize SampleCount = 384;
     explicit WebImagesGalleryTestCatalog(Allocator& allocator) noexcept
         : allocator_(allocator), urls_(allocator) {
     }
@@ -41,7 +42,8 @@ private:
 // 실패하면 그 단계를 Error로 남기고 거짓이다(Main이 종료 코드 13).
 bool VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) noexcept;
 // --web-images-priority-test: 화면 안 칸이 화면 밖 느린 요청보다 먼저 오는지 본다(종료 코드 14).
-bool VerifyWebImagesPriority(GalleryWindow& gallery, const SharedPtr<DockManager>& area,
-                             StringView baseUrl) noexcept;
+// allocator는 갤러리 트리보다 오래 살아야 한다(시험 Application이 트리에 붙는다).
+bool VerifyWebImagesPriority(Allocator& allocator, GalleryWindow& gallery,
+                             const SharedPtr<DockManager>& area, StringView baseUrl) noexcept;
 
 } // namespace rocks::ui::gallery

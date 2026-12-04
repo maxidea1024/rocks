@@ -1,5 +1,9 @@
 #include "WebImageRows.h"
 
+#include "../../DemoLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/TileView.h>
@@ -8,6 +12,17 @@
 namespace rocks::ui::gallery {
 
 namespace {
+
+// 카드 모양이다: 행 바깥 여백, 그림 상자·카드 둥근 모서리, 카드 안 여백, 제목 위아래 간격.
+constexpr Vec4 WebImageRowPadding{5, 5, 5, 5};
+constexpr float WebImagePictureRadius = 5;
+constexpr float WebImageCardRadius = 7;
+constexpr Vec4 WebImageCardPadding{8, 8, 8, 8};
+constexpr float WebImageTitleBefore = 8;
+constexpr float WebImageTitleAfter = 2;
+// 상태 글 불투명도다(진행·실패는 진하게, 대기·완료는 흐리게).
+constexpr float WebImageStatusStrongOpacity = 0.85f;
+constexpr float WebImageStatusWeakOpacity = 0.42f;
 
 StringView ItemCaption(const WebImageItem& item) noexcept {
     switch (item.state) {
@@ -46,7 +61,7 @@ Result<SharedPtr<Element>> WebImageRows::CreateRow(Allocator& allocator) noexcep
 
     auto padded = frame.Value()->SetBrush(Brush{.mode = BrushMode::None});
     if (padded) {
-        padded = frame.Value()->SetPadding({5, 5, 5, 5});
+        padded = frame.Value()->SetPadding(WebImageRowPadding);
     }
 
     return padded ? Result<SharedPtr<Element>>::Success(frame.Value())
@@ -68,8 +83,9 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
     }
 
     title.Value()->SetOverflow(TextOverflow::End);
-    const auto& colors = DefaultThemeColors();
-    auto built = picture.Value()->SetBrush(Brush::RoundedBox(colors.Get(ThemeSlot::Recessed), 5));
+    // 테마를 바꿔도 따라가게 테마 자리 brush를 쓴다.
+    auto built = picture.Value()->SetStyleBrush(
+        StyleBrush::RoundedBox(ThemeSlot::Recessed, WebImagePictureRadius));
     if (built) {
         built = picture.Value()->TryAddChild(item.image ? item.image : placeholder.Value());
     }
@@ -79,7 +95,8 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
     }
 
     if (built) {
-        built = stack.Value()->TryAddSlot(title.Value(), {.before = 8, .after = 2});
+        built = stack.Value()->TryAddSlot(
+            title.Value(), {.before = WebImageTitleBefore, .after = WebImageTitleAfter});
     }
 
     if (built) {
@@ -87,10 +104,12 @@ Result<void> WebImageRows::BuildCard(usize index) noexcept {
     }
 
     if (built) {
-        built =
-            card.Value()->Construct({.content = stack.Value(),
-                                     .brush = Brush::RoundedBox(colors.Get(ThemeSlot::Panel), 7),
-                                     .padding = {8, 8, 8, 8}});
+        built = card.Value()->Construct({.content = stack.Value(), .padding = WebImageCardPadding});
+    }
+
+    if (built) {
+        built = card.Value()->SetStyleBrush(
+            StyleBrush::RoundedBox(ThemeSlot::Panel, WebImageCardRadius));
     }
 
     if (built) {
@@ -152,7 +171,11 @@ Result<void> WebImageRows::Show(usize index, const SharedPtr<RemoteImageView>& i
         const auto next = image ? image : item.placeholder;
         item.pictureFrame->RemoveChild(*previous);
         if (auto added = item.pictureFrame->TryAddChild(next); !added) {
-            (void)item.pictureFrame->TryAddChild(previous);
+            if (auto restored = item.pictureFrame->TryAddChild(previous); !restored) {
+                Log::Warning(LogUiDemo, "A web image could not be restored ({Error})",
+                             ErrorCodeName(restored.Error()));
+            }
+
             return added;
         }
     }
@@ -203,14 +226,24 @@ void WebImageRows::SetState(usize index, WebImageItemState state, ErrorCode erro
     item.state = state;
     item.error = error;
     if (item.statusLabel) {
-        (void)context.text.SetText(*item.statusLabel, ItemCaption(item), SmallFont);
-        auto color =
-            DefaultThemeColors().Get(state == WebImageItemState::Loading  ? ThemeSlot::Primary
-                                     : state == WebImageItemState::Failed ? ThemeSlot::Error
-                                                                          : ThemeSlot::Foreground);
-        color.a = state == WebImageItemState::Loading || state == WebImageItemState::Failed ? 0.85f
-                                                                                            : 0.42f;
-        item.statusLabel->SetColor(color);
+        if (auto set = context.text.SetText(*item.statusLabel, ItemCaption(item), SmallFont);
+            !set) {
+            Log::Warning(LogUiDemo, "A web image status could not be shown ({Error})",
+                         ErrorCodeName(set.Error()));
+        }
+
+        const bool strong =
+            state == WebImageItemState::Loading || state == WebImageItemState::Failed;
+        item.statusLabel->SetColor(
+            ColorRef::FromTheme(state == WebImageItemState::Loading  ? ThemeSlot::Primary
+                                : state == WebImageItemState::Failed ? ThemeSlot::Error
+                                                                     : ThemeSlot::Foreground));
+        if (auto faded = item.statusLabel->SetRenderOpacity(strong ? WebImageStatusStrongOpacity
+                                                                   : WebImageStatusWeakOpacity);
+            !faded) {
+            Log::Warning(LogUiDemo, "A web image status could not be faded ({Error})",
+                         ErrorCodeName(faded.Error()));
+        }
     }
 }
 

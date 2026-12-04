@@ -6,8 +6,8 @@ namespace rocks::ui {
 
 namespace {
 
-// 프로젝트 설정 창 제목·크기다(UE Project Settings 창처럼 가운데에 연다).
-constexpr StringView ProjectSettingsTitle = "Project Settings";
+// 프로젝트 설정 창 크기다(UE Project Settings 창처럼 가운데에 연다). 제목은
+// GalleryWindow::ProjectSettingsTab이다.
 constexpr uint32 ProjectSettingsWidth = 1100;
 constexpr uint32 ProjectSettingsHeight = 760;
 
@@ -45,7 +45,7 @@ Result<void> DemoProjectSettingsWindow::Open() noexcept {
     }
 
     platform::WindowDesc desc;
-    desc.title = ProjectSettingsTitle;
+    desc.title = gallery::GalleryWindow::ProjectSettingsTab;
     desc.width = ProjectSettingsWidth;
     desc.height = ProjectSettingsHeight;
     desc.centerInWorkArea = true;
@@ -63,7 +63,8 @@ Result<void> DemoProjectSettingsWindow::Open() noexcept {
     }
 
     // 독 연결 없이 더한다 — 탭 띄우기·창 사이 탭 끌기 대상이 아니다(33.13절).
-    auto added = windows_.Add(Move(native.Value()), content.Value(), ProjectSettingsTitle);
+    auto added = windows_.Add(Move(native.Value()), content.Value(),
+                              gallery::GalleryWindow::ProjectSettingsTab);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }

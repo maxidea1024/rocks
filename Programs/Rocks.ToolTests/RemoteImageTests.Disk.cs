@@ -51,6 +51,7 @@ internal static partial class RemoteImageTests
         {
             directory.Write("unrelated.txt", "preserve me");
         }
+
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -70,10 +71,12 @@ internal static partial class RemoteImageTests
                 {
                     Verify.Equal(test.Requests[pass], server.Count(DiskPath), $"network requests after reader {pass + 1}");
                 }
+
                 if (pass == 0)
                 {
                     InspectDiskEntries(directory, test.Name);
                 }
+
                 if (test.Pixels[pass] == "clear")
                 {
                     Verify.Equal(0, Directory.GetFiles(directory.Root, "*.http", SearchOption.AllDirectories).Length,
@@ -81,6 +84,7 @@ internal static partial class RemoteImageTests
                     Verify.Equal("preserve me", File.ReadAllText(directory.FilePath("unrelated.txt")), "unrelated file");
                 }
             }
+
             if (test.Name == "orphan-304")
             {
                 Verify.That(server.Count(DiskPath) is 1 or 2, "unusable 304 must not loop");
@@ -106,6 +110,7 @@ internal static partial class RemoteImageTests
                 Verify.That(stored.AsSpan().IndexOf("session=fixture-only"u8) < 0, "private cookie persisted");
             }
         }
+
         if (scenario is not ("corrupt-entry" or "missing-entry"))
         {
             return;
@@ -145,6 +150,7 @@ internal static partial class RemoteImageTests
         {
             Verify.That(!headers.ContainsKey("If-None-Match"), "unexpected ETag validator");
         }
+
         if (validating && scenario == "modified-304")
         {
             Verify.Equal(Modified, headers.GetValueOrDefault("If-Modified-Since"), "Last-Modified fallback");
@@ -158,6 +164,7 @@ internal static partial class RemoteImageTests
         {
             return new("304 Not Modified", "image/png", [], Fresh);
         }
+
         if (validating && scenario != "etag-replaced")
         {
             if (scenario == "deleted-while-validating")
@@ -168,6 +175,7 @@ internal static partial class RemoteImageTests
                     File.Delete(path);
                 }
             }
+
             string validator = scenario switch
             {
                 "modified-304" => $"Last-Modified: {Modified}\r\n",
@@ -176,10 +184,12 @@ internal static partial class RemoteImageTests
             };
             return new("304 Not Modified", "image/png", [], Fresh + validator);
         }
+
         if (ordinal > 1)
         {
             return new("200 OK", "image/png", GrayAlphaPng, Fresh + "ETag: \"replacement\"\r\n");
         }
+
         string policy = scenario switch
         {
             "etag-304" or "etag-replaced" or "mismatched-304" or "deleted-while-validating" =>

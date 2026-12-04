@@ -66,8 +66,10 @@ internal static partial class RemoteImageTests
                     {
                         Verify.Equal(i == requests.Length - 1 ? failures : successes, requests[i], $"GET {i} at {path}");
                     }
+
                     ++checkpoint;
                 }
+
                 return new("200 OK", "image/png", RgbaPng, Fresh);
             }
 
@@ -85,6 +87,7 @@ internal static partial class RemoteImageTests
                     firstWave.TrySetResult();
                 }
             }
+
             try
             {
                 await firstWave.Task.WaitAsync(TimeSpan.FromSeconds(10), stop);

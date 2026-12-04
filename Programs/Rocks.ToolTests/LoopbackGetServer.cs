@@ -42,6 +42,7 @@ internal sealed class LoopbackGetServer(
                 {
                     return;
                 }
+
                 string[] fields = requestLine.Split(' ');
                 Verify.That(fields.Length == 3 && fields[0] == "GET" && fields[2] == "HTTP/1.1",
                     "unexpected GET request: " + requestLine);
@@ -70,6 +71,7 @@ internal sealed class LoopbackGetServer(
                 {
                     headers += $"Content-Length: {reply.Body.Length}\r\n";
                 }
+
                 byte[] response = [.. Encoding.ASCII.GetBytes(headers + "\r\n"), .. reply.Body];
                 await stream.WriteAsync(response, stop);
             }

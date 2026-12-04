@@ -131,14 +131,15 @@ TileView* FindTiles(Element& root) noexcept {
 
 } // namespace
 
-bool VerifyWebImagesPriority(GalleryWindow& gallery, const SharedPtr<DockManager>& area,
-                             StringView baseUrl) noexcept {
+bool VerifyWebImagesPriority(Allocator& allocator, GalleryWindow& gallery,
+                             const SharedPtr<DockManager>& area, StringView baseUrl) noexcept {
     auto* page = gallery.WebImages();
     if (!page) {
         return Fail("priority page");
     }
 
-    SystemAllocator allocator;
+    // 시험 Application은 갤러리 트리에 붙고 요소들이 앱 allocator로 만든 객체(타이머·약한 참조)를
+    // 앱보다 오래 쥘 수 있다 — 트리보다 오래 사는 allocator를 쓴다.
     Application app(allocator);
     const auto& single = gallery.WidgetsSamples().webImage;
     const auto sampleBounds = Geometry::Root({64, 64}, {});

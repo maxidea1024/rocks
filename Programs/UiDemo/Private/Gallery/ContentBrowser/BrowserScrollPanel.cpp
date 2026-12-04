@@ -3,11 +3,10 @@
 #include "../../DemoLog.h"
 
 #include <Core/Diagnostics/Log.h>
-
 #include <Core/Math/MathUtility.h>
 #include <UiCore/OsFileDragOperation.h>
-#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 
 namespace rocks::ui::gallery {
@@ -71,7 +70,11 @@ Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
     list_ = &list;
     bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda([this](float offset) noexcept {
         const double extent = list_->MaxScrollOffset() + list_->GetGeometry().size.y;
-        (void)list_->SetScrollOffset(static_cast<double>(offset) * extent);
+        if (auto scrolled = list_->SetScrollOffset(static_cast<double>(offset) * extent);
+            !scrolled) {
+            Log::Warning(LogUiDemo, "The asset view could not scroll ({Error})",
+                         ErrorCodeName(scrolled.Error()));
+        }
     }));
     return Result<void>::Success();
 }

@@ -55,29 +55,29 @@ inline constexpr BrowserAssetType RenderTarget{
 inline constexpr BrowserAssetType Skeleton{"Skeleton",
                                            VectorImageKey::FromPath("UiDemo/Browser/Skeleton"),
                                            ThemeSlot::AccentPink, "NewSkeleton"};
-inline constexpr BrowserAssetType AnimationSequence{
-    "AnimationSequence", VectorImageKey::FromPath("UiDemo/Browser/AnimationSequence"),
+inline constexpr BrowserAssetType AnimationClip{
+    "AnimationClip", VectorImageKey::FromPath("UiDemo/Browser/AnimationClip"),
     ThemeSlot::AccentPink, "NewAnimationSequence"};
-inline constexpr BrowserAssetType AnimationMontage{
-    "AnimationMontage", VectorImageKey::FromPath("UiDemo/Browser/AnimationMontage"),
+inline constexpr BrowserAssetType AnimationSlotClip{
+    "AnimationSlotClip", VectorImageKey::FromPath("UiDemo/Browser/AnimationSlotClip"),
     ThemeSlot::AccentPink, "NewAnimationMontage"};
-inline constexpr BrowserAssetType BlendSpace{"BlendSpace",
-                                             VectorImageKey::FromPath("UiDemo/Browser/BlendSpace"),
-                                             ThemeSlot::AccentPink, "NewBlendSpace"};
+inline constexpr BrowserAssetType AnimationBlend{
+    "AnimationBlend", VectorImageKey::FromPath("UiDemo/Browser/AnimationBlend"),
+    ThemeSlot::AccentPink, "NewBlendSpace"};
 inline constexpr BrowserAssetType AnimationGraph{
     "AnimationGraph", VectorImageKey::FromPath("UiDemo/Browser/AnimationGraph"),
     ThemeSlot::AccentPink, "NewAnimationGraph"};
 inline constexpr BrowserAssetType PhysicsAsset{
     "PhysicsAsset", VectorImageKey::FromPath("UiDemo/Browser/PhysicsAsset"), ThemeSlot::AccentBlue,
     "NewPhysicsAsset"};
-inline constexpr BrowserAssetType ParticleSystem{
-    "ParticleSystem", VectorImageKey::FromPath("UiDemo/Browser/ParticleSystem"),
-    ThemeSlot::AccentPurple, "NewParticleSystem"};
-inline constexpr BrowserAssetType SoundCue{"SoundCue",
-                                           VectorImageKey::FromPath("UiDemo/Browser/SoundCue"),
-                                           ThemeSlot::AccentPurple, "NewSoundCue"};
-inline constexpr BrowserAssetType SoundAttenuation{
-    "SoundAttenuation", VectorImageKey::FromPath("UiDemo/Browser/SoundAttenuation"),
+inline constexpr BrowserAssetType Effect{"Effect",
+                                         VectorImageKey::FromPath("UiDemo/Browser/Effect"),
+                                         ThemeSlot::AccentPurple, "NewParticleSystem"};
+inline constexpr BrowserAssetType SoundEvent{"SoundEvent",
+                                             VectorImageKey::FromPath("UiDemo/Browser/SoundEvent"),
+                                             ThemeSlot::AccentPurple, "NewSoundCue"};
+inline constexpr BrowserAssetType AttenuationSettings{
+    "AttenuationSettings", VectorImageKey::FromPath("UiDemo/Browser/AttenuationSettings"),
     ThemeSlot::AccentPurple, "NewSoundAttenuation"};
 inline constexpr BrowserAssetType Font{"Font", VectorImageKey::FromPath("UiDemo/Browser/Font"),
                                        ThemeSlot::AccentOrange, "NewFont"};
@@ -87,9 +87,9 @@ inline constexpr BrowserAssetType DataTable{"DataTable",
 inline constexpr BrowserAssetType DataAsset{"DataAsset",
                                             VectorImageKey::FromPath("UiDemo/Browser/DataAsset"),
                                             ThemeSlot::AccentYellow, "NewDataAsset"};
-inline constexpr BrowserAssetType UserInterface{
-    "UserInterface", VectorImageKey::FromPath("UiDemo/Browser/UserInterface"),
-    ThemeSlot::AccentBlue, "NewUserInterface"};
+inline constexpr BrowserAssetType WidgetAsset{
+    "WidgetAsset", VectorImageKey::FromPath("UiDemo/Browser/WidgetAsset"), ThemeSlot::AccentBlue,
+    "NewUserInterface"};
 inline constexpr BrowserAssetType Timeline{"Timeline",
                                            VectorImageKey::FromPath("UiDemo/Browser/Timeline"),
                                            ThemeSlot::AccentOrange, "NewTimeline"};
@@ -104,34 +104,13 @@ inline constexpr BrowserAssetType PostProcess{
     "NewPostProcess"};
 
 // 필터 메뉴 순서다(형식마다 체크 — 26.12절). 순서가 필터 비트 번호다.
-inline constexpr const BrowserAssetType* Filterable[] = {&Material,
-                                                         &Texture,
-                                                         &StaticMesh,
-                                                         &SkeletalMesh,
-                                                         &Level,
-                                                         &Prefab,
-                                                         &Sound,
-                                                         &Curve,
-                                                         &MaterialInstance,
-                                                         &TextureCube,
-                                                         &RenderTarget,
-                                                         &Skeleton,
-                                                         &AnimationSequence,
-                                                         &AnimationMontage,
-                                                         &BlendSpace,
-                                                         &AnimationGraph,
-                                                         &PhysicsAsset,
-                                                         &ParticleSystem,
-                                                         &SoundCue,
-                                                         &SoundAttenuation,
-                                                         &Font,
-                                                         &DataTable,
-                                                         &DataAsset,
-                                                         &UserInterface,
-                                                         &Timeline,
-                                                         &Sequence,
-                                                         &Landscape,
-                                                         &PostProcess};
+inline constexpr const BrowserAssetType* Filterable[] = {
+    &Material,       &Texture,      &StaticMesh,    &SkeletalMesh,      &Level,
+    &Prefab,         &Sound,        &Curve,         &MaterialInstance,  &TextureCube,
+    &RenderTarget,   &Skeleton,     &AnimationClip, &AnimationSlotClip, &AnimationBlend,
+    &AnimationGraph, &PhysicsAsset, &Effect,        &SoundEvent,        &AttenuationSettings,
+    &Font,           &DataTable,    &DataAsset,     &WidgetAsset,       &Timeline,
+    &Sequence,       &Landscape,    &PostProcess};
 inline constexpr usize FilterableCount = sizeof(Filterable) / sizeof(Filterable[0]);
 static_assert(FilterableCount <= 32);
 

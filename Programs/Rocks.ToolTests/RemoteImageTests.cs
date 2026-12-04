@@ -59,6 +59,7 @@ internal static partial class RemoteImageTests
         {
             suite.Add("Native.RemoteImage.gallery", () => RunGalleryAsync(environment, Path.GetFullPath(uiDemo, options.Root)));
             suite.Add("Native.RemoteImage.gallery-priority", () => RunPriorityGalleryAsync(environment, Path.GetFullPath(uiDemo, options.Root)));
+            suite.Add("Native.RemoteImage.pixels", () => RunPixelsAsync(environment, Path.GetFullPath(uiDemo, options.Root)));
         }
     }
 
@@ -83,10 +84,12 @@ internal static partial class RemoteImageTests
                 arguments[3] = origin + RawImagePath;
                 arguments[4] = origin + EscapedImagePath;
             }
+
             if (cache is not null)
             {
                 arguments = [.. arguments, cache.Root];
             }
+
             var child = await ProcessRunner.RunAsync(new(executable,
                 arguments,
                 options.Root, environment, Timeout: TimeSpan.FromSeconds(30)), stop.Token);
@@ -119,6 +122,7 @@ internal static partial class RemoteImageTests
         {
             Verify.Equal(second, server.Count("/second"), "HTTP requests for second image");
         }
+
         Verify.Equal(release, server.Count("/release"), "HTTP requests releasing delayed image");
     }
 
@@ -162,6 +166,7 @@ internal static partial class RemoteImageTests
                 {
                     return new("200 OK", "image/png", RgbaPng, $"ETag: {tag}\r\nCache-Control: no-cache\r\n");
                 }
+
                 Verify.Equal(tag, requestHeaders.GetValueOrDefault("If-None-Match"), "reload must revalidate");
                 return scenario switch
                 {
@@ -170,6 +175,7 @@ internal static partial class RemoteImageTests
                     _ => new("200 OK", "image/png", TransparentPng, Fresh)
                 };
             }
+
             return path == DiskPath ? DiskReply(scenario, ordinal, requestHeaders, cacheDirectory!) : ReplyFor(path, ordinal);
         }
 
@@ -189,27 +195,33 @@ internal static partial class RemoteImageTests
             {
                 return ("200 OK", "image/png", ThumbnailPng);
             }
+
             if (scenario == "decode-budget")
             {
                 return ("200 OK", "image/png", TransparentPng);
             }
+
             if (path == "/second" || (ordinal > 1 && scenario is "http-error" or "corrupt" or "ui-corrupt"))
             {
                 return ("200 OK", "image/jpeg", GrayJpeg);
             }
+
             if (path == "/release" || (scenario == "no-store" && ordinal > 1))
             {
                 return ("200 OK", "image/png", GrayAlphaPng);
             }
+
             if (scenario is "http-error" or "ui-failure")
             {
                 // 디코딩 가능한 본문도 HTTP 오류를 성공 이미지로 바꿀 수 없다.
                 return ("404 Not Found", "image/png", RgbaPng);
             }
+
             if (scenario is "corrupt" or "ui-corrupt")
             {
                 return ("200 OK", "image/png", RgbaPng[..16]);
             }
+
             return ("200 OK", "image/png", RgbaPng);
         }
     }

@@ -19,89 +19,94 @@ internal static class HttpTransportTests
 
         string[] probes = name == "EngineTests" ? ["http-curl", "http-client"] : ["http-client"];
         foreach (string probe in probes)
-        foreach (string scenario in new[] { "get", "post", "limited" })
         {
-            suite.Add("Native.HttpTransport." + probe + "." + scenario, async () =>
+            foreach (string scenario in new[] { "get", "post", "limited" })
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var listener = new TcpListener(IPAddress.Loopback, 0);
-                listener.Start();
-                Task<ProcessResult>? child = null;
-                try
+                suite.Add("Native.HttpTransport." + probe + "." + scenario, async () =>
                 {
-                    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                    string url = $"http://127.0.0.1:{port}/probe";
-                    child = ProcessRunner.RunAsync(new(executable,
-                        ["--process-probe", probe, scenario, url], options.Root, environment,
-                        Timeout: TimeSpan.FromSeconds(12)), timeout.Token);
-
-                    Task<TcpClient> accept = listener.AcceptTcpClientAsync(timeout.Token).AsTask();
-                    if (await Task.WhenAny(accept, child) == child)
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    var listener = new TcpListener(IPAddress.Loopback, 0);
+                    listener.Start();
+                    Task<ProcessResult>? child = null;
+                    try
                     {
-                        var early = await child;
-                        throw new InvalidOperationException($"HTTP probe exited before connecting ({early.ExitCode}): {early.StdOut} {early.StdErr}");
-                    }
+                        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                        string url = $"http://127.0.0.1:{port}/probe";
+                        child = ProcessRunner.RunAsync(new(executable,
+                            ["--process-probe", probe, scenario, url], options.Root, environment,
+                            Timeout: TimeSpan.FromSeconds(12)), timeout.Token);
 
-                    using TcpClient socket = await accept;
-                    await using NetworkStream stream = socket.GetStream();
-                    using var received = new MemoryStream();
-                    byte[] buffer = new byte[1024];
-                    int headerEnd = -1;
-                    int bodyLength = 0;
-                    while (headerEnd < 0 || received.Length < headerEnd + 4 + bodyLength)
-                    {
-                        int count = await stream.ReadAsync(buffer, timeout.Token);
-                        Verify.That(count > 0, "client closed before completing the request");
-                        received.Write(buffer, 0, count);
-                        Verify.That(received.Length <= 16 * 1024, "request exceeds test limit");
-                        string text = Encoding.Latin1.GetString(received.GetBuffer(), 0, (int)received.Length);
-                        if (headerEnd < 0)
+                        Task<TcpClient> accept = listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+                        if (await Task.WhenAny(accept, child) == child)
                         {
-                            headerEnd = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-                            if (headerEnd >= 0)
+                            var early = await child;
+                            throw new InvalidOperationException($"HTTP probe exited before connecting ({early.ExitCode}): {early.StdOut} {early.StdErr}");
+                        }
+
+                        using TcpClient socket = await accept;
+                        await using NetworkStream stream = socket.GetStream();
+                        using var received = new MemoryStream();
+                        byte[] buffer = new byte[1024];
+                        int headerEnd = -1;
+                        int bodyLength = 0;
+                        while (headerEnd < 0 || received.Length < headerEnd + 4 + bodyLength)
+                        {
+                            int count = await stream.ReadAsync(buffer, timeout.Token);
+                            Verify.That(count > 0, "client closed before completing the request");
+                            received.Write(buffer, 0, count);
+                            Verify.That(received.Length <= 16 * 1024, "request exceeds test limit");
+                            string text = Encoding.Latin1.GetString(received.GetBuffer(), 0, (int)received.Length);
+                            if (headerEnd < 0)
                             {
-                                foreach (string line in text[..headerEnd].Split("\r\n"))
+                                headerEnd = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                                if (headerEnd >= 0)
                                 {
-                                    if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                                    foreach (string line in text[..headerEnd].Split("\r\n"))
                                     {
-                                        bodyLength = int.Parse(line["Content-Length:".Length..].Trim());
+                                        if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            bodyLength = int.Parse(line["Content-Length:".Length..].Trim());
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    byte[] request = received.ToArray();
-                    string headers = Encoding.Latin1.GetString(request, 0, headerEnd);
-                    Verify.That(headers.StartsWith((scenario == "post" ? "POST" : "GET") + " /probe HTTP/1.1\r\n",
-                        StringComparison.Ordinal), "unexpected request line: " + headers);
-                    if (scenario == "post")
-                    {
-                        string[] probeHeaders = headers.Split("\r\n").Where(line => line.StartsWith("X-Probe:", StringComparison.OrdinalIgnoreCase)).ToArray();
-                        Verify.That(probeHeaders.Length == 1 && probeHeaders[0]["X-Probe:".Length..].Trim() == "one", "request header");
-                        Verify.That(request.AsSpan(headerEnd + 4).SequenceEqual(new byte[] { 0x41, 0, 0xff, 0x42 }), "binary request body");
-                    }
-                    else
-                    {
-                        Verify.That(bodyLength == 0 && request.Length == headerEnd + 4, "GET unexpectedly contained a body");
-                    }
+                        byte[] request = received.ToArray();
+                        string headers = Encoding.Latin1.GetString(request, 0, headerEnd);
+                        Verify.That(headers.StartsWith((scenario == "post" ? "POST" : "GET") + " /probe HTTP/1.1\r\n",
+                            StringComparison.Ordinal), "unexpected request line: " + headers);
+                        if (scenario == "post")
+                        {
+                            string[] probeHeaders = headers.Split("\r\n").Where(line => line.StartsWith("X-Probe:", StringComparison.OrdinalIgnoreCase)).ToArray();
+                            Verify.That(probeHeaders.Length == 1 && probeHeaders[0]["X-Probe:".Length..].Trim() == "one", "request header");
+                            Verify.That(request.AsSpan(headerEnd + 4).SequenceEqual(new byte[] { 0x41, 0, 0xff, 0x42 }), "binary request body");
+                        }
+                        else
+                        {
+                            Verify.That(bodyLength == 0 && request.Length == headerEnd + 4, "GET unexpectedly contained a body");
+                        }
 
-                    byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nX-Reply: yes\r\nConnection: close\r\n\r\ntest");
-                    await stream.WriteAsync(response, timeout.Token);
-                    var result = await child;
-                    Verify.Equal(0, result.ExitCode, $"HTTP probe {scenario}: {result.StdOut} {result.StdErr}");
-                }
-                finally
-                {
-                    timeout.Cancel();
-                    listener.Stop();
-                    if (child is not null)
-                    {
-                        try { await child; }
-                        catch (OperationCanceledException) { }
+                        byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nX-Reply: yes\r\nConnection: close\r\n\r\ntest");
+                        await stream.WriteAsync(response, timeout.Token);
+                        var result = await child;
+                        Verify.Equal(0, result.ExitCode, $"HTTP probe {scenario}: {result.StdOut} {result.StdErr}");
                     }
-                }
-            });
+                    finally
+                    {
+                        timeout.Cancel();
+                        listener.Stop();
+                        if (child is not null)
+                        {
+                            try
+                            {
+                                await child;
+                            }
+                            catch (OperationCanceledException) { }
+                        }
+                    }
+                });
+            }
         }
 
         suite.Add("Native.HttpTransport.http-client.running-and-pending-shutdown", async () =>
@@ -128,6 +133,7 @@ internal static class HttpTransportTests
                         var early = await child;
                         throw new InvalidOperationException($"Shutdown probe exited before connecting ({early.ExitCode}): {early.StdOut} {early.StdErr}");
                     }
+
                     TcpClient socket = await accept;
                     sockets.Add(socket);
                     using var request = new MemoryStream();
@@ -142,10 +148,20 @@ internal static class HttpTransportTests
                         headers = Encoding.ASCII.GetString(request.GetBuffer(), 0, (int)request.Length);
                     } while (!headers.Contains("\r\n\r\n", StringComparison.Ordinal));
 
-                    if (headers.StartsWith("GET /hold ", StringComparison.Ordinal)) hold = socket;
-                    else if (headers.StartsWith("GET /barrier ", StringComparison.Ordinal)) barrier = socket;
-                    else throw new InvalidOperationException("Unexpected request: " + headers);
+                    if (headers.StartsWith("GET /hold ", StringComparison.Ordinal))
+                    {
+                        hold = socket;
+                    }
+                    else if (headers.StartsWith("GET /barrier ", StringComparison.Ordinal))
+                    {
+                        barrier = socket;
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException("Unexpected request: " + headers);
+                    }
                 }
+
                 Verify.That(hold is not null && barrier is not null, "both running and barrier requests must arrive");
                 byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 await barrier!.GetStream().WriteAsync(response, timeout.Token);
@@ -156,10 +172,17 @@ internal static class HttpTransportTests
             {
                 timeout.Cancel();
                 listener.Stop();
-                foreach (TcpClient socket in sockets) socket.Dispose();
+                foreach (TcpClient socket in sockets)
+                {
+                    socket.Dispose();
+                }
+
                 if (child is not null)
                 {
-                    try { await child; }
+                    try
+                    {
+                        await child;
+                    }
                     catch (OperationCanceledException) { }
                 }
             }

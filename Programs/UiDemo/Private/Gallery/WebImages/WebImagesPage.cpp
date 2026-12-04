@@ -1,5 +1,6 @@
 #include "WebImagesPage.h"
 
+#include "WebImageGrid.h"
 #include "WebImageRows.h"
 
 #include <Core/Diagnostics/Log.h>

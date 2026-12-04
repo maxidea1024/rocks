@@ -1,5 +1,6 @@
 #include "Win64FileDropTarget.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
 
@@ -9,7 +10,7 @@ namespace {
 
 constexpr LogCategory LogWin64FileDrop{"PlatformWindow.Win64FileDrop"};
 // DragQueryFileW에 이 번호를 주면 파일 수를 돌려준다(Win32 계약).
-constexpr UINT DragQueryFileCount = 0xFFFFFFFFu;
+constexpr UINT DragQueryFileCount = NumericLimits<UINT>::Max();
 
 FORMATETC FileListFormat() noexcept {
     return FORMATETC{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};

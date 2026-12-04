@@ -4,6 +4,7 @@
 #include "DragDropReport.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/Path.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiCore/PaintList.h>
@@ -17,6 +18,11 @@ constexpr float DropZoneRadius = 4;
 constexpr float DropZoneOutline = 1;
 // 판정 테두리 두께다(끄는 것이 위에 있을 때).
 constexpr float DropZoneVerdictOutline = 2;
+// 후보 테두리는 Primary를 조금 흐리게, 바탕은 Primary 쪽으로 이만큼 섞는다(받음 판정이면 더
+// 진하게).
+constexpr float DropZoneCandidateOutlineAlpha = 0.8f;
+constexpr float DropZoneCandidateTint = 0.14f;
+constexpr float DropZoneAcceptTint = 0.28f;
 constexpr Vec2 DropZoneTitleAt{8, 6};
 constexpr Vec2 DropZoneContentsAt{8, 30};
 constexpr StringView EmptyContents = "(empty)";
@@ -75,16 +81,15 @@ void DropZone::Clear() noexcept {
 void DropZone::ShowFiles(Span<const String> paths) noexcept {
     contents_.Clear();
     for (const String& path : paths) {
-        const StringView text = path.View();
-        usize start = 0;
-        for (usize i = 0; i < text.ByteCount(); ++i) {
-            if (text.Data()[i] == '/' || text.Data()[i] == '\\') {
-                start = i + 1;
-            }
+        const auto name = Path::FileName(path.View());
+        if (!name) {
+            Log::Warning(LogDropZone, "A dropped path could not be split ({Error}): {Path}",
+                         ErrorCodeName(name.Error()), path.View());
+            continue;
         }
 
         if ((!contents_.IsEmpty() && !contents_.TryAppend(ContentsSeparator)) ||
-            !contents_.TryAppend(text.SliceBytes(start, text.ByteCount() - start))) {
+            !contents_.TryAppend(name.Value())) {
             Log::Warning(LogDropZone, "Dropped file names could not be displayed");
             break;
         }
@@ -154,7 +159,7 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     float width = DropZoneOutline;
     if (candidate_ || osCandidate_) {
         outline = theme.Get(ThemeSlot::Primary);
-        outline.a *= 0.8f;
+        outline.a *= DropZoneCandidateOutlineAlpha;
         width = DropZoneVerdictOutline;
     }
 
@@ -166,10 +171,11 @@ Result<void> DropZone::OnPaint(PaintList& list, int32 layer) const noexcept {
     LinearColor fill = theme.Get(ThemeSlot::Recessed);
     if (candidate_ || osCandidate_ || (osFilesOnly_ && verdict_ && verdict_.Value())) {
         const LinearColor accent = theme.Get(ThemeSlot::Primary);
-        const float strength = verdict_ && verdict_.Value() ? 0.28f : 0.14f;
-        fill.r = fill.r * (1.0f - strength) + accent.r * strength;
-        fill.g = fill.g * (1.0f - strength) + accent.g * strength;
-        fill.b = fill.b * (1.0f - strength) + accent.b * strength;
+        const float strength =
+            verdict_ && verdict_.Value() ? DropZoneAcceptTint : DropZoneCandidateTint;
+        const float alpha = fill.a;
+        fill = LinearColor::Lerp(fill, accent, strength);
+        fill.a = alpha;
     }
 
     const Brush box = Brush::RoundedBox(fill, DropZoneRadius, outline, width);

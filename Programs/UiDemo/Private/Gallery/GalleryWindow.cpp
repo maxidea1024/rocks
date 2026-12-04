@@ -37,6 +37,14 @@ Result<SharedPtr<DockManager>> Fail(StringView step, const Result<T>& failed) no
     return Result<SharedPtr<DockManager>>::Failure(failed.Error());
 }
 
+// 웹 이미지 견본의 주소 바꾸기 실패를 원인과 함께 남긴다(버리지 않는다).
+void WarnWebImage(const Result<void>& result, StringView action) noexcept {
+    if (!result) {
+        Log::Warning(LogGallery, "The gallery could not {Action}: {Error}", action,
+                     ErrorCodeName(result.Error()));
+    }
+}
+
 } // namespace
 
 GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
@@ -90,7 +98,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
         return dock;
     }
 
-    auto added = AddTab(*dock.Value(), "Project Settings", projectSettings_);
+    auto added = AddTab(*dock.Value(), ProjectSettingsTab, projectSettings_);
     if (!added) {
         return Result<SharedPtr<DockManager>>::Failure(added.Error());
     }
@@ -114,8 +122,9 @@ void GalleryWindow::LoadWebImage() noexcept {
     auto& sample = widgets_.webImage;
     cacheMessage_ = {};
     const auto url = sample.url->Editor().GetText();
-    (void)context_.remoteImages->SetUrl(sample.image, url);
-    (void)context_.remoteImages->SetUrl(sample.customImage, url);
+    WarnWebImage(context_.remoteImages->SetUrl(sample.image, url), "load the web image");
+    WarnWebImage(context_.remoteImages->SetUrl(sample.customImage, url),
+                 "load the custom web image");
 }
 
 void GalleryWindow::SetWebImageCacheStatus(bool clearing, StringView message) noexcept {
@@ -137,8 +146,9 @@ void GalleryWindow::ClearWebImageCache() noexcept {
         return;
     }
 
-    (void)context_.remoteImages->SetUrl(widgets_.webImage.image, {});
-    (void)context_.remoteImages->SetUrl(widgets_.webImage.customImage, {});
+    WarnWebImage(context_.remoteImages->SetUrl(widgets_.webImage.image, {}), "clear the web image");
+    WarnWebImage(context_.remoteImages->SetUrl(widgets_.webImage.customImage, {}),
+                 "clear the custom web image");
     webImages_->Reset();
     SetWebImageCacheStatus(true, "Clearing cache...");
 }
@@ -480,8 +490,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         auto browserDock = SharedPtr<DockManager>::TryMake(allocator_, allocator_);
         auto assetsHeader = MakeText(context_, BrowserAssetsTab);
         auto detailsHeader = MakeText(context_, DetailsTab);
-        if (!browserDock || !assetsHeader || !detailsHeader) {
-            return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
+        if (!browserDock) {
+            return Fail("content browser dock", browserDock);
+        }
+
+        if (!assetsHeader) {
+            return Fail("content browser assets tab label", assetsHeader);
+        }
+
+        if (!detailsHeader) {
+            return Fail("content browser details tab label", detailsHeader);
         }
 
         browserDock_ = browserDock.Value();
@@ -498,7 +516,8 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         }
 
         if (result) {
-            result = browserDock_->Dock(DetailsTab, BrowserAssetsTab, DockSide::Right, 0.25f);
+            result = browserDock_->Dock(DetailsTab, BrowserAssetsTab, DockSide::Right,
+                                        BrowserDetailsFraction);
         }
 
         if (result) {
@@ -510,8 +529,12 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
         auto output =
             SharedPtr<OutputLogView>::TryMake(allocator_, allocator_, logBuffer_, config_);
-        if (!shaper || !output) {
-            return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
+        if (!shaper) {
+            return Fail("output log text shaper", shaper);
+        }
+
+        if (!output) {
+            return Fail("output log view", output);
         }
 
         result = output.Value()->Initialize(shaper.Value());
