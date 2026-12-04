@@ -46,7 +46,9 @@ bool IsCategory(const PropertyGridItem& item) noexcept {
 // 값을 바꿀 수 있는 항목인지다(붙여넣기 — UE CanPasteProperty: 읽기 전용·비활성·편집 조건 끔이면
 // 못 한다).
 bool IsEditable(const PropertyGridItem& item) noexcept {
-    return !item.readOnly && item.enabled && item.editConditionToggle.ValueOr(true);
+    // 편집 조건은 꺼짐만 막는다(섞임은 편집 가능 — 35.12절).
+    return !item.readOnly && item.enabled &&
+           item.editConditionToggle.ValueOr(CheckState::Checked) != CheckState::Unchecked;
 }
 
 // 실패한 격자 동작을 원인과 함께 경고한다(사용자 조작 경로 — 돌려줄 곳이 없다).

@@ -2,16 +2,9 @@
 
 #include <UiCore/ElementAttribute.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckState.h>
 
 namespace rocks::ui {
-
-enum class CheckState : uint8 {
-    Unchecked,
-    Checked,
-    Indeterminate,
-    // 끝 표지다(값 개수 — Widget 층 미러가 개수를 대조한다).
-    Count
-};
 
 // 활성화할 때 체크 상태를 바꾸고 변경된 값을 통지한다. 모양은 CheckBoxStyle(UE "Checkbox")이다.
 // 체크 상자 형식은 왼쪽에 상자, 그 오른쪽에 내용(레이블)을 둔다. 토글 형식(UE
