@@ -18,7 +18,8 @@
 // 일반 에셋 Base를 가리키는 값, 색인에 없는 에셋을 가리키는 값, 다른 Level Entity 값)을 에디터
 // 본문으로 저장한 레벨 패키지를 쿠킹하면 Base가 import·Hard 의존이 되고, 본문에 남은 다른 Level
 // 행의 레벨만 Soft 의존이며(남지 않은 행은 빠진다), 없는 대상은 경고 MissingDependency이고 본문은
-// sidecar로 간다. 에디터 객체는 그대로이고 다시 쿠킹하면 같은 byte다. 색인 없는 문맥은
+// sidecar로 간다. 에디터 객체는 그대로이고 다시 쿠킹하면 같은 byte다. cookKey 유도 입력은 본문 타입
+// 태그로 정해진다(중복은 하나, 미등록 타입·잘못된 값은 키를 바꾸되 막지 않는다). 색인 없는 문맥은
 // InvalidArgument다.
 using namespace rocks;
 using namespace rocks::editor_set_test;
@@ -144,7 +145,8 @@ TEST(LevelCook_CooksLevelPackage) {
     REQUIRE(project.files.AddFile("Base.rasset", sources.base.View()));
     REQUIRE(project.Rebuild());
     AssetTypeHookTable hooks(env.allocator, env.types);
-    REQUIRE(RegisterLevelAssetHooks(hooks));
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
 
     // 에디터 본문: Base를 가리키는 Actor(다른 Level Entity 값도 쥔다)와 없는 에셋을 가리키는 Actor.
     LevelBodyEncodeResult editor(env.allocator);
@@ -207,7 +209,7 @@ TEST(LevelCook_CooksLevelPackage) {
     REQUIRE(profile.id.TryAssign("Windows"));
     uint64 opens = 0;
     EditorDependencyOpener opener(set, opens);
-    LevelCookProcessor processor;
+    LevelCookProcessor processor(env.allocator, env.types);
     auto cook = [&](CookOutput& out, bool withIndex) noexcept {
         const EditorPackageInfo* info = set.Find(FixedId(LevelId));
         CookContext context;
@@ -263,6 +265,88 @@ TEST(LevelCook_CooksLevelPackage) {
     CHECK(second.sidecar.Bytes().Size() == first.sidecar.Bytes().Size() &&
           platform::MemoryEquals(second.sidecar.Bytes().Data(), first.sidecar.Bytes().Data(),
                                  first.sidecar.Bytes().Size()));
+
+    // cookKey 유도 입력: 색인 태그는 본문 타입마다 하나이고, 같은 태그 목록이면 같은 키, 중복
+    // 태그는 하나로, 미등록 타입·해석할 수 없는 값은 키를 막지 않고 바꾼다.
+    usize bodyTypeTags = 0;
+    for (const PackageTag& tag : entry.Value()->tags) {
+        bodyTypeTags += tag.key.View() == LevelBodyTypeTagKey ? 1 : 0;
+    }
+
+    CHECK(bodyTypeTags == editorTypes && bodyTypeTags != 0);
+    auto derive = [&](const AssetIndexEntry& from, ContentHash& out) noexcept {
+        NuggetKeyWriter writer;
+        auto wrote = processor.WriteDerivedKey(writer, from, project.index);
+        if (!wrote || !wrote.Value()) {
+            return false;
+        }
+
+        auto key = writer.Finish();
+        if (!key) {
+            return false;
+        }
+
+        out = key.Value();
+        return true;
+    };
+    auto withTags = [&](AssetIndexEntry& out, Span<const StringView> extra) noexcept {
+        for (const PackageTag& tag : entry.Value()->tags) {
+            PackageTag copy(env.allocator);
+            if (!copy.key.TryAssign(tag.key.View()) || !copy.value.TryAssign(tag.value.View()) ||
+                !out.tags.TryPushBack(Move(copy))) {
+                return false;
+            }
+        }
+
+        for (StringView value : extra) {
+            PackageTag added(env.allocator);
+            if (!added.key.TryAssign(LevelBodyTypeTagKey) || !added.value.TryAssign(value) ||
+                !out.tags.TryPushBack(Move(added))) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    ContentHash derived{};
+    ContentHash again{};
+    REQUIRE(derive(*entry.Value(), derived));
+    REQUIRE(derive(*entry.Value(), again));
+    CHECK(derived == again);
+    StringView firstType{};
+    for (const PackageTag& tag : entry.Value()->tags) {
+        if (tag.key.View() == LevelBodyTypeTagKey) {
+            firstType = tag.value.View();
+            break;
+        }
+    }
+
+    {
+        AssetIndexEntry duplicated(env.allocator);
+        const StringView extra[] = {firstType};
+        REQUIRE(withTags(duplicated, extra));
+        ContentHash key{};
+        REQUIRE(derive(duplicated, key));
+        CHECK(key == derived);
+    }
+
+    {
+        AssetIndexEntry unknown(env.allocator);
+        const StringView extra[] = {"0e7e0000-cc11-0000-0000-000000000001"};
+        REQUIRE(withTags(unknown, extra));
+        ContentHash key{};
+        REQUIRE(derive(unknown, key));
+        CHECK(key != derived);
+    }
+
+    {
+        AssetIndexEntry invalid(env.allocator);
+        const StringView extra[] = {"not-a-guid"};
+        REQUIRE(withTags(invalid, extra));
+        ContentHash key{};
+        REQUIRE(derive(invalid, key));
+        CHECK(key != derived);
+    }
 
     // 색인 없는 문맥.
     CookOutput missing(env.allocator);

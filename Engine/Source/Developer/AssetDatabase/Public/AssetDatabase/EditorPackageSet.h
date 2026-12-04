@@ -552,6 +552,11 @@ public:
         return open_[index];
     }
 
+    // 설정의 타입 hook 표다(없으면 null — 쿠킹 실행기가 쓰기 검사를 만든다, LevelPackage 4.3절).
+    const AssetTypeHookTable* Hooks() const noexcept {
+        return config_.hooks;
+    }
+
     // 에셋 객체 Registry와 소유 접근 문맥이다(Initialize 뒤).
     ObjectRegistry& Registry() noexcept {
         return *registry_;

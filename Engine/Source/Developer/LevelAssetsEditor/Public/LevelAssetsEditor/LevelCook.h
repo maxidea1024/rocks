@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <LevelAssets/LevelBody.h>
 
 // LevelAsset 쿠킹 처리기다(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.1절 LP4).
 // 에디터 본문을 정책 없는 임시 Registry로 해석해 Cooked 구성으로 다시 인코딩하고, 본문 Soft 쓰임을
@@ -12,12 +13,16 @@
 // 객체는
 //   그대로다).
 // - 없는 대상은 쿠킹 경고 MissingDependency(Required 쓰임이면 오류).
+// - cookKey 유도 입력(WriteDerivedKey)은 색인 태그 Level.BodyType의 타입마다 현재 스키마
+// 버전·Cooked
+//   클래스 기본값 지문·선언 subobject 기본값 지문이다(기본값이 바뀌면 그 타입을 쓰는 레벨만 다시
+//   쿠킹된다). 지문은 명령 동안 타입별로 기억한다.
 // EditorOnly 클래스 객체 빼기(World StripEditorOnlyLevelObjects)와 쿠킹 저장 검증(6.4절)은 World
 // LP2w·LP3w가 생기면 해석과 인코딩 사이에 더한다(그 전에는 graph Exclude가 EditorOnly 클래스 객체를
 // 빼고 참조를 null로 쓴다).
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
-//   LevelCookProcessor levelCook;
+//   LevelCookProcessor levelCook(allocator, types);
 //   (void)RegisterLevelCookProcessor(&levelCook, table);
 namespace rocks {
 
@@ -25,17 +30,50 @@ inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
     Guid{0x524f434b4c455656ull, 0x0000000000000001ull}};
 
-// GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다). Cook 오류(진단은
-// context.failure): 색인·의존 열기 없음 InvalidArgument, LevelAsset이 아님 TypeMismatch, 본문 해석
-// 오류(CorruptPackage·UnsupportedVersion), Required 대상 없음 MissingDependency, 의존 열기 오류,
-// 쓰기 오류, 할당 실패.
+// GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
+// 바뀐다). types는 쿠커 TypeRegistry이고 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
+// 색인·의존 열기 없음 InvalidArgument, LevelAsset이 아님 TypeMismatch, 본문 해석 오류
+// (CorruptPackage·UnsupportedVersion), Required 대상 없음 MissingDependency, 의존 열기 오류, 쓰기
+// 오류, 할당 실패.
 class ROCKS_LEVELASSETSEDITOR_API LevelCookProcessor final : public CookProcessor {
 public:
+    LevelCookProcessor(Allocator& allocator, TypeRegistry& types) noexcept
+        : allocator_(&allocator), types_(&types), fingerprints_(allocator) {
+    }
+
+    LevelCookProcessor(const LevelCookProcessor&) = delete;
+    LevelCookProcessor& operator=(const LevelCookProcessor&) = delete;
+
     NuggetProcessorId Identity() const noexcept override {
         return LevelCookProcessorId;
     }
 
+    // entry의 Level.BodyType 태그 타입마다(Guid 순, 중복 하나) 타입 Guid와 상태를 쓴다: 지문을
+    // 구했으면 0·스키마 버전·클래스 기본값 지문·subobject 지문 목록, 못 구했으면(미등록·기본값
+    // 레코드 실패) 1·오류 코드다(키를 막지 않는다 — 쿠킹이 그 진단으로 실패한다). 끝에 해석할 수
+    // 없는 태그 값 수를 쓴다. 언제나 참이다. 오류: 할당 실패.
+    Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
+                                 const AssetIndex& index) const noexcept override;
+
     Result<void> Cook(CookContext& context) const noexcept override;
+
+private:
+    struct CachedFingerprint {
+        explicit CachedFingerprint(Allocator& allocator) noexcept : value(allocator) {
+        }
+
+        TypeId type{};
+        ErrorCode error = ErrorCode::None;
+        LevelTypeFingerprint value;
+    };
+
+    // type의 기억한 지문이다(없으면 구해 넣는다). 오류: 할당 실패(지문 실패는 행의 error).
+    Result<const CachedFingerprint*> Fingerprint(TypeId type) const noexcept;
+
+    Allocator* allocator_;
+    TypeRegistry* types_;
+    // 타입 Guid 순이다.
+    mutable Array<CachedFingerprint> fingerprints_;
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). 오류: null state
