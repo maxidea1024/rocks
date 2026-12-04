@@ -978,24 +978,21 @@ bool MakeChain(Allocator& allocator, ChainEdits& out, usize length, bool weight,
         "data.outputs.28.from", all.SliceBytes(outputStart, all.ByteCount() - outputStart)}));
 }
 
-// 한도 경고의 detail(연산 수 << 32 | 깊이)이다. 경고가 없으면 0.
+// 한도 실패의 detail(연산 수 << 32 | 깊이)이다. 한도 실패가 아니면 0.
 uint64 LimitDetail(const Attempt& attempt) noexcept {
-    for (const ExchangeSettingWarning& warning : attempt.warnings) {
-        if (warning.code == AssetDiagnosticCode::SubstrateLimitExceeded) {
-            return warning.detail;
-        }
-    }
-
-    return 0;
+    return attempt.error == ErrorCode::Unsupported &&
+                   attempt.failure.code == AssetDiagnosticCode::SubstrateLimitExceeded
+               ? attempt.failure.detail
+               : 0;
 }
 
 constexpr uint64 LimitShift = 32;
 
 } // namespace
 
-// Substrate 한도(8.8절 9번 4): 연산 15개는 경고 없음·16개 경고, parameter blending 사슬은 연산
-// 1개로 접히고 깊이 48은 경고 없음·49는 경고, 분기 노드는 입력 쪽 최대, ConvertToDecal은 늘 접고,
-// 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
+// Substrate 한도(8.8절 9번 4 — 개정 53부터 실패): 연산 15개는 성공·16개 실패, parameter blending
+// 사슬은 연산 1개로 접히고 깊이 48은 성공·49는 실패, 분기 노드는 입력 쪽 최대, ConvertToDecal은 늘
+// 접고, 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
 TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
     SystemAllocator allocator;
     {
@@ -1023,10 +1020,8 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
             REQUIRE(MakeChain(allocator, chain, item.length, item.weight));
             Attempt attempt(allocator);
             Run(env, allocator, asset, chain.edits.View(), attempt, DefaultTargets, true);
-            REQUIRE(attempt.error == ErrorCode::None);
-            CHECK(LimitDetail(attempt) == item.detail);
-            CHECK(CountWarnings(attempt, AssetDiagnosticCode::SubstrateLimitExceeded) ==
-                  (item.detail != 0 ? 1u : 0u));
+            CHECK(attempt.prepared && LimitDetail(attempt) == item.detail);
+            CHECK((attempt.error == ErrorCode::None) == (item.detail == 0));
         }
 
         // 분기: True 쪽 사슬(연산 16개)과 False 쪽 VerticalLayering(3개) 중 최대다.
@@ -1041,7 +1036,6 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
             R"( "outputs": [{"name": "", "mask": null}], "properties": {}})"}));
         Attempt switched(allocator);
         Run(env, allocator, asset, branched.edits.View(), switched, DefaultTargets, true);
-        REQUIRE(switched.error == ErrorCode::None);
         CHECK(LimitDetail(switched) == ((16ull << LimitShift) | 15));
 
         // ConvertToDecal은 늘 parameter blending이라 아래 사슬(연산 16개)을 하나로 접는다.
@@ -1057,16 +1051,14 @@ TEST(UnrealExchange_MaterialGraphSubstrateLimits) {
             R"( [{"name": "", "mask": null}], "properties": {}})"}));
         Attempt decalRun(allocator);
         Run(env, allocator, asset, decal.edits.View(), decalRun, DefaultTargets, true);
-        REQUIRE(decalRun.error == ErrorCode::None);
-        CHECK(CountWarnings(decalRun, AssetDiagnosticCode::SubstrateLimitExceeded) == 0);
+        CHECK(decalRun.error == ErrorCode::None);
 
         // Substrate가 꺼진 프로젝트(옛 핀 모드)는 세지 않는다.
         ChainEdits legacy(allocator);
         REQUIRE(MakeChain(allocator, legacy, 13, true));
         Attempt legacyRun(allocator);
         Run(env, allocator, asset, legacy.edits.View(), legacyRun, DefaultTargets, false);
-        REQUIRE(legacyRun.error == ErrorCode::None);
-        CHECK(CountWarnings(legacyRun, AssetDiagnosticCode::SubstrateLimitExceeded) == 0);
+        CHECK(legacyRun.error == ErrorCode::None);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
