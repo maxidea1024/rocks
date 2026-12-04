@@ -232,7 +232,7 @@ public abstract class TestsModule : ModuleRules
         ["UiWidget"] = ["ReflectionTestFixtures"],
         ["UnrealExchange"] = ["Animation", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools"],
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
-        ["World"] = ["ConfigTestFixtures", "ObjectSerialization", "Task", "WorldTestFixtures"],
+        ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],
         // The texture render cache tests load cooked texture packages through the AssetRuntime loader test rig (Docs/Design/RenderBase section
         // 18.5 item 8). The static mesh collision tests load meshes into a world with a physics scene (Docs/Design/PhysicsModule section 7.1.26).
         ["WorldIntegration"] = ["AssetTestFixtures", "Physics"]

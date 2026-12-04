@@ -333,13 +333,21 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
                                           ErrorCode::OutOfMemory, asset);
             }
         } else {
-            bool found = false;
-            for (const LevelEntityLevel& old : previous) {
-                if (old.entity == entity) {
-                    found = row.level.TryAssign(old.level).IsOk();
-                    break;
+            // 이전 표도 entity 정렬이다(4.4절 — 저장이 crossLevelEntities 순으로 쓴다).
+            usize low = 0;
+            usize high = previous.Size();
+            while (low < high) {
+                const usize middle = low + (high - low) / 2;
+                const Guid& seen = previous[middle].entity;
+                if (seen.high != entity.high ? seen.high < entity.high : seen.low < entity.low) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
                 }
             }
+
+            const bool found = low < previous.Size() && previous[low].entity == entity &&
+                               row.level.TryAssign(previous[low].level).IsOk();
 
             if (!found) {
                 ++result.unresolvedEntityLevels;
