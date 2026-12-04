@@ -98,7 +98,9 @@ struct NuggetCacheGetResult {
 };
 
 // Put 항목이다. values는 ValueId 오름차순이고 Put이 bytes를 Memory 계층으로 옮겨 갈 수 있다(소유권
-// 이전 — 호출 뒤 bytes가 비어 있을 수 있다). inputs는 정규 순서(NuggetInput 비교 — 위반은 Dropped).
+// 이전 — 호출 뒤 bytes가 비어 있을 수 있다). 옮기는 것은 캐시 Allocator로 된 버퍼뿐이고, 다른
+// Allocator의 버퍼는 복사한다(캐시가 호출자 Allocator를 붙잡지 않는다 — 호출자 Allocator는 Put
+// 호출 동안만 살아 있으면 된다). inputs는 정규 순서(NuggetInput 비교 — 위반은 Dropped).
 struct NuggetCachePut {
     StringView bucket{};
     ContentHash key{};

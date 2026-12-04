@@ -10,7 +10,7 @@ public sealed class EditorShellApi : EngineModuleRules
 
     protected override string ModuleName => "EditorShellApi";
 
-    protected override string[] PublicDependencies => ["Core"];
+    protected override string[] PublicDependencies => ["Core", "GraphicsTypes"];
 
     protected override bool HasSources => false;
 }
