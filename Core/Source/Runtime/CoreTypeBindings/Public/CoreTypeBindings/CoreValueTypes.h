@@ -19,12 +19,12 @@
 // 있으면 생성 헤더가 컴파일되지 않는다. 스키마 이름은 미러 이름이다. 저장은 다른 struct와 같은
 // 태그형 중첩 Record다(4.4절).
 //
-// 미러 19종 중 혼합 정밀도 Transform을 뺀 18종은 Atomic(통째 단위 — TypeFlags::Atomic,
+// 미러 19종 중 Transform(멤버 단위 TRS)을 뺀 18종은 Atomic(통째 단위 — TypeFlags::Atomic,
 // Docs/Design/ReflectionExtensions.ko.md 3.1·3.2절)이다: 차이 저장은 성분 하나라도 기준과
 // 다르면 모든 성분을 쓰고, override 집합·되돌리기의 단위가 그 값 필드 경로다(차이 쓰기 구현은
 // A5). UE가 수학 타입을 native Serializer나 Immutable 이진 직렬화로 통째 쓰는 결과를 따른다.
 // Transform은 UE FTransform처럼 비Atomic(멤버 단위)이라 prefab·instance override에서 이동만 덮고
-// 회전·크기는 기준 변경을 따라갈 수 있다 — 멤버 Vec3d·Quat·Vec3는 각각 Atomic이라 멤버마다
+// 회전·크기는 기준 변경을 따라갈 수 있다 — 멤버 Quatd·Vec3d·Vec3d는 각각 Atomic이라 멤버마다
 // 통째다. 로드·경로 접근은 Atomic과 무관하게 멤버 단위다.
 //
 // 사용 예(이 모듈에 의존하는 모듈의 리플렉션 클래스):
@@ -33,7 +33,7 @@
 //   struct Marker : rocks::Object {
 //       ROCKS_GENERATED_BODY()
 //       ROCKS_PROPERTY() rocks::Vec3 offset;           // 미러 Vec3Binding으로 리플렉션된다
-//       ROCKS_PROPERTY() rocks::Transform placement;    // 중첩 미러(Vec3d·Quat·Vec3)
+//       ROCKS_PROPERTY() rocks::Transform placement;    // 중첩 미러(Quatd·Vec3d·Vec3d)
 //       ROCKS_PROPERTY() rocks::Transform3f pose;       // float TRS(Atomic)
 //   };
 // 미러 타입(…Binding)을 필드 형식으로 직접 쓰지 않는다 — 실제 타입을 쓴다.
