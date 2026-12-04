@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
@@ -323,6 +324,63 @@ TEST(LevelBody_BodyCodecRoundTripAndCorruption) {
     CHECK(corrupt(static_cast<LevelBodyCodec>(7), 0, raw));
     Array<uint8> empty(fixture.allocator);
     CHECK(CompressLevelBodyBytes(Span<const uint8>(), empty).Error() == ErrorCode::InvalidArgument);
+}
+
+// 모르는 노드 타입 건너뛰기(2.5절 LP9): WorldTestFixtures 타입(SaveActor·SaveComponent)이 든 본문을
+// World 타입만 등록한 Registry로 읽는다. 끄면 NotFound다. 켜면 SaveActor와 그 Component를 건너뛰고
+// (SkippedNodes), 보통 Actor 둘만 편입한다(Level actors의 null은 AdoptLevel이 정리 —
+// droppedEntries).
+TEST(LevelBody_SkipsUnknownTypes) {
+    BodyWorld fixture;
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(fixture.Encode(body));
+    // 보통 Actor 둘을 더해 다시 인코딩한다(Encode가 만든 Level에).
+    SpawnParams params;
+    params.level = fixture.level_;
+    REQUIRE(fixture.world->SpawnActor<Actor>(params));
+    REQUIRE(fixture.world->SpawnActor<Actor>(params));
+    LevelBodyEncodeResult mixed(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, fixture.world->Objects(), fixture.types,
+                            fixture.world->Access(), fixture.level_, LevelSaveConfig::Editor,
+                            mixed));
+
+    TypeRegistry worldOnly(fixture.allocator);
+    ModuleRegistration modules(worldOnly, fixture.allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    {
+        WorldDesc desc;
+        desc.name = "LevelBodySkip";
+        desc.context = {0x4c4253ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made =
+            UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, worldOnly, desc);
+        REQUIRE(made);
+        World& target = *made.Value();
+        REQUIRE(target.Initialize());
+        LevelBodyLoadOptions options = EditorOptions();
+        {
+            auto stage =
+                BeginLevelBody(fixture.allocator, target.Objects(), worldOnly, target.Access(),
+                               mixed.bytes.View(), Tables(mixed), options);
+            CHECK(stage.Error() == ErrorCode::NotFound);
+        }
+
+        options.skipUnknownTypes = true;
+        auto stage = BeginLevelBody(fixture.allocator, target.Objects(), worldOnly, target.Access(),
+                                    mixed.bytes.View(), Tables(mixed), options);
+        REQUIRE(stage);
+        REQUIRE(ValidateLevelBody(*stage.Value()));
+        // SaveActor 셋과 그 Component(선언 subobject·추가 Component 포함)를 건너뛴다.
+        CHECK(stage.Value()->SkippedNodes() >= 6);
+        auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value());
+        REQUIRE(adopted);
+        CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0 &&
+              adopted.Value().droppedEntries >= 3);
+        stage.Value().Reset();
+        REQUIRE(target.Shutdown());
+    }
+
+    CHECK(modules.Unregister());
 }
 
 } // namespace level_body_robustness_tests_file

@@ -70,7 +70,13 @@ enum class FieldDiagnosticKind : uint8 {
     // EventBindingDropped와 같고 value는 그 이유 1 = 함수 없음, 2 = 서명 다름). 다시 저장하면
     // 그대로 쓰이고 쿠킹은 거부한다. 보존이 실패하면(할당 실패) 이 진단 대신
     // EventBindingDropped(4)다.
-    EventBindingUnresolved
+    EventBindingUnresolved,
+    // 그래프 로드가 노드 하나를 건너뛰었다(ObjectGraphLoadOptions::skipUnknownNodeTypes —
+    // Docs/Design/LevelPackage 2.5절 LP9). objectType은 그 노드의 타입(Outer를 따라 건너뛴 선언
+    // subobject 노드는 0), objectIndex는 노드 위치, value는 이유(UnknownNodeSkippedType·
+    // UnknownNodeSkippedOuter·UnknownNodeSkippedRequiredTarget)다. 그 노드를 가리키던 값은 null로
+    // 적용된다.
+    UnknownNodeSkipped
 };
 
 // EventBindingDropped 진단의 이유(FieldDiagnostic::value)다.
@@ -78,6 +84,12 @@ inline constexpr int64 EventBindingDroppedFunctionMissing = 1;
 inline constexpr int64 EventBindingDroppedSignatureMismatch = 2;
 inline constexpr int64 EventBindingDroppedTargetGone = 3;
 inline constexpr int64 EventBindingDroppedOther = 4;
+
+// UnknownNodeSkipped 진단의 이유다(1 = 타입 미등록, 2 = Outer가 건너뛴 노드, 3 = Required 단일
+// 참조(컨테이너 원소가 아님)의 대상이 건너뛴 노드 — null이 되면 객체가 깨지므로 그 노드도 뺀다).
+inline constexpr int64 UnknownNodeSkippedType = 1;
+inline constexpr int64 UnknownNodeSkippedOuter = 2;
+inline constexpr int64 UnknownNodeSkippedRequiredTarget = 3;
 
 // EventBindingNotCookable 진단의 이유다.
 inline constexpr int64 EventBindingNotCookableEditorOnly = 1;

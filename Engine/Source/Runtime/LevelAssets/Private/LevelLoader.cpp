@@ -588,6 +588,8 @@ void LevelLoader::StartBody(Request& request) noexcept {
 
     LevelBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Cooked;
+    // 모르는 타입의 Actor는 경고와 함께 빼고 편입한다(2.5절 LP9 — UE와 같다).
+    options.skipUnknownTypes = true;
     auto stage = BeginLevelBody(
         allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), bytes.Value(),
         LevelBodyTables{request.types.View(), request.subobjects.View()}, options);
@@ -658,6 +660,7 @@ LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& reques
 
 void LevelLoader::FinishAdopt(Request& request) noexcept {
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
+    const uint32 skipped = request.stage->SkippedNodes();
     auto adopted =
         AdoptLevelBody(allocator_, *world_, *request.stage, request.options.levelInstanceGuid);
     request.stage.Reset();
@@ -674,6 +677,8 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.asset_ = request.asset;
     loaded.actors_ = adopted.Value().actors;
     loaded.failedActors_ = adopted.Value().failedActors;
+    loaded.skippedObjects_ = skipped;
+    stats_.skippedObjects += skipped;
     loaded.lease_ = Move(request.lease);
     ROCKS_TRACE_MARK("LevelLoad {} adopted {} actors total {} us", request.serial,
                      static_cast<uint64>(loaded.actors_), MicrosecondsSince(request.requestedAt));

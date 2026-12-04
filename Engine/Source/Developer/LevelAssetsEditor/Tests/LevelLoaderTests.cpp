@@ -409,7 +409,7 @@ TEST(LevelLoader_LoadsCookedSidecarLevel) {
         REQUIRE(first.calls == 1);
         REQUIRE(first.error == ErrorCode::None);
         CHECK(first.level.Actors() == LevelActors && first.level.FailedActors() == 0 &&
-              first.level.Asset() == FixedId(LevelId) &&
+              first.level.SkippedObjects() == 0 && first.level.Asset() == FixedId(LevelId) &&
               scene.world->HasLevel(first.level.Level()));
 
         auto duplicate = scene.Request(again);
