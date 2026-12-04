@@ -60,6 +60,13 @@ constexpr uint32 MaxCells = 32;
 // 그래프 칸의 그래프 재생 수 상한과 그래프 이득이다.
 constexpr uint32 MaxBenchGraphs = 1024;
 constexpr float GraphBenchGain = 0.5f;
+// 그래프 칸 f5 묶음(3.57.35절): 반복 주기·delay 시간·최대·wet·feedback, Random Get 공유 범위.
+constexpr double GraphBenchRepeatSeconds = 0.25;
+constexpr double GraphBenchDelaySeconds = 0.1;
+constexpr float GraphBenchMaxDelaySeconds = 1.0f;
+constexpr float GraphBenchWetLevel = 0.5f;
+constexpr float GraphBenchFeedback = 0.3f;
+constexpr int32 GraphBenchSharedBehavior = 1;
 constexpr uint32 MaxListValues = 8;
 constexpr uint32 DefaultCellSeconds = 60;
 constexpr uint32 SoakVoices = 32;
@@ -438,29 +445,67 @@ bool Frame(Engine& engine, FramePacer& pacer) noexcept {
     return true;
 }
 
-// 그래프 칸의 loop 그래프다(Clip Player loop(voice PCM) → Gain 0.5 → mono 출력 — 3.57.13절).
+// 그래프 칸의 loop 그래프다(3.57.13절 + f5 노드 묶음 — 3.57.35절): OnPlay → Trigger Repeat →
+// (AD Envelope(Audio), Random Get(pitch 배열)) → Clip Player loop(voice PCM, pitch) × envelope →
+// Gain 0.5 → Delay(feedback) → mono 출력.
 SoundSourceRef MakeGraphSound(Allocator& allocator, const SharedPtr<const SoundPcm>& pcm,
                               uint32 rate) noexcept {
     using namespace rocks::soundgraph;
     SoundGraphBuilder builder(allocator);
     SoundNodeSettings mono;
     mono.ints[0] = 1;
+    SoundNodeSettings audioEnvelope;
+    audioEnvelope.ints[0] = static_cast<int32>(SoundPinType::Audio);
+    SoundNodeSettings floatArray;
+    floatArray.ints[0] = static_cast<int32>(SoundPinType::FloatArray);
+    floatArray.ints[1] = GraphBenchSharedBehavior;
+    SoundNodeSettings delaySettings;
+    delaySettings.ints[0] = static_cast<int32>(SoundPinType::Time);
+    delaySettings.floats[0] = GraphBenchMaxDelaySeconds;
     auto player = builder.AddNode("Sound.ClipPlayer", mono);
+    auto repeat = builder.AddNode("Sound.TriggerRepeat", {});
+    auto envelope = builder.AddNode("Sound.AdEnvelope", audioEnvelope);
+    auto random = builder.AddNode("Sound.ArrayRandomGet", floatArray);
+    auto multiply = builder.AddNode("Sound.Multiply.Audio", {});
     auto gain = builder.AddNode("Sound.Gain", {});
+    auto delay = builder.AddNode("Sound.Delay", delaySettings);
     auto clip = builder.AddClip(pcm);
-    if (!player || !gain || !clip) {
+    const SoundValue pitches[] = {SoundValue::Float(-2.0f), SoundValue::Float(0.0f),
+                                  SoundValue::Float(2.0f), SoundValue::Float(4.0f)};
+    auto pitchArray = builder.AddArray(SoundPinType::FloatArray, Span<const SoundValue>(pitches));
+    if (!player || !repeat || !envelope || !random || !multiply || !gain || !delay || !clip ||
+        !pitchArray) {
         return SoundSourceRef{};
     }
 
     SoundValue clipValue = SoundValue::Of(SoundPinType::Clip);
     clipValue.intValue = static_cast<int32>(clip.Value());
-    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
-                    builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
-                    builder.SetDefault(player.Value(), 5, SoundValue::Bool(true)).IsOk() &&
-                    builder.Connect(player.Value(), 10, gain.Value(), 0).IsOk() &&
-                    builder.SetDefault(gain.Value(), 1, SoundValue::Float(GraphBenchGain)).IsOk() &&
-                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
-                    builder.ConnectOutput(0, gain.Value(), 0).IsOk();
+    SoundValue pitchValue = SoundValue::Of(SoundPinType::FloatArray);
+    pitchValue.intValue = static_cast<int32>(pitchArray.Value());
+    // 핀 번호: Clip Player 입력 Play 0·Clip 2·Pitch 4·Loop 5, 채널 출력 10. Repeat Start
+    // 0·Period 2. AD Trigger 0·Out Envelope 출력 2. Random Get Next 0·In Array 2·Value 출력 2.
+    // Delay In 0· Delay Time 1·Dry 2·Wet 3·Feedback 4.
+    const bool ok =
+        builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+        builder.ConnectInput(SoundGraphOnPlayInput, repeat.Value(), 0).IsOk() &&
+        builder.SetDefault(repeat.Value(), 2, SoundValue::Time(GraphBenchRepeatSeconds)).IsOk() &&
+        builder.Connect(repeat.Value(), 0, envelope.Value(), 0).IsOk() &&
+        builder.Connect(repeat.Value(), 0, random.Value(), 0).IsOk() &&
+        builder.SetDefault(random.Value(), 2, pitchValue).IsOk() &&
+        builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
+        builder.SetDefault(player.Value(), 5, SoundValue::Bool(true)).IsOk() &&
+        builder.Connect(random.Value(), 2, player.Value(), 4).IsOk() &&
+        builder.Connect(player.Value(), 10, multiply.Value(), 0).IsOk() &&
+        builder.Connect(envelope.Value(), 2, multiply.Value(), 1).IsOk() &&
+        builder.Connect(multiply.Value(), 0, gain.Value(), 0).IsOk() &&
+        builder.SetDefault(gain.Value(), 1, SoundValue::Float(GraphBenchGain)).IsOk() &&
+        builder.Connect(gain.Value(), 0, delay.Value(), 0).IsOk() &&
+        builder.SetDefault(delay.Value(), 1, SoundValue::Time(GraphBenchDelaySeconds)).IsOk() &&
+        builder.SetDefault(delay.Value(), 2, SoundValue::Float(1.0f)).IsOk() &&
+        builder.SetDefault(delay.Value(), 3, SoundValue::Float(GraphBenchWetLevel)).IsOk() &&
+        builder.SetDefault(delay.Value(), 4, SoundValue::Float(GraphBenchFeedback)).IsOk() &&
+        builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+        builder.ConnectOutput(0, delay.Value(), 0).IsOk();
     SoundGraphBuildError error;
     auto built = builder.Build(allocator, error);
     if (!ok || !built) {
