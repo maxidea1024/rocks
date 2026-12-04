@@ -1,5 +1,6 @@
 #include "Nodes/SoundNodeList.h"
 
+#include <Core/Move.h>
 #include <Platform/Memory.h>
 
 // SoundGraph 노드 종류 표와 칸 크기다(Docs/Design/AudioSystem 3.57.3·3.57.9절).
@@ -23,6 +24,7 @@ const SoundNodeType* const RegisteredSoundNodes[] = {&nodes::AddAudioNode,
                                                      &nodes::BpmToSecondsNode,
                                                      &nodes::ConvertNode,
                                                      &nodes::ClipPlayerNode,
+                                                     &nodes::ClipInfoNode,
                                                      &nodes::TriggerAccumulateNode,
                                                      &nodes::TriggerAnyNode,
                                                      &nodes::TriggerChanceNode,
@@ -84,6 +86,50 @@ const SoundNodeType* FindSoundNodeType(StringView id) noexcept {
     }
 
     return nullptr;
+}
+
+Result<SharedPtr<const SoundGraphClipInfo>>
+MakeSoundGraphClipInfo(Allocator& allocator, Span<const SoundCuePoint> cues) noexcept {
+    using Made = Result<SharedPtr<const SoundGraphClipInfo>>;
+    if (cues.IsEmpty()) {
+        return Made::Success(SharedPtr<const SoundGraphClipInfo>());
+    }
+
+    auto made = SharedPtr<SoundGraphClipInfo>::TryMake(allocator, allocator);
+    if (!made) {
+        return Made::Failure(made.Error());
+    }
+
+    SoundGraphClipInfo& info = *made.Value().Get();
+    // label 주소가 바뀌지 않게 먼저 크기를 정한다.
+    if (!info.labels.TryReserve(cues.Size()) || !info.cues.TryReserve(cues.Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const SoundCuePoint& cue : cues) {
+        SoundGraphString label(allocator);
+        if (!label.text.TryAssign(cue.name.View()) || !info.labels.TryPushBack(Move(label))) {
+            return Made::Failure(ErrorCode::OutOfMemory);
+        }
+
+        SoundGraphClipCue entry;
+        entry.frame = cue.frame;
+        entry.id = static_cast<int32>(cue.id);
+        entry.label = &info.labels[info.labels.Size() - 1];
+        // frame 순 안정 삽입(같은 frame은 id 순)이다.
+        usize at = info.cues.Size();
+        while (at != 0 &&
+               (info.cues[at - 1].frame > entry.frame ||
+                (info.cues[at - 1].frame == entry.frame && info.cues[at - 1].id > entry.id))) {
+            --at;
+        }
+
+        if (!info.cues.TryInsert(entry, at)) {
+            return Made::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Made::Success(SharedPtr<const SoundGraphClipInfo>(Move(made.Value())));
 }
 
 Result<void> FillSoundGraphArray(SoundGraphArray& out, Span<const SoundValue> elements) noexcept {

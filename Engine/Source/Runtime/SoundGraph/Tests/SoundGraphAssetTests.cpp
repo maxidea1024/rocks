@@ -75,7 +75,7 @@ Array<uint8> PlayerProgramBytes(Allocator& allocator) noexcept {
     const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player, 0).IsOk() &&
                     builder.SetDefault(player, 2, clip).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
-                    builder.ConnectOutput(0, player, 4).IsOk() &&
+                    builder.ConnectOutput(0, player, 10).IsOk() &&
                     builder.ConnectFinished(player, 1).IsOk();
     SoundGraphBuildError error;
     auto built = builder.Build(allocator, error);

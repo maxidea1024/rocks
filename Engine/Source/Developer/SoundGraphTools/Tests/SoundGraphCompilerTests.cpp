@@ -67,7 +67,7 @@ ReferenceProgram(Allocator& allocator, const SharedPtr<const SoundPcm>& clip) no
         builder.AddInput("Volume", SoundPinType::Float, SoundValue::Float(VolumeDefault)).Value();
     const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player, 0).IsOk() &&
                     builder.SetDefault(player, 2, clipValue).IsOk() &&
-                    builder.Connect(player, 4, gain, 0).IsOk() &&
+                    builder.Connect(player, 10, gain, 0).IsOk() &&
                     builder.ConnectInput(volume, gain, 1).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, gain, 0).IsOk() &&
@@ -140,9 +140,9 @@ TEST(SoundGraphTools_CatalogRegistersDocumentTypes) {
     const nodegraph::Graph& graph = document.Graph(SoundMainGraphId);
     nodegraph::PinList pins(env.allocator);
     REQUIRE(env.registry.CollectPins(document.document, graph, *document.Find(player), pins));
-    // 입력 여덟(Play·Stop·Clip·Start Time·Pitch Shift·Loop·Loop Start·Loop Duration), 출력 넷 +
-    // 채널 둘.
-    CHECK(pins.Size() == 14);
+    // 입력 여덟(Play·Stop·Clip·Start Time·Pitch Shift·Loop·Loop Start·Loop Duration), 출력 열(2판 —
+    // 3.57.33절) + 채널 둘.
+    CHECK(pins.Size() == 20);
     const nodegraph::PinDescriptor* play = pins.Find(env.Intern("Play"));
     const nodegraph::PinDescriptor* pitch = pins.Find(env.Intern("Pitch Shift"));
     const nodegraph::PinDescriptor* right = pins.Find(env.Intern("Out 1"));

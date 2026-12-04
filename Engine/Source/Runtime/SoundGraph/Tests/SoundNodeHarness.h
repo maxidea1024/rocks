@@ -98,6 +98,10 @@ public:
         *reinterpret_cast<SoundArrayView*>(slots_[pin].bytes) = view;
     }
 
+    void SetClip(uint32 pin, const SoundGraphClip* clip) noexcept {
+        *reinterpret_cast<const SoundGraphClip**>(slots_[pin].bytes) = clip;
+    }
+
     void SetString(uint32 pin, const SoundGraphString* text) noexcept {
         *reinterpret_cast<const SoundGraphString**>(slots_[pin].bytes) = text;
     }

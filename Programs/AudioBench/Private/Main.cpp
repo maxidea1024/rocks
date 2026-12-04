@@ -457,7 +457,7 @@ SoundSourceRef MakeGraphSound(Allocator& allocator, const SharedPtr<const SoundP
     const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
                     builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
                     builder.SetDefault(player.Value(), 5, SoundValue::Bool(true)).IsOk() &&
-                    builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
+                    builder.Connect(player.Value(), 10, gain.Value(), 0).IsOk() &&
                     builder.SetDefault(gain.Value(), 1, SoundValue::Float(GraphBenchGain)).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, gain.Value(), 0).IsOk();

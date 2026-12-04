@@ -5,11 +5,12 @@
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 
-// Clip Player 노드다(Docs/Design/AudioSystem 3.57.9절 Clip Player 계약 — UE Wave Player Mono·
-// Stereo·Quad·5.1·7.1, f2: 상주 PCM). Play·Stop trigger(frame 정확), 시작 시각, pitch(반음),
+// Clip Player 노드다(Docs/Design/AudioSystem 3.57.9절 Clip Player 계약·3.57.33절 2판 — UE Wave
+// Player Mono·Stereo·Quad·5.1·7.1). Play·Stop trigger(frame 정확), 시작 시각, pitch(반음),
 // loop·loop 구간. clip rate·pitch는 노드 안 LinearResampler가 바꾸고(mixer와 같은 선형 보간), clip
-// 채널은 2D 채널 맵으로 출력 형식에 맞춘다. 출력은 OnPlay·OnFinished·OnLooped·재생 위치(0–1)·채널.
-// 설정 ints[0] = 출력 채널 수(1·2·4·6·8).
+// 채널은 2D 채널 맵으로 출력 형식에 맞춘다. 출력은 UE 순서(On Play·On Finished·On Nearly
+// Finished·On Looped·On Cue Point·Cue Point ID·Label·Loop Ratio·Playback Location·Playback Time)와
+// 채널이다. 설정 ints[0] = 출력 채널 수(1·2·4·6·8).
 namespace rocks::soundgraph::nodes {
 
 namespace {
@@ -26,20 +27,31 @@ constexpr uint32 PlayerLoopDurationPin = 7;
 // 출력 핀 번호(채널은 PlayerFirstAudioPin부터)다.
 constexpr uint32 PlayerOnPlayPin = 0;
 constexpr uint32 PlayerOnFinishedPin = 1;
-constexpr uint32 PlayerOnLoopedPin = 2;
-constexpr uint32 PlayerLocationPin = 3;
-constexpr uint32 PlayerFirstAudioPin = 4;
+constexpr uint32 PlayerOnNearlyFinishedPin = 2;
+constexpr uint32 PlayerOnLoopedPin = 3;
+constexpr uint32 PlayerOnCuePin = 4;
+constexpr uint32 PlayerCueIdPin = 5;
+constexpr uint32 PlayerCueLabelPin = 6;
+constexpr uint32 PlayerLoopRatioPin = 7;
+constexpr uint32 PlayerLocationPin = 8;
+constexpr uint32 PlayerTimePin = 9;
+constexpr uint32 PlayerFirstAudioPin = 10;
 // 한 조각 입력 상한(frame — 상태 scratch 크기)과 반음 수다.
 constexpr uint32 PlayerScratchFrames = 1024;
 constexpr double PlayerSemitonesPerOctave = 12.0;
+// 거의 끝 판정: 남은 원본이 이번 조각 필요 입력의 이 배수 이하다(UE 2 × NeededInputFrames).
+constexpr uint64 PlayerNearlyFinishedChunks = 2;
 // trigger가 없다.
 constexpr uint32 PlayerNoEvent = SoundGraphBlockFrames;
+// cue가 아직 없다(Cue Point ID 처음 값 — UE INDEX_NONE).
+constexpr int32 PlayerNoCue = -1;
 
 constexpr StringView PlayerOutputNames[audio::MaxClipChannels] = {
     "Out 0", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7"};
 
 struct ClipPlayerState {
     const SoundPcm* clip = nullptr;
+    const SoundGraphClipInfo* info = nullptr;
     audio::LinearResampler resampler;
     audio::ChannelMapMatrix map;
     uint64 cursor = 0;
@@ -47,8 +59,12 @@ struct ClipPlayerState {
     uint32 loopEnd = 0;
     bool loop = false;
     bool playing = false;
+    // Play마다 한 번 내는 On Nearly Finished가 아직 남았다.
+    bool nearlyArmed = false;
     // 블록 끝에서 끝나 다음 블록 frame 0에 낼 OnFinished다.
     bool finishPending = false;
+    int32 cueId = PlayerNoCue;
+    const SoundGraphString* cueLabel = nullptr;
     float input[audio::MaxClipChannels][PlayerScratchFrames] = {};
     float rendered[audio::MaxClipChannels][SoundGraphBlockFrames] = {};
 };
@@ -73,8 +89,14 @@ Result<void> DescribeClipPlayer(const SoundNodeSettings& settings,
     layout.AddInput("Loop Duration", SoundPinType::Time, SoundValue::Time(-1.0));
     layout.AddOutput("On Play", SoundPinType::Trigger);
     layout.AddOutput("On Finished", SoundPinType::Trigger);
+    layout.AddOutput("On Nearly Finished", SoundPinType::Trigger);
     layout.AddOutput("On Looped", SoundPinType::Trigger);
+    layout.AddOutput("On Cue Point", SoundPinType::Trigger);
+    layout.AddOutput("Cue Point ID", SoundPinType::Int);
+    layout.AddOutput("Cue Point Label", SoundPinType::String);
+    layout.AddOutput("Loop Ratio", SoundPinType::Float);
     layout.AddOutput("Playback Location", SoundPinType::Float);
+    layout.AddOutput("Playback Time", SoundPinType::Time);
     for (int32 channel = 0; channel < settings.ints[0]; ++channel) {
         layout.AddOutput(PlayerOutputNames[channel], SoundPinType::Audio);
     }
@@ -145,12 +167,61 @@ bool StartPlayer(ClipPlayerState& player, const SoundNodeContext& context,
     }
 
     player.clip = pcm;
+    player.info = clip->info.Get();
     player.resampler = resampler.Value();
     UpdatePlayerRate(player, context);
     player.cursor =
         SecondsToClipFrames(context.TimeIn(PlayerStartPin), pcm->SampleRate(), pcm->FrameCount());
     player.playing = player.cursor < pcm->FrameCount();
+    player.nearlyArmed = true;
     return player.playing;
+}
+
+// 이번 조각(필요 입력 needed, 출력 chunk)의 원본 구간에 든 cue를 낸다(리샘플 전 — 출력 frame은
+// OutputFramesBefore). loop면 감긴 뒤 구간도 본다. ID·Label은 출력 frame이 가장 늦은 cue다.
+void EmitPlayerCues(ClipPlayerState& player, const SoundNodeContext& context, uint32 from,
+                    uint32 chunk, uint32 needed) noexcept {
+    if (player.info == nullptr || player.info->cues.IsEmpty()) {
+        return;
+    }
+
+    TriggerBuffer& onCue = context.TriggerOut(PlayerOnCuePin);
+    const uint64 loopLength = player.loopEnd - player.loopBegin;
+    uint32 latest = 0;
+    bool any = false;
+    const auto emit = [&](const SoundGraphClipCue& cue, uint64 offset) noexcept {
+        const uint32 before = player.resampler.OutputFramesBefore(static_cast<int64>(offset));
+        if (before >= chunk) {
+            return;
+        }
+
+        onCue.Add(from + before);
+        if (!any || before >= latest) {
+            any = true;
+            latest = before;
+            player.cueId = cue.id;
+            player.cueLabel = cue.label;
+        }
+    };
+
+    for (const SoundGraphClipCue& cue : player.info->cues) {
+        const uint64 frame = cue.frame;
+        if (frame >= player.cursor && (!player.loop || frame < player.loopEnd) &&
+            frame - player.cursor < needed) {
+            emit(cue, frame - player.cursor);
+        }
+
+        if (!player.loop || loopLength == 0 || frame < player.loopBegin ||
+            frame >= player.loopEnd || player.cursor >= player.loopEnd) {
+            continue;
+        }
+
+        // 감긴 뒤: loop 끝까지 남은 것 + loop 시작에서 cue까지, 그 뒤 loop 길이마다.
+        for (uint64 offset = (player.loopEnd - player.cursor) + (frame - player.loopBegin);
+             offset < needed; offset += loopLength) {
+            emit(cue, offset);
+        }
+    }
 }
 
 // [from, to) 출력을 그린다. 끝나면 끝 frame을 돌려준다(아니면 to).
@@ -159,6 +230,22 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
     const SoundPcm& clip = *player.clip;
     const uint32 channels = clip.ChannelCount();
     const uint32 frames = clip.FrameCount();
+    // loop를 켰을 때 이미 loop 끝을 지났으면 loop 시작으로 감는다(UE — On Looped).
+    if (player.loop && player.cursor >= player.loopEnd && player.loopEnd > player.loopBegin) {
+        player.cursor = player.loopBegin +
+                        (player.cursor - player.loopEnd) % (player.loopEnd - player.loopBegin);
+        context.TriggerOut(PlayerOnLoopedPin).Add(from);
+    }
+
+    // 거의 끝(UE: 남은 원본이 이번 조각 필요 입력의 2배 이하 — loop가 아닐 때, Play마다 한 번).
+    if (!player.loop && player.nearlyArmed && from < to) {
+        const uint32 needed = player.resampler.InputFramesNeeded(to - from).Value();
+        if (player.cursor + PlayerNearlyFinishedChunks * needed >= frames) {
+            player.nearlyArmed = false;
+            context.TriggerOut(PlayerOnNearlyFinishedPin).Add(from);
+        }
+    }
+
     while (from < to && player.playing) {
         uint32 chunk = to - from;
         uint32 needed = player.resampler.InputFramesNeeded(chunk).Value();
@@ -178,6 +265,7 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
 
         if (chunk > 0) {
             needed = player.resampler.InputFramesNeeded(chunk).Value();
+            EmitPlayerCues(player, context, from, chunk, needed);
             audio::PlanarConstView input;
             input.channelCount = channels;
             input.frameCount = needed;
@@ -257,10 +345,11 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
     const uint32 outputs = static_cast<uint32>(context.settings->ints[0]);
     TriggerBuffer& onPlay = context.TriggerOut(PlayerOnPlayPin);
     TriggerBuffer& onFinished = context.TriggerOut(PlayerOnFinishedPin);
-    TriggerBuffer& onLooped = context.TriggerOut(PlayerOnLoopedPin);
     onPlay.Clear();
     onFinished.Clear();
-    onLooped.Clear();
+    context.TriggerOut(PlayerOnNearlyFinishedPin).Clear();
+    context.TriggerOut(PlayerOnLoopedPin).Clear();
+    context.TriggerOut(PlayerOnCuePin).Clear();
     for (uint32 out = 0; out < outputs; ++out) {
         platform::MemoryZero(context.AudioOut(PlayerFirstAudioPin + out),
                              static_cast<usize>(context.frames) * sizeof(float));
@@ -275,7 +364,8 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
         UpdatePlayerRate(player, context);
     }
 
-    // Play·Stop을 frame 순으로 처리한다(같은 frame이면 Stop 먼저 — 그다음 Play가 다시 시작).
+    // Play·Stop을 frame 순으로 처리한다(같은 frame이면 Play 다음 Stop — UE). On Play는 Play 입력
+    // 그대로, 시작 못 하면 같은 frame에 On Finished, Stop은 재생 중이 아니어도 On Finished다(UE).
     const TriggerBuffer& play = context.TriggerIn(PlayerPlayPin);
     const TriggerBuffer& stop = context.TriggerIn(PlayerStopPin);
     uint32 playIndex = 0;
@@ -298,34 +388,77 @@ void ExecuteClipPlayer(void* state, const SoundNodeContext& context) noexcept {
             break;
         }
 
-        if (nextStop == next) {
-            ++stopIndex;
-            if (player.playing) {
-                player.playing = false;
+        if (nextPlay == next) {
+            ++playIndex;
+            onPlay.Add(next);
+            if (!StartPlayer(player, context, outputs)) {
                 FinishPlayer(onFinished, player, next);
             }
         }
 
-        if (nextPlay == next) {
-            ++playIndex;
-            if (StartPlayer(player, context, outputs)) {
-                onPlay.Add(next);
-            }
+        if (nextStop == next) {
+            ++stopIndex;
+            player.playing = false;
+            FinishPlayer(onFinished, player, next);
         }
     }
 
     const SoundPcm* clip = player.clip;
-    context.FloatOut(PlayerLocationPin) =
-        clip != nullptr && clip->FrameCount() != 0
-            ? static_cast<float>(static_cast<double>(player.cursor) /
-                                 static_cast<double>(clip->FrameCount()))
+    const bool known = clip != nullptr && clip->FrameCount() != 0;
+    context.IntOut(PlayerCueIdPin) = player.cueId;
+    context.StringOut(PlayerCueLabelPin) = player.cueLabel;
+    context.FloatOut(PlayerLoopRatioPin) =
+        known && player.loop && player.loopEnd > player.loopBegin
+            ? static_cast<float>(
+                  (static_cast<double>(player.cursor) - static_cast<double>(player.loopBegin)) /
+                  static_cast<double>(player.loopEnd - player.loopBegin))
             : 0.0f;
+    context.FloatOut(PlayerLocationPin) =
+        known ? static_cast<float>(static_cast<double>(player.cursor) /
+                                   static_cast<double>(clip->FrameCount()))
+              : 0.0f;
+    context.TimeOut(PlayerTimePin) =
+        known ? static_cast<double>(player.cursor) / static_cast<double>(clip->SampleRate()) : 0.0;
+}
+
+// --- Clip Info(UE Get Wave Info — 블록마다) ---
+
+Result<void> DescribeClipInfo(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
+    layout.AddInput("Clip", SoundPinType::Clip);
+    layout.AddOutput("Duration", SoundPinType::Time);
+    layout.AddOutput("Sample Rate", SoundPinType::Int);
+    layout.AddOutput("Channel Count", SoundPinType::Int);
+    layout.AddOutput("Frame Count", SoundPinType::Int);
+    return Result<void>::Success();
+}
+
+usize ClipInfoStateBytes(const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
+    return 0;
+}
+
+void InitClipInfo(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) noexcept {
+}
+
+void ExecuteClipInfo(void*, const SoundNodeContext& context) noexcept {
+    const SoundGraphClip* clip = context.ClipIn(0);
+    const SoundPcm* pcm = clip != nullptr ? clip->pcm.Get() : nullptr;
+    const bool known = pcm != nullptr && pcm->SampleRate() != 0;
+    context.TimeOut(0) =
+        known ? static_cast<double>(pcm->FrameCount()) / static_cast<double>(pcm->SampleRate())
+              : 0.0;
+    context.IntOut(1) = known ? static_cast<int32>(pcm->SampleRate()) : 0;
+    context.IntOut(2) = known ? static_cast<int32>(pcm->ChannelCount()) : 0;
+    context.IntOut(3) = known ? static_cast<int32>(pcm->FrameCount()) : 0;
 }
 
 } // namespace
 
-const SoundNodeType ClipPlayerNode{"Sound.ClipPlayer",  1,
+// 2판(3.57.33절 — 출력 확장)이다. 1판 프로그램은 핀 수가 달라 읽기가 거부한다(다시 쿠킹).
+const SoundNodeType ClipPlayerNode{"Sound.ClipPlayer",  2,
                                    &DescribeClipPlayer, &ClipPlayerStateBytes,
                                    &InitClipPlayer,     &ExecuteClipPlayer};
+
+const SoundNodeType ClipInfoNode{
+    "Sound.ClipInfo", 1, &DescribeClipInfo, &ClipInfoStateBytes, &InitClipInfo, &ExecuteClipInfo};
 
 } // namespace rocks::soundgraph::nodes

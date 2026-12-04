@@ -79,7 +79,7 @@ SoundSourceRef LevelGraphSound(Allocator& allocator, bool looping = false,
     const bool ok =
         builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
         builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
-        builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
+        builder.Connect(player.Value(), 10, gain.Value(), 0).IsOk() &&
         builder.ConnectInput(level.Value(), gain.Value(), 1).IsOk() &&
         builder.Connect(gain.Value(), 0, last.Value(), 0).IsOk() &&
         builder.SetDefault(last.Value(), 1, SoundValue::Float(tail)).IsOk() &&
@@ -152,7 +152,7 @@ SoundSourceRef ArrayLevelGraphSound(Allocator& allocator) noexcept {
                     builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
                     builder.ConnectInput(pick.Value(), get.Value(), 0).IsOk() &&
                     builder.ConnectInput(levels.Value(), get.Value(), 1).IsOk() &&
-                    builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
+                    builder.Connect(player.Value(), 10, gain.Value(), 0).IsOk() &&
                     builder.Connect(get.Value(), 0, gain.Value(), 1).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, gain.Value(), 0).IsOk();

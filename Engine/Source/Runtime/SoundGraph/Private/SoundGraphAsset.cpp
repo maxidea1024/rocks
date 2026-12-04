@@ -70,8 +70,9 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
                                                 ObjectRegistry& registry,
                                                 const ObjectAccessContext& access) const noexcept {
     Array<SharedPtr<const SoundPcm>> pcms(allocator);
-    if (auto reserved = pcms.TryReserve(clips.Size()); !reserved) {
-        return reserved;
+    Array<const SoundClip*> sources(allocator);
+    if (!pcms.TryReserve(clips.Size()) || !sources.TryReserve(clips.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (usize index = 0; index < clips.Size(); ++index) {
@@ -90,6 +91,7 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
         }
 
         (void)pcms.TryPushBack(pcm);
+        (void)sources.TryPushBack(resolved.Value().Get().Value());
     }
 
     bool same =
@@ -99,8 +101,25 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
     }
 
     if (!same) {
+        // clip 표는 PCM과 cue 정보다(3.57.33절).
+        Array<soundgraph::SoundGraphClip> table(allocator);
+        if (!table.TryReserve(pcms.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < pcms.Size(); ++index) {
+            auto info = soundgraph::MakeSoundGraphClipInfo(
+                *allocator_, Span<const SoundCuePoint>(sources[index]->cues.View()));
+            if (!info) {
+                return Result<void>::Failure(info.Error());
+            }
+
+            (void)table.TryPushBack(soundgraph::SoundGraphClip{pcms[index], Move(info.Value())});
+        }
+
         auto read = soundgraph::ReadSoundGraphProgram(
-            programBytes_.View(), Span<const SharedPtr<const SoundPcm>>(pcms.View()), *allocator_);
+            programBytes_.View(), Span<const soundgraph::SoundGraphClip>(table.View()),
+            *allocator_);
         if (!read) {
             Log::Warning(LogSoundGraphAssets, "Sound graph program cannot be read ({Error})",
                          ErrorCodeName(read.Error()));

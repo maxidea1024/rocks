@@ -233,6 +233,7 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     MixerType("Sound.Mixer.Stereo7", 7, MixerStereo, "Stereo Mixer (7)"),
     MixerType("Sound.Mixer.Stereo8", 8, MixerStereo, "Stereo Mixer (8)"),
     // Clip Player(UE Wave Player 다섯 형식)
+    RuntimeType("Sound.ClipInfo", "Sound.ClipInfo", NoSettings, "Clip Info", CategoryGenerators),
     PlayerType("Sound.ClipPlayer.Mono", audio::ChannelLayout::Mono, "Clip Player (Mono)"),
     PlayerType("Sound.ClipPlayer.Stereo", audio::ChannelLayout::Stereo, "Clip Player (Stereo)"),
     PlayerType("Sound.ClipPlayer.Quad", audio::ChannelLayout::Quad, "Clip Player (Quad)"),

@@ -1244,16 +1244,36 @@ Result<void> AudioEngineSubsystem::SendGraphHolder(
     return SendGraphParameter(handle, name, value.type, value, Move(made.Value()));
 }
 
+Result<soundgraph::SoundGraphClip>
+AudioEngineSubsystem::GraphClipOf(const SoundClip* clip) noexcept {
+    using Made = Result<soundgraph::SoundGraphClip>;
+    if (clip == nullptr) {
+        return Made::Success(soundgraph::SoundGraphClip{});
+    }
+
+    if (!clip->Pcm()) {
+        return Made::Failure(ErrorCode::NotReady);
+    }
+
+    auto info = soundgraph::MakeSoundGraphClipInfo(allocator_,
+                                                   Span<const SoundCuePoint>(clip->cues.View()));
+    if (!info) {
+        return Made::Failure(info.Error());
+    }
+
+    return Made::Success(soundgraph::SoundGraphClip{clip->Pcm(), Move(info.Value())});
+}
+
 Result<void> AudioEngineSubsystem::SetClipParameter(PlaybackHandle handle, StringView name,
                                                     const SoundClip* clip) noexcept {
-    if (clip != nullptr && !clip->Pcm()) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+    auto graphClip = GraphClipOf(clip);
+    if (!graphClip) {
+        return Result<void>::Failure(graphClip.Error());
     }
 
     return SendGraphHolder(
         handle, name,
-        soundgraph::SoundGraphParameterValue::MakeClip(
-            allocator_, clip != nullptr ? clip->Pcm() : SharedPtr<const SoundPcm>()));
+        soundgraph::SoundGraphParameterValue::MakeClip(allocator_, Move(graphClip.Value())));
 }
 
 Result<void> AudioEngineSubsystem::SetStringParameter(PlaybackHandle handle, StringView name,
@@ -1351,19 +1371,24 @@ AudioEngineSubsystem::SetClipArrayParameter(PlaybackHandle handle, StringView na
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    SharedPtr<const SoundPcm> pcms[soundgraph::MaxSoundGraphArray];
-    for (usize index = 0; index < clips.Size(); ++index) {
-        if (clips[index] != nullptr && !clips[index]->Pcm()) {
-            return Result<void>::Failure(ErrorCode::NotReady);
+    Array<soundgraph::SoundGraphClip> graphClips(allocator_);
+    if (!graphClips.TryReserve(clips.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const SoundClip* clip : clips) {
+        auto graphClip = GraphClipOf(clip);
+        if (!graphClip) {
+            return Result<void>::Failure(graphClip.Error());
         }
 
-        pcms[index] = clips[index] != nullptr ? clips[index]->Pcm() : SharedPtr<const SoundPcm>();
+        (void)graphClips.TryPushBack(Move(graphClip.Value()));
     }
 
     return SendGraphHolder(
         handle, name,
         soundgraph::SoundGraphParameterValue::MakeClipArray(
-            allocator_, Span<const SharedPtr<const SoundPcm>>(pcms, clips.Size())));
+            allocator_, Span<const soundgraph::SoundGraphClip>(graphClips.View())));
 }
 
 Result<void> AudioEngineSubsystem::ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,

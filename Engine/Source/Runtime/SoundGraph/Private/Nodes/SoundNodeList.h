@@ -22,6 +22,7 @@ extern const SoundNodeType FrequencyToMidiNode;
 extern const SoundNodeType BpmToSecondsNode;
 extern const SoundNodeType ConvertNode;
 extern const SoundNodeType ClipPlayerNode;
+extern const SoundNodeType ClipInfoNode;
 // f5a trigger·값 노드(3.57.24절).
 extern const SoundNodeType TriggerAccumulateNode;
 extern const SoundNodeType TriggerAnyNode;
