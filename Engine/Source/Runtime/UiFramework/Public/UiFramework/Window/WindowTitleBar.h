@@ -7,6 +7,14 @@
 
 namespace rocks::ui {
 
+class UiTimer;
+
+// 제목 막대 반짝임 값이다(UE SWindowTitleBarDefs — SWindowTitleBar.h 32–36행, Docs/Design/UiToolkit
+// 39.1절): 초당 반짝임 수, 길이(초), 덮는 흰색의 최대 불투명도 배율(SWindowTitleBar.cpp 616행).
+inline constexpr float WindowFlashFrequency = 5.5f;
+inline constexpr float WindowFlashDuration = 1.0f;
+inline constexpr float WindowFlashAreaOpacity = 0.4f;
+
 // 직접 그린 창의 제목 막대다(UE SWindowTitleBar — SWindowTitleBar.cpp 186–360행, Docs/Design/
 // UiToolkit 9.1절 UW7b). 왼쪽에 앱 아이콘(누르면 시스템 메뉴)과 왼쪽 내용(주 메뉴 막대 자리),
 // 가운데에 제목, 오른쪽 위에 최소화·최대화(복원)·닫기를 둔다. 막대의 빈 곳은 창 영역 Caption이라
@@ -53,6 +61,19 @@ public:
     void SetFullscreen(bool fullscreen) noexcept;
     // 비활성 창은 제목과 앱 아이콘을 흐리게 그린다(InactiveWindowTitleOpacity).
     void SetActive(bool active) noexcept;
+    // 제목 막대를 WindowFlashDuration 동안 반짝인다(UE SWindowTitleBar::Flash — 39.1절). 제목
+    // 영역에 흰색(알파 = 값 × WindowFlashAreaOpacity)을 덮고, 창 버튼 아이콘·앱 아이콘에 흰색 →
+    // 검정을 값만큼 곱한다(UE GetWindowTitleContentColor — 제목 글자와 버튼 판 바탕은 그대로).
+    // 반짝이는 중이면 처음부터 다시 한다. 트리 밖이거나 Application이 없으면 NotReady, 타이머 할당
+    // 실패는 그 오류다. 반짝이는 도중 트리에서 떨어지면 프레임 타이머가 멈춰 그 자리에
+    // 머물다가 다시 붙으면 이어서 끝난다(떨어진 동안은 그려지지 않는다).
+    Result<void> Flash() noexcept;
+    bool IsFlashing() const noexcept;
+    // 지금 반짝임 값(0–1)이다.
+    float FlashValue() const noexcept;
+    // 진행 t(0–1 — 길이로 나눈 경과)의 반짝임 값이다: 0.5(sin(2π·길이·빈도·t) + 1)·(1 − t). 범위
+    // 밖이면 0이다.
+    static float FlashCurve(float t) noexcept;
     bool IsActive() const noexcept;
     // 제목을 바꾼다(창 제목이 바뀔 때 — UE SWindowTitleBar는 창 GetTitle에 묶인다). 비우면 제목이
     // 없다.
@@ -67,8 +88,13 @@ public:
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 private:
+    // 반짝임 한 프레임이다(경과를 더하고 값·아이콘 색을 맞춘다).
+    void StepFlash(double delta) noexcept;
+    // 창 버튼·앱 아이콘 곱하기 색을 반짝임 값에 맞춘다(0이면 흰색).
+    void ApplyFlashTint() noexcept;
     Result<void> AttachToolTip(WindowControlButton& button, WindowButtonRole role) noexcept;
 
     Allocator& allocator_;
@@ -81,6 +107,9 @@ private:
     Delegate<void()> toggleFullscreen_;
     bool active_ = true;
     bool fullscreen_ = false;
+    SharedPtr<UiTimer> flashTimer_;
+    double flashElapsed_ = 0;
+    float flash_ = 0;
 };
 
 } // namespace rocks::ui

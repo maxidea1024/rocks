@@ -6,6 +6,8 @@
 #include "EditorParts/EditorPartsPage.h"
 #include "EffectsPage.h"
 #include "LayoutPage.h"
+#include "GameUi/GameUiPage.h"
+#include "Lists/ListsPage.h"
 #include "RichText/GalleryRichTextSamples.h"
 #include "WebImages/WebImageCatalog.h"
 #include "WidgetsPage.h"
@@ -49,6 +51,7 @@ public:
     static constexpr StringView TextTab = "Text";
     static constexpr StringView WidgetsTab = "Widgets";
     static constexpr StringView WebImagesTab = "Web Images";
+    static constexpr StringView ListsTab = "Lists";
     static constexpr StringView LayoutTab = "Layout";
     static constexpr StringView BehaviorTab = "Behavior";
     static constexpr StringView EffectsTab = "Effects";
@@ -61,14 +64,15 @@ public:
     static constexpr StringView DetailsTab = "Details";
     static constexpr StringView BrowserAssetsTab = "Assets";
     static constexpr StringView OutputLogTab = "Output Log";
+    static constexpr StringView GameUiTab = "Game UI";
     // Content Browser 안 Details 패널이 차지하는 오른쪽 몫이다(처음 배치·다시 열 때 같다).
     static constexpr float BrowserDetailsFraction = 0.25f;
     // 프로젝트 설정 창의 제목이자 그 창 안 탭 이름이다(16.11절).
     static constexpr StringView ProjectSettingsTab = "Project Settings";
     static constexpr StringView TopLevelTabs[] = {
-        ColorsTab,      TextTab,     WidgetsTab,        WebImagesTab, LayoutTab,
-        BehaviorTab,    EffectsTab,  IconsTab,          DragDropTab,  ChartsTab,
-        EditorPartsTab, OutlinerTab, ContentBrowserTab, OutputLogTab};
+        ColorsTab,   TextTab,           WidgetsTab,   WebImagesTab, ListsTab,  LayoutTab,
+        BehaviorTab, EffectsTab,        IconsTab,     DragDropTab,  ChartsTab, EditorPartsTab,
+        OutlinerTab, ContentBrowserTab, OutputLogTab, GameUiTab};
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
@@ -118,6 +122,10 @@ public:
     const DragDropPage& DragDrop() const noexcept;
     // 차트 탭 견본이다(Docs/Design/UiToolkit 30.5절 — self-test 접근자).
     const ChartsPage& Charts() const noexcept;
+    // Lists 탭 견본이다(39.2절 — self-test 접근자).
+    const ListsPage& Lists() const noexcept;
+    // Game UI 탭 견본이다(39.3절 — self-test 접근자).
+    const GameUiPage& GameUi() const noexcept;
     // 에디터 부품 탭 견본이다(Docs/Design/UiToolkit 32.5절 — self-test 접근자).
     EditorPartsPage& EditorParts() noexcept;
     const TextInputSamples& TextInput() const noexcept;
@@ -141,8 +149,11 @@ private:
     CommandSet definitions_;
     BindingManager bindings_;
     SharedPtr<CommandList> commands_;
+    // Game UI 탭의 Widget 층 호스트다(39.3.1절 — 탭 내용보다 먼저 만들고 나중에 부순다).
+    UniquePtr<GalleryWidgetHost> widgetHost_;
     WidgetsPage widgets_{};
     SharedPtr<WebImagesPage> webImages_;
+    ListsPage lists_{};
     StringView remoteCaption_;
     StringView cacheMessage_;
     bool clearingCache_ = false;
@@ -158,6 +169,7 @@ private:
     SharedPtr<RingLogSink> logSink_;
     SharedPtr<OutputLogView> outputLog_;
     SharedPtr<ProjectSettingsView> projectSettings_;
+    GameUiPage gameUi_{};
     // 도킹 영역 탭 머리 글자(닫기 툴팁)용 셰이퍼다(처음 쓸 때 만든다).
     SharedPtr<TextShaper> dockShaper_;
     // dockShaper_를 만들고 area에 준다. 할당 실패는 그 오류다.

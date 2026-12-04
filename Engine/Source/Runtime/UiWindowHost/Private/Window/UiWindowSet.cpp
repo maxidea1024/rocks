@@ -211,6 +211,10 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title) noexcep
 
     host.chrome_ = Move(chrome.Value());
     host.app_.SetRoot(host.chrome_);
+    if (host.attention_) {
+        host.attention_->SetTitleBar(bar.Value());
+    }
+
     return Result<void>::Success();
 }
 
