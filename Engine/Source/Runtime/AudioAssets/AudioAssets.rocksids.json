@@ -451,6 +451,76 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::blockSize",
+      "id": "80d0864b42a44d31aed90e39ce2c0b3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::bypass",
+      "id": "75a9ff9366514754a6b91471d13b2c18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::dryVolumeDb",
+      "id": "9cfa867c66634e78b37bbb361fb26df3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::impulseResponse",
+      "id": "937e891ab7c848c0b464cee8b4feb26f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::invertRearBleedPhase",
+      "id": "e3910aa9df8a4f039d31e724d17a365b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::mixInputToImpulse",
+      "id": "164058f6859f4a04b2445b750cfd3e24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::mixOutputToOutput",
+      "id": "74b0abfe8f9e4cd8b83ea7a7eda57304",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::rearBleedDb",
+      "id": "b43f6da987bb4354a93797c520c103ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::rearFlip",
+      "id": "4c5058412499483e846a6d5122305c48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BusConvolutionReverbPreset::wetVolumeDb",
+      "id": "866048970b024294a0c24a147f0db8a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BusDelayPreset::delayMs",
       "id": "d6ab1ca750464a64b85f94b690e5754c",
       "aliases": [],
@@ -1116,6 +1186,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ImpulseResponse::channelCount",
+      "id": "466a30ca5901468a825d7e333f0a26c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ImpulseResponse::frameCount",
+      "id": "493bf0bdedc04ba48f1ccd0b30df44dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ImpulseResponse::normalizationVolumeDb",
+      "id": "9445cade7ae54dfbb9032ac3353b6544",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ImpulseResponse::sampleRate",
+      "id": "d570490429f240569a37ebb8c44aed41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ImpulseResponse::samples",
+      "id": "546c695293ed4f04810e6d3ec8e77495",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ImpulseResponse::trueStereo",
+      "id": "c6e4271ba5cf4ebfaa070e27add9f5b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MixBus::autoDisable",
       "id": "f9d6b992759e45f9871c49a2f635d714",
       "aliases": [],
@@ -1389,6 +1501,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ReverbPreset::convolutionBlockSize",
+      "id": "0b3a5204d51246b7b17f7b0853c8f4ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ReverbPreset::decayHfRatio",
       "id": "ee106e1db59947b2aacdd439736b7bf8",
       "aliases": [],
@@ -1426,6 +1545,13 @@
       "kind": "field",
       "name": "rocks::ReverbPreset::gainHf",
       "id": "b620f5d3cf384d1a925e1ddcae2bde6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ReverbPreset::impulseResponse",
+      "id": "43e43205748749afa6d0312cbec5373e",
       "aliases": [],
       "retired": false
     },
@@ -2271,6 +2397,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BusConvolutionReverbPreset",
+      "id": "3865caa375b647669f5d59fea1d31681",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BusDelayPreset",
       "id": "dd910d205c484cb8ae55e72cd214a1ae",
       "aliases": [],
@@ -2490,6 +2623,20 @@
       "kind": "type",
       "name": "rocks::ControlVolumeParameter",
       "id": "89762ff6add5419b9dc2b2fcd4fe641a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConvolutionBlockSize",
+      "id": "0bab33e259ba4f0b8f9c1a61e0b9b198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ImpulseResponse",
+      "id": "2e45c6c0e66648ffbfec8a9192557107",
       "aliases": [],
       "retired": false
     },

@@ -3,6 +3,566 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::Character::jumpApexReached",
+      "id": "f4788aefda0b413f80f3b98877a274f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Character::jumpMaxCount_",
+      "id": "f87b64edf60c424e8ea073f052839094",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Character::jumpMaxHoldTime_",
+      "id": "abb86b129e864260b93990745aaa34d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Character::jumped",
+      "id": "0e22a4a2f41d43f38a69fae6905ba8c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Character::landed",
+      "id": "24c29e8b033d4833b59c211aaae1e3f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Character::movementModeChanged",
+      "id": "52f9a37ff2cc46f5a9d6f5d4b06a0b9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementComponent::gravityDirection_",
+      "id": "f19ce4c2b2c74d2687ac166a067061f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementComponent::movementUpdated",
+      "id": "b2321e17a44c48e98415eb65b4882017",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementComponent::settings_",
+      "id": "a762f40fc6c44186a405876171062a56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::airControl",
+      "id": "43bbd7b020da45cfa1df60c29e1c80dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::airControlBoostMultiplier",
+      "id": "373698ac74874e63a69a553bcf12c883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::airControlBoostVelocityThreshold",
+      "id": "4aab93cb682749d4a1b6820d9e0d4fd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::alwaysCheckFloor",
+      "id": "610f9739ba8a474ea2aecbf01968abe3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::applyGravityWhileJumping",
+      "id": "37db30a36a3f4ba88717b9d06ddec01e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingDecelerationFalling",
+      "id": "f3c799fabc1544e3a2e7422cc3596a80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingDecelerationFlying",
+      "id": "68cd1dec1c4448679cc5a67f92795ad4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingDecelerationSwimming",
+      "id": "ef09d241acfd42f5aca400d7d652f5d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingDecelerationWalking",
+      "id": "bc387e911c5441e4a3dbff448765d89d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingFriction",
+      "id": "6cfd627a23eb405abd2330634634d50c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingFrictionFactor",
+      "id": "19c0cd736e3644d1acc7341b4814ed1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::brakingSubStepTime",
+      "id": "bd114f50a0464d048dbf0df7507b7c45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::buoyancy",
+      "id": "c151c290a9434462962c1c4836916ad6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canWalkOffLedges",
+      "id": "ab71a7cea49d469ea209cf430519592a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canWalkOffLedgesWhenCrouching",
+      "id": "14048907a97e4f3dbf3e003cd72617a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::crouchedHalfHeight",
+      "id": "04c33601a32f482a8e2983c5c50a44e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::defaultLandMovementMode",
+      "id": "38fc656a887d488993072f1c4f155228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::defaultWaterMovementMode",
+      "id": "826258e492384360a02b3a2a93575650",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::dontFallBelowJumpZVelocityDuringJump",
+      "id": "d9a0a06dfff3438b9f6d40efcfedf8e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::enablePhysicsInteraction",
+      "id": "acf23d4f985a43d986b4adfc03f84049",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::fallingLateralFriction",
+      "id": "ca0bbaaeb88a404b88c75d4a8705edb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::forceMaxAccel",
+      "id": "8a4b9c8684d64c458ae0a112848197df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::gravityScale",
+      "id": "8f69e351b85a4623b63028a648eeaf4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::groundFriction",
+      "id": "c37959a5d3954312aca73f834cd29fc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::impartBaseAngularVelocity",
+      "id": "b9282e22abee430e952b443d471721b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::impartBaseVelocityX",
+      "id": "d8fa367fcd7a44bdbe57e51ea86381a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::impartBaseVelocityY",
+      "id": "aa89592eeb094c8495f2988c1bad40cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::impartBaseVelocityZ",
+      "id": "605436a17bfc46968c9e6e6e36333835",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::initialPushForceFactor",
+      "id": "78b4ba08d16048f59f0dce5b556e610e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::jumpOffJumpZFactor",
+      "id": "3951fdfecf144bc3989c698e96149c92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::jumpOutOfWaterPitch",
+      "id": "cdc16d7035554400a75fc638f7efcd44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::jumpZVelocity",
+      "id": "10443c5850304e68b7d7458fbcb65d62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::ledgeCheckThreshold",
+      "id": "8eef62225cc847068f211ad524692cda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maintainHorizontalGroundVelocity",
+      "id": "2149779b5d5e41e9a7105e6ce73c537c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::mass",
+      "id": "6bb206f5e36d4174b4cde81817b1891c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxAcceleration",
+      "id": "cf9c09910cff45df9fd2b4c4564fb8a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxCustomMovementSpeed",
+      "id": "1c68ad0e89e549e0a9e610fd390b21b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxDepenetrationWithGeometry",
+      "id": "0d9382f29ee64e0faed7b18514026a02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxDepenetrationWithPawn",
+      "id": "9cac3dcf3819475694cf2063ee1f9827",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxFlySpeed",
+      "id": "2ecf7bb7ac6744ceb7837006e3b8f368",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxJumpApexAttemptsPerSimulation",
+      "id": "b529a7842ed946d49803228ffa036f61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxOutOfWaterStepHeight",
+      "id": "3c2f6ed5215f41c8bd2c7c6ea89eb584",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxSimulationIterations",
+      "id": "04e02de0401c4afc8530fb031b2c13aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxSimulationTimeStep",
+      "id": "496174b941be4c8db7a9756724143f27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxStepHeight",
+      "id": "23cafad24f464284b6563b801c7e429d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxSwimSpeed",
+      "id": "ca14ca6d2d514114993163d1bd846813",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxTouchForce",
+      "id": "6eb3a15079ef4b4fbf8f14b65411ecda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxWalkSpeed",
+      "id": "953c77ae57d5484591a845bee9f5174f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::maxWalkSpeedCrouched",
+      "id": "edaabd198a0f4b3c806fbdf6dbbb9319",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::minAnalogWalkSpeed",
+      "id": "7eff2f4d4f8c4bd099c8a235774e5939",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::minTouchForce",
+      "id": "24b693b6f9fc450ba2dbe73a1228ad3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::orientRotationToMovement",
+      "id": "a83bdedc97664fdca216f8ddaf7235ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::outOfWaterZ",
+      "id": "6054dbfadb754f84a891974c56b71687",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::perchAdditionalHeight",
+      "id": "05078e492452496ab8666b59b2ae8f51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::perchRadiusThreshold",
+      "id": "212c850e9bde4f72bbd55e71bacb6948",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::pushForceFactor",
+      "id": "a4f13d93f7ba4b22ad6a97c9e486ee3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::pushForcePointZOffsetFactor",
+      "id": "cf2ef158c12a4d118b2bb2ed32ccb12a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::pushForceScaledToMass",
+      "id": "f2f00b88aa3b4a16b8544643b92c0fba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::pushForceUsingZOffset",
+      "id": "8243ae56dfab442e8059401a920415fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::repulsionForce",
+      "id": "9c3c789ff84d466dad39328acc09023c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::requestedMoveUseAcceleration",
+      "id": "42ebf1c0952f49bd8042d4d9f03bfbed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::rotationRate",
+      "id": "c90a77a454a749bfbd8aca9f7aba38eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::runPhysicsWithNoController",
+      "id": "fafb68a4f6c04f9a85295b6f5e0e4d4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::scalePushForceToVelocity",
+      "id": "98c10a037d484437a20e6239ab796266",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::standingDownwardForceScale",
+      "id": "f3f3e6f0e7d0469881c794ea4c9bfd41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::touchForceFactor",
+      "id": "ad275fbf131547e692f4ce5099fcbb27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::touchForceScaledToMass",
+      "id": "26bc607f973e4cf39d44e0eccff2f2e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::useControllerDesiredRotation",
+      "id": "6fcea2e90d8948eca6d4665865ac3e20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::useFlatBaseForFloorChecks",
+      "id": "dd581519d52c48beb6fa4798e03aabec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::useSeparateBrakingFriction",
+      "id": "8eb69cd1ddc8475b89dbdfff9915abee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::walkableFloorZ",
+      "id": "a49e6b5588cb492398b04186ba0a51cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FloatingPawnMovement::acceleration_",
       "id": "e426fbed442c4bd8b5d20b76bcbd257f",
       "aliases": [],
@@ -52,8 +612,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Pawn::useControllerRotationPitch_",
+      "id": "2e89b42dbd8e450fad2fbcbfbbf4d385",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Pawn::useControllerRotationRoll_",
+      "id": "bf5e4a692e6942098c6eb9f6dd969f1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Pawn::useControllerRotationYaw_",
+      "id": "7c4c53c906fc40b5b610939fe4803442",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SpectatorPawnMovement::ignoreTimeDilation_",
       "id": "e62dbb1aa791456ab459b0b02f8366a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::Character::capsuleComponent",
+      "id": "7c6a2dd5ded04739ad6f4cee2c8f6ca6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::Character::characterMovement",
+      "id": "c589643981894995a87ccdbbf76fe50d",
       "aliases": [],
       "retired": false
     },
@@ -75,6 +670,27 @@
       "kind": "type",
       "name": "rocks::CameraDirector",
       "id": "e6fb317d7637487aae72f552dd53f763",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::Character",
+      "id": "8004484946dc482496604d8f31b8f708",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CharacterMovementComponent",
+      "id": "2cfd7f15d04a480faa68927ca52caa97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CharacterMovementSettings",
+      "id": "276d97e4f18c459b96aab6585e7c3d2f",
       "aliases": [],
       "retired": false
     },
@@ -124,6 +740,13 @@
       "kind": "type",
       "name": "rocks::LocalPlayer",
       "id": "b8b4e06e3e304fdb95497cf7cf54d741",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MovementMode",
+      "id": "a4fffbda242b4d2c80a4c800776f5ed0",
       "aliases": [],
       "retired": false
     },

@@ -164,7 +164,8 @@ void MaterialCookSources::Clear() noexcept {
 }
 
 Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& context,
-                                         const nodegraph::GraphDocument& root) noexcept {
+                                         const nodegraph::GraphDocument& root,
+                                         Span<const MaterialCookReference> extra) noexcept {
     // opener가 없으면 참조를 열 수 없다(열린 패키지만으로 모으면 참조 동기화가 필드를 지운다).
     if (context.registry == nullptr || context.registry->Names() == nullptr ||
         context.opener == nullptr) {
@@ -186,6 +187,11 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
                 !pushed) {
                 return pushed;
             }
+        }
+
+        // 그래프 밖 참조(인스턴스 유효 레이어 스택의 함수 — 12.10절 MS7a 4항)다.
+        if (auto appended = pending.TryAppend(extra); !appended) {
+            return appended;
         }
     }
 

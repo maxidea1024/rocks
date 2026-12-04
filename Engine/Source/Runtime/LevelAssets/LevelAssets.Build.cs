@@ -18,6 +18,8 @@ public sealed class LevelAssets : EngineModuleRules
     // AssetRuntime for the Asset base and BulkDataRef, World for LevelSaveConfig and the level types the body encoding reads.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World"];
 
-    // Compression for the Zstd level body codec of cooked sidecar bodies (Docs/Design/LevelPackage section 2.6).
-    protected override string[] PrivateDependencies => ["Compression"];
+    // Compression for the Zstd level body codec of cooked sidecar bodies (Docs/Design/LevelPackage section 2.6), EngineAssets for the
+    // engine AssetManager the LevelLoader world subsystem binds to, Task for the worker validation and TraceCapture for the load stage
+    // measurement (section 3.3).
+    protected override string[] PrivateDependencies => ["Compression", "EngineAssets", "Task", "TraceCapture"];
 }

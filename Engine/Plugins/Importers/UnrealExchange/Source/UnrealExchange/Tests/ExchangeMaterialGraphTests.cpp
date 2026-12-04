@@ -24,7 +24,8 @@
 // (domain 변환), M_GoldenSubstrate(FrontMaterial 연결 → 실패), 경로 편집으로 번역 못 한
 // 노드(닿음 = 실패, 안 닿음 = 빠짐), 연결 mask(ComponentMask), Opacity 두 곳, 파라미터 맞춤(기본값
 // 차이·id 충돌·종류 충돌), 상수 입력, 모르는 속성, 짝 없는 연결, 속성 집합 ShadingModel, Decal
-// domain, 호출 계약, 하위 그래프(UX4b1b4a — Composite 접기·중첩·통과·구조 오류).
+// domain, 호출 계약, 하위 그래프(UX4b1b4a — Composite 접기·중첩·통과·구조 오류), 함수·컬렉션
+// (UX4b1b3a — 함수 그래프, 함수 호출·컬렉션 노드, 덤프 모양 오류, 컬렉션 상한).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_material_graph_tests_file {
@@ -38,6 +39,16 @@ constexpr StringView SubstrateAttributesPath =
 constexpr StringView SubstrateClassicPath = "/Game/RxGoldenSubstrate/M_Golden.M_Golden";
 // 내장 속성 FrontMaterial(Guid 5973A03E-13A7-4E08-92D0-CEDDF2936CF8)의 SetAttributes 입력 key다.
 constexpr StringView FrontAttributePin = "A_5973a03e13a74e0892d0ceddf2936cf8";
+// 함수·컬렉션 묶음(Functions.rxbundle — 엔진 BreakOutFloat2Components·MPC_R2T 사본과 둘을 쓰는
+// 머티리얼)이다.
+constexpr StringView FunctionPath = "/Game/RxFunctions/MF_BreakOut.MF_BreakOut";
+constexpr StringView CollectionPath = "/Game/RxFunctions/MPC_Golden.MPC_Golden";
+constexpr StringView FunctionUserPath = "/Game/RxFunctions/M_FunctionUser.M_FunctionUser";
+// 함수 입력 Float2의 호출 핀 key(P_ + UE Id)다.
+constexpr StringView CallInputPin = "P_0fc5c56b4335798f20cb928cf1c87421";
+constexpr StringView CallOutputPin = "P_6bc893c247fcfc567178ce944e213385";
+// M_FunctionUser 노드 번호다(상수·호출·컬렉션).
+constexpr uint64 CallNodeIndex = 1;
 constexpr StringView LightFunctionPath =
     "/Engine/EngineMaterials/DefaultLightFunctionMaterial.DefaultLightFunctionMaterial";
 
@@ -157,6 +168,46 @@ void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<co
     input.targetState = &targets;
     input.substrate = substrate;
     input.substrateMode = substrateMode;
+    auto translated = TranslateExchangeMaterialGraph(input, attempt.document, attempt.layout,
+                                                     attempt.warnings, attempt.failure);
+    attempt.error = translated ? ErrorCode::None : translated.Error();
+}
+
+// 함수 그래프·참조가 있는 번역이다(UX4b1b3a). 함수면 설정 번역 없이 기본 traits다.
+void RunWith(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base,
+             Span<const JsonEdit> edits, Attempt& attempt,
+             const OrderedMap<String, AssetId>* references, bool function, bool shared) noexcept {
+    attempt.prepared = Edit(allocator, base, {}, edits, attempt.edited);
+    if (!attempt.prepared) {
+        return;
+    }
+
+    if (!function) {
+        ExchangeMaterialSettingsInput settings;
+        settings.asset = &attempt.edited.asset;
+        settings.registry = &env.objects;
+        settings.access = env.access;
+        Array<ExchangeSettingWarning> settingWarnings(allocator);
+        ExchangeMaterialFailure settingFailure;
+        REQUIRE(TranslateExchangeMaterialSettings(settings, attempt.traits, attempt.usage,
+                                                  attempt.preview, settingWarnings,
+                                                  settingFailure));
+    }
+
+    Span<const material::MaterialTranslationTarget> targets = DefaultTargets;
+    ExchangeMaterialGraphInput input;
+    input.asset = &attempt.edited.asset;
+    input.traits = &attempt.traits;
+    input.nodeTypes = &env.registry;
+    input.catalog = &env.nodes;
+    input.registry = &env.objects;
+    input.access = env.access;
+    input.references = references;
+    input.allocator = &allocator;
+    input.loadTargets = &CopyTargets;
+    input.targetState = &targets;
+    input.function = function;
+    input.sharedParameters = shared;
     auto translated = TranslateExchangeMaterialGraph(input, attempt.document, attempt.layout,
                                                      attempt.warnings, attempt.failure);
     attempt.error = translated ? ErrorCode::None : translated.Error();
@@ -1288,7 +1339,7 @@ TEST(UnrealExchange_MaterialGraphOutputs) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 번역 판정과 도달: 이 단계 제외 클래스(함수 호출)·TODO 상태 노드가 닿으면 실패, 쓰지 않는
+// 번역 판정과 도달: 참조가 없는 컬렉션 노드·TODO 상태 노드가 닿으면 실패, 쓰지 않는
 // PinBase는 뿌리가 아니라 빠진다, custom output(출력 없는 노드)과 이름 있는 reroute 선언을 거친
 // 번역 못 한 노드도 닿음이다.
 TEST(UnrealExchange_MaterialGraphReach) {
@@ -1301,7 +1352,7 @@ TEST(UnrealExchange_MaterialGraphReach) {
         const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
 
         for (StringView reachedClass :
-             {StringView(R"("MaterialExpressionMaterialFunctionCall")"),
+             {StringView(R"("MaterialExpressionCollectionParameter")"),
               StringView(R"("MaterialExpressionRuntimeVirtualTextureSample")")}) {
             const JsonEdit edit[] = {{"data.nodes.0.class", reachedClass}};
             Attempt attempt(allocator);
@@ -1671,6 +1722,214 @@ TEST(UnrealExchange_MaterialGraphSubgraphs) {
         Run(env, allocator, golden, cycleEdit, cyclic);
         CHECK(Rejected(cyclic, AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
                        NestedOuter));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 함수 그래프(UX4b1b3a 3): 엔진 함수 사본이 domain MaterialFunction으로 번역되고(입출력·mask,
+// 경고 없음), InputType 표, 일반 용도 파라미터 shared, 닿는 번역 못 한 노드는 실패, 닿지 않으면
+// 빠진다.
+TEST(UnrealExchange_MaterialGraphFunction) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Functions.rxbundle", bundle));
+        const ExchangeAsset& function = bundle.Assets()[FindAsset(bundle, FunctionPath)];
+
+        Attempt plain(allocator);
+        RunWith(env, allocator, function, {}, plain, nullptr, true, true);
+        REQUIRE(plain.error == ErrorCode::None);
+        auto domain = env.names.TryFind("MaterialFunction");
+        CHECK(domain && plain.document.domain == domain.Value());
+        CHECK(CountType(env, plain, "Material.FunctionInput") == 1);
+        CHECK(CountType(env, plain, "Material.FunctionOutput") == 2);
+        CHECK(CountType(env, plain, "Material.ComponentMask") == 2);
+        CHECK(CountType(env, plain, "Material.Output") == 0);
+        CHECK(Main(plain).edges.Size() == 4);
+        CHECK(plain.warnings.IsEmpty());
+        CHECK(SchemaClean(env, allocator, plain));
+
+        // InputType: 이름이 다른 값은 표로(경고 없음), 모르는 값은 경고 뒤 기본값이다.
+        for (StringView value : {StringView(R"("FunctionInput_VolumeTexture")"),
+                                 StringView(R"("FunctionInput_Substrate")"),
+                                 StringView(R"("FunctionInput_Scalar")")}) {
+            const JsonEdit volume[] = {{"data.nodes.1.properties.InputType", value}};
+            Attempt mapped(allocator);
+            RunWith(env, allocator, function, volume, mapped, nullptr, true, true);
+            CHECK(mapped.error == ErrorCode::None && mapped.warnings.IsEmpty());
+        }
+        const JsonEdit unknown[] = {
+            {"data.nodes.1.properties.InputType", R"("FunctionInput_Nope")"}};
+        Attempt rejected(allocator);
+        RunWith(env, allocator, function, unknown, rejected, nullptr, true, true);
+        CHECK(rejected.error == ErrorCode::None &&
+              CountWarningKey(rejected, AssetDiagnosticCode::UnsupportedSetting, "InputType") == 1);
+
+        // 파라미터 shared: 일반 용도는 참, 레이어 용도는 거짓이다(맞춤은 함수 그래프 안에서).
+        const JsonEdit parameter[] = {
+            {"data.nodes.+",
+             R"({"name": "S0", "class": "MaterialExpressionScalarParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "Tint", "DefaultValue": 0.5, "ExpressionGUID": {"A": 9, "B": 0,)"
+             R"( "C": 0, "D": 0}}})"}};
+        for (bool shared : {true, false}) {
+            Attempt attempt(allocator);
+            RunWith(env, allocator, function, parameter, attempt, nullptr, true, shared);
+            REQUIRE(attempt.error == ErrorCode::None);
+            const nodegraph::GraphNode* node = FindType(env, attempt, "Material.ScalarParameter");
+            REQUIRE(node != nullptr);
+            material::ScalarParameterProperties properties;
+            REQUIRE(LoadScalar(env, allocator, *node, properties));
+            CHECK(properties.shared == shared);
+        }
+
+        // 닿는 번역 못 한 노드는 구조 도달로 실패, 닿지 않으면 빠진다.
+        const JsonEdit reached[] = {
+            {"data.nodes.2.class", R"("MaterialExpressionRuntimeVirtualTextureSample")"}};
+        Attempt failed(allocator);
+        RunWith(env, allocator, function, reached, failed, nullptr, true, true);
+        CHECK(Rejected(failed, AssetDiagnosticCode::UntranslatedMaterialNode,
+                       ErrorCode::Unsupported, 1));
+        const JsonEdit unreached[] = {
+            {"data.nodes.+",
+             R"({"name": "V0", "class": "MaterialExpressionRuntimeVirtualTextureSample",)"
+             R"( "position": [0, 0], "inputs": [], "outputs": [{"name": "", "mask": null}],)"
+             R"( "properties": {}})"}};
+        Attempt dropped(allocator);
+        RunWith(env, allocator, function, unreached, dropped, nullptr, true, true);
+        CHECK(dropped.error == ErrorCode::None &&
+              CountWarnings(dropped, AssetDiagnosticCode::UntranslatedMaterialNode) == 1 &&
+              Main(dropped).nodes.Size() == Main(plain).nodes.Size());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 함수 호출·컬렉션 노드(UX4b1b3a 1·2): 참조가 있으면 번역(번호 핀 P_<id>), 없으면 번역 못 한
+// 노드 + MissingUnrealDependency, 덤프 모양 오류는 CorruptBundle, 서로 다른 컬렉션 셋은 실패다.
+TEST(UnrealExchange_MaterialGraphFunctionCalls) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Functions.rxbundle", bundle));
+        const ExchangeAsset& user = bundle.Assets()[FindAsset(bundle, FunctionUserPath)];
+        OrderedMap<String, AssetId> references(allocator);
+        const StringView paths[] = {FunctionPath, CollectionPath, "/Game/X/MPC_A.MPC_A",
+                                    "/Game/X/MPC_B.MPC_B"};
+        for (usize index = 0; index < 4; ++index) {
+            String path(allocator);
+            REQUIRE(path.TryAssign(paths[index]) &&
+                    references.Insert(Move(path), AssetId{Guid{0xF0ull, index + 1}}));
+        }
+
+        Attempt linked(allocator);
+        RunWith(env, allocator, user, {}, linked, &references, false, false);
+        REQUIRE(linked.error == ErrorCode::None);
+        CHECK(linked.warnings.IsEmpty());
+        const nodegraph::GraphNode* call = FindType(env, linked, "Material.FunctionCall");
+        CHECK(CountType(env, linked, "Material.ParameterCollectionValue") == 1);
+        CHECK(HasEdgeInto(env, linked, call, CallInputPin));
+        bool fromCall = false;
+        auto outputPin = env.names.TryFind(CallOutputPin);
+        for (const nodegraph::GraphEdge& edge : Main(linked).edges) {
+            fromCall = fromCall || (call != nullptr && edge.fromNode == call->id && outputPin &&
+                                    edge.fromPin == outputPin.Value());
+        }
+
+        CHECK(fromCall);
+        CHECK(SchemaClean(env, allocator, linked));
+
+        // 호출 입력에서 거꾸로 닿는 번역 못 한 노드는 닿음이다(판정 번역이 호출 입력을 보지
+        // 않는다).
+        const JsonEdit callInput[] = {
+            {"data.nodes.0.class", R"("MaterialExpressionRuntimeVirtualTextureSample")"}};
+        Attempt upstream(allocator);
+        RunWith(env, allocator, user, callInput, upstream, &references, false, false);
+        CHECK(Rejected(upstream, AssetDiagnosticCode::UntranslatedMaterialNode,
+                       ErrorCode::Unsupported, 1));
+
+        // CollectionTransform도 컬렉션 노드다.
+        const JsonEdit transform[] = {
+            {"data.nodes.2.class", R"("MaterialExpressionCollectionTransform")"}};
+        Attempt transformed(allocator);
+        RunWith(env, allocator, user, transform, transformed, &references, false, false);
+        CHECK(transformed.error == ErrorCode::None &&
+              CountType(env, transformed, "Material.ParameterCollectionTransform") == 1);
+
+        // 참조가 없는 호출이 닿지 않으면 경고 뒤 빠진다.
+        OrderedMap<String, AssetId> collectionOnly(allocator);
+        {
+            String path(allocator);
+            REQUIRE(path.TryAssign(CollectionPath) &&
+                    collectionOnly.Insert(Move(path), AssetId{Guid{0xF0ull, 2}}));
+        }
+
+        const JsonEdit unlinked[] = {{"data.outputs.0.from", "null"}};
+        Attempt dropped(allocator);
+        RunWith(env, allocator, user, unlinked, dropped, &collectionOnly, false, false);
+        CHECK(dropped.error == ErrorCode::None &&
+              CountType(env, dropped, "Material.FunctionCall") == 0 &&
+              CountWarnings(dropped, AssetDiagnosticCode::MissingUnrealDependency) == 1);
+
+        // 참조가 없으면 둘 다 번역 못 한 노드(닿음 — 실패)이고 의존 경고가 남는다.
+        Attempt missing(allocator);
+        RunWith(env, allocator, user, {}, missing, nullptr, false, false);
+        CHECK(Rejected(missing, AssetDiagnosticCode::UntranslatedMaterialNode,
+                       ErrorCode::Unsupported, 2));
+        CHECK(CountWarnings(missing, AssetDiagnosticCode::MissingUnrealDependency) == 2);
+
+        // 덤프 모양 오류: 약자 없는 이름, 모르는 약자, FunctionInputs 수 불일치.
+        const JsonEdit plainName[] = {{"data.nodes.1.inputs.0.name", R"("Float2")"}};
+        const JsonEdit badType[] = {{"data.nodes.1.inputs.0.name", R"j("Float2 (Q)")j"}};
+        const JsonEdit extra[] = {{"data.nodes.1.properties.FunctionInputs.+",
+                                   R"({"ExpressionInputId": {"A": 1, "B": 2, "C": 3, "D": 4}})"}};
+        const JsonEdit outputCount[] = {
+            {"data.nodes.1.properties.FunctionOutputs.+",
+             R"({"ExpressionOutputId": {"A": 1, "B": 2, "C": 3, "D": 4},)"
+             R"( "Output": {"OutputName": "X"}})"}};
+        const JsonEdit brokenReference[] = {
+            {"data.nodes.1.properties.MaterialFunction", R"("MF_BreakOut")"}};
+        for (Span<const JsonEdit> edits :
+             {Span<const JsonEdit>(plainName), Span<const JsonEdit>(badType),
+              Span<const JsonEdit>(extra), Span<const JsonEdit>(outputCount),
+              Span<const JsonEdit>(brokenReference)}) {
+            Attempt corrupt(allocator);
+            RunWith(env, allocator, user, edits, corrupt, &references, false, false);
+            CHECK(Rejected(corrupt, AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
+                           CallNodeIndex));
+        }
+
+        // 닿는 컬렉션 노드의 서로 다른 컬렉션이 셋이면 실패(detail = 세 번째를 처음 쓴 노드).
+        constexpr StringView TwoCollections =
+            R"({"name": "C1", "class": "MaterialExpressionCollectionParameter", "position": [0, 0],)"
+            R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {"Collection":)"
+            R"( {"objectPath": "/Game/X/MPC_A.MPC_A"}, "ParameterName": "P", "ParameterId": {"A": 1,)"
+            R"( "B": 0, "C": 0, "D": 0}}})";
+        constexpr StringView ThirdCollection =
+            R"({"name": "C2", "class": "MaterialExpressionCollectionParameter", "position": [0, 0],)"
+            R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {"Collection":)"
+            R"( {"objectPath": "/Game/X/MPC_B.MPC_B"}, "ParameterName": "P", "ParameterId": {"A": 2,)"
+            R"( "B": 0, "C": 0, "D": 0}}})";
+        const JsonEdit three[] = {{"data.nodes.+", TwoCollections},
+                                  {"data.nodes.+", ThirdCollection},
+                                  {"data.outputs.1.from", R"({"node": "C1", "output": 0})"},
+                                  {"data.outputs.2.from", R"({"node": "C2", "output": 0})"}};
+        Attempt limited(allocator);
+        RunWith(env, allocator, user, three, limited, &references, false, false);
+        CHECK(
+            Rejected(limited, AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported, 4));
+        // 닿지 않는 세 번째 컬렉션은 세지 않는다.
+        const JsonEdit unreached[] = {{"data.nodes.+", TwoCollections},
+                                      {"data.nodes.+", ThirdCollection},
+                                      {"data.outputs.1.from", R"({"node": "C1", "output": 0})"}};
+        Attempt counted(allocator);
+        RunWith(env, allocator, user, unreached, counted, &references, false, false);
+        CHECK(counted.error == ErrorCode::None);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

@@ -13,6 +13,9 @@
 #include <Gameplay/PlayerController.h>
 #include <World/Actor.generated.h>
 #include <World/Camera/CameraComponent.generated.h>
+#include <World/Physics/MoveOptions.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -382,6 +385,15 @@ void PlayerController::OnTick(const TickContext& context) noexcept {
     }
 
     if (!context.paused) {
+        // UE UpdateRotation: 시점 입력(AddYawInput 등)은 아직 없다 — control rotation 그대로 조종
+        // Pawn을 돌린다(Docs/Design/EngineRuntime 35.2절).
+        if (const ObjectHandle controlled = PawnHandle(); !controlled.IsNull()) {
+            const Rotator<double> view = ControlRotation();
+            (void)GetWorld().With<Pawn>(controlled, [&](Pawn& pawn) noexcept {
+                pawn.FaceRotation(view, context.deltaSeconds);
+            });
+        }
+
         OnPlayerTick(context);
     }
 
@@ -616,6 +628,60 @@ void Pawn::Restart() noexcept {
 
     (void)ConsumeMovementInputVector();
     OnRestart();
+}
+
+bool Pawn::CanBeBaseForCharacter(ObjectHandle pawn) const noexcept {
+    // UE APawn::CanBeBaseForCharacter(Pawn.cpp:241).
+    const ObjectHandle root = RootComponent();
+    if (!root.IsNull() && HasWorld()) {
+        auto step =
+            GetWorld().With<PrimitiveComponent>(root, [](PrimitiveComponent& primitive) noexcept {
+                return primitive.CanCharacterStepUpOn();
+            });
+        if (step && step.Value() != CanBeCharacterBase::Owner) {
+            return step.Value() == CanBeCharacterBase::Yes;
+        }
+    }
+
+    return Actor::CanBeBaseForCharacter(pawn);
+}
+
+void Pawn::FaceRotation(const Rotator<double>& controlRotation, double) noexcept {
+    // UE FaceRotation: 쓰는 성분만 control rotation, 나머지는 지금 회전.
+    if (!(useControllerRotationPitch_ || useControllerRotationYaw_ || useControllerRotationRoll_)) {
+        return;
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    const Rotator<double> current = RootRotation(world, Handle());
+    Rotator<double> target = controlRotation;
+    if (!useControllerRotationPitch_) {
+        target.pitch = current.pitch;
+    }
+
+    if (!useControllerRotationYaw_) {
+        target.yaw = current.yaw;
+    }
+
+    if (!useControllerRotationRoll_) {
+        target.roll = current.roll;
+    }
+
+    // UE SetActorRotation: 회전만 sweep으로 옮긴다(Primitive가 아니면 그대로 둔다).
+    const Quatd rotation = target.ToQuaternion();
+    auto moved = world.With<PrimitiveComponent>(root, [&](PrimitiveComponent& primitive) noexcept {
+        return primitive.MoveComponent(Vec3d(), rotation, true, nullptr, MoveOptions{});
+    });
+    if (!moved && moved.Error() == ErrorCode::TypeMismatch) {
+        (void)world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+            return scene.SetWorldLocationAndRotation(scene.WorldLocation(), rotation);
+        });
+    }
 }
 
 Result<void> Pawn::OnFrameworkPostAwake() noexcept {

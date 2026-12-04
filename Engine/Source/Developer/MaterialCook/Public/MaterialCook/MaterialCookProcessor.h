@@ -73,8 +73,8 @@ public:
     // MaterialInstance 쿠킹이다(12.9절 MS6b 8항 — MaterialInstanceCookProcessor가 부른다). static
     // 변형이면 루트 Material 그래프를 유효 traits·static 값으로 Cook과 같은 길로 번역해
     // staticPermutation에 쓰고 셰이더 묶음 Record를 (인스턴스 AssetId, cookKey)로 둔다. 변형이
-    // 아니면 빈 Record와 빈 staticPermutation이다. 레이어 스택 override는
-    // MaterialStaticVariantPending 경고(related = 부모) 뒤 변형이 아닌 것처럼 쓴다(MS7). 오류: 대표
+    // 아니면 빈 Record와 빈 staticPermutation이다. 레이어 스택 override는 유효 레이어 스택을 번역
+    // 입력으로 넘긴다(12.10절 MS7a). 오류: 대표
     // 에셋이 MaterialInstance가 아님 TypeMismatch, 사슬이 MaterialInstance·Material이 아닌 객체에
     // 닿음 TypeMismatch(code None), 사슬 초과 CorruptData, 그 밖은 Cook과 같다.
     Result<void> CookInstance(CookContext& context) const noexcept;

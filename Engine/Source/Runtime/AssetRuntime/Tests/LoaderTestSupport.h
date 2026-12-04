@@ -90,6 +90,10 @@ struct LoaderNode {
     // 참이면 대표 에셋을 TestHookAsset으로 만들고 첫 Hard 대상(hard[0])을 typed로 가리킨다(생성자·
     // 소멸자 hook — 공개 트랜잭션 안의 사용자 코드 시험). 나머지 Hard·Soft·bulk는 쓰지 않는다.
     bool hookType = false;
+    // 비어 있지 않으면 이 노드의 쿠킹 패키지 byte와 sidecar byte를 그대로 쓴다(다른 모듈 시험이
+    // 자기 처리기로 쿠킹한 패키지 — 예: 레벨 쿠킹 결과). 쿠킹이 끝날 때까지 살아야 한다.
+    Span<const uint8> cookedPackage{};
+    Span<const uint8> cookedSidecar{};
 };
 
 // 쿠킹 패키지 장면이다: 노드를 더하고 Cook하면 패키지 byte와 매니페스트가 생긴다.
@@ -228,9 +232,18 @@ public:
                 options.optionalSidecar = &optional;
             }
 
-            Array<uint8> file =
-                node.staleType ? WriteStale(node.id)
-                               : Write(env_.allocator, source, packages[index].Handle(), options);
+            Array<uint8> file(env_.allocator);
+            if (!node.cookedPackage.IsEmpty()) {
+                if (!file.TryAppend(node.cookedPackage) ||
+                    !sidecar.Append(node.cookedSidecar).IsOk()) {
+                    return false;
+                }
+            } else {
+                file = node.staleType
+                           ? WriteStale(node.id)
+                           : Write(env_.allocator, source, packages[index].Handle(), options);
+            }
+
             if (file.IsEmpty()) {
                 return false;
             }

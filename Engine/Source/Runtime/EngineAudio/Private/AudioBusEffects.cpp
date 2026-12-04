@@ -1,7 +1,9 @@
 #include "AudioDeviceContext.h"
 
+#include <Audio/ConvolutionEffect.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Clock.h>
 
 // 버스 효과 인스턴스다(Docs/Design/AudioSystem 3.47.6절 AU7g2b, UE FMixerSubmix 효과 체인·
 // SetSubmixEffectChainOverride·ClearSubmixEffectChainOverride, USoundEffectPreset::UpdateSettings).
@@ -12,6 +14,9 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogAudioBusEffects{"AudioBusEffects"};
+
+// ns → μs다(분할 생성 시간 통계).
+constexpr uint64 BusEffectNanosecondsPerMicrosecond = 1000;
 
 } // namespace
 
@@ -42,6 +47,16 @@ bool AudioDeviceContext::SameEffectRow(const BusEffectSlot& slot,
                                        const BusEffectValue& value) noexcept {
     if (slot.presetKey != value.presetKey || slot.kind != value.params.kind) {
         return false;
+    }
+
+    // convolution은 생성 값과 IR 스냅숏 주소가 같아야 값만 게시한다(3.56.5절 — 생성 값이 조용히
+    // 무시되지 않게).
+    if (slot.kind == audio::AudioEffectKind::Convolution) {
+        const audio::ConvolutionEffectLayout& layout = value.convolutionLayout;
+        return slot.convolutionLayout.partitionFrames == layout.partitionFrames &&
+               slot.convolutionLayout.mixInputToImpulse == layout.mixInputToImpulse &&
+               slot.convolutionLayout.mixOutputToOutput == layout.mixOutputToOutput &&
+               slot.impulse == value.impulse.Get();
     }
 
     return slot.kind != audio::AudioEffectKind::Delay ||
@@ -91,14 +106,124 @@ AudioDeviceContext::EffectParamsOf(const BusEffectValue& value) const noexcept {
     return params;
 }
 
-Result<audio::AudioEffectHandle>
-AudioDeviceContext::CreateBusEffect(const audio::AudioEffectParams& params) noexcept {
-    // 효과 생성(할당)은 제어 쪽이다(3.47.6절). 블록 길이·출력 채널은 믹서 것이다.
-    const audio::AudioMixerConfig& config = mixer_.Config();
-    auto made = audio::CreateAudioEffect(params, config.sampleRate, mixer_.OutputChannelCount(),
-                                         config.blockFrames, allocator_);
+Result<SharedPtr<const audio::PartitionedImpulse>>
+AudioDeviceContext::AcquirePartitionedImpulse(const ImpulseResponseRef& impulse,
+                                              uint32 partitionFrames) noexcept {
+    using Acquired = Result<SharedPtr<const audio::PartitionedImpulse>>;
+    const uint32 rate = mixer_.Config().sampleRate;
+    for (const ConvolutionCacheEntry& entry : convolutionCache_) {
+        if (entry.key != impulse.Get() || entry.partitionFrames != partitionFrames ||
+            entry.sampleRate != rate) {
+            continue;
+        }
+
+        // 주소가 같아도 그 스냅숏이 이미 놓이고 다시 쓰인 주소일 수 있어 원천 생존을 본다.
+        SharedPtr<const ImpulseResponseData> source = entry.source.Lock();
+        SharedPtr<const audio::PartitionedImpulse> partitioned = entry.partitioned.Lock();
+        if (source.Get() == impulse.Get() && partitioned) {
+            return Acquired::Success(Move(partitioned));
+        }
+    }
+
+    RefreshConvolutionStats();
+    if (auto reserved = convolutionCache_.TryReserve(convolutionCache_.Size() + 1); !reserved) {
+        return Acquired::Failure(reserved.Error());
+    }
+
+    const float* channels[audio::MaxClipChannels] = {};
+    const uint64 started = platform::MonotonicNanoseconds();
+    auto made = audio::PartitionedImpulse::TryCreate(impulse->Source(channels), partitionFrames,
+                                                     rate, allocator_);
     if (!made) {
-        return Result<audio::AudioEffectHandle>::Failure(made.Error());
+        return made;
+    }
+
+    const uint64 micros =
+        (platform::MonotonicNanoseconds() - started) / BusEffectNanosecondsPerMicrosecond;
+    stats_.convolutionBuildMicroseconds = micros;
+    if (micros > stats_.convolutionBuildMaxMicroseconds) {
+        stats_.convolutionBuildMaxMicroseconds = micros;
+    }
+
+    ConvolutionCacheEntry entry;
+    entry.source = WeakPtr<const ImpulseResponseData>(impulse);
+    entry.key = impulse.Get();
+    entry.partitionFrames = partitionFrames;
+    entry.sampleRate = rate;
+    entry.partitioned = WeakPtr<const audio::PartitionedImpulse>(made.Value());
+    (void)convolutionCache_.TryPushBack(Move(entry));
+    stats_.convolutionImpulseBytes += made.Value()->ByteSize();
+    return made;
+}
+
+void AudioDeviceContext::RefreshConvolutionStats() noexcept {
+    uint64 bytes = 0;
+    for (usize index = 0; index < convolutionCache_.Size();) {
+        SharedPtr<const audio::PartitionedImpulse> partitioned =
+            convolutionCache_[index].partitioned.Lock();
+        if (!partitioned) {
+            (void)convolutionCache_.TryRemoveAt(index);
+            continue;
+        }
+
+        bytes += partitioned->ByteSize();
+        ++index;
+    }
+
+    stats_.convolutionImpulseBytes = bytes;
+    stats_.convolutionEffects = convolutionEffects_;
+    stats_.convolutionPartitions = convolutionPartitions_;
+}
+
+void AudioDeviceContext::ForgetSlotConvolution(BusEffectSlot& slot) noexcept {
+    if (slot.kind != audio::AudioEffectKind::Convolution || !slot.handle.IsValid()) {
+        return;
+    }
+
+    --convolutionEffects_;
+    convolutionPartitions_ -= slot.convolutionPartitions;
+    slot.convolutionPartitions = 0;
+}
+
+Result<audio::AudioEffectHandle> AudioDeviceContext::CreateBusEffect(const BusEffectValue& value,
+                                                                     BusEffectSlot& slot) noexcept {
+    // 효과 생성(할당)은 제어 쪽이다(3.47.6절). 블록 길이·출력 채널은 믹서 것이다.
+    using Created = Result<audio::AudioEffectHandle>;
+    const audio::AudioMixerConfig& config = mixer_.Config();
+    const audio::AudioEffectParams params = EffectParamsOf(value);
+    const uint32 channels = mixer_.OutputChannelCount();
+    Result<UniquePtr<audio::AudioEffect>> made =
+        Result<UniquePtr<audio::AudioEffect>>::Failure(ErrorCode::InvalidArgument);
+    audio::ConvolutionDescription description;
+    if (params.kind == audio::AudioEffectKind::Convolution) {
+        SharedPtr<const audio::PartitionedImpulse> partitioned;
+        if (value.impulse) {
+            auto acquired =
+                AcquirePartitionedImpulse(value.impulse, value.convolutionLayout.partitionFrames);
+            if (!acquired) {
+                return Created::Failure(acquired.Error());
+            }
+
+            partitioned = Move(acquired.Value());
+        }
+
+        auto described = audio::DescribeConvolution(value.convolutionLayout, partitioned.Get(),
+                                                    channels, config.blockFrames);
+        if (!described) {
+            return Created::Failure(described.Error());
+        }
+
+        description = described.Value();
+        made = audio::CreateConvolutionEffect(params, value.convolutionLayout, Move(partitioned),
+                                              config.sampleRate, channels, config.blockFrames,
+                                              allocator_);
+    } else {
+        made = audio::CreateAudioEffect(params, config.sampleRate, channels, config.blockFrames,
+                                        allocator_);
+    }
+
+    if (!made) {
+        return Created::Failure(made.Error());
     }
 
     auto acquired = mixer_.AcquireEffect(Move(made.Value()));
@@ -107,20 +232,35 @@ AudioDeviceContext::CreateBusEffect(const audio::AudioEffectParams& params) noex
     }
 
     ++liveEffects_;
+    slot.kind = params.kind;
+    slot.maximumDelayMs = params.delay.maximumDelayMs;
+    slot.convolutionLayout = value.convolutionLayout;
+    slot.impulse = value.impulse.Get();
+    slot.convolutionPartitions = description.partitionCount;
+    slot.convolutionLatency = description.latencyFrames;
+    slot.convolutionOutput = description.outputMode;
+    if (params.kind == audio::AudioEffectKind::Convolution) {
+        ++convolutionEffects_;
+        convolutionPartitions_ += description.partitionCount;
+    }
+
     return acquired;
 }
 
-void AudioDeviceContext::WarnEffectCreateFailure(ErrorCode error) noexcept {
+void AudioDeviceContext::WarnEffectCreateFailure(const BusEffectValue& value,
+                                                 ErrorCode error) noexcept {
     ++stats_.effectCreateFailures;
     if (effectFailureWarned_) {
         return;
     }
 
+    // 원인에 kind·presetKey를 남긴다(convolution의 IR 길이 상한·메모리 — 3.56.5절).
     effectFailureWarned_ = true;
     Log::Warning(LogAudioBusEffects,
-                 "Bus effect could not be created ({Error}); the bus runs without that effect "
-                 "chain (audio.mixer.maxeffects is {Slots})",
-                 ErrorCodeName(error), mixer_.Config().maxEffects);
+                 "Bus effect kind {Kind} preset {Preset} could not be created ({Error}); the bus "
+                 "runs without that effect chain (audio.mixer.maxeffects is {Slots})",
+                 static_cast<uint32>(value.params.kind), value.presetKey, ErrorCodeName(error),
+                 mixer_.Config().maxEffects);
 }
 
 void AudioDeviceContext::BuildEffectChain(BusEffectChainState& chain,
@@ -130,19 +270,18 @@ void AudioDeviceContext::BuildEffectChain(BusEffectChainState& chain,
     ReleaseEffectChain(chain);
     for (uint32 index = 0; index < value.count; ++index) {
         const BusEffectValue& effect = EffectValueFor(value.entries[index], serial);
-        auto made = CreateBusEffect(EffectParamsOf(effect));
-        if (!made) {
-            WarnEffectCreateFailure(made.Error());
+        BusEffectSlot made;
+        auto created = CreateBusEffect(effect, made);
+        if (!created) {
+            WarnEffectCreateFailure(effect, created.Error());
             ReleaseEffectChain(chain);
             return;
         }
 
         BusEffectSlot& slot = chain.slots[chain.count++];
-        slot = BusEffectSlot{};
-        slot.handle = made.Value();
+        slot = made;
+        slot.handle = created.Value();
         slot.presetKey = effect.presetKey;
-        slot.kind = effect.params.kind;
-        slot.maximumDelayMs = effect.params.delay.maximumDelayMs;
         slot.keyBusKey = effect.keyBusKey;
     }
 }
@@ -165,6 +304,7 @@ void AudioDeviceContext::SetEffectKey(BusEffectSlot& slot, uint64 keyBusKey) noe
 }
 
 void AudioDeviceContext::ReleaseEffectSlot(BusEffectSlot& slot) noexcept {
+    ForgetSlotConvolution(slot);
     const uint32 held = slot.keyHeld ? slot.keyEntry : NoBusEntry;
     if (slot.handle.IsValid() && !releasingEffects_.TryPushBack(slot.handle)) {
         // 놓기 대기 표는 효과 칸 수만큼 잡아 두어 넘칠 수 없다(계약 위반).
@@ -816,8 +956,15 @@ void AudioDeviceContext::ApplyUpdateBusEffectPreset(const ControlCommand& comman
     }
 
     const BusEffectValue& value = command.effectChain.Get()->entries[0];
+    if (auto valid = ValidateBusEffectValue(value); !valid) {
+        Log::Error(LogAudioBusEffects, "Bus effect preset update was rejected ({Error})",
+                   ErrorCodeName(valid.Error()));
+        return;
+    }
+
     UpdatePresetTable(command.effectSerial, value);
     const audio::AudioEffectParams params = EffectParamsOf(value);
+
     const auto update = [&](BusEffectState& state) noexcept {
         for (uint32 chain = 0; chain < state.chainCount; ++chain) {
             BusEffectChainState& effects = state.chains[chain];
@@ -834,20 +981,27 @@ void AudioDeviceContext::ApplyUpdateBusEffectPreset(const ControlCommand& comman
                                    ErrorCodeName(published.Error()));
                     }
                 } else {
-                    auto made = CreateBusEffect(params);
+                    BusEffectSlot replacement;
+                    auto made = CreateBusEffect(value, replacement);
                     if (!made) {
-                        WarnEffectCreateFailure(made.Error());
+                        WarnEffectCreateFailure(value, made.Error());
                         continue;
                     }
 
+                    ForgetSlotConvolution(slot);
                     if (!releasingEffects_.TryPushBack(slot.handle)) {
                         Log::Error(LogAudioBusEffects,
                                    "Bus effect release queue overflowed; an effect leaks");
                     }
 
                     slot.handle = made.Value();
-                    slot.kind = value.params.kind;
-                    slot.maximumDelayMs = value.params.delay.maximumDelayMs;
+                    slot.kind = replacement.kind;
+                    slot.maximumDelayMs = replacement.maximumDelayMs;
+                    slot.convolutionLayout = replacement.convolutionLayout;
+                    slot.impulse = replacement.impulse;
+                    slot.convolutionPartitions = replacement.convolutionPartitions;
+                    slot.convolutionLatency = replacement.convolutionLatency;
+                    slot.convolutionOutput = replacement.convolutionOutput;
                     ++stats_.effectRebuilds;
                     busPlanDirty_ = true;
                 }

@@ -5,6 +5,7 @@
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
+#include <AudioTools/ImpulseResponseImporter.h>
 #include <AudioTools/SoundClipImporter.h>
 #include <CurveAssetTools/CurveAssetImporterSet.h>
 #include <MaterialCook/MaterialSourceImporter.h>
@@ -35,7 +36,8 @@ namespace {
 constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 
 // 명령 호스트의 임포터 칸은 하나라서(AssetCommandContext::importers) 제품 임포터를 한 묶음으로
-// 등록한다(Docs/Design/AudioSystem 3.36.3절): 텍스처 9개 → 사운드 하나 → 커브 에셋
+// 등록한다(Docs/Design/AudioSystem 3.36.3절): 텍스처 9개 → 사운드 하나 → 임펄스 응답 하나
+// (3.56.4절 — 기본 확장자 없음) → 커브 에셋
 // 다섯(Docs/Design/CurveAssets 5.1절) → 머티리얼 텍스트 원본(Docs/Design/MaterialSystem 4.7절) →
 // Unreal 교환 A2f 임포터(텍스처 다섯·정적 메시 — Docs/Design/UnrealExchange 10.6절 9번, 5.5절 10번
 // — 일반 asset-reimport도 교환 에셋을 다시 임포트한다). 교환 임포터는 옵션 타입이 UnrealExchange
@@ -43,6 +45,7 @@ constexpr StringView UnrealExchangeModuleName = "UnrealExchange";
 struct ProductImporters {
     TextureImporterSet textures;
     SoundClipImporter sound;
+    ImpulseResponseImporter impulse;
     CurveAssetImporterSet curves;
     MaterialSourceImporter material;
     UnrealExchangeImporterSet unrealImporters;
@@ -62,6 +65,11 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
 
     if (auto sound = RegisterSoundClipImporter(&importers.sound, table, tokens); !sound) {
         return sound;
+    }
+
+    if (auto impulse = RegisterImpulseResponseImporter(&importers.impulse, table, tokens);
+        !impulse) {
+        return impulse;
     }
 
     if (auto curves = RegisterCurveAssetImporters(&importers.curves, table, tokens); !curves) {

@@ -70,4 +70,71 @@ Quaternion<T> ToOrientationQuat(const Vector3<T>& direction) noexcept {
                          cosPitch * cosYaw);
 }
 
+// 단위 벡터 a를 단위 벡터 b로 돌리는 최소 회전이다(UE FQuat::FindBetweenNormals —
+// UnrealMath.cpp:1402 FindBetween_Helper): w = 1 + a·b, 축 성분 a × b. 거의 반대 방향(w < 1e-6)이면
+// a에 직교하는 축으로 180° 돈다(|a.x|가 가장 크면 a × Y, 아니면 a × −X). 결과는 정규화한다.
+//
+// 사용 예(중력 공간 → 월드 — Docs/Design/EngineRuntime 35.5절):
+//   const Quatd gravityToWorld = math::FindBetweenNormals(Vec3d(0.0, 0.0, 1.0), -gravityDirection);
+template <typename T>
+Quaternion<T> FindBetweenNormals(const Vector3<T>& a, const Vector3<T>& b) noexcept {
+    constexpr T OppositeThreshold = static_cast<T>(1.0e-6);
+    T w = static_cast<T>(1) + Dot(a, b);
+    Quaternion<T> result;
+    if (w >= OppositeThreshold) {
+        result =
+            Quaternion<T>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, w);
+    } else {
+        w = static_cast<T>(0);
+        const T x = Abs(a.x);
+        const T y = Abs(a.y);
+        const T z = Abs(a.z);
+        const Vector3<T> basis = (x > y && x > z) ? Vector3<T>(0, 1, 0) : Vector3<T>(-1, 0, 0);
+        result = Quaternion<T>(a.y * basis.z - a.z * basis.y, a.z * basis.x - a.x * basis.z,
+                               a.x * basis.y - a.y * basis.x, w);
+    }
+
+    auto normalized = result.TryNormalize();
+    return normalized ? normalized.Value() : Quaternion<T>::Identity();
+}
+
+// current 각을 desired 쪽으로 최대 deltaRate도 돈다(UE FMath::FixedTurn — UnrealMath.cpp): 짧은
+// 쪽으로 돌고 결과는 [0, 360)으로 감는다. deltaRate 0이면 current, 360 이상이면 desired(둘 다 감은
+// 값)다.
+//
+// 사용 예:
+//   math::FixedTurn(350.0, 10.0, 15.0);   // 5 (짧은 쪽 +15)
+template <typename T>
+T FixedTurn(T current, T desired, T deltaRate) noexcept {
+    constexpr T FullTurn = static_cast<T>(360);
+    constexpr T HalfTurn = static_cast<T>(180);
+    if (deltaRate == static_cast<T>(0)) {
+        return Rotator<T>::ClampAxis(current);
+    }
+
+    if (deltaRate >= FullTurn) {
+        return Rotator<T>::ClampAxis(desired);
+    }
+
+    T result = Rotator<T>::ClampAxis(current);
+    current = result;
+    desired = Rotator<T>::ClampAxis(desired);
+    const T rate = Abs(deltaRate);
+    if (current > desired) {
+        if (current - desired < HalfTurn) {
+            result -= Min(current - desired, rate);
+        } else {
+            result += Min(desired + FullTurn - current, rate);
+        }
+    } else {
+        if (desired - current < HalfTurn) {
+            result += Min(desired - current, rate);
+        } else {
+            result -= Min(current + FullTurn - desired, rate);
+        }
+    }
+
+    return Rotator<T>::ClampAxis(result);
+}
+
 } // namespace rocks::math

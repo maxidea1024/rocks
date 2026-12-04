@@ -39,6 +39,15 @@ constexpr StringView EngineTraceChannelName = "EngineTraceChannel";
 // UE profile 이름 NAME_None과 그것이 뜻하는 Custom이다.
 constexpr StringView NoneProfileName = "None";
 constexpr StringView CustomProfileName = "Custom";
+// UE가 실행 때 올리는 상자 반폭 하한(UE_KINDA_SMALL_NUMBER — ChaosInterfaceUtils.cpp:152–154)의
+// 전체 크기다. 두께 0 상자(엔진 Plane)를 UE와 같은 유효 형상으로 옮긴다(5.5절 9번).
+constexpr double MinBoxHalfExtent = 1.0e-4;
+constexpr double MinBoxSize = 2.0 * MinBoxHalfExtent;
+
+// 0 이상이고 하한보다 작은 크기를 하한으로 올린다(음수·NaN은 그대로 — 서비스가 거부한다).
+double RaiseBoxSize(double size) noexcept {
+    return size >= 0.0 && size < MinBoxSize ? MinBoxSize : size;
+}
 constexpr StringView GameTraceChannelName = "GameTraceChannel";
 constexpr uint32 EngineTraceChannelCount = 6;
 constexpr uint32 FirstEngineTraceChannel = 8;
@@ -413,6 +422,10 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
                 !OptNumber(Member(item, "Z"), shape.size.z)) {
                 return Corrupt(index);
             }
+
+            shape.size.x = RaiseBoxSize(shape.size.x);
+            shape.size.y = RaiseBoxSize(shape.size.y);
+            shape.size.z = RaiseBoxSize(shape.size.z);
 
             if (auto pushed = mesh.collision_.boxes.TryPushBack(shape); !pushed) {
                 return pushed;

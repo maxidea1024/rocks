@@ -38,10 +38,12 @@ struct SeenWarning {
     uint64 detail = 0;
 };
 
-// 임포터 시험 문맥이다. 새 임포트는 Output이 새 SoundClip을, 재임포트는 existing을 준다.
-class FakeSoundImportContext final : public AssetImportContext {
+// 임포터 시험 문맥이다. 새 임포트는 Output이 새 OutputType 객체(SoundClip·ImpulseResponse)를,
+// 재임포트는 existing을 준다.
+template <class OutputType>
+class FakeAudioImportContext final : public AssetImportContext {
 public:
-    FakeSoundImportContext(SoundEnv& env, Span<const AssetImportSource> sources,
+    FakeAudioImportContext(SoundEnv& env, Span<const AssetImportSource> sources,
                            const void* options, ObjectHandle existing = {}) noexcept
         : bulk(env.allocator), warnings(env.allocator), env_(&env),
           access_(env.objects.OwnerAccess()), sources_(sources), options_(options),
@@ -78,7 +80,7 @@ public:
             return Result<ObjectHandle>::Success(output);
         }
 
-        auto made = env_->objects.NewObject<SoundClip>(access_, type);
+        auto made = env_->objects.NewObject<OutputType>(access_, type);
         if (!made) {
             return Result<ObjectHandle>::Failure(made.Error());
         }
@@ -143,8 +145,8 @@ public:
         return {};
     }
 
-    SoundClip* Imported() noexcept {
-        auto borrowed = env_->objects.Resolve<SoundClip>(access_, output);
+    OutputType* Imported() noexcept {
+        auto borrowed = env_->objects.Resolve<OutputType>(access_, output);
         if (!borrowed) {
             return nullptr;
         }
@@ -166,8 +168,10 @@ private:
     Span<const AssetImportSource> sources_;
     const void* options_;
     ObjectHandle existing_;
-    Array<RootRef<SoundClip>> roots_;
+    Array<RootRef<OutputType>> roots_;
 };
+
+using FakeSoundImportContext = FakeAudioImportContext<SoundClip>;
 
 // little-endian byte 생성기다.
 struct Bytes {
