@@ -43,12 +43,6 @@ struct CompileLink {
     uint32 to = 0;
 };
 
-// 문서 clip 값 하나와 빌더 clip 번호다(같은 에셋은 한 번만 넣는다).
-struct CompileClip {
-    Guid asset;
-    int32 index = NoSoundClip;
-};
-
 // 그래프 입력 노드가 내는 값의 타입이다.
 SoundPinType InterfaceType(const SoundDocumentNodeType& type) noexcept {
     switch (type.role) {
@@ -125,7 +119,7 @@ public:
                           nodegraph::GraphDiagnosticList& diagnostics) noexcept
         : input_(input), allocator_(allocator), diagnostics_(diagnostics), flat_(allocator),
           owners_(allocator), nodes_(allocator), order_(allocator), incoming_(allocator),
-          links_(allocator), builder_(allocator), builderOrigins_(allocator), clips_(allocator) {
+          links_(allocator), builder_(allocator), builderOrigins_(allocator) {
     }
 
     Result<SharedPtr<const SoundGraphProgram>> Run() noexcept;
@@ -178,7 +172,6 @@ private:
     SoundGraphBuilder builder_;
     // 빌더 노드 번호 → 문서 노드 색인(변환 노드는 받는 노드)이다.
     Array<uint32> builderOrigins_;
-    Array<CompileClip> clips_;
     uint32 outputNode_ = NoCompileNode;
     uint32 errors_ = 0;
     Name rerouteIn_;
@@ -559,36 +552,17 @@ Result<bool> SoundGraphCompilation::ReadClip(uint32 index, Name pin, Guid asset,
         return Result<bool>::Success(true);
     }
 
-    for (const CompileClip& clip : clips_) {
-        if (clip.asset == asset) {
-            out.intValue = clip.index;
+    // 프로그램 clip 칸은 입력 clip 표와 같은 순서라 번호가 그대로다.
+    for (usize slot = 0; slot < input_.clips.Size(); ++slot) {
+        if (input_.clips[slot] == asset) {
+            out.intValue = static_cast<int32>(slot);
             return Result<bool>::Success(true);
         }
     }
 
-    Result<SharedPtr<const SoundPcm>> pcm =
-        Result<SharedPtr<const SoundPcm>>::Failure(ErrorCode::NotFound);
-    if (input_.clips != nullptr) {
-        pcm = input_.clips->ResolveClip(asset);
-    }
-
-    if (!pcm || !pcm.Value()) {
-        auto reported = Report(SoundGraphDiagnosticCode::UnresolvedClip, index, pin,
-                               "The clip asset cannot be resolved");
-        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
-    }
-
-    auto added = builder_.AddClip(Move(pcm.Value()));
-    if (!added) {
-        return Result<bool>::Failure(added.Error());
-    }
-
-    out.intValue = static_cast<int32>(added.Value());
-    if (!clips_.TryPushBack(CompileClip{asset, out.intValue})) {
-        return Result<bool>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<bool>::Success(true);
+    auto reported = Report(SoundGraphDiagnosticCode::UnresolvedClip, index, pin,
+                           "The clip asset is not in the sound graph clip table");
+    return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
 }
 
 Result<void> SoundGraphCompilation::AddGraphInput(uint32 index) noexcept {
@@ -1052,6 +1026,14 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
     }
 
     rerouteIn_ = rerouteIn.Value();
+    // 프로그램 clip 표는 입력 표와 같은 순서의 PCM 없는 칸이다(쓰이지 않는 칸도 둔다 — 실행 때 같은
+    // 수의 PCM으로 읽는다).
+    for (usize slot = 0; slot < input_.clips.Size(); ++slot) {
+        if (auto added = builder_.AddClipSlot(); !added) {
+            return Compiled::Failure(added.Error());
+        }
+    }
+
     auto prepared = Prepare();
     if (!prepared) {
         return Compiled::Failure(prepared.Error());
