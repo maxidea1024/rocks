@@ -204,8 +204,8 @@ TEST(LevelBody_AdoptIntoWorld) {
     {
         auto stage = begin();
         REQUIRE(stage);
-        auto instanced =
-            AdoptLevelBody(source.allocator, target, *stage.Value(), Guid{0x1a57a2ce, 0x2});
+        auto instanced = AdoptLevelBody(source.allocator, target, *stage.Value(),
+                                        LevelAdoptOptions{Guid{0x1a57a2ce, 0x2}, AssetId{}, {}});
         REQUIRE(instanced);
         CHECK(instanced.Value().actors == 2);
     }
@@ -213,6 +213,25 @@ TEST(LevelBody_AdoptIntoWorld) {
     REQUIRE(target.Shutdown());
     made.Value().Reset();
     REQUIRE(source.world->Shutdown());
+}
+
+// Level의 Actor 배열 상한은 본문 객체 한도 이상이다(02-PackageFormat 2.6절 — 리플렉션 기본 배열
+// 상한 65,536이면 그보다 많은 Actor의 Level을 저장할 수 없다).
+TEST(LevelBody_LevelActorArrayCoversObjectLimit) {
+    EncodeWorld fixture;
+    REQUIRE(fixture.registered);
+    auto lease = fixture.types.Acquire(GeneratedType<Level>::Id());
+    REQUIRE(lease);
+    bool found = false;
+    for (const FieldSchema& field : lease.Value().Schema().fields) {
+        const StringView name(field.name.Data(), field.name.Size());
+        if (name == "actors_") {
+            found = true;
+            CHECK(field.maxElements >= MaxLevelObjects);
+        }
+    }
+
+    CHECK(found);
 }
 
 } // namespace level_body_encode_tests_file

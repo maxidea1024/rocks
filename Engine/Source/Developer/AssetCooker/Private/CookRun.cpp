@@ -223,6 +223,7 @@ private:
         EditorDependencyOpener dependencies(packages, result_.opens);
         context.dependencies = &dependencies;
         // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 표가 있을 때).
+        context.hooks = packages.Hooks();
         Optional<WorldObjectSoftReferenceCheck> softCheck;
         if (request_.index != nullptr && packages.Hooks() != nullptr) {
             softCheck.Emplace(*request_.index, *packages.Hooks());

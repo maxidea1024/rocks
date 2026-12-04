@@ -93,14 +93,19 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 - 로드 판정은 AS 5.3절 타입 데이터 축과 같다.
   - 에디터: 스키마 버전이 높으면 읽기 전용으로 열고 저장은 `NewerVersion` 거부. 낮으면 지금은 `Unsupported`다 — 클래스에는 등록 마이그레이션 자리가 없고(등록 migrate는 struct만 — `RuntimeTypeOps.h:669`, 클래스 노드는 호출자 `options.migrate`만 본다 — `GraphLoad.cpp:571-572`) 패키지 로더도 같다. 클래스 마이그레이션 등록(패키지 로더와 공용)이 생기면 본문도 같이 쓴다(3.1절). 기본값 지문이 다르면 "기본값이 바뀐 타입·영향받은 노드"를 진단하고 연다.
   - 쿠킹: 정확히 일치해야 한다. 다르면 `UnsupportedVersion`(다시 쿠킹).
-- **모르는 노드 타입**(등록되지 않은 클래스 — 모듈이 없거나 클래스를 지움): graph Validate가 `NotFound`를 낸다(`ObjectGraph.h:569-570` — `unknownClass` 정책은 ClassRef 값에만 있다). 지금은 열기·로드가 `NotFound`이고 진단에 모르는 TypeId 목록을 담는다. UE는 그 Actor를 경고와 함께 빼고 연다 — 모르는 타입 부분 트리를 건너뛰는 graph 지원은 후속 단계다(5.2절 LP9).
+- **모르는 노드 타입**(등록되지 않은 클래스 — 모듈이 없거나 클래스를 지움): 기본은 graph Validate가 `NotFound`를 낸다(`unknownClass` 정책은 ClassRef 값에만 있다). UE는 그 Actor를 경고와 함께 빼고 연다. LP9(2026-12-04 — 설계 교차 검증 반영 뒤 구현):
+  - **graph 옵션**(ObjectSerialization — `ObjectGraphLoadOptions::skipUnknownNodeTypes`, 기본 거짓 — 패키지 로드는 지금처럼 `NotFound`): 켜면 1단계가 세 가지 노드를 **건너뛴다** — 타입이 미등록인 객체 노드(Record를 해석하지 않는다), Outer 사슬에 건너뛴 노드가 있는 노드(선언 subobject 노드 포함 — NodeTable은 Outer가 앞이라 한 번에 정해진다), 참조 위치 자체가 Required 단일 필드·struct 멤버(ObjectRefArray 원소·ObjectRefMap 값·Optional이 아님 — null이 되면 객체가 깨진다)이고 대상이 건너뛴 노드인 노드(노드 순서로 바뀌지 않을 때까지 되풀이 — 결정적, 훑는 일은 예산으로 청구. 그 노드가 선언 subobject 노드면 소유 노드를 건너뛴다 — 소유 객체가 만들 때 함께 생기는 subobject만 뺄 수 없다). 노드마다 hooks 진단 `UnknownNodeSkipped`(이유 1 타입·2 Outer·3 Required 대상, 1단계 hook — Validate 스레드) 한 번이고, hooks 없이 켜면 `InvalidArgument`, 노드 1을 건너뛰어야 하면 `NotFound`다. 건너뛴 노드도 정체성 표의 자리를 둔다(local ID를 맞춘다 — 규칙은 보지 않는다).
+  - **건너뛴 노드를 가리키는 값**: 컨테이너 원소·Required 아닌 단일 참조·weak는 null로 적용하고 기대 형식을 검사하지 않는다. 컨테이너의 null 정리는 소비자 몫이다. 대상이 건너뛴 노드인 이벤트 바인딩은 null 대상 규칙대로 진단 없이 버린다. 건너뛴 노드를 거쳐야만 닿는 노드는 건너뛰지 않는다 — 단계형 복원(레벨)은 그런 노드를 고아로 만들고, 편의 복원은 도달 검사가 거부한다. 처음부터 건너뛴 노드(미등록 타입·Outer)의 외부 참조 쓰임·Soft 수집은 세지 않지만 고정점에서 늦게 건너뛴 노드는 이미 1단계를 거쳐 남는다(레벨은 외부 참조가 0 — 패키지 로드가 켜면 Dependencies 대조가 어긋날 수 있어 켜지 않는다). Stage `NodeSummary`에 `skipped` 표지가 있다(건너뛴 노드는 버전 0 — Outer로 건너뛴 선언 subobject 노드는 타입도 0).
+  - **레벨 본문**: `LevelBodyLoadOptions::skipUnknownTypes`(기본 거짓). 켜면 Stage가 건너뛰기 hook(진단을 세고 호출자 hook으로 넘긴다)을 graph에 두고, `BeginLevelBody`는 미등록 타입의 `bodyTypes` 행과 미등록 소유 타입의 `bodySubobjects` 행을 판정하지 않고 타입마다 Warning을 남긴다. `ValidateLevelBody`는 건너뛴 노드의 행을 쓰임으로만 세고 버전을 대조하지 않으며, 건너뛴 노드가 있으면 쓰이지 않는 타입 행(타입 없는 건너뛴 선언 subobject의 행)을 손상으로 보지 않는다. 건너뛴 수는 `LevelBodyStage::SkippedNodes()`이고 Commit(Game)이 수와 함께 Warning을 남긴다. 남은 null(Level actors·Actor components 원소, 범위 밖 attachParent)은 World `AdoptLevel`이 정리한다(`droppedEntries` — 6장 기존 동작).
+  - **소비자 정책**: 게임 로더(LP5)는 켠다(경고 뒤 그 Actor를 빼고 편입 — UE와 같다). 편집기 열기(LP3 `OpenLevel`)는 켜되 건너뛴 노드가 있으면 패키지를 **읽기 전용**으로 연다(저장이 그 Actor를 조용히 지우지 않게 — UE보다 엄격). 쿠커(LP4)는 끈다(모르는 타입은 쿠킹 오류 `NotFound` — 출시 데이터에서 조용히 빼지 않는다).
+  - **범위 밖·후속**: 클래스에서 사라진 SubobjectGuid(`ResolveDeclaredSubobjectNode` `InvalidArgument`)와 추상이 된 타입(`Unsupported`)은 건너뛰지 않는다. 건너뛴 Component가 부착 부모였으면 자식은 AdoptLevel이 떼어 Transform이 바뀐다(로그는 AdoptLevel 몫). 편집기에서 모듈 없이 건너뛴 Actor를 명시로 정리하는 명령과 클래스 이름 바꾸기 리다이렉트(UE CoreRedirects 대응)는 후속이다. 건너뛴 수는 `LoadedLevel::SkippedObjects()`와 로더 Stats `skippedObjects`로 보인다(패키징에서 모듈이 빠진 것을 찾는다).
 - 본문 노드 타입 집합과 `bodyTypes`의 TypeId 집합이 다르거나, 스키마 버전이 노드 Record와 다르거나, 선언 subobject 노드의 (소유 타입, SubobjectGuid)가 `bodySubobjects`에 없으면 `CorruptPackage`다.
 
 ## 2.6 상한
 
-graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본문은 패키지 export 상한(4096)을 받지 않고 `LevelGraphLimits`를 쓴다(LP-D5). 값은 LP2에서 큰 장면으로 재고 확정한다.
+graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본문은 패키지 export 상한(4096)을 받지 않고 `LevelGraphLimits`를 쓴다(LP-D5). 값은 LP2에서 큰 장면으로 재어 확정했다(아래 측정).
 
-| 칸 | 값(초안) | 이름 있는 상수 |
+| 칸 | 값 | 이름 있는 상수 |
 |---|---|---|
 | `maxObjects` | 1,048,576 | `MaxLevelObjects` |
 | `maxExternalReferences` | 0 | — (2.3절) |
@@ -113,4 +118,15 @@ graph v2 한도(ObjectFoundations 5.6절)는 호출자 옵션이다. 레벨 본�
 - 본문은 bulk라 비-Bulk 섹션 64 MiB 상한을 받지 않는다. 패키지 파일 상한(64 GiB)은 그대로다.
 - 넘으면 저장 `CapacityExceeded`(어느 한도인지 진단), 로드 `CorruptPackage`다.
 - 메모리 피크: 저장은 본문 byte의 약 2배(ObjectFoundations 5.6절 저장 피크와 같은 구조), 로드는 본문 byte + 생성 객체다. 1M 객체 규모는 엔진이 감당할 몫이다(측정은 LP2).
-- sidecar 항목은 압축이 없다(AS 20절 — codec None). 1 GiB 본문이 디스크에 무압축으로 놓이는 비용과 패키지 안 Zstd bulk(로드 때 한 번 풀고 버림)를 LP4에서 재고 고른다.
+- **LP2 측정**(2026-12-04, `Programs/LevelBench` — Development, Windows x64, 컴포넌트 없는 Actor N개의 Level 하나, 편집 본문을 다른 World로 해석·편입):
+
+  | Actor | 본문 | 인코딩(Editor) | Begin | Validate | 편입(Commit + AdoptLevel) | 해석·편입 최대 할당 |
+  |---|---|---|---|---|---|---|
+  | 10,000 | 1.23 MiB | 66 ms | 0.0 ms | 12 ms | 18 ms | 17.6 MiB |
+  | 100,000 | 12.3 MiB | 749 ms | 0.0 ms | 129 ms | 212 ms | 172 MiB |
+  | 1,000,000 | 123 MiB | 6,690 ms | 0.0 ms | 1,193 ms | 2,079 ms | 1,804 MiB |
+
+  모든 단계가 객체 수에 선형이다(Actor당 본문 약 129 byte, 인코딩 약 6.7 µs, 해석·편입 약 3.3 µs). 위 표의 값으로 확정한다(1M 객체 본문이 1 GiB의 1/8 — 컴포넌트가 붙은 실제 Actor도 같은 한도 안에 든다). 인코딩이 해석보다 두 배 느린 것은 저장 쪽 graph 발견·정렬 비용이고, 편집기 저장(Game 스레드 정지)이 1M에서 7초라 줄이는 일은 Strata 저장 UX(ST9a)와 함께 측정으로 본다.
+- **Level의 Actor 배열 상한**: 측정 중 `Level::actors_`가 리플렉션 기본 배열 상한(`DefaultMaxElements` 65,536)을 받아 Actor 65,537개부터 저장이 `CapacityExceeded`였다. 필드에 `MaxElements = 1048576`(= `MaxLevelObjects`)을 지정한다(UE `ULevel::Actors`는 상한이 없다 — 본문 한도가 실제 상한이다).
+- **본문 codec(LP4e 확정, 2026-12-04)**: sidecar 항목은 압축이 없으므로(AS 20절 — codec None) 쿠킹 본문은 본문 자체를 Zstd 한 frame으로 압축해 sidecar에 둔다. `LevelAsset.bodyCodec`(`LevelBodyCodec` — None·Zstd)과 `bodyRawBytes`(Zstd면 푼 byte 수, None이면 0)가 그것을 말한다. 쿠커는 sidecar 배치이고 프로필 `bulkCodec`이 Zstd일 때만 압축한다(패키지 안 배치 — 서버 프로필·sidecar 없음 — 는 패키지 bulk codec이 맡으므로 이중 압축하지 않는다). 에디터 본문은 패키지 bulk Zstd 그대로(None). 로더·도구는 `DecodeLevelBodyBytes`로 푼다(푼 크기가 `bodyRawBytes`와 다르거나 frame 손상·`MaxLevelBodyBytes` 초과는 `CorruptData`).
+  - 측정(LevelBench, Development): Cooked 본문 Zstd 기본 수준이 15%(1M Actor 123 → 18.8 MiB), 압축 252 ms, 해제 52 ms(Validate 1.5 s의 3.4%). 디스크·읽기 IO가 6.5배 줄고 해제 비용은 해석에 견주어 작다. 패키지 안 bulk(로드 때 풀어 둠)를 고르지 않는 까닭: `Package::BulkBytes`의 byte는 `LevelAsset`이 상주하는 동안(레벨 수명 — `LevelKeepAlive`) 함께 상주한다.

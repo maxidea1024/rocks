@@ -164,7 +164,8 @@ void MaterialCookSources::Clear() noexcept {
 }
 
 Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& context,
-                                         const nodegraph::GraphDocument& root) noexcept {
+                                         const nodegraph::GraphDocument& root,
+                                         Span<const MaterialCookReference> extra) noexcept {
     // opener가 없으면 참조를 열 수 없다(열린 패키지만으로 모으면 참조 동기화가 필드를 지운다).
     if (context.registry == nullptr || context.registry->Names() == nullptr ||
         context.opener == nullptr) {
@@ -186,6 +187,11 @@ Result<void> MaterialCookSources::Gather(const MaterialCookGatherContext& contex
                 !pushed) {
                 return pushed;
             }
+        }
+
+        // 그래프 밖 참조(인스턴스 유효 레이어 스택의 함수 — 12.10절 MS7a 4항)다.
+        if (auto appended = pending.TryAppend(extra); !appended) {
+            return appended;
         }
     }
 
@@ -638,8 +644,23 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         return collected;
     }
 
-    graph.snapshot = material::MaterialGraphSnapshot{asset, graph.name.View(), &graph.document,
-                                                     usage, graph.overrides.View()};
+    graph.snapshot = material::MaterialGraphSnapshot{asset, graph.name.View(),      &graph.document,
+                                                     usage, graph.overrides.View(), Guid{}};
+#if ROCKS_WITH_EDITOR_DATA
+    // 함수 인스턴스면 기반 함수 id다(레이어 scope 파라미터 소유 — 12.10절 MS7a 6항).
+    if (instanceCount > 0) {
+        const AssetId base = PackageOf(registry, context.access, source);
+        if (base == AssetId{}) {
+            // 레이어 파라미터 키 소유를 정할 수 없다(조용히 인스턴스로 바꾸지 않는다).
+            Log::Error(LogMaterialCook,
+                       "Material function instance {Asset}: the base function has no package",
+                       AssetId{asset});
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        graph.snapshot.baseAsset = base.value;
+    }
+#endif
     Array<MaterialGraphReference> found(*allocator_);
     if (auto collected = CollectMaterialGraphReferences(*registry.Names(), graph.document, found);
         !collected) {

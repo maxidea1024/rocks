@@ -35,6 +35,9 @@ struct VmBindRequest {
     // 엔진 선언 참조의 선언 ID와 주인 TypeId(BytecodeRef::id·owner — 형식 8, Sparks 선언은 0).
     BytecodeStableId id{};
     BytecodeStableId owner{};
+    // 계산 속성 Field 참조의 getter·setter FunctionId(BytecodeRef::getter·setter — 형식 10)다.
+    BytecodeStableId getter{};
+    BytecodeStableId setter{};
 };
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는

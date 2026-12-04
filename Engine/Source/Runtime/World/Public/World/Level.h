@@ -10,7 +10,8 @@ namespace rocks {
 
 namespace detail {
 struct LevelGraphTestAccess;
-}
+struct LevelStripAccess;
+} // namespace detail
 
 // World 안의 Actor 묶음이다. Level이 자기 Actor를 강한 GC 간선 목록으로 소유하고, World는 Level의
 // 루트만 보유한다(World -> Level -> Actor -> Component). World는 시작할 때 영구(persistent) Level을
@@ -42,9 +43,9 @@ public:
     explicit Level(Allocator& allocator) noexcept : actors_(allocator), name_(allocator) {
     }
 
-    // 소속 Actor handle 목록이다. 순서는 정하지 않는다(파괴가 끝 원소와 바꿔 뗀다 — Docs/Design/
-    // EngineRuntime 7.2절). 이 Level의 Borrow 범위에서만 쓰며 Spawn·정리 후 다시
-    // 얻는다.
+    // 소속 Actor handle 목록이다. 게임 World는 순서를 정하지 않는다(파괴가 끝 원소와 바꿔 뗀다 —
+    // Docs/Design/EngineRuntime 7.2절). 편집 World는 순서를 지켜 뗀다(배열 순서가 저장 값 —
+    // LevelPackage 6.2절). 이 Level의 Borrow 범위에서만 쓰며 Spawn·정리 후 다시 얻는다.
     Span<const ObjectHandle> Actors() const noexcept {
         return actors_.View();
     }
@@ -57,6 +58,12 @@ public:
         return persistent_;
     }
 
+    // World 장부에 편입된(World가 만든·받아들인) Level인지다(편입하지 않은 임시 Registry의 Level은
+    // 거짓 — LevelPackage 6.2절).
+    bool IsAdopted() const noexcept {
+        return world_ != nullptr;
+    }
+
     // 파괴가 요청되어 정리를 기다리는 중인지다. 이 상태에서는 새 Actor를 Spawn할 수 없다.
     bool IsPendingDestroy() const noexcept {
         return pendingDestroy_;
@@ -66,9 +73,12 @@ private:
     friend class World;
     // 편입 시험이 장부 밖 그래프를 손상시킨다(Private/LevelGraphTestAccess.h — Tests/ 전용).
     friend struct detail::LevelGraphTestAccess;
+    // 쿠킹 전처리가 소유 배열에서 EditorOnly 객체를 뺀다(LevelStrip.cpp — LevelPackage 6.2절).
+    friend struct detail::LevelStripAccess;
 
     ROCKS_NATIVE() World* world_ = nullptr;
-    ROCKS_PROPERTY(ReadOnly, Required, Name = "actors") ObjectRefArray<Actor> actors_;
+    ROCKS_PROPERTY(ReadOnly, Required, Name = "actors", MaxElements = 1048576)
+    ObjectRefArray<Actor> actors_;
     // 표시 이름이다(편집·경로 쓰기는 setter — Docs/Design/WorldEditing.ko.md 3.2절).
     ROCKS_PROPERTY(ReadOnly, Notify, Name = "name") String name_;
     ROCKS_SETTER(AssignName, name_)

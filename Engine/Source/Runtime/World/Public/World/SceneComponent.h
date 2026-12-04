@@ -315,8 +315,9 @@ private:
 
 protected:
     // 자신이나 조상의 Transform·부착이 바뀐 뒤 그 변경 호출이 끝날 때 한 번 불린다(UE
-    // OnUpdateTransform — 자신 → 자손 순). Render 시스템 상태가 있으면 다시 보내기는 엔진이
-    // 표시한다.
+    // OnUpdateTransform — 자신 → 자손 순). Render 시스템 상태는 다시 만들지 않는다: Render 상태를
+    // 가진 컴포넌트가 이 hook에서 변환만 보낼 표지를 세운다(UE MarkRenderTransformDirty —
+    // Docs/Design/Renderer 23.7절 RS0b4b).
     virtual void OnTransformUpdated() noexcept {
     }
 
@@ -397,8 +398,8 @@ protected:
     ROCKS_NATIVE() bool transformFromParent_ = false;
 
 private:
-    // 자신과 자손에 OnTransformUpdated를 부르고 bounds·Render 상태를 표시한 뒤 overlap을
-    // 갱신한다(루트 통지 — 7.1.11절).
+    // 자신과 자손에 OnTransformUpdated를 부르고 bounds를 표시한 뒤 overlap을 갱신한다(루트 통지 —
+    // 7.1.11절). Render 상태는 다시 만들지 않는다(OnTransformUpdated가 변환만 보낸다).
     void NotifyTransformUpdated() noexcept;
     // NotifyTransformUpdated의 전파 몫이다(자식 전파는 overlap을 갱신하지 않는다).
     void PropagateTransformUpdated() noexcept;

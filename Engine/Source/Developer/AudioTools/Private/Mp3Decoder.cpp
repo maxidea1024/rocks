@@ -231,6 +231,8 @@ Result<void> DecodeMp3Into(Span<const uint8> file, DecodedSourceAudio& out) noex
         return Result<void>::Failure(pcm.Error());
     }
 
+    // tag가 없으면 encoder delay를 모른다(자르지 않는다 — 3.56.4절 경고).
+    out.SetPrimingUnknown(!scan.hasTagLength);
     float* planar = pcm.Value();
     const float* source = interleaved.Data() + static_cast<usize>(skip) * scan.channels;
     for (uint64 index = 0; index < frames; ++index) {

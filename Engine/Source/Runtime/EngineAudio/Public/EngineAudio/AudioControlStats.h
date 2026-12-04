@@ -80,6 +80,8 @@ struct AudioControlStats {
     uint32 signalBuses = 0;
     uint32 signalBusVoices = 0;
     uint32 signalBusFollowers = 0;
+    // 생성기 원본 재생 수(현재값 — 3.57.11절)다.
+    uint32 generatorVoices = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해
@@ -108,6 +110,13 @@ struct AudioControlStats {
     uint64 effectRebuilds = 0;
     uint64 effectCreateFailures = 0;
     uint64 effectKeyFallbacks = 0;
+    // convolution(3.56.7절): 지금 convolution 효과 수·그 분할 합·공유 분할 메모리 byte(현재값),
+    // 마지막·최대 분할 생성 시간(μs — 캐시 적중은 세지 않는다)이다.
+    uint32 convolutionEffects = 0;
+    uint32 convolutionPartitions = 0;
+    uint64 convolutionImpulseBytes = 0;
+    uint64 convolutionBuildMicroseconds = 0;
+    uint64 convolutionBuildMaxMicroseconds = 0;
     // 리버브(3.48.3절): 지금 리버브 send를 실은 재생 수, 지금 게시한 wet·끝 프리셋 키·bypass를 잡아
     // 둔 단계 수(현재값), 시작한 전환 수(누계)다.
     uint32 reverbSends = 0;
@@ -119,11 +128,17 @@ struct AudioControlStats {
     uint64 reverbZoneId = 0;
 };
 
-// 버스 meter 한 줄이다(3.49.3절 — key 0은 Master, 값은 지난 묶음 이후 최대 peak·RMS 선형).
+// 버스 meter 한 줄이다(3.49.3절 — key 0은 Master, 값은 지난 묶음 이후 최대 peak·RMS 선형). 버스
+// 체인에 convolution 효과가 있으면 첫 효과의 분할 수·지연 frame·출력 방식(audio::
+// ConvolutionOutputMode 번호)을 싣는다(3.56.7절).
 struct AudioBusMeterSample {
     uint64 key = 0;
     float peak = 0.0f;
     float rms = 0.0f;
+    bool convolution = false;
+    uint32 convolutionPartitions = 0;
+    uint32 convolutionLatency = 0;
+    uint8 convolutionOutput = 0;
 };
 
 // sidecar 청크 캐시 계수다(Docs/Design/AudioSystem 3.46.9절 —

@@ -87,7 +87,7 @@
 - **묶는 참조:** `LanguageFunction`(VM 구현 표), `NativeFunction`·`Field`·`Context`·`Literal`·`VirtualFunction`(host `Bind`), TYPE 없는 `Type`·`StructField`(host가 있을 때만 — 6.5절), `ImportedFunction`(서술자 모양만 — 대상은 `LinkImports`), `Function`(같은 모듈 — verifier가 이미 봄), TYPE이 있는 `StructField`·`Type`(TYPE 구역). `Event`·`RpcFunction`은 LC6이 묶을 때까지 묶음 없음이고 그 명령은 실행 중 `ContractViolation`이다(V5).
 - **서술자 대조:** 컴파일러는 `NativeFunction` 참조의 `arguments`에 언어 함수와 같은 문법의 피연산자 서술자(§6a — 수신자 먼저, 결과)를, `Field` 참조에는 필드 타입 하나의 서술자(`>v3` — 결과 자리에 필드 타입)를 싣는다. host는 자기 schema의 시그니처를 같은 문법으로 만들어 글자로 비교하고 다르면 묶기를 거부한다(schema와 모듈이 어긋나면 로드에서 막는다 — BC §5의 "native 시그니처 hash"를 대신한다. 글자 비교라 진단이 읽힌다).
 - **필드 명령 대조:** 링크는 함수 명령을 한 번 훑어 `GETF`·`SETF`의 bank·slot 수(C)가 묶은 필드의 배치와 같은지 본다(다르면 거부). 실행 중에는 다시 보지 않는다. 계산 속성(schema `computed` — SparksBinding B34)은 필드 배치 대신 getter 반환·setter 매개변수 형식으로 서술자와 slot 수를 대조한다(host가 접근자 함수로 묶는다 — EI2).
-- **host 묶음:** `VmHost::Bind(const VmBindRequest&)`는 요청(참조 종류, 이름, 서술자, 리터럴 글자·이름 지정 인자 표)을 받아 `VmHostBinding`(host가 정하는 64비트 번호, 필드·리터럴·문맥 결과의 bank·slot 수)을 돌려준다. 실패는 `Result` 오류와 사유 글자다. 같은 host로 링크한 모듈만 그 host로 실행한다(실행 문맥은 링크된 모듈의 host를 쓴다).
+- **host 묶음:** `VmHost::Bind(const VmBindRequest&)`는 요청(참조 종류, 이름, 서술자, 리터럴 글자·이름 지정 인자 표, 엔진 선언 ID·주인 TypeId, 계산 속성의 getter·setter FunctionId — 형식 10)을 받아 `VmHostBinding`(host가 정하는 64비트 번호, 필드·리터럴·문맥 결과의 bank·slot 수)을 돌려준다. 실패는 `Result` 오류와 사유 글자다. 같은 host로 링크한 모듈만 그 host로 실행한다(실행 문맥은 링크된 모듈의 host를 쓴다).
 
 ### 6.2 실행 중 host 호출(LC5d1)
 

@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialCookRunBinding.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
@@ -32,15 +33,21 @@ namespace rocks {
 // 수명 객체가 등록한다).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+        : level(allocator), material(allocator, {}, nullptr), formats(allocator),
+          bundles(allocator) {
     }
 
+    // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook이 쿠킹 프로젝트 층을 넣은
+    // 뒤 등록하므로 등록 때 읽는다). null(설정 부팅 실패)이면 등록이 실패한다.
+    config::ConfigContext* settings = nullptr;
     TextureCookProcessor texture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
     CurveTableCookProcessor curveTable;
+    // 레벨(LevelPackage 4.1절 — 등록이 처리기 표의 TypeRegistry를 건다).
+    LevelCookProcessor level;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
@@ -53,14 +60,16 @@ struct ProductCookProcessors {
 };
 
 // state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
-// 셰이더 묶음 표를 원천에 건다). 오류: null state InvalidArgument, 형식 정의 읽기 오류, 원천이 다른
-// 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
+// 셰이더 묶음 표를 원천에 건다, 정적 메시는 settings의 PhysicsSettings를 받는다 — PhysicsModule
+// 7.1.30절 PH6e3c). 오류: null state InvalidArgument, ConfigureStaticMeshCookPhysics의
+// 오류(settings null InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument —
+// Error 로그), 형식 정의 읽기 오류, 원천이 다른 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 
 // 텍스처 hook(설정 정규화·원본 재구성), 애니메이션 hook(Build 의존), 메시 hook(정점 입력
 // 태그·complex 충돌 Build 의존 — MeshAnimationAssets 5.6절), 색 커브 atlas hook(굽기·Build
-// 의존·정규화 — CurveAssets 4.3절)을 table에 등록한다(state는 쓰지 않는다). 오류: 처음 실패한
-// 등록의 오류.
+// 의존·정규화 — CurveAssets 4.3절), 레벨 hook(값 본문 대표 에셋 표지·본문 태그 — LevelPackage
+// 2.4·4.1절)을 table에 등록한다(state는 쓰지 않는다). 오류: 처음 실패한 등록의 오류.
 Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
                                       Array<AssetTypeHookRegistration>& tokens) noexcept;
 

@@ -21,7 +21,7 @@ constexpr uint8 DebugTag[TagBytes] = {'D', 'B', 'U', 'G'};
 // 표 원소의 최소 byte 수다(개수를 믿기 전에 남은 byte와 비교한다 — 큰 할당 막기).
 constexpr usize ScalarBytes = 8;
 constexpr usize StringHeaderBytes = 4;
-constexpr usize RefBytes = 13 + 32;
+constexpr usize RefBytes = 13 + 64; // 종류·이름·보조·인자 + id·owner·getter·setter(형식 10)
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
@@ -146,6 +146,10 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU64LE(ref.id.low);
             writer.WriteU64LE(ref.owner.high);
             writer.WriteU64LE(ref.owner.low);
+            writer.WriteU64LE(ref.getter.high);
+            writer.WriteU64LE(ref.getter.low);
+            writer.WriteU64LE(ref.setter.high);
+            writer.WriteU64LE(ref.setter.low);
         }
     });
     WriteSection(writer, TypesTag, [&]() noexcept {
@@ -493,6 +497,10 @@ private:
             ref.id.low = reader.ReadU64LE();
             ref.owner.high = reader.ReadU64LE();
             ref.owner.low = reader.ReadU64LE();
+            ref.getter.high = reader.ReadU64LE();
+            ref.getter.low = reader.ReadU64LE();
+            ref.setter.high = reader.ReadU64LE();
+            ref.setter.low = reader.ReadU64LE();
         }
 
         return Result<void>::Success();
@@ -793,7 +801,15 @@ public:
             const bool idsOk = BytecodeRefCarriesStableId(ref.kind)
                                    ? ref.kind != BytecodeRefKind::Type || ref.owner.IsZero()
                                    : ref.id.IsZero() && ref.owner.IsZero();
-            if (ref.name >= strings || !detailOk || !argumentsOk || !functionOk || !idsOk) {
+            // 계산 속성(형식 10 — ScriptRuntime 12절 EI2f7): getter·setter는 Field에만, setter는
+            // getter와 함께, getter가 있으면 id는 0이고 owner가 있다.
+            const bool computedOk =
+                ref.kind == BytecodeRefKind::Field
+                    ? (ref.setter.IsZero() || !ref.getter.IsZero()) &&
+                          (ref.getter.IsZero() || (ref.id.IsZero() && !ref.owner.IsZero()))
+                    : ref.getter.IsZero() && ref.setter.IsZero();
+            if (ref.name >= strings || !detailOk || !argumentsOk || !functionOk || !idsOk ||
+                !computedOk) {
                 return Reject(BytecodeLoadError::BadTable);
             }
         }
@@ -903,13 +919,18 @@ public:
                 const BytecodeTypeField& field = module_.classFields[at];
                 // held 표지는 Ref 1 slot 필드에만(형식 v4).
                 const bool held = (field.flags & BytecodeFieldHeld) != 0;
+                // 대상 TypeId는 객체 필드(Ref 1 slot)와 Soft 필드(Scalar 3 slot, 표기 `Soft<…>?` —
+                // ScriptRuntime 12절 EI2f8a)에만 있다(형식 9).
+                const bool targeted =
+                    (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
+                    (field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
+                     field.type < strings && module_.String(field.type).StartsWith("Soft<") &&
+                     module_.String(field.type).EndsWith(">?"));
                 if (field.name >= strings || field.bank >= BytecodeBankCount || field.slots == 0 ||
                     (field.bank != 0 && field.slots != 1) || field.offset != running[field.bank] ||
                     (field.flags & ~BytecodeFieldHeld) != 0 || field.type >= strings ||
                     (field.attributes & ~BytecodeFieldAttributes) != 0 ||
-                    // 대상 TypeId는 객체 필드(Ref 1 slot)에만 있다(형식 9).
-                    (!field.targetId.IsZero() &&
-                     (field.bank != static_cast<uint8>(BytecodeBank::Ref) || field.slots != 1)) ||
+                    (!field.targetId.IsZero() && !targeted) ||
                     (field.formerName != NoBytecodeIndex && field.formerName >= strings) ||
                     field.shape >= strings ||
                     (held && field.bank != static_cast<uint8>(BytecodeBank::Ref))) {

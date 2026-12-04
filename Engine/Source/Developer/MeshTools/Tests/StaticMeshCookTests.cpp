@@ -3,6 +3,8 @@
 
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
+#include <AssetNugget/NuggetKey.h>
+#include <Config/ConfigContext.h>
 #include <AssetNugget/NuggetScc.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/Package.generated.h>
@@ -12,9 +14,11 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
 #include <GraphicsTypes/VertexFormat.h>
+#include <HostConfig/HostSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ModuleRegistration.h>
@@ -1050,6 +1054,149 @@ TEST(StaticMeshCook_PhysicsShapes) {
     CHECK(serverMesh->renderData.lods[0].data.IsEmpty());
     CHECK(!serverMesh->cookedCollision.triangles.IsEmpty() &&
           serverMesh->cookedCollision.triangles.hash == cooked.triangles.hash);
+}
+
+// PhysicsModule 7.1.30절 PH6e3c: 처리기 물리 설정. margin 두 값(쿠킹이 읽는 값)만 패키지 cookKey
+// 조각(WriteSettingsKey)을 바꾸고 다른 물리 값은 바꾸지 않는다. margin을 바꾼 설정으로 쿠킹하면
+// cookedCollision 형식이 그 margin이고(기본 형식과는 margin 비교로 다르다) hull byte가 그 설정으로
+// Physics 쿠킹 API를 부른 결과와 같으며 지역 너겟 키가 기본 설정과 다르다. 검증이 거부하는 설정은
+// InvalidArgument이고 값이 그대로다.
+TEST(StaticMeshCook_ProjectPhysicsSettings) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    Vec3d cube[8];
+    CubeCorners(PhysicsCubeHalf, cube);
+    REQUIRE(scene.Make(11, 1));
+    REQUIRE(scene.AddConvex(Span<const Vec3d>(cube, 8), Transform::Identity()));
+
+    const AssetIndexEntry& entry = scene.entry;
+    const auto settingsKey = [&](const StaticMeshCookProcessor& processor) noexcept {
+        NuggetKeyWriter writer;
+        processor.WriteSettingsKey(writer, entry);
+        auto finished = writer.Finish();
+        CHECK(finished.IsOk());
+        return finished ? finished.Value() : ContentHash{};
+    };
+
+    StaticMeshCookProcessor defaults;
+    StaticMeshCookProcessor project;
+    PhysicsSettings changed;
+    changed.collisionMarginFraction = 0.08f;
+    changed.collisionMarginMax = 2.0f;
+    REQUIRE(project.SetPhysicsSettings(changed));
+    CHECK(project.GetPhysicsSettings().collisionMarginFraction == changed.collisionMarginFraction);
+    CHECK(settingsKey(defaults) != settingsKey(project));
+    // margin 두 칸은 하나씩 바꿔도 키가 바뀐다(한 칸만 쓰는 회귀).
+    StaticMeshCookProcessor fractionOnly;
+    PhysicsSettings fraction;
+    fraction.collisionMarginFraction = changed.collisionMarginFraction;
+    REQUIRE(fractionOnly.SetPhysicsSettings(fraction));
+    StaticMeshCookProcessor maxOnly;
+    PhysicsSettings marginMax;
+    marginMax.collisionMarginMax = changed.collisionMarginMax;
+    REQUIRE(maxOnly.SetPhysicsSettings(marginMax));
+    CHECK(settingsKey(defaults) != settingsKey(fractionOnly));
+    CHECK(settingsKey(defaults) != settingsKey(maxOnly));
+    CHECK(settingsKey(fractionOnly) != settingsKey(maxOnly));
+    StaticMeshCookProcessor gravity;
+    PhysicsSettings otherValue;
+    otherValue.defaultGravityZ = -490.0f;
+    REQUIRE(gravity.SetPhysicsSettings(otherValue));
+    CHECK(settingsKey(defaults) == settingsKey(gravity));
+
+    // 무효 설정은 거부하고 앞 값을 둔다.
+    PhysicsSettings invalid = changed;
+    invalid.collisionMarginMax = -1.0f;
+    const auto rejected = project.SetPhysicsSettings(invalid);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(project.GetPhysicsSettings().collisionMarginMax == changed.collisionMarginMax);
+
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = CookAndLoad(scene, project, out, loaded);
+    REQUIRE(mesh != nullptr);
+    const Package* package = scene.LoadedPackage(loaded);
+    REQUIRE(package != nullptr);
+    const StaticMeshCookedCollision& cooked = mesh->cookedCollision;
+    REQUIRE(cooked.IsPresent() && cooked.convexes.Size() == 1 && !cooked.convexes[0].IsEmpty());
+    CHECK(cooked.format.collisionMarginFraction == changed.collisionMarginFraction);
+    CHECK(cooked.format.collisionMarginMax == changed.collisionMarginMax);
+    const PhysicsSettings base;
+    const CookedShapeFormat baseFormat =
+        CurrentCookedShapeFormat(base.collisionMarginFraction, base.collisionMarginMax);
+    CHECK(CookedShapeFormatMismatch(cooked.format, baseFormat, true) != nullptr);
+    CookedShape expectedHull(scene.allocator);
+    REQUIRE(CookConvexShape(Span<const Vec3d>(cube, 8), changed, expectedHull));
+    auto hullBytes = package->BulkBytes(cooked.convexes[0]);
+    REQUIRE(hullBytes);
+    CHECK(SameBytes(hullBytes.Value(), expectedHull.bytes.View()));
+
+    // 지역 너겟 키: 같은 메시도 margin이 다르면 다른 키다.
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-project-physics");
+    REQUIRE(nuggets.ready);
+    CookOut defaultCook(scene.allocator);
+    REQUIRE(scene.Cook(defaults, defaultCook, nuggets.cache.Get()));
+    CookOut projectCook(scene.allocator);
+    REQUIRE(scene.Cook(project, projectCook, nuggets.cache.Get()));
+    CHECK(defaults.LastNuggetKey() != project.LastNuggetKey());
+    CHECK(!SameBytes(defaultCook.sink.Bytes(), projectCook.sink.Bytes()));
+    CookOut fractionCook(scene.allocator);
+    REQUIRE(scene.Cook(fractionOnly, fractionCook, nuggets.cache.Get()));
+    CookOut maxCook(scene.allocator);
+    REQUIRE(scene.Cook(maxOnly, maxCook, nuggets.cache.Get()));
+    CHECK(fractionOnly.LastNuggetKey() != defaults.LastNuggetKey());
+    CHECK(maxOnly.LastNuggetKey() != defaults.LastNuggetKey());
+    CHECK(fractionOnly.LastNuggetKey() != maxOnly.LastNuggetKey());
+}
+
+// PhysicsModule 7.1.30절 PH6e3c 제품 등록 경로(ConfigureStaticMeshCookPhysics): 호스트 설정 문맥의
+// PhysicsSettings(Project 층 대입)가 처리기에 간다. 문맥이 null(설정 부팅 실패)이면
+// InvalidArgument, PhysicsSettings가 등록되지 않은 문맥이면 NotFound이고(기본값으로 굽지 않는다 —
+// Error 로그), 검증 hook이 거부하는 값은 설정 층이 받지 않는다.
+TEST(StaticMeshCook_ConfigurePhysicsFromSettings) {
+    SystemAllocator system;
+    StaticMeshCookProcessor processor;
+    const auto nullFailed = ConfigureStaticMeshCookPhysics(processor, nullptr);
+    CHECK(!nullFailed && nullFailed.Error() == ErrorCode::InvalidArgument);
+
+    {
+        TypeRegistry types(system);
+        NamePool names(system);
+        RegistryOptions options;
+        options.names = &names;
+        ObjectRegistry objects(system, types, {0x4d434650, 1}, options);
+        REQUIRE(names.Initialize());
+        {
+            config::ConfigContext bare(system, objects, config::ConfigContextOptions{});
+            REQUIRE(bare.Initialize());
+            const auto missing = ConfigureStaticMeshCookPhysics(processor, &bare);
+            CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+        }
+
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(names.Shutdown());
+        CHECK(types.Shutdown());
+    }
+
+    HostSettings settings(system);
+    HostSettingsOptions hostOptions;
+    hostOptions.modules = &test::ProcessModules();
+    REQUIRE(settings.Initialize(hostOptions));
+    REQUIRE(settings.CompleteStartup());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Project, "Test",
+                                  "Engine.Physics.collisionMarginFraction", "0.08"));
+    REQUIRE(context.Sync());
+    REQUIRE(ConfigureStaticMeshCookPhysics(processor, &context));
+    CHECK(processor.GetPhysicsSettings().collisionMarginFraction == 0.08f);
+
+    // 설정 층은 검증 hook이 거부하는 값을 받지 않는다(처리기 검증 거부는 SetPhysicsSettings 시험).
+    const auto rejected = context.AddAssignment(config::ConfigLayer::Project, "Test",
+                                                "Engine.Physics.collisionMarginMax", "-1");
+    CHECK(!rejected);
+    REQUIRE(context.Sync());
+    REQUIRE(ConfigureStaticMeshCookPhysics(processor, &context));
+    CHECK(processor.GetPhysicsSettings().collisionMarginFraction == 0.08f);
 }
 
 // PhysicsModule 7.1.30절 PH6e3b: SimpleAsComplex에 단순 형상이 있으면 삼각형을 굽지 않는다(실행

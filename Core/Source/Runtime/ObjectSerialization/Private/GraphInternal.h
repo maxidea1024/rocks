@@ -220,6 +220,9 @@ struct ReferenceToken {
     uint32 target = 0;
     uint32 expectation = 0;
     bool weak = false;
+    // Required인 단일 참조 위치(컨테이너 원소가 아님)인지다(LP9 건너뛰기 — 대상이 건너뛴 노드면
+    // 이 노드도 건너뛴다).
+    bool requiredSingle = false;
 };
 
 // 외부 참조 token이면 그 번호 i(1부터)를, 노드 token이면 0을 돌려준다.
@@ -290,6 +293,8 @@ struct LoadNode {
     Guid subobjectId{};
     uint32 subobjectIndex = 0;
     uint32 version = 0;
+    // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes — 해석·생성·적용하지 않고 handle은 null).
+    bool skipped = false;
     Span<const uint8> source;
     TypeLease lease;
     Array<uint8> migrated;
@@ -388,6 +393,10 @@ public:
     // byte + 1) CapacityExceeded → 형제 중복 InvalidArgument. 비교 키·표 할당 실패는 OutOfMemory,
     // 키 저장소 누계가 uint32를 넘으면 CapacityExceeded다.
     Result<void> Check(const LoadNode& node, Budget& budget) noexcept;
+
+    // 건너뛴 노드(LP9)의 자리를 둔다(local ID를 맞춘다 — 규칙은 보지 않고 형제 색인에도 넣지
+    // 않는다. 그 노드의 Inner도 건너뛰므로 이 자리를 Outer로 읽는 노드는 없다).
+    void Skip(const LoadNode& node) noexcept;
 
 private:
     // 노드 하나를 Outer로 볼 때의 요약 재료와 형제 색인 사슬이다.

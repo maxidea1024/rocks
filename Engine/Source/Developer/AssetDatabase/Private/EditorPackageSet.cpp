@@ -1423,6 +1423,16 @@ Result<void> EditorPackageSet::MarkDirty(AssetId id) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> EditorPackageSet::MarkReadOnly(AssetId id) noexcept {
+    const usize at = LowerBound(id);
+    if (at == open_.Size() || !(open_[at].id == id)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    open_[at].readOnly = true;
+    return Result<void>::Success();
+}
+
 Result<BulkDataRef> EditorPackageSet::StageBulk(AssetId id, Array<uint8>&& raw) noexcept {
     const usize at = LowerBound(id);
     if (at == open_.Size() || !(open_[at].id == id)) {

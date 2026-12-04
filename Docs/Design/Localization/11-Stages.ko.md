@@ -1,0 +1,34 @@
+## 11. 단계
+
+구현은 별도 worktree(브랜치 `feature/localization`)에서 한다. 단계마다 리뷰를 받고, 준비되면 `feature/engine-runtime`에 병합한다. 공개 API가 바뀌는 단계(LZ1·LZ2)는 착수 전과 병합 전에 다른 세션에 알린다.
+
+### 11.1 단계 표
+
+| 단계 | 내용 | 완료 조건 |
+|---|---|---|
+| LZ1 | Localization 핵심: `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 검사), intern 표, TextId v2, 서식 문법 파서(constexpr 하나 — 5.2절, `{{`·`}}` 폐지, 인자 없는 문구도 패턴), `TextArgumentValue`, `Format`이 `Text`를 돌려줌, 문구 allocator와 allocator 인자 삭제·`DeepClone` 삭제·`Text::Invariant` → `FromValue`(쓰는 곳 전수 — 4.7절), 영속 형태 CodeLiteral(키 참조, 리플렉션 쪽과 함께), 코드 문구 등록부(개발 중 원문 언어 JSON5), 음성 컴파일 시험 자리, `TextContextProvider`·`SourceTextContextProvider`. 복수형·숫자는 임시 영어 규칙(5.5절) | 10.1절 LZ1 행, 저장소 전체 빌드·바뀐 시험 통과, 컴파일 시간·변환·`Format` 비용 측정 기록 |
+| LZ2 | UI 연결: UI API `Text` 전환(9.1절), `TextLabel`의 Text 보관과 revision 캐시(9.2절), 레이블 factory 전환, 셸 이전(`ShellTexts`·`LocalizedTextDesc`·`ResolveLocalizedText` 삭제), ToolElements·UiFramework·EditorFramework 문자열 이전, LZ1의 `FromValue` 바꾼 자리 전수 검토, `CommonText`, LP1·LP2·LP3 정책 검사(켜기 전 위반 수 측정), `ProgressHub` 미리 풀기 제거 | LP 위반 0(허용 목록 제외), UiDemo 갤러리 self-test·화면 확인, 해석 호출 시험 |
+| LZ3 | 번역 데이터: `TextCatalog`(언어 고르기·정규화·사슬·`TextService`·`OnTextRevisionChanged`·부트 TextService·창 단위 서비스), 메모리 안 catalog 재구성(7.6절), JSON5 읽기·감시, `LocalizationTools`(sync·check·accept·status·fix-ids, C++ lexer, PO·XLIFF·CSV 내보내기·가져오기, 7.9절 항목 검사), UI 언어 변경(9.3절), pseudo 언어, 시작 화면·진행 표시 연결 | 10.2·10.3·10.4절 해당 행, 엔진 `en` 원문 파일 생성, pseudo로 갤러리 확인, PO를 번역 도구 하나(Poedit 또는 Weblate)에 넣어 왕복 |
+| LZ4 | 서식 규칙: CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 표 크기 기록 |
+| LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
+| LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
+
+### 11.2 순서와 선행
+
+- LZ1 → LZ2는 연달아 한다(하드코딩 문자열을 먼저 없앤다). LZ1은 Localization과 그 쓰는 곳(약 170곳의 `Text::Invariant`, allocator 인자)을 바꾸므로 여러 세션의 파일에 닿는다. 착수 전에 공지하고 짧게 끝낸다.
+- LZ2는 UI 세션의 진행 중 작업과 같은 파일을 많이 고친다. 시작 전에 UI 세션과 범위·순서를 맞춘다.
+- LZ1의 영속 형태 CodeLiteral과 `valueAllocator` 정리는 리플렉션·ObjectSerialization 쪽과 함께 정한다.
+- LZ3은 LZ2 뒤. LZ4는 LZ3과 병행할 수 있다(Localization 안).
+- LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
+- LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
+
+### 11.3 후속(이 설계의 단계 밖)
+
+- 날짜·시각·기간·통화·백분율 서식(ICU `date`·`time` 인자, UE `AsDate`·`AsCurrency`)
+- 언어와 지역 서식을 따로 고르기(UE `SetCurrentLocale`)
+- 에셋 그룹별 언어(UE `SetCurrentAssetGroupCulture` — 예: 음성만 영어)
+- 대소문자 바꾸기·정렬 비교(UE `FText::ToUpper`·`CompareTo`)
+- 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit)
+- 앱 표시 이름·스토어 문구(플랫폼 패키징)
+- 네트워크로 조합 문구 보내기(Format 이력의 전송 형태 — 8.6절)
+- Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 표, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부

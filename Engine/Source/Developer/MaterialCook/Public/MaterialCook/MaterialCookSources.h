@@ -39,10 +39,12 @@ public:
 
     // root 그래프에서 시작해 참조 닫힘을 모은다(앞서 모은 것을 비운다). 열지 못한 참조·역할
     // 클래스가 아닌 대상은 References에 object null로 남고 공급에서 빠진다(번역이 그 노드에서
-    // 진단한다). 오류: context의 registry·opener가 null이면 InvalidArgument, Registry 조회
+    // 진단한다). extra는 그래프 밖에서 더 여는 참조다(인스턴스 유효 레이어 스택의 함수 — 12.10절
+    // MS7a 4항). 오류: context의 registry·opener가 null이면 InvalidArgument, Registry 조회
     // 오류(열기 실패 밖), 할당 실패.
     Result<void> Gather(const MaterialCookGatherContext& context,
-                        const nodegraph::GraphDocument& root) noexcept;
+                        const nodegraph::GraphDocument& root,
+                        Span<const MaterialCookReference> extra = {}) noexcept;
 
     const material::MaterialGraphSnapshot* FindFunction(Guid asset) const noexcept override;
     const material::MaterialGraphSnapshot* FindMaterial(Guid asset) const noexcept override;

@@ -162,6 +162,16 @@ bool ReadResult(const FunctionCall& call, double* values) noexcept {
     return true;
 }
 
+template <class T>
+void FromBox(const void* value, double* values) noexcept {
+    Codec<T>::To(*static_cast<const T*>(value), values);
+}
+
+template <class T>
+void ToBox(const double* values, void* value) noexcept {
+    Codec<T>::From(values, *static_cast<T*>(value));
+}
+
 constexpr MathLeaf XY[] = {{nullptr, "x"}, {nullptr, "y"}};
 constexpr MathLeaf XYZ[] = {{nullptr, "x"}, {nullptr, "y"}, {nullptr, "z"}};
 constexpr MathLeaf XYZW[] = {{nullptr, "x"}, {nullptr, "y"}, {nullptr, "z"}, {nullptr, "w"}};
@@ -175,8 +185,8 @@ constexpr MathLeaf TRS[] = {{"translation", "x"}, {"translation", "y"}, {"transl
 template <class T>
 constexpr MathMirror Mirror(const char* letter, uint8 slots, bool narrow,
                             const MathLeaf* leaves) noexcept {
-    return MathMirror{TypeIdOf<T>(), letter,          slots,         narrow,
-                      leaves,        &SetArgument<T>, &ReadResult<T>};
+    return MathMirror{TypeIdOf<T>(),   letter,         slots,       narrow,   leaves,
+                      &SetArgument<T>, &ReadResult<T>, &FromBox<T>, &ToBox<T>};
 }
 
 // Transform(rocks::Transform)은 모든 멤버가 double이다(CoreValueTypes.h TransformBinding).
@@ -226,6 +236,21 @@ bool ValuesFromSlots(const MathMirror& mirror, const uint64* slots, double* valu
                        "Script math value component {Index} ({Value}) does not fit the engine "
                        "float32 component",
                        index, value);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool SlotsFitEngine(const MathMirror& mirror, const uint64* slots) noexcept {
+    if (!mirror.narrow) {
+        return true;
+    }
+
+    for (usize index = 0; index < mirror.slots; ++index) {
+        const double value = platform::BitCast<double>(slots[index]);
+        if (!math::IsFinite(static_cast<double>(static_cast<float>(value)))) {
             return false;
         }
     }

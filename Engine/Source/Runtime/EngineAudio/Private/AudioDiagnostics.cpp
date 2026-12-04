@@ -29,6 +29,22 @@ float MeterDb(float linear) noexcept {
     return math::Max(audio::LinearToDecibels(linear, FloorLinear), MeterFloorDb);
 }
 
+// convolution 출력 방식 이름이다(audio::ConvolutionOutputMode 번호 — audio.buses).
+const char* ConvolutionOutputName(uint8 mode) noexcept {
+    switch (static_cast<audio::ConvolutionOutputMode>(mode)) {
+    case audio::ConvolutionOutputMode::Direct:
+        return "direct";
+    case audio::ConvolutionOutputMode::Downmix:
+        return "downmix";
+    case audio::ConvolutionOutputMode::Upmix:
+        return "upmix";
+    case audio::ConvolutionOutputMode::Route:
+        return "route";
+    }
+
+    return "unknown";
+}
+
 const char* StatusName(PlaybackStatus status) noexcept {
     switch (status) {
     case PlaybackStatus::Pending:
@@ -429,6 +445,13 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "reverbWet={} zone={}\n",
         stats.activeStreams, stats.activeWideStreams, stats.liveBuses, stats.liveEffects,
         stats.drainingBuses, stats.reverbSends, stats.reverbWet, stats.reverbZoneId);
+    if (stats.convolutionEffects != 0 || stats.convolutionBuildMaxMicroseconds != 0) {
+        (void)out.TryAppendFormat(
+            "audio convolution effects={} partitions={} impulseBytes={} buildUs={} buildMaxUs={}\n",
+            stats.convolutionEffects, stats.convolutionPartitions, stats.convolutionImpulseBytes,
+            stats.convolutionBuildMicroseconds, stats.convolutionBuildMaxMicroseconds);
+    }
+
     if (device_ == nullptr) {
         return out.TryAppend("audio device none\n");
     }
@@ -539,6 +562,11 @@ Result<void> AudioEngineSubsystem::DescribeBuses(StringBuilderBase& out) const n
             meter.key == 0 ? "Master" : (meter.key == ReverbReturnBusKey ? "ReverbReturn" : "");
         (void)out.TryAppendFormat("bus {} {} peak={} dBFS rms={} dBFS\n", meter.key, name,
                                   MeterDb(meter.peak), MeterDb(meter.rms));
+        if (meter.convolution) {
+            (void)out.TryAppendFormat("  convolution partitions={} latency={} output={}\n",
+                                      meter.convolutionPartitions, meter.convolutionLatency,
+                                      ConvolutionOutputName(meter.convolutionOutput));
+        }
     }
 
     return out.TryAppendFormat("{} buses\n", busMeters_.Size());
@@ -700,21 +728,41 @@ void AudioDeviceContext::ApplyStopCapture() noexcept {
     }
 }
 
+void AudioDeviceContext::DescribeConvolutionOf(const BusEffectState& state,
+                                               AudioBusMeterSample& sample) noexcept {
+    for (uint32 chain = 0; chain < state.chainCount; ++chain) {
+        const BusEffectChainState& effects = state.chains[chain];
+        for (uint32 index = 0; index < effects.count; ++index) {
+            const BusEffectSlot& slot = effects.slots[index];
+            if (slot.kind == audio::AudioEffectKind::Convolution) {
+                sample.convolution = true;
+                sample.convolutionPartitions = slot.convolutionPartitions;
+                sample.convolutionLatency = slot.convolutionLatency;
+                sample.convolutionOutput = static_cast<uint8>(slot.convolutionOutput);
+                return;
+            }
+        }
+    }
+}
+
 void AudioDeviceContext::FillDiagnostics(ControlBatch& batch) noexcept {
     // 버스 meter(켰을 때만 — Master 먼저, 키 0, 그 뒤 plan에 든 버스). 읽은 뒤 누적을 새로
     // 시작한다.
     batch.busMeters.Clear();
     if (batch.busMetering) {
         const audio::AudioBusMeter master = mixer_.BusMeter(audio::AudioMixer::MasterBus());
-        (void)batch.busMeters.TryPushBack(AudioBusMeterSample{0, master.peak, master.rms});
+        AudioBusMeterSample masterSample{0, master.peak, master.rms};
+        DescribeConvolutionOf(masterEffects_, masterSample);
+        (void)batch.busMeters.TryPushBack(masterSample);
         for (const BusEntry& entry : busEntries_) {
             if (entry.key == 0 || !entry.inPlan) {
                 continue;
             }
 
             const audio::AudioBusMeter meter = mixer_.BusMeter(entry.handle);
-            (void)batch.busMeters.TryPushBack(
-                AudioBusMeterSample{entry.key, meter.peak, meter.rms});
+            AudioBusMeterSample sample{entry.key, meter.peak, meter.rms};
+            DescribeConvolutionOf(entry.effects, sample);
+            (void)batch.busMeters.TryPushBack(sample);
         }
 
         mixer_.ResetBusMeters();

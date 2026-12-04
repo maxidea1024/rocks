@@ -262,17 +262,20 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         usize fields;
     };
 
+    // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
+    // 06-World.ko.md 6.1절 LP-W2).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
         // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다).
         {ObjectTypeIdOf<Level>(), TypeId{}, 2},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 9},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 9 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속
         // tickSettings·enabled·componentTags.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 12},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 14},
     };
     for (const Expected& entry : expected) {
@@ -615,7 +618,7 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
     auto filled = world.With<SaveActor>(saver.Value(), [&](SaveActor& actor) noexcept {
         actor.score = 42;
         actor.lease.token = 77;
-        if (auto named = actor.label.TryAssign("저장 시험"); !named) {
+        if (auto named = actor.caption.TryAssign("저장 시험"); !named) {
             return named;
         }
 
@@ -704,7 +707,7 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
                 SaveActor* actor = Get(borrowed.Value());
                 REQUIRE(actor != nullptr);
                 CHECK(actor->score == 42);
-                CHECK(actor->label.View() == StringView("저장 시험"));
+                CHECK(actor->caption.View() == StringView("저장 시험"));
                 CHECK(actor->asset.asset == asset);
                 CHECK(actor->asset.objectPath.View() == StringView("Body.Socket"));
                 CHECK(actor->target.entity == SavedEntityTarget);
@@ -1066,7 +1069,7 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
     CHECK(previous.kind == ValueKind::Int32 && previous.signedInteger == 0);
     REQUIRE(PathRead(objects, access, actor.Value(), path.View(), read));
     CHECK(read.signedInteger == 9);
-    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("label"), path));
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("caption"), path));
     REQUIRE(PathWrite(objects, access, actor.Value(), path.View(), name, &previous));
     CHECK(previous.kind == ValueKind::Utf8String && previous.string.ByteCount() == 0);
     REQUIRE(ParsePropertyPath(saveType.Value(), StringView("values[0]"), path));
@@ -1076,7 +1079,7 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
                       &previous));
     CHECK(previous.signedInteger == 5);
     auto values = world.With<SaveActor>(actor.Value(), [](SaveActor& value) noexcept {
-        return value.score == 9 && value.label.View() == StringView("이름");
+        return value.score == 9 && value.caption.View() == StringView("이름");
     });
     CHECK(values && values.Value());
     REQUIRE(world.Shutdown());

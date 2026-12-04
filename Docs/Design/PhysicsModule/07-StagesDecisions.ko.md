@@ -69,6 +69,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 41(2026-12-04): PH6e3c 쿠킹 물리 설정 전달(7.1.30절 — `asset-cook`이 프로젝트 `Config/Engine.json`을 프로세스 설정 문맥 Project 층으로 넣고, 정적 메시 처리기가 그 `PhysicsSettings`로 굽고 margin을 cookKey에 넣는다 — UE `GetGeometryDDCKey`).
 - 개정 40(2026-12-04): PH7 끝 — PH7b1a·PH7b1b·PH7b2a·PH7b2b·PH7b3. PH7b2를 런타임(PH7b2a)·쿠킹(PH7b2b)으로 나눴다. hit 재질은 에셋 id(World는 에셋 객체를 쥐지 않는다), 접촉 hit 재질은 UE처럼 상대 쪽이다.
 - 개정 39(2026-12-02): PH7a2 완료(19d637085). PH7b를 PH7b1a(Material 모듈 — 머티리얼 스펙의 "hard로 바꾸지 않는다"를 뒤집음, UE와 같고 메시와 함께 상주)·PH7b1b·PH7b2·PH7b3으로 나눔. 삼각형 재질은 Jolt 32개 한도라 압축 번호와 메시 나눔, manifold reduction은 끄지 않는다(UE constraint 재질 하나). 머티리얼 슬롯 변경은 질량을 다시 계산하지 않는다(UE `SetMaterial`).
 - 개정 38(2026-12-02): PH7a1 완료(294148803). PH7a2: World 모듈은 에셋을 못 읽으므로 override 재질은 World 해석 접점(`BodyMaterialResolver` — 물리 장면 접점과 같은 규칙)으로 요청하고 WorldIntegration이 `ComponentAssetLoader`로 구현한다. 메시 물리 재질은 hard 참조(UE BodySetup `PhysMaterial`). `BodyMaterial`은 Collision으로 옮기고 컴포넌트 값 setter는 없앤다(UE에 없다).

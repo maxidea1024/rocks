@@ -8,6 +8,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -216,24 +218,14 @@ public:
     }
 };
 
-class EditorMarker final : public Component {
-    ROCKS_NATIVE_TYPE(EditorMarker, Component, 0x5f19c0e84a7d2b36ull, 0x9b2d6e0f3c48a517ull)
-
-public:
-    using Component::Component;
-
-    bool IsEditorOnly() const noexcept override {
-        return true;
-    }
-};
-
 struct Fixture {
     explicit Fixture(WorldKind kind = WorldKind::Game) noexcept
         : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() && Register<EmptyActor>() &&
                      Register<StatefulComponent>() && Register<UniqueComponent>() &&
                      Register<DerivedUnique>() && Register<NeedsScene>() && Register<Blocker>() &&
-                     Register<EditorMarker>() && Register<UniqueScene>();
+                     Register<UniqueScene>() &&
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "Test";
         desc.context = {0x434d3061ull, 1};
@@ -546,7 +538,7 @@ TEST(ComponentFoundation_EditorOnlyComponentsStayOutOfGameWorlds) {
         REQUIRE(world.Initialize());
         auto actor = world.SpawnActor<EmptyActor>();
         REQUIRE(actor);
-        auto added = world.AddComponent<EditorMarker>(actor.Value());
+        auto added = world.AddComponent<world_fixture::EditorMarkerComponent>(actor.Value());
         const bool game = kind == WorldKind::Game || kind == WorldKind::Tryout;
         CHECK(game ? added.Error() == ErrorCode::Unsupported : added.IsOk());
         REQUIRE(world.Shutdown());

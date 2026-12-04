@@ -1,0 +1,210 @@
+## 7. 번역 파일과 도구
+
+번역 데이터는 두 형태다. **저장소 형태**(JSON5, 7.1–7.2절)는 엔진과 개발자가 쓰고 diff·병합하는 정본이다. **번역자 형태**(PO·XLIFF·CSV, 7.5절)는 번역자가 쓰는 작업 단위다. 번역자는 보통 JSON5를 직접 고치지 않는다. 고칠 수는 있지만(작은 팀, 개발자 겸 번역자) 같은 검사(7.9절)를 거치고 7.8절 미리보기로 바로 확인한다.
+
+명령은 모두 `RocksCommandlet text-<동작>`이다. 이 문서의 다른 장에서 "`text-check`"처럼 줄여 쓴다.
+
+### 7.1 위치
+
+| 내용 | 파일 |
+|---|---|
+| 코드·스크립트 문구 | `<루트>/Content/Localization/<언어>/<모듈>.json5` |
+| 메타데이터(에디터) | `<루트>/Content/Localization/<언어>/Meta/<모듈>.json5` |
+| 에셋 문구 | `<루트>/Content/Localization/<언어>/Assets/<Content 아래 첫 폴더>.json5` |
+| 승인된 경고·버린 번역 | `<루트>/Content/Localization/<언어>/Waivers.json5`, `Retired.json5` |
+
+- `<루트>`는 엔진(`Engine`), 프로젝트, 플러그인마다 하나다. 문구는 그 문구를 쓴 모듈·에셋이 속한 루트에 둔다.
+- 언어 폴더 이름은 정규화한 BCP 47 태그다(8.2절 — `ko`, `ko-KR`, `ja`, `zh-Hans`, `pt-BR`). 원문 언어 폴더는 `en`이다.
+- 원문 언어 파일(`en/...`)은 그 모듈의 문구 전체 목록이고, 도구가 채우는 문맥(원문·메모·인자·글자 수 한도)이 여기에만 있다. 리뷰어는 이 파일의 diff로 새 문구를 본다. 언어별 파일에는 번역 몫만 있다(7.2절). 그래서 문구 하나를 바꿔도 언어 파일들이 흔들리지 않는다.
+- 한 키가 여러 모듈에서 쓰이면(같은 원문) 모듈 이름 순으로 첫 모듈 파일에 한 번만 둔다.
+- 에셋 문구는 Content 아래 첫 폴더 단위로 나눈다(파일 하나에 프로젝트 전체가 몰려 병합 충돌이 나지 않게).
+
+### 7.2 형식
+
+```json5
+// Engine/Content/Localization/en/ToolElements.json5 — 원문 언어 파일(도구만 쓴다)
+{
+  format: 1,
+  culture: "en",
+  domain: "ToolElements",
+  texts: {
+    "Transform.Copy": { source: "Copy" },
+    "File.Open": { source: "Open", note: "Verb. Opens a file." },
+    "Asset.DeleteConfirm": {
+      source: "Delete {Count, plural, one {# asset} other {# assets}}?",
+      args: { Count: "number" },
+    },
+    "Hud.Ok": { source: "OK", note: "Confirm button on the pause menu.", maxChars: 8 },
+  },
+}
+```
+
+```json5
+// Engine/Content/Localization/ko/ToolElements.json5 — 언어 파일(번역 몫)
+{
+  format: 1,
+  culture: "ko",
+  domain: "ToolElements",
+  texts: {
+    "Transform.Copy": { text: "복사", translatedFrom: "Copy", state: "translated", accepted: "9c2e41f0" },
+    "Asset.DeleteConfirm": {
+      text: "에셋 {Count}개를 삭제할까요?",
+      translatedFrom: "Delete {Count, plural, one {# asset} other {# assets}}?",
+      state: "reviewed",
+      accepted: "51b07d2a",
+    },
+    // 낡음: 원문이 바뀌었는데 번역은 옛 원문 기준
+    "Shell.ExitTip": { text: "에디터를 닫습니다.", translatedFrom: "Close the editor.", state: "needs-review", accepted: "0d4a9e13" },
+    // 새 문구: 아직 번역 없음
+    "ColorTheme.Empty": { state: "new" },
+  },
+}
+```
+
+- `translatedFrom`은 번역할 때의 원문이다. **낡음** = `translatedFrom`이 지금 원문과 다름. 도구가 `state`를 `needs-review`로 바꾼다. 실행 중에는 원문을 보이고 Warning을 남긴다(LD4 — 뜻이 바뀐 원문 위에 옛 번역이 보이지 않게). catalog에는 revision을 `translatedFrom`에서 계산해 넣으므로 `ResolveText`의 stale 규칙이 그대로 동작한다.
+- `state`: `new`(번역 없음) · `translated` · `reviewed`(검수 끝) · `needs-review`(원문이 바뀜). 
+- `text`·`translatedFrom`·`state`·`accepted`는 가져오기(7.5절)·`text-accept`가 채운다. `accepted`는 확정한 그때 `text`의 짧은 해시다.
+- **손으로 고친 번역**은 도구가 알아낸다: `text`의 해시가 `accepted`와 다르면(또는 `accepted`가 없으면) "확정 전"이다. 번역자가 다른 필드를 건드릴 필요가 없다. 확정 전 항목은 개발 빌드 미리보기에서 보이고(7.8절), `text-accept`가 확정하며, 쿠킹·`--strict`는 받지 않는다.
+- 에셋 문구 항목의 키는 TextId Guid 문자열이고, 원문 언어 파일에 `asset`(에셋 id와 경로)·`field`(필드 경로)를 문맥으로 적는다. 메타데이터 항목의 키도 TextId이고 사람이 읽는 경로를 문맥으로 적는다(6.2절).
+- 코드의 `파일:행`(쓰인 자리)은 저장소 파일에 적지 않는다. 코드 위쪽만 고쳐도 파일이 흔들리기 때문이다. 내보낼 때(7.5절) 계산해 넣는다.
+- 파일은 [JSON5](../ConfigSystem.ko.md) 파서로 읽는다. 키 순서는 도구가 정렬해 쓴다(diff 안정).
+
+### 7.3 text-sync
+
+`RocksCommandlet text-sync [--project <경로>]`
+
+1. **C++ 소스**: 빌드 그래프의 모듈 소스 폴더에서 `.h`·`.cpp`·`.inl`을 읽는다. 주석·문자열·raw 문자열을 건너뛰는 작은 lexer로 식별자 `Loc`·`Invariant` 뒤 `(`를 찾는다. 앞 토큰이 `.`·`->`이거나 `rocks::`가 아닌 `::`이면 다른 이름이다(멤버 함수, 다른 namespace의 `Loc`). 인자의 문자열 리터럴(이웃 리터럴 이어붙이기·이스케이프 포함)과 `LocInfo` 지정 초기화를 읽는다. 리터럴이 아닌 인자는 파일·행과 함께 오류다. 매크로가 `Loc` 호출을 감싼 경우도 오류다(lexer가 매크로 본문의 `Loc`을 찾으면 보고). `Invariant`는 목록(7.4절 `--invariants`)에만 넣는다.
+2. **Sparks**: SparksCompiler의 Loc 목록 API(6.3절).
+3. **메타데이터**: 리플렉션 등록부(6.2절, 에디터 모듈을 로드한 commandlet).
+4. **에셋**: 에셋 등록부의 `Text` 필드 가운데 에셋 문구(Localized)만(6.4절). CodeLiteral·Invariant는 모으지 않는다.
+5. 모은 문구로 원문 언어 파일을 다시 쓰고, 각 언어 파일에 새 키를 `state: new`로 넣고, 원문이 바뀐 항목의 `state`를 `needs-review`로 바꾸고, 없어진 키를 뺀다.
+6. **키 이름 변경 추적**: 같은 모듈에서 없어진 키와 새 키가 원문이 같고 **서로 하나씩만** 있으면 번역을 새 키로 옮기고 `state: needs-review`로 둔다(확인 요청). 같은 원문이 여럿이면 옮기지 않는다(잘못 엮이지 않게).
+7. 옮기지 못한 없어진 키의 번역은 `Retired.json5`에 날짜와 함께 옮긴다. 같은 원문의 키가 나중에 생기면 그 번역을 후보로 되살린다(`state: needs-review`).
+
+text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가 문구를 바꾼 커밋에 원문 언어 파일 변경을 함께 넣는다(7.4절 검사가 CI에서 확인).
+
+### 7.4 text-check
+
+`RocksCommandlet text-check [--cultures ...] [--strict] [--invariants] [--assets]` — CI에서 돈다. 종료 코드는 오류가 있으면 1이다.
+
+| 검사 | 수준 |
+|---|---|
+| 원문 언어 파일이 코드와 다름(text-sync를 안 돌림) | 오류 |
+| 같은 키에 다른 원문·메모·글자 수 한도, 대소문자만 다른 키 | 오류(모든 자리) |
+| 키 출처 규칙(플러그인 접두, 프로젝트가 엔진 키를 다른 원문으로 씀 — 4.3절) | 오류 |
+| `Loc` 인자가 리터럴이 아님, 매크로가 `Loc`을 감쌈 | 오류 |
+| `Text::FromValue`에 문자열 리터럴·파일 안 문자열 상수 | 오류(LP3) |
+| 에셋의 CodeLiteral 키가 코드에 없음 | 오류(4.9절) |
+| 에셋 문구 원문의 서식 문법 | 오류(5.2절) |
+| 낡은 항목인데 확정 전(손으로 고침) | 경고 — `text-accept`로 확정하라는 안내 |
+| 서로 다른 에셋에 같은 에셋 문구 id | 오류(6.4절, `text-fix-ids`) |
+| 언어 파일의 모든 항목에 7.9절 항목 검사 | 7.9절 표의 수준 |
+| 빈 번역, 낡은 번역 | 언어별 개수 보고. `--strict`에서 오류 |
+| 다른 키가 같은 원문이고 `CommonText`에 있음 | 경고 |
+| 원문이 문장 조각으로 보임(끝이 공백, 인자 없이 문장 부호만) | 경고 |
+| `--invariants`: 엔진 저장소의 `Invariant` 사용처 목록 | 보고 |
+| `--assets`: 언어별 에셋 판이 빠진 목록 | 보고 |
+
+### 7.5 번역자 형태: 내보내기·가져오기
+
+번역자는 언어 하나를 파일 하나로 받는다. 모듈·에셋·메타데이터로 흩어진 JSON5를 찾아다니지 않는다.
+
+`RocksCommandlet text-export --culture ko [--format po|xliff|csv] [--only new,needs-review] [--group area|module] --out <파일>`
+
+- **PO**(기본, gettext): UE도 번역자 교환에 쓰는 형식이다(`Config/Localization/PortableObjectExport.ini`, `Developer/Localization/Public/PortableObjectFormatDOM.h`). UE 프로젝트를 해 본 업체와 Poedit·Weblate·Crowdin·Lokalise가 바로 읽는다.
+  - 항목마다 `msgctxt`에 키, `msgid`에 원문, `msgstr`에 번역.
+  - `#.` 추출 주석에 메모·인자(`Count: number`)·글자 수 한도(`MaxChars: 8`), `#:` 참조에 쓰인 자리(코드 `파일:행`, 에셋 경로·필드, 최대 5개).
+  - 낡은 항목은 `#, fuzzy`와 `#| msgid "옛 원문"`(이전 원문)으로 낸다. 번역자 도구가 차이를 보여 준다.
+  - gettext 복수형 문법(`msgid_plural`)은 쓰지 않는다. ICU 복수형을 `msgid`·`msgstr` 안에 그대로 둔다(UE와 같다).
+- **XLIFF**(전문 번역 도구용): 판은 LZ3에서 대상 도구(Trados·memoQ·Phrase 중 실제로 쓸 것)의 지원을 확인해 1.2·2.0 중 고른다. 2.0이면 글자 수 한도는 Size and Length Restriction 모듈(`slr`, 코드포인트 profile), 문맥은 `<note category="...">`, 낡은 항목은 `state="initial"`과 옛 원문·옛 번역 note.
+- **CSV**(표 계산기용, 작은 팀): 열은 `key, area, source, translation, state, note, args, maxChars, used, previousSource, base`. UTF-8 BOM과 CRLF로 써서 Excel이 바로 연다.
+- **인자 자리는 보호하지 않는다.** 번역자는 원문에 없던 구조를 새로 넣어야 할 때가 있다(한국어 `{Name, josa, 을}`, 러시아어에서 원문의 `{Count}`를 plural 블록으로 펼치기). 보호 요소(`<ph>`)로 잠그면 이것을 못 한다. 대신 가져오기의 항목 검사(7.9절)가 인자 이름·문법·범주를 막는다. ICU 모드가 있는 도구(Crowdin·Lokalise)는 그 모드로 읽어도 된다.
+- **기준 지문**: 내보낼 때 항목마다 (그때의 원문 revision, 그때의 번역문 해시)를 기록한다. 번역 도구가 주석이나 모르는 속성을 버려도 잃지 않도록, 정본은 저장소의 내보내기 기록 `<루트>/Content/Localization/<언어>/Exports/<내보내기 id>.json5`다(커밋해서 가져오는 사람이 달라도 쓴다). 파일에는 내보내기 id 하나만 넣는다(PO 헤더 `X-Rocks-Export-Id`, XLIFF `<file>` 속성, CSV 첫 행 주석). 대부분의 도구가 헤더를 보존한다. 보조로 항목마다 `#. base: ...`(PO)·unit 속성(XLIFF)·`base` 열(CSV)도 넣는다. 7.9절 충돌 판정에 쓴다.
+- `--only new,needs-review`로 할 일만 내보낸다. 기본은 그 언어의 전부다.
+
+`RocksCommandlet text-import <파일> --culture ko [--apply]`
+
+- 기본은 미리보기다: 쓸 항목·거부할 항목·충돌 항목을 보고만 하고 파일을 바꾸지 않는다. `--apply`가 있을 때만 쓴다.
+- 통과한 번역을 언어별 JSON5의 맞는 파일에 쓰고 `translatedFrom`을 기준 지문의 원문으로, `state`를 받은 값으로, `accepted`를 그 번역의 해시로 채운다.
+- **확정하지 않는 항목**: PO의 `#, fuzzy`, XLIFF `state="initial"`, 번역문이 저장소의 낡은 번역과 같은 항목(번역자가 손대지 않고 돌려준 경우)은 쓰지 않고 "검토 안 됨"으로 보고한다. 낡은 번역이 그대로 최신으로 바뀌는 일을 막는다(LD4). 옛 번역이 새 원문에도 맞으면 번역자가 fuzzy 표시를 지우는 것이 확정이다.
+- 항목 검사·거부·충돌 규칙은 7.9절이다.
+
+`RocksCommandlet text-accept --culture ko --key <키>`(또는 `--all-unaccepted`): JSON5를 손으로 고친 뒤 확정한다. 대상은 확정 전 항목(`text` 해시 ≠ `accepted`)뿐이다. 7.9절 항목 검사를 거쳐 `translatedFrom`을 지금 원문으로, `state`를 `translated`로, `accepted`를 새 해시로 맞춘다. 손대지 않은 낡은 항목은 대상이 아니다.
+
+저장소의 정본은 JSON5다. PO·XLIFF·CSV는 교환용이라 저장소에 두지 않는다.
+
+### 7.6 쿠킹과 이진 catalog
+
+- 프로젝트 설정 `Localization.cultures`(출시 언어 목록, [설정 시스템](../ConfigSystem.ko.md) 표기)와 명령줄 `--cultures`로 넣을 언어를 고른다(UE `CulturesToStage` — CK 412–422행).
+- 출시 언어는 쿠킹 전에 `text-check --strict`를 통과해야 한다(7.9절 출시 문).
+- **어떤 문구를 넣나**: 쿠킹 대상 타깃(Game·Client·Server)의 링크 폐포에 든 모듈의 코드 문구, 그 프로젝트의 스크립트 문구, 쿠킹하는 에셋의 에셋 문구. 에디터·Developer 모듈 문구와 메타데이터는 넣지 않는다(UE의 Engine·Editor target 구분 — `Config/BaseEditor.ini` 13–17행). 에디터는 `<언어>.editor.textcat`을 따로 만든다.
+- 언어마다 이진 catalog 하나: `Localization/<언어>.textcat`.
+- 형식(판 1): 머리(표지 `RTXC`, 판, 언어, 항목 수, 내용 해시 BLAKE3) → TextId 정렬 배열과 항목마다 (sourceRevision, 번역 오프셋·길이) → UTF-8 번역 묶음 하나. 빈 번역은 넣지 않는다(원문이 보이는 것이 정상 동작이고 진단은 missing으로 센다).
+- 쿠킹은 번역문마다 7.9절 항목 검사를 다시 한다. 오류가 하나라도 있으면 **쿠킹이 실패**한다(항목을 조용히 빼지 않는다).
+- 쿠킹 결과는 결정적이다(같은 입력 → 같은 byte).
+- **메모리 안 catalog**: 지금 `CatalogSnapshot`은 항목마다 `String`을 따로 만들고, 조회는 전체 선형 탐색이며(`TextResolve.cpp` `Translate`), 생성 때 중복 검사가 O(n²)이고, 하드 상한이 항목 4096·16 MiB다. LZ3에서 바꾼다:
+  - snapshot = TextId 정렬 배열 + (revision, 오프셋, 길이) 배열 + 번역 묶음 하나. 이진 catalog는 그대로 올리고(복사 한 번), JSON5는 읽어서 같은 꼴로 만든다.
+  - 조회는 이진 탐색, 중복 검사는 정렬 뒤 이웃 비교.
+  - 해석 작업량(`TextResolveLimits::maxWork`)에서 조회는 1이다.
+  - 한도는 이름 있는 상수 `MaxCatalogEntries` 1M, `MaxCatalogBytes` 256 MiB로 올린다(하드 상한도 같이).
+- 개발 중(쿠킹 전) 에디터·Sandbox는 JSON5를 바로 읽어 catalog를 만든다(7.8절). 출시 빌드는 이진 catalog만 읽는다.
+
+### 7.7 진행 현황
+
+`RocksCommandlet text-status [--culture ko] [--format csv]`는 언어별·영역별로 전체·번역·검수·낡음·새 항목 수와 단어 수(원문 기준)를 표로 낸다. 번역 발주(분량 산정)와 출시 판단에 쓴다.
+
+### 7.8 번역 미리보기
+
+- 개발 빌드(에디터·Sandbox·게임 개발 빌드)는 언어별 JSON5 파일을 감시한다. 파일이 바뀌면 그 언어의 catalog를 다시 만들어 게시하고, 화면이 그 자리에서 바뀐다(8.3절 `OnTextRevisionChanged`).
+- **미리보기에서 보이는 것**: `translatedFrom`이 지금 원문과 같은 번역, 그리고 손으로 고친 확정 전 번역(낡은 항목을 고친 경우 포함 — 고친 사람이 바로 봐야 하므로). 확정 전 항목은 키 보기(아래)에 "unaccepted"로 표시한다. 쿠킹·`--strict`는 확정 전 항목을 받지 않는다.
+- **검사**: 감시로 읽는 항목도 7.9절 항목 검사를 거친다. 검사에 실패한 항목은 원문을 보이고 Error를 남긴다(그 항목만). 파일 전체가 파싱되지 않으면 그 파일은 이전에 읽은 내용을 유지하고 Error와 화면 알림(파일·행)을 낸다. 처음 읽을 때부터 파싱되지 않으면 그 파일의 항목은 없는 것으로 보고(원문이 보임) 같은 Error와 알림을 낸다. 어느 경우든 화면이 비거나 조용히 원문으로 바뀌지 않는다.
+- 문구 위에 마우스를 두고 단축키(`Ctrl+Alt+K`, 개발 빌드만)를 누르면 그 문구의 키·영역·상태를 툴팁으로 보인다. 화면에서 본 문구가 어느 항목인지 찾는 데 쓴다(UE `-KEYS` 언어와 같은 목적).
+- 글자 수 한도를 넘은 번역과 레이아웃에서 잘린 문구는 개발 빌드에서 Warning으로 남긴다.
+
+### 7.9 사람 오류 방어
+
+번역자·개발자가 손으로 만지는 자리는 실수를 전제로 막는다(사용자 지시). 원칙: 잘못된 입력은 들어오는 문에서 거부하고, 거부는 위치와 이유를 사람이 읽는 말로 알리며, 이미 있는 좋은 데이터를 잃지 않는다.
+
+**문은 하나의 검사.** 번역이 들어오는 길은 `text-import`·`text-accept`·손 편집 셋이다. 셋 다 같은 항목 검사(아래 표)를 거친다. 손 편집은 CI의 `text-check`와 개발 빌드 감시(7.8절)가 같은 검사를 한다. 쿠킹도 같은 검사를 다시 하고 하나라도 실패하면 쿠킹이 실패한다(7.6절).
+
+**항목 검사.**
+
+| 실수 | 검출 | 처리 |
+|---|---|---|
+| 인자 자리를 지우거나 이름을 바꾸거나 번역함(`{Count}` → `{개수}`) | 번역문 인자 이름 ⊆ 원문 인자 이름, 원문에 있는 인자가 빠짐 | 없는 이름 거부, 빠짐 경고(언어에 따라 생략 가능) |
+| 인자 형식을 바꿈(숫자 인자에 `select`, Text 인자에 `number`·`plural`) | 원문 `args` 형식과 대조 | 거부 |
+| plural·select 키워드를 번역함(`one` → `하나`), 중괄호 짝이 틀림 | 서식 문법 검사 | 거부 |
+| select selector를 번역함(`female` → `여성` — 문법은 맞지만 항상 `other`가 됨) | 번역문 selector ⊆ 원문 selector ∪ {`other`} | 거부 |
+| 전각 괄호·비슷한 문자(`｛｝`, `〔〕`)로 인자를 씀 | 원문에 없는 전각 괄호 안에 원문 인자 이름이 있음 | 거부, "use ASCII braces" |
+| 그 언어에 필요한 복수 범주가 빠짐 | CLDR 범주 대조(5.5절) | 거부 |
+| `josa`를 `ko`가 아닌 번역문에서 씀 | 언어 대조 | 경고 |
+| 리치 텍스트 태그(UiToolkit 27장)를 깨거나 바꿈 | 번역문의 태그 집합·짝 = 원문 태그 집합 | 거부 |
+| 앞뒤 공백·줄바꿈 수가 원문과 다름 | 비교 | 경고 |
+| 보이지 않는 문자(제로폭, 제어 문자, 짝 없는 서로게이트), 잘못된 UTF-8 | 문자 검사 | 거부. 허용: 줄바꿈, 탭, ZWJ·ZWNJ, LRM·RLM(U+200E·U+200F), NBSP·NNBSP(U+00A0·U+202F), 변이 선택자(U+FE00–FE0F) |
+| 원문을 그대로 복사해 둠 | 번역문 = 원문(대소문자·공백 무시) | 경고("untranslated copy"). 같아도 되는 말(`OK`)은 `state: reviewed`로 확정 |
+| 다른 언어 파일에 넣음(`ja`에 한국어) | 파일의 언어 = `--culture`, 번역문 문자 체계가 언어와 맞는지(한글·가나·한자·라틴 비율) | 언어 불일치는 파일 전체 거부, 문자 체계 불일치는 경고 |
+| 글자 수 한도 초과 | `maxChars` | 거부 |
+| 알 수 없는 키, 같은 키 두 번 | 키 대조 | 그 항목 거부(파일 안 중복은 둘 다 거부) |
+| 도구 소유 필드(원문 언어 파일 전체, 언어 파일의 키)를 고침 | 코드에서 다시 만든 값과 비교 | 손 편집은 `text-check` 오류, `text-sync`가 원래대로 되돌림 |
+
+**옛 기준과 충돌.**
+
+- 가져오는 항목마다 기준 지문(7.5절)을 본다. 내보내기 id로 내보내기 기록을 찾고, 없으면 항목의 보조 지문을 쓴다. 둘 다 없으면 "기준 모름"으로 보고하고 쓰지 않는다(`--trust-unbased`로만 쓴다).
+- 원문이 그사이 바뀐 항목: 거부(옛 원문 기준 번역).
+- 저장소의 번역문이 그사이 바뀐 항목(다른 번역자가 먼저 넣음): 충돌로 보고하고 쓰지 않는다. 두 번역문을 나란히 보인다. 어느 쪽을 쓸지는 사람이 다시 가져오기로 정한다.
+
+**잃지 않기.**
+
+- 가져오기는 번역을 지우지 않는다. 빈 번역문은 "건드리지 않음"이다(`--allow-clear`일 때만 지운다).
+- 없어진 키의 번역은 `Retired.json5`에 보관했다가 같은 원문이 다시 생기면 되살린다(7.3절 7).
+- 파일 쓰기는 임시 파일 → 이름 바꾸기로 한다. 도중에 실패해도 파일이 반쯤 쓰인 상태로 남지 않는다.
+- `--apply` 뒤에는 바뀐 항목 수·언어·파일별 요약을 출력한다. 저장소의 diff가 최종 확인 수단이다(번역 변경도 커밋 리뷰를 거친다).
+
+**표 계산기(CSV) 부작용.**
+
+- 내보낼 때 `=`·`+`·`-`·`@`로 시작하는 칸은 앞에 `'`를 붙여 수식으로 해석되지 않게 한다. 가져올 때 맨 앞 `'` 하나를 뗀다(Excel이 표시용으로 떼어 저장한 경우도 같은 결과가 되도록, 맨 앞이 `'`가 아니면 그대로 둔다).
+- Excel이 `1/2`를 날짜로, `00123`을 숫자로 바꾸는 일은 CSV로 막을 수 없다. 같이 내보내는 `.xlsx`(모든 칸 텍스트 서식)를 권한다(LZ3에서 결정). CSV에서 원문의 숫자가 다른 형태로 바뀐 흔적은 경고다.
+- 열 이름으로 읽는다(열 순서가 바뀌어도 된다). 필수 열(`key`·`translation`)이 없으면 파일 전체 거부.
+- 줄바꿈은 CRLF·LF를 받아 LF로 바꾼다. UTF-8 BOM은 있어도 없어도 된다. UTF-8이 아니면(Excel의 ANSI 저장) 파일 전체 거부하고 "save as CSV UTF-8"을 알린다.
+
+**출시 문.** 출시 언어는 쿠킹 전에 `text-check --strict`를 통과해야 한다: 거부 0, `new` 0, `needs-review` 0, 확정 전 0. 경고는 `Waivers.json5`에 키·이유·**그때의 원문 revision**과 함께 승인한다. 원문이 바뀌면 승인이 풀린다.

@@ -144,6 +144,52 @@ bool IsOptionalInner(const ValueType& element) noexcept {
            LetterOf(element) != nullptr;
 }
 
+// 컨테이너 필드 종류인지다(12절 EI2f6).
+bool IsContainerKind(ValueKind kind) noexcept {
+    return kind == ValueKind::Array || kind == ValueKind::Map || kind == ValueKind::Set;
+}
+
+// 컨테이너 원소·키의 VM 서술자 글자다(원소에는 `?`가 없다 — B4): Soft는 `zs2`, 약한 참조는 `x`.
+// 대응이 없으면(강한 참조·Name·Guid·Optional·컨테이너 원소 등) null이다.
+const char* ElementLetter(const ValueType& type) noexcept {
+    switch (type.kind) {
+    case ValueKind::SoftObjectReference:
+        return "zs2";
+    case ValueKind::WeakObjectReference:
+    case ValueKind::ObjectReference:
+        return "x"; // 객체 원소는 Ref 1(Registry 컨테이너 — 12절 EI2f6b)
+    case ValueKind::Optional:
+    case ValueKind::Array:
+    case ValueKind::Map:
+    case ValueKind::Set:
+        return nullptr;
+    default:
+        return LetterOf(type);
+    }
+}
+
+// Map 키·Set 원소로 받는 종류인지다(컴파일러 IsEquatable과 같은 집합 — 12절 EI2f6a: 정수·bool·
+// 문자열·enum·Soft. 실수·수학·struct·약한 참조는 아니다).
+bool IsKeyKind(const ValueType& type) noexcept {
+    switch (type.kind) {
+    case ValueKind::Bool:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Utf8String:
+    case ValueKind::Enum:
+    case ValueKind::SoftObjectReference:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool IsUnsignedKind(ValueKind kind) noexcept {
     return kind == ValueKind::UInt8 || kind == ValueKind::UInt16 || kind == ValueKind::UInt32 ||
            kind == ValueKind::UInt64;
@@ -408,7 +454,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             const char* letter = LetterOf(parameter.value);
             if (letter == nullptr) {
                 return refuse(ErrorCode::Unsupported,
-                              "a parameter type has no script value mapping yet (EI2f)");
+                              "a parameter type has no script value mapping yet (containers: "
+                              "EI2f6c)");
             }
 
             if (IsEngineStruct(parameter.value)) {
@@ -486,10 +533,17 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         break;
     }
     case sparks::BytecodeRefKind::Field: {
-        // 계산 속성(schema 필드 id 없음 — getter·setter)은 EI2f다.
+        // 계산 속성은 getter·setter FunctionId로 묶는다(형식 10 — 12절 EI2f7).
+        if (!request.getter.IsZero()) {
+            if (auto bound = BindComputed(request, binding, out, reason); !bound) {
+                return Out::Failure(bound.Error());
+            }
+
+            break;
+        }
+
         if (request.id.IsZero() || request.owner.IsZero()) {
-            return refuse(ErrorCode::Unsupported,
-                          "the engine field has no stable ID (computed properties arrive in EI2f)");
+            return refuse(ErrorCode::InvalidArgument, "the engine field has no stable ID");
         }
 
         auto owner = types.Acquire(GuidOf(request.owner));
@@ -503,6 +557,66 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
+        // 컨테이너 필드는 Buf 1(`A<원소>`·`M<키,값>`·`S<원소>` — 12절 EI2f6a).
+        if (IsContainerKind(field.value.kind)) {
+            const bool map = field.value.kind == ValueKind::Map;
+            const bool set = field.value.kind == ValueKind::Set;
+            const char* element = ElementLetter(field.element);
+            if (element == nullptr) {
+                return refuse(ErrorCode::Unsupported,
+                              "the container element has no script value mapping");
+            }
+
+            if ((set && !IsKeyKind(field.element)) || (map && !IsKeyKind(field.key))) {
+                return refuse(ErrorCode::Unsupported,
+                              "a Map key or Set element must be an integer, bool, string, enum or "
+                              "Soft reference");
+            }
+
+            if (IsEngineStruct(field.element)) {
+                auto layout = StructLayoutIndex(field.element.type);
+                if (!layout) {
+                    return refuse(layout.Error(), "the engine struct has no script layout");
+                }
+
+                // Map 값 struct(경로 키 아래 그림)는 f6c로. 참조 struct 원소(StructRefArray)는
+                // Registry 컨테이너 쓰기다(EI2f6b).
+                if (map) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "this container of structs is not supported yet");
+                }
+
+                binding.structLayout = static_cast<uint32>(layout.Value());
+            }
+
+            StringBuilder<DescriptorBytes> expected(*allocator_);
+            expected.Append(map ? ">M<" : set ? ">S<" : ">A<");
+            if (map) {
+                expected.Append(ElementLetter(field.key)).Append(",");
+            }
+
+            expected.Append(element).Append(">");
+            if (expected.HasFailed()) {
+                return Out::Failure(expected.Status().Error());
+            }
+
+            if (expected.View() != request.descriptor) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine field '{}'",
+                                    request.name, request.descriptor, expected.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            binding.owner = GuidOf(request.owner);
+            binding.member = GuidOf(request.id);
+            binding.value = field.value;
+            binding.element = field.element;
+            binding.key = field.key;
+            binding.maxElements = field.maxElements;
+            out.bank = BufBank;
+            out.slots = 1;
+            break;
+        }
+
         // Optional 필드는 `?<내부>` — 내부가 Buf면 Buf 1(null이 없음), 아니면 Scalar 1 + 내부 slot
         // (12절 EI2f5e).
         if (field.value.kind == ValueKind::Optional) {
@@ -758,6 +872,14 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
 
     // 필드는 ID 경로 한 단계로 읽는다(실제 타입에서 다시 찾는다 — 파생·revision, 객체 밖 필드).
     const Binding& binding = bindings_[call.Binding()];
+    if (binding.computed) {
+        return GetComputedField(call, binding, FromVm(object));
+    }
+
+    if (IsContainerKind(binding.value.kind)) {
+        return GetContainerField(call, binding, FromVm(object));
+    }
+
     if (binding.value.kind == ValueKind::Optional) {
         return GetOptionalField(call, binding, FromVm(object));
     }
@@ -820,6 +942,14 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     // World 파괴 지연 대상의 쓰기는 효과 없이 건너뛴다(SparksBinding B12).
     if (IsPendingDestroy(handle)) {
         return sparks::VmFaultKind::None;
+    }
+
+    if (binding.computed) {
+        return SetComputedField(call, binding, handle);
+    }
+
+    if (IsContainerKind(binding.value.kind)) {
+        return SetContainerField(call, binding, handle);
     }
 
     if (binding.value.kind == ValueKind::Optional) {
@@ -907,6 +1037,18 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         }
     }
 
+    const sparks::VmFaultKind invoked = InvokeFromWindow(call, binding, invocation, self, cursor);
+    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
+        return invoked;
+    }
+
+    return WriteFunctionResult(call, binding, invocation);
+}
+
+sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,
+                                                 FunctionCall& invocation, ObjectHandle self,
+                                                 WindowCursor& cursor) noexcept {
+    const FunctionSchema& schema = invocation.Function().Schema();
     if (auto prepared = invocation.Prepare(); !prepared) {
         return Fault(call, binding, "prepare the call", prepared.Error());
     }
@@ -974,6 +1116,13 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         return Fault(call, binding, "invoke", invoked.Error());
     }
 
+    return sparks::VmFaultKind::None;
+}
+
+sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
+                                                    const Binding& binding,
+                                                    FunctionCall& invocation) noexcept {
+    const FunctionSchema& schema = invocation.Function().Schema();
     // Result 반환: 함수 자신의 실패는 `Error` case(코드 case + 1), 성공은 값(12절 EI2f1).
     if (HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult)) {
         // 함수 실패 셋(12절): 메모리 고갈은 VM 실행 실패, 문맥·스레드·종료는 계약 위반, 나머지는
@@ -1080,6 +1229,214 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
 
     return Reported(WriteResult(call, schema.result.value, result), binding.name,
                     "convert the result");
+}
+
+Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Binding& binding,
+                                      sparks::VmHostBinding& out,
+                                      StringBuilderBase& reason) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        reason.AppendFormat("'{}': {}", request.name, why);
+        return Result<void>::Failure(error);
+    };
+
+    // verifier가 모양(필드 id 0·주인 있음)을 봤어도 묶기 전에 다시 본다.
+    if (!request.id.IsZero() || request.owner.IsZero()) {
+        return refuse(ErrorCode::InvalidArgument, "the computed property reference is malformed");
+    }
+
+    TypeRegistry& types = registry_->Types();
+    auto getter = types.FindFunction(GuidOf(request.owner), GuidOf(request.getter));
+    if (!getter) {
+        return refuse(getter.Error(), "no engine getter function with this stable ID");
+    }
+
+    // 런타임 flag에 ScriptGetter가 없어 모양으로 본다(SparksBinding B31): Const·Pure, static·Result
+    // 아님, 매개변수 없음, 값 반환.
+    const FunctionSchema& get = getter.Value().Schema();
+    if (!HasFunctionFlag(get.flags, FunctionFlags::Const) ||
+        !HasFunctionFlag(get.flags, FunctionFlags::Pure) ||
+        HasFunctionFlag(get.flags, FunctionFlags::Static) ||
+        HasFunctionFlag(get.flags, FunctionFlags::ReturnsResult) || get.parameters.Size() != 0 ||
+        get.result.value.kind == ValueKind::Opaque) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "the getter is not a const pure function without parameters that returns a "
+                      "value");
+    }
+
+    // 값 대응은 함수 결과와 같고 창(bank·slot 수)은 같은 형식의 필드 창이다(GETF·SETF 창).
+    const ValueType& value = get.result.value;
+    const ValueType& element = get.result.element;
+    if (IsContainerKind(value.kind)) {
+        return refuse(ErrorCode::Unsupported,
+                      "a computed property of a container type is not supported yet (EI2f6c)");
+    }
+
+    StringBuilder<DescriptorBytes> expected(*allocator_);
+    expected.Append(">");
+    if (value.kind == ValueKind::Optional) {
+        // 함수 칸의 Optional은 단일 값 내부만이다(12절 EI2f5e).
+        if (!IsOptionalInner(element) || IsEngineStruct(element) ||
+            script_math::FindMathMirror(element.type) != nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "an Optional computed property must hold a number, enum or string");
+        }
+
+        expected.Append("?<").Append(LetterOf(element)).Append(">");
+        out.bank = IsBufInner(element) ? BufBank : ScalarBank;
+        out.slots = static_cast<uint8>(IsBufInner(element) ? 1 : 1 + SlotsOf(element));
+    } else {
+        const char* letter = LetterOf(value);
+        if (letter == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "the computed property type has no script value mapping");
+        }
+
+        if (IsEngineStruct(value) && !StructLayoutIndex(value.type)) {
+            return refuse(ErrorCode::Unsupported,
+                          "the computed property struct has no script layout");
+        }
+
+        expected.Append(letter);
+        out.bank = BankOf(value);
+        out.slots = static_cast<uint8>(SlotsOf(value));
+    }
+
+    if (expected.HasFailed()) {
+        return Result<void>::Failure(expected.Status().Error());
+    }
+
+    if (expected.View() != request.descriptor) {
+        reason.AppendFormat("'{}': descriptor '{}' differs from the engine getter '{}'",
+                            request.name, request.descriptor, expected.View());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const FunctionSchema* set = nullptr;
+    const RuntimeFunctionOps* setOps = nullptr;
+    if (!request.setter.IsZero()) {
+        auto setter = types.FindFunction(GuidOf(request.owner), GuidOf(request.setter));
+        if (!setter) {
+            return refuse(setter.Error(), "no engine setter function with this stable ID");
+        }
+
+        // setter 모양(B31): static·Const·Pure 아님, 매개변수 하나, 반환은 void 또는 Result<void>.
+        const FunctionSchema& schema = setter.Value().Schema();
+        if (HasFunctionFlag(schema.flags, FunctionFlags::Static) ||
+            HasFunctionFlag(schema.flags, FunctionFlags::Const) ||
+            HasFunctionFlag(schema.flags, FunctionFlags::Pure) || schema.parameters.Size() != 1 ||
+            schema.result.value.kind != ValueKind::Opaque) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "the setter is not a non-const function with one parameter that returns "
+                          "nothing or Result<void>");
+        }
+
+        // 매개변수 형식(종류·TypeId — Optional은 내부까지)이 getter 반환과 같아야 한다.
+        const auto same = [](const ValueType& left, const ValueType& right) noexcept {
+            return left.kind == right.kind && left.type == right.type;
+        };
+        const ParameterSchema& parameter = schema.parameters[0];
+        if (!same(parameter.value, value) ||
+            (value.kind == ValueKind::Optional && !same(parameter.element, element))) {
+            return refuse(ErrorCode::TypeMismatch,
+                          "the setter parameter type differs from the getter result type");
+        }
+
+        // 함수 schema는 선언 클래스의 lease가 지킨다 — 묶음은 getter 선언 클래스의 lease 하나만
+        // 쥐므로 setter도 같은 클래스에 선언됐어야 한다(FindFunction은 기반 사슬까지 찾는다).
+        if (setter.Value().Owner().Id() != getter.Value().Owner().Id()) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "the setter and the getter are declared in different classes");
+        }
+
+        // frame 칸 경로는 강한 참조 쓰기를 막는다(12절 EI2f5f — CallNative 매개변수와 같다).
+        if (IsEngineStruct(value)) {
+            auto layout = StructLayoutIndex(value.type);
+            if (layout && LayoutHasStrongReference(layout.Value())) {
+                return refuse(ErrorCode::Unsupported,
+                              "a struct setter holding object references is not supported");
+            }
+        }
+
+        set = &schema;
+        setOps = &setter.Value().Ops();
+    }
+
+    auto lease = getter.Value().Owner().Clone();
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    binding.owner = GuidOf(request.owner);
+    binding.member = GuidOf(request.getter);
+    binding.value = value;
+    binding.element = element;
+    binding.flags = get.flags;
+    binding.computed = true;
+    binding.functionOwner = Move(lease.Value());
+    binding.function = &get;
+    binding.functionOps = &getter.Value().Ops();
+    binding.setter = set;
+    binding.setterOps = setOps;
+    return Result<void>::Success();
+}
+
+sparks::VmFaultKind ScriptHost::GetComputedField(sparks::VmHostCall& call, const Binding& binding,
+                                                 ObjectHandle object) noexcept {
+    auto owner = binding.functionOwner.Clone();
+    if (!owner) {
+        return Fault(call, binding, "hold the getter owner", owner.Error());
+    }
+
+    // getter는 Const라 World 파괴 지연 대상에도 부른다(B12). 창은 결과 자리뿐이다(인자 없음).
+    FunctionCall invocation(
+        *allocator_, FunctionHandle(Move(owner.Value()), *binding.function, *binding.functionOps));
+    WindowCursor cursor;
+    const sparks::VmFaultKind invoked = InvokeFromWindow(call, binding, invocation, object, cursor);
+    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
+        return invoked;
+    }
+
+    return WriteFunctionResult(call, binding, invocation);
+}
+
+sparks::VmFaultKind ScriptHost::SetComputedField(sparks::VmHostCall& call, const Binding& binding,
+                                                 ObjectHandle object) noexcept {
+    // 읽기 전용 계산 속성의 대입은 컴파일러가 막는다(B32) — 오면 계약 위반이다.
+    if (binding.setter == nullptr) {
+        return Fault(call, binding, "write the read-only computed property",
+                     ErrorCode::InvalidArgument);
+    }
+
+    auto owner = binding.functionOwner.Clone();
+    if (!owner) {
+        return Fault(call, binding, "hold the setter owner", owner.Error());
+    }
+
+    // 같은 값이어도 setter를 늘 부른다(같은 값 판정은 setter의 일). 창의 값이 인자 하나다.
+    FunctionCall invocation(
+        *allocator_, FunctionHandle(Move(owner.Value()), *binding.setter, *binding.setterOps));
+    WindowCursor cursor;
+    const sparks::VmFaultKind invoked = InvokeFromWindow(call, binding, invocation, object, cursor);
+    if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None ||
+        !HasFunctionFlag(binding.setter->flags, FunctionFlags::ReturnsResult)) {
+        return invoked;
+    }
+
+    // setter의 실패는 EI2f1과 같이 나눈다: 메모리 고갈은 실행 실패, 문맥·스레드·종료는 계약 위반,
+    // 그 밖(값 거부)은 원인 경고 뒤 값 유지(SparksBinding B33 — UE식).
+    const ErrorCode failed = invocation.FunctionError();
+    if (StopsExecution(failed)) {
+        return Fault(call, binding, "complete the setter", failed);
+    }
+
+    if (failed != ErrorCode::None) {
+        Log::Warning(LogScriptHost,
+                     "Script assignment to engine property '{Member}' was rejected ({Error}); the "
+                     "property keeps its value",
+                     binding.name, ErrorCodeName(failed));
+    }
+
+    return sparks::VmFaultKind::None;
 }
 
 bool ScriptHost::KnowsErrorCode(ErrorCode error) noexcept {

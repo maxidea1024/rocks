@@ -34,6 +34,8 @@ Result<void> RegisterUnrealExchangeImporters(void* state, AssetImporterTable& ta
     all[UnrealTextureImporterCount + 3] = &importers.AnimSequenceImporter();
     all[UnrealTextureImporterCount + 4] = &importers.MaterialImporter();
     all[UnrealTextureImporterCount + 5] = &importers.PhysicalMaterialImporter();
+    all[UnrealTextureImporterCount + 6] = &importers.MaterialFunctionImporter();
+    all[UnrealTextureImporterCount + 7] = &importers.ParameterCollectionImporter();
     for (AssetImporter* importer : all) {
         auto registered = table.Register(*importer);
         if (!registered) {

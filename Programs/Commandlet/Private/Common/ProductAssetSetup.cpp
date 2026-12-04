@@ -2,6 +2,7 @@
 
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <TextureTools/TextureImport.h>
@@ -15,6 +16,13 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     ProductCookProcessors& processors = *static_cast<ProductCookProcessors*>(state);
+    // 정적 메시 물리 쿠킹 형상은 실행 중 장면과 같은 프로젝트 물리 설정으로 굽는다(PhysicsModule
+    // 7.1.30절 PH6e3c — 설정 부팅 실패·Physics 설정 없음은 기본값으로 굽지 않고 실패).
+    if (auto set = ConfigureStaticMeshCookPhysics(processors.staticMesh, processors.settings);
+        !set) {
+        return set;
+    }
+
     if (auto registered = RegisterTextureCookProcessors(&processors.texture, table); !registered) {
         return registered;
     }
@@ -41,6 +49,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     if (auto registered = RegisterCurveTableCookProcessor(&processors.curveTable, table);
         !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;
     }
 
@@ -89,7 +101,16 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return registered;
     }
 
-    return RegisterCurveAtlasTypeHooks(state, table, tokens);
+    if (auto registered = RegisterCurveAtlasTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    auto level = RegisterLevelAssetHooks(table);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    return tokens.TryPushBack(Move(level.Value()));
 }
 
 } // namespace rocks

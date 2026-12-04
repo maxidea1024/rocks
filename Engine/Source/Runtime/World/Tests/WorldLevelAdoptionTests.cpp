@@ -50,6 +50,13 @@ namespace world_level_adoption_tests_file {
 
 namespace {
 
+// 레벨 인스턴스 편입 옵션이다(LevelPackage 6.6절 LevelAdoptOptions).
+LevelAdoptOptions InstanceOptions(Guid instance) noexcept {
+    LevelAdoptOptions options;
+    options.levelInstanceGuid = instance;
+    return options;
+}
+
 constexpr double AdoptionTolerance = 1.0e-9;
 
 bool NearAdoptionVector(const Vec3d& value, double x, double y, double z) noexcept {
@@ -258,7 +265,7 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
     REQUIRE(reloaded);
     const ObjectHandle loadedLevel = reloaded.Value().Handle();
     CHECK(loadedLevel != source.Value());
-    auto adopted = world.AdoptLevel(Move(reloaded.Value()), fixture.Instance());
+    auto adopted = world.AdoptLevel(Move(reloaded.Value()), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
     CHECK(adopted.Value().level == loadedLevel);
     CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0);
@@ -358,7 +365,7 @@ TEST(LevelAdoption_FailedActorIsCountedAndRemoved) {
                                    [](Level& level) noexcept { return level.Actors()[0]; });
     REQUIRE(first);
     REQUIRE(detail::LevelGraphTestAccess::SetTickInterval(world, first.Value(), -1.0));
-    auto adopted = world.AdoptLevel(Move(reloaded.Value()), fixture.Instance());
+    auto adopted = world.AdoptLevel(Move(reloaded.Value()), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
     CHECK(adopted.Value().actors == 2);
     CHECK(adopted.Value().failedActors == 1);
@@ -396,24 +403,24 @@ TEST(LevelAdoption_RejectsInvalidRoots) {
     auto notLevel = fixture.SaveAndReload(actor.Value());
     REQUIRE(notLevel);
     const ObjectHandle loadedActor = notLevel.Value().Handle();
-    auto mismatched = world.AdoptLevel(Move(notLevel.Value()), fixture.Instance());
+    auto mismatched = world.AdoptLevel(Move(notLevel.Value()), InstanceOptions(fixture.Instance()));
     CHECK(!mismatched && mismatched.Error() == ErrorCode::TypeMismatch);
     CHECK(!world.GetActorState(loadedActor));
 
     // 이미 장부에 있는 Level(만든 Level 자체).
     auto pinned = world.Objects().TryPin<Object>(world.Access(), source.Value());
     REQUIRE(pinned);
-    auto duplicate = world.AdoptLevel(Move(pinned.Value()), fixture.Instance());
+    auto duplicate = world.AdoptLevel(Move(pinned.Value()), InstanceOptions(fixture.Instance()));
     CHECK(!duplicate && duplicate.Error() == ErrorCode::AlreadyExists);
 
     // 한 번 편입한 Level을 다시 편입할 수 없다.
     auto reloaded = fixture.SaveAndReload(source.Value());
     REQUIRE(reloaded);
     const ObjectHandle loadedLevel = reloaded.Value().Handle();
-    REQUIRE(world.AdoptLevel(Move(reloaded.Value()), fixture.Instance()));
+    REQUIRE(world.AdoptLevel(Move(reloaded.Value()), InstanceOptions(fixture.Instance())));
     auto again = world.Objects().TryPin<Object>(world.Access(), loadedLevel);
     REQUIRE(again);
-    auto twice = world.AdoptLevel(Move(again.Value()), fixture.Instance());
+    auto twice = world.AdoptLevel(Move(again.Value()), InstanceOptions(fixture.Instance()));
     CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
     REQUIRE(world.Shutdown());
 
@@ -421,7 +428,7 @@ TEST(LevelAdoption_RejectsInvalidRoots) {
     AdoptionFixture created;
     REQUIRE(created.registered);
     RootRef<Object> empty;
-    auto early = created.world->AdoptLevel(Move(empty), created.Instance());
+    auto early = created.world->AdoptLevel(Move(empty), InstanceOptions(created.Instance()));
     CHECK(!early && early.Error() == ErrorCode::InvalidArgument);
 }
 
@@ -440,7 +447,7 @@ TEST(LevelAdoption_CleansNullsAndOutsideRoot) {
     REQUIRE(Access::AppendComponent(world, graph.actorA, ObjectHandle{}));
     REQUIRE(Access::SetRoot(world, graph.actorB, graph.s2));
 
-    auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
+    auto adopted = world.AdoptLevel(Move(graph.root), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
     CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0);
     CHECK(adopted.Value().droppedEntries == 3);
@@ -482,7 +489,7 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
     REQUIRE(outsiderScene);
     REQUIRE(Access::SetAttachParent(world, graph.s2, outsiderScene.Value(), ""));
 
-    auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
+    auto adopted = world.AdoptLevel(Move(graph.root), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
     CHECK(adopted.Value().droppedEntries == 1);
     CHECK(world.With<SceneComponent>(graph.s3, [&](SceneComponent& c) noexcept {
@@ -507,7 +514,7 @@ TEST(LevelAdoption_AttachmentRulesOnLoad) {
     REQUIRE(other.With<SceneComponent>(
         mobility.s2, [](SceneComponent& c) noexcept { c.SetMobility(ComponentMobility::Static); }));
     REQUIRE(Access::SetAttachParent(other, mobility.s3, ObjectHandle{}, "Stray"));
-    auto moved = other.AdoptLevel(Move(mobility.root), second.Instance());
+    auto moved = other.AdoptLevel(Move(mobility.root), InstanceOptions(second.Instance()));
     REQUIRE(moved);
     CHECK(moved.Value().droppedEntries == 1);
     CHECK(other.With<SceneComponent>(
@@ -562,7 +569,7 @@ TEST(LevelAdoption_RejectsCorruptGraphsUnchanged) {
         // 거부 뒤에도 그래프를 살펴보려고 루트를 하나 더 잡아 둔다.
         auto keep = world.Objects().TryPin<Object>(world.Access(), graph.level);
         REQUIRE(keep);
-        auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
+        auto adopted = world.AdoptLevel(Move(graph.root), InstanceOptions(fixture.Instance()));
         CHECK(!adopted && adopted.Error() == ErrorCode::InvalidArgument);
         CHECK(StillUnadopted(world, graph));
         CHECK(world.With<Level>(graph.level, [&](Level& level) noexcept {
@@ -582,7 +589,7 @@ TEST(LevelAdoption_WhilePlaying) {
     LoadedGraph graph;
     REQUIRE(BuildLoadedGraph(fixture, graph));
     REQUIRE(world.BeginPlay());
-    auto adopted = world.AdoptLevel(Move(graph.root), fixture.Instance());
+    auto adopted = world.AdoptLevel(Move(graph.root), InstanceOptions(fixture.Instance()));
     REQUIRE(adopted);
     auto initialized = world.GetActorState(graph.actorA);
     CHECK(initialized && initialized.Value() == ActorState::Initialized);
@@ -676,7 +683,7 @@ TEST(EntityId_AdoptionKeepsChecksAndCombinesInstanceIds) {
     ObjectHandle missingActors[2];
     REQUIRE(loadedActors(missing.Value().Handle(), missingActors));
     REQUIRE(detail::LevelGraphTestAccess::SetEntityGuid(world, missingActors[1], Guid{}));
-    auto corrupt = world.AdoptLevel(Move(missing.Value()), fixture.Instance());
+    auto corrupt = world.AdoptLevel(Move(missing.Value()), InstanceOptions(fixture.Instance()));
     CHECK(!corrupt && corrupt.Error() == ErrorCode::CorruptData);
 
     auto repeated = fixture.SaveAndReload(source.Value());
@@ -684,7 +691,7 @@ TEST(EntityId_AdoptionKeepsChecksAndCombinesInstanceIds) {
     ObjectHandle repeatedActors[2];
     REQUIRE(loadedActors(repeated.Value().Handle(), repeatedActors));
     REQUIRE(detail::LevelGraphTestAccess::SetEntityGuid(world, repeatedActors[1], aGuid));
-    auto doubled = world.AdoptLevel(Move(repeated.Value()), fixture.Instance());
+    auto doubled = world.AdoptLevel(Move(repeated.Value()), InstanceOptions(fixture.Instance()));
     CHECK(!doubled && doubled.Error() == ErrorCode::AlreadyExists);
 
     // 인스턴스 둘로 같은 Level을 두 번 편입한다.
@@ -696,7 +703,7 @@ TEST(EntityId_AdoptionKeepsChecksAndCombinesInstanceIds) {
         auto reloaded = fixture.SaveAndReload(source.Value());
         REQUIRE(reloaded);
         REQUIRE(loadedActors(reloaded.Value().Handle(), placed[copy]));
-        REQUIRE(world.AdoptLevel(Move(reloaded.Value()), instances[copy]));
+        REQUIRE(world.AdoptLevel(Move(reloaded.Value()), InstanceOptions(instances[copy])));
     }
 
     for (usize copy = 0; copy < 2; ++copy) {
@@ -749,7 +756,7 @@ TEST(EntityRef_MakeAndResolveFollowLevelScope) {
         auto reloaded = fixture.SaveAndReload(source.Value());
         REQUIRE(reloaded);
         levels[copy] = reloaded.Value().Handle();
-        auto adopted = world.AdoptLevel(Move(reloaded.Value()), instances[copy]);
+        auto adopted = world.AdoptLevel(Move(reloaded.Value()), InstanceOptions(instances[copy]));
         REQUIRE(adopted);
         auto actor = world.With<Level>(levels[copy],
                                        [](Level& level) noexcept { return level.Actors()[0]; });

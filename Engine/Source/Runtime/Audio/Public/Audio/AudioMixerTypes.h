@@ -31,6 +31,9 @@ inline constexpr uint32 MaxClipChannels = 8;
 inline constexpr uint32 MaxStreamChannels = 8;
 inline constexpr uint32 NarrowStreamChannels = 2;
 inline constexpr uint32 MinClipSampleRate = 1000;
+// 생성기 FIFO 용량(frame)이다(3.57.8절): 소비 뒤 FIFO 앞이 늘 voice cursor라 믹서 조각 하나의
+// 입력(resampler 앞 읽기 포함 ≤ MaxBlockFrames)이면 된다.
+inline constexpr uint32 GeneratorFifoFrames = MaxBlockFrames;
 inline constexpr uint32 MaxClipSampleRate = 384000;
 
 // voice 파라미터 범위다. pitch는 UE GlobalMin/MaxPitchScale 기본값이다.
@@ -498,6 +501,8 @@ struct AudioMixerCounters {
     uint64 ambisonicVoices = 0;
     uint64 ambisonicBuses = 0;
     uint64 spatialParamsStale = 0;
+    // 자동 비활성·fade 0으로 건너뛰었다가 다시 돌며 상태를 지운 효과 수(누적 — 3.56.2절)다.
+    uint64 effectResets = 0;
 };
 
 // 마스터 limiter 기본 프리셋이다(3.22.7절): −1 dBFS, 지연 0, 즉시 어택, 100 ms 릴리스.

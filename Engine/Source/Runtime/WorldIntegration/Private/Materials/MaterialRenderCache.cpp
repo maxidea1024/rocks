@@ -1,0 +1,383 @@
+#include <WorldIntegration/Materials/MaterialRenderCache.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialReferenceTables.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ObjectRegistry.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <WorldIntegration/Materials/MaterialTextureTable.h>
+
+namespace rocks {
+
+namespace {
+
+inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
+
+// 텍스처 객체의 에셋 id다(null handle이면 null id).
+Result<AssetId> AssetIdOf(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle texture) noexcept {
+    if (texture.IsNull()) {
+        return Result<AssetId>::Success(AssetId{});
+    }
+
+    auto resolved = registry.Resolve<Texture>(access, texture);
+    if (!resolved) {
+        return Result<AssetId>::Failure(resolved.Error());
+    }
+
+    auto value = resolved.Value().Get();
+    if (!value) {
+        return Result<AssetId>::Failure(value.Error());
+    }
+
+    return Result<AssetId>::Success(value.Value()->Id());
+}
+
+} // namespace
+
+const char* MaterialRenderStateName(MaterialRenderState state) noexcept {
+    switch (state) {
+    case MaterialRenderState::Loading:
+        return "Loading";
+    case MaterialRenderState::WaitingTextures:
+        return "WaitingTextures";
+    case MaterialRenderState::Ready:
+        return "Ready";
+    case MaterialRenderState::Failed:
+        return "Failed";
+    }
+
+    return "Unknown";
+}
+
+MaterialRenderCache::MaterialRenderCache(Allocator& allocator, AssetManager& manager,
+                                         TextureRenderCache& textures) noexcept
+    : allocator_(allocator), manager_(manager), textures_(textures), entries_(allocator) {
+}
+
+MaterialRenderCache::~MaterialRenderCache() noexcept {
+    Shutdown();
+}
+
+Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
+    if (material.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (shutDown_) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (Entry* existing = entries_.Find(material)) {
+        ++existing->users;
+        return Result<void>::Success();
+    }
+
+    AssetRequest request;
+    request.id = material;
+    request.expectedType = GeneratedType<MaterialBase>::Id();
+    auto ticket = manager_.RequestAsset(request);
+    if (!ticket) {
+        return Result<void>::Failure(ticket.Error());
+    }
+
+    Entry entry;
+    entry.serial = nextSerial_++;
+    entry.users = 1;
+    entry.ticket = Move(ticket.Value());
+    const uint64 serial = entry.serial;
+    if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    Entry* stored = entries_.Find(material);
+    auto callback = AssetReadyCallback::TryCreate(
+        allocator_,
+        [this, material, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            OnReady(material, serial, Move(lease));
+        });
+    if (!callback) {
+        (void)entries_.Erase(material);
+        return Result<void>::Failure(callback.Error());
+    }
+
+    if (auto registered = manager_.OnReady(stored->ticket, TaskLane::Game, Move(callback.Value()));
+        !registered) {
+        (void)entries_.Erase(material);
+        return registered;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> MaterialRenderCache::Release(AssetId material) noexcept {
+    Entry* entry = entries_.Find(material);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (--entry->users != 0) {
+        return Result<void>::Success();
+    }
+
+    ReleaseTextures(*entry);
+    (void)entries_.Erase(material);
+    return Result<void>::Success();
+}
+
+void MaterialRenderCache::OnReady(AssetId material, uint64 serial,
+                                  Result<AssetLease> lease) noexcept {
+    if (shutDown_) {
+        return;
+    }
+
+    Entry* entry = entries_.Find(material);
+    if (entry == nullptr || entry->serial != serial) {
+        return;
+    }
+
+    if (!lease) {
+        entry->info.state = MaterialRenderState::Failed;
+        entry->info.error = lease.Error();
+        Log::Warning(LogMaterialRenderCache, "Material {Asset} could not be loaded: {Error}",
+                     material, ErrorCodeName(lease.Error()));
+        return;
+    }
+
+    entry->lease = Move(lease.Value());
+}
+
+uint32 MaterialRenderCache::Update() noexcept {
+    if (shutDown_) {
+        return 0;
+    }
+
+    uint32 changed = 0;
+    entries_.ForEach([this, &changed](const AssetId& material, Entry& entry) noexcept {
+        if (entry.info.state == MaterialRenderState::Loading && entry.lease.IsValid()) {
+            Resolve(material, entry);
+            ++changed;
+        }
+
+        if (entry.info.state == MaterialRenderState::WaitingTextures && TexturesSettled(entry)) {
+            entry.info.state = MaterialRenderState::Ready;
+            entry.info.desc = &entry.storage->desc;
+            ++changed;
+        }
+    });
+    return changed;
+}
+
+void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
+    if (!entry.storage) {
+        auto made = UniquePtr<Storage>::TryMake(allocator_, allocator_);
+        if (!made) {
+            Fail(material, entry, made.Error());
+            return;
+        }
+
+        entry.storage = Move(made.Value());
+    }
+
+    Storage& storage = *entry.storage;
+    ErrorCode error = ErrorCode::None;
+    auto opened = manager_.With(entry.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = manager_.Registry();
+        const ObjectAccessContext access = registry.OwnerAccess();
+        Array<ObjectHandle> parameterTextures(allocator_);
+        auto resolved = ResolveMaterialInstanceParameters(registry, access, object,
+                                                          storage.parameters, parameterTextures);
+        if (!resolved) {
+            error = resolved.Error();
+            return;
+        }
+
+        auto rootRef = registry.Resolve<Material>(access, resolved.Value().root);
+        auto rootValue =
+            rootRef ? rootRef.Value().Get() : Result<Material*>::Failure(rootRef.Error());
+        if (!rootValue) {
+            error = rootValue.Error();
+            return;
+        }
+
+        const Material& root = *rootValue.Value();
+        render::RenderMaterialDesc& desc = storage.desc;
+        if (resolved.Value().artifactOwner == resolved.Value().root) {
+            desc.artifacts = root.artifacts.View();
+            desc.formatArtifacts = root.formatArtifacts.View();
+        } else {
+            auto owner = registry.Resolve<MaterialInstance>(access, resolved.Value().artifactOwner);
+            auto ownerValue =
+                owner ? owner.Value().Get() : Result<MaterialInstance*>::Failure(owner.Error());
+            if (!ownerValue) {
+                error = ownerValue.Error();
+                return;
+            }
+
+            desc.artifacts = ownerValue.Value()->staticPermutation.artifacts.View();
+            desc.formatArtifacts = ownerValue.Value()->staticPermutation.formatArtifacts.View();
+        }
+
+        // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
+        // override를 덧붙인 표를 만들고 칸마다 에셋 id를 얻는다.
+        Array<ObjectHandle> base(allocator_);
+        Array<ObjectHandle> collections(allocator_);
+        if (auto tables = ResolveMaterialReferenceTables(
+                registry, access, resolved.Value().artifactOwner, base, collections);
+            !tables) {
+            error = tables.Error();
+            return;
+        }
+
+        Array<ObjectHandle> table(allocator_);
+        if (auto built = BuildMaterialTextureTable(
+                registry, access, base.View(), parameterTextures.View(), storage.parameters, table);
+            !built) {
+            error = built.Error();
+            return;
+        }
+
+        if (!storage.textureAssets.TryResize(table.Size())) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
+        for (usize index = 0; index < table.Size(); ++index) {
+            auto asset = AssetIdOf(registry, access, table[index]);
+            if (!asset) {
+                error = asset.Error();
+                return;
+            }
+
+            storage.textureAssets[index] = asset.Value();
+        }
+
+        desc.parameters = storage.parameters.View();
+        desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
+        desc.parameterCollectionCount = static_cast<uint32>(collections.Size());
+    });
+    if (!opened) {
+        error = opened.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        storage.textureAssets.Clear();
+        Fail(material, entry, error);
+        return;
+    }
+
+    // 텍스처 사용자를 잡는다(실패한 칸은 null로 둔다 — 그 텍스처 없이 그린다).
+    for (AssetId& texture : storage.textureAssets) {
+        if (texture.IsNull()) {
+            continue;
+        }
+
+        if (auto acquired = textures_.Acquire(texture); !acquired) {
+            Log::Warning(LogMaterialRenderCache,
+                         "Material {Asset} texture {Texture} could not be requested: {Error}",
+                         material, texture, ErrorCodeName(acquired.Error()));
+            texture = AssetId{};
+        }
+    }
+
+    entry.info.state = MaterialRenderState::WaitingTextures;
+}
+
+bool MaterialRenderCache::TexturesSettled(Entry& entry) noexcept {
+    Storage& storage = *entry.storage;
+    if (!storage.textures.TryResize(storage.textureAssets.Size())) {
+        return false;
+    }
+
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        const AssetId texture = storage.textureAssets[index];
+        storage.textures[index] = render::RenderTextureRef{};
+        if (texture.IsNull()) {
+            continue;
+        }
+
+        TextureRenderInfo info;
+        if (!textures_.Find(texture, info)) {
+            continue;
+        }
+
+        if (info.state == TextureRenderState::Loading) {
+            return false;
+        }
+
+        // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
+        // null이다.
+        storage.textures[index] = render::RenderTextureRef{info.handle.slot};
+    }
+
+    storage.desc.textures = storage.textures.View();
+    return true;
+}
+
+void MaterialRenderCache::Fail(AssetId material, Entry& entry, ErrorCode error) noexcept {
+    entry.info.state = MaterialRenderState::Failed;
+    entry.info.error = error;
+    entry.info.desc = nullptr;
+    Log::Warning(LogMaterialRenderCache,
+                 "Material {Asset} could not be prepared for rendering: {Error}; the engine "
+                 "default material is drawn instead",
+                 material, ErrorCodeName(error));
+}
+
+void MaterialRenderCache::ReleaseTextures(Entry& entry) noexcept {
+    if (!entry.storage) {
+        return;
+    }
+
+    for (const AssetId texture : entry.storage->textureAssets) {
+        if (!texture.IsNull()) {
+            (void)textures_.Release(texture);
+        }
+    }
+
+    entry.storage->textureAssets.Clear();
+}
+
+bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {
+    const Entry* entry = entries_.Find(material);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    out = entry->info;
+    return true;
+}
+
+void MaterialRenderCache::Shutdown() noexcept {
+    if (shutDown_) {
+        return;
+    }
+
+    shutDown_ = true;
+    entries_.ForEach([this](const AssetId&, Entry& entry) noexcept { ReleaseTextures(entry); });
+    entries_.Clear();
+}
+
+uint32 MaterialRenderCache::CountIn(MaterialRenderState state) const noexcept {
+    uint32 count = 0;
+    entries_.ForEach([state, &count](const AssetId&, const Entry& entry) noexcept {
+        count += entry.info.state == state ? 1u : 0u;
+    });
+    return count;
+}
+
+uint32 MaterialRenderCache::UsersOf(AssetId material) const noexcept {
+    const Entry* entry = entries_.Find(material);
+    return entry != nullptr ? entry->users : 0u;
+}
+
+} // namespace rocks

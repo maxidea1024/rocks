@@ -1,0 +1,183 @@
+## 4. 코드 문구: Loc
+
+### 4.1 쓰는 모습
+
+```cpp
+#include <Localization/Loc.h>
+
+menu.AddEntry(Loc("Transform.Copy", "Copy"), copyAction);
+menu.AddEntry(Loc("Transform.Paste", "Paste"), pasteAction,
+              {.toolTip = Loc("Transform.PasteTip", "Paste values from the clipboard.")});
+
+// 번역자용 정보(같은 영어가 뜻이 다를 때, 문맥·글자 수 한도가 필요할 때)
+Loc("File.Open", "Open", {.note = "Verb. Opens a file."})
+Loc("Hud.Ok", "OK", {.note = "Confirm button on the pause menu.", .maxChars = 8})
+
+// 여러 번 쓰는 문구는 파일·헤더 상수로 (Loc은 consteval이라 constexpr 상수가 된다)
+constexpr TextLiteral EmptyThemeText = Loc("ColorTheme.Empty", "No Colors Added Yet");
+
+// 인자 있는 문구 — 인자 이름은 PascalCase(Sparks 라벨과 같은 표기)
+Text message = Loc("Asset.DeleteConfirm", "Delete {Count, plural, one {# asset} other {# assets}}?")
+                   .Format({{"Count", selection.Count()}});
+
+// 번역하지 않는 고정 문구, 실행 중 값
+MakePlainLabel(*shaper, Invariant("X"), fontSize);
+Text path = Text::FromValue(asset.Path().View());
+```
+
+`rocks` namespace 밖의 게임 코드는 `rocks::Loc`으로 쓰거나 함수 안에서 `using rocks::Loc;`을 쓴다(cpp의 namespace 범위 using 선언은 유니티 빌드 규칙으로 금지).
+
+### 4.2 API
+
+파일은 Localization 모듈 `Localization/Loc.h`다(Core 층 — `Core/Source/Runtime/Localization`).
+
+```cpp
+namespace rocks {
+
+// 번역자에게 주는 정보다. 실행 파일에 남지 않는다(수집 도구가 소스에서 읽는다).
+struct LocInfo {
+    const char* note = nullptr;  // 문맥 설명(영어). 쓰인 화면, 품사, 인자 값의 예
+    uint32 maxChars = 0;         // 번역문 글자 수(코드포인트) 한도, 0 = 없음
+};
+
+// 코드에 쓴 문구 하나다. Loc·Invariant만 만들 수 있다(멤버·생성자 private, Loc·Invariant가
+// friend). 그래서 실행 중 문자열로 TextLiteral을 만들 수 없고, 모든 TextLiteral은 컴파일 때
+// 검사를 거친 문자열 리터럴이다(Core LogCategory의 consteval 생성자와 같은 방식).
+class TextLiteral {
+public:
+    constexpr StringView Key() const noexcept;     // Invariant이면 빈 값
+    constexpr StringView Source() const noexcept;
+    constexpr bool IsInvariant() const noexcept;
+
+    // 인자를 넣은 Text다. 인자 이름 집합은 원문의 인자 이름 집합과 같아야 한다(4.6절).
+    Text Format(std::initializer_list<TextArgument> arguments) const noexcept;
+
+private:
+    ...
+};
+
+template <usize KeyBytes, usize SourceBytes>
+consteval TextLiteral Loc(const char (&key)[KeyBytes], const char (&source)[SourceBytes],
+                          LocInfo info = {});
+
+template <usize SourceBytes>
+consteval TextLiteral Invariant(const char (&source)[SourceBytes]);
+
+}
+```
+
+- `LocInfo`는 `Loc`이 검사만 하고 `TextLiteral`에 담지 않는다. 필드는 지정 초기화(`{.note = "...", .maxChars = N}`)로만 쓰고 값은 리터럴이다(수집 도구가 읽을 수 있게).
+- `Loc`·`Invariant`는 매크로가 아닌 함수라 `rocks` namespace 규칙을 따른다. 다른 헤더의 이름과 부딪치지 않고 유니티 묶음 사이로 새지 않는다(LR3). 접두어 `ROCKS_`도 필요 없다.
+- `std::initializer_list`는 중괄호 목록 허용 규칙에 따라 `<initializer_list>`를 직접 include한다.
+- `Text::FromValue(StringView)`는 실행 중 값(사용자 입력, 경로, 숫자 문자열)을 번역하지 않는 Text로 만든다. 지금 `Text::Invariant(Allocator&, StringView)`의 새 이름이다(4.7절 — 자유 함수 `Invariant`와 이름이 겹쳐 lexer가 구분하지 못하고, `Text` 클래스 안에서 자유 함수를 가리는 문제를 없앤다). 문자열 리터럴이나 파일 안 문자열 상수(`constexpr StringView X = "..."`)를 넘기면 정책 검사 오류다(고정 문구는 `Loc` 또는 `Invariant`로 — 3.5절 LP3).
+
+### 4.3 키와 정체성
+
+- **키 문법**: `Segment ('.' Segment)*`, `Segment = [A-Za-z0-9_]+`. 길이는 `MaxTextKeyBytes`(128) 이하. 대소문자를 가린다. 첫 segment는 영역(`Transform`, `ColorTheme`, `Shell`, `Hud`), 나머지는 PascalCase를 권한다.
+- **키는 하나의 이름 공간이다.** 파일·모듈 namespace가 없다. 같은 키를 여러 곳에서 같은 원문으로 쓰면 같은 문구다. 원문·메모·글자 수 한도가 다르거나, 대소문자만 다른 키가 있으면 `text-check`가 모든 자리를 함께 오류로 보고한다(7.4절).
+- **출처별 규칙**: 엔진 모듈의 키는 접두 없이 쓴다. 엔진 플러그인·프로젝트 플러그인의 키는 첫 segment가 플러그인 이름이어야 한다(`MyPlugin.Panel.Title`). 프로젝트 모듈은 엔진이 쓴 키를 다른 원문으로 쓸 수 없다. 이 규칙은 `text-check`가 모듈 소유(빌드 그래프)로 검사한다. 한 언어 안에서 엔진·프로젝트·플러그인 catalog를 합칠 때(출처 병합 — 8.2절) 같은 TextId가 다른 원문으로 두 출처에서 오면 두 출처를 적은 오류로 `SetCulture`가 실패한다.
+- **키는 필수**다(LD2). 원문을 고쳐도 키가 그대로이므로 번역이 남고 낡음 표시만 붙는다(LR5).
+- **TextId** = `DeriveGuid("Rocks.Text.CodeKey.v2", [key])`. 원문은 넣지 않는다. 지금 `CodeTextId`(v1 — namespace와 key)를 대체한다.
+- **sourceRevision** = `DeriveGuid("Rocks.Text.CodeSource.v1", [source]).high`, 0이면 1. 지금 `CodeTextSourceRevision`과 같다.
+- id·revision은 리터럴이 처음 Text가 될 때 한 번 계산한다(4.4절 intern). 컴파일 때 계산(constexpr BLAKE3)은 모든 `Loc`의 컴파일 시간을 늘리므로 하지 않는다.
+
+### 4.4 TextLiteral에서 Text로
+
+- `TextLiteral` → `Text`는 암묵 변환이다. 그래서 `AddEntry(Loc(...), ...)`가 바로 된다.
+- 변환은 C++ 리터럴을 **intern 표**에 넣는다: (key, source)의 빠른 해시로 찾고, 없으면 key·source를 문구 allocator(4.8절)에 복사한 Localized 노드(Invariant 리터럴은 Invariant 노드)를 만들어 넣는다. 노드에는 id·revision을 미리 채운다. 같은 리터럴의 두 번째 변환부터는 찾기만 한다.
+- intern은 C++ `Loc`·`Invariant` 변환에만 쓴다. 에셋·네트워크·스크립트에서 온 문구는 intern하지 않는 보통 노드(참조 계수)다(4.9·6.3절). 그래서 노드 수의 상한은 실행 파일에 든 리터럴 수이고, 신뢰할 수 없는 데이터가 표를 키울 수 없다.
+- intern 노드는 프로세스 끝까지 산다(해제하지 않음). 그래서 Text가 모듈 이미지의 문자열을 가리키지 않는다. C++ 모듈을 실행 중 내리거나(ModuleLoader ML6) Sparks 모듈을 다시 읽어도 이미 만든 Text는 그대로 유효하다. 노드 수는 서로 다른 리터럴 수가 상한이다.
+- intern 표는 읽기에 잠금 없는 해시 표(쓰기만 잠금)다. 빠른 길로 리터럴 주소(key·source 포인터)를 먼저 찾고, 없을 때만 내용 해시로 찾는다. 모듈을 내릴 때 ModuleLoader가 그 이미지 주소 범위를 알려 주면 그 범위의 주소 항목을 지운다(노드는 남는다). 그래서 같은 주소에 다른 모듈이 올라와도 잘못된 노드를 돌려주지 않는다.
+- HUD처럼 매 프레임 `Loc(...).Format(...)`을 부르는 코드가 있으므로, LZ1 완료 조건에 변환·`Format` 비용 측정(호출당 시간, 할당 수)을 넣는다.
+- `Text`는 지금처럼 포인터 하나다. 새 형태를 더하지 않는다(코드 문구는 Localized 노드, `Invariant`는 Invariant 노드).
+- 노드는 두 표지를 가진다. **코드 문구** 표지(C++ `Loc`·Sparks `Loc`·CodeLiteral에서 온 것 — 4.9·6.4절이 쓴다)와 **패턴** 표지(5.2절 — 해석 때 서식 문법으로 읽을지).
+- 변환 중 할당 실패는 Fatal이다(`"Out of memory while interning a text literal"`). 변환은 암묵이라 실패를 돌려줄 자리가 없고, 문구 allocator의 할당 실패는 프로세스가 더 진행할 수 없는 상태이기 때문이다(4.8절).
+
+### 4.5 컴파일 때 검사
+
+`Loc`·`Invariant`가 `consteval`이므로 아래는 모두 컴파일 오류다. 오류 위치는 호출 자리다. 실패 이유는 영어 이름의 비-constexpr 함수를 부르는 방식으로 컴파일러 메시지에 드러내고, 위치를 인자로 넘긴다(예: `TextSourceHasUnclosedBrace(17)` — 원문의 17번째 byte).
+
+| 검사 | 한도·규칙 |
+|---|---|
+| 키 문법·길이 | 4.3절, `MaxTextKeyBytes` 128 |
+| 원문 비어 있음 | 거부 |
+| 원문 UTF-8 | 유효해야 함, NUL 없음 |
+| 원문 길이 | `MaxTextSourceBytes` 4096 |
+| 원문 서식 문법 | 5.2절 문법(인자가 없어도 검사 — 5.2절 "모든 문구는 패턴"), 중첩 깊이 `MaxTextFormatDepth` 8 |
+| 메모 | 유효 UTF-8, `MaxTextNoteBytes` 512 |
+| 글자 수 한도 | `maxChars`가 0이 아니면 원문 글자 수(코드포인트, 서식 문법 제외) 이하, `MaxTextMaxChars` 4096 이하 |
+| `Invariant` 원문 | 유효 UTF-8만. 서식 문법 검사 없음(글자 그대로 — 5.2절) |
+| 변수·조립한 문자열 | 인자 타입이 문자 배열 참조이고 `consteval`이라 상수가 아니면 거부 |
+
+- 서식 문법 파서는 constexpr 구현 하나를 consteval 검사·실행 중 해석·`LocalizationTools`·SparksCompiler가 같이 쓴다(파서가 갈라지지 않게, golden 말뭉치 공유).
+- constexpr 문자 배열 변수(`Loc(kKey, kSource)`)는 컴파일은 되지만 수집 도구가 읽지 못한다. 수집 도구가 리터럴이 아닌 인자를 파일·행과 함께 오류로 보고한다(7.3절). 정책은 "`Loc`의 인자는 문자열 리터럴을 직접 쓴다"이다.
+- 컴파일 시간: LZ1 완료 조건에 측정을 넣는다(`Loc` 1만 개 TU의 컴파일 시간, clang `-fconstexpr-steps`·MSVC `/constexpr:steps` 기본값 안에서 최대 길이 원문이 통과하는지). 빌드 시간은 최우선 과제이므로 측정값이 크면 파서를 먼저 줄인다.
+
+### 4.6 인자
+
+```cpp
+// 인자 값 하나다. Text·TextLiteral·정수·실수를 받는다.
+class TextArgumentValue {
+public:
+    TextArgumentValue(const Text& value) noexcept;
+    TextArgumentValue(TextLiteral value) noexcept;
+    template <typename Integer>
+        requires(std::is_integral_v<Integer> && !std::is_same_v<Integer, bool> && !IsCharType<Integer>)
+    TextArgumentValue(Integer value) noexcept;   // int64 또는 uint64로 보관
+    template <typename Real>
+        requires std::is_floating_point_v<Real>
+    TextArgumentValue(Real value) noexcept;      // double로 보관
+};
+
+struct TextArgument {
+    StringView name;            // 원문의 {Name}
+    TextArgumentValue value;
+};
+```
+
+- 정수·실수 생성자는 제약 template이다. `usize`가 `unsigned long`인 플랫폼(Mac·Android·Linux)에서도 모호하지 않고, `bool`·`char` 계열은 받지 않는다(실수로 숫자가 되지 않게).
+- 값은 `Format`이 이력 노드로 복사하므로 호출 뒤 수명이 필요 없다.
+- 숫자를 문자열로 바꿔 넘기지 않는다. 숫자 그대로 넘겨야 언어를 바꿀 때 복수형과 숫자 표기가 다시 계산된다(LR6·LR7).
+- **이름 검사**: `Format` 때 원문의 인자 이름 집합과 비교한다. 모자라거나 남으면 잘못이다. 형식 검사(원문이 숫자를 요구하는 `plural`·`selectordinal`·`number` 자리에 Text)도 같다.
+- **처리는 패턴의 출처로 나눈다.** 패턴이 코드 문구(C++ `Loc`)면 코드 버그라 계약 위반이다: 개발 빌드는 Fatal(`"Text format arguments do not match the source of <key>: missing Count"`), 출시 빌드는 Error와 원문 패턴 그대로의 Text. 패턴이 데이터(에셋 문구)면 디자이너의 데이터 편집이 에디터를 죽이지 않도록 언제나 Error와 원문 패턴 그대로의 Text다(화면에 `{Name}`이 보여 문제가 숨지 않는다). Sparks는 컴파일 때 대조하므로 실행 중에는 생기지 않는다.
+- `IsCharType`은 Localization 안에 둔다(`char`·`wchar_t`·`char8_t`·`char16_t`·`char32_t` — Base에 없음).
+- 번역문은 원문 이름의 부분집합만 쓸 수 있다. 이는 들어오는 문(7.9절)이 막는다.
+- 지금 `Text::Format`의 "쓰지 않는 인자 허용" 규칙은 원문 기준으로 거부로 바꾼다.
+
+### 4.7 지금 코드에서 바뀌는 것
+
+| 지금 | 바뀐 뒤 | 단계 |
+|---|---|---|
+| `LocalizedTextDesc{namespace, key, source}`, `CodeTextId(ns, key)` | `TextLiteral`, `Loc(key, source)`, TextId v2 | LZ1 |
+| `MakeLocalizedText`, `ResolveLocalizedText`, `CheckLocalizedTextTable`, `IsValidLocalizedTextTable` | 삭제(하위호환 없음). 해석은 Element가 한다(9.2절). 셸이 쓰는 동안은 LZ2까지 남긴다 — LZ1 동안은 allocator 인자만 뺀 시그니처(`MakeLocalizedText(desc) -> Text`, `ResolveLocalizedText(desc, const TextContextSnapshot&) -> Result<String>`)이고 TextId는 CodeKey v1 그대로 | LZ2 |
+| `EditorFramework/Private/Text/ShellTexts.h`·`.cpp`, `enum class ShellText` | 삭제, 쓰는 자리에서 `Loc` | LZ2 |
+| `Text::Invariant(Allocator&, StringView)` | `Text::FromValue(StringView)`(이름 변경·allocator 삭제). 지금 약 170곳 | LZ1 |
+| `Text::Localized(Allocator&, ...)`·`Text::Integer(Allocator&, ...)`·`Text::Format(Allocator&, ...)`·`ResolveText(Allocator&, ...)`·`CatalogSnapshot::Create(Allocator&, ...)` | allocator 인자 삭제(4.8절) | LZ1 |
+| `Text::DeepClone(Allocator&)` | 삭제. 쓰는 곳은 `Clone`으로(노드를 공유해도 문구 allocator가 프로세스 수명) | LZ1 |
+| `Text::Format`의 `{{`·`}}` 이스케이프, `{name}`만 아는 해석 | 5.2절 문법(따옴표 규칙) — 파서는 LZ1, 복수형·숫자 규칙은 LZ4 | LZ1 |
+| `TextArgument{name, const Text*}` | `TextArgument{name, TextArgumentValue}` | LZ1 |
+| `Format` 결과 `Result<Text>` | `Text`(4.6절 계약 위반 처리) | LZ1 |
+
+allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을 시작할 때 저장소 전체를 grep해 쓰는 곳 전수 목록(모듈·파일·행)을 단계 기록에 남기고 모두 바꾼다. 지금 확인된 곳: UiFramework(EditableTextBox·EditableTextPresentation·MarkdownView·RichText), UiWidget(WidgetToolTip·WidgetAccessibility·TextLabelWidget), Config(ConsoleSettings), Progress, SplashScreen, Engine, ShaderCompiler, ObjectRuntime·ObjectSerialization(Text 값 쓰기의 `valueAllocator`), Programs(UiDemo·Sandbox), Extras(UnrealExport), 각 모듈의 시험.
+
+### 4.8 문구 allocator
+
+- **Localization의 공개 API는 allocator를 받지 않는다**(사용자 결정, LD15). `Loc`·`Invariant`는 할당이 없고, intern·`Format`·`FromValue`·catalog 생성·해석 결과는 Localization이 가진 **문구 allocator**를 쓴다.
+- 문구 allocator는 Localization 모듈이 프로세스 수명으로 갖는 thread-safe allocator다. 정적 소멸 순서 문제를 피하려고 해제하지 않는 정적 저장소에 둔다. 그래서 `Text` 이력의 "allocator는 마지막 노드 반환까지 살아야 한다" 규칙이 쓰는 사람에게서 사라진다.
+- 바탕 allocator는 여러 스레드가 동시에 `Format`해도 한 잠금에서 기다리지 않는 것을 고른다(Core의 스레드별 캐시 allocator). LZ1에서 Core에 있는 후보를 재고 고른다.
+- **할당 실패**: 문구 allocator의 할당 실패는 Fatal이다. 문구 노드는 작고 수명이 길며, 실패를 화면 문구까지 끌고 갈 자리가 없다. 그래서 `Format`·`FromValue`는 `Result` 없이 `Text`를 돌려준다.
+- **누수 확인**: 개발·시험 빌드는 종료 때 문구 allocator의 살아 있는 할당 수에서 intern 노드 수를 뺀 값을 보고하고, 0이 아니면 Error다(지금 `SystemAllocator`가 파괴 때 live 할당을 잡는 것과 같은 목적).
+- **시험의 실패 주입**: 시험 전용 헤더(`Localization/Tests/TextAllocatorOverride.h`)의 `ScopedTextAllocatorOverride`가 그 범위 동안 **그 스레드의** 문구 allocator를 바꾼다(thread-local). 다른 스레드의 Text 생성에는 영향이 없다. 범위가 끝날 때 바꾼 allocator의 live 할당이 0인지 단언한다. 실패 주입 시험은 Fatal 대신 시험용 실패 경로(override가 켠 "실패를 돌려줌" 모드)로 결과를 확인한다. 이 헤더는 시험 모듈만 include할 수 있다(정책 검사).
+- 해석 결과 `String`도 문구 allocator에 만든다. 텍스트 Element가 쥐고 있다가 다시 풀 때 바꾼다.
+- 리플렉션의 Text 값 쓰기 경로(`valueAllocator` 인자, "없으면 Unsupported" 규칙, Registry allocator 실패로 Text rollback을 보는 시험 — 리플렉션 확장 13절)는 Text에 대해서는 allocator가 필요 없어진다. LZ1에서 리플렉션 쪽과 맞춰 정리하고, rollback 시험은 override 방식으로 옮긴다.
+- 할당 통계는 Core 메모리 통계에 `Localization.Text` 이름으로 잡는다(등록 API는 LZ1에서 확인).
+
+### 4.9 영속 형태
+
+- 지금 영속 형태는 Empty 0·Invariant 1·Localized 2다(리플렉션 확장 wire Text 18).
+- **CodeLiteral 3**을 더한다: 코드 문구 표지가 있는 값은 **키**로 저장한다(진단용으로 저장 때의 원문을 함께 적는다). 코드 문구를 가리키는 참조다.
+- 읽을 때 **코드 문구 등록부**에서 키로 지금 원문·revision을 찾아 노드를 만든다(intern하지 않는 보통 노드 — 4.4절). 등록부는 원문 언어 데이터다: 쿠킹한 게임은 원문 언어 catalog(`en.textcat`에 코드 키 → 지금 원문), 개발 중에는 원문 언어 JSON5(7.1절). 그래서 코드에서 원문을 고치면 에셋에 저장된 값도 새 원문을 보인다(옛 원문이 남지 않는다).
+- 등록부에 키가 없으면(코드에서 지운 문구) Error를 남기고 저장된 원문을 보인다. `text-check`는 에셋의 CodeLiteral 키가 코드에 없으면 오류로 보고한다(7.4절).
+- 이유: 에셋의 Text 필드 기본값이 코드의 `Loc`이면(`Text displayName = Loc("Item.Default", "Unnamed");`) 저장한 값이 코드 문구인지 에셋 문구인지 구분해야 한다. CodeLiteral은 에셋 수집·재발급 대상이 아니다(6.4절). 코드 문구의 번역을 그대로 쓴다.
+- `IsIdentical`은 영속 형태 기준으로 비교한다: 같은 TextId·revision·원문이면 같다. intern 노드와 그것을 저장했다 읽은 노드는 같은 노드이므로 바로 같다.
+- Format·Integer 이력은 지금처럼 영속 형태가 없다(Unsupported). 네트워크로 조합 문구를 보내는 형태는 8.6절이다.

@@ -1554,15 +1554,18 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
         usize fields;
     };
 
+    // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
+    // 06-World.ko.md 6.1절 LP-W2).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         // 상속 필드 수다(Actor 9·Component 3·SceneComponent 12 — 태그 31.4절·Actor 이벤트 셋
         // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(), 3},
-        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 9},
-        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 9},
-        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 9},
-        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 9},
-        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 9},
+        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
+        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
+        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
+        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
+        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},
         {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(), 12},
     };
     for (const Expected& entry : expected) {

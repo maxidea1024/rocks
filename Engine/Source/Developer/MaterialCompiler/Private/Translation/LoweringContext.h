@@ -93,10 +93,11 @@ public:
     // 번역 대상이다. field를 읽은 항목으로 기록한다(6.9절 MS2b3 — 쿠킹 번역 키).
     const MaterialTranslationTarget& Target(MaterialTargetField field) noexcept;
 
-    // 번역 입력의 static 파라미터 값이다(6.10절 MS2c2). id·종류가 같은 값이 없으면 nullptr이다(노드
-    // 기본값을 쓴다).
-    const MaterialStaticParameterValue*
-    FindStaticParameter(Guid id, MaterialStaticParameterKind kind) const noexcept;
+    // 번역 입력의 static 파라미터 값이다(6.10절 MS2c2, 12.10절 MS7a0 — id·종류가 같고, 레이어 안
+    // 노드는 그 레이어 scope 값에만, 밖·공유 노드는 Global 값에만 맞는다). 없으면 null이다(노드
+    // 기본값을 쓴다). 오류: 속성 읽기 실패.
+    Result<const MaterialStaticParameterValue*>
+    FindStaticParameter(Guid id, MaterialStaticParameterKind kind) noexcept;
 
     // 도달 판정 모드인가다(MaterialTranslationInput::allStaticBranches — 5.4절 V12 개정 65).
     bool AllStaticBranches() const noexcept;

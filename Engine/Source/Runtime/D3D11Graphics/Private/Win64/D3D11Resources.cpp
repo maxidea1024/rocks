@@ -743,7 +743,9 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
     const DeviceShaderCode* pixel = nullptr;
     PipelineRecord record;
     record.drawConstantBytes = desc.drawConstantBytes;
-    if (!FindPipelineShaders(shaders_, desc, vertex, pixel, error)) {
+    if (!FindPipelineShaders(shaders_, desc,
+                             shader::ShaderStageLinkRuleFor(shader::ShaderBackend::D3D11), vertex,
+                             pixel, error)) {
         auto failed = Fail(error);
         (void)failed;
         return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);

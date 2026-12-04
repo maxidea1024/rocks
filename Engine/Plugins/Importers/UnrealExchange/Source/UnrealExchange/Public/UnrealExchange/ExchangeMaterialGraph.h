@@ -65,6 +65,11 @@ struct ExchangeMaterialGraphInput {
     // 정해진 모드를 돌려받는 곳이다(선택 — 임포터가 Substrate 모드면 ShadingModel 설정을 되돌린다,
     // 8.8절 8번 4). 번역이 모드를 정한 뒤 쓴다.
     bool* substrateMode = nullptr;
+    // 함수 그래프면 참이다(domain MaterialFunction, data.outputs 없음, 출력 노드·Substrate 모드
+    // 없음, 번역 못 한 노드는 구조 도달로 판정 — 8.7절 14번 UX4b1b3a 3).
+    bool function = false;
+    // 파라미터 노드에 shared 참을 쓴다(일반 용도 함수 — UX4b1b3a 3).
+    bool sharedParameters = false;
 };
 
 // 노드 경고의 detail이 노드 번호가 아닌 경우다(임포터가 만든 노드·출력 칸).

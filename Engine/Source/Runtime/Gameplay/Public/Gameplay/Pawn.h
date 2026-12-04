@@ -84,6 +84,36 @@ public:
         return true;
     }
 
+    // root Primitive의 canCharacterStepUpOn이 Owner가 아니면 그 값, 아니면 참이다(UE
+    // APawn::CanBeBaseForCharacter — Pawn.cpp:241, Docs/Design/EngineRuntime 35.2절).
+    bool CanBeBaseForCharacter(ObjectHandle pawn) const noexcept override;
+
+    // --- 조종 회전(Docs/Design/EngineRuntime 35.2절 — UE APawn bUseControllerRotation*) ---
+
+    // control rotation의 해당 성분으로 Pawn을 돌리는지다(기본 셋 다 거짓 — Character는 yaw 참).
+    bool UsesControllerRotationPitch() const noexcept {
+        return useControllerRotationPitch_;
+    }
+
+    bool UsesControllerRotationYaw() const noexcept {
+        return useControllerRotationYaw_;
+    }
+
+    bool UsesControllerRotationRoll() const noexcept {
+        return useControllerRotationRoll_;
+    }
+
+    void SetUseControllerRotation(bool pitch, bool yaw, bool roll) noexcept {
+        useControllerRotationPitch_ = pitch;
+        useControllerRotationYaw_ = yaw;
+        useControllerRotationRoll_ = roll;
+    }
+
+    // 쓰는 성분만 control rotation으로 바꿔 root를 돌린다(UE FaceRotation — Pawn.cpp, 회전만 sweep
+    // — UE SetActorRotation). PlayerController가 control rotation을 정한 뒤 부른다. 셋 다 거짓이면
+    // 아무것도 하지 않는다.
+    virtual void FaceRotation(const Rotator<double>& controlRotation, double deltaSeconds) noexcept;
+
     // 연결을 건다(Controller::OnPossess가 부른다 — UE PossessedBy): Owner = controller →
     // controller· PlayerState 연결 → OnPossessed → 바뀌었으면 OnControllerChanged.
     void PossessedBy(ObjectHandle controller, ObjectHandle playerState) noexcept;
@@ -168,6 +198,12 @@ private:
     ROCKS_NATIVE() bool inputEnabled_ = true;
     ROCKS_NATIVE() ObjectHandle playerState_;
     ROCKS_NATIVE() bool placedInWorld_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationPitch")
+    bool useControllerRotationPitch_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationYaw")
+    bool useControllerRotationYaw_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationRoll")
+    bool useControllerRotationRoll_ = false;
     // 이동 입력이다(UE ControlInputVector·LastControlInputVector — 영속하지 않음).
     ROCKS_NATIVE() Vec3d controlInputVector_;
     ROCKS_NATIVE() Vec3d lastControlInputVector_;

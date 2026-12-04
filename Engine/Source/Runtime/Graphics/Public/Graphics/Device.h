@@ -840,7 +840,8 @@ public:
     virtual Result<void> NotifyFence(GpuFencePoint point, FenceCallback callback,
                                      void* context) noexcept = 0;
 
-    // 장치 손실 상태인지다.
+    // 장치 손실 상태인지다. 스레드 안전(구현은 fence timeline의 잠금 아래 표지를 읽는다 — 렌더
+    // lane 밖 호스트가 손실을 확인한다, RenderLane::IsDeviceLost).
     virtual bool IsLost() const noexcept = 0;
 
     // --- 소유권(GX10, 스레드 안전) ---

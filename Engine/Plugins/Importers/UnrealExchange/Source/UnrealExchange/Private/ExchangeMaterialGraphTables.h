@@ -51,6 +51,9 @@ constexpr StringView NoneName = "None";
 constexpr StringView ObjectPathKey = "objectPath";
 constexpr StringView SubobjectKey = "subobject";
 constexpr StringView PositionKey = "position";
+// 일반 용도 함수의 파라미터 공유 칸이다(8.7절 14번 UX4b1b3a 3).
+constexpr StringView SharedKey = "shared";
+constexpr StringView SharedTrueJson = "{\"shared\": true}";
 // UE EMaterialShadingModel 값(접두를 뗀 이름)이다.
 
 // UMaterialExpression의 공용 칸이다(버림 — Desc·bCollapsed·bCommentBubbleVisible은 layout으로
@@ -75,11 +78,73 @@ constexpr StringView IgnoredKeys[] = {DescriptionKey,
                                       "Material",
                                       "Function"};
 
-// 이 단계(UX4b1b1)에서 번역 못 한 노드로 다루는 클래스다(카탈로그는 Implemented지만 함수·컬렉션
-// 참조가 UX4b1b3 — 8.7절 14번 1).
-constexpr StringView DeferredClasses[] = {"MaterialExpressionMaterialFunctionCall",
-                                          "MaterialExpressionCollectionParameter",
-                                          "MaterialExpressionCollectionTransform"};
+// 함수 호출·컬렉션·함수 입출력 노드다(8.7절 14번 UX4b1b3a 1·2·3).
+constexpr StringView FunctionCallClass = "MaterialExpressionMaterialFunctionCall";
+constexpr StringView CollectionParameterClass = "MaterialExpressionCollectionParameter";
+constexpr StringView CollectionTransformClass = "MaterialExpressionCollectionTransform";
+constexpr StringView FunctionInputClass = "MaterialExpressionFunctionInput";
+constexpr StringView FunctionOutputClass = "MaterialExpressionFunctionOutput";
+constexpr StringView CollectionKey = "Collection";
+constexpr StringView FunctionInputsKey = "FunctionInputs";
+constexpr StringView FunctionOutputsKey = "FunctionOutputs";
+constexpr StringView ExpressionInputIdKey = "ExpressionInputId";
+constexpr StringView ExpressionOutputIdKey = "ExpressionOutputId";
+constexpr StringView CallOutputKey = "Output";
+constexpr StringView CallOutputNameKey = "OutputName";
+
+// 다른 에셋을 가리키는 칸이다. 대상이 없으면 그 노드는 번역 못 한 노드다(UX4b1b3a 1·2).
+struct RequiredReference {
+    StringView ueClass;
+    StringView key;
+};
+
+constexpr RequiredReference RequiredReferences[] = {
+    {FunctionCallClass, "MaterialFunction"},
+    {CollectionParameterClass, CollectionKey},
+    {CollectionTransformClass, CollectionKey},
+};
+
+// 그래프 하나가 쓸 수 있는 서로 다른 컬렉션 수다(UE MaxNumParameterCollectionsPerMaterial —
+// RE/Public/ParameterCollection.h:18).
+constexpr usize MaxCollectionsPerGraph = 2;
+
+// 함수 호출 입력 이름 끝 괄호 안의 종류 약자다(UE GetInputTypeName — MaterialExpressions.cpp:15863,
+// EFunctionInputType 순서)와 같은 순서의 Rocks FunctionInputType 이름이다.
+constexpr StringView FunctionInputTypeAbbreviations[] = {
+    "S", "V2", "V3", "V4", "T2d", "TCube", "T2dArr", "TVol", "SB", "MA", "TExt", "B", "Stra"};
+constexpr StringView FunctionInputTypeNames[] = {
+    "Scalar",          "Vector2",        "Vector3",   "Vector4",    "Texture2D",
+    "TextureCube",     "Texture2DArray", "Texture3D", "StaticBool", "MaterialAttributes",
+    "TextureExternal", "Bool",           "Surface"};
+static_assert(sizeof(FunctionInputTypeAbbreviations) == sizeof(FunctionInputTypeNames),
+              "Function input type tables must have the same length");
+// 입력 이름과 약자를 가르는 앞 괄호·닫는 괄호다(UE "%s (%s)").
+constexpr StringView FunctionInputTypeOpen = " (";
+constexpr StringView FunctionInputTypeClose = ")";
+
+// 공용 접두 떼기(대문자·숫자 접두)로 풀리지 않는 enum 값 접두다(UE 값 → 접두를 뗀 이름).
+struct EnumValuePrefix {
+    StringView ueClass;
+    StringView ueKey;
+    StringView prefix;
+};
+
+constexpr EnumValuePrefix EnumValuePrefixes[] = {
+    {FunctionInputClass, "InputType", "FunctionInput_"},
+};
+
+// 접두를 뗀 뒤에도 이름이 다른 enum 값이다(UE 값 → Rocks 도구 이름).
+struct EnumValueAlias {
+    StringView ueClass;
+    StringView ueKey;
+    StringView ueValue;
+    StringView rocksValue;
+};
+
+constexpr EnumValueAlias EnumValueAliases[] = {
+    {FunctionInputClass, "InputType", "VolumeTexture", "Texture3D"},
+    {FunctionInputClass, "InputType", "Substrate", "Surface"},
+};
 
 // 속성 규칙의 종류다.
 enum class KeyRuleKind : uint8 {
@@ -93,7 +158,12 @@ enum class KeyRuleKind : uint8 {
     Ignore,
     // Substrate 프로젝트의 UE 로드가 변환한 deprecated 칸이다: 버리고, Substrate가 꺼진
     // 프로젝트에서 참이면(변환되지 않은 옛 값) UnsupportedSetting이다(8.8절 9번 3).
-    SubstrateConverted
+    SubstrateConverted,
+    // UE FGuid `{A,B,C,D}` → 그 값 그대로의 Guid(맞춤 없음 — 함수 입출력 Id, 컬렉션 ParameterId).
+    UnrealGuid,
+    // 함수 호출 FunctionInputs·FunctionOutputs → inputs·outputs(UX4b1b3a 1).
+    FunctionInputs,
+    FunctionOutputs
 };
 
 // 이름·모양이 다른 속성 하나다(ueClass가 비면 모든 클래스).
@@ -104,7 +174,17 @@ struct KeyRule {
     KeyRuleKind kind;
 };
 
+// 클래스 규칙이 공용 규칙보다 앞이다(처음 맞는 규칙을 쓴다).
 constexpr KeyRule KeyRules[] = {
+    {CollectionParameterClass, ExpressionGuidKey, {}, KeyRuleKind::Ignore},
+    {CollectionTransformClass, ExpressionGuidKey, {}, KeyRuleKind::Ignore},
+    {CollectionParameterClass, "ParameterId", "parameterId", KeyRuleKind::UnrealGuid},
+    {CollectionTransformClass, "ParameterId", "parameterId", KeyRuleKind::UnrealGuid},
+    {FunctionInputClass, "Id", "id", KeyRuleKind::UnrealGuid},
+    {FunctionOutputClass, "Id", "id", KeyRuleKind::UnrealGuid},
+    {FunctionOutputClass, "bLastPreviewed", {}, KeyRuleKind::Ignore},
+    {FunctionCallClass, FunctionInputsKey, "inputs", KeyRuleKind::FunctionInputs},
+    {FunctionCallClass, FunctionOutputsKey, "outputs", KeyRuleKind::FunctionOutputs},
     {{}, ExpressionGuidKey, "parameterId", KeyRuleKind::Guid},
     {NamedRerouteUsageClass, DeclarationKey, "declaration", KeyRuleKind::Declaration},
     {NamedRerouteUsageClass, "DeclarationGuid", {}, KeyRuleKind::Ignore},
@@ -141,7 +221,6 @@ constexpr ConstInput ConstInputs[] = {
      "FirstPersonInterpolationAlpha", 0},
     {"MaterialExpressionFresnel", "Exponent", "ExponentIn", 0},
     {"MaterialExpressionFresnel", "BaseReflectFraction", "BaseReflectFractionIn", 0},
-    {"MaterialExpressionFunctionInput", "PreviewValue", "Preview", 0},
     {"MaterialExpressionIf", "ConstB", "B", 0},
     {"MaterialExpressionInverseLinearInterpolate", "ConstA", "A", 0},
     {"MaterialExpressionInverseLinearInterpolate", "ConstB", "B", 0},

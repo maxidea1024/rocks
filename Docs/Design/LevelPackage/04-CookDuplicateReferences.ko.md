@@ -24,7 +24,14 @@
 - **배치 참조 행**: Prefab D22의 행은 인코딩이 만들고 참조 주체를 graph weak 값(`WeakObjectRef`)으로 담는다(6.11절). 쿠킹은 Strip 뒤 다시 인코딩하므로 번호가 그 인코딩에서 매겨지고, Strip이 뺀 주체의 행은 버린다. 쿠킹 시험(EditorOnly 노드 뒤의 배치 참조가 맞게 풀림)을 둔다.
 - **프리팹 배치**: 1차는 배치 기록을 그대로 둔다(Prefab D9 (a)). 배치의 `prefab` Soft 값은 `assetReferences`에 들어가 레벨과 함께 상주한다.
 - **PrimaryAsset**: 레벨은 `CookSettings`의 alwaysCook·PrimaryAsset 규칙(타입 `Level`)으로 쿠킹 대상이 된다. 다른 레벨로의 `softReferences`·`entityLevels`는 `cookSoftReferences` 규칙으로 따라간다.
-- **LP4a 구현**(2026-12-04): `LevelAssetsEditor/LevelCook.h` `LevelCookProcessor`(`RegisterLevelCookProcessor` — `LevelAsset`에 등록). 에디터 본문을 에디터 Registry의 타입·이름 pool을 쓰는 정책 없는 임시 Registry에 세 단계로 해석해 `EncodeLevelBody(Cooked)`로 다시 인코딩하고, Soft 쓰임을 쿠킹 색인으로 다시 분류해(`ClassifyLevelReferences`) Hard 대상은 쿠커 의존 열기(`CookDependencyOpener`)로 연 패키지의 객체로 `assetReferences`(import)에, Soft는 `softReferences`에 둔다. 없는 대상은 쿠킹 경고 `MissingDependency`(Required 쓰임이면 오류). `entityLevels`는 Cooked 본문에 남은 행만, 본문 bulk는 `CookChainedBulkSource`의 Sidecar 배치(sidecar 출력이 없으면 패키지 안). 쓰기는 에디터 객체 필드를 쿠킹 값과 이동으로 맞바꾸고 쓴 뒤 성공·실패 모두 되돌린다. LP4b(2026-12-04): 위 cookKey 항목의 `Level.BodyType` 태그·`WriteDerivedKey`·`LevelTypeFingerprints`. LP4c(2026-12-04): 쿠킹 쓰기의 `WorldObjectSoftReference`(4.3절). 남은 몫: EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이), sidecar 무압축 비용 측정.
+- **LP4a 구현**(2026-12-04): `LevelAssetsEditor/LevelCook.h` `LevelCookProcessor`(`RegisterLevelCookProcessor` — `LevelAsset`에 등록). 에디터 본문을 에디터 Registry의 타입·이름 pool을 쓰는 정책 없는 임시 Registry에 세 단계로 해석해 `EncodeLevelBody(Cooked)`로 다시 인코딩하고, Soft 쓰임을 쿠킹 색인으로 다시 분류해(`ClassifyLevelReferences`) Hard 대상은 쿠커 의존 열기(`CookDependencyOpener`)로 연 패키지의 객체로 `assetReferences`(import)에, Soft는 `softReferences`에 둔다. 없는 대상은 쿠킹 경고 `MissingDependency`(Required 쓰임이면 오류). `entityLevels`는 Cooked 본문에 남은 행만, 본문 bulk는 `CookChainedBulkSource`의 Sidecar 배치(sidecar 출력이 없으면 패키지 안). 쓰기는 에디터 객체 필드를 쿠킹 값과 이동으로 맞바꾸고 쓴 뒤 성공·실패 모두 되돌린다. LP4b(2026-12-04): 위 cookKey 항목의 `Level.BodyType` 태그·`WriteDerivedKey`·`LevelTypeFingerprints`. LP4c(2026-12-04): 쿠킹 쓰기의 `WorldObjectSoftReference`(4.3절). LP4d(리뷰 반영, 2026-12-04):
+  - **의존 부분집합**: 쿠킹 결과의 의존은 에디터 패키지 Dependencies(색인 항목)의 부분집합이어야 한다 — Hard 행 대상은 에디터 Hard 의존에, Soft 행 대상은 에디터 Hard·Soft 의존에 있어야 한다. 아니면(저장 뒤 대상이 새로 생기는 등 저장한 의존 표가 낡음) 쿠킹 오류 `MissingDependency`(related = 그 대상)와 "레벨을 다시 저장하라"는 오류 로그다. 까닭: 쿠커 대상 걷기·Hard 전파·cookKey는 색인의 에디터 의존만 보므로, 쿠킹이 새 의존을 더하면 그 대상이 매니페스트에 빠지거나 낡은 쿠킹 결과가 재사용된다.
+  - **hook 표 하나**: 분류는 쿠킹 문맥 `CookContext::hooks`(실행기가 에디터 패키지 집합의 hook 표로 채움 — 저장·쓰기 검사와 같은 표)를 쓴다. 없으면 `InvalidArgument`다.
+  - **되돌리기 실패**: 에디터 객체 되돌리기가 실패하면(관찰자 Registry의 참조 API 할당 실패) 오류 로그를 내고 그 오류를 쓰기 오류보다 앞세워 돌려준다(조용히 넘기지 않는다).
+  - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
+  - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
+  - LP4e(2026-12-04): sidecar 본문 Zstd(02 2.6절 본문 codec — 측정으로 확정).
+  - LP4f(2026-12-04 — LP2w 뒤): 해석과 인코딩 사이에 `StripEditorOnlyLevelObjects`(EditorOnly 클래스 Actor·Component를 소유 배열에서 순서를 지키며 뺀다 — 실패는 쿠킹 오류). 남은 몫: 쿠킹 저장 검증(LP3w 나머지가 Strip 안에 더한다 — 쿠커 코드는 바뀌지 않는다).
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 
@@ -58,6 +65,6 @@ WorldEditing 2.5절이 이 문서에 넘긴 결정이다(LP-D9). `SoftEntityId` 
 - **표**: `LevelAsset.entityLevels`는 본문에서 다른 Level을 가리키는 `SoftEntityId` 값마다 (entity, 대상 레벨) 한 행이다(entity 정렬, 같은 entity는 하나). 안의 `SoftObjectRef<LevelAsset>`이라 writer Soft 수집이 Soft 의존으로 쓰고(로드 대조와 맞다), 쿠킹은 `cookSoftReferences` 규칙으로 따라가며(UE 액터 Soft 경로가 맵 패키지를 따라가는 것과 같은 효과), 레벨을 함께 읽지는 않는다.
 - **채우기**(저장 5단계): `EncodeLevelBody`가 다른 Level 값의 entity 목록(`crossLevelEntities`)을 낸다. 저장이 entity마다 World에서 대상 Actor를 찾아(Entity ID 색인) 그 Level의 레벨 패키지 AssetId(편입이 남긴 값 — 6장)를 담는다. 대상이 상주하지 않으면 이전 `entityLevels`의 같은 entity 행을 이어 쓴다. 둘 다 없으면 행을 두지 않고 경고(대상 레벨을 모름 — 값 수)를 낸다.
 - **정체성이 아니다**: `World::Resolve`는 보지 않는다. 대상 Actor를 다른 레벨로 옮겨 표가 낡아도 풀기는 맞다 — 낡은 행은 쿠킹 폐포·편집기 "대상 레벨 열기"에만 영향이고, 대상이 상주한 채 다시 저장하면 고쳐진다. 저장은 World를 바꾸지 않는다.
-- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정).
+- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정). LP6 구현(2026-12-04): `SaveLevel`이 행마다 색인 항목 타입을 보고(아직 색인에 없는 새 레벨은 건너뛴다 — 그 레벨을 저장한 뒤의 저장에서 본다) 틀리면 오류 로그와 `TypeMismatch`(related = 그 대상)다.
 - **범위**: 데이터 에셋(에셋 Registry 객체)의 `SoftEntityId` 필드는 이 표가 없다 — 그 에셋 저장은 World를 모른다. 데이터 에셋에서 다른 레벨 Actor를 가리키는 쓰임이 생기면(게임 데이터 단계) 같은 꼴의 표를 그 에셋 저장 hook이 채운다.
 - 버린 대안: `SoftEntityId`에 힌트 칸(`level`) — bulk 본문 안이라 writer Soft 수집이 보지 못하고(`PackageWriter.cpp:1576`은 `LevelAsset` 필드만 본다), `EntityRef`와의 `Assign`·`ToRef`에서 사라져 WE-D10과 어긋난다.
