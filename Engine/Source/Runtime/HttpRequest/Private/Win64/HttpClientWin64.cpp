@@ -1,13 +1,23 @@
 #include <HttpRequest/HttpClient.h>
 
-#include "HttpCurlBackend.h"
+#include "../HttpRequestLog.h"
+#include "CurlBackend.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 
 namespace rocks::http {
 
 namespace {
+
+// 할 일이 없을 때 작업 스레드가 curl poll로 기다리는 최대 시간이다(깨우기 실패에도 이 간격으로 다시
+// 본다).
+constexpr uint32 MaxPollWaitMs = 1000;
+
+uint64 ElapsedMs(uint64 sinceNs, uint64 nowNs) noexcept {
+    return (nowNs - sinceNs) / platform::NanosecondsPerMillisecond;
+}
 
 enum class RequestState : uint8 {
     Pending,
@@ -39,12 +49,14 @@ struct RequestNode {
 };
 
 struct ClientState {
-    ClientState(Allocator& memory, HttpClientOptions settings) noexcept
-        : allocator(memory), options(settings) {
+    ClientState(Allocator& memory, HttpClientOptions settings, Delegate<void()>&& notify) noexcept
+        : allocator(memory), options(settings), onCompletion(Move(notify)) {
     }
 
     Allocator& allocator;
     HttpClientOptions options;
+    // 완료를 꺼낼 수 있게 되면 작업 스레드가 부른다(잠금 밖 — HttpClient::Initialize).
+    Delegate<void()> onCompletion;
     platform::Mutex gate;
     platform::Mutex shutdownGate;
     platform::ManualResetEvent ready;
@@ -76,19 +88,41 @@ void DestroyNode(ClientState& state, RequestNode* node) noexcept {
 
 void Finish(ClientState& state, RequestNode& node, ErrorCode error,
             bool timedOut = false) noexcept {
-    platform::LockGuard lock(state.gate);
-    if (node.cancelled || state.stopping) {
-        node.completion.error = ErrorCode::Cancelled;
-        node.completion.outcome = HttpOutcome::Cancelled;
-    } else {
-        node.completion.error = error;
-        node.completion.outcome = timedOut                   ? HttpOutcome::TimedOut
-                                  : error == ErrorCode::None ? HttpOutcome::Succeeded
-                                                             : HttpOutcome::Failed;
+    {
+        platform::LockGuard lock(state.gate);
+        if (node.cancelled || state.stopping) {
+            node.completion.error = ErrorCode::Cancelled;
+            node.completion.outcome = HttpOutcome::Cancelled;
+        } else {
+            node.completion.error = error;
+            node.completion.outcome = timedOut                   ? HttpOutcome::TimedOut
+                                      : error == ErrorCode::None ? HttpOutcome::Succeeded
+                                                                 : HttpOutcome::Failed;
+        }
+
+        node.completion.completedNs = platform::MonotonicNanoseconds();
+        node.state = RequestState::Completed;
     }
 
-    node.completion.completedNs = platform::MonotonicNanoseconds();
-    node.state = RequestState::Completed;
+    // 잠금 밖에서 알린다(알림이 TryTakeCompletion을 불러도 된다).
+    state.onCompletion.ExecuteIfBound();
+}
+
+// 백엔드가 영구히 실패했다 — 이후 Submit은 DependencyFailed다. 원인을 한 번 남긴다(URL은 넣지
+// 않는다).
+void MarkBackendFailed(ClientState& state, StringView step) noexcept {
+    Log::Error(LogHttpRequest,
+               "The HTTP transfer backend failed during {Step}; pending requests fail and new "
+               "requests are rejected",
+               step);
+    platform::LockGuard lock(state.gate);
+    state.failed = true;
+}
+
+void DeallocateState(Allocator& allocator, void* state) noexcept {
+    if (!allocator.Deallocate(state)) {
+        platform::Fatal("HTTP client allocation deallocation was refused");
+    }
 }
 
 void DestroyTransfer(RequestNode& node) noexcept {
@@ -132,7 +166,7 @@ void WorkerMain(void* context) noexcept {
         bool wasRunning = false;
         bool actionExpired = false;
         bool shouldExit = false;
-        uint32 waitMs = 1000;
+        uint32 waitMs = MaxPollWaitMs;
         {
             platform::LockGuard lock(state.gate);
             const uint64 now = platform::MonotonicNanoseconds();
@@ -146,7 +180,7 @@ void WorkerMain(void* context) noexcept {
                 }
 
                 if (node->state == RequestState::Pending || node->state == RequestState::Running) {
-                    const uint64 elapsedMs = (now - node->submittedNs) / 1'000'000;
+                    const uint64 elapsedMs = ElapsedMs(node->submittedNs, now);
                     const bool expired = elapsedMs >= state.options.timeoutMs;
                     if (node->cancelled || backendFailed || expired) {
                         if (node->state == RequestState::Running) {
@@ -224,7 +258,7 @@ void WorkerMain(void* context) noexcept {
             }
 
             const uint64 elapsedMs =
-                (platform::MonotonicNanoseconds() - action->submittedNs) / 1'000'000;
+                ElapsedMs(action->submittedNs, platform::MonotonicNanoseconds());
             if (elapsedMs >= state.options.timeoutMs) {
                 Finish(state, *action, ErrorCode::IoError, true);
                 return;
@@ -239,7 +273,7 @@ void WorkerMain(void* context) noexcept {
                 transfer->Initialize(backend, state.options.connectTimeoutMs, remainingMs);
             if (created) {
                 const uint64 afterInitMs =
-                    (platform::MonotonicNanoseconds() - action->submittedNs) / 1'000'000;
+                    ElapsedMs(action->submittedNs, platform::MonotonicNanoseconds());
                 if (afterInitMs >= state.options.timeoutMs) {
                     DestroyTransfer(*action);
                     Finish(state, *action, ErrorCode::IoError, true);
@@ -278,7 +312,7 @@ void WorkerMain(void* context) noexcept {
             const uint64 now = platform::MonotonicNanoseconds();
             for (RequestNode* node = state.requests; node != nullptr; node = node->next) {
                 if (node->state == RequestState::Running &&
-                    (now - node->submittedNs) / 1'000'000 >= state.options.timeoutMs) {
+                    ElapsedMs(node->submittedNs, now) >= state.options.timeoutMs) {
                     expiredRunning = true;
                     break;
                 }
@@ -291,8 +325,7 @@ void WorkerMain(void* context) noexcept {
 
         if (!backend.Perform()) {
             backendFailed = true;
-            platform::LockGuard lock(state.gate);
-            state.failed = true;
+            MarkBackendFailed(state, "perform");
             continue;
         }
 
@@ -323,7 +356,7 @@ void WorkerMain(void* context) noexcept {
             const bool timedOut =
                 completed->TimedOut() ||
                 (error == ErrorCode::None &&
-                 (platform::MonotonicNanoseconds() - owner->submittedNs) / 1'000'000 >=
+                 ElapsedMs(owner->submittedNs, platform::MonotonicNanoseconds()) >=
                      state.options.timeoutMs);
             owner->completion.body = completed->TakeBody();
             owner->completion.rawHeaders = completed->TakeRawHeaders();
@@ -333,8 +366,7 @@ void WorkerMain(void* context) noexcept {
 
         if (action == nullptr && !completedAny && !backend.Wait(waitMs)) {
             backendFailed = true;
-            platform::LockGuard lock(state.gate);
-            state.failed = true;
+            MarkBackendFailed(state, "wait");
         }
     }
 }
@@ -358,6 +390,7 @@ HttpClient::~HttpClient() noexcept {
     if (state == nullptr) {
         return;
     }
+
     while (state->requests != nullptr) {
         RequestNode* node = state->requests;
         state->requests = node->next;
@@ -365,12 +398,11 @@ HttpClient::~HttpClient() noexcept {
     }
 
     DestroyAt(state);
-    if (!allocator_.Deallocate(state)) {
-        platform::Fatal("HTTP client allocation deallocation was refused");
-    }
+    DeallocateState(allocator_, state);
 }
 
-Result<void> HttpClient::Initialize(HttpClientOptions options) noexcept {
+Result<void> HttpClient::Initialize(HttpClientOptions options,
+                                    Delegate<void()> onCompletion) noexcept {
     if (state_ != nullptr || !ValidOptions(options)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -380,11 +412,13 @@ Result<void> HttpClient::Initialize(HttpClientOptions options) noexcept {
         return Result<void>::Failure(memory.Error());
     }
 
-    auto* state = InitializeAt<ClientState>(memory.Value(), allocator_, options);
+    auto* state =
+        InitializeAt<ClientState>(memory.Value(), allocator_, options, Move(onCompletion));
     if (state->worker.Start(&WorkerMain, state, {.name = "HttpRequest"}) !=
         platform::ThreadStatus::Success) {
         DestroyAt(state);
-        (void)allocator_.Deallocate(state);
+        DeallocateState(allocator_, state);
+        Log::Error(LogHttpRequest, "The HTTP worker thread could not start");
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -400,7 +434,8 @@ Result<void> HttpClient::Initialize(HttpClientOptions options) noexcept {
         }
 
         DestroyAt(state);
-        (void)allocator_.Deallocate(state);
+        DeallocateState(allocator_, state);
+        Log::Error(LogHttpRequest, "Waiting for the HTTP worker thread to start failed");
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -411,7 +446,9 @@ Result<void> HttpClient::Initialize(HttpClientOptions options) noexcept {
         }
 
         DestroyAt(state);
-        (void)allocator_.Deallocate(state);
+        DeallocateState(allocator_, state);
+        Log::Error(LogHttpRequest, "The HTTP transfer backend could not start ({Error})",
+                   ErrorCodeName(error));
         return Result<void>::Failure(error);
     }
 

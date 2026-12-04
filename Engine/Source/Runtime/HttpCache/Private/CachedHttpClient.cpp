@@ -1,20 +1,37 @@
 #include <HttpCache/CachedHttpClient.h>
 
+#include "HttpCacheLog.h"
+
 #include <Base/Checked.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
 #include <Core/Text/Uri.h>
 #include <Core/Time/DateTime.h>
 #include <HttpCache/HttpCachePolicy.h>
 #include <HttpCache/HttpDiskCache.h>
+#include <HttpRequest/HttpSyntax.h>
+#include <Platform/Atomics.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <Task/WorkerScheduler.h>
 
 namespace rocks::http::detail {
 
 namespace {
 
+// 디스크 키의 형식 표지다(키 형식을 바꾸면 이 표지도 바꾼다 — 옛 키와 섞이지 않는다).
+constexpr StringView KeyFormatPrefix = "rocks-http-v1\n";
+// 키에 들어가는 협상 헤더(Accept·Accept-Language) 값의 상한과 허용 byte(보이는 ASCII)다.
+constexpr usize MaxNegotiationValueBytes = 4096;
+constexpr uint8 LastPrintableAscii = 0x7e;
+// 키에 넣지 않고 받는 요청 헤더다(응답 표현을 바꾸지 않는다 —
+// Docs/Design/Networking/HttpCache.ko.md 식별과 범위). 그 밖의 헤더(인증·쿠키·부분
+// 요청·조건부·사용자 정의 헤더)가 하나라도 있으면 캐시를 거치지 않고 원래 요청 그대로 보낸다 —
+// 서버가 Vary 없이 그 헤더로 응답을 바꿔도 다른 표현을 섞지 않게 허용 목록으로 둔다.
+constexpr StringView UnkeyedHeaders[] = {"User-Agent"};
+
 uint64 MonotonicMs() noexcept {
-    return platform::MonotonicNanoseconds() / 1'000'000;
+    return platform::MonotonicMilliseconds();
 }
 
 bool UtcMs(uint64& result) noexcept {
@@ -75,17 +92,23 @@ struct CachedRequest {
     Optional<HttpRequest> original;
     CachedHttpCompletion result;
     WorkerTaskHandle task;
+    // IO 작업 본문이 끝났다(본문 끝에서 세우고 알린다 — 소유 스레드는 이것을 보면 task.Wait로
+    // terminal을 확정한다. 알림이 terminal보다 먼저 와도 대기를 놓치지 않게).
+    platform::Atomic<bool> ioDone{false};
 };
 
 } // namespace
 
 struct CachedHttpState {
-    CachedHttpState(Allocator& allocator, WorkerScheduler& scheduler,
-                    HttpClientOptions config) noexcept
-        : transport(allocator), disk(allocator), workers(scheduler), options(config),
-          jobs(allocator) {
+    CachedHttpState(Allocator& allocator, WorkerScheduler& scheduler, HttpClientOptions config,
+                    Delegate<void()>&& notify) noexcept
+        : onProgress(Move(notify)), transport(allocator), disk(allocator), workers(scheduler),
+          options(config), jobs(allocator) {
     }
 
+    // 소유 스레드가 Pump할 일이 생기면 부른다(전송 완료·IO 작업 끝 — 작업 스레드에서).
+    // transport보다 먼저 선언해 transport의 작업 스레드보다 오래 산다.
+    Delegate<void()> onProgress;
     HttpClient transport;
     HttpDiskCache disk;
     WorkerScheduler& workers;
@@ -100,6 +123,7 @@ struct CachedHttpState {
     ErrorCode clearError = ErrorCode::None;
     uint64 clearQueuedMs = 0;
     WorkerTaskHandle clearTask;
+    platform::Atomic<bool> clearDone{false};
 };
 
 namespace {
@@ -112,6 +136,26 @@ void FinishClear(CachedHttpState& state, ErrorCode error) noexcept {
     state.clear = ClearState::Finished;
     state.clearError = error;
     state.persistent = error == ErrorCode::None && state.diskConfigured;
+    if (error != ErrorCode::None && state.diskConfigured) {
+        // 남은 레코드를 이 세션에서 다시 쓰지 않는다(다음 삭제에서 재시도).
+        Log::Warning(LogHttpCache,
+                     "Clearing the HTTP cache failed ({Error}); the disk cache stays off for this "
+                     "session",
+                     ErrorCodeName(error));
+    }
+}
+
+// task 본문이 끝났다고 알렸으면 terminal을 확정한다(본문 끝 → terminal 사이는 짧다 — 막히는 대기로
+// 기다린다). 대기 실패는 계약 위반이다.
+void SettleFinishedTask(const WorkerTaskHandle& task, const platform::Atomic<bool>& done) noexcept {
+    if (!done.Load<platform::MemoryOrder::Acquire>()) {
+        return;
+    }
+
+    auto waited = task.Wait();
+    if (!waited || waited.Value() != platform::WaitResult::Signaled) {
+        platform::Fatal("An HTTP cache task could not be awaited after it finished");
+    }
 }
 
 void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcept {
@@ -140,15 +184,17 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
             return;
         }
 
+        state.clearDone.Store<platform::MemoryOrder::Relaxed>(false);
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
-            state.jobs.GetAllocator(), [&disk = state.disk](WorkerTaskContext& context) noexcept {
-                if (context.IsCancellationRequested()) {
-                    return;
+            state.jobs.GetAllocator(), [&state](WorkerTaskContext& context) noexcept {
+                if (!context.IsCancellationRequested()) {
+                    if (auto cleared = state.disk.Clear(); !cleared) {
+                        context.Fail(cleared.Error());
+                    }
                 }
 
-                if (auto cleared = disk.Clear(); !cleared) {
-                    context.Fail(cleared.Error());
-                }
+                state.clearDone.Store<platform::MemoryOrder::Release>(true);
+                state.onProgress.ExecuteIfBound();
             });
         if (!body) {
             FinishClear(state, body.Error());
@@ -179,6 +225,7 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
         }
     }
 
+    SettleFinishedTask(state.clearTask, state.clearDone);
     auto status = state.clearTask.Status();
     if (!status) {
         // 유효한 핸들은 외부 스케줄러 종료 후에도 terminal을 조회할 수 있다.
@@ -197,7 +244,7 @@ void PumpClear(CachedHttpState& state, bool requestsPending, uint64 now) noexcep
 }
 
 bool Eligible(const HttpRequest& request) noexcept {
-    if (request.Method() != "GET" || !request.Body().IsEmpty() || request.Headers().Count() > 2) {
+    if (request.Method() != "GET" || !request.Body().IsEmpty()) {
         return false;
     }
 
@@ -211,14 +258,26 @@ bool Eligible(const HttpRequest& request) noexcept {
     bool language = false;
     for (usize i = 0; i < request.Headers().Count(); ++i) {
         const auto& field = *request.Headers().At(i);
+        bool unkeyed = false;
+        for (StringView name : UnkeyedHeaders) {
+            unkeyed |= EqualsIgnoringAsciiCase(field.name.View(), name);
+        }
+
+        if (unkeyed) {
+            continue;
+        }
+
         const bool isAccept = EqualsIgnoringAsciiCase(field.name.View(), "Accept");
-        if ((!isAccept && !EqualsIgnoringAsciiCase(field.name.View(), "Accept-Language")) ||
-            field.value.Size() > 4096) {
+        if (!isAccept && !EqualsIgnoringAsciiCase(field.name.View(), "Accept-Language")) {
+            return false;
+        }
+
+        if (field.value.Size() > MaxNegotiationValueBytes) {
             return false;
         }
 
         for (uint8 byte : field.value) {
-            if (byte > 0x7e) {
+            if (byte > LastPrintableAscii) {
                 return false;
             }
         }
@@ -237,7 +296,7 @@ bool Eligible(const HttpRequest& request) noexcept {
 // URL 및 헤더 값은 CR/LF를 포함할 수 없다. 필드가 있는 경우에만 이름을 기록하므로
 // 없음과 빈 값도 서로 다른 키다. 경로에는 저장소가 만든 해시만 사용된다.
 Result<void> MakeKey(const HttpRequest& request, String& key) noexcept {
-    auto result = key.TryAssign("rocks-http-v1\n");
+    auto result = key.TryAssign(KeyFormatPrefix);
     if (result) {
         result = key.TryAppend(request.Url());
     }
@@ -294,7 +353,7 @@ void DeliverRecord(CachedRequest& job, HttpCacheRecord& record, HttpCacheSource 
     response.id = job.id;
     response.outcome = HttpOutcome::Succeeded;
     response.error = ErrorCode::None;
-    response.statusCode = 200;
+    response.statusCode = HttpStatusOk;
     job.usableMs = MonotonicMs();
     if (source == HttpCacheSource::DiskCache) {
         response.completedNs = platform::MonotonicNanoseconds();
@@ -307,7 +366,12 @@ void DeliverRecord(CachedRequest& job, HttpCacheRecord& record, HttpCacheSource 
 void ReadStored(CachedHttpState& state, CachedRequest& job) noexcept {
     auto stored = state.disk.Read(job.key.View());
     if (!stored) {
-        if (stored.Error() != ErrorCode::NotFound) {
+        // 손상·지금 한도를 넘는 레코드는 miss로 받고 다음 쓰기가 교체한다(WriteIfAbsent).
+        if (stored.Error() == ErrorCode::CorruptData ||
+            stored.Error() == ErrorCode::CapacityExceeded) {
+            Log::Warning(LogHttpCache, "A cached record is unusable ({Error}) and will be replaced",
+                         ErrorCodeName(stored.Error()));
+        } else if (stored.Error() != ErrorCode::NotFound) {
             job.result.cacheError = stored.Error();
         }
 
@@ -323,7 +387,15 @@ void ReadStored(CachedHttpState& state, CachedRequest& job) noexcept {
 
     auto policy = InspectCacheResponse(record.headers.View(), record.storedUtcMs, 0);
     if (!policy.storable) {
-        (void)state.disk.Remove(job.key.View(), &record.revision);
+        if (auto removed = state.disk.Remove(job.key.View(), &record.revision);
+            !removed && removed.Error() != ErrorCode::StaleHandle &&
+            removed.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogHttpCache,
+                         "A no longer storable cache record could not be removed ({Error})",
+                         ErrorCodeName(removed.Error()));
+            job.result.cacheError = removed.Error();
+        }
+
         job.revision.Reset();
         return;
     }
@@ -363,7 +435,7 @@ void ProcessResponse(CachedHttpState& state, CachedRequest& job) noexcept {
     auto& result = job.result;
     auto& response = result.response;
     job.ioResult = IoResult::Deliver;
-    if (job.conditional && response.statusCode == 304) {
+    if (job.conditional && response.statusCode == HttpStatusNotModified) {
         // 이전 본문은 요청 중 비워 두었다. 다시 읽어서 동일 revision과 validator를 모두 확인한다.
         auto stored = state.disk.Read(job.key.View());
         if (!stored || !job.revision || stored.Value().revision != *job.revision ||
@@ -379,9 +451,9 @@ void ProcessResponse(CachedHttpState& state, CachedRequest& job) noexcept {
         DeliverRecord(job, stored.Value(), HttpCacheSource::Revalidated);
     }
 
-    if (response.statusCode != 200 || !job.validClock) {
-        if (response.statusCode == 200 || response.statusCode == 404 ||
-            response.statusCode == 410) {
+    if (response.statusCode != HttpStatusOk || !job.validClock) {
+        if (response.statusCode == HttpStatusOk || response.statusCode == HttpStatusNotFound ||
+            response.statusCode == HttpStatusGone) {
             RemoveObserved(state, job);
         }
 
@@ -423,11 +495,15 @@ using IoFunction = void (*)(CachedHttpState&, CachedRequest&) noexcept;
 Result<void> QueueIo(CachedHttpState& state, CachedRequest& job, IoFunction function) noexcept {
     // 작업의 상태는 소유 스레드가 terminal을 확인한 뒤에 읽는다. Shutdown은 모든 작업을
     // 회수한 뒤 상태를 해제한다. 따라서 worker가 본문/헤더/경로를 복제할 필요가 없다.
+    job.ioDone.Store<platform::MemoryOrder::Relaxed>(false);
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
         state.jobs.GetAllocator(), [&state, &job, function](WorkerTaskContext& context) noexcept {
             if (!context.IsCancellationRequested()) {
                 function(state, job);
             }
+
+            job.ioDone.Store<platform::MemoryOrder::Release>(true);
+            state.onProgress.ExecuteIfBound();
         });
     if (!body) {
         return Result<void>::Failure(body.Error());
@@ -476,7 +552,15 @@ Result<uint64> Send(CachedHttpState& state, CachedRequest& job) noexcept {
             job.conditional = true;
             return submitted;
         }
+
+        prepared = Result<void>::Failure(submitted.Error());
     }
+
+    // 재검증 요청을 만들거나 보내지 못했다 — 원래 요청으로 본문을 새로 받는다(재검증 없이).
+    Log::Warning(LogHttpCache,
+                 "A cache revalidation request could not be sent ({Error}); fetching the full "
+                 "response instead",
+                 ErrorCodeName(prepared.Error()));
 
     auto submitted = state.transport.Submit(Move(original));
     if (submitted) {
@@ -505,6 +589,13 @@ void SkipIo(CachedHttpState& state, CachedRequest& job, ErrorCode error) noexcep
     job.result.cacheError = error;
     // 영속 저장소를 더 이상 안전하게 조회·정리할 수 없다. 이 세션은 이후 네트워크만 쓴다.
     if (job.persistent) {
+        if (state.persistent && error != ErrorCode::Cancelled) {
+            Log::Warning(LogHttpCache,
+                         "A cache task could not run ({Error}); the disk cache is off for the "
+                         "rest of this session",
+                         ErrorCodeName(error));
+        }
+
         state.persistent = false;
         job.persistent = false;
     }
@@ -512,7 +603,7 @@ void SkipIo(CachedHttpState& state, CachedRequest& job, ErrorCode error) noexcep
     if (job.cancelled) {
         Fail(job, ErrorCode::Cancelled);
     } else if (job.stage == CacheStage::Reading ||
-               (job.conditional && job.result.response.statusCode == 304)) {
+               (job.conditional && job.result.response.statusCode == HttpStatusNotModified)) {
         StartNetwork(state, job);
     } else {
         job.stage = CacheStage::Complete;
@@ -540,6 +631,22 @@ void ScheduleIo(CachedHttpState& state, CachedRequest& job) noexcept {
     SkipIo(state, job, error);
 }
 
+// 실행 중인 작업이 상태를 raw로 쥐고 있으므로 끝날 때까지 기다린다. 대기 실패(자기 worker ·
+// 종료된 scheduler)는 해제 후 사용으로 이어지므로 Fatal이다.
+void AwaitTask(const WorkerTaskHandle& task) noexcept {
+    auto waited = task.Wait();
+    if (!waited || waited.Value() != platform::WaitResult::Signaled) {
+        platform::Fatal("Waiting for an HTTP cache task during shutdown failed");
+    }
+}
+
+// 유효한 handle의 취소 요청은 실패하지 않는다(실패는 scheduler 계약 위반이다).
+void RequestTaskCancel(const WorkerTaskHandle& task) noexcept {
+    if (!task.RequestCancel()) {
+        platform::Fatal("Cancelling an HTTP cache task failed");
+    }
+}
+
 // 게시되지 않았거나 스케줄러 큐에서 아직 실행되지 않은 작업만 소유 스레드가 회수한다.
 // 실행 중에는 작업자가 결과를 쓰므로 원래의 terminal 수거 경로를 거친다.
 bool RevokeWaitingIo(CachedRequest& job) noexcept {
@@ -560,7 +667,8 @@ void Received(CachedHttpState& state, CachedRequest& job, HttpCompletion&& respo
     job.transportId = 0;
     response.id = job.id;
     job.result.response = Move(response);
-    const uint64 completionMs = job.result.response.completedNs / 1'000'000;
+    const uint64 completionMs =
+        job.result.response.completedNs / platform::NanosecondsPerMillisecond;
     if (!job.cancelled && completionMs - job.submittedMs >= state.options.timeoutMs) {
         job.timedOut = true;
     }
@@ -585,6 +693,7 @@ void Received(CachedHttpState& state, CachedRequest& job, HttpCompletion&& respo
 }
 
 void PollIo(CachedHttpState& state, CachedRequest& job) noexcept {
+    SettleFinishedTask(job.task, job.ioDone);
     auto status = job.task.Status();
     if (!status) {
         Fail(job, status.Error());
@@ -606,7 +715,7 @@ void PollIo(CachedHttpState& state, CachedRequest& job) noexcept {
     if (status.Value().state != WorkerTaskState::Succeeded) {
         // 외부 스케줄러가 작업을 취소한 경우에도 네트워크 결과는 살린다.
         if (job.stage == CacheStage::Reading ||
-            (job.conditional && job.result.response.statusCode == 304)) {
+            (job.conditional && job.result.response.statusCode == HttpStatusNotModified)) {
             StartNetwork(state, job);
         } else {
             job.stage = CacheStage::Complete;
@@ -643,11 +752,16 @@ void CancelRequest(CachedHttpState& state, CachedRequest& job) noexcept {
     }
 
     if (job.task.IsValid() && job.stage != CacheStage::Processing) {
-        (void)job.task.RequestCancel();
+        RequestTaskCancel(job.task);
     }
 
+    // 이미 끝난 전송은 NotFound다(완료가 곧 Pump로 온다).
     if (job.transportId) {
-        (void)state.transport.Cancel(job.transportId);
+        if (auto cancelled = state.transport.Cancel(job.transportId);
+            !cancelled && cancelled.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogHttpCache, "An HTTP transfer could not be cancelled ({Error})",
+                         ErrorCodeName(cancelled.Error()));
+        }
     }
 }
 
@@ -664,7 +778,8 @@ CachedHttpClient::~CachedHttpClient() noexcept {
 }
 
 Result<void> CachedHttpClient::Initialize(HttpClientOptions options, WorkerScheduler& ioWorkers,
-                                          StringView cacheDirectory, uint64 maxDiskBytes) noexcept {
+                                          StringView cacheDirectory, uint64 maxDiskBytes,
+                                          Delegate<void()> onProgress) noexcept {
     if (state_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -673,8 +788,8 @@ Result<void> CachedHttpClient::Initialize(HttpClientOptions options, WorkerSched
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
-    auto created =
-        SharedPtr<detail::CachedHttpState>::TryMake(allocator_, allocator_, ioWorkers, options);
+    auto created = SharedPtr<detail::CachedHttpState>::TryMake(allocator_, allocator_, ioWorkers,
+                                                               options, Move(onProgress));
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -692,7 +807,9 @@ Result<void> CachedHttpClient::Initialize(HttpClientOptions options, WorkerSched
         state.diskConfigured = true;
     }
 
-    auto transport = state.transport.Initialize(options);
+    auto transport = state.transport.Initialize(
+        options,
+        Delegate<void()>::CreateLambda([&state]() noexcept { state.onProgress.ExecuteIfBound(); }));
     if (!transport) {
         return transport;
     }
@@ -814,7 +931,7 @@ bool CachedHttpClient::Pump() noexcept {
              job->stage == detail::CacheStage::Sending) &&
             now - job->submittedMs >= state.options.timeoutMs) {
             job->timedOut = true;
-            (void)Cancel(job->id);
+            detail::CancelRequest(state, *job);
         }
 
         if (job->stage == detail::CacheStage::Processing &&
@@ -894,31 +1011,38 @@ void CachedHttpClient::Shutdown() noexcept {
     }
 
     auto& state = *state_;
+    // 자기 scheduler의 작업 안에서 그 작업들을 기다리면 교착이거나(Wait가 WrongThread) 실행 중인
+    // 작업이 쓰는 상태를 먼저 놓는다 — 계약 위반이다(Initialize도 같은 검사를 한다).
+    if (state.workers.IsCurrentWorker()) {
+        platform::Fatal("CachedHttpClient::Shutdown was called from one of its own I/O workers");
+    }
+
     state.stopping = true;
     if (detail::IsClearing(state)) {
         if (state.clearTask.IsValid()) {
             auto revoked = state.clearTask.TryRevoke();
             if (!revoked || !revoked.Value()) {
-                (void)state.clearTask.RequestCancel();
-                (void)state.clearTask.Wait();
+                detail::RequestTaskCancel(state.clearTask);
+                detail::AwaitTask(state.clearTask);
             }
 
             state.clearTask.Reset();
         }
 
-        detail::FinishClear(state, ErrorCode::Cancelled);
+        state.clear = detail::ClearState::Finished;
+        state.clearError = ErrorCode::Cancelled;
     }
 
     for (auto& job : state.jobs) {
         if (job->task.IsValid()) {
-            (void)job->task.RequestCancel();
+            detail::RequestTaskCancel(job->task);
         }
     }
 
     state.transport.Shutdown();
     for (auto& job : state.jobs) {
         if (job->task.IsValid()) {
-            (void)job->task.Wait();
+            detail::AwaitTask(job->task);
             job->task.Reset();
         }
 
@@ -926,6 +1050,8 @@ void CachedHttpClient::Shutdown() noexcept {
             detail::Fail(*job, ErrorCode::Cancelled);
         }
     }
+
+    // 전송 계층에 남은 완료는 위에서 Cancelled로 바꾼 요청의 것이다 — 버린다.
     while (state.transport.TryTakeCompletion()) {
     }
 }

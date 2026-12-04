@@ -1,15 +1,21 @@
 #include <HttpRequest/HttpRequest.h>
 
-#include "HttpSyntax.h"
-
 #include <Core/Text/Uri.h>
+#include <HttpRequest/HttpSyntax.h>
 
 namespace rocks::http {
 
 namespace {
 
+// "%HH" 한 byte 인코딩의 길이다(원래 1 byte에 2 byte가 늘어난다).
+constexpr usize PercentEncodedBytes = 3;
+constexpr usize PercentEncodingGrowth = PercentEncodedBytes - 1;
+constexpr uint8 FirstPrintableByte = 0x20;
+constexpr uint8 DeleteByte = 0x7f;
+constexpr uint8 FirstNonAsciiByte = 0x80;
+
 bool NeedsUrlEscape(uint8 byte) noexcept {
-    return byte == ' ' || byte >= 0x80;
+    return byte == ' ' || byte >= FirstNonAsciiByte;
 }
 
 } // namespace
@@ -30,14 +36,13 @@ Result<void> HttpRequest::TrySetUrl(StringView url) noexcept {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    const bool http = url.StartsWith("http://", StringComparison::IgnoreAsciiCase) && length > 7;
-    const bool https = url.StartsWith("https://", StringComparison::IgnoreAsciiCase) && length > 8;
-    if (!http && !https) {
+    const usize scheme = HttpSchemeLength(url);
+    if (scheme == 0 || length <= scheme) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // authority 뒤에서만 표시용 문자를 이스케이프한다. 구분자와 이미 인코딩된 %HH는 보존한다.
-    usize suffix = https ? 8 : 7;
+    usize suffix = scheme;
     while (suffix < length && url.Data()[suffix] != '/' && url.Data()[suffix] != '?' &&
            url.Data()[suffix] != '#') {
         ++suffix;
@@ -46,16 +51,16 @@ Result<void> HttpRequest::TrySetUrl(StringView url) noexcept {
     usize wireLength = length;
     for (usize i = 0; i < length; ++i) {
         const uint8 value = static_cast<uint8>(url.Data()[i]);
-        if (value < 0x20 || value == 0x7f || (value == ' ' && i < suffix)) {
+        if (value < FirstPrintableByte || value == DeleteByte || (value == ' ' && i < suffix)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         if (i >= suffix && NeedsUrlEscape(value)) {
-            if (limits_.maxUrlBytes - wireLength < 2) {
+            if (limits_.maxUrlBytes - wireLength < PercentEncodingGrowth) {
                 return Result<void>::Failure(ErrorCode::CapacityExceeded);
             }
 
-            wireLength += 2;
+            wireLength += PercentEncodingGrowth;
         }
     }
 
@@ -76,7 +81,8 @@ Result<void> HttpRequest::TrySetUrl(StringView url) noexcept {
     usize offset = 0;
     for (usize i = 0; i < length; ++i) {
         if (i >= suffix && NeedsUrlEscape(static_cast<uint8>(url.Data()[i]))) {
-            auto encoded = TryPercentEncode(url.SliceBytes(i, 1), bytes.Value().Slice(offset, 3));
+            auto encoded = TryPercentEncode(url.SliceBytes(i, 1),
+                                            bytes.Value().Slice(offset, PercentEncodedBytes));
             if (!encoded) {
                 return Result<void>::Failure(encoded.Error());
             }
@@ -100,10 +106,8 @@ Result<void> HttpRequest::TrySetMethod(StringView method) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (char byte : method) {
-        if (!detail::IsTokenByte(static_cast<uint8>(byte))) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (!IsToken(method)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     return method_.TryAssign(method);

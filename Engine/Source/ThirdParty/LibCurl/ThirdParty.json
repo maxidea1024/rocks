@@ -1340,7 +1340,7 @@
   ],
   "notes": [
     "The Windows x64 Schannel configuration is generated from the official release; HTTP/2 and content compression are not enabled.",
-    "Unsupported platforms do not compile the Windows configuration. Curl global state has one engine consumer."
+    "Unsupported platforms do not compile the Windows configuration. Curl global state is reference counted per process (HttpRequest CurlGlobal): the first backend initializes it and the last one cleans it up."
   ],
   "modifications": [
     {

@@ -14,11 +14,16 @@ public sealed class HttpRequest : EngineModuleRules
         var module = base.Configure(context);
         return module with
         {
-            Sources = module.Sources.Where(source => hasCurl
-                ? !source.EndsWith("HttpClientUnsupported.cpp", StringComparison.OrdinalIgnoreCase)
-                : !source.EndsWith("HttpCurlBackend.cpp", StringComparison.OrdinalIgnoreCase) &&
-                  !source.EndsWith("HttpClientWin64.cpp", StringComparison.OrdinalIgnoreCase)).ToArray(),
+            // Platforms with libcurl build Private/Win64 (the transfer backend); the others build Private/Unsupported.
+            Sources = module.Sources.Where(source => IsPlatformSource(source, hasCurl ? "Win64" : "Unsupported") ||
+                (!IsPlatformSource(source, "Win64") && !IsPlatformSource(source, "Unsupported"))).ToArray(),
             PrivateDependencies = hasCurl ? ["LibCurl"] : []
         };
+    }
+
+    private static bool IsPlatformSource(string source, string folder)
+    {
+        string normalized = source.Replace('\\', '/');
+        return normalized.Contains("/Private/" + folder + "/", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -1,9 +1,11 @@
+#include <Base/Compiler.h>
 #include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HttpCache/CachedHttpClient.h>
 #include <HttpCache/HttpDiskCache.h>
 #include <Platform/Clock.h>
 #include <Platform/Path.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -96,19 +98,24 @@ ErrorCode PublishMissing(HttpDiskCache& cache, Span<const uint8> bytes) noexcept
     return ErrorCode::Busy;
 }
 
-Result<bool> WaitForClear(CachedHttpClient& client) noexcept {
-    const uint64 start = platform::MonotonicNanoseconds();
-    while (platform::MonotonicNanoseconds() - start < 5'000'000'000ull) {
+// 삭제 진행을 Pump한다. 알림(onProgress)으로 깨고, 삭제 작업을 시작하지 못하는 시간 제한(Busy)
+// 경로를 보려고 이 간격으로도 Pump한다. 시한은 바깥 실행이 가진다.
+constexpr uint32 ClearPumpCadenceMs = 20;
+
+Result<bool> WaitForClear(CachedHttpClient& client, platform::ManualResetEvent& progress) noexcept {
+    for (;;) {
+        progress.Reset();
         (void)client.Pump();
         auto status = client.PollClearCache();
         if (!status || status.Value()) {
             return status;
         }
 
-        platform::SleepFor(1);
+        const auto waited = progress.Wait(ClearPumpCadenceMs);
+        if (waited != platform::WaitResult::Signaled && waited != platform::WaitResult::TimedOut) {
+            return Result<bool>::Failure(ErrorCode::DependencyFailed);
+        }
     }
-
-    return Result<bool>::Failure(ErrorCode::IoError);
 }
 
 } // namespace
@@ -155,9 +162,29 @@ TEST(HttpDiskCache_DigestCoversMetadataAndBody) {
         REQUIRE(file.Seek(static_cast<int64>(offset), platform::FileSeekOrigin::Begin, position));
         REQUIRE(file.WriteAll(&old, 1).status);
         REQUIRE(file.Close());
-        CHECK(fixture.cache.Read(Key).Error() == ErrorCode::NotFound);
+        // 손상은 없는 것과 구분한다(CorruptData) — 최초 쓰기는 그것을 교체한다.
+        CHECK(fixture.cache.Read(Key).Error() == ErrorCode::CorruptData);
         REQUIRE(fixture.cache.WriteIfAbsent(Key, Bytes(Header), Original, 0, 0));
     }
+}
+
+// 더 큰 한도로 쓴 레코드(다른 프로세스·이전 설정)는 지금 한도로 읽으면 CapacityExceeded다. 최초
+// 쓰기가 그것을 "있음"으로 보고 막으면 그 키는 축출될 때까지 저장되지 않는다 — 교체해야 한다.
+TEST(HttpDiskCache_OverLimitRecordIsReplaced) {
+    Fixture fixture;
+    REQUIRE(fixture.SetUp());
+    HttpDiskCache larger(fixture.allocator);
+    REQUIRE(larger.Initialize(fixture.directory.View(), 4096, 1024));
+    uint8 big[64]{};
+    REQUIRE(larger.Write(Key, {}, big, 1, 2));
+
+    HttpDiskCache smaller(fixture.allocator);
+    REQUIRE(smaller.Initialize(fixture.directory.View(), 4096, 16));
+    CHECK(smaller.Read(Key).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(smaller.WriteIfAbsent(Key, Bytes(Header), Original, 3, 4));
+    auto replaced = smaller.Read(Key);
+    REQUIRE(replaced);
+    CHECK(replaced.Value().body.Size() == sizeof(Original));
 }
 
 TEST(HttpDiskCache_QuotaOnlyReclaimsManagedRecords) {
@@ -266,6 +293,8 @@ TEST(HttpDiskCache_ClearOnlyOwnedRegularFiles) {
     REQUIRE(fixture.cache.Clear());
 }
 
+// HttpClient 전송 백엔드가 있는 곳(Windows x64)에서만 CachedHttpClient가 초기화된다.
+#if ROCKS_PLATFORM_WINDOWS && ROCKS_ARCH_X64
 TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     Fixture fixture;
     REQUIRE(fixture.SetUp());
@@ -275,15 +304,15 @@ TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     REQUIRE(io.Start({.workerCount = 1, .maxInFlight = 1}));
     auto slot = io.TryCreateEvent();
     REQUIRE(slot);
+    platform::ManualResetEvent progress;
     CachedHttpClient client(fixture.allocator);
     HttpClientOptions options;
+    // 삭제 작업이 슬롯을 얻지 못하면 이 시간 뒤 Busy로 끝난다(슬롯은 시험이 쥐고 있어 결과가 정해져
+    // 있다).
     options.timeoutMs = 150;
-    auto initialized = client.Initialize(options, io, fixture.directory.View());
-    if (!initialized && initialized.Error() == ErrorCode::Unsupported) {
-        return;
-    }
-
-    REQUIRE(initialized);
+    REQUIRE(client.Initialize(
+        options, io, fixture.directory.View(), CachedHttpDefaultMaxDiskBytes,
+        Delegate<void()>::CreateLambda([&progress]() noexcept { progress.Signal(); })));
     CHECK(client.PollClearCache().Error() == ErrorCode::NotReady);
     HttpRequest previous(fixture.allocator);
     REQUIRE(previous.TrySetUrl(Key));
@@ -303,13 +332,13 @@ TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     REQUIRE(cancelled);
     CHECK(cancelled.Value().response.id == id.Value());
     CHECK(cancelled.Value().response.outcome == HttpOutcome::Cancelled);
-    CHECK(WaitForClear(client).Error() == ErrorCode::Busy);
+    CHECK(WaitForClear(client, progress).Error() == ErrorCode::Busy);
     CHECK(client.PollClearCache().Error() == ErrorCode::Busy);
     REQUIRE(fixture.cache.Read(Key));
 
     REQUIRE(slot.Value().TryTrigger());
     REQUIRE(client.BeginClearCache());
-    auto success = WaitForClear(client);
+    auto success = WaitForClear(client, progress);
     REQUIRE(success && success.Value());
     success = client.PollClearCache();
     REQUIRE(success && success.Value());
@@ -321,5 +350,6 @@ TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     CHECK(client.PollClearCache().Error() == ErrorCode::Cancelled);
     CHECK(!client.Pump());
 }
+#endif
 
 } // namespace http_disk_cache_tests_file

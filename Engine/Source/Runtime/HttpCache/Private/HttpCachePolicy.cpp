@@ -4,13 +4,29 @@
 #include <Core/Optional.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Time/DateTime.h>
+#include <HttpRequest/HttpSyntax.h>
 
 namespace rocks::http {
 
 namespace {
 
 constexpr uint64 MillisecondsPerSecond = 1000;
-constexpr usize MaxHeadersBytes = 256 * 1024;
+// IMF-fixdate("Sun, 06 Nov 1994 08:49:37 GMT")의 길이와 각 칸의 위치다(RFC 9110 5.6.7).
+constexpr usize ImfFixdateBytes = 29;
+constexpr usize ImfDayNameBytes = 3;
+constexpr usize ImfDayOffset = 5;
+constexpr usize ImfMonthOffset = 8;
+constexpr usize ImfYearOffset = 12;
+constexpr usize ImfHourOffset = 17;
+constexpr usize ImfMinuteOffset = 20;
+constexpr usize ImfSecondOffset = 23;
+constexpr usize ImfZoneOffset = 25;
+constexpr uint32 YearsPerCentury = 100;
+// 상태 줄의 상태 코드 자릿수다("HTTP/1.1 200 OK").
+constexpr usize StatusCodeDigits = 3;
+constexpr int32 FirstInformationalStatus = 100;
+constexpr int32 FirstSuccessStatus = 200;
+constexpr int32 SwitchingProtocolsStatus = 101;
 
 // 단일 응답 헤더를 넘나드는 임시 view이며 파싱 중에는 할당하지 않는다.
 struct FreshnessFields {
@@ -23,43 +39,17 @@ struct FreshnessFields {
     bool noCache = false;
     bool hasControl = false;
     bool hasVary = false;
+    // Cache-Control이 없을 때만 보는 HTTP/1.0 Pragma: no-cache다(RFC 9111 5.4).
+    bool pragmaNoCache = false;
     Optional<uint64> maxAge;
-    Optional<uint64> sharedMaxAge;
     Optional<uint64> age;
     Optional<uint64> date;
+    // 무효한 Expires("0" 등)는 과거 시각(0)으로 둔다(RFC 9111 5.3).
     Optional<uint64> expires;
 };
 
 bool IsDigit(char c) noexcept {
     return c >= '0' && c <= '9';
-}
-
-// 필드 이름의 token, 제어 문자 및 이전 줄 연장의 모호성을 먼저 검사한다.
-bool IsFieldName(StringView name) noexcept {
-    constexpr StringView punctuation("!#$%&'*+-.^`_|~");
-    if (name.IsEmpty()) {
-        return false;
-    }
-
-    for (char c : name) {
-        if (!IsDigit(c) && !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') &&
-            !punctuation.Contains(StringView(&c, 1), StringComparison::CaseSensitive)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-bool IsFieldValue(StringView value) noexcept {
-    for (char c : value) {
-        const uint8 byte = static_cast<uint8>(c);
-        if ((byte < 0x20 && c != '\t') || byte == 0x7f) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 bool ReadDeltaMs(StringView text, Optional<uint64>& field) noexcept {
@@ -80,14 +70,19 @@ bool ReadDeltaMs(StringView text, Optional<uint64>& field) noexcept {
 // 새로 보내는 HTTP 날짜의 IMF-fixdate 형식만 저장 판단에 사용한다. 구형 형식이나 달력에
 // 존재하지 않는 날짜는 재사용하지 않는다. UTC 변환과 요일 계산은 엔진 달력에 맡긴다.
 bool ReadDateMs(StringView text, Optional<uint64>& field) noexcept {
-    if (field || text.ByteCount() != 29 || text.SliceBytes(3, 2) != ", " || text.Data()[7] != ' ' ||
-        text.Data()[11] != ' ' || text.Data()[16] != ' ' || text.Data()[19] != ':' ||
-        text.Data()[22] != ':' || text.SliceBytes(25, 4) != " GMT") {
+    if (field || text.ByteCount() != ImfFixdateBytes ||
+        text.SliceBytes(ImfDayNameBytes, 2) != ", " || text.Data()[ImfMonthOffset - 1] != ' ' ||
+        text.Data()[ImfYearOffset - 1] != ' ' || text.Data()[ImfHourOffset - 1] != ' ' ||
+        text.Data()[ImfMinuteOffset - 1] != ':' || text.Data()[ImfSecondOffset - 1] != ':' ||
+        text.SliceBytes(ImfZoneOffset, ImfFixdateBytes - ImfZoneOffset) != " GMT") {
         return false;
     }
 
     const char* data = text.Data();
-    constexpr usize digits[] = {5, 6, 12, 13, 14, 15, 17, 18, 20, 21, 23, 24};
+    constexpr usize digits[] = {ImfDayOffset,        ImfDayOffset + 1,  ImfYearOffset,
+                                ImfYearOffset + 1,   ImfYearOffset + 2, ImfYearOffset + 3,
+                                ImfHourOffset,       ImfHourOffset + 1, ImfMinuteOffset,
+                                ImfMinuteOffset + 1, ImfSecondOffset,   ImfSecondOffset + 1};
     for (usize index : digits) {
         if (!IsDigit(data[index])) {
             return false;
@@ -100,7 +95,7 @@ bool ReadDateMs(StringView text, Optional<uint64>& field) noexcept {
     const auto pair = [data](usize pos) noexcept {
         return (data[pos] - '0') * 10 + data[pos + 1] - '0';
     };
-    const auto month = text.SliceBytes(8, 3);
+    const auto month = text.SliceBytes(ImfMonthOffset, ImfDayNameBytes);
     int32 monthIndex = 0;
     for (StringView candidate : months) {
         ++monthIndex;
@@ -108,9 +103,11 @@ bool ReadDateMs(StringView text, Optional<uint64>& field) noexcept {
             continue;
         }
 
-        auto utc = DateTime::TryFromDate(pair(12) * 100 + pair(14), monthIndex, pair(5), pair(17),
-                                         pair(20), pair(23));
-        if (!utc || days[static_cast<usize>(utc.Value().GetDayOfWeek())] != text.SliceBytes(0, 3)) {
+        auto utc = DateTime::TryFromDate(
+            pair(ImfYearOffset) * YearsPerCentury + pair(ImfYearOffset + 2), monthIndex,
+            pair(ImfDayOffset), pair(ImfHourOffset), pair(ImfMinuteOffset), pair(ImfSecondOffset));
+        if (!utc || days[static_cast<usize>(utc.Value().GetDayOfWeek())] !=
+                        text.SliceBytes(0, ImfDayNameBytes)) {
             return false;
         }
 
@@ -142,7 +139,9 @@ bool ReadCacheControl(StringView value, FreshnessFields& fields) noexcept {
                     return false;
                 }
             } else if (EqualsIgnoringAsciiCase(name, "s-maxage")) {
-                if (!ReadDeltaMs(argument, fields.sharedMaxAge)) {
+                // 공유 캐시 전용이다(RFC 9111 5.2.2.10) — 이 비공유 캐시는 형식만 보고 무시한다.
+                Optional<uint64> ignored;
+                if (!ReadDeltaMs(argument, ignored)) {
                     return false;
                 }
             } else {
@@ -274,25 +273,38 @@ bool ReadField(StringView name, StringView value, FreshnessFields& fields) noexc
     }
 
     if (EqualsIgnoringAsciiCase(name, "Expires")) {
-        return ReadDateMs(value, fields.expires);
+        // 무효하거나 겹친 Expires는 이미 만료된 것으로 본다(저장을 막지 않는다 — max-age가 있으면
+        // 그것이 우선한다. RFC 9111 5.3).
+        if (!ReadDateMs(value, fields.expires)) {
+            fields.expires.Reset();
+            fields.expires.Emplace(0);
+        }
+
+        return true;
+    }
+
+    if (EqualsIgnoringAsciiCase(name, "Pragma")) {
+        fields.pragmaNoCache |= value.Contains("no-cache", StringComparison::IgnoreAsciiCase);
+        return true;
     }
 
     // 현재 키는 URL만 포함한다. 표현 변형, 부분 응답, 쿠키 및 trailer를 보관하지 않는다.
     return !EqualsIgnoringAsciiCase(name, "Set-Cookie") &&
            !EqualsIgnoringAsciiCase(name, "Content-Range") &&
-           !EqualsIgnoringAsciiCase(name, "Pragma") && !EqualsIgnoringAsciiCase(name, "Trailer") &&
+           !EqualsIgnoringAsciiCase(name, "Trailer") &&
            !EqualsIgnoringAsciiCase(name, "Set-Cookie2") &&
            !EqualsIgnoringAsciiCase(name, "Authentication-Info") &&
            !EqualsIgnoringAsciiCase(name, "WWW-Authenticate") &&
            !EqualsIgnoringAsciiCase(name, "Proxy-Authenticate");
 }
 
-int StatusCode(StringView line) noexcept {
+int32 StatusCode(StringView line) noexcept {
     StringView version, status;
     if (!line.Split(" ", version, status) ||
         (version != "HTTP/1.0" && version != "HTTP/1.1" && version != "HTTP/2" &&
          version != "HTTP/3") ||
-        status.ByteCount() < 3 || (status.ByteCount() > 3 && status.Data()[3] != ' ') ||
+        status.ByteCount() < StatusCodeDigits ||
+        (status.ByteCount() > StatusCodeDigits && status.Data()[StatusCodeDigits] != ' ') ||
         !IsFieldValue(status)) {
         return 0;
     }
@@ -305,16 +317,19 @@ int StatusCode(StringView line) noexcept {
     return (code[0] - '0') * 100 + (code[1] - '0') * 10 + code[2] - '0';
 }
 
-bool ReadFinalResponse(Span<const uint8> bytes, int expected, FreshnessFields& fields) noexcept {
-    if (bytes.IsEmpty() || bytes.Size() > MaxHeadersBytes) {
+// 입력 크기는 받은 클라이언트의 응답 헤더 한도(HttpClientOptions)가 이미 묶는다 — 여기서 따로
+// 자르지 않는다(한도가 둘이면 큰 응답을 받고도 조용히 저장하지 못한다).
+bool ReadFinalResponse(Span<const uint8> bytes, int32 expected, FreshnessFields& fields) noexcept {
+    if (bytes.IsEmpty()) {
         return false;
     }
 
     StringView raw(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
     StringView line;
     while (raw.Split("\r\n", line, raw)) {
-        const int code = StatusCode(line);
-        const bool informational = code >= 100 && code < 200 && code != 101;
+        const int32 code = StatusCode(line);
+        const bool informational = code >= FirstInformationalStatus && code < FirstSuccessStatus &&
+                                   code != SwitchingProtocolsStatus;
         if (!informational && code != expected) {
             return false;
         }
@@ -330,7 +345,7 @@ bool ReadFinalResponse(Span<const uint8> bytes, int expected, FreshnessFields& f
             }
 
             StringView name, value;
-            if (!line.Split(":", name, value) || !IsFieldName(name) || !IsFieldValue(value) ||
+            if (!line.Split(":", name, value) || !IsToken(name) || !IsFieldValue(value) ||
                 (!informational && !ReadField(name, value.TrimAscii(), fields))) {
                 return false;
             }
@@ -347,16 +362,13 @@ bool ReadFinalResponse(Span<const uint8> bytes, int expected, FreshnessFields& f
 
 uint64 FreshLifetimeMs(const FreshnessFields& fields, uint64 receivedUtcMs,
                        uint64 requestElapsedMs) noexcept {
-    if (fields.noCache) {
+    if (fields.noCache || (!fields.hasControl && fields.pragmaNoCache)) {
         return 0;
     }
 
     const uint64 date = fields.date.ValueOr(receivedUtcMs);
     const uint64 expires = fields.expires.ValueOr(date);
-    uint64 lifetime = fields.maxAge.ValueOr(expires > date ? expires - date : 0);
-    if (fields.sharedMaxAge && *fields.sharedMaxAge < lifetime) {
-        lifetime = *fields.sharedMaxAge;
-    }
+    const uint64 lifetime = fields.maxAge.ValueOr(expires > date ? expires - date : 0);
 
     // RFC 9111 §4.2.3. Age에는 전송 경과 시간을 더하고, Date에서 구한 겉보기 나이와 비교한다.
     uint64 age = 0;
@@ -378,8 +390,14 @@ bool HasStorageReason(const FreshnessFields& fields) noexcept {
 }
 
 // 304에 강한 ETag가 오면 저장본도 동일한 강한 태그여야 한다. 약한 응답 태그는 opaque
-// 부분을 비교한다. Last-Modified 단독 조건 요청은 동일한 수정 시각으로 확인한다.
+// 부분을 비교한다. 304가 Last-Modified를 보내면 같은 수정 시각이어야 한다. 304가 validator를
+// 하나도 보내지 않으면(RFC 9110 15.4.5는 요구하지 않는다) 이 저장본 하나에 보낸 조건부 요청의
+// 답이므로 받아들인다(RFC 9111 4.3.4 — 단일 저장본).
 bool MatchesValidator(const FreshnessFields& stored, const FreshnessFields& update) noexcept {
+    if (update.etag.IsEmpty() && update.lastModified.IsEmpty()) {
+        return true;
+    }
+
     if (!stored.etag.IsEmpty()) {
         if (update.etag.IsEmpty()) {
             return false;
@@ -444,10 +462,6 @@ bool KeepStoredField(StringView name, const FreshnessFields* update) noexcept {
 }
 
 Result<void> AppendText(Array<uint8>& output, StringView text) noexcept {
-    if (text.ByteCount() > MaxHeadersBytes - output.Size()) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
     return output.TryAppend({reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()});
 }
 
@@ -499,7 +513,7 @@ Result<void> StoreFields(const FreshnessFields& stored, const FreshnessFields* u
 HttpCachePolicy InspectCacheResponse(Span<const uint8> headers200, uint64 receivedUtcMs,
                                      uint64 requestElapsedMs) noexcept {
     FreshnessFields fields;
-    if (!ReadFinalResponse(headers200, 200, fields) || !HasStorageReason(fields)) {
+    if (!ReadFinalResponse(headers200, HttpStatusOk, fields) || !HasStorageReason(fields)) {
         return {};
     }
 
@@ -509,7 +523,7 @@ HttpCachePolicy InspectCacheResponse(Span<const uint8> headers200, uint64 receiv
 
 Result<void> MakeStoredCacheHeaders(Span<const uint8> headers200, Array<uint8>& out) noexcept {
     FreshnessFields fields;
-    if (!ReadFinalResponse(headers200, 200, fields) || !HasStorageReason(fields)) {
+    if (!ReadFinalResponse(headers200, HttpStatusOk, fields) || !HasStorageReason(fields)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -519,11 +533,12 @@ Result<void> MakeStoredCacheHeaders(Span<const uint8> headers200, Array<uint8>& 
 Result<void> MergeValidatedCacheHeaders(Span<const uint8> stored200, Span<const uint8> received304,
                                         Array<uint8>& out) noexcept {
     FreshnessFields stored, update;
-    if (!ReadFinalResponse(stored200, 200, stored) ||
-        !ReadFinalResponse(received304, 304, update) || !MatchesValidator(stored, update) ||
+    if (!ReadFinalResponse(stored200, HttpStatusOk, stored) ||
+        !ReadFinalResponse(received304, HttpStatusNotModified, update) ||
+        !MatchesValidator(stored, update) ||
         (!update.contentEncoding.IsEmpty() &&
          !EqualsIgnoringAsciiCase(stored.contentEncoding, update.contentEncoding))) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     return StoreFields(stored, &update, out);

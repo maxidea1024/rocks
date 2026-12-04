@@ -359,10 +359,7 @@ public abstract class TestsModule : ModuleRules
                 .. (editor ? [context.PathInRoot("Engine/Source/Editor")] : Array.Empty<string>()),
                 .. (PluginTests ? PluginTestModules.Select(module => context.PathInRoot(PluginSourceDirectory(module))).ToArray() : Array.Empty<string>())],
             // ROCKS_TEST_EDITOR_RUNNER: whether this runner is the CompileWithEditor EditorTests (BuildInfo tests check the editor macro against it).
-            // ROCKS_HTTPREQUEST_TEST_CURL: the libcurl HTTP tests run only where the verified curl sources build (Windows x64).
-            PrivateDefines = ["ROCKS_TESTING=1", editor ? "ROCKS_TEST_EDITOR_RUNNER=1" : "ROCKS_TEST_EDITOR_RUNNER=0",
-                .. (context.Platform == NativePlatform.Windows && context.Architecture == NativeArchitecture.X64
-                    ? ["ROCKS_HTTPREQUEST_TEST_CURL=1"] : Array.Empty<string>())],
+            PrivateDefines = ["ROCKS_TESTING=1", editor ? "ROCKS_TEST_EDITOR_RUNNER=1" : "ROCKS_TEST_EDITOR_RUNNER=0"],
             // Third-party libraries the engine runner's adapter tests include directly (Docs/Design/BuildTargets section 3.5 BS3a).
             PrivateDependencies = Layer != TestLayer.Engine ? [] :
                 Modular ? EngineThirdPartyHeaders.Except(GlobalStateThirdPartyHeaders).ToArray() : EngineThirdPartyHeaders,

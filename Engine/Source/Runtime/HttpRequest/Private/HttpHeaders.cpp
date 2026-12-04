@@ -1,6 +1,6 @@
 #include <HttpRequest/HttpHeaders.h>
 
-#include "HttpSyntax.h"
+#include <HttpRequest/HttpSyntax.h>
 
 namespace rocks::http {
 
@@ -26,16 +26,8 @@ Result<void> HttpHeaders::TryAdd(StringView name, Span<const uint8> value) noexc
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    for (char c : name) {
-        if (!detail::IsTokenByte(static_cast<uint8>(c))) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    for (uint8 c : value) {
-        if ((c < 0x20 && c != '\t') || c == 0x7f) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (!IsToken(name) || !IsFieldValue(value)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     HttpHeader field(allocator_);

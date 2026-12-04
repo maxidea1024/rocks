@@ -42,10 +42,32 @@ TEST(HttpCachePolicy_ExpiresAndPrecedence) {
                    ReceivedMs + 200) == 59800);
     CHECK(Lifetime("HTTP/1.1 200 OK\r\nExpires: Sun, 06 Nov 1994 08:50:37 GMT\r\n"
                    "Cache-Control: max-age=10\r\n\r\n") == 10000);
-    CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=30, s-maxage=3\r\n\r\n") == 3000);
+    // s-maxage는 공유 캐시 전용이라 이 비공유 캐시는 무시한다(RFC 9111 5.2.2.10).
+    CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=30, s-maxage=3\r\n\r\n") == 30000);
     CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=3, s-maxage=30\r\n\r\n") == 3000);
     CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: s-maxage=30\r\n\r\n") == 0);
     CHECK(Lifetime("HTTP/1.1 200 OK\r\nETag: \"tag\"\r\n\r\n") == 0);
+}
+
+// 무효한 Expires는 과거로 보고 저장은 막지 않는다. max-age가 있으면 Expires를 무시한다(RFC
+// 9111 5.3). Pragma: no-cache는 Cache-Control이 없을 때만 no-cache다(5.4).
+TEST(HttpCachePolicy_InvalidExpiresAndPragma) {
+    const auto inspect = [](StringView fields) noexcept {
+        return http::InspectCacheResponse(
+            {reinterpret_cast<const uint8*>(fields.Data()), fields.ByteCount()}, ReceivedMs, 0);
+    };
+    CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nExpires: 0\r\n\r\n") == 60000);
+    CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nExpires: -1\r\n\r\n") == 60000);
+    CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nExpires: Thu, 29 Feb 2023 "
+                   "08:49:37 GMT\r\n\r\n") == 60000);
+    const auto expired = inspect("HTTP/1.1 200 OK\r\nExpires: 0\r\nETag: \"v\"\r\n\r\n");
+    CHECK(expired.storable && expired.freshMs == 0 && expired.etag == "\"v\"");
+    CHECK(Lifetime("HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nPragma: no-cache\r\n\r\n") ==
+          60000);
+    const auto legacy =
+        inspect("HTTP/1.0 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n"
+                "Expires: Sun, 06 Nov 1994 08:50:37 GMT\r\nPragma: no-cache\r\n\r\n");
+    CHECK(legacy.storable && legacy.freshMs == 0);
 }
 
 TEST(HttpCachePolicy_UnsafeOrAmbiguousResponsesAreNotReused) {
@@ -55,7 +77,6 @@ TEST(HttpCachePolicy_UnsafeOrAmbiguousResponsesAreNotReused) {
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60, PRIVATE=\"Accept,Cookie\"\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nVary: Authorization\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nSet-Cookie: user=1\r\n\r\n",
-        "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nPragma: no-cache\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nContent-Range: bytes 0-9/20\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=1, max-age=2\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=1\r\nCache-Control: max-age=1\r\n\r\n",
@@ -65,8 +86,6 @@ TEST(HttpCachePolicy_UnsafeOrAmbiguousResponsesAreNotReused) {
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=18446744073709551615\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nDate: not-a-date\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nDate: Mon, 06 Nov 1994 08:49:37 "
-        "GMT\r\n\r\n",
-        "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nExpires: Thu, 29 Feb 2023 08:49:37 "
         "GMT\r\n\r\n",
         "HTTP/1.1 200 OK\r\nCache-Control: max-age=60\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n"
         "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n",
@@ -196,7 +215,6 @@ TEST(HttpCachePolicy_Unsuitable304PreservesOriginal) {
     constexpr StringView weak = "HTTP/1.1 200 OK\r\nETag: W/\"a\"\r\n\r\n";
     REQUIRE(http::MakeStoredCacheHeaders(Bytes(weak), headers));
     constexpr StringView unsuitable[] = {
-        "HTTP/1.1 304 Not Modified\r\n\r\n",
         "HTTP/1.1 304 Not Modified\r\nETag: \"a\"\r\n\r\n",
         "HTTP/1.1 304 Not Modified\r\nETag: W/\"b\"\r\n\r\n",
         "HTTP/1.1 304 Not Modified\r\nETag: W/\"a\"\r\nCache-Control: no-store\r\n\r\n",
@@ -204,9 +222,17 @@ TEST(HttpCachePolicy_Unsuitable304PreservesOriginal) {
         "HTTP/1.1 304 Not Modified\r\nETag: W/\"a\"\r\nVary: Authorization\r\n\r\n",
         "HTTP/1.1 304 Not Modified\r\nETag: W/\"a\"\r\nContent-Encoding: gzip\r\n\r\n"};
     for (StringView update : unsuitable) {
-        CHECK(!http::MergeValidatedCacheHeaders(headers.View(), Bytes(update), headers));
+        CHECK(http::MergeValidatedCacheHeaders(headers.View(), Bytes(update), headers).Error() ==
+              ErrorCode::StaleHandle);
         CHECK(TextOf(headers) == weak);
     }
+
+    // validator를 하나도 보내지 않은 304는 이 저장본에 보낸 조건부 요청의 답으로 받는다(RFC 9110
+    // 15.4.5는 304에 validator를 요구하지 않는다).
+    Array<uint8> bare(allocator);
+    REQUIRE(http::MergeValidatedCacheHeaders(headers.View(),
+                                             Bytes("HTTP/1.1 304 Not Modified\r\n\r\n"), bare));
+    CHECK(http::InspectCacheResponse(bare.View(), ReceivedMs, 0).etag == "W/\"a\"");
 
     constexpr StringView modified =
         "HTTP/1.1 200 OK\r\nLast-Modified: Sun, 06 Nov 1994 08:49:37 GMT\r\n\r\n";
@@ -216,6 +242,11 @@ TEST(HttpCachePolicy_Unsuitable304PreservesOriginal) {
     REQUIRE(http::MergeValidatedCacheHeaders(Bytes(modified), Bytes(matching), headers));
     const auto lm = http::InspectCacheResponse(headers.View(), ReceivedMs + 10000, 0);
     CHECK(lm.storable && lm.freshMs == 0 && lm.lastModified == "Sun, 06 Nov 1994 08:49:37 GMT");
+    Array<uint8> omitted(allocator);
+    REQUIRE(http::MergeValidatedCacheHeaders(
+        Bytes(modified), Bytes("HTTP/1.1 304 Not Modified\r\nCache-Control: max-age=5\r\n\r\n"),
+        omitted));
+    CHECK(http::InspectCacheResponse(omitted.View(), ReceivedMs, 0).freshMs == 5000);
     CHECK(!http::MergeValidatedCacheHeaders(
         Bytes(modified),
         Bytes("HTTP/1.1 304 Not Modified\r\n"

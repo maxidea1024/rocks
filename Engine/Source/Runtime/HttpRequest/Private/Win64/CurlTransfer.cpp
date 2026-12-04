@@ -1,5 +1,8 @@
-#include "HttpCurlBackend.h"
+#include "CurlTransfer.h"
 
+#include "CurlBackend.h"
+
+#include <HttpRequest/HttpSyntax.h>
 #include <Platform/Fatal.h>
 
 #include <Platform/Win64/WindowsHeadersBegin.h>
@@ -7,6 +10,15 @@
 #include <Platform/Win64/WindowsHeadersEnd.h>
 
 namespace rocks::http::detail {
+
+namespace {
+
+// libcurl 옵션 값이다(켜기·끄기, 호스트 이름 검증 수준 2 = 인증서 이름 일치 필수).
+constexpr long CurlEnabled = 1L;
+constexpr long CurlDisabled = 0L;
+constexpr long CurlVerifyHostName = 2L;
+
+} // namespace
 
 CurlTransfer::CurlTransfer(Allocator& allocator, const HttpRequest& request, usize maxBodyBytes,
                            usize maxHeaderBytes) noexcept
@@ -50,8 +62,11 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
         return copiedMethod;
     }
 
-    const usize authority =
-        url_.View().StartsWith("https://", StringComparison::IgnoreAsciiCase) ? 8 : 7;
+    const usize authority = HttpSchemeLength(url_.View());
+    if (authority == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const char first = url_.CStr()[authority];
     if (first == '\0' || first == '/' || first == '?' || first == '#') {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -144,12 +159,16 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
     set(CURLOPT_URL, url_.CStr());
     set(CURLOPT_PROTOCOLS_STR, "http,https");
     set(CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-    set(CURLOPT_FOLLOWLOCATION, 0L);
-    set(CURLOPT_NOSIGNAL, 1L);
-    set(CURLOPT_SSL_VERIFYPEER, 1L);
-    set(CURLOPT_SSL_VERIFYHOST, 2L);
+    set(CURLOPT_FOLLOWLOCATION, CurlDisabled);
+    set(CURLOPT_NOSIGNAL, CurlEnabled);
+    set(CURLOPT_SSL_VERIFYPEER, CurlEnabled);
+    set(CURLOPT_SSL_VERIFYHOST, CurlVerifyHostName);
+    // 인증서 폐기 검사는 닿을 때만 한다(Schannel 기본은 CRL·OCSP에 닿지 못하면 실패 — 오프라인·
+    // 방화벽 환경에서 HTTPS 전체가 막힌다. UE는 OpenSSL 자체 인증서 묶음으로 폐기 검사를 하지
+    // 않는다. Docs/Design/Networking/HttpRequest.ko.md 5절).
+    set(CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_REVOKE_BEST_EFFORT));
+    set(CURLOPT_DISALLOW_USERNAME_IN_URL, CurlEnabled);
     set(CURLOPT_NETRC, static_cast<long>(CURL_NETRC_IGNORED));
-    set(CURLOPT_DISALLOW_USERNAME_IN_URL, 1L);
     set(CURLOPT_PROXY, "");
     set(CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(connectTimeoutMs));
     set(CURLOPT_TIMEOUT_MS, static_cast<long>(timeoutMs));
@@ -162,7 +181,7 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
 
     const Span<const uint8> payload = request_.Body();
     if (method_.View() == "HEAD") {
-        set(CURLOPT_NOBODY, 1L);
+        set(CURLOPT_NOBODY, CurlEnabled);
     } else if (!payload.IsEmpty() || method_.View() == "POST" || method_.View() == "PUT" ||
                method_.View() == "PATCH") {
         set(CURLOPT_POSTFIELDS,
@@ -173,7 +192,7 @@ Result<void> CurlTransfer::Initialize(CurlBackend& backend, uint32 connectTimeou
     set(CURLOPT_CUSTOMREQUEST, method_.CStr());
 
     if (option != CURLE_OK) {
-        backendCode_ = static_cast<int>(option);
+        backendCode_ = static_cast<int32>(option);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -190,7 +209,7 @@ Result<void> CurlTransfer::SetTimeout(uint32 timeoutMs) noexcept {
     const CURLcode result = curl_easy_setopt(static_cast<CURL*>(easy_), CURLOPT_TIMEOUT_MS,
                                              static_cast<long>(timeoutMs));
     if (result != CURLE_OK) {
-        backendCode_ = static_cast<int>(result);
+        backendCode_ = static_cast<int32>(result);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -241,16 +260,16 @@ ErrorCode CurlTransfer::Error() const noexcept {
     return error_;
 }
 
-long CurlTransfer::StatusCode() const noexcept {
+int32 CurlTransfer::StatusCode() const noexcept {
     return statusCode_;
 }
 
-int CurlTransfer::BackendCode() const noexcept {
+int32 CurlTransfer::BackendCode() const noexcept {
     return backendCode_;
 }
 
 bool CurlTransfer::TimedOut() const noexcept {
-    return backendCode_ == static_cast<int>(CURLE_OPERATION_TIMEDOUT);
+    return backendCode_ == static_cast<int32>(CURLE_OPERATION_TIMEDOUT);
 }
 
 Array<uint8> CurlTransfer::TakeBody() noexcept {
@@ -259,121 +278,6 @@ Array<uint8> CurlTransfer::TakeBody() noexcept {
 
 Array<uint8> CurlTransfer::TakeRawHeaders() noexcept {
     return Move(headers_);
-}
-
-CurlBackend::~CurlBackend() noexcept {
-    Shutdown();
-}
-
-Result<void> CurlBackend::Initialize() noexcept {
-    if (globalInitialized_ || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-        return Result<void>::Failure(ErrorCode::DependencyFailed);
-    }
-
-    globalInitialized_ = true;
-    multi_ = curl_multi_init();
-    if (multi_ == nullptr) {
-        Shutdown();
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> CurlBackend::Add(CurlTransfer& transfer) noexcept {
-    if (multi_ == nullptr || !transfer.initialized_ || transfer.backend_ != this ||
-        transfer.attached_ || transfer.completed_) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (curl_multi_add_handle(static_cast<CURLM*>(multi_), static_cast<CURL*>(transfer.easy_)) !=
-        CURLM_OK) {
-        return Result<void>::Failure(ErrorCode::DependencyFailed);
-    }
-
-    transfer.attached_ = true;
-    return Result<void>::Success();
-}
-
-Result<void> CurlBackend::Remove(CurlTransfer& transfer) noexcept {
-    if (multi_ == nullptr || transfer.backend_ != this || !transfer.attached_) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (curl_multi_remove_handle(static_cast<CURLM*>(multi_), static_cast<CURL*>(transfer.easy_)) !=
-        CURLM_OK) {
-        return Result<void>::Failure(ErrorCode::DependencyFailed);
-    }
-
-    transfer.attached_ = false;
-    return Result<void>::Success();
-}
-
-Result<void> CurlBackend::Perform() noexcept {
-    int running = 0;
-    return multi_ != nullptr &&
-                   curl_multi_perform(static_cast<CURLM*>(multi_), &running) == CURLM_OK
-               ? Result<void>::Success()
-               : Result<void>::Failure(ErrorCode::DependencyFailed);
-}
-
-Result<void> CurlBackend::Wait(uint32 timeoutMs) noexcept {
-    const int timeout = timeoutMs > static_cast<uint32>(NumericLimits<int>::Max())
-                            ? NumericLimits<int>::Max()
-                            : static_cast<int>(timeoutMs);
-    return multi_ != nullptr && curl_multi_poll(static_cast<CURLM*>(multi_), nullptr, 0, timeout,
-                                                nullptr) == CURLM_OK
-               ? Result<void>::Success()
-               : Result<void>::Failure(ErrorCode::DependencyFailed);
-}
-
-Result<void> CurlBackend::Wakeup() noexcept {
-    return multi_ != nullptr && curl_multi_wakeup(static_cast<CURLM*>(multi_)) == CURLM_OK
-               ? Result<void>::Success()
-               : Result<void>::Failure(ErrorCode::DependencyFailed);
-}
-
-CurlTransfer* CurlBackend::TakeCompleted() noexcept {
-    if (multi_ == nullptr) {
-        return nullptr;
-    }
-
-    int remaining = 0;
-    CURLMsg* message = curl_multi_info_read(static_cast<CURLM*>(multi_), &remaining);
-    if (message == nullptr || message->msg != CURLMSG_DONE) {
-        return nullptr;
-    }
-
-    CurlTransfer* transfer = nullptr;
-    if (curl_easy_getinfo(message->easy_handle, CURLINFO_PRIVATE, &transfer) != CURLE_OK ||
-        transfer == nullptr) {
-        platform::Fatal("Curl transfer missing private context");
-    }
-
-    transfer->backendCode_ = static_cast<int>(message->data.result);
-    transfer->completed_ = true;
-    if (message->data.result != CURLE_OK && transfer->error_ == ErrorCode::None) {
-        transfer->error_ = ErrorCode::IoError;
-    }
-
-    (void)curl_easy_getinfo(message->easy_handle, CURLINFO_RESPONSE_CODE, &transfer->statusCode_);
-    return transfer;
-}
-
-void CurlBackend::Shutdown() noexcept {
-    if (liveTransfers_ != 0) {
-        platform::Fatal("CurlBackend shutdown before transfer destruction");
-    }
-
-    if (multi_ != nullptr) {
-        curl_multi_cleanup(static_cast<CURLM*>(multi_));
-        multi_ = nullptr;
-    }
-
-    if (globalInitialized_) {
-        curl_global_cleanup();
-        globalInitialized_ = false;
-    }
 }
 
 } // namespace rocks::http::detail

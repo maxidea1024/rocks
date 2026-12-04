@@ -6,6 +6,12 @@ Windows x64 기준으로 구현한 범위와 후속 전송 기능의 목표를 �
 
 Windows x64에서 libcurl multi 기반 전송과 `HttpClient`의 전용 스레드, 대기 순서,
 요청 수·요청 payload·응답 payload 한도, 전체 시간 제한, 취소, 완료 큐 수거를 제공한다.
+완료 알림(`Initialize`의 `onCompletion` — 사용자 병합 검증 2026-12-04)은 완료 하나를 꺼낼 수
+있게 된 직후 작업 스레드에서 잠금 밖으로 부른다. 소비자는 폴링 대신 이 알림으로 깨운다(시험은
+ManualResetEvent gate로 기다리고 시한은 바깥 실행에만 둔다). 알림 안에서는 Submit·Cancel·
+TryTakeCompletion만 부르고 Shutdown·소멸은 부르지 않는다(작업 스레드를 기다리므로 교착).
+백엔드가 영구 실패하면(curl perform·poll 실패) 원인을 Error 로그로 한 번 남기고 이후 Submit은
+DependencyFailed다. 로그에는 URL을 넣지 않는다.
 HTTP 상태 코드는 전송 성공 여부와 분리하며 응답 헤더는 우선 원본 바이트로 보관한다.
 완료를 소비하지 않은 요청도 요청 수·요청 payload 한도에 포함한다. 응답 한도는
 요청별이고, allocator의 여유 용량이나 libcurl 내부 메모리는 이 숫자에 포함되지 않는다.
@@ -13,6 +19,7 @@ HTTP 상태 코드는 전송 성공 여부와 분리하며 응답 헤더는 우�
 현재 자동 리다이렉트, 프록시, 재시도, 스트리밍 응답, HTTP/2와 압축 응답은 지원하지
 않는다. 시간 제한을 끄는 옵션과 구조화된 응답 헤더도 아직 없다. HTTPS는 Schannel의
 시스템 신뢰 저장소와 호스트 검증을 사용하지만 로컬 CA를 이용한 TLS 검증은 남아 있다.
+인증서 폐기 검사는 닿을 때만 한다(5절).
 취소 또는 시간 초과는 이미 서버에서 시작된 작업을 되돌리지 않는다. DNS resolver의
 시스템 호출이 지연되면 종료 시 resolver 스레드 회수가 지연될 수 있으며 이 경계는
 아직 테스트하지 않았다. Windows x64 외 플랫폼의 클라이언트는 Unsupported다. 이후 절의
@@ -71,6 +78,9 @@ Windows 초기 구성은 libcurl multi, Windows TLS/Schannel, 시스템 신뢰 �
 
 2026-12-03에 공식 curl.se에서 받은 8.23.0 release tar.xz의 SHA-256은 `8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5`다. 릴리스 서명의 공개키 지문은 공식 검증 안내의 `27ED EAF2 2F3A BCEB 50DB 9A12 5CC9 08FD B71E 12C2`와 일치하고 서명 검증에 성공했다. 이 기록은 배포 원본 검증이지 Rocks의 빌드·런타임 검증을 뜻하지 않는다.
 
+- **전역 초기화(2026-12-04 결정)**: `curl_global_init`·`curl_global_cleanup`은 프로세스 참조 수(`CurlGlobal` — 첫 획득이 초기화, 마지막 반납이 정리, 내부 잠금)로 한 번만 한다(UE 5.8 `FCurlHttpManager::InitCurl` → `UE::Curl::ConditionalInitialize`도 프로세스에 한 번). 여러 `HttpClient`(캐시·원격 이미지 서비스마다 하나)가 동시에 있어도 된다. 다른 libcurl 소비자는 엔진 안에 없다.
+- **인증서 폐기 검사(2026-12-04 결정)**: `CURLSSLOPT_REVOKE_BEST_EFFORT` — CRL·OCSP에 닿으면 검사하고, 닿지 못하면(오프라인·방화벽) 그 때문에 실패하지 않는다. Schannel 기본(엄격)은 폐기 정보 서버에 닿지 못하면 HTTPS 전체가 실패하고, UE는 OpenSSL 자체 인증서 묶음을 써 폐기 검사를 하지 않는다(`CurlHttp.cpp` `CURLOPT_SSL_CTX_FUNCTION`). 인증서·호스트 이름 검증은 그대로 켠다.
+
 Linux, Android, Apple과 콘솔은 빌드 규칙·TLS·인증서·네트워크 권한·정지/재개·SDK 정책을 각각 검증한다. 플랫폼 네이티브 백엔드를 추가해도 공개 요청 및 완료 계약은 같아야 한다. 컴파일 시 지원 목록과 런타임 capability 조회 결과가 일치해야 한다.
 
 일반 HTTP 클라이언트에서 localhost·사설망을 일괄 차단하지 않는다. 신뢰할 수 없는 URL을 수신하는 소비자는 도메인·포트·연결 IP 및 각 redirect hop의 접근 정책을 별도로 제공한다. 프록시 사용 시 검증 대상의 의미와 DNS 재바인딩을 따로 다룬다. 미지원 백엔드는 명시적 Unsupported 결과를 반환하며 이를 지원 플랫폼으로 보고하지 않는다.
@@ -115,6 +125,8 @@ Linux, Android, Apple과 콘솔은 빌드 규칙·TLS·인증서·네트워크 �
 
 ## 9. 실행한 시험 (2026-12-03)
 
-Windows x64 Debug 단일 실행 파일 구성에서 로컬 HTTP 서버를 사용하는 `Native.HttpTransport` 7개와 네이티브 `HttpRequest_` 14개가 통과했다. 네이티브 테스트는 10회 반복했다. 테스트 CA를 사용하는 HTTPS, 다른 플랫폼과 Release 구성은 이 결과의 검증 범위에 포함되지 않는다.
+Windows x64 Debug 단일 실행 파일 구성에서 로컬 HTTP 서버를 사용하는 `Native.HttpTransport` 7개와 네이티브 `HttpRequest_` 15개(Headers 8, Request 3, Curl 4)가 통과했다. 네이티브 테스트는 10회 반복했다.
+
+병합 검증(2026-12-04)에서 더한 것: `Native.HttpTransport` header-limited(응답 헤더 한도 → CapacityExceeded, curl·client 둘 다), running-and-pending-cancel(진행 중 요청 하나만 Cancel → Shutdown 전에 Cancelled), timeout(답하지 않는 서버 → TimedOut), 네이티브 `HttpRequest_ClientRejectsRequestBytesOverLimit`·`ClientRejectsHeadWithBody`·`CurlBackendsShareGlobalState`. 프로브는 sleep 폴링 대신 완료 알림 gate로 기다린다. 테스트 CA를 사용하는 HTTPS, 다른 플랫폼과 Release 구성은 이 결과의 검증 범위에 포함되지 않는다.
 
 Windows x64 Debug 모듈 DLL 구성에서도 공개 API를 사용하는 전송 시험 4개가 통과했다. 같은 서버 하네스에서 캐시 2개와 원격 이미지 26개를 함께 검증했다. 단일 실행 파일 구성에서만 백엔드 내부 시험 3개를 추가로 실행한다.
