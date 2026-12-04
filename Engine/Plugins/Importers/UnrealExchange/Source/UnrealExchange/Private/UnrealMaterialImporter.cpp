@@ -6,9 +6,13 @@
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
+#include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialImportDependencyOpener.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCompiler/MaterialTranslation.h>
+#include <MaterialCompiler/MaterialTranslator.h>
+#include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSchema.h>
@@ -52,6 +56,50 @@ Result<void> LoadReachTargets(void*, Array<material::MaterialTranslationTarget>&
                 MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts));
             !pushed) {
             return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 검증 번역이다(8.7절 14번 UX4b1b3b2 1): 원본을 모아 판정 대상마다 번역하고, 처음 오류의 진단
+// 코드를 first에 둔다(오류가 없으면 0).
+Result<void> ValidateTranslation(AssetImportContext& context, const MaterialCookCatalog& catalog,
+                                 NamePool& names, const nodegraph::GraphDocument& document,
+                                 const material::MaterialTraitsDesc& traits,
+                                 uint64& first) noexcept {
+    Allocator& allocator = context.Registry().ObjectAllocator();
+    first = 0;
+    MaterialImportDependencyOpener opener(context);
+    const MaterialCookGatherContext gather{&context.Registry(), context.Access(), &opener};
+    MaterialCookSources sources(allocator);
+    if (auto gathered = sources.Gather(gather, document); !gathered) {
+        return gathered;
+    }
+
+    Array<material::MaterialTranslationTarget> targets(allocator);
+    if (auto loaded = LoadReachTargets(nullptr, targets); !loaded) {
+        return loaded;
+    }
+
+    for (const material::MaterialTranslationTarget& target : targets) {
+        material::MaterialTranslationInput input{document, catalog.Catalog(), names, traits,
+                                                 Guid{}};
+        input.target = target;
+        input.collections = sources.Collections();
+        input.textures = sources.Textures();
+        input.sources = &sources;
+        material::MaterialTranslation translation(allocator);
+        if (auto translated = material::TranslateMaterial(allocator, input, translation);
+            !translated) {
+            return translated;
+        }
+
+        for (const nodegraph::GraphDiagnostic& item : translation.diagnostics.items) {
+            if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
+                first = item.code;
+                return Result<void>::Success();
+            }
         }
     }
 
@@ -170,6 +218,19 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     if (auto forwarded = exchange_detail::ForwardSettingWarnings(context, warnings.View());
         !forwarded) {
         return forwarded;
+    }
+
+    // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다).
+    uint64 translationError = 0;
+    if (auto validated =
+            ValidateTranslation(context, catalog, *names, document, traits, translationError);
+        !validated) {
+        return validated;
+    }
+
+    if (translationError != 0) {
+        return context.Fail(AssetDiagnosticCode::MaterialTranslationFailed, ErrorCode::Unsupported,
+                            translationError);
     }
 
     auto output = context.Output({}, info_.outputType);

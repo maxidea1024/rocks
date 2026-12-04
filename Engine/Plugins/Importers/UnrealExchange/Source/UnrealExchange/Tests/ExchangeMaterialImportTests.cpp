@@ -143,6 +143,15 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
 
         CHECK(tool.Unreal(run) == 0);
         CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
+
+        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 받지
+        // 않는다(Unsupported 실패라 실행 결과는 건너뜀 — 10.5절 8번).
+        const StringView broken[] = {bundle.View(),
+                                     "--only=/Game/RxFunctions/M_TranslateError.M_TranslateError",
+                                     scene.project.View()};
+        CHECK(tool.Unreal(broken) == 0);
+        CHECK(tool.Error("MaterialTranslationFailed") &&
+              tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
