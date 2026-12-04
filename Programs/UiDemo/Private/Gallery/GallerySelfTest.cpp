@@ -17,6 +17,7 @@
 #include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
+#include <ToolElements/Logs/OutputLog.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorSpectrum.h>
@@ -3810,13 +3811,24 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     // 새로 읽기 타이머 한 바퀴 뒤다.
     clock.Advance(OutputLogRefreshSeconds);
     app.BeginFrame();
-    if (!app.UpdatePaintCache(viewport, 1) ||
-        outputLog->Output()->Editor().GetText().Find(
-            "Output log sink verification", StringComparison::CaseSensitive) == IndexNone) {
+    if (!app.UpdatePaintCache(viewport, 1) || !outputLog->HasLine("Output log sink verification")) {
         return OutputLogFailed;
     }
 
-    auto inputPoint = Center(outputLog->Input());
+    // 수준 거르기: Messages None이면 정보 줄이 사라지고 Filtered로 돌아온다(37.4절).
+    OutputLog* part = outputLog->LogPart();
+    if (!part) {
+        return OutputLogFailed;
+    }
+
+    part->SetLevelFilter(OutputLogVerbosity::Messages, OutputLogLevelFilter::None);
+    const bool hidden = !outputLog->HasLine("Output log sink verification");
+    part->SetLevelFilter(OutputLogVerbosity::Messages, OutputLogLevelFilter::Filtered);
+    if (!hidden || !outputLog->HasLine("Output log sink verification")) {
+        return OutputLogFailed;
+    }
+
+    auto inputPoint = Center(part->Input());
     if (!inputPoint || !Click(app, *inputPoint)) {
         return OutputLogFailed;
     }
@@ -3828,8 +3840,30 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     }
 
     if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)) ||
-        outputLog->Output()->Editor().GetText().Find(
-            "Commands: help", StringComparison::CaseSensitive) == IndexNone) {
+        !outputLog->HasLine("Commands: help")) {
+        return OutputLogFailed;
+    }
+
+    // log 명령은 줄을 더하고, Warnings None은 경고 줄을 숨기며, 검색은 거르고, clear는 이 보기를
+    // 비운다(37.4절).
+    outputLog->Execute("log Output log command verification");
+    Log::Warning(LogGallerySelfTest, "Output log warning verification");
+    part->Refresh();
+    if (!outputLog->HasLine("Output log command verification") ||
+        !outputLog->HasLine("Output log warning verification")) {
+        return OutputLogFailed;
+    }
+
+    part->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::None);
+    const bool warningHidden = !outputLog->HasLine("Output log warning verification");
+    part->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::Filtered);
+    if (!warningHidden || !part->SetSearchText("warning verification") ||
+        part->VisibleLineCount() != 1 || !part->SetSearchText("")) {
+        return OutputLogFailed;
+    }
+
+    outputLog->Execute("clear");
+    if (part->VisibleLineCount() != 0) {
         return OutputLogFailed;
     }
 

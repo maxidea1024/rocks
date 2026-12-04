@@ -60,6 +60,9 @@ public:
     Result<void> SetWheelMultiplier(float multiplier) noexcept;
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
+    // 모든 항목을 고른다(Multi 모드만 — Ctrl+A와 같다, 선택 바뀜 알림은 한 번). 다른 모드면
+    // InvalidArgument, 할당 실패는 그 오류다. 항목이 없으면 아무것도 하지 않는다.
+    Result<void> SelectAll() noexcept;
     void SetSelectionMode(ListSelectionMode mode) noexcept;
     // 목록이 선택된 행 아래 기본 선택 바탕을 그릴지다(기본 참). 행이 선택 바탕을 직접 그리면
     // 끈다(Content Browser 타일처럼 선택과 드롭 대상 표시를 함께 그리는 행). 다시 그리기만
