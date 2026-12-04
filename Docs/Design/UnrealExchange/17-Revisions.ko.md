@@ -47,3 +47,4 @@
 - 개정 45(2026-12-04): UX5b를 UX5b1(모드·출력·설정 — 지금)·UX5b2로 나누고 UX5b1 착수 세부(8.8절 8번)를 정했다. 진단 수준이 없어 스펙의 info는 경고 코드 `InactiveMaterialPin`이다. 설정 행 `ShadingModel`을 `Enum`에서 값 대응 `EnumMap`으로 고쳤다(개정 38 구현이 Rocks에 없는 값 `MSM_Strata`를 경고가 아니라 거부로 처리했다 — 8.7절 7번 규칙대로 경고 뒤 기본값).
 - 개정 46(2026-12-04): UX5b2 착수 세부(8.8절 9번) — 속성 집합 FrontMaterial의 SetAttributes 삽입, 접미·번호 핀 별칭, `bUseSSSDiffusion` 규칙, 한도 셈(parameter blending·분기 최대·함수 호출은 UX4b1b3), 새 경고 코드 `SubstrateLimitExceeded`.
 - 개정 47(2026-12-04): MaterialSystem MS6 완료로 UX4b1b3을 UX4b1b3a(함수 호출·컬렉션 노드, 함수 그래프, 함수·컬렉션 임포터 — 지금)와 UX4b1b3b(다른 에셋을 읽는 몫)로 나누고 UX4b1b3a 착수 세부를 정했다(8.7절 14번). 함수 호출 입력 이름의 약자 괄호 규칙, 번호 핀 맞추기, 함수 `shared`, 컬렉션 상한. rocks-55 알림(MaterialSystem 개정 76)의 레이어 임포트 규칙을 11번에 적었다.
+- 개정 48(2026-12-04): 정적 메시 충돌 상자의 0 이상 2e-4 cm 미만 크기를 2e-4 cm로 올린다(5.5절 9번 — UE 실행 반폭 하한 `UE_KINDA_SMALL_NUMBER`, 엔진 Plane의 두께 0 상자). 렌더 TestContent의 SM_Cube·SM_Plane 임포트에서 드러났다.
