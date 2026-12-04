@@ -1654,4 +1654,206 @@ TEST(ScriptFieldTypes_ArrayFields) {
     REQUIRE(types.Shutdown());
 }
 
+namespace {
+
+constexpr StringView ErasedArraySchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "Quality", "id": @{Quality}, "kind": "enum", "cases": [ "Low", "High" ] },
+{ "name": "Inner", "id": @{ScriptInner}, "kind": "struct", "fields": [
+  { "name": "Depth", "id": @{ScriptInner.depth}, "type": "int32", "access": "readWrite" },
+  { "name": "Tag", "id": @{ScriptInner.tag}, "type": "string", "access": "readWrite" } ] }
+] })";
+
+constexpr StringView ErasedArrayProgram = R"(class Ranked : CallTarget {
+    @save var Grades: Array<Quality> = [Quality.High, Quality.Low];
+    @save var Layers: Array<Inner> = [Inner(Depth: 2)];
+
+    fn HighCount(): int {
+        var count = 0;
+        for (g in Grades) {
+            if (g == Quality.High) {
+                count = count + 1;
+            }
+        }
+
+        return count;
+    }
+
+    fn DepthSum(): int32 {
+        var total: int32 = 0;
+        for (l in Layers) {
+            total = total + l.Depth;
+        }
+
+        return total;
+    }
+
+    fn AddLayer(d: int32) {
+        Layers.Add(Inner(Depth: d));
+    }
+}
+)";
+
+constexpr TypeId RankedType{0, 0xd01};
+constexpr Guid GradesId{0, 0xd11};
+constexpr Guid LayersId{0, 0xd12};
+
+constexpr StringView ErasedArrayManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Ranked.Ranked", "id": "00000000000000000000000000000d01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Ranked.Ranked.Grades", "id": "00000000000000000000000000000d11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Ranked.Ranked.Layers", "id": "00000000000000000000000000000d12", "aliases": [], "retired": false }
+] })json";
+
+} // namespace
+
+// enum·struct 원소 배열(형식 지움 배열 상자 — XF8)의 등록·캡처·엔진 원소 연산 ↔ VM·그래프 왕복.
+TEST(ScriptFieldTypes_ErasedArrayFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    const TypeId quality = GeneratedType<reflection_fixture::TextQuality>::Id();
+    const TypeId inner = GeneratedType<reflection_fixture::ScriptInner>::Id();
+    const NamedTypeId named[] = {{"Quality", quality}};
+    const Guid depth = MemberOf(types, inner, "depth");
+    const Guid tag = MemberOf(types, inner, "tag");
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 9});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, named, ErasedArraySchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), ErasedArrayProgram, "Ranked.spark", ErasedArrayManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (auto registered = runtime.RegisterClasses(*linked.Value(), reason); !registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        REQUIRE(types.Acquire(RankedType));
+        {
+            auto lease = types.Acquire(RankedType);
+            REQUIRE(lease);
+            const FieldSchema* grades = FieldOf(lease.Value(), GradesId);
+            const FieldSchema* layers = FieldOf(lease.Value(), LayersId);
+            REQUIRE(grades && layers);
+            CHECK(grades->value.kind == ValueKind::Array);
+            CHECK(grades->element.kind == ValueKind::Enum && grades->element.type == quality);
+            CHECK(layers->element.kind == ValueKind::Struct && layers->element.type == inner);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, RankedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Ranked.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+            PathStep step;
+            FieldValue read(allocator);
+
+            // 캡처: enum 원소는 enumerator 값, struct 원소 멤버(문자열 기본값 포함).
+            REQUIRE(PathRead(registry, access, handle, ElementPath(step, GradesId, 0), read));
+            CHECK(read.kind == ValueKind::Enum && read.type == quality);
+            CHECK(read.signedInteger == static_cast<int64>(reflection_fixture::TextQuality::High));
+            {
+                const PathStep member[] = {{LayersId, 0, PathSelector::Index}, {tag}};
+                REQUIRE(PathRead(registry, access, handle,
+                                 PropertyPath{Span<const PathStep>(member, 2)}, read));
+                CHECK(read.string.View() == StringView("inner"));
+            }
+
+            // enum 원소 쓰기·넣기·빼기 → VM, Hidden 원소 거부(값 유지).
+            REQUIRE(
+                PathWrite(registry, access, handle, ElementPath(step, GradesId, 1),
+                          EnumValue(allocator, quality,
+                                    static_cast<int64>(reflection_fixture::TextQuality::High))));
+            REQUIRE(call("HighCount", {}));
+            CHECK(returned(0) == 2);
+            FieldValue low = EnumValue(allocator, quality,
+                                       static_cast<int64>(reflection_fixture::TextQuality::Low));
+            REQUIRE(
+                PathInsertElement(registry, access, handle, ElementPath(step, GradesId, 2), &low));
+            REQUIRE(PathRemoveElement(registry, access, handle, ElementPath(step, GradesId, 0)));
+            REQUIRE(call("HighCount", {}));
+            CHECK(returned(0) == 1);
+            FieldValue secret = EnumValue(
+                allocator, quality, static_cast<int64>(reflection_fixture::TextQuality::Secret));
+            CHECK(!PathWrite(registry, access, handle, ElementPath(step, GradesId, 0), secret));
+            REQUIRE(call("HighCount", {}));
+            CHECK(returned(0) == 1);
+
+            // struct 원소: 멤버 쓰기 → VM, 기본 원소 넣기, VM Add → 엔진.
+            {
+                const PathStep member[] = {{LayersId, 0, PathSelector::Index}, {depth}};
+                REQUIRE(PathWrite(registry, access, handle,
+                                  PropertyPath{Span<const PathStep>(member, 2)},
+                                  IntOf(allocator, 5)));
+            }
+
+            REQUIRE(call("DepthSum", {}));
+            CHECK(returned(0) == 5);
+            REQUIRE(PathInsertElement(registry, access, handle, ElementPath(step, LayersId, 1),
+                                      nullptr));
+            REQUIRE(call("DepthSum", {}));
+            CHECK(returned(0) == 12); // 기본 원소 depth 7
+            const uint64 three[] = {3};
+            REQUIRE(call("AddLayer", three));
+            runtime.FlushFieldWrites();
+            const PathStep layersTop{LayersId};
+            auto count = PathCount(registry, access, handle,
+                                   PropertyPath{Span<const PathStep>(&layersTop, 1)});
+            REQUIRE(count);
+            CHECK(count.Value() == 3);
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(PathRead(registry, access, copy, ElementPath(step, GradesId, 1), read));
+                CHECK(read.signedInteger ==
+                      static_cast<int64>(reflection_fixture::TextQuality::Low));
+                const PathStep member[] = {{LayersId, 2, PathSelector::Index}, {depth}};
+                REQUIRE(PathRead(registry, access, copy,
+                                 PropertyPath{Span<const PathStep>(member, 2)}, read));
+                CHECK(read.signedInteger == 3);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
 } // namespace script_field_type_tests_file

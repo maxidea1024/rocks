@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 52 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a 구현(EI2f8d1b·f8d2·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 53 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b 구현(EI2f8d2·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 53(2026-12-04): EI2f8d1b 구현(12절 — enum·struct 원소 배열).
 - 개정 52(2026-12-04): EI2f8d1a 구현(12절 — 고정 원소 형식 배열 스크립트 필드).
 - 개정 51(2026-12-04): EI2f8d1을 f8d1a(고정 원소 형식 배열 — 기존 템플릿 상자)·f8d1b(enum·struct 원소 — XF8)로 나눔, 형식 11 대상 목록은 f8d2로(12절).
 - 개정 50(2026-12-04): EI2f8d 설계(12절 — 컨테이너 스크립트 필드, ExternalFieldStorage XF8·XF9 위, f8d1 배열·f8d2 Set·Map; 리뷰 반영: weak 객체 원소, 값 없는 Insert 규칙, 중첩 거부, 원소 수 상한 경고, CLAS 대상 목록 일반형).
@@ -485,3 +486,4 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 시험: ScriptFieldTypeTests `ArrayFields`(int32·string·vec3·Soft·weak 원소 등록 형식·상한, 레코드, 캡처 원소 읽기(수학 잎 포함), 엔진 쓰기·넣기·빼기 → VM 합, VM Add → 엔진 수, 비우기, Soft 원소 넣기·경로 있는 원소 거부(값 유지), weak 원소 넣기·읽기, 그래프 왕복), ScriptClassTests(거부 예를 `Set<int>`로).
   - 리뷰 반영: interface 대상 원소는 Unsupported(EI2f10 — 단일 객체 필드와 같다), weak 원소의 다른 Registry 객체 원인 로그, Flush 미리 경고에 배열 길이(`MaxArrayElements` 초과)와 Color 원소 범위 밖.
   - 남은 시험: 생성 `Array<T>` 필드와의 wire byte 대조(같은 코드라 구조로 같다 — 확인 시험), 상한 길이 경계·미리 경고, 분리 상자 원소 경로, NeedsInit null 버퍼, 다른 Registry 원소 WrongContext, interface 원소 거부, 상속한 수학 배열. `Array<T>?`(Optional 배열)는 SL 허용 여부를 확인해 단계 이름을 문구에 넣는다.
+- **EI2f8d1b 구현(개정 53):** ScriptClasses.cpp 배열 등록의 enum 원소(Flags 거부)·엔진 struct 원소(f8c와 같은 판정 — 강한 참조·배치 밖·EditorOnly 멤버 거부), `LoadErasedArray`(VM case → enumerator `FromScalars`, VM struct 버퍼 → 원소 `WriteStructValue` — ReadOnly 복원)·`PrepareErasedArray`(enumerator → case `ScalarsOf` — Hidden 거부, 원소 → `StructBufferOf`, 컨테이너는 빌려 준 뒤 놓기)·`ErasedArrayOps`. 시험: ScriptFieldTypeTests `ErasedArrayFields`(등록 형식, 레코드, 캡처 enum·struct 원소, enum 원소 쓰기·넣기·빼기 → VM, Hidden 원소 거부·값 유지, struct 원소 멤버 쓰기·기본 원소 넣기 → VM, VM Add → 엔진, 그래프 왕복).
