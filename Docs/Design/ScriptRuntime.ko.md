@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 42 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a 구현(EI2f8a2–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 43 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2 구현(EI2f8b–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 43(2026-12-04): EI2f8a2 설계·구현(12절 — Optional 스크립트 필드, 리뷰 반영: 표지 검사, 엔진 Emplace·Reset 경로 확인, none → "" 통지, string? allocator, 거부 문구).
 - 개정 42(2026-12-04): EI2f8a 구현(12절 — 수학 미러·Soft 스크립트 필드).
 - 개정 41(2026-12-04): EI2f8 설계(12절 — f8a–f8e 나눔, f8a 수학 미러·Soft 스크립트 필드, 리뷰 반영: Optional 필드 f8a2, 같은 묶음 Soft 대상, 인라인 준비, Color 줄임 진단, verifier 구조 판정, NeedsInit 0 값 구간).
 - 개정 40(2026-12-04): EI2f7 계산 속성 구현(12절 — 형식 10, host 묶기·GETF·SETF, CallNative 인자·결과 공용화).
@@ -402,3 +403,17 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 컴파일러 BcClasses.cpp: `Soft<T>?` 필드(Scalar 3 slot, 일반형 기호 `Soft`)의 `targetId` = T의 TypeId. verifier: `targetId`는 객체 필드와 `Soft<…>?` Scalar 3 slot 필드에만.
   - 시험: ScriptFieldTypeTests(`MathAndSoftFields` — 일곱 수학·두 Soft 필드 등록 형식·대상, 같은 묶음 뒤 클래스 대상 Soft, 파생 Sparks 클래스의 상속 수학 필드, 캡처 잎 읽기, 인라인·블록 잎 쓰기, NaN 거부, VM 쓰기 → 엔진 읽기, Color 줄임과 범위 밖의 Flush 경고·load 실패 문구, Soft 왕복·경로 거부, 그래프 왕복, 차이 저장의 Atomic 통째·Transform 멤버 단위; `RefusesUnregisteredSoftTarget`), SparksStableIdTests(Soft 필드 `targetId` 싣기·왕복).
   - 남은 시험: Soft 대상 0(발급 대기) 등록 거부, Transform 블록 준비의 할당 실패가 아무것도 남기지 않음(NFail allocator), 엔진 경로로 Color 넓힘 뒤 VM 읽기 정밀도, VM 진입 안에서 회수된 객체의 Flush 미리 경고 건너뜀.
+- **EI2f8a2 설계(Optional 스크립트 필드 — 개정 43):**
+  - 대상: CLAS 타입 표기 `T?`에서 T가 수(`bool`·정수·실수 — `int`·`float`는 64비트)·`string`·수학 미러(f8a 일곱)인 필드. 객체 `T?`(Ref)와 `Soft<T>?`는 이미 있다. enum 내부는 f8b, struct 내부는 f8c다.
+  - VM 배치(EI2f5e 필드와 같다): 수·수학 내부는 Scalar 1 + 내부 slot [있음, 값…](없음은 모든 slot 0 — 엄격), `string?`은 Buf 1(null = 없음).
+  - 엔진 필드: `value = {Optional}`, `element` = 내부 형식(수는 그 종류, `string`은 Utf8String, 수학은 `{Struct, double 판 TypeId}`), 상자 `Optional<T>`(`MakeExternalFieldOps<Optional<T>, ValueKind::Optional>` — 수학 내부는 aggregate라 상자 진입). 수학 내부의 함수표 `valueNativeType`은 내부 형식의 native 키다(생성 코드 `Optional<Inner>`와 같다).
+  - load: 표지 0 → `Reset`, 1 → `Emplace`(수는 slot 변환, 수학은 `toBox`·Color는 f8a처럼 줄임과 범위 밖 load 실패, 문자열은 엔진 Object allocator의 String). VM 저장소 값은 VM이 만든 값이다.
+  - prepareStore: 없음 → 모든 slot 0(문자열은 null), 있음 → [1, 값…](수학은 유한성 검사, 문자열은 새 VM 문자열과 instance 메모리 예산 검사 — 빈 문자열도 있음). slot 수가 4를 넘으면(`vec4?`·`quat?`·`Color?`·`Transform?`) f8a처럼 host 블록이다.
+  - Flush 미리 경고(`Color?`)는 있음일 때만 성분을 본다.
+  - 시험: 수·`float32?`·`string?`·`vec3?`·`Transform?`·`Color?` 필드 등록 형식(value·element), 캡처 초기값(없음·있음) 엔진 읽기, 엔진 경로 쓰기(있음·없음 — Emplace·Reset, 빈 문자열 있음) → VM 읽기, VM 쓰기 → 엔진 읽기, 수학 내부 잎 경로(있을 때), NaN 거부, 그래프 왕복(없음 유지 포함), 레코드 대조 통과.
+- **EI2f8a2 구현(개정 43):**
+  - ScriptClasses.cpp `LoadOptional`·`PrepareOptional`·`OptionalOpsOf<U, Math>`·`OptionalOpsFor`·`OptionalMathOpsFor`(내부 native 키를 함께 돌려준다), `ScriptFieldRecord::element`, `OpsFor`가 함수표의 `valueNativeType`을 정한다(수학 필드는 상자, Optional 수학 내부는 내부 형식의 키, 그 밖은 null), 등록의 `T?` 대응(Scalar 2 slot 수, Buf 1 `string?`, Scalar 1 + n 수학).
+  - 구현 중 정한 것: 경로 thunk(`MakeExternalFieldOps<Optional<U>, K>`)의 대상 종류 K는 Optional이 아니라 내부 종류다(`FieldAccessKind<Optional<U>>()` — 생성 코드와 같다). load는 host `OptionalFlag`와 같은 표지 규칙(0·1, 없음은 모든 slot 0 — 어기면 원인 로그 뒤 InvalidArgument). `string?`의 load가 Emplace하는 String은 엔진 Object allocator다(빈 Optional 상자에는 allocator가 없다 — PropertyPath의 "빈 자리 새 값"과 같다, String이 자기 allocator로 놓는다). 엔진의 Optional 수학 내부 `PathEmplaceOptional`·`PathResetOptional`·`PathIsOptionalSet`은 객체 밖 최상위 필드의 상자 경유로 동작한다(시험으로 확인 — Core 변경 없음). VM 없음 → `""` 쓰기는 바뀐 값으로 통지된다(시험으로 확인).
+  - 시험: ScriptFieldTypeTests `OptionalFields`(`int32?`·`int?`·`bool?`·`float32?`·`string?`·`vec3?`·`Transform?`·`Color?` 등록 형식, 캡처 있음·없음, present 쓰기·지우기, 빈 문자열 있음, VM none → `""` 통지, 엔진 Reset·Emplace·잎 쓰기, NaN 거부, `Transform?` 블록, `Color?` 미리 경고·load 실패·없음은 경고 없음, 표지 위반 load, 상속, 그래프 왕복, 바꾸지 않은 객체의 차이 없음).
+  - 리뷰 반영: 엔진 → VM 실수 쓰기(비 Optional `float`·`float32` 필드와 Optional 수 내부)에도 유한성 검사(원인 로그 뒤 InvalidArgument, 값 유지 — EI2d2b부터 있던 빈틈, EI2f4 양방향 규칙). 시험에 NaN 거부·값 유지와 `int?` 음수 왕복.
+  - 남은 시험: `Transform?` 블록 할당 실패(NFail allocator), `string?` 있음의 instance 메모리 예산 초과(CapacityExceeded·값 유지), 있음 Transform?의 차이 저장 단위.
