@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Object/TypeRegistry.h>
 
@@ -93,6 +94,9 @@ struct CookContext {
     // 실행기가 색인과 hook 표로 채운다). null이면 보지 않는다. 기본 쓰기(WriteCookedPackage)가
     // writer 옵션으로 넘긴다.
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
+    // 에디터 패키지 집합의 타입 hook 표다(실행기가 채운다 — 없으면 null). 값 본문 대표 에셋 표지로
+    // 의존을 다시 분류하는 처리기(레벨 — LevelPackage 4.1절)가 저장·쓰기 검사와 같은 표를 쓴다.
+    const AssetTypeHookTable* hooks = nullptr;
     // 처리기 경고를 받는 곳이다(null이면 버린다 — 12.14절 10번). 처리기는 warning = true·asset =
     // 대상 id로 넣고, 실행기가 실행 진단으로 옮긴다(게시를 막지 않는다). push의 할당 실패는
     // OutOfMemory로 돌려준다.
@@ -178,6 +182,12 @@ public:
 
     usize Count() const noexcept {
         return entries_.Size();
+    }
+
+    // 표가 타입을 조회하는 등록소다(처리기 등록 함수가 처리기에 건다 — 생성 때 등록소를 모르는
+    // 처리기).
+    TypeRegistry& Types() const noexcept {
+        return *types_;
     }
 
 private:
