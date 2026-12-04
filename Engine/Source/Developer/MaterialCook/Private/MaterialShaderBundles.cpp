@@ -6,6 +6,8 @@
 #include <Core/Algorithms.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <MaterialCook/MaterialShaderBundles.h>
@@ -353,6 +355,8 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
     Allocator& allocator = *request.allocator;
     const TargetProfile& profile = *request.profile;
     const TypeId materialType = GeneratedType<Material>::Id();
+    // static 변형 인스턴스도 자기 Record를 둔다(12.9절 MS6b 4항 — 변형이 아니면 빈 Record).
+    const TypeId instanceType = GeneratedType<MaterialInstance>::Id();
     // 엔진 기본 머티리얼 묶음이 넘길 머티리얼 정점 입력 전부다(11.3절 EC3 — 사용 대상 거르기를 받지
     // 않는다, 엔진 셰이더 전용 입력은 뺀다 — 개정 63).
     Array<shader::VertexInputTypeId> allInputs(allocator);
@@ -375,7 +379,8 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
     uint64 materials = 0;
     MaterialShaderJobCounts largest;
     for (const CookedManifestEntry* package : request.packages) {
-        if (package == nullptr || !(package->type == materialType)) {
+        if (package == nullptr ||
+            !(package->type == materialType || package->type == instanceType)) {
             continue;
         }
 
@@ -508,6 +513,11 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
                 return reported;
             }
 
+            continue;
+        }
+
+        // 변형이 아닌 인스턴스의 빈 Record는 묶음이 없다(머티리얼 수에 세지 않는다).
+        if (package->type == instanceType && record->sets.IsEmpty() && record->entries.IsEmpty()) {
             continue;
         }
 

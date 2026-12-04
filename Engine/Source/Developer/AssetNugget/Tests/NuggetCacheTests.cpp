@@ -423,6 +423,64 @@ TEST(NuggetCache_MemoryLayer) {
 
 // 축출: 합이 상한을 넘으면 오래 쓰지 않은 것부터 버린다(Get이 순서를 새로 한다), 상한보다 큰 항목은
 // 넣지 않는다, 상한 0은 Memory 없음(고정 보관 제외).
+// 호출자 Allocator의 살아 있는 할당 수를 센다(다른 Allocator 위에 얹는다).
+class LiveCountAllocator final : public Allocator {
+public:
+    explicit LiveCountAllocator(Allocator& base) noexcept : base_(base) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        auto made = base_.Allocate(bytes, alignment, tag);
+        if (made) {
+            ++live_;
+        }
+
+        return made;
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        if (address != nullptr) {
+            --live_;
+        }
+
+        return base_.Deallocate(address);
+    }
+
+    int64 Live() const noexcept {
+        return live_;
+    }
+
+private:
+    Allocator& base_;
+    int64 live_ = 0;
+};
+
+// Put이 호출자 Allocator(캐시 Allocator가 아님)의 값 버퍼를 옮겨 쥐지 않는다: Memory 항목은 캐시
+// Allocator로 복사하고, Put 뒤 호출자 값을 지우면 그 Allocator의 할당이 0이다(옮겨 쥐면 캐시가
+// 사라진 호출자 Allocator로 해제한다 — Release TextureCook_AllocationFailures 충돌, 2026-12-04).
+// 복사한 값으로 Memory 적중이 같은 byte다.
+TEST(NuggetCache_PutCopiesForeignAllocatorValues) {
+    CacheScene scene("nugget-cache-foreign-put");
+    REQUIRE(scene.ready);
+    LiveCountAllocator caller(scene.allocator);
+    const ValueSpec specs[] = {{1, 300, 4}, {2, 700, 5}};
+    {
+        Array<NuggetValue> values = Values(caller, specs);
+        NuggetCachePutResult put = scene.cache.Put(NuggetCachePut{
+            NuggetBucketTexture, Key(3), values.View(), {}, {}, NuggetPolicy::Default});
+        REQUIRE(put.status == NuggetStatus::Stored);
+        CHECK(values[0].bytes.Size() == 300 && values[1].bytes.Size() == 700);
+    }
+
+    CHECK(caller.Live() == 0);
+    REQUIRE(scene.RemoveEntry(Key(3)));
+    NuggetCacheGetResult held = scene.Get(Key(3));
+    REQUIRE(held.status == NuggetStatus::Hit && held.values.Size() == 2);
+    CHECK(held.source == NuggetSource::Memory &&
+          Matches(scene.allocator, held.values[0], specs[0]) &&
+          Matches(scene.allocator, held.values[1], specs[1]));
+}
+
 TEST(NuggetCache_Eviction) {
     const usize entryBytes = NuggetMemoryEntryBytes + NuggetValueRowBytes + 1000;
     NuggetCacheLimits limits;

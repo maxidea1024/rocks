@@ -64,6 +64,9 @@ public:
                                 Optional<double> maximum) noexcept;
     // 모든 성분에 넘기는 설정이다(UE SpinDelta 기본 1·LinearDeltaSensitivity 기본 1).
     Result<void> SetSpinDelta(double delta) noexcept;
+    // 모든 성분 칸의 실행 중 스핀 허용이다(NumericEntryBox::SetAllowSpin — 스핀 없이 만든 상자에
+    // 켜기는 Unsupported).
+    Result<void> SetAllowSpin(bool allow) noexcept;
     void SetLinearDeltaSensitivity(int32 pixels) noexcept;
     // 숫자 형식이다. 성분 칸 범위와 뒤집히면 그 칸의 오류(InvalidArgument)다.
     Result<void> SetNumericKind(NumericKind kind) noexcept;

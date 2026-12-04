@@ -26,7 +26,7 @@ struct MaterialTranslationKeyDesc {
     // 기본 속성(리플렉션 정규 인코딩)을 쓰는 Registry·접근 문맥이다.
     ObjectRegistry* registry = nullptr;
     ObjectAccessContext access{};
-    // 에셋 TypeId 값(Material 또는 static 변형의 MaterialInstance)이다.
+    // 에셋 TypeId 값이다(Material — static 변형도 Material로 쓴다, 번역 값은 에셋과 무관하다).
     Guid assetType{};
     const nodegraph::GraphDocument* root = nullptr;
     const material::MaterialTraitsDesc* traits = nullptr;

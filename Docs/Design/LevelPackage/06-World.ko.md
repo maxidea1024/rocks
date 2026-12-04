@@ -2,22 +2,318 @@
 
 [목차](README.ko.md)
 
-이 장은 World 세션(rocks-e8)이 채운다. 아래는 에셋 몫(1–5장)이 이 장에 기대는 항목이다.
+World 세션(rocks-e8)이 정한다. 에셋 몫(1–5장)이 이 장에 기대는 항목마다 결정과 API를 둔다. 결정 ID는 LP-W1–LP-W14이고 모두 권장안이다(6.12절). 설계 교차 검증 1회 반영(6.14절).
 
-| 항목 | 에셋 몫이 기대는 것 | 쓰는 곳 |
+| 항목 | 절 | 단계 |
 |---|---|---|
-| Actor·Level의 Outer와 이름 | `<타입>_<n>` 이름·Level 아래 Outer(WorldEditing 4장), 본문 NodeTable의 Outer·이름 | 2.3절 |
-| 표시 이름 `label` | 본문에 저장되는 영속 필드(정체성 아님) | 2.3절 |
-| 저장 집합 함수 | 입력 (registry, Level, 구성 Editor·Cooked), 출력 노드 배열(노드 1 = Level, 결정적 순서 — 다른 프로세스·등록 순서에서도 같음). Transient 목록·프리팹 펼친 노드·파괴 요청된 객체 제외, Cooked면 EditorOnly 클래스 제외와 소유 배열 압축. 편입하지 않은 객체(쿠커 임시 Registry)에서도 돈다 | 2.3·3.2·4.1절 |
-| 저장 안전 지점 | 대기 중인 파괴·미룬 편집 효과를 조회·정리하는 공개 API(지금 `FlushDestroys`는 private) | 3.2절 |
-| 레벨 저장 검증 함수 | LevelScript LD5·LD6·LD17, Prefab D22 규칙을 (편집기 저장·쿠킹·cooked 로드) 구성별로 부르는 함수. EditorOnly 규칙(EditorOnly 아닌 Component가 EditorOnly 부모에 붙음, EditorOnly root, 소유 배열 밖 EditorOnly 강한 참조)도 여기서. 진단 이름은 AS 4.6절 — 아직 `AssetDiagnosticCode`에 없는 레벨 진단(`DuplicateLevelScript`·`LevelScriptNotInLevel`·`CrossLevelReference`·`PrefabPlacementReferenceOrphaned`)을 이때 등록 | 3.2·3.3·4.1절 |
-| 부착 관계 | `attachParent` 저장·편입 재구성(29장) | 2.3절 |
-| 편입 계약 | `AdoptLevel(root, levelInstanceGuid)`, 편집 World 편입의 게임 hook 없음(Prefab D18) API 모양, 편입 때 Level에 레벨 패키지 AssetId 기록(4.4절) | 3.2·3.3절 |
-| 레벨 Transform | 레벨 인스턴스·스트리밍의 Level 변환(UE `AddToWorld` LevelTransform) — 1차 없음 확인 또는 시점 | 3.3절 |
-| 생성 허가 | `BeginExternalCreation`의 모양·발급 조건·남은 허가 처리, 허가가 필요한 내부 경로 목록(Tryout 복제, ST4c 구조 복원, 붙여넣기·`ReissueEntityGuids`, 프리팹 spawn) | 3.5절 |
-| `LevelAsset` lease의 자리 | Level NATIVE 칸에 둘지 `LoadedLevel`이 쥘지, `UnloadLevel`이 lease를 놓을 시점(Level 회수 뒤 — 회수 통지) | 3.3절 |
-| 편입한 Level의 GC 클러스터 | 시점(엔진 런타임 13.3절), native Actor는 클러스터에 못 들어감(`ObjectRegistryClusters.cpp:792`) | 1.1·3.6절 |
-| 복제 도메인 상수 | `World::DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1"` | 4.2절 |
-| 프리팹 배치 참조 형식 | `placementNodeReferences`의 참조 주체를 노드 번호가 아닌 `WeakObjectRef`로(쿠킹이 노드를 뺀다) — Prefab과 함께 | 4.1절 |
-| Sparks 클래스 Actor | 스크립트 host 등록·임시 Registry session(EI3와 함께) | 3.7절 |
-| 편집 dirty | 편집 Transaction → `LevelAsset` 패키지 dirty(Strata ST9a) | 3.2절 |
+| Actor·Level의 Outer와 이름, 표시 이름 `label` | 6.1 | LP2w |
+| 본문 노드 집합·순서, Level 소속, 쿠킹 제외(Strip), EditorOnly 판정 | 6.2 | LP2w |
+| 저장 안전 지점 | 6.3 | LP3w |
+| 레벨 저장 검증 함수와 레벨 진단 | 6.4 | LP3w |
+| 부착 관계 | 6.5 | 이미 있음 |
+| 편입 계약(옵션·레벨 AssetId·편집 World 모드·레벨 Transform) | 6.6 | LP3w |
+| 생성 허가·Actor 묶음 편입과 내부 경로 | 6.7 | LP1w·PF3·WE1b |
+| `LevelAsset` lease의 자리 | 6.8 | LP3w |
+| 편입한 Level의 GC 클러스터 | 6.9 | LP3w |
+| 복제 도메인·Entity 다시 매기기 함수 | 6.10 | LP2w·LP7w |
+| 프리팹 배치 참조 행, Sparks 클래스 Actor, 편집 dirty | 6.11 | PF5·LP8·ST9a |
+
+## 6.1 Outer·이름·`label`
+
+- **Actor는 Outer·객체 이름이 없다**(LP-W1 — Prefab D14 (가) 유지). Level도 Outer·객체 이름이 없다. Level의 영속 식별은 레벨 패키지 AssetId다(WE-D12). Component의 Outer는 소유 Actor이고, 이름은 `AddComponent`면 `<타입 도구 이름>_<n>`, 선언 subobject면 필드 도구 이름이다(지금 그대로 — Prefab 10.7절, `Actor.h:108-110`).
+  - 본문 NodeTable은 이대로 맞는다: 노드 1(Level)의 Outer가 없으므로 기준 Outer는 "Outer 없음"이고, Actor 노드도 Outer가 없어 혼합이 아니다. Component 노드의 Outer는 앞선 Actor 노드다(graph Include가 Outer 조상을 먼저 더한다 — 6.2절). `ObjectGraph.h:165-168`의 NodeTable 규칙을 그대로 지킨다.
+  - WorldEditing 4장의 옛 요구 "Level 아래 Outer와 `<타입>_<n>` 이름"은 export 수집(막힌 이유 (b))을 위한 것이었다. LP-D1로 Level 객체가 export가 아니게 되어 필요가 없어졌다. 이름을 두면 1M Actor에 이름 색인 비용이 들고, 레벨 사이 이동·붙여넣기마다 다시 이름을 지어야 한다.
+  - Actor의 영속 식별은 `entityGuid`(WE-D1), Actor 아래 객체는 (Entity ID, 객체 경로)다(WE-D6). 경로의 첫 조각은 Component 이름이라 Actor 이름이 필요 없다.
+  - Actor를 다른 Level로 옮기는 일은 같은 `entityGuid`로 대상 Level에 다시 만드는 구조 명령이다(Strata ST4c — Outer를 바꾸지 않는다).
+- **`label`**(LP-W2): Actor의 표시 이름 필드 `String label`. UE `ActorLabel`(`GameFramework/Actor.h:1234` — `WITH_EDITORONLY_DATA`)처럼 **EditorOnly 필드**다(`#if ROCKS_WITH_EDITOR_DATA` 바로 안, `ids add --field`). 쿠킹 본문에는 없다.
+  - `ROCKS_PROPERTY(ReadOnly, Notify …)`와 setter `AssignLabel`(WE3b 꼴 — 편집 경로·undo·통지가 한 길). 정체성이 아니고 유일하지 않아도 된다. 길이 상한은 이름 있는 상수 `Actor::MaxLabelBytes`(256).
+  - 비어 있으면 Outliner는 타입 도구 이름을 보인다. 편집기에서 Actor를 만들 때 Level 안에서 겹치지 않는 label(`<타입 도구 이름>`, `<타입 도구 이름>2` … — UE `FActorLabelUtilities::SetActorLabelUnique`)을 주는 일은 Strata 생성 명령 몫이다(ST9a). World Spawn은 label을 비워 둔다.
+  - 진단 로그는 label이 있으면 label, 없으면 `<타입>#<Entity ID 앞 8자리>`로 Actor를 적는다.
+- Level의 `name` 필드(진단용, WE3b setter)는 그대로 본문에 저장된다. 레벨 패키지의 에셋 이름과 같을 필요는 없다.
+
+## 6.2 본문 노드·Level 소속·쿠킹 제외
+
+- **노드 집합과 순서**(LP-W3): 본문 노드는 graph Include 발견이 정한다 — `EncodeLevelBody`가 노드 1 = Level 하나를 `GraphExternalPolicy::Include`(NodeTable 있음)로 인코딩한다. 발견은 너비 우선·필드 metadata 순(배열은 원소 순, Map은 삽입 순 `OrderedMap`)이고, 더할 대상의 Outer 조상을 먼저 더한다(`ObjectGraph.h:94-99`). 인코딩하지 않는 필드(Transient — `spawnedActors` 등 프리팹이 펼친 Actor, Prefab D15. Cooked면 EditorOnly 필드)는 따라가지 않는다. 순서는 객체 값에서만 나오므로 같은 값이면 같은 byte이고, 다른 프로세스·다른 타입 등록 순서에서도 같다.
+  - World가 순회기를 따로 두지 않는다(발견 규칙이 두 벌이면 순서가 갈라진다). World는 소속 판정·검증(6.4절)·Strip을 준다. 3.1절 `EncodeLevelBody`의 `nodes` 인자는 `ObjectHandle level`로 바뀐다.
+  - 본문 한도는 `LevelGraphLimits`(2.6절)를 graph 옵션으로 넘긴다(LevelAssets 몫 — World는 한도를 모른다).
+  - Outer로만 소유되고 강한 참조로 닿지 않는 객체는 저장되지 않는다. 그런 객체를 가리키는 weak는 graph 규칙대로 진단과 함께 null이 된다.
+- **소유 배열 순서**: 소유 배열(`actors`·`components`)의 원소 순서는 값이다. 지금 Level은 Actor를 끝 원소와 바꿔 떼므로(`Level.h:44-46`, `WorldLevels.cpp:184-200`) 삭제 → undo → 저장만으로 byte가 바뀐다. UE는 자리를 null로 두고(`World.cpp:2892`) 순서를 지켜 null을 지운다(`Level.cpp:1476`). 그래서 **편집 World**(`WorldKind::Editor`)는 순서를 지켜 뗀다 — 파괴 요청 때 자리를 비우고 정리(flush) 한 번에 순서를 지키며 압축한다. 게임 World는 지금처럼 바꿔 뗀다(1M Actor에서 순서 보존 비용). 삭제 undo(ST4c)는 기록한 위치에 되돌린다. 열기 → 저장은 배열 순서를 그대로 돌려주므로 편집 없이 다시 저장하면 byte가 같다. 2.3절의 "편집 순서와 무관한" 문장은 이 규칙으로 바꾼다.
+- **Level 소속**(LP-W4): 객체가 Level L의 소속이라는 것은 (a) L 자신, (b) L의 `actors`·`spawnedActors`(PF3 뒤)에 있는 Actor, (c) Outer 사슬이 (b)의 Actor에 닿는 객체 중 하나라는 뜻이다. 판정 함수:
+
+```cpp
+// World/LevelMembership.h
+enum class LevelMembership : uint8 { Member, ExpandedPrefab, OtherLevel, OutsideWorld };
+
+// object가 level 소속인지다(World 장부가 아니라 객체 그래프만 본다 — 편입하지 않은 Level에서도
+// 돈다). ExpandedPrefab은 spawnedActors 쪽 소속(본문에 저장되지 않음 — Prefab D22 경로).
+Result<LevelMembership> ClassifyLevelObject(ObjectRegistry&, const ObjectAccessContext&,
+                                            ObjectHandle level, ObjectHandle object) noexcept;
+```
+
+- **EditorOnly 판정 하나**(LP-W5): EditorOnly는 클래스 플래그(`ROCKS_CLASS(EditorOnly)` — `TypeFlags::EditorOnly`, 상속)로만 정한다(1.4절 — 클래스 단위). 지금 World의 인스턴스 virtual `Component::IsEditorOnly()`(`Component.h:199-203`, 쓰는 곳 `WorldComponents.cpp:722-733`)는 없애고 클래스 플래그 판정으로 바꾼다(하위호환 없이 — LP2w). 판정이 둘이면 virtual만 참인 Component가 쿠킹 본문에 남아 게임 World 편입이 통째로 `Unsupported`가 된다(`WorldLevelAdoption.cpp:417-422`).
+- **Cooked 제외 — Strip**(LP-W6): EditorOnly 클래스 객체를 빼고 소유 배열을 압축하는 일은 값을 바꿔야 하므로 인코딩 전처리가 한다.
+
+```cpp
+// World/LevelStrip.h
+struct LevelStripResult {
+    uint32 removedActors = 0;        // 뺀 EditorOnly Actor 수
+    uint32 removedComponents = 0;    // 뺀 EditorOnly Component 수(뺀 Actor의 것 제외)
+    uint32 removedObjects = 0;       // 함께 빠진 하위 객체 수(Outer 사슬 아래)
+};
+
+// 편입하지 않은 level에서 EditorOnly 클래스 객체를 뺀다. 먼저 ValidateLevelForSave(Cook)를 다시
+// 돌려 실패면 그 오류다. 편입한 Level(World 장부에 있음)이면 InvalidArgument.
+Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry&, TypeRegistry&,
+                                                     const ObjectAccessContext&, ObjectHandle level) noexcept;
+```
+
+  1. `actors`에서 EditorOnly 클래스 Actor 원소를 뺀다(순서 유지, null을 남기지 않는다). 남은 Actor마다 `components`에서 EditorOnly 클래스 Component를 같은 방식으로 뺀다. 뺀 객체와 그 Outer 사슬 아래 객체는 파괴 요청한다.
+  2. 그 객체를 가리키던 weak는 인코딩 때 graph 규칙대로 null이 된다(집합 밖). 수는 인코딩 진단으로 세어 쿠커가 레벨마다 한 줄(Display)로 남긴다(4.1절).
+  3. 소유 배열 밖 강한 참조·EditorOnly 부모에 붙은 비EditorOnly Component·EditorOnly root는 6.4절 검증(Cook)이 막는다. Strip은 첫 단계에서 그 검증을 다시 돌린다.
+  - 쿠커·복제 hook처럼 버릴 임시 Registry에서만 부른다. Tryout 복제(ST10)도 편입 전 사본에 쓴다(Tryout World는 EditorOnly Component를 거부한다 — `WorldComponents.cpp:731`).
+  - 4.1절 결정성 시험의 "편집기에서 Cooked 구성으로 직접 인코딩한 본문과 쿠커 결과가 같다"는 "편집 World 저장 본문을 임시 Registry로 읽어 Strip → Cooked 인코딩한 결과와 쿠커 결과가 같다"로 바꾼다 — Cooked 본문은 늘 임시 Registry에서 만든다.
+
+## 6.3 저장 안전 지점
+
+```cpp
+// 저장 전에 미룬 일을 끝낸다: 미룬 편집 효과(FlushDeferredEditEffects) → 대기 중인 파괴
+// (FlushDestroys) → 빈 파괴 대기 Level 회수를, 두 대기열이 모두 빌 때까지 되풀이한다(파괴 hook이
+// 편집 효과를 다시 쌓을 수 있다). MaxSettlePasses(8)번 안에 비지 않으면 Error 로그 뒤 Busy.
+// Tick·hook 안이면 Busy, 종료 이후 ShuttingDown.
+Result<void> World::SettleForSave() noexcept;
+
+// Tick·hook 밖이고, 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
+bool World::IsSaveSettled() const noexcept;
+```
+
+- `SettleForSave`는 Tick의 정리 단계와 같은 함수를 부른다(따로 만들지 않는다). 파괴 hook은 그 World 종류의 규칙대로 돈다(편집 World 모드 — 6.6절).
+- 저장(3.2절 1단계)은 `IsSaveSettled`가 거짓이면 `Busy`이고, 편집기(Strata)가 `SettleForSave` 뒤 다시 부른다. 저장 자체는 World를 바꾸지 않는다.
+
+## 6.4 레벨 저장 검증
+
+```cpp
+// World/LevelSaveChecks.h
+enum class LevelCheckPoint : uint8 { EditorSave, Cook, CookedLoad };
+
+enum class LevelDiagnosticCode : uint16 {
+    CrossLevelReference,          // LD6 — 다른 Level·World 밖 객체를 Object 참조(강한·weak)
+    DuplicateLevelScript,         // LD5 — LevelScript 둘 이상
+    LevelScriptNotInLevel,        // LD5 — levelScript가 이 Level의 Actor가 아님
+    PlacementReferenceRowInvalid, // Prefab D22 행 무결성(주체 없음·배치 없음)
+    EditorOnlyAttachment,         // 비EditorOnly Component가 EditorOnly 부모에 붙음
+    EditorOnlyRoot,               // EditorOnly Component가 비EditorOnly Actor의 root
+    EditorOnlyStrongReference,    // 소유 배열 밖 강한 참조가 EditorOnly 클래스 객체를 가리킴
+};
+
+struct LevelDiagnostic {
+    LevelDiagnosticCode code;
+    ObjectHandle object;     // 위반한 객체(필드 주인)
+    ObjectHandle target;     // 대상(없으면 null)
+    String fieldPath;        // 필드 경로(2.4·3.2절 진단과 같은 꼴)
+};
+
+// level을 point 구성으로 검사해 모든 위반을 out에 담는다. 위반이 있으면 InvalidArgument.
+Result<void> ValidateLevelForSave(ObjectRegistry&, TypeRegistry&, const ObjectAccessContext&,
+                                  ObjectHandle level, LevelCheckPoint,
+                                  Array<LevelDiagnostic>& out) noexcept;
+```
+
+- 규칙과 지점(LP-W7):
+
+| 규칙 | EditorSave | Cook | CookedLoad |
+|---|---|---|---|
+| LD5 LevelScript 0·1개, 이 Level 소속 | ○ | ○ | ○(`CorruptPackage` — 출시 빌드도 끄지 않는다) |
+| LD6 Object 참조가 소속 밖(`OtherLevel`·`OutsideWorld`) | ○ | ○ | — |
+| LD6 LevelScript의 다른 Level `SoftEntityId` | ○ | ○ | — |
+| Prefab D22 행 무결성 | ○ | ○ | — |
+| EditorOnly 부착·root·강한 참조 | ○ | ○ | — |
+
+- 참조를 보는 길은 ObjectRuntime 공용 방문기 `VisitPersistentReferences`(LP3w — 필드 플래그·구성 판정과 필드 순서가 graph Include와 같고, graph Include도 이것을 쓰게 바꾼다)다. 그래서 검증을 통과하면 Include 발견이 소속 객체만 찾는다.
+- **펼친 프리팹 노드**: weak가 `ExpandedPrefab` 소속 객체를 가리키면 위반이 아니다 — 인코딩이 Record를 null로 쓰고 배치 참조 행을 만든다(Prefab D22·LD17, 6.11절). 강한 참조는 위반(`CrossLevelReference`)이다.
+- **EditorOnly 강한 참조 예외**: 유효 EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA` 필드 — Cooked에서 쓰이지 않는다)가 EditorOnly 객체를 가리키는 일은 정상이다(UE 스프라이트 Component 패턴). MetaCompiler 규칙으로 "EditorOnly 클래스를 가리키는 `Subobject` 필드는 EditorOnly 필드여야 한다"를 둔다(LP1 — 에셋 몫 MetaCompiler 작업에 요청).
+- **LD6과 `SoftEntityId`**: 일반 객체의 다른 Level `SoftEntityId`는 허용한다(WE-D19 — `entityLevels`). LevelScript는 LD6 (가)가 다른 Level 참조를 `SoftEntityId`로도 거부한다(LevelScript.ko.md 431-436행 — 레벨 사이 연락은 World 이벤트). 이 검사는 `levelScript` 필드가 생기는 LevelScript 단계에서 넣는다. WorldEditing 7장이 약속한 LD6 개정은 "WP 셀 참조만 `SoftEntityId`로 허용, 다른 Level은 그대로 거부"로 LevelScript 담당에게 넘긴다.
+- 규칙의 정본은 각 문서다(LevelScript LD5·LD6·LD17, Prefab D22). 이 함수는 부르는 자리 하나다. 필드가 아직 없는 규칙(`levelScript`·배치 참조 행)은 그 필드가 생길 때 들어간다. LP3w는 LD6 Object 참조와 EditorOnly 규칙을 넣는다.
+- World는 AssetRuntime에 의존하지 않으므로 진단은 World enum이다. `LevelAssets`가 `AssetDiagnosticCode`의 같은 이름 값(AS 4.6절에 등록)으로 옮겨 sink에 낸다. CookedLoad 위반은 로더가 `CorruptPackage`로 바꾼다. `PrefabPlacementReferenceOrphaned`는 Prefab D22의 뜻(로드 때 대상 노드 없음 — Prefab 04 28·158행) 그대로 두고 이 함수는 쓰지 않는다.
+
+## 6.5 부착 관계
+
+`SceneComponent.attachParent`(`WeakObjectRef` — 같은 본문 안 대상만 보존)를 저장하고, 편입이 부착 실행 상태를 다시 만든다(엔진 런타임 29장 — 이미 있다). 부착은 구조 명령이다(WE-D9). EditorOnly 부모 규칙은 6.4절.
+
+## 6.6 편입 계약
+
+```cpp
+struct LevelAdoptOptions {
+    Guid levelInstanceGuid{};                 // 비면 단독 편입(WE-D15)
+    AssetId levelAsset{};                     // 레벨 패키지의 AssetId(비면 패키지 없는 Level — 시험·도구)
+    bool clustered = false;                   // 본문 생성 때 Level을 클러스터 루트로 했는지(6.9절)
+    UniquePtr<LevelKeepAlive> keepAlive{};    // 성공하면 Level 레코드로 옮긴다(6.8절)
+};
+
+// 실패하면 options.keepAlive는 그대로다(호출자 소유).
+Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, LevelAdoptOptions&& options) noexcept;
+
+// level을 편입할 때 받은 레벨 패키지 AssetId다(CreateLevel·패키지 없는 편입은 빈 값).
+// 이 World의 Level이 아니면 StaleHandle.
+Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept;
+```
+
+- `AdoptLevel(root, Guid)` 오버로드는 없앤다(하위호환을 두지 않는다 — 호출자를 옵션 struct로 바꾼다).
+- **레벨 AssetId**(LP-W8): Level 레코드가 기억한다(Level 필드가 아니다 — 저장되는 값이 아니고, 같은 본문이 여러 인스턴스로 편입될 때도 패키지는 하나다). 4.4절 `entityLevels` 채우기는 `GetActorLevel` → `GetLevelAsset`이다. 빈 값(CreateLevel로 만든 Level의 Actor)은 4.4절의 "대상 레벨 모름" 경고로 간다. 같은 AssetId를 인스턴스 Guid 없이 두 번 편입하면 Entity ID 중복으로 거부된다(WE-D3 — Actor가 없는 레벨은 겹칠 값이 없어 거부되지 않는다).
+- **편집 World 모드**(LP-W9 — Prefab D18 (가) 계약): 편집 World(`WorldKind::Editor`)의 `FinishSpawning`은 등록만 한다 — OnRegister와 시스템 상태(렌더·물리 표현)까지이고 OnAwake·OnEnable·OnStart 같은 게임 hook을 부르지 않는다. `SpawnActor`·`AddComponent`·`AdoptLevel`이 같은 규칙이다(편입에 hook 끄기 칸을 따로 두지 않는다). UE 편집기 World도 BeginPlay를 하지 않는다. LP3w가 넣는다.
+- **편집 열기의 손실 금지**: 편집 열기(3.2절)에서 `AdoptLevel` 결과의 `failedActors`나 `droppedEntries`가 0이 아니면 `OpenLevel`은 실패하거나(기본) 읽기 전용으로 연다 — 그 상태로 저장하면 레벨 내용이 조용히 바뀌기 때문이다. 게임 로드는 지금처럼 결과로 알린다.
+- **레벨 Transform**(LP-W10): 1차는 없다(본문 좌표 그대로). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스 배치·스트리밍(CR22)과 함께 정한다. 그때 `LevelAdoptOptions`에 칸을 더해 편입이 root Component의 상대 Transform에 곱하고, 저장은 역변환해 원래 좌표로 쓴다(UE와 같다).
+
+## 6.7 생성 허가·Actor 묶음 편입
+
+```cpp
+// World/WorldCreationPermit.h — 바깥 로더가 이 World registry에 WorldOnly 객체를 만들 때 쥐는
+// 허가다(move-only). 키는 허가가 만든 ConstructionContext 안에만 있다(밖으로 값을 내주지 않는다).
+class WorldCreationPermit {
+public:
+    // 키가 든 생성 문맥을 만든다(Stage·graph 생성이 쓴다).
+    Result<UniquePtr<ConstructionContext>> CreateContext() const noexcept;
+    ...
+};
+
+// SpawnActor와 같은 조건에서 발급한다(CanMutate — hook 안 허용. Created InvalidArgument, 종료
+// 이후 ShuttingDown).
+Result<WorldCreationPermit> World::BeginExternalCreation() noexcept;
+```
+
+- **키**(LP-W11): World 객체 안 private 멤버의 주소다(World마다 다르고, 비교만 한다 — 3.5절). World 내부 API는 키를 직접 쓴다. graph Validate 사전 판정(`ObjectGraphLoadOptions` 칸)은 키 없이 "WorldOnly 노드가 있다"만 보고, 실제 생성은 허가의 문맥에서 한다.
+- **남은 허가**: World가 살아 있는 허가 수를 센다. `Shutdown`은 남은 허가가 있으면 `Busy`(TearingDown에 머문다 — 외부 Borrow와 같은 규칙)이고, 소멸자까지 남으면 Fatal이다. `LevelLoader`는 3.3절 5단계(생성·편입) 안에서만 허가를 쥔다.
+- **World 수명과 로더**: `LevelLoader`의 티켓은 여러 프레임에 걸쳐 World를 가리키므로 World 종료를 알아야 한다. 로더를 World Subsystem(`LevelLoaderSubsystem` — World마다 하나)으로 두어 Subsystem 정리에서 남은 티켓을 `ShuttingDown`으로 끝낸다(LP5 — 에셋 몫, World 쪽 추가 API는 없다).
+- **허가 아래 만든 객체**: 편입하거나 버린다. 편입하지 않은 객체는 장부 밖 객체라(엔진 런타임 4.6절) World API가 거부하고, 호출자가 `RootRef`를 놓으면 GC가 회수한다. 허가가 끝날 때 따로 훑지 않는다.
+- **Actor 묶음 편입**(LP-W12): 기존 Level에 Actor 묶음을 넣는 staged 등록이다(Prefab 3.3절 "World는 키로 보호한 staged 묶음 등록 API만 내준다"의 그 API, 붙여넣기도 같다).
+
+```cpp
+struct ActorBatchOptions {
+    bool expandedPrefab = false;   // 참이면 spawnedActors(Transient)에, 거짓이면 actors에 넣는다
+};
+
+// 허가 문맥으로 만든 Actor 묶음(각 Actor와 그 하위 객체가 commit됨)을 level에 넣는다: 장부·Entity
+// 색인·부착 재구성·클러스터 소속(만들 때 JoinLevelCluster로 가입했으면)·FinishSpawning. hook 안
+// 허용(SpawnActor와 같다). 오류와 되감기는 AdoptLevel과 같다.
+Result<LevelAdoption> World::AdoptActors(ObjectHandle level, Span<RootRef<Actor>> actors,
+                                         const ActorBatchOptions&) noexcept;
+```
+
+- **경로 목록**:
+
+| 경로 | 길 | 단계 |
+|---|---|---|
+| `SpawnActor`·`AddComponent`·`CreateLevel`·`RestoreComponent` | World 내부 키 | LP1w |
+| 편집기 `OpenLevel`, 런타임 `LevelLoader` | 허가 → `AdoptLevel` | LP3·LP5 |
+| 프리팹 spawn(staged graph — Prefab 3.3절, 실행 중 hook 안 포함) | 허가 → `AdoptActors(expandedPrefab)` | PF3 |
+| 붙여넣기·편집 복제(graph 복원 → `ReissueEntityGuids`) | 허가 → `AdoptActors` | WE1b |
+| Tryout 복제(편집 World → Tryout World graph 복원) | Tryout World의 허가 → `AdoptLevel` | ST10 |
+| 구조 기록 복원(삭제 undo — ST4c) | World API(`SpawnActor`(entityGuid)·`RestoreComponent`)로 만들고 값 적용, 기록한 배열 위치에 되돌림 | ST4c |
+| 시험의 장부 밖 객체(4.6절 규칙 시험) | 허가 | LP1w |
+| 쿠커·복제 hook·새 레벨 팩토리 | 키 정책 없는 임시 Registry라 필요 없음 | — |
+
+3.5절의 "World API(… 프리팹 spawn)는 그 키를 넘긴다"는 이 표로 바꾼다(프리팹 spawn은 World 밖 모듈이라 허가다).
+
+## 6.8 `LevelAsset` lease의 자리
+
+```cpp
+// World/LevelKeepAlive.h — Level 레코드가 들고 있다가 Level을 놓을 때 소멸시키는 객체다(World는
+// 내용을 모른다). 소멸자에서 World를 부르지 않는다.
+class LevelKeepAlive {
+public:
+    virtual ~LevelKeepAlive() = default;
+};
+```
+
+- **자리**(LP-W13): Level 객체의 NATIVE 칸이 아니라 World의 Level 레코드다. `AdoptLevel` 옵션으로 받는다(편입과 한 단계 — 편입 뒤 따로 달다 실패하면 lease를 잃는다). Level 객체에 두면 리플렉션 객체가 AssetRuntime 형식을 알아야 하고, 레코드는 이미 Level 수명의 장부다.
+- **놓는 시점**: Level 레코드를 놓을 때(`ReleaseLevel`) — 소속 Actor가 모두 정리된 뒤(Component의 OnUnregister·시스템 상태 해제 끝)다. 정리된 객체는 에셋을 쓰지 않는다. 레코드에서 꺼낸 keepAlive는 `FinishLevelDestroys` 순회와 HookScope 밖에서 소멸시킨다(소멸이 World 상태를 보지 않게). World 종료도 Actor 정리 뒤 같은 순서다. AssetManager(EngineAssets)는 World보다 오래 산다(엔진 종료 순서 — 레벨 lease가 마지막 World와 함께 풀린다).
+- 그래서 `LoadedLevel`은 Level handle만 쥐고, `UnloadLevel`은 `DestroyLevel`만 부른다. 회수 통지는 필요 없다. 3.3절 6단계를 이 방식으로 바꾼다.
+
+## 6.9 편입한 Level의 GC 클러스터
+
+- **시점**(LP-W14): 본문을 만드는 그 트랜잭션에서 넣는다. 클러스터 가입은 생성 트랜잭션의 Commit 전에만 된다(`ConstructionContext.h:183-208`). 그래서 `CommitLevelBody`는 CheckRequired 뒤·Commit 전에 부르는 prepare 콜백을 받는다(`ObjectGraphLoadOptions::prepare` — `ObjectGraph.h:386`과 같은 모양 — 3.1절에 더한다). World가 그 콜백에 쓸 규칙 함수를 준다:
+
+```cpp
+// nodes(nodes[0] = Level)를 Spawn과 같은 규칙으로 클러스터에 넣는다: Level이 루트,
+// completeFieldLayout인 Actor가 소속, Actor가 소속일 때만 그 Component·하위 객체도 소속. Level을
+// 루트로 했으면 true다 — CreateLevel과 같은 규칙: SetClusterRoot가 Unsupported(Registry 클러스터가
+// 꺼짐 — objects.clusters·levelClusters 둘 다 거짓, World.cpp:24-28 — 또는 Level 타입이 완전한
+// 배치가 아님)면 false로 아무것도 하지 않는다.
+Result<bool> World::JoinLevelCluster(ConstructionContext&, Span<const ObjectHandle> nodes) const noexcept;
+```
+
+- 결과를 `LevelAdoptOptions::clustered`로 넘긴다. `AdoptLevel`은 Level 레코드의 `clustered`와 Actor 레코드마다 `clustered`(= Level이 클러스터이고 Actor 타입이 `completeFieldLayout` — `JoinsCluster`와 같은 판정, `World.h:906`)를 채운다. 이후 `AddComponent`가 그 값으로 가입을 정한다(`WorldComponents.cpp:65`). 엔진 런타임 29장 "편입한 Level은 GC 클러스터가 아니다"는 이 규칙으로 바꾼다.
+- `AdoptActors`(6.7절)의 묶음도 만들 때 같은 함수(대상 Level을 루트로 — 이미 루트인 Level에 가입)를 쓴다.
+- native Actor(`ancestorFieldLayout` — 3.6절)는 `completeFieldLayout`이 아니라 클러스터에 들어가지 못한다(`ObjectRegistryClusters.cpp:792` — Spawn과 같다). 그 Actor의 Component도 들어가지 않는다.
+
+## 6.10 복제 도메인과 Entity 다시 매기기
+
+- 상수: `static constexpr StringView World::DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1"`(`LevelInstanceEntityDomain`과 같은 꼴, WE-D18).
+- **공용 함수**(LP-W15): 레벨 에셋 복제(LP7 — 결정적)와 메모리 그래프 복제(`ReissueEntityGuids` — WE1b, 무작위)가 같은 다시 매기기 함수를 쓴다. 바뀌는 것은 새 값을 고르는 함수뿐이다. 붙여넣기 그래프에는 Level이 없으므로 노드 목록을 받는다.
+
+```cpp
+struct EntityRemap { Guid from; Guid to; };
+
+struct EntityRemapCallbacks {
+    // Actor entityGuid·배치 instanceGuid의 새 값을 고른다.
+    FunctionRef<Result<Guid>(Guid)> issue;
+    // 배치 대응표(옛 instanceGuid → 새 값)를 받아 펼친 프리팹 노드의 파생 값 대응표(4.2절 4단계)를
+    // out에 더한다. 프리팹 배치가 없으면 비워 둔다.
+    FunctionRef<Result<void>(Span<const EntityRemap> placements, Array<EntityRemap>& out)> deriveExpanded;
+};
+
+// 편입하지 않은 nodes(Editor 구성의 저장 노드 — Level 본문 또는 붙여넣기 묶음)에서 Actor entityGuid와
+// 프리팹 배치·배치 참조 행의 instanceGuid를 바꾸고, 대응표(Actor·배치·펼친 노드 파생 값)로 같은 Level
+// 값인 SoftEntityId 필드를 고친다(배열·struct·Map·Optional 안 포함). 대응표에 없는 값(다른 Level의
+// Entity ID)은 그대로다. issued에 대응표를 담는다(Guid 정렬).
+Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessContext&,
+                           Span<const ObjectHandle> nodes, const EntityRemapCallbacks&,
+                           Array<EntityRemap>& issued) noexcept;
+```
+
+- 편입한 객체가 nodes에 있으면 `InvalidArgument`(World 색인이 낡는다). 새 값이 빈 Guid이거나 대응표 안에서 겹치면 `InvalidArgument`.
+- **쓰기 수단**: `entityGuid`·`SoftEntityId` 필드는 ReadOnly일 수 있고 setter가 없다. ReadOnly는 편집 경로 표지라 이 함수는 편집 경로가 아닌 리플렉션 값 쓰기로 쓴다. 그 쓰기가 ReadOnly를 막으면 LP7w가 "편입하지 않은 객체 전용" 값 쓰기를 ObjectRuntime에 더한다(편입 객체·편집 경로에서는 거부).
+- LP7 hook은 `issue = DeriveGuid(DuplicatedEntityDomain, newAsset, 옛 값)`으로 부른다. 4.2절 2·3단계의 Guid 바꾸기와 참조 고치기가 이 함수다. LP7w(LP7 앞)에서 만든다.
+
+## 6.11 나머지 항목
+
+- **프리팹 배치 참조 행**(Prefab D22): 행은 저장 때 인코딩이 만든다 — 저장 Record의 weak가 `ExpandedPrefab` 소속을 가리키면 `LevelAssets` 인코딩의 weak Admit hook이 Record를 null로 쓰고 행(참조 주체 = 본문 노드, 필드 경로, 배치 `instanceGuid`, 노드 주소)을 만든다. 행의 참조 주체는 graph weak 값(`WeakObjectRef` — 노드 번호로 인코딩)이라 Strip이 주체를 빼면 인코딩이 null로 쓰고 쿠커가 그 행을 버린다. 메모리 행은 로드부터 배치 펼치기(PF5)까지만 있고 펼친 뒤 staged 경로 쓰기로 Record를 채우고 버린다. World는 실행 중 행을 관리하지 않는다(파괴마다 비용이 없고, Transaction 밖 영속 필드 변경도 없다). Prefab 3.6절·D22 문장을 이 형식으로 고친다(Prefab 담당과 함께, PF5 전).
+- **Sparks 클래스 Actor**: World는 Sparks 클래스를 리플렉션 클래스와 같게 다룬다(`completeFieldLayout` 상속 — `ScriptClasses.cpp:664`, 클러스터·소속 규칙 같음). 스크립트 host 등록과 임시 Registry session은 EI3·LP8 몫이고 World에 더할 칸은 없다.
+- **편집 dirty**: 편집 Transaction의 대상 객체 → `GetActorLevel`(Component는 소유 Actor) → `GetLevelAsset` → 패키지 dirty. Strata ST9a가 `TransactionListener`로 한다. World가 줄 것은 `GetLevelAsset`뿐이다.
+
+## 6.12 결정
+
+| ID | 결정 | 버린 대안 |
+|---|---|---|
+| LP-W1 | Actor·Level은 Outer·객체 이름 없음(Prefab D14 (가) 유지) | Actor Outer = Level·`<타입>_<n>` — export 수집 이유가 LP-D1로 사라졌고 1M Actor 이름 색인·이동·붙여넣기 재명명 비용이 남는다 |
+| LP-W2 | `label`은 EditorOnly 표시 이름 필드, 유일성은 편집기 생성 명령 | 실행 중 필드 — UE도 편집 전용이고 쿠킹 본문이 커진다. World가 유일 label 강제 — 표시 이름에 정체성 비용을 건다 |
+| LP-W3 | 노드 집합·순서 = graph Include 발견(노드 1 Level). 편집 World는 소유 배열 순서를 지키며 뗀다 | World 전용 순회기 — 발견 규칙이 두 벌이 되어 순서가 갈라지고 World가 ObjectSerialization에 기댄다. Entity Guid 정렬 — 배열 값은 어차피 배열 순서로 쓰인다 |
+| LP-W4 | Level 소속 = Level·`actors`·`spawnedActors`의 Actor·그 Outer 아래, 판정 함수 하나 | 소속에서 `spawnedActors`를 뺀다 — D22가 정한 펼친 노드 참조가 `CrossLevelReference`로 거부된다 |
+| LP-W5 | EditorOnly는 클래스 플래그 하나(virtual `IsEditorOnly` 제거) | 둘 다 둔다 — 쿠킹이 남긴 Component로 게임 편입이 실패한다 |
+| LP-W6 | Cooked 제외는 임시 Registry 전처리(`StripEditorOnlyLevelObjects`) | graph 인코딩에 "집합 밖 소유 원소 지우기" 정책 — graph v2에 새 정책(Prefab D15 (나)에서 버린 것)이 든다 |
+| LP-W7 | 검증 함수 하나가 지점별 규칙을 고르고, 진단은 World enum → `LevelAssets`가 AS 코드로. 참조 방문은 ObjectRuntime 공용 방문기 | 각 호출자가 규칙을 나눠 부름 — 지점마다 빠지는 규칙이 생긴다 |
+| LP-W8 | 레벨 AssetId는 Level 레코드(편입 옵션) | Level 필드 — 저장 값이 아니고 인스턴스마다 같은 값을 객체에 둘 까닭이 없다 |
+| LP-W9 | 편집 World 모드: Editor 종류의 FinishSpawning은 등록만(Prefab D18 (가)), 편집 열기의 손실은 실패 | 편입에만 hook 끄기 칸 — Spawn과 편입이 어긋난다. 손실을 결과로만 알림 — 저장하면 레벨이 조용히 바뀐다 |
+| LP-W10 | 레벨 Transform 1차 없음, 레벨 인스턴스·CR22에서 편입 옵션과 저장 역변환으로 | 지금 — 쓰는 곳(인스턴스 배치)이 없다 |
+| LP-W11 | 허가는 키를 내주지 않는 move-only 객체(문맥을 만든다), 발급은 Spawn과 같은 조건, 남은 허가는 Shutdown `Busy` | 키를 공개 — 아무 코드나 장부 밖 객체를 만든다(LP-D6 취지 위반). hook 안 금지 — 실행 중 프리팹 spawn이 막힌다 |
+| LP-W12 | 기존 Level에 묶음을 넣는 `AdoptActors`(프리팹 spawn·붙여넣기 공용) | 경로마다 편입 — 장부·색인·클러스터 규칙이 여러 벌 |
+| LP-W13 | lease는 편입 옵션으로 받는 Level 레코드의 `LevelKeepAlive`, 레코드를 놓을 때 순회 밖에서 소멸 | Level NATIVE 칸 — 리플렉션 객체가 AssetRuntime을 안다. 회수 통지 — 콜백 하나가 더 생긴다 |
+| LP-W14 | 편입 Level 클러스터는 본문 생성 트랜잭션의 prepare 콜백에서 World 규칙 함수로 | 편입 뒤 가입 — 생성 트랜잭션 밖 가입 API가 없고 만들면 클러스터 불변식이 넓어진다 |
+| LP-W15 | 레벨 복제·메모리 복제가 노드 목록을 받는 다시 매기기 함수 하나를 쓰고 새 값 함수만 다르다 | 둘을 따로 — 참조 고치기 규칙이 두 벌이 된다 |
+
+## 6.13 World 단계(5.2절 표의 World 행)
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| LP1w | World registry를 키와 함께 만들기, 내부 API가 키를 씀, `WorldCreationPermit`(`World/WorldCreationPermit.h`)·`BeginExternalCreation`·남은 허가 처리, 장부 밖 시험을 허가로 | LP1 |
+| LP2w | `label`(EditorOnly·setter·`ids add --field`), EditorOnly 판정 하나(virtual 제거), `ClassifyLevelObject`, `StripEditorOnlyLevelObjects`, 편집 World 순서 보존 제거, `DuplicatedEntityDomain` | LP1w |
+| LP3w | ObjectRuntime `VisitPersistentReferences`(graph Include도 쓰게), `ValidateLevelForSave`(LD6 Object 참조·EditorOnly 규칙)·`LevelDiagnosticCode`, `SettleForSave`·`IsSaveSettled`, `LevelAdoptOptions`·`GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`), `JoinLevelCluster`와 편입 `clustered`(Level·Actor), 편집 World 모드(LP-W9) | LP2w |
+| LP7w | `RemapEntities`(WE1b `ReissueEntityGuids`와 공용) | LP3w |
+| PF3·WE1b와 함께 | `AdoptActors` | LP1w |
+
+시험(World 몫): Include 발견 순서가 값에서만 나옴(두 프로세스·다른 등록 순서·열기 → 저장 byte 같음, 편집 World 삭제 → undo → 저장 byte 같음), 소속 판정 넷(Member·ExpandedPrefab·OtherLevel·OutsideWorld); Strip의 배열 압축·하위 객체 파괴·편입 Level 거부·검증 재실행; 지점별 검증 표 양성·음성(EditorOnly 필드 예외 포함); `SettleForSave`가 hook이 다시 쌓은 효과까지 비움·hook 안 `Busy`·`MaxSettlePasses` 초과; 편입 AssetId 기록·조회; keepAlive가 Actor 정리 뒤·순회 밖·World 종료 때 소멸(순서를 계수기로 단언), 편입 실패 때 호출자 소유; 클러스터(complete Actor 소속·native Actor 비소속·꺼진 Registry, 편입 뒤 `AddComponent` 가입); 편집 World 모드(게임 hook 없음, 열기 손실 실패); 허가 발급 조건(hook 안 성공)·키 없는/다른 키 생성 거부·남은 허가 Shutdown `Busy`; 다시 매기기의 상호 참조·다른 Level 값 유지·편입 객체 거부·겹침 거부·배치 파생 값.
+
+## 6.14 개정 기록
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 1 | 2026-12-04 | 첫 작성(rocks-e8). 설계 교차 검증 1회(필수 8·권장 9·참고 12) 반영: 노드 집합을 graph Include에 맡김(World 순회기 없음 — 의존 방향·Outer 순서), Level 소속에 `spawnedActors`, EditorOnly 판정 하나, 행 무결성 진단 이름 분리, 클러스터는 prepare 콜백·`Result<bool>`·Actor 레코드까지, 허가 발급을 Spawn 조건으로·`AdoptActors`, 편집 World 모드(D18 (가))와 열기 손실 금지, 편집 World 순서 보존 제거, 허가가 문맥을 만듦, 로더 World 수명(Subsystem), keepAlive를 편입 옵션으로·순회 밖 소멸, 다시 매기기를 노드 목록·두 콜백으로, EditorOnly 필드 예외, 배치 참조 행은 인코딩이 만듦, LD6 LevelScript 규칙, 안전 지점 반복. 2–5장의 맞물린 문장을 함께 고쳤다 |

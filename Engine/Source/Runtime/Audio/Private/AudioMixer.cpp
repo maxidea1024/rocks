@@ -60,6 +60,11 @@ enum SeqlockWord : uint32 {
     SeqlockHighPass,
     SeqlockAttenuation,
     SeqlockRampFrames,
+    SeqlockElevation,
+    SeqlockRotationX,
+    SeqlockRotationY,
+    SeqlockRotationZ,
+    SeqlockRotationW,
     SeqlockWordCount
 };
 
@@ -89,9 +94,13 @@ bool IsValidBlockFrames(uint32 frames) noexcept {
 bool IsValidParams(const AudioVoiceParams& params) noexcept {
     return math::IsFinite(params.gain) && params.gain >= 0.0f && params.gain <= MaxVoiceGain &&
            math::IsFinite(params.pitch) && params.pitch >= MinPitch && params.pitch <= MaxPitch &&
-           static_cast<uint32>(params.panMode) <= static_cast<uint32>(AudioPanMode::Azimuth) &&
+           static_cast<uint32>(params.panMode) <= static_cast<uint32>(AudioPanMode::Soundfield) &&
            static_cast<uint32>(params.omniMode) < AudioOmniModeCount &&
            math::IsFinite(params.azimuthDegrees) && math::IsFinite(params.rightAzimuthDegrees) &&
+           math::IsFinite(params.elevationDegrees) && math::IsFinite(params.soundfieldRotation.x) &&
+           math::IsFinite(params.soundfieldRotation.y) &&
+           math::IsFinite(params.soundfieldRotation.z) &&
+           math::IsFinite(params.soundfieldRotation.w) &&
            math::IsFinite(params.nonSpatializedAmount) && params.nonSpatializedAmount >= 0.0f &&
            params.nonSpatializedAmount <= 1.0f && math::IsFinite(params.lowPassCutoffHz) &&
            params.lowPassCutoffHz >= 0.0f && math::IsFinite(params.highPassCutoffHz) &&
@@ -196,6 +205,10 @@ Result<AudioMixer> AudioMixer::TryCreate(const AudioMixerConfig& config,
         return Result<AudioMixer>::Failure(effects.Error());
     }
 
+    if (auto spatial = mixer.InitializeSpatial(allocator); !spatial) {
+        return Result<AudioMixer>::Failure(spatial.Error());
+    }
+
     return Result<AudioMixer>::Success(Move(mixer));
 }
 
@@ -249,10 +262,16 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
         if (auto resized = plan.initial.TryResize(buses); !resized) {
             return resized;
         }
+
+        if (auto resized = plan.format.TryResize(buses); !resized) {
+            return resized;
+        }
     }
 
+    // 버스 입력과 dry 사본은 앰비소닉 버스(FOA 4채널 — 3.55.3절)도 담는다.
+    const uint32 busChannels = outputs > FoaChannelCount ? outputs : FoaChannelCount;
     for (uint32 bus = MasterBusIndex + 1; bus < buses; ++bus) {
-        auto created = PlanarBuffer::TryCreate(outputs, frames, allocator);
+        auto created = PlanarBuffer::TryCreate(busChannels, frames, allocator);
         if (!created) {
             return Result<void>::Failure(created.Error());
         }
@@ -262,7 +281,7 @@ Result<void> AudioMixer::CreateBuses(Allocator& allocator) noexcept {
 
     PlanarBuffer* const scratches[] = {&prePan_, &postPan_, &sendScratch_, &dryScratch_};
     for (PlanarBuffer* scratch : scratches) {
-        auto created = PlanarBuffer::TryCreate(outputs, frames, allocator);
+        auto created = PlanarBuffer::TryCreate(busChannels, frames, allocator);
         if (!created) {
             return Result<void>::Failure(created.Error());
         }
@@ -476,6 +495,13 @@ Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClip
                                                uint32 startFrame, bool loop,
                                                const AudioVoiceParams& params,
                                                const AudioVoiceRoute& route) noexcept {
+    return PreparePlay(voice, clip, startFrame, loop, params, route, AudioVoiceSpatialization{});
+}
+
+Result<AudioRtCommand>
+AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClipId clip, uint32 startFrame, bool loop,
+                        const AudioVoiceParams& params, const AudioVoiceRoute& route,
+                        const AudioVoiceSpatialization& spatialization) noexcept {
     ControlVoice* slot = FindControl(voice);
     if (slot == nullptr || clip.index >= clips_.Size() || !clips_[clip.index].registered ||
         clips_[clip.index].generation != clip.generation) {
@@ -499,6 +525,13 @@ Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClip
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // plugin voice(3.55.2절): plugin이 있고 채널이 plugin 상한 이하인 PCM·스트림 원본만이다.
+    if (spatialization.enabled &&
+        (spatializer_ == nullptr || desc.channelCount > spatializerMaxChannels_ ||
+         clipSlot.signal)) {
+        return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (clipSlot.stream != nullptr && (startFrame != clipSlot.streamStartFrame ||
                                        loop != clipSlot.streamLoop || clipSlot.users != 0)) {
         return Result<AudioRtCommand>::Failure(ErrorCode::InvalidArgument);
@@ -510,6 +543,9 @@ Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClip
     slot->state = ControlState::Submitted;
     // 시작 라우팅은 Play 명령을 내기 전에 쓴다(명령 링 게시가 RT에 보이게 한다 — 3.45.5절).
     sharedVoices_[voice.index].startRoute = route;
+    sharedVoices_[voice.index].startSpatialSettings =
+        spatialization.enabled ? spatialization.settings : nullptr;
+    sharedVoices_[voice.index].startSpatial = spatialization.initial;
 
     AudioRtCommand command;
     command.type = AudioRtCommandType::Play;
@@ -519,6 +555,7 @@ Result<AudioRtCommand> AudioMixer::PreparePlay(AudioVoiceHandle voice, AudioClip
     command.startFrame = startFrame;
     command.loop = loop;
     command.stopAllEpoch = controlStopAllEpoch_;
+    command.spatialize = spatialization.enabled;
     command.sequence = ++nextSequence_;
     return Result<AudioRtCommand>::Success(command);
 }
@@ -623,7 +660,12 @@ Result<void> AudioMixer::PublishParams(AudioVoiceHandle voice,
         FloatBits(params.lowPassCutoffHz),
         FloatBits(params.highPassCutoffHz),
         FloatBits(params.attenuationGain),
-        params.rampFrames};
+        params.rampFrames,
+        FloatBits(params.elevationDegrees),
+        FloatBits(params.soundfieldRotation.x),
+        FloatBits(params.soundfieldRotation.y),
+        FloatBits(params.soundfieldRotation.z),
+        FloatBits(params.soundfieldRotation.w)};
     for (uint32 word = 0; word < SeqlockWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&shared.contents[word], words[word]);
     }
@@ -818,6 +860,10 @@ AudioMixerCounters AudioMixer::CountersSnapshot() const noexcept {
     counters.effectsProcessed = words[next++];
     counters.disabledBuses = words[next++];
     counters.activeEffects = words[next++];
+    counters.spatializerVoices = words[next++];
+    counters.ambisonicVoices = words[next++];
+    counters.ambisonicBuses = words[next++];
+    counters.spatialParamsStale = words[next++];
     return counters;
 }
 
@@ -843,6 +889,7 @@ void AudioMixer::AdoptLifetime(VoiceSlot& slot, uint32 generation) noexcept {
 void AudioMixer::Finish(uint32 index, VoiceSlot& slot, AudioVoiceEndReason reason,
                         uint64 frame) noexcept {
     slot.state = AudioVoiceState::Finished;
+    ReleaseSpatializer(index, slot);
     // 두 frame을 쓴 뒤 word를 출판한다. 이 뒤로 RT는 그 수명의 clip·PCM·DSP를 읽지 않는다.
     SharedVoice& shared = sharedVoices_[index];
     AtomicStore<MemoryOrder::Relaxed>(&shared.endMixFrame, frame);
@@ -992,6 +1039,10 @@ bool AudioMixer::ReadSeqlock(uint32 index, uint32& generation, uint64& sequence,
     params.highPassCutoffHz = BitsFloat(words[SeqlockHighPass]);
     params.attenuationGain = BitsFloat(words[SeqlockAttenuation]);
     params.rampFrames = words[SeqlockRampFrames];
+    params.elevationDegrees = BitsFloat(words[SeqlockElevation]);
+    params.soundfieldRotation =
+        Quat(BitsFloat(words[SeqlockRotationX]), BitsFloat(words[SeqlockRotationY]),
+             BitsFloat(words[SeqlockRotationZ]), BitsFloat(words[SeqlockRotationW]));
     params.paused = ((words[SeqlockPanMode] >> PausedShift) & 1u) != 0;
     params.centerChannelOnly = ((words[SeqlockPanMode] >> CenterOnlyShift) & 1u) != 0;
     return true;
@@ -1036,6 +1087,9 @@ void AudioMixer::ProcessSeqlocks() noexcept {
         // 시작 전 라우팅은 StartVoice가 순번으로 고른다(3.45.5절).
         if (slot.state == AudioVoiceState::Playing || slot.state == AudioVoiceState::Stopping) {
             ApplyRouteSeqlock(index, slot);
+            if (slot.spatialized) {
+                ApplySpatialSeqlock(index, slot);
+            }
         }
     }
 }
@@ -1069,13 +1123,28 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
                      defaults.highPassCutoffHz, clamped);
     params.attenuationGain = ClampCounted(params.attenuationGain, 0.0f, MaxAttenuationGain,
                                           defaults.attenuationGain, clamped);
-    if (static_cast<uint32>(params.panMode) > static_cast<uint32>(AudioPanMode::Azimuth) ||
-        (params.panMode == AudioPanMode::Azimuth && desc.channelCount > MaxAzimuthSourceChannels)) {
+    params.elevationDegrees =
+        ClampCounted(params.elevationDegrees, -NumericLimits<float>::Max(),
+                     NumericLimits<float>::Max(), defaults.elevationDegrees, clamped);
+    if (auto unit = params.soundfieldRotation.TryNormalize(); unit) {
+        params.soundfieldRotation = unit.Value();
+    } else {
+        ++clamped;
+        params.soundfieldRotation = Quat::Identity();
+    }
+
+    if (static_cast<uint32>(params.panMode) > static_cast<uint32>(AudioPanMode::Soundfield) ||
+        (params.panMode == AudioPanMode::Azimuth && desc.channelCount > MaxAzimuthSourceChannels) ||
+        (params.panMode == AudioPanMode::Soundfield && desc.channelCount != FoaChannelCount)) {
         // 방위각 패닝은 mono·stereo clip만이다(3.42.6절). 넓은 clip은 2D 채널 맵으로 바꾼다(UE
-        // IsUsing3DPanning — 3.50.4절).
+        // IsUsing3DPanning — 3.50.4절). Soundfield는 4채널 clip만이다(3.55.3절).
         ++clamped;
         params.panMode = AudioPanMode::Direct;
     }
+
+    // external send plugin voice의 출력·send 원천은 2D 채널 맵이다(UE Is3D 거짓 — 3.55.2절).
+    const AudioPanMode panMode =
+        slot.spatialized && spatializerExternal_ ? AudioPanMode::Direct : params.panMode;
 
     const uint32 ramp =
         immediate ? 0u : (rampFrames < MaxRatioInterpFrames ? rampFrames : MaxRatioInterpFrames);
@@ -1106,7 +1175,19 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
     // [원본 채널][출력 채널] 목표 이득이다.
     float targets[MaxClipChannels][MaxOutputChannels] = {};
     const uint32 outputs = OutputChannelCount();
-    if (params.panMode == AudioPanMode::Azimuth) {
+    if (panMode == AudioPanMode::Soundfield) {
+        // FOA 원천의 가상 decode(3.55.3절). 회전은 위에서 정규화했다.
+        FoaDecodeMatrix decode;
+        const bool decoded =
+            ComputeFoaDecodeGains(params.soundfieldRotation, config_.layout, decode).IsOk();
+        ROCKS_ASSERT(decoded);
+        (void)decoded;
+        for (uint32 source = 0; source < FoaChannelCount; ++source) {
+            for (uint32 output = 0; output < outputs; ++output) {
+                targets[source][output] = decode.gains[source][output];
+            }
+        }
+    } else if (panMode == AudioPanMode::Azimuth) {
         // 원본 채널마다 제 방위각과 omni 행으로 출력 행을 만든다(stereo는 L·R — 3.42.6절).
         for (uint32 source = 0; source < desc.channelCount; ++source) {
             float omni[MaxOutputChannels] = {};
@@ -1160,6 +1241,22 @@ void AudioMixer::ApplyParams(VoiceSlot& slot, const AudioVoiceParams& requested,
         slot.activeOutputs[source] = active;
     }
 
+    // 앰비소닉 버스 인코드 이득(3.55.3절)도 같은 ramp로 옮긴다.
+    float encode[MaxClipChannels][FoaChannelCount] = {};
+    AudioVoiceParams effective = params;
+    effective.panMode = panMode;
+    ComputeEncodeTargets(effective, desc.channelCount, encode);
+    for (uint32 source = 0; source < MaxClipChannels; ++source) {
+        for (uint32 channel = 0; channel < FoaChannelCount; ++channel) {
+            GainRamp& gain = slot.encodeGains[source][channel];
+            if (immediate) {
+                gain.Reset(encode[source][channel]);
+            } else {
+                gain.SetTarget(encode[source][channel], ramp);
+            }
+        }
+    }
+
     slot.params = params;
 }
 
@@ -1187,6 +1284,8 @@ void AudioMixer::StartVoice(uint32 index, VoiceSlot& slot, const AudioRtCommand&
     slot.sourceCursor = command.startFrame;
     slot.skipDebt = 0.0;
     slot.skipUntilFed = clips_[slot.clipIndex].streamStartNow;
+    // plugin voice는 패닝 전에 정한다(external이면 2D 맵 — 3.55.2절).
+    StartSpatializer(index, slot, command);
     ApplyParams(slot, initial, 0, true);
     slot.hasPendingParams = false;
     slot.state = AudioVoiceState::Playing;
@@ -1470,6 +1569,11 @@ RenderBlockResult AudioMixer::RenderBlock(Span<const AudioRtCommand> commands,
     RenderSegment(segmentStart, blockFrames - segmentStart);
     // envelope follower는 두 단계가 끝난 이번 블록 버퍼를 본다(3.54.3절).
     ProcessSignalFollowers();
+    // plugin 블록 끝 hook(3.55.2절 — 모든 voice와 신호 버스 뒤, 믹스 버스 앞).
+    if (spatializer_ != nullptr) {
+        spatializer_->OnAllVoicesProcessed();
+    }
+
     ProcessBuses();
     // 구간마다 모아 둔 마스터 gain 곡선을 Master 버스 출력에 곱한다(3.45.6절).
     const float* curve = masterGainCurve_.Channel(0);
@@ -1802,8 +1906,43 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                 slot.lowPass.Process(voice);
                 slot.highPass.Process(voice);
                 slot.attenuation.Apply(voice);
-                MixSignalSends(slot, voice, AudioSignalStage::PostAttenuation, offset + produced,
-                               rendered);
+                // plugin voice(3.55.2절): 필터·감쇠 뒤 원천을 plugin에 넘긴다. external이면 출력을
+                // 쓰지 않는다(send 원천은 2D 맵 — ApplyParams).
+                const bool pluginOutput = slot.spatialized && !spatializerExternal_;
+                const PlanarView pluginOut =
+                    WithChannels(spatializerOut_.View(rendered), SpatializerOutputChannels);
+                if (slot.spatialized) {
+                    Clear(pluginOut);
+                    spatializer_->Process(index, slot.spatial, voice, pluginOut);
+                }
+
+                MixSignalSends(slot, pluginOutput ? pluginOut : voice,
+                               AudioSignalStage::PostAttenuation, offset + produced, rendered);
+                // 앰비소닉 버스 인코드(3.55.3절): 패닝 전 원천(plugin voice의 post는 plugin
+                // stereo의 FL·FR 위치)을 FOA로 바꾼다. 이득 ramp는 두 지점 모두 사본으로 쓰고 한
+                // 번 진행한다.
+                const bool foaPostWanted = HasAmbisonicSend(slot, AudioSendStage::PostAttenuation);
+                const bool foaPreWanted =
+                    hasPre && HasAmbisonicSend(slot, AudioSendStage::PreAttenuation);
+                const PlanarView foaPost = foaPost_.View(rendered);
+                const PlanarView foaPre = foaPre_.View(rendered);
+                if (foaPostWanted) {
+                    if (pluginOutput) {
+                        EncodeSpatializerFoa(pluginOut, foaPost);
+                    } else {
+                        EncodeFoa(slot, voice, foaPost);
+                    }
+                }
+
+                if (foaPreWanted) {
+                    EncodeFoa(slot, pre, foaPre);
+                }
+
+                for (uint32 source = 0; source < sourceChannels; ++source) {
+                    for (GainRamp& gain : slot.encodeGains[source]) {
+                        gain.Advance(rendered);
+                    }
+                }
                 // pre는 같은 시작 ramp 상태의 사본으로 pan한다(두 단계가 같은 채널 맵 구간).
                 // 0인 칸은 건너뛴다(activeOutputs — 3.50.4절). pre는 쓰는 칸만 복사한다.
                 GainRamp preGains[MaxClipChannels][MaxOutputChannels];
@@ -1817,18 +1956,45 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                     }
                 }
 
-                const PlanarView postPan = postPan_.View(rendered);
+                const PlanarView postPan = WithChannels(postPan_.View(rendered), outputs);
                 Clear(postPan);
-                for (uint32 source = 0; source < sourceChannels; ++source) {
-                    for (uint32 output = 0; output < outputs; ++output) {
-                        if ((slot.activeOutputs[source] >> output) & 1u) {
-                            slot.channelGains[source][output].MixAdd(
-                                voice.channels[source], postPan.channels[output], rendered);
+                if (pluginOutput) {
+                    // plugin stereo를 출력 2D 맵으로 섞는다(방위각 패닝·spread·비공간화 섞기
+                    // 없음). 채널 이득은 pre 패닝만 쓰므로 진행만 한다.
+                    for (uint32 side = 0; side < SpatializerOutputChannels; ++side) {
+                        for (uint32 output = 0; output < outputs; ++output) {
+                            const float gain = spatializerMap_.gains[side][output];
+                            if (gain == 0.0f) {
+                                continue;
+                            }
+
+                            const float* from = pluginOut.channels[side];
+                            float* to = postPan.channels[output];
+                            for (uint32 frame = 0; frame < rendered; ++frame) {
+                                to[frame] += gain * from[frame];
+                            }
+                        }
+                    }
+
+                    for (uint32 source = 0; source < sourceChannels; ++source) {
+                        for (uint32 output = 0; output < outputs; ++output) {
+                            if ((slot.activeOutputs[source] >> output) & 1u) {
+                                slot.channelGains[source][output].Advance(rendered);
+                            }
+                        }
+                    }
+                } else {
+                    for (uint32 source = 0; source < sourceChannels; ++source) {
+                        for (uint32 output = 0; output < outputs; ++output) {
+                            if ((slot.activeOutputs[source] >> output) & 1u) {
+                                slot.channelGains[source][output].MixAdd(
+                                    voice.channels[source], postPan.channels[output], rendered);
+                            }
                         }
                     }
                 }
 
-                const PlanarView prePan = prePan_.View(rendered);
+                const PlanarView prePan = WithChannels(prePan_.View(rendered), outputs);
                 if (hasPre) {
                     Clear(prePan);
                     for (uint32 source = 0; source < sourceChannels; ++source) {
@@ -1841,7 +2007,9 @@ void AudioMixer::RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint3
                     }
                 }
 
-                MixSends(slot, postPan, hasPre ? &prePan : nullptr, offset + produced, rendered);
+                MixSends(slot, postPan, hasPre ? &prePan : nullptr,
+                         foaPostWanted ? &foaPost : nullptr, foaPreWanted ? &foaPre : nullptr,
+                         offset + produced, rendered);
             }
 
             if (rendered < chunk) {
@@ -2066,15 +2234,23 @@ void AudioMixer::PublishBlockEnd() noexcept {
     words[next++] = counters_.streamSkippedFrames;
     // 일시정지 voice 수는 블록 끝의 현재값이다(3.44.5절).
     uint64 paused = 0;
+    uint64 spatialized = 0;
+    uint64 soundfield = 0;
     for (const VoiceSlot& slot : voices_) {
-        if ((slot.state == AudioVoiceState::Playing || slot.state == AudioVoiceState::Stopping) &&
-            (slot.pauseState == PauseState::Paused || slot.startDeferred ||
-             (slot.awaitingStream && slot.params.paused))) {
+        const bool live =
+            slot.state == AudioVoiceState::Playing || slot.state == AudioVoiceState::Stopping;
+        if (live && (slot.pauseState == PauseState::Paused || slot.startDeferred ||
+                     (slot.awaitingStream && slot.params.paused))) {
             ++paused;
         }
+
+        spatialized += live && slot.spatialized ? 1u : 0u;
+        soundfield += live && slot.params.panMode == AudioPanMode::Soundfield ? 1u : 0u;
     }
 
     counters_.pausedVoices = paused;
+    counters_.spatializerVoices = spatialized;
+    counters_.ambisonicVoices = soundfield;
     words[next++] = counters_.pausedVoices;
     words[next++] = counters_.staleBusSends;
     words[next++] = counters_.staleSignalBusUses;
@@ -2083,6 +2259,10 @@ void AudioMixer::PublishBlockEnd() noexcept {
     words[next++] = counters_.effectsProcessed;
     words[next++] = counters_.disabledBuses;
     words[next++] = counters_.activeEffects;
+    words[next++] = counters_.spatializerVoices;
+    words[next++] = counters_.ambisonicVoices;
+    words[next++] = counters_.ambisonicBuses;
+    words[next++] = counters_.spatialParamsStale;
     for (uint32 word = 0; word < CounterSnapshotWords; ++word) {
         AtomicStore<MemoryOrder::Relaxed>(&counterSnapshot_[word], words[word]);
     }

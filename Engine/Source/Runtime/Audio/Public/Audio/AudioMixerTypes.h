@@ -4,6 +4,7 @@
 #include <Audio/DynamicsProcessor.h>
 #include <Audio/Panner.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/Quaternion.h>
 
 // 믹서 설정·handle·명령·파라미터·결과 형식이다(Docs/Design/AudioSystem 3.22절).
 namespace rocks::audio {
@@ -89,6 +90,7 @@ struct AudioVoiceHandle {
 };
 
 class AudioStreamRing;
+class AudioSpatializer;
 
 } // namespace rocks::audio
 
@@ -281,6 +283,13 @@ struct AudioBusEffects {
     uint32 autoDisableFrames = DefaultAutoDisableFrames;
 };
 
+// 버스 형식이다(3.55.3절). Ambisonics는 내부 4채널 FOA(ACN)인 청자 기준 장이다 — 효과 체인·key·
+// 스피커 버스의 부모가 될 수 없고, 부모가 스피커 버스면 회전 없는 가상 decode로 더한다.
+enum class AudioBusFormat : uint8 {
+    Speakers,
+    Ambisonics
+};
+
 // plan의 버스 연결이다(3.45.4절). parent는 Master거나 같은 plan의 다른 버스다. initialParams는 이
 // generation이 처음 plan에 들어올 때 ramp 없이 쓰는 값이다. effects는 효과 체인이다(3.47.6절).
 struct AudioBusLink {
@@ -288,6 +297,7 @@ struct AudioBusLink {
     AudioBusHandle parent;
     AudioBusParams initialParams;
     AudioBusEffects effects;
+    AudioBusFormat format = AudioBusFormat::Speakers;
 };
 
 // 소유하지 않는 planar float PCM이다. 메모리는 UnregisterClip이 성공할 때까지 살아 있어야 한다.
@@ -328,7 +338,10 @@ enum class AudioPanMode : uint8 {
     // 방위각 equal-power(3.20.6절). mono clip은 azimuthDegrees 하나, stereo clip은 L 채널
     // azimuthDegrees·R 채널 rightAzimuthDegrees(stereo spread — 3.42.6절). 3채널 이상 clip은 2D
     // 채널 맵으로 바꾼다(UE IsUsing3DPanning — 3.50.4절, 바꾼 수는 clampedParams).
-    Azimuth
+    Azimuth,
+    // 4채널 FOA 원천을 soundfieldRotation으로 돌려 가상 decode한다(3.55.3절). 4채널이 아닌 clip은
+    // Direct로 바꾼다(clampedParams).
+    Soundfield
 };
 
 // voice 파라미터다. 분류·사용자·동시 발음 gain은 제어 쪽이 gain에 곱해 넣고, 거리 감쇠 × 차폐
@@ -339,6 +352,10 @@ struct AudioVoiceParams {
     AudioPanMode panMode = AudioPanMode::Direct;
     float azimuthDegrees = 0.0f;
     float rightAzimuthDegrees = 0.0f;
+    // 청자 기준 앙각(도, 위가 +)이다. 앰비소닉 버스 인코드 send만 쓴다(방위각 패닝은 수평이다).
+    float elevationDegrees = 0.0f;
+    // Soundfield decode 회전(청자 × 원천)이다. 정규화할 수 없으면 항등으로 바꾼다(clampedParams).
+    Quat soundfieldRotation;
     float nonSpatializedAmount = 0.0f;
     // 비공간화 비율로 섞는 이득의 배치다(3.42.6절).
     AudioOmniMode omniMode = AudioOmniMode::OmniDirectional;
@@ -389,6 +406,8 @@ struct AudioRtCommand {
     uint32 startFrame = 0;
     bool loop = false;
     uint32 stopAllEpoch = 0;
+    // plugin voice로 시작한다(3.55.2절 — PreparePlay가 plugin·채널 수를 검사했다).
+    bool spatialize = false;
 };
 
 enum class AudioVoiceState : uint8 {
@@ -473,6 +492,12 @@ struct AudioMixerCounters {
     uint64 effectsProcessed = 0;
     uint64 disabledBuses = 0;
     uint64 activeEffects = 0;
+    // 지금 plugin voice 수·Soundfield voice 수·plan의 앰비소닉 버스 수(현재값)와, 공간 파라미터
+    // seqlock을 정해진 횟수 안에 못 읽어 지난 값을 쓴 수(누적)다(3.55절).
+    uint64 spatializerVoices = 0;
+    uint64 ambisonicVoices = 0;
+    uint64 ambisonicBuses = 0;
+    uint64 spatialParamsStale = 0;
 };
 
 // 마스터 limiter 기본 프리셋이다(3.22.7절): −1 dBFS, 지연 0, 즉시 어택, 100 ms 릴리스.
@@ -506,6 +531,9 @@ struct AudioMixerConfig {
     // 서비스가 기다린다 — 3.40.1절). null이면 알리지 않는다(Inline 시험). 믹서보다 오래 살아야
     // 한다.
     platform::RealtimeWakeSignal* streamRefillSignal = nullptr;
+    // 공간화 plugin(3.55.2절)이다. null이면 없다. 믹서보다 오래 살아야 하고, TryCreate가
+    // Initialize를 부른다(실패하면 TryCreate가 그 오류로 실패한다).
+    AudioSpatializer* spatializer = nullptr;
 };
 
 // RenderBlock 결과다. consumedCommands는 commands 앞에서부터 소비한 수다.

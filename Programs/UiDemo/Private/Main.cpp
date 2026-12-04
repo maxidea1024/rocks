@@ -1,4 +1,5 @@
 #include "DemoColorThemes.h"
+#include "DemoEditorSettings.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
 #include "DemoRasterImages.h"
@@ -230,6 +231,16 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 6;
     }
 
+    // 편집기 설정(단축키·배율 잠금 — Docs/Design/UiToolkit 34.8절)이다. 자체 시험·캡처는 사용자
+    // 파일을 읽지도 쓰지도 않는다(결과가 사용자 설정에 기대지 않는다).
+    gallery::EditorPartsPage& editorParts = gallery.EditorParts();
+    DemoEditorSettings editorSettings(
+        allocator, editorParts.data->bindings,
+        editorParts.transform ? editorParts.transform->RowValue(TransformRow::Scale) : nullptr);
+    if (!selfTest && !snapshot) {
+        editorSettings.Load();
+    }
+
     if (selfTest) {
         return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
     }
@@ -285,6 +296,11 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     if (auto saving = colorThemes.EnableSaving(); !saving) {
         Log::Warning(LogUiDemo, "Color theme changes will not be saved ({Error})",
+                     ErrorCodeName(saving.Error()));
+    }
+
+    if (auto saving = editorSettings.EnableSaving(); !saving) {
+        Log::Warning(LogUiDemo, "Editor setting changes will not be saved ({Error})",
                      ErrorCodeName(saving.Error()));
     }
 

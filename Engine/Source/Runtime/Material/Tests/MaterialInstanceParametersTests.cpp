@@ -1,4 +1,7 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialBase.generated.h>
@@ -6,18 +9,61 @@
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <Material/MaterialModule.h>
+#include <Material/MaterialStaticPermutation.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
-// 인스턴스 파라미터 해석 시험이다(Docs/Design/MaterialSystem 12.9절 MS6a): 루트 사본, 잎에 가까운
-// override가 이김(Scalar·Vector·DoubleVector·DynamicBool·Texture), 종류가 다른 같은 키·아직
+// 인스턴스 파라미터 해석 시험이다(Docs/Design/MaterialSystem 12.9절 MS6a·MS6b3): 루트 사본, 잎에
+// 가까운 override가 이김(Scalar·Vector·DoubleVector·DynamicBool·Texture), 종류가 다른 같은 키·아직
 // 적용하지 않는 종류는 기본값, 루트 표에 없는 키는 무시, 오류(null·종류·부모 없음·순환·텍스처
-// 번호).
+// 번호), 가장 가까운 static 변형이 artifact 주인이고 그 표가 사본이다.
 using namespace rocks;
 namespace material_instance_parameters_tests_file {
 
 namespace {
+
+// 시험 하나 동안 Material.Instance 범주의 Warning 이상 기록을 센다(이 범위 동안 Log가 여기로 간다).
+struct InstanceWarnings {
+    InstanceWarnings() noexcept : logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(sink).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Warning;
+        return config;
+    }
+
+    // 지금까지 센 수다(센 뒤 0으로 되돌린다).
+    uint32 Take() noexcept {
+        (void)logs.Pump();
+        const uint32 count = sink.count;
+        sink.count = 0;
+        return count;
+    }
+
+    class Sink final : public RuntimeLogSink {
+    public:
+        Result<void> Write(const LogEvent& event) noexcept override {
+            if (event.level >= LogLevel::Warning && event.category == "Material.Instance") {
+                ++count;
+            }
+
+            return Result<void>::Success();
+        }
+
+        uint32 count = 0;
+    };
+
+    // sink는 logs보다 오래 산다(먼저 선언).
+    Sink sink;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
 
 constexpr uint64 OwnerIdValue = 0x6b0;
 constexpr Guid ScalarId{0x6b, 1};
@@ -178,7 +224,7 @@ TEST(MaterialInstance_ResolvesParameterChain) {
     };
 
     auto fromLeaf = resolve(leaf);
-    REQUIRE(fromLeaf && fromLeaf.Value() == root);
+    REQUIRE(fromLeaf && fromLeaf.Value().root == root && fromLeaf.Value().artifactOwner == root);
     REQUIRE(parameters.Size() == 6 && textures.Size() == 6);
     CHECK(parameters[0].key.parameterId == ScalarId);
     CHECK(parameters[0].defaults[0] == static_cast<double>(LeafScalar));
@@ -192,13 +238,13 @@ TEST(MaterialInstance_ResolvesParameterChain) {
     }
 
     auto fromMid = resolve(mid);
-    REQUIRE(fromMid && fromMid.Value() == root);
+    REQUIRE(fromMid && fromMid.Value().root == root);
     CHECK(parameters[0].defaults[0] == static_cast<double>(MidScalar));
     CHECK(parameters[1].defaults[1] == 0.0);
     CHECK(parameters[5].defaults[0] == 0.0);
 
     auto fromRoot = resolve(root);
-    REQUIRE(fromRoot && fromRoot.Value() == root);
+    REQUIRE(fromRoot && fromRoot.Value().root == root && fromRoot.Value().artifactOwner == root);
     CHECK(parameters[0].defaults[0] == RootScalar);
     CHECK(textures[2] == rootTexture);
 
@@ -214,6 +260,179 @@ TEST(MaterialInstance_ResolvesParameterChain) {
         return true;
     }));
     CHECK(resolve(leaf).Error() == ErrorCode::CorruptData);
+}
+
+// MS6b3: 잎 → 루트로 staticPermutation.artifacts가 있는 처음 인스턴스가 artifact 주인이고(변형이
+// 둘이면 가까운 쪽, 표만 있고 artifact가 없으면 주인이 아니다), 사본 표는 그 변형의 표다(텍스처
+// 번호는 루트 referencedTextures). 주인 아래·위 인스턴스의 override가 모두 적용되고 변형 표에 없는
+// 키는 무시한다. 쿠킹 안 된 패키지에서 주인보다 잎 쪽 static override는 Warning이다(엔진 기본
+// 머티리얼 루트의 trait는 제외).
+TEST(MaterialInstance_ResolvesStaticPermutationOwner) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    InstanceWarnings warnings;
+    REQUIRE(warnings.started);
+    RootRef<Package> packages[6];
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6d0, packages[0]);
+    const ObjectHandle upper = MakeAsset<MaterialInstance>(env, 0x6d1, packages[1]);
+    const ObjectHandle variant = MakeAsset<MaterialInstance>(env, 0x6d2, packages[2]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6d3, packages[3]);
+    const ObjectHandle rootTexture = MakeAsset<Texture2D>(env, 0x6d4, packages[4]);
+    const ObjectHandle overrideTexture = MakeAsset<Texture2D>(env, 0x6d5, packages[5]);
+    REQUIRE(!root.IsNull() && !upper.IsNull() && !variant.IsNull() && !leaf.IsNull() &&
+            !rootTexture.IsNull() && !overrideTexture.IsNull());
+
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [&](Material& value) noexcept {
+        using material::MaterialParameterType;
+        return source.AddReference(access, root, value.referencedTextures, rootTexture).IsOk() &&
+               AddParameter(value, ScalarId, MaterialParameterType::Scalar, RootScalar) &&
+               AddParameter(value, VectorId, MaterialParameterType::Vector, 0.0) &&
+               AddParameter(value, TextureId, MaterialParameterType::Texture, 0.0, 0);
+    }));
+    // upper: 루트 아래 override(주인 위 — 적용된다).
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, upper, [&](MaterialInstance& value) noexcept {
+            material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
+            SetKey(scalar.key, ScalarId);
+            scalar.value = MidScalar;
+            return source.SetReference(access, upper, value.parent, root).IsOk() &&
+                   value.scalarOverrides.TryPushBack(Move(scalar)).IsOk();
+        }));
+    // variant: 자기 표(Scalar·Texture — Vector는 변형이 닿지 않는다)와 artifact 하나.
+    const auto fillPermutation = [&](ObjectHandle owner, uint32 texture, bool artifact) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, owner, [&](MaterialInstance& value) noexcept {
+                MaterialStaticPermutation& permutation = value.staticPermutation;
+                permutation.parameters.Clear();
+                permutation.artifacts.Clear();
+                const Guid ids[] = {ScalarId, TextureId};
+                for (const Guid id : ids) {
+                    material::MaterialParameterInfo info(permutation.parameters.GetAllocator());
+                    SetKey(info.key, id);
+                    info.type = id == ScalarId ? material::MaterialParameterType::Scalar
+                                               : material::MaterialParameterType::Texture;
+                    info.texture = id == ScalarId ? material::NoMaterialReference : texture;
+                    if (!permutation.parameters.TryPushBack(Move(info))) {
+                        return false;
+                    }
+                }
+
+                if (!artifact) {
+                    return true;
+                }
+
+                material::MaterialArtifact made(permutation.artifacts.GetAllocator());
+                return permutation.artifacts.TryPushBack(Move(made)).IsOk();
+            });
+    };
+    REQUIRE(fillPermutation(variant, 0, true));
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [&](MaterialInstance& value) noexcept {
+            material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
+            return source.SetReference(access, variant, value.parent, upper).IsOk() &&
+                   value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
+        }));
+    // leaf: 주인 아래 Scalar·Vector·Texture override(Vector는 변형 표에 없어 무시).
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [&](MaterialInstance& value) noexcept {
+            material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
+            SetKey(scalar.key, ScalarId);
+            scalar.value = LeafScalar;
+            material::VectorParameterOverride color(value.vectorOverrides.GetAllocator());
+            SetKey(color.key, VectorId);
+            color.value.r = 1.0f;
+            if (!source.SetReference(access, leaf, value.parent, variant) ||
+                !value.scalarOverrides.TryPushBack(Move(scalar)) ||
+                !value.vectorOverrides.TryPushBack(Move(color))) {
+                return false;
+            }
+
+            auto index = source.AddElement(access, leaf, value.textureOverrides);
+            if (!index) {
+                return false;
+            }
+
+            SetKey(value.textureOverrides[index.Value()].key, TextureId);
+            return source
+                .SetElementReference(access, leaf, value.textureOverrides, index.Value(),
+                                     value.textureOverrides[index.Value()].value, overrideTexture)
+                .IsOk();
+        }));
+
+    Array<material::MaterialParameterInfo> parameters(env.allocator);
+    Array<ObjectHandle> textures(env.allocator);
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialInstanceParameters(source, access, material, parameters, textures);
+    };
+
+    auto fromLeaf = resolve(leaf);
+    REQUIRE(fromLeaf);
+    CHECK(fromLeaf.Value().root == root);
+    CHECK(fromLeaf.Value().artifactOwner == variant);
+    REQUIRE(parameters.Size() == 2 && textures.Size() == 2);
+    CHECK(parameters[0].key.parameterId == ScalarId);
+    CHECK(parameters[0].defaults[0] == static_cast<double>(LeafScalar));
+    CHECK(parameters[1].key.parameterId == TextureId);
+    CHECK(textures[0].IsNull());
+    CHECK(textures[1] == overrideTexture);
+    // 주인 자신의 static override는 경고하지 않는다.
+    CHECK(warnings.Take() == 0);
+
+    auto fromVariant = resolve(variant);
+    REQUIRE(fromVariant && fromVariant.Value().artifactOwner == variant);
+    CHECK(parameters[0].defaults[0] == static_cast<double>(MidScalar));
+    CHECK(textures[1] == rootTexture);
+
+    auto fromUpper = resolve(upper);
+    REQUIRE(fromUpper && fromUpper.Value().artifactOwner == root);
+    REQUIRE(parameters.Size() == 3);
+    CHECK(parameters[0].defaults[0] == static_cast<double>(MidScalar));
+
+    // 변형이 둘이면 잎에 가까운 쪽이 주인이다.
+    REQUIRE(fillPermutation(upper, 0, true));
+    auto twoVariants = resolve(leaf);
+    REQUIRE(twoVariants && twoVariants.Value().artifactOwner == variant);
+    auto fromUpperVariant = resolve(upper);
+    REQUIRE(fromUpperVariant && fromUpperVariant.Value().artifactOwner == upper);
+    // artifact 없이 표만 있는 인스턴스는 주인이 아니다(위 변형으로 간다).
+    REQUIRE(fillPermutation(variant, 0, false));
+    auto tableOnly = resolve(leaf);
+    REQUIRE(tableOnly && tableOnly.Value().artifactOwner == upper);
+    // 주인(upper)보다 잎 쪽의 static override(variant의 스위치)는 쿠킹 안 된 패키지라 Warning이다.
+    CHECK(warnings.Take() == 1);
+
+    // 엔진 기본 머티리얼 루트에서 trait만 덮은 인스턴스는 경고하지 않는다(쿠킹 판정과 같다).
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, leaf, [](MaterialInstance& value) noexcept {
+            value.traitOverrides.blendMode = BlendMode::Masked;
+            return true;
+        }));
+    REQUIRE(fillPermutation(variant, 0, true));
+    REQUIRE(resolve(leaf));
+    CHECK(warnings.Take() == 1);
+    REQUIRE(asset_test::WithBorrow<Material>(source, root, [](Material& value) noexcept {
+        value.traits.engineDefaultMaterial = true;
+        return true;
+    }));
+    REQUIRE(resolve(leaf));
+    CHECK(warnings.Take() == 0);
+
+    // 변형 표의 텍스처 번호도 루트 referencedTextures 범위 안이어야 하고, 표는 정렬·유일이어야
+    // 한다.
+    REQUIRE(fillPermutation(variant, 3, true));
+    CHECK(resolve(leaf).Error() == ErrorCode::CorruptData);
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        source, variant, [](MaterialInstance& value) noexcept {
+            Array<material::MaterialParameterInfo>& table = value.staticPermutation.parameters;
+            table[1].texture = 0;
+            table[1].key.parameterId = table[0].key.parameterId;
+            return true;
+        }));
+    CHECK(resolve(leaf).Error() == ErrorCode::CorruptData);
+    CHECK(warnings.Take() >= 1);
 }
 
 } // namespace material_instance_parameters_tests_file
