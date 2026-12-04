@@ -88,10 +88,10 @@ Result<EditConditionResult> EvaluateEditCondition(const EditConditionTarget&, co
 ```
 
 - **여러 대상:** 대상마다 평가해 모두 같으면 그 값, 갈리면 `Indeterminate`다.
-  - `EnableIf`가 `Indeterminate`면 편집 가능으로 보이고 인라인 체크 상자를 "섞임"으로 그린다. 섞임에서 누르면 모든 대상의 bool을 true로 쓴다(UE는 `OldValue &=`로 모은 값을 뒤집어 모두 같은 값을 넣는다 — `PropertyNode.cpp:1623-1630`).
+  - `EnableIf`가 `Indeterminate`면 편집 가능으로 보이고 인라인 체크 상자를 "섞임"으로 그린다. 섞임에서 누르면 모든 대상의 bool을 true로 쓴다. UE `ToggleEditConditionState`(`PropertyNode.cpp:1617-1625`)는 누적 AND를 대상마다 그 자리에서 뒤집어 써서 [참, 거짓]이 [거짓, 참]처럼 섞임으로 남을 수 있다 — 따라 하지 않는다(UiToolkit 35.12절, rocks-51 확인).
   - `ShowIf`가 `Indeterminate`면 보인다.
   - UE는 필드 값이 갈리면 결과가 정해지지 않아 편집 가능으로 보고(`EditConditionContext.cpp:318-326`, `PropertyNode.cpp:1542-1554`), 함수는 대상마다 AND한다(`EditConditionContext.cpp:252-276`). Rocks는 필드·함수 모두 위 규칙 하나다.
-  - 소비처 요구: UiToolkit 35장 `PropertyGridItem::editConditionToggle`은 `Optional<bool>`이라 섞임을 나타내지 못한다(35장 35행). 세 상태(꺼짐·켜짐·섞임)로 바꾸도록 UI 담당(rocks-51)에 요구한다.
+  - 소비처: UiToolkit 35.12절 `PropertyGridItem::editConditionToggle`은 `Optional<CheckState>`다(세 상태 — b91b5685c). 섞임이면 이름·값은 편집 가능이고 누르면 `OnEditConditionChanged(key, true)`다.
 - **실패:** `EnableIf`는 편집 가능, `ShowIf`는 보임으로 보되 Error 로그(필드 경로·원문·원인)를 남긴다(EM-D7 — 같은 필드·원인은 한 번). 형식 검사를 지난 표라 실패는 계약 위반(스키마 불일치·함수 오류)뿐이다.
 - 평가 시점은 소비처가 정한다(UiToolkit 35장 `UpdateItemStates` — UE도 프레임마다 묻는다).
 

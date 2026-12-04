@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -60,7 +61,13 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
         const auto& field = lease.Value().Schema().fields[0];
         CHECK(field.id == PropertyId(0x31));
         CHECK(HasFlag(field.flags, FieldFlags::ReadOnly));
-        CHECK(StringView(field.category.Data(), field.category.Size()) == StringView("Stats"));
+#if ROCKS_WITH_EDITOR_DATA
+        // 범주는 편집 메타데이터 블록에 있다(Docs/Design/EditorMetadata 1.1절).
+        const Span<const char> category = FieldCategory(field);
+        CHECK(StringView(category.Data(), category.Size()) == StringView("Stats"));
+#else
+        CHECK(field.editor == nullptr);
+#endif
         CHECK(StringView(field.displayName.Data(), field.displayName.Size()) ==
               StringView("\xEC\xB2\xB4\xEB\xA0\xA5"));
         FieldValue value(allocator);
@@ -247,17 +254,43 @@ TEST(ReflectionPropertyDisplayMetadataIsDeepCopiedAndUnknownFlagsAreRejected) {
             fields[index] = schema.fields[index];
         char category[] = "Custom";
         char display[] = "Health";
-        fields[0].category = {category, 6};
-        fields[0].displayName = {display, 6};
+        char help[] = "Hit points";
+        Guid allowed[] = {GeneratedType<AbstractBase>::Id()};
+        // 편집 블록과 그 안 문자열·목록도 등록이 깊게 복사한다(EditorMetadata 1.1절).
+        FieldEditorMeta editor;
+        editor.exposure = EditExposure::Edit;
+        editor.category = {category, 6};
+        editor.help = {help, 10};
+        editor.allowedTypes = {allowed, 1};
+        // 상속 필드(fields[0] — AbstractBase::baseValue)의 편집 블록은 기반 레코드와 같아야
+        // 한다(깊게 대조 — EditorMetadata 1.1절). 자기 필드(fields[2] — label)에 둔다.
+        fields[0].editor = &editor;
         schema.fields = {fields, 4};
+        CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::TypeMismatch);
+        fields[0] = GeneratedType<PropertyNode>::Schema().fields[0];
+        fields[2].editor = &editor;
+        fields[0].displayName = {display, 6};
         auto registration = types.Register(schema, GeneratedType<PropertyNode>::Ops());
         REQUIRE(registration);
         category[0] = 'X';
         display[0] = 'X';
+        help[0] = 'X';
+        allowed[0] = Guid{};
+        editor.exposure = EditExposure::None;
         auto lease = types.Acquire(schema.id);
         REQUIRE(lease);
         const auto& copied = lease.Value().Schema().fields[0];
-        CHECK(StringView(copied.category.Data(), copied.category.Size()) == StringView("Custom"));
+        const auto& edited = lease.Value().Schema().fields[2];
+        REQUIRE(edited.editor != nullptr);
+        CHECK(edited.editor != &editor);
+        CHECK(edited.editor->exposure == EditExposure::Edit);
+        CHECK(StringView(edited.editor->category.Data(), edited.editor->category.Size()) ==
+              StringView("Custom"));
+        CHECK(StringView(edited.editor->help.Data(), edited.editor->help.Size()) ==
+              StringView("Hit points"));
+        REQUIRE(edited.editor->allowedTypes.Size() == 1);
+        CHECK(edited.editor->allowedTypes[0] == GeneratedType<AbstractBase>::Id());
         CHECK(StringView(copied.displayName.Data(), copied.displayName.Size()) ==
               StringView("Health"));
         lease.Value().Reset();

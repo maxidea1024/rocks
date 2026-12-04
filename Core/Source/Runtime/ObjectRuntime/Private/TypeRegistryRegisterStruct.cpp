@@ -1,4 +1,5 @@
 #include "TypeRegistryInternal.h"
+#include "TypeRegistryEditorMeta.h"
 #include "TypeRegistryRegisterInternal.h"
 
 #include <Base/PlacementNew.h>
@@ -269,20 +270,34 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
     // 값 대상과 키 대상(리플렉션 B9f2) 레코드 포인터를 이어 둔다.
     const usize typesEnd = typesOffset + 2 * schema.fields.Size() * sizeof(Record*);
     const usize orderOffset = (typesEnd + alignof(uint32) - 1) & ~(alignof(uint32) - 1);
+    // 편집 메타데이터 블록(Docs/Design/EditorMetadata 1.1절 — 멤버·타입)을 색인 뒤에 둔다.
+    auto fieldEditorChecked = detail::ValidateFieldEditorMetas(schema.fields);
+    if (!fieldEditorChecked) {
+        return Result<TypeRegistrationToken>::Failure(fieldEditorChecked.Error());
+    }
+
+    detail::EditorMetaBlockLayout fieldEditorBlock = fieldEditorChecked.Value();
+    auto typeEditorChecked = detail::ValidateTypeEditorMeta(schema.editor);
+    if (!typeEditorChecked) {
+        return Result<TypeRegistrationToken>::Failure(typeEditorChecked.Error());
+    }
+
+    detail::EditorMetaBlockLayout typeEditorBlock = typeEditorChecked.Value();
+    const usize fieldEditorsEnd =
+        fieldEditorBlock.Place(orderOffset + schema.fields.Size() * sizeof(uint32));
+    const usize typeEditorEnd = typeEditorBlock.Place(fieldEditorsEnd);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
-    const usize idsOffset =
-        (orderOffset + schema.fields.Size() * sizeof(uint32) + alignof(Guid) - 1) &
-        ~(alignof(Guid) - 1);
+    const usize idsOffset = (typeEditorEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     usize bytes = idsOffset + schema.editorOnlyFieldIds.Size() * sizeof(Guid);
-    if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size())) {
+    if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
+        !AddBytes(bytes, fieldEditorBlock.textBytes) ||
+        !AddBytes(bytes, typeEditorBlock.textBytes)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
     }
 
     for (const FieldSchema& field : schema.fields) {
         if (!AddBytes(bytes, field.name.Size()) || !AddBytes(bytes, field.attributes.Size()) ||
-            !AddBytes(bytes, field.category.Size()) || !AddBytes(bytes, field.displayName.Size()) ||
-            !AddBytes(bytes, field.toolName.Size()) ||
-            !AddBytes(bytes, field.assetBundles.Size())) {
+            !AddBytes(bytes, field.displayName.Size()) || !AddBytes(bytes, field.toolName.Size())) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
         }
     }
@@ -437,10 +452,8 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
         ::new (fields + index) FieldSchema(schema.fields[index]);
         fields[index].name = CopyBytes(schema.fields[index].name, cursor);
         fields[index].attributes = CopyBytes(schema.fields[index].attributes, cursor);
-        fields[index].category = CopyBytes(schema.fields[index].category, cursor);
         fields[index].displayName = CopyBytes(schema.fields[index].displayName, cursor);
         fields[index].toolName = CopyBytes(schema.fields[index].toolName, cursor);
-        fields[index].assetBundles = CopyBytes(schema.fields[index].assetBundles, cursor);
         // 멤버 함수표는 스키마 순서로 둔다(codec이 index로 바로 찾는다).
         for (const RuntimeStructFieldOps& candidate : ops.fields) {
             if (candidate.fieldId == fields[index].id) {
@@ -452,6 +465,10 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema& sch
         fieldOrder[index] = static_cast<uint32>(index);
     }
 
+    detail::CopyFieldEditorMetas(fieldEditorBlock, static_cast<uint8*>(memory.Value()),
+                                 schema.fields, fields, cursor);
+    record->schema.editor = detail::CopyTypeEditorMeta(
+        typeEditorBlock, static_cast<uint8*>(memory.Value()), schema.editor, cursor);
     algo::Sort(Span<uint32>(fieldOrder, schema.fields.Size()),
                [fields](uint32 left, uint32 right) noexcept {
                    const Guid a = fields[left].id;
