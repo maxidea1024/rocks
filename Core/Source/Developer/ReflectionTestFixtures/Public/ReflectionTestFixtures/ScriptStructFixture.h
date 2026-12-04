@@ -1,6 +1,9 @@
 #pragma once
 
+#include <Core/Error.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
@@ -42,18 +45,68 @@ struct ScriptPoint {
     ROCKS_PROPERTY() WeakObjectRef<Object> owner;
     ROCKS_PROPERTY() ScriptInner inner;
     ROCKS_PROPERTY() Name note;
+    // 단일 값 내부 Optional 멤버다(12절 EI2f5e2 — 기본 unset).
+    ROCKS_PROPERTY() Optional<int32> limit;
+    ROCKS_PROPERTY() Optional<String> alias;
 };
 
-// ScriptPoint 필드를 가진 클래스다.
+// ScriptPoint 필드와 struct 매개변수·반환 함수(12절 EI2f5d)를 가진 클래스다.
 ROCKS_CLASS()
 class StructTarget : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit StructTarget(Allocator& allocator) noexcept : point(allocator) {
+    explicit StructTarget(Allocator& allocator) noexcept
+        : point(allocator), allocator_(&allocator) {
     }
 
     ROCKS_PROPERTY(Notify) ScriptPoint point;
+
+    // value의 count와 inner.depth의 합이다.
+    ROCKS_FUNCTION() int32 Sum(const ScriptPoint& value) const noexcept {
+        return value.count + value.inner.depth;
+    }
+
+    // count와 label "made"를 담은 기본 struct다. 부를 때마다 calls가 1 오른다.
+    ROCKS_FUNCTION() ScriptPoint Make(int32 count) noexcept {
+        ++calls;
+        ScriptPoint made(*allocator_);
+        made.count = count;
+        static_cast<void>(made.label.TryAssign("made"));
+        return made;
+    }
+
+    // count가 음수면 NotFound, 아니면 Make와 같다.
+    ROCKS_FUNCTION() Result<ScriptPoint> MakeChecked(int32 count) noexcept {
+        if (count < 0) {
+            return Result<ScriptPoint>::Failure(ErrorCode::NotFound);
+        }
+
+        return Result<ScriptPoint>::Success(Make(count));
+    }
+
+    ROCKS_NATIVE() int32 calls = 0;
+
+private:
+    ROCKS_NATIVE() Allocator* allocator_;
+};
+
+// 강한 참조 멤버를 담은 struct다(12절 EI2f5f — 상자로 분리할 수 없어 멤버마다 쓴다).
+ROCKS_STRUCT()
+struct ScriptLink {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<StructTarget> target;
+    ROCKS_PROPERTY() int32 count = 0;
+};
+
+// ScriptLink 필드를 가진 클래스다.
+ROCKS_CLASS()
+class LinkTarget : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_PROPERTY(Notify) ScriptLink link;
 };
 
 } // namespace rocks::reflection_fixture

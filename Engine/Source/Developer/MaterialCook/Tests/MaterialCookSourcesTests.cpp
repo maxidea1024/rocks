@@ -620,8 +620,8 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
 
 // 함수 인스턴스 override 표(12.9절 MS6c 1·5·6항): 부른 인스턴스 → 부모 순으로 (parameterId,
 // callPath, 종류)마다 가장 가까운 것(한 인스턴스 안은 처음 것)이고, 텍스처 override 대상은 Texture
-// 참조로 모인다. 키는 static 값·텍스처 사실이 바뀌면 바뀌고, 숫자 값·사실이 같은 텍스처로 바꾸면
-// 그대로다.
+// 참조로 모인다. 키는 static 값·텍스처 사실, 빈 callPath 항목의 숫자 값·텍스처 AssetId가 바뀌면
+// 바뀌고, callPath가 있는 숫자 값은 그대로다.
 TEST(MaterialCook_GatherFunctionInstanceOverrides) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready());
@@ -801,23 +801,32 @@ TEST(MaterialCook_GatherFunctionInstanceOverrides) {
 
     ContentHash baseKey;
     REQUIRE(keyNow(baseKey));
-    // 숫자 값은 키 밖이다.
+    // callPath가 있는 숫자 값은 키 밖이다(처리기가 다시 읽는다).
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, parent, [&](MaterialFunctionInstance& value) noexcept {
+            value.scalarOverrides[1].value = 0.375f;
+            return true;
+        }));
+    ContentHash nestedChanged;
+    REQUIRE(keyNow(nestedChanged));
+    CHECK(nestedChanged == baseKey);
+    // 빈 callPath 숫자 값은 키에 든다(공유 파라미터 충돌이 적중으로 숨지 않게).
     REQUIRE(setLeaf(0.125f, false));
     ContentHash scalarChanged;
     REQUIRE(keyNow(scalarChanged));
-    CHECK(scalarChanged == baseKey);
+    CHECK(!(scalarChanged == baseKey));
     // static 값은 키에 든다.
     REQUIRE(setLeaf(0.125f, true));
     ContentHash switchChanged;
     REQUIRE(keyNow(switchChanged));
     CHECK(!(switchChanged == baseKey));
-    // 텍스처는 사실만이다: 사실이 같은 쌍둥이는 같고, 큐브는 다르다.
+    // 빈 callPath 텍스처는 AssetId도 키에 든다: 사실이 같은 쌍둥이도 다르고, 큐브도 다르다.
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, parent,
         [&](MaterialFunctionInstance& value) noexcept { return setTexture(parent, value, twin); }));
     ContentHash twinTexture;
     REQUIRE(keyNow(twinTexture));
-    CHECK(twinTexture == switchChanged);
+    CHECK(!(twinTexture == switchChanged));
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, parent,
         [&](MaterialFunctionInstance& value) noexcept { return setTexture(parent, value, sky); }));

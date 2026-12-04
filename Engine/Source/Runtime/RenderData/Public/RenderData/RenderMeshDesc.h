@@ -52,6 +52,9 @@ struct RenderMeshDesc {
     RenderLocalBounds bounds;
     // UV 채널 수(0–8 — MeshDrawConstants.texCoordCount)다.
     uint32 texCoordCount = 0;
+    // 정점 수다(Renderer 21.5절 공용 기본 stream의 크기 — 색·UV stream이 없는 메시를 머티리얼
+    // pass로 그릴 때 쓴다). 0이면 그런 메시의 머티리얼 pass를 그리지 않는다(Warning 한 번).
+    uint32 vertexCount = 0;
 };
 
 } // namespace rocks::render

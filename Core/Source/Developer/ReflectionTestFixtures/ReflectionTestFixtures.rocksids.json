@@ -2729,6 +2729,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::eager",
+      "id": "02fab56470274269aeada393d427674f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::lazy",
+      "id": "0484972bbd4d409f814f6595e8ebb3e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::lazyList",
+      "id": "da7dc3ff612a433498de7a9f4f1ce713",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazyHolder::lazySlot",
+      "id": "9255ec33af1644709ecb13b461e7aebb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LazySlot::target",
+      "id": "12e83919d5c6447fa06f416b758a46cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::LinkTarget::link",
+      "id": "edd65709c9804226a532c0b6cea574cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::MapBag::points",
       "id": "9d7ad406e976494f999c968a9011a534",
       "aliases": [],
@@ -3926,6 +3968,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::count",
+      "id": "716b547e93d748139be218e708dba3e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::inner",
+      "id": "73df2567ec3847e1989519ddbe6f6ab2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::label",
+      "id": "a04bedf546834868bf7661f43bc513eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::offset",
+      "id": "352cd6c50c434279b14c1662994d1c0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::ratio",
+      "id": "f2e311b621d04a5ebd94a5273c8e7e6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::OptionalVersioned::extra",
       "id": "8c6f060d443c461aa1d75ed9e8ac8dac",
       "aliases": [],
@@ -4129,6 +4206,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptLink::count",
+      "id": "bec5f515543849479e21862fccb40469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptLink::target",
+      "id": "044be58414a7470a844ba99855d59d27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptPoint::alias",
+      "id": "4e6b9a01af8846a7ba12613c19348df5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ScriptPoint::count",
       "id": "202a3d4a080c4ef2adf688b4fbd2967c",
       "aliases": [],
@@ -4145,6 +4243,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ScriptPoint::label",
       "id": "fc5e43125ce647b28e6b52af01d2e339",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptPoint::limit",
+      "id": "bbf5cf0a1d534012a2fb381376ac1c6a",
       "aliases": [],
       "retired": false
     },
@@ -5137,6 +5242,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::OptionalTarget::Twice",
+      "id": "48d511158f0d4d1992489706448dcf7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ResultTarget::Check",
       "id": "fdb77d6de6b94ef1b1c08a2aa45876c2",
       "aliases": [],
@@ -5216,6 +5328,27 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::SoftTarget::Same",
       "id": "99abca6a083e402b81ef5393e5f7920e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::Make",
+      "id": "6cbc753dc52d429dbe35926a5fd5547f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::MakeChecked",
+      "id": "c8fe2448841a4e8189f45ecd92399e47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::Sum",
+      "id": "b76272d95d8a45258d7fbd0616fa2dfa",
       "aliases": [],
       "retired": false
     },
@@ -6329,6 +6462,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::LazyHolder",
+      "id": "5684c85cfd7a4de294e20815ca8eb3f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LazySlot",
+      "id": "1588ee30752d4a9cad25b72c65240791",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::LinkTarget",
+      "id": "c9a6f5c366734f18952d67a75fe8192c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::MapAccess",
       "id": "fd6c253281f74afd8aea79721fa72bf0",
       "aliases": [],
@@ -6623,6 +6777,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::OptionalTarget",
+      "id": "2c9b8bcbf0654051a68f77de6f7161c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::OptionalVersioned",
       "id": "c16231256d5b489ea7c6b5143d4893aa",
       "aliases": [],
@@ -6723,6 +6884,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptInner",
       "id": "5925956a41fc41f983faa65f376ae564",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptLink",
+      "id": "8bd770e09cdc4b5ab0f9f30636e6a86a",
       "aliases": [],
       "retired": false
     },

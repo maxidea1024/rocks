@@ -262,4 +262,62 @@ TEST(UiFramework_SplitterReportsResizesAndHonorsMaxSlotSize) {
     bench.app.SetRoot({});
 }
 
+// 독립 모드(Docs/Design/UiToolkit 26.4절 — Rocks 확장, UE ESplitterResizeMode에 없음): 크기
+// 콜백이 있는 내용 크기 칸만 자기 끝 손잡이를 갖고(마지막 칸 포함), 끌면 그 칸만 바뀌고 뒤 칸은
+// 너비 그대로 옮겨 간다. 비율 칸·콜백 없는 칸·접힌 칸에는 손잡이가 없다.
+TEST(UiFramework_SplitterIndependentResizesOnlyItsOwnSlot) {
+    SystemAllocator allocator;
+    SplitterBench bench(allocator);
+    auto made = SharedPtr<Splitter>::TryMake(allocator, allocator);
+    auto a = bench.Pane(allocator, {100, 10});
+    auto b = bench.Pane(allocator, {80, 10});
+    auto fixed = bench.Pane(allocator, {60, 10});
+    auto fraction = bench.Pane(allocator);
+    REQUIRE(made && a && b && fixed && fraction);
+    bench.splitter = made.Value();
+    Splitter& split = *bench.splitter;
+    split.SetResizeMode(SplitterResizeMode::Independent);
+    float aLength = 0;
+    float bLength = 0;
+    const auto resize = [](SharedPtr<Frame> pane, float& stored) noexcept {
+        return Delegate<void(float)>::CreateLambda([pane, &stored](float length) noexcept {
+            stored = length;
+            pane->SetDesiredSize({length, 10});
+        });
+    };
+    REQUIRE(split.AddSlot(a.Value(), {.sizeRule = SplitterSizeRule::SizeToContent,
+                                      .onResized = resize(a.Value(), aLength)}));
+    REQUIRE(split.AddSlot(b.Value(), {.sizeRule = SplitterSizeRule::SizeToContent,
+                                      .onResized = resize(b.Value(), bLength)}));
+    REQUIRE(split.AddSlot(fixed.Value(), {.sizeRule = SplitterSizeRule::SizeToContent}));
+    REQUIRE(split.AddSlot(fraction.Value()));
+    REQUIRE(bench.Layout(600));
+    const float bStart = split.SlotOffset(1);
+
+    // 첫 칸 손잡이를 30 끌면 첫 칸만 130이 되고 둘째 칸은 너비 그대로 옮겨 간다.
+    const float handle = split.SlotOffset(0) + split.SlotLength(0) + 1.0f;
+    bench.Pointer(PointerEventType::Down, handle);
+    REQUIRE(split.IsResizing());
+    bench.Pointer(PointerEventType::Move, handle + 30);
+    bench.Pointer(PointerEventType::Up, handle + 30);
+    REQUIRE(bench.Layout(600));
+    CHECK(SplitterNear(aLength, 130) && bLength == 0);
+    CHECK(SplitterNear(split.SlotLength(1), 80) && SplitterNear(split.SlotOffset(1), bStart + 30));
+
+    // 둘째 칸 끝 손잡이도 있다(마지막 조절 칸 — 뒤 칸이 없어도). 콜백 없는 칸·비율 칸 끝에는 없다.
+    const float bHandle = split.SlotOffset(1) + split.SlotLength(1) + 1.0f;
+    bench.Pointer(PointerEventType::Move, bHandle);
+    CHECK(split.HoveredHandle() && split.HoveredHandle().Value() == 1);
+    const float fixedHandle = split.SlotOffset(2) + split.SlotLength(2) + 1.0f;
+    bench.Pointer(PointerEventType::Move, fixedHandle);
+    CHECK(!split.HoveredHandle());
+
+    // 접힌 칸은 손잡이가 없다.
+    a.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(bench.Layout(600));
+    bench.Pointer(PointerEventType::Move, split.SlotOffset(1) + split.SlotLength(1) + 1.0f);
+    CHECK(split.HoveredHandle() && split.HoveredHandle().Value() == 1);
+    bench.app.SetRoot({});
+}
+
 } // namespace rocks::ui

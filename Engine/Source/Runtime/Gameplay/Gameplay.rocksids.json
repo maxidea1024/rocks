@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::FloatingPawnMovement::acceleration_",
+      "id": "e426fbed442c4bd8b5d20b76bcbd257f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FloatingPawnMovement::deceleration_",
+      "id": "1a684c2cea754ce9b9f4ea2ad1bbff7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FloatingPawnMovement::maxSpeed_",
+      "id": "ca333dd72366443c9e0d7e28582cb5d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FloatingPawnMovement::turningBoost_",
+      "id": "b78056ebb5744a9e8b1c6d88f2876d40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::GameInstance::localPlayers_",
       "id": "d2b79efe2ec24551a31a0d9fcee2f67f",
       "aliases": [],
@@ -19,6 +47,13 @@
       "kind": "field",
       "name": "rocks::InputComponent::priority_",
       "id": "8101861f1e384674ad9ec044edf610c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SpectatorPawnMovement::ignoreTimeDilation_",
+      "id": "e62dbb1aa791456ab459b0b02f8366a3",
       "aliases": [],
       "retired": false
     },
@@ -47,6 +82,13 @@
       "kind": "type",
       "name": "rocks::Controller",
       "id": "de221b0a116c47e2a1be5fdcd3d2c277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FloatingPawnMovement",
+      "id": "715f8356b0f7467c82192365e4861d9f",
       "aliases": [],
       "retired": false
     },
@@ -94,6 +136,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PawnMovementComponent",
+      "id": "e7402d57fe7f47d3a75a1d5d10240158",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlayerController",
       "id": "4d112200159c4861a8781c9b302da99d",
       "aliases": [],
@@ -110,6 +159,13 @@
       "kind": "type",
       "name": "rocks::PlayerState",
       "id": "ccb9bb44b464419e9ebf260c7119fc3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SpectatorPawnMovement",
+      "id": "3900fa9456a34d34b20e71dc213cfafb",
       "aliases": [],
       "retired": false
     }

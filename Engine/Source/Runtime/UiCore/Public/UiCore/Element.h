@@ -306,6 +306,21 @@ public:
     virtual DragOverReply OnDragOver(const DragEvent& event) noexcept;
     // 여기에 놓았다. 처리하면 true(bubble이 멈추고 연산은 Dropped로 끝난다).
     virtual bool OnDrop(const DragEvent& event) noexcept;
+    // 끄는 연산을 받을 수 있는 후보인지다(Docs/Design/UiToolkit 36장 — UE SDropTarget의 받을 수
+    // 있는 대상 판정). Application::RegisterDragCandidate로 등록한 요소만 불리고, 끌기 시작·끝,
+    // 등록, OS 파일 끌기 진입(창 호스트), RefreshDragCandidates 때 부른다. 위치와 무관한 판정이고
+    // 부작용이 없어야 한다(UI·데이터를 바꾸거나 파일을 읽지 않는다). 기본은 거짓이다.
+    //
+    // 사용 예:
+    //   bool CanAcceptDragCandidate(const DragOperation& op) const noexcept override {
+    //       return op.IsA<OsFileDragOperation>() || op.IsA<AssetDragOperation>();
+    //   }
+    virtual bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept;
+    // 등록된 요소의 후보 보임이 바뀌었을 때만 부른다(같은 값은 다시 부르지 않는다). 후보 표시를
+    // 그리고 paint를 무효화하는 자리다. 이 안에서 등록·해제·RefreshDragCandidates를 불러도
+    // 된다(Application이 갱신을 다시 돈다). 상태는 지금 bool 하나다(Candidate·Active·Rejected
+    // 구분은 DT1 — 36.9절).
+    virtual void OnDragCandidateChanged(bool candidate) noexcept;
 
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;

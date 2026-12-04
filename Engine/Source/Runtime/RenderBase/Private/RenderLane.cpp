@@ -64,6 +64,7 @@ void ApplyContentUpdate(RenderLaneContext& context, ContentUpdate& update) noexc
                 context.ReportFailure(updated.Error());
             }
         }
+
         return;
     }
 
@@ -1009,6 +1010,10 @@ Result<void> RenderLane::Drain(RenderDrainReason reason) noexcept {
 
 bool RenderLane::IsExecutingLaneTask() const noexcept {
     return lane_.IsExecutingTask();
+}
+
+bool RenderLane::IsDeviceLost() const noexcept {
+    return device_.IsLost();
 }
 
 ErrorCode RenderLane::Failure() const noexcept {

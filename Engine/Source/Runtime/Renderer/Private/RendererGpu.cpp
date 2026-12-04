@@ -2,8 +2,10 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Graphics/ConstantBuffer.h>
 #include <Graphics/Device.h>
 #include <Graphics/ShaderBindings.h>
+#include <MaterialRuntime/MaterialRuntime.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineStatePresets.h>
@@ -12,6 +14,7 @@
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
@@ -33,6 +36,7 @@ namespace {
 TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
+TraceScopeName BasePassName("Renderer.BasePass");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
 constexpr uint32 InstanceIndicesSlot = 1;
@@ -43,6 +47,75 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[InstanceDataSlot] = "sceneResources_instanceData";
     names.bufferViews[InstanceIndicesSlot] = "sceneResources_instanceIndices";
     return names;
+}
+
+// 머티리얼 생성 원문의 자원 이름이다(MaterialCompiler MaterialSourceWriter.cpp —
+// MaterialSystem 7.4절 9항): 상수 블록, 텍스처 MaterialTexture<k>와 짝 샘플러
+// MaterialTexture<k>Sampler, 공유 샘플러.
+constexpr char MaterialConstantsName[] = "MaterialConstants";
+constexpr char MaterialTexturePrefix[] = "MaterialTexture";
+constexpr char SharedWrapSamplerName[] = "SharedWrapSampler";
+constexpr char SharedClampSamplerName[] = "SharedClampSampler";
+// 머티리얼 자원 자리의 "없음" 표지다.
+constexpr uint32 NoMaterialBindingSlot = 0xFFFF'FFFFu;
+// 텍스처 slot 이름 버퍼 byte 수다(접두 + 10진 번호 + NUL).
+constexpr usize MaterialTextureNameBytes = 32;
+// 머티리얼 자원을 묶는 단계 수(정점·픽셀)다.
+constexpr uint32 MaterialStageCount = 2;
+constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {graphics::ShaderStage::Vertex,
+                                                                      graphics::ShaderStage::Pixel};
+
+// 공용 기본 stream 버퍼의 흰색 byte다.
+constexpr uint8 DefaultStreamWhite = 0xFF;
+// 공용 기본 stream의 처음 정점 수다(그 뒤 2의 거듭제곱으로 늘린다).
+constexpr uint32 MinDefaultStreamVertices = 1024;
+
+// 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
+bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept {
+    const StringView name = resource.name;
+    const StringView prefix(MaterialTexturePrefix);
+    const bool texture = name.ByteCount() >= prefix.ByteCount() &&
+                         StringView(name.Data(), prefix.ByteCount()) == prefix;
+    return texture || name == StringView(SharedWrapSamplerName) ||
+           name == StringView(SharedClampSamplerName);
+}
+
+// 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
+graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Trilinear;
+    desc.addressU = address;
+    desc.addressV = address;
+    desc.addressW = address;
+    desc.maxAnisotropy = 1;
+    return desc;
+}
+
+// "MaterialTexture<k>"를 out에 쓴다(NUL 종료).
+StringView MaterialTextureName(uint32 slot, char (&out)[MaterialTextureNameBytes]) noexcept {
+    const StringView prefix(MaterialTexturePrefix);
+    usize length = prefix.ByteCount();
+    for (usize index = 0; index < length; ++index) {
+        out[index] = prefix.Data()[index];
+    }
+
+    char digits[16] = {};
+    usize count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + slot % 10);
+        slot /= 10;
+    } while (slot != 0);
+
+    while (count > 0) {
+        out[length++] = digits[--count];
+    }
+
+    out[length] = '\0';
+    return StringView(out, length);
+}
+
+uint32 SlotOrNone(Result<uint32> slot) noexcept {
+    return slot ? slot.Value() : NoMaterialBindingSlot;
 }
 
 // 한 그래프 안 메시 버퍼 import는 handle마다 한 번이다(view·묶음·pass가 같은 메시를 다시 쓴다).
@@ -71,19 +144,66 @@ Result<GraphBuffer> ImportOnce(RenderGraph& graph, Array<ImportedBuffer>& import
     return buffer;
 }
 
+// 한 그래프 안 머티리얼 텍스처 import도 handle마다 한 번이다.
+struct ImportedTexture {
+    RenderHandle handle;
+    GraphTexture texture;
+};
+
+Result<GraphTexture> ImportTextureOnce(RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderHandle handle) noexcept {
+    for (const ImportedTexture& entry : imported) {
+        if (entry.handle == handle) {
+            return Result<GraphTexture>::Success(entry.texture);
+        }
+    }
+
+    auto texture = graph.ImportTexture(handle, "MaterialTexture");
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto pushed = imported.TryPushBack(ImportedTexture{handle, texture.Value()}); !pushed) {
+        return Result<GraphTexture>::Failure(pushed.Error());
+    }
+
+    return texture;
+}
+
 graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     graphics::RasterState raster;
     raster.cullMode = cull;
     return raster;
 }
 
+// 머티리얼 텍스처 묶기 하나다(단계·자리·그래프 텍스처).
+struct MaterialTextureBinding {
+    graphics::ShaderStage stage = graphics::ShaderStage::Pixel;
+    uint32 slot = 0;
+    GraphTexture texture;
+};
+
+// 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
+// 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
+struct MaterialDraw {
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    graphics::ConstantBufferHandle constants;
+    uint32 constantSlots[MaterialStageCount] = {};
+    uint32 sharedWrapSlots[MaterialStageCount] = {};
+    uint32 sharedClampSlots[MaterialStageCount] = {};
+    const MaterialTextureBinding* textures = nullptr;
+    uint32 textureCount = 0;
+};
+
 // pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 표가 그 사이
-// 다른 장면 적용으로 바뀌어도 된다).
+// 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수 있다.
 struct DrawBatch {
     graphics::PipelineHandle pipeline;
-    GraphBuffer vertices;
+    GraphBuffer streams[graphics::MaxVertexStreams];
+    uint64 streamOffsets[graphics::MaxVertexStreams] = {};
+    uint32 streamCount = 0;
     GraphBuffer indexBuffer;
-    uint64 vertexOffset = 0;
     uint64 indexOffset = 0;
     graphics::IndexFormat indexFormat = graphics::IndexFormat::UInt16;
     uint32 texCoordCount = 0;
@@ -91,7 +211,41 @@ struct DrawBatch {
     uint32 sectionCount = 0;
     uint32 instanceOffset = 0;
     uint32 instanceCount = 0;
+    const MaterialDraw* material = nullptr;
 };
+
+// 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
+// 건너뛴다).
+bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    static constexpr graphics::AddressMode WrapAddress = graphics::AddressMode::Wrap;
+    static constexpr graphics::AddressMode ClampAddress = graphics::AddressMode::Clamp;
+    const graphics::SamplerDesc wrap = SharedSamplerDesc(WrapAddress);
+    const graphics::SamplerDesc clamp = SharedSamplerDesc(ClampAddress);
+    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        if (material.constantSlots[stage] != NoMaterialBindingSlot) {
+            commands.SetConstantBuffer(MaterialStages[stage], material.constantSlots[stage],
+                                       material.constants);
+        }
+
+        if (material.sharedWrapSlots[stage] != NoMaterialBindingSlot &&
+            !commands.SetSampler(MaterialStages[stage], material.sharedWrapSlots[stage], &wrap)) {
+            return false;
+        }
+
+        if (material.sharedClampSlots[stage] != NoMaterialBindingSlot &&
+            !commands.SetSampler(MaterialStages[stage], material.sharedClampSlots[stage], &clamp)) {
+            return false;
+        }
+    }
+
+    for (uint32 index = 0; index < material.textureCount; ++index) {
+        const MaterialTextureBinding& binding = material.textures[index];
+        commands.SetTexture(binding.stage, binding.slot, pass.Texture(binding.texture));
+    }
+
+    return true;
+}
 
 // pass 실행 상태다(그래프 arena — 묶기 실패를 pass마다 한 번 로그).
 struct PassFailures {
@@ -118,9 +272,15 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
     commands.SetScissor(record.scissor);
     for (const DrawBatch& draw : record.draws) {
         commands.SetPipeline(draw.pipeline);
+        const MaterialDraw* material = draw.material;
+        const SharedConstantSlotMap& slotMap =
+            material != nullptr ? material->slotMap : record.slotMap;
+        const ShaderResourceMap& resources =
+            material != nullptr ? *material->resourceMap : *record.resourceMap;
         // 상수·자원 묶기가 실패한 그리기는 건너뛴다(틀린 값을 조용히 쓰지 않는다).
-        if (!record.bindings.Apply(commands, record.slotMap) ||
-            !pass.SetParameters(*record.resourceMap, record.parameters)) {
+        if (!record.bindings.Apply(commands, slotMap) ||
+            !pass.SetParameters(resources, record.parameters) ||
+            (material != nullptr && !BindMaterial(pass, *material))) {
             if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
                 Log::Error(LogRenderer,
                            "Renderer {Pass} could not bind its constants or scene resources; "
@@ -134,9 +294,13 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, 0, 0};
         (void)commands.SetDrawConstants(
             Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
-        const graphics::VertexBufferBinding binding[] = {
-            {pass.Buffer(draw.vertices), draw.vertexOffset}};
-        commands.SetVertexBuffers(0, binding);
+        graphics::VertexBufferBinding streams[graphics::MaxVertexStreams];
+        for (uint32 index = 0; index < draw.streamCount; ++index) {
+            streams[index] = {pass.Buffer(draw.streams[index]), draw.streamOffsets[index]};
+        }
+
+        commands.SetVertexBuffers(
+            0, Span<const graphics::VertexBufferBinding>(streams, draw.streamCount));
         commands.SetIndexBuffer(pass.Buffer(draw.indexBuffer), draw.indexFormat, draw.indexOffset);
         for (uint32 index = 0; index < draw.sectionCount; ++index) {
             commands.DrawIndexed(draw.sections[index].indexCount, draw.instanceCount,
@@ -205,9 +369,11 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
     return log2 > 1 ? log2 : 1u;
 }
 
-RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer) noexcept
-    : allocator_(&allocator), renderer_(&renderer), scenes_(allocator), pipelines_(allocator),
-      meshStates_(allocator) {
+RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
+                         const RendererGpuDesc& desc) noexcept
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc), scenes_(allocator),
+      pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+      retiringMaterials_(allocator) {
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -258,7 +424,8 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
     return Result<void>::Success();
 }
 
-Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept {
+Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
+                               const SharedConstantSlotTable& slots) noexcept {
     // 깊이 픽셀 셰이더는 정점 입력 축이 없는 유틸리티 타입이고 velocity 픽셀은 메시 pass 타입이다.
     PassShaders depth;
     PassShaders velocity;
@@ -276,11 +443,54 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, const SharedConstantSlotTable
     }
 
     shaders_ = &shaders;
+    project_ = projectShaders;
     slots_ = &slots;
     depthShaders_ = Move(depth);
     velocityShaders_ = Move(velocity);
     pipelines_.Clear();
     hzb_ = HzbPipeline{};
+    if (project_ == nullptr) {
+        Log::Info(LogRenderer, "Renderer has no project shader set: the base pass and material "
+                               "depth passes are not drawn");
+    } else if (!desc_.depthPrepass) {
+        Log::Info(LogRenderer, "Renderer depth prepass is off: the base pass writes depth");
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RendererGpu::InstallMaterialContext(RenderHandleTable& handles,
+                                                 const RendererGpuMaterialHooks& hooks) noexcept {
+    if (shaders_ == nullptr || project_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    contextHandles_ = &handles;
+    hooks_ = hooks;
+    context_ = RendererMaterialContext{};
+    context_.format = project_->Library().Facts();
+    context_.quality = material::MaterialQualityLevel::None;
+    context_.user = this;
+    context_.bundleState = [](void* user, uint64 bundleId,
+                              const material::MaterialShaderTraitsFixed& traits) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        return MaterialBundlePasses(*self->project_, bundleId, StaticMeshVertexInputName.hash,
+                                    traits);
+    };
+    context_.textureState = [](void* user, RenderTextureRef texture) noexcept {
+        const RendererGpu* self = static_cast<const RendererGpu*>(user);
+        auto state = self->contextHandles_->State(RenderHandle{texture.slot});
+        return state ? state.Value() : RenderResourceState::Failed;
+    };
+    if (hooks_.textureExtent != nullptr) {
+        context_.textureExtent = [](void* user, RenderTextureRef texture) noexcept {
+            const RendererGpu* self = static_cast<const RendererGpu*>(user);
+            return self->hooks_.textureExtent(self->hooks_.user, texture);
+        };
+    }
+
+    renderer_->SetMaterialContext(&context_);
+    contextInstalled_ = true;
     return Result<void>::Success();
 }
 
@@ -318,10 +528,33 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     scenes_.Clear();
+    for (UniquePtr<MaterialGpu>& material : materials_) {
+        ReleaseMaterial(device, *material);
+    }
+
+    materials_.Clear();
+    FlushRetiringMaterials(device, true);
+    if (!defaultStream_.IsNull()) {
+        if (auto pushed = retired.TryPushBack(defaultStream_); !pushed) {
+            Log::Error(LogRenderer, "Renderer default vertex stream handle could not be handed "
+                                    "back for retire");
+        }
+
+        defaultStream_ = RenderHandle{};
+        defaultStreamVertices_ = 0;
+    }
+
+    if (contextInstalled_) {
+        renderer_->SetMaterialContext(nullptr);
+        contextInstalled_ = false;
+    }
+
+    contextHandles_ = nullptr;
     pipelines_.Clear();
     meshStates_.Clear();
     hzb_ = HzbPipeline{};
     shaders_ = nullptr;
+    project_ = nullptr;
 }
 
 void RendererGpu::RemoveScene(graphics::Device& device, RenderSceneId scene,
@@ -601,6 +834,334 @@ void RendererGpu::ReportMeshState(RenderMeshId mesh, RenderResourceState state) 
     }
 }
 
+RendererGpu::MeshState* RendererGpu::MeshStateOf(RenderMeshId mesh) noexcept {
+    for (MeshState& entry : meshStates_) {
+        if (entry.mesh == mesh) {
+            return &entry;
+        }
+    }
+
+    if (!meshStates_.TryPushBack(MeshState{mesh, RenderResourceState::Ready, false})) {
+        return nullptr;
+    }
+
+    return &meshStates_[meshStates_.Size() - 1];
+}
+
+Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry,
+                                           ShaderSet& pixelSet, uint32 pixelEntry,
+                                           uint32 textureCount, MaterialPassShaders& out) noexcept {
+    const shader::ShaderBindingLayout* stages[] = {vertexSet.BindingLayout(vertexEntry),
+                                                   pixelSet.BindingLayout(pixelEntry)};
+    if (stages[0] == nullptr || stages[1] == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const char* reason = nullptr;
+    auto slotMap = SharedConstantSlotMap::Build(*slots_, stages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer, "Renderer material shared constant map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    // 장면 자원은 RS0a pass와 같은 MeshPassParameters다. 머티리얼 텍스처·샘플러는 지도 밖이고
+    // 이름으로 자리를 찾는다(23.5절).
+    auto resourceMap =
+        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+                                 stages, MeshPassBindingNames(), &reason, &IsMaterialResource);
+    if (!resourceMap) {
+        Log::Error(LogRenderer, "Renderer material resource map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(resourceMap.Error());
+    }
+
+    auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
+    if (!map ||
+        !out.textureSlots.TryResize(static_cast<usize>(textureCount) * MaterialStageCount)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        const shader::ShaderBindingLayout& layout = *stages[stage];
+        out.constantSlots[stage] =
+            SlotOrNone(graphics::FindConstantBufferSlot(layout, MaterialConstantsName));
+        out.sharedWrapSlots[stage] =
+            SlotOrNone(graphics::FindSamplerSlot(layout, SharedWrapSamplerName));
+        out.sharedClampSlots[stage] =
+            SlotOrNone(graphics::FindSamplerSlot(layout, SharedClampSamplerName));
+        for (uint32 slot = 0; slot < textureCount; ++slot) {
+            char name[MaterialTextureNameBytes];
+            out.textureSlots[slot * MaterialStageCount + stage] =
+                SlotOrNone(graphics::FindTextureSlot(layout, MaterialTextureName(slot, name)));
+        }
+    }
+
+    out.vertexSet = &vertexSet;
+    out.vertexEntry = vertexEntry;
+    out.pixelSet = &pixelSet;
+    out.pixelEntry = pixelEntry;
+    out.attributeMask = stages[0]->attributeMask;
+    out.slotMap = slotMap.Value();
+    out.resourceMap = Move(map.Value());
+    out.ready = true;
+    return Result<void>::Success();
+}
+
+void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept {
+    if (!material.constants.IsNull()) {
+        device.Retire(material.constants);
+        material.constants = graphics::ConstantBufferHandle{};
+    }
+
+    MaterialPassShaders* passes[] = {&material.base, &material.depth};
+    for (MaterialPassShaders* pass : passes) {
+        pass->resourceMap = UniquePtr<ShaderResourceMap>{};
+        pass->textureSlots.Clear();
+        pass->ready = false;
+    }
+
+    material.textures.Clear();
+    material.hasDepth = false;
+    material.ready = false;
+}
+
+void RendererGpu::RetireMaterial(UniquePtr<MaterialGpu>&& material) noexcept {
+    // 호출자가 용량을 먼저 확보한다(retiringMaterials_.TryEnsureCapacity) — 실패하지 않는다.
+    (void)retiringMaterials_.TryPushBack(
+        RetiringMaterial{Move(material), renderer_->FrameNumber()});
+}
+
+void RendererGpu::RetireRemovedMaterials() noexcept {
+    for (usize index = materials_.Size(); index > 0; --index) {
+        if (renderer_->Materials().Find(materials_[index - 1]->id) != nullptr) {
+            continue;
+        }
+
+        // 놓을 목록에 담지 못하면 이번 프레임에는 두고 다음 프레임에 다시 시도한다(이번 그래프가
+        // 가리킬 수 있는 자원을 바로 놓지 않는다).
+        if (!retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1)) {
+            return;
+        }
+
+        RetireMaterial(Move(materials_[index - 1]));
+        (void)materials_.TryRemoveAtSwap(index - 1);
+    }
+}
+
+void RendererGpu::FlushRetiringMaterials(graphics::Device& device, bool all) noexcept {
+    for (usize index = retiringMaterials_.Size(); index > 0; --index) {
+        RetiringMaterial& entry = retiringMaterials_[index - 1];
+        if (all || entry.frame < renderer_->FrameNumber()) {
+            if (entry.state) {
+                ReleaseMaterial(device, *entry.state);
+            }
+
+            (void)retiringMaterials_.TryRemoveAtSwap(index - 1);
+        }
+    }
+}
+
+RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
+                                                       RenderMaterialId id) noexcept {
+    const RenderMaterial* found = renderer_->Materials().Find(id);
+    if (found == nullptr || found->artifact == nullptr || project_ == nullptr) {
+        return nullptr;
+    }
+
+    usize row = materials_.Size();
+    for (usize index = 0; index < materials_.Size(); ++index) {
+        if (materials_[index]->id == id) {
+            row = index;
+        }
+    }
+
+    if (row < materials_.Size() && materials_[row]->revision == found->revision) {
+        return materials_[row]->ready ? materials_[row].Get() : nullptr;
+    }
+
+    // revision이 바뀌면 옛 자원은 놓을 목록으로 옮기고(같은 그래프의 앞 장면 그리기가 가리킬 수
+    // 있다 — RetiringMaterial) 새 자원을 만든다.
+    auto made = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+    if (!made || (row == materials_.Size() && !materials_.TryEnsureCapacity(row + 1)) ||
+        (row < materials_.Size() &&
+         !retiringMaterials_.TryEnsureCapacity(retiringMaterials_.Size() + 1))) {
+        if (!materialAllocationReported_) {
+            Log::Error(LogRenderer,
+                       "Render material {Index}:{Generation} GPU state could not be "
+                       "allocated; its sections are not drawn",
+                       id.slot.index, id.slot.generation);
+            materialAllocationReported_ = true;
+        }
+
+        return nullptr;
+    }
+
+    materialAllocationReported_ = false;
+    if (row < materials_.Size()) {
+        RetireMaterial(Move(materials_[row]));
+        materials_[row] = Move(made.Value());
+    } else {
+        (void)materials_.TryPushBack(Move(made.Value()));
+    }
+
+    MaterialGpu* entry = materials_[row].Get();
+
+    // revision마다 한 번 시도한다(실패하면 다음 revision까지 그리지 않는다 — 로그 한 번).
+    entry->id = id;
+    entry->revision = found->revision;
+    const auto fail = [&id](const char* reason) noexcept -> MaterialGpu* {
+        Log::Error(LogRenderer,
+                   "Render material {Index}:{Generation} could not be prepared for drawing "
+                   "({Reason}); its sections are not drawn",
+                   id.slot.index, id.slot.generation, reason);
+        return nullptr;
+    };
+
+    const material::MaterialArtifact& artifact = *found->artifact;
+    const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
+    auto baseVertex = project_->FindMaterialEntry(found->bundleId, ForwardOpaqueVertexType.hash,
+                                                  StaticMeshVertexInputName.hash);
+    auto basePixel = project_->FindMaterialEntry(found->bundleId, ForwardOpaquePixelType.hash,
+                                                 StaticMeshVertexInputName.hash);
+    if (!baseVertex || !basePixel) {
+        return fail("base pass shaders are missing from the project shader set");
+    }
+
+    if (!OpenMaterialPass(*project_, baseVertex.Value(), *project_, basePixel.Value(), textureCount,
+                          entry->base)) {
+        return fail("base pass binding maps could not be built");
+    }
+
+    // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면 엔진
+    // DepthOnlyPixel(엔진 집합 — 파이프라인 요청의 pixelSet)이다.
+    if (DepthPassVertexNeeded(found->traits)) {
+        auto depthVertex = project_->FindMaterialEntry(found->bundleId, DepthPassVertexType.hash,
+                                                       StaticMeshVertexInputName.hash);
+        const bool materialPixel = DepthPassPixelNeeded(found->traits);
+        ShaderSet& pixelSet = materialPixel ? *project_ : *shaders_;
+        auto depthPixel =
+            materialPixel ? project_->FindMaterialEntry(found->bundleId, DepthPassPixelType.hash,
+                                                        StaticMeshVertexInputName.hash)
+                          : shaders_->FindEntry(DepthOnlyPixelType.hash, shader::NoVertexInputType);
+        if (!depthVertex || !depthPixel) {
+            return fail("material depth shaders are missing");
+        }
+
+        if (!OpenMaterialPass(*project_, depthVertex.Value(), pixelSet, depthPixel.Value(),
+                              textureCount, entry->depth)) {
+            return fail("material depth binding maps could not be built");
+        }
+
+        entry->hasDepth = true;
+    }
+
+    if (!entry->textures.TryResize(textureCount)) {
+        return fail("out of memory");
+    }
+
+    for (uint32 slot = 0; slot < textureCount; ++slot) {
+        const uint32 reference =
+            material::MaterialTextureReference(artifact, found->parameters, slot);
+        if (reference == material::NoMaterialReference || reference >= found->textures.Size()) {
+            return fail("a texture slot has no texture");
+        }
+
+        entry->textures[slot] = RenderHandle{found->textures[reference].slot};
+    }
+
+    if (!found->constants.IsEmpty()) {
+        auto buffer = device.CreateConstantBuffer(
+            graphics::ConstantBufferLifetime::MultiFrame,
+            Span<const uint8>(reinterpret_cast<const uint8*>(found->constants.Data()),
+                              found->constants.Size() * sizeof(float)));
+        if (!buffer) {
+            return fail("the material constant buffer could not be created");
+        }
+
+        entry->constants = buffer.Value();
+    }
+
+    entry->ready = true;
+    return entry;
+}
+
+Result<RenderHandle> RendererGpu::DefaultStream(graphics::Device& device,
+                                                RenderHandleTable& handles, uint32 vertexCount,
+                                                Array<RenderHandle>& retired) noexcept {
+    if (!defaultStream_.IsNull() && defaultStreamVertices_ >= vertexCount) {
+        return Result<RenderHandle>::Success(defaultStream_);
+    }
+
+    // 정점 수를 2의 거듭제곱으로 올린다(늘릴 때마다 옛 버퍼는 회수한다 — 21.5절).
+    constexpr uint32 MaxDefaultStreamVertices = 1u << 26;
+    if (vertexCount > MaxDefaultStreamVertices) {
+        return Result<RenderHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    uint32 count = defaultStreamVertices_ > MinDefaultStreamVertices ? defaultStreamVertices_
+                                                                     : MinDefaultStreamVertices;
+    while (count < vertexCount) {
+        count <<= 1;
+    }
+
+    Array<uint8> contents(*allocator_);
+    if (auto sized = contents.TryResize(static_cast<usize>(count) * DefaultStreamStride); !sized) {
+        return Result<RenderHandle>::Failure(sized.Error());
+    }
+
+    for (uint32 vertex = 0; vertex < count; ++vertex) {
+        uint8* bytes = contents.Data() + static_cast<usize>(vertex) * DefaultStreamStride;
+        for (uint32 index = 0; index < DefaultStreamStride; ++index) {
+            const bool color =
+                index >= DefaultStreamColorOffset && index < DefaultStreamColorOffset + 4;
+            bytes[index] = color ? DefaultStreamWhite : 0;
+        }
+    }
+
+    auto handle = handles.Reserve(RenderResourceKind::Buffer);
+    if (!handle) {
+        return Result<RenderHandle>::Failure(handle.Error());
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = contents.Size();
+    desc.usage = graphics::BufferUsage::Vertex;
+    auto buffer = device.CreateBuffer(desc, contents.View());
+    const auto abandon = [&handles, &handle](ErrorCode error) noexcept {
+        (void)handles.MarkFailed(handle.Value(), error);
+        if (auto begun = handles.BeginRetire(handle.Value());
+            !begun || !handles.Remove(handle.Value())) {
+            Log::Error(LogRenderer,
+                       "Renderer default vertex stream handle {Index} could not be "
+                       "removed",
+                       handle.Value().slot.index);
+        }
+    };
+
+    if (!buffer) {
+        abandon(buffer.Error());
+        return Result<RenderHandle>::Failure(buffer.Error());
+    }
+
+    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
+        device.Retire(buffer.Value());
+        abandon(bound.Error());
+        return Result<RenderHandle>::Failure(bound.Error());
+    }
+
+    if (!defaultStream_.IsNull()) {
+        if (auto pushed = retired.TryPushBack(defaultStream_); !pushed) {
+            Log::Error(LogRenderer, "Renderer default vertex stream handle could not be handed "
+                                    "back for retire");
+        }
+    }
+
+    defaultStream_ = handle.Value();
+    defaultStreamVertices_ = count;
+    return Result<RenderHandle>::Success(defaultStream_);
+}
+
 Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene) noexcept {
     if (!(renderer_->LastScene() == scene)) {
@@ -728,7 +1289,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     MeshPassParameters* parameters = graph.AllocateParameters<MeshPassParameters>();
     auto depthFailures = graph.Arena().TryNew<PassFailures>();
     auto velocityFailures = graph.Arena().TryNew<PassFailures>();
-    if (!instanceIndicesView || parameters == nullptr || !depthFailures || !velocityFailures) {
+    auto baseFailures = graph.Arena().TryNew<PassFailures>();
+    if (!instanceIndicesView || parameters == nullptr || !depthFailures || !velocityFailures ||
+        !baseFailures) {
         return Result<void>::Failure(!instanceIndicesView ? instanceIndicesView.Error()
                                                           : ErrorCode::OutOfMemory);
     }
@@ -737,8 +1300,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
-    // 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다) 파이프라인을 고른다. 메시 값은
-    // 그래프 arena에 복사한다.
+    Array<ImportedTexture> importedTextures(*allocator_);
+    // 머티리얼 pass는 Project 집합이 있을 때만이다. 없으면 depth prepass가 깊이의 유일한 생산자라
+    // 늘 그린다(23.5절).
+    const bool materials = project_ != nullptr;
+    const bool prepass = desc_.depthPrepass || !materials;
+    // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 표에서 빠진 머티리얼을 놓을
+    // 목록으로 옮긴다.
+    FlushRetiringMaterials(device, false);
+    RetireRemovedMaterials();
+
+    // 위치 전용 pass(depth·velocity)의 묶음마다 메시 버퍼를 import하고(Pending·Failed면 건너뛴다)
+    // 파이프라인을 고른다. 메시 값은 그래프 arena에 복사한다.
     const auto recordDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches,
             GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
@@ -784,20 +1357,235 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             sections.Value()[0] = mesh->sections[batch.section];
-
             accesses.Buffer(vertices.Value(), graphics::ResourceAccess::VertexOrIndex)
                 .Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
-            draws.Value()[drawCount++] = DrawBatch{pipeline.Value(),
-                                                   vertices.Value(),
-                                                   indexBuffer.Value(),
-                                                   position->offset,
-                                                   mesh->indices.offset,
-                                                   mesh->indices.format,
-                                                   mesh->texCoordCount,
-                                                   sections.Value().Data(),
-                                                   1u,
-                                                   batch.offset,
-                                                   batch.count};
+            DrawBatch& draw = draws.Value()[drawCount++];
+            draw.pipeline = pipeline.Value();
+            draw.streams[0] = vertices.Value();
+            draw.streamOffsets[0] = position->offset;
+            draw.streamCount = 1;
+            draw.indexBuffer = indexBuffer.Value();
+            draw.indexOffset = mesh->indices.offset;
+            draw.indexFormat = mesh->indices.format;
+            draw.texCoordCount = mesh->texCoordCount;
+            draw.sections = sections.Value().Data();
+            draw.sectionCount = 1;
+            draw.instanceOffset = batch.offset;
+            draw.instanceCount = batch.count;
+        }
+
+        return Result<Span<const DrawBatch>>::Success(
+            Span<const DrawBatch>(draws.Value().Data(), drawCount));
+    };
+
+    // 머티리얼 pass(base·머티리얼 depth)의 묶음이다(23.5절): 머티리얼 GPU 자원을 갖추고, VS가 읽는
+    // location으로 정점 배치를 만들고(없는 색·UV는 공용 기본 stream), 머티리얼 텍스처를 import해
+    // 자리마다 묶는다. 그리지 못하는 묶음은 건너뛴다(머티리얼 실패는 PrepareMaterial이, 배치
+    // 실패는 메시마다 한 번 로그한다).
+    const auto recordMaterialDraws =
+        [&](MeshPass pass, Span<const InstanceBatch> batches,
+            GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
+        auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
+        if (!draws) {
+            return Result<Span<const DrawBatch>>::Failure(draws.Error());
+        }
+
+        Array<GraphTexture> declared(*allocator_);
+        const RenderMeshTable& meshes = renderer_->Meshes();
+        usize drawCount = 0;
+        for (const InstanceBatch& batch : batches) {
+            const RenderMesh* mesh = meshes.Find(batch.mesh);
+            MaterialGpu* material = PrepareMaterial(device, batch.material);
+            if (mesh == nullptr || material == nullptr ||
+                (pass == MeshPass::MaterialDepth && !material->hasDepth)) {
+                continue;
+            }
+
+            const MaterialPassShaders& shaders =
+                pass == MeshPass::BasePass ? material->base : material->depth;
+            MaterialVertexLayout layout;
+            const MaterialLayoutResult laid =
+                BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
+            if (laid != MaterialLayoutResult::Ready) {
+                MeshState* state = MeshStateOf(batch.mesh);
+                if (state == nullptr || !state->materialLayoutReported) {
+                    Log::Warning(LogRenderer,
+                                 "Render mesh {Index}:{Generation} is not drawn by material "
+                                 "passes: {Reason}",
+                                 batch.mesh.slot.index, batch.mesh.slot.generation,
+                                 MaterialLayoutResultName(laid));
+                    if (state != nullptr) {
+                        state->materialLayoutReported = true;
+                    }
+                }
+
+                continue;
+            }
+
+            // 정점 stream·index 버퍼의 상태다(하나라도 Pending·Failed면 그 묶음을 건너뛴다).
+            RenderHandle streamHandles[graphics::MaxVertexStreams];
+            bool streamsReady = true;
+            for (uint32 index = 0; index < layout.streamCount; ++index) {
+                if (layout.sources[index] == DefaultStreamSource) {
+                    auto stream = DefaultStream(device, handles, mesh->vertexCount, retired);
+                    if (!stream) {
+                        if (!defaultStreamFailureReported_) {
+                            Log::Error(LogRenderer,
+                                       "Renderer default vertex stream could not be created: "
+                                       "{Error}; material draws that need it are skipped",
+                                       ErrorCodeName(stream.Error()));
+                            defaultStreamFailureReported_ = true;
+                        }
+
+                        streamsReady = false;
+                        break;
+                    }
+
+                    defaultStreamFailureReported_ = false;
+                    streamHandles[index] = stream.Value();
+                } else {
+                    streamHandles[index] =
+                        RenderHandle{mesh->streams[layout.sources[index]].buffer.slot};
+                }
+            }
+
+            const RenderHandle indexHandle{mesh->indices.buffer.slot};
+            RenderResourceState state = RenderResourceState::Ready;
+            for (uint32 index = 0; streamsReady && index < layout.streamCount; ++index) {
+                auto streamState = handles.State(streamHandles[index]);
+                if (!streamState || streamState.Value() != RenderResourceState::Ready) {
+                    state = !streamState ? RenderResourceState::Failed : streamState.Value();
+                }
+            }
+
+            auto indexState = handles.State(indexHandle);
+            if (state == RenderResourceState::Ready &&
+                (!indexState || indexState.Value() != RenderResourceState::Ready)) {
+                state = !indexState ? RenderResourceState::Failed : indexState.Value();
+            }
+
+            ReportMeshState(batch.mesh, state);
+            if (!streamsReady || state != RenderResourceState::Ready) {
+                continue;
+            }
+
+            GraphicsPipelineRequest request;
+            request.set = shaders.vertexSet;
+            request.vertexEntry = shaders.vertexEntry;
+            request.pixelSet = shaders.pixelSet;
+            request.pixelEntry = shaders.pixelEntry;
+            request.state.layout.attributes =
+                Span<const graphics::VertexAttribute>(layout.attributes, layout.attributeCount);
+            request.state.layout.streams =
+                Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
+            if (pass == MeshPass::BasePass) {
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = RendererSceneColorFormat;
+                // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
+                // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
+                graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
+                const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+                if (prepass && material->hasDepth && table != nullptr &&
+                    table->state.usesOpacityMask) {
+                    depth.depthCompare = graphics::CompareFunction::Equal;
+                }
+
+                request.state.depthStencil = depth;
+            } else {
+                request.state.colorTargetCount = 0;
+                request.state.depthStencil = DepthReadWrite();
+            }
+
+            request.state.depthFormat = RendererSceneDepthFormat;
+            request.state.raster = RasterFor(batch.cull);
+            request.state.drawConstantBytes = sizeof(MeshDrawConstants);
+            request.state.bindings = MeshPassBindingNames();
+            auto pipeline = cache.FindOrCreate(request);
+            auto indexBuffer = ImportOnce(graph, imported, indexHandle, "MeshIndices");
+            auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
+            auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
+            auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
+                material->textures.Size() * MaterialStageCount + 1);
+            bool recorded = pipeline && indexBuffer && sections && drawMaterial && bindings;
+            DrawBatch& draw = draws.Value()[drawCount];
+            for (uint32 index = 0; recorded && index < layout.streamCount; ++index) {
+                auto buffer = ImportOnce(graph, imported, streamHandles[index], "MeshVertices");
+                recorded = buffer.IsOk();
+                if (recorded) {
+                    accesses.Buffer(buffer.Value(), graphics::ResourceAccess::VertexOrIndex);
+                    draw.streams[index] = buffer.Value();
+                    draw.streamOffsets[index] = layout.sources[index] == DefaultStreamSource
+                                                    ? 0
+                                                    : mesh->streams[layout.sources[index]].offset;
+                }
+            }
+
+            uint32 textureBindings = 0;
+            for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
+                auto texture = ImportTextureOnce(graph, importedTextures, material->textures[slot]);
+                recorded = texture.IsOk();
+                if (!recorded) {
+                    break;
+                }
+
+                bool seen = false;
+                for (const GraphTexture& entry : declared) {
+                    seen = seen || entry == texture.Value();
+                }
+
+                if (!seen) {
+                    accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+                    recorded = declared.TryPushBack(texture.Value()).IsOk();
+                }
+
+                for (uint32 stage = 0; recorded && stage < MaterialStageCount; ++stage) {
+                    const uint32 bindSlot = shaders.textureSlots[slot * MaterialStageCount + stage];
+                    if (bindSlot != NoMaterialBindingSlot) {
+                        bindings.Value()[textureBindings++] = MaterialTextureBinding{
+                            MaterialStages[stage], bindSlot, texture.Value()};
+                    }
+                }
+            }
+
+            if (!recorded) {
+                if (!material->recordFailureReported) {
+                    Log::Error(LogRenderer,
+                               "Render material {Index}:{Generation} draw could not be recorded "
+                               "(mesh {Mesh}); its draws are skipped",
+                               batch.material.slot.index, batch.material.slot.generation,
+                               batch.mesh.slot.index);
+                    material->recordFailureReported = true;
+                }
+
+                continue;
+            }
+
+            MaterialDraw& bound = *drawMaterial.Value();
+            bound.slotMap = shaders.slotMap;
+            bound.resourceMap = shaders.resourceMap.Get();
+            bound.constants = material->constants;
+            for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+                bound.constantSlots[stage] = shaders.constantSlots[stage];
+                bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
+                bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
+            }
+
+            bound.textures = bindings.Value().Data();
+            bound.textureCount = textureBindings;
+            sections.Value()[0] = mesh->sections[batch.section];
+            accesses.Buffer(indexBuffer.Value(), graphics::ResourceAccess::VertexOrIndex);
+            draw.pipeline = pipeline.Value();
+            draw.streamCount = layout.streamCount;
+            draw.indexBuffer = indexBuffer.Value();
+            draw.indexOffset = mesh->indices.offset;
+            draw.indexFormat = mesh->indices.format;
+            draw.texCoordCount = mesh->texCoordCount;
+            draw.sections = sections.Value().Data();
+            draw.sectionCount = 1;
+            draw.instanceOffset = batch.offset;
+            draw.instanceCount = batch.count;
+            draw.material = drawMaterial.Value();
+            ++drawCount;
         }
 
         return Result<Span<const DrawBatch>>::Success(
@@ -843,13 +1631,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                               depthFailures.Value(),
                               "depth prepass"};
 
-        // depth prepass: 깊이를 0(reversed-Z 먼 평면)으로 지우고 불투명 묶음을 쓴다.
-        GraphPassAccesses depthAccesses(graph);
-        auto depthDraws = recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses);
-        if (!depthDraws) {
-            return Result<void>::Failure(depthDraws.Error());
-        }
-
         graphics::TextureDesc depthDesc;
         depthDesc.width = static_cast<uint32>(view.view.bufferSize.x);
         depthDesc.height = static_cast<uint32>(view.view.bufferSize.y);
@@ -860,24 +1641,121 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(depth.Error());
         }
 
-        GraphDepthTarget depthTarget;
-        depthTarget.texture = depth.Value();
-        depthTarget.clearDepth = 0.0f;
-        depthAccesses.DepthTarget(depthTarget)
-            .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-            .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-        record.draws = depthDraws.Value();
-        if (auto added = graph.AddPass(
-                DepthPrepassName, GraphPassKind::Raster, GraphPassFlags::None, depthAccesses,
-                [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
-            !added) {
-            return Result<void>::Failure(added.Error());
+        // depth prepass: 깊이를 0(reversed-Z 먼 평면)으로 지우고 위치 전용 묶음, 그다음 머티리얼
+        // depth 묶음(마스크·WPO·PDO — 23.5절)을 쓴다.
+        if (prepass) {
+            GraphPassAccesses depthAccesses(graph);
+            auto positionDraws =
+                recordDraws(MeshPass::PositionDepth, view.batches.View(), depthAccesses);
+            if (!positionDraws) {
+                return Result<void>::Failure(positionDraws.Error());
+            }
+
+            Span<const DrawBatch> materialDepthDraws;
+            if (materials) {
+                auto made = recordMaterialDraws(MeshPass::MaterialDepth,
+                                                view.materialDepthBatches.View(), depthAccesses);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                materialDepthDraws = made.Value();
+            }
+
+            auto combined = graph.Arena().TryNewArray<DrawBatch>(positionDraws.Value().Size() +
+                                                                 materialDepthDraws.Size());
+            if (!combined) {
+                return Result<void>::Failure(combined.Error());
+            }
+
+            usize count = 0;
+            for (const DrawBatch& draw : positionDraws.Value()) {
+                combined.Value()[count++] = draw;
+            }
+
+            for (const DrawBatch& draw : materialDepthDraws) {
+                combined.Value()[count++] = draw;
+            }
+
+            GraphDepthTarget depthTarget;
+            depthTarget.texture = depth.Value();
+            depthTarget.clearDepth = 0.0f;
+            depthAccesses.DepthTarget(depthTarget)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+            record.draws = Span<const DrawBatch>(combined.Value().Data(), count);
+            if (auto added = graph.AddPass(
+                    DepthPrepassName, GraphPassKind::Raster, GraphPassFlags::None, depthAccesses,
+                    [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
         }
 
-        RendererSceneOutput output{view.view.id, depth.Value(), GraphTexture{}, GraphTexture{},
-                                   GraphTexture{}};
+        RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
+                                   GraphTexture{}, GraphTexture{}, GraphTexture{}};
+        // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
+        // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
+        const auto addBasePass = [&]() noexcept -> Result<void> {
+            GraphPassAccesses baseAccesses(graph);
+            auto baseDraws =
+                recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(), baseAccesses);
+            if (!baseDraws) {
+                return Result<void>::Failure(baseDraws.Error());
+            }
+
+            graphics::TextureDesc colorDesc;
+            colorDesc.width = depthDesc.width;
+            colorDesc.height = depthDesc.height;
+            colorDesc.format = RendererSceneColorFormat;
+            colorDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto sceneColor = graph.CreateTexture(colorDesc, "SceneColor");
+            if (!sceneColor) {
+                return Result<void>::Failure(sceneColor.Error());
+            }
+
+            GraphColorTarget colorTarget;
+            colorTarget.texture = sceneColor.Value();
+            colorTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+            GraphDepthTarget depthTarget;
+            depthTarget.texture = depth.Value();
+            if (prepass) {
+                depthTarget.depthLoad = GraphLoadAction::Load;
+                depthTarget.readOnly = true;
+            } else {
+                depthTarget.clearDepth = 0.0f;
+            }
+
+            baseAccesses.ColorTarget(colorTarget)
+                .DepthTarget(depthTarget)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord baseRecord = record;
+            baseRecord.draws = baseDraws.Value();
+            baseRecord.failures = baseFailures.Value();
+            baseRecord.passLabel = "base pass";
+            if (auto added = graph.AddPass(BasePassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, baseAccesses,
+                                           [baseRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, baseRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            output.sceneColor = sceneColor.Value();
+            return Result<void>::Success();
+        };
+
+        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다).
+        if (materials && !prepass) {
+            if (auto added = addBasePass(); !added) {
+                return added;
+            }
+        }
+
         // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
-        // RA8). 표지로 지우고 움직인 인스턴스만 depth prepass 깊이와 같은 표본에 쓴다.
+        // RA8). 표지로 지우고 움직인 인스턴스만 장면 깊이와 같은 표본에 쓴다.
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
             auto velocityDraws =
@@ -908,14 +1786,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .DepthTarget(readDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
-            record.draws = velocityDraws.Value();
-            record.slotMap = velocityShaders_.slotMap;
-            record.resourceMap = velocityShaders_.resourceMap.Get();
-            record.failures = velocityFailures.Value();
-            record.passLabel = "velocity pass";
-            if (auto added = graph.AddPass(
-                    VelocityPassName, GraphPassKind::Raster, GraphPassFlags::None, velocityAccesses,
-                    [record](GraphPassContext& pass) noexcept { ExecuteMeshPass(pass, record); });
+            MeshPassRecord velocityRecord = record;
+            velocityRecord.draws = velocityDraws.Value();
+            velocityRecord.slotMap = velocityShaders_.slotMap;
+            velocityRecord.resourceMap = velocityShaders_.resourceMap.Get();
+            velocityRecord.failures = velocityFailures.Value();
+            velocityRecord.passLabel = "velocity pass";
+            if (auto added = graph.AddPass(VelocityPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, velocityAccesses,
+                                           [velocityRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, velocityRecord);
+                                           });
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
@@ -923,7 +1804,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.velocity = velocity.Value();
         }
 
-        // HZB: depth prepass 깊이(view 사각형)에서 두 피라미드의 mip을 차례로 만든다(22.9.1절).
+        // prepass 켬: base pass는 velocity 뒤다(23.5절 순서 — prepass → velocity → base → HZB).
+        if (materials && prepass) {
+            if (auto added = addBasePass(); !added) {
+                return added;
+            }
+        }
+
+        // HZB: 장면 깊이(view 사각형 — prepass 또는 base pass가 쓴 것)에서 두 피라미드의 mip을
+        // 차례로 만든다(22.9.1절).
         const IntVec2 hzbSize = HzbSizeFor(view.view.renderSize);
         graphics::TextureDesc hzbDesc;
         hzbDesc.width = static_cast<uint32>(hzbSize.x);

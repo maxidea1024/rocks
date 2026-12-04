@@ -53,6 +53,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
         "Engine/Source/Runtime/EngineAudio/Private/AudioChunkCache.h",
+        // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/OsFileDragSession.h",
         // 시험이 부팅 값·품질 묶음 CVar를 직접 읽는다(AU9c — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioEngineSettingsInternal.h",
         // 시험이 박자 스케줄러를 직접 돌린다(AU10a2).

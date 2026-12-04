@@ -12,6 +12,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/Image.h>
+#include <UiRemoteImage/RemoteImagePresenter.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Controls/ProgressBar.h>
@@ -43,6 +44,8 @@ constexpr Vec2 TimelineSize{240, 36};
 constexpr Vec2 HorizontalScrollSize{200, 12};
 constexpr Vec2 VerticalScrollSize{12, 64};
 constexpr Vec2 ImageSize{48, 48};
+constexpr StringView SampleImageUrl =
+    "https://images-assets.nasa.gov/image/as17-148-22727/as17-148-22727~small.jpg";
 constexpr Vec2 SpacerSize{40, 1};
 // UE 체크 상자 행의 상자 사이 여백이다(1037–1041행 Padding 8).
 constexpr float CheckBoxSpacing = 8;
@@ -121,6 +124,46 @@ Result<SharedPtr<EditableTextBox>> MakeBox(GalleryContext& context,
     }
 
     return box;
+}
+
+Result<WebImageSamples> AddWebImageRows(GalleryContext& context, GalleryGrid& rows) noexcept {
+    using Return = Result<WebImageSamples>;
+    Allocator& allocator = context.allocator;
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator, allocator, context.text);
+    if (!shaper) {
+        return Return::Failure(shaper.Error());
+    }
+
+    auto url = MakeBox(context, shaper.Value(), SampleImageUrl, false);
+    auto load = MakeTextButton(context, "Load", DefaultButtonStyle());
+    auto clear = MakeTextButton(context, "Clear Cache", DefaultButtonStyle());
+    auto image = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    auto custom = SharedPtr<RemoteImageView>::TryMake(allocator, allocator);
+    auto status = MakeText(context, "");
+    if (const auto error = FirstError(url, load, clear, image, custom, status);
+        error != ErrorCode::None) {
+        return Return::Failure(error);
+    }
+
+    Brush checker;
+    checker.resource = context.textures.Checker();
+    const auto& colors = DefaultThemeColors();
+    const Brush failure = Brush::Vector(VectorImageKey::FromPath("Common/BrokenImage"), {32, 32},
+                                        colors.Get(ThemeSlot::Error));
+    auto brushes = custom.Value()->SetPlaceholderBrushes(checker, failure);
+    auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
+    auto field = Wide(context, url.Value(), EditWidth);
+    if (const auto error = FirstError(brushes, hint, field); error != ErrorCode::None) {
+        return Return::Failure(error);
+    }
+
+    const SharedPtr<Element> controls[] = {field.Value(), load.Value(), clear.Value(),
+                                           image.Value(), status.Value()};
+    rows.AddRow("Web Image", "Load NASA's Blue Marble or enter an image URL", controls);
+    rows.AddRow("Web Image Loading Brush", "Checkerboard placeholder for the same request",
+                custom.Value());
+    return Return::Success({Move(url.Value()), Move(load.Value()), Move(clear.Value()),
+                            Move(image.Value()), Move(custom.Value()), Move(status.Value())});
 }
 
 // 값 레이블에 "prefix: value"를 보인다.
@@ -701,6 +744,14 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         }
     }
 
+    WebImageSamples webImage;
+    if (context.remoteImages && status.Ok()) {
+        auto samples = AddWebImageRows(context, rows);
+        if (status.Take(samples)) {
+            webImage = Move(samples.Value());
+        }
+    }
+
     // 에디터 기본 부품(31.8절)이다.
     EditorBasicsSamples editorBasics;
     AddEditorBasicsRows(context, rows, status, editorBasics);
@@ -744,7 +795,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
                                          Move(checks), Move(numeric), Move(comboSample),
-                                         Move(editorBasics)});
+                                         Move(editorBasics), Move(webImage)});
 }
 
 } // namespace rocks::ui::gallery

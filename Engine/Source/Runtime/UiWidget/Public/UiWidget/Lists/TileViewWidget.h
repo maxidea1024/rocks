@@ -10,7 +10,9 @@ class ROCKS_UIWIDGET_API TileViewWidget final : public ListViewWidget {
     ROCKS_GENERATED_BODY()
 public:
     explicit TileViewWidget(Allocator& allocator) noexcept;
-    Result<void> SetTileWidth(float width) noexcept;
+    // 타일 폭과 남는 폭 나누기다(TileView::SetTileWidth — stretchToFill 거짓이면 폭 고정, 오른쪽에
+    // 여백). 폭이 양의 유한수가 아니면 InvalidArgument이고 그대로다.
+    Result<void> SetTileWidth(float width, bool stretchToFill = true) noexcept;
 
 protected:
     Result<SharedPtr<Element>>
@@ -19,6 +21,7 @@ protected:
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "tileWidth") float tileWidth_ = 96;
+    ROCKS_PROPERTY(ReadOnly, Name = "stretchToFill") bool stretchToFill_ = true;
 };
 
 } // namespace rocks::ui

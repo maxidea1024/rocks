@@ -171,7 +171,7 @@
 
 | ID | 요구 | 상태 | 확인 근거 | 정본 |
 |---|---|---|---|---|
-| CR27 | 이동 공통: sweep 이동과 겹침 해소, 바닥 찾기·step up·경사 한계, 이동 기반(움직이는 바닥) 추종, 물리 볼륨(UE `APhysicsVolume` — 물·중력·유체 마찰 영역, `VolumeShape`(CR17) 위 속성) | 없음 | — | 이동 문서(없음), EIP 16절 캐릭터 이동 |
+| CR27 | 이동 공통: sweep 이동과 겹침 해소, 바닥 찾기·step up·경사 한계, 이동 기반(움직이는 바닥) 추종, 물리 볼륨(UE `APhysicsVolume` — 물·중력·유체 마찰 영역, `VolumeShape`(CR17) 위 속성) | 일부 구현: sweep 이동·겹침 해소(물리 PH4a·PH4d), 미끄러짐 도우미·월드 중력(CM12 — ER 34장). 바닥 찾기·step up·경사·이동 기반·물리 볼륨은 CM13 | — | 이동 문서(없음), EIP 16절 캐릭터 이동 |
 | CR28 | 네트워크 이동 예측: 클라이언트 예측·서버 보정·이동 기록 재생 | 없음 | — | EIP 17절. 단독 실행은 막지 않는다 |
 | CR29 | 카메라 시스템: `CameraDirector`(gameplay·spectator·cutscene control layer 합성, view target·blend·modifier — UE `APlayerCameraManager` 대응), camera shake 패턴 에셋, 시네마틱 렌즈·필름백·초점(DOF) | 이름·역할만 계획에 있음 | EIP 20.5절 "CameraDirector는 gameplay·spectator·cutscene control layer를 합성한다" | EIP 20.5절(정본), 25·26절 |
 | CR30 | 내비게이션: navmesh 생성(Recast·Detour — EIP 19절), 영역·modifier·link, 경로 질의, crowd, invoker 기반 동적 생성 | 없음 | — | 내비 문서(없음), EIP 19절 |

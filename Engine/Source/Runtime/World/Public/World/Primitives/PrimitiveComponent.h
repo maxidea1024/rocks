@@ -534,6 +534,12 @@ public:
     // Dynamic, 그 밖은 Kinematic.
     BodyMotion PhysicsBodyMotion() const noexcept;
 
+    // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
+    // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
+    bool IsSimulatingPhysics() const noexcept {
+        return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
+    }
+
     // 물리 시뮬레이션을 켜거나 끈다(UE SetSimulatePhysics — bodySettings.simulatePhysics,
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
     // 뗀다(시뮬레이션하는 컴포넌트는 부착될 수 없다). body가 있으면 다시 만들지 않고 Kinematic ↔

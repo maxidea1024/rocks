@@ -6,6 +6,7 @@
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -494,8 +495,11 @@ TEST(WorldReflection_MarkingReferenceWriteIsShadedByBarrier) {
         // 닿게 한다(루트는 수집 시작 전에 놓는다 — 시작할 때 흰 기존 객체).
         ObjectHandle target;
         {
-            auto created =
-                objects.NewObject<SaveComponent>(access, ObjectTypeIdOf<SaveComponent>());
+            // 장부 밖 객체는 바깥 생성 허가로만 만든다(LevelPackage 6.7절).
+            auto permit = world.BeginExternalCreation();
+            REQUIRE(permit);
+            auto created = objects.NewObject<SaveComponent>(access, ObjectTypeIdOf<SaveComponent>(),
+                                                            {}, {}, permit.Value().CreationKey());
             REQUIRE(created);
             target = created.Value().Handle();
             REQUIRE(link(late.Value(), target));
@@ -801,9 +805,15 @@ TEST(WorldReflection_ObjectsOutsideWorldLedgerRejectWorldApis) {
     auto owned = world.AddComponent<SceneComponent>(actor.Value());
     REQUIRE(owned);
     {
+        // 장부 밖 객체는 바깥 생성 허가로만 만들 수 있다(LevelPackage 6.7절).
+        auto permit = world.BeginExternalCreation();
+        REQUIRE(permit);
+        const void* key = permit.Value().CreationKey();
         auto strayScene = world.Objects().NewObject<SceneComponent>(
-            world.Access(), ObjectTypeIdOf<SceneComponent>());
-        auto strayActor = world.Objects().NewObject<Actor>(world.Access(), ObjectTypeIdOf<Actor>());
+            world.Access(), ObjectTypeIdOf<SceneComponent>(), {}, {}, key);
+        auto strayActor =
+            world.Objects().NewObject<Actor>(world.Access(), ObjectTypeIdOf<Actor>(), {}, {}, key);
+        permit.Value().Release();
         REQUIRE(strayScene && strayActor);
         const ObjectHandle scene = strayScene.Value().Handle();
         const ObjectHandle stray = strayActor.Value().Handle();

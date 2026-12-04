@@ -516,20 +516,20 @@ TEST(ScriptMath_MapsMirrorValues) {
             CHECK(
                 CapturedScriptLogs.Contains("member 'MathTarget.Fixed' failed to write the field"));
 
-            // 묶기: 표 밖 미러·미러 Optional은 대응이 없고, 서술자가 다르면 거부한다.
+            // 묶기: 미러 Optional은 대응이 없고(f5e), 서술자가 다르면 거부한다. 표 밖
+            // 미러(IntVec3)는 엔진 struct로 묶인다(EI2f5c — 노출 금지는 메타 컴파일러 SparksBinding
+            // B4가 막는다).
             ScriptHost host(allocator, registry, access);
             StringBuilder<256> why(allocator);
             sparks::VmBindRequest request;
             request.kind = sparks::BytecodeRefKind::Field;
             request.owner = StableIdOf(TypeIdOf<MathTarget>());
-            const char* const unmapped[] = {"cell", "maybe"};
-            for (const char* name : unmapped) {
-                why.Clear();
-                request.name = name;
-                request.descriptor = ">st";
-                request.id = StableIdOf(FieldId(registry, name));
-                CHECK(host.Bind(request, why).Error() == ErrorCode::Unsupported);
-            }
+            // 미러 Optional은 `?<v3>`로 묶인다(EI2f5e).
+            why.Clear();
+            request.name = "MathTarget.Maybe";
+            request.descriptor = ">?<v3>";
+            request.id = StableIdOf(FieldId(registry, "maybe"));
+            CHECK(host.Bind(request, why));
 
             why.Clear();
             request.name = "MathTarget.Offset";

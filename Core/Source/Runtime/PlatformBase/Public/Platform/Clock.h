@@ -10,6 +10,19 @@ namespace rocks::platform {
 // OS 조회 실패나 표현 범위 초과는 잘못된 시간 대신 Fatal로 종료한다.
 ROCKS_PLATFORMBASE_API uint64 MonotonicNanoseconds() noexcept;
 
+// ns를 ms로 바꾸는 배수다(경과 시간·시간 제한의 단위 변환 — 1 ms = 10^6 ns).
+inline constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
+
+// MonotonicNanoseconds를 ms로 버림한 값이다. ms 단위 시간 제한·캐시 시각 비교에 쓴다(같은 원천이라
+// MonotonicNanoseconds와 섞어 비교할 때는 단위만 맞추면 된다).
+//
+// 사용 예:
+//   const uint64 deadlineMs = MonotonicMilliseconds() + timeoutMs;
+//   if (MonotonicMilliseconds() >= deadlineMs) { Cancel(); }
+inline uint64 MonotonicMilliseconds() noexcept {
+    return MonotonicNanoseconds() / NanosecondsPerMillisecond;
+}
+
 // 단조 시계의 원시 tick이다(UE FPlatformTime::Cycles64 대응). 계측(trace)처럼 호출 비용이 중요하고
 // 단위 변환을 나중에 몰아서 하는 곳에 쓴다. 경과 시간·deadline 계산은 MonotonicNanoseconds를 쓴다.
 // - 원천: Windows QueryPerformanceCounter, macOS·iOS mach_absolute_time, Linux·Android

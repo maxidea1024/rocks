@@ -36,6 +36,7 @@ struct RenderMesh {
     Array<RenderMeshSection> sections;
     RenderLocalBounds bounds;
     uint32 texCoordCount = 0;
+    uint32 vertexCount = 0;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {

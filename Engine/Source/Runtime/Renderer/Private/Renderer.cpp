@@ -369,14 +369,28 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.
         result.batches.Clear();
         result.velocityBatches.Clear();
-        auto appended = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                              MeshPass::PositionDepth, maxInstanceIndices_,
-                                              *allocator_, instanceIndices_, result.batches);
-        if (!appended) {
-            return Result<void>::Failure(appended.Error());
-        }
+        result.materialDepthBatches.Clear();
+        result.baseBatches.Clear();
+        // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
+        // 정한다).
+        struct PassBatches {
+            MeshPass pass;
+            Array<InstanceBatch>* batches;
+        };
 
-        skipped += appended.Value();
+        const PassBatches passes[] = {{MeshPass::PositionDepth, &result.batches},
+                                      {MeshPass::MaterialDepth, &result.materialDepthBatches},
+                                      {MeshPass::BasePass, &result.baseBatches}};
+        for (const PassBatches& entry : passes) {
+            auto appended = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
+                                                  entry.pass, maxInstanceIndices_, *allocator_,
+                                                  instanceIndices_, *entry.batches);
+            if (!appended) {
+                return Result<void>::Failure(appended.Error());
+            }
+
+            skipped += appended.Value();
+        }
         if (!result.historyReset) {
             auto velocity = AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,

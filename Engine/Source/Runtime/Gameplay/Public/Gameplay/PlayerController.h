@@ -98,6 +98,11 @@ public:
     explicit PlayerController(Allocator& allocator) noexcept;
     ~PlayerController() noexcept override;
 
+    // UE bIsPlayerController(APlayerController 생성자).
+    bool IsPlayerController() const noexcept override {
+        return true;
+    }
+
     // 연결된 LocalPlayer다(엔진 Registry handle, 없으면 null — 접속 끊김).
     ObjectHandle LocalPlayerHandle() const noexcept {
         return localPlayer_;

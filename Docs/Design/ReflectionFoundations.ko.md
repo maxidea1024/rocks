@@ -159,7 +159,7 @@ UE는 모듈 규칙에 리플렉션 헤더를 적지 않는다. UBT가 모듈 �
 
 설정 계층(CF1)이 설정 struct 직접 멤버의 설정 지정자 `UserConfig`·`ConsoleName="…"`·`RestartRequired`·`StartupOnly`·`RenderRead`·`DevelopmentOnly`를 더한다(`FieldFlags`가 아니라 `SettingsFieldSchema`에 실린다 — [설정 계층](ConfigSystem.ko.md) 7절, RMC2210·RMC2202). 출시 제외 `ShippingExcluded`는 쿠킹(CF5) 때 더한다.
 
-리플렉션 B9가 `DuplicateTransient`·`NonTryoutDuplicateTransient`·`SaveGame`·`TextExportTransient`(전파 없음)를 더하고, Required 허용 범위를 ClassRef와 그 컨테이너(B9d2에서 ClassRef 필드·`Array<ClassRef>` 구현)·참조 정적 배열·ObjectRefMap 값으로 넓히며, Required와 DuplicateTransient 계열의 조합을 거부한다. `MaxElements`는 Map·Set에도 쓴다(RX 9.1·15절). AssetSystem A4f1이 `TextMapMergeByKey`(256 — Map 필드 JSON import 키별 병합, 전파 없음)를 더한다(RX 10.4절).
+리플렉션 B9가 `DuplicateTransient`·`NonTryoutDuplicateTransient`·`SaveGame`·`TextExportTransient`(전파 없음)를 더하고, Required 허용 범위를 ClassRef와 그 컨테이너(B9d2에서 ClassRef 필드·`Array<ClassRef>` 구현)·참조 정적 배열·ObjectRefMap 값으로 넓히며, Required와 DuplicateTransient 계열의 조합을 거부한다. `MaxElements`는 Map·Set에도 쓴다(RX 9.1·15절). AssetSystem A4f1이 `TextMapMergeByKey`(256 — Map 필드 JSON import 키별 병합, 전파 없음)를 더한다(RX 10.4절). LevelPackage LP2가 `LazyLoad`(1024 — World 데이터 Soft 참조를 레벨·prefab과 함께 읽지 않음, 소프트 참조·struct·InstancedStruct 값과 그 컨테이너만 — RMC2202, **안쪽으로 전파한다** — `PropagateFieldFlags`, [LevelPackage](LevelPackage/02-PackageFormat.ko.md) 2.4절)를 더한다.
 
 계약 설정(기본값이 아니면 `UnsupportedSetting`, 12.4절)과 필드 기본값 조회(빌드 키의 "기본값 포함")는 클래스 기본값 레코드(RuntimeClassMetadata '클래스 기본값 결정')가 필요하므로 텍스처 설정 단계(A5)에서 구현한다(11절).
 
@@ -595,7 +595,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterStruct(const TypeSchema&, Ru
 - 문맥(`FieldEncodeContext`·`FieldDecodeContext`)이 제공하는 것 — A0-O·A1이 생성 코드를 다시 고치지 않도록 B3에서 고정한다:
   - **참조 기록·해석기**: `WriteReference(ArchiveWriter&, ObjectHandle, expectation)`·`ReadReference(ArchiveReader&, expectation) -> DecodedReference`(null 여부와 2단계 handle — 6.4절). 참조 wire 형식이 문맥 매개변수다(graph v1은 U64 local ID, graph v2는 AS 5.1절의 u32 + import 비트). struct·배열 안의 참조도 같은 경로이며 기대 타입을 함께 넘긴다.
   - **Soft 참조 수집기**: (AssetId, 객체 경로, 기대 타입, 유효 플래그) — A1 Dependencies(Soft·EditorOnly, `expectedTypeId`·`required`)와 읽기 전용 열기의 부분집합 대조가 struct·배열 안까지 모은다.
-  - **유효 플래그**: 바깥 필드의 EditorOnly·Transient·ReadOnly가 중첩 struct·배열 원소로 전파된 값(`PropagateFieldFlags`, 6.4절). graph v2의 EditorOnly 제외와 B6의 읽기 전용 판정이 이것을 쓴다. Required는 전파하지 않는다 — 그 필드 자신의 규칙이며 배열 원소의 null은 그 배열 필드의 Required(원소마다 non-null, 5.6절)로 다룬다.
+  - **유효 플래그**: 바깥 필드의 EditorOnly·Transient·ReadOnly·LazyLoad가 중첩 struct·배열 원소로 전파된 값(`PropagateFieldFlags`, 6.4절). graph v2의 EditorOnly 제외와 B6의 읽기 전용 판정이 이것을 쓴다. Required는 전파하지 않는다 — 그 필드 자신의 규칙이며 배열 원소의 null은 그 배열 필드의 Required(원소마다 non-null, 5.6절)로 다룬다.
   - **struct 관찰·치환 hook**: encode 직전(struct ID별 값 치환 — bulkId 재매핑, B4가 `SubstituteStruct`로 구현했고 graph v2가 쓴다)과 decode 뒤(struct ID별 관찰 — BulkDataRef 전수 대조, A1).
   - **진단 싱크**: `UnknownField`·`RequiredMissing`·`UndeclaredEnumValue`·`NewerVersion`(필드 경로와 함께).
   - **decode 정책**: enum 미선언 값(Reject·ReportAndDefault), 높은 struct 버전(Reject·LoadNewerSkippingUnknown). 기본은 모두 거부.

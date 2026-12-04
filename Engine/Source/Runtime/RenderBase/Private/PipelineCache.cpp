@@ -75,6 +75,9 @@ bool BuildKey(const GraphicsPipelineRequest& request, Array<uint8>& out) noexcep
     key.Put(request.set->Epoch());
     key.Put(request.vertexEntry);
     key.Put(request.pixelEntry);
+    key.Put(request.pixelSet != nullptr && request.pixelSet != request.set
+                ? request.pixelSet->Epoch()
+                : uint64{0});
     key.Put(static_cast<uint32>(state.layout.attributes.Size()));
     for (const graphics::VertexAttribute& attribute : state.layout.attributes) {
         key.Put(attribute.location);
@@ -182,8 +185,16 @@ const PipelineCache::Entry* PipelineCache::FindLocked(const Entry& candidate) co
     return nullptr;
 }
 
+void PipelineCache::ReleaseLeases(Entry& entry) noexcept {
+    entry.set->ReleaseLease();
+    if (entry.pixelSet != nullptr) {
+        entry.pixelSet->ReleaseLease();
+    }
+}
+
 template <class Create>
 Result<graphics::PipelineHandle> PipelineCache::InsertLocked(Entry&& candidate, ShaderSet& set,
+                                                             ShaderSet* pixelSet,
                                                              Create&& create) noexcept {
     using Outcome = Result<graphics::PipelineHandle>;
     if (!entries_.TryReserve(entries_.Size() + 1)) {
@@ -194,14 +205,21 @@ Result<graphics::PipelineHandle> PipelineCache::InsertLocked(Entry&& candidate, 
         return Outcome::Failure(ErrorCode::Destroyed);
     }
 
-    auto pipeline = create();
-    if (!pipeline) {
+    if (pixelSet != nullptr && !pixelSet->TryAcquireLease()) {
         set.ReleaseLease();
-        return pipeline;
+        return Outcome::Failure(ErrorCode::Destroyed);
     }
 
     candidate.epoch = set.Epoch();
     candidate.set = &set;
+    candidate.pixelEpoch = pixelSet != nullptr ? pixelSet->Epoch() : 0;
+    candidate.pixelSet = pixelSet;
+    auto pipeline = create();
+    if (!pipeline) {
+        ReleaseLeases(candidate);
+        return pipeline;
+    }
+
     candidate.pipeline = pipeline.Value();
     (void)entries_.TryPushBack(Move(candidate));
     return pipeline;
@@ -228,13 +246,16 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
     }
 
     ++misses_;
-    if (set.State() == ShaderSetState::Retired) {
+    ShaderSet* separatePixel =
+        request.pixelSet != nullptr && request.pixelSet != request.set ? request.pixelSet : nullptr;
+    ShaderSet& pixelSet = separatePixel != nullptr ? *separatePixel : set;
+    if (set.State() == ShaderSetState::Retired || pixelSet.State() == ShaderSetState::Retired) {
         return Outcome::Failure(ErrorCode::Destroyed);
     }
 
     const shader::ShaderLibraryEntry* vertexEntry = set.Entry(request.vertexEntry);
-    const shader::ShaderLibraryEntry* pixelEntry = set.Entry(request.pixelEntry);
-    if (set.State() != ShaderSetState::Ready) {
+    const shader::ShaderLibraryEntry* pixelEntry = pixelSet.Entry(request.pixelEntry);
+    if (set.State() != ShaderSetState::Ready || pixelSet.State() != ShaderSetState::Ready) {
         return Outcome::Failure(ErrorCode::NotReady);
     }
 
@@ -246,7 +267,7 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
 
     const char* reason = "";
     if (!shader::CheckShaderStageLink(*set.BindingLayout(request.vertexEntry),
-                                      *set.BindingLayout(request.pixelEntry), &reason)) {
+                                      *pixelSet.BindingLayout(request.pixelEntry), &reason)) {
         linkFailure_ = reason;
         return Outcome::Failure(ErrorCode::InvalidArgument);
     }
@@ -256,12 +277,12 @@ PipelineCache::FindOrCreate(const GraphicsPipelineRequest& request) noexcept {
         return Outcome::Failure(vertex.Error());
     }
 
-    auto pixel = set.DeviceShader(request.pixelEntry);
+    auto pixel = pixelSet.DeviceShader(request.pixelEntry);
     if (!pixel) {
         return Outcome::Failure(pixel.Error());
     }
 
-    return InsertLocked(Move(candidate), set, [&]() noexcept {
+    return InsertLocked(Move(candidate), set, separatePixel, [&]() noexcept {
         graphics::PipelineDesc desc = request.state;
         desc.vertexShader = vertex.Value();
         desc.pixelShader = pixel.Value();
@@ -308,7 +329,7 @@ PipelineCache::FindOrCreate(const ComputePipelineRequest& request) noexcept {
         return Outcome::Failure(compute.Error());
     }
 
-    return InsertLocked(Move(candidate), set, [&]() noexcept {
+    return InsertLocked(Move(candidate), set, nullptr, [&]() noexcept {
         graphics::ComputePipelineDesc desc = request.state;
         desc.computeShader = compute.Value();
         return device_.CreateComputePipeline(desc);
@@ -319,12 +340,13 @@ void PipelineCache::RetireSet(const ShaderSet& set) noexcept {
     platform::LockGuard lock(gate_);
     for (usize index = entries_.Size(); index > 0; --index) {
         Entry& entry = entries_[index - 1];
-        if (entry.epoch != set.Epoch()) {
+        if (entry.epoch != set.Epoch() &&
+            (entry.pixelSet == nullptr || entry.pixelEpoch != set.Epoch())) {
             continue;
         }
 
         device_.Retire(entry.pipeline);
-        entry.set->ReleaseLease();
+        ReleaseLeases(entry);
         (void)entries_.TryRemoveAtSwap(index - 1);
     }
 }
@@ -333,7 +355,7 @@ void PipelineCache::Clear() noexcept {
     platform::LockGuard lock(gate_);
     for (Entry& entry : entries_) {
         device_.Retire(entry.pipeline);
-        entry.set->ReleaseLease();
+        ReleaseLeases(entry);
     }
 
     entries_.Clear();

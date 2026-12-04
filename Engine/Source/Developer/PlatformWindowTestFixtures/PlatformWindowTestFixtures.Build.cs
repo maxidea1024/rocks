@@ -1,0 +1,32 @@
+using Rocks.Build;
+using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
+
+// PlatformWindow test fixture module (Docs/Design/UiToolkit section 36.9). Owns the OS side of the window tests that must speak the native
+// API directly — on Windows the OLE file drop probe that calls the IDropTarget registered on a hidden window with a fake IDataObject.
+// Native code lives in Private/<Platform>/ (platform boundary policy); other platforms return Unsupported. Only the EngineTests executable
+// depends on it.
+public sealed class PlatformWindowTestFixtures : EngineModuleRules
+{
+    protected override string Group => "Developer";
+
+    protected override string ModuleName => "PlatformWindowTestFixtures";
+
+    // Test fixture: not started by phase (Docs/Design/ModuleLoader section 3.11).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.None;
+
+    protected override string[] PublicDependencies => ["PlatformWindow"];
+
+    public override NativeModuleInput Configure(BuildContext context)
+    {
+        string backend = $"{ModuleDirectory}/Private";
+        bool windows = context.Platform == NativePlatform.Windows;
+        NativeModuleInput input = base.Configure(context);
+        return input with
+        {
+            // ole32 and uuid: the probe calls the registered drop target through COM interfaces (IDropTarget, IDataObject).
+            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/{(windows ? "Win64" : "Unsupported")}")],
+            SystemLibraries = windows ? ["user32", "ole32", "uuid"] : []
+        };
+    }
+}

@@ -122,6 +122,8 @@ public static class MetadataLayout
         }
 
         HashSet<string> reachable = Reachable(roots, byName);
+        // 이 배치 계산 안의 경로 해소 기억이다(Canonical). 계산 동안 파일 시스템은 그대로라고 본다(빌드 입력 안정 검사가 따로 본다).
+        var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
         // 모듈 폴더 전체를 훑을 때 그 안에 든 다른 모듈의 폴더는 그 모듈 몫이다(1.10절).
         string[] moduleDirectories = [.. (allModules ?? modules).Where(module => !string.IsNullOrWhiteSpace(module.ModuleDirectory))
             .Select(module => context.PathInRoot(module.ModuleDirectory!)).Distinct(PathComparer)];
@@ -157,12 +159,12 @@ public static class MetadataLayout
 
             string directory = InsideRoot(context, module.ModuleDirectory!, $"Module '{module.Name}' ModuleDirectory");
             string manifest = Path.Combine(directory, module.Name + ".rocksids.json");
-            ValidateManifest(context, manifest, module.Name);
+            ValidateManifest(context, manifest, module.Name, resolved);
             var headers = new List<MetadataHeader>();
             foreach (ReflectionHeader found in discovered)
             {
                 ValidateSpelling(module.Name, found.Include);
-                MetadataHeader header = ResolveHeader(context, module, found);
+                MetadataHeader header = ResolveHeader(context, module, found, resolved);
                 if (!owners.TryAdd(header.Path, module.Name))
                 {
                     // 같은 모듈이 같은 물리 헤더를 다른 철자로 다시 찾으면(겹친 include 디렉터리) 처음 것만 쓴다.
@@ -214,7 +216,7 @@ public static class MetadataLayout
         CheckGeneratedSpellings(generated);
         AddModuleEntrySources(updated, generated);
         var plan = new MetadataPlan(updated, generated, reserved) { ShaderParameters = shaderParameters };
-        CheckShadowing(plan, reachable);
+        CheckShadowing(plan, reachable, resolved);
         return plan;
     }
 
@@ -340,8 +342,13 @@ public static class MetadataLayout
             .Select(path => DirectoryPath.Full(path)).Distinct(PathComparer).ToArray();
     }
 
-    /// <summary>중간 디렉터리의 symlink도 해소한다. 별칭으로 같은 헤더를 두 번 등록하는 실수를 감지한다.</summary>
-    public static string Canonical(string path, int depth = 0)
+    /// <summary>
+    /// 중간 디렉터리의 symlink도 해소한다. 별칭으로 같은 헤더를 두 번 등록하는 실수를 감지한다. resolved를 주면 이미 해소한 앞부분
+    /// (해소된 디렉터리 + 구성 요소 철자 → 해소 결과)을 다시 묻지 않는다 — 배치 계산 한 번 안에서 헤더마다 같은 디렉터리 사슬을
+    /// 구성 요소마다 Exists·ResolveLinkTarget으로 다시 풀던 비용이다(Docs/Design/BuildReuse 9.2절). 키는 철자 그대로(Ordinal)다 — 결과가
+    /// 입력 철자의 대소문자를 지키므로.
+    /// </summary>
+    public static string Canonical(string path, Dictionary<string, string>? resolved = null, int depth = 0)
     {
         if (depth > 40)
         {
@@ -355,10 +362,22 @@ public static class MetadataLayout
             [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
             string candidate = Path.Combine(current, component);
+            if (resolved is not null && resolved.TryGetValue(candidate, out string? known))
+            {
+                current = known;
+                continue;
+            }
+
             FileSystemInfo? entry = Directory.Exists(candidate) ? new DirectoryInfo(candidate)
                 : File.Exists(candidate) ? new FileInfo(candidate) : null;
             FileSystemInfo? target = entry?.ResolveLinkTarget(returnFinalTarget: true);
-            current = target is null ? candidate : Canonical(target.FullName, depth + 1);
+            string next = target is null ? candidate : Canonical(target.FullName, resolved, depth + 1);
+            if (resolved is not null)
+            {
+                resolved[candidate] = next;
+            }
+
+            current = next;
         }
 
         return DirectoryPath.Full(current);
@@ -443,10 +462,11 @@ public static class MetadataLayout
     }
 
     // 찾은 헤더의 정규 경로(symlink 해석)가 프로젝트 루트 안인지 확인한다.
-    private static MetadataHeader ResolveHeader(BuildContext context, NativeModuleInput module, ReflectionHeader found)
+    private static MetadataHeader ResolveHeader(BuildContext context, NativeModuleInput module, ReflectionHeader found,
+        Dictionary<string, string> resolved)
     {
-        string canonical = Canonical(found.Path);
-        string fromRoot = Path.GetRelativePath(Canonical(context.RootDirectory), canonical);
+        string canonical = Canonical(found.Path, resolved);
+        string fromRoot = Path.GetRelativePath(Canonical(context.RootDirectory, resolved), canonical);
         if (Path.IsPathRooted(fromRoot) || fromRoot.Split('/', '\\').Any(part => part == ".."))
         {
             throw new ArgumentException($"Module '{module.Name}' Metadata '{found.Include}': source must resolve inside the project root.");
@@ -456,7 +476,7 @@ public static class MetadataLayout
     }
 
     // 명세 경로 규칙: 루트 안, 제외 디렉터리 밖, symlink 아님, 출력 디렉터리 밖. history 검사는 접미사로 찾는다.
-    private static void ValidateManifest(BuildContext context, string manifest, string module)
+    private static void ValidateManifest(BuildContext context, string manifest, string module, Dictionary<string, string> resolved)
     {
         if (!File.Exists(manifest))
         {
@@ -472,8 +492,8 @@ public static class MetadataLayout
             throw new ArgumentException($"Identity manifest '{relative}' must not be inside a generated or excluded directory.");
         }
 
-        string canonical = Canonical(manifest);
-        if (!PathComparer.Equals(DirectoryPath.Full(relative, Canonical(context.RootDirectory)), canonical))
+        string canonical = Canonical(manifest, resolved);
+        if (!PathComparer.Equals(DirectoryPath.Full(relative, Canonical(context.RootDirectory, resolved)), canonical))
         {
             throw new ArgumentException($"Identity manifest '{relative}' cannot use symbolic link paths.");
         }
@@ -529,7 +549,7 @@ public static class MetadataLayout
     }
 
     // 생성 헤더는 원본을 같은 철자로 포함한다. 그 철자를 쓰는 모든 모듈의 검색 순서에서 같은 파일이어야 한다.
-    private static void CheckShadowing(MetadataPlan plan, HashSet<string> reachable)
+    private static void CheckShadowing(MetadataPlan plan, HashSet<string> reachable, Dictionary<string, string> resolved)
     {
         var byName = plan.Modules.ToDictionary(module => module.Name, NameComparer);
         // 같은 (디렉터리, 철자)를 소비 모듈마다 다시 묻지 않는다(검사 한 번 안에서 파일 시스템은 그대로다 — 생성 모듈 × 소비 모듈 × 헤더 × include
@@ -563,7 +583,7 @@ public static class MetadataLayout
         {
             if (!canonical.TryGetValue(path, out string? value))
             {
-                value = Canonical(path);
+                value = Canonical(path, resolved);
                 canonical[path] = value;
             }
 

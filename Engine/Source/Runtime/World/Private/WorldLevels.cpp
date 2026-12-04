@@ -45,7 +45,7 @@ Result<ObjectHandle> World::CreateLevelInternal(StringView name, bool persistent
     // Level은 클러스터 루트다(13.3절). Spawn·AddComponent가 소속 Actor·Component를 가입시킨다.
     // Level 타입이 완전한 필드 배치가 아니거나 클러스터를 끈 World(WorldDesc::levelClusters)면
     // 클러스터 없이 둔다(지정이 Unsupported다).
-    ConstructionContext transaction(objects_, Access());
+    ConstructionContext transaction(objects_, Access(), CreationKey());
     auto pending = transaction.Create<Level>(ObjectTypeIdOf<Level>());
     if (!pending) {
         return Result<ObjectHandle>::Failure(pending.Error());

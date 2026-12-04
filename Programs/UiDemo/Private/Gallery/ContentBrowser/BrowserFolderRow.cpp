@@ -14,7 +14,7 @@ constexpr LogCategory LogBrowserFolderRow{"UiDemo.ContentBrowser"};
 // 들여쓰기·화살표는 ExpanderArrow(UE 10·16)다.
 constexpr float FolderRowGap = 4.0f;
 constexpr Vec2 FolderIconSize{16, 16};
-constexpr VectorImageKey FolderOpenIcon = VectorImageKey::FromPath("Common/FolderOpen");
+constexpr VectorImageKey FolderOpenIcon = VectorImageKey::FromPath("UiDemo/Browser/FolderOpen");
 
 Result<void> PlaceFolderCell(Element& child, const Geometry& row, float x, Vec2 size) noexcept {
     if (child.GetVisibility() == Visibility::Collapsed) {
@@ -140,14 +140,16 @@ Result<void> BrowserFolderRow::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> BrowserFolderRow::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (!selected_) {
+    const bool dropTarget = view_.IsOsFileDropTarget(item_.key, true);
+    if (!selected_ && !dropTarget) {
         return Result<void>::Success();
     }
 
-    return list.TryAddBrush(
-        GetGeometry(),
-        StyleBrush::Color(ThemeSlot::Select).Resolve(list.Theme(), list.ColorContext()),
-        LinearColor{1, 1, 1, 1}, layer);
+    const StyleBrush brush =
+        dropTarget ? StyleBrush::RoundedBox(ThemeSlot::Select, 0, ThemeSlot::Foreground, 1.5f)
+                   : StyleBrush::Color(ThemeSlot::Select);
+    return list.TryAddBrush(GetGeometry(), brush.Resolve(list.Theme(), list.ColorContext()),
+                            LinearColor{1, 1, 1, 1}, layer);
 }
 
 } // namespace rocks::ui::gallery

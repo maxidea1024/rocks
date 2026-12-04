@@ -331,6 +331,13 @@ bool Element::OnDrop(const DragEvent&) noexcept {
     return false;
 }
 
+bool Element::CanAcceptDragCandidate(const DragOperation&) const noexcept {
+    return false;
+}
+
+void Element::OnDragCandidateChanged(bool) noexcept {
+}
+
 bool Element::IsTabStop() const noexcept {
     return true;
 }

@@ -133,11 +133,86 @@ Guid Translator::ParameterIdentity(Guid node, Guid parameterId, bool shared) con
     return DeriveExpandedGuid(parts);
 }
 
+Result<bool> Translator::FindFunctionOverride(Guid node, Guid parameterId,
+                                              MaterialParameterType type, bool shared,
+                                              FunctionOverrideHit& out) const noexcept {
+    out = FunctionOverrideHit{};
+    const auto original = [&](Guid at) noexcept {
+        const ExpandedOrigin* found = origins_.Find(at);
+        return found != nullptr ? found->original : at;
+    };
+
+    // 노드부터 지금 칸까지의 원본 호출 id(안 → 바깥)와 그 바깥 → 안 사본이다.
+    Array<Guid> inner(allocator_);
+    Array<Guid> relative(allocator_);
+    bool found = false;
+    Guid at = node;
+    for (usize step = 0; step <= origins_.Count() + syntheticOwners_.Count(); ++step) {
+        if (const ExpandedOrigin* copy = origins_.Find(at)) {
+            const MaterialGraphSnapshot& snapshot = *snapshots_[copy->snapshot];
+            if (!snapshot.overrides.IsEmpty()) {
+                relative.Clear();
+                for (usize index = inner.Size(); !shared && index-- > 0;) {
+                    if (auto pushed = relative.TryPushBack(inner[index]); !pushed) {
+                        return Result<bool>::Failure(pushed.Error());
+                    }
+                }
+
+                // 바깥으로 오르며 덮어 쓰므로 마지막(가장 바깥) 일치가 남는다.
+                if (const MaterialFunctionParameterOverride* entry =
+                        FindMaterialFunctionParameterOverride(snapshot.overrides, parameterId,
+                                                              relative.View(), type)) {
+                    out.entry = entry;
+                    out.function = snapshot.asset;
+                    out.calls = shared ? 0 : static_cast<uint32>(inner.Size());
+                    found = true;
+                }
+            }
+
+            const Guid call = copy->call;
+            // 레이어 합성 호출은 함수 호출 경로에 넣지 않는다(파라미터 출처와 같다).
+            if (syntheticLayers_.Find(call) == nullptr) {
+                // MaterialSample 경계에서 멈춘다(표본 머티리얼의 파라미터는 그 머티리얼 소유다).
+                const CallInfo* info = calls_.Find(call);
+                if (info != nullptr && info->sample) {
+                    break;
+                }
+
+                if (auto pushed = inner.TryPushBack(original(call)); !pushed) {
+                    return Result<bool>::Failure(pushed.Error());
+                }
+            }
+
+            at = call;
+            continue;
+        }
+
+        if (const Guid* owner = syntheticOwners_.Find(at)) {
+            if (auto pushed = inner.TryPushBack(original(*owner)); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+
+            at = *owner;
+            continue;
+        }
+
+        break;
+    }
+
+    return Result<bool>::Success(found);
+}
+
 Result<void> Translator::RecordParameterOrigin(Guid node, Guid identity, Guid parameterId,
-                                               StringView name, bool shared) noexcept {
+                                               StringView name, bool shared,
+                                               const FunctionOverrideHit& override) noexcept {
     IrParameterOrigin origin(allocator_);
     origin.identity = identity;
     origin.parameterId = parameterId;
+    if (override.entry != nullptr) {
+        origin.overrideFunction = override.function;
+        origin.overrideCalls = override.calls;
+    }
+
     if (auto assigned = origin.name.TryAssign(name); !assigned) {
         return assigned;
     }

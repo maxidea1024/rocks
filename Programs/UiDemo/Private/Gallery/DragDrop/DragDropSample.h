@@ -30,6 +30,10 @@ public:
             anyZone->Clear();
         }
 
+        if (fileZone) {
+            fileZone->Clear();
+        }
+
         if (list) {
             (void)list->Reset();
         }
@@ -43,6 +47,7 @@ public:
     SharedPtr<DragChip> chips[DragChipCount];
     SharedPtr<DropZone> colorZone;
     SharedPtr<DropZone> anyZone;
+    SharedPtr<DropZone> fileZone;
     SharedPtr<ReorderList> list;
 };
 

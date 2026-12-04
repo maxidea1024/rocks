@@ -169,6 +169,36 @@ Result<void> ScriptHost::ReadMathField(ObjectHandle object, const Binding& bindi
     return Result<void>::Success();
 }
 
+Result<uint8> ScriptHost::FieldWriteKind(ObjectHandle object, Guid field) noexcept {
+    // 필드 연산표로 쓰기 방식을 고른다(실제 타입 — 파생 객체의 상속 필드도 같은 FieldId).
+    auto lease = registry_->AcquireType(access_, object);
+    if (!lease) {
+        return Result<uint8>::Failure(lease.Error());
+    }
+
+    const usize index = lease.Value().FieldIndex(field);
+    if (index == TypeLease::NoField) {
+        return Result<uint8>::Failure(ErrorCode::NotFound);
+    }
+
+    const RuntimeFieldOps* ops = lease.Value().FieldOps(index);
+    if (ops != nullptr && ops->external != nullptr) {
+        // 객체 밖 필드는 멤버마다 host 왕복·부분 확정이 생긴다(스크립트 필드의 aggregate는 f8).
+        return Result<uint8>::Failure(ErrorCode::Unsupported);
+    }
+
+    uint8 kind = 0;
+    if (ops != nullptr && ops->setter != nullptr) {
+        kind |= SetterField;
+    }
+
+    if (ops != nullptr && ops->getter != nullptr) {
+        kind |= GetterField;
+    }
+
+    return Result<uint8>::Success(kind);
+}
+
 sparks::VmFaultKind ScriptHost::WriteMathField(sparks::VmHostCall& call, const Binding& binding,
                                                ObjectHandle object) noexcept {
     const script_math::MathMirror& mirror = *binding.mirror;
@@ -181,33 +211,14 @@ sparks::VmFaultKind ScriptHost::WriteMathField(sparks::VmHostCall& call, const B
         return Fault(call, binding, "convert a script value", ErrorCode::InvalidArgument);
     }
 
-    auto ids = MathLeafIds(mirror);
-    if (!ids) {
-        return Fault(call, binding, "resolve the math members", ids.Error());
+    auto kind = FieldWriteKind(object, binding.member);
+    if (!kind) {
+        return Fault(call, binding, "write the field", kind.Error());
     }
 
-    // 필드 연산표로 쓰기 방식을 고른다(실제 타입 — 파생 객체의 상속 필드도 같은 FieldId).
-    auto lease = registry_->AcquireType(access_, object);
-    if (!lease) {
-        return Fault(call, binding, "write the field", lease.Error());
-    }
-
-    const usize index = lease.Value().FieldIndex(binding.member);
-    if (index == TypeLease::NoField) {
-        return Fault(call, binding, "write the field", ErrorCode::NotFound);
-    }
-
-    const RuntimeFieldOps* ops = lease.Value().FieldOps(index);
-    if (ops != nullptr && ops->external != nullptr) {
-        // 잎마다 host 왕복·부분 확정이 생긴다(수학 스크립트 필드는 f8).
-        return Fault(call, binding, "write the field", ErrorCode::Unsupported);
-    }
-
-    const bool setter = ops != nullptr && ops->setter != nullptr;
-    const bool getter = ops != nullptr && ops->getter != nullptr;
     // 일반 필드는 같은 값이면 쓰지 않는다(통지 없음). setter 필드는 setter의 같은 값 규칙, getter
     // 필드는 getter 값이 같아도 메모리가 다를 수 있어 늘 쓴다(CN-D25).
-    if (!setter && !getter) {
+    if (kind.Value() == 0) {
         double current[script_math::MaxMathSlots] = {};
         bool same = static_cast<bool>(ReadMathField(object, binding, current));
         for (usize leaf = 0; same && leaf < mirror.slots; ++leaf) {
@@ -219,9 +230,17 @@ sparks::VmFaultKind ScriptHost::WriteMathField(sparks::VmHostCall& call, const B
         }
     }
 
-    // 상자 하나에 모든 잎을 쓴다(잎마다 객체에 쓰면 getter 필드는 쓸 때마다 getter 값으로 다시
+    AggregateSource source;
+    source.math = values;
+    return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
+}
+
+sparks::VmFaultKind ScriptHost::CommitAggregate(sparks::VmHostCall& call, const Binding& binding,
+                                                ObjectHandle object, bool setter,
+                                                const AggregateSource& source) noexcept {
+    // 상자 하나에 모든 멤버를 쓴다(멤버마다 객체에 쓰면 getter 필드는 쓸 때마다 getter 값으로 다시
     // 분리돼 메모리가 어긋나고, setter 필드는 setter가 중간 값을 본다). 분리 전 변경 표지를 넣기
-    // 직전에 대조한다.
+    // 직전에 대조한다(12절 EI2f4·EI2f5c).
     auto stamp = registry_->MutationStamp(access_, object);
     if (!stamp) {
         return Fault(call, binding, "write the field", stamp.Error());
@@ -235,13 +254,38 @@ sparks::VmFaultKind ScriptHost::WriteMathField(sparks::VmHostCall& call, const B
         box.AcceptReadOnlyWrites(); // setter가 검증한다(CN-D14)
     }
 
-    for (usize leaf = 0; written && leaf < mirror.slots; ++leaf) {
-        PathStep steps[1 + script_math::MaxLeafDepth];
-        const usize count = LeafPath(binding.member, ids.Value(), leaf, steps);
-        FieldValue value(*allocator_);
-        LeafValue(mirror, values[leaf], value);
-        written = PathWrite(*registry_, access_, PathTarget::Value(box),
-                            PropertyPath{Span<const PathStep>(steps, count)}, value);
+    // Optional 필드(12절 EI2f5e): 없음이면 Reset하고 멤버를 쓰지 않는다. 있음이면 unset일 때만
+    // Emplace한다(이미 set이면 Emplace가 기본값으로 덮는다 — 숨은 멤버는 옛 값으로 남긴다).
+    const bool writeMembers = !source.optional || source.present;
+    if (written && source.optional && !source.present) {
+        written = PathResetOptional(*registry_, access_, PathTarget::Value(box), topPath);
+    } else if (written && source.optional) {
+        auto set = PathIsOptionalSet(*registry_, access_, PathTarget::Value(box), topPath);
+        written = !set ? Result<void>::Failure(set.Error())
+                  : set.Value()
+                      ? Result<void>::Success()
+                      : PathEmplaceOptional(*registry_, access_, PathTarget::Value(box), topPath);
+    }
+
+    if (!writeMembers) {
+        // 멤버를 쓰지 않는다.
+    } else if (written && source.math != nullptr) {
+        const script_math::MathMirror& mirror = *binding.mirror;
+        auto ids = MathLeafIds(mirror);
+        written = ids ? Result<void>::Success() : Result<void>::Failure(ids.Error());
+        for (usize leaf = 0; written && leaf < mirror.slots; ++leaf) {
+            PathStep steps[1 + script_math::MaxLeafDepth];
+            const usize count = LeafPath(binding.member, ids.Value(), leaf, steps);
+            FieldValue value(*allocator_);
+            LeafValue(mirror, source.math[leaf], value);
+            written = PathWrite(*registry_, access_, PathTarget::Value(box),
+                                PropertyPath{Span<const PathStep>(steps, count)}, value);
+        }
+    } else if (written) {
+        PathStep steps[MaxPropertyPathSteps];
+        steps[0] = top;
+        written =
+            WriteStructMembers(PathTarget::Value(box), steps, 1, source.layout, *source.structure);
     }
 
     if (written && setter) {
