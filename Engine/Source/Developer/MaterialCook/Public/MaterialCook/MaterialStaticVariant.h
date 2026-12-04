@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <MaterialCook/MaterialStaticVariantInputs.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -11,8 +12,9 @@ class ObjectRegistry;
 // MaterialInstance가 static 변형인가다(Docs/Design/MaterialSystem 12.9절 MS6b 2항 — UE
 // UMaterialInstance::InitStaticPermutation, MaterialInstance.cpp:2422). 부모가 있고 이 인스턴스의
 // 자기 override가 부모 사슬의 유효 값을 바꾸면 참이다:
-// - static 값(StaticSwitch·StaticComponentMask·StaticEnum): 키마다 이 인스턴스의 처음 override가
-//   부모 사슬에서 가장 가까운 같은 키 override와 다르거나, 부모 사슬에 그 키가 없으면 다르다.
+// - static 값(StaticSwitch·StaticComponentMask·StaticEnum): parameterId마다(번역이 parameterId로
+//   찾는다 — 유효 입력 합치기와 같은 기준) 이 인스턴스의 처음 override가 부모 사슬에서 가장 가까운
+//   같은 parameterId override와 다르거나, 부모 사슬에 없으면 다르다.
 // - 변형을 만드는 trait 11칸(MaterialTraitOverrides::HasStaticPermutationOverrides): 칸마다 부모
 //   사슬의 가장 가까운 override, 없으면 루트 Material traits와 비교한다(opacityMaskClipValue는
 //   1e-8 근사 — UE IsNearlyEqual). 사용 대상은 이름마다 가장 가까운 추가·제거, 없으면 루트 usage다.
@@ -30,5 +32,20 @@ class ObjectRegistry;
 ROCKS_MATERIALCOOK_API Result<bool> IsMaterialStaticVariant(ObjectRegistry& registry,
                                                             const ObjectAccessContext& access,
                                                             ObjectHandle instance) noexcept;
+
+// instance의 유효 번역 입력을 out에 채운다(out을 비우고 채운다 — 12.9절 MS6b 8항). 변형 판정과
+// 무관하게 사슬을 합친다(판정은 IsMaterialStaticVariant). 에셋 Registry 접근 범위 안에서 부른다.
+//
+// 사용 예:
+//   MaterialStaticVariantInputs inputs(allocator);
+//   if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, instance, inputs)) {
+//       translation.staticParameters = inputs.statics.View();
+//   }
+//
+// 오류: IsMaterialStaticVariant와 같다(부모 없음은 NotFound), 할당 실패.
+ROCKS_MATERIALCOOK_API Result<void>
+ResolveMaterialStaticVariantInputs(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                   ObjectHandle instance,
+                                   MaterialStaticVariantInputs& out) noexcept;
 
 } // namespace rocks

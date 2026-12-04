@@ -13,6 +13,12 @@ class ObjectRegistry;
 struct FieldValue;
 struct RuntimeFunctionOps;
 
+namespace script_math {
+
+struct MathMirror;
+
+} // namespace script_math
+
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime.ko.md — EI2). ObjectRegistry 하나에 묶이고 그
 // Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든 함수는
 // Registry 소유 스레드에서만 부른다(SR-D11).
@@ -26,11 +32,11 @@ struct RuntimeFunctionOps;
 // 엔진 묶기(SR-D4): 엔진 참조는 REFS의 선언 ID·주인 TypeId로 TypeRegistry에서 찾고, 서술자는 런타임
 // schema로 만든 서술자와 글자로 대조한다. 값 대응(SR-D6)은 Bool·정수·실수(Scalar — 실수는 f64
 // 비트), enum(Scalar — Hidden을 뺀 case 번호, SparksBinding B4), 객체 참조(Ref — Sparks `T?`라
-// `?<x>`), 문자열(Buf)이고 그 밖의 형식·Result 반환 함수·계산 속성·문맥·리터럴은 묶기를
-// 거부한다(사유를 남긴다 — EI2f·EI3·EI5). 로드·유지 자원은 EI4. 필드 읽기·쓰기는
-// PathRead·PathWrite(변경 통지·객체 밖 필드 포함), 함수 호출은 FunctionCall이다. 파괴 지연 대상에는
-// Const 함수와 읽기만 하고, 그 밖의 호출·쓰기는 효과 없이 건너뛴다(결과 자리는 0 값 — SparksBinding
-// B12).
+// `?<x>`), 문자열(Buf), Soft(Scalar 3 — EI2f3), 수학 미러(f64 Scalar 묶음 — EI2f4)이고 그 밖의
+// 형식·Result 반환 함수·계산 속성·문맥·리터럴은 묶기를 거부한다(사유를 남긴다 — EI2f·EI3·EI5).
+// 로드·유지 자원은 EI4. 필드 읽기·쓰기는 PathRead·PathWrite(변경 통지·객체 밖 필드 포함), 함수
+// 호출은 FunctionCall이다. 파괴 지연 대상에는 Const 함수와 읽기만 하고, 그 밖의 호출·쓰기는 효과
+// 없이 건너뛴다(결과 자리는 0 값 — SparksBinding B12).
 class ROCKS_SCRIPTRUNTIME_API ScriptHost final : public sparks::VmHost {
 public:
     // registry·access는 이 host보다 오래 산다.
@@ -146,6 +152,8 @@ private:
         TypeLease functionOwner;
         const FunctionSchema* function = nullptr;
         const RuntimeFunctionOps* functionOps = nullptr;
+        // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
+        const script_math::MathMirror* mirror = nullptr;
     };
 
     // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
@@ -162,8 +170,9 @@ private:
     // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
-    // Scalar 값 하나의 최대 slot 수다(`Soft<T>?` — 있음·AssetLo·AssetHi, 12절 EI2f3).
-    static constexpr usize MaxValueSlots = 3;
+    // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
+    // EI2f4).
+    static constexpr usize MaxValueSlots = 10;
 
     // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
     // EI2f3)이다. 필드·인자·반환(EI2f3), 로드 요청 StartLoad(EI4), Asset 리터럴·Assets.Find(EI5)가
@@ -188,12 +197,25 @@ private:
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
     // Result 반환의 결과를 창에 쓴다(12절 EI2f1 — code 0 성공(value가 값, null이면 0 값), 아니면
-    // `Error` case + 1).
+    // `Error` case + 1). valueSlots가 있으면 value 대신 그 VM slot들(SlotsOf(type)개 — 수학 미러
+    // 결과, EI2f4)이 값이다.
     sparks::VmFaultKind WriteOutcome(sparks::VmHostCall& call, const ValueType& type, uint64 code,
-                                     const FieldValue* value) noexcept;
+                                     const FieldValue* value,
+                                     const uint64* valueSlots = nullptr) noexcept;
     // 엔진 함수의 실패 코드를 Sparks `Error` case + 1로 바꾼다(같은 이름이 없으면 InvalidArgument와
     // 원인 경고).
     uint64 ErrorCaseCode(const Binding& binding, ErrorCode error) noexcept;
+    // mirror의 잎 멤버 FieldId 표(slot마다 MaxLeafDepth개 — 두 번째가 0이면 한 단계)다. 미러마다
+    // 처음 한 번 struct 스키마에서 이름으로 찾아 캐시한다(12절 EI2f4). 스키마에 잎이 없으면
+    // NotFound다.
+    Result<const Guid*> MathLeafIds(const script_math::MathMirror& mirror) noexcept;
+    // object의 수학 미러 필드(binding)를 잎마다 경로로 읽어 out(slot 수만큼 — VM 순서 f64)에 둔다.
+    Result<void> ReadMathField(ObjectHandle object, const Binding& binding, double* out) noexcept;
+    // 창 Scalar 0번부터의 수학 값을 object의 필드(binding)에 쓴다(일반 필드는 같은 값이면 아무것도
+    // 하지 않는다, 모든 잎을 상자 하나에 쓴 뒤 setter 필드는 setter 한 번, 아니면 자리 교환과 통지
+    // 한 번 — 12절 EI2f4).
+    sparks::VmFaultKind WriteMathField(sparks::VmHostCall& call, const Binding& binding,
+                                       ObjectHandle object) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
@@ -212,6 +234,10 @@ private:
     Array<Binding> bindings_;
     // 이 runtime이 더한 모듈의 Sparks 클래스 TypeId(타입 참조 묶기 — 10절).
     Array<Guid> scriptClasses_;
+    // 수학 미러 잎 FieldId 캐시(미러 순번 × MaxMathSlots × MaxLeafDepth — 처음 쓸 때 만든다)와
+    // 미러별 채움 bit다(12절 EI2f4).
+    Array<Guid> mathLeaves_;
+    uint32 mathResolved_ = 0;
 };
 
 } // namespace rocks

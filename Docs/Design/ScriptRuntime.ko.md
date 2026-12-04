@@ -1,10 +1,12 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 21 · 상태: EI2a–EI2e·EI2f1·EI2f3 구현(EI2f4–f11·EI2g 남음 — f2는 EI5로)
+기준일: 2026-12-02 · 개정 23 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4 구현(EI2f5–f11·EI2g 남음 — f2는 EI5로)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 23(2026-12-04): EI2f4 구현(12절 — 구현 중 정정: setter 없는 필드도 상자 하나에 모든 잎을 쓴 뒤 자리 교환, 리뷰 반영: 미러 필드 NaN·무한 읽기 시험, getter 같은 값 통지, 미러 bit 수 고정).
+- 개정 22(2026-12-04): EI2f4 수학 미러 설계(12절 — 리뷰 반영: 양방향 유한성·float 범위(f1 실수 경로 포함), 같은 값 판정은 일반 필드만·비트 비교, getter·setter·객체 밖 필드 규칙, Result 값 칸 순서, 시험 보강).
 - 개정 21(2026-12-04): EI2f3 구현(리뷰 반영 — 값 원인 로그 양방향(slot 값·enum case), 건너뛴 호출 0 값 실패 로그, 검사 뒤 쓰기, 로그 단언 시험, 경로 있는 반환 시험).
 - 개정 20(2026-12-04): EI2f2(Name·Tag·Class)를 EI5로 옮기고(소비자·사전이 없다), EI2f3 Soft 설계(12절 — 리뷰 반영: lo·hi는 host 약속과 변환 한 쌍, 없음은 모든 slot 0, 멤버 이름 원인 로그, 컨테이너 원소 Soft 자리, 시험 보강).
 - 개정 19(2026-12-04): EI2f1 구현(리뷰 반영 — 실패 코드 셋 분류·ErrorCode 표·SL `Error.Failed`·파괴 지연 실패·NewResult 무조건 소유 이전·표 완전성 시험).
@@ -259,3 +261,30 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 컨테이너 원소(f6 컨테이너 단계 — f5 aggregate는 엔진 struct·Optional이다): `Array<Soft<T>>` 원소는 `?`가 없는 `zs2`(2 slot)다. 엔진 원소가 null이거나 경로가 있으면 읽기를 거부한다(계약 위반 — 원소 null은 Sparks `Soft<T>`에 없다).
   - 시험 fixture `SoftTarget`(ReflectionTestFixtures `SoftFixture.h`): 필드 `asset`(SoftObjectRef<>)·`calls`, 함수 `Same()`(필드의 에셋만 담은 값 반환, const 아님)·`Exact()`(경로까지 담은 값 — 경로 있는 반환 거부)·`Holds(value)`(인자가 필드와 같은 에셋이고 경로가 없는지)·`Lookup()`(`Result<SoftObjectRef<>>` — 묶기 거부용). 시험(`ScriptSoftTests.cpp` — high·low가 다른 Guid): VM slot 직접 단언(필드 읽기·함수 반환 `[1, low, high]`, null `[0, 0, 0]`, slot을 준 인자 — 뒤바뀐 순서는 거짓), 다른 객체 값 복사 쓰기, slot에서 쓰기(`Guid{high, low}`)·null 쓰기, 만들 수 없는 값 셋(`[1,0,0]`·`[2,…]`·`[0,7,9]`)의 필드 쓰기·인자 Fault와 필드 불변, 경로 있는 값 읽기 Fault(필드·최상위 함수·엔진 함수 반환)와 스크립트 쓰기의 경로 비움, 원인·멤버 로그 단언(`ManualScriptLogs` 캡처 — 경로, slot 값, 멤버 이름), instance 격리(같은 instance 세 번째 fault — SparksRuntime 2.6절) 때문에 Fault 경우는 새 Probe 객체에서, 파괴 지연 대상 함수의 0 값(세 slot 0), 묶기 거부(필드 서술자 `?<zs3>` InvalidArgument, `Result<Soft>` Unsupported).
 - **EI2f3 구현:** `ScriptHost` — `LetterOf`(`?<zs2>`)·`SlotsOf`·`IsNullableKind`(Result 거부 문구), `FromScalars`(VM slot → FieldValue, 검사 뒤 쓰기, slot 값·enum case 원인 로그)·`ScalarsOf`(FieldValue → slot, 경로·enum 원인 로그), `AssetSlots`·`AssetOfSlots`(lo·hi 약속 한 곳), `Reported`·`StopOf`(멤버 이름 로그 — 인자·필드·결과·건너뛴 호출 0 값), `WriteOutcome`·`WriteResult` 여러 slot. VmHost `StartLoad` 주석에 lo·hi 뜻. 시험 fixture `SoftTarget`(ClassDefaults 지문 golden에 줄 추가), `ScriptSoftTests.cpp`, 시험 지원 `ScriptHostLogCapture`·`ManualScriptLogs`.
+- **EI2f4 수학 미러:**
+  - 대응(SparksBinding B4 표의 수학 미러 — CoreTypeBindings Binds 미러 TypeId ↔ VM 글자, VM slot은 모두 f64 Scalar):
+
+    | 엔진 타입(미러) | 글자 | VM slot 순서(엔진 멤버 경로) |
+    |---|---|---|
+    | Vec2·Vec2d | `v2` | x, y |
+    | Vec3·Vec3d | `v3` | x, y, z |
+    | Vec4·Vec4d | `v4` | x, y, z, w |
+    | Quat·Quatd | `q` | x, y, z, w |
+    | Rotator<float>·Rotator<double> | `r` | pitch, yaw, roll |
+    | LinearColor | `c` | r, g, b, a |
+    | Transform·Transform3f·Transform3d | `t` | translation.x·y·z, rotation.x·y·z·w, scale.x·y·z(VM Location 3·Rotation 4·Scale 3 — SparksBytecode 2절, VmLibraryMath) |
+
+    같은 글자의 float·double 미러(Vec3·Vec3d 등)는 TypeId로 가른다. 표 밖의 미러(Color 8비트·IntVec·Box·FrameRate·커브)와 사용자 struct, 미러를 담은 Optional·컨테이너·struct 멤버는 f5·f6이다(묶기 Unsupported 그대로). `mat4`는 엔진 미러가 없어 대응이 없다. 정규화되지 않은 quat도 그대로 받는다(미러에 검증 hook이 없다 — UE와 같다).
+  - 유한성·정밀도(리뷰 반영 — SparksVm V8: host 경계의 Scalar 실수는 유한): VM 성분은 f64다. 엔진 → VM은 정확한 확장이고 NaN·무한 성분이 하나라도 있으면 계약 위반(원인 로그 — 멤버·성분), VM → 엔진은 가장 가까운 float로 반올림하고 float 범위를 넘어 무한이 되면 계약 위반(원인 로그)이다. f1의 단일 값 `float32`·`float64` 경로(필드·인자·반환)도 같은 규칙으로 맞춘다.
+  - host 구조: 미러 표는 새 파일(`ScriptMath` — TypeId는 `TypeIdOf<T>()`, CoreTypeBindings 생성 헤더가 필요해 ScriptRuntime이 CoreTypeBindings에 private 의존)에 두고, 표 항목마다 글자·slot 수·잎 멤버 이름 경로와 C++ 형식별 변환(함수 frame의 `SetArgumentValue<T>`·`ResultValue<T>`)을 함께 둔다. 잎 멤버의 FieldId는 struct 스키마에서 이름으로 찾아 host가 미러마다 한 번 캐시한다(Transform은 두 단계 — `translation` 멤버 타입의 `x`). `SlotsOf`·`LetterOf`·`BankOf`는 ValueType(종류와 TypeId)을 받는다.
+  - 필드 읽기(GETF): 잎마다 경로 읽기(필드 → 잎, Transform은 세 단계). 소유 스레드 안이라 잎 사이에 값이 바뀌지 않는다. getter 필드는 경로 읽기 규칙대로 getter 값이다 — 한계: getter가 잎 수만큼 불린다(값을 한 번 읽어 잎을 꺼내는 상자 읽기는 getter를 거치는 분리 API가 생길 때 — 계산 getter 비용).
+  - 필드 쓰기(SETF): 쓰면 늘 모든 잎을 쓴다(일부만 쓰면 getter 필드의 메모리가 섞인다). 필드 연산표(`FieldOps(index)`)로 나눈다:
+    - 객체 밖 필드(`external`): 잎마다 host 왕복·부분 확정이 생기므로 거부한다(계약 위반 — 수학 스크립트 필드는 f8이 VM 저장소에 직접 쓴다).
+    - setter 필드: 변경 표지를 읽고 필드를 상자로 분리(`PathDetach`, ReadOnly 허용 — setter가 검증한다) → 상자 위에서 모든 잎 쓰기 → `PathCommitThroughSetter`(표지 대조) — setter는 한 번 불리고 중간 값을 보지 않는다(클래스 기본값 되돌리기와 같은 방식). 같은 값 판정은 setter의 규칙이다(CN-D15·CN-D25 — f1 단일 값 setter 쓰기와 같다). setter 거부(InvalidArgument)는 B33 경고·값 유지.
+    - getter 필드: 같은 값 판정 없이 쓴다(CN-D25 — getter 값이 같아도 메모리가 다를 수 있다). 그래서 같은 값 쓰기도 통지한다(한계 — getter 밖에서 메모리를 비교할 수단이 생기면 줄인다).
+    - 일반 필드: 잎 값이 모두 지금 값과 같으면 아무것도 하지 않는다(통지 없음). 같음은 VM 값을 엔진 정밀도로 반올림한 뒤의 비트 비교다(엔진 CN-D15 비트 같음과 같다 — −0과 +0은 달라 쓰고 알린다, VM `EQN.F`의 ±0 같음과 다르다, 엔진 NaN은 늘 다르다).
+    - setter 없는 필드(getter·일반)의 쓰기는 상자 하나에 모든 잎을 쓴 뒤 자리와 맞바꾼다(구현 중 정정 — 잎마다 객체에 경로 쓰기를 하면 getter 필드는 잎마다 getter 값으로 다시 분리돼 메모리가 어긋난다): 변경 표지 → `PathDetach` → 상자 위 잎 쓰기(ReadOnly는 여기서 거부) → `PathPrepareAttach` → owner Borrow 아래 `BeginBatchPublish`·`Publish`·`End` → `NotifyIfTarget`(통지 한 번 — 대입 묶음과 같은 순서). 전부 또는 없음이다.
+  - 함수 인자·반환: frame 칸이 aggregate라 `SetArgument`·`ReadResult`가 받지 않으므로 C++ 형식별 변환으로 `SetArgumentValue<T>`·`ResultValue<T>`를 쓴다. `Result<T>`(T 수학)는 Scalar Result(코드 + slot 묶음 — f3의 여러 slot 일반화를 처음 쓴다): frame 결과 칸은 T이고 실패 코드는 따로 있으므로 `FunctionError()`를 먼저 보고, 실패면 값 칸을 읽지 않고 0 slot이다. `ResultValue<T>`·`SetArgumentValue<T>`의 형식 불일치(미러 표와 스키마가 어긋남)는 0 값으로 대신하지 않고 계약 위반·원인 로그다.
+  - 파괴 지연·0 값: 모든 slot 0(B12 "0 값" — quat도 성분 0).
+  - 시험 fixture `MathTarget`(ReflectionTestFixtures — 미러 14종 Notify 필드, setter 필드(`ROCKS_SETTER` — Apply가 호출 수를 센다), getter만 있는 필드(`ROCKS_GETTER`), ReadOnly 미러 필드, float32 필드, 미러 매개변수·반환 함수와 `Result<Transform>` 함수, 표 밖 미러(IntVec3)·미러 Optional 필드): 미러마다 읽기 slot 직접 단언(비대칭 값 — 성분 순서, Transform·Transform3f·Transform3d 따로), 쓰기 왕복, float 반올림과 경계(`FLT_MAX` 반 ulp 안·밖), 엔진 NaN·무한 성분 읽기·반환 Fault와 로그, float32 단일 값 범위 밖 쓰기 Fault, 같은 값 쓰기의 통지 없음, −0을 +0 위에 쓰기의 통지 한 번, 구독자가 받는 통지 수(일반 필드 1 — 잎 수가 아니다), setter 필드 한 번 호출·통지 한 번(setter 거부 B33은 생성 setter가 수학 미러에 거부를 낼 수단 — 검증 hook — 이 없어 시험하지 않는다, 처리는 단일 값 쓰기와 같은 분기), 미러 필드의 NaN·무한 성분 읽기 Fault, getter 필드 읽기(getter 값)와 모든 잎 쓰기, ReadOnly 거부, 함수 인자·반환·`Result<Transform>` 성공·실패(0 slot), 파괴 지연 0 값(quat 네 성분 0), 묶기 거부(표 밖 미러·Optional·서술자 불일치).
+- **EI2f4 구현:** `ScriptMath`(미러 표 14종·잎 이름·C++ 형식별 `Codec`·`ValuesFromSlots`·`SlotsFromValues`), `ScriptHostMath.cpp`(`MathLeafIds` 캐시 — 묶을 때 확인, `ReadMathField`, `WriteMathField`), `ScriptHost` — `LetterOf`·`BankOf`·`SlotsOf`가 ValueType, `CallNative` 수학 인자·반환·Result, `WriteZero`·`WriteOutcome` 수학 slot, f1 실수 경로 유한성·float32 범위. ScriptRuntime은 CoreTypeBindings에 private 의존(시험 묶음 visibility도). 시험 fixture `MathTarget`(ClassDefaults 지문 golden에 줄), `ScriptMathTests.cpp`. CoreValueTypes.h의 낡은 Transform 주석(혼합 정밀도)도 고쳤다.

@@ -3,8 +3,8 @@ using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Rocks Strata shell (Docs/Design/RocksStrata sections 4 and 16): implements the EditorShell interface, assembles the main window, dock area,
-// menus and panels over the window host, and runs the main loop. It links the graphics backend that creates the device (Direct3D 11 - there is
-// no backend registry yet, section 16.9 D1). Loaded at run time by the RocksStrata host (DynamicModules).
+// menus and panels over the window host, and runs the main loop. It creates the device through the graphics backend registry: the host loads the
+// backend module it picked (section 16.12). Loaded at run time by the RocksStrata host (DynamicModules).
 public sealed class EditorFramework : EngineModuleRules
 {
     protected override string Group => "Editor";
@@ -15,9 +15,9 @@ public sealed class EditorFramework : EngineModuleRules
     // dependencies only (Docs/Design/ModuleLoader MD6).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // Public: PanelRegistry (a public header) names dock and label element types.
-    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements"];
+    // Public: PanelRegistry names dock and label element types and localized text descriptions; StrataStyle names style sets.
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore"];
 
     protected override string[] PrivateDependencies =>
-        ["ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "D3D11Graphics"];
+        ["ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader"];
 }

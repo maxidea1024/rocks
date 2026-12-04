@@ -1,9 +1,45 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// 명령 경고를 센다(겹친 단축키·설정 파일 오류 — 34.5절).
+class CommandWarningSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && event.category == "UiFramework.Commands") {
+            ++warnings;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+};
+
+// 덮어쓰기 항목 하나짜리 JSON5다(command만 GUID로 바꾼다).
+String BindingsText(Allocator& allocator, Guid id, StringView fields) noexcept {
+    String text(allocator);
+    auto guid = TryFormat(allocator, "{}", id);
+    const bool written = guid && text.TryAppend("{ version: 1, bindings: [ { command: \"") &&
+                         text.TryAppend(guid.Value().View()) && text.TryAppend("\", ") &&
+                         text.TryAppend(fields) && text.TryAppend(" } ] }");
+    if (!written) {
+        text.Clear();
+    }
+
+    return text;
+}
+
+} // namespace
 
 TEST(UiFramework_CommandsBubbleBeforeGlobalAndIsolatePlayerModifiers) {
     SystemAllocator allocator;
@@ -121,8 +157,8 @@ TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {
     CHECK(bindings.Chords(play).primary == f5);
     CHECK(bindings.Chords(save).primary == KeyChord{});
     const StringView edited = "{ version: 1, // user edit\n bindings: [ { command: "
-                              "\"00000000000000090000000000000009\", primary: { key: \"F9\" } "
-                              "}, ], }";
+                              "\"00000000000000090000000000000009\", primary: { key: \"F9\" }, "
+                              "secondary: null }, ], }";
     REQUIRE(bindings.Deserialize(edited));
     CHECK(!bindings.DiffersFromDefault(play));
     CHECK(bindings.Deserialize("{ version: 2, bindings: [] }").Error() == ErrorCode::Unsupported);
@@ -131,6 +167,146 @@ TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {
     const int before = changes;
     REQUIRE(bindings.SetChord(play, CommandPrimarySlot, f5));
     CHECK(changes == before);
+}
+
+// 원자적 다시 지정·칸 이동(34.5·34.6절)과 알림 안 구독 추가·제거(MulticastDelegate).
+TEST(UiFramework_BindingManagerReassignsAtomicallyAndNotifiesReentrantly) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    constexpr Guid saveId{8, 1};
+    constexpr Guid openId{8, 2};
+    const KeyChord ctrlS{.key = input::Key::S, .control = true};
+    const KeyChord ctrlO{.key = input::Key::O, .control = true};
+    const KeyChord f2{.key = input::Key::F2};
+    REQUIRE(set.Add(saveId, "Save", "", {ctrlS, f2}));
+    REQUIRE(set.Add(openId, "Open", "", {ctrlO, {}}));
+    BindingManager bindings(allocator);
+    REQUIRE(bindings.Register(set));
+    const CommandInfo& save = *set.Find(saveId);
+    const CommandInfo& open = *set.Find(openId);
+
+    // 알림 안에서 자기 구독을 떼고 새 구독을 더한다 — 다음 알림은 새 구독만 받는다.
+    int first = 0;
+    int second = 0;
+    DelegateHandle firstHandle{};
+    DelegateHandle secondHandle{};
+    auto added = bindings.AddOnChanged(BindingManager::ChangedHandler::CreateLambda([&]() noexcept {
+        ++first;
+        bindings.RemoveOnChanged(firstHandle);
+        auto next = bindings.AddOnChanged(
+            BindingManager::ChangedHandler::CreateLambda([&second]() noexcept { ++second; }));
+        if (next) {
+            secondHandle = next.Value();
+        }
+    }));
+    REQUIRE(added);
+    firstHandle = added.Value();
+
+    // Override: Save 주 칸만 비우고 Open 주 칸에 넣는다(보조 F2는 그대로) — 알림 한 번.
+    REQUIRE(bindings.Reassign(save, CommandPrimarySlot, open, CommandPrimarySlot, ctrlS));
+    CHECK(bindings.Chords(save).primary == KeyChord{} && bindings.Chords(save).secondary == f2);
+    CHECK(bindings.Chords(open).primary == ctrlS);
+    CHECK(first == 1 && second == 0);
+
+    // 같은 명령 다른 칸 이동: 보조 F2를 주 칸으로.
+    REQUIRE(bindings.Reassign(save, CommandSecondarySlot, save, CommandPrimarySlot, f2));
+    CHECK(bindings.Chords(save).primary == f2 && bindings.Chords(save).secondary == KeyChord{});
+    CHECK(first == 1 && second == 1);
+
+    // 규칙에 어긋나면 아무것도 바꾸지 않는다(to의 다른 칸과 같은 chord, 마우스 chord, 같은 칸).
+    CHECK(bindings.Reassign(save, CommandPrimarySlot, open, CommandSecondarySlot, ctrlS).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!bindings.Reassign(save, CommandPrimarySlot, open, CommandSecondarySlot,
+                             {.mouse = input::MouseButton::Left}));
+    CHECK(!bindings.Reassign(save, CommandPrimarySlot, save, CommandPrimarySlot, ctrlS));
+    CHECK(bindings.Chords(save).primary == f2 && bindings.Chords(open).primary == ctrlS);
+    CHECK(second == 1);
+    bindings.RemoveOnChanged(secondHandle);
+}
+
+// JSON5 보조 키 플래그 왕복, 항목 오류(빠진 칸 키·모르는 키·두 칸 같음·같은 GUID)는 지금 값을
+// 두고 경고, 기본과 같은 항목은 버림, 겹친 단축키 경고(34.5절).
+TEST(UiFramework_BindingManagerJson5ErrorsWarnAndKeepState) {
+    SystemAllocator allocator;
+    CommandWarningSink sink;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Trace;
+    LogSystem logs(allocator, config);
+    REQUIRE(logs.AddSink(sink));
+    REQUIRE(logs.Start());
+    {
+        LogInstallScope installed(logs);
+        CommandSet set(allocator);
+        constexpr Guid saveId{9, 1};
+        constexpr Guid openId{9, 2};
+        const KeyChord ctrlS{.key = input::Key::S, .control = true};
+        REQUIRE(set.Add(saveId, "Save", "", {ctrlS, {}}));
+        REQUIRE(set.Add(openId, "Open", "", {}));
+        BindingManager bindings(allocator);
+        REQUIRE(bindings.Register(set));
+        const CommandInfo& save = *set.Find(saveId);
+        const CommandInfo& open = *set.Find(openId);
+
+        const KeyChord all{
+            .key = input::Key::K, .shift = true, .control = true, .alt = true, .super = true};
+        REQUIRE(bindings.SetChord(open, CommandSecondarySlot, all));
+        String text(allocator);
+        REQUIRE(bindings.Serialize(text));
+        bindings.RestoreAllDefaults();
+        REQUIRE(bindings.Deserialize(text.View()));
+        CHECK(bindings.Chords(open).secondary == all);
+        (void)logs.Pump();
+        const uint32 before = sink.warnings;
+
+        const StringView broken[] = {"primary: null",
+                                     "primary: { key: \"NoSuchKey\" }, secondary: null",
+                                     "primary: { key: \"F3\" }, secondary: { key: \"F3\" }",
+                                     "primary: { key: \"F3\", shift: 1 }, secondary: null"};
+        for (StringView fields : broken) {
+            const String entry = BindingsText(allocator, openId, fields);
+            REQUIRE(!entry.IsEmpty());
+            CHECK(bindings.Deserialize(entry.View()).Error() == ErrorCode::CorruptData);
+            CHECK(bindings.Chords(open).secondary == all);
+        }
+
+        String twice(allocator);
+        auto guid = TryFormat(allocator, "{}", openId);
+        REQUIRE(guid);
+        REQUIRE(twice.TryAppend("{ version: 1, bindings: [ { command: \""));
+        REQUIRE(twice.TryAppend(guid.Value().View()));
+        REQUIRE(twice.TryAppend("\", primary: null, secondary: null }, { command: \""));
+        REQUIRE(twice.TryAppend(guid.Value().View()));
+        REQUIRE(twice.TryAppend("\", primary: null, secondary: null } ] }"));
+        CHECK(bindings.Deserialize(twice.View()).Error() == ErrorCode::CorruptData);
+        CHECK(bindings.Deserialize("{ bindings: [] }").Error() == ErrorCode::CorruptData);
+        (void)logs.Pump();
+        CHECK(sink.warnings == before + 6);
+
+        // 기본과 같은 항목은 남기지 않는다.
+        const String same = BindingsText(allocator, saveId,
+                                         "primary: { key: \"S\", control: true }, secondary: null");
+        REQUIRE(bindings.Deserialize(same.View()));
+        CHECK(!bindings.DiffersFromDefault(save) && !bindings.DiffersFromDefault(open));
+
+        // 겹친 단축키: 첫 명령을 실행하고 경고한다.
+        int saves = 0;
+        int opens = 0;
+        REQUIRE(bindings.Override(open, {ctrlS, {}}));
+        CommandList commands(allocator, set, bindings);
+        REQUIRE(commands.Map(
+            saveId, {.execute = Delegate<void()>::CreateLambda([&saves]() noexcept { ++saves; })}));
+        REQUIRE(commands.Map(
+            openId, {.execute = Delegate<void()>::CreateLambda([&opens]() noexcept { ++opens; })}));
+        (void)logs.Pump();
+        const uint32 overlapBefore = sink.warnings;
+        CHECK(commands.Process(ctrlS, false));
+        (void)logs.Pump();
+        CHECK(saves == 1 && opens == 0);
+        CHECK(sink.warnings == overlapBefore + 1);
+    }
+
+    logs.Stop();
 }
 
 } // namespace rocks::ui

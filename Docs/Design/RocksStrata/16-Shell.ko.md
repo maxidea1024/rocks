@@ -1,6 +1,6 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
 
-ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 4(2026-12-04 — ST3a·ST3b 구현). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
+ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 6(2026-12-04 — ST3a·ST3b 구현, 그래픽 backend 등록부 16.12절, ST3c 설계 16.13절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
 ### 16.1 확인한 사실
 
@@ -23,7 +23,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 모듈 | 그룹·종류 | 의존 | 내용 |
 |---|---|---|---|
 | `EditorShellApi` | Editor, header-only(`HasSources => false`) | Core(`ModuleLoader`는 앞 선언) | `editor::EditorShell`(`ModuleImplementation` 파생 interface): `static constexpr const char* ModuleName = "EditorFramework"`, `virtual int32 RunShell(const EditorShellArgs&) noexcept = 0`. `EditorShellArgs`(구조체 — 포인터 칸): allocator, 모듈 로더, 명령줄 플래그(`selfTest`·`snapshot`·`frameStats`), 시작 화면을 닫을 수 있는지 묻고 닫는 함수 포인터 둘과 그 문맥 |
-| `EditorFramework` | Editor, LoadingPhase `PostEngineInit`(MD6 검사용 — 실제 시작은 `Load` 시점) | 공개 EditorShellApi·ToolElements(`PanelRegistry` 공개 헤더가 독 영역·레이블 형식을 쓴다), 비공개 ToolFontSet(16.4절)·UiWindowHost·UiFramework·TextLayoutBackend·RenderBase·Graphics·D3D11Graphics | `EditorShell` 구현(셸 수명 객체), 주 창·셸 조립과 주 루프, 패널 등록, 셸 스타일 추가분. EditorBackend 의존은 처음 쓰는 단계(ST4c)에서 더한다(4.3절 — 빈 의존을 두지 않는다) |
+| `EditorFramework` | Editor, LoadingPhase `PostEngineInit`(MD6 검사용 — 실제 시작은 `Load` 시점) | 공개 EditorShellApi·ToolElements(`PanelRegistry` 공개 헤더가 독 영역·레이블 형식을 쓴다), 비공개 ToolFontSet(16.4절)·UiWindowHost·UiFramework·TextLayoutBackend·RenderBase·Graphics(backend는 16.12절 등록부로 — 링크하지 않는다) | `EditorShell` 구현(셸 수명 객체), 주 창·셸 조립과 주 루프, 패널 등록, 셸 스타일 추가분. EditorBackend 의존은 처음 쓰는 단계(ST4c)에서 더한다(4.3절 — 빈 의존을 두지 않는다) |
 | `RocksStrata`(호스트) | Programs 실행 파일, `ApplicationKind::EngineHost` | Launch, EditorShellApi, SplashScreen, HostConfig, UiWindowHost, Release 밖에서 DevelopmentShaderProvider. `DynamicModules = [EditorFramework]` | 부트 순서만 쥔다(16.5절) |
 
 - 호스트는 에디터 모듈 헤더를 보지 않는다(interface 모듈만). 그래서 에디터 모듈은 실행 중 해제(ML6)와 게임·플러그인 에디터 모듈 적재(ST7)를 막지 않는다. 호스트가 링크하는 UiWindowHost·SplashScreen·HostConfig는 Runtime 모듈이다.
@@ -83,7 +83,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 |---|---|---|
 | ST3a | `EditorShellApi`, `Engine/Source/RocksStrata.Target.cs`(Editor·Modular, 선행 ShaderCompileWorker — UiDemo와 같은 조건 칸), `Programs/RocksStrata` 호스트(16.5절 순서, `DynamicModules`), `StandaloneShaderHost` 두 단계 분리(UiDemo 호출 갱신), `EditorFramework` 첫 모듈(`RunShell` — 렌더·창 하나를 띄우고 닫히면 끝), `EditorTests` 모듈 목록 | Windows Debug·Development 빌드, 실행하면 빈 창이 뜨고 닫으면 종료 코드 0. UiDemo self-test 같음. Game·Program 타깃 빌드 결과가 바뀌지 않는다 |
 | ST3b | 16.3절 셸 화면과 `PanelRegistry`, 16.4절 `ToolFontSet` 이전(UiDemo도 바꿈 — UI 세션 rocks-51에 UiDemo 편집 구간 알림) | 셸이 메뉴·독·상태 표시줄·패널 둘을 그린다. UiDemo self-test·스냅샷이 이전과 같다 |
-| ST3c | 셸 스타일 추가분(`EditorFramework/Style`), 셸 문자열 지역화(SP-AP4 — `Text`, 영어 원문) | 셸 문자열이 모두 `Text`. 정책 통과 |
+| ST3c | 16.13절: 셸 스타일 추가분(`EditorFramework/Style`), 셸 문자열 지역화(SP-AP4 — `LocalizedTextDesc`, 영어 원문) | 셸 화면 문자열이 모두 표의 `LocalizedTextDesc`. Localization 시험(ID·revision 기준값, 중복 거부), self-test·정책 통과 |
 | ST3d | 16.5절 시작 화면·종료, 16.6절 self-test | `--self-test`가 0으로 끝난다. 종료 때 남은 객체·GPU 자원 0 |
 | ST3e | 16.7절 CI | CI의 Editor Development 빌드·self-test 통과 |
 
@@ -91,7 +91,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 | ID | 6장 내용 | 정정 | 이유 |
 |---|---|---|---|
-| D1 | 그래픽 backend를 호스트 `DynamicModules`로(6.1절 모듈 적재 행) | 장치를 만드는 `EditorFramework`가 backend를 링크한다(D3D11). 실행 중 backend 선택(UE RHI 동적 선택)은 그래픽 backend 등록부가 생길 때(렌더 세션에 요청 — 오디오 backend 등록부가 본보기) 다시 호스트 `DynamicModules`로 옮긴다 | backend 등록부·팩토리가 없다(16.1절) |
+| D1 | 그래픽 backend를 호스트 `DynamicModules`로(6.1절 모듈 적재 행) | (해소 — 16.12절) 그래픽 backend 등록부를 두어 6.1절대로 호스트 `DynamicModules`에서 고른다. ST3a·ST3b는 등록부가 없어 `EditorFramework`가 D3D11을 링크했다 | backend 등록부·팩토리가 없었다(16.1절) |
 | D2 | 호스트 의존은 Launch뿐(4.2절 표) | Launch + `EditorShellApi`(header-only) + SplashScreen + HostConfig + UiWindowHost + Release 밖 DevelopmentShaderProvider | 셸 interface, 부트 앞의 시작 화면(엔진 폴더), 셰이더 호스트 두 단계(동적 모듈보다 먼저 붙인다), 개발 셰이더 공급자 |
 | D3 | 동적 모듈은 실행 중 늦게 적재된다는 뉘앙스(6.1절) | Modular는 시작 때 onRequest 행까지 DLL을 연다. 늦는 것은 모듈 Startup이다 | `ModuleLoader.h:159-163` |
 
@@ -101,6 +101,33 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 - O2(정함): 창 아이콘·스포이드 커서 그림 읽기(UiDemo `DemoRasterImages` — SVG 래스터화)는 UiWindowHost로 옮긴다(창 그림이라 창 호스트 몫 — 엔진 UI 그림 `RegisterEngineUiImages`와 같은 자리). 시작 화면·창 아이콘을 다루는 ST3d에서 옮기고 셸 창에 건다.
 - O3: `HostKind`(6.3절 실행 종류)는 ST3에서도 쓰지 않는다(SO9).
 
+### 16.13 셸 문자열·스타일(ST3c — SP-AP4·SO10)
+
+**문자열.** UE는 코드 문자열을 `NSLOCTEXT(Namespace, Key, Source)`로 선언하고, 번역 자리는 (namespace, key), 번역이 낡았는지는 원문 해시로 안다(`FTextLocalizationManager` — 번역 파일 `Content/Localization/<대상>/<culture>/<대상>.locres`). Rocks `Text::Localized`는 `TextId`(Guid)·`sourceRevision`·원문을 받으므로 같은 셋을 결정적으로 만든다.
+
+- 선언: `LocalizedTextDesc{textNamespace, key, source}`(Localization 모듈 `Localization/LocalizedTextDesc.h`). 원문은 영어다(영어 메시지 정책). namespace는 모듈·영역(`Strata.Shell`), key는 점으로 이은 영어 식별자(`Menu.File`)다.
+- `TextId = DeriveGuid("Rocks.Text.CodeKey.v1", [namespace, key])` — 원문을 넣지 않아 원문을 고쳐도 번역 자리가 같다. `sourceRevision` = `DeriveGuid("Rocks.Text.CodeSource.v1", [원문])`의 high(0이면 1) — 원문을 고치면 번역이 낡음(`staleTranslations`)으로 진단된다. 두 도메인 문자열·입력 형식을 바꾸면 새 `.vN`이다(WE-D18과 같은 규칙). key는 대소문자를 가린다(UE `FTextKey`와 같다). UE는 원문 해시로 CRC32를 쓰고 빈 namespace를 받는다 — Rocks는 64bit이고 빈 namespace를 거부한다. 에셋 Text의 ID(리플렉션 확장 20절 열린 문제)와는 도메인이 다르다.
+- `MakeLocalizedText(Allocator&, const LocalizedTextDesc&) → Result<Text>`. 빈 namespace·key는 `InvalidArgument`. 표 검사는 빌드 때 `static_assert(IsValidLocalizedTextTable(표))`(빈 칸·중복 키), 실행 때 `CheckLocalizedTextTable`(`AlreadyExists`·`InvalidArgument`)다. 모듈 사이 같은 키 검사는 원문 모으기 도구(SO10) 몫이다.
+- 표 배치: 모듈마다 `Private/Text/<영역>Texts.h`에 `inline constexpr LocalizedTextDesc` 상수와 표 배열을 둔다(셸은 `EditorFramework/Private/Text/ShellTexts.h`). 로그 문구는 지역화하지 않는다(UE와 같다 — 영어 그대로). 제품 이름 "Rocks Strata" 자체(창 제목)도 지역화하지 않는다.
+- 해석: UI 부품(메뉴·탭·레이블)은 `StringView`를 받으므로 화면을 만들 때 `ResolveLocalizedText(allocator, desc, catalog)`(Localization 공용)로 풀어 넘긴다. 번역을 실은 catalog에서 번역이 없거나 낡아 원문으로 보이면 namespace·key·culture와 함께 Warning이다(빈 catalog는 조용히 원문). 셸(`RunWindows`)이 catalog snapshot 하나를 쥐고, `ShellTexts`가 셸 문자열을 한 번 풀어 화면 수명 동안 쥔다(다시 풀면 `AlreadyExists` — 언어 바꾸기는 셸을 다시 만든다). 다른 모듈의 패널 이름은 `PanelDesc::displayName`(`LocalizedTextDesc` — 필수, 그 모듈의 namespace)으로 받고 `PanelRegistry`가 등록 때 셸 catalog로 푼다.
+- **범위 밖(SO10 후속):** 번역 catalog 파일과 위치(`Engine/Content/Localization/Editor/<culture>/` — UE 배치와 같은 자리), culture 설정, 실행 중 언어 바꾸기(셸 다시 만들기), 원문 모으기(gather) 도구. 그 전까지 catalog는 비어 원문이 보인다.
+
+**스타일.** 도구 스타일 집합(`EditorStyle` — UE `FAppStyle`의 Starship 값)은 그대로 두고, Strata 전용 값은 자식 집합 `StrataStyle`(부모 `EditorStyle`)에 둔다(5.3절 표 61행). UE 에디터 모듈이 자기 `FSlateStyleSet`을 등록하는 것과 같다.
+
+- `EditorFramework/Style/StrataStyle.h`(공개 — 다른 Editor 모듈이 키를 쓴다): `StrataStyleName`, 키 상수(`StrataStyleKeys::StatusBarBackground` 등), `AddStrataStyles(StyleSet&)`.
+- 값(1차): 상태 표시줄 바탕(`StyleBrush` — 테마 Panel 색 상자, UE `"StatusBar.Background"` = `FSlateColorBrush(Panel)` — `StarshipCoreStyle.cpp:1977`), 상태 표시줄 여백(`Vec4 {8,3,8,3}`), 빈 패널 안내 여백(`Vec4 {12,12,12,12}`). 형식은 `StyleSet`의 기존 칸(`StyleBrush`·`Vec4`)만 쓴다(새 형식은 SP-UI11 `StyleSet` 확장 뒤).
+- 연결: 셸이 `CreateStandardStyleRegistry`로 등록부를 만들고 `StrataStyle`을 등록해 `UiWindowSet::SetStyleRegistry`(새 — 첫 창 앞)로 넘기고 앱 스타일을 `StrataStyle`로 둔다. 셸은 `StrataStyle` 집합을 SharedPtr로 셸 수명 동안 쥐고(등록부의 `FindSetRaw` 주소는 다음 등록까지만 유효), 셸 부품은 등록부의 `FindStyle`로 값을 읽는다. self-test는 상태 표시줄 바탕이 스타일에서 왔는지 본다. 값이 없으면 계약 위반이라 Error와 실패다(조용히 기본값을 쓰지 않는다).
+
+### 16.12 그래픽 backend 등록부(D1 해소)
+
+사용자 지시(2026-12-04 "등록부 니가 직접 넣어")로 이 세션이 넣는다. 오디오 출력 backend 등록부(`AudioOutputBackendRegistry` — 오디오 3.33.6절)와 같은 꼴이다. UE는 RHI 모듈을 실행 중 적재해 고른다(`RHIInit`·`PlatformCreateDynamicRHI` — `-d3d11`·`-vulkan` 명령줄).
+
+- **등록부:** `graphics::GraphicsBackendRegistry`(Graphics 모듈 `Graphics/GraphicsBackendRegistry.h`, 호스트 서비스 `ROCKS_DECLARE_HOST_SERVICE`). backend(`graphics::Backend`)마다 장치 생성 함수(`Result<UniquePtr<Device>>(*)(Allocator&, const DeviceDesc&, DeviceCreateReport*)`) 칸 하나: `SetFactory(backend, factory)`·`Factory(backend)`. backend 구현 모듈 이름 `BackendModuleName(backend)`("D3D12Graphics"·"D3D11Graphics"·"OpenGLGraphics"·"VulkanGraphics", Metal은 빈 값)도 여기 둔다.
+- **backend 모듈:** D3D12·D3D11·OpenGL·Vulkan 모듈의 수명 객체가 Startup에서 서비스가 있으면 자기 칸에 factory를 넣고(이미 다른 것이 있으면 Info 로그 뒤 그대로), Shutdown에서 자기 것일 때만 뺀다(오디오와 같다). 서비스가 없는 호스트(게임·Sandbox — 지금처럼 직접 링크)에는 영향이 없다.
+- **호스트(`RocksStrata`):** 등록부를 만들어 서비스로 올린다(셰이더 호스트 1단계 앞). 명령줄 `--graphics=<이름>`(`BackendName` 철자 — `D3D11`·`D3D12`·`Vulkan`)으로 고르고, 없으면 플랫폼 기본(Windows D3D11, 그 밖 Vulkan)이다. `Load(BackendModuleName(backend))` → factory 확인(없으면 Error와 종료 코드) → `Load("EditorFramework")` 순서다. 고른 backend를 `EditorShellArgs::graphicsBackend`로 넘긴다. `DynamicModules = [EditorFramework, D3D11Graphics, D3D12Graphics, VulkanGraphics]`(데스크톱 OpenGL은 제외 — GL ES만 남긴다는 결정).
+- **셸:** D3D11 링크를 지우고 `args.modules`의 서비스에서 등록부를 찾아 그 backend의 factory로 장치를 만든다(self-test·snapshot은 `preferSoftware`). 장치 생성 실패는 backend 이름과 함께 Error다.
+- **확인(2026-12-04):** `--graphics=D3D11`·`D3D12`·`Vulkan` 셋 다 self-test 통과(D3D11 WARP, D3D12 WARP, Vulkan은 소프트웨어 ICD lavapipe — `VK_ADD_DRIVER_FILES`로 지정해야 한다, 없으면 소프트웨어 장치가 없어 Unsupported), 창 모드 세 backend 모두 셸이 그려짐(화면 캡처 확인 — Vulkan은 GTX 1060 하드웨어). 창 UI가 D3D12·Vulkan에서 도는 첫 확인이다.
+
 ### 16.11 개정 기록
 
 | 개정 | 내용 |
@@ -109,3 +136,5 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 2 | 교차 검증(리뷰어 1명, 필수 4·권장 9·참고 6) 반영: 부트 순서(셰이더 호스트 두 단계 — 동적 폐포의 셰이더 타입 등록이 Freeze 앞에 오게), 호스트 의존(DevelopmentShaderProvider·HostConfig·UiWindowHost), 시작 화면(`DecideSplashVisibility`·`CanHide`·숨긴 주 창), self-test 통과 기준을 구조·픽셀 표본으로(byte 비교 철회), 글꼴 묶음을 Developer `ToolFontSet`으로(backend 생성은 호출자), 엔진 경로 API 확정, EditorBackend 의존을 ST4c로, `Load` 의미, 오류 대화상자, D3D11 조건부 의존 불필요·macOS 범위 밖, 공개 헤더 검사 경로, 정정 D3 |
 | 3 | ST3a 구현과 리뷰(권장 4·참고 7) 반영: `EditorShellApi` 의존·인자 형태를 코드에 맞춤, `EditorFramework` 의존에 Graphics, 셰이더 호스트 두 단계의 근거 정정(ST3a 동적 폐포에는 셰이더 타입 등록 모듈이 없다), `--snapshot`은 ST3d 전까지 Unsupported, 창 실행은 고 DPI 인식, self-test는 한 번은 그렸는지 확인, Modular 링크용 export 매크로(DxgiGraphics·GraphicsTypes Sampler 이름 함수·D3D11 장치 생성), 엔진 UI 그림 등록 공용화(`RegisterEngineUiImages`) |
 | 4 | ST3b 구현과 리뷰(필수 2·권장 5·참고 6) 반영: `EditorFramework` 의존 표를 코드에 맞춤, `PanelRegistry` 한계(등록 해제·띄운 패널 다시 열기 — ST5c), 상태 표시줄 진행 자리는 ST5f, 공용 `ReadEngineFile`(HostConfig), ICU 데이터를 셸 모듈 수명으로, O2 결정(UiWindowHost, ST3d) |
+| 5 | 그래픽 backend 등록부(16.12절 — 사용자 지시)로 정정 D1 해소: 호스트가 `--graphics=`로 backend 모듈을 적재해 고르고 셸은 등록부로 장치를 만든다 |
+| 6 | ST3c 설계(16.13절): 코드 문자열 키(`LocalizedTextDesc` — (namespace, key) 파생 ID, 원문 파생 revision), 표 배치, 해석 자리, catalog 파일·culture는 SO10 후속. `StrataStyle` 자식 집합과 `UiWindowSet::SetStyleRegistry`. 구현 리뷰(필수 1·권장 8·참고 6) 반영: 번역이 낡거나 없으면 Warning(`ResolveLocalizedText` — Localization 공용으로), revision에 도메인, 빌드 때 표 검사, 한 번만 풀기, 패널 이름 key 필수, 상태 표시줄 색 UE Panel, `StrataStyle` SharedPtr 보유 |

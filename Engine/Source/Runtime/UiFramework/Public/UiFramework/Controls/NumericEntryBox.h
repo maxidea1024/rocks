@@ -55,6 +55,7 @@ public:
     void SetOnToggleChanged(Delegate<void(bool)>&& callback) noexcept;
     // 툴팁 앞말이다("X: " — UE ToolTipTextFormat). 빈 글자면 값만 보인다.
     Result<void> SetToolTipPrefix(StringView prefix) noexcept;
+    StringView ToolTipPrefix() const noexcept;
 
     // 스핀·상자에 함께 넘기는 설정이다(24.6절).
     // 숫자 형식이다. 값 범위와 실효 범위가 뒤집히면 InvalidArgument이고 그대로다(SpinBox와 같다).
@@ -69,7 +70,14 @@ public:
     void SetDynamicSliderRange(bool maximum, bool minimum) noexcept;
     void SetOnDynamicSliderRangeChanged(Delegate<void(double, bool)>&& callback) noexcept;
 
-    // 스핀 상자(AllowSpin이 아니면 nullptr)와 편집 텍스트 상자다(Initialize 전에는 nullptr).
+    // 실행 중 스핀 허용이다(UE AllowSpin 속성 — 대상이 여럿이 되면 끈다, Docs/Design/UiToolkit
+    // 34.3절). 끄면 값이 있어도 글자 상자를 보인다. Initialize에서 스핀을 만들지 않은 칸에 켜기는
+    // Unsupported, Initialize 전은 NotReady다.
+    Result<void> SetAllowSpin(bool allow) noexcept;
+    bool IsSpinAllowed() const noexcept;
+
+    // 스핀 상자(Initialize에서 allowSpin이 아니었으면 nullptr — SetAllowSpin(false)로 숨겨도
+    // 있다)와 편집 텍스트 상자다(Initialize 전에는 nullptr).
     SpinBox* Spin() const noexcept;
     EditableTextBox* TextBox() const noexcept;
     CheckBox* Toggle() const noexcept;
@@ -125,6 +133,7 @@ private:
     int32 maxDigits_ = DefaultMaxNumericFractionalDigits;
     NumericUnitOptions units_{};
     bool filling_ = false;
+    bool spinAllowed_ = true;
 
     Delegate<void(double)> changed_;
     Delegate<void(double, SpinCommitReason)> committed_;

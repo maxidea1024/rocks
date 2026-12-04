@@ -1,10 +1,10 @@
 #include "ShellContent.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <UiCore/Brush.h>
-#include <UiCore/ThemeColors.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -15,21 +15,19 @@ namespace {
 
 // 셸이 쓰는 모듈 이름(패널 소유자)이다.
 constexpr StringView ShellModuleName = "EditorFramework";
-// 상태 표시줄 안쪽 여백(왼·위·오른·아래, 논리 픽셀)이다.
-constexpr Vec4 StatusBarPadding{8, 3, 8, 3};
-// 빈 패널 안내 글자 여백이다.
-constexpr Vec4 PanelHintPadding{12, 12, 12, 12};
 
-// 셸 문자열이다(영어 원문 — 지역화는 ST3c, 16.8절).
-constexpr StringView ReadyStatus = "Ready";
-constexpr StringView LogPanelName = "Output Log";
-constexpr StringView LogPanelHint = "Log output will appear here.";
-constexpr StringView PartsPanelName = "Tool Parts";
-constexpr StringView PartsPanelHint = "The tool parts gallery will appear here.";
-constexpr StringView FileMenu = "File";
-constexpr StringView EditMenu = "Edit";
-constexpr StringView WindowMenu = "Window";
-constexpr StringView HelpMenu = "Help";
+// StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
+template <typename T>
+Result<T> FindShellStyle(const ShellResources& resources, StringView key) noexcept {
+    const T* found = resources.styles.FindStyle<T>(resources.strata, key);
+    if (!found) {
+        Log::Error(LogEditorFramework, "Shell style '{Key}' is missing from {Set}", key,
+                   StrataStyleName);
+        return Result<T>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<T>::Success(*found);
+}
 
 Result<SharedPtr<ui::Frame>> MakeFramedLabel(Allocator& allocator,
                                              const PanelLabelFactory& makeLabel, StringView text,
@@ -59,12 +57,13 @@ ui::Brush NoBrush() noexcept {
     return none;
 }
 
-// 빈 패널 내용을 만드는 함수다(안내 글자 하나).
-PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hint) noexcept {
+// 빈 패널 내용을 만드는 함수다(안내 글자 하나 — hint는 ShellTexts가 쥔 문자열).
+PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hint,
+                              Vec4 padding) noexcept {
     const PanelLabelFactory* labels = &makeLabel;
     return PanelContentFactory::CreateLambda(
-        [labels, hint](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
-            auto frame = MakeFramedLabel(allocator, *labels, hint, NoBrush(), PanelHintPadding);
+        [labels, hint, padding](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto frame = MakeFramedLabel(allocator, *labels, hint, NoBrush(), padding);
             if (!frame) {
                 return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
             }
@@ -75,19 +74,30 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hin
 
 } // namespace
 
-Result<ShellContent> BuildShellContent(Allocator& allocator,
-                                       const PanelLabelFactory& makeLabel) noexcept {
+Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
+                                       const ShellResources& resources) noexcept {
     ShellContent content;
     auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
     if (!area) {
         return Result<ShellContent>::Failure(area.Error());
     }
 
-    const ui::Brush statusBrush =
-        ui::Brush::RoundedBox(ui::DefaultThemeColors().Get(ui::ThemeSlot::Header), 0);
-    auto status = MakeFramedLabel(allocator, makeLabel, ReadyStatus, statusBrush, StatusBarPadding);
+    auto statusBrush =
+        FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::StatusBarBackground);
+    auto statusPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::StatusBarPadding);
+    if (!statusBrush || !statusPadding) {
+        return Result<ShellContent>::Failure(ErrorCode::NotFound);
+    }
+
+    auto status = MakeFramedLabel(allocator, makeLabel, resources.texts.Get(ShellText::StatusReady),
+                                  NoBrush(), statusPadding.Value());
     if (!status) {
         return Result<ShellContent>::Failure(status.Error());
+    }
+
+    // 테마를 따르는 바탕이다(테마가 바뀌면 다시 풀린다).
+    if (auto styled = status.Value()->SetStyleBrush(statusBrush.Value()); !styled) {
+        return Result<ShellContent>::Failure(styled.Error());
     }
 
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
@@ -110,16 +120,24 @@ Result<ShellContent> BuildShellContent(Allocator& allocator,
     return Result<ShellContent>::Success(Move(content));
 }
 
-Result<void> RegisterShellPanels(PanelRegistry& panels,
-                                 const PanelLabelFactory& makeLabel) noexcept {
+Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
+                                 const ShellResources& resources) noexcept {
+    auto hintPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::PanelHintPadding);
+    if (!hintPadding) {
+        return Result<void>::Failure(hintPadding.Error());
+    }
+
+    const ShellTexts& texts = resources.texts;
     PanelDesc descs[] = {{.id = LogPanelId,
-                          .displayName = LogPanelName,
+                          .displayName = ShellTextDesc(ShellText::OutputLogName),
                           .owner = ShellModuleName,
-                          .makeContent = HintPanel(makeLabel, LogPanelHint)},
+                          .makeContent = HintPanel(makeLabel, texts.Get(ShellText::OutputLogHint),
+                                                   hintPadding.Value())},
                          {.id = PartsPanelId,
-                          .displayName = PartsPanelName,
+                          .displayName = ShellTextDesc(ShellText::ToolPartsName),
                           .owner = ShellModuleName,
-                          .makeContent = HintPanel(makeLabel, PartsPanelHint)}};
+                          .makeContent = HintPanel(makeLabel, texts.Get(ShellText::ToolPartsHint),
+                                                   hintPadding.Value())}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {
@@ -141,7 +159,8 @@ Result<void> RegisterShellPanels(PanelRegistry& panels,
 
 Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
                                               platform::Window& window, PanelRegistry& panels,
-                                              const PanelLabelFactory& makeLabel) noexcept {
+                                              const PanelLabelFactory& makeLabel,
+                                              const ShellTexts& texts) noexcept {
     const PanelLabelFactory* labels = &makeLabel;
     auto context = SharedPtr<ui::MenuContext>::TryMake(
         allocator, allocator, app,
@@ -160,33 +179,35 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
 
     platform::Window* owner = &window;
     PanelRegistry* registry = &panels;
+    const ShellTexts* strings = &texts;
     auto added = bar.Value()->AddMenu(
-        FileMenu,
-        ui::MenuFill::CreateLambda([owner](ui::MenuBuilder& menu) noexcept -> Result<void> {
-            menu.AddEntry("Exit",
-                          {.execute = Delegate<void()>::CreateLambda(
-                               [owner]() noexcept { owner->RequestClose(); }),
-                           .toolTip = "Closes Rocks Strata"},
-                          {.key = input::Key::F4, .alt = true});
-            return Result<void>::Success();
-        }));
+        texts.Get(ShellText::MenuFile),
+        ui::MenuFill::CreateLambda(
+            [owner, strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
+                menu.AddEntry(strings->Get(ShellText::FileExit),
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [owner]() noexcept { owner->RequestClose(); }),
+                               .toolTip = strings->Get(ShellText::FileExitToolTip)},
+                              {.key = input::Key::F4, .alt = true});
+                return Result<void>::Success();
+            }));
     if (added) {
         // Transaction 연결(ST4) 전이라 비활성이다.
         added = bar.Value()->AddMenu(
-            EditMenu,
-            ui::MenuFill::CreateLambda([](ui::MenuBuilder& menu) noexcept -> Result<void> {
+            texts.Get(ShellText::MenuEdit),
+            ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
                 const auto disabled = []() noexcept {
                     return Delegate<bool()>::CreateLambda([]() noexcept { return false; });
                 };
-                menu.AddEntry("Undo", {.canExecute = disabled()});
-                menu.AddEntry("Redo", {.canExecute = disabled()});
+                menu.AddEntry(strings->Get(ShellText::EditUndo), {.canExecute = disabled()});
+                menu.AddEntry(strings->Get(ShellText::EditRedo), {.canExecute = disabled()});
                 return Result<void>::Success();
             }));
     }
 
     if (added) {
         added = bar.Value()->AddMenu(
-            WindowMenu,
+            texts.Get(ShellText::MenuWindow),
             ui::MenuFill::CreateLambda([registry](ui::MenuBuilder& menu) noexcept -> Result<void> {
                 for (usize index = 0; index < registry->Count(); ++index) {
                     const StringView id = registry->IdAt(index);
@@ -207,9 +228,9 @@ Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Applicat
 
     if (added) {
         added = bar.Value()->AddMenu(
-            HelpMenu,
-            ui::MenuFill::CreateLambda([](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                menu.AddEntry("About Rocks Strata",
+            texts.Get(ShellText::MenuHelp),
+            ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
+                menu.AddEntry(strings->Get(ShellText::HelpAbout),
                               {.execute = Delegate<void()>::CreateLambda([]() noexcept {
                                    Log::Info(LogEditorFramework, "Rocks Strata (editor shell)");
                                })});

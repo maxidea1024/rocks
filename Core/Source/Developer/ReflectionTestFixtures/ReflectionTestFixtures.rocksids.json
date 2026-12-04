@@ -3065,6 +3065,146 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::aimed",
+      "id": "c91a8e24a6244cb0842f415beb250be1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::cell",
+      "id": "2ed816e89eab4ba7a6a054094622ae3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::fixed",
+      "id": "89803917f55441fcaaa5da192337972d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::flat",
+      "id": "d45324169e044120976d02e656315840",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::flatPrecise",
+      "id": "3a7d9801ac314f579ff7b209e1028420",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::heading",
+      "id": "9e5255f8d83940ee80f9e4e534e80f9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::headingPrecise",
+      "id": "6cfb6799fa484dcaa2b249edcf342531",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::maybe",
+      "id": "af12d14f379d46f0bdbb9243688df13f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::offset",
+      "id": "de34c1fe087744cab7b10aad45763d3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::offsetPrecise",
+      "id": "fa7474e8f8274a829809d7a48f17f780",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::placement",
+      "id": "1466f52d414d4aa69ca0c6ea05db6b29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::pose",
+      "id": "b95d9a9bfc0e492d8092c92f2b492afa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::posePrecise",
+      "id": "c9d80316652f4a29b2e15672309d8c04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::ratio",
+      "id": "42084907265f4c178467e9cac76ee9c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::tint",
+      "id": "6b2dba8781154278b92304b09e644403",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::turn",
+      "id": "5219bf5971f744da9a31b5d3462ef592",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::turnPrecise",
+      "id": "55e3c3d4e8354450adfcdab3739231b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::viewed",
+      "id": "bad96b99f1c04f41a4af8b27e19a1c91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::weights",
+      "id": "f97dac40d94e4b47b0cb838f1ea18e72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::MathTarget::weightsPrecise",
+      "id": "b6e3eda6d8474738a26def38567bf253",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::NameFields::group",
       "id": "b79ba73ac7f94acab70e73c134cfbe04",
       "aliases": [],
@@ -4871,6 +5011,34 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::MathTarget::Broken",
+      "id": "3235727e9bd049e3bb68521bf0f361ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::MathTarget::Compose",
+      "id": "6d17fe329bc6498ea712ab58e76b6ed2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::MathTarget::Narrow",
+      "id": "7cfce65bd4334a8089c0c0c639cf5d22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::MathTarget::Shift",
+      "id": "5afab20800ac4a3280598fbea8886a7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::NotifyModel::Doubled",
       "id": "b2e75184efd44acc9e9d5f4b18008680",
       "aliases": [],
@@ -6191,6 +6359,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::MarkedOnly",
       "id": "ca8762320e154ad6a5f37267d3a903fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::MathTarget",
+      "id": "209dfe8a3e9645bca40c8168145b608b",
       "aliases": [],
       "retired": false
     },

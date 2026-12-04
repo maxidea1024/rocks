@@ -13,7 +13,7 @@ public sealed class D3D11Graphics : EngineModuleRules
     protected override string[] PublicDependencies => ["Graphics"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["DxgiGraphics"];
+    protected override string[] PrivateDependencies => ["DxgiGraphics", "ModuleLoader"];
 
     public override NativeModuleInput Configure(BuildContext context)
     {

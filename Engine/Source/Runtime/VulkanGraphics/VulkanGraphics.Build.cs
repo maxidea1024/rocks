@@ -17,7 +17,7 @@ public sealed class VulkanGraphics : EngineModuleRules
     protected override string[] PublicDependencies => ["Graphics"];
 
     // Vulkan headers are visible only to this module's sources (Docs/Design/BuildTargets section 3.5 BS3a).
-    protected override string[] PrivateDependencies => ["VulkanHeaders"];
+    protected override string[] PrivateDependencies => ["VulkanHeaders", "ModuleLoader"];
 
     public override NativeModuleInput Configure(BuildContext context)
     {

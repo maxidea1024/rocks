@@ -9,6 +9,8 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialReachQuery.h>
+#include <MaterialSchema/MaterialAttributeTable.h>
+#include <MaterialSchema/MaterialGuidPinKey.h>
 #include <MaterialSchema/MaterialPinValue.generated.h>
 #include <MaterialSchema/MaterialPinType.h>
 #include <MaterialSchema/MaterialPinValue.h>
@@ -40,6 +42,13 @@ constexpr StringView Constant3Type = "Material.Constant3";
 constexpr StringView ResultPin = "Result";
 constexpr StringView MaskInputPin = "Input";
 constexpr StringView OutputSurfacePin = "Surface";
+constexpr StringView OutputAttributesPin = "Attributes";
+// 속성 집합 + Substrate 모드의 FrontMaterial 칸 삽입이다(8.8절 9번 1).
+constexpr StringView SetAttributesType = "Material.SetAttributes";
+constexpr StringView SetAttributesInputPin = "MaterialAttributes";
+constexpr StringView AttributeSetTypesKey = "attributeSetTypes";
+constexpr StringView FrontAttributeName = "FrontMaterial";
+constexpr StringView AttributePinPrefix = "A_";
 constexpr StringView ShadingOverrideKey = "shadingModelOverride";
 constexpr StringView EmissiveOnlyProperties = "{\"emissiveOnly\": true}";
 constexpr StringView AssetIdKey = "assetId";
@@ -50,6 +59,7 @@ constexpr StringView GraphRole = "graph:main";
 constexpr StringView OutputRole = "output";
 constexpr StringView SurfaceRole = "surface";
 constexpr StringView DomainRole = "domain";
+constexpr StringView FrontAttributesRole = "attrs:front";
 constexpr StringView MaskRole = "mask:";
 constexpr StringView ConstRole = "const:";
 constexpr StringView OutputMaskTarget = "output";
@@ -613,6 +623,11 @@ struct ExchangeMaterialGraphBuilder {
             return substrateMode;
         }
 
+        // 속성 집합 칸은 domain과 상관없이 잇는다(8.8절 9번 1).
+        if (slot == AttributesSlot) {
+            return true;
+        }
+
         return !substrateMode || SubstrateSlot(slot);
     }
 
@@ -648,13 +663,200 @@ struct ExchangeMaterialGraphBuilder {
                         FrontSlot);
         }
 
-        if (substrateMode && input.traits->useMaterialAttributes) {
-            // 속성 집합 FrontMaterial은 UX5b2다(조용히 옛 핀 모드로 번역하지 않는다).
-            return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                        ExchangeMaterialGraphOutputDetail);
+        return Result<void>::Success();
+    }
+
+    // Substrate 트리 셈의 한 노드 값이다(8.8절 9번 4).
+    struct SubstrateTally {
+        uint64 operators = 0;
+        uint64 depth = 0;
+    };
+
+    static uint64 Saturated(uint64 value) noexcept {
+        return value < exchange_material_graph::SubstrateTallyCap
+                   ? value
+                   : exchange_material_graph::SubstrateTallyCap;
+    }
+
+    // 셈에서 노드가 하는 일이다.
+    enum class SubstrateRole : uint8 {
+        Stop,
+        Pass,
+        Switch,
+        Operator,
+        Blended
+    };
+
+    SubstrateRole RoleOf(const exchange_material_graph::SourceNode& node) const noexcept {
+        using namespace exchange_material_graph;
+        if (node.ueClass == RerouteClass || node.ueClass == NamedRerouteDeclarationClass ||
+            node.ueClass == NamedRerouteUsageClass) {
+            return SubstrateRole::Pass;
+        }
+
+        if (Contains(SubstrateSwitchClasses, node.ueClass)) {
+            return SubstrateRole::Switch;
+        }
+
+        for (const SubstrateOperatorClass& entry : SubstrateOperatorClasses) {
+            if (entry.ueClass != node.ueClass) {
+                continue;
+            }
+
+            const JsonValue blending =
+                exchange_detail::Member(node.properties, ParameterBlendingKey);
+            const bool blended =
+                entry.always || (entry.blending && blending.IsBool() && blending.GetBool());
+            return blended ? SubstrateRole::Blended : SubstrateRole::Operator;
+        }
+
+        return SubstrateRole::Stop;
+    }
+
+    // 셈이 따라가는 입력 쪽 노드다(이름 있는 reroute 사용은 선언, 멈추는 노드는 없음).
+    Result<void> SubstrateChildren(usize index, Array<usize>& out) const noexcept {
+        using namespace exchange_material_graph;
+        out.Clear();
+        const SourceNode& node = nodes[index];
+        const SubstrateRole role = RoleOf(node);
+        if (role == SubstrateRole::Stop) {
+            return Result<void>::Success();
+        }
+
+        if (node.ueClass == NamedRerouteUsageClass) {
+            const usize declaration = DeclarationOf(node);
+            return declaration != NoIndex ? out.TryPushBack(declaration) : Result<void>::Success();
+        }
+
+        for (usize slot = 0; slot < node.inputs.Size(); ++slot) {
+            const JsonValue from = exchange_detail::Member(node.inputs.At(slot), "from");
+            if (!from.IsValid() || from.IsNull()) {
+                continue;
+            }
+
+            const usize source = LinkedNode(from);
+            if (source != NoIndex) {
+                if (auto pushed = out.TryPushBack(source); !pushed) {
+                    return pushed;
+                }
+            }
         }
 
         return Result<void>::Success();
+    }
+
+    // 8.8절 9번 4: Substrate 모드에서 FrontMaterial 출발의 연산 수·깊이가 UE 한도를 넘으면
+    // SubstrateLimitExceeded 경고다(셈은 포화, 순환은 끊는다 — 검증이 실패시킨다).
+    Result<void> CheckSubstrateLimits(JsonValue outputs) noexcept {
+        using namespace exchange_material_graph;
+        if (!substrateMode) {
+            return Result<void>::Success();
+        }
+
+        usize root = NoIndex;
+        for (usize index = 0; index < outputs.Size(); ++index) {
+            const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
+            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
+            if (name.IsString() && name.GetString() == FrontSlot && from.IsValid() &&
+                !from.IsNull()) {
+                root = LinkedNode(from);
+            }
+        }
+
+        if (root == NoIndex) {
+            return Result<void>::Success();
+        }
+
+        enum class Visit : uint8 {
+            New,
+            Open,
+            Done
+        };
+
+        Array<Visit> visits(allocator);
+        Array<SubstrateTally> tallies(allocator);
+        Array<usize> stack(allocator);
+        Array<usize> children(allocator);
+        if (auto sized = visits.TryResize(nodes.Size()); !sized) {
+            return sized;
+        }
+
+        if (auto sized = tallies.TryResize(nodes.Size()); !sized) {
+            return sized;
+        }
+
+        if (auto pushed = stack.TryPushBack(root); !pushed) {
+            return pushed;
+        }
+
+        while (!stack.IsEmpty()) {
+            const usize index = stack[stack.Size() - 1];
+            if (visits[index] == Visit::Done) {
+                (void)stack.TryPopBack();
+                continue;
+            }
+
+            if (auto listed = SubstrateChildren(index, children); !listed) {
+                return listed;
+            }
+
+            if (visits[index] == Visit::New) {
+                visits[index] = Visit::Open;
+                for (const usize child : children.View()) {
+                    if (visits[child] == Visit::New) {
+                        if (auto pushed = stack.TryPushBack(child); !pushed) {
+                            return pushed;
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            // 입력 쪽은 모두 끝났다(아직 열린 노드는 순환이라 0이다).
+            (void)stack.TryPopBack();
+            SubstrateTally sum;
+            SubstrateTally most;
+            for (const usize child : children.View()) {
+                if (visits[child] != Visit::Done) {
+                    continue;
+                }
+
+                const SubstrateTally& value = tallies[child];
+                sum.operators = Saturated(sum.operators + value.operators);
+                most.operators =
+                    value.operators > most.operators ? value.operators : most.operators;
+                most.depth = value.depth > most.depth ? value.depth : most.depth;
+            }
+
+            SubstrateTally& tally = tallies[index];
+            switch (RoleOf(nodes[index])) {
+            case SubstrateRole::Stop:
+                break;
+            case SubstrateRole::Pass:
+            case SubstrateRole::Switch:
+                tally = most;
+                break;
+            case SubstrateRole::Operator:
+                tally.operators = Saturated(sum.operators + 1);
+                tally.depth = Saturated(most.depth + 1);
+                break;
+            case SubstrateRole::Blended:
+                tally.operators = 1;
+                tally.depth = Saturated(most.depth + 1);
+                break;
+            }
+
+            visits[index] = Visit::Done;
+        }
+
+        const SubstrateTally& total = tallies[root];
+        if (total.operators <= SubstrateMaxOperatorCount && total.depth <= SubstrateTreeMaxDepth) {
+            return Result<void>::Success();
+        }
+
+        return Warn(AssetDiagnosticCode::SubstrateLimitExceeded,
+                    (total.operators << SubstrateLimitDetailShift) | total.depth, FrontSlot);
     }
 
     // stack에서 시작해 입력 연결과 이름 있는 reroute 사용 → 선언을 따라 닿는 노드에 flag를 켠다.
@@ -1086,6 +1288,17 @@ struct ExchangeMaterialGraphBuilder {
                 continue;
             }
 
+            if (rule != nullptr && rule->kind == KeyRuleKind::SubstrateConverted) {
+                if (!input.substrate && source.IsBool() && source.GetBool()) {
+                    if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, index, key);
+                        !warned) {
+                        return warned;
+                    }
+                }
+
+                continue;
+            }
+
             // 파라미터 맞춤(7): 기본값은 그룹 첫 노드, 그룹·정렬은 그룹을 채운 노드에서.
             if (leader != nullptr && node.parameter != nullptr &&
                 IsDefaultKey(*node.parameter, key)) {
@@ -1391,12 +1604,25 @@ struct ExchangeMaterialGraphBuilder {
         return Result<void>::Success();
     }
 
-    // 4. 내보낸 입력 이름에 맞는 입력 핀 번호다(key → 표시 이름 → 별칭, None만 순서). 없으면
-    // NoIndex.
-    usize MatchInput(const exchange_material_graph::SourceNode& node, StringView name,
+    // 4. 내보낸 입력(UE 번호 at, 이름 name)에 맞는 입력 핀 번호다(번호 별칭 → key → 표시 이름 →
+    // 별칭 → 접미 별칭, None만 순서). 없으면 NoIndex.
+    usize MatchInput(const exchange_material_graph::SourceNode& node, usize at, StringView name,
                      const exchange_material_graph::NodePins& pins,
                      const Array<bool>& used) const noexcept {
         using namespace exchange_material_graph;
+        for (const PinIndexAlias& alias : PinIndexAliases) {
+            if (alias.ueClass != node.ueClass || alias.index != at) {
+                continue;
+            }
+
+            auto aliased = names.TryFind(alias.pin);
+            for (usize index = 0; aliased && index < pins.inputs.Size(); ++index) {
+                if (!used[index] && pins.inputs[index].key == aliased.Value()) {
+                    return index;
+                }
+            }
+        }
+
         if (name == NoneName) {
             for (usize index = 0; index < pins.inputs.Size(); ++index) {
                 if (!used[index]) {
@@ -1433,6 +1659,16 @@ struct ExchangeMaterialGraphBuilder {
                 if (!used[index] && pins.inputs[index].key == aliased.Value()) {
                     return index;
                 }
+            }
+        }
+
+        for (const PinSuffixAlias& alias : PinSuffixAliases) {
+            if (alias.ueClass == node.ueClass &&
+                name.EndsWith(alias.suffix, StringComparison::CaseSensitive) &&
+                name.ByteCount() > alias.suffix.ByteCount()) {
+                return MatchInput(node, at,
+                                  name.SliceBytes(0, name.ByteCount() - alias.suffix.ByteCount()),
+                                  pins, used);
             }
         }
 
@@ -1609,7 +1845,7 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             const bool linked = from.IsValid() && !from.IsNull();
-            const usize matched = MatchInput(node, name.GetString(), nodePins, used);
+            const usize matched = MatchInput(node, at, name.GetString(), nodePins, used);
             if (matched == NoIndex) {
                 if (linked) {
                     return Corrupt(index);
@@ -1787,6 +2023,50 @@ struct ExchangeMaterialGraphBuilder {
         return writer.Finish();
     }
 
+    // 속성 집합 + Substrate 모드의 SetAttributes(FrontMaterial 칸 하나)를 만들어 Result →
+    // Output.Attributes로 잇는다. 돌려주는 값은 노드 id, pin은 FrontMaterial 속성 입력 key다(8.8절
+    // 9번 1).
+    Result<Guid> AddFrontAttributes(Guid outputId, Name& pin) noexcept {
+        using namespace exchange_material_graph;
+        const material::MaterialAttributeDefinition* front = nullptr;
+        for (const material::MaterialAttributeDefinition& definition :
+             material::BuiltinMaterialAttributes()) {
+            if (definition.name == FrontAttributeName) {
+                front = &definition;
+            }
+        }
+
+        if (front == nullptr) {
+            return Result<Guid>::Failure(ErrorCode::NotFound);
+        }
+
+        StringBuilder<128> properties(allocator);
+        if (auto built =
+                properties.TryAppendFormat("{{\"{}\": [\"{}\"]}}", AttributeSetTypesKey, front->id);
+            !built) {
+            return Result<Guid>::Failure(built.Error());
+        }
+
+        auto added = AddGeneratedNode(FrontAttributesRole, SetAttributesType,
+                                      Vec2(SurfaceColumn, 0.0f), properties.View());
+        if (!added) {
+            return added;
+        }
+
+        auto key = material::MaterialGuidPinKey(names, AttributePinPrefix, front->id);
+        if (!key) {
+            return Result<Guid>::Failure(key.Error());
+        }
+
+        if (auto linked = Connect(added.Value(), ResultPin, outputId, OutputAttributesPin);
+            !linked) {
+            return Result<Guid>::Failure(linked.Error());
+        }
+
+        pin = key.Value();
+        return added;
+    }
+
     // 6. 머티리얼 출력이다.
     Result<void> BuildOutputs(JsonValue outputs,
                               const Array<exchange_material_graph::NodePins>& pins) noexcept {
@@ -1868,6 +2148,19 @@ struct ExchangeMaterialGraphBuilder {
             }
         }
 
+        // 속성 집합 + Substrate 모드: FrontMaterial 칸을 SetAttributes로 집합에 넣는다(8.8절 9번
+        // 1).
+        Guid frontAttributesId;
+        Name frontAttributePin;
+        if (substrateMode && attributes) {
+            auto inserted = AddFrontAttributes(outputId, frontAttributePin);
+            if (!inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+
+            frontAttributesId = inserted.Value();
+        }
+
         usize constants = 0;
         for (usize index = 0; index < outputs.Size(); ++index) {
             const JsonValue item = outputs.At(index);
@@ -1913,11 +2206,13 @@ struct ExchangeMaterialGraphBuilder {
 
             Guid targets[2];
             StringView targetPins[2];
+            Name targetKeys[2];
             usize count = 0;
-            auto add = [&](Guid id, StringView pin) noexcept {
-                if (id != Guid{} && !pin.IsEmpty()) {
+            auto add = [&](Guid id, StringView pin, Name key = Name()) noexcept {
+                if (id != Guid{} && (!pin.IsEmpty() || !key.IsNone())) {
                     targets[count] = id;
                     targetPins[count] = pin;
+                    targetKeys[count] = key;
                     ++count;
                 }
             };
@@ -1932,7 +2227,9 @@ struct ExchangeMaterialGraphBuilder {
             const StringView domainPin = conversion != nullptr && !attributes && !substrateMode
                                              ? DomainPin(*conversion, slot->domainInput)
                                              : StringView();
-            if (front) {
+            if (front && frontAttributesId != Guid{}) {
+                add(frontAttributesId, StringView(), frontAttributePin);
+            } else if (front) {
                 add(outputId, OutputSurfacePin);
             }
 
@@ -1943,8 +2240,10 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             const bool attributeSlot = slot->ueName == AttributesSlot;
-            if (toOutput && attributes == attributeSlot &&
-                !(slot->domainInput == DomainInput::Occlusion && !domainPin.IsEmpty())) {
+            if (attributeSlot && frontAttributesId != Guid{}) {
+                add(frontAttributesId, SetAttributesInputPin);
+            } else if (toOutput && attributes == attributeSlot &&
+                       !(slot->domainInput == DomainInput::Occlusion && !domainPin.IsEmpty())) {
                 add(outputId, slot->pin);
             }
 
@@ -1999,8 +2298,10 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             for (usize at = 0; at < count; ++at) {
-                if (auto made = Connect(sourceNode, sourcePin, targets[at], targetPins[at]);
-                    !made) {
+                auto made = !targetKeys[at].IsNone()
+                                ? Connect(sourceNode, sourcePin, targets[at], targetKeys[at])
+                                : Connect(sourceNode, sourcePin, targets[at], targetPins[at]);
+                if (!made) {
                     return made;
                 }
             }
@@ -2596,6 +2897,10 @@ struct ExchangeMaterialGraphBuilder {
 
         if (auto prepared = Prepare(list, outputs, false); !prepared) {
             return prepared;
+        }
+
+        if (auto limited = CheckSubstrateLimits(outputs); !limited) {
+            return limited;
         }
 
         // 결과 판정(UX4b1b4b): 번역 못 한 custom output 쪽은 구조 도달, 나머지는 판정 번역이다.

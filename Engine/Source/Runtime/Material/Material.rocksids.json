@@ -416,6 +416,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::staticPermutation",
+      "id": "0f68134f193f4e3787e94058c497375f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::staticSwitchOverrides",
       "id": "de47874c654c4eb3b82e81f50389e9ba",
       "aliases": [],
@@ -633,6 +640,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialStaticPermutation::artifacts",
+      "id": "7626c0c88bfc4b2c8a0fa0179c46263b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialStaticPermutation::formatArtifacts",
+      "id": "f571616a8924464e9fda89d340e06122",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialStaticPermutation::parameters",
+      "id": "e7b6f29867644948a5a7782cc3b7cc28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ParameterCollection::base",
       "id": "3aa0b8ef500d4ad38e26b9eb0c2b4636",
       "aliases": [],
@@ -775,6 +803,13 @@
       "kind": "type",
       "name": "rocks::MaterialPreviewSettings",
       "id": "cb36608bd94a4ecab2f4a5d8d4a1d9fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MaterialStaticPermutation",
+      "id": "9381936897d24749acbf7682bf24e6d0",
       "aliases": [],
       "retired": false
     },
