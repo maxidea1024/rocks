@@ -209,4 +209,22 @@ Result<void> Actor::SetTags(Span<const Name> tags) noexcept {
     return NotifyChanged<&Actor::tags_>();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> Actor::SetLabel(StringView label) noexcept {
+    if (label.ByteCount() > MaxLabelBytes) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (HasWorld() && GetState() == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    if (label_.View() == label) {
+        return Result<void>::Success();
+    }
+
+    return label_.TryAssign(label);
+}
+#endif
+
 } // namespace rocks

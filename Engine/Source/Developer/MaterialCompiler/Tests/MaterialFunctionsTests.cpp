@@ -331,6 +331,63 @@ TEST(MaterialFunctions_DepthLimit) {
 }
 
 // MS-T9: 같은 함수를 두 번 부르면 공유가 아닌 파라미터는 호출마다 따로, shared는 하나다. V8은
+// 공유 파라미터와 바깥 함수 인스턴스 override(12.9절 MS6c 4항 편차): 공유 P를 가진 G를 두 함수
+// 인스턴스(FI1·FI2 — 기반 그래프가 G를 부른다)로 부른다. 두 인스턴스가 P를 다르게 덮으면 공유
+// 정체가 하나라 번역의 ParameterConflict이고, 같게 덮으면 그 값 하나다.
+TEST(MaterialFunctions_SharedParameterOverrideConflict) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr Guid FirstInstance{FunctionAssetHigh, 30};
+    constexpr Guid SecondInstance{FunctionAssetHigh, 31};
+    const Guid outputs[] = {FunctionOutputIdOut};
+    FunctionFixture inner(env, FunctionAssetG, "G");
+    const Guid parameter = AddScalarParameter(inner.graph, FunctionParameterId, "P", true);
+    const Guid innerOutput = AddFunctionOutput(inner.graph, FunctionOutputIdOut);
+    inner.graph.Connect(parameter, "Result", innerOutput, "A");
+    const auto outer = [&](FunctionFixture& fixture) noexcept {
+        const Guid call = AddCall(fixture.graph, FunctionAssetG, {}, outputs);
+        const Guid output = AddFunctionOutput(fixture.graph, FunctionOutputIdOut);
+        fixture.graph.Connect(call, PinKey(env, FunctionOutputIdOut), output, "A");
+    };
+    FunctionFixture first(env, FirstInstance, "FI1");
+    FunctionFixture second(env, SecondInstance, "FI2");
+    outer(first);
+    outer(second);
+    MaterialFunctionParameterOverride firstValue;
+    firstValue.parameterId = FunctionParameterId;
+    firstValue.type = MaterialParameterType::Scalar;
+    firstValue.values[0] = 0.25;
+    MaterialFunctionParameterOverride secondValue = firstValue;
+    first.snapshot.overrides = Span<const MaterialFunctionParameterOverride>(&firstValue, 1);
+    second.snapshot.overrides = Span<const MaterialFunctionParameterOverride>(&secondValue, 1);
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(inner.snapshot));
+    REQUIRE(sources.AddFunction(first.snapshot));
+    REQUIRE(sources.AddFunction(second.snapshot));
+    const auto translate = [&](MaterialTranslation& out) noexcept {
+        GraphFixture main(env);
+        const Guid a = AddCall(main, FirstInstance, {}, outputs);
+        const Guid b = AddCall(main, SecondInstance, {}, outputs);
+        const Guid add = main.Add("Material.Add");
+        main.Connect(a, PinKey(env, FunctionOutputIdOut), add, "A");
+        main.Connect(b, PinKey(env, FunctionOutputIdOut), add, "B");
+        EmitEmissive(main, add, "Result");
+        return TranslateWithSources(main, &sources, out).IsOk();
+    };
+
+    MaterialTranslation same(env.allocator);
+    REQUIRE(translate(same));
+    REQUIRE(same.succeeded);
+    REQUIRE(same.module.Parameters().Size() == 1);
+    CHECK(same.module.Parameters()[0].defaults[0] == 0.25);
+
+    secondValue.values[0] = 0.75;
+    MaterialTranslation differ(env.allocator);
+    REQUIRE(translate(differ));
+    CHECK(!differ.succeeded);
+    CHECK(HasError(differ, MaterialDiagnosticCode::ParameterConflict));
+}
+
 // scope별이다.
 TEST(MaterialFunctions_ParameterScopes) {
     TranslatorEnv env;

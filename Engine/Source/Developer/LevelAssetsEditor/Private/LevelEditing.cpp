@@ -1,0 +1,440 @@
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
+#include <LevelAssets/LevelAdopt.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <LevelAssetsEditor/LevelEditing.h>
+#include <World/Level.generated.h>
+
+// 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogLevelEditing{"LevelAssets"};
+
+template <class T>
+Result<T> LevelEditFail(AssetDiagnostic* failure, AssetDiagnosticCode code, ErrorCode error,
+                        AssetId asset, AssetId related = {}) noexcept {
+    if (failure != nullptr && failure->code == AssetDiagnosticCode::None) {
+        *failure = AssetDiagnostic{};
+        failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
+        failure->error = error;
+        failure->asset = asset;
+        failure->related = related;
+    }
+
+    return Result<T>::Failure(error);
+}
+
+// id 패키지의 Package handle이다(열려 있지 않으면 연다).
+Result<ObjectHandle> OpenPackage(EditorPackageSet& set, AssetId id,
+                                 AssetDiagnostic* failure) noexcept {
+    if (const EditorPackageInfo* info = set.Find(id)) {
+        return Result<ObjectHandle>::Success(info->package);
+    }
+
+    return set.Open(id, nullptr, failure);
+}
+
+// 저장 단계가 LevelAsset에 쓰는 값이다(WriteSaveFields 입력).
+struct LevelSaveFields {
+    BulkDataRef body{};
+    const LevelBodyEncodeResult* encoded = nullptr;
+    Span<const ObjectHandle> hard;
+    Span<const ObjectHandle> editorOnly;
+    Span<const SoftObjectRef<>> soft;
+    Span<const LevelEntityLevel> entities;
+};
+
+Result<void> ReplaceLevelReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle asset, ObjectRefArray<Object>& array,
+                                    Span<const ObjectHandle> targets) noexcept {
+    if (auto cleared = registry.ClearReferences(access, asset, array); !cleared) {
+        return cleared;
+    }
+
+    for (const ObjectHandle target : targets) {
+        if (auto added = registry.AddReference(access, asset, array, target); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle asset, void* user) noexcept {
+    const LevelSaveFields& fields = *static_cast<const LevelSaveFields*>(user);
+    auto borrowed = registry.ResolveForWrite<LevelAsset>(access, asset);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto pointer = borrowed.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    LevelAsset& level = *pointer.Value();
+    // 값 필드는 사본을 먼저 만들고(할당 실패면 아무것도 바꾸지 않는다) 이동으로 넣는다.
+    Array<LevelBodyType> types(level.bodyTypes.GetAllocator());
+    Array<LevelBodySubobject> subobjects(level.bodySubobjects.GetAllocator());
+    Array<SoftObjectRef<>> soft(level.softReferences.GetAllocator());
+    Array<LevelEntityLevel> entities(level.entityLevels.GetAllocator());
+    if (!types.TryAppend(fields.encoded->description.types.View()) ||
+        !subobjects.TryAppend(fields.encoded->description.subobjects.View()) ||
+        !soft.TryReserve(fields.soft.Size()) || !entities.TryReserve(fields.entities.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const SoftObjectRef<>& value : fields.soft) {
+        SoftObjectRef<> copy(soft.GetAllocator());
+        if (auto assigned = copy.TryAssign(value); !assigned) {
+            return assigned;
+        }
+
+        (void)soft.TryPushBack(Move(copy));
+    }
+
+    for (const LevelEntityLevel& row : fields.entities) {
+        LevelEntityLevel copy(entities.GetAllocator());
+        copy.entity = row.entity;
+        if (auto assigned = copy.level.TryAssign(row.level); !assigned) {
+            return assigned;
+        }
+
+        (void)entities.TryPushBack(Move(copy));
+    }
+
+    if (auto replaced =
+            ReplaceLevelReferences(registry, access, asset, level.assetReferences, fields.hard);
+        !replaced) {
+        return replaced;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (auto replaced = ReplaceLevelReferences(registry, access, asset, level.editorAssetReferences,
+                                               fields.editorOnly);
+        !replaced) {
+        return replaced;
+    }
+#endif
+
+    level.body = fields.body;
+    level.bodyCodec = LevelBodyCodec::None;
+    level.bodyRawBytes = 0;
+    level.bodyTypes = Move(types);
+    level.bodySubobjects = Move(subobjects);
+    level.softReferences = Move(soft);
+    level.entityLevels = Move(entities);
+    level.objectCount = fields.encoded->description.objectCount;
+    level.actorCount = fields.encoded->actorCount;
+    return Result<void>::Success();
+}
+
+// 열기 해석에 주는 hook이다(새 스키마 읽기 전용 해석에 hook이 있어야 한다 — 진단은 버린다).
+class LevelOpenHooks final : public FieldCodecHooks {};
+
+} // namespace
+
+Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
+                                  AssetDatabaseLock& lock, World& world, ObjectHandle level,
+                                  AssetId asset, AssetDiagnostic* failure) noexcept {
+    using Out = LevelSaveResult;
+    if (set.Index() == nullptr || set.Hooks() == nullptr || asset.IsNull()) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                  asset);
+    }
+
+    auto package = OpenPackage(set, asset, failure);
+    if (!package) {
+        return Result<Out>::Failure(package.Error());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto representative = registry.FindChild(access, package.Value(), StringView());
+    if (!representative) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, representative.Error(),
+                                  asset);
+    }
+
+    // 이전 entityLevels(대상이 상주하지 않는 값은 이전 행을 이어 쓴다 — 4.4절).
+    Array<LevelEntityLevel> previous(allocator);
+    {
+        auto borrowed = registry.Resolve<LevelAsset>(access, representative.Value());
+        if (!borrowed) {
+            return LevelEditFail<Out>(failure,
+                                      borrowed.Error() == ErrorCode::TypeMismatch
+                                          ? AssetDiagnosticCode::TypeMismatch
+                                          : AssetDiagnosticCode::None,
+                                      borrowed.Error(), asset);
+        }
+
+        auto pointer = borrowed.Value().Get();
+        if (!pointer) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, pointer.Error(), asset);
+        }
+
+        for (const LevelEntityLevel& row : pointer.Value()->entityLevels) {
+            LevelEntityLevel copy(allocator);
+            copy.entity = row.entity;
+            if (!copy.level.TryAssign(row.level) || !previous.TryPushBack(Move(copy))) {
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None,
+                                          ErrorCode::OutOfMemory, asset);
+            }
+        }
+    }
+
+    // 3·4. 본문(Editor 구성). 레벨 저장 검증·안전 지점(6.4절)은 World LP3w 나머지 뒤 여기 앞에
+    // 둔다.
+    LevelBodyEncodeResult encoded(allocator);
+    if (auto made = EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(),
+                                    world.Access(), level, LevelSaveConfig::Editor, encoded);
+        !made) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
+    }
+
+    // 5. 의존 표(2.4절).
+    Array<LevelReferenceRow> rows(allocator);
+    if (auto classified = ClassifyLevelReferences(allocator, *set.Index(), *set.Hooks(),
+                                                  encoded.softUses.View(), rows, failure);
+        !classified) {
+        return Result<Out>::Failure(classified.Error());
+    }
+
+    LevelSaveResult result;
+    Array<ObjectHandle> hard(allocator);
+    Array<ObjectHandle> editorOnly(allocator);
+    Array<SoftObjectRef<>> soft(allocator);
+    for (const LevelReferenceRow& row : rows) {
+        if (row.issue == LevelReferenceIssue::Missing) {
+            ++result.missingReferences;
+            Log::Warning(LogLevelEditing,
+                         "Level {Level} references asset {Target} that is not in the asset index; "
+                         "it is left out of the level dependencies",
+                         asset.value, row.value.asset.value);
+            continue;
+        }
+
+        if (row.kind == LevelReferenceKind::Soft) {
+            SoftObjectRef<> value(allocator);
+            if (!value.TryAssign(row.value) || !soft.TryPushBack(Move(value))) {
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None,
+                                          ErrorCode::OutOfMemory, asset);
+            }
+
+            continue;
+        }
+
+        if (row.kind != LevelReferenceKind::Hard && row.kind != LevelReferenceKind::EditorOnly) {
+            continue;
+        }
+
+        // Hard·EditorOnly 대상은 패키지 집합에서 연 객체다(읽혀 있지 않으면 읽는다 — import).
+        auto target = OpenPackage(set, row.value.asset, failure);
+        if (!target) {
+            return Result<Out>::Failure(target.Error());
+        }
+
+        auto object =
+            row.value.objectPath.ByteCount() == 0
+                ? registry.FindChild(access, target.Value(), StringView())
+                : registry.FindObject(access, target.Value(), row.value.objectPath.View());
+        if (!object) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::MissingDependency,
+                                      object.Error(), asset, row.value.asset);
+        }
+
+        Array<ObjectHandle>& list = row.kind == LevelReferenceKind::Hard ? hard : editorOnly;
+        if (!list.TryPushBack(object.Value())) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                      asset);
+        }
+    }
+
+    // entityLevels(4.4절): 다른 Level 값마다 그 Actor가 속한 Level의 레벨 패키지, 상주하지 않으면
+    // 이전 행, 둘 다 없으면 경고.
+    Array<LevelEntityLevel> entities(allocator);
+    for (const Guid& entity : encoded.crossLevelEntities) {
+        AssetId owner{};
+        const ObjectHandle actor = world.FindActorByEntityId(entity);
+        if (!actor.IsNull()) {
+            auto actorLevel = world.GetActorLevel(actor);
+            auto levelAsset = actorLevel ? world.GetLevelAsset(actorLevel.Value())
+                                         : Result<AssetId>::Failure(actorLevel.Error());
+            if (levelAsset) {
+                owner = levelAsset.Value();
+            }
+        }
+
+        LevelEntityLevel row(allocator);
+        row.entity = entity;
+        if (!owner.IsNull()) {
+            if (!row.level.TryAssign(owner, StringView())) {
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None,
+                                          ErrorCode::OutOfMemory, asset);
+            }
+        } else {
+            bool found = false;
+            for (const LevelEntityLevel& old : previous) {
+                if (old.entity == entity) {
+                    found = row.level.TryAssign(old.level).IsOk();
+                    break;
+                }
+            }
+
+            if (!found) {
+                ++result.unresolvedEntityLevels;
+                Log::Warning(LogLevelEditing,
+                             "Level {Level} has a reference to entity {Entity} in another level "
+                             "that is not loaded and has no saved level; it resolves only when "
+                             "that level is loaded",
+                             asset.value, entity);
+                continue;
+            }
+        }
+
+        if (!entities.TryPushBack(Move(row))) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                      asset);
+        }
+    }
+
+    // 6. LevelAsset에 쓰고 7. 저장한다.
+    result.objects = encoded.description.objectCount;
+    result.actors = encoded.actorCount;
+    auto body = set.StageBulk(asset, Move(encoded.bytes));
+    if (!body) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
+    }
+
+    LevelSaveFields fields{body.Value(),      &encoded,    hard.View(),
+                           editorOnly.View(), soft.View(), entities.View()};
+    if (auto written = set.WriteSaveFields(asset, &WriteLevelSaveFields, &fields); !written) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
+    }
+
+    if (auto saved = set.Save(asset, lock, EditorSaveOptions{}, nullptr, failure); !saved) {
+        return Result<Out>::Failure(saved.Error());
+    }
+
+    return Result<Out>::Success(result);
+}
+
+Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
+                                  AssetId asset, AssetDiagnostic* failure) noexcept {
+    using Out = LevelOpenResult;
+    auto package = OpenPackage(set, asset, failure);
+    if (!package) {
+        return Result<Out>::Failure(package.Error());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto representative = registry.FindChild(access, package.Value(), StringView());
+    if (!representative) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, representative.Error(),
+                                  asset);
+    }
+
+    BulkDataRef body{};
+    LevelBodyCodec codec = LevelBodyCodec::None;
+    uint64 rawBytes = 0;
+    Array<LevelBodyType> types(allocator);
+    Array<LevelBodySubobject> subobjects(allocator);
+    {
+        auto borrowed = registry.Resolve<LevelAsset>(access, representative.Value());
+        if (!borrowed) {
+            return LevelEditFail<Out>(failure,
+                                      borrowed.Error() == ErrorCode::TypeMismatch
+                                          ? AssetDiagnosticCode::TypeMismatch
+                                          : AssetDiagnosticCode::None,
+                                      borrowed.Error(), asset);
+        }
+
+        auto pointer = borrowed.Value().Get();
+        if (!pointer) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, pointer.Error(), asset);
+        }
+
+        body = pointer.Value()->body;
+        codec = pointer.Value()->bodyCodec;
+        rawBytes = pointer.Value()->bodyRawBytes;
+        if (!types.TryAppend(pointer.Value()->bodyTypes.View()) ||
+            !subobjects.TryAppend(pointer.Value()->bodySubobjects.View())) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                      asset);
+        }
+    }
+
+    const EditorPackageInfo* info = set.Find(asset);
+    if (info == nullptr || info->store == nullptr) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::NotFound, asset);
+    }
+
+    auto stored = info->store->ReadBulk(body);
+    if (!stored) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::CorruptPackage, stored.Error(),
+                                  asset);
+    }
+
+    Array<uint8> scratch(allocator);
+    auto bytes = DecodeLevelBodyBytes(codec, rawBytes, stored.Value(), scratch);
+    if (!bytes) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::CorruptPackage, bytes.Error(),
+                                  asset);
+    }
+
+    // 해석(Editor 구성 — 미해결 이벤트 바인딩 보존, 모르는 타입 건너뛰기 — 2.5절 LP9).
+    LevelOpenHooks hooks;
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    LevelBodyLoadOptions options;
+    options.configuration = ClassDefaultsConfiguration::Editor;
+    options.keepUnresolvedEventBindings = true;
+    options.hooks = &hooks;
+    options.skipUnknownTypes = true;
+    options.diagnostic = &code;
+    auto stage =
+        BeginLevelBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
+                       bytes.Value(), LevelBodyTables{types.View(), subobjects.View()}, options);
+    if (!stage) {
+        return LevelEditFail<Out>(failure, code, stage.Error(), asset);
+    }
+
+    if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+        return LevelEditFail<Out>(failure, code, valid.Error(), asset);
+    }
+
+    LevelAdoptOptions adopt;
+    adopt.levelAsset = asset;
+    auto adopted = AdoptLevelBody(allocator, world, *stage.Value(), Move(adopt));
+    if (!adopted) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, adopted.Error(), asset);
+    }
+
+    LevelOpenResult result;
+    result.level = adopted.Value().level;
+    result.actors = adopted.Value().actors;
+    result.skippedObjects = stage.Value()->SkippedNodes();
+    result.droppedEntries = adopted.Value().droppedEntries;
+    result.failedActors = adopted.Value().failedActors;
+    // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게).
+    result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
+                      result.droppedEntries != 0 || result.failedActors != 0;
+    if (result.readOnly) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
+                     "dropped, {Failed} actors failed); saving would lose data",
+                     asset.value, result.skippedObjects, result.droppedEntries,
+                     result.failedActors);
+        if (auto marked = set.MarkReadOnly(asset); !marked) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
+        }
+    }
+
+    return Result<Out>::Success(result);
+}
+
+} // namespace rocks

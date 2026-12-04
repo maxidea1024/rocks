@@ -261,6 +261,8 @@ void ScriptRuntime::FlushFieldWrites() noexcept {
         }
 
         for (const Guid& id : state->dirty) {
+            // 엔진 필드가 담지 못할 값(Color 범위 밖 — 12절 EI2f8a)은 저장·읽기 실패 전에 알린다.
+            detail::WarnUnstorableScriptField(*this, handle, *state->record, id);
             if (auto notified = registry.NotifyIfTarget(access, object, id); !notified) {
                 report("notification", notified.Error());
             }

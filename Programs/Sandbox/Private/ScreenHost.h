@@ -15,6 +15,8 @@
 #include <RenderBase/RenderLane.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
+#include <WorldIntegration/Rendering/RenderSceneCaches.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks {
@@ -222,6 +224,14 @@ public:
         cache_ = cache;
     }
 
+    // 게임 월드 렌더 장면 연결과 그 자원 캐시를 붙인다(Docs/Design/Renderer 23.7절 RS0b4d —
+    // null이면 뗀다). SubmitFrame이 프레임마다 캐시를 올리고 장면 packet을 만들어 화면 프레임에
+    // 싣고 제출 결과를 Commit한다. view는 플레이어 카메라다. 둘은 붙어 있는 동안 산다.
+    void AttachRenderScenes(RenderSceneConnection* connection, RenderSceneCaches* caches) noexcept {
+        scenes_ = connection;
+        sceneCaches_ = caches;
+    }
+
     // 검사를 거치지 않은 업로드 값을 그대로 게시하고 항목을 더한다(self-test 음성 — 장치 생성
     // 실패의 ResourceFailed 경로). upload.handle은 이 함수가 예약해 채운다.
     Result<uint32> AddUnchecked(StringView name, render::CookedTextureUpload&& upload,
@@ -301,8 +311,15 @@ private:
     Result<uint32> AppendEntry(StringView name, const InspectorTexture& texture,
                                InspectorEntryState state) noexcept;
 
+    // 장면 view 공급(이번 프레임 카메라 — RenderSceneViewSource)이다.
+    static bool SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept;
+
     Allocator& allocator_;
     TextureRenderCache* cache_ = nullptr;
+    RenderSceneConnection* scenes_ = nullptr;
+    RenderSceneCaches* sceneCaches_ = nullptr;
+    CameraView sceneCamera_;
+    bool scenesWarned_ = false;
     render::RenderHandle pending_;
     render::RenderHandle capture_;
     Array<InspectorEntry> inspectors_;

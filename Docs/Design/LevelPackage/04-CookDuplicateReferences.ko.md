@@ -31,7 +31,7 @@
   - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
   - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
   - LP4e(2026-12-04): sidecar 본문 Zstd(02 2.6절 본문 codec — 측정으로 확정).
-  - 남은 몫: EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이).
+  - LP4f(2026-12-04 — LP2w 뒤): 해석과 인코딩 사이에 `StripEditorOnlyLevelObjects`(EditorOnly 클래스 Actor·Component를 소유 배열에서 순서를 지키며 뺀다 — 실패는 쿠킹 오류). 남은 몫: 쿠킹 저장 검증(LP3w 나머지가 Strip 안에 더한다 — 쿠커 코드는 바뀌지 않는다).
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 

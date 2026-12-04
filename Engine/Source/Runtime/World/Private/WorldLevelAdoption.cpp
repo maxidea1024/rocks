@@ -47,8 +47,10 @@ struct AdoptedActor {
 
 } // namespace
 
-Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, Guid levelInstanceGuid) noexcept {
+Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
+                                        LevelAdoptOptions&& options) noexcept {
     RootRef<Object> root = Move(loaded);
+    const Guid levelInstanceGuid = options.levelInstanceGuid;
     if (!CanMutate()) {
         return Result<LevelAdoption>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
@@ -314,6 +316,7 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, Guid levelInst
     // 레벨 인스턴스 Guid다(같은 레벨 패키지 안 참조를 이 인스턴스 안으로 푼다 —
     // WorldEditing 2.5절).
     levelEntry.Value()->instanceGuid = levelInstanceGuid;
+    levelEntry.Value()->levelAsset = options.levelAsset;
     root.Reset();
     (void)With<Level>(level, [this](Level& value) noexcept {
         value.world_ = this;
@@ -505,6 +508,11 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, Guid levelInst
             (void)With<SceneComponent>(component.handle,
                                        [](SceneComponent& value) noexcept { value.MarkDirty(); });
         }
+    }
+
+    // 성공이 확정됐다. 살려 둘 것을 Level 레코드로 옮긴다(실패 경로에서는 호출자 소유로 남는다).
+    if (LevelRecord* adoptedRecord = FindLevelRecord(level); adoptedRecord != nullptr) {
+        adoptedRecord->keepAlive = Move(options.keepAlive);
     }
 
     // --- 6. 수명(29.2절 6 — Level 배열 순서) ---

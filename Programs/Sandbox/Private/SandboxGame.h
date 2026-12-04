@@ -14,7 +14,7 @@ namespace sandbox {
 struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석)다.
-    static constexpr rocks::usize WorldSubsystemCount = 4;
+    static constexpr rocks::usize WorldSubsystemCount = 5;
 
     SandboxGame() noexcept;
 

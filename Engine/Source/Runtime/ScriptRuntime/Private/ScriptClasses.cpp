@@ -1,14 +1,24 @@
 #include "ScriptClasses.h"
 
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/Color.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/SoftObjectRef.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 
@@ -38,14 +48,23 @@ constexpr uint32 FlagBits(FieldFlags flag) noexcept {
     return static_cast<uint32>(flag);
 }
 
-// 준비한 쓰기다(PreparedExternalStore 안 — commit이 저장소와 교환한다).
+// prepared 고정 저장소 안에 두는 Scalar slot 수다(4 slot — vec4·quat·Color까지, Transform은 host
+// 블록 — 12절 EI2f8a).
+constexpr usize InlineSlots = 4;
+
+// Soft 필드의 Scalar slot 수다([있음, AssetLo, AssetHi] — 12절 EI2f3).
+constexpr uint8 SoftSlots = 3;
+
+// 준비한 쓰기다(PreparedExternalStore 안 — commit이 저장소와 교환한다). count개 Scalar slot은
+// InlineSlots 이하면 values, 넘으면 owned(host 블록)다. Buf는 owned가 VM 버퍼다. Ref는 values[0].
 struct PreparedSlot {
     uint64 handle = 0; // VM Ref 값(commit의 instance 번호 확인)
     uint32 instance = 0;
     uint32 at = 0;
     uint8 bank = 0;
-    uint64 value = 0;
-    sparks::VmBuffer* buffer = nullptr;
+    uint8 count = 1;
+    void* owned = nullptr;
+    uint64 values[InlineSlots] = {};
 };
 
 static_assert(sizeof(PreparedSlot) <= PreparedExternalStoreBytes,
@@ -59,6 +78,34 @@ PreparedSlot ReadPrepared(const PreparedExternalStore& prepared) noexcept {
 
 void WritePrepared(PreparedExternalStore& prepared, const PreparedSlot& slot) noexcept {
     platform::MemoryCopy(prepared.bytes, &slot, sizeof(slot));
+}
+
+// CLAS 필드 타입 표기의 수학 미러다(12절 EI2f8a — 엔진 필드는 double 판, Color만 LinearColor).
+// 수학 타입이 아니면 null이다.
+const script_math::MathMirror* MathFieldMirror(StringView type) noexcept {
+    struct Entry {
+        StringView name;
+        TypeId type;
+    };
+    const Entry Types[] = {{"vec2", TypeIdOf<Vec2d>()},
+                           {"vec3", TypeIdOf<Vec3d>()},
+                           {"vec4", TypeIdOf<Vec4d>()},
+                           {"quat", TypeIdOf<Quatd>()},
+                           {"Rotator", TypeIdOf<Rotator<double>>()},
+                           {"Color", TypeIdOf<LinearColor>()},
+                           {"Transform", TypeIdOf<Transform>()}};
+    for (const Entry& entry : Types) {
+        if (entry.name == type) {
+            return script_math::FindMathMirror(entry.type);
+        }
+    }
+
+    return nullptr;
+}
+
+// CLAS 필드 타입 표기가 `Soft<…>?`(SL 3.6 정규형 — 12절 EI2f8a)인지다.
+bool IsSoftFieldType(StringView type) noexcept {
+    return type.StartsWith("Soft<") && type.EndsWith(">?");
 }
 
 // CLAS 필드 타입 표기의 Scalar 값 종류다(SR-D6 — `int`·`float`는 64비트). 대응하지 않으면 Opaque.
@@ -176,7 +223,12 @@ struct ScriptClassOps {
         const usize size = field.location.bank == ScalarBank ? storage.scalars.Size()
                            : field.location.bank == RefBank  ? storage.refs.Size()
                                                              : storage.buffers.Size();
-        return usize(field.location.at) < size;
+        return usize(field.location.at) + field.location.slots <= size;
+    }
+
+    // 준비의 Scalar slot 자리다(인라인 또는 host 블록).
+    static uint64* PreparedValues(PreparedSlot& slot) noexcept {
+        return slot.count > InlineSlots ? static_cast<uint64*>(slot.owned) : slot.values;
     }
 
     // ---- 값 변환(SR-D6) ----
@@ -236,6 +288,13 @@ struct ScriptClassOps {
             out =
                 WeakObjectRef<Object>(field.owner->runtime->host_.FromVm(storage.Value().refs[at]));
             return Result<void>::Success();
+        } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+            // [있음, AssetLo, AssetHi] → 에셋만 담은 참조(경로 없음 — 12절 EI2f8a).
+            const uint64* slots = storage.Value().scalars.Data() + at;
+            out.asset =
+                slots[0] != 0 ? AssetId{ScriptHost::AssetOfSlots(slots[1], slots[2])} : AssetId{};
+            out.objectPath.Clear();
+            return Result<void>::Success();
         } else {
             FromScalar(storage.Value().scalars[at], out);
             return Result<void>::Success();
@@ -286,16 +345,32 @@ struct ScriptClassOps {
                 return Result<void>::Failure(ErrorCode::CapacityExceeded);
             }
 
-            slot.buffer = made.Value();
+            slot.owned = made.Value();
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
             auto encoded = runtime.host_.ToVm(value.Handle());
             if (!encoded) {
                 return Result<void>::Failure(encoded.Error());
             }
 
-            slot.value = encoded.Value();
+            slot.values[0] = encoded.Value();
+        } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+            // 에셋 안 하위 객체 경로는 Sparks `Soft<T>`로 나타낼 수 없다(에셋 단위 — EI2f3). 경로를
+            // 조용히 버리지 않고 거부한다.
+            if (value.objectPath.ByteCount() != 0) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script Soft field {Field} of {Class} has an object "
+                           "path ('{Path}'); Sparks Soft values name whole assets",
+                           field.name, field.owner->name.View(), value.objectPath.View());
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            slot.count = SoftSlots;
+            if (!value.asset.IsNull()) {
+                slot.values[0] = 1;
+                ScriptHost::AssetSlots(value.asset.value, slot.values[1], slot.values[2]);
+            }
         } else {
-            slot.value = ToScalar(value);
+            slot.values[0] = ToScalar(value);
         }
 
         WritePrepared(prepared, slot);
@@ -313,14 +388,19 @@ struct ScriptClassOps {
         const sparks::VmInstanceStorage storage = session.InstanceStorage(slot.instance);
         if (slot.bank == BufBank) {
             sparks::VmBuffer* previous = storage.buffers[slot.at];
-            storage.buffers[slot.at] = slot.buffer;
-            slot.buffer = previous;
+            storage.buffers[slot.at] = static_cast<sparks::VmBuffer*>(slot.owned);
+            slot.owned = previous;
+        } else if (slot.bank == ScalarBank) {
+            uint64* values = PreparedValues(slot);
+            for (usize index = 0; index < slot.count; ++index) {
+                const uint64 previous = storage.scalars[slot.at + index];
+                storage.scalars[slot.at + index] = values[index];
+                values[index] = previous;
+            }
         } else {
-            uint64& target =
-                slot.bank == ScalarBank ? storage.scalars[slot.at] : storage.refs[slot.at];
-            const uint64 previous = target;
-            target = slot.value;
-            slot.value = previous;
+            const uint64 previous = storage.refs[slot.at];
+            storage.refs[slot.at] = slot.values[0];
+            slot.values[0] = previous;
         }
 
         WritePrepared(prepared, slot);
@@ -330,10 +410,184 @@ struct ScriptClassOps {
                         PreparedExternalStore& prepared) noexcept {
         const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
         PreparedSlot slot = ReadPrepared(prepared);
-        if (slot.buffer != nullptr) {
-            field.owner->runtime->session_.Execution().Release(slot.buffer);
-            slot.buffer = nullptr;
-            WritePrepared(prepared, slot);
+        if (slot.owned == nullptr) {
+            return; // 인라인 준비는 거둘 것이 없다
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        if (slot.bank == BufBank) {
+            runtime.session_.Execution().Release(static_cast<sparks::VmBuffer*>(slot.owned));
+        } else {
+            static_cast<void>(runtime.allocator_->Deallocate(slot.owned));
+        }
+
+        slot.owned = nullptr;
+        WritePrepared(prepared, slot);
+    }
+
+    // ---- 수학 미러 필드(12절 EI2f8a) ----
+
+    static Result<void> LoadMath(const RuntimeExternalFieldOps& self,
+                                 const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // VM 성분은 유한한 f64다. Color는 float로 줄이며 범위 밖이면 원인(성분)을
+        // ValuesFromSlots가, 필드를 여기서 남긴다.
+        double values[script_math::MaxMathSlots] = {};
+        if (!script_math::ValuesFromSlots(
+                *field.mirror, storage.Value().scalars.Data() + field.location.at, values)) {
+            Log::Error(LogScriptClass,
+                       "Script field {Field} of {Class} holds a value its engine field cannot "
+                       "store",
+                       field.name, field.owner->name.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        field.mirror->toBox(values, box);
+        return Result<void>::Success();
+    }
+
+    static Result<void> PrepareMath(const RuntimeExternalFieldOps& self,
+                                    const ExternalFieldTarget& target, void* box,
+                                    PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = runtime.host_.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = ScalarBank;
+        slot.count = field.mirror->slots;
+        if (slot.count > InlineSlots) {
+            auto block = runtime.allocator_->Allocate(slot.count * sizeof(uint64), alignof(uint64));
+            if (!block) {
+                return Result<void>::Failure(block.Error());
+            }
+
+            slot.owned = block.Value();
+        }
+
+        // 엔진 값의 NaN·무한은 VM에 넣지 않는다(SparksVm V8 — 원인 성분은 SlotsFromValues가
+        // 남긴다).
+        double values[script_math::MaxMathSlots] = {};
+        field.mirror->fromBox(box, values);
+        if (!script_math::SlotsFromValues(*field.mirror, values, PreparedValues(slot))) {
+            if (slot.owned != nullptr) {
+                static_cast<void>(runtime.allocator_->Deallocate(slot.owned));
+            }
+
+            Log::Error(LogScriptClass,
+                       "Engine write to script field {Field} of {Class} was rejected: the value "
+                       "is not finite",
+                       field.name, field.owner->name.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        WritePrepared(prepared, slot);
+        return Result<void>::Success();
+    }
+
+    template <class T>
+    static RuntimeExternalFieldOps MathOpsOf() noexcept {
+        RuntimeExternalFieldOps ops = MakeExternalFieldOps<T, ValueKind::Struct>();
+        ops.load = &LoadMath;
+        ops.prepareStore = &PrepareMath;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
+    static RuntimeExternalFieldOps MathOpsFor(TypeId type) noexcept {
+        if (type == TypeIdOf<Vec2d>()) {
+            return MathOpsOf<Vec2d>();
+        }
+
+        if (type == TypeIdOf<Vec3d>()) {
+            return MathOpsOf<Vec3d>();
+        }
+
+        if (type == TypeIdOf<Vec4d>()) {
+            return MathOpsOf<Vec4d>();
+        }
+
+        if (type == TypeIdOf<Quatd>()) {
+            return MathOpsOf<Quatd>();
+        }
+
+        if (type == TypeIdOf<Rotator<double>>()) {
+            return MathOpsOf<Rotator<double>>();
+        }
+
+        if (type == TypeIdOf<LinearColor>()) {
+            return MathOpsOf<LinearColor>();
+        }
+
+        if (type == TypeIdOf<Transform>()) {
+            return MathOpsOf<Transform>();
+        }
+
+        // MathFieldMirror가 고른 형식만 온다 — 표가 늘었는데 여기를 빠뜨리면 다른 상자 형식이 된다.
+        platform::Fatal("Script math field type has no external field ops");
+    }
+
+    // VM이 바꾼 필드를 엔진 필드가 담을 수 있는지 미리 본다(WarnUnstorableScriptField).
+    static void WarnUnstorable(ScriptRuntime& runtime, uint64 handle,
+                               const ScriptClassRecord& record, const Guid& id) noexcept {
+        const ScriptFieldRecord* found = nullptr;
+        for (const ScriptClassRecord* at = &record; at != nullptr && found == nullptr;
+             at = at->base) {
+            for (const UniquePtr<ScriptFieldRecord>& field : at->scriptFields) {
+                if (field->id == id) {
+                    found = field.Get();
+                }
+            }
+        }
+
+        // 줄이는(narrow) 수학 필드만 담지 못할 수 있다(VM 값은 늘 유한하다).
+        if (found == nullptr || found->mirror == nullptr || !found->mirror->narrow) {
+            return;
+        }
+
+        // 같은 VM 진입 안에서 회수된 instance는 건너뛴다(Flush의 다른 처리와 같다).
+        const uint32 instance = runtime.session_.Find(handle);
+        if (instance == sparks::NoBytecodeIndex) {
+            return;
+        }
+
+        const sparks::VmInstanceStorage storage = runtime.session_.InstanceStorage(instance);
+        if (usize(found->location.at) + found->mirror->slots > storage.scalars.Size()) {
+            return;
+        }
+
+        // 미리 경고는 아직 실패가 아니라 로그 없는 판정으로 본다(load 실패의 원인 로그는 그때).
+        if (!script_math::SlotsFitEngine(*found->mirror,
+                                         storage.scalars.Data() + found->location.at)) {
+            Log::Warning(LogScriptClass,
+                         "Script field {Field} of {Class} was set to a value its engine field "
+                         "cannot store; saving or reading it from the engine will fail",
+                         found->name, found->owner->name.View());
         }
     }
 
@@ -347,8 +601,12 @@ struct ScriptClassOps {
         return ops;
     }
 
-    static RuntimeExternalFieldOps OpsFor(ValueKind kind) noexcept {
-        switch (kind) {
+    static RuntimeExternalFieldOps OpsFor(const ScriptFieldRecord& field) noexcept {
+        if (field.mirror != nullptr) {
+            return MathOpsFor(field.mirror->type);
+        }
+
+        switch (field.kind) {
         case ValueKind::Bool:
             return OpsOf<bool, ValueKind::Bool>();
         case ValueKind::Int8:
@@ -373,6 +631,8 @@ struct ScriptClassOps {
             return OpsOf<double, ValueKind::Float64>();
         case ValueKind::Utf8String:
             return OpsOf<String, ValueKind::Utf8String>();
+        case ValueKind::SoftObjectReference:
+            return OpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
         default:
             return OpsOf<WeakObjectRef<Object>, ValueKind::WeakObjectReference>();
         }
@@ -512,13 +772,14 @@ struct ScriptClassOps {
             static_cast<void>(record.fields.TryPushBack(inherited));
         }
 
-        // 상속한 객체 밖 필드(Sparks 기반)는 등록이 채운 dispatcher 칸 없이 fieldId·external만
-        // 싣는다(객체 밖 필드는 객체 안 칸이 비어야 한다 — 등록이 다시 채운다).
+        // 상속한 객체 밖 필드(Sparks 기반)는 등록이 채운 dispatcher 칸 없이 fieldId·external·값
+        // native 형식만 싣는다(객체 밖 필드는 객체 안 칸이 비어야 한다 — 등록이 다시 채운다).
         for (const RuntimeFieldOps& inherited : baseOps.fields) {
             if (inherited.external != nullptr) {
                 RuntimeFieldOps external;
                 external.fieldId = inherited.fieldId;
                 external.external = inherited.external;
+                external.valueNativeType = inherited.valueNativeType;
                 static_cast<void>(record.fieldOps.TryPushBack(external));
             } else {
                 static_cast<void>(record.fieldOps.TryPushBack(inherited));
@@ -572,11 +833,36 @@ struct ScriptClassOps {
                 }
 
                 value = ValueType{ValueKind::WeakObjectReference, target};
+            } else if (const script_math::MathMirror* mirror = MathFieldMirror(type);
+                       mirror != nullptr && field.bank == ScalarBank &&
+                       field.slots == mirror->slots) {
+                // 수학 미러 필드는 double 판 엔진 struct다(12절 EI2f8a).
+                value = ValueType{ValueKind::Struct, mirror->type};
+            } else if (field.bank == ScalarBank && field.slots == SoftSlots &&
+                       IsSoftFieldType(type)) {
+                // Soft 필드는 대상 TypeId의 소프트 참조다(12절 EI2f8a — 객체 필드와 같은 대상
+                // 규칙).
+                const TypeId target = GuidOf(field.targetId);
+                if (target == TypeId{}) {
+                    return refuse(ErrorCode::InvalidArgument,
+                                  "a Soft field has no target TypeId (the manifest entry is "
+                                  "still pending)");
+                }
+
+                if (target != record.id && !runtime.host_.IsScriptClass(target) &&
+                    !types.Acquire(target)) {
+                    return refuse(ErrorCode::NotFound,
+                                  "a Soft field's target type is not registered");
+                }
+
+                value = ValueType{ValueKind::SoftObjectReference, target};
             }
 
             if (value.kind == ValueKind::Opaque) {
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (EI2f)");
+                              "a field type has no engine value mapping yet (Optional: EI2f8a2, "
+                              "enum: EI2f8b, struct: EI2f8c, containers: EI2f8d, Name and "
+                              "non-optional Soft: EI5)");
             }
 
             auto fieldMade = UniquePtr<ScriptFieldRecord>::TryMake(*runtime.allocator_);
@@ -588,11 +874,14 @@ struct ScriptClassOps {
             script.owner = &record;
             script.id = GuidOf(field.id);
             script.kind = value.kind;
+            script.name = bytecode.String(field.name);
+            script.mirror =
+                value.kind == ValueKind::Struct ? script_math::FindMathMirror(value.type) : nullptr;
             if (!runtime.session_.FieldLocation(linked, classIndex, at, script.location)) {
                 return refuse(ErrorCode::InvalidArgument, "a field has no storage location");
             }
 
-            script.ops = OpsFor(value.kind);
+            script.ops = OpsFor(script);
             script.ops.context = &script;
             // FieldFlags(10절): 모두 Notify, `@edit`·`@save`가 없으면 Transient, `@save`는
             // SaveGame, `let`은 ReadOnly.
@@ -614,6 +903,10 @@ struct ScriptClassOps {
             RuntimeFieldOps ops;
             ops.fieldId = script.id;
             ops.external = &script.ops;
+            // enum·struct 대상은 등록이 값 native 형식을 대조한다(수학 미러 상자 — 12절 EI2f8a).
+            if (value.kind == ValueKind::Struct) {
+                ops.valueNativeType = script.ops.slot->value->nativeType;
+            }
             static_cast<void>(record.fields.TryPushBack(schema));
             static_cast<void>(record.fieldOps.TryPushBack(ops));
             static_cast<void>(record.scriptFields.TryPushBack(Move(fieldMade.Value())));
@@ -695,6 +988,11 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 };
+
+void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
+                               const ScriptClassRecord& record, const Guid& field) noexcept {
+    ScriptClassOps::WarnUnstorable(runtime, handle, record, field);
+}
 
 } // namespace detail
 

@@ -17,9 +17,11 @@
     },
     {
       "kind": "field",
-      "name": "rocks::world_fixture::SaveActor::label",
+      "name": "rocks::world_fixture::SaveActor::caption",
       "id": "9ac5757e31774595b3d81cc8575c7739",
-      "aliases": [],
+      "aliases": [
+        "rocks::world_fixture::SaveActor::label"
+      ],
       "retired": false
     },
     {
@@ -128,6 +130,34 @@
       "retired": false
     },
     {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::TunableActor::logic",
+      "id": "3e653827219845dcb11bc80f857c6cb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerActor",
+      "id": "b0923e12cc3a427099df5771ac4229ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerComponent",
+      "id": "bdd75a6793cf4c2eaf30f9e39bcf870d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorMarkerScene",
+      "id": "4a7fd5b970114e2b9138abd4152bc10d",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::world_fixture::NeedyActor",
       "id": "c58942cf148f4a5885a90f153833c055",
@@ -201,6 +231,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SubobjectUniqueComponent",
       "id": "1134c93b83aa40a9a0c2328a1f29902b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TunableActor",
+      "id": "44f7a0e2df654b1988addf0f85d0bca5",
       "aliases": [],
       "retired": false
     }
