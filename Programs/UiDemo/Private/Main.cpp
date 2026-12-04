@@ -32,7 +32,9 @@
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <UiRemoteImage/RemoteImagePresenter.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
@@ -446,6 +448,29 @@ int Run(launch::ApplicationContext& context) noexcept {
             return 7;
         }
 
+        // 알림 장면(41.2절 — Editor Parts 탭 위 Info·Pending·Details 알림)을 찍는다.
+        auto notificationLayer = gallery.MakeNotificationList();
+        if (!notificationLayer) {
+            Log::Error(LogUiDemo, "The snapshot notification list could not be made: {Error}",
+                       ErrorCodeName(notificationLayer.Error()));
+            return 7;
+        }
+
+        gallery::NotificationsSample* notes = gallery.EditorParts().notifications.Get();
+        if (auto captured = gallery::CaptureNotifications(
+                allocator, renderer, area.Value(), icons, gallery::GalleryWindow::EditorPartsTab,
+                notificationLayer.Value(), Delegate<void()>::CreateLambda([notes]() noexcept {
+                    if (notes) {
+                        notes->ShowSnapshotSet();
+                    }
+                }),
+                GalleryWidth, snapshotHeight);
+            !captured) {
+            Log::Error(LogUiDemo, "The notification snapshot failed: {Error}",
+                       ErrorCodeName(captured.Error()));
+            return 7;
+        }
+
         // 프로젝트 설정 창(독립 창 — 16.11절)도 찍는다(Gallery-Project Settings.ppm).
         auto settings = gallery.CreateProjectSettings();
         if (!settings) {
@@ -596,12 +621,31 @@ int Run(launch::ApplicationContext& context) noexcept {
 
                 return Result<SharedPtr<Element>>::Success(bar.Value());
             }));
-        auto primary = windows.Add(Move(window.Value()), mainArea, GalleryTitle);
+        // 창 내용은 독 영역 위에 알림 목록을 겹친다(Docs/Design/UiToolkit 41.2절 — 창 Application에
+        // 단다).
+        auto notifications = gallery.MakeNotificationList();
+        auto windowContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        Result<void> stacked = !notifications   ? Result<void>::Failure(notifications.Error())
+                               : !windowContent ? Result<void>::Failure(windowContent.Error())
+                                                : windowContent.Value()->TryAddSlot(mainArea, 0);
+        if (stacked) {
+            stacked = windowContent.Value()->TryAddSlot(notifications.Value(), 1);
+        }
+
+        if (!stacked) {
+            Log::Error(LogUiDemo, "The gallery notification layer could not be made: {Error}",
+                       ErrorCodeName(stacked.Error()));
+            return 9;
+        }
+
+        auto primary = windows.Add(Move(window.Value()), windowContent.Value(), GalleryTitle);
         if (!primary) {
             Log::Error(LogUiDemo, "The gallery window could not be created: {Error}",
                        ErrorCodeName(primary.Error()));
             return 9;
         }
+
+        primary.Value()->App().SetNotificationList(notifications.Value());
 
         // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(Docs/Design/UiToolkit 33.6절). 집합보다 먼저
         // 부서진다(선언 순서).

@@ -106,7 +106,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 |---|---|---|
 | `SToolTip` | 모든 tooltip | **있음** `ToolTip`·`ToolTipStyle`, 공용 `SetTextToolTip`(`UF/Popups/TextToolTip.h`), 대화형 tooltip |
 | `IDocumentation`·`SDocumentationToolTip` | Ctrl+Alt 긴 tooltip, 문서 링크 | **없음**(Strata 문서 연결 때) |
-| `SNotificationList`·`FSlateNotificationManager` | toast(진행·성공·실패, 버튼, 링크) | **없음**(4절 G5) |
+| `SNotificationList`·`FSlateNotificationManager` | toast(진행·성공·실패, 버튼, 링크) | **있음**(`UF/Notifications/NotificationList`·`NotificationItem` — 41.2절. 창 안 층이고 창 호스트 자동 배치는 Strata 셸 때, 4절 G5) |
 | `SProgressBar`·`SThrobber`·`SCircularThrobber` | 진행·로딩 | **있음** `ProgressBar`(marquee)·`ActivityIndicator` |
 | `SSpinningImage` | 회전 아이콘 | **없음**. render transform으로 만든다(낮음) |
 
@@ -178,7 +178,7 @@ UI 몫은 `PropertyGrid`(35장 — UW4d3·PGM)가 채웠다. 남은 것은 리�
 | 탭 배치 | `FLayout` 빌더, 저장, drawer, 확장 | JSON5 저장·복원, 생성기·그룹 | 배치 선언 빌더, sidebar, 탭 메뉴·아이콘(G7) |
 | 창·modal | `SWindow`·`AddModalWindow`·대화상자 | 호스트 + `PlatformWindow`, 떠 있는 탭 창 | UI 쪽 modal stack, 대화상자 부품(G6) |
 | 드래그·드롭 | `FDragDropOperation` | 29장 틀·장식·OS 파일 | drop 칸 상태(DT1–DT3) |
-| 알림 관리자 | `FSlateNotificationManager` | 없다 | 관리자·toast(G5) |
+| 알림 관리자 | `FSlateNotificationManager` | `NotificationList`(창마다 — Application에 단다)·`NotificationItem` — 41.2절 | 창 호스트 자동 배치·진행 알림(`StartProgressNotification`)·`QueueNotification`(G5) |
 | 속성 handle·사용자 정의 | `IPropertyHandle`·`IDetailCustomization` | `PropertyGridSource`(앱이 짓는 원본) | FieldHandle·등록(G2 — CU1 뒤) |
 | Transaction·Undo | `FScopedTransaction` | NodeGraph `GraphChange`만 | Object Transaction(G3) |
 | 숫자 형식 | `TNumericUnitTypeInterface`·수식 | `NumericFormat`·`NumericUnit*`·`NumericExpression` | 단위 숨김 표지(G1) |
@@ -210,7 +210,7 @@ Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1
 | G2 | 리플렉션 → PropertyGrid 원본(FieldHandle, 형식별 값 칸 자동 선택, 사용자 정의 등록, 여러 객체) | CU1(진행 중) → FieldHandle(스펙 6절) |
 | G3 | Object Transaction·Undo(drag 한 번에 Undo 하나) | Strata 편집 단계 |
 | G4 | 필터 식·필터 칩·검색 콤보는 해소(UW4u-a1 — 41장). 남은 것: 저장된 검색·사용자 정의 텍스트 필터(UE `SFilterSearchBox` 저장·`FCustomTextFilter`), 추가 단추의 켜짐 배지(UE `Icons.BadgeModified`), Content Browser 견본의 칩 막대 | Strata 콘텐츠 브라우저 단계 |
-| G5 | 알림 관리자·toast | UW4u |
+| G5 | 알림 목록·알림 상자는 해소(UW4u-a2 — 41장). 남은 것: 창 호스트(UiWindowSet)가 창마다 목록을 자동으로 두기, 진행 알림(UE `StartProgressNotification`), 다른 스레드의 `QueueNotification` | Strata 셸 단계 |
 | G6 | modal stack·대화상자 부품(`SCustomDialog`·`SMessageDialog`·`SCheckBoxList`) | UW4u |
 | G7 | 탭 아이콘·탭 오른쪽 클릭 메뉴·sidebar drawer·배치 선언 빌더·Window 메뉴 자동 생성 | Strata 셸 단계 |
 | G8 | 명령 아이콘·동작 형식 필드, 공용 명령 세트(`FGenericCommands`) | Strata 셸 단계(`MenuRegistry`와 함께) |

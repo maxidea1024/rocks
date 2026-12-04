@@ -445,6 +445,17 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
         }
     }
 
+    // UW4u-a2 행(41.2절): 알림.
+    if (build.Ok()) {
+        auto notifications =
+            UniquePtr<NotificationsSample>::TryMake(allocator, context, textShaper);
+        auto made = notifications ? notifications.Value()->Build(*page.grid)
+                                  : Result<void>::Failure(notifications.Error());
+        if (build.Take(made, "notifications")) {
+            page.notifications = Move(notifications.Value());
+        }
+    }
+
     // UW4d3 행(35.7절): 디테일 패널.
     if (build.Ok()) {
         auto details = BuildDetailsPanel(context, page, textShaper, platform);

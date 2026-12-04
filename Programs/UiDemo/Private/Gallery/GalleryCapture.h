@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <UiRender/VectorImageAtlas.h>
 
 // 갤러리 탭 캡처다(Docs/Design/UiToolkit 16.8절 `--snapshot`). tabs의 탭을 하나씩 앞에 띄워 그리고
@@ -11,5 +12,14 @@ namespace rocks::ui::gallery {
 Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
                             const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
                             Span<const StringView> tabs, uint32 width, uint32 height) noexcept;
+
+// 알림 장면을 찍는다(Docs/Design/UiToolkit 41.2절 — Saved/UiDemo/Gallery-Notifications.ppm). tab을
+// 앞에 띄우고 창처럼 notifications를 맨 위에 둔 뒤 show(견본 알림 띄우기)를 부르고, 나타남이 끝날
+// 때까지(NotificationCaptureSeconds) 수동 시계로 프레임을 돌려 그린다.
+inline constexpr double NotificationCaptureSeconds = 0.8;
+Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
+                                  const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
+                                  StringView tab, const SharedPtr<NotificationList>& notifications,
+                                  Delegate<void()>&& show, uint32 width, uint32 height) noexcept;
 
 } // namespace rocks::ui::gallery

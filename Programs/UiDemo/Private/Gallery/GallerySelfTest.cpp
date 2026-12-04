@@ -52,6 +52,7 @@
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
@@ -65,6 +66,7 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -211,7 +213,8 @@ enum Failure : int {
     ListsFailed = 287,
     GameUiFailed = 288,
     GameUiMoreFailed = 289,
-    FilteringFailed = 290
+    FilteringFailed = 290,
+    NotificationsFailed = 291
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -2417,6 +2420,110 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
     return 0;
 }
 
+// 알림(41.2절 — 291): 띄우기 단추가 창 목록에 알림을 더하고, Info는 지속 뒤 사라지며, Pending의
+// 안 단추(Complete·Fail·Retry·Dismiss)가 상태를 바꾸고, Details의 하이퍼링크·체크 상자가 알리며,
+// Manual은 Dismiss 전까지 남는다.
+bool VerifyNotifications(Application& app, DockManager& area, EditorPartsPage& page,
+                         ManualClock& clock, const Geometry& viewport) noexcept {
+    constexpr double NotificationStepSeconds = 0.05;
+    NotificationsSample* sample = page.notifications.Get();
+    NotificationList* list = app.GetNotificationList();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Notifications {Step} check failed", step);
+        return false;
+    };
+    const auto run = [&](double seconds) noexcept {
+        for (double done = 0; done < seconds - 1e-9; done += NotificationStepSeconds) {
+            clock.Advance(NotificationStepSeconds);
+            app.BeginFrame();
+            if (!app.UpdatePaintCache(viewport, 1)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto press = [&](Element* element) noexcept {
+        const auto at = element ? Center(element) : Optional<Vec2>{};
+        return at && Click(app, *at) && run(NotificationStepSeconds);
+    };
+    const auto show = [&](Button* button) noexcept {
+        return button && Reveal(app, *button, viewport) && press(button);
+    };
+    if (!sample || !list || !area.ActivateTab(GalleryWindow::EditorPartsTab) || !run(0.1)) {
+        return fail("tab");
+    }
+
+    // Info: 나타나고(0.5) 지속(1) 뒤 사라진다(2) — 목록에서 빠진다.
+    if (!show(sample->InfoButton()) || list->Count() != 1 || sample->Status() != "Info shown" ||
+        !run(4.0) || list->Count() != 0) {
+        return fail("info");
+    }
+
+    // Pending: Complete는 Success 뒤 사라진다.
+    if (!show(sample->PendingButton()) || !sample->PendingItem() || !run(0.6) ||
+        sample->PendingItem()->GetCompletionState() != NotificationCompletionState::Pending ||
+        !press(sample->PendingItem()->ButtonAt(0)) || sample->Status() != "Completed" ||
+        sample->PendingItem()->GetCompletionState() != NotificationCompletionState::Success ||
+        !run(4.0) || list->Count() != 0) {
+        return fail("pending complete");
+    }
+
+    // Pending: Fail → Retry(다시 Pending) → Fail → Dismiss.
+    if (!show(sample->PendingButton()) || !run(0.6)) {
+        return fail("pending again");
+    }
+
+    NotificationItem* pending = sample->PendingItem();
+    if (!pending || !press(pending->ButtonAt(1)) ||
+        pending->GetCompletionState() != NotificationCompletionState::Fail || !run(0.1) ||
+        pending->ButtonAt(2)->GetVisibility() != Visibility::Visible ||
+        !press(pending->ButtonAt(2)) ||
+        pending->GetCompletionState() != NotificationCompletionState::Pending || !run(0.1) ||
+        !press(pending->ButtonAt(1)) || !run(0.1) || !press(pending->ButtonAt(3)) ||
+        sample->Status() != "Dismissed" || !run(2.5) || list->Count() != 0) {
+        return fail("pending retry");
+    }
+
+    // Pending 둘: 첫 알림의 Fail은 첫 알림만 바꾼다(알림마다 자기 대상).
+    if (!show(sample->PendingButton()) || !show(sample->PendingButton()) || list->Count() != 2 ||
+        !run(0.6)) {
+        return fail("two pending");
+    }
+
+    NotificationItem* first = list->Item(0);
+    NotificationItem* second = list->Item(1);
+    if (!first || !second || !press(first->ButtonAt(1)) ||
+        first->GetCompletionState() != NotificationCompletionState::Fail ||
+        second->GetCompletionState() != NotificationCompletionState::Pending || !run(0.1) ||
+        !press(first->ButtonAt(3)) || !press(second->ButtonAt(0)) ||
+        second->GetCompletionState() != NotificationCompletionState::Success || !run(4.0) ||
+        list->Count() != 0) {
+        return fail("two pending actions");
+    }
+
+    // Details: 하이퍼링크·체크 상자가 알린다.
+    if (!show(sample->DetailsButton()) || list->Count() != 1 || !run(0.6)) {
+        return fail("details");
+    }
+
+    NotificationItem* details = list->Item(0);
+    if (!details || !press(details->HyperlinkElement()) || sample->Status() != "Show Log clicked" ||
+        !press(details->CheckBoxElement()) || sample->Status() != "Don't show again: on" ||
+        !run(4.0) || list->Count() != 0) {
+        return fail("details actions");
+    }
+
+    // Manual: 사라지지 않다가 Dismiss로 사라진다.
+    if (!show(sample->ManualButton()) || !run(3.0) || list->Count() != 1 || !sample->ManualItem() ||
+        !press(sample->ManualItem()->ButtonAt(0)) || sample->Status() != "Manual dismissed" ||
+        !run(2.5) || list->Count() != 0) {
+        return fail("manual");
+    }
+
+    return true;
+}
+
 // 거르기(41.1절 — 290): 검색 상자에 친 식이 견본 자산을 거르고(이름 포함·OR·키 비교·수 비교), 필터
 // 막대 칩은 형식 OR·크기 AND로 더 거르며, 틀린 식은 상자 오류 표시와 빈 목록이고, 검색 콤보는 친
 // 글자로 거른 항목을 Enter로 원본 번호로 고른다.
@@ -3697,7 +3804,14 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return LayoutFailed;
     }
 
+    // 창처럼 알림 목록을 맨 위에 둔다(41.2절).
+    auto notifications = gallery.MakeNotificationList();
+    if (!notifications || !host.Value()->TryAddSlot(notifications.Value(), 1)) {
+        return LayoutFailed;
+    }
+
     app.SetRoot(host.Value());
+    app.SetNotificationList(notifications.Value());
     if (!app.SetCommands({}, gallery.Commands())) {
         return LayoutFailed;
     }
@@ -3994,6 +4108,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyFiltering(app, *area, gallery.EditorParts(), viewport)) {
         Log::Error(LogGallerySelfTest, "Filtering search, chips or searchable combo failed");
         return FilteringFailed;
+    }
+
+    if (!VerifyNotifications(app, *area, gallery.EditorParts(), clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "Notifications show, buttons, links or expiry failed");
+        return NotificationsFailed;
     }
 
     if (!area->ActivateTab(GalleryWindow::WidgetsTab) || !app.UpdatePaintCache(viewport, 1)) {

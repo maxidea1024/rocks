@@ -13,9 +13,11 @@
 #include "WebImages/WebImagesPage.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <UiRemoteImage/RemoteImagePresenter.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 
@@ -80,6 +82,18 @@ Result<void> GalleryWindow::ShareDockShaper(DockManager& area) noexcept {
 
     area.SetTextShaper(dockShaper_);
     return Result<void>::Success();
+}
+
+Result<SharedPtr<NotificationList>> GalleryWindow::MakeNotificationList() noexcept {
+    auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
+    if (!shaper) {
+        return Result<SharedPtr<NotificationList>>::Failure(shaper.Error());
+    }
+
+    return SharedPtr<NotificationList>::TryMake(
+        allocator_, allocator_, shaper.Value(),
+        Platform{.readClipboardText = &platform::ReadClipboardText,
+                 .writeClipboardText = &platform::WriteClipboardText});
 }
 
 Result<SharedPtr<DockManager>> GalleryWindow::CreateProjectSettings() noexcept {
