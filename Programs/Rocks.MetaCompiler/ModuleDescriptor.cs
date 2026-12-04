@@ -33,7 +33,81 @@ internal static class ModuleDescriptor
     // 파생 모듈이 import interface의 slot 배열과 구현 override 규칙(RMC3311·RMC3312)을 다시 본다.
     // 15: interface 항목 flag ScriptType(실효 Sparks 노출 — 상속 포함, Docs/Design/InterfaceReflection.ko.md 10절). 파생 모듈이 import interface를
     // schema `base`·`interfaces`에 쓰고 노출 함수(ScriptCallable)를 읽는다.
-    private const int DescriptorSchema = 15;
+    // 16: 필드 editor(편집 메타데이터 지정자 — 노출·편집 위치·도움말·플래그·숫자 범위·단위·배열 제목·표시 순서, Docs/Design/EditorMetadata 1.5절
+    // EM-D11). 파생 모듈이 상속 필드의 편집 블록을 같은 값으로 내고(등록이 깊게 대조한다) DisplayAfter·범주 검사가 기반 필드를 본다.
+    private const int DescriptorSchema = 16;
+
+    private static readonly string[] FieldEditorKeys =
+        ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter"];
+
+    // 필드 편집 지정자를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
+    private static void WriteFieldEditor(Utf8JsonWriter json, FieldEditorSpec editor)
+    {
+        json.WriteStartObject("editor");
+        json.WriteString("exposure", editor.Exposure);
+        json.WriteString("scope", editor.Scope);
+        json.WriteString("help", editor.Help);
+        json.WriteStartArray("flags");
+        foreach (string flag in editor.Flags)
+        {
+            json.WriteStringValue(flag);
+        }
+
+        json.WriteEndArray();
+        json.WriteString("min", editor.Min);
+        json.WriteString("max", editor.Max);
+        json.WriteString("sliderMin", editor.SliderMin);
+        json.WriteString("sliderMax", editor.SliderMax);
+        json.WriteString("step", editor.Step);
+        json.WriteString("sliderExponent", editor.SliderExponent);
+        json.WriteString("units", editor.Units);
+        json.WriteString("elementTitle", editor.ElementTitle);
+        json.WriteString("displayAfter", editor.DisplayAfter);
+        json.WriteEndObject();
+    }
+
+    // 필드 편집 지정자를 읽는다. 값 모양은 원본 선언 규칙과 같다(형식별 규칙은 원본 모듈의 SchemaValidator가 이미 봤다).
+    private static FieldEditorSpec ReadFieldEditor(JsonElement field, Func<string, MetadataException> invalid)
+    {
+        JsonElement element = field.GetProperty("editor");
+        RequireKeys(element, FieldEditorKeys, invalid);
+        string Text(string key) => element.GetProperty(key).GetString() ?? throw invalid("editor." + key);
+        string Number(string key)
+        {
+            string token = Text(key);
+            return token.Length == 0 || EditorSpecifiers.IsNumberToken(token) ? token : throw invalid("editor." + key);
+        }
+
+        List<string> flags = [];
+        foreach (JsonElement flag in element.GetProperty("flags").EnumerateArray())
+        {
+            string name = flag.GetString() ?? throw invalid("editor.flags");
+            if (!EditorSpecifiers.FlagBits.Contains(name) || flags.Contains(name))
+            {
+                throw invalid("editor.flags");
+            }
+
+            flags.Add(name);
+        }
+
+        FieldEditorSpec editor = new()
+        {
+            Exposure = Text("exposure") is "" or "Edit" or "DisplayOnly" ? Text("exposure") : throw invalid("editor.exposure"),
+            Scope = Text("scope") is "" or "Archetype" or "Instance" ? Text("scope") : throw invalid("editor.scope"),
+            Help = Text("help"),
+            Flags = [.. EditorSpecifiers.FlagBits.Where(flags.Contains)],
+            Min = Number("min"),
+            Max = Number("max"),
+            SliderMin = Number("sliderMin"),
+            SliderMax = Number("sliderMax"),
+            Step = Number("step"),
+            SliderExponent = Number("sliderExponent"),
+            Units = Text("units") is "" || EditorSpecifiers.UnitNames.Contains(Text("units")) ? Text("units") : throw invalid("editor.units"),
+            ElementTitle = Text("elementTitle"),
+            DisplayAfter = Text("displayAfter"),
+        };
+        return editor;
+    }
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.
     private static void WriteSubobjects(Utf8JsonWriter json, ClassModel type)
@@ -149,7 +223,7 @@ internal static class ModuleDescriptor
 
     private static readonly string[] FieldKeys =
         ["owner", "name", "id", "fieldKind", "value", "element", "key", "flags", "toolName", "category", "displayName", "maxElements", "bitfield", "assetBundles",
-            "scriptName"];
+            "scriptName", "editor"];
 
     // 이벤트 필드 항목이다(값 형식 칸 대신 인자 params — 칸마다 함수 매개변수 칸과 flags(ObjectHandle)). flags는 Transient →
     // EditorOnly → DuplicateTransient → NonTryoutDuplicateTransient → SaveGame → ScriptAssignable 순서다. scriptName은 노출 이벤트의 최종
@@ -420,6 +494,7 @@ internal static class ModuleDescriptor
             json.WriteString("assetBundles", field.Spec.AssetBundles);
             // Sparks 스크립트 이름 지정(ScriptName — 없으면 "")이다. 파생 모듈이 상속 필드의 Sparks 이름 겹침을 본다(SparksBinding B5).
             json.WriteString("scriptName", field.Spec.ScriptName);
+            WriteFieldEditor(json, field.Spec.Editor);
             json.WriteEndObject();
         }
 
@@ -967,7 +1042,8 @@ internal static class ModuleDescriptor
                         ScriptReadOnly = fieldFlags.Contains("ScriptReadOnly"),
                         ScriptWritable = fieldFlags.Contains("ScriptWritable"),
                         ScriptName = ScriptNameOf(field, fieldFlags, Invalid),
-                        Notify = fieldFlags.Contains("Notify")
+                        Notify = fieldFlags.Contains("Notify"),
+                        Editor = ReadFieldEditor(field, Invalid)
                     },
                     Kind = kind,
                     ElementKind = elementKind,

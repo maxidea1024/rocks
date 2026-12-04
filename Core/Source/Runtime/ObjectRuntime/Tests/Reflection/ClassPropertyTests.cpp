@@ -104,7 +104,7 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(ReflectionDisplayNamePreservesUtf8ControlsAndEmbeddedNull) {
+TEST(ReflectionDisplayNamePreservesUtf8QuotesAndBackslashes) {
     SystemAllocator allocator;
     {
         TypeRegistry types(allocator);
@@ -119,7 +119,7 @@ TEST(ReflectionDisplayNamePreservesUtf8ControlsAndEmbeddedNull) {
             }
         }
         REQUIRE(found);
-        const char expected[] = "한글\"\\\n\0007";
+        const char expected[] = "한글\"\\7";
         CHECK(found->displayName.Size() == sizeof(expected) - 1);
         CHECK(StringView(found->displayName.Data(), found->displayName.Size()) ==
               StringView(expected, sizeof(expected) - 1));

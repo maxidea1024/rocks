@@ -66,7 +66,7 @@ public:
     virtual int32 ClassValue() const noexcept = 0;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Category = "Stats", DisplayName = "체력")
+    ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Stats", DisplayName = "체력")
     int32 baseValue = 17;
 };
 
@@ -85,10 +85,11 @@ public:
 private:
     ROCKS_PROPERTY(Transient)
     ObjectRef<PropertyNode> transientChild;
-    ROCKS_PROPERTY(ReadOnly, Category = "Text", DisplayName = "표시 이름")
+    ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Text", DisplayName = "표시 이름")
     String label;
-    // UTF-8·인용부호·역슬래시·개행·NUL 뒤 숫자를 등록 metadata에서 바이트 단위로 검증한다.
-    ROCKS_PROPERTY(Transient, DisplayName = "한글\"\\\n\u00007")
+    // UTF-8·인용부호·역슬래시를 등록 metadata에서 바이트 단위로 검증한다(제어 문자·NUL은 표시
+    // 문자열 규칙이 거부한다 — Docs/Design/EditorMetadata 1.2절, 음성 시험은 MetaTests).
+    ROCKS_PROPERTY(Transient, DisplayName = "한글\"\\7")
     int32 runtimeCache = 73;
 };
 

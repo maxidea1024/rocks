@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/DisplayUnit.h>
 
 // 리플렉션 편집 메타데이터 블록이다(Docs/Design/EditorMetadata 1장 — UiToolkit CU1, UE
