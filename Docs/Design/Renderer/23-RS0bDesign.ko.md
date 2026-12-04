@@ -208,6 +208,11 @@
       - 월드가 연결보다 먼저 생기면(엔진 초기화 뒤에 lane을 연다) `AttachConnection`이 이미 등록된 정적 메시 컴포넌트의 Render 상태를 다시 만들게 표시한다(액터마다 `RenderSceneRescanComponents` 개까지 — 넘으면 Warning).
       - Sandbox 기본 맵: PlayerStart 앞 400 cm에 TestContent `SM_Cube`, 바닥에 `SM_Plane`(×6)을 지연 스폰으로 둔다(Static mobility라 스폰 전에 메시를 넣는다). 시험 콘텐츠 쿠킹(`--set=asset.cooked_root=<TestContent 쿠킹>`)으로 돌리면 두 인스턴스가 엔진 기본 머티리얼로 그려진다(메시 slot 머티리얼이 비어 있다). 엔진 전용 쿠킹에서는 메시 로드 Warning 뒤 내장 장면이다.
       - 확인: `--engine --window --frames 240`(TestContent 쿠킹, D3D12) 무오류, `--self-test` 전체 PASS(화면·engine host 포함), `--renderer-self-test` 장치 6개 PASS. 화면 픽셀 대조는 RS0b4e 기준 영상(사람 확인)이다.
+    - **RS0b4e — 기준 영상 설계(개정 44).**
+      - PNG 쓰기: 런타임 공용 `RasterCodec`에 `raster::EncodePng(image, allocator, out)`(G8·GA8·RGBA8·16비트, 행 필터 0, 공용 압축 모듈 Zlib·Core CRC-32 — 디코더와 같은 모듈, 시험은 디코더 왕복).
+      - Sandbox `--engine --capture=<file.png> [--capture-frame=N]`: N 프레임(기본 마지막 프레임 앞)에 화면 capture(스왑체인 마지막 내용, UI 포함 — 상태 패널은 끈다)를 요청하고 실행 뒤 PNG로 쓴다.
+      - self-test `--world-screen-self-test`: TestContent 쿠킹으로 장치마다 숨긴 창 엔진을 몇 프레임 돌려 capture하고 (가) 기준 PNG(`Programs/Sandbox/TestContent/Reference/WorldScene.png`, D3D12로 만들고 사람 확인 뒤 확정)와 채널 ±8·어긋난 픽셀 2% 이하(RenderBase 8절), (나) 장치 사이 같은 기준, (다) Renderer 장면 프레임 수 > 0, (라) 검증 오류 0. 기준 PNG가 없으면 (가)는 NOT RUN이다.
+      - 사람 확인 항목: 기준 PNG(바닥 plane·cube가 엔진 기본 격자로 보임).
     - 호스트는 프레임 packet을 만들 때 `RenderSceneConnection::BuildPackets(arena, view 공급, out)`로 월드 packet들을 받아 자기 lane 프레임(UI와 같은 그래프 — RS0b4c)에 싣고, 제출 결과를 `Commit(accepted)`로 알린다. 받아들여지면 그 뒤 `PostMarker`를 Release 대기 항목에 단다.
   - 시험(WorldIntegration, 기록 장치·Inline lane): 컴포넌트 등록 → 메시·머티리얼 준비 전 대기 → 준비 뒤 추가 packet, 한 프레임 여러 이동 → 변환 항목 하나(다시 만들기 없음), 숨은 컴포넌트 미추가, 머티리얼 override 바꿈 → 다시 만들기(제거+추가), 해제 → 제거 packet 뒤 표지 도달 후 Release, 제출 실패 프레임의 변경이 다음 packet에 실림, 기본 머티리얼 Ready 전 packet 없음·Failed Fatal은 판정 함수 단위, 같은 텍스처를 두 parameter가 쓰는 루트에서 한 parameter override.
 
