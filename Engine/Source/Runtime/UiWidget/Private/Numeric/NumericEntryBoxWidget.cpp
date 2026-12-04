@@ -54,7 +54,7 @@ Result<void> NumericEntryBoxWidget::SetValue(Optional<float> value) noexcept {
 
     hasValue_ = has;
     value_ = next;
-    NotifyPropertyChanged("value");
+    LogNotifyFailure(NotifyChanged<&NumericEntryBoxWidget::value_>(), "value");
     return Result<void>::Success();
 }
 
@@ -294,7 +294,8 @@ Result<SharedPtr<Element>> NumericEntryBoxWidget::BuildElement(ObjectRegistry& o
                 if (current->CachedElement().Get() == native) {
                     current->hasValue_ = true;
                     current->value_ = static_cast<float>(value);
-                    current->NotifyPropertyChanged("value");
+                    current->LogNotifyFailure(
+                        current->NotifyChanged<&NumericEntryBoxWidget::value_>(), "value");
                     current->committed_.Broadcast({objects, objects.OwnerAccess(), owner},
                                                   static_cast<float>(value),
                                                   ToWidgetSpinCommitReason(reason));

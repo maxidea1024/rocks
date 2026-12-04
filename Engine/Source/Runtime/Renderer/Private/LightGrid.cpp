@@ -194,6 +194,8 @@ void PackForwardLightData(const RenderLightDesc& desc, const Vec3d& cameraLocati
     out[4] = Float4(desc.tangent.x, desc.tangent.y, desc.tangent.z, desc.sourceLength);
     // 5: scale 둘과 예약(RS3 그림자·RS5 volumetric — 24.4절 표).
     out[5] = shader::ShaderFloat4{desc.specularScale, desc.diffuseScale, 0.0f, 0.0f};
+    // 6: 그림자(26.7절 — 렌더러가 그림자 프레임을 만든 뒤 채운다, 기본은 그림자 없음).
+    out[6] = shader::ShaderFloat4{0.0f, 0.0f, 1.0f, 1.0f};
 }
 
 Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights,

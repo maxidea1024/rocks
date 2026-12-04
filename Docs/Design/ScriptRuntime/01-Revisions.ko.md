@@ -3,6 +3,14 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 65(2026-12-04): EI2f8e3 설계 리뷰 반영(12절 — host 배치는 TYPE 배치 그대로, `$default` 순수성·실패·같은 출처, 순환·두 모듈 순서, 상속 없음).
+- 개정 64(2026-12-04): EI2f8e3 설계(12절 — Sparks struct: Core XF10, 형식 13 struct 기본값 함수, 나눔 a–e).
+- 개정 63(2026-12-04): EI2f8e2 구현(Sparks enum 등록 — 12절).
+- 개정 62(2026-12-04): EI2f8e1 구현(형식 12 — 12절).
+- 개정 61(2026-12-04): EI2f8e 설계 리뷰 반영(선언 표지·선언 타입 전부 TYPE 표, 열거자 값은 case ID에서 낸 안정 값, 모듈 등록 순서 계약, 해제는 runtime 전체 역순, 재적재 거부, 대소문자만 다른 case 진단, struct 멤버 속성 칸).
+- 개정 60(2026-12-04): EI2f8e 설계(12절 — f8e1 형식 12, f8e2 Sparks enum 등록, f8e3 Sparks struct는 Core 런타임 struct 뒤).
+- 개정 59(2026-12-04): EI2f8d2b3 구현(host Map·enum Set — 12절).
+- 개정 58(2026-12-04): EI2f8d2b2 구현(XF9 Core — ExternalFieldStorage 20절).
 - 개정 57(2026-12-04): EI2f8d2b1 구현(형식 11)과 weak 대상 TypeId 확인(12절).
 - 개정 56(2026-12-04): EI2f8d2b를 b1(형식 11)·b2(XF9 Core)·b3(host Map·enum Set)으로 나눔, weak Map 값은 f8d2c로(12절).
 - 개정 55(2026-12-04): EI2f8d2a 구현(12절 — 고정 원소 Set).

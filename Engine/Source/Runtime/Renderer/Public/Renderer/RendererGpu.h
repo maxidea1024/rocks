@@ -77,6 +77,19 @@ inline constexpr graphics::PixelFormat RendererGBufferAFormat = graphics::PixelF
 inline constexpr graphics::PixelFormat RendererGBufferBFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr graphics::PixelFormat RendererGBufferCFormat =
     graphics::PixelFormat::RGBA8UnormSrgb;
+// 그림자 atlas 형식이다(26.4절 — 보통 Z 선형 깊이, clear 1, LessEqual).
+inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::PixelFormat::D16Unorm;
+
+// 그림자 atlas 표본 샘플러다(26.7절 — UE TStaticSamplerState<SF_Point, AM_Clamp>): Gather는 필터를
+// 무시하고, GLES 깊이 형식은 비교 없이 선형 필터면 불완전 텍스처다.
+constexpr graphics::SamplerDesc RendererShadowAtlasSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Point;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
 
 // HZB 크기다(22.9.1절 — UE SceneTextureReductions.cpp:136–138): 축마다 renderSize를 2의
 // 거듭제곱으로 올린 뒤 절반(최소 1).
@@ -108,6 +121,8 @@ struct RendererSceneOutput {
     GraphTexture gbufferA{};
     GraphTexture gbufferB{};
     GraphTexture gbufferC{};
+    // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
+    GraphTexture shadowAtlas{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -233,7 +248,8 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), latestHzb(allocator), previousHzb(allocator) {
+            : viewConstants(allocator), shadowConstants(allocator), latestHzb(allocator),
+              previousHzb(allocator) {
         }
 
         RenderSceneId scene;
@@ -245,6 +261,8 @@ private:
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
         // 않는다).
         Array<UniquePtr<ConstantBlock>> viewConstants;
+        // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
+        Array<UniquePtr<ConstantBlock>> shadowConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -306,7 +324,8 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), depth(allocator), textures(allocator) {
+            : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
+              textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -320,6 +339,9 @@ private:
         MaterialPassShaders gbuffer;
         MaterialPassShaders depth;
         bool hasDepth = false;
+        // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
+        MaterialPassShaders shadow;
+        bool hasShadow = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -367,6 +389,7 @@ private:
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
@@ -383,6 +406,10 @@ private:
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
+    // 위치 전용 그림자 depth(26.6절)다.
+    PassShaders shadowShaders_;
+    // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.
+    bool shadowAtlasLimitReported_ = false;
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;

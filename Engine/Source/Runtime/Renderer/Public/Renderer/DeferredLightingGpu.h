@@ -43,6 +43,8 @@ struct DeferredLightingInputs {
     GraphTexture gbufferC;
     GraphBufferView lightData;
     GraphBufferView lightGrid;
+    // 장면 그림자 atlas(26.7절)다.
+    GraphTexture shadowAtlas;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

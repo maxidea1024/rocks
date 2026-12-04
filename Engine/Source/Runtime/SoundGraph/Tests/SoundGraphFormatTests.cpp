@@ -49,7 +49,7 @@ SharedPtr<const SoundGraphProgram> FormatGraph(Allocator& allocator,
         builder.AddInput("Volume", SoundPinType::Float, SoundValue::Float(0.5f)).Value();
     const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player, 0).IsOk() &&
                     builder.SetDefault(player, 2, clipValue).IsOk() &&
-                    builder.Connect(player, 4, gain, 0).IsOk() &&
+                    builder.Connect(player, 10, gain, 0).IsOk() &&
                     builder.ConnectInput(volume, gain, 1).IsOk() &&
                     builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                     builder.ConnectOutput(0, gain, 0).IsOk() &&

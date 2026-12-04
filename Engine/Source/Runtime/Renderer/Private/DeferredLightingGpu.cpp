@@ -128,6 +128,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->gbufferC.texture = inputs.gbufferC;
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
+    parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -139,7 +140,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
-        .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics);
+        .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics);
 
     DeferredLightingRecord record{
         *inputs.bindings,

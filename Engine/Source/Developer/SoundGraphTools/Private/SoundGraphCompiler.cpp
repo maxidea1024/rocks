@@ -13,6 +13,8 @@ namespace rocks::soundgraph {
 namespace {
 
 constexpr uint32 NoCompileNode = NumericLimits<uint32>::Max();
+// Random Get 공유 범위의 마지막 값(SameData)이다.
+constexpr int64 ArrayRandomLastBehavior = 2;
 
 // 평탄한 그래프의 노드 하나다.
 struct CompileNode {
@@ -219,6 +221,7 @@ private:
     Result<void> ClassifyNodes() noexcept;
     Result<void> ReadConstant(uint32 index) noexcept;
     Result<void> ReadDelayProperties(uint32 index) noexcept;
+    Result<void> ReadArrayRandomProperties(uint32 index) noexcept;
     Result<void> ReadVariable(uint32 index) noexcept;
     Result<ValueRead> ReadValueFields(nodegraph::NodePropertyReader& reader, SoundPinType type,
                                       uint32 index, Name pin, SoundValue& out) noexcept;
@@ -469,6 +472,30 @@ Result<void> SoundGraphCompilation::ReadDelayProperties(uint32 index) noexcept {
     }
 
     node.settings.floats[0] = value.Value();
+    return Result<void>::Success();
+}
+
+// Random Get 공유 범위(0–2)를 설정 ints[1]에 둔다(3.57.32절).
+Result<void> SoundGraphCompilation::ReadArrayRandomProperties(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
+                                            GeneratedType<SoundArrayRandomProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The random get node properties cannot be read");
+    }
+
+    auto value = reader.Value().ReadInteger("sharedStateBehavior",
+                                            SoundArrayRandomProperties{}.sharedStateBehavior);
+    if (!value || value.Value() < 0 || value.Value() > ArrayRandomLastBehavior) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The random get shared state behavior is out of range");
+    }
+
+    node.settings.ints[1] = static_cast<int32>(value.Value());
     return Result<void>::Success();
 }
 
@@ -776,6 +803,10 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
 
         if (node.document->properties == SoundDocumentProperties::Delay) {
             if (auto read = ReadDelayProperties(index); !read) {
+                return read;
+            }
+        } else if (node.document->properties == SoundDocumentProperties::ArrayRandom) {
+            if (auto read = ReadArrayRandomProperties(index); !read) {
                 return read;
             }
         }

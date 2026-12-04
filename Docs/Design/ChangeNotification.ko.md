@@ -33,7 +33,7 @@
 | CN3b undo 적용 | 기록 `CaptureUndoValue`·적용 `ApplyUndo`(교환 — redo는 같은 기록 재적용, CN3a의 setter 없는 되쓰기 위)·`AfterUndo`·관찰자 `OnUndoApplied`(`EditBatch::undo`)(CN-D19 undo·CN-D28 — CU4 Transaction이 부른다) | CN3a |
 | CN3c 기존 경로 연결 | asset-set(`AssetService::Set` — 사전 단계 뒤 `EditObjects` 하나, 항목마다 kind, origin `Tool`, 정규화까지 쓰기 콜백 안)·클래스 기본값 되돌리기(`EditRevertToClassDefault` — `ResetToDefault`, 기본값과 같은 객체 제외)(CN-D20·CN-D29) | CN3a |
 | CN4 Sparks `changed` | binding schema 필드 `changed`(CN-D22 — descriptor flag는 CN1a) | CN1a |
-| CN5 사용처 이전 | UI `WidgetFieldBindings`를 CN1 위로(UI 세션 — CN1·CN2 뒤), World 필드 setter(World 세션 — CN2 뒤), Prefab 제자리 전파 쓰기(PF7 — CN3 뒤), 이벤트 slot 표의 확장 이벤트·World 이벤트(SE-W8 — EI3) | 항목마다 위 |
+| CN5 사용처 이전 | UI `WidgetFieldBindings`를 CN1 위로(UI 세션 — CN1·CN2 뒤, 구현 완료 2026-12-04 — [UiToolkit 40장](UiToolkit/40-BindingChangeNotification.ko.md)), World 필드 setter(World 세션 — CN2 뒤), Prefab 제자리 전파 쓰기(PF7 — CN3 뒤), 이벤트 slot 표의 확장 이벤트·World 이벤트(SE-W8 — EI3) | 항목마다 위 |
 
 ## 2. UE 5.8 구조(대응표)
 

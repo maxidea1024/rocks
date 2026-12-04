@@ -425,6 +425,12 @@ TEST(Light_SettersValidateValues) {
             CHECK(ErrorOf(light.SetFarShadowCascadeCount(11)) == ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetCascadeTransitionFraction(0.0f)) == ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetCascadeTransitionFraction(0.31f)) == ErrorCode::InvalidArgument);
+            // CSM bias 분포(UE ShadowCascadeBiasDistribution — 기본 1, [0, 1], Renderer 26.2절).
+            CHECK(light.ShadowCascadeBiasDistribution() == 1.0f);
+            CHECK(ErrorOf(light.SetShadowCascadeBiasDistribution(-0.1f)) ==
+                  ErrorCode::InvalidArgument);
+            CHECK(ErrorOf(light.SetShadowCascadeBiasDistribution(1.5f)) ==
+                  ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetCascadeDistributionExponent(0.05f)) ==
                   ErrorCode::InvalidArgument);
             CHECK(ErrorOf(light.SetShadowAmount(2.0f)) == ErrorCode::InvalidArgument);
@@ -877,7 +883,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
 
     // 필드 수는 상속분을 포함한다(SceneComponent 12, Actor 9 — 영속 Entity ID·태그
     // ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원 클래스가 더하는 수는 LightComponentBase
-    // 11·LightComponent 14·LocalLight 3·Point 5·Spot 2·Rect 4·Directional 15·Sky 8, 광원 Actor
+    // 11·LightComponent 14·LocalLight 3·Point 5·Spot 2·Rect 4·Directional 16·Sky 8, 광원 Actor
     // 1(선언 root — Prefab 10.7절)이다.
     // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
     // 06-World.ko.md 6.1절 LP-W2).
@@ -889,7 +895,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 45, false},
         {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 47, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 44, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 52, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 53, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 31, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},

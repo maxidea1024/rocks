@@ -13,6 +13,8 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogAudioSoundGraph{"AudioSoundGraph"};
+// 재생 하나가 쥘 수 있는 Clip·String·배열 파라미터 값 수다(3.57.31절).
+inline constexpr usize MaxGraphValueHolds = 256;
 
 } // namespace
 
@@ -74,9 +76,22 @@ void AudioDeviceContext::ApplySetGraphParameter(const ControlCommand& command) n
     }
 
     value->value = command.graphValue;
+    value->holder = command.graphHolder;
     value->hasValue = true;
     if (instance != nullptr) {
-        (void)instance->SetValue(command.graphInput, command.graphValue);
+        if (value->holder) {
+            SharedPtr<const soundgraph::SoundGraphParameterValue> held =
+                HoldGraphValue(*record, value->holder);
+            if (!held) {
+                return;
+            }
+
+            value->value = held->Value();
+            value->holder = Move(held);
+        }
+
+        PrepareGraphClips(*instance, value->value);
+        (void)instance->SetValue(command.graphInput, value->value);
     }
 }
 
@@ -102,7 +117,16 @@ void AudioDeviceContext::ApplyGraphStart(Record& record) noexcept {
         }
 
         for (GraphCachedValue& value : cache.values) {
+            if (value.hasValue && value.holder) {
+                SharedPtr<const soundgraph::SoundGraphParameterValue> held =
+                    HoldGraphValue(record, value.holder);
+                value.hasValue = static_cast<bool>(held);
+                value.value = held ? held->Value() : value.value;
+                value.holder = Move(held);
+            }
+
             if (value.hasValue) {
+                PrepareGraphClips(*instance, value.value);
                 (void)instance->SetValue(value.input, value.value);
             }
 
@@ -110,6 +134,88 @@ void AudioDeviceContext::ApplyGraphStart(Record& record) noexcept {
                 (void)instance->Trigger(value.input);
             }
         }
+    }
+}
+
+SharedPtr<const soundgraph::SoundGraphParameterValue> AudioDeviceContext::HoldGraphValue(
+    Record& record, const SharedPtr<const soundgraph::SoundGraphParameterValue>& holder) noexcept {
+    usize held = 0;
+    for (const GraphValueHold& hold : graphValueHolds_) {
+        if (hold.clip != record.clip) {
+            continue;
+        }
+
+        if (hold.value.Get() == holder.Get() || hold.value->SameContent(*holder)) {
+            return hold.value;
+        }
+
+        ++held;
+    }
+
+    if (held >= MaxGraphValueHolds ||
+        !graphValueHolds_.TryPushBack(GraphValueHold{record.clip, holder})) {
+        ++stats_.graphParameterDropped;
+        if (!record.graphHoldWarned) {
+            record.graphHoldWarned = true;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph playback holds too many clip, string or array parameter "
+                         "values ({Count}); the new value is dropped",
+                         held);
+        }
+
+        return SharedPtr<const soundgraph::SoundGraphParameterValue>();
+    }
+
+    return holder;
+}
+
+void AudioDeviceContext::PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
+                                           const soundgraph::SoundValue& value) noexcept {
+    const auto prepare = [&](const soundgraph::SoundGraphClip* clip) noexcept {
+        if (clip == nullptr || !clip->stream || decoders_ == nullptr) {
+            return;
+        }
+
+        if (auto prepared = instance.PrepareClipStream(*clip, *decoders_); !prepared) {
+            ++stats_.graphClipUnsupported;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph clip decoder could not be prepared ({Error}); the clip "
+                         "plays as silence",
+                         ErrorCodeName(prepared.Error()));
+        }
+    };
+
+    if (value.type == soundgraph::SoundPinType::Clip) {
+        prepare(value.clipValue);
+        return;
+    }
+
+    if (value.type == soundgraph::SoundPinType::ClipArray && value.arrayValue != nullptr) {
+        for (uint32 index = 0; index < value.arrayValue->count; ++index) {
+            prepare(soundgraph::SoundArrayElement(value.type, value.arrayValue->View(), index)
+                        .clipValue);
+        }
+    }
+}
+
+void AudioDeviceContext::PrepareGraphProgramClips(
+    soundgraph::SoundGraphInstance& instance) noexcept {
+    for (const soundgraph::SoundGraphClip& clip : instance.Program().Clips()) {
+        soundgraph::SoundValue value = soundgraph::SoundValue::Of(soundgraph::SoundPinType::Clip);
+        value.clipValue = &clip;
+        PrepareGraphClips(instance, value);
+    }
+}
+
+void AudioDeviceContext::ReleaseGraphValueHolds(uint32 clip) noexcept {
+    usize index = 0;
+    while (index < graphValueHolds_.Size()) {
+        if (graphValueHolds_[index].clip == clip) {
+            (void)graphValueHolds_.TryRemoveAt(index);
+            continue;
+        }
+
+        ++index;
     }
 }
 
@@ -183,8 +289,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             return;
         }
 
-        auto made = soundgraph::SoundGraphInstance::TryCreate(
-            graph->Program(), entry.graph->Environment(), allocator_);
+        auto made = graph->CreateInstance(allocator_, entry.graph->Environment(), this);
         if (!made) {
             ++stats_.graphReplaceFailures;
             Log::Warning(LogAudioSoundGraph,
@@ -196,6 +301,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
 
         RemapGraphCache(*record, from, to);
         soundgraph::SoundGraphInstance* fresh = made.Value().Get();
+        PrepareGraphProgramClips(*fresh);
         const PlaybackHandle handle = command.handle;
         for (const GraphParameterCache& cache : graphCaches_) {
             if (!(cache.handle == handle)) {
@@ -203,6 +309,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             }
 
             for (const GraphCachedValue& value : cache.values) {
+                PrepareGraphClips(*fresh, value.value);
                 (void)fresh->SetValue(value.input, value.value);
             }
         }

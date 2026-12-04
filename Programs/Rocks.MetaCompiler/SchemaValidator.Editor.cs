@@ -36,14 +36,211 @@ internal static partial class SchemaValidator
         _ => "",
     };
 
-    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find)
+    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind,
+        bool engineModule)
     {
         foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum && !model.Imported).OrderBy(model => model.Name, StringComparer.Ordinal))
         {
             foreach (FieldModel field in model.OwnFields)
             {
-                ValidateEditorField(model, field, find);
+                ValidateEditorField(model, field, find, tryFind, engineModule);
+                ValidateEditorFilters(model, field, tryFind);
             }
+
+            ValidateEditConditions(model, find, tryFind);
+        }
+    }
+
+    // 편집 조건(EditorMetadata 3장 — RMC3410–3413)과 인라인 토글 규칙(3.5·3.6절)이다. 식은 필드를 선언한 타입(model — 기반 포함) 기준이다.
+    private static void ValidateEditConditions(ClassModel model, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind)
+    {
+        Dictionary<FieldModel, CompiledEditCondition> enableIf = [];
+        foreach (FieldModel field in model.OwnFields)
+        {
+            FieldEditorSpec editor = field.Spec.Editor;
+            string where = $"{field.Owner}::{field.Name}";
+            if (editor.EnableIf.Length != 0)
+            {
+                enableIf[field] = EditConditionCompiler.Compile(model, field, "EnableIf", editor.EnableIf, find, tryFind);
+            }
+
+            if (editor.ShowIf.Length != 0)
+            {
+                EditConditionCompiler.Compile(model, field, "ShowIf", editor.ShowIf, find, tryFind);
+            }
+
+            bool inline = editor.HasFlag("InlineToggle");
+            if (inline && (field.Kind != "Bool" || editor.Exposure != "Edit"))
+            {
+                throw new MetadataException($"{where}: InlineToggle applies only to bool fields with Edit", "RMC3413",
+                    "The toggle writes the bool from another field's row, so the bool must be editable (Docs/Design/EditorMetadata section 3.5).").At(field.Site);
+            }
+
+            if (inline && (editor.EnableIf.Length != 0 || editor.ShowIf.Length != 0))
+            {
+                throw new MetadataException($"{where}: an InlineToggle bool cannot have EnableIf or ShowIf (its own row is hidden)", "RMC3413").At(field.Site);
+            }
+
+            if (editor.HasFlag("NoInlineToggle") && editor.EnableIf.Length == 0)
+            {
+                throw new MetadataException($"{where}: NoInlineToggle needs EnableIf", "RMC3413").At(field.Site);
+            }
+        }
+
+        foreach ((FieldModel field, CompiledEditCondition condition) in enableIf)
+        {
+            if (condition.SingleBool is not { } toggle || !toggle.Spec.Editor.HasFlag("InlineToggle"))
+            {
+                continue;
+            }
+
+            string where = $"{field.Owner}::{field.Name}";
+            if (field.Spec.Editor.HasFlag("NoInlineToggle"))
+            {
+                throw new MetadataException($"{where}: NoInlineToggle hides the only place to edit the InlineToggle bool {toggle.Name}", "RMC3413",
+                    "Remove NoInlineToggle here or InlineToggle on the bool (Docs/Design/EditorMetadata section 3.6).").At(field.Site);
+            }
+
+            if (field.Spec.Editor.Scope != toggle.Spec.Editor.Scope)
+            {
+                throw new MetadataException($"{where}: EditScope must match the InlineToggle bool {toggle.Name}", "RMC3413",
+                    "The toggle is drawn on this row, so both must be editable in the same place (Docs/Design/EditorMetadata section 3.5).").At(field.Site);
+            }
+        }
+
+        foreach (FieldModel toggle in model.OwnFields.Where(field => field.Spec.Editor.HasFlag("InlineToggle")))
+        {
+            bool used = model.Fields.Any(field => field != toggle && field.Spec.Editor.EnableIf.Length != 0 &&
+                (enableIf.TryGetValue(field, out CompiledEditCondition? own)
+                    ? own
+                    : EditConditionCompiler.Compile(model, field, "EnableIf", field.Spec.Editor.EnableIf, find, tryFind)).SingleBool == toggle);
+            if (!used)
+            {
+                throw new MetadataException($"{toggle.Owner}::{toggle.Name}: InlineToggle bool is used by no EnableIf that reads only this bool", "RMC3413",
+                    "Its row is hidden, so it would not be editable anywhere; add EnableIf = \"" + (toggle.Spec.ToolName.Length != 0 ? toggle.Spec.ToolName : toggle.Name) +
+                    "\" to the field it toggles or remove InlineToggle (Docs/Design/EditorMetadata section 3.5).").At(toggle.Site);
+            }
+        }
+    }
+
+    // name이 baseName이거나 그 파생인지다(기반 사슬 — rocks::Object는 모든 클래스의 기반).
+    private static bool IsEditorTypeA(string name, string baseName, Func<string, ClassModel?> tryFind)
+    {
+        if (baseName == "rocks::Object" || name == baseName)
+        {
+            return true;
+        }
+
+        string current = name;
+        for (int depth = 0; depth < 64 && tryFind(current) is ClassModel type && type.Base.Length != 0; ++depth)
+        {
+            if (type.Base == baseName)
+            {
+                return true;
+            }
+
+            current = type.Base;
+        }
+
+        return false;
+    }
+
+    // 후보 함수(Options — EditorMetadata 2.5절)를 찾는다: "Function"이면 model과 기반의 함수, "Type::Function"이면 그 타입(과 기반)의
+    // 함수다. 없으면 null이다. 생성 코드(FunctionId·static)가 같은 함수로 찾는다.
+    internal static FunctionModel? ResolveEditorOptions(ClassModel model, string options, Func<string, ClassModel?> tryFind)
+    {
+        int split = options.LastIndexOf("::", StringComparison.Ordinal);
+        ClassModel? owner = split < 0 ? model : tryFind(options[..split]);
+        string name = split < 0 ? options : options[(split + 2)..];
+        for (int depth = 0; depth < 64 && owner is not null; ++depth)
+        {
+            if (owner.Functions.FirstOrDefault(function => function.Name == name) is FunctionModel found)
+            {
+                return found;
+            }
+
+            owner = owner.Base.Length != 0 && owner.Base != "rocks::Object" ? tryFind(owner.Base) : null;
+        }
+
+        return null;
+    }
+
+    // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절 — RMC3408·RMC3414·RMC3415).
+    private static void ValidateEditorFilters(ClassModel model, FieldModel field, Func<string, ClassModel?> tryFind)
+    {
+        FieldEditorSpec editor = field.Spec.Editor;
+        string where = $"{field.Owner}::{field.Name}";
+        string? target = field.TargetKind;
+        bool referenceTarget = target is "ObjectReference" or "WeakObjectReference" or "SoftObjectReference" or "ClassReference";
+        bool filterTarget = referenceTarget || target is "AssetId" or "InstancedStruct";
+        bool hasFilters = editor.AllowedTypes.Count != 0 || editor.ExcludedTypes.Count != 0 || editor.MustImplement.Length != 0;
+        if ((hasFilters || editor.Options.Length != 0) && editor.Exposure.Length == 0)
+        {
+            throw new MetadataException($"{where}: editor specifiers need Edit or DisplayOnly", "RMC3401").At(field.Site);
+        }
+
+        if (hasFilters && !filterTarget)
+        {
+            throw new MetadataException($"{where}: AllowedTypes, ExcludedTypes and MustImplement apply only to object, class, soft and weak reference, AssetId and InstancedStruct fields", "RMC3415",
+                "Docs/Design/EditorMetadata section 2.6.").At(field.Site);
+        }
+
+        foreach (string name in editor.AllowedTypes.Concat(editor.ExcludedTypes))
+        {
+            ClassModel? type = tryFind(name);
+            if (type is null || type.IsEnum || (target == "InstancedStruct") != type.IsStruct)
+            {
+                string expected = target == "InstancedStruct" ? "a reflected struct" : "a reflected class or interface";
+                throw new MetadataException($"{where}: type filter {name} is not {expected} visible to this module", "RMC3415",
+                    "Use the C++ qualified name of a reflected type from this module or a module it depends on.").At(field.Site);
+            }
+
+            // 기대 타입과 무관한 클래스(파생도 조상도 아님)는 아무것도 고르지 않는다. interface는 구현 클래스로 넓힌다(UE와 같다).
+            if (referenceTarget && !type.IsInterface && field.Reference is string expectedType &&
+                !IsEditorTypeA(name, expectedType, tryFind) && !IsEditorTypeA(expectedType, name, tryFind))
+            {
+                throw new MetadataException($"{where}: type filter {name} is unrelated to the field type {expectedType}", "RMC3415").At(field.Site);
+            }
+        }
+
+        if (editor.MustImplement.Length != 0 && (tryFind(editor.MustImplement) is not { IsInterface: true } || target == "InstancedStruct"))
+        {
+            throw new MetadataException($"{where}: MustImplement {editor.MustImplement} is not a reflected interface usable on this field", "RMC3415").At(field.Site);
+        }
+
+        if (editor.HasFlag("AllowAbstract") && target != "ClassReference")
+        {
+            throw new MetadataException($"{where}: AllowAbstract applies only to class reference fields", "RMC3408").At(field.Site);
+        }
+
+        if (editor.HasFlag("NoClear") && !filterTarget)
+        {
+            throw new MetadataException($"{where}: NoClear applies only to reference, AssetId and InstancedStruct fields", "RMC3408").At(field.Site);
+        }
+
+        if (editor.Options.Length == 0)
+        {
+            return;
+        }
+
+        if (target is not ("Utf8String" or "Name"))
+        {
+            throw new MetadataException($"{where}: Options applies only to String and Name fields and their containers", "RMC3414").At(field.Site);
+        }
+
+        bool qualified = editor.Options.Contains("::", StringComparison.Ordinal);
+        if (model.IsStruct && !qualified)
+        {
+            throw new MetadataException($"{where}: a struct member needs a static Options function (Type::Function)", "RMC3414",
+                "A struct has no owner object to call a member function on (Docs/Design/EditorMetadata section 2.5).").At(field.Site);
+        }
+
+        FunctionModel? function = ResolveEditorOptions(model, editor.Options, tryFind);
+        if (function is null || (qualified && !function.IsStatic) || !function.Spec.Pure || function.Parameters.Count != 0 || function.Spec.EditorOnly ||
+            function.ReturnsResult || function.Result is not { IsArray: true, ElementKind: "Utf8String" or "Name" })
+        {
+            throw new MetadataException($"{where}: Options {editor.Options} must be a ROCKS_FUNCTION(Pure) without parameters returning Array<String> or Array<Name> (not EditorOnly{(qualified ? ", static" : "")})", "RMC3414",
+                "Docs/Design/EditorMetadata section 2.5.").At(field.Site);
         }
     }
 
@@ -83,7 +280,8 @@ internal static partial class SchemaValidator
         return common;
     }
 
-    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find)
+    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind,
+        bool engineModule)
     {
         FieldEditorSpec editor = field.Spec.Editor;
         string where = $"{field.Owner}::{field.Name}";
@@ -92,7 +290,8 @@ internal static partial class SchemaValidator
         // 소비처(콘솔 설정·명령줄)가 있어 노출 없이 받고, 이벤트 필드의 Category도 받는다(EventReflection ED14).
         bool needsExposure = editor.Flags.Count != 0 || editor.Min.Length != 0 || editor.Max.Length != 0 || editor.SliderMin.Length != 0 ||
             editor.SliderMax.Length != 0 || editor.Step.Length != 0 || editor.SliderExponent.Length != 0 || editor.Units.Length != 0 ||
-            editor.ElementTitle.Length != 0 || editor.DisplayAfter.Length != 0 || (field.Spec.Category.Length != 0 && !field.IsEvent);
+            editor.ElementTitle.Length != 0 || editor.DisplayAfter.Length != 0 || editor.EnableIf.Length != 0 || editor.ShowIf.Length != 0 ||
+            (field.Spec.Category.Length != 0 && !field.IsEvent);
         if (needsExposure && !exposed)
         {
             throw new MetadataException($"{where}: editor specifiers need Edit or DisplayOnly", "RMC3401",
@@ -105,11 +304,34 @@ internal static partial class SchemaValidator
                 "Remove Edit/DisplayOnly; events are bound in the event binding UI (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
         }
 
-        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스 필드와 struct 멤버만(Widget 판정은 CU1b2에서 기반 체인으로 — 지금은 WorldOnly·struct).
-        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly)
+        // 엔진 모듈의 노출 필드는 범주가 있어야 한다(UE와 같다 — UhtProperty.cs:2552-2560, EditorMetadata 2.1절).
+        if (engineModule && exposed && field.Spec.Category.Length == 0)
         {
-            throw new MetadataException($"{where}: EditScope applies only to WorldOnly class fields and struct members", "RMC3402",
+            throw new MetadataException($"{where}: an exposed field of an engine module needs a Category", "RMC3403",
+                "Add Category = \"A|B\" (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
+        }
+
+        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스(기반 체인에 rocks::Widget) 필드와 struct 멤버만(EditorMetadata 1.6절).
+        bool widget = !model.IsStruct && IsEditorTypeA(model.Name, "rocks::Widget", tryFind);
+        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly && !widget)
+        {
+            throw new MetadataException($"{where}: EditScope applies only to WorldOnly and widget class fields and struct members", "RMC3402",
                 "Archetype and instance are separate only for prefab nodes (WorldOnly classes) and UI widgets; remove EditScope here (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (a)).").At(field.Site);
+        }
+
+        // Atomic struct는 통째 단위라 멤버만 따로 막을 수 없다(UiToolkit 7.3 (a)).
+        if (editor.Scope.Length != 0 && model.IsStruct && model.Atomic)
+        {
+            throw new MetadataException($"{where}: a member of an Atomic struct cannot have EditScope", "RMC3402",
+                "An Atomic struct is edited as one value; put EditScope on the field that holds the struct (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (a)).").At(field.Site);
+        }
+
+        // 바깥 필드 위치와 struct 안 멤버 위치가 반대면 그 멤버는 어디서도 편집할 수 없다(정적 모순 — 7.3 (a) 중첩 전파).
+        if (editor.Scope.Length != 0 && field.TargetKind == "Struct" && field.Reference is string held &&
+            FindOppositeScope(find(held), editor.Scope, find, 0) is FieldModel opposite)
+        {
+            throw new MetadataException($"{where}: EditScope = \"{editor.Scope}\" contradicts {opposite.Owner}::{opposite.Name} (EditScope = \"{opposite.Spec.Editor.Scope}\") inside the struct", "RMC3402",
+                "The effective place is the intersection along the path, so the inner member could never be edited (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (a)).").At(field.Site);
         }
 
         NumberClass numbers = TargetNumberClass(field, find);
@@ -123,7 +345,7 @@ internal static partial class SchemaValidator
 
         if (hasNumbers)
         {
-            ValidateEditorNumbers(field, editor, numbers, where);
+            ValidateEditorNumbers(field, editor, numbers, where, find);
         }
 
         bool StringTarget() => field.TargetKind == "Utf8String";
@@ -183,9 +405,69 @@ internal static partial class SchemaValidator
         }
     }
 
-    private static void ValidateEditorNumbers(FieldModel field, FieldEditorSpec editor, NumberClass numbers, string where)
+    // 숫자 한정자가 닿는 값 종류다: struct 대상은 리플렉션 멤버(재귀)의 잎 종류 전부, 아니면 대상 종류 하나다.
+    private static IReadOnlyList<string> EditLeafKinds(FieldModel field, Func<string, ClassModel> find)
     {
-        string? kind = numbers == NumberClass.Real ? (field.TargetKind == "Struct" ? "Float64" : field.TargetKind) : field.TargetKind;
+        List<string> kinds = [];
+        void Collect(ClassModel structure, int depth)
+        {
+            foreach (FieldModel member in structure.Fields)
+            {
+                if (member.Kind == "Struct" && member.Reference is string inner && depth < 16)
+                {
+                    Collect(find(inner), depth + 1);
+                }
+                else if (!kinds.Contains(member.Kind))
+                {
+                    kinds.Add(member.Kind);
+                }
+            }
+        }
+
+        if (field.TargetKind == "Struct" && field.Reference is string structure)
+        {
+            Collect(find(structure), 0);
+        }
+        else if (field.TargetKind is string kind)
+        {
+            kinds.Add(kind);
+        }
+
+        return kinds;
+    }
+
+    // 실수 한정자를 float로 반올림하는지다: 닿는 값이 모두 Float32일 때(Vector3f 같은 float struct 포함 — EditorMetadata 2.3절).
+    internal static bool EditFloat32(FieldModel field, Func<string, ClassModel> find)
+    {
+        IReadOnlyList<string> kinds = EditLeafKinds(field, find);
+        return kinds.Count != 0 && kinds.All(kind => kind == "Float32");
+    }
+
+    // structure 멤버(재귀 — struct 값과 struct 원소 컨테이너)에서 scope와 반대 EditScope를 가진 첫 멤버다.
+    private static FieldModel? FindOppositeScope(ClassModel structure, string scope, Func<string, ClassModel> find, int depth)
+    {
+        foreach (FieldModel member in structure.Fields)
+        {
+            string inner = member.Spec.Editor.Scope;
+            if (inner.Length != 0 && inner != scope)
+            {
+                return member;
+            }
+
+            if (depth < 16 && member.TargetKind == "Struct" && member.Reference is string nested &&
+                FindOppositeScope(find(nested), scope, find, depth + 1) is FieldModel found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ValidateEditorNumbers(FieldModel field, FieldEditorSpec editor, NumberClass numbers, string where, Func<string, ClassModel> find)
+    {
+        IReadOnlyList<string> leafKinds = EditLeafKinds(field, find);
+        string? kind = numbers == NumberClass.Real ? (EditFloat32(field, find) ? "Float32" : "Float64") : field.TargetKind;
         (string Name, string Token)[] values =
             [("Min", editor.Min), ("Max", editor.Max), ("SliderMin", editor.SliderMin), ("SliderMax", editor.SliderMax), ("Step", editor.Step)];
         Dictionary<string, decimal> exact = new(StringComparer.Ordinal);
@@ -195,7 +477,7 @@ internal static partial class SchemaValidator
             if (numbers is NumberClass.Signed or NumberClass.Unsigned)
             {
                 if (!EditorSpecifiers.IsIntegerToken(token) || !decimal.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal value) ||
-                    !FitsInteger(value, field.TargetKind == "Struct" ? (numbers == NumberClass.Signed ? "Int64" : "UInt64") : field.TargetKind!))
+                    !leafKinds.All(leaf => FitsEditInteger(value, leaf)))
                 {
                     throw new MetadataException($"{where}: {name} = {token} is not an integer value of the field type", "RMC3406").At(field.Site);
                 }
@@ -248,13 +530,15 @@ internal static partial class SchemaValidator
 
         string? effectiveLow = Has("SliderMin") ? "SliderMin" : Has("Min") ? "Min" : null;
         string? effectiveHigh = Has("SliderMax") ? "SliderMax" : Has("Max") ? "Max" : null;
-        if (effectiveLow is not null && effectiveHigh is not null && Compare(effectiveLow, effectiveHigh) == 0)
+        // 실효 끌기 범위는 아래 끝이 위 끝보다 작아야 한다(같으면 빈 범위, 크면 뒤집힘 — SliderMin > Max, SliderMax < Min).
+        if (effectiveLow is not null && effectiveHigh is not null && Compare(effectiveLow, effectiveHigh) >= 0)
         {
-            throw new MetadataException($"{where}: the slider range is empty ({effectiveLow} equals {effectiveHigh})", "RMC3407").At(field.Site);
+            throw new MetadataException($"{where}: the slider range is empty or inverted ({effectiveLow} is not below {effectiveHigh})", "RMC3407").At(field.Site);
         }
     }
 
-    private static bool FitsInteger(decimal value, string kind) => kind switch
+    // 정수 값이 그 정수 종류 범위 안인지다(범위 한정자와 편집 조건 리터럴이 같이 쓴다).
+    internal static bool FitsEditInteger(decimal value, string kind) => kind switch
     {
         "Int8" => value is >= sbyte.MinValue and <= sbyte.MaxValue,
         "Int16" => value is >= short.MinValue and <= short.MaxValue,

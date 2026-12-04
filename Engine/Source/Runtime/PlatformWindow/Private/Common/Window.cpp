@@ -13,6 +13,10 @@ Result<void> Window::SetOsFileDragHandler(OsFileDragHandler&&) noexcept {
 void Window::Minimize() noexcept {
 }
 
+Result<void> Window::DrawAttention(WindowAttention) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 void Window::ToggleMaximize() noexcept {
 }
 

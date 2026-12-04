@@ -1,0 +1,391 @@
+#include <Core/Diagnostics/Log.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererLog.h>
+
+// 장면 그림자 프레임이다(Docs/Design/Renderer 26.2–26.5절 RS3a): 그림자 광원 선택(directional 하나
+// — priority → 휘도 → 행, local 상한 — 화면 반지름 큰 것부터), view별 CSM·공유 local 그림자 view,
+// atlas 배치, 그림자 view마다 caster 판정과 묶음.
+namespace rocks::render {
+
+namespace {
+
+// 선형 색의 휘도(Rec.709 계수 — 그림자 directional 고르기)다.
+double Luminance(const Vec3d& color) noexcept {
+    return color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722;
+}
+
+struct LocalCandidate {
+    uint32 row = 0;
+    double screenRadius = 0.0;
+};
+
+} // namespace
+
+Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept {
+    shadows_.views.Clear();
+    shadows_.batches.Clear();
+    shadows_.ranges.Clear();
+    shadows_.atlas = ShadowAtlasStats{};
+    shadows_.droppedDirectional = 0;
+    shadows_.droppedLocal = 0;
+    const RenderLightTable& lights = scene.Lights();
+    const Span<const RenderViewResult> views = Views();
+
+    // 그림자 directional(26.2절): view에 보이는 것 가운데 castShadows인 것 하나.
+    Array<uint32> directional(*allocator_);
+    Array<LocalCandidate> locals(*allocator_);
+    for (const RenderViewResult& view : views) {
+        // local은 view들 가운데 가장 큰 화면 반지름이다(UE ShadowSetup.cpp:4300–4344). view light
+        // grid에 실린 local(localCount까지)만 후보다 — 잘린 광원은 그림자 데이터를 읽지
+        // 않는다(26.7절).
+        for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
+            const uint32 row = view.lights.local[index];
+            const RenderLightDesc& desc = lights.Desc(row);
+            if (!desc.castShadows) {
+                continue;
+            }
+
+            const double radius = LocalLightScreenRadius(view.view, desc);
+            bool found = false;
+            for (LocalCandidate& candidate : locals) {
+                if (candidate.row == row) {
+                    candidate.screenRadius = math::Max(candidate.screenRadius, radius);
+                    found = true;
+                }
+            }
+
+            if (!found) {
+                if (auto pushed = locals.TryPushBack(LocalCandidate{row, radius}); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    // directional은 view 상한(4)과 무관하게 장면 표 전체에서 고른다(directional은 늘 보인다).
+    if (!views.IsEmpty()) {
+        for (uint32 row = 0; row < lights.RowCount(); ++row) {
+            if (lights.IsRowAlive(row) && lights.Desc(row).kind == RenderLightKind::Directional &&
+                lights.Desc(row).castShadows) {
+                if (auto pushed = directional.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    uint32 chosen = 0;
+    bool hasDirectional = false;
+    for (const uint32 row : directional) {
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (!hasDirectional) {
+            chosen = row;
+            hasDirectional = true;
+            continue;
+        }
+
+        const RenderLightDesc& best = lights.Desc(chosen);
+        const bool better = desc.forwardShadingPriority != best.forwardShadingPriority
+                                ? desc.forwardShadingPriority > best.forwardShadingPriority
+                            : Luminance(desc.color) != Luminance(best.color)
+                                ? Luminance(desc.color) > Luminance(best.color)
+                                : row < chosen;
+        if (better) {
+            chosen = row;
+        }
+    }
+
+    shadows_.droppedDirectional =
+        directional.IsEmpty() ? 0u : static_cast<uint32>(directional.Size() - 1);
+
+    // view별 CSM(26.3절 — view 순서, 가까운 단 먼저).
+    if (hasDirectional) {
+        const RenderLightDesc& sun = lights.Desc(chosen);
+        for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
+            CsmCascade cascades[MaxShadowCascades];
+            const uint32 count =
+                ComputeCsmCascades(views[viewIndex].view, sun, shadowSettings_, cascades);
+            for (uint32 cascade = 0; cascade < count; ++cascade) {
+                if (auto pushed = shadows_.views.TryPushBack(
+                        MakeCascadeShadow(sun, chosen, static_cast<uint32>(viewIndex), cascade,
+                                          cascades[cascade], shadowSettings_));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    // local(26.2절 상한 — 화면 반지름 큰 것부터, 같으면 행).
+    for (usize at = 1; at < locals.Size(); ++at) {
+        for (usize scan = at; scan > 0; --scan) {
+            const LocalCandidate& left = locals[scan - 1];
+            const LocalCandidate& right = locals[scan];
+            const bool swap = right.screenRadius > left.screenRadius ||
+                              (right.screenRadius == left.screenRadius && right.row < left.row);
+            if (!swap) {
+                break;
+            }
+
+            const LocalCandidate held = locals[scan];
+            locals[scan] = locals[scan - 1];
+            locals[scan - 1] = held;
+        }
+    }
+
+    for (usize index = 0; index < locals.Size(); ++index) {
+        if (index >= shadowSettings_.maxLocalLights) {
+            ++shadows_.droppedLocal;
+            continue;
+        }
+
+        const RenderLightDesc& desc = lights.Desc(locals[index].row);
+        const bool spot = desc.kind == RenderLightKind::Spot;
+        const double texelsPerPixel =
+            spot ? shadowSettings_.texelsPerPixelSpot : shadowSettings_.texelsPerPixelPoint;
+        const LocalShadowResolution resolution =
+            ComputeLocalShadowResolution(locals[index].screenRadius * texelsPerPixel,
+                                         desc.shadowResolutionScale, shadowSettings_);
+        if (resolution.innerResolution == 0) {
+            continue;
+        }
+
+        if (spot) {
+            if (auto pushed = shadows_.views.TryPushBack(
+                    MakeSpotShadow(desc, locals[index].row, resolution.innerResolution,
+                                   resolution.fadeAlpha, shadowSettings_));
+                !pushed) {
+                return pushed;
+            }
+
+            continue;
+        }
+
+        for (uint32 face = 0; face < ShadowPointFaceCount; ++face) {
+            if (auto pushed = shadows_.views.TryPushBack(
+                    MakePointFaceShadow(desc, locals[index].row, face, resolution.innerResolution,
+                                        resolution.fadeAlpha, shadowSettings_));
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    auto packed = PackShadowAtlas(*allocator_, shadows_.views.View(), shadowSettings_.atlasMaxSize,
+                                  shadowSettings_.minResolution);
+    if (!packed) {
+        return Result<void>::Failure(packed.Error());
+    }
+
+    shadows_.atlas = packed.Value();
+    // 강등한 그림자의 bias·snap을 새 해상도로 다시 계산한다(26.4절).
+    for (ShadowViewSetup& setup : shadows_.views) {
+        if (setup.placed) {
+            ApplyShadowResolution(lights.Desc(setup.lightRow), shadowSettings_, setup);
+        }
+    }
+
+    // caster 판정과 묶음(26.5절): 그림자를 드리우는 행만 한 번 모으고(숨은 caster도 — Visible은
+    // 보지 않는다, 26.7절), point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. 공간
+    // 색인을 쓰는 판정은 RS-T8이다.
+    Array<uint32> candidates(*allocator_);
+    Array<uint32> pointCandidates(*allocator_);
+    Array<uint32> casters(*allocator_);
+    for (uint32 row = 0; row < scene.RowCount(); ++row) {
+        const uint32 flags = scene.Flags(row);
+        if (scene.IsRowAlive(row) && (flags & RenderInstanceCastShadow) != 0) {
+            if (auto pushed = candidates.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    uint32 pointRow = 0;
+    bool pointReady = false;
+    uint32 skipped = 0;
+    if (auto reserved = shadows_.ranges.TryResize(shadows_.views.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < shadows_.views.Size(); ++index) {
+        const ShadowViewSetup& setup = shadows_.views[index];
+        ShadowViewBatches& range = shadows_.ranges[index];
+        range = ShadowViewBatches{};
+        if (!setup.placed) {
+            continue;
+        }
+
+        const Array<uint32>* source = &candidates;
+        if (setup.kind == ShadowViewKind::PointFace) {
+            if (!pointReady || pointRow != setup.lightRow) {
+                pointCandidates.Clear();
+                const RenderLightDesc& light = lights.Desc(setup.lightRow);
+                for (const uint32 row : candidates) {
+                    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+                    const double reach = light.attenuationRadius + bounds.sphereRadius;
+                    const Vec3d offset = bounds.origin - light.position;
+                    if (Dot(offset, offset) <= reach * reach) {
+                        if (auto pushed = pointCandidates.TryPushBack(row); !pushed) {
+                            return pushed;
+                        }
+                    }
+                }
+
+                pointRow = setup.lightRow;
+                pointReady = true;
+            }
+
+            source = &pointCandidates;
+        }
+
+        casters.Clear();
+        for (const uint32 row : *source) {
+            const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+            if (ShadowCasterOverlaps(setup, bounds.origin, bounds.sphereRadius)) {
+                if (auto pushed = casters.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        range.depthOffset = static_cast<uint32>(shadows_.batches.Size());
+        auto depth = AppendInstanceBatches(scene, gpuScene, casters.View(), MeshPass::ShadowDepth,
+                                           maxInstanceIndices_, *allocator_, instanceIndices_,
+                                           shadows_.batches);
+        if (!depth) {
+            return Result<void>::Failure(depth.Error());
+        }
+
+        range.depthCount = static_cast<uint32>(shadows_.batches.Size()) - range.depthOffset;
+        range.materialOffset = static_cast<uint32>(shadows_.batches.Size());
+        auto material = AppendInstanceBatches(scene, gpuScene, casters.View(),
+                                              MeshPass::ShadowMaterial, maxInstanceIndices_,
+                                              *allocator_, instanceIndices_, shadows_.batches);
+        if (!material) {
+            return Result<void>::Failure(material.Error());
+        }
+
+        range.materialCount = static_cast<uint32>(shadows_.batches.Size()) - range.materialOffset;
+        skipped += depth.Value() + material.Value();
+    }
+
+    // view별 광원 데이터의 그림자 칸(26.7절 — 광원 순서는 directional 다음 local, LightGrid.cpp):
+    // 그 광원의 그림자 view 데이터(view 카메라 기준, ShadowViewFloat4Count씩)를 광원 데이터 뒤에
+    // 붙이고 (첫 데이터의 float4 위치, 수, fade alpha, sharpen 배율 = UE ShadowSharpen·7 + 1)을
+    // 적는다. 광원 데이터가 장치 typed buffer 상한을 넘으면 그 광원은 그림자 없이 그린다(값이 바뀔
+    // 때 Warning).
+    uint32 overLimit = 0;
+    for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
+        RenderViewResult& result = views_[viewIndex];
+        ViewLightGrid& grid = result.lightGrid;
+        const auto fill = [&](usize slot, uint32 row) noexcept -> Result<void> {
+            const RenderLightDesc& desc = lights.Desc(row);
+            const usize base = grid.forwardLightData.Size();
+            uint32 count = 0;
+            float fade = 1.0f;
+            for (const ShadowViewSetup& setup : shadows_.views) {
+                const bool mine = setup.lightRow == row && (setup.kind != ShadowViewKind::Cascade ||
+                                                            setup.viewIndex == viewIndex);
+                if (!mine) {
+                    continue;
+                }
+
+                if (grid.forwardLightData.Size() + ShadowViewFloat4Count > maxLightGridEntries_) {
+                    // 넘치면 이 광원의 그림자를 모두 뺀다.
+                    if (auto resized = grid.forwardLightData.TryResize(base); !resized) {
+                        return resized;
+                    }
+
+                    count = 0;
+                    ++overLimit;
+                    break;
+                }
+
+                if (count == 0) {
+                    fade = setup.fadeAlpha;
+                }
+
+                const usize at = grid.forwardLightData.Size();
+                if (auto resized = grid.forwardLightData.TryResize(at + ShadowViewFloat4Count);
+                    !resized) {
+                    return resized;
+                }
+
+                PackShadowViewData(setup, desc, shadowSettings_, result.view.cameraLocation,
+                                   shadows_.atlas.size, &grid.forwardLightData[at]);
+                ++count;
+            }
+
+            grid.forwardLightData[slot * ForwardLightFloat4Count + 6] =
+                shader::ShaderFloat4{static_cast<float>(base), static_cast<float>(count), fade,
+                                     desc.shadowSharpen * 7.0f + 1.0f};
+            return Result<void>::Success();
+        };
+
+        usize slot = 0;
+        for (const uint32 row : result.lights.directional) {
+            if (auto filled = fill(slot++, row); !filled) {
+                return filled;
+            }
+        }
+
+        for (uint32 index = 0; index < grid.localCount; ++index) {
+            if (auto filled = fill(slot++, result.lights.local[index]); !filled) {
+                return filled;
+            }
+        }
+    }
+
+    if (overLimit != lastShadowOverLimit_ && overLimit > 0) {
+        Log::Warning(
+            LogRenderer,
+            "{Count} light shadows do not fit the light data buffer (device typed buffer of "
+            "{Limit} elements) and are drawn without shadows",
+            overLimit, maxLightGridEntries_);
+    }
+
+    lastShadowOverLimit_ = overLimit;
+    skippedBatches_ += skipped;
+    // 그림자 묶음 생략은 수가 바뀔 때 한 번 알린다(view 묶음을 먼저 만들어 view 그리기는 밀리지
+    // 않는다).
+    if (skipped != lastShadowSkipped_ && skipped > 0) {
+        Log::Error(LogRenderer,
+                   "InstanceIndices exceed {Limit} entries: {Skipped} shadow draw batches were not "
+                   "drawn this frame",
+                   maxInstanceIndices_, skipped);
+    }
+
+    lastShadowSkipped_ = skipped;
+    // 생략·강등은 수가 바뀔 때 Warning 한 번이다(26.4절 — 조용히 빠뜨리지 않는다).
+    if (shadows_.atlas.demoted != lastShadowDemoted_ ||
+        shadows_.atlas.dropped != lastShadowDropped_) {
+        if (shadows_.atlas.demoted > 0 || shadows_.atlas.dropped > 0) {
+            Log::Warning(LogRenderer,
+                         "Shadow atlas ({Size} texels) is full: {Demoted} shadows were drawn at a "
+                         "lower resolution and {Dropped} lights are drawn without shadows",
+                         shadows_.atlas.size, shadows_.atlas.demoted, shadows_.atlas.dropped);
+        }
+
+        lastShadowDemoted_ = shadows_.atlas.demoted;
+        lastShadowDropped_ = shadows_.atlas.dropped;
+    }
+
+    if (shadows_.droppedDirectional != lastShadowDroppedDirectional_ ||
+        shadows_.droppedLocal != lastShadowDroppedLocal_) {
+        if (shadows_.droppedDirectional > 0 || shadows_.droppedLocal > 0) {
+            Log::Warning(LogRenderer,
+                         "{Directional} shadow casting directional lights beyond the first and "
+                         "{Local} local lights over the limit of {Limit} are drawn without shadows",
+                         shadows_.droppedDirectional, shadows_.droppedLocal,
+                         shadowSettings_.maxLocalLights);
+        }
+
+        lastShadowDroppedDirectional_ = shadows_.droppedDirectional;
+        lastShadowDroppedLocal_ = shadows_.droppedLocal;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

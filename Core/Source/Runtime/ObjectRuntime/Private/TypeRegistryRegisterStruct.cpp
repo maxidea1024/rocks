@@ -69,8 +69,12 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
 
+            // 형식 지움 Map 상자(객체 밖 — ExternalFieldStorage 19절)의 enum 키는 C++ 타입이 없어
+            // 대조하지 않는다(표지는 IsValidExternalField가 그 상자에만 허락한다).
+            const void* keyThunk = thunkType(context, field.id, true);
             if (keyTarget->kind != TypeKind::Enum ||
-                thunkType(context, field.id, true) != keyTarget->ops.nativeType) {
+                (keyThunk != keyTarget->ops.nativeType &&
+                 keyThunk != detail::ErasedValueNativeType())) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
 

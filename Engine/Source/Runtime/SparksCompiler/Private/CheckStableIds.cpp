@@ -727,8 +727,9 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
         }
     }
 
-    // 이은 선언(type·field·subobject)의 안정 ID를 심볼에 남긴다(bytecode 형식 8 CLAS —
-    // ScriptRuntime SR-D3). manifest의 `id`는 형식 검사를 마친 32자리 소문자 hex다(앞 16자리 high).
+    // 이은 선언(type·field·subobject·enumCase)의 안정 ID를 심볼에 남긴다(bytecode 형식 8 CLAS —
+    // ScriptRuntime SR-D3, 형식 12 TYPE enum case — EI2f8e1). manifest의 `id`는 형식 검사를 마친
+    // 32자리 소문자 hex다(앞 16자리 high).
     if (manifestValid) {
         const JsonValue items = document.Root().Find("entries");
         for (const WantedId& entry : wanted) {
@@ -736,8 +737,8 @@ void TypeChecker::CheckPackageIds(uint32 package, Span<const uint8> unstable,
                                 entry.state == WantedState::Renamed ||
                                 entry.state == WantedState::Carried;
             if (!linked || entry.entry == NoEntry ||
-                (entry.kind != TypeKind && entry.kind != FieldKind &&
-                 entry.kind != SubobjectKind)) {
+                (entry.kind != TypeKind && entry.kind != FieldKind && entry.kind != SubobjectKind &&
+                 entry.kind != EnumCaseKind)) {
                 continue;
             }
 

@@ -500,6 +500,11 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         (void)sections.items.TryPushBack(DrawItemKey{MeshPass::BasePass, mesh, cull, id, section});
+        // 그림자 depth(26.5절): 키는 늘 만들고 caster 판정이 그림자 플래그로 거른다.
+        (void)sections.items.TryPushBack(
+            ShadowDepthMaterialNeeded(material->traits)
+                ? DrawItemKey{MeshPass::ShadowMaterial, mesh, cull, id, section}
+                : DrawItemKey{MeshPass::ShadowDepth, mesh, cull, {}, section});
     }
 
     velocityExcluded_ += sections.velocityExcluded;

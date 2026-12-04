@@ -31,8 +31,11 @@ struct ScriptFieldRecord {
     // 아니면 null)이다.
     StringView name;
     const script_math::MathMirror* mirror = nullptr;
-    // Optional 필드의 내부 형식이다(12절 EI2f8a2 — 수학 내부면 mirror가 그 표 항목).
+    // Optional 필드의 내부 형식이다(12절 EI2f8a2 — 수학 내부면 mirror가 그 표 항목). 배열·Set은
+    // 원소, Map은 값 형식이다(12절 EI2f8d).
     ValueType element{};
+    // Map 필드의 키 형식이다(12절 EI2f8d2b3 — 아니면 비어 있다).
+    ValueType key{};
     // 엔진 struct 필드(12절 EI2f8c)의 struct lease(값 연산이 그 레코드를 가리킨다 — 함수표보다 오래
     // 쥔다), 상자 값 연산·칸, host 배치 번호다.
     TypeLease structType;
@@ -41,6 +44,17 @@ struct ScriptFieldRecord {
     usize structLayout = 0;
     sparks::VmFieldLocation location;
     RuntimeExternalFieldOps ops;
+};
+
+// 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2). 기록의 주소가 enum의 native 키다
+// (C++ 형식이 없다 — RegisterEnum이 고유 키를 요구한다).
+struct ScriptEnumRecord {
+    explicit ScriptEnumRecord(Allocator& allocator) noexcept : toolName(allocator) {
+    }
+
+    TypeId id{};
+    TypeRegistrationToken token{};
+    String toolName;
 };
 
 struct ScriptClassRecord {

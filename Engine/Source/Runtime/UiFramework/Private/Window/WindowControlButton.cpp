@@ -76,10 +76,23 @@ Result<void> WindowControlButton::OnPaint(PaintList& list, int32 layer) const no
     const Vec2 size = style_.buttonSize;
     const Vec2 offset = (geometry.size - size) * 0.5f;
     const bool disabled = !IsEnabled() || list.IsDisabled();
-    const LinearColor ink =
+    const LinearColor base =
         PaintForegroundColor(disabled).Resolve(list.Theme(), list.ColorContext());
+    const LinearColor ink{base.r * iconTint_.r, base.g * iconTint_.g, base.b * iconTint_.b,
+                          base.a * iconTint_.a};
     const auto icon = geometry.MakeChild(size, {1, 0, 0, 1, offset.x, offset.y}, {}, {});
     return list.TryAddBrush(icon, Brush::Vector(CurrentIcon(), size), ink, layer);
+}
+
+void WindowControlButton::SetIconTint(LinearColor tint) noexcept {
+    if (!(iconTint_ == tint)) {
+        iconTint_ = tint;
+        InvalidatePaint();
+    }
+}
+
+LinearColor WindowControlButton::IconTint() const noexcept {
+    return iconTint_;
 }
 
 } // namespace rocks::ui

@@ -35,10 +35,13 @@ internal static class ModuleDescriptor
     // schema `base`·`interfaces`에 쓰고 노출 함수(ScriptCallable)를 읽는다.
     // 16: 필드 editor(편집 메타데이터 지정자 — 노출·편집 위치·도움말·플래그·숫자 범위·단위·배열 제목·표시 순서, Docs/Design/EditorMetadata 1.5절
     // EM-D11). 파생 모듈이 상속 필드의 편집 블록을 같은 값으로 내고(등록이 깊게 대조한다) DisplayAfter·범주 검사가 기반 필드를 본다.
-    private const int DescriptorSchema = 16;
+    // 17: 필드 editor에 객체·클래스 필터(allowedTypes·excludedTypes·mustImplement)와 후보 함수(options) — EditorMetadata 2.5·2.6절.
+    // 18: 필드 editor에 편집 조건 원문(enableIf·showIf) — EditorMetadata 3.6절. 파생 모듈이 상속 필드의 후위 표를 다시 컴파일한다.
+    private const int DescriptorSchema = 18;
 
     private static readonly string[] FieldEditorKeys =
-        ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter"];
+        ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
+         "allowedTypes", "excludedTypes", "mustImplement", "options", "enableIf", "showIf"];
 
     // 필드 편집 지정자를 쓴다(빈 값도 모든 키를 쓴다 — 결정적 서식).
     private static void WriteFieldEditor(Utf8JsonWriter json, FieldEditorSpec editor)
@@ -63,6 +66,22 @@ internal static class ModuleDescriptor
         json.WriteString("units", editor.Units);
         json.WriteString("elementTitle", editor.ElementTitle);
         json.WriteString("displayAfter", editor.DisplayAfter);
+        foreach ((string key, IReadOnlyList<string> names) in new[] { ("allowedTypes", editor.AllowedTypes), ("excludedTypes", editor.ExcludedTypes) })
+        {
+            json.WriteStartArray(key);
+            foreach (string name in names)
+            {
+                json.WriteStringValue(name);
+            }
+
+            json.WriteEndArray();
+        }
+
+        json.WriteString("mustImplement", editor.MustImplement);
+        json.WriteString("options", editor.Options);
+        // 편집 조건은 원문을 싣는다(파생 모듈이 상속 필드의 표를 같은 규칙으로 다시 컴파일한다 — EditorMetadata 3.6절).
+        json.WriteString("enableIf", editor.EnableIf);
+        json.WriteString("showIf", editor.ShowIf);
         json.WriteEndObject();
     }
 
@@ -105,8 +124,45 @@ internal static class ModuleDescriptor
             Units = Text("units") is "" || EditorSpecifiers.UnitNames.Contains(Text("units")) ? Text("units") : throw invalid("editor.units"),
             ElementTitle = Text("elementTitle"),
             DisplayAfter = Text("displayAfter"),
+            AllowedTypes = Names("allowedTypes"),
+            ExcludedTypes = Names("excludedTypes"),
+            MustImplement = Qualified("mustImplement"),
+            Options = Qualified("options"),
+            EnableIf = Condition("enableIf"),
+            ShowIf = Condition("showIf"),
         };
         return editor;
+
+        string Condition(string key)
+        {
+            string text = Text(key);
+            return text.Length == 0 || EditorSpecifiers.IsDisplayText(text, EditorSpecifiers.MaxEditConditionBytes, allowNewline: false)
+                ? text
+                : throw invalid("editor." + key);
+        }
+
+        string Qualified(string key)
+        {
+            string name = Text(key);
+            return name.Length == 0 || EditorSpecifiers.IsQualifiedName(name) ? name : throw invalid("editor." + key);
+        }
+
+        IReadOnlyList<string> Names(string key)
+        {
+            List<string> names = [];
+            foreach (JsonElement entry in element.GetProperty(key).EnumerateArray())
+            {
+                string name = entry.GetString() ?? throw invalid("editor." + key);
+                if (!EditorSpecifiers.IsQualifiedName(name) || names.Contains(name) || names.Count == EditorSpecifiers.MaxEditTypeFilters)
+                {
+                    throw invalid("editor." + key);
+                }
+
+                names.Add(name);
+            }
+
+            return names;
+        }
     }
 
     // 클래스의 선언 subobject 소유 구조(Docs/Design/Prefab 10.2절)를 쓴다.

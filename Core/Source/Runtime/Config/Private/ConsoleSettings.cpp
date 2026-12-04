@@ -634,9 +634,13 @@ Result<void> RegisterFieldSettings(ConfigState& state, usize sectionIndex) noexc
         setting.flags = ConsoleFlagsOfField(field.flags);
         Result<void> filled = setting.name.TryAssign(ConsoleSettingsToView(field.consoleName));
         if (filled) {
-            filled = setting.help.TryAssign(schema.displayName.Size() != 0
-                                                ? ConsoleSettingsToView(schema.displayName)
-                                                : ConsoleSettingsToView(EffectiveToolName(schema)));
+            // 도움말은 Help, 없으면 표시 이름, 그것도 없으면 도구
+            // 이름이다(Docs/Design/EditorMetadata 1.1절).
+            filled =
+                setting.help.TryAssign(field.help.Size() != 0 ? ConsoleSettingsToView(field.help)
+                                       : schema.displayName.Size() != 0
+                                           ? ConsoleSettingsToView(schema.displayName)
+                                           : ConsoleSettingsToView(EffectiveToolName(schema)));
         }
 
         if (filled) {

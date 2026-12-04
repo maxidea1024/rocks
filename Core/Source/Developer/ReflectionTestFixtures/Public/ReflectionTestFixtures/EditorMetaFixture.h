@@ -3,7 +3,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefs.h>
+#include <ReflectionTestFixtures/InterfaceFixture.h>
 
 namespace rocks::reflection_fixture {
 
@@ -11,6 +14,21 @@ namespace rocks::reflection_fixture {
 // EditorMetaRegistrationTests). 생성 코드가 지정자마다 편집 블록을 맞게 내는지(노출·편집
 // 위치·도움말·범주·숫자 범위와 Float32 반올림· 끝 빼기·단위·표시 플래그·배열 제목·표시 순서) 실행
 // 중에 본다.
+// 편집 조건 fixture의 enum이다(EditorMetadata 3장 CU1c1 — enum 비교·Flags 비트 시험).
+ROCKS_ENUM()
+enum class EditorMetaMode : uint8 {
+    Off = 0,
+    Fast = 1,
+    Slow = 2,
+};
+
+ROCKS_ENUM(Flags)
+enum class EditorMetaFeatures : uint32 {
+    None = 0,
+    Shadows = 1,
+    Fog = 2,
+};
+
 ROCKS_STRUCT()
 struct EditorMetaEntry {
     ROCKS_GENERATED_BODY()
@@ -24,7 +42,22 @@ class EditorMetaHolder : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit EditorMetaHolder(Allocator& allocator) noexcept : note(allocator), entries(allocator) {
+    explicit EditorMetaHolder(Allocator& allocator) noexcept
+        : note(allocator), entries(allocator), preset(allocator), allocator_(&allocator) {
+    }
+
+    // preset의 후보 목록이다(Options — 비어 있다, 시험은 함수 ID만 본다).
+    ROCKS_FUNCTION(Pure) Array<String> PresetOptions() const noexcept {
+        return Array<String>(*allocator_);
+    }
+
+    // 편집 조건이 부르는 함수다(EnableIf·ShowIf — 멤버 Function()·static Type::Function()).
+    ROCKS_FUNCTION(Pure) bool IsTunable() const noexcept {
+        return delay > 0;
+    }
+
+    ROCKS_FUNCTION(Pure) static bool AlwaysShown() noexcept {
+        return true;
     }
 
     ROCKS_PROPERTY(Edit, Category = "Tuning|Limits",
@@ -41,6 +74,34 @@ public:
     Array<EditorMetaEntry> entries;
     ROCKS_PROPERTY(DisplayOnly, Category = "Lists", Units = "Bytes", FixedUnits) uint32 bytes = 0;
     ROCKS_PROPERTY() int32 hidden = 0;
+    ROCKS_PROPERTY(Edit, Category = "Refs",
+                   AllowedTypes = "rocks::reflection_fixture::EditorMetaHolder", NoClear)
+    ObjectRef<Object> link;
+    ROCKS_PROPERTY(Edit, Category = "Refs", AllowAbstract,
+                   MustImplement = "rocks::reflection_fixture::IFixtureMarked")
+    ClassRef<EditorMetaHolder> kind;
+    ROCKS_PROPERTY(Edit, Category = "Text", Options = "PresetOptions") String preset;
+    // 편집 조건(EditorMetadata 3장): 인라인 토글 bool과 그것 하나만 읽는 EnableIf, enum·Flags·숫자·
+    // 참조·함수 연산을 모두 쓰는 식, bool == false와 NoInlineToggle.
+    ROCKS_PROPERTY(Edit, Category = "Conditions", InlineToggle) bool useLimit = false;
+    ROCKS_PROPERTY(Edit, Category = "Conditions", EnableIf = "useLimit") int32 limit = 10;
+    ROCKS_PROPERTY(Edit, Category = "Conditions") EditorMetaMode mode = EditorMetaMode::Off;
+    ROCKS_PROPERTY(Edit, Category = "Conditions")
+    EditorMetaFeatures features = EditorMetaFeatures::None;
+    ROCKS_PROPERTY(Edit, Category = "Conditions",
+                   EnableIf = "mode == EditorMetaMode::Fast && features & "
+                              "rocks::reflection_fixture::EditorMetaFeatures::Fog",
+                   ShowIf = "ratio > 0.1 || limit >= -2 || bytes != 7 || link == null || "
+                            "IsTunable() || "
+                            "rocks::reflection_fixture::EditorMetaHolder::AlwaysShown()")
+    float strength = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Conditions") bool advancedMode = false;
+    ROCKS_PROPERTY(Edit, Category = "Conditions", EnableIf = "advancedMode == false",
+                   NoInlineToggle)
+    int32 fallback = 0;
+
+private:
+    ROCKS_NATIVE() Allocator* allocator_;
 };
 
 } // namespace rocks::reflection_fixture

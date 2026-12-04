@@ -10,6 +10,7 @@ namespace rocks {
 
 namespace detail {
 struct ScriptClassRecord;
+struct ScriptEnumRecord;
 struct ScriptClassOps;
 } // namespace detail
 
@@ -116,11 +117,15 @@ private:
                                StringBuilderBase& reason) noexcept;
     // 이 호출이 등록한 first번째부터의 클래스를 되돌린다(RegisterClasses 실패).
     void RollbackClasses(usize first) noexcept;
+    // first 뒤에 등록한 Sparks enum을 역순으로 해제한다(12절 EI2f8e2).
+    void RollbackEnums(usize first) noexcept;
 
     Allocator* allocator_;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;
+    // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2 — 등록 순, 해제는 클래스 뒤 역순).
+    Array<UniquePtr<detail::ScriptEnumRecord>> enums_;
     HashMap<uint64, InstanceState> instances_;
     // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다).
     Array<uint64> dirty_;

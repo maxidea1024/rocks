@@ -363,6 +363,8 @@ private:
         // 이벤트는 한 번만).
         bool started = false;
         bool everStarted = false;
+        // Clip·String·배열 파라미터 값 보유 상한 Warning을 냈다(재생마다 한 번 — 3.57.31절).
+        bool graphHoldWarned = false;
         bool paramsDirty = false;
         // 보내기 전에 받은 Stop의 fade다(NoPendingStop이면 없음).
         uint32 pendingStopFade = 0;
@@ -938,6 +940,18 @@ private:
     void ApplySetGraphParameter(const ControlCommand& command) noexcept;
     void ApplyGraphStart(Record& record) noexcept;
     void PruneGraphCaches() noexcept;
+    // 소유자를 record의 clip 칸에 쥔다(같은 내용이면 이미 쥔 것을 돌려준다). 재생마다
+    // MaxGraphValueHolds를 넘으면 null(재생마다 한 번 Warning·graphParameterDropped)이다.
+    SharedPtr<const soundgraph::SoundGraphParameterValue>
+    HoldGraphValue(Record& record,
+                   const SharedPtr<const soundgraph::SoundGraphParameterValue>& holder) noexcept;
+    void ReleaseGraphValueHolds(uint32 clip) noexcept;
+    // 상주 압축 clip의 디코더를 인스턴스에 준비한다(3.57.34절 — 실패는
+    // Warning·graphClipUnsupported). value는 Clip·Clip 배열 값이다(그 밖 타입은 아무것도 하지
+    // 않는다).
+    void PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
+                           const soundgraph::SoundValue& value) noexcept;
+    void PrepareGraphProgramClips(soundgraph::SoundGraphInstance& instance) noexcept;
     void ApplyReplaceGraph(const ControlCommand& command, uint64 now) noexcept;
     // 캐시의 입력 번호를 옛 프로그램 이름으로 새 프로그램에서 다시 찾는다(같은 이름·타입만 남기고
     // trigger는 버린다).
@@ -1096,6 +1110,8 @@ private:
     struct GraphCachedValue {
         uint32 input = 0;
         soundgraph::SoundValue value;
+        // Clip·String·배열 값의 소유자다(value는 그 안 주소).
+        SharedPtr<const soundgraph::SoundGraphParameterValue> holder;
         bool hasValue = false;
         uint32 pendingTriggers = 0;
     };
@@ -1109,6 +1125,15 @@ private:
     };
 
     Array<GraphParameterCache> graphCaches_;
+
+    // 재생 clip 칸이 쥔 파라미터 값 소유자다(노드 상태가 주소를 블록 너머로 쥘 수 있어 칸이 끝날
+    // 때까지 — 3.57.31절).
+    struct GraphValueHold {
+        uint32 clip = 0;
+        SharedPtr<const soundgraph::SoundGraphParameterValue> value;
+    };
+
+    Array<GraphValueHold> graphValueHolds_;
     // 엔진 seed 흐름이다(재생마다 하나씩 — 3.57.5절).
     uint64 graphSeedCounter_ = 0;
     // audio.graph.* 설정과 seed 흐름이 시작한 값이다.

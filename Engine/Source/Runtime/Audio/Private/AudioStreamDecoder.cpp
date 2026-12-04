@@ -181,6 +181,31 @@ AudioStreamDecoder::~AudioStreamDecoder() noexcept {
     ReleaseChunk();
 }
 
+Result<void> AudioStreamDecoder::Restart(uint32 startFrame, bool loop, uint32 loopBegin,
+                                         uint32 loopEnd) noexcept {
+    const uint64 frames = header_.frames;
+    const bool wholeLoop = loopBegin == 0 && loopEnd == 0;
+    const uint64 end = wholeLoop ? frames : loopEnd;
+    if (startFrame >= frames || (!wholeLoop && !(loopBegin < loopEnd && loopEnd <= frames)) ||
+        (loop && startFrame >= end)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ReleaseChunk();
+    desc_.startFrame = startFrame;
+    desc_.loop = loop;
+    desc_.loopBegin = loopBegin;
+    desc_.loopEnd = loopEnd;
+    loopBegin_ = wholeLoop ? 0 : loopBegin;
+    loopEnd_ = wholeLoop ? static_cast<uint32>(frames) : loopEnd;
+    effective_ = startFrame;
+    codecCursor_ = 0;
+    pendingOffset_ = 0;
+    pendingFrames_ = 0;
+    finished_ = false;
+    return Result<void>::Success();
+}
+
 uint64 AudioStreamDecoder::SegmentEnd() const noexcept {
     return desc_.loop ? loopEnd_ : header_.frames;
 }

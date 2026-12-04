@@ -1,6 +1,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Material/EngineMaterialIds.h>
 #include <Material/MaterialModule.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
@@ -2098,9 +2099,9 @@ TEST(UnrealExchange_MaterialGraphDefault) {
         input.registry = &env.objects;
         input.access = env.access;
         input.allocator = &allocator;
-        auto built = TranslateExchangeDefaultMaterialGraph(
-            input, AssetId{Guid{0x740a1bef33014c55ull, 0xbd571e11ac78a5f3ull}}, attempt.document,
-            attempt.layout, attempt.failure);
+        auto built = TranslateExchangeDefaultMaterialGraph(input, EngineDefaultSurfaceMaterialId,
+                                                           attempt.document, attempt.layout,
+                                                           attempt.failure);
         REQUIRE(built);
         CHECK(Main(attempt).nodes.Size() == 2 && Main(attempt).edges.Size() == 1);
         CHECK(CountType(env, attempt, "Material.MaterialSample") == 1);

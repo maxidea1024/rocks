@@ -14,7 +14,6 @@ namespace rocks::ui {
 class Application;
 class PanelWidget;
 class WidgetSlot;
-class WidgetFieldBindings;
 
 // 게임 스레드의 Borrow 범위에서 사용한다. TakeElement는 화면에 붙일 트리를 만들거나 재사용한다.
 ROCKS_CLASS(Abstract)
@@ -93,13 +92,13 @@ public:
                                        AccessibleBehavior summary, bool allowChildren) noexcept;
     const Text& GetAccessibleText() const noexcept;
     const Text& GetAccessibleSummaryText() const noexcept;
-    // 모델로 사용한 위젯의 알림 저장소다. 구독자가 있는 속성만 변경을 전달한다.
-    Result<SharedPtr<WidgetFieldBindings>> FieldNotifications(ObjectRegistry& objects) noexcept;
     Guid StableId() const noexcept;
     SharedPtr<Element> CachedElement() const noexcept;
 
 protected:
-    void NotifyPropertyChanged(StringView name) noexcept;
+    // Notify 필드 통지(NotifyChanged — Docs/Design/UiToolkit 40.1절)가 실패하면 Warning을
+    // 남긴다(필드 값은 이미 바뀌었다 — 통지만 빠진다). field는 로그용 도구 이름이다.
+    void LogNotifyFailure(const Result<void>& result, StringView field) const noexcept;
     virtual Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept = 0;
     virtual void ApplyProperties(Element& element) noexcept;
     virtual void OnRebuilt() noexcept;
@@ -114,7 +113,7 @@ private:
                                     const Text& summary, AccessibleBehavior behavior,
                                     AccessibleBehavior summaryBehavior,
                                     bool allowChildren) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "toolTipText") Text toolTipText_;
+    ROCKS_PROPERTY(ReadOnly, Name = "toolTipText", Notify) Text toolTipText_;
     ROCKS_PROPERTY(ReadOnly, Name = "toolTipWidget") ObjectRef<Widget> toolTipWidget_;
     ROCKS_PROPERTY(ReadOnly, Name = "accessibleText") Text accessibleText_;
     ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryText") Text accessibleSummaryText_;
@@ -133,15 +132,14 @@ private:
     friend class WidgetTree;
     ROCKS_PROPERTY(ReadOnly, Name = "stableId") Guid stableId_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "slot") ObjectRef<WidgetSlot> slot_;
-    ROCKS_PROPERTY(ReadOnly, Name = "enabled") bool enabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibility") uint8 visibility_ = 255;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceVolatile") bool forceVolatile_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "enabled", Notify) bool enabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "visibility", Notify) uint8 visibility_ = 255;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceVolatile", Notify) bool forceVolatile_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "clipToBounds") uint8 clipToBounds_ = 255;
     ROCKS_PROPERTY(ReadOnly, Name = "cursorOverride") uint8 cursorOverride_ = 255;
     ROCKS_PROPERTY(ReadOnly, Name = "renderTransform") WidgetTransform transform_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "renderPivot") Vec2 renderPivot_ { 0.5f, 0.5f };
-    ROCKS_PROPERTY(ReadOnly, Name = "renderOpacity") float renderOpacity_ = 1;
-    ROCKS_NATIVE() SharedPtr<WidgetFieldBindings> fieldNotifications_;
+    ROCKS_PROPERTY(ReadOnly, Name = "renderOpacity", Notify) float renderOpacity_ = 1;
     ROCKS_NATIVE() WeakPtr<Element> cached_;
     ROCKS_NATIVE() bool rebuilding_ = false;
 };

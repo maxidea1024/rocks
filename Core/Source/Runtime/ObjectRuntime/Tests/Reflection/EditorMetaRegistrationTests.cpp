@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
+#include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <Core/Math/DisplayUnitNames.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -339,12 +340,96 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
 
 // 생성 코드가 지정자마다 편집 블록을 맞게 낸다(EditorMetadata 2장 CU1b — EditorMetaFixture.h). 편집
 // 데이터가 꺼진 빌드는 블록이 없다.
+#if ROCKS_WITH_EDITOR_DATA
+// schema에서 이름이 name인 함수의 ID다(없으면 Guid{}).
+Guid FunctionIdNamed(const TypeSchema& schema, StringView name) noexcept {
+    for (const FunctionSchema& function : schema.functions) {
+        if (StringView(function.name.Data(), function.name.Size()) == name) {
+            return function.id;
+        }
+    }
+
+    return Guid{};
+}
+
+bool OpIs(const EditConditionOp& op, EditConditionOpCode code) noexcept {
+    return op.code == code;
+}
+
+// 생성 편집 조건 표(EditorMetadata 3.3·3.6절 — CU1c1): 연산 순서, 필드·함수 ID, static 표지, enum
+// 값, 정수 부호, Float32 리터럴 반올림, 인라인 토글·NoInlineToggle 플래그, 원문.
+template <class FieldOf>
+void CheckGeneratedConditions(const TypeSchema& schema, const FieldOf& field) noexcept {
+    using Op = EditConditionOpCode;
+    const FieldEditorMeta* useLimit = field("useLimit").editor;
+    REQUIRE(useLimit != nullptr);
+    CHECK(HasFlag(useLimit->flags, FieldEditFlags::InlineToggle));
+    CHECK(useLimit->enableIf.ops.Size() == 0 && useLimit->showIf.ops.Size() == 0);
+
+    const FieldEditorMeta* limit = field("limit").editor;
+    REQUIRE(limit != nullptr);
+    REQUIRE(limit->enableIf.ops.Size() == 1);
+    CHECK(OpIs(limit->enableIf.ops[0], Op::LoadField) &&
+          limit->enableIf.ops[0].field == field("useLimit").id);
+    CHECK(StringView(limit->enableIf.text.Data(), limit->enableIf.text.Size()) ==
+          StringView("useLimit"));
+
+    // mode == EditorMetaMode::Fast && features & ...::Fog
+    const FieldEditorMeta* strength = field("strength").editor;
+    REQUIRE(strength != nullptr);
+    const Span<const EditConditionOp> enable = strength->enableIf.ops;
+    REQUIRE(enable.Size() == 7);
+    CHECK(OpIs(enable[0], Op::LoadField) && enable[0].field == field("mode").id);
+    CHECK(OpIs(enable[1], Op::PushEnum) && enable[1].number.kind == EditNumber::Kind::Int &&
+          enable[1].number.integer == 1);
+    CHECK(OpIs(enable[2], Op::Equal));
+    CHECK(OpIs(enable[3], Op::LoadField) && enable[3].field == field("features").id);
+    CHECK(OpIs(enable[4], Op::PushEnum) && enable[4].number.integer == 2);
+    CHECK(OpIs(enable[5], Op::BitTest));
+    CHECK(OpIs(enable[6], Op::And));
+
+    // ratio > 0.1 || limit >= -2 || bytes != 7 || link == null || IsTunable() || ...AlwaysShown()
+    const Span<const EditConditionOp> show = strength->showIf.ops;
+    REQUIRE(show.Size() == 19);
+    CHECK(OpIs(show[0], Op::LoadField) && show[0].field == field("ratio").id);
+    CHECK(OpIs(show[1], Op::PushFloat) && show[1].number.kind == EditNumber::Kind::Float &&
+          show[1].number.real == static_cast<double>(0.1f));
+    CHECK(OpIs(show[2], Op::Greater));
+    CHECK(OpIs(show[3], Op::LoadField) && show[3].field == field("limit").id);
+    CHECK(OpIs(show[4], Op::PushInt) && show[4].number.integer == -2);
+    CHECK(OpIs(show[5], Op::GreaterEqual) && OpIs(show[6], Op::Or));
+    CHECK(OpIs(show[7], Op::LoadField) && show[7].field == field("bytes").id);
+    CHECK(OpIs(show[8], Op::PushUInt) && show[8].number.kind == EditNumber::Kind::UInt &&
+          show[8].number.unsignedValue == 7);
+    CHECK(OpIs(show[9], Op::NotEqual) && OpIs(show[10], Op::Or));
+    CHECK(OpIs(show[11], Op::LoadField) && show[11].field == field("link").id);
+    CHECK(OpIs(show[12], Op::PushNull) && OpIs(show[13], Op::Equal) && OpIs(show[14], Op::Or));
+    CHECK(OpIs(show[15], Op::CallFunction) && !show[15].staticCall &&
+          show[15].function == FunctionIdNamed(schema, "IsTunable"));
+    CHECK(OpIs(show[16], Op::Or));
+    CHECK(OpIs(show[17], Op::CallFunction) && show[17].staticCall &&
+          show[17].function == FunctionIdNamed(schema, "AlwaysShown"));
+    CHECK(OpIs(show[18], Op::Or));
+    CHECK(show[15].function != Guid{} && show[17].function != Guid{});
+
+    // advancedMode == false, NoInlineToggle
+    const FieldEditorMeta* fallback = field("fallback").editor;
+    REQUIRE(fallback != nullptr);
+    CHECK(HasFlag(fallback->flags, FieldEditFlags::NoInlineToggle));
+    REQUIRE(fallback->enableIf.ops.Size() == 3);
+    CHECK(OpIs(fallback->enableIf.ops[1], Op::PushBool) && !fallback->enableIf.ops[1].boolean);
+    CHECK(OpIs(fallback->enableIf.ops[2], Op::Equal));
+}
+#endif
+
 TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
     using reflection_fixture::EditorMetaEntry;
     using reflection_fixture::EditorMetaHolder;
     SystemAllocator allocator;
     {
         TypeRegistry types(allocator);
+        REQUIRE(GeneratedType<reflection_fixture::EditorMetaMode>::Register(types));
+        REQUIRE(GeneratedType<reflection_fixture::EditorMetaFeatures>::Register(types));
         REQUIRE(GeneratedType<EditorMetaEntry>::Register(types));
         REQUIRE(GeneratedType<EditorMetaHolder>::Register(types));
         auto holder = types.Acquire(GeneratedType<EditorMetaHolder>::Id());
@@ -402,6 +487,30 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
               HasFlag(bytes->flags, FieldEditFlags::FixedUnits));
         CHECK(field("hidden").editor == nullptr);
 
+        // 객체·클래스 필터와 후보 함수(EditorMetadata 2.5·2.6절).
+        const FieldEditorMeta* link = field("link").editor;
+        REQUIRE(link != nullptr);
+        REQUIRE(link->allowedTypes.Size() == 1);
+        CHECK(link->allowedTypes[0] == GeneratedType<EditorMetaHolder>::Id());
+        CHECK(HasFlag(link->flags, FieldEditFlags::NoClear));
+        const FieldEditorMeta* kind = field("kind").editor;
+        REQUIRE(kind != nullptr);
+        CHECK(HasFlag(kind->flags, FieldEditFlags::AllowAbstract));
+        CHECK(kind->mustImplement == TypeIdOf<reflection_fixture::IFixtureMarked>());
+        const FieldEditorMeta* preset = field("preset").editor;
+        REQUIRE(preset != nullptr);
+        CHECK(!preset->optionsStatic);
+        bool optionsFound = false;
+        for (const FunctionSchema& function : schema.functions) {
+            optionsFound =
+                optionsFound || (function.id == preset->options &&
+                                 StringView(function.name.Data(), function.name.Size()) ==
+                                     StringView("PresetOptions"));
+        }
+
+        CHECK(optionsFound);
+        CheckGeneratedConditions(schema, field);
+
         auto entry = types.AcquireValueType(GeneratedType<EditorMetaEntry>::Id(), TypeKind::Struct);
         REQUIRE(entry);
         const FieldEditorMeta* rank = nullptr;
@@ -425,6 +534,24 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 열거자 Help는 enum 편집 블록의 열거자 도움말로 간다(EditorMetadata 2.8절 — 편집 데이터가 꺼진
+// 빌드는 블록이 없다).
+TEST(EditorMeta_EnumeratorHelpReachesTheEnumBlock) {
+    const EnumSchema& schema = GeneratedType<TextureGroup>::Schema();
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(schema.editor != nullptr);
+    REQUIRE(schema.editor->enumeratorHelp.Size() == schema.values.Size());
+    for (usize index = 0; index < schema.values.Size(); ++index) {
+        const Span<const char> help = schema.editor->enumeratorHelp[index];
+        const bool eightBit = schema.values[index].value == 7;
+        CHECK(StringView(help.Data(), help.Size()) ==
+              (eightBit ? StringView("Eight-bit data textures") : StringView()));
+    }
+#else
+    CHECK(schema.editor == nullptr);
+#endif
 }
 
 } // namespace editor_meta_registration_tests_file

@@ -49,6 +49,7 @@ struct BundleSet {
         for (const shader::ShaderTypeName& type : types) {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
                                type.hash == render::GBufferPixelType.hash ||
+                               type.hash == render::ShadowDepthPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
@@ -145,13 +146,19 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
                                        render::StaticMeshVertexInputName.hash,
                                        traits) == render::MaterialBundleState::Incomplete);
 
+    // 마스크·WPO는 그림자 depth 둘도 요구한다(26.5절 RS3b).
     const shader::ShaderTypeName allPasses[] = {
-        render::DepthPassVertexType, render::DepthPassPixelType, render::ForwardOpaqueVertexType,
-        render::ForwardOpaquePixelType};
+        render::DepthPassVertexType,     render::DepthPassPixelType,
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType,
+        render::ShadowDepthVertexType,   render::ShadowDepthPixelType};
     BundleSet full(allPasses);
     REQUIRE(full.ready);
     CHECK(Judge(full, masked) == render::MaterialBundleState::Complete);
     CHECK(Judge(full, traits) == render::MaterialBundleState::Complete);
+    BundleSet noShadow(Span<const shader::ShaderTypeName>(allPasses, 4));
+    REQUIRE(noShadow.ready);
+    CHECK(Judge(noShadow, masked) == render::MaterialBundleState::Incomplete);
+    CHECK(Judge(noShadow, traits) == render::MaterialBundleState::Complete);
 
     // WPO만 쓰면 DepthPassVertex만 있으면 되고, PDO는 둘 다 요구한다. 엔진 기본 머티리얼은 넷을
     // 모두 요구한다.
@@ -161,9 +168,10 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     pdo.usesPdo = true;
     material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
     engineDefault.engineDefaultMaterial = true;
-    const shader::ShaderTypeName vertexDepth[] = {render::DepthPassVertexType,
-                                                  render::ForwardOpaqueVertexType,
-                                                  render::ForwardOpaquePixelType};
+    const shader::ShaderTypeName vertexDepth[] = {
+        render::DepthPassVertexType, render::ForwardOpaqueVertexType,
+        render::ForwardOpaquePixelType, render::ShadowDepthVertexType,
+        render::ShadowDepthPixelType};
     BundleSet vertexOnly(vertexDepth);
     REQUIRE(vertexOnly.ready);
     CHECK(Judge(vertexOnly, wpo) == render::MaterialBundleState::Complete);
@@ -218,8 +226,8 @@ TEST(RendererShaders_MaterialBundleRenderPaths) {
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
 
     const shader::ShaderTypeName deferredAll[] = {
-        render::DepthPassVertexType, render::DepthPassPixelType, render::GBufferVertexType,
-        render::GBufferPixelType};
+        render::DepthPassVertexType, render::DepthPassPixelType,    render::GBufferVertexType,
+        render::GBufferPixelType,    render::ShadowDepthVertexType, render::ShadowDepthPixelType};
     BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
     REQUIRE(deferredDefault.ready);
     CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);

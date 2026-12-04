@@ -37,12 +37,14 @@ void ComboBoxWidgetBase::OptionsChanged(int32 selection) noexcept {
     selectedIndex_ = selection;
     // 선택 항목이 지워져 해제되면 Element가 (-1, Direct) 사건을 보낸다(UE RemoveOption →
     // ClearSelection — 위젯이 있을 때만, 21.5a절).
-    if (auto live = CachedElement()) {
+    auto live = CachedElement();
+    if (live) {
         StaticElementCast<ComboBox>(*live).UpdateOptions(OptionCount(), selection);
     }
 
-    if (changed) {
-        NotifyPropertyChanged("selectedIndex");
+    // 위젯이 있고 선택이 해제되면 Element 사건 처리가 알린다(두 번 알리지 않는다).
+    if (changed && !(live && selection < 0)) {
+        LogNotifyFailure(NotifyChanged<&ComboBoxWidgetBase::selectedIndex_>(), "selectedIndex");
     }
 }
 
@@ -65,7 +67,7 @@ Result<void> ComboBoxWidgetBase::SetSelectedIndex(ObjectRegistry& objects, int32
     }
 
     selectedIndex_ = index;
-    NotifyPropertyChanged("selectedIndex");
+    LogNotifyFailure(NotifyChanged<&ComboBoxWidgetBase::selectedIndex_>(), "selectedIndex");
     // UE SetSelectedIndex는 위젯이 없으면 HandleSelectionChanged(Direct)로 사건을 보낸다
     // (ComboBoxString.cpp 226–247행). 해제(-1)는 ClearSelection처럼 사건이 없다.
     if (index >= 0) {
@@ -164,7 +166,9 @@ Result<SharedPtr<Element>> ComboBoxWidgetBase::BuildElement(ObjectRegistry& obje
                 auto* value = widget.Value().Get().Value();
                 if (value->CachedElement().Get() == native) {
                     value->selectedIndex_ = index;
-                    value->NotifyPropertyChanged("selectedIndex");
+                    value->LogNotifyFailure(
+                        value->NotifyChanged<&ComboBoxWidgetBase::selectedIndex_>(),
+                        "selectedIndex");
                     value->selectionChanged_.Broadcast({objects, objects.OwnerAccess(), owner},
                                                        index, ToWidgetSelectionCause(cause));
                 }

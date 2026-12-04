@@ -1679,6 +1679,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::advancedMode",
+      "id": "d5698da782924c98a44b87c0cade3d1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::bytes",
       "id": "416cfa8bc65c471d9d636fb653b5ef7f",
       "aliases": [],
@@ -1700,8 +1707,50 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::fallback",
+      "id": "ddb0c742874944cea66ec766a101076f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::features",
+      "id": "facdc2a4aa64485e82224453106fb4c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::hidden",
       "id": "58191a6f37b143999b5857f713d76150",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::kind",
+      "id": "160cf837969b4aac9d9308b8b5d496b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::limit",
+      "id": "a44c142bd6ad44e3889a0d8f3b1694ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::link",
+      "id": "83101800b81f4dd38e40bec79a13e2c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::mode",
+      "id": "c42d206fd6024a37aa8301c785a8b141",
       "aliases": [],
       "retired": false
     },
@@ -1721,8 +1770,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::preset",
+      "id": "a520f9d5503140d1a3aa0b2bd399adde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::EditorMetaHolder::ratio",
       "id": "b13cb8153510452aab5246384603db06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::strength",
+      "id": "81f2cfb7565f471da82b6ac513da62b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::useLimit",
+      "id": "c155901c8df340bb9d849b4b97a10ecb",
       "aliases": [],
       "retired": false
     },
@@ -5424,6 +5494,27 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::AlwaysShown",
+      "id": "fc1367aea9574520b87b3a01c6dbab20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::IsTunable",
+      "id": "8ad60a58b2504244b93456b8e09d8f13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::EditorMetaHolder::PresetOptions",
+      "id": "bc5112122812419e9c7ff75255a591a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::IFixtureRanked::Rank",
       "id": "5aa03c1c1f2b4f86af638be10f5b6f15",
       "aliases": [],
@@ -6189,8 +6280,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaFeatures",
+      "id": "0bb50419b9024244a4d757087b003373",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::EditorMetaHolder",
       "id": "36cba16043144952ae95c205cb841009",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaMode",
+      "id": "39e659d722a245d1abe1dc2a42f4c606",
       "aliases": [],
       "retired": false
     },

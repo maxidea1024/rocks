@@ -83,6 +83,12 @@ public:
     // 끝났으면 아무것도 하지 않는다. 할당하지 않는다.
     void Pump(AudioStreamRing& ring) noexcept;
 
+    // 디코더·scratch를 그대로 두고 startFrame·loop 구간에서 처음부터 다시 시작한다(무할당 — 그래프
+    // Clip Player가 AudioRT에서 Play·seek·loop 변경 때 쓴다, 3.57.34절). 링은 호출자가 비운다.
+    // 검사는 TryCreate와 같다(실패하면 InvalidArgument이고 상태를 바꾸지 않는다). 열린 청크는
+    // 놓는다.
+    Result<void> Restart(uint32 startFrame, bool loop, uint32 loopBegin, uint32 loopEnd) noexcept;
+
     // 끝 상태를 출판했는지다(그 뒤 Pump는 아무것도 하지 않는다).
     // 열린 청크를 공급자에 돌려준다(멱등). 서비스가 취소·종료로 작업을 반납하기 전에 디코드 쪽에서
     // 부른다(공급자는 디코드 스레드 하나가 쓴다). 소멸자도 부르지만, 그때는 반납 뒤이거나 넘기기

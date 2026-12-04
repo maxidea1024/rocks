@@ -80,6 +80,22 @@ UiWindow::UiWindow(Allocator& allocator, UiRenderer& renderer, UniquePtr<platfor
                      "open",
                      ErrorCodeName(linked.Error()));
     }
+
+    // 제목 막대 반짝임·작업 표시줄 주의다(39.1절). 제목 막대는 AttachChrome이 단다.
+    auto attention = SharedPtr<NativeWindowAttention>::TryMake(allocator, *window_);
+    Result<void> attended =
+        attention ? Result<void>::Success() : Result<void>::Failure(attention.Error());
+    if (attended) {
+        attention_ = Move(attention.Value());
+        attended = app_.SetWindowAttentionService(attention_);
+    }
+
+    if (!attended) {
+        Log::Warning(LogUiWindowHost,
+                     "The window attention service could not be attached ({Error}); window "
+                     "flashing is disabled",
+                     ErrorCodeName(attended.Error()));
+    }
 }
 
 UiWindow::~UiWindow() noexcept {
@@ -110,6 +126,10 @@ UiWindow::~UiWindow() noexcept {
 
     if (cursor_) {
         cursor_->Detach();
+    }
+
+    if (attention_) {
+        attention_->Detach();
     }
 
     // 루트를 떼고 미룬 해체 통지를 돌린다(Docs/Design/UiToolkit 21.4절 — Application 소멸 전).

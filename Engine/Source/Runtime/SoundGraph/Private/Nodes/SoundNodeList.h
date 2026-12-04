@@ -22,6 +22,7 @@ extern const SoundNodeType FrequencyToMidiNode;
 extern const SoundNodeType BpmToSecondsNode;
 extern const SoundNodeType ConvertNode;
 extern const SoundNodeType ClipPlayerNode;
+extern const SoundNodeType ClipInfoNode;
 // f5a trigger·값 노드(3.57.24절).
 extern const SoundNodeType TriggerAccumulateNode;
 extern const SoundNodeType TriggerAnyNode;
@@ -70,5 +71,13 @@ extern const SoundNodeType ArrayConcatenateNode;
 extern const SoundNodeType ArraySubsetNode;
 extern const SoundNodeType ArrayRandomGetNode;
 extern const SoundNodeType ArrayShuffleNode;
+// f6a1 오실레이터·LFO(3.57.36절).
+extern const SoundNodeType OscillatorNode;
+extern const SoundNodeType LfoNode;
+// f6a2 잡음·Envelope Follower(3.57.37절).
+extern const SoundNodeType NoiseNode;
+extern const SoundNodeType LfNoiseNode;
+extern const SoundNodeType PerlinNoiseNode;
+extern const SoundNodeType EnvelopeFollowerNode;
 
 } // namespace rocks::soundgraph::nodes

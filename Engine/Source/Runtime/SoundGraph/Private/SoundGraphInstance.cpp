@@ -97,8 +97,8 @@ SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
                                        SharedPtr<const SoundGraphProgram> program,
                                        const SoundNodeEnvironment& environment) noexcept
     : allocator_(allocator), program_(Move(program)), environment_(environment),
-      pinAddresses_(allocator), nodeStates_(allocator), values_(allocator), triggers_(allocator),
-      triggersSeen_(allocator) {
+      clipPlayers_(allocator), pinAddresses_(allocator), nodeStates_(allocator), values_(allocator),
+      triggers_(allocator), triggersSeen_(allocator) {
 }
 
 SoundGraphInstance::~SoundGraphInstance() noexcept {
@@ -109,16 +109,16 @@ SoundGraphInstance::~SoundGraphInstance() noexcept {
 
 Result<UniquePtr<SoundGraphInstance>>
 SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
-                              const SoundNodeEnvironment& environment,
-                              Allocator& allocator) noexcept {
+                              const SoundNodeEnvironment& environment, Allocator& allocator,
+                              SharedPtr<SoundGraphSharedStates> shared) noexcept {
     using Made = Result<UniquePtr<SoundGraphInstance>>;
     if (!program || environment.blockFrames != SoundGraphBlockFrames) {
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
-    // PCM 없는 clip 칸(직렬화 전용 프로그램 — 3.57.18절)은 실행할 수 없다.
+    // 원본 없는 clip 칸(직렬화 전용 프로그램 — 3.57.18절)은 실행할 수 없다.
     for (const SoundGraphClip& clip : program->Clips()) {
-        if (!clip.pcm) {
+        if (!clip.HasSource()) {
             return Made::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -130,7 +130,26 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
     }
 
     SoundGraphInstance& instance = *made.Value();
+    // 미리 듣기는 공유하지 않는다(UE).
+    instance.shared_ = environment.preview ? SharedPtr<SoundGraphSharedStates>() : Move(shared);
     const SoundGraphProgram& graph = *instance.program_;
+    // Clip Player가 있으면 상주 압축 clip 디코더 표를 둔다(3.57.34절).
+    for (const SoundGraphNodeRecord& node : graph.Nodes()) {
+        if (node.type->id == SoundClipPlayerNodeId &&
+            !instance.clipPlayers_.TryPushBack(node.sourceNode)) {
+            return Made::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (!instance.clipPlayers_.IsEmpty()) {
+        auto streams = UniquePtr<SoundGraphClipStreams>::TryMake(allocator, allocator);
+        if (!streams) {
+            return Made::Failure(streams.Error());
+        }
+
+        instance.clipStreams_ = Move(streams.Value());
+        instance.environment_.clipStreams = instance.clipStreams_.Get();
+    }
     const Span<const SoundGraphNodeRecord> nodes = graph.Nodes();
     // 노드 상태 크기는 환경(mix rate)에 따르므로 인스턴스가 정한다.
     usize bytes = graph.ArenaBytes();
@@ -192,6 +211,16 @@ Result<void> SoundGraphInstance::SetValue(uint32 input, const SoundValue& value)
     return Result<void>::Success();
 }
 
+Result<void>
+SoundGraphInstance::PrepareClipStream(const SoundGraphClip& clip,
+                                      const audio::AudioDecoderTable& decoders) noexcept {
+    if (!clipStreams_ || !clip.stream) {
+        return Result<void>::Success();
+    }
+
+    return clipStreams_->Prepare(clip, clipPlayers_.View(), decoders);
+}
+
 Result<void> SoundGraphInstance::Trigger(uint32 input) noexcept {
     const Span<const SoundGraphInput> inputs = program_->Inputs();
     if (input >= inputs.Size() || inputs[input].type != SoundPinType::Trigger) {
@@ -216,6 +245,7 @@ void SoundGraphInstance::InitializeNodes() noexcept {
         // 노드마다 자기 번호를 받는다(seed −1 난수 노드가 노드마다 다른 stream을 쓴다 — 3.57.5절).
         SoundNodeEnvironment nodeEnvironment = environment_;
         nodeEnvironment.node = nodes[index].sourceNode;
+        nodeEnvironment.shared = shared_ ? shared_->Block(static_cast<uint32>(index)) : nullptr;
         nodes[index].type->init(nodeStates_[index], nodes[index].settings, nodeEnvironment);
     }
 }

@@ -23,10 +23,17 @@ class ROCKS_UISCREENS_API ScreenInputRouter {
 public:
     ScreenInputRouter(Allocator& allocator, Application& application,
                       ScreenContainer& screens) noexcept;
+    // 장치 상태 구독을 끊는다(상태는 라우터보다 오래 살 수 있다).
+    ~ScreenInputRouter() noexcept;
+    ScreenInputRouter(const ScreenInputRouter&) = delete;
+    ScreenInputRouter& operator=(const ScreenInputRouter&) = delete;
     Result<void> AddMapping(ScreenActionMapping mapping) noexcept;
     Result<void> RemoveMapping(Guid domain, Guid action) noexcept;
     Span<const ScreenActionMapping> Mappings() const noexcept;
     Result<bool> Route(const input::InputEvent& event) noexcept;
+    // 장치 상태를 만들어 준다(한 번 — 다시 부르면 같은 상태). 라우터는 그 상태를 구독해, 바깥에서
+    // ScreenDeviceState::SetDevice로 정한 장치도 Device()·OnDeviceChanged에 따른다(UE
+    // UCommonInputSubsystem의 장치 하나 — Docs/Design/UiToolkit 39.7절).
     Result<SharedPtr<ScreenDeviceState>> ObserveDevice() noexcept;
     ScreenInputDevice Device() const noexcept;
     void SetOnDeviceChanged(Delegate<void(ScreenInputDevice)>&& callback) noexcept;
@@ -49,6 +56,7 @@ private:
     Array<ScreenActionMapping> mappings_;
     input::GamepadSnapshot pads_[input::MaxGamepads]{};
     SharedPtr<ScreenDeviceState> deviceState_;
+    DelegateHandle deviceSubscription_{};
     ScreenInputDevice device_ = ScreenInputDevice::KeyboardMouse;
     Delegate<void(ScreenInputDevice)> deviceChanged_;
     ScreenInputHost* inputHost_ = nullptr;

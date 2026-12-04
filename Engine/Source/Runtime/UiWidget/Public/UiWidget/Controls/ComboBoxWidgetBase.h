@@ -48,7 +48,7 @@ protected:
 private:
     Result<SharedPtr<Element>> MakeOption(ObjectRegistry& objects, usize index,
                                           bool display) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectedIndex") int32 selectedIndex_ = -1;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectedIndex", Notify) int32 selectedIndex_ = -1;
     ROCKS_PROPERTY(ReadOnly, Name = "maxListHeight") float maxListHeight_ = 450;
     ROCKS_PROPERTY(Transient, Name = "opening") Event<> opening_;
     ROCKS_NATIVE() ComboBox::MakeOption factory_;

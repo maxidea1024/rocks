@@ -1,0 +1,680 @@
+#include <Renderer/ShadowSetup.h>
+
+#include <Core/Algorithms.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
+
+// CPU 그림자 설정이다(Docs/Design/Renderer 26.3–26.5절 RS3a). UE 근거는 공개 헤더 주석이다.
+namespace rocks::render {
+
+namespace {
+
+// 각기둥·frustum 판정의 계산 오차 여유(cm)다.
+constexpr double CasterSlack = 1.0e-6;
+
+uint32 MinU(uint32 a, uint32 b) noexcept {
+    return a < b ? a : b;
+}
+
+uint32 MaxU(uint32 a, uint32 b) noexcept {
+    return a > b ? a : b;
+}
+
+double Clamp(double value, double minimum, double maximum) noexcept {
+    return value < minimum ? minimum : (value > maximum ? maximum : value);
+}
+
+// 광원 기저: axisZ = 빛이 나아가는 방향(−light.direction), axisY = tangent, axisX = Y × Z.
+void FillBasis(const RenderLightDesc& light, ShadowViewSetup& out) noexcept {
+    out.axisZ = -light.direction;
+    out.axisY = light.tangent;
+    out.axisX = Cross(out.axisY, out.axisZ);
+}
+
+// 안쪽 해상도에 맞춘 투영의 타일 배율(inner/tile)이다.
+double TileScale(const ShadowViewSetup& setup) noexcept {
+    return setup.tileResolution == 0
+               ? 1.0
+               : static_cast<double>(setup.innerResolution) / setup.tileResolution;
+}
+
+uint32 FloorPowerOfTwo(uint32 value) noexcept {
+    uint32 result = 1;
+    while (result <= value / 2) {
+        result *= 2;
+    }
+
+    return result;
+}
+
+uint32 CeilPowerOfTwo(uint64 value) noexcept {
+    uint64 result = 1;
+    while (result < value) {
+        result *= 2;
+    }
+
+    return static_cast<uint32>(result);
+}
+
+// UE CalculateShadowFadeAlpha(ShadowSetup.cpp:534–560).
+float ShadowFadeAlpha(double resolution, uint32 fadeResolution, uint32 minResolution,
+                      float exponent) noexcept {
+    if (resolution > fadeResolution) {
+        return 1.0f;
+    }
+
+    if (!(resolution > minResolution)) {
+        return 0.0f;
+    }
+
+    if (minResolution >= fadeResolution) {
+        const double ratio = resolution - minResolution;
+        return static_cast<float>(
+            1.0 - platform::PlatformMath::Pow(ratio, static_cast<double>(exponent)));
+    }
+
+    const double inverseRange = 1.0 / (static_cast<double>(fadeResolution) - minResolution);
+    const double first = platform::PlatformMath::Pow(inverseRange, static_cast<double>(exponent));
+    const double ratio = (resolution - minResolution) * inverseRange;
+    return static_cast<float>(
+        (platform::PlatformMath::Pow(ratio, static_cast<double>(exponent)) - first) /
+        (1.0 - first));
+}
+
+// spot·point 면 bias(UE UpdateShaderDepthBias spot 분기 — point 면도 같은 식, 26.3절 표).
+void LocalBias(const RenderLightDesc& light, const ShadowSettings& settings,
+               ShadowViewSetup& out) noexcept {
+    const double range = math::Max(out.farZ - out.nearZ, 1.0e-3);
+    double depthBias = settings.spotDepthBias * 512.0 /
+                       (range * math::Max<double>(out.innerResolution, 1.0)) * 2.0 *
+                       light.shadowBias;
+    depthBias = math::Min(depthBias, 0.1);
+    const double slope =
+        static_cast<double>(settings.spotSlopeScaleDepthBias) * light.shadowSlopeBias;
+    out.depthBias = static_cast<float>(math::Max(depthBias, 0.0));
+    out.slopeBias = static_cast<float>(math::Max(depthBias * slope, 0.0));
+    out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+}
+
+} // namespace
+
+double CsmSplitDistance(double nearPlane, double distance, double exponent, uint32 cascadeCount,
+                        uint32 index) noexcept {
+    if (index == 0 || cascadeCount == 0) {
+        return nearPlane;
+    }
+
+    // UE ComputeAccumulatedScale.
+    double scale = 1.0;
+    double total = 0.0;
+    double accumulated = 0.0;
+    for (uint32 cascade = 0; cascade < cascadeCount; ++cascade) {
+        if (cascade < index) {
+            accumulated += scale;
+        }
+
+        total += scale;
+        scale *= exponent;
+    }
+
+    return nearPlane + accumulated / total * (distance - nearPlane);
+}
+
+uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
+                          const ShadowSettings& settings,
+                          CsmCascade (&out)[MaxShadowCascades]) noexcept {
+    if (view.projection != ViewProjection::Perspective) {
+        return 0;
+    }
+
+    const uint32 count =
+        MinU(MinU(light.dynamicShadowCascades, settings.csmMaxCascades), MaxShadowCascades);
+    const double distance = light.dynamicShadowDistance * Clamp(settings.distanceScale, 0.0, 2.0);
+    const double nearPlane = view.nearPlane;
+    if (count == 0 || !(distance > nearPlane)) {
+        return 0;
+    }
+
+    const double transitionScale = Clamp(settings.csmTransitionScale, 0.0, 2.0);
+    const double tanX = 1.0 / view.invTanHalfFov[0];
+    const double tanY = 1.0 / view.invTanHalfFov[1];
+    // UE ProjectionMatrix.M[2][0]·M[2][1](비대칭 투영 계수).
+    const double asymmetricX = view.viewToClip.At(2, 0);
+    const double asymmetricY = view.viewToClip.At(2, 1);
+    const Vec3d right = view.viewToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0));
+    const Vec3d up = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0));
+    const Vec3d forward = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 0.0, 1.0));
+    for (uint32 index = 0; index < count; ++index) {
+        CsmCascade& cascade = out[index];
+        const double splitNear =
+            CsmSplitDistance(nearPlane, distance, light.cascadeDistributionExponent, count, index);
+        double splitFar = CsmSplitDistance(nearPlane, distance, light.cascadeDistributionExponent,
+                                           count, index + 1);
+        const double fadeExtension =
+            (splitFar - splitNear) * light.cascadeTransitionFraction * transitionScale;
+        double fadePlane = splitFar;
+        if (index + 1 < count) {
+            splitFar += fadeExtension;
+        } else {
+            fadePlane -= fadeExtension;
+        }
+
+        cascade.splitNear = splitNear;
+        cascade.splitFar = splitFar;
+        cascade.fadePlane = fadePlane;
+        cascade.fadeLength = fadeExtension;
+
+        // UE GetShadowSplitBoundsDepthRange(원근 분기).
+        Vec3d corners[8];
+        const double depths[2] = {splitNear, splitFar};
+        for (uint32 side = 0; side < 2; ++side) {
+            const double depth = depths[side];
+            const Vec3d leftOffset = right * (-depth * tanX * (1.0 + asymmetricX));
+            const Vec3d rightOffset = right * (depth * tanX * (1.0 - asymmetricX));
+            const Vec3d bottomOffset = up * (-depth * tanY * (1.0 + asymmetricY));
+            const Vec3d topOffset = up * (depth * tanY * (1.0 - asymmetricY));
+            const Vec3d base = view.cameraLocation + forward * depth;
+            corners[side * 4 + 0] = base + rightOffset + topOffset;
+            corners[side * 4 + 1] = base + rightOffset + bottomOffset;
+            corners[side * 4 + 2] = base + leftOffset + topOffset;
+            corners[side * 4 + 3] = base + leftOffset + bottomOffset;
+        }
+
+        const double length = splitFar - splitNear;
+        const double farDiagonal =
+            (tanX * splitFar) * (tanX * splitFar) + (tanY * splitFar) * (tanY * splitFar);
+        const double nearDiagonal =
+            (tanX * splitNear) * (tanX * splitNear) + (tanY * splitNear) * (tanY * splitNear);
+        const double optimalOffset = (nearDiagonal - farDiagonal) / (2.0 * length) + length * 0.5;
+        const double centreZ = Clamp(splitFar - optimalOffset, splitNear, splitFar);
+        cascade.center = view.cameraLocation + forward * centreZ;
+        double radiusSquared = 0.0;
+        for (const Vec3d& corner : corners) {
+            const Vec3d offset = corner - cascade.center;
+            radiusSquared = math::Max(radiusSquared, Dot(offset, offset));
+        }
+
+        // UE는 반지름을 정수로 올린다(DirectionalLightComponent.cpp:485 CeilToFloat — 최소 1).
+        cascade.radius = math::Max(math::Ceil(math::Sqrt(radiusSquared)), 1.0);
+    }
+
+    return count;
+}
+
+ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow, uint32 viewIndex,
+                                  uint32 cascadeIndex, const CsmCascade& cascade,
+                                  const ShadowSettings& settings) noexcept {
+    ShadowViewSetup setup;
+    setup.kind = ShadowViewKind::Cascade;
+    setup.lightRow = lightRow;
+    setup.viewIndex = viewIndex;
+    setup.index = cascadeIndex;
+    setup.cascade = cascade;
+    FillBasis(light, setup);
+    const uint32 tile = MaxU(settings.csmResolution, 2 * ShadowBorder + 1);
+    setup.tileResolution = tile;
+    setup.innerResolution = tile - 2 * ShadowBorder;
+    setup.halfWidth = cascade.radius;
+    setup.depthRange = math::Max(cascade.radius, ShadowMinDepthRange);
+    setup.fadeAlpha = 1.0f;
+    ApplyShadowResolution(light, settings, setup);
+    return setup;
+}
+
+void ApplyShadowResolution(const RenderLightDesc& light, const ShadowSettings& settings,
+                           ShadowViewSetup& setup) noexcept {
+    if (setup.kind != ShadowViewKind::Cascade) {
+        LocalBias(light, settings, setup);
+        return;
+    }
+
+    const double radius = setup.cascade.radius;
+    // 4 texel 단위 snap(UE ShadowSetup.cpp:1084–1095 — [−1, 1] 공간의 2·4/해상도 = world
+    // 8R/해상도).
+    const double step = 2.0 * ShadowSnapTexels * radius / setup.innerResolution;
+    const double x = math::Floor(Dot(setup.cascade.center, setup.axisX) / step) * step;
+    const double y = math::Floor(Dot(setup.cascade.center, setup.axisY) / step) * step;
+    const double z = Dot(setup.cascade.center, setup.axisZ);
+    setup.origin = setup.axisX * x + setup.axisY * y + setup.axisZ * z;
+    // UE UpdateShaderDepthBias CSM 분기.
+    double depthBias = settings.csmDepthBias / (2.0 * setup.depthRange);
+    const double worldTexelScale = radius / setup.innerResolution;
+    depthBias = depthBias + (depthBias * worldTexelScale - depthBias) *
+                                static_cast<double>(light.shadowCascadeBiasDistribution);
+    depthBias *= light.shadowBias;
+    const double slope =
+        static_cast<double>(settings.csmSlopeScaleDepthBias) * light.shadowSlopeBias;
+    setup.depthBias = static_cast<float>(math::Max(depthBias, 0.0));
+    setup.slopeBias = static_cast<float>(math::Max(depthBias * slope, 0.0));
+    setup.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+}
+
+double LocalLightScreenRadius(const RenderView& view, const RenderLightDesc& light) noexcept {
+    // UE ProjectionScale(투영 M[0][0]·M[1][1] — 원근은 cot, 직교는 2/폭)다.
+    const double screenScale = math::Max(view.renderSize.x * 0.5 * view.viewToClip.At(0, 0),
+                                         view.renderSize.y * 0.5 * view.viewToClip.At(1, 1));
+    if (light.kind == RenderLightKind::Spot) {
+        // UE FSpotLightSceneProxy::GetEffectiveScreenRadius(원뿔 끝 내접 구 — 나눗셈 없는 근사
+        // 그대로).
+        const double cosOuter = Clamp(light.cosOuterCone, -1.0, 1.0);
+        const double sinOuter = math::Sqrt(math::Max(1.0 - cosOuter * cosOuter, 0.0));
+        const Vec3d forward = -light.direction;
+        const Vec3d position = light.position + forward * (light.attenuationRadius * cosOuter);
+        const double distance = (position - view.cameraLocation).Length();
+        return screenScale * light.attenuationRadius * sinOuter / math::Max(distance, 1.0);
+    }
+
+    const double distance = (light.position - view.cameraLocation).Length();
+    return screenScale * light.attenuationRadius / math::Max(distance, 1.0);
+}
+
+LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
+                                                   float resolutionScale,
+                                                   const ShadowSettings& settings) noexcept {
+    LocalShadowResolution result;
+    const uint32 maxInner =
+        settings.maxResolution > 2 * ShadowBorder ? settings.maxResolution - 2 * ShadowBorder : 1;
+    // UE ClampShadowResolution: 배율 > 1이면 상한 앞, 아니면 뒤에 곱한다.
+    double clamped = unclampedResolution;
+    if (resolutionScale > 1.0f) {
+        clamped *= resolutionScale;
+    }
+
+    clamped = math::Min(clamped, static_cast<double>(maxInner));
+    if (resolutionScale <= 1.0f) {
+        clamped *= resolutionScale;
+    }
+
+    // fade는 배율·상한을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 기본 1).
+    result.fadeAlpha = ShadowFadeAlpha(clamped, settings.fadeResolution, settings.minResolution,
+                                       settings.fadeExponent);
+    if (result.fadeAlpha < ShadowMinFadeAlpha) {
+        return result;
+    }
+
+    const double desired = math::Max(clamped, static_cast<double>(settings.minResolution));
+    // 상한 이상이면 상한, 아니면 desired 이하의 가장 큰 2의 거듭제곱 − 2·border(UE
+    // ShadowSetup.cpp:4456–4457 — 해상도 변화가 늘 두 배·반이라 배치·필터가 안정된다).
+    if (desired >= maxInner) {
+        result.innerResolution = maxInner;
+        return result;
+    }
+
+    const uint32 tile = FloorPowerOfTwo(static_cast<uint32>(desired));
+    result.innerResolution = tile > 2 * ShadowBorder ? tile - 2 * ShadowBorder : 1;
+    return result;
+}
+
+ShadowViewSetup MakeSpotShadow(const RenderLightDesc& light, uint32 lightRow,
+                               uint32 innerResolution, float fadeAlpha,
+                               const ShadowSettings& settings) noexcept {
+    ShadowViewSetup setup;
+    setup.kind = ShadowViewKind::Spot;
+    setup.lightRow = lightRow;
+    FillBasis(light, setup);
+    setup.origin = light.position;
+    const double cosOuter = Clamp(light.cosOuterCone, -1.0, 1.0);
+    const double sinOuter = math::Sqrt(math::Max(1.0 - cosOuter * cosOuter, 0.0));
+    setup.cotHalfFov = sinOuter > 0.0 ? cosOuter / sinOuter : 1.0e6;
+    // UE ComputeBoundingSphereForCone(원뿔 경계 구 — Sphere.h:394–407).
+    constexpr double CosQuarterPi = 0.70710678118;
+    const double radius = light.attenuationRadius;
+    double centreZ;
+    double sphereRadius;
+    if (cosOuter < CosQuarterPi) {
+        centreZ = radius * cosOuter;
+        sphereRadius = radius * sinOuter;
+    } else {
+        sphereRadius = radius / (2.0 * cosOuter);
+        centreZ = sphereRadius;
+    }
+
+    // 원평면은 감쇠 반경으로 자른다(UE MaxSubjectZ = min(·, MaxDistanceToCastInLightW = Radius) —
+    // ShadowSetup.cpp:1071, SpotLightSceneProxy.cpp:102).
+    setup.nearZ = math::Max(centreZ - sphereRadius, ShadowSpotMinNear);
+    setup.farZ = math::Max(math::Min(centreZ + sphereRadius, radius), setup.nearZ + 1.0);
+    setup.innerResolution = innerResolution;
+    setup.tileResolution = innerResolution + 2 * ShadowBorder;
+    setup.fadeAlpha = fadeAlpha;
+    LocalBias(light, settings, setup);
+    return setup;
+}
+
+ShadowViewSetup MakePointFaceShadow(const RenderLightDesc& light, uint32 lightRow, uint32 face,
+                                    uint32 innerResolution, float fadeAlpha,
+                                    const ShadowSettings& settings) noexcept {
+    ShadowViewSetup setup;
+    setup.kind = ShadowViewKind::PointFace;
+    setup.lightRow = lightRow;
+    setup.index = face;
+    setup.origin = light.position;
+    // −X, +X, −Y, +Y, −Z, +Z(UE CubeDirections)와 각 면의 위 축이다.
+    const Vec3d directions[ShadowPointFaceCount] = {{-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
+                                                    {0.0, -1.0, 0.0}, {0.0, 1.0, 0.0},
+                                                    {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}};
+    const Vec3d ups[ShadowPointFaceCount] = {{0.0, 0.0, 1.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 1.0},
+                                             {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+    const uint32 index = face < ShadowPointFaceCount ? face : 0;
+    setup.axisZ = directions[index];
+    setup.axisY = ups[index];
+    setup.axisX = Cross(setup.axisY, setup.axisZ);
+    setup.cotHalfFov = 1.0;
+    setup.nearZ = ShadowPointNear;
+    setup.farZ = math::Max(light.attenuationRadius, ShadowPointNear + 1.0);
+    setup.innerResolution = innerResolution;
+    setup.tileResolution = innerResolution + 2 * ShadowBorder;
+    setup.fadeAlpha = fadeAlpha;
+    LocalBias(light, settings, setup);
+    return setup;
+}
+
+Vector4<double> ShadowClipOf(const ShadowViewSetup& setup, const Vec3d& worldPoint) noexcept {
+    const Vec3d local = worldPoint - setup.origin;
+    const double x = Dot(local, setup.axisX);
+    const double y = Dot(local, setup.axisY);
+    const double z = Dot(local, setup.axisZ);
+    const double scale = TileScale(setup);
+    if (setup.kind == ShadowViewKind::Cascade) {
+        return Vector4<double>(scale * x / setup.halfWidth, scale * y / setup.halfWidth,
+                               (z + setup.depthRange) / (2.0 * setup.depthRange), 1.0);
+    }
+
+    const double f = setup.farZ;
+    const double n = setup.nearZ;
+    return Vector4<double>(scale * setup.cotHalfFov * x, scale * setup.cotHalfFov * y,
+                           (z - n) * f / (f - n), z);
+}
+
+Mat4d TranslatedWorldToShadowClip(const ShadowViewSetup& setup,
+                                  const Vec3d& cameraLocation) noexcept {
+    // clip_j = a_j · p_t + b_j(p_t = p − camera, o_t = origin − camera)다.
+    const Vec3d originTranslated = setup.origin - cameraLocation;
+    const double scale = TileScale(setup);
+    Vec3d a[4];
+    double b[4];
+    if (setup.kind == ShadowViewKind::Cascade) {
+        a[0] = setup.axisX * (scale / setup.halfWidth);
+        a[1] = setup.axisY * (scale / setup.halfWidth);
+        a[2] = setup.axisZ * (1.0 / (2.0 * setup.depthRange));
+        b[0] = -Dot(a[0], originTranslated);
+        b[1] = -Dot(a[1], originTranslated);
+        b[2] = -Dot(a[2], originTranslated) + 0.5;
+        a[3] = Vec3d(0.0, 0.0, 0.0);
+        b[3] = 1.0;
+    } else {
+        const double f = setup.farZ;
+        const double n = setup.nearZ;
+        a[0] = setup.axisX * (scale * setup.cotHalfFov);
+        a[1] = setup.axisY * (scale * setup.cotHalfFov);
+        a[3] = setup.axisZ;
+        b[0] = -Dot(a[0], originTranslated);
+        b[1] = -Dot(a[1], originTranslated);
+        b[3] = -Dot(a[3], originTranslated);
+        a[2] = setup.axisZ * (f / (f - n));
+        b[2] = -Dot(a[2], originTranslated) - n * f / (f - n);
+    }
+
+    return Mat4d::FromColumns(Vector4<double>(a[0].x, a[0].y, a[0].z, b[0]),
+                              Vector4<double>(a[1].x, a[1].y, a[1].z, b[1]),
+                              Vector4<double>(a[2].x, a[2].y, a[2].z, b[2]),
+                              Vector4<double>(a[3].x, a[3].y, a[3].z, b[3]));
+}
+
+double ShadowLinearDepth(const ShadowViewSetup& setup, const Vector4<double>& clip) noexcept {
+    if (setup.kind == ShadowViewKind::Cascade) {
+        return clip.z;
+    }
+
+    return (clip.w - setup.nearZ) / (setup.farZ - setup.nearZ);
+}
+
+bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
+                          double radius) noexcept {
+    const Vec3d local = center - setup.origin;
+    const double x = Dot(local, setup.axisX);
+    const double y = Dot(local, setup.axisY);
+    const double z = Dot(local, setup.axisZ);
+    const double slack = radius + CasterSlack;
+    const double scale = TileScale(setup);
+    if (setup.kind == ShadowViewKind::Cascade) {
+        // 타일 전체(border 포함)가 덮는 반폭 R/scale, 광원 쪽(−Z)은 무한하다.
+        const double half = setup.halfWidth / scale;
+        return math::Abs(x) <= half + slack && math::Abs(y) <= half + slack &&
+               z <= setup.depthRange + slack;
+    }
+
+    if (z > setup.farZ + slack || z < -slack) {
+        return false;
+    }
+
+    // 옆 평면 넷: |x|·k ≤ z(k = scale·cot — border까지 넓힌 frustum)의 부호 거리.
+    const double k = scale * setup.cotHalfFov;
+    const double norm = math::Sqrt(k * k + 1.0);
+    return (k * math::Abs(x) - z) / norm <= slack && (k * math::Abs(y) - z) / norm <= slack;
+}
+
+double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc& light,
+                             const ShadowSettings& settings) noexcept {
+    // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
+    constexpr double MinTransitionSize = 0.00001;
+    double size;
+    if (setup.kind == ShadowViewKind::Cascade) {
+        size = settings.csmDepthBias / (2.0 * setup.depthRange);
+        size *= setup.cascade.radius / math::Max<double>(setup.innerResolution, 1.0);
+        size *= light.shadowBias;
+    } else {
+        size = 1.0 / math::Max(static_cast<double>(settings.transitionScale), 1.0e-6);
+        size *= 2.0 * light.shadowBias;
+    }
+
+    return 1.0 / math::Max(size, MinTransitionSize);
+}
+
+float ShadowReceiverDepthBias(const ShadowViewSetup& setup,
+                              const ShadowSettings& settings) noexcept {
+    float bias = setup.slopeBias;
+    if (setup.kind == ShadowViewKind::Cascade) {
+        bias = settings.csmReceiverBias;
+    } else if (setup.kind == ShadowViewKind::Spot) {
+        bias = settings.spotReceiverBias;
+    }
+
+    return static_cast<float>(1.0 - Clamp(static_cast<double>(bias), 0.0, 1.0));
+}
+
+void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& light,
+                        const ShadowSettings& settings, const Vec3d& cameraLocation,
+                        uint32 atlasSize, shader::ShaderFloat4* out) noexcept {
+    for (uint32 row = 0; row < ShadowViewFloat4Count; ++row) {
+        out[row] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    // 단 분할은 배치와 관계없이 채운다 — 빠진 단이 단 선택을 다음 단으로 넘기지 않고 그 범위는
+    // 가시도 1이다(26.7절).
+    const bool cascade = setup.kind == ShadowViewKind::Cascade;
+    if (cascade) {
+        out[7] = shader::ShaderFloat4{static_cast<float>(setup.cascade.splitNear),
+                                      static_cast<float>(setup.cascade.splitFar),
+                                      static_cast<float>(setup.cascade.fadePlane),
+                                      static_cast<float>(setup.cascade.fadeLength)};
+    }
+
+    if (!setup.placed || atlasSize == 0) {
+        return;
+    }
+
+    const Mat4d matrix = TranslatedWorldToShadowClip(setup, cameraLocation);
+    for (int row = 0; row < 4; ++row) {
+        out[row] = shader::ShaderFloat4{
+            static_cast<float>(matrix.At(row, 0)), static_cast<float>(matrix.At(row, 1)),
+            static_cast<float>(matrix.At(row, 2)), static_cast<float>(matrix.At(row, 3))};
+    }
+
+    // 타일 clip ±1 → 타일 전체(y는 위가 타일 윗줄 — uv v는 아래로 늘어난다).
+    const double atlas = static_cast<double>(atlasSize);
+    const double tile = setup.tileResolution;
+    out[4] = shader::ShaderFloat4{static_cast<float>(0.5 * tile / atlas),
+                                  static_cast<float>((setup.atlasX + 0.5 * tile) / atlas),
+                                  static_cast<float>(-0.5 * tile / atlas),
+                                  static_cast<float>((setup.atlasY + 0.5 * tile) / atlas)};
+    out[5] = shader::ShaderFloat4{static_cast<float>((setup.atlasX + ShadowBorder) / atlas),
+                                  static_cast<float>((setup.atlasY + ShadowBorder) / atlas),
+                                  static_cast<float>((setup.atlasX + tile - ShadowBorder) / atlas),
+                                  static_cast<float>((setup.atlasY + tile - ShadowBorder) / atlas)};
+    out[6] =
+        shader::ShaderFloat4{cascade ? 1.0f : 0.0f, static_cast<float>(setup.nearZ),
+                             static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)),
+                             static_cast<float>(ShadowTransitionScale(setup, light, settings))};
+    out[8] = shader::ShaderFloat4{static_cast<float>(atlas), static_cast<float>(1.0 / atlas),
+                                  ShadowReceiverDepthBias(setup, settings), 0.0f};
+}
+
+Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSetup> views,
+                                         uint32 maxSize, uint32 minResolution) noexcept {
+    ShadowAtlasStats stats;
+    Array<uint32> order(allocator);
+    Array<bool> dropped(allocator);
+    // 한 번이라도 내린 그림자(통계는 내린 그림자 수 — 횟수가 아니다)다.
+    Array<bool> lowered(allocator);
+    if (!order.TryReserve(views.Size()) || !dropped.TryResize(views.Size()) ||
+        !lowered.TryResize(views.Size())) {
+        return Result<ShadowAtlasStats>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < views.Size(); ++index) {
+        dropped[index] = views[index].tileResolution == 0;
+        lowered[index] = false;
+        views[index].placed = false;
+    }
+
+    const uint32 limit = MaxU(maxSize, ShadowAtlasMinSize);
+    // 같은 point 광원의 면은 함께 강등·생략한다.
+    const auto sameGroup = [&](usize left, usize right) noexcept {
+        return views[left].kind == ShadowViewKind::PointFace &&
+               views[right].kind == ShadowViewKind::PointFace &&
+               views[left].lightRow == views[right].lightRow;
+    };
+
+    for (;;) {
+        uint64 area = 0;
+        order.Clear();
+        for (usize index = 0; index < views.Size(); ++index) {
+            if (!dropped[index]) {
+                const uint64 tile = views[index].tileResolution;
+                area += tile * tile;
+                (void)order.TryPushBack(static_cast<uint32>(index));
+            }
+        }
+
+        // 큰 타일부터(같으면 목록 순서 — 결정적).
+        algo::Sort(order.View(), [&](uint32 left, uint32 right) noexcept {
+            return views[left].tileResolution != views[right].tileResolution
+                       ? views[left].tileResolution > views[right].tileResolution
+                       : left < right;
+        });
+
+        uint32 size = MaxU(
+            CeilPowerOfTwo(static_cast<uint64>(math::Ceil(math::Sqrt(static_cast<double>(area))))),
+            ShadowAtlasMinSize);
+        size = MinU(size, limit);
+        bool packed = false;
+        for (;;) {
+            // 줄 단위 선반 배치.
+            uint32 x = 0;
+            uint32 y = 0;
+            uint32 shelf = 0;
+            packed = true;
+            for (const uint32 index : order) {
+                const uint32 tile = views[index].tileResolution;
+                if (x + tile > size) {
+                    y += shelf;
+                    x = 0;
+                    shelf = 0;
+                }
+
+                if (tile > size || y + tile > size) {
+                    packed = false;
+                    break;
+                }
+
+                views[index].atlasX = x;
+                views[index].atlasY = y;
+                x += tile;
+                shelf = MaxU(shelf, tile);
+            }
+
+            if (packed || size >= limit) {
+                break;
+            }
+
+            size *= 2;
+        }
+
+        if (packed) {
+            stats.size = size;
+            for (const uint32 index : order) {
+                views[index].placed = true;
+            }
+
+            return Result<ShadowAtlasStats>::Success(stats);
+        }
+
+        // 내릴 수 있는 그림자 가운데 가장 낮은 우선(목록 뒤)을 반으로 내린다. 모두 최소면 가장 낮은
+        // 우선 그림자를 뺀다(point 면은 함께 — 26.4절).
+        const auto halvable = [&](usize index) noexcept {
+            const uint32 halved = views[index].tileResolution / 2;
+            return halved > 2 * ShadowBorder && halved - 2 * ShadowBorder >= minResolution;
+        };
+
+        usize victim = views.Size();
+        for (usize index = views.Size(); index > 0; --index) {
+            if (!dropped[index - 1] && halvable(index - 1)) {
+                victim = index - 1;
+                break;
+            }
+        }
+
+        const bool demote = victim != views.Size();
+        if (!demote) {
+            for (usize index = views.Size(); index > 0; --index) {
+                if (!dropped[index - 1]) {
+                    victim = index - 1;
+                    break;
+                }
+            }
+        }
+
+        if (victim == views.Size()) {
+            stats.size = ShadowAtlasMinSize;
+            return Result<ShadowAtlasStats>::Success(stats);
+        }
+
+        const uint32 halved = views[victim].tileResolution / 2;
+        for (usize index = 0; index < views.Size(); ++index) {
+            if (index != victim && !sameGroup(index, victim)) {
+                continue;
+            }
+
+            if (demote) {
+                views[index].tileResolution = halved;
+                views[index].innerResolution = halved - 2 * ShadowBorder;
+                if (!lowered[index] && index == victim) {
+                    ++stats.demoted;
+                }
+
+                lowered[index] = true;
+            } else {
+                dropped[index] = true;
+                if (lowered[index] && index == victim) {
+                    --stats.demoted;
+                }
+            }
+        }
+
+        if (!demote) {
+            ++stats.dropped;
+        }
+    }
+}
+
+} // namespace rocks::render

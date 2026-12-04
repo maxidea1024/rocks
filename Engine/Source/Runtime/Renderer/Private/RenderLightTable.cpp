@@ -72,6 +72,28 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         return "local light attenuation radius is not positive";
     }
 
+    if (!math::IsFinite(desc.shadowBias) || !math::IsFinite(desc.shadowSlopeBias) ||
+        !math::IsFinite(desc.shadowResolutionScale) || !math::IsFinite(desc.shadowSharpen) ||
+        !math::IsFinite(desc.dynamicShadowDistance) ||
+        !math::IsFinite(desc.cascadeDistributionExponent) ||
+        !math::IsFinite(desc.cascadeTransitionFraction) ||
+        !math::IsFinite(desc.shadowCascadeBiasDistribution)) {
+        return "light shadow values are not finite";
+    }
+
+    if (desc.shadowBias < 0.0f || desc.shadowBias > RenderLightMaxShadowBias ||
+        desc.shadowSlopeBias < 0.0f || desc.shadowSlopeBias > RenderLightMaxShadowBias ||
+        !(desc.shadowResolutionScale > 0.0f) || desc.shadowSharpen < 0.0f ||
+        desc.shadowSharpen > 1.0f || desc.dynamicShadowDistance < 0.0 ||
+        desc.dynamicShadowCascades > RenderLightMaxShadowCascades ||
+        desc.cascadeDistributionExponent < RenderLightMinCascadeDistributionExponent ||
+        desc.cascadeDistributionExponent > RenderLightMaxCascadeDistributionExponent ||
+        desc.cascadeTransitionFraction < 0.0f ||
+        desc.cascadeTransitionFraction > RenderLightMaxCascadeTransitionFraction ||
+        desc.shadowCascadeBiasDistribution < 0.0f || desc.shadowCascadeBiasDistribution > 1.0f) {
+        return "light shadow values are out of range";
+    }
+
     if (desc.kind == RenderLightKind::Spot &&
         (desc.cosOuterCone < -1.0f || desc.cosOuterCone > 1.0f ||
          desc.invCosConeDifference <= 0.0f)) {

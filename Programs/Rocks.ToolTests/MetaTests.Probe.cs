@@ -375,12 +375,12 @@ internal static partial class MetaTests
             return await ProcessRunner.RunAsync(new(compiler, arguments, options.Root, environment, Timeout: ProbeTimeout));
         }
 
-        public async Task RejectAsync(string source, string code, string reason)
+        public async Task RejectAsync(string source, string code, string reason, IReadOnlyList<string>? extra = null)
         {
             byte[] previous = Encoding.UTF8.GetBytes("previous accepted output\n");
             Directory.CreateDirectory(Path.GetDirectoryName(Output)!);
             File.WriteAllBytes(Output, previous);
-            await GenerateAsync(source, expectedCode: code, reason: reason);
+            await GenerateAsync(source, extra: extra, expectedCode: code, reason: reason);
             Verify.That(File.ReadAllBytes(Output).AsSpan().SequenceEqual(previous), "rejected input changed previous accepted output");
             Verify.That(!Directory.EnumerateFiles(temporary.Root, "*.tmp*").Any(), "temporary generated output leaked");
         }

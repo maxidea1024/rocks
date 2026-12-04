@@ -71,17 +71,18 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
                                        SharedPtr<AudioChunkCache> chunkCache) noexcept
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
-      voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), scenes_(allocator),
-      beats_(allocator), modulation_(allocator), signalBuses_(allocator),
-      signalFollowers_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
-      releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
-      terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
-      groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
-      categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
-      busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
-      loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
-      presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
-      keyVisited_(allocator), convolutionCache_(allocator), reverbZones_(allocator) {
+      voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator),
+      graphValueHolds_(allocator), scenes_(allocator), beats_(allocator), modulation_(allocator),
+      signalBuses_(allocator), signalFollowers_(allocator), voiceSpatializerSettings_(allocator),
+      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
+      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
+      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
+      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
+      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
+      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
+      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
+      keyWalk_(allocator), keyVisited_(allocator), convolutionCache_(allocator),
+      reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -1390,10 +1391,13 @@ void AudioDeviceContext::ReclaimClips() noexcept {
                     }
 
                     entry = ClipEntry{};
+                    // 인스턴스가 끝났다 — 파라미터 값 소유자를 놓는다(3.57.31절).
+                    ReleaseGraphValueHolds(static_cast<uint32>(&entry - clips_.Data()));
                 } else if (released.Error() != ErrorCode::Busy) {
                     Log::Error(LogAudioDevice, "Generator clip release failed ({Error})",
                                ErrorCodeName(released.Error()));
                     entry = ClipEntry{};
+                    ReleaseGraphValueHolds(static_cast<uint32>(&entry - clips_.Data()));
                 }
             }
 
@@ -1599,7 +1603,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         environment.mixRate = mixer_.Config().sampleRate;
         environment.seed = record.graphSeed;
         environment.playbackId = record.sequence;
-        auto created = graph->CreateGraph(allocator_, environment);
+        auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {
             Log::Warning(LogAudioDevice, "Sound graph instance could not be created ({Error})",
                          ErrorCodeName(created.Error()));
@@ -1608,6 +1612,8 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
 
         soundgraph::SoundGraphInstance* instance = &created.Value()->Instance();
         soundgraph::SoundGraphGenerator* generator = created.Value().Get();
+        // 프로그램 clip 표의 상주 압축 clip 디코더를 준비한다(3.57.34절).
+        PrepareGraphProgramClips(*instance);
         // 블록 예산(3.57.8절): 블록 기간(B / mix rate)의 audio.graph.budgetpercent %다.
         const double blockSeconds = static_cast<double>(soundgraph::SoundGraphBlockFrames) /
                                     static_cast<double>(environment.mixRate);

@@ -4,6 +4,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <SoundGraph/SoundGraphProgram.h>
+#include <SoundGraph/SoundGraphClipStreams.h>
+#include <SoundGraph/SoundGraphSharedStates.h>
 
 // SoundGraph 인스턴스와 생성기다(Docs/Design/AudioSystem 3.57.5·3.57.6·3.57.8절).
 // - 인스턴스: 재생 하나의 칸·노드 상태 arena(제어 쪽에서 한 번 할당). RenderBlock·Reset은
@@ -22,9 +24,11 @@ public:
     // program의 인스턴스를 만든다(제어 쪽 — 할당). 노드 상태를 초기화하고 첫 블록에 OnPlay를 낸다.
     // 오류: program null·PCM 없는 clip 칸(AddClipSlot)이 있음 InvalidArgument, 할당 실패
     // OutOfMemory.
+    // shared는 같은 프로그램 인스턴스가 나누는 공유 표다(3.57.32절 — null이거나 미리 듣기면 공유
+    // 노드도 자기 상태를 쓴다).
     [[nodiscard]] static Result<UniquePtr<SoundGraphInstance>>
     TryCreate(SharedPtr<const SoundGraphProgram> program, const SoundNodeEnvironment& environment,
-              Allocator& allocator) noexcept;
+              Allocator& allocator, SharedPtr<SoundGraphSharedStates> shared = {}) noexcept;
 
     SoundGraphInstance(Allocator& allocator, SharedPtr<const SoundGraphProgram> program,
                        const SoundNodeEnvironment& environment) noexcept;
@@ -50,6 +54,12 @@ public:
 
     // trigger 파라미터를 한 번 낸다(Trigger 입력만 — 아니면 InvalidArgument).
     Result<void> Trigger(uint32 input) noexcept;
+
+    // 상주 압축 clip의 디코더를 이 인스턴스의 Clip Player마다 준비한다(3.57.34절 — 값으로 넣기
+    // 전에, 같은 clip은 한 번). stream이 없는 clip·Clip Player가 없는 프로그램은 아무것도 하지
+    // 않는다. 오류는 SoundGraphClipStreams::Prepare와 같다.
+    Result<void> PrepareClipStream(const SoundGraphClip& clip,
+                                   const audio::AudioDecoderTable& decoders) noexcept;
 
     // --- AudioRT ---
 
@@ -84,7 +94,11 @@ private:
 
     Allocator& allocator_;
     SharedPtr<const SoundGraphProgram> program_;
+    SharedPtr<SoundGraphSharedStates> shared_;
     SoundNodeEnvironment environment_;
+    // Clip Player 노드 번호(sourceNode)와 그 디코더 표다(Clip Player가 없으면 비었다).
+    Array<uint32> clipPlayers_;
+    UniquePtr<SoundGraphClipStreams> clipStreams_;
     uint8* arena_ = nullptr;
     usize arenaBytes_ = 0;
     // 노드 실행 문맥의 칸 포인터 배열(program PinSlots 순)과 노드 상태 포인터(실행 순)다.

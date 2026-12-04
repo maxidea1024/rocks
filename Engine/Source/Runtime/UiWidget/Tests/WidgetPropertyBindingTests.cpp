@@ -67,7 +67,7 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
         game.ResolveForWrite<CheckBoxWidget>(runtimeAccess, runtimeModel.Value().Handle());
     REQUIRE(modelObject);
     auto* actualModel = modelObject.Value().Get().Value();
-    WidgetModelSource origin{actualModel->Handle(), {}};
+    WidgetModelSource origin{actualModel->Handle()};
     auto instance = compiled.Value().Instantiate(game, {}, "Screen", nullptr, origin);
     REQUIRE(instance);
     auto second = compiled.Value().Instantiate(game, {}, "SecondScreen", nullptr, origin);

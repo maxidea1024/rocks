@@ -450,14 +450,36 @@ Result<void> SpawnLight(World& world, const Vec3d& location,
     Transform at = Transform::Identity();
     at.translation = location;
     at.rotation = rotation.ToQuaternion();
-    auto spawned = world.SpawnActor<T>(SpawnParams::At(at));
-    return spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
+    auto spawned = world.SpawnActorDeferred<T>(SpawnParams::At(at));
+    if (!spawned) {
+        return Result<void>::Failure(spawned.Error());
+    }
+
+    // 광원 Actor 기본은 Stationary다(UE). 정적 조명 bake가 없는 시험 장면이라 Movable로 둔다 —
+    // Stationary directional은 동적 CSM이 없다(Renderer 26.2절, UE Stationary는 bake 그림자).
+    ObjectHandle root;
+    if (auto found = world.With<Actor>(
+            spawned.Value(), [&root](Actor& actor) noexcept { root = actor.RootComponent(); });
+        !found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (auto moved =
+            world.With<SceneComponent>(root,
+                                       [](SceneComponent& component) noexcept {
+                                           component.SetMobility(ComponentMobility::Movable);
+                                       });
+        !moved) {
+        return Result<void>::Failure(moved.Error());
+    }
+
+    return world.FinishSpawning(spawned.Value());
 }
 
-// 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·엔진 기본
-// 머티리얼 바닥 plane), 광원 셋(RS1e 24.5절 — 위에서 비스듬히 내리쬐는 directional(pitch −46°, yaw
-// 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본 세기·색이다(UE 기본값 —
-// directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°).
+// 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
+// 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
+// directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
+// 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°).
 Result<void> PopulateMain(World& world, void*) noexcept {
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
@@ -478,7 +500,9 @@ Result<void> PopulateMain(World& world, void*) noexcept {
         return spawned;
     }
 
-    if (auto spawned = SpawnMesh(world, SandboxPlaneMesh, floor); !spawned) {
+    // 바닥도 DefaultLit이라 광원과 그림자를 받는다(RS3 — 엔진 기본 머티리얼 바닥은 조명을 받지
+    // 않는다).
+    if (auto spawned = SpawnMesh(world, SandboxPlaneMesh, floor, SandboxLitMaterial); !spawned) {
         return spawned;
     }
 

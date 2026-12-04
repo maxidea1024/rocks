@@ -31,6 +31,8 @@ public:
     // CLASS 구역(형식 버전 3 — SparksRuntime 2.1절)을 쓴다. bodies는 함수 표 순의 (owner << 32) |
     // 본문 노드다(handler의 함수 번호). 할당 실패면 false(오류는 binder에).
     bool EncodeClasses(Span<const uint64> bodies) noexcept;
+    // 이 모듈이 선언한 enum·struct를 모두 TYPE 표에 싣는다(형식 12 — ScriptRuntime 12절 EI2f8e1).
+    bool EncodeDeclaredTypes() noexcept;
 
     // 문자열 표에 넣고 번호를 돌려준다(모듈 머리의 이름).
     uint32 String(StringView text) noexcept {
@@ -60,6 +62,9 @@ private:
     // 0). Sparks enum·struct는 TYPE 표에 싣는다(host가 런타임 등록에 쓴다 — 실패하면 false, 원인은
     // TypeTable이 남겼다).
     bool FieldTarget(uint32 type, BytecodeStableId& out) noexcept;
+    // 필드(CLAS 필드·TYPE struct 멤버 — bank·slots가 채워진) symbol의 대상 TypeId(Map이면 값
+    // 대상도)를 field에 싣는다(형식 9·11). TYPE 표 등록 실패면 false.
+    bool FieldTargets(BytecodeTypeField& field, uint32 symbol) noexcept;
     // CLASS 필드의 타입 표기(형식 v5 — SparksReload K4)를 out에 붙인다.
     void AppendFieldType(StringBuilderBase& out, uint32 type) noexcept;
     // CLASS 필드의 형태 표기(형식 v6 — SparksReload 5절)를 out에 붙인다. open은 이 형태에서 이미

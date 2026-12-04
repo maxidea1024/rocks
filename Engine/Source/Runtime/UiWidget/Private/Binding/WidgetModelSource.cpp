@@ -4,39 +4,48 @@
 namespace rocks::ui {
 
 WidgetModelConnections::WidgetModelConnections(Allocator& allocator,
-                                               SharedPtr<WidgetFieldBindings> source) noexcept
-    : source_(Move(source)), handles_(allocator) {
-}
-
-WidgetModelConnections::~WidgetModelConnections() noexcept {
-    for (const auto& entry : handles_) {
-        entry.stream->Unbind(entry.handle);
-    }
+                                               ObjectRegistry& objects) noexcept
+    : allocator_(allocator), bindings_(objects), pending_(allocator) {
 }
 
 Result<void> WidgetModelConnections::Add(ObjectHandle source, Guid field, ObjectHandle target,
                                          WidgetFieldBindings::Setter setter) noexcept {
-    return Subscribe(source_, source, field, target, Move(setter));
+    return pending_.TryPushBack({source, field, target, Move(setter)});
 }
 
-Result<void> WidgetModelConnections::Subscribe(const SharedPtr<WidgetFieldBindings>& stream,
-                                               ObjectHandle source, Guid field, ObjectHandle target,
-                                               WidgetFieldBindings::Setter setter) noexcept {
-    auto reserved = handles_.TryEnsureCapacity(handles_.Size() + 1);
-    if (!reserved) {
-        return reserved;
+Result<void> WidgetModelConnections::Activate() noexcept {
+    // 모두 걸거나 하나도 걸지 않는다(반쯤 연결된 화면을 남기지 않는다).
+    Array<FieldNotifyHandle> added(allocator_);
+    Result<void> activated = added.TryEnsureCapacity(pending_.Size());
+    for (usize i = 0; activated && i < pending_.Size(); ++i) {
+        Pending& entry = pending_[i];
+        auto subscribed =
+            bindings_.SubscribeField(entry.source, entry.field, entry.target, Move(entry.setter));
+        if (!subscribed) {
+            activated = Result<void>::Failure(subscribed.Error());
+            break;
+        }
+
+        // 용량은 위에서 확보했다.
+        activated = added.TryPushBack(subscribed.Value());
+        if (!activated) {
+            bindings_.Unbind(subscribed.Value());
+        }
     }
 
-    auto added = stream->SubscribeField(source, field, target, Move(setter));
-    if (!added) {
-        return Result<void>::Failure(added.Error());
+    if (!activated) {
+        for (const FieldNotifyHandle& handle : added) {
+            bindings_.Unbind(handle);
+        }
     }
 
-    return handles_.TryPushBack({stream, added.Value()});
+    pending_.Clear();
+    return activated;
 }
 
 namespace {
 
+// 양방향 짝이다. 한쪽 적용이 다른 쪽 통지를 부르면 되돌아오지 않게 막는다.
 struct BindingPair {
     WidgetFieldBindings::Setter forward;
     WidgetFieldBindings::Setter reverse;
@@ -60,26 +69,22 @@ struct BindingPair {
 
 Result<void> WidgetModelConnections::AddTwoWay(ObjectHandle model, Guid field, ObjectHandle target,
                                                Guid targetField,
-                                               SharedPtr<WidgetFieldBindings> targetChanges,
                                                WidgetFieldBindings::Setter forward,
                                                WidgetFieldBindings::Setter reverse) noexcept {
-    auto pair = SharedPtr<BindingPair>::TryMake(source_->Registry().ObjectAllocator());
+    auto pair = SharedPtr<BindingPair>::TryMake(allocator_);
     if (!pair) {
         return Result<void>::Failure(pair.Error());
     }
 
     pair.Value()->forward = Move(forward);
     if (!reverse.IsBound()) {
+        // 모델 필드 경로 쓰기다 — CN1b가 모델 필드 통지를 낸다.
         reverse = WidgetFieldBindings::Setter::CreateLambda(
-            [changes = WeakPtr<WidgetFieldBindings>(source_),
-             field](ObjectRegistry&, ObjectHandle handle, const FieldValue& value) noexcept {
-                auto live = changes.Lock();
-                if (!live) {
-                    return Result<void>::Failure(ErrorCode::Destroyed);
-                }
-
+            [field](ObjectRegistry& objects, ObjectHandle handle,
+                    const FieldValue& value) noexcept {
                 const PathStep step{field};
-                return live->Write(handle, PropertyPath{{&step, 1}}, value);
+                return PathWrite(objects, objects.OwnerAccess(), handle, PropertyPath{{&step, 1}},
+                                 value);
             });
     }
 
@@ -91,18 +96,17 @@ Result<void> WidgetModelConnections::AddTwoWay(ObjectHandle model, Guid field, O
                 return edge->Apply(toSource, objects, handle, value);
             });
     };
-    auto first = Subscribe(source_, model, field, target, connect(false));
-    if (!first) {
-        return first;
+    auto reserved = pending_.TryEnsureCapacity(pending_.Size() + 2);
+    if (!reserved) {
+        return reserved;
     }
 
-    auto second = Subscribe(targetChanges, target, targetField, model, connect(true));
-    if (!second) {
-        auto partial = handles_.TryPopBack();
-        partial.Value().stream->Unbind(partial.Value().handle);
+    auto first = pending_.TryPushBack({model, field, target, connect(false)});
+    if (first) {
+        first = pending_.TryPushBack({target, targetField, model, connect(true)});
     }
 
-    return second;
+    return first;
 }
 
 } // namespace rocks::ui
