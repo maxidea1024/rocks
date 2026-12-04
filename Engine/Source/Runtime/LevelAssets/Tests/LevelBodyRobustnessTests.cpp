@@ -11,6 +11,7 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 레벨 본문 견고성 시험이다(Docs/Design/LevelPackage/05-DecisionsStages.ko.md 5.3절 LP2 완료 조건):
@@ -380,6 +381,86 @@ TEST(LevelBody_SkipsUnknownTypes) {
         REQUIRE(target.Shutdown());
     }
 
+    CHECK(modules.Unregister());
+}
+
+// 선언 subobject의 Required 대상(2.5절 LP9): NeedyActor의 선언 Component가 Required로 모르는 타입
+// Actor(SaveActor)를 가리키면 그 Component만 뺄 수 없으므로 소유 NeedyActor를 건너뛴다(그
+// Component는 Outer 규칙으로 따라간다). 보통 Actor는 그대로 편입한다.
+TEST(LevelBody_SkipsOwnerOfDeclaredSubobjectWithRequiredTarget) {
+    BodyWorld fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    REQUIRE(fixture.world->Initialize());
+    auto level = fixture.world->CreateLevel("Needy");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto unknown = fixture.world->SpawnActorDeferred<world_fixture::SaveActor>(params);
+    auto needy = fixture.world->SpawnActorDeferred<world_fixture::NeedyActor>(params);
+    REQUIRE(unknown && needy);
+    REQUIRE(fixture.world->SpawnActor<Actor>(params));
+    ObjectHandle component{};
+    REQUIRE(fixture.world->With<world_fixture::NeedyActor>(
+        needy.Value(), [&](world_fixture::NeedyActor& actor) noexcept {
+            component = actor.needy.Handle();
+            return true;
+        }));
+    REQUIRE(!component.IsNull());
+    {
+        ObjectRegistry& registry = fixture.world->Objects();
+        const ObjectAccessContext access = fixture.world->Access();
+        auto borrowed = registry.ResolveForWrite<world_fixture::NeedyComponent>(access, component);
+        REQUIRE(borrowed);
+        auto pointer = borrowed.Value().Get();
+        REQUIRE(pointer);
+        REQUIRE(registry.SetReference(access, component, pointer.Value()->needed, unknown.Value()));
+    }
+
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, fixture.world->Objects(), fixture.types,
+                            fixture.world->Access(), level.Value(), LevelSaveConfig::Editor, body));
+
+    // 대상 Registry: World 타입과 Needy 타입만(SaveActor·SaveComponent 없음).
+    TypeRegistry narrow(fixture.allocator);
+    ModuleRegistration modules(narrow, fixture.allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    auto needyComponent = GeneratedType<world_fixture::NeedyComponent>::Register(narrow);
+    auto needyActor = GeneratedType<world_fixture::NeedyActor>::Register(narrow);
+    REQUIRE(needyComponent && needyActor);
+    {
+        WorldDesc desc;
+        desc.name = "LevelBodyNeedy";
+        desc.context = {0x4c424eull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, narrow, desc);
+        REQUIRE(made);
+        World& target = *made.Value();
+        REQUIRE(target.Initialize());
+        LevelBodyLoadOptions options = EditorOptions();
+        options.skipUnknownTypes = true;
+        auto stage = BeginLevelBody(fixture.allocator, target.Objects(), narrow, target.Access(),
+                                    body.bytes.View(), Tables(body), options);
+        REQUIRE(stage);
+        REQUIRE(ValidateLevelBody(*stage.Value()));
+        auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value());
+        REQUIRE(adopted);
+        // 남은 Actor는 보통 Actor 하나다(SaveActor·NeedyActor 둘 다 빠졌다).
+        CHECK(adopted.Value().actors == 1 && adopted.Value().failedActors == 0);
+        usize needyActors = 0;
+        target.ForEachActor([&](ObjectHandle actor) noexcept {
+            needyActors += target.With<world_fixture::NeedyActor>(
+                               actor, [](world_fixture::NeedyActor&) noexcept { return true; })
+                               ? 1
+                               : 0;
+        });
+        CHECK(needyActors == 0);
+        stage.Value().Reset();
+        REQUIRE(target.Shutdown());
+    }
+
+    // 파생 타입을 먼저 뗀다(World 타입 등록 해제가 파생이 있으면 실패한다).
+    CHECK(narrow.Unregister(needyActor.Value()));
+    CHECK(narrow.Unregister(needyComponent.Value()));
     CHECK(modules.Unregister());
 }
 

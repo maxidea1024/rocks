@@ -179,6 +179,7 @@ struct LevelBodyLoadOptions {
 };
 
 // CommitLevelBody가 Commit 전에 부르는 콜백이다(6.9절 — 클러스터 가입). null이면 부르지 않는다.
+// nodes의 건너뛴 노드(skipUnknownTypes) 자리는 null handle이다.
 struct LevelBodyPrepare {
     Result<void> (*prepare)(ConstructionContext&, Span<const ObjectHandle> nodes,
                             void* user) noexcept = nullptr;
