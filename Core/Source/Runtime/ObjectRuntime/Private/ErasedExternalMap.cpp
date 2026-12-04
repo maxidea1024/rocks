@@ -182,7 +182,7 @@ Result<void> MakeStructSlot(const RuntimeValueOps& inner, Allocator& allocator,
         return Result<void>::Failure(memory.Error());
     }
 
-    inner.construct(memory.Value(), allocator);
+    ConstructValue(inner, memory.Value(), allocator);
     slot.structure = memory.Value();
     slot.inner = &inner;
     return Result<void>::Success();

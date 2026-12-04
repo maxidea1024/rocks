@@ -88,7 +88,7 @@ Result<void> ErasedArray::Reserve(usize capacity) noexcept {
         // 새 자리에 기본 값을 만들고 교환으로 옮긴 뒤 옛 원소(이제 기본 값)를 소멸한다.
         for (usize index = 0; index < count_; ++index) {
             void* target = data + index * stride;
-            inner_->construct(target, *allocator_);
+            ConstructValue(*inner_, target, *allocator_);
             inner_->swap(target, StructAt(index));
             inner_->destroy(StructAt(index));
         }
@@ -113,7 +113,7 @@ Result<void> ErasedArray::AppendDefault() noexcept {
     }
 
     if (isStruct_) {
-        inner_->construct(StructAt(count_), *allocator_);
+        ConstructValue(*inner_, StructAt(count_), *allocator_);
     } else {
         SetEnumAt(count_, 0);
     }
@@ -128,7 +128,7 @@ Result<void> ErasedArray::InsertDefaultWithinCapacity(usize index) noexcept {
     }
 
     if (isStruct_) {
-        inner_->construct(StructAt(count_), *allocator_);
+        ConstructValue(*inner_, StructAt(count_), *allocator_);
         for (usize at = count_; at > index; --at) {
             inner_->swap(StructAt(at), StructAt(at - 1));
         }
@@ -649,7 +649,7 @@ Result<void> RemoveElement(PathCursor& cursor, ErasedArray& array) noexcept {
         }
 
         held = memory.Value();
-        inner->construct(held, array.GetAllocator());
+        ConstructValue(*inner, held, array.GetAllocator());
         inner->swap(held, array.StructAt(index));
     }
 

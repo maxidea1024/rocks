@@ -695,6 +695,13 @@ struct RuntimeStructOps {
     // null이다(InstancedStruct 멤버가 있으면 담긴 타입이 정해지지 않으므로 채운다). 같은 계약이고
     // 첫 거부에서 멈춘다.
     Result<void> (*validateTree)(const void* value) noexcept = nullptr;
+    // 문맥이 필요한 생성이다(C++ 형식 없는 런타임 struct — Docs/Design/ExternalFieldStorage.ko.md
+    // 21절 XF-D22): 있으면 Core는 construct 대신 constructWith(storage, allocator,
+    // constructContext)를 부른다(detail::ConstructValue). 그때 construct는
+    // detail::ConstructWithoutContext(Fatal)여야 한다 — 문맥 없는 직접 호출이 조용히 틀리지 않게.
+    // 생성 코드는 비워 둔다.
+    void (*constructWith)(void*, Allocator&, const void* context) noexcept = nullptr;
+    const void* constructContext = nullptr;
 };
 
 // 필드·멤버 값 하나의 타입 무관 연산 표다(리플렉션 B9i3c0 — Docs/Design/ReflectionExtensions.ko.md
@@ -714,7 +721,8 @@ struct RuntimeValueOps {
     // NativeTypeKey<T>()다(분리된 값과 경로 thunk의 멤버 형식을 대조한다).
     const void* nativeType = nullptr;
     // storage(size·alignment를 지키는 빈 저장소)에 기본 값을 만든다(noexcept T(Allocator&)가 있으면
-    // allocator를 넘기고 없으면 T() — 정적 배열은 원소마다).
+    // allocator를 넘기고 없으면 T() — 정적 배열은 원소마다). 부르는 쪽은 detail::ConstructValue를
+    // 쓴다(constructWith가 있는 값 — RuntimeStructOps와 같은 규칙).
     void (*construct)(void* storage, Allocator& allocator) noexcept = nullptr;
     // 값을 소멸한다(저장소는 반환하지 않는다).
     void (*destroy)(void* value) noexcept = nullptr;
@@ -727,6 +735,11 @@ struct RuntimeValueOps {
     // 값 트리 안의 hook 있는 struct를 안쪽부터 검증한다(RuntimeStructOps::validateTree와 같은 계약
     // — Docs/Design/CurveData/README.ko.md 9.1절). 트리에 hook이 없는 타입은 null이다.
     Result<void> (*validateTree)(const void* value) noexcept = nullptr;
+    // 문맥이 필요한 생성이다(RuntimeStructOps::constructWith와 같은 규칙 — 런타임 struct의 값
+    // 연산 사본이 옮긴다). 위치 초기화(값 표 상수)와 맞게 끝에 둔다.
+    void (*constructWith)(void* storage, Allocator& allocator,
+                          const void* context) noexcept = nullptr;
+    const void* constructContext = nullptr;
 };
 
 // 함수 매개변수·반환 칸 하나의 연산이다(Docs/Design/FunctionReflection.ko.md FD9). value는 칸
@@ -818,6 +831,24 @@ struct RuntimeExternalFieldOps {
 };
 
 namespace detail {
+
+// 문맥 없는 construct 자리를 채우는 Fatal 함수다(constructWith가 있는 런타임 struct — XF-D22).
+// Core가 detail::ConstructValue를 거치지 않고 construct를 직접 부르면 여기서 멈춘다.
+[[noreturn]] ROCKS_OBJECTRUNTIME_API void ConstructWithoutContext(void* storage,
+                                                                  Allocator& allocator) noexcept;
+
+// struct·값 하나를 storage에 기본 값으로 만든다(XF-D22): constructWith가 있으면 constructContext와
+// 함께, 없으면 construct다. Core 안의 struct·값 생성은 모두 이 함수를 쓴다(직접 construct 호출
+// 금지).
+template <class Ops>
+void ConstructValue(const Ops& ops, void* storage, Allocator& allocator) noexcept {
+    if (ops.constructWith != nullptr) {
+        ops.constructWith(storage, allocator, ops.constructContext);
+    } else {
+        ops.construct(storage, allocator);
+    }
+}
+
 // 형식 지움 객체 밖 상자의 native 키다(Docs/Design/ExternalFieldStorage.ko.md XF-D15 — 상자와
 // 함수표는 Object/ExternalFieldOps.h MakeErasedExternalFieldOps). 함수표 valueNativeType에 두면
 // 등록이 enum 대상의 native 형식 대조를 건너뛴다(그 필드는 단일 값 객체 밖 필드이고 상자가 형식

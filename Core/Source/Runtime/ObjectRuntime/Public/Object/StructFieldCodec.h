@@ -288,7 +288,7 @@ inline Result<void> DecodeStructValue(StructView view, ConstructionContext* cons
             return Result<void>::Failure(memory.Error());
         }
 
-        structOps.construct(memory.Value(), scratch);
+        ConstructValue(structOps, memory.Value(), scratch);
         temporary.ops = &structOps;
         temporary.allocator = &scratch;
         temporary.memory = memory.Value();

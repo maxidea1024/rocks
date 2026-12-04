@@ -401,7 +401,7 @@ Result<void*> ErasedOptionalStruct::Emplace() noexcept {
         return Result<void*>::Failure(memory.Error());
     }
 
-    inner_->construct(memory.Value(), *allocator_);
+    ConstructValue(*inner_, memory.Value(), *allocator_);
     value_ = memory.Value();
     return Result<void*>::Success(value_);
 }
@@ -534,6 +534,8 @@ void StructValueOps(const TypeLease& structType, RuntimeValueOps& out) noexcept 
     out.alignment = ops.alignment;
     out.nativeType = ops.nativeType;
     out.construct = ops.construct;
+    out.constructWith = ops.constructWith;
+    out.constructContext = ops.constructContext;
     out.destroy = ops.destroy;
     out.copy = ops.copy;
     out.swap = ops.swap;

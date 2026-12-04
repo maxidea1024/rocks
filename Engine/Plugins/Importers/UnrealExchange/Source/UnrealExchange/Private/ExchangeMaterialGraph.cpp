@@ -1806,7 +1806,7 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         void* value = memory.Value();
-        ops.construct(value, allocator);
+        ::rocks::detail::ConstructValue(ops, value, allocator);
         Result<void> result = fill(lease.Value(), value);
         if (result) {
             auto saved =

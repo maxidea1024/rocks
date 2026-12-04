@@ -691,7 +691,7 @@ Result<void> LoadStructRecord(Allocator& allocator, ObjectRegistry& registry,
         return Result<void>::Failure(memory.Error());
     }
 
-    ops.construct(memory.Value(), objects);
+    detail::ConstructValue(ops, memory.Value(), objects);
     block.ops = &ops;
     block.allocator = &objects;
     block.memory = memory.Value();
