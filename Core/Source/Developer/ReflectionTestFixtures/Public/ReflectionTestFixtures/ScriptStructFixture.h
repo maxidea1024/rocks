@@ -91,4 +91,22 @@ private:
     ROCKS_NATIVE() Allocator* allocator_;
 };
 
+// 강한 참조 멤버를 담은 struct다(12절 EI2f5f — 상자로 분리할 수 없어 멤버마다 쓴다).
+ROCKS_STRUCT()
+struct ScriptLink {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<StructTarget> target;
+    ROCKS_PROPERTY() int32 count = 0;
+};
+
+// ScriptLink 필드를 가진 클래스다.
+ROCKS_CLASS()
+class LinkTarget : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_PROPERTY(Notify) ScriptLink link;
+};
+
 } // namespace rocks::reflection_fixture

@@ -173,6 +173,8 @@ private:
         ValueType value{};
         // Optional 멤버의 내부 형식이다(12절 EI2f5e2).
         ValueType element{};
+        // ReadOnly 멤버다(VM → 엔진 쓰기에서 건너뛴다 — 12절 EI2f5f).
+        bool readOnly = false;
         uint8 bank = 0;
         uint8 slots = 0;
         uint16 offset = 0;
@@ -315,6 +317,15 @@ private:
     // 하나). 실패는 원인 로그 뒤 Failure, 할당 실패는 call.Fail 뒤 null(Success)이다.
     Result<sparks::VmBuffer*> StructFieldBuffer(sparks::VmHostCall& call, const Binding& binding,
                                                 ObjectHandle object) noexcept;
+    // layout(중첩 struct 포함)에 강한 참조(ObjectRef) 멤버가 있는지다(12절 EI2f5f).
+    bool LayoutHasStrongReference(usize layout) noexcept;
+    // value의 모든 멤버를 쓰기 전에 검증한다: 참조는 살아 있으면 멤버 기대 클래스인지, 그 밖은 엔진
+    // 형식으로 바꿀 수 있는지(아니면 원인 로그 뒤 TypeMismatch — 12절 EI2f5f).
+    Result<void> CheckStructReferences(usize layout, const sparks::VmBuffer& value) noexcept;
+    // 강한 참조를 담은 struct 값을 통지 묶음 하나 안에서 멤버마다 쓴다(12절 EI2f5f).
+    sparks::VmFaultKind WriteReferenceStruct(sparks::VmHostCall& call, const Binding& binding,
+                                             ObjectHandle object,
+                                             const sparks::VmBuffer& value) noexcept;
     // 창 Buf 0번의 struct 값을 object의 struct 필드(binding)에 쓴다(12절 EI2f5c — 같은 값 판정 없이
     // aggregate 쓰기, 강한 참조를 담은 struct는 상자 분리가 거부한다 — f5f).
     sparks::VmFaultKind WriteStructField(sparks::VmHostCall& call, const Binding& binding,

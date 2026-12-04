@@ -411,8 +411,19 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                               "a parameter type has no script value mapping yet (EI2f)");
             }
 
-            if (IsEngineStruct(parameter.value) && !StructLayoutIndex(parameter.value.type)) {
-                return refuse(ErrorCode::Unsupported, "a struct parameter has no script layout");
+            if (IsEngineStruct(parameter.value)) {
+                auto layout = StructLayoutIndex(parameter.value.type);
+                if (!layout) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "a struct parameter has no script layout");
+                }
+
+                // frame 칸 경로는 강한 참조 쓰기를 막는다(12절 EI2f5f — 참조 struct 매개변수는
+                // 뒤로).
+                if (LayoutHasStrongReference(layout.Value())) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "a struct parameter holding object references is not supported");
+                }
             }
 
             expected.Append(first ? "" : ",").Append(letter);
@@ -505,6 +516,12 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                 auto layout = StructLayoutIndex(element.type);
                 if (!layout) {
                     return refuse(layout.Error(), "the engine struct has no script layout");
+                }
+
+                // Optional의 상자 쓰기는 강한 참조를 담은 struct를 분리할 수 없다(12절 EI2f5f).
+                if (LayoutHasStrongReference(layout.Value())) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "an Optional struct holding object references is not supported");
                 }
 
                 binding.structLayout = static_cast<uint32>(layout.Value());
