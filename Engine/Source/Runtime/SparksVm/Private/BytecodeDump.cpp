@@ -72,6 +72,8 @@ public:
 
             AppendStableId(ref.id);
             AppendStableId(ref.owner, " owner ");
+            AppendStableId(ref.getter, " getter ");
+            AppendStableId(ref.setter, " setter ");
 
             out_.Append("\n");
         }

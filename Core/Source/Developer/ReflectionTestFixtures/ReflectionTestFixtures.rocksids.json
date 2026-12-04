@@ -1000,6 +1000,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ComputedTarget::plain",
+      "id": "bbab618dbec34ab7b7ef5d209ca83557",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ContainerTarget::friends",
       "id": "5f9e35204c404cfea8be1164fd4c7699",
       "aliases": [],
@@ -5242,6 +5249,118 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedChild::SetChildLevel",
+      "id": "1891e92457124a0e8ad5b14209a32eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::CheckedLevel",
+      "id": "b7626b68e7fc46eab052a4ed630006c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::Doubled",
+      "id": "bd61c542406c42c4a7cee91c8cb0687d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetInner",
+      "id": "598a2f1a3def41f380763593c62a6b53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetLevel",
+      "id": "9cc3af483098402eb02049f4d03a1886",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetMaybe",
+      "id": "326dd4457532400ab7bfefc6e84e01f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetMaybeSpot",
+      "id": "e55b52ad799742e09200901de96d3c7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::GetSpot",
+      "id": "ce73d1de488a4ba992dff97a36647ad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::Impure",
+      "id": "b38fd97dad26435682aaf296353e431f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::SetInner",
+      "id": "6e45e79257324aed88301ab32af2529b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::SetLevel",
+      "id": "544fe8bf78dc4c359aa53ec292e0324b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::SetMaybe",
+      "id": "d2de5902ce72466fbf4f24513bb6548e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::SetPair",
+      "id": "61edd52472504ee88e39bff49b677a31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::SetRatio",
+      "id": "ffd1bdebd98e4691b39559a13db011ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::SetSpot",
+      "id": "9a7cd5c1a04047de83563b357ca91adf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::StaticLevel",
+      "id": "15958a4ed17d4d9aaf3612053fbf0b3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::IFixtureRanked::Rank",
       "id": "5aa03c1c1f2b4f86af638be10f5b6f15",
       "aliases": [],
@@ -5799,6 +5918,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ClassValue",
       "id": "3a518e30f01f41c49e16fc6023b0dabf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ComputedChild",
+      "id": "f78cbec53aa3470db1b978254c8d39b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ComputedTarget",
+      "id": "553f7b55a3fd4efd8aac388d5d046667",
       "aliases": [],
       "retired": false
     },
