@@ -469,4 +469,42 @@ TEST(SparksVmContainer_HostContainerAllocationFailure) {
     CHECK(failures > 0);
 }
 
+// host Result 버퍼(VmExecution::NewResult — ScriptRuntime 12절 EI2f1): 성공 배치(코드 0 + 값 slot,
+// VM OK와 같다), 실패 배치(코드만), 잘못된 입력은 InvalidArgument이고 넘긴 Buf 값 참조는 실패해도
+// 놓는다(ledger 0).
+TEST(SparksVmContainer_HostResultBuffers) {
+    SystemAllocator backing;
+    {
+        VmExecution execution(backing);
+        const uint64 values[] = {7, 9};
+        auto ok = execution.NewResult(0, static_cast<uint8>(BytecodeBank::Scalar), values);
+        REQUIRE(ok);
+        const uint64* slots = reinterpret_cast<const uint64*>(ok.Value()->Bytes());
+        CHECK(ok.Value()->kind == VmBufferKind::Result);
+        CHECK(ok.Value()->count == 3);
+        CHECK(ok.Value()->valueSlots == 2);
+        CHECK(slots[0] == 0);
+        CHECK(slots[1] == 7);
+        CHECK(slots[2] == 9);
+        execution.Release(ok.Value());
+
+        auto failed = execution.NewResult(VmErrorResultCode(VmScriptError::Busy),
+                                          static_cast<uint8>(BytecodeBank::Buf), {});
+        REQUIRE(failed);
+        CHECK(failed.Value()->count == 1);
+        CHECK(reinterpret_cast<const uint64*>(failed.Value()->Bytes())[0] ==
+              uint64(VmScriptError::Busy) + 1);
+        execution.Release(failed.Value());
+
+        // 잘못된 입력: 실패 코드에 값, bank 범위 밖 — 넘긴 문자열 참조는 놓인다.
+        auto text = execution.NewString("owned");
+        REQUIRE(text);
+        const uint64 value[] = {reinterpret_cast<uint64>(text.Value())};
+        CHECK(execution.NewResult(1, static_cast<uint8>(BytecodeBank::Buf), value).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(execution.NewResult(0, BytecodeBankCount, {}).Error() == ErrorCode::InvalidArgument);
+        CHECK(execution.LiveBuffers() == 0);
+    }
+}
+
 } // namespace sparks_vm_container_tests_file

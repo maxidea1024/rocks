@@ -235,7 +235,7 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
     }
     case Opcode::Err: {
         // A ← Scalar B의 `Error` case로 실패한 Buf Result(코드 case + 1, 값 없음).
-        const Allocation allocation = MakeErrorResult(banks.s[bb] + 1, budget);
+        const Allocation allocation = MakeErrorResult(VmErrorResultCode(banks.s[bb]), budget);
         error = allocation.error;
         if (allocation.buffer == nullptr) {
             return allocation.fault;

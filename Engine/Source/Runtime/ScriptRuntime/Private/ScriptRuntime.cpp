@@ -4,6 +4,8 @@
 #include <Core/Error.h>
 #include <Object/FieldNotifications.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
+#include <ObjectSerialization/ClassDefaults.h>
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
 
@@ -115,6 +117,85 @@ Result<sparks::VmCallResult> ScriptRuntime::Initialize(ObjectHandle handle) noex
     }
 
     return session_.RunInit(session_.Find(encoded.Value()));
+}
+
+Result<bool> ScriptRuntime::DiffersFromDefaults(const detail::ScriptClassRecord& record,
+                                                ObjectHandle handle) noexcept {
+    // 객체의 값이 클래스 기본값 레코드와 다른 위치 중 이 사슬의 스크립트 필드가 있는지다(필드마다
+    // 원인 로그). 엔진 필드는 보지 않는다(엔진 생성자·subobject가 정하고 레코드도 같은 결과다).
+    Array<PropertyPathBuffer> changed(*allocator_);
+    if (auto found =
+            FindChangedFields(host_.Registry(), host_.Access(), handle, *allocator_, changed);
+        !found) {
+        return Result<bool>::Failure(found.Error());
+    }
+
+    bool mismatch = false;
+    for (const PropertyPathBuffer& path : changed) {
+        const Guid field = path.count == 0 ? Guid{} : path.steps[0].fieldId;
+        for (const detail::ScriptClassRecord* owner = &record; owner != nullptr;
+             owner = owner->base) {
+            for (const UniquePtr<detail::ScriptFieldRecord>& script : owner->scriptFields) {
+                if (script->id == field) {
+                    mismatch = true;
+                    Log::Error(LogScriptRuntime,
+                               "Sparks class {Class}: script field {High:x}-{Low:x} of a new "
+                               "object differs from the class defaults record",
+                               record.name.View(), field.high, field.low);
+                }
+            }
+        }
+    }
+
+    return Result<bool>::Success(mismatch);
+}
+
+Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& record,
+                                          StringBuilderBase& reason) noexcept {
+    // 레코드 대조(SR-D13 — 11절): override 없는 탐침 객체 하나를 만들어 스크립트 필드가 레코드와
+    // 같은지 본다(캡처 저장소와 instance 저장소 해석의 어긋남을 잡는다). 레코드 없는 클래스
+    // (NeedsInit)는 대조하지 않는다. 탐침을 만들 수 없는 클래스(Within·WorldOnly 등)는 원인을
+    // 남기고 건너뛴다.
+    if (!record.captured) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& registry = host_.Registry();
+    const ObjectAccessContext& access = host_.Access();
+    auto probe = registry.NewObject<Object>(access, record.id);
+    if (!probe) {
+        Log::Warning(LogScriptRuntime,
+                     "Sparks class {Class}: class defaults check skipped, a probe object could not "
+                     "be created ({Error})",
+                     record.name.View(), ErrorCodeName(probe.Error()));
+        return Result<void>::Success();
+    }
+
+    const ObjectHandle handle = probe.Value().Handle();
+    auto differs = DiffersFromDefaults(record, handle);
+    // 탐침은 바로 파괴·회수한다(release가 instance를 뗀다).
+    probe.Value().Reset();
+    static_cast<void>(registry.RequestDestroy(access, handle));
+    if (auto collected = registry.Collect(access); !collected) {
+        Log::Warning(
+            LogScriptRuntime,
+            "Sparks class {Class}: the defaults probe object waits for the next collection "
+            "({Error})",
+            record.name.View(), ErrorCodeName(collected.Error()));
+    }
+
+    if (!differs) {
+        return Result<void>::Failure(differs.Error());
+    }
+
+    if (differs.Value()) {
+        reason.AppendFormat("Sparks class '{}': a new object's script fields differ from the class "
+                            "defaults record (the capture and the record disagree)",
+                            record.name.View());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
 }
 
 void ScriptRuntime::OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept {

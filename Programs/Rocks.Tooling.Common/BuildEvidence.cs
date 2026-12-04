@@ -44,12 +44,15 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         VisitIdentities(root);
         files = files.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             .OrderBy(path => Relative(path), StringComparer.Ordinal).ToList();
+        // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
+        FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
         using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (string path in files)
         {
             digest.AppendData(Encoding.UTF8.GetBytes(Relative(path) + "\0"));
-            using FileStream input = File.OpenRead(path);
-            digest.AppendData(SHA256.HashData(input));
+            string hash = SnapshotStamp(path) is FileStamp stamp
+                ? FileHashCache.SourceSnapshots.Get(path, stamp, Sha256Hex, SnapshotStamp) : Sha256Hex(path);
+            digest.AppendData(Convert.FromHexString(hash));
         }
 
         return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Count);
@@ -93,6 +96,18 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         }
 
         string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+
+        static string Sha256Hex(string path)
+        {
+            using FileStream input = File.OpenRead(path);
+            return Convert.ToHexStringLower(SHA256.HashData(input));
+        }
+
+        static FileStamp? SnapshotStamp(string path)
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks, "") : null;
+        }
 
         // 실행 산출물 폴더다(.gitignore와 같은 고정 경로 — 너겟 캐시·쿠킹 출력·셰이더 심볼·시작 화면 보정 프로필,
         // Docs/Design/SplashScreen 8.2절). 빌드 중에 엔진 프로그램이 거기에 써도 소스 변경이 아니다. 고정 경로만 빼므로 같은 이름의

@@ -1,10 +1,15 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 14 · 상태: EI2a–EI2d2b 구현
+기준일: 2026-12-02 · 개정 19 · 상태: EI2a–EI2e·EI2f1 구현(EI2f2–f11·EI2g 남음)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 19(2026-12-04): EI2f1 구현(리뷰 반영 — 실패 코드 셋 분류·ErrorCode 표·SL `Error.Failed`·파괴 지연 실패·NewResult 무조건 소유 이전·표 완전성 시험).
+- 개정 18(2026-12-04): EI2f를 f1–f11로 나누고(12절 — 의존 순) EI2f1(Result 반환·Error 대응)을 정한다.
+- 개정 17(2026-12-04): EI2e — 연동 목록(SparksEngineIntegration 개정 10)에 SE-O3·R3·R8과 EI2 상태 반영.
+- 개정 16(2026-12-04): EI2d3 구현(리뷰 반영 — 레코드 대조를 Initialize에서 등록 끝 탐침 객체로 옮김(생성 트랜잭션 override 오탐), 실패는 InvalidArgument, 공유 등록 과제 세부, Initialize 계약).
+- 개정 15(2026-12-04): EI2d3 설계(11절) — 레코드 대조는 클래스마다 첫 Initialize에서 스크립트 필드만, 그래프 왕복, 여러 Registry가 TypeRegistry를 공유할 때의 hook 문맥 문제를 EI3·EI6 과제로 기록.
 - 개정 14(2026-12-04): EI2d2b 구현(10절 "구현 중 정한 것" — 리뷰 반영, EI2c2 타입 참조 정정, interface 대상 필드는 EI2f).
 - 개정 13(2026-12-04): EI2d2 설계(10절) — 형식 9 CLAS 기반 TypeId, 클래스 등록(TypeSchema·함수표 합성), 지원 필드 형식(EI2c2 값 대응 — 그 밖은 EI2f까지 등록 거부), attach는 생존 검사 없이(생성 중 객체), SETF 통지는 instance별 bitset과 FlushFieldWrites, `ObjectRegistry::MarkExternalWrite`.
 - 개정 12(2026-12-04): EI2d1 구현(9절 그대로, 리뷰 반영 — 바뀜 비교는 유지 자원 해제 앞, 캡처 중 AWAIT 금지, MakeLiteral 결정성 계약).
@@ -195,3 +200,49 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **구현 중 정한 것(EI2d2b):** (1) C++ 기반이 추상(생성 함수 없음)이면 Unsupported로 거부한다(대리 클래스는 FR3). (2) 기반이 Sparks 클래스면 그 레코드의 객체 밖 필드 함수표에는 등록이 채운 dispatcher 칸이 있으므로 상속 함수표는 fieldId·external만 다시 싣는다. (3) EI2c2 정정 — 타입 참조: ID 없는 Type 참조는 엔진 의미가 없는 타입(언어 타입 `Array<int>` 같은 컨테이너 원소 표기, 발급 대기 Sparks 클래스)이라 묶음만 만든다(IsA·AppendEnumName 거짓 — 전에는 거부해서 배열을 쓰는 모듈이 링크되지 않았다). 컴파일러는 Sparks 클래스 타입 참조에 그 클래스의 TypeId를 싣고(`as?`가 등록된 런타임 타입으로 판정된다), host는 ID가 있으면 등록된 엔진·Sparks 타입이거나 runtime이 더한 모듈의 CLAS 클래스(`ScriptHost::AddScriptClasses` — 링크 전에 더하고 실패하면 되돌린다)여야 묶는다. (4) 시험 도구 `FailWith`(준비 실패의 진단·링크·등록 사유를 실패 기록으로). (5) 리뷰 반영 — 객체 필드의 대상이 자기 자신이거나 이 runtime의 Sparks 클래스면 등록 전이어도 받는다(자기 참조·같은 모듈 뒤 클래스·상호 참조 — weak 대상은 등록을 요구하지 않는다), 엔진 타입만 Registry로 확인한다. interface 대상 객체 필드는 Unsupported로 거부한다(엔진 참조 쓰기·로드가 기대 타입을 클래스 native 키로만 대조해 엔진 경로가 쓸 수 없다 — 반쪽 동작 대신 EI2f에서 엔진 쪽 interface 대상 검사와 함께). 엔진 경로 문자열 쓰기도 instance 메모리 예산을 지킨다(`VmSession::InstanceBufferFits` — 넘으면 CapacityExceeded·경고 로그). prepared에 handle을 두고 commit에서 instance 번호를 단언한다. 통지 자리가 넘치면 원인 오류 로그(가정 위반 — 조용히 버리지 않는다). (6) 상속한 Sparks 필드의 raw load는 기반 클래스의 캡처를 읽는다 — SL 필드 초기값은 그 필드를 선언한 클래스의 `$init`만 쓰고(파생은 기반 필드의 초기값을 다시 정하지 못한다 — 03.11 필드 선언), 기반 구역은 기반 `$init`만 채우므로 파생 캡처의 기반 구역과 같다(XF-D11 유지).
 - **순서 제약:** EI2d2b부터 스크립트 객체를 저장할 수 있지만 레코드 대조(SR-D13)는 EI2d3이다 — d3 전에는 저장 왕복을 쓰는 사용처(EI3)를 열지 않는다(캡처를 attach와 raw load가 함께 쓰므로 XF-D11은 구조로 성립하고 대조는 안전망이다).
 - **시험:** 등록(스키마 필드·flag·기반 필드 상속, 함수·Event 필드·subobject·interface 구현 표가 있는 엔진 기반, Abstract 기반 아래 비 Abstract), 거부 사유(ID 0, 지원하지 않는 형식, component 생성, 다른 모듈 Sparks 기반 미등록 NotFound, 중간 실패의 되돌림), 생성(캡처 초기값 — 엔진 경로 읽기), NeedsInit 클래스 Initialize, 엔진 경로 쓰기 → VM 읽기와 그 통지, 다른 타입 객체를 엔진 경로로 넣으면 거부, VM SETF → FlushFieldWrites의 통지·변경 표지(다른 모듈 Sparks 기반 필드, SETF 뒤 Flush 전 회수), 문자열·객체 필드 왕복, Transient·SaveGame·ReadOnly 대응, 소멸 release(instance 없음), `UnregisterClasses`의 Busy와 회수 뒤 성공.
+
+## 11. 설계(EI2d3 — 레코드 대조·그래프 왕복)
+
+- **레코드 대조(SR-D13 — 리뷰 반영: 등록 탐침):** `RegisterClasses`가 등록을 마친 뒤 캡처한 클래스마다 override 없는 탐침 객체 하나를 만들어 `FindChangedFields`(ObjectSerialization — ScriptRuntime이 비공개로 의존한다)로 그 사슬의 스크립트 필드(FieldId)가 클래스 기본값 레코드와 같은지 보고, 탐침을 바로 파괴·회수한다(release가 instance를 뗀다). 다르면 필드마다 원인 오류 로그를 남기고 이 호출의 등록을 되돌려 InvalidArgument로 실패한다(캡처 저장소와 instance 저장소 해석의 어긋남 — host 불변식 위반이라 데이터 손상 코드가 아니다). 엔진 필드의 차이는 보지 않는다(엔진 생성자·subobject가 정하고 레코드도 같은 결과다). NeedsInit(레코드 없음)은 대조하지 않는다. 탐침을 만들 수 없는 클래스(Within·WorldOnly 등)는 원인 경고 뒤 건너뛴다. 생성 경로에 붙이지 않는 이유: 새 spawn은 생성 트랜잭션 안에서 spawn 매개변수·prefab override가 스크립트 필드를 바꿀 수 있어 정상 객체가 오탐된다.
+- **Initialize 계약:** NeedsInit 클래스의 새 spawn에서만 `RunInit`을 부른다(EI3 — OnConstruct 앞). 로드한 객체에는 부르지 않는다(attach 뒤 decode가 값을 채운다). 캡처한 클래스는 할 일이 없다.
+- **그래프 왕복:** 스크립트 객체의 그래프 저장·로드는 SE-O3 경로 그대로다(객체 밖 필드 codec이 상자를 거쳐 VM 저장소를 읽고, 로드는 attach(캡처 값) 뒤 staged decode가 저장된 필드만 prepare·commit으로 덮는다). 차이 저장(`GraphBaseline::Editor`)은 레코드(같은 캡처의 raw load)와 같은 값을 빼므로 생략된 필드는 로드 때 캡처 값 = 레코드 값으로 돌아온다. Transient 스크립트 필드(`@edit`·`@save` 없음)는 저장되지 않는다. 레코드 없는 클래스(NeedsInit — ExternalDefaults)는 전부 저장한다. 시험은 같은 Registry 안에서 저장·로드한다(아래 한계).
+- **알려진 한계(EI3·EI6 과제):** 스크립트 타입의 instance hook·객체 밖 함수표의 context는 그 타입을 등록한 runtime(Registry 하나)다. TypeRegistry를 여러 Registry(편집기 World·Tryout World)가 공유하면 다른 Registry의 객체 생성이 이 runtime의 attach를 불러 ToVm이 WrongContext로 실패하고, 같은 TypeId를 두 runtime이 등록할 수도 없다(AlreadyExists). EI3·EI6은 클래스 등록을 TypeRegistry 단위(공유)로 두고 다음을 함께 바꾼다: attach·release·객체 밖 함수표가 객체 handle의 Registry(`HandleDomain`)로 runtime을 찾는 dispatch, 캡처(`VmInitialValues` — Buf가 그것을 만든 session의 버퍼라 다른 session이 공유하면 경계가 깨진다)를 runtime별로 두거나 session과 무관한 값 표현으로 바꾸기, raw load(클래스 기본값 레코드)가 쓸 캡처의 출처, 모든 runtime의 객체가 사라진 뒤에만 공유 등록 해제.
+- **시험:** 클래스 기본값 분류(Present·WithoutRecord(ExternalDefaults) — NeedsInit은 `$init`을 금지 경로 함수로 바꾼 손 bytecode 모사), 등록 탐침 대조 통과(탐침 회수 — 붙은 instance 0), override한 객체의 Initialize 정상, 스크립트 필드 차이의 FindChangedFields, 그래프 저장·로드 왕복(정수·문자열, Transient는 캡처 값), 차이 저장 크기, NeedsInit 객체의 Initialize와 전부 저장 왕복.
+
+## 12. 설계(EI2f — 값 확장)
+
+- **하위 단계(의존 순):**
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI2f1 Result 반환 | `ReturnsResult` 엔진 함수(`R<T>`)의 묶기·호출, 엔진 ErrorCode ↔ Sparks `Error` case 대응, VM host용 Result 버퍼 생성 API |
+  | EI2f2 Name·Tag | VM 이름 번호(`n`, Scalar 1 slot) ↔ 엔진 `Name` 토큰 — host 이름 표(runtime 수명, 저장하지 않는다), `AppendName` |
+  | EI2f3 Soft | VM `Soft<T>`(AssetId 두 Scalar slot) ↔ 엔진 SoftObjectReference(AssetId + objectPath) — objectPath가 있으면 손실이라 읽기 거부 |
+  | EI2f4 수학 미러 | 엔진 수학 struct(Vector2/3/4·Quaternion·Rotator·Transform·LinearColor·Matrix — CoreTypeBindings 미러) ↔ VM 수학 글자(`v2`·`v3`·`v4`·`q`·`r`·`t`·`c`·`m` — Scalar 묶음) |
+  | EI2f5 엔진 struct | `st`·StructField 묶기(배치 `structSlots`·`offset`), InitializeStruct, host struct 버퍼 API, 멤버 단위 경로 읽기·쓰기, struct 매개변수·반환(FunctionCall 반사 칸 접근) |
+  | EI2f6 컨테이너 | `A<…>`·`M<…>`·`S<…>` ↔ 엔진 Array·Map·Set(경로 Count·Index·Key 연산), 원소 접근 API |
+  | EI2f7 계산 속성 | 형식 10 REFS 둘째 ID(setter) — getter·setter FunctionId 묶기·호출, setter 실패 경고·값 유지(B33) |
+  | EI2f8 스크립트 필드 형식 | Sparks 클래스 필드의 enum(엔진 enum·Sparks enum 등록 — SR-D12)·struct·컨테이너·Name·Soft 형식 |
+  | EI2f9 component 필드 | `NEWC`·subobject attribute 필드 — default subobject(Prefab PF1)로 엔진이 만들고 attach가 slot을 채운다 |
+  | EI2f10 interface 대상 | 엔진 참조 쓰기·로드의 interface 기대 타입 검사(`Implements`) — 그 뒤 interface 대상 스크립트 필드를 받는다 |
+  | EI2f11 엔진 변경 → VM Changed | 스크립트 객체의 Registry 통지를 VM Changed 대기열로(엔진 경로 쓰기도 `on X.Changed`) — EI3와 함께 |
+
+- **빠진 형식의 자리(리뷰 반영):** `Class<T>`(ClassReference — VM은 이름 번호 Scalar)는 f2, 엔진 `Optional<T>` 필드·매개변수는 f5(aggregate 경로), `Text`(Loc)는 EI5. 순서는 표 그대로다(계획 순서 — EI3는 EI2 전체 뒤에 시작하므로 f9를 앞당길 이유가 없다).
+
+- **EI2f1 Result 반환:**
+  - 묶기: `ReturnsResult` 함수의 서술자는 `…>R<T>`(T는 결과 값 형식의 글자, `Result<void>`는 `R<void>` — 컴파일러 AppendDescriptor와 같다). T는 지금 대응하는 Scalar·문자열 형식이다. 객체 결과(`Result<T?>`)는 SparksBinding RMC2601·S0401로 노출되지 않으므로 묶기에서 거부한다.
+  - 결과 배치(SparksBytecode 2절 — VM `TRY`·`ENDEXEC`와 같다): T가 Scalar이거나 void면 Scalar Result(결과 창 Scalar 0번 = 코드, 1번부터 값 — 실패면 0), T가 Buf면 Buf Result 버퍼(VM `OK`·`ERR`와 같은 배치). 코드 규칙(0 성공, 실패는 `Error` case + 1)은 VM의 `VmErrorResultCode`·`VmScriptError` 하나를 host와 `ERR`가 같이 쓴다. host용 VM API `VmExecution::NewResult(code, valueBank, values)` — 값 slot의 Buf 참조는 늘 넘겨받는다(실패해도 놓는다), 예산은 보지 않는다(NewString과 같다).
+  - 함수 실패 셋(리뷰 반영): (a) OutOfMemory는 VM 실행 실패(host 경로와 같이 `call.Fail`), (b) WrongThread·WrongContext·ShuttingDown은 계약 위반 Fault(원인 로그), (c) 나머지는 Sparks `Error` case. (c)의 표(case 순서는 SL 03.08 — 끝에 범용 `Failed`를 더했다):
+
+    | `Error` case | 엔진 ErrorCode |
+    |---|---|
+    | NotFound | NotFound |
+    | InvalidArgument | InvalidArgument·Overflow·TypeMismatch·AlreadyExists·AlreadyRegistered·CycleDetected |
+    | Unsupported | Unsupported·UnsupportedCapability |
+    | Busy | Busy·NotReady |
+    | Failed | StaleHandle·Destroyed·ScopeClosed·Cancelled·CapacityExceeded·DependencyFailed·IoError·CorruptData·AuthenticationFailed, 표에 없는 코드(원인 경고 — 새 ErrorCode는 표에 더한다) |
+
+    LoadFailed·SpawnFailed·NotAuthority·AlreadyTraveling·ModuleUnloading은 해당 엔진 기능(EI4·EI3·네트워크)이 자기 실패를 그 case로 낼 때 대응을 더한다. 호출 장치 실패(대상 해석 — Destroyed 등)는 지금처럼 Fault다.
+  - 파괴 지연 대상의 건너뛴 Result 함수는 실패(`Error.Failed`)다(리뷰 반영 — 성공으로 알리면 스크립트가 성공 경로를 탄다, SparksBinding B12 문구에 더했다).
+  - 시험: Result<int32>·Result<bool>·Result<float32>·Result<enum> 성공, 실패 case 대응(표의 행), Result<void> 성공·실패, Result<string>(Buf Result), 문맥 오류 Fault, 서술자 `R<void>`·`R<s>` 대조, 파괴 지연 실패, `try`·`match`로 case를 꺼내는 스크립트.
+- **EI2f1 구현:** `VmScriptError`·`VmErrorResultCode`(SparksVm `Vm.h` — VM `ERR`와 host 공용), `VmExecution::NewResult`, `ScriptHost` — `R<T>` 서술자, Result 분기(`StopsExecution` 분류 → `Fault`, 표 `ErrorCases` → `Error` case, `WriteOutcome` Scalar·Buf Result), `KnowsErrorCode`(표 완전성), `ScalarOf`(WriteResult에서 분리). 시험 fixture `ResultTarget`(ReflectionTestFixtures `ResultFixture.h` — ClassDefaults 지문 golden에 줄 추가), `ScriptResultTests.cpp`(표의 모든 행·문맥 오류 Fault·float32·enum·void·string·파괴 지연 Failed·표 완전성), SparksVm `SparksVmContainer_HostResultBuffers`(성공·실패 배치, 잘못된 입력에서 넘긴 참조 놓음). 남은 것: Scalar Result의 여러 slot 값(f4 수학 미러에서 `WriteOutcome`이 값 slot 수를 받는다), 할당 실패 주입 시험(VM 버퍼 할당은 NFail 주입이 닿지 않는다 — 실행 단위 할당 실패 시험 체계와 함께), `try`·`match` 전파 golden.

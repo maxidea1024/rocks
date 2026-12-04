@@ -63,11 +63,12 @@ public:
                                                     StringBuilderBase& reason) noexcept;
 
     // linked(AddModule 결과)의 클래스를 기반 먼저 런타임 타입으로 등록한다(10절 — TypeSchema·함수표
-    // 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처). 다른 모듈 Sparks 기반은 이 runtime이 먼저
-    // 등록했어야 한다. 모두 성공하거나 이 호출이 등록한 것을 되돌린다. 실패(reason에 클래스와
-    // 사유): TypeId·기반 TypeId 발급 대기 InvalidArgument, 기반·객체 필드 대상이 없음 NotFound,
-    // 기반이 클래스가 아님 TypeMismatch, 지원하지 않는 필드 형식·component 생성 필드·C++ 추상 기반
-    // Unsupported(EI2f), 등록 거부는 그 오류(AlreadyExists 등), 할당 실패 OutOfMemory.
+    // 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처, 끝에 탐침 객체로 레코드 대조 — SR-D13). 다른
+    // 모듈 Sparks 기반은 이 runtime이 먼저 등록했어야 한다. 모두 성공하거나 이 호출이 등록한 것을
+    // 되돌린다. 실패(reason에 클래스와 사유): TypeId·기반 TypeId 발급 대기 InvalidArgument,
+    // 기반·객체 필드 대상이 없음 NotFound, 기반이 클래스가 아님 TypeMismatch, 지원하지 않는 필드
+    // 형식·component 생성 필드·C++ 추상 기반 Unsupported(EI2f), 등록 거부는 그 오류(AlreadyExists
+    // 등), 레코드 대조 불일치 InvalidArgument(필드 원인 로그), 할당 실패 OutOfMemory.
     Result<void> RegisterClasses(const sparks::VmLinkedModule& linked,
                                  StringBuilderBase& reason) noexcept;
 
@@ -80,9 +81,10 @@ public:
         return classes_.Size();
     }
 
-    // handle 객체의 `$init`을 돌린다(SR-D10 — NeedsInit 클래스의 새 spawn, EI3가 OnConstruct 앞에서
-    // 부른다). 캡처한 클래스는 할 일이 없다(Returned·0 steps). 결과는 초기화 실행 결과다(fault면 그
-    // 결과 — instance는 남는다). 스크립트 instance가 없는 handle은 InvalidArgument다.
+    // handle 객체의 `$init`을 돌린다(SR-D10 — NeedsInit 클래스의 새 spawn에서만, EI3가 OnConstruct
+    // 앞에서 부른다). 로드한 객체에는 부르지 않는다(값은 attach 뒤 decode가 채운다). 캡처한
+    // 클래스는 할 일이 없다(Returned·0 steps). 결과는 초기화 실행 결과다(fault면 그 결과 —
+    // instance는 남는다). 스크립트 instance가 없는 handle은 InvalidArgument다.
     Result<sparks::VmCallResult> Initialize(ObjectHandle handle) noexcept;
 
     // VM이 바꾼 스크립트 필드를 알린다(SR-D7): 통지 묶음 안에서 바뀐 객체마다 변경 표지
@@ -106,6 +108,12 @@ private:
     };
 
     static void OnScriptFieldWritten(void* context, uint64 handle, Guid fieldId) noexcept;
+    // 레코드 대조(SR-D13 — 11절): handle의 스크립트 필드가 레코드와 다른지(필드 원인 로그)와,
+    // 등록 끝의 탐침 객체 대조(다르면 reason과 InvalidArgument).
+    Result<bool> DiffersFromDefaults(const detail::ScriptClassRecord& record,
+                                     ObjectHandle handle) noexcept;
+    Result<void> ProbeDefaults(const detail::ScriptClassRecord& record,
+                               StringBuilderBase& reason) noexcept;
     // 이 호출이 등록한 first번째부터의 클래스를 되돌린다(RegisterClasses 실패).
     void RollbackClasses(usize first) noexcept;
 
