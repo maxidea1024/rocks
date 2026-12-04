@@ -328,7 +328,18 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
 void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
                                    const RenderMaterialTable& materials) noexcept {
-    if (changed.IsEmpty()) {
+    if (changed.IsEmpty() && !materials.ContextChanged()) {
+        return;
+    }
+
+    // 판정 문맥이 바뀌면 모든 행이다(23.6절 — 머티리얼 없는 section의 Wait·MissingDefault).
+    if (materials.ContextChanged()) {
+        for (uint32 row = 0; row < alive_.Size(); ++row) {
+            if (alive_[row]) {
+                RebuildDrawItems(row, materials);
+            }
+        }
+
         return;
     }
 

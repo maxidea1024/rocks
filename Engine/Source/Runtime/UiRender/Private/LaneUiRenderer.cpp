@@ -137,6 +137,9 @@ void SubmitTrackedUploads(graphics::Device& device,
     }
 }
 
+// 자원 작업은 lane에서 프레임 기록 사이에 돈다(lane FIFO — 기록 중이 아니다). 그래서
+// SubmitUploads의 Busy(기록 중)는 계약 위반이고, 실패는 묶음 표지마다 submitError로 남아 완료
+// 질의가 그 오류를 돌려준다.
 void SubmitUploadsOnLane(render::RenderLaneContext& context, UiUploadSubmitTask& task) noexcept {
     if (task.queue->pending.IsEmpty()) {
         return;
@@ -218,7 +221,8 @@ LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
 }
 
 LaneUiRenderer::~LaneUiRenderer() noexcept {
-    // 대기 중인 추적 업로드의 완료 지점을 handle Retire보다 먼저 정한다(lane FIFO).
+    // 대기 중인 추적 업로드를 handle Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막
+    // 사용은 그때까지 제출한 fence다, Device.h Retire 계약).
     PostUploadSubmit();
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (const TextureEntry* entry = textures_.FindAt(index)) {
@@ -436,7 +440,10 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
         return Result<void>::Failure(handle.Error());
     }
 
-    // 이미 넘긴 프레임은 옛 handle로 기록되고, Retire는 그 프레임 뒤에 처리된다.
+    // 이미 넘긴 프레임은 옛 handle로 기록되고, Retire는 그 프레임 뒤에 처리된다. 대기 중인 추적
+    // 업로드를 Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막 사용은 그때까지 제출한
+    // fence다, Device.h Retire 계약).
+    PostUploadSubmit();
     (void)lane_.Retire(entry->handle);
     entry->handle = handle.Value();
     entry->desc = desc;
@@ -445,6 +452,8 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
 
 void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     if (const TextureEntry* entry = textures_.Find(texture)) {
+        // 대기 중인 추적 업로드를 Retire보다 먼저 제출한다(ResizeRenderTarget과 같은 이유).
+        PostUploadSubmit();
         (void)lane_.Retire(entry->handle);
         (void)textures_.TryRemove(texture);
     }
