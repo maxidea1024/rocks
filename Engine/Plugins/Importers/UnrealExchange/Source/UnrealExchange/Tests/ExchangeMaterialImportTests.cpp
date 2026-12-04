@@ -143,6 +143,15 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
 
         CHECK(tool.Unreal(run) == 0);
         CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
+
+        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 받지
+        // 않는다(Unsupported 실패라 실행 결과는 건너뜀 — 10.5절 8번).
+        const StringView broken[] = {bundle.View(),
+                                     "--only=/Game/RxFunctions/M_TranslateError.M_TranslateError",
+                                     scene.project.View()};
+        CHECK(tool.Unreal(broken) == 0);
+        CHECK(tool.Error("MaterialTranslationFailed") &&
+              tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -172,13 +181,13 @@ TEST(UnrealExchangeMaterial_FunctionInstance) {
                                      scene.project.View()};
         CHECK(tool.Info(params) == 0);
         CHECK(tool.Out("parent=/Game/Unreal/Game/RxFunctions/MF_Params") &&
-              tool.Out("scalarOverrides[0].key.scope.kind=Global") &&
-              tool.Out("scalarOverrides[0].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
+              tool.Out("scalarOverrides[1].key.scope.kind=Global") &&
+              tool.Out("scalarOverrides[1].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
               tool.Out("scalarOverrides[0].value=0.75") &&
-              tool.Out("scalarOverrides[1].key.scope.kind=FunctionCall") &&
-              tool.Out("scalarOverrides[1].key.parameterId=00000015-0000-0000-0000-000000000000") &&
+              tool.Out("scalarOverrides[0].key.scope.kind=FunctionCall") &&
+              tool.Out("scalarOverrides[0].key.parameterId=00000015-0000-0000-0000-000000000000") &&
               tool.Out("scalarOverrides[1].value=0.75") && !tool.Out("scalarOverrides[2]") &&
-              tool.Out("scalarOverrides[1].key.scope.callPath=") &&
+              tool.Out("scalarOverrides[0].key.scope.callPath=") &&
               tool.Out("vectorOverrides[0].value.g=0.5") && !tool.Out("vectorOverrides[1]") &&
               tool.Out("staticSwitchOverrides[0].value=true") &&
               tool.Out("staticSwitchOverrides[0].key.parameterId=0000000e-") &&

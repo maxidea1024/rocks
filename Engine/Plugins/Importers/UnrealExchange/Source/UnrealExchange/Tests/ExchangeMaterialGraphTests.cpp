@@ -176,7 +176,8 @@ void Run(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base, Span<co
 // 함수 그래프·참조가 있는 번역이다(UX4b1b3a). 함수면 설정 번역 없이 기본 traits다.
 void RunWith(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base,
              Span<const JsonEdit> edits, Attempt& attempt,
-             const OrderedMap<String, AssetId>* references, bool function, bool shared) noexcept {
+             const OrderedMap<String, AssetId>* references, bool function, bool shared,
+             Span<const ExchangeFunctionParameter> functionParameters = {}) noexcept {
     attempt.prepared = Edit(allocator, base, {}, edits, attempt.edited);
     if (!attempt.prepared) {
         return;
@@ -208,6 +209,7 @@ void RunWith(GraphEnv& env, Allocator& allocator, const ExchangeAsset& base,
     input.targetState = &targets;
     input.function = function;
     input.sharedParameters = shared;
+    input.functionParameters = functionParameters;
     auto translated = TranslateExchangeMaterialGraph(input, attempt.document, attempt.layout,
                                                      attempt.warnings, attempt.failure);
     attempt.error = translated ? ErrorCode::None : translated.Error();
@@ -1922,6 +1924,82 @@ TEST(UnrealExchange_MaterialGraphFunctionCalls) {
         Attempt counted(allocator);
         RunWith(env, allocator, user, unreached, counted, &references, false, false);
         CHECK(counted.error == ErrorCode::None);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 함수 쪽 값 맞춤(UX4b1b3b2 2): 그룹 첫 노드보다 앞선 호출의 함수 공유 파라미터가 UE 첫 값이라
+// 머티리얼 노드 기본값이 그 값이 되고, 첫 값과 다른 함수 쪽 값은 ParameterDefaultConflict(detail =
+// 호출 노드 번호)다. 머티리얼 노드가 앞서면 그 값 그대로이고, 종류가 다르면 상관없다.
+TEST(UnrealExchange_MaterialGraphFunctionValues) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Functions.rxbundle", bundle));
+        const ExchangeAsset& user = bundle.Assets()[FindAsset(bundle, FunctionUserPath)];
+        OrderedMap<String, AssetId> references(allocator);
+        const StringView paths[] = {FunctionPath, CollectionPath};
+        for (usize index = 0; index < 2; ++index) {
+            String path(allocator);
+            REQUIRE(path.TryAssign(paths[index]) &&
+                    references.Insert(Move(path), AssetId{Guid{0xF0ull, index + 1}}));
+        }
+
+        // 머티리얼 Tint(0.7)는 node 3이다(호출 node 1 뒤).
+        const JsonEdit tint[] = {
+            {"data.nodes.+",
+             R"({"name": "S0", "class": "MaterialExpressionScalarParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "Tint", "DefaultValue": 0.7, "ExpressionGUID": {"A": 9, "B": 0,)"
+             R"( "C": 0, "D": 0}}})"}};
+        const auto parameter = [&](usize call, material::MaterialParameterType type,
+                                   double value) noexcept {
+            ExchangeFunctionParameter item(allocator);
+            item.callNode = call;
+            item.type = type;
+            item.defaults[0] = value;
+            (void)item.name.TryAssign("tint");
+            return item;
+        };
+        const auto tintValue = [&](const Attempt& attempt) noexcept {
+            const nodegraph::GraphNode* node = FindType(env, attempt, "Material.ScalarParameter");
+            material::ScalarParameterProperties properties;
+            return node != nullptr && LoadScalar(env, allocator, *node, properties)
+                       ? properties.defaultValue
+                       : -1.0f;
+        };
+
+        // 호출이 앞서면 함수 값(0.25)이 첫 값이고, 다른 함수 값(0.5)은 경고다.
+        Array<ExchangeFunctionParameter> before(allocator);
+        REQUIRE(before.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.25)));
+        REQUIRE(before.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.5)));
+        Attempt adopted(allocator);
+        RunWith(env, allocator, user, tint, adopted, &references, false, false, before.View());
+        REQUIRE(adopted.error == ErrorCode::None);
+        CHECK(tintValue(adopted) == 0.25f);
+        CHECK(CountWarningKey(adopted, AssetDiagnosticCode::ParameterDefaultConflict, "Tint") == 1);
+
+        // 머티리얼 노드가 앞서면(호출 node 5) 그 값 그대로이고 다른 함수 값은 경고다.
+        Array<ExchangeFunctionParameter> after(allocator);
+        REQUIRE(after.TryPushBack(parameter(5, material::MaterialParameterType::Scalar, 0.25)));
+        Attempt kept(allocator);
+        RunWith(env, allocator, user, tint, kept, &references, false, false, after.View());
+        REQUIRE(kept.error == ErrorCode::None);
+        CHECK(tintValue(kept) == 0.7f);
+        CHECK(CountWarnings(kept, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+
+        // 같은 값·다른 종류는 경고가 없다.
+        Array<ExchangeFunctionParameter> quiet(allocator);
+        REQUIRE(quiet.TryPushBack(parameter(5, material::MaterialParameterType::Scalar, 0.7)));
+        REQUIRE(quiet.TryPushBack(parameter(1, material::MaterialParameterType::Vector, 0.1)));
+        Attempt same(allocator);
+        RunWith(env, allocator, user, tint, same, &references, false, false, quiet.View());
+        REQUIRE(same.error == ErrorCode::None);
+        CHECK(tintValue(same) == 0.7f);
+        CHECK(CountWarnings(same, AssetDiagnosticCode::ParameterDefaultConflict) == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

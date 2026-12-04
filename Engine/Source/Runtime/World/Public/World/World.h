@@ -30,6 +30,7 @@ class ConstructionContext;
 class WorldCreationPermit;
 class PhysicsScene;
 class BodyMaterialResolver;
+class RenderLightScene;
 class World;
 
 // World 수명과 같이하는 Subsystem의 기반이다(SubsystemCollection 참고).
@@ -413,6 +414,18 @@ public:
     // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetBodyMaterialResolver(BodyMaterialResolver* resolver) noexcept;
+
+    // 광원 렌더 장면 접점이다(Docs/Design/Renderer 24.3절 RS1b). WorldIntegration의
+    // RenderSceneSubsystem이 꽂고, 없으면 nullptr이다(렌더 장면 없는 World — 광원은 Render 상태만
+    // 갖고 보내지 않는다).
+    RenderLightScene* GetRenderLightScene() const noexcept {
+        return renderLightScene_;
+    }
+
+    // 광원 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetPhysicsScene과 같다: Initialized·
+    // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
+    // 접점은 뗄 때까지 살아 있어야 한다.
+    Result<void> SetRenderLightScene(RenderLightScene* scene) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -1320,6 +1333,8 @@ private:
     PhysicsScene* physicsScene_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
     BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
+    // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).
+    RenderLightScene* renderLightScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     cvar::CVarScopeId cvarScope_{};

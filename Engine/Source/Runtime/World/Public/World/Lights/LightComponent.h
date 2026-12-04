@@ -29,6 +29,9 @@ public:
     explicit LightComponent(Allocator& allocator) noexcept : LightComponentBase(allocator) {
     }
 
+    // 세기 > 0이거나 단위가 EV여야 장면에 넣는다(UE LightComponent.cpp:971).
+    bool ShouldAddToRenderScene() const noexcept override;
+
     // 렌더러에 줄 밝기다(UE ComputeLightBrightness). 기본은 intensity 그대로이고 국소 광원이 단위
     // 변환을 더한다(24.2.4절). IES 프로파일은 아직 없다.
     virtual float ComputeLightBrightness() const noexcept {
