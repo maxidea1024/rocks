@@ -428,6 +428,8 @@ struct ExchangeMaterialGraphBuilder {
     OrderedMap<String, usize> nodeIndex;
     // 판정 문서를 만드는가다(구조로 닿는 번역 못 한 노드를 자리 노드로 넣는다 — UX4b1b4b 1).
     bool placeholders = false;
+    // Substrate 모드다(8.8절 8번 1 — Prepare가 구조 도달 전에 정한다).
+    bool substrateMode = false;
     // 구조로 닿는 번역 못 한 노드 수와 그 가운데 번역 못 한 custom output에서 닿는 수다(8).
     usize structuralUntranslated = 0;
     usize customUntranslated = 0;
@@ -571,6 +573,90 @@ struct ExchangeMaterialGraphBuilder {
                    : exchange_material_graph::NoIndex;
     }
 
+    // Substrate 모드에서 domain이 읽는 칸인가다(8.8절 8번 3).
+    bool SubstrateSlot(StringView slot) const noexcept {
+        using namespace exchange_material_graph;
+        Span<const StringView> slots;
+        switch (input.traits->domain) {
+        case MaterialDomain::Surface:
+            slots = Span<const StringView>(SubstrateSurfaceSlots);
+            break;
+        case MaterialDomain::DeferredDecal:
+            slots = Span<const StringView>(SubstrateDecalSlots);
+            break;
+        case MaterialDomain::PostProcess:
+            slots = Span<const StringView>(SubstratePostProcessSlots);
+            break;
+        case MaterialDomain::UserInterface:
+            slots = Span<const StringView>(SubstrateInterfaceSlots);
+            break;
+        case MaterialDomain::LightFunction:
+        case MaterialDomain::Volume:
+            break;
+        }
+
+        for (const StringView entry : slots) {
+            if (entry == CustomizedUvPrefix
+                    ? slot.StartsWith(CustomizedUvPrefix, StringComparison::CaseSensitive)
+                    : entry == slot) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 그 모드에서 잇는 출력 칸인가다(8.8절 8번 2 — 옛 핀 모드는 FrontMaterial 밖 전부).
+    bool ActiveSlot(StringView slot) const noexcept {
+        using namespace exchange_material_graph;
+        if (slot == FrontSlot) {
+            return substrateMode;
+        }
+
+        return !substrateMode || SubstrateSlot(slot);
+    }
+
+    // 8.8절 8번 1: FrontMaterial 칸이 실제 출발을 가지면(빈 reroute 사슬이 아님) 이어짐이고,
+    // 프로젝트 Substrate면 Substrate 모드다. 프로젝트가 꺼졌는데 이어져 있으면 InactiveMaterialPin
+    // 경고다.
+    Result<void> DecideMode(JsonValue outputs) noexcept {
+        using namespace exchange_material_graph;
+        bool linked = false;
+        for (usize index = 0; index < outputs.Size(); ++index) {
+            const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
+            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
+            if (!name.IsString() || name.GetString() != FrontSlot || !from.IsValid() ||
+                from.IsNull()) {
+                continue;
+            }
+
+            const usize source = LinkedNode(from);
+            if (source == NoIndex) {
+                return Corrupt(ExchangeMaterialGraphOutputDetail);
+            }
+
+            linked = !EmptyRerouteChain(source);
+        }
+
+        substrateMode = linked && input.substrate;
+        if (input.substrateMode != nullptr) {
+            *input.substrateMode = substrateMode;
+        }
+
+        if (linked && !input.substrate) {
+            return Warn(AssetDiagnosticCode::InactiveMaterialPin, ExchangeMaterialGraphOutputDetail,
+                        FrontSlot);
+        }
+
+        if (substrateMode && input.traits->useMaterialAttributes) {
+            // 속성 집합 FrontMaterial은 UX5b2다(조용히 옛 핀 모드로 번역하지 않는다).
+            return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
+                        ExchangeMaterialGraphOutputDetail);
+        }
+
+        return Result<void>::Success();
+    }
+
     // stack에서 시작해 입력 연결과 이름 있는 reroute 사용 → 선언을 따라 닿는 노드에 flag를 켠다.
     Result<void> Mark(Array<usize>& stack,
                       bool exchange_material_graph::SourceNode::* flag) noexcept {
@@ -638,6 +724,12 @@ struct ExchangeMaterialGraphBuilder {
             const usize target = LinkedNode(from);
             if (target == NoIndex) {
                 return Corrupt(ExchangeMaterialGraphOutputDetail);
+            }
+
+            // 그 모드에서 잇지 않는 칸은 뿌리가 아니다(8.8절 8번 2).
+            const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
+            if (!name.IsString() || !ActiveSlot(name.GetString())) {
+                continue;
             }
 
             if (auto pushed = stack.TryPushBack(target); !pushed) {
@@ -1355,7 +1447,18 @@ struct ExchangeMaterialGraphBuilder {
         using namespace exchange_material_graph;
         for (usize step = 0; step < nodes.Size() && source != NoIndex; ++step) {
             const SourceNode& node = nodes[source];
-            if (node.ueClass != RerouteClass) {
+            // 이름 있는 reroute 사용은 선언으로 간다(선언이 없으면 연결 없음 — UE
+            // TraceInputsToRealExpression, MaterialExpressions.cpp:17987·18321).
+            if (node.ueClass == NamedRerouteUsageClass) {
+                source = DeclarationOf(node);
+                if (source == NoIndex) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (node.ueClass != RerouteClass && node.ueClass != NamedRerouteDeclarationClass) {
                 return false;
             }
 
@@ -1708,8 +1811,9 @@ struct ExchangeMaterialGraphBuilder {
         const material::ShadingModelPreset effectiveShading =
             domain == MaterialDomain::DeferredDecal ? material::ShadingModelPreset::DefaultLit
                                                     : input.traits->shadingModel;
-        const bool surface =
-            !attributes && (conversion == nullptr || !conversion->surfacePin.IsEmpty());
+        // Substrate 모드는 표면·domain 변환 노드를 만들지 않는다(8.8절 8번 3).
+        const bool surface = !substrateMode && !attributes &&
+                             (conversion == nullptr || !conversion->surfacePin.IsEmpty());
         Guid surfaceId;
         Guid domainId;
         if (surface) {
@@ -1735,7 +1839,7 @@ struct ExchangeMaterialGraphBuilder {
             surfaceId = added.Value();
         }
 
-        if (conversion != nullptr && !attributes) {
+        if (conversion != nullptr && !attributes && !substrateMode) {
             const StringView properties =
                 domain == MaterialDomain::Volume &&
                         effectiveShading == material::ShadingModelPreset::Unlit
@@ -1783,7 +1887,20 @@ struct ExchangeMaterialGraphBuilder {
             const bool linked = from.IsValid() && !from.IsNull();
             const bool useConstant =
                 constant.IsValid() && !constant.IsNull() && !slot->constantIgnored;
-            if (slot->target == OutputTarget::Front || (!linked && !useConstant)) {
+            if (!linked && !useConstant) {
+                continue;
+            }
+
+            // 그 모드에서 잇지 않는 칸(8.8절 8번 1·3): FrontMaterial은 DecideMode가 이미 알렸다.
+            if (!ActiveSlot(slot->ueName)) {
+                if (substrateMode && linked) {
+                    if (auto warned = Warn(AssetDiagnosticCode::InactiveMaterialPin,
+                                           ExchangeMaterialGraphOutputDetail, slot->ueName);
+                        !warned) {
+                        return warned;
+                    }
+                }
+
                 continue;
             }
 
@@ -1805,13 +1922,20 @@ struct ExchangeMaterialGraphBuilder {
                 }
             };
 
-            const bool toSurface =
-                slot->target == OutputTarget::Surface || slot->target == OutputTarget::Both;
-            const bool toOutput =
-                slot->target == OutputTarget::Output || slot->target == OutputTarget::Both;
-            const StringView domainPin = conversion != nullptr && !attributes
+            // Substrate 모드: FrontMaterial → Output.Surface, 나머지는 Output 같은 핀(8.8절 8번 3).
+            const bool front = slot->target == OutputTarget::Front;
+            const bool toSurface = !substrateMode && (slot->target == OutputTarget::Surface ||
+                                                      slot->target == OutputTarget::Both);
+            const bool toOutput = substrateMode ? !front
+                                                : slot->target == OutputTarget::Output ||
+                                                      slot->target == OutputTarget::Both;
+            const StringView domainPin = conversion != nullptr && !attributes && !substrateMode
                                              ? DomainPin(*conversion, slot->domainInput)
                                              : StringView();
+            if (front) {
+                add(outputId, OutputSurfacePin);
+            }
+
             if (toSurface && surface) {
                 add(surfaceId, slot->pin);
             } else if (!domainPin.IsEmpty()) {
@@ -2281,19 +2405,12 @@ struct ExchangeMaterialGraphBuilder {
     Result<void> Prepare(JsonValue list, JsonValue outputs, bool align) noexcept {
         using namespace exchange_material_graph;
 
-        // FrontMaterial 연결(UX5b 전)은 받지 않는다.
-        for (usize index = 0; index < outputs.Size(); ++index) {
-            const JsonValue name = exchange_detail::Member(outputs.At(index), "name");
-            const JsonValue from = exchange_detail::Member(outputs.At(index), "from");
-            if (name.IsString() && name.GetString() == FrontSlot && from.IsValid() &&
-                !from.IsNull()) {
-                return Fail(AssetDiagnosticCode::UnsupportedSetting, ErrorCode::Unsupported,
-                            ExchangeMaterialGraphOutputDetail);
-            }
-        }
-
         if (auto read = ReadNodes(list); !read) {
             return read;
+        }
+
+        if (auto decided = DecideMode(outputs); !decided) {
+            return decided;
         }
 
         if (auto reached = Reach(outputs); !reached) {
