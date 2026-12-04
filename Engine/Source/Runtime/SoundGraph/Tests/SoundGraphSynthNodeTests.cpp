@@ -5,8 +5,6 @@
 #include <SoundGraph/SoundGraphProgram.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
-
 // AU10f6a3 노드 자원·Super Oscillator·Additive Synth 시험이다(Docs/Design/AudioSystem 3.57.38절):
 // voice 하나 사인 × 0.707, voice 배치(detune 0이면 반대 위상 짝이 지운다), Stereo Width 0은 L = R,
 // limiter는 봉우리를 줄인다(자원 — 인스턴스 생성·Reset·놓기), Additive 부분음·빈 pan = 가운데·
@@ -55,7 +53,8 @@ float Peak(const float* samples) noexcept {
 
 // voice 하나는 사인 × 0.707, detune 0의 셋은 반대 위상 짝이 지워 voice 0만 남는다.
 TEST(SoundGraph_SuperOscillatorVoices) {
-    for (const int32 voices : {1, 3}) {
+    const int32 counts[] = {1, 3};
+    for (const int32 voices : counts) {
         NodeHarness super("Sound.SuperOscillator", Super(voices, 0, 0));
         super.SetBool(LimitIn, false);
         super.SetFloat(FrequencyIn, Kilohertz);

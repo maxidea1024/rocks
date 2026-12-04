@@ -26,7 +26,7 @@ constexpr float SuperMaxPulseWidth = 0.99f;
 constexpr float DefaultSuperWidth = 0.5f;
 // voice 이득 앞 고정 이득(UE PreLimiterGain)이다.
 constexpr float SuperPreLimiterGain = 0.707f;
-constexpr double SemitonesPerOctave = 12.0;
+constexpr double SuperSemitonesPerOctave = 12.0;
 // limiter(UE FDynamicsProcessor 설정)다.
 constexpr float SuperLimiterLookaheadMs = 5.0f;
 constexpr float SuperLimiterAttackMs = 20.0f;
@@ -216,7 +216,7 @@ void ExecuteSuperOscillator(void* state, const SoundNodeContext& context) noexce
     for (uint32 voice = 0; voice < super.count; ++voice) {
         const SuperVoice& entry = super.voices[voice];
         multipliers[voice] = platform::PlatformMath::Pow(
-            2.0, detune / SemitonesPerOctave * (1.0 + entropy * entry.entropyTarget) *
+            2.0, detune / SuperSemitonesPerOctave * (1.0 + entropy * entry.entropyTarget) *
                      entry.detuneRatio);
         const float gain = (voice == 0 ? 1.0f : blend) * SuperPreLimiterGain;
         if (stereo) {
