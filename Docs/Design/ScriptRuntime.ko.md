@@ -1,10 +1,12 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 17 · 상태: EI2a–EI2e 구현(EI2f·EI2g 남음)
+기준일: 2026-12-02 · 개정 19 · 상태: EI2a–EI2e·EI2f1 구현(EI2f2–f11·EI2g 남음)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 19(2026-12-04): EI2f1 구현(리뷰 반영 — 실패 코드 셋 분류·ErrorCode 표·SL `Error.Failed`·파괴 지연 실패·NewResult 무조건 소유 이전·표 완전성 시험).
+- 개정 18(2026-12-04): EI2f를 f1–f11로 나누고(12절 — 의존 순) EI2f1(Result 반환·Error 대응)을 정한다.
 - 개정 17(2026-12-04): EI2e — 연동 목록(SparksEngineIntegration 개정 10)에 SE-O3·R3·R8과 EI2 상태 반영.
 - 개정 16(2026-12-04): EI2d3 구현(리뷰 반영 — 레코드 대조를 Initialize에서 등록 끝 탐침 객체로 옮김(생성 트랜잭션 override 오탐), 실패는 InvalidArgument, 공유 등록 과제 세부, Initialize 계약).
 - 개정 15(2026-12-04): EI2d3 설계(11절) — 레코드 대조는 클래스마다 첫 Initialize에서 스크립트 필드만, 그래프 왕복, 여러 Registry가 TypeRegistry를 공유할 때의 hook 문맥 문제를 EI3·EI6 과제로 기록.
@@ -206,3 +208,41 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **그래프 왕복:** 스크립트 객체의 그래프 저장·로드는 SE-O3 경로 그대로다(객체 밖 필드 codec이 상자를 거쳐 VM 저장소를 읽고, 로드는 attach(캡처 값) 뒤 staged decode가 저장된 필드만 prepare·commit으로 덮는다). 차이 저장(`GraphBaseline::Editor`)은 레코드(같은 캡처의 raw load)와 같은 값을 빼므로 생략된 필드는 로드 때 캡처 값 = 레코드 값으로 돌아온다. Transient 스크립트 필드(`@edit`·`@save` 없음)는 저장되지 않는다. 레코드 없는 클래스(NeedsInit — ExternalDefaults)는 전부 저장한다. 시험은 같은 Registry 안에서 저장·로드한다(아래 한계).
 - **알려진 한계(EI3·EI6 과제):** 스크립트 타입의 instance hook·객체 밖 함수표의 context는 그 타입을 등록한 runtime(Registry 하나)다. TypeRegistry를 여러 Registry(편집기 World·Tryout World)가 공유하면 다른 Registry의 객체 생성이 이 runtime의 attach를 불러 ToVm이 WrongContext로 실패하고, 같은 TypeId를 두 runtime이 등록할 수도 없다(AlreadyExists). EI3·EI6은 클래스 등록을 TypeRegistry 단위(공유)로 두고 다음을 함께 바꾼다: attach·release·객체 밖 함수표가 객체 handle의 Registry(`HandleDomain`)로 runtime을 찾는 dispatch, 캡처(`VmInitialValues` — Buf가 그것을 만든 session의 버퍼라 다른 session이 공유하면 경계가 깨진다)를 runtime별로 두거나 session과 무관한 값 표현으로 바꾸기, raw load(클래스 기본값 레코드)가 쓸 캡처의 출처, 모든 runtime의 객체가 사라진 뒤에만 공유 등록 해제.
 - **시험:** 클래스 기본값 분류(Present·WithoutRecord(ExternalDefaults) — NeedsInit은 `$init`을 금지 경로 함수로 바꾼 손 bytecode 모사), 등록 탐침 대조 통과(탐침 회수 — 붙은 instance 0), override한 객체의 Initialize 정상, 스크립트 필드 차이의 FindChangedFields, 그래프 저장·로드 왕복(정수·문자열, Transient는 캡처 값), 차이 저장 크기, NeedsInit 객체의 Initialize와 전부 저장 왕복.
+
+## 12. 설계(EI2f — 값 확장)
+
+- **하위 단계(의존 순):**
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI2f1 Result 반환 | `ReturnsResult` 엔진 함수(`R<T>`)의 묶기·호출, 엔진 ErrorCode ↔ Sparks `Error` case 대응, VM host용 Result 버퍼 생성 API |
+  | EI2f2 Name·Tag | VM 이름 번호(`n`, Scalar 1 slot) ↔ 엔진 `Name` 토큰 — host 이름 표(runtime 수명, 저장하지 않는다), `AppendName` |
+  | EI2f3 Soft | VM `Soft<T>`(AssetId 두 Scalar slot) ↔ 엔진 SoftObjectReference(AssetId + objectPath) — objectPath가 있으면 손실이라 읽기 거부 |
+  | EI2f4 수학 미러 | 엔진 수학 struct(Vector2/3/4·Quaternion·Rotator·Transform·LinearColor·Matrix — CoreTypeBindings 미러) ↔ VM 수학 글자(`v2`·`v3`·`v4`·`q`·`r`·`t`·`c`·`m` — Scalar 묶음) |
+  | EI2f5 엔진 struct | `st`·StructField 묶기(배치 `structSlots`·`offset`), InitializeStruct, host struct 버퍼 API, 멤버 단위 경로 읽기·쓰기, struct 매개변수·반환(FunctionCall 반사 칸 접근) |
+  | EI2f6 컨테이너 | `A<…>`·`M<…>`·`S<…>` ↔ 엔진 Array·Map·Set(경로 Count·Index·Key 연산), 원소 접근 API |
+  | EI2f7 계산 속성 | 형식 10 REFS 둘째 ID(setter) — getter·setter FunctionId 묶기·호출, setter 실패 경고·값 유지(B33) |
+  | EI2f8 스크립트 필드 형식 | Sparks 클래스 필드의 enum(엔진 enum·Sparks enum 등록 — SR-D12)·struct·컨테이너·Name·Soft 형식 |
+  | EI2f9 component 필드 | `NEWC`·subobject attribute 필드 — default subobject(Prefab PF1)로 엔진이 만들고 attach가 slot을 채운다 |
+  | EI2f10 interface 대상 | 엔진 참조 쓰기·로드의 interface 기대 타입 검사(`Implements`) — 그 뒤 interface 대상 스크립트 필드를 받는다 |
+  | EI2f11 엔진 변경 → VM Changed | 스크립트 객체의 Registry 통지를 VM Changed 대기열로(엔진 경로 쓰기도 `on X.Changed`) — EI3와 함께 |
+
+- **빠진 형식의 자리(리뷰 반영):** `Class<T>`(ClassReference — VM은 이름 번호 Scalar)는 f2, 엔진 `Optional<T>` 필드·매개변수는 f5(aggregate 경로), `Text`(Loc)는 EI5. 순서는 표 그대로다(계획 순서 — EI3는 EI2 전체 뒤에 시작하므로 f9를 앞당길 이유가 없다).
+
+- **EI2f1 Result 반환:**
+  - 묶기: `ReturnsResult` 함수의 서술자는 `…>R<T>`(T는 결과 값 형식의 글자, `Result<void>`는 `R<void>` — 컴파일러 AppendDescriptor와 같다). T는 지금 대응하는 Scalar·문자열 형식이다. 객체 결과(`Result<T?>`)는 SparksBinding RMC2601·S0401로 노출되지 않으므로 묶기에서 거부한다.
+  - 결과 배치(SparksBytecode 2절 — VM `TRY`·`ENDEXEC`와 같다): T가 Scalar이거나 void면 Scalar Result(결과 창 Scalar 0번 = 코드, 1번부터 값 — 실패면 0), T가 Buf면 Buf Result 버퍼(VM `OK`·`ERR`와 같은 배치). 코드 규칙(0 성공, 실패는 `Error` case + 1)은 VM의 `VmErrorResultCode`·`VmScriptError` 하나를 host와 `ERR`가 같이 쓴다. host용 VM API `VmExecution::NewResult(code, valueBank, values)` — 값 slot의 Buf 참조는 늘 넘겨받는다(실패해도 놓는다), 예산은 보지 않는다(NewString과 같다).
+  - 함수 실패 셋(리뷰 반영): (a) OutOfMemory는 VM 실행 실패(host 경로와 같이 `call.Fail`), (b) WrongThread·WrongContext·ShuttingDown은 계약 위반 Fault(원인 로그), (c) 나머지는 Sparks `Error` case. (c)의 표(case 순서는 SL 03.08 — 끝에 범용 `Failed`를 더했다):
+
+    | `Error` case | 엔진 ErrorCode |
+    |---|---|
+    | NotFound | NotFound |
+    | InvalidArgument | InvalidArgument·Overflow·TypeMismatch·AlreadyExists·AlreadyRegistered·CycleDetected |
+    | Unsupported | Unsupported·UnsupportedCapability |
+    | Busy | Busy·NotReady |
+    | Failed | StaleHandle·Destroyed·ScopeClosed·Cancelled·CapacityExceeded·DependencyFailed·IoError·CorruptData·AuthenticationFailed, 표에 없는 코드(원인 경고 — 새 ErrorCode는 표에 더한다) |
+
+    LoadFailed·SpawnFailed·NotAuthority·AlreadyTraveling·ModuleUnloading은 해당 엔진 기능(EI4·EI3·네트워크)이 자기 실패를 그 case로 낼 때 대응을 더한다. 호출 장치 실패(대상 해석 — Destroyed 등)는 지금처럼 Fault다.
+  - 파괴 지연 대상의 건너뛴 Result 함수는 실패(`Error.Failed`)다(리뷰 반영 — 성공으로 알리면 스크립트가 성공 경로를 탄다, SparksBinding B12 문구에 더했다).
+  - 시험: Result<int32>·Result<bool>·Result<float32>·Result<enum> 성공, 실패 case 대응(표의 행), Result<void> 성공·실패, Result<string>(Buf Result), 문맥 오류 Fault, 서술자 `R<void>`·`R<s>` 대조, 파괴 지연 실패, `try`·`match`로 case를 꺼내는 스크립트.
+- **EI2f1 구현:** `VmScriptError`·`VmErrorResultCode`(SparksVm `Vm.h` — VM `ERR`와 host 공용), `VmExecution::NewResult`, `ScriptHost` — `R<T>` 서술자, Result 분기(`StopsExecution` 분류 → `Fault`, 표 `ErrorCases` → `Error` case, `WriteOutcome` Scalar·Buf Result), `KnowsErrorCode`(표 완전성), `ScalarOf`(WriteResult에서 분리). 시험 fixture `ResultTarget`(ReflectionTestFixtures `ResultFixture.h` — ClassDefaults 지문 golden에 줄 추가), `ScriptResultTests.cpp`(표의 모든 행·문맥 오류 Fault·float32·enum·void·string·파괴 지연 Failed·표 완전성), SparksVm `SparksVmContainer_HostResultBuffers`(성공·실패 배치, 잘못된 입력에서 넘긴 참조 놓음). 남은 것: Scalar Result의 여러 slot 값(f4 수학 미러에서 `WriteOutcome`이 값 slot 수를 받는다), 할당 실패 주입 시험(VM 버퍼 할당은 NFail 주입이 닿지 않는다 — 실행 단위 할당 실패 시험 체계와 함께), `try`·`match` 전파 golden.
