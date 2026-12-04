@@ -89,6 +89,9 @@ public:
                 out_.AppendFormat(" s{} r{} b{}", type.slots[0], type.slots[1], type.slots[2]);
             }
 
+            // 형식 12: 선언 표지와 0이 아닌 TypeId.
+            out_.Append((type.flags & BytecodeTypeDeclared) != 0 ? " declared" : "");
+            AppendStableId(type.id);
             out_.Append("\n");
             for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
                 const BytecodeTypeField& field = module_.typeFields[at];
@@ -96,8 +99,19 @@ public:
                 if (structType) {
                     out_.AppendFormat(" {}{} x{}", BankLetter(field.bank), field.offset,
                                       field.slots);
+                    if (field.type != NoBytecodeIndex) {
+                        out_.AppendFormat(" : {}", module_.String(field.type));
+                    }
+
+                    out_.Append((field.attributes & BytecodeFieldEdit) != 0 ? " edit" : "");
+                    out_.Append((field.attributes & BytecodeFieldSave) != 0 ? " save" : "");
+                    out_.Append((field.attributes & BytecodeFieldNet) != 0 ? " net" : "");
+                    out_.Append((field.attributes & BytecodeFieldLet) != 0 ? " let" : "");
                 }
 
+                AppendStableId(field.id);
+                AppendStableId(field.targetId, " target ");
+                AppendStableId(field.valueTargetId, " value-target ");
                 out_.Append("\n");
             }
         }

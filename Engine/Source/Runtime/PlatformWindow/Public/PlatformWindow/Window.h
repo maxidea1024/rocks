@@ -35,6 +35,13 @@ enum class WindowFrame : uint8 {
     Custom
 };
 
+// 작업 표시줄 주의 끌기 요청이다(UE EWindowDrawAttentionRequestType — GenericWindow.h 61행).
+// UntilActivated는 창이 앞으로 올 때까지 작업 표시줄 단추를 깜박이고, Stop은 멈춘다.
+enum class WindowAttention : uint8 {
+    UntilActivated,
+    Stop
+};
+
 // 직접 그린 창의 크기 조절 가장자리 두께(논리 단위 — 창 DPI 배율을 곱한다)다(UE SWindow
 // UserResizeBorder 5, SWindow.h 274행). 최대화 중에는 없다. 모서리는 가장자리 안에 들어온 축에서
 // 다른 축을 두께 + CustomFrameCornerExtension까지 넓혀 잡는다(UE SWindow::GetCurrentWindowZone —
@@ -369,6 +376,12 @@ public:
     // 창 backend가 따로 보이기를 다루지 않는 플랫폼(Android)은 아무것도 하지 않는다.
     virtual void ShowAndActivate() noexcept {
     }
+
+    // 작업 표시줄로 사용자 주의를 끈다(UE FGenericWindow::DrawAttention — Docs/Design/UiToolkit
+    // 39.1절). Win64는 FlashWindowEx(UntilActivated = 트레이 + 전경 될 때까지, Stop = 멈춤)다.
+    // 지원하지 않는 플랫폼은 Unsupported, OS 실패는 없다(FlashWindowEx는 이전 상태를 돌려줄
+    // 뿐이다).
+    virtual Result<void> DrawAttention(WindowAttention request) noexcept;
 
     // 렌더 surface를 잃었는지다(Android: 창이 사라진다 — Docs/Design/AndroidPlatform.ko.md 4절).
     // true를 돌려받은 호스트는 그 창의 swapchain·EGL window surface를 놓고 AcknowledgeSurfaceLost를

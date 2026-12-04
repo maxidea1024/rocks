@@ -1436,6 +1436,27 @@ public:
         (void)SetForegroundWindow(window_);
     }
 
+    Result<void> DrawAttention(WindowAttention request) noexcept override {
+        // UE FWindowsWindow::DrawAttention(WindowsWindow.cpp 1170–1191행)과 같은 플래그다.
+        FLASHWINFO info{};
+        info.cbSize = sizeof(info);
+        info.hwnd = window_;
+        switch (request) {
+        case WindowAttention::UntilActivated:
+            info.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+            break;
+        case WindowAttention::Stop:
+            info.dwFlags = FLASHW_STOP;
+            break;
+        default:
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 반환값은 호출 전 활성 상태일 뿐 실패를 뜻하지 않는다.
+        (void)FlashWindowEx(&info);
+        return Result<void>::Success();
+    }
+
 private:
     // 실패한 OS 호출과 오류를 기억하고 DependencyFailed를 돌려준다(Window::Create가 report로
     // 옮긴다).

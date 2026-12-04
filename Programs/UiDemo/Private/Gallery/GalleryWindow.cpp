@@ -212,6 +212,14 @@ const ChartsPage& GalleryWindow::Charts() const noexcept {
     return charts_;
 }
 
+const ListsPage& GalleryWindow::Lists() const noexcept {
+    return lists_;
+}
+
+const GameUiPage& GalleryWindow::GameUi() const noexcept {
+    return gameUi_;
+}
+
 EditorPartsPage& GalleryWindow::EditorParts() noexcept {
     return editorParts_;
 }
@@ -366,6 +374,16 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
     }
 
     if (result) {
+        auto lists = BuildListsPage(context_);
+        if (!lists) {
+            return Fail("lists page", lists);
+        }
+
+        lists_ = Move(lists.Value());
+        result = AddTab(dock, ListsTab, lists_.root);
+    }
+
+    if (result) {
         result = AddTab(dock, LayoutTab, layout_.root);
     }
 
@@ -485,6 +503,25 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         if (result) {
             outputLog_ = output.Value();
             result = AddTab(dock, OutputLogTab, outputLog_);
+        }
+    }
+
+    if (result) {
+        auto host = UniquePtr<GalleryWidgetHost>::TryMake(allocator_, allocator_);
+        if (!host) {
+            return Fail("game UI widget host", host);
+        }
+
+        widgetHost_ = Move(host.Value());
+        result = widgetHost_->Initialize(context_.text);
+        if (result) {
+            auto page = BuildGameUiPage(context_, *widgetHost_);
+            if (!page) {
+                return Fail("game UI page", page);
+            }
+
+            gameUi_ = Move(page.Value());
+            result = AddTab(dock, GameUiTab, gameUi_.root);
         }
     }
 

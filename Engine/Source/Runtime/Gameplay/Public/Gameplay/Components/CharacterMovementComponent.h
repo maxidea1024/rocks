@@ -8,6 +8,7 @@
 #include <Gameplay/Components/PawnMovementComponent.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Meta/Annotations.h>
+#include <Core/Delegate.h>
 #include <Object/Event.h>
 #include <World/Physics/HitResult.h>
 
@@ -121,6 +122,18 @@ struct CharacterMovementSettings {
     ROCKS_PROPERTY() bool useControllerDesiredRotation = false;
     ROCKS_PROPERTY() bool orientRotationToMovement = false;
     ROCKS_PROPERTY() bool requestedMoveUseAcceleration = true;
+
+    // --- 이동 능력(UE FMovementProperties — NavAgentProps, 35.12절) ---
+    ROCKS_PROPERTY() bool canCrouch = false;
+    ROCKS_PROPERTY() bool canJump = true;
+    ROCKS_PROPERTY() bool canWalk = true;
+    ROCKS_PROPERTY() bool canSwim = true;
+    ROCKS_PROPERTY() bool canFly = false;
+
+    // --- 움직이는 바닥(35.12절) ---
+    ROCKS_PROPERTY() bool ignoreBaseRotation = false;
+    ROCKS_PROPERTY() bool stayBasedInAir = false;
+    ROCKS_PROPERTY() double stayBasedInAirHeight = 1000.0;
 
     // --- 걷기 ---
     ROCKS_PROPERTY() double maxStepHeight = 45.0;
@@ -392,8 +405,41 @@ public:
 
     // Character가 부른다: 점프할 수 있으면 위로 jumpZVelocity를 주고 Falling(UE DoJump).
     virtual bool DoJump(double deltaSeconds) noexcept;
-    // 점프를 시도할 수 있는 상태다(UE CanAttemptJump).
+    // 점프를 시도할 수 있는 상태다(UE CanAttemptJump — 점프 능력 + 웅크리려 하지 않음 + 땅·공중).
     bool CanAttemptJump() const noexcept;
+
+    // --- 웅크림(35.12절) ---
+
+    // 웅크리고 싶은지다(UE bWantsToCrouch — Character::Crouch·UnCrouch가 바꾼다).
+    bool WantsToCrouch() const noexcept {
+        return wantsToCrouch_;
+    }
+
+    void SetWantsToCrouch(bool wants) noexcept {
+        wantsToCrouch_ = wants;
+    }
+
+    bool CanEverCrouch() const noexcept {
+        return settings_.canCrouch;
+    }
+
+    // 지금 웅크릴 수 있는 상태다(UE CanCrouchInCurrentState — 땅·공중, 시뮬레이션 아님).
+    virtual bool CanCrouchInCurrentState() const noexcept;
+    // capsule을 웅크린 높이로 줄인다(UE Crouch — 35.12절). 다음 이동 전에 상태 갱신이 부른다.
+    virtual void Crouch() noexcept;
+    // 서 있는 capsule이 들어갈 자리가 있으면 되돌린다(UE UnCrouch).
+    virtual void UnCrouch() noexcept;
+
+    // --- 움직이는 바닥(35.12절) ---
+
+    // base를 바꾼다(UE SetBase — Tick 간선·지난 자세 저장·Character OnBaseChanged).
+    void SetBase(ObjectHandle base) noexcept;
+    // base 속도 가운데 물려받을 몫이다(UE GetImpartedMovementBaseVelocity).
+    Vec3d GetImpartedMovementBaseVelocity() const noexcept;
+    // base를 떠나며 그 속도를 더한다(UE ApplyImpartedMovementBaseVelocity).
+    void ApplyImpartedMovementBaseVelocity() noexcept;
+    // 밟을 수 없는 base에서 뛰어내린다(UE JumpOff — 무작위 방향).
+    void JumpOff(ObjectHandle baseActor) noexcept;
     // 꼭대기 알림을 켠다(UE bNotifyApex — 다음 하강에서 Character OnJumpApex).
     void SetNotifyApex(bool notify) noexcept {
         notifyApex_ = notify;
@@ -428,7 +474,45 @@ public:
 
 protected:
     Result<void> OnRegister() noexcept override;
+    void OnUnregister() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
+
+    // --- 상태 갱신·움직이는 바닥·물리 상호작용(35.12절) ---
+    virtual void UpdateCharacterStateBeforeMovement(double deltaSeconds) noexcept;
+    virtual void UpdateCharacterStateAfterMovement(double deltaSeconds) noexcept;
+    void MaybeUpdateBasedMovement(double deltaSeconds) noexcept;
+    virtual void UpdateBasedMovement(double deltaSeconds) noexcept;
+    void SaveBaseLocation() noexcept;
+    void UpdateBasedRotation(Rotator<double>& finalRotation,
+                             const Rotator<double>& reducedRotation) noexcept;
+    // base를 다 따라가지 못했다(UE OnUnableToFollowBaseMove — 기본 빈).
+    virtual void OnUnableToFollowBaseMove(const Vec3d& deltaPosition, const Vec3d& oldLocation,
+                                          const HitResult& hit) noexcept;
+    virtual void ApplyImpactPhysicsForces(const HitResult& impact, const Vec3d& impactAcceleration,
+                                          const Vec3d& impactVelocity) noexcept;
+    virtual void ApplyDownwardForce(double deltaSeconds) noexcept;
+    virtual void ApplyRepulsionForce(double deltaSeconds) noexcept;
+    // 시뮬레이션하는 상대에 닿을 때 충격량을 준다(UE CapsuleTouched).
+    virtual void CapsuleTouched(ObjectHandle otherComponent) noexcept;
+    // base의 월드 자세다(없거나 빌리지 못하면 거짓).
+    bool MovementBaseTransform(ObjectHandle base, Vec3d& location, Quatd& rotation) const noexcept;
+    bool IsDynamicBase(ObjectHandle base) const noexcept;
+    bool IsSimulatedBase(ObjectHandle base) const noexcept;
+    // base가 질의 충돌을 켰는지다(UE CollisionEnabledHasQuery(base)).
+    bool BaseHasQueryCollision(ObjectHandle base) const noexcept;
+    Vec3d MovementBaseVelocity(ObjectHandle base) const noexcept;
+    Vec3d MovementBaseTangentialVelocity(ObjectHandle base,
+                                         const Vec3d& worldLocation) const noexcept;
+    // capsule 겹침 시험이다(UE OverlapBlockingTestByChannel — 대상 채널·응답, 소유 Actor 무시).
+    bool CapsuleOverlapBlocked(const Vec3d& location, double radius, double halfHeight) noexcept;
+    // 부모가 없는 조상이다(UE GetAttachmentRoot).
+    ObjectHandle AttachmentRootOf(ObjectHandle component) const noexcept;
+    // 갱신 대상을 평면 제약 없이 teleport로 옮긴다(UE UpdatedComponent->MoveComponent).
+    void MoveCapsuleDirect(const Vec3d& delta, bool sweep) noexcept;
+    void AddBaseTickPrerequisites(ObjectHandle base) noexcept;
+    void RemoveBaseTickPrerequisites() noexcept;
+    void SubscribeCapsuleTouch() noexcept;
+    void UnsubscribeCapsuleTouch() noexcept;
 
     // --- 흐름(35.4절) ---
     virtual void ControlledCharacterMove(const Vec3d& inputVector, double deltaSeconds) noexcept;
@@ -492,7 +576,8 @@ protected:
     bool CanWalkOffLedges() const noexcept;
     virtual bool ShouldCatchAir(const FindFloorResult& oldFloor,
                                 const FindFloorResult& newFloor) noexcept;
-    void RevertMove(const Vec3d& oldLocation, ObjectHandle oldBase, const FindFloorResult& oldFloor,
+    void RevertMove(const Vec3d& oldLocation, ObjectHandle oldBase,
+                    const Vec3d& previousBaseLocation, const FindFloorResult& oldFloor,
                     bool failMove) noexcept;
     virtual void OnCharacterStuckInGeometry(const HitResult* hit) noexcept;
 
@@ -561,11 +646,26 @@ private:
     ROCKS_NATIVE() Quatd gravityToWorld_ = Quatd::Identity();
     ROCKS_NATIVE() bool hasCustomGravity_ = false;
     ROCKS_NATIVE() ObjectHandle movementBase_;
+    // base의 지난 자세(UE OldBaseLocation·OldBaseQuat)다.
+    ROCKS_NATIVE() Vec3d oldBaseLocation_;
+    ROCKS_NATIVE() Quatd oldBaseQuat_ = Quatd::Identity();
+    ROCKS_NATIVE() bool wantsToCrouch_ = false;
+    ROCKS_NATIVE() bool crouchMaintainsBaseLocation_ = false;
+    ROCKS_NATIVE() bool performingJumpOff_ = false;
+    // 갱신 대상의 componentOverlapBegan 구독이다(대상이 바뀌면 옮긴다).
+    ROCKS_NATIVE() ObjectHandle touchSubscribedComponent_;
+    ROCKS_NATIVE() DelegateHandle touchSubscription_;
     // 이동 중 갱신 대상을 바꾸면 이동 끝에 적용한다(UE bDeferUpdateMoveComponent).
     ROCKS_NATIVE() bool deferUpdateMoveComponent_ = false;
     ROCKS_NATIVE() ObjectHandle deferredUpdatedComponent_;
     // 끼인 자리 탈출의 무작위 속도다(UE RandomStream — 고정 seed, 35.7절).
     ROCKS_NATIVE() RandomStream random_;
+    // 반발력 대상 목록 버퍼다(겹침 목록 복사 — 힘을 주는 동안 바뀔 수 있다).
+    ROCKS_NATIVE() Array<ObjectHandle> repulsionOverlaps_;
+    // 웅크림 겹침 검사의 무시 Actor 목록 버퍼다(이동 무시 목록 + 소유 Actor).
+    ROCKS_NATIVE() Array<ObjectHandle> capsuleQueryIgnoreActors_;
+    // SetBase가 건 Framework Tick 간선의 선행 목록이다(떼기용).
+    ROCKS_NATIVE() Array<ObjectHandle> baseTickPrerequisites_;
 };
 
 } // namespace rocks

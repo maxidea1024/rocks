@@ -142,6 +142,10 @@ inline constexpr uint32 BytecodeFieldAttributes = BytecodeFieldEdit | BytecodeFi
 struct BytecodeType {
     uint32 name = NoBytecodeIndex; // Type 참조와 같은 표시 이름의 문자열 번호
     BytecodeTypeKind kind = BytecodeTypeKind::Struct;
+    // 형식 12(ScriptRuntime 12절 EI2f8e1): 표지(BytecodeTypeDeclared — 이 모듈이 선언한 타입)와
+    // manifest TypeId(발급 대기면 0).
+    uint8 flags = 0;
+    BytecodeStableId id{};
     uint32 firstField = 0;
     uint32 fieldCount = 0;
     uint16 slots[BytecodeBankCount] = {}; // struct의 bank별 slot 수
@@ -154,20 +158,22 @@ struct BytecodeTypeField {
     uint8 slots = 0;
     uint32 offset = 0;
     uint8 flags = 0; // CLASS 필드만(형식 v4): BytecodeFieldHeld
-    // CLASS 필드만(형식 v5 — SparksReload K4): 타입 표기(정규 표시 이름 — 다른 모듈 선언은 타입
-    // 인자까지 `<경로>:` 접두)와
-    // `@formerly` 옛 이름의 문자열 번호(없으면 NoIndex). reload의 필드 대응이 쓴다.
+    // CLASS 필드(형식 v5 — SparksReload K4)·TYPE struct 멤버(형식 12 — ScriptRuntime 12절
+    // EI2f8e1): 타입 표기(정규 표시 이름 — 다른 모듈 선언은 타입 인자까지 `<경로>:` 접두). enum
+    // case는 NoIndex다. `@formerly` 옛 이름의 문자열 번호(없으면 NoIndex — CLASS 필드만)는 reload의
+    // 필드 대응이 쓴다.
     uint32 type = NoBytecodeIndex;
-    // CLASS 필드만(형식 8 — ScriptRuntime SR-D3): FieldId와 attribute bit.
+    // CLASS 필드(형식 8 — ScriptRuntime SR-D3)·TYPE 필드(형식 12 — struct 멤버 FieldId, enum case
+    // ID): manifest ID(발급 대기면 0)와 attribute bit(enum case는 0).
     BytecodeStableId id{};
     uint32 attributes = 0;
-    // CLASS 필드만(형식 9 — ScriptRuntime 10절): 객체 필드(`T?` — Ref 1 slot)의 대상 TypeId(엔진
-    // 타입은 binding schema 타입 id, Sparks 클래스는 manifest TypeId). 객체 필드가 아니거나 발급
-    // 대기면 0.
+    // CLASS 필드(형식 9 — ScriptRuntime 10절)·TYPE struct 멤버(형식 12): 대상 TypeId(객체·enum·
+    // struct·Soft·원소·Map 키 — 엔진 타입은 binding schema 타입 id, Sparks 타입은 manifest
+    // TypeId). 대상이 없거나 발급 대기면 0.
     BytecodeStableId targetId{};
-    // CLASS 필드만(형식 11 — ScriptRuntime 12절 EI2f8d2b1): Map 필드(`Map<K, V>` — Buf 1 slot)의
-    // 값 V 대상 TypeId(객체 클래스·enum·struct, `Soft<A>`면 A — targetId는 키 K의 대상이다). Map이
-    // 아니거나 대상이 없으면 0.
+    // CLASS 필드·TYPE struct 멤버(형식 11 — ScriptRuntime 12절 EI2f8d2b1): Map 필드(`Map<K, V>` —
+    // Buf 1 slot)의 값 V 대상 TypeId(객체 클래스·enum·struct, `Soft<A>`면 A — targetId는 키 K의
+    // 대상이다). Map이 아니거나 대상이 없으면 0.
     BytecodeStableId valueTargetId{};
     uint32 formerName = NoBytecodeIndex;
     // CLASS 필드만(형식 v6 — SparksReload 5절): 형태 표기(타입 표기의 Sparks struct·enum 뒤에
@@ -175,6 +181,10 @@ struct BytecodeTypeField {
     // 형태가 모두 같아야 옛 값을 옮긴다.
     uint32 shape = NoBytecodeIndex;
 };
+
+// TYPE 표지다(형식 12 — ScriptRuntime 12절 EI2f8e1): 이 모듈이 선언한 타입(TYPE 표는 참조한 다른
+// 모듈 타입도 싣는다 — host는 선언 표지가 있는 타입만 등록한다).
+inline constexpr uint8 BytecodeTypeDeclared = 1;
 
 // CLASS 필드 표지다(SparksRuntime 2.6절): 유지 자원 필드(Ref 1 slot — Disable·Detach가 해제).
 inline constexpr uint8 BytecodeFieldHeld = 1;

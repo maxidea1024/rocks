@@ -3,13 +3,6 @@
 
 namespace rocks::ui {
 
-namespace {
-
-// 행 key는 위 32 bit가 객체 slot, 아래 32 bit가 generation이다.
-constexpr uint32 RowKeySlotShift = 32;
-
-} // namespace
-
 ObjectListRowSource::ObjectListRowSource(ObjectRegistry& objects, ObjectHandle owner,
                                          ListViewWidget::CreateEntry&& create,
                                          ListViewWidget::BindEntry&& bind) noexcept
@@ -32,8 +25,7 @@ uint64 ObjectListRowSource::RootKey(uint32 index) const noexcept {
         return 0;
     }
 
-    const auto value = items[index];
-    return (static_cast<uint64>(value.slot) << RowKeySlotShift) | value.generation;
+    return ObjectListRowKey(items[index]);
 }
 
 Result<SharedPtr<Element>> ObjectListRowSource::CreateRow(Allocator& allocator) noexcept {
@@ -41,7 +33,8 @@ Result<SharedPtr<Element>> ObjectListRowSource::CreateRow(Allocator& allocator) 
 }
 
 Result<void> ObjectListRowSource::BindRow(Element& row, TableItem item) noexcept {
-    return bind_.Execute(row, {owner_.registry, static_cast<uint32>(item.key >> RowKeySlotShift),
+    return bind_.Execute(row, {owner_.registry,
+                               static_cast<uint32>(item.key >> ObjectListRowKeySlotShift),
                                static_cast<uint32>(item.key)});
 }
 } // namespace rocks::ui

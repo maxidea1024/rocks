@@ -8,6 +8,7 @@
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/LinkService.h>
+#include <UiCore/WindowAttentionService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/TextInputService.h>
@@ -48,6 +49,10 @@ public:
 
     void SetLinkService(SharedPtr<LinkService> service) noexcept;
     const SharedPtr<LinkService>& Link() const noexcept;
+
+    // 창 주의 서비스다(39.1절 — 제목 막대 반짝임·작업 표시줄 주의).
+    void SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
+    const SharedPtr<WindowAttentionService>& WindowAttention() const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
@@ -120,6 +125,7 @@ private:
     SharedPtr<CursorService> cursor_;
     SharedPtr<ScreenColorService> screenColor_;
     SharedPtr<LinkService> link_;
+    SharedPtr<WindowAttentionService> attention_;
     FrameTime time_{};
     SharedPtr<StyleRegistry> registry_;
     String appStyle_;
