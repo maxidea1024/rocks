@@ -181,12 +181,26 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry,
                 error = root.Error();
             } else if (!stripped) {
                 // EditorOnly root Component 등(저장 검증이 먼저 막는다 — 6.4절).
+                Log::Error(LogLevelCook,
+                           "Level body could not drop its editor-only objects ({Error}); an "
+                           "editor-only component may be the root of a game actor",
+                           ErrorCodeName(stripped.Error()));
                 error = stripped.Error();
-            } else if (auto encoded =
-                           EncodeLevelBody(allocator, temporary, registry.Types(), access,
-                                           root.Value().Handle(), LevelSaveConfig::Cooked, out);
-                       !encoded) {
-                error = encoded.Error();
+            } else {
+                if (stripped.Value().removedActors != 0 ||
+                    stripped.Value().removedComponents != 0) {
+                    Log::Info(LogLevelCook,
+                              "Level body cook removed {Actors} editor-only actors and "
+                              "{Components} editor-only components",
+                              stripped.Value().removedActors, stripped.Value().removedComponents);
+                }
+
+                if (auto encoded =
+                        EncodeLevelBody(allocator, temporary, registry.Types(), access,
+                                        root.Value().Handle(), LevelSaveConfig::Cooked, out);
+                    !encoded) {
+                    error = encoded.Error();
+                }
             }
         }
     }

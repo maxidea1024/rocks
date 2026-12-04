@@ -107,16 +107,50 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
         (void)entities.TryPushBack(Move(copy));
     }
 
+    // 참조 배열은 옛 원소를 받아 두고 바꾼다 — 실패하면 옛 원소로 되돌린다(값 필드는 아직 그대로라
+    // 객체가 옛 본문과 새 의존 표를 함께 갖지 않게 — EditorPackageSet WriteSaveFields 계약).
+    Array<ObjectHandle> oldHard(types.GetAllocator());
+    for (usize index = 0; index < level.assetReferences.Size(); ++index) {
+        if (auto pushed = oldHard.TryPushBack(level.assetReferences[index]); !pushed) {
+            return pushed;
+        }
+    }
+
+    auto restoreHard = [&]() noexcept {
+        if (!ReplaceLevelReferences(registry, access, asset, level.assetReferences,
+                                    oldHard.View())) {
+            Log::Error(LogLevelEditing,
+                       "Level save could not restore the asset references after a failed write; "
+                       "the open level package must be reopened before it is saved");
+        }
+    };
     if (auto replaced =
             ReplaceLevelReferences(registry, access, asset, level.assetReferences, fields.hard);
         !replaced) {
+        restoreHard();
         return replaced;
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    Array<ObjectHandle> oldEditorOnly(types.GetAllocator());
+    for (usize index = 0; index < level.editorAssetReferences.Size(); ++index) {
+        if (auto pushed = oldEditorOnly.TryPushBack(level.editorAssetReferences[index]); !pushed) {
+            restoreHard();
+            return pushed;
+        }
+    }
+
     if (auto replaced = ReplaceLevelReferences(registry, access, asset, level.editorAssetReferences,
                                                fields.editorOnly);
         !replaced) {
+        if (!ReplaceLevelReferences(registry, access, asset, level.editorAssetReferences,
+                                    oldEditorOnly.View())) {
+            Log::Error(LogLevelEditing,
+                       "Level save could not restore the editor-only asset references after a "
+                       "failed write; the open level package must be reopened before it is saved");
+        }
+
+        restoreHard();
         return replaced;
     }
 #endif
@@ -150,6 +184,28 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
     auto package = OpenPackage(set, asset, failure);
     if (!package) {
         return Result<Out>::Failure(package.Error());
+    }
+
+    // 읽기 전용 패키지는 메모리를 바꾸기 전에 거부한다(건너뛰고 연 레벨의 손실 본문이 객체에
+    // 들어가지 않게 — Save와 같은 진단).
+    if (const EditorPackageInfo* info = set.Find(asset); info != nullptr && info->readOnly) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::NewerVersion,
+                                  ErrorCode::Unsupported, asset);
+    }
+
+    // 다른 레벨 패키지로 편입한 Level을 이 패키지에 덮어쓰지 않는다(패키지 없는 Level은 된다 — 새
+    // 레벨·다른 이름으로 저장).
+    auto owner = world.GetLevelAsset(level);
+    if (!owner) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, owner.Error(), asset);
+    }
+
+    if (!owner.Value().IsNull() && owner.Value() != asset) {
+        Log::Error(LogLevelEditing,
+                   "Level from package {Owner} cannot be saved into level package {Level}",
+                   owner.Value().value, asset.value);
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                  asset, owner.Value());
     }
 
     ObjectRegistry& registry = set.Registry();

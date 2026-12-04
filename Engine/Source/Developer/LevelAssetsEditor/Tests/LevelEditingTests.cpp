@@ -225,11 +225,17 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
                   mismatch.related == FixedId(BaseId));
         }
 
-        // 읽기 전용 표시한 패키지는 저장이 거부한다.
+        // 다른 레벨 패키지로 편입한 Level은 이 패키지에 덮어쓰지 않는다.
+        CHECK(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(OtherId))
+                  .Error() == ErrorCode::InvalidArgument);
+
+        // 읽기 전용 표시한 패키지는 메모리를 바꾸기 전에 저장이 거부한다(NewerVersion).
         REQUIRE(set.MarkReadOnly(FixedId(MainId)));
         AssetDiagnostic failure;
-        CHECK(!SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId),
-                         &failure));
+        CHECK(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId),
+                        &failure)
+                  .Error() == ErrorCode::Unsupported);
+        CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
         CHECK(set.MarkReadOnly(FixedId(MissingAssetId)).Error() == ErrorCode::NotFound);
         REQUIRE(world->Shutdown());
     }
