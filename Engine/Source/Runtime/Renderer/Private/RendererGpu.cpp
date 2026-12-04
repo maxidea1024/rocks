@@ -2514,6 +2514,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        GraphTexture occlusionHzb;
         if (occlusion) {
             // V3: 1차 깊이의 현재 HZB, 2차(V4): 1차에서 가린 후보를 현재 HZB·현재 변환으로 다시
             // 본다.
@@ -2522,6 +2523,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(current.Error());
             }
 
+            occlusionHzb = current.Value().furthest;
             auto currentView =
                 graph.CreateTextureView(current.Value().furthest, graphics::TextureViewDesc{});
             auto rows =
@@ -2560,6 +2562,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         RendererSceneOutput output{view.view.id,   depth.Value(),  GraphTexture{},
                                    GraphTexture{}, GraphTexture{}, GraphTexture{}};
         output.shadowAtlas = shadowAtlas;
+        output.cullingFlags = culling.flags.buffer;
+        output.occlusion = occlusion;
+        output.occlusionHzb = occlusionHzb;
         // light grid(24.4절 RS1c2): 광원 데이터 업로드와 셀 목록 CS다(base pass가 읽는다 — RS1d).
         LightGridGraphOutput lightGridOutput;
         if (auto added =

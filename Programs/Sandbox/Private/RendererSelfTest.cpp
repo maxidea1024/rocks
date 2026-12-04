@@ -1,6 +1,7 @@
 #include "RendererSelfTest.h"
 #include "SandboxShaders.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
@@ -20,6 +21,7 @@
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/OcclusionCull.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Task/WorkerScheduler.h>
@@ -928,6 +930,513 @@ void RunVelocityChecks(VelocityBench& bench, render::RenderMeshId cubeMesh,
 
 } // namespace
 
+// ---------------------------------------------------------------------------------------------
+// 4부(RS4c — Renderer 27.8절): HZB occlusion 시퀀스
+// ---------------------------------------------------------------------------------------------
+
+// occlusion 장면: 벽(Plane) 뒤 cube 격자와 벽 옆 cube다. 인스턴스 번호 = 장면 행이다.
+constexpr uint32 OcclusionWall = 0;
+constexpr uint32 OcclusionGridSide = 4;
+constexpr uint32 OcclusionGridCount = OcclusionGridSide * OcclusionGridSide;
+constexpr uint32 OcclusionInstanceCount = 1 + OcclusionGridCount + 2;
+constexpr uint32 OcclusionViewCount = 3;
+// CPU ray 참조로 이만큼 이상 보이는 인스턴스는 제출되어야 한다(1–2 픽셀은 CPU double·GPU fp32
+// 래스터 경계 차이라 뺀다).
+constexpr uint32 OcclusionMinVisiblePixels = 3;
+// 판정 경계 후보를 빼는 bounds 상대 흔들기다(GPU float·CPU double 차이).
+constexpr double OcclusionBoundaryJitter = 1e-4;
+// 읽어 올 HZB mip 수 상한이다(2의 16승 — 렌더 크기 상한보다 크다).
+constexpr uint32 MaxReadbackHzbMips = 16;
+
+Mat4d OcclusionWallAt(double lift) noexcept {
+    return Place(Vec3d(6.0, 4.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(600.0, 0.0, lift));
+}
+
+Mat4d OcclusionGridAt(uint32 index) noexcept {
+    const double y = (static_cast<double>(index % OcclusionGridSide) - 1.5) * 100.0;
+    const double z = (static_cast<double>(index / OcclusionGridSide) - 1.5) * 80.0;
+    return Place(Vec3d(0.3, 0.3, 0.3), Rotator<double>(), Vec3d(900.0, y, z));
+}
+
+// 읽어 온 HZB furthest 피라미드다(mip마다 float).
+class ReadbackHzb final : public render::OcclusionHzbSource {
+public:
+    explicit ReadbackHzb(Allocator& allocator) noexcept
+        : values(allocator), bytesAllocator(&allocator) {
+    }
+
+    uint32 MipCount() const noexcept override {
+        return mips;
+    }
+
+    IntVec2 MipSize(uint32 mip) const noexcept override {
+        return IntVec2(static_cast<int32>(graphics::MipExtent(static_cast<uint32>(size.x), mip)),
+                       static_cast<int32>(graphics::MipExtent(static_cast<uint32>(size.y), mip)));
+    }
+
+    float Depth(uint32 mip, int32 x, int32 y) const noexcept override {
+        return values[offsets[mip] + static_cast<usize>(y) * MipSize(mip).x + x];
+    }
+
+    // handle의 텍스처를 mip마다 읽는다(R16Float는 fp16을 펼친다).
+    bool Read(graphics::Device& device, render::RenderHandleTable& handles,
+              render::RenderHandle handle, IntVec2 hzbSize, bool half) noexcept {
+        size = hzbSize;
+        mips = render::HzbMipCountFor(hzbSize);
+        auto texture = handles.Texture(handle);
+        if (!texture || mips > MaxReadbackHzbMips) {
+            return false;
+        }
+
+        usize total = 0;
+        for (uint32 mip = 0; mip < mips; ++mip) {
+            offsets[mip] = total;
+            total += static_cast<usize>(MipSize(mip).x) * MipSize(mip).y;
+        }
+
+        Array<uint8> bytes(*bytesAllocator);
+        if (!values.TryResize(total)) {
+            return false;
+        }
+
+        for (uint32 mip = 0; mip < mips; ++mip) {
+            const usize texels = static_cast<usize>(MipSize(mip).x) * MipSize(mip).y;
+            if (!bytes.TryResize(texels * (half ? sizeof(uint16) : sizeof(float)))) {
+                return false;
+            }
+
+            if (!device.ReadTexture(texture.Value(), mip, 0, bytes.View())) {
+                return false;
+            }
+
+            for (usize texel = 0; texel < texels; ++texel) {
+                float value = 0.0f;
+                if (half) {
+                    uint16 bits = 0;
+                    memcpy(&bits, bytes.Data() + texel * sizeof(uint16), sizeof(uint16));
+                    value = Float16::FromBits(bits).ToFloat();
+                } else {
+                    memcpy(&value, bytes.Data() + texel * sizeof(float), sizeof(float));
+                }
+
+                values[offsets[mip] + texel] = value;
+            }
+        }
+
+        return true;
+    }
+
+    Array<float> values;
+    Allocator* bytesAllocator = nullptr;
+    usize offsets[MaxReadbackHzbMips] = {};
+    IntVec2 size;
+    uint32 mips = 0;
+};
+
+// CPU 참조 판정(27.3절 — OcclusionCull.h): 경계 후보(bounds를 조금 늘리고 줄인 판정이 다름)는
+// boundary를 세우고 결과를 쓰지 않는다.
+bool ReferenceVisible(const Mat4d& localToWorld, const Vec3d& camera, const Vec3d& extent,
+                      const Mat4d& translatedToClip, const Mat4d& viewToClip, bool ortho,
+                      IntVec2 viewSize, const render::OcclusionHzbSource& hzb,
+                      bool& boundary) noexcept {
+    const Mat4d localToTranslated = localToWorld * Mat4d::Translation(-camera);
+    bool results[2] = {};
+    const double scales[2] = {1.0 + OcclusionBoundaryJitter, 1.0 - OcclusionBoundaryJitter};
+    for (uint32 index = 0; index < 2; ++index) {
+        const render::OcclusionBox box =
+            render::OcclusionBoxCull(Vec3d(0.0, 0.0, 0.0), extent * scales[index],
+                                     localToTranslated, translatedToClip, viewToClip, ortho);
+        results[index] = render::IsVisibleOcclusion(box, viewSize, hzb);
+    }
+
+    boundary = results[0] != results[1];
+    return results[0];
+}
+
+// 시퀀스 프레임 하나의 바뀜이다.
+struct OcclusionStep {
+    const char* label;
+    // 벽 높이 올림(cm — 0이면 제자리), 벽 없음, 카메라 y 이동, cut, view 0 크기 줄임이다.
+    double wallLift;
+    bool wallRemoved;
+    double cameraY;
+    bool cut;
+    bool shrinkView;
+    // view 0에서 occlusion을 하는가와 기대(벽 뒤 cube 가림·2차 복구)다.
+    bool expectOcclusion;
+    bool expectCulled;
+    bool expectRecovered;
+};
+
+// 렌더러 하나(occlusion 켬 또는 끔)다.
+struct OcclusionRenderer {
+    OcclusionRenderer(Allocator& allocator, WorkerScheduler& scheduler, bool occlusion) noexcept
+        : renderer(allocator, MakeDesc(scheduler, occlusion)), gpu(allocator, renderer) {
+    }
+
+    static render::RendererDesc MakeDesc(WorkerScheduler& scheduler, bool occlusion) noexcept {
+        render::RendererDesc desc;
+        desc.scheduler = &scheduler;
+        desc.frameSlots = render::DefaultFrameSlots;
+        desc.gpuSceneCapacity = 64;
+        desc.occlusion = occlusion;
+        return desc;
+    }
+
+    render::Renderer renderer;
+    render::RendererGpu gpu;
+};
+
+void RunOcclusionChecks(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::GraphResourcePool& pool,
+                        FrameArena& arena, render::PipelineCache& cache, WorkerScheduler& scheduler,
+                        render::ShaderSet& set, SelfTestMaterial& material,
+                        Span<const render::RenderMeshAdd> meshes,
+                        Array<render::RenderHandle>& removals) noexcept {
+    OcclusionRenderer on(allocator, scheduler, true);
+    OcclusionRenderer off(allocator, scheduler, false);
+    OcclusionRenderer* const runs[] = {&on, &off};
+    for (OcclusionRenderer* run : runs) {
+        run->renderer.SetMaterialContext(&material.context);
+        Check(run->gpu.Open(set, nullptr, shaders::Host().SharedConstantSlots()).IsOk(),
+              "the occlusion renderers open with the engine shader set");
+    }
+
+    const render::RenderMeshId cubeMesh = meshes[0].id;
+    const render::RenderMeshId planeMesh = meshes[1].id;
+    TestInstance instances[OcclusionInstanceCount];
+    instances[OcclusionWall] = {Shape::Plane, OcclusionWallAt(0.0)};
+    for (uint32 index = 0; index < OcclusionGridCount; ++index) {
+        instances[1 + index] = {Shape::Cube, OcclusionGridAt(index)};
+    }
+
+    instances[1 + OcclusionGridCount] = {
+        Shape::Cube, Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(), Vec3d(500.0, 420.0, 0.0))};
+    instances[2 + OcclusionGridCount] = {
+        Shape::Cube, Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(), Vec3d(500.0, -420.0, -60.0))};
+    render::RenderInstanceAdd adds[OcclusionInstanceCount];
+    for (uint32 index = 0; index < OcclusionInstanceCount; ++index) {
+        adds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        adds[index].desc = InstanceDesc(index == OcclusionWall ? planeMesh : cubeMesh,
+                                        instances[index].localToWorld);
+    }
+
+    // view 셋: 원근, view 사각형 offset이 있는 원근(HZB view 상대 규칙), 직교.
+    render::ViewDesc views[OcclusionViewCount];
+    for (uint32 index = 0; index < OcclusionViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+        views[index].horizontalFov = math::HalfPi<double>;
+        views[index].nearPlane = 10.0;
+        views[index].renderSize = IntVec2(256, 144);
+        views[index].bufferSize = IntVec2(256, 144);
+    }
+
+    views[1].bufferSize = IntVec2(300, 180);
+    views[1].viewRectMin = IntVec2(20, 10);
+    views[2].projection = render::ViewProjection::Orthographic;
+    views[2].orthoWidth = 1600.0;
+    views[2].orthoFarPlane = 4000.0;
+    views[2].renderSize = IntVec2(128, 128);
+    views[2].bufferSize = IntVec2(128, 128);
+
+    const OcclusionStep steps[] = {
+        {"first", 0.0, false, 0.0, false, false, false, false, false},
+        {"static", 0.0, false, 0.0, false, false, true, true, false},
+        {"strafe", 0.0, false, 40.0, false, false, true, true, false},
+        {"wall raised", 600.0, false, 40.0, false, false, true, false, true},
+        {"wall back", 0.0, false, 40.0, false, false, true, false, false},
+        {"static again", 0.0, false, 40.0, false, false, true, true, false},
+        {"wall removed", 0.0, true, 40.0, false, false, true, false, true},
+        {"cut", 0.0, true, 40.0, true, false, false, false, false},
+        {"resized", 0.0, true, 40.0, false, true, true, false, false}};
+    const render::RenderSceneId scene{9, 1, 0};
+    const render::RenderMaterialAdd materialAdd = material.Add();
+    render::RenderView previousViews[OcclusionViewCount];
+    bool wallPresent = true;
+    uint64 frame = 1;
+    for (const OcclusionStep& step : steps) {
+        // 장면 바뀜(두 렌더러에 같은 packet).
+        render::RenderInstanceTransform wallMove{
+            adds[OcclusionWall].id, OcclusionWallAt(step.wallLift),
+            OcclusionWallAt(step.wallLift).GetTranslation(), false};
+        const render::RenderInstanceId wallRemove = adds[OcclusionWall].id;
+        render::RendererFramePacket packet;
+        packet.scene = scene;
+        if (frame == 1) {
+            packet.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+            packet.changes.meshAdds = meshes;
+            packet.changes.adds = adds;
+        } else if (step.wallRemoved && wallPresent) {
+            packet.changes.removes = Span<const render::RenderInstanceId>(&wallRemove, 1);
+            wallPresent = false;
+        } else if (wallPresent &&
+                   !(instances[OcclusionWall].localToWorld == wallMove.localToWorld)) {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&wallMove, 1);
+        }
+
+        instances[OcclusionWall].localToWorld = wallMove.localToWorld;
+        instances[OcclusionWall].drawn = wallPresent;
+        for (render::ViewDesc& view : views) {
+            view.cameraLocation = Vec3d(CameraX, step.cameraY, 0.0);
+            view.cut = step.cut;
+        }
+
+        views[0].renderSize = step.shrinkView ? IntVec2(200, 112) : IntVec2(256, 144);
+        views[0].bufferSize = views[0].renderSize;
+        packet.views = Span<const render::ViewDesc>(views, OcclusionViewCount);
+        render::RenderHandle depthHandles[2][OcclusionViewCount] = {};
+        render::RenderHandle flagHandles[OcclusionViewCount] = {};
+        render::RenderHandle currentHzb[OcclusionViewCount] = {};
+        bool occluded[OcclusionViewCount] = {};
+        Array<render::RenderHandle> retired(allocator);
+        bool ok = true;
+        for (uint32 runIndex = 0; ok && runIndex < 2; ++runIndex) {
+            OcclusionRenderer& run = *runs[runIndex];
+            render::RenderGraphDesc graphDesc;
+            graphDesc.device = &device;
+            graphDesc.handles = &handles;
+            graphDesc.pool = &pool;
+            graphDesc.arena = &arena;
+            graphDesc.frame = frame;
+            {
+                render::RenderGraph graph(graphDesc);
+                Array<render::RendererSceneOutput> outputs(allocator);
+                ok = run.renderer.ApplyFrame(packet, frame).IsOk() &&
+                     run.gpu.UploadScene(device, handles, scene).IsOk() &&
+                     run.gpu.AddScenePasses(device, handles, graph, cache, scene, outputs, retired)
+                         .IsOk() &&
+                     outputs.Size() == OcclusionViewCount;
+                Check(ok, "the occlusion scene applies, uploads and adds its scene passes");
+                for (uint32 index = 0; ok && index < OcclusionViewCount; ++index) {
+                    auto depth = graph.ExportTexture(outputs[index].depth);
+                    ok = depth.IsOk();
+                    depthHandles[runIndex][index] = ok ? depth.Value() : render::RenderHandle{};
+                    if (ok && runIndex == 0) {
+                        occluded[index] = outputs[index].occlusion;
+                        auto flags = graph.ExportBuffer(outputs[index].cullingFlags,
+                                                        graphics::ResourceAccess::SrvCompute);
+                        ok = flags.IsOk();
+                        flagHandles[index] = ok ? flags.Value() : render::RenderHandle{};
+                        if (ok && !outputs[index].occlusionHzb.IsNull()) {
+                            auto hzb = graph.ExportTexture(outputs[index].occlusionHzb);
+                            ok = hzb.IsOk();
+                            currentHzb[index] = ok ? hzb.Value() : render::RenderHandle{};
+                        }
+                    }
+                }
+
+                auto executed =
+                    ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+                Check(executed.IsOk(), "the occlusion graph executes");
+                if (!executed && ok) {
+                    printf("    graph error: %.*s\n",
+                           static_cast<int>(graph.LastError().ByteCount()),
+                           graph.LastError().Data());
+                }
+
+                ok = ok && executed.IsOk();
+            }
+
+            // 그래프가 끝난 뒤(소멸자가 arena를 쓴다) arena를 비운다.
+            Check(device.WaitIdle().IsOk(), "the device finishes the occlusion frame");
+            (void)arena.Reset();
+        }
+
+        for (uint32 index = 0; ok && index < OcclusionViewCount; ++index) {
+            const render::RenderViewResult& result = on.renderer.Views()[index];
+            const render::RenderView& view = result.view;
+            const bool expectOcclusion = step.expectOcclusion && !(index == 0 && step.shrinkView);
+            Check(occluded[index] == expectOcclusion,
+                  "occlusion runs exactly when the view continues with a same-size HZB");
+            // (가) 누락 0: occlusion 끈 렌더러와 깊이가 bit로 같다.
+            const usize pixels = static_cast<usize>(view.bufferSize.x) * view.bufferSize.y;
+            Array<float> depthOn(allocator);
+            Array<float> depthOff(allocator);
+            auto textureOn = handles.Texture(depthHandles[0][index]);
+            auto textureOff = handles.Texture(depthHandles[1][index]);
+            const bool depthRead =
+                textureOn && textureOff && depthOn.TryResize(pixels) &&
+                depthOff.TryResize(pixels) &&
+                device
+                    .ReadTexture(textureOn.Value(), 0, 0,
+                                 Span<uint8>(reinterpret_cast<uint8*>(depthOn.Data()),
+                                             pixels * sizeof(float)))
+                    .IsOk() &&
+                device
+                    .ReadTexture(textureOff.Value(), 0, 0,
+                                 Span<uint8>(reinterpret_cast<uint8*>(depthOff.Data()),
+                                             pixels * sizeof(float)))
+                    .IsOk();
+            Check(depthRead && memcmp(depthOn.Data(), depthOff.Data(), pixels * sizeof(float)) == 0,
+                  "the occlusion-culled depth is bit identical to the unculled depth");
+            // 표지(후보 = 가시 행 순)다.
+            const usize candidates = result.visibleRows.Size();
+            Array<uint32> flags(allocator);
+            auto flagBuffer = handles.Buffer(flagHandles[index]);
+            const bool flagRead =
+                flagBuffer && flags.TryResize(candidates > 0 ? candidates : 1) &&
+                device
+                    .ReadBuffer(flagBuffer.Value(), 0,
+                                Span<uint8>(reinterpret_cast<uint8*>(flags.Data()),
+                                            flags.Size() * sizeof(uint32)))
+                    .IsOk();
+            Check(flagRead, "the culling flags read back");
+            if (!flagRead) {
+                continue;
+            }
+
+            // (나) V_ref ⊆ V_submit: CPU ray로 3 픽셀 이상 보이는 인스턴스는 표지가 0이 아니다.
+            Array<double> viewZ(allocator);
+            Array<uint32> hitIds(allocator);
+            uint32 visiblePixels[OcclusionInstanceCount] = {};
+            if (viewZ.TryResize(pixels) && hitIds.TryResize(pixels)) {
+                ReferenceDepth(view, Span<const TestInstance>(instances, OcclusionInstanceCount),
+                               viewZ, hitIds);
+                for (const uint32 id : hitIds) {
+                    if (id != NoHit) {
+                        ++visiblePixels[id / FacesPerInstance];
+                    }
+                }
+            }
+
+            uint32 missing = 0;
+            uint32 culledGrid = 0;
+            uint32 recovered = 0;
+            for (usize candidate = 0; candidate < candidates; ++candidate) {
+                const uint32 row = result.visibleRows[candidate];
+                const uint32 flag = flags[candidate];
+                recovered += flag == 2u ? 1u : 0u;
+                culledGrid += flag == 0u && row >= 1 && row <= OcclusionGridCount ? 1u : 0u;
+                if (row < OcclusionInstanceCount &&
+                    visiblePixels[row] >= OcclusionMinVisiblePixels && flag == 0u) {
+                    ++missing;
+                }
+            }
+
+            if (missing != 0) {
+                printf("    %s view %u: %u visible instances were not submitted\n", step.label,
+                       index, missing);
+            }
+
+            Check(missing == 0, "every instance the CPU reference sees is submitted");
+            if (!expectOcclusion) {
+                bool allFirst = true;
+                for (usize candidate = 0; candidate < candidates; ++candidate) {
+                    allFirst = allFirst && flags[candidate] == 1u;
+                }
+
+                Check(allFirst, "without occlusion every candidate is visible in the first phase");
+            } else if (index == 0) {
+                if (step.expectCulled) {
+                    Check(culledGrid >= OcclusionGridCount / 2,
+                          "the cubes behind the wall are culled");
+                }
+
+                if (step.expectRecovered) {
+                    Check(recovered > 0, "the second phase recovers cubes the old HZB hid");
+                }
+            }
+
+            // GPU 판정 = CPU 참조(읽어 온 직전·현재 HZB, 경계 후보 제외).
+            if (!expectOcclusion) {
+                continue;
+            }
+
+            // HZB 형식은 첫 장면 pass에서 정해진다(장치 storage 능력 — 22.9.1절).
+            const bool half = on.gpu.HzbPixelFormat() == graphics::PixelFormat::R16Float;
+            const render::RendererHzbHandles previousHzb = on.gpu.PreviousHzb(scene, view.id);
+            ReadbackHzb previous(allocator);
+            ReadbackHzb current(allocator);
+            const bool hzbRead =
+                !previousHzb.IsNull() &&
+                previous.Read(device, handles, previousHzb.furthest, previousHzb.size, half) &&
+                current.Read(device, handles, currentHzb[index],
+                             render::HzbSizeFor(view.renderSize), half);
+            Check(hzbRead, "the previous and current HZB read back");
+            if (!hzbRead) {
+                continue;
+            }
+
+            const render::RenderScene* sceneRows = on.renderer.FindScene(scene);
+            const render::RenderView& previousView = previousViews[index];
+            const bool ortho = view.projection == render::ViewProjection::Orthographic;
+            uint32 compared = 0;
+            uint32 skipped = 0;
+            uint32 differs = 0;
+            for (usize candidate = 0; sceneRows != nullptr && candidate < candidates; ++candidate) {
+                const uint32 row = result.visibleRows[candidate];
+                const Vec3d extent =
+                    row == OcclusionWall ? Vec3d(50.0, 50.0, 0.0) : Vec3d(50.0, 50.0, 50.0);
+                bool boundary = false;
+                const bool first = ReferenceVisible(
+                    sceneRows->PreviousLocalToWorld(row), previousView.cameraLocation, extent,
+                    previousView.translatedWorldToClip, previousView.viewToClip, ortho,
+                    previousView.renderSize, previous, boundary);
+                uint32 expected = first ? 1u : 0u;
+                if (!boundary && !first) {
+                    const bool second =
+                        ReferenceVisible(sceneRows->LocalToWorld(row), view.cameraLocation, extent,
+                                         view.translatedWorldToClip, view.viewToClip, ortho,
+                                         view.renderSize, current, boundary);
+                    expected = second ? 2u : 0u;
+                }
+
+                if (boundary) {
+                    ++skipped;
+                    continue;
+                }
+
+                ++compared;
+                differs += flags[candidate] == expected ? 0u : 1u;
+            }
+
+            if (differs != 0) {
+                printf("    %s view %u: %u of %u flags differ from the CPU reference (%u on a "
+                       "boundary)\n",
+                       step.label, index, differs, compared, skipped);
+            }
+
+            Check(differs == 0 && compared > 0,
+                  "the GPU occlusion flags match the CPU reference on the read-back HZBs");
+        }
+
+        for (uint32 index = 0; index < OcclusionViewCount; ++index) {
+            previousViews[index] = on.renderer.Views()[index].view;
+        }
+
+        for (const render::RenderHandle handle :
+             Span<const render::RenderHandle>(&depthHandles[0][0], 2 * OcclusionViewCount)) {
+            if (!handle.IsNull()) {
+                BeginRetireHandle(device, handles, handle, removals);
+            }
+        }
+
+        for (uint32 index = 0; index < OcclusionViewCount; ++index) {
+            for (const render::RenderHandle handle : {flagHandles[index], currentHzb[index]}) {
+                if (!handle.IsNull()) {
+                    BeginRetireHandle(device, handles, handle, removals);
+                }
+            }
+        }
+
+        // 직전 HZB handle은 이 프레임을 읽은 뒤 회수한다.
+        for (const render::RenderHandle handle : retired) {
+            BeginRetireHandle(device, handles, handle, removals);
+        }
+
+        ++frame;
+    }
+
+    for (OcclusionRenderer* run : runs) {
+        Array<render::RenderHandle> closed(allocator);
+        run->gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            BeginRetireHandle(device, handles, handle, removals);
+        }
+    }
+}
+
 uint32 RunRendererChecks(const char* name, graphics::Device& device,
                          Allocator& allocator) noexcept {
     failures = 0;
@@ -1251,6 +1760,10 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
         VelocityBench bench{&device, &allocator, &handles, &pool,    &arena,
                             &cache,  &renderer,  &gpu,     &removals};
         RunVelocityChecks(bench, meshAdds[0].id, meshAdds[1].id, views[0], views[1]);
+        // 4부(RS4c): occlusion 시퀀스(따로 만든 렌더러 둘 — occlusion 켬·끔).
+        RunOcclusionChecks(device, allocator, handles, pool, arena, cache, scheduler, *set,
+                           selfTestMaterial, Span<const render::RenderMeshAdd>(meshAdds, 2),
+                           removals);
 
         // 정리: GPU Scene 버퍼와 마지막 HZB handle은 RendererGpu가 돌려주고 여기서 회수한다(장면
         // 셋의 버퍼 셋 + view마다 피라미드 둘 — A 둘(3프레임째), B 하나, C 둘).

@@ -120,6 +120,9 @@ inline constexpr StringView InstancedTypeKey = "_structType";
 inline constexpr StringView TextIdKey = "id";
 inline constexpr StringView TextRevisionKey = "revision";
 inline constexpr StringView TextSourceKey = "source";
+// 코드 문구 참조(CodeLiteral — Docs/Design/Localization 4.9절)의 키다: `{"key": "<코드 문구 키>",
+// "source": "<저장 당시 원문>"}`.
+inline constexpr StringView TextKeyKey = "key";
 
 // JSON 표기가 없는 필드 종류인지다(접근기 없는 Opaque — Text는 그 종류를 더하는 B9l이 표기를
 // 더한다).

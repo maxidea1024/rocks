@@ -151,6 +151,8 @@ struct SceneInstance {
     Shape shape = Shape::Cube;
     TestMaterial material = TestMaterial::UnlitConstant;
     Mat4d localToWorld;
+    // 엔진 기본 머티리얼 벽 뒤에 숨은 인스턴스인가(occlusion 시험 — 27.8절, 화면에 안 보인다)다.
+    bool behindWall = false;
 };
 
 Mat4d Place(const Vec3d& scale, const Rotator<double>& rotation, const Vec3d& offset) noexcept {
@@ -186,8 +188,16 @@ const SceneInstance SceneD[] = {
      Place(Vec3d(0.9, 0.9, 0.9), Rotator<double>(90.0, 0.0, 0.0), Vec3d(Distance, Column, -Row))},
     // 머티리얼 없는 벽(엔진 기본 머티리얼 — 시야 전체 뒤, world x = 650 cm라 x 격자선을 피한다).
     {Shape::Plane, TestMaterial::Count,
-     Place(Vec3d(12.0, 12.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(550.0, 0.0, 0.0))}};
+     Place(Vec3d(12.0, 12.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(550.0, 0.0, 0.0))},
+    // 벽 뒤(occlusion — 27.8절): 마스크 plane은 셋째 프레임부터 가려지고(머티리얼 depth P1·P2 간접
+    // 경로), WPO cube는 bounds 밖으로 움직일 수 있어 늘 제출된다.
+    {Shape::Plane, TestMaterial::Masked,
+     Place(Vec3d(0.9, 0.9, 0.9), Rotator<double>(90.0, 0.0, 0.0), Vec3d(750.0, 60.0, 0.0)), true},
+    {Shape::Cube, TestMaterial::Wpo,
+     Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(), Vec3d(750.0, -120.0, -WpoOffsetZ)), true}};
 constexpr uint32 SceneDCount = sizeof(SceneD) / sizeof(SceneD[0]);
+constexpr uint32 SceneDHiddenMasked = SceneDCount - 2;
+constexpr uint32 SceneDHiddenWpo = SceneDCount - 1;
 
 // 장면 B(둘째 장면 — 같은 그래프에 기록)다: 텍스처 머티리얼 plane 하나. 둘째 프레임에서 이 장면의
 // packet이 M_UnlitTexture의 텍스처를 바꾼다.
@@ -893,6 +903,9 @@ struct LitCascade {
     double texel = 0.0;
 };
 
+// 읽지 못한 culling 표지다.
+constexpr uint32 NoCullingFlag = 0xFFFF'FFFFu;
+
 // 한 번의 장면 실행 결과다(장면 D view 하나).
 struct SceneRun {
     explicit SceneRun(Allocator& allocator) noexcept
@@ -921,6 +934,10 @@ struct SceneRun {
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
     LitCascade cascades[2][render::MaxShadowCascades];
+    // 셋째 프레임 장면 D view 0의 occlusion 여부와 벽 뒤 인스턴스 표지(27.8절 — 없으면 NoFlag)다.
+    bool sceneDOcclusion = false;
+    uint32 hiddenMaskedFlag = NoCullingFlag;
+    uint32 hiddenWpoFlag = NoCullingFlag;
     uint32 cascadeCount[2] = {};
     // 작은 atlas(강등 경로) 실행인가다.
     bool smallShadowAtlas = false;
@@ -1186,6 +1203,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RenderHandle exportedLitDepth;
     render::RenderHandle exportedDeferredLitDepth;
     render::RenderHandle exportedGBufferA;
+    // 셋째 프레임 장면 D view 0의 culling 표지(27.8절)와 벽 뒤 인스턴스 후보 번호다.
+    render::RenderHandle exportedFlags;
+    uint32 hiddenCandidates[2] = {NoCullingFlag, NoCullingFlag};
+    uint32 flagCount = 0;
+    Array<uint32> sceneDRows(allocator);
     const uint64 swapFrame = FirstFrame + 1;
     for (uint64 frame = FirstFrame; frame <= swapFrame + 1; ++frame) {
         render::RendererFramePacket packetD;
@@ -1251,6 +1273,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             Check(ok, "scene D applies, uploads and adds the scene passes with a scene color");
             if (ok) {
                 out.view = renderer.Views()[0].view;
+                // 장면 D view 0의 가시 행(후보 순 — 셋째 프레임 표지 대조, 뒤 장면 적용 전에
+                // 복사한다).
+                sceneDRows.Clear();
+                (void)sceneDRows.TryAppend(renderer.Views()[0].visibleRows.View());
                 // 장면 D의 Draw section은 여덟 인스턴스 모두다(머티리얼 판정 Draw).
                 Check(renderer.Views()[0].baseBatches.Size() >= SceneDMaterialCount,
                       "every scene D test material has a base pass batch");
@@ -1309,8 +1335,24 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 exportedColor = color ? color.Value() : render::RenderHandle{};
             } else if (ok && frame > swapFrame) {
                 auto color = graph.ExportTexture(outputs[0].sceneColor);
-                ok = color.IsOk();
+                auto flags = graph.ExportBuffer(outputs[0].cullingFlags,
+                                                graphics::ResourceAccess::SrvCompute);
+                ok = color.IsOk() && flags.IsOk();
                 exportedSwapped = color ? color.Value() : render::RenderHandle{};
+                exportedFlags = flags ? flags.Value() : render::RenderHandle{};
+                out.sceneDOcclusion = outputs[0].occlusion;
+                hiddenCandidates[0] = hiddenCandidates[1] = NoCullingFlag;
+                for (usize candidate = 0; candidate < sceneDRows.Size(); ++candidate) {
+                    if (sceneDRows[candidate] == SceneDHiddenMasked) {
+                        hiddenCandidates[0] = static_cast<uint32>(candidate);
+                    }
+
+                    if (sceneDRows[candidate] == SceneDHiddenWpo) {
+                        hiddenCandidates[1] = static_cast<uint32>(candidate);
+                    }
+                }
+
+                flagCount = static_cast<uint32>(sceneDRows.Size());
             }
 
             auto executed =
@@ -1373,6 +1415,23 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     RetireHandle(device, handles, exportedDepth, removals);
     RetireHandle(device, handles, exportedColor, removals);
     RetireHandle(device, handles, exportedSwapped, removals);
+    // 벽 뒤 인스턴스 표지(27.8절)다.
+    if (auto flagBuffer = handles.Buffer(exportedFlags); flagBuffer && flagCount > 0) {
+        Array<uint32> flags(allocator);
+        if (flags.TryResize(flagCount) &&
+            device
+                .ReadBuffer(
+                    flagBuffer.Value(), 0,
+                    Span<uint8>(reinterpret_cast<uint8*>(flags.Data()), flagCount * sizeof(uint32)))
+                .IsOk()) {
+            out.hiddenMaskedFlag =
+                hiddenCandidates[0] < flagCount ? flags[hiddenCandidates[0]] : NoCullingFlag;
+            out.hiddenWpoFlag =
+                hiddenCandidates[1] < flagCount ? flags[hiddenCandidates[1]] : NoCullingFlag;
+        }
+    }
+
+    RetireHandle(device, handles, exportedFlags, removals);
     RetireHandle(device, handles, exportedLit, removals);
     close();
 }
@@ -2016,8 +2075,10 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     for (uint32 index = 0; index < SceneDCount; ++index) {
         const bool hiddenBackFace = SceneD[index].material == TestMaterial::UnlitConstant &&
                                     SceneD[index].shape == Shape::Plane;
-        Check(hiddenBackFace ? perInstance[index] == 0 : perInstance[index] > 0,
-              "each test material instance is visible except the one-sided back face");
+        Check(hiddenBackFace || SceneD[index].behindWall ? perInstance[index] == 0
+                                                         : perInstance[index] > 0,
+              "each test material instance is visible except the one-sided back face and the "
+              "instances behind the wall");
     }
 
     // 엔진 기본 머티리얼 벽은 격자 두 색이 모두 보인다(월드 위치 공급 — 없으면 한 색, MD15).
@@ -2031,6 +2092,21 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
 
     Check(parities[0] > 0 && parities[1] > 0,
           "the engine default material wall shows both grid colors");
+    // 벽 뒤 인스턴스(27.8절): prepass 실행의 셋째 프레임은 occlusion을 하고 마스크 plane은
+    // 가리며(표지 0 — 머티리얼 depth 간접 경로) WPO cube는 늘 보임(1)이다. prepass 없는 실행은 모두
+    // 1차 보임이다.
+    if (run.sceneDOcclusion) {
+        Check(run.hiddenMaskedFlag == 0u && run.hiddenWpoFlag == 1u,
+              "behind the wall the masked plane is culled and the WPO cube is always submitted");
+    } else {
+        Check(run.hiddenMaskedFlag == 1u && run.hiddenWpoFlag == 1u,
+              "without occlusion the instances behind the wall are submitted");
+    }
+
+    if (!(run.hiddenMaskedFlag <= 2u && run.hiddenWpoFlag <= 2u)) {
+        printf("    %s scene D culling flags: occlusion %d, masked %u, WPO %u\n", label,
+               run.sceneDOcclusion ? 1 : 0, run.hiddenMaskedFlag, run.hiddenWpoFlag);
+    }
 
     const float* depth = reinterpret_cast<const float*>(run.depth.Data());
     uint32 pdoPixels = 0;

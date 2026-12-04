@@ -203,3 +203,12 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
 - 이유: 에셋의 Text 필드 기본값이 코드의 `Loc`이면(`Text displayName = Loc("Item.Default", "Unnamed");`) 저장한 값이 코드 문구인지 에셋 문구인지 구분해야 한다. CodeLiteral은 에셋 수집·재발급 대상이 아니다(6.4절). 코드 문구의 번역을 그대로 쓴다.
 - `IsIdentical`은 영속 형태 기준으로 비교한다: 같은 TextId·revision·원문이면 같다. intern 노드와 그것을 저장했다 읽은 노드는 같은 노드이므로 바로 같다.
 - Format·Integer 이력은 지금처럼 영속 형태가 없다(Unsupported). 네트워크로 조합 문구를 보내는 형태는 8.6절이다.
+- **구현(LZ1d)**:
+  - Localization: `TextPersistentForm::CodeLiteral`(3), `TextPersistentView::key`, `Text::CodeLiteral(key, storedSource, limits)`. 노드의 코드 문구 표지(`codeLiteral`)는 Loc의 intern 노드와 CodeLiteral로 읽은 노드에 선다. `IsIdentical`은 이 표지도 비교한다(같은 id·원문의 에셋 Localized와 다르다). 실행 중 키 검사는 `IsValidTextKey`(Loc.h — Loc의 컴파일 때 규칙과 같다).
+  - 읽기 순서: (1) 이 프로세스가 intern한 Loc을 키로 찾는다(intern 표의 키 색인 — 같은 intern 노드를 돌려주므로 할당이 없고 저장 전과 같은 노드다. 같은 키의 원문이 바뀐 Loc이 나중에 intern되면 — 모듈을 다시 읽은 경우 — 키 색인은 그 노드로 바뀐다), (2) 코드 문구 등록부, (3) 저장된 원문. (2)·(3)은 intern하지 않는 보통 노드다.
+  - (3)의 알림: 같은 키는 한 번만 알린다(로드마다 쌓이지 않게, 기록은 키 1024개까지). 등록부를 채운 적이 있으면 코드에서 지운 문구라 Error, 아직 원문 언어 데이터를 읽지 않았으면 Warning이다(쿠커·도구가 등록부 없이 에셋을 읽는 경우).
+  - 키 규칙은 `Localization/TextKey.h`(`MaxTextKeyBytes`·`IsValidTextKey` — codec 헤더가 consteval Loc까지 끌어오지 않게 따로 둔다).
+  - 등록부: `Localization/CodeTextRegistry.h` — `SetCodeTextRegistry(entries)`(통째 바꿈, 전부 받거나 아무것도 바꾸지 않음 — 키 문법·빈 원문·NUL·`MaxTextLiteralBytes`·UTF-8·중복 키 검사), `ClearCodeTextRegistry`, `CodeTextRegistrySize`. 원문 언어 catalog·JSON5를 읽어 채우는 쪽은 LZ3이다.
+  - wire(리플렉션 확장 1.2절 wire Text 18): 형태 3 = String 키 + String 원문(저장 당시). textId·revision은 키에서 파생하므로 저장하지 않는다. 키는 비어 있지 않고 `TextWireMaxKeyBytes`(128 — Serialization은 Localization에 기대지 않아 값을 따로 두고 ObjectRuntime codec이 `MaxTextKeyBytes`와 같은지 static_assert로 본다) 이하다. 키 문법은 복원 1단계(FieldValueParse)가 보고 어기면 CorruptData다.
+  - JSON(리플렉션 확장 10.4절): `{"key": "<키>", "source": "<원문>"}`. 명령행 출력은 Unsupported(JSON 객체로 쓴다).
+  - Progress의 메시지 id는 CodeLiteral에도 낸다(키에서 파생한 TextId).
