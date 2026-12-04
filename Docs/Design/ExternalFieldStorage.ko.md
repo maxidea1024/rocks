@@ -1,9 +1,11 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 10 · 상태: XF1–XF5 구현
+기준일: 2026-12-02 · 개정 12 · 상태: XF1–XF6 구현
 
 ## 개정 이력
 
+- 개정 12(2026-12-04): XF6 구현(14절).
+- 개정 11(2026-12-04): XF6 설계(13절 — XF-D16 형식 지움 struct 상자: 런타임 TypeId로만 아는 엔진 struct 객체 밖 필드, ScriptRuntime EI2f8c; 리뷰 반영: struct 루트 ReadOnly 허용, 끝 단계 Detach·Attach는 루트 상자 값 연산).
 - 개정 10(2026-12-04): XF5 구현(12절).
 - 개정 9(2026-12-04): XF5 설계(11절 — XF-D15 형식 지움 단일 값 상자: C++ 형식 없이 런타임 TypeId로만 아는 enum·Optional<enum> 객체 밖 필드, ScriptRuntime EI2f8b; 리뷰 반영: 형식 지움 경로 진입, 교환·생성의 할당 없음, wire·진단 동일성 시험).
 - 개정 8(2026-12-02): XF4 리뷰 반영 — XF-D11 대조는 host가 revision마다 한 번(ScriptRuntime SR-D13), reload 기본값 전파·쿠커 표 경계, 시험 추가.
@@ -252,3 +254,21 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - 등록: `IsValidExternalField`가 표지와 상자 native 키가 함께인지·단일 값인지 보고, `ResolveValueTypes`가 형식 지움 Enum 대상의 native 대조를 건너뛴다.
 - wire 동일성: 생성 codec도 단일 값·Optional 단일 값을 `CopyFieldValue` → `EncodeFieldWire`로 쓰므로(GeneratedFieldCodec·OptionalFieldCodec) 형식 지움 상자의 `EncodeFieldWire`와 같은 함수를 지난다(구조로 같다). decode도 같은 `ParseFieldValue`다.
 - 시험: ScriptRuntime ScriptFieldTypeTests `EnumFields`(실제 host — 등록, 경로 읽기·쓰기, 분리 상자 PathDetach → 상자 PathRead·PathWrite → PathPrepareAttach, 그래프 왕복, 레코드). Core 시험 ObjectSerialization `ErasedExternalFieldTests`(가짜 host — 등록 규칙: 표지 없음·고정 상자에 표지·aggregate에 표지는 InvalidArgument, 상자 값 연산: 값 칸만 교환·대상 밖 kind 복사 Unsupported, 게시 읽기·쓰기·선언 안 된 값 거부, 분리 상자 unset 쓰기의 값 칸 비우기, 그래프 왕복, 레코드). 리뷰 반영: Write는 생성 thunk와 같은 순서(CheckOwner → 대입 → ReleasePin → PublishOutput), unset 쓰기는 값 칸을 0으로, 상자 kind·type 불변식을 헤더에. 남은 시험: 밑 정수 폭이 다른 enum(int64)의 생성 필드와 wire byte 대조, decode 1단계 거부 오류 대조.
+
+## 13. 설계(XF6 — 형식 지움 struct 상자)
+
+- **배경:** Sparks 스크립트 필드의 엔진 struct(ScriptRuntime 12절 EI2f8c)는 C++ struct 형식 없이 TypeId로만 안다. Core에는 이미 형식 지움 struct 기반이 있다: struct 값 연산(`RuntimeStructOps` — 생성·소멸·복사·교환·검증), codec(`EncodeStructRecord`·`DecodeStructField` — StructView, InstancedStruct codec과 같은 기반), 경로(`PathTarget::Value(lease, view, 저장소, allocator)`, 비템플릿 `PathCursor::Descend`).
+- **XF-D16 형식 지움 struct 상자.** `detail::MakeErasedStructExternalFieldOps(const RuntimeParameterOps& slot)`(Object/ExternalFieldOps.h)는 상자가 그 struct의 C++ 값(저장소는 struct 값 연산이 만든다)인 함수표를 준다.
+  - 칸(`slot`)은 호출자가 소유한다: `detail::StructValueOps(const TypeLease& structType, RuntimeValueOps& out)`가 struct 레코드의 `RuntimeStructOps`에서 값 연산(크기·정렬·native 키·생성·소멸·복사·교환·validateTree)을 채우고, 칸은 `{&out, read = null, write = null}`이다(aggregate — 값 변환 없음). 호출자는 struct lease를 함수표보다 오래 쥔다(값 연산 포인터가 레코드를 가리킨다).
+  - codec: `encodeValue`는 지금 위치 프레임의 struct view(`context.Current()->structure` — 필드 스키마로 정해진다)와 상자 native 키를 대조한 뒤(어긋나면 TypeMismatch — `MatchesStructView`와 같은 규칙) `EncodeStructRecord`, `decodeValue`는 같은 대조 뒤 `DecodeStructField`(1단계는 상자 null).
+  - 경로 진입 `detail::PathEnterErasedStruct`(비템플릿): 첫 단계(필드 자신)는 `CheckTarget(Struct)` 뒤, 끝이 아니면 `CheckStruct(대상 struct native 키)` → `Descend(상자)`로 멤버 thunk를 부른다(대상 native 키는 커서의 지금 단계 struct 레코드에서 — 새 조회 `PathCursor::TargetStructNative()`, 등록이 함수표 `valueNativeType`과 그 레코드를 이미 대조했다). 끝 단계 통째 읽기·쓰기는 AggregateValue(생성과 같다), 끝 단계 Detach·Attach는 커서의 루트 상자 값 연산(`PathCursor::RootBoxValueOps()` — 분리 상자 루트에서 같은 필드를 통째로 다시 분리·부착하는 경우, 고정 형식과 같은 모양)으로 한다(객체에서의 최상위 Detach·Attach는 DetachExternal·AttachExternal이 값 연산으로 한다).
+  - 등록: 함수표 `valueNativeType`은 그 struct 레코드의 native 키다(일반 struct 대조를 그대로 지난다 — XF5 같은 예외 표지 없음). 강한 참조 struct는 이미 객체 밖 필드에서 거부된다(XF-D5).
+- **struct 루트의 ReadOnly 허용(리뷰 반영):** host가 저장된 값을 상자로 복원하는 쓰기(ScriptRuntime f8c load — 사용자 편집이 아니다)는 ReadOnly 멤버도 써야 한다. `PathTarget::AcceptingReadOnlyWrites()`(struct 값 시작 위치 `Value(lease, view, …)`에만 — 분리 상자의 `AcceptReadOnlyWrites`와 같은 의미)를 두고 `PathCursor::AcceptsReadOnlyWrites`가 그 표지도 본다.
+- **대상 밖:** Optional<struct>·struct 배열·Map 값 struct(형식 지움 컨테이너·Optional 상자)는 다음 단계(ScriptRuntime f8c2·f8d)다.
+- **시험(Core — 가짜 host):** 형식 지움 struct 필드(C++ fixture struct를 대상 레코드로) 등록, 멤버 경로 읽기·쓰기(상자 진입 — 중첩 struct·문자열 멤버), 분리 상자 위 멤버 경로, 그래프 왕복과 같은 struct의 생성 필드와 wire 대조, 클래스 기본값 레코드, encode의 struct view 어긋남 TypeMismatch.
+
+## 14. 구현(XF6)
+
+- `ErasedExternalValue.cpp`: `StructValueOps`(RuntimeStructOps → RuntimeValueOps), `MakeErasedStructExternalFieldOps`, codec(프레임 struct view와 상자 native 대조 → `EncodeStructRecord`·`DecodeStructField`), 진입 `PathEnterErasedStruct`(끝이 아니면 `CheckStruct(TargetStructNative())` → `Descend`, 끝 통째 읽기·쓰기 AggregateValue, 끝 Detach·Attach는 `RootBoxValueOps()`).
+- `PathTarget::AcceptingReadOnlyWrites`·`AcceptsReadOnlyWrites`(struct 루트만), `PathCursor::AcceptsReadOnlyWrites`가 그 표지도 본다, `PathCursor::TargetStructNative`·`RootBoxValueOps`.
+- 시험: `ErasedExternalField_StructPathsAndGraph`(가짜 host — 값 연산으로만 상자를 채운다, 중첩 멤버 경로, ReadOnly 멤버 경로 쓰기 거부, struct 루트 ReadOnly 허용 쓰기, 분리 상자 멤버 경로, 그래프 왕복, 레코드), ScriptRuntime `StructFields`(실제 host). 남은 시험: 분리 상자 루트에서 같은 필드 통째 재분리, encode 프레임 struct view 어긋남 TypeMismatch, 레코드 Unregister가 값 연산 lease로 막힘.

@@ -98,6 +98,13 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
         return Made::Failure(ErrorCode::InvalidArgument);
     }
 
+    // PCM 없는 clip 칸(직렬화 전용 프로그램 — 3.57.18절)은 실행할 수 없다.
+    for (const SoundGraphClip& clip : program->Clips()) {
+        if (!clip.pcm) {
+            return Made::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     auto made =
         UniquePtr<SoundGraphInstance>::TryMake(allocator, allocator, Move(program), environment);
     if (!made) {

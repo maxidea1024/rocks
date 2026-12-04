@@ -14,7 +14,6 @@
 #include <MaterialCompiler/MaterialTranslation.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <NodeGraph/GraphDiagnostic.h>
-#include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSchema.h>
 #include <UnrealExchange/ExchangeMaterialGraph.h>
@@ -148,11 +147,21 @@ Result<void> CollectFunctionParameters(AssetImportContext& context,
             continue;
         }
 
-        if (auto collected = exchange_detail::CollectFunctionDefaults(
-                context, catalog.Catalog(), opened.Value(), index, out, warnings);
-            !collected) {
+        // 호출 하나를 임시로 모아 성공했을 때만 붙인다(실패한 순회의 일부 값을 남기지 않는다).
+        Array<ExchangeFunctionParameter> collectedValues(out.GetAllocator());
+        auto collected = exchange_detail::CollectFunctionDefaults(
+            context, catalog.Catalog(), opened.Value(), index, collectedValues, warnings);
+        if (!collected) {
             if (collected.Error() == ErrorCode::OutOfMemory) {
                 return collected;
+            }
+
+            continue;
+        }
+
+        for (ExchangeFunctionParameter& value : collectedValues) {
+            if (auto pushed = out.TryPushBack(Move(value)); !pushed) {
+                return pushed;
             }
         }
     }

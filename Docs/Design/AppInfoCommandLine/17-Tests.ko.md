@@ -42,7 +42,7 @@
   - 13.2절 형식 표의 모든 형식: 수 형식 범위 넘침, 꼬리 문자 거부, `nan`·무한대 거부, enum 대소문자 구분과 제안, bool `true`·`false`만, Guid 표기, `Array` 원소 추가(값 안 쉼표와 `\`로 끝나는 경로 보존)
   - 14.2절 검사 순서: 토큰 단계 오류가 있으면 `ValidateCommand`를 부르지 않는지, 필수 → 범위 → 검증 순서의 진단 순서, `ValidateCommand`의 이유 문자열이 그대로 나오는지
   - 14.4절 문구 표의 모든 종류, 이름 제안 문턱 경계(거리 = 문턱, 문턱 + 1)와 동점 규칙, 진단 여러 개의 순서
-  - 공용 옵션 위치(명령 앞·뒤), `Range`(양 끝·한쪽·끝 제외 `<`), `Mandatory`
+  - 공용 옵션 위치(명령 앞·뒤), `Min`·`Max`(양 끝·한쪽·`ExclusiveMin`·`ExclusiveMax`), `Mandatory`
   - 알 수 없는 인자 정책(D29): 도구는 종료 2, `WarnAndIgnore`는 경고 진단과 `<unparsed>` 가림, `Remaining` 필드가 원문 순서로 받는지(`--` 뒤 포함)
   - `--set`·`--trace`·`--config`를 옮긴 뒤의 기존 Config·Trace 시험 통과와 `--set` 값의 출처 `--set` 유지
   - 링크 시험: Core만 링크하는 실행 파일(MathBench)이 `CommandLine` 모듈과 생성 바인더만으로 빌드되는지(ObjectRuntime·ReflectionText 기호 없음)
@@ -50,7 +50,7 @@
   - 주석·따옴표·`""`·`\`로 끝나는 경로·빈 줄·닫히지 않은 따옴표, 중첩 깊이 4와 5, 순환, 크기 상한, 못 읽는 파일의 오류 코드 이름, 진단 위치 `파일:줄`
   - C#과 같은 입력 파일로 같은 토큰 열이 나오는지
 - **MetaCompiler**
-  - 13.3절 RMC 검사 각각의 실패 사례(`Alias`+`Argument`, 위치 인자 순서, `Array` 위치 인자 둘, `Mandatory`+`Optional`, `Range` 형식·순서·기본값이 범위 밖, 이름·별칭 겹침, `Command` 이름 문법, `Help` 누락, 받지 않는 필드 형식, `Remaining` 둘·형식, `Group`에 필드, Command 키를 Command 밖에서 사용, Command struct에 설정·직렬화 지정자, Command struct에 리플렉션 `Validate`)
+  - 13.3절 RMC 검사 각각의 실패 사례(`Alias`+`Argument`, 위치 인자 순서, `Array` 위치 인자 둘, `Mandatory`+`Optional`, `Min`·`Max` 형식·순서·기본값이 범위 밖, 이름·별칭 겹침, `Command` 이름 문법, `Help` 누락, 받지 않는 필드 형식, `Remaining` 둘·형식, `Group`에 필드, Command 키를 Command 밖에서 사용, Command struct에 설정·직렬화 지정자, Command struct에 리플렉션 `Validate`)
   - identity 면제: Command만 있는 모듈이 `rocksids` 없이 빌드되는지, `rocksids`에 Command 항목이 있으면 오류인지, 필드를 더해도 `ids add` 없이 빌드되는지
   - 실행 파일 모듈(Programs 아래)의 리플렉션 헤더 탐색 경로
   - descriptor 왕복(다른 모듈의 공용 옵션 struct)

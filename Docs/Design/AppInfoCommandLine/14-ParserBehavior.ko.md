@@ -30,7 +30,7 @@
 - **검사 순서.** 다음 순서로 진행하고, 각 단계의 진단은 모두 모은다.
   1. **토큰 단계.** 명령 경로를 찾고, 토큰마다 필드를 찾아 바인더를 부른다. 이 단계의 오류는 알 수 없는 옵션·명령·인자, 값 없음, 형식 오류, 스칼라 중복, Release의 `NotInRelease` 옵션이다. Release의 `NotInRelease` 옵션은 알 수 없는 옵션으로 다룬다.
   2. **필수 단계.** `Mandatory` 옵션과 필수 위치 인자가 채워졌는지 본다.
-  3. **범위 단계.** 값이 들어온 필드의 `Range`를 본다. 기본값은 범위를 보지 않는다. 기본값이 범위 밖이면 MetaCompiler가 거부한다.
+  3. **범위 단계.** 값이 들어온 필드의 `Min`·`Max`(`ExclusiveMin`·`ExclusiveMax` 포함)를 본다. 기본값은 범위를 보지 않는다. 기본값이 범위 밖이면 MetaCompiler가 거부한다.
   4. **검증 단계.** `ValidateCommand` hook이 있으면 부른다. 1–3단계에 오류가 하나라도 있으면 부르지 않는다. 덜 채워진 struct를 검증하지 않기 위해서다.
 - **`ValidateCommand` hook.** Command struct의 static 멤버다. 영어 이유 문자열을 진단으로 남긴다. 리플렉션 struct의 `Validate`(`Result<void>`만 돌려준다 — 5.5절)는 Command struct에 쓸 수 없다(RMC).
 
@@ -100,7 +100,7 @@ struct HostCommandLineOptions {
     ROCKS_PROPERTY(Help = "Use a fixed time step and a fixed random seed")
     bool deterministic = false;
 
-    ROCKS_PROPERTY(NotInRelease, Range = "0<..", ValueName = "rate",
+    ROCKS_PROPERTY(NotInRelease, Min = 0, ExclusiveMin, ValueName = "rate",
                    Help = "Fixed time step rate in frames per second")
     Optional<double> fps;
 
