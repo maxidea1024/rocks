@@ -151,6 +151,18 @@ protected:
     ~PackageSoftReferenceCheck() = default;
 };
 
+// 복제 쓰기가 bulk 값을 바꿔 쓰는 표다(LevelPackage 4.2절 — 복제 hook의 대체 byte). writer는 저장
+// 그래프의 BulkDataRef마다 Find를 부르고, 대체 ref가 있으면 원본 대신 그 ref(새 크기·해시)를 쓴다 —
+// byte는 bulkSource가 그 ref로 줘야 한다.
+class PackageBulkReplacement {
+public:
+    // original의 대체 ref다(없으면 null). 반환 포인터는 쓰기 동안 유효해야 한다.
+    virtual const BulkDataRef* Find(const BulkDataRef& original) const noexcept = 0;
+
+protected:
+    ~PackageBulkReplacement() = default;
+};
+
 struct PackageWriteOptions {
     PackageKind kind = PackageKind::Cooked;
     // 0이면 종류의 기본값(에디터 64, 쿠킹 4096)이다. 2의 거듭제곱 8–65536이 아니면
@@ -177,6 +189,9 @@ struct PackageWriteOptions {
     // bulk raw byte를 얻는 곳이다. 저장 그래프에 빈 값이 아닌 BulkDataRef가 있는데 null이면
     // InvalidArgument다.
     PackageBulkSource* bulkSource = nullptr;
+    // 복제 쓰기의 bulk 대체 표다(duplicateId가 있을 때만 — 아니면 InvalidArgument, 위
+    // PackageBulkReplacement).
+    const PackageBulkReplacement* bulkReplacement = nullptr;
     // Soft 참조 값 검사다(null이면 하지 않는다 — 위 PackageSoftReferenceCheck).
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
     // sidecar 파일 출력이다(AS 20.1 3 — 쿠킹 패키지만). bulkSource가 Sidecar를 고른 bulk가 있을

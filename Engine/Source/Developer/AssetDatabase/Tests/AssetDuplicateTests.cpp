@@ -346,6 +346,117 @@ TEST(AssetDuplicate_SaveRejectsWorldObjectSoftReference) {
                                   &failure));
 }
 
+// 복제 hook(Docs/Design/LevelPackage 4.2절): 복제가 쓰기 직전에 대표 에셋 타입의 hook을 부르고
+// (context.asset = 사본 id), hook이 ReplaceBulk로 준 byte가 사본의 그 bulk 자리에 쓰인다(원본
+// 패키지 메모리·파일은 그대로). 같은 bulk를 두 번 바꾸면 InvalidArgument, hook 실패는 복제 실패이고
+// 사본 파일이 없다.
+namespace duplicate_hook_state {
+AssetId seenAsset{};
+bool fail = false;
+bool replaceTwice = false;
+ErrorCode secondReplace = ErrorCode::None;
+} // namespace duplicate_hook_state
+
+Result<void> ReverseHeroPixels(const AssetTypeHookContext& context,
+                               AssetDuplicateSink& sink) noexcept {
+    using namespace duplicate_hook_state;
+    seenAsset = context.asset;
+    if (fail) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    auto value = context.registry.Resolve<TestAsset>(context.access, context.object);
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const BulkDataRef pixels = value.Value().Get().Value()->pixels;
+    auto bytes = sink.ReadBulk(pixels);
+    if (!bytes) {
+        return Result<void>::Failure(bytes.Error());
+    }
+
+    Array<uint8> reversed(context.registry.ObjectAllocator());
+    if (auto sized = reversed.TryResize(bytes.Value().Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < reversed.Size(); ++index) {
+        reversed[index] = bytes.Value()[bytes.Value().Size() - 1 - index];
+    }
+
+    if (auto replaced = sink.ReplaceBulk(pixels, Move(reversed)); !replaced) {
+        return replaced;
+    }
+
+    if (replaceTwice) {
+        Array<uint8> again(context.registry.ObjectAllocator());
+        auto second = sink.ReplaceBulk(pixels, Move(again));
+        secondReplace = second ? ErrorCode::None : second.Error();
+    }
+
+    return Result<void>::Success();
+}
+
+TEST(AssetDuplicate_HookReplacesBulkInCopy) {
+    using namespace duplicate_hook_state;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-hook");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetTypeHooks hooks;
+    hooks.duplicate = &ReverseHeroPixels;
+    auto registration = scene.hooks.Register(IdOf<TestAsset>(), hooks);
+    REQUIRE(registration);
+    const Array<uint8> heroFile = Copy(env.allocator, scene.files.Bytes("Content/Dir/Hero.rasset"));
+
+    fail = true;
+    AssetDuplicateResult failed(env.allocator);
+    CHECK(!service.Duplicate(scene.lock, "/Game/Dir/Hero", "/Game/copies/Failed", failed));
+    CHECK(!scene.files.Has("Content/copies/Failed.rasset"));
+    fail = false;
+
+    replaceTwice = true;
+    AssetDuplicateResult result(env.allocator);
+    REQUIRE(service.Duplicate(scene.lock, "/Game/Dir/Hero", "/Game/copies/Hero3", result));
+    CHECK(seenAsset == result.id && secondReplace == ErrorCode::InvalidArgument);
+    replaceTwice = false;
+    CHECK(SameBytes(scene.files.Bytes("Content/Dir/Hero.rasset"), heroFile.View()));
+
+    String out(env.allocator);
+    REQUIRE(service.Info("/Game/copies/Hero3", AssetInfoOptions{}, out));
+    TestAsset* copy = Representative(service.Packages(), result.id);
+    REQUIRE(copy != nullptr);
+    const EditorPackageInfo* copyInfo = service.Packages().Find(result.id);
+    REQUIRE(copyInfo != nullptr);
+    Package* copyPackage = Pointer<Package>(service.Packages().Registry(), copyInfo->package);
+    REQUIRE(copyPackage != nullptr);
+    auto copied = copyPackage->BulkBytes(copy->pixels);
+    REQUIRE(copied);
+    REQUIRE(copied.Value().Size() == sources.pixels.Size());
+    bool reversedSame = true;
+    for (usize index = 0; index < copied.Value().Size(); ++index) {
+        reversedSame = reversedSame &&
+                       copied.Value()[index] == sources.pixels[sources.pixels.Size() - 1 - index];
+    }
+
+    CHECK(reversedSame);
+    REQUIRE(service.Info("/Game/Dir/Hero", AssetInfoOptions{}, out));
+    TestAsset* hero = Representative(service.Packages(), FixedId(HeroId));
+    REQUIRE(hero != nullptr);
+    const EditorPackageInfo* heroInfo = service.Packages().Find(FixedId(HeroId));
+    REQUIRE(heroInfo != nullptr);
+    Package* heroPackage = Pointer<Package>(service.Packages().Registry(), heroInfo->package);
+    REQUIRE(heroPackage != nullptr);
+    auto original = heroPackage->BulkBytes(hero->pixels);
+    REQUIRE(original);
+    CHECK(SameBytes(original.Value(), sources.pixels.View()));
+}
+
 TEST(AssetDuplicate_ImportRecords) {
     const bool shapes[] = {true, false};
     for (bool owned : shapes) {

@@ -318,6 +318,27 @@ TEST(AssetPackage_SoftReferenceCheckRejectsValues) {
           failure.asset == FixedId(430));
 }
 
+// bulk 대체 표(LevelPackage 4.2절 — PackageBulkReplacement)는 복제 쓰기에만 쓴다: 복제가 아닌
+// 쓰기에 주면 옵션 오류 InvalidArgument다.
+TEST(AssetPackage_BulkReplacementNeedsDuplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ObjectRegistry& source = *env.source;
+    Chain chain;
+    REQUIRE(MakeChain(source, chain, 1, 432));
+    struct NoReplacement final : PackageBulkReplacement {
+        const BulkDataRef* Find(const BulkDataRef&) const noexcept override {
+            return nullptr;
+        }
+    } replacement;
+    PackageWriteOptions options = CookedOptions();
+    options.bulkReplacement = &replacement;
+    MemoryPackageSink sink(env.allocator);
+    CHECK(WritePackage(env.allocator, source, source.OwnerAccess(), chain.packages[0].Handle(),
+                       options, sink)
+              .Error() == ErrorCode::InvalidArgument);
+}
+
 // 실패 전파: 순환 묶음의 한 패키지가 import 타입 불일치면 묶음 전체가 실패하고 아무 객체도 공개되지
 // 않는다. 묶음 밖 의존이 실패한(로드되지 않은) 패키지를 참조하면 MissingDependency다.
 TEST(AssetPackage_FailurePropagatesThroughBatch) {

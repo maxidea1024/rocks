@@ -7,6 +7,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>
+#include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
@@ -2264,6 +2265,100 @@ private:
     const AssetTypeHookTable& hooks_;
 };
 
+// 복제 hook의 sink이자 복제 쓰기의 bulk 원본·대체 표다(Docs/Design/LevelPackage/
+// 04-CookDuplicateReferences.ko.md 4.2절). hook이 준 대체 byte는 메모리 원본에 두고, writer가 원본
+// ref 대신 대체 ref를 쓰며 그 byte를 여기서 읽는다(대체 ref와 같은 ref는 메모리, 나머지는 원본
+// 저장소). 원본 패키지 저장소는 바꾸지 않는다.
+class DuplicateBulk final : public AssetDuplicateSink,
+                            public PackageBulkSource,
+                            public PackageBulkReplacement {
+public:
+    DuplicateBulk(Allocator& allocator, PackageBulkSource* original) noexcept
+        : original_(original), memory_(allocator), pairs_(allocator) {
+    }
+
+    bool Replaced() const noexcept {
+        return !pairs_.IsEmpty();
+    }
+
+    Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override {
+        if (ref.IsEmpty()) {
+            return Result<Span<const uint8>>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const Pair& pair : pairs_) {
+            if (pair.replacement == ref) {
+                return memory_.ReadBulk(ref);
+            }
+        }
+
+        if (original_ == nullptr) {
+            return Result<Span<const uint8>>::Failure(ErrorCode::NotFound);
+        }
+
+        return original_->ReadBulk(ref);
+    }
+
+    Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override {
+        for (const Pair& pair : pairs_) {
+            if (pair.replacement == ref) {
+                return Result<PackageStoredBulk>::Failure(ErrorCode::NotFound);
+            }
+        }
+
+        return original_ == nullptr ? Result<PackageStoredBulk>::Failure(ErrorCode::NotFound)
+                                    : original_->ReadStoredBulk(ref);
+    }
+
+    PackageBulkPlacement Placement(const BulkDataRef& ref) const noexcept override {
+        return original_ == nullptr ? PackageBulkPlacement::Package : original_->Placement(ref);
+    }
+
+    Result<void> ReplaceBulk(const BulkDataRef& original, Array<uint8>&& raw) noexcept override {
+        if (original.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const Pair& pair : pairs_) {
+            if (pair.original == original) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (auto reserved = pairs_.TryReserve(pairs_.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        auto added = memory_.Add(rocks::Move(raw));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        (void)pairs_.TryPushBack(Pair{original, added.Value()});
+        return Result<void>::Success();
+    }
+
+    const BulkDataRef* Find(const BulkDataRef& original) const noexcept override {
+        for (const Pair& pair : pairs_) {
+            if (pair.original == original) {
+                return &pair.replacement;
+            }
+        }
+
+        return nullptr;
+    }
+
+private:
+    struct Pair {
+        BulkDataRef original;
+        BulkDataRef replacement;
+    };
+
+    PackageBulkSource* original_;
+    MemoryBulkSource memory_;
+    Array<Pair> pairs_;
+};
+
 // 원본 재구성 hook의 sink다(12.14절 A5j2 — 원소 bulk 읽기, 자기 패키지 bulk 더하기).
 class RebuildSink final : public AssetSourceRebuildSink {
 public:
@@ -2510,6 +2605,35 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     write.engineVersion = config_.writeEngineVersion.IsEmpty() ? build::CurrentEngineVersion()
                                                                : config_.writeEngineVersion;
     write.bulkSource = info.store;
+    // 복제 hook(LevelPackage 4.2절 — ID 수정이 아닌 복제만): 사본에만 다른 bulk byte를 받는다.
+    DuplicateBulk duplicateBulk(allocator, info.store);
+    if (duplicate != nullptr && !duplicate->closeSource && config_.hooks != nullptr) {
+        auto representative = registry_->FindChild(Access(), info.package, StringView());
+        if (!representative) {
+            discard();
+            return fail(AssetDiagnosticCode::None, representative.Error());
+        }
+
+        auto type = registry_->AcquireType(Access(), representative.Value());
+        if (!type) {
+            discard();
+            return fail(AssetDiagnosticCode::None, type.Error());
+        }
+
+        if (auto prepared =
+                config_.hooks->PrepareDuplicate(*registry_, Access(), representative.Value(),
+                                                type.Value().Id(), duplicate->id, duplicateBulk);
+            !prepared) {
+            discard();
+            return fail(AssetDiagnosticCode::None, prepared.Error());
+        }
+
+        if (duplicateBulk.Replaced()) {
+            write.bulkSource = &duplicateBulk;
+            write.bulkReplacement = &duplicateBulk;
+        }
+    }
+
     // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 표가 있을 때).
     Optional<WorldObjectSoftReferenceCheck> softCheck;
     if (config_.index != nullptr && config_.hooks != nullptr) {

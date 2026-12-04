@@ -30,6 +30,7 @@
 에셋 Duplicate(`EditorPackageSet::Duplicate` — AS 7.1절 17 A2e3b)는 원본 메모리 그래프를 두고 writer 복제 옵션으로 새 파일을 쓴다. writer는 본문 bulk 안을 모르므로, `LevelAsset`의 **복제 hook**이 본문을 새로 만든다(WE-D17, LP-D10).
 
 - **hook 표 확장**: `AssetTypeHookTable`에 복제 hook 칸을 더한다 — `Result<void> (*duplicate)(const AssetTypeHookContext&, AssetId newAsset, AssetDuplicateSink&)`. `AssetDuplicateSink`는 원본 bulk 읽기(`ReadBulk`)와 **복사본에 쓸 bulk 바꾸기**(`ReplaceBulk(ref, raw)` — 원본 패키지·메모리 객체는 바뀌지 않는다), 진단을 준다. Duplicate 서비스가 writer 복제 옵션으로 쓰기 직전에 부른다. hook이 없는 타입은 지금과 같다.
+- **LP7a 구현**(2026-12-04): hook 칸 `AssetTypeHooks::duplicate`(`AssetTypeHookTable::PrepareDuplicate` — base 사슬의 가장 가까운 hook), `AssetDuplicateSink`(`ReadBulk` 원본 bulk, `ReplaceBulk(original, raw)` — 같은 bulk 두 번은 InvalidArgument), writer 옵션 `PackageBulkReplacement`(원본 ref 자리에 대체 ref를 쓴다 — 복제 쓰기만, 아니면 InvalidArgument). `EditorPackageSet` 복제 쓰기(ID 수정 제외)가 hook을 부르고 대체 byte를 메모리 원본에 두어 writer에 넘긴다. `LevelAsset` hook 본체(LP7)는 LP7w `RemapEntities` 뒤다.
 - **`LevelAsset` hook**:
   1. 본문을 정책 없는 임시 Registry로 해석한다(Editor).
   2. Actor마다 `entityGuid`를, 프리팹 배치(`PrefabPlacement`)마다 `instanceGuid`를 `DeriveGuid(World::DuplicatedEntityDomain, newAsset, 옛 값)`로 바꾼다(`World::DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1"` — `LevelInstanceEntityDomain`과 같은 꼴). 펼친 프리팹 노드의 Entity ID는 `DeriveGuid(instanceGuid, 노드 주소)`라(WorldEditing 2.2절) 배치 Guid를 바꾸면 따라 바뀐다. 옛 값 → 새 값 대응표를 만든다.
