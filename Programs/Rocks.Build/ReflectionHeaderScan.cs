@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using Rocks.Tooling.Common;
 
@@ -44,8 +45,22 @@ public static class ReflectionHeaderScan
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    // 표지 낱말이다. 주석·리터럴·전처리 줄 지우기는 글자를 공백으로 바꿀 뿐 잇지 않으므로, 원문에 이 낱말이 하나도 없으면 표지도 없다 —
+    // 대부분의 헤더를 지우기 없이 거른다(no-op 빌드가 모든 헤더를 훑는다, Docs/Design/BuildReuse 9.2절).
+    private static readonly SearchValues<string> MarkupWords =
+        SearchValues.Create(["ROCKS_CLASS", "ROCKS_STRUCT", "ROCKS_ENUM", "ROCKS_INTERFACE", "ROCKS_CONSTANT"], StringComparison.Ordinal);
+
+    private const string ShaderParameterWord = "ROCKS_SHADER_PARAMETERS";
+
+    // 표지 낱말에서 공통 머리 ROCKS_ 뒤의 꼬리다(파일 byte에서 거를 때 쓴다 — 낱말은 ASCII다).
+
+    private static readonly string[] MarkupTails = ["CLASS", "STRUCT", "ENUM", "INTERFACE", "CONSTANT"];
+
+    private static readonly string[] ShaderParameterTails = ["SHADER_PARAMETERS"];
+
     /// <summary>text(헤더 원문)에 리플렉션 선언 표지가 있는가다. 주석·리터럴·전처리 지시문 줄은 보지 않는다.</summary>
-    public static bool HasMarkup(string text) => Markup.IsMatch(WithoutPreprocessorLines(CppSourceText.WithoutCommentsAndLiterals(text)));
+    public static bool HasMarkup(string text) =>
+        text.AsSpan().ContainsAny(MarkupWords) && Markup.IsMatch(WithoutPreprocessorLines(CppSourceText.WithoutCommentsAndLiterals(text)));
 
     // 줄 첫머리 셰이더 파라미터 구조체 표지다(Docs/Design/ShaderSystem 16.2절 SSD49 — 리플렉션 표지와 같은 어휘 판정).
     private static readonly Regex ShaderParameterMarkup = new(@"^[ \t]*ROCKS_SHADER_PARAMETERS[ \t]*\(",
@@ -53,6 +68,7 @@ public static class ReflectionHeaderScan
 
     /// <summary>text(헤더 원문)에 셰이더 파라미터 구조체 표지(ROCKS_SHADER_PARAMETERS)가 있는가다. 판정 규칙은 <see cref="HasMarkup"/>와 같다.</summary>
     public static bool HasShaderParameterMarkup(string text) =>
+        text.Contains(ShaderParameterWord, StringComparison.Ordinal) &&
         ShaderParameterMarkup.IsMatch(WithoutPreprocessorLines(CppSourceText.WithoutCommentsAndLiterals(text)));
 
     /// <summary>
@@ -60,14 +76,15 @@ public static class ReflectionHeaderScan
     /// </summary>
     public static IReadOnlyList<ReflectionHeader> DiscoverShaderParameters(string moduleDirectory, IReadOnlyList<string> publicIncludeDirectories,
         IReadOnlyList<string> privateIncludeDirectories) =>
-        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories, HasShaderParameterMarkup);
+        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories,
+            path => FileHasMarkup(path, ShaderParameterTails, HasShaderParameterMarkup));
 
     /// <summary>
     /// moduleDirectory(절대 경로) 안의 include 디렉터리에서 리플렉션 헤더를 찾는다. 반환 목록은 철자 순서다. 없는 디렉터리는 건너뛴다.
     /// </summary>
     public static IReadOnlyList<ReflectionHeader> Discover(string moduleDirectory, IReadOnlyList<string> publicIncludeDirectories,
         IReadOnlyList<string> privateIncludeDirectories) =>
-        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories, HasMarkup);
+        DiscoverMatching(moduleDirectory, publicIncludeDirectories, privateIncludeDirectories, path => FileHasMarkup(path, MarkupTails, HasMarkup));
 
     private static IReadOnlyList<ReflectionHeader> DiscoverMatching(string moduleDirectory, IReadOnlyList<string> publicIncludeDirectories,
         IReadOnlyList<string> privateIncludeDirectories, Func<string, bool> marked)
@@ -86,7 +103,7 @@ public static class ReflectionHeaderScan
 
                 foreach (string full in Headers(directory, []))
                 {
-                    if (!seen.Add(full) || !marked(File.ReadAllText(full)))
+                    if (!seen.Add(full) || !marked(full))
                     {
                         continue;
                     }
@@ -119,7 +136,61 @@ public static class ReflectionHeaderScan
             return [];
         }
 
-        return [.. Headers(root, skipped).Where(path => HasMarkup(File.ReadAllText(path))).Order(StringComparer.Ordinal)];
+        return [.. Headers(root, skipped).Where(path => FileHasMarkup(path, MarkupTails, HasMarkup)).Order(StringComparer.Ordinal)];
+    }
+
+    // path(헤더 파일)에 표지가 있는가다. 파일을 byte로 읽어 표지 낱말(ROCKS_ + tails의 하나)이 없으면 문자열로 바꾸지 않고 거짓이다 —
+    // 대부분의 헤더가 여기서 끝난다(no-op 빌드가 모든 헤더를 훑는다, Docs/Design/BuildReuse 9.2절). 낱말이 있으면
+    // File.ReadAllText와 같은 해석(UTF-8, BOM 감지)으로 원문을 만들어 text 판정(textMarked)을 부른다. UTF-16·UTF-32 BOM 파일은 byte로
+    // 거르지 않는다.
+    private static bool FileHasMarkup(string path, string[] tails, Func<string, bool> textMarked)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        ReadOnlySpan<byte> head = bytes;
+        bool wide = head.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) || head.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ||
+            head.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]);
+        if (!wide && !ContainsWord(bytes, tails))
+        {
+            return false;
+        }
+
+        using var reader = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return textMarked(reader.ReadToEnd());
+    }
+
+    // bytes에 ROCKS_ 뒤로 tails의 하나가 이어지는 자리가 있는가다.
+    private static bool ContainsWord(ReadOnlySpan<byte> bytes, string[] tails)
+    {
+        ReadOnlySpan<byte> prefix = "ROCKS_"u8;
+        for (int found = bytes.IndexOf(prefix); found >= 0;)
+        {
+            ReadOnlySpan<byte> after = bytes[(found + prefix.Length)..];
+            foreach (string tail in tails)
+            {
+                if (after.Length >= tail.Length && IsAscii(after[..tail.Length], tail))
+                {
+                    return true;
+                }
+            }
+
+            bytes = after;
+            found = bytes.IndexOf(prefix);
+        }
+
+        return false;
+    }
+
+    private static bool IsAscii(ReadOnlySpan<byte> bytes, string text)
+    {
+        for (int index = 0; index < text.Length; ++index)
+        {
+            if (bytes[index] != text[index])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // directory 아래의 .h 파일이다(절대 경로). skipped 디렉터리, SkippedFolders 이름의 폴더, 디렉터리 링크에는 들어가지 않는다.
@@ -161,19 +232,30 @@ public static class ReflectionHeaderScan
     // 텍스트에 쓴다(여러 줄 #define의 이어진 줄이 표지로 시작해도 표지가 아니다).
     private static string WithoutPreprocessorLines(string text)
     {
-        string[] lines = text.Split('\n');
+        char[] buffer = text.ToCharArray();
         bool continued = false;
-        for (int index = 0; index < lines.Length; ++index)
+        for (int start = 0; start <= text.Length;)
         {
-            string line = lines[index];
-            bool directive = continued || line.TrimStart(' ', '\t').StartsWith('#');
-            continued = directive && line.TrimEnd('\r', ' ', '\t').EndsWith('\\');
+            int newline = text.IndexOf('\n', start);
+            int end = newline < 0 ? text.Length : newline;
+            ReadOnlySpan<char> line = text.AsSpan(start, end - start);
+            ReadOnlySpan<char> leading = line.TrimStart(" \t");
+            bool directive = continued || (leading.Length != 0 && leading[0] == '#');
+            ReadOnlySpan<char> trailing = line.TrimEnd("\r \t");
+            continued = directive && trailing.Length != 0 && trailing[^1] == '\\';
             if (directive)
             {
-                lines[index] = new string(' ', line.Length);
+                buffer.AsSpan(start, end - start).Fill(' ');
             }
+
+            if (newline < 0)
+            {
+                break;
+            }
+
+            start = newline + 1;
         }
 
-        return string.Join('\n', lines);
+        return new string(buffer);
     }
 }

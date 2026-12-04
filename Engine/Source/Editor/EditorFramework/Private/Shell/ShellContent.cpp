@@ -29,12 +29,18 @@ Result<T> FindShellStyle(const ShellResources& resources, StringView key) noexce
     return Result<T>::Success(*found);
 }
 
-Result<SharedPtr<ui::Frame>> MakeFramedLabel(Allocator& allocator,
-                                             const PanelLabelFactory& makeLabel, StringView text,
-                                             const ui::Brush& brush, Vec4 padding) noexcept {
+// text 레이블을 만들어 여백 Frame에 담는다. labelOut을 주면 레이블을 돌려준다(self-test 표본 영역).
+Result<SharedPtr<ui::Frame>>
+MakeFramedLabel(Allocator& allocator, const PanelLabelFactory& makeLabel, StringView text,
+                const ui::Brush& brush, Vec4 padding,
+                SharedPtr<ui::TextLabel>* labelOut = nullptr) noexcept {
     auto label = makeLabel.Execute(text, ui::FontStyle{});
     if (!label) {
         return Result<SharedPtr<ui::Frame>>::Failure(label.Error());
+    }
+
+    if (labelOut != nullptr) {
+        *labelOut = label.Value();
     }
 
     auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
@@ -90,7 +96,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     auto status = MakeFramedLabel(allocator, makeLabel, resources.texts.Get(ShellText::StatusReady),
-                                  NoBrush(), statusPadding.Value());
+                                  NoBrush(), statusPadding.Value(), &content.statusText);
     if (!status) {
         return Result<ShellContent>::Failure(status.Error());
     }

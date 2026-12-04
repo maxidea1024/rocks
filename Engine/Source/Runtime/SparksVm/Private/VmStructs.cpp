@@ -143,12 +143,13 @@ VmFaultKind VmExecution::Structured(Opcode op, uint32 word, uint32 extra, const 
 
         put(a, allocation.buffer);
         if (typeIndex == NoBytecodeIndex && link_->host_ != nullptr) {
-            // schema 기본값은 host가 채운다(Scalar·Ref 구역 — Buf 필드는 null).
+            // schema 기본값은 host가 채운다(Scalar·Ref 구역, Buf 필드는 SetStructChild).
             VmHostCall call;
             call.execution_ = this;
             call.binding_ = host.id;
             call.scalars_ = Span<uint64>(target, groups[0]);
             call.refs_ = Span<uint64>(target + groups[0], groups[1]);
+            call.struct_ = allocation.buffer;
             const VmFaultKind fault = link_->host_->InitializeStruct(call);
             error = call.error_;
             return fault;

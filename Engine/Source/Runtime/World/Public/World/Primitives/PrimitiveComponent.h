@@ -731,6 +731,16 @@ public:
         returnMaterialOnMove_ = value;
     }
 
+    // MoveComponent sweep이 complex 충돌(메시 삼각형 등)로 쓸지다(UE bTraceComplexOnMove — 기본
+    // 거짓이면 단순 충돌로, PhysicsModule 7.1.32절). 질의 traceComplex로 넘긴다.
+    bool GetTraceComplexOnMove() const noexcept {
+        return traceComplexOnMove_;
+    }
+
+    void SetTraceComplexOnMove(bool value) noexcept {
+        traceComplexOnMove_ = value;
+    }
+
     // 이 컴포넌트를 delta만큼 옮기고 rotation으로 돌린다(UE MoveComponent —
     // Docs/Design/PhysicsModule 5.1절·7.1.10절). sweep이면 자기 body 형상으로 쓸고 가(채널·응답은
     // 자기 것, 자기 Actor와 이동 무시 목록은 뺀다) 막는 hit 앞(pullback)에 멈추고 hit를
@@ -1140,6 +1150,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "returnMaterialOnMove") bool returnMaterialOnMove_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "traceComplexOnMove") bool traceComplexOnMove_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).
     ROCKS_NATIVE() PhysicsBodyHandle bodyHandle_;
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).

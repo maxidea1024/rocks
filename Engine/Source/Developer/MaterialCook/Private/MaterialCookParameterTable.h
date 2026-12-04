@@ -53,7 +53,9 @@ public:
 
     // statics에서 루트·모은 그래프의 static 파라미터 노드(StaticSwitch → Bool, StaticComponentMask
     // → ComponentMask) 기본값과 다른 값만 남긴다(12.9절 MS6b 3항 — 그 parameterId 노드가 없거나
-    // 모든 노드 기본값과 같으면 뺀다, 순서는 그대로). 오류: AddOrigin과 같은 읽기 실패, 할당 실패.
+    // 모든 노드 기본값과 같으면 뺀다, 순서는 그대로). 모은 함수 인스턴스 override 표에
+    // (parameterId, 종류)가 있으면 늘 남긴다(MS6c 7항). 오류: AddOrigin과 같은 읽기 실패, 할당
+    // 실패.
     Result<void>
     KeepChangedStatics(const ParameterTableInputs& inputs,
                        Array<material::MaterialStaticParameterValue>& statics) noexcept;

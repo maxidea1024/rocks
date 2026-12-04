@@ -71,6 +71,7 @@ internal static class BuildInfoTests
                      ("/clang:-x", "/c", false, false), ("-fprofile=/c/x", "/c", false, true), ("a/c/b", "/c", false, false),
                      (@"c:\r\x", @"C:\R", true, true), ("C:/R/x", @"C:\R", true, true), (@"C:\Rx", @"C:\R", true, false),
                      (@"/IC:\R\inc", @"C:\R", true, true), ("-DX=C:/R", @"C:\R", true, true), ("D:/RC:/R", @"C:\R", true, false),
+                     (@"-IC:/R\x", @"C:\R", true, true),
                      (@"R:\x", @"R:\", true, true), ("/INCLUDE:__asan_seh_interceptor", @"R:\", true, false), ("-DX=r:/y", @"R:\", true, true)
                  })
         {

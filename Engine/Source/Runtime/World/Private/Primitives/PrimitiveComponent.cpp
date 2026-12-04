@@ -1097,7 +1097,9 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
             params.ignoreComponents = moveIgnoreComponents_.View();
             // 자기가 overlap 이벤트를 내지 않으면 겹침을 볼 일이 없다(:3351).
             params.ignoreTouches = !generateOverlapEvents_;
-            // UE InitSweepCollisionParams(PrimitiveComponent.cpp:3207 — bReturnMaterialOnMove).
+            // UE InitSweepCollisionParams(PrimitiveComponent.cpp:3206–3207 — bTraceComplexOnMove·
+            // bReturnMaterialOnMove).
+            params.traceComplex = traceComplexOnMove_;
             params.returnPhysicalMaterial = returnMaterialOnMove_;
             Array<HitResult> hits(moveIgnoreActors_.GetAllocator());
             auto traced = ComponentTraceAll(GetWorld(), Handle(), traceStart, traceEnd,

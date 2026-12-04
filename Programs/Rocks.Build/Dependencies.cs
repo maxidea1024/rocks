@@ -1,4 +1,7 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Unicode;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
@@ -21,8 +24,23 @@ internal static class DependencyRecord
 
     private const string Header = "rocks-dependency-record 1";
 
+    private static ReadOnlySpan<byte> HeaderBytes => "rocks-dependency-record 1"u8;
+
+    private static ReadOnlySpan<byte> Utf8ByteOrderMark => [0xEF, 0xBB, 0xBF];
+
     // SHA-256 소문자 hex의 글자 수다.
     private const int HashLength = 64;
+
+    // 경로 하나를 풀 char 버퍼의 처음 크기다(더 긴 경로를 만나면 키운다 — UTF-8 byte 수가 글자 수의 상한이다).
+    private const int PathBufferLength = 1024;
+
+    // 기록의 경로·해시 철자는 action마다 거의 같다(같은 헤더를 여러 action이 연다). 같은 철자는 한 문자열을 나눠 써서 기록 읽기가 항목마다
+    // 새 문자열을 만들지 않게 한다 — no-op 빌드가 모든 기록을 두 번 읽는다(Docs/Design/BuildReuse 9.2절). 철자 집합은
+    // 저장소 파일과 그 내용 해시로 한정된다.
+    private static readonly ConcurrentDictionary<string, string> Spellings = new(StringComparer.Ordinal);
+
+    private static readonly ConcurrentDictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> SpellingLookup =
+        Spellings.GetAlternateLookup<ReadOnlySpan<char>>();
 
     public static byte[] Encode(IEnumerable<DependencyEntry> entries)
     {
@@ -40,45 +58,99 @@ internal static class DependencyRecord
         return new UTF8Encoding(false).GetBytes(text.ToString());
     }
 
-    /// <summary>기록을 읽는다. 파일이 없거나 형식이 깨졌으면 null이다(호출자는 다시 실행한다).</summary>
+    /// <summary>기록을 읽는다. 파일이 없거나 형식이 깨졌으면(UTF-8이 아닌 것 포함) null이다(호출자는 다시 실행한다).</summary>
     public static IReadOnlyList<DependencyEntry>? Read(string path)
     {
-        string text;
+        byte[] bytes;
         try
         {
-            text = File.ReadAllText(path, new UTF8Encoding(false, true));
+            bytes = File.ReadAllBytes(path);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return null;
         }
 
-        string[] lines = text.Split('\n');
-        if (lines.Length < 2 || lines[0] != Header || lines[^1].Length != 0)
+        // byte에서 바로 읽는다 — 원문 전체를 문자열로 바꾸지 않고 경로만 버퍼에 풀어 공유 철자로 바꾼다(기록 전체가 수십 MB이고 no-op
+        // 빌드가 두 번 읽는다, Docs/Design/BuildReuse 9.2절). 줄마다 LF로 끝나야 한다(마지막 줄 포함). 첫 줄은 머리말이다.
+        ReadOnlySpan<byte> rest = bytes;
+        if (rest.StartsWith(Utf8ByteOrderMark))
+        {
+            rest = rest[Utf8ByteOrderMark.Length..];
+        }
+
+        if (!Utf8.IsValid(rest))
         {
             return null;
         }
 
-        var entries = new List<DependencyEntry>(lines.Length - 2);
-        for (int index = 1; index < lines.Length - 1; ++index)
+        int headerEnd = rest.IndexOf((byte)'\n');
+        if (headerEnd < 0 || !rest[..headerEnd].SequenceEqual(HeaderBytes))
         {
-            string line = lines[index];
-            if (line.Length <= HashLength + 1 || line[HashLength] != ' ' || !IsHash(line.AsSpan(0, HashLength)))
+            return null;
+        }
+
+        rest = rest[(headerEnd + 1)..];
+        var entries = new List<DependencyEntry>(rest.Count((byte)'\n'));
+        Span<char> hash = stackalloc char[HashLength];
+        char[] buffer = ArrayPool<char>.Shared.Rent(PathBufferLength);
+        try
+        {
+            while (!rest.IsEmpty)
             {
-                return null;
-            }
+                int newline = rest.IndexOf((byte)'\n');
+                if (newline < 0)
+                {
+                    return null;
+                }
 
-            entries.Add(new(line[(HashLength + 1)..], line[..HashLength]));
+                ReadOnlySpan<byte> line = rest[..newline];
+                if (line.Length <= HashLength + 1 || line[HashLength] != (byte)' ' || !IsHash(line[..HashLength]))
+                {
+                    return null;
+                }
+
+                for (int index = 0; index < HashLength; ++index)
+                {
+                    hash[index] = (char)line[index];
+                }
+
+                ReadOnlySpan<byte> spelling = line[(HashLength + 1)..];
+                if (buffer.Length < spelling.Length)
+                {
+                    ArrayPool<char>.Shared.Return(buffer);
+                    buffer = ArrayPool<char>.Shared.Rent(spelling.Length);
+                }
+
+                int length = Encoding.UTF8.GetChars(spelling, buffer);
+                entries.Add(new(Shared(buffer.AsSpan(0, length)), Shared(hash)));
+                rest = rest[(newline + 1)..];
+            }
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
         }
 
         return entries;
     }
 
-    private static bool IsHash(ReadOnlySpan<char> text)
+    private static string Shared(ReadOnlySpan<char> spelling)
     {
-        foreach (char value in text)
+        if (SpellingLookup.TryGetValue(spelling, out string? existing))
         {
-            if (!char.IsAsciiDigit(value) && value is not (>= 'a' and <= 'f'))
+            return existing;
+        }
+
+        string created = spelling.ToString();
+        return Spellings.GetOrAdd(created, created);
+    }
+
+    private static bool IsHash(ReadOnlySpan<byte> text)
+    {
+        foreach (byte value in text)
+        {
+            if (value is not ((>= (byte)'0' and <= (byte)'9') or (>= (byte)'a' and <= (byte)'f')))
             {
                 return false;
             }
