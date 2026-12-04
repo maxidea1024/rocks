@@ -36,20 +36,18 @@ Result<void> TextEntryPopup::Initialize(Args&& args) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto box =
         SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, platform_, false);
-    auto labelText = Text::Invariant(allocator_, args.label);
-    if (!label || !box || !labelText) {
+    Text labelText = Text::FromValue(args.label);
+    if (!label || !box) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = shaper_->Shape(*label.Value(), labelText.Value(), args.fontSize);
+    auto ready = shaper_->Shape(*label.Value(), labelText, args.fontSize);
     if (ready) {
         ready = box.Value()->Initialize(args.text, args.fontSize);
     }
 
     if (ready && !args.hint.IsEmpty()) {
-        auto hint = Text::Invariant(allocator_, args.hint);
-        ready = hint ? box.Value()->Editor().SetHintText(hint.Value())
-                     : Result<void>::Failure(hint.Error());
+        ready = box.Value()->Editor().SetHintText(Text::FromValue(args.hint));
     }
 
     if (ready) {
@@ -118,10 +116,7 @@ void TextEntryPopup::ShowError(StringView message) noexcept {
         error_.Clear();
     }
 
-    auto text = Text::Invariant(allocator_, error_.View());
-    if (text) {
-        (void)box_->SetError(text.Value());
-    }
+    (void)box_->SetError(Text::FromValue(error_.View()));
 }
 
 void TextEntryPopup::ApplyStyles(const UiHostServices& host) noexcept {

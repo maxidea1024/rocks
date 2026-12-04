@@ -402,7 +402,7 @@ inline bool Same(const ComboContext& context, const InstancedStruct<>& value,
 }
 
 // Text: seed % 3 — 비어 있음, Invariant, Localized.
-inline bool Put(ComboContext& context, Text& out, uint32 seed, ComboSlot) noexcept {
+inline bool Put(ComboContext&, Text& out, uint32 seed, ComboSlot) noexcept {
     String source(ScratchAllocator());
     if (!Label(source, "text", seed)) {
         return false;
@@ -411,10 +411,10 @@ inline bool Put(ComboContext& context, Text& out, uint32 seed, ComboSlot) noexce
     Result<Text> made = Result<Text>::Failure(ErrorCode::None);
     switch (seed % 3) {
     case 1:
-        made = Text::Invariant(context.allocator, source.View());
+        made = Result<Text>::Success(Text::FromValue(source.View()));
         break;
     case 2:
-        made = Text::Localized(context.allocator, GuidOf(seed + 0x30000), seed, source.View());
+        made = Text::Localized(GuidOf(seed + 0x30000), seed, source.View());
         break;
     default:
         out.Reset();

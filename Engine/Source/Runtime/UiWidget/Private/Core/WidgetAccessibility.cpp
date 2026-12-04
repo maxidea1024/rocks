@@ -71,15 +71,9 @@ const Text& Widget::GetAccessibleSummaryText() const noexcept {
 
 Result<void> Widget::SetAccessibleText(ObjectRegistry& objects, const Text& name,
                                        const Text& summary) noexcept {
-    auto n = name.DeepClone(objects.ObjectAllocator());
-    if (!n) {
-        return Result<void>::Failure(n.Error());
-    }
+    Text n = name.Clone();
 
-    auto s = summary.DeepClone(objects.ObjectAllocator());
-    if (!s) {
-        return Result<void>::Failure(s.Error());
-    }
+    Text s = summary.Clone();
 
     if (auto live = CachedElement()) {
         auto set = ApplyAccessibility(objects, *live, name, summary, AccessibleBehavior::Custom,
@@ -89,8 +83,8 @@ Result<void> Widget::SetAccessibleText(ObjectRegistry& objects, const Text& name
         }
     }
 
-    accessibleText_ = Move(n.Value());
-    accessibleSummaryText_ = Move(s.Value());
+    accessibleText_ = Move(n);
+    accessibleSummaryText_ = Move(s);
     accessibleBehavior_ = static_cast<uint8>(AccessibleBehavior::Custom);
     accessibleSummaryBehavior_ = accessibleBehavior_;
     return Result<void>::Success();

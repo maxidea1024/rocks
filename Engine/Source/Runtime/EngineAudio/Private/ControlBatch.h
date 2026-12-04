@@ -45,6 +45,8 @@ enum class ControlCommandType : uint8 {
     SetBusSend,
     // SoundGraph 재생 파라미터(3.57.6절 — handle·graphInput·graphValue·graphTrigger).
     SetGraphParameter,
+    // SoundGraph 재생 교체(3.57.10절 — handle·sound(새 그래프 원본)·seconds(교차 페이드)).
+    ReplaceGraph,
     // 출력 캡처 시작(3.49.4절 — capture)·중단.
     StartCapture,
     StopCapture,

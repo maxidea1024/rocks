@@ -401,13 +401,8 @@ Result<void> PathCursor::CaptureText(const String& text, const AssetId* asset, F
 Result<void> PathCursor::ReadTextValue(const Text& text) noexcept {
     FieldValue candidate(output_->GetAllocator());
     candidate.kind = ValueKind::Text;
-    // Read는 처음부터 고정을 쥐므로 이 할당의 콜백이 text를 바꾸면 Busy다.
-    auto copied = text.DeepClone(candidate.GetAllocator());
-    if (!copied) {
-        return Fail(copied.Error());
-    }
-
-    candidate.text = Move(copied.Value());
+    // Text는 노드를 공유한다(할당 없음 — Docs/Design/Localization 4.8절).
+    candidate.text = text.Clone();
     return PublishRead(candidate);
 }
 
@@ -416,20 +411,12 @@ Result<void> PathCursor::WriteTextValue(Text& text) noexcept {
         return pinned;
     }
 
-    auto replacement = input_->text.DeepClone(ValueAllocator());
-    if (!replacement) {
-        return Fail(replacement.Error());
-    }
+    Text replacement = input_->text.Clone();
 
     FieldValue captured(output_ ? output_->GetAllocator() : ValueAllocator());
     if (output_) {
         captured.kind = ValueKind::Text;
-        auto previous = text.DeepClone(captured.GetAllocator());
-        if (!previous) {
-            return Fail(previous.Error());
-        }
-
-        captured.text = Move(previous.Value());
+        captured.text = text.Clone();
     }
 
     if (auto alive = CheckOwner(); !alive) {
@@ -438,7 +425,7 @@ Result<void> PathCursor::WriteTextValue(Text& text) noexcept {
 
     // 게시: 노드 포인터 교환(할당·반환 없음)이다. 옛 노드는 고정을 푼 뒤 반환한다.
     Text old = Move(text);
-    text = Move(replacement.Value());
+    text = Move(replacement);
     pin_.Reset();
     old.Reset();
     if (output_) {

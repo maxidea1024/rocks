@@ -108,6 +108,14 @@ public:
     // 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
 
+    // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
+    // ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetMaxLightGridEntries(uint32 entries) noexcept {
+        if (entries != 0) {
+            maxLightGridEntries_ = entries;
+        }
+    }
+
     // 장면을 버린다(인스턴스를 지우고 메시 사용자 수를 내린다, 그 장면의 ViewHistory도 버린다).
     // 없으면 NotFound다.
     Result<void> RemoveScene(RenderSceneId id) noexcept;
@@ -224,6 +232,10 @@ private:
     uint32 maxInstanceIndices_;
     LightGridSettings lightGrid_;
     uint32 maxLightGridEntries_;
+    // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
+    bool lightGridRaiseLogged_ = false;
+    // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.
+    bool lightGridDropLogged_ = false;
     uint64 skippedBatches_ = 0;
     // view 결과는 프레임 사이에 다시 쓴다(가시 목록 용량 유지).
     Array<RenderViewResult> views_;

@@ -40,17 +40,21 @@ struct ParsedValue {
     uint64 textRevision = 0;
 };
 
-// 해석한 Text 값(ReadValueWire의 Text 칸)으로 allocator에 Text를 만든다(리플렉션 B9l — 단일 값
-// 필드·배열·정적 배열 원소·Map 값 공용). 형태·원문 규칙은 1단계가 이미 검사했으므로 실패는 할당
-// 오류뿐이다(2단계면 그래프 rollback).
-inline Result<Text> MakeParsedText(Allocator& allocator, const ParsedValue& parsed) noexcept {
+// 해석한 Text 값(ReadValueWire의 Text 칸)으로 Text를 만든다(리플렉션 B9l — 단일 값 필드·배열·정적
+// 배열 원소·Map 값 공용). 형태·원문 규칙은 1단계가 이미 검사했다. 노드는 문구 allocator에 있다
+// (Docs/Design/Localization 4.8절).
+inline Result<Text> MakeParsedText(const ParsedValue& parsed) noexcept {
     switch (parsed.textForm) {
     case TextWireForm::Empty:
         return Result<Text>::Success(Text());
-    case TextWireForm::Invariant:
-        return Text::Invariant(allocator, parsed.text);
+    case TextWireForm::Invariant: {
+        // 비어 있는 결과는 문구 allocator 실패다(시험 override 아래에서만 — 기본은 Fatal).
+        Text made = Text::FromValue(parsed.text);
+        return made.IsValid() ? Result<Text>::Success(Move(made))
+                              : Result<Text>::Failure(ErrorCode::OutOfMemory);
+    }
     case TextWireForm::Localized:
-        return Text::Localized(allocator, parsed.guid, parsed.textRevision, parsed.text);
+        return Text::Localized(parsed.guid, parsed.textRevision, parsed.text);
     }
 
     return Result<Text>::Failure(ErrorCode::CorruptData);
@@ -527,10 +531,10 @@ inline Result<void> ParseValuePayload(ArchiveReader& reader, FieldDecodeContext&
         return apply->string.TryAssign(parsed.text);
     }
 
-    // Text(리플렉션 B9l)는 apply의 allocator로 만든다(게시 쓰기가 대상 객체 allocator로 다시
-    // DeepClone한다).
+    // Text(리플렉션 B9l)는 문구 allocator에 만든다(게시 쓰기는 노드를 공유하는 Clone이다 —
+    // Docs/Design/Localization 4.8절).
     if (kind == ValueKind::Text) {
-        auto made = MakeParsedText(apply->GetAllocator(), parsed);
+        auto made = MakeParsedText(parsed);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }

@@ -82,6 +82,18 @@
 - **CPU 참조 여유**(리뷰 반영): GPU float와 CPU double의 경계 차이를 덮도록 참조 판정은 상대 여유 `ε = 2⁻¹⁶·max(|광원 위치|, 반경, |셀 중심| + |셀 반 크기|)`만큼 엄격하다 — 구 반경을 ε 줄이고, 원뿔은 `dot(D, N) > dot(e, |N|) − ε`면 밖이다. 그래서 GPU 목록 ⊇ CPU 참조가 성립한다.
 - **먼 평면 하한**: near가 커서 F ≤ N + 1이면 F = N + `LightGridFurthestLightMinimum`으로 둔다(UE는 같은 가정을 두지만 막지 않는다 — Z 분포 퇴화 방지).
 - **장치 상한**: 목록 용량과 셀 수 버퍼는 장치 `texelBufferElements` 안이어야 한다 — RendererGpu가 Open에서 렌더러에 장치 값을 넘긴다(c2).
+- **RS1c2 구현 세부.**
+  - **grid 버퍼 하나**(R32Uint): 앞 `2·셀 수`는 셀 머리 (시작, 개수 | 넘침 bit 31), 뒤는 index 목록이다. 머리와 목록을 합쳐 base pass 버퍼 view 이름 slot 넷(`MaxPipelineNamedSlots` — 장면 자원 둘 + 광원 데이터 + grid)에 맞춘다. 목록 용량 = `min(셀 수 × maxLightsPerCell, texelBufferElements − 2·셀 수)`. `3·셀 수`(셀당 최소 1)가 상한을 넘으면 pixel size를 두 배씩 올려 맞추고 렌더러마다 Warning 한 번이다.
+  - **셰이더 타입 넷**(`/Engine/Private/Lighting/LightGrid.rsf`): `LightGridCountCompute`(셀당 스레드, 그룹 64), `LightGridScanGroupCompute`·`LightGridScanAddCompute`(그룹 128 — GLES `computeGroupInvocations` 최소 128; 단계마다 그룹 안 배타 prefix와 그룹 합 → 위 단계에서 같은 일 → 위에서부터 그룹 합을 더함, 그룹이 하나가 될 때까지), `LightGridWriteCompute`(셀당 스레드 — 다시 판정해 시작 위치부터 쓴다. 시작 + 개수 > 용량이면 넘침 bit만 쓰고 목록은 쓰지 않는다 — 시작이 단조라 그 뒤 셀도 넘친다).
+  - **root 상수**: `LightGridConstants`(grid 크기·pixel, Z params·near, 투영 계수, local 수·용량·셀 수), `LightGridScanConstants`(원소 수·단계).
+  - **GPU 셀 bounds**는 축마다 투영 계수 넷으로 한다: x = ndc·(z·a + b) + (z·c + d), a = P23/P00, b = P33/P00, c = −P20/P00, d = −P30/P00(행 벡터 viewToClip — y는 P11·P21·P31). off-center·jitter(RS6)·직교 이동 항까지 CPU 참조의 clipToView와 float 오차 안에서 같다(투영에 x·y 섞임 항 P10·P01·P03·P13이 없다는 전제 — 리뷰 반영). 셀 중심이 원뿔 축 위면(`length² ≤ ε`) 겹친다고 본다(NaN 비교에 기대지 않는다).
+  - **머리 개수**는 쓰기 CS가 실제로 쓴 수다(개수 CS와 쓰기 CS의 판정이 컴파일 차이로 하나라도 어긋나도 목록 끝 쓰레기 index를 읽지 않는다 — 리뷰 반영). 시작은 개수 CS의 prefix 그대로라 어긋나면 셀 사이에 빈 칸이 남을 뿐이다(self-test는 시작 = 앞 셀 시작 + 머리 개수로 어긋남을 잡는다).
+  - **local 광원 수 상한**: 광원 데이터(×6)·판정 데이터(×2) typed buffer가 장치 상한 안이고 셀 × local 합이 2³² 미만이 되게 local 목록 뒤를 자른다(`ViewLightGrid::droppedLocal`, 렌더러마다 Warning 한 번 — UE NumIndexableLights 경고와 같은 성격).
+  - **RS1d 계약**: local 수 0이면 셰이딩은 grid를 읽지 않는다(빈 grid는 원소 둘). 셀 좌표는 pixel size 나눗셈(shift 아님)이다. base pass 버퍼 view 이름 slot은 넷을 다 쓴다(장면 자원 둘 + 광원 데이터 + grid) — RS3 그림자·RS7 반사 자원은 slot 상한 확장(`MaxPipelineNamedSlots`) 또는 자원 묶음과 함께 들인다.
+  - **넘침 진단**: 실행 중 Info는 버퍼 비동기 readback이 생길 때(RS-T5 후속 — 지금 장치 readback은 텍스처만)다. self-test는 grid를 readback해 넘침 bit를 센다.
+  - **광원 0개 view**: CS를 건너뛰고 grid는 1×1×1(머리 0, 0)로 올린다.
+  - **장치 상한**: `RendererLaneScenes::Record`가 장치 `texelBufferElements`를 렌더러에 넘긴다(그 전·시험은 `RendererDesc::maxLightGridEntries`, 최소 보장 65,536).
+  - **출력**: `RendererSceneOutput::lightData`·`lightGrid`(그래프 버퍼) — RS1d base pass가 묶고 self-test가 export해 읽는다.
 - **셀 bounds 계산**은 view 행렬로 한다: 깊이 z의 device z = `(0, 0, z, 1)·viewToClip`의 z/w, 모서리 = `(ndc.x, ndc.y, deviceZ, 1)·clipToView`의 xy/w(UE `ConvertToDeviceZ`·`ClipToView`와 같은 뜻 — 원근·직교 모두). 타일 ndc 크기 = `(2, −2)·pixelSize/renderSize`, 시작 (−1, 1).
 
 ### 24.5 DefaultLit 셰이딩(RS1d)

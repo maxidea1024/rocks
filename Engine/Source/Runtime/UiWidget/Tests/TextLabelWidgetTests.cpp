@@ -52,8 +52,8 @@ TEST(UiWidget_TextShaperFailurePreservesPublishedText) {
     auto widget = objects.ResolveForWrite<TextLabelWidget>(access, handle.Value().Handle());
     REQUIRE(widget);
     auto* label = widget.Value().Get().Value();
-    auto text = Text::Invariant(allocator, "A");
-    REQUIRE(text && label->SetText(text.Value()));
+    Text text = Text::FromValue("A");
+    REQUIRE(text.IsValid() && label->SetText(text));
     auto unconfigured = label->TakeElement(objects);
     CHECK(!unconfigured && unconfigured.Error() == ErrorCode::NotReady);
     auto shaper = SharedPtr<TestTextShaper>::TryMake(allocator);
@@ -71,9 +71,8 @@ TEST(UiWidget_TextShaperFailurePreservesPublishedText) {
     REQUIRE(label->SetFontSize(24));
     REQUIRE(native.Prepass(1));
     CHECK(native.GetDesiredSize().x == 24);
-    auto unsupported = Text::Invariant(allocator, "B");
-    REQUIRE(unsupported);
-    CHECK(!label->SetText(unsupported.Value()));
+    Text unsupported = Text::FromValue("B");
+    CHECK(!label->SetText(unsupported));
     CHECK(native.GetText() == "A");
     REQUIRE(label->SetEllipsis(true));
     REQUIRE(native.ArrangeIfNeeded(Geometry::Root({14, 28}, {})));

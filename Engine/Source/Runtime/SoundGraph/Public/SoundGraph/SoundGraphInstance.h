@@ -126,8 +126,34 @@ public:
     uint64 MaxBlockNanoseconds() const noexcept;
     bool BudgetStopped() const noexcept;
 
+    // 재생 교체(3.57.10절 — 제어 쪽): 새 인스턴스를 내놓는다. AudioRT가 다음 블록 경계에서 받아
+    // fadeFrames 동안 옛 인스턴스와 선형 교차 페이드하고(0이면 바로 바꾼다), 그 뒤 옛 인스턴스를
+    // 놓을 수 있게 표시한다(CollectRetired가 제어 쪽에서 놓는다 — AudioRT는 해제하지 않는다). 오류:
+    // null·출력 채널이 다름 InvalidArgument, 앞 교체가 끝나지 않음 Busy.
+    Result<void> OfferReplacement(UniquePtr<SoundGraphInstance> next, uint32 fadeFrames) noexcept;
+
+    // 교체가 끝난 옛 인스턴스를 놓는다(제어 쪽, 묶음마다). 없으면 아무것도 하지 않는다.
+    void CollectRetired() noexcept;
+
+    // 살아 있는 인스턴스 수다(교체 중이면 둘 — 진단 graphInstances).
+    uint32 LiveInstances() const noexcept;
+
 private:
+    // 교체 상태다(제어 쪽 Offered·Idle, AudioRT Fading·Retired — 원자).
+    static constexpr uint32 ReplaceIdle = 0;
+    static constexpr uint32 ReplaceOffered = 1;
+    static constexpr uint32 ReplaceFading = 2;
+    static constexpr uint32 ReplaceRetired = 3;
+
     UniquePtr<SoundGraphInstance> instance_;
+    UniquePtr<SoundGraphInstance> incoming_;
+    UniquePtr<SoundGraphInstance> previous_;
+    uint32 replaceState_ = ReplaceIdle;
+    uint32 fadeFrames_ = 0;
+    uint64 fadeDone_ = 0;
+    // 생성 때 정한 출력 채널·rate다(교체로 바뀌지 않는다 — 제어 쪽이 읽어도 경합이 없다).
+    uint32 channels_ = 0;
+    uint32 sampleRate_ = 0;
     uint64 budgetNanoseconds_ = 0;
     uint32 budgetBlocks_ = 0;
     uint32 overBudget_ = 0;

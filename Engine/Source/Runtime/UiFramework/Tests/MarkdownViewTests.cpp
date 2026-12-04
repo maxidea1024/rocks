@@ -50,8 +50,8 @@ struct MarkdownTestBench {
     }
 
     bool Set(StringView markdown) noexcept {
-        auto text = Text::Invariant(allocator, markdown);
-        return text && view->SetMarkdown(text.Value());
+        Text text = Text::FromValue(markdown);
+        return text.IsValid() && view->SetMarkdown(text);
     }
 
     bool Layout(float width, float scale = 1) noexcept {
@@ -331,20 +331,17 @@ TEST(UiFramework_MarkdownViewKeepsPreviousOnFailure) {
     const usize count = bench.view->BlockCount();
     StringBuilder<> huge(bench.allocator);
     REQUIRE(huge.TryAppendRepeated('a', MarkdownDocument::MaxMarkdownBytes + 1));
-    auto big = Text::Invariant(bench.allocator, huge.View(),
-                               {.maxSourceBytes = MarkdownDocument::MaxMarkdownBytes * 2});
-    REQUIRE(big);
+    Text big = Text::FromValue(huge.View());
     // Text 풀이 상한(1 MiB)이 먼저 막는다 — 오류 코드는 풀이 쪽이다.
-    CHECK(!bench.view->SetMarkdown(big.Value()));
+    CHECK(!bench.view->SetMarkdown(big));
     CHECK(bench.view->BlockCount() == count);
 
     // 할당이 어디서 실패해도 앞 블록이 남는다(실패 지점을 하나씩 옮긴다).
-    auto next = Text::Invariant(bench.allocator, "# New\n\n- a\n- b\n\n| x |\n|---|\n| 1 |\n");
-    REQUIRE(next);
+    Text next = Text::FromValue("# New\n\n- a\n- b\n\n| x |\n|---|\n| 1 |\n");
     bool replaced = false;
     for (uint64 attempt = 1; attempt <= MarkdownViewMaxFailAttempts && !replaced; ++attempt) {
         bench.failing.FailOnAttempt(attempt);
-        const auto set = bench.view->SetMarkdown(next.Value());
+        const auto set = bench.view->SetMarkdown(next);
         bench.failing.DisableFailure();
         replaced = static_cast<bool>(set);
         if (!replaced) {

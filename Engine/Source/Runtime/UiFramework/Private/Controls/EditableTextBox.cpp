@@ -184,12 +184,9 @@ Result<SharedPtr<TextLabel>> EditableTextBox::MakeLabel(const Text& text, ColorR
 }
 
 Result<SharedPtr<MenuAnchor>> EditableTextBox::MakeMarker() noexcept {
-    auto glyph = Text::Invariant(allocator_, ErrorMarkerGlyph);
-    if (!glyph) {
-        return Result<SharedPtr<MenuAnchor>>::Failure(glyph.Error());
-    }
+    Text glyph = Text::FromValue(ErrorMarkerGlyph);
 
-    auto label = MakeLabel(glyph.Value(), ColorRef::FromTheme(ThemeSlot::White), true);
+    auto label = MakeLabel(glyph, ColorRef::FromTheme(ThemeSlot::White), true);
     auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
     if (!label || !anchor) {
         return Result<SharedPtr<MenuAnchor>>::Failure(!label ? label.Error() : anchor.Error());
@@ -243,27 +240,24 @@ Result<SharedPtr<Element>> EditableTextBox::MakeErrorPopup() noexcept {
 }
 
 Result<void> EditableTextBox::SetError(const Text& message) noexcept {
-    auto copy = message.IsValid() ? message.DeepClone(allocator_) : Result<Text>::Success({});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = message.Clone();
 
     // 빈 원문의 불변 글자는 지우기와 같다.
     TextPersistentView view;
-    if (copy.Value().TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
+    if (copy.TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
         view.source.IsEmpty()) {
-        copy.Value() = {};
+        copy = {};
     }
 
-    const bool hasError = copy.Value().IsValid();
+    const bool hasError = copy.IsValid();
     // 외부 reporter가 있으면 그것에 알리고 내장 표지·팝업은 쓰지 않는다.
     if (reporter_) {
-        auto reported = reporter_->SetError(copy.Value());
+        auto reported = reporter_->SetError(copy);
         if (!reported) {
             return reported;
         }
 
-        errorText_ = Move(copy.Value());
+        errorText_ = Move(copy);
         return Result<void>::Success();
     }
 
@@ -297,7 +291,7 @@ Result<void> EditableTextBox::SetError(const Text& message) noexcept {
         marker_ = Move(marker);
     }
 
-    errorText_ = Move(copy.Value());
+    errorText_ = Move(copy);
     InvalidateLayout();
     SyncErrorPopup();
     return Result<void>::Success();
@@ -333,17 +327,13 @@ Result<void> EditableTextBox::SetErrorReporter(SharedPtr<ErrorReporter> reporter
     } else if (errorText_.IsValid()) {
         // 내장 팝업으로 돌아간다 — 지금 오류로 표지를 다시 만든다. 실패하면 앞 reporter와 오류를
         // 그대로 둔다(헤더 약속).
-        auto current = errorText_.DeepClone(allocator_);
-        if (!current) {
-            reporter_ = Move(previous);
-            return Result<void>::Failure(current.Error());
-        }
+        Text current = errorText_.Clone();
 
         errorText_ = {};
-        auto restored = SetError(current.Value());
+        auto restored = SetError(current);
         if (!restored) {
             reporter_ = Move(previous);
-            errorText_ = Move(current.Value());
+            errorText_ = Move(current);
             return restored;
         }
     }

@@ -162,32 +162,29 @@ Result<void> EditableTextWidget::SetCaption(const Text& value, bool error) noexc
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    auto copy = value.IsValid() ? value.DeepClone(text_.GetAllocator()) : Result<Text>::Success({});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = value.Clone();
 
     TextPersistentView view;
-    if (copy.Value().TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
+    if (copy.TryGetPersistentForm(view) && view.form == TextPersistentForm::Invariant &&
         view.source.IsEmpty()) {
-        copy.Value() = {};
+        copy = {};
     }
 
     if (error) {
         if (auto* box = LiveBox(*this)) {
-            auto ready = box->SetError(copy.Value());
+            auto ready = box->SetError(copy);
             if (!ready) {
                 return ready;
             }
         }
     } else if (auto* editor = LiveEditor(*this)) {
-        auto ready = editor->SetHintText(copy.Value());
+        auto ready = editor->SetHintText(copy);
         if (!ready) {
             return ready;
         }
     }
 
-    (error ? errorText_ : hintText_) = Move(copy.Value());
+    (error ? errorText_ : hintText_) = Move(copy);
     NotifyPropertyChanged(error ? "errorText" : "hintText");
     return Result<void>::Success();
 }

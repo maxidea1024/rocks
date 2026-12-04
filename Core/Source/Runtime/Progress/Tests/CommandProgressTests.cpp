@@ -75,14 +75,10 @@ struct Collected {
     }
 };
 
-Result<ProgressTaskHandle> BeginCommandTask(Allocator& allocator, const char* title) noexcept {
-    auto text = Text::Invariant(allocator, title);
-    if (!text) {
-        return Result<ProgressTaskHandle>::Failure(text.Error());
-    }
-
+Result<ProgressTaskHandle> BeginCommandTask(const char* title) noexcept {
+    Text text = Text::FromValue(title);
     ProgressTaskDesc desc;
-    desc.title = &text.Value();
+    desc.title = &text;
     desc.cancel = ProgressCancel::UserCancellable;
     return ProgressHub::Get().Begin(desc);
 }
@@ -156,7 +152,7 @@ TEST(Progress_CommandProgressWritesJsonlAndOwnsTheHub) {
     CHECK(progress.OwnsHub());
     CHECK(progress.Start(allocator, options, desc).Error() == ErrorCode::AlreadyExists);
     {
-        auto begun = BeginCommandTask(allocator, "Compiling things");
+        auto begun = BeginCommandTask("Compiling things");
         REQUIRE(begun);
         ProgressTaskHandle task = Move(begun.Value());
         auto counter = ProgressCounter::ForTask(task, 0);
@@ -182,7 +178,7 @@ TEST(Progress_CommandProgressUsesTheRunningHubAndParentControl) {
     SystemAllocator allocator;
     REQUIRE(ProgressHub::Get().Initialize(allocator, {}));
     {
-        auto begun = BeginCommandTask(allocator, "Child command");
+        auto begun = BeginCommandTask("Child command");
         REQUIRE(begun);
         ProgressTaskHandle task = Move(begun.Value());
         CancelInput input;

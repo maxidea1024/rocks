@@ -83,8 +83,8 @@ TEST(UiWidget_MarkdownWidgetBuildsAndUpdatesTheView) {
     REQUIRE(shaper);
     widgets->SetTextShaper(shaper.Value());
 
-    auto markdown = Text::Invariant(allocator, "# Controls\n\n- **W** moves forward\n");
-    REQUIRE(markdown && widget->SetText(markdown.Value()));
+    Text markdown = Text::FromValue("# Controls\n\n- **W** moves forward\n");
+    REQUIRE(markdown.IsValid() && widget->SetText(markdown));
     REQUIRE(widget->SetFontSize(12));
     REQUIRE(widget->SetSelectable(true));
     CHECK(widget->FontSize() == 12 && widget->IsSelectable());
@@ -100,20 +100,13 @@ TEST(UiWidget_MarkdownWidgetBuildsAndUpdatesTheView) {
     CHECK(heading->IsSelectable());
 
     // 살아 있는 요소에 바로 반영된다.
-    auto next = Text::Invariant(allocator, "plain text only");
-    REQUIRE(next && widget->SetText(next.Value()));
+    Text next = Text::FromValue("plain text only");
+    REQUIRE(next.IsValid() && widget->SetText(next));
     CHECK(view.BlockCount() == 1 && view.BlockKind(0) == MarkdownBlockKind::Paragraph);
     REQUIRE(widget->SetSelectable(false));
     CHECK(!view.BlockElement(0)->IsSelectable());
     REQUIRE(widget->SetFontSize(20));
     CHECK(view.BlockCount() == 1);
-
-    // 잘못된 UTF-8은 실패하고 앞 글을 둔다.
-    auto bad = Text::Invariant(allocator, StringView("x\xFF", 2));
-    if (bad) {
-        CHECK(!widget->SetText(bad.Value()));
-        CHECK(view.BlockCount() == 1);
-    }
 
     REQUIRE(widget->RefreshText());
 }

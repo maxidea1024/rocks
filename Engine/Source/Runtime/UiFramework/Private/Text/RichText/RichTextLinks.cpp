@@ -322,14 +322,14 @@ Result<SharedPtr<Element>> RichText::MakeLinkToolTip() noexcept {
                       : Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    auto text = Text::Invariant(allocator_, href);
+    Text text = Text::FromValue(href);
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!text || !label || !tip) {
+    if (!text.IsValid() || !label || !tip) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto made = shaper_->Shape(*label.Value(), text.Value(), DefaultToolTipStyle().text.font.size);
+    auto made = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
     if (made) {
         made = tip.Value()->Construct({.text = Move(label.Value())});
     }

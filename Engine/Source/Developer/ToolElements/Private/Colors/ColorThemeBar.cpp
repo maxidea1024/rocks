@@ -114,12 +114,9 @@ Result<SharedPtr<TextLabel>> ColorThemeBar::MakeLabel(StringView value, float fo
         return label;
     }
 
-    auto text = Text::Invariant(allocator_, value);
-    if (!text) {
-        return Result<SharedPtr<TextLabel>>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(value);
 
-    auto shaped = shaper_->Shape(*label.Value(), text.Value(), fontSize);
+    auto shaped = shaper_->Shape(*label.Value(), text, fontSize);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }

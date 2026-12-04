@@ -46,9 +46,7 @@ Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
     fontSize_ = args.fontSize;
     auto ready = box.Value()->Initialize(args.text, fontSize_);
     if (ready && !args.hint.IsEmpty()) {
-        auto hint = Text::Invariant(allocator_, args.hint);
-        ready = hint ? box.Value()->Editor().SetHintText(hint.Value())
-                     : Result<void>::Failure(hint.Error());
+        ready = box.Value()->Editor().SetHintText(Text::FromValue(args.hint));
     }
 
     if (ready) {
@@ -111,12 +109,9 @@ Result<void> InlineEditableText::SetText(StringView text) noexcept {
 }
 
 Result<void> InlineEditableText::ShapeLabel() noexcept {
-    auto text = Text::Invariant(allocator_, text_.View());
-    if (!text) {
-        return Result<void>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(text_.View());
 
-    auto shaped = shaper_->Shape(*label_, text.Value(), fontSize_);
+    auto shaped = shaper_->Shape(*label_, text, fontSize_);
     InvalidateLayout();
     return shaped;
 }
@@ -264,9 +259,7 @@ bool InlineEditableText::IsTextAllowed(StringView text, Text& error) const noexc
                     .TryAppendFormat("This text is too long. It uses {} characters of {} allowed.",
                                      length, maximumLength_)
                     .IsOk()) {
-                if (auto made = Text::Invariant(allocator_, message.View())) {
-                    error = Move(made.Value());
-                }
+                error = Text::FromValue(message.View());
             }
 
             return false;

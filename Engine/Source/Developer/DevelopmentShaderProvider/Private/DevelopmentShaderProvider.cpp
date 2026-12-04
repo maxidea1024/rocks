@@ -297,18 +297,13 @@ struct DevelopmentShaderProvider::State {
     // 대기 작업 종류와 진행 문구를 만든다(TryCreate). 오류는 그 오류다.
     Result<void> Initialize() noexcept {
         Allocator& progress = ProgressAllocator();
-        auto shaders = Text::Invariant(progress, ShadersDisplayName);
-        auto compiling = Text::Invariant(progress, CompilingShadersTitle);
-        auto recompiling = Text::Invariant(progress, RecompilingShadersTitle);
-        if (!shaders || !compiling || !recompiling) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        compilingTitle = Move(compiling.Value());
-        recompilingTitle = Move(recompiling.Value());
-        if (auto initialized =
-                pendingWork.Initialize(progress, ShadersPendingWorkName, shaders.Value(),
-                                       Span<const StringView>(ShadersRunBefore));
+        Text shaders = Text::FromValue(ShadersDisplayName);
+        Text compiling = Text::FromValue(CompilingShadersTitle);
+        Text recompiling = Text::FromValue(RecompilingShadersTitle);
+        compilingTitle = Move(compiling);
+        recompilingTitle = Move(recompiling);
+        if (auto initialized = pendingWork.Initialize(progress, ShadersPendingWorkName, shaders,
+                                                      Span<const StringView>(ShadersRunBefore));
             !initialized) {
             return initialized;
         }

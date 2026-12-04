@@ -93,6 +93,10 @@ struct AudioControlStats {
     double graphBlockMicroseconds = 0.0;
     double graphBlockMaxMicroseconds = 0.0;
     uint64 graphBudgetStops = 0;
+    // 재생 교체(3.57.10절): 적용한 수와 새 인스턴스를 만들지 못했거나 앞 교체가 끝나지 않아 버린
+    // 수(누계)다.
+    uint64 graphReplacements = 0;
+    uint64 graphReplaceFailures = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

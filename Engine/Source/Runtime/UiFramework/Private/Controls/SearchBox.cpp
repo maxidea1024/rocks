@@ -87,14 +87,14 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
         SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper_, platform_, false);
     auto glass = SharedPtr<Image>::TryMake(allocator_, allocator_);
     auto result = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto hint = Text::Invariant(allocator_, args.hint);
-    if (!box || !glass || !result || !hint) {
+    Text hint = Text::FromValue(args.hint);
+    if (!box || !glass || !result || !hint.IsValid()) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     auto ready = box.Value()->Initialize(args.text, fontSize_);
     if (ready) {
-        ready = box.Value()->Editor().SetHintText(hint.Value());
+        ready = box.Value()->Editor().SetHintText(hint);
     }
 
     if (ready) {
@@ -210,10 +210,9 @@ void SearchBox::SetSearchResult(Optional<SearchResultInfo> result) noexcept {
         // UE "{0} / {1}" 형식이다.
         auto formatted =
             text.TryAppendFormat("{} / {}", result.Value().current, result.Value().total);
-        auto shaped = formatted ? Text::Invariant(allocator_, text.View())
-                                : Result<Text>::Failure(formatted.Error());
-        auto applied = shaped ? shaper_->Shape(*resultLabel_, shaped.Value(), fontSize_)
-                              : Result<void>::Failure(shaped.Error());
+        auto applied = formatted
+                           ? shaper_->Shape(*resultLabel_, Text::FromValue(text.View()), fontSize_)
+                           : Result<void>::Failure(formatted.Error());
         if (!applied) {
             Log::Warning(LogSearchBox, "The search result text could not be shown: {Error}",
                          ErrorCodeName(applied.Error()));

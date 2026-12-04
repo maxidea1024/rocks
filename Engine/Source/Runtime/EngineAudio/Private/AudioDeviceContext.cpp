@@ -251,6 +251,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::SetGraphParameter:
             ApplySetGraphParameter(command);
             break;
+        case ControlCommandType::ReplaceGraph:
+            ApplyReplaceGraph(command, now);
+            break;
         case ControlCommandType::SetBusEffectChainOverride:
         case ControlCommandType::ClearBusEffectChainOverride:
             ApplyBusEffectChainOverride(command);
@@ -635,7 +638,8 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
             continue;
         }
 
-        ++stats.graphInstances;
+        entry.graphGenerator->CollectRetired();
+        stats.graphInstances += entry.graphGenerator->LiveInstances();
         stats.graphInstanceBytes += entry.graph->ArenaBytes();
         graphBlocks += entry.graphGenerator->RenderedBlocks();
         graphNanoseconds += entry.graphGenerator->BlockNanoseconds();
@@ -858,6 +862,7 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.voiceStartFrame = command.startFrame;
     record.graphSeed = command.hasGraphSeed ? command.graphSeed : graphSeedCounter_++;
     record.graphInstance = nullptr;
+    record.graphReplacement = SoundSourceRef{};
     record.cursor = static_cast<double>(command.startFrame);
     record.cursorMixFrame = now;
     record.cursorRunning = true;
@@ -1585,7 +1590,11 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
 
     // SoundGraph는 장치 mix rate·재생 seed·재생 id의 인스턴스를 만들고 그 인스턴스를 칸에
     // 둔다(파라미터 접점 — 3.57.18절). rate는 mix rate라 팩토리 rate와 비교하지 않는다.
-    if (soundgraph::SoundGraphGeneratorFactory* graph = playable.generator->AsSoundGraph()) {
+    // ReplaceGraph로 바꾼 재생은 새 그래프로 만든다(3.57.10절).
+    SoundGeneratorFactory* source = record.graphReplacement.IsValid()
+                                        ? record.graphReplacement.Get()->generator.Get()
+                                        : playable.generator.Get();
+    if (soundgraph::SoundGraphGeneratorFactory* graph = source->AsSoundGraph()) {
         soundgraph::SoundNodeEnvironment environment;
         environment.mixRate = mixer_.Config().sampleRate;
         environment.seed = record.graphSeed;
