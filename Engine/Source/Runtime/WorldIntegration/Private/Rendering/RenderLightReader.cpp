@@ -63,6 +63,12 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc) noex
     desc.specularScale = light.SpecularScale();
     desc.diffuseScale = light.DiffuseScale();
     desc.lightingChannels = ChannelBits(light.LightingChannels());
+    // 그림자(Renderer 26.2절 — 정적 그림자는 bake 단계라 동적만).
+    desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows();
+    desc.shadowBias = light.ShadowBias();
+    desc.shadowSlopeBias = light.ShadowSlopeBias();
+    desc.shadowResolutionScale = light.ShadowResolutionScale();
+    desc.shadowSharpen = light.ShadowSharpen();
 }
 
 // point·spot 공통(반경, falloff, source 크기)이다.
@@ -133,6 +139,13 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             read.light.softSourceRadius =
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceSoftAngle()));
             read.light.forwardShadingPriority = sun.ForwardShadingPriority();
+            read.light.dynamicShadowDistance = sun.DynamicShadowDistanceMovableLight();
+            read.light.dynamicShadowCascades =
+                sun.DynamicShadowCascades() > 0 ? static_cast<uint32>(sun.DynamicShadowCascades())
+                                                : 0u;
+            read.light.cascadeDistributionExponent = sun.CascadeDistributionExponent();
+            read.light.cascadeTransitionFraction = sun.CascadeTransitionFraction();
+            read.light.shadowCascadeBiasDistribution = sun.ShadowCascadeBiasDistribution();
         });
     return read;
 }

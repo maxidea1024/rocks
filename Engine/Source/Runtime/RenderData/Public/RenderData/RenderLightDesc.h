@@ -24,6 +24,18 @@ inline constexpr uint32 RenderLightChannelMask = 0x7;
 inline constexpr float RenderPointLightCosOuterCone = -2.0f;
 inline constexpr float RenderPointLightInvCosConeDifference = 1.0f;
 
+// 그림자 칸 기본값과 범위다(UE 광원 컴포넌트 기본·Clamp — 26.2절).
+inline constexpr float RenderLightDefaultShadowBias = 0.5f;
+inline constexpr float RenderLightMaxShadowBias = 10.0f;
+inline constexpr double RenderLightDefaultDynamicShadowDistance = 40000.0;
+inline constexpr uint32 RenderLightDefaultShadowCascades = 4;
+inline constexpr uint32 RenderLightMaxShadowCascades = 10;
+inline constexpr float RenderLightDefaultCascadeDistributionExponent = 3.0f;
+inline constexpr float RenderLightMinCascadeDistributionExponent = 0.1f;
+inline constexpr float RenderLightMaxCascadeDistributionExponent = 10.0f;
+inline constexpr float RenderLightDefaultCascadeTransitionFraction = 0.1f;
+inline constexpr float RenderLightMaxCascadeTransitionFraction = 0.3f;
+
 struct RenderLightDesc {
     RenderLightKind kind = RenderLightKind::Point;
     // world 위치(cm)다(directional은 쓰지 않는다).
@@ -51,6 +63,22 @@ struct RenderLightDesc {
     uint32 lightingChannels = 1;
     // directional forward shading 우선순위(UE ForwardShadingPriority — 높은 것이 앞)다.
     int32 forwardShadingPriority = 0;
+    // 동적 그림자를 만드는가(UE CastShadows && CastDynamicShadows — Renderer 26.2절)다. 컴포넌트를
+    // 읽는 쪽이 채운다 — 기본은 거짓(손으로 만든 desc는 그림자가 없다).
+    bool castShadows = false;
+    // 사용자 bias·slope bias(UE GetUserShadowBias·GetUserShadowSlopeBias — 0–10), 해상도 배율,
+    // 그림자 경계 선명도(UE ShadowSharpen 0–1)다.
+    float shadowBias = RenderLightDefaultShadowBias;
+    float shadowSlopeBias = RenderLightDefaultShadowBias;
+    float shadowResolutionScale = 1.0f;
+    float shadowSharpen = 0.0f;
+    // directional CSM(UE DynamicShadowDistanceMovableLight·DynamicShadowCascades·
+    // CascadeDistributionExponent·CascadeTransitionFraction·ShadowCascadeBiasDistribution)이다.
+    double dynamicShadowDistance = RenderLightDefaultDynamicShadowDistance;
+    uint32 dynamicShadowCascades = RenderLightDefaultShadowCascades;
+    float cascadeDistributionExponent = RenderLightDefaultCascadeDistributionExponent;
+    float cascadeTransitionFraction = RenderLightDefaultCascadeTransitionFraction;
+    float shadowCascadeBiasDistribution = 1.0f;
 };
 
 struct RenderLightAdd {

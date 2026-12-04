@@ -325,6 +325,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::shadowCascadeBiasDistribution_",
+      "id": "ca8bd885b09b443898581355cf63f771",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::shadowDistanceFadeoutFraction_",
       "id": "f9e87d8173bb4858ae66054d279ea08e",
       "aliases": [],
