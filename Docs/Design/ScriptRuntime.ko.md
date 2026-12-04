@@ -1,10 +1,12 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 29 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5a–e 구현(EI2f5e2·f5f·f6–f11·EI2g 남음 — f2는 EI5로)
+기준일: 2026-12-02 · 개정 31 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5a–e2 구현(EI2f5f·f6–f11·EI2g 남음 — f2는 EI5로)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 31(2026-12-04): EI2f5e2 구현(12절).
+- 개정 30(2026-12-04): EI2f5e2 struct 멤버 Optional 설계(12절).
 - 개정 29(2026-12-04): EI2f5e 구현(12절).
 - 개정 28(2026-12-04): EI2f5e Optional 설계(12절 — 리뷰 반영: VM `string` 값 non-null 불변식, 단일 값 FieldValue 모양, Emplace의 숨은 멤버 의미, struct 멤버 Optional은 f5e2로).
 - 개정 27(2026-12-04): EI2f5d 구현(12절 — FunctionReflection FD9 개정 6 `StructArgument`·`StructResult`).
@@ -322,3 +324,5 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - struct 멤버의 Optional은 f5e2로 나눈다(리뷰 반영 — f5c 변환 `FromScalars`·`ScalarsOf`의 Optional 분기와 `Optional<String>` 멤버의 null = 없음을 모양 대조·쓰기에 함께 넣어야 한다). 그때까지 배치에서 빠진다(StructField 묶기 Unsupported).
   - 시험 fixture `OptionalTarget`(Optional<int32>·Optional<float>·Optional<String>·Optional<Vec3>·Optional<ScriptInner> 필드, Optional<int32> 매개변수·반환 함수): 필드마다 unset·set 읽기 slot과 쓰기(unset·set·빈 문자열 있음), aggregate Optional 쓰기의 Emplace·Reset·숨은 멤버 의미·통지, 인자·반환 present, 표지 0·1 밖·0이 아닌 slot을 단 없음 Fault, 파괴 지연 0 값(없음), 묶기 거부(Optional<struct>·Optional<Vec3> 매개변수, `Result<int32?>`).
 - **EI2f5e 구현:** `ScriptHostOptional.cpp` — `GetOptionalField`·`SetOptionalField`(단일 값 내부는 `ReadOptionalArgument`·`WriteOptionalResult`의 present, aggregate 내부는 `PathIsOptionalSet` 뒤 멤버 경로·`CommitAggregate`의 Emplace·Reset), `WriteOptionalZero`, `StructFieldBuffer`(struct 필드 GETF 공용 — 일반 struct 필드도 쓴다). `CommitAggregate`에 Optional(없음이면 Reset·멤버를 쓰지 않음, 있음이면 unset일 때만 Emplace). Bind — Optional 필드 `>?<내부>`(내부가 Buf면 Buf 1, 아니면 Scalar 1 + 내부), Optional 매개변수·반환은 수·enum·문자열 내부만, `Result<T?>` 거부. 시험 fixture `OptionalTarget`(`ScriptOptionalFixture.h` — ClassDefaults 지문 golden에 줄), `ScriptOptionalTests.cpp`(int32?·string?(빈 글자 있음·null 없음)·vec3?·Inner? 읽기·쓰기·Emplace·Reset·통지 한 번씩, int32? 인자·반환, 파괴 지연 없음, 표지 0·1 밖·0이 아닌 slot을 단 없음 Fault와 필드 불변), ScriptMathTests의 `maybe`(Optional<Vec3>)는 이제 `?<v3>`로 묶인다. 한계: aggregate Optional 필드는 unset → unset 쓰기도 상자 교환·통지 한 번이다(aggregate 쓰기 — 비교 없이). 남은 것: EI2f5e2 struct 멤버 Optional, 리뷰 시험 항목(숨은 멤버가 있는 Optional<struct>로 set → set 옛 값·unset → set 기본값, Optional enum Hidden·Optional float 범위 밖·NaN, setter가 있는 aggregate Optional 필드의 Emplace·Reset·setter 한 번, VM `string` non-null 경로별 시험, 묶기 거부 시험 — Optional<Vec3>·Optional<struct> 매개변수·`Result<int32?>`) — f5f 시험 묶음과 함께.
+- **EI2f5e2 struct 멤버 Optional 설계:** 단일 값 내부(수·enum·문자열) Optional 멤버를 struct 배치에 넣는다 — Scalar 내부는 Scalar `1 + 1`(표지·값), 문자열 내부는 Buf 1(null이 없음). 배치 항목(`StructMember`)이 내부 형식(element)을 가진다. 그림(`BuildImage`)은 멤버 경로 읽기의 `present`로 표지·값(없음은 모든 slot 0)이나 문자열 자식(없음은 null)을 채우고, 쓰기(`WriteStructMembers`)는 VM 표지(0·1 밖·0이 아닌 slot을 단 없음은 TypeMismatch — 계약 위반)나 null 자식으로 `present`를 정해 멤버 경로에 쓴다. 모양 대조는 `Optional<String>` 자식의 null을 없음으로 받는다. 수학 미러·struct 내부 Optional 멤버는 계속 배치에서 뺀다(aggregate Optional 멤버 — 필요해지면). 시험: ScriptPoint에 `Optional<int32> limit`·`Optional<String> alias`(기본 unset)를 더해 NEWS 기본값(없음), 스크립트 쓰기·읽기, 필드 쓰기의 C++ 값.
+- **EI2f5e2 구현:** `ScriptHostStruct.cpp` — `FieldShape`·`OptionalMemberShape`(단일 값 내부 Optional 멤버 배치), `StructMember::element`, `BuildImage`(present → 표지·값 또는 문자열 자식, 없음은 0·null), `StructShapeMatches`(Optional<String> 자식 null은 없음), `WriteStructMembers`(표지 규칙 위반은 FieldId 로그와 TypeMismatch). StructField 묶기의 Optional 멤버 서술자 `>?<내부>`. 시험: ScriptPoint `limit`·`alias`(NEWS 기본 없음, 필드 쓰기·읽기·지우기 — C++ 값, 통지는 쓰기마다 한 번), StructTarget ClassDefaults 지문 갱신. 남은 시험(f5f 묶음과 함께): 표지 위반 Fault·FieldId 로그·필드 불변, Optional<String> 멤버의 `""` 있음, Optional float 범위 밖·enum Hidden, struct 인자·반환·파괴 지연의 Optional 멤버, 중첩 struct 안 Optional 멤버. f8(스크립트 필드 형식)에서 다시 볼 것: NeedsInit attach 뒤 `$init` 전에 엔진 C++가 스크립트 `string?` 필드를 읽는 구간(지금은 엔진 `String`이 Optional이 아니라 문제없다).

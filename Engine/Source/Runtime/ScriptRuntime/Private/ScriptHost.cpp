@@ -655,7 +655,13 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                             script_math::FindMathMirror(member->value.type) == nullptr;
         const char* letter = nested ? "st" : LetterOf(member->value);
         StringBuilder<DescriptorBytes> expected(*allocator_);
-        expected.Append(">").Append(letter == nullptr ? "" : letter);
+        if (member->value.kind == ValueKind::Optional) {
+            // Optional 멤버는 `?<내부>`(12절 EI2f5e2).
+            expected.Append(">?<").Append(LetterOf(member->element)).Append(">");
+        } else {
+            expected.Append(">").Append(letter == nullptr ? "" : letter);
+        }
+
         if (expected.HasFailed()) {
             return Out::Failure(expected.Status().Error());
         }

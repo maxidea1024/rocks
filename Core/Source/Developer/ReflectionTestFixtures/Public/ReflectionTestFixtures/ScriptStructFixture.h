@@ -2,6 +2,7 @@
 
 #include <Core/Error.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -44,6 +45,9 @@ struct ScriptPoint {
     ROCKS_PROPERTY() WeakObjectRef<Object> owner;
     ROCKS_PROPERTY() ScriptInner inner;
     ROCKS_PROPERTY() Name note;
+    // 단일 값 내부 Optional 멤버다(12절 EI2f5e2 — 기본 unset).
+    ROCKS_PROPERTY() Optional<int32> limit;
+    ROCKS_PROPERTY() Optional<String> alias;
 };
 
 // ScriptPoint 필드와 struct 매개변수·반환 함수(12절 EI2f5d)를 가진 클래스다.
