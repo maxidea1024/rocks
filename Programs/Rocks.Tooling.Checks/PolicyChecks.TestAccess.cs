@@ -9,6 +9,18 @@ public static partial class PolicyChecks
     private static readonly Regex TestAccessInclude = Pattern(
         "(?m:^)[ \\t]*#\\s*(?:include|include_next|import)\\s*[<\"][^>\"\\n]*TestAccess\\.h[>\"]");
 
+    // 시험만 include하는 공개 헤더다(모듈 경계를 넘어 여러 모듈의 Tests/가 쓰므로 Private/ 접근점으로 둘 수 없다). 값은 그
+    // 헤더를 구현하는 모듈 소스다(구현은 include해야 한다).
+    private static readonly (string Header, string Implementation, Regex Include)[] TestOnlyPublicHeaders =
+    [
+        // 문구 allocator 바꾸기(Docs/Design/Localization 4.8절) — 제품 코드가 쓰면 실패 주입 모드가 출하된다.
+        TestOnlyHeader("Localization/TextAllocatorOverride.h", "Core/Source/Runtime/Localization/Private/TextAllocator.cpp"),
+    ];
+
+    private static (string, string, Regex) TestOnlyHeader(string header, string implementation) =>
+        (header, implementation,
+         Pattern("(?m:^)[ \\t]*#\\s*(?:include|include_next|import)\\s*[<\"]" + Regex.Escape(header) + "[>\"]"));
+
     // 시험 실행 파일 규칙(FoundationTests.Build.cs)이 자기 소스에만 정의하는 매크로다.
     private static readonly Regex TestingMacro = Pattern("\\bROCKS_TESTING\\b");
 
@@ -46,11 +58,13 @@ public static partial class PolicyChecks
     /// 같이 쓰므로(모듈을 시험용으로 따로 컴파일하지 않는다) 모듈 안에 둔 hook은 그대로 출하된다. 그래서 바꿔 둘 수 있는 전역 hook을
     /// 두지 않는다. 고정 입력(salt·nonce·CPU 기능)은 값을 인자로 받는 내부 함수(모듈 구현과 시험이 함께 include하는 일반 Private
     /// 내부 헤더)로, 공개 계약이 막은 상태 이동(순번 이어 가기 등)은 모듈 Private/의 header-only friend 접근점 <c>*TestAccess.h</c>로
-    /// 시험한다. 규칙 id는 넷이다.
+    /// 시험한다. 규칙 id는 다섯이다.
     /// <list type="bullet">
     /// <item>test-access-include: 시험 소스(<see cref="IsTestSource"/>: 모듈 Tests/·Programs/FoundationTests/) 밖의 소스가
     /// <c>*TestAccess.h</c>를 include한다(접근점끼리는 예외). 모듈 Private/Tests/는 모듈에 컴파일되므로 시험 소스가 아니다.</item>
     /// <item>test-access-location: <c>*TestAccess.h</c>가 모듈 Private/ 밖(Public/ 등 공개 include 경로)에 있다.</item>
+    /// <item>test-only-header: 시험 소스 밖의 소스가 시험 전용 공개 헤더(<see cref="TestOnlyPublicHeaders"/>, 예:
+    /// <c>&lt;Localization/TextAllocatorOverride.h&gt;</c>)를 include한다(그 헤더를 구현하는 모듈 소스는 예외).</item>
     /// <item>testing-macro: <c>ROCKS_TESTING</c>을 시험 소스·TestSupport 밖에서 쓴다. 모듈 .cpp에서는 늘 정의되지 않아 그 매크로로
     /// 감싼 hook은 시험에서도 꺼지고 반대 분기는 출하된다. 모듈 헤더에서는 시험 번역 단위만 정의되어 클래스 배치·inline 정의가
     /// 번역 단위마다 달라진다(ODR 위반).</item>
@@ -86,6 +100,28 @@ public static partial class PolicyChecks
                     {
                         failures.Add(new(relative, LineAt(code, hash), "test-access-include",
                             "*TestAccess.h is a test-only access point; include it only from test sources (module Tests/)"));
+                    }
+                }
+            }
+
+            if (!testSource)
+            {
+                string uncommented = WithoutComments(text);
+                foreach ((string header, string implementation, Regex include) in TestOnlyPublicHeaders)
+                {
+                    if (relative == implementation)
+                    {
+                        continue;
+                    }
+
+                    foreach (Match match in include.Matches(uncommented))
+                    {
+                        int hash = match.Index + match.Value.IndexOf('#');
+                        if (code[hash] == '#')
+                        {
+                            failures.Add(new(relative, LineAt(code, hash), "test-only-header",
+                                $"<{header}> is a test-only header; include it only from test sources (module Tests/)"));
+                        }
                     }
                 }
             }

@@ -499,9 +499,8 @@ TEST(PendingWork_FinishAllCallsEverySourceAndReportsProgress) {
     FakeSource shaders(journal, "Shaders", Span<const StringView>(afterTextures), 3);
     FakeSource textures(journal, "Textures", {}, 4);
     FakeSource idle(journal, "Idle", {}, 0);
-    auto title = Text::Invariant(allocator, "Compiling shaders");
-    REQUIRE(title);
-    shaders.displayName_ = Move(title.Value());
+    Text title = Text::FromValue("Compiling shaders");
+    shaders.displayName_ = Move(title);
     shaders.onFinishAll = &ReportAndObserve;
     idle.onFinishAll = &ObserveProgress;
     textures.onFinishAll = &ObserveProgress;

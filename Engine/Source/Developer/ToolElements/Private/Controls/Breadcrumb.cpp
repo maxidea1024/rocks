@@ -48,12 +48,12 @@ Breadcrumb::~Breadcrumb() noexcept {
 
 Result<SharedPtr<TextLabel>> Breadcrumb::MakeLabel(StringView value, float fontSize) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto text = Text::Invariant(allocator_, value);
-    if (!label || !text) {
+    Text text = Text::FromValue(value);
+    if (!label || !text.IsValid()) {
         return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text.Value(), fontSize);
+    auto shaped = shaper_->Shape(*label.Value(), text, fontSize);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }

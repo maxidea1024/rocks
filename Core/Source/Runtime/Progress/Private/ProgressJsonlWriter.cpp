@@ -93,7 +93,7 @@ struct JsonlLine {
     // 문구 칸 셋(원문·지역화 id·판)이다. 원문은 MaxProgressJsonlTextBytes까지 자른다.
     void TextFields(Allocator& allocator, String& scratch, StringView key, StringView idKey,
                     StringView revisionKey, const Text& text) noexcept {
-        if (!detail::ProgressSourceInto(allocator, text, scratch)) {
+        if (!detail::ProgressSourceInto(text, scratch)) {
             scratch.Clear();
         }
 
@@ -235,7 +235,7 @@ void ProgressJsonlWriter::WriteProgress(const ProgressTaskView& view, Known& kno
     const Text& message = view.DisplayMessage();
     const Text none;
     const Text& shown = &message != &view.title ? message : none;
-    if (!detail::ProgressSourceInto(allocator_, shown, text_)) {
+    if (!detail::ProgressSourceInto(shown, text_)) {
         text_.Clear();
     }
 

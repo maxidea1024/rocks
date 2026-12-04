@@ -50,19 +50,16 @@ const Text& MarkdownWidget::GetText() const noexcept {
 }
 
 Result<void> MarkdownWidget::SetText(const Text& markdown) noexcept {
-    auto copy = markdown.IsValid() ? markdown.DeepClone(allocator_) : Result<Text>::Success(Text{});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = markdown.Clone();
 
     if (auto live = CachedElement()) {
-        auto shown = StaticElementCast<MarkdownView>(*live).SetMarkdown(copy.Value());
+        auto shown = StaticElementCast<MarkdownView>(*live).SetMarkdown(copy);
         if (!shown) {
             return shown;
         }
     }
 
-    text_ = Move(copy.Value());
+    text_ = Move(copy);
     return Result<void>::Success();
 }
 

@@ -202,9 +202,8 @@ TEST(StructRecord_RoundTripMemberKinds) {
 
     // Text(Invariant).
     TextFieldCaption caption;
-    auto label = Text::Invariant(values, "Caption");
-    REQUIRE(label);
-    caption.label = Move(label.Value());
+    Text label = Text::FromValue("Caption");
+    caption.label = Move(label);
     caption.order = 2;
     auto captionBytes = env.Save(caption);
     REQUIRE(captionBytes);

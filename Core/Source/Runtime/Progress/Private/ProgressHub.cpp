@@ -138,8 +138,8 @@ ProgressSelfStep ReadSelfProgress(const ProgressTaskRecord& record) noexcept {
     }
 }
 
-Result<ResolvedText> ProgressSourceText(Allocator& allocator, const Text& text) noexcept {
-    return ResolveText(allocator, text, CatalogSnapshot());
+Result<ResolvedText> ProgressSourceText(const Text& text) noexcept {
+    return ResolveText(text, CatalogSnapshot());
 }
 
 } // namespace detail
@@ -224,12 +224,7 @@ ProgressEvent& HubPushEvent(ProgressHubState& hub, ProgressEventKind kind,
     event.kind = kind;
     event.id = record.id;
     event.parent = record.parentId;
-    event.title = Text();
-    if (record.title.IsValid()) {
-        if (auto title = record.title.Clone()) {
-            event.title = Move(title.Value());
-        }
-    }
+    event.title = record.title.Clone();
 
     event.presentation = record.presentation;
     event.cancel = record.cancel;
@@ -331,12 +326,7 @@ Result<void> HubCloneInto(Text& target, const Text& source) noexcept {
         return Result<void>::Success();
     }
 
-    auto clone = source.Clone();
-    if (!clone) {
-        return Result<void>::Failure(clone.Error());
-    }
-
-    target = Move(clone.Value());
+    target = source.Clone();
     return Result<void>::Success();
 }
 
@@ -516,10 +506,10 @@ Result<void> HubSnapshotLocked(ProgressHubState& hub, ProgressSnapshot& out,
     return Result<void>::Success();
 }
 
-void HubWarnAbandoned(ProgressTaskId id, const Text& title, Allocator& allocator) noexcept {
+void HubWarnAbandoned(ProgressTaskId id, const Text& title) noexcept {
     (void)ProgressHubGlobal.warningCounts[static_cast<uint32>(detail::ProgressWarning::Abandoned)]
         .FetchAdd<platform::MemoryOrder::Relaxed>(1u);
-    auto source = detail::ProgressSourceText(allocator, title);
+    auto source = detail::ProgressSourceText(title);
     const StringView name = source ? source.Value().value.View() : StringView("?");
     Log::Warning(detail::LogProgress,
                  "Progress task {Id} '{Title}' was destroyed without Finish; it ends as Abandoned",
@@ -645,7 +635,7 @@ Result<ProgressTaskHandle> ProgressHub::Begin(const ProgressTaskDesc& desc) noex
 
     Allocator& allocator = *hub.allocator;
     {
-        auto source = detail::ProgressSourceText(allocator, *desc.title);
+        auto source = detail::ProgressSourceText(*desc.title);
         if (!source) {
             return Result<ProgressTaskHandle>::Failure(source.Error());
         }
@@ -669,10 +659,7 @@ Result<ProgressTaskHandle> ProgressHub::Begin(const ProgressTaskDesc& desc) noex
         return Result<ProgressTaskHandle>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    auto title = desc.title->Clone();
-    if (!title) {
-        return Result<ProgressTaskHandle>::Failure(title.Error());
-    }
+    Text title = desc.title->Clone();
 
     // 취소(7.4절): 하위 작업은 부모 token, 최상위 작업은 외부 token을 바탕으로 한다.
     const CancelToken base = parent != nullptr ? parent->token : desc.externalCancel;
@@ -696,7 +683,7 @@ Result<ProgressTaskHandle> ProgressHub::Begin(const ProgressTaskDesc& desc) noex
     record->id = hub.nextTaskId.FetchAdd<platform::MemoryOrder::Relaxed>(1);
     record->parentId = parent != nullptr ? parent->id : NoProgressTask;
     record->epoch = hub.epoch.Load<platform::MemoryOrder::Relaxed>();
-    record->title = Move(title.Value());
+    record->title = Move(title);
     record->presentation = desc.presentation;
     record->cancel = desc.cancel;
     record->weightInParent = desc.weightInParent;
@@ -826,7 +813,6 @@ ProgressHubStats ProgressHub::Stats() const noexcept {
     stats.invalidWorkWarnings = count(detail::ProgressWarning::InvalidWork);
     stats.stepOverflowWarnings = count(detail::ProgressWarning::StepOverflow);
     stats.scopeDepthWarnings = count(detail::ProgressWarning::ScopeDepth);
-    stats.messageCloneWarnings = count(detail::ProgressWarning::MessageClone);
     stats.abandonedTasks = count(detail::ProgressWarning::Abandoned);
     stats.shutdownAbandoned = count(detail::ProgressWarning::ShutdownAbandoned);
     return stats;
@@ -884,7 +870,7 @@ void ProgressTaskHandle::Release() noexcept {
         }
 
         if (abandoned) {
-            HubWarnAbandoned(record->id, record->title, *record->allocator);
+            HubWarnAbandoned(record->id, record->title);
         }
     }
 

@@ -351,20 +351,21 @@ Result<bool> ParseScalarCore(TextCodecContext& context, const TextScalarType& ty
             return Result<bool>::Success(true);
         }
 
-        auto made = Text::Invariant(out.GetAllocator(), text);
-        if (!made) {
-            if (made.Error() == ErrorCode::InvalidArgument) {
-                return Fail(failure, TextDiagnosticCode::InvalidValue, "not valid UTF-8");
-            }
-
-            if (made.Error() == ErrorCode::CapacityExceeded) {
-                return Fail(failure, TextDiagnosticCode::InvalidValue, "text source is too long");
-            }
-
-            return Result<bool>::Failure(made.Error());
+        // 입력 byte라 검사한다(FromValue는 잘못된 UTF-8·한도 초과가 계약 위반이다).
+        if (!text.ValidateUtf8()) {
+            return Fail(failure, TextDiagnosticCode::InvalidValue, "not valid UTF-8");
         }
 
-        out.text = Move(made.Value());
+        if (text.ByteCount() > TextCreateLimits{}.maxSourceBytes) {
+            return Fail(failure, TextDiagnosticCode::InvalidValue, "text source is too long");
+        }
+
+        out.text = Text::FromValue(text);
+        // 비어 있는 결과는 문구 allocator 실패다(시험 override 아래에서만 — 기본은 Fatal).
+        if (!out.text.IsValid()) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
         return Result<bool>::Success(true);
     }
     case ValueKind::ObjectReference:

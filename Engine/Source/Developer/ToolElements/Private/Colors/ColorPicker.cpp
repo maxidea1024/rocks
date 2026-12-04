@@ -101,12 +101,9 @@ Result<SharedPtr<TextLabel>> ColorPicker::MakeLabel(StringView value) noexcept {
         return label;
     }
 
-    auto text = Text::Invariant(allocator_, value);
-    if (!text) {
-        return Result<SharedPtr<TextLabel>>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(value);
 
-    auto shaped = shaper_->Shape(*label.Value(), text.Value(), fontSize_);
+    auto shaped = shaper_->Shape(*label.Value(), text, fontSize_);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }
@@ -592,14 +589,14 @@ Result<SharedPtr<Button>> ColorPicker::MakePreviewAddButton(bool old) noexcept {
         ready = button.Value()->SetToolTipFactory(
             Element::ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
                 auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-                auto text = Text::Invariant(allocator_, PreviewAddToolTipText);
+                Text text = Text::FromValue(PreviewAddToolTipText);
                 auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-                if (!label || !text || !tip) {
+                if (!label || !text.IsValid() || !tip) {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
                 }
 
-                auto shaped = shaper_->Shape(*label.Value(), text.Value(),
-                                             DefaultToolTipStyle().text.font.size);
+                auto shaped =
+                    shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
                 if (shaped) {
                     shaped = tip.Value()->Construct({.text = label.Value()});
                 }
@@ -1118,9 +1115,9 @@ void ColorPicker::HandleHexCommitted(StringView text) noexcept {
     WriteHexText(shown);
     // 지금 표시값과 같으면 아무것도 하지 않는다(초점 잃음만으로 HDR이 잘리지 않게 — 25.6절).
     if (text == StringView(shown)) {
-        auto cleared = Text::Invariant(allocator_, {});
-        if (cleared) {
-            (void)hexBox_->SetError(cleared.Value());
+        Text cleared = Text::FromValue({});
+        if (cleared.IsValid()) {
+            (void)hexBox_->SetError(cleared);
         }
 
         return;
@@ -1128,17 +1125,17 @@ void ColorPicker::HandleHexCommitted(StringView text) noexcept {
 
     Color parsed;
     if (!Color::TryParseHex(text, parsed)) {
-        auto message = Text::Invariant(allocator_, HexErrorText);
-        if (message) {
-            (void)hexBox_->SetError(message.Value());
+        Text message = Text::FromValue(HexErrorText);
+        if (message.IsValid()) {
+            (void)hexBox_->SetError(message);
         }
 
         return;
     }
 
-    auto cleared = Text::Invariant(allocator_, {});
-    if (cleared) {
-        (void)hexBox_->SetError(cleared.Value());
+    Text cleared = Text::FromValue({});
+    if (cleared.IsValid()) {
+        (void)hexBox_->SetError(cleared);
     }
 
     LinearColor rgb = settings_.hexMode == ColorPickerHexMode::Srgb ? LinearColor::FromSRGB(parsed)
@@ -1291,9 +1288,9 @@ void ColorPicker::RefreshControls() noexcept {
             appendNumber(whole, 1);
             append(".");
             appendNumber(fraction, 2);
-            auto text = Text::Invariant(allocator_, StringView(line, length));
-            if (text) {
-                (void)shaper_->Shape(*hdrLabel_, text.Value(), fontSize_);
+            Text text = Text::FromValue(StringView(line, length));
+            if (text.IsValid()) {
+                (void)shaper_->Shape(*hdrLabel_, text, fontSize_);
             }
 
             hdrLabel_->SetVisibility(Visibility::Visible);
@@ -1335,11 +1332,11 @@ void ColorPicker::RefreshHexModeLabel() noexcept {
         return;
     }
 
-    auto text = Text::Invariant(allocator_, settings_.hexMode == ColorPickerHexMode::Srgb
-                                                ? StringView("Hex sRGB")
-                                                : StringView("Hex Linear"));
-    if (text) {
-        (void)shaper_->Shape(*hexModeLabel_, text.Value(), fontSize_);
+    Text text =
+        Text::FromValue(settings_.hexMode == ColorPickerHexMode::Srgb ? StringView("Hex sRGB")
+                                                                      : StringView("Hex Linear"));
+    if (text.IsValid()) {
+        (void)shaper_->Shape(*hexModeLabel_, text, fontSize_);
     }
 
     InvalidateLayout();

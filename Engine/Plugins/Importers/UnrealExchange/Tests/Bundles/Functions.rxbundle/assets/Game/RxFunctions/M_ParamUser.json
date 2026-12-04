@@ -4,6 +4,11 @@
   "ueClass": "/Script/Engine.Material",
   "dependencies": [
     {
+      "objectPath": "/Game/RxFunctions/MFI_Params.MFI_Params",
+      "class": "MaterialFunctionInstance",
+      "kind": "hard"
+    },
+    {
       "objectPath": "/Game/RxFunctions/MF_Params.MF_Params",
       "class": "MaterialFunction",
       "kind": "hard"
@@ -243,6 +248,81 @@
         "properties": {
           "MaterialFunction": {
             "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+          },
+          "FunctionInputs": [],
+          "FunctionOutputs": [
+            {
+              "ExpressionOutputId": {
+                "A": 41,
+                "B": 0,
+                "C": 0,
+                "D": 0
+              },
+              "Output": {
+                "OutputName": "A",
+                "Mask": 0,
+                "MaskR": 0,
+                "MaskG": 0,
+                "MaskB": 0,
+                "MaskA": 0
+              }
+            },
+            {
+              "ExpressionOutputId": {
+                "A": 42,
+                "B": 0,
+                "C": 0,
+                "D": 0
+              },
+              "Output": {
+                "OutputName": "B",
+                "Mask": 0,
+                "MaskR": 0,
+                "MaskG": 0,
+                "MaskB": 0,
+                "MaskA": 0
+              }
+            }
+          ],
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": true,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": true,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true,
+          "MenuCategories": [
+            "Functions"
+          ]
+        }
+      },
+      {
+        "guid": "3cee17d7-418b-903e-74a3-3fa9a45c01ea",
+        "name": "CallInstance",
+        "class": "MaterialExpressionMaterialFunctionCall",
+        "position": [
+          0,
+          300
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "A",
+            "mask": null
+          },
+          {
+            "name": "B",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "MaterialFunction": {
+            "objectPath": "/Game/RxFunctions/MFI_Params.MFI_Params"
           },
           "FunctionInputs": [],
           "FunctionOutputs": [

@@ -72,12 +72,12 @@ ColorPaletteGrid::~ColorPaletteGrid() noexcept = default;
 
 Result<void> ColorPaletteGrid::AddSection(StringView heading) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto text = Text::Invariant(allocator_, heading);
-    if (!label || !text) {
+    Text text = Text::FromValue(heading);
+    if (!label || !text.IsValid()) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text.Value(), fontSize_);
+    auto shaped = shaper_->Shape(*label.Value(), text, fontSize_);
     if (shaped) {
         shaped = TryAddChild(label.Value());
     }
@@ -222,14 +222,14 @@ Result<void> ColorPaletteGrid::Initialize(Args&& args) noexcept {
     // 마지막 칸 "More..."(고급 선택기).
     if (ready) {
         auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-        auto text = Text::Invariant(allocator_, PaletteMoreText);
+        Text text = Text::FromValue(PaletteMoreText);
         Cell more(allocator_);
-        if (!label || !text || !more.name.TryAssign(PaletteMoreText)) {
+        if (!label || !text.IsValid() || !more.name.TryAssign(PaletteMoreText)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         more.more = true;
-        ready = shaper_->Shape(*label.Value(), text.Value(), fontSize_);
+        ready = shaper_->Shape(*label.Value(), text, fontSize_);
         if (ready) {
             ready = TryAddChild(label.Value());
         }
@@ -640,13 +640,9 @@ Result<SharedPtr<Element>> ColorPaletteGrid::MakeCellToolTip(usize index) noexce
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto text = Text::Invariant(allocator_, line.View());
-    if (!text) {
-        return Result<SharedPtr<Element>>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(line.View());
 
-    auto shaped =
-        shaper_->Shape(*label.Value(), text.Value(), DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), text, DefaultToolTipStyle().text.font.size);
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }

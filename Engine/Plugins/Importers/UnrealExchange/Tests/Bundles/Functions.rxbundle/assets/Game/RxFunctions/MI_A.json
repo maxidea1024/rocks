@@ -73,7 +73,12 @@
     "RuntimeVirtualTextureParameterValues": [],
     "SparseVolumeTextureParameterValues": [],
     "FontParameterValues": [],
-    "UserSceneTextureOverrides": [],
+    "UserSceneTextureOverrides": [
+      {
+        "Key": "Glow",
+        "Value": "Bloom"
+      }
+    ],
     "EnumerationObjects": [],
     "BasePropertyOverrides": {
       "bOverride_OpacityMaskClipValue": false,
@@ -91,7 +96,7 @@
       "bOverride_DisplacementFadeRange": false,
       "bOverride_MaxWorldPositionOffsetDisplacement": false,
       "bOverride_CompatibleWithLumenCardSharing": false,
-      "bOverride_UsageFlags": 0,
+      "bOverride_UsageFlags": 2,
       "TwoSided": true,
       "bIsThinSurface": false,
       "DitheredLODTransition": false,
@@ -145,7 +150,26 @@
       "class": "/Script/Engine.MaterialInstanceEditorOnlyData",
       "properties": {
         "StaticParameters": {
-          "StaticComponentMaskParameters": [],
+          "StaticComponentMaskParameters": [
+            {
+              "ParameterInfo": {
+                "Name": "MaskX",
+                "Association": "GlobalParameter",
+                "Index": -1
+              },
+              "bOverride": true,
+              "ExpressionGUID": {
+                "A": 0,
+                "B": 0,
+                "C": 0,
+                "D": 0
+              },
+              "R": true,
+              "G": false,
+              "B": false,
+              "A": false
+            }
+          ],
           "TerrainLayerWeightParameters": [],
           "MaterialLayers": {
             "LayerStates": [],
@@ -165,12 +189,12 @@
     "ToonProfiles": [],
     "NeuralProfile": null,
     "LightmassSettings": {
-      "EmissiveBoost": 1,
+      "EmissiveBoost": 3,
       "DiffuseBoost": 1,
       "ExportResolutionScale": 1,
       "bCastShadowAsMasked": false,
       "bOverrideCastShadowAsMasked": false,
-      "bOverrideEmissiveBoost": false,
+      "bOverrideEmissiveBoost": true,
       "bOverrideDiffuseBoost": false,
       "bOverrideExportResolutionScale": false
     },

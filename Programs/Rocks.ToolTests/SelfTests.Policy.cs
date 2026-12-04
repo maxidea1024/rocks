@@ -1538,6 +1538,24 @@ internal static partial class SelfTests
                     ExpectOne(file, source, "global-hook");
                 }
             }
+
+            // 시험 전용 공개 헤더는 시험 소스(다른 모듈의 Tests/ 포함)와 그 헤더를 구현하는 모듈 소스만 include한다. 주석·리터럴 속
+            // 언급은 대상이 아니다.
+            const string overrideInclude = "#include <Localization/TextAllocatorOverride.h>";
+            temporary.Write("Core/Source/Runtime/Localization/Private/TextAllocator.cpp", overrideInclude + "\n");
+            temporary.Write("Engine/Source/Runtime/UiWidget/Tests/MarkdownWidgetTests.cpp", overrideInclude + "\n");
+            temporary.Write("Core/Source/Runtime/Localization/Private/Text.cpp",
+                "// " + overrideInclude + "\nconst char* n = \"Localization/TextAllocatorOverride.h\";\n");
+            NoFailures(PolicyChecks.TestAccess(temporary.Root));
+            foreach (string source in new[] { overrideInclude, "#  include \"Localization/TextAllocatorOverride.h\"",
+                "#import <Localization/TextAllocatorOverride.h>" })
+            {
+                foreach (string file in new[] { module, "Core/Source/Runtime/Localization/Private/Text.cpp",
+                    "Core/Source/Runtime/Localization/Private/Tests/Hook.cpp", probe })
+                {
+                    ExpectOne(file, source, "test-only-header");
+                }
+            }
         });
         suite.Add("Policy.CompilerFlagsAndResponseFileControls", () =>
         {

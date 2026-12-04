@@ -9,7 +9,7 @@
 namespace rocks::detail {
 
 // text의 원문을 out에 담는다(유효하지 않은 Text면 비운다). 실패하면 out을 비우고 false다.
-bool ProgressSourceInto(Allocator& allocator, const Text& text, String& out) noexcept;
+bool ProgressSourceInto(const Text& text, String& out) noexcept;
 
 // text의 지역화 id(Guid 문자열)와 원문 판을 담는다. Localized가 아니면 id는 비고 판은 0이다(Format·
 // Integer 이력은 원문만 — 한계 15.6).

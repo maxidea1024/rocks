@@ -45,7 +45,7 @@ WordClass ClassOf(char32_t point) noexcept {
 
 } // namespace
 
-Result<void> TextShaper::ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
+Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plain,
                                    Span<const TextShapeRun> runs,
                                    const ParagraphShapeOptions& options) noexcept {
     if (runs.IsEmpty() || runs[runs.Size() - 1].byteEnd != plain.ByteCount()) {
@@ -62,18 +62,15 @@ Result<void> TextShaper::ShapeRuns(Allocator& allocator, TextLabel& label, Strin
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    auto text = Text::Invariant(allocator, plain);
-    if (!text) {
-        return Result<void>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(plain);
 
-    return Shape(label, text.Value(), run.font.size);
+    return Shape(label, text, run.font.size);
 }
 
 Result<void> TextShaper::Resolve(const Text& text, String& out) noexcept {
     // 번역 없는 원문이다(빈 스냅샷 — 지역화 Text는 원문으로 풀린다).
     const CatalogSnapshot catalog;
-    auto resolved = ResolveText(out.GetAllocator(), text, catalog);
+    auto resolved = ResolveText(text, catalog);
     if (!resolved) {
         return Result<void>::Failure(resolved.Error());
     }
@@ -89,12 +86,9 @@ Result<SharedPtr<TextLabel>> TextShaper::ShapeEllipsis(Allocator& allocator,
         return marker;
     }
 
-    auto text = Text::Invariant(allocator, "…");
-    if (!text) {
-        return Result<SharedPtr<TextLabel>>::Failure(text.Error());
-    }
+    Text text = Text::FromValue("…");
 
-    auto shaped = Shape(*marker.Value(), text.Value(), fontSize);
+    auto shaped = Shape(*marker.Value(), text, fontSize);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }
@@ -113,12 +107,9 @@ Result<float> TextShaper::MeasureLineHeight(Allocator& allocator, float fontSize
         return Result<float>::Failure(probe.Error());
     }
 
-    auto text = Text::Invariant(allocator, " ");
-    if (!text) {
-        return Result<float>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(" ");
 
-    auto shaped = Shape(*probe.Value(), text.Value(), fontSize);
+    auto shaped = Shape(*probe.Value(), text, fontSize);
     if (!shaped) {
         return Result<float>::Failure(shaped.Error());
     }

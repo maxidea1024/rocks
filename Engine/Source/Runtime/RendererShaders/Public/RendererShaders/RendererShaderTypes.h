@@ -82,7 +82,8 @@ ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
 // DefaultLit을 더한다(21.4절).
 inline constexpr uint32 RendererSupportedShadingModels =
-    1u << static_cast<uint32>(ShadingModel::Unlit);
+    (1u << static_cast<uint32>(ShadingModel::Unlit)) |
+    (1u << static_cast<uint32>(ShadingModel::DefaultLit));
 
 // 형식의 머티리얼 능력 등급이다(21.4절): 형식 정의 capabilityTier(셰이더 시스템 12.1절 개정 73 —
 // DXC 셰이더 모델과 따로다. VULKAN_SM5·METAL_SM5는 셰이더 모델 6_0이지만 Sm5다).

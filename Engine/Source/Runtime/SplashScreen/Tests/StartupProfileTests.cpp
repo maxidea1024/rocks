@@ -55,9 +55,7 @@ struct Fixture {
         settings.clock = ReadFakeClock;
         settings.clockContext = &clock;
         ready = static_cast<bool>(ProgressHub::Get().Initialize(allocator, settings));
-        if (auto created = Text::Invariant(allocator, "Sandbox")) {
-            title = Move(created.Value());
-        }
+        title = Text::FromValue("Sandbox");
 
         FixedStringBuilder rootText{Span<char>(root)};
         ready = ready &&

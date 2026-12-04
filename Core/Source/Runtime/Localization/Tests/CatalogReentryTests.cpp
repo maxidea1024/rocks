@@ -1,6 +1,7 @@
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
+#include <Localization/TextAllocatorOverride.h>
 
 using namespace rocks;
 namespace catalog_reentry_tests_file {
@@ -44,11 +45,12 @@ TEST(CatalogOldSnapshotCleanupCanReenterAcquireAndPublishOutsideStoreGate) {
     SystemAllocator backing;
     StoreReentryAllocator allocator(backing);
     {
+        ScopedTextAllocatorOverride scope(allocator);
         CatalogStore store;
         const CatalogEntry entries[] = {{{1, 1}, 1, "text"}};
-        auto first = CatalogSnapshot::Create(allocator, "first", 1, {entries, 1});
-        auto second = CatalogSnapshot::Create(allocator, "second", 2, {entries, 1});
-        auto third = CatalogSnapshot::Create(allocator, "third", 3, {entries, 1});
+        auto first = CatalogSnapshot::Create("first", 1, {entries, 1});
+        auto second = CatalogSnapshot::Create("second", 2, {entries, 1});
+        auto third = CatalogSnapshot::Create("third", 3, {entries, 1});
         REQUIRE(first && second && third);
         REQUIRE(store.Publish(first.Value()));
         first.Value().Reset();

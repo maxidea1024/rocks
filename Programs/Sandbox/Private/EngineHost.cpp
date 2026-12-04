@@ -1292,9 +1292,10 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
     desc.showProgressText = values.gameShowProgressText;
     desc.showProgressBar = values.gameShowProgressBar;
     desc.minimumDisplaySeconds = values.minimumSeconds;
-    if (auto appTitle = Text::Invariant(allocator, title)) {
+    {
+        const Text appTitle = Text::FromValue(title);
         splash::StartupProgressDesc startupDesc;
-        startupDesc.appTitle = &appTitle.Value();
+        startupDesc.appTitle = &appTitle;
         startupDesc.steps = options.render
                                 ? Span<const splash::StartupStep>(SandboxRenderStartupSteps)
                                 : Span<const splash::StartupStep>(SandboxStartupSteps);
