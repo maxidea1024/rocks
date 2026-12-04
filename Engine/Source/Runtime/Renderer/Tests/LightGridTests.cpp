@@ -1,0 +1,489 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Math/Vector4.h>
+#include <RenderBase/RenderLane.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/LightGrid.h>
+#include <Renderer/RenderLightTable.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/Renderer.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+
+// RS1c1 시험이다(Docs/Design/Renderer 24.4절): Z 분포(UE CalculateGridZParams 식·왕복·퇴화 입력),
+// 셀 bounds(셀 안 점 포함), 셀·광원 판정(구 경계 엄격, spot 원뿔 안·밖, 둔각), GPU 광원 데이터
+// 묶기, view light grid 입력(순서·판정 데이터·먼 평면·셀 수·용량), CPU 참조 grid의 보수성(광원 구
+// 안의 모든 표본 점이 자기 셀 목록에 광원을 갖는다), 렌더러 연결.
+using namespace rocks;
+
+namespace light_grid_tests_file {
+
+using render::LightGridCellBounds;
+using render::LightGridLayout;
+using render::LightGridLight;
+using render::LightGridSettings;
+using render::RenderLightAdd;
+using render::RenderLightDesc;
+using render::RenderLightId;
+using render::RenderLightKind;
+using render::RenderLightTable;
+using render::RenderView;
+using render::SceneChangeList;
+using render::ViewDesc;
+using render::ViewId;
+using render::ViewLightGrid;
+using render::ViewLights;
+
+constexpr double Tolerance = 1e-9;
+
+bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(value - expected) <= tolerance;
+}
+
+RenderView MakeView(const Vec3d& location = Vec3d(), int32 width = 1920,
+                    int32 height = 1080) noexcept {
+    ViewDesc desc;
+    desc.id = ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(width, height);
+    desc.bufferSize = IntVec2(width, height);
+    desc.cameraLocation = location;
+    return render::MakeRenderView(desc).Value();
+}
+
+RenderLightDesc PointLight(const Vec3d& position, double radius) noexcept {
+    RenderLightDesc desc;
+    desc.kind = RenderLightKind::Point;
+    desc.position = position;
+    desc.color = Vec3d(1.0, 2.0, 3.0);
+    desc.attenuationRadius = radius;
+    return desc;
+}
+
+RenderLightDesc SpotLight(const Vec3d& position, const Vec3d& facing, double radius,
+                          double outerDegrees) noexcept {
+    RenderLightDesc desc = PointLight(position, radius);
+    desc.kind = RenderLightKind::Spot;
+    desc.direction = -facing;
+    desc.tangent = math::Abs(facing.z) < 0.9 ? Vec3d(0.0, 0.0, 1.0) : Vec3d(1.0, 0.0, 0.0);
+    desc.tangent =
+        (desc.tangent - desc.direction * Dot(desc.tangent, desc.direction)).TryNormalize().Value();
+    desc.cosOuterCone = static_cast<float>(math::Cos(math::DegreesToRadians(outerDegrees)));
+    desc.invCosConeDifference = 10.0f;
+    return desc;
+}
+
+LightGridLayout DefaultLayout(const RenderView& view, double farPlane) noexcept {
+    LightGridLayout layout;
+    layout.sizeX = (static_cast<uint32>(view.renderSize.x) + 63) / 64;
+    layout.sizeY = (static_cast<uint32>(view.renderSize.y) + 63) / 64;
+    layout.sizeZ = render::LightGridDefaultSizeZ;
+    layout.pixelSize = render::LightGridDefaultPixelSize;
+    layout.nearPlane = view.nearPlane;
+    layout.zParams = render::CalculateLightGridZParams(view.nearPlane, farPlane, layout.sizeZ);
+    return layout;
+}
+
+// 시험 1: Z 분포는 UE 식 그대로이고(단 수 인자 sizeZ − 1, near + 9.5), 단 깊이와 깊이의 단이
+// 왕복한다. 0단은 near, sizeZ단은 2,000,000, near 앞은 0단, 아주 먼 깊이는 마지막 단이다.
+TEST(LightGrid_ZParamsMatchUeAndRoundTrip) {
+    constexpr double NearPlane = 10.0;
+    constexpr double FarPlane = 1010.0;
+    const render::LightGridZParams params =
+        render::CalculateLightGridZParams(NearPlane, FarPlane, 32);
+    const double n = NearPlane + 9.5;
+    const double o =
+        (FarPlane - n * platform::PlatformMath::Pow(2.0, 31.0 / 4.05)) / (FarPlane - n);
+    CHECK(Near(params.o, o));
+    CHECK(Near(params.b, (1.0 - o) / n));
+    CHECK(params.s == 4.05);
+
+    LightGridLayout layout;
+    layout.sizeZ = 32;
+    layout.nearPlane = NearPlane;
+    layout.zParams = params;
+    CHECK(render::LightGridSliceDepth(layout, 0) == NearPlane);
+    CHECK(render::LightGridSliceDepth(layout, 32) == render::LightGridLastSliceDepth);
+    for (uint32 slice = 1; slice < 31; ++slice) {
+        const double depth = render::LightGridSliceDepth(layout, slice);
+        CHECK(depth > render::LightGridSliceDepth(layout, slice - 1));
+        // 단 경계 바로 안쪽은 그 단이다.
+        CHECK(render::LightGridSliceFromDepth(layout, depth * (1.0 + 1e-9) + 1e-6) == slice);
+    }
+
+    // 단 31(마지막) 시작은 먼 평면이다(UE: 단 수 인자 31에서 slice 31 = FarPlane).
+    CHECK(Near(render::LightGridSliceDepth(layout, 31), FarPlane, 1e-6));
+    CHECK(render::LightGridSliceFromDepth(layout, 1.0) == 0);
+    CHECK(render::LightGridSliceFromDepth(layout, -50.0) == 0);
+    CHECK(render::LightGridSliceFromDepth(layout, 1.0e9) == 31);
+}
+
+// 시험 2: 셀 bounds는 그 셀 타일의 픽셀을 셀 깊이 범위에서 되돌린 view 공간 점을 모두 담는다.
+TEST(LightGrid_CellBoundsContainTilePoints) {
+    const RenderView view = MakeView();
+    const LightGridLayout layout = DefaultLayout(view, 5000.0);
+    const uint32 cells[][3] = {{0, 0, 0}, {14, 8, 5}, {29, 16, 20}, {7, 3, 31}};
+    for (const auto& cell : cells) {
+        const LightGridCellBounds bounds =
+            render::ComputeLightGridCellBounds(view, layout, cell[0], cell[1], cell[2]);
+        const double nearDepth = render::LightGridSliceDepth(layout, cell[2]);
+        const double farDepth = cell[2] + 1 == layout.sizeZ
+                                    ? 100000.0
+                                    : render::LightGridSliceDepth(layout, cell[2] + 1);
+        for (int corner = 0; corner < 4; ++corner) {
+            // 타일 모서리 픽셀(타일이 화면 밖으로 넘으면 화면 끝)의 ndc다.
+            const double pixelX = math::Min((cell[0] + (corner & 1)) * 64.0, 1920.0);
+            const double pixelY = math::Min((cell[1] + (corner >> 1)) * 64.0, 1080.0);
+            const double ndcX = pixelX / 1920.0 * 2.0 - 1.0;
+            const double ndcY = 1.0 - pixelY / 1080.0 * 2.0;
+            const double depths[] = {nearDepth, 0.5 * (nearDepth + farDepth), farDepth};
+            for (const double depth : depths) {
+                // view +X 오른쪽·+Y 위·+Z 전방, x = ndc·z·tan(반각).
+                const Vec3d point(ndcX * depth * view.tanHalfFov[0],
+                                  ndcY * depth * view.tanHalfFov[1], depth);
+                for (int axis = 0; axis < 3; ++axis) {
+                    CHECK(math::Abs(point[axis] - bounds.center[axis]) <=
+                          bounds.extent[axis] * (1.0 + 1e-9) + 1e-6);
+                }
+            }
+        }
+    }
+}
+
+// 시험 3: 판정 — 구 vs AABB는 엄격 부등호, spot 원뿔은 셀이 원뿔 밖이면 빠지고 안이면 남는다, 둔각
+// 원뿔(tan 0)은 구 판정만이다. 상대 여유는 구와 원뿔 판정을 엄격하게 한다.
+TEST(LightGrid_OverlapsLight) {
+    LightGridCellBounds cell;
+    cell.center = Vec3d(0.0, 0.0, 500.0);
+    cell.extent = Vec3d(10.0, 10.0, 10.0);
+    LightGridLight light;
+    light.viewPosition = Vec3d(0.0, 0.0, 600.0);
+    light.radius = 90.5;
+    CHECK(render::LightGridOverlapsLight(cell, light));
+    light.radius = 90.0; // 거리 정확히 90 — 엄격 부등호라 겹치지 않는다
+    CHECK(!render::LightGridOverlapsLight(cell, light));
+    // 여유 0.2 × max(600, 100, 517.3) = 120 → 반경 100 − 120 < 0.
+    light.radius = 100.0;
+    CHECK(render::LightGridOverlapsLight(cell, light));
+    CHECK(!render::LightGridOverlapsLight(cell, light, 0.2));
+
+    // spot: 셀을 향하면 남고 반대를 향하면 빠진다(30° 원뿔).
+    light.radius = 1000.0;
+    light.tanConeAngle = math::Tan(math::DegreesToRadians(30.0));
+    light.viewAxis = Vec3d(0.0, 0.0, -1.0);
+    CHECK(render::LightGridOverlapsLight(cell, light));
+    // 셀 중심이 축 위면 분리 평면이 없어 겹친다고 본다(UE는 normalize(0)이 NaN이라 같은 결과) —
+    // 축에서 조금 비켜 반대를 향하게 한다.
+    light.viewPosition = Vec3d(5.0, 0.0, 600.0);
+    light.viewAxis = Vec3d(0.0, 0.0, 1.0);
+    CHECK(!render::LightGridOverlapsLight(cell, light));
+    light.viewPosition = Vec3d(0.0, 0.0, 600.0);
+    // 옆으로 비추면 30° 원뿔 밖이다.
+    light.viewAxis = Vec3d(1.0, 0.0, 0.0);
+    CHECK(!render::LightGridOverlapsLight(cell, light));
+    light.tanConeAngle = 0.0;
+    CHECK(render::LightGridOverlapsLight(cell, light));
+}
+
+// 시험 4: GPU 광원 데이터 묶기(24.4절 표) — 위치는 카메라 상대, 역반경, 종류·channel 비트.
+TEST(LightGrid_PackForwardLightData) {
+    RenderLightDesc desc = SpotLight(Vec3d(1100.0, 20.0, 30.0), Vec3d(1.0, 0.0, 0.0), 250.0, 40.0);
+    desc.lightingChannels = 5;
+    desc.falloffExponent = 8.0f;
+    desc.sourceRadius = 3.0f;
+    desc.softSourceRadius = 1.0f;
+    desc.sourceLength = 2.0f;
+    desc.specularScale = 0.5f;
+    desc.diffuseScale = 0.25f;
+    shader::ShaderFloat4 data[render::ForwardLightFloat4Count];
+    render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
+    CHECK(data[0].x == 100.0f && data[0].y == 20.0f && data[0].z == 30.0f);
+    CHECK(Near(data[0].w, 1.0 / 250.0, 1e-9));
+    CHECK(data[1].x == 1.0f && data[1].z == 3.0f && data[1].w == 8.0f);
+    CHECK(data[2].x == -1.0f);
+    // 정수 값 float: 종류 2 + 4·channel 5 = 22(denormal 아님).
+    CHECK(data[2].w == 22.0f);
+    CHECK(data[3].x == desc.cosOuterCone && data[3].y == 10.0f && data[3].z == 3.0f &&
+          data[3].w == 1.0f);
+    CHECK(data[4].w == 2.0f);
+    CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f && data[5].w == 0.0f);
+
+    RenderLightDesc sun;
+    sun.kind = RenderLightKind::Directional;
+    sun.color = Vec3d(1.0, 1.0, 1.0);
+    render::PackForwardLightData(sun, Vec3d(), data);
+    CHECK(data[0].w == 0.0f);
+    CHECK(data[2].w == static_cast<float>(render::ForwardLightChannelScale));
+}
+
+// 장면 광원 표와 가시 목록을 만든다.
+struct LightScene {
+    explicit LightScene(Allocator& allocator) noexcept : table(allocator), visible(allocator) {
+    }
+
+    bool Add(Span<const RenderLightAdd> adds, const RenderView& view) noexcept {
+        SceneChangeList changes;
+        changes.lightAdds = adds;
+        if (!table.Reserve(changes)) {
+            return false;
+        }
+
+        table.Apply(changes);
+        return table.GatherViewLights(view, visible).IsOk();
+    }
+
+    RenderLightTable table;
+    ViewLights visible;
+};
+
+RenderLightId Light(uint32 index) noexcept {
+    return RenderLightId{SlotHandle{index, 1}};
+}
+
+// 시험 5: view light grid 입력 — directional 먼저, local의 view 공간 판정 데이터, 가장 먼 광원(하한
+// 1000, z + 반경), 셀 수 ceil(크기/64)·32, 목록 용량 = min(셀 × 32, 장치 상한), spot tan·둔각 0.
+TEST(LightGrid_BuildViewLightGrid) {
+    SystemAllocator allocator;
+    const RenderView view = MakeView(Vec3d(100.0, 0.0, 0.0));
+    LightScene scene(allocator);
+    RenderLightDesc sun;
+    sun.kind = RenderLightKind::Directional;
+    sun.color = Vec3d(1.0, 1.0, 1.0);
+    const RenderLightAdd adds[] = {
+        {Light(0), PointLight(Vec3d(2100.0, 0.0, 0.0), 500.0)},
+        {Light(1), sun},
+        {Light(2), SpotLight(Vec3d(400.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0), 300.0, 30.0)},
+        {Light(3), SpotLight(Vec3d(400.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0), 300.0, 89.99)}};
+    REQUIRE(scene.Add(adds, view));
+    ViewLightGrid grid(allocator);
+    LightGridSettings settings;
+    constexpr uint32 DeviceLimit = 10000;
+    REQUIRE(
+        render::BuildViewLightGrid(view, scene.visible, scene.table, settings, DeviceLimit, grid));
+    CHECK(grid.directionalCount == 1);
+    REQUIRE(grid.localCount == 3);
+    CHECK(grid.forwardLightData.Size() == 4 * render::ForwardLightFloat4Count);
+    // 첫 광원 칸은 directional(역반경 0)이다.
+    CHECK(grid.forwardLightData[0].w == 0.0f);
+    // local 0(행 0): 카메라 상대 +X 2000 → view z 2000.
+    CHECK(Near(grid.localLights[0].viewPosition.z, 2000.0, 1e-6));
+    CHECK(Near(grid.localLights[0].viewPosition.x, 0.0, 1e-6));
+    CHECK(grid.localLights[0].radius == 500.0);
+    CHECK(Near(grid.furthestLight, 2500.0, 1e-6));
+    // spot 축은 비추는 방향(view +Z)이고 30°는 tan, 89.99°(π/2.001 = 89.955° 이상)는 0이다.
+    CHECK(Near(grid.localLights[1].viewAxis.z, 1.0, 1e-6));
+    CHECK(Near(grid.localLights[1].tanConeAngle, math::Tan(math::DegreesToRadians(30.0)), 1e-5));
+    CHECK(grid.localLights[2].tanConeAngle == 0.0);
+    CHECK(grid.localCulling.Size() == 3 * render::LightCullingFloat4Count);
+    CHECK(grid.layout.sizeX == 30 && grid.layout.sizeY == 17 && grid.layout.sizeZ == 32);
+    CHECK(grid.layout.listCapacity == DeviceLimit);
+    const render::LightGridZParams expected =
+        render::CalculateLightGridZParams(10.0, 2500.0 + render::LightGridFarPadding, 32);
+    CHECK(Near(grid.layout.zParams.b, expected.b, 1e-12));
+
+    // 광원이 모두 카메라 뒤면 가장 먼 광원은 하한 1000이다(F > N — 퇴화 없음).
+    LightScene behind(allocator);
+    const RenderLightAdd back[] = {{Light(0), PointLight(Vec3d(-2000.0, 0.0, 0.0), 2500.0)}};
+    REQUIRE(behind.Add(back, view));
+    REQUIRE(render::BuildViewLightGrid(view, behind.visible, behind.table, settings, DeviceLimit,
+                                       grid));
+    CHECK(grid.localCount == 1);
+    CHECK(grid.furthestLight == render::LightGridFurthestLightMinimum);
+    CHECK(grid.layout.zParams.b > 0.0);
+}
+
+// view 공간 점의 ndc다(viewToClip — 원근·직교 공통).
+bool ViewToNdc(const RenderView& view, const Vec3d& point, double& ndcX, double& ndcY) noexcept {
+    const Vec4d clip = view.viewToClip.TransformVector4(Vec4d(point.x, point.y, point.z, 1.0));
+    if (!(clip.w > 0.0)) {
+        return false;
+    }
+
+    ndcX = clip.x / clip.w;
+    ndcY = clip.y / clip.w;
+    return true;
+}
+
+// CPU 참조 grid의 보수성을 본다: local 광원마다 구 안(spot은 원뿔 안도)이면서 화면 안·near 너머인
+// 표본 점의 셀(픽셀 → 타일, 깊이 → 단) 목록에 그 광원이 있다. 표본 수를 돌려준다.
+uint32 CheckConservative(Allocator& allocator, const RenderView& view,
+                         Span<const RenderLightAdd> adds,
+                         const LightGridSettings& settings) noexcept {
+    LightScene scene(allocator);
+    if (!(scene.Add(adds, view))) {
+        CHECK(false);
+        return 0;
+    }
+
+    ViewLightGrid grid(allocator);
+    if (!(render::BuildViewLightGrid(view, scene.visible, scene.table, settings, 1u << 24, grid))) {
+        CHECK(false);
+        return 0;
+    }
+
+    render::LightGridReference reference(allocator);
+    if (!(render::BuildLightGridReference(view, grid, render::LightGridReferenceMargin,
+                                          reference))) {
+        CHECK(false);
+        return 0;
+    }
+
+    uint32 sum = 0;
+    for (const uint32 count : reference.counts) {
+        sum += count;
+    }
+
+    CHECK(sum == reference.indices.Size());
+    const auto cellHas = [&](uint32 cell, uint32 light) noexcept {
+        for (uint32 entry = 0; entry < reference.counts[cell]; ++entry) {
+            if (reference.indices[reference.starts[cell] + entry] == light) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    uint32 sampled = 0;
+    for (uint32 light = 0; light < grid.localCount; ++light) {
+        const LightGridLight& culled = grid.localLights[light];
+        const double cosCone =
+            culled.tanConeAngle > 0.0 ? math::Cos(math::Atan(culled.tanConeAngle)) : -2.0;
+        constexpr int Steps = 7;
+        for (int i = -Steps; i <= Steps; ++i) {
+            for (int j = -Steps; j <= Steps; ++j) {
+                for (int k = -Steps; k <= Steps; ++k) {
+                    const Vec3d offset = Vec3d(i, j, k) * (culled.radius * 0.95 / Steps);
+                    const Vec3d point = culled.viewPosition + offset;
+                    const double distance = offset.Length();
+                    if (distance >= culled.radius * 0.95 || point.z <= view.nearPlane) {
+                        continue;
+                    }
+
+                    // 원뿔 안(경계에서 조금 안쪽)만 본다.
+                    if (cosCone > -1.0 && distance > 0.0 &&
+                        Dot(offset, culled.viewAxis) / distance < cosCone + 0.02) {
+                        continue;
+                    }
+
+                    double ndcX = 0.0;
+                    double ndcY = 0.0;
+                    if (!ViewToNdc(view, point, ndcX, ndcY) || math::Abs(ndcX) >= 1.0 ||
+                        math::Abs(ndcY) >= 1.0) {
+                        continue;
+                    }
+
+                    const uint32 pixelX =
+                        static_cast<uint32>((ndcX + 1.0) * 0.5 * view.renderSize.x);
+                    const uint32 pixelY =
+                        static_cast<uint32>((1.0 - ndcY) * 0.5 * view.renderSize.y);
+                    const uint32 slice = render::LightGridSliceFromDepth(grid.layout, point.z);
+                    const uint32 cell = grid.layout.CellIndex(
+                        pixelX / grid.layout.pixelSize, pixelY / grid.layout.pixelSize, slice);
+                    if (!cellHas(cell, light)) {
+                        CHECK(cellHas(cell, light));
+                        return sampled;
+                    }
+
+                    ++sampled;
+                }
+            }
+        }
+    }
+
+    return sampled;
+}
+
+// 시험 6: CPU 참조 grid의 보수성(여유를 둔 참조도) — point 둘과 spot(25°, 원뿔 경계 근처
+// 각 89.9°)이 원근 view에서, 같은 광원이 직교 view(near 0)에서, 크기가 타일로 나눠떨어지지 않는
+// view·단 2개· 큰 near에서 성립한다. 첫 광원은 아주 먼 단에 없다.
+TEST(LightGrid_ReferenceIsConservative) {
+    SystemAllocator allocator;
+    const Vec3d spotFacing = Vec3d(1.0, 0.2, 0.0).TryNormalize().Value();
+    const RenderLightAdd adds[] = {
+        {Light(0), PointLight(Vec3d(800.0, 150.0, -60.0), 300.0)},
+        {Light(1), PointLight(Vec3d(3000.0, -900.0, 200.0), 600.0)},
+        {Light(2), SpotLight(Vec3d(200.0, 0.0, 0.0), spotFacing, 1500.0, 25.0)},
+        {Light(3), SpotLight(Vec3d(1500.0, 300.0, 0.0), Vec3d(0.0, -1.0, 0.0), 700.0, 89.9)}};
+    const RenderView perspective = MakeView(Vec3d(), 640, 360);
+    CHECK(CheckConservative(allocator, perspective, adds, LightGridSettings{}) > 1000);
+
+    ViewDesc orthoDesc;
+    orthoDesc.id = ViewId{SlotHandle{1, 1}};
+    orthoDesc.projection = render::ViewProjection::Orthographic;
+    orthoDesc.orthoWidth = 4000.0;
+    orthoDesc.orthoNearPlane = 0.0;
+    orthoDesc.orthoFarPlane = 8000.0;
+    orthoDesc.renderSize = IntVec2(400, 225);
+    orthoDesc.bufferSize = IntVec2(400, 225);
+    const RenderView orthographic = render::MakeRenderView(orthoDesc).Value();
+    CHECK(CheckConservative(allocator, orthographic, adds, LightGridSettings{}) > 1000);
+
+    // 타일로 나눠떨어지지 않는 크기(마지막 열·행), 단 2개, pixel 48.
+    LightGridSettings odd;
+    odd.pixelSize = 48;
+    odd.sizeZ = 2;
+    CHECK(CheckConservative(allocator, MakeView(Vec3d(), 500, 290), adds, odd) > 1000);
+
+    // 큰 near(먼 평면 하한 — Z 분포가 퇴화하지 않는다).
+    ViewDesc farNear;
+    farNear.id = ViewId{SlotHandle{2, 1}};
+    farNear.horizontalFov = math::HalfPi<double>;
+    farNear.nearPlane = 1500.0;
+    farNear.renderSize = IntVec2(320, 180);
+    farNear.bufferSize = IntVec2(320, 180);
+    const RenderView farView = render::MakeRenderView(farNear).Value();
+    const RenderLightAdd farAdds[] = {{Light(0), PointLight(Vec3d(2500.0, 0.0, 0.0), 800.0)}};
+    CHECK(CheckConservative(allocator, farView, farAdds, LightGridSettings{}) > 100);
+
+    // 첫 광원(view z 800 근처)은 아주 먼 단에 없다. 여유를 두면 목록이 줄거나 같다.
+    LightScene scene(allocator);
+    REQUIRE(scene.Add(adds, perspective));
+    ViewLightGrid grid(allocator);
+    REQUIRE(render::BuildViewLightGrid(perspective, scene.visible, scene.table, LightGridSettings{},
+                                       1u << 20, grid));
+    render::LightGridReference exact(allocator);
+    render::LightGridReference strict(allocator);
+    REQUIRE(render::BuildLightGridReference(perspective, grid, 0.0, exact));
+    REQUIRE(render::BuildLightGridReference(perspective, grid, render::LightGridReferenceMargin,
+                                            strict));
+    CHECK(strict.indices.Size() <= exact.indices.Size());
+    const uint32 farCell = grid.layout.CellIndex(0, 0, grid.layout.sizeZ - 1);
+    for (uint32 entry = 0; entry < exact.counts[farCell]; ++entry) {
+        CHECK(exact.indices[exact.starts[farCell] + entry] != 0);
+    }
+}
+
+// 시험 7: 렌더러가 view마다 light grid 입력을 채운다(설정은 RendererDesc::lightGrid).
+TEST(LightGrid_RendererFillsViewGrid) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    desc.lightGrid.pixelSize = 32;
+    desc.lightGrid.sizeZ = 16;
+    render::Renderer renderer(allocator, desc);
+    const RenderLightAdd adds[] = {{Light(0), PointLight(Vec3d(500.0, 0.0, 0.0), 100.0)}};
+    ViewDesc views[1];
+    views[0].id = ViewId{SlotHandle{0, 1}};
+    views[0].horizontalFov = math::HalfPi<double>;
+    views[0].nearPlane = 10.0;
+    views[0].renderSize = IntVec2(100, 70);
+    views[0].bufferSize = IntVec2(100, 70);
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{12, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    const ViewLightGrid& grid = renderer.Views()[0].lightGrid;
+    CHECK(grid.localCount == 1 && grid.directionalCount == 0);
+    CHECK(grid.layout.sizeX == 4 && grid.layout.sizeY == 3 && grid.layout.sizeZ == 16);
+    // 셀 192 × 32 = 6,144 < 장치 상한 65,536이다.
+    static_assert(4u * 3u * 16u * render::LightGridDefaultMaxLightsPerCell <
+                  render::DefaultMaxInstanceIndices);
+    CHECK(grid.layout.listCapacity == 4u * 3u * 16u * render::LightGridDefaultMaxLightsPerCell);
+}
+
+} // namespace light_grid_tests_file

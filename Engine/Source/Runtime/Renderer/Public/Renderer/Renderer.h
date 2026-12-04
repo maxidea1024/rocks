@@ -12,6 +12,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -55,13 +56,18 @@ struct RendererDesc {
     uint32 gpuSceneCapacity = DefaultGpuSceneMaxInstances;
     // InstanceIndices 목록 전체 상한(texelBufferElements — 최소 보장 65536)이다.
     uint32 maxInstanceIndices = DefaultMaxInstanceIndices;
+    // light grid 설정(24.4절 — LightGridSettingsFromCVars)과 목록 용량
+    // 상한(texelBufferElements)이다.
+    LightGridSettings lightGrid{};
+    uint32 maxLightGridEntries = DefaultMaxInstanceIndices;
 };
 
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator),
+          lightGrid(allocator) {
     }
 
     RenderView view;
@@ -80,6 +86,8 @@ struct RenderViewResult {
     Array<InstanceBatch> baseBatches;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
+    // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
+    ViewLightGrid lightGrid;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -214,6 +222,8 @@ private:
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
     uint32 maxInstanceIndices_;
+    LightGridSettings lightGrid_;
+    uint32 maxLightGridEntries_;
     uint64 skippedBatches_ = 0;
     // view 결과는 프레임 사이에 다시 쓴다(가시 목록 용량 유지).
     Array<RenderViewResult> views_;
