@@ -7,7 +7,6 @@
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterType.h>
-#include <NodeGraph/NodeTypeRegistry.h>
 #include <UnrealExchange/ExchangeSettings.h>
 
 // 인스턴스 override 변환이다(Docs/Design/UnrealExchange 8.7절 14번 UX4b1b3b1 3–5·7). UE override는
@@ -38,12 +37,13 @@ inline constexpr uint32 OverrideDetailShift = 32;
 // UnsupportedSetting(detail = 깊이)다. 열지 못하는 호출 대상은 건너뛴다(그 함수 임포트·번역이
 // 진단한다).
 //
-// 오류: function이 함수가 아니면 TypeMismatch, Registry 조회·할당 오류.
+// 오류: function의 부모 사슬 끝이 MaterialFunction이 아니면(부모 없음 NotFound, 함수가 아님
+// TypeMismatch) parentMissing 참으로 그 오류, 그 밖의 Registry 조회·할당 오류.
 Result<void> CollectFunctionParameterSites(AssetImportContext& context,
-                                           const nodegraph::NodeTypeRegistry& nodeTypes,
                                            const material::MaterialNodeCatalog& catalog,
                                            ObjectHandle function, Array<ParameterSite>& out,
-                                           Array<ExchangeSettingWarning>& warnings) noexcept;
+                                           Array<ExchangeSettingWarning>& warnings,
+                                           bool& parentMissing) noexcept;
 
 // settings의 UE override 배열 11종을 writer의 열린 객체에 Rocks 필드 키·배열로 쓴다(덤프에 없는
 // 배열은 빈 배열 — UX4b1b3b1 3·5). 원소는 sites의 같은 이름(대소문자 무시)·종류 자리마다 하나다.

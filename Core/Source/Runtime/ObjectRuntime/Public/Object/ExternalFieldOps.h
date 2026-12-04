@@ -103,4 +103,31 @@ RuntimeExternalFieldOps MakeExternalFieldOps() noexcept {
     return ops;
 }
 
+// ---- 형식 지움 단일 값 상자(Docs/Design/ExternalFieldStorage.ko.md XF-D15) ----
+
+// FieldValue가 상자인 함수표다(C++ 형식 없이 런타임 TypeId로만 아는 단일 값 — enum과 그 Optional).
+// 상자 값은 소유 저장소가 없는 종류(Bool·정수·실수·Enum)이고 복사·교환은 그 값 칸만 옮긴다(할당
+// 없음, String·Text 칸은 건드리지 않는다). codec은 범용 단일 값 wire(EncodeFieldWire·
+// ParseFieldValue — 생성 codec과 같은 wire)이고, 경로 진입은 한 단계짜리 형식 지움 진입이다.
+// optional은 필드가 Optional<내부>인지다. host는
+// context·load·prepareStore·commitStore·discardStore만 채우고 함수표 valueNativeType에
+// ErasedValueNativeType()을 둔다. 불변식: 상자 FieldValue의 kind·type(enum ID)은 host load가 늘
+// 채운다(Optional unset이어도 type은 그 enum ID — unset의 값 칸은 0). 형식 지움 진입은 상자 자신의
+// kind·type을 대상 기준으로 삼으므로, 채우지 않은 상자(kind Opaque)로 진입하면
+// StaticTypeMismatch다.
+//
+// 사용 예(host가 엔진 enum 필드를 낸다):
+//   RuntimeExternalFieldOps ops = detail::MakeErasedExternalFieldOps(false);
+//   ops.context = &fieldDescriptor;
+//   ops.load = &LoadEnum;   // 상자 FieldValue에 kind Enum·type·signedInteger를 채운다
+//   ...
+//   fieldOps.valueNativeType = detail::ErasedValueNativeType();
+ROCKS_OBJECTRUNTIME_API RuntimeExternalFieldOps MakeErasedExternalFieldOps(bool optional) noexcept;
+
+// 형식 지움 상자의 경로 진입이다(분리된 상자 위 경로 — 첫 단계는 상자에 담은 필드 자신, 한 단계만).
+// 끝 단계의 Read·Write·Detach·Attach만 받고 그 밖은 NotStruct·InvalidArgument다.
+ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedValue(PathCursor& cursor, void* value) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedOptional(PathCursor& cursor,
+                                                             void* value) noexcept;
+
 } // namespace rocks::detail

@@ -62,6 +62,7 @@
 - LP6: 다른 Level 값마다 행, 대상이 상주하지 않으면 이전 행 이어 씀, 둘 다 없으면 경고, 표가 Soft 의존·`cookSoftReferences` 따름, 낡은 행이어도 Resolve 같음, 행 대상 타입 틀림 `TypeMismatch`.
   - 진행(2026-12-04, LevelEditingTests — LP3d SaveLevel이 채운다): 다른 Level 값마다 행(대상 Level의 패키지), 대상이 상주하지 않으면 이전 행 이어 씀, 둘 다 없으면 경고(`unresolvedEntityLevels`), 행의 레벨이 Soft 의존(Hard 아님), 행 대상 타입 틀림 저장 `TypeMismatch`(related = 그 대상). "낡은 행이어도 Resolve 같음"은 구조로 성립한다(`World::Resolve`가 표를 보지 않는다 — 4.4절).
 - LP7: 4.2절 시험.
+  - 진행(2026-12-04, LevelEditing_DuplicateRemapsEntities — 4.2절 "LP7 구현"): 프리팹 배치 몫 말고 전부. 프리팹 배치·펼친 노드 참조는 PF5 뒤.
 - LP8: Sparks LevelScript가 든 레벨 저장 → 쿠킹 → 로드.
 - LP9: 모르는 타입 Actor를 경고와 함께 빼고 연다(그 하위 Component·참조 정리).
 
@@ -71,7 +72,7 @@
 |---|---|---|
 | [에셋 시스템](../AssetSystem/README.ko.md) 6.3절(32행) | World 데이터를 담는 패키지의 의존 = 대표 에셋의 의존 필드(LP-D2), 기본 Hard·`LazyLoad`·다른 레벨 Soft | 끝(2026-12-04) |
 | 에셋 시스템 5.2절 Summary 행 | "ClassDefaults 행 ⊆ export 타입"은 export 타입만 — 값으로 담은 graph는 대표 에셋의 타입 표가 맡는다 | 끝(2026-12-04) |
-| 에셋 시스템 4.6절 | `WorldObjectSoftReference`, 레벨 진단의 저장·쿠킹·cooked 로드 지점 | LP3 |
+| 에셋 시스템 4.6절 | `WorldObjectSoftReference`, 레벨 진단의 저장·쿠킹·cooked 로드 지점 | `WorldObjectSoftReference`·`UnresolvedEntityReference` 끝(2026-12-04), 레벨 진단 지점은 LP3w 나머지 뒤 |
 | [Prefab](../Prefab/04-StoragePropagationRuntime.ko.md) 3.6절 | 원형 본문의 Hard 의존·타입 행을 "저장 hook이 직접 낸다"에서 LP-D2 필드 방식으로 | 끝(2026-12-04) |
 | [RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) 232행 | 값으로 담은 graph의 기본값 지문 자리 = 대표 에셋의 타입 표 | 끝(2026-12-04) |
 | [ObjectFoundations](../ObjectFoundations.ko.md) 1.3절·5.6절 | `worldOnlyCreationKey`(후속 자리 채움), 레벨 본문 한도 | LP1·LP2 |

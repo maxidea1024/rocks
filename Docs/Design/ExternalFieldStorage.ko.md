@@ -1,9 +1,11 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 8 · 상태: XF1–XF4 구현
+기준일: 2026-12-02 · 개정 10 · 상태: XF1–XF5 구현
 
 ## 개정 이력
 
+- 개정 10(2026-12-04): XF5 구현(12절).
+- 개정 9(2026-12-04): XF5 설계(11절 — XF-D15 형식 지움 단일 값 상자: C++ 형식 없이 런타임 TypeId로만 아는 enum·Optional<enum> 객체 밖 필드, ScriptRuntime EI2f8b; 리뷰 반영: 형식 지움 경로 진입, 교환·생성의 할당 없음, wire·진단 동일성 시험).
 - 개정 8(2026-12-02): XF4 리뷰 반영 — XF-D11 대조는 host가 revision마다 한 번(ScriptRuntime SR-D13), reload 기본값 전파·쿠커 표 경계, 시험 추가.
 - 개정 7(2026-12-02): XF4 구현(10절) — 레코드는 기존 빌더 그대로(객체 밖 필드의 encode가 원본 모드에서 host 초기값을 읽는다), host가 초기값을 주지 못하면 `FieldEncodeContext::ReportExternalDefaultsUnavailable`로 이유 `ExternalDefaults`(레코드 없는 정상 타입·기억), `generatedFieldCodecs`는 객체 밖 필드를 생성 codec과 같이 센다. XF-D11의 Debug 대조는 C++ 생성자 대조가 아직 없어 그것과 함께 후속.
 - 개정 6(2026-12-02): XF3b 구현(9절) — 경로의 객체 밖 분기는 getter·hook 상자 흐름의 일반화(읽기는 상자 경유, 하위 변경은 최상위 hook 상자, staged 최상위 단일 값은 dispatcher), 붙이기는 준비 때 지금 값을 읽어 두고 게시 때 host 확정 뒤 상자와 맞바꾼다(옛 값이 상자에 남는다), decodeValue에 construction·owner 인자(1단계는 host를 부르지 않는다), `detail::MakeExternalFieldOps<T, Target>`(Object/ExternalFieldOps.h). 복제: 지금 객체 복제 API는 없고 패키지 로드는 그래프, spawn은 생성 트랜잭션이라 메모리 복사 경로가 없다.
@@ -230,3 +232,23 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **XF-D11 대조(리뷰 반영):** C++ 생성자 대조는 실제로 없다(빌더는 임시 인스턴스 두 벌의 결정성만 본다). 객체 밖 필드 대조는 host가 revision마다 한 번 한다(ScriptRuntime SR-D13). 시험 `ExternalFieldDefaults_FreshObjectMatchesRecord`가 생성 직후 `FindChangedFields`가 비고, attach 초기값을 다르게 준 host에서 그 필드가 잡히는지 본다.
 - **경계:** `ExternalDefaults` 클래스는 `FindChangedFields`가 Unsupported라 reload 경계의 기본값 전파(SL 12.4)를 엔진 비교로 할 수 없다 — host가 자기 쓰기 bit(SparksReload K5)로 한다(TypeRevision TR-D10). 쿠커 표(`CookClassDefaultsTable`·`ForEachClassDefaults`)는 등록된 타입만 보므로 스크립트 클래스 인스턴스를 쿠킹하려면 host 등록(EI2)이 먼저다(빠지면 레코드 없음으로 전부 저장 — 정확성은 유지).
 - **시험(리뷰 반영 추가):** 레코드 없는 타입의 Editor 기준 저장이 전부 저장되고 왕복이 같음(`ExternalFieldDefaults_WithoutRecordSavesAll` — 이 시험이 GraphSave의 레코드 없음 판정이 이유를 직접 나열해 `ExternalDefaults`를 실패로 본 것을 잡았다, `IsClassWithoutDefaults`로 고침).
+
+## 11. 설계(XF5 — 형식 지움 단일 값 상자)
+
+- **배경:** `detail::MakeExternalFieldOps<T, Target>()`는 상자 형식·값 변환·codec·경로 진입이 모두 C++ 형식 T의 템플릿이다. Sparks 스크립트 필드의 엔진 enum(과 그 Optional)은 C++ enum 형식 없이 TypeId로만 안다(ScriptRuntime 12절 EI2f8b). 그래서 host가 C++ 형식 없이 만들 수 있는 함수표가 필요하다.
+- **XF-D15 형식 지움 단일 값 상자.** `detail::MakeErasedExternalFieldOps()`(Object/ExternalFieldOps.h)는 상자가 `FieldValue`인 함수표를 준다(host는 `context`·`load`·`prepareStore`·`commitStore`·`discardStore`만 채운다 — 다른 형식과 같다).
+  - 대상: 단일 값 필드 중 FieldValue에 소유 저장소가 없는 종류 — Bool·정수·실수·Enum, 그리고 그 내부의 Optional(`present`). 이번 소비자는 Enum·Optional<Enum>이다. String·Text·Name·참조·Soft는 상자 값 복사에 할당·토큰 규칙이 있어 이 상자에 두지 않는다(이미 고정 형식 함수표가 있다 — 필요해지면 따로 넓힌다).
+  - 상자 값 연산(`RuntimeValueOps`): 크기·정렬은 `FieldValue`, 생성은 `FieldValue(allocator)`(할당하지 않는다 — 빈 String·Text, 상자 생성은 실패하지 않는다), 소멸, 복사와 교환은 대상 종류의 값 칸(kind·present·boolean·정수·실수·type)만 옮긴다(할당 없음 — String·Text 등 allocator를 쥔 칸은 건드리지 않는다, 대상 밖 kind의 복사는 Unsupported). `nativeType`은 고유 키 `detail::ErasedValueNativeType()`다.
+  - 칸 변환(`RuntimeParameterOps`): `write`는 FieldValue를 상자에 복사한다(대상 밖 kind면 Unsupported — 스키마 대조는 경로 쓰기 검증(ValidateFieldWrite)이 먼저 하고, enum 선언 여부·대상 ID는 host 준비도 본다), `read`는 상자를 그대로 복사한다. `writeStaged`는 비운다(트랜잭션 Registry의 `write`로 간다 — 참조가 없다).
+  - codec: `encodeValue`는 상자 FieldValue를 범용 단일 값 wire로 쓴다(`EncodeFieldWire` — Optional은 present byte, enum은 `FieldEnum` 이름·값 — 생성 codec과 같은 wire). `decodeValue`는 `ParseFieldValue`로 해석한다(1단계 상자 null은 검증만 — 등록 enum 스키마로 선언 여부를 본다, 2단계는 상자에 채운다).
+  - 경로 진입(`enter` — 리뷰 반영): 고정 형식 함수표는 단일 값에도 `PathEnterDetached<Target, T>`를 준다. Detach는 그 진입을 상자에 싣고, 분리된 상자 위 경로 연산(대입 묶음의 상자 준비, CU4 Undo 캡처·적용, Interactive 편집, 클래스 기본값 되돌리기, `RevertWouldChange`·`EditValueDiffers`)이 그것으로 첫 단계(필드 자신)를 지난다. 그래서 형식 지움 진입 `detail::PathEnterErasedValue`·`PathEnterErasedOptional`(비템플릿 — Optional 여부로 둘)을 둔다. 한 단계짜리다: 대상 종류는 상자 FieldValue의 kind(host load가 정한다), `CheckTarget(kind, Optional이면 Optional)`·enum이면 `CheckEnum(상자 type)`, 끝 단계의 Detach·Attach는 상자 값 연산(`DetachValue`·`AttachValue`), Read는 상자 사본을 `PublishRead`, Write는 옛 값을 담고(Output이 있으면) 입력을 상자에 복사한 뒤 `PublishOutput`(Optional이 아니면 present = false는 InvalidArgument), 그 밖 연산·더 깊은 단계는 NotStruct다. 검증(ValidateFieldWrite — 스키마 enum 대상·선언 여부)은 고정 형식과 같은 지점을 지난다.
+- **등록(XF-D5 보강):** 함수표의 `valueNativeType`이 `ErasedValueNativeType()`이면 객체 밖 필드이고 상자 값 연산이 형식 지움 상자이며 필드가 단일 값(aggregate 아님)이어야 한다(아니면 InvalidArgument). 그런 필드의 Enum 대상은 `ResolveValueTypes`가 native 형식 대조를 건너뛴다(대상 레코드가 Enum인지·등록돼 있는지는 그대로 본다 — 의존 계수도 같다). 상속 필드를 다시 실을 때도 같은 표지를 싣는다.
+- **그 밖의 경로:** 최상위 단일 값 읽기·쓰기는 dispatcher(`load` → `read`, `write` → `prepareStore`)다. Detach·Attach는 상자 값 연산(같은 native 키라 상자 형식 대조가 맞다)이다. 같음(XF-D8)은 `read`로 얻은 FieldValue 비교다.
+- **시험(Core — 가짜 host, XF-D12):** enum·Optional<enum> 형식 지움 필드의 등록(표지가 없으면 TypeMismatch, aggregate 필드·고정 상자에 표지면 InvalidArgument), 경로 읽기·쓰기(선언 안 된 값은 검증이 거부), Detach → 상자 `PathWrite`·`PathRead` → Attach, 그래프 왕복과 wire 동일성(같은 스키마의 생성 필드와 byte가 같다 — `E`, `Optional<E>`의 있음·없음, 밑 정수 폭이 다른 enum uint8·int64), decode 1단계의 선언 안 된 값 거부 오류가 생성 codec과 같음, 클래스 기본값 레코드(raw load), 상자 복사의 대상 밖 kind Unsupported.
+
+## 12. 구현(XF5)
+
+- `Private/ErasedExternalValue.cpp`: 상자 값 연산(FieldValue — 값 칸만 복사·교환), 칸 변환, 범용 wire codec, 진입 `PathEnterErasedValue`·`PathEnterErasedOptional`, `MakeErasedExternalFieldOps(optional)`. `ErasedValueNativeType()` 선언은 `RuntimeTypeOps.h`(등록 코드가 템플릿 헤더를 끌어오지 않게), 함수표는 `ExternalFieldOps.h`.
+- 등록: `IsValidExternalField`가 표지와 상자 native 키가 함께인지·단일 값인지 보고, `ResolveValueTypes`가 형식 지움 Enum 대상의 native 대조를 건너뛴다.
+- wire 동일성: 생성 codec도 단일 값·Optional 단일 값을 `CopyFieldValue` → `EncodeFieldWire`로 쓰므로(GeneratedFieldCodec·OptionalFieldCodec) 형식 지움 상자의 `EncodeFieldWire`와 같은 함수를 지난다(구조로 같다). decode도 같은 `ParseFieldValue`다.
+- 시험: ScriptRuntime ScriptFieldTypeTests `EnumFields`(실제 host — 등록, 경로 읽기·쓰기, 분리 상자 PathDetach → 상자 PathRead·PathWrite → PathPrepareAttach, 그래프 왕복, 레코드). Core 시험 ObjectSerialization `ErasedExternalFieldTests`(가짜 host — 등록 규칙: 표지 없음·고정 상자에 표지·aggregate에 표지는 InvalidArgument, 상자 값 연산: 값 칸만 교환·대상 밖 kind 복사 Unsupported, 게시 읽기·쓰기·선언 안 된 값 거부, 분리 상자 unset 쓰기의 값 칸 비우기, 그래프 왕복, 레코드). 리뷰 반영: Write는 생성 thunk와 같은 순서(CheckOwner → 대입 → ReleasePin → PublishOutput), unset 쓰기는 값 칸을 0으로, 상자 kind·type 불변식을 헤더에. 남은 시험: 밑 정수 폭이 다른 enum(int64)의 생성 필드와 wire byte 대조, decode 1단계 거부 오류 대조.

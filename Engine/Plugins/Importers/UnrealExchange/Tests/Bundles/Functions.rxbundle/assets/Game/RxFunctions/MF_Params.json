@@ -237,6 +237,141 @@
           "bShowInputs": true,
           "bShowOutputs": true
         }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-00000000000d",
+        "name": "V0",
+        "class": "MaterialExpressionVectorParameter",
+        "position": [
+          0,
+          400
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "RGB",
+            "mask": [
+              1,
+              1,
+              1,
+              0
+            ]
+          },
+          {
+            "name": "R",
+            "mask": [
+              1,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "name": "G",
+            "mask": [
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          {
+            "name": "B",
+            "mask": [
+              0,
+              0,
+              1,
+              0
+            ]
+          },
+          {
+            "name": "A",
+            "mask": [
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "name": "RGBA",
+            "mask": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ],
+        "properties": {
+          "DefaultValue": {
+            "R": 0,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "ParameterName": "Color",
+          "ExpressionGUID": {
+            "A": 13,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Group": "None",
+          "SortPriority": 32,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-00000000000e",
+        "name": "B0",
+        "class": "MaterialExpressionStaticBoolParameter",
+        "position": [
+          0,
+          600
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "DefaultValue": false,
+          "ParameterName": "UseX",
+          "ExpressionGUID": {
+            "A": 14,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Group": "None",
+          "SortPriority": 32,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
       }
     ]
   }

@@ -104,6 +104,18 @@ const script_math::MathMirror* MathFieldMirror(StringView type) noexcept {
     return nullptr;
 }
 
+// 타입 표기가 이 모듈 TYPE 표의 enum(Sparks enum) 이름인지다(12절 EI2f8b — 모듈 자기 선언이라
+// 이름으로 본다, TYPE 표에는 id가 없다).
+bool IsModuleEnum(const sparks::BytecodeModule& module, StringView name) noexcept {
+    for (const sparks::BytecodeType& type : module.types) {
+        if (type.kind == sparks::BytecodeTypeKind::Enum && module.String(type.name) == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // CLAS 필드 타입 표기가 `Soft<…>?`(SL 3.6 정규형 — 12절 EI2f8a)인지다.
 bool IsSoftFieldType(StringView type) noexcept {
     return type.StartsWith("Soft<") && type.EndsWith(">?");
@@ -574,6 +586,133 @@ struct ScriptClassOps {
         platform::Fatal("Script math field type has no external field ops");
     }
 
+    // ---- 엔진 enum 필드(12절 EI2f8b — 형식 지움 상자, ExternalFieldStorage XF-D15) ----
+
+    // 필드의 enum TypeId다(`E?`면 내부).
+    static ValueType EnumTypeOf(const ScriptFieldRecord& field) noexcept {
+        return field.kind == ValueKind::Optional ? field.element : field.value;
+    }
+
+    // VM case 번호([case] 또는 [있음, case]) → 상자 FieldValue{Enum, id, enumerator 값}.
+    static Result<void> LoadEnum(const RuntimeExternalFieldOps& self,
+                                 const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        FieldValue& out = *static_cast<FieldValue*>(box);
+        const ValueType type = EnumTypeOf(field);
+        const uint64* slots = storage.Value().scalars.Data() + field.location.at;
+        out.kind = ValueKind::Enum;
+        out.type = type.type;
+        out.signedInteger = 0;
+        out.present = true;
+        if (field.kind == ValueKind::Optional) {
+            // f8a2와 같은 표지 규칙(0·1, 없음은 모든 slot 0).
+            if (slots[0] > 1 || (slots[0] == 0 && slots[1] != 0)) {
+                Log::Error(LogScriptClass,
+                           "Script field {Field} of {Class} holds an optional value with flag "
+                           "{Flag} that the VM does not make",
+                           field.name, field.owner->name.View(), slots[0]);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (slots[0] == 0) {
+                out.present = false; // type은 그 enum ID로 둔다
+                return Result<void>::Success();
+            }
+
+            ++slots;
+        }
+
+        if (!field.owner->runtime->host_.FromScalars(type, slots, out)) {
+            Log::Error(LogScriptClass,
+                       "Script field {Field} of {Class} holds enum case {Case} with no engine "
+                       "enumerator",
+                       field.name, field.owner->name.View(), slots[0]);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        out.kind = ValueKind::Enum;
+        out.present = true;
+        return Result<void>::Success();
+    }
+
+    // 상자 FieldValue → case 번호. 필드 enum이 아니면 TypeMismatch, case가 없는 값(Hidden·선언 안
+    // 됨)이면 InvalidArgument(값 유지).
+    static Result<void> PrepareEnum(const RuntimeExternalFieldOps& self,
+                                    const ExternalFieldTarget& target, void* box,
+                                    PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        const FieldValue& value = *static_cast<const FieldValue*>(box);
+        const ValueType type = EnumTypeOf(field);
+        const bool optional = field.kind == ValueKind::Optional;
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = runtime.host_.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = ScalarBank;
+        slot.count = field.location.slots;
+        if (!optional || value.present) {
+            if (value.kind != ValueKind::Enum || value.type != type.type) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script enum field {Field} of {Class} carries a value "
+                           "of another type",
+                           field.name, field.owner->name.View());
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            uint64 cases[ScriptHost::MaxValueSlots] = {};
+            if (!runtime.host_.ScalarsOf(type, value, cases)) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script enum field {Field} of {Class} was rejected: "
+                           "enumerator value {Value} has no Sparks case (hidden or undeclared)",
+                           field.name, field.owner->name.View(), value.signedInteger);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (optional) {
+                slot.values[0] = 1;
+                slot.values[1] = cases[0];
+            } else {
+                slot.values[0] = cases[0];
+            }
+        }
+
+        WritePrepared(prepared, slot);
+        return Result<void>::Success();
+    }
+
+    static RuntimeExternalFieldOps EnumOps(bool optional) noexcept {
+        RuntimeExternalFieldOps ops = MakeErasedExternalFieldOps(optional);
+        ops.load = &LoadEnum;
+        ops.prepareStore = &PrepareEnum;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
     // ---- Optional 필드(12절 EI2f8a2) ----
 
     // [있음, 값…](없음은 모든 slot 0) 또는 Buf(null = 없음) → Optional<U> 상자.
@@ -890,6 +1029,12 @@ struct ScriptClassOps {
     // nativeType은 enum·struct 대상의 값 native 키다(등록이 대조한다 — 그 밖은 null로 둔다).
     static RuntimeExternalFieldOps OpsFor(const ScriptFieldRecord& field,
                                           const void*& nativeType) noexcept {
+        if (field.kind == ValueKind::Enum ||
+            (field.kind == ValueKind::Optional && field.element.kind == ValueKind::Enum)) {
+            nativeType = ErasedValueNativeType();
+            return EnumOps(field.kind == ValueKind::Optional);
+        }
+
         if (field.kind == ValueKind::Optional) {
             return OptionalOpsFor(field, nativeType);
         }
@@ -1102,7 +1247,43 @@ struct ScriptClassOps {
             ValueType element{};
             const StringView type =
                 field.type == sparks::NoBytecodeIndex ? StringView() : bytecode.String(field.type);
-            if (field.slots == 1 && field.bank == ScalarBank) {
+            // 엔진 enum 필드(`E`·`E?` — 12절 EI2f8b): Scalar 1·2 slot에 대상 TypeId가 있다.
+            const bool optionalShape = field.slots == 2 && type.EndsWith("?");
+            if (field.bank == ScalarBank && !field.targetId.IsZero() &&
+                (field.slots == 1 || optionalShape)) {
+                const StringView bare =
+                    optionalShape ? StringView(type.Data(), type.ByteCount() - 1) : type;
+                const TypeId target = GuidOf(field.targetId);
+                if (ScalarKindOf(bare) != ValueKind::Opaque) {
+                    return refuse(ErrorCode::InvalidArgument,
+                                  "a number field carries a target TypeId");
+                }
+
+                auto enumeration = types.AcquireValueType(target, TypeKind::Enum);
+                if (!enumeration) {
+                    if (IsModuleEnum(bytecode, bare)) {
+                        return refuse(ErrorCode::Unsupported,
+                                      "Sparks enum fields arrive in EI2f8e (runtime enum "
+                                      "registration)");
+                    }
+
+                    return refuse(ErrorCode::NotFound,
+                                  "an enum field's target type is not a registered engine enum");
+                }
+
+                // Flags enum은 Sparks에 노출되지 않는다(SparksBinding B4 — case 번호 대응이 없다).
+                if ((enumeration.Value().Enum().flags & static_cast<uint32>(EnumFlags::Flags)) !=
+                    0) {
+                    return refuse(ErrorCode::Unsupported, "a flags enum has no Sparks cases");
+                }
+
+                if (optionalShape) {
+                    element = ValueType{ValueKind::Enum, target};
+                    value = ValueType{ValueKind::Optional, TypeId{}};
+                } else {
+                    value = ValueType{ValueKind::Enum, target};
+                }
+            } else if (field.slots == 1 && field.bank == ScalarBank) {
                 value.kind = ScalarKindOf(type);
             } else if (field.slots == 1 && field.bank == BufBank && type == "string") {
                 value.kind = ValueKind::Utf8String;
@@ -1172,8 +1353,8 @@ struct ScriptClassOps {
 
             if (value.kind == ValueKind::Opaque) {
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (enum and enum?: "
-                              "EI2f8b, struct and struct?: EI2f8c, containers: EI2f8d, Name and "
+                              "a field type has no engine value mapping yet (struct and struct?: "
+                              "EI2f8c, containers: EI2f8d, Sparks enums: EI2f8e, Name and "
                               "non-optional Soft: EI5)");
             }
 
@@ -1186,6 +1367,7 @@ struct ScriptClassOps {
             script.owner = &record;
             script.id = GuidOf(field.id);
             script.kind = value.kind;
+            script.value = value;
             script.name = bytecode.String(field.name);
             script.element = element;
             script.mirror =

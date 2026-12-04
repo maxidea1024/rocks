@@ -10,11 +10,11 @@
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialInstanceParameters.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <NodeGraph/NodePropertyReader.h>
-#include <MaterialSchema/ParameterKey.generated.h>
 
 // 인스턴스 override 변환이다(Docs/Design/UnrealExchange 8.7절 14번 UX4b1b3b1 3–5).
 
@@ -29,8 +29,8 @@ constexpr StringView AssetIdField = "assetId";
 constexpr StringView SharedField = "shared";
 // 함수 호출 깊이 상한이다(MaterialCompiler MaxFunctionCallDepth — 번역도 넘으면 V9 오류다).
 constexpr uint32 MaxCallDepth = 64;
-// 함수 인스턴스 부모 사슬 상한이다(Material MaxMaterialInstanceChain과 같은 값 — 순환 방지).
-constexpr uint32 MaxParentChain = 64;
+// 함수 인스턴스 부모 사슬 상한이다(머티리얼 인스턴스 사슬과 같은 상한 — 순환 방지).
+constexpr usize MaxParentChain = MaxMaterialInstanceChain;
 
 // UE override 값 모양이다.
 enum class ValueShape : uint8 {
@@ -97,6 +97,29 @@ constexpr StringView RocksColorKeys[] = {"r", "g", "b", "a"};
 constexpr StringView VectorKeys[] = {"X", "Y", "Z", "W"};
 constexpr StringView RocksVectorKeys[] = {"x", "y", "z", "w"};
 constexpr usize ValueComponents = 4;
+// 원소 공용 칸(쓰지 않는 UE 칸 포함)과 scalar atlas 칸이다(UE FScalarParameterValue::AtlasData).
+constexpr StringView CommonElementKeys[] = {"ParameterInfo", "ExpressionGUID",
+                                            "ParameterName_DEPRECATED"};
+constexpr StringView AtlasDataKey = "AtlasData";
+constexpr StringView AtlasPositionKey = "bIsUsedAsAtlasPosition";
+constexpr StringView ValueMembers[] = {"ParameterValue"};
+constexpr StringView FontMembers[] = {"FontValue", "FontPage"};
+constexpr StringView SwitchMembers[] = {"bOverride", "Value"};
+constexpr StringView MaskMembers[] = {"bOverride", "R", "G", "B", "A"};
+// JSON 출력 키다(Rocks override struct 필드).
+constexpr StringView KeyField = "key";
+constexpr StringView OwnerField = "ownerAssetId";
+constexpr StringView ParameterIdField = "parameterId";
+constexpr StringView ScopeField = "scope";
+constexpr StringView KindField = "kind";
+constexpr StringView CallPathField = "callPath";
+constexpr StringView GlobalScope = "Global";
+constexpr StringView FunctionCallScope = "FunctionCall";
+constexpr StringView ValueField = "value";
+constexpr StringView FontField = "font";
+constexpr StringView PageField = "page";
+// Guid 텍스트 버퍼 크기다.
+constexpr usize GuidTextBytes = 64;
 
 bool SameIgnoreCase(StringView left, StringView right) noexcept {
     if (left.ByteCount() != right.ByteCount()) {
@@ -133,7 +156,6 @@ bool SamePath(Span<const Guid> left, Span<const Guid> right) noexcept {
 // 자리 모으기 상태다.
 struct SiteCollector {
     AssetImportContext& context;
-    const nodegraph::NodeTypeRegistry& nodeTypes;
     const material::MaterialNodeCatalog& catalog;
     Array<ParameterSite>& out;
     Array<ExchangeSettingWarning>& warnings;
@@ -152,7 +174,7 @@ struct SiteCollector {
     Result<ObjectHandle> BaseFunction(ObjectHandle function) noexcept {
         ObjectRegistry& registry = context.Registry();
         ObjectHandle current = function;
-        for (uint32 step = 0; step <= MaxParentChain; ++step) {
+        for (usize step = 0; step <= MaxParentChain; ++step) {
             if (current == ObjectHandle{}) {
                 return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
             }
@@ -213,7 +235,7 @@ struct SiteCollector {
     // function(MaterialFunction) 그래프의 파라미터 자리를 모으고 호출을 따라 들어간다.
     Result<void> Visit(ObjectHandle function, Array<Guid>& path) noexcept {
         ObjectRegistry& registry = context.Registry();
-        if (path.Size() > MaxCallDepth) {
+        if (path.Size() >= MaxCallDepth) {
             return Warn(AssetDiagnosticCode::UnsupportedSetting, path.Size());
         }
 
@@ -353,6 +375,20 @@ struct SiteCollector {
     }
 };
 
+// 값 모양의 값 칸이다.
+Span<const StringView> ShapeMembers(ValueShape shape) noexcept {
+    switch (shape) {
+    case ValueShape::Font:
+        return Span<const StringView>(FontMembers);
+    case ValueShape::Switch:
+        return Span<const StringView>(SwitchMembers);
+    case ValueShape::Mask:
+        return Span<const StringView>(MaskMembers);
+    default:
+        return Span<const StringView>(ValueMembers);
+    }
+}
+
 // 원소 하나를 쓰는 상태다.
 struct OverrideWriter {
     JsonWriter& writer;
@@ -368,8 +404,39 @@ struct OverrideWriter {
         return warnings.TryPushBack(warning);
     }
 
+    // 원소의 모르는 멤버는 UnsupportedSetting이다. AtlasData는 atlas 위치로 쓸 때만(Rocks
+    // override에 curve·atlas 칸이 없다) 경고한다(UX4b1b3b1 3).
+    Result<void> CheckMembers(const OverrideArray& array, JsonValue item, uint64 detail,
+                              StringView name) noexcept {
+        for (usize at = 0; at < item.Size(); ++at) {
+            const StringView key = item.KeyAt(at);
+            bool known = false;
+            for (const StringView& common : CommonElementKeys) {
+                known = known || common == key;
+            }
+
+            for (const StringView& member : ShapeMembers(array.shape)) {
+                known = known || member == key;
+            }
+
+            if (array.shape == ValueShape::Scalar && key == AtlasDataKey) {
+                const JsonValue used = exchange_detail::Member(item.ValueAt(at), AtlasPositionKey);
+                known = !(used.IsBool() && used.GetBool());
+            }
+
+            if (!known) {
+                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedSetting, detail, name);
+                    !warned) {
+                    return warned;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> WriteGuid(Guid value) noexcept {
-        StringBuilder<64> text(allocator);
+        StringBuilder<GuidTextBytes> text(allocator);
         if (auto formatted = text.TryAppendFormat("{}", value); !formatted) {
             return formatted;
         }
@@ -379,12 +446,12 @@ struct OverrideWriter {
 
     Result<void> WriteKey(const ParameterSite& site) noexcept {
         const bool global = site.callPath.IsEmpty();
-        const bool written = writer.Key("key") && writer.BeginObject() &&
-                             writer.Key("ownerAssetId") && WriteGuid(site.owner.value) &&
-                             writer.Key("parameterId") && WriteGuid(site.parameterId) &&
-                             writer.Key("scope") && writer.BeginObject() && writer.Key("kind") &&
-                             writer.String(global ? "Global" : "FunctionCall") &&
-                             writer.Key("callPath") && writer.BeginArray();
+        const bool written =
+            writer.Key(KeyField) && writer.BeginObject() && writer.Key(OwnerField) &&
+            WriteGuid(site.owner.value) && writer.Key(ParameterIdField) &&
+            WriteGuid(site.parameterId) && writer.Key(ScopeField) && writer.BeginObject() &&
+            writer.Key(KindField) && writer.String(global ? GlobalScope : FunctionCallScope) &&
+            writer.Key(CallPathField) && writer.BeginArray();
         if (!written) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -406,11 +473,11 @@ struct OverrideWriter {
         const JsonValue value = exchange_detail::Member(item, ParameterValueKey);
         switch (array.shape) {
         case ValueShape::Scalar:
-            return writer.Key("value") && writer.Value(value)
+            return writer.Key(ValueField) && writer.Value(value)
                        ? Result<void>::Success()
                        : Result<void>::Failure(ErrorCode::OutOfMemory);
         case ValueShape::Color:
-            if (!writer.Key("value") || !writer.BeginObject()) {
+            if (!writer.Key(ValueField) || !writer.BeginObject()) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
@@ -433,18 +500,18 @@ struct OverrideWriter {
 
             return Result<void>::Success();
         case ValueShape::TextureReference:
-            return writer.Key("value") && writer.String(assetPath)
+            return writer.Key(ValueField) && writer.String(assetPath)
                        ? Result<void>::Success()
                        : Result<void>::Failure(ErrorCode::OutOfMemory);
         case ValueShape::AssetReference:
         case ValueShape::Font: {
             const bool font = array.shape == ValueShape::Font;
-            if (!writer.Key(font ? "font" : "value") || !writer.BeginObject() ||
+            if (!writer.Key(font ? FontField : ValueField) || !writer.BeginObject() ||
                 !writer.Key(AssetIdField) || !WriteGuid(asset->value) || !writer.EndObject()) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
-            if (font && (!writer.Key("page") ||
+            if (font && (!writer.Key(PageField) ||
                          !writer.Value(exchange_detail::Member(item, FontPageKey)))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
@@ -453,7 +520,7 @@ struct OverrideWriter {
         }
 
         case ValueShape::Switch:
-            return writer.Key("value") &&
+            return writer.Key(ValueField) &&
                            writer.Value(exchange_detail::Member(item, SwitchValueKey))
                        ? Result<void>::Success()
                        : Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -520,10 +587,11 @@ bool ValidValue(const OverrideArray& array, JsonValue item) noexcept {
 } // namespace
 
 Result<void> CollectFunctionParameterSites(AssetImportContext& context,
-                                           const nodegraph::NodeTypeRegistry& nodeTypes,
                                            const material::MaterialNodeCatalog& catalog,
                                            ObjectHandle function, Array<ParameterSite>& out,
-                                           Array<ExchangeSettingWarning>& warnings) noexcept {
+                                           Array<ExchangeSettingWarning>& warnings,
+                                           bool& parentMissing) noexcept {
+    parentMissing = false;
     NamePool* names = context.Registry().Names();
     if (names == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -534,15 +602,11 @@ Result<void> CollectFunctionParameterSites(AssetImportContext& context,
         return Result<void>::Failure(callType.Error());
     }
 
-    SiteCollector collector{context,
-                            nodeTypes,
-                            catalog,
-                            out,
-                            warnings,
-                            callType.Value(),
-                            Array<ObjectHandle>(out.GetAllocator())};
+    SiteCollector collector{context,  catalog,          out,
+                            warnings, callType.Value(), Array<ObjectHandle>(out.GetAllocator())};
     auto base = collector.BaseFunction(function);
     if (!base) {
+        parentMissing = base.Error() != ErrorCode::OutOfMemory;
         return Result<void>::Failure(base.Error());
     }
 
@@ -564,6 +628,7 @@ Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSit
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+        Array<StringView> used(allocator);
         if (items.IsValid() && !items.IsArray()) {
             corruptDetail = static_cast<uint64>(arrayIndex) << OverrideDetailShift;
             return Result<void>::Failure(ErrorCode::CorruptData);
@@ -596,38 +661,45 @@ Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSit
                 continue;
             }
 
-            // static은 bOverride 참만, 같은 이름은 처음 것만이다(UE IsOverride·찾기 순서).
+            if (auto checked = out.CheckMembers(array, item, detail, name.GetString()); !checked) {
+                return checked;
+            }
+
+            // static은 bOverride 참만이다(UE IsOverride).
             if (array.isStatic && !override.GetBool()) {
                 continue;
             }
 
+            // 에셋 값: null은 부모로 내려간다(UE IsValid — 이름을 쓰지 않는다).
+            const bool assetValue = array.shape == ValueShape::TextureReference ||
+                                    array.shape == ValueShape::AssetReference ||
+                                    array.shape == ValueShape::Font;
+            const JsonValue assetJson = exchange_detail::Member(
+                item, array.shape == ValueShape::Font ? FontValueKey : ParameterValueKey);
+            if (assetValue && assetJson.IsNull()) {
+                continue;
+            }
+
+            // 같은 이름은 UE 조회를 통과한 처음 원소만이다(UE 찾기 순서 — 대상이 없어 버리는 에셋
+            // 값도 UE에서는 유효한 값이라 이름을 쓴다).
             bool earlier = false;
-            for (usize before = 0; before < at; ++before) {
-                const JsonValue other = exchange_detail::Member(
-                    exchange_detail::Member(items.At(before), ParameterInfoKey), InfoNameKey);
-                const JsonValue otherOverride =
-                    exchange_detail::Member(items.At(before), OverrideKey);
-                const bool counted = !array.isStatic || otherOverride.GetBool();
-                earlier = earlier || (counted && other.IsString() &&
-                                      SameIgnoreCase(other.GetString(), name.GetString()));
+            for (const StringView& other : used) {
+                earlier = earlier || SameIgnoreCase(other, name.GetString());
             }
 
             if (earlier) {
                 continue;
             }
 
-            // 에셋 값: null은 부모로 내려간다(UE IsValid), 이번 임포트에 없으면 경고 뒤 버린다.
+            if (auto pushed = used.TryPushBack(name.GetString()); !pushed) {
+                return pushed;
+            }
+
+            // 이번 임포트에 없는 에셋 값은 경고 뒤 버린다.
             StringView assetPath;
             const AssetId* asset = nullptr;
-            if (array.shape == ValueShape::TextureReference ||
-                array.shape == ValueShape::AssetReference || array.shape == ValueShape::Font) {
-                const JsonValue value = exchange_detail::Member(
-                    item, array.shape == ValueShape::Font ? FontValueKey : ParameterValueKey);
-                if (value.IsNull()) {
-                    continue;
-                }
-
-                assetPath = exchange_detail::Member(value, ObjectPathKey).GetString();
+            if (assetValue) {
+                assetPath = exchange_detail::Member(assetJson, ObjectPathKey).GetString();
                 asset = references.Find(assetPath);
                 if (asset == nullptr) {
                     if (auto warned = out.Warn(AssetDiagnosticCode::MissingUnrealDependency, detail,

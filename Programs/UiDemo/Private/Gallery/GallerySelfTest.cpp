@@ -37,6 +37,7 @@
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Layout/ExpandableArea.h>
@@ -1085,56 +1086,81 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
         return BrowserDetailsFailed;
     }
 
+    // Details는 이름·값 격자다(16.14절 — PGM): 배열 머리·원소, 펼침·더하기, 값 편집 유지, 검색,
+    // 묶음 펼침, 색 선택기.
     BrowserDetails& details = *view->Details();
-    if (!FindLabel(details, "2 elements") || !FindLabel(details, "Element 0") ||
-        !FindLabel(details, "Element 1") || FindLabel(details, "Element 2")) {
+    PropertyGrid* detailGrid = details.Grid();
+    const BrowserDetailsSource& detailSource = details.Source();
+    const uint64 slots = detailSource.PropertyKey("Material Slots");
+    if (!detailGrid || slots == 0 || !FindLabel(details, "2 Array elements") ||
+        !detailGrid->IsItemVisible(detailSource.ElementKey("Material Slots", 0)) ||
+        !detailGrid->IsItemVisible(detailSource.ElementKey("Material Slots", 1)) ||
+        detailGrid->IsItemVisible(detailSource.ElementKey("Material Slots", 2))) {
         return BrowserDetailsFailed;
     }
 
-    const auto collapseArray = Center(details.ArrayToggle("Material Slots"));
-    if (!collapseArray || !Click(app, *collapseArray) || !layout() ||
-        FindLabel(details, "Element 0")) {
+    if (!detailGrid->SetExpanded(slots, false) || !layout() ||
+        detailGrid->IsItemVisible(detailSource.ElementKey("Material Slots", 0)) ||
+        !detailGrid->SetExpanded(slots, true) || !layout() ||
+        !detailGrid->IsItemVisible(detailSource.ElementKey("Material Slots", 0))) {
         return BrowserDetailsFailed;
     }
 
-    const auto expandArray = Center(details.ArrayToggle("Material Slots"));
-    if (!expandArray || !Click(app, *expandArray) || !layout() ||
-        !FindLabel(details, "Element 0")) {
+    // 더하기는 원본에 원소를 더하고 새 원소를 보인다.
+    Button* addSlot =
+        detailGrid->HighlightItem(slots) && layout() ? detailGrid->ArrayAddButton(slots) : nullptr;
+    const auto addElement = Center(addSlot);
+    if (!addElement || !Click(app, *addElement) || !layout() ||
+        !FindLabel(details, "3 Array elements") ||
+        !detailGrid->IsItemVisible(detailSource.ElementKey("Material Slots", 2)) ||
+        !detailGrid->HighlightItem(0)) {
         return BrowserDetailsFailed;
     }
 
-    const auto addElement = Center(details.ArrayAddButton("Material Slots"));
-    if (!addElement || !Click(app, *addElement) || !layout() || !FindLabel(details, "3 elements") ||
-        !FindLabel(details, "Element 2")) {
+    // 숫자(↑ 한 단계)·체크 상자(누름)를 사용자처럼 고치면 원본 값 글자가 바뀌고, 보기를 바꿔 다시
+    // 찾은 행도 같은 값이다.
+    const uint64 lodCount = detailSource.PropertyKey("LOD Count");
+    const uint64 collision = detailSource.PropertyKey("Collision");
+    const auto spinOf = [detailGrid](uint64 key) noexcept -> SpinBox* {
+        Element* row = detailGrid->RowElement(key);
+        return row ? FindActive<SpinBox>(*row) : nullptr;
+    };
+    const auto checkOf = [detailGrid](uint64 key) noexcept -> CheckBox* {
+        Element* row = detailGrid->RowElement(key);
+        return row ? FindActive<CheckBox>(*row) : nullptr;
+    };
+    SearchBox* detailSearch = detailGrid->Search();
+    SpinBox* detailNumber = spinOf(lodCount);
+    if (!detailSearch || !detailNumber || !app.SetFocus(0, *detailNumber) ||
+        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Up)) || !layout() ||
+        detailSource.DisplayText("LOD Count") != "4") {
         return BrowserDetailsFailed;
     }
 
-    SearchBox* detailSearch = FindActive<SearchBox>(details);
-    SpinBox* detailNumber = FindActive<SpinBox>(details);
-    CheckBox* detailCheck = FindActive<CheckBox>(details);
-    if (!detailSearch || !detailNumber || !detailCheck || !detailNumber->SetValue(5) ||
-        detailNumber->Value() != 5) {
-        return BrowserDetailsFailed;
-    }
-
-    const CheckState previousState = detailCheck->GetState();
+    CheckBox* detailCheck = checkOf(collision);
     const auto checkPoint = Center(detailCheck);
-    if (!checkPoint || !Click(app, *checkPoint) || detailCheck->GetState() == previousState) {
+    if (!checkPoint || detailSource.DisplayText("Collision") != "True" ||
+        !Click(app, *checkPoint) || !layout() || detailSource.DisplayText("Collision") != "False") {
         return BrowserDetailsFailed;
     }
 
-    const CheckState editedState = detailCheck->GetState();
+    const auto editedKept = [&]() noexcept {
+        SpinBox* number = spinOf(lodCount);
+        CheckBox* check = checkOf(collision);
+        return number && number->Value() == 4 && check &&
+               check->GetState() == CheckState::Unchecked &&
+               FindLabel(details, "3 Array elements") &&
+               detailSource.DisplayText("LOD Count") == "4";
+    };
     const BrowserViewMode originalMode = view->ViewMode();
     view->SetViewMode(originalMode == BrowserViewMode::Tiles ? BrowserViewMode::List
                                                              : BrowserViewMode::Tiles);
-    if (!layout() || !view->AssetView()->IsSelected(mesh) || detailNumber->Value() != 5 ||
-        detailCheck->GetState() != editedState || !FindLabel(details, "3 elements")) {
+    if (!layout() || !view->AssetView()->IsSelected(mesh) || !editedKept()) {
         return BrowserDetailsFailed;
     }
 
     view->SetViewMode(originalMode);
-    if (!layout() || !view->AssetView()->IsSelected(mesh) || detailNumber->Value() != 5 ||
-        detailCheck->GetState() != editedState || !FindLabel(details, "3 elements")) {
+    if (!layout() || !view->AssetView()->IsSelected(mesh) || !editedKept()) {
         return BrowserDetailsFailed;
     }
 
@@ -1161,26 +1187,24 @@ int VerifyContentBrowser(Allocator& allocator, Application& app, DockManager& do
 
     showcase->ClearSelection();
     const uint64 character = BrowserKey(*view, "DA_Character");
-    if (!showcase->SetItemSelection(character, true) || !layout() ||
-        !FindLabel(details, "Character Base") || !FindLabel(details, "Collision Settings") ||
-        !FindLabel(details, "Collision Responses") || !FindLabel(details, "Possessed Pickups") ||
-        !FindActive<ColorPickerButton>(details)) {
+    if (!showcase->SetItemSelection(character, true) || !layout()) {
         return BrowserDetailsFailed;
     }
 
-    auto* collisionSettings = Ancestor<ExpandableArea>(FindLabel(details, "Collision Settings"));
-    if (!collisionSettings || !collisionSettings->IsExpanded()) {
+    // 안 묶음 키는 자산을 고른 뒤 정해진다(범주·묶음 이름으로).
+    const uint64 collisionSettings = detailSource.NestedGroupKey(0);
+    const uint64 collisionResponses = detailSource.NestedGroupKey(1);
+    if (!FindLabel(details, "Character Base") || !detailGrid->IsItemVisible(collisionSettings) ||
+        !detailGrid->IsItemVisible(collisionResponses) ||
+        !detailGrid->IsItemVisible(detailSource.PropertyKey("Possessed Pickups")) ||
+        !detailGrid->IsExpanded(collisionSettings)) {
         return BrowserDetailsFailed;
     }
 
-    collisionSettings->SetExpanded(false);
-    if (!layout() || collisionSettings->IsExpanded()) {
-        return BrowserDetailsFailed;
-    }
-
-    collisionSettings->SetExpanded(true);
-    if (!layout() || !collisionSettings->IsExpanded() ||
-        !FindLabel(details, "Collision Responses")) {
+    if (!detailGrid->SetExpanded(collisionSettings, false) || !layout() ||
+        detailGrid->IsItemVisible(collisionResponses) ||
+        !detailGrid->SetExpanded(collisionSettings, true) || !layout() ||
+        !detailGrid->IsItemVisible(collisionResponses)) {
         return BrowserDetailsFailed;
     }
 
@@ -2673,15 +2697,12 @@ int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& pag
         return PropertyGridArrayFailed;
     }
 
-    // 값 칸(분할 막대의 둘째 칸)의 첫 버튼이 더하기다.
+    // 값 칸(분할 막대의 둘째 칸 — 원소 메뉴·비우기 단추를 찾는다)이다. 더하기는 격자 접근자다.
     const auto valueColumn = [](Element* line) noexcept -> Element* {
         Splitter* columns = line ? FindActive<Splitter>(*line) : nullptr;
         return columns && columns->ChildCount() > 1 ? columns->ChildAt(1) : nullptr;
     };
-    usize addIndex = 0;
-    Element* tagsValue = valueColumn(tags);
-    Button* add = tagsValue ? FindButton(*tagsValue, addIndex) : nullptr;
-    const Optional<Vec2> addPoint = Center(add);
+    const Optional<Vec2> addPoint = Center(grid.ArrayAddButton(DetailsTagsKey));
     if (!addPoint || !Click(app, *addPoint) || data.tags.Size() != 4 || !paint() ||
         !grid.IsItemVisible(DetailsTagsElementBase + 3)) {
         return PropertyGridArrayFailed;
@@ -2720,7 +2741,7 @@ int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& pag
 
     // 비우기(값 칸 둘째 버튼)는 원소를 모두 지운다.
     usize clearIndex = 1;
-    tagsValue = valueColumn(row(DetailsTagsKey));
+    Element* tagsValue = valueColumn(row(DetailsTagsKey));
     Button* clear = tagsValue ? FindButton(*tagsValue, clearIndex) : nullptr;
     const Optional<Vec2> clearPoint = Center(clear);
     if (!clearPoint || !Click(app, *clearPoint) || !data.tags.IsEmpty() || !paint() ||
@@ -3003,7 +3024,8 @@ bool VerifySpectrumEdgeDrag(Allocator& allocator) noexcept {
 
 bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcept {
     ProjectSettingsView* settingsView = nullptr;
-    EditableTextBox* projectName = nullptr;
+    // 편집한 프로젝트 이름(원본 값)이다 — 창을 닫았다 열어도 남는지 본다.
+    String editedName(allocator);
     {
         auto dock = gallery.CreateProjectSettings();
         if (!dock) {
@@ -3016,7 +3038,10 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
         };
         app.SetRoot(dock.Value());
         const Geometry viewport = Geometry::Root({1100, 760}, {});
-        if (!app.UpdatePaintCache(viewport, 1)) {
+        const auto paint = [&app, &viewport]() noexcept {
+            return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+        };
+        if (!paint()) {
             return false;
         }
 
@@ -3032,27 +3057,54 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
         }
 
         settingsView = FindActive<ProjectSettingsView>(*dock.Value());
-        if (!settingsView || settingsView->SelectedSection() != 1 ||
-            !FindLabel(*settingsView, "Default Game Director") ||
-            !FindLabel(*settingsView, "Editor Template Map Overrides")) {
+        PropertyGrid* grid = settingsView ? settingsView->Grid() : nullptr;
+        if (!settingsView || !grid || settingsView->SelectedSection() != 1) {
             return false;
         }
 
+        ProjectSettingsSource& source = settingsView->Source();
+        // 속성 행의 값 부품이다(격자 행은 다시 묶일 수 있어 매번 찾는다).
+        const auto field = [grid, &source](StringView name) noexcept -> Element* {
+            return grid->RowElement(source.FieldKey(name));
+        };
+        if (!grid->IsItemVisible(source.FieldKey("Default Game Director")) ||
+            !grid->IsItemVisible(source.FieldKey("Editor Template Map Overrides")) ||
+            !grid->IsItemVisible(source.FieldKey("Default Pawn Class"))) {
+            return false;
+        }
+
+        // 프로젝트 이름을 사용자처럼 고친다(끝에 글자를 친다 — 원본이 바뀜 알림으로 받는다).
         settingsView->SelectSection(0);
-        auto* nameRow = Ancestor<HorizontalStack>(FindLabel(*settingsView, "Project Name"));
-        projectName = nameRow ? FindActive<EditableTextBox>(*nameRow) : nullptr;
-        if (!projectName || !projectName->Editor().SetText("Review Sample")) {
+        Element* nameRow = paint() ? field("Project Name") : nullptr;
+        auto* projectName = nameRow ? FindActive<EditableTextBox>(*nameRow) : nullptr;
+        if (!projectName || !app.SetFocus(0, projectName->Editor()) ||
+            !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::End))) {
             return false;
         }
 
+        for (char letter : StringView(" Review")) {
+            if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
+                return false;
+            }
+        }
+
+        if (source.FieldText("Project Name") != projectName->Editor().GetText() ||
+            !editedName.TryAssign(source.FieldText("Project Name")) ||
+            !editedName.View().Contains("Review")) {
+            return false;
+        }
+
+        // 다른 섹션에 갔다 와도 원본 값과 새로 묶인 행의 값이 같다.
         settingsView->SelectSection(1);
         settingsView->SelectSection(0);
-        if (projectName->Editor().GetText() != "Review Sample") {
+        nameRow = paint() ? field("Project Name") : nullptr;
+        projectName = nameRow ? FindActive<EditableTextBox>(*nameRow) : nullptr;
+        if (!projectName || projectName->Editor().GetText() != editedName.View()) {
             return false;
         }
 
         settingsView->SelectSection(4);
-        auto* priorityRow = Ancestor<HorizontalStack>(FindLabel(*settingsView, "Priority"));
+        Element* priorityRow = paint() ? field("Priority") : nullptr;
         auto* priority = priorityRow ? FindActive<SpinBox>(*priorityRow) : nullptr;
         if (!priority || priority->GetNumericKind() != NumericKind::Int32 ||
             !priority->SetValue(-1) || priority->Value() != -1) {
@@ -3060,7 +3112,7 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
         }
 
         settingsView->SelectSection(8);
-        auto* sampleRateRow = Ancestor<HorizontalStack>(FindLabel(*settingsView, "Sample Rate"));
+        Element* sampleRateRow = paint() ? field("Sample Rate") : nullptr;
         auto* sampleRate = sampleRateRow ? FindActive<SpinBox>(*sampleRateRow) : nullptr;
         if (!sampleRate || sampleRate->GetNumericKind() != NumericKind::UInt32 ||
             !sampleRate->SetValue(-1) || sampleRate->Value() != 1 || !sampleRate->SetValue(2.7) ||
@@ -3068,8 +3120,50 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
             return false;
         }
 
+        // 섹션 하나를 볼 때도 묶음(범주) 이름으로 찾는다. 접힌 배열에 더하면 펼쳐 새 원소를 보인다.
+        settingsView->SelectSection(1);
+        const uint64 overrides = source.FieldKey("Editor Template Map Overrides");
+        if (!paint() || !grid->SetSearchText("local multiplayer") || !paint() ||
+            !grid->IsItemVisible(source.FieldKey("Use Splitscreen")) ||
+            grid->IsItemVisible(overrides) || !grid->SetSearchText("") || !paint() ||
+            !grid->HighlightItem(overrides) || !paint() || !grid->ArrayAddButton(overrides)) {
+            return false;
+        }
+
+        const Optional<Vec2> addPoint = Center(grid->ArrayAddButton(overrides));
+        if (!addPoint || !Click(app, *addPoint) || !paint() || !grid->IsExpanded(overrides) ||
+            !grid->IsItemVisible(overrides) || source.ChildCount(overrides) != 1 ||
+            !grid->IsItemVisible(source.ChildKey(overrides, 0))) {
+            return false;
+        }
+
+        // 분할 화면을 끄면 배치 행이 꺼진다(UE EditCondition).
+        settingsView->SelectSection(1);
+        if (!paint() || !grid->HighlightItem(source.FieldKey("Four Player Splitscreen Layout")) ||
+            !paint()) {
+            return false;
+        }
+
+        Element* splitRow = field("Use Splitscreen");
+        auto* splitscreen = splitRow ? FindActive<CheckBox>(*splitRow) : nullptr;
+        const Optional<Vec2> splitPoint = Center(splitscreen);
+        Element* layoutRow = field("Two Player Splitscreen Layout");
+        auto* layout = layoutRow ? FindActive<TextComboBox>(*layoutRow) : nullptr;
+        // 끄기는 누름, 다시 켜기는 Space다(시계가 서 있어 같은 자리 두 번째 누름은 두 번 누름).
+        const auto space = [&app]() noexcept {
+            return app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Space)) &&
+                   app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Space));
+        };
+        if (!splitPoint || !layout || !layout->IsEnabled() || !Click(app, *splitPoint) ||
+            !paint() || layout->IsEnabled() || !app.SetFocus(0, *splitscreen) || !space() ||
+            !paint() || !layout->IsEnabled() || !grid->HighlightItem(0)) {
+            return false;
+        }
+
+        // 모든 설정은 섹션이 범주다. 검색 결과가 없으면 격자 빈 결과 문구가 보이고 범주가 사라진다.
         settingsView->SelectSection(-1);
-        if (!app.UpdatePaintCache(viewport, 1) || !settingsView->Search() ||
+        if (!paint() || !settingsView->Search() ||
+            !FindLabel(*settingsView, "Project - Description") ||
             !app.SetFocus(0, settingsView->Search()->Box()->Editor())) {
             return false;
         }
@@ -3080,8 +3174,14 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
             }
         }
 
-        if (!FindLabel(*settingsView, "No matching settings") ||
-            FindLabel(*settingsView, "Engine - Input")) {
+        // 검색 상자는 늦춘 알림이다(UE DelayChangeNotificationsWhileTyping) — Enter로 바로 넘긴다.
+        if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter))) {
+            return false;
+        }
+
+        if (!paint() || !grid->EmptyMessage() ||
+            grid->EmptyMessage()->GetVisibility() == Visibility::Collapsed ||
+            FindLabel(*settingsView, "Project - Description")) {
             return false;
         }
 
@@ -3089,9 +3189,10 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
         settingsView->SelectSection(0);
     }
 
+    // 다시 연 창은 같은 보기이고 편집한 값이 남아 있다.
     auto reopened = gallery.CreateProjectSettings();
     return reopened && FindActive<ProjectSettingsView>(*reopened.Value()) == settingsView &&
-           projectName && projectName->Editor().GetText() == "Review Sample";
+           settingsView->Source().FieldText("Project Name") == editedName.View();
 }
 
 } // namespace
