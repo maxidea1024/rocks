@@ -9,6 +9,8 @@
 // - render.gpu_scene.max_instances(Boot, 기본 262,144 — 46 MB): 장면마다 GPU Scene 행 수
 // 상한이다.
 //   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
+// - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —
+//   끄면 base pass가 깊이를 쓰고 velocity·HZB가 그 깊이를 쓴다).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -27,6 +29,9 @@ ROCKS_RENDERER_API Result<void> RegisterRendererSettings(config::ConfigContext& 
 
 // 설정 render.gpu_scene.max_instances 값이다(등록 전이면 기본값).
 ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;
+
+// 설정 render.depth_prepass 값이다(등록 전이면 기본값 — 켬). RendererGpuDesc::depthPrepass에 준다.
+ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 
 // 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
 // 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).

@@ -139,6 +139,42 @@ bool Recorded(const RecordingDevice& device, RecordingDevice::Op op, uint64 valu
     return false;
 }
 
+// external(23.5절 개정 33): 구조체 멤버가 아닌 텍스처·샘플러는 external이 참이면 지도
+// 밖이고(호출자가 묶는다), external이 없거나 거짓이면 지금처럼 거부한다.
+bool ExternalMaterialTexture(const ShaderBindingResource& resource) noexcept {
+    return resource.name == StringView("MaterialTexture0") ||
+           resource.name == StringView("MaterialTexture0Sampler");
+}
+
+TEST(RenderBase_ShaderResourceMapLeavesExternalResources) {
+    Stages stages;
+    ShaderBindingResource texture;
+    texture.kind = ShaderResourceKind::SampledTexture;
+    texture.slot = 5;
+    texture.name = "MaterialTexture0";
+    texture.shape = ShaderResourceShape::Texture2D;
+    texture.component = ShaderComponentType::Float;
+    ShaderBindingResource sampler;
+    sampler.kind = ShaderResourceKind::Sampler;
+    sampler.slot = 5;
+    sampler.name = "MaterialTexture0Sampler";
+    REQUIRE(stages.pixel.resources.TryPushBack(texture));
+    REQUIRE(stages.pixel.resources.TryPushBack(sampler));
+    const ShaderBindingLayout* layouts[] = {nullptr, &stages.pixel};
+    const char* reason = nullptr;
+    CHECK(!ShaderResourceMap::Build(Allocator_(), MaterialLayout, layouts, stages.names, &reason) &&
+          reason != nullptr);
+    auto map = ShaderResourceMap::Build(Allocator_(), MaterialLayout, layouts, stages.names,
+                                        &reason, &ExternalMaterialTexture);
+    REQUIRE(map);
+    CHECK(map.Value().Table().Size() == 12);
+    CHECK(!map.Value().Find("MaterialTexture0") && !map.Value().Find("MaterialTexture0Sampler"));
+    // external이 거짓인 멤버 밖 자원은 그대로 거부한다.
+    stages.Find("MaterialTexture0Sampler").name = "OtherSampler";
+    CHECK(!ShaderResourceMap::Build(Allocator_(), MaterialLayout, layouts, stages.names, &reason,
+                                    &ExternalMaterialTexture));
+}
+
 TEST(RenderBase_ShaderResourceMapFromGeneratedTable) {
     Stages stages;
     const ShaderBindingLayout* layouts[] = {nullptr, &stages.pixel};

@@ -97,6 +97,46 @@
   - Sandbox가 쿠킹 TestContent(Project 라이브러리)를 열어 장면 D를 그리고, 장면 색을 CPU 참조(광선 교차 + 머티리얼 식 — 상수·텍스처 point 표본, 경계 제외 내부 픽셀)와 대조한다(채널 허용 오차는 RenderBase 8절 기준). 묶음 조회(RS0b1)를 쿠킹 결과로 여기서 확인한다.
   - **깊이 bit 일치(위치 불변 — 21.3절 최종 확인):** 같은 장면을 `depthPrepass` 켬·끔으로 그려 prepass 깊이와 base pass 깊이가 bit 단위로 같다(위치 전용 VS·머티리얼 VS의 clip 위치 불변), 장면 색도 같다(마스크 `Equal` 포함).
 
+- **구현 세부(개정 33 — RS0b3 착수, 2026-12-04).** RS0b3을 셋으로 나눈다.
+
+  | 단계 | 내용 | 완료 기준 |
+  |---|---|---|
+  | RS0b3a | 렌더러: 머티리얼 depth·base pass 묶음, `render.depth_prepass`, 머티리얼 GPU 자원, 정점 stream 배치, 공용 기본 stream, 파이프라인 깊이 상태, 장면 색 — **끝(2026-12-04)**, 리뷰 반영(중요 1: 머티리얼 자원 놓기 지연) | Renderer 단위 시험(묶음 셋, 설정, 정점 배치), RenderBase(`pixelSet`, 자원 지도 external), Sandbox `--renderer-self-test` 1–3부가 그대로 통과(8장치) |
+  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 | 쿠킹 결과에 머티리얼 7개와 Project 라이브러리 묶음(형식마다) |
+  | RS0b3c | Sandbox self-test 4부(쿠킹 TestContent로 장면 D) | 8장치 장면 색 CPU 참조 대조, 깊이 bit 일치 |
+
+  - **CPU 묶음.** `RenderViewResult`에 `materialDepthBatches`(`MeshPass::MaterialDepth`)와 `baseBatches`(`MeshPass::BasePass`)를 더한다. 렌더러는 넷을 늘 만들고, prepass를 그릴지는 GPU 쪽(`depthPrepass`)이 정한다. velocity 묶음은 그대로 위치 전용이다(RB7).
+  - **설정.** Boot CVar `render.depth_prepass`(정수 0·1, 기본 1)와 `DepthPrepassSetting()`. `RendererGpuDesc::depthPrepass`가 받는다(lane 처리기는 설정 값, self-test는 켬·끔을 직접 준다).
+  - **열기.** `RendererGpu::Open(engineShaders, projectShaders, slots, handles)`. Project 집합은 null일 수 있다(쿠킹 원천에 Project 라이브러리가 없음 — RS0b1 Warning). null이면 모든 머티리얼이 `Incomplete`(Skip)다. `RendererGpu`가 판정 문맥(`RendererMaterialContext`)을 갖고 `Renderer::SetMaterialContext`로 건다.
+    - 형식 사실은 Project 집합 라이브러리의 facts(없으면 엔진 집합 facts)다.
+    - 품질은 `None`이다(형식 artifact 고르기의 품질 무관 항목 — 품질 설정은 RS6).
+    - 묶음 판정 hook은 `MaterialBundlePasses(project, bundle, StaticMesh, traits)`다.
+    - 텍스처 상태·크기 hook은 handle 표(`RenderTextureRef` slot)에서 읽는다.
+    - `Close`가 문맥을 뗀다.
+  - **머티리얼 GPU 자원.** `Draw` 판정인 머티리얼마다 처음 그릴 때 만들고, 머티리얼 revision이 바뀌면 다시 만든다. 머티리얼이 표에서 빠지면 Retire한다.
+    - 상수 버퍼: `ConstantBufferLifetime::MultiFrame`, `constants` float 수를 16 byte로 올린 크기. 상수가 없으면 만들지 않는다.
+    - pass마다(base pass, 필요하면 머티리얼 depth) 묶음 항목 VS·PS와 그 binding layout에서 찾은 자리를 둔다.
+      - `MaterialConstants`(단계마다 `FindConstantBufferSlot`).
+      - 텍스처 `MaterialTexture<k>`(`FindTextureSlot`).
+      - 공유 샘플러 `SharedWrapSampler`·`SharedClampSampler`(`FindSamplerSlot`).
+      - 장면 공유 상수(View·Scene — `SharedConstantSlotMap`)와 장면 자원(`ShaderResourceMap` — RS0a pass와 같은 `MeshPassParameters`).
+    - 자기 샘플러 slot은 값을 주지 않는다. 장치가 짝 텍스처의 `TextureDesc::sampler`를 쓴다(Device.h 규칙).
+    - 공유 샘플러는 고정 desc를 준다: Wrap·Clamp, 선형 필터, 이방성 없음(MaterialSystem 샘플러 표).
+    - 텍스처 view는 handle 표의 텍스처다. Pending·Failed 텍스처는 판정에서 이미 `Wait`·`Skip`이다(23.4절).
+  - **정점 stream 배치(21.5절 location 표).** 머티리얼 pass 파이프라인 배치는 location 0(위치), 1(tangent), 2(법선), 3–6(UV 쌍 — 메시에 있는 쌍 수까지, 셰이더가 더 읽으면 마지막 쌍을 되풀이), 7(색)이다.
+    - 메시에 tangent·법선이 없으면 그 메시의 머티리얼 pass 묶음은 그리지 않는다. 메시마다 Warning 한 번이다(위치 전용 depth·velocity는 그린다 — 23.5절).
+    - 색이 없거나 UV가 하나도 없으면 공용 기본 stream이다.
+  - **공용 기본 stream(21.5절).** 렌더러가 기본값 버퍼 하나를 둔다. 정점 하나에 흰색 `UByte4Unorm`(location 7)과 0 `Float4`(location 3)를 담은 stride 20 배치다. 필요한 메시 정점 수까지 2의 거듭제곱으로 늘리고, 옛 버퍼는 Retire한다. stride 0은 Graphics 정점 배치 검사가 받지 않는다(`DeviceTypes.cpp` — `stream.stride == 0` 거부, GLES에는 stride 0 상수 속성도 없다).
+  - **파이프라인 키**는 (pass, 머티리얼 id·revision, 컬, 메시 배치 서명, 깊이 상태)다.
+    - 깊이 상태: prepass 켬이면 base pass는 쓰기 없이 `GreaterEqual`, early pass 마스크 머티리얼만 `Equal`이다. 끔이면 쓰기와 함께 `GreaterEqual`이다. 머티리얼 depth pass는 쓰기와 함께 `GreaterEqual`(위치 전용 depth와 같다).
+    - 블렌드는 불투명(쓰기 마스크 RGBA)이다.
+  - **그래프 순서.** prepass 켬: depth prepass(위치 전용 → 머티리얼 depth, 한 그래프 pass 안 두 그리기 목록) → velocity → base pass(장면 색 Clear, 깊이 Load 읽기 전용) → HZB. 끔: base pass(깊이 Clear·쓰기) → velocity → HZB.
+  - **장면 색.** `RendererSceneOutput::sceneColor`(`RendererSceneColorFormat` = `RGBA16Float`, clear (0, 0, 0, 0))다. view 사각형만 그린다(depth와 같은 viewport·scissor).
+  - **머티리얼 자원 수명(리뷰 반영).** 장면 여럿을 한 그래프에 기록하면 앞 장면 기록 뒤 다음 장면 packet이 머티리얼을 바꾸거나 지울 수 있다(머티리얼 표는 장면 공용). 그래서 바뀐(revision)·빠진 머티리얼의 GPU 자원(지도·상수 버퍼)은 바로 놓지 않고 놓을 목록에 옮긴 뒤, Renderer 프레임 번호가 넘어간 다음 `AddScenePasses`에서 놓는다(그 프레임 그래프는 실행됐다). 목록 용량은 옮기기 전에 확보한다(못 하면 그 프레임에는 옮기지 않는다). 공용 기본 stream을 늘릴 때 옛 버퍼 handle은 `retired`로 넘기고 주인이 그래프 실행 뒤 회수한다.
+  - **실패 로그.** 머티리얼 준비 실패는 revision마다, 그리기 기록 실패(텍스처 import 등)는 머티리얼 revision마다, 정점 배치 실패는 메시마다, 기본 stream 생성 실패·머티리얼 할당 실패는 다시 성공할 때까지 한 번이다.
+  - **공유 샘플러 필터.** UE `FSharedSamplerState`는 World 텍스처 그룹의 필터·최대 이방성(기기 프로필)을 쓴다(`SceneManagement.cpp:1393–1408`). Rocks에는 텍스처 그룹 설정이 아직 없으므로 Trilinear(확대·축소·mip 선형)·이방성 없음으로 고정하고, 텍스처 그룹 설정이 생기면 그 값으로 바꾼다.
+  - **정점 배치 함수.** `BuildMaterialVertexLayout`(`Renderer/MaterialVertexLayout.h`)은 순수 함수다(단위 시험 `MaterialVertexLayout_*`: 메시 stream, UV 되풀이, 기본 stream, 정점 수 없음·tangent 없음·표 밖 location).
+
 ### 23.6 RS0b5 — 엔진 기본 머티리얼 대체(21.4절)
 
 - 대체 대상(머티리얼 단위 — section 판정 `Skip`): section 머티리얼 없음(null id), 미지원(`RendererSupportsMaterial` 거짓·컬렉션 사용), 묶음 불완전, 머티리얼 텍스처·상수 자원 Failed. `Wait`(자원 Pending)는 대체하지 않고 그리지 않는다. RS0b5부터 `Skip` section은 모든 pass를 기본 머티리얼로 그린다(위치 전용 depth·velocity는 기본 머티리얼의 양면 여부로 컬을 정한다).
