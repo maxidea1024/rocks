@@ -26,6 +26,9 @@ constexpr float SecondLevel = 0.75f;
 constexpr uint32 GraphClipSeconds = 4;
 // Gain은 블록 ramp라 값이 바뀐 뒤 몇 블록 지나 잰다.
 constexpr uint32 SettleFrames = 8;
+// loop 그래프 감쇠의 내부 반경과 가청 거리 밖 위치(cm — 기본 falloff 3600)다.
+constexpr float GraphInnerRadius = 400.0f;
+constexpr double GraphFarDistance = 60000.0;
 
 bool GraphNear(float actual, float expected) noexcept {
     return math::Abs(actual - expected) <= GraphLevelTolerance;
@@ -41,7 +44,10 @@ float GraphPeak(AudioEngine& fixture) noexcept {
 }
 
 // OnPlay → Clip Player(1.0 상수 clip) → Gain(파라미터 Level) → mono 출력인 재생 원본이다.
-SoundSourceRef LevelGraphSound(Allocator& allocator) noexcept {
+// looping이면 loop 그래프(가상화 대상 — 감쇠 1인 넓은 내부 반경의 비공간 감쇠)다.
+SoundSourceRef
+LevelGraphSound(Allocator& allocator, bool looping = false,
+                SoundVirtualizationMode mode = SoundVirtualizationMode::Restart) noexcept {
     const uint32 frames = TestRate * GraphClipSeconds;
     auto pcm = SoundPcm::TryAllocate(allocator, 1, frames, TestRate);
     if (!pcm) {
@@ -87,6 +93,15 @@ SoundSourceRef LevelGraphSound(Allocator& allocator) noexcept {
 
     SoundPlayable playable;
     playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    playable.looping = looping;
+    playable.virtualizationMode = mode;
+    if (looping) {
+        SoundAttenuation attenuation;
+        attenuation.spatialize = false;
+        attenuation.shapeExtents.x = GraphInnerRadius;
+        playable.attenuation = attenuation;
+    }
+
     auto sound = SoundSourceRef::TryCreate(allocator, playable);
     return sound ? sound.Value() : SoundSourceRef{};
 }
@@ -136,6 +151,41 @@ TEST(EngineAudio_SoundGraphStartTime) {
     REQUIRE(played);
     REQUIRE(fixture.Frames(SettleFrames));
     CHECK(GraphNear(GraphPeak(fixture), DefaultLevel * GraphDirectGain));
+}
+
+// loop 그래프(oneShot 거짓): 가청 거리 밖이면 voice 없이 가상으로 시작하고(인스턴스 없음), 가상
+// 동안 낸 값은 캐시에 남아 실현 때 적용된다(Restart — OnPlay부터). SeekRestart loop 그래프는 원본
+// 검사가 거부한다.
+TEST(EngineAudio_SoundGraphLoopVirtualization) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    CHECK(
+        !LevelGraphSound(fixture.allocator, true, SoundVirtualizationMode::SeekRestart).IsValid());
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator, true);
+    REQUIRE(sound.IsValid());
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    auto played = fixture.audio->PlayAtInScene(scene, sound, Vec3d(GraphFarDistance, 0.0, 0.0));
+    REQUIRE(played);
+    const PlaybackHandle handle = played.Value();
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().virtualPlaybacks == 1);
+    CHECK(fixture.audio->ControlStats().registeredClips == 0);
+
+    // 가상 동안 낸 값(Level 0.5 → 0.25)은 실현 때 적용된다.
+    REQUIRE(fixture.audio->SetFloatParameter(handle, "Level", FirstLevel));
+    fixture.audio->SetSceneListener(scene, Vec3d(GraphFarDistance, 0.0, 0.0), Quatd::Identity());
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(fixture.audio->ControlStats().virtualPlaybacks == 0);
+    CHECK(fixture.audio->ControlStats().generatorVoices == 1);
+    const float quarter = GraphPeak(fixture);
+    REQUIRE(fixture.audio->SetFloatParameter(handle, "Level", DefaultLevel));
+    REQUIRE(fixture.Frames(SettleFrames));
+    const float half = GraphPeak(fixture);
+    CHECK(quarter > 0.0f);
+    CHECK(GraphNear(half, quarter * 2.0f));
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().generatorVoices == 0);
 }
 
 } // namespace audio_sound_graph_engine_tests_file

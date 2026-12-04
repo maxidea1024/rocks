@@ -438,7 +438,8 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
 
     auto play = mixer_.PreparePlay(record.voice, clips_[record.clip].id,
                                    playable.signalSource || playable.generator ? 0u : start,
-                                   playable.looping, ParamsFor(record, now), route, spatialization);
+                                   playable.looping && !playable.generator, ParamsFor(record, now),
+                                   route, spatialization);
     if (!play) {
         (void)mixer_.ReleaseVoice(record.voice);
         ReleaseClipUser(record.clip);

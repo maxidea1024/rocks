@@ -61,8 +61,11 @@ void AudioDeviceContext::ApplySetGraphParameter(const ControlCommand& command) n
 
     soundgraph::SoundGraphInstance* instance = record->graphInstance;
     if (command.graphTrigger) {
-        // voice가 없으면 voice를 받을 때 낸다(시작 전 trigger — 3.57.6절).
-        if (instance == nullptr || !instance->Trigger(command.graphInput)) {
+        // voice가 없으면: 시작 전이면 voice를 받을 때 내고, 가상화 동안이면 버린다(UE MPT 273–277 —
+        // 3.57.8절).
+        if (instance == nullptr) {
+            value->pendingTriggers += record->everStarted ? 0u : 1u;
+        } else if (!instance->Trigger(command.graphInput)) {
             ++value->pendingTriggers;
         }
 
