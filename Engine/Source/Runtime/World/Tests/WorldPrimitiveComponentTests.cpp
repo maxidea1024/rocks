@@ -512,16 +512,22 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // 이벤트 PH4e 포함). Primitive가 52(bodySettings 포함 — CD2, 물리 이벤트 PH4e·PH5d,
     // returnMaterialOnMove PH7b3, traceComplexOnMove), Shape가 3,
     // Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는 선언 root 1이다(Prefab 10.7절).
+    // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
+    // 06-World.ko.md 6.1절 LP-W2).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(), 64, true},
         {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 67, true},
         {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 68, false},
         {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(), 68, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(), 69, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 9, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 10, false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 10, false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 10, false},
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 10 + ActorEditorFields,
+         false},
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 10 + ActorEditorFields,
+         false},
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 10 + ActorEditorFields,
+         false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

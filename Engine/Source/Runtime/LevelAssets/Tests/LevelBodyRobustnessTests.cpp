@@ -74,7 +74,7 @@ struct BodyWorld {
             auto filled = world->With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
                 value.score = 10 + index;
                 value.target.entity = OtherLevelEntity;
-                if (!value.label.TryAssign("robust")) {
+                if (!value.caption.TryAssign("robust")) {
                     return false;
                 }
 
