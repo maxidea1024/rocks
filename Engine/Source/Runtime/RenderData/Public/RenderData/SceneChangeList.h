@@ -82,6 +82,10 @@ struct SceneChangeList {
     Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
     Span<const RenderMaterialId> materialRemoves;
+    // 엔진 기본 머티리얼이다(Docs/Design/Renderer 21.4·23.6절 — 머티리얼 없음·Skip section을
+    // 그린다). null이면 그대로다. 같은 packet의 머티리얼 추가 뒤에 받으며, 렌더러가 붙잡아 지워지지
+    // 않는다. 게임 lane은 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 보낸다.
+    RenderMaterialId engineDefaultMaterial;
 };
 
 } // namespace rocks::render

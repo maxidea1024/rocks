@@ -69,6 +69,23 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
+    // 엔진 기본 머티리얼(23.6절 — 같은 packet의 머티리얼 추가 뒤)이다.
+    if (const RenderMaterialId engineDefault = packet.changes.engineDefaultMaterial;
+        !engineDefault.IsNull()) {
+        if (auto set = materials_.SetEngineDefault(engineDefault); !set) {
+            if (set.Error() == ErrorCode::OutOfMemory) {
+                return set;
+            }
+
+            ++materialContractViolations_;
+            Log::Error(LogRenderer,
+                       "Render engine default material ignored for material "
+                       "{Index}:{Generation}: {Error}",
+                       engineDefault.slot.index, engineDefault.slot.generation,
+                       ErrorCodeName(set.Error()));
+        }
+    }
+
     // 텍스처 Pending → Ready 등 기다리던 머티리얼을 다시 판정한다(인스턴스 적용 전 — 이번 프레임
     // 항목이 새 판정을 쓴다).
     materials_.RefreshWaiting();
@@ -273,6 +290,19 @@ void Renderer::ApplyMaterialChanges() noexcept {
     }
 
     materials_.ClearChanged();
+    // 대체할 기본 머티리얼이 없는 그리기는 계약 위반이다(쿠킹 완결 검사와 시작 gate를 지킨
+    // 게임에서는 일어나지 않는다 — 21.4·23.6절).
+    for (const UniquePtr<RenderScene>& scene : scenes_) {
+        if (scene->MissingDefaultSections() != 0) {
+            Log::Fatal(
+                LogRenderer,
+                "Render scene has {Count} sections that need the engine default material, "
+                "but none is set or it cannot be drawn (send engineDefaultMaterial after the "
+                "engine start gate loads it)",
+                scene->MissingDefaultSections());
+        }
+    }
+
     if (!velocityExclusionLogged_) {
         for (const UniquePtr<RenderScene>& scene : scenes_) {
             if (scene->VelocityExcludedSections() != 0) {

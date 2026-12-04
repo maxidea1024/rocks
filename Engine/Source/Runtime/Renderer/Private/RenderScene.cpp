@@ -337,10 +337,17 @@ void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
             continue;
         }
 
+        // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(23.6절).
+        const RenderMaterialId engineDefault = materials.EngineDefault();
         bool uses = false;
-        for (const RenderMaterialId material : rows_[row].materials) {
+        const RowSections& sections = rows_[row];
+        for (usize section = 0; section < sections.materials.Size(); ++section) {
+            const RenderMaterialId material = sections.materials[section];
+            const bool substituted =
+                sections.states[section].verdict == RenderMaterialVerdict::Skip;
             for (const RenderMaterialId entry : changed) {
-                uses = uses || (!material.IsNull() && material == entry);
+                uses = uses || (!material.IsNull() && material == entry) ||
+                       (substituted && !engineDefault.IsNull() && engineDefault == entry);
             }
         }
 
@@ -404,38 +411,60 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     RowSections& sections = rows_[row];
     velocityExcluded_ -= sections.velocityExcluded;
     sections.velocityExcluded = 0;
+    missingDefault_ -= sections.missingDefault;
+    sections.missingDefault = 0;
     sections.items.Clear();
+    const RenderMaterial* engineDefault = materials.FindEngineDefault();
     const graphics::CullMode objectCull =
         negativeDeterminant_[row] ? graphics::CullMode::Front : graphics::CullMode::Back;
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
-        const RenderMaterialId id = sections.materials[section];
-        const RenderMaterial* material = id.IsNull() ? nullptr : materials.Find(id);
+        const RenderMaterialId own = sections.materials[section];
+        const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
         SectionState state;
-        if (material != nullptr) {
-            state.verdict = material->verdict;
-            state.reason = material->reason;
+        if (ownMaterial != nullptr) {
+            state.verdict = ownMaterial->verdict;
+            state.reason = ownMaterial->reason;
         }
 
+        state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
+        // 그리는 머티리얼이다(대체면 엔진 기본 머티리얼).
+        const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
+        const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
+        const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
         SectionState& previous = sections.states[section];
-        if (state.verdict != previous.verdict || state.reason != previous.reason) {
-            if (state.verdict == RenderMaterialVerdict::Skip) {
+        if (state.verdict != previous.verdict || state.reason != previous.reason ||
+            state.choice != previous.choice) {
+            if (state.choice == SectionMaterialChoice::MissingDefault) {
+                Log::Error(
+                    LogRenderer,
+                    "Render instance {Index}:{Generation} section {Section} needs the engine "
+                    "default material ({Reason}, material {Material}:{MaterialGeneration}) "
+                    "but it is not in the material table or cannot be drawn",
+                    row, generation_[row], section, RenderMaterialReasonName(state.reason),
+                    own.slot.index, own.slot.generation);
+            } else if (substituted) {
                 Log::Warning(LogRenderer,
-                             "Render instance {Index}:{Generation} section {Section} is not drawn: "
-                             "{Reason} (material {Material}:{MaterialGeneration})",
+                             "Render instance {Index}:{Generation} section {Section} is drawn with "
+                             "the engine default material: {Reason} (material "
+                             "{Material}:{MaterialGeneration})",
                              row, generation_[row], section, RenderMaterialReasonName(state.reason),
-                             id.slot.index, id.slot.generation);
-            } else if (state.verdict == RenderMaterialVerdict::Wait) {
+                             own.slot.index, own.slot.generation);
+            } else if (state.choice == SectionMaterialChoice::Wait) {
                 Log::Info(LogRenderer,
                           "Render instance {Index}:{Generation} section {Section} waits: {Reason} "
                           "(material {Material}:{MaterialGeneration})",
                           row, generation_[row], section, RenderMaterialReasonName(state.reason),
-                          id.slot.index, id.slot.generation);
+                          own.slot.index, own.slot.generation);
             }
 
             previous = state;
         }
 
-        if (state.verdict != RenderMaterialVerdict::Draw) {
+        if (state.choice == SectionMaterialChoice::MissingDefault) {
+            ++sections.missingDefault;
+        }
+
+        if (state.choice != SectionMaterialChoice::Own && !substituted) {
             continue;
         }
 
@@ -459,6 +488,7 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     }
 
     velocityExcluded_ += sections.velocityExcluded;
+    missingDefault_ += sections.missingDefault;
     ++drawItemRebuilds_;
 }
 
@@ -475,6 +505,8 @@ void RenderScene::RemoveRow(uint32 row, RenderMeshTable& meshes,
 
     velocityExcluded_ -= sections.velocityExcluded;
     sections.velocityExcluded = 0;
+    missingDefault_ -= sections.missingDefault;
+    sections.missingDefault = 0;
     sections.materials.Clear();
     sections.states.Clear();
     sections.items.Clear();
