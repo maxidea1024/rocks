@@ -17,8 +17,9 @@ class ScrollBar;
 
 namespace rocks::ui::gallery {
 
-// 가상 목록과 세로 스크롤바를 연결한다. content는 목록 또는 목록을 감싼 가로 스크롤 뷰다(목록이
-// 막대를 갖게 하는 엔진 경로는 LS1 — Docs/Design/UiToolkit 9장). OS 파일 끌기 대상이기도 하다
+// 자산 보기 칸이다. content는 목록 또는 목록을 감싼 가로 스크롤 뷰다. 목록이면 목록 막대(38장)를
+// 쓰고, 가로 스크롤 뷰면 그 밖 오른쪽에 바깥 막대를 달아 목록에 넘긴다(UE ExternalScrollbar —
+// 38.3절). OS 파일 끌기 대상이기도 하다
 // (붙은 창의 Application에 후보로 스스로 등록하고, 외부 끌기의 OnDragOver·OnDrop을 받는다 —
 // 36.10절 DT3). 폴더 행이 받지 않은 자리(빈 곳·자산 카드·타일 여백)는 지금 폴더로 놓는다.
 class BrowserScrollPanel final : public Element {
@@ -30,6 +31,7 @@ public:
     Result<void> Initialize(const SharedPtr<Element>& content, ListView& list) noexcept;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+    // 지금 막대다(목록 막대 또는 바깥 막대 — 배치 전이면 nullptr).
     ScrollBar* Bar() const noexcept;
     // 지금 폴더에 놓을 수 있는가(가상 루트면 거짓)·놓기(경로 — 처리했으면 참)다.
     using CanDropFiles = Delegate<bool()>;
@@ -58,6 +60,7 @@ private:
     Allocator& allocator_;
     DragCandidateLink candidateLink_;
     SharedPtr<Element> content_;
+    // 바깥 막대다(content가 목록 그대로면 비어 있다).
     SharedPtr<ScrollBar> bar_;
     CanDropFiles canDrop_;
     DropFilesHandler drop_;

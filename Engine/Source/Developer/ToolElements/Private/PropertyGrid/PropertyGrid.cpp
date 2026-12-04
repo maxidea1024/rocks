@@ -13,6 +13,7 @@
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Application/Application.h>
@@ -26,7 +27,6 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
-#include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
@@ -146,6 +146,7 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
     tree_->SetSelectOnNavigation(false);
     tree_->SetRowHeightMode(ListRowHeightMode::Measured);
     auto built = tree_->SetRowHeight(PropertyGridRowMinHeight);
+
     if (built && args.showFilterArea) {
         built = BuildTopBar();
     }
@@ -261,46 +262,13 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
 Result<void> PropertyGrid::BuildBody() noexcept {
     auto treeFrame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto emptyFrame = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto scrollSlot = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto scrollBox = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto bar = SharedPtr<ScrollBar>::TryMake(allocator_, allocator_);
-    if (!treeFrame || !emptyFrame || !scrollSlot || !scrollBox || !bar) {
+    if (!treeFrame || !emptyFrame) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    treeFrame_ = treeFrame.Value();
-    scrollSlot_ = scrollSlot.Value();
-    scrollBar_ = bar.Value();
-    PropertyGrid* self = this;
-    // 표 여백은 스크롤 막대가 보이면 오른쪽 16이다(UE DetailsViewStyle TablePadding).
-    auto built = treeFrame_->Construct(
+    // 표 여백(UE DetailsViewStyle TablePadding)이다. 막대 칸은 목록이 스스로 비운다(38장).
+    auto built = treeFrame.Value()->Construct(
         {.content = tree_, .brush = TransparentBrush(), .padding = PropertyGridTablePadding});
-    if (built) {
-        built = scrollBar_->Construct(
-            {.onScrolled = Delegate<void(float)>::CreateLambda([self](float offset) noexcept {
-                 const double view = self->tree_->GetGeometry().size.y;
-                 const double maximum = self->tree_->MaxScrollOffset();
-                 const double target = math::Clamp(offset * (maximum + view), 0.0, maximum);
-                 WarnGridFailure(self->tree_->SetScrollOffset(target), "scroll");
-             })});
-    }
-
-    // 막대 칸은 폭 16(UE SBox WidthOverride 16), 목록 칸 오른쪽에 겹친다.
-    if (built) {
-        built = scrollBox.Value()->Construct({.content = scrollBar_,
-                                              .brush = TransparentBrush(),
-                                              .desiredSize = Vec2{PropertyGridScrollBarWidth, 0},
-                                              .horizontalAlignment = StackAlignment::Center,
-                                              .verticalAlignment = StackAlignment::Fill});
-    }
-
-    if (built) {
-        built = scrollSlot_->Construct({.content = scrollBox.Value(),
-                                        .brush = TransparentBrush(),
-                                        .horizontalAlignment = StackAlignment::End,
-                                        .verticalAlignment = StackAlignment::Fill});
-    }
-
     if (built) {
         built = emptyFrame.Value()->Construct({.content = empty_,
                                                .brush = TransparentBrush(),
@@ -310,18 +278,13 @@ Result<void> PropertyGrid::BuildBody() noexcept {
     }
 
     if (built) {
-        scrollSlot_->SetVisibility(Visibility::Hidden);
         emptyFrame.Value()->SetVisibility(Visibility::HitTestInvisible);
         empty_->SetVisibility(Visibility::Collapsed);
-        built = body_->TryAddChild(treeFrame_);
+        built = body_->TryAddChild(treeFrame.Value());
     }
 
     if (built) {
         built = body_->TryAddChild(emptyFrame.Value());
-    }
-
-    if (built) {
-        built = body_->TryAddChild(scrollSlot_);
     }
 
     return built;
@@ -988,7 +951,7 @@ Element* PropertyGrid::RowElement(uint64 key) const noexcept {
         return nullptr;
     }
 
-    for (usize i = 0; i < tree_->ChildCount(); ++i) {
+    for (usize i = 0; i < tree_->RowCount(); ++i) {
         if (tree_->ItemAtRow(i).key == key) {
             return tree_->ChildAt(i);
         }
@@ -1424,37 +1387,26 @@ MenuAnchor* PropertyGrid::RowMenu() const noexcept {
     return rowMenu_.Get();
 }
 
+void PropertyGrid::ApplyStyles(const UiHostServices& host) noexcept {
+    Element::ApplyStyles(host);
+    if (!tree_) {
+        return;
+    }
+
+    // 목록 막대(38장)를 16 칸에 둔다 — 막대는 스타일 두께이고 남는 폭을 좌우로 나눈다. 두께가
+    // 칸보다 두꺼우면 칸이 두께만큼 넓어진다(여백 0).
+    const ScrollBarStyle* style = host.FindStyle<ScrollBarStyle>("Scrollbar");
+    const float thickness = (style ? *style : DefaultScrollBarStyle()).thickness;
+    const float side = math::Max(0.0f, (PropertyGridScrollBarWidth - thickness) * 0.5f);
+    WarnGridFailure(tree_->SetScrollbarPadding({side, 0, side, 0}), "place the scroll bar");
+}
+
 ScrollBar* PropertyGrid::VerticalScrollBar() const noexcept {
-    return scrollBar_.Get();
+    return tree_ ? tree_->GetScrollBar() : nullptr;
 }
 
 bool PropertyGrid::IsSearchBorderShown() const noexcept {
     return searching_;
-}
-
-bool PropertyGrid::SyncScrollBar() noexcept {
-    // 넘치면 막대를 보이고 표 오른쪽을 16 비운다(UE SDetailsView 441–480행).
-    const double maximum = tree_->MaxScrollOffset();
-    const double view = tree_->GetGeometry().size.y;
-    const bool shown = maximum > 0 && view > 0;
-    if (shown) {
-        const double total = maximum + view;
-        WarnGridFailure(scrollBar_->SetState(static_cast<float>(tree_->ScrollOffset() / total),
-                                             static_cast<float>(view / total)),
-                        "update the scroll bar");
-    }
-
-    if (shown == scrollBarShown_) {
-        return false;
-    }
-
-    scrollBarShown_ = shown;
-    // 숨김은 Hidden이다(Collapsed면 측정에서 빠져 보이게 바꾼 같은 배치에서 폭이 0이다).
-    scrollSlot_->SetVisibility(shown ? Visibility::SelfHitTestInvisible : Visibility::Hidden);
-    WarnGridFailure(treeFrame_->SetPadding(shown ? PropertyGridTablePaddingWithScrollBar
-                                                 : PropertyGridTablePadding),
-                    "change the table padding");
-    return true;
 }
 
 Vec2 PropertyGrid::ComputeDesiredSize(float) const noexcept {
@@ -1469,16 +1421,6 @@ Result<void> PropertyGrid::Arrange(const Geometry& geometry) noexcept {
 
     const Geometry content = geometry.MakeChild(geometry.size, {}, {}, {});
     auto arranged = stack_->ArrangeIfNeeded(content);
-    // 막대가 나타나거나 사라지면 표 폭이 바뀐다 — 같은 배치에서 한 번 더 놓는다.
-    if (arranged && SyncScrollBar()) {
-        arranged = stack_->ArrangeIfNeeded(content);
-        if (arranged) {
-            // 보임은 다음 배치에서 다시 본다(한 배치 안에서 오가지 않게).
-            if (SyncScrollBar()) {
-                InvalidateArrangement();
-            }
-        }
-    }
 
     if (arranged) {
         arranged = rowMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {}, {}, {}));

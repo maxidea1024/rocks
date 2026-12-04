@@ -51,7 +51,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 
 | UE 클래스 (파일) | 에디터 용도 | Rocks |
 |---|---|---|
-| `SListView<T>` | 로그, 검색 결과 | **있음** `ListView` + `TableRowSource` — 가상화, 선택 방식 넷, 행 높이 Fixed·Measured(35.2절), 항목 클릭 통지. 행 오른쪽 클릭·drag는 행 Element가 받는다(Outliner·Content Browser 견본). 빈칸: 목록 자체 스크롤 막대(UE 내장·`ExternalScrollbar` — LS1, 4절 G13) |
+| `SListView<T>` | 로그, 검색 결과 | **있음** `ListView` + `TableRowSource` — 가상화, 선택 방식 넷, 행 높이 Fixed·Measured(35.2절), 항목 클릭 통지. 행 오른쪽 클릭·drag는 행 Element가 받는다(Outliner·Content Browser 견본). 스크롤 막대 내장·`SetExternalScrollBar`(LS1 — 38장) |
 | `STreeView<T>` | Outliner, 클래스·경로 트리 | **있음** `TreeView` — key별 펼침, 펼침 통지(26장), 연결선(`ExpanderArrow` wires) |
 | `STileView<T>` | Content Browser 타일 | **있음** `TileView` |
 | `SHeaderRow`·`SMultiColumnTableRow` | 열 정렬·크기·숨기기 | **있음** `HeaderRow`(`HeaderColumnArgs`·`ColumnSortMode`·열 메뉴) |
@@ -218,6 +218,6 @@ Game UI 탭(UiWidget 게임 위젯 진열)도 Lists 탭과 같은 단계에서 �
 | G10 | 갤러리 Lists·Game UI 탭 | UWM 후속 순서 |
 | G11 | 낮음: `SNumericDropDown`·`SScrollBorder`·`SResizeBox`·`SSpinningImage`·`SColorGradingWheel`·`SUniformWrapPanel`·겹친 이미지·`SWizard` | 쓰는 곳이 생길 때 |
 | G12 | 구문 강조·곡선 편집기·스플라인 | UT6·NG5 |
-| G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | LS1(09장 UWM 후속) |
+| G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | 해소(LS1 — 38장) |
 | G14 | (해소 — OL1, 37장) Output Log 부품·Core 고리 sink | 완료(2026-12-04) |
 | G15 | 창 깜박임(UE `SWindow::FlashWindow` — 작업 표시줄 주의 끌기) API와 갤러리 "Window Flash" 견본 | 갤러리 Lists·Game UI 단계(G10)와 함께 |

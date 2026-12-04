@@ -1,5 +1,7 @@
 #pragma once
 #include <UiFramework/Scrolling/ScrollAlignment.h>
+#include <UiFramework/Scrolling/ScrollBarPlacement.h>
+#include <UiFramework/Scrolling/ScrollBarVisibility.h>
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Optional.h>
@@ -7,6 +9,13 @@
 #include <UiFramework/Lists/TableRowSource.h>
 
 namespace rocks::ui {
+
+class HeaderRow;
+class ScrollBar;
+
+// 목록 막대 둘레 기본 여백이다(UE SScrollBar::DefaultUniformPadding 2 — 막대 칸은 두께 + 4,
+// STableViewBase.cpp 189행).
+inline constexpr float ListScrollBarDefaultPadding = 2.0f;
 
 enum class ListSelectionMode : uint8 {
     None,
@@ -60,6 +69,43 @@ public:
     Result<void> SetWheelMultiplier(float multiplier) noexcept;
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
+    // 목록 스크롤 막대다(Docs/Design/UiToolkit 38장 LS1 — UE STableViewBase 막대, ScrollView 23.6과
+    // 같은 이름). 기본은 켬·Auto·Reserve(막대 칸만큼 행 폭이 준다)다. 막대는 행 영역 오른쪽이고,
+    // 끌면 스크롤하며 휠·키·ScrollIntoView 뒤에는 배치 때 손잡이를 맞춘다. 스타일은 앱 스타일
+    // "Scrollbar"다. SetShowScrollbar(false)면 막대 칸·그리기가 없다(UE ScrollbarVisibility
+    // Collapsed).
+    void SetShowScrollbar(bool show) noexcept;
+    bool IsScrollbarShown() const noexcept;
+    // Auto(넘칠 때만)·Always(늘 — 넘치지 않으면 손잡이가 트랙 전체)다. HideWhenNotInUse·OnHover는
+    // 흐려짐 정책이라 ScrollView 전용이다(목록에서는 InvalidArgument — 38.1절).
+    Result<void> SetScrollBarVisibility(ScrollBarVisibility visibility) noexcept;
+    ScrollBarVisibility GetScrollBarVisibility() const noexcept;
+    void SetScrollBarPlacement(ScrollBarPlacement placement) noexcept;
+    ScrollBarPlacement GetScrollBarPlacement() const noexcept;
+    // 막대 두께(논리 픽셀)와 막대 둘레 여백(왼·위·오른·아래)이다(ScrollView와 같은 이름). 두께를
+    // 정하지 않으면 앱 스타일 "Scrollbar" 두께, 여백 기본은 사방 ListScrollBarDefaultPadding이다.
+    // Reserve 칸은 두께 + 왼·오른 여백이다(예: PropertyGrid는 여백으로 UE 16 칸을 낸다). 음수·유한
+    // 하지 않은 값은 InvalidArgument다.
+    Result<void> SetScrollbarThickness(float logicalPixels) noexcept;
+    Result<void> SetScrollbarPadding(Vec4 padding) noexcept;
+    Vec4 GetScrollbarPadding() const noexcept;
+    // 바깥 막대를 쓴다(UE ExternalScrollbar — 안쪽 막대를 쓰지 않고 그 막대의 상태를 맞추며, 그
+    // 막대의 끌기가 이 목록을 스크롤한다). 비우면 안쪽 막대로 돌아간다.
+    // - 막대의 배치와 보이기는 쓰는 쪽 몫이다(IsScrollbarVisible을 따른다 — SetShowScrollbar(false)
+    //   면 거짓).
+    // - 목록은 막대를 강하게 잡고 그 OnScrolled를 덮어쓴다. 바꾸거나 비우거나 목록이 사라지면
+    //   OnScrolled를 비운다.
+    // - 한 막대는 한 목록에만 준다(두 목록이 OnScrolled·손잡이 상태를 서로 덮어쓴다).
+    void SetExternalScrollBar(SharedPtr<ScrollBar> bar) noexcept;
+    // 막대 칸을 따라 오른쪽을 비울 열 머리다(UE SHeaderRow::SetAssociatedVerticalScrollBar — 안쪽
+    // 막대의 Reserve 칸만큼 머리 오른쪽을 비워 열과 행 칸이 맞는다). 머리는 약하게 잡는다. 비우면
+    // 연결을 끊고 머리 칸을 0으로 돌린다.
+    void SetHeaderRow(const SharedPtr<HeaderRow>& header) noexcept;
+    // 지금 막대다(바깥 막대가 있으면 그것, 없으면 안쪽 막대 — 아직 배치 전이면 nullptr).
+    ScrollBar* GetScrollBar() const noexcept;
+    // 막대가 지금 보이는지(넘침·정책 반영)와 행 영역 폭이다(시험·쓰는 쪽 배치).
+    bool IsScrollbarVisible() const noexcept;
+    float RowAreaWidth() const noexcept;
     // 모든 항목을 고른다(Multi 모드만 — Ctrl+A와 같다, 선택 바뀜 알림은 한 번). 다른 모드면
     // InvalidArgument, 할당 실패는 그 오류다. 항목이 없으면 아무것도 하지 않는다.
     Result<void> SelectAll() noexcept;
@@ -110,8 +156,10 @@ public:
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     bool RemoveChild(Element& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
-    // 행을 생성하지 않고 현재 표시 중인 항목만 조회한다.
+    // 행을 생성하지 않고 현재 표시 중인 항목만 조회한다(row < RowCount()).
     TableItem ItemAtRow(usize row) const noexcept;
+    // 지금 만들어 둔 행 수다(행은 자식 0..RowCount()−1 — 그 뒤 자식은 목록 막대다, 38장).
+    usize RowCount() const noexcept;
 
 protected:
     // 키보드 선택 자리다(UE SelectorItem — Docs/Design/UiToolkit 26.10절): 초점이 있는 행, 아니면
@@ -149,6 +197,17 @@ private:
     Result<void> SelectRange(uint32 first, uint32 last) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
     Result<void> ArrangeRows(const Geometry& geometry) noexcept;
+    // 막대 위치(전체를 1로 둔 비율)로 스크롤한다(막대 끌기).
+    void ScrollToFraction(float fraction) noexcept;
+    // 안쪽 막대를 만들고(마지막 자식으로 — 처음 배치 때) 스타일을 적용한다(두께를 읽기 전에 —
+    // 배치 중에 붙인 자식은 그 프레임 Prepass를 지나지 않았다).
+    Result<void> EnsureScrollBar(float scale) noexcept;
+    // 막대 칸이 바뀌었으면 연결된 열 머리에 알린다.
+    void SyncHeaderReserve() noexcept;
+    // 보이는 안쪽 막대가 지점을 덮는가(막대 아래 행을 누르지 않게).
+    bool IsOverInnerBar(Vec2 position) const noexcept;
+    // 지금 위치·넘침으로 막대 상태를 맞춘다.
+    void SyncScrollBar(const Geometry& geometry) noexcept;
     // [start, end) 항목의 행이 붙어 있게 한다(바깥 행 반납·모자란 행 붙임 — Refresh 뒤면 모두
     // 다시).
     Result<void> SyncRows(uint32 start, uint32 end) noexcept;
@@ -182,6 +241,22 @@ private:
     double anchorDelta_ = 0;
     uint32 first_ = 0;
     float rowHeight_ = 24;
+    // 목록 스크롤 막대다(38장). 안쪽 막대는 늘 행 뒤 마지막 자식이다(행 번호와 섞이지 않는다).
+    SharedPtr<ScrollBar> bar_;
+    SharedPtr<ScrollBar> externalBar_;
+    ScrollBarVisibility barVisibility_ = ScrollBarVisibility::Auto;
+    ScrollBarPlacement barPlacement_ = ScrollBarPlacement::Reserve;
+    // 막대 칸으로 비운 오른쪽 폭이다(행 배치 폭 = 목록 폭 − 이것).
+    float reservedWidth_ = 0;
+    // 정한 막대 두께다(없으면 막대 스타일 두께).
+    Optional<float> barThickness_;
+    Vec4 barPadding_{ListScrollBarDefaultPadding, ListScrollBarDefaultPadding,
+                     ListScrollBarDefaultPadding, ListScrollBarDefaultPadding};
+    WeakPtr<HeaderRow> header_;
+    // 머리에 알린 마지막 칸이다.
+    float headerReserve_ = 0;
+    bool showBar_ = true;
+    bool barVisible_ = false;
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
