@@ -33,7 +33,7 @@
 | `--use-fixed-time-step` | `useFixedTimeStep = true` | 받는다 | `-UseFixedTimeStep`(`LEL` 2460) |
 | `--deterministic` | `useFixedTimeStep = true`, `fixedSeed = true`. 길이는 `fixedDeltaSeconds`(기본 1/30) | 받는다 | `-Deterministic`(`LEL` 2456–2462, "-UseFixedTimeStep -FixedSeed"의 줄임) |
 | `--fixed-seed` | `fixedSeed = true` | 받는다 | `-FixedSeed`(`LEL` 2462) |
-| `--fps <rate>` | `fixedDeltaSeconds = 1 / rate`. **고정 step을 켜지 않는다**(길이만 바꾼다). `Range`로 rate는 0보다 크고 유한하다 | 받지 않는다 | `-FPS=`(`LEL` 4724–4731, 비출시) |
+| `--fps <rate>` | `fixedDeltaSeconds = 1 / rate`. **고정 step을 켜지 않는다**(길이만 바꾼다). `Min = 0, ExclusiveMin`으로 rate는 0보다 크고 유한하다 | 받지 않는다 | `-FPS=`(`LEL` 4724–4731, 비출시) |
 | `--headless` | `headless = true` | 받는다 | `-nullrhi`(뜻이 넓다 — 창·장치를 아예 만들지 않는다) |
 | `--no-sound` | `audioOutput = false` | 받는다 | `-nosound`(`APP` 436, `-enablesound`는 두지 않는다 — 뒤 값이 앞 값을 덮는다) |
 | `--mute-audio` | `audioMuted = true` | 받는다 | `-muteaudio`(`APP` 443–453) |

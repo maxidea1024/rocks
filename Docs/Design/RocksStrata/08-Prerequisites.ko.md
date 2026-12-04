@@ -39,7 +39,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 |---|---|---|---|---|
 | SP-RF1 | 속성 경로 | UI 툴킷 7장 CU4 | 구현 있음(`PropertyPath*`). 범위는 미확인 | ST4 |
 | SP-RF2 | 편집 통지(변경 전·후·종류) | UI 툴킷 CU5, [변경 통지](../ChangeNotification.ko.md) CN1a–CN4 | 완료 | — |
-| SP-RF3 | 편집 메타데이터(범위·단위·편집 조건·도움말·편집 위치) | UI 툴킷 CU1·7.3절 | 미착수. 필드 `category`·`displayName`만 있다(`TypeSchema.h:543-545`) | ST6 |
+| SP-RF3 | 편집 메타데이터(범위·단위·편집 조건·도움말·편집 위치) | UI 툴킷 CU1·7.3절, [편집 메타데이터](../EditorMetadata/README.ko.md) | 설계 확정(개정 2), 구현 CU1a부터. 지금은 필드 `category`·`displayName`만 있다 | ST6(CU1a–CU1c) |
 | SP-RF4 | 함수 리플렉션(Inspector 버튼, 에디터 명령) | UI 툴킷 CU2, [함수 리플렉션](../FunctionReflection.ko.md) FR1–FR4 | FR1 구현(`FunctionBinding`). FR2(표시 메타)는 SP-RF3 대기, FR3은 Sparks 대기 | ST6 일부 |
 | SP-RF5 | 동적 속성(스크립트 정의 속성, 머티리얼 parameter) | UI 툴킷 CU6 | 미확인 | ST6 일부, ST12 |
 | SP-RF6 | 에디터 전용 데이터 조건 블록과 생성 규칙 | 빌드 타깃 BS2, [타입 개정](../TypeRevision.ko.md) | 완료 | — |
