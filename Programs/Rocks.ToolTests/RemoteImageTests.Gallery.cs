@@ -90,8 +90,8 @@ internal static partial class RemoteImageTests
 
             try
             {
-                await firstWave.Task.WaitAsync(TimeSpan.FromSeconds(10), stop);
-                await Task.Delay(3, stop);
+                // 네 요청이 동시에 도착할 때까지 첫 응답들을 묶는다(동시 전송 상한 확인 — 명시 gate).
+                await firstWave.Task.WaitAsync(stop);
                 return index == requests.Length - 1
                     ? new("404 Not Found", "image/png", [], "Cache-Control: no-store\r\n")
                     : new("200 OK", "image/png", RgbaPng, Fresh + $"ETag: \"gallery-{index}\"\r\nLast-Modified: {Modified}\r\n");

@@ -3,11 +3,14 @@
 #include <Compression/Compression.h>
 #include <Core/Hash/Crc32.h>
 
-// PNG 디코더다(Docs/Design/AssetSystem 15·12.2·12.9절): 색 형식 0·2·3·4·6, 비트 깊이 1–16, Adam7,
-// PLTE·tRNS, chunk CRC, zlib(Core Compression — Adler-32 포함), 해제 크기 = IHDR 계산값. 결과
-// 형식은 12.2절 표다(회색 1–8 G8, 16 G16, tRNS·알파 GA8·GA16, 팔레트·색 8 RGBA8, 색 16 RGBA16). 색
-// 공간은 변환하지 않고 sRGB가 아닌 표시는 NonSrgbSource 경고다.
+// 런타임 PNG 디코더다(게임 원격 이미지와 에디터 임포트가 함께 쓴다 — 받는 범위의 근거는
+// Docs/Design/AssetSystem 15·12.2·12.9절): 색 형식 0·2·3·4·6, 비트 깊이 1–16, Adam7, PLTE·tRNS,
+// chunk CRC, zlib(Core Compression — Adler-32 포함), 해제 크기 = IHDR 계산값. 결과 형식은 회색 1–8
+// G8, 16 G16, tRNS·알파 GA8·GA16, 팔레트·색 8 RGBA8, 색 16 RGBA16이다. 색 공간은 변환하지 않고
+// sRGB가 아닌 표시는 DecodeResult::nonSrgbSource만 세운다(경고는 호출자 몫 — ImageCodec은 임포트
+// 경고).
 namespace rocks::raster::detail {
+
 namespace {
 
 constexpr usize PngSignatureBytes = 8;
@@ -450,6 +453,7 @@ Result<void> DecodePng(Allocator& allocator, Span<const uint8> file, const Decod
         if (rows > (NumericLimits<uint64>::Max() - expected) / passRowBytes) {
             return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, 0);
         }
+
         expected += rows * passRowBytes;
     }
 

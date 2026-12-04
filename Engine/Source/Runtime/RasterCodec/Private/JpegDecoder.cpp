@@ -1,12 +1,14 @@
 #include "JpegBindings.h"
 #include "RasterDecodeInternal.h"
 
-// JPEG 디코더다(Docs/Design/AssetSystem 12.11절 — libjpeg-turbo libjpeg API, UE JpegImageWrapper와
+// 런타임 JPEG 디코더다(받는 범위의 근거는 Docs/Design/AssetSystem 12.11절 — libjpeg-turbo libjpeg
+// API, UE JpegImageWrapper와
 // 같은 받는 범위에 비표준 sampling factor를 더한 상위집합). 머리를 먼저 읽어 정밀도·성분·색 공간을
 // 디코딩 전에 판정하고, 회색은 G8, 색은 RGBA8(알파 255)로 푼다. IDCT는 JDCT_ISLOW(UE는 FASTDCT —
 // 영구 원본 정확도), 손상 경고는 InvalidSource(UE TurboJPEG도 실패), progressive scan은
 // JpegMaxScans까지만 받는다. longjmp는 rocksjpeg.c(C) 안에 갇혀 있다.
 namespace rocks::raster::detail {
+
 namespace {
 
 // TurboJPEG TJPARAM_SCANLIMIT·djpeg -maxscans와 같은 방식의 progressive scan 상한이다.

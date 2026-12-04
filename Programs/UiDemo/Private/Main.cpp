@@ -28,6 +28,7 @@
 #include <D3D11Graphics/D3D11Device.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <PlatformWindow/Window.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
@@ -343,7 +344,10 @@ int Run(launch::ApplicationContext& context) noexcept {
     image::RemoteImageOptions remoteOptions;
     remoteOptions.cacheDirectory = WebImageCacheDirectory;
     remoteOptions.maxOutputDimension = WebImageMaxDimension;
-    const auto remoteReady = remoteService.Initialize(remoteOptions);
+    // 전송·디코드가 끝나면 창 메시지 대기를 깨운다(유휴 중에도 결과를 바로 반영 — 33.13절).
+    const auto remoteReady = remoteService.Initialize(
+        remoteOptions,
+        Delegate<void()>::CreateLambda([]() noexcept { platform::WakeMessageWait(); }));
     RemoteImagePresenter remoteImages(allocator, remoteService, renderer);
     if (!remoteReady) {
         Log::Warning(LogUiDemo, "Web images are unavailable ({Error})",

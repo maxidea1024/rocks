@@ -28,30 +28,13 @@ inline Result<void> OverLimit(DecodeResult& out, uint64 offset) noexcept {
     return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, offset);
 }
 
-constexpr uint32 PixelBytes(PixelFormat format) noexcept {
-    switch (format) {
-    case PixelFormat::G8:
-        return 1;
-    case PixelFormat::GA8:
-    case PixelFormat::G16:
-        return 2;
-    case PixelFormat::RGBA8:
-    case PixelFormat::GA16:
-        return 4;
-    case PixelFormat::RGBA16:
-        return 8;
-    default:
-        return 0;
-    }
-}
-
 inline Result<void> AllocateImage(const DecodeLimits& limits, PixelFormat format, uint32 width,
                                   uint32 height, DecodeResult& out) noexcept {
     if (width == 0 || height == 0 || PixelBytes(format) == 0) {
         return Invalid(out, 0);
     }
 
-    if (width > limits.maxDimension || height > limits.maxDimension || limits.maxSlices == 0) {
+    if (width > limits.maxDimension || height > limits.maxDimension) {
         return Fail(out, Diagnostic::InvalidSource, ErrorCode::CapacityExceeded, 0);
     }
 

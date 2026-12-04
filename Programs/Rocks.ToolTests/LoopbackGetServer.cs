@@ -8,6 +8,9 @@ internal sealed record LoopbackReply(string Status, string Type, byte[] Body, st
 internal sealed class LoopbackGetServer(
     Func<string, IReadOnlyDictionary<string, string>, CancellationToken, Task<LoopbackReply>> respond)
 {
+    // 시험 서버가 받는 GET 요청 헤더의 상한이다.
+    private const int MaxRequestHeaderBytes = 16 * 1024;
+
     public async Task ServeAsync(TcpListener listener, CancellationToken stop)
     {
         List<Task> requests = [];
@@ -55,7 +58,7 @@ internal sealed class LoopbackGetServer(
                     line = await reader.ReadLineAsync(stop) ??
                         throw new EndOfStreamException("GET request ended before its headers");
                     headerBytes += line.Length + 2;
-                    Verify.That(headerBytes <= 16 * 1024, "GET request headers exceed test limit");
+                    Verify.That(headerBytes <= MaxRequestHeaderBytes, "GET request headers exceed test limit");
                     if (line.Length != 0)
                     {
                         int colon = line.IndexOf(':');

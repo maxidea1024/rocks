@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Clock.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
@@ -25,22 +26,32 @@ constexpr LinearColor LoadingColor{0, 1, 0, 1};
 constexpr LinearColor FailureColor{1, 0, 0, 1};
 constexpr int32 Layer = 7;
 
+// 서비스가 Pump할 일을 알리는 사건이다(onProgress). presenter는 GPU 업로드 fence도 보므로 알림이
+// 없어도 이 프레임 간격으로 Pump한다(fence 진행은 알림이 없다). 시한은 바깥 실행이 가진다.
+platform::ManualResetEvent ServiceProgress;
+constexpr uint32 PresenterFrameMs = 10;
+
+Delegate<void()> ProgressNotifier() noexcept {
+    return Delegate<void()>::CreateLambda([]() noexcept { ServiceProgress.Signal(); });
+}
+
+bool WaitForFrame() noexcept {
+    const auto waited = ServiceProgress.Wait(PresenterFrameMs);
+    return waited == platform::WaitResult::Signaled || waited == platform::WaitResult::TimedOut;
+}
+
 bool WaitForView(RemoteImagePresenter& presenter, const RemoteImageView& view) noexcept {
-    constexpr uint64 timeoutNs = 10'000'000'000ull;
-    const uint64 startNs = platform::MonotonicNanoseconds();
-    while (view.State() == RemoteImageState::Loading) {
-        if (!presenter.Pump() && view.State() == RemoteImageState::Loading) {
-            return false;
+    for (;;) {
+        ServiceProgress.Reset();
+        const bool pending = presenter.Pump();
+        if (view.State() != RemoteImageState::Loading) {
+            return true;
         }
 
-        if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
+        if (!pending || !WaitForFrame()) {
             return false;
         }
-
-        platform::SleepFor(1);
     }
-
-    return true;
 }
 
 Result<SharedPtr<RemoteImageView>> MakeView(Allocator& allocator) noexcept {
@@ -261,16 +272,17 @@ int UploadBudget(RemoteImageService& service, NullUiRenderer& renderer, Allocato
         return 40;
     }
 
-    constexpr uint64 timeoutNs = 10'000'000'000ull;
-    const uint64 startNs = platform::MonotonicNanoseconds();
-    while (first.Value().State() == RemoteImageState::Loading ||
-           second.Value().State() == RemoteImageState::Loading) {
+    for (;;) {
+        ServiceProgress.Reset();
         service.Pump();
-        if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
-            return 41;
+        if (first.Value().State() != RemoteImageState::Loading &&
+            second.Value().State() != RemoteImageState::Loading) {
+            break;
         }
 
-        platform::SleepFor(1);
+        if (!WaitForFrame()) {
+            return 41;
+        }
     }
 
     if (first.Value().State() != RemoteImageState::Ready ||
@@ -395,18 +407,17 @@ public:
 
 template <typename Condition>
 bool PumpUntil(RemoteImagePresenter& presenter, Condition done) noexcept {
-    constexpr uint64 timeoutNs = 10'000'000'000ull;
-    const uint64 start = platform::MonotonicNanoseconds();
-    while (!done()) {
-        (void)presenter.Pump();
-        if (platform::MonotonicNanoseconds() - start >= timeoutNs) {
-            return false;
+    for (;;) {
+        ServiceProgress.Reset();
+        presenter.Pump();
+        if (done()) {
+            return true;
         }
 
-        platform::SleepFor(1);
+        if (!WaitForFrame()) {
+            return false;
+        }
     }
-
-    return true;
 }
 
 bool PaintsResource(const RemoteImageView& view, PaintList& list, UiTextureId id) noexcept {
@@ -803,7 +814,7 @@ int PresenterProbe(int argc, const char* const* argv) noexcept {
         options.decodeWorkers = 1;
     }
 
-    if (!service.Initialize(options)) {
+    if (!service.Initialize(options, ProgressNotifier())) {
         return 3;
     }
 

@@ -1,5 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Clock.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <RemoteImage/RemoteImageService.h>
 #include <TestSupport/Test.h>
@@ -15,19 +16,34 @@ namespace remote_image_service_tests_file {
 using namespace rocks;
 using namespace rocks::image;
 
+// 서비스가 Pump할 일을 알리는 사건이다(onProgress — 폴링 대신 명시 gate). 프로브 프로세스 하나에
+// 서비스 하나라 파일 범위에 둔다. 시한은 바깥 실행(Rocks.ToolTests)이 가진다.
+platform::ManualResetEvent ServiceProgress;
+
+Delegate<void()> ProgressNotifier() noexcept {
+    return Delegate<void()>::CreateLambda([]() noexcept { ServiceProgress.Signal(); });
+}
+
+// 한 번 Pump하고, 아직 할 일이 남았으면 알림을 기다린다(Reset 뒤 Pump라 그 사이 알림을 놓치지
+// 않는다). 대기 실패는 거짓이다.
+bool PumpOnce(RemoteImageService& service, bool& pending) noexcept {
+    ServiceProgress.Reset();
+    pending = service.Pump();
+    return !pending || ServiceProgress.Wait() == platform::WaitResult::Signaled;
+}
+
 bool WaitForResult(RemoteImageService& service, const RemoteImageHandle& handle) noexcept {
-    constexpr uint64 timeoutNs = 10'000'000'000ull;
-    const uint64 startNs = platform::MonotonicNanoseconds();
-    while (handle.State() == RemoteImageState::Loading) {
+    for (;;) {
+        ServiceProgress.Reset();
         service.Pump();
-        if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
-            return false;
+        if (handle.State() != RemoteImageState::Loading) {
+            return true;
         }
 
-        platform::SleepFor(1);
+        if (ServiceProgress.Wait() != platform::WaitResult::Signaled) {
+            return false;
+        }
     }
-
-    return true;
 }
 
 struct Pixel {
@@ -237,14 +253,10 @@ int DiskLoad(RemoteImageService& service, StringView url, StringView expected) n
     }
 
     // 비동기 쓰기까지 완료한 뒤 프로세스를 끝낸다. 다음 프로세스는 같은 디렉터리만 받는다.
-    constexpr uint64 timeoutNs = 10'000'000'000ull;
-    const uint64 startNs = platform::MonotonicNanoseconds();
-    while (service.Pump()) {
-        if (platform::MonotonicNanoseconds() - startNs >= timeoutNs) {
+    for (bool pending = true; pending;) {
+        if (!PumpOnce(service, pending)) {
             return 82;
         }
-
-        platform::SleepFor(1);
     }
 
     if (clear) {
@@ -283,7 +295,7 @@ int RemoteImageProbe(int argc, const char* const* argv) noexcept {
         options.maxPixelBytes = 3;
     }
 
-    if (!service.Initialize(options)) {
+    if (!service.Initialize(options, ProgressNotifier())) {
         return 3;
     }
 

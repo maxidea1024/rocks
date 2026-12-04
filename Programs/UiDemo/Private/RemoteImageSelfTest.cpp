@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
+#include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <UiRemoteImage/RemoteImagePresenter.h>
 
@@ -20,19 +21,24 @@ constexpr usize RgbaChannels = 4;
 constexpr uint8 GrayMin = 126;
 constexpr uint8 GrayMax = 130;
 constexpr uint8 OpaqueAlpha = 255;
+// 알림 사이 Pump 간격(프레임)이다.
+constexpr uint32 RemoteImageFrameMs = 10;
 
 } // namespace
 
 int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringView url) noexcept {
     constexpr uint32 extent = ProbeExtent;
-    constexpr uint64 timeoutNs = 10'000'000'000;
     const auto fail = [](StringView step) noexcept {
         Log::Error(LogUiDemo, "Web image pixel test failed at {Step}", step);
         return RemoteImagePixelsFailed;
     };
 
+    // 서비스 알림으로 깨고, GPU 업로드 fence(알림 없음)를 위해 프레임 간격으로도 Pump한다. 시한은
+    // 바깥 실행(Rocks.ToolTests Native.RemoteImage.pixels)이 가진다.
+    platform::ManualResetEvent progress;
     image::RemoteImageService images(allocator);
-    if (!images.Initialize()) {
+    if (!images.Initialize(
+            {}, Delegate<void()>::CreateLambda([&progress]() noexcept { progress.Signal(); }))) {
         return fail("initialize");
     }
 
@@ -46,14 +52,17 @@ int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringVi
         return fail("request");
     }
 
-    const uint64 start = platform::MonotonicNanoseconds();
-    while (view.Value()->State() == image::RemoteImageState::Loading) {
-        (void)presenter.Pump();
-        if (platform::MonotonicNanoseconds() - start >= timeoutNs) {
-            return fail("timeout");
+    for (;;) {
+        progress.Reset();
+        presenter.Pump();
+        if (view.Value()->State() != image::RemoteImageState::Loading) {
+            break;
         }
 
-        platform::SleepFor(1);
+        const auto waited = progress.Wait(RemoteImageFrameMs);
+        if (waited != platform::WaitResult::Signaled && waited != platform::WaitResult::TimedOut) {
+            return fail("wait");
+        }
     }
 
     if (view.Value()->State() != image::RemoteImageState::Ready) {

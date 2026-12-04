@@ -2,9 +2,12 @@
 
 #include "RemoteImageDecode.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <HttpCache/CachedHttpClient.h>
+#include <HttpRequest/HttpSyntax.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <Task/WorkerScheduler.h>
 
 namespace rocks::image::detail {
@@ -34,13 +37,20 @@ struct ImageRequest {
 };
 
 struct RemoteImageServiceState {
-    RemoteImageServiceState(Allocator& allocator, RemoteImageOptions settings) noexcept
-        : options(settings), workers(allocator), http(allocator), requests(allocator) {
+    RemoteImageServiceState(Allocator& allocator, RemoteImageOptions settings,
+                            Delegate<void()>&& notify) noexcept
+        : options(settings), onProgress(Move(notify)), workers(allocator), ioWorkers(allocator),
+          http(allocator), requests(allocator) {
     }
 
     RemoteImageOptions options;
+    // Pump할 일이 생기면 작업 스레드에서 부른다. 작업 스레드보다 먼저 선언해 더 오래 산다.
+    Delegate<void()> onProgress;
     SharedPtr<BudgetAllocator> budget;
+    // 디코드 작업이다. 디스크 캐시 IO(정책·파일)는 ioWorkers로 따로 둔다 — 큰 디코드가 쌓여도
+    // 캐시 정책 작업이 시간 제한 안에 시작되어 세션의 디스크 캐시가 꺼지지 않게 한다.
     WorkerScheduler workers;
+    WorkerScheduler ioWorkers;
     http::CachedHttpClient http;
     Array<ImageRequest> requests;
     bool clearing = false;
@@ -52,34 +62,67 @@ namespace rocks::image {
 
 namespace {
 
-using detail::ImageRequest;
-using detail::RemoteImageServiceState;
+constexpr LogCategory LogRemoteImage{"RemoteImage"};
+// 디스크 캐시 IO 스레드 수다(파일 작업은 순서대로 — 디코드와 분리).
+constexpr uint32 IoWorkerCount = 1;
 
 uint64 NowMs() noexcept {
-    return platform::MonotonicNanoseconds() / 1'000'000;
+    return platform::MonotonicMilliseconds();
 }
 
-void Fail(ImageRequest& request, ErrorCode error) noexcept {
+void Fail(detail::ImageRequest& request, ErrorCode error) noexcept {
     request.entry->state = RemoteImageState::Failed;
     request.entry->error = error;
 }
 
-bool Fresh(const ImageRequest& request, uint64 now) noexcept {
+bool Fresh(const detail::ImageRequest& request, uint64 now) noexcept {
     return now - request.receivedMs < request.freshMs;
 }
 
-void Cancel(RemoteImageServiceState& state, ImageRequest& request) noexcept {
-    request.cancelled = true;
-    if (request.httpId) {
-        (void)state.http.Cancel(request.httpId);
-    }
-
-    if (request.task.IsValid()) {
-        (void)request.task.RequestCancel();
+// 작업 스레드를 멈춘다(대기 중 작업은 취소, 실행 중은 끝날 때까지). 실패하면 작업이 상태를 쥔 채
+// 남아 해제 후 사용이 되므로 Fatal이다.
+void StopScheduler(WorkerScheduler& scheduler) noexcept {
+    if (auto stopped = scheduler.Shutdown(WorkerShutdownMode::Cancel); !stopped) {
+        platform::Fatal("A remote image worker scheduler could not be shut down");
     }
 }
 
-void DiscardClearedRequests(RemoteImageServiceState& state) noexcept {
+// 유효한 handle의 취소 요청은 실패하지 않는다(실패는 scheduler 계약 위반이다).
+void RequestTaskCancel(const WorkerTaskHandle& task) noexcept {
+    if (!task.RequestCancel()) {
+        platform::Fatal("Cancelling a remote image decode task failed");
+    }
+}
+
+void Cancel(detail::RemoteImageServiceState& state, detail::ImageRequest& request) noexcept {
+    request.cancelled = true;
+    // 이미 끝난 전송은 NotFound다(완료가 곧 Pump로 온다).
+    if (request.httpId) {
+        if (auto cancelled = state.http.Cancel(request.httpId);
+            !cancelled && cancelled.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogRemoteImage, "A remote image transfer could not be cancelled ({Error})",
+                         ErrorCodeName(cancelled.Error()));
+        }
+    }
+
+    if (request.task.IsValid()) {
+        RequestTaskCancel(request.task);
+    }
+}
+
+// 디코드 본문이 끝났다고 알렸으면 terminal을 확정한다(본문 끝 → terminal 사이는 짧다).
+void SettleDecode(const detail::ImageRequest& request) noexcept {
+    if (!request.decoding || !request.decoding->finished.Load<platform::MemoryOrder::Acquire>()) {
+        return;
+    }
+
+    auto waited = request.task.Wait();
+    if (!waited || waited.Value() != platform::WaitResult::Signaled) {
+        platform::Fatal("A remote image decode task could not be awaited after it finished");
+    }
+}
+
+void DiscardClearedRequests(detail::RemoteImageServiceState& state) noexcept {
     for (usize i = state.requests.Size(); i > 0; --i) {
         const auto& task = state.requests[i - 1].task;
         if (task.IsValid()) {
@@ -95,16 +138,21 @@ void DiscardClearedRequests(RemoteImageServiceState& state) noexcept {
     }
 }
 
-void QueueDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept {
+void QueueDecode(detail::RemoteImageServiceState& state, detail::ImageRequest& request) noexcept {
+    request.decoding->finished.Store<platform::MemoryOrder::Relaxed>(false);
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
         state.requests.GetAllocator(),
-        [pixels = request.decoding, options = state.options](WorkerTaskContext& task) noexcept {
+        [pixels = request.decoding, options = state.options,
+         notify = &state.onProgress](WorkerTaskContext& task) noexcept {
             if (!task.IsCancellationRequested()) {
                 auto result = detail::DecodeRemoteImage(options, *pixels);
                 if (!result) {
                     task.Fail(result.Error());
                 }
             }
+
+            pixels->finished.Store<platform::MemoryOrder::Release>(true);
+            notify->ExecuteIfBound();
         });
     if (!body) {
         Fail(request, body.Error());
@@ -120,7 +168,7 @@ void QueueDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept
     request.task = Move(task.Value());
 }
 
-void StartDecode(RemoteImageServiceState& state, ImageRequest& request,
+void StartDecode(detail::RemoteImageServiceState& state, detail::ImageRequest& request,
                  http::CachedHttpCompletion&& cached) noexcept {
     auto& completion = cached.response;
     request.httpId = 0;
@@ -134,8 +182,9 @@ void StartDecode(RemoteImageServiceState& state, ImageRequest& request,
         return;
     }
 
-    if (completion.statusCode != 200) {
-        Fail(request, completion.statusCode == 404 ? ErrorCode::NotFound : ErrorCode::IoError);
+    if (completion.statusCode != http::HttpStatusOk) {
+        Fail(request, completion.statusCode == http::HttpStatusNotFound ? ErrorCode::NotFound
+                                                                        : ErrorCode::IoError);
         return;
     }
 
@@ -156,7 +205,7 @@ void StartDecode(RemoteImageServiceState& state, ImageRequest& request,
 
 // 코덱은 다음 단계에서 필요한 임시 메모리의 총량을 제공하지 않는다. 예산 거부 시에만
 // 외부 핸들이 사라진 캐시를 회수해, 원본 응답으로 한 번만 다시 시도한다.
-bool ReleaseIdlePixels(RemoteImageServiceState& state) noexcept {
+bool ReleaseIdlePixels(detail::RemoteImageServiceState& state) noexcept {
     bool released = false;
     for (auto& item : state.requests) {
         if (item.entry->state == RemoteImageState::Ready && item.entry.UseCount() == 1 &&
@@ -170,7 +219,8 @@ bool ReleaseIdlePixels(RemoteImageServiceState& state) noexcept {
     return released;
 }
 
-void PollDecode(RemoteImageServiceState& state, ImageRequest& request) noexcept {
+void PollDecode(detail::RemoteImageServiceState& state, detail::ImageRequest& request) noexcept {
+    SettleDecode(request);
     auto status = request.task.Status();
     if (!status) {
         Fail(request, status.Error());
@@ -236,7 +286,8 @@ RemoteImageService::~RemoteImageService() noexcept {
     Shutdown();
 }
 
-Result<void> RemoteImageService::Initialize(RemoteImageOptions options) noexcept {
+Result<void> RemoteImageService::Initialize(RemoteImageOptions options,
+                                            Delegate<void()> onProgress) noexcept {
     if (state_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -247,7 +298,8 @@ Result<void> RemoteImageService::Initialize(RemoteImageOptions options) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto created = SharedPtr<RemoteImageServiceState>::TryMake(allocator_, allocator_, options);
+    auto created = SharedPtr<detail::RemoteImageServiceState>::TryMake(allocator_, allocator_,
+                                                                       options, Move(onProgress));
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
@@ -270,9 +322,20 @@ Result<void> RemoteImageService::Initialize(RemoteImageOptions options) noexcept
         return workers;
     }
 
-    auto http = state.http.Initialize(httpOptions, state.workers, options.cacheDirectory,
-                                      options.maxDiskBytes);
+    // 캐시는 요청마다 한 번에 파일 작업 하나와 삭제 작업 하나를 낸다.
+    auto ioWorkers = state.ioWorkers.Start(
+        {.workerCount = IoWorkerCount, .maxInFlight = options.maxEntries + 1});
+    if (!ioWorkers) {
+        StopScheduler(state.workers);
+        return ioWorkers;
+    }
+
+    auto http = state.http.Initialize(
+        httpOptions, state.ioWorkers, options.cacheDirectory, options.maxDiskBytes,
+        Delegate<void()>::CreateLambda([&state]() noexcept { state.onProgress.ExecuteIfBound(); }));
     if (!http) {
+        StopScheduler(state.ioWorkers);
+        StopScheduler(state.workers);
         return http;
     }
 
@@ -298,9 +361,9 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
 
     const auto wireUrl = httpRequest.Url();
     auto& items = state_->requests;
-    // 마지막 구독자가 닫힌 뒤 다음 프레임 전에 취소가 끝났을 수 있다.
+    // 마지막 구독자가 닫힌 뒤 다음 프레임 전에 취소가 끝났을 수 있다(진행 여부는 여기서 필요 없다).
     if (items.Size() == state_->options.maxEntries) {
-        (void)Pump();
+        Pump();
     }
 
     const uint64 now = NowMs();
@@ -325,7 +388,7 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
         return Return::Failure(ErrorCode::CapacityExceeded);
     }
 
-    ImageRequest item;
+    detail::ImageRequest item;
     auto entry = SharedPtr<detail::RemoteImageEntry>::TryMake(allocator_, allocator_);
     if (!entry) {
         return Return::Failure(entry.Error());
@@ -337,7 +400,7 @@ Result<RemoteImageHandle> RemoteImageService::Request(StringView url) noexcept {
 
     item.entry = entry.Value();
     item.lastUseMs = now;
-    ImageRequest* record = &item;
+    detail::ImageRequest* record = &item;
     if (!replace) {
         auto added = items.TryEmplaceBack(Move(item));
         if (!added) {
@@ -384,9 +447,14 @@ Result<void> RemoteImageService::BeginClearCache() noexcept {
             Fail(request, ErrorCode::Cancelled);
         }
 
+        // 아직 시작하지 않은 디코드는 회수하고(그 결과는 버린다), 실행 중이면 취소를 요청한다 —
+        // DiscardClearedRequests가 terminal이 된 것만 지운다.
         if (request.task.IsValid()) {
-            (void)request.task.RequestCancel();
-            (void)request.task.TryRevoke();
+            RequestTaskCancel(request.task);
+            if (auto revoked = request.task.TryRevoke(); !revoked) {
+                Log::Warning(LogRemoteImage, "A remote image decode could not be revoked ({Error})",
+                             ErrorCodeName(revoked.Error()));
+            }
         }
     }
 
@@ -465,7 +533,8 @@ void RemoteImageService::Shutdown() noexcept {
     }
 
     state_->http.Shutdown();
-    (void)state_->workers.Shutdown(WorkerShutdownMode::Cancel);
+    StopScheduler(state_->ioWorkers);
+    StopScheduler(state_->workers);
     state_.Reset();
 }
 

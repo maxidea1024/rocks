@@ -43,8 +43,12 @@ Result<void> Decode(Decoder decoder, Allocator& allocator, Span<const uint8> fil
     raster::DecodeResult decoded(out.image.pixels.GetAllocator());
     // 기존 결과의 저장 공간을 재사용하고 실패 시에도 같은 allocator로 돌려준다.
     decoded.image.pixels = Move(out.image.pixels);
-    const raster::DecodeLimits rasterLimits{limits.maxDimension, limits.maxSlices,
-                                            limits.maxPixelBytes};
+    // PNG·JPEG는 한 장이다 — 슬라이스 한도 0은 그 한 장도 받지 않는다는 뜻이다.
+    if (limits.maxSlices == 0) {
+        return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded, 0);
+    }
+
+    const raster::DecodeLimits rasterLimits{limits.maxDimension, limits.maxPixelBytes};
     auto result = decoder(allocator, file, rasterLimits, decoded);
     out.image.pixels = Move(decoded.image.pixels);
     if (!result) {

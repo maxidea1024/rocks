@@ -2,12 +2,12 @@
 
 #include <Core/Memory/Allocator.h>
 
-// 외부 라이브러리(OpenEXRCore·libtiff) 할당을 Rocks Allocator로
-// 잇는다(Docs/Design/AssetSystem 12.10절 공통 규칙 1·2). 라이브러리 할당 콜백은 user_data가
-// 없으므로 디코딩 동안만 이 스레드의 현재 Allocator를 묶고(ExternalAllocationScope), 블록 앞
-// 머리(16 byte — 정렬 유지)에 Allocator*와 크기를 적어 해제·재할당이 원래 Allocator를 찾는다.
-// 할당이 실패하면 스레드 표지를 세워, 라이브러리 실패를 OutOfMemory와 손상(InvalidSource)으로
-// 가른다(라이브러리 오류 코드로 가르지 않는다).
+// 외부 C 라이브러리(런타임 libjpeg-turbo, ImageCodec의 OpenEXRCore·libtiff) 할당을 Rocks
+// Allocator로 잇는다(Docs/Design/AssetSystem 12.10절 공통 규칙 1·2). 라이브러리 할당 콜백은
+// user_data가 없으므로 디코딩 동안만 이 스레드의 현재 Allocator를 묶고(ExternalAllocationScope),
+// 블록 앞 머리(16 byte — 정렬 유지)에 Allocator*와 크기를 적어 해제·재할당이 원래 Allocator를
+// 찾는다. 할당이 실패하면 스레드 표지를 세워, 라이브러리 실패를 OutOfMemory와
+// 손상(InvalidSource)으로 가른다(라이브러리 오류 코드로 가르지 않는다).
 namespace rocks::raster::detail {
 
 // 이 스레드의 외부 할당을 allocator로 묶는다. 중첩되면 바깥 묶음을 되돌린다.

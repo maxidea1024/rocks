@@ -9,6 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
+#include <PlatformWindow/Window.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Lists/TileView.h>
@@ -42,19 +43,23 @@ bool Activate(Button& button) noexcept {
     return button.OnKeyEvent(key).IsHandled();
 }
 
+// 원격 이미지 서비스는 일이 생기면 창 메시지 대기를 깨운다(Main — WakeMessageWait). 그것으로 깨고,
+// GPU 업로드 fence(알림 없음)를 위해 프레임 간격으로도 Pump한다. 시한은 바깥
+// 실행(Rocks.ToolTests)이 가진다.
+constexpr uint32 GalleryFrameMs = 10;
+
 template <typename Condition>
 bool PumpUntil(GalleryWindow& gallery, Condition done) noexcept {
-    const uint64 start = platform::MonotonicNanoseconds();
     while (!done()) {
-        (void)gallery.PumpRemoteImages();
+        gallery.PumpRemoteImages();
         const auto counts = gallery.WebImages()->Counts();
         if (counts.active > WebImagesMaxActive ||
-            counts.active + counts.queued + counts.ready + counts.failed != SampleCount ||
-            platform::MonotonicNanoseconds() - start > 20'000'000'000ull) {
+            counts.active + counts.queued + counts.ready + counts.failed != SampleCount) {
             return false;
         }
 
-        platform::SleepFor(1);
+        platform::WaitForMessages(GalleryFrameMs);
+        platform::PumpMessages();
     }
 
     return true;
