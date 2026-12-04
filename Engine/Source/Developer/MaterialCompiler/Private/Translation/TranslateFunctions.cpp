@@ -133,6 +133,31 @@ Guid Translator::ParameterIdentity(Guid node, Guid parameterId, bool shared) con
     return DeriveExpandedGuid(parts);
 }
 
+bool Translator::LayerScope(Guid node, Guid& layer, bool& blend) const noexcept {
+    Guid at = node;
+    for (usize step = 0; step <= origins_.Count() + syntheticOwners_.Count(); ++step) {
+        if (const ExpandedOrigin* copy = origins_.Find(at)) {
+            if (const SyntheticLayer* found = syntheticLayers_.Find(copy->call)) {
+                layer = found->layer;
+                blend = found->blend;
+                return true;
+            }
+
+            at = copy->call;
+            continue;
+        }
+
+        if (const Guid* owner = syntheticOwners_.Find(at)) {
+            at = *owner;
+            continue;
+        }
+
+        break;
+    }
+
+    return false;
+}
+
 Result<bool> Translator::FindFunctionOverride(Guid node, Guid parameterId,
                                               MaterialParameterType type, bool shared,
                                               FunctionOverrideHit& out) const noexcept {

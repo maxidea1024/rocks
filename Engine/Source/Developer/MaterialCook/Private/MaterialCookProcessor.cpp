@@ -179,6 +179,16 @@ public:
         return statics_.TryAppend(variant.statics.View());
     }
 
+    // 변형 유효 레이어 스택이다(루트 기본 목록과 다를 때만 — 12.10절 MS7a 3항).
+    Span<const material::MaterialLayerOverride> Layers() const noexcept {
+        return OverridesLayers() ? variant_->layers.View()
+                                 : Span<const material::MaterialLayerOverride>();
+    }
+
+    bool OverridesLayers() const noexcept {
+        return variant_ != nullptr && variant_->overridesLayers;
+    }
+
     // 번역 traits다(변형이면 유효 traits).
     const material::MaterialTraitsDesc& Traits(const Material& material) const noexcept {
         return variant_ != nullptr ? variant_->traits : material.traits;
@@ -201,7 +211,24 @@ public:
     Result<void> Gather(ObjectHandle asset, const Material& material) noexcept {
         const MaterialCookGatherContext gather{context_.registry, context_.access,
                                                context_.dependencies};
-        if (auto gathered = sources_.Gather(gather, material.graph); !gathered) {
+        // 변형 유효 레이어 스택의 함수도 연다(12.10절 MS7a 4항).
+        Array<MaterialCookReference> extra(allocator_);
+        for (const material::MaterialLayerOverride& layer : Layers()) {
+            const Guid functions[] = {layer.layer, layer.blend};
+            for (const Guid function : functions) {
+                if (function == Guid{}) {
+                    continue;
+                }
+
+                if (auto pushed = extra.TryPushBack(MaterialCookReference{
+                        material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
+                    !pushed) {
+                    return CookFail(context_, AssetDiagnosticCode::None, pushed.Error());
+                }
+            }
+        }
+
+        if (auto gathered = sources_.Gather(gather, material.graph, extra.View()); !gathered) {
             return CookFail(context_, AssetDiagnosticCode::None, gathered.Error());
         }
 
@@ -212,10 +239,18 @@ public:
         }
 
         if (!inSync.Value()) {
-            Log::Error(LogMaterialCook,
-                       "Material {Asset} references {Missing} that is not in its reference fields; "
-                       "save the material again",
-                       graphAsset_, missing);
+            if (variant_ != nullptr && variant_->overridesLayers) {
+                Log::Error(LogMaterialCook,
+                           "Material instance {Asset}: its layer stack references {Missing} that "
+                           "is not in the root material {Root} reference fields",
+                           assetId_, missing, graphAsset_);
+            } else {
+                Log::Error(LogMaterialCook,
+                           "Material {Asset} references {Missing} that is not in its reference "
+                           "fields; save the material again",
+                           graphAsset_, missing);
+            }
+
             return CookFail(context_, AssetDiagnosticCode::MaterialReferencesOutOfSync,
                             ErrorCode::InvalidArgument, missing);
         }
@@ -486,6 +521,8 @@ private:
         desc.root = &material.graph;
         desc.traits = &Traits(material);
         desc.statics = statics_.View();
+        desc.layers = Layers();
+        desc.overridesLayers = OverridesLayers();
         desc.target = target.target;
         desc.sources = &sources_;
         desc.attributes = attributes_;
@@ -656,17 +693,19 @@ private:
                                 MaterialTranslationValue& out) noexcept {
         NamePool& names = *context_.registry->Names();
         const material::MaterialTraitsDesc& traitsDesc = Traits(material);
-        const material::MaterialTranslationInput input{material.graph,
-                                                       catalog_.Catalog(),
-                                                       names,
-                                                       traitsDesc,
-                                                       graphAsset_.value,
-                                                       target,
-                                                       statics_.View(),
-                                                       sources_.Collections(),
-                                                       sources_.Textures(),
-                                                       attributes_,
-                                                       &sources_};
+        material::MaterialTranslationInput input{material.graph,
+                                                 catalog_.Catalog(),
+                                                 names,
+                                                 traitsDesc,
+                                                 graphAsset_.value,
+                                                 target,
+                                                 statics_.View(),
+                                                 sources_.Collections(),
+                                                 sources_.Textures(),
+                                                 attributes_,
+                                                 &sources_};
+        input.layers = Layers();
+        input.overridesLayers = OverridesLayers();
         material::MaterialTranslation translation(allocator_);
         if (auto translated = material::TranslateMaterial(allocator_, input, translation);
             !translated) {
@@ -1210,8 +1249,6 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
     ObjectRegistry& registry = *context.registry;
     const ObjectAccessContext access = context.access;
     const AssetId self = context.entry != nullptr ? context.entry->id : AssetId{};
-    ObjectHandle parent{};
-    bool layered = false;
     // 쓰기 사본은 객체 allocator로 만든다(되돌린 뒤 객체가 쿠킹 할당기를 쥐지 않게).
     Allocator* objectAllocator = nullptr;
     {
@@ -1225,8 +1262,6 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
             return CookFail(context, AssetDiagnosticCode::None, pointer.Error());
         }
 
-        parent = pointer.Value()->parent.Handle();
-        layered = pointer.Value()->overridesLayerStack;
         objectAllocator = &pointer.Value()->staticPermutation.artifacts.GetAllocator();
     }
 
@@ -1244,48 +1279,7 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         return CookFail(context, AssetDiagnosticCode::None, judged.Error());
     }
 
-    // 유효 입력이다(자기 레이어 override면 사슬을 보지 않는다 — 루트 없는 사슬도 변형 판정이 참).
     MaterialStaticVariantInputs inputs(*context.allocator);
-    ObjectHandle layeredBy = variant && layered ? asset : ObjectHandle{};
-    if (variant && layeredBy.IsNull()) {
-        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, asset, inputs);
-            !resolved) {
-            return CookFail(context, AssetDiagnosticCode::None, resolved.Error());
-        }
-
-        layeredBy = inputs.layered;
-    }
-
-    // 사슬(자기 포함)의 레이어 스택 override는 MS7이다(그때까지 부모 artifact — 조용히 대체하지
-    // 않는다). related는 자기면 부모, 조상이면 그 조상이다.
-    if (!layeredBy.IsNull()) {
-        variant = false;
-        AssetId related{};
-        if (auto found =
-                PackageAssetId(registry, access, layeredBy == asset ? parent : layeredBy)) {
-            related = found.Value();
-        } else {
-            Log::Warning(LogMaterialCook,
-                         "Material instance {Asset}: the related asset id cannot be found; the "
-                         "static variant warning has no related asset",
-                         self);
-        }
-
-        Log::Warning(LogMaterialCook,
-                     "Material instance {Asset} has a layer stack override in its chain (related "
-                     "{Related}); it uses the parent artifacts until layer stack variants are "
-                     "cooked",
-                     self, related);
-        if (context.warnings != nullptr) {
-            if (auto pushed = context.warnings->TryPushBack(
-                    CookDiagnostic{AssetDiagnosticCode::MaterialStaticVariantPending, true, self,
-                                   related, 0, ErrorCode::None});
-                !pushed) {
-                return CookFail(context, AssetDiagnosticCode::None, pushed.Error());
-            }
-        }
-    }
-
     MaterialCookRun run(context, catalog, attributes_, *objectAllocator);
     if (auto added = AddProfileTargets(context, formats_, run); !added) {
         return added;
@@ -1294,6 +1288,11 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
     // 2·4–8. 변형이면 루트 Material의 읽기 borrow 동안 모으기·번역·파라미터 표·artifact다(아니면
     // 빈 Record — 12.9절 MS6b 4항).
     if (variant && run.HasTargets()) {
+        if (auto resolved = ResolveMaterialStaticVariantInputs(registry, access, asset, inputs);
+            !resolved) {
+            return CookFail(context, AssetDiagnosticCode::None, resolved.Error());
+        }
+
         auto rootId = PackageAssetId(registry, access, inputs.root);
         if (!rootId) {
             return CookFail(context, AssetDiagnosticCode::None, rootId.Error());

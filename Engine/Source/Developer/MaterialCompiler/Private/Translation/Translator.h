@@ -220,6 +220,10 @@ public:
     Result<bool> FindFunctionOverride(Guid node, Guid parameterId, MaterialParameterType type,
                                       bool shared, FunctionOverrideHit& out) const noexcept;
 
+    // node 사본의 가장 안쪽 레이어 합성 호출(layerId, 혼합인가)이다(레이어 밖이면 false — 파라미터
+    // 출처 scope와 같은 규칙, 12.10절 MS7a0).
+    bool LayerScope(Guid node, Guid& layer, bool& blend) const noexcept;
+
     // node가 MaterialSample로 펼친 사본(이나 그 안 함수 사본)인가.
     bool SampledCopy(Guid node) const noexcept {
         const ExpandedOrigin* origin = origins_.Find(node);

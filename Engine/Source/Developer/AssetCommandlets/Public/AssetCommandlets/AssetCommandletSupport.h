@@ -16,6 +16,12 @@
 #include <ReflectionText/TextDiagnostics.h>
 #include <Task/WorkerScheduler.h>
 
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks {
 
 class ModuleLoader;
@@ -119,6 +125,11 @@ struct AssetCommandContext {
     AssetTypeHookSetup typeHooks{};
     AssetImportTranslator importTranslator{};
     AssetCookProcessorSetup cookProcessors{};
+    // 프로세스 설정 문맥이다(호스트 HostSettings — 부팅에 실패했거나 시험이면 null). asset-cook은
+    // 처리기 등록 전에 쿠킹 프로젝트의 `Config/Engine.json`을 이 문맥의 Project 층으로 넣는다
+    // (Docs/Design/PhysicsModule 7.1.30절 PH6e3c — 처리기가 실행 중 장면과 같은 프로젝트 설정으로
+    // 굽게). null이면 넣지 않는다.
+    config::ConfigContext* settings = nullptr;
     // 엔진 디렉터리 재정의다(비면 FindEngineDirectory — 제품 호스트 CommandletHost는 두지 않는다).
     // 명령 시험이 임시 엔진 디렉터리를 넣어 실제 저장소 `Engine/Saved`를 건드리지 않게
     // 한다(10.3.1절 A4f4 4번).

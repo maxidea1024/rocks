@@ -6,7 +6,7 @@
 // MaterialInstance 쿠킹 처리기다(Docs/Design/MaterialSystem 12.9절 MS6b 8항). Material 처리기를
 // 빌려 static 변형이면 자기 셰이더 집합(staticPermutation·셰이더 묶음 Record)을 쿠킹하고, 아니면
 // override 배열을 그대로 쓰고 빈 Record를 둔다(MaterialCookProcessor::CookInstance). 레이어 스택
-// override는 MS7까지 MaterialStaticVariantPending 경고(related = 부모)다.
+// override는 유효 레이어 스택으로 번역한다(12.10절 MS7a).
 //
 // 사용 예(호스트):
 //   MaterialCookProcessor materials(allocator, formats, nullptr);
@@ -16,7 +16,7 @@ namespace rocks {
 
 inline constexpr NuggetProcessorId MaterialInstanceCookProcessorId{
     Guid{0x524f434b4d494e43ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d494e56ull, 0x0000000000000002ull}};
+    Guid{0x524f434b4d494e56ull, 0x0000000000000003ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialInstanceCookProcessor final : public CookProcessor {
 public:

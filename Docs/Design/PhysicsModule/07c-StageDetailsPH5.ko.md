@@ -55,7 +55,7 @@ PH5는 넷으로 나눈다(크기 — "순서대로"). 각 하위 단계는 설�
 
 **PH5a 리뷰 반영(2026-11-27).** 치명 0, 중요 2, 경미 6. 반발 문턱을 UE 5.8이 실제로 쓰는 Chaos 가속도 문턱 × dt로 바꿨다(`bounceThresholdVelocity` 칸은 ID 은퇴 — UE에서 읽히지 않는다). 질량 중심을 옮긴 상자에서 질의의 반대면 법선 보정(7.1.8절 `FindGeomOpposingNormal`)이 `OffsetCenterOfMassShape` subtype 때문에 빠지던 것을 고쳤다(안쪽 형상을 본다). 비유한 질량 칸 거부·0 주축 하한·질량 중심 이동 계산 한 곳, solver 반복 뜻 차이·UE 결합 방식 한계 기록, 각속도 상한 상수 중복 제거(Collision `DefaultMaxAngularVelocityDegrees`), 6.5·6.8절 표 갱신, 시험 보강(결합 함수, 반폭이 다른 상자, 문턱 쌍, 형상 변경 세 경우, 옮긴 상자 sweep)과 시험 상수·include 정리.
 
-**후속(PH5 밖).** Sparks 이벤트 노출(EV4 — rocks-ee 22686a3d1)이 들어와 PH4e 이벤트 필드에 `ScriptAssignable`을 붙일 수 있다. 인자 struct `HitResult`에 `ScriptType`이 필요하고, 이름은 LevelScript LD9의 물리 이벤트 이름(`TriggerEntered`·`CollisionEntered` 등)과 겹치지 않게 정한다. 물리 단계 뒤 연동 단계에서 한다.
+**후속(PH5 밖).** Sparks 이벤트 노출(EV4 — rocks-ee 22686a3d1)이 들어와 PH4e 이벤트 필드에 `ScriptAssignable`을 붙일 수 있다. 인자 struct `HitResult`에 `ScriptType`이 필요하고, 이름은 LevelScript LD9의 물리 이벤트 이름(`TriggerEntered`·`CollisionEntered` 등)과 겹치지 않게 정한다. 물리 단계 뒤 연동 단계에서 한다. 선행(2026-12-04 확인): ScriptRuntime EI3(World 연결 — ScriptableComponent, hook 호출 시점, 스크립트 단계)과 LevelScript 4.6절 PostPhysics 물리 이벤트 batch·지연 할당 이벤트 slot 표(SL 5.4·5.5절)가 아직 없어 그때까지 미룬다(그 단계가 들어오면 물리 bridge를 이 세션이 붙인다).
 
 ### 7.1.16 PH5b 구현 세부(2026-11-28)
 
