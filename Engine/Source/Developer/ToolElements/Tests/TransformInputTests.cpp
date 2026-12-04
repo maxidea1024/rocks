@@ -78,7 +78,7 @@ struct TransformBench {
     Application app;
 };
 
-bool Near(double a, double b) noexcept {
+bool TransformNear(double a, double b) noexcept {
     return math::Abs(a - b) <= 1.0e-6;
 }
 
@@ -150,18 +150,18 @@ TEST(ToolElements_TransformScaleLockKeepsProportions) {
     REQUIRE(bench.Build(row.Value()));
     // 글자 확정: X를 1 → 2로 바꾸면 비율 2를 다른 축에 곱한다.
     bench.TypeAndEnter(*row.Value()->Vector(), 0, "2");
-    CHECK(Near(row.Value()->GetComponent(1).Value(), 4.0));
-    CHECK(Near(row.Value()->GetComponent(2).Value(), 8.0));
+    CHECK(TransformNear(row.Value()->GetComponent(1).Value(), 4.0));
+    CHECK(TransformNear(row.Value()->GetComponent(2).Value(), 8.0));
     // 옛 값이 거의 0이면 다른 축을 고치지 않는다(초점을 먼저 풀어 편집 중 글자가 다시 확정되지
     // 않게 한다 — 초점 칸은 친 글자를 지킨다, UE와 같다).
     (void)bench.app.SetFocus(0, SharedPtr<Element>{});
     REQUIRE(row.Value()->SetComponent(0, 0.0));
     bench.TypeAndEnter(*row.Value()->Vector(), 0, "3");
-    CHECK(Near(row.Value()->GetComponent(1).Value(), 4.0));
+    CHECK(TransformNear(row.Value()->GetComponent(1).Value(), 4.0));
     // 잠금을 풀면 다른 축은 그대로다.
     REQUIRE(row.Value()->SetPreserveScaleRatio(false));
     bench.TypeAndEnter(*row.Value()->Vector(), 1, "1");
-    CHECK(Near(row.Value()->GetComponent(2).Value(), 8.0));
+    CHECK(TransformNear(row.Value()->GetComponent(2).Value(), 8.0));
     bench.app.Shutdown();
 }
 
@@ -192,8 +192,8 @@ TEST(ToolElements_TransformScaleLockDragUsesStartRatio) {
                                     .source = PointerSource::Mouse}));
     const double x = spin->Value();
     REQUIRE(x > 1.0);
-    CHECK(Near(row.Value()->GetComponent(1).Value(), 2.0 * x));
-    CHECK(Near(row.Value()->GetComponent(2).Value(), 3.0 * x));
+    CHECK(TransformNear(row.Value()->GetComponent(1).Value(), 2.0 * x));
+    CHECK(TransformNear(row.Value()->GetComponent(2).Value(), 3.0 * x));
     REQUIRE(bench.app.RoutePointer({.type = PointerEventType::Up,
                                     .position = at + Vec2{46, 0},
                                     .source = PointerSource::Mouse}));
@@ -246,7 +246,7 @@ TEST(ToolElements_TransformInputResetsCopiesAndPastesRows) {
     const Transform turned(Rotator<double>(0.0, 190.0, 0.0).ToQuaternion(), Vec3d(1.0, 2.0, 3.0),
                            Vec3d::One());
     REQUIRE(input.SetTransform(turned));
-    CHECK(Near(input.GetComponent(TransformRow::Rotation, 2).Value(), -170.0));
+    CHECK(TransformNear(input.GetComponent(TransformRow::Rotation, 2).Value(), -170.0));
     CHECK(input.GetComponent(TransformRow::Location, 1).Value() == 2.0);
     bench.app.Shutdown();
 }
