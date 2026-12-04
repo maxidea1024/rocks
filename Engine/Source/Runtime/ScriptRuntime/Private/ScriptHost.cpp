@@ -439,6 +439,29 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
+        // 엔진 struct 필드는 Buf 1 slot(`st` — struct 버퍼)이고 host 배치로 읽고 쓴다(12절 EI2f5c).
+        if (field.value.kind == ValueKind::Struct &&
+            script_math::FindMathMirror(field.value.type) == nullptr) {
+            auto layout = StructLayoutIndex(field.value.type);
+            if (!layout) {
+                return refuse(layout.Error(), "the engine struct has no script layout");
+            }
+
+            if (request.descriptor != StringView(">st")) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine field '>st'",
+                                    request.name, request.descriptor);
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            binding.owner = GuidOf(request.owner);
+            binding.member = GuidOf(request.id);
+            binding.value = field.value;
+            binding.structLayout = static_cast<uint32>(layout.Value());
+            out.bank = BufBank;
+            out.slots = 1;
+            break;
+        }
+
         const char* letter = LetterOf(field.value);
         if (letter == nullptr) {
             return refuse(ErrorCode::Unsupported,
@@ -612,6 +635,28 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
 
     // 필드는 ID 경로 한 단계로 읽는다(실제 타입에서 다시 찾는다 — 파생·revision, 객체 밖 필드).
     const Binding& binding = bindings_[call.Binding()];
+    if (binding.structLayout != NumericLimits<uint32>::Max()) {
+        // 엔진 struct는 멤버를 경로로 읽어 그림을 만든 뒤 새 struct 버퍼로 만든다(12절 EI2f5c).
+        const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                               imageStrings_.Size()};
+        PathStep steps[MaxPropertyPathSteps];
+        steps[0] = PathStep{binding.member};
+        auto image = BuildImage(FromVm(object), steps, 1, binding.structLayout);
+        if (!image) {
+            TruncateImages(sizes);
+            return Fault(call, binding, "read the field", image.Error());
+        }
+
+        auto made = MaterializeImage(call.Execution(), image.Value());
+        TruncateImages(sizes);
+        if (!made) {
+            return Fault(call, binding, "make the struct value", made.Error());
+        }
+
+        return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
+                                               : sparks::VmFaultKind::ContractViolation;
+    }
+
     if (binding.mirror != nullptr) {
         // 수학 미러는 잎마다 읽는다(12절 EI2f4).
         double values[MaxValueSlots] = {};
@@ -660,6 +705,10 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
 
     if (binding.mirror != nullptr) {
         return WriteMathField(call, binding, handle);
+    }
+
+    if (binding.structLayout != NumericLimits<uint32>::Max()) {
+        return WriteStructField(call, binding, handle);
     }
 
     FieldValue value(*allocator_);

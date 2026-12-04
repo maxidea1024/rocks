@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 25 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5a·EI2f5b 구현(EI2f5c–f11·EI2g 남음 — f2는 EI5로)
+기준일: 2026-12-02 · 개정 26 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5a–c 구현(EI2f5d–f11·EI2g 남음 — f2는 EI5로)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 26(2026-12-04): EI2f5c 구현(12절).
 - 개정 25(2026-12-04): EI2f5a·EI2f5b 구현(12절).
 - 개정 24(2026-12-04): EI2f5 엔진 struct 설계(12절 — f5a–f5f로 나눔, 리뷰 반영: offset은 버퍼 전체 기준 절대 위치, 강한 참조 struct 쓰기는 f5f, host의 버퍼 모양 대조, 기본값 캐시, 숨은 멤버 의미, f5d는 기본 생성 상자).
 - 개정 23(2026-12-04): EI2f4 구현(12절 — 구현 중 정정: setter 없는 필드도 상자 하나에 모든 잎을 쓴 뒤 자리 교환, 리뷰 반영: 미러 필드 NaN·무한 읽기 시험, getter 같은 값 통지, 미러 bit 수 고정).
@@ -276,7 +277,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
     | LinearColor | `c` | r, g, b, a |
     | Transform·Transform3f·Transform3d | `t` | translation.x·y·z, rotation.x·y·z·w, scale.x·y·z(VM Location 3·Rotation 4·Scale 3 — SparksBytecode 2절, VmLibraryMath) |
 
-    같은 글자의 float·double 미러(Vec3·Vec3d 등)는 TypeId로 가른다. 표 밖의 미러(Color 8비트·IntVec·Box·FrameRate·커브)와 사용자 struct, 미러를 담은 Optional·컨테이너·struct 멤버는 f5·f6이다(묶기 Unsupported 그대로). `mat4`는 엔진 미러가 없어 대응이 없다. 정규화되지 않은 quat도 그대로 받는다(미러에 검증 hook이 없다 — UE와 같다).
+    같은 글자의 float·double 미러(Vec3·Vec3d 등)는 TypeId로 가른다. 표 밖의 미러(Color 8비트·IntVec·Box·FrameRate·커브)와 사용자 struct는 f5에서 엔진 struct로 묶인다(host는 노출 표지를 모른다 — 표 밖 미러의 노출 금지는 메타 컴파일러 SparksBinding B4가 막는다), 미러를 담은 Optional·컨테이너는 f5e·f6이다. `mat4`는 엔진 미러가 없어 대응이 없다. 정규화되지 않은 quat도 그대로 받는다(미러에 검증 hook이 없다 — UE와 같다).
   - 유한성·정밀도(리뷰 반영 — SparksVm V8: host 경계의 Scalar 실수는 유한): VM 성분은 f64다. 엔진 → VM은 정확한 확장이고 NaN·무한 성분이 하나라도 있으면 계약 위반(원인 로그 — 멤버·성분), VM → 엔진은 가장 가까운 float로 반올림하고 float 범위를 넘어 무한이 되면 계약 위반(원인 로그)이다. f1의 단일 값 `float32`·`float64` 경로(필드·인자·반환)도 같은 규칙으로 맞춘다.
   - host 구조: 미러 표는 새 파일(`ScriptMath` — TypeId는 `TypeIdOf<T>()`, CoreTypeBindings 생성 헤더가 필요해 ScriptRuntime이 CoreTypeBindings에 private 의존)에 두고, 표 항목마다 글자·slot 수·잎 멤버 이름 경로와 C++ 형식별 변환(함수 frame의 `SetArgumentValue<T>`·`ResultValue<T>`)을 함께 둔다. 잎 멤버의 FieldId는 struct 스키마에서 이름으로 찾아 host가 미러마다 한 번 캐시한다(Transform은 두 단계 — `translation` 멤버 타입의 `x`). `SlotsOf`·`LetterOf`·`BankOf`는 ValueType(종류와 TypeId)을 받는다.
   - 필드 읽기(GETF): 잎마다 경로 읽기(필드 → 잎, Transform은 세 단계). 소유 스레드 안이라 잎 사이에 값이 바뀌지 않는다. getter 필드는 경로 읽기 규칙대로 getter 값이다 — 한계: getter가 잎 수만큼 불린다(값을 한 번 읽어 잎을 꺼내는 상자 읽기는 getter를 거치는 분리 API가 생길 때 — 계산 getter 비용).
@@ -308,3 +309,4 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - **한계(리뷰 참고):** getter struct 필드는 멤버마다 경로 읽기라 getter가 멤버 수만큼 불린다(EI2f4와 같은 한계). 컨테이너 안 struct(`Array<S>` — f6)도 원소 버퍼가 같은 구역 helper를 쓴다.
 - **EI2f5a 구현:** SparksVm — `VmExecution::NewStruct`·`SetStructChild`(참조 1인 struct·자기 자신 거부, 실패해도 자식을 놓는다), VmBuffer.h 읽기 helper(전제 조건은 호출자 대조), `VmHostCall::StructBuffer`(NEWS가 InitializeStruct에 넘긴다). 시험 `SparksVmContainer_HostStructBuffers`. NEWS → InitializeStruct의 Buf 자식 경로는 f5b 시험이 실제 host로 덮는다. 남은 것: `NewStruct` 할당 실패의 자식 해제 시험(VM 버퍼 할당 실패 주입 체계와 함께).
 - **EI2f5b 구현:** `ScriptHostStruct.cpp` — `StructLayoutIndex`(스키마 필드 순 배치 — 생성 스키마가 기반 struct 필드를 앞에 펼쳐 담으므로 `base` 사슬을 따로 걷지 않는다, 대응 없는 멤버는 뺀다, 0 slot struct는 Unsupported로 NEWS 계약과 맞춘다, Registry 컨테이너를 담은 struct는 값 경로 시작 위치가 될 수 없어 Unsupported — 리뷰 반영), `FindStructMember`, 값 그림(`BuildImage` — 멤버를 경로로 읽는다: Scalar·Soft·수학 미러 잎·Ref·문자열·중첩 struct 재귀, `MaterializeImage`·`MaterializeChild`, `TruncateImages`), `InitializeStruct`(struct 타입마다 한 번 기본 생성 값에서 그림을 만들어 캐시하고 NEWS마다 Scalar·Ref slot 복사와 Buf 자식 생성). Bind — 엔진 struct Type(`structSlots`), `StructField`(`>st` 중첩·대응 글자 대조, bank·slot·절대 위치). 시험 fixture `ScriptPoint`·`ScriptInner`·`StructTarget`(`ScriptStructFixture.h` — ClassDefaults 지문 golden에 줄), `ScriptStructTests.cpp`(기본값 수·float32·vec3·문자열·null 참조·중첩 struct 수·문자열, 이름 지정 생성, VM 안 멤버 쓰기와 보간, 묶기 거부 — Name 멤버 Unsupported·서술자 불일치), 시험 지원 `ExpandSchema`가 struct 필드 ID도 찾는다. 한계(리뷰 참고): 기본 그림의 Ref slot은 기본 생성 값의 handle을 캐시한다(지금 기본값은 null — 객체를 가리키는 기본값이 생기면 대상이 죽은 뒤 generation 대조로 null이 된다). 0 멤버 struct는 Type 참조 묶기 자체를 거부한다(매개변수 타입으로만 쓰는 모듈도 링크 거부 — 드문 경우). 남은 시험: 기본 그림 캐시 재사용 수, Soft·enum·강한 참조 멤버 기본값, Hidden enumerator 기본값의 NEWS Fault.
+- **EI2f5c 구현:** 엔진 struct 필드는 Buf 1 slot `>st`(묶기에서 host 배치 번호를 `Binding::structLayout`에 둔다). GETF는 필드 아래 멤버를 경로로 읽어 그림을 만든 뒤 새 struct 버퍼로(`BuildImage`·`MaterializeImage` — 임시 그림은 `TruncateImages`), SETF는 VM 버퍼 모양을 대조하고(`StructShapeMatches` — 중첩 자식 재귀, 문자열 null은 빈 글자) 필드 쓰기 방식(`FieldWriteKind` — 객체 밖 필드 거부·setter·getter)을 본 뒤 `CommitAggregate`(EI2f4 수학 쓰기에서 뽑은 공용 상자 커밋 — 상자에 `WriteStructMembers`로 모든 멤버를 쓰고 setter 한 번 또는 자리 교환·통지 한 번). struct 쓰기는 같은 값 판정이 없다(경로 쓰기의 하위 경로 통지와 같다 — 비교 없이). VM이 만들 수 없는 멤버 값은 TypeMismatch로 계약 위반(B33 InvalidArgument와 가른다). 표 밖 미러(IntVec3 등)도 엔진 struct로 묶인다(노출 금지는 메타 컴파일러 B4). 시험 `ScriptStructTests.cpp`(필드 읽기 수·중첩 문자열·vec3 성분, 쓰기 — 모든 멤버·중첩 struct·숨은 멤버(weight) 유지·통지 한 번, 새로 만든 struct 쓰기). 멤버 변환 실패는 멤버 FieldId 원인 로그를 남긴다(리뷰 반영). 한계: struct 필드는 같은 값을 써도 통지한다(수학 미러는 같은 값이면 쓰지 않는다 — 매 프레임 같은 struct를 쓰는 스크립트는 통지가 매번 나간다), GETF마다 그림의 문자열 멤버 할당이 생기고 getter struct 필드는 멤버마다 getter가 불린다(성능 측정 대상). 표 밖 미러를 host가 struct로 묶는 것은 host 쪽 사실일 뿐 노출 규칙(B4 "노출할 수 없다")과 겹치지 않는다(FrameRate는 GeneratedType 경로로 private 멤버가 읽히고, 커브 미러는 배열 멤버가 배치에서 빠진다). 남은 것: 강한 참조 struct 쓰기(f5f — 지금은 상자 분리가 Unsupported), 시험 — 숨은 멤버(Name) 유지, 죽은 weak handle의 null, 강한 참조 struct 쓰기 Fault, setter·getter·ReadOnly struct 필드, 잘못된 모양 버퍼(스크립트로 만들 수 없다 — VM 단위 host 시험과 함께).
