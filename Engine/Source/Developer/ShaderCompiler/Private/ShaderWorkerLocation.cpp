@@ -54,18 +54,28 @@ bool FindShaderCompileWorker(char* out, usize capacity) noexcept {
     }
 
     executable[bytes] = '\0';
-    if (TryWorker(executable, out, capacity)) {
-        return true;
-    }
+    return FindShaderCompileWorkerFrom(executable, out, capacity);
+}
 
-    // executable = "<out>/<폴더>/<bin>/"이다. <폴더>를 찾는다.
-    if (bytes == 0) {
+bool FindShaderCompileWorkerFrom(const char* executableDirectory, char* out,
+                                 usize capacity) noexcept {
+    if (executableDirectory == nullptr || out == nullptr || capacity == 0) {
         return false;
     }
 
+    const usize bytes = strlen(executableDirectory);
+    if (bytes == 0 || bytes >= WorkerPathBytes || !IsSeparator(executableDirectory[bytes - 1])) {
+        return false;
+    }
+
+    if (TryWorker(executableDirectory, out, capacity)) {
+        return true;
+    }
+
+    // executableDirectory = "<out>/<폴더>/<bin>/"이다. <폴더>를 찾는다.
     const usize leafEnd = bytes - 1;
     usize leafStart = leafEnd;
-    while (leafStart > 0 && !IsSeparator(executable[leafStart - 1])) {
+    while (leafStart > 0 && !IsSeparator(executableDirectory[leafStart - 1])) {
         --leafStart;
     }
 
@@ -75,35 +85,40 @@ bool FindShaderCompileWorker(char* out, usize capacity) noexcept {
 
     const usize folderEnd = leafStart - 1;
     usize folderStart = folderEnd;
-    while (folderStart > 0 && !IsSeparator(executable[folderStart - 1])) {
+    while (folderStart > 0 && !IsSeparator(executableDirectory[folderStart - 1])) {
         --folderStart;
     }
 
-    // <도구>-<플랫폼>-<타깃>-<구성>: 둘째 '-'와 마지막 '-' 사이가 타깃이다.
+    // 기본 출력 <도구>-<플랫폼>-<타깃>-<구성>: 둘째 '-'와 마지막 '-' 사이가 타깃이다.
     usize second = 0;
     usize last = 0;
     uint32 dashes = 0;
     for (usize index = folderStart; index < folderEnd; ++index) {
-        if (executable[index] == '-') {
+        if (executableDirectory[index] == '-') {
             ++dashes;
             second = dashes == 2 ? index : second;
             last = index;
         }
     }
 
-    if (dashes < 3) {
-        return false;
-    }
-
     char sibling[WorkerPathBytes] = {};
-    const int written =
-        snprintf(sibling, sizeof(sibling), "%.*s-%s%.*s", static_cast<int>(second), executable,
-                 WorkerTargetName, static_cast<int>(bytes - last), executable + last);
-    if (written <= 0 || static_cast<usize>(written) >= sizeof(sibling)) {
-        return false;
+    if (dashes >= 3) {
+        const int written = snprintf(
+            sibling, sizeof(sibling), "%.*s-%s%.*s", static_cast<int>(second), executableDirectory,
+            WorkerTargetName, static_cast<int>(bytes - last), executableDirectory + last);
+        if (written > 0 && static_cast<usize>(written) < sizeof(sibling) &&
+            TryWorker(sibling, out, capacity)) {
+            return true;
+        }
     }
 
-    return TryWorker(sibling, out, capacity);
+    // 지정 출력 X(빌드 도구 SeparateTargetOutput — X-<타깃 소문자>): <out>/X/<bin>/이면
+    // <out>/X-shadercompileworker/<bin>/이다.
+    const int written =
+        snprintf(sibling, sizeof(sibling), "%.*s-%s%s", static_cast<int>(folderEnd),
+                 executableDirectory, WorkerTargetName, executableDirectory + folderEnd);
+    return written > 0 && static_cast<usize>(written) < sizeof(sibling) &&
+           TryWorker(sibling, out, capacity);
 }
 
 } // namespace rocks::shader

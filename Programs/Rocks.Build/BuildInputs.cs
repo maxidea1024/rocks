@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Build;
 
@@ -11,6 +12,8 @@ namespace Rocks.Build;
 /// <list type="bullet">
 /// <item><see cref="Content"/>: 파일 내용의 SHA-256이다. 빌드 안에서 파일마다 한 번 읽는다. 이 plan의 action 출력(object·archive·PCH)은
 /// 파일을 다시 읽지 않고 그 action이 게시하거나 검증한 기록 해시(<see cref="RecordProduced"/>)를 쓴다.</item>
+/// <item><see cref="Exists"/>: 파일이 있는가. 산출물이 아니면 빌드 안에서 파일마다 한 번 본다(의존 기록 검증이 action마다 같은 헤더를
+/// 묻는다).</item>
 /// <item><see cref="Listing"/>: include·소스 디렉터리의 헤더 이름 목록(존재 집합) digest다. 내용은 담지 않는다 — 새 shadow header,
 /// <c>__has_include</c> 결과 변화, 파일 삭제를 잡는다.</item>
 /// <item><see cref="Declared"/>: 선언 추가 입력(파일 또는 디렉터리 전체)의 내용 digest다.</item>
@@ -33,6 +36,8 @@ internal sealed class BuildInputs
 
     private readonly ConcurrentDictionary<string, string> producedHashes = new(NativeToolchains.PathComparer);
 
+    private readonly ConcurrentDictionary<string, bool> presence = new(NativeToolchains.PathComparer);
+
     private readonly ConcurrentDictionary<string, Lazy<string>> listings = new(NativeToolchains.PathComparer);
 
     private readonly ConcurrentDictionary<string, Lazy<string>> declared = new(NativeToolchains.PathComparer);
@@ -51,8 +56,8 @@ internal sealed class BuildInputs
         InputMemo? memo = null)
     {
         this.memo = memo;
-        this.root = Path.GetFullPath(root);
-        this.outputRoot = Path.GetFullPath(outputRoot);
+        this.root = DirectoryPath.Full(root);
+        this.outputRoot = DirectoryPath.Full(outputRoot);
         ownedRoots = toolchain is null ? [] : OwnedRoots(toolchain);
         produced = plan is null ? new(NativeToolchains.PathComparer)
             : plan.Actions.SelectMany(action => action.Outputs).ToHashSet(NativeToolchains.PathComparer);
@@ -76,7 +81,7 @@ internal sealed class BuildInputs
     /// </summary>
     public string Content(string path)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         if (produced.Contains(full))
         {
             return producedHashes.TryGetValue(full, out string? recorded) ? recorded : Fingerprints.FileHash(full);
@@ -86,11 +91,25 @@ internal sealed class BuildInputs
             memo is not null && memo.TryCurrent(key, out string remembered) ? remembered : Fingerprints.FileHash(key))).Value;
     }
 
+    /// <summary>
+    /// 파일이 있는가다. 이 plan의 산출물이면 지금 파일을 보고, 아니면 빌드 시작 때의 상태로 파일마다 한 번 본다.
+    /// </summary>
+    public bool Exists(string path)
+    {
+        string full = DirectoryPath.Full(path);
+        if (produced.Contains(full))
+        {
+            return File.Exists(full);
+        }
+
+        return presence.GetOrAdd(full, File.Exists);
+    }
+
     /// <summary>이 plan의 action 출력인가.</summary>
-    public bool IsProduced(string path) => produced.Contains(Path.GetFullPath(path));
+    public bool IsProduced(string path) => produced.Contains(DirectoryPath.Full(path));
 
     /// <summary>action이 방금 게시했거나 cache 검사로 확인한 산출물의 해시를 적는다. 그 산출물을 입력으로 받는 action이 쓴다.</summary>
-    public void RecordProduced(string path, string hash) => producedHashes[Path.GetFullPath(path)] = hash;
+    public void RecordProduced(string path, string hash) => producedHashes[DirectoryPath.Full(path)] = hash;
 
     /// <summary>
     /// 디렉터리의 헤더 이름 목록 digest다(include 디렉터리 inventory와 같은 열거 — <see cref="Fingerprints.TreeFiles"/>의 headersOnly,
@@ -98,7 +117,7 @@ internal sealed class BuildInputs
     /// </summary>
     public string Listing(string directory)
     {
-        string full = Path.GetFullPath(directory);
+        string full = DirectoryPath.Full(directory);
         return listings.GetOrAdd(full, key => new Lazy<string>(() =>
         {
             if (!Directory.Exists(key))
@@ -113,7 +132,7 @@ internal sealed class BuildInputs
     /// <summary>선언 추가 입력의 digest다: 파일이면 내용, 디렉터리면 그 아래 모든 파일의 경로와 내용이다.</summary>
     public string Declared(string path)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         if (produced.Contains(full))
         {
             return Content(full);
@@ -128,7 +147,7 @@ internal sealed class BuildInputs
     /// </summary>
     public bool IsToolchainOwned(string path)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         foreach (string owned in ownedRoots)
         {
             if (Fingerprints.IsUnder(full, owned))
@@ -146,7 +165,7 @@ internal sealed class BuildInputs
     /// </summary>
     public void NoteDependency(string path, string hash)
     {
-        string full = Path.GetFullPath(path);
+        string full = DirectoryPath.Full(path);
         if (!coveredDirectories.Any(directory => Fingerprints.IsUnder(full, directory)))
         {
             uncoveredDependencies.TryAdd(full, hash);

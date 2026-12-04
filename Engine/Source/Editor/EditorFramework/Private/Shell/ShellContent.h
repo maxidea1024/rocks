@@ -17,6 +17,8 @@ namespace rocks::editor {
 struct ShellContent {
     SharedPtr<ui::DockManager> area;
     SharedPtr<ui::Frame> statusBar;
+    // 상태 표시줄 글자 레이블이다(self-test가 글자를 그렸는지 본다).
+    SharedPtr<ui::TextLabel> statusText;
     SharedPtr<ui::Element> root;
 };
 

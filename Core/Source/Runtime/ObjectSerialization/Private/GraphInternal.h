@@ -419,6 +419,7 @@ private:
 };
 
 // 2a 사전 확인이다(GraphIdentity.cpp, 5.4절): hasBase와 baseOuter 유무가 다르면 InvalidArgument →
+// policy.worldOnlyCreationKey가 있고 transaction 키가 다르면 WorldOnly 노드가 있을 때 Unsupported →
 // hasBase면 transaction.DescribeOuter(baseOuter)(트랜잭션 상태·접근·StaleHandle)의 isOutermost·
 // outermostIsPackage·pathBytes가 base와 다르면 InvalidArgument(handle·Inner 유무는 비교하지 않는다)
 // → 기준 Outer 노드마다 실제 요약(앞선 기준 Outer 노드를 더한 것)으로 CheckNewObjectIdentity 재판정

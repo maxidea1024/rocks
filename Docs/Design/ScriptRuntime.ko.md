@@ -1,10 +1,12 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 23 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4 구현(EI2f5–f11·EI2g 남음 — f2는 EI5로)
+기준일: 2026-12-02 · 개정 25 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5a·EI2f5b 구현(EI2f5c–f11·EI2g 남음 — f2는 EI5로)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 25(2026-12-04): EI2f5a·EI2f5b 구현(12절).
+- 개정 24(2026-12-04): EI2f5 엔진 struct 설계(12절 — f5a–f5f로 나눔, 리뷰 반영: offset은 버퍼 전체 기준 절대 위치, 강한 참조 struct 쓰기는 f5f, host의 버퍼 모양 대조, 기본값 캐시, 숨은 멤버 의미, f5d는 기본 생성 상자).
 - 개정 23(2026-12-04): EI2f4 구현(12절 — 구현 중 정정: setter 없는 필드도 상자 하나에 모든 잎을 쓴 뒤 자리 교환, 리뷰 반영: 미러 필드 NaN·무한 읽기 시험, getter 같은 값 통지, 미러 bit 수 고정).
 - 개정 22(2026-12-04): EI2f4 수학 미러 설계(12절 — 리뷰 반영: 양방향 유한성·float 범위(f1 실수 경로 포함), 같은 값 판정은 일반 필드만·비트 비교, getter·setter·객체 밖 필드 규칙, Result 값 칸 순서, 시험 보강).
 - 개정 21(2026-12-04): EI2f3 구현(리뷰 반영 — 값 원인 로그 양방향(slot 값·enum case), 건너뛴 호출 0 값 실패 로그, 검사 뒤 쓰기, 로그 단언 시험, 경로 있는 반환 시험).
@@ -288,3 +290,21 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 파괴 지연·0 값: 모든 slot 0(B12 "0 값" — quat도 성분 0).
   - 시험 fixture `MathTarget`(ReflectionTestFixtures — 미러 14종 Notify 필드, setter 필드(`ROCKS_SETTER` — Apply가 호출 수를 센다), getter만 있는 필드(`ROCKS_GETTER`), ReadOnly 미러 필드, float32 필드, 미러 매개변수·반환 함수와 `Result<Transform>` 함수, 표 밖 미러(IntVec3)·미러 Optional 필드): 미러마다 읽기 slot 직접 단언(비대칭 값 — 성분 순서, Transform·Transform3f·Transform3d 따로), 쓰기 왕복, float 반올림과 경계(`FLT_MAX` 반 ulp 안·밖), 엔진 NaN·무한 성분 읽기·반환 Fault와 로그, float32 단일 값 범위 밖 쓰기 Fault, 같은 값 쓰기의 통지 없음, −0을 +0 위에 쓰기의 통지 한 번, 구독자가 받는 통지 수(일반 필드 1 — 잎 수가 아니다), setter 필드 한 번 호출·통지 한 번(setter 거부 B33은 생성 setter가 수학 미러에 거부를 낼 수단 — 검증 hook — 이 없어 시험하지 않는다, 처리는 단일 값 쓰기와 같은 분기), 미러 필드의 NaN·무한 성분 읽기 Fault, getter 필드 읽기(getter 값)와 모든 잎 쓰기, ReadOnly 거부, 함수 인자·반환·`Result<Transform>` 성공·실패(0 slot), 파괴 지연 0 값(quat 네 성분 0), 묶기 거부(표 밖 미러·Optional·서술자 불일치).
 - **EI2f4 구현:** `ScriptMath`(미러 표 14종·잎 이름·C++ 형식별 `Codec`·`ValuesFromSlots`·`SlotsFromValues`), `ScriptHostMath.cpp`(`MathLeafIds` 캐시 — 묶을 때 확인, `ReadMathField`, `WriteMathField`), `ScriptHost` — `LetterOf`·`BankOf`·`SlotsOf`가 ValueType, `CallNative` 수학 인자·반환·Result, `WriteZero`·`WriteOutcome` 수학 slot, f1 실수 경로 유한성·float32 범위. ScriptRuntime은 CoreTypeBindings에 private 의존(시험 묶음 visibility도). 시험 fixture `MathTarget`(ClassDefaults 지문 golden에 줄), `ScriptMathTests.cpp`. CoreValueTypes.h의 낡은 Transform 주석(혼합 정밀도)도 고쳤다.
+- **EI2f5 엔진 struct(하위 단계):**
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI2f5a VM struct 버퍼 host API | `VmExecution::NewStruct(scalars, refs, children)`(자식 참조는 늘 넘겨받는다), 읽기 helper `VmStructScalars`·`VmStructRefs`·`VmStructChildCount`·`VmStructChildAt`(구역 크기 노출 — host의 모양 대조용), `VmExecution::SetStructChild`(참조 1인 struct에만 — 실패해도 자식을 넘겨받는다), `VmHostCall::StructBuffer`(InitializeStruct의 새 버퍼 — Buf 멤버 기본값). SparksVm 6.5절·35행 "Buf 필드는 null" 정정·시험 |
+  | EI2f5b host struct 배치 | 엔진 struct Type 묶기(`structSlots`), `StructField` 묶기(bank·slot 수·버퍼 전체 기준 절대 위치 — Ref는 Scalar 수부터, Buf는 Scalar 수 + Ref 수부터), `InitializeStruct`(schema 기본값 — struct 타입마다 한 번 기본 생성 값에서 멤버를 읽어 Scalar·Ref slot 그림과 Buf 자식(불변 COW라 Retain으로 공유)을 캐시하고 NEWS마다 복사) |
+  | EI2f5c struct 필드 읽기·쓰기 | GETF: 엔진 필드의 멤버를 경로로 읽어 새 struct 버퍼(중첩 struct는 자식 버퍼, 수학 미러 멤버는 "필드 접두 + 미러 잎" 경로로 일반화), SETF: 상자 하나에 모든 멤버를 쓴 뒤 setter 한 번 또는 자리 교환(EI2f4 수학 쓰기를 aggregate 쓰기로 일반화 — 같은 값 판정은 일반 필드만). 강한 참조(ObjectRef)를 담은 struct 쓰기는 상자 분리가 NotCopyable이라 f5f까지 Unsupported(약한 참조는 상자에 복사된다) |
+  | EI2f5d struct 매개변수·반환 | 엔진 API(FunctionReflection 스펙 먼저): 타입 lease로 기본 생성한 `DetachedValue` 상자와 `FunctionCall::SetArgumentFrom(index, box)`(무할당 교환), 결과 읽기 전용 시작 위치 `ResultTarget()`. 인자는 상자 위에 멤버를 쓴 뒤 교환한다. 수학 미러 인자도 이 길로 합쳐 C++ 형식 변환표를 줄일지 그때 정한다 |
+  | EI2f5e Optional | 엔진 `Optional<T>` 필드·매개변수·반환과 struct 멤버의 Optional: 단일 값 내부(`FieldValue::present` — VM `?<…>` 있음 표지, struct 멤버는 Flag + 안쪽 slot), struct 내부(`PathIsOptionalSet`·`PathEmplaceOptional`·`PathResetOptional` — VM null struct 버퍼). 그때까지 struct 멤버의 Optional은 배치에서 뺀다(StructField 묶기 Unsupported) |
+  | EI2f5f 참조 struct 쓰기 | 강한 참조 멤버가 있는 struct의 SETF·인자: ReflectionText 대입 묶음과 같은 방식(값 멤버는 멤버마다 `PathDetach`·`PathPrepareAttach`, 참조 멤버는 `PathPrepareReference`와 `BatchTargetCheck`·`BatchEdgeChange`, 묶음 게시 하나). 참조 struct 매개변수의 FunctionReflection 허용·frame rooting 확인 먼저 |
+
+  - **배치 규칙(f5b — 멤버마다 bank·slot 수는 컴파일러 IrBuilder Layout과 같다, 링크가 대조한다):** 멤버를 struct 스키마 필드 순(기반 struct 필드가 스키마에 들어 있는지 구현 때 확인 — 없으면 `base` 사슬을 앞에서부터)으로 보며 bank별로 센 뒤 절대 위치를 준다: 단일 값·enum Scalar 1, Soft Scalar 3, 수학 미러 Scalar 성분 수, 객체 참조 Ref 1, 문자열·중첩 struct Buf 1(자식 버퍼). 대응이 없는 멤버(Name·컨테이너 — f6, Optional — f5e 등)는 배치에서 빼고 그 멤버의 `StructField` 묶기는 Unsupported다(스크립트는 binding schema의 멤버만 이름으로 부른다 — 배치는 host가 실행 중에 정하므로 멤버를 더해도 형식이 바뀌지 않는다).
+  - **숨은 멤버의 의미(리뷰 반영 — 경로마다 다르다):** 배치에 없는 멤버는 필드 쓰기(f5c)에서 엔진의 옛 값을 유지하고(상자는 지금 값에서 분리), 인자(f5d)에서는 기본값이다. 스크립트가 새로 만든 struct를 필드에 써도 숨은 멤버는 옛 값으로 남는다 — UE Make struct(숨은 멤버 기본값)와 다른 한계다. 노출 범위가 넓어지면 숨은 멤버가 줄어든다.
+  - **버퍼 모양 대조(리뷰 반영):** host가 VM struct 버퍼를 읽을 때(SETF 값·인자)는 null이 아니고(Optional 자리 밖) kind가 Struct이며 구역 크기(`VmStructScalars`·`VmStructRefs`·`VmStructChildCount`)가 그 타입의 `structSlots`와 같은지 먼저 본다 — 어긋나면 계약 위반·원인 로그(VM은 `FieldFits`로 스스로를 지키지만 host 읽기에는 이 대조가 없다).
+  - **f5a 소유 규칙:** `NewStruct`는 예산을 보지 않는다(host 입력 — `NewString`과 같다). 자식 참조는 `NewStruct`·`SetStructChild` 모두 실패해도 넘겨받는다(`NewResult`와 같은 규칙 — 호출자가 다시 놓지 않는다). `SetStructChild`는 host가 방금 만든 버퍼(참조 1)에만 쓴다(VM이 넘긴 버퍼는 공유일 수 있어 읽기 전용 — COW). 중첩 자식을 만드는 도중 실패하면 만든 자식을 놓고(아직 부모에 넣지 않은 것) 부모는 만들지 않는다. host가 만든 struct 버퍼를 결과 창에 둘 때는 `PutBuffer`(소유 이전).
+  - **한계(리뷰 참고):** getter struct 필드는 멤버마다 경로 읽기라 getter가 멤버 수만큼 불린다(EI2f4와 같은 한계). 컨테이너 안 struct(`Array<S>` — f6)도 원소 버퍼가 같은 구역 helper를 쓴다.
+- **EI2f5a 구현:** SparksVm — `VmExecution::NewStruct`·`SetStructChild`(참조 1인 struct·자기 자신 거부, 실패해도 자식을 놓는다), VmBuffer.h 읽기 helper(전제 조건은 호출자 대조), `VmHostCall::StructBuffer`(NEWS가 InitializeStruct에 넘긴다). 시험 `SparksVmContainer_HostStructBuffers`. NEWS → InitializeStruct의 Buf 자식 경로는 f5b 시험이 실제 host로 덮는다. 남은 것: `NewStruct` 할당 실패의 자식 해제 시험(VM 버퍼 할당 실패 주입 체계와 함께).
+- **EI2f5b 구현:** `ScriptHostStruct.cpp` — `StructLayoutIndex`(스키마 필드 순 배치 — 생성 스키마가 기반 struct 필드를 앞에 펼쳐 담으므로 `base` 사슬을 따로 걷지 않는다, 대응 없는 멤버는 뺀다, 0 slot struct는 Unsupported로 NEWS 계약과 맞춘다, Registry 컨테이너를 담은 struct는 값 경로 시작 위치가 될 수 없어 Unsupported — 리뷰 반영), `FindStructMember`, 값 그림(`BuildImage` — 멤버를 경로로 읽는다: Scalar·Soft·수학 미러 잎·Ref·문자열·중첩 struct 재귀, `MaterializeImage`·`MaterializeChild`, `TruncateImages`), `InitializeStruct`(struct 타입마다 한 번 기본 생성 값에서 그림을 만들어 캐시하고 NEWS마다 Scalar·Ref slot 복사와 Buf 자식 생성). Bind — 엔진 struct Type(`structSlots`), `StructField`(`>st` 중첩·대응 글자 대조, bank·slot·절대 위치). 시험 fixture `ScriptPoint`·`ScriptInner`·`StructTarget`(`ScriptStructFixture.h` — ClassDefaults 지문 golden에 줄), `ScriptStructTests.cpp`(기본값 수·float32·vec3·문자열·null 참조·중첩 struct 수·문자열, 이름 지정 생성, VM 안 멤버 쓰기와 보간, 묶기 거부 — Name 멤버 Unsupported·서술자 불일치), 시험 지원 `ExpandSchema`가 struct 필드 ID도 찾는다. 한계(리뷰 참고): 기본 그림의 Ref slot은 기본 생성 값의 handle을 캐시한다(지금 기본값은 null — 객체를 가리키는 기본값이 생기면 대상이 죽은 뒤 generation 대조로 null이 된다). 0 멤버 struct는 Type 참조 묶기 자체를 거부한다(매개변수 타입으로만 쓰는 모듈도 링크 거부 — 드문 경우). 남은 시험: 기본 그림 캐시 재사용 수, Soft·enum·강한 참조 멤버 기본값, Hidden enumerator 기본값의 NEWS Fault.

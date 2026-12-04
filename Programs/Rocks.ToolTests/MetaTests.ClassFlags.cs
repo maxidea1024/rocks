@@ -123,6 +123,22 @@ internal static partial class MetaTests
                 "ROCKS_STRUCT()\nstruct Leaf {\nROCKS_PROPERTY() rocks::WeakObjectRef<Holder> target;\n};\n" +
                 "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY() rocks::int32 count = 0;\n};\n}\n"],
             "RMC2209", "refers to Deprecated class");
+        // SoftObjectRef의 대상이 WorldOnly 클래스(상속 포함)면 필드·배열 원소·Map 키와 값·Set 원소 모두 RMC2213이다(LevelPackage 4.3절 —
+        // Optional<SoftObjectRef>는 원래 형식이 없다, RMC2306).
+        const string worldHolder = "ROCKS_CLASS(WorldOnly)\nstruct Holder : public rocks::Object {};\n";
+        const string valueHead = "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : soft(a) {}\n";
+        AddRejectGroup(context, "Meta.SoftObjectRefToWorldOnlyClassIsRejected", [
+            BundlePreamble + worldHolder + valueHead +
+                "ROCKS_PROPERTY() rocks::SoftObjectRef<Holder> soft;\n};\n}\n",
+            BundlePreamble + worldHolder + "ROCKS_CLASS()\nstruct Derived : public Holder {};\n" + valueHead +
+                "ROCKS_PROPERTY() rocks::Array<rocks::SoftObjectRef<Derived>> soft;\n};\n}\n",
+            BundlePreamble + worldHolder + valueHead +
+                "ROCKS_PROPERTY() rocks::OrderedMap<rocks::SoftObjectRef<Holder>, rocks::int32> soft;\n};\n}\n",
+            BundlePreamble + worldHolder + valueHead +
+                "ROCKS_PROPERTY() rocks::OrderedMap<rocks::int32, rocks::SoftObjectRef<Holder>> soft;\n};\n}\n",
+            "#include <Core/Containers/OrderedSet.h>\n" + BundlePreamble + worldHolder + valueHead +
+                "ROCKS_PROPERTY() rocks::OrderedSet<rocks::SoftObjectRef<Holder>> soft;\n};\n}\n"],
+            "RMC2213", "SoftObjectRef cannot target WorldOnly class");
         AddRejectGroup(context, "Meta.WithinMustNarrowBaseWithin", [
             Preamble + "ROCKS_CLASS()\nstruct Holder : public rocks::Object {};\n" +
                 "ROCKS_CLASS()\nstruct Other : public rocks::Object {};\n" +

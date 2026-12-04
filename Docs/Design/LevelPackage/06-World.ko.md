@@ -130,7 +130,7 @@ Result<void> ValidateLevelForSave(ObjectRegistry&, TypeRegistry&, const ObjectAc
 
 - 참조를 보는 길은 ObjectRuntime 공용 방문기 `VisitPersistentReferences`(LP3w — 필드 플래그·구성 판정과 필드 순서가 graph Include와 같고, graph Include도 이것을 쓰게 바꾼다)다. 그래서 검증을 통과하면 Include 발견이 소속 객체만 찾는다.
 - **펼친 프리팹 노드**: weak가 `ExpandedPrefab` 소속 객체를 가리키면 위반이 아니다 — 인코딩이 Record를 null로 쓰고 배치 참조 행을 만든다(Prefab D22·LD17, 6.11절). 강한 참조는 위반(`CrossLevelReference`)이다.
-- **EditorOnly 강한 참조 예외**: 유효 EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA` 필드 — Cooked에서 쓰이지 않는다)가 EditorOnly 객체를 가리키는 일은 정상이다(UE 스프라이트 Component 패턴). MetaCompiler 규칙으로 "EditorOnly 클래스를 가리키는 `Subobject` 필드는 EditorOnly 필드여야 한다"를 둔다(LP1 — 에셋 몫 MetaCompiler 작업에 요청).
+- **EditorOnly 강한 참조 예외**: 유효 EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA` 필드 — Cooked에서 쓰이지 않는다)가 EditorOnly 객체를 가리키는 일은 정상이라 검사에서 뺀다. 선언 subobject는 대상이 EditorOnly 클래스면 MetaCompiler가 필드와 상관없이 이미 거부한다(RMC3002 — `SchemaValidator.cs:1805`). 그래서 UE 스프라이트 Component처럼 EditorOnly 필드에 EditorOnly 선언 subobject를 두는 일은 지금 없다 — 허용하려면 subobject 표 생성·instancing·쿠킹을 편집 데이터 조건부로 바꿔야 해서 Prefab 후속 항목으로 따로 정한다.
 - **LD6과 `SoftEntityId`**: 일반 객체의 다른 Level `SoftEntityId`는 허용한다(WE-D19 — `entityLevels`). LevelScript는 LD6 (가)가 다른 Level 참조를 `SoftEntityId`로도 거부한다(LevelScript.ko.md 431-436행 — 레벨 사이 연락은 World 이벤트). 이 검사는 `levelScript` 필드가 생기는 LevelScript 단계에서 넣는다. WorldEditing 7장이 약속한 LD6 개정은 "WP 셀 참조만 `SoftEntityId`로 허용, 다른 Level은 그대로 거부"로 LevelScript 담당에게 넘긴다.
 - 규칙의 정본은 각 문서다(LevelScript LD5·LD6·LD17, Prefab D22). 이 함수는 부르는 자리 하나다. 필드가 아직 없는 규칙(`levelScript`·배치 참조 행)은 그 필드가 생길 때 들어간다. LP3w는 LD6 Object 참조와 EditorOnly 규칙을 넣는다.
 - World는 AssetRuntime에 의존하지 않으므로 진단은 World enum이다. `LevelAssets`가 `AssetDiagnosticCode`의 같은 이름 값(AS 4.6절에 등록)으로 옮겨 sink에 낸다. CookedLoad 위반은 로더가 `CorruptPackage`로 바꾼다. `PrefabPlacementReferenceOrphaned`는 Prefab D22의 뜻(로드 때 대상 노드 없음 — Prefab 04 28·158행) 그대로 두고 이 함수는 쓰지 않는다.
@@ -316,4 +316,5 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 2 | 2026-12-04 | LP1 결과 반영(rocks-73): EditorOnly 선언 subobject는 RMC3002가 이미 거부 — 6.4절 예외 문장 정정 |
 | 1 | 2026-12-04 | 첫 작성(rocks-e8). 설계 교차 검증 1회(필수 8·권장 9·참고 12) 반영: 노드 집합을 graph Include에 맡김(World 순회기 없음 — 의존 방향·Outer 순서), Level 소속에 `spawnedActors`, EditorOnly 판정 하나, 행 무결성 진단 이름 분리, 클러스터는 prepare 콜백·`Result<bool>`·Actor 레코드까지, 허가 발급을 Spawn 조건으로·`AdoptActors`, 편집 World 모드(D18 (가))와 열기 손실 금지, 편집 World 순서 보존 제거, 허가가 문맥을 만듦, 로더 World 수명(Subsystem), keepAlive를 편입 옵션으로·순회 밖 소멸, 다시 매기기를 노드 목록·두 콜백으로, EditorOnly 필드 예외, 배치 참조 행은 인코딩이 만듦, LD6 LevelScript 규칙, 안전 지점 반복. 2–5장의 맞물린 문장을 함께 고쳤다 |

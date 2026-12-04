@@ -291,8 +291,9 @@ private:
 // domain/slot/generation은 파일에 저장하지 않는다(참조는 U32 — 0 = null, 1..노드 수 = local ID,
 // 0x80000000 | i = 외부 참조 i).
 //
-// 필드마다 등록된 codec(RuntimeFieldOps::encode)이 값을 쓴다. completeFieldLayout=true(상속 필드
-// 포함)와 GUID별 1:1 codec이 없으면 Unsupported다. C++에서 직접 넣은 잘못된 값(미선언 enum, 소프트
+// 필드마다 등록된 codec(RuntimeFieldOps::encode)이 값을 쓴다. completeFieldLayout 또는
+// ancestorFieldLayout(native 파생 — 조상 필드만 쓴다)이 true(상속 필드 포함)이고 GUID별 1:1 codec이
+// 있어야 한다 — 아니면 Unsupported다. C++에서 직접 넣은 잘못된 값(미선언 enum, 소프트
 // 참조 규칙 위반)은 InvalidArgument다. 배열 필드의 원소 수가 필드 maxElements를 넘으면 그 배열
 // 필드 경로의 ArrayTooLong 진단(value = 원소 수)을 hooks에 보고한 뒤 CapacityExceeded다. encoded
 // payload가 maxValueBytes를 넘거나 원소 누계가 maxTotalElements를 넘어도 CapacityExceeded다.
@@ -338,9 +339,9 @@ SaveObjectGraph(Allocator&, ObjectRegistry&, const ObjectAccessContext&, ObjectH
 
 // 복원 옵션이다. limits·policy·migrate·migrateStruct·migrationUser·hooks는 단계형 복원
 // (ObjectGraphStage)과 편의 복원(LoadObjectGraph)이 같이 쓰고, baseOuter·imports·prepare·
-// prepareUser는 편의 복원 전용이다(단계형 복원은 무시한다 — 기준 Outer는 CreateObjects 인자, 외부
-// 참조 대상은 ObjectGraphInput::importTypes와 ApplyFields 인자, prepare는 호출자가 Commit 전에
-// 직접 한다).
+// prepareUser·worldOnlyCreationKey는 편의 복원 전용이다(단계형 복원은 무시한다 — 기준 Outer는
+// CreateObjects 인자, 외부 참조 대상은 ObjectGraphInput::importTypes와 ApplyFields 인자, prepare는
+// 호출자가 Commit 전에 직접 한다).
 struct ObjectGraphLoadOptions {
     ObjectGraphLimits limits;
     // Commit 뒤 바인딩 단계가 함수 없음·서명 다름 이벤트 바인딩을 미해결 레코드로 보존할지다
@@ -371,6 +372,10 @@ struct ObjectGraphLoadOptions {
     // 편의 복원 전용: BaseOuter 비트가 있는 그래프의 기준 Outer다(생존 객체 — outer 0 노드의
     // Outer가 된다). null이면 BaseOuter 비트가 없는 그래프여야 한다(비트와 다르면 InvalidArgument).
     ObjectHandle baseOuter{};
+    // 편의 복원이 만드는 트랜잭션이 낼 WorldOnly 생성 키다(RegistryPolicy::worldOnlyCreationKey —
+    // World registry로 읽을 때 World가 준 키). 단계형 복원은 호출자 트랜잭션의 키를 쓴다. 1단계
+    // 노드 검사는 키를 판정하지 않는다(키는 파일이 아니라 호출 문맥의 속성).
+    const void* worldOnlyCreationKey = nullptr;
     // 편의 복원 전용: 외부 참조 대상이다(i − 1 위치가 외부 참조 i — 크기는 그래프 header의
     // externalCount와 같아야 한다, 아니면 InvalidArgument). 모두 생존 객체여야 하고(아니면
     // StaleHandle — 파괴 요청 대상 포함) 선언 타입은 대상의 실제 타입이다(단계형 입력의
@@ -561,21 +566,22 @@ public:
     // 순서와 오류: 호출 검사(생성자가 기억한 오류 → 진행 중 Busy → 순서 InvalidArgument — 상태
     // 불변) → 옵션(hook 없는 ReportAndDefault·LoadNewerSkippingUnknown, maxObjects·
     // maxExternalReferences 2^31 − 1 초과 InvalidArgument) → envelope(magic InvalidArgument,
-    // formatVersion이 2가 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는 BaseOuter·
-    // nodeCount 0·길이 부족 InvalidArgument, nodeCount·externalCount 상한 CapacityExceeded,
-    // NodeTable 노드 타입 0·남는 byte InvalidArgument) → 노드 출처(NodeTable과 input.nodes가 둘 다
-    // 있거나 둘 다 없음, NodeTable의 BaseOuter 비트와 hasBase 불일치, input.nodes 수가 nodeCount와
-    // 다름·타입 0, importTypes 수가 externalCount와 다름·타입 0, hasBase인데 base.pathBytes가
-    // MaxObjectPathBytes 초과 — InvalidArgument) → 노드 k마다(타입 미등록 NotFound → Abstract·생성
-    // 함수 없음 Unsupported → 배치 Unsupported → outer가 자기 번호 이상 InvalidArgument → 정체성
-    // 규칙(WorldOnly Unsupported, 이름 형식·패키지 규칙·패키지 이름·빈 이름·대표 자식
-    // InvalidArgument, 객체 경로 4 KiB 초과 CapacityExceeded) → 형제 중복 InvalidArgument(파일
-    // 손상) → Record(schema가 노드 타입과 다름 InvalidArgument, 버전 Unsupported, 마이그레이션,
-    // 모르는 필드 정책, Transient 존재 Unsupported, excludedFlags 존재 InvalidArgument, 값 — 참조
-    // 값의 범위: nodeCount 초과·외부 번호 0·externalCount 초과 InvalidArgument)) → 참조(importTypes
-    // 미등록 NotFound·클래스 아님 TypeMismatch → token마다 노드 대상의 기대 형식 TypeMismatch·외부
-    // 참조의 선언 타입과 기대 타입이 양립하지 않음 TypeMismatch, 기대 타입 미등록 NotFound) →
-    // 예산(CapacityExceeded). 할당 실패는 OutOfMemory다.
+    // formatVersion이 ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은
+    // flags·NodeTable 없는 BaseOuter· nodeCount 0·길이 부족 InvalidArgument,
+    // nodeCount·externalCount 상한 CapacityExceeded, NodeTable 노드 타입 0·남는 byte
+    // InvalidArgument) → 노드 출처(NodeTable과 input.nodes가 둘 다 있거나 둘 다 없음, NodeTable의
+    // BaseOuter 비트와 hasBase 불일치, input.nodes 수가 nodeCount와 다름·타입 0, importTypes 수가
+    // externalCount와 다름·타입 0, hasBase인데 base.pathBytes가 MaxObjectPathBytes 초과 —
+    // InvalidArgument) → 노드 k마다(타입 미등록 NotFound → Abstract·생성 함수 없음 Unsupported →
+    // 배치 Unsupported → outer가 자기 번호 이상 InvalidArgument → 정체성 규칙(WorldOnly
+    // Unsupported, 이름 형식·패키지 규칙·패키지 이름·빈 이름·대표 자식 InvalidArgument, 객체 경로 4
+    // KiB 초과 CapacityExceeded) → 형제 중복 InvalidArgument(파일 손상) → Record(schema가 노드
+    // 타입과 다름 InvalidArgument, 버전 Unsupported, 마이그레이션, 모르는 필드 정책, Transient 존재
+    // Unsupported, excludedFlags 존재 InvalidArgument, 값 — 참조 값의 범위: nodeCount 초과·외부
+    // 번호 0·externalCount 초과 InvalidArgument)) → 참조(importTypes 미등록 NotFound·클래스 아님
+    // TypeMismatch → token마다 노드 대상의 기대 형식 TypeMismatch·외부 참조의 선언 타입과 기대
+    // 타입이 양립하지 않음 TypeMismatch, 기대 타입 미등록 NotFound) → 예산(CapacityExceeded). 할당
+    // 실패는 OutOfMemory다.
     Result<void> Validate(const ObjectGraphInput& input) noexcept;
 
     // Validate가 모은 외부 참조 i의 쓰임이다(i − 1 위치, 크기 = externalCount — 저장의
@@ -596,7 +602,9 @@ public:
     // 문맥의 것이 아니면 WrongContext → 트랜잭션 상태 규칙(ConstructionContext::CheckOpen —
     // 끝났으면 InvalidArgument, 고정된 오류면 그 오류 — 이름 점유 확인보다 먼저)) → 사전
     // 확인(실패하면 실패 상태, 트랜잭션은 고정하지 않는다): hasBase와 baseOuter 유무 불일치
-    // InvalidArgument → (hasBase) transaction.DescribeOuter(baseOuter)의 오류(StaleHandle 등)와 그
+    // InvalidArgument → Registry 정책에 WorldOnly 생성 키가 있고 transaction의 키가 다르면
+    // WorldOnly 노드가 하나라도 있을 때 Unsupported(1단계는 키를 판정하지 않는다) → (hasBase)
+    // transaction.DescribeOuter(baseOuter)의 오류(StaleHandle 등)와 그
     // isOutermost·outermostIsPackage·pathBytes가 input.base와 다름 InvalidArgument(handle·Inner
     // 유무는 비교하지 않는다) → 기준 Outer 노드마다 실제 요약으로 정체성 규칙 재판정(기준 Outer에
     // 이름 있는 Inner가 있는데 대표 노드, 대표 자식이 있는데 이름 있는 노드 — InvalidArgument) →
@@ -751,18 +759,18 @@ private:
 // baseOuter(DescribeOuter — 접근·StaleHandle) → imports(ObjectRegistry::AcquireType — 접근,
 // 생존 객체가 아님 StaleHandle(파괴 요청·cutoff 포함 — 단계형 2b와 같은 코드), 타입 표 할당
 // OutOfMemory) → 소유 스레드·접근 문맥(WrongThread·
-// WrongContext — Stage 생성자) → envelope(magic InvalidArgument, formatVersion이 2가 아니면
-// Unsupported, 정의되지 않은 flags·NodeTable 없는 BaseOuter·nodeCount 0·길이 부족
-// InvalidArgument, nodeCount·externalCount 상한 CapacityExceeded, NodeTable 노드 타입 0·남는 byte
-// InvalidArgument) → 노드 출처(NodeTable 없음·BaseOuter 비트와 baseOuter 불일치·imports 수가
-// externalCount와 다름 InvalidArgument) → 노드(ObjectGraphStage::Validate의 노드 순서 — 정체성
-// 규칙·형제 중복·참조 값 범위 포함) → 참조(형식 TypeMismatch, 기대 타입 미등록 NotFound) →
-// 예산(CapacityExceeded) → 도달 검사(패키지 정책의 다른 패키지 포함 InvalidArgument) → imports의
-// 기록한 쌍 판정(기대 형식 불만족 TypeMismatch — 생성자 전) → 트랜잭션 시작 → 2a 사전 확인(기준
-// Outer 요약 불일치·실제 요약 재판정 InvalidArgument, 이름 점유 AlreadyExists) → 2a Name
-// intern(None이 아닌 Name 값이 있는데 Registry pool 없음 Unsupported, pool 한도
-// CapacityExceeded·OutOfMemory· ShuttingDown — 생성자 전) → 2단계(생성·imports 확인·적용·Required
-// 검사·prepare·Commit).
+// WrongContext — Stage 생성자) → envelope(magic InvalidArgument, formatVersion이
+// ObjectGraphFormatVersion(3)이 아니면 Unsupported, 정의되지 않은 flags·NodeTable 없는
+// BaseOuter·nodeCount 0·길이 부족 InvalidArgument, nodeCount·externalCount 상한 CapacityExceeded,
+// NodeTable 노드 타입 0·남는 byte InvalidArgument) → 노드 출처(NodeTable 없음·BaseOuter 비트와
+// baseOuter 불일치·imports 수가 externalCount와 다름 InvalidArgument) →
+// 노드(ObjectGraphStage::Validate의 노드 순서 — 정체성 규칙·형제 중복·참조 값 범위 포함) →
+// 참조(형식 TypeMismatch, 기대 타입 미등록 NotFound) → 예산(CapacityExceeded) → 도달 검사(패키지
+// 정책의 다른 패키지 포함 InvalidArgument) → imports의 기록한 쌍 판정(기대 형식 불만족 TypeMismatch
+// — 생성자 전) → 트랜잭션 시작 → 2a 사전 확인(기준 Outer 요약 불일치·실제 요약 재판정
+// InvalidArgument, 이름 점유 AlreadyExists) → 2a Name intern(None이 아닌 Name 값이 있는데 Registry
+// pool 없음 Unsupported, pool 한도 CapacityExceeded·OutOfMemory· ShuttingDown — 생성자 전) →
+// 2단계(생성·imports 확인·적용·Required 검사·prepare·Commit).
 //
 // 사용 예:
 //   ObjectGraphLoadOptions options;

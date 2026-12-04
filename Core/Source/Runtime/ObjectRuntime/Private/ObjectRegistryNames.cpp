@@ -304,11 +304,14 @@ void ObjectRegistry::DetachIdentityLocked(Slot& slot) noexcept {
 
 namespace detail {
 
-Result<void> CheckNewObjectIdentity(const RegistryPolicy& policy, const TypeLease& type,
-                                    const OuterSummary* outer, StringView name,
-                                    Allocator& scratch) noexcept {
+Result<void> CheckNewObjectIdentity(const RegistryPolicy& policy, const void* creationKey,
+                                    const TypeLease& type, const OuterSummary* outer,
+                                    StringView name, Allocator& scratch) noexcept {
     // 6. 에셋 객체 Registry는 WorldOnly 타입을 만들지 않는다(상속 플래그라 자기 플래그만 본다).
-    if (policy.rejectWorldOnly && HasFlag(type.Schema().flags, TypeFlags::WorldOnly)) {
+    // World registry는 같은 키를 낸 생성만 WorldOnly 타입을 만든다.
+    const bool worldOnly = HasFlag(type.Schema().flags, TypeFlags::WorldOnly);
+    if (worldOnly && (policy.rejectWorldOnly || (policy.worldOnlyCreationKey != nullptr &&
+                                                 creationKey != policy.worldOnlyCreationKey))) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

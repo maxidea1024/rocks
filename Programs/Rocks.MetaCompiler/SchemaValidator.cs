@@ -1681,6 +1681,26 @@ internal static partial class SchemaValidator
             }
         }
 
+        // SoftObjectRef<T>(그 컨테이너 원소·Map 값과 Soft Map 키 포함)의 T는 WorldOnly 클래스(상속 포함)일 수 없다(RMC2213 —
+        // Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절). World 객체는 에셋 패키지 export가 아니라 AssetId + 객체
+        // 경로로 풀리지 않고, World 객체 참조 형식은 SoftEntityId 하나다. 상속 플래그가 정해진 뒤에 본다.
+        bool IsWorldOnlyClass(string? name) =>
+            name is not null && name != "rocks::Object" && (classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name)) is { IsEnum: false, IsStruct: false, WorldOnly: true };
+        foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum).OrderBy(model => model.Name, StringComparer.Ordinal))
+        {
+            foreach (FieldModel field in model.OwnFields)
+            {
+                string? world = field.TargetKind == "SoftObjectReference" && IsWorldOnlyClass(field.Reference) ? field.Reference
+                    : field.KeyKind == "SoftObjectReference" && IsWorldOnlyClass(field.KeyReference) ? field.KeyReference : null;
+                if (world is not null)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: SoftObjectRef cannot target WorldOnly class {world}; use SoftEntityId", "RMC2213",
+                        "World objects are not package exports and cannot be found by AssetId and object path; refer to them with SoftEntityId " +
+                        "(Docs/Design/WorldEditing.ko.md 2.5).").At(field.Site);
+                }
+            }
+        }
+
         return new(classes, ordered, imported);
     }
 

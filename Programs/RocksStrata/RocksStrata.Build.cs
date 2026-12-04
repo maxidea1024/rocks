@@ -15,7 +15,7 @@ public sealed class RocksStrataProgram : ModuleRules
             ModuleDirectory = "Programs/RocksStrata",
             Kind = NativeModuleKind.Executable,
             Sources = context.Sources("Programs/RocksStrata/Private"),
-            PublicDependencies = ["Launch", "EditorShellApi", "UiWindowHost", "ModuleLoader", "Graphics",
+            PublicDependencies = ["Launch", "EditorShellApi", "UiWindowHost", "ModuleLoader", "Graphics", "SplashScreen", "HostConfig",
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
             // Graphics backends are picked at run time through the backend registry (Docs/Design/RocksStrata section 16.12, --graphics=).
             DynamicModules = ["EditorFramework", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics"]

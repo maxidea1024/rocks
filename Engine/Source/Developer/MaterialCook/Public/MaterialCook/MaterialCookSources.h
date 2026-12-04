@@ -84,6 +84,11 @@ private:
                        Array<MaterialCookReference>& pending) noexcept;
     Result<void> AddGraph(const MaterialCookGatherContext& context, Guid asset, ObjectHandle object,
                           bool material, Array<MaterialCookReference>& pending) noexcept;
+    // 함수 인스턴스 사슬(부른 인스턴스 → 부모)의 override를 graph 표로 합치고 텍스처 override
+    // 대상을 pending에 넣는다(12.9절 MS6c 1항).
+    Result<void> CollectFunctionOverrides(const MaterialCookGatherContext& context,
+                                          Span<const ObjectHandle> instances, OwnedGraph& graph,
+                                          Array<MaterialCookReference>& pending) noexcept;
     Result<void> AddCurve(const MaterialCookGatherContext& context, Guid asset,
                           ObjectHandle object) noexcept;
     Result<void> AddAtlas(const MaterialCookGatherContext& context, Guid asset,

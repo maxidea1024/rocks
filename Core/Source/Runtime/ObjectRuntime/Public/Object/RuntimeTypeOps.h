@@ -986,6 +986,15 @@ struct RuntimeTypeOps {
     // 방문해야 한다 — 패키지 정책 ObjectRegistry는 이 선언이 있는 타입만 만든다(관찰자 계수가
     // 편집은 Registry API로, Commit·Discard는 trace로 센다).
     bool completeFieldLayout = false;
+    // 영속 필드 배치가 리플렉션 조상의 완전한 배치(completeFieldLayout)와 같다는 선언이다 —
+    // RegisterNativeClass가 리플렉션 조상이 있는 native 파생에 둔다(native 파생은 영속 상태를
+    // 더하지 않는다 — Object/NativeClass.h, Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.6절).
+    // graph 저장· 복원은 이 타입을 completeFieldLayout 타입처럼 받는다(빌린 조상 필드만 쓰고 읽는다
+    // — 파생의 C++ 멤버와 손 Trace 간선은 저장하지 않고 생성자 값이다). 강한 간선 선언은 아니므로
+    // 패키지 정책 Registry·GC 클러스터·클래스 기본값 레코드는 여전히 completeFieldLayout만
+    // 본다(클래스 기본값이 없어 노드 Record는 전체 값이다). 등록은 completeFieldLayout과 같은 필드
+    // 수·codec 검사를 한다.
+    bool ancestorFieldLayout = false;
     // 모든 필드 encode thunk가 생성 코드(detail::EncodeGeneratedField·EncodeBitfieldField)이거나
     // 객체 밖 필드(엔진 dispatcher — 원본 모드에서 host 초기값을 읽는다, ExternalFieldStorage
     // XF-D10)인지다 — 문맥의 원본 모드(FieldEncodeContext::RawSource)로 Registry 밖 인스턴스를 읽을

@@ -56,8 +56,10 @@ Result<void> NodeIdentityCheck::Check(const LoadNode& node, Budget& budget) noex
     const OuterSummary* outer = OuterOf(node.outer, summary);
     // 읽은 노드의 이름·대표 자식 규칙 위반은 손상이다(AssetSystem 19장 — 같은 함수가 실행 중
     // 생성에서는 인자 오용 InvalidArgument를 낸다).
-    if (auto identity =
-            detail::CheckNewObjectIdentity(policy_, node.lease, outer, name, allocator_);
+    // 1단계는 WorldOnly 생성 키를 판정하지 않는다 — 키는 파일이 아니라 호출 문맥(2a 트랜잭션)의
+    // 속성이라 정책의 키를 낸 것으로 본다(2a의 실제 Create가 트랜잭션 키로 판정한다).
+    if (auto identity = detail::CheckNewObjectIdentity(policy_, policy_.worldOnlyCreationKey,
+                                                       node.lease, outer, name, allocator_);
         !identity) {
         return Result<void>::Failure(identity.Error() == ErrorCode::InvalidArgument
                                          ? ErrorCode::CorruptData
@@ -153,6 +155,18 @@ Result<void> CheckCreatePreconditions(Allocator& allocator, ConstructionContext&
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // WorldOnly 생성 키(RegistryPolicy::worldOnlyCreationKey)는 1단계가 판정하지 않으므로 여기서
+    // 모든 노드를 트랜잭션 키로 본다 — 실제 Create가 키 때문에 실패해 트랜잭션을 고정하지 않게(아래
+    // 재판정은 기준 Outer 노드만 본다).
+    if (policy.worldOnlyCreationKey != nullptr &&
+        transaction.WorldOnlyCreationKey() != policy.worldOnlyCreationKey) {
+        for (const LoadNode& node : nodes) {
+            if (HasFlag(node.lease.Schema().flags, TypeFlags::WorldOnly)) {
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        }
+    }
+
     ObjectRegistry& registry = transaction.Registry();
     if (!hasBase) {
         // Outer 없는 이름 있는 노드는 최상위 이름 공간을 점유한다(이름 없는 outermost는 색인에
@@ -197,7 +211,8 @@ Result<void> CheckCreatePreconditions(Allocator& allocator, ConstructionContext&
         }
 
         if (auto identity =
-                detail::CheckNewObjectIdentity(policy, node.lease, &running, node.name, allocator);
+                detail::CheckNewObjectIdentity(policy, transaction.WorldOnlyCreationKey(),
+                                               node.lease, &running, node.name, allocator);
             !identity) {
             return identity;
         }

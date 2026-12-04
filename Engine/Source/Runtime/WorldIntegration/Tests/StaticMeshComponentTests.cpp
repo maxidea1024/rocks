@@ -616,12 +616,12 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(Primitive 63, Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
-    // PH4e·PH5d·returnMaterialOnMove PH7b3 포함). MeshComponent가 4, StaticMeshComponent가 27,
-    // StaticMeshActor가 선언 root 1을 더한다.
+    // 필드 수는 상속분을 포함한다(Primitive 64, Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
+    // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3 포함). MeshComponent가 4,
+    // StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을 더한다.
     const Expected expected[] = {
-        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 67, true},
-        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 94, false},
+        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 68, true},
+        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 95, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 10, false},
     };
     for (const Expected& entry : expected) {

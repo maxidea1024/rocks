@@ -27,6 +27,13 @@ class PreparedStructElements;
 class ROCKS_OBJECTRUNTIME_API ConstructionContext {
 public:
     ConstructionContext(ObjectRegistry&, const ObjectAccessContext&) noexcept;
+    // WorldOnly 생성 키를 낸다: 이 트랜잭션의 모든 Create가 이 키로 Registry 정책
+    // (RegistryPolicy::worldOnlyCreationKey — World registry)을 지난다. null이면 위 생성자와 같다.
+    //
+    // 사용 예(World가 허가한 로더 — 키는 World가 준다):
+    //   ConstructionContext transaction(world.Objects(), access, worldKey);
+    ConstructionContext(ObjectRegistry&, const ObjectAccessContext&,
+                        const void* worldOnlyCreationKey) noexcept;
     ~ConstructionContext();
     ConstructionContext(const ConstructionContext&) = delete;
     ConstructionContext& operator=(const ConstructionContext&) = delete;
@@ -213,6 +220,11 @@ public:
 
     const ObjectAccessContext& Access() const noexcept {
         return access_;
+    }
+
+    // 이 트랜잭션이 내는 WorldOnly 생성 키다(없으면 null).
+    const void* WorldOnlyCreationKey() const noexcept {
+        return worldOnlyCreationKey_;
     }
 
     // 이 트랜잭션의 Registry가 객체 생성자에 주입하는 allocator(ObjectRegistry::ObjectAllocator)다
@@ -502,6 +514,7 @@ private:
 
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
+    const void* worldOnlyCreationKey_ = nullptr;
     Array<ObjectHandle> staged_;
     uint64 transaction_ = 0;
     ErrorCode error_ = ErrorCode::None;
