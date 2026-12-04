@@ -8,6 +8,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
 
 namespace rocks {
 
@@ -67,10 +68,10 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
                                        SharedPtr<AudioChunkCache> chunkCache) noexcept
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
-      voiceOwners_(allocator), clips_(allocator), scenes_(allocator), beats_(allocator),
-      modulation_(allocator), signalBuses_(allocator), signalFollowers_(allocator),
-      voiceSpatializerSettings_(allocator), emitters_(allocator), releasing_(allocator),
-      detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
+      voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), scenes_(allocator),
+      beats_(allocator), modulation_(allocator), signalBuses_(allocator),
+      signalFollowers_(allocator), voiceSpatializerSettings_(allocator), emitters_(allocator),
+      releasing_(allocator), detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
       terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
       groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
       categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
@@ -237,6 +238,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
             break;
         case ControlCommandType::SetBusSend:
             ApplySetBusSend(command);
+            break;
+        case ControlCommandType::SetGraphParameter:
+            ApplySetGraphParameter(command);
             break;
         case ControlCommandType::SetBusEffectChainOverride:
         case ControlCommandType::ClearBusEffectChainOverride:
@@ -817,6 +821,8 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.startNow = command.startNow;
     record.startFrame = command.startFrame;
     record.voiceStartFrame = command.startFrame;
+    record.graphSeed = command.hasGraphSeed ? command.graphSeed : graphSeedCounter_++;
+    record.graphInstance = nullptr;
     record.cursor = static_cast<double>(command.startFrame);
     record.cursorMixFrame = now;
     record.cursorRunning = true;
@@ -1323,6 +1329,7 @@ void AudioDeviceContext::ReclaimVoices() noexcept {
 }
 
 void AudioDeviceContext::ReclaimClips() noexcept {
+    PruneGraphCaches();
     for (ClipEntry& entry : clips_) {
         // 생성기 원본은 믹서가 돌려준 생성기를 여기(제어 쪽)서 놓는다(3.57.8절).
         if (entry.generator) {
@@ -1437,8 +1444,9 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     return params;
 }
 
-Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, uint32 startFrame,
-                                               bool startNow, bool& slotRejected) noexcept {
+Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, const Record& record,
+                                               uint32 startFrame, bool startNow,
+                                               bool& slotRejected) noexcept {
     slotRejected = false;
     if (playable.stream) {
         return AcquireStreamClip(playable, startFrame, startNow, slotRejected);
@@ -1450,7 +1458,7 @@ Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, ui
     }
 
     if (playable.generator) {
-        return AcquireGeneratorClip(playable);
+        return AcquireGeneratorClip(playable, record);
     }
 
     const SoundPcm* pcm = playable.pcm.Get();
@@ -1511,7 +1519,8 @@ Result<uint32> AudioDeviceContext::AcquireClip(const SoundPlayable& playable, ui
     return Result<uint32>::Success(static_cast<uint32>(freeEntry));
 }
 
-Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& playable) noexcept {
+Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& playable,
+                                                        const Record& record) noexcept {
     using Acquired = Result<uint32>;
     usize freeEntry = clips_.Size();
     for (usize index = 0; index < clips_.Size(); ++index) {
@@ -1524,6 +1533,37 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
     if (freeEntry == clips_.Size() &&
         (clips_.Size() >= clips_.Capacity() || !clips_.TryPushBack(ClipEntry{}))) {
         return Acquired::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // SoundGraph는 장치 mix rate·재생 seed·재생 id의 인스턴스를 만들고 그 인스턴스를 칸에
+    // 둔다(파라미터 접점 — 3.57.18절). rate는 mix rate라 팩토리 rate와 비교하지 않는다.
+    if (soundgraph::SoundGraphGeneratorFactory* graph = playable.generator->AsSoundGraph()) {
+        soundgraph::SoundNodeEnvironment environment;
+        environment.mixRate = mixer_.Config().sampleRate;
+        environment.seed = record.graphSeed;
+        environment.playbackId = record.sequence;
+        auto created = graph->CreateGraph(allocator_, environment);
+        if (!created) {
+            Log::Warning(LogAudioDevice, "Sound graph instance could not be created ({Error})",
+                         ErrorCodeName(created.Error()));
+            return Acquired::Failure(created.Error());
+        }
+
+        soundgraph::SoundGraphInstance* instance = &created.Value()->Instance();
+        auto registered = mixer_.RegisterGenerator(
+            UniquePtr<audio::AudioGenerator>(Move(created.Value())), allocator_);
+        if (!registered) {
+            return Acquired::Failure(registered.Error());
+        }
+
+        ClipEntry& entry = clips_[freeEntry];
+        entry = ClipEntry{};
+        entry.id = registered.Value();
+        entry.users = 1;
+        entry.registered = true;
+        entry.generator = true;
+        entry.graph = instance;
+        return Acquired::Success(static_cast<uint32>(freeEntry));
     }
 
     // 생성기는 재생마다 만든다(제어 쪽 할당). 팩토리가 알린 채널·rate와 다르면 거부한다.

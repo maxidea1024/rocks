@@ -11,6 +11,7 @@
 #include <Core/Math/MathUtility.h>
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioSpatialization.h>
+#include <SoundGraph/SoundGraphInstance.h>
 
 // 제어 쪽 재생 상태다(Docs/Design/AudioSystem 3.35.6·3.41절). 제어 pipe 한 스레드만
 // 부른다(Inline이면 게임 스레드, 종료 drain에서는 lane이 멈춘 뒤 게임 스레드). 믹서 제어 면과 장치
@@ -399,6 +400,10 @@ private:
         // 요청한 시작 위치와 지금 voice가 시작한 위치(원본 frame)다.
         uint32 startFrame = 0;
         uint32 voiceStartFrame = 0;
+        // SoundGraph 재생의 seed와 voice가 있는 동안의 인스턴스다(3.57.5·3.57.6절 — 인스턴스는
+        // 생성기 clip 칸이 소유한다, voice를 놓으면 null).
+        uint64 graphSeed = 0;
+        soundgraph::SoundGraphInstance* graphInstance = nullptr;
         // 논리 커서(원본 frame — SeekRestart 복귀)와 그 값이 맞는 mix frame이다. cursorRunning이면
         // 묶음마다 실효 pitch로 진행한다(voice가 시작했거나 voice가 없을 때).
         double cursor = 0.0;
@@ -621,6 +626,8 @@ private:
         uint32 signalBus = NoSignalBus;
         // 생성기 원본 clip이다(3.57.11절 — 재생마다 하나, 해제 때 믹서가 돌려준 생성기를 놓는다).
         bool generator = false;
+        // SoundGraph 생성기 clip의 인스턴스다(생성기가 소유 — 3.57.18절).
+        soundgraph::SoundGraphInstance* graph = nullptr;
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
@@ -923,6 +930,11 @@ private:
                          const uint32* entries) noexcept;
     void ReleaseVoiceBusRefs(uint32 voiceIndex) noexcept;
     void ApplySetBusSend(const ControlCommand& command) noexcept;
+    // SoundGraph 파라미터(3.57.6절 — AudioSoundGraph.cpp): 캐시에 두고 voice가 있으면 인스턴스에
+    // 바로 쓴다. ApplyGraphStart는 voice를 받은 재생의 인스턴스에 StartTime과 캐시를 적용한다.
+    void ApplySetGraphParameter(const ControlCommand& command) noexcept;
+    void ApplyGraphStart(Record& record) noexcept;
+    void PruneGraphCaches() noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 
@@ -1044,9 +1056,10 @@ private:
     audio::AudioVoiceParams ParamsFor(const Record& record, uint64 frame) const noexcept;
     // startNow는 스트림 clip의 SkipToNow다(상주 clip은 무시 — 3.46.11절).
     // 생성기 원본 clip이다(팩토리로 재생마다 생성기를 만든다 — 3.57.11절).
-    Result<uint32> AcquireGeneratorClip(const SoundPlayable& playable) noexcept;
-    Result<uint32> AcquireClip(const SoundPlayable& playable, uint32 startFrame, bool startNow,
-                               bool& slotRejected) noexcept;
+    Result<uint32> AcquireGeneratorClip(const SoundPlayable& playable,
+                                        const Record& record) noexcept;
+    Result<uint32> AcquireClip(const SoundPlayable& playable, const Record& record,
+                               uint32 startFrame, bool startNow, bool& slotRejected) noexcept;
     Result<uint32> AcquireStreamClip(const SoundPlayable& playable, uint32 startFrame,
                                      bool startNow, bool& slotRejected) noexcept;
     static void ResetStream(ClipEntry& entry) noexcept;
@@ -1070,6 +1083,26 @@ private:
     // voice 색인 → 재생 슬롯 + 1(0 = 없음 — 분리 voice도 0이다).
     Array<uint32> voiceOwners_;
     Array<ClipEntry> clips_;
+    // SoundGraph 재생마다 마지막 파라미터 값·보내지 못한 trigger 수다(3.57.6절 — voice를 받을 때·
+    // Restart 뒤 다시 적용, 끝난 재생은 PruneGraphCaches가 지운다).
+    struct GraphCachedValue {
+        uint32 input = 0;
+        soundgraph::SoundValue value;
+        bool hasValue = false;
+        uint32 pendingTriggers = 0;
+    };
+
+    struct GraphParameterCache {
+        explicit GraphParameterCache(Allocator& allocator) noexcept : values(allocator) {
+        }
+
+        PlaybackHandle handle;
+        Array<GraphCachedValue> values;
+    };
+
+    Array<GraphParameterCache> graphCaches_;
+    // 엔진 seed 흐름이다(재생마다 하나씩 — 3.57.5절).
+    uint64 graphSeedCounter_ = 0;
     Array<ControlScene> scenes_;
     // 박자 시계 스케줄러(3.52절 AU10a2)다.
     engine_audio_detail::BeatScheduler beats_;
