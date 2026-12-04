@@ -50,10 +50,20 @@ public:
     // 텍스처 설명이다. 모르는 id는 NotFound다.
     virtual Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept = 0;
 
-    // 추적을 요청한 정적 텍스처의 초기 업로드를 대기 없이 조회한다. 진행 중이면 false,
-    // 사용할 수 있으면 true다. 생성 실패, 장치 손실, 해제된 ID는 오류로 구별한다.
+    // 초기 업로드 추적을 요청한(UiTextureDesc::trackInitialUpload) 정적 텍스처의 첫 업로드가
+    // GPU에서 끝났는지 기다리지 않고 묻는다(원격 이미지가 다 올라간 뒤 페이드인 —
+    // RemoteImage.ko.md). 진행 중이면 거짓, 쓸 수 있으면 참이다. 오류: 모르는·해제된 id는 NotFound,
+    // 추적을 요청하지 않은 텍스처는 InvalidArgument, 생성·업로드 실패와 렌더 lane 실패는 그 원인
+    // 오류, 장치 손실은 Destroyed, 만료된 렌더 자원은 StaleHandle, 이 기능이 없는 렌더러는
+    // Unsupported다(기본 — 원격 이미지는 이때 실패로 보이므로 원격 이미지를 쓰는 렌더러는 반드시
+    // 구현한다).
+    //
+    // 사용 예:
+    //   auto done = renderer.IsInitialUploadComplete(texture);
+    //   if (done && done.Value()) { StartFadeIn(); }
     virtual Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept;
-    // 장치 손실 이후에는 캐시에 남은 텍스처도 표시를 중단한다. 헤드리스 렌더러는 false다.
+    // 장치를 잃었는지다(어느 스레드에서나 부른다). 잃은 뒤에는 캐시에 남은 텍스처도 표시를 멈춘다.
+    // 헤드리스 렌더러는 거짓이다.
     virtual bool IsDeviceLost() const noexcept;
 
     // buffer의 대상을 그린다. 내용은 돌아오기 전에 복사된다. 대상이 없으면 아무것도 하지 않는다.

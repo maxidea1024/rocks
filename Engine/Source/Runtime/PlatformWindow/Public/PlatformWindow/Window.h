@@ -17,7 +17,8 @@
 
 namespace rocks::platform {
 
-// 외부 파일 드래그는 창 진입부터 이탈 또는 드롭까지 같은 창 스레드에서 전달된다.
+// OS 파일 끌기 단계다(Docs/Design/UiToolkit 36.5·36.9절). 창 진입(Enter)부터 끝 신호(Leave 또는
+// Drop — 세션마다 하나)까지 같은 창 스레드에서 전달된다.
 enum class OsFileDragPhase : uint8 {
     Enter,
     Over,
@@ -158,14 +159,34 @@ enum class WindowMode : uint8 {
 // - 키는 스캔코드(물리 위치) 기준 input::Key이고, 입력 문자는 Text 이벤트(UTF-32)로 따로 온다.
 class ROCKS_PLATFORMWINDOW_API Window {
 public:
-    // Runs on the window thread while pumping OS messages. Paths are UTF-8 and valid for the
-    // callback.
+    // OS 파일 드롭 처리기다(Docs/Design/UiToolkit 36.5절 — 끄는 동안의 판정 없이 놓은 결과만).
+    // 창 스레드가 OS 메시지를 펌프하는 동안 클라이언트 픽셀 점과 UTF-8 경로(콜백 동안만 유효)로
+    // 부른다. OS 끌기 처리기(SetOsFileDragHandler)가 걸려 있으면 그쪽이 드롭을 받고 이 처리기는
+    // 부르지 않는다(같은 드롭을 두 번 처리하지 않는다). 비우면 끈다. 창 backend가 없는 플랫폼은
+    // Unsupported다. 잡은 대상은 창보다 오래 살거나 창보다 먼저 처리기를 비워야 한다.
+    //
+    // 사용 예:
+    //   (void)window.SetOsFileDropHandler(Window::OsFileDropHandler::CreateLambda(
+    //       [&](IntVec2 point, Span<const String> paths) noexcept { Import(point, paths); }));
     using OsFileDropHandler = Delegate<void(IntVec2, Span<const String>)>;
     virtual Result<void> SetOsFileDropHandler(OsFileDropHandler&& handler) noexcept;
-    // 좌표는 클라이언트 픽셀이다. Enter/Over의 반환값이 OS의 드롭 허용 커서를 결정한다.
-    // 경로는 Drop에서만 유효하며, 반환값은 실제 드롭 처리 성공 여부다.
+    // OS 파일 끌기 처리기다(36.9절 — Windows OLE 대상). 단계(Enter·Over·Leave·Drop), 클라이언트
+    // 픽셀 점, 경로(Drop에서만 — 콜백 동안 유효)로 부른다. Enter·Over의 반환값이 OS 드롭 허용
+    // 커서를, Drop의 반환값이 처리 성공 여부를 정한다. 세션은 원본이 파일 목록이고 복사를 허용할
+    // 때만 시작되고 효과는 복사만이다. 끝 신호는 세션마다 한 번이다. 처리기 안에서 처리기를
+    // 바꾸거나 비워도 된다(콜백 뒤 적용, 대상 해제는 다음 TakeEvents). 처리기 안에서 창을 부수면
+    // Fatal이다. 오류: 창 backend가 없거나 OS 끌기를 지원하지 않으면 Unsupported(드롭 처리기만
+    // 쓴다), OLE 초기화·대상 등록 실패는 DependencyFailed(원인 Warning — 드롭 처리기는 그대로
+    // 동작).
+    //
+    // 사용 예:
+    //   (void)window.SetOsFileDragHandler(Window::OsFileDragHandler::CreateLambda(
+    //       [&](OsFileDragPhase phase, IntVec2 point, Span<const String> paths) noexcept {
+    //           return phase == OsFileDragPhase::Drop ? Import(point, paths) : CanImport(point);
+    //       }));
     using OsFileDragHandler = Delegate<bool(OsFileDragPhase, IntVec2, Span<const String>)>;
     virtual Result<void> SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
+
     // 창을 만든다. 크기 0·잘못된 UTF-8 제목은 InvalidArgument(창을 만들기 전에 거른다), 창
     // backend가 없는 플랫폼은 Unsupported, OS 실패는 DependencyFailed다. report가 null이 아니면
     // 결과를 채운다(OS 실패면 실패한 호출과 GetLastError). 실패 로그는 호출자가 남긴다.

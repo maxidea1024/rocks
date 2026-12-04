@@ -102,6 +102,9 @@ Result<void> ExpanderArrow::PaintWires(PaintList& list, int32 layer) const noexc
     const uint32 levels = item_.depth + 1;
     const float half = size.y * 0.5f;
     auto painted = Result<void>::Success();
+    // level 0은 그리지 않는다 — UE SExpanderArrow::OnPaint(89–120행)는 level 0부터 그리지만 그
+    // 막대는 x = −ExpanderWireOffset(행 밖)이라 보이지 않는다(같은 화면, 그리기 명령만 줄임
+    // — 26.5절).
     for (uint32 level = 1; painted && level < levels && level < MaxTableWireDepth; ++level) {
         if ((item_.wires & (uint64{1} << level)) != 0) {
             painted = bar(indent_ * static_cast<float>(level) - ExpanderWireOffset, 0,

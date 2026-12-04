@@ -8,6 +8,9 @@ namespace rocks::ui {
 
 namespace {
 
+// 반올림 치우침이다(Floor(x + 0.5) = 가장 가까운 정수).
+constexpr float PixelRoundingBias = 0.5f;
+
 constexpr StringView SplitterStyleKey = "Splitter";
 
 bool IsValidLength(float value) noexcept {
@@ -289,7 +292,7 @@ void Splitter::Layout(Vec2 size) noexcept {
     for (usize i = 0; i < count; ++i) {
         offsets_[i] = offset;
         if (!IsCollapsed(i)) {
-            offset += math::Floor(lengths_[i] + style_.handleSize + 0.5f);
+            offset += SnappedSlotSpan(i);
         }
     }
 }
@@ -357,9 +360,14 @@ usize Splitter::HandleSlotLimit() const noexcept {
     return slots_.Size();
 }
 
+float Splitter::SnappedSlotSpan(usize slot) const noexcept {
+    // 칸 길이 + 손잡이를 가장 가까운 픽셀로 맞춘다(다음 칸의 시작이 픽셀 경계에 온다).
+    return math::Floor(lengths_[slot] + style_.handleSize + PixelRoundingBias);
+}
+
 float Splitter::HandleCenter(usize slot) const noexcept {
     // Layout이 다음 칸의 시작을 픽셀에 맞추는 것과 같은 위치를 그리기와 입력에 쓴다.
-    const float end = offsets_[slot] + math::Floor(lengths_[slot] + style_.handleSize + 0.5f);
+    const float end = offsets_[slot] + SnappedSlotSpan(slot);
     return end - style_.handleSize * 0.5f;
 }
 

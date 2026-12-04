@@ -96,6 +96,8 @@ private:
     void Layout(Vec2 size) noexcept;
     float HandleSpace(usize visibleSlots) const noexcept;
     usize HandleSlotLimit() const noexcept;
+    // 칸 하나와 뒤 손잡이가 차지하는 픽셀 맞춤 길이다(Layout·HandleCenter 공용).
+    float SnappedSlotSpan(usize slot) const noexcept;
     float HandleCenter(usize slot) const noexcept;
     Optional<usize> HandleAt(Vec2 local) const noexcept;
     Optional<usize> ResizableAfter(usize handle) const noexcept;

@@ -18,7 +18,8 @@ struct TableItem {
     bool expanded = false;
     bool lastChild = false;
     uint64 wires = 0;
-    // 스크롤 위치와 무관한 목록 인덱스. 트리에서는 펼쳐진 행 순서다.
+    // 스크롤·가상화와 무관한 목록 번호다(목록은 항목 순서, 트리는 펼쳐진 행 순서 — 줄무늬·키보드
+    // 이동 같은 행 번호 규칙에 쓴다).
     uint32 listIndex = 0;
 };
 

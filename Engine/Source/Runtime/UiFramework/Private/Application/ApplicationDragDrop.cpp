@@ -95,41 +95,132 @@ bool Application::IsDragging(uint32 user) const noexcept {
     return FindUserDrag(user) < drags_.Size();
 }
 
+namespace {
+
+// 요소 주소 키다(후보 자리 찾기).
+usize CandidateKey(const Element& element) noexcept {
+    return reinterpret_cast<usize>(&element);
+}
+
+} // namespace
+
+bool Application::HasDragSession() const noexcept {
+    return !drags_.IsEmpty() || osDragCandidate_;
+}
+
+bool Application::EvaluateDragCandidate(usize index) noexcept {
+    DragCandidate& entry = dragCandidates_[index];
+    auto target = entry.element.Lock();
+    if (!target) {
+        return false;
+    }
+
+    bool visible = false;
+    if (osDragCandidate_ && root_ && target->IsInputPathActive(*root_, true, true)) {
+        visible = target->CanAcceptDragCandidate(*osDragCandidate_);
+    }
+
+    for (usize i = 0; !visible && i < drags_.Size(); ++i) {
+        const auto root = DragRoot(drags_[i]);
+        visible = root && target->IsInputPathActive(*root, true, true) &&
+                  target->CanAcceptDragCandidate(*drags_[i].operation);
+    }
+
+    if (entry.visible == visible) {
+        return false;
+    }
+
+    entry.visible = visible;
+    visibleDragCandidates_ += visible ? 1 : 0;
+    visibleDragCandidates_ -= visible ? 0 : 1;
+    // 통지가 등록·해제할 수 있다 — entry를 이 뒤로 쓰지 않는다.
+    target->OnDragCandidateChanged(visible);
+    return true;
+}
+
+void Application::RemoveDragCandidateAt(usize index) noexcept {
+    const usize last = dragCandidates_.Size() - 1;
+    if (dragCandidates_[index].visible) {
+        --visibleDragCandidates_;
+    }
+
+    if (!dragCandidateIndex_.Erase(CandidateKey(*dragCandidates_[index].address))) {
+        Log::Error(LogDragDrop, "A drag candidate was missing from its index");
+    }
+
+    if (index != last) {
+        dragCandidates_[index] = Move(dragCandidates_[last]);
+        if (usize* moved =
+                dragCandidateIndex_.Find(CandidateKey(*dragCandidates_[index].address))) {
+            *moved = index;
+        }
+    }
+
+    if (!dragCandidates_.TryPopBack()) {
+        Log::Error(LogDragDrop, "A drag candidate could not be removed");
+    }
+}
+
 Result<void> Application::RegisterDragCandidate(const SharedPtr<Element>& element) noexcept {
     if (!element) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const auto& candidate : dragCandidates_) {
-        if (candidate.element.Lock().Get() == element.Get()) {
+    const usize key = CandidateKey(*element);
+    if (const usize* found = dragCandidateIndex_.Find(key)) {
+        const usize index = *found;
+        DragCandidate& entry = dragCandidates_[index];
+        if (entry.element.Lock().Get() == element.Get()) {
             return Result<void>::Success();
+        }
+
+        // 사라진 요소의 자리에 같은 주소로 새 요소가 왔다 — 자리를 새 요소로 바꾼다.
+        if (entry.visible) {
+            entry.visible = false;
+            --visibleDragCandidates_;
+        }
+
+        entry.element = WeakPtr<Element>(element);
+    } else {
+        auto indexed = dragCandidateIndex_.Insert(key, dragCandidates_.Size());
+        if (!indexed) {
+            return Result<void>::Failure(indexed.Error());
+        }
+
+        auto added = dragCandidates_.TryPushBack({WeakPtr<Element>(element), element.Get(), false});
+        if (!added) {
+            (void)dragCandidateIndex_.Erase(key);
+            return added;
         }
     }
 
-    auto added = dragCandidates_.TryPushBack({WeakPtr<Element>(element), false});
-    if (added) {
-        RefreshDragCandidates();
+    // 끄는 세션이 있으면 새 후보만 판정한다(전체 갱신을 돌지 않는다 — 36.4절).
+    if (HasDragSession()) {
+        if (const usize* index = dragCandidateIndex_.Find(key)) {
+            (void)EvaluateDragCandidate(*index);
+        }
     }
 
-    return added;
+    return Result<void>::Success();
 }
 
 void Application::UnregisterDragCandidate(const Element& element) noexcept {
-    for (usize i = 0; i < dragCandidates_.Size();) {
-        auto target = dragCandidates_[i].element.Lock();
-        if (!target || target.Get() == &element) {
-            const bool notify = target && dragCandidates_[i].visible;
-            (void)dragCandidates_.TryRemoveAt(i);
-            if (notify) {
-                target->OnDragCandidateChanged(false);
-            }
-        } else {
-            ++i;
-        }
+    const usize* found = dragCandidateIndex_.Find(CandidateKey(element));
+    if (!found) {
+        return;
     }
 
+    // 지운 뒤 통지한다(통지 안에서 등록·해제해도 자리가 어긋나지 않는다).
+    const usize index = *found;
+    auto target = dragCandidates_[index].element.Lock();
+    const bool notify = target && dragCandidates_[index].visible;
+    RemoveDragCandidateAt(index);
     if (refreshingDragCandidates_) {
         dragCandidatesDirty_ = true;
+    }
+
+    if (notify) {
+        target->OnDragCandidateChanged(false);
     }
 }
 
@@ -139,36 +230,22 @@ void Application::RefreshDragCandidates() noexcept {
         return;
     }
 
+    // 끄는 세션도 보이는 후보도 없으면 바꿀 것이 없다(대량 등록이 전체 갱신을 돌지 않는다).
+    if (!HasDragSession() && visibleDragCandidates_ == 0) {
+        return;
+    }
+
     refreshingDragCandidates_ = true;
     do {
         dragCandidatesDirty_ = false;
         for (usize i = 0; i < dragCandidates_.Size();) {
-            auto target = dragCandidates_[i].element.Lock();
-            if (!target) {
-                (void)dragCandidates_.TryRemoveAt(i);
+            if (!dragCandidates_[i].element.Lock()) {
+                RemoveDragCandidateAt(i);
                 continue;
             }
 
-            bool visible = false;
-            if (osDragCandidate_ && root_ && target->IsInputPathActive(*root_, true, true)) {
-                visible = target->CanAcceptDragCandidate(*osDragCandidate_);
-            }
-
-            for (const auto& drag : drags_) {
-                const auto root = DragRoot(drag);
-                if (root && target->IsInputPathActive(*root, true, true) &&
-                    target->CanAcceptDragCandidate(*drag.operation)) {
-                    visible = true;
-                    break;
-                }
-            }
-
-            if (dragCandidates_[i].visible != visible) {
-                dragCandidates_[i].visible = visible;
-                target->OnDragCandidateChanged(visible);
-                if (dragCandidatesDirty_) {
-                    break;
-                }
+            if (EvaluateDragCandidate(i) && dragCandidatesDirty_) {
+                break;
             }
 
             ++i;

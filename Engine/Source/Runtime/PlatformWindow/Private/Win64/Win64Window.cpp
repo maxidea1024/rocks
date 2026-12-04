@@ -14,7 +14,9 @@
 #include "../Common/PointerLock.h"
 #include "../Common/PointerTouchMapping.h"
 #include "../Common/RawMouseDelta.h"
+#include "../Common/OsFileDragSession.h"
 #include "../Common/TextInputSession.h"
+#include "Win64FileDropTarget.h"
 #include "Win64TextServices.h"
 
 #include <Platform/Win64/WindowsHeadersBegin.h>
@@ -304,38 +306,6 @@ bool ToWide(StringView text, wchar_t (&buffer)[MaxTitleCharacters]) noexcept {
 
 class Win64Window;
 
-// OLE가 참조를 보유하는 동안 객체가 창보다 오래 살 수 있으므로 별도로 참조 계수를 관리한다.
-class Win64FileDropTarget final : public IDropTarget {
-public:
-    Win64FileDropTarget(Allocator& allocator, Win64Window& window) noexcept
-        : allocator_(allocator), window_(&window) {
-    }
-
-    void Detach() noexcept {
-        window_ = nullptr;
-    }
-
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override;
-    ULONG STDMETHODCALLTYPE AddRef() override {
-        return ++references_;
-    }
-
-    ULONG STDMETHODCALLTYPE Release() override;
-    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL point,
-                                        DWORD* effect) override;
-    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL point, DWORD* effect) override;
-    HRESULT STDMETHODCALLTYPE DragLeave() override;
-    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD keys, POINTL point,
-                                   DWORD* effect) override;
-
-private:
-    Allocator& allocator_;
-    Win64Window* window_;
-    ULONG references_ = 1;
-    bool files_ = false;
-    bool copyAllowed_ = false;
-};
-
 // 이 스레드가 만든 창 목록이다(펌프 수준 대기가 창 대기 큐를 본다 — Docs/Design/UiToolkit 19.2절).
 // 창은 만든 스레드에서만 쓰므로 스레드마다 따로 둔다.
 thread_local Win64Window* threadWindows = nullptr;
@@ -350,7 +320,7 @@ constexpr uint8 DoubleClickCount = 2;
 constexpr USHORT RawMouseUsagePage = 0x01;
 constexpr USHORT RawMouseUsage = 0x02;
 
-class Win64Window final : public Window {
+class Win64Window final : public Window, private Win64FileDropHost {
     // 등록한 그림 커서다(25.2절 — 그림은 복사해 두고 DPI가 바뀌면 다시 고른다).
     struct CustomCursor {
         input::MouseCursor shape = input::MouseCursor::Arrow;
@@ -367,6 +337,11 @@ public:
     }
 
     ~Win64Window() override {
+        // OS 파일 끌기 콜백 안에서 창을 부수면 OLE 호출 도중 대상이 사라진다(계약 위반 — 36.9절).
+        if (osFileDragSession_.IsDispatching()) {
+            platform::Fatal("A window was destroyed inside its OS file drag callback");
+        }
+
         Unlink();
         StopRawInput();
         ReleaseMouseClip();
@@ -397,19 +372,29 @@ public:
     Result<void> SetOsFileDropHandler(OsFileDropHandler&& handler) noexcept override {
         AssertOwnerThread();
         osFileDrop_ = Move(handler);
+        // OLE 대상이 있으면 그쪽이 Drop을 받는다(같은 드롭을 두 경로에서 처리하지 않는다).
         DragAcceptFiles(window_, osFileDrop_.IsBound() && !osFileDropTarget_ ? TRUE : FALSE);
         return Result<void>::Success();
     }
 
     Result<void> SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept override {
         AssertOwnerThread();
-        if (!handler) {
+        if (!handler.IsBound()) {
+            if (osFileDragSession_.IsDispatching()) {
+                // 콜백 안이면 처리기는 콜백 뒤에 비우고, 대상 해제는 다음 TakeEvents에서 한다(OLE
+                // 호출 도중 RevokeDragDrop·OleUninitialize를 하지 않는다 — 36.9절).
+                osFileDragSession_.SetHandler({});
+                osFileDragDisablePending_ = true;
+                return Result<void>::Success();
+            }
+
             DisableOsFileDrag();
             return Result<void>::Success();
         }
 
+        osFileDragDisablePending_ = false;
         if (osFileDropTarget_) {
-            osFileDrag_ = Move(handler);
+            osFileDragSession_.SetHandler(Move(handler));
             return Result<void>::Success();
         }
 
@@ -428,10 +413,12 @@ public:
             return Result<void>::Failure(storage.Error());
         }
 
-        osFileDropTarget_ = InitializeAt<Win64FileDropTarget>(storage.Value(), allocator_, *this);
+        Win64FileDropHost& host = *this;
+        osFileDropTarget_ = InitializeAt<Win64FileDropTarget>(storage.Value(), allocator_, host);
         DragAcceptFiles(window_, FALSE);
         const HRESULT registered = RegisterDragDrop(window_, osFileDropTarget_);
         if (FAILED(registered)) {
+            // 드롭만은 WM_DROPFILES로 받을 수 있지만 끄는 동안의 후보 표시는 없다 — 호출자가 안다.
             Log::Warning(LogWin64Window, "File drop target registration failed: {Code}",
                          static_cast<int32>(registered));
             DisableOsFileDrag();
@@ -439,16 +426,20 @@ public:
         }
 
         osFileDropRegistered_ = true;
-        osFileDrag_ = Move(handler);
+        osFileDragSession_.SetHandler(Move(handler));
         return Result<void>::Success();
     }
 
     void DisableOsFileDrag() noexcept {
-        osFileDrag_ = {};
+        osFileDragDisablePending_ = false;
+        osFileDragSession_.SetHandler({});
         if (osFileDropTarget_) {
             osFileDropTarget_->Detach();
             if (osFileDropRegistered_) {
-                (void)RevokeDragDrop(window_);
+                if (const HRESULT revoked = RevokeDragDrop(window_); FAILED(revoked)) {
+                    Log::Warning(LogWin64Window, "File drop target could not be revoked: {Code}",
+                                 static_cast<int32>(revoked));
+                }
             }
 
             osFileDropRegistered_ = false;
@@ -466,52 +457,12 @@ public:
         }
     }
 
-    bool OsFileDrag(OsFileDragPhase phase, POINTL screen, Span<const String> paths = {}) noexcept {
-        if (!osFileDrag_) {
-            return false;
-        }
-
-        POINT point{screen.x, screen.y};
-        if (phase != OsFileDragPhase::Leave && !ScreenToClient(window_, &point)) {
-            return false;
-        }
-
-        return osFileDrag_.Execute(phase, {point.x, point.y}, paths);
+    HWND DropWindow() const noexcept override {
+        return window_;
     }
 
-    bool ReadOsFileDrop(HDROP drop, Array<String>& paths) noexcept {
-        const UINT count = DragQueryFileW(drop, 0xFFFFFFFFu, nullptr, 0);
-        for (UINT i = 0; i < count; ++i) {
-            const UINT length = DragQueryFileW(drop, i, nullptr, 0);
-            if (!length) {
-                continue;
-            }
-
-            Array<wchar_t> wide(allocator_);
-            if (!wide.TryResize(static_cast<usize>(length) + 1) ||
-                DragQueryFileW(drop, i, wide.Data(), length + 1) != length) {
-                return false;
-            }
-
-            const int needed =
-                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.Data(),
-                                    static_cast<int>(length), nullptr, 0, nullptr, nullptr);
-            Array<char> utf8(allocator_);
-            if (needed <= 0 || !utf8.TryResize(static_cast<usize>(needed)) ||
-                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.Data(),
-                                    static_cast<int>(length), utf8.Data(), needed, nullptr,
-                                    nullptr) != needed) {
-                return false;
-            }
-
-            String path(allocator_);
-            if (!path.TryAssign(StringView(utf8.Data(), utf8.Size())) ||
-                !paths.TryPushBack(Move(path))) {
-                return false;
-            }
-        }
-
-        return !paths.IsEmpty();
+    OsFileDragSession& DropSession() noexcept override {
+        return osFileDragSession_;
     }
 
     void HandleOsFileDrop(HDROP drop) noexcept {
@@ -524,45 +475,12 @@ public:
 
         POINT position{};
         if (!DragQueryPoint(drop, &position)) {
+            Log::Warning(LogWin64Window, "The dropped file position could not be read");
             return;
         }
 
         Array<String> paths(allocator_);
-        const UINT count = DragQueryFileW(drop, 0xFFFFFFFFu, nullptr, 0);
-        for (UINT i = 0; i < count; ++i) {
-            const UINT length = DragQueryFileW(drop, i, nullptr, 0);
-            if (!length) {
-                continue;
-            }
-
-            Array<wchar_t> wide(allocator_);
-            if (!wide.TryResize(static_cast<usize>(length) + 1) ||
-                DragQueryFileW(drop, i, wide.Data(), length + 1) != length) {
-                Log::Warning(LogWin64Window, "A dropped file path could not be read");
-                return;
-            }
-
-            const int needed =
-                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.Data(),
-                                    static_cast<int>(length), nullptr, 0, nullptr, nullptr);
-            Array<char> utf8(allocator_);
-            if (needed <= 0 || !utf8.TryResize(static_cast<usize>(needed)) ||
-                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.Data(),
-                                    static_cast<int>(length), utf8.Data(), needed, nullptr,
-                                    nullptr) != needed) {
-                Log::Warning(LogWin64Window, "A dropped file path could not be converted to UTF-8");
-                return;
-            }
-
-            String path(allocator_);
-            if (!path.TryAssign(StringView(utf8.Data(), utf8.Size())) ||
-                !paths.TryPushBack(Move(path))) {
-                Log::Warning(LogWin64Window, "Dropped file paths could not be stored");
-                return;
-            }
-        }
-
-        if (!paths.IsEmpty()) {
+        if (ReadDroppedFilePaths(drop, allocator_, paths)) {
             osFileDrop_.Execute({position.x, position.y}, paths.View());
         }
     }
@@ -943,6 +861,10 @@ public:
 
     void TakeEvents(input::InputQueue& queue) noexcept override {
         AssertOwnerThread();
+        if (osFileDragDisablePending_ && !osFileDragSession_.IsDispatching()) {
+            DisableOsFileDrag();
+        }
+
         // 입력기 종류(TSF·IMM)가 바뀌었으면 활성 문맥의 길을 바꾼다. 남은 기록을 지금 적용하지
         // 않고(앞선 키보다 먼저 들어가지 않게) 확정 기록은 표지로 큐 순서를 지킨다(22.13절).
         if (textServicesProfileChanged_) {
@@ -2648,8 +2570,11 @@ private:
     HINSTANCE instance_ = nullptr;
     Allocator& allocator_;
     OsFileDropHandler osFileDrop_;
-    OsFileDragHandler osFileDrag_;
+    // OS 파일 끌기 단계 규칙·처리기와 OLE 대상이다(36.9절). 콜백 안에서 끈 대상은 다음
+    // TakeEvents에서 푼다.
+    OsFileDragSession osFileDragSession_;
     Win64FileDropTarget* osFileDropTarget_ = nullptr;
+    bool osFileDragDisablePending_ = false;
     bool osFileDropRegistered_ = false;
     bool oleInitialized_ = false;
     input::InputQueue pending_;
@@ -2731,105 +2656,6 @@ float StickAxis(SHORT value) noexcept {
 
 using XInputGetStateFunction = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
 using XInputSetStateFunction = DWORD(WINAPI*)(DWORD, XINPUT_VIBRATION*);
-
-HRESULT STDMETHODCALLTYPE Win64FileDropTarget::QueryInterface(REFIID id, void** object) {
-    if (!object) {
-        return E_POINTER;
-    }
-
-    if (!IsEqualIID(id, IID_IUnknown) && !IsEqualIID(id, IID_IDropTarget)) {
-        *object = nullptr;
-        return E_NOINTERFACE;
-    }
-
-    *object = static_cast<IDropTarget*>(this);
-    AddRef();
-    return S_OK;
-}
-
-ULONG STDMETHODCALLTYPE Win64FileDropTarget::Release() {
-    const ULONG remaining = --references_;
-    if (!remaining) {
-        Allocator& allocator = allocator_;
-        (void)allocator.Deallocate(this);
-    }
-
-    return remaining;
-}
-
-HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragEnter(IDataObject* data, DWORD, POINTL point,
-                                                         DWORD* effect) {
-    if (!effect) {
-        return E_POINTER;
-    }
-
-    FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    files_ = data && SUCCEEDED(data->QueryGetData(&format));
-    copyAllowed_ = (*effect & DROPEFFECT_COPY) != 0;
-    const bool accepted =
-        files_ && copyAllowed_ && window_ && window_->OsFileDrag(OsFileDragPhase::Enter, point);
-    *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragOver(DWORD, POINTL point, DWORD* effect) {
-    if (!effect) {
-        return E_POINTER;
-    }
-
-    copyAllowed_ = (*effect & DROPEFFECT_COPY) != 0;
-    if ((!files_ || !copyAllowed_) && window_) {
-        (void)window_->OsFileDrag(OsFileDragPhase::Leave, {});
-    }
-
-    const bool accepted =
-        files_ && copyAllowed_ && window_ && window_->OsFileDrag(OsFileDragPhase::Over, point);
-    *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE Win64FileDropTarget::DragLeave() {
-    if (window_) {
-        (void)window_->OsFileDrag(OsFileDragPhase::Leave, {});
-    }
-
-    files_ = false;
-    copyAllowed_ = false;
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE Win64FileDropTarget::Drop(IDataObject* data, DWORD, POINTL point,
-                                                    DWORD* effect) {
-    if (!effect) {
-        return E_POINTER;
-    }
-
-    bool accepted = false;
-    // Drop의 입력 effect는 DoDragDrop의 결과 값이다. 허용 효과는 DragEnter/Over에서 보존한다.
-    if (window_ && data && files_ && copyAllowed_ &&
-        window_->OsFileDrag(OsFileDragPhase::Over, point)) {
-        FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        STGMEDIUM medium{};
-        if (SUCCEEDED(data->GetData(&format, &medium))) {
-            Array<String> paths(allocator_);
-            if (medium.tymed == TYMED_HGLOBAL &&
-                window_->ReadOsFileDrop(reinterpret_cast<HDROP>(medium.hGlobal), paths)) {
-                accepted = window_->OsFileDrag(OsFileDragPhase::Drop, point, paths.View());
-            }
-
-            ReleaseStgMedium(&medium);
-        }
-    }
-
-    if (window_) {
-        (void)window_->OsFileDrag(OsFileDragPhase::Leave, {});
-    }
-
-    files_ = false;
-    copyAllowed_ = false;
-    *effect = accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-    return S_OK;
-}
 
 class XInputGamepads final : public GamepadBackend {
 public:

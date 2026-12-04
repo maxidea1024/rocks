@@ -88,8 +88,17 @@ UiWindow::~UiWindow() noexcept {
     // OS 파일 drop·drag 처리기도 이 창과 집합을 잡는다(Docs/Design/UiToolkit 33.13절). 처리기를
     // 걸지 않은 창이나 지원하지 않는 플랫폼에서 비우기는 할 일이 없다.
     if (osFileDrag_) {
-        (void)window_->SetOsFileDropHandler({});
-        (void)window_->SetOsFileDragHandler({});
+        // 처리기를 걸 수 있었던 창이라 비우기는 실패하지 않는다 — 실패하면 원인을 남긴다.
+        if (auto cleared = window_->SetOsFileDropHandler({}); !cleared) {
+            Log::Warning(LogUiWindowHost, "The OS file drop handler could not be cleared: {Error}",
+                         ErrorCodeName(cleared.Error()));
+        }
+
+        if (auto cleared = window_->SetOsFileDragHandler({});
+            !cleared && cleared.Error() != ErrorCode::Unsupported) {
+            Log::Warning(LogUiWindowHost, "The OS file drag handler could not be cleared: {Error}",
+                         ErrorCodeName(cleared.Error()));
+        }
     }
 
     // 팝업 공급자는 이 객체를 잡는다 — 내용이 더 오래 살 수 있어 먼저 뗀다.

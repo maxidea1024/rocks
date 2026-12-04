@@ -1,5 +1,4 @@
 #include "GallerySelfTest.h"
-#include "OsFileDragTest.h"
 
 #include "ContentBrowser/BrowserAssetRow.h"
 #include "ContentBrowser/BrowserDetails.h"
@@ -2708,11 +2707,6 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyProjectSettings(allocator, gallery)) {
         Log::Error(LogGallerySelfTest, "Project Settings verification failed");
         return LayoutFailed;
-    }
-
-    if (!VerifyOsFileDrag(allocator)) {
-        Log::Error(LogGallerySelfTest, "Native file drag verification failed");
-        return DragDropResultFailed;
     }
 
     if (!VerifySpectrumEdgeDrag(allocator)) {

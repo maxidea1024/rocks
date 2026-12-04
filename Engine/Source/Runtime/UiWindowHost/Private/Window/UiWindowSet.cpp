@@ -300,6 +300,12 @@ void UiWindowSet::Remove(UiWindow& window) noexcept {
         return;
     }
 
+    // OS 파일 끌기 콜백 안이면 다음 Step에서 뺀다(OS 대상 콜백 도중 창을 부수지 않는다).
+    if (window.osFileDragDispatching_) {
+        window.removePending_ = true;
+        return;
+    }
+
     RemoveAt(window.slot_);
 }
 
@@ -493,6 +499,11 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
         return;
     }
 
+    // modal 루프 동안에도 비동기 작업 완료를 반영한다(33.13절 — 원격 이미지가 멈추지 않게).
+    if (backgroundUpdate_.IsBound()) {
+        backgroundPending_ = backgroundUpdate_.Execute();
+    }
+
     // 루프의 공용 버퍼는 이 콜백 바깥(PumpMessages를 부른 Step)이 쓰는 중이라 지역 버퍼로 그 창만
     // 그린다. 그 프레임의 present까지 기다린다(OS 크기 변경·드래그 루프가 다음 메시지로 가기 전 —
     // Docs/Design/UiToolkit 18.5절).
@@ -564,15 +575,27 @@ bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase p
                                    IntVec2 position, Span<const String> paths) noexcept {
     bool repaint = false;
     const Vec2 point{static_cast<float>(position.x), static_cast<float>(position.y)};
+    window.osFileDragDispatching_ = true;
     const bool accepted =
         osFileDrag_.IsBound() && osFileDrag_.Execute(window, phase, point, paths, repaint);
+    window.osFileDragDispatching_ = false;
     const bool ending =
         phase == platform::OsFileDragPhase::Leave || phase == platform::OsFileDragPhase::Drop;
+    // 후보는 세션이 창에 들어올 때 두고 끝 신호에서 지운다(포인터가 대상 밖이어도 후보는 보인다
+    // — 36.2.1절). 받아들임은 활성 표시에만 쓴다.
+    bool changed = false;
+    if (phase == platform::OsFileDragPhase::Enter && !window.osFileDragSession_) {
+        window.osFileDragSession_ = true;
+        window.app_.SetOsDragCandidate(window.osFileDrag_);
+        changed = true;
+    } else if (ending && window.osFileDragSession_) {
+        window.osFileDragSession_ = false;
+        window.app_.SetOsDragCandidate({});
+        changed = true;
+    }
+
     const bool over = accepted && !ending;
-    // 받아들인 동안만 후보를 둔다(등록된 대상이 후보 표시를 한다 — 29장).
-    window.app_.SetOsDragCandidate(over ? window.osFileDrag_ : SharedPtr<DragOperation>{});
-    if (repaint || ending || window.osFileDragOver_ != over ||
-        phase == platform::OsFileDragPhase::Enter) {
+    if (repaint || changed || window.osFileDragOver_ != over) {
         window.osFileDragOver_ = over;
         RenderNow(window);
     }
@@ -615,6 +638,12 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
 
         UiWindow& window = *windows_[handle];
+        // OS 파일 끌기 콜백 안에서 미룬 Remove다(그리기 전에 뺀다 — 쌓인 batch가 없다).
+        if (window.removePending_) {
+            RemoveAt(handle);
+            continue;
+        }
+
         auto updated = Update(window, frame_);
         if (!updated) {
             return Result<bool>::Failure(updated.Error());

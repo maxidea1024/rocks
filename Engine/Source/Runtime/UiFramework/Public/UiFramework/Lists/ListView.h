@@ -39,11 +39,18 @@ public:
     Result<void> SelectIndex(uint32 index) noexcept;
     Result<void> SetItemSelection(uint64 key, bool selected) noexcept;
     void SetSelectionMode(ListSelectionMode mode) noexcept;
-    // 행에서 선택 배경을 직접 그릴 때 기본 선택 오버레이를 끌 수 있다.
+    // 목록이 선택된 행 아래 기본 선택 바탕을 그릴지다(기본 참). 행이 선택 바탕을 직접 그리면
+    // 끈다(Content Browser 타일처럼 선택과 드롭 대상 표시를 함께 그리는 행). 다시 그리기만
+    // 요청한다.
+    //
+    // 사용 예:
+    //   view.SetSelectionOverlayEnabled(false);   // 행 요소가 선택 바탕을 그린다
     void SetSelectionOverlayEnabled(bool enabled) noexcept;
     Span<const uint64> SelectedKeys() const noexcept;
-    // 범위 선택의 기준 항목을 키로 보관하고 다른 뷰에 복원한다.
+    // 범위 선택(Shift)의 기준 항목 키다(UE SListView RangeSelectionStart). 같은 항목을 보이는 다른
+    // 보기(목록 ↔ 타일 전환)로 기준을 옮길 때 쓴다. 기준이 없으면 빈 값이다.
     Optional<uint64> RangeAnchorKey() const noexcept;
+    // 기준을 그 키의 항목으로 둔다. 지금 항목에 그 키가 없으면 NotFound이고 기준은 그대로다.
     Result<void> SetRangeAnchorKey(uint64 key) noexcept;
     bool IsSelected(uint64 key) const noexcept;
     bool IsItemVisible(uint64 key) const noexcept;

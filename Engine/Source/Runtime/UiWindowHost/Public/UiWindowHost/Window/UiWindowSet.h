@@ -67,15 +67,30 @@ public:
     // 주 창(첫 창)의 주 메뉴다. 주 창을 더하기 전에 부른다(비우면 메뉴 없이).
     void SetMainMenu(MainMenuFactory&& makeMenu) noexcept;
 
-    // 백그라운드 갱신이다(33.13절): Step 맨 앞에서 부르고, 참(비동기 작업이 남음)이면 Run의 유휴
-    // 대기 상한을 BackgroundUpdateMilliseconds로 줄인다. 원격 이미지 완료 반영 같은 일에 쓴다.
-    // 잡은 대상은 집합보다 오래 살아야 한다.
+    // 백그라운드 갱신이다(33.13절): Step 맨 앞과 modal 루프 안 바로 그리기(크기 조절·OS 파일
+    // 끌기) 앞에서 부르고, 참(비동기 작업이 남음)이면 Run의 유휴 대기 상한을
+    // BackgroundUpdateMilliseconds로 줄인다. 원격 이미지 완료 반영 같은 일에 쓴다. 잡은 대상은
+    // 집합보다 오래 살아야 한다. 갱신 안에서 창을 더하거나 빼지 않는다.
+    //
+    // 사용 예:
+    //   windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
+    //       [&presenter]() noexcept { return presenter.Pump(); }));
     void SetBackgroundUpdate(Delegate<bool()>&& update) noexcept;
 
     // OS 파일 드래그 처리기다(33.13절). 창을 더하기 전에 부른다 — Add가 창마다 OS drop·drag
-    // 처리기를 걸고, 처리기가 받아들이면 그 창 Application의 OS 드래그 후보를 두며, 드래그
-    // 중(Step이 돌지 않는 OS 모달 루프)에는 후보가 바뀌거나 repaint를 요청하면 그 창만 바로 그린다.
-    // 잡은 대상은 집합보다 오래 살아야 한다.
+    // 처리기를 건다. 세션이 창에 들어오면(Enter) 그 창 Application의 OS 드래그 후보를 두고
+    // Leave·Drop에서 지운다(포인터가 대상 밖이어도 후보는 보인다 — 36.2.1절). 처리기의 받아들임은
+    // 활성 표시와 OS 효과에만 쓴다. 드래그 중(Step이 돌지 않는 OS 모달 루프)에는 후보·받아들임이
+    // 바뀌거나 repaint를 요청할 때만 그 창만 바로 그린다. 처리기 안에서 그 창을 Remove하면 다음
+    // Step에서 뺀다. 잡은 대상은 집합보다 오래 살아야 한다.
+    //
+    // 사용 예:
+    //   windows.SetOsFileDragHandler(UiWindowSet::OsFileDragHandler::CreateLambda(
+    //       [&](UiWindow& window, platform::OsFileDragPhase phase, Vec2 point,
+    //           Span<const String> paths, bool& repaint) noexcept {
+    //           return phase == platform::OsFileDragPhase::Drop ? Import(window, paths)
+    //                                                           : CanImportAt(window, point);
+    //       }));
     void SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept;
 
     // 창 Application의 앱 스타일 이름이다(기본 EditorStyleName). 첫 창을 더하기 전에 부른다.
@@ -97,7 +112,8 @@ public:
 
     // 주 창이 아닌 window를 바로 뺀다(listener OnWindowRemoved 뒤 — 주 창이면 Error 로그만). 그
     // 창의 프레임이 제출 버퍼에 쌓인 동안(Step의 창 갱신과 제출 사이)에는 부르지 않는다 — 입력 콜백
-    // 안에서 방금 더한 창을 되돌릴 때처럼 아직 그리지 않은 창에 쓴다.
+    // 안에서 방금 더한 창을 되돌릴 때처럼 아직 그리지 않은 창에 쓴다. 그 창의 OS 파일 끌기 처리기
+    // 안에서 부르면 다음 Step에서 뺀다(OS 콜백 도중 창을 부수지 않는다 — 33.13절).
     void Remove(UiWindow& window) noexcept;
 
     // 한 바퀴를 돈다(기다리지 않는다). 다시 그린 창이 있으면 참이다. 오류: 주 창이 없으면 NotReady,
