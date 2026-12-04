@@ -295,6 +295,82 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         read.classes[0].baseName = NoBytecodeIndex;
         CHECK(rejects(read));
     }
+
+    // 형식 11(ScriptRuntime 12절 EI2f8d2b1): Map 필드는 키 대상을 targetId, 값 대상을
+    // valueTargetId에 싣는다(`Soft<A>`면 A). verifier는 Map이 아닌 필드의 값 대상을 거부한다.
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(R"(class Ledger : ScriptableComponent {
+    var ByCount: Map<int, Soft<Pack>> = [];
+    var ByPack: Map<Soft<Pack>, int> = [];
+    var Count = 1;
+}
+)"));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        const BytecodeClass& ledger = module->classes[0];
+        REQUIRE(ledger.fieldCount == 3);
+        const BytecodeTypeField& byCount = module->classFields[ledger.firstField];
+        const BytecodeTypeField& byPack = module->classFields[ledger.firstField + 1];
+        CHECK(byCount.targetId.IsZero());
+        CHECK(byCount.valueTargetId.high == 0x5a7e000000000000ull);
+        CHECK(byCount.valueTargetId.low == 0x8);
+        CHECK(byPack.targetId.low == 0x8);
+        CHECK(byPack.valueTargetId.IsZero());
+
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule read(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+        CHECK(read.classFields[read.classes[0].firstField].valueTargetId.low == 0x8);
+        CHECK(read.classFields[read.classes[0].firstField + 1].targetId.low == 0x8);
+        StringBuilder<4096> dump(allocator);
+        REQUIRE(AppendBytecodeDump(dump, read));
+        CHECK(dump.View().Find(" value-target 5a7e0000000000000000000000000008",
+                               StringComparison::CaseSensitive) != StringView::NotFound);
+
+        const auto rejects = [&](BytecodeModule& changed) noexcept {
+            Array<uint8> again(allocator);
+            BytecodeModule reread(allocator);
+            BytecodeRejection why;
+            return WriteBytecodeFile(changed, again) &&
+                   !ReadBytecodeFile(again.View(), reread, why);
+        };
+        read.classFields[read.classes[0].firstField + 2].valueTargetId = BytecodeStableId{0, 9};
+        CHECK(rejects(read));
+    }
+
+    // Map 값이 Sparks enum이면 TYPE 표에 싣고(f8e·거부 판정이 쓴다), Set 필드의 값 대상은
+    // verifier가 거부한다(Map만 값 대상이 있다).
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(R"(enum Mood {
+    Calm,
+    Wild
+}
+
+class Diary : ScriptableComponent {
+    var Moods: Map<string, Mood> = [];
+    var Seen: Set<int> = [];
+}
+)"));
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->types.Size() == 1);
+        CHECK(module->String(module->types[0].name).EndsWith("Mood"));
+
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule read(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+        read.classFields[read.classes[0].firstField + 1].valueTargetId = BytecodeStableId{0, 9};
+        Array<uint8> again(allocator);
+        BytecodeModule reread(allocator);
+        REQUIRE(WriteBytecodeFile(read, again));
+        CHECK(!ReadBytecodeFile(again.View(), reread, rejection));
+    }
 }
 
 // 형식 8 보강(EI2a 리뷰): high가 0이 아닌 ID의 high·low 분할(엔진 Guid와 같은 앞 16자리 high),

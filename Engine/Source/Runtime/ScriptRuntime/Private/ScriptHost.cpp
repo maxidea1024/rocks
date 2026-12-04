@@ -1551,6 +1551,15 @@ bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
     return lease.Value().IsA(expected) || lease.Value().Implements(expected);
 }
 
+bool ScriptHost::IsOtherTypeObject(ObjectHandle object, TypeId expected) const noexcept {
+    if (object.IsNull() || expected == TypeId{}) {
+        return false;
+    }
+
+    auto lease = registry_->AcquireType(access_, object);
+    return lease && !lease.Value().IsA(expected) && !lease.Value().Implements(expected);
+}
+
 bool ScriptHost::AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept {
     if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type) {
         return false;

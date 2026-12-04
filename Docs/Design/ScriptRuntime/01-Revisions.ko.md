@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 57(2026-12-04): EI2f8d2b1 구현(형식 11)과 weak 대상 TypeId 확인(12절).
+- 개정 56(2026-12-04): EI2f8d2b를 b1(형식 11)·b2(XF9 Core)·b3(host Map·enum Set)으로 나눔, weak Map 값은 f8d2c로(12절).
 - 개정 55(2026-12-04): EI2f8d2a 구현(12절 — 고정 원소 Set).
 - 개정 54(2026-12-04): EI2f8d2 설계(12절 — f8d2a Set, f8d2b Map·형식 11 CLAS 대상 두 칸; 리뷰 반영: 객체 키 Unsupported, 키 종류 단계 문구, enum 키 표지, 값 없는 넣기, Flush 경고, decode 중복 해시).
 - 개정 53(2026-12-04): EI2f8d1b 구현(12절 — enum·struct 원소 배열).

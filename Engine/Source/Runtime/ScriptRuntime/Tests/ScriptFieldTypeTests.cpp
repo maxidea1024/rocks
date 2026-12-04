@@ -1440,6 +1440,8 @@ constexpr StringView ArrayProgram = R"(class Lists : CallTarget {
     @save var Spots: Array<vec3> = [vec3(1.0, 2.0, 3.0)];
     @save var Packs: Array<Soft<Pack>> = [];
     var Friends: Array<CallTarget> = [];
+    var Mates: Array<Lists> = [];
+    var Buddy: Lists?;
 
     fn CountSum(): int32 {
         var total: int32 = 0;
@@ -1470,6 +1472,8 @@ constexpr Guid NamesId{0, 0xc12};
 constexpr Guid SpotsId{0, 0xc13};
 constexpr Guid PacksId{0, 0xc14};
 constexpr Guid FriendsId{0, 0xc15};
+constexpr Guid MatesId{0, 0xc16};
+constexpr Guid BuddyId{0, 0xc17};
 
 constexpr StringView ArrayManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Lists.Lists", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
@@ -1477,7 +1481,9 @@ constexpr StringView ArrayManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Lists.Lists.Names", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Lists.Lists.Spots", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Lists.Lists.Packs", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Lists.Lists.Friends", "id": "00000000000000000000000000000c15", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Lists.Lists.Friends", "id": "00000000000000000000000000000c15", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Mates", "id": "00000000000000000000000000000c16", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Buddy", "id": "00000000000000000000000000000c17", "aliases": [], "retired": false }
 ] })json";
 
 PropertyPath ElementPath(PathStep& step, Guid field, uint32 index) noexcept {
@@ -1631,6 +1637,65 @@ TEST(ScriptFieldTypes_ArrayFields) {
             CHECK(count.Value() == 1);
             REQUIRE(PathRead(registry, access, handle, ElementPath(step, FriendsId, 0), read));
             CHECK(read.reference == other.Value().Handle());
+
+            // Sparks 클래스 대상 weak 필드·원소: 같은 C++ 기반의 다른 클래스 객체는 거부한다(값
+            // 유지 — Core 검증은 native 파생만 본다, 12절 EI2f8d2b).
+            auto plain = registry.NewObject<CallTarget>(access, TypeIdOf<CallTarget>(), {}, {});
+            REQUIRE(plain);
+            FieldValue mate(allocator);
+            mate.kind = ValueKind::WeakObjectReference;
+            mate.reference = plain.Value().Handle();
+            CHECK(
+                !PathInsertElement(registry, access, handle, ElementPath(step, MatesId, 0), &mate));
+            const PathStep matesTop{MatesId};
+            count = PathCount(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(&matesTop, 1)});
+            REQUIRE(count);
+            CHECK(count.Value() == 0);
+            mate.reference = other.Value().Handle();
+            REQUIRE(
+                PathInsertElement(registry, access, handle, ElementPath(step, MatesId, 0), &mate));
+            mate.reference = plain.Value().Handle();
+            CHECK(!WritePath(registry, handle, {BuddyId}, mate));
+            REQUIRE(ReadPath(registry, handle, {BuddyId}, read));
+            CHECK(read.reference.IsNull());
+            mate.reference = other.Value().Handle();
+            REQUIRE(WritePath(registry, handle, {BuddyId}, mate));
+            REQUIRE(ReadPath(registry, handle, {BuddyId}, read));
+            CHECK(read.reference == other.Value().Handle());
+
+            // 분리 상자의 weak 대상이 붙이기 전에 죽어도 붙이기는 성공한다(죽은 대상은 대상 타입
+            // 검사로 거부하지 않는다 — weak 의미: handle은 남고 해석하면 죽음이다).
+            {
+                ObjectHandle spareHandle;
+                {
+                    auto spare = registry.NewObject<CallTarget>(access, ListsType, {}, {});
+                    REQUIRE(spare);
+                    spareHandle = spare.Value().Handle();
+                }
+
+                mate.reference = spareHandle;
+                REQUIRE(WritePath(registry, handle, {BuddyId}, mate));
+                const PathStep buddyStep{BuddyId};
+                const PropertyPath path{Span<const PathStep>(&buddyStep, 1)};
+                DetachedValue box(allocator);
+                REQUIRE(PathDetach(registry, access, handle, path, box));
+                REQUIRE(registry.RequestDestroy(access, spareHandle));
+                PreparedAttach prepared;
+                REQUIRE(PathPrepareAttach(registry, access, handle, path, box, prepared));
+                auto owner = registry.Resolve<Object>(access, handle);
+                REQUIRE(owner);
+                auto stamp = registry.MutationStamp(access, handle);
+                REQUIRE(stamp);
+                auto batch = registry.BeginBatchPublish(access, handle, stamp.Value(), {}, {});
+                REQUIRE(batch);
+                prepared.Publish(batch.Value());
+                batch.Value().End();
+                REQUIRE(ReadPath(registry, handle, {BuddyId}, read));
+                CHECK(read.reference == spareHandle);
+                auto lifecycle = registry.InspectLifecycle(access, spareHandle);
+                CHECK(!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive);
+            }
 
             // 그래프 왕복.
             auto bytes = SaveObjectGraph(allocator, registry, access, handle);

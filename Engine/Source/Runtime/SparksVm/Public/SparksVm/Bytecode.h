@@ -165,6 +165,10 @@ struct BytecodeTypeField {
     // 타입은 binding schema 타입 id, Sparks 클래스는 manifest TypeId). 객체 필드가 아니거나 발급
     // 대기면 0.
     BytecodeStableId targetId{};
+    // CLASS 필드만(형식 11 — ScriptRuntime 12절 EI2f8d2b1): Map 필드(`Map<K, V>` — Buf 1 slot)의
+    // 값 V 대상 TypeId(객체 클래스·enum·struct, `Soft<A>`면 A — targetId는 키 K의 대상이다). Map이
+    // 아니거나 대상이 없으면 0.
+    BytecodeStableId valueTargetId{};
     uint32 formerName = NoBytecodeIndex;
     // CLASS 필드만(형식 v6 — SparksReload 5절): 형태 표기(타입 표기의 Sparks struct·enum 뒤에
     // `{…}`로 배치·case를 펼친 글자 — 펼칠 것이 없으면 타입 표기와 같은 번호). reload는 타입과
