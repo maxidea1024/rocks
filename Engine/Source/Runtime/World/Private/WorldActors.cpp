@@ -86,7 +86,7 @@ Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& p
     usize subobjectCount = 0;
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
-        ConstructionContext transaction(objects_, Access());
+        ConstructionContext transaction(objects_, Access(), CreationKey());
         auto pending = transaction.Create<Actor>(type);
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());

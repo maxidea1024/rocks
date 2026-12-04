@@ -167,12 +167,15 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept;
 
 ```cpp
 // World/WorldCreationPermit.h — 바깥 로더가 이 World registry에 WorldOnly 객체를 만들 때 쥐는
-// 허가다(move-only). 키는 허가가 만든 ConstructionContext 안에만 있다(밖으로 값을 내주지 않는다).
+// 허가다(move-only). 허가가 생성 문맥을 만들어 준다(키는 실수를 막는 장치이지 비밀이 아니다 — 아래).
 class WorldCreationPermit {
 public:
     // 키가 든 생성 문맥을 만든다(Stage·graph 생성이 쓴다).
-    Result<UniquePtr<ConstructionContext>> CreateContext() const noexcept;
-    ...
+    Result<UniquePtr<ConstructionContext>> CreateContext(Allocator&) const noexcept;
+    // 편의 복원(LoadObjectGraph의 ObjectGraphLoadOptions::worldOnlyCreationKey)에 넣을 키다. 그
+    // 호출 안에서만 쓰고 보관하지 않는다.
+    const void* CreationKey() const noexcept;
+    void Release() noexcept;
 };
 
 // SpawnActor와 같은 조건에서 발급한다(CanMutate — hook 안 허용. Created InvalidArgument, 종료
@@ -180,8 +183,8 @@ public:
 Result<WorldCreationPermit> World::BeginExternalCreation() noexcept;
 ```
 
-- **키**(LP-W11): World 객체 안 private 멤버의 주소다(World마다 다르고, 비교만 한다 — 3.5절). World 내부 API는 키를 직접 쓴다. graph Validate 사전 판정(`ObjectGraphLoadOptions` 칸)은 키 없이 "WorldOnly 노드가 있다"만 보고, 실제 생성은 허가의 문맥에서 한다.
-- **남은 허가**: World가 살아 있는 허가 수를 센다. `Shutdown`은 남은 허가가 있으면 `Busy`(TearingDown에 머문다 — 외부 Borrow와 같은 규칙)이고, 소멸자까지 남으면 Fatal이다. `LevelLoader`는 3.3절 5단계(생성·편입) 안에서만 허가를 쥔다.
+- **키**(LP-W11): World 객체 안 private 멤버의 주소다(World마다 다르고, 비교만 한다 — 3.5절). 키는 비밀이 아니다 — `Objects().Policy().worldOnlyCreationKey`·`ConstructionContext::WorldOnlyCreationKey()`로도 읽힌다. 키 정책은 World API 밖의 실수(직접 `NewObject`·그래프 로드)를 막는 장치이고, 허가 없이 키를 얻어 쓰지 않는 것이 계약이다. World 내부 API는 키를 직접 쓴다. 허가는 문맥을 만들어 주고, 편의 복원(`LoadObjectGraph`)처럼 옵션 struct에 키 값을 넣어야 하는 길을 위해 `CreationKey()`도 준다 — 그 호출 안에서만 쓰고 보관하지 않는다(강제할 수단은 없다. 정말로 막으려면 ObjectRuntime이 `Policy()` 공개 값에서 키를 가리고 문맥 접근자를 없애야 한다 — 필요해지면 그때). graph Validate 사전 판정(`ObjectGraphLoadOptions` 칸)은 키 없이 "WorldOnly 노드가 있다"만 보고, 실제 생성은 허가의 문맥에서 한다.
+- **남은 허가**: World가 살아 있는 허가 수를 센다. `Shutdown`은 남은 허가가 있으면 상태를 바꾸지 않고 `Busy`다(허가를 쥔 쪽이 편입을 끝낼 수 있게 — TearingDown에 들어가면 `CanMutate`가 거짓이라 편입하지 못한다). 소멸자까지 남으면 남은 허가 수와 함께 Fatal이다. `LevelLoader`는 3.3절 5단계(생성·편입) 안에서만 허가를 쥔다.
 - **World 수명과 로더**: `LevelLoader`의 티켓은 여러 프레임에 걸쳐 World를 가리키므로 World 종료를 알아야 한다. 로더를 World Subsystem(`LevelLoaderSubsystem` — World마다 하나)으로 두어 Subsystem 정리에서 남은 티켓을 `ShuttingDown`으로 끝낸다(LP5 — 에셋 몫, World 쪽 추가 API는 없다).
 - **허가 아래 만든 객체**: 편입하거나 버린다. 편입하지 않은 객체는 장부 밖 객체라(엔진 런타임 4.6절) World API가 거부하고, 호출자가 `RootRef`를 놓으면 GC가 회수한다. 허가가 끝날 때 따로 훑지 않는다.
 - **Actor 묶음 편입**(LP-W12): 기존 Level에 Actor 묶음을 넣는 staged 등록이다(Prefab 3.3절 "World는 키로 보호한 staged 묶음 등록 API만 내준다"의 그 API, 붙여넣기도 같다).
@@ -294,7 +297,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 | LP-W8 | 레벨 AssetId는 Level 레코드(편입 옵션) | Level 필드 — 저장 값이 아니고 인스턴스마다 같은 값을 객체에 둘 까닭이 없다 |
 | LP-W9 | 편집 World 모드: Editor 종류의 FinishSpawning은 등록만(Prefab D18 (가)), 편집 열기의 손실은 실패 | 편입에만 hook 끄기 칸 — Spawn과 편입이 어긋난다. 손실을 결과로만 알림 — 저장하면 레벨이 조용히 바뀐다 |
 | LP-W10 | 레벨 Transform 1차 없음, 레벨 인스턴스·CR22에서 편입 옵션과 저장 역변환으로 | 지금 — 쓰는 곳(인스턴스 배치)이 없다 |
-| LP-W11 | 허가는 키를 내주지 않는 move-only 객체(문맥을 만든다), 발급은 Spawn과 같은 조건, 남은 허가는 Shutdown `Busy` | 키를 공개 — 아무 코드나 장부 밖 객체를 만든다(LP-D6 취지 위반). hook 안 금지 — 실행 중 프리팹 spawn이 막힌다 |
+| LP-W11 | 키 정책은 실수 방지 장치, 허가는 move-only 객체(문맥을 만들고, 편의 복원용 키는 호출 안에서만 — 계약), 발급은 Spawn과 같은 조건, 남은 허가는 상태를 바꾸지 않는 Shutdown `Busy` | 키를 진짜 비밀로 — ObjectRuntime 정책·문맥 접근자를 다 가려야 하고 얻는 것이 적다(같은 프로세스 코드다). hook 안 금지 — 실행 중 프리팹 spawn이 막힌다 |
 | LP-W12 | 기존 Level에 묶음을 넣는 `AdoptActors`(프리팹 spawn·붙여넣기 공용) | 경로마다 편입 — 장부·색인·클러스터 규칙이 여러 벌 |
 | LP-W13 | lease는 편입 옵션으로 받는 Level 레코드의 `LevelKeepAlive`, 레코드를 놓을 때 순회 밖에서 소멸 | Level NATIVE 칸 — 리플렉션 객체가 AssetRuntime을 안다. 회수 통지 — 콜백 하나가 더 생긴다 |
 | LP-W14 | 편입 Level 클러스터는 본문 생성 트랜잭션의 prepare 콜백에서 World 규칙 함수로 | 편입 뒤 가입 — 생성 트랜잭션 밖 가입 API가 없고 만들면 클러스터 불변식이 넓어진다 |
@@ -304,7 +307,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| LP1w | World registry를 키와 함께 만들기, 내부 API가 키를 씀, `WorldCreationPermit`(`World/WorldCreationPermit.h`)·`BeginExternalCreation`·남은 허가 처리, 장부 밖 시험을 허가로 | LP1 |
+| LP1w | World registry를 키와 함께 만들기, 내부 API가 키를 씀, `WorldCreationPermit`(`World/WorldCreationPermit.h`)·`BeginExternalCreation`·남은 허가 처리, 장부 밖 시험을 허가로 — **구현**(2026-12-04, 시험 `WorldCreationPermit_*`) | LP1 |
 | LP2w | `label`(EditorOnly·setter·`ids add --field`), EditorOnly 판정 하나(virtual 제거), `ClassifyLevelObject`, `StripEditorOnlyLevelObjects`, 편집 World 순서 보존 제거, `DuplicatedEntityDomain` | LP1w |
 | LP3w | ObjectRuntime `VisitPersistentReferences`(graph Include도 쓰게), `ValidateLevelForSave`(LD6 Object 참조·EditorOnly 규칙)·`LevelDiagnosticCode`, `SettleForSave`·`IsSaveSettled`, `LevelAdoptOptions`·`GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`), `JoinLevelCluster`와 편입 `clustered`(Level·Actor), 편집 World 모드(LP-W9) | LP2w |
 | LP7w | `RemapEntities`(WE1b `ReissueEntityGuids`와 공용) | LP3w |
@@ -316,5 +319,6 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 3 | 2026-12-04 | LP1w 구현: 허가가 편의 복원용 `CreationKey()`도 준다(호출 안에서만 — 계약), `CreateContext(Allocator&)` |
 | 2 | 2026-12-04 | LP1 결과 반영(rocks-73): EditorOnly 선언 subobject는 RMC3002가 이미 거부 — 6.4절 예외 문장 정정 |
 | 1 | 2026-12-04 | 첫 작성(rocks-e8). 설계 교차 검증 1회(필수 8·권장 9·참고 12) 반영: 노드 집합을 graph Include에 맡김(World 순회기 없음 — 의존 방향·Outer 순서), Level 소속에 `spawnedActors`, EditorOnly 판정 하나, 행 무결성 진단 이름 분리, 클러스터는 prepare 콜백·`Result<bool>`·Actor 레코드까지, 허가 발급을 Spawn 조건으로·`AdoptActors`, 편집 World 모드(D18 (가))와 열기 손실 금지, 편집 World 순서 보존 제거, 허가가 문맥을 만듦, 로더 World 수명(Subsystem), keepAlive를 편입 옵션으로·순회 밖 소멸, 다시 매기기를 노드 목록·두 콜백으로, EditorOnly 필드 예외, 배치 참조 행은 인코딩이 만듦, LD6 LevelScript 규칙, 안전 지점 반복. 2–5장의 맞물린 문장을 함께 고쳤다 |
