@@ -33,5 +33,6 @@
 - UE 근거: `SDockTab.cpp` 743–757행(닫기 버튼 `ContentPadding(0, 1.5, 0, 0)`, 툴팁 "Close Tab"+단축키)·1050–1056행(보이기 `EVisibility::Hidden` — 자리 유지, hit 없음), 아이콘 `StarshipCoreStyle.cpp` 1866–1869행(`close-small` 16). 스타일은 `DockTabStyle::closeButton`(UE `FDockTabStyle::CloseButtonStyle`)에 둔다.
 - **UE와 다른 점**: UE는 숨긴 버튼을 Hidden(hit 없음)으로 둔다. Rocks는 렌더 불투명도 0으로 두어 hit를 유지한다 — 포인터가 탭에 들어오는 첫 이동에서 버튼 위 누름을 놓치지 않는다(사용자 결정, 개선).
 - 닫기는 버튼 콜백 안에서 탭 머리(그 버튼 포함)를 지우지 않도록 다음 프레임에 한다(자기 콜백 안 제거 금지).
+- 남은 것: UE 툴팁 "Close Tab"(+단축키)은 탭 머리가 글자 셰이퍼를 받는 도구 스타일 정리(UW4e)에서 단다(지금 탭 머리는 호출자가 준 요소만 들고 셰이퍼가 없다). 접근 이름은 "Close Tab"이다.
 
 현재 `Application::ReleaseInputForSubtree`는 포커스 변경 콜백에 재진입한 경우 요청을 무시하므로, 그 콜백에서 탭을 바꾸면 숨겨진 닫기 버튼에 포커스가 남을 수 있다. 포커스 전용 정리 요청을 재진입 중에도 안전하게 처리하는 범용 API가 필요하다 — 단계 RF1(09장 표, UW4e와 함께)로 정공법을 정한다.

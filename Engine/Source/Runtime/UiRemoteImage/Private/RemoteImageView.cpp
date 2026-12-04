@@ -5,8 +5,6 @@
 
 namespace rocks::ui {
 
-using image::RemoteImageState;
-
 namespace {
 
 constexpr double LoadingIndicatorDelaySeconds = 0.150;
@@ -22,16 +20,32 @@ constexpr float PlaceholderIconOpacity = 0.24f;
 constexpr VectorImageKey PlaceholderIcon = VectorImageKey::FromPath("Common/Image");
 constexpr float BrokenImageIconOpacity = 0.75f;
 constexpr VectorImageKey BrokenImageIcon = VectorImageKey::FromPath("Common/BrokenImage");
+// 기본 대체 바탕이다(Docs/Design/Networking/RemoteImage.ko.md 5장 — 테마 색으로 그릴 때 정한다).
+constexpr float PlaceholderCornerRadius = 3.0f;
+// 실패 바탕 테두리는 테마 오류 색을 이만큼 옅게 쓴다.
+constexpr float FailureOutlineOpacity = 0.28f;
+constexpr float FailureOutlineWidth = 1.0f;
 
 } // namespace
 
 RemoteImageView::RemoteImageView(Allocator& allocator) noexcept : Element(allocator) {
-    const auto& colors = DefaultThemeColors();
-    loading_ = Brush::RoundedBox(colors.Get(ThemeSlot::Header), 3.0f);
-    auto errorOutline = colors.Get(ThemeSlot::Error);
-    errorOutline.a *= 0.28f;
-    failure_ = Brush::RoundedBox(colors.Get(ThemeSlot::Recessed), 3.0f, errorOutline, 1.0f);
     SetVisibility(Visibility::SelfHitTestInvisible);
+}
+
+Brush RemoteImageView::PlaceholderBrush(const ThemeColors& theme, bool failed) const noexcept {
+    if (!useDefaultPlaceholders_) {
+        return failed ? failure_ : loading_;
+    }
+
+    // 기본 바탕은 그릴 때의 테마로 정한다(테마가 바뀌면 따라간다).
+    if (!failed) {
+        return Brush::RoundedBox(theme.Get(ThemeSlot::Header), PlaceholderCornerRadius);
+    }
+
+    LinearColor outline = theme.Get(ThemeSlot::Error);
+    outline.a *= FailureOutlineOpacity;
+    return Brush::RoundedBox(theme.Get(ThemeSlot::Recessed), PlaceholderCornerRadius, outline,
+                             FailureOutlineWidth);
 }
 
 Result<void> RemoteImageView::SetImageSize(Vec2 size) noexcept {
@@ -73,22 +87,23 @@ Result<void> RemoteImageView::SetFadeInDuration(double seconds) noexcept {
     return Result<void>::Success();
 }
 
-void RemoteImageView::SetPresentation(RemoteImageState state,
+void RemoteImageView::SetPresentation(image::RemoteImageState state,
                                       const SharedPtr<detail::RemoteTexture>& request,
                                       const SharedPtr<detail::RemoteTexture>& displayed,
                                       ErrorCode error) noexcept {
-    if (state == RemoteImageState::Loading && !displayed &&
-        (state_ != RemoteImageState::Loading || displayed_ ||
+    if (state == image::RemoteImageState::Loading && !displayed &&
+        (state_ != image::RemoteImageState::Loading || displayed_ ||
          &request_->presenter != &request->presenter)) {
         loadingStart_ = request->presenter.Now();
     }
 
     const bool failureBrushChanged =
-        (state_ == RemoteImageState::Failed) != (state == RemoteImageState::Failed);
+        (state_ == image::RemoteImageState::Failed) != (state == image::RemoteImageState::Failed);
     const bool brushChanged = displayed_ != displayed || failureBrushChanged;
     if (displayed_ != displayed) {
-        const bool reveal = displayed && !displayed_ && state_ == RemoteImageState::Loading &&
-                            state == RemoteImageState::Ready && fadeDuration_ > 0;
+        const bool reveal = displayed && !displayed_ &&
+                            state_ == image::RemoteImageState::Loading &&
+                            state == image::RemoteImageState::Ready && fadeDuration_ > 0;
         imageOpacity_ = reveal ? 0.0f : 1.0f;
         if (reveal) {
             fadeStart_ = displayed->presenter.Now();
@@ -128,11 +143,11 @@ bool RemoteImageView::AdvancePresentation(double now) noexcept {
 }
 
 bool RemoteImageView::ShouldShowLoadingIndicator() const noexcept {
-    return state_ == RemoteImageState::Loading && !displayed_ &&
+    return state_ == image::RemoteImageState::Loading && !displayed_ &&
            request_->presenter.Now() >= loadingStart_ + LoadingIndicatorDelaySeconds;
 }
 
-RemoteImageState RemoteImageView::State() const noexcept {
+image::RemoteImageState RemoteImageView::State() const noexcept {
     return state_;
 }
 
@@ -151,15 +166,15 @@ Vec2 RemoteImageView::ComputeDesiredSize(float) const noexcept {
 Result<void> RemoteImageView::PaintPlaceholder(PaintList& list, int32 layer,
                                                float opacity) const noexcept {
     const auto& geometry = GetGeometry();
-    const bool failed = state_ == RemoteImageState::Failed;
-    auto painted =
-        list.TryAddBrush(geometry, failed ? failure_ : loading_, {1, 1, 1, opacity}, layer);
+    const bool failed = state_ == image::RemoteImageState::Failed;
+    auto painted = list.TryAddBrush(geometry, PlaceholderBrush(list.Theme(), failed),
+                                    {1, 1, 1, opacity}, layer);
     if (!painted || !useDefaultPlaceholders_) {
         return painted;
     }
 
     const bool animate = !failed && request_ &&
-                         (state_ == RemoteImageState::Loading || imageOpacity_ < 1) &&
+                         (state_ == image::RemoteImageState::Loading || imageOpacity_ < 1) &&
                          request_->presenter.Now() >= loadingStart_ + LoadingIndicatorDelaySeconds;
     if (!animate) {
         const float side =

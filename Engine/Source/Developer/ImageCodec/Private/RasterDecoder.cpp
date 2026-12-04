@@ -53,6 +53,11 @@ Result<void> Decode(Decoder decoder, Allocator& allocator, Span<const uint8> fil
     }
 
     out.image.format = ImportFormat(decoded.image.format);
+    if (out.image.format == TextureSourceFormat::Invalid) {
+        // 런타임 해독기가 가져오기 형식에 없는 픽셀 형식을 돌려줬다 — 조용히 넘기지 않는다.
+        return Fail(out, AssetDiagnosticCode::UnsupportedSourceFormat, ErrorCode::Unsupported, 0);
+    }
+
     out.image.width = decoded.image.width;
     out.image.height = decoded.image.height;
     if (decoded.nonSrgbSource) {

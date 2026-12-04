@@ -20,7 +20,10 @@ public:
     void SetForeground(bool foreground) noexcept;
     bool IsForeground() const noexcept;
     bool IsHovered() const noexcept;
+    // 닫기 버튼을 단다(앞 탭이거나 포인터가 올라온 탭에만 보인다 — 6.1절). onClose는 버튼 누름
+    // 콜백이라 그 안에서 이 머리를 지우면 안 된다(DockManager는 다음 프레임에 닫는다).
     Result<void> AddCloseButton(Delegate<void()>&& onClose) noexcept;
+    // 창 좌표 점이 보이는 닫기 버튼 위인지다(탭 끌기 시작을 막는 데 쓴다).
     bool IsCloseButtonAt(Vec2 windowPoint) const noexcept;
 
     void OnMouseEnter(uint32 user) noexcept override;

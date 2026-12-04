@@ -52,6 +52,10 @@ TEST(ToolElements_DockTabCloseButtonFollowsSelectionAndPointer) {
     REQUIRE(app.RoutePointer({PointerEventType::Move, {0, 100}}));
     REQUIRE(app.RoutePointer({PointerEventType::Move, point}));
     REQUIRE(app.RoutePointer({PointerEventType::Up, point}));
+    // 닫기는 다음 프레임이다(버튼 콜백 안에서 그 버튼이 든 탭 머리를 지우지 않는다 — 6.1절).
+    CHECK(manager.Value()->IsOpen("First"));
+    app.BeginFrame();
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({500, 300}, {}), 1));
     CHECK(!manager.Value()->IsOpen("First"));
     CHECK(manager.Value()->IsOpen("Second"));
     app.SetRoot({});
@@ -91,6 +95,35 @@ TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {
     CHECK(dialog.Value()->TransferTabTo("General", workspace).Error() == ErrorCode::Unsupported);
     CHECK(workspace.IsOpen("Inspector"));
     CHECK(dialog.Value()->IsOpen("General"));
+
+    // Fixed에서도 가운데 누름은 닫는다(닫기 유지 — 끌기만 막는다).
+    REQUIRE(app.RoutePointer({.type = PointerEventType::Down,
+                              .position = point,
+                              .source = PointerSource::Mouse,
+                              .button = input::MouseButton::Middle}));
+    CHECK(!dialog.Value()->IsOpen("General"));
+    app.SetRoot({});
+}
+
+// 닫을 수 없는 탭 머리에는 닫기 버튼이 없다(6.1절).
+TEST(ToolElements_DockTabWithoutCloseHasNoCloseButton) {
+    SystemAllocator allocator;
+    auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(manager && title && body);
+    title.Value()->SetDesiredSize({100, 16});
+    REQUIRE(manager.Value()->RegisterTab(
+        {.id = "Pinned", .header = title.Value(), .content = body.Value(), .closable = false}));
+    REQUIRE(manager.Value()->OpenTab("Pinned"));
+    Application app(allocator);
+    app.SetRoot(manager.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({300, 200}, {}), 1));
+    Element* header = title.Value()->Parent()->Parent();
+    REQUIRE(header);
+    CHECK(header->ChildCount() == 1);
+    CHECK(manager.Value()->CloseTab("Pinned").Error() == ErrorCode::Unsupported);
+    app.SetRoot({});
 }
 
 TEST(ToolElements_DockTransferAndRestorePreserveOpenTabs) {

@@ -8,6 +8,8 @@
 
 namespace rocks::ui {
 
+class UiTimer;
+
 // 도킹 트리 깊이 상한이다(저장 배치 읽기·분할이 이보다 깊으면 거부한다).
 inline constexpr uint32 MaxDockTreeDepth = 64;
 
@@ -25,7 +27,9 @@ enum class DockRole : uint8 {
     Document
 };
 
-// Fixed는 탭 선택과 닫기를 유지하고 드래그와 창 사이의 탭 이동을 막는다.
+// 도킹 영역의 탭 동작이다. Dockable은 탭 끌기·도킹·창 밖으로 띄우기를 허용하고(UE 기본), Fixed는
+// 탭 선택과 닫기만 두고 끌기·창 사이 이동을 막는다(UE FTabManager::SetCanDoDragOperation(false) —
+// TabManager.h 1168행, 설정 창처럼 배치가 고정된 탭 묶음 — Docs/Design/UiToolkit 33.13절).
 enum class DockTabMode : uint8 {
     Dockable,
     Fixed
@@ -70,6 +74,11 @@ class ROCKS_TOOLELEMENTS_API DockManager final : public Element {
     ROCKS_UI_ELEMENT(DockManager, Element)
 
 public:
+    // tabMode는 만든 뒤 바뀌지 않는다. Fixed 영역으로 다른 영역의 탭을 옮기거나(Dock·탭 끌기) Fixed
+    // 영역에서 탭을 끌어내면 Unsupported다.
+    //
+    // 사용 예:
+    //   auto settings = SharedPtr<DockManager>::TryMake(allocator, allocator, DockTabMode::Fixed);
     explicit DockManager(Allocator& allocator,
                          DockTabMode tabMode = DockTabMode::Dockable) noexcept;
     ~DockManager() noexcept override;
@@ -190,6 +199,9 @@ private:
     void ClearTarget() noexcept;
     void ReleasePreview() noexcept;
     void EndDrag() noexcept;
+    // 닫기 버튼 누름의 닫기다(다음 프레임 — 버튼 콜백 안에서 그 버튼을 지우지 않는다).
+    void RequestCloseTab(StringView id) noexcept;
+    void FlushPendingCloses() noexcept;
 
     Allocator& allocator_;
     const DockTabMode tabMode_;
@@ -213,6 +225,9 @@ private:
     DockWindowHitTest windowHitTest_;
     SharedPtr<DockManager> previewWindow_;
     DockManager* previewOwner_ = nullptr;
+    // 다음 프레임에 닫을 탭과 그 타이머다.
+    Array<String> pendingCloses_;
+    SharedPtr<UiTimer> closeTimer_;
     bool overDesktop_ = false;
     bool showOuterGuides_ = false;
 };

@@ -4,9 +4,12 @@
 
 namespace rocks::ui {
 
-using detail::RemoteTexture;
-using image::RemoteImageHandle;
-using image::RemoteImageState;
+namespace {
+
+// 단조 시계(나노초)를 초로 바꾼다.
+constexpr double NanosecondsPerSecond = 1.0e9;
+
+} // namespace
 
 RemoteImagePresenter::RemoteImagePresenter(Allocator& allocator, image::RemoteImageService& service,
                                            UiRenderer& renderer, RemoteImageUploadLimits limits,
@@ -20,17 +23,22 @@ RemoteImagePresenter::~RemoteImagePresenter() noexcept {
 }
 
 double RemoteImagePresenter::Now() const noexcept {
-    return clock_.IsBound() ? clock_.Execute()
-                            : static_cast<double>(platform::MonotonicNanoseconds()) * 1e-9;
+    return clock_.IsBound()
+               ? clock_.Execute()
+               : static_cast<double>(platform::MonotonicNanoseconds()) / NanosecondsPerSecond;
 }
 
 void RemoteImagePresenter::ResetViews(ErrorCode error) noexcept {
     for (const auto& weak : textures_) {
         if (const auto texture = weak.Lock()) {
             for (const auto& observer : texture->views) {
-                if (const auto view = observer.Lock(); view && view->request_ == texture) {
-                    view->SetPresentation(error == ErrorCode::None ? RemoteImageState::Empty
-                                                                   : RemoteImageState::Failed,
+                // 요청 중이든 표시 중이든 이 presenter의 텍스처를 쥔 뷰는 비운다(텍스처가
+                // presenter를 가리키므로 presenter보다 오래 남지 않게 — RemoteImageView 수명 계약).
+                if (const auto view = observer.Lock();
+                    view && (view->request_ == texture || view->displayed_ == texture)) {
+                    view->SetPresentation(error == ErrorCode::None
+                                              ? image::RemoteImageState::Empty
+                                              : image::RemoteImageState::Failed,
                                           {}, {}, error);
                 }
             }
@@ -41,8 +49,8 @@ void RemoteImagePresenter::ResetViews(ErrorCode error) noexcept {
     pending_.Clear();
 }
 
-Result<SharedPtr<RemoteTexture>>
-RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
+Result<SharedPtr<detail::RemoteTexture>>
+RemoteImagePresenter::FindOrCreate(const image::RemoteImageHandle& source) noexcept {
     for (usize i = 0; i < textures_.Size();) {
         auto texture = textures_[i].Lock();
         if (!texture) {
@@ -51,25 +59,25 @@ RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
         }
 
         if (texture->error == ErrorCode::None && texture->identity.Matches(source)) {
-            return Result<SharedPtr<RemoteTexture>>::Success(Move(texture));
+            return Result<SharedPtr<detail::RemoteTexture>>::Success(Move(texture));
         }
 
         ++i;
     }
 
-    auto made = SharedPtr<RemoteTexture>::TryMake(allocator_, allocator_, *this, renderer_,
-                                                  residentBytes_, source);
+    auto made = SharedPtr<detail::RemoteTexture>::TryMake(allocator_, allocator_, *this, renderer_,
+                                                          residentBytes_, source);
     if (!made) {
         return made;
     }
 
     if (auto saved = made.Value()->url.TryAssign(source.Url()); !saved) {
-        return Result<SharedPtr<RemoteTexture>>::Failure(saved.Error());
+        return Result<SharedPtr<detail::RemoteTexture>>::Failure(saved.Error());
     }
 
-    const WeakPtr<RemoteTexture> weak(made.Value());
+    const WeakPtr<detail::RemoteTexture> weak(made.Value());
     if (auto stored = textures_.TryPushBack(weak); !stored) {
-        return Result<SharedPtr<RemoteTexture>>::Failure(stored.Error());
+        return Result<SharedPtr<detail::RemoteTexture>>::Failure(stored.Error());
     }
 
     // Pump 사이에 같은 뷰를 여러 번 교체해도 이미 해제된 작업이 누적되지 않는다.
@@ -87,7 +95,7 @@ RemoteImagePresenter::FindOrCreate(const RemoteImageHandle& source) noexcept {
     (void)pending_.TryResize(retained);
     if (auto queued = pending_.TryPushBack(weak); !queued) {
         (void)textures_.TryPopBack();
-        return Result<SharedPtr<RemoteTexture>>::Failure(queued.Error());
+        return Result<SharedPtr<detail::RemoteTexture>>::Failure(queued.Error());
     }
 
     return made;
@@ -100,12 +108,12 @@ Result<void> RemoteImagePresenter::SetUrl(const SharedPtr<RemoteImageView>& view
     }
 
     if (url.IsEmpty()) {
-        view->SetPresentation(RemoteImageState::Empty, {}, {});
+        view->SetPresentation(image::RemoteImageState::Empty, {}, {});
         return Result<void>::Success();
     }
 
     auto fail = [&](ErrorCode error) noexcept {
-        view->SetPresentation(RemoteImageState::Failed, {}, {}, error);
+        view->SetPresentation(image::RemoteImageState::Failed, {}, {}, error);
         return Result<void>::Failure(error);
     };
 
@@ -140,13 +148,13 @@ Result<void> RemoteImagePresenter::SetUrl(const SharedPtr<RemoteImageView>& view
     }
 
     if (texture.uploaded) {
-        view->SetPresentation(RemoteImageState::Ready, found.Value(), found.Value());
+        view->SetPresentation(image::RemoteImageState::Ready, found.Value(), found.Value());
     } else {
         const auto& shown = view->displayed_;
         const bool retain =
             shown && &shown->presenter == this && shown->url.View() == texture.url.View();
-        view->SetPresentation(RemoteImageState::Loading, found.Value(),
-                              retain ? shown : SharedPtr<RemoteTexture>{});
+        view->SetPresentation(image::RemoteImageState::Loading, found.Value(),
+                              retain ? shown : SharedPtr<detail::RemoteTexture>{});
     }
 
     return Result<void>::Success();
@@ -165,13 +173,13 @@ Result<bool> RemoteImagePresenter::PollClearCache() const noexcept {
     return service_.PollClearCache();
 }
 
-bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
+bool RemoteImagePresenter::Advance(detail::RemoteTexture& texture, uint32& uploadsLeft,
                                    uint64& bytesLeft) noexcept {
     if (texture.texture.IsNull()) {
         switch (texture.source.State()) {
-        case RemoteImageState::Loading:
+        case image::RemoteImageState::Loading:
             return false;
-        case RemoteImageState::Ready:
+        case image::RemoteImageState::Ready:
             break;
         default:
             texture.error = texture.source.Error();
@@ -198,7 +206,7 @@ bool RemoteImagePresenter::Advance(RemoteTexture& texture, uint32& uploadsLeft,
             // 교체를 기다리는 뷰가 보유한 이전 표시만 해제한다. 다른 뷰의 자원은 유지한다.
             for (const auto& observer : texture.views) {
                 if (const auto view = observer.Lock(); view && view->request_.Get() == &texture) {
-                    view->SetPresentation(RemoteImageState::Loading, view->request_, {});
+                    view->SetPresentation(image::RemoteImageState::Loading, view->request_, {});
                     if (bytes <= limits_.maxResidentBytes - residentBytes_) {
                         break;
                     }
@@ -269,9 +277,9 @@ bool RemoteImagePresenter::Pump() noexcept {
             for (const auto& observer : texture->views) {
                 if (const auto view = observer.Lock(); view && view->request_ == texture) {
                     if (texture->uploaded) {
-                        view->SetPresentation(RemoteImageState::Ready, texture, texture);
+                        view->SetPresentation(image::RemoteImageState::Ready, texture, texture);
                     } else {
-                        view->SetPresentation(RemoteImageState::Failed, texture, {},
+                        view->SetPresentation(image::RemoteImageState::Failed, texture, {},
                                               texture->error);
                     }
                 }

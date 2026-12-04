@@ -11,6 +11,7 @@
 // 표본이다 (ExtraSamples 값과 무관 — premultiply·되돌림 없음). 수치 변환·MinIsWhite 반전·방향
 // 뒤집기는 UE와 같다(64비트 float는 자르지 않는다 — UE와 다르다).
 namespace rocks::image::detail {
+
 namespace {
 
 constexpr uint16 TiffCompressionPixarLog = 32909;
@@ -107,7 +108,7 @@ private:
 };
 
 // 라이브러리 실패다: 할당이 실패했으면 OutOfMemory, 아니면 손상(12.10절 공통 규칙 2).
-Result<void> TiffLibraryFailure(const ExternalAllocationScope& scope,
+Result<void> TiffLibraryFailure(const raster::detail::ExternalAllocationScope& scope,
                                 ImageDecodeResult& out) noexcept {
     return scope.AllocationFailed() ? Resource(out, ErrorCode::OutOfMemory) : Invalid(out, 0);
 }
@@ -427,7 +428,7 @@ void TiffApplyOrientation(uint16 orientation, ImageDecodeResult& out) noexcept {
 // strip·tile을 띠(band — strip 높이 또는 tile 높이의 행 묶음) 단위로 읽어 결과로 옮긴다.
 Result<void> TiffDecodeDirect(Allocator& allocator, TIFF* tiff, const TiffShape& shape,
                               const TiffPalette& palette, const ImageDecodeLimits& limits,
-                              const ExternalAllocationScope& scope,
+                              const raster::detail::ExternalAllocationScope& scope,
                               ImageDecodeResult& out) noexcept {
     const bool separate = shape.planar == PLANARCONFIG_SEPARATE && shape.samples > 1;
     const uint16 planes = separate ? shape.samples : 1;
@@ -547,7 +548,7 @@ Result<void> TiffDecodeDirect(Allocator& allocator, TIFF* tiff, const TiffShape&
 
 Result<void> DecodeTiff(Allocator& allocator, Span<const uint8> file,
                         const ImageDecodeLimits& limits, ImageDecodeResult& out) noexcept {
-    ExternalAllocationScope scope(allocator);
+    raster::detail::ExternalAllocationScope scope(allocator);
     // JPEG TIFF의 libjpeg 할당도 같은 묶음으로 간다(12.11절).
     TiffAllocatorBinding tiffBinding;
     JpegAllocatorBinding jpegBinding;

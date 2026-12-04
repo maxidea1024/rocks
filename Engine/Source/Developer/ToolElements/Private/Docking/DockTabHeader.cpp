@@ -1,11 +1,38 @@
 #include "DockTabHeader.h"
 
+#include <Core/Diagnostics/Log.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogDockTab{"ToolElements.DockTab"};
+// 닫기 버튼이다(Docs/Design/UiToolkit 6.1절 — UE SDockTab 743–757행 CloseButton, 아이콘
+// StarshipCoreStyle 1866–1869행 close-small Icon16x16). 칸은 아이콘 + 여백(UE ContentPadding
+// (0, 1.5, 0, 0)을 세로 가운데로 둔 크기)이다.
+constexpr Vec2 CloseIconSize{16.0f, 16.0f};
+constexpr float CloseSlotWidth = 20.0f;
+constexpr float CloseSlotHeight = 18.0f;
+constexpr StringView CloseTabText = "Close Tab";
+
+void SetCloseAccessibility(Button& button, bool foreground) noexcept {
+    // 앞에 보이는 탭의 닫기만 접근 트리에 둔다(뒤 탭 버튼은 보이지 않아 초점·읽기에서 뺀다).
+    if (auto set = button.SetAccessibility(CloseTabText, {},
+                                           foreground ? AccessibleBehavior::Custom
+                                                      : AccessibleBehavior::Excluded,
+                                           AccessibleBehavior::Excluded, false);
+        !set) {
+        Log::Warning(LogDockTab, "The close tab accessibility could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
+} // namespace
 
 DockTabHeader::DockTabHeader(Allocator& allocator, const DockTabStyle& style) noexcept
     : Element(allocator), allocator_(allocator), style_(style) {
@@ -24,10 +51,7 @@ void DockTabHeader::SetForeground(bool foreground) noexcept {
             }
 
             closeButton_->SetFocusable(foreground_);
-            (void)closeButton_->SetAccessibility("Close tab", {},
-                                                 foreground_ ? AccessibleBehavior::Custom
-                                                             : AccessibleBehavior::Excluded,
-                                                 AccessibleBehavior::Excluded, false);
+            SetCloseAccessibility(*closeButton_, foreground_);
         }
 
         UpdateCloseButtonVisibility();
@@ -45,14 +69,20 @@ bool DockTabHeader::IsHovered() const noexcept {
 
 Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose) noexcept {
     auto icon = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
-    if (!icon || !button) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (!icon) {
+        return Result<void>::Failure(icon.Error());
     }
 
-    icon.Value()->SetDesiredSize({16, 16});
-    auto result = icon.Value()->SetStyleBrush(
-        StyleBrush::SvgForeground(VectorImageKey::FromPath("Common/Close"), {16, 16}));
+    auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    if (!button) {
+        return Result<void>::Failure(button.Error());
+    }
+
+    icon.Value()->SetDesiredSize(CloseIconSize);
+    // 아이콘은 누름을 가로채지 않는다(누름은 버튼이 받는다).
+    icon.Value()->SetVisibility(Visibility::HitTestInvisible);
+    auto result =
+        icon.Value()->SetStyleBrush(StyleBrush::SvgForeground(icons::CloseSmall, CloseIconSize));
     if (result) {
         result = button.Value()->Construct({.content = icon.Value(),
                                             .style = SimpleButtonStyle(),
@@ -63,14 +93,11 @@ Result<void> DockTabHeader::AddCloseButton(Delegate<void()>&& onClose) noexcept 
     }
 
     if (result) {
-        result = button.Value()->SetAccessibility("Close tab", {},
-                                                  foreground_ ? AccessibleBehavior::Custom
-                                                              : AccessibleBehavior::Excluded,
-                                                  AccessibleBehavior::Excluded, false);
+        result = TryAddChild(button.Value());
     }
 
     if (result) {
-        result = TryAddChild(button.Value());
+        SetCloseAccessibility(*button.Value(), foreground_);
     }
 
     if (result) {
@@ -87,8 +114,15 @@ bool DockTabHeader::IsCloseButtonAt(Vec2 windowPoint) const noexcept {
 }
 
 void DockTabHeader::UpdateCloseButtonVisibility() noexcept {
-    if (closeButton_) {
-        (void)closeButton_->SetRenderOpacity(foreground_ || IsHovered() ? 1.0f : 0.0f);
+    if (!closeButton_) {
+        return;
+    }
+
+    // 숨김은 불투명도 0이다(UE는 Hidden — Rocks는 hit를 남겨 첫 이동의 누름을 놓치지
+    // 않는다, 6.1절).
+    if (auto set = closeButton_->SetRenderOpacity(foreground_ || IsHovered() ? 1.0f : 0.0f); !set) {
+        Log::Warning(LogDockTab, "The close tab button visibility could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
     }
 }
 
@@ -117,29 +151,30 @@ Vec2 DockTabHeader::ComputeDesiredSize(float) const noexcept {
     const Vec2 content =
         child && child->GetVisibility() != Visibility::Collapsed ? child->GetDesiredSize() : Vec2{};
     const Vec4 padding = Padding();
-    const float closeWidth = closeButton_ ? 20.0f : 0.0f;
+    const float closeWidth = closeButton_ ? CloseSlotWidth : 0.0f;
     return {content.x + closeWidth + padding.x + padding.z,
-            math::Max(content.y, closeButton_ ? 18.0f : 0.0f) + padding.y + padding.w};
+            math::Max(content.y, closeButton_ ? CloseSlotHeight : 0.0f) + padding.y + padding.w};
 }
 
 Result<void> DockTabHeader::Arrange(const Geometry& geometry) noexcept {
     SetGeometry(geometry);
-    Element* child = ChildAt(0);
-    if (!child || child->GetVisibility() == Visibility::Collapsed) {
-        return Result<void>::Success();
-    }
-
-    // 내용은 여백 안에서 세로 가운데다(UE SDockTab 내용 슬롯 VAlign_Center).
+    // 내용은 여백 안에서 세로 가운데다(UE SDockTab 내용 슬롯 VAlign_Center). 내용이 접혀도 닫기
+    // 버튼은 놓는다(원하는 크기가 닫기 칸을 포함한다).
     const Vec4 padding = Padding();
     const Vec2 inner{math::Max(0.0f, geometry.size.x - padding.x - padding.z),
                      math::Max(0.0f, geometry.size.y - padding.y - padding.w)};
-    const float closeWidth = closeButton_ ? math::Min(20.0f, inner.x) : 0.0f;
-    const float height = math::Min(inner.y, child->GetDesiredSize().y);
-    const float top = padding.y + (inner.y - height) * 0.5f;
-    auto result = child->ArrangeIfNeeded(GetGeometry().MakeChild(
-        {math::Max(0.0f, inner.x - closeWidth), height}, {1, 0, 0, 1, padding.x, top}, {}, {}));
+    const float closeWidth = closeButton_ ? math::Min(CloseSlotWidth, inner.x) : 0.0f;
+    Element* child = ChildAt(0);
+    auto result = Result<void>::Success();
+    if (child && child->GetVisibility() != Visibility::Collapsed) {
+        const float height = math::Min(inner.y, child->GetDesiredSize().y);
+        const float top = padding.y + (inner.y - height) * 0.5f;
+        result = child->ArrangeIfNeeded(GetGeometry().MakeChild(
+            {math::Max(0.0f, inner.x - closeWidth), height}, {1, 0, 0, 1, padding.x, top}, {}, {}));
+    }
+
     if (result && closeButton_) {
-        const float closeHeight = math::Min(inner.y, 18.0f);
+        const float closeHeight = math::Min(inner.y, CloseSlotHeight);
         result = closeButton_->ArrangeIfNeeded(
             GetGeometry().MakeChild({closeWidth, closeHeight},
                                     {1, 0, 0, 1, padding.x + inner.x - closeWidth,

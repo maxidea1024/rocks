@@ -1,8 +1,9 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Editor and cooker image import. PNG and JPEG share the game runtime RasterCodec decoder.
-// Other source formats and the asset diagnostic mapping belong to this developer module.
+// Editor and cooker image import (Docs/Design/AssetSystem sections 12.2 and 12.9-12.11). PNG and JPEG share the game runtime RasterCodec
+// decoder (Docs/Design/Networking/RemoteImage.ko.md); BMP, TGA, PSD, DDS and Radiance HDR (own code), TIFF (libtiff) and OpenEXR
+// (OpenEXRCore) and the asset diagnostic mapping belong to this developer module.
 public sealed class ImageCodec : EngineModuleRules
 {
     protected override string Group => "Developer";

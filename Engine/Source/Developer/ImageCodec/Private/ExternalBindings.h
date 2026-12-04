@@ -11,9 +11,11 @@
 // 건다(JPEG TIFF의 libjpeg 할당). ExternalAllocationScope 안에서 쓴다.
 namespace rocks::image::detail {
 
-inline const RocksTiffAllocator tiffAllocator = {ExternalAllocate, ExternalReallocate,
-                                                 ExternalFree};
-inline const RocksJpegAllocator jpegAllocator = {ExternalAllocate, ExternalFree};
+inline const RocksTiffAllocator tiffAllocator = {raster::detail::ExternalAllocate,
+                                                 raster::detail::ExternalReallocate,
+                                                 raster::detail::ExternalFree};
+inline const RocksJpegAllocator jpegAllocator = {raster::detail::ExternalAllocate,
+                                                 raster::detail::ExternalFree};
 
 // libtiff 할당 묶음이다(TIFFClose까지 덮어야 새 할당이 된다).
 class TiffAllocatorBinding {

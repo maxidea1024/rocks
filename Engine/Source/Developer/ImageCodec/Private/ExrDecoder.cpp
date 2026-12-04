@@ -11,6 +11,7 @@
 // 판정·subsampling은 디코딩 전에 머리로 판정한다. 라이브러리 실패는 할당 실패 표지로 OutOfMemory와
 // 손상을 가른다.
 namespace rocks::image::detail {
+
 namespace {
 
 constexpr uint32 ExrSlots = 4;
@@ -82,7 +83,7 @@ private:
     exr_const_context_t context_;
 };
 
-Result<void> ExrLibraryFailure(const ExternalAllocationScope& scope,
+Result<void> ExrLibraryFailure(const raster::detail::ExternalAllocationScope& scope,
                                ImageDecodeResult& out) noexcept {
     return scope.AllocationFailed() ? Resource(out, ErrorCode::OutOfMemory) : Invalid(out, 0);
 }
@@ -185,7 +186,8 @@ Result<void> ExrCheckCompression(exr_compression_t compression, const exr_attr_c
 // 원점이다.
 Result<void> ExrDecodeChunk(exr_context_t context, const exr_chunk_info_t& chunk, uint32 originX,
                             uint32 originY, const int32* slotOfChannel, bool half,
-                            ExrDecoding& decoding, const ExternalAllocationScope& scope,
+                            ExrDecoding& decoding,
+                            const raster::detail::ExternalAllocationScope& scope,
                             ImageDecodeResult& out) noexcept {
     exr_result_t result = decoding.initialized
                               ? exr_decoding_update(context, 0, &chunk, &decoding.pipeline)
@@ -231,12 +233,12 @@ Result<void> ExrDecodeChunk(exr_context_t context, const exr_chunk_info_t& chunk
 
 Result<void> DecodeExr(Allocator& allocator, Span<const uint8> file,
                        const ImageDecodeLimits& limits, ImageDecodeResult& out) noexcept {
-    ExternalAllocationScope scope(allocator);
+    raster::detail::ExternalAllocationScope scope(allocator);
     ExrMemory memory{file};
     exr_context_initializer_t initializer = EXR_DEFAULT_CONTEXT_INITIALIZER;
     initializer.error_handler_fn = ExrMessage;
-    initializer.alloc_fn = ExternalAllocate;
-    initializer.free_fn = ExternalFree;
+    initializer.alloc_fn = raster::detail::ExternalAllocate;
+    initializer.free_fn = raster::detail::ExternalFree;
     initializer.user_data = &memory;
     initializer.read_fn = ExrRead;
     initializer.size_fn = ExrSize;

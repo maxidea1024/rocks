@@ -1,10 +1,13 @@
 #include <ToolElements/Docking/DockManager.h>
+#include <Core/Diagnostics/Log.h>
 
 #include "DockTabHeader.h"
 
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogDockArea{"ToolElements.DockArea"};
 
 // 도킹 안내 타일: 패널 안 다섯 칸의 간격 상한·나눔, 바깥 칸 반 크기 상한·나눔, 가장자리 판정
 // 폭 상한·비율이다.
@@ -623,7 +626,11 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
                     return {.handled = static_cast<bool>(CloseTab(tabs_[i].id.View()))};
                 }
 
-                (void)ActivateTab(tabs_[i].id.View());
+                if (auto activated = ActivateTab(tabs_[i].id.View()); !activated) {
+                    Log::Warning(LogDockArea, "Tab '{Tab}' could not be activated: {Error}",
+                                 tabs_[i].id.View(), ErrorCodeName(activated.Error()));
+                }
+
                 if (tabMode_ == DockTabMode::Fixed) {
                     return {.handled = true};
                 }

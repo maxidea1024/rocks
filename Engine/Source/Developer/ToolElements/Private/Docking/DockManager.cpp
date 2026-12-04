@@ -1,7 +1,20 @@
 #include <ToolElements/Docking/DockManager.h>
+#include <Core/Diagnostics/Log.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/SizeBox.h>
 
 #include "DockTabHeader.h"
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogDockManager{"ToolElements.DockManager"};
+
+} // namespace
+
+} // namespace rocks::ui
 
 namespace rocks::ui {
 
@@ -14,7 +27,7 @@ DockManager::Tab::Tab(Allocator& allocator) noexcept
 
 DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
     : Element(allocator), allocator_(allocator), tabMode_(tabMode), tabs_(allocator),
-      nodes_(allocator), visible_(allocator) {
+      nodes_(allocator), visible_(allocator), pendingCloses_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -142,7 +155,8 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
 
             for (const Tab& candidate : owner->tabs_) {
                 if (candidate.header.Get() == raw) {
-                    (void)owner->CloseTab(candidate.id.View());
+                    // 버튼 콜백 안에서 그 버튼을 지우지 않게 다음 프레임에 닫는다(6.1절).
+                    owner->RequestCloseTab(candidate.id.View());
                     return;
                 }
             }
@@ -417,6 +431,55 @@ void DockManager::DetachTab(usize index) noexcept {
     }
 
     tabs_[index].stack = {};
+}
+
+void DockManager::RequestCloseTab(StringView id) noexcept {
+    String name(allocator_);
+    if (!name.TryAssign(id) || !pendingCloses_.TryPushBack(Move(name))) {
+        Log::Warning(LogDockManager, "The close request for tab '{Tab}' could not be stored", id);
+        return;
+    }
+
+    if (closeTimer_) {
+        return;
+    }
+
+    Application* app = Application::Find(*this);
+    SharedPtr<Element> self = !app       ? SharedPtr<Element>{}
+                              : Parent() ? Parent()->FindChild(this)
+                                         : app->GetRoot();
+    if (!app || self.Get() != this) {
+        // 트리에 붙지 않은 영역의 버튼은 눌릴 수 없다 — 계약 위반으로 알리고 닫지 않는다.
+        Log::Error(LogDockManager, "A tab close was requested on a dock area outside a window");
+        pendingCloses_.Clear();
+        return;
+    }
+
+    auto timer =
+        app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda([this](double) noexcept {
+                                 closeTimer_.Reset();
+                                 FlushPendingCloses();
+                             }));
+    if (!timer) {
+        Log::Warning(LogDockManager, "The tab close could not be scheduled: {Error}",
+                     ErrorCodeName(timer.Error()));
+        pendingCloses_.Clear();
+        return;
+    }
+
+    closeTimer_ = Move(timer.Value());
+}
+
+void DockManager::FlushPendingCloses() noexcept {
+    // 닫기가 다른 요청을 더할 수 있어 목록을 옮겨 둔다.
+    Array<String> closing = Move(pendingCloses_);
+    pendingCloses_ = Array<String>(allocator_);
+    for (const String& id : closing) {
+        if (auto closed = CloseTab(id.View()); !closed && closed.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogDockManager, "Tab '{Tab}' could not be closed: {Error}", id.View(),
+                         ErrorCodeName(closed.Error()));
+        }
+    }
 }
 
 Result<void> DockManager::CloseTab(StringView id) noexcept {
