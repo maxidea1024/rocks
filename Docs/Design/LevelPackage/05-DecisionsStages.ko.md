@@ -60,6 +60,7 @@
 - LP5: 쿠킹 레벨 로드 → 편입(단독·인스턴스 둘), Hard 대상이 편입 전에 상주, sidecar 본문 미상주, 서버 프로필 레벨 로드, 취소 세 창(에셋 대기·본문 읽기·worker 검증), World 파괴·종료 때 남은 티켓 `ShuttingDown`, 손상 본문 `CorruptPackage`와 World 불변, 지문 다름 `UnsupportedVersion`, LD5 cooked 재검사, `UnloadLevel` 뒤 Level 회수 다음 lease 해제·Entity 색인 비움, 목록 밖 Soft 값 수 Warning.
   - 진행(2026-12-04, LevelLoaderTests): 단독·인스턴스 편입과 같은 Entity ID `AlreadyExists`, Hard 대상 선상주, sidecar Zstd·패키지 안(서버 프로필) 본문, worker 검증과 검증 task 취소 `Cancelled`, 본문 읽기 창 취소, World 종료 `ShuttingDown`, 손상 sidecar `CorruptData`와 World 불변, 인자 오류. 에셋 대기·검증 창 취소. 목록 밖 Soft 값 Warning(Stats outsideSoftReferences). 지문 다름 `Unsupported`(진단 UnsupportedVersion — 로더 경로). `UnloadLevel` 뒤 Level 회수 다음 lease 해제(keepAlive — 레벨 패키지와 Hard 대상이 내려감), 쿠킹 Strip 뒤 EditorOnly 객체 없음. 남은 것: LD5 cooked 재검사(LP3w 나머지 뒤).
 - LP6: 다른 Level 값마다 행, 대상이 상주하지 않으면 이전 행 이어 씀, 둘 다 없으면 경고, 표가 Soft 의존·`cookSoftReferences` 따름, 낡은 행이어도 Resolve 같음, 행 대상 타입 틀림 `TypeMismatch`.
+  - 진행(2026-12-04, LevelEditingTests — LP3d SaveLevel이 채운다): 다른 Level 값마다 행(대상 Level의 패키지), 대상이 상주하지 않으면 이전 행 이어 씀, 둘 다 없으면 경고(`unresolvedEntityLevels`), 행의 레벨이 Soft 의존(Hard 아님), 행 대상 타입 틀림 저장 `TypeMismatch`(related = 그 대상). "낡은 행이어도 Resolve 같음"은 구조로 성립한다(`World::Resolve`가 표를 보지 않는다 — 4.4절).
 - LP7: 4.2절 시험.
 - LP8: Sparks LevelScript가 든 레벨 저장 → 쿠킹 → 로드.
 - LP9: 모르는 타입 Actor를 경고와 함께 빼고 연다(그 하위 Component·참조 정리).

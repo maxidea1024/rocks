@@ -302,6 +302,28 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         }
     }
 
+    // 행 검증(4.4절): 대상 레벨의 대표 타입이 LevelAsset이어야 한다(색인 판정 — 아직 색인에 없는 새
+    // 레벨은 다음 저장에서 본다).
+    for (const LevelEntityLevel& row : entities) {
+        auto indexed = set.Index()->FindById(row.level.asset);
+        if (!indexed) {
+            if (indexed.Error() != ErrorCode::NotFound) {
+                return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, indexed.Error(),
+                                          asset);
+            }
+
+            continue;
+        }
+
+        if (indexed.Value()->type != GeneratedType<LevelAsset>::Id()) {
+            Log::Error(LogLevelEditing,
+                       "Level {Level} maps entity {Entity} to asset {Target} that is not a level",
+                       asset.value, row.entity, row.level.asset.value);
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::TypeMismatch,
+                                      ErrorCode::TypeMismatch, asset, row.level.asset);
+        }
+    }
+
     // 6. LevelAsset에 쓰고 7. 저장한다.
     result.objects = encoded.description.objectCount;
     result.actors = encoded.actorCount;
