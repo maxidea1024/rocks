@@ -92,7 +92,7 @@ struct EnumEditorMeta {
 - `DisplayName`·`Help`·`Category`·타입 범주 목록·`ElementTitle`은 NUL·제어 문자 없는 유효 UTF-8이다(`Help`만 줄바꿈 `\n`을 받는다 — 첫 줄이 짧은 설명이다, 7.3 (b)).
 - 한도: `MaxDisplayNameBytes` 128, `MaxHelpBytes` 1024, 범주는 7.3 (d)(`MaxCategoryDepth` 8·`MaxCategorySegmentBytes` 64·`MaxCategoryBytes` 256), `MaxElementTitleBytes` 256.
 - 기존 필드 `DisplayName`·`Category`가 받던 중간 NUL·무제한 길이는 이 규칙으로 좁힌다(하위 호환 없음 — 7.3 공통 규칙). 이스케이프 fixture(`ReflectionTestFixtures/ReflectionFixture.h` 69·88·91행)는 따옴표·역슬래시·비ASCII로 바꾸고 제어 문자는 음성 시험으로 옮긴다. 그 fixture의 노출 없는 `Category`는 `Edit`을 더하거나 뺀다(RMC3401).
-- **언어:** 엔진 저장소(Core·Engine·엔진 플러그인)의 표시 문자열은 영어다(7.3 공통 규칙). 정책 검사(`Rocks.ToolTests policy`)가 ASCII 밖 문자를 막는다. 시험 모듈·시험 fixture 모듈은 제외한다.
+- **언어:** 엔진 저장소(Core·Engine·엔진 플러그인)의 표시 문자열은 영어다(7.3 공통 규칙). 기존 정책 검사 `EnglishArtifacts`(`Programs/Rocks.Tooling.Checks/PolicyChecks.EnglishArtifacts.cs` — 주석 밖 한글 금지)가 지정자 문자열까지 막는다. 시험 모듈·시험 fixture 모듈은 제외한다.
 
 ### 1.3 현지화 키
 
