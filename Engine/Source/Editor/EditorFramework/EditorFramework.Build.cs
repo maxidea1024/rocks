@@ -19,5 +19,5 @@ public sealed class EditorFramework : EngineModuleRules
     protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore"];
 
     protected override string[] PrivateDependencies =>
-        ["ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader"];
+        ["ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase"];
 }

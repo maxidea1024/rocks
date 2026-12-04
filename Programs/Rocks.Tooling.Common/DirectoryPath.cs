@@ -28,14 +28,55 @@ public static class DirectoryPath
     /// 쓴다(no-op 빌드에서 5초 남짓이었다, Docs/Design/BuildReuse 9.2절). 예: <c>Full(@"C:\a\b.h")</c>는 같은 문자열,
     /// <c>Full(@"C:\a\..\b.h")</c>는 <c>C:\b.h</c>. path가 비었거나 잘못된 경로면 GetFullPath의 예외다.
     /// </summary>
-    public static string Full(string path) => IsNormalizedFull(path) ? path : Path.GetFullPath(path);
+    public static string Full(string path)
+    {
+        if (IsNormalizedFull(path))
+        {
+            return path;
+        }
+
+        // Windows의 GetFullPath는 /를 \로 바꾼다. 바꾼 철자가 정규화된 전체 경로면 그것이 GetFullPath의 값이다(규칙 경로는 /를 쓴다).
+        if (OperatingSystem.IsWindows() && path.Contains('/'))
+        {
+            string separated = path.Replace('/', '\\');
+            if (IsNormalizedFull(separated))
+            {
+                return separated;
+            }
+        }
+
+        return Path.GetFullPath(path);
+    }
 
     /// <summary>
     /// <see cref="Path.GetFullPath(string, string)"/>와 같은 값이다: path가 완전한 경로면 <see cref="Full(string)"/>, 아니면 basePath(전체
     /// 경로) 기준이다. 예: <c>Full("Core", @"C:\work\rocks")</c>는 <c>C:\work\rocks\Core</c>.
     /// </summary>
-    public static string Full(string path, string basePath) =>
-        Path.IsPathFullyQualified(path) ? Full(path) : Path.GetFullPath(path, basePath);
+    public static string Full(string path, string basePath)
+    {
+        if (Path.IsPathFullyQualified(path))
+        {
+            return Full(path);
+        }
+
+        // 뿌리가 없는 상대 경로(드라이브·구분자로 시작하지 않음)는 GetFullPath(Combine(basePath, path))와 같다. 이어 붙인 철자가 빠른 길에
+        // 들면 OS를 부르지 않는다.
+        if (!Path.IsPathRooted(path) && Path.IsPathFullyQualified(basePath))
+        {
+            string joined = Path.Join(basePath, path);
+            if (IsNormalizedFull(joined))
+            {
+                return joined;
+            }
+
+            if (OperatingSystem.IsWindows() && joined.Contains('/') && joined.Replace('/', '\\') is var separated && IsNormalizedFull(separated))
+            {
+                return separated;
+            }
+        }
+
+        return Path.GetFullPath(path, basePath);
+    }
 
     // GetFullPath가 바꾸지 않을 전체 경로인가다. 확신할 수 없는 꼴은 거짓이다(GetFullPath로 간다).
     private static bool IsNormalizedFull(string path)

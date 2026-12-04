@@ -507,4 +507,46 @@ TEST(SparksVmContainer_HostResultBuffers) {
     }
 }
 
+// host의 엔진 struct 버퍼(ScriptRuntime 12절 EI2f5a): 구역 배치·읽기, 자식 소유 이전, 자식 바꾸기.
+TEST(SparksVmContainer_HostStructBuffers) {
+    SystemAllocator backing;
+    {
+        VmExecution execution(backing);
+        auto name = execution.NewString("inner");
+        REQUIRE(name);
+        const uint64 scalars[] = {1, 2, 3};
+        const uint64 refs[] = {77};
+        VmBuffer* const children[] = {name.Value(), nullptr};
+        auto made = execution.NewStruct(scalars, refs, children);
+        REQUIRE(made);
+        VmBuffer* value = made.Value();
+        CHECK(value->kind == VmBufferKind::Struct);
+        CHECK(value->count == 6);
+        CHECK(VmStructScalars(value).Size() == 3);
+        CHECK(VmStructScalars(value)[2] == 3);
+        CHECK(VmStructRefs(value).Size() == 1);
+        CHECK(VmStructRefs(value)[0] == 77);
+        CHECK(VmStructChildCount(value) == 2);
+        CHECK(VmStringOf(VmStructChildAt(value, 0)) == StringView("inner"));
+        CHECK(VmStructChildAt(value, 1) == nullptr);
+
+        // 자식 두기는 참조를 넘겨받고 옛 자식을 놓는다. 구역 밖·공유된 버퍼는 거부하고 자식을
+        // 놓는다.
+        auto other = execution.NewString("other");
+        REQUIRE(other);
+        CHECK(execution.SetStructChild(value, 0, other.Value()));
+        CHECK(VmStringOf(VmStructChildAt(value, 0)) == StringView("other"));
+        auto spare = execution.NewString("spare");
+        REQUIRE(spare);
+        CHECK(!execution.SetStructChild(value, 2, spare.Value()));
+        execution.Retain(value);
+        auto shared = execution.NewString("shared");
+        REQUIRE(shared);
+        CHECK(!execution.SetStructChild(value, 1, shared.Value()));
+        execution.Release(value);
+        execution.Release(value);
+        CHECK(execution.LiveBuffers() == 0);
+    }
+}
+
 } // namespace sparks_vm_container_tests_file

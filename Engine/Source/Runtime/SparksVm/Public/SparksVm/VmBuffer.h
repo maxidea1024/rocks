@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 
 // VM의 값 버퍼다(Docs/Design/SparksVm.ko.md 2.2절, LC5b). 문자열·컨테이너·struct·Buf Result처럼
@@ -60,6 +61,32 @@ struct VmBuffer {
 };
 
 static_assert(sizeof(VmBuffer) <= VmBufferHeaderBytes, "VmBuffer header grew past its budget size");
+
+// struct 버퍼(kind Struct)의 구역이다(LC5b3 — slot은 Scalar·Ref·Buf 구역 순, count = 전체 slot,
+// indexCapacity = Scalar slot 수, capacity = Buf slot 수). Buf 구역의 자식은 VmStructChildAt으로
+// 빌려 읽는다(null 가능). 버퍼가 살아 있는 동안 유효하다(ScriptRuntime 12절 EI2f5a — host의 엔진
+// struct 변환). 전제: buffer는 null이 아니고 kind가 Struct이며 VmStructChildAt의 index는
+// VmStructChildCount 아래다 — 호출자(host의 모양 대조)가 먼저 확인한다(검사하지 않는다).
+inline Span<const uint64> VmStructScalars(const VmBuffer* buffer) noexcept {
+    return Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()),
+                              buffer->indexCapacity);
+}
+
+inline Span<const uint64> VmStructRefs(const VmBuffer* buffer) noexcept {
+    return Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()) +
+                                  buffer->indexCapacity,
+                              buffer->count - buffer->capacity - buffer->indexCapacity);
+}
+
+inline uint32 VmStructChildCount(const VmBuffer* buffer) noexcept {
+    return buffer->capacity;
+}
+
+inline const VmBuffer* VmStructChildAt(const VmBuffer* buffer, uint32 index) noexcept {
+    const uint64 bits =
+        reinterpret_cast<const uint64*>(buffer->Bytes())[buffer->count - buffer->capacity + index];
+    return reinterpret_cast<const VmBuffer*>(static_cast<usize>(bits));
+}
 
 // 문자열 버퍼의 내용이다(null이면 빈 view). 버퍼가 살아 있는 동안 유효하다.
 inline StringView VmStringOf(const VmBuffer* buffer) noexcept {

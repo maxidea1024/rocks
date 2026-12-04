@@ -190,6 +190,10 @@ inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, Str
                 } else {
                     auto lease = types.Acquire(type);
                     if (!lease) {
+                        lease = types.AcquireValueType(type, TypeKind::Struct);
+                    }
+
+                    if (!lease) {
                         return false;
                     }
 
