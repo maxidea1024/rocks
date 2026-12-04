@@ -335,6 +335,65 @@ Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
     return Result<VmBuffer*>::Success(result);
 }
 
+Result<VmBuffer*> VmExecution::NewStruct(Span<const uint64> scalars, Span<const uint64> refs,
+                                         Span<VmBuffer* const> children) noexcept {
+    // 넘겨받은 자식 참조는 실패해도 놓는다(소유 이전은 무조건 — NewResult와 같다).
+    const auto fail = [&](ErrorCode error) noexcept {
+        for (VmBuffer* child : children) {
+            Release(child);
+        }
+
+        return Result<VmBuffer*>::Failure(error);
+    };
+    const uint64 slots = uint64(scalars.Size()) + refs.Size() + children.Size();
+    const Allocation allocation = Allocate(VmBufferKind::Struct, slots, sizeof(uint64), 0);
+    if (allocation.error != ErrorCode::None) {
+        return fail(allocation.error);
+    }
+
+    if (allocation.fault != VmFaultKind::None) {
+        return fail(ErrorCode::CapacityExceeded);
+    }
+
+    // struct 버퍼: count = 전체 slot, capacity = Buf slot 수, indexCapacity = Scalar slot 수(NEWS와
+    // 같다).
+    VmBuffer* value = allocation.buffer;
+    value->count = static_cast<uint32>(slots);
+    value->capacity = static_cast<uint32>(children.Size());
+    value->indexCapacity = static_cast<uint32>(scalars.Size());
+    uint64* target = reinterpret_cast<uint64*>(value->Bytes());
+    usize at = 0;
+    for (const uint64 slot : scalars) {
+        target[at++] = slot;
+    }
+
+    for (const uint64 slot : refs) {
+        target[at++] = slot;
+    }
+
+    for (VmBuffer* child : children) {
+        target[at++] = static_cast<uint64>(reinterpret_cast<usize>(child));
+    }
+
+    return Result<VmBuffer*>::Success(value);
+}
+
+bool VmExecution::SetStructChild(VmBuffer* target, uint32 index, VmBuffer* child) noexcept {
+    // 자기 자신을 자식으로 두면 순환이라 해제가 끝나지 않는다.
+    if (target == nullptr || target->kind != VmBufferKind::Struct || index >= target->capacity ||
+        target->references > 1 || child == target) {
+        Release(child);
+        return false;
+    }
+
+    uint64& slot =
+        reinterpret_cast<uint64*>(target->Bytes())[target->count - target->capacity + index];
+    VmBuffer* previous = reinterpret_cast<VmBuffer*>(static_cast<usize>(slot));
+    slot = static_cast<uint64>(reinterpret_cast<usize>(child));
+    Release(previous);
+    return true;
+}
+
 VmExecution::Allocation VmExecution::Allocate(VmBufferKind kind, uint64 elements,
                                               uint64 elementBytes, uint64 budget) noexcept {
     // 단일 버퍼 상한(원소 수·byte)을 먼저 본다(SparksVm 2.2절).
