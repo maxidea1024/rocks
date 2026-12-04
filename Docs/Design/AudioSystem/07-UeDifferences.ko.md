@@ -171,6 +171,7 @@
 | SoundGraph Super Oscillator·Additive Synth | entropy seed 없음, detune 뒤 Nyquist 없음, 빈 Pan Amounts는 1.0·1.0(+3 dB), 위상 칸 공유, 부분음 상한 없음 | 인스턴스 seed, 자름, 빈 pan = 0, 부분음마다 위상, 상한 256(3.57.38절) | UE 결함·실시간 제약 |
 | SoundGraph 필터 | SVF·Ladder는 FastTan 근사, Dynamic Filter는 기본 주파수에서 G를 계산하지 않아 통과·High Shelf G/√A0(혹), Band Splitter는 보정 꺼도 band 0 allpass·보정 AllPass biquad Q 불일치(띠 합 −3 dB)·Six·Eight Pole 같은 단 Q(띠 합 +2.6 dB), Dynamic Filter·Band Splitter 사이드체인·띠 수는 연결 여부·등록 변형, Dynamic Filter 출력 핀 Audio | 정확한 tan, 고침·Cytomic G·√A0, 고침·LP + HP 병렬 보정·LR 단 Q, 문서 변형, Out(핀 키 유일)(3.57.39절) | UE 결함·구조 차이 |
 | SoundGraph 지연·변조 | Stereo Delay 최대 넘는 지연의 묵은 ease, Flanger 블록 계단 지연·5 s 지연선·Reset에 남는 LFO 위상, Bitcrusher·WaveShaper 입출력 핀 이름, Grain Delay trigger frame 두 번·반음 두 번·블록당 무작위·묵은 위상·핀과 DSP 범위 차이·지연 0 탭이 가장 오래된 칸 | 자르고 바로, 블록 안 선형·40 ms·처음부터, Out, 모두 고침(3.57.40절) | UE 결함·구조 차이 |
+| SoundGraph dynamics | Compressor Analog Mode 핀 무시·dry 지연 자름(1 frame 어긋남)·Bypass 지연 없는 복사·Bypass Gain Envelope 0·출력 핀 Audio, Reset이 엔벌로프·lookahead를 남김, Limiter Input Gain 100 dB까지 | 넘김·처리기 frame 그대로·dry 지연 거침·1·Out, 지움(노드 자원 Reset), Rocks 처리기 범위 ±96 dB(3.57.41절) | UE 결함·처리기 범위 |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |

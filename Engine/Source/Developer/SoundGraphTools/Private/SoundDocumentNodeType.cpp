@@ -972,6 +972,10 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     RuntimeType("Sound.Bitcrusher", "Sound.Bitcrusher", NoSettings, "Bitcrusher", CategoryFilters),
     RuntimeType("Sound.RingMod", "Sound.RingMod", NoSettings, "Ring Modulator", CategoryFilters),
     RuntimeType("Sound.WaveShaper", "Sound.WaveShaper", NoSettings, "WaveShaper", CategoryFilters),
+    // f6c2 Grain Delay(3.57.40절)
+    WithProperties(RuntimeType("Sound.GrainDelay", "Sound.GrainDelay", NoSettings, "Grain Delay",
+                               CategoryDelays),
+                   SoundDocumentProperties::GrainDelay),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

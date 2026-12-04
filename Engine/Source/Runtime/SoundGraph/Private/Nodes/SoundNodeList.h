@@ -98,5 +98,7 @@ extern const SoundNodeType FlangerNode;
 extern const SoundNodeType BitcrusherNode;
 extern const SoundNodeType RingModNode;
 extern const SoundNodeType WaveShaperNode;
+// f6c2 Grain Delay(3.57.40절).
+extern const SoundNodeType GrainDelayNode;
 
 } // namespace rocks::soundgraph::nodes
