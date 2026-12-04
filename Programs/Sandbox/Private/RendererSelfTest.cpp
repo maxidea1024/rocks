@@ -956,7 +956,7 @@ uint32 RunRendererChecks(const char* name, graphics::Device& device,
         renderer.SetMaterialContext(&selfTestMaterial.context);
         const render::RenderMaterialAdd materialAdd = selfTestMaterial.Add();
         render::RendererGpu gpu(allocator, renderer);
-        Check(gpu.Open(*set, shaders::Host().SharedConstantSlots()).IsOk(),
+        Check(gpu.Open(*set, nullptr, shaders::Host().SharedConstantSlots()).IsOk(),
               "the scene pass shaders and maps are found in the engine shader set");
         auto cube = MakeMesh(device, handles, render::BuiltinMesh::Cube);
         auto plane = MakeMesh(device, handles, render::BuiltinMesh::Plane);

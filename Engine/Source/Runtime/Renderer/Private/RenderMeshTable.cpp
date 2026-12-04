@@ -152,6 +152,7 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     mesh.indices = desc.indices;
     mesh.bounds = desc.bounds;
     mesh.texCoordCount = desc.texCoordCount;
+    mesh.vertexCount = desc.vertexCount;
     generations_[index] = id.slot.generation;
     alive_[index] = true;
     users_[index] = 0;

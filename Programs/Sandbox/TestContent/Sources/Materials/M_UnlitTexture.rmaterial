@@ -1,0 +1,73 @@
+// Renderer RS0b3 self-test material: emissive = T_MaterialChecker (uncompressed sRGB, one mip, nearest) sampled with UV 0 and its own sampler.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0b3c-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0b3c-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0b3c-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b3c-0002-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b3c-0002-000000000003",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0b3c-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b3c-0002-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b3c-0002-000000000003",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-0b3c-0002-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

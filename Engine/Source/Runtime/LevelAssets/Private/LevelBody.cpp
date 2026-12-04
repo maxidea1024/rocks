@@ -1,7 +1,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelBody.h>
+#include <Core/Algorithms.h>
 #include <ObjectSerialization/ClassDefaults.h>
+#include <World/Actor.generated.h>
+#include <World/Level.generated.h>
+#include <World/SoftEntityId.generated.h>
 
 // 레벨 본문 표 만들기·해석이다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.5절,
 // 03-SaveLoad.ko.md 3.1절).
@@ -91,7 +95,190 @@ ErrorCode BodyError(ErrorCode error) noexcept {
     return error == ErrorCode::InvalidArgument ? ErrorCode::CorruptData : error;
 }
 
+// 본문 인코딩의 graph hook이다: Soft 값 쓰임을 모으고 SoftEntityId 값의 entity를 모은다(저장은
+// 값을 바꾸지 않는다).
+class EncodeHooks final : public FieldCodecHooks {
+public:
+    explicit EncodeHooks(Allocator& allocator) noexcept
+        : allocator_(allocator), uses_(allocator), entities_(allocator) {
+    }
+
+    Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
+        LevelBodySoftUse use(allocator_);
+        if (auto assigned = use.value.TryAssign(info.asset, info.objectPath); !assigned) {
+            return assigned;
+        }
+
+        const bool editorOnly = HasFlag(info.effectiveFlags, FieldFlags::EditorOnly);
+        const bool lazy = HasFlag(info.effectiveFlags, FieldFlags::LazyLoad);
+        use.editorOnly = editorOnly;
+        use.lazy = !editorOnly && lazy;
+        use.plain = !editorOnly && !lazy;
+        use.required = HasFlag(info.effectiveFlags, FieldFlags::Required);
+        return uses_.TryPushBack(Move(use));
+    }
+
+    Result<const void*> SubstituteStruct(const FieldCodecFrame&, TypeId type, const void*,
+                                         const void* in) noexcept override {
+        if (type == GeneratedType<SoftEntityId>::Id()) {
+            const Guid entity = static_cast<const SoftEntityId*>(in)->entity;
+            if (!(entity == Guid{})) {
+                if (auto pushed = entities_.TryPushBack(entity); !pushed) {
+                    return Result<const void*>::Failure(pushed.Error());
+                }
+            }
+        }
+
+        return Result<const void*>::Success(in);
+    }
+
+    Array<LevelBodySoftUse>& Uses() noexcept {
+        return uses_;
+    }
+
+    Array<Guid>& Entities() noexcept {
+        return entities_;
+    }
+
+private:
+    Allocator& allocator_;
+    Array<LevelBodySoftUse> uses_;
+    Array<Guid> entities_;
+};
+
+bool SoftUseLess(const LevelBodySoftUse& left, const LevelBodySoftUse& right) noexcept {
+    if (!(left.value.asset == right.value.asset)) {
+        return BodyGuidLess(left.value.asset.value, right.value.asset.value);
+    }
+
+    return StringView::CompareBytes(left.value.objectPath.View(), right.value.objectPath.View()) <
+           0;
+}
+
 } // namespace
+
+Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                             const ObjectAccessContext& access, ObjectHandle level,
+                             LevelSaveConfig config, LevelBodyEncodeResult& out) noexcept {
+    out.bytes.Clear();
+    out.softUses.Clear();
+    out.crossLevelEntities.Clear();
+    out.actorCount = 0;
+    const bool cooked = config == LevelSaveConfig::Cooked;
+
+    // 이 본문 Actor의 entityGuid(같은 Level 값 — WE-D19)와 Actor 수.
+    Array<Guid> own(allocator);
+    {
+        auto borrowed = objects.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const Span<const ObjectHandle> actors = value.Value()->Actors();
+        if (auto reserved = own.TryReserve(actors.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const ObjectHandle actor : actors) {
+            if (actor.IsNull()) {
+                continue;
+            }
+
+            auto owner = objects.Resolve<Actor>(access, actor);
+            if (!owner) {
+                return Result<void>::Failure(owner.Error());
+            }
+
+            auto pointer = owner.Value().Get();
+            if (!pointer) {
+                return Result<void>::Failure(pointer.Error());
+            }
+
+            (void)own.TryPushBack(pointer.Value()->GetEntityGuid());
+            ++out.actorCount;
+        }
+    }
+
+    EncodeHooks hooks(allocator);
+    ObjectGraphSaveOptions options;
+    options.limits = MakeLevelGraphLimits();
+    options.hooks = &hooks;
+    options.externals = GraphExternalPolicy::Include;
+    options.writeNodeTable = true;
+    options.baseline = cooked ? GraphBaseline::Cooked : GraphBaseline::Editor;
+    options.policy.rejectMissingRequired = true;
+    if (cooked) {
+        options.policy.excludedFlags = static_cast<uint32>(FieldFlags::EditorOnly);
+        options.unsaveableTypeFlags |= static_cast<uint32>(TypeFlags::EditorOnly);
+    }
+
+    auto saved = SaveObjectGraph(allocator, objects, access, level, options);
+    if (!saved) {
+        return Result<void>::Failure(saved.Error());
+    }
+
+    out.bytes = Move(saved.Value());
+    if (auto described = DescribeLevelBody(allocator, objects, types, access, out.bytes.View(),
+                                           cooked ? ClassDefaultsConfiguration::Cooked
+                                                  : ClassDefaultsConfiguration::Editor,
+                                           out.description);
+        !described) {
+        return described;
+    }
+
+    // Soft 쓰임을 (asset, 경로)로 합친다.
+    Array<LevelBodySoftUse>& uses = hooks.Uses();
+    algo::Sort(uses.View(), &SoftUseLess);
+    for (LevelBodySoftUse& use : uses) {
+        if (!out.softUses.IsEmpty() && out.softUses[out.softUses.Size() - 1].value == use.value) {
+            LevelBodySoftUse& merged = out.softUses[out.softUses.Size() - 1];
+            merged.plain = merged.plain || use.plain;
+            merged.lazy = merged.lazy || use.lazy;
+            merged.editorOnly = merged.editorOnly || use.editorOnly;
+            merged.required = merged.required || use.required;
+            continue;
+        }
+
+        if (auto pushed = out.softUses.TryPushBack(Move(use)); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 다른 Level 값의 entity(이 본문 Actor의 원래 값이 아닌 것).
+    algo::Sort(own.View(), &BodyGuidLess);
+    Array<Guid>& entities = hooks.Entities();
+    algo::Sort(entities.View(), &BodyGuidLess);
+    for (const Guid& entity : entities) {
+        usize low = 0;
+        usize high = own.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            if (BodyGuidLess(own[middle], entity)) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        const bool sameLevel = low < own.Size() && own[low] == entity;
+        const bool repeated = !out.crossLevelEntities.IsEmpty() &&
+                              out.crossLevelEntities[out.crossLevelEntities.Size() - 1] == entity;
+        if (sameLevel || repeated) {
+            continue;
+        }
+
+        if (auto pushed = out.crossLevelEntities.TryPushBack(entity); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 ObjectGraphLimits MakeLevelGraphLimits() noexcept {
     ObjectGraphLimits limits;

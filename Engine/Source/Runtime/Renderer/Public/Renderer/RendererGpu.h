@@ -8,6 +8,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Graphics/DeviceTypes.h>
+#include <MaterialRuntime/MaterialTextureExtent.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/ShaderParameters.h>
@@ -17,13 +18,15 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/RenderMaterialTable.h>
 #include <ShaderCore/ShaderType.h>
 
-// 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d). Renderer(CPU 표)가 만든
-// 장면·view 결과로 장면마다 GPU Scene 버퍼를 올리고(UploadScene) 그래프에 장면 pass(depth
-// prepass·velocity)를 더한다(AddScenePasses). 렌더 lane 처리기가 OnLaneStart에서 Open, 프레임마다
-// Renderer::ApplyFrame 뒤 UploadScene과 AddScenePasses, OnLaneStop에서 Close를 부른다. 렌더 lane
-// 처리기와 독립이다(장치·handle 표·그래프·파이프라인 캐시를 인자로 받는다).
+// 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
+// 표)가 만든 장면·view 결과로 장면마다 GPU Scene 버퍼를 올리고(UploadScene) 그래프에 장면
+// pass(depth prepass·velocity·base pass·HZB)를 더한다(AddScenePasses). 렌더 lane 처리기가
+// OnLaneStart에서 Open, 프레임마다 Renderer::ApplyFrame 뒤 UploadScene과 AddScenePasses,
+// OnLaneStop에서 Close를 부른다. 렌더 lane 처리기와 독립이다(장치·handle 표·그래프·파이프라인
+// 캐시를 인자로 받는다).
 //
 // handle 회수: 장면 GPU Scene 버퍼 handle은 이 객체가 handle 표에 잇고(Reserve·BindBuffer), 버릴
 // 때는 회수할 handle을 돌려준다(RemoveScene·Close의 retired). 주인이 lane Retire(lane이 있을 때)
@@ -63,6 +66,10 @@ inline constexpr float RendererVelocityNotWrittenMarker = 65504.0f;
 inline constexpr float RendererVelocityMaxMagnitude = 2.0f;
 inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 
+// 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
+inline constexpr graphics::PixelFormat RendererSceneColorFormat =
+    graphics::PixelFormat::RGBA16Float;
+
 // HZB 크기다(22.9.1절 — UE SceneTextureReductions.cpp:136–138): 축마다 renderSize를 2의
 // 거듭제곱으로 올린 뒤 절반(최소 1).
 ROCKS_RENDERER_API IntVec2 HzbSizeFor(IntVec2 renderSize) noexcept;
@@ -76,13 +83,30 @@ ROCKS_RENDERER_API uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept;
 // (VelocityNotWrittenMarker, 0)다. historyReset view(처음·cut·빠진 프레임)는 velocity가 null이다
 // (소비자는 깊이와 이전 view 행렬로 카메라 이동분만 쓴다 — 22.9절 RA8). hzbFurthest·hzbClosest는
 // view 사각형 깊이의 피라미드(HzbSizeFor·HzbMipCountFor, R16Float 또는 R32Float — 22.9.1절)이고
-// 매 프레임 만든다.
+// 매 프레임 만든다. sceneColor는 base pass 결과(RendererSceneColorFormat, view의 bufferSize, 밖은
+// clear 0 — 23.5절)이고 Project 셰이더 집합 없이 열었으면 null이다.
 struct RendererSceneOutput {
     ViewId view;
     GraphTexture depth;
     GraphTexture velocity;
     GraphTexture hzbFurthest;
     GraphTexture hzbClosest;
+    GraphTexture sceneColor;
+};
+
+// RendererGpu 설정이다(23.5절 개정 33).
+struct RendererGpuDesc {
+    // base pass 앞에 depth prepass를 그리는가(render.depth_prepass — DepthPrepassSetting()). 끄면
+    // base pass가 깊이를 지우고 쓰며 velocity·HZB가 그 깊이를 쓴다.
+    bool depthPrepass = true;
+};
+
+// 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
+// 표는 텍스처 desc를 갖지 않으므로 텍스처를 올린 쪽이 준다. 없으면 {0, 0, 0}이다(23.4절).
+struct RendererGpuMaterialHooks {
+    void* user = nullptr;
+    material::MaterialTextureExtent (*textureExtent)(void* user,
+                                                     RenderTextureRef texture) noexcept = nullptr;
 };
 
 // export한 HZB 피라미드 둘의 handle과 크기다(없으면 null handle).
@@ -98,21 +122,39 @@ struct RendererHzbHandles {
 
 class ROCKS_RENDERER_API RendererGpu {
 public:
-    RendererGpu(Allocator& allocator, Renderer& renderer) noexcept;
+    RendererGpu(Allocator& allocator, Renderer& renderer,
+                const RendererGpuDesc& desc = {}) noexcept;
     ~RendererGpu();
 
     RendererGpu(const RendererGpu&) = delete;
     RendererGpu& operator=(const RendererGpu&) = delete;
 
-    // 셰이더 집합에서 장면 pass 항목(depth: DepthPositionOnlyVertex·StaticMesh, DepthOnlyPixel —
-    // velocity: VelocityPositionOnlyVertex·VelocityPositionOnlyPixel, 둘 다 StaticMesh)을 찾고
+    // 엔진 셰이더 집합에서 장면 pass 항목(depth: DepthPositionOnlyVertex·StaticMesh, DepthOnlyPixel
+    // — velocity: VelocityPositionOnlyVertex·VelocityPositionOnlyPixel, 둘 다 StaticMesh)을 찾고
     // pass마다 공유 slot 지도·장면 자원 지도를 만든다. HZB 항목(HzbBuildCompute)은 장치 형식
-    // 능력을 아는 첫 AddScenePasses가 고른다. 오류: 항목 없음 NotFound, 지도 실패
-    // InvalidArgument(Log Error).
-    Result<void> Open(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    // 능력을 아는 첫 AddScenePasses가 고른다. projectShaders는 머티리얼 묶음 집합(RS0b1 —
+    // EngineRenderResources::ProjectShaders)이고 null이면 base pass·머티리얼 depth를 그리지 않는다
+    // (Info 한 번 — 장면 색 없음). 머티리얼 셰이더 항목은 머티리얼을 처음 그릴 때 찾는다. 오류:
+    // 항목 없음 NotFound, 지도 실패 InvalidArgument(Log Error).
+    Result<void> Open(ShaderSet& shaders, ShaderSet* projectShaders,
+                      const SharedConstantSlotTable& slots) noexcept;
 
-    // 모든 장면의 GPU 자원을 놓는다: 상수 블록은 장치 Retire하고 GPU Scene 버퍼·HZB handle은
-    // retired에 붙인다(주인이 회수한다). 그 뒤 Open 전 상태다.
+    // 머티리얼 판정 문맥(RendererMaterialContext — 23.5절)을 만들어 Renderer::SetMaterialContext로
+    // 건다: 형식 사실은 Project 집합 라이브러리의 facts, 품질 None, 묶음 판정은
+    // MaterialBundlePasses(Project 집합, StaticMesh), 텍스처 상태는 handles, 텍스처 크기는 hooks.
+    // Close가 뗀다. handles는 Close까지 살아야 한다. 오류: Open 전이거나 Project 집합 없음
+    // NotReady(문맥이 없으면 머티리얼은 Wait — 그리지 않는다).
+    Result<void> InstallMaterialContext(RenderHandleTable& handles,
+                                        const RendererGpuMaterialHooks& hooks = {}) noexcept;
+
+    // depth prepass를 그리는가(desc)다.
+    bool DepthPrepass() const noexcept {
+        return desc_.depthPrepass;
+    }
+
+    // 모든 장면과 머티리얼의 GPU 자원을 놓는다: 상수 블록·머티리얼 상수 버퍼·공용 기본 stream은
+    // 장치 Retire하고 GPU Scene 버퍼·HZB handle은 retired에 붙인다(주인이 회수한다). 건 판정 문맥을
+    // 뗀다. 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
     // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
@@ -123,19 +165,25 @@ public:
     Result<void> UploadScene(graphics::Device& device, RenderHandleTable& handles,
                              RenderSceneId scene) noexcept;
 
-    // 마지막 ApplyFrame의 view마다 View 상수를 commit하고 장면 pass를 graph에 더한다: depth
-    // prepass(깊이 쓰기), historyReset이 아닌 view는 velocity pass(depth를 GreaterEqual로 읽고 쓰지
-    // 않음, 움직인 인스턴스만), 그 뒤 HZB(mip마다 compute dispatch — 두 피라미드를 export해 이
-    // 객체가 handle을 갖는다). 장면 입력(GPU Scene import·InstanceIndices)은 한 번 만든다. 같은
-    // lane 프레임에 UploadScene을 먼저 불러야 한다. outputs에 view마다 결과를 붙인다. 직전 프레임의
-    // HZB handle은 retired에 붙는다(PreviousHzb가 이번 프레임 동안 돌려주므로 주인은 이 그래프를
-    // 실행한 뒤 회수한다 — 이번 프레임에 없는 view의 handle도 함께, 실패한 호출도 retired는
-    // 회수한다). 메시 버퍼가 Pending·Failed면
-    // 그 묶음을 그리지 않는다(상태가 바뀔 때 Warning·Error 한 번). 상수·자원 묶기가 실패한 그리기는
-    // 건너뛰고 pass마다 Log Error 한 번이다. 그래프 하나에 장면마다 한 번 부른다(View 상수 블록은
-    // 장면마다 따로다). 오류: scene이 마지막 적용 장면이 아니거나 이번 프레임 UploadScene 전
-    // InvalidArgument, Open 전 NotReady, HZB 셰이더 항목 없음 NotFound, 장치·그래프·할당 실패는 그
-    // 오류다.
+    // 마지막 ApplyFrame의 view마다 View 상수를 commit하고 장면 pass를 graph에 더한다(23.5절 순서):
+    // prepass 켬이면 depth prepass(위치 전용 + 머티리얼 depth, 깊이 쓰기) → velocity → base pass
+    // (장면 색, 깊이 읽기 — early pass 마스크 머티리얼은 Equal) → HZB, 끔이면 base pass(깊이 쓰기)
+    // → velocity → HZB. velocity는 historyReset이 아닌 view만(depth를 GreaterEqual로 읽고 쓰지
+    // 않음, 움직인 인스턴스만)이고, HZB는 mip마다 compute dispatch다(두 피라미드를 export해 이
+    // 객체가 handle을 갖는다). base pass·머티리얼 depth는 Project 집합이 있을 때만이다. 머티리얼
+    // GPU 자원(상수 버퍼·셰이더 항목·자리)은 처음 그릴 때 만들고 revision이 바뀌면 다시 만든다 —
+    // 만들지 못한 머티리얼은 그리지 않고 Log Error 한 번이다. tangent·법선 stream이 없는 메시는
+    // 머티리얼 pass에서 빠지고 Warning 한 번이다. 장면 입력(GPU Scene import·InstanceIndices)은 한
+    // 번 만든다. 같은 lane 프레임에 UploadScene을 먼저 불러야 한다. outputs에 view마다 결과를
+    // 붙인다. 직전 프레임의 HZB handle은 retired에 붙는다(PreviousHzb가 이번 프레임 동안 돌려주므로
+    // 주인은 이 그래프를 실행한 뒤 회수한다 — 이번 프레임에 없는 view의 handle도 함께, 실패한
+    // 호출도 retired는 회수한다 — 공용 기본 stream을 늘리면 옛 버퍼 handle도 붙는다: 같은 그래프의
+    // 앞 그리기가 읽을 수 있으므로 주인은 그래프 실행 뒤 회수한다). 메시 버퍼가 Pending·Failed면
+    // 그 묶음을 그리지 않는다(상태가 바뀔
+    // 때 Warning·Error 한 번). 상수·자원 묶기가 실패한 그리기는 건너뛰고 pass마다 Log Error 한
+    // 번이다. 그래프 하나에 장면마다 한 번 부른다(View 상수 블록은 장면마다 따로다). 오류: scene이
+    // 마지막 적용 장면이 아니거나 이번 프레임 UploadScene 전 InvalidArgument, Open 전 NotReady, HZB
+    // 셰이더 항목 없음 NotFound, 장치·그래프·할당 실패는 그 오류다.
     Result<void> AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
                                 RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
                                 Array<RendererSceneOutput>& outputs,
@@ -213,6 +261,59 @@ private:
     struct MeshState {
         RenderMeshId mesh;
         RenderResourceState state = RenderResourceState::Ready;
+        // 머티리얼 pass 정점 배치를 만들 수 없다고 알렸는가(메시마다 한 번).
+        bool materialLayoutReported = false;
+    };
+
+    // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
+    // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
+    struct MaterialPassShaders {
+        explicit MaterialPassShaders(Allocator& allocator) noexcept : textureSlots(allocator) {
+        }
+
+        ShaderSet* vertexSet = nullptr;
+        uint32 vertexEntry = 0;
+        ShaderSet* pixelSet = nullptr;
+        uint32 pixelEntry = 0;
+        // VS가 읽는 정점 location 비트다(binding layout attributeMask).
+        uint32 attributeMask = 0;
+        SharedConstantSlotMap slotMap;
+        UniquePtr<ShaderResourceMap> resourceMap;
+        uint32 constantSlots[2] = {};
+        uint32 sharedWrapSlots[2] = {};
+        uint32 sharedClampSlots[2] = {};
+        // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
+        Array<uint32> textureSlots;
+        bool ready = false;
+    };
+
+    // 머티리얼 하나의 GPU 자원이다(23.5절).
+    struct MaterialGpu {
+        explicit MaterialGpu(Allocator& allocator) noexcept
+            : base(allocator), depth(allocator), textures(allocator) {
+        }
+
+        RenderMaterialId id;
+        uint64 revision = 0;
+        // 자원·셰이더를 갖췄는가(아니면 그리지 않는다 — 실패는 revision마다 한 번 로그).
+        bool ready = false;
+        graphics::ConstantBufferHandle constants;
+        MaterialPassShaders base;
+        MaterialPassShaders depth;
+        bool hasDepth = false;
+        // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
+        Array<RenderHandle> textures;
+        // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
+        bool recordFailureReported = false;
+    };
+
+    // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 표에서 빠졌다). 같은 lane 프레임의 그래프에
+    // 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면 기록 뒤 다음
+    // 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그 프레임 그래프는
+    // 이미 실행됐다).
+    struct RetiringMaterial {
+        UniquePtr<MaterialGpu> state;
+        uint64 frame = 0;
     };
 
     SceneBuffers* FindScene(RenderSceneId scene) noexcept;
@@ -226,6 +327,22 @@ private:
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out) noexcept;
     Result<graphics::PipelineHandle> PipelineFor(PipelineCache& cache, MeshPass pass,
                                                  graphics::CullMode cull, uint32 stride) noexcept;
+    Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
+                                  uint32 pixelEntry, uint32 textureCount,
+                                  MaterialPassShaders& out) noexcept;
+    // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
+    MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    void ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept;
+    // 지금 표에 없는 머티리얼의 GPU 자원을 놓을 목록으로 옮긴다.
+    void RetireRemovedMaterials() noexcept;
+    void RetireMaterial(UniquePtr<MaterialGpu>&& material) noexcept;
+    // 이번 Renderer 프레임보다 앞 프레임에 옮긴 머티리얼 자원을 놓는다(all이면 모두 — Close).
+    void FlushRetiringMaterials(graphics::Device& device, bool all) noexcept;
+    // 공용 기본 stream 버퍼가 vertexCount 정점 이상인지 보장한다(21.5절).
+    Result<RenderHandle> DefaultStream(graphics::Device& device, RenderHandleTable& handles,
+                                       uint32 vertexCount, Array<RenderHandle>& retired) noexcept;
+    // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
+    MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
@@ -233,13 +350,27 @@ private:
 
     Allocator* allocator_;
     Renderer* renderer_;
+    RendererGpuDesc desc_;
     ShaderSet* shaders_ = nullptr;
+    ShaderSet* project_ = nullptr;
+    RenderHandleTable* contextHandles_ = nullptr;
+    RendererGpuMaterialHooks hooks_;
+    RendererMaterialContext context_;
+    bool contextInstalled_ = false;
     const SharedConstantSlotTable* slots_ = nullptr;
     PassShaders depthShaders_;
     PassShaders velocityShaders_;
     Array<UniquePtr<SceneBuffers>> scenes_;
     Array<PipelineKey> pipelines_;
     Array<MeshState> meshStates_;
+    Array<UniquePtr<MaterialGpu>> materials_;
+    Array<RetiringMaterial> retiringMaterials_;
+    // 실패 로그를 한 번만 내는 표지다(성공하면 다시 낸다).
+    bool defaultStreamFailureReported_ = false;
+    bool materialAllocationReported_ = false;
+    // 공용 기본 stream(21.5절)과 그 정점 수다.
+    RenderHandle defaultStream_;
+    uint32 defaultStreamVertices_ = 0;
     HzbPipeline hzb_;
 };
 

@@ -15,6 +15,6 @@ public sealed class LevelAssets : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime for the reflected classes and references, ObjectSerialization for the graph stages in the public header,
-    // AssetRuntime for the Asset base and BulkDataRef.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime"];
+    // AssetRuntime for the Asset base and BulkDataRef, World for LevelSaveConfig and the level types the body encoding reads.
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World"];
 }

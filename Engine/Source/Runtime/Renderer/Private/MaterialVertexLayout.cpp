@@ -1,0 +1,114 @@
+#include <Renderer/MaterialVertexLayout.h>
+
+#include <Renderer/RenderMeshTable.h>
+
+namespace rocks::render {
+
+const char* MaterialLayoutResultName(MaterialLayoutResult result) noexcept {
+    switch (result) {
+    case MaterialLayoutResult::Ready:
+        return "ready";
+    case MaterialLayoutResult::MissingTangentBasis:
+        return "the mesh has no tangent or normal stream";
+    case MaterialLayoutResult::MissingVertexCount:
+        return "the mesh has no color or UV stream and no vertex count for the default stream";
+    case MaterialLayoutResult::Unsupported:
+        return "the vertex layout exceeds the stream limit or reads an unknown location";
+    }
+
+    return "unknown";
+}
+
+MaterialLayoutResult BuildMaterialVertexLayout(const RenderMesh& mesh, uint32 attributeMask,
+                                               MaterialVertexLayout& out) noexcept {
+    if ((attributeMask >> MaterialLocationCount) != 0) {
+        return MaterialLayoutResult::Unsupported;
+    }
+
+    const auto find = [&mesh](uint32 location) noexcept -> int64 {
+        for (usize index = 0; index < mesh.streams.Size(); ++index) {
+            if (mesh.streams[index].location == location) {
+                return static_cast<int64>(index);
+            }
+        }
+
+        return -1;
+    };
+
+    // 셰이더가 메시보다 많은 UV 쌍을 읽으면 마지막 UV stream을 되풀이한다(21.5절).
+    int64 lastTexCoord = -1;
+    for (uint32 location = MaterialFirstTexCoordLocation; location <= MaterialLastTexCoordLocation;
+         ++location) {
+        if (const int64 found = find(location); found >= 0) {
+            lastTexCoord = found;
+        }
+    }
+
+    const auto streamFor = [&out](uint32 source, uint32 stride) noexcept -> int64 {
+        for (uint32 index = 0; index < out.streamCount; ++index) {
+            if (out.sources[index] == source) {
+                return index;
+            }
+        }
+
+        if (out.streamCount == graphics::MaxVertexStreams) {
+            return -1;
+        }
+
+        out.sources[out.streamCount] = source;
+        out.streams[out.streamCount].stride = stride;
+        return out.streamCount++;
+    };
+
+    for (uint32 location = 0; location < MaterialLocationCount; ++location) {
+        if ((attributeMask & (1u << location)) == 0) {
+            continue;
+        }
+
+        const bool texCoord =
+            location >= MaterialFirstTexCoordLocation && location <= MaterialLastTexCoordLocation;
+        int64 source = find(location);
+        if (source < 0 && texCoord) {
+            source = lastTexCoord;
+        }
+
+        graphics::VertexAttribute attribute;
+        attribute.location = location;
+        if (source >= 0) {
+            const RenderVertexStreamDesc& stream = mesh.streams[static_cast<usize>(source)];
+            const int64 index = streamFor(static_cast<uint32>(source), stream.stride);
+            if (index < 0) {
+                return MaterialLayoutResult::Unsupported;
+            }
+
+            attribute.format = stream.format;
+            attribute.stream = static_cast<uint32>(index);
+        } else if (location == MaterialColorLocation || texCoord) {
+            if (mesh.vertexCount == 0) {
+                return MaterialLayoutResult::MissingVertexCount;
+            }
+
+            const int64 index = streamFor(DefaultStreamSource, DefaultStreamStride);
+            if (index < 0) {
+                return MaterialLayoutResult::Unsupported;
+            }
+
+            const bool color = location == MaterialColorLocation;
+            attribute.format =
+                color ? graphics::VertexFormat::UByte4Unorm : graphics::VertexFormat::Float4;
+            attribute.offset = color ? DefaultStreamColorOffset : DefaultStreamTexCoordOffset;
+            attribute.stream = static_cast<uint32>(index);
+        } else {
+            // 위치(0)·tangent(1)·법선(2)는 대신할 것이 없다.
+            static_assert(MaterialTangentLocation == 1 && MaterialNormalLocation == 2,
+                          "StaticMesh location table (Renderer 21.5)");
+            return MaterialLayoutResult::MissingTangentBasis;
+        }
+
+        out.attributes[out.attributeCount++] = attribute;
+    }
+
+    return MaterialLayoutResult::Ready;
+}
+
+} // namespace rocks::render

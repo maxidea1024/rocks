@@ -5,7 +5,8 @@
 #include <TestSupport/Test.h>
 
 // 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
-// 기본값 262,144와 장치 typed buffer 원소 수 ÷ 11과의 작은 값.
+// 기본값 262,144와 장치 typed buffer 원소 수 ÷ 11과의 작은 값, render.depth_prepass(23.5절 개정
+// 33)의 기본 켬과 끔.
 using namespace rocks;
 
 namespace renderer_settings_tests_file {
@@ -36,6 +37,27 @@ TEST(RendererSettings_AssignedGpuSceneLimitIsRead) {
     CHECK(render::GpuSceneCapacityFor(1u << 27) == 1000);
     CHECK(render::GpuSceneCapacityFor(65536) == 1000);
     CHECK(render::GpuSceneCapacityFor(1100) == 100);
+}
+
+// depth prepass는 기본 켬이고 0을 주면 끈다.
+TEST(RendererSettings_DepthPrepassDefaultsOnAndCanBeTurnedOff) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::DepthPrepassSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(
+        context.AddAssignment(config::ConfigLayer::Session, "test", "render.depth_prepass", "0"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(!render::DepthPrepassSetting());
 }
 
 } // namespace renderer_settings_tests_file
