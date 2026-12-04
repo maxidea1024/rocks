@@ -161,8 +161,28 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
               !tool.Out("type=Material.ComponentMask"));
         CHECK(scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
                                  "UnrealExchange.MaterialResult") &&
-              scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
-                                 "Default"));
+              !scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
+                                  "Translated"));
+
+        // 그래프 번역 경로: 출력에 닿는 번역 못 한 노드도 결과 3번이고 사유 경고가 남는다.
+        const StringView untranslated[] = {bundle.View(),
+                                           "--only=/Game/RxFunctions/M_Untranslated.M_Untranslated",
+                                           scene.project.View()};
+        CHECK(tool.Unreal(untranslated) == 0);
+        CHECK(tool.Error("UntranslatedMaterialNode") &&
+              tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+        const StringView untranslatedInfo[] = {"/Game/Unreal/Game/RxFunctions/M_Untranslated",
+                                               scene.project.View()};
+        CHECK(tool.Info(untranslatedInfo) == 0);
+        CHECK(tool.Out("type=Material.MaterialSample"));
+
+        // Surface가 아닌 domain은 엔진 기본 머티리얼이 없어 여전히 실패다(UXR15 남은 몫).
+        const StringView decal[] = {
+            bundle.View(), "--only=/Game/RxFunctions/M_TranslateErrorDecal.M_TranslateErrorDecal",
+            scene.project.View()};
+        CHECK(tool.Unreal(decal) == 0);
+        CHECK(tool.Error("MaterialTranslationFailed") &&
+              tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
