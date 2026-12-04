@@ -80,6 +80,8 @@ struct AudioControlStats {
     uint32 signalBuses = 0;
     uint32 signalBusVoices = 0;
     uint32 signalBusFollowers = 0;
+    // 생성기 원본 재생 수(현재값 — 3.57.11절)다.
+    uint32 generatorVoices = 0;
     uint64 signalBusDropped = 0;
     uint64 signalBusChannelMismatches = 0;
     // 공간화(3.55.5절): plugin voice·Soundfield voice·앰비소닉 버스 수(현재값), plugin을 쓰지 못해

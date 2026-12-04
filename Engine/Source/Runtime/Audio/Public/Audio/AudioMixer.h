@@ -3,6 +3,7 @@
 #include <Audio/Ambisonics.h>
 #include <Audio/AudioBuffer.h>
 #include <Audio/AudioEffect.h>
+#include <Audio/AudioGenerator.h>
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioSpatializer.h>
 #include <Audio/ChannelMap.h>
@@ -98,6 +99,19 @@ public:
     // clip을 해제한다. 묶인 voice가 있으면 Busy, 이전 generation이면 StaleHandle. 성공한 뒤에만
     // 호출자가 PCM 메모리를 돌려준다.
     Result<void> UnregisterClip(AudioClipId clip) noexcept;
+
+    // 생성기 원본을 clip 칸에 등록한다(3.57.8절 — 소유를 넘겨받는다). 칸의 FIFO(채널 ×
+    // GeneratorFifoFrames)는 allocator로 잡는다. voice는 하나만 묶고(startFrame 0, loop 거짓 —
+    // 끝은 생성기 EndFrame), 같은 생성기를 다시 재생하면 Play 적용 블록에 Reset한다. 오류:
+    // null·채널이 1·2·4·6·8이 아님·rate가 clip 범위 밖 InvalidArgument, 표가 참 CapacityExceeded,
+    // 할당 실패 OutOfMemory(생성기는 놓인다).
+    Result<AudioClipId> RegisterGenerator(UniquePtr<AudioGenerator> generator,
+                                          Allocator& allocator) noexcept;
+
+    // 생성기 칸을 해제하고 생성기를 돌려준다(제어 쪽에서 놓는다). 묶인 voice가 있으면 Busy(voice가
+    // terminal이 되고 ReleaseVoice한 뒤), 이전 generation이면 StaleHandle, 생성기 칸이 아니면
+    // InvalidArgument다. UnregisterClip은 생성기 칸에 InvalidArgument다.
+    Result<UniquePtr<AudioGenerator>> UnregisterGenerator(AudioClipId clip) noexcept;
 
     // 빈 voice 슬롯을 Reserved로 잡는다. 없으면 CapacityExceeded.
     Result<AudioVoiceHandle> AcquireVoice() noexcept;
@@ -341,6 +355,15 @@ private:
         AudioSignalBusHandle signalBus;
         uint32 signalBusChannels = 0;
         ChannelMapMatrix signalMap;
+        // 생성기 원본이면 그 생성기(소유는 generatorOwners_)와 FIFO 상태다(RT만 고친다 — voice
+        // 하나). FIFO는 생성 누계 frame [fifoStart, fifoStart + fifoCount)를 담는다. generatorEnd는
+        // 생성기가 알린 끝 frame(모르면 NoGeneratorEndFrame), generatorPlayed는 한 번이라도 재생을
+        // 시작했는지다(다시 재생하면 Reset).
+        AudioGenerator* generator = nullptr;
+        uint64 fifoStart = 0;
+        uint32 fifoCount = 0;
+        uint64 generatorEnd = NoGeneratorEndFrame;
+        bool generatorPlayed = false;
     };
 
     // 제어 스레드만 쓴다.
@@ -729,6 +752,8 @@ private:
     void RenderVoice(uint32 index, VoiceSlot& slot, uint32 offset, uint32 frames) noexcept;
     uint32 FillInput(VoiceSlot& slot, uint32 frames) noexcept;
     void AdvanceCursor(VoiceSlot& slot, uint32 consumed) noexcept;
+    // 생성기 FIFO가 생성 누계 until frame 앞까지 담도록 생성기를 부른다(끝을 알면 멈춘다).
+    void PrimeGenerator(uint32 clipIndex, uint64 until) noexcept;
     // 굶음 Skip 빚을 링에 있는 만큼 갚는다(cursor·링을 같이 넘기고 리샘플러를 Reset — 3.46.11절).
     void PayStreamSkip(VoiceSlot& slot) noexcept;
     // 이 voice가 지금 굶은 시간을 건너뛰는지다(clip Skip 정책 또는 SkipToNow 첫 PCM 전).
@@ -828,6 +853,9 @@ private:
     // 제어 스레드 상태.
     Array<ControlVoice> controlVoices_;
     Array<ClipSlot> clips_;
+    // clip 칸과 나란한 생성기 소유와 FIFO다(생성기 칸이 아니면 비어 있다 — 제어 쪽이 잡고 놓는다).
+    Array<UniquePtr<AudioGenerator>> generatorOwners_;
+    Array<PlanarBuffer> generatorFifos_;
     Array<ControlBus> controlBuses_;
     Array<ControlEffect> controlEffects_;
     // plan 게시용 scratch(칸 → links 색인, 깊이, 위상 정렬 진입 수·처리 표지, 효과 사용 표지, key

@@ -423,6 +423,44 @@ TEST(MaterialLayers_StaticValuePerLayer) {
     CHECK(LayersNear(translate(ParameterScopeKind::Global, Guid{}), 0.25f));
 }
 
+// 레이어 인스턴스(12.10절 MS7b·MS7a 6항): 레이어 자리의 함수 인스턴스 override가 레이어 안 파라미터
+// 기본값을 덮고(MS6c 호출 스택 조회), 레이어 scope 파라미터의 소유는 기반 함수다(F를 FI(F)로 바꿔도
+// 머티리얼 인스턴스 override 키가 남는다).
+TEST(MaterialLayers_LayerInstanceOverride) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    constexpr Guid LayerInstanceId{LayerAssetHigh, 8};
+    constexpr float OverrideValue = 0.875f;
+    FunctionFixture instance(env, LayerInstanceId, "ParameterizedInstance");
+    instance.snapshot.usage = MaterialFunctionUsage::Layer;
+    const Guid make = instance.graph.Add("Material.MakeAttributes");
+    instance.graph.Connect(AddScalarParameter(instance.graph, LayerParameterId, "P", false),
+                           "Result", make, "BaseColor");
+    const Guid output = AddLayerOutput(instance.graph, LayerOutputId);
+    instance.graph.Connect(make, "Result", output, "A");
+    MaterialFunctionParameterOverride scalar;
+    scalar.parameterId = LayerParameterId;
+    scalar.type = MaterialParameterType::Scalar;
+    scalar.values[0] = OverrideValue;
+    instance.snapshot.overrides = Span<const MaterialFunctionParameterOverride>(&scalar, 1);
+    instance.snapshot.baseAsset = LayerParameter;
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(instance.snapshot));
+    GraphFixture main(env);
+    const LayerSpec specs[] = {{LayerInstanceId, Guid{}}};
+    EmitBaseColor(main, AddAttributeLayers(main, specs));
+    MaterialTranslation out(env.allocator);
+    REQUIRE(TranslateWithSources(main, &sources, out));
+    REQUIRE(out.succeeded);
+    REQUIRE(out.module.Parameters().Size() == 1);
+    CHECK(out.module.Parameters()[0].defaults[0] == static_cast<double>(OverrideValue));
+    const IrParameterOrigin* origin = out.module.FindParameterOrigin(out.module.Parameters()[0].id);
+    REQUIRE(origin != nullptr);
+    CHECK(origin->scope == ParameterScopeKind::Layer);
+    CHECK(origin->owner == LayerParameter);
+    CHECK(origin->overrideFunction == LayerInstanceId);
+}
+
 // 보통 호출로 써도 용도 Layer 함수의 입출력 규칙을 본다(UE ValidateFunctionUsage).
 TEST(MaterialLayers_FunctionUsage) {
     TranslatorEnv env;

@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 78(초안) | 2026-12-04 | 12.10절 MS7a2(인스턴스 레이어 참조·번호 공간 ResolveMaterialReferenceTables)·MS7b(레이어 소유 = 기반 함수) 구현 |
 | 77(초안) | 2026-12-04 | 12.10절 MS7a0·MS7a1 구현(레이어별 static 키, ResolveMaterialLayerStack — 위치 MaterialCook로 정정, Pending 거둠) |
 | 76(초안) | 2026-12-04 | 12.10절 MS7 범위 나눔(영역·SF2 번역 기반 끝 — 남은 pass·기준 영상은 렌더·셰이더·UI 몫)과 설계(UE 교차 검증 반영): MS7a0 레이어별 static 값 키, MS7a 유효 스택(ResolveParent 전사·정규화·Uninitialized 거부)·변형 판정·번역 입력·인스턴스 레이어 참조와 번호 공간, MS7b 레이어 인스턴스·레이어 키 owner = 기반 함수, 15장 MS7 행 |
 | 75(초안) | 2026-12-04 | 12.9절 MS6 마무리(컬렉션 override는 UE처럼 데이터만 — 렌더 소비처 없음 확인, MT06·MS-T9 완료 기준 대응) |

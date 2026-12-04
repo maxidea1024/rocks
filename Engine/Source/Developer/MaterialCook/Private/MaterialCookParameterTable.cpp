@@ -34,7 +34,20 @@ const nodegraph::GraphDocument* OwnerDocument(const ParameterTableInputs& inputs
     }
 
     const material::MaterialGraphSnapshot* material = inputs.sources->FindMaterial(owner);
-    return material != nullptr ? material->document : nullptr;
+    if (material != nullptr) {
+        return material->document;
+    }
+
+    // 레이어 scope 파라미터의 소유는 기반 함수다(12.10절 MS7a 6항) — 그 함수를 인스턴스로만
+    // 불렀으면 인스턴스 snapshot의 문서(기반 그래프 사본)다.
+    for (usize index = 0; index < inputs.sources->GraphCount(); ++index) {
+        const material::MaterialGraphSnapshot& snapshot = inputs.sources->Graph(index);
+        if (snapshot.baseAsset == owner && snapshot.document != nullptr) {
+            return snapshot.document;
+        }
+    }
+
+    return nullptr;
 }
 
 // 출처의 소유 에셋이다(루트 그래프는 쿠킹 대상).

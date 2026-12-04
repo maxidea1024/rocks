@@ -22,7 +22,7 @@
 ### 9.2 식별
 
 `ParameterKey = { ownerAssetId, ParameterId, scope }`.
-- **ownerAssetId** = 파라미터 노드가 있는 에셋(머티리얼 또는 함수 — 함수 인스턴스를 거쳐 부른 함수면 호출된 인스턴스, MaterialSample로 펼친 머티리얼이면 그 머티리얼, 12.8절 MS3d1)이다. 계획 14.7절의 "MaterialAssetId·ParameterId·layer instance 경로·function call-site NodeId 경로"와 같다.
+- **ownerAssetId** = 파라미터 노드가 있는 에셋(머티리얼 또는 함수 — 함수 인스턴스를 거쳐 부른 함수면 호출된 인스턴스(레이어·혼합 scope는 그 기반 함수 — 12.10절 MS7a 6항, 레이어 파라미터의 callPath는 레이어 노드 id로 시작), MaterialSample로 펼친 머티리얼이면 그 머티리얼, 12.8절 MS3d1)이다. 계획 14.7절의 "MaterialAssetId·ParameterId·layer instance 경로·function call-site NodeId 경로"와 같다.
 - **scope** = 전역 | 함수 호출 경로(호출 위치 NodeId 목록) | 레이어(레이어 Guid, 그 안의 호출 경로) | 혼합(혼합 Guid, 그 안의 호출 경로).
 - 계획 14.7절대로 함수 안 파라미터는 **호출 위치마다 독립**이다. 같은 함수를 두 번 부르면 두 파라미터다. 여러 호출이 공유해야 하는 파라미터는 파라미터 노드의 "공유" 표시로 전역 scope에 둔다. 이것은 UE와 다르다(9.1절: UE는 같은 이름이면 합쳐진다).
 - **이름**은 표시·검색용이다. 인스턴스 에디터는 이름과 그룹으로 보여 주고, 저장은 키로 한다. 같은 scope의 같은 이름은 V8 오류다.

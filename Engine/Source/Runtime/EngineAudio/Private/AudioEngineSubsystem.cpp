@@ -1798,6 +1798,11 @@ Result<void> AudioEngineSubsystem::ValidateOptions(const SoundSourceRef& sound,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 생성기 원본(3.57.11절)은 처음부터만 재생한다(시작 위치가 없는 절차 원본이다).
+    if (playable->generator && options.startFrame != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 재생 단위 신호 send(3.54.4절).
     if (options.signalBusSendCount > MaxSoundSignalBusSends) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
