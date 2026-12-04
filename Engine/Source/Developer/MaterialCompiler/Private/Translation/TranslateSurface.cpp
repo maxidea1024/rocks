@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
 
 #include "ClassicSurface.h"
@@ -71,8 +72,27 @@ bool IsSurfaceTranslucent(BlendMode mode) noexcept {
 } // namespace
 
 Result<IrValueId> Translator::AddSurface(const SurfaceRecord& record) noexcept {
+    // UE 한도 셈(6.11절 LS1a): 자식 기록이 있으면 연산이다(연산 노드만 자식으로 내려가며 push한다).
+    SurfaceRecord counted = record;
+    uint32 sum = 0;
+    uint32 deepest = 0;
+    bool operation = false;
+    for (const IrValueId child : record.children) {
+        const SurfaceRecord* inner = FindSurface(child);
+        if (inner == nullptr) {
+            continue;
+        }
+
+        operation = true;
+        sum = SaturatingSurfaceTally(sum, inner->operatorCount);
+        deepest = inner->operatorDepth > deepest ? inner->operatorDepth : deepest;
+    }
+
+    counted.operatorCount =
+        operation && !record.parameterBlending ? SaturatingSurfaceTally(sum, 1) : 1;
+    counted.operatorDepth = operation ? SaturatingSurfaceTally(deepest, 1) : 0;
     const uint32 index = static_cast<uint32>(surfaces_.Size());
-    if (auto added = surfaces_.TryPushBack(record); !added) {
+    if (auto added = surfaces_.TryPushBack(counted); !added) {
         return Result<IrValueId>::Failure(added.Error());
     }
 
@@ -160,6 +180,30 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
             return Report(nodegraph::GraphDiagnosticSeverity::Error,
                           MaterialDiagnosticCode::UnsupportedCapability, record->node, Name(),
                           "Surface node is not valid for the material domain");
+        }
+
+        // UE 한도(6.11절 LS1a): 깊이부터 본다(UE는 트리 생성 뒤 깊이, 파생 자료에서 연산 수). UE
+        // 스택은 뿌리 sentinel로 시작하므로(STC:279) 겹친 연산 N개는 단계 N + 1이다.
+        const uint32 levels = SaturatingSurfaceTally(record->operatorDepth, 1);
+        if (levels > SurfaceTreeMaxDepth || record->operatorCount > SurfaceMaxOperatorCount) {
+            StringBuilder<> message(allocator_);
+            if (levels > SurfaceTreeMaxDepth) {
+                message << "Surface operator tree is too deep: " << levels << " / "
+                        << SurfaceTreeMaxDepth << " levels.";
+            } else {
+                message << "Material has too many surface operators: " << record->operatorCount
+                        << " / " << SurfaceMaxOperatorCount
+                        << ". Please note that BSDFs also count as an operator. Use parameter "
+                           "blending to workaround that limitation.";
+            }
+
+            if (auto status = message.Status(); !status) {
+                return status;
+            }
+
+            return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                          MaterialDiagnosticCode::BudgetExceeded, record->node, Name(),
+                          message.View());
         }
 
         // 트리를 closure 하나로 접어 고전 칸으로 내보낸다(6.11절 MS2d2).
