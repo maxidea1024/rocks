@@ -19,6 +19,8 @@ struct MixBusLinkValue {
     float wetLevel = 1.0f;
     float dryLevel = 0.0f;
     bool muteWhenBackgrounded = false;
+    // 버스 형식(3.55.3절)이다.
+    MixBusFormat format = MixBusFormat::Speakers;
     // 효과 체인 스냅숏이다(null = 효과 없음·자동 비활성 기본 — 3.47.6절).
     BusEffectChainRef effects;
     // 출력·wet·dry 볼륨 모듈레이터다(3.53.4절).

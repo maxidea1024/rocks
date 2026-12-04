@@ -4,6 +4,7 @@
 #include <AudioAssets/AttenuationTypes.h>
 #include <AudioAssets/MixBusSend.h>
 #include <AudioAssets/SoundSourceRef.h>
+#include <AudioAssets/SpatializerSourceSettings.h>
 #include <CurveAssets/FloatCurveSource.h>
 #include <Object/StructRefArray.h>
 
@@ -119,6 +120,12 @@ public:
     ROCKS_PROPERTY() float nonSpatializedRadiusEnd = 0.0f;
     ROCKS_PROPERTY()
     SoundNonSpatializedMode nonSpatializedRadiusMode = SoundNonSpatializedMode::OmniDirectional;
+    // 공간화 방법과 plugin 설정(UE
+    // SpatializationAlgorithm·PluginSettings.SpatializationPluginSettings — 3.55.2·3.55.5절).
+    // 설정은 Plugin일 때만 스냅숏에 싣는다.
+    ROCKS_PROPERTY()
+    SoundSpatializationMethod spatialization = SoundSpatializationMethod::Panning;
+    ROCKS_PROPERTY() ObjectRef<SpatializerSourceSettings> pluginSettings;
 
     // 차폐 목표값(UE bEnableOcclusion 외 — 3.42.7절)이다. 질의는 World의 차폐 공급자가 한다.
     ROCKS_PROPERTY() bool enableOcclusion = false;

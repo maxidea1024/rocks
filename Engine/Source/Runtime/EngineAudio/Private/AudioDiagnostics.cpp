@@ -472,6 +472,14 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         "audio signalbus buses={} voices={} followers={} dropped={} channelMismatches={}\n",
         stats.signalBuses, stats.signalBusVoices, stats.signalBusFollowers, stats.signalBusDropped,
         stats.signalBusChannelMismatches);
+    // 공간화(3.55.5절): plugin 이름(없으면 none)과 계수다.
+    const StringView plugin = SpatializerName();
+    (void)out.TryAppendFormat(
+        "audio spatial plugin={} voices={} ambisonicVoices={} ambisonicBuses={} fallbacks={} "
+        "ambisonicsIgnored={} staleParams={}\n",
+        plugin.IsEmpty() ? StringView("none") : plugin, stats.spatializerVoices,
+        stats.ambisonicVoices, stats.ambisonicBuses, stats.spatializerFallbacks,
+        stats.ambisonicsIgnored, stats.spatialParamsStale);
     return out.TryAppendFormat("audio output underrunCallbacks={} underrunFrames={}\n",
                                ring.underrunCallbacks, ring.underrunFrames);
 }

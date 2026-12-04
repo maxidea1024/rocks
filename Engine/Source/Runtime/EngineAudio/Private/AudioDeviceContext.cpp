@@ -68,14 +68,15 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
       voiceOwners_(allocator), clips_(allocator), scenes_(allocator), beats_(allocator),
       modulation_(allocator), signalBuses_(allocator), signalFollowers_(allocator),
-      emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
-      awaitingStart_(allocator), terminalScratch_(allocator), candidates_(allocator),
-      groups_(allocator), groupScratch_(allocator), mixes_(allocator), overrides_(allocator),
-      adjustments_(allocator), categoryScales_(allocator), categoryCache_(allocator),
-      passive_(allocator), busEntries_(allocator), voiceBusRefs_(allocator),
-      busModifiers_(allocator), loggedBusFallbacks_(allocator), busLinks_(allocator),
-      chainOverrides_(allocator), presetUpdates_(allocator), releasingEffects_(allocator),
-      keyWalk_(allocator), keyVisited_(allocator), reverbZones_(allocator) {
+      voiceSpatializerSettings_(allocator), emitters_(allocator), releasing_(allocator),
+      detached_(allocator), deferred_(allocator), awaitingStart_(allocator),
+      terminalScratch_(allocator), candidates_(allocator), groups_(allocator),
+      groupScratch_(allocator), mixes_(allocator), overrides_(allocator), adjustments_(allocator),
+      categoryScales_(allocator), categoryCache_(allocator), passive_(allocator),
+      busEntries_(allocator), voiceBusRefs_(allocator), busModifiers_(allocator),
+      loggedBusFallbacks_(allocator), busLinks_(allocator), chainOverrides_(allocator),
+      presetUpdates_(allocator), releasingEffects_(allocator), keyWalk_(allocator),
+      keyVisited_(allocator), reverbZones_(allocator) {
 }
 
 AudioDeviceContext::~AudioDeviceContext() noexcept = default;
@@ -104,7 +105,8 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !releasingEffects_.TryReserve(mixer_.Config().maxEffects) ||
         !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
         !keyVisited_.TryResize(mixer_.Config().maxBuses) ||
-        !reverbZones_.TryReserve(MaxReverbZones)) {
+        !reverbZones_.TryReserve(MaxReverbZones) ||
+        !voiceSpatializerSettings_.TryResize(mixerVoices)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -604,6 +606,14 @@ AudioControlStats AudioDeviceContext::Stats() const noexcept {
 
     stats.signalBusDropped = signalBusDropped_;
     stats.signalBusChannelMismatches = signalBusChannelMismatches_;
+    // 공간화(3.55.5절): 현재값·stale은 믹서 계수, 대체·무시는 제어 쪽 누계다.
+    const audio::AudioMixerCounters counters = mixer_.CountersSnapshot();
+    stats.spatializerVoices = static_cast<uint32>(counters.spatializerVoices);
+    stats.ambisonicVoices = static_cast<uint32>(counters.ambisonicVoices);
+    stats.ambisonicBuses = static_cast<uint32>(counters.ambisonicBuses);
+    stats.spatialParamsStale = counters.spatialParamsStale;
+    stats.spatializerFallbacks = spatializerFallbacks_;
+    stats.ambisonicsIgnored = ambisonicsIgnored_;
     stats.modulationNonFinite = modulation_.NonFinite();
     stats.beatCommandsPending = beats_.PendingCount();
     stats.beatReschedules = beats_.Reschedules();
@@ -1148,11 +1158,17 @@ void AudioDeviceContext::PublishParams(uint64 now) noexcept {
         }
 
         (void)mixer_.PublishParams(record.voice, ParamsFor(record, now));
-        // 공간 재생과 ramp 중 재생은 묶음마다 다시 낸다(사용자·resume ramp는 record 시계).
+        // plugin voice는 공간 파라미터도 낸다(3.55.2절).
+        if (record.pluginVoice) {
+            (void)mixer_.PublishSpatialParams(record.voice, SpatialParamsFor(record));
+        }
+
+        // 공간 재생·Soundfield(청자 회전)와 ramp 중 재생은 묶음마다 다시 낸다(사용자·resume ramp는
+        // record 시계).
         const uint64 at = RecordNow(record, now);
-        record.paramsDirty = record.spatialized || record.volume.IsRamping(at) ||
-                             record.pitch.IsRamping(at) || record.resume.IsRamping(at) ||
-                             ConcurrencyRamping(record, now);
+        record.paramsDirty = record.spatialized || record.soundfield ||
+                             record.volume.IsRamping(at) || record.pitch.IsRamping(at) ||
+                             record.resume.IsRamping(at) || ConcurrencyRamping(record, now);
     }
 }
 
@@ -1289,6 +1305,7 @@ void AudioDeviceContext::ReclaimVoices() noexcept {
         // Busy는 AudioRT ACK가 아직 마지막 사용 블록에 닿지 않았다는 뜻이다(다음 묶음에서 다시).
         if (mixer_.ReleaseVoice(releasing_[index].voice)) {
             ReleaseVoiceBusRefs(releasing_[index].voice.index);
+            voiceSpatializerSettings_[releasing_[index].voice.index] = SpatializerSettingsRef{};
             ReleaseClipUser(releasing_[index].clip);
             (void)releasing_.TryRemoveAt(index);
             continue;
@@ -1381,10 +1398,15 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     params.paused = record.paused;
     params.centerChannelOnly = record.categoryValues.centerChannelOnly;
     params.panMode = audio::AudioPanMode::Direct;
-    if (record.spatial.azimuthPan) {
+    if (record.soundfield) {
+        // 4채널 앰비소닉 원본은 (청자 × 원천) 회전으로 decode한다(3.55.3절).
+        params.panMode = audio::AudioPanMode::Soundfield;
+        params.soundfieldRotation = SoundfieldRotationFor(record);
+    } else if (record.spatial.azimuthPan) {
         params.panMode = audio::AudioPanMode::Azimuth;
         params.azimuthDegrees = record.spatial.azimuthDegrees;
         params.rightAzimuthDegrees = record.spatial.rightAzimuthDegrees;
+        params.elevationDegrees = record.spatial.elevationDegrees;
         params.nonSpatializedAmount = record.spatial.nonSpatializedAmount;
         params.omniMode = record.spatial.omniMode;
     }

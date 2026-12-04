@@ -336,6 +336,27 @@ bool AudioDeviceContext::PublishPlan() noexcept {
         link.parent = BusHandleOf(entry.parent);
         link.initialParams = BusParamsFor(entry.value, entry.modulation);
         link.effects = EffectsLinkOf(entry.effects);
+        // 형식(3.55.3절): 앰비소닉 버스는 효과를 쓰지 않고(체인 재정의가 붙여도), 스피커 버스는
+        // 앰비소닉 부모 밑에 둘 수 없다(다른 스냅숏이 부모를 바꾼 경우 — Master로). 둘 다 Warning.
+        const bool ambisonic = entry.value.format == MixBusFormat::Ambisonics;
+        link.format =
+            ambisonic ? audio::AudioBusFormat::Ambisonics : audio::AudioBusFormat::Speakers;
+        if (ambisonic && link.effects.chainCount != 0) {
+            Log::Warning(LogAudioBuses,
+                         "Ambisonic bus {Key} cannot run effects; its effect chain is ignored",
+                         entry.key);
+            link.effects = audio::AudioBusEffects{};
+        }
+
+        if (!ambisonic && entry.parent != MasterBusEntry &&
+            busEntries_[entry.parent].value.format == MixBusFormat::Ambisonics) {
+            Log::Warning(LogAudioBuses,
+                         "Speaker bus {Key} cannot feed ambisonic bus {Parent}; routing it to "
+                         "Master",
+                         entry.key, busEntries_[entry.parent].key);
+            link.parent = audio::AudioMixer::MasterBus();
+        }
+
         (void)busLinks_.TryPushBack(link);
     }
 
@@ -559,7 +580,9 @@ AudioDeviceContext::RouteOutcome AudioDeviceContext::BuildRoute(Record& record,
         record.baseBus = base ? base : baseDefaultBus_;
     }
 
-    add(record.baseBus, playable.enableBaseBus ? 1.0f : 0.0f,
+    // external send plugin voice는 기본 버스로 내지 않는다(UE AMS 500 — 3.55.2절).
+    const bool externalPlugin = record.pluginVoice && mixer_.IsSpatializerExternal();
+    add(record.baseBus, playable.enableBaseBus && !externalPlugin ? 1.0f : 0.0f,
         audio::AudioSendStage::PostAttenuation, nullptr, true);
     // 리버브 send(3.48.3절 — 기본 버스 다음, 감쇠 send 앞, 활성이고 level > 0일 때만).
     bool reverbDistance = false;

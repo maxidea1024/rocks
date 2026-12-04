@@ -6,6 +6,8 @@
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 
+ROCKS_DEFINE_HOST_SERVICE(rocks::audio::AudioSpatializerRegistry)
+
 // 믹서의 공간화 plugin·앰비소닉 부분이다(Docs/Design/AudioSystem 3.55절 AU10d — UE
 // IAudioSpatialization·SoundFieldRendering 대응). 제어 쪽(plugin 초기화·공간 seqlock 출판·plan 형식
 // 검사)과 RT 쪽(plugin hook·인코드·decode)이 함께 있다. 스레드 경계는 AudioMixer.h 머리 주석과
