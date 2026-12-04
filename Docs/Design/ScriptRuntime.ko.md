@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 16 · 상태: EI2a–EI2d3 구현
+기준일: 2026-12-02 · 개정 17 · 상태: EI2a–EI2e 구현(EI2f·EI2g 남음)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 17(2026-12-04): EI2e — 연동 목록(SparksEngineIntegration 개정 10)에 SE-O3·R3·R8과 EI2 상태 반영.
 - 개정 16(2026-12-04): EI2d3 구현(리뷰 반영 — 레코드 대조를 Initialize에서 등록 끝 탐침 객체로 옮김(생성 트랜잭션 override 오탐), 실패는 InvalidArgument, 공유 등록 과제 세부, Initialize 계약).
 - 개정 15(2026-12-04): EI2d3 설계(11절) — 레코드 대조는 클래스마다 첫 Initialize에서 스크립트 필드만, 그래프 왕복, 여러 Registry가 TypeRegistry를 공유할 때의 hook 문맥 문제를 EI3·EI6 과제로 기록.
 - 개정 14(2026-12-04): EI2d2b 구현(10절 "구현 중 정한 것" — 리뷰 반영, EI2c2 타입 참조 정정, interface 대상 필드는 EI2f).
