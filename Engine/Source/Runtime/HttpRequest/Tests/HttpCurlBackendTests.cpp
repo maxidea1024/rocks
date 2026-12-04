@@ -1,7 +1,5 @@
-#include <Base/Compiler.h>
-
-// libcurl 전송 백엔드가 빌드되는 곳(HttpRequest.Build.cs — Windows x64)에서만 돈다.
-#if ROCKS_PLATFORM_WINDOWS && ROCKS_ARCH_X64
+// libcurl 전송 백엔드가 빌드되는 곳에서만 돈다(HttpRequest.Build.cs가 알리는 정의).
+#if ROCKS_HTTPREQUEST_CURL_BACKEND
 
 #include <Core/Memory/SystemAllocator.h>
 #include <HttpRequest/HttpClient.h>

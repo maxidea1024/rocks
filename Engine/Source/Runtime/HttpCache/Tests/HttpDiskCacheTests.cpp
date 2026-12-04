@@ -1,4 +1,3 @@
-#include <Base/Compiler.h>
 #include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HttpCache/CachedHttpClient.h>
@@ -293,8 +292,9 @@ TEST(HttpDiskCache_ClearOnlyOwnedRegularFiles) {
     REQUIRE(fixture.cache.Clear());
 }
 
-// HttpClient 전송 백엔드가 있는 곳(Windows x64)에서만 CachedHttpClient가 초기화된다.
-#if ROCKS_PLATFORM_WINDOWS && ROCKS_ARCH_X64
+// HttpClient 전송 백엔드가 있는 곳에서만 CachedHttpClient가 초기화된다(HttpRequest.Build.cs가
+// 알리는 정의).
+#if ROCKS_HTTPREQUEST_CURL_BACKEND
 TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     Fixture fixture;
     REQUIRE(fixture.SetUp());

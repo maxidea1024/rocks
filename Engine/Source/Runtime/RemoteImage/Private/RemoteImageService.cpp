@@ -94,6 +94,19 @@ void RequestTaskCancel(const WorkerTaskHandle& task) noexcept {
     }
 }
 
+// 디코드 작업을 멈춘다. 아직 시작하지 않았으면 소유 스레드가 회수하고(scheduler는 취소된 대기
+// 작업을 본문 없이 끝내므로 끝 알림이 오지 않는다 — 회수해야 깨어남을 놓치지 않는다) 거짓을
+// 돌려준다. 이미 실행 중이면 취소를 요청하고 참이다(본문 끝에서 알린다).
+bool RevokeOrCancel(detail::ImageRequest& request) noexcept {
+    if (auto revoked = request.task.TryRevoke(); revoked && revoked.Value()) {
+        request.task.Reset();
+        return false;
+    }
+
+    RequestTaskCancel(request.task);
+    return true;
+}
+
 void Cancel(detail::RemoteImageServiceState& state, detail::ImageRequest& request) noexcept {
     request.cancelled = true;
     // 이미 끝난 전송은 NotFound다(완료가 곧 Pump로 온다).
@@ -105,8 +118,8 @@ void Cancel(detail::RemoteImageServiceState& state, detail::ImageRequest& reques
         }
     }
 
-    if (request.task.IsValid()) {
-        RequestTaskCancel(request.task);
+    if (request.task.IsValid() && !RevokeOrCancel(request)) {
+        Fail(request, ErrorCode::Cancelled);
     }
 }
 
@@ -448,13 +461,9 @@ Result<void> RemoteImageService::BeginClearCache() noexcept {
         }
 
         // 아직 시작하지 않은 디코드는 회수하고(그 결과는 버린다), 실행 중이면 취소를 요청한다 —
-        // DiscardClearedRequests가 terminal이 된 것만 지운다.
+        // DiscardClearedRequests가 terminal이 된 것만 지운다(실행 중인 것은 본문 끝 알림 뒤).
         if (request.task.IsValid()) {
-            RequestTaskCancel(request.task);
-            if (auto revoked = request.task.TryRevoke(); !revoked) {
-                Log::Warning(LogRemoteImage, "A remote image decode could not be revoked ({Error})",
-                             ErrorCodeName(revoked.Error()));
-            }
+            RevokeOrCancel(request);
         }
     }
 

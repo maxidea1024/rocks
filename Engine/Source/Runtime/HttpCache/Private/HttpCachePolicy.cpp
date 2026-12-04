@@ -39,8 +39,10 @@ struct FreshnessFields {
     bool noCache = false;
     bool hasControl = false;
     bool hasVary = false;
-    // Cache-Control이 없을 때만 보는 HTTP/1.0 Pragma: no-cache다(RFC 9111 5.4).
+    // Cache-Control이 없을 때만 보는 HTTP/1.0 Pragma: no-cache다(RFC 9111 5.4). 저장 헤더에도
+    // 남긴다 — 304 병합 뒤에도 재검증이 유지되게.
     bool pragmaNoCache = false;
+    bool hasPragma = false;
     Optional<uint64> maxAge;
     Optional<uint64> age;
     Optional<uint64> date;
@@ -284,6 +286,7 @@ bool ReadField(StringView name, StringView value, FreshnessFields& fields) noexc
     }
 
     if (EqualsIgnoringAsciiCase(name, "Pragma")) {
+        fields.hasPragma = true;
         fields.pragmaNoCache |= value.Contains("no-cache", StringComparison::IgnoreAsciiCase);
         return true;
     }
@@ -436,6 +439,10 @@ bool KeepStoredField(StringView name, const FreshnessFields* update) noexcept {
 
     if (EqualsIgnoringAsciiCase(name, "Expires")) {
         return !update || !update->expires;
+    }
+
+    if (EqualsIgnoringAsciiCase(name, "Pragma")) {
+        return !update || !update->hasPragma;
     }
 
     if (EqualsIgnoringAsciiCase(name, "ETag")) {

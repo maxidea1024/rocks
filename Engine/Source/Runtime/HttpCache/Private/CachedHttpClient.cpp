@@ -369,8 +369,16 @@ void ReadStored(CachedHttpState& state, CachedRequest& job) noexcept {
         // 손상·지금 한도를 넘는 레코드는 miss로 받고 다음 쓰기가 교체한다(WriteIfAbsent).
         if (stored.Error() == ErrorCode::CorruptData ||
             stored.Error() == ErrorCode::CapacityExceeded) {
-            Log::Warning(LogHttpCache, "A cached record is unusable ({Error}) and will be replaced",
+            Log::Warning(LogHttpCache, "A cached record is unusable ({Error}) and is removed",
                          ErrorCodeName(stored.Error()));
+            // 새 응답이 저장되지 않아도(보관 불가·200 아님) 다음 요청이 같은 레코드를 다시 읽지
+            // 않게 지운다.
+            if (auto removed = state.disk.Remove(job.key.View());
+                !removed && removed.Error() != ErrorCode::NotFound) {
+                Log::Warning(LogHttpCache,
+                             "An unusable cache record could not be removed ({Error})",
+                             ErrorCodeName(removed.Error()));
+            }
         } else if (stored.Error() != ErrorCode::NotFound) {
             job.result.cacheError = stored.Error();
         }

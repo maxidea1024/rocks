@@ -68,6 +68,22 @@ TEST(HttpCachePolicy_InvalidExpiresAndPragma) {
         inspect("HTTP/1.0 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n"
                 "Expires: Sun, 06 Nov 1994 08:50:37 GMT\r\nPragma: no-cache\r\n\r\n");
     CHECK(legacy.storable && legacy.freshMs == 0);
+
+    // 저장 헤더와 validator 없는 304 병합 뒤에도 Pragma: no-cache가 남아 계속
+    // 재검증한다(Cache-Control 없음).
+    SystemAllocator allocator;
+    Array<uint8> stored(allocator);
+    constexpr StringView pragma = "HTTP/1.0 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n"
+                                  "Expires: Sun, 06 Nov 1994 09:49:37 GMT\r\nETag: \"p\"\r\n"
+                                  "Pragma: no-cache\r\n\r\n";
+    REQUIRE(http::MakeStoredCacheHeaders(
+        {reinterpret_cast<const uint8*>(pragma.Data()), pragma.ByteCount()}, stored));
+    CHECK(http::InspectCacheResponse(stored.View(), ReceivedMs, 0).freshMs == 0);
+    constexpr StringView bare = "HTTP/1.1 304 Not Modified\r\n\r\n";
+    REQUIRE(http::MergeValidatedCacheHeaders(
+        stored.View(), {reinterpret_cast<const uint8*>(bare.Data()), bare.ByteCount()}, stored));
+    const auto merged = http::InspectCacheResponse(stored.View(), ReceivedMs, 0);
+    CHECK(merged.storable && merged.freshMs == 0);
 }
 
 TEST(HttpCachePolicy_UnsafeOrAmbiguousResponsesAreNotReused) {

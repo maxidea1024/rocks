@@ -17,7 +17,9 @@ public sealed class HttpRequest : EngineModuleRules
             // Platforms with libcurl build Private/Win64 (the transfer backend); the others build Private/Unsupported.
             Sources = module.Sources.Where(source => IsPlatformSource(source, hasCurl ? "Win64" : "Unsupported") ||
                 (!IsPlatformSource(source, "Win64") && !IsPlatformSource(source, "Unsupported"))).ToArray(),
-            PrivateDependencies = hasCurl ? ["LibCurl"] : []
+            PrivateDependencies = hasCurl ? ["LibCurl"] : [],
+            // Tells dependents (tests) whether HttpClient has a transfer backend here; without one Initialize returns Unsupported.
+            PublicDefines = [.. module.PublicDefines, $"ROCKS_HTTPREQUEST_CURL_BACKEND={(hasCurl ? 1 : 0)}"]
         };
     }
 
