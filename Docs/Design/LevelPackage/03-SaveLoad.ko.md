@@ -51,6 +51,8 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 
 **새 레벨**: `asset-new --type LevelAsset`의 팩토리는 정책 없는 임시 Registry에 빈 Level 하나를 만들어 인코딩한 본문을 둔다(노드 1개). 편집기 "새 레벨"도 같은 팩토리다.
 
+**LP3c 구현**(2026-12-04): Developer 모듈 `LevelAssetsEditor` — `RegisterLevelAssetHooks`(값 본문 표지 + 태그 `Level.Objects`·`Level.Actors`), `ClassifyLevelReferences`(2.4절 표 — 레벨 대상은 Hard가 되지 않음, 없는 대상 Missing 경고·Required면 MissingDependency), `NewLevelAsset`(정책 없는 임시 Registry의 빈 Level을 인코딩 → `Create`·`StageBulk`·`WriteSaveFields`). `SaveLevel`·`OpenLevel`은 World 저장 검증·편입 옵션(LP3w) 뒤 같은 모듈에 더한다.
+
 **저장**(`LevelAssetsEditor::SaveLevel(world, level, asset)`):
 
 1. 안전 지점: Tick 밖이고 World에 대기 중인 파괴·미룬 편집 효과가 없어야 한다(엔진 런타임 4.6절 — 정리 전이면 파괴 대기 Actor가 함께 저장된다). 그 조회·정리 API는 World 몫이다(6장 — 지금 `FlushDestroys`는 private). 대기가 있으면 `Busy`이고, 편집기가 먼저 정리한 뒤 다시 부른다.
