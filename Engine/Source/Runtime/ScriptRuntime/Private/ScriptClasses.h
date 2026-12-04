@@ -44,6 +44,8 @@ struct ScriptClassRecord {
     bool captured = false;
     // 기반 사슬의 Sparks 필드 수(바뀐 필드 자리 — InstanceState::dirty).
     uint32 chainFields = 0;
+    // 기반이 이 runtime의 Sparks 클래스면 그 기록(엔진 기반이면 null).
+    ScriptClassRecord* base = nullptr;
     String name;
     String toolName;
     Array<FieldSchema> fields;

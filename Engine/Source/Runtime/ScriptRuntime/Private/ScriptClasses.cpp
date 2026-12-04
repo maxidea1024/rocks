@@ -7,6 +7,7 @@
 #include <Object/ExternalFieldOps.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
@@ -473,9 +474,11 @@ struct ScriptClassOps {
         }
 
         uint32 baseFields = 0;
+        ScriptClassRecord* sparksBase = nullptr;
         for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
             if (other->id == GuidOf(entry.baseId)) {
                 baseFields = other->chainFields;
+                sparksBase = other.Get();
             }
         }
 
@@ -490,6 +493,7 @@ struct ScriptClassOps {
         record.classIndex = classIndex;
         record.id = GuidOf(entry.id);
         record.chainFields = baseFields + entry.fieldCount;
+        record.base = sparksBase;
         StringBuilder<ToolNameBytes> toolName(*runtime.allocator_);
         AppendToolName(toolName,
                        bytecode.path == sparks::NoBytecodeIndex ? StringView()
@@ -705,6 +709,14 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
         }
     }
 
+    // 레코드 대조(SR-D13): 등록한 클래스마다 탐침 객체로 본다 — 어긋나면 등록을 되돌린다.
+    for (usize at = first; at < classes_.Size(); ++at) {
+        if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {
+            RollbackClasses(first);
+            return probed;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -712,8 +724,11 @@ void ScriptRuntime::RollbackClasses(usize first) noexcept {
     TypeRegistry& types = host_.Registry().Types();
     while (classes_.Size() > first) {
         detail::ScriptClassRecord& record = *classes_[classes_.Size() - 1];
-        // 방금 등록한 타입이라 객체가 없다 — 해제가 실패하지 않는다.
-        static_cast<void>(types.Unregister(record.token));
+        // 방금 등록한 타입이라 객체가 없다(탐침은 회수했다) — 해제가 실패하면 함수표가 해제될
+        // 문맥을 가리키게 되므로 계약 위반이다.
+        if (auto removed = types.Unregister(record.token); !removed) {
+            platform::Fatal("Rollback of a just-registered Sparks class failed");
+        }
         session_.ReleaseInitialValues(record.initial);
         static_cast<void>(classes_.TryRemoveAt(classes_.Size() - 1));
     }

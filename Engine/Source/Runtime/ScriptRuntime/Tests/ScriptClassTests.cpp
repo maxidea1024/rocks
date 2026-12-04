@@ -9,6 +9,8 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
+#include <ObjectSerialization/ClassDefaults.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 #include <TestSupport/Test.h>
@@ -358,6 +360,167 @@ TEST(ScriptClass_RegistersAndAttachesInstances) {
         CHECK(runtime.Session().AttachedCount() == 0);
         REQUIRE(runtime.UnregisterClasses());
         CHECK(runtime.ClassCount() == 0);
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 클래스 기본값 레코드와 첫 Initialize의 대조(SR-D13), 그래프 저장·로드 왕복과 차이 저장(EI2d3).
+TEST(ScriptClass_DefaultsRecordAndGraphRoundTrip) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x5343, 3});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*scene.module, reason);
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        {
+            // 캡처한 클래스는 레코드가 있다(스크립트 필드 값은 캡처에서 온다).
+            auto lease = scene.types.Acquire(ScoreType);
+            REQUIRE(lease);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            // 레코드 대조는 등록 끝의 탐침이 했다(탐침은 회수됐다). Initialize는 대조하지 않으므로
+            // spawn 전에 값이 바뀐(override) 객체도 정상이다.
+            CHECK(runtime.Session().AttachedCount() == 0);
+            auto fresh = registry.NewObject<CallTarget>(access, ScoreType, {}, {});
+            REQUIRE(fresh);
+            REQUIRE(runtime.Initialize(fresh.Value().Handle()));
+            auto bonus = registry.NewObject<CallTarget>(access, BonusType, {}, {});
+            REQUIRE(bonus);
+            FieldValue changed(allocator);
+            changed.kind = ValueKind::Int64;
+            changed.signedInteger = 77;
+            REQUIRE(Write(registry, bonus.Value().Handle(), PointsId, changed));
+            REQUIRE(runtime.Initialize(bonus.Value().Handle()));
+            bool differs = false;
+            {
+                // 같은 대조를 직접 보면 바뀐 스크립트 필드가 레코드와 다르다(필드 로그).
+                Array<PropertyPathBuffer> diff(allocator);
+                REQUIRE(
+                    FindChangedFields(registry, access, bonus.Value().Handle(), allocator, diff));
+                for (const PropertyPathBuffer& path : diff) {
+                    differs = differs || path.steps[0].fieldId == PointsId;
+                }
+            }
+
+            CHECK(differs);
+
+            // Transient 스크립트 필드(`@edit`·`@save` 없음)는 저장되지 않아 로드 뒤 캡처 값이다.
+            FieldValue scratch(allocator);
+            scratch.kind = ValueKind::Int32;
+            scratch.signedInteger = 99;
+            REQUIRE(Write(registry, fresh.Value().Handle(), ScratchId, scratch));
+
+            // 그래프 왕복: 저장한 스크립트 필드가 같은 Registry의 새 객체로 돌아온다(attach 뒤
+            // staged decode).
+            FieldValue points(allocator);
+            points.kind = ValueKind::Int64;
+            points.signedInteger = 42;
+            FieldValue title(allocator);
+            title.kind = ValueKind::Utf8String;
+            REQUIRE(title.string.TryAssign("saved"));
+            REQUIRE(Write(registry, fresh.Value().Handle(), PointsId, points));
+            REQUIRE(Write(registry, fresh.Value().Handle(), TitleId, title));
+            auto bytes = SaveObjectGraph(allocator, registry, access, fresh.Value().Handle());
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, scene.types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                CHECK(copy != fresh.Value().Handle());
+                FieldValue value(allocator);
+                REQUIRE(Read(registry, copy, PointsId, value));
+                CHECK(value.signedInteger == 42);
+                REQUIRE(Read(registry, copy, TitleId, value));
+                CHECK(value.string.View() == StringView("saved"));
+                REQUIRE(Read(registry, copy, ScratchId, value));
+                CHECK(value.signedInteger == 2);
+                CHECK(runtime.Session().AttachedCount() == 3);
+            }
+
+            // 차이 저장: 레코드와 같은 스크립트 필드는 빠진다.
+            auto plain = registry.NewObject<CallTarget>(access, ScoreType, {}, {});
+            REQUIRE(plain);
+            ObjectGraphSaveOptions options;
+            options.baseline = GraphBaseline::Editor;
+            auto plainBytes =
+                SaveObjectGraph(allocator, registry, access, plain.Value().Handle(), options);
+            auto changedBytes =
+                SaveObjectGraph(allocator, registry, access, fresh.Value().Handle(), options);
+            REQUIRE(plainBytes);
+            REQUIRE(changedBytes);
+            CHECK(changedBytes.Value().Size() > plainBytes.Value().Size());
+        }
+
+        // 캡처할 수 없는 클래스(NeedsInit — `$init`이 로그를 남기는 손 bytecode 모사)는 레코드가
+        // 없고(ExternalDefaults), 객체는 0 값으로 붙어 Initialize가 `$init`을 돈다. 전부 저장
+        // 왕복이다.
+        Compiled noisy(allocator);
+        const sparks::BytecodeModule* noisyModule = noisy.Build(
+            scene.schema.View(),
+            "class Noisy : CallTarget {\n    @save var Level = 4;\n}\n\nfn LogInit(owner: "
+            "CallTarget?) {\n    if (owner == null || owner != null) {\n        "
+            "Log.Info(\"init\");\n"
+            "    }\n}\n",
+            "Noisy.spark", R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Noisy.Noisy", "id": "00000000000000000000000000000401", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Noisy.Noisy.Level", "id": "00000000000000000000000000000402", "aliases": [], "retired": false }
+] })json");
+        CHECK(noisy.FirstDiagnostic() == StringView());
+        REQUIRE(noisyModule);
+        auto& noisyClasses = const_cast<sparks::BytecodeModule*>(noisyModule)->classes;
+        noisyClasses[ClassNamed(*noisyModule, "Noisy")].initializer =
+            FunctionNamed(*noisyModule, "LogInit");
+        auto noisyLinked = runtime.AddModule(*noisyModule, reason);
+        REQUIRE(noisyLinked);
+        REQUIRE(runtime.RegisterClasses(*noisyLinked.Value(), reason));
+        constexpr TypeId NoisyType{0, 0x401};
+        constexpr Guid LevelId{0, 0x402};
+        {
+            auto lease = scene.types.Acquire(NoisyType);
+            REQUIRE(lease);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::WithoutRecord);
+            CHECK(status.Value().diagnostic.reason == ClassDefaultsReason::ExternalDefaults);
+        }
+
+        {
+            auto object = registry.NewObject<CallTarget>(access, NoisyType, {}, {});
+            REQUIRE(object);
+            FieldValue value(allocator);
+            REQUIRE(Read(registry, object.Value().Handle(), LevelId, value));
+            CHECK(value.signedInteger == 0);
+            auto ran = runtime.Initialize(object.Value().Handle());
+            REQUIRE(ran);
+            CHECK(ran.Value().outcome == sparks::VmOutcome::Returned);
+            CHECK(ran.Value().steps > 0);
+            FieldValue level(allocator);
+            level.kind = ValueKind::Int64;
+            level.signedInteger = 5;
+            REQUIRE(Write(registry, object.Value().Handle(), LevelId, level));
+            auto bytes = SaveObjectGraph(allocator, registry, access, object.Value().Handle());
+            REQUIRE(bytes);
+            auto loaded =
+                LoadObjectGraph(allocator, registry, scene.types, access, bytes.Value().View());
+            REQUIRE(loaded);
+            REQUIRE(Read(registry, loaded.Value().Handle(), LevelId, value));
+            CHECK(value.signedInteger == 5);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
     }
 
     REQUIRE(scene.registration.Unregister());
