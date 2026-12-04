@@ -842,6 +842,8 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
     record.flow = UsageFlow(SurfaceUsage::Decal);
     record.children[0] = child.Value();
     record.operand = coverage.Value();
+    // UE ConvertToDecal은 늘 parameter blending이다(MES:2013 — 한도 셈, 6.11절 LS1a).
+    record.parameterBlending = true;
     return EmitSurface(context, record);
 }
 

@@ -2,7 +2,7 @@
 #include <Material/MaterialGraphReferences.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
@@ -30,10 +30,11 @@ Result<void> Add(Array<MaterialGraphReference>& out, MaterialAssetReferenceRole 
 Result<AssetId> NodeAssetReference(const nodegraph::GraphNode& node, const TypeSchema& schema,
                                    StringView field) noexcept {
     SystemAllocator scratch;
-    auto reader = material::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
+    auto reader =
+        nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
     auto reference = reader ? reader.Value().OpenStruct(
                                   field, GeneratedType<material::MaterialAssetReference>::Schema())
-                            : Result<material::NodePropertyReader>::Failure(reader.Error());
+                            : Result<nodegraph::NodePropertyReader>::Failure(reader.Error());
     auto id = reference ? reference.Value().ReadGuid("assetId", Guid{})
                         : Result<Guid>::Failure(reference.Error());
     if (!id) {
@@ -48,7 +49,8 @@ Result<AssetId> NodeAssetReference(const nodegraph::GraphNode& node, const TypeS
 // TextureSampleParameter의 이름 없는 경로). 읽지 못하면 거짓이다(번역이 진단한다). 오류: 할당 실패.
 Result<bool> HasParameterName(const nodegraph::GraphNode& node, const TypeSchema& schema) noexcept {
     SystemAllocator scratch;
-    auto reader = material::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
+    auto reader =
+        nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
     auto name = reader ? reader.Value().ReadText("parameterName")
                        : Result<StringView>::Failure(reader.Error());
     if (!name) {
@@ -64,13 +66,14 @@ Result<bool> HasParameterName(const nodegraph::GraphNode& node, const TypeSchema
 Result<void> LayerReferences(const nodegraph::GraphNode& node, const TypeSchema& schema, bool stack,
                              Array<MaterialGraphReference>& out) noexcept {
     SystemAllocator scratch;
-    auto reader = material::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
+    auto reader =
+        nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(), schema);
     if (!reader) {
         return reader.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(reader.Error())
                                                         : Result<void>::Success();
     }
 
-    const auto add = [&](material::NodePropertyReader& element, StringView field) noexcept {
+    const auto add = [&](nodegraph::NodePropertyReader& element, StringView field) noexcept {
         auto reference =
             element.OpenStruct(field, GeneratedType<material::MaterialAssetReference>::Schema());
         auto id = reference ? reference.Value().ReadGuid("assetId", Guid{})
@@ -87,7 +90,7 @@ Result<void> LayerReferences(const nodegraph::GraphNode& node, const TypeSchema&
         "defaultLayers", GeneratedType<material::LayerStackDefaults>::Schema());
     auto layers = defaults ? defaults.Value().OpenStructArray(
                                  "layers", GeneratedType<material::LayerStackLayer>::Schema())
-                           : Result<material::NodePropertyList>::Failure(defaults.Error());
+                           : Result<nodegraph::NodePropertyList>::Failure(defaults.Error());
     for (usize at = 0; layers && at < layers.Value().Count(); ++at) {
         auto element = layers.Value().Element(at);
         if (!element) {

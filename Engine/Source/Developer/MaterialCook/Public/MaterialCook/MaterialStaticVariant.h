@@ -9,19 +9,12 @@ namespace rocks {
 struct ObjectAccessContext;
 class ObjectRegistry;
 
-// MaterialInstance가 static 변형인가다(Docs/Design/MaterialSystem 12.9절 MS6b 2항 — UE
-// UMaterialInstance::InitStaticPermutation, MaterialInstance.cpp:2422). 부모가 있고 이 인스턴스의
-// 자기 override가 부모 사슬의 유효 값을 바꾸면 참이다:
-// - static 값(StaticSwitch·StaticComponentMask·StaticEnum): parameterId마다(번역이 parameterId로
-//   찾는다 — 유효 입력 합치기와 같은 기준) 이 인스턴스의 처음 override가 부모 사슬에서 가장 가까운
-//   같은 parameterId override와 다르거나, 부모 사슬에 없으면 다르다.
-// - 변형을 만드는 trait 11칸(MaterialTraitOverrides::HasStaticPermutationOverrides): 칸마다 부모
-//   사슬의 가장 가까운 override, 없으면 루트 Material traits와 비교한다(opacityMaskClipValue는
-//   1e-8 근사 — UE IsNearlyEqual). 사용 대상은 이름마다 가장 가까운 추가·제거, 없으면 루트 usage다.
-//   루트가 엔진 기본 머티리얼이면 trait 칸은 보지 않는다(UE MI:5172–5176).
-// - 레이어 스택 override는 유효 레이어 스택이 부모의 유효 스택과 다르면 참이다(12.10절 MS7a 2항 —
-//   ResolveMaterialLayerStack).
-// 에셋 Registry 접근 범위 안에서 부른다(부모 사슬은 hard 참조라 함께 상주한다).
+// MaterialInstance가 static 변형인가다(Docs/Design/MaterialSystem 12.11절 MS7c — UE
+// UMaterialInstance::InitStaticPermutation, MaterialInstance.cpp:2422). 부모가 있고 사슬 끝에
+// 루트가 있으며 HasMaterialStaticVariantOverrides(자기 static 값·변형 trait·레이어 스택 override)가
+// 참이면 참이다. 색인 태그·런타임 경고와 같은 함수라 사용 대상 유도가 변형 아래로 내려가지 않아도
+// 셰이더가 빠지지 않는다. UE와 다른 점(trait 값 비교·엔진 특수 머티리얼 예외 없음)은 12.11절. 에셋
+// Registry 접근 범위 안에서 부른다(부모 사슬은 hard 참조라 함께 상주한다).
 //
 // 사용 예(인스턴스 쿠킹 처리기):
 //   auto variant = IsMaterialStaticVariant(*context.registry, context.access, asset);

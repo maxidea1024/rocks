@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/PhysicsField/EvaluatePhysicsIntegerFieldProperties.generated.h>
 #include <MaterialSchema/Nodes/PhysicsField/EvaluatePhysicsIntegerFieldProperties.h>
@@ -22,37 +23,37 @@ namespace rocks::material::detail {
 namespace {
 
 constexpr MaterialPinDefinition SamplePhysicsVectorFieldPins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition SamplePhysicsScalarFieldPins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition SamplePhysicsIntegerFieldPins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition EvaluatePhysicsVectorFieldPins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition EvaluatePhysicsScalarFieldPins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
 
 constexpr MaterialPinDefinition EvaluatePhysicsIntegerFieldPins[] = {
-    MaterialInput("WorldPosition", MaterialPinType::Numeric, "WorldPosition", {},
+    MaterialInput("WorldPosition", MaterialPinType::Numeric, "World Position", {},
                   MaterialPinFlags::HideValue),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
@@ -61,34 +62,40 @@ constexpr MaterialNodeDefinition PhysicsFieldDefinitions[] = {
     MaterialNode("Material.SamplePhysicsVectorField")
         .Properties(&GeneratedType<SamplePhysicsVectorFieldProperties>::Schema)
         .Pins(SamplePhysicsVectorFieldPins)
+        .DynamicPins(&WorldPositionDisplayNames<SamplePhysicsVectorFieldProperties>)
         .Menu("SamplePhysicsVectorField", "Physics Field", "Utility",
               "Material expresions to sample the global physics field")
         .Features(ToMask(MaterialContextFeature::PhysicsField)),
     MaterialNode("Material.SamplePhysicsScalarField")
         .Properties(&GeneratedType<SamplePhysicsScalarFieldProperties>::Schema)
         .Pins(SamplePhysicsScalarFieldPins)
+        .DynamicPins(&WorldPositionDisplayNames<SamplePhysicsScalarFieldProperties>)
         .Menu("SamplePhysicsScalarField", "Physics Field", "Utility", "SamplePhysicsScalarField.")
         .Features(ToMask(MaterialContextFeature::PhysicsField)),
     MaterialNode("Material.SamplePhysicsIntegerField")
         .Properties(&GeneratedType<SamplePhysicsIntegerFieldProperties>::Schema)
         .Pins(SamplePhysicsIntegerFieldPins)
+        .DynamicPins(&WorldPositionDisplayNames<SamplePhysicsIntegerFieldProperties>)
         .Menu("SamplePhysicsIntegerField", "Physics Field", "Utility", "SamplePhysicsIntegerField.")
         .Features(ToMask(MaterialContextFeature::PhysicsField)),
     MaterialNode("Material.EvaluatePhysicsVectorField")
         .Properties(&GeneratedType<EvaluatePhysicsVectorFieldProperties>::Schema)
         .Pins(EvaluatePhysicsVectorFieldPins)
+        .DynamicPins(&WorldPositionDisplayNames<EvaluatePhysicsVectorFieldProperties>)
         .Menu("Evaluate Physics Vector Field", "Physics Field", "EvalPhysicsVectorField",
               "Evaluate Physics Vector Field.")
         .Features(ToMask(MaterialContextFeature::PhysicsField)),
     MaterialNode("Material.EvaluatePhysicsScalarField")
         .Properties(&GeneratedType<EvaluatePhysicsScalarFieldProperties>::Schema)
         .Pins(EvaluatePhysicsScalarFieldPins)
+        .DynamicPins(&WorldPositionDisplayNames<EvaluatePhysicsScalarFieldProperties>)
         .Menu("Evaluate Physics Scalar Field", "Physics Field", "EvalPhysicsScalarField",
               "Evaluate Physics Scalar Field.")
         .Features(ToMask(MaterialContextFeature::PhysicsField)),
     MaterialNode("Material.EvaluatePhysicsIntegerField")
         .Properties(&GeneratedType<EvaluatePhysicsIntegerFieldProperties>::Schema)
         .Pins(EvaluatePhysicsIntegerFieldPins)
+        .DynamicPins(&WorldPositionDisplayNames<EvaluatePhysicsIntegerFieldProperties>)
         .Menu("Evaluate Physics Integer Field", "Physics Field", "EvalPhysicsIntegerField",
               "Evaluate Physics Integer Field.")
         .Features(ToMask(MaterialContextFeature::PhysicsField)),

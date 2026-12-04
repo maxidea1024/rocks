@@ -118,7 +118,7 @@ struct NodeTypeDescriptor {
 ```
 
 - 핀 목록 = `staticPins` + `dynamicPins(...)`. 같은 키가 두 번 나오면 등록·검증 오류다.
-- `dynamicPins`는 문서 읽기 view와 NamePool(동적 핀 키를 만든다)을 받는다. 동적 핀의 표시 이름은 핀 목록보다 오래 사는 data(서술 모듈 data 또는 노드 속성 바이트)를 가리킨다. `CollapsedGraph`가 하위 그래프 경계에서 핀을 유도해야 하기 때문이다(GD25). 이때 의존 관계(노드 → 참조 그래프)를 등록하고, 참조 그래프의 경계 노드가 바뀌면 그 노드의 핀 cache를 무효화한다.
+- `dynamicPins`는 문서 읽기 view와 NamePool(동적 핀 키를 만든다)을 받는다. 동적 핀의 표시 이름은 핀 목록보다 오래 사는 data(서술 모듈 data 또는 노드 속성 바이트)를 가리킨다. 동적 핀 함수는 `PinList::SetDisplayName(key, displayName)`으로 이미 목록에 있는 핀(정적 핀 포함)의 표시 이름만 바꿀 수 있다(키·방향·타입·순서는 바꾸지 못한다 — 속성·연결에 따라 UE가 표시 이름을 바꾸는 노드, MaterialSystem 19.13.3절 UXR13). 바꾼 이름도 같은 수명 규칙을 따른다. 속성 변경으로 표시 이름만 달라져도 `NodePinsChanged`를 기록한다. 표시 이름이 그 노드의 입력 간선에 따라 바뀌는 종류(머티리얼 `SurfaceFromShadingModel` — UE도 연결로 이름을 바꾼다)는 간선 통지(`EdgeAdded`·`EdgeRemoved`)를 받은 화면이 받는 노드의 핀을 다시 모은다(UE `ReconstructNode`와 같은 자리). `CollapsedGraph`가 하위 그래프 경계에서 핀을 유도해야 하기 때문이다(GD25). 이때 의존 관계(노드 → 참조 그래프)를 등록하고, 참조 그래프의 경계 노드가 바뀌면 그 노드의 핀 cache를 무효화한다.
 - 핀 목록 cache는 노드 단위다. 속성이 바뀌거나 등록된 의존 그래프가 바뀔 때만 무효화한다.
 - 표시 이름·도움말은 영어로 등록한다(런타임 메시지 규칙). 한도는 UiToolkit UD14·UD16의 상수를 쓴다(화면 단계 NG5에서 검사). 지역화 `Text`로 바꾸는 것은 화면이 한다.
 - 서술의 `StringView`·`Span`이 가리키는 data는 서술을 등록한 모듈의 것이고, 등록 때 넘긴 module lease가 수명을 지킨다. 등록표는 핀·통과 쌍 배열을 소유 복사한다(계획 14.6절). 동적 핀의 표시 이름은 복사하지 않는다(위 `dynamicPins` 항목). NG1에서 핀 목록 cache를 두면 속성 변경 때 그 노드 cache를 함께 무효화하므로 dangling이 생기지 않는다.

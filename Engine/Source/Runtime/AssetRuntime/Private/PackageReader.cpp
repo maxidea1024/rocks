@@ -1271,6 +1271,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "SourceSamplesOutOfRange";
     case AssetDiagnosticCode::SourcePrimingUnknown:
         return "SourcePrimingUnknown";
+    case AssetDiagnosticCode::UnmatchedParameterOverride:
+        return "UnmatchedParameterOverride";
+    case AssetDiagnosticCode::UnresolvedEntityReference:
+        return "UnresolvedEntityReference";
     }
 
     return "Unknown";
@@ -1289,6 +1293,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::IgnoredSourceChunks:
     case AssetDiagnosticCode::SourceSamplesOutOfRange:
     case AssetDiagnosticCode::SourcePrimingUnknown:
+    case AssetDiagnosticCode::UnmatchedParameterOverride:
+    case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::EncoderUnavailable:
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:

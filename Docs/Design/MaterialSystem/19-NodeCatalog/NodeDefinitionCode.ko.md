@@ -59,7 +59,7 @@ MS1b는 19.6절 표의 "구현"·"TODO" 노드 297개의 정의(핀·속성 stru
   | CustomHlsl | 입력 `inputs`(타입 Any — UE도 텍스처 객체를 HLSL 인자로 받는다), 출력 Result(`outputType`)·`additionalOutputs`(이름 없는 추가 출력은 핀이 없다, 추가 출력이 있으면 Result 표시 이름이 "return" — UE `RebuildOutputs`) | 입력은 사용자 이름, 비면 `Input<n>`. 출력은 Result·사용자 이름(키 충돌 규칙) |
   | Switch | `inputs` 분기 입력(정적 SwitchValue·Default 뒤) | 사용자 이름, 비면 `Input<n>` |
   | Convert | `convertInputs`·`convertOutputs`(성분 폭 타입) | `Input<n>`·`Output<n>` |
-  | Operator | `dynamicInputs` | A–Z, 27번째부터 `Input<n>`(표시 이름 없음 — UE는 "Input <n>") |
+  | Operator | `dynamicInputs` | A–Z, 27번째부터 `Input<n>`(n은 1부터, 표시 이름은 UE와 같은 "Input <n>" — 정적 글자 표 `OperatorInputDisplayNames`, MaxPinsPerNode까지) |
   | 텍스처·SVT 샘플 계열 | `mipValueMode`가 MipLevel·MipBias면 MipValue, Derivative면 CoordinatesDX·CoordinatesDY | UE 멤버 이름 |
   | RVT 샘플 | MipLevel·MipBias면 MipValue, DerivativeUV·DerivativeWorld면 DDX·DDY | UE 멤버 이름 |
   | TextureObject·TextureObjectParameter | 출력 Result(타입은 `texture`의 기대 클래스, 비면 Texture2D) | Result |
@@ -76,7 +76,6 @@ MS1b는 19.6절 표의 "구현"·"TODO" 노드 297개의 정의(핀·속성 stru
 - UE가 계속 저장하지만 편집 지정자가 없는 칸 중 핀을 정하는 사본(FunctionCall 입출력, LayerStack 입력, MaterialCache 속성, Convert 성분 대응 `convertMappings`, NamedRerouteUsage `declaration`, 함수 입출력 노드 `id`)은 속성에 넣는다(19.13.2절 예외).
 - **UE와 다른 점**:
   - UE Custom 생성자는 이름 없는 입력 하나를 더하지만 Rocks 새 노드는 입력이 없다(배열 기본값은 정적 data로 주지 않는다). Operator·Switch의 기본 입력 배열도 비어 있다(UE 생성자는 Operator에 `Arity`개, Switch에 이름 없는 입력 하나를 더한다). 에디터의 노드 추가 명령이 UE와 같은 수를 채운다(14장 E15).
-  - Operator 27번째 이후 입력의 표시 이름이 없다. 속성에 따라 바뀌는 정적 핀 표시 이름은 대표 이름 하나다.
   - TextureObjectParameter 출력은 UE `MCT_Texture`(아무 텍스처)가 아니라 `texture`의 기대 클래스로 좁힌 타입이다(TextureObject와 같은 규칙). 연결 검사가 텍스처 종류를 미리 본다.
   - 동적 입력에는 `Required`가 없다(`PinDescriptor`에 필수 표지가 없다). 연결이 없을 때 오류인지는 lowering(MS2)이 속성을 보고 UE `Compile`대로 판정한다.
   - Custom 추가 출력의 타입은 이름 있는 추가 출력 각자의 `outputType`이다. UE `GetOutputValueType`은 이름 없는 출력을 건너뛴 뒤에도 원래 색인으로 찾아 타입이 어긋날 수 있다. Rocks는 핀과 원소를 바로 잇는다.
@@ -84,10 +83,19 @@ MS1b는 19.6절 표의 "구현"·"TODO" 노드 297개의 정의(핀·속성 stru
   - Aggregate 핀 타입은 이름으로 속성을 찾는다. UE `GetPinValueType`은 핀 위치로 aggregate 속성을 찾는다(`MaterialExpressions.cpp:23383–23395`). 정적 PrototypeInput·Result는 Rocks에서 `Any`·표시 "Prototype"이다. UE는 내장 종류일 때 `MCT_MaterialAttributes`이고 Prototype 표시 이름이 aggregate 이름이다(`:23371–23377`) — 사용자 aggregate 에셋(TODO MPQ-MaterialAggregate)이 생길 때 맞춘다.
 - **필수 입력**(`Required` — 연결이 없으면 번역 오류)은 UE `Compile`이 연결 없음을 오류로 내는 입력이다(`if (!X.GetTracedInput().Expression) return Compiler->Errorf(...)` 꼴, 가장 가까운 조상의 `Compile`). UE `meta=(RequiredInput)`·`IsInputConnectionRequired`는 편집기 표시(굵은 핀)일 뿐이라 근거로 쓰지 않는다. 예: Substrate BSDF 입력은 메타가 없어 표시는 필수지만 `Compile`이 기본값을 넣으므로 Rocks에서는 필수가 아니다. 입력 배열 스위치(Quality·RenderPath·CapabilityTier)의 Default는 UE `IsInputConnectionRequired`와 `Compile`이 함께 요구하므로 필수다. 각 노드의 lowering 단계(MS2)가 `Compile`을 옮기며 이 표를 다시 확인한다.
 - static 전용 입력은 `StaticOnly`(핀 타입 StaticBool·StaticInt·StaticEnum), UE `meta=(AdvancedDisplay)` 입력은 `Advanced`다. 기본값이 없는 입력은 값 편집을 숨긴다(`HideValue` — UE도 입력 덮기 상수가 없는 입력에는 칸이 없다).
-- **표시 이름**은 UE `GetInputName`이다. 재정의가 없으면 UE 기본 규칙대로 입력 멤버 이름 그대로이고(띄어쓰기 없음), C 배열 입력은 `<이름>_<색인>`이다(UE `UMaterialExpression::GetInputName`). UE가 속성에 따라 바꾸는 표시 이름(world 위치 원점에 따른 "Absolute World Position" 등, Substrate shading model별 이름)은 정적 핀에서는 대표 이름 하나로 둔다. 동적 핀은 UE와 같게 바꾼다.
+- **표시 이름**은 UE `GetInputName`이다. 재정의가 없으면 UE 기본 규칙대로 입력 멤버 이름 그대로이고(띄어쓰기 없음), C 배열 입력은 `<이름>_<색인>`이다(UE `UMaterialExpression::GetInputName`). 동적 핀은 UE와 같게 바꾼다. UE가 속성·연결에 따라 바꾸는 **정적 핀 표시 이름**은 정의에 UE 기본 속성일 때의 이름을 두고, 그 노드의 동적 핀 함수가 `nodegraph::PinList::SetDisplayName`으로 UE와 같게 바꾼다(UXR13, MS10 — 키·타입·순서는 그대로라 연결은 영향이 없다). 바꾼 이름도 정적 data를 가리킨다.
+
+  | 노드 | 핀(키) | UE 표시 이름 |
+  |---|---|---|
+  | Noise·VectorNoise·DistanceToNearestSurface·DistanceFieldGradient·DistanceFieldApproxAo | Position | `worldPositionOriginType` Absolute → "World Position", CameraRelative → "Translated World Position"(UE `GetWorldPositionInputName`, `MaterialShared.cpp:6305`) |
+  | SamplePhysics·EvaluatePhysics Vector·Scalar·Integer Field, SkyAtmosphereLightIlluminance·SkyAtmosphereAerialPerspective, RuntimeVirtualTextureSample(·Parameter) | WorldPosition | 같은 규칙 |
+  | SceneDepth·SceneColor·SceneDepthWithoutWater | Input | `inputMode` 열거 이름 "Coordinates"·"OffsetFraction"(UE `GetNameStringByValue`) |
+  | SurfaceFromShadingModel | SubSurfaceColor·ClearCoat·ClearCoatRoughness·ClearCoatNormal·CustomTangent(UE 입력 8·9·10·17·18) | ShadingModel 입력에 간선이 있으면 "Subsurface Color"·"Custom0"·"Custom1"·"Unused"·"Custom Tangent". 없으면 `shadingModelOverride`로: Cloth → "Fuzz Color"·"Fuzz Amount", Eye → 8 "Subsurface Color"·"Iris Mask"·"Iris Distance"·"Iris Normal"·"Iris Tangent", Hair → 9 "Backlit", ClearCoat → "Clear Coat"·"Clear Coat Roughness"·"Clear Coat Bottom Normal", 그 밖은 8 "Subsurface Color"·9·10·17 "Unused"·18 "Custom Tangent"(UE `UMaterialExpressionSubstrateShadingModels::GetInputName`, `MaterialExpressionSubstrate.cpp:442–527`) |
+
+  UE와 같아서 바꾸지 않는 것: 빈 이름 Custom·Switch 입력은 표시 이름이 비어 있다(UE 에디터도 이름이 None인 핀을 공백으로 보인다 — `MaterialGraphNode.cpp` `CreateInputPins`의 `PinFriendlyName`. 내보낸 UE 이름 None은 교환이 번호로 맞춘다). 플랫폼에 따라 붙는 Slab glint 입력의 " (Disabled)"(UE `GMaxRHIShaderPlatform`)는 속성이 아니라 내보낸 편집기의 플랫폼이 정하므로 Rocks 정의는 켜진 이름이고 교환 접미 별칭이 맡는다. 이름을 바꾼 노드 FormatFactSwitch(UE DataDrivenShaderPlatformInfoSwitch)의 입력은 Rocks format fact 이름을 쓰므로 UE 조건 문자열을 만들지 않는다(교환은 번호로 맞춘다). Aggregate Prototype 표시 이름은 TODO MPQ-MaterialAggregate다.
 - **키 충돌**: 입력과 출력이 같은 이름이면(UE `SubstrateTransmittanceToMFP`의 `Thickness`, `GetMaterialAttributes`의 `MaterialAttributes`) 출력 키에 `Out`을 붙인다. 동적 출력도 같다: 키가 이미 있는 입력 핀(정적·동적)과 같으면 `Out`을 붙인다. 이미 있는 출력과 같거나 붙인 키도 있으면 계산이 `InvalidArgument`로 실패한다(출력끼리 피하면 원소 순서에 따라 키가 바뀌어 연결이 뒤바뀐다). NodeGraph 핀 키는 방향과 상관없이 노드 안에서 유일하다. 표시 이름은 UE 그대로다. UnrealExchange는 이 규칙으로 출력 이름을 잇는다.
 - **입력 배열 노드**: UE `FExpressionInput Inputs[N]`(QualitySwitch·ShadingPathSwitch·FeatureLevelSwitch)는 UE `GetInputName`의 이름을 키로 한 정적 핀이다. QualitySwitch는 Default·Low·High·Medium·Epic, RenderPathSwitch는 Default·Deferred·Forward(표시 Forward+)·Mobile, CapabilityTierSwitch는 Default·ES3_1(표시 Mobile)·SM5·SM6이다. UE의 제거된 기능 등급(ES2_REMOVED·SM4_REMOVED) 칸은 두지 않는다.
-- **동적 핀 함수의 속성 읽기**: `nodegraph::DynamicPinsFn`은 문서 view와 NamePool만 받는다(객체 Registry가 없다). 그래서 `NodePropertyReader`가 속성 Record를 공용 `RecordReader`로 직접 읽는다. 필드는 리플렉션 schema의 필드 이름으로 찾고 id는 schema가 준다. 기록되지 않은 필드는 기본값이다(누락 = 기준). 읽은 문자열은 속성 바이트를 빌린다. NodeGraph 6.2절이 동적 핀 표시 이름을 노드 속성 바이트에 두도록 허용한다. 버린 대안: `DynamicPinsInput`에 객체 Registry를 넣어 `LoadStructRecord`로 struct 전체를 해석하는 것. NodeGraph 서술 계약을 바꾸고, 핀 계산마다 struct 전체 할당과 2단계 해석을 하게 된다.
+- **동적 핀 함수의 속성 읽기**: `nodegraph::DynamicPinsFn`은 문서 view와 NamePool만 받는다(객체 Registry가 없다). 그래서 `NodePropertyReader`(NodeGraph 공용 — NodeGraph 개정 11에서 옮김)가 속성 Record를 공용 `RecordReader`로 직접 읽는다. 필드는 리플렉션 schema의 필드 이름으로 찾고 id는 schema가 준다. 기록되지 않은 필드는 기본값이다(누락 = 기준). 읽은 문자열은 속성 바이트를 빌린다. NodeGraph 6.2절이 동적 핀 표시 이름을 노드 속성 바이트에 두도록 허용한다. 버린 대안: `DynamicPinsInput`에 객체 Registry를 넣어 `LoadStructRecord`로 struct 전체를 해석하는 것. NodeGraph 서술 계약을 바꾸고, 핀 계산마다 struct 전체 할당과 2단계 해석을 하게 된다.
 - **통과 핀 타입 `Any`**: UE `MCT_Unknown` 입출력(static switch·reroute·조건 스위치 값)은 `MaterialPinType::Any`다(5.3절). 연결 때 막지 않고 번역이 연결된 값의 타입으로 정한다.
 
 #### 19.13.4 메뉴·표지

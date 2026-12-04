@@ -7,7 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackInput.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
@@ -51,7 +51,7 @@ Guid LayerCallGuid(Guid owner, Guid layerId, uint64 role) noexcept {
 }
 
 // MaterialAssetReference 칸의 에셋 Guid다.
-Result<Guid> ReadLayerReference(NodePropertyReader& reader, StringView field) noexcept {
+Result<Guid> ReadLayerReference(nodegraph::NodePropertyReader& reader, StringView field) noexcept {
     auto reference = reader.OpenStruct(field, GeneratedType<MaterialAssetReference>::Schema());
     if (!reference) {
         return Result<Guid>::Failure(reference.Error());
@@ -207,8 +207,8 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        auto reader = NodePropertyReader::Open(scratch, node.properties.bytes.View(),
-                                               definition->propertiesSchema());
+        auto reader = nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
+                                                          definition->propertiesSchema());
         Result<void> read =
             reader ? Result<void>::Success() : Result<void>::Failure(reader.Error());
         // 인스턴스 유효 레이어 스택은 주 그래프 레이어 노드에만 건다(12.10절 MS7a 3항 — 사본이면
@@ -225,7 +225,7 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
                                                       GeneratedType<LayerStackDefaults>::Schema());
             auto list = defaults ? defaults.Value().OpenStructArray(
                                        "layers", GeneratedType<LayerStackLayer>::Schema())
-                                 : Result<NodePropertyList>::Failure(defaults.Error());
+                                 : Result<nodegraph::NodePropertyList>::Failure(defaults.Error());
             read = list ? Result<void>::Success() : Result<void>::Failure(list.Error());
             for (usize at = 0; read && at < list.Value().Count(); ++at) {
                 auto element = list.Value().Element(at);
@@ -277,9 +277,10 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
                 read = definition->dynamicPins(pinsInput, pins);
             }
 
-            auto list = read ? reader.Value().OpenStructArray(
-                                   "layerInputs", GeneratedType<LayerStackInput>::Schema())
-                             : Result<NodePropertyList>::Failure(ErrorCode::InvalidArgument);
+            auto list =
+                read ? reader.Value().OpenStructArray("layerInputs",
+                                                      GeneratedType<LayerStackInput>::Schema())
+                     : Result<nodegraph::NodePropertyList>::Failure(ErrorCode::InvalidArgument);
             if (read) {
                 read = list ? Result<void>::Success() : Result<void>::Failure(list.Error());
             }

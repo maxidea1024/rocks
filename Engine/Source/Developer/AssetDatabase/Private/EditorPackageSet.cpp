@@ -2240,8 +2240,49 @@ class DuplicateBulk final : public AssetDuplicateSink,
                             public PackageBulkSource,
                             public PackageBulkReplacement {
 public:
-    DuplicateBulk(Allocator& allocator, PackageBulkSource* original) noexcept
-        : original_(original), memory_(allocator), pairs_(allocator) {
+    // warnings는 null일 수 있다. reservedTail은 쓰기가 미리 잡은 경고 자리 수다(hook 경고 자리를
+    // 그 위에 더 잡는다). hook 경고는 모아 두었다가 교체가 성공한 뒤 MoveWarnings로 옮긴다(만들지
+    // 못한 사본의 경고가 남지 않게).
+    DuplicateBulk(Allocator& allocator, PackageBulkSource* original, AssetId copy,
+                  Array<EditorWarning>* warnings, usize reservedTail) noexcept
+        : original_(original), copy_(copy), warnings_(warnings), reservedTail_(reservedTail),
+          pending_(allocator), memory_(allocator), pairs_(allocator) {
+    }
+
+    // 모은 hook 경고를 호출자 목록에 옮긴다(자리는 Warn이 잡아 두어 실패하지 않는다).
+    void MoveWarnings() noexcept {
+        if (warnings_ == nullptr) {
+            return;
+        }
+
+        for (const EditorWarning& warning : pending_) {
+            (void)warnings_->TryPushBack(warning);
+        }
+
+        pending_.Clear();
+    }
+
+    Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
+        if (!AssetDiagnosticIsWarning(code)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (warnings_ == nullptr) {
+            return Result<void>::Success();
+        }
+
+        if (auto reserved =
+                warnings_->TryReserve(warnings_->Size() + pending_.Size() + 1 + reservedTail_);
+            !reserved) {
+            return reserved;
+        }
+
+        EditorWarning warning;
+        warning.kind = EditorWarningKind::DuplicateWarning;
+        warning.diagnostic.code = code;
+        warning.diagnostic.asset = copy_;
+        warning.diagnostic.detail = detail;
+        return pending_.TryPushBack(warning);
     }
 
     bool Replaced() const noexcept {
@@ -2322,6 +2363,10 @@ private:
     };
 
     PackageBulkSource* original_;
+    AssetId copy_;
+    Array<EditorWarning>* warnings_;
+    usize reservedTail_;
+    Array<EditorWarning> pending_;
     MemoryBulkSource memory_;
     Array<Pair> pairs_;
 };
@@ -2573,7 +2618,9 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
                                                                : config_.writeEngineVersion;
     write.bulkSource = info.store;
     // 복제 hook(LevelPackage 4.2절 — ID 수정이 아닌 복제만): 사본에만 다른 bulk byte를 받는다.
-    DuplicateBulk duplicateBulk(allocator, info.store);
+    DuplicateBulk duplicateBulk(allocator, info.store,
+                                duplicate != nullptr ? duplicate->id : AssetId{}, warnings,
+                                info.unresolved.Size() + 2);
     if (duplicate != nullptr && !duplicate->closeSource && config_.hooks != nullptr) {
         auto representative = registry_->FindChild(Access(), info.package, StringView());
         if (!representative) {
@@ -2760,6 +2807,7 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
     // 교체 뒤(5.5절 7 — 실패하지 않는다). 복제는 경고와 색인만이다(원본 정보는 그대로).
     if (duplicate != nullptr) {
+        duplicateBulk.MoveWarnings();
         if (warnings != nullptr && notDurable) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::NotDurable;
