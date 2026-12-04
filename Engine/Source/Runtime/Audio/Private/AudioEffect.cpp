@@ -89,6 +89,13 @@ bool IsValidReverb(const ReverbEffectParams& reverb) noexcept {
            static_cast<uint32>(reverb.quad) <= static_cast<uint32>(ReverbQuadBehavior::QuadFlipped);
 }
 
+bool IsValidConvolution(const ConvolutionEffectParams& convolution) noexcept {
+    return IsWithin(convolution.wetLevel, 0.0f, 1.0f) &&
+           IsWithin(convolution.dryLevel, 0.0f, 1.0f) &&
+           IsWithin(convolution.normalizationGain, 0.0f, MaxConvolutionLinearGain) &&
+           IsWithin(convolution.rearBleed, -MaxConvolutionLinearGain, MaxConvolutionLinearGain);
+}
+
 } // namespace
 
 AudioEffectParams MakeAudioEffectParams(AudioEffectKind kind) noexcept {
@@ -120,6 +127,9 @@ Result<void> ValidateAudioEffectParams(const AudioEffectParams& params) noexcept
     case AudioEffectKind::Reverb:
         valid = IsValidReverb(params.reverb);
         break;
+    case AudioEffectKind::Convolution:
+        valid = IsValidConvolution(params.convolution);
+        break;
     }
 
     return valid ? Result<void>::Success() : Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -131,7 +141,8 @@ Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params
     using Created = Result<UniquePtr<AudioEffect>>;
     if (!IsValidMixSampleRate(sampleRate) || channels == 0 || channels > MaxOutputChannels ||
         maxFrames == 0 || maxFrames > MaxBlockFrames ||
-        static_cast<uint32>(params.kind) >= AudioEffectKindCount) {
+        static_cast<uint32>(params.kind) >= AudioEffectKindCount ||
+        params.kind == AudioEffectKind::Convolution) {
         return Created::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -198,6 +209,8 @@ Result<UniquePtr<AudioEffect>> CreateAudioEffect(const AudioEffectParams& params
 
         return Created::Success(UniquePtr<AudioEffect>(Move(made.Value())));
     }
+    case AudioEffectKind::Convolution:
+        break;
     }
 
     return Created::Failure(ErrorCode::InvalidArgument);

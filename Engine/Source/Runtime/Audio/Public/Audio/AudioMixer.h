@@ -670,6 +670,8 @@ private:
     struct RtChain {
         uint32 id = 0;
         bool live = false;
+        // fade 0으로 건너뛰었다(다시 돌 때 효과를 Reset한다 — 3.56.2절).
+        bool idle = false;
         GainRamp fade{0.0f};
     };
 
@@ -690,6 +692,8 @@ private:
         RtChain chains[MaxBusEffectChains];
         uint64 silentFrames = 0;
         uint32 tailWord = 0;
+        // 자동 비활성으로 효과를 건너뛰었다(다시 돌 때 효과를 Reset한다 — 3.56.2절).
+        bool effectsIdle = false;
     };
 
     AudioMixer(const AudioMixerConfig& config, Allocator& allocator) noexcept;
@@ -812,6 +816,8 @@ private:
     void ProcessEffectSeqlocks() noexcept;
     // 체인을 돌려 x를 체인 출력으로 바꾸고 wet을 건다.
     void RunBusEffects(uint32 slot, const BusPlan& plan, RtBus& bus, const PlanarView& x) noexcept;
+    // 건너뛰었던 체인의 효과 상태를 지운다(3.56.2절).
+    void ResetChainEffects(const PlanChain& chain) noexcept;
     PlanarConstView RunChain(const PlanChain& chain, const BusPlan& plan, const PlanarView& x,
                              bool& processed) noexcept;
     void PublishBusTail(uint32 slot, const BusPlan& plan, RtBus& bus) noexcept;
