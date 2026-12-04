@@ -8,8 +8,10 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -244,6 +246,112 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         CHECK(set.MarkReadOnly(FixedId(MissingAssetId)).Error() == ErrorCode::NotFound);
         REQUIRE(world->Shutdown());
     }
+}
+
+// 저장 안전 지점·저장 검증(LP3 — 06-World 6.3·6.4절): 파괴 대기가 있으면 Busy이고(SettleForSave 뒤
+// 저장된다), 다른 Level 객체 강한 참조는 CrossLevelReference, EditorOnly root는 EditorOnlyRoot로
+// 거부한다(위반마다 Error 로그, detail = 위반 수). 거부한 저장은 패키지를 dirty로 만들지 않는다.
+TEST(LevelEditing_SaveChecksSettleAndViolations) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-save-checks");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto otherPath = ParseLogicalPath(env.allocator, "/Game/Maps/Other");
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/Main");
+    REQUIRE(otherPath && mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, otherPath.Value(), FixedId(OtherId)));
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(MainId)));
+
+    UniquePtr<World> world = MakeEditorWorld(env, 5);
+    REQUIRE(world.Get() != nullptr);
+    auto other = OpenLevel(env.allocator, set, *world, FixedId(OtherId));
+    auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+    REQUIRE(other && main);
+    SpawnParams inOther;
+    inOther.level = other.Value().level;
+    SpawnParams inMain;
+    inMain.level = main.Value().level;
+    auto foreign = world->SpawnActor<SaveActor>(inOther);
+    auto keep = world->SpawnActor<SaveActor>(inMain);
+    auto doomed = world->SpawnActor<SaveActor>(inMain);
+    REQUIRE(foreign && keep && doomed);
+    const ObjectHandle mainLevel = main.Value().level;
+    REQUIRE(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+    auto clean = [&]() noexcept {
+        const EditorPackageInfo* info = set.Find(FixedId(MainId));
+        return info != nullptr && !info->dirty;
+    };
+
+    // 1. 파괴 대기 — Busy, 정리 뒤 저장.
+    REQUIRE(world->DestroyActor(doomed.Value()));
+    CHECK(!world->IsSaveSettled());
+    AssetDiagnostic busyFailure;
+    auto busy =
+        SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId), &busyFailure);
+    CHECK(!busy && busy.Error() == ErrorCode::Busy);
+    CHECK(busyFailure.error == ErrorCode::Busy && busyFailure.asset == FixedId(MainId));
+    CHECK(clean());
+    REQUIRE(world->SettleForSave());
+    auto settled = SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId));
+    REQUIRE(settled);
+    CHECK(settled.Value().actors == 1);
+
+    // 2. 다른 Level Actor 강한 참조 — CrossLevelReference.
+    auto probe = world->AddComponent<world_fixture::ReferenceProbeComponent>(keep.Value());
+    REQUIRE(probe);
+    auto setStrong = [&](ObjectHandle target) noexcept {
+        return world->With<world_fixture::ReferenceProbeComponent>(
+            probe.Value(), [&](world_fixture::ReferenceProbeComponent& value) noexcept {
+                return world->Objects()
+                    .SetReference(world->Access(), probe.Value(), value.strong, target)
+                    .IsOk();
+            });
+    };
+    REQUIRE(setStrong(foreign.Value()));
+    AssetDiagnostic crossFailure;
+    auto crossed =
+        SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId), &crossFailure);
+    CHECK(!crossed && crossed.Error() == ErrorCode::InvalidArgument);
+    CHECK(crossFailure.code == AssetDiagnosticCode::CrossLevelReference);
+    CHECK(crossFailure.asset == FixedId(MainId) && crossFailure.detail == 1);
+    CHECK(clean());
+    REQUIRE(setStrong(ObjectHandle{}));
+    CHECK(SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId)));
+
+    // 3. EditorOnly root — EditorOnlyRoot.
+    auto rooted = world->SpawnActor<Actor>(inMain);
+    REQUIRE(rooted);
+    auto marker = world->AddComponent<world_fixture::EditorMarkerScene>(rooted.Value());
+    REQUIRE(marker);
+    REQUIRE(world->With<Actor>(rooted.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(marker.Value());
+    }));
+    AssetDiagnostic rootFailure;
+    auto rootSaved =
+        SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId), &rootFailure);
+    CHECK(!rootSaved && rootSaved.Error() == ErrorCode::InvalidArgument);
+    CHECK(rootFailure.code == AssetDiagnosticCode::EditorOnlyRoot && rootFailure.detail == 1);
+    CHECK(clean());
+    REQUIRE(world->DestroyActor(rooted.Value()));
+    REQUIRE(world->SettleForSave());
+    auto restored = SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId));
+    REQUIRE(restored);
+    CHECK(restored.Value().actors == 1);
+    REQUIRE(world->Shutdown());
 }
 
 // 복제 hook 결과를 담는 sink다(결정성 — 같은 입력이면 같은 byte). ReadBulk는 원본 패키지

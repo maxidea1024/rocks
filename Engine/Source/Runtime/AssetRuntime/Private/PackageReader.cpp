@@ -1275,6 +1275,20 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "UnmatchedParameterOverride";
     case AssetDiagnosticCode::UnresolvedEntityReference:
         return "UnresolvedEntityReference";
+    case AssetDiagnosticCode::CrossLevelReference:
+        return "CrossLevelReference";
+    case AssetDiagnosticCode::DuplicateLevelScript:
+        return "DuplicateLevelScript";
+    case AssetDiagnosticCode::LevelScriptNotInLevel:
+        return "LevelScriptNotInLevel";
+    case AssetDiagnosticCode::PlacementReferenceRowInvalid:
+        return "PlacementReferenceRowInvalid";
+    case AssetDiagnosticCode::EditorOnlyAttachment:
+        return "EditorOnlyAttachment";
+    case AssetDiagnosticCode::EditorOnlyRoot:
+        return "EditorOnlyRoot";
+    case AssetDiagnosticCode::EditorOnlyStrongReference:
+        return "EditorOnlyStrongReference";
     }
 
     return "Unknown";
