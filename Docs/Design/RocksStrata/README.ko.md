@@ -39,3 +39,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [13. 범위 밖과 열린 항목](13-OutOfScope.ko.md)
 - [14. 개정 기록](14-Revisions.ko.md)
 - [15. Transaction(ST4a 상세 설계)](15-Transactions.ko.md)
+- [16. Strata 뼈대(ST3 상세 설계)](16-Shell.ko.md)
