@@ -472,12 +472,19 @@ private:
     };
 
     // 버스 효과 체인의 효과 하나다(AudioBusEffects.cpp — 3.47.6절). 프리셋 키·kind·delay 최대
-    // 길이로 같은 열인지 가리고, key 버스 키(0 = 입력이 key)와 쥔 key 칸(없으면 NoBusEntry)을 둔다.
+    // 길이·convolution 생성 값과 IR 스냅숏 주소(3.56.5절)로 같은 열인지 가리고, key 버스 키(0 =
+    // 입력이 key)와 쥔 key 칸(없으면 NoBusEntry)을 둔다. convolution 분할 수·지연·출력 방식은
+    // 진단(3.56.7절)이다.
     struct BusEffectSlot {
         audio::AudioEffectHandle handle;
         uint64 presetKey = 0;
         audio::AudioEffectKind kind = audio::AudioEffectKind::Eq;
         float maximumDelayMs = 0.0f;
+        audio::ConvolutionEffectLayout convolutionLayout;
+        const ImpulseResponseData* impulse = nullptr;
+        uint32 convolutionPartitions = 0;
+        uint32 convolutionLatency = 0;
+        audio::ConvolutionOutputMode convolutionOutput = audio::ConvolutionOutputMode::Direct;
         uint64 keyBusKey = 0;
         uint32 keyEntry = NumericLimits<uint32>::Max();
         // key 칸의 참조를 쥐었는지다(사용 버스의 자손 key는 쥐지 않는다 — 자손이 부모 참조를 쥐어
@@ -932,9 +939,22 @@ private:
     const BusEffectValue& EffectValueFor(const BusEffectValue& value, uint64 serial) const noexcept;
     // 장치 값(리버브 quad CVar)을 덮은 효과 값이다.
     audio::AudioEffectParams EffectParamsOf(const BusEffectValue& value) const noexcept;
-    Result<audio::AudioEffectHandle>
-    CreateBusEffect(const audio::AudioEffectParams& params) noexcept;
-    void WarnEffectCreateFailure(ErrorCode error) noexcept;
+    // value의 효과를 만들어 믹서 칸에 두고 slot의 열 정보(kind·delay·convolution 값·진단)를 채운다
+    // (handle·presetKey·key는 호출자가 둔다). Convolution은 공유 분할 캐시를 쓴다(3.56.5절).
+    Result<audio::AudioEffectHandle> CreateBusEffect(const BusEffectValue& value,
+                                                     BusEffectSlot& slot) noexcept;
+    // IR 스냅숏·분할 크기·mix rate의 분할 스펙트럼이다(캐시 — 살아 있는 효과가 쥔 것을 다시 쓴다,
+    // 없으면 만들고 생성 시간을 통계에 둔다).
+    Result<SharedPtr<const audio::PartitionedImpulse>>
+    AcquirePartitionedImpulse(const ImpulseResponseRef& impulse, uint32 partitionFrames) noexcept;
+    // slot의 convolution 통계 몫을 뺀다(놓기·교체).
+    void ForgetSlotConvolution(BusEffectSlot& slot) noexcept;
+    // 캐시의 죽은 항목을 지우고 공유 분할 메모리를 통계에 둔다.
+    void RefreshConvolutionStats() noexcept;
+    // state 체인의 첫 convolution 효과를 sample에 싣는다(진단).
+    static void DescribeConvolutionOf(const BusEffectState& state,
+                                      AudioBusMeterSample& sample) noexcept;
+    void WarnEffectCreateFailure(const BusEffectValue& value, ErrorCode error) noexcept;
     void BuildEffectChain(BusEffectChainState& chain, const BusEffectChainValue& value,
                           uint64 serial) noexcept;
     void SetEffectKey(BusEffectSlot& slot, uint64 keyBusKey) noexcept;
@@ -975,7 +995,14 @@ private:
     static constexpr float ReverbLateBypassHoldSeconds = 0.5f;
     static constexpr uint32 MaxReverbStereoChannels = 2;
     Result<void> RegisterReverbReturn() noexcept;
+    // ReverbReturn에서 지금 fade 목표가 1인 가장 새 체인의 효과다(종류 전환 중에는 새 체인 —
+    // 3.56.6절). 없으면 null·빈 handle이다.
+    const BusEffectSlot* ActiveReverbSlot() const noexcept;
     audio::AudioEffectHandle ReverbEffectHandle() const noexcept;
+    // ReverbReturn 체인들의 효과 수다(엔진 효과라 liveEffects에서 뺀다).
+    uint32 ReverbEffectCount() const noexcept;
+    // 지금 종류·IR·분할 크기의 끝값 효과 하나로 된 체인이다(종류 전환 재정의 — 실패하면 null).
+    BusEffectChainRef MakeReverbChain() noexcept;
     void ApplyReverbTarget(const ReverbSettingsValue& next, uint64 now) noexcept;
     // 리버브 영역(AudioReverbZones.cpp — 3.48.5절).
     struct ControlReverbZone {
@@ -1141,6 +1168,18 @@ private:
     Array<uint8> keyVisited_;
     audio::ReverbQuadBehavior reverbQuad_ = audio::ReverbQuadBehavior::QuadMatched;
     uint32 liveEffects_ = 0;
+    // 공유 분할 캐시(약한 참조 — 효과가 놓이면 사라진다)와 지금 convolution 효과·분할 수다
+    // (3.56.3·3.56.7절).
+    struct ConvolutionCacheEntry {
+        WeakPtr<const ImpulseResponseData> source;
+        const ImpulseResponseData* key = nullptr;
+        uint32 partitionFrames = 0;
+        uint32 sampleRate = 0;
+        WeakPtr<const audio::PartitionedImpulse> partitioned;
+    };
+    Array<ConvolutionCacheEntry> convolutionCache_;
+    uint32 convolutionEffects_ = 0;
+    uint32 convolutionPartitions_ = 0;
     bool effectFailureWarned_ = false;
     bool chainOverflowWarned_ = false;
     bool overrideTableWarned_ = false;
@@ -1157,6 +1196,12 @@ private:
     audio::ReverbEffectParams reverbPublished_;
     bool reverbPublishedValid_ = false;
     audio::ReverbEffectParams reverbLastPreset_ = DefaultReverbPresetParams();
+    // 지금 목표 체인의 종류·IR·분할 크기와 마지막으로 게시한 종류다(3.56.6절 — 처음은 기본 체인의
+    // 알고리즘 리버브).
+    ReverbPresetKind reverbKind_ = ReverbPresetKind::Algorithmic;
+    ImpulseResponseRef reverbImpulse_;
+    uint32 reverbBlockFrames_ = audio::DefaultConvolutionPartitionFrames;
+    ReverbPresetKind reverbPublishedKind_ = ReverbPresetKind::Algorithmic;
     uint64 reverbEndKey_ = 0;
     uint64 reverbStartFrame_ = 0;
     uint32 reverbLengthFrames_ = 0;

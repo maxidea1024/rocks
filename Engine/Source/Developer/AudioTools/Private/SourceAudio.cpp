@@ -17,6 +17,7 @@ void DecodedSourceAudio::Reset() noexcept {
     sampleFormat_ = SourceSampleFormat::Int16;
     codec_ = SourceCodec::Pcm;
     ignoredChunks_ = 0;
+    primingUnknown_ = false;
 }
 
 Result<float*> DecodedSourceAudio::TryAllocatePcm(uint32 channels, uint32 sampleRate, uint64 frames,

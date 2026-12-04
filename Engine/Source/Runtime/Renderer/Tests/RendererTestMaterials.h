@@ -37,6 +37,8 @@ struct TestMaterialOptions {
     bool corrupt = false;
     // artifact가 이 형식 id만 갖는다(다르면 형식 artifact 없음 — Failed).
     StringView formatId = TestFormatId;
+    // 셰이더 집합 id 첫 byte다(묶음 id를 가른다 — 엔진 기본 머티리얼 시험).
+    uint8 shaderSet = 0x5A;
     // 텍스처 slot 하나를 referencedTextures 0번으로 잇는다.
     bool usesTexture = false;
     // float4 하나를 이 값으로 채우는 상수 프로그램이다.
@@ -58,7 +60,7 @@ struct TestMaterial {
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
         material::MaterialArtifact& artifact = artifacts[0];
         ready = ready && material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk();
-        artifact.shaderSetId.bytes[0] = 0x5A;
+        artifact.shaderSetId.bytes[0] = options.shaderSet;
         material::MaterialConstantInstruction constant;
         constant.op = material::MaterialConstantOp::Constant;
         constant.components = 4;
@@ -121,9 +123,12 @@ struct TestMaterialContext {
     TestMaterialContext() noexcept {
         (void)shader::SetShaderFormatFactsId(context.format, TestFormatId);
         context.user = this;
-        context.bundleState = [](void* user, uint64,
+        context.bundleState = [](void* user, uint64 bundleId,
                                  const material::MaterialShaderTraitsFixed&) noexcept {
-            return static_cast<TestMaterialContext*>(user)->bundle;
+            const TestMaterialContext& self = *static_cast<TestMaterialContext*>(user);
+            return bundleId != 0 && bundleId == self.completeBundle
+                       ? render::MaterialBundleState::Complete
+                       : self.bundle;
         };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
@@ -138,6 +143,8 @@ struct TestMaterialContext {
 
     render::RendererMaterialContext context;
     render::MaterialBundleState bundle = render::MaterialBundleState::Complete;
+    // bundle과 상관없이 늘 Complete인 묶음 id다(0이면 없음 — 엔진 기본 머티리얼 시험).
+    uint64 completeBundle = 0;
     render::RenderResourceState texture = render::RenderResourceState::Ready;
     material::MaterialTextureExtent extent;
 };

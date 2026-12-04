@@ -1,4 +1,8 @@
 #include <AudioAssets/AudioObjectKey.h>
+#include <Audio/Decibels.h>
+#include <AudioAssets/BusConvolutionReverbPreset.h>
+#include <AudioAssets/BusConvolutionReverbPreset.generated.h>
+#include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioAssets/BusDelayPreset.h>
 #include <AudioAssets/BusDelayPreset.generated.h>
 #include <AudioAssets/BusDynamicsPreset.h>
@@ -12,6 +16,7 @@
 #include <AudioAssets/MixBus.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Object/ObjectRegistry.h>
 
 // 버스 효과 프리셋의 값 스냅숏이다(Docs/Design/AudioSystem 3.47.6절 AU7g2b).
@@ -75,7 +80,71 @@ Result<void> Finish(BusEffectValue& out, const Object& owner) noexcept {
     return audio::ValidateAudioEffectParams(out.params);
 }
 
+bool IsConvolutionDbWithin(float value, float minimum, float maximum) noexcept {
+    return math::IsFinite(value) && value >= minimum && value <= maximum;
+}
+
 } // namespace
+
+uint32 ConvolutionBlockFrames(ConvolutionBlockSize size) noexcept {
+    switch (size) {
+    case ConvolutionBlockSize::Frames256:
+        return 256;
+    case ConvolutionBlockSize::Frames512:
+        return 512;
+    case ConvolutionBlockSize::Frames1024:
+        return 1024;
+    }
+
+    return 0;
+}
+
+Result<void>
+BusConvolutionReverbPreset::MakeEffectValue(BusEffectValue& out, ObjectRegistry& registry,
+                                            const ObjectAccessContext& access) const noexcept {
+    const uint32 partitionFrames = ConvolutionBlockFrames(blockSize);
+    if (partitionFrames == 0 ||
+        !IsConvolutionDbWithin(wetVolumeDb, MinConvolutionLevelDb, MaxConvolutionLevelDb) ||
+        !IsConvolutionDbWithin(dryVolumeDb, MinConvolutionLevelDb, MaxConvolutionLevelDb) ||
+        !IsConvolutionDbWithin(rearBleedDb, MinConvolutionRearBleedDb, MaxConvolutionRearBleedDb)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out = BusEffectValue{};
+    out.params = audio::MakeAudioEffectParams(audio::AudioEffectKind::Convolution);
+    audio::ConvolutionEffectParams& convolution = out.params.convolution;
+    // UE SubmixEffectConvolutionReverb.cpp: dB → 선형, 위상 반전은 bleed 부호.
+    convolution.wetLevel = audio::DecibelsToLinear(wetVolumeDb);
+    convolution.dryLevel = audio::DecibelsToLinear(dryVolumeDb);
+    convolution.rearBleed =
+        audio::DecibelsToLinear(rearBleedDb) * (invertRearBleedPhase ? -1.0f : 1.0f);
+    convolution.rearFlip = rearFlip;
+    convolution.bypass = bypass;
+    out.convolutionLayout.partitionFrames = partitionFrames;
+    out.convolutionLayout.mixInputToImpulse = mixInputToImpulse;
+    out.convolutionLayout.mixOutputToOutput = mixOutputToOutput;
+    if (!impulseResponse.Handle().IsNull()) {
+        auto resolved = registry.Resolve<ImpulseResponse>(access, impulseResponse.Handle());
+        if (!resolved || !resolved.Value().Get()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto ref = resolved.Value().Get().Value()->MakeRef();
+        if (!ref) {
+            // IR은 하드 참조라 같이 로드되지만 표본을 아직 올리지 않았으면 조용히 건너뛰지 않는다
+            // (3.56.4절).
+            Log::Warning(LogAudioBusEffectAssets,
+                         "Convolution reverb preset impulse response is not usable ({Error})",
+                         ErrorCodeName(ref.Error()));
+            return Result<void>::Failure(ref.Error());
+        }
+
+        out.impulse = Move(ref.Value());
+        convolution.normalizationGain = out.impulse->NormalizationGain();
+    }
+
+    return Finish(out, *this);
+}
 
 Result<void> BusEqPreset::MakeEffectValue(BusEffectValue& out, ObjectRegistry& registry,
                                           const ObjectAccessContext& access) const noexcept {
@@ -184,6 +253,20 @@ Result<void> ValidateBusEffectValue(const BusEffectValue& value) noexcept {
     if (value.presetKey == 0 || IsReservedAudioObjectKey(value.presetKey) ||
         IsReservedAudioObjectKey(value.keyBusKey) ||
         (value.keyBusKey != 0 && value.params.kind != audio::AudioEffectKind::Dynamics)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (value.params.kind == audio::AudioEffectKind::Convolution) {
+        if (!audio::IsValidConvolutionPartitionFrames(value.convolutionLayout.partitionFrames)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (value.impulse) {
+            if (auto valid = ValidateImpulseResponseData(*value.impulse); !valid) {
+                return valid;
+            }
+        }
+    } else if (value.impulse) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

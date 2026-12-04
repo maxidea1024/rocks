@@ -43,9 +43,11 @@ public:
     RenderScene(Allocator& allocator, RenderSceneId id) noexcept;
 
     // section 하나의 판정이다.
+    // section 머티리얼 자신의 판정·원인과 무엇으로 그리는가다(23.6절).
     struct SectionState {
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
+        SectionMaterialChoice choice = SectionMaterialChoice::Wait;
     };
 
     RenderScene(const RenderScene&) = delete;
@@ -151,6 +153,11 @@ public:
         return velocityExcluded_;
     }
 
+    // 지금 대체가 필요한데 기본 머티리얼이 없는 section 수다(23.6절 — 렌더러가 Fatal).
+    uint64 MissingDefaultSections() const noexcept {
+        return missingDefault_;
+    }
+
     // 이번 적용에서 바뀐 살아 있는 행(오름차순)과 지운 행(오름차순)이다. 다음 적용 전까지 유효하다.
     Span<const uint32> DirtyRows() const noexcept {
         return dirtyRows_.View();
@@ -199,6 +206,8 @@ private:
         Array<DrawItemKey> items;
         // 지금 velocity에서 빠진 section 수다.
         uint32 velocityExcluded = 0;
+        // 지금 MissingDefault인 section 수다.
+        uint32 missingDefault = 0;
     };
 
     Allocator* allocator_;
@@ -229,6 +238,7 @@ private:
     uint64 contractViolations_ = 0;
     uint64 drawItemRebuilds_ = 0;
     uint64 velocityExcluded_ = 0;
+    uint64 missingDefault_ = 0;
 };
 
 } // namespace rocks::render

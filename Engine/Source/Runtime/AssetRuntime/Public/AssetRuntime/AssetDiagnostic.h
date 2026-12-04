@@ -220,7 +220,12 @@ enum class AssetDiagnosticCode : uint16 {
     // 값으로 담는 대표 에셋(레벨 — AssetTypeHooks::valueGraphRepresentative) 안 객체 경로를
     // 가리킨다 (오류 — World 객체는 export가 아니라 풀리지 않는다. World 객체 참조는
     // SoftEntityId다). related는 그 대상 에셋이다.
-    WorldObjectSoftReference
+    WorldObjectSoftReference,
+    // 사운드 원본(AudioSystem 3.56.4절 — AU10e2 IR 임포트, 경고): 표본이 [−1, 1] 밖이다
+    // (SourceSamplesOutOfRange — detail = |peak| × 1000, u32 포화), 손실 원본의 앞 지연(priming)을
+    // 디코더가 자르지 못했다(SourcePrimingUnknown — detail = 원본 codec 번호, LAME tag 없는 MP3).
+    SourceSamplesOutOfRange,
+    SourcePrimingUnknown
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

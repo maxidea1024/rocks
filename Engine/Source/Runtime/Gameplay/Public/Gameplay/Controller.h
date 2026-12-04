@@ -53,6 +53,12 @@ public:
         return controlRotation_;
     }
 
+    // 조종 Pawn이 돌고 싶은 회전이다(UE GetDesiredRotation — 기본은 control rotation). 캐릭터
+    // 이동의 useControllerDesiredRotation이 쓴다(Docs/Design/EngineRuntime 35.5절).
+    virtual Rotator<double> DesiredRotation() const noexcept {
+        return controlRotation_;
+    }
+
     void SetControlRotation(const Rotator<double>& rotation) noexcept {
         controlRotation_ = rotation;
     }

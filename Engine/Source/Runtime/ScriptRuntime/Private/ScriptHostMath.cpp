@@ -281,6 +281,9 @@ sparks::VmFaultKind ScriptHost::CommitAggregate(sparks::VmHostCall& call, const 
             written = PathWrite(*registry_, access_, PathTarget::Value(box),
                                 PropertyPath{Span<const PathStep>(steps, count)}, value);
         }
+    } else if (written && source.containerWrite) {
+        // 컨테이너는 상자 안에서 Clear 뒤 원소마다 넣는다(12절 EI2f6a).
+        written = FillContainer(PathTarget::Value(box), binding, source.container);
     } else if (written) {
         PathStep steps[MaxPropertyPathSteps];
         steps[0] = top;

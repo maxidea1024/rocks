@@ -2,17 +2,24 @@
 
 #include <AssetRuntime/Package.h>
 #include <Audio/AudioEffect.h>
+#include <AudioAssets/BusEffectTypes.h>
+#include <AudioAssets/ImpulseResponse.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectAccessContext.h>
 
 // 리버브 프리셋이다(Docs/Design/AudioSystem 3.48.2절, UE UReverbEffect — 필드·기본값·범위). 장치
 // 리버브(ActivateReverb·기본 리버브·AU7h2 리버브 존)가 쓴다. 값은 MakeValue 스냅숏으로 넘긴다.
+// kind가 Convolution이면 IR·분할 크기만 쓰고 알고리즘 필드는 쓰지 않는다(3.56.6절 — Rocks 확장, UE
+// 장치 리버브는 알고리즘만).
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다. 스냅숏은 값 타입이다.
 namespace rocks {
 
-// 리버브 종류다(convolution은 AU10 — 지금은 Unsupported).
+class ObjectRegistry;
+
+// 리버브 종류다(convolution은 3.56.6절).
 ROCKS_ENUM()
 enum class ReverbPresetKind : uint8 {
     Algorithmic,
@@ -20,10 +27,14 @@ enum class ReverbPresetKind : uint8 {
 };
 
 // 프리셋 값 스냅숏이다(presetKey는 객체 키 — 전환이 같은 프리셋인지 가린다). params의 wet·dry·
-// quad는 장치가 채운다.
+// quad는 장치가 채운다. Convolution이면 IR 스냅숏(null이면 wet 무음)과 분할 크기를 싣고 params는
+// 쓰지 않는다(기본값). 종류·IR·분할 크기가 다른 값으로 바뀌면 장치가 체인 교차 페이드로 전환한다.
 struct ReverbPresetValue {
     uint64 presetKey = 0;
     audio::ReverbEffectParams params;
+    ReverbPresetKind kind = ReverbPresetKind::Algorithmic;
+    ImpulseResponseRef impulse;
+    uint32 convolutionBlockFrames = audio::DefaultConvolutionPartitionFrames;
 };
 
 // UE UReverbEffect 기본값의 리버브 값이다(장치 리버브의 첫 값 — wet 0, 3.48.3절).
@@ -82,12 +93,20 @@ public:
     ROCKS_PROPERTY() float lateGain = 1.26f;
     // 전체 gain이다(UE Gain 0.32 — 장치 변환에서 late gain으로 간다, 3.47.5절).
     ROCKS_PROPERTY() float gain = 0.32f;
+    // Convolution의 IR(하드 참조 — 같이 로드된다, 비면 wet 무음)과 분할 크기다(3.56.6절).
+    ROCKS_PROPERTY() ObjectRef<ImpulseResponse> impulseResponse;
+    ROCKS_PROPERTY() ConvolutionBlockSize convolutionBlockSize = ConvolutionBlockSize::Frames256;
 
-    // 값 스냅숏이다. 오류: 범위 밖 InvalidArgument(UE는 자른다 — 07장), Convolution Unsupported.
-    Result<void> MakeValue(ReverbPresetValue& out) const noexcept;
+    // 값 스냅숏이다(IR 참조를 registry·access로 푼다). 오류: 범위 밖·모르는 kind·IR을 찾지 못함
+    // InvalidArgument(UE는 자른다 — 07장), IR 표본이 아직 없음 NotReady(원인 Warning을 남긴다 —
+    // 3.56.4절), IR 스냅숏 오류.
+    Result<void> MakeValue(ReverbPresetValue& out, ObjectRegistry& registry,
+                           const ObjectAccessContext& access) const noexcept;
 };
 
-// 프리셋 값 검사다(presetKey 0·예약 키, 리버브 값 검사 실패는 InvalidArgument).
+// 프리셋 값 검사다(presetKey 0·예약 키, 리버브 값 검사 실패, 모르는 kind, Convolution의 분할 크기
+// 밖· IR 값 오류 — ValidateImpulseResponseData, 표본 없음은 NotReady — 는 그 오류다. 알고리즘의
+// IR은 InvalidArgument).
 ROCKS_AUDIOASSETS_API Result<void>
 ValidateReverbPresetValue(const ReverbPresetValue& value) noexcept;
 

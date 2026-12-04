@@ -1,0 +1,328 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <LevelAssets/LevelBody.h>
+#include <Object/ConstructionContext.h>
+#include <Platform/Fatal.h>
+#include <Platform/Thread.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Level.generated.h>
+#include <World/World.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+// 레벨 본문 견고성 시험이다(Docs/Design/LevelPackage/05-DecisionsStages.ko.md 5.3절 LP2 완료 조건):
+// worker 스레드 Validate(Begin·Commit은 소유 스레드), 본문 byte 변이(모든 위치 — 실패는 손상 계열
+// 오류이고 Fatal·할당 실패 코드가 없으며 성공한 해석은 Level 하나), 할당 실패 주입(인코딩·세 단계
+// 해석의 n번째 할당 실패가 그 할당 실패로 돌아오고 다음 시도가 성공한다 — 누수 없음).
+using namespace rocks;
+using world_fixture::SaveActor;
+using world_fixture::SaveComponent;
+namespace level_body_robustness_tests_file {
+
+namespace {
+
+constexpr Guid OtherLevelEntity{0x0e7e0000cc220000ull, 0x51};
+constexpr AssetId MeshAsset{Guid{0x0a55e7000000cc01ull, 0x2}};
+// 할당 실패 주입의 시도 상한이다(넘으면 끝나지 않는 단계로 본다).
+constexpr uint64 MaxAllocationAttempts = 20000;
+
+// 본문을 만드는 World다(Actor 셋 — 값·문자열·Soft 값·다른 Level Entity 값·Component 배열).
+struct BodyWorld {
+    BodyWorld() noexcept : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+        WorldDesc desc;
+        desc.name = "LevelBodyRobustness";
+        desc.context = {0x4c4252ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+    }
+
+    ~BodyWorld() {
+        if (world.Get() != nullptr) {
+            CHECK(world->Shutdown());
+        }
+
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // Level 하나를 채워 Editor 본문으로 인코딩한다.
+    bool Encode(LevelBodyEncodeResult& out) noexcept {
+        if (!registered || world.Get() == nullptr || !world->Initialize()) {
+            return false;
+        }
+
+        auto level = world->CreateLevel("Robust");
+        if (!level) {
+            return false;
+        }
+
+        SpawnParams params;
+        params.level = level.Value();
+        for (int32 index = 0; index < 3; ++index) {
+            auto actor = world->SpawnActorDeferred<SaveActor>(params);
+            if (!actor) {
+                return false;
+            }
+
+            auto filled = world->With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
+                value.score = 10 + index;
+                value.target.entity = OtherLevelEntity;
+                if (!value.label.TryAssign("robust")) {
+                    return false;
+                }
+
+                return value.asset.TryAssign(MeshAsset, "Body").IsOk();
+            });
+            if (!filled || !world->AddComponent<SaveComponent>(actor.Value())) {
+                return false;
+            }
+        }
+
+        level_ = level.Value();
+        return EncodeLevelBody(allocator, world->Objects(), types, world->Access(), level_,
+                               LevelSaveConfig::Editor, out)
+            .IsOk();
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    bool registered = false;
+    UniquePtr<World> world;
+    ObjectHandle level_{};
+};
+
+LevelBodyTables Tables(const LevelBodyEncodeResult& body) noexcept {
+    return LevelBodyTables{body.description.types.View(), body.description.subobjects.View()};
+}
+
+LevelBodyLoadOptions EditorOptions() noexcept {
+    LevelBodyLoadOptions options;
+    options.configuration = ClassDefaultsConfiguration::Editor;
+    return options;
+}
+
+// 다른 스레드에서 함수 하나를 실행하고 끝날 때까지 기다린다.
+template <class Function>
+bool RunOnWorker(Function& function) noexcept {
+    platform::Thread thread;
+    auto entry = [](void* context) noexcept { (*static_cast<Function*>(context))(); };
+    if (thread.Start(entry, &function) != platform::ThreadStatus::Success) {
+        return false;
+    }
+
+    if (thread.WaitForCompletion(10000) != platform::WaitResult::Signaled ||
+        thread.Join() != platform::ThreadStatus::Success) {
+        platform::Fatal("Level body test worker failed to join");
+    }
+
+    return true;
+}
+
+// 손상 입력이 낼 수 있는 오류다(할당 실패·미정의 코드는 아니다).
+bool IsCorruptionError(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::CorruptData:
+    case ErrorCode::InvalidArgument:
+    case ErrorCode::NotFound:
+    case ErrorCode::CapacityExceeded:
+    case ErrorCode::TypeMismatch:
+    case ErrorCode::Unsupported:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
+// worker Validate: Begin(소유 스레드) → Validate(worker) → Commit(소유 스레드)이 Actor 셋인 Level을
+// 만든다.
+TEST(LevelBody_ValidateOnWorkerThread) {
+    BodyWorld fixture;
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(fixture.Encode(body));
+    ObjectRegistry target(fixture.allocator, fixture.types, {0x4c4252ull, 2});
+    {
+        auto stage = BeginLevelBody(fixture.allocator, target, fixture.types, target.OwnerAccess(),
+                                    body.bytes.View(), Tables(body), EditorOptions());
+        REQUIRE(stage);
+        ErrorCode validated = ErrorCode::DependencyFailed;
+        auto validate = [&]() noexcept {
+            auto result = ValidateLevelBody(*stage.Value());
+            validated = result ? ErrorCode::None : result.Error();
+        };
+        REQUIRE(RunOnWorker(validate));
+        REQUIRE(validated == ErrorCode::None);
+        ConstructionContext transaction(target, target.OwnerAccess());
+        auto root = CommitLevelBody(*stage.Value(), transaction, {});
+        REQUIRE(root);
+        auto level = target.Resolve<Level>(target.OwnerAccess(), root.Value().Handle());
+        REQUIRE(level);
+        CHECK(level.Value().Get().Value()->Actors().Size() == 3);
+    }
+
+    CHECK(target.Shutdown(target.OwnerAccess()));
+}
+
+// 본문 byte 변이: 모든 위치의 byte를 뒤집은 본문을 세 단계로 해석한다. 실패는 손상 계열 오류(할당
+// 실패가 아니다)이고 Fatal이 없다. 성공한 해석은 Level 하나다(값 byte만 바뀐 경우).
+TEST(LevelBody_MutatedBytesFailCleanly) {
+    BodyWorld fixture;
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(fixture.Encode(body));
+    REQUIRE(!body.bytes.IsEmpty());
+    ObjectRegistry target(fixture.allocator, fixture.types, {0x4c4252ull, 3});
+    Array<uint8> mutated(fixture.allocator);
+    REQUIRE(mutated.TryAppend(body.bytes.View()));
+    usize failures = 0;
+    usize successes = 0;
+    bool unexpected = false;
+    for (usize at = 0; at < mutated.Size(); ++at) {
+        mutated[at] = static_cast<uint8>(mutated[at] ^ 0xff);
+        ErrorCode error = ErrorCode::None;
+        {
+            auto stage =
+                BeginLevelBody(fixture.allocator, target, fixture.types, target.OwnerAccess(),
+                               mutated.View(), Tables(body), EditorOptions());
+            if (!stage) {
+                error = stage.Error();
+            } else if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+                error = valid.Error();
+            } else {
+                ConstructionContext transaction(target, target.OwnerAccess());
+                auto root = CommitLevelBody(*stage.Value(), transaction, {});
+                if (!root) {
+                    error = root.Error();
+                } else if (!target.Resolve<Level>(target.OwnerAccess(), root.Value().Handle())) {
+                    unexpected = true;
+                }
+            }
+        }
+
+        if (error == ErrorCode::None) {
+            ++successes;
+        } else {
+            ++failures;
+            unexpected = unexpected || !IsCorruptionError(error);
+        }
+
+        mutated[at] = body.bytes[at];
+    }
+
+    CHECK(!unexpected);
+    CHECK(failures != 0);
+    CHECK(failures + successes == body.bytes.Size());
+    CHECK(target.Shutdown(target.OwnerAccess()));
+}
+
+// 할당 실패 주입: 인코딩과 세 단계 해석의 n번째 할당을 실패시키면 OutOfMemory로 돌아오고(부분
+// 결과 없음), 실패를 끄면 성공한다. 시도 수는 유한하다.
+TEST(LevelBody_AllocationFailures) {
+    BodyWorld fixture;
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(fixture.Encode(body));
+    test::NFailAllocator failing(fixture.allocator);
+
+    // 인코딩.
+    bool encodeDone = false;
+    for (uint64 attempt = 1; attempt <= MaxAllocationAttempts && !encodeDone; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        LevelBodyEncodeResult out(failing);
+        auto encoded =
+            EncodeLevelBody(failing, fixture.world->Objects(), fixture.types,
+                            fixture.world->Access(), fixture.level_, LevelSaveConfig::Editor, out);
+        if (encoded) {
+            encodeDone = true;
+            CHECK(out.bytes.Size() == body.bytes.Size());
+        } else {
+            CHECK(encoded.Error() == ErrorCode::OutOfMemory);
+        }
+    }
+
+    CHECK(encodeDone);
+
+    // 해석(Begin·Validate·Commit의 allocator).
+    ObjectRegistry target(fixture.allocator, fixture.types, {0x4c4252ull, 4});
+    bool loadDone = false;
+    for (uint64 attempt = 1; attempt <= MaxAllocationAttempts && !loadDone; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        ErrorCode error = ErrorCode::None;
+        {
+            auto stage = BeginLevelBody(failing, target, fixture.types, target.OwnerAccess(),
+                                        body.bytes.View(), Tables(body), EditorOptions());
+            if (!stage) {
+                error = stage.Error();
+            } else if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+                error = valid.Error();
+            } else {
+                ConstructionContext transaction(target, target.OwnerAccess());
+                auto root = CommitLevelBody(*stage.Value(), transaction, {});
+                if (!root) {
+                    error = root.Error();
+                } else {
+                    auto level = target.Resolve<Level>(target.OwnerAccess(), root.Value().Handle());
+                    CHECK(level && level.Value().Get().Value()->Actors().Size() == 3);
+                }
+            }
+        }
+
+        if (error == ErrorCode::None) {
+            loadDone = true;
+        } else {
+            CHECK(error == ErrorCode::OutOfMemory);
+        }
+    }
+
+    CHECK(loadDone);
+    failing.DisableFailure();
+    CHECK(target.Shutdown(target.OwnerAccess()));
+}
+
+// 본문 codec(02 2.6절): Zstd 왕복은 같은 byte, None은 저장 byte 그대로다. 손상(CorruptData):
+// None인데 rawBytes가 있음, Zstd인데 rawBytes 0·상한 초과·푼 크기 다름, frame 손상·잘림, 모르는
+// codec 값. 빈 본문 압축은 InvalidArgument다.
+TEST(LevelBody_BodyCodecRoundTripAndCorruption) {
+    BodyWorld fixture;
+    LevelBodyEncodeResult body(fixture.allocator);
+    REQUIRE(fixture.Encode(body));
+    const Span<const uint8> raw = body.bytes.View();
+    Array<uint8> packed(fixture.allocator);
+    REQUIRE(CompressLevelBodyBytes(raw, packed));
+    Array<uint8> scratch(fixture.allocator);
+    {
+        auto decoded =
+            DecodeLevelBodyBytes(LevelBodyCodec::Zstd, raw.Size(), packed.View(), scratch);
+        REQUIRE(decoded);
+        CHECK(decoded.Value().Size() == raw.Size() &&
+              platform::MemoryEquals(decoded.Value().Data(), raw.Data(), raw.Size()));
+        auto plain = DecodeLevelBodyBytes(LevelBodyCodec::None, 0, raw, scratch);
+        REQUIRE(plain);
+        CHECK(plain.Value().Data() == raw.Data() && plain.Value().Size() == raw.Size());
+    }
+
+    auto corrupt = [&](LevelBodyCodec codec, uint64 rawBytes, Span<const uint8> stored) noexcept {
+        return DecodeLevelBodyBytes(codec, rawBytes, stored, scratch).Error() ==
+               ErrorCode::CorruptData;
+    };
+    CHECK(corrupt(LevelBodyCodec::None, raw.Size(), raw));
+    CHECK(corrupt(LevelBodyCodec::Zstd, 0, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, uint64{MaxLevelBodyBytes} + 1, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size() + 1, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size() - 1, packed.View()));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size(),
+                  Span<const uint8>(packed.Data(), packed.Size() / 2)));
+    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size(), raw));
+    CHECK(corrupt(static_cast<LevelBodyCodec>(7), 0, raw));
+    Array<uint8> empty(fixture.allocator);
+    CHECK(CompressLevelBodyBytes(Span<const uint8>(), empty).Error() == ErrorCode::InvalidArgument);
+}
+
+} // namespace level_body_robustness_tests_file
