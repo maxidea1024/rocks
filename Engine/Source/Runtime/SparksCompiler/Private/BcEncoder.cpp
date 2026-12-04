@@ -622,6 +622,9 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
     type.name = AddString(name.View());
     type.kind =
         entry.kind == SymbolKind::Struct ? BytecodeTypeKind::Struct : BytecodeTypeKind::Enum;
+    // 형식 12(ScriptRuntime 12절 EI2f8e1): manifest TypeId와 이 모듈 선언 표지(Clock은 언어 소유).
+    type.id = !clock && symbol < c_.symbolIds_.Size() ? c_.symbolIds_[symbol] : BytecodeStableId{};
+    type.flags = !clock && entry.module == module_ ? BytecodeTypeDeclared : uint8(0);
     type.firstField = static_cast<uint32>(out_.typeFields.Size());
     const uint32 index = static_cast<uint32>(out_.types.Size());
     if (!out_.types.TryPushBack(type) || !typeIndex_.Insert(uint64(symbol), index)) {
@@ -663,7 +666,28 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
     for (const uint32 field : fields) {
         BytecodeTypeField item;
         item.name = AddString(c_.symbols_[field].name);
+        // 형식 12: struct 멤버 FieldId·enum case ID(Clock case는 언어 소유라 0).
+        item.id =
+            !clock && field < c_.symbolIds_.Size() ? c_.symbolIds_[field] : BytecodeStableId{};
         if (type.kind == BytecodeTypeKind::Struct) {
+            // 형식 12: 멤버 타입 표기와 attribute(CLAS 필드와 같은 규칙 — `@edit`·`@save`·
+            // `@net`·`let`, f8e3 멤버 FieldFlags).
+            StringBuilder<128> notation(checker_.allocator_);
+            AppendFieldType(notation, checker_.FieldType(field));
+            if (notation.HasFailed()) {
+                Fail(notation.Status().Error());
+                return NoBytecodeIndex;
+            }
+
+            item.type = AddString(notation.View());
+            const Symbol& member = c_.symbols_[field];
+            item.attributes =
+                (checker_.HasAttribute(member.module, member.node, "edit") ? BytecodeFieldEdit
+                                                                           : 0u) |
+                (checker_.HasAttribute(member.module, member.node, "save") ? BytecodeFieldSave
+                                                                           : 0u) |
+                (checker_.HasAttribute(member.module, member.node, "net") ? BytecodeFieldNet : 0u) |
+                ((member.flags & SymbolFlags::Let) != 0 ? BytecodeFieldLet : 0u);
             const IrLayout layout = IrBuilder::Layout(checker_, checker_.FieldType(field));
             item.bank = static_cast<uint8>(layout.bank);
             item.slots = static_cast<uint8>(layout.slots);
@@ -688,10 +712,26 @@ uint32 BytecodeEncoder::TypeTable(uint32 symbol) noexcept {
         stored.slots[bank] = static_cast<uint16>(slots[bank]);
     }
 
-    for (uint32 at = stored.firstField; at < stored.firstField + stored.fieldCount; ++at) {
+    const uint32 firstField = stored.firstField;
+    const BytecodeTypeKind storedKind = stored.kind;
+    for (uint32 at = firstField; at < firstField + fields.Size(); ++at) {
         BytecodeTypeField& field = out_.typeFields[at];
-        if (stored.kind == BytecodeTypeKind::Struct) {
+        if (storedKind == BytecodeTypeKind::Struct) {
             field.offset += field.bank == 0 ? 0 : field.bank == 1 ? slots[0] : slots[0] + slots[1];
+        }
+    }
+
+    // 형식 12: struct 멤버의 대상 TypeId(CLAS 필드와 같은 FieldTargets). 대상의 TYPE 등록이 표를
+    // 늘리므로 사본에 계산해 옮긴다(이 타입의 필드 구간은 이미 붙어 있다).
+    if (storedKind == BytecodeTypeKind::Struct) {
+        for (uint32 at = 0; at < fields.Size(); ++at) {
+            BytecodeTypeField copy = out_.typeFields[firstField + at];
+            if (!FieldTargets(copy, fields[at])) {
+                return NoBytecodeIndex;
+            }
+
+            out_.typeFields[firstField + at].targetId = copy.targetId;
+            out_.typeFields[firstField + at].valueTargetId = copy.valueTargetId;
         }
     }
 

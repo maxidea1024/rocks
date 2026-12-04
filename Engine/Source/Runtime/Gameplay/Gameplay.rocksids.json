@@ -3,6 +3,20 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::Character::crouchEnded",
+      "id": "97b06a93a2d44a52b7869fd0fb821c11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Character::crouchStarted",
+      "id": "f9536cfc5952443f93033e73f273966a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Character::jumpApexReached",
       "id": "f4788aefda0b413f80f3b98877a274f2",
       "aliases": [],
@@ -157,6 +171,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canCrouch",
+      "id": "f4c5b23680f343f086106cb7d57178fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canFly",
+      "id": "4f0fd08784e845c1b9dd00eb53dea00e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canJump",
+      "id": "c5aa4228d1c047b8baa3bbfc4fde63aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canSwim",
+      "id": "eaa147cda3c2482bbb155bc29300bd81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::canWalk",
+      "id": "e1b318a69faf4db5b34c51988f350c0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CharacterMovementSettings::canWalkOffLedges",
       "id": "ab71a7cea49d469ea209cf430519592a",
       "aliases": [],
@@ -229,6 +278,13 @@
       "kind": "field",
       "name": "rocks::CharacterMovementSettings::groundFriction",
       "id": "c37959a5d3954312aca73f834cd29fc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::ignoreBaseRotation",
+      "id": "d6f2a6610f4f4157b0eb856e34b830e5",
       "aliases": [],
       "retired": false
     },
@@ -516,6 +572,20 @@
       "kind": "field",
       "name": "rocks::CharacterMovementSettings::standingDownwardForceScale",
       "id": "f3f3e6f0e7d0469881c794ea4c9bfd41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::stayBasedInAir",
+      "id": "de3aa478e6e2462ab69d76a7132a99b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CharacterMovementSettings::stayBasedInAirHeight",
+      "id": "e8aee023c2ad413aad92a51eb994190b",
       "aliases": [],
       "retired": false
     },

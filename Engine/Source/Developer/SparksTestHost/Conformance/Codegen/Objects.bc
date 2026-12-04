@@ -18,65 +18,67 @@ t9 = ">st"
 t10 = "Door.Info"
 t11 = "Stats"
 t12 = "Level"
-t13 = "Offset"
-t14 = "Stats.Level"
-t15 = "Stats.Offset"
-t16 = ">A<s>"
-t17 = "Door.Names"
-t18 = "front"
-t19 = ">M<s,i64>"
-t20 = "Door.Scores"
-t21 = "a"
-t22 = "Door.on Disable"
-t23 = "x>void"
-t24 = "LoopHandle.Pause"
-t25 = "Door.Toggle"
-t26 = ">b"
-t27 = "Door.Open"
-t28 = "x,x>void"
-t29 = "Door.Opened"
-t30 = "Door.Describe"
-t31 = ">e"
-t32 = "Door.State"
-t33 = "idle"
-t34 = "working"
-t35 = "Door.Total"
-t36 = "skip"
-t37 = "Door.on Owner.Damaged"
-t38 = ">w"
-t39 = "NextTick"
-t40 = "Door.Find"
-t41 = "Component.Owner"
-t42 = "Pawn"
-t43 = "Door.$init"
-t44 = "Array<string>"
-t45 = "Map<string, int>"
-t46 = "Door"
-t47 = "ScriptableComponent"
-t48 = "Cue"
-t49 = "SoundAsset"
-t50 = "Open"
-t51 = "bool"
-t52 = "Info"
-t53 = "Stats{Level:int,Offset:vec3}"
-t54 = "State"
-t55 = "Mode"
-t56 = "Mode{Idle,Busy,Done}"
-t57 = "Idle"
-t58 = "Busy"
-t59 = "Done"
-t60 = "Names"
-t61 = "Scores"
-t62 = "Hum"
-t63 = "LoopHandle?"
-t64 = "Opened"
-t65 = "x"
-t66 = "x,f64>void"
-t67 = "Actor.Damaged"
-t68 = "Owner"
-t69 = "Damaged"
-t70 = "sparks 0.4.0"
-t71 = "Main"
+t13 = "int"
+t14 = "Offset"
+t15 = "vec3"
+t16 = "Stats.Level"
+t17 = "Stats.Offset"
+t18 = ">A<s>"
+t19 = "Door.Names"
+t20 = "front"
+t21 = ">M<s,i64>"
+t22 = "Door.Scores"
+t23 = "a"
+t24 = "Door.on Disable"
+t25 = "x>void"
+t26 = "LoopHandle.Pause"
+t27 = "Door.Toggle"
+t28 = ">b"
+t29 = "Door.Open"
+t30 = "x,x>void"
+t31 = "Door.Opened"
+t32 = "Door.Describe"
+t33 = ">e"
+t34 = "Door.State"
+t35 = "idle"
+t36 = "working"
+t37 = "Door.Total"
+t38 = "skip"
+t39 = "Door.on Owner.Damaged"
+t40 = ">w"
+t41 = "NextTick"
+t42 = "Door.Find"
+t43 = "Component.Owner"
+t44 = "Pawn"
+t45 = "Door.$init"
+t46 = "Array<string>"
+t47 = "Map<string, int>"
+t48 = "Door"
+t49 = "ScriptableComponent"
+t50 = "Cue"
+t51 = "SoundAsset"
+t52 = "Open"
+t53 = "bool"
+t54 = "Info"
+t55 = "Stats{Level:int,Offset:vec3}"
+t56 = "State"
+t57 = "Mode"
+t58 = "Mode{Idle,Busy,Done}"
+t59 = "Idle"
+t60 = "Busy"
+t61 = "Done"
+t62 = "Names"
+t63 = "Scores"
+t64 = "Hum"
+t65 = "LoopHandle?"
+t66 = "Opened"
+t67 = "x"
+t68 = "x,f64>void"
+t69 = "Actor.Damaged"
+t70 = "Owner"
+t71 = "Damaged"
+t72 = "sparks 0.4.0"
+t73 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref2 = field Door.Cue args ">x"
@@ -98,10 +100,10 @@ ref17 = type Stats type0
 ref18 = type Array<string>
 ref19 = type Map<string, int>
 ref20 = event Actor.Damaged args "x,f64>void" id 5a7e0000000000000000000000000208 owner 5a7e0000000000000000000000000001
-type0 = struct Stats s4 r0 b0
-  field0 Level s0 x1
-  field1 Offset s1 x3
-type1 = enum Mode
+type0 = struct Stats s4 r0 b0 declared
+  field0 Level s0 x1 : int
+  field1 Offset s1 x3 : vec3
+type1 = enum Mode declared
   field2 Idle
   field3 Busy
   field4 Done
@@ -140,11 +142,11 @@ function Door.on Enable  scalar=4/4 ref=3/5 buf=2/2 params=0/1/0 returns sx0
   0026  SETF.B  r0, b0, ref5    ; 26:9
   0028  GETF.B  b0, r0, ref8    ; 27:9
   0030  LOADI  s0, 0    ; 27:15
-  0031  LOADSTR  b1, t18    ; 27:20
+  0031  LOADSTR  b1, t20    ; 27:20
   0032  SETE  b0, s0, b1 [bx1 key sx1]    ; 27:9
   0034  SETF.B  r0, b0, ref8    ; 27:9
   0036  GETF.B  b0, r0, ref9    ; 28:9
-  0038  LOADSTR  b1, t21    ; 28:16
+  0038  LOADSTR  b1, t23    ; 28:16
   0039  LOADI  s0, 1    ; 28:23
   0040  SETE  b0, b1, s0 [sx1 key bx1]    ; 28:9
   0042  SETF.B  r0, b0, ref9    ; 28:9
@@ -180,9 +182,9 @@ function Door.Describe  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns bx1
   0000  GETF.S  s0, r0, ref13    ; 44:17
   0002  SWITCH  s0, switch0    ; 44:9
   0003  FAULT  1    ; 52:5
-  0004  LOADSTR  b0, t33    ; 46:24
+  0004  LOADSTR  b0, t35    ; 46:24
   0005  RET  b0 x1    ; 46:17
-  0006  LOADSTR  b0, t34    ; 49:24
+  0006  LOADSTR  b0, t36    ; 49:24
   0007  RET  b0 x1    ; 49:17
 
 function Door.Total  scalar=5/5 ref=1/1 buf=3/3 params=0/1/0 returns sx1
@@ -207,7 +209,7 @@ function Door.Total  scalar=5/5 ref=1/1 buf=3/3 params=0/1/0 returns sx1
   0021  BRF  s3, 0032    ; 61:9
   0022  MOV.S  s3, s1    ; 61:9
   0023  GETVAL  b1, b0, s1 [bx1 key sx0]    ; 61:21
-  0025  LOADSTR  b2, t36    ; 62:25
+  0025  LOADSTR  b2, t38    ; 62:25
   0026  EQ.STR  s4, b1, b2    ; 62:17
   0027  BRT  s4, 0033    ; 62:17
   0028  JMP  0034    ; 62:17

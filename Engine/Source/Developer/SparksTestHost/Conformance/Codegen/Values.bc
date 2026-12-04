@@ -19,18 +19,22 @@ t6 = "Map<string, int>"
 t7 = "Structs"
 t8 = "Pair"
 t9 = "First"
-t10 = "Second"
-t11 = "Pair.First"
-t12 = "Pair.Second"
-t13 = "Words"
-t14 = "Game.Door"
-t15 = "Tag"
-t16 = "hi"
-t17 = "Optional"
-t18 = ">v3"
-t19 = "Actor.Location"
-t20 = "sparks 0.4.0"
-t21 = "Main"
+t10 = "int"
+t11 = "Second"
+t12 = "Side"
+t13 = "Left"
+t14 = "Right"
+t15 = "Pair.First"
+t16 = "Pair.Second"
+t17 = "Words"
+t18 = "Game.Door"
+t19 = "Tag"
+t20 = "hi"
+t21 = "Optional"
+t22 = ">v3"
+t23 = "Actor.Location"
+t24 = "sparks 0.4.0"
+t25 = "Main"
 ref0 = type Array<int>
 ref1 = type Map<string, int>
 ref2 = type Pair type0
@@ -38,9 +42,12 @@ ref3 = struct-field Pair.First field0
 ref4 = struct-field Pair.Second field1
 ref5 = literal Tag "Game.Door"
 ref6 = field Actor.Location args ">v3" owner 5a7e0000000000000000000000000001 getter 5a7e00000000000000000000000c0001 setter 5a7e00000000000000000000000c0002
-type0 = struct Pair s2 r0 b0
-  field0 First s0 x1
-  field1 Second s1 x1
+type0 = struct Pair s2 r0 b0 declared
+  field0 First s0 x1 : int
+  field1 Second s1 x1 : Side
+type1 = enum Side declared
+  field2 Left
+  field3 Right
 
 function Shapes  scalar=33/33 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   body eb6fbe9c8418dfb48e733365947212a2b0b5ad748110860b9c70e4be286e770a
@@ -215,9 +222,9 @@ function Structs  scalar=2/2 ref=0/0 buf=1/1 params=0/0/0 returns sx1
 
 function Words  scalar=1/1 ref=0/0 buf=1/1 params=0/0/0 returns bx1
   body 38cbc871df46cf4024001bd5f50eb1cddd85113103c85fd513969878e601c2a1
-  0000  LOADSTR  b0, t14    ; 45:19
+  0000  LOADSTR  b0, t18    ; 45:19
   0001  NEWLIT  s0, ref5 args 0    ; 45:15
-  0003  LOADSTR  b0, t16    ; 47:12
+  0003  LOADSTR  b0, t20    ; 47:12
   0004  RET  b0 x1    ; 47:5
 
 function Optional  scalar=15/15 ref=2/2 buf=0/0 params=4/1/0 returns sx1

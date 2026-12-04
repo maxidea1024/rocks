@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Character.h>
@@ -7,7 +8,9 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
+#include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -25,7 +28,7 @@ constexpr const char* PawnCollisionProfile = "Pawn";
 
 Character::Character(Allocator& allocator) noexcept
     : Pawn(allocator), landed(allocator), jumped(allocator), jumpApexReached(allocator),
-      movementModeChanged(allocator) {
+      movementModeChanged(allocator), crouchStarted(allocator), crouchEnded(allocator) {
     // UE ACharacter 생성자: control rotation의 yaw만 따른다.
     SetUseControllerRotation(false, true, false);
 }
@@ -46,6 +49,20 @@ Result<void> Character::InitSubobjectDefaults(SubobjectDefaultsContext& context)
 
         return capsule.SetCollisionProfileName(PawnCollisionProfile);
     });
+}
+
+Result<void> Character::OnAwake() noexcept {
+    // 서 있는 capsule 크기를 기억한다(UE는 class default의 capsule — 35.12절). 편집·저장 값이
+    // 들어온 뒤다.
+    if (!capsuleComponent.Handle().IsNull() && HasWorld()) {
+        (void)GetWorld().With<CapsuleComponent>(
+            capsuleComponent.Handle(), [this](CapsuleComponent& capsule) noexcept {
+                standingCapsuleRadius_ = capsule.UnscaledCapsuleRadius();
+                standingCapsuleHalfHeight_ = capsule.UnscaledCapsuleHalfHeight();
+            });
+    }
+
+    return Pawn::OnAwake();
 }
 
 Result<void> Character::SetJumpMaxHoldTime(double seconds) noexcept {
@@ -86,6 +103,122 @@ bool Character::MovementCanAttemptJump() const noexcept {
         characterMovement.Handle(),
         [](CharacterMovementComponent& movement) noexcept { return movement.CanAttemptJump(); });
     return can && can.Value();
+}
+
+// --- 웅크림(UE ACharacter Crouch·UnCrouch·CanCrouch) ---
+
+void Character::Crouch() noexcept {
+    // 다음 이동에서 웅크린다(UE Crouch — bWantsToCrouch).
+    if (characterMovement.Handle().IsNull() || !HasWorld()) {
+        return;
+    }
+
+    const bool can = CanCrouch();
+    (void)GetWorld().With<CharacterMovementComponent>(
+        characterMovement.Handle(), [can](CharacterMovementComponent& movement) noexcept {
+            if (can) {
+                movement.SetWantsToCrouch(true);
+            } else if (!movement.CanEverCrouch()) {
+                Log::Debug(LogGameplay,
+                           "Character is trying to crouch, but crouching is disabled (canCrouch)");
+            }
+        });
+}
+
+void Character::UnCrouch() noexcept {
+    if (characterMovement.Handle().IsNull() || !HasWorld()) {
+        return;
+    }
+
+    (void)GetWorld().With<CharacterMovementComponent>(
+        characterMovement.Handle(),
+        [](CharacterMovementComponent& movement) noexcept { movement.SetWantsToCrouch(false); });
+}
+
+bool Character::CanCrouch() const noexcept {
+    // UE CanCrouch: 웅크리지 않음, 웅크릴 수 있는 이동, root가 시뮬레이션하지 않음.
+    if (IsCrouched() || characterMovement.Handle().IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    auto ever = world.With<CharacterMovementComponent>(
+        characterMovement.Handle(),
+        [](CharacterMovementComponent& movement) noexcept { return movement.CanEverCrouch(); });
+    if (!ever || !ever.Value()) {
+        return false;
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return false;
+    }
+
+    auto simulating =
+        world.With<PrimitiveComponent>(root, [](PrimitiveComponent& primitive) noexcept {
+            return primitive.IsSimulatingPhysics();
+        });
+    return !(simulating && simulating.Value());
+}
+
+void Character::NotifyStartCrouch(double halfHeightAdjust, double scaledHalfHeightAdjust) noexcept {
+    // UE OnStartCrouch(눈 높이·메시 보정은 CM7) → 이벤트.
+    OnStartCrouch(halfHeightAdjust, scaledHalfHeightAdjust);
+    if (HasWorld()) {
+        World& world = GetWorld();
+        crouchStarted.Broadcast({world.Objects(), world.Access(), Handle()}, halfHeightAdjust,
+                                scaledHalfHeightAdjust);
+    }
+}
+
+void Character::NotifyEndCrouch(double halfHeightAdjust, double scaledHalfHeightAdjust) noexcept {
+    OnEndCrouch(halfHeightAdjust, scaledHalfHeightAdjust);
+    if (HasWorld()) {
+        World& world = GetWorld();
+        crouchEnded.Broadcast({world.Objects(), world.Access(), Handle()}, halfHeightAdjust,
+                              scaledHalfHeightAdjust);
+    }
+}
+
+void Character::NotifyBaseChanged() noexcept {
+    // UE BaseChange: 새 base의 Actor가 밟기를 거절하면 뛰어내린다.
+    if (characterMovement.Handle().IsNull() || !HasWorld()) {
+        return;
+    }
+
+    World& world = GetWorld();
+    ObjectHandle base;
+    bool moving = false;
+    (void)world.With<CharacterMovementComponent>(
+        characterMovement.Handle(), [&](CharacterMovementComponent& movement) noexcept {
+            base = movement.MovementBase();
+            moving = movement.GetMovementMode() != MovementMode::None;
+        });
+    if (!moving || base.IsNull()) {
+        return;
+    }
+
+    auto baseOwner = world.With<SceneComponent>(
+        base, [](SceneComponent& scene) noexcept { return scene.GetOwner(); });
+    if (!baseOwner || baseOwner.Value().IsNull()) {
+        return;
+    }
+
+    const ObjectHandle self = Handle();
+    auto accepts = world.With<Actor>(baseOwner.Value(), [self](Actor& actor) noexcept {
+        return actor.CanBeBaseForCharacter(self);
+    });
+    if (accepts && !accepts.Value()) {
+        const ObjectHandle baseActor = baseOwner.Value();
+        (void)world.With<CharacterMovementComponent>(
+            characterMovement.Handle(), [baseActor](CharacterMovementComponent& movement) noexcept {
+                movement.JumpOff(baseActor);
+            });
+    }
+}
+
+void Character::NotifyMoveBlockedBy(const HitResult& hit) noexcept {
+    OnMoveBlockedBy(hit);
 }
 
 void Character::Jump() noexcept {
@@ -260,11 +393,12 @@ void Character::NotifyMovementModeChanged(MovementMode previousMode,
 }
 
 void Character::OnRestart() noexcept {
-    // UE Restart: 점프 상태를 비우고 기본 이동 모드로 둔다(웅크림 해제는 CM13b).
+    // UE Restart: 점프 상태를 비우고, 웅크림을 풀고, 기본 이동 모드로 둔다.
     jumpCurrentCount_ = 0;
     jumpCurrentCountPreJump_ = 0;
     pressedJump_ = false;
     ResetJumpState();
+    UnCrouch();
     if (!characterMovement.Handle().IsNull() && HasWorld()) {
         (void)GetWorld().With<CharacterMovementComponent>(
             characterMovement.Handle(), [](CharacterMovementComponent& movement) noexcept {

@@ -22,8 +22,10 @@ constexpr uint8 DebugTag[TagBytes] = {'D', 'B', 'U', 'G'};
 constexpr usize ScalarBytes = 8;
 constexpr usize StringHeaderBytes = 4;
 constexpr usize RefBytes = 13 + 64; // 종류·이름·보조·인자 + id·owner·getter·setter(형식 10)
-constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount;
+// 형식 12: TYPE 항목 표지·ID, TYPE 필드 타입 표기·ID·attribute·대상 둘.
+constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
+constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
 constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16;
 constexpr usize HookBytes = 1 + 4;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
@@ -38,6 +40,28 @@ constexpr usize SwitchBytes = 12;
 constexpr usize CaseBytes = 12;
 constexpr usize AwaitBytes = 12;
 constexpr usize LiveRangeBytes = 5;
+
+// 대상 TypeId를 실을 수 있는 필드(CLAS 필드·TYPE struct 멤버)인지다: 객체 필드(Ref 1 slot), enum
+// 필드(Scalar 1·2 slot — ScriptRuntime 12절 EI2f8b, 무엇의 대상인지는 host가 레코드 종류로
+// 본다), struct·컨테이너 필드(Buf 1 slot)와 Soft 필드(Scalar 3 slot, 표기 `Soft<…>?` — EI2f8a)다
+// (형식 9).
+bool CarriesTarget(const BytecodeModule& module, const BytecodeTypeField& field,
+                   usize strings) noexcept {
+    return (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
+           (field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+            (field.slots == 1 || field.slots == 2)) ||
+           (field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1) ||
+           (field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
+            field.type < strings && module.String(field.type).StartsWith("Soft<") &&
+            module.String(field.type).EndsWith(">?"));
+}
+
+// 값 대상 TypeId를 실을 수 있는 필드인지다: Map 필드(Buf 1 slot, 표기 `Map<…>` — 형식 11).
+bool CarriesValueTarget(const BytecodeModule& module, const BytecodeTypeField& field,
+                        usize strings) noexcept {
+    return field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
+           field.type < strings && module.String(field.type).StartsWith("Map<");
+}
 constexpr usize LocationBytes = 8;
 
 // profile 값의 상한(0 core, 1 full)이다.
@@ -162,6 +186,10 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             for (const uint16 slots : type.slots) {
                 writer.WriteU16LE(slots);
             }
+
+            writer.WriteU8(type.flags);
+            writer.WriteU64LE(type.id.high);
+            writer.WriteU64LE(type.id.low);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.typeFields.Size()));
@@ -170,6 +198,14 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU8(field.bank);
             writer.WriteU8(field.slots);
             writer.WriteU32LE(field.offset);
+            writer.WriteU32LE(field.type);
+            writer.WriteU64LE(field.id.high);
+            writer.WriteU64LE(field.id.low);
+            writer.WriteU32LE(field.attributes);
+            writer.WriteU64LE(field.targetId.high);
+            writer.WriteU64LE(field.targetId.low);
+            writer.WriteU64LE(field.valueTargetId.high);
+            writer.WriteU64LE(field.valueTargetId.low);
         }
     });
     WriteSection(writer, ClassesTag, [&]() noexcept {
@@ -527,9 +563,13 @@ private:
             for (uint16& slots : type.slots) {
                 slots = reader.ReadU16LE();
             }
+
+            type.flags = reader.ReadU8();
+            type.id.high = reader.ReadU64LE();
+            type.id.low = reader.ReadU64LE();
         }
 
-        if (!Count(reader, TypeFieldBytes, count) || !Resize(out_.typeFields, count)) {
+        if (!Count(reader, TypeEntryFieldBytes, count) || !Resize(out_.typeFields, count)) {
             return Failure();
         }
 
@@ -538,6 +578,14 @@ private:
             field.bank = reader.ReadU8();
             field.slots = reader.ReadU8();
             field.offset = reader.ReadU32LE();
+            field.type = reader.ReadU32LE();
+            field.id.high = reader.ReadU64LE();
+            field.id.low = reader.ReadU64LE();
+            field.attributes = reader.ReadU32LE();
+            field.targetId.high = reader.ReadU64LE();
+            field.targetId.low = reader.ReadU64LE();
+            field.valueTargetId.high = reader.ReadU64LE();
+            field.valueTargetId.low = reader.ReadU64LE();
         }
 
         return Result<void>::Success();
@@ -820,7 +868,7 @@ public:
 
         // TYPE 표: 필드 구간, struct 필드는 자기 bank 묶음 안(Scalar·Ref·Buf 순 — 절대 slot 위치).
         for (const BytecodeType& type : module_.types) {
-            if (type.name >= strings ||
+            if (type.name >= strings || (type.flags & ~BytecodeTypeDeclared) != 0 ||
                 usize(type.firstField) + type.fieldCount > module_.typeFields.Size()) {
                 return Reject(BytecodeLoadError::BadTable);
             }
@@ -836,8 +884,24 @@ public:
                     return Reject(BytecodeLoadError::BadTable);
                 }
 
+                // enum case는 타입 표기·attribute·대상이 없다(형식 12).
                 if (type.kind == BytecodeTypeKind::Enum) {
+                    if (field.type != NoBytecodeIndex || field.attributes != 0 ||
+                        !field.targetId.IsZero() || !field.valueTargetId.IsZero()) {
+                        return Reject(BytecodeLoadError::BadTable);
+                    }
+
                     continue;
+                }
+
+                // struct 멤버의 attribute·대상은 CLAS 필드와 같은 규칙이다(형식 12). 타입 표기 없음
+                // (NoIndex — 손으로 만든 모듈)은 받고 host 등록이 판정한다.
+                if ((field.type != NoBytecodeIndex && field.type >= strings) ||
+                    (field.attributes & ~BytecodeFieldAttributes) != 0 ||
+                    (!field.targetId.IsZero() && !CarriesTarget(module_, field, strings)) ||
+                    (!field.valueTargetId.IsZero() &&
+                     !CarriesValueTarget(module_, field, strings))) {
+                    return Reject(BytecodeLoadError::BadTable);
                 }
 
                 if (field.bank >= BytecodeBankCount || field.slots == 0 ||
@@ -923,21 +987,8 @@ public:
                 const BytecodeTypeField& field = module_.classFields[at];
                 // held 표지는 Ref 1 slot 필드에만(형식 v4).
                 const bool held = (field.flags & BytecodeFieldHeld) != 0;
-                // 대상 TypeId는 객체 필드(Ref 1 slot), enum 필드(Scalar 1·2 slot — ScriptRuntime
-                // 12절 EI2f8b, 무엇의 대상인지는 host가 레코드 종류로 본다)와 Soft 필드(Scalar 3
-                // slot, 표기 `Soft<…>?` — EI2f8a)에만 있다(형식 9).
-                const bool targeted =
-                    (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
-                    (field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
-                     (field.slots == 1 || field.slots == 2)) ||
-                    (field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1) ||
-                    (field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
-                     field.type < strings && module_.String(field.type).StartsWith("Soft<") &&
-                     module_.String(field.type).EndsWith(">?"));
-                // 값 대상 TypeId는 Map 필드(Buf 1 slot, 표기 `Map<…>`)에만 있다(형식 11).
-                const bool keyed = field.bank == static_cast<uint8>(BytecodeBank::Buf) &&
-                                   field.slots == 1 && field.type < strings &&
-                                   module_.String(field.type).StartsWith("Map<");
+                const bool targeted = CarriesTarget(module_, field, strings);
+                const bool keyed = CarriesValueTarget(module_, field, strings);
                 if (field.name >= strings || field.bank >= BytecodeBankCount || field.slots == 0 ||
                     (field.bank != 0 && field.slots != 1) || field.offset != running[field.bank] ||
                     (field.flags & ~BytecodeFieldHeld) != 0 || field.type >= strings ||
