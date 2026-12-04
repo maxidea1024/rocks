@@ -43,6 +43,7 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     out.blendMode = desc.blendMode;
     out.twoSided = desc.twoSided;
     out.shadingModels = translation.shadingModels;
+    out.surface = translation.surfaceLayout;
     out.translucencyPass =
         translucent ? desc.translucency.pass : TranslucencyPass::AfterDepthOfField;
     out.usesWpo = !detail::IsZeroIrResult(

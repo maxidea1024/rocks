@@ -15,6 +15,8 @@ constexpr uint8 LastBlendMode = static_cast<uint8>(BlendMode::TranslucentColored
 constexpr uint8 LastTranslucencyPass = static_cast<uint8>(TranslucencyPass::AfterMotionBlur);
 constexpr uint8 LastQuality = static_cast<uint8>(MaterialQualityLevel::None);
 constexpr uint8 LastTier = static_cast<uint8>(MaterialCapabilityTier::Sm6);
+constexpr uint8 LastSurfaceType = static_cast<uint8>(SurfaceMaterialType::MultipleBsdfs);
+constexpr uint8 LastComplexity = static_cast<uint8>(SurfaceComplexity::ComplexSpecial);
 // 이름 하나의 최소 byte(길이 u32)다(원소 수 상한 — 손상된 수가 큰 할당을 일으키지 않게).
 constexpr usize NameLengthBytes = sizeof(uint32);
 
@@ -39,6 +41,12 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteLittleEndian<uint32>(traits.shadingModels);
     writer.WriteLittleEndian<uint32>(traits.vertexFeatures);
     writer.WriteLittleEndian<uint32>(traits.pixelFeatures);
+    writer.WriteU8(static_cast<uint8>(traits.surface.materialType));
+    writer.WriteU8(static_cast<uint8>(traits.surface.complexity));
+    writer.WriteU8(traits.surface.closureCount);
+    writer.WriteU8(traits.surface.uintPerPixel);
+    writer.WriteLittleEndian<uint16>(traits.surface.features);
+    writer.WriteU8(traits.surface.simplified ? 1 : 0);
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -82,12 +90,24 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     out.shadingModels = reader.ReadLittleEndian<uint32>();
     out.vertexFeatures = reader.ReadLittleEndian<uint32>();
     out.pixelFeatures = reader.ReadLittleEndian<uint32>();
+    const uint8 surfaceType = reader.ReadU8();
+    const uint8 complexity = reader.ReadU8();
+    out.surface.closureCount = reader.ReadU8();
+    out.surface.uintPerPixel = reader.ReadU8();
+    out.surface.features = reader.ReadLittleEndian<uint16>();
+    const uint8 simplified = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
     if (reader.Failed() || version != MaterialShaderTraitsVersion || domain > LastDomain ||
         blend > LastBlendMode || pass > LastTranslucencyPass || quality > LastQuality ||
-        tier > LastTier || out.customOutputCount > reader.Remaining() / NameLengthBytes) {
+        tier > LastTier || surfaceType > LastSurfaceType || complexity > LastComplexity ||
+        out.surface.closureCount == 0 || (out.surface.features & ~SurfaceFeatureMask) != 0 ||
+        simplified > 1 || out.customOutputCount > reader.Remaining() / NameLengthBytes) {
         return false;
     }
+
+    out.surface.materialType = static_cast<SurfaceMaterialType>(surfaceType);
+    out.surface.complexity = static_cast<SurfaceComplexity>(complexity);
+    out.surface.simplified = simplified == 1;
 
     out.domain = static_cast<MaterialDomain>(domain);
     out.blendMode = static_cast<BlendMode>(blend);
@@ -143,6 +163,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.minimumTier = fixed.minimumTier;
     out.engineDefaultMaterial = fixed.engineDefaultMaterial;
     out.quality = fixed.quality;
+    out.surface = fixed.surface;
     out.customOutputs.Clear();
     for (uint32 index = 0; index < fixed.customOutputCount; ++index) {
         const uint32 length = reader.ReadLittleEndian<uint32>();
