@@ -97,6 +97,11 @@ public:
     // name은 이 객체보다 오래 살아야 한다(상수).
     void SetAppStyle(StringView name) noexcept;
 
+    // 창 Application이 쓰는 스타일 등록부다(비우면 첫 창이 CreateStandardStyleRegistry로 만든다).
+    // 앱 전용 자식 집합(Strata의 StrataStyle 등)을 등록한 등록부를 넘긴다. 첫 창을 더하기 전에
+    // 부른다(이미 창이 있으면 InvalidArgument — 창마다 다른 등록부를 쓰지 않는다).
+    Result<void> SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept;
+
     // listener를 등록·해제한다(같은 listener를 두 번 등록하지 않는다). 할당 실패는 OutOfMemory다.
     // listener는 집합보다 먼저 뗀다(남아 있으면 소멸자가 Error로 알린다). hook 안에서 등록·해제해도
     // 되지만 해제된 다음 listener는 그 차례의 hook을 건너뛸 수 있다.
@@ -122,6 +127,20 @@ public:
 
     // 주 창이 닫힐 때까지 Step을 돈다. 끝나면 남은 창마다 OnWindowClosing(창, false)을 부른다.
     Result<void> Run() noexcept;
+
+    // window의 마지막 batch를 같은 크기 오프스크린 타깃에 창 바탕(테마 Background)과 함께 그려
+    // RGBA(위에서 아래, 4 byte/픽셀)로 rgba에 읽고 크기를 width·height에 쓴다(self-test 픽셀 표본·
+    // 스냅샷 — Docs/Design/RocksStrata 16.14절). 숨긴 창도 된다. Step 밖에서 부른다. 오류: 한 번도
+    // 그리지 않은 창·크기 0, 마지막 batch가 지금 창 크기나 아이콘 atlas와 맞지 않음(크기 조절 반영
+    // 전·atlas 비움 뒤 — Step을 한 번 더 돌고 다시 부른다) NotReady, 타깃 생성·그리기·읽기 오류는
+    // 그 오류.
+    //
+    // 사용 예(self-test):
+    //   Array<uint8> rgba(allocator);
+    //   uint32 width = 0, height = 0;
+    //   if (auto captured = windows.CaptureWindow(*primary, rgba, width, height); captured) { ... }
+    Result<void> CaptureWindow(UiWindow& window, Array<uint8>& rgba, uint32& width,
+                               uint32& height) noexcept;
 
     // 주 창이다(창이 없으면 nullptr).
     UiWindow* Primary() noexcept;

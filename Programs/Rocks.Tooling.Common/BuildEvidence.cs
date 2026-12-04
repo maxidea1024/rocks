@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -23,7 +24,9 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
             throw new DirectoryNotFoundException(root);
         }
 
-        List<string> files = [];
+        // 디렉터리 열거가 주는 속성·크기·수정 시각을 그대로 쓴다 — 항목마다 GetAttributes·FileInfo를 부르면 저장소 전체(파일 약 1.6만 개)를
+        // 빌드 시작·끝마다 두 번씩 stat했다(Docs/Design/BuildReuse 9.4절). stamp는 FileInfo의 크기·UTC 수정 시각과 같은 값이다.
+        List<(string Path, FileStamp? Stamp)> files = [];
         foreach (string directory in new[] { "Core", "Engine", "Programs", "Build", "Templates", ".github" })
         {
             if (Directory.Exists(Path.Combine(root, directory)))
@@ -37,20 +40,20 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
         {
             if (File.Exists(Path.Combine(root, name)))
             {
-                files.Add(Path.Combine(root, name));
+                files.Add((Path.Combine(root, name), SnapshotStamp(Path.Combine(root, name))));
             }
         }
         // 일반 소스 목록 밖의 프로젝트 하위 디렉터리에 둔 identity 명세도 감시한다.
         VisitIdentities(root);
-        files = files.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-            .OrderBy(path => Relative(path), StringComparer.Ordinal).ToList();
+        files = files.DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToList();
         // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
         FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
         using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (string path in files)
+        foreach ((string path, FileStamp? listed) in files)
         {
             digest.AppendData(Encoding.UTF8.GetBytes(Relative(path) + "\0"));
-            string hash = SnapshotStamp(path) is FileStamp stamp
+            string hash = listed is FileStamp stamp
                 ? FileHashCache.SourceSnapshots.Get(path, stamp, Sha256Hex, SnapshotStamp) : Sha256Hex(path);
             digest.AppendData(Convert.FromHexString(hash));
         }
@@ -59,9 +62,8 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
         void VisitIdentities(string directory)
         {
-            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
-                FileAttributes attributes = File.GetAttributes(entry);
                 bool isDirectory = (attributes & FileAttributes.Directory) != 0;
                 string name = Path.GetFileName(entry);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
@@ -90,7 +92,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
                 }
                 else if (name.EndsWith(".rocksids.json", StringComparison.Ordinal))
                 {
-                    files.Add(entry);
+                    files.Add((entry, stamp));
                 }
             }
         }
@@ -109,6 +111,13 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
             return info.Exists ? new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks, "") : null;
         }
 
+        // directory 바로 아래 항목(전체 경로, 속성, 파일이면 SnapshotStamp와 같은 stamp)이다. 숨김·시스템 항목도 센다
+        // (Directory.EnumerateFileSystemEntries와 같은 범위). 링크는 따라가지 않는다 — 속성은 링크 자신의 것이다.
+        static IEnumerable<(string Path, FileAttributes Attributes, FileStamp Stamp)> Entries(string directory) =>
+            new FileSystemEnumerable<(string, FileAttributes, FileStamp)>(directory,
+                (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes, new FileStamp(entry.Length, entry.LastWriteTimeUtc.UtcTicks, "")),
+                new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = false });
+
         // 실행 산출물 폴더다(.gitignore와 같은 고정 경로 — 너겟 캐시·쿠킹 출력·셰이더 심볼·시작 화면 보정 프로필,
         // Docs/Design/SplashScreen 8.2절). 빌드 중에 엔진 프로그램이 거기에 써도 소스 변경이 아니다. 고정 경로만 빼므로 같은 이름의
         // 소스 폴더(예: Public/Engine/Saved)는 그대로 센다.
@@ -116,7 +125,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
             RunOutputDirectories.Any(directory => relative == directory || relative.StartsWith(directory + "/", StringComparison.Ordinal));
         void Visit(string directory)
         {
-            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
                 string relative = Relative(entry);
                 string[] parts = relative.Split('/');
@@ -126,7 +135,6 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
                     continue;
                 }
 
-                FileAttributes attributes = File.GetAttributes(entry);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     throw new InvalidDataException("Source snapshot does not follow linked inputs: " + relative);
@@ -138,7 +146,7 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
                 }
                 else
                 {
-                    files.Add(entry);
+                    files.Add((entry, stamp));
                 }
             }
         }

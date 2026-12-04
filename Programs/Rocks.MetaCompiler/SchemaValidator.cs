@@ -895,6 +895,14 @@ internal static partial class SchemaValidator
                         "Put AssetBundles on a SoftObjectRef field (or an array, static array, set, optional or map of them) or on a struct field that holds such fields; an AssetId value is not a reference and cannot be a bundle member.").At(field.Site);
                 }
 
+                // LazyLoad(LevelPackage 2.4절)는 AssetBundles와 같은 값 종류(소프트 참조·struct·InstancedStruct와 그 컨테이너)에만 쓴다 — struct
+                // 필드에 달면 안쪽 소프트 참조로 전파된다(유효 플래그).
+                if (field.Spec.LazyLoad && !field.AcceptsAssetBundles)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: LazyLoad applies only to soft object reference, struct and instanced struct fields and containers of them", "RMC2202",
+                        "Put LazyLoad on a SoftObjectRef field (or an array, static array, set or map of them) or on a struct field that holds such fields; it makes a level or prefab load the target on demand instead of with the package.").At(field.Site);
+                }
+
                 if (field.Spec.EditorOnly && field.Spec.AssetBundles.Length != 0)
                 {
                     throw new MetadataException($"{field.Owner}::{field.Name}: AssetBundles cannot apply inside an EditorOnly field", "RMC2202",
@@ -1677,6 +1685,26 @@ internal static partial class SchemaValidator
                 {
                     throw new MetadataException($"{field.Owner}::{field.Name}: refers to Deprecated class {deprecated}", "RMC2209",
                         "Retire this field (ids retire) or mark its owner Deprecated; move old data with Version and Migrate instead of referring to a Deprecated class.").At(field.Site);
+                }
+            }
+        }
+
+        // SoftObjectRef<T>(그 컨테이너 원소·Map 값과 Soft Map 키 포함)의 T는 WorldOnly 클래스(상속 포함)일 수 없다(RMC2213 —
+        // Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절). World 객체는 에셋 패키지 export가 아니라 AssetId + 객체
+        // 경로로 풀리지 않고, World 객체 참조 형식은 SoftEntityId 하나다. 상속 플래그가 정해진 뒤에 본다.
+        bool IsWorldOnlyClass(string? name) =>
+            name is not null && name != "rocks::Object" && (classes.TryGetValue(name, out ClassModel? own) ? own : imported.GetValueOrDefault(name)) is { IsEnum: false, IsStruct: false, WorldOnly: true };
+        foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum).OrderBy(model => model.Name, StringComparer.Ordinal))
+        {
+            foreach (FieldModel field in model.OwnFields)
+            {
+                string? world = field.TargetKind == "SoftObjectReference" && IsWorldOnlyClass(field.Reference) ? field.Reference
+                    : field.KeyKind == "SoftObjectReference" && IsWorldOnlyClass(field.KeyReference) ? field.KeyReference : null;
+                if (world is not null)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: SoftObjectRef cannot target WorldOnly class {world}; use SoftEntityId", "RMC2213",
+                        "World objects are not package exports and cannot be found by AssetId and object path; refer to them with SoftEntityId " +
+                        "(Docs/Design/WorldEditing.ko.md 2.5).").At(field.Site);
                 }
             }
         }

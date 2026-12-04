@@ -1,0 +1,211 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Result.h>
+#include <LevelAssets/LevelAsset.h>
+#include <Object/ClassDefaults.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <World/LevelSaveConfig.h>
+
+// 레벨 본문(graph v2 byte)의 표 만들기와
+// 해석이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.1절). 편집기 저장·열기, 쿠커, 게임 로더가
+// 같은 함수를 쓴다.
+//
+// 해석은 세 단계다(graph Stage 스레드 규칙 — ObjectGraph.h ObjectGraphStage):
+//   1. BeginLevelBody(소유 스레드): 표 정렬·지문 판정(2.5절), Stage 생성.
+//   2. ValidateLevelBody(어느 스레드): graph Validate와 노드·표 대조.
+//   3. CommitLevelBody(소유 스레드): 생성·적용·Required·prepare·Commit·이벤트 바인딩.
+//
+// 사용 예(게임 로더 — 3.3절):
+//   LevelBodyTables tables{asset.bodyTypes.View(), asset.bodySubobjects.View()};
+//   auto stage = BeginLevelBody(allocator, world.Objects(), types, access, bytes, tables, {});
+//   if (!stage) { return stage.Error(); }
+//   if (auto valid = ValidateLevelBody(*stage.Value()); !valid) { return valid; }   // worker
+//   auto level = CommitLevelBody(*stage.Value(), transaction, {});                  // Game
+namespace rocks {
+
+// 레벨 본문 graph 한도다(2.6절 LevelGraphLimits — 패키지 export 상한 4096을 받지 않는다. LP2
+// 측정으로 확정한다).
+inline constexpr uint32 MaxLevelObjects = 1u << 20;
+inline constexpr uint32 MaxLevelTotalFields = 1u << 24;
+inline constexpr uint32 MaxLevelTotalElements = 1u << 26;
+inline constexpr usize MaxLevelBodyBytes = usize{1} << 30;
+inline constexpr usize MaxLevelValueBytes = usize{64} * 1024 * 1024;
+
+// 레벨 본문의 graph 한도다. 외부 참조는 0이다(본문은 에셋 객체를 강한 참조로 가리키지 않는다 —
+// 2.3절). 작업량은 graph 기본 식 8 × (필드 + 원소 + byte)다.
+ROCKS_LEVELASSETS_API ObjectGraphLimits MakeLevelGraphLimits() noexcept;
+
+// LevelAsset의 지문 표 view다(정렬·중복 없음이어야 한다 — 아니면 CorruptData).
+struct LevelBodyTables {
+    Span<const LevelBodyType> types;
+    Span<const LevelBodySubobject> subobjects;
+};
+
+// 본문 byte에서 만든 표다(저장이 LevelAsset 필드에 쓴다).
+struct LevelBodyDescription {
+    explicit LevelBodyDescription(Allocator& allocator) noexcept
+        : types(allocator), subobjects(allocator) {
+    }
+
+    Array<LevelBodyType> types;
+    Array<LevelBodySubobject> subobjects;
+    uint32 objectCount = 0;
+};
+
+// bytes(NodeTable 있는 graph v2 — 저장 인코딩 결과)를 registry 정책으로 검증하고 타입 표를 만든다
+// (2.5절 — 노드마다 타입·스키마 버전, configuration 구성의 클래스 기본값 지문, 선언 subobject
+// 노드의 (소유 타입, SubobjectGuid)와 subobject 기본값 지문). 객체를 만들지 않는다. 소유 스레드
+// 전용이다.
+//
+// 오류: graph Validate의 오류(같은 타입 노드의 버전이 다르면 CorruptData), 클래스·subobject 기본값
+// 레코드 실패(타입 계약 위반 — 그 진단 오류), 할당 실패 OutOfMemory.
+ROCKS_LEVELASSETS_API Result<void>
+DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
+                  const ObjectAccessContext& access, Span<const uint8> bytes,
+                  ClassDefaultsConfiguration configuration, LevelBodyDescription& out) noexcept;
+
+// 본문 Soft 값 하나의 쓰임 표지다(2.4절 분류의 입력 — 같은 (asset, 경로)의 쓰임을 합친다).
+struct LevelBodySoftUse {
+    explicit LevelBodySoftUse(Allocator& allocator) noexcept : value(allocator) {
+    }
+
+    SoftObjectRef<> value;
+    // EditorOnly도 LazyLoad도 아닌 쓰임이 있다(Hard 후보).
+    bool plain = false;
+    // EditorOnly가 아닌 LazyLoad 쓰임이 있다(Soft 후보).
+    bool lazy = false;
+    // EditorOnly 쓰임이 있다.
+    bool editorOnly = false;
+    // Required 위치의 쓰임이 있다.
+    bool required = false;
+};
+
+// EncodeLevelBody의 결과다.
+struct LevelBodyEncodeResult {
+    explicit LevelBodyEncodeResult(Allocator& allocator) noexcept
+        : bytes(allocator), description(allocator), softUses(allocator),
+          crossLevelEntities(allocator) {
+    }
+
+    // graph v2 본문(2.3절 — NodeTable, 노드 1 = Level).
+    Array<uint8> bytes;
+    // 본문 byte에서 만든 타입 표·노드 수(DescribeLevelBody와 같다).
+    LevelBodyDescription description;
+    // 본문 Soft 값과 쓰임 표지((asset, 경로) byte 순 정렬, 같은 값은 하나 — 2.4절).
+    Array<LevelBodySoftUse> softUses;
+    // 다른 Level을 가리키는 SoftEntityId 값의 entity다(이 본문 Actor의 entityGuid가 아닌 null 아닌
+    // 값 — 정렬, 중복 없음 — 4.4절 entityLevels의 입력).
+    Array<Guid> crossLevelEntities;
+    // Level actors의 Actor 수다.
+    uint32 actorCount = 0;
+};
+
+// level(World registry 또는 쿠커 임시 Registry의 Level)을 config 구성으로 인코딩한다(3.1절). 노드는
+// level 하나에서 graph Include 발견이다(6.2절 — 너비 우선·필드 순·Outer 조상 먼저, Transient 필드는
+// 따라가지 않는다). 호출자가 먼저 레벨 저장 검증(6.4절)을 하고, Cooked는 Strip한 임시 Registry의
+// Level만 넘긴다(EditorOnly 클래스 객체가 남아 있으면 graph Exclude가 그 객체를 빼고 참조를 null로
+// 쓴다). 소유 스레드 전용이다. 같은 값이면 같은 byte다.
+//
+// 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
+// Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 할당
+// 실패.
+ROCKS_LEVELASSETS_API Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects,
+                                                   TypeRegistry& types,
+                                                   const ObjectAccessContext& access,
+                                                   ObjectHandle level, LevelSaveConfig config,
+                                                   LevelBodyEncodeResult& out) noexcept;
+
+// 해석 옵션이다.
+struct LevelBodyLoadOptions {
+    // 지문 판정 구성이다(2.5절): Editor는 기본값 지문이 다르면 진단하고 열고, 스키마가 더 새면 읽기
+    // 전용(hooks 필요)이다. Cooked는 정확히 일치해야 한다(다르면 UnsupportedVersion — 다시 쿠킹).
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
+    // 함수 없는 이벤트 바인딩을 보존할지다(편집기 true, 게임 false — ObjectGraph.h).
+    bool keepUnresolvedEventBindings = false;
+    // graph 진단·Soft 수집을 받는다. Editor 읽기 전용(새 스키마) 해석에는 있어야 한다.
+    FieldCodecHooks* hooks = nullptr;
+    // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
+    // NewerVersion — 그 밖의 실패는 None). 로더·편집기가 패키지 진단으로 옮긴다.
+    AssetDiagnosticCode* diagnostic = nullptr;
+};
+
+// CommitLevelBody가 Commit 전에 부르는 콜백이다(6.9절 — 클러스터 가입). null이면 부르지 않는다.
+struct LevelBodyPrepare {
+    Result<void> (*prepare)(ConstructionContext&, Span<const ObjectHandle> nodes,
+                            void* user) noexcept = nullptr;
+    void* user = nullptr;
+};
+
+// 해석 중인 본문 하나다. BeginLevelBody가 만들고 단계 함수가 쓴다. 입력 byte와 registry·types는
+// Stage보다 오래 살아야 한다.
+class ROCKS_LEVELASSETS_API LevelBodyStage {
+public:
+    LevelBodyStage(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
+                   const ObjectAccessContext& access, Span<const uint8> bytes,
+                   const ObjectGraphLoadOptions& options) noexcept;
+    LevelBodyStage(const LevelBodyStage&) = delete;
+    LevelBodyStage& operator=(const LevelBodyStage&) = delete;
+
+    // Editor 해석에서 본문 스키마가 지금 등록보다 새면 참이다(열기만 — 저장은 NewerVersion 거부).
+    bool ReadOnly() const noexcept {
+        return readOnly_;
+    }
+
+    // Editor 해석에서 기본값 지문이 저장 때와 다른 타입이다(클래스 기본값은 그 타입, subobject
+    // 기본값은 소유 타입 — 진단용, TypeId 정렬).
+    Span<const TypeId> ChangedDefaultTypes() const noexcept {
+        return changedDefaults_.View();
+    }
+
+    // 본문 노드 수다(Validate 전 0).
+    usize NodeCount() const noexcept {
+        return graph_.NodeCount();
+    }
+
+private:
+    friend struct LevelBodyAccess;
+
+    Allocator& allocator_;
+    Span<const uint8> bytes_;
+    ObjectGraphStage graph_;
+    Array<LevelBodyType> types_;
+    Array<LevelBodySubobject> subobjects_;
+    Array<TypeId> changedDefaults_;
+    AssetDiagnosticCode* diagnostic_ = nullptr;
+    bool readOnly_ = false;
+    bool validated_ = false;
+};
+
+// 1단계(소유 스레드): 표를 대조하고 Stage를 만든다. 오류(진단 코드는 options.diagnostic):
+// - 표 정렬·중복 위반: CorruptData(CorruptPackage).
+// - 표의 타입이 등록되지 않음: NotFound(모르는 노드 타입 — 그 TypeId를 Log Error로 남긴다, LP-D16).
+// - 저장 스키마가 지금보다 낮음: Unsupported(UnsupportedVersion — 클래스 마이그레이션 자리가 없다,
+//   2.5절).
+// - 저장 스키마가 지금보다 높음: Cooked는 Unsupported(UnsupportedVersion), Editor는 읽기 전용으로
+//   계속(hooks가 없으면 Unsupported·NewerVersion).
+// - 기본값 지문이 다름: Cooked는 Unsupported(UnsupportedVersion), Editor는
+// 계속(ChangedDefaultTypes와
+//   Log Warning).
+// - 기본값 레코드 실패(타입 계약 위반): 그 진단 오류. 할당 실패 OutOfMemory.
+ROCKS_LEVELASSETS_API Result<UniquePtr<LevelBodyStage>>
+BeginLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
+               const ObjectAccessContext& access, Span<const uint8> bytes,
+               const LevelBodyTables& tables, const LevelBodyLoadOptions& options) noexcept;
+
+// 2단계(어느 스레드): graph Validate 뒤 노드 타입 집합·버전·선언 subobject (소유 타입, Guid) 집합이
+// 표와 같은지 본다(다르면 CorruptData·CorruptPackage). 두 번 부르면 InvalidArgument. 오류: graph
+// Validate의 오류(byte 손상 InvalidArgument는 CorruptData·CorruptPackage로 바꾼다).
+ROCKS_LEVELASSETS_API Result<void> ValidateLevelBody(LevelBodyStage& stage) noexcept;
+
+// 3단계(소유 스레드): transaction에 본문 객체를 만들고(노드 1 = Level을 root로) 공개한다 — 생성·
+// 적용·Required 검사·prepare·Commit·이벤트 바인딩. WorldOnly 생성 키는 transaction의 것이다(World
+// 생성 허가가 만든 문맥 — 3.5절). Validate 전이면 InvalidArgument. 실패하면 transaction은 그
+// 오류로 고정되고 호출자가 Rollback한다(공개하지 않는다). 오류: graph 단계·prepare·Commit의 오류.
+ROCKS_LEVELASSETS_API Result<RootRef<Object>>
+CommitLevelBody(LevelBodyStage& stage, ConstructionContext& transaction,
+                const LevelBodyPrepare& prepare) noexcept;
+
+} // namespace rocks

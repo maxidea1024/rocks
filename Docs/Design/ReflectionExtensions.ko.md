@@ -1142,6 +1142,7 @@ public:
 | RMC2207(새) | MetaCompiler | PROPERTY·Binds 미러의 bitfield 규칙 위반과 정수·bool이 아닌 NATIVE bitfield(NATIVE bitfield는 정수·bool 모두 허용 — B9m 구현): 폭 ≠ 1, `bool : 1`, 부호 있는 정수·enum·실수 bitfield, Binds 미러 안 bitfield |
 | RMC2208(새) | MetaCompiler | `Within` 오류: 대상이 리플렉션 클래스가 아님, 부모 Within의 파생이 아님, 철자를 풀 수 없음 |
 | RMC2209(새) | MetaCompiler | Deprecated가 아닌 타입의 필드가 Deprecated 클래스를 가리킴 |
+| RMC2213(새, 2026-12-04 LP1) | MetaCompiler | `SoftObjectRef<T>`(컨테이너 원소·Map 값·Soft Map 키 포함)의 T가 WorldOnly 클래스(상속 포함) — World 객체 참조는 `SoftEntityId`([LevelPackage](LevelPackage/04-CookDuplicateReferences.ko.md) 4.3절) |
 | RMC2301(뜻 변경) | MetaCompiler | struct 상속 규칙 위반: 리플렉션 base 둘 이상, 필드 있는 비리플렉션 base, virtual·non-public base, virtual 함수, Binds 미러가 base이거나 base를 가짐 |
 | RMC2303(확장) | MetaCompiler | 깊이 초과에 InstancedStruct<Base>의 위치 깊이 + Base 깊이를 더한다 |
 | RMC2304(확장) | MetaCompiler | 배열 원소로 쓸 수 없는 형식에 Optional·Map·Set·StaticArray를 더한다 |

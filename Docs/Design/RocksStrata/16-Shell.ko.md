@@ -1,6 +1,6 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
 
-ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 5(2026-12-04 — ST3a·ST3b 구현, 그래픽 backend 등록부 16.12절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
+ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 7(2026-12-04 — ST3a·ST3b·ST3c 구현, 그래픽 backend 등록부 16.12절, ST3c 16.13절, ST3d 상세 16.14절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
 ### 16.1 확인한 사실
 
@@ -53,7 +53,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 호스트 `Run` 순서다.
 
-1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`. 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
+1. 명령줄: `--self-test`·`--snapshot`·`--frame-stats`·`--no-splash`·`--graphics=<backend>`(16.12절). `--self-test`와 `--snapshot`은 함께 쓰지 않는다(InvalidArguments). 호스트 `configure`는 `--self-test`·`--snapshot`이면 `suppressSystemErrorDialogs`를 켠다.
 2. 시작 화면: `FindEngineDirectory`로 엔진 폴더를 찾고 `DecideSplashVisibility`로 정해 `SplashKind::Strata`를 Show한다(self-test·snapshot은 띄우지 않는다).
 3. 셰이더 호스트 1단계: 엔진 셰이더 호스트를 서비스로 붙이고 `StartEngineGroup`(호스트 폐포의 엔진 모듈 — DevelopmentShaderProvider 포함).
 4. `Load("EditorFramework")`: 동적 폐포 중 호스트 폐포 밖 모듈(onRequest 행)이 이때 시작한다. 셰이더 타입을 등록하는 모듈은 여기서 등록한다(ST3a에는 없다 — 16.1절). 실패는 report를 Error로 남기고 종료 코드.
@@ -83,7 +83,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 |---|---|---|
 | ST3a | `EditorShellApi`, `Engine/Source/RocksStrata.Target.cs`(Editor·Modular, 선행 ShaderCompileWorker — UiDemo와 같은 조건 칸), `Programs/RocksStrata` 호스트(16.5절 순서, `DynamicModules`), `StandaloneShaderHost` 두 단계 분리(UiDemo 호출 갱신), `EditorFramework` 첫 모듈(`RunShell` — 렌더·창 하나를 띄우고 닫히면 끝), `EditorTests` 모듈 목록 | Windows Debug·Development 빌드, 실행하면 빈 창이 뜨고 닫으면 종료 코드 0. UiDemo self-test 같음. Game·Program 타깃 빌드 결과가 바뀌지 않는다 |
 | ST3b | 16.3절 셸 화면과 `PanelRegistry`, 16.4절 `ToolFontSet` 이전(UiDemo도 바꿈 — UI 세션 rocks-51에 UiDemo 편집 구간 알림) | 셸이 메뉴·독·상태 표시줄·패널 둘을 그린다. UiDemo self-test·스냅샷이 이전과 같다 |
-| ST3c | 셸 스타일 추가분(`EditorFramework/Style`), 셸 문자열 지역화(SP-AP4 — `Text`, 영어 원문) | 셸 문자열이 모두 `Text`. 정책 통과 |
+| ST3c | 16.13절: 셸 스타일 추가분(`EditorFramework/Style`), 셸 문자열 지역화(SP-AP4 — `LocalizedTextDesc`, 영어 원문) | 셸 화면 문자열이 모두 표의 `LocalizedTextDesc`. Localization 시험(ID·revision 기준값, 중복 거부), self-test·정책 통과 |
 | ST3d | 16.5절 시작 화면·종료, 16.6절 self-test | `--self-test`가 0으로 끝난다. 종료 때 남은 객체·GPU 자원 0 |
 | ST3e | 16.7절 CI | CI의 Editor Development 빌드·self-test 통과 |
 
@@ -111,6 +111,34 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 - **셸:** D3D11 링크를 지우고 `args.modules`의 서비스에서 등록부를 찾아 그 backend의 factory로 장치를 만든다(self-test·snapshot은 `preferSoftware`). 장치 생성 실패는 backend 이름과 함께 Error다.
 - **확인(2026-12-04):** `--graphics=D3D11`·`D3D12`·`Vulkan` 셋 다 self-test 통과(D3D11 WARP, D3D12 WARP, Vulkan은 소프트웨어 ICD lavapipe — `VK_ADD_DRIVER_FILES`로 지정해야 한다, 없으면 소프트웨어 장치가 없어 Unsupported), 창 모드 세 backend 모두 셸이 그려짐(화면 캡처 확인 — Vulkan은 GTX 1060 하드웨어). 창 UI가 D3D12·Vulkan에서 도는 첫 확인이다.
 
+### 16.13 셸 문자열·스타일(ST3c — SP-AP4·SO10)
+
+**문자열.** UE는 코드 문자열을 `NSLOCTEXT(Namespace, Key, Source)`로 선언하고, 번역 자리는 (namespace, key), 번역이 낡았는지는 원문 해시로 안다(`FTextLocalizationManager` — 번역 파일 `Content/Localization/<대상>/<culture>/<대상>.locres`). Rocks `Text::Localized`는 `TextId`(Guid)·`sourceRevision`·원문을 받으므로 같은 셋을 결정적으로 만든다.
+
+- 선언: `LocalizedTextDesc{textNamespace, key, source}`(Localization 모듈 `Localization/LocalizedTextDesc.h`). 원문은 영어다(영어 메시지 정책). namespace는 모듈·영역(`Strata.Shell`), key는 점으로 이은 영어 식별자(`Menu.File`)다.
+- `TextId = DeriveGuid("Rocks.Text.CodeKey.v1", [namespace, key])` — 원문을 넣지 않아 원문을 고쳐도 번역 자리가 같다. `sourceRevision` = `DeriveGuid("Rocks.Text.CodeSource.v1", [원문])`의 high(0이면 1) — 원문을 고치면 번역이 낡음(`staleTranslations`)으로 진단된다. 두 도메인 문자열·입력 형식을 바꾸면 새 `.vN`이다(WE-D18과 같은 규칙). key는 대소문자를 가린다(UE `FTextKey`와 같다). UE는 원문 해시로 CRC32를 쓰고 빈 namespace를 받는다 — Rocks는 64bit이고 빈 namespace를 거부한다. 에셋 Text의 ID(리플렉션 확장 20절 열린 문제)와는 도메인이 다르다.
+- `MakeLocalizedText(Allocator&, const LocalizedTextDesc&) → Result<Text>`. 빈 namespace·key는 `InvalidArgument`. 표 검사는 빌드 때 `static_assert(IsValidLocalizedTextTable(표))`(빈 칸·중복 키), 실행 때 `CheckLocalizedTextTable`(`AlreadyExists`·`InvalidArgument`)다. 모듈 사이 같은 키 검사는 원문 모으기 도구(SO10) 몫이다.
+- 표 배치: 모듈마다 `Private/Text/<영역>Texts.h`에 `inline constexpr LocalizedTextDesc` 상수와 표 배열을 둔다(셸은 `EditorFramework/Private/Text/ShellTexts.h`). 로그 문구는 지역화하지 않는다(UE와 같다 — 영어 그대로). 제품 이름 "Rocks Strata" 자체(창 제목)도 지역화하지 않는다.
+- 해석: UI 부품(메뉴·탭·레이블)은 `StringView`를 받으므로 화면을 만들 때 `ResolveLocalizedText(allocator, desc, catalog)`(Localization 공용)로 풀어 넘긴다. 번역을 실은 catalog에서 번역이 없거나 낡아 원문으로 보이면 namespace·key·culture와 함께 Warning이다(빈 catalog는 조용히 원문). 셸(`RunWindows`)이 catalog snapshot 하나를 쥐고, `ShellTexts`가 셸 문자열을 한 번 풀어 화면 수명 동안 쥔다(다시 풀면 `AlreadyExists` — 언어 바꾸기는 셸을 다시 만든다). 다른 모듈의 패널 이름은 `PanelDesc::displayName`(`LocalizedTextDesc` — 필수, 그 모듈의 namespace)으로 받고 `PanelRegistry`가 등록 때 셸 catalog로 푼다.
+- **범위 밖(SO10 후속):** 번역 catalog 파일과 위치(`Engine/Content/Localization/Editor/<culture>/` — UE 배치와 같은 자리), culture 설정, 실행 중 언어 바꾸기(셸 다시 만들기), 원문 모으기(gather) 도구. 그 전까지 catalog는 비어 원문이 보인다.
+
+**스타일.** 도구 스타일 집합(`EditorStyle` — UE `FAppStyle`의 Starship 값)은 그대로 두고, Strata 전용 값은 자식 집합 `StrataStyle`(부모 `EditorStyle`)에 둔다(5.3절 표 61행). UE 에디터 모듈이 자기 `FSlateStyleSet`을 등록하는 것과 같다.
+
+- `EditorFramework/Style/StrataStyle.h`(공개 — 다른 Editor 모듈이 키를 쓴다): `StrataStyleName`, 키 상수(`StrataStyleKeys::StatusBarBackground` 등), `AddStrataStyles(StyleSet&)`.
+- 값(1차): 상태 표시줄 바탕(`StyleBrush` — 테마 Panel 색 상자, UE `"StatusBar.Background"` = `FSlateColorBrush(Panel)` — `StarshipCoreStyle.cpp:1977`), 상태 표시줄 여백(`Vec4 {8,3,8,3}`), 빈 패널 안내 여백(`Vec4 {12,12,12,12}`). 형식은 `StyleSet`의 기존 칸(`StyleBrush`·`Vec4`)만 쓴다(새 형식은 SP-UI11 `StyleSet` 확장 뒤).
+- 연결: 셸이 `CreateStandardStyleRegistry`로 등록부를 만들고 `StrataStyle`을 등록해 `UiWindowSet::SetStyleRegistry`(새 — 첫 창 앞)로 넘기고 앱 스타일을 `StrataStyle`로 둔다. 셸은 `StrataStyle` 집합을 SharedPtr로 셸 수명 동안 쥐고(등록부의 `FindSetRaw` 주소는 다음 등록까지만 유효), 셸 부품은 등록부의 `FindStyle`로 값을 읽는다. self-test는 상태 표시줄 바탕이 스타일에서 왔는지 본다. 값이 없으면 계약 위반이라 Error와 실패다(조용히 기본값을 쓰지 않는다).
+
+### 16.14 ST3d 상세(시작 화면·창 그림·캡처·self-test)
+
+- **호스트 시작 화면**(16.5절 2, SplashScreen SP4): `DecideSplashVisibility` 입력은 `interactiveHost = true`, `opensMainWindow`·`unattended`는 self-test·snapshot이 아닌지·인지, `noSplashOption = --no-splash`, `desktop = QueryDesktopSessionState()`, `settingsEnabled = true`(Strata는 아직 설정 문맥이 없다 — `ui.splash.*`는 설정이 붙을 때). `SplashKind::Strata`, 엔진 폴더는 `FindEngineDirectory`, 칸은 `Title` "Rocks Strata"(프로젝트가 생기면 ` — <프로젝트>`)·`Version` "Rocks Engine <주.부.패치>"(`build::CurrentEngineVersion` — 브랜치·커밋 꼬리는 빌드 설명 API가 생길 때). 진행 원천은 없다(막대 불확정 — 시작 진행 보고는 Strata가 `Engine::Initialize`를 쓸 때). 못 띄우면 Warning 뒤 계속한다. 셸은 `EditorShellArgs`의 `canHideSplash`·`hideSplash`·`splash`로 받는다.
+- **셸의 시작 화면 넘기기**: 시작 화면이 있으면 주 창을 숨긴 채 만들고(`visible = false`), 한 번 그릴 때까지와 `canHideSplash`가 참이 될 때까지 Step을 돈다(그리지 않은 Step 뒤에는 `SplashPollMilliseconds`(16)만 기다린다). 그 뒤 `ShowAndActivate` → 보인 창이 한 프레임을 더 그린 뒤 `hideSplash`다(SplashScreen 9.4절 2 — 숨긴 창에 낸 present가 보이는 순간 남는다는 보장이 없다). UE는 게임 경로가 첫 프레임 뒤 닫고(`GameEngine.cpp:2014`) 에디터는 주 창을 만들기 전에 닫는다(`UnrealEdGlobals.cpp:306`) — Strata는 게임 경로처럼 늦게 닫아 빈 틈을 없앤다. 주 창이 그 사이 닫히면 시작 화면을 닫고 끝낸다. 시작 화면 칸 셋(`splash`·`canHideSplash`·`hideSplash`)은 함께 있거나 함께 없다(일부면 InvalidArguments).
+- **창 그림**(O2): `DemoRasterImages`를 UiWindowHost `Rendering/WindowRasterImages`로 옮긴다(이름은 Rocks식 — 엔진 SVG 하나를 크기마다 래스터화). 경로·크기 상수(Rocks 로고 창 아이콘, 스포이드 커서와 hotspot)도 함께 둔다. 셸은 둘을 읽어 `UiWindowSet::SetWindowImages`에 건다. 못 읽으면 원인 Warning 뒤 OS 기본 아이콘·Crosshair다(UiDemo와 같다). UiDemo는 UI 세션의 UiDemo 편집 구간이 끝난 뒤 이것으로 바꾸고 `DemoRasterImages`를 지운다.
+- **창 캡처**: `UiWindowSet::CaptureWindow(UiWindow&, Array<uint8>& rgba, uint32& width, uint32& height)` — 그 창의 마지막 batch를 같은 크기 오프스크린 타깃에 창 바탕(테마 Background)과 함께 그려 RGBA(위→아래, 4 byte/픽셀)로 읽는다. Step 밖에서 부른다. 한 번도 그리지 않은 창·크기 0, 마지막 batch가 지금 창 크기나 아이콘 atlas revision과 맞지 않으면(크기 조절 반영 전·atlas 비움 뒤 — 틀린 그림을 성공으로 내지 않게) `NotReady`이고 호출자는 Step을 한 번 더 돈다(self-test는 `MaxCaptureAttempts`(3)까지). 숨긴 창도 된다(self-test).
+- **PPM**: `EncodePpm(rgba, width, height, out)`(UiWindowHost `Capture/PpmImage.h` — P6 RGB). UiDemo 갤러리 캡처의 PPM 쓰기도 위 편집 구간 뒤 이것으로 바꾼다.
+- **self-test 픽셀 표본**(16.6절): 셸 구조 검사(두 탭 머리가 있음 포함) 뒤 주 창을 캡처해 본다 — (1) 메뉴 막대·독 영역·상태 표시줄 영역의 가운데 화소가 창 바탕색(테마 Background를 sRGB로)이 아니다(그 영역을 그렸다), (2) 메뉴 막대·상태 표시줄·두 탭 머리(`DockManager::TabHeader`) 영역 안에 그 영역의 바탕(안쪽 모서리 화소)과 다른 화소가 있다(글자를 그렸다). 비교는 채널마다 `ShellPixelTolerance`(8/255) 밖이면 다르다고 본다. 판정 함수는 `Shell/ShellPixelChecks`(장치 없이 시험 — 바탕만 칠한 그림에서 실패하는 음성 시험 포함, EditorTests). 실패는 무엇을 보았는지 Error 로그와 종료 코드 `SelfTestFailed`(9)다.
+- **`--snapshot`**: self-test처럼 숨긴 창·WARP 장치·배율 1로 셸을 조립해 몇 프레임 그린 뒤 캡처해 `Saved/RocksStrata/Shell.ppm`(현재 폴더 기준 — UiDemo `Saved/UiDemo`와 같은 자리)에 원자 교체로 쓴다(`WriteFileAtomically`). 사람 확인 자료이고 통과 기준이 아니다. 쓰기 실패는 원인 이름과 Error, 종료 코드 `SnapshotFailed`(10).
+- **ShaderCompileWorker 찾기**: 출력을 지정한 빌드(CI `/p:NativeOutput=X`)는 선행 타깃을 `X-shadercompileworker`에 둔다(빌드 도구 `SeparateTargetOutput`). `FindShaderCompileWorker`가 이 자리도 찾는다(ST3e에서 드러남 — 시험 `ShaderWorkerLocation*`).
+
 ### 16.11 개정 기록
 
 | 개정 | 내용 |
@@ -120,3 +148,5 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 3 | ST3a 구현과 리뷰(권장 4·참고 7) 반영: `EditorShellApi` 의존·인자 형태를 코드에 맞춤, `EditorFramework` 의존에 Graphics, 셰이더 호스트 두 단계의 근거 정정(ST3a 동적 폐포에는 셰이더 타입 등록 모듈이 없다), `--snapshot`은 ST3d 전까지 Unsupported, 창 실행은 고 DPI 인식, self-test는 한 번은 그렸는지 확인, Modular 링크용 export 매크로(DxgiGraphics·GraphicsTypes Sampler 이름 함수·D3D11 장치 생성), 엔진 UI 그림 등록 공용화(`RegisterEngineUiImages`) |
 | 4 | ST3b 구현과 리뷰(필수 2·권장 5·참고 6) 반영: `EditorFramework` 의존 표를 코드에 맞춤, `PanelRegistry` 한계(등록 해제·띄운 패널 다시 열기 — ST5c), 상태 표시줄 진행 자리는 ST5f, 공용 `ReadEngineFile`(HostConfig), ICU 데이터를 셸 모듈 수명으로, O2 결정(UiWindowHost, ST3d) |
 | 5 | 그래픽 backend 등록부(16.12절 — 사용자 지시)로 정정 D1 해소: 호스트가 `--graphics=`로 backend 모듈을 적재해 고르고 셸은 등록부로 장치를 만든다 |
+| 6 | ST3c 설계(16.13절): 코드 문자열 키(`LocalizedTextDesc` — (namespace, key) 파생 ID, 원문 파생 revision), 표 배치, 해석 자리, catalog 파일·culture는 SO10 후속. `StrataStyle` 자식 집합과 `UiWindowSet::SetStyleRegistry`. 구현 리뷰(필수 1·권장 8·참고 6) 반영: 번역이 낡거나 없으면 Warning(`ResolveLocalizedText` — Localization 공용으로), revision에 도메인, 빌드 때 표 검사, 한 번만 풀기, 패널 이름 key 필수, 상태 표시줄 색 UE Panel, `StrataStyle` SharedPtr 보유 |
+| 7 | ST3d 상세(16.14절) — 구현 리뷰(필수 2·권장 6·참고 7) 반영: 보인 뒤 한 프레임 더 그리고 시작 화면 닫기, 탭 머리·메뉴 이름 글자 표본, 캡처 NotReady 조건, 스냅샷 원자 쓰기, 인자 검사, `ShellPixelChecks` 음성 시험, `EncodePpm` 시험, 워커 찾기의 지정 출력 규칙. 처음 내용: 호스트 시작 화면 입력·칸, 셸의 숨긴 주 창 → 첫 프레임·`canHideSplash` 뒤 보이기, 창 그림을 UiWindowHost `WindowRasterImages`로(O2), `UiWindowSet::CaptureWindow`·`EncodePpm`, self-test 픽셀 표본 셋, `--snapshot` PPM |

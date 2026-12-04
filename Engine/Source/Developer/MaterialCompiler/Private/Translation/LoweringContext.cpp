@@ -833,28 +833,77 @@ Result<bool> LoweringContext::ParameterMetadata(MaterialParameterMetadata& out) 
     return read;
 }
 
+Result<bool> LoweringContext::SharedParameter() noexcept {
+    auto properties = Properties();
+    if (!properties) {
+        return Result<bool>::Failure(properties.Error());
+    }
+
+    if (properties.Value() == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    auto read = properties.Value()->ReadBool("shared", false);
+    if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    // shared가 없는 노드는 ReadGuid가 정체를 바꾸지 않으므로(원래 parameterId 그대로) 출처도
+    // 호출·레이어 없이 둔다(공유와 같다 — 정체와 출처가 일대일).
+    return Result<bool>::Success(read ? read.Value() : read.Error() == ErrorCode::NotFound);
+}
+
+bool LoweringContext::SampledCopy() const noexcept {
+    return translator_.SampledCopy(node_.id);
+}
+
+Result<bool> LoweringContext::ReadRawParameterId(Guid& out) noexcept {
+    return LoweringReadProperty(*this, Guid{}, out, [&](NodePropertyReader& reader) {
+        return reader.ReadGuid("parameterId", Guid{});
+    });
+}
+
+Result<const MaterialFunctionParameterOverride*>
+LoweringContext::FunctionOverride(MaterialParameterType type) noexcept {
+    using OverrideResult = Result<const MaterialFunctionParameterOverride*>;
+    functionOverride_ = FunctionOverrideHit{};
+    Guid parameterId;
+    auto idRead = ReadRawParameterId(parameterId);
+    if (!idRead || !idRead.Value()) {
+        return idRead ? OverrideResult::Success(nullptr) : OverrideResult::Failure(idRead.Error());
+    }
+
+    auto shared = SharedParameter();
+    if (!shared) {
+        return OverrideResult::Failure(shared.Error());
+    }
+
+    auto found = translator_.FindFunctionOverride(node_.id, parameterId, type, shared.Value(),
+                                                  functionOverride_);
+    if (!found) {
+        return OverrideResult::Failure(found.Error());
+    }
+
+    return OverrideResult::Success(functionOverride_.entry);
+}
+
 Result<void>
 LoweringContext::RecordParameterOrigin(Guid identity,
                                        const MaterialParameterMetadata& metadata) noexcept {
-    bool shared = false;
-    auto properties = Properties();
-    if (!properties) {
-        return Result<void>::Failure(properties.Error());
+    auto shared = SharedParameter();
+    if (!shared) {
+        return Result<void>::Failure(shared.Error());
     }
 
-    if (properties.Value() != nullptr) {
-        auto read = properties.Value()->ReadBool("shared", false);
-        if (!read && read.Error() == ErrorCode::OutOfMemory) {
-            return Result<void>::Failure(read.Error());
-        }
-
-        // shared가 없는 노드는 ReadGuid가 정체를 바꾸지 않으므로(원래 parameterId 그대로) 출처도
-        // 호출·레이어 없이 둔다(공유와 같다 — 정체와 출처가 일대일).
-        shared = read ? read.Value() : read.Error() == ErrorCode::NotFound;
-    }
-
+    // 이 노드에서 찾은 override만 쓴다(다른 parameterId 조회 결과가 남지 않게 정체로 대조한다).
+    const FunctionOverrideHit none{};
+    const FunctionOverrideHit& override =
+        functionOverride_.entry != nullptr &&
+                functionOverride_.entry->parameterId == metadata.parameterId
+            ? functionOverride_
+            : none;
     return translator_.RecordParameterOrigin(node_.id, identity, metadata.parameterId,
-                                             metadata.name, shared);
+                                             metadata.name, shared.Value(), override);
 }
 
 Result<bool> LoweringContext::ReadColor(StringView field, float (&out)[MaxIrComponents]) noexcept {

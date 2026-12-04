@@ -400,7 +400,8 @@ internal static class ModuleDescriptor
             foreach ((bool set, string flag) in new[] { (field.Spec.DuplicateTransient, "DuplicateTransient"),
                 (field.Spec.NonTryoutDuplicateTransient, "NonTryoutDuplicateTransient"), (field.Spec.SaveGame, "SaveGame"),
                 (field.Spec.TextExportTransient, "TextExportTransient"), (field.Spec.TextMapMergeByKey, "TextMapMergeByKey"),
-                (field.Spec.ScriptReadOnly, "ScriptReadOnly"), (field.Spec.ScriptWritable, "ScriptWritable"), (field.Spec.Notify, "Notify") })
+                (field.Spec.ScriptReadOnly, "ScriptReadOnly"), (field.Spec.ScriptWritable, "ScriptWritable"), (field.Spec.Notify, "Notify"),
+                (field.Spec.LazyLoad, "LazyLoad") })
             {
                 if (set)
                 {
@@ -888,7 +889,7 @@ internal static class ModuleDescriptor
                 string[] fieldFlags = field.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
                 if (fieldFlags.Any(flag => flag is not ("Transient" or "ReadOnly" or "EditorOnly" or "Required" or "DuplicateTransient" or
                         "NonTryoutDuplicateTransient" or "SaveGame" or "TextExportTransient" or "TextMapMergeByKey" or "ScriptReadOnly" or "ScriptWritable" or
-                        "Notify")) ||
+                        "Notify" or "LazyLoad")) ||
                     fieldFlags.Distinct(StringComparer.Ordinal).Count() != fieldFlags.Length)
                 {
                     throw Invalid("unknown or duplicate field flag");
@@ -958,6 +959,7 @@ internal static class ModuleDescriptor
                         SaveGame = fieldFlags.Contains("SaveGame"),
                         TextExportTransient = fieldFlags.Contains("TextExportTransient"),
                         TextMapMergeByKey = fieldFlags.Contains("TextMapMergeByKey"),
+                        LazyLoad = fieldFlags.Contains("LazyLoad"),
                         ToolName = toolName == fieldName ? "" : toolName,
                         // 정적 배열의 maxElements는 지정자가 아니라 N이다(리플렉션 B9g).
                         MaxElements = fixedArray ? 0 : maxElements,

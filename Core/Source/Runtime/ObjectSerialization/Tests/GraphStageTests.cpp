@@ -744,6 +744,97 @@ TEST(GraphStage_ConveniencePrepareSetsTransientFields) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// World registry 정책(RegistryPolicy::worldOnlyCreationKey — LevelPackage 3.5절): 1단계(Validate)는
+// 키를 판정하지 않고, 2a 생성이 트랜잭션 키로 판정한다. 편의 복원은 옵션의 키로 트랜잭션을 만든다.
+// 키가 없거나 다르면 Unsupported이고 아무것도 남지 않는다.
+TEST(GraphStage_WorldOnlyCreationKeyComesFromTheTransaction) {
+    SystemAllocator allocator;
+    {
+        static char worldKey = 0;
+        static char otherKey = 0;
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        RegistryOptions keyed;
+        keyed.policy.worldOnlyCreationKey = &worldKey;
+        ObjectRegistry registry(allocator, types, {0x475337c, 1}, keyed);
+        const auto access = registry.OwnerAccess();
+        const Array<uint8> world = MakeRecord(allocator, WorldType);
+        const test::graph::Node nodes[] = {{WorldType, 0, "Level", world.View()}};
+        const Array<uint8> graph = MakeGraph(allocator, nodes, true);
+        {
+            ObjectGraphLoadOptions options;
+            CHECK(LoadObjectGraph(allocator, registry, types, access, graph.View(), options)
+                      .Error() == ErrorCode::Unsupported);
+            options.worldOnlyCreationKey = &otherKey;
+            CHECK(LoadObjectGraph(allocator, registry, types, access, graph.View(), options)
+                      .Error() == ErrorCode::Unsupported);
+            CHECK(registry.Stats().liveObjects == 0 && registry.Stats().reservedObjects == 0);
+            options.worldOnlyCreationKey = &worldKey;
+            auto loaded =
+                LoadObjectGraph(allocator, registry, types, access, graph.View(), options);
+            REQUIRE(loaded);
+        }
+
+        REQUIRE(registry.Collect(access));
+        for (int round = 0; round < 2; ++round) {
+            const bool withKey = round == 1;
+            ObjectGraphStage stage(allocator, registry, types, access, {});
+            ObjectGraphInput input;
+            input.bytes = graph.View();
+            REQUIRE(stage.Validate(input));
+            ConstructionContext transaction(registry, access, withKey ? &worldKey : nullptr);
+            auto created = stage.CreateObjects(transaction, {});
+            if (!withKey) {
+                CHECK(!created && created.Error() == ErrorCode::Unsupported);
+                continue;
+            }
+
+            REQUIRE(created);
+            REQUIRE(stage.ApplyFields(transaction, {}));
+            REQUIRE(stage.CheckRequired(transaction));
+            REQUIRE(transaction.Commit());
+        }
+
+        // 2a 사전 확인이 모든 노드의 키를 본다: 노드 1은 WorldOnly가 아니고 뒤 노드만 WorldOnly인
+        // 그래프, 기준 Outer 아래(outer ≠ 0) WorldOnly 노드 — 키 없는 트랜잭션은 Unsupported이고
+        // 아무것도 만들지 않으며 트랜잭션을 고정하지 않는다(같은 트랜잭션의 다른 Create가 된다).
+        const Array<uint8> node = MakeRecord(allocator, NodeType);
+        const test::graph::Node mixed[] = {{NodeType, 0, "Root", node.View()},
+                                           {WorldType, 1, "Child", world.View()}};
+        const Array<uint8> mixedGraph = MakeGraph(allocator, mixed, true);
+        const Array<uint8> baseGraph = MakeGraph(allocator, mixed, true, true);
+        Array<RootRef<Object>> roots(allocator);
+        auto baseOuter = New(registry, roots, {}, "Base");
+        REQUIRE(baseOuter);
+        auto baseSummary = registry.DescribeOuter(access, baseOuter.Value());
+        REQUIRE(baseSummary);
+        for (int round = 0; round < 2; ++round) {
+            const bool based = round == 1;
+            ObjectGraphStage stage(allocator, registry, types, access, {});
+            ObjectGraphInput input;
+            input.bytes = based ? baseGraph.View() : mixedGraph.View();
+            input.hasBase = based;
+            input.base = baseSummary.Value();
+            REQUIRE(stage.Validate(input));
+            ConstructionContext transaction(registry, access);
+            auto created =
+                stage.CreateObjects(transaction, based ? baseOuter.Value() : ObjectHandle{});
+            CHECK(!created && created.Error() == ErrorCode::Unsupported);
+            CHECK(registry.Stats().reservedObjects == 0);
+            auto other = transaction.Create<StageNode>(NodeType);
+            CHECK(other);
+        }
+
+        roots.Clear();
+        REQUIRE(registry.Collect(access));
+        CHECK(registry.Stats().liveObjects == 0 && registry.Stats().reservedObjects == 0);
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // Stage allocator의 모든 할당 실패(비ASCII 이름의 비교 키, Required 검사 버퍼 포함)는
 // OutOfMemory이고, 할당·lease·객체를 원상태로 돌린다. 트랜잭션에 객체를 넣은 뒤의
 // 실패(ApplyFields·CheckRequired)는 트랜잭션을 그 오류로 고정해 Commit이 실패하고 소멸자가

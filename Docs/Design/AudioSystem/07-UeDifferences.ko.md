@@ -150,3 +150,15 @@
 | 앰비소닉 버스 장의 기준 | world 고정, 부모로 decode할 때 그 블록 마지막 원천의 청자 회전을 검 | 청자 기준 장(원천을 넣을 때 청자 × 원천 회전), 부모로는 회전 없이 decode(3.55.3절) | 청자 여럿인 scene에서 뜻이 있게 |
 | 앰비소닉 차수·효과 | 버스 1–5차, soundfield effect 체인 | 1차만, 앰비소닉 버스 효과 체인 없음(InvalidArgument — 3.55.3절, 2–5차는 후속) | UE 기본 decode·회전이 1차 전제 |
 | 앰비소닉 계수 규약 | ACN·N3D 크기·Y·X 부호 반전(AmbiX SN3D 원본을 변환 없이 받음) | 같음(3.55.3절) | UE 출력과 같게 |
+| convolution IR 채널 | 임의 채널 수, 짝수면 true stereo | 1·2·4·6·8만, true stereo는 2·4·8만(3.56.4절) | 채널 처리가 clip 배치를 쓴다(6채널 true stereo는 출력 3) |
+| convolution 기본 블록 | 1024 | 256(3.56.5절) | 기본 믹서 블록과 같아 지연·최악 블록 몰림이 없다 |
+| convolution 지연 | 입력·출력 블록 버퍼가 콜백 크기에 따라 정함 | P ≤ B 0, P > B는 P − B(3.56.3절) | 결정식 |
+| convolution 형태 | 입력 FFT 한 칸 + 출력 쪽 분할 수 누산 고리, 효과마다 IR 스펙트럼 | 입력 쪽 주파수 지연선 + 한 누산기, IR 분할은 (IR·P·rate) 키로 공유(3.56.3절) | 역FFT·메모리 절감(수학은 같다) |
+| convolution 생성 | 비동기 task(준비 전 출력 0), 버스 채널 수가 바뀌면 다시 만듦 | 제어 쪽 동기(공유 캐시·길이 상한 20 s), 버스 채널 고정(3.56.3절) | 단순·결정적(생성 시간은 AudioBench로 본다) |
+| convolution bypass | 입력을 복사한 뒤 wet·dry를 적용, 상태가 멈춰 풀릴 때 옛 꼬리 | wet 0·dry 1, 풀 때 상태를 지움(3.56.2절) | 다른 리버브 효과와 같은 뜻, 옛 꼬리 없음 |
+| convolution wet·normalization | 즉시 적용 | 블록에 걸쳐 ramp(dry는 체인 step — 3.56.2절) | 계단 소리 없음 |
+| convolution 업믹스 bleed 보상 | 이득 식이 마지막 쌍 값을 씀(SCF 615 `=` — 결함) | 쌍 합의 평균(3.56.2절) | UE 결함 수정 |
+| convolution 모노 버스 + mono→true stereo IR | 버스 1채널 검사가 먼저라 IR 0만 써 오른쪽 출력 0(ECR 182·187) | mono→true stereo 쌍(3.56.2절) | UE 결함 수정 |
+| convolution IR 길이 | 상한 없음 | rate 변환 뒤 20 s(CapacityExceeded — 3.56.3절) | CPU 예산(측정 뒤 다시 정함) |
+| 효과 꼬리·자동 비활성 | 자동 비활성이 IR 무음 구간에서 꼬리를 끊고, 재개 때 멈춘 상태가 옛 꼬리를 냄 | 자동 비활성 판정에 효과 TailFrames, 재개 때 Reset(3.56.2절) | 꼬리 보존·옛 꼬리 없음 |
+| 장치 리버브 convolution | 장치 리버브는 알고리즘만(convolution은 submix 효과로) | `ReverbPreset::kind = Convolution`으로 존·ActivateReverb가 쓴다(교차 페이드 전환 — 3.56.6절) | Rocks 확장 |

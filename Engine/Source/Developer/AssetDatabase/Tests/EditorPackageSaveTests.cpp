@@ -397,6 +397,85 @@ public:
 // 저장은 타입 hook Tags 뒤에 bundle 태그(필드 지정자 AssetBundles — AS 10.2절 A4e2b)를 쓴다: 새
 // BundleAsset의 portrait({UI, Game})가 색인 항목에 `Bundle.UI`·`Bundle.Game` = 대상 AssetId로
 // 남고, 지정 없는 plain은 남지 않는다. bundle 대상이 없는 타입의 저장은 태그가 없다(다른 시험).
+// 저장 산출물 쓰기(Docs/Design/LevelPackage 3.2절 6): StageBulk는 다음 저장이 쓸 bulk ref를 주고
+// dirty를 켜지 않는다. WriteSaveFields는 대표 에셋 handle로 write를 부르고 성공하면 dirty를 켜며,
+// write 실패는 그 오류이고 dirty를 켜지 않는다. 열리지 않은 id는 NotFound, null write는
+// InvalidArgument다. 저장 뒤 다시 열면 새 bulk·값이 그대로다.
+TEST(EditorPackageSave_StageBulkAndSaveFields) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    EditorPackageSet& set = scene.set;
+    auto hero = set.Open(FixedId(HeroId));
+    REQUIRE(hero);
+    Array<uint8> raw(env.allocator);
+    REQUIRE(raw.TryResize(96));
+    for (usize index = 0; index < raw.Size(); ++index) {
+        raw[index] = static_cast<uint8>(index * 7 + 3);
+    }
+
+    const Array<uint8> expected = Copy(env.allocator, raw.View());
+    CHECK(set.StageBulk(FixedId(VillainId), Array<uint8>(env.allocator)).Error() ==
+          ErrorCode::NotFound);
+    auto staged = set.StageBulk(FixedId(HeroId), Move(raw));
+    REQUIRE(staged);
+    const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+    REQUIRE(info != nullptr);
+    CHECK(!info->dirty);
+
+    struct Fields {
+        BulkDataRef pixels;
+        int32 value = 0;
+        ErrorCode fail = ErrorCode::None;
+        ObjectHandle seen{};
+    } fields;
+    fields.pixels = staged.Value();
+    fields.value = EditedValue;
+    auto write = [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle asset,
+                    void* user) noexcept -> Result<void> {
+        Fields& state = *static_cast<Fields*>(user);
+        state.seen = asset;
+        if (state.fail != ErrorCode::None) {
+            return Result<void>::Failure(state.fail);
+        }
+
+        auto value = registry.ResolveForWrite<TestAsset>(access, asset);
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        value.Value().Get().Value()->pixels = state.pixels;
+        value.Value().Get().Value()->value = state.value;
+        return Result<void>::Success();
+    };
+    CHECK(set.WriteSaveFields(FixedId(HeroId), nullptr, &fields).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(set.WriteSaveFields(FixedId(VillainId), write, &fields).Error() == ErrorCode::NotFound);
+    fields.fail = ErrorCode::Busy;
+    CHECK(set.WriteSaveFields(FixedId(HeroId), write, &fields).Error() == ErrorCode::Busy);
+    CHECK(!info->dirty);
+    fields.fail = ErrorCode::None;
+    REQUIRE(set.WriteSaveFields(FixedId(HeroId), write, &fields));
+    CHECK(info->dirty && fields.seen == RepresentativeOf(set, HeroId));
+    REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
+
+    Reopened again(env, scene.project);
+    REQUIRE(again.ready);
+    auto reopened = again.set.Open(FixedId(HeroId));
+    REQUIRE(reopened);
+    TestAsset* loaded = AssetOf(again.set, reopened.Value());
+    REQUIRE(loaded != nullptr);
+    CHECK(loaded->value == EditedValue);
+    Package* package = Pointer<Package>(again.set.Registry(), reopened.Value());
+    REQUIRE(package != nullptr);
+    auto bytes = package->BulkBytes(loaded->pixels);
+    REQUIRE(bytes);
+    CHECK(SameBytes(bytes.Value(), expected.View()));
+}
+
 TEST(EditorPackageSave_AssetBundleTags) {
     AssetEnv env;
     REQUIRE(env.Ready());

@@ -9,6 +9,7 @@
 #include <World/Private/WorldInternal.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -1612,9 +1613,10 @@ TEST(World_NativeDerivedActorKeepsComponentsAliveThroughGeneratedTrace) {
     REQUIRE(world.Shutdown());
 }
 
-// native 파생 Actor·Component가 든 Level 그래프는 저장할 수 없다(native 파생의 C++ 상태를 모른다 —
-// Actor별 저장 제외는 레벨 패키지 단계). native 파생을 정리하면 같은 Level을 저장한다.
-TEST(World_NativeDerivedActorMakesLevelSaveUnsupported) {
+// native 파생 Actor·Component가 든 Level 그래프는 리플렉션 조상 배치로 저장된다(native 파생은 영속
+// 상태를 더하지 않는다 — RuntimeTypeOps::ancestorFieldLayout, LevelPackage 3.6절). 다시 읽으면
+// 같은 native 타입이다.
+TEST(World_NativeDerivedActorLevelSavesWithAncestorLayout) {
     Fixture fixture;
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
@@ -1625,15 +1627,49 @@ TEST(World_NativeDerivedActorMakesLevelSaveUnsupported) {
     auto reflected = world.SpawnActorDeferred<Actor>(params);
     auto native = world.SpawnActorDeferred<LoggingActor>(params);
     REQUIRE(reflected && native);
-    CHECK(SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), level.Value())
-              .Error() == ErrorCode::Unsupported);
-    REQUIRE(world.DestroyActor(native.Value()));
-    REQUIRE(world.Tick(0.016));
-    CHECK(
-        SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), level.Value()).IsOk());
     REQUIRE(world.AddComponent<LoggingComponent>(reflected.Value()));
-    CHECK(SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), level.Value())
-              .Error() == ErrorCode::Unsupported);
+    auto saved = SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), level.Value());
+    REQUIRE(saved);
+    {
+        auto permit = world.BeginExternalCreation();
+        REQUIRE(permit);
+        ObjectGraphLoadOptions loadOptions;
+        loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
+        auto loaded = LoadObjectGraph(fixture.allocator, world.Objects(), fixture.types,
+                                      world.Access(), saved.Value().View(), loadOptions);
+        permit.Value().Release();
+        REQUIRE(loaded);
+        // 읽은 Level의 Actor 둘 가운데 하나가 native 타입이고, Component도 native 타입을 유지한다.
+        ObjectHandle actors[2];
+        usize actorCount = 0;
+        REQUIRE(world.With<Level>(loaded.Value().Handle(), [&](Level& value) noexcept {
+            actorCount = value.Actors().Size();
+            for (usize index = 0; index < actorCount && index < 2; ++index) {
+                actors[index] = value.Actors()[index];
+            }
+
+            return Result<void>::Success();
+        }));
+        REQUIRE(actorCount == 2);
+        usize nativeActors = 0;
+        usize nativeComponents = 0;
+        for (const ObjectHandle actor : actors) {
+            nativeActors += world.Objects().Resolve<LoggingActor>(world.Access(), actor) ? 1 : 0;
+            REQUIRE(world.With<Actor>(actor, [&](Actor& value) noexcept {
+                for (const ObjectHandle component : value.Components()) {
+                    nativeComponents +=
+                        world.Objects().Resolve<LoggingComponent>(world.Access(), component) ? 1
+                                                                                             : 0;
+                }
+
+                return Result<void>::Success();
+            }));
+        }
+
+        CHECK(nativeActors == 1);
+        CHECK(nativeComponents == 1);
+    }
+
     REQUIRE(world.Shutdown());
 }
 

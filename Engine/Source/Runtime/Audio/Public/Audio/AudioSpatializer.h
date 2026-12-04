@@ -3,7 +3,11 @@
 #include <Audio/AudioBuffer.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Module/HostServiceKey.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 
 // 외부 공간화 plugin(HRTF·binaural) 인터페이스다(Docs/Design/AudioSystem 3.55.2절 — UE
 // IAudioSpatialization 대응). 엔진은 HRTF 알고리즘을 담지 않는다. plugin 모듈이 이 인터페이스를
@@ -100,4 +104,73 @@ public:
     virtual void OnAllVoicesProcessed() noexcept = 0;
 };
 
+// plugin 인스턴스 하나를 만드는 함수다(UE
+// IAudioSpatializationFactory::CreateNewSpatializationPlugin).
+using AudioSpatializerFactory =
+    Result<UniquePtr<AudioSpatializer>> (*)(Allocator& allocator) noexcept;
+
+// 등록부의 이름 칸 수다.
+inline constexpr uint32 MaxSpatializerFactories = 8;
+
+// 호스트가 HostServices에 올리는 공간화 plugin 등록부다(3.55.2절 — 디코더 등록부와 같은 방식).
+// plugin 모듈의 Startup이 이름으로 factory를 넣고, 엔진이 장치를 열 때 CVar
+// audio.spatialization.plugin의 이름으로 찾는다. 등록·조회는 로더 스레드에서 한다.
+//
+// 사용 예(plugin 모듈 Startup):
+//   if (auto* registry = context.Services().Find<AudioSpatializerRegistry>()) {
+//       (void)registry->SetFactory("myhrtf", &CreateMySpatializer);
+//   }
+class AudioSpatializerRegistry final {
+public:
+    // name의 factory를 넣거나 바꾼다(factory가 nullptr이면 지운다 — 모듈 Shutdown). name은
+    // 등록부보다 오래 사는 저장소여야 한다(보통 문자열 리터럴). 빈 이름은 InvalidArgument, 칸이
+    // 차면 CapacityExceeded.
+    Result<void> SetFactory(StringView name, AudioSpatializerFactory factory) noexcept {
+        if (name.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        uint32 free = MaxSpatializerFactories;
+        for (uint32 index = 0; index < MaxSpatializerFactories; ++index) {
+            if (factories_[index] != nullptr && names_[index] == name) {
+                factories_[index] = factory;
+                return Result<void>::Success();
+            }
+
+            if (factories_[index] == nullptr && free == MaxSpatializerFactories) {
+                free = index;
+            }
+        }
+
+        if (factory == nullptr) {
+            return Result<void>::Success();
+        }
+
+        if (free == MaxSpatializerFactories) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        names_[free] = name;
+        factories_[free] = factory;
+        return Result<void>::Success();
+    }
+
+    // name의 factory다. 없으면 nullptr이다.
+    AudioSpatializerFactory Find(StringView name) const noexcept {
+        for (uint32 index = 0; index < MaxSpatializerFactories; ++index) {
+            if (factories_[index] != nullptr && names_[index] == name) {
+                return factories_[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+private:
+    StringView names_[MaxSpatializerFactories] = {};
+    AudioSpatializerFactory factories_[MaxSpatializerFactories] = {};
+};
+
 } // namespace rocks::audio
+
+ROCKS_DECLARE_HOST_SERVICE(rocks::audio::AudioSpatializerRegistry, ROCKS_AUDIO_API)

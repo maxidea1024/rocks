@@ -16,7 +16,7 @@ public static class SourceGroups
         int length = -1;
         foreach (SourceGroup group in module.SourceGroups)
         {
-            string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(group.Directory, root));
+            string directory = Path.TrimEndingDirectorySeparator(DirectoryPath.Full(group.Directory, root));
             if (directory.Length > length && DirectoryPath.IsAtOrUnder(source, directory))
             {
                 found = group;

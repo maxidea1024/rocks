@@ -201,6 +201,19 @@ internal static class DependencyTests
         }
 
         Check(DependencyRecord.Read(Path.Combine(working, "missing.deps")) is null, "a missing dependency record must read as null");
+
+        // byte 파싱: UTF-8 BOM은 받고, 잘못된 UTF-8과 CR이 붙은 머리말은 깨진 기록이다. 긴 경로는 버퍼를 키워 읽는다.
+        byte[] encoded = DependencyRecord.Encode(entries);
+        File.WriteAllBytes(record, [0xEF, 0xBB, 0xBF, .. encoded]);
+        Check(DependencyRecord.Read(record)!.SequenceEqual(entries.OrderBy(entry => entry.Path, StringComparer.Ordinal)), "a dependency record with a UTF-8 BOM");
+        byte[] invalid = [.. "rocks-dependency-record 1\n"u8, .. new string('a', 64).Select(value => (byte)value), (byte)' ', 0xC3, 0x28, (byte)'\n'];
+        File.WriteAllBytes(record, invalid);
+        Check(DependencyRecord.Read(record) is null, "a dependency record with invalid UTF-8 was accepted");
+        File.WriteAllText(record, "rocks-dependency-record 1\r\n");
+        Check(DependencyRecord.Read(record) is null, "a dependency record header with CR was accepted");
+        DependencyEntry[] longEntry = [new(Full(new string('x', 3000) + ".h"), new string('b', 64))];
+        File.WriteAllBytes(record, DependencyRecord.Encode(longEntry));
+        Check(DependencyRecord.Read(record)!.SequenceEqual(longEntry), "a dependency record with a path longer than the first buffer");
     }
 
     private static void Check(bool condition, string message)

@@ -39,6 +39,14 @@ enum class MixBusSendLevelMethod : uint8 {
     DistanceCurve
 };
 
+// 버스 형식이다(3.55.3절 — UE USoundSubmix·USoundfieldSubmix). Ambisonics는 1차 FOA 청자 기준
+// 장이다: 효과를 둘 수 없고, 스피커 버스의 부모가 될 수 없다(스냅숏이 거부한다).
+ROCKS_ENUM()
+enum class MixBusFormat : uint8 {
+    Speakers,
+    Ambisonics
+};
+
 // send를 갈라 내는 신호 지점이다(UE ESubmixSendStage).
 ROCKS_ENUM()
 enum class MixBusSendStage : uint8 {

@@ -976,6 +976,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavMovementComponent::navMovementProperties_",
+      "id": "9b5a223d42cd4c41a5f113973f62ee2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::fixedPathBrakingDistance",
+      "id": "6c164f53d82844eb923f4815d00f3481",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::stopMovementAbortPaths",
+      "id": "a1982e3e40bb4890a9337e8daa5e4c53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::updateNavAgentWithOwnersCollision",
+      "id": "b0aab61c961f466db25548a93c66aa3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::useAccelerationForPaths",
+      "id": "561e33f51071418f90f27731aab1d243",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::useFixedBrakingDistanceForPaths",
+      "id": "ab999407549c4737b9509a0d24404b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PathControlPoint::position",
       "id": "c9763d9c84954963b5c665c61462d4dc",
       "aliases": [],
@@ -992,6 +1034,13 @@
       "kind": "field",
       "name": "rocks::PathMoverComponent::behaviour_",
       "id": "5dda0ef41d774559ae5a14187acf54f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathMoverComponent::checkIfStillInWorld_",
+      "id": "7a2a6dadffc34a8588ab01f2689b4b3f",
       "aliases": [],
       "retired": false
     },
@@ -1053,6 +1102,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PathMoverComponent::pathWaitBegan",
+      "id": "90e147e83cd44c089d237a1280989f0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathMoverComponent::pathWaitEnded",
+      "id": "8398206f0d7e45c084ab2b42cd877aa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PathMoverComponent::pauseOnImpact_",
       "id": "399d48dedc4f4ffca31e4a61b8649dc9",
       "aliases": [],
@@ -1069,6 +1132,13 @@
       "kind": "field",
       "name": "rocks::PathMoverComponent::sweep_",
       "id": "495b2e45369945f9bc0fdcd61d107191",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathMoverComponent::teleportType_",
+      "id": "e76226c44c564223887997e77370fbe2",
       "aliases": [],
       "retired": false
     },
@@ -2054,6 +2124,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::traceComplexOnMove_",
+      "id": "9c31f09b8d7c4d28828ec4cf7a8e02c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::translucencySortDistanceOffset_",
       "id": "4d6fe33d6c8345ff90ceacf01b4d5dd3",
       "aliases": [],
@@ -2196,6 +2273,13 @@
       "kind": "field",
       "name": "rocks::ProjectileMovementComponent::minFrictionFraction_",
       "id": "cf6b929bc1bc40b19b0f850a00eab439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProjectileMovementComponent::projectileBounced",
+      "id": "8485dfd76e444a2390d72c6dacf9e924",
       "aliases": [],
       "retired": false
     },
@@ -2887,6 +2971,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SpringArmComponent::probeChannel_",
+      "id": "aa7ed973e35a4f72a9b9116b94a24a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SpringArmComponent::probeSize_",
       "id": "de466dd2f055482f98bab29a2a6b42ee",
       "aliases": [],
@@ -3328,6 +3419,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavMovementComponent",
+      "id": "70b6ae535639485aa8c2572355086330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavMovementProperties",
+      "id": "2dd3c4ddc60d4876b45e3690b1145f0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PathControlPoint",
       "id": "9aec311501d24cdf85a6240568383550",
       "aliases": [],
@@ -3603,6 +3708,13 @@
       "kind": "type",
       "name": "rocks::SpringArmComponent",
       "id": "93f053473fe24bdfa89873e9a8c45c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TeleportMode",
+      "id": "afa9875902ea4aefb69807369ceafe09",
       "aliases": [],
       "retired": false
     },

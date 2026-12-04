@@ -13,8 +13,8 @@
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/World.h>
 
-// 이동 컴포넌트 기반·회전·발사체다(Docs/Design/EngineRuntime 26.3–26.5절, D4). 기본 파생은 sweep
-// 없이 움직이고, sweep 이동·침투 해소 도우미는 Docs/Design/PhysicsModule 7.1.13절이다.
+// 이동 컴포넌트 기반이다(Docs/Design/EngineRuntime 26.3절 D4, 34.2절 CM12). sweep 이동·침투 해소
+// 도우미는 Docs/Design/PhysicsModule 7.1.13절, 미끄러짐·월드 중력은 34.2절이다.
 namespace rocks {
 
 namespace {
@@ -260,22 +260,127 @@ Quatd MovementComponent::UpdatedRotation() const noexcept {
     return rotation ? rotation.Value() : Quatd::Identity();
 }
 
-Result<void> MovementComponent::MoveUpdatedComponent(const Vec3d& delta,
-                                                     const Quatd& rotation) noexcept {
-    if (updatedComponent_.IsNull() || !HasWorld() || !component_checks::FiniteVector(delta)) {
-        return component_checks::Invalid();
+ObjectHandle MovementComponent::UpdatedOwner() const noexcept {
+    if (updatedComponent_.IsNull() || !HasWorld()) {
+        return {};
     }
 
-    // UE MoveUpdatedComponentImpl → MoveComponentImpl(sweep 없음): 평면 제약한 delta로 순간 이동.
-    const Vec3d constrained = ConstrainDirectionToPlane(delta);
-    return GetWorld().With<SceneComponent>(updatedComponent_, [&](SceneComponent& scene) noexcept {
-        if (constrained.LengthSquared() == 0.0 &&
-            SameRotation(scene.WorldQuaternion(), rotation, QuaternionTolerance)) {
-            return Result<void>::Success();
+    // UE IsValid(ActorOwner): 파괴를 요청한 대상·소유는 없는 것으로 본다(Rocks는 파괴가 프레임
+    // 끝이라 그 사이 이벤트 핸들러가 파괴해도 With가 성공한다 — 34.3절).
+    World& world = GetWorld();
+    auto owner = world.With<SceneComponent>(updatedComponent_, [](SceneComponent& scene) noexcept {
+        return scene.GetState() == ComponentState::PendingDestroy ? ObjectHandle{}
+                                                                  : scene.GetOwner();
+    });
+    if (!owner || owner.Value().IsNull()) {
+        return {};
+    }
+
+    auto live = world.With<Actor>(owner.Value(), [](Actor& actor) noexcept {
+        return actor.GetState() != ActorState::PendingDestroy;
+    });
+    return live && live.Value() ? owner.Value() : ObjectHandle{};
+}
+
+bool MovementComponent::IsUpdatedSimulatingPhysics() const noexcept {
+    if (updatedComponent_.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto simulating = GetWorld().With<PrimitiveComponent>(
+        updatedComponent_,
+        [](PrimitiveComponent& primitive) noexcept { return primitive.IsSimulatingPhysics(); });
+    return simulating && simulating.Value();
+}
+
+double MovementComponent::GravityZ() const noexcept {
+    // UE GetGravityZ(MovementComponent.cpp:371) — physics volume 대신 World 중력(34.2절 ERD82).
+    return HasWorld() ? GetWorld().GravityZ() : DefaultGravityZ;
+}
+
+void MovementComponent::HandleImpact(const HitResult&, double, const Vec3d&) noexcept {
+    // UE HandleImpact(:377): 기본 응답은 없다.
+}
+
+Vec3d MovementComponent::ComputeSlideVector(const Vec3d& delta, double time, const Vec3d& normal,
+                                            const HitResult&) const noexcept {
+    // UE ComputeSlideVector(:711).
+    const Vec3d planeNormal = constrainToPlane_ ? ConstrainNormalToPlane(normal) : normal;
+    return math::VectorPlaneProject(delta, planeNormal) * time;
+}
+
+double MovementComponent::SlideAlongSurface(const Vec3d& delta, double time, const Vec3d& normal,
+                                            HitResult& hit, bool handleImpact) noexcept {
+    // UE SlideAlongSurface(:725–776). 대상이 없으면 0이다(UE는 대상을 역참조한다).
+    if (!hit.blockingHit || updatedComponent_.IsNull()) {
+        return 0.0;
+    }
+
+    const Vec3d oldHitNormal = normal;
+    Vec3d slide = ComputeSlideVector(delta, time, normal, hit);
+    if (Dot(slide, delta) <= 0.0) {
+        return 0.0;
+    }
+
+    const Quatd rotation = UpdatedRotation();
+    if (!SafeMoveUpdatedComponent(slide, rotation, true, hit, TeleportMode::None)) {
+        return 0.0;
+    }
+
+    const double firstHitPercent = hit.time;
+    double applied = firstHitPercent;
+    if (hit.IsValidBlockingHit()) {
+        if (handleImpact) {
+            HandleImpact(hit, firstHitPercent * time, slide);
+            // 응답이 대상을 풀었으면(파생의 정지) 더 가지 않는다.
+            if (updatedComponent_.IsNull()) {
+                return math::Clamp(applied, 0.0, 1.0);
+            }
         }
 
-        return scene.SetWorldLocationAndRotation(scene.WorldLocation() + constrained, rotation);
-    });
+        // 여러 면에 닿았으면 새 미끄러짐 방향을 구한다.
+        TwoWallAdjust(slide, hit, oldHitNormal);
+        // 의미 있는 길이이고 원래 이동과 반대가 아닐 때만 한 번 더 간다.
+        if (!slide.IsNearlyZero(SlideMinDelta) && Dot(slide, delta) > 0.0) {
+            if (!SafeMoveUpdatedComponent(slide, rotation, true, hit, TeleportMode::None)) {
+                return math::Clamp(applied, 0.0, 1.0);
+            }
+
+            const double secondHitPercent = hit.time * (1.0 - firstHitPercent);
+            applied += secondHitPercent;
+            if (handleImpact && hit.blockingHit) {
+                HandleImpact(hit, secondHitPercent * time, slide);
+            }
+        }
+    }
+
+    return math::Clamp(applied, 0.0, 1.0);
+}
+
+void MovementComponent::TwoWallAdjust(Vec3d& delta, const HitResult& hit,
+                                      const Vec3d& oldHitNormal) const noexcept {
+    // UE TwoWallAdjust(:778–811).
+    const Vec3d desired = delta;
+    const Vec3d hitNormal = hit.normal;
+    if (Dot(oldHitNormal, hitNormal) <= 0.0) {
+        // 90° 이하 모서리: 두 면이 만나는 선을 따라 간다.
+        const Vec3d direction = component_checks::SafeNormal(Cross(hitNormal, oldHitNormal));
+        delta = direction * (Dot(delta, direction) * (1.0 - hit.time));
+        if (Dot(desired, delta) < 0.0) {
+            delta = delta * -1.0;
+        }
+
+        return;
+    }
+
+    // 새 벽을 따라 간다.
+    delta = ComputeSlideVector(delta, 1.0 - hit.time, hitNormal, hit);
+    if (Dot(delta, desired) <= 0.0) {
+        delta = Vec3d();
+    } else if (math::Abs(Dot(hitNormal, oldHitNormal) - 1.0) < SameWallTolerance) {
+        // 처음 미끄러진 뒤에도 같은 벽에 또 닿았다(정밀도) — 벽에서 조금 떨어뜨린다.
+        delta = delta + hitNormal * SameWallNudge;
+    }
 }
 
 Result<bool> MovementComponent::MoveUpdatedComponent(const Vec3d& delta, const Quatd& rotation,

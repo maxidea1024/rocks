@@ -41,7 +41,8 @@ Result<uint64> ObjectRegistry::BeginConstruction(const ObjectAccessContext& acce
         return Result<uint64>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
     }
 
-    if (options_.maxSlots == 0 || options_.maxGeneration == 0) {
+    if (options_.maxSlots == 0 || options_.maxGeneration == 0 ||
+        (options_.policy.rejectWorldOnly && options_.policy.worldOnlyCreationKey != nullptr)) {
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -56,7 +57,8 @@ Result<uint64> ObjectRegistry::BeginConstruction(const ObjectAccessContext& acce
 Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& access, TypeId type,
                                                    uint64 transaction, const void* nativeType,
                                                    ObjectHandle outer, StringView name,
-                                                   ObjectOrigin origin) noexcept {
+                                                   ObjectOrigin origin,
+                                                   const void* creationKey) noexcept {
     auto valid = CheckAccess(access);
     if (!valid) {
         return Result<ObjectHandle>::Failure(valid.Error());
@@ -143,8 +145,8 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
 
     // 6–9. WorldOnly 정책·이름 형식·패키지·대표 자식·경로 길이(NFC 판정 scratch는 잠금 밖).
     const OuterSummary* outerSummary = hasOuter ? &summary : nullptr;
-    auto identity = detail::CheckNewObjectIdentity(options_.policy, typeLease.Value(), outerSummary,
-                                                   name, allocator_);
+    auto identity = detail::CheckNewObjectIdentity(options_.policy, creationKey, typeLease.Value(),
+                                                   outerSummary, name, allocator_);
     if (!identity) {
         return fail(identity.Error());
     }

@@ -184,6 +184,84 @@ Result<void> AudioEngineSubsystem::Initialize(Engine& engine) noexcept {
     return Result<void>::Success();
 }
 
+UniquePtr<audio::AudioOutputBackend> AudioEngineSubsystem::CreateBackend(Engine& engine) noexcept {
+    UniquePtr<audio::AudioOutputBackend> backend;
+    if (options_.useBackend && options_.backendFactory != nullptr) {
+        auto made = options_.backendFactory(allocator_);
+        if (made) {
+            backend = Move(made.Value());
+        }
+    } else if (options_.useBackend && engine.Modules() != nullptr) {
+        const auto* registry =
+            engine.Modules()->Services().Find<audio::AudioOutputBackendRegistry>();
+        if (registry != nullptr && registry->Factory() != nullptr) {
+            auto made = registry->Factory()(allocator_);
+            if (made) {
+                backend = Move(made.Value());
+            } else {
+                Log::Warning(LogEngineAudio,
+                             "Audio backend creation failed ({Error}); using Null "
+                             "output",
+                             ErrorCodeName(made.Error()));
+            }
+        }
+    }
+
+    return backend;
+}
+
+Result<void> AudioEngineSubsystem::CreateSpatializer(Engine& engine) noexcept {
+    spatializer_.Reset();
+    spatializerName_[0] = '\0';
+    if (engine.Settings() == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const StringView name = engine_audio_detail::SpatializationPluginVar.Get();
+    if (name.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (name.ByteCount() > MaxSpatializerNameBytes) {
+        Log::Warning(LogEngineAudio,
+                     "audio.spatialization.plugin name is longer than {Limit} bytes; opening "
+                     "without a spatialization plugin",
+                     MaxSpatializerNameBytes);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const audio::AudioSpatializerRegistry* registry =
+        engine.Modules() != nullptr
+            ? engine.Modules()->Services().Find<audio::AudioSpatializerRegistry>()
+            : nullptr;
+    const audio::AudioSpatializerFactory factory =
+        registry != nullptr ? registry->Find(name) : nullptr;
+    if (factory == nullptr) {
+        Log::Warning(LogEngineAudio,
+                     "Spatialization plugin {Name} is not registered; opening without a "
+                     "spatialization plugin",
+                     name);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto made = factory(allocator_);
+    if (!made || !made.Value()) {
+        Log::Warning(LogEngineAudio,
+                     "Spatialization plugin {Name} creation failed ({Error}); opening without a "
+                     "spatialization plugin",
+                     name, ErrorCodeName(made ? ErrorCode::InvalidArgument : made.Error()));
+        return Result<void>::Failure(made ? ErrorCode::InvalidArgument : made.Error());
+    }
+
+    spatializer_ = Move(made.Value());
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        spatializerName_[index] = name.Data()[index];
+    }
+
+    spatializerName_[name.ByteCount()] = '\0';
+    return Result<void>::Success();
+}
+
 Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     using namespace engine_audio_detail;
     int32 blockSetting = int32{audio::DefaultMixBlockFrames};
@@ -297,28 +375,13 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
         return cache;
     }
 
-    UniquePtr<audio::AudioOutputBackend> backend;
-    if (options_.useBackend && options_.backendFactory != nullptr) {
-        auto made = options_.backendFactory(allocator_);
-        if (made) {
-            backend = Move(made.Value());
-        }
-    } else if (options_.useBackend && engine.Modules() != nullptr) {
-        const auto* registry =
-            engine.Modules()->Services().Find<audio::AudioOutputBackendRegistry>();
-        if (registry != nullptr && registry->Factory() != nullptr) {
-            auto made = registry->Factory()(allocator_);
-            if (made) {
-                backend = Move(made.Value());
-            } else {
-                Log::Warning(LogEngineAudio,
-                             "Audio backend creation failed ({Error}); using Null "
-                             "output",
-                             ErrorCodeName(made.Error()));
-            }
-        }
+    // 공간화 plugin(3.55.2절): 이름이 있으면 등록부에서 만든다. 등록부·이름·생성 실패는 Warning 뒤
+    // plugin 없이 연다.
+    if (auto spatializer = CreateSpatializer(engine); spatializer) {
+        mixerConfig.spatializer = spatializer_.Get();
     }
 
+    UniquePtr<audio::AudioOutputBackend> backend = CreateBackend(engine);
     audio::AudioOutputRequest request;
     request.sampleRate = sampleRate;
     request.callbackFrames = blockFrames;
@@ -338,6 +401,19 @@ Result<void> AudioEngineSubsystem::OpenDevice(Engine& engine) noexcept {
     }
     auto opened = audio::AudioOutputDevice::TryOpen(mixerConfig, Move(backend), request,
                                                     deviceOptions, allocator_);
+    if (!opened && spatializer_) {
+        // plugin Initialize 실패도 믹서 생성 실패다: backend를 다시 만들어 plugin 없이 한 번 더
+        // 연다.
+        Log::Warning(LogEngineAudio,
+                     "Audio device open with spatialization plugin {Name} failed ({Error}); "
+                     "opening without the plugin",
+                     StringView(spatializerName_), ErrorCodeName(opened.Error()));
+        mixerConfig.spatializer = nullptr;
+        spatializer_.Reset();
+        opened = audio::AudioOutputDevice::TryOpen(mixerConfig, CreateBackend(engine), request,
+                                                   deviceOptions, allocator_);
+    }
+
     if (!opened) {
         Log::Error(LogEngineAudio, "Audio device open failed ({Error})",
                    ErrorCodeName(opened.Error()));
@@ -616,6 +692,7 @@ void AudioEngineSubsystem::Deinitialize(Engine& engine) noexcept {
     Drain();
     context_.Reset();
     device_.Reset();
+    spatializer_.Reset();
     control_.Reset();
     returned_.Shutdown();
     current_ = nullptr;

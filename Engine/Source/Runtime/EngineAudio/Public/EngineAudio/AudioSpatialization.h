@@ -20,6 +20,8 @@ struct SpatialParams {
     // R 채널이다(stereo spread — 3.42.6절).
     float azimuthDegrees = 0.0f;
     float rightAzimuthDegrees = 0.0f;
+    // 리스너 기준 앙각(도, 위가 + — 앰비소닉 버스 인코드 send용, 3.55.5절)이다.
+    float elevationDegrees = 0.0f;
     // [0, 1] 비공간화 비율과 그 이득의 배치다(UE NonSpatializedAmount·NonSpatializedRadiusMode).
     float nonSpatializedAmount = 0.0f;
     audio::AudioOmniMode omniMode = audio::AudioOmniMode::OmniDirectional;

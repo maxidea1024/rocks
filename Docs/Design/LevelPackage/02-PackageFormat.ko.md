@@ -55,7 +55,7 @@ struct LevelEntityLevel {
 ## 2.3 본문(graph v2)
 
 - 형식: ObjectFoundations 5.1절 graph v2(형식 3), **NodeTable 있음**, BaseOuter 없음. 노드 Record는 클래스 기본값 레코드 대비 차이(선언 subobject 노드는 subobject 기본값 레코드 대비 — Prefab 10.4절)다. 클래스 기본값이 없는 타입은 전체 Record다(`IsClassWithoutDefaults`).
-- 노드 1은 `Level`이다. 나머지 노드와 순서는 World 몫의 저장 집합 함수가 정한다(6장 — 편집 순서와 무관한 결정적 순서. 같은 World 상태에서 같은 byte, 다른 프로세스·다른 타입 등록 순서에서도 같은 byte).
+- 노드 1은 `Level`이다. 나머지 노드와 순서는 graph Include 발견이 정한다(6.2절 LP-W3 — 너비 우선·필드 metadata 순·Outer 조상 먼저. 순서는 객체 값에서만 나와 같은 값이면 같은 byte이고, 다른 프로세스·다른 타입 등록 순서에서도 같다. 소유 배열 순서는 값이며 편집 World는 그 순서를 지켜 뗀다).
 - 외부 참조(`externalCount`)는 0이다. 본문은 에셋 객체를 강한 참조로 가리킬 수 없고(AS 6.3절), 다른 Level·World 객체는 `SoftEntityId`로만 가리킨다(WorldEditing 2.5절). 외부 참조가 있으면 저장은 `InvalidArgument`, 로드는 `CorruptPackage`다.
 - weak 참조(`WeakObjectRef` — 부착 부모 등)는 같은 본문 안 대상만 보존한다(밖이면 null + 진단 — 기존 graph 규칙).
 - 이벤트 바인딩(EV3a)은 graph 규칙대로 저장되고, 해석 뒤 `BindEvents`가 잇는다(3.1절).
@@ -73,7 +73,7 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 | 3 | 모든 쓰임이 EditorOnly(지연이어도) | `editorAssetReferences` | EditorOnly — 편집기 전용 참조가 `cookSoftReferences`로 게임 쿠킹에 끌려가지 않는다 |
 
 - 대표 타입이 `LevelAsset`인 대상은 1행에 가지 않는다(늘 지연 — 레벨끼리 Hard로 묶지 않는다, 아래). 3행의 레벨 대상도 `editorAssetReferences`가 아니라 지연이므로 handle을 만들지 않고 행에서 뺀다(편집기 전용 레벨 참조는 의존을 남기지 않는다 — 편집기는 값 자체로 연다).
-- `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더한다.
+- `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더했다(`FieldFlags::LazyLoad` = 1024, `PropagateFieldFlags`가 안쪽으로 전파, 종류 위반은 RMC2202 — 2026-12-04).
 - 본문 Soft 값이 아닌 Hard 의존도 하나 있다: 본문 노드 타입이 Sparks 클래스면 그 클래스를 담은 스크립트 에셋을 `assetReferences`에 넣는다(3.7절).
 - 정렬은 (AssetId, 객체 경로) byte 순, 같은 대상은 한 목록에 하나다.
 - Hard 목록 덕분에 writer가 대상을 ObjectImports·Dependencies(Hard)로 쓰고(`PackageWriter.cpp:131-161`·`1570-1577`), 로더는 `LevelAsset`을 공개하기 전에 그 대상을 읽는다. 레벨이 상주하는 동안 대상도 상주한다(에셋 Registry GC 간선). 쿠킹 폐포도 Hard로 따라간다(EE1의 `/Engine/Editor` 규칙 포함 — AS 10.5절). EditorOnly 목록은 쿠킹 대상 계산이 따라가지 않으므로 편집기 전용 Actor가 `/Engine/Editor` 에셋을 써도 쿠킹 오류가 아니다.

@@ -3,6 +3,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/ScopeExit.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -72,6 +73,15 @@ void UiWindowSet::SetMainMenu(MainMenuFactory&& makeMenu) noexcept {
 
 void UiWindowSet::SetAppStyle(StringView name) noexcept {
     appStyle_ = name;
+}
+
+Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
+    if (!windows_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    styles_ = styles;
+    return Result<void>::Success();
 }
 
 Result<void> UiWindowSet::AddListener(UiWindowSetListener& listener) noexcept {
@@ -491,6 +501,9 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     }
 
     host.presented_ = true;
+    host.presentedWidth_ = host.window_->Width();
+    host.presentedHeight_ = host.window_->Height();
+    host.presentedIconsRevision_ = icons_.Revision();
     return Result<bool>::Success(true);
 }
 
@@ -693,6 +706,57 @@ Result<bool> UiWindowSet::Step() noexcept {
     }
 
     return Result<bool>::Success(painted);
+}
+
+Result<void> UiWindowSet::CaptureWindow(UiWindow& window, Array<uint8>& rgba, uint32& width,
+                                        uint32& height) noexcept {
+    const uint32 targetWidth = window.window_->Width();
+    const uint32 targetHeight = window.window_->Height();
+    // batch가 지금 창 크기·아이콘 atlas와 맞아야 한다(크기 조절이 아직 반영되지 않았거나 atlas가
+    // 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을 한 번 더 돈다).
+    if (!window.presented_ || targetWidth == 0 || targetHeight == 0 ||
+        window.presentedWidth_ != targetWidth || window.presentedHeight_ != targetHeight ||
+        window.presentedIconsRevision_ != icons_.Revision()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto target = renderer_.CreateRenderTarget(targetWidth, targetHeight, UiTextureSampling::Image);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer_.ReleaseTexture(target.Value());
+    };
+    frame_.Clear();
+    const LinearColor background = window.app_.Theme().Get(ThemeSlot::Background);
+    auto added =
+        frame_.AddOffscreen(target.Value(), targetWidth, targetHeight, background, window.batch_);
+    if (!added) {
+        frame_.Clear();
+        return added;
+    }
+
+    if (auto drawn = DrawFrame(frame_); !drawn) {
+        return drawn;
+    }
+
+    auto capture = renderer_.RequestCapture(target.Value());
+    if (!capture) {
+        return Result<void>::Failure(capture.Error());
+    }
+
+    if (auto waited = renderer_.WaitCapture(capture.Value()); !waited) {
+        return waited;
+    }
+
+    if (auto taken = renderer_.TakeCapture(capture.Value(), rgba); !taken) {
+        return taken;
+    }
+
+    width = targetWidth;
+    height = targetHeight;
+    return Result<void>::Success();
 }
 
 Result<void> UiWindowSet::Run() noexcept {

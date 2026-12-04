@@ -44,9 +44,17 @@ Result<void> FillMixBusLink(const MixBus& bus, MixBusLinkValue& link, Allocator&
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 효과 체인 스냅숏(3.47.6절)이다. 효과가 없고 자동 비활성이 기본이면 싣지 않는다.
-    if (bus.effects.Size() != 0 || !bus.autoDisable ||
-        bus.autoDisableTime != DefaultBusAutoDisableTime) {
+    // 앰비소닉 버스는 효과를 둘 수 없다(UE soundfield effect 대응 없음 — 3.55.3절).
+    const bool ambisonic = bus.format == MixBusFormat::Ambisonics;
+    if (static_cast<uint8>(bus.format) > static_cast<uint8>(MixBusFormat::Ambisonics) ||
+        (ambisonic && bus.effects.Size() != 0)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 효과 체인 스냅숏(3.47.6절)이다. 효과가 없고 자동 비활성이 기본이면 싣지 않는다(앰비소닉
+    // 버스는 효과가 없어 싣지 않는다).
+    if (!ambisonic && (bus.effects.Size() != 0 || !bus.autoDisable ||
+                       bus.autoDisableTime != DefaultBusAutoDisableTime)) {
         auto chain = MakeBusEffectChainValue(bus.effects.View(), bus.autoDisable,
                                              bus.autoDisableTime, allocator, registry, access);
         if (!chain) {
@@ -73,6 +81,7 @@ Result<void> FillMixBusLink(const MixBus& bus, MixBusLinkValue& link, Allocator&
     link.wetLevel = audio::DecibelsToLinear(bus.wetLevelDb);
     link.dryLevel = audio::DecibelsToLinear(bus.dryLevelDb);
     link.muteWhenBackgrounded = bus.muteWhenBackgrounded;
+    link.format = bus.format;
     return Result<void>::Success();
 }
 
@@ -110,6 +119,14 @@ Result<void> ValidateMixBusChain(const MixBusChain& chain) noexcept {
             if (auto valid = ValidateBusEffectChainValue(*link.effects.Get()); !valid) {
                 return valid;
             }
+        }
+
+        // 앰비소닉 버스(3.55.3절): 효과 없음, 스피커 버스의 부모가 아님.
+        const bool ambisonic = link.format == MixBusFormat::Ambisonics;
+        if (static_cast<uint8>(link.format) > static_cast<uint8>(MixBusFormat::Ambisonics) ||
+            (ambisonic && link.effects && link.effects.Get()->count != 0) ||
+            (ambisonic && index > 0 && chain.links[index - 1].format == MixBusFormat::Speakers)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 

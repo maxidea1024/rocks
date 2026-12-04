@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <MaterialCompiler/MaterialFunctionParameterOverride.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <NodeGraph/GraphDocument.h>
 
@@ -21,6 +23,9 @@ struct MaterialGraphSnapshot {
     const nodegraph::GraphDocument* document = nullptr;
     // 함수 용도다(머티리얼이면 General).
     MaterialFunctionUsage usage = MaterialFunctionUsage::General;
+    // 함수 인스턴스로 부른 함수면 그 인스턴스 사슬의 파라미터 override 표다(12.9절 MS6c 1항 —
+    // (parameterId, callPath, type) 순·유일, 아니면 빈다).
+    Span<const MaterialFunctionParameterOverride> overrides{};
 };
 
 } // namespace rocks::material

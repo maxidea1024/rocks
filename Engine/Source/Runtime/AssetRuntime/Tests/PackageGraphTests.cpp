@@ -272,6 +272,73 @@ TEST(AssetPackage_SelfReferencesMakeNoDependency) {
     CHECK(SameBytes(again.View(), bytes.View()));
 }
 
+// Soft 참조 값 검사(Docs/Design/LevelPackage 4.3절 — PackageSoftReferenceCheck): writer가 저장하는
+// Soft 값마다(자기 패키지 값 포함) 부르고, 거부하면 저장이 그 진단(related = 대상)과 오류로
+// 실패한다. 받으면 저장은 그대로다.
+TEST(AssetPackage_SoftReferenceCheckRejectsValues) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ObjectRegistry& source = *env.source;
+    Chain chain;
+    REQUIRE(MakeChain(source, chain, 1, 430));
+    const AssetId LevelId = FixedId(431);
+    struct LevelPathCheck final : PackageSoftReferenceCheck {
+        Result<void> Check(const SoftReferenceInfo& info,
+                           AssetDiagnosticCode& code) noexcept override {
+            ++calls;
+            if (info.asset == level && !info.objectPath.IsEmpty()) {
+                code = AssetDiagnosticCode::WorldObjectSoftReference;
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            return Result<void>::Success();
+        }
+
+        AssetId level{};
+        uint32 calls = 0;
+    } check;
+    check.level = LevelId;
+    PackageWriteOptions options = CookedOptions();
+    options.softReferenceCheck = &check;
+
+    // 경로 없는 값(에셋 자체)은 받는다.
+    REQUIRE(Pointer<TestAsset>(source, chain.assets[0])->soft.TryAssign(LevelId, ""));
+    AssetDiagnostic failure;
+    const Array<uint8> accepted =
+        Write(env.allocator, source, chain.packages[0].Handle(), options, &failure);
+    CHECK(!accepted.IsEmpty() && check.calls == 1);
+
+    // 객체 경로가 있는 값은 거부한다.
+    REQUIRE(Pointer<TestAsset>(source, chain.assets[0])->soft.TryAssign(LevelId, "Actor_3"));
+    const Array<uint8> rejected =
+        Write(env.allocator, source, chain.packages[0].Handle(), options, &failure);
+    CHECK(rejected.IsEmpty());
+    CHECK(failure.code == AssetDiagnosticCode::WorldObjectSoftReference &&
+          failure.error == ErrorCode::InvalidArgument && failure.related == LevelId &&
+          failure.asset == FixedId(430));
+}
+
+// bulk 대체 표(LevelPackage 4.2절 — PackageBulkReplacement)는 복제 쓰기에만 쓴다: 복제가 아닌
+// 쓰기에 주면 옵션 오류 InvalidArgument다.
+TEST(AssetPackage_BulkReplacementNeedsDuplicate) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ObjectRegistry& source = *env.source;
+    Chain chain;
+    REQUIRE(MakeChain(source, chain, 1, 432));
+    struct NoReplacement final : PackageBulkReplacement {
+        const BulkDataRef* Find(const BulkDataRef&) const noexcept override {
+            return nullptr;
+        }
+    } replacement;
+    PackageWriteOptions options = CookedOptions();
+    options.bulkReplacement = &replacement;
+    MemoryPackageSink sink(env.allocator);
+    CHECK(WritePackage(env.allocator, source, source.OwnerAccess(), chain.packages[0].Handle(),
+                       options, sink)
+              .Error() == ErrorCode::InvalidArgument);
+}
+
 // 실패 전파: 순환 묶음의 한 패키지가 import 타입 불일치면 묶음 전체가 실패하고 아무 객체도 공개되지
 // 않는다. 묶음 밖 의존이 실패한(로드되지 않은) 패키지를 참조하면 MissingDependency다.
 TEST(AssetPackage_FailurePropagatesThroughBatch) {

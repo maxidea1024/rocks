@@ -84,6 +84,10 @@ internal sealed record PropertySpec(bool Transient, bool ReadOnly, string Catego
     // JSON import가 이 Map을 키별로 병합한다(TextMapMergeByKey — Map 필드만, SchemaValidator RMC2202, Docs/Design/AssetSystem 10.3.1절).
     public bool TextMapMergeByKey { get; init; }
 
+    // World 데이터의 Soft 참조를 레벨·prefab과 함께 읽지 않고 필요할 때 읽는다(LazyLoad — 소프트 참조·struct·InstancedStruct 값과 그
+    // 컨테이너만, SchemaValidator RMC2202, Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절 — UE TSoftObjectPtr의 지연 의미).
+    public bool LazyLoad { get; init; }
+
     public string ToolName { get; init; } = "";
 
     public uint MaxElements { get; init; }
@@ -359,7 +363,7 @@ internal static class Specifiers
         {
             bool flag = key is "Transient" or "ReadOnly" or "EditorOnly" or "Required" or "DuplicateTransient" or "NonTryoutDuplicateTransient" or
                 "SaveGame" or "TextExportTransient" or "TextMapMergeByKey" or "UserConfig" or "RestartRequired" or "StartupOnly" or "RenderRead" or "DevelopmentOnly" or
-                "ScriptReadOnly" or "ScriptWritable" or "ScriptAssignable" or "Notify" or "Subobject" or "Root";
+                "ScriptReadOnly" or "ScriptWritable" or "ScriptAssignable" or "Notify" or "Subobject" or "Root" or "LazyLoad";
             bool label = key is "Category" or "DisplayName" or "Name" or "ConsoleName" or "AssetBundles" or "ScriptName" or "Params" or "AttachParent" or "Apply" or "Getter";
             bool number = key is "MaxElements";
             if ((!flag && !label && !number) || (flag && value is not null) || (label && value?.Text is null) ||
@@ -462,7 +466,7 @@ internal static class Specifiers
 
         string[] subobjectConflicts = ["Transient", "EditorOnly", "Required", "Notify", "ScriptReadOnly", "ScriptWritable", "ScriptAssignable", "ScriptName",
             "MaxElements", "Params", "DuplicateTransient", "NonTryoutDuplicateTransient", "SaveGame", "TextExportTransient", "AssetBundles", "UserConfig",
-            "ConsoleName", "RestartRequired", "StartupOnly", "RenderRead", "DevelopmentOnly", "TextMapMergeByKey"];
+            "ConsoleName", "RestartRequired", "StartupOnly", "RenderRead", "DevelopmentOnly", "TextMapMergeByKey", "LazyLoad"];
         if (subobject && subobjectConflicts.FirstOrDefault(values.ContainsKey) is string conflict)
         {
             throw new MetadataException($"{symbol}: Subobject cannot be combined with {conflict}", "RMC3001", subobjectHint);
@@ -481,6 +485,7 @@ internal static class Specifiers
             SaveGame = values.ContainsKey("SaveGame"),
             TextExportTransient = values.ContainsKey("TextExportTransient"),
             TextMapMergeByKey = values.ContainsKey("TextMapMergeByKey"),
+            LazyLoad = values.ContainsKey("LazyLoad"),
             // 필드 이름과 같은 Name은 지정하지 않은 것과 같다(모듈 사이 상속 필드의 도구 이름이 같은 바이트가 되게).
             ToolName = toolName == fieldName ? "" : toolName,
             MaxElements = values.GetValueOrDefault("MaxElements")?.Number ?? 0,

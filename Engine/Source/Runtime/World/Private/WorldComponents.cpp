@@ -56,7 +56,7 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     // 아니면 Component의 소유 간선이 클러스터 밖이라 넣지 않는다).
     Result<RootRef<Object>> created = Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
     {
-        ConstructionContext transaction(objects_, Access());
+        ConstructionContext transaction(objects_, Access(), CreationKey());
         auto pending = transaction.Create<Component>(type, actor, StringView(name, named.Value()));
         if (!pending) {
             return Result<ObjectHandle>::Failure(pending.Error());

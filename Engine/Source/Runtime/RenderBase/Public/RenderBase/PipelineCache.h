@@ -35,11 +35,15 @@
 namespace rocks::render {
 
 // 그래픽 파이프라인 요청이다. state의 셰이더 handle 칸은 무시한다(캐시가 집합에서 채운다).
-// state의 정점 배치 Span은 호출 동안만 유효하면 된다(키에 복사한다).
+// state의 정점 배치 Span은 호출 동안만 유효하면 된다(키에 복사한다). pixelSet은 PS를 찾을 집합이고
+// null이면 set이다 — 머티리얼 VS(Project 집합)와 엔진 PS(엔진 집합)를 잇는 머티리얼 depth pass가
+// 쓴다(Docs/Design/Renderer 23.5절 개정 33). 항목은 두 집합 모두의 lease를 잡고, 어느 쪽 집합을
+// Retire해도 함께 Retire된다.
 struct GraphicsPipelineRequest {
     ShaderSet* set = nullptr;
     uint32 vertexEntry = NoShaderSetEntry;
     uint32 pixelEntry = NoShaderSetEntry;
+    ShaderSet* pixelSet = nullptr;
     graphics::PipelineDesc state;
 };
 
@@ -69,7 +73,8 @@ public:
     // Destroyed, 장치 셰이더·파이프라인 생성 실패는 그 오류(Device::CreateComputePipeline).
     Result<graphics::PipelineHandle> FindOrCreate(const ComputePipelineRequest& request) noexcept;
 
-    // 집합 epoch의 항목을 모두 장치에 Retire하고 lease를 놓는다. 소유 스레드에서 부른다.
+    // 집합 epoch의 항목(VS 집합이든 PS 집합이든)을 모두 장치에 Retire하고 lease를 놓는다. 소유
+    // 스레드에서 부른다.
     void RetireSet(const ShaderSet& set) noexcept;
 
     // 모든 항목을 Retire한다(파괴자도 부른다).
@@ -91,15 +96,21 @@ private:
         uint64 hash = 0;
         uint64 epoch = 0;
         ShaderSet* set = nullptr;
+        // PS 집합(VS 집합과 다를 때만 — 아니면 null, epoch 0)이다.
+        uint64 pixelEpoch = 0;
+        ShaderSet* pixelSet = nullptr;
         graphics::PipelineHandle pipeline;
     };
+
+    // 항목이 잡은 lease를 모두 놓는다.
+    static void ReleaseLeases(Entry& entry) noexcept;
 
     // 잠금 안에서 키가 같은 항목을 찾는다(없으면 null).
     const Entry* FindLocked(const Entry& candidate) const noexcept;
     // 잠금 안에서 미적중 항목을 담는다: lease를 잡은 뒤 create로 장치 파이프라인을 만든다.
     template <class Create>
     Result<graphics::PipelineHandle> InsertLocked(Entry&& candidate, ShaderSet& set,
-                                                  Create&& create) noexcept;
+                                                  ShaderSet* pixelSet, Create&& create) noexcept;
 
     Allocator& allocator_;
     graphics::Device& device_;

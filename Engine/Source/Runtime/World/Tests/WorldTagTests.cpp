@@ -11,6 +11,7 @@
 #include <World/Level.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -300,7 +301,12 @@ TEST(WorldTags_ComponentAndRejections) {
 
     // World 장부 밖 객체(Registry에서 직접 만든 Actor).
     ObjectRegistry& objects = fixture.world->Objects();
-    auto loose = objects.NewObject<TagActor>(fixture.world->Access(), ObjectTypeIdOf<TagActor>());
+    // 장부 밖 객체는 바깥 생성 허가로만 만든다(LevelPackage 6.7절).
+    auto permit = fixture.world->BeginExternalCreation();
+    REQUIRE(permit);
+    auto loose = objects.NewObject<TagActor>(fixture.world->Access(), ObjectTypeIdOf<TagActor>(),
+                                             {}, {}, permit.Value().CreationKey());
+    permit.Value().Release();
     REQUIRE(loose);
     auto outside = fixture.world->With<Actor>(loose.Value().Handle(), [&](Actor& value) noexcept {
         return value.AddTag(enemy).Error() == ErrorCode::InvalidArgument;

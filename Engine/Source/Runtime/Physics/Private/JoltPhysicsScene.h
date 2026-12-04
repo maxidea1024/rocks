@@ -115,6 +115,9 @@ public:
     double DefaultMaxAngularVelocityDegrees() const noexcept override {
         return maxAngularVelocityDegrees_;
     }
+    double GravityZ() const noexcept override {
+        return gravityZ_;
+    }
     Result<bool> TraceLine(const Vec3d& start, const Vec3d& end, const QueryFilter& filter,
                            const QueryParams& params, TraceMode mode, HitResult* first,
                            Array<HitResult>* all) const noexcept override;
@@ -687,6 +690,8 @@ private:
     BodyShapeOptions shapeOptions_;
     // 물리 설정 각속도 상한(도/s — DefaultMaxAngularVelocityDegrees가 그대로 돌려준다).
     double maxAngularVelocityDegrees_ = 0.0;
+    // 장면 중력 Z(cm/s² — 물리 설정, Jolt에 넣은 값과 같다)다.
+    double gravityZ_ = 0.0;
     float maxAngularVelocityRadians_ = 0.0f;
     // 기본 재질(원천 에셋 없음)의 결합 방식이다(물리 설정 — 7.1.31절 PH7a1).
     CombineMode defaultFrictionCombine_ = CombineMode::Average;

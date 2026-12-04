@@ -1,0 +1,153 @@
+#include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Object/ConstructionContext.h>
+#include <World/Level.generated.h>
+#include <World/World.h>
+
+// 레벨 패키지 편집기 도구 시험이다(Docs/Design/LevelPackage 2.4·3.2절): LevelAsset hook 등록(값
+// 본문 표지·태그, 두 번 등록 AlreadyExists), 새 레벨 팩토리 → 저장 → 색인 태그·본문 해석(Level
+// 하나, Actor 0), 본문 Soft 쓰임 분류(다른 레벨은 Hard가 아니라 Soft — EditorOnly 쓰임만이면 None,
+// 일반 에셋은 plain Hard·lazy Soft·EditorOnly, 없는 대상 Missing·Required면 MissingDependency).
+using namespace rocks;
+using namespace rocks::editor_set_test;
+namespace level_assets_editor_tests_file {
+
+namespace {
+
+constexpr uint64 LevelId = 5101;
+constexpr uint64 MissingId = 5199;
+
+bool HasTag(const AssetIndexEntry& entry, StringView key, StringView value) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() == key && tag.value.View() == value) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+LevelBodySoftUse Use(Allocator& allocator, uint64 asset, bool plain, bool lazy, bool editorOnly,
+                     bool required = false) noexcept {
+    LevelBodySoftUse use(allocator);
+    CHECK(use.value.TryAssign(FixedId(asset), ""));
+    use.plain = plain;
+    use.lazy = lazy;
+    use.editorOnly = editorOnly;
+    use.required = required;
+    return use;
+}
+
+} // namespace
+
+TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    TempProject root("level-assets-editor");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.files.Ready());
+    REQUIRE(project.files.AddFile("Base.rasset", sources.base.View()));
+    REQUIRE(project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    {
+        auto registration = RegisterLevelAssetHooks(hooks);
+        REQUIRE(registration);
+        CHECK(RegisterLevelAssetHooks(hooks).Error() == ErrorCode::AlreadyExists);
+        auto flagged = hooks.IsValueGraphRepresentative(GeneratedType<LevelAsset>::Id());
+        REQUIRE(flagged);
+        CHECK(flagged.Value());
+
+        EditorPackageSetConfig config = Config(env, project);
+        config.hooks = &hooks;
+        EditorPackageSet set(env.allocator, config);
+        REQUIRE(set.Initialize());
+        AssetDatabaseLock lock;
+        REQUIRE(lock.Acquire(project.layout, 0));
+        auto path = ParseLogicalPath(env.allocator, "/Game/Maps/Arena");
+        REQUIRE(path);
+
+        // 새 레벨 → 저장: 색인 항목은 LevelAsset 타입이고 태그가 본문 수를 말한다.
+        auto package = NewLevelAsset(env.allocator, set, env.types, path.Value(), FixedId(LevelId));
+        REQUIRE(package);
+        const EditorPackageInfo* info = set.Find(FixedId(LevelId));
+        REQUIRE(info != nullptr);
+        CHECK(info->dirty);
+        REQUIRE(set.Save(FixedId(LevelId), lock, EditorSaveOptions{}));
+        auto entry = project.index.FindById(FixedId(LevelId));
+        REQUIRE(entry);
+        CHECK(entry.Value()->type == GeneratedType<LevelAsset>::Id());
+        CHECK(HasTag(*entry.Value(), LevelObjectsTagKey, "1"));
+        CHECK(HasTag(*entry.Value(), LevelActorsTagKey, "0"));
+
+        // 본문을 다른 Registry로 해석하면 Actor 없는 Level 하나다.
+        {
+            auto representative = set.Registry().FindChild(set.Registry().OwnerAccess(),
+                                                           package.Value(), StringView());
+            REQUIRE(representative);
+            LevelAsset* asset = Pointer<LevelAsset>(set.Registry(), representative.Value());
+            Package* owner = Pointer<Package>(set.Registry(), package.Value());
+            REQUIRE(asset != nullptr && owner != nullptr);
+            CHECK(asset->objectCount == 1 && asset->actorCount == 0 &&
+                  asset->bodyTypes.Size() == 1);
+            auto bytes = owner->BulkBytes(asset->body);
+            REQUIRE(bytes);
+            ObjectRegistry target(env.allocator, env.types, {0x4c4145ull, 7});
+            {
+                LevelBodyLoadOptions options;
+                options.configuration = ClassDefaultsConfiguration::Editor;
+                auto stage = BeginLevelBody(
+                    env.allocator, target, env.types, target.OwnerAccess(), bytes.Value(),
+                    LevelBodyTables{asset->bodyTypes.View(), asset->bodySubobjects.View()},
+                    options);
+                REQUIRE(stage);
+                REQUIRE(ValidateLevelBody(*stage.Value()));
+                ConstructionContext transaction(target, target.OwnerAccess());
+                auto level = CommitLevelBody(*stage.Value(), transaction, {});
+                REQUIRE(level);
+                auto loaded = target.Resolve<Level>(target.OwnerAccess(), level.Value().Handle());
+                REQUIRE(loaded);
+                CHECK(loaded.Value().Get().Value()->Actors().IsEmpty());
+            }
+
+            CHECK(target.Shutdown(target.OwnerAccess()));
+        }
+
+        // 분류(2.4절 표).
+        Array<LevelBodySoftUse> uses(env.allocator);
+        REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, true, true, true)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, LevelId, true, false, false)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, LevelId, false, false, true)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, false, true, true)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, false, false, true)));
+        REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false)));
+        Array<LevelReferenceRow> rows(env.allocator);
+        REQUIRE(ClassifyLevelReferences(env.allocator, project.index, hooks, uses.View(), rows));
+        REQUIRE(rows.Size() == 6);
+        CHECK(rows[0].kind == LevelReferenceKind::Hard);
+        CHECK(rows[1].kind == LevelReferenceKind::Soft);
+        CHECK(rows[2].kind == LevelReferenceKind::None);
+        CHECK(rows[3].kind == LevelReferenceKind::Soft);
+        CHECK(rows[4].kind == LevelReferenceKind::EditorOnly);
+        CHECK(rows[5].kind == LevelReferenceKind::None &&
+              rows[5].issue == LevelReferenceIssue::Missing);
+        REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false, true)));
+        AssetDiagnostic failure;
+        CHECK(ClassifyLevelReferences(env.allocator, project.index, hooks, uses.View(), rows,
+                                      &failure)
+                  .Error() == ErrorCode::NotFound);
+        CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
+              failure.related == FixedId(MissingId));
+    }
+}
+
+} // namespace level_assets_editor_tests_file

@@ -200,6 +200,58 @@ Result<void> WriteNodeTypes(NuggetKeyWriter& writer,
     return Result<void>::Success();
 }
 
+// 함수 인스턴스 override 표다(12.9절 MS6c 5항 — 표는 이미 정렬·유일이다). static 종류는 값까지,
+// 숫자 종류는 자리만(기본값은 키 밖 — 처리기가 다시 읽는다), 텍스처는 사실(MS3d1 파라미터 기본
+// 텍스처 규칙)이다. 빈 callPath 항목은 숫자 값과 텍스처 AssetId도 쓴다: 공유 파라미터에 걸릴 수
+// 있어, 바깥 override가 다른 두 호출의 충돌(번역 ParameterConflicts)이 적중으로 숨지 않게 한다.
+void WriteFunctionOverrides(
+    NuggetKeyWriter& writer, const MaterialTranslationKeyDesc& desc,
+    Span<const material::MaterialFunctionParameterOverride> overrides) noexcept {
+    writer.WriteList(overrides.Size());
+    for (const material::MaterialFunctionParameterOverride& entry : overrides) {
+        writer.WriteGuid(entry.parameterId);
+        writer.WriteList(entry.callPath.Size());
+        for (const Guid call : entry.callPath) {
+            writer.WriteGuid(call);
+        }
+
+        writer.WriteU32(static_cast<uint32>(entry.type));
+        if (entry.callPath.IsEmpty()) {
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                writer.WriteF64(entry.values[index]);
+            }
+
+            writer.WriteGuid(entry.texture);
+        }
+
+        switch (entry.type) {
+        case material::MaterialParameterType::StaticSwitch:
+            writer.WriteU32(entry.values[0] != 0.0 ? 1u : 0u);
+            break;
+        case material::MaterialParameterType::StaticComponentMask: {
+            uint32 mask = 0;
+            for (usize index = 0; index < material::MaterialParameterComponents; ++index) {
+                mask |= entry.values[index] != 0.0 ? 1u << index : 0u;
+            }
+
+            writer.WriteU32(mask);
+            break;
+        }
+        case material::MaterialParameterType::Texture:
+            if (const material::MaterialTextureFacts* facts =
+                    desc.sources->FindTexture(entry.texture)) {
+                WriteFacts(writer, *facts);
+            } else {
+                writer.WriteNone();
+            }
+
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 // 텍스처 참조 위치 하나다(그래프 asset·노드 id·필드 순으로 정렬해 쓴다 — 저장 순서와 무관).
 struct TextureSite {
     Guid graph;
@@ -464,6 +516,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
 
             writer.WriteU32(static_cast<uint32>(snapshot->usage));
             writer.WriteString(snapshot->name);
+            WriteFunctionOverrides(writer, desc, snapshot->overrides);
             break;
         }
         case MaterialAssetReferenceRole::Material: {
