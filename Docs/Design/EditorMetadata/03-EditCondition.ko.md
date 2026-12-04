@@ -28,6 +28,7 @@ UE 문법(`Editor/PropertyEditor/Private/EditConditionParser.cpp:26-41, 46-196, 
 
 - **이름**은 같은 주인(필드를 가진 클래스 또는 struct)의 필드 도구 이름이다. 기반 클래스 필드를 포함한다. 중첩 경로(`a.b`)는 받지 않는다(UE와 같다 — `PE/EditConditionContext.cpp:106-149`).
 - **`이름()`**은 같은 클래스(기반 포함)의 `ROCKS_FUNCTION(Pure)` 인자 없는 멤버 함수, **`타입::이름()`**은 그 타입의 static `ROCKS_FUNCTION(Pure)`이고 `bool`을 돌려준다. EditorOnly 함수는 안 된다(EM-D12). UE는 괄호 없이 쓰고 bool만 받으며 `"Class.Function"` static도 받는다(`EditConditionContext.cpp:66-94, 85-91, 220-284`). Rocks는 필드와 구분되게 괄호를 쓴다. struct 멤버의 식은 static 형식만 쓴다(주인 객체가 없다).
+- **함수 이름:** `이름()`·`타입::이름()`의 이름은 함수의 C++ 이름이고, `타입`은 C++ 정규 이름(`rocks::Light`)이다 — `Options`·`AllowedTypes`와 같은 규칙이다(필드는 도구 이름이다 — 저장 식별자이고 함수·타입 이름은 코드 식별자다).
 - **`Enum::열거자`**의 `Enum`은 비교 상대 필드의 enum 타입 이름(도구 이름 또는 C++ 이름), 열거자는 도구 이름이다.
 - 산술(`+ - * /`)은 받지 않는다(UE는 받는다). 엔진 사용처의 조건은 비교·논리·enum·비트 시험으로 표현된다. 산술이 필요해지면 그때 더한다.
 
@@ -115,19 +116,20 @@ struct EditConditionTarget {
     Span<const EditConditionOwner> owners{};
     TypeId ownerType{};                   // 필드를 선언한 타입(진단)
     Guid field{};                         // 식을 가진 필드(진단·로그 한 번 판정)
+    StringView fieldPath{};               // 로그에 적을 필드 경로(비면 필드 ID)
 };
 ```
 
 - 필드는 `PathRead(registry, access, target, ownerPath + 필드 단계)`로 읽는다. 경로 단계 한도(`MaxPropertyPathSteps`)를 넘으면 InvalidArgument다.
 - 멤버 함수는 주인이 객체일 때만 부른다(`Invoke(…, handle)`). struct 주인에 멤버 호출 표가 오면 계약 위반(InvalidArgument)이다 — MetaCompiler가 거부한 형식이다.
-- 값 비교: 부호 있는 정수·enum은 int64, 부호 없는 정수는 uint64, 실수는 double(Float32는 float를 넓힌 값)로 비교한다. `BitTest`는 두 값의 비트 AND가 0이 아니면 참이다. 참조 `null` 비교는 Object·Weak는 handle, Class는 TypeId, Soft는 asset ID와 경로가 모두 비었는지다.
-- 실패의 Error 로그는 (필드, 오류 코드)마다 프로세스에서 한 번이다(고정 크기 표 — 가득 차면 더 적지 않고 로그 시스템의 rate limit에 맡긴다). 로그 카테고리는 `Object.EditCondition`이다.
+- 값 비교: 부호 있는 정수·enum은 int64, 부호 없는 정수는 uint64, 실수는 double(Float32는 float를 넓힌 값)로 비교한다. `BitTest`는 두 값의 비트 AND가 0이 아니면 참이다. 참조 `null` 비교는 Object는 handle, Weak는 handle이 비었거나 대상이 이미 소멸했는지(`Resolve`가 StaleHandle·Destroyed — UE가 해석한 포인터로 보는 것과 같다), Class는 TypeId, Soft는 asset ID와 경로가 모두 비었는지다.
+- 실패의 Error 로그는 (필드, 표, 오류 코드)마다 프로세스에서 한 번이다(표는 EnableIf·ShowIf를 가른다 — 등록 블록의 표 주소). 로그는 호출자가 준 필드 경로(`EditConditionTarget::fieldPath`, 비면 필드 ID)와 원문·원인을 적는다(고정 크기 표 — 가득 차면 더 적지 않고 로그 시스템의 rate limit에 맡긴다). 로그 카테고리는 `Object.EditCondition`이다.
 
 ### 3.5 인라인 토글
 
 - 대상 필드 F의 `EnableIf`가 참조하는 이름이 bool 필드 B 하나뿐이고(`B`·`!B`·`B == false` 등 — UE `GetSingleBoolProperty`도 bool 토큰 하나뿐인 어떤 식이든 받는다, `EditConditionContext.cpp:29-64`) B에 `InlineToggle`이 있으면, B의 행은 숨고 F의 행에 체크 상자가 나온다. 체크 상자는 식의 값을 보이고, 누르면 B를 뒤집는다(편집 Transaction 하나 — `PropertyNode.cpp:1556-1705`).
 - B는 `Edit`이어야 한다(UE도 토글 대상 bool에 `CPF_Edit`를 요구한다 — `PropertyNode.cpp:1576-1601`).
-- `InlineToggle` bool을 참조하는 `EnableIf`가 하나도 없으면 오류다(보이지 않는 필드가 된다). 둘 이상의 필드가 같은 B를 쓰면 각 행에 체크 상자가 나온다.
+- `InlineToggle` bool을 참조하는 `EnableIf`가 하나도 없으면 오류다(보이지 않는 필드가 된다). 판정 범위는 B를 선언한 타입(기반 포함)이다 — 기반 클래스의 토글 bool을 파생 클래스 필드만 쓰면 기반 클래스만 놓고 보면 숨은 필드라 기반 선언에서 오류다(UE는 받지만 기반 클래스 Inspector에서 편집할 곳이 사라진다). 둘 이상의 필드가 같은 B를 쓰면 각 행에 체크 상자가 나온다.
 - `InlineToggle`은 bool 필드에만, `EditScope`는 대상 필드와 같아야 한다(위치가 다르면 체크 상자를 누를 수 없는 문맥이 생긴다).
 - UE의 레거시 동작(편집 불가 bool이 메타 없이도 토글을 띄움 — `PropertyNode.cpp:39-44, 1576-1586`)은 두지 않는다.
 
@@ -137,6 +139,7 @@ struct EditConditionTarget {
 
 - **비교의 피연산자는 원자다.** 필드·함수 호출·리터럴(괄호로 감싼 원자 포함)만 비교 양쪽에 온다. `(a && b) == c`는 오류다(RMC3412). 리터럴은 어느 쪽에 와도 되지만 양쪽이 모두 리터럴이면 오류다(상수 식).
 - **숫자 비교:** 정수 필드와 실수 리터럴(`1.5`)은 오류다. 정수 리터럴은 필드 형식 범위 안이어야 한다(2.3절 `FitsInteger`와 같다). `Float32` 필드와 비교하는 리터럴은 float로 반올림한 값이다(2.3절 범위 한정자와 같은 규칙 — `x > 0.1`이 `x = 0.1f`에서 참이 되지 않게). 두 숫자 필드는 같은 분류(부호 있는 정수·부호 없는 정수·실수)여야 한다.
+- **열거자 이름 토큰:** `::` 뒤는 `[A-Za-z0-9_]+`를 이름으로 읽는다(숫자로 시작하는 열거자 도구 이름 `8BitData` — `Specifiers.IsEnumToolName`이 받는다). 열거자는 도구 이름(ToolPrefix 없이)으로만 찾는다.
 - **enum 리터럴의 타입 이름**은 상대 필드 enum의 도구 이름, C++ 정규 이름(`rocks::LightMode`), 한정하지 않은 C++ 이름(`LightMode`) 셋 중 하나다. Flags enum은 `&`만 받는다(`==`는 오류). 값이 0인 열거자와의 비트 시험은 늘 거짓이라 오류다.
 - **대상 필드:** 컨테이너(배열·Map·Set·Optional·정적 배열)·struct·문자열 필드는 식에 쓸 수 없다. 자기 자신을 가리키는 식은 오류다(RMC3411 — 거짓이 되면 다시 켤 수 없다).
 - **`NoInlineToggle`**은 `EnableIf`가 있는 필드에만 쓴다. `EnableIf`가 `InlineToggle` bool 하나만 가리키는 필드에 `NoInlineToggle`을 쓰면 그 bool을 편집할 곳이 없으므로 오류다(RMC3413).

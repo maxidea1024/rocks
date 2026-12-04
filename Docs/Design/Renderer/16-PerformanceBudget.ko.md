@@ -24,6 +24,8 @@ Runtime60 GPU 14 ms 배분(계획 29.2절)을 pass 묶음에 대응시킨다.
 | output post/UI | 1.5 | PC1·PC4·PC6–PC9·PC11·F16 |
 | 여유 | 1.5 | — |
 
+- RS4 occlusion(판정 두 번·간추리기 셋·HZB 두 번 — 27.4절)은 geometry/depth 3.0 ms 안의 측정 항목으로 따로 잰다(UE Nanite도 HZB를 두 번 만든다).
+
 - Forward+ base pass는 geometry와 lighting에 걸치므로 나누지 않고 "F9 전체"를 lighting/GI에 넣는다. Deferred F9(GBuffer 쓰기)는 geometry/depth다. 두 경로를 비교할 때는 예산 항목 합계가 아니라 F4–F12 합계로 대조한다.
 - F1(CPU)과 F3(sky LUT, 작은 compute)은 각각 CPU 예산·lighting/GI에 둔다.
 

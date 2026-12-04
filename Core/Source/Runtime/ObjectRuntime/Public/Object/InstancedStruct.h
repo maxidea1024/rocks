@@ -157,7 +157,7 @@ public:
             return Result<void>::Failure(memory.Error());
         }
 
-        ops.construct(memory.Value(), allocator);
+        detail::ConstructValue(ops, memory.Value(), allocator);
         Reset();
         type_ = Move(type);
         value_ = memory.Value();
@@ -250,7 +250,7 @@ public:
             return Result<InstancedStruct>::Failure(memory.Error());
         }
 
-        ops.construct(memory.Value(), allocator);
+        detail::ConstructValue(ops, memory.Value(), allocator);
         clone.type_ = Move(lease.Value());
         clone.value_ = memory.Value();
         clone.allocator_ = &allocator;

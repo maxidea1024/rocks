@@ -84,7 +84,7 @@ public:
             return Result<void>::Failure(memory.Error());
         }
 
-        ops.construct(memory.Value(), *allocator_);
+        ::rocks::detail::ConstructValue(ops, memory.Value(), *allocator_);
         lease_ = &lease;
         memory_ = memory.Value();
         return Result<void>::Success();
