@@ -80,6 +80,17 @@ inline constexpr graphics::PixelFormat RendererGBufferCFormat =
 // 그림자 atlas 형식이다(26.4절 — 보통 Z 선형 깊이, clear 1, LessEqual).
 inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::PixelFormat::D16Unorm;
 
+// 그림자 atlas 표본 샘플러다(26.7절 — UE TStaticSamplerState<SF_Point, AM_Clamp>): Gather는 필터를
+// 무시하고, GLES 깊이 형식은 비교 없이 선형 필터면 불완전 텍스처다.
+constexpr graphics::SamplerDesc RendererShadowAtlasSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Point;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    sampler.addressW = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
 // HZB 크기다(22.9.1절 — UE SceneTextureReductions.cpp:136–138): 축마다 renderSize를 2의
 // 거듭제곱으로 올린 뒤 절반(최소 1).
 ROCKS_RENDERER_API IntVec2 HzbSizeFor(IntVec2 renderSize) noexcept;

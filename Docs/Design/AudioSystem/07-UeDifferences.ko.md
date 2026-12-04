@@ -166,6 +166,7 @@
 | SoundGraph 상수 | 리터럴 노드(실행 없는 출력 참조) | 런타임 노드 없이 받는 핀 기본값(3.57.29절) | 같은 의미 |
 | SoundGraph Random Get·Shuffle 공유 상태 | 전역 관리자(잠금·할당), Shuffle은 소리마다 하나(노드끼리 섞임)·해제·크기 변경 없음, SameData는 hash마다 무한히 | 장치·에셋 범위 표(AudioRT 하나 — 잠금 없음), Shuffle은 노드마다·크기 변경 때 다시, SameData는 노드마다 16칸 LRU(3.57.32절) | 실시간 제약·UE 결함 |
 | SoundGraph Clip Player cue·Clip Info | 파일 loop 구간도 cue로 넣음(불안정 정렬), Get Wave Info는 Duration·Name·Path | loop 구간은 cue 아님(clip `hasFileLoop`), cue는 frame·id 안정 정렬, Clip Info는 Duration·Sample Rate·Channel Count·Frame Count(이름 문자열 없음 — 3.57.33절) | 자료 구조 차이 |
+| SoundGraph 오실레이터·LFO | 음수 위상 감기 오류, 생성 때 위상 도 단위, FM 단극 Nyquist 누락, Bhaskara·Triangle 극성 반전, Square 생성기별 펄스 폭 극성, Sync가 glide 지움, 사인 표 최근접, Type 핀은 빌드 때만, LFO 블록 rate 100 Hz | 모두 고침, Type은 문서 변형, LFO 블록 rate는 mix rate ÷ 256(3.57.36절) | UE 결함·구조 차이 |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |

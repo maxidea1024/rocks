@@ -186,10 +186,11 @@ bool ValidRanges(const FieldEditorMeta& meta) noexcept {
         return false;
     }
 
-    // 실효 끌기 범위(끌기 값이 없으면 강제 값)의 양 끝이 같으면 안 된다.
+    // 실효 끌기 범위(끌기 값이 없으면 강제 값)는 아래 끝이 위 끝보다 작아야 한다(같거나 뒤집히면
+    // 안 된다 — SliderMin > Max, SliderMax < Min).
     const EditNumber& low = IsSet(meta.sliderMin) ? meta.sliderMin : meta.min;
     const EditNumber& high = IsSet(meta.sliderMax) ? meta.sliderMax : meta.max;
-    if (IsSet(low) && IsSet(high) && Compare(low, high) == 0) {
+    if (IsSet(low) && IsSet(high) && Compare(low, high) != -1) {
         return false;
     }
 

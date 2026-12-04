@@ -46,11 +46,14 @@ struct FieldEditorMeta {
     Span<const char> category{};            // "A|B" — 7.3 (d)
     Span<const char> help{};                // 7.3 (b), MaxHelpBytes
     EditNumber min{}, max{}, sliderMin{}, sliderMax{}, step{};
-    double sliderExponent = 1.0;
+    double sliderExponent = 0.0;  // 0이면 지정하지 않은 것(1과 같다)
     DisplayUnit units = DisplayUnit::None;
     EditConditionProgram enableIf{};        // 3장
     EditConditionProgram showIf{};
     Guid options{};                         // 후보 함수 ID(2.5절 — FunctionId는 Guid)
+    TypeId optionsType{};                   // 함수를 찾기 시작할 타입(멤버 함수는 필드를 선언한 타입, static은 Type::의 Type —
+                                            // TypeRegistry::FindFunction(type, id)가 기반 사슬을 본다, CU1c2)
+    bool optionsStatic = false;
     Span<const TypeId> allowedTypes{};      // 2.6절
     Span<const TypeId> excludedTypes{};
     TypeId mustImplement{};

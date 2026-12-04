@@ -2,13 +2,17 @@
 // pass가 같은 함수를 부른다). UE ForwardLightingCommon.ush·DeferredLightingCommon.ush
 // GetDynamicLightingSplit·GetLocalLightAttenuation, CapsuleLightIntegrate.ush CreateCapsuleIntegrateLight,
 // ShadingModels.ush DefaultLitBxDF·SpecularGGX·EnergyNormalization·New_a2, BRDF.ush SphereMaxNoH·D_GGX·
-// Vis_SmithJointApprox·F_Schlick, CapsuleLight.ush SphereHorizonCosWrap를 그대로 옮겼다. 그림자 항은 1(RS3),
+// Vis_SmithJointApprox·F_Schlick, CapsuleLight.ush SphereHorizonCosWrap를 그대로 옮겼다. 그림자 항은 26.7절(RS3c),
 // 에너지 보존 항은 UE 기본처럼 끈다. 광원 데이터 배치는 Renderer/LightGrid.h PackForwardLightData와 같다
 // (UE도 clustered deferred가 같은 ForwardLightData를 읽는다 — 이름은 그대로 둔다).
 //
-// include하기 전에 광원 데이터(float4 Buffer)와 grid(uint Buffer) 이름을 정의한다:
+// include하기 전에 광원 데이터(float4 Buffer — 그림자 view 데이터가 광원들 뒤에 붙는다, 26.7절),
+// grid(uint Buffer), 그림자 atlas(Texture2D<float>)·그 짝 샘플러 이름을 정의한다:
 //   #define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
 //   #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+//   #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+//   #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+//   #define DIRECT_LIGHTING_RECEIVER_BIAS 1   // Deferred 조명만(UE Deferred 수신자 bias — 26.7절)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -25,12 +29,23 @@
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 
-#if !defined(DIRECT_LIGHTING_LIGHT_DATA) || !defined(DIRECT_LIGHTING_LIGHT_GRID)
-#error "DIRECT_LIGHTING_LIGHT_DATA and DIRECT_LIGHTING_LIGHT_GRID must name the light data and grid buffers"
+#ifndef DIRECT_LIGHTING_RECEIVER_BIAS
+#define DIRECT_LIGHTING_RECEIVER_BIAS 0
+#endif
+
+// 수신자 깊이 상한이다(UE LightSpacePixelDepthForOpaque — clear 1로 남은 atlas 영역은 늘 빛).
+static const float ShadowMaxReceiverDepth = 0.99999;
+
+#if !defined(DIRECT_LIGHTING_LIGHT_DATA) || !defined(DIRECT_LIGHTING_LIGHT_GRID) ||                \
+    !defined(DIRECT_LIGHTING_SHADOW_ATLAS) || !defined(DIRECT_LIGHTING_SHADOW_SAMPLER)
+#error "DIRECT_LIGHTING_* must name the light data, light grid, shadow atlas and its sampler"
 #endif
 
 // 광원 데이터의 광원당 float4 수, 종류, 칸 2 w의 channel 배수다(LightGrid.h와 같다).
-static const uint ForwardLightFloat4Count = 6u;
+static const uint ForwardLightFloat4Count = 7u;
+// 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
+static const uint ShadowViewFloat4Count = 9u;
+static const uint ForwardLightKindPoint = 1u;
 static const uint ForwardLightKindDirectional = 0u;
 static const uint ForwardLightKindSpot = 2u;
 static const uint ForwardLightChannelScale = 4u;
@@ -56,6 +71,12 @@ struct ForwardLight {
     float sourceLength;
     float specularScale;
     float diffuseScale;
+    // 그림자(26.7절): 첫 그림자 view 데이터의 광원 데이터 안 float4 위치·그림자 view 수(0이면 그림자
+    // 없음)·해상도 fade alpha·sharpen 배율이다.
+    uint shadowFirst;
+    uint shadowCount;
+    float shadowFade;
+    float shadowSharpen;
 };
 
 ForwardLight LoadForwardLight(uint index) {
@@ -84,6 +105,11 @@ ForwardLight LoadForwardLight(uint index) {
     light.sourceLength = d4.w;
     light.specularScale = d5.x;
     light.diffuseScale = d5.y;
+    const float4 d6 = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
+    light.shadowFirst = (uint)(d6.x + 0.5);
+    light.shadowCount = (uint)(d6.y + 0.5);
+    light.shadowFade = d6.z;
+    light.shadowSharpen = d6.w;
     return light;
 }
 
@@ -236,8 +262,153 @@ void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, Forwar
     }
 }
 
-// 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × (확산·diffuseScale + 반사·specularScale)).
-float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V) {
+// UE CalculateShadowVisibilityTransmittanceFactor(불투명 — ShadowFilteringCommon.ush): 부드러운 전이
+// saturate((stored − receiver)·scale + 1).
+float4 ShadowTransition(float4 stored, float receiver, float scale) {
+    return saturate(stored * scale - (receiver * scale - 1.0));
+}
+
+// UE HorizontalPCF5x2(ShadowFilteringCommon.ush:122–141)다.
+float2 ShadowHorizontalPcf5x2(float2 fraction, float4 values00, float4 values20, float4 values40) {
+    float results0 = values00.w * (1.0 - fraction.x);
+    float results1 = values00.x * (1.0 - fraction.x);
+    results0 += values00.z;
+    results1 += values00.y;
+    results0 += values20.w;
+    results1 += values20.x;
+    results0 += values20.z;
+    results1 += values20.y;
+    results0 += values40.w;
+    results1 += values40.x;
+    results0 += values40.z * fraction.x;
+    results1 += values40.y * fraction.x;
+    return float2(results0, results1);
+}
+
+// UE Manual5x5PCF(r.ShadowQuality 기본 5 — 6×6 texel, Gather 아홉, ShadowFilteringCommon.ush:264–)다.
+// atlas 크기는 그림자 view 데이터가 준다(GLES는 같은 텍스처에 Gather와 크기 조회를 함께 못 쓴다).
+float ShadowManual5x5Pcf(float2 uv, float receiver, float scale, float2 atlasSize) {
+    const float2 texelPos = uv * atlasSize.x - 0.5;
+    const float2 fraction = frac(texelPos);
+    const float2 samplePos = (floor(texelPos) + 1.0) * atlasSize.y;
+    const float4 values00 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, -2)), receiver, scale);
+    const float4 values20 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, -2)), receiver, scale);
+    const float4 values40 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, -2)), receiver, scale);
+    const float2 row0 = ShadowHorizontalPcf5x2(fraction, values00, values20, values40);
+    float results = row0.x * (1.0 - fraction.y) + row0.y;
+    const float4 values02 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, 0)), receiver, scale);
+    const float4 values22 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, 0)), receiver, scale);
+    const float4 values42 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, 0)), receiver, scale);
+    const float2 row1 = ShadowHorizontalPcf5x2(fraction, values02, values22, values42);
+    results += row1.x + row1.y;
+    const float4 values04 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(-2, 2)), receiver, scale);
+    const float4 values24 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(0, 2)), receiver, scale);
+    const float4 values44 = ShadowTransition(
+        DIRECT_LIGHTING_SHADOW_ATLAS.Gather(DIRECT_LIGHTING_SHADOW_SAMPLER, samplePos, int2(2, 2)), receiver, scale);
+    const float2 row2 = ShadowHorizontalPcf5x2(fraction, values04, values24, values44);
+    results += row2.x + row2.y * fraction.y;
+    return 0.04 * results;
+}
+
+// 그림자 view 하나의 가시도다(1 = 빛 — base는 광원 데이터 안 그 그림자 view 데이터의 float4 위치).
+// 배치되지 않은 그림자 view(전이 배율 0)는 1이다. UE ShadowProjectionPixelShader 순서다(26.7절): 수신자
+// 깊이 clamp → PCF → sharpen → 과블러 보정 제곱(ApplyPCFOverBlurCorrection) → 해상도 fade. NoL은 Deferred
+// 수신자 bias에만 쓴다.
+float ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL) {
+    const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
+    if (!(parameters.w > 0.0)) {
+        return 1.0;
+    }
+
+    const float4x4 toClip = float4x4(DIRECT_LIGHTING_LIGHT_DATA[base], DIRECT_LIGHTING_LIGHT_DATA[base + 1u],
+                                     DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
+    const float4 clip = mul(float4(P, 1.0), toClip);
+    // 저장 깊이와 같은 선형 깊이다(directional은 근평면 pancaking과 같게 0 아래는 0).
+    const float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : (clip.w - parameters.y) * parameters.z;
+    if (!(clip.w > 0.0)) {
+        return 1.0;
+    }
+
+    const float receiver = min(linearDepth, ShadowMaxReceiverDepth);
+    float scale = parameters.w;
+#if DIRECT_LIGHTING_RECEIVER_BIAS
+    // UE Deferred: TransitionScale × lerp(ProjectionDepthBiasParameters.z, 1, NoL).
+    scale *= lerp(DIRECT_LIGHTING_LIGHT_DATA[base + 8u].z, 1.0, NoL);
+#endif
+
+    const float4 mapping = DIRECT_LIGHTING_LIGHT_DATA[base + 4u];
+    const float4 bounds = DIRECT_LIGHTING_LIGHT_DATA[base + 5u];
+    const float2 ndc = clip.xy / clip.w;
+    const float2 uv = clamp(float2(ndc.x * mapping.x + mapping.y, ndc.y * mapping.z + mapping.w), bounds.xy, bounds.zw);
+    float shadow = ShadowManual5x5Pcf(uv, receiver, scale, DIRECT_LIGHTING_LIGHT_DATA[base + 8u].xy);
+    shadow = saturate((shadow - 0.5) * light.shadowSharpen + 0.5);
+    shadow = shadow * shadow;
+    return lerp(1.0, shadow, light.shadowFade);
+}
+
+// 광원의 그림자 가시도다(26.7절). directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과 섞으며(두 단
+// 모두 sharpen·제곱·fade를 마친 값 — UE BlendFactor) 마지막 단은 FadePlane부터 1로 사라진다. point는
+// 주축으로 면을 고른다(면 순서 −X, +X, −Y, +Y, −Z, +Z).
+float ForwardLightShadow(ForwardLight light, float3 P, float viewDepth, float NoL) {
+    if (light.shadowCount == 0u) {
+        return 1.0;
+    }
+
+    float shadow = 1.0;
+    if (light.kind == ForwardLightKindDirectional) {
+        uint cascade = light.shadowCount;
+        for (uint index = 0u; index < light.shadowCount; ++index) {
+            const float4 split = DIRECT_LIGHTING_LIGHT_DATA[light.shadowFirst + index * ShadowViewFloat4Count + 7u];
+            if (cascade == light.shadowCount && viewDepth < split.y) {
+                cascade = index;
+            }
+        }
+
+        if (cascade == light.shadowCount) {
+            return 1.0;
+        }
+
+        const uint view = light.shadowFirst + cascade * ShadowViewFloat4Count;
+        const float4 split = DIRECT_LIGHTING_LIGHT_DATA[view + 7u];
+        shadow = ShadowViewVisibility(view, P, light, NoL);
+        const float blend = split.w > 0.0 ? saturate((viewDepth - split.z) / split.w) : 0.0;
+        if (blend > 0.0) {
+            const float next = cascade + 1u < light.shadowCount ? ShadowViewVisibility(view + ShadowViewFloat4Count, P, light, NoL)
+                                                                : 1.0;
+            shadow = lerp(shadow, next, blend);
+        }
+    } else if (light.kind == ForwardLightKindPoint) {
+        const float3 direction = P - light.position;
+        const float3 magnitude = abs(direction);
+        uint face;
+        if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
+            face = direction.x > 0.0 ? 1u : 0u;
+        } else if (magnitude.y >= magnitude.z) {
+            face = direction.y > 0.0 ? 3u : 2u;
+        } else {
+            face = direction.z > 0.0 ? 5u : 4u;
+        }
+
+        shadow = ShadowViewVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL);
+    } else {
+        shadow = ShadowViewVisibility(light.shadowFirst, P, light, NoL);
+    }
+
+    return shadow;
+}
+
+// 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × 그림자 × (확산·diffuseScale + 반사·
+// specularScale)).
+float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, float3 P, float3 N, float3 V,
+                                float viewDepth) {
     if ((light.channels & ForwardPrimitiveLightingChannels) == 0u) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -270,7 +441,8 @@ float3 ForwardLightContribution(ForwardLight light, ShadingParameters shading, f
     float3 diffuse;
     float3 specular;
     ForwardDefaultLitBxDF(shading, N, V, area, diffuse, specular);
-    return light.color * mask * (diffuse * light.diffuseScale + specular * light.specularScale);
+    const float shadow = ForwardLightShadow(light, P, viewDepth, saturate(dot(N, normalize(toLight))));
+    return light.color * (mask * shadow) * (diffuse * light.diffuseScale + specular * light.specularScale);
 }
 
 // 픽셀의 light grid 셀 번호다(UE ComputeLightGridCellIndex — 셀 좌표는 pixel size 나눗셈).
@@ -311,14 +483,15 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
     const float3 V = surface.cameraVector;
     const float3 P = surface.translatedWorldPosition;
     float3 lighting = float3(0.0, 0.0, 0.0);
+    // view 깊이(light grid 셀·CSM 단 선택)다.
+    const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
     const uint directionalCount = forwardLightCounts.x;
     for (uint index = 0u; index < directionalCount; ++index) {
-        lighting += ForwardLightContribution(LoadForwardLight(index), shading, P, N, V);
+        lighting += ForwardLightContribution(LoadForwardLight(index), shading, P, N, V, viewDepth);
     }
 
     const uint localCount = forwardLightCounts.y;
     if (localCount > 0u) {
-        const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
         const uint cell = ForwardLightGridCell(surface.svPosition, viewDepth);
         const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
         const uint start = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints];
@@ -326,13 +499,15 @@ float3 EvaluateDirectLighting(DirectLightingSurface surface) {
         if ((packed & ForwardLightGridOverflowBit) != 0u) {
             // 넘친 셀은 가시 local 전체다(8.1절 보수 대체).
             for (uint local = 0u; local < localCount; ++local) {
-                lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V);
+                lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
+                                                     viewDepth);
             }
         } else {
             const uint listBase = cellCount * ForwardLightGridHeaderUints + start;
             for (uint entry = 0u; entry < packed; ++entry) {
                 const uint local = DIRECT_LIGHTING_LIGHT_GRID[listBase + entry];
-                lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V);
+                lighting += ForwardLightContribution(LoadForwardLight(directionalCount + local), shading, P, N, V,
+                                                     viewDepth);
             }
         }
     }

@@ -71,5 +71,8 @@ extern const SoundNodeType ArrayConcatenateNode;
 extern const SoundNodeType ArraySubsetNode;
 extern const SoundNodeType ArrayRandomGetNode;
 extern const SoundNodeType ArrayShuffleNode;
+// f6a1 오실레이터·LFO(3.57.36절).
+extern const SoundNodeType OscillatorNode;
+extern const SoundNodeType LfoNode;
 
 } // namespace rocks::soundgraph::nodes

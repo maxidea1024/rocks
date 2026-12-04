@@ -844,12 +844,21 @@ internal static class Specifiers
                 Space();
                 if (cursor < text.Length && (char.IsAsciiDigit(text[cursor]) || text[cursor] == '-'))
                 {
-                    string literal = NumberToken(ref cursor);
+                    string literal = NumberToken(ref cursor, name);
                     value = new(null, CountValue(literal), null, literal);
                 }
                 else if (cursor < text.Length && text[cursor] == '"')
                 {
-                    value = new(Quoted(ref cursor), null);
+                    // 이어 쓴 문자열 리터럴("a" "b")은 C++처럼 하나로 잇는다(긴 편집 조건 식을 줄 폭 안에 나눠 쓴다).
+                    string quoted = Quoted(ref cursor);
+                    Space();
+                    while (cursor < text.Length && text[cursor] == '"')
+                    {
+                        quoted += Quoted(ref cursor);
+                        Space();
+                    }
+
+                    value = new(quoted, null);
                 }
                 else
                 {
@@ -928,7 +937,7 @@ internal static class Specifiers
         }
 
         // 숫자 토큰(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? — EditorMetadata 2.3절)을 읽는다. 뒤에 글자·밑줄·점이 붙으면 문법 오류다.
-        string NumberToken(ref int position)
+        string NumberToken(ref int position, string key)
         {
             int begin = position;
             while (position < text.Length && (char.IsAsciiDigit(text[position]) || text[position] is '-' or '+' or '.' or 'e' or 'E'))
@@ -939,7 +948,9 @@ internal static class Specifiers
             string token = text[begin..position];
             if (!EditorSpecifiers.IsNumberToken(token) || (position < text.Length && (char.IsAsciiLetter(text[position]) || text[position] == '_')))
             {
-                throw new MetadataException($"{symbol}: invalid number specifier value {token}");
+                // 편집 숫자 한정자(Min·Max …)의 잘못된 토큰은 RMC3406이다(EditorMetadata 2.3절).
+                throw new MetadataException($"{symbol}: invalid number specifier value {token}",
+                    EditorSpecifiers.NumberKeys.Contains(key) ? "RMC3406" : "RMC2000");
             }
 
             return token;

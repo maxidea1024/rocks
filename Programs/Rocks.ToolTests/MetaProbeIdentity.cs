@@ -79,12 +79,15 @@ internal static class MetaProbeIdentity
         "probe::Sub::hand", "probe::Owner::other"];
 
     // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다.
-    private static readonly string[] EditorMetaTypes = ["probe::Entry"];
+    private static readonly string[] EditorMetaTypes = ["probe::Entry", "probe::Pack"];
 
-    private static readonly string[] EditorMetaFunctions = ["probe::Value::Choices"];
+    private static readonly string[] EditorMetaFunctions =
+        ["probe::Value::Choices", "probe::Value::Ready", "probe::Value::Impure", "probe::Value::Global"];
 
     private static readonly string[] EditorMetaFields =
-        ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b"];
+        ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b", "probe::Pack::rank",
+         "probe::Pack::inner", "probe::Pack::on", "probe::Pack::gate", "probe::Value::on", "probe::Value::small", "probe::Value::ratio",
+         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate"];
 
     public static void Create(string path)
     {

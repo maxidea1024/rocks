@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <ShaderCore/ShaderParameterTypes.h>
 
 // CPU 그림자 설정이다(Docs/Design/Renderer 26.3–26.5절 RS3a — UE DirectionalLightComponent.cpp
 // GetSplitDistance·GetShadowSplitBounds·GetShadowSplitBoundsDepthRange, ShadowSetup.cpp
@@ -71,6 +72,13 @@ struct ShadowSettings {
     float spotDepthBias = 3.0f;
     float spotSlopeScaleDepthBias = 3.0f;
     float maxSlopeScaleDepthBias = 1.0f;
+    // Deferred 수신자 bias(UE r.Shadow.CSMReceiverBias·SpotLightReceiverBias — [0, 1], point는
+    // 그림자 view의 slope bias, 26.7절)다.
+    float csmReceiverBias = 0.9f;
+    float spotReceiverBias = 0.5f;
+    // 전이 배율(UE r.Shadow.TransitionScale·SpotLightTransitionScale — local 그림자 전이 크기
+    // 1/배율 × 2 × userBias, 26.7절)이다.
+    float transitionScale = 60.0f;
     // 그림자 local 광원 상한과 atlas 한 변 상한(26.2·26.4절).
     uint32 maxLocalLights = 64;
     uint32 atlasMaxSize = 8192;
@@ -200,6 +208,34 @@ ROCKS_RENDERER_API double ShadowLinearDepth(const ShadowViewSetup& setup,
 // cascade는 광원 쪽으로 무한히 늘린 각기둥, spot·point 면은 border까지 넓힌 frustum.
 ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
                                              double radius) noexcept;
+
+// 그림자 view 데이터의 view당 float4 수다(26.7절): 0–3 translated world → 타일 clip 행렬 행, 4
+// atlas uv 사상 (u 배율, u offset, v 배율, v offset — uv = clip.xy/w·배율 + offset), 5 표본 uv
+// clamp 사각형 (안쪽 영역 — u min, v min, u max, v max), 6 (directional 1·local 0, near, 1/(far −
+// near), 전이 배율 1/TransitionSize — 배치되지 않으면 0), 7 단 분할 (splitNear, splitFar,
+// fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다), 8 (atlas 한 변, 역수, Deferred 수신자
+// bias lerp 하한 z, 0).
+inline constexpr uint32 ShadowViewFloat4Count = 9;
+
+// Deferred 수신자 bias의 lerp 하한(UE GetShaderReceiverDepthBias — 1 − clamp(bias, 0,
+// 1), 26.7절)이다. directional은 csmReceiverBias, spot은 spotReceiverBias, point 면은 그 그림자
+// view의 slope bias다.
+ROCKS_RENDERER_API float ShadowReceiverDepthBias(const ShadowViewSetup& setup,
+                                                 const ShadowSettings& settings) noexcept;
+
+// UE ComputeTransitionSize의 역수(26.7절 — PCF 부드러운 전이 배율)다. CSM은 CSMDepthBias/(2·깊이
+// 범위) × world texel × userBias, local은 (1/transitionScale) × 2 × userBias이고 최소 1e-5다.
+ROCKS_RENDERER_API double ShadowTransitionScale(const ShadowViewSetup& setup,
+                                                const RenderLightDesc& light,
+                                                const ShadowSettings& settings) noexcept;
+
+// 그림자 view 하나의 GPU 데이터(ShadowViewFloat4Count개)를 view 카메라 기준으로 묶는다. atlasSize는
+// atlas 한 변이다(placed가 아니면 단 분할 칸만 채우고 나머지는 0 — 전이 배율 0은 가시도 1).
+ROCKS_RENDERER_API void PackShadowViewData(const ShadowViewSetup& setup,
+                                           const RenderLightDesc& light,
+                                           const ShadowSettings& settings,
+                                           const Vec3d& cameraLocation, uint32 atlasSize,
+                                           shader::ShaderFloat4* out) noexcept;
 
 // atlas 배치 결과다(26.4절).
 struct ShadowAtlasStats {

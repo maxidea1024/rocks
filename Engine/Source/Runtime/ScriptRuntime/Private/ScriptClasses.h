@@ -46,6 +46,17 @@ struct ScriptFieldRecord {
     RuntimeExternalFieldOps ops;
 };
 
+// 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2). 기록의 주소가 enum의 native 키다
+// (C++ 형식이 없다 — RegisterEnum이 고유 키를 요구한다).
+struct ScriptEnumRecord {
+    explicit ScriptEnumRecord(Allocator& allocator) noexcept : toolName(allocator) {
+    }
+
+    TypeId id{};
+    TypeRegistrationToken token{};
+    String toolName;
+};
+
 struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
         : name(allocator), toolName(allocator), fields(allocator), fieldOps(allocator),

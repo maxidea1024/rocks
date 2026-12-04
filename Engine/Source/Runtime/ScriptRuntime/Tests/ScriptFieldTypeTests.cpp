@@ -1079,7 +1079,8 @@ TEST(ScriptFieldTypes_EnumFields) {
     }
 
     {
-        // Sparks enum 필드는 런타임 enum 등록(f8e) 전이라 사유와 함께 거부한다.
+        // Sparks enum 필드(12절 EI2f8e2): 선언 모듈이 enum을 등록한다 — 열거자 값은 case ID의 low
+        // 63비트, VM case 번호 ↔ 열거자는 선언 순.
         ObjectRegistry registry(allocator, types, {0x5346, 5});
         const ObjectAccessContext access = registry.OwnerAccess();
         StringBuilder<EnumSchemaBytes> schema(allocator);
@@ -1087,14 +1088,22 @@ TEST(ScriptFieldTypes_EnumFields) {
         Compiled compiled(allocator);
         const sparks::BytecodeModule* module =
             compiled.Build(schema.View(),
-                           "enum Local {\n    A,\n    B\n}\n\nclass Locals : CallTarget {\n    var "
-                           "Pick: Local = Local.A;\n}\n",
+                           "enum Local {\n    A,\n    B\n}\n\nenum Spare {\n    X\n}\n\nclass "
+                           "Locals : CallTarget {\n    @save var Pick: Local = Local.A;\n    @save "
+                           "var Picks: Array<Local> = [Local.B];\n    @save var Seen: Set<Local> = "
+                           "[Local.A];\n    @save var Weights: Map<Local, int32> = [Local.B: "
+                           "3];\n\n    fn GPick(): Local {\n        return Pick;\n    }\n}\n",
                            "Locals.spark", R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Locals.Local", "id": "00000000000000000000000000000901", "aliases": [], "retired": false },
 { "kind": "enumCase", "name": "Game/Locals.Local.A", "id": "00000000000000000000000000000902", "aliases": [], "retired": false },
 { "kind": "enumCase", "name": "Game/Locals.Local.B", "id": "00000000000000000000000000000903", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Locals.Spare", "id": "00000000000000000000000000000906", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Locals.Spare.X", "id": "00000000000000000000000000000907", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Locals.Locals", "id": "00000000000000000000000000000904", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Locals.Locals.Pick", "id": "00000000000000000000000000000905", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Locals.Locals.Pick", "id": "00000000000000000000000000000905", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Locals.Locals.Picks", "id": "00000000000000000000000000000908", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Locals.Locals.Seen", "id": "00000000000000000000000000000909", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Locals.Locals.Weights", "id": "0000000000000000000000000000090a", "aliases": [], "retired": false }
 ] })json");
         if (module == nullptr) {
             FailWith("compile", compiled.FirstDiagnostic());
@@ -1105,12 +1114,100 @@ TEST(ScriptFieldTypes_EnumFields) {
         StringBuilder<256> reason(allocator);
         auto linked = runtime.AddModule(*module, reason);
         REQUIRE(linked);
+        if (auto registered = runtime.RegisterClasses(*linked.Value(), reason); !registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        // 쓰지 않는 enum(Spare)도 등록한다.
+        const TypeId local{0, 0x901};
+        CHECK(types.AcquireValueType(local, TypeKind::Enum));
+        CHECK(types.AcquireValueType(TypeId{0, 0x906}, TypeKind::Enum));
+        {
+            auto lease = types.Acquire(TypeId{0, 0x904});
+            REQUIRE(lease);
+            const FieldSchema* pick = FieldOf(lease.Value(), Guid{0, 0x905});
+            REQUIRE(pick);
+            CHECK(pick->value.kind == ValueKind::Enum && pick->value.type == local);
+            // Sparks enum 원소·키도 형식 지움 경로다(배열·Set·Map 키).
+            const FieldSchema* picks = FieldOf(lease.Value(), Guid{0, 0x908});
+            const FieldSchema* seen = FieldOf(lease.Value(), Guid{0, 0x909});
+            const FieldSchema* weights = FieldOf(lease.Value(), Guid{0, 0x90a});
+            REQUIRE(picks && seen && weights);
+            CHECK(picks->element.kind == ValueKind::Enum && picks->element.type == local);
+            CHECK(seen->value.kind == ValueKind::Set && seen->element.type == local);
+            CHECK(weights->key.kind == ValueKind::Enum && weights->key.type == local);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, TypeId{0, 0x904}, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            FieldValue value(allocator);
+            REQUIRE(ReadPath(registry, handle, {Guid{0, 0x905}}, value));
+            CHECK(value.kind == ValueKind::Enum && value.signedInteger == 0x902);
+            {
+                const PathStep element{Guid{0, 0x908}, 0, PathSelector::Index};
+                REQUIRE(PathRead(registry, access, handle,
+                                 PropertyPath{Span<const PathStep>(&element, 1)}, value));
+                CHECK(value.signedInteger == 0x903);
+            }
+            REQUIRE(
+                WritePath(registry, handle, {Guid{0, 0x905}}, EnumValue(allocator, local, 0x903)));
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            auto called = runtime.Session().Call(
+                instance, *linked.Value(), FunctionNamed(*module, "Locals.GPick"), {}, {}, {});
+            REQUIRE(called);
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 1);
+
+            // 그래프 왕복은 열거자 값(case ID)으로 이어진다.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            auto loaded = LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+            REQUIRE(loaded);
+            REQUIRE(ReadPath(registry, loaded.Value().Handle(), {Guid{0, 0x905}}, value));
+            CHECK(value.signedInteger == 0x903);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+        // 해제는 클래스 뒤 enum까지다.
+        CHECK(!types.AcquireValueType(local, TypeKind::Enum));
+    }
+
+    {
+        // case ID가 발급 대기인 Sparks enum은 등록하지 않고, 그 enum을 쓰는 필드는 사유와 함께
+        // 거부한다(12절 EI2f8e2).
+        ObjectRegistry registry(allocator, types, {0x5346, 6});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<EnumSchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, named, EnumSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(),
+                           "enum Local {\n    A,\n    B\n}\n\nclass Locals : CallTarget {\n    var "
+                           "Pick: Local = Local.A;\n}\n",
+                           "Locals.spark", R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Locals.Local", "id": "00000000000000000000000000000901", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Locals.Locals", "id": "00000000000000000000000000000904", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Locals.Locals.Pick", "id": "00000000000000000000000000000905", "aliases": [], "retired": false }
+] })json");
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
         auto registered = runtime.RegisterClasses(*linked.Value(), reason);
-        CHECK(!registered && registered.Error() == ErrorCode::Unsupported);
-        if (reason.View().Find("Sparks enum fields arrive in EI2f8e",
+        CHECK(!registered && registered.Error() == ErrorCode::NotFound);
+        if (reason.View().Find("the Sparks enum is not registered",
                                StringComparison::CaseSensitive) == StringView::NotFound) {
             FailWith("refusal", reason.View());
         }
+
+        CHECK(!types.AcquireValueType(TypeId{0, 0x901}, TypeKind::Enum));
         REQUIRE(registry.Shutdown(access));
     }
 
@@ -2253,19 +2350,18 @@ TEST(ScriptFieldTypes_SetRefusals) {
          "Set<Mood> = [];\n}\n",
          R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Moody.Mood", "id": "00000000000000000000000000000f05", "aliases": [], "retired": false },
-{ "kind": "enumCase", "name": "Game/Moody.Mood.Calm", "id": "00000000000000000000000000000f06", "aliases": [], "retired": false },
-{ "kind": "enumCase", "name": "Game/Moody.Mood.Wild", "id": "00000000000000000000000000000f07", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Moody.Moody", "id": "00000000000000000000000000000f08", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Moody.Moody.A", "id": "00000000000000000000000000000f09", "aliases": [], "retired": false }
 ] })json",
-         ErrorCode::Unsupported, "EI2f8e"},
+         ErrorCode::NotFound, "the Sparks enum is not registered"},
         {"Linked.spark", "class Linked : CallTarget {\n    var A: Set<CallTarget> = [];\n}\n",
          R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Linked.Linked", "id": "00000000000000000000000000000f0a", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Linked.Linked.A", "id": "00000000000000000000000000000f0b", "aliases": [], "retired": false }
 ] })json",
          ErrorCode::Unsupported, "EI3"},
-        // Map(12절 EI2f8d2b3): 객체 키는 EI3, 중첩 값은 엔진 형식이 없다, Sparks enum 값은 f8e.
+        // Map(12절 EI2f8d2b3): 객체 키는 EI3, 중첩 값은 엔진 형식이 없다, case ID 발급 대기 Sparks
+        // enum 값은 등록되지 않았다(f8e2).
         {"Keyed.spark", "class Keyed : CallTarget {\n    var A: Map<CallTarget, int> = [];\n}\n",
          R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Keyed.Keyed", "id": "00000000000000000000000000000f0c", "aliases": [], "retired": false },
@@ -2283,12 +2379,10 @@ TEST(ScriptFieldTypes_SetRefusals) {
          "Map<int, Feel> = [];\n}\n",
          R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Moods.Feel", "id": "00000000000000000000000000000f10", "aliases": [], "retired": false },
-{ "kind": "enumCase", "name": "Game/Moods.Feel.Calm", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
-{ "kind": "enumCase", "name": "Game/Moods.Feel.Wild", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Moods.Moods", "id": "00000000000000000000000000000f13", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Moods.Moods.A", "id": "00000000000000000000000000000f14", "aliases": [], "retired": false }
 ] })json",
-         ErrorCode::Unsupported, "EI2f8e"},
+         ErrorCode::NotFound, "the Sparks enum is not registered"},
     };
     for (usize index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
         const Case& entry = cases[index];

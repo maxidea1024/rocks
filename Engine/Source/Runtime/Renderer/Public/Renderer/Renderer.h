@@ -197,6 +197,11 @@ public:
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
     void SetMaterialContext(const RendererMaterialContext* context) noexcept;
 
+    // 그림자 설정이다(배치 상한은 장치 한도를 반영한 값 — 26.4절).
+    const ShadowSettings& ShadowConfig() const noexcept {
+        return shadowSettings_;
+    }
+
     // 마지막 ApplyFrame의 그림자 프레임이다(26장 — 다음 ApplyFrame 전까지 유효).
     const ShadowFrame& Shadows() const noexcept {
         return shadows_;
@@ -305,6 +310,8 @@ private:
     uint32 lastShadowDroppedLocal_ = 0;
     // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
     uint32 lastShadowSkipped_ = 0;
+    // 직전 프레임의 광원 데이터 상한으로 뺀 그림자 수다(바뀔 때 Warning 한 번).
+    uint32 lastShadowOverLimit_ = 0;
 };
 
 } // namespace rocks::render

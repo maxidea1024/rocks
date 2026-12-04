@@ -214,6 +214,9 @@ public abstract class TestsModule : ModuleRules
         // The SoundGraph compiler tests write node property and pin value records with the reflection codec (Docs/Design/AudioSystem
         // section 3.57.17 AU10f3).
         ["SoundGraphTools"] = ["ObjectSerialization"],
+        // The SoundGraph clip stream tests encode PCM16 platform data for resident compressed clips (Docs/Design/AudioSystem section 3.57.34
+        // AU10f5e2).
+        ["SoundGraph"] = ["AudioTools"],
         // The engine shader compile matrix (Docs/Design/EngineShaders section 7.6) compiles the engine shader types RenderBase registers; the shader
         // parameter struct tests compile the generated fixture structs (Docs/Design/ShaderSystem section 16.2 SSD58).
         // The renderer shader tests compile the mesh pass types with the shader compile manager test support (Docs/Design/Renderer section 21.11).

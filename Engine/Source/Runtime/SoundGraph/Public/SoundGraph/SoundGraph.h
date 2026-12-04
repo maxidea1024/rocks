@@ -95,10 +95,10 @@ private:
     ROCKS_NATIVE() BulkDataRef loadedBulk_;
     // byte가 바뀔 때마다 오르는 번호다(팩토리 캐시 판정).
     ROCKS_NATIVE() uint64 programRevision_ = 0;
-    // 마지막으로 만든 팩토리와 그 byte 번호·clip PCM이다.
+    // 마지막으로 만든 팩토리와 그 byte 번호·clip 표(원본·cue)다.
     ROCKS_NATIVE() mutable SharedPtr<soundgraph::SoundGraphGeneratorFactory> factory_;
     ROCKS_NATIVE() mutable uint64 factoryRevision_ = 0;
-    ROCKS_NATIVE() mutable Array<SharedPtr<const SoundPcm>> clipSnapshots_;
+    ROCKS_NATIVE() mutable Array<soundgraph::SoundGraphClip> clipSnapshots_;
 };
 
 } // namespace rocks
