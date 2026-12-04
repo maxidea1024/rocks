@@ -6,7 +6,8 @@
 
 // 머티리얼 사용 대상 유도다(Docs/Design/MaterialSystem 8.4절·12.8절 MS3g): 색인에서 머티리얼을
 // Hard로 참조하는 항목(MaterialInstance면 그 인스턴스의 참조자로 계속)의 `VertexInputType` 태그
-// 값을 모은다. 패키지를 열지 않는다(색인 태그만).
+// 값을 모은다. 색인 태그 Material.StaticVariant가 있는 인스턴스(static 변형 — 12.11절 MS7c)
+// 아래로는 내려가지 않는다(그 아래 사용 대상은 변형 자기 유도). 패키지를 열지 않는다(색인 태그만).
 //
 // 사용 예(처리기 — cookKey와 Record):
 //   Array<String> inputs(allocator);

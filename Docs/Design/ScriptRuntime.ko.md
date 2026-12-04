@@ -1,10 +1,13 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 40 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7 구현(EI2f8–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 43 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2 구현(EI2f8b–f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 43(2026-12-04): EI2f8a2 설계·구현(12절 — Optional 스크립트 필드, 리뷰 반영: 표지 검사, 엔진 Emplace·Reset 경로 확인, none → "" 통지, string? allocator, 거부 문구).
+- 개정 42(2026-12-04): EI2f8a 구현(12절 — 수학 미러·Soft 스크립트 필드).
+- 개정 41(2026-12-04): EI2f8 설계(12절 — f8a–f8e 나눔, f8a 수학 미러·Soft 스크립트 필드, 리뷰 반영: Optional 필드 f8a2, 같은 묶음 Soft 대상, 인라인 준비, Color 줄임 진단, verifier 구조 판정, NeedsInit 0 값 구간).
 - 개정 40(2026-12-04): EI2f7 계산 속성 구현(12절 — 형식 10, host 묶기·GETF·SETF, CallNative 인자·결과 공용화).
 - 개정 39(2026-12-04): EI2f7 계산 속성 설계(12절 — 형식 10 REFS getter·setter ID, 리뷰 반영: 계산 속성 명시, B31 모양·같은 클래스·ValueType 대조, setter OOM, 파괴 지연·가상 접근자·파생·Changed).
 - 개정 38(2026-12-04): EI2f6c를 소비자가 생길 때로 미룸(12절 — 스크립트 노출 엔진 함수에 컨테이너 매개변수·반환이 없다).
@@ -370,3 +373,47 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - 시험: ScriptComputedTests(읽기·쓰기·`Level += 1`·같은 값 setter 호출·setter 거부 경고·값 유지·수학 미러·struct·Optional·파괴 지연, 묶기 거부 — Pure 아님·setter 모양·매개변수 형식·서술자·함수가 아닌 ID·필드 id가 함께 있는 참조), SparksStableIdTests `ComputedPropertyRefs`(참조 ID와 verifier 거부).
   - 리뷰 반영: 거부 시험(static·Result getter, 매개변수 둘 setter, aggregate Optional getter, 다른 클래스의 setter — 파생 fixture `ComputedChild`), setter 실행 정지 분류(OutOfMemory → 실행 실패, WrongContext → 원인 로그 뒤 fault), `Binding::member`가 계산 속성에서는 getter FunctionId임을 주석으로(EI3 `Changed` 구독 때 구별).
   - 남은 시험: 컨테이너 반환 getter 거부(f6c와 함께), 읽기 전용 계산 속성의 SETF 계약 위반(컴파일러가 막아 바이트코드를 손으로 만들어야 한다 — VM assembler 시험 기반이 생길 때), Pure setter(MetaCompiler가 non-const Pure를 받는지 확인 뒤). 강한 참조 struct setter 거부는 방어 검사다 — 엔진이 그런 struct를 함수 매개변수·결과로 만들지 않는다(RMC2704).
+- **EI2f8 설계(스크립트 필드 형식 — 개정 41):**
+  - **나눔(엔진 쪽 기반이 다르다):** 객체 밖 필드 함수표(SR-D9)는 `MakeExternalFieldOps<T, Kind>()` — 상자 형식·경로 진입·codec이 모두 C++ 형식 T의 템플릿이다. 그래서 C++ 형식이 정해진 단일 값과 런타임 TypeId로만 아는 형식을 나눈다.
+
+    | 단계 | 내용 | 엔진 쪽 기반 |
+    |---|---|---|
+    | f8a 수학 미러·Soft | `vec2`·`vec3`·`vec4`·`quat`·`Rotator`·`Color`·`Transform`, `Soft<T>?` | 있음(고정 C++ 형식) |
+    | f8a2 Optional 단일 값 | `T?`(T = 수·`string`·수학 미러 — `Optional<int32>`·`Optional<String>`·`Optional<Vec3d>` 등) | 있음(고정 C++ 형식 — aggregate Optional도 enter 템플릿 그대로) |
+    | f8b 엔진 enum | 엔진 enum 필드(case 번호 ↔ enumerator 값), enum 내부 Optional | 형식 지움 enum 객체 밖 연산(상자 = 밑 정수 폭, codec·경로는 enum TypeId) — ExternalFieldStorage 개정 먼저 |
+    | f8c 엔진 struct | 엔진 struct 필드(`st` 버퍼 ↔ struct 상자), struct 내부 Optional | 형식 지움 struct 객체 밖 연산(`StructView`·`EncodeStructRecord`·`DecodeStructValue`, 형식 지움 경로 진입 — 지금 `enter`는 `PathEnterDetached<Target, T>` 템플릿이라 StructView 기반 진입(`PathTarget::Value(lease, view, storage, allocator)`와 같은 기반)을 Core에 새로 둔다, InstancedStruct codec과 같은 기반) — ExternalFieldStorage 개정 먼저 |
+    | f8d 컨테이너 | Array·Map·Set 필드 | 원소 형식 지움 컨테이너 연산 — f8b·f8c 뒤 설계 |
+    | f8e Sparks enum·struct | Sparks enum·struct 타입의 런타임 등록(SR-D12)과 그 필드 | f8b·f8c 연산 위에 런타임 enum·struct 등록 |
+
+    Name은 EI5(f2와 함께 — Name 사전·노출)다. 그때까지 등록은 지금처럼 원인 문구와 함께 Unsupported다(문구에 그 형식을 맡는 단계 이름을 싣는다 — 수학·Soft f8a, Optional f8a2, enum f8b, struct f8c, 컨테이너 f8d, Name EI5).
+  - **f8a 수학 미러 필드:** CLAS 필드 타입 표기 `vec2`·`vec3`·`vec4`·`quat`·`Rotator`·`Color`·`Transform`(Scalar 2·3·4·4·3·4·10 slot — f64 비트). 엔진 필드 형식은 double 판이다(Sparks 수학 값이 double — `Vec2d`·`Vec3d`·`Vec4d`·`Quatd`·`Rotator<double>`·`Transform`, `Color`만 `LinearColor`(float 판뿐)) — `ValueType{Struct, TypeId}`. 의도: `Vec*d`·`Quatd`·`Rotator<double>`·`LinearColor`는 Atomic(통째 override)이고, `Transform`은 비Atomic(UE FTransform과 같음 — prefab override·차이 저장이 멤버 단위)이다(`Transform3d`(Atomic)를 고르지 않는다). 상자는 그 C++ 형식, 성분 변환은 ScriptMath 표의 Codec(VM 순서 — EI2f4)을 쓴다(MathMirror에 상자 읽기·쓰기 함수 둘을 더한다).
+    - load(게시·staged·raw): 저장소 slot → 성분 → 상자. 저장소 값은 VM이 만든 유한 값이다.
+    - prepareStore: 상자 → 성분 → 유한성 검사(NaN·무한은 원인 로그 뒤 InvalidArgument — EI2f4 양방향 규칙, VM 실수는 유한) → 성분 slot 값을 prepared에 둔다. 4 slot 이하(32 byte — `vec2`·`vec3`·`vec4`·`quat`·`Rotator`·`Color`)는 prepared 고정 저장소 안(인라인)이고, `Transform`(10 slot — 80 byte)만 host 블록(런타임 allocator, 할당 실패는 OutOfMemory — XF-D13 "상한을 넘는 준비는 host가 자기 할당을 가리킨다")이다. commitStore: 저장소 slot들과 인라인 값·블록을 교환한다(할당·실패 없음). discardStore: 블록이면 반환하고 인라인이면 할 일이 없다(확정 뒤에도 정확히 한 번 — XF 확정·버림 계약).
+    - `Color`: 엔진 쓰기는 float 성분이라 늘 double로 넓혀진다(손실 없음 — 다만 엔진이 쓴 0.1f는 VM에서 0.100000001로 보이는 정밀도 비대칭이 있다). VM 쓰기 → 엔진 읽기는 float로 줄인다(`narrow`). VM의 Color 성분은 f64라 float 범위 밖 유한 값(1e39)을 스크립트가 만들 수 있고, 거부가 엔진 load(그래프 저장·경로 읽기·레코드 대조)에서 나면 저장 하나가 객체 전체 실패로 번진다. 그래서 (1) `FlushFieldWrites`가 바뀐 Color 필드의 범위를 보고 넘으면 필드 이름과 함께 원인 경고를 미리 남기고, (2) load 실패도 필드 이름을 담은 원인 로그를 남긴다. Color 성분을 SL에서 float 범위로 제한하는 규칙은 후속 검토(VM F32 규칙과 맞추는 방향)다.
+  - **f8a Soft 필드:** `Soft<T>?` Scalar 3 slot [있음, lo, hi](EI2f3). 엔진 필드 형식 `ValueType{SoftObjectReference, 대상}`, 상자 `SoftObjectRef<Object>`.
+    - 대상은 CLAS `targetId`다(리뷰 기준과 같은 이유 — 대상 0으로 등록하면 엔진 경로가 아무 에셋 타입을 넣는다). 형식 9의 `targetId`를 Soft 필드에도 싣는다: 컴파일러가 `Soft<T>?` 필드에 T의 TypeId(엔진 타입은 schema id, Sparks 클래스는 manifest TypeId)를 싣고, verifier는 `targetId`를 객체 필드(Ref 1 slot)와 Soft 필드(Scalar 3 slot이고 타입 표기가 정규형 `Soft<…>?` — SL 3.6, 앞뒤 모양으로 본다)에만 허용한다. 구조가 같아 형식 번호는 그대로다(SparksBytecode 형식 9 문장 갱신). `targetId` 0은 verifier가 거부하지 않는다(발급 대기 Sparks 대상이면 0 — 객체 필드와 같다) — 등록이 InvalidArgument로 거부한다. 대상 판정은 객체 필드와 같다: 자기 자신·이 runtime의 Sparks 클래스(같은 등록 묶음의 뒤 클래스 포함 — 등록 전이어도 받는다)는 받고, 엔진 타입은 등록돼 있어야 한다(아니면 NotFound).
+    - load: [0, 0, 0] → null, [1, lo, hi] → 에셋만(경로 없음). prepareStore: 하위 객체 경로가 있는 참조는 원인 로그 뒤 InvalidArgument(Sparks `Soft<T>`는 에셋 단위 — EI2f3과 같다, 조용히 버리지 않는다), null은 [0, 0, 0], 그 밖은 [1, lo, hi]. 세 slot은 prepared 고정 저장소에 둔다(블록 없음).
+    - 엔진 경로의 Soft 대상 타입 검사는 엔진 Soft 필드와 같다(로드 전이라 Core 규칙 그대로 — host가 더 보지 않는다).
+  - **그 밖:** FieldFlags·Notify·Transient·SaveGame·ReadOnly는 10절 그대로. 레코드 대조(EI2d3 탐침)·그래프 왕복·raw load(클래스 기본값 레코드)는 새 형식도 같은 경로를 탄다.
+  - **NeedsInit의 0 값 구간:** 캡처가 없는 클래스(NeedsInit)는 attach가 저장소를 0으로 채운다. 수학 필드면 `quat`(0, 0, 0, 0)·`Transform`(회전 0·scale 0)처럼 엔진이 보면 무효인 값이다. 이 값이 엔진에 보이는 구간은 attach와 `Initialize`(RunInit — EI3가 생성 직후 OnConstruct 앞에서 부른다) 사이뿐이다: 새 spawn의 생성 트랜잭션 안 decode·override는 그 값을 덮고(로드는 저장 값), 레코드 대조 탐침은 NeedsInit을 대조하지 않으며, raw load는 Unsupported다(ExternalDefaults). 그 구간에 엔진이 그 필드를 읽는 것(생성 hook 안의 C++ 읽기)은 f5e `string` 불변식과 같은 알려진 구간으로 둔다 — Initialize가 바로 이어 덮는다.
+  - **f8a 시험:** 수학 일곱·Soft 필드를 가진 Sparks 클래스 등록(엔진 필드 형식·대상), 캡처 초기값의 엔진 읽기(raw·게시), 엔진 경로 쓰기 → VM 읽기(통지), VM 쓰기 → Flush → 엔진 읽기, 수학 잎 경로(`Spot.x` — 상자 진입), 비유한 성분 거부(값 유지), `Color` 줄임과 범위 밖 쓰기의 Flush 경고·load 실패 문구, `Transform`(블록)과 4 slot(인라인) 준비, 경로 있는 Soft 거부, Soft 대상 0·미등록 엔진 타입 거부, 같은 묶음 Sparks 클래스 대상 Soft, 그래프 저장·로드 왕복, 수학 필드의 차이 저장(같은 값 생략, Transform 멤버 단위 차이), 레코드 대조 통과, verifier: Soft 아닌 Scalar 필드의 targetId 거부(SparksStableIdTests). f8a2 시험은 그 단계에서 정한다(단일 값·문자열·수학 내부 Optional — 없음·있음 왕복, 엔진 경로 Emplace·Reset).
+- **EI2f8a 구현(개정 42):**
+  - ScriptClasses.cpp: `MathFieldMirror`(타입 표기 → double 판 미러), `IsSoftFieldType`, `PreparedSlot`(count·`owned` — Buf 버퍼 또는 Transform 블록, 4 slot 인라인 `values`), `LoadMath`·`PrepareMath`·`MathOpsOf<T>`, Soft `Load`·`Prepare`(경로 거부), Commit·Discard의 다중 slot 교환·블록 반환, `WarnUnstorable`(FlushFieldWrites가 부른다). ScriptMath `MathMirror::fromBox`·`toBox`. `ScriptHost::AssetSlots`·`AssetOfSlots`를 public으로(객체 밖 연산이 같은 한 쌍을 쓴다).
+  - 구현 중 정한 것: struct 형식 객체 밖 필드는 함수표에 `valueNativeType`(상자 native 키)을 실어야 등록이 struct 대상의 native 형식을 대조한다(비우면 InvalidArgument) — 상속 필드를 다시 실을 때도 싣는다. 비 Optional `Soft<T>`(2 slot — null 없음) 필드는 EI5다(기본값이 필수이고 그 기본값이 EI5 `Asset` 리터럴 — 그때 Scalar 2 slot 대응: 엔진 null 쓰기는 원인 로그 뒤 InvalidArgument, load는 에셋만, 컴파일러 `targetId`·verifier `targeted`를 Scalar 2 slot·`Soft<…>` 표기까지 넓힌다). 등록 거부 문구에 싣는다. 리뷰 반영: Flush 미리 경고는 instance가 없으면 건너뛰고 로그 없는 판정(`SlotsFitEngine`)을 쓴다, `MathOpsFor`는 일곱 형식을 명시 비교하고 그 밖은 계약 위반 Fatal(조용히 Transform으로 보내지 않는다). 시험 로그 수집(ScriptRuntimeTestSupport)이 "ScriptRuntime" 범주도 받는다.
+  - 컴파일러 BcClasses.cpp: `Soft<T>?` 필드(Scalar 3 slot, 일반형 기호 `Soft`)의 `targetId` = T의 TypeId. verifier: `targetId`는 객체 필드와 `Soft<…>?` Scalar 3 slot 필드에만.
+  - 시험: ScriptFieldTypeTests(`MathAndSoftFields` — 일곱 수학·두 Soft 필드 등록 형식·대상, 같은 묶음 뒤 클래스 대상 Soft, 파생 Sparks 클래스의 상속 수학 필드, 캡처 잎 읽기, 인라인·블록 잎 쓰기, NaN 거부, VM 쓰기 → 엔진 읽기, Color 줄임과 범위 밖의 Flush 경고·load 실패 문구, Soft 왕복·경로 거부, 그래프 왕복, 차이 저장의 Atomic 통째·Transform 멤버 단위; `RefusesUnregisteredSoftTarget`), SparksStableIdTests(Soft 필드 `targetId` 싣기·왕복).
+  - 남은 시험: Soft 대상 0(발급 대기) 등록 거부, Transform 블록 준비의 할당 실패가 아무것도 남기지 않음(NFail allocator), 엔진 경로로 Color 넓힘 뒤 VM 읽기 정밀도, VM 진입 안에서 회수된 객체의 Flush 미리 경고 건너뜀.
+- **EI2f8a2 설계(Optional 스크립트 필드 — 개정 43):**
+  - 대상: CLAS 타입 표기 `T?`에서 T가 수(`bool`·정수·실수 — `int`·`float`는 64비트)·`string`·수학 미러(f8a 일곱)인 필드. 객체 `T?`(Ref)와 `Soft<T>?`는 이미 있다. enum 내부는 f8b, struct 내부는 f8c다.
+  - VM 배치(EI2f5e 필드와 같다): 수·수학 내부는 Scalar 1 + 내부 slot [있음, 값…](없음은 모든 slot 0 — 엄격), `string?`은 Buf 1(null = 없음).
+  - 엔진 필드: `value = {Optional}`, `element` = 내부 형식(수는 그 종류, `string`은 Utf8String, 수학은 `{Struct, double 판 TypeId}`), 상자 `Optional<T>`(`MakeExternalFieldOps<Optional<T>, ValueKind::Optional>` — 수학 내부는 aggregate라 상자 진입). 수학 내부의 함수표 `valueNativeType`은 내부 형식의 native 키다(생성 코드 `Optional<Inner>`와 같다).
+  - load: 표지 0 → `Reset`, 1 → `Emplace`(수는 slot 변환, 수학은 `toBox`·Color는 f8a처럼 줄임과 범위 밖 load 실패, 문자열은 엔진 Object allocator의 String). VM 저장소 값은 VM이 만든 값이다.
+  - prepareStore: 없음 → 모든 slot 0(문자열은 null), 있음 → [1, 값…](수학은 유한성 검사, 문자열은 새 VM 문자열과 instance 메모리 예산 검사 — 빈 문자열도 있음). slot 수가 4를 넘으면(`vec4?`·`quat?`·`Color?`·`Transform?`) f8a처럼 host 블록이다.
+  - Flush 미리 경고(`Color?`)는 있음일 때만 성분을 본다.
+  - 시험: 수·`float32?`·`string?`·`vec3?`·`Transform?`·`Color?` 필드 등록 형식(value·element), 캡처 초기값(없음·있음) 엔진 읽기, 엔진 경로 쓰기(있음·없음 — Emplace·Reset, 빈 문자열 있음) → VM 읽기, VM 쓰기 → 엔진 읽기, 수학 내부 잎 경로(있을 때), NaN 거부, 그래프 왕복(없음 유지 포함), 레코드 대조 통과.
+- **EI2f8a2 구현(개정 43):**
+  - ScriptClasses.cpp `LoadOptional`·`PrepareOptional`·`OptionalOpsOf<U, Math>`·`OptionalOpsFor`·`OptionalMathOpsFor`(내부 native 키를 함께 돌려준다), `ScriptFieldRecord::element`, `OpsFor`가 함수표의 `valueNativeType`을 정한다(수학 필드는 상자, Optional 수학 내부는 내부 형식의 키, 그 밖은 null), 등록의 `T?` 대응(Scalar 2 slot 수, Buf 1 `string?`, Scalar 1 + n 수학).
+  - 구현 중 정한 것: 경로 thunk(`MakeExternalFieldOps<Optional<U>, K>`)의 대상 종류 K는 Optional이 아니라 내부 종류다(`FieldAccessKind<Optional<U>>()` — 생성 코드와 같다). load는 host `OptionalFlag`와 같은 표지 규칙(0·1, 없음은 모든 slot 0 — 어기면 원인 로그 뒤 InvalidArgument). `string?`의 load가 Emplace하는 String은 엔진 Object allocator다(빈 Optional 상자에는 allocator가 없다 — PropertyPath의 "빈 자리 새 값"과 같다, String이 자기 allocator로 놓는다). 엔진의 Optional 수학 내부 `PathEmplaceOptional`·`PathResetOptional`·`PathIsOptionalSet`은 객체 밖 최상위 필드의 상자 경유로 동작한다(시험으로 확인 — Core 변경 없음). VM 없음 → `""` 쓰기는 바뀐 값으로 통지된다(시험으로 확인).
+  - 시험: ScriptFieldTypeTests `OptionalFields`(`int32?`·`int?`·`bool?`·`float32?`·`string?`·`vec3?`·`Transform?`·`Color?` 등록 형식, 캡처 있음·없음, present 쓰기·지우기, 빈 문자열 있음, VM none → `""` 통지, 엔진 Reset·Emplace·잎 쓰기, NaN 거부, `Transform?` 블록, `Color?` 미리 경고·load 실패·없음은 경고 없음, 표지 위반 load, 상속, 그래프 왕복, 바꾸지 않은 객체의 차이 없음).
+  - 리뷰 반영: 엔진 → VM 실수 쓰기(비 Optional `float`·`float32` 필드와 Optional 수 내부)에도 유한성 검사(원인 로그 뒤 InvalidArgument, 값 유지 — EI2d2b부터 있던 빈틈, EI2f4 양방향 규칙). 시험에 NaN 거부·값 유지와 `int?` 음수 왕복.
+  - 남은 시험: `Transform?` 블록 할당 실패(NFail allocator), `string?` 있음의 instance 메모리 예산 초과(CapacityExceeded·값 유지), 있음 Transform?의 차이 저장 단위.

@@ -1,0 +1,64 @@
+#pragma once
+
+#include <Core/Optional.h>
+#include <Core/Text/StringView.h>
+#include <UiCore/ThemeColors.h>
+
+namespace rocks::ui {
+
+// 격자 항목 종류다(Docs/Design/UiToolkit 35.2절). 고급 펼침 행은 격자가 범주마다 스스로 만든다
+// (advanced 항목이 있는 범주 — UE FDetailAdvancedDropdownNode).
+enum class PropertyGridItemKind : uint8 {
+    Category,
+    Group,
+    Property,
+    ArrayHeader,
+    ArrayElement
+};
+
+// 컨테이너 머리 문구 종류다("{n} Array element(s)" — Set·Map은 "Set"·"Map").
+enum class PropertyGridContainerKind : uint8 {
+    Array,
+    Set,
+    Map
+};
+
+// 격자 항목 하나의 서술이다(원본이 Describe로 채운다 — 35.2절). 문자열은 원본이 쥐고 다음
+// Refresh·UpdateItemStates까지 유효해야 한다(격자는 그 뒤에 쓰지 않는다 — 툴팁·메뉴 글자는
+// 복사한다).
+struct PropertyGridItem {
+    // 정체: key는 뷰 안에서 유일하다(0은 안 된다). persistId는 펼침 저장용 안정
+    // 이름("Category/Field").
+    uint64 key = 0;
+    StringView persistId{};
+    PropertyGridItemKind kind = PropertyGridItemKind::Property;
+    PropertyGridContainerKind containerKind = PropertyGridContainerKind::Array;
+    // 배열 머리의 원소 수·배열 원소의 번호다.
+    uint32 arrayCount = 0;
+    uint32 arrayIndex = 0;
+    // 고급 항목(범주의 "Advanced" 펼침 아래)인지다.
+    bool advanced = false;
+    // 범주 색 띠(왼쪽 2 px)다.
+    Optional<ThemeSlot> categoryColor{};
+    // 표시: 이름, 내부 이름(검색·"Copy Internal Name"), 툴팁, 검색용 값 글자·사용자 정의 행 검색
+    // 글자.
+    StringView displayName{};
+    StringView internalName{};
+    StringView toolTip{};
+    StringView valueText{};
+    StringView filterText{};
+    // 상태: 활성, 편집 조건 체크(있으면 이름 앞 체크 상자 — false면 이름·값 비활성), 기본과
+    // 다름(되돌리기 활성), 사용자 정의 되돌리기가 보임(Show Only Modified 판정), 여러 대상 값이
+    // 다름("Multiple Values"), 읽기 전용(Paste 비활성).
+    bool enabled = true;
+    Optional<bool> editConditionToggle{};
+    bool differsFromDefault = false;
+    bool customResetVisible = false;
+    bool undetermined = false;
+    bool readOnly = false;
+    // 값 칸 최소·최대 폭(UE ValueContent MinDesiredWidth·MaxDesiredWidth)이다.
+    Optional<float> valueMinWidth{};
+    Optional<float> valueMaxWidth{};
+};
+
+} // namespace rocks::ui

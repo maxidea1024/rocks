@@ -320,4 +320,71 @@ TEST(UiFramework_SplitterIndependentResizesOnlyItsOwnSlot) {
     bench.app.SetRoot({});
 }
 
+// 바깥 칸 값·공유 올림 손잡이다(35.2절 d3a1): 한 분할 막대를 끌면 onResized로 바깥 값이 바뀌고,
+// 같은 값을 읽는 다른 막대도 다음 배치에서 같은 위치가 된다. 올림 판정은 알림으로 나가고 강조는
+// 바깥 값을 따른다.
+TEST(UiFramework_SplitterSharesSlotValuesAndHoverThroughSources) {
+    SystemAllocator allocator;
+    float shared = 0.5f;
+    Optional<usize> sharedHover;
+    int hoverReports = 0;
+    const auto build = [&](SplitterBench& bench) noexcept -> bool {
+        auto made = SharedPtr<Splitter>::TryMake(allocator, allocator);
+        auto a = bench.Pane(allocator);
+        auto b = bench.Pane(allocator);
+        if (!made || !a || !b) {
+            return false;
+        }
+
+        bench.splitter = made.Value();
+        Splitter& split = *bench.splitter;
+        if (!split.AddSlot(a.Value(), {.onResized = Delegate<void(float)>::CreateLambda(
+                                           [](float) noexcept {})}) ||
+            !split.AddSlot(b.Value(), {.onResized = Delegate<void(float)>::CreateLambda(
+                                           [&shared](float value) noexcept { shared = value; })})) {
+            return false;
+        }
+
+        split.SetHoveredHandleSource(Delegate<Optional<usize>()>::CreateLambda(
+            [&sharedHover]() noexcept { return sharedHover; }));
+        split.SetOnHoveredHandleChanged(
+            Delegate<void(Optional<usize>)>::CreateLambda([&](Optional<usize> handle) noexcept {
+                sharedHover = handle;
+                ++hoverReports;
+            }));
+        return static_cast<bool>(split.SetSlotValueSource(
+                   1, Delegate<float()>::CreateLambda([&shared]() noexcept { return shared; }))) &&
+               static_cast<bool>(split.SetSlotValueSource(
+                   0, Delegate<float()>::CreateLambda(
+                          [&shared]() noexcept { return 1.0f - shared; })));
+    };
+
+    SplitterBench first(allocator);
+    SplitterBench second(allocator);
+    REQUIRE(build(first));
+    REQUIRE(build(second));
+    REQUIRE(first.Layout(200));
+    CHECK(SplitterNear(first.splitter->SlotValue(1), 0.5f));
+    const float before = first.splitter->SlotOffset(1);
+
+    // 첫 막대 손잡이를 40만큼 왼쪽으로 끈다 → 바깥 값이 커진다.
+    const float handle = before - 1.0f;
+    first.Pointer(PointerEventType::Move, handle);
+    CHECK(hoverReports == 1 && sharedHover && sharedHover.Value() == 0);
+    first.Pointer(PointerEventType::Down, handle);
+    first.Pointer(PointerEventType::Move, handle - 40);
+    first.Pointer(PointerEventType::Up, handle - 40);
+    CHECK(shared > 0.5f);
+    REQUIRE(first.Layout(200));
+    REQUIRE(second.Layout(200));
+    CHECK(SplitterNear(first.splitter->SlotOffset(1), second.splitter->SlotOffset(1)));
+    CHECK(second.splitter->SlotOffset(1) < before);
+
+    // 올림 강조는 바깥 값을 따르므로 둘째 막대도 같은 손잡이를 올린 것으로 그린다(판정 자체는 첫
+    // 막대).
+    CHECK(!second.splitter->HoveredHandle());
+    CHECK(SplitterNear(second.splitter->SlotValue(0) + second.splitter->SlotValue(1), 1.0f));
+    CHECK(second.splitter->SetSlotValueSource(5, {}).Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace rocks::ui

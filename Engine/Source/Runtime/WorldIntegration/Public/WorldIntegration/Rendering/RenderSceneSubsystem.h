@@ -142,6 +142,9 @@ private:
     bool defaultInFlight_ = false;
 };
 
+// 늦게 붙은 연결이 액터마다 다시 보는 컴포넌트 수 상한이다(넘으면 Warning).
+inline constexpr usize RenderSceneRescanComponents = 64;
+
 // 대기 프리미티브를 보고하는 프레임 수다(23.7절 — 한 번 Info).
 inline constexpr uint32 RenderSceneLongWaitFrames = 300;
 

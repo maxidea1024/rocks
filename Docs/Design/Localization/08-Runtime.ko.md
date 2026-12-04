@@ -1,0 +1,82 @@
+## 8. 실행 중 언어
+
+### 8.1 모듈
+
+| 모듈 | 층 | 내용 |
+|---|---|---|
+| `Localization` | Core Runtime(지금 있음) | `Text`·`TextLiteral`·`Loc`·`Invariant`, intern 표, 문구 allocator, catalog snapshot·store, 해석, 서식 문법 파서, CLDR 생성 표(`CultureRules`·태그 정규화·부모 사슬), `josa`, pseudo 변환 |
+| `TextCatalog` | Engine Runtime(새) | 언어 고르기, catalog 파일(이진·개발 중 JSON5) 읽기와 감시, `TextService`, 변경 알림, 언어별 에셋 판 경로 해석 연결 |
+| `LocalizationTools` | Developer(새) | text-sync·check·export·import·accept·status·fix-ids, C++ 소스 lexer, PO·XLIFF·CSV, 이진 catalog 쓰기. `RocksCommandlet`이 명령을 등록한다 |
+
+Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령줄은 TextCatalog가 다룬다. ICU에 의존하지 않는다(5.5절).
+
+### 8.2 언어 고르기와 사슬
+
+1. 명령줄 `-culture=<태그>`([명령줄 파서](../AppInfoCommandLine/README.ko.md)로 선언)
+2. 사용자 설정 `Internationalization.culture`([설정 시스템](../ConfigSystem.ko.md)의 사용자 층 → 프로젝트 층 → 엔진 층)
+3. OS의 UI 언어 목록(새 PlatformBase API `platform::GetPreferredUiLanguages`)
+4. 원문 언어 `en`
+
+- 순서는 UE와 같다(TLMC 225–300행).
+- **명령줄 값은 명시 요청이다.** 그 언어의 catalog가 없거나 태그가 잘못되면 Error를 남기고 시작이 실패한다(개발·QA가 쓰는 자리라 조용히 다른 언어로 뜨면 안 된다 — LR10).
+- 설정·OS 값은 플레이어 환경이다. catalog가 없는 언어면 Warning을 남기고 다음 순서로 간다(업데이트로 언어가 빠진 경우에도 게임이 뜨게).
+- **표기 정규화**: 입력(`ko_KR`, `zh-hans-cn`, OS 값)은 BCP 47 표기로 바꾸고 대소문자를 맞춘다(`ko-KR`, `zh-Hans-CN`). 폴더 이름(7.1절)은 프로젝트가 `Localization.cultures`에 적은 태그를 같은 방식으로 정규화한 것이다(`ko`, `ko-KR`, `pt-BR`, `zh-Hant`).
+- **비교는 확장형으로**: 요청 태그와 폴더 태그를 각각 CLDR likely subtags로 확장해(`ko-KR` → `ko-Kore-KR`, `ko` → `ko-Kore-KR`, `zh-TW` → `zh-Hant-TW`, `zh` → `zh-Hans-CN`) 비교한다. 확장형은 비교에만 쓰고 폴더 이름·표시에는 쓰지 않는다.
+- **부모 사슬**: 요청의 확장형에서 시작해 CLDR parentLocales를 따르고, 없으면 지역을 뗀다. 예: `zh-TW` → `zh-Hant-TW` → `zh-Hant` → 원문(`zh-Hans`로 가지 않는다), `pt-AO` → `pt-PT` → `pt` → 원문, `ko-KR` → `ko-Kore-KR` → `ko-Kore` → 원문. 사슬의 각 단계에 확장형이 맞는 폴더를 고르고, 한 단계에 여럿 맞으면(`ko`·`ko-KR`) 원래 태그가 더 구체적인 쪽을 먼저 둔다.
+- **출처 병합과 사슬은 다르다**: 한 언어 안에서는 엔진·프로젝트·플러그인의 catalog를 하나로 합친다(출처 병합 — 같은 TextId가 다른 원문으로 두 출처에서 오면 4.3절 오류). 언어 사슬의 단계들(`ko-KR`·`ko`)은 합치지 않는다. 문구마다 사슬 앞에서부터 보며 **revision이 맞는 첫 번역**을 쓴다. 그래서 `ko-KR`의 낡은 번역이 `ko`의 맞는 번역을 가리지 않는다. 사슬 끝까지 맞는 번역이 없으면 원문이고 진단(missing 또는 stale)을 센다.
+- 언어(번역)와 지역 서식(숫자 표기)은 처음에는 같은 태그를 쓴다. 따로 고르는 일(UE `SetCurrentLocale` — I18N 80행)은 후속이다(11.3절).
+
+### 8.3 TextService
+
+```cpp
+// TextCatalog 모듈
+class TextService {
+public:
+    // 언어를 바꾼다. 사슬의 catalog를 읽어 게시하고 알린다.
+    // 오류: 태그가 잘못됨 InvalidArgument, 그 언어의 catalog가 없음 NotFound, CLDR 표에 없는
+    // 언어 Unsupported, catalog 손상 CorruptData, 출처가 다른 같은 TextId(4.3절) AlreadyExists.
+    // 실패하면 지금 언어가 그대로다.
+    Result<void> SetCulture(StringView culture) noexcept;
+    StringView Culture() const noexcept;
+    // 해석에 쓸 현재 상태다. 여러 스레드에서 불러도 된다(지금 CatalogStore의 Acquire와 같다).
+    TextContextSnapshot Acquire() const noexcept;
+    // 언어가 바뀌었거나 같은 언어의 catalog를 다시 게시했을 때(개발 빌드의 파일 감시 — 7.8절)
+    // 게임 스레드에서 불린다. 인자는 새 revision이다.
+    MulticastDelegate<void(uint64 revision)>& OnTextRevisionChanged() noexcept;
+};
+```
+
+- **revision 하나**: 게시할 때마다 **프로세스 전역** 원자 계수에서 새 값을 받는다(언어 전환과 같은 언어 재게시 모두, TextService가 여럿이어도 겹치지 않음). 그래서 레이블이 다른 TextService를 쓰는 창으로 옮겨 가도 값이 우연히 같아 다시 풀지 않는 일이 없다. UI는 이 값만 기준으로 다시 풀지 정한다(9.2절).
+- `SetCulture`와 재게시는 게임 스레드에서 한다. 게시는 `CatalogStore::Publish`다. 해석 중인 다른 스레드는 이전 snapshot을 끝까지 쓴다.
+- **부트**: TextService는 엔진 부트의 이른 단계에서 만든다. 시작 화면(SplashScreen)보다 먼저다. 처음 언어의 catalog는 이때 동기로 연다. 이진 catalog는 정렬 배열과 묶음 그대로의 형식이라 파일을 매핑해 쓰므로 크기와 무관하게 여는 비용이 작다(개발 중 JSON5는 읽어서 만든다). 시작 화면·진행 표시는 이 TextService로 문구를 푼다(9.1절). TextService를 만들 수 없는 오류는 시작 실패다.
+- **UI는 TextService를 직접 알지 않는다.** Localization에 문맥 공급 interface `TextContextProvider`(`Acquire() -> TextContextSnapshot`, revision 알림 등록)를 두고, TextService가 이것을 구현한다. `ui::Application`과 창은 이 interface만 받는다. 그래서 UiFramework와 그 시험은 Engine 모듈(TextCatalog)에 의존하지 않는다. Localization은 시험·도구용 원문 언어 공급자 `SourceTextContextProvider`도 준다.
+- **공급자가 없는 호스트는 없다.** `ui::Application`이 공급자 없이 텍스트를 풀려고 하면 계약 위반(Fatal)이다 — "조용히 원문"이 되지 않는다(LR10).
+- **언어별 에셋 판**(6.5절): 언어가 바뀌면 TextService가 에셋 쪽 경로 해석기에 새 사슬을 넘긴다. 이미 로드한 에셋은 다시 로드하지 않는다.
+- **글꼴**: UI가 revision 변경 때 `CompositeFont::SetCulture`를 부른다(9.3절).
+
+### 8.4 에디터 언어와 게임 미리보기 언어
+
+- 에디터는 TextService를 둘 가진다: 에디터 UI용과 게임(Tryout·뷰포트 안 게임 UI)용. 영어 에디터에서 한국어 게임을 확인할 수 있어야 하기 때문이다(UE `EnableGameLocalizationPreview` — TLM 292–298행).
+- 게임용 서비스의 언어는 에디터 설정 `Internationalization.previewCulture`(기본: 원문)다. Tryout을 시작할 때 이 값을 쓴다.
+- 어느 서비스로 풀지는 **창 단위**로 정한다(9.3절): 각 창(`UiWindow`)이 자기 TextService를 가리키고, 기본은 Application의 것(에디터 UI용)이다. Tryout 창과 게임 뷰포트의 게임 UI 하위 트리는 게임용을 가리킨다. 같은 창 안에 두 언어가 섞여야 하는 경우(에디터 창 안의 게임 뷰포트)는 하위 트리 단위로 덮어쓴다.
+- 미리보기 언어가 원문 언어가 아니어도 인스펙터의 Text 편집은 원문이다(6.4절 원문 편집 잠금).
+- 출시 게임은 게임용 하나만 있다.
+
+### 8.5 pseudo 언어
+
+- 언어 이름 `pseudo`(UE LEET 자리, 표준 pseudo 태그 `en-XA`도 같은 뜻으로 받는다). 출시 빌드에는 없다(`ROCKS_BUILD_SHIPPING`이면 `Unsupported`).
+- catalog 없이 해석 때 바꾼다: Localized·코드 문구의 원문에서 영문자를 모양이 비슷한 악센트 글자로 바꾸고(C→Ç, e→é, a→à, o→ö, u→ü, n→ñ, i→ï, y→ý), 앞뒤에 `[`·`]`를 붙이고, 원문 길이의 30%(`PseudoExpansionPercent`)만큼 `~`를 채운다.
+- 바꾸지 않는 것: 서식 인자 자리와 문법 문자, 리치 텍스트 태그와 Markdown 문법 문자(UiToolkit 27장 — 태그가 깨지지 않게), Invariant 문구와 `FromValue` 값.
+- 확인하는 것: 대괄호 없이 보이는 글자는 번역 경로를 거치지 않은 문자열이다. 잘린 대괄호는 레이아웃 넘침이다(LR11).
+- 서식 규칙은 원문 언어 규칙을 쓴다.
+
+### 8.6 서버
+
+- 서버도 CLDR 표가 있으므로 서식은 돈다. 하지만 서버는 화면이 없어 언어를 고르지 않는다(원문 언어 TextService 하나).
+- **서버가 클라이언트에 보내는 조합 문구**: 지금 영속 형태(4.9절)는 Format·Integer 이력이 없어(Unsupported) "Player {Name} joined" 같은 조합 문구를 이력째 보낼 수 없다. 네트워크 단계에서 Format 이력의 전송 형태를 설계한다. 그때까지의 방법: 서버는 패턴을 CodeLiteral 영속 형태(키 — 4.9절)로, 인자를 따로(Text는 영속 형태, 숫자는 숫자로) 보낸다. 클라이언트는 패턴을 읽어 코드 문구 등록부로 Text를 만들고 `Text::Format`(패턴이 Text인 overload)으로 조합한다. 이 요구는 네트워크 단계([전체 계획](../EngineImplementationPlan.ko.md)의 전용 서버 항목)로 넘긴다(13장).
+- 서버 로그는 영어 문자열이므로 영향이 없다.
+
+### 8.7 진단
+
+- 번역이 없거나 낡은 문구는 (언어, TextId)마다 한 번 Warning을 남긴다. 코드 문구면 키도 적는다. 원문 언어에서는 남기지 않는다.
+- `TextService`는 언어별 누계(missing·stale)를 Trace 카운터로 낸다.

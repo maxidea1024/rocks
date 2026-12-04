@@ -289,10 +289,17 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                          ? BytecodeFieldSubobject
                          : 0u);
                 // 형식 9(ScriptRuntime 10절): 객체 필드의 대상 TypeId(엔진 타입은 schema id, Sparks
-                // 클래스는 manifest TypeId).
-                if (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) {
+                // 클래스는 manifest TypeId). `Soft<T>?` 필드(Scalar 3 slot)는 T의 TypeId(12절
+                // EI2f8a).
+                const uint32 nonOptional = checker_.NonOptional(checker_.FieldType(memberSymbol));
+                const uint32 generic = checker_.SymbolOf(nonOptional);
+                const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+                                  field.slots == 3 && generic != NoSymbol &&
+                                  c_.symbols_[generic].name == "Soft";
+                if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
+                    soft) {
                     const uint32 target =
-                        checker_.SymbolOf(checker_.NonOptional(checker_.FieldType(memberSymbol)));
+                        checker_.SymbolOf(soft ? checker_.Argument(nonOptional, 0) : nonOptional);
                     if (target != NoSymbol && c_.symbols_[target].kind == SymbolKind::EngineType) {
                         BytecodeStableId owner;
                         EngineIds(target, field.targetId, owner);

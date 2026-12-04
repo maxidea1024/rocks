@@ -130,6 +130,9 @@ ROCKS_STRUCT() struct GraphBoundaryPin {
   - 거부: 접기는 건너는 간선이 고아 핀·구조(Structural) 핀·핀 모르는 노드에 닿으면 `Unsupported`, 펼치기는 `Graph.Collapsed`·경계 노드에 고아 핀이 있으면 `Unsupported`다(그 간선·값을 이을 곳이 없다 — 조용히 버리지 않는다). 펼칠 때 `Graph.Input`에서 `Graph.Output`으로 바로 가는 간선은 바깥 시작 × 그 출력의 바깥 끝으로 잇는다. 옮길 곳 없는 입력 기본값은 `GraphFoldReport::droppedDefaults`로 센다.
   - 한계: 순번 있는 출력 핀을 건너는 간선은 다시 이을 때 끝에 붙는다(왕복 시험에서 뺀다). 하위 그래프 배치 좌표는 부모 좌표로 옮기지 않는다(화면 단계 NG7에서 정한다). 접기 대상에 경계 노드가 있으면 거부한다.
   - 머티리얼 MS1 컴파일이 Collapsed 그래프를 받는지는 MS1 착수 때 정한다(받지 않으면 도메인 검증 오류 — 공통 펼침 도우미는 그때).
+- **컴파일 공용 도우미(개정 11).** 도메인 컴파일러(머티리얼 번역·SoundGraph)가 함께 쓰는 문서 읽기 도우미다. 머티리얼 모듈이 먼저 만든 것을 두 번째 도메인(AudioSystem 3.57 AU10f3)이 생겨 NodeGraph로 옮겼다(동작 그대로).
+  - `GraphFlatten.h` `FlattenCollapsedGraphs(document, main, names, out, owners, problem)`: 주 그래프의 `Graph.Collapsed`를 하위 그래프 내용으로 바꾼 평탄한 사본(중첩 포함)과 옮긴 노드의 원래 그래프(`FlattenedNodeOwner` — 진단 위치)를 만든다. 경계 핀의 연결 없는 기본값은 받는 쪽 입력 기본값이 된다. 비활성 접힌 노드·경계 입력 하나에 간선 여럿·중첩이 그래프 수를 넘음은 `FlattenProblem`으로 돌려주고(컴파일러가 진단한다), 하위 그래프 없는 접힌 노드는 그대로 둔다. 문서는 바꾸지 않는다.
+  - `NodePropertyReader.h`·`NodePropertyList.h`: 노드 속성·입력 기본값 Record를 객체 Registry 없이 필드 이름으로 읽는다(동적 핀 함수·컴파일러 — 소유 스레드 제약 없음). 처음 정한 곳은 MaterialSystem 19.13.3절이다.
 - **기존 데이터.** 노드 없는 Collapsed 그래프를 쓰는 시험 표본·텍스트 문서는 NG3c에서 GI15·GI16에 맞게 고친다. 텍스트 codec(9.4절)과 의미 바이트(8.4절)는 `Graph`의 새 필드를 쓴다.
 - **붙여넣기.** 하위 그래프 복제는 조각 형식에 그래프 목록이 필요하므로 NG7(접기 화면)과 함께 한다. NG3c에서는 세 종류 모두 복제 불가라서 복사 대상에서 빠지고, 붙여넣기에서도 진단과 함께 빠진다(`CannotDuplicate`). 그래서 GI15·GI16이 붙여넣기로 깨지지 않는다.
 - 의미 바이트: 하위 그래프를 펼치지 않고 그대로 넣는다. 펼친 뜻은 도메인 컴파일이 정한다(공통 펼침 도우미는 도메인 요구 때).

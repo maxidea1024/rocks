@@ -280,6 +280,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 - 편입한 객체가 nodes에 있으면 `InvalidArgument`(World 색인이 낡는다). 새 값이 빈 Guid이거나 대응표 안에서 겹치면 `InvalidArgument`.
 - **쓰기 수단**: `entityGuid`·`SoftEntityId` 필드는 ReadOnly일 수 있고 setter가 없다. ReadOnly는 편집 경로 표지라 이 함수는 편집 경로가 아닌 리플렉션 값 쓰기로 쓴다. 그 쓰기가 ReadOnly를 막으면 LP7w가 "편입하지 않은 객체 전용" 값 쓰기를 ObjectRuntime에 더한다(편입 객체·편집 경로에서는 거부).
+- **LP7w 구현**(2026-12-04 — rocks-73, rocks-e8 요청): 새 헤더 `World/EntityRemap.h`(World.h와 겹치지 않게)·`World/Private/WorldEntityRemap.cpp`. callback은 Core에 `FunctionRef`가 없어 함수 포인터 + `user`다(뜻은 위와 같다). Actor `entityGuid`는 setter가 없어 friend 문(`detail::EntityRemapAccess` — Actor.h)으로 쓰고, 편입 판정은 Actor의 World 포인터다. `SoftEntityId` 값은 타입 스키마를 따라 리플렉션 경로(PropertyPath — struct 멤버·배열·StaticArray·Map 값·Optional·InstancedStruct)로 찾아 `entity` 멤버를 `PathRead`·`PathWrite`로 고친다. ReadOnly인 `SoftEntityId` 필드는 경로 쓰기가 `Unsupported`로 거부한다 — 필요해지면 "편입하지 않은 객체 전용" 값 쓰기를 ObjectRuntime에 더한다(위 쓰기 수단). 프리팹 배치 형식(PF5) 전이라 배치 대응표는 비어 있고 `deriveExpanded`만 부른다.
 - LP7 hook은 `issue = DeriveGuid(DuplicatedEntityDomain, newAsset, 옛 값)`으로 부른다. 4.2절 2·3단계의 Guid 바꾸기와 참조 고치기가 이 함수다. LP7w(LP7 앞)에서 만든다.
 
 ## 6.11 나머지 항목

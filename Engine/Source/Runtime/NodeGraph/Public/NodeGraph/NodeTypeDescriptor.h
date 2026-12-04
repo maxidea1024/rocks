@@ -147,6 +147,20 @@ public:
     // key인 핀이다(Name 비교 규칙). 없으면 nullptr이다. 포인터는 다음 Add·Clear까지 유효하다.
     const PinDescriptor* Find(Name key) const noexcept;
 
+    // key인 핀(정적 핀 포함)의 표시 이름을 바꾼다(Docs/Design/NodeGraph 6.2절). 동적 핀 함수가
+    // 속성·연결에 따라 UE처럼 표시 이름을 바꿀 때 쓴다 — 키·방향·타입·순서는 그대로다.
+    // displayName은 핀 목록보다 오래 사는 data(서술 모듈 data 또는 노드 속성 바이트)를 가리켜야
+    // 한다.
+    //
+    // 사용 예(동적 핀 함수):
+    //   if (auto renamed = out.SetDisplayName(positionKey, "Translated World Position"); !renamed)
+    //   {
+    //       return renamed;
+    //   }
+    //
+    // 오류: key인 핀이 없으면 NotFound(목록은 그대로).
+    Result<void> SetDisplayName(Name key, StringView displayName) noexcept;
+
     Span<const PinDescriptor> View() const noexcept {
         return pins_.View();
     }

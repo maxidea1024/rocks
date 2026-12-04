@@ -31,7 +31,7 @@
   - **타입 등록소**: 처리기는 할당자만 받고, 등록(`RegisterLevelCookProcessor`)이 처리기 표의 `TypeRegistry`를 건다(제품 commandlet 묶음이 등록 전에는 등록소를 모른다).
   - **제품 등록**: 제품 commandlet(`ProductAssetSetup`)이 `LevelAsset` hook과 쿠킹 처리기를 등록한다.
   - LP4e(2026-12-04): sidecar 본문 Zstd(02 2.6절 본문 codec — 측정으로 확정).
-  - 남은 몫: EditorOnly 클래스 객체 Strip·쿠킹 저장 검증(LP2w·LP3w 뒤 해석과 인코딩 사이).
+  - LP4f(2026-12-04 — LP2w 뒤): 해석과 인코딩 사이에 `StripEditorOnlyLevelObjects`(EditorOnly 클래스 Actor·Component를 소유 배열에서 순서를 지키며 뺀다 — 실패는 쿠킹 오류). 남은 몫: 쿠킹 저장 검증(LP3w 나머지가 Strip 안에 더한다 — 쿠커 코드는 바뀌지 않는다).
 
 ## 4.2 복제 — Entity Guid 결정적 다시 매기기
 
@@ -65,6 +65,6 @@ WorldEditing 2.5절이 이 문서에 넘긴 결정이다(LP-D9). `SoftEntityId` 
 - **표**: `LevelAsset.entityLevels`는 본문에서 다른 Level을 가리키는 `SoftEntityId` 값마다 (entity, 대상 레벨) 한 행이다(entity 정렬, 같은 entity는 하나). 안의 `SoftObjectRef<LevelAsset>`이라 writer Soft 수집이 Soft 의존으로 쓰고(로드 대조와 맞다), 쿠킹은 `cookSoftReferences` 규칙으로 따라가며(UE 액터 Soft 경로가 맵 패키지를 따라가는 것과 같은 효과), 레벨을 함께 읽지는 않는다.
 - **채우기**(저장 5단계): `EncodeLevelBody`가 다른 Level 값의 entity 목록(`crossLevelEntities`)을 낸다. 저장이 entity마다 World에서 대상 Actor를 찾아(Entity ID 색인) 그 Level의 레벨 패키지 AssetId(편입이 남긴 값 — 6장)를 담는다. 대상이 상주하지 않으면 이전 `entityLevels`의 같은 entity 행을 이어 쓴다. 둘 다 없으면 행을 두지 않고 경고(대상 레벨을 모름 — 값 수)를 낸다.
 - **정체성이 아니다**: `World::Resolve`는 보지 않는다. 대상 Actor를 다른 레벨로 옮겨 표가 낡아도 풀기는 맞다 — 낡은 행은 쿠킹 폐포·편집기 "대상 레벨 열기"에만 영향이고, 대상이 상주한 채 다시 저장하면 고쳐진다. 저장은 World를 바꾸지 않는다.
-- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정).
+- **검증**: 행의 레벨 대표 타입이 `LevelAsset`이 아니면 저장 `TypeMismatch`다(색인 판정). LP6 구현(2026-12-04): `SaveLevel`이 행마다 색인 항목 타입을 보고(아직 색인에 없는 새 레벨은 건너뛴다 — 그 레벨을 저장한 뒤의 저장에서 본다) 틀리면 오류 로그와 `TypeMismatch`(related = 그 대상)다.
 - **범위**: 데이터 에셋(에셋 Registry 객체)의 `SoftEntityId` 필드는 이 표가 없다 — 그 에셋 저장은 World를 모른다. 데이터 에셋에서 다른 레벨 Actor를 가리키는 쓰임이 생기면(게임 데이터 단계) 같은 꼴의 표를 그 에셋 저장 hook이 채운다.
 - 버린 대안: `SoftEntityId`에 힌트 칸(`level`) — bulk 본문 안이라 writer Soft 수집이 보지 못하고(`PackageWriter.cpp:1576`은 `LevelAsset` 필드만 본다), `EntityRef`와의 `Assign`·`ToRef`에서 사라져 WE-D10과 어긋난다.

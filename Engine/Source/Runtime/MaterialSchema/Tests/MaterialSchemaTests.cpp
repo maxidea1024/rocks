@@ -9,7 +9,7 @@
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <Meta/TypeSchema.h>
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
@@ -89,7 +89,8 @@ TypeSchema MakeParamSchema() noexcept {
 constexpr StringView ParamNonSemantic[] = {"defaultValue"};
 
 // 시험 파라미터 노드의 값 hook이다(파라미터 노드는 hook이 있어야 등록된다 — 12.8절 MS3d1).
-Result<bool> TestParamValue(NodePropertyReader&, MaterialParameterMetadata& out) noexcept {
+Result<bool> TestParamValue(nodegraph::NodePropertyReader&,
+                            MaterialParameterMetadata& out) noexcept {
     out = MaterialParameterMetadata{};
     return Result<bool>::Success(true);
 }
@@ -326,8 +327,8 @@ TEST(MaterialSchema_ParameterValueHooks) {
 
             ++hooks;
             REQUIRE(definition.propertiesSchema != nullptr);
-            auto reader = NodePropertyReader::Open(allocator, Span<const uint8>(),
-                                                   definition.propertiesSchema());
+            auto reader = nodegraph::NodePropertyReader::Open(allocator, Span<const uint8>(),
+                                                              definition.propertiesSchema());
             REQUIRE(reader);
             MaterialParameterMetadata metadata;
             auto read = definition.parameterValue(reader.Value(), metadata);
@@ -997,9 +998,9 @@ TEST(MaterialSchema_NodePropertyReaderReadsFields) {
     SystemAllocator allocator;
     const Array<uint8> full = ReaderRecord(allocator, ReaderStructId, true);
     REQUIRE(!full.IsEmpty());
-    auto reader = NodePropertyReader::Open(allocator, full.View(), ReaderSchema());
+    auto reader = nodegraph::NodePropertyReader::Open(allocator, full.View(), ReaderSchema());
     REQUIRE(reader);
-    NodePropertyReader& value = reader.Value();
+    nodegraph::NodePropertyReader& value = reader.Value();
     auto count = value.ReadInteger("count", 0);
     REQUIRE(count);
     CHECK(count.Value() == -7);
@@ -1021,14 +1022,16 @@ TEST(MaterialSchema_NodePropertyReaderReadsFields) {
     // 기록되지 않은 필드는 기본값이다.
     const Array<uint8> partial = ReaderRecord(allocator, ReaderStructId, false);
     REQUIRE(!partial.IsEmpty());
-    auto partialReader = NodePropertyReader::Open(allocator, partial.View(), ReaderSchema());
+    auto partialReader =
+        nodegraph::NodePropertyReader::Open(allocator, partial.View(), ReaderSchema());
     REQUIRE(partialReader);
     auto missingLabel = partialReader.Value().ReadText("label");
     REQUIRE(missingLabel);
     CHECK(missingLabel.Value().IsEmpty());
 
     // 빈 속성은 모든 필드가 기본값이다.
-    auto empty = NodePropertyReader::Open(allocator, Span<const uint8>(), ReaderSchema());
+    auto empty =
+        nodegraph::NodePropertyReader::Open(allocator, Span<const uint8>(), ReaderSchema());
     REQUIRE(empty);
     auto fallback = empty.Value().ReadInteger("count", 42);
     REQUIRE(fallback);
@@ -1041,7 +1044,7 @@ TEST(MaterialSchema_NodePropertyReaderReadsFields) {
     // 다른 schema의 Record는 TypeMismatch다.
     const Array<uint8> foreign = ReaderRecord(allocator, Guid{0x4f54484552ull, 9}, true);
     REQUIRE(!foreign.IsEmpty());
-    CHECK(NodePropertyReader::Open(allocator, foreign.View(), ReaderSchema()).Error() ==
+    CHECK(nodegraph::NodePropertyReader::Open(allocator, foreign.View(), ReaderSchema()).Error() ==
           ErrorCode::TypeMismatch);
 }
 

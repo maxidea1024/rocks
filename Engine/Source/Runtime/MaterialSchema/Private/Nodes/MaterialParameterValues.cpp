@@ -4,7 +4,7 @@
 #include <CoreTypeBindings/CoreValueTypes.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 
 // 파라미터 노드 값 hook이다(Docs/Design/MaterialSystem 12.8절 MS3d1 — UE GetParameterValue).
 // 기록되지 않은 필드는 속성 struct 초기값이다(누락 = 기준 — 색은 노드마다, sortPriority 32).
@@ -20,7 +20,7 @@ constexpr float ZeroColor[MaterialParameterComponents] = {0.0f, 0.0f, 0.0f, 0.0f
 constexpr float RedMaskColor[MaterialParameterComponents] = {1.0f, 0.0f, 0.0f, 0.0f};
 
 // 공통 필드(이름·ParameterId·그룹·순위)를 읽는다.
-Result<void> ReadCommon(NodePropertyReader& properties, MaterialParameterType type,
+Result<void> ReadCommon(nodegraph::NodePropertyReader& properties, MaterialParameterType type,
                         MaterialParameterMetadata& out) noexcept {
     out = MaterialParameterMetadata{};
     out.type = type;
@@ -52,7 +52,7 @@ Result<void> ReadCommon(NodePropertyReader& properties, MaterialParameterType ty
 }
 
 // custom primitive data 번호다(UE GetParameterValue — 쓰지 않으면 INDEX_NONE).
-Result<void> ReadPrimitiveData(NodePropertyReader& properties,
+Result<void> ReadPrimitiveData(nodegraph::NodePropertyReader& properties,
                                MaterialParameterMetadata& out) noexcept {
     auto used = properties.ReadBool("useCustomPrimitiveData", false);
     if (!used) {
@@ -73,7 +73,7 @@ Result<void> ReadPrimitiveData(NodePropertyReader& properties,
 }
 
 // MaterialAssetReference 필드의 AssetId다.
-Result<Guid> ReadAsset(NodePropertyReader& properties, StringView field) noexcept {
+Result<Guid> ReadAsset(nodegraph::NodePropertyReader& properties, StringView field) noexcept {
     auto reference = properties.OpenStruct(field, GeneratedType<MaterialAssetReference>::Schema());
     if (!reference) {
         return Result<Guid>::Failure(reference.Error());
@@ -84,7 +84,7 @@ Result<Guid> ReadAsset(NodePropertyReader& properties, StringView field) noexcep
 
 // LinearColor 필드다(r·g·b·a).
 // 필드가 기록되지 않았으면 fallback(속성 struct 초기값 — 누락 = 기준 규칙)이다.
-Result<void> ReadColor(NodePropertyReader& properties, StringView field,
+Result<void> ReadColor(nodegraph::NodePropertyReader& properties, StringView field,
                        const float (&fallback)[MaterialParameterComponents],
                        MaterialParameterMetadata& out) noexcept {
     auto found = properties.Find(field);
@@ -119,8 +119,9 @@ Result<void> ReadColor(NodePropertyReader& properties, StringView field,
 }
 
 // 공통 필드와 에셋 기본값 하나다.
-Result<bool> AssetParameterValue(NodePropertyReader& properties, MaterialParameterType type,
-                                 StringView field, MaterialParameterMetadata& out) noexcept {
+Result<bool> AssetParameterValue(nodegraph::NodePropertyReader& properties,
+                                 MaterialParameterType type, StringView field,
+                                 MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, type, out); !common) {
         return Result<bool>::Failure(common.Error());
     }
@@ -136,7 +137,7 @@ Result<bool> AssetParameterValue(NodePropertyReader& properties, MaterialParamet
 
 } // namespace
 
-Result<bool> ScalarParameterValue(NodePropertyReader& properties,
+Result<bool> ScalarParameterValue(nodegraph::NodePropertyReader& properties,
                                   MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::Scalar, out); !common) {
         return Result<bool>::Failure(common.Error());
@@ -155,7 +156,7 @@ Result<bool> ScalarParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> VectorParameterValue(NodePropertyReader& properties,
+Result<bool> VectorParameterValue(nodegraph::NodePropertyReader& properties,
                                   MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::Vector, out); !common) {
         return Result<bool>::Failure(common.Error());
@@ -172,7 +173,7 @@ Result<bool> VectorParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> ChannelMaskParameterValue(NodePropertyReader& properties,
+Result<bool> ChannelMaskParameterValue(nodegraph::NodePropertyReader& properties,
                                        MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::Vector, out); !common) {
         return Result<bool>::Failure(common.Error());
@@ -191,7 +192,7 @@ Result<bool> ChannelMaskParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> DoubleVectorParameterValue(NodePropertyReader& properties,
+Result<bool> DoubleVectorParameterValue(nodegraph::NodePropertyReader& properties,
                                         MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::DoubleVector, out); !common) {
         return Result<bool>::Failure(common.Error());
@@ -215,7 +216,7 @@ Result<bool> DoubleVectorParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> StaticSwitchParameterValue(NodePropertyReader& properties,
+Result<bool> StaticSwitchParameterValue(nodegraph::NodePropertyReader& properties,
                                         MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::StaticSwitch, out); !common) {
         return Result<bool>::Failure(common.Error());
@@ -230,7 +231,7 @@ Result<bool> StaticSwitchParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> StaticComponentMaskParameterValue(NodePropertyReader& properties,
+Result<bool> StaticComponentMaskParameterValue(nodegraph::NodePropertyReader& properties,
                                                MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::StaticComponentMask, out);
         !common) {
@@ -251,7 +252,7 @@ Result<bool> StaticComponentMaskParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> CurveAtlasRowParameterValue(NodePropertyReader& properties,
+Result<bool> CurveAtlasRowParameterValue(nodegraph::NodePropertyReader& properties,
                                          MaterialParameterMetadata& out) noexcept {
     if (auto common = ReadCommon(properties, MaterialParameterType::Scalar, out); !common) {
         return Result<bool>::Failure(common.Error());
@@ -278,30 +279,30 @@ Result<bool> CurveAtlasRowParameterValue(NodePropertyReader& properties,
     return Result<bool>::Success(true);
 }
 
-Result<bool> TextureParameterValue(NodePropertyReader& properties,
+Result<bool> TextureParameterValue(nodegraph::NodePropertyReader& properties,
                                    MaterialParameterMetadata& out) noexcept {
     return AssetParameterValue(properties, MaterialParameterType::Texture, "texture", out);
 }
 
-Result<bool> TextureCollectionParameterValue(NodePropertyReader& properties,
+Result<bool> TextureCollectionParameterValue(nodegraph::NodePropertyReader& properties,
                                              MaterialParameterMetadata& out) noexcept {
     return AssetParameterValue(properties, MaterialParameterType::TextureCollection,
                                "textureCollection", out);
 }
 
-Result<bool> SparseVolumeTextureParameterValue(NodePropertyReader& properties,
+Result<bool> SparseVolumeTextureParameterValue(nodegraph::NodePropertyReader& properties,
                                                MaterialParameterMetadata& out) noexcept {
     return AssetParameterValue(properties, MaterialParameterType::SparseVolumeTexture,
                                "sparseVolumeTexture", out);
 }
 
-Result<bool> RuntimeVirtualTextureParameterValue(NodePropertyReader& properties,
+Result<bool> RuntimeVirtualTextureParameterValue(nodegraph::NodePropertyReader& properties,
                                                  MaterialParameterMetadata& out) noexcept {
     return AssetParameterValue(properties, MaterialParameterType::RuntimeVirtualTexture,
                                "virtualTexture", out);
 }
 
-Result<bool> FontParameterValue(NodePropertyReader& properties,
+Result<bool> FontParameterValue(nodegraph::NodePropertyReader& properties,
                                 MaterialParameterMetadata& out) noexcept {
     return AssetParameterValue(properties, MaterialParameterType::Font, "font", out);
 }

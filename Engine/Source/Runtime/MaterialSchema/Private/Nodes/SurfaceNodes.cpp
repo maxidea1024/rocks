@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/Surface/HairAttributesProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/HairAttributesProperties.h>
@@ -218,9 +219,8 @@ constexpr MaterialPinDefinition SurfaceFromShadingModelPins[] = {
     MaterialInput("Tangent", MaterialPinType::Float3, "Tangent", {}, MaterialPinFlags::HideValue),
     MaterialInput("SubSurfaceColor", MaterialPinType::Float3, "Subsurface Color", {},
                   MaterialPinFlags::HideValue),
-    MaterialInput("ClearCoat", MaterialPinType::Float1, "Clear Coat", {},
-                  MaterialPinFlags::HideValue),
-    MaterialInput("ClearCoatRoughness", MaterialPinType::Float1, "Clear Coat Roughness", {},
+    MaterialInput("ClearCoat", MaterialPinType::Float1, "Unused", {}, MaterialPinFlags::HideValue),
+    MaterialInput("ClearCoatRoughness", MaterialPinType::Float1, "Unused", {},
                   MaterialPinFlags::HideValue),
     MaterialInput("Opacity", MaterialPinType::Float1, "Opacity", {}, MaterialPinFlags::HideValue),
     MaterialInput("TransmittanceColor", MaterialPinType::Float3,
@@ -233,7 +233,7 @@ constexpr MaterialPinDefinition SurfaceFromShadingModelPins[] = {
                   MaterialPinFlags::HideValue),
     MaterialInput("ColorScaleBehindWater", MaterialPinType::Float3, "Color Scale BehindWater", {},
                   MaterialPinFlags::HideValue),
-    MaterialInput("ClearCoatNormal", MaterialPinType::Float3, "Clear Coat Bottom Normal", {},
+    MaterialInput("ClearCoatNormal", MaterialPinType::Float3, "Unused", {},
                   MaterialPinFlags::HideValue),
     MaterialInput("CustomTangent", MaterialPinType::Float3, "Custom Tangent", {},
                   MaterialPinFlags::HideValue),
@@ -395,27 +395,38 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
     MaterialNode("Material.SurfaceHorizontalMix")
         .Properties(&GeneratedType<SurfaceHorizontalMixProperties>::Schema)
         .Pins(SurfaceHorizontalMixPins)
+        // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
+        .LoweringVersion(2)
         .Menu("Surface Horizontal Mix", "Surface", "SubstrateHorizontalMixing",
               "Surface Horizontal Mix."),
     MaterialNode("Material.SurfaceVerticalLayer")
         .Properties(&GeneratedType<SurfaceVerticalLayerProperties>::Schema)
         .Pins(SurfaceVerticalLayerPins)
+        // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
+        .LoweringVersion(2)
         .Menu("Surface Vertical Layer", "Surface", "SubstrateVerticalLayering",
               "Surface Vertical Layer."),
     MaterialNode("Material.SurfaceAdd")
         .Properties(&GeneratedType<SurfaceAddProperties>::Schema)
         .Pins(SurfaceAddPins)
+        // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
+        .LoweringVersion(2)
         .Menu("Surface Add", "Surface", "SubstrateAdd", "Surface Add."),
     MaterialNode("Material.SurfaceWeight")
         .Pins(SurfaceWeightPins)
+        // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
+        .LoweringVersion(2)
         .Menu("Surface Weight", "Surface", "SubstrateWeight", "Surface Weight."),
     MaterialNode("Material.SurfaceSelect")
         .Properties(&GeneratedType<SurfaceSelectProperties>::Schema)
         .Pins(SurfaceSelectPins)
+        // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
+        .LoweringVersion(2)
         .Menu("Surface Select", "Surface", "SubstrateSelect", "Surface Select."),
     MaterialNode("Material.SurfaceFromShadingModel")
         .Properties(&GeneratedType<SurfaceFromShadingModelProperties>::Schema)
         .Pins(SurfaceFromShadingModelPins)
+        .DynamicPins(&SurfaceFromShadingModelDisplayNames)
         .Menu("Surface From Shading Model", "Surface", "SubstrateShadingModels",
               "Surface From Shading Model."),
     MaterialNode("Material.SurfaceFromAttributes")
@@ -435,6 +446,8 @@ constexpr MaterialNodeDefinition SurfaceDefinitions[] = {
         .Menu("Surface User Interface", "Surface", "SubstrateUI", "Surface User Interface."),
     MaterialNode("Material.SurfaceToDecal")
         .Pins(SurfaceToDecalPins)
+        // 표면 연산 한도 셈(6.11절 LS1a — 개정 82).
+        .LoweringVersion(2)
         .Menu("Surface To Decal", "Surface", "SubstrateConvertToDecal", "Surface To Decal."),
     MaterialNode("Material.TransmittanceToMeanFreePath")
         .Pins(TransmittanceToMeanFreePathPins)

@@ -1,0 +1,70 @@
+## 10. 시험
+
+규칙마다 양성·음성을 둔다. 컴파일 오류가 결과인 규칙(4.5절)은 음성 컴파일 시험으로 확인한다. 빌드 시스템에 음성 컴파일 시험 자리가 없으면 LZ1에서 만든다(시험 대상 파일을 따로 컴파일하고, 실패와 메시지의 함수 이름·위치를 확인). 서식 파서는 consteval·실행 중·도구·SparksCompiler가 같은 golden 말뭉치를 돌린다(4.5절).
+
+### 10.1 Localization (LZ1·LZ4)
+
+| 시험 | 확인 |
+|---|---|
+| Loc 키 문법 | 양성: `A`, `A.B_1.C`, 128바이트. 음성(컴파일 실패): 빈 키, `A..B`, `.A`, `A.`, 공백·한글·`-`, 129바이트 |
+| Loc 원문 | 음성: 빈 원문, 잘못된 UTF-8, 4097바이트, 닫히지 않은 `{`, `other` 없는 plural, 깊이 9 중첩, 알 수 없는 인자 형식, 소문자 인자 이름 |
+| LocInfo | 메모 513바이트 음성, `maxChars`가 원문보다 작음 음성, 4097 음성 |
+| TextLiteral 생성 | 바깥에서 `TextLiteral{...}` 생성 음성(컴파일 실패), `Loc`·`Invariant`만 양성 |
+| intern | 같은 리터럴 두 번 변환이 같은 노드, 서로 다른 리터럴은 다른 노드, 노드의 id·revision이 `DeriveGuid` golden과 같음, 여러 스레드 동시 변환(명시 gate로 동시에 시작 — 시간 의존 없음) |
+| 모듈 이미지와 무관 | 리터럴이 든 시험용 동적 모듈을 로드해 Text를 만들고 내린 뒤에도 Text 해석·비교가 맞음 |
+| Format 인자 | 원문 이름과 같은 집합 양성, 빠짐·남음·형식 불일치는 개발 빌드 Fatal(죽음 시험), 출시 설정은 원문 패턴 Text + Error |
+| TextArgumentValue | `usize`·`uint32`·`int64`·`float` 양성, `bool`·`char` 음성(컴파일 실패) |
+| 문구 allocator | thread-local override로 실패 주입(override 스레드만 영향, 다른 스레드 정상), 범위 끝 live 0 단언, 종료 누수 보고 |
+| 영속 형태 | CodeLiteral(키) 저장·읽기에서 코드의 지금 원문이 보임(코드 원문을 바꾼 뒤에도), 등록부에 없는 키는 Error와 저장된 원문, 읽은 노드는 intern되지 않음(반복 읽기에 intern 수 불변), Empty·Invariant·Localized 왕복, `IsIdentical` |
+| intern 빠른 길 | 주소로 찾기, 모듈 내림 통지 뒤 그 범위 주소 항목 삭제·같은 주소의 다른 내용은 내용 해시로 다시 찾음 |
+| 패턴 표지 | 코드·에셋 문구는 패턴(`'{'` → `{`), Invariant·메타데이터는 글자 그대로(`Invariant("{")`가 `{`), `Invariant`를 Format 패턴으로 쓸 때만 해석 |
+| Format 처리 출처 | 코드 패턴 불일치는 개발 Fatal, 에셋 패턴 불일치는 Error와 원문 패턴(에디터가 죽지 않음) |
+| 패턴 해석 | 인자 없는 문구의 `'{'`·`''`·`Don't` golden, Invariant는 글자 그대로 |
+| 서식 해석 | plural·selectordinal·select·number·`::group-off`·`=N`·`#` golden |
+| CLDR 규칙 | ko·ja(other만), ru(one·few·many), ar(zero·two 포함), en 서수, 숫자 표기(de `1.234,5`, hi 묶음 크기 3·2) |
+| 태그 정규화·사슬 | `ko_KR`→`ko-KR`, 폴더 `ko`·`ko-KR`가 둘 다 있을 때 `ko-KR` 먼저, `zh-TW`가 폴더 `zh-Hant`에 맞고 `zh`(Hans)에는 안 맞음, `pt-AO`→`pt-PT`→`pt` |
+| josa | 받침 있음/없음/ㄹ(으로/로), 숫자 0–9, 라틴·기호·빈 값(두 형태), 닫는 괄호·따옴표 건너뛰기, 쌍 10개 각각 |
+| 언어 전환 재해석 | 같은 Format Text를 en → ko로 풀면 복수형·조사가 다시 골라짐 |
+| 낡음·없음 진단 | revision 다름 stale, id 없음 missing, (언어, id)당 로그 한 번 |
+| pseudo | 변환 golden, 인자 자리·리치 텍스트 태그·Markdown 문법·Invariant 유지, 출시 빌드 `Unsupported` |
+| 컴파일 시간 | `Loc` 1만 개 TU 측정값 기록, 최대 길이 원문이 constexpr step 기본 한도 안 |
+
+### 10.2 TextCatalog (LZ3)
+
+| 시험 | 확인 |
+|---|---|
+| 언어 고르기 순서 | 명령줄 > 사용자 설정 > OS > 원문, 명령줄 값의 catalog 없음은 시작 실패, 설정·OS 값은 Warning 뒤 다음 |
+| 사슬 해석 | `ko-KR`의 낡은 항목이 있어도 `ko`의 맞는 번역이 보임 |
+| SetCulture 실패 | InvalidArgument·NotFound·Unsupported·CorruptData·AlreadyExists(출처가 다른 같은 TextId)에서 지금 언어 유지 |
+| revision 알림 | 언어 전환과 같은 언어 재게시 모두 `OnTextRevisionChanged`, 두 TextService의 revision이 겹치지 않음(프로세스 전역) |
+| 문맥 공급 interface | UiFramework 시험이 `SourceTextContextProvider`만으로 돎(TextCatalog 의존 없음), 하위 트리 공급자 덮어쓰기 |
+| 메모리 안 catalog | 항목 1M에서 조회가 이진 탐색(작업량 1), 생성 중복 검사, 한도 상수 |
+| 이진 catalog | 쓰기·읽기 왕복, 결정적 byte, 손상(표지·판·해시·오프셋 범위) CorruptData |
+| 부트 | 시작 화면이 부트 TextService로 문구를 품, TextService 없는 Application의 해석은 Fatal |
+
+### 10.3 도구 (LZ3·LZ5·LZ6)
+
+| 시험 | 확인 |
+|---|---|
+| C++ lexer | 주석·문자열·raw 문자열 안의 `Loc(` 무시, `obj.Loc(`·`other::Loc(`·`Text::Invariant(` 무시, `rocks::Loc(` 인식, 이웃 리터럴 이어붙이기, 이스케이프(`\"`·`\n`·`\x`), `LocInfo` 지정 초기화, 리터럴이 아닌 인자와 매크로 안 `Loc` 오류와 파일·행 |
+| text-sync | 새 키 `new`, 원문 바뀜 `needs-review`·`translatedFrom` 보존, 키 삭제와 Retired 보관·되살리기, 1:1 이름 변경 추적과 다:다 거부, 결정적 출력, 언어 파일이 코드 위치 변경에 흔들리지 않음 |
+| text-check | 7.4절 표의 각 행 양성·음성, 플러그인 접두·엔진 키 충돌 |
+| export·import | PO(`msgctxt`·`#.`·`#:`·`#, fuzzy`·`#\|`)·XLIFF·CSV 왕복, 내보내기 id와 내보내기 기록(항목 주석을 지운 파일도 통과), fuzzy·initial·손대지 않은 낡은 번역은 확정하지 않음, josa·plural 펼치기를 번역자가 넣은 경우 통과, 미리보기 기본에서 파일 불변 |
+| 확정 해시 | 손으로 고친 항목이 확정 전으로 잡힘(낡은 항목을 고친 경우 포함), `text-accept`가 확정 전만 대상, `--strict`가 확정 전 거부 |
+| 사람 오류 방어(7.9절) | 항목 검사 표의 행마다 음성(거부·경고 내용과 위치)과 양성, 기준 지문 없음·원문 바뀜·동시 번역 충돌 거부, 빈 번역문 무시와 `--allow-clear`, 쓰기 도중 실패에서 원본 유지, CSV 수식 접두 왕복·ANSI 거부·열 순서 바뀜, `text-accept`가 빈 `translatedFrom`만 대상, `--strict`와 원문 revision에 묶인 Waivers |
+| text-status | 언어·영역별 개수와 단어 수 golden |
+| 번역 미리보기 | JSON5를 고치면 revision이 오르고 화면 문구가 바뀜, 손으로 고친(빈 `translatedFrom`) 항목이 보이고 키 보기에 unaccepted, 깨진 파일은 이전 내용 유지와 알림, 첫 로드 실패는 원문과 알림 |
+| 메타데이터 수집 | 안정 ID 키, Category 경로 항목, 이름 바꿔도 같은 항목 |
+| 에셋 Text | 발급, 같은 에셋 안 복사 뒤 한쪽 편집 재발급, 복제·다른 에셋 붙여 넣기 재발급, Tryout 복제·spawn·undo 유지, Prefab 덮어쓰기 재발급, CodeLiteral 기본값은 수집·재발급 안 함, 다른 에셋 같은 id 오류와 `text-fix-ids`(경로 순 결정적, 미리보기 기본, `--keep`), 결정적 임포트 id, 에셋 원문 입력 때 서식 문법 거부 |
+| 쿠킹 | 번역문 오류 하나에 쿠킹 실패, 링크 폐포 밖 모듈 문구 제외, 에디터 catalog 분리 |
+
+### 10.4 UI (LZ2·LZ3)
+
+| 시험 | 확인 |
+|---|---|
+| 언어 변경 | 레이블·메뉴·툴팁·창 제목·접근성 이름이 재생성 없이 새 언어로(UiDemo self-test, 화면 확인) |
+| revision 캐시 | 언어가 같으면 다시 풀지 않음(해석 호출 횟수) |
+| 창 단위 언어 | 에디터 창과 게임 미리보기 창이 다른 언어로 그려짐 |
+| 해석 실패 표시 | 원문 패턴과 Error |
+| LP1·LP2·LP3 정책 | UI 모듈 공개 `StringView` 인자 음성, 허용 목록 양성, `FromValue("...")` 음성 |
+| pseudo 화면 | 갤러리 전체를 pseudo로 띄워 대괄호 없는 글자가 없는지(LZ3 완료 조건) |

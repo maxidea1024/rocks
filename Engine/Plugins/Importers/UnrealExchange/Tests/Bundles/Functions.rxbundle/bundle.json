@@ -13,9 +13,39 @@
   "createdUtc": "2026-12-04T00:00:00Z",
   "assets": [
     {
+      "objectPath": "/Game/RxFunctions/MFI_Corrupt.MFI_Corrupt",
+      "class": "MaterialFunctionInstance",
+      "file": "assets/Game/RxFunctions/MFI_Corrupt.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MFI_Nested.MFI_Nested",
+      "class": "MaterialFunctionInstance",
+      "file": "assets/Game/RxFunctions/MFI_Nested.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MFI_NoParent.MFI_NoParent",
+      "class": "MaterialFunctionInstance",
+      "file": "assets/Game/RxFunctions/MFI_NoParent.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MFI_Params.MFI_Params",
+      "class": "MaterialFunctionInstance",
+      "file": "assets/Game/RxFunctions/MFI_Params.json"
+    },
+    {
       "objectPath": "/Game/RxFunctions/MF_BreakOut.MF_BreakOut",
       "class": "MaterialFunction",
       "file": "assets/Game/RxFunctions/MF_BreakOut.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MF_Inner.MF_Inner",
+      "class": "MaterialFunction",
+      "file": "assets/Game/RxFunctions/MF_Inner.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params",
+      "class": "MaterialFunction",
+      "file": "assets/Game/RxFunctions/MF_Params.json"
     },
     {
       "objectPath": "/Game/RxFunctions/MPC_Golden.MPC_Golden",

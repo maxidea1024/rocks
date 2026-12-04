@@ -109,6 +109,33 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
     scene_ = added.Value();
     defaultSent_ = false;
     defaultInFlight_ = false;
+    // 월드가 연결보다 먼저 생겼으면(호스트가 lane을 엔진 초기화 뒤에 연다) 이미 등록된 정적 메시
+    // 컴포넌트는 프리미티브 없이 Render 상태를 가졌다 — 다시 만들게 표시한다(다음 PreRender).
+    if (world_ != nullptr) {
+        world_->ForEachActor([this](ObjectHandle actor) noexcept {
+            ObjectHandle components[RenderSceneRescanComponents];
+            auto count = world_->GetComponents(actor, Span<ObjectHandle>(components));
+            const usize visible =
+                count ? (count.Value() < RenderSceneRescanComponents ? count.Value()
+                                                                     : RenderSceneRescanComponents)
+                      : 0;
+            if (count && count.Value() > RenderSceneRescanComponents) {
+                Log::Warning(LogRenderScene,
+                             "Actor has {Count} components; only the first {Limit} are added to "
+                             "the render scene on a late connection",
+                             static_cast<uint64>(count.Value()),
+                             static_cast<uint64>(RenderSceneRescanComponents));
+            }
+
+            for (usize index = 0; index < visible; ++index) {
+                (void)world_->With<StaticMeshComponent>(
+                    components[index], [](StaticMeshComponent& component) noexcept {
+                        (void)component.MarkSystemStateDirty(SystemStateKind::Render);
+                    });
+            }
+        });
+    }
+
     return Result<void>::Success();
 }
 

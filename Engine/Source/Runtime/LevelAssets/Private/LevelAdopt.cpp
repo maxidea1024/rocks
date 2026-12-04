@@ -5,7 +5,7 @@
 namespace rocks {
 
 Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, LevelBodyStage& stage,
-                                     Guid levelInstanceGuid) noexcept {
+                                     LevelAdoptOptions&& options) noexcept {
     auto permit = world.BeginExternalCreation();
     if (!permit) {
         return Result<LevelAdoption>::Failure(permit.Error());
@@ -28,8 +28,6 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, LevelBo
 
     // 허가는 생성 문맥을 놓은 뒤 놓는다(편입은 World API라 허가가 필요 없다).
     permit.Value().Release();
-    LevelAdoptOptions options;
-    options.levelInstanceGuid = levelInstanceGuid;
     return world.AdoptLevel(Move(root), Move(options));
 }
 

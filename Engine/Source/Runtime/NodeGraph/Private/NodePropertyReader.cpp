@@ -1,16 +1,17 @@
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
-#include <MaterialSchema/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyReader.h>
 #include <Serialization/Archive.h>
 #include <Serialization/ValueArray.h>
 
-// 노드 속성 Record의 필드 읽기다(Docs/Design/MaterialSystem 19.13.3절).
-namespace rocks::material {
+// 노드 속성 Record의 필드 읽기다(Docs/Design/NodeGraph 10.1절, 처음 쓴 곳은
+// MaterialSystem 19.13.3절).
+namespace rocks::nodegraph {
 
 namespace {
 
 // schema에서 이름이 field인 필드의 id를 찾는다(도구 이름이 아니라 C++ 필드 이름 — 정적 이름이다).
-Result<Guid> FieldId(const TypeSchema& schema, StringView field) noexcept {
+Result<Guid> PropertyFieldId(const TypeSchema& schema, StringView field) noexcept {
     for (const FieldSchema& entry : schema.fields) {
         if (StringView(entry.name.Data(), entry.name.Size()) == field) {
             return Result<Guid>::Success(entry.id);
@@ -21,7 +22,7 @@ Result<Guid> FieldId(const TypeSchema& schema, StringView field) noexcept {
 }
 
 // 배열 필드의 원소 수 상한이다(schema의 maxElements — 0이면 배열 필드가 아니다).
-uint32 FieldMaxElements(const TypeSchema& schema, StringView field) noexcept {
+uint32 PropertyFieldMaxElements(const TypeSchema& schema, StringView field) noexcept {
     for (const FieldSchema& entry : schema.fields) {
         if (StringView(entry.name.Data(), entry.name.Size()) == field) {
             return entry.maxElements;
@@ -50,7 +51,7 @@ Result<NodePropertyReader> NodePropertyReader::Open(Allocator& allocator, Span<c
 }
 
 Result<Optional<FieldView>> NodePropertyReader::Find(StringView field) noexcept {
-    auto id = FieldId(*schema_, field);
+    auto id = PropertyFieldId(*schema_, field);
     if (!id) {
         return Result<Optional<FieldView>>::Failure(id.Error());
     }
@@ -280,7 +281,7 @@ Result<void> NodePropertyReader::ReadGuidArray(StringView field, Array<Guid>& ou
     }
 
     auto array = ValueArrayReader::OpenField(*record_, *found.Value(), WireType::Guid,
-                                             FieldMaxElements(*schema_, field));
+                                             PropertyFieldMaxElements(*schema_, field));
     if (!array) {
         return Result<void>::Failure(array.Error());
     }
@@ -310,7 +311,7 @@ Result<void> NodePropertyReader::ReadTextArray(StringView field, Array<StringVie
     }
 
     auto array = ValueArrayReader::OpenField(*record_, *found.Value(), WireType::String,
-                                             FieldMaxElements(*schema_, field));
+                                             PropertyFieldMaxElements(*schema_, field));
     if (!array) {
         return Result<void>::Failure(array.Error());
     }
@@ -348,4 +349,4 @@ Result<NodePropertyReader> NodePropertyList::Element(usize index) noexcept {
     return Result<NodePropertyReader>::Success(Move(reader));
 }
 
-} // namespace rocks::material
+} // namespace rocks::nodegraph
