@@ -453,6 +453,67 @@ bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const Vec3d& center,
     return (k * math::Abs(x) - z) / norm <= slack && (k * math::Abs(y) - z) / norm <= slack;
 }
 
+double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc& light,
+                             const ShadowSettings& settings) noexcept {
+    // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
+    constexpr double MinTransitionSize = 0.00001;
+    double size;
+    if (setup.kind == ShadowViewKind::Cascade) {
+        size = settings.csmDepthBias / (2.0 * setup.depthRange);
+        size *= setup.cascade.radius / math::Max<double>(setup.innerResolution, 1.0);
+        size *= light.shadowBias;
+    } else {
+        size = 1.0 / math::Max(static_cast<double>(settings.transitionScale), 1.0e-6);
+        size *= 2.0 * light.shadowBias;
+    }
+
+    return 1.0 / math::Max(size, MinTransitionSize);
+}
+
+void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& light,
+                        const ShadowSettings& settings, const Vec3d& cameraLocation,
+                        uint32 atlasSize, shader::ShaderFloat4* out) noexcept {
+    for (uint32 row = 0; row < ShadowViewFloat4Count; ++row) {
+        out[row] = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    if (!setup.placed || atlasSize == 0) {
+        return;
+    }
+
+    const Mat4d matrix = TranslatedWorldToShadowClip(setup, cameraLocation);
+    for (int row = 0; row < 4; ++row) {
+        out[row] = shader::ShaderFloat4{
+            static_cast<float>(matrix.At(row, 0)), static_cast<float>(matrix.At(row, 1)),
+            static_cast<float>(matrix.At(row, 2)), static_cast<float>(matrix.At(row, 3))};
+    }
+
+    // 타일 clip ±1 → 타일 전체(y는 위가 타일 윗줄 — uv v는 아래로 늘어난다).
+    const double atlas = static_cast<double>(atlasSize);
+    const double tile = setup.tileResolution;
+    out[4] = shader::ShaderFloat4{static_cast<float>(0.5 * tile / atlas),
+                                  static_cast<float>((setup.atlasX + 0.5 * tile) / atlas),
+                                  static_cast<float>(-0.5 * tile / atlas),
+                                  static_cast<float>((setup.atlasY + 0.5 * tile) / atlas)};
+    out[5] = shader::ShaderFloat4{static_cast<float>((setup.atlasX + ShadowBorder) / atlas),
+                                  static_cast<float>((setup.atlasY + ShadowBorder) / atlas),
+                                  static_cast<float>((setup.atlasX + tile - ShadowBorder) / atlas),
+                                  static_cast<float>((setup.atlasY + tile - ShadowBorder) / atlas)};
+    const bool cascade = setup.kind == ShadowViewKind::Cascade;
+    out[6] =
+        shader::ShaderFloat4{cascade ? 1.0f : 0.0f, static_cast<float>(setup.nearZ),
+                             static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)),
+                             static_cast<float>(ShadowTransitionScale(setup, light, settings))};
+    out[8] = shader::ShaderFloat4{static_cast<float>(atlas), static_cast<float>(1.0 / atlas), 0.0f,
+                                  0.0f};
+    if (cascade) {
+        out[7] = shader::ShaderFloat4{static_cast<float>(setup.cascade.splitNear),
+                                      static_cast<float>(setup.cascade.splitFar),
+                                      static_cast<float>(setup.cascade.fadePlane),
+                                      static_cast<float>(setup.cascade.fadeLength)};
+    }
+}
+
 Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSetup> views,
                                          uint32 maxSize, uint32 minResolution) noexcept {
     ShadowAtlasStats stats;

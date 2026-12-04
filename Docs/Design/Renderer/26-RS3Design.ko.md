@@ -90,6 +90,13 @@
 - **그림자 항**(`ForwardLightContribution`이 곱한다 — UE `GetDynamicLightingSplit` SurfaceShadow): directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과 선형 보간, 마지막 단은 FadePlane부터 1로 fade. spot은 원근 투영, point는 주축으로 면 선택. **PCF는 UE manual PCF**(`SFC:160–176, 353–363`): 원시 깊이 Gather + 부드러운 전이 `saturate((stored − receiver)·transitionScale + 1)`, 커널은 `render.shadow.quality`(UE `r.ShadowQuality` 기본 5 → Manual5x5PCF 6×6 texel, 3 → Manual3x3PCF 4×4 texel). transitionScale은 UE `ComputeTransitionSize`(`r.Shadow.TransitionScale` 60, CSM은 depth bias·texel 크기). `shadowSharpen`은 UE 투영 식대로 적용한다.
 - **CPU 참조**(`Renderer/ShadowReference.h` — 시험용): 같은 투영·PCF 식.
 
+- **구현 세부(RS3c)**:
+  - 그림자 view 데이터는 별도 버퍼가 아니라 **view 광원 데이터 버퍼 뒤에 붙는다**(버퍼 view 이름 slot 상한 4와 SRV 예산을 늘리지 않는다). 렌더러가 그림자 프레임을 만든 뒤 view마다 그 view 광원들이 쓰는 그림자 view 데이터(그 view 카메라 기준 행렬)를 `forwardLightData` 뒤에 쓰고, 광원 칸 6 = (첫 데이터의 float4 위치, 그림자 view 수, fade alpha, sharpen 배율 = UE ShadowSharpen·7 + 1)이다(`ForwardLightFloat4Count` 7). 광원 데이터가 장치 typed buffer 상한을 넘으면 그 광원은 그림자 없이 그린다(값이 바뀔 때 Warning).
+  - 그림자 view 데이터는 view당 float4 9(`ShadowViewFloat4Count`): 행렬 4행, uv 사상, 안쪽 clamp 사각형, (directional 표지, near, 1/(far − near), 전이 배율), 단 분할, (atlas 한 변, 역수, 0, 0) — atlas 크기를 셰이더가 `GetDimensions`로 묻지 않는다(GLES 결합 샘플러 계획이 같은 텍스처의 Gather·크기 조회를 함께 못 만든다). 배치되지 않은 그림자 view는 전이 배율 0이라 가시도 1이다.
+  - PCF는 UE Manual5x5PCF 하나(Gather 아홉 + `HorizontalPCF5x2`)다. 품질 설정(`render.shadow.quality` 3 → 3×3)은 RS-T9다. 전이 배율은 UE `ComputeTransitionSize`의 역수(`ShadowTransitionScale` — CSM은 CSMDepthBias/(2·깊이 범위)×world texel×userBias, local은 2·userBias/60, 최소 1e-5)다. sharpen 뒤 해상도 fade다(UE ShadowProjectionPixelShader 순서).
+  - `ForwardLightResources::shadowAtlas`(그래프 텍스처 SRV `Texture2D<float>` — 짝 샘플러로 Gather)이고 그림자가 없으면 1×1 clear-1 대체 atlas다(모든 표본이 빛). Forward+ base pass와 Deferred 조명이 같은 `DirectLighting.rsh` 그림자 항을 쓴다.
+  - CPU PCF 참조 함수는 두지 않는다 — RS3d가 표면 → 광원 ray 가림 참조와 반그림자 밖 픽셀을 대조한다.
+
 ### 26.8 시험
 
 - **RS3a(CPU 단위)**: UE 분할 식 값(Movable 기본 — 4단·exponent 3·40000), 전환·FadePlane, 단 구가 단 frustum 꼭짓점을 담음, subject 범위 ±max(R, 5000), 4 texel snap(카메라 sub-texel 이동에 투영 불변), 해상도 식(2의 거듭제곱·border·배율 앞뒤), 해상도 fade·생략, directional 선택 규칙(priority → 밝기 → id), local 상한·Warning, 분할 화면 두 view의 CSM 배치·우선순위, atlas 겹침 없음·border, 강등·overflow 계수, point 6면 함께 배치, caster ⊇ CPU 참조, 머티리얼 shadow 판정(WPO·마스크, PDO 제외).

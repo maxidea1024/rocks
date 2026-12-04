@@ -116,6 +116,37 @@ TEST(RendererShadows_FrameSelectsLightsAndPacks) {
 
     // caster가 없으면 묶음이 없다.
     CHECK(shadows.batches.IsEmpty());
+
+    // view별 광원 데이터의 그림자 칸(26.7절): 그림자 directional은 그 view의 단 넷, spot은 하나,
+    // 그림자 없는 광원은 0이다.
+    for (usize viewIndex = 0; viewIndex < renderer.Views().Size(); ++viewIndex) {
+        const render::RenderViewResult& view = renderer.Views()[viewIndex];
+        const auto shadowSlot = [&](usize slot) noexcept {
+            return view.lightGrid.forwardLightData[slot * render::ForwardLightFloat4Count + 6];
+        };
+        usize slot = 0;
+        for (const uint32 row : view.lights.directional) {
+            const shader::ShaderFloat4 cell = shadowSlot(slot++);
+            if (row == 1) {
+                // 첫 데이터 위치는 광원들 뒤이고 그 단 데이터는 directional 표지(6.x = 1)다.
+                REQUIRE(cell.y == 4.0f);
+                const usize base = static_cast<usize>(cell.x);
+                CHECK(base >= (view.lightGrid.directionalCount + view.lightGrid.localCount) *
+                                  render::ForwardLightFloat4Count);
+                REQUIRE(base + 4 * render::ShadowViewFloat4Count <=
+                        view.lightGrid.forwardLightData.Size());
+                CHECK(view.lightGrid.forwardLightData[base + 6].x == 1.0f);
+            } else {
+                CHECK(cell.y == 0.0f);
+            }
+        }
+
+        for (uint32 index = 0; index < view.lightGrid.localCount; ++index) {
+            const uint32 row = view.lights.local[index];
+            const shader::ShaderFloat4 cell = shadowSlot(slot++);
+            CHECK(cell.y == (row == 3 ? 1.0f : row == 4 ? 6.0f : 0.0f));
+        }
+    }
 }
 
 // local 상한: 화면 반지름 큰 것(가까운 것)부터 남기고 나머지는 계수한다.

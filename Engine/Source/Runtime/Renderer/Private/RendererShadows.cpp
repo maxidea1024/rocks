@@ -267,6 +267,82 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         skipped += depth.Value() + material.Value();
     }
 
+    // view별 광원 데이터의 그림자 칸(26.7절 — 광원 순서는 directional 다음 local, LightGrid.cpp):
+    // 그 광원의 그림자 view 데이터(view 카메라 기준, ShadowViewFloat4Count씩)를 광원 데이터 뒤에
+    // 붙이고 (첫 데이터의 float4 위치, 수, fade alpha, sharpen 배율 = UE ShadowSharpen·7 + 1)을
+    // 적는다. 광원 데이터가 장치 typed buffer 상한을 넘으면 그 광원은 그림자 없이 그린다(값이 바뀔
+    // 때 Warning).
+    uint32 overLimit = 0;
+    for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
+        RenderViewResult& result = views_[viewIndex];
+        ViewLightGrid& grid = result.lightGrid;
+        const auto fill = [&](usize slot, uint32 row) noexcept -> Result<void> {
+            const RenderLightDesc& desc = lights.Desc(row);
+            const usize base = grid.forwardLightData.Size();
+            uint32 count = 0;
+            float fade = 1.0f;
+            for (const ShadowViewSetup& setup : shadows_.views) {
+                const bool mine = setup.lightRow == row && (setup.kind != ShadowViewKind::Cascade ||
+                                                            setup.viewIndex == viewIndex);
+                if (!mine) {
+                    continue;
+                }
+
+                if (grid.forwardLightData.Size() + ShadowViewFloat4Count > maxLightGridEntries_) {
+                    // 넘치면 이 광원의 그림자를 모두 뺀다.
+                    if (auto resized = grid.forwardLightData.TryResize(base); !resized) {
+                        return resized;
+                    }
+
+                    count = 0;
+                    ++overLimit;
+                    break;
+                }
+
+                if (count == 0) {
+                    fade = setup.fadeAlpha;
+                }
+
+                const usize at = grid.forwardLightData.Size();
+                if (auto resized = grid.forwardLightData.TryResize(at + ShadowViewFloat4Count);
+                    !resized) {
+                    return resized;
+                }
+
+                PackShadowViewData(setup, desc, shadowSettings_, result.view.cameraLocation,
+                                   shadows_.atlas.size, &grid.forwardLightData[at]);
+                ++count;
+            }
+
+            grid.forwardLightData[slot * ForwardLightFloat4Count + 6] =
+                shader::ShaderFloat4{static_cast<float>(base), static_cast<float>(count), fade,
+                                     desc.shadowSharpen * 7.0f + 1.0f};
+            return Result<void>::Success();
+        };
+
+        usize slot = 0;
+        for (const uint32 row : result.lights.directional) {
+            if (auto filled = fill(slot++, row); !filled) {
+                return filled;
+            }
+        }
+
+        for (uint32 index = 0; index < grid.localCount; ++index) {
+            if (auto filled = fill(slot++, result.lights.local[index]); !filled) {
+                return filled;
+            }
+        }
+    }
+
+    if (overLimit != lastShadowOverLimit_ && overLimit > 0) {
+        Log::Warning(
+            LogRenderer,
+            "{Count} light shadows do not fit the light data buffer (device typed buffer of "
+            "{Limit} elements) and are drawn without shadows",
+            overLimit, maxLightGridEntries_);
+    }
+
+    lastShadowOverLimit_ = overLimit;
     skippedBatches_ += skipped;
     // 그림자 묶음 생략은 수가 바뀔 때 한 번 알린다(view 묶음을 먼저 만들어 view 그리기는 밀리지
     // 않는다).

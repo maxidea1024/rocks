@@ -6,6 +6,7 @@
 #include <RenderData/ViewDesc.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <ShaderCore/ShaderParameterTypes.h>
 #include <TestSupport/Test.h>
 
 // RS3a CPU 그림자 설정 시험이다(Docs/Design/Renderer 26.3–26.5·26.8절): UE CSM 분할 값(Movable
@@ -391,6 +392,38 @@ TEST(ShadowSetup_AtlasPacking) {
     auto minimal = render::PackShadowAtlas(Allocator_(), one.View(), 8192, 32);
     REQUIRE(minimal);
     CHECK(minimal.Value().size == render::ShadowAtlasMinSize && one[0].placed);
+}
+
+// 그림자 view 데이터(26.7절): 행렬 = 타일 clip, uv 사상은 타일 clip (−1, 1)·(1, −1)이 타일 모서리,
+// clamp 사각형은 안쪽 영역, 전이 배율은 UE 식, 배치되지 않으면 모두 0.
+TEST(ShadowSetup_PackShadowViewData) {
+    const ShadowSettings settings;
+    const RenderLightDesc spot = LocalLight(render::RenderLightKind::Spot);
+    ShadowViewSetup setup = render::MakeSpotShadow(spot, 0, 248, 1.0f, settings);
+    setup.atlasX = 512;
+    setup.atlasY = 256;
+    setup.placed = true;
+    shader::ShaderFloat4 data[render::ShadowViewFloat4Count];
+    const Vec3d camera(-200.0, 30.0, 5.0);
+    render::PackShadowViewData(setup, spot, settings, camera, 2048, data);
+    const Mat4d matrix = render::TranslatedWorldToShadowClip(setup, camera);
+    CHECK(data[1].z == static_cast<float>(matrix.At(1, 2)) &&
+          data[3].w == static_cast<float>(matrix.At(3, 3)));
+    const auto uvOf = [&](double x, double y) noexcept {
+        return Vec3d(x * data[4].x + data[4].y, y * data[4].z + data[4].w, 0.0);
+    };
+    const Vec3d topLeft = uvOf(-1.0, 1.0);
+    const Vec3d bottomRight = uvOf(1.0, -1.0);
+    CHECK(Near(topLeft.x, 512.0 / 2048.0, 1e-6) && Near(topLeft.y, 256.0 / 2048.0, 1e-6));
+    CHECK(Near(bottomRight.x, (512.0 + 256.0) / 2048.0, 1e-6) &&
+          Near(bottomRight.y, (256.0 + 256.0) / 2048.0, 1e-6));
+    CHECK(Near(data[5].x, (512.0 + render::ShadowBorder) / 2048.0, 1e-6) &&
+          Near(data[5].w, (256.0 + 256.0 - render::ShadowBorder) / 2048.0, 1e-6));
+    // local 전이 배율 = 1/((1/60)·2·0.5) = 60.
+    CHECK(data[6].x == 0.0f && Near(data[6].w, 60.0, 1e-4));
+    setup.placed = false;
+    render::PackShadowViewData(setup, spot, settings, camera, 2048, data);
+    CHECK(data[6].w == 0.0f && data[0].x == 0.0f);
 }
 
 } // namespace shadow_setup_tests_file

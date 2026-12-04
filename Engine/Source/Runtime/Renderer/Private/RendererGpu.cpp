@@ -1931,6 +1931,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     }
 
+    // 표본할 atlas다(26.7절): 그림자가 없으면 1×1 clear-1 대체 atlas(모든 표본이 빛)다.
+    GraphTexture sampledAtlas = shadowAtlas;
+    if (shadowAtlas.IsNull()) {
+        graphics::TextureDesc fallbackDesc;
+        fallbackDesc.width = 1;
+        fallbackDesc.height = 1;
+        fallbackDesc.format = RendererShadowAtlasFormat;
+        fallbackDesc.usage = graphics::TextureUsage::DepthStencil;
+        auto fallback = graph.CreateTexture(fallbackDesc, "ShadowAtlasEmpty");
+        if (!fallback) {
+            return Result<void>::Failure(fallback.Error());
+        }
+
+        GraphDepthTarget clearTarget;
+        clearTarget.texture = fallback.Value();
+        clearTarget.clearDepth = 1.0f;
+        GraphPassAccesses clearAccesses(graph);
+        clearAccesses.DepthTarget(clearTarget);
+        if (auto added =
+                graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster, GraphPassFlags::None,
+                              clearAccesses, [](GraphPassContext&) noexcept {});
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        sampledAtlas = fallback.Value();
+    }
+
     for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
         const RenderViewResult& view = views[viewIndex];
         auto viewBlock = ViewConstantBlock(buffers, viewIndex);
@@ -2145,11 +2173,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             *baseParameters = *parameters;
             baseParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             baseParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
+            baseParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics);
+                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord baseRecord = record;
             baseRecord.parameters = baseParameters;
             baseRecord.draws = baseDraws.Value();
@@ -2242,6 +2272,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.gbufferC = output.gbufferC;
             lighting.lightData = lightGridOutput.lightDataView;
             lighting.lightGrid = lightGridOutput.gridView;
+            lighting.shadowAtlas = sampledAtlas;
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
