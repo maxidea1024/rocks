@@ -1,0 +1,76 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/RenderHandle.h>
+#include <RenderData/RendererFramePacket.h>
+#include <RenderGraph/RenderGraph.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+
+namespace rocks::render {
+
+class ShaderSet;
+class SharedConstantSlotTable;
+
+// 렌더 lane 처리기가 장면 packet을 그리는 도우미다(Docs/Design/Renderer 23.7절 RS0b4c). Renderer와
+// RendererGpu를 갖고, 한 lane 프레임의 장면 packet들(게임 lane RenderSceneConnection이 만든 월드
+// 순 packet)을 적용·업로드한 뒤 처리기의 그래프에 장면 pass를 더한다. tone map·UI·present는
+// 처리기 몫이다(장면 색 — outputs).
+//
+// 사용 예(처리기 — 렌더 lane):
+//   OnLaneStart: scenes.Open(device, handles, *resources.Shaders(), resources.ProjectShaders(),
+//   slots); 프레임 함수: scenes.Record(device, handles, graph, cache, context.FrameNumber(),
+//   packet.scenes,
+//                              packet.removedScenes, outputs, retired);
+//                // outputs[0].sceneColor를 tone map → 그래프 실행 → retired를 lane Retire
+//   OnLaneStop: scenes.Close(device, retired);
+//
+// 스레드: 렌더 lane(장치 소유 스레드) 전용이다.
+class ROCKS_RENDERER_API RendererLaneScenes {
+public:
+    RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
+                       const RendererGpuDesc& gpuDesc) noexcept;
+
+    RendererLaneScenes(const RendererLaneScenes&) = delete;
+    RendererLaneScenes& operator=(const RendererLaneScenes&) = delete;
+
+    // RendererGpu를 열고 머티리얼 판정 문맥을 건다(Project 집합이 있을 때). hooks는 텍스처 크기
+    // 공급이다(없으면 머티리얼 텍스처 크기 상수가 0 — RS-T2 후속). 오류: RendererGpu::Open·
+    // InstallMaterialContext의 오류.
+    Result<void> Open(RenderHandleTable& handles, ShaderSet& shaders, ShaderSet* projectShaders,
+                      const SharedConstantSlotTable& slots,
+                      const RendererGpuMaterialHooks& hooks = {}) noexcept;
+
+    // 사라진 장면을 놓고(Renderer·RendererGpu RemoveScene), packets를 순서대로 적용
+    // (Renderer::ApplyFrame — frameNumber는 lane 프레임 번호) → 업로드 → 장면 pass(graph)한다.
+    // outputs에 packet 순·view 순 결과를 붙이고, 그래프 실행 뒤 회수할 handle을 retired에 붙인다.
+    // 한 packet이 실패해도 나머지는 계속하고 첫 오류를 돌려준다(그 장면은 Log Error). 오류: Open 전
+    // NotReady, 적용·업로드·pass 오류.
+    Result<void> Record(graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
+                        PipelineCache& cache, uint64 frameNumber,
+                        Span<const RendererFramePacket> packets,
+                        Span<const RenderSceneId> removedScenes,
+                        Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired) noexcept;
+
+    // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
+    void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
+
+    bool IsOpen() const noexcept {
+        return open_;
+    }
+
+    const Renderer& GetRenderer() const noexcept {
+        return renderer_;
+    }
+
+private:
+    Renderer renderer_;
+    RendererGpu gpu_;
+    bool open_ = false;
+};
+
+} // namespace rocks::render

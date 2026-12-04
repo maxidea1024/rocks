@@ -348,6 +348,24 @@ struct ObjectGraphLoadOptions {
     // (Docs/Design/EventReflection.ko.md ED24 — 에디터 로드는 켜서 다시 저장할 때 잃지 않고, 게임은
     // 끄고 버린다. 보존하면 EventBindingUnresolved, 버리면 EventBindingDropped 진단이다).
     bool keepUnresolvedEventBindings = false;
+    // 참이면 1단계가 노드를 건너뛴다(Docs/Design/LevelPackage 2.5절 LP9 — UE가 모르는 Actor를
+    // 경고와 함께 빼고 여는 것): 등록되지 않은 타입의 객체 노드, Outer 사슬에 건너뛴 노드가 있는
+    // 노드(선언 subobject 노드 포함), 참조 위치 자체가 Required 단일 필드·struct
+    // 멤버(ObjectRefArray 원소·ObjectRefMap 값·Optional이 아님 — 배열 원소 struct·InstancedStruct
+    // 안의 Required 멤버는 단일이다)이고 그 대상이 건너뛴 노드인 노드(고정점 — 노드 순서로 되풀이,
+    // 그 노드가 선언 subobject 노드면 소유 노드를 건너뛴다 — subobject만 뺄 수 없다). 건너뛴 노드는
+    // 만들지 않고 (미등록 타입은 Record도 해석하지 않는다) 노드마다 hooks 진단 UnknownNodeSkipped를
+    // 한 번 낸다(1단계 hook — Validate 스레드). 그 노드를 가리키는 값(컨테이너 원소·Required 아닌
+    // 단일 참조·weak)은 null로 적용하고 기대 형식을 검사하지 않는다 — 컨테이너의 null 정리는 소비자
+    // 몫이다(World AdoptLevel). 대상이 건너뛴 노드인 이벤트 바인딩은 진단 없이 버린다(null 대상
+    // 규칙). 노드 1을 건너뛰어야 하면 NotFound다. hooks 없이 켜면 InvalidArgument다(진단 없이
+    // 버리지 않는다). 거짓(기본)이면 미등록 타입은 지금처럼 NotFound다. 건너뛴 노드를 거쳐야만 닿는
+    // 노드는 건너뛰지 않는다(단계형 복원은 고아로 만든다, 편의 복원은 도달 검사가 거부한다).
+    // 처음부터 건너뛴 노드(미등록 타입·Outer)는 1단계 집계(외부 참조 쓰임·Soft 수집·Name)에 들지
+    // 않지만, 고정점에서 늦게 건너뛴 노드는 이미 1단계를 거쳐 그 집계와 hook 호출이 남는다(외부
+    // 참조가 있는 패키지 로드는 이 옵션을 켜지 않는다). 2a 뒤 Nodes()의 건너뛴 노드 자리는 null
+    // handle이다(prepare도 같다).
+    bool skipUnknownNodeTypes = false;
     // 미선언 enum·높은 버전·모르는 필드의 처리와 이 데이터에 없어야 하는 플래그(excludedFlags —
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
@@ -443,8 +461,10 @@ struct GraphNodeSummary {
     // 선언 subobject 노드(graph 형식 3 종류 1)인지와 그 SubobjectGuid다.
     bool declaredSubobject = false;
     Guid subobjectId{};
-    // Record 저장 버전이다.
+    // Record 저장 버전이다(처음부터 건너뛴 노드는 0 — Record를 읽지 않는다).
     uint32 version = 0;
+    // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes — 객체를 만들지 않는다).
+    bool skipped = false;
 };
 
 // 외부 참조 하나의 쓰임이다(1단계가 그래프 안 외부 참조 값으로 모은다 — 저장의 GraphExternal과 같은
@@ -638,7 +658,7 @@ public:
 
     // 2a 뒤의 노드 handle이다(local ID − 1 위치). 공개 전 객체라 Commit 전에는 그 트랜잭션의 Get·
     // GetForWrite·참조 대상·Commit roots로만 쓴다. CreateObjects가 성공하기 전에는 비어 있고,
-    // Stage가 살아 있는 동안 유효하다.
+    // Stage가 살아 있는 동안 유효하다. 건너뛴 노드(skipUnknownNodeTypes)의 자리는 null이다.
     Span<const ObjectHandle> Nodes() const noexcept {
         return nodes_.View();
     }

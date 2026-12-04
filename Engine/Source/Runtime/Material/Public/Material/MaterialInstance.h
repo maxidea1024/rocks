@@ -8,6 +8,7 @@
 #include <Material/MaterialLayerStack.h>
 #include <Material/MaterialLightBakeOverrides.h>
 #include <Material/MaterialStaticPermutation.h>
+#include <Material/ParameterCollection.h>
 #include <Material/TextureParameterOverride.h>
 #include <Material/UserSceneTextureOverride.h>
 #include <MaterialSchema/AssetParameterOverride.h>
@@ -53,7 +54,8 @@ public:
           sparseVolumeTextureOverrides(allocator), fontOverrides(allocator),
           userSceneTextureOverrides(allocator), staticSwitchOverrides(allocator),
           staticComponentMaskOverrides(allocator), staticEnumOverrides(allocator),
-          traitOverrides(allocator), staticPermutation(allocator)
+          traitOverrides(allocator), layerTextures(allocator), layerCollections(allocator),
+          staticPermutation(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           layerStack(allocator)
@@ -86,6 +88,14 @@ public:
     ROCKS_PROPERTY() Array<material::StaticEnumOverride> staticEnumOverrides;
     ROCKS_PROPERTY() material::MaterialTraitOverrides traitOverrides;
     ROCKS_PROPERTY() MaterialLightBakeOverrides lightBakeOverrides;
+    // 레이어 스택 override로만 닿는 텍스처·컬렉션이다(12.10절 MS7a 5항 — Hard, 레이어 함수는 Build
+    // 의존이라 쿠킹 대상·실행 참조가 되려면 인스턴스가 쥔다). overridesLayerStack인 인스턴스만
+    // 채운다: 자기 유효 스택으로 모은 참조 가운데 루트 referencedTextures·parameterCollections와
+    // 조상의 레이어 표에 없는 것(SyncMaterialInstanceReferences). 변형 artifact의 번호 공간은 루트
+    // 표 뒤에 사슬(루트 쪽 → 주인)의 이 표를 차례로 이은 것이다(ResolveMaterialReferenceTables).
+    ROCKS_PROPERTY() ObjectRefArray<Texture> layerTextures;
+    ROCKS_PROPERTY() ObjectRefArray<ParameterCollection> layerCollections;
+
     // static 변형의 쿠킹 데이터다(12.9절 MS6b2 — 에디터 패키지에서는 빈다, 변형이 아니면 쿠킹
     // 패키지에서도 빈다).
     ROCKS_PROPERTY() MaterialStaticPermutation staticPermutation;

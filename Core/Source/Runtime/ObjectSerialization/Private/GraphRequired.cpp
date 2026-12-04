@@ -97,6 +97,10 @@ private:
 usize LargestStoredRequired(const Array<LoadNode>& nodes, uint32 excludedFlags) noexcept {
     usize largest = 0;
     for (const LoadNode& node : nodes) {
+        if (node.skipped) {
+            continue;
+        }
+
         const TypeSchema& schema = node.lease.Schema();
         for (const StoredField& stored : node.fields) {
             const FieldSchema& field = schema.fields[stored.schemaIndex];
@@ -131,6 +135,10 @@ Result<void> CheckRequiredFields(Allocator& allocator, ConstructionContext& tran
 
     for (usize index = 0; index < nodes.Size(); ++index) {
         const LoadNode& node = nodes[index];
+        if (node.skipped) {
+            continue;
+        }
+
         const TypeLease& lease = node.lease;
         const TypeSchema& schema = lease.Schema();
         context.BeginObject(node.type, static_cast<uint32>(index));

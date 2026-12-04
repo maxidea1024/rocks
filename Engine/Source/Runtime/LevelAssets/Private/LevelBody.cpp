@@ -495,11 +495,31 @@ Result<void> DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, T
     return Result<void>::Success();
 }
 
+namespace {
+
+// 건너뛰기면 graph 옵션의 hooks를 건너뛰기 hook으로 바꾼다(호출자 hook은 그 hook이 넘긴다).
+ObjectGraphLoadOptions WithSkipHooks(const ObjectGraphLoadOptions& options, FieldCodecHooks& skip,
+                                     bool skipUnknownTypes) noexcept {
+    ObjectGraphLoadOptions graph = options;
+    if (skipUnknownTypes) {
+        graph.hooks = &skip;
+        graph.skipUnknownNodeTypes = true;
+    }
+
+    return graph;
+}
+
+} // namespace
+
 LevelBodyStage::LevelBodyStage(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& types,
                                const ObjectAccessContext& access, Span<const uint8> bytes,
-                               const ObjectGraphLoadOptions& options) noexcept
-    : allocator_(allocator), bytes_(bytes), graph_(allocator, registry, types, access, options),
+                               const ObjectGraphLoadOptions& options,
+                               bool skipUnknownTypes) noexcept
+    : allocator_(allocator), bytes_(bytes),
+      graph_(allocator, registry, types, access,
+             WithSkipHooks(options, skipHooks_, skipUnknownTypes)),
       types_(allocator), subobjects_(allocator), changedDefaults_(allocator) {
+    skipHooks_.user = options.hooks;
 }
 
 // LevelBodyStage 내부 칸에 닿는 단계 함수들의 문이다.
@@ -552,6 +572,15 @@ struct LevelBodyAccess {
 
         for (const LevelBodyType& row : tables.types) {
             auto lease = types.Acquire(row.type);
+            if (!lease && lease.Error() == ErrorCode::NotFound && options.skipUnknownTypes) {
+                // 건너뛸 타입이다(지문 판정 밖 — 노드 수는 Validate가 센다, 2.5절 LP9).
+                Log::Warning(LogLevelBody,
+                             "Level body node type {Type} is not registered; its objects are "
+                             "skipped and the level opens without them",
+                             row.type);
+                continue;
+            }
+
             if (!lease) {
                 if (lease.Error() == ErrorCode::NotFound) {
                     Log::Error(LogLevelBody,
@@ -602,6 +631,10 @@ struct LevelBodyAccess {
 
         for (const LevelBodySubobject& row : tables.subobjects) {
             auto owner = types.Acquire(row.owner);
+            if (!owner && owner.Error() == ErrorCode::NotFound && options.skipUnknownTypes) {
+                continue;
+            }
+
             if (!owner) {
                 return Out::Failure(owner.Error());
             }
@@ -646,8 +679,8 @@ struct LevelBodyAccess {
             graph.policy.newerVersion = NewerVersionPolicy::LoadNewerSkippingUnknown;
         }
 
-        auto stage = UniquePtr<LevelBodyStage>::TryMake(allocator, allocator, registry, types,
-                                                        access, bytes, graph);
+        auto stage = UniquePtr<LevelBodyStage>::TryMake(
+            allocator, allocator, registry, types, access, bytes, graph, options.skipUnknownTypes);
         if (!stage) {
             return Out::Failure(stage.Error());
         }
@@ -717,12 +750,19 @@ struct LevelBodyAccess {
             }
 
             const usize row = low;
-            if (row == stage.types_.Size() || stage.types_[row].type != value.type ||
-                stage.types_[row].schemaVersion != value.version) {
+            // 건너뛴 노드(LP9)는 Record를 읽지 않아 버전이 없다 — 행 쓰임만 센다(Outer를 따라
+            // 건너뛴 선언 subobject 노드는 타입도 없다).
+            if (value.skipped) {
+                if (row < stage.types_.Size() && stage.types_[row].type == value.type) {
+                    typeUsed[row] = true;
+                }
+            } else if (row == stage.types_.Size() || stage.types_[row].type != value.type ||
+                       stage.types_[row].schemaVersion != value.version) {
                 return corrupt();
+            } else {
+                typeUsed[row] = true;
             }
 
-            typeUsed[row] = true;
             if (!value.declaredSubobject) {
                 continue;
             }
@@ -752,8 +792,10 @@ struct LevelBodyAccess {
             subobjectUsed[match] = true;
         }
 
+        // 건너뛴 노드가 있으면 그 타입만 쓰던 행(타입 없는 건너뛴 선언 subobject)이 쓰이지 않을 수
+        // 있다 — 그때는 쓰이지 않는 행을 손상으로 보지 않는다.
         for (const bool used : typeUsed) {
-            if (!used) {
+            if (!used && stage.skipHooks_.skipped == 0) {
                 return corrupt();
             }
         }
@@ -803,6 +845,13 @@ struct LevelBodyAccess {
         // 이벤트 바인딩 수는 쓰지 않는다(미해결 바인딩은 graph 진단으로 hooks에 간다).
         if (auto bound = stage.graph_.BindEvents(); !bound) {
             return Out::Failure(bound.Error());
+        }
+
+        if (stage.skipHooks_.skipped != 0) {
+            Log::Warning(LogLevelBody,
+                         "Level body skipped {Count} objects of unregistered types or objects "
+                         "that require them; the level opened without them",
+                         stage.skipHooks_.skipped);
         }
 
         return Out::Success(Move(held[0]));

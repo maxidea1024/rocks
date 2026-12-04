@@ -1,0 +1,80 @@
+#include <Renderer/RendererLaneScenes.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Renderer/RendererLog.h>
+
+namespace rocks::render {
+
+RendererLaneScenes::RendererLaneScenes(Allocator& allocator, const RendererDesc& desc,
+                                       const RendererGpuDesc& gpuDesc) noexcept
+    : renderer_(allocator, desc), gpu_(allocator, renderer_, gpuDesc) {
+}
+
+Result<void> RendererLaneScenes::Open(RenderHandleTable& handles, ShaderSet& shaders,
+                                      ShaderSet* projectShaders,
+                                      const SharedConstantSlotTable& slots,
+                                      const RendererGpuMaterialHooks& hooks) noexcept {
+    if (auto opened = gpu_.Open(shaders, projectShaders, slots); !opened) {
+        return opened;
+    }
+
+    if (projectShaders != nullptr) {
+        if (auto installed = gpu_.InstallMaterialContext(handles, hooks); !installed) {
+            return installed;
+        }
+    }
+
+    open_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTable& handles,
+                                        RenderGraph& graph, PipelineCache& cache,
+                                        uint64 frameNumber, Span<const RendererFramePacket> packets,
+                                        Span<const RenderSceneId> removedScenes,
+                                        Array<RendererSceneOutput>& outputs,
+                                        Array<RenderHandle>& retired) noexcept {
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const RenderSceneId scene : removedScenes) {
+        gpu_.RemoveScene(device, scene, retired);
+        (void)renderer_.RemoveScene(scene);
+    }
+
+    Result<void> first = Result<void>::Success();
+    for (const RendererFramePacket& packet : packets) {
+        const char* stage = "apply";
+        ErrorCode error = ErrorCode::None;
+        if (auto applied = renderer_.ApplyFrame(packet, frameNumber); !applied) {
+            error = applied.Error();
+        } else if (auto uploaded = gpu_.UploadScene(device, handles, packet.scene); !uploaded) {
+            stage = "upload";
+            error = uploaded.Error();
+        } else if (auto added = gpu_.AddScenePasses(device, handles, graph, cache, packet.scene,
+                                                    outputs, retired);
+                   !added) {
+            stage = "scene passes";
+            error = added.Error();
+        }
+
+        if (error != ErrorCode::None) {
+            Log::Error(LogRenderer, "Render scene {Scene} frame {Frame} failed at {Stage}: {Error}",
+                       static_cast<uint64>(packet.scene.index), frameNumber, stage,
+                       ErrorCodeName(error));
+            if (first) {
+                first = Result<void>::Failure(error);
+            }
+        }
+    }
+
+    return first;
+}
+
+void RendererLaneScenes::Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept {
+    gpu_.Close(device, retired);
+    open_ = false;
+}
+
+} // namespace rocks::render

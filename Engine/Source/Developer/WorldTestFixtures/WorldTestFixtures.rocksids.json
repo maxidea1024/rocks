@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::NeedyComponent::needed",
+      "id": "6cf66f7a989b4e579fab764ee617396e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SaveActor::asset",
       "id": "3c26e0afd09349a2900c53d3e3e50119",
       "aliases": [],
@@ -59,6 +66,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::NeedyActor::needy",
+      "id": "344791e63f6a43ca99f841a7c0cd36e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::SubobjectActor::logic",
       "id": "7b3fc807c25f436a91dc52b05240fae9",
       "aliases": [],
@@ -110,6 +124,20 @@
       "kind": "subobject",
       "name": "rocks::world_fixture::SubobjectStaticPartActor::root",
       "id": "2afa7f8954b24616b5b2b8515baeffb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NeedyActor",
+      "id": "c58942cf148f4a5885a90f153833c055",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NeedyComponent",
+      "id": "f9baff0c326a4661836c34668c854d16",
       "aliases": [],
       "retired": false
     },

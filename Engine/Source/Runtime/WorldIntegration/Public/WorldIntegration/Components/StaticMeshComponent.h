@@ -112,6 +112,11 @@ public:
         return loadedMesh_;
     }
 
+    // 메시 슬롯 slot을 그리는 머티리얼 에셋이다(Docs/Design/Renderer 23.7절 RS0b4b — UE
+    // UStaticMeshComponent::GetMaterial 순서): 비어 있지 않은 override, 아니면 로드 사본의 메시
+    // 슬롯 머티리얼, 둘 다 없으면 null(엔진 기본 머티리얼).
+    AssetId RenderMaterialAsset(uint32 slot) const noexcept;
+
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials — 메시가 없으면 0).
     usize NumMaterials() const noexcept override {
         return loadedMeshInfo_ ? loadedMesh_.materialSlotCount : 0;
@@ -359,6 +364,13 @@ protected:
     // 정보가 없으면 거짓(위치의 점).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
+    // Render 상태(23.7절 RS0b4b — UE CreateRenderState_Concurrent·SendRenderTransform_Concurrent):
+    // 보이면 월드 렌더 장면에 프리미티브로 넣고, 변환은 표지만 세운다.
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
     // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
@@ -433,6 +445,9 @@ private:
     // 로드 사본(저장하지 않는다 — 30.3절).
     ROCKS_NATIVE() bool loadedMeshInfo_ = false;
     ROCKS_NATIVE() StaticMeshLoadInfo loadedMesh_;
+    // 렌더 장면 프리미티브 id(slot index·generation — 0이면 없음)다.
+    ROCKS_NATIVE() uint32 renderPrimitiveIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderPrimitiveGeneration_ = 0;
 };
 
 } // namespace rocks

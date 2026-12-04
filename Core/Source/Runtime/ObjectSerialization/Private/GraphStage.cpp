@@ -165,6 +165,7 @@ Result<GraphNodeSummary> ObjectGraphStage::NodeSummary(usize node) const noexcep
     summary.declaredSubobject = source.kind != NodeKindObject;
     summary.subobjectId = source.subobjectId;
     summary.version = source.version;
+    summary.skipped = source.skipped;
     return Result<GraphNodeSummary>::Success(summary);
 }
 
@@ -196,7 +197,8 @@ Result<void> ObjectGraphStage::ApplyFields(ConstructionContext& transaction,
     // 짠다(Docs/Design/Prefab 10.4절 — Record가 목록을 통째로 바꾼 뒤).
     for (usize index = 0; applied && index < data_->envelope.nodes.Size(); ++index) {
         const LoadNode& node = data_->envelope.nodes[index];
-        if (node.kind == NodeKindObject && node.lease.Schema().subobjects.Size() != 0) {
+        if (!node.skipped && node.kind == NodeKindObject &&
+            node.lease.Schema().subobjects.Size() != 0) {
             applied = transaction.RestoreDeclaredSubobjectList(node.handle);
         }
     }

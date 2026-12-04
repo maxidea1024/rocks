@@ -30,4 +30,25 @@ ROCKS_MATERIALCOOK_API Result<bool>
 MaterialReferencesInSync(const MaterialCookGatherContext& context, ObjectHandle material,
                          const MaterialCookSources& sources, AssetId& missing) noexcept;
 
+// 인스턴스 레이어 참조 동기화다(12.10절 MS7a 5항). overridesLayerStack인 instance의 layerTextures·
+// layerCollections를 유효 레이어 스택(ResolveMaterialLayerStack)으로 루트 그래프를 모은 참조 가운데
+// 루트 표와 조상 레이어 표에 없는 것으로 바꾸고, 아니면 비운다. 인스턴스를 만들거나 고치는
+// 쪽(Unreal 교환 인스턴스 임포트·에디터 저장)이 부른다. changed는 필드가 바뀌었는가다. 오류:
+// instance가 MaterialInstance가 아니면 TypeMismatch, 부모 없음 NotFound, 유효 스택·모으기 오류,
+// Registry 참조 변경 오류, 할당 실패. 에디터 데이터 없는 빌드에서는 Unsupported다.
+//
+// 사용 예:
+//   bool changed = false;
+//   if (auto synced = SyncMaterialInstanceReferences(gather, instance, changed); !synced) { ... }
+ROCKS_MATERIALCOOK_API Result<void>
+SyncMaterialInstanceReferences(const MaterialCookGatherContext& context, ObjectHandle instance,
+                               bool& changed) noexcept;
+
+// sources(instance 변형의 모으기 결과)의 텍스처·atlas·컬렉션 참조가 instance 번호 공간(루트 표 ++
+// 사슬 레이어 표 — ResolveMaterialReferenceTables)에 모두 있는가다. 빠진 첫 참조의 AssetId를
+// missing에 쓴다. 오류: 번호 공간 조회 오류.
+ROCKS_MATERIALCOOK_API Result<bool>
+MaterialInstanceReferencesInSync(const MaterialCookGatherContext& context, ObjectHandle instance,
+                                 const MaterialCookSources& sources, AssetId& missing) noexcept;
+
 } // namespace rocks
