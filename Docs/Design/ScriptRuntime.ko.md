@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 50 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2 구현(EI2f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 51 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2 구현(EI2f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 51(2026-12-04): EI2f8d1을 f8d1a(고정 원소 형식 배열 — 기존 템플릿 상자)·f8d1b(enum·struct 원소 — XF8)로 나눔, 형식 11 대상 목록은 f8d2로(12절).
 - 개정 50(2026-12-04): EI2f8d 설계(12절 — 컨테이너 스크립트 필드, ExternalFieldStorage XF8·XF9 위, f8d1 배열·f8d2 Set·Map; 리뷰 반영: weak 객체 원소, 값 없는 Insert 규칙, 중첩 거부, 원소 수 상한 경고, CLAS 대상 목록 일반형).
 - 개정 49(2026-12-04): EI2f8c2 구현(12절).
 - 개정 48(2026-12-04): EI2f8c2 설계(12절 — `S?` 엔진 struct Optional 스크립트 필드, ExternalFieldStorage XF7 위).
@@ -471,3 +472,8 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - f8d2(Set·Map): XF9 뒤.
   - 시험(f8d1): 원소 종류별(수·문자열·Soft·enum·struct·수학·weak) 배열 필드 등록·캡처·엔진 원소 읽기·쓰기·Insert(값 있음·값 없음 — Soft·enum 거부)·Remove·Clear ↔ VM, VM 쓰기 → 엔진, 분리 상자, 그래프 왕복과 생성 `Array<T>` 필드와 wire byte 대조, 레코드, 상속, struct 원소 ReadOnly 멤버 load 복원, 큰 배열(상한 경계 — 미리 경고), 원소 대상 거부(중첩·배치 밖 멤버 struct 원소 등).
   - f8d2(Set·Map — XF9 뒤): weak 객체 Set 원소·Map 키는 죽은 대상이 여럿이면 null 키가 겹친다(EI2f6 필수 2번과 같은 문제) — 그때 정한다(거부 또는 건너뜀 + 로그).
+- **EI2f8d1 나눔(개정 51 — 구현 착수 때 정함):**
+  - 배열은 Map과 달리 조합 폭증이 없다(원소 형식당 인스턴스 하나). 그래서 C++ 형식이 정해진 원소(수 13·문자열·Soft·weak 객체·수학 미러 7)는 기존 `MakeExternalFieldOps<Array<T>, 원소 종류>`를 쓴다(**f8d1a** — codec·경로가 생성 `Array<T>`와 같은 코드라 wire가 구조로 같다, 인스턴스 약 23벌). host 연산은 T별 템플릿으로 VM 컨테이너 버퍼(`NewContainer` — 원소 모양은 EI2f6 `ElementShape`) ↔ `Array<T>` 상자를 바꾼다.
+  - C++ 형식이 없는 enum·엔진 struct 원소는 XF8 형식 지움 배열로 한다(**f8d1b**).
+  - CLAS 대상 목록(형식 11)은 Map(키·값 대상 둘)이 처음 필요로 하므로 **f8d2**에서 한다. f8d1의 원소 대상(weak 객체 클래스·Soft 에셋 클래스·enum·struct)은 기존 `targetId` 하나로 담는다 — 컴파일러가 `Array<T>`·`Set<T>` 필드(Buf 1 slot)의 T 대상을 싣는다.
+  - 엔진 필드 `maxElements`는 0(무제한)이 아니라 codec 상한 `MaxArrayElements`로 둔다(Core 저장의 `count > maxElements` 검사 — 0이면 비어 있지 않은 배열이 모두 거부된다).
