@@ -435,11 +435,33 @@ int Run(launch::ApplicationContext& context) noexcept {
             }
         }
 
-        return gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
-                                       gallery::GalleryWindow::TopLevelTabs, GalleryWidth,
-                                       snapshotHeight)
-                   ? 0
-                   : 7;
+        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
+                                                    gallery::GalleryWindow::TopLevelTabs,
+                                                    GalleryWidth, snapshotHeight);
+            !captured) {
+            Log::Error(LogUiDemo, "The gallery snapshot failed: {Error}",
+                       ErrorCodeName(captured.Error()));
+            return 7;
+        }
+
+        // 프로젝트 설정 창(독립 창 — 16.11절)도 찍는다(Gallery-Project Settings.ppm).
+        auto settings = gallery.CreateProjectSettings();
+        if (!settings) {
+            Log::Error(LogUiDemo, "The Project Settings window could not be created: {Error}",
+                       ErrorCodeName(settings.Error()));
+            return 7;
+        }
+
+        constexpr StringView settingsTab[] = {gallery::GalleryWindow::ProjectSettingsTab};
+        if (auto captured = gallery::CaptureGallery(allocator, renderer, settings.Value(), icons,
+                                                    settingsTab, GalleryWidth, snapshotHeight);
+            !captured) {
+            Log::Error(LogUiDemo, "The Project Settings snapshot failed: {Error}",
+                       ErrorCodeName(captured.Error()));
+            return 7;
+        }
+
+        return 0;
     }
 
     // 창 아이콘은 Rocks 로고다(Docs/Design/UiToolkit 19.6절). 읽지 못하면 원인을 남기고 OS 기본

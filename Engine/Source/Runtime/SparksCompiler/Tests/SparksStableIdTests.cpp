@@ -253,12 +253,13 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
     var Partner: Actor?;
     var Count = 1;
     var Gem: Soft<Pack>?;
+    var Note = "x";
 }
 )"));
         const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
         REQUIRE(module);
         const BytecodeClass& keeper = module->classes[0];
-        REQUIRE(keeper.fieldCount == 3);
+        REQUIRE(keeper.fieldCount == 4);
         const BytecodeTypeField& partner = module->classFields[keeper.firstField];
         const BytecodeTypeField& count = module->classFields[keeper.firstField + 1];
         const BytecodeTypeField& gem = module->classFields[keeper.firstField + 2];
@@ -285,9 +286,11 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
             return WriteBytecodeFile(changed, again) &&
                    !ReadBytecodeFile(again.View(), reread, why);
         };
-        read.classFields[read.classes[0].firstField + 1].targetId = BytecodeStableId{0, 9};
+        // 문자열(Buf) 필드에는 대상 TypeId가 없다(수 필드 1·2 slot은 enum 대상일 수 있어 verifier가
+        // 받고 host가 판정한다 — ScriptRuntime 12절 EI2f8b).
+        read.classFields[read.classes[0].firstField + 3].targetId = BytecodeStableId{0, 9};
         CHECK(rejects(read));
-        read.classFields[read.classes[0].firstField + 1].targetId = BytecodeStableId{};
+        read.classFields[read.classes[0].firstField + 3].targetId = BytecodeStableId{};
         read.classes[0].baseName = NoBytecodeIndex;
         CHECK(rejects(read));
     }

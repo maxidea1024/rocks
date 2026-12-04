@@ -25,6 +25,8 @@ struct ScriptFieldRecord {
     ScriptClassRecord* owner = nullptr;
     Guid id{};
     ValueKind kind = ValueKind::Opaque;
+    // 엔진 필드 값 형식이다(enum이면 그 TypeId — 12절 EI2f8b).
+    ValueType value{};
     // 필드 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)과 수학 미러 필드의 표 항목(12절 EI2f8a —
     // 아니면 null)이다.
     StringView name;

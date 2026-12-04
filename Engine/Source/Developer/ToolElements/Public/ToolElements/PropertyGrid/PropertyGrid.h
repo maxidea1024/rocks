@@ -57,6 +57,9 @@ public:
         // 값 열 비율이 바뀌면 부른다(저장 — 분할선 끌기를 놓을 때, 비율이 실제로 바뀌었을 때만).
         Delegate<void(float)> onValueRatioChanged{};
         float valueRatio = PropertyGridValueColumnRatio;
+        // 위 줄(검색 상자·보기 설정)을 둔다. 거짓이면 호출자가 자기 검색 상자 글자를
+        // SetSearchText로 넘긴다(UE bCustomFilterAreaLocation — 프로젝트 설정 창, 35.11.32).
+        bool showFilterArea = true;
     };
 
     PropertyGrid(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
@@ -114,13 +117,15 @@ public:
     bool IsItemVisible(uint64 key) const noexcept;
     // 지금 붙은 행 Element다(없으면 nullptr — 시험·접근성).
     Element* RowElement(uint64 key) const noexcept;
-    // 시험 접근자다.
+    // 시험 접근자다(위 줄을 숨겼으면 Search·ViewOptionsButton은 nullptr).
     SearchBox* Search() const noexcept;
     Button* ViewOptionsButton() const noexcept;
     TreeView* Tree() const noexcept;
     TextLabel* EmptyMessage() const noexcept;
     MenuAnchor* RowMenu() const noexcept;
     ScrollBar* VerticalScrollBar() const noexcept;
+    // 지금 붙은 배열 머리 행의 더하기 단추다(없으면 nullptr — 시험용).
+    Button* ArrayAddButton(uint64 key) const noexcept;
     // 검색 테두리(검색 중 트리 전체 — UE Searching.SearchActiveBorder)를 그리는지다.
     bool IsSearchBorderShown() const noexcept;
 
@@ -171,6 +176,8 @@ public:
     bool RowPointerShortcut(uint64 key, bool paste) noexcept;
     // 행 분할선 끌기를 놓았다(값 열 비율이 바뀌었으면 onValueRatioChanged).
     void ColumnsResizeFinished() noexcept;
+    // 배열 머리의 더하기가 원소를 더했다 — 다시 읽고 머리·조상을 펼친다(35.11.34).
+    void ArrayElementAdded(uint64 headerKey) noexcept;
     // 복사·붙여넣기 맥박의 남은 비율(1 → 0, 없으면 0)이다.
     float PulseAmount(uint64 key) const noexcept;
 
