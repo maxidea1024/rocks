@@ -322,6 +322,11 @@ private:
     // VM 원소 slot(type)을 target의 path(배열 원소·Map 값 — 이미 있는 자리)에 쓴다.
     Result<void> WriteElement(const PathTarget& target, PropertyPath path, const ValueType& type,
                               uint32 layout, const uint64* slots) noexcept;
+    // Registry 컨테이너(강한 참조·참조 struct 원소) 필드에 VM 값을 쓴다(12절 EI2f6b — 미리 검증 뒤
+    // 통지 묶음 안 객체 경로로 Clear·넣기).
+    sparks::VmFaultKind WriteRegistryContainer(sparks::VmHostCall& call, const Binding& binding,
+                                               ObjectHandle object,
+                                               const sparks::VmBuffer* value) noexcept;
     // VM 컨테이너 값(null은 빈 컨테이너)을 상자 안 컨테이너 필드(binding)에 넣는다(Clear 뒤
     // 원소마다).
     Result<void> FillContainer(const PathTarget& box, const Binding& binding,

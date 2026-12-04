@@ -32,6 +32,7 @@ enum class ElementKind : uint8 {
     Soft,
     Math,
     Weak,
+    StrongRef,
     String,
     Struct
 };
@@ -55,6 +56,8 @@ ElementKind ElementKindOf(const ValueType& type) noexcept {
         return ElementKind::Soft;
     case ValueKind::WeakObjectReference:
         return ElementKind::Weak;
+    case ValueKind::ObjectReference:
+        return ElementKind::StrongRef; // Registry 컨테이너 원소(12절 EI2f6b)
     case ValueKind::Utf8String:
         return ElementKind::String;
     case ValueKind::Struct:
@@ -81,6 +84,7 @@ void ElementShape(const ValueType& type, uint8& bank, uint8& slots) noexcept {
         slots = script_math::FindMathMirror(type.type)->slots;
         return;
     case ElementKind::Weak:
+    case ElementKind::StrongRef:
         bank = ContainerRefBank;
         slots = 1;
         return;
@@ -225,7 +229,8 @@ Result<void> ScriptHost::ReadElement(sparks::VmExecution& execution, const PathT
 
         AssetSlots(value.guid, slots[0], slots[1]);
         return Result<void>::Success();
-    case ElementKind::Weak: {
+    case ElementKind::Weak:
+    case ElementKind::StrongRef: {
         auto encoded = ToVm(value.reference);
         if (!encoded) {
             return Result<void>::Failure(encoded.Error());
@@ -346,6 +351,7 @@ Result<void> ScriptHost::ElementValue(const ValueType& type, const uint64* slots
 
         return Result<void>::Success();
     case ElementKind::Weak:
+    case ElementKind::StrongRef:
         out.reference = slots[0] != 0 && IsAlive(slots[0]) ? FromVm(slots[0]) : ObjectHandle{};
         return Result<void>::Success();
     case ElementKind::String:
@@ -558,6 +564,13 @@ sparks::VmFaultKind ScriptHost::SetContainerField(sparks::VmHostCall& call, cons
         return sparks::VmFaultKind::None;
     }
 
+    // Registry 컨테이너(강한 참조·참조 struct 원소)는 상자로 분리할 수 없다(12절 EI2f6b).
+    const ElementKind elementKind = ElementKindOf(binding.element);
+    if (elementKind == ElementKind::StrongRef ||
+        (elementKind == ElementKind::Struct && LayoutHasStrongReference(binding.structLayout))) {
+        return WriteRegistryContainer(call, binding, object, value);
+    }
+
     auto kind = FieldWriteKind(object, binding.member);
     if (!kind) {
         return Fault(call, binding, "write the field", kind.Error());
@@ -656,6 +669,126 @@ Result<void> ScriptHost::FillContainer(const PathTarget& box, const Binding& bin
     }
 
     return Result<void>::Success();
+}
+
+sparks::VmFaultKind ScriptHost::WriteRegistryContainer(sparks::VmHostCall& call,
+                                                       const Binding& binding, ObjectHandle object,
+                                                       const sparks::VmBuffer* value) noexcept {
+    // 모든 원소를 미리 검증한 뒤 통지 묶음 하나 안에서 객체 경로로 Clear 뒤 넣는다(12절 EI2f6b —
+    // f5f 참조 struct와 같은 논리). 검증: 참조는 살아 있으면 원소 기대 클래스, 참조 struct 원소는
+    // CheckStructReferences, 키·단일 값은 ElementValue.
+    const bool map = binding.value.kind == ValueKind::Map;
+    const ElementKind kind = ElementKindOf(binding.element);
+    uint8 keyBank = 0;
+    uint8 keySlots = 0;
+    if (map) {
+        ElementShape(binding.key, keyBank, keySlots);
+    }
+
+    const uint32 count = value == nullptr ? 0 : value->count;
+    for (uint32 index = 0; index < count; ++index) {
+        const uint64* slots = sparks::VmContainerElement(value, index);
+        Result<void> checked = Result<void>::Success();
+        if (map) {
+            FieldValue key(*allocator_);
+            checked = ElementValue(binding.key, slots, key);
+        }
+
+        const uint64* element = slots + keySlots;
+        if (checked && kind == ElementKind::StrongRef && element[0] != 0 && IsAlive(element[0]) &&
+            binding.element.type != TypeId{}) {
+            auto lease = registry_->AcquireType(access_, FromVm(element[0]));
+            if (!lease || !lease.Value().IsA(binding.element.type)) {
+                checked = Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+        } else if (checked && kind == ElementKind::Struct) {
+            checked = CheckStructReferences(binding.structLayout, *BufferOf(element[0]));
+        }
+
+        if (!checked) {
+            Log::Error(LogScriptHostContainer,
+                       "Script value for engine field '{Member}' element {Index} cannot be written",
+                       binding.name, index);
+            return Fault(call, binding, "convert a script container value", checked.Error());
+        }
+    }
+
+    // setter·객체 밖 Registry 컨테이너 필드는 받지 않는다(CN2b 등록 거부 — 방어).
+    if (auto writeKind = FieldWriteKind(object, binding.member);
+        !writeKind || (writeKind.Value() & SetterField) != 0) {
+        return Fault(call, binding, "write the field",
+                     writeKind ? ErrorCode::Unsupported : writeKind.Error());
+    }
+
+    // 비우기는 파괴 요청된 owner에도 되지만 넣기는 Alive가 필요하다 — Clear 전에 본다(넣기 실패로
+    // 필드가 빈 채로 남지 않게).
+    if (auto lifecycle = registry_->InspectLifecycle(access_, object);
+        !lifecycle || lifecycle.Value() != ObjectLifecycle::Alive) {
+        return Fault(call, binding, "write the field", ErrorCode::Destroyed);
+    }
+
+    // ObjectRefMap 값은 키 경로 쓰기가 넣기·교체를 함께 한다(PropertyPath의 Map 항목 규칙 —
+    // Registry Map도 같다).
+    auto group = registry_->BeginNotifyGroup(access_);
+    if (!group) {
+        return Fault(call, binding, "write the field", group.Error());
+    }
+
+    const PathStep top{binding.member};
+    Result<void> written =
+        PathClear(*registry_, access_, object, PropertyPath{Span<const PathStep>(&top, 1)});
+    for (uint32 index = 0; written && index < count; ++index) {
+        const uint64* slots = sparks::VmContainerElement(value, index);
+        if (map) {
+            FieldValue key(*allocator_);
+            Array<uint8> wire(*allocator_);
+            written = ElementValue(binding.key, slots, key);
+            if (written) {
+                written = KeyWire(key, wire);
+            }
+
+            if (written) {
+                const PathKey pathKey{key.kind, wire.View()};
+                const PathStep step{binding.member, 0, PathSelector::Key};
+                written = WriteElement(
+                    object,
+                    PropertyPath{Span<const PathStep>(&step, 1), Span<const PathKey>(&pathKey, 1)},
+                    binding.element, binding.structLayout, slots + keySlots);
+            }
+
+            continue;
+        }
+
+        const PathStep step{binding.member, index, PathSelector::Index};
+        const PropertyPath path{Span<const PathStep>(&step, 1)};
+        if (kind == ElementKind::Struct) {
+            written = PathInsertElement(*registry_, access_, object, path, nullptr);
+            if (written) {
+                written = WriteElement(object, path, binding.element, binding.structLayout, slots);
+            }
+
+            continue;
+        }
+
+        FieldValue element(*allocator_);
+        written = ElementValue(binding.element, slots, element);
+        if (written) {
+            written = PathInsertElement(*registry_, access_, object, path, &element);
+        }
+    }
+
+    group.Value().End();
+    if (written) {
+        return sparks::VmFaultKind::None;
+    }
+
+    // 미리 검증한 뒤 남는 실패(원소 버퍼 성장 OOM·재진입 Busy·관찰자 Registry의 참조 키 예약 —
+    // 12절 한계)는 Clear 뒤라 옛 원소가 지워지고 새 원소 일부만 남는다.
+    Log::Error(LogScriptHostContainer,
+               "Script assignment to engine reference container field '{Member}' failed ({Error}); "
+               "the field's old elements were cleared and only some new elements were written",
+               binding.name, ErrorCodeName(written.Error()));
+    return Fault(call, binding, "write the field", written.Error());
 }
 
 } // namespace rocks

@@ -1000,15 +1000,15 @@
     },
     {
       "kind": "field",
-      "name": "rocks::reflection_fixture::ContainerTarget::guidKeyed",
-      "id": "73cc3536c8064b2199c90a3c14c18ed9",
+      "name": "rocks::reflection_fixture::ContainerTarget::friends",
+      "id": "5f9e35204c404cfea8be1164fd4c7699",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "rocks::reflection_fixture::ContainerTarget::friends",
-      "id": "5f9e35204c404cfea8be1164fd4c7699",
+      "name": "rocks::reflection_fixture::ContainerTarget::guidKeyed",
+      "id": "73cc3536c8064b2199c90a3c14c18ed9",
       "aliases": [],
       "retired": false
     },
@@ -1028,6 +1028,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::links",
+      "id": "78c7cdda6c234861af1e6e463fddc99b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::named",
+      "id": "1d3df2ef2fa742b8a436d073b35ad2de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ContainerTarget::names",
       "id": "4ba2ae6612ca4ea691e31d13db5caffa",
       "aliases": [],
@@ -1037,6 +1051,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ContainerTarget::numbers",
       "id": "bd43a30b08924e1d93a1d58936f4e8e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::owned",
+      "id": "bc6c6f655dde467aa92a13a8e6626457",
       "aliases": [],
       "retired": false
     },
