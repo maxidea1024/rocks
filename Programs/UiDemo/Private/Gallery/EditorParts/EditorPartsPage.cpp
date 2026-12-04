@@ -254,7 +254,8 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
     if (build.Ok()) {
         auto rotator =
             SharedPtr<RotatorInputBox>::TryMake(allocator, allocator, textShaper, platform);
-        auto made = rotator ? rotator.Value()->Initialize(NormalFontSize, {.colorAxisLabels = true})
+        auto made = rotator ? rotator.Value()->Initialize(
+                                  NormalFontSize, {.colorAxisLabels = true, .displayToggle = true})
                             : Result<void>::Failure(rotator.Error());
         if (made) {
             made = rotator.Value()->SetRotator(Rotator<double>(0.0, 90.0, 0.0));

@@ -1,4 +1,5 @@
 #include <ToolElements/Inputs/TransformRowValue.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
@@ -12,6 +13,7 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogTransformRow{"ToolElements.TransformRowValue"};
 // 잠금 아이콘 크기다(UE Icons.Lock·Icons.Unlock 16).
 constexpr Vec2 TransformLockIconSize{16.0f, 16.0f};
 
@@ -38,7 +40,6 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
 
     row_ = row;
     SharedPtr<Element> input;
-    VectorInputBox* box = nullptr;
     if (row == TransformRow::Rotation) {
         auto rotator =
             SharedPtr<RotatorInputBox>::TryMake(allocator_, allocator_, shaper_, platform_);
@@ -49,12 +50,15 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
         auto made = rotator.Value()->Initialize(
             options.fontSize,
             {.colorAxisLabels = options.colorAxisLabels, .allowSpin = options.allowSpin});
+        if (made) {
+            made = rotator.Value()->Vector()->SetSpinDelta(TransformRotationSpinDelta);
+        }
+
         if (!made) {
             return made;
         }
 
         rotator_ = rotator.Value();
-        box = rotator_->Vector();
         input = rotator_;
     } else {
         auto vector =
@@ -86,37 +90,13 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
         }
 
         vector_ = vector.Value();
-        box = vector_.Get();
         input = vector_;
     }
 
-    box->SetOnComponentChanged(Delegate<void(uint32, double)>::CreateLambda(
-        [this](uint32 component, double value) noexcept {
-            changed_.ExecuteIfBound(component, value);
-        }));
-    box->SetOnComponentCommitted(Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
-        [this](uint32 component, double value, SpinCommitReason reason) noexcept {
-            committed_.ExecuteIfBound(component, value, reason);
-        }));
-    box->SetOnDragBegin(Delegate<void(uint32)>::CreateLambda([this](uint32 component) noexcept {
-        // 비율 고정 기준을 끌기 시작 값으로 잡는다(UE SliderScaleRatio).
-        dragging_ = true;
-        for (uint32 i = 0; i < TransformComponentCount; ++i) {
-            dragStart_[i] = GetComponent(i).ValueOr(0.0);
-        }
-
-        dragBegin_.ExecuteIfBound(component);
-    }));
-    box->SetOnDragEnd(Delegate<void(uint32, double)>::CreateLambda(
-        [this](uint32 component, double value) noexcept {
-            dragging_ = false;
-            dragEnd_.ExecuteIfBound(component, value);
-        }));
-    if (row == TransformRow::Scale) {
-        vector_->SetConstrain(VectorInputBox::ConstrainVector::CreateLambda(
-            [this](uint32 component, Span<const double> previous, Span<double> next) noexcept {
-                Constrain(component, previous, next);
-            }));
+    if (rotator_) {
+        WireRotator();
+    } else {
+        WireVector();
     }
 
     // 값 칸 폭(성분 125 × 3)을 고정하고, 배율 행은 잠금 버튼을 붙인다.
@@ -152,6 +132,112 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
 
     content_ = rowStack.Value();
     return Result<void>::Success();
+}
+
+void TransformRowValue::WireRotator() noexcept {
+    // 회전 행은 RotatorInputBox 콜백으로 잇는다 — 안의 VectorInputBox 처리기를 덮으면 Rotator
+    // 콜백이 끊긴다(34.3절).
+    rotator_->SetOnComponentChanged(Delegate<void(uint32, double)>::CreateLambda(
+        [this](uint32 component, double value) noexcept {
+            changed_.ExecuteIfBound(component, value);
+        }));
+    rotator_->SetOnComponentCommitted(
+        Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
+            [this](uint32 component, double value, SpinCommitReason reason) noexcept {
+                committed_.ExecuteIfBound(component, value, reason);
+            }));
+    rotator_->SetOnBeginSliderMovement(Delegate<void(uint32)>::CreateLambda(
+        [this](uint32 component) noexcept { dragBegin_.ExecuteIfBound(component); }));
+    rotator_->SetOnEndSliderMovement(Delegate<void(uint32, double)>::CreateLambda(
+        [this](uint32 component, double value) noexcept {
+            dragEnd_.ExecuteIfBound(component, value);
+        }));
+}
+
+void TransformRowValue::WireVector() noexcept {
+    vector_->SetOnComponentChanged(Delegate<void(uint32, double)>::CreateLambda(
+        [this](uint32 component, double value) noexcept {
+            changed_.ExecuteIfBound(component, value);
+        }));
+    vector_->SetOnComponentCommitted(Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
+        [this](uint32 component, double value, SpinCommitReason reason) noexcept {
+            committed_.ExecuteIfBound(component, value, reason);
+        }));
+    vector_->SetOnDragBegin(Delegate<void(uint32)>::CreateLambda(
+        [this](uint32 component) noexcept { BeginDrag(component); }));
+    vector_->SetOnDragEnd(Delegate<void(uint32, double)>::CreateLambda(
+        [this](uint32 component, double value) noexcept {
+            dragging_ = false;
+            dragEnd_.ExecuteIfBound(component, value);
+        }));
+    if (row_ != TransformRow::Scale) {
+        return;
+    }
+
+    vector_->SetConstrain(VectorInputBox::ConstrainVector::CreateLambda(
+        [this](uint32 component, Span<const double> previous, Span<double> next) noexcept {
+            Constrain(component, previous, next);
+        }));
+    // 성분 콜백 뒤 벡터 콜백이 온다(VectorInputBox::HandleComponent) — 비율로 바뀐 다른 축을 그때
+    // 알린다.
+    vector_->SetOnVectorChanged(Delegate<void(Span<const double>)>::CreateLambda(
+        [this](Span<const double> values) noexcept { ReportConstrained(values, {}); }));
+    vector_->SetOnVectorCommitted(
+        Delegate<void(Span<const double>, SpinCommitReason)>::CreateLambda(
+            [this](Span<const double> values, SpinCommitReason reason) noexcept {
+                ReportConstrained(values, reason);
+            }));
+}
+
+void TransformRowValue::BeginDrag(uint32 component) noexcept {
+    // 비율 고정 기준을 끌기 시작 값으로 잡는다(UE SliderScaleRatio).
+    dragging_ = true;
+    for (uint32 i = 0; i < TransformComponentCount; ++i) {
+        dragStart_[i] = GetComponent(i).ValueOr(0.0);
+    }
+
+    dragBegin_.ExecuteIfBound(component);
+}
+
+void TransformRowValue::ReportConstrained(Span<const double> values,
+                                          Optional<SpinCommitReason> reason) noexcept {
+    if (!constrained_) {
+        return;
+    }
+
+    const uint32 changedComponent = constrained_.Value();
+    constrained_.Reset();
+    for (uint32 i = 0; i < values.Size() && i < TransformComponentCount; ++i) {
+        if (i == changedComponent) {
+            continue;
+        }
+
+        if (reason) {
+            committed_.ExecuteIfBound(i, values[i], reason.Value());
+        } else {
+            changed_.ExecuteIfBound(i, values[i]);
+        }
+    }
+}
+
+void TransformRowValue::SetLockIcon(bool locked) noexcept {
+    if (!lockIcon_) {
+        return;
+    }
+
+    if (auto set = lockIcon_->SetStyleBrush(LockBrush(locked)); !set) {
+        Log::Warning(LogTransformRow, "The scale lock icon could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
+Result<void> TransformRowValue::SetAllowSpin(bool allow) noexcept {
+    VectorInputBox* box = Vector();
+    if (!box) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return box->SetAllowSpin(allow);
 }
 
 Result<void> TransformRowValue::BuildLock() noexcept {
@@ -201,14 +287,14 @@ Result<void> TransformRowValue::BuildLock() noexcept {
         return built;
     }
 
-    Frame* iconFrame = icon.Value().Get();
     lock.Value()->SetOnChanged(
-        Delegate<void(CheckState)>::CreateLambda([this, iconFrame](CheckState state) noexcept {
+        Delegate<void(CheckState)>::CreateLambda([this](CheckState state) noexcept {
             preserve_ = state == CheckState::Checked;
-            (void)iconFrame->SetStyleBrush(LockBrush(preserve_));
+            SetLockIcon(preserve_);
             preserveChanged_.ExecuteIfBound(preserve_);
         }));
     lock_ = lock.Value();
+    lockIcon_ = icon.Value();
     return Result<void>::Success();
 }
 
@@ -257,10 +343,7 @@ Result<void> TransformRowValue::SetPreserveScaleRatio(bool preserve) noexcept {
 
     preserve_ = preserve;
     auto set = lock_->SetState(preserve ? CheckState::Checked : CheckState::Unchecked);
-    if (auto* icon = lock_->ChildAt(0)) {
-        (void)StaticElementCast<Frame>(*icon).SetStyleBrush(LockBrush(preserve));
-    }
-
+    SetLockIcon(preserve);
     return set;
 }
 
@@ -308,6 +391,7 @@ void TransformRowValue::Constrain(uint32 component, Span<const double> previous,
             }
         }
 
+        constrained_ = component;
         return;
     }
 
@@ -323,6 +407,8 @@ void TransformRowValue::Constrain(uint32 component, Span<const double> previous,
             next[i] = previous[i] * factor;
         }
     }
+
+    constrained_ = component;
 }
 
 Vec2 TransformRowValue::ComputeDesiredSize(float) const noexcept {

@@ -251,4 +251,172 @@ TEST(ToolElements_TransformInputResetsCopiesAndPastesRows) {
     bench.app.Shutdown();
 }
 
+// 회전 행은 RotatorInputBox 콜백으로 잇는다 — Rotator()로 꺼낸 상자의 Rotator 콜백도 산다(34.3절).
+TEST(ToolElements_TransformRotationRowKeepsRotatorCallbacks) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto row = SharedPtr<TransformRowValue>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(shaper && row);
+    REQUIRE(row.Value()->Initialize(TransformRow::Rotation,
+                                    {.fontSize = TransformTestFontSize, .allowSpin = false}));
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        REQUIRE(row.Value()->SetComponent(c, 0.0));
+    }
+
+    int rotatorCommits = 0;
+    int rowCommits = 0;
+    row.Value()->Rotator()->SetOnRotatorCommitted(
+        Delegate<void(const Rotator<double>&, SpinCommitReason)>::CreateLambda(
+            [&rotatorCommits](const Rotator<double>& value, SpinCommitReason) noexcept {
+                rotatorCommits += value.roll == 15.0 ? 1 : 0;
+            }));
+    row.Value()->SetOnComponentCommitted(
+        Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
+            [&rowCommits](uint32 component, double value, SpinCommitReason) noexcept {
+                rowCommits += component == 0 && value == 15.0 ? 1 : 0;
+            }));
+    TransformBench bench(allocator);
+    REQUIRE(bench.Build(row.Value()));
+    bench.TypeAndEnter(*row.Value()->Vector(), 0, "15");
+    CHECK(rotatorCommits == 1 && rowCommits == 1);
+    bench.app.Shutdown();
+}
+
+// 배율 잠금은 비율로 바뀐 다른 축도 알린다(바꾼 성분 먼저 — 34.3절). 끌기는 0을 지나도 시작 비율을
+// 지킨다.
+TEST(ToolElements_TransformScaleLockReportsEveryAxis) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto typed = SharedPtr<TransformRowValue>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(shaper && typed);
+    REQUIRE(typed.Value()->Initialize(TransformRow::Scale,
+                                      {.fontSize = TransformTestFontSize, .allowSpin = false}));
+    REQUIRE(typed.Value()->SetPreserveScaleRatio(true));
+    REQUIRE(typed.Value()->SetComponent(0, 1.0));
+    REQUIRE(typed.Value()->SetComponent(1, 2.0));
+    REQUIRE(typed.Value()->SetComponent(2, 4.0));
+    uint32 order[TransformComponentCount * 2] = {};
+    double values[TransformComponentCount * 2] = {};
+    usize reports = 0;
+    typed.Value()->SetOnComponentCommitted(
+        Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
+            [&](uint32 component, double value, SpinCommitReason) noexcept {
+                if (reports < TransformComponentCount * 2) {
+                    order[reports] = component;
+                    values[reports] = value;
+                }
+
+                ++reports;
+            }));
+    TransformBench bench(allocator);
+    REQUIRE(bench.Build(typed.Value()));
+    bench.TypeAndEnter(*typed.Value()->Vector(), 0, "2");
+    REQUIRE(reports == TransformComponentCount);
+    CHECK(order[0] == 0 && order[1] == 1 && order[2] == 2);
+    CHECK(TransformNear(values[0], 2.0) && TransformNear(values[1], 4.0) &&
+          TransformNear(values[2], 8.0));
+    // 잠금을 풀면 바꾼 성분만 알린다(초점을 먼저 풀어 X 칸의 초점 잃음 확정을 앞에 끝낸다).
+    REQUIRE(typed.Value()->SetPreserveScaleRatio(false));
+    (void)bench.app.SetFocus(0, SharedPtr<Element>{});
+    const usize unlocked = reports;
+    bench.TypeAndEnter(*typed.Value()->Vector(), 1, "5");
+    CHECK(reports == unlocked + 1);
+    bench.app.Shutdown();
+
+    auto dragged =
+        SharedPtr<TransformRowValue>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(dragged);
+    REQUIRE(dragged.Value()->Initialize(TransformRow::Scale, {.fontSize = TransformTestFontSize}));
+    REQUIRE(dragged.Value()->SetPreserveScaleRatio(true));
+    REQUIRE(dragged.Value()->SetComponent(0, 1.0));
+    REQUIRE(dragged.Value()->SetComponent(1, 2.0));
+    REQUIRE(dragged.Value()->SetComponent(2, 3.0));
+    int otherChanges = 0;
+    dragged.Value()->SetOnComponentChanged(Delegate<void(uint32, double)>::CreateLambda(
+        [&otherChanges](uint32 component, double) noexcept {
+            otherChanges += component != 0 ? 1 : 0;
+        }));
+    TransformBench dragBench(allocator);
+    REQUIRE(dragBench.Build(dragged.Value()));
+    SpinBox* spin = dragged.Value()->Vector()->Entry(0)->Spin();
+    REQUIRE(spin);
+    // 배율 스핀 델타 0.0025: 문턱(5) 뒤 −600 px면 −1.5 — X가 1 → −0.5로 0을 지난다.
+    const Vec2 size = spin->GetGeometry().size;
+    const Vec2 at = spin->GetGeometry().render.Apply({size.x * 0.5f, size.y * 0.5f});
+    REQUIRE(dragBench.app.RoutePointer(
+        {.type = PointerEventType::Down, .position = at, .source = PointerSource::Mouse}));
+    REQUIRE(dragBench.app.RoutePointer({.type = PointerEventType::Move,
+                                        .position = at - Vec2{6, 0},
+                                        .source = PointerSource::Mouse}));
+    REQUIRE(dragBench.app.RoutePointer({.type = PointerEventType::Move,
+                                        .position = at - Vec2{606, 0},
+                                        .source = PointerSource::Mouse}));
+    const double x = spin->Value();
+    REQUIRE(x < 0.0);
+    CHECK(TransformNear(dragged.Value()->GetComponent(1).Value(), 2.0 * x));
+    CHECK(TransformNear(dragged.Value()->GetComponent(2).Value(), 3.0 * x));
+    CHECK(otherChanges >= 2);
+    REQUIRE(dragBench.app.RoutePointer({.type = PointerEventType::Up,
+                                        .position = at - Vec2{606, 0},
+                                        .source = PointerSource::Mouse}));
+    dragBench.app.Shutdown();
+}
+
+// 위치 단위 표시를 켜면 "1m"을 cm로 받는다(34.3절).
+TEST(ToolElements_TransformLocationAcceptsUnitText) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto row = SharedPtr<TransformRowValue>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(shaper && row);
+    REQUIRE(row.Value()->Initialize(
+        TransformRow::Location,
+        {.fontSize = TransformTestFontSize, .allowSpin = false, .displayLocationUnits = true}));
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        REQUIRE(row.Value()->SetComponent(c, 0.0));
+    }
+
+    TransformBench bench(allocator);
+    REQUIRE(bench.Build(row.Value()));
+    bench.TypeAndEnter(*row.Value()->Vector(), 0, "1m");
+    CHECK(TransformNear(row.Value()->GetComponent(0).Value(), 100.0));
+    bench.app.Shutdown();
+}
+
+// 실행 중 스핀 끄기(대상 여럿 — 34.3절)와 Paste가 칸이 자른 값을 알림.
+TEST(ToolElements_TransformInputSwitchesSpinAndReportsClampedPaste) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto box = SharedPtr<TransformInputBox>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(shaper && box);
+    REQUIRE(box.Value()->Initialize({.fontSize = TransformTestFontSize, .multipleTargets = true}));
+    TransformInputBox& input = *box.Value();
+    NumericEntryBox* entry = input.RowValue(TransformRow::Location)->Vector()->Entry(0);
+    REQUIRE(entry);
+    CHECK(input.IsMultipleTargets() && !entry->IsSpinAllowed());
+    REQUIRE(input.SetMultipleTargets(false));
+    CHECK(!input.IsMultipleTargets() && entry->IsSpinAllowed());
+
+    REQUIRE(input.RowValue(TransformRow::Rotation)->Rotator()->SetSliderRange(-90.0, 90.0));
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        REQUIRE(input.SetComponent(TransformRow::Rotation, c, 0.0));
+    }
+
+    double pitch = 0.0;
+    input.SetOnComponentCommitted(
+        Delegate<void(TransformRow, uint32, double, SpinCommitReason)>::CreateLambda(
+            [&pitch](TransformRow row, uint32 component, double value, SpinCommitReason) noexcept {
+                if (row == TransformRow::Rotation && component == RotatorPitchComponent) {
+                    pitch = value;
+                }
+            }));
+    REQUIRE(WriteTestClipboard("P=200.000000 Y=0.000000 R=0.000000"));
+    REQUIRE(input.PasteRow(TransformRow::Rotation));
+    CHECK(input.GetComponent(TransformRow::Rotation, RotatorPitchComponent).Value() == 90.0);
+    CHECK(pitch == 90.0);
+    // 형식이 틀린 글자는 아무것도 바꾸지 않는다.
+    REQUIRE(WriteTestClipboard("P=1 R=2"));
+    CHECK(!input.PasteRow(TransformRow::Rotation));
+    CHECK(input.GetComponent(TransformRow::Rotation, RotatorPitchComponent).Value() == 90.0);
+}
+
 } // namespace rocks::ui

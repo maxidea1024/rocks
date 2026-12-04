@@ -35,9 +35,14 @@ public:
 
     // 아이콘·스타일·툴팁을 만든다. 한 번만 부른다(두 번째는 AlreadyExists).
     Result<void> Initialize() noexcept;
+    // 값이 기본과 다른지다(다르면 화살표가 보이고 누를 수 있다). 바깥 값이 바뀔 때마다 부른다.
     void SetDiffers(bool differs) noexcept;
     bool Differs() const noexcept;
+    // 자리 맞춤 모드다(true면 다르지 않을 때 Hidden 대신 빈 아이콘·비활성으로 자리를 지킨다 —
+    // 디테일 격자 오른쪽 열, 툴팁은 ResetToDefaultRowToolTip).
     void SetKeepSlot(bool keep) noexcept;
+    // 누를 때 부른다(다를 때만 — 보이지 않거나 비활성이면 부르지 않는다). 기본값 복원은 호출자가
+    // 하고 SetDiffers(false)로 알린다. 콜백이 잡은 대상은 이 버튼보다 오래 살아야 한다.
     void SetOnReset(Delegate<void()>&& callback) noexcept;
 
     StringView DefaultAccessibleText() const noexcept override;

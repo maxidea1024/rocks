@@ -22,7 +22,7 @@ struct TransformInputOptions {
     bool showLocation = true;
     bool showRotation = true;
     bool showScale = true;
-    // 대상이 여럿이면 스핀을 끈다(UE 528·573·653행).
+    // 대상이 여럿이면 스핀을 끈다(UE 528·573·653행). 첫 상태다 — 실행 중에는 SetMultipleTargets.
     bool multipleTargets = false;
     bool displayLocationUnits = false;
 };
@@ -63,6 +63,10 @@ public:
     // 성분 하나를 준다(비우면 섞인 값). 끈 행이면 NotFound, 번호가 범위 밖이면 InvalidArgument다.
     Result<void> SetComponent(TransformRow row, uint32 component, Optional<double> value) noexcept;
     Optional<double> GetComponent(TransformRow row, uint32 component) const noexcept;
+    // 대상이 여럿인지다(true면 모든 행의 스핀을 끈다 — 글자 입력만, UE 528·573·653행). 선택이
+    // 바뀌는 디테일 패널이 다시 만들지 않고 부른다.
+    Result<void> SetMultipleTargets(bool multiple) noexcept;
+    bool IsMultipleTargets() const noexcept;
     // 보조 편의다: 회전은 quaternion을 거쳐 정규화된다(yaw 190 → −170 — 34.3절). Euler를 지키려면
     // SetComponent를 쓴다.
     Result<void> SetTransform(const Transform& transform) noexcept;
@@ -80,8 +84,9 @@ public:
     void SetOnDragEnd(Delegate<void(TransformRow, uint32, double)>&& callback) noexcept;
 
     // 행 값을 클립보드에 쓰고 읽는다(이름 칸 메뉴 Copy·Paste — 섞인 값이면 Copy는 InvalidArgument,
-    // 클립보드가 없으면 NotReady). Paste·기본값 복원은 성분마다 확정 콜백(Enter 사유 — 코드가 준
-    // 확정)을 부른다.
+    // 클립보드가 없으면 NotReady, 글자가 형식에 맞지 않으면 그 오류). Paste·기본값 복원은 세 성분을
+    // 먼저 모두 정하고(하나라도 실패하면 앞 값으로 되돌리고 그 오류) 성분마다 확정 콜백(Enter 사유
+    // — 코드가 준 확정)을 칸이 맞춘 값으로 부른다.
     Result<void> CopyRow(TransformRow row) noexcept;
     Result<void> PasteRow(TransformRow row) noexcept;
 
@@ -92,6 +97,8 @@ public:
 private:
     struct RowParts {
         SharedPtr<Element> line;
+        // 이름 칸 상자다(최소 폭 50 — 오른쪽 클릭 메뉴 판정).
+        SharedPtr<Element> nameCell;
         SharedPtr<TextLabel> name;
         SharedPtr<TransformRowValue> value;
         SharedPtr<ResetToDefaultButton> reset;
@@ -101,6 +108,9 @@ private:
     bool RowDiffers(TransformRow row) const noexcept;
     void ResetRow(TransformRow row) noexcept;
     Result<SharedPtr<Element>> MakeRowMenu(TransformRow row) noexcept;
+    // 세 성분을 한꺼번에 정하고(실패하면 앞 값으로 되돌림) 확정 콜백을 칸 값으로 부른다.
+    Result<void> CommitRow(TransformRow row,
+                           const double (&values)[TransformComponentCount]) noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -110,6 +120,7 @@ private:
     SharedPtr<MenuAnchor> menu_;
     RowQuery differs_;
     RowAction reset_;
+    bool multipleTargets_ = false;
     Delegate<void(TransformRow, uint32, double)> changed_;
     Delegate<void(TransformRow, uint32, double, SpinCommitReason)> committed_;
     Delegate<void(TransformRow, uint32)> dragBegin_;

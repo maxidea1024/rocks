@@ -1,5 +1,5 @@
+#include <ToolElements/Controls/ChordEditBox.h>
 #include <Core/Diagnostics/Log.h>
-#include <ToolElements/Controls\ChordEditBox.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -151,7 +151,10 @@ Result<void> ChordEditBox::Initialize(float fontSize) noexcept {
     }
 
     // 버튼 바탕은 칸 바탕이 맡는다(누름 표시는 편집 상태 글자).
-    (void)SetStyle(ButtonStyle{});
+    if (auto styled = SetStyle(ButtonStyle{}); !styled) {
+        return styled;
+    }
+
     clear.Value()->SetOnClicked(Delegate<void()>::CreateLambda([this]() noexcept {
         if (auto cleared = Assign({}); !cleared) {
             Log::Warning(LogChordEdit, "Clearing the shortcut failed: {Error}",
@@ -210,12 +213,15 @@ Button* ChordEditBox::ClearButton() const noexcept {
     return clear_.Get();
 }
 
+Button* ChordEditBox::OverrideButton() const noexcept {
+    return IsOpen() ? override_.Get() : nullptr;
+}
+
 void ChordEditBox::ShowText(StringView text, bool hint) noexcept {
     if (!label_) {
         return;
     }
 
-    (void)text_.TryAssign(text);
     if (auto shaped = ShapePlainLabel(allocator_, *shaper_, *label_, text,
                                       hint ? ChordHintFontSize : fontSize_);
         !shaped) {
@@ -223,7 +229,48 @@ void ChordEditBox::ShowText(StringView text, bool hint) noexcept {
                      ErrorCodeName(shaped.Error()));
     }
 
-    label_->SetColor(LinearColor{1.0f, 1.0f, 1.0f, hint ? ChordHintOpacity : 1.0f});
+    // 테마 전경색(비활성·밝은 테마를 따른다), 힌트는 불투명도만 낮춘다(UE 0.25).
+    label_->SetColor(ColorRef{ColorSource::Foreground});
+    if (auto faded = label_->SetRenderOpacity(hint ? ChordHintOpacity : 1.0f); !faded) {
+        Log::Warning(LogChordEdit, "The shortcut hint opacity could not be set: {Error}",
+                     ErrorCodeName(faded.Error()));
+    }
+}
+
+Result<void> ChordEditBox::BuildText(String& text, bool& hint) const noexcept {
+    hint = false;
+    if (!editing_) {
+        auto formatted = FormatKeyChord(CurrentChord(), text);
+        if (!formatted || !text.IsEmpty()) {
+            return formatted;
+        }
+
+        // 바인딩이 없으면 힌트를 보인다(UE OnGetChordInputHintText — 편집 중이 아닐 때).
+        hint = true;
+        return text.TryAssign(ChordTypeHint);
+    }
+
+    // 편집 중: 누르는 보조 키, 없으면 힌트(기본값이 있으면 "Default: …").
+    auto built = AppendHeld(held_, text);
+    if (!built || !text.IsEmpty()) {
+        return built;
+    }
+
+    hint = true;
+    const CommandInfo* info = Command();
+    const KeyChord fallback = !info                         ? KeyChord{}
+                              : slot_ == CommandPrimarySlot ? info->defaults.primary
+                                                            : info->defaults.secondary;
+    if (fallback == KeyChord{}) {
+        return text.TryAssign(ChordTypeHint);
+    }
+
+    built = text.TryAssign("Default: ");
+    if (built) {
+        built = FormatKeyChord(fallback, text);
+    }
+
+    return built;
 }
 
 void ChordEditBox::Refresh() noexcept {
@@ -233,24 +280,16 @@ void ChordEditBox::Refresh() noexcept {
 
     String text(allocator_);
     bool hint = false;
-    if (editing_) {
-        // 편집 중: 누르는 보조 키, 없으면 힌트(기본값이 있으면 "Default: …").
-        (void)AppendHeld(held_, text);
-        if (text.IsEmpty()) {
-            hint = true;
-            const CommandInfo* info = Command();
-            const KeyChord fallback = !info                         ? KeyChord{}
-                                      : slot_ == CommandPrimarySlot ? info->defaults.primary
-                                                                    : info->defaults.secondary;
-            if (fallback == KeyChord{}) {
-                (void)text.TryAssign(ChordTypeHint);
-            } else {
-                (void)text.TryAssign("Default: ");
-                (void)FormatKeyChord(fallback, text);
-            }
-        }
-    } else {
-        (void)FormatKeyChord(CurrentChord(), text);
+    if (auto built = BuildText(text, hint); !built) {
+        Log::Warning(LogChordEdit, "The shortcut text could not be built: {Error}",
+                     ErrorCodeName(built.Error()));
+    }
+
+    // 접근 글자는 chord 글자다(힌트는 화면에만 — 비면 "Unbound").
+    text_.Clear();
+    if (auto stored = hint ? Result<void>::Success() : text_.TryAssign(text.View()); !stored) {
+        Log::Warning(LogChordEdit, "The shortcut accessible text could not be stored: {Error}",
+                     ErrorCodeName(stored.Error()));
     }
 
     ShowText(text.View(), hint);
@@ -301,6 +340,8 @@ bool ChordEditBox::OnPreviewKeyChord(uint32 user, const input::InputEvent& event
         return MenuAnchor::OnPreviewKeyChord(user, event, chord);
     }
 
+    editUser_ = user;
+
     // 편집 중에는 모든 키를 받는다(Tab·Escape·Enter도 단축키다 — UE). 보조 키만이면 표시만 바꾼다.
     if (IsModifierKey(event.key)) {
         held_ = chord;
@@ -318,7 +359,8 @@ bool ChordEditBox::OnPreviewKeyChord(uint32 user, const input::InputEvent& event
 }
 
 KeyReply ChordEditBox::OnKeyEvent(const KeyEvent& key) noexcept {
-    if (editing_) {
+    // 충돌 팝업이 열려 있으면 Escape(뒤로)는 팝업 닫기다(MenuAnchor — 단축키가 아니다).
+    if (editing_ && !IsOpen()) {
         if (key.input.type == input::InputEventType::KeyUp && IsModifierKey(key.input.key)) {
             SetModifier(held_, key.input.key, false);
             Refresh();
@@ -346,11 +388,25 @@ void ChordEditBox::Accept(KeyChord chord) noexcept {
     }
 
     const Optional<CommandChordMatch> match = bindings_->FindByChord(chord, *context_);
-    if (match && !(match->command == command_ && match->slot == slot_)) {
-        // 충돌: 확정하지 않고 팝업을 연다(UE SChordEditor 210–264행).
+    const CommandInfo* info = Command();
+    if (match && info && match->command == command_ && match->slot != slot_) {
+        // 같은 명령의 다른 칸: 충돌이 아니다(UE OnChordTyped). 두 칸이 같아질 수 없으므로 그 칸을
+        // 비우고 이 칸으로 옮긴다(34.6절).
+        if (auto moved = bindings_->Reassign(*info, match->slot, *info, slot_, chord); !moved) {
+            Log::Warning(LogChordEdit, "The shortcut could not be moved between slots: {Error}",
+                         ErrorCodeName(moved.Error()));
+        }
+
+        EndEditing();
+        return;
+    }
+
+    if (match && match->command != command_) {
+        // 충돌: 확정하지 않고 팝업을 초점과 함께 연다(UE SChordEditor 210–264행, SetIsOpen(true,
+        // true) — 키보드로 Override에 닿는다).
         pending_ = chord;
         clash_ = match;
-        if (auto opened = Open(); !opened) {
+        if (auto opened = OpenFocused(editUser_, FocusCause::Navigation); !opened) {
             Log::Warning(LogChordEdit, "The shortcut conflict popup could not open: {Error}",
                          ErrorCodeName(opened.Error()));
             EndEditing();
@@ -383,11 +439,13 @@ Result<void> ChordEditBox::ConfirmOverride() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    // 다른 명령에서 같은 chord가 든 칸만 비운다(그 명령의 다른 칸은 그대로 — UE 250–258행).
+    // 다른 명령에서 같은 chord가 든 칸만 비우고 이 칸에 넣는다(그 명령의 다른 칸은 그대로 — UE
+    // 250–258행). 한 번에 적용하고 알림도 한 번이다(34.5절).
     const CommandInfo* other = clash_->set ? clash_->set->Find(clash_->command) : nullptr;
-    auto cleared = other ? bindings_->SetChord(*other, clash_->slot, {})
-                         : Result<void>::Failure(ErrorCode::NotFound);
-    auto assigned = cleared ? Assign(pending_.Value()) : Result<void>::Failure(cleared.Error());
+    const CommandInfo* info = Command();
+    auto assigned = other && info
+                        ? bindings_->Reassign(*other, clash_->slot, *info, slot_, pending_.Value())
+                        : Result<void>::Failure(ErrorCode::NotFound);
     pending_.Reset();
     clash_.Reset();
     editing_ = false;
@@ -434,6 +492,9 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     }
 
     check.Value()->SetColor(ChordOverrideColor);
+    // 버튼 안 글자·줄은 누름을 가로채지 않는다(누름은 Override 버튼이 받는다).
+    overrideText.Value()->SetVisibility(Visibility::HitTestInvisible);
+    buttonRow.Value()->SetVisibility(Visibility::HitTestInvisible);
     StackPanel::SlotArgs buttonSlots[2] = {
         {.align = StackAlignment::Center, .content = check.Value()},
         {.padding = ChordConflictGap * 0.5f,
@@ -481,6 +542,7 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
+    override_ = overrideButton.Value();
     return Result<SharedPtr<Element>>::Success(panel.Value());
 }
 

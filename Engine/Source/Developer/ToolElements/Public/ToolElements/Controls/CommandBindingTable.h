@@ -21,15 +21,25 @@ inline constexpr Vec4 BindingChordGap{1.0f, 0.0f, 9.0f, 0.0f};
 inline constexpr StringView BindingResetAllLabel = "Reset All";
 inline constexpr StringView BindingResetAllQuestion =
     "Reset all keyboard shortcuts to their defaults?";
+// 범주가 빈 명령의 머리 행 이름이다.
+inline constexpr StringView BindingDefaultCategoryLabel = "General";
+// 이름 툴팁의 기본값 줄이다(UE InputBindingEditorModule 420–425행 —
+// "{0}\n\nDefault Primary: \"{1}\"\nDefault Secondary: \"{2}\"").
+inline constexpr StringView BindingToolTipDefaultPrimary = "\n\nDefault Primary: \"";
+inline constexpr StringView BindingToolTipDefaultSecondary = "\"\nDefault Secondary: \"";
+inline constexpr StringView BindingToolTipQuote = "\"";
 
 // 명령 단축키 표다(Docs/Design/UiToolkit 34.7절 — UE 단축키 편집기 패널). 위에 검색 상자와 "Reset
 // All", 아래 범주(명령 범주) 머리 행 · 묶음(bundle) 머리 행 · 명령 행이다. 명령 행은 [이름(최소
-// 500, 설명 + 기본값 툴팁)][주 chord][보조 chord][기본값 되돌리기]이고 묶음 → 이름 순서다. 검색(UE
-// 232–399행): 낱말은 이름·설명·chord 글자 부분 일치(AND, 대소문자 무시),
-// `keybind:"Ctrl+S"`(따옴표면 chord 정확 일치), `unbound`(바인딩 없음), `context:<범주>`. 거른 뒤
-// 빈 범주·묶음은 숨긴다. "Reset All"은 확인 팝업 뒤 모든 덮어쓰기를 지운다(UE와 달리 재시작 없이
-// 바로 — 바뀜 알림). 바인딩이 바뀌면(다른 칸의 Override 포함) 칸과 되돌리기를 다시 맞춘다. 저장은
-// 앱이 BindingManager 바뀜 알림에서 한다(34.5절).
+// 500, 설명 + 기본값 툴팁)][주 chord][보조 chord][기본값 되돌리기]이고 접근성은 ListItem(이름은
+// 명령 이름)이다. 범주 안 정렬은 UE FChordSort다 — 묶음이 있으면 묶음 이름, 없으면 자기 이름을
+// 비교하고 같으면 이름(ASCII 대소문자 무시). 검색(UE 232–399행): 낱말은 이름·설명·chord 글자 부분
+// 일치(AND, ASCII 대소문자 무시), `keybind:"Ctrl+S"`(따옴표면 chord 정확 일치), `unbound`(바인딩
+// 없음), `context:<범주>`(따옴표면 정확 일치). 거른 뒤 빈 범주·묶음은 숨긴다. "Reset All"은 확인
+// 팝업 뒤 모든 덮어쓰기를 지운다(UE와 달리 재시작 없이 바로 — 바뀜 알림). 바인딩이 바뀌면(다른 칸의
+// Override 포함) 칸과 되돌리기를 다시 맞춘다. 저장은 앱이 BindingManager 바뀜 알림에서
+// 한다(34.5절). 명령은 {셋, GUID}로 들고 쓸 때 셋에서 찾는다(표를 만든 뒤 셋에 Add가 있어도
+// 안전하다 — 새 명령은 표를 다시 만들 때 보인다).
 //
 // 사용 예:
 //   auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, platform);
@@ -43,6 +53,8 @@ public:
     struct CommandRow {
         const CommandSet* set = nullptr;
         Guid command{};
+        // 행 요소다(ListItem).
+        SharedPtr<Element> line;
         SharedPtr<ChordEditBox> primary;
         SharedPtr<ChordEditBox> secondary;
         SharedPtr<ResetToDefaultButton> reset;
@@ -68,6 +80,9 @@ public:
     const CommandRow* FindRow(Guid command) const noexcept;
     // 모든 덮어쓰기를 지운다(확인 팝업의 OK와 같다).
     void ResetAll() noexcept;
+    // "Reset All" 버튼과 확인 팝업의 OK 버튼이다(OK는 팝업이 열려 있을 때만 — 시험 접근자).
+    MenuAnchor* ResetAllButton() const noexcept;
+    Button* ResetAllConfirmButton() const noexcept;
 
     AccessibleRole GetAccessibleRole() const noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -76,10 +91,10 @@ public:
 private:
     struct CommandRef {
         const CommandSet* set = nullptr;
-        const CommandInfo* info = nullptr;
+        Guid id{};
     };
 
-    bool Matches(const CommandRef& command) const noexcept;
+    bool Matches(const CommandInfo& info) const noexcept;
     bool IsCollapsed(StringView category) const noexcept;
     Result<void> Rebuild() noexcept;
     // 다음 프레임에 다시 짓는다(범주 머리 누름 — 누른 버튼을 그 콜백 안에서 지우지 않는다). 트리에
@@ -87,7 +102,7 @@ private:
     Result<void> ScheduleRebuild() noexcept;
     Result<void> AddCategoryRow(StringView category) noexcept;
     Result<void> AddBundleRow(StringView bundle) noexcept;
-    Result<void> AddCommandRow(const CommandRef& command) noexcept;
+    Result<void> AddCommandRow(const CommandSet& set, const CommandInfo& info) noexcept;
     void RefreshRows() noexcept;
     Result<SharedPtr<Element>> MakeConfirmPanel() noexcept;
 
@@ -97,7 +112,7 @@ private:
     float fontSize_ = 0;
     float nameMinWidth_ = BindingNameMinWidth;
     BindingManager* bindings_ = nullptr;
-    uint64 changedHandle_ = 0;
+    DelegateHandle changedHandle_{};
     Array<CommandRef> commands_;
     Array<CommandRow> rows_;
     Array<String> collapsed_;
@@ -105,6 +120,7 @@ private:
     SharedPtr<Element> column_;
     SharedPtr<SearchBox> search_;
     SharedPtr<MenuAnchor> resetAll_;
+    SharedPtr<Button> resetAllOk_;
     SharedPtr<StackPanel> list_;
     SharedPtr<UiTimer> rebuildTimer_;
 };

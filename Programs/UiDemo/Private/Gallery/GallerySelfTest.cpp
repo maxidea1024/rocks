@@ -1601,9 +1601,10 @@ int VerifyEditorParts(Allocator& allocator, Application& app, DockManager& area,
     return 0;
 }
 
-// 회전·변환 입력과 명령 표(Docs/Design/UiToolkit 34.8절): 회전 ° 표시·끌기·확정 콜백, 변환 배율
-// 잠금 끌기 비율·되돌리기, 색 속성 피커 열기, 명령 표 검색·다시 지정 → 그 키로 실행, 충돌
-// 팝업(닫힘은 그대로·Override는 다른 명령의 그 칸만 비움)·Reset All.
+// 회전·변환 입력과 명령 표(Docs/Design/UiToolkit 34.8절): 회전 툴팁 앞말·° 표시·끌기·확정 콜백·섞인
+// 값에서 Rotator 콜백 안 부름, 변환 배율 잠금 끌기 비율(0을 지나도)·다른 축 알림·섞인 값 되돌리기·
+// 되돌리기, 색 속성 피커 열기, 명령 표 검색·다시 지정 → 그 키로 실행, 충돌 팝업(Escape 닫힘은
+// 그대로·Override 버튼은 다른 명령의 그 칸만 비움)·Reset All 버튼 → 확인 OK.
 int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& page,
                        const Geometry& viewport) noexcept {
     if (!page.data || !page.rotator || !page.transform || !page.color || !page.bindingTable ||
@@ -1644,8 +1645,16 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
             [&rotatorCommits](const Rotator<double>&, SpinCommitReason) noexcept {
                 ++rotatorCommits;
             }));
-    SpinBox* roll = rotator.Vector()->Entry(RotatorRollComponent)->Spin();
+    NumericEntryBox* rollEntry = rotator.Vector()->Entry(RotatorRollComponent);
+    SpinBox* roll = rollEntry ? rollEntry->Spin() : nullptr;
     const double rollBefore = rotator.GetComponent(RotatorRollComponent).ValueOr(0.0);
+    // 이름은 툴팁 앞말("Roll: "), 칸 글자는 ° 단위다.
+    if (!rollEntry || rollEntry->ToolTipPrefix() != "Roll: " || !rollEntry->TextBox() ||
+        !rollEntry->TextBox()->Editor().GetText().Contains("\xC2\xB0")) {
+        rotator.SetOnRotatorCommitted({});
+        return RotatorInputFailed;
+    }
+
     if (!Reveal(app, rotator, viewport) || !roll || !dragSpin(*roll, 12) || !paint() ||
         rotator.GetComponent(RotatorRollComponent).ValueOr(0.0) == rollBefore ||
         rotatorCommits == 0 || !rotator.GetComponent(RotatorYawComponent) ||
@@ -1654,7 +1663,19 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
         return RotatorInputFailed;
     }
 
+    // 섞인 값(Yaw 비움)이면 성분 콜백만 오고 Rotator 콜백은 오지 않는다.
+    int componentCommits = 0;
+    rotator.SetOnComponentCommitted(Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
+        [&componentCommits](uint32, double, SpinCommitReason) noexcept { ++componentCommits; }));
+    const int rotatorBefore = rotatorCommits;
+    const bool mixed = rotator.SetComponent(RotatorYawComponent, {}).IsOk() && paint() &&
+                       dragSpin(*roll, 12) && paint() && componentCommits > 0 &&
+                       rotatorCommits == rotatorBefore;
+    rotator.SetOnComponentCommitted({});
     rotator.SetOnRotatorCommitted({});
+    if (!mixed || !rotator.SetComponent(RotatorYawComponent, 90.0) || !paint()) {
+        return RotatorInputFailed;
+    }
 
     // 264: 변환 — 배율 잠금 끌기는 끌기 시작 비율(1:2:3)을 지키고, 위치를 바꾸면 되돌리기가 보이며
     // 누르면 기본값이다.
@@ -1680,8 +1701,33 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
         return TransformInputFailed;
     }
 
+    // 0을 지나는 끌기도 시작 비율을 지키고, 비율로 바뀐 다른 축도 알린다.
+    int otherAxes = 0;
+    transform.SetOnComponentChanged(Delegate<void(TransformRow, uint32, double)>::CreateLambda(
+        [&otherAxes](TransformRow row, uint32 component, double) noexcept {
+            otherAxes += row == TransformRow::Scale && component != 0 ? 1 : 0;
+        }));
+    const bool crossed = transform.SetComponent(TransformRow::Scale, 0, 1.0).IsOk() &&
+                         transform.SetComponent(TransformRow::Scale, 1, 2.0).IsOk() &&
+                         transform.SetComponent(TransformRow::Scale, 2, 3.0).IsOk() && paint() &&
+                         dragSpin(*scaleX, -606) && paint();
+    transform.SetOnComponentChanged({});
+    const double negativeX = transform.GetComponent(TransformRow::Scale, 0).ValueOr(0.0);
+    const double negativeY = transform.GetComponent(TransformRow::Scale, 1).ValueOr(0.0);
+    const double negativeZ = transform.GetComponent(TransformRow::Scale, 2).ValueOr(0.0);
+    if (!crossed || negativeX >= 0.0 || math::Abs(negativeY - 2.0 * negativeX) > 1e-6 ||
+        math::Abs(negativeZ - 3.0 * negativeX) > 1e-6 || otherAxes < 2) {
+        return TransformInputFailed;
+    }
+
+    // 섞인 값도 되돌리기를 보인다(UE).
     ResetToDefaultButton* resetLocation = transform.RowReset(TransformRow::Location);
-    if (!resetLocation || !transform.SetComponent(TransformRow::Location, 0, 25.0) || !paint() ||
+    if (!resetLocation || !transform.SetComponent(TransformRow::Location, 1, {}) || !paint() ||
+        !resetLocation->Differs() || !transform.SetComponent(TransformRow::Location, 1, 0.0)) {
+        return TransformInputFailed;
+    }
+
+    if (!transform.SetComponent(TransformRow::Location, 0, 25.0) || !paint() ||
         !resetLocation->Differs()) {
         return TransformInputFailed;
     }
@@ -1751,20 +1797,32 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
         return BindingConflictFailed;
     }
 
-    undo->primary->Close();
-    if (!paint() || undo->primary->IsEditing() || chordsOf(EditorPartsRedoId).primary != ctrlY) {
+    // 팝업은 초점을 받아 열리고 Escape는 팝업 닫기다(바뀌지 않음).
+    if (!app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)) || !paint() ||
+        undo->primary->IsOpen() || undo->primary->IsEditing() ||
+        chordsOf(EditorPartsRedoId).primary != ctrlY) {
         return BindingConflictFailed;
     }
 
-    if (!Click(app, *undoPoint) || !typeCtrlY() || !paint() || !undo->primary->IsOpen() ||
-        !undo->primary->ConfirmOverride() || !paint() ||
+    if (!Click(app, *undoPoint) || !typeCtrlY() || !paint() || !undo->primary->IsOpen()) {
+        return BindingConflictFailed;
+    }
+
+    const Optional<Vec2> overridePoint = Center(undo->primary->OverrideButton());
+    if (!overridePoint || !Click(app, *overridePoint) || !paint() ||
         !(chordsOf(EditorPartsUndoId).primary == ctrlY) ||
         !(chordsOf(EditorPartsRedoId).primary == KeyChord{})) {
         return BindingConflictFailed;
     }
 
-    table.ResetAll();
-    if (!paint() ||
+    // Reset All 버튼 → 확인 팝업 OK.
+    const Optional<Vec2> resetAllPoint = Center(table.ResetAllButton());
+    if (!resetAllPoint || !Click(app, *resetAllPoint) || !paint() || !paint()) {
+        return BindingConflictFailed;
+    }
+
+    const Optional<Vec2> okPoint = Center(table.ResetAllConfirmButton());
+    if (!okPoint || !Click(app, *okPoint) || !paint() ||
         page.data->bindings.DiffersFromDefault(*page.data->definitions.Find(EditorPartsUndoId)) ||
         page.data->bindings.DiffersFromDefault(*page.data->definitions.Find(EditorPartsSaveId))) {
         return BindingConflictFailed;

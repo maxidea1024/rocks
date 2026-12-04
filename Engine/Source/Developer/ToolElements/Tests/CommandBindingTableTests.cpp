@@ -26,7 +26,10 @@ struct ChordBench {
         : set(allocator), bindings(allocator), app(allocator) {
     }
 
-    bool Make(Allocator& allocator, const SharedPtr<Element>& content) noexcept {
+    // content를 시험 창에 놓는다. 칸 시험은 왼쪽 위 제 크기로 놓는다(창 전체로 늘리면 아래 팝업이
+    // 창 밖에 놓인다) — 표 시험은 창을 채운다.
+    bool Make(Allocator& allocator, const SharedPtr<Element>& content,
+              StackAlignment align = StackAlignment::Fill) noexcept {
         const KeyChord ctrlS{.key = input::Key::S, .control = true};
         const KeyChord ctrlO{.key = input::Key::O, .control = true};
         if (!set.Add(SaveCommand, "Save", "Save the level", {ctrlS, {.key = input::Key::F2}},
@@ -39,7 +42,8 @@ struct ChordBench {
 
         app.SetClock(clock.Function());
         auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
-        if (!host || !host.Value()->TryAddChild(content)) {
+        if (!content->SetSlotPlacement({.horizontal = align, .vertical = align}) || !host ||
+            !host.Value()->TryAddChild(content)) {
             return false;
         }
 
@@ -86,7 +90,7 @@ TEST(ToolElements_ChordEditBoxCapturesShowsHeldKeysAndClears) {
     REQUIRE(shaper && chord);
     ChordBench bench(allocator);
     REQUIRE(chord.Value()->Initialize(ChordTestFontSize));
-    REQUIRE(bench.Make(allocator, chord.Value()));
+    REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
     REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
     REQUIRE(bench.Frame());
     CHECK(chord.Value()->DefaultAccessibleText() == ChordUnboundText);
@@ -124,7 +128,7 @@ TEST(ToolElements_ChordEditBoxConflictOverridesOnlyTheMatchingSlot) {
     REQUIRE(shaper && chord);
     ChordBench bench(allocator);
     REQUIRE(chord.Value()->Initialize(ChordTestFontSize));
-    REQUIRE(bench.Make(allocator, chord.Value()));
+    REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
     REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, OpenCommand, CommandPrimarySlot));
     REQUIRE(bench.Frame());
     const KeyChord ctrlO{.key = input::Key::O, .control = true};
@@ -138,9 +142,12 @@ TEST(ToolElements_ChordEditBoxConflictOverridesOnlyTheMatchingSlot) {
     REQUIRE(bench.Frame());
     CHECK(chord.Value()->IsOpen() && chord.Value()->PendingChord());
     CHECK(bench.Chords(OpenCommand).primary == ctrlO);
-    chord.Value()->Close();
+    // 팝업은 초점과 함께 열리고, Escape는 단축키가 아니라 팝업 닫기다(바뀌지 않음).
+    CHECK(bench.app.GetFocus(0).Get() != chord.Value().Get());
+    bench.Press(input::Key::Escape);
     REQUIRE(bench.Frame());
-    CHECK(!chord.Value()->IsEditing() && bench.Chords(OpenCommand).primary == ctrlO);
+    CHECK(!chord.Value()->IsOpen() && !chord.Value()->IsEditing());
+    CHECK(bench.Chords(OpenCommand).primary == ctrlO);
     CHECK(bench.Chords(SaveCommand).primary == ctrlS);
 
     // Override: Save의 주 칸만 비우고(보조 F2는 그대로) Open에 지정한다.
@@ -150,7 +157,16 @@ TEST(ToolElements_ChordEditBoxConflictOverridesOnlyTheMatchingSlot) {
     bench.Release(input::Key::LeftControl);
     REQUIRE(bench.Frame());
     REQUIRE(chord.Value()->IsOpen());
-    REQUIRE(chord.Value()->ConfirmOverride());
+    REQUIRE(bench.Frame());
+    Button* overrideButton = chord.Value()->OverrideButton();
+    REQUIRE(overrideButton);
+    int changes = 0;
+    auto counted = bench.bindings.AddOnChanged(
+        BindingManager::ChangedHandler::CreateLambda([&changes]() noexcept { ++changes; }));
+    REQUIRE(counted);
+    REQUIRE(bench.Click(*overrideButton));
+    CHECK(changes == 1);
+    bench.bindings.RemoveOnChanged(counted.Value());
     CHECK(bench.Chords(OpenCommand).primary == ctrlS);
     CHECK(bench.Chords(SaveCommand).primary == KeyChord{});
     CHECK((bench.Chords(SaveCommand).secondary == KeyChord{.key = input::Key::F2}));
@@ -205,6 +221,103 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
     REQUIRE(bench.bindings.SetChord(*bench.set.Find(SaveCommand), CommandPrimarySlot, {}));
     view.ResetAll();
     CHECK(!bench.bindings.DiffersFromDefault(*bench.set.Find(SaveCommand)));
+    bench.app.Shutdown();
+}
+
+// 같은 명령의 다른 칸 chord는 팝업 없이 옮기고(34.6절), 초점을 잃으면 바꾸지 않고 끝낸다. 바인딩
+// 없는 칸은 힌트를 보이되 접근 글자는 "Unbound"다.
+TEST(ToolElements_ChordEditBoxMovesWithinCommandAndCancelsOnFocusLoss) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto chord = SharedPtr<ChordEditBox>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && chord);
+    ChordBench bench(allocator);
+    REQUIRE(chord.Value()->Initialize(ChordTestFontSize));
+    REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
+    REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, SaveCommand, CommandPrimarySlot));
+    REQUIRE(bench.Frame());
+
+    // 보조 F2를 주 칸에 치면 옮긴다(충돌 팝업 없음).
+    REQUIRE(bench.Click(*chord.Value()));
+    bench.Press(input::Key::F2);
+    REQUIRE(bench.Frame());
+    CHECK(!chord.Value()->IsOpen() && !chord.Value()->IsEditing());
+    CHECK((bench.Chords(SaveCommand).primary == KeyChord{.key = input::Key::F2}));
+    CHECK(bench.Chords(SaveCommand).secondary == KeyChord{});
+
+    // 초점을 잃으면 편집을 바꾸지 않고 끝낸다.
+    REQUIRE(bench.Click(*chord.Value()));
+    REQUIRE(chord.Value()->IsEditing());
+    (void)bench.app.SetFocus(0, SharedPtr<Element>{});
+    CHECK(!chord.Value()->IsEditing());
+    CHECK((bench.Chords(SaveCommand).primary == KeyChord{.key = input::Key::F2}));
+
+    // 바인딩 없는 칸: 화면은 힌트, 접근 글자는 "Unbound".
+    REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
+    CHECK(shaper->last.View() == ChordTypeHint);
+    CHECK(chord.Value()->DefaultAccessibleText() == ChordUnboundText);
+    bench.app.Shutdown();
+}
+
+// 표: 이름 툴팁 UE 형식, 행 접근성(ListItem·명령 이름), 대소문자 무시 검색·context 정확 일치,
+// FChordSort 정렬, Reset All 버튼 → 확인 OK(34.7절).
+TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    REQUIRE(shaper && table);
+    ChordBench bench(allocator);
+    // 묶음 없는 "Build"는 묶음 "File" 앞, "Zoom"은 뒤에 섞인다(UE FChordSort).
+    constexpr Guid buildCommand{0x4342, 4};
+    constexpr Guid zoomCommand{0x4342, 5};
+    REQUIRE(bench.set.Add(buildCommand, "build", "Build lighting", {}, "Level"));
+    REQUIRE(bench.set.Add(zoomCommand, "Zoom", "Zoom the view", {}, "Level"));
+    const CommandSet* sets[] = {&bench.set};
+    REQUIRE(bench.Make(allocator, table.Value()));
+    REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    REQUIRE(bench.Frame());
+    CommandBindingTable& view = *table.Value();
+    REQUIRE(view.VisibleRows().Size() == 5);
+    // 범주 Editor(Find) → Level(build, Open, Save, Zoom — File 묶음 안은 이름 순).
+    CHECK(view.VisibleRows()[0].command == FindCommand);
+    CHECK(view.VisibleRows()[1].command == buildCommand);
+    CHECK(view.VisibleRows()[2].command == OpenCommand);
+    CHECK(view.VisibleRows()[3].command == SaveCommand);
+    CHECK(view.VisibleRows()[4].command == zoomCommand);
+
+    const CommandBindingTable::CommandRow* save = view.FindRow(SaveCommand);
+    REQUIRE(save && save->line);
+    CHECK(save->line->GetAccessibleRole() == AccessibleRole::ListItem);
+    CHECK(save->line->DefaultAccessibleText() == "Save");
+    // 이름 칸: 행 → 가로 줄 → 이름 상자 → 이름 글자.
+    Element* line = save->line->ChildAt(0);
+    Element* nameBox = line ? line->ChildAt(0) : nullptr;
+    Element* name = nameBox ? nameBox->ChildAt(0) : nullptr;
+    REQUIRE(name);
+    REQUIRE(name->MakeToolTip());
+    CHECK(shaper->last.View() ==
+          "Save the level\n\nDefault Primary: \"Ctrl+S\"\nDefault Secondary: \"F2\"");
+
+    REQUIRE(view.SetSearchText("LEVEL"));
+    CHECK(view.VisibleRows().Size() == 2);
+    REQUIRE(view.SetSearchText("KEYBIND:\"ctrl+s\""));
+    CHECK(view.VisibleRows().Size() == 1);
+    REQUIRE(view.SetSearchText("context:\"Lev\""));
+    CHECK(view.VisibleRows().Size() == 0);
+    REQUIRE(view.SetSearchText("context:lev"));
+    CHECK(view.VisibleRows().Size() == 4);
+    REQUIRE(view.SetSearchText({}));
+
+    // Reset All: 버튼 → 확인 팝업 OK.
+    REQUIRE(bench.bindings.SetChord(*bench.set.Find(FindCommand), CommandPrimarySlot,
+                                    {.key = input::Key::F9}));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Click(*view.ResetAllButton()));
+    REQUIRE(bench.Frame());
+    Button* ok = view.ResetAllConfirmButton();
+    REQUIRE(ok);
+    REQUIRE(bench.Click(*ok));
+    CHECK(!bench.bindings.DiffersFromDefault(*bench.set.Find(FindCommand)));
     bench.app.Shutdown();
 }
 

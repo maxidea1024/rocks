@@ -1,4 +1,5 @@
 #include <ToolElements/Controls/ResetToDefaultButton.h>
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
@@ -10,6 +11,7 @@ namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogResetToDefault{"ToolElements.ResetToDefaultButton"};
 constexpr Vec2 ResetIconExtent{ResetToDefaultIconSize, ResetToDefaultIconSize};
 
 } // namespace
@@ -96,7 +98,11 @@ void ResetToDefaultButton::Refresh() noexcept {
     const StyleBrush brush = differs_
                                  ? StyleBrush::SvgForeground(icons::ResetToDefault, ResetIconExtent)
                                  : StyleBrush::None();
-    (void)icon_->SetStyleBrush(brush);
+    if (auto set = icon_->SetStyleBrush(brush); !set) {
+        Log::Warning(LogResetToDefault, "The reset to default icon could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
+
     SetEnabled(differs_);
     SetVisibility(differs_ || keepSlot_ ? Visibility::Visible : Visibility::Hidden);
 }

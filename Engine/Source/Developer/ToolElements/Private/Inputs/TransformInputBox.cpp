@@ -83,8 +83,37 @@ Result<void> TransformInputBox::Initialize(const TransformInputOptions& options)
 
     menu_ = menu.Value();
     column_ = column.Value();
+    if (options.multipleTargets) {
+        auto multiple = SetMultipleTargets(true);
+        if (!multiple) {
+            return multiple;
+        }
+    }
+
     RefreshResetButtons();
     return Result<void>::Success();
+}
+
+Result<void> TransformInputBox::SetMultipleTargets(bool multiple) noexcept {
+    if (!column_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    for (const RowParts& parts : rows_) {
+        if (parts.value) {
+            auto set = parts.value->SetAllowSpin(!multiple);
+            if (!set) {
+                return set;
+            }
+        }
+    }
+
+    multipleTargets_ = multiple;
+    return Result<void>::Success();
+}
+
+bool TransformInputBox::IsMultipleTargets() const noexcept {
+    return multipleTargets_;
 }
 
 Result<void> TransformInputBox::BuildRow(TransformRow row,
@@ -103,7 +132,8 @@ Result<void> TransformInputBox::BuildRow(TransformRow row,
     auto built =
         value.Value()->Initialize(row, {.fontSize = options.fontSize,
                                         .colorAxisLabels = true,
-                                        .allowSpin = !options.multipleTargets,
+                                        // 스핀은 늘 만들고 SetMultipleTargets로 숨긴다(34.3절).
+                                        .allowSpin = true,
                                         .displayLocationUnits = options.displayLocationUnits});
     if (built) {
         built = reset.Value()->Initialize();
@@ -157,6 +187,7 @@ Result<void> TransformInputBox::BuildRow(TransformRow row,
         Delegate<void()>::CreateLambda([this, row]() noexcept { ResetRow(row); }));
 
     parts.line = line.Value();
+    parts.nameCell = nameBox.Value();
     parts.name = name.Value();
     parts.value = value.Value();
     parts.reset = reset.Value();
@@ -257,20 +288,56 @@ void TransformInputBox::ResetRow(TransformRow row) noexcept {
         return;
     }
 
-    // 기본 복원: 성분마다 기본값을 주고 확정 콜백을 부른다(호출자가 값을 반영한다).
+    // 기본 복원: 세 성분에 기본값을 주고 확정 콜백을 부른다(호출자가 값을 반영한다).
     const double fallback = TransformDefaultValues[static_cast<uint32>(row)];
-    for (uint32 c = 0; c < TransformComponentCount; ++c) {
-        if (auto set = SetComponent(row, c, fallback); !set) {
-            Log::Warning(LogTransformInput, "Resetting {Row} component {Component} failed: {Error}",
-                         TransformRowNames[static_cast<uint32>(row)], c,
-                         ErrorCodeName(set.Error()));
-            continue;
-        }
-
-        committed_.ExecuteIfBound(row, c, fallback, SpinCommitReason::Enter);
+    const double values[TransformComponentCount] = {fallback, fallback, fallback};
+    if (auto reset = CommitRow(row, values); !reset) {
+        Log::Warning(LogTransformInput, "Resetting {Row} to its default failed: {Error}",
+                     TransformRowNames[static_cast<uint32>(row)], ErrorCodeName(reset.Error()));
     }
 
     RefreshResetButtons();
+}
+
+Result<void>
+TransformInputBox::CommitRow(TransformRow row,
+                             const double (&values)[TransformComponentCount]) noexcept {
+    TransformRowValue* rowValue = RowValue(row);
+    if (!rowValue) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 먼저 모두 정한다 — 하나라도 실패하면 앞 값으로 되돌리고 콜백을 부르지 않는다.
+    Optional<double> before[TransformComponentCount];
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        before[c] = rowValue->GetComponent(c);
+    }
+
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        auto set = rowValue->SetComponent(c, values[c]);
+        if (!set) {
+            for (uint32 undo = 0; undo < c; ++undo) {
+                if (auto restored = rowValue->SetComponent(undo, before[undo]); !restored) {
+                    Log::Warning(LogTransformInput,
+                                 "Restoring {Row} component {Component} failed: {Error}",
+                                 TransformRowNames[static_cast<uint32>(row)], undo,
+                                 ErrorCodeName(restored.Error()));
+                }
+            }
+
+            RefreshResetButtons();
+            return set;
+        }
+    }
+
+    RefreshResetButtons();
+    // 콜백 값은 칸이 형식·범위로 맞춘 값이다(회전 슬라이더 범위 밖 붙여넣기는 잘린 값).
+    for (uint32 c = 0; c < TransformComponentCount; ++c) {
+        committed_.ExecuteIfBound(row, c, rowValue->GetComponent(c).ValueOr(values[c]),
+                                  SpinCommitReason::Enter);
+    }
+
+    return Result<void>::Success();
 }
 
 void TransformInputBox::SetOnComponentChanged(
@@ -333,16 +400,7 @@ Result<void> TransformInputBox::PasteRow(TransformRow row) noexcept {
         return parsed;
     }
 
-    for (uint32 c = 0; c < TransformComponentCount; ++c) {
-        auto set = SetComponent(row, c, values[c]);
-        if (!set) {
-            return set;
-        }
-
-        committed_.ExecuteIfBound(row, c, values[c], SpinCommitReason::Enter);
-    }
-
-    return Result<void>::Success();
+    return CommitRow(row, values);
 }
 
 Result<SharedPtr<Element>> TransformInputBox::MakeRowMenu(TransformRow row) noexcept {
@@ -375,7 +433,8 @@ Result<SharedPtr<Element>> TransformInputBox::MakeRowMenu(TransformRow row) noex
 }
 
 PointerReply TransformInputBox::OnPointerEvent(const PointerEvent& event) noexcept {
-    // 이름 칸 오른쪽 클릭(놓을 때)은 그 행의 Copy·Paste 메뉴다(UE 디테일 행 문맥 메뉴).
+    // 이름 칸(이름 상자 — 최소 폭 50) 오른쪽 클릭(놓을 때)은 그 행의 Copy·Paste 메뉴다(UE 디테일 행
+    // 문맥 메뉴 495–496행).
     if (!menu_ || event.source != PointerSource::Mouse ||
         event.button != input::MouseButton::Right || event.type != PointerEventType::Up) {
         return Element::OnPointerEvent(event);
@@ -383,7 +442,7 @@ PointerReply TransformInputBox::OnPointerEvent(const PointerEvent& event) noexce
 
     for (uint32 r = 0; r < TransformRowCount; ++r) {
         const RowParts& parts = rows_[r];
-        if (!parts.name || !parts.line || !parts.line->GetGeometry().Contains(event.position)) {
+        if (!parts.nameCell || !parts.nameCell->GetGeometry().Contains(event.position)) {
             continue;
         }
 

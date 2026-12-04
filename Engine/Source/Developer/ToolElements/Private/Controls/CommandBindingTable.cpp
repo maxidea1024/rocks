@@ -1,5 +1,8 @@
-#include <Core/Diagnostics/Log.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
+
+#include "CommandBindingRow.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -40,8 +43,71 @@ StringView Unquote(StringView value, bool& exact) noexcept {
     return exact ? StringView(value.Data() + 1, value.ByteCount() - 2) : value;
 }
 
+char AsciiLower(char c) noexcept {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+// ASCII 대소문자 무시 비교다(UE 단축키 표 검색·정렬 — 명령 이름은 ASCII 영문이 기본).
+int CompareIgnoreCase(StringView a, StringView b) noexcept {
+    const usize count = a.ByteCount() < b.ByteCount() ? a.ByteCount() : b.ByteCount();
+    for (usize i = 0; i < count; ++i) {
+        const char x = AsciiLower(a.Data()[i]);
+        const char y = AsciiLower(b.Data()[i]);
+        if (x != y) {
+            return static_cast<unsigned char>(x) < static_cast<unsigned char>(y) ? -1 : 1;
+        }
+    }
+
+    return a.ByteCount() == b.ByteCount() ? 0 : (a.ByteCount() < b.ByteCount() ? -1 : 1);
+}
+
 bool EqualsIgnoreCase(StringView a, StringView b) noexcept {
-    return a.ByteCount() == b.ByteCount() && a.StartsWith(b);
+    return a.ByteCount() == b.ByteCount() && CompareIgnoreCase(a, b) == 0;
+}
+
+bool StartsWithIgnoreCase(StringView text, StringView prefix) noexcept {
+    return text.ByteCount() >= prefix.ByteCount() &&
+           EqualsIgnoreCase(StringView(text.Data(), prefix.ByteCount()), prefix);
+}
+
+bool ContainsIgnoreCase(StringView text, StringView needle) noexcept {
+    if (needle.IsEmpty()) {
+        return true;
+    }
+
+    for (usize at = 0; at + needle.ByteCount() <= text.ByteCount(); ++at) {
+        if (EqualsIgnoreCase(StringView(text.Data() + at, needle.ByteCount()), needle)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 토큰 값 부분이다(접두 뒤 — 따옴표면 떼고 exact를 참으로).
+StringView TokenValue(StringView token, StringView prefix, bool& exact) noexcept {
+    return Unquote(
+        StringView(token.Data() + prefix.ByteCount(), token.ByteCount() - prefix.ByteCount()),
+        exact);
+}
+
+// UE FChordSort 기본 글자다: 묶음이 있으면 묶음 이름, 없으면 자기 이름.
+StringView SortText(const CommandInfo& info) noexcept {
+    return info.bundle.IsEmpty() ? info.label.View() : info.bundle.View();
+}
+
+// a가 b 앞이면 true다(범주 → 기본 글자 → 이름, ASCII 대소문자 무시 — UE 77–126행).
+bool SortsBefore(const CommandInfo& a, const CommandInfo& b) noexcept {
+    if (const int category = CompareIgnoreCase(a.category.View(), b.category.View());
+        category != 0) {
+        return category < 0;
+    }
+
+    if (const int primary = CompareIgnoreCase(SortText(a), SortText(b)); primary != 0) {
+        return primary < 0;
+    }
+
+    return CompareIgnoreCase(a.label.View(), b.label.View()) < 0;
 }
 
 // 공백으로 낱말을 나눈다(따옴표 안 공백은 낱말 안 — keybind:"Ctrl+Shift S" 같은 입력).
@@ -71,13 +137,13 @@ bool ForEachToken(StringView query, Visit&& visit) noexcept {
     return true;
 }
 
-Result<SharedPtr<Element>> MakeTextButton(Allocator& allocator, TextShaper& shaper, StringView text,
-                                          float fontSize, const ButtonStyle& style,
-                                          Delegate<void()>&& onClicked) noexcept {
+Result<SharedPtr<Button>> MakeTextButton(Allocator& allocator, TextShaper& shaper, StringView text,
+                                         float fontSize, const ButtonStyle& style,
+                                         Delegate<void()>&& onClicked) noexcept {
     auto label = MakePlainLabel(allocator, shaper, text, fontSize);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
     if (!label || !button) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+        return Result<SharedPtr<Button>>::Failure(ErrorCode::OutOfMemory);
     }
 
     label.Value()->SetVisibility(Visibility::HitTestInvisible);
@@ -87,10 +153,10 @@ Result<SharedPtr<Element>> MakeTextButton(Allocator& allocator, TextShaper& shap
                                             .verticalAlignment = StackAlignment::Center,
                                             .onClicked = Move(onClicked)});
     if (!built) {
-        return Result<SharedPtr<Element>>::Failure(built.Error());
+        return Result<SharedPtr<Button>>::Failure(built.Error());
     }
 
-    return Result<SharedPtr<Element>>::Success(button.Value());
+    return Result<SharedPtr<Button>>::Success(button.Value());
 }
 
 } // namespace
@@ -102,7 +168,7 @@ CommandBindingTable::CommandBindingTable(Allocator& allocator, SharedPtr<TextSha
 }
 
 CommandBindingTable::~CommandBindingTable() noexcept {
-    if (bindings_ && changedHandle_ != 0) {
+    if (bindings_ && changedHandle_.IsValid()) {
         bindings_->RemoveOnChanged(changedHandle_);
     }
 }
@@ -122,7 +188,8 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     fontSize_ = fontSize;
     nameMinWidth_ = nameMinWidth;
     bindings_ = &bindings;
-    // 범주 → 묶음 → 이름 순서로 둔다(UE 77–126·288행). 같으면 등록 순서다(안정 삽입).
+    // 범주 → UE FChordSort(묶음 이름 또는 자기 이름 → 이름) 순서로 둔다(UE 77–126·288행). 같으면
+    // 등록 순서다(안정 삽입). 정렬 중에는 셋이 바뀌지 않으므로 CommandInfo를 그대로 비교한다.
     for (const CommandSet* set : sets) {
         if (!set) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -131,22 +198,16 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
         for (const CommandInfo& info : set->Commands()) {
             usize at = commands_.Size();
             while (at > 0) {
-                const CommandInfo& before = *commands_[at - 1].info;
-                const int category =
-                    StringView::CompareBytes(before.category.View(), info.category.View());
-                const int bundle =
-                    StringView::CompareBytes(before.bundle.View(), info.bundle.View());
-                const int label = StringView::CompareBytes(before.label.View(), info.label.View());
-                const bool after = category < 0 || (category == 0 && bundle < 0) ||
-                                   (category == 0 && bundle == 0 && label <= 0);
-                if (after) {
+                const CommandRef& before = commands_[at - 1];
+                const CommandInfo* earlier = before.set->Find(before.id);
+                if (!earlier || !SortsBefore(info, *earlier)) {
                     break;
                 }
 
                 --at;
             }
 
-            auto inserted = commands_.TryInsert({set, &info}, at);
+            auto inserted = commands_.TryInsert({set, info.id}, at);
             if (!inserted) {
                 return inserted;
             }
@@ -219,7 +280,7 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
 
     auto subscribed = built ? bindings.AddOnChanged(BindingManager::ChangedHandler::CreateLambda(
                                   [this]() noexcept { RefreshRows(); }))
-                            : Result<uint64>::Failure(built.Error());
+                            : Result<DelegateHandle>::Failure(built.Error());
     if (!subscribed) {
         return Result<void>::Failure(subscribed.Error());
     }
@@ -242,46 +303,58 @@ bool CommandBindingTable::IsCollapsed(StringView category) const noexcept {
     return false;
 }
 
-bool CommandBindingTable::Matches(const CommandRef& command) const noexcept {
-    const CommandInfo& info = *command.info;
+bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
     const CommandChords chords = bindings_->Chords(info);
     String primary(allocator_);
     String secondary(allocator_);
-    (void)FormatKeyChord(chords.primary, primary);
-    (void)FormatKeyChord(chords.secondary, secondary);
+    auto formatted = FormatKeyChord(chords.primary, primary);
+    if (formatted) {
+        formatted = FormatKeyChord(chords.secondary, secondary);
+    }
+
+    if (!formatted) {
+        // chord 글자를 못 만들면 chord 조건으로 거르지 못한다 — 숨기지 않고 알린다.
+        Log::Warning(LogBindingTable,
+                     "The shortcut text of '{Command}' could not be built: {Error}",
+                     info.label.View(), ErrorCodeName(formatted.Error()));
+        return true;
+    }
+
     return ForEachToken(query_.View(), [&](StringView token) noexcept {
         if (EqualsIgnoreCase(token, TokenUnbound)) {
             return primary.IsEmpty() && secondary.IsEmpty();
         }
 
-        if (token.StartsWith(TokenKeybind)) {
+        if (StartsWithIgnoreCase(token, TokenKeybind)) {
             bool exact = false;
-            const StringView chord =
-                Unquote(StringView(token.Data() + TokenKeybind.ByteCount(),
-                                   token.ByteCount() - TokenKeybind.ByteCount()),
-                        exact);
+            const StringView chord = TokenValue(token, TokenKeybind, exact);
             return exact ? EqualsIgnoreCase(primary.View(), chord) ||
                                EqualsIgnoreCase(secondary.View(), chord)
-                         : primary.View().Contains(chord) || secondary.View().Contains(chord);
+                         : ContainsIgnoreCase(primary.View(), chord) ||
+                               ContainsIgnoreCase(secondary.View(), chord);
         }
 
-        if (token.StartsWith(TokenContext)) {
+        if (StartsWithIgnoreCase(token, TokenContext)) {
             bool exact = false;
-            const StringView category =
-                Unquote(StringView(token.Data() + TokenContext.ByteCount(),
-                                   token.ByteCount() - TokenContext.ByteCount()),
-                        exact);
-            return info.category.View().Contains(category);
+            const StringView category = TokenValue(token, TokenContext, exact);
+            return exact ? EqualsIgnoreCase(info.category.View(), category)
+                         : ContainsIgnoreCase(info.category.View(), category);
         }
 
-        return info.label.View().Contains(token) || info.description.View().Contains(token) ||
-               primary.View().Contains(token) || secondary.View().Contains(token);
+        return ContainsIgnoreCase(info.label.View(), token) ||
+               ContainsIgnoreCase(info.description.View(), token) ||
+               ContainsIgnoreCase(primary.View(), token) ||
+               ContainsIgnoreCase(secondary.View(), token);
     });
 }
 
 Result<void> CommandBindingTable::Rebuild() noexcept {
     while (list_->ChildCount() > 0) {
-        (void)list_->RemoveChild(*list_->ChildAt(0));
+        if (!list_->RemoveChild(*list_->ChildAt(0))) {
+            // 지우지 못하면 같은 자식을 되풀이하지 않고 멈춘다.
+            Log::Warning(LogBindingTable, "A shortcut table row could not be removed");
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
     }
 
     rows_.Clear();
@@ -289,11 +362,12 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
     Optional<StringView> category;
     Optional<StringView> bundle;
     for (const CommandRef& command : commands_) {
-        if (!Matches(command)) {
+        const CommandInfo* info = command.set->Find(command.id);
+        if (!info || !Matches(*info)) {
             continue;
         }
 
-        const StringView commandCategory = command.info->category.View();
+        const StringView commandCategory = info->category.View();
         if (!category || category.Value() != commandCategory) {
             category = commandCategory;
             bundle.Reset();
@@ -307,8 +381,12 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
             continue;
         }
 
-        const StringView commandBundle = command.info->bundle.View();
-        if (!commandBundle.IsEmpty() && (!bundle || bundle.Value() != commandBundle)) {
+        // 묶음 없는 명령은 묶음 사이에 섞인다(UE FChordSort) — 그 뒤 같은 묶음이 다시 오면 머리를
+        // 다시 둔다.
+        const StringView commandBundle = info->bundle.View();
+        if (commandBundle.IsEmpty()) {
+            bundle.Reset();
+        } else if (!bundle || bundle.Value() != commandBundle) {
             bundle = commandBundle;
             auto added = AddBundleRow(commandBundle);
             if (!added) {
@@ -316,7 +394,7 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
             }
         }
 
-        auto added = AddCommandRow(command);
+        auto added = AddCommandRow(*command.set, *info);
         if (!added) {
             return added;
         }
@@ -358,7 +436,8 @@ Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
     // 범주 머리: 펼침 화살표 + 굵은 이름(UE 단축키 편집기 범주 행) — 누르면 접고 편다.
     auto arrow = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     auto label =
-        MakePlainLabel(allocator_, *shaper_, category.IsEmpty() ? "General" : category, fontSize_);
+        MakePlainLabel(allocator_, *shaper_,
+                       category.IsEmpty() ? BindingDefaultCategoryLabel : category, fontSize_);
     auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
     if (!arrow || !label || !content || !button) {
@@ -423,45 +502,43 @@ Result<void> CommandBindingTable::AddBundleRow(StringView bundle) noexcept {
     return list_->TryAddSlot(label.Value(), {.alignment = StackAlignment::Start});
 }
 
-Result<void> CommandBindingTable::AddCommandRow(const CommandRef& command) noexcept {
-    const CommandInfo& info = *command.info;
+Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
+                                                const CommandInfo& info) noexcept {
     auto name = MakePlainLabel(allocator_, *shaper_, info.label.View(), fontSize_);
     auto nameBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto primary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
     auto secondary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
     auto reset = SharedPtr<ResetToDefaultButton>::TryMake(allocator_, allocator_, shaper_);
     auto line = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
-    if (!name || !nameBox || !primary || !secondary || !reset || !line) {
+    auto row = SharedPtr<CommandBindingRow>::TryMake(allocator_, allocator_);
+    if (!name || !nameBox || !primary || !secondary || !reset || !line || !row) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 이름 툴팁: 설명 + 기본 단축키(UE 408–428행).
+    // 이름 툴팁: UE 형식 그대로 — 설명 + 기본 주·보조 단축키 두 줄(없어도 빈 따옴표, UE 408–428행).
     String tip(allocator_);
     auto built = tip.TryAppend(info.description.View());
-    String defaults(allocator_);
     if (built) {
-        built = FormatKeyChord(info.defaults.primary, defaults);
+        built = tip.TryAppend(BindingToolTipDefaultPrimary);
     }
 
-    if (built && !defaults.IsEmpty()) {
-        built = tip.TryAppend(" (Default: ");
-        if (built) {
-            built = tip.TryAppend(defaults.View());
-        }
-
-        if (built && info.defaults.secondary != KeyChord{}) {
-            built = tip.TryAppend(", ");
-            if (built) {
-                built = FormatKeyChord(info.defaults.secondary, tip);
-            }
-        }
-
-        if (built) {
-            built = tip.TryAppend(")");
-        }
+    if (built) {
+        built = FormatKeyChord(info.defaults.primary, tip);
     }
 
-    if (built && !tip.IsEmpty()) {
+    if (built) {
+        built = tip.TryAppend(BindingToolTipDefaultSecondary);
+    }
+
+    if (built) {
+        built = FormatKeyChord(info.defaults.secondary, tip);
+    }
+
+    if (built) {
+        built = tip.TryAppend(BindingToolTipQuote);
+    }
+
+    if (built) {
         TextShaper* shaper = shaper_.Get();
         Allocator* allocator = &allocator_;
         built = name.Value()->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
@@ -496,7 +573,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandRef& command) noexc
     }
 
     if (built) {
-        built = primary.Value()->Bind(*bindings_, *command.set, info.id, CommandPrimarySlot);
+        built = primary.Value()->Bind(*bindings_, set, info.id, CommandPrimarySlot);
     }
 
     if (built) {
@@ -508,7 +585,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandRef& command) noexc
     }
 
     if (built) {
-        built = secondary.Value()->Bind(*bindings_, *command.set, info.id, CommandSecondarySlot);
+        built = secondary.Value()->Bind(*bindings_, set, info.id, CommandSecondarySlot);
     }
 
     if (built) {
@@ -532,11 +609,15 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandRef& command) noexc
         {.align = StackAlignment::Center, .content = reset.Value()}};
     built = line.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 4)});
     if (built) {
-        built = line.Value()->SetSlotPlacement({.padding = BindingRowPadding});
+        built = row.Value()->Initialize(info.label.View(), line.Value());
     }
 
     if (built) {
-        built = list_->TryAddSlot(line.Value(), {.alignment = StackAlignment::Start});
+        built = row.Value()->SetSlotPlacement({.padding = BindingRowPadding});
+    }
+
+    if (built) {
+        built = list_->TryAddSlot(row.Value(), {.alignment = StackAlignment::Start});
     }
 
     if (!built) {
@@ -544,7 +625,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandRef& command) noexc
     }
 
     return rows_.TryPushBack(
-        {command.set, info.id, primary.Value(), secondary.Value(), reset.Value()});
+        {&set, info.id, row.Value(), primary.Value(), secondary.Value(), reset.Value()});
 }
 
 void CommandBindingTable::RefreshRows() noexcept {
@@ -627,6 +708,14 @@ void CommandBindingTable::ResetAll() noexcept {
     }
 }
 
+MenuAnchor* CommandBindingTable::ResetAllButton() const noexcept {
+    return resetAll_.Get();
+}
+
+Button* CommandBindingTable::ResetAllConfirmButton() const noexcept {
+    return resetAll_ && resetAll_->IsOpen() ? resetAllOk_.Get() : nullptr;
+}
+
 Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
     // 확인 팝업이다(UE는 재시작 경고 OkCancel — Rocks는 바로 적용).
     auto question = MakePlainLabel(allocator_, *shaper_, BindingResetAllQuestion, fontSize_);
@@ -677,6 +766,7 @@ Result<SharedPtr<Element>> CommandBindingTable::MakeConfirmPanel() noexcept {
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
+    resetAllOk_ = ok.Value();
     return Result<SharedPtr<Element>>::Success(panel.Value());
 }
 

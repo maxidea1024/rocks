@@ -9,6 +9,7 @@
 
 namespace rocks::ui {
 
+class Frame;
 class TextShaper;
 
 // 변환 입력 값(UE ComponentTransformDetails — Docs/Design/UiToolkit 34.3절 상수 표)이다.
@@ -45,7 +46,9 @@ struct TransformRowOptions {
 // 배율 잠금(UE 디테일 패널 방식 — VectorInputBox ConstrainVector): 끄는 동안은 끌기 시작 때의
 // 비율을 잡아 두고 다른 축을 그 비율로 맞춘다(값이 0을 지나도 비율을 잃지 않는다 — UE
 // SliderScaleRatio 1588–1640행). 글자 확정은 새 값 / 옛 값 비율을 다른 축에 곱한다(1863–1865행). 옛
-// 값이 TransformScaleRatioEpsilon 이하이면 다른 축을 고치지 않는다.
+// 값이 TransformScaleRatioEpsilon 이하이면 다른 축을 고치지 않는다. 비율로 바뀐 다른 축도 성분
+// 콜백을 부른다(사용자가 바꾼 성분 먼저, 나머지는 번호 순서 — 같은 사유). 회전 행의 콜백은
+// RotatorInputBox 콜백으로 잇는다(Rotator()로 꺼낸 상자의 Rotator 콜백도 그대로 쓸 수 있다).
 class ROCKS_TOOLELEMENTS_API TransformRowValue final : public Element {
     ROCKS_UI_ELEMENT(TransformRowValue, Element)
 
@@ -62,8 +65,14 @@ public:
     VectorInputBox* Vector() const noexcept;
     RotatorInputBox* Rotator() const noexcept;
 
+    // 성분 하나를 준다(비우면 섞인 값 — 콜백은 부르지 않는다). 번호가 범위 밖이면 InvalidArgument,
+    // Initialize 전이면 NotReady, 비유한 값은 칸의 오류다. 칸은 형식·범위로 맞춘다.
     Result<void> SetComponent(uint32 component, Optional<double> value) noexcept;
+    // 칸이 지금 가진 성분이다(섞인 값·범위 밖 번호는 빈 값).
     Optional<double> GetComponent(uint32 component) const noexcept;
+    // 실행 중 스핀 허용이다(대상이 여럿이면 끈다 — Docs/Design/UiToolkit 34.3절). 스핀 없이 만든
+    // 행(allowSpin false)에 켜기는 Unsupported다.
+    Result<void> SetAllowSpin(bool allow) noexcept;
 
     // 배율 잠금이다(배율 행만 — 다른 행은 Unsupported). 저장은 호출자 몫이다(설정 키
     // TransformInput.PreserveScaleRatio — UE SelectionDetails.PreserveScaleRatio).
@@ -71,9 +80,13 @@ public:
     bool IsPreserveScaleRatio() const noexcept;
     void SetOnPreserveScaleRatioChanged(Delegate<void(bool)>&& callback) noexcept;
 
+    // 사용자 입력(끌기·글자) 콜백이다 — 성분 번호와 칸이 맞춘 값. 배율 잠금이면 비율로 바뀐 다른
+    // 축도 부른다. 코드가 준 값(SetComponent)은 부르지 않는다. 잡은 대상은 이 요소보다 오래 살아야
+    // 한다.
     void SetOnComponentChanged(Delegate<void(uint32, double)>&& callback) noexcept;
     void
     SetOnComponentCommitted(Delegate<void(uint32, double, SpinCommitReason)>&& callback) noexcept;
+    // 끌기 시작·끝이다(성분 번호, 끝은 마지막 값 — Transaction 묶음에 쓴다).
     void SetOnDragBegin(Delegate<void(uint32)>&& callback) noexcept;
     void SetOnDragEnd(Delegate<void(uint32, double)>&& callback) noexcept;
 
@@ -83,6 +96,12 @@ public:
 private:
     Result<void> BuildLock() noexcept;
     void Constrain(uint32 component, Span<const double> previous, Span<double> next) noexcept;
+    void WireRotator() noexcept;
+    void WireVector() noexcept;
+    void BeginDrag(uint32 component) noexcept;
+    // 비율 고정으로 바뀐 다른 축을 알린다(reason이 비면 Changed).
+    void ReportConstrained(Span<const double> values, Optional<SpinCommitReason> reason) noexcept;
+    void SetLockIcon(bool locked) noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -91,11 +110,14 @@ private:
     SharedPtr<VectorInputBox> vector_;
     SharedPtr<RotatorInputBox> rotator_;
     SharedPtr<CheckBox> lock_;
+    SharedPtr<Frame> lockIcon_;
     SharedPtr<Element> content_;
     bool preserve_ = false;
     // 끌기 시작 때의 성분 값이다(비율 고정 기준 — 끄는 동안만 유효).
     bool dragging_ = false;
     double dragStart_[TransformComponentCount] = {};
+    // 마지막 Constrain이 다른 축을 바꾼 성분이다(알림 뒤 비운다).
+    Optional<uint32> constrained_{};
     Delegate<void(bool)> preserveChanged_;
     Delegate<void(uint32, double)> changed_;
     Delegate<void(uint32, double, SpinCommitReason)> committed_;

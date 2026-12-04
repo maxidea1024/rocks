@@ -341,6 +341,34 @@ void NumericEntryBox::SetOnDynamicSliderRangeChanged(
     }
 }
 
+StringView NumericEntryBox::ToolTipPrefix() const noexcept {
+    return toolTipPrefix_.View();
+}
+
+Result<void> NumericEntryBox::SetAllowSpin(bool allow) noexcept {
+    if (!text_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (allow && !spin_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (spinAllowed_ != allow) {
+        spinAllowed_ = allow;
+        SyncFieldVisibility();
+        if (auto refreshed = RefreshText(); !refreshed) {
+            return refreshed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool NumericEntryBox::IsSpinAllowed() const noexcept {
+    return spin_ && spinAllowed_;
+}
+
 SpinBox* NumericEntryBox::Spin() const noexcept {
     return spin_.Get();
 }
@@ -384,8 +412,8 @@ NumericFormatOptions NumericEntryBox::FormatOptions() const noexcept {
 }
 
 void NumericEntryBox::SyncFieldVisibility() noexcept {
-    // 값이 있고 스핀이면 스핀, 아니면 상자다(UE Tick 765–790행).
-    const bool spinShown = spin_ && value_;
+    // 값이 있고 스핀(허용)이면 스핀, 아니면 상자다(UE Tick 765–790행).
+    const bool spinShown = spin_ && spinAllowed_ && value_;
     if (spin_) {
         spin_->SetVisibility(spinShown ? Visibility::Visible : Visibility::Collapsed);
     }

@@ -16,7 +16,8 @@ inline constexpr float ChordEditWidth = 200.0f;                  // SChordEditBo
 inline constexpr float ChordHintOpacity = 0.25f;                 // SChordEditor.cpp 41–42행
 inline constexpr float ChordHintFontSize = 9.0f;                 // 같은 곳 Regular 9
 inline constexpr Vec4 ChordClearPadding{2.0f, 0.0f, 2.0f, 0.0f}; // SChordEditBox.cpp 84–97행
-inline constexpr float ChordConflictWrapWidth = 200.0f;          // SChordEditor.cpp 228행
+inline constexpr float ChordConflictWrapWidth =
+    200.0f; // SChordEditBox.cpp OnGetContentForConflictPopup
 inline constexpr LinearColor ChordOverrideColor{0.0f, 0.7f, 0.0f, 0.75f};
 inline constexpr StringView ChordTypeHint = "Type a new binding";
 inline constexpr StringView ChordUnboundText = "Unbound";
@@ -24,13 +25,15 @@ inline constexpr StringView ChordOverrideLabel = "Override";
 
 // 단축키 칸이다(Docs/Design/UiToolkit 34.6절 — UE SChordEditBox). 누르면 편집 상태가 되어 다음 키
 // 조합을 받는다(누르는 동안 보조 키를 그대로 보인다). 받은 조합이 다른 명령에 이미 있으면 확정하지
-// 않고 칸 아래 팝업을 연다 — 경고 글자 "{chord} is already bound to {label}"와 "Override" 버튼.
-// Override는 다른 명령에서 같은 chord가 든 칸만 비우고 이 칸에 지정한다. 팝업이 그냥 닫히면 바꾸지
-// 않는다. 충돌이 없으면 누르는 즉시 확정한다. 받는 키는 키보드뿐이고(마우스·패드 거부) Escape도
-// 지정할 수 있다(UE와 같다 — 취소는 초점 잃음·바깥 누름). 오른쪽 지우기 버튼은 편집 중이 아니고
-// 바인딩이 있을 때만 보인다(없으면 Hidden — 자리 유지). 힌트는 편집 중 "Type a new
-// binding"(기본값이 있으면 "Default: {chord}"), 불투명도 0.25·크기 9다. 접근 이름은 chord
-// 글자(없으면 "Unbound")다.
+// 않고 칸 아래 팝업을 초점과 함께 연다 — 경고 글자 "{chord} is already bound to {label}"와
+// "Override" 버튼. Override는 다른 명령에서 같은 chord가 든 칸만 비우고 이 칸에 지정한다(한 번에 —
+// BindingManager::Reassign). 팝업이 그냥 닫히면(Escape·바깥 누름) 바꾸지 않는다. 같은 명령의 다른
+// 칸에 든 chord면 팝업 없이 그 칸을 비우고 이 칸으로 옮긴다. 충돌이 없으면 누르는 즉시 확정한다.
+// 받는 키는 키보드뿐이고(마우스·패드 거부) Escape도 지정할 수 있다(UE와 같다 — 취소는 초점 잃음·
+// 바깥 누름). 오른쪽 지우기 버튼은 편집 중이 아니고 바인딩이 있을 때만 보인다(없으면 Hidden — 자리
+// 유지). 힌트("Type a new binding", 편집 중 기본값이 있으면 "Default: {chord}")는 불투명도 0.25·
+// 크기 9이고 바인딩 없는 칸에도 보인다. 글자색은 테마 전경이다. 접근 이름은 chord 글자(없으면
+// "Unbound")다.
 //
 // 사용 예:
 //   auto chord = SharedPtr<ChordEditBox>::TryMake(allocator, allocator, shaper);
@@ -57,8 +60,11 @@ public:
     KeyChord CurrentChord() const noexcept;
     // 충돌로 확정을 기다리는 chord다(팝업이 열려 있을 때).
     Optional<KeyChord> PendingChord() const noexcept;
-    // 충돌 팝업의 Override와 같다(시험·키보드 접근용 — 팝업이 없으면 NotReady).
+    // 충돌 팝업의 Override와 같다(팝업이 없으면 NotReady, 규칙에 어긋나면 BindingManager 오류 —
+    // 그때는 아무것도 바꾸지 않는다). 끝나면 팝업을 닫고 편집을 끝낸다.
     Result<void> ConfirmOverride() noexcept;
+    // 충돌 팝업의 Override 버튼이다(열려 있을 때만 — 시험 접근자).
+    Button* OverrideButton() const noexcept;
     // 지우기 버튼이다(시험 접근자).
     Button* ClearButton() const noexcept;
 
@@ -80,17 +86,22 @@ private:
     Result<void> Assign(KeyChord chord) noexcept;
     void ShowText(StringView text, bool hint) noexcept;
     Result<SharedPtr<Element>> MakeConflictPanel() noexcept;
+    // 칸 글자를 다시 만든다(Refresh 본체 — 실패는 Refresh가 로그로 남긴다).
+    Result<void> BuildText(String& text, bool& hint) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     float fontSize_ = 0;
     SharedPtr<TextLabel> label_;
     SharedPtr<Button> clear_;
+    SharedPtr<Button> override_;
     BindingManager* bindings_ = nullptr;
     const CommandSet* context_ = nullptr;
     Guid command_{};
     uint32 slot_ = CommandPrimarySlot;
     bool editing_ = false;
+    // 편집을 시작한 사용자다(충돌 팝업 초점).
+    uint32 editUser_ = 0;
     KeyChord held_{};
     Optional<KeyChord> pending_{};
     Optional<CommandChordMatch> clash_{};
