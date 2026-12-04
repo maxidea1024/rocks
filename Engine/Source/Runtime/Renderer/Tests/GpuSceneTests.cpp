@@ -526,8 +526,9 @@ TEST(GpuScene_ReassignedRowAppearsInBufferUpdates) {
     CHECK(device.BufferUpdates()[1].offset == 3 * EntryBytes);
 }
 
-// 시험 12: Renderer 통합 — 장면마다 GPU Scene, Scene 상수 instanceCount, view 둘의 묶음 offset이
-// InstanceIndices 안에서 이어진다. 앞 장면을 버려도 뒤 장면의 GPU Scene 짝이 맞다.
+// 시험 12: Renderer 통합 — 장면마다 GPU Scene, Scene 상수 instanceCount, view 둘의 묶음(위치 전용
+// depth·base pass) offset이 InstanceIndices 안에서 이어진다. 앞 장면을 버려도 뒤 장면의 GPU Scene
+// 짝이 맞다.
 TEST(Renderer_GpuSceneAndInstanceIndices) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -565,9 +566,19 @@ TEST(Renderer_GpuSceneAndInstanceIndices) {
     CHECK(renderer.LastSceneConstants().instanceCount == 2);
     REQUIRE(renderer.Views().Size() == 2);
     REQUIRE(renderer.Views()[0].batches.Size() == 1 && renderer.Views()[1].batches.Size() == 1);
+    // view마다 위치 전용 depth 묶음, 그다음 base pass 묶음(23.5절 개정 33 — 머티리얼 depth는 없다:
+    // 마스크·WPO·PDO가 없는 머티리얼).
+    REQUIRE(renderer.Views()[0].baseBatches.Size() == 1 &&
+            renderer.Views()[1].baseBatches.Size() == 1);
+    CHECK(renderer.Views()[0].materialDepthBatches.IsEmpty() &&
+          renderer.Views()[1].materialDepthBatches.IsEmpty());
     CHECK(renderer.Views()[0].batches[0].offset == 0 && renderer.Views()[0].batches[0].count == 2);
-    CHECK(renderer.Views()[1].batches[0].offset == 2);
-    CHECK(renderer.InstanceIndices().Size() == 4);
+    CHECK(renderer.Views()[0].baseBatches[0].offset == 2 &&
+          renderer.Views()[0].baseBatches[0].count == 2 &&
+          renderer.Views()[0].baseBatches[0].pass == render::MeshPass::BasePass);
+    CHECK(renderer.Views()[1].batches[0].offset == 4);
+    CHECK(renderer.Views()[1].baseBatches[0].offset == 6);
+    CHECK(renderer.InstanceIndices().Size() == 8);
 
     REQUIRE(renderer.RemoveScene(other.scene));
     const GpuScene* gpu = renderer.FindGpuScene(Scene);

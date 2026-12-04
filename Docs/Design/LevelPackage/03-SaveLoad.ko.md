@@ -40,6 +40,7 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 
 - `LevelBodyLoadOptions`: 구성(Editor·Cooked — 2.5절 판정), 진단 sink, 한도(`LevelGraphLimits` — 2.6절), `keepUnresolvedEventBindings`(편집기 true — 바인딩 대상이 아직 없어도 보존, 게임 false — `ObjectGraph.h:346-349`), migrate 콜백(아래).
 - **LP2b 구현에서 정한 점**(2026-12-04): 타입 표는 인코딩한 본문 byte에서 만든다 — `DescribeLevelBody(allocator, registry, types, access, bytes, ClassDefaultsConfiguration, LevelBodyDescription&)`가 graph Validate로 노드를 읽고(`ObjectGraphStage::NodeCount`·`NodeSummary` — 노드 타입·Outer·선언 subobject·Record 버전, 새 접근자) 지문을 조회한다. 저장·쿠커가 같은 함수로 표를 쓰고 로더는 같은 노드 요약으로 대조하므로 규칙이 한 벌이다. 해석 단계의 버전·손상 판정은 `ErrorCode`(CorruptData·Unsupported·NotFound)와 옵션 `LevelBodyLoadOptions::diagnostic`의 에셋 진단 코드(CorruptPackage·UnsupportedVersion·NewerVersion)로 돌려준다. 구성은 `ClassDefaultsConfiguration`(Editor·Cooked)이고, World의 `LevelSaveConfig`는 `EncodeLevelBody`(LP2c — World 검증·Strip 뒤)에서 이것으로 옮긴다. 모듈 `LevelAssets`(시험 그룹은 ReflectionTestFixtures의 선언 subobject 소유 객체로 본문을 만든다 — `LevelBody_` 시험 5개).
+- **LP2c 구현**(2026-12-04): `EncodeLevelBody(allocator, objects, types, access, level, LevelSaveConfig, LevelBodyEncodeResult& out)` — graph Include·NodeTable·Level 한도, Editor·Cooked 기준 차이(Cooked는 EditorOnly 필드 제외·EditorOnly 클래스 Exclude), Required 거부. 결과는 본문 byte, `description`(DescribeLevelBody와 같은 표), `softUses`(`LevelBodySoftUse` — 값과 plain·lazy·editorOnly·required 표지, (asset, 경로) 정렬로 합침), `crossLevelEntities`(SoftEntityId 값 가운데 이 본문 Actor의 entityGuid가 아닌 것 — 저장 hook `SubstituteStruct`로 모은다), `actorCount`. 분류(2.4절)는 저장 단계(LP3)가 색인으로 한다.
 - **클래스 마이그레이션**: 지금 클래스에는 등록 마이그레이션 자리가 없다(struct만 — `RuntimeTypeOps.h:669`). 그래서 낮은 스키마 버전의 노드는 `Unsupported`다(패키지 로더와 같다 — 2.5절). 클래스 마이그레이션 등록 칸이 생기면(패키지 로더와 공용, 별도 단계) `LevelBody`가 graph `migrate` 콜백으로 노드 TypeId의 것을 찾고, native 파생 노드(3.6절)는 가장 가까운 리플렉션 조상의 것으로 푼다.
 - 생성 키는 Stage가 쓰는 `ConstructionContext`에 둔다(3.5절). `ObjectGraphLoadOptions`에는 Validate 사전 판정과 편의 API `LoadObjectGraph`용으로만 둔다.
 - 임시 Registry(쿠커·복제·새 레벨 팩토리)는 Name 값을 담으려면 `RegistryOptions::names` pool이 있어야 한다(없으면 CreateObjects `Unsupported`).
@@ -49,6 +50,8 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 ## 3.2 편집기 저장·열기
 
 **새 레벨**: `asset-new --type LevelAsset`의 팩토리는 정책 없는 임시 Registry에 빈 Level 하나를 만들어 인코딩한 본문을 둔다(노드 1개). 편집기 "새 레벨"도 같은 팩토리다.
+
+**LP3c 구현**(2026-12-04): Developer 모듈 `LevelAssetsEditor` — `RegisterLevelAssetHooks`(값 본문 표지 + 태그 `Level.Objects`·`Level.Actors`), `ClassifyLevelReferences`(2.4절 표 — 레벨 대상은 Hard가 되지 않음, 없는 대상 Missing 경고·Required면 MissingDependency), `NewLevelAsset`(정책 없는 임시 Registry의 빈 Level을 인코딩 → `Create`·`StageBulk`·`WriteSaveFields`). `SaveLevel`·`OpenLevel`은 World 저장 검증·편입 옵션(LP3w) 뒤 같은 모듈에 더한다.
 
 **저장**(`LevelAssetsEditor::SaveLevel(world, level, asset)`):
 
@@ -60,6 +63,7 @@ Result<RootRef<Object>> CommitLevelBody(LevelBodyStage&, ConstructionContext&,
 6. `LevelAsset`을 바꾼다 — 새 EditorPackageSet API(LP3):
    - `StageBulk(AssetId, Array<uint8>&& raw) → Result<BulkDataRef>`: 다음 저장에 쓸 bulk를 패키지 bulk 저장소에 더한다(rebuild hook sink의 `AddBulk`와 같은 저장소).
    - `WriteSaveFields(AssetId, 쓰기 함수)`: ReadOnly 필드를 이 단계가 직접 쓰고 패키지를 dirty로 표시한다. 편집 Transaction에 기록하지 않는다(저장 산출물이다 — 레벨 편집 undo는 World 쪽 Transaction이다).
+   - LP3b 구현(2026-12-04): `StageBulk`는 열린 패키지 bulk 저장소의 `AddUnsaved`이고 dirty를 켜지 않는다. `WriteSaveFields(id, write, user)`의 write는 `(ObjectRegistry&, const ObjectAccessContext&, ObjectHandle 대표 에셋, void*)`를 받아 값은 `ResolveForWrite`, 참조 필드는 Registry 참조 API로 쓰고, 성공하면 dirty다(실패면 dirty 아님).
    - `assetReferences`·`editorAssetReferences`는 이미 찾은 handle만 담으므로 미해결 import가 생기지 않는다. 저장 단계의 `dropUnresolved`(EditorPackageSet.h:349-350)가 지울 항목이 없다.
 7. 패키지 저장(AS 5.5절). 태그 hook이 `Level.Objects`·`Level.Actors`를 낸다.
 
@@ -97,6 +101,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 5. **생성·편입**(Game lane, 한 번에): World에서 생성 허가를 받아(3.5절 — 허가는 이 단계 안에서만 쥔다) `CommitLevelBody`(prepare = 클러스터 가입) → 6장 cooked 검증(LD5) → `World::AdoptLevel(root, LevelAdoptOptions{levelInstanceGuid, levelAsset, clustered, keepAlive})`. 버퍼를 놓는다.
 6. **결과** `LoadedLevel`: Level handle을 쥔다(move-only). `LevelAsset` lease는 `LevelKeepAlive` 파생에 넣어 편입 옵션으로 Level 레코드에 단다 — World가 소속 Actor를 모두 정리한 뒤 소멸시킨다(6.8절, 회수 통지 없음). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel`만 부른다. 로더는 World Subsystem이라 World 종료 때 남은 티켓을 끝낸다(6.7절).
 
+- **LP5a 구현**(2026-12-04): 5단계의 핵심 `AdoptLevelBody(allocator, world, stage, levelInstanceGuid)`(`LevelAssets/LevelAdopt.h`) — 생성 허가(`BeginExternalCreation`·`CreateContext`)로 `CommitLevelBody`를 하고 허가를 놓은 뒤 `World::AdoptLevel`. LP3w의 편입 옵션(`LevelAdoptOptions` — 레벨 AssetId·클러스터·keepAlive)과 cooked LD5 재검사가 생기면 이 함수가 그것을 넘긴다. 에셋 요청·본문 읽기·Subsystem(`LevelLoaderSubsystem`)은 LP4 쿠킹 뒤 LP5b다.
 - 같은 `LevelAsset`을 인스턴스 Guid를 달리해 여러 번 읽으면 lease를 나눠 쥔다(`DuplicateLease`). 본문은 편입마다 다시 읽는다(sidecar는 상주하지 않으므로).
 - **레벨 Transform**: 1차는 없다(본문 좌표 그대로 편입). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스·스트리밍과 함께 6장·CR22에서 정한다.
 - **취소**: 티켓을 놓으면 실제로 기다리는 창에서 멈춘다 — 에셋 대기(요청을 거둔다), 본문 읽기(`BulkReadHandle` 취소), worker 검증(끝난 뒤 결과를 버리고 Stage를 놓는다). 5단계는 한 Game lane 작업이라 중간 취소가 없다. 편입 뒤에는 취소가 없다(결과로 온다).

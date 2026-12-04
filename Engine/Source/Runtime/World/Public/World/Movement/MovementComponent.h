@@ -9,12 +9,9 @@
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Physics/TeleportMode.h>
+#include <World/Physics/WorldGravity.h>
 
 namespace rocks {
-
-// 기본 중력 가속도(cm/s², −Z — UE UPhysicsSettings::DefaultGravityZ, PhysicsSettingsCore.cpp:29)다.
-// World 설정·물리 볼륨의 중력은 물리 단계(CR16)다.
-inline constexpr double DefaultGravityZ = -980.0;
 
 // 평면 제약 축이다(UE EPlaneConstraintAxisSetting — MovementComponent.h:43).
 ROCKS_ENUM()
@@ -29,9 +26,9 @@ enum class PlaneConstraintAxis : uint8 {
 };
 
 // 다른 SceneComponent(갱신 대상)를 움직이는 컴포넌트의 기반이다(UE UMovementComponent —
-// Docs/Design/EngineRuntime 26.3절). 기본 파생(회전·발사체·경로 이동)은 sweep 없이 움직인다(순간
-// 이동 — 캐릭터 이동 CM12 때 sweep으로 바꾼다). sweep 이동(MoveUpdatedComponent 5인자)과 침투
-// 해소(SafeMoveUpdatedComponent)는 Docs/Design/PhysicsModule 7.1.13절이다.
+// Docs/Design/EngineRuntime 26.3절·34.2절). 이동은 모두 대상의 MoveComponent를 지난다(sweep을 끄면
+// 겹침 갱신만). sweep 이동과 침투 해소(SafeMoveUpdatedComponent)는 Docs/Design/PhysicsModule
+// 7.1.13절, 미끄러짐(SlideAlongSurface·TwoWallAdjust)은 34.2절이다.
 //
 // 규약:
 // - 갱신 대상은 영속하지 않는다(UE Transient). autoRegisterUpdatedComponent면 OnRegister·OnAwake·
@@ -40,9 +37,14 @@ enum class PlaneConstraintAxis : uint8 {
 //   뒤다(그 hook을 켠 대상에만 간선을 건다).
 // - 평면 제약은 constrainToPlane일 때만 적용한다.
 //
-// 사용 예(파생 OnTick):
+// 사용 예(파생 OnTick — 벽을 따라 미끄러진다):
 //   if (ShouldSkipUpdate()) { return; }
-//   (void)MoveUpdatedComponent(Velocity() * context.deltaSeconds, CurrentRotation());
+//   const Vec3d delta = Velocity() * context.deltaSeconds;
+//   HitResult hit;
+//   (void)SafeMoveUpdatedComponent(delta, UpdatedRotation(), true, hit, TeleportMode::None);
+//   if (hit.IsValidBlockingHit()) {
+//       (void)SlideAlongSurface(delta, 1.0 - hit.time, hit.normal, hit, true);
+//   }
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
@@ -63,6 +65,13 @@ public:
     static constexpr double PenetrationOverlapCheckInflation = 0.100;
     static constexpr double DefaultPenetrationDepth = 0.125;
 
+    // 미끄러짐 상수(34.2절 — UE SlideAlongSurface·TwoWallAdjust 리터럴): 두 번째 미끄러짐을 하지
+    // 않는 성분 크기(cm — 세 성분이 모두 이 값 이하면 0으로 본다, UE IsNearlyZero(1e-3)), 같은
+    // 벽으로 보는 법선 내적 차(UE_KINDA_SMALL_NUMBER), 같은 벽에서 법선 쪽으로 미는 거리(cm)다.
+    static constexpr double SlideMinDelta = 1.0e-3;
+    static constexpr double SameWallTolerance = 1.0e-4;
+    static constexpr double SameWallNudge = 0.01;
+
     explicit MovementComponent(Allocator& allocator) noexcept;
 
     // --- 갱신 대상 ---
@@ -74,7 +83,7 @@ public:
     // 갱신 대상을 바꾼다(null은 해제 — Tick이 꺼진다, autoUpdateTickRegistration일 때). Tick 간선을
     // 옮긴다(출처 Framework). 오류: SceneComponent가 아님(TypeMismatch), 다른 World·파괴된 대상
     // (StaleHandle), 파괴 대기 대상·World 장부 밖 컴포넌트(InvalidArgument).
-    Result<void> SetUpdatedComponent(ObjectHandle component) noexcept;
+    virtual Result<void> SetUpdatedComponent(ObjectHandle component) noexcept;
 
     bool AutoRegistersUpdatedComponent() const noexcept {
         return autoRegisterUpdatedComponent_;
@@ -124,10 +133,9 @@ public:
     // |velocity|² > max(0, maxSpeed)² × MaxSpeedSlack다(UE IsExceedingMaxSpeed).
     bool IsExceedingMaxSpeed(double maxSpeed) const noexcept;
 
-    // 중력 Z(cm/s²)다(기본 DefaultGravityZ — 발사체가 scale을 곱한다).
-    virtual double GravityZ() const noexcept {
-        return DefaultGravityZ;
-    }
+    // 중력 Z(cm/s²)다(UE GetGravityZ — 34.2절): World가 있으면 World::GravityZ(물리 장면 설정),
+    // 없으면 DefaultGravityZ. 발사체가 scale을 곱한다.
+    virtual double GravityZ() const noexcept;
 
     // --- 평면 제약(UE MovementComponent.cpp:417–516) ---
 
@@ -181,11 +189,6 @@ public:
     // --- 이동 ---
 
     // 갱신 대상을 delta(평면 제약 적용)만큼 옮기고 월드 회전을 rotation으로 둔다(UE
-    // MoveUpdatedComponent, sweep 없음). delta가 0이고 회전이 같으면 아무것도 하지 않는다. 오류:
-    // 대상 없음(InvalidArgument), Mobility 위반, 비유한 값.
-    Result<void> MoveUpdatedComponent(const Vec3d& delta, const Quatd& rotation) noexcept;
-
-    // 갱신 대상을 delta(평면 제약 적용)만큼 옮기고 월드 회전을 rotation으로 둔다(UE
     // MoveUpdatedComponent — Docs/Design/PhysicsModule 7.1.13절). 대상이 PrimitiveComponent면
     // MoveComponent(sweep이면 막는 hit 앞에 멈춘다 — outHit), 아니면 sweep 없이 옮긴다(outHit는
     // trace 끝점만 채운 빈 hit). 반환 값은 움직였는지다(MoveComponent와 같다). 오류: 대상
@@ -222,6 +225,34 @@ public:
                                                   bool sweep, HitResult& outHit,
                                                   TeleportMode teleport) noexcept;
 
+    // --- 충돌 응답(34.2절) ---
+
+    // 막는 hit에 대한 응답 hook이다(UE HandleImpact — 기본은 아무것도 하지 않는다). timeSlice는 그
+    // hit까지 쓴 시간(초), moveDelta는 시도한 이동량이다. SlideAlongSurface와 파생 Tick이 부른다.
+    virtual void HandleImpact(const HitResult& hit, double timeSlice,
+                              const Vec3d& moveDelta) noexcept;
+
+    // 면을 따라 미끄러질 이동량이다(UE ComputeSlideVector): delta를 normal 평면에 투영해 time을
+    // 곱한다. 평면 제약이 켜져 있으면 normal도 제약 평면에 투영한 법선을 쓴다.
+    virtual Vec3d ComputeSlideVector(const Vec3d& delta, double time, const Vec3d& normal,
+                                     const HitResult& hit) const noexcept;
+
+    // 막는 hit 뒤 남은 이동을 면을 따라 미끄러진다(UE SlideAlongSurface): 첫 미끄러짐이 또 막히면
+    // handleImpact일 때 HandleImpact, TwoWallAdjust로 방향을 고쳐 한 번 더 간다. 반환 값은 남은
+    // 시간 중 쓴 비율 [0, 1]이다: hit가 막는 hit가 아니거나, 대상이 없거나, 미끄러짐이 원래 방향과
+    // 반대이거나, 첫 이동이 오류면 0, 두 번째 이동 오류나 HandleImpact가 대상을 풀었으면 그때까지의
+    // 비율이다. hit는 마지막 이동 결과로 바뀐다.
+    //
+    // 사용 예:
+    //   (void)SlideAlongSurface(delta, 1.0 - hit.time, hit.normal, hit, true);
+    virtual double SlideAlongSurface(const Vec3d& delta, double time, const Vec3d& normal,
+                                     HitResult& hit, bool handleImpact) noexcept;
+
+    // 두 면 사이에서 미끄러질 방향을 고친다(UE TwoWallAdjust): 90° 이하 모서리면 두 법선의 외적 축,
+    // 아니면 새 면을 따라(원래와 반대면 0, 같은 벽이면 법선 쪽으로 SameWallNudge).
+    virtual void TwoWallAdjust(Vec3d& delta, const HitResult& hit,
+                               const Vec3d& oldHitNormal) const noexcept;
+
     // 대상이 없거나 Movable이 아니면 참이다(UE ShouldSkipUpdate — 렌더 판정은 렌더 단계).
     bool ShouldSkipUpdate() const noexcept;
 
@@ -234,6 +265,12 @@ protected:
     // 갱신 대상의 월드 위치·회전이다(대상이 없으면 0·단위).
     Vec3d UpdatedLocation() const noexcept;
     Quatd UpdatedRotation() const noexcept;
+
+    // 갱신 대상의 소유 Actor다(대상이 없거나 소유가 없으면 null — UE UpdatedComponent->GetOwner()).
+    ObjectHandle UpdatedOwner() const noexcept;
+
+    // 갱신 대상이 물리 시뮬레이션 중인 Primitive인지다(UE UpdatedComponent->IsSimulatingPhysics()).
+    bool IsUpdatedSimulatingPhysics() const noexcept;
 
     // 비어 있고 autoRegisterUpdatedComponent면 소유 Actor root를 쓴다.
     void AutoRegisterUpdatedComponent() noexcept;

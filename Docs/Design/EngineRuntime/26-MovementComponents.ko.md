@@ -4,7 +4,7 @@
 
 ## 26. 이동 컴포넌트(D4)
 
-설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 D4다. 충돌 sweep 없이 **끝까지 동작**한다. 모든 이동은 순간 이동(teleport)이고 충돌은 일어나지 않는다. sweep·충돌 응답·bounce는 물리(CR16) 때 붙인다. UE 경로 약어(`RE` = `Engine/Source/Runtime/Engine`): `MC` = `Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp`, `PMC` = `…/ProjectileMovementComponent.cpp`, `SA` = `…/Private/GameFramework/SpringArmComponent.cpp`, `IT` = `…/Private/Components/InterpToMovementComponent.cpp`.
+설계일 2026-11-25. [24장](24-ComponentData.ko.md) 데이터 먼저 묶음의 D4다. 충돌 sweep 없이 **끝까지 동작**한다. **2026-12-04:** 충돌 sweep·bounce·대기·probe와 Pawn 이동 계열은 [34장](34-MovementCollision.ko.md)(CM12)이 붙인다. 이 장의 "sweep 없음"·"데이터만"·"teleport" 서술은 D4 시점 기록이다. 모든 이동은 순간 이동(teleport)이고 충돌은 일어나지 않는다. sweep·충돌 응답·bounce는 물리(CR16) 때 붙인다. UE 경로 약어(`RE` = `Engine/Source/Runtime/Engine`): `MC` = `Engine/Source/Runtime/Engine/Private/Components/MovementComponent.cpp`, `PMC` = `…/ProjectileMovementComponent.cpp`, `SA` = `…/Private/GameFramework/SpringArmComponent.cpp`, `IT` = `…/Private/Components/InterpToMovementComponent.cpp`.
 
 ### 26.1 클래스
 
@@ -25,7 +25,7 @@ UE 이벤트 delegate는 protected virtual hook(파생이 재정의)과 그 바�
 | `PathMoverComponent::pathStopped` | `OnInterpToStop`(같은 헤더 `:110`) | 같음 | 정지(`StopMovementImmediately`·끝) — hook `OnPathStop` 뒤 |
 | `PathMoverComponent::pathReset` | `OnResetDelegate`(같은 헤더 `:122`) | 같음 | 처음으로 되돌림 — hook `OnPathReset` 뒤 |
 
-충돌로만 나는 UE delegate(`OnProjectileBounce`, `OnWaitBeginDelegate`·`OnWaitEndDelegate` — 충돌 때 멈춤)는 충돌 sweep 이동(CM12)과 함께 더한다. World 장부 밖 객체에서는 이벤트를 발행하지 않는다(hook은 부른다).
+충돌로만 나는 UE delegate(`OnProjectileBounce`, `OnWaitBeginDelegate`·`OnWaitEndDelegate` — 충돌 때 멈춤)는 충돌 sweep 이동(CM12)과 함께 더한다([34장](34-MovementCollision.ko.md) 34.8절). World 장부 밖 객체에서는 이벤트를 발행하지 않는다(hook은 부른다).
 
 ### 26.2 기반 보강
 
@@ -50,7 +50,7 @@ UE 이벤트 delegate는 protected virtual hook(파생이 재정의)과 그 바�
   - Tick 간선: 갱신 대상의 OnTick이 이 컴포넌트 뒤, `tickBeforeOwner`면 소유 Actor OnTick도 뒤(UE `AddPrerequisite` — `MC:52–108`·`177–190`). 출처는 `TickEdgeSource::Framework`다(게임이 같은 쌍에 건 User 간선을 떼지 않고, 순환이면 Warning만 — 15.3절). 대상이 Tick을 켜지 않았으면(`InvalidArgument`) 걸지 않는다.
   - `autoUpdateTickRegistration`이면 대상이 있을 때만 Tick을 켠다(UE `UpdateTickRegistration`).
 - 평면 제약(UE `MC:417–516`): 축 설정 X·Y·Z는 그 축, Custom은 저장한 법선(로드·편집 값도 정규화해 쓴다 — UE `OnRegister` 정규화 `MC:155`), UseGlobalPhysicsSetting은 Rocks에 전역 자유도 설정이 없어 제약 없음(법선 0)이다. 실효 법선을 축 설정에서 구하므로 `SetPlaneConstraintFromVectors`는 축을 Custom으로 바꾼다(UE `MC:458`은 축을 그대로 둔다 — UE는 법선을 저장하고 축 설정 setter가 덮어쓴다). `ConstrainDirectionToPlane`·`ConstrainLocationToPlane`·`ConstrainNormalToPlane`은 `constrainToPlane`일 때만 투영한다. `snapToPlaneAtStart`면 대상을 평면에 붙인다.
-- `MoveUpdatedComponent(delta, rotation)`(UE `MoveUpdatedComponentImpl`, sweep 없음): delta를 평면 제약한 뒤 대상의 월드 위치 += delta, 월드 회전 = rotation(`SetWorldLocationAndRotation`). delta 0이고 회전이 같으면(1e-8, q·−q 모두 — UE `FQuat::Equals`) 아무것도 하지 않는다. 대상이 Movable이 아니면 실패한다(Mobility 검사).
+- (34.2절 ERD83으로 삭제 — 5인자 판으로 대체) `MoveUpdatedComponent(delta, rotation)`(UE `MoveUpdatedComponentImpl`, sweep 없음): delta를 평면 제약한 뒤 대상의 월드 위치 += delta, 월드 회전 = rotation(`SetWorldLocationAndRotation`). delta 0이고 회전이 같으면(1e-8, q·−q 모두 — UE `FQuat::Equals`) 아무것도 하지 않는다. 대상이 Movable이 아니면 실패한다(Mobility 검사).
 - `UpdateComponentVelocity()`(대상의 `ComponentVelocity` = velocity), `StopMovementImmediately()`(velocity 0 + 위), `virtual MaxSpeed()`(0), `IsExceedingMaxSpeed(max)`(|v|² > max(0, max)²·1.01), `virtual GravityZ()`(`DefaultGravityZ`).
 - `ShouldSkipUpdate()`: 대상이 없거나 Movable이 아니면 참(UE `MC:306` — 렌더 판정 `bUpdateOnlyIfRendered`는 렌더 단계).
 
@@ -100,7 +100,7 @@ UE `SA:18–289`. 필드(영속): `targetArmLength` 300, `socketOffset`·`target
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
-| ERD46 | 충돌 없는 이동 | 모든 이동은 teleport, 충돌 데이터는 영속만 | 물리(CR16) 전 끝까지 동작 |
+| ERD46 | 충돌 없는 이동 | 모든 이동은 teleport, 충돌 데이터는 영속만(CM12에서 34장 ERD83으로 대체) | 물리(CR16) 전 끝까지 동작 |
 | ERD47 | UE delegate | protected virtual hook + 그 뒤 `Event` 필드 발행(개정 2026-11-28 — 처음에는 hook만) | CR7 해소 — 이벤트 필드, PH4e Actor hit와 같은 꼴 |
 | ERD48 | 이름 없는 socket | 부모 `GetSocketTransform(빈 이름)`을 늘 쓴다 | UE 부착 규칙, SpringArm |
 | ERD49 | Pawn 회전 | Actor virtual `TryGetViewRotation` | World는 Gameplay를 모른다 |

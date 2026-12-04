@@ -228,8 +228,8 @@ ShaderResourceMap::Build(Allocator& allocator, Span<const ResourceParameter> tab
 Result<ShaderResourceMap>
 ShaderResourceMap::Build(Allocator& allocator, const shader::ShaderParameterLayout& layout,
                          Span<const shader::ShaderBindingLayout* const> stages,
-                         const graphics::PipelineBindingNames& names,
-                         const char** reason) noexcept {
+                         const graphics::PipelineBindingNames& names, const char** reason,
+                         ShaderResourceExternal external) noexcept {
     const char* invalid = nullptr;
     if (layout.structId == 0 || !shader::ValidateShaderParameterLayout(layout, &invalid)) {
         return Reject(reason, invalid != nullptr ? invalid
@@ -311,6 +311,11 @@ ShaderResourceMap::Build(Allocator& allocator, const shader::ShaderParameterLayo
                                kind == ResourceParameterKind::WritableBuffer;
             if (!member && write) {
                 // 멤버가 아닌 쓰기 자원(PS 진단 버퍼 등)은 지도 밖이다.
+                continue;
+            }
+
+            if (!member && external != nullptr && external(resource)) {
+                // 호출자가 따로 묶는 자원이다(머티리얼 텍스처·샘플러 등).
                 continue;
             }
 

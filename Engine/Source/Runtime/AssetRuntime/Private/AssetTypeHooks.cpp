@@ -176,9 +176,9 @@ AssetTypeHookTable::~AssetTypeHookTable() {
 Result<AssetTypeHookRegistration> AssetTypeHookTable::Register(TypeId type,
                                                                AssetTypeHooks hooks) noexcept {
     using Out = AssetTypeHookRegistration;
-    if (type == TypeId{} ||
-        (hooks.tags == nullptr && hooks.buildDependencies == nullptr &&
-         hooks.normalizeSettings == nullptr && hooks.rebuildSource == nullptr)) {
+    if (type == TypeId{} || (hooks.tags == nullptr && hooks.buildDependencies == nullptr &&
+                             hooks.normalizeSettings == nullptr && hooks.rebuildSource == nullptr &&
+                             hooks.duplicate == nullptr && !hooks.valueGraphRepresentative)) {
         return Result<Out>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -217,6 +217,10 @@ bool AssetTypeHookTable::HasHook(const AssetTypeHooks& hooks, HookKind kind) noe
         return hooks.normalizeSettings != nullptr;
     case HookKind::RebuildSource:
         return hooks.rebuildSource != nullptr;
+    case HookKind::ValueGraph:
+        return hooks.valueGraphRepresentative;
+    case HookKind::Duplicate:
+        return hooks.duplicate != nullptr;
     }
 
     return false;
@@ -244,6 +248,33 @@ Result<const AssetTypeHookTable::Entry*> AssetTypeHookTable::Find(TypeId start, 
     }
 
     return Result<Out>::Success(nullptr);
+}
+
+Result<void> AssetTypeHookTable::PrepareDuplicate(ObjectRegistry& registry,
+                                                  const ObjectAccessContext& access,
+                                                  ObjectHandle object, TypeId type, AssetId asset,
+                                                  AssetDuplicateSink& sink) const noexcept {
+    auto entry = Find(type, HookKind::Duplicate, false);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    if (entry.Value() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const AssetTypeHookContext context{registry, access,  object, entry.Value()->type,
+                                       *this,    *types_, asset};
+    return entry.Value()->hooks.duplicate(context, sink);
+}
+
+Result<bool> AssetTypeHookTable::IsValueGraphRepresentative(TypeId type) const noexcept {
+    auto entry = Find(type, HookKind::ValueGraph, false);
+    if (!entry) {
+        return Result<bool>::Failure(entry.Error());
+    }
+
+    return Result<bool>::Success(entry.Value() != nullptr);
 }
 
 Result<void> AssetTypeHookTable::CollectTags(ObjectRegistry& registry,

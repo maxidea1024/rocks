@@ -215,6 +215,37 @@ const void* FunctionCall::ResultDescribed(const FrameSlotLayout& expected) const
     return static_cast<const uint8*>(frame_) + function_.Schema().result.offset;
 }
 
+namespace {
+
+// 칸(schema·값 ops)이 lease의 struct 하나인지다(Optional·배열 칸은 값 형식이 Struct가 아니다).
+bool IsFunctionStructSlot(const ParameterSchema& slot, const RuntimeValueOps* value,
+                          const TypeLease& lease) noexcept {
+    return value != nullptr && slot.value.kind == ValueKind::Struct && lease.IsValid() &&
+           slot.value.type == lease.Id() && value->nativeType == lease.Ops().nativeType;
+}
+
+} // namespace
+
+void* FunctionCall::StructArgument(usize index, const TypeLease& lease) noexcept {
+    const FunctionSchema& schema = function_.Schema();
+    if (frame_ == nullptr || index >= schema.parameters.Size() ||
+        !IsFunctionStructSlot(schema.parameters[index], function_.Ops().parameters[index].value,
+                              lease)) {
+        return nullptr;
+    }
+
+    return static_cast<uint8*>(frame_) + schema.parameters[index].offset;
+}
+
+const void* FunctionCall::StructResult(const TypeLease& lease) const noexcept {
+    if (frame_ == nullptr ||
+        !IsFunctionStructSlot(function_.Schema().result, function_.Ops().result.value, lease)) {
+        return nullptr;
+    }
+
+    return static_cast<const uint8*>(frame_) + function_.Schema().result.offset;
+}
+
 ErrorCode FunctionCall::FunctionError() const noexcept {
     if (frame_ == nullptr || !ReturnsResult(function_.Schema())) {
         return ErrorCode::None;

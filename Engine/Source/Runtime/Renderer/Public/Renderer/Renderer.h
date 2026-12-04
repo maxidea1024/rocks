@@ -60,7 +60,8 @@ struct RendererDesc {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : visibleRows(allocator), batches(allocator), velocityBatches(allocator) {
+        : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
+          materialDepthBatches(allocator), baseBatches(allocator) {
     }
 
     RenderView view;
@@ -73,6 +74,10 @@ struct RenderViewResult {
     Array<InstanceBatch> batches;
     // velocity 묶음(움직인 행만 — historyReset view는 비었다, 22.9절)이다.
     Array<InstanceBatch> velocityBatches;
+    // 머티리얼 depth 묶음(마스크·WPO·PDO section — 23.4절)이다. prepass를 끄면 GPU가 쓰지 않는다.
+    Array<InstanceBatch> materialDepthBatches;
+    // base pass 묶음(Draw section 전부 — 23.5절)이다.
+    Array<InstanceBatch> baseBatches;
 };
 
 class ROCKS_RENDERER_API Renderer {

@@ -5,6 +5,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -28,6 +29,36 @@ constexpr uint8 StructBufBank = 2;
 
 // 멤버 값 형식의 VM bank·slot 수다(컴파일러 IrBuilder Layout과 같다 — 링크가 대조한다). 대응이
 // 없으면 거짓이다(배치에서 뺀다).
+bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept;
+
+// Optional 멤버(단일 값 내부 — 수·enum·문자열)의 bank·slot 수다(12절 EI2f5e2). 그 밖의 내부는
+// 거짓이다(배치에서 뺀다).
+bool OptionalMemberShape(const ValueType& element, uint8& bank, uint8& slots) noexcept {
+    if (element.kind == ValueKind::Utf8String) {
+        bank = StructBufBank;
+        slots = 1;
+        return true;
+    }
+
+    uint8 innerBank = 0;
+    uint8 innerSlots = 0;
+    if (element.kind == ValueKind::Struct || element.kind == ValueKind::SoftObjectReference ||
+        element.kind == ValueKind::Optional || !MemberShape(element, innerBank, innerSlots) ||
+        innerBank != StructScalarBank) {
+        return false;
+    }
+
+    bank = StructScalarBank;
+    slots = static_cast<uint8>(1 + innerSlots);
+    return true;
+}
+
+// 필드 하나의 배치다(Optional은 내부 형식으로 — 12절 EI2f5e2).
+bool FieldShape(const FieldSchema& field, uint8& bank, uint8& slots) noexcept {
+    return field.value.kind == ValueKind::Optional ? OptionalMemberShape(field.element, bank, slots)
+                                                   : MemberShape(field.value, bank, slots);
+}
+
 bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
     switch (value.kind) {
     case ValueKind::Bool:
@@ -100,7 +131,7 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
     for (const FieldSchema& field : fields) {
         uint8 bank = 0;
         uint8 slots = 0;
-        if (MemberShape(field.value, bank, slots)) {
+        if (FieldShape(field, bank, slots)) {
             counts[bank] += slots;
         }
     }
@@ -123,12 +154,13 @@ Result<usize> ScriptHost::StructLayoutIndex(TypeId type) noexcept {
     uint32 next[sparks::BytecodeBankCount] = {0, counts[0], counts[0] + counts[1]};
     for (const FieldSchema& field : fields) {
         StructMember member;
-        if (!MemberShape(field.value, member.bank, member.slots)) {
+        if (!FieldShape(field, member.bank, member.slots)) {
             continue;
         }
 
         member.field = field.id;
         member.value = field.value;
+        member.element = field.element;
         member.offset = static_cast<uint16>(next[member.bank]);
         next[member.bank] += member.slots;
         static_cast<void>(structMembers_.TryPushBack(member)); // 예약했다
@@ -195,10 +227,16 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
         const PropertyPath memberPath{Span<const PathStep>(steps, depth + 1)};
         if (member.bank == StructBufBank) {
             const uint32 child = member.offset - scalarRefSlots;
-            if (member.value.kind == ValueKind::Utf8String) {
+            if (member.value.kind == ValueKind::Utf8String ||
+                member.value.kind == ValueKind::Optional) {
                 FieldValue value(*allocator_);
                 if (auto read = PathRead(*registry_, access_, target, memberPath, value); !read) {
                     return Out::Failure(read.Error());
+                }
+
+                // Optional<String> 멤버의 없음은 null 자식이다(12절 EI2f5e2).
+                if (member.value.kind == ValueKind::Optional && !value.present) {
+                    continue;
                 }
 
                 if (auto pushed = imageStrings_.TryPushBack(Move(value.string)); !pushed) {
@@ -265,6 +303,25 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
         FieldValue value(*allocator_);
         if (auto read = PathRead(*registry_, access_, target, memberPath, value); !read) {
             return Out::Failure(read.Error());
+        }
+
+        // 단일 값 Optional 멤버: [있음, 내부 slot] — 없음은 모든 slot 0(12절 EI2f5e2).
+        if (member.value.kind == ValueKind::Optional) {
+            if (!value.present) {
+                continue;
+            }
+
+            uint64 inner[MaxValueSlots] = {};
+            if (!ScalarsOf(member.element, value, inner)) {
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            slots[0] = 1;
+            for (uint32 slot = 1; slot < member.slots; ++slot) {
+                slots[slot] = inner[slot - 1];
+            }
+
+            continue;
         }
 
         if (member.bank == StructRefBank) {
@@ -355,6 +412,112 @@ void ScriptHost::TruncateImages(const usize (&sizes)[4]) noexcept {
     }
 }
 
+Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
+    // schema 기본값 그림은 struct 타입마다 한 번 만든다(기본 생성한 값에서 멤버를 읽는다).
+    if (structLayouts_[layout].defaults != NoImage) {
+        return Result<uint32>::Success(structLayouts_[layout].defaults);
+    }
+
+    auto lease = registry_->Types().AcquireValueType(structLayouts_[layout].type, TypeKind::Struct);
+    if (!lease) {
+        return Result<uint32>::Failure(lease.Error());
+    }
+
+    const RuntimeStructOps& ops = lease.Value().StructOps();
+    auto storage = allocator_->Allocate(ops.size, ops.alignment);
+    if (!storage) {
+        return Result<uint32>::Failure(storage.Error());
+    }
+
+    ops.construct(storage.Value(), *allocator_);
+    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size()};
+    PathStep steps[MaxPropertyPathSteps];
+    auto built = BuildImage(
+        PathTarget::Value(lease.Value(), lease.Value().Struct(), storage.Value(), *allocator_),
+        steps, 0, layout);
+    ops.destroy(storage.Value());
+    static_cast<void>(allocator_->Deallocate(storage.Value()));
+    if (!built) {
+        TruncateImages(sizes);
+        return built;
+    }
+
+    structLayouts_[layout].defaults = built.Value();
+    return built;
+}
+
+sparks::VmFaultKind ScriptHost::SetStructArgument(sparks::VmHostCall& call, const Binding& binding,
+                                                  FunctionCall& invocation, usize index,
+                                                  const sparks::VmBuffer* value) noexcept {
+    const ValueType& type = invocation.Function().Schema().parameters[index].value;
+    auto layout = StructLayoutIndex(type.type);
+    if (!layout) {
+        return Fault(call, binding, "lay out a struct argument", layout.Error());
+    }
+
+    if (!StructShapeMatches(value, layout.Value())) {
+        return Fault(call, binding, "convert a script struct value", ErrorCode::TypeMismatch);
+    }
+
+    auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+    if (!lease) {
+        return Fault(call, binding, "acquire a struct argument type", lease.Error());
+    }
+
+    void* slot = invocation.StructArgument(index, lease.Value());
+    if (slot == nullptr) {
+        return Fault(call, binding, "set an argument", ErrorCode::TypeMismatch);
+    }
+
+    // 칸은 Prepare가 기본값으로 만들어 두었다 — 대응 멤버만 쓴다(숨은 멤버는 기본값, 12절).
+    PathStep steps[MaxPropertyPathSteps];
+    if (auto written = WriteStructMembers(
+            PathTarget::Value(lease.Value(), lease.Value().Struct(), slot, *allocator_), steps, 0,
+            layout.Value(), *value);
+        !written) {
+        return Fault(call, binding, "set an argument", written.Error());
+    }
+
+    return sparks::VmFaultKind::None;
+}
+
+Result<sparks::VmBuffer*> ScriptHost::StructResultBuffer(sparks::VmHostCall& call,
+                                                         const Binding& binding,
+                                                         const FunctionCall& invocation) noexcept {
+    using Out = Result<sparks::VmBuffer*>;
+    const ValueType& type = invocation.Function().Schema().result.value;
+    auto layout = StructLayoutIndex(type.type);
+    auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+    const void* slot = lease ? invocation.StructResult(lease.Value()) : nullptr;
+    if (!layout || slot == nullptr) {
+        static_cast<void>(Fault(call, binding, "read the result", ErrorCode::TypeMismatch));
+        return Out::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 결과 칸은 읽기만 한다(경로 읽기 — PathTarget::Value는 쓰기 가능한 주소를 받는다).
+    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size()};
+    PathStep steps[MaxPropertyPathSteps];
+    auto image = BuildImage(PathTarget::Value(lease.Value(), lease.Value().Struct(),
+                                              const_cast<void*>(slot), *allocator_),
+                            steps, 0, layout.Value());
+    if (!image) {
+        TruncateImages(sizes);
+        static_cast<void>(Fault(call, binding, "read the result", image.Error()));
+        return Out::Failure(image.Error());
+    }
+
+    auto made = MaterializeImage(call.Execution(), image.Value());
+    TruncateImages(sizes);
+    if (!made) {
+        call.Fail(made.Error());
+        return Out::Success(nullptr);
+    }
+
+    return made;
+}
+
 sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexcept {
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Type) {
@@ -367,38 +530,13 @@ sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexc
         return Fault(call, binding, "lay out the engine struct", layout.Error());
     }
 
-    // schema 기본값 그림은 struct 타입마다 한 번 만든다(기본 생성한 값에서 멤버를 읽는다).
-    if (structLayouts_[layout.Value()].defaults == NoImage) {
-        auto lease = registry_->Types().AcquireValueType(binding.owner, TypeKind::Struct);
-        if (!lease) {
-            return Fault(call, binding, "acquire the engine struct", lease.Error());
-        }
-
-        const RuntimeStructOps& ops = lease.Value().StructOps();
-        auto storage = allocator_->Allocate(ops.size, ops.alignment);
-        if (!storage) {
-            return Fault(call, binding, "make the default value", storage.Error());
-        }
-
-        ops.construct(storage.Value(), *allocator_);
-        const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                               imageStrings_.Size()};
-        PathStep steps[MaxPropertyPathSteps];
-        auto built = BuildImage(
-            PathTarget::Value(lease.Value(), lease.Value().Struct(), storage.Value(), *allocator_),
-            steps, 0, layout.Value());
-        ops.destroy(storage.Value());
-        static_cast<void>(allocator_->Deallocate(storage.Value()));
-        if (!built) {
-            TruncateImages(sizes);
-            return Fault(call, binding, "read the default value", built.Error());
-        }
-
-        structLayouts_[layout.Value()].defaults = built.Value();
+    auto defaults = DefaultImage(layout.Value());
+    if (!defaults) {
+        return Fault(call, binding, "read the default value", defaults.Error());
     }
 
     const StructLayout& entry = structLayouts_[layout.Value()];
-    const StructImage image = images_[entry.defaults];
+    const StructImage image = images_[defaults.Value()];
     if (call.Scalars().Size() != entry.slots[0] || call.Refs().Size() != entry.slots[1] ||
         call.StructBuffer() == nullptr) {
         return Fault(call, binding, "fill the new struct", ErrorCode::InvalidArgument);
@@ -413,7 +551,7 @@ sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexc
     }
 
     for (uint32 index = 0; index < entry.slots[2]; ++index) {
-        auto child = MaterializeChild(call.Execution(), entry.defaults, index);
+        auto child = MaterializeChild(call.Execution(), defaults.Value(), index);
         if (!child) {
             return Fault(call, binding, "make a default member", child.Error());
         }
@@ -448,8 +586,9 @@ bool ScriptHost::StructShapeMatches(const sparks::VmBuffer* value, usize layout)
 
         const sparks::VmBuffer* child =
             sparks::VmStructChildAt(value, member.offset - scalars - refs);
-        if (member.value.kind == ValueKind::Utf8String) {
-            // 문자열의 null은 빈 글자다.
+        if (member.value.kind == ValueKind::Utf8String ||
+            member.value.kind == ValueKind::Optional) {
+            // 문자열의 null은 빈 글자, Optional<String>의 null은 없음이다.
             if (child != nullptr && child->kind != sparks::VmBufferKind::String) {
                 return false;
             }
@@ -484,9 +623,12 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
         if (member.bank == StructBufBank) {
             const sparks::VmBuffer* child =
                 sparks::VmStructChildAt(&value, member.offset - scalars - refs);
-            if (member.value.kind == ValueKind::Utf8String) {
+            if (member.value.kind == ValueKind::Utf8String ||
+                member.value.kind == ValueKind::Optional) {
                 FieldValue text(*allocator_);
                 text.kind = ValueKind::Utf8String;
+                // Optional<String> 멤버는 null 자식이 없음이다(12절 EI2f5e2).
+                text.present = member.value.kind != ValueKind::Optional || child != nullptr;
                 if (auto assigned = text.string.TryAssign(sparks::VmStringOf(child)); !assigned) {
                     return assigned;
                 }
@@ -567,6 +709,36 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
                     !written) {
                     return written;
                 }
+            }
+
+            continue;
+        }
+
+        // 단일 값 Optional 멤버: 표지 0·1, 없음은 모든 slot 0(Soft와 같은 규칙 — 12절 EI2f5e2).
+        // 표지는 모양 대조가 아니라 여기서 본다 — 필드는 상자, 인자는 Invoke 전이라 실패해도 대상이
+        // 바뀌지 않는다(상자 없이 제자리에 쓰는 경로가 생기면 모양 대조로 앞당긴다).
+        if (member.value.kind == ValueKind::Optional) {
+            const bool present = slots[0] == 1;
+            bool valid = slots[0] <= 1;
+            for (uint32 slot = 1; valid && !present && slot < member.slots; ++slot) {
+                valid = slots[slot] == 0;
+            }
+
+            FieldValue optional(*allocator_);
+            if (!valid || (present && !FromScalars(member.element, slots + 1, optional))) {
+                Log::Error(LogScriptHostStruct,
+                           "Script struct member {Field} holds an optional value the engine member "
+                           "cannot take",
+                           member.field);
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            optional.kind = member.element.kind;
+            optional.type = member.element.type;
+            optional.present = present;
+            if (auto written = PathWrite(*registry_, access_, target, memberPath, optional);
+                !written) {
+                return written;
             }
 
             continue;

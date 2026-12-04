@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Collision/CollisionTypes.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
@@ -9,9 +10,9 @@
 namespace rocks {
 
 // 자식(보통 카메라)을 부모에서 일정 거리 뒤에 두는 팔이다(UE USpringArmComponent — Docs/Design/
-// EngineRuntime 26.7절). 자식은 socket 이름과 무관하게 팔 끝에 붙는다(UE와 같다 — 26.2절). 위치·
-// 회전 지연은 끝까지 동작한다. 충돌 시험(doCollisionTest·probeSize)은 데이터만이고 sweep이 없어
-// 팔을 줄이지 않는다(물리 CR16 때 붙는다).
+// EngineRuntime 26.7절·34.5절). 자식은 socket 이름과 무관하게 팔 끝에 붙는다(UE와 같다 — 26.2절).
+// 위치·회전 지연이 있고, doCollisionTest면 팔 시작에서 끝까지 반경 probeSize 구를 probeChannel로
+// 쓸어 막히면 팔을 줄인다(소유 Actor는 무시한다).
 //
 // 사용 예(Pawn OnAwake):
 //   auto arm = GetWorld().AddComponent<SpringArmComponent>(Handle());
@@ -145,8 +146,34 @@ public:
         return doCollisionTest_;
     }
 
+    void SetDoCollisionTest(bool test) noexcept {
+        doCollisionTest_ = test;
+    }
+
+    // probe 구 반경(cm)이다.
     double ProbeSize() const noexcept {
         return probeSize_;
+    }
+
+    // 오류: 음수·비유한.
+    Result<void> SetProbeSize(double radius) noexcept;
+
+    // probe가 쓰는 trace 채널이다(UE ProbeChannel — 기본 Camera).
+    CollisionChannel ProbeChannel() const noexcept {
+        return probeChannel_;
+    }
+
+    // 오류: 범위 밖 채널.
+    Result<void> SetProbeChannel(CollisionChannel channel) noexcept;
+
+    // 마지막 갱신에서 충돌로 팔이 줄었는지다(UE IsCollisionFixApplied).
+    bool IsCollisionFixApplied() const noexcept {
+        return cameraFixed_;
+    }
+
+    // 충돌로 줄이기 전 팔 끝 월드 위치다(UE GetUnfixedCameraPosition).
+    const Vec3d& UnfixedCameraPosition() const noexcept {
+        return unfixedCameraPosition_;
     }
 
     // --- 계산 ---
@@ -154,8 +181,11 @@ public:
     // 팔 목표 회전이다(UE GetTargetRotation — 26.7절).
     Rotator<double> TargetRotation() noexcept;
 
-    // 팔 끝을 다시 계산한다(UE UpdateDesiredArmLocation — 충돌 시험은 하지 않는다). Tick이 부른다.
-    void UpdateDesiredArmLocation(bool locationLag, bool rotationLag, double deltaSeconds) noexcept;
+    // 팔 끝을 다시 계산한다(UE UpdateDesiredArmLocation — 34.5절). doTrace이고 팔 길이가 0이
+    // 아니면 probe로 막힌 곳까지 줄인다. Tick이 (doCollisionTest, 위치 지연, 회전 지연, dt)로
+    // 부른다.
+    void UpdateDesiredArmLocation(bool doTrace, bool locationLag, bool rotationLag,
+                                  double deltaSeconds) noexcept;
 
     // 팔 끝의 컴포넌트 기준 상대 위치·회전이다.
     const Vec3d& RelativeSocketLocation() const noexcept {
@@ -177,6 +207,10 @@ protected:
     void OnStart() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
 
+    // probe 결과로 팔 끝을 정한다(UE BlendLocations — 기본은 막혔으면 hit 위치, 아니면 원하는 끝).
+    virtual Vec3d BlendLocations(const Vec3d& desiredArmLocation, const Vec3d& traceHitLocation,
+                                 bool hitSomething, double deltaSeconds) noexcept;
+
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "targetArmLength")
     double targetArmLength_ = DefaultTargetArmLength;
@@ -184,6 +218,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "targetOffset") Vec3d targetOffset_;
     ROCKS_PROPERTY(ReadOnly, Name = "probeSize") double probeSize_ = DefaultProbeSize;
     ROCKS_PROPERTY(ReadOnly, Name = "doCollisionTest") bool doCollisionTest_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "probeChannel")
+    CollisionChannel probeChannel_ = CollisionChannel::Camera;
     ROCKS_PROPERTY(ReadOnly, Name = "usePawnControlRotation") bool usePawnControlRotation_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "inheritPitch") bool inheritPitch_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "inheritYaw") bool inheritYaw_ = true;
@@ -203,6 +239,8 @@ private:
     ROCKS_NATIVE() Rotator<double> previousDesiredRotation_;
     ROCKS_NATIVE() Vec3d relativeSocketLocation_;
     ROCKS_NATIVE() Quatd relativeSocketRotation_ = Quatd::Identity();
+    ROCKS_NATIVE() bool cameraFixed_ = false;
+    ROCKS_NATIVE() Vec3d unfixedCameraPosition_;
 };
 
 } // namespace rocks

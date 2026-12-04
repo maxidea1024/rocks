@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/Rotator.h>
+#include <Core/Math/Vector3.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Meta/Annotations.h>
 #include <World/Actor.h>
@@ -8,6 +9,7 @@
 namespace rocks {
 
 class InputComponent;
+class PawnMovementComponent;
 
 // AI Controller를 자동으로 붙일 때다(UE EAutoPossessAI, Docs/Design/EngineRuntime 20.4절).
 enum class AutoPossessAi : uint8 {
@@ -93,6 +95,36 @@ public:
     // Possess 마지막 단계다(UE DispatchRestart): OnRestart를 부른다.
     void Restart() noexcept;
 
+    // --- 이동 입력(Docs/Design/EngineRuntime 34.6절 — UE APawn, Pawn.cpp:810–872) ---
+
+    // 이번 프레임 이동 입력(월드 방향 × scale — 단위 벡터가 최대 세기)을 더한다(UE
+    // AddMovementInput). 이동 컴포넌트가 있으면 그 AddInputVector, 없으면 직접 쌓는다. force가
+    // 아니면 Controller가 이동 입력을 무시할 때 버린다. 비유한 값은 무시한다.
+    //
+    // 사용 예(입력 바인딩):
+    //   pawn.AddMovementInput(Vec3d(1.0, 0.0, 0.0), axis);   // 앞으로 axis 세기
+    void AddMovementInput(const Vec3d& worldDirection, double scale = 1.0,
+                          bool force = false) noexcept;
+
+    // 쌓인(아직 소비하지 않은) 이동 입력이다(UE GetPendingMovementInputVector).
+    const Vec3d& PendingMovementInputVector() const noexcept {
+        return controlInputVector_;
+    }
+
+    // 마지막으로 소비한 이동 입력이다(UE GetLastMovementInputVector).
+    const Vec3d& LastMovementInputVector() const noexcept {
+        return lastControlInputVector_;
+    }
+
+    // 쌓인 입력을 돌려주고 비운다(UE ConsumeMovementInputVector — 이동 컴포넌트가 있으면 그쪽).
+    Vec3d ConsumeMovementInputVector() noexcept;
+
+    // Controller가 있고 그 Controller가 이동 입력을 무시하는지다(UE IsMoveInputIgnored).
+    bool IsMoveInputIgnored() const noexcept;
+
+    // 컴포넌트 순서로 처음 PawnMovementComponent다(없으면 null — UE GetMovementComponent).
+    ObjectHandle MovementComponentHandle() const noexcept;
+
 protected:
     // --- 사용자 hook ---
     virtual void OnPossessed(ObjectHandle) noexcept {
@@ -125,12 +157,20 @@ protected:
 private:
     friend class Controller;
     friend class PlayerController;
+    friend class PawnMovementComponent;
+
+    // UE Internal_AddMovementInput·Internal_ConsumeMovementInputVector다.
+    void InternalAddMovementInput(const Vec3d& worldAccel, bool force) noexcept;
+    Vec3d InternalConsumeMovementInputVector() noexcept;
 
     ROCKS_NATIVE() ObjectHandle controller_;
     ROCKS_NATIVE() ObjectHandle playerInputComponent_;
     ROCKS_NATIVE() bool inputEnabled_ = true;
     ROCKS_NATIVE() ObjectHandle playerState_;
     ROCKS_NATIVE() bool placedInWorld_ = false;
+    // 이동 입력이다(UE ControlInputVector·LastControlInputVector — 영속하지 않음).
+    ROCKS_NATIVE() Vec3d controlInputVector_;
+    ROCKS_NATIVE() Vec3d lastControlInputVector_;
 };
 
 } // namespace rocks

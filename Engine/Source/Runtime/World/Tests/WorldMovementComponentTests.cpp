@@ -60,6 +60,10 @@ ErrorCode ErrorOf(const Result<void>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
+ErrorCode ErrorOf(const Result<bool>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
 template <class T>
 T* Get(Borrow<T>& borrow) noexcept {
     auto pointer = borrow.Get();
@@ -93,7 +97,7 @@ public:
     int32 stops = 0;
 
 protected:
-    void OnProjectileStop() noexcept override {
+    void OnProjectileStop(const HitResult&) noexcept override {
         ++stops;
     }
 };
@@ -113,16 +117,16 @@ public:
     float lastStopTime = -1.0f;
 
 protected:
-    void OnPathStop(float time) noexcept override {
+    void OnPathStop(const HitResult&, float time) noexcept override {
         ++stops;
         lastStopTime = time;
     }
 
-    void OnPathReverse(float) noexcept override {
+    void OnPathReverse(const HitResult&, float) noexcept override {
         ++reverses;
     }
 
-    void OnPathReset(float) noexcept override {
+    void OnPathReset(const HitResult&, float) noexcept override {
         ++resets;
     }
 };
@@ -367,7 +371,8 @@ TEST(Movement_UpdatedComponentAndPlaneConstraint) {
             // 이동: Z 평면 제약이면 Z 성분을 버리고 회전을 바꾼다.
             CHECK(m.SetPlaneConstraintAxisSetting(PlaneConstraintAxis::Z));
             const Quatd yaw = Rotator<double>(0.0, 30.0, 0.0).ToQuaternion();
-            CHECK(m.MoveUpdatedComponent(Vec3d(10.0, 0.0, 5.0), yaw));
+            CHECK(m.MoveUpdatedComponent(Vec3d(10.0, 0.0, 5.0), yaw, false, nullptr,
+                                         TeleportMode::None));
             // 속도.
             CHECK(m.SetVelocity(Vec3d(30.0, 40.0, 0.0)));
             CHECK(m.IsExceedingMaxSpeed(49.0) && !m.IsExceedingMaxSpeed(50.0));
@@ -393,12 +398,14 @@ TEST(Movement_UpdatedComponentAndPlaneConstraint) {
     CHECK(world.With<RotatingMovementComponent>(
         mover.Value(), [](RotatingMovementComponent& m) noexcept {
             CHECK(m.ShouldSkipUpdate());
-            CHECK(ErrorOf(m.MoveUpdatedComponent(Vec3d(1.0, 0.0, 0.0), Quatd::Identity())) ==
+            CHECK(ErrorOf(m.MoveUpdatedComponent(Vec3d(1.0, 0.0, 0.0), Quatd::Identity(), false,
+                                                 nullptr, TeleportMode::None)) ==
                   ErrorCode::InvalidArgument);
             // 대상 해제는 Tick을 끈다.
             CHECK(m.SetUpdatedComponent({}));
             CHECK(m.UpdatedComponent().IsNull() && m.ShouldSkipUpdate());
-            CHECK(ErrorOf(m.MoveUpdatedComponent(Vec3d(), Quatd::Identity())) ==
+            CHECK(ErrorOf(m.MoveUpdatedComponent(Vec3d(), Quatd::Identity(), false, nullptr,
+                                                 TeleportMode::None)) ==
                   ErrorCode::InvalidArgument);
         }));
     REQUIRE(world.Shutdown());
@@ -558,7 +565,7 @@ TEST(Movement_SetWorldLocationWithParents) {
             return attached;
         }
 
-        value.UpdateDesiredArmLocation(false, false, 0.0);
+        value.UpdateDesiredArmLocation(false, false, false, 0.0);
         return Result<void>::Success();
     }));
     CHECK(world.With<SceneComponent>(tip.Value(), [&](SceneComponent& value) noexcept {
@@ -752,7 +759,7 @@ TEST(Movement_ProjectileTrajectory) {
             ++moveEvents.projectileStops;
             RecordMoveEvent(hit);
         }));
-        p.StopSimulating();
+        p.StopSimulating(HitResult{});
         CHECK(p.HasStoppedSimulation() && p.stops == 1);
         CHECK(moveEvents.projectileStops == 1 && moveEvents.afterHook && moveEvents.emptyHits);
         projectileSelf = nullptr;
@@ -1021,14 +1028,15 @@ TEST(Movement_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분 포함(Component 3, SceneComponent 12 — 태그 ER 31.4절 포함). Movement 9,
-    // Rotating 3, Projectile 21(이벤트 projectileStopped 포함), PathMover 12(이벤트 셋 포함
-    // — 26.1절), SpringArm 16.
+    // Rotating 3, Projectile 22(이벤트 projectileStopped·projectileBounced 포함 — 34.8절),
+    // PathMover 16(teleportType·checkIfStillInWorld, 이벤트 다섯 포함 — 26.1절·34.8절), SpringArm
+    // 17 (probeChannel — 34.5절).
     const Expected expected[] = {
         {ObjectTypeIdOf<MovementComponent>(), ObjectTypeIdOf<Component>(), 12},
         {ObjectTypeIdOf<RotatingMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 15},
-        {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 33},
-        {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(), 24},
-        {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(), 28},
+        {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 34},
+        {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(), 28},
+        {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(), 29},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

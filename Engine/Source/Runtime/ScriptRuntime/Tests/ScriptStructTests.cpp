@@ -29,7 +29,11 @@ constexpr usize SchemaBytes = 4096;
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "StructTarget", "id": @{StructTarget}, "kind": "object", "scriptExtensible": true, "fields": [
-  { "name": "Spot", "id": @{StructTarget.point}, "type": "Point", "access": "readWrite" } ] },
+  { "name": "Spot", "id": @{StructTarget.point}, "type": "Point", "access": "readWrite" } ], "functions": [
+  { "name": "Sum", "id": @{StructTarget:Sum}, "parameters": [ { "name": "value", "type": "Point" } ], "returns": "int32" },
+  { "name": "Make", "id": @{StructTarget:Make}, "parameters": [ { "name": "count", "type": "int32" } ], "returns": "Point" },
+  { "name": "MakeChecked", "id": @{StructTarget:MakeChecked}, "parameters": [ { "name": "count", "type": "int32" } ], "returns": "Result<Point>" } ] },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
 { "name": "Inner", "id": @{ScriptInner}, "kind": "struct", "fields": [
   { "name": "Depth", "id": @{ScriptInner.depth}, "type": "int32", "access": "readWrite" },
   { "name": "Tag", "id": @{ScriptInner.tag}, "type": "string", "access": "readWrite" } ] },
@@ -39,7 +43,9 @@ constexpr StringView SchemaText =
   { "name": "Offset", "id": @{ScriptPoint.offset}, "type": "vec3", "access": "readWrite" },
   { "name": "Label", "id": @{ScriptPoint.label}, "type": "string", "access": "readWrite" },
   { "name": "Owner", "id": @{ScriptPoint.owner}, "type": "StructTarget?", "access": "readWrite" },
-  { "name": "Inner", "id": @{ScriptPoint.inner}, "type": "Inner", "access": "readWrite" } ] }
+  { "name": "Inner", "id": @{ScriptPoint.inner}, "type": "Inner", "access": "readWrite" },
+  { "name": "Limit", "id": @{ScriptPoint.limit}, "type": "int32?", "access": "readWrite" },
+  { "name": "Alias", "id": @{ScriptPoint.alias}, "type": "string?", "access": "readWrite" } ] }
 ] })";
 
 constexpr StringView Program = R"(fn PointCount(): int32 {
@@ -70,6 +76,11 @@ fn InnerDepth(): int32 {
 fn InnerTag(): string {
     let p = Point();
     return p.Inner.Tag;
+}
+
+fn LimitIsNone(): bool {
+    let p = Point();
+    return p.Limit == null && p.Alias == null;
 }
 
 fn OwnerIsNull(): bool {
@@ -110,6 +121,61 @@ class Holder : StructTarget {
     fn WriteOwner() {
         var p = Spot;
         p.Owner = this;
+        Spot = p;
+    }
+
+    fn CallSum(): int32 {
+        let p = Point(Count: 4);
+        return Sum(p);
+    }
+
+    fn CallMake(): int32 {
+        let p = Make(6);
+        return p.Count + p.Inner.Depth;
+    }
+
+    fn MakeLabel(): string {
+        let p = Make(6);
+        return p.Label;
+    }
+
+    fn CheckedCount(): int32 {
+        let r = MakeChecked(5);
+        if (let p = r.Value) {
+            return p.Count;
+        }
+
+        return -1;
+    }
+
+    fn CheckedFails(): bool {
+        let r = MakeChecked(-1);
+        if (let e = r.Error) {
+            return e == Error.NotFound;
+        }
+
+        return false;
+    }
+
+    fn WriteOptional() {
+        var p = Spot;
+        p.Limit = 4;
+        p.Alias = "a";
+        Spot = p;
+    }
+
+    fn ReadLimit(): int32 {
+        if (let l = Spot.Limit) {
+            return l;
+        }
+
+        return -1;
+    }
+
+    fn ClearOptional() {
+        var p = Spot;
+        p.Limit = null;
+        p.Alias = null;
         Spot = p;
     }
 
@@ -240,6 +306,7 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
         CHECK(Text(runtime) == StringView("inner"));
         runtime.Session().Execution().ReleaseReturned();
         CHECK(Call(runtime, *linked.Value(), *module, "OwnerIsNull", ok) == 1);
+        CHECK(Call(runtime, *linked.Value(), *module, "LimitIsNone", ok) == 1);
         CHECK(Call(runtime, *linked.Value(), *module, "NamedCount", ok) == 16);
         Call(runtime, *linked.Value(), *module, "Rewritten", ok);
         CHECK(Text(runtime) == StringView("5 changed 0.5"));
@@ -315,9 +382,65 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
                 CHECK(fields->point.owner.Handle() == handle);
             }
 
+            // struct 인자(칸에 멤버 경로 쓰기 — 숨은 멤버는 기본값)와 반환(결과 칸의 그림),
+            // Result<struct>.
+            REQUIRE(method("Holder.CallSum"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 11);
+            REQUIRE(method("Holder.CallMake"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 13);
+            REQUIRE(method("Holder.MakeLabel"));
+            CHECK(Text(runtime) == StringView("made"));
+            runtime.Session().Execution().ReleaseReturned();
+            REQUIRE(method("Holder.CheckedCount"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 5);
+            REQUIRE(method("Holder.CheckedFails"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 1);
+
+            // 파괴 지연 대상의 struct 반환 함수는 부르지 않고 기본값 struct(0 값)를 돌려준다.
+            int32 calls = 0;
+            {
+                const StructTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                calls = fields->calls;
+            }
+
+            runtime.Host().SetPendingDestroyQuery([](void*, ObjectHandle) noexcept { return true; },
+                                                  nullptr);
+            REQUIRE(method("Holder.CallMake"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 10);
+            runtime.Host().SetPendingDestroyQuery(nullptr, nullptr);
+            {
+                const StructTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(fields->calls == calls);
+            }
+
+            // 단일 값 Optional 멤버(12절 EI2f5e2): 쓰기·읽기·지우기(통지는 쓰기마다 한 번).
+            const int32 before = changes;
+            REQUIRE(method("Holder.WriteOptional"));
+            CHECK(changes == before + 1);
+            {
+                const StructTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(fields->point.limit.HasValue() && fields->point.limit.Value() == 4);
+                CHECK(fields->point.alias.HasValue() &&
+                      fields->point.alias.Value().View() == StringView("a"));
+            }
+
+            REQUIRE(method("Holder.ReadLimit"));
+            CHECK(runtime.Session().Execution().ReturnedSlots()[0] == 4);
+            REQUIRE(method("Holder.ClearOptional"));
+            CHECK(changes == before + 2);
+            {
+                const StructTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(!fields->point.limit.HasValue());
+                CHECK(!fields->point.alias.HasValue());
+            }
+
             // 새로 만든 struct를 쓰면 대응 멤버는 그 값(기본값 포함)이 된다.
             REQUIRE(method("Holder.WriteFresh"));
-            CHECK(changes == 3);
+            CHECK(changes == before + 3);
             {
                 const StructTarget* fields = Read(registry, handle);
                 REQUIRE(fields);
