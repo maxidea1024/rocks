@@ -1,6 +1,6 @@
 ## 36. 드롭 후보 표시와 외부 파일 드래그(29장 후속)
 
-- 상태: 개정 2(2026-12-04 — 개정 1: 사용자 브랜치 feature/http-web-image의 `DropTargetCandidates.ko.md`를 장으로 옮김. 개정 2: 병합 검증 리뷰 반영 — 36.9절). 목표 계약이며 완료 판정은 36.6절 기준과 36.8절 구현 현황을 따른다.
+- 상태: 개정 3(2026-12-04 — DT1–DT3 설계, 36.10절). 개정 2까지(개정 1: 사용자 브랜치 feature/http-web-image의 `DropTargetCandidates.ko.md`를 장으로 옮김. 개정 2: 병합 검증 리뷰 반영 — 36.9절). 목표 계약이며 완료 판정은 36.6절 기준과 36.8절 구현 현황을 따른다.
 - 관계: 29장(끌어 놓기 — 내부 드래그 세션·라우팅·장식)의 후속이다. 창 호스트 쪽 연결은 33.13절이다.
 
 ### 36.1 목적과 범위
@@ -80,14 +80,14 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
 
 | UE 5.8 | Rocks | 비고 |
 |---|---|---|
-| `SDropTarget`(EditorWidgets/Private/SDropTarget.cpp — 끄는 동안 받을 수 있는 대상 오버레이, 진입 시 판정) | `Element::CanAcceptDragCandidate`·`OnDragCandidateChanged` + `Application::RegisterDragCandidate` | UE는 대상 위젯마다 오버레이를 그린다. Rocks는 등록된 대상만 세션 단위로 판정하고(36.4) 그리기는 대상이 한다 |
-| `FExternalDragOperation`(OS 파일 끌기) | `OsFileDragOperation`(UiCore) — 창 호스트가 창 Application의 OS 후보로 둔다(33.13절) | UE는 요소의 OnDragOver·OnDrop으로 보낸다. Rocks의 일반 요소 경로는 DT3(36.9절) |
+| `SDropTarget`(EditorWidgets/Private/SDropTarget.cpp — 끄는 동안 받을 수 있는 대상 오버레이, 진입 시 판정) | `Element::CanAcceptDragCandidate`·`OnDropHintChanged` + `Application::RegisterDragCandidate`, `DropTargetStyle`·`PaintDropHint` | UE는 대상 위젯마다 오버레이를 그린다. Rocks는 등록된 대상만 세션 단위로 판정하고(36.4) 그리기는 대상이 한다(36.10) |
+| `FExternalDragOperation`(OS 파일 끌기) | `OsFileDragOperation`(UiCore, 드롭 때 경로) + `Application::BeginExternalDrag`·`UpdateExternalDrag`·`LeaveExternalDrag`·`DropExternalDrag` | UE와 같이 요소의 OnDragEnter·OnDragOver·OnDrop으로 보낸다(36.10 DT3) |
 | `FWindowsDragDropTarget`(Windows OLE `IDropTarget`) | PlatformWindow `Win64FileDropTarget` + 공용 단계 규칙 `OsFileDragSession` | 36.9절 |
 
 ### 36.8 구현 현황과 남은 작업
 
 - 기본 내부 드래그 후보, Windows 파일 드래그, 콘텐츠 브라우저 폴더별 표시·쇼케이스 추가가 구현되어 있다. 구체적인 자동·실사용 검증 결과는 빌드별로 기록한다.
-- OS 드래그의 최종 수락과 전달을 임의 위젯에 적용할 공통 UI 이벤트 경로, 창 분리 시 후보 등록, 대상 표시·활성·트리 변경에 따른 자동 무효화는 미완료다.
+- DT1–DT3(36.10, 2026-12-04): 세션별 표시 상태와 스타일, 표시·활성·트리 변경의 자동 무효화, OS 드래그를 임의 요소의 OnDragOver·OnDrop으로 보내는 외부 끌기 경로가 구현됐다. 창 분리 시 후보 등록은 요소가 붙은 창 Application에 스스로 등록하는 규칙(DragCandidateLink 견본)으로 다룬다.
 - Windows 드롭 콜백 재진입 시 핸들러 해제·창 파괴의 수명 안전성, 대량 등록 비용과 표시 전환 비용은 추가 구현 및 검증이 필요하다.
 - 검색·필터 상태에서 드롭 결과를 보여주는 정책, 팝업·클리핑·DPI·다중 창의 실제 OS 드래그 검증과 성능 수치는 미확정이다. 이 항목이 남아 있으므로 본 명세 전체를 완료로 간주하지 않는다.
 
@@ -102,4 +102,68 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
 - **후보 등록 비용**(36.4): 등록 중복 검사는 포인터 집합(HashSet)으로 O(1)이고, 끄는 세션과 OS 후보가 없으면 등록·해제가 전체 갱신을 돌지 않는다. 해제는 지울 것을 먼저 모아 지운 뒤 통지한다(통지 안에서 등록·해제해도 건너뛰는 항목이 없다).
 - **시험**: `OsFileDragSession` 단위 시험(PlatformWindow), Application 후보 단위 시험(UiFramework DragDropTests — 등록·중복·만료·해제·다중 세션·OS 후보·재진입·숨김·비활성), Windows OLE 왕복(숨긴 창에 등록된 실제 `IDropTarget`을 가짜 `IDataObject`로 부름)은 Developer 시험 도구 모듈 `PlatformWindowTestFixtures`(Private/Win64 — 플랫폼 경계 규칙)로 옮겨 PlatformWindow 시험이 부른다. UiDemo self-test에서 OS 코드를 쓰던 것은 지운다.
 - **남은 단계(이름을 적어 둔다)**: DT1 — 상태가 bool 하나라 36.2의 Candidate·Active·Rejected와 세션별 상태를 표현하지 못한다(테마 기반 후보·활성·거부 스타일과 앱 수준 끄기 포함). DT2 — 표시·활성·트리 변경 때 자동 무효화(지금은 `RefreshDragCandidates`를 호출자가 부른다). DT3 — OS 파일 드롭을 요소 `OnDragOver`·`OnDrop`으로 보내는 일반 경로(UE `FExternalDragOperation`). 지금은 UiDemo `GalleryWindow::UpdateOsFileDrag`·`HandleOsFileDrop`이 대상을 직접 고른다. DT1–DT3은 UW4e 뒤 Lists·Game UI 갤러리 앞에 한다(09장 표).
+
+### 36.10 DT1–DT3 설계(개정 3 — 2026-12-04)
+
+36.9절 남은 단계를 엔진 부품으로 옮긴다. 결정은 권장안이고 근거는 UE 5.8 `SDropTarget`·`FExternalDragOperation`이다.
+
+**DT1 — 표시 상태와 스타일**
+
+- `DropHintState`(UiCore, `DropHintState.h`): `None`·`Candidate`·`Rejected`·`Active` — 값 순서가 우선순위다(36.2.1 활성 > 거부 > 후보).
+- `Element::OnDragCandidateChanged(bool)`를 `OnDropHintChanged(DropHintState)`로 바꾼다(하위호환 없음). 등록된 후보(`RegisterDragCandidate`)만 받는다.
+- Application이 후보마다 상태를 합친다.
+  - 후보: 어느 세션이든 그 세션 범위에서 입력 경로가 활성이고 `CanAcceptDragCandidate`가 참이다(위치 무관 — 지금 판정 그대로).
+  - 활성·거부: 세션마다 `OnDragOver` bubble에서 응답한 요소(Unhandled가 아닌 첫 요소)를 세션에 적어 둔다(`DragState::overTarget`). 그 요소가 등록 후보이면 응답 Accept → `Active`, Reject → `Rejected`.
+  - 요소의 상태는 모든 세션 값의 최댓값이다. 한 세션이 끝나도 다른 세션의 값은 남는다.
+  - 부모·자식: bubble이 응답한 요소에서 멈추므로 한 세션의 활성은 하나뿐이다(36.2.1-3).
+  - A → B 이동: 한 번의 경로 갱신 안에서 옛 대상과 새 대상을 함께 다시 판정한다. 같은 대상 안 반복 이동은 상태가 같아 통지하지 않는다(36.2.1-4).
+- 앱 수준 끄기 `Application::SetDropHintsEnabled(bool)`(기본 켬)다. 끄면 모든 후보가 `None`을 받는다. 라우팅·놓기는 그대로다.
+- 스타일 `DropTargetStyle`(UiCore, 앱 스타일 키 "DropTarget")은 `candidate`·`active`·`rejected` StyleBrush 셋이다.
+  - 기본값은 UE `SDropTarget`의 받음 AccentBlue(Rocks `Primary`)·거부 `Error`다.
+  - 후보: RB(Primary, 4) 채움 불투명 0.08 + 외곽선 Primary 1.
+  - 활성: 채움 0.22 + 외곽선 2.
+  - 거부: RB(Error, 4) 채움 0.16 + 외곽선 Error 2.
+  - UE의 점선 테두리 그림(WideDash 이미지)은 쓰지 않는다. 점선 brush가 생기면 바꾼다.
+  - 그리기 도우미 `PaintDropHint(PaintList&, layer, geometry, state, style)`(UiFramework)를 둔다. 대상은 이 도우미로 그리고, 스타일은 `ApplyStyles`에서 앱 스타일을 받는다.
+
+**DT2 — 자동 무효화**
+
+- 입력 경로 revision을 둔다. `UiHostServices::NoteInputPathChanged()`·`InputPathRevision()`이다(카운터만 — 통지 목록 없음).
+- Element가 다음 바뀜에서 루트 호스트의 revision을 올린다: 보이기 값 바뀜, 활성 바뀜, 자식 붙임·뗌. 보이기를 바꾸지 않고 활성 자식 집합만 바꾸는 요소(`Switcher::SetActiveIndex`, `DockManager` 탭 전환, `ClippingRow` 넘침 — 바뀔 때만)는 protected `Element::NoteInputPathChanged`를 직접 부른다. 호스트가 없는 떨어진 트리는 아무것도 하지 않는다.
+- Application은 끄는 세션이 있거나 보이는 표시가 있을 때만 revision을 본다. 바뀌었으면 등록 후보만 다시 판정하고(전체 트리를 돌지 않는다 — 36.4), 끄는 세션마다 지금 위치로 경로를 다시 구한다(사라진 대상의 활성을 지우고 새로 드러난 대상을 잡는다).
+  - 보는 곳은 프레임 준비(`PrepareLayout` 뒤)와 끌기 경로 갱신(이동·외부 Update·드롭 직전 재판정)이다. 끌기 경로 갱신에서는 후보만 다시 판정하고, 경로 재구성은 hit grid가 새로 만들어진 뒤(그리기 뒤)에 한다 — 갱신할 수 없는 동안은 지난 경로를 쓴다(29.3).
+  - 경로에서 빠진 요소는 숨었거나 떨어졌어도 살아 있으면 `OnDragLeave`를 받는다(UE SlateApplication.cpp 5791행 — 강조를 지울 자리, 29.3 규칙 개정).
+  - 호출자가 부르는 `RefreshDragCandidates`는 남긴다. 후보 조건 자체(데이터)가 바뀌었을 때 부른다.
+
+**DT3 — 외부(OS) 끌기의 요소 경로**
+
+- Application 외부 끌기 API(UE `FExternalDragOperation`이 `OnDragEnter`·`OnDragOver`·`OnDrop`으로 가는 것과 같다)다.
+  - `BeginExternalDrag(operation, position)`, `UpdateExternalDrag(position)`, `LeaveExternalDrag()`, `DropExternalDrag(position)`.
+  - Begin·Update·Drop은 받아들임(마지막 Over 응답이 Accept, Drop은 `OnDrop`이 처리함)을 돌려준다.
+- 외부 끌기는 내부 끌기와 같은 `DragState`다(`external` 표지, 사용자 0·마우스·이름 있는 포인터 번호 `ExternalDragPointerId`). 경로 Enter·Leave·Over bubble·Drop bubble·후보·표시가 같은 코드를 쓴다.
+- 내부 끌기와 다른 점:
+  - capture·hover를 건드리지 않는다.
+  - 장식이 없다(OS가 커서를 그린다).
+  - `IsDragging`·`ActiveDrag`·`CancelDrag(user)`의 사용자 끌기에 들지 않는다.
+  - 창 입력 끊김(`ResetInput`)은 외부 끌기도 취소한다(UE SlateApplication.cpp 3285–3290행과 같다). 그 뒤 오는 OS Leave·Drop은 세션이 없어 거부다 — 창 호스트가 OS 세션 표지(Enter ~ Leave·Drop)로 드롭만 오는 경로(`WM_DROPFILES`)와 구분한다.
+  - 커서는 OS가 효과로 정하므로 사용자 0의 커서 질의(`QueryMouseCursor`)에 섞지 않는다.
+  - UE와 다른 점(후속): 외부 끌기의 수정키는 OS 끌기 중 창에 초점이 없어 사용자 0의 마지막 수정키다(UE는 `GetModifierKeys`로 실제 상태 — 플랫폼 OS 끌기 처리기가 수정키를 주게 되면 바꾼다). 지금 OS 효과는 복사만이라(36.9) 결과는 같다.
+- `OsFileDragOperation`의 경로: `SetPaths(Span<const String>)`·`Paths()`. 플랫폼이 Enter부터 경로를 주면 그때부터(UE `FExternalDragOperation`처럼 받는 요소가 형식으로 고를 수 있다), 아니면 드롭 때 넣는다. 창 호스트는 세션이 끝나면 비운다 — 콜백 안에서만 유효하니 나중에 쓸 경로는 복사한다.
+- 창 호스트 `UiWindowSet`
+  - `SetOsFileDragHandler`를 지우고 `SetOsFileDragEnabled(bool)`로 바꾼다. 켜면 창마다 OS 처리기를 단다.
+  - 단계를 창 Application의 외부 끌기 API로 보낸다. Drop은 경로를 연산에 넣은 뒤 보낸다.
+  - 바로 그리기(`RenderNow`)는 세션 시작·끝, 받아들임 바뀜, 또는 루트 그리기 revision(`Element::SubtreePaintRevision` + `PaintPlanRevision`)이 마지막으로 그린 값과 다를 때만 한다(36.4 — 같은 표시면 GPU 제출을 반복하지 않는다). 그리는 동안의 콜백(드롭 표시·경로 재판정)이 다시 무효화하면 한 번 더 그린다(최대 2번). 요소 콜백 안의 창 `Remove`는 바로 그리기가 끝날 때까지 미룬다.
+  - OS 효과는 받아들임이다(복사만 — 36.9).
+- UiDemo
+  - `GalleryWindow::UpdateOsFileDrag`·`HandleOsFileDrop`과 `OsFileDragHandler`를 지운다.
+  - Content Browser 자산 영역·폴더 행·트리 폴더 행과 파일 드롭 칸이 `OsFileDragOperation`에 대해 `OnDragOver`(받음·거부)·`OnDrop`(경로 처리)을 직접 구현한다.
+  - 표시는 `OnDropHintChanged`다. 자산 판은 `PaintDropHint`로 그리고, 파일 칸(DropZone)은 끌기 견본의 판정 테두리를 직접 그린다(후보 여부만 표시 상태에서 받는다).
+  - 폴더 강조는 행이 Over에서 받은 폴더를 기억해 Leave에서 지운다. 자산 판의 Over·Leave·Drop도 남은 폴더 강조를 지운다(세션 끝·행 재사용에서 남지 않게).
+  - 폴더 행 위에서는 폴더 행이 받는다. bubble이 거기서 멈춰 자산 영역 전체 강조가 꺼진다(36.2.2).
+- 시험
+  - DT1: 상태 우선순위·다중 세션·A→B 전환·앱 끄기·스타일 키.
+  - DT2: 숨김·비활성·뗌·다시 보임의 자동 갱신과 경로 재판정, 세션 없을 때 비용 없음.
+  - DT3: 외부 Enter·Over·Leave·Drop 순서와 bubble, 경로 전달, `ResetInput` 뒤 Leave, 내부 끌기와 동시.
+  - 창 호스트 OS 시험은 새 경로로 다시 쓴다.
+  - UiDemo self-test의 Content Browser·파일 칸 OS 드롭은 외부 끌기 API로 다시 쓴다.
 

@@ -659,7 +659,8 @@ input::MouseCursor Application::QueryMouseCursor(Vec2 position, uint32 userId) c
 
     // 끌기 중이면 연산 커서, 없으면 Accept는 놓을 곳 커서·그 밖은 Unavailable이다(29.1절).
     for (const DragState& drag : drags_) {
-        if (drag.source != PointerSource::Mouse || drag.user != userId) {
+        // 외부(OS) 끌기의 커서는 OS가 효과로 정한다(36.10절) — 사용자 커서에 섞지 않는다.
+        if (drag.external || drag.source != PointerSource::Mouse || drag.user != userId) {
             continue;
         }
 
@@ -706,7 +707,16 @@ Result<void> Application::BuildPaintList(const Geometry& geometry, float layoutS
     list.SetVectorImageResolver(vectorImages_);
     list.SetFrameTime(frameTime_);
     auto painted = root_->Paint(list, 0);
-    return painted ? hitGrid_.Update(root_) : Move(painted);
+    if (painted) {
+        painted = hitGrid_.Update(root_);
+    }
+
+    // 새 hit grid로 예약된 끌기 경로를 다시 구한다(36.10절 DT2).
+    if (painted) {
+        RefreshStaleDragPaths();
+    }
+
+    return painted;
 }
 
 Result<const CacheRoot*> Application::UpdatePaintCache(const Geometry& geometry,
@@ -735,6 +745,8 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
         return Result<const CacheRoot*>::Failure(updated.Error());
     }
 
+    // 새 hit grid로 예약된 끌기 경로를 다시 구한다(36.10절 DT2).
+    RefreshStaleDragPaths();
     return Result<const CacheRoot*>::Success(&cache_);
 }
 
@@ -762,7 +774,10 @@ Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutSc
         return measured;
     }
 
-    return root->ArrangeIfNeeded(geometry);
+    auto arranged = root->ArrangeIfNeeded(geometry);
+    // 보이기·활성·트리가 바뀌었으면 끄는 동안 후보를 다시 판정한다(36.10절 DT2).
+    SyncDropInputPath();
+    return arranged;
 }
 
 bool Application::HasAnyUserFocus(const Element& element) const noexcept {

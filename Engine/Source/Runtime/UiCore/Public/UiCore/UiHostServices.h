@@ -108,6 +108,12 @@ public:
     // 번 적용하게, 등록부를 바꿔도 줄지 않게).
     uint64 StyleRevision() const noexcept;
 
+    // 입력 경로 revision이다(Docs/Design/UiToolkit 36.10절 DT2). 이 호스트 아래 요소의
+    // 보이기·활성이 바뀌거나 자식이 붙고 떨어지면 Element가 올린다. Application이 끄는 동안 바뀜을
+    // 보고 드롭 후보와 끌기 경로를 다시 판정한다. 카운터만 올리므로(통지 목록 없음) const다.
+    void NoteInputPathChanged() const noexcept;
+    uint64 InputPathRevision() const noexcept;
+
 private:
     PopupWorkArea popupWorkArea_;
     SharedPtr<TextInputService> textInput_;
@@ -125,6 +131,7 @@ private:
     bool runningFrameActions_ = false;
     uint64 frameActionEpoch_ = 0;
     uint64 styleChanges_ = 1;
+    mutable uint64 inputPathRevision_ = 0;
 };
 
 } // namespace rocks::ui

@@ -2,7 +2,7 @@
 
 - 상태: 설계 개정 3(2026-12-02 — 개정 3 구현 리뷰 반영: 버린 연산 통지·이동 시점 감지 검사·다른 버튼 놓음 라우팅·scope 기억·hover 복원 대체·분리 요소 건너뜀·끌기 번호·수정키 OnDragged. 개정 1 초안, 개정 2 교차 검증 반영: 끝 이유(놓음·받지 않음·취소)와 사건, 놓기 재진입·연산 수명, 장식 층(루트 anchor·닫기 제외·접근성 제외), 창 밖 놓기·놓기 버튼, Leave → OnDropped 순서, 감지 순서·capture 구분·터치 팬, 터치 문턱 상수, hover 처리, Over 응답 셋, 수정키, scope 라우팅·실패 로그, 시험 보강, 테마 막대 끌기). 이 장이 UW4g의 기준이다. 3.10절 계약과 15장 1.10절 빈칸("없음")을 채운다.
 - 목표: 모든 끌어 놓기의 기반 — 포인터별 끌기 감지(UE `FReply::DetectDrag`), 끌기 연산 객체(UE `FDragDropOperation`), Element 가상 함수 `OnDragDetected`·`OnDragEnter`·`OnDragOver`·`OnDragLeave`·`OnDrop`(UE `SWidget`과 같은 뜻), Application 라우팅(놓기 bubble, Escape·입력 끊김 취소), 커서 옆 장식(UE `FDecoratedDragDropOp`의 창 없는 장식). 갤러리 Drag & Drop 탭(16.2절)이 견본이고, 색 선택기 테마 막대 끌기(25.7절)가 첫 실제 사용처다.
-- 후속: 끄는 동안 받을 수 있는 대상의 후보 표시(`RegisterDragCandidate`·`CanAcceptDragCandidate`·`OnDragCandidateChanged`)와 OS 파일 끌기(`OsFileDragOperation`)는 36장이다.
+- 후속: 끄는 동안 받을 수 있는 대상의 후보 표시(`RegisterDragCandidate`·`CanAcceptDragCandidate`·`OnDropHintChanged` — 후보·활성·거부)와 OS 파일 끌기(외부 끌기 `BeginExternalDrag`… — 같은 경로로 요소가 받는다, `OsFileDragOperation`)는 36장이다.
 
 ### 29.1 UE 대응과 차이
 
@@ -22,7 +22,7 @@ UE와 다르게 정한 것:
 - 놓은 뒤·취소 때 모두 "그때 경로 요소마다 `OnDragLeave`(안쪽부터) → 연산 `OnDropped`" 순서다. UE 취소(`SlateUser.cpp` 556–569)와 같고, UE 놓기는 놓기 대상에 Leave가 없어 대상이 스스로 강조를 지워야 한다 — Rocks는 놓기에도 Leave를 보낸다.
 - `OnDragEnter`는 바깥에서 안쪽 순서(Rocks hover와 같다 — `ApplicationHover.cpp` 120–124)다. UE는 bubble 순서(안쪽부터, `SlateApplication.cpp` 5898)다.
 - 놓기는 끌기를 시작한 버튼의 놓음만이다. 다른 버튼의 놓음은 무시한다(UE는 같은 포인터의 어느 버튼 Up이든 OnDrop — 5545·5607행).
-- 분리된 요소에는 `OnDragLeave`를 보내지 않는다(hover 규칙과 같다 — UE는 분리된 위젯에도 보낸다, 5791–5796행).
+- (개정 — 36.10절) 경로에서 빠진 요소는 숨었거나 분리됐어도 살아 있으면 `OnDragLeave`를 받는다(UE와 같다 — 분리된 위젯에도 보낸다, 5791–5796행). 끄는 동안 트리가 바뀌면 경로를 자동으로 다시 구하므로(36.10 DT2) 강조를 지울 자리가 필요하다. Enter·Over·Drop은 지금처럼 입력 경로가 활성인 요소만 받는다.
 - 문턱은 입력 종류별 논리 px다: 마우스·펜 `PointerDragThreshold` 5, 터치 `TouchDragThreshold` 10. UE는 1 mm 환산에 플랫폼별 최솟값(데스크톱 5, 그 외 10 — 994–1005행)이다. Windows에서 한 앱이 마우스와 터치를 함께 받으므로 입력 종류로 나눈다.
 - 앱 비활성·창 비활성·입력 끊김은 모든 끌기를 취소한다(UE는 외부 연산만 — 7285–7291행). Shutdown은 콜백을 부른다(`OnDropped(Cancelled)` — UE는 내용만 버린다, 3231–3233행). 연산이 자원을 정리할 기회를 준다.
 - 한 사용자에 끌기 하나, Application(창 하나) 단위다. 다른 포인터의 누름은 끌기에 영향이 없다(`AffectedByPointerEvent` 대응 — 끌기를 시작한 포인터만).

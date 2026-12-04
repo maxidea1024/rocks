@@ -15,6 +15,7 @@
 #include <UiCore/ColorRef.h>
 #include <UiCore/DragOperation.h>
 #include <UiCore/DragOverReply.h>
+#include <UiCore/DropHintState.h>
 #include <UiCore/ElementType.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/PaintList.h>
@@ -318,11 +319,11 @@ public:
     //       return op.IsA<OsFileDragOperation>() || op.IsA<AssetDragOperation>();
     //   }
     virtual bool CanAcceptDragCandidate(const DragOperation& operation) const noexcept;
-    // 등록된 요소의 후보 보임이 바뀌었을 때만 부른다(같은 값은 다시 부르지 않는다). 후보 표시를
-    // 그리고 paint를 무효화하는 자리다. 이 안에서 등록·해제·RefreshDragCandidates를 불러도
-    // 된다(Application이 갱신을 다시 돈다). 상태는 지금 bool 하나다(Candidate·Active·Rejected
-    // 구분은 DT1 — 36.9절).
-    virtual void OnDragCandidateChanged(bool candidate) noexcept;
+    // 등록된 요소의 드롭 표시 상태가 바뀌었을 때만 부른다(같은 값은 다시 부르지 않는다 — 36.10절).
+    // 상태는 모든 끌기 세션을 합친 것이다(활성 > 거부 > 후보). 표시를 그리고(PaintDropHint)
+    // paint를 무효화하는 자리다. 이 안에서 등록·해제·RefreshDragCandidates를 불러도
+    // 된다(Application이 갱신을 다시 돈다).
+    virtual void OnDropHintChanged(DropHintState state) noexcept;
 
     // 키보드 focus를 받을 수 있는 Element만 재정의한다.
     virtual bool SupportsKeyboardFocus() const noexcept;
@@ -394,6 +395,9 @@ public:
 
     // 활성 자식이나 배치가 바뀔 때만 렌더 호스트가 표면 소유자 목록을 다시 찾는다.
     uint64 PaintPlanRevision() const noexcept;
+    // 이 요소나 자손의 그리기 무효화마다 오르는 revision이다(창 호스트가 OS 끌기 모달 루프에서 다시
+    // 그릴지 정한다 — 36.10절).
+    uint64 SubtreePaintRevision() const noexcept;
     virtual WidgetSurface* GetWidgetSurface() noexcept;
 
     void SetGeometry(const Geometry& geometry) noexcept;
@@ -523,6 +527,11 @@ public:
     Element* HitTest(Vec2 position, bool ignoreEnabled = false) noexcept;
 
 protected:
+    // 이 요소가 붙은 호스트의 입력 경로 revision을 올린다(Docs/Design/UiToolkit 36.10절 DT2).
+    // 보이기· 활성·자식 붙임·뗌은 Element가 부른다. ActiveChildren·HitTestChildren을 재정의해
+    // 보이기를 바꾸지 않고 활성 자식 집합을 바꾸는 요소(전환기·도킹 탭·넘침 줄)는 바꿀 때 직접
+    // 부른다. 호스트가 없는 떨어진 트리에서는 아무것도 하지 않는다.
+    void NoteInputPathChanged() const noexcept;
     // 기존 자식 위치에 빈 배치 노드를 삽입한다. 슬롯 순서와 포커스, 입력 캡처는 그대로 이어진다.
     static Result<void> WrapAttachedChild(Element& child,
                                           const SharedPtr<Element>& wrapper) noexcept;
