@@ -408,6 +408,26 @@ Result<void> ParameterTable::KeepChangedStatics(
         }
     }
 
+    // 모은 함수 인스턴스 override 표에 있는 static은 노드 기본값과 같아도 남긴다(12.9절 MS6c 7항 —
+    // 빼면 함수 인스턴스 override가 머티리얼 인스턴스가 명시한 값을 이긴다).
+    for (usize index = 0; index < statics.Size(); ++index) {
+        const material::MaterialParameterType type =
+            statics[index].kind == material::MaterialStaticParameterKind::ComponentMask
+                ? material::MaterialParameterType::StaticComponentMask
+                : material::MaterialParameterType::StaticSwitch;
+        for (usize graph = 0; graph < inputs.sources->GraphCount() && changed[index] == 0;
+             ++graph) {
+            for (const material::MaterialFunctionParameterOverride& entry :
+                 inputs.sources->Graph(graph).overrides) {
+                if (entry.parameterId == statics[index].parameterId && entry.type == type) {
+                    found[index] = 1;
+                    changed[index] = 1;
+                    break;
+                }
+            }
+        }
+    }
+
     usize kept = 0;
     for (usize index = 0; index < statics.Size(); ++index) {
         if (found[index] != 0 && changed[index] != 0) {

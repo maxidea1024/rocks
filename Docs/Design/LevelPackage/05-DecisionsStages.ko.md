@@ -65,11 +65,11 @@
 
 | 문서 | 고칠 것 | 시점 |
 |---|---|---|
-| [에셋 시스템](../AssetSystem/README.ko.md) 6.3절(32행) | World 데이터를 담는 패키지의 의존 = 대표 에셋의 의존 필드(LP-D2), 기본 Hard·`LazyLoad`·다른 레벨 Soft | 이 문서 확정 때(필수) |
-| 에셋 시스템 5.2절 Summary 행 | "ClassDefaults 행 ⊆ export 타입"은 export 타입만 — 값으로 담은 graph는 대표 에셋의 타입 표가 맡는다 | 같이(필수) |
+| [에셋 시스템](../AssetSystem/README.ko.md) 6.3절(32행) | World 데이터를 담는 패키지의 의존 = 대표 에셋의 의존 필드(LP-D2), 기본 Hard·`LazyLoad`·다른 레벨 Soft | 끝(2026-12-04) |
+| 에셋 시스템 5.2절 Summary 행 | "ClassDefaults 행 ⊆ export 타입"은 export 타입만 — 값으로 담은 graph는 대표 에셋의 타입 표가 맡는다 | 끝(2026-12-04) |
 | 에셋 시스템 4.6절 | `WorldObjectSoftReference`, 레벨 진단의 저장·쿠킹·cooked 로드 지점 | LP3 |
-| [Prefab](../Prefab/04-StoragePropagationRuntime.ko.md) 3.6절 | 원형 본문의 Hard 의존·타입 행을 "저장 hook이 직접 낸다"에서 LP-D2 필드 방식으로 | 이 문서 확정 때(필수 — Prefab 담당과 함께) |
-| [RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) 232행 | 값으로 담은 graph의 기본값 지문 자리 = 대표 에셋의 타입 표 | 같이(필수) |
+| [Prefab](../Prefab/04-StoragePropagationRuntime.ko.md) 3.6절 | 원형 본문의 Hard 의존·타입 행을 "저장 hook이 직접 낸다"에서 LP-D2 필드 방식으로 | 끝(2026-12-04) |
+| [RuntimeClassMetadata](../RuntimeClassMetadata.ko.md) 232행 | 값으로 담은 graph의 기본값 지문 자리 = 대표 에셋의 타입 표 | 끝(2026-12-04) |
 | [ObjectFoundations](../ObjectFoundations.ko.md) 1.3절·5.6절 | `worldOnlyCreationKey`(후속 자리 채움), 레벨 본문 한도 | LP1·LP2 |
 | [ReflectionFoundations](../ReflectionFoundations.ko.md) 9.1절, `NativeClass.h` 주석 | `ancestorFieldLayout`, native 스키마 버전 | LP1 |
 | [엔진 런타임](../EngineRuntime/README.ko.md) 4.6절·14장·29장 | 로드 호출자 = `LevelLoader`·`OpenLevel`, 외부 생성 정책, native 파생 저장 한계 해소 | LP1w·LP5 |

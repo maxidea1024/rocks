@@ -256,7 +256,9 @@ bool StopsExecution(ErrorCode error) noexcept {
 ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
                        const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
-      scriptClasses_(allocator), mathLeaves_(allocator) {
+      scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
+      structMembers_(allocator), images_(allocator), imageSlots_(allocator),
+      imageChildren_(allocator), imageStrings_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -486,13 +488,67 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             known = known || script == id;
         }
 
+        // 엔진 struct는 host 배치(bank별 slot 수 — NEWS가 그 배치로 버퍼를 만든다, 12절 EI2f5b).
+        if (!known && types.AcquireValueType(id, TypeKind::Struct)) {
+            auto layout = StructLayoutIndex(id);
+            if (!layout) {
+                return refuse(layout.Error(), "the engine struct has no script layout");
+            }
+
+            for (uint32 bank = 0; bank < sparks::BytecodeBankCount; ++bank) {
+                out.structSlots[bank] = structLayouts_[layout.Value()].slots[bank];
+            }
+
+            known = true;
+        }
+
         if (!known) {
-            return types.AcquireValueType(id, TypeKind::Struct)
-                       ? refuse(ErrorCode::Unsupported, "engine struct types arrive in EI2f")
-                       : refuse(ErrorCode::NotFound, "no engine type with this stable ID");
+            return refuse(ErrorCode::NotFound, "no engine type with this stable ID");
         }
 
         binding.owner = id;
+        break;
+    }
+    case sparks::BytecodeRefKind::StructField: {
+        // 엔진 struct 멤버는 host 배치의 (bank, slot 수, 버퍼 전체 기준 절대 위치)다(12절 EI2f5b —
+        // GETSF·SETSF가 VM 안에서 읽고 쓴다).
+        if (request.id.IsZero() || request.owner.IsZero()) {
+            return refuse(ErrorCode::InvalidArgument, "the engine struct field has no stable ID");
+        }
+
+        auto layout = StructLayoutIndex(GuidOf(request.owner));
+        if (!layout) {
+            return refuse(layout.Error(), "no engine struct with a script layout for the owner");
+        }
+
+        const StructMember* member = FindStructMember(layout.Value(), GuidOf(request.id));
+        if (member == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "the struct member has no script value mapping yet (EI2f)");
+        }
+
+        // 중첩 엔진 struct 멤버는 `st`(컴파일러 AppendDescriptor와 같다).
+        const bool nested = member->value.kind == ValueKind::Struct &&
+                            script_math::FindMathMirror(member->value.type) == nullptr;
+        const char* letter = nested ? "st" : LetterOf(member->value);
+        StringBuilder<DescriptorBytes> expected(*allocator_);
+        expected.Append(">").Append(letter == nullptr ? "" : letter);
+        if (expected.HasFailed()) {
+            return Out::Failure(expected.Status().Error());
+        }
+
+        if (expected.View() != request.descriptor) {
+            reason.AppendFormat("'{}': descriptor '{}' differs from the engine struct member '{}'",
+                                request.name, request.descriptor, expected.View());
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        binding.owner = GuidOf(request.owner);
+        binding.member = GuidOf(request.id);
+        binding.value = member->value;
+        out.bank = member->bank;
+        out.slots = member->slots;
+        out.offset = member->offset;
         break;
     }
     default:

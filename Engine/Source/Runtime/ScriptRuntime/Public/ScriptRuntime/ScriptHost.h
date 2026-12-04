@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Object/ObjectAccessContext.h>
 #include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/TypeLease.h>
@@ -10,7 +12,9 @@
 namespace rocks {
 
 class ObjectRegistry;
+class PathTarget;
 struct FieldValue;
+struct PathStep;
 struct RuntimeFunctionOps;
 
 namespace script_math {
@@ -104,6 +108,7 @@ public:
     sparks::VmFaultKind CallNative(sparks::VmHostCall& call) noexcept override;
     sparks::VmFaultKind MakeLiteral(sparks::VmHostCall& call) noexcept override;
     bool IsA(uint64 handle, uint64 type) noexcept override;
+    sparks::VmFaultKind InitializeStruct(sparks::VmHostCall& call) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
@@ -155,6 +160,47 @@ private:
         // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
     };
+
+    // 엔진 struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
+    struct StructMember {
+        Guid field{};
+        ValueType value{};
+        uint8 bank = 0;
+        uint8 slots = 0;
+        uint16 offset = 0;
+    };
+
+    // 엔진 struct 하나의 host 배치다(멤버는 structMembers_[firstMember, +memberCount)). defaults는
+    // schema 기본값 그림(images_ 번호 — 첫 NEWS에 만든다, NoImage면 아직)이다.
+    struct StructLayout {
+        TypeId type{};
+        uint32 firstMember = 0;
+        uint32 memberCount = 0;
+        uint16 slots[sparks::BytecodeBankCount] = {};
+        uint32 defaults = NoImage;
+    };
+
+    // struct 값 그림 하나다(12절 EI2f5b — 기본값 캐시와 필드 읽기의 중간 값): Scalar·Ref slot은
+    // imageSlots_[firstSlot, +Scalar 수 + Ref 수), Buf 자식은 imageChildren_[firstChild, +Buf 수).
+    struct StructImage {
+        uint32 layout = 0;
+        uint32 firstSlot = 0;
+        uint32 firstChild = 0;
+    };
+
+    // 그림의 Buf 자식이다: null, 문자열(imageStrings_ 번호), 중첩 struct(images_ 번호).
+    enum class ImageChildKind : uint8 {
+        Null,
+        String,
+        Struct
+    };
+
+    struct ImageChild {
+        ImageChildKind kind = ImageChildKind::Null;
+        uint32 index = 0;
+    };
+
+    static constexpr uint32 NoImage = NumericLimits<uint32>::Max();
 
     // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
     struct WindowCursor {
@@ -216,6 +262,23 @@ private:
     // 한 번 — 12절 EI2f4).
     sparks::VmFaultKind WriteMathField(sparks::VmHostCall& call, const Binding& binding,
                                        ObjectHandle object) noexcept;
+    // 엔진 struct type의 host 배치 번호다(처음이면 struct 스키마로 만든다 — 대응하는 멤버가 없으면
+    // Unsupported, struct가 아니면 NotFound).
+    Result<usize> StructLayoutIndex(TypeId type) noexcept;
+    // layout의 멤버 field다(배치에 없으면 null).
+    const StructMember* FindStructMember(usize layout, Guid field) const noexcept;
+    // target의 steps[0, depth) 아래 struct 값(layout)을 읽어 그림 하나를 만들고 그 번호를
+    // 돌려준다(멤버는 경로로 읽는다 — 중첩 struct는 재귀, steps는 깊이만큼 쓴다).
+    Result<uint32> BuildImage(const PathTarget& target, PathStep* steps, usize depth,
+                              usize layout) noexcept;
+    // 그림 image를 VM struct 버퍼로 만든다(자식 버퍼 포함 — 실패하면 만든 것을 놓는다).
+    Result<sparks::VmBuffer*> MaterializeImage(sparks::VmExecution& execution,
+                                               uint32 image) noexcept;
+    // 그림 image의 Buf 자식 index를 VM 버퍼로 만든다(null 자식이면 null).
+    Result<sparks::VmBuffer*> MaterializeChild(sparks::VmExecution& execution, uint32 image,
+                                               uint32 index) noexcept;
+    // 그림 배열을 sizes(images·slots·children·strings 크기)로 되돌린다(임시 그림을 지운다).
+    void TruncateImages(const usize (&sizes)[4]) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
@@ -238,6 +301,13 @@ private:
     // 미러별 채움 bit다(12절 EI2f4).
     Array<Guid> mathLeaves_;
     uint32 mathResolved_ = 0;
+    // 엔진 struct 배치와 값 그림(12절 EI2f5b — 기본값 그림은 runtime 수명 캐시).
+    Array<StructLayout> structLayouts_;
+    Array<StructMember> structMembers_;
+    Array<StructImage> images_;
+    Array<uint64> imageSlots_;
+    Array<ImageChild> imageChildren_;
+    Array<String> imageStrings_;
 };
 
 } // namespace rocks

@@ -208,6 +208,21 @@ public:
     // 있으면 InvalidArgument, 할당 실패는 OutOfMemory.
     Result<VmBuffer*> NewResult(uint64 code, uint8 valueBank, Span<const uint64> values) noexcept;
 
+    // host의 엔진 struct 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime
+    // 12절 EI2f5a). 버퍼는 Scalar·Ref·Buf 구역 순(6.5절 — NEWS와 같은 배치)이고 children은 Buf
+    // 구역의 자식(null은 null 값)이다. 자식 참조는 늘 넘겨받는다(실패해도 놓는다). ledger가 세고
+    // 예산은 보지 않는다(host 입력 — NewString과 같다). 실패: slot 합이 단일 버퍼 상한을 넘으면
+    // CapacityExceeded, 할당 실패는 OutOfMemory. 값의 정규형은 Call의 인자와 같은 호출자 책임이다.
+    Result<VmBuffer*> NewStruct(Span<const uint64> scalars, Span<const uint64> refs,
+                                Span<VmBuffer* const> children) noexcept;
+
+    // struct 버퍼 target의 Buf 구역 index에 child를 둔다(참조 하나를 넘겨받는다 — 이전 자식은
+    // 놓는다, InitializeStruct의 Buf 멤버 기본값). target이 struct가 아니거나 index가 구역 밖이면
+    // child를 놓고 거짓이다. target을 다른 값이 공유하고 있거나(참조 2 이상) child가 target
+    // 자신이어도(순환) 거짓이다(COW 밖 —
+    // host가 막 만든 버퍼에만 쓴다).
+    bool SetStructChild(VmBuffer* target, uint32 index, VmBuffer* child) noexcept;
+
     // 참조 하나를 더한다(host가 버퍼를 보관할 때 — 6.2절). null이면 아무것도 하지 않는다.
     void Retain(VmBuffer* buffer) noexcept {
         if (buffer != nullptr) {
