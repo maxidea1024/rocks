@@ -502,7 +502,7 @@ bool EncodeFixedLevel(bool levelAssetsFirst, Array<uint8>& out) noexcept {
                 built = actor && world.AddComponent<SaveComponent>(actor.Value()) &&
                         world.With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
                             value.score = static_cast<int32>(index + 10);
-                            return value.label.TryAssign("fixed").IsOk() &&
+                            return value.caption.TryAssign("fixed").IsOk() &&
                                    value.asset.TryAssign(MeshAsset, "Body").IsOk();
                         });
             }
