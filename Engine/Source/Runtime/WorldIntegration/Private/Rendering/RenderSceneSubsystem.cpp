@@ -156,6 +156,10 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
         return;
     }
 
+    if (connection_ != nullptr && connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderScene, "A render primitive was removed between BuildFrame and Commit");
+    }
+
     if (primitive->state == PrimitiveState::Live) {
         if (primitive->addSent) {
             if (!removes_.TryPushBack(primitive->instance)) {
@@ -275,6 +279,14 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
                     const AssetId material =
                         component.RenderMaterialAsset(info.sectionMaterialIndices[section]);
                     auto used = connection_->UseMaterial(material);
+                    if (!used) {
+                        Log::Warning(LogRenderScene,
+                                     "Material {Asset} could not be requested for rendering "
+                                     "({Error}); the section is drawn with the engine default "
+                                     "material",
+                                     material, ErrorCodeName(used.Error()));
+                    }
+
                     primitive.materials[section] = used ? material : AssetId{};
                     primitive.materialIds[section] =
                         used ? used.Value() : render::RenderMaterialId{};
@@ -368,7 +380,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             continue;
         }
 
-        const bool needsAdd = !primitive.addSent;
+        // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
+        bool sendable = connection_ == nullptr || connection_->IsMeshSendable(primitive.mesh);
+        for (const AssetId material : primitive.materials) {
+            sendable =
+                sendable && (connection_ == nullptr || connection_->IsMaterialSendable(material));
+        }
+
+        const bool needsAdd = !primitive.addSent && sendable;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
         if (!needsAdd && !needsMove) {
             continue;
@@ -410,7 +429,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     removesInFlight_ = removes_.Size();
-    out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), addCount);
+    out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
     return Result<void>::Success();

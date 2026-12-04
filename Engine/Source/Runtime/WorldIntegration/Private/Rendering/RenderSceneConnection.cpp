@@ -143,6 +143,12 @@ Result<void> RenderSceneConnection::Use(HashMap<AssetId, Shared, AssetIdHash>& t
 
 void RenderSceneConnection::Unuse(HashMap<AssetId, Shared, AssetIdHash>& table, AssetId asset,
                                   bool mesh) noexcept {
+    // BuildFrame과 Commit 사이에는 게임 코드가 돌지 않는다(실은 추가의 받아들여짐을 모른다 — 계약).
+    if (buildOpen_) {
+        Log::Fatal(LogRenderSceneConnection,
+                   "A render resource was released between BuildFrame and Commit");
+    }
+
     Shared* shared = table.Find(asset);
     if (shared == nullptr || --shared->users != 0) {
         return;
@@ -251,7 +257,20 @@ bool RenderSceneConnection::IsReady() const noexcept {
 Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneViewSource views,
                                                void* user, RenderSceneFrame& out) noexcept {
     out = RenderSceneFrame{};
+    if (buildOpen_) {
+        Log::Fatal(LogRenderSceneConnection, "RenderSceneConnection::BuildFrame called twice "
+                                             "without Commit");
+    }
+
     if (!IsReady()) {
+        // 기본 머티리얼을 오래 기다리면 한 번 알린다(Failed는 Update가 Fatal).
+        if (started_ && ++notReadyFrames_ > RenderSceneLongWaitFrames && !notReadyReported_) {
+            notReadyReported_ = true;
+            Log::Info(LogRenderSceneConnection,
+                      "Render scenes wait {Frames} frames for the engine default material {Asset}",
+                      static_cast<uint64>(notReadyFrames_), EngineDefaultSurfaceMaterialId);
+        }
+
         return Result<void>::Success();
     }
 
@@ -267,8 +286,12 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     removedScenesInFlight_ = removedScenes_.Size();
     out.removedScenes =
         Span<const render::RenderSceneId>(scenes.Value().Data(), removedScenes_.Size());
-    if (worlds_.IsEmpty()) {
-        return Result<void>::Success();
+    // 모든 월드의 대기 프리미티브를 먼저 본다 — 같은 프레임에 준비된 인스턴스의 메시·머티리얼이
+    // 이번 전역 추가에 들어가야 한다(리뷰 반영).
+    for (RenderSceneSubsystem* world : worlds_) {
+        if (auto prepared = world->Prepare(); !prepared) {
+            return prepared;
+        }
     }
 
     // 전역 추가(준비된 것만 — 인스턴스는 준비된 메시·머티리얼만 쓴다)와 제거다.
@@ -294,7 +317,16 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         materialRemoves += entry.removeInFlight && !entry.mesh ? 1u : 0u;
     }
 
-    auto packets = arena.TryNewArray<render::RendererFramePacket>(worlds_.Size());
+    // 월드가 없어도 전역 제거가 있으면 관리용 장면(index 0 — 월드 장면은 1부터) packet 하나에
+    // 싣는다 (Retiring 자원이 월드가 생길 때까지 남지 않게).
+    const bool housekeeping = worlds_.IsEmpty() && (meshRemoves + materialRemoves) != 0;
+    if (worlds_.IsEmpty() && !housekeeping) {
+        buildOpen_ = true;
+        return Result<void>::Success();
+    }
+
+    const usize packetCount = housekeeping ? 1 : worlds_.Size();
+    auto packets = arena.TryNewArray<render::RendererFramePacket>(packetCount);
     auto meshAddArray = arena.TryNewArray<render::RenderMeshAdd>(meshAdds);
     auto materialAddArray = arena.TryNewArray<render::RenderMaterialAdd>(materialAdds);
     auto meshRemoveArray = arena.TryNewArray<render::RenderMeshId>(meshRemoves);
@@ -334,14 +366,22 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
     }
 
+    if (housekeeping) {
+        render::RendererFramePacket& packet = packets.Value()[0];
+        packet.scene = render::RenderSceneId{};
+        packet.changes.meshRemoves =
+            Span<const render::RenderMeshId>(meshRemoveArray.Value().Data(), meshRemoves);
+        packet.changes.materialRemoves = Span<const render::RenderMaterialId>(
+            materialRemoveArray.Value().Data(), materialRemoves);
+        out.packets = Span<const render::RendererFramePacket>(packets.Value().Data(), 1);
+        buildOpen_ = true;
+        return Result<void>::Success();
+    }
+
     const Shared* engineDefault = materials_.Find(EngineDefaultSurfaceMaterialId);
     for (usize index = 0; index < worlds_.Size(); ++index) {
         RenderSceneSubsystem& world = *worlds_[index];
         render::RendererFramePacket& packet = packets.Value()[index];
-        if (auto prepared = world.Prepare(); !prepared) {
-            return prepared;
-        }
-
         if (auto built = world.BuildChanges(arena, packet.changes); !built) {
             return built;
         }
@@ -381,10 +421,26 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     }
 
     out.packets = Span<const render::RendererFramePacket>(packets.Value().Data(), worlds_.Size());
+    buildOpen_ = true;
     return Result<void>::Success();
 }
 
+bool RenderSceneConnection::IsMeshSendable(AssetId mesh) const noexcept {
+    const Shared* shared = meshes_.Find(mesh);
+    return shared != nullptr && (shared->added || shared->addInFlight);
+}
+
+bool RenderSceneConnection::IsMaterialSendable(AssetId material) const noexcept {
+    if (material.IsNull()) {
+        return true;
+    }
+
+    const Shared* shared = materials_.Find(material);
+    return shared != nullptr && (shared->added || shared->addInFlight);
+}
+
 void RenderSceneConnection::Commit(bool accepted) noexcept {
+    buildOpen_ = false;
     for (RenderSceneSubsystem* world : worlds_) {
         world->Commit(accepted);
     }

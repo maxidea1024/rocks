@@ -11,6 +11,7 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks {
 
@@ -36,6 +37,10 @@ using RenderSceneViewSource = bool (*)(void* user, World& world, render::ViewDes
 // - 전역 제거(메시·머티리얼)를 실은 packet이 받아들여지면 그 뒤 lane 표지를 달고, 표지가 도달한
 //   뒤(Update) 자원을 놓는다(UE FScene::RemovePrimitive 뒤 fence). id index는 제거가 받아들여진 뒤
 //   다시 쓴다.
+// - lane 처리기는 RenderSceneFrame::removedScenes를 packet보다 먼저 적용한다(사라진 장면의
+// 인스턴스가
+//   먼저 빠져야 같은 프레임의 전역 제거가 Busy가 아니다 — RendererLaneScenes::Record가 그 순서다).
+// - 월드가 없어도 전역 제거가 쌓이면 관리용 장면(index 0) packet 하나로 보낸다.
 // - 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId)을 Start에서 요청하고 Ready 전에는 packet을
 //   만들지 않는다(엔진 시작 gate 대용). Failed면 Log::Fatal이다(쿠킹 필수 항목 — 계약 위반). 각
 //   월드의 첫 packet에 engineDefaultMaterial을 싣는다.
@@ -72,6 +77,15 @@ public:
     Result<render::RenderMaterialId> UseMaterial(AssetId material) noexcept;
     void UnuseMaterial(AssetId material) noexcept;
     bool FindMesh(AssetId mesh, StaticMeshRenderInfo& out) const noexcept;
+    // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
+    // 머티리얼은 참).
+    bool IsMeshSendable(AssetId mesh) const noexcept;
+    bool IsMaterialSendable(AssetId material) const noexcept;
+
+    // BuildFrame 뒤 Commit 전이다(그 사이 프리미티브·자원을 놓으면 Fatal — 계약).
+    bool IsBuildOpen() const noexcept {
+        return buildOpen_;
+    }
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
 
     // --- 프레임 ---
@@ -166,6 +180,9 @@ private:
     uint32 nextSceneIndex_ = 1;
     bool started_ = false;
     bool defaultFatalReported_ = false;
+    bool buildOpen_ = false;
+    uint32 notReadyFrames_ = 0;
+    bool notReadyReported_ = false;
 };
 
 } // namespace rocks
