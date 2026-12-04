@@ -21,6 +21,9 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
+constexpr char ShadowDepthPositionOnlySource[] =
+    "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
 constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
@@ -143,6 +146,40 @@ constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc =
     MakeEngineMeshPass(VelocityPositionOnlyPixelType, VelocitySource, "VelocityPositionOnlyPixel",
                        shader::ShaderStagePixel);
 
+// 그림자 depth 타입(26.6절 RS3b): 메시 pass 파라미터 넷 + ShadowDepth다.
+constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowDepthConstants>()};
+
+constexpr shader::ShaderTypeDesc ShadowMaterialPass(shader::ShaderTypeName name, StringView entry,
+                                                    uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, ShadowDepthMaterialSource, entry, stage,
+                         &MaterialPassShouldCompile<&ShadowDepthMaterialNeeded>, 0);
+    desc.parameterLayouts = ShadowPassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ShadowEnginePass(shader::ShaderTypeName name, StringView entry,
+                                                  uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeEngineMeshPass(name, ShadowDepthPositionOnlySource, entry, stage);
+    desc.parameterLayouts = ShadowPassLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
+    ShadowMaterialPass(ShadowDepthVertexType, "ShadowDepthVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =
+    ShadowMaterialPass(ShadowDepthPixelType, "ShadowDepthPixel", shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEnginePass(
+    ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
+    ShadowDepthLinearPixelType, "ShadowDepthLinearPixel", shader::ShaderStagePixel);
+
 // HZB 형식 퍼뮤테이션 이름이다(HzbFormat 순서).
 constexpr StringView HzbFormatNames[] = {"R16f", "R32f"};
 static_assert(sizeof(HzbFormatNames) / sizeof(HzbFormatNames[0]) == HzbFormatCount,
@@ -231,7 +268,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanGroupComputeDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
-                                                   &DeferredLightingPixelDesc};
+                                                   &DeferredLightingPixelDesc,
+                                                   &ShadowDepthVertexDesc,
+                                                   &ShadowDepthPixelDesc,
+                                                   &ShadowDepthPositionOnlyVertexDesc,
+                                                   &ShadowDepthLinearPixelDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
@@ -280,7 +321,7 @@ bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noe
 }
 
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesWpo || traits.usesOpacityMask;
+    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
 }
 
 MaterialBundleState
@@ -296,11 +337,13 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
     };
 
     const bool all = traits.engineDefaultMaterial;
-    const bool complete = present(ForwardOpaqueVertexDesc, true) &&
-                          present(ForwardOpaquePixelDesc, true) &&
-                          present(GBufferVertexDesc, true) && present(GBufferPixelDesc, true) &&
-                          present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
-                          present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits));
+    const bool complete =
+        present(ForwardOpaqueVertexDesc, true) && present(ForwardOpaquePixelDesc, true) &&
+        present(GBufferVertexDesc, true) && present(GBufferPixelDesc, true) &&
+        present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
+        present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
+        present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
+        present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits));
     return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
 }
 
@@ -317,6 +360,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
         {"View", &shader::ShaderParameterLayoutOf<ViewConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"Scene", &shader::ShaderParameterLayoutOf<SceneConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"ShadowDepth", &shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

@@ -140,6 +140,14 @@ const SharedPtr<LinkService>& UiHostServices::Link() const noexcept {
     return link_;
 }
 
+void UiHostServices::SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept {
+    attention_ = Move(service);
+}
+
+const SharedPtr<WindowAttentionService>& UiHostServices::WindowAttention() const noexcept {
+    return attention_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }

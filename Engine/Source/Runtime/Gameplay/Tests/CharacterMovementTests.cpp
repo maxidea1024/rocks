@@ -68,9 +68,27 @@ public:
     }
 };
 
+// 캐릭터가 밟고 서기를 거절하는 상자 Actor다(UE CanBeBaseForCharacter 거짓 → JumpOff).
+class RejectBaseActor final : public Actor {
+    ROCKS_NATIVE_TYPE(RejectBaseActor, Actor, 0x3c8a51e7d09f24b6ull, 0xa47e0d2b9f6c1385ull)
+
+public:
+    explicit RejectBaseActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    bool CanBeBaseForCharacter(ObjectHandle) const noexcept override {
+        return false;
+    }
+};
+
 Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
     auto registered = RegisterNativeClass<BlockActor>(types);
-    return registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
+    if (!registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    auto rejecting = RegisterNativeClass<RejectBaseActor>(types);
+    return rejecting ? Result<void>::Success() : Result<void>::Failure(rejecting.Error());
 }
 
 struct Fixture {
@@ -128,8 +146,15 @@ struct Fixture {
 
     // 정적 상자(중심 at, 반폭 halfExtent)다.
     ObjectHandle Block(const Vec3d& at, const Vec3d& halfExtent) noexcept {
+        return Box<BlockActor>(at, halfExtent, ComponentMobility::Static, false);
+    }
+
+    // 상자 Actor다(mobility, 시뮬레이션 여부 — 움직이는 바닥·밀리는 상자).
+    template <class ActorType>
+    ObjectHandle Box(const Vec3d& at, const Vec3d& halfExtent, ComponentMobility mobility,
+                     bool simulate, const Rotator<double>& rotation = Rotator<double>()) noexcept {
         World& world = Current();
-        auto actor = world.SpawnActorDeferred<BlockActor>();
+        auto actor = world.SpawnActorDeferred<ActorType>();
         if (!actor) {
             return {};
         }
@@ -140,9 +165,13 @@ struct Fixture {
         }
 
         (void)world.With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
-            value.SetMobility(ComponentMobility::Static);
+            value.SetMobility(mobility);
             (void)value.SetBoxExtent(halfExtent);
             (void)value.SetRelativeLocation(at);
+            (void)value.SetRelativeRotation(rotation.ToQuaternion());
+            if (simulate) {
+                value.SetSimulatePhysics(true);
+            }
         });
         if (!world.FinishSpawning(actor.Value())) {
             return {};
@@ -848,6 +877,414 @@ TEST(CharacterMovement_JumpHoldKeepsRising) {
         CHECK(value.IsPressedJump());
         CHECK(value.JumpCurrentCount() == 1);
     }));
+}
+
+// --- CM13b(35.12절): 웅크림·움직이는 바닥·물리 상호작용 ---
+
+namespace {
+
+struct CrouchRecord {
+    int32 started = 0;
+    int32 ended = 0;
+    double lastAdjust = 0.0;
+};
+
+bool WatchCrouch(World& world, ObjectHandle character, CrouchRecord* record) noexcept {
+    return world
+        .With<Character>(character,
+                         [record](Character& value) noexcept {
+                             return value.crouchStarted
+                                        .TryAddLambda([record](double adjust, double) noexcept {
+                                            ++record->started;
+                                            record->lastAdjust = adjust;
+                                        })
+                                        .IsOk() &&
+                                    value.crouchEnded
+                                        .TryAddLambda([record](double adjust, double) noexcept {
+                                            ++record->ended;
+                                            record->lastAdjust = adjust;
+                                        })
+                                        .IsOk();
+                         })
+        .IsOk();
+}
+
+float CapsuleHalfHeightOf(World& world, ObjectHandle character) noexcept {
+    auto root =
+        world.With<Actor>(character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    if (!root) {
+        return 0.0f;
+    }
+
+    auto half = world.With<CapsuleComponent>(root.Value(), [](CapsuleComponent& capsule) noexcept {
+        return capsule.UnscaledCapsuleHalfHeight();
+    });
+    return half ? half.Value() : 0.0f;
+}
+
+bool IsCrouchedNow(World& world, ObjectHandle character) noexcept {
+    auto crouched = world.With<Character>(
+        character, [](Character& value) noexcept { return value.IsCrouched(); });
+    return crouched && crouched.Value();
+}
+
+void EnableCrouch(World& world, ObjectHandle movement) noexcept {
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CharacterMovementSettings settings = value.Settings();
+        settings.canCrouch = true;
+        CHECK(value.SetSettings(settings));
+    }));
+}
+
+void MoveBox(World& world, ObjectHandle box, const Vec3d& location,
+             const Quatd& rotation) noexcept {
+    CHECK(world.With<SceneComponent>(box, [&](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(location));
+        CHECK(scene.SetRelativeRotation(rotation));
+    }));
+}
+
+ObjectHandle BaseOf(World& world, ObjectHandle movement) noexcept {
+    ObjectHandle base;
+    (void)WithMovement(world, movement, [&](CharacterMovementComponent& value) noexcept {
+        base = value.MovementBase();
+    });
+    return base;
+}
+
+} // namespace
+
+// 35.12절: canCrouch 기본 거짓이면 Crouch가 아무것도 하지 않는다. 켜면 다음 이동에서 capsule이
+// 웅크린 높이(40)로 줄고 발 높이를 지키며(중심이 48 내려감), 점프할 수 없다. UnCrouch는 되돌린다.
+TEST(CharacterMovement_CrouchShrinksAndRestoresCapsule) {
+    constexpr double CrouchedHalfHeight = 40.0;
+    constexpr double Adjust = Character::DefaultCapsuleHalfHeight - CrouchedHalfHeight;
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    CrouchRecord record;
+    REQUIRE(WatchCrouch(world, character, &record));
+    fixture.Frames(2);
+    CHECK(world.With<Character>(character, [](Character& value) noexcept {
+        CHECK(!value.CanCrouch());
+        value.Crouch();
+    }));
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CHECK(!value.WantsToCrouch());
+    }));
+    fixture.Frames(1);
+    CHECK(!IsCrouchedNow(world, character));
+    CHECK(record.started == 0);
+
+    EnableCrouch(world, movement);
+    CHECK(world.With<Character>(character, [](Character& value) noexcept {
+        CHECK(value.CanCrouch());
+        value.Crouch();
+    }));
+    fixture.Frames(1);
+    CHECK(IsCrouchedNow(world, character));
+    CHECK(Near(CapsuleHalfHeightOf(world, character), CrouchedHalfHeight));
+    CHECK(Near(LocationOf(world, character).z, StandHeight - Adjust, HeightTolerance));
+    CHECK(record.started == 1);
+    CHECK(Near(record.lastAdjust, Adjust));
+    CHECK(world.With<Character>(character, [](Character& value) noexcept {
+        CHECK(!value.CanJump());
+        CHECK(!value.CanCrouch());
+    }));
+    // 웅크린 채 걷는 최대 속도는 maxWalkSpeedCrouched(300)다.
+    for (int frame = 0; frame < 40; ++frame) {
+        Push(world, character, Vec3d(1.0, 0.0, 0.0));
+        fixture.Frames(1);
+    }
+
+    CHECK(Near(VelocityOf(world, movement).x, 300.0, 1.0e-3));
+    CHECK(world.With<Character>(character, [](Character& value) noexcept { value.UnCrouch(); }));
+    fixture.Frames(1);
+    CHECK(!IsCrouchedNow(world, character));
+    CHECK(Near(CapsuleHalfHeightOf(world, character), Character::DefaultCapsuleHalfHeight));
+    CHECK(Near(LocationOf(world, character).z, StandHeight, HeightTolerance));
+    CHECK(record.ended == 1);
+    CHECK(Near(record.lastAdjust, Adjust));
+}
+
+// 35.12절: 머리 위가 막혀 있으면 UnCrouch해도 웅크린 채로 남는다.
+TEST(CharacterMovement_UnCrouchBlockedByCeiling) {
+    constexpr double CeilingBottom = 120.0;
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    EnableCrouch(world, movement);
+    fixture.Frames(1);
+    CHECK(world.With<Character>(character, [](Character& value) noexcept { value.Crouch(); }));
+    fixture.Frames(1);
+    REQUIRE(IsCrouchedNow(world, character));
+    // 웅크린 capsule 윗면(약 82)과 서 있는 윗면(약 178) 사이에 천장을 둔다.
+    REQUIRE(
+        !fixture.Block(Vec3d(0.0, 0.0, CeilingBottom + 50.0), Vec3d(500.0, 500.0, 50.0)).IsNull());
+    CHECK(world.With<Character>(character, [](Character& value) noexcept { value.UnCrouch(); }));
+    fixture.Frames(3);
+    CHECK(IsCrouchedNow(world, character));
+    CHECK(Near(CapsuleHalfHeightOf(world, character), 40.0));
+}
+
+// 35.12절: Movable 바닥 위에 서 있으면 바닥이 옮긴 만큼 따라 움직이고, 바닥이 돌면 그 중심을
+// 따라 돌며 yaw도 같이 돈다(UpdateBasedMovement·UpdateBasedRotation).
+TEST(CharacterMovement_FollowsMovingPlatform) {
+    constexpr double PlatformTop = 0.0;
+    constexpr double StepX = 2.0;
+    constexpr int SlideFrames = 30;
+    constexpr double TurnDegrees = 3.0;
+    constexpr int TurnFrames = 30;
+    constexpr double StartOffset = 100.0;
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Vec3d platformHalf(400.0, 400.0, 50.0);
+    Vec3d platformAt(0.0, 0.0, PlatformTop - 50.0);
+    const ObjectHandle platform =
+        fixture.Box<BlockActor>(platformAt, platformHalf, ComponentMobility::Movable, false);
+    REQUIRE(!platform.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(StartOffset, 0.0, StandHeight), character, movement));
+    fixture.Frames(2);
+    CHECK(BaseOf(world, movement) == platform);
+    const Vec3d start = LocationOf(world, character);
+    for (int frame = 0; frame < SlideFrames; ++frame) {
+        platformAt.x += StepX;
+        MoveBox(world, platform, platformAt, Quatd::Identity());
+        fixture.Frames(1);
+    }
+
+    const Vec3d slid = LocationOf(world, character);
+    CHECK(Near(slid.x, start.x + StepX * SlideFrames, 0.01));
+    CHECK(Near(slid.y, start.y, 0.01));
+    CHECK(Near(slid.z, start.z, HeightTolerance));
+    CHECK(BaseOf(world, movement) == platform);
+
+    const double startYaw = YawOf(world, character);
+    for (int frame = 1; frame <= TurnFrames; ++frame) {
+        const Rotator<double> turn(0.0, TurnDegrees * frame, 0.0);
+        MoveBox(world, platform, platformAt, turn.ToQuaternion());
+        fixture.Frames(1);
+    }
+
+    // 바닥 중심에서 +X로 100이던 자리가 90도 돌아 +Y로 100이 된다.
+    const Vec3d turned = LocationOf(world, character);
+    const Vec3d offset = turned - platformAt;
+    CHECK(Near(offset.x, slid.x - platformAt.x - StartOffset, 0.5));
+    CHECK(Near(offset.y, slid.x - platformAt.x, 0.5));
+    CHECK(Near(turned.z, start.z, HeightTolerance));
+    CHECK(Near(YawOf(world, character), startYaw + TurnDegrees * TurnFrames, 0.5));
+}
+
+// 35.12절: 움직이는 바닥에서 뛰어오르면 바닥 속도(ComponentVelocity)를 물려받는다.
+TEST(CharacterMovement_JumpFromPlatformImpartsVelocity) {
+    constexpr double PlatformSpeed = 300.0;
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    Vec3d platformAt(0.0, 0.0, -50.0);
+    const ObjectHandle platform = fixture.Box<BlockActor>(platformAt, Vec3d(1000.0, 1000.0, 50.0),
+                                                          ComponentMobility::Movable, false);
+    REQUIRE(!platform.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    fixture.Frames(2);
+    CHECK(world.With<SceneComponent>(platform, [](SceneComponent& scene) noexcept {
+        scene.SetComponentVelocity(Vec3d(PlatformSpeed, 0.0, 0.0));
+    }));
+    for (int frame = 0; frame < 5; ++frame) {
+        platformAt.x += PlatformSpeed * FrameSeconds;
+        MoveBox(world, platform, platformAt, Quatd::Identity());
+        fixture.Frames(1);
+    }
+
+    CHECK(Near(VelocityOf(world, movement).x, 0.0, 1.0e-6));
+    CHECK(world.With<Character>(character, [](Character& value) noexcept { value.Jump(); }));
+    fixture.Frames(1);
+    CHECK(ModeOf(world, movement) == MovementMode::Falling);
+    CHECK(Near(VelocityOf(world, movement).x, PlatformSpeed, 1.0e-6));
+    CHECK(BaseOf(world, movement).IsNull());
+}
+
+// 35.12절: base Actor가 밟기를 거절하면(CanBeBaseForCharacter 거짓) 그 자리에서 뛰어내린다
+// (JumpOff — 수평 0.85 × 최대 속도 방향 (cos, sin, 0.5), 위 jumpOffJumpZFactor × jumpZVelocity).
+TEST(CharacterMovement_JumpsOffRejectingBase) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor(-500.0).IsNull());
+    REQUIRE(!fixture
+                 .Box<RejectBaseActor>(Vec3d(0.0, 0.0, -50.0), Vec3d(300.0, 300.0, 50.0),
+                                       ComponentMobility::Static, false)
+                 .IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    CHECK(ModeOf(world, movement) == MovementMode::Falling);
+    // UE JumpOff: 최대 속도 비율 0.85, 방향 (cos, sin, 0.5)의 위 성분이다.
+    constexpr double JumpOffSpeedFraction = 0.85;
+    constexpr double JumpOffUpComponent = 0.5;
+    const CharacterMovementSettings settings;
+    const Vec3d velocity = VelocityOf(world, movement);
+    const double jumpOffSpeed = settings.maxWalkSpeed * JumpOffSpeedFraction;
+    const double horizontal = math::Sqrt(velocity.x * velocity.x + velocity.y * velocity.y);
+    CHECK(Near(horizontal, jumpOffSpeed / math::Sqrt(1.0 + JumpOffUpComponent * JumpOffUpComponent),
+               1.0e-6));
+    CHECK(Near(velocity.z, settings.jumpOffJumpZFactor * settings.jumpZVelocity, 1.0e-6));
+    CHECK(BaseOf(world, movement).IsNull());
+}
+
+// 35.12절: 시뮬레이션하는 상자에 부딪히며 걸으면 밀어낸다(ApplyImpactPhysicsForces). 대조군으로
+// enablePhysicsInteraction을 끄면 접촉 해소만 남아 훨씬 덜 밀린다.
+TEST(CharacterMovement_PushesSimulatingBox) {
+    constexpr double BoxStartX = 200.0;
+    constexpr int WalkFrames = 60;
+    double pushed[2] = {0.0, 0.0};
+    for (const bool interaction : {true, false}) {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        REQUIRE(!fixture.Floor().IsNull());
+        const ObjectHandle crate = fixture.Box<BlockActor>(
+            Vec3d(BoxStartX, 0.0, 30.0), Vec3d(30.0, 30.0, 30.0), ComponentMobility::Movable, true);
+        REQUIRE(!crate.IsNull());
+        ObjectHandle character;
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+        CHECK(WithMovement(world, movement,
+                           [interaction](CharacterMovementComponent& value) noexcept {
+                               CharacterMovementSettings settings = value.Settings();
+                               settings.enablePhysicsInteraction = interaction;
+                               CHECK(value.SetSettings(settings));
+                           }));
+        for (int frame = 0; frame < WalkFrames; ++frame) {
+            Push(world, character, Vec3d(1.0, 0.0, 0.0));
+            fixture.Frames(1);
+        }
+
+        auto crateAt = world.With<SceneComponent>(
+            crate, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
+        REQUIRE(crateAt);
+        pushed[interaction ? 0 : 1] = crateAt.Value().x - BoxStartX;
+    }
+
+    CHECK(pushed[0] > 20.0);
+    CHECK(pushed[0] > pushed[1] + 20.0);
+}
+
+// 35.12절: 공중에서 UnCrouch하다 서 있는 capsule이 바닥에 걸리면 짧은 구 sweep으로 바닥을 찾아
+// 그 위(바닥 거리 MinFloorDist / 2)로 올려 선다(UE UnCrouch의 공중 분기).
+TEST(CharacterMovement_UnCrouchInAirLiftsAboveFloor) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    EnableCrouch(world, movement);
+    fixture.Frames(1);
+    CHECK(world.With<Character>(character, [](Character& value) noexcept { value.Crouch(); }));
+    fixture.Frames(1);
+    REQUIRE(IsCrouchedNow(world, character));
+    // 웅크린 채 떨어지는 상태로 두고 일어선다(crouchMaintainsBaseLocation 거짓 — 공중 분기).
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        value.SetMovementMode(MovementMode::Falling);
+    }));
+    CHECK(world.With<Character>(character, [](Character& value) noexcept { value.UnCrouch(); }));
+    fixture.Frames(1);
+    CHECK(!IsCrouchedNow(world, character));
+    CHECK(Near(CapsuleHalfHeightOf(world, character), Character::DefaultCapsuleHalfHeight));
+    // 구 바닥점 기준으로 88 + 0.95 근처에 선다(짧은 capsule을 반지름 높이로 잘못 잡으면 약 28
+    // 높다).
+    CHECK(Near(LocationOf(world, character).z,
+               Character::DefaultCapsuleHalfHeight + CharacterMovementComponent::MinFloorDist / 2.0,
+               1.5));
+}
+
+// 35.12절: 웅크림·움직이는 바닥 설정의 UE 기본값이다.
+TEST(CharacterMovement_CrouchAndBaseDefaults) {
+    const CharacterMovementSettings settings;
+    CHECK(!settings.canCrouch);
+    CHECK(settings.canJump);
+    CHECK(settings.canWalk);
+    CHECK(settings.canSwim);
+    CHECK(!settings.canFly);
+    CHECK(!settings.ignoreBaseRotation);
+    CHECK(!settings.stayBasedInAir);
+    CHECK(Near(settings.stayBasedInAirHeight, 1000.0));
+    // canJump 거짓이면 점프를 시도할 수 없다.
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    fixture.Frames(1);
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CHECK(value.CanAttemptJump());
+        CharacterMovementSettings changed = value.Settings();
+        changed.canJump = false;
+        CHECK(value.SetSettings(changed));
+        CHECK(!value.CanAttemptJump());
+    }));
+}
+
+// 35.7절(CM13a에서 미룬 경사): 30도 경사는 걸어 오르고, 걷기 각도를 20도로 낮추면 그 경사 앞에서
+// 막힌다(IsWalkable — walkableFloorZ).
+TEST(CharacterMovement_SlopeWalkableAngle) {
+    constexpr double RampPitch = 30.0;
+    constexpr int WalkFrames = 60;
+    // 경사 윗면이 바닥(z 0)과 만나는 x다(중심 (390, 0, 17.32) 기준 — 아래 Box 인자).
+    constexpr double RampStartX = 360.0;
+    for (const bool walkable : {true, false}) {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        REQUIRE(!fixture.Floor().IsNull());
+        REQUIRE(!fixture
+                     .Box<BlockActor>(Vec3d(400.0, 0.0, 0.0), Vec3d(300.0, 300.0, 20.0),
+                                      ComponentMobility::Static, false,
+                                      Rotator<double>(RampPitch, 0.0, 0.0))
+                     .IsNull());
+        ObjectHandle character;
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+        if (!walkable) {
+            CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+                CHECK(value.SetWalkableFloorAngle(20.0));
+            }));
+        }
+
+        for (int frame = 0; frame < WalkFrames; ++frame) {
+            Push(world, character, Vec3d(1.0, 0.0, 0.0));
+            fixture.Frames(1);
+        }
+
+        const Vec3d at = LocationOf(world, character);
+        CHECK(ModeOf(world, movement) == MovementMode::Walking);
+        if (walkable) {
+            // 경사 위: 높이는 (x − 시작) × tan 30 위에 서 있다.
+            CHECK(at.x > RampStartX + 50.0);
+            const double rise = (at.x - RampStartX) * math::Tan(math::DegreesToRadians(RampPitch));
+            CHECK(at.z > StandHeight + rise - 10.0);
+        } else {
+            CHECK(at.x < RampStartX + 10.0);
+            CHECK(at.z < StandHeight + 20.0);
+        }
+    }
 }
 
 } // namespace gameplay_character_movement_tests_file

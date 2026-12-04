@@ -51,7 +51,8 @@ double AxisDeltaRotation(double rate, double deltaSeconds) noexcept {
 
 CharacterMovementComponent::CharacterMovementComponent(Allocator& allocator) noexcept
     : PawnMovementComponent(allocator), movementUpdated(allocator),
-      random_(CharacterMovementRandomSeed) {
+      random_(CharacterMovementRandomSeed), repulsionOverlaps_(allocator),
+      capsuleQueryIgnoreActors_(allocator), baseTickPrerequisites_(allocator) {
 }
 
 // --- 설정 ---
@@ -356,6 +357,8 @@ Result<void> CharacterMovementComponent::SetUpdatedComponent(ObjectHandle compon
 
     if (!(UpdatedComponent() == old)) {
         ClearAccumulatedForces();
+        // 닿음 구독을 새 대상으로 옮긴다(UE SetUpdatedComponent의 OnComponentBeginOverlap).
+        SubscribeCapsuleTouch();
     }
 
     if (UpdatedComponent().IsNull()) {
@@ -382,7 +385,16 @@ Result<void> CharacterMovementComponent::OnRegister() noexcept {
     }
 
     lastUpdateLocation_ = UpdatedLocation();
+    // 닿은 시뮬레이션 상대를 미는 구독이다(UE CapsuleTouched — 35.12절).
+    SubscribeCapsuleTouch();
     return Result<void>::Success();
+}
+
+void CharacterMovementComponent::OnUnregister() noexcept {
+    // 구독과 base Tick 간선을 뗀다.
+    UnsubscribeCapsuleTouch();
+    SetBase({});
+    PawnMovementComponent::OnUnregister();
 }
 
 // --- 이동 모드(UE CMC:1319–1450) ---
@@ -424,19 +436,28 @@ void CharacterMovementComponent::OnMovementModeChanged(MovementMode previousMode
     if (movementMode_ == MovementMode::Walking) {
         // 걷기는 바닥 평면 속도만, 걸을 수 있는 바닥과 base가 있어야 한다.
         velocity_ = math::VectorPlaneProject(velocity_, -gravityDirection_);
+        crouchMaintainsBaseLocation_ = true;
         groundMovementMode_ = movementMode_;
         FindFloor(UpdatedLocation(), currentFloor_, false);
         AdjustFloorHeight();
         SetBaseFromFloor(currentFloor_);
     } else {
         currentFloor_.Clear();
+        crouchMaintainsBaseLocation_ = false;
         if (movementMode_ == MovementMode::Falling) {
-            // 바닥 속도 물려받기는 CM13b(움직이는 바닥)다.
+            // base 속도를 물려받는다(공중에서도 base에 머물면 떠날 때 — 35.12절).
+            if (!settings_.stayBasedInAir) {
+                ApplyImpartedMovementBaseVelocity();
+            }
+
             CallCharacter(GetWorld(), CharacterOwner(),
                           [](Character& character) noexcept { character.NotifyFalling(); });
         }
 
-        movementBase_ = {};
+        if (!IsFalling() || !settings_.stayBasedInAir) {
+            SetBase({});
+        }
+
         if (movementMode_ == MovementMode::None) {
             // 속도와 대기 이벤트를 버린다(UE
             // StopMovementKeepPathing·ResetJumpState·ClearAccumulatedForces).
@@ -1018,6 +1039,12 @@ void CharacterMovementComponent::OnTick(const TickContext& context) noexcept {
     if (controlled) {
         ControlledCharacterMove(inputVector, context.deltaSeconds);
     }
+
+    // 바닥에 무게를 싣고 겹친 body를 민다(UE TickComponent 끝 — 35.12절).
+    if (settings_.enablePhysicsInteraction && HasValidData()) {
+        ApplyDownwardForce(context.deltaSeconds);
+        ApplyRepulsionForce(context.deltaSeconds);
+    }
 }
 
 void CharacterMovementComponent::ControlledCharacterMove(const Vec3d& inputVector,
@@ -1048,10 +1075,17 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
     // 걷는 중 밖에서 옮겨졌으면 다음 바닥 검사를 강제한다.
     forceNextFloorCheck_ =
         forceNextFloorCheck_ || (IsMovingOnGround() && teleportedSinceLastUpdate);
+    // 움직인 base를 먼저 따라간다(35.12절).
+    MaybeUpdateBasedMovement(deltaSeconds);
+    if (!HasValidData()) {
+        return;
+    }
+
     const Vec3d oldVelocity = velocity_;
-    const Vec3d oldLocation = startLocation;
+    const Vec3d oldLocation = UpdatedLocation();
     ApplyAccumulatedForces(deltaSeconds);
-    // 이동 전 상태 갱신(웅크림)은 CM13b다.
+    // 이동 전 상태 갱신(웅크림)이다.
+    UpdateCharacterStateBeforeMovement(deltaSeconds);
     HandlePendingLaunch();
     ClearAccumulatedForces();
     // 점프 입력은 지금 정리해 이동 중 이벤트가 다음 갱신에 점프를 걸 수 있게 한다.
@@ -1064,6 +1098,7 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
         return;
     }
 
+    UpdateCharacterStateAfterMovement(deltaSeconds);
     PhysicsRotation(deltaSeconds);
     // 경로 추종 요청 속도를 소비한다.
     hasRequestedVelocity_ = false;
@@ -1075,7 +1110,9 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
                                   oldLocation, oldVelocity);
     }
 
-    // 이벤트가 속도를 바꿨을 수 있다(UE PerformMovement 끝의 UpdateComponentVelocity).
+    // base 자세를 기억하고(UE p.BasedMovementMode 2), 이벤트가 바꿨을 수 있는 속도를 다시
+    // 올린다(UE PerformMovement 끝의 UpdateComponentVelocity).
+    SaveBaseLocation();
     UpdateComponentVelocity();
 
     lastUpdateLocation_ = UpdatedLocation();

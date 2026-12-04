@@ -100,3 +100,39 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 충돌 시험은 같은 파일에서 `GameInstanceConfig.worldSubsystems`에 `PhysicsWorldSubsystem`을 넣어 물리 장면이 있는 Game World를 만든다(시험 호스트 FoundationTests가 Gameplay·Physics를 함께 링크 — BuildTargets BD31). 시험 장면: 평지 걷기(가속·최대 속도·제동 정지), 경사(걷기 가능/불가 각도·`walkableSlope` 덮어쓰기), 계단 오르기(높이 45 이하/초과), 난간(걸어 내려감·`canWalkOffLedges` 거짓이면 멈춤·옆 걸음), 떨어짐(포물선 — 손계산·종단 속도), 점프(높이 = v²/2g, 꼭대기 이벤트·hold time·두 번 점프), 착지(경사·가장자리·perch), 벽 미끄러짐(falling 중 slope boosting 없음), 날기, 중력 방향 바꾸기(옆 중력으로 벽 위 걷기), 끼임 탈출, `positionCorrected`(34.11절에서 미룬 Floating 시험).
 
 CM13a에 들어간 시험(2026-12-04): 설정·중력 방향·모드 상태 머신·입력 제약·날기·낙하 포물선·종단 속도·공중 조작·힘·launch·None 모드·회전·Controller 없는 이동·캐릭터 위 오르기 거부, 물리 World의 걷기·제동·계단 경계(44 오름·47 막힘)·난간(떨어짐·멈춤)·점프 높이·이벤트·두 번 점프·hold·옆 중력 착지. 아직 없는 것(CM13b에서 채운다): 경사(걷기 가능·불가 각도, `walkableSlope` 덮어쓰기), perch·가장자리 착지, 떨어지며 벽 미끄러짐과 slope boosting·도랑, 제동 substep 손계산, `useControllerDesiredRotation`·옆 중력 회전, `applyGravityWhileJumping` 거짓, 끼임 탈출, 저장된 중력 방향 로드, 이동 중 갱신 대상 교체, `positionCorrected`.
+
+### 35.12 CM13b — 웅크림·움직이는 바닥·물리 상호작용
+
+설계일 2026-12-04(CM13a 커밋 562c2c74b 뒤).
+
+**이동 능력(UE `FMovementProperties` — `NavAgentProps`).** 설정에 `canCrouch`(거짓 — UE 기본, 켜야 웅크린다)·`canJump`·`canWalk`·`canSwim`(참 — UE CMC 생성자)·`canFly`(거짓)를 더한다. `CanEverCrouch`·`IsJumpAllowed`(UE `CanEverJump && MovementState.bCanJump` — 상태 사본은 CR30 전까지 같은 값)가 읽는다.
+
+**웅크림(UE `Crouch`·`UnCrouch`·`CanCrouchInCurrentState` — CMC, `ACharacter::Crouch`·`UnCrouch`·`CanCrouch`·`OnStartCrouch`·`OnEndCrouch`).**
+- Character: `Crouch()`(`CanCrouch`면 이동의 `wantsToCrouch` 참), `UnCrouch()`(거짓), `CanCrouch`(웅크리지 않음 + `canCrouch` + root가 시뮬레이션 아님). hook `OnStartCrouch(halfHeightAdjust, scaledHalfHeightAdjust)` → 이벤트 `crouchStarted`, `OnEndCrouch` → `crouchEnded`. 눈 높이(`BaseEyeHeight`·`CrouchedEyeHeight`)와 메시 상대 위치 보정은 카메라·메시(CM7) 때다.
+- "기본 capsule 크기"(UE class default object)는 Character `OnAwake` 때(편집·저장 값이 들어온 뒤)의 capsule 반지름·반 높이(unscaled)를 기억한 값이다(Rocks에는 Actor 클래스 기본 객체가 없다).
+- 이동: `PerformMovement`의 이동 전 상태 갱신이 `wantsToCrouch`·`CanCrouchInCurrentState`로 `Crouch`·`UnCrouch`, 이동 뒤 갱신이 더는 못 웅크리면 `UnCrouch`(UE `UpdateCharacterStateBefore/AfterMovement`). `Crouch`는 capsule 반 높이를 max(반지름, `crouchedHalfHeight`)로 줄이고(커지면 겹침 검사), 걷는 중(`crouchMaintainsBaseLocation`)이면 바닥 쪽으로 teleport 이동, `UnCrouch`는 서 있는 capsule이 들어갈 자리를 겹침 검사로 찾고(못 찾으면 그대로 웅크림) 크기를 되돌린다. 계산은 UE와 같다(`SweepInflation` 1e-3, 바닥 거리 보정).
+- `CanAttemptJump`는 `IsJumpAllowed && !wantsToCrouch && (땅 || 공중)`, 웅크린 걷기 최대 속도·난간 규칙(`canWalkOffLedgesWhenCrouching`)은 CM13a에 있다.
+
+**움직이는 바닥(UE `SetBase`·`MaybeUpdateBasedMovement`·`UpdateBasedMovement`·`SaveBaseLocation`·`UpdateBasedRotation`·`ApplyImpartedMovementBaseVelocity`·`GetImpartedMovementBaseVelocity`·`JumpOff`·`ACharacter::SetBase`·`BaseChange`, `MovementBaseUtility`).**
+- `SetBase(component)`: 바뀌면(자기 자신·자기 위에 선 Pawn 고리는 거부) 옛 base 때 건 Tick 간선을 떼고 새 base가 Movable이면 base 컴포넌트·그 소유 Actor·소유 Actor의 Tick하는 컴포넌트 가운데 이 컴포넌트보다 늦지 않은 단계의 것을 이 컴포넌트 앞에 둔다(`TickEdgeSource::Framework` — UE `MovementBaseUtility::AddTickDependency`, 건 목록을 기억해 그대로 뗀다). 새 base가 있으면 `SaveBaseLocation`, 없으면 바닥을 비운다. 그다음 Character `OnBaseChanged`(UE `BaseChange`): base의 소유 Actor가 `CanBeBaseForCharacter`를 거부하면(다른 캐릭터의 머리 위) `JumpOff`(무작위 방향 × 최대 속도 0.85 + 위로 `jumpOffJumpZFactor × jumpZVelocity` — 방향 난수는 컴포넌트 고정 seed).
+- `PerformMovement` 처음에 `MaybeUpdateBasedMovement`: base가 Movable(UE `UseRelativeLocation`)이면 `UpdateBasedMovement` — 지난 base 자세(`oldBaseLocation`·`oldBaseQuat`)와 지금 자세의 차로 캐릭터를 옮기고(capsule 바닥점 기준, 사용자 중력이면 회전 반경 식 — UE 그대로), base가 돌았으면 `ignoreBaseRotation`이 아닐 때 `FaceRotation`·회전 보정과 Controller control rotation 보정(`UpdateBasedRotation`). 이동은 sweep이고(base Actor와의 충돌은 무시 — UE `MOVECOMP_IgnoreBases`) 다 못 가면 hook `OnUnableToFollowBaseMove`. `stayBasedInAir`면 떨어지는 동안 base 아래 `stayBasedInAirHeight` 안에 그 base(attachment root가 같은 것)가 없을 때 속도를 물려받고 base를 푼다. 끝에 `SaveBaseLocation`.
+- UE는 시뮬레이션하는 base를 물리 뒤 Tick(`PostPhysicsTickFunction`)에서 따라간다. Rocks는 PrePhysics에서 지난 물리 결과로 따라간다(35.13절 1).
+- 떨어지기 시작하면(`OnMovementModeChanged` Falling, `stayBasedInAir` 아님) base 속도를 물려받는다: base가 Movable이면 컴포넌트 속도(없으면 소유 Actor root 속도, 그것도 0이면 body 속도) + `impartBaseAngularVelocity`면 body 각속도 × (발 위치 − base 위치), 축별 `impartBaseVelocityX/Y/Z`(UE `GetMovementBaseVelocity`·`GetMovementBaseTangentialVelocity`). 걷기 진입은 `crouchMaintainsBaseLocation` 참, 그 밖은 거짓.
+- `PhysWalking`의 되돌리기(`RevertMove`)는 옛 base가 정적이거나 움직이지 않았으면(위치 같음) base·바닥을 되살리고 아니면 base를 푼다. "반드시 떨어짐" 판정은 옛 base가 없거나 질의 충돌이 꺼진 Movable base다(UE 그대로). 떨어지다 시뮬레이션하는 base에 부딪히면 접촉 속도 기준으로 속도를 고친다(UE CVar `UseTargetVelocityOnImpact` 1).
+- `FindFloor`의 캐시 분기는 Movable base면 늘 다시 잰다(UE `IsDynamicBase`).
+
+**물리 상호작용(UE `HandleImpact`·`ApplyImpactPhysicsForces`·`ApplyDownwardForce`·`ApplyRepulsionForce`·`CapsuleTouched`).** `enablePhysicsInteraction`일 때:
+- `HandleImpact`: Character hook `OnMoveBlockedBy(hit)`(UE `AActor::MoveBlockedBy`) 뒤 `ApplyImpactPhysicsForces(hit, 가속(+떨어지면 중력), 속도)`. 시뮬레이션하는 body만 민다: 힘 = −impactNormal × 배율(`scalePushForceToVelocity`면 body 속도·가상 속도 내적이 (0, 1)일 때 곱, `pushForceScaledToMass`면 질량(≥1) 곱, `pushForceUsingZOffset`이면 작용점 높이를 body bounds 중심 + 반 높이 × `pushForcePointZOffsetFactor`). body가 멈춰 있으면(|v| ≤ 1) × `initialPushForceFactor` × 30을 힘으로(UE CVar `bApplyCharacterCollisionForceAsImpulse` 거짓), 움직이면 × `pushForceFactor`를 힘으로 `AddForceAtLocation`.
+- 착지(`SetPostLandedPhysics`)도 착지 전 가속·속도로 `ApplyImpactPhysicsForces`.
+- 매 Tick 이동 뒤 `ApplyDownwardForce`(시뮬레이션하는 바닥에 중력 × mass × `standingDownwardForceScale`을 바닥점에)와 `ApplyRepulsionForce`(겹친 시뮬레이션 body를 반지름 × 1.2 안에서 `repulsionForce × mass` 방사 힘으로 밀거나, 2.5 cm 안으로 다가오면 세운다). 겹친 body에서 캐릭터 축으로 긋는 line trace(UE `LineTraceComponent` — 자기 capsule 하나)는 Rocks에 컴포넌트 단위 trace가 없어 capsule 식으로 직접 푼다(같은 형상 — 35.13절 2).
+- 갱신 대상의 `componentOverlapBegan`을 구독해 시뮬레이션하는 상대에 닿을 때 충격량을 준다(UE `CapsuleTouched` — 방향은 (상대 − 나, 위 0.25)와 수평 속도 방향의 평균, 세기 clamp(수평 속력 × `touchForceFactor`(× 질량), min·max)). 대상이 바뀌면 구독을 옮긴다.
+
+**시험(CM13b, 2026-12-04).** `CharacterMovement_` 접두: 웅크림(`canCrouch` 기본 거짓이면 무시, 켜면 반 높이 40·중심 48 내려감·점프 불가·웅크린 최대 속도 300·이벤트 값, `UnCrouch` 복귀), 천장 아래 `UnCrouch` 거부, 공중 `UnCrouch`의 바닥 위 올림(짧은 구 sweep), 움직이는 바닥(옮긴 만큼 따라감·90도 돌면 위치와 yaw가 같이 돎), 바닥 속도 물려받기(점프), 밟기를 거절하는 base에서 `JumpOff`(속도 식 손계산), 시뮬레이션하는 상자 밀기(`enablePhysicsInteraction` 끈 대조군보다 더 밀림), 설정 기본값·`canJump` 거짓, 경사(30도 오름·걷기 각도 20도면 막힘). 35.11절의 나머지 빈틈(`walkableSlope` 덮어쓰기 — 공개 setter가 생길 때, perch·가장자리 착지, 떨어지며 벽 미끄러짐·slope boosting·도랑, 제동 substep 손계산, `useControllerDesiredRotation`·옆 중력 회전, `applyGravityWhileJumping` 거짓, 끼임 탈출, 저장된 중력 방향 로드, 이동 중 갱신 대상 교체, `positionCorrected`)과 `ApplyDownwardForce`·`ApplyRepulsionForce`·`CapsuleTouched`·`stayBasedInAir` 시험은 CM13c에서 채운다.
+
+### 35.13 CM13b UE와 다른 점
+
+1. 시뮬레이션하는 base는 PrePhysics에서 따라간다(UE는 물리 뒤 Tick). 그 base를 따라가는 위치는 한 스텝 늦을 수 있다.
+2. `ApplyRepulsionForce`의 자기 capsule line trace는 해석 계산이다(Rocks에 컴포넌트 단위 trace가 없다). 침투 깊이는 시작 겹침일 때만 있다.
+3. `bFastAttachedMove`·`bBasedMovementIgnorePhysicsBase`·`bBaseOnAttachmentRoot`·`FormerBaseVelocityDecayHalfLife`(기본 0 — 즉시)는 들이지 않는다.
+4. `NotifyBumpedPawn`(회피 RVO)은 CR31이다.
+5. base를 따라가는 이동의 base 무시(UE `MOVECOMP_IgnoreBases` — `IsBasedOnActor` 양방향)는 직접 base Actor만 이동 무시 목록에 잠시 넣어 흉내 낸다. base의 base 사슬과 캐릭터 위에 선 Actor는 보지 않는다.

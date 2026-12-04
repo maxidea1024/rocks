@@ -104,10 +104,35 @@ public:
         jumpForceTimeRemaining_ = seconds;
     }
 
-    // 웅크린 상태다(UE bIsCrouched — 웅크리기는 CM13b).
+    // 웅크린 상태다(UE bIsCrouched — 35.12절).
     bool IsCrouched() const noexcept {
         return crouched_;
     }
+
+    // 웅크리고 싶다·그만 웅크리고 싶다(UE Crouch·UnCrouch — 다음 이동에서 처리).
+    void Crouch() noexcept;
+    void UnCrouch() noexcept;
+    // 웅크릴 수 있는지다(UE CanCrouch — 웅크리지 않음 + canCrouch + root 시뮬레이션 아님).
+    bool CanCrouch() const noexcept;
+
+    // 처음 등록 때 capsule 크기(unscaled cm — UE class default 대신, 35.12절)다.
+    float StandingCapsuleRadius() const noexcept {
+        return standingCapsuleRadius_;
+    }
+
+    float StandingCapsuleHalfHeight() const noexcept {
+        return standingCapsuleHalfHeight_;
+    }
+
+    // 이동 컴포넌트가 부른다(UE SetIsCrouched·OnStartCrouch·OnEndCrouch·BaseChange·MoveBlockedBy).
+    void SetIsCrouched(bool crouched) noexcept {
+        crouched_ = crouched;
+    }
+
+    void NotifyStartCrouch(double halfHeightAdjust, double scaledHalfHeightAdjust) noexcept;
+    void NotifyEndCrouch(double halfHeightAdjust, double scaledHalfHeightAdjust) noexcept;
+    void NotifyBaseChanged() noexcept;
+    void NotifyMoveBlockedBy(const HitResult& hit) noexcept;
 
     // 속도를 주고 Falling으로 날린다(UE LaunchCharacter — 덮지 않는 성분은 지금 속도를 더한다).
     void LaunchCharacter(const Vec3d& launchVelocity, bool xyOverride, bool zOverride) noexcept;
@@ -128,6 +153,10 @@ public:
     ROCKS_PROPERTY() Event<> jumpApexReached;
     ROCKS_PROPERTY(Params = "previousMode,previousCustomMode")
     Event<MovementMode, uint8> movementModeChanged;
+    ROCKS_PROPERTY(Params = "halfHeightAdjust,scaledHalfHeightAdjust")
+    Event<double, double> crouchStarted;
+    ROCKS_PROPERTY(Params = "halfHeightAdjust,scaledHalfHeightAdjust")
+    Event<double, double> crouchEnded;
 
 protected:
     // 조종이 시작될 때 점프 상태를 비우고 기본 이동 모드로 둔다(UE ACharacter::Restart). 파생이
@@ -158,6 +187,24 @@ protected:
     virtual void OnFalling() noexcept {
     }
 
+    // UE OnStartCrouch·OnEndCrouch(반 높이 변화 — 눈 높이·메시 보정은 CM7)·MoveBlockedBy hook이다.
+    virtual void OnStartCrouch(double halfHeightAdjust, double scaledHalfHeightAdjust) noexcept {
+        (void)halfHeightAdjust;
+        (void)scaledHalfHeightAdjust;
+    }
+
+    virtual void OnEndCrouch(double halfHeightAdjust, double scaledHalfHeightAdjust) noexcept {
+        (void)halfHeightAdjust;
+        (void)scaledHalfHeightAdjust;
+    }
+
+    virtual void OnMoveBlockedBy(const HitResult& hit) noexcept {
+        (void)hit;
+    }
+
+    // 처음 등록 때 capsule 크기를 기억한다.
+    Result<void> OnAwake() noexcept override;
+
     virtual void OnWalkingOffLedge(const Vec3d& previousFloorImpactNormal,
                                    const Vec3d& previousFloorContactNormal,
                                    const Vec3d& previousLocation, double timeDelta) noexcept {
@@ -187,6 +234,8 @@ private:
     ROCKS_NATIVE() bool pressedJump_ = false;
     ROCKS_NATIVE() bool wasJumping_ = false;
     ROCKS_NATIVE() bool crouched_ = false;
+    ROCKS_NATIVE() float standingCapsuleRadius_ = DefaultCapsuleRadius;
+    ROCKS_NATIVE() float standingCapsuleHalfHeight_ = DefaultCapsuleHalfHeight;
     ROCKS_NATIVE() double jumpKeyHoldTime_ = 0.0;
     ROCKS_NATIVE() double jumpForceTimeRemaining_ = 0.0;
     ROCKS_NATIVE() int32 jumpCurrentCount_ = 0;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Audio/AudioFormat.h>
+#include <AudioAssets/SoundClipData.h>
 #include <AudioAssets/SoundPcm.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
@@ -165,11 +166,6 @@ struct TriggerBuffer {
     }
 };
 
-// 그래프가 읽는 clip이다(제어 쪽이 쥐는 스냅숏 — AudioRT는 원시 포인터만 본다, 3.57.5절).
-struct SoundGraphClip {
-    SharedPtr<const SoundPcm> pcm;
-};
-
 // 그래프 String 값이다(불변 — 프로그램 상수 표나 제어 쪽 파라미터 저장소가 쥐고 AudioRT는 주소만
 // 본다, 3.57.29절). String 칸은 이 주소다(null은 빈 String).
 struct SoundGraphString {
@@ -177,6 +173,30 @@ struct SoundGraphString {
     }
 
     String text;
+};
+
+// clip cue 하나다(원본 frame·id·label — 3.57.33절).
+struct SoundGraphClipCue {
+    uint32 frame = 0;
+    int32 id = 0;
+    const SoundGraphString* label = nullptr;
+};
+
+// clip의 불변 정보다(cue — frame 순 안정 정렬, 같은 frame은 id 순). 게임·제어 쪽이 만든다.
+struct SoundGraphClipInfo {
+    explicit SoundGraphClipInfo(Allocator& allocator) noexcept
+        : cues(allocator), labels(allocator) {
+    }
+
+    Array<SoundGraphClipCue> cues;
+    Array<SoundGraphString> labels;
+};
+
+// 그래프가 읽는 clip이다(제어 쪽이 쥐는 스냅숏 — AudioRT는 원시 포인터만 본다, 3.57.5절). info는
+// cue 등 정보다(null이면 없음).
+struct SoundGraphClip {
+    SharedPtr<const SoundPcm> pcm;
+    SharedPtr<const SoundGraphClipInfo> info;
 };
 
 // 배열 칸이다(원소 view — 3.57.29절). 상수·파라미터는 SoundGraphArray를, 배열을 만드는 노드는 자기
@@ -439,6 +459,11 @@ ROCKS_SOUNDGRAPH_API Span<const SoundNodeType* const> SoundNodeTypes() noexcept;
 
 // id로 찾는다(없으면 null).
 ROCKS_SOUNDGRAPH_API const SoundNodeType* FindSoundNodeType(StringView id) noexcept;
+
+// clip 에셋 cue(SoundClip::cues)로 clip 정보를 만든다(cue가 없으면 null — 3.57.33절). 오류: 할당
+// 실패.
+ROCKS_SOUNDGRAPH_API Result<SharedPtr<const SoundGraphClipInfo>>
+MakeSoundGraphClipInfo(Allocator& allocator, Span<const SoundCuePoint> cues) noexcept;
 
 // 원소 값(Clip·String은 주소 — clipValue·stringValue)으로 배열 값을 채운다(out.type은 미리
 // 정한다, 원소는 앞에서부터 덮는다). 오류: 배열 타입이 아니거나 원소 타입이 다르면 InvalidArgument,

@@ -37,9 +37,8 @@ constexpr double FallingHorizontalStopSquared = 1.0e-3;
 // --- 점프 ---
 
 bool CharacterMovementComponent::CanAttemptJump() const noexcept {
-    // UE CanAttemptJump: 땅·공중이다. UE의 IsJumpAllowed(내비 agent 이동 능력 — CR30)와 웅크리려
-    // 함(bWantsToCrouch — CM13b)은 그 단계에서 더한다.
-    return (IsMovingOnGround() || IsFalling());
+    // UE CanAttemptJump: 점프 능력(IsJumpAllowed — canJump), 웅크리려 하지 않음, 땅·공중이다.
+    return settings_.canJump && !wantsToCrouch_ && (IsMovingOnGround() || IsFalling());
 }
 
 bool CharacterMovementComponent::DoJump(double) noexcept {
@@ -368,8 +367,15 @@ void CharacterMovementComponent::PhysFalling(double deltaSeconds, int32 iteratio
             const Vec3d oldHitNormal = hit.normal;
             const Vec3d oldHitImpactNormal = hit.impactNormal;
             Vec3d delta = ComputeSlideVector(adjusted, 1.0 - hit.time, oldHitNormal, hit);
-            // 굴절 뒤 속도다(움직이는 base 대상 속도는 CM13b).
-            if (subTimeTickRemaining > KindaSmallNumber && !justTeleported_) {
+            // 굴절 뒤 속도다. 시뮬레이션하는 상대면 그 접점 속도에 맞춘다(UE CVar
+            // p.UseTargetVelocityOnImpact 1).
+            if (!velocity_.IsNearlyZero(KindaSmallNumber) && IsSimulatedBase(hit.component)) {
+                const Vec3d contactVelocity =
+                    MovementBaseVelocity(hit.component) +
+                    MovementBaseTangentialVelocity(hit.component, hit.impactPoint);
+                velocity_ = velocity_ -
+                            hit.impactNormal * Dot(velocity_ - contactVelocity, hit.impactNormal);
+            } else if (subTimeTickRemaining > KindaSmallNumber && !justTeleported_) {
                 velocity_ = delta * (1.0 / subTimeTickRemaining);
             }
 
@@ -493,12 +499,15 @@ void CharacterMovementComponent::ProcessLanded(const HitResult& hit, double rema
     StartNewPhysics(remainingTime, iterations);
 }
 
-void CharacterMovementComponent::SetPostLandedPhysics(const HitResult&) noexcept {
-    // UE SetPostLandedPhysics(물 판정은 CM13c, 착지 물리 밀기는 CM13b).
+void CharacterMovementComponent::SetPostLandedPhysics(const HitResult& hit) noexcept {
+    // UE SetPostLandedPhysics(물 판정은 CM13c): 땅 모드로 바꾸고 착지한 body를 민다.
     if (CharacterOwner().IsNull()) {
         return;
     }
 
+    const Vec3d preImpactAccel =
+        acceleration_ + (IsFalling() ? -gravityDirection_ * GravityZ() : Vec3d());
+    const Vec3d preImpactVelocity = velocity_;
     const MovementMode land = settings_.defaultLandMovementMode;
     if (land == MovementMode::Walking || land == MovementMode::NavWalking ||
         land == MovementMode::Falling) {
@@ -506,6 +515,8 @@ void CharacterMovementComponent::SetPostLandedPhysics(const HitResult&) noexcept
     } else {
         SetDefaultMovementMode();
     }
+
+    ApplyImpactPhysicsForces(hit, preImpactAccel, preImpactVelocity);
 }
 
 // --- 날기 ---

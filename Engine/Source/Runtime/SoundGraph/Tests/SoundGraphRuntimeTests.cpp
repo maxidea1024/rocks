@@ -63,7 +63,7 @@ SharedPtr<const SoundGraphProgram> PlayerGraph(Allocator& allocator, SharedPtr<c
               builder.SetDefault(player, 4, SoundValue::Float(pitch)).IsOk() &&
               builder.SetDefault(player, 5, SoundValue::Bool(loop)).IsOk() &&
               builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
-              builder.ConnectOutput(0, player, 4).IsOk() &&
+              builder.ConnectOutput(0, player, 10).IsOk() &&
               builder.ConnectFinished(player, 1).IsOk();
     SoundGraphBuildError error;
     auto built = builder.Build(allocator, error);
@@ -255,7 +255,7 @@ TEST(SoundGraph_Parameters) {
         builder.AddInput("Volume", SoundPinType::Float, SoundValue::Float(1.0f)).Value();
     REQUIRE(builder.ConnectInput(fire, player, 0));
     REQUIRE(builder.SetDefault(player, 2, clipValue));
-    REQUIRE(builder.Connect(player, 4, gain, 0));
+    REQUIRE(builder.Connect(player, 10, gain, 0));
     REQUIRE(builder.ConnectInput(volume, gain, 1));
     REQUIRE(builder.SetOutputFormat(audio::ChannelLayout::Mono));
     REQUIRE(builder.ConnectOutput(0, gain, 0));
@@ -446,7 +446,7 @@ TEST(SoundGraph_UnsetClipIsSilent) {
     REQUIRE(builder.ConnectInput(SoundGraphOnPlayInput, player, 0));
     REQUIRE(builder.SetDefault(player, 2, SoundValue::Of(SoundPinType::Clip)));
     REQUIRE(builder.SetOutputFormat(audio::ChannelLayout::Mono));
-    REQUIRE(builder.ConnectOutput(0, player, 4));
+    REQUIRE(builder.ConnectOutput(0, player, 10));
     SoundGraphBuildError error;
     auto built = builder.Build(allocator, error);
     REQUIRE(built);

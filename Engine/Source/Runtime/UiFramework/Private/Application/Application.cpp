@@ -100,6 +100,7 @@ Application::~Application() noexcept {
         host_->SetCursorService({});
         host_->SetScreenColorService({});
         host_->SetLinkService({});
+        host_->SetWindowAttentionService({});
     }
 }
 
@@ -378,6 +379,17 @@ Result<void> Application::SetLinkService(SharedPtr<LinkService> service) noexcep
     }
 
     host->SetLinkService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void>
+Application::SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetWindowAttentionService(Move(service));
     return Result<void>::Success();
 }
 

@@ -1,4 +1,8 @@
+#include <Core/Math/MathUtility.h>
+#include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 
@@ -148,6 +152,85 @@ void WindowTitleBar::SetActive(bool active) noexcept {
 
 bool WindowTitleBar::IsActive() const noexcept {
     return active_;
+}
+
+float WindowTitleBar::FlashCurve(float t) noexcept {
+    if (!(t >= 0.0f && t < 1.0f)) {
+        return 0.0f;
+    }
+
+    const float rate = math::TwoPi<float> * WindowFlashDuration * WindowFlashFrequency;
+    const float wave = 0.5f * (math::Sin(t * rate) + 1.0f);
+    return wave * (1.0f - t);
+}
+
+Result<void> WindowTitleBar::Flash() noexcept {
+    Application* app = Application::Find(*this);
+    const SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!app || !self) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    flashElapsed_ = 0;
+    if (!flashTimer_) {
+        auto timer =
+            app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda(
+                                           [this](double delta) noexcept { StepFlash(delta); }));
+        if (!timer) {
+            return Result<void>::Failure(timer.Error());
+        }
+
+        flashTimer_ = timer.Value();
+    }
+
+    StepFlash(0);
+    return Result<void>::Success();
+}
+
+bool WindowTitleBar::IsFlashing() const noexcept {
+    return static_cast<bool>(flashTimer_);
+}
+
+float WindowTitleBar::FlashValue() const noexcept {
+    return flash_;
+}
+
+void WindowTitleBar::StepFlash(double delta) noexcept {
+    flashElapsed_ += delta > 0 ? delta : 0;
+    const double t = flashElapsed_ / WindowFlashDuration;
+    flash_ = t >= 1.0 ? 0.0f : FlashCurve(static_cast<float>(t));
+    ApplyFlashTint();
+    InvalidatePaint();
+    if (t >= 1.0) {
+        // 콜백 안에서 자기 타이머를 놓는다 — Application은 약한 참조로 들고 있다.
+        flashTimer_.Reset();
+    }
+}
+
+void WindowTitleBar::ApplyFlashTint() noexcept {
+    // UE GetWindowTitleContentColor — 흰색 → 검정(곱하는 색)을 값만큼 섞는다.
+    const float keep = 1.0f - flash_;
+    const LinearColor tint{keep, keep, keep, 1.0f};
+    for (const SharedPtr<WindowControlButton>& button : buttons_) {
+        if (button) {
+            button->SetIconTint(tint);
+        }
+    }
+
+    if (icon_) {
+        icon_->SetIconTint(tint);
+    }
+}
+
+Result<void> WindowTitleBar::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 반짝임 흰색은 내용 밑에 덮는다(UE SOverlay 첫 칸 FlashTitleBrush — SWindowTitleBar.cpp
+    // 31–37행).
+    if (flash_ <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    return list.TryAddBox(
+        {GetGeometry(), LinearColor{1, 1, 1, flash_ * WindowFlashAreaOpacity}, layer});
 }
 
 float WindowTitleBar::DesiredHeight(const WindowStyle& style, float titleHeight) noexcept {

@@ -179,7 +179,8 @@ struct AssetFields final : Object {
 ROCKS_ENUM(ToolPrefix = "TEXTUREGROUP_")
 enum class TextureGroup : uint8 {
     World = 0,
-    EightBitData ROCKS_ENUMERATOR(Name = "8BitData", DisplayName = "8비트 데이터") = 7,
+    EightBitData ROCKS_ENUMERATOR(Name = "8BitData", DisplayName = "8비트 데이터",
+                                  Help = "Eight-bit data textures") = 7,
     Reserved13 ROCKS_ENUMERATOR(Hidden) = 13,
 };
 

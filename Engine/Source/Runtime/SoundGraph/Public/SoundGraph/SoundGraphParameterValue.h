@@ -27,8 +27,8 @@ public:
     SoundGraphParameterValue(const SoundGraphParameterValue&) = delete;
     SoundGraphParameterValue& operator=(const SoundGraphParameterValue&) = delete;
 
-    // Clip 값이다(null pcm은 clip 없음).
-    static Made MakeClip(Allocator& allocator, SharedPtr<const SoundPcm> pcm) noexcept;
+    // Clip 값이다(null pcm은 clip 없음 — info는 cue 정보).
+    static Made MakeClip(Allocator& allocator, SoundGraphClip clip) noexcept;
 
     // String 값이다.
     static Made MakeString(Allocator& allocator, StringView text) noexcept;
@@ -42,8 +42,7 @@ public:
     static Made MakeStringArray(Allocator& allocator, Span<const StringView> texts) noexcept;
 
     // Clip 배열이다(null pcm 원소는 clip 없음). 오류는 MakeScalarArray와 같다.
-    static Made MakeClipArray(Allocator& allocator,
-                              Span<const SharedPtr<const SoundPcm>> pcms) noexcept;
+    static Made MakeClipArray(Allocator& allocator, Span<const SoundGraphClip> clips) noexcept;
 
     // 인스턴스 값 칸에 넣을 값이다(이 객체 안의 주소).
     const SoundValue& Value() const noexcept {

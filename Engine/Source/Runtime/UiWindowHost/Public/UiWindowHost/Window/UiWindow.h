@@ -12,6 +12,7 @@
 #include <UiFramework/Application/InputAdapter.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiWindowHost/Services/DesktopScreenColor.h>
+#include <UiWindowHost/Services/NativeWindowAttention.h>
 #include <UiWindowHost/Services/SystemLinkService.h>
 #include <UiWindowHost/Services/WindowCursor.h>
 #include <UiWindowHost/Services/WindowTextInput.h>
@@ -115,6 +116,7 @@ private:
     SharedPtr<WindowCursor> cursor_;
     SharedPtr<DesktopScreenColor> screenColor_;
     SharedPtr<SystemLinkService> links_;
+    SharedPtr<NativeWindowAttention> attention_;
     // --frame-stats 단계별 시간이다(제출은 모든 창을 한 번에 하므로 UiWindowSet이 센다).
     FrameStats stats_;
     // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).
