@@ -183,6 +183,8 @@ struct SourceNode {
     // 파라미터 맞춤(7): 그룹 첫 노드, 그룹·정렬 칸을 가져올 노드, 맞춘 parameterId다.
     usize parameterLeader = NoIndex;
     usize groupSource = NoIndex;
+    // 그룹 첫 값이 함수 쪽 파라미터면 그 functionParameters 번호다(UX4b1b3b2 2 — 아니면 NoIndex).
+    usize functionValue = NoIndex;
     Guid parameterId;
 };
 
@@ -1328,6 +1330,10 @@ struct ExchangeMaterialGraphBuilder {
             }
         }
 
+        if (auto matched = MatchFunctionValues(); !matched) {
+            return matched;
+        }
+
         // 그룹 첫 노드마다 parameterId를 정한다(0이거나 앞 그룹과 같으면 고정 유도).
         for (usize index = 0; index < nodes.Size(); ++index) {
             SourceNode& node = nodes[index];
@@ -1365,6 +1371,240 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         return Result<void>::Success();
+    }
+
+    // 파라미터 종류의 MaterialParameterType이다(값 맞춤을 하지 않는 종류면 거짓).
+    static bool FunctionType(exchange_material_graph::ParameterKind kind,
+                             material::MaterialParameterType& out) noexcept {
+        using exchange_material_graph::ParameterKind;
+        switch (kind) {
+        case ParameterKind::Scalar:
+            out = material::MaterialParameterType::Scalar;
+            return true;
+        case ParameterKind::Vector:
+            out = material::MaterialParameterType::Vector;
+            return true;
+        case ParameterKind::DoubleVector:
+            out = material::MaterialParameterType::DoubleVector;
+            return true;
+        case ParameterKind::Texture:
+            out = material::MaterialParameterType::Texture;
+            return true;
+        case ParameterKind::StaticSwitch:
+            out = material::MaterialParameterType::StaticSwitch;
+            return true;
+        case ParameterKind::StaticComponentMask:
+            out = material::MaterialParameterType::StaticComponentMask;
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    // 함수 쪽 값 두 개가 같은가(수 칸은 float로 — UE·Rocks 기본값은 float다, DoubleVector만
+    // double).
+    static bool SameFunctionValue(const ExchangeFunctionParameter& left,
+                                  const ExchangeFunctionParameter& right) noexcept {
+        if (left.type == material::MaterialParameterType::Texture) {
+            return left.asset == right.asset;
+        }
+
+        for (usize at = 0; at < exchange_material_graph::FunctionValueComponents; ++at) {
+            const bool same = left.type == material::MaterialParameterType::DoubleVector
+                                  ? left.defaults[at] == right.defaults[at]
+                                  : static_cast<float>(left.defaults[at]) ==
+                                        static_cast<float>(right.defaults[at]);
+            if (!same) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 머티리얼 노드(UE 덤프)의 기본값을 함수 쪽 값 모양으로 읽는다. 읽지 못하면 거짓이다.
+    bool ReadNodeValue(const exchange_material_graph::SourceNode& node,
+                       material::MaterialParameterType type,
+                       ExchangeFunctionParameter& out) const noexcept {
+        using namespace exchange_material_graph;
+        out.type = type;
+        const JsonValue value =
+            exchange_detail::Member(node.properties, node.parameter->defaultKeys[0]);
+        const auto component = [&](JsonValue object, StringView key, usize at) noexcept {
+            const JsonValue item = exchange_detail::Member(object, key);
+            auto number = item.TryGetDouble();
+            out.defaults[at] = number ? number.Value() : 0.0;
+            return static_cast<bool>(number);
+        };
+
+        switch (type) {
+        case material::MaterialParameterType::Scalar:
+            return value.IsNumber() &&
+                   component(node.properties, node.parameter->defaultKeys[0], 0);
+        case material::MaterialParameterType::Vector:
+            return component(value, "R", 0) && component(value, "G", 1) &&
+                   component(value, "B", 2) && component(value, "A", 3);
+        case material::MaterialParameterType::DoubleVector:
+            return component(value, "X", 0) && component(value, "Y", 1) &&
+                   component(value, "Z", 2) && component(value, "W", 3);
+        case material::MaterialParameterType::StaticSwitch:
+            out.defaults[0] = value.IsBool() && value.GetBool() ? 1.0 : 0.0;
+            return value.IsBool();
+        case material::MaterialParameterType::StaticComponentMask:
+            for (usize at = 0; at < FunctionValueComponents; ++at) {
+                const JsonValue bit =
+                    exchange_detail::Member(node.properties, node.parameter->defaultKeys[at]);
+                if (!bit.IsBool()) {
+                    return false;
+                }
+
+                out.defaults[at] = bit.GetBool() ? 1.0 : 0.0;
+            }
+
+            return true;
+        case material::MaterialParameterType::Texture: {
+            const JsonValue path = exchange_detail::Member(value, ObjectPathKey);
+            const AssetId* id = path.IsString() && input.references != nullptr
+                                    ? input.references->Find(path.GetString())
+                                    : nullptr;
+            out.asset = id != nullptr ? *id : AssetId{};
+            return true;
+        }
+
+        default:
+            return false;
+        }
+    }
+
+    // 함수 쪽 값 맞춤(UX4b1b3b2 2): 그룹 첫 노드보다 앞선 호출의 함수 공유 파라미터가 있으면 그
+    // 값이 UE 첫 값이다. 첫 값과 다른 함수 쪽 기본값은 ParameterDefaultConflict(detail = 호출 노드
+    // 번호)다.
+    Result<void> MatchFunctionValues() noexcept {
+        using namespace exchange_material_graph;
+        const Span<const ExchangeFunctionParameter> functions = input.functionParameters;
+        for (usize index = 0; index < nodes.Size() && !functions.IsEmpty(); ++index) {
+            SourceNode& node = nodes[index];
+            material::MaterialParameterType type = material::MaterialParameterType::Scalar;
+            if (node.parameter == nullptr || !node.translatable ||
+                node.parameterLeader != NoIndex || !FunctionType(node.parameter->kind, type)) {
+                continue;
+            }
+
+            const StringView name =
+                exchange_detail::Member(node.properties, ParameterNameKey).GetString();
+            for (usize at = 0; at < functions.Size(); ++at) {
+                const ExchangeFunctionParameter& candidate = functions[at];
+                if (candidate.type == type && candidate.callNode < index &&
+                    SameIgnoreCase(candidate.name.View(), name)) {
+                    node.functionValue = at;
+                    break;
+                }
+            }
+
+            ExchangeFunctionParameter first(allocator);
+            if (node.functionValue != NoIndex) {
+                first.type = type;
+                first.asset = functions[node.functionValue].asset;
+                for (usize at = 0; at < FunctionValueComponents; ++at) {
+                    first.defaults[at] = functions[node.functionValue].defaults[at];
+                }
+            } else if (!ReadNodeValue(node, type, first)) {
+                continue;
+            }
+
+            for (const ExchangeFunctionParameter& candidate : functions) {
+                if (candidate.type != type || !SameIgnoreCase(candidate.name.View(), name) ||
+                    SameFunctionValue(candidate, first)) {
+                    continue;
+                }
+
+                if (auto warned = Warn(AssetDiagnosticCode::ParameterDefaultConflict,
+                                       candidate.callNode, name);
+                    !warned) {
+                    return warned;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 그룹 첫 값이 함수 쪽이면 기본값 칸 key의 UE 덤프 모양 JSON을 text에 쓴다(UX4b1b3b2 2).
+    Result<bool> FunctionValueJson(const exchange_material_graph::SourceNode& head, StringView key,
+                                   StringBuilderBase& text) const noexcept {
+        using namespace exchange_material_graph;
+        if (head.functionValue == NoIndex) {
+            return Result<bool>::Success(false);
+        }
+
+        const ExchangeFunctionParameter& value = input.functionParameters[head.functionValue];
+        JsonWriter writer(text);
+        bool written = true;
+        switch (value.type) {
+        case material::MaterialParameterType::Scalar:
+            written = static_cast<bool>(writer.Double(value.defaults[0]));
+            break;
+        case material::MaterialParameterType::Vector:
+        case material::MaterialParameterType::DoubleVector: {
+            const bool color = value.type == material::MaterialParameterType::Vector;
+            const StringView keys[] = {color ? "R" : "X", color ? "G" : "Y", color ? "B" : "Z",
+                                       color ? "A" : "W"};
+            written = static_cast<bool>(writer.BeginObject());
+            for (usize at = 0; written && at < FunctionValueComponents; ++at) {
+                written = writer.Key(keys[at]) && writer.Double(value.defaults[at]);
+            }
+
+            written = written && writer.EndObject();
+            break;
+        }
+
+        case material::MaterialParameterType::StaticSwitch:
+            written = static_cast<bool>(writer.Bool(value.defaults[0] != 0.0));
+            break;
+        case material::MaterialParameterType::StaticComponentMask: {
+            usize at = 0;
+            while (at < MaxDefaultKeys && head.parameter->defaultKeys[at] != key) {
+                ++at;
+            }
+
+            written =
+                static_cast<bool>(writer.Bool(at < MaxDefaultKeys && value.defaults[at] != 0.0));
+            break;
+        }
+
+        case material::MaterialParameterType::Texture: {
+            StringView path;
+            if (input.references != nullptr) {
+                for (const auto item : *input.references) {
+                    if (item.value == value.asset) {
+                        path = item.key.View();
+                    }
+                }
+            }
+
+            if (path.IsEmpty()) {
+                written = static_cast<bool>(writer.Null());
+            } else {
+                written = writer.BeginObject() && writer.Key(ObjectPathKey) &&
+                          writer.String(path) && writer.EndObject();
+            }
+
+            break;
+        }
+
+        default:
+            return Result<bool>::Success(false);
+        }
+
+        if (!written) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto finished = writer.Finish(); !finished) {
+            return Result<bool>::Failure(finished.Error());
+        }
+
+        return Result<bool>::Success(true);
     }
 
     static bool SameJson(JsonValue left, JsonValue right) noexcept {
@@ -1512,6 +1752,28 @@ struct ExchangeMaterialGraphBuilder {
             if (leader != nullptr && node.parameter != nullptr &&
                 IsDefaultKey(*node.parameter, key)) {
                 source = exchange_detail::Member(leader->properties, key);
+            }
+
+            // 그룹 첫 값이 함수 쪽이면 그 값이다(UX4b1b3b2 2).
+            JsonDocument functionDocument(allocator);
+            StringBuilder<> functionText(allocator);
+            if (node.parameter != nullptr && IsDefaultKey(*node.parameter, key)) {
+                const SourceNode& head = leader != nullptr ? *leader : node;
+                auto wrote = FunctionValueJson(head, key, functionText);
+                if (!wrote) {
+                    return Result<void>::Failure(wrote.Error());
+                }
+
+                if (wrote.Value()) {
+                    const JsonError parsed = functionDocument.Parse(functionText.View());
+                    if (!parsed.Succeeded()) {
+                        return Result<void>::Failure(parsed.code == JsonErrorCode::OutOfMemory
+                                                         ? ErrorCode::OutOfMemory
+                                                         : ErrorCode::InvalidArgument);
+                    }
+
+                    source = functionDocument.Root();
+                }
             }
 
             if (group != nullptr && node.parameter != nullptr &&

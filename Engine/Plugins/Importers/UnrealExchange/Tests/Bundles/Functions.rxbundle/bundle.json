@@ -56,6 +56,11 @@
       "objectPath": "/Game/RxFunctions/M_FunctionUser.M_FunctionUser",
       "class": "Material",
       "file": "assets/Game/RxFunctions/M_FunctionUser.json"
+    },
+    {
+      "objectPath": "/Game/RxFunctions/M_TranslateError.M_TranslateError",
+      "class": "Material",
+      "file": "assets/Game/RxFunctions/M_TranslateError.json"
     }
   ],
   "redirects": []

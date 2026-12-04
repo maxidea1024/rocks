@@ -24,8 +24,13 @@ Result<void> LocalLightComponent::SetIntensityUnits(LightUnits units) noexcept {
         return changed;
     }
 
+    // clamp는 단위 대입 뒤다. 렌더 장면 판정(다시 만들기·값 읽기)은 프레임 끝이라 최종 세기를 본다.
     ClampIntensityForUnits();
     return Result<void>::Success();
+}
+
+bool LocalLightComponent::ShouldAddToRenderScene() const noexcept {
+    return LightComponent::ShouldAddToRenderScene() && attenuationRadius_ > 0.0f;
 }
 
 void LocalLightComponent::ClampIntensityForUnits() noexcept {
