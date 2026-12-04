@@ -4,6 +4,8 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
 
 // 독 배치 시험이다(Docs/Design/RocksStrata 5장 — FrameTests에서 옮김): 탭 옮기기·복원과
 // 배치 JSON 검사.
@@ -59,6 +61,63 @@ TEST(ToolElements_DockTabCloseButtonFollowsSelectionAndPointer) {
     CHECK(!manager.Value()->IsOpen("First"));
     CHECK(manager.Value()->IsOpen("Second"));
     app.SetRoot({});
+}
+
+namespace {
+
+// 코드 포인트마다 폭 7인 클러스터 하나를 내는 시험 셰이퍼다(닫기 툴팁 글자).
+class DockTipShaper final : public TextShaper {
+public:
+    explicit DockTipShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        if (auto got = text.TryGetPersistentForm(view); !got) {
+            return got;
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize i = 0; i < view.source.ByteCount(); ++i) {
+            if (auto added = clusters.TryPushBack({.byteEnd = i + 1, .advance = 7}); !added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(view.source, clusters.View(), {}, size + 4, false);
+    }
+
+private:
+    Allocator& allocator_;
+};
+
+} // namespace
+
+// 셰이퍼를 준 도킹 영역의 닫기 단추는 툴팁 "Close Tab"을 단다(UE SDockTab 743–757행 — 6.1절).
+// 셰이퍼가 없으면 툴팁이 없다.
+TEST(ToolElements_DockTabCloseButtonShowsToolTipWithShaper) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<DockTipShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    constexpr bool ShaperCases[] = {false, true};
+    for (const bool withShaper : ShaperCases) {
+        auto manager = SharedPtr<DockManager>::TryMake(allocator, allocator);
+        auto title = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto body = SharedPtr<Frame>::TryMake(allocator, allocator);
+        REQUIRE(manager && title && body);
+        if (withShaper) {
+            manager.Value()->SetTextShaper(shaper.Value());
+        }
+
+        REQUIRE(manager.Value()->RegisterTab({"Tab", title.Value(), body.Value()}));
+        REQUIRE(manager.Value()->OpenTab("Tab"));
+        Element* close = title.Value()->Parent()->Parent()->ChildAt(1);
+        REQUIRE(close);
+        CHECK(close->HasToolTip() == withShaper);
+        if (withShaper) {
+            CHECK(close->MakeToolTip());
+        }
+    }
 }
 
 TEST(ToolElements_FixedDockTabsSelectWithoutDraggingOrTransferring) {

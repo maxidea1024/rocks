@@ -10,6 +10,7 @@
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
+#include <MaterialSchema/MaterialSurfaceLayout.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <RenderData/MaterialEnums.h>
 
@@ -26,7 +27,7 @@
 namespace rocks::material {
 
 // 정규 바이트 형식 버전이다(배치가 바뀌면 올린다 — 셰이더 집합 id가 바뀐다).
-inline constexpr uint32 MaterialShaderTraitsVersion = 1;
+inline constexpr uint32 MaterialShaderTraitsVersion = 2;
 
 struct MaterialShaderTraits {
     explicit MaterialShaderTraits(Allocator& allocator) noexcept : customOutputs(allocator) {
@@ -54,6 +55,8 @@ struct MaterialShaderTraits {
     // 엔진 기본 머티리얼이다(늘 컴파일 대상 — UE bUsedAsSpecialEngineMaterial).
     bool engineDefaultMaterial = false;
     MaterialQualityLevel quality = MaterialQualityLevel::None;
+    // 표면 저장 배치다(6.11절 LS-G3 — 버전 2).
+    MaterialSurfaceLayout surface{};
 };
 
 // traits의 정규 바이트를 out 끝에 덧붙인다(8.3절 배치 — little-endian). 오류: 이름이 u32 길이를

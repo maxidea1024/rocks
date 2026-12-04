@@ -254,6 +254,47 @@ TEST(UiFramework_ToolTipKeyboardClosesOnKeysButNotModifiers) {
     CHECK(!bench.app.ShowFocusToolTip(0));
 }
 
+namespace {
+
+// 초점을 잃으면 victim의 입력 놓기를 요청하는 단추다(RF1 재진입 — 6.1절).
+class ToolTipReleasingButton final : public Button {
+    ROCKS_UI_ELEMENT(ToolTipReleasingButton, Button)
+
+public:
+    using Button::Button;
+
+    void OnFocusLost(uint32 user) noexcept override {
+        Button::OnFocusLost(user);
+        if (app && victim) {
+            app->ReleaseInputForSubtree(*victim);
+        }
+    }
+
+    Application* app = nullptr;
+    Element* victim = nullptr;
+};
+
+} // namespace
+
+// 앞 초점의 놓기 콜백이 새 초점을 미뤄 놓으면(RF1) 키보드 툴팁을 예약하지 않는다 — 초점 없는
+// 요소에 툴팁이 열리지 않는다.
+TEST(UiFramework_ToolTipKeyboardNotScheduledWhenDeferredReleaseDropsFocus) {
+    TipBench bench;
+    REQUIRE(bench.Build({0, 0, 20, 10}));
+    auto releaser = SharedPtr<ToolTipReleasingButton>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(releaser);
+    REQUIRE(
+        bench.root->TryAddSlot(releaser.Value(), {.offset = {40, 0, 20, 10}, .alignment = {0, 0}}));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.app.SetFocus(0, releaser.Value(), FocusCause::Navigation));
+    releaser.Value()->app = &bench.app;
+    releaser.Value()->victim = bench.owner.Get();
+    REQUIRE(bench.app.SetFocus(0, bench.owner, FocusCause::Navigation));
+    CHECK(!bench.app.GetFocus(0));
+    REQUIRE(bench.Elapse());
+    CHECK(!bench.app.IsToolTipOpen(0));
+}
+
 TEST(UiFramework_ToolTipKeyboardNotOpenedForDirectFocus) {
     TipBench bench;
     REQUIRE(bench.Build({0, 0, 20, 10}));

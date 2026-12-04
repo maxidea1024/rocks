@@ -1,6 +1,7 @@
 #pragma once
 
 #include <UiCore/Element.h>
+#include <UiCore/Styles/NoticeBoxStyle.h>
 #include <UiFramework/Controls/NoticeKind.h>
 
 namespace rocks::ui {
@@ -9,17 +10,11 @@ class Frame;
 class TextLabel;
 class TextShaper;
 
-// 알림 상자 값이다(UE SWarningOrErrorBox — SWarningOrErrorBox.cpp: 여백 16, 아이콘 24, 아이콘 뒤
-// 16, 글자 Colors.White 자동 줄바꿈, 테두리 RoundedWarning·RoundedError = 투명 바탕 둥근 4 외곽선 1
-// (StarshipStyle.cpp 527–528행)).
-inline constexpr float NoticeBoxPadding = 16;
-inline constexpr float NoticeBoxIconGap = 16;
-inline constexpr float NoticeBoxCornerRadius = 4;
-inline constexpr float NoticeBoxOutline = 1;
-
 // 알림 상자다(Docs/Design/UiToolkit 31.3절 — UE SWarningOrErrorBox): 종류 색 외곽선 둥근 상자 안에
 // 아이콘(Warning·Error·Info, 24 — 종류 색) · 메시지(흰 글자, 자동 줄바꿈 기본) · 오른쪽 내용 칸
-// 하나(선택 — 버튼 등, 세로 가운데). Info는 Rocks 추가(Primary 색)다.
+// 하나(선택 — 버튼 등, 세로 가운데). Info는 Rocks 추가(Primary 색)다. 여백·간격·테두리·종류 색은
+// NoticeBoxStyle(31.10절)이다 — SetStyle로 주지 않으면 활성 앱 스타일 "NoticeBox"(없으면
+// DefaultNoticeBoxStyle)다.
 //
 // 사용 예:
 //   auto notice = SharedPtr<NoticeBox>::TryMake(allocator, allocator, shaper);
@@ -54,9 +49,18 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     AccessibleRole GetAccessibleRole() const noexcept override;
     StringView DefaultAccessibleText() const noexcept override;
+    // 명시 스타일이다(앱 스타일보다 앞선다). 길이가 음수·비유한이면 InvalidArgument다.
+    Result<void> SetStyle(const NoticeBoxStyle& style) noexcept;
+    const NoticeBoxStyle& GetStyle() const noexcept;
+
+protected:
+    void ApplyStyles(const UiHostServices& host) noexcept override;
 
 private:
     Result<void> ApplyKind() noexcept;
+    // 스타일을 바꾼다(명시 표시는 건드리지 않는다).
+    Result<void> ApplyNoticeStyle(const NoticeBoxStyle& style) noexcept;
+    ThemeSlot KindSlot() const noexcept;
     float ContentWidth() const noexcept;
 
     Allocator& allocator_;
@@ -66,6 +70,9 @@ private:
     SharedPtr<Element> content_;
     NoticeKind kind_ = NoticeKind::Warning;
     float fontSize_ = 0;
+    // 멤버 기본값이 기본 스타일이다(DefaultNoticeBoxStyle과 같다).
+    NoticeBoxStyle style_{};
+    bool styleExplicit_ = false;
 };
 
 } // namespace rocks::ui

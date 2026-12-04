@@ -42,7 +42,13 @@ bool SameConsultedTarget(const material::MaterialTranslationTarget& left,
            (!read(MaterialTargetField::ProxyBake) || left.proxyBake == right.proxyBake) &&
            (!read(MaterialTargetField::LightBake) || left.lightBake == right.lightBake) &&
            (!read(MaterialTargetField::SimulateMobileForLowQuality) ||
-            left.simulateMobileForLowQuality == right.simulateMobileForLowQuality);
+            left.simulateMobileForLowQuality == right.simulateMobileForLowQuality) &&
+           (!read(MaterialTargetField::SurfaceStorage) ||
+            left.surfaceStorage == right.surfaceStorage) &&
+           (!read(MaterialTargetField::SurfaceBytesPerPixel) ||
+            left.surfaceBytesPerPixel == right.surfaceBytesPerPixel) &&
+           (!read(MaterialTargetField::SurfaceClosuresPerPixel) ||
+            left.surfaceClosuresPerPixel == right.surfaceClosuresPerPixel);
 }
 
 } // namespace rocks

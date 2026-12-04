@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <MaterialCompiler/MaterialBindlessMode.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
+#include <MaterialSchema/MaterialSurfaceEnums.h>
 
 // 번역 대상이다(Docs/Design/MaterialSystem 6.9절 MS2b3, 19.3.4절). 번역 때 고르는 스위치(품질·형식
 // 사실·샘플러 예산·bindless·프로필 기능·컴파일러 종류)가 읽는 값이다. 기본값은 UE 기본(품질 없음,
@@ -17,6 +18,10 @@ namespace rocks::material {
 
 // UE 형식 샘플러 상한 기본값이다(DataDrivenShaderPlatformInfo.cpp:163).
 inline constexpr uint32 DefaultMaterialMaxSamplers = 16;
+// 표면 Adaptive 예산 기본값이다(UE r.Substrate.BytesPerPixel 80·r.Substrate.ProjectClosuresPerPixel
+// 4 — RenderUtils.cpp:2093–2106, 6.11절 LS-G3).
+inline constexpr uint32 DefaultSurfaceBytesPerPixel = 80;
+inline constexpr uint32 DefaultSurfaceClosuresPerPixel = 4;
 
 struct MaterialTranslationTarget {
     MaterialQualityLevel quality = MaterialQualityLevel::None;
@@ -37,6 +42,11 @@ struct MaterialTranslationTarget {
     bool lightBake = false;
     // Low 품질을 모바일 입력으로 흉내 낸다(UE r.Material.SimulateMobileForLowQuality).
     bool simulateMobileForLowQuality = false;
+    // 표면 저장 예산이다(6.11절 LS-G3 — 플랫폼·품질별 값은 부르는 쪽이 UE GetClosurePerPixel대로
+    // 고른다). Blendable이면 byte·closure 칸은 쓰지 않는다(closure 1·byte 20).
+    MaterialSurfaceStorage surfaceStorage = MaterialSurfaceStorage::Blendable;
+    uint32 surfaceBytesPerPixel = DefaultSurfaceBytesPerPixel;
+    uint32 surfaceClosuresPerPixel = DefaultSurfaceClosuresPerPixel;
 };
 
 } // namespace rocks::material

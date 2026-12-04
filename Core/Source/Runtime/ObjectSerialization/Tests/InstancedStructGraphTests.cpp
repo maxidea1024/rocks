@@ -1,3 +1,4 @@
+#include "ReferencesOnlyTestSupport.h"
 #include "InstancedStructTestSupport.h"
 #include <Core/Text/NamePool.h>
 
@@ -132,6 +133,11 @@ TEST(InstancedStructGraph_RoundTripEmptyAndValues) {
             Fill(source, holder.Handle());
             auto saved = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
             REQUIRE(saved);
+            // 참조만 저장(LP3f)은 InstancedStruct 필드를 늘 방문한다(담긴 struct는 실행 중
+            // 정해진다).
+            usize onlyNodes = 0;
+            CHECK(test::references_only::MatchesFullSave(allocator, source, holder.Handle(), {},
+                                                         &onlyNodes));
             auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
                                           saved.Value().View());
             REQUIRE(loaded);

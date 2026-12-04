@@ -7,9 +7,12 @@
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
+#include <UiCore/Styles/ExpandableAreaStyle.h>
 #include <UiCore/Styles/HeaderRowStyle.h>
+#include <UiCore/Styles/HyperlinkStyle.h>
 #include <UiCore/Styles/MenuBarStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
+#include <UiCore/Styles/NoticeBoxStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
@@ -122,6 +125,11 @@ ROCKS_UICORE_API const ProgressBarStyle& DefaultProgressBarStyle() noexcept;
 // 기본 스크롤 막대 스타일이다(UE "Scrollbar" — 186–195행: 손잡이 RB(Hover, 4), 올림·끌기 RB(Hover2,
 // 4), 트랙 없음, 두께 8).
 ROCKS_UICORE_API const ScrollBarStyle& DefaultScrollBarStyle() noexcept;
+// 링크·펼침 영역·알림 상자 기본값이다(31.10절 — 앱 스타일
+// "Hyperlink"·"ExpandableArea"·"NoticeBox").
+ROCKS_UICORE_API const HyperlinkStyle& DefaultHyperlinkStyle() noexcept;
+ROCKS_UICORE_API const ExpandableAreaStyle& DefaultExpandableAreaStyle() noexcept;
+ROCKS_UICORE_API const NoticeBoxStyle& DefaultNoticeBoxStyle() noexcept;
 // 분할 막대 손잡이다(UE "Splitter" — 보통 Background·올림 Secondary, 두께 5 — 26.4절).
 ROCKS_UICORE_API const SplitterStyle& DefaultSplitterStyle() noexcept;
 // 열 머리다(UE "TableView.Header" 2284–2293행 — 바탕 Recessed, 열 Header·올림 Dropdown, 경계 1

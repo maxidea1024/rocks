@@ -178,8 +178,9 @@ struct ObjectGraphSaveOptions {
     // 방문하는 필드: FieldKind::ObjectReference, 이벤트 필드, 대상 형식(컨테이너면 원소·값, Map은
     // 키도)이 ObjectReference·WeakObjectReference·InstancedStruct·Opaque이거나 그런 멤버를 재귀로
     // 담는 Struct. 건너뛴 필드는 hook(Soft 수집·struct 치환·진단)을 부르지 않는다. 노드 목록·외부
-    // 참조 목록·Include·Admit hook·weak 지연·Required 검사는 보통 저장과 같고, 결과 byte와 위치
-    // 표는 빈다. baseline이 None이 아니거나 writeNodeTable이면 InvalidArgument다.
+    // 참조 목록·Include·Admit hook·weak 지연·객체 참조 위치의 Required 검사는 보통 저장과 같고(Soft
+    // 참조의 Required는 보지 않는다), 결과 byte와 위치 표는 빈다. baseline이 None이 아니거나
+    // writeNodeTable이면 InvalidArgument다.
     bool referencesOnly = false;
 };
 

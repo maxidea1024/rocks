@@ -112,6 +112,16 @@ bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) 
         return false;
     }
 
+    // 형식 지움 Optional<struct> 상자(XF-D17)는 함수표 inner와 함께, Optional<struct> 필드에만,
+    // inner native가 함수표 valueNativeType과 같아야 한다.
+    const bool optionalBox = slot->value->nativeType == ErasedOptionalStructNativeType();
+    if (optionalBox != (external->inner != nullptr) ||
+        (optionalBox &&
+         (field.value.kind != ValueKind::Optional || field.element.kind != ValueKind::Struct ||
+          external->inner->nativeType != ops.valueNativeType))) {
+        return false;
+    }
+
     // Registry 참조를 담는 형식은 둘 수 없다 — 스크립트 상태는 GC root가 아니다(XF-D5). Event
     // 필드는 바인딩·발행 thunk가 객체 메모리의 Event를 가정하고(후속), EditorOnly는 에디터·게임
     // 빌드의 host 필드 집합을 가른다(SL이 편집 전용 스크립트 필드를 정할 때까지 거부).

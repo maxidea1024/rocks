@@ -14,6 +14,7 @@
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/SearchBox.h>
@@ -232,7 +233,7 @@ Result<void> PropertyGrid::BuildTopBar() noexcept {
     }
 
     if (built) {
-        built = SetGridToolTip(*viewButton_, allocator_, shaper_, ViewOptionsToolTip);
+        built = SetTextToolTip(*viewButton_, allocator_, shaper_, ViewOptionsToolTip);
     }
 
     if (built) {

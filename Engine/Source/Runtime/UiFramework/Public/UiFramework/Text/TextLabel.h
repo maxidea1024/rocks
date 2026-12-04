@@ -5,7 +5,7 @@
 #include <TextLayout/TextLayoutModel.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
-#include <UiFramework/Text/LabelUnderline.h>
+#include <UiCore/Styles/LabelUnderline.h>
 #include <UiFramework/Text/LabelVisibleRun.h>
 #include <UiFramework/Text/TextOverflow.h>
 
