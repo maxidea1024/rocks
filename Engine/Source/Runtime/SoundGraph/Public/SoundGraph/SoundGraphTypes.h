@@ -389,6 +389,9 @@ struct SoundNodeEnvironment {
     // 노드 init에서만 의미가 있다: 그 노드의 공유 칸(SoundGraphSharedStates — 없으면 null,
     // 3.57.32절). 노드가 상태에 주소를 두고 AudioRT에서 쓴다.
     void* shared = nullptr;
+    // 노드 init에서만 의미가 있다: 그 노드의 자원(createResource로 만든 것 — 없으면 null,
+    // 3.57.38절). init은 할당 없이 자원을 Reset한다.
+    void* resource = nullptr;
     // 인스턴스의 상주 압축 clip 디코더 표다(3.57.34절 — Clip Player가 init 때 쥔다, 없으면 null).
     const SoundGraphClipStreams* clipStreams = nullptr;
 };
@@ -493,6 +496,14 @@ struct SoundNodeType {
     // 같은 프로그램 인스턴스가 나누는 공유 칸(3.57.32절 — 없으면 null): 크기와 초기화(제어 쪽).
     usize (*sharedBytes)(const SoundNodeSettings& settings) noexcept = nullptr;
     void (*sharedInit)(void* shared, const SoundNodeSettings& settings) noexcept = nullptr;
+    // 노드 자원(3.57.38절 — 없으면 null): 인스턴스 생성 때 제어 쪽에서 한 번 만들고(할당 가능)
+    // 인스턴스가 놓일 때 없앤다. 크기·만들기(실패면 인스턴스 생성 실패)·없애기다.
+    usize (*resourceBytes)(const SoundNodeSettings& settings,
+                           const SoundNodeEnvironment& environment) noexcept = nullptr;
+    Result<void> (*createResource)(void* resource, const SoundNodeSettings& settings,
+                                   const SoundNodeEnvironment& environment,
+                                   Allocator& allocator) noexcept = nullptr;
+    void (*destroyResource)(void* resource) noexcept = nullptr;
 };
 
 // 등록된 노드 종류 표다(이 빌드의 노드 — 대응표 3.57.A의 단계별).

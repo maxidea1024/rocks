@@ -71,5 +71,16 @@ extern const SoundNodeType ArrayConcatenateNode;
 extern const SoundNodeType ArraySubsetNode;
 extern const SoundNodeType ArrayRandomGetNode;
 extern const SoundNodeType ArrayShuffleNode;
+// f6a1 오실레이터·LFO(3.57.36절).
+extern const SoundNodeType OscillatorNode;
+extern const SoundNodeType LfoNode;
+// f6a2 잡음·Envelope Follower(3.57.37절).
+extern const SoundNodeType NoiseNode;
+extern const SoundNodeType LfNoiseNode;
+extern const SoundNodeType PerlinNoiseNode;
+extern const SoundNodeType EnvelopeFollowerNode;
+// f6a3 Super Oscillator·Additive Synth(3.57.38절).
+extern const SoundNodeType SuperOscillatorNode;
+extern const SoundNodeType AdditiveSynthNode;
 
 } // namespace rocks::soundgraph::nodes

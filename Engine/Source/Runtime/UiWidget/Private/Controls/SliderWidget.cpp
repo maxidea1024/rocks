@@ -16,11 +16,20 @@ Result<void> SliderWidget::SetRange(float minimum, float maximum) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (auto live = CachedElement()) {
+        auto ranged = StaticElementCast<Slider>(*live).SetRange(minimum, maximum);
+        if (!ranged) {
+            return ranged;
+        }
+    }
+
     minimum_ = minimum;
     maximum_ = maximum;
-    value_ = math::Clamp(value_, minimum, maximum);
-    if (auto live = CachedElement()) {
-        return StaticElementCast<Slider>(*live).SetRange(minimum, maximum);
+    // 범위가 값을 자르면 묶인 쪽도 따라오게 알린다.
+    const float clamped = math::Clamp(value_, minimum, maximum);
+    if (clamped != value_) {
+        value_ = clamped;
+        LogNotifyFailure(NotifyChanged<&SliderWidget::value_>(), "value");
     }
 
     return Result<void>::Success();
@@ -133,7 +142,7 @@ Result<void> SliderWidget::SetValue(float value) noexcept {
         ApplyProperties(*element);
     }
 
-    NotifyPropertyChanged("value");
+    LogNotifyFailure(NotifyChanged<&SliderWidget::value_>(), "value");
     return Result<void>::Success();
 }
 
@@ -191,7 +200,7 @@ Result<SharedPtr<Element>> SliderWidget::BuildElement(ObjectRegistry& objects) n
             }
 
             value->value_ = amount;
-            value->NotifyPropertyChanged("value");
+            value->LogNotifyFailure(value->NotifyChanged<&SliderWidget::value_>(), "value");
             value->changed_.Broadcast({objects, objects.OwnerAccess(), owner}, amount);
         }));
     return Result<SharedPtr<Element>>::Success(Move(slider.Value()));

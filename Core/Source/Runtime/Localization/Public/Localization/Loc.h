@@ -73,6 +73,81 @@ inline void LocError_NoteTooLong() noexcept {
 inline void LocError_MaxCharsTooLarge() noexcept {
 }
 
+// 원문 글자 수(서식 자리 제외 — 선택 인자는 가장 긴 case)가 maxChars를 넘는다.
+inline void LocError_SourceLongerThanMaxChars(usize sourceChars) noexcept {
+    (void)sourceChars;
+}
+
+// 서식 문법 오류다(5.2절). 인자는 오류를 알아챈 원문 byte 위치다.
+inline void LocError_PatternUnmatchedCloseBrace(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternUnclosedArgument(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternInvalidArgumentName(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternInvalidArgumentSyntax(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternUnknownArgumentType(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternInvalidNumberStyle(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternInvalidSelector(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternDuplicateSelector(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternMissingCaseBody(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternUnclosedCase(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternMissingOtherCase(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternTooManyCases(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternTooDeep(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternInvalidJosaParticle(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternTooManyArguments(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+inline void LocError_PatternConflictingArgumentKinds(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
+// 검사기의 내부 상태(작은 칸 넘침·멈춤)가 그대로 나왔다 — 문법 오류가 아니라 검사기 회귀다.
+inline void LocError_PatternInternal(usize byteIndex) noexcept {
+    (void)byteIndex;
+}
+
 // 컴파일 시간 메모: 상수 평가기는 루프 한 바퀴가 비싸다(clang 22 — Loc 1만 개에서 원문 byte를 한
 // 번 훑는 것만으로 1초 넘게 는다, Docs/Design/Localization 11장 LZ1b 측정). 그래서 원문은 훑지
 // 않는다: NUL은 내장 strlen(CStringLength — 해석 루프가 아니다)으로 보고, UTF-8은 첫 intern 때
@@ -121,7 +196,7 @@ consteval void CheckTextKey(const char* key, usize bytes) noexcept {
 }
 
 // 원문: 비어 있지 않음, NUL 없음. UTF-8은 첫 intern(실행 중 — Fatal)과 수집 도구가, 서식 문법은
-// LZ1c(5.2절)가 본다.
+// CheckLocPattern이 본다.
 consteval void CheckTextLiteralSource(const char* source, usize bytes) noexcept {
     if (bytes == 0) {
         LocError_EmptySource();
@@ -132,8 +207,90 @@ consteval void CheckTextLiteralSource(const char* source, usize bytes) noexcept 
     }
 }
 
+// 서식 문법 오류를 그 표지 함수로 알린다.
+consteval void ReportTextPatternFailure(TextPatternFailure failure) noexcept {
+    switch (failure.error) {
+    case TextPatternError::None:
+        break;
+    case TextPatternError::Stopped:
+    case TextPatternError::ScratchFull:
+        LocError_PatternInternal(failure.offset);
+        break;
+    case TextPatternError::UnmatchedCloseBrace:
+        LocError_PatternUnmatchedCloseBrace(failure.offset);
+        break;
+    case TextPatternError::UnclosedArgument:
+        LocError_PatternUnclosedArgument(failure.offset);
+        break;
+    case TextPatternError::InvalidArgumentName:
+        LocError_PatternInvalidArgumentName(failure.offset);
+        break;
+    case TextPatternError::InvalidArgumentSyntax:
+        LocError_PatternInvalidArgumentSyntax(failure.offset);
+        break;
+    case TextPatternError::UnknownArgumentType:
+        LocError_PatternUnknownArgumentType(failure.offset);
+        break;
+    case TextPatternError::InvalidNumberStyle:
+        LocError_PatternInvalidNumberStyle(failure.offset);
+        break;
+    case TextPatternError::InvalidSelector:
+        LocError_PatternInvalidSelector(failure.offset);
+        break;
+    case TextPatternError::DuplicateSelector:
+        LocError_PatternDuplicateSelector(failure.offset);
+        break;
+    case TextPatternError::MissingCaseBody:
+        LocError_PatternMissingCaseBody(failure.offset);
+        break;
+    case TextPatternError::UnclosedCase:
+        LocError_PatternUnclosedCase(failure.offset);
+        break;
+    case TextPatternError::MissingOtherCase:
+        LocError_PatternMissingOtherCase(failure.offset);
+        break;
+    case TextPatternError::TooManyCases:
+        LocError_PatternTooManyCases(failure.offset);
+        break;
+    case TextPatternError::TooDeep:
+        LocError_PatternTooDeep(failure.offset);
+        break;
+    case TextPatternError::InvalidJosaParticle:
+        LocError_PatternInvalidJosaParticle(failure.offset);
+        break;
+    case TextPatternError::TooManyArguments:
+        LocError_PatternTooManyArguments(failure.offset);
+        break;
+    case TextPatternError::ConflictingArgumentKinds:
+        LocError_PatternConflictingArgumentKinds(failure.offset);
+        break;
+    }
+}
+
+// Loc 원문의 서식 문법(5.2절)과 글자 수 한도를 본다. 원문에 { 나 } 가 없으면 문법 오류가 있을 수
+// 없어 훑지 않는다(내장 memchr — 해석 루프 없음). maxChars가 있으면 글자 수를 세려고 늘 읽는다.
+consteval void CheckLocPattern(const char* source, usize bytes, uint32 maxChars) noexcept {
+    const bool braces = platform::FindByte(source, '{', bytes) != nullptr ||
+                        platform::FindByte(source, '}', bytes) != nullptr;
+    if (!braces && maxChars == 0) {
+        return;
+    }
+
+    usize chars = 0;
+    const TextPatternFailure failure =
+        ValidateTextPattern(StringView(source, bytes), maxChars != 0 ? &chars : nullptr);
+    if (failure.Failed()) {
+        ReportTextPatternFailure(failure);
+        return;
+    }
+
+    if (maxChars != 0 && chars > maxChars) {
+        LocError_SourceLongerThanMaxChars(chars);
+    }
+}
+
 // 메모(NUL 종료 문자열)의 길이와 글자 수 한도. 메모의 UTF-8은 수집 도구가 본다(실행 파일에 남지
-// 않는다). maxChars와 원문 글자 수의 대조는 서식 문법을 빼고 세야 하므로 LZ1c에서 더한다.
+// 않는다). maxChars와 원문 글자 수의 대조는 CheckLocPattern이 한다.
 consteval void CheckLocInfo(const LocInfo& info) noexcept {
     if (info.note && platform::CStringLength(info.note) > MaxTextNoteBytes) {
         LocError_NoteTooLong();
@@ -199,7 +356,8 @@ public:
         return detail::InternTextLiteral(Key(), Source());
     }
 
-    // 인자를 넣은 Text다(Text::Format과 같은 계약). 인자 이름과 원문 대조는 LZ1c(4.6절)에서 더한다.
+    // 인자를 넣은 Text다(Text::Format과 같은 계약 — 인자 이름 집합이 원문과 같아야 하고, 어기면
+    // 코드 버그라 Fatal이다. 원문의 인자 목록은 intern 때 한 번 모아 둔다).
     //
     // 사용 예:
     //   Text line = Loc("Asset.Count", "{Count} assets").Format({{"Count", count}});
@@ -252,6 +410,7 @@ consteval TextLiteral Loc(const char (&key)[KeyBytes], const char (&source)[Sour
     detail::CheckTextKey(key, KeyBytes - 1);
     detail::CheckTextLiteralSource(source, SourceBytes - 1);
     detail::CheckLocInfo(info);
+    detail::CheckLocPattern(source, SourceBytes - 1, info.maxChars);
     return TextLiteral(key, KeyBytes - 1, source, SourceBytes - 1);
 }
 

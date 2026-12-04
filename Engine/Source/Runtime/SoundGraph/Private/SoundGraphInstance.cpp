@@ -97,11 +97,23 @@ SoundGraphInstance::SoundGraphInstance(Allocator& allocator,
                                        SharedPtr<const SoundGraphProgram> program,
                                        const SoundNodeEnvironment& environment) noexcept
     : allocator_(allocator), program_(Move(program)), environment_(environment),
-      clipPlayers_(allocator), pinAddresses_(allocator), nodeStates_(allocator), values_(allocator),
-      triggers_(allocator), triggersSeen_(allocator) {
+      clipPlayers_(allocator), pinAddresses_(allocator), nodeStates_(allocator),
+      nodeResources_(allocator), values_(allocator), triggers_(allocator),
+      triggersSeen_(allocator) {
 }
 
 SoundGraphInstance::~SoundGraphInstance() noexcept {
+    const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
+    for (usize index = 0; index < nodeResources_.Size(); ++index) {
+        if (nodeResources_[index] != nullptr && nodes[index].type->destroyResource != nullptr) {
+            nodes[index].type->destroyResource(nodeResources_[index]);
+        }
+    }
+
+    if (resources_ != nullptr) {
+        (void)allocator_.Deallocate(resources_);
+    }
+
     if (arena_ != nullptr) {
         (void)allocator_.Deallocate(arena_);
     }
@@ -180,6 +192,52 @@ SoundGraphInstance::TryCreate(SharedPtr<const SoundGraphProgram> program,
         stateOffset += nodes[index].type->stateBytes(nodes[index].settings, environment);
     }
 
+    // 노드 자원(3.57.38절): 제어 쪽에서 한 번 만든다(Reset은 다시 만들지 않는다).
+    if (!instance.nodeResources_.TryResize(nodes.Size())) {
+        return Made::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize resourceBytes = 0;
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        instance.nodeResources_[index] = nullptr;
+        if (nodes[index].type->resourceBytes != nullptr) {
+            resourceBytes = AlignInstanceBytes(resourceBytes, NodeStateAlignment);
+            resourceBytes += nodes[index].type->resourceBytes(nodes[index].settings, environment);
+        }
+    }
+
+    if (resourceBytes != 0) {
+        auto storage = allocator.Allocate(AlignInstanceBytes(resourceBytes, NodeStateAlignment),
+                                          InstanceArenaAlignment);
+        if (!storage) {
+            return Made::Failure(storage.Error());
+        }
+
+        instance.resources_ = static_cast<uint8*>(storage.Value());
+        usize resourceOffset = 0;
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SoundNodeType& type = *nodes[index].type;
+            if (type.resourceBytes == nullptr) {
+                continue;
+            }
+
+            resourceOffset = AlignInstanceBytes(resourceOffset, NodeStateAlignment);
+            void* resource = instance.resources_ + resourceOffset;
+            resourceOffset += type.resourceBytes(nodes[index].settings, environment);
+            if (type.createResource != nullptr) {
+                SoundNodeEnvironment nodeEnvironment = environment;
+                nodeEnvironment.node = nodes[index].sourceNode;
+                if (auto created = type.createResource(resource, nodes[index].settings,
+                                                       nodeEnvironment, allocator);
+                    !created) {
+                    return Made::Failure(created.Error());
+                }
+            }
+
+            instance.nodeResources_[index] = resource;
+        }
+    }
+
     const Span<const uint32> pinSlots = graph.PinSlots();
     for (usize index = 0; index < pinSlots.Size(); ++index) {
         instance.pinAddresses_[index] = instance.SlotAddress(pinSlots[index]);
@@ -246,6 +304,7 @@ void SoundGraphInstance::InitializeNodes() noexcept {
         SoundNodeEnvironment nodeEnvironment = environment_;
         nodeEnvironment.node = nodes[index].sourceNode;
         nodeEnvironment.shared = shared_ ? shared_->Block(static_cast<uint32>(index)) : nullptr;
+        nodeEnvironment.resource = nodeResources_[index];
         nodes[index].type->init(nodeStates_[index], nodes[index].settings, nodeEnvironment);
     }
 }

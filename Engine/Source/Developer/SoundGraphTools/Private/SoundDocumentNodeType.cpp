@@ -111,6 +111,15 @@ constexpr SoundDocumentNodeType ArrayRandomType(StringView type, SoundPinType ar
     return result;
 }
 
+// Super Oscillator 노드다(설정 ints[0] voice 수·ints[1] 모양은 속성, ints[2] stereo).
+constexpr SoundDocumentNodeType SuperOscillatorType(StringView type, int32 stereo,
+                                                    StringView displayName) noexcept {
+    SoundDocumentNodeType result = RuntimeType(
+        type, "Sound.SuperOscillator", DocumentSettings3(3, 0, stereo), displayName, "Generators");
+    result.properties = SoundDocumentProperties::SuperOscillator;
+    return result;
+}
+
 // Delay 노드다(설정 ints[0] = Delay Time 타입, floats[0] = 속성의 최대 지연).
 constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType,
                                           StringView displayName) noexcept {
@@ -872,6 +881,48 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     RuntimeType("Sound.ArrayShuffle.String", "Sound.ArrayShuffle",
                 DocumentSettings(static_cast<int32>(SoundPinType::StringArray), 0),
                 "Shuffle (String Array)", CategoryArrays),
+    // f6a1 오실레이터·LFO(3.57.36절)
+    RuntimeType("Sound.Oscillator.Sine", "Sound.Oscillator", DocumentSettings(0, 0),
+                "Sine (Wavetable)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Sine.Sinf", "Sound.Oscillator", DocumentSettings(0, 1),
+                "Sine (Sinf)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Sine.Bhaskara", "Sound.Oscillator", DocumentSettings(0, 2),
+                "Sine (Bhaskara)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Sine.Rotation", "Sound.Oscillator", DocumentSettings(0, 3),
+                "Sine (Rotation)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Saw", "Sound.Oscillator", DocumentSettings(1, 0),
+                "Saw (Poly Smooth)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Saw.Trivial", "Sound.Oscillator", DocumentSettings(1, 1),
+                "Saw (Trivial)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Square", "Sound.Oscillator", DocumentSettings(2, 0),
+                "Square (Poly Smooth)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Square.Trivial", "Sound.Oscillator", DocumentSettings(2, 1),
+                "Square (Trivial)", CategoryGenerators),
+    RuntimeType("Sound.Oscillator.Triangle", "Sound.Oscillator", DocumentSettings(3, 0), "Triangle",
+                CategoryGenerators),
+    RuntimeType("Sound.Lfo", "Sound.Lfo", NoSettings, "LFO", CategoryGenerators),
+    // f6a2 잡음·Envelope Follower(3.57.37절)
+    RuntimeType("Sound.Noise", "Sound.Noise", DocumentSettings(0, 0), "Noise (Pink)",
+                CategoryGenerators),
+    RuntimeType("Sound.Noise.White", "Sound.Noise", DocumentSettings(1, 0), "Noise (White)",
+                CategoryGenerators),
+    RuntimeType("Sound.LfNoise", "Sound.LfNoise", NoSettings, "Low Frequency Noise",
+                CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Float", "Sound.PerlinNoise", DocumentSettings(0, 0),
+                "Perlin Noise (Float)", CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Float.Clock", "Sound.PerlinNoise", DocumentSettings(0, 1),
+                "Perlin Noise (Float, Clock)", CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Audio", "Sound.PerlinNoise", DocumentSettings(1, 0),
+                "Perlin Noise (Audio)", CategoryGenerators),
+    RuntimeType("Sound.PerlinNoise.Audio.Clock", "Sound.PerlinNoise", DocumentSettings(1, 1),
+                "Perlin Noise (Audio, Clock)", CategoryGenerators),
+    RuntimeType("Sound.EnvelopeFollower", "Sound.EnvelopeFollower", NoSettings, "Envelope Follower",
+                CategoryEnvelopes),
+    // f6a3 Super Oscillator·Additive Synth(3.57.38절)
+    SuperOscillatorType("Sound.SuperOscillator.Mono", 0, "Super Oscillator (Mono)"),
+    SuperOscillatorType("Sound.SuperOscillator.Stereo", 1, "Super Oscillator (Stereo)"),
+    RuntimeType("Sound.AdditiveSynth", "Sound.AdditiveSynth", NoSettings, "Additive Synth",
+                CategoryGenerators),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

@@ -1,3 +1,4 @@
+#include <Platform/Fatal.h>
 #include <Object/RuntimeTypeOps.h>
 #include "ExternalFields.h"
 #include "PropertyPathInternal.h"
@@ -298,6 +299,11 @@ Result<void> FieldWriteOperation::operator()(ObjectRegistry& registry,
 }
 
 namespace detail {
+
+void ConstructWithoutContext(void*, Allocator&) noexcept {
+    platform::Fatal("A runtime struct was constructed without its context; use "
+                    "detail::ConstructValue");
+}
 
 Result<void> ValidateFieldWrite(const FieldWriteBinding& binding, const FieldWriteTarget& target,
                                 const FieldValue& value) noexcept {

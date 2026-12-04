@@ -47,7 +47,7 @@ Result<void> CheckBoxWidget::SetState(CheckState state) noexcept {
     }
 
     if (changed) {
-        NotifyPropertyChanged("checked");
+        LogNotifyFailure(NotifyChanged<&CheckBoxWidget::checked_>(), "checked");
     }
 
     return Result<void>::Success();
@@ -80,7 +80,8 @@ Result<SharedPtr<Element>> CheckBoxWidget::BuildElement(ObjectRegistry& objects)
                 value->checked_ = state == CheckState::Checked;
                 value->indeterminate_ = state == CheckState::Indeterminate;
                 if (changed) {
-                    value->NotifyPropertyChanged("checked");
+                    value->LogNotifyFailure(value->NotifyChanged<&CheckBoxWidget::checked_>(),
+                                            "checked");
                 }
 
                 value->changed_.Broadcast({objects, objects.OwnerAccess(), owner},

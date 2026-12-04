@@ -109,4 +109,16 @@ constexpr bool CStringEquals(const char* left, const char* right) noexcept {
     return CStringCompare(left, right) == 0;
 }
 
+// ---- byte 범위 ----
+
+// bytes[0, count)에서 처음 나오는 value의 위치다(memchr 대응, constexpr). 없으면 nullptr다. 상수
+// 평가에서도 컴파일러 내장으로 돌아 해석 루프가 아니다(consteval 검사가 긴 문자열을 훑지 않고
+// 문법 문자가 있는지만 볼 때 쓴다 — Docs/Design/Localization 4.5절).
+//
+// 사용 예:
+//   const bool braces = FindByte(text, '{', bytes) != nullptr;
+constexpr const char* FindByte(const char* bytes, char value, usize count) noexcept {
+    return count == 0 ? nullptr : __builtin_char_memchr(bytes, value, count);
+}
+
 } // namespace rocks::platform

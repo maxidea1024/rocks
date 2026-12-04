@@ -48,7 +48,7 @@ private:
     Result<void> ApplyRanges(NumericEntryBox& entry) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "hasValue") bool hasValue_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "value") float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "allowSpin") bool allowSpin_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "hasMinValue") bool hasMinValue_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "minValue") float minValue_ = 0;

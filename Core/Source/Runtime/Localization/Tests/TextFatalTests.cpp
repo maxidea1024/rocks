@@ -59,9 +59,9 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "format-empty-name") {
         (void)Text::Format(pattern, {{"", value}});
     } else if (scenario == "format-long-name") {
-        // MaxTextArgumentNameBytes + 1 byte다.
+        // MaxTextArgumentNameBytes + 1 byte다(규칙에 맞는 PascalCase라 길이만 어긋난다).
         char name[MaxTextArgumentNameBytes + 1];
-        memset(name, 'a', sizeof(name));
+        memset(name, 'A', sizeof(name));
         (void)Text::Format(pattern, {{StringView(name, sizeof(name)), value}});
     } else if (scenario == "format-non-ascii-name") {
         // "이름"(UTF-8)이다 — 인자 이름은 ASCII 식별자만 받는다.
@@ -82,6 +82,19 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "format-empty-argument") {
         Text empty;
         (void)Text::Format(pattern, {{"Name", empty}});
+    } else if (scenario == "format-code-syntax") {
+        // 코드 pattern(FromValue)의 문법 오류는 계약 위반이다(데이터 pattern은 Error와 pattern
+        // 그대로).
+        (void)Text::Format(Text::FromValue("{Name"), {{"Name", value}});
+    } else if (scenario == "format-code-missing") {
+        (void)Loc("FatalTest.Missing", "{Count} {Name}").Format({{"Count", 1}});
+    } else if (scenario == "format-code-unused") {
+        (void)Loc("FatalTest.Unused", "{Count}").Format({{"Count", 1}, {"Extra", value}});
+    } else if (scenario == "format-code-kind") {
+        (void)Loc("FatalTest.Kind", "{Count, plural, other {#}}").Format({{"Count", value}});
+    } else if (scenario == "format-not-source") {
+        Text formatted = Text::Format(pattern, {{"Name", value}});
+        (void)Text::Format(formatted, {{"Name", value}});
     }
 
     return 0;
@@ -148,6 +161,14 @@ void CheckFatal(const char* scenario, const char* message) {
 TEST(TextFromValueInvalidUtf8IsFatal) {
     CheckFatal("from-value-invalid-utf8", "Text::FromValue received invalid UTF-8");
     CheckFatal("from-value-too-large", "Text::FromValue received more than MaxTextSourceBytes");
+}
+
+TEST(TextFormatCodePatternMismatchesAreFatal) {
+    CheckFatal("format-code-syntax", "Text::Format received a pattern with invalid format syntax");
+    CheckFatal("format-code-missing", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-unused", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-kind", "Text format arguments do not match the pattern");
+    CheckFatal("format-not-source", "Text::Format received a pattern that is not source text");
 }
 
 TEST(LocInvalidUtf8IsFatalOnFirstConversion) {
