@@ -80,15 +80,37 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 12);
+    REQUIRE(types.Size() == 14);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
     CHECK(inputs[0].id == render::StaticMeshVertexInputName.hash);
 
-    const StringView materialTypes[] = {"DepthPassVertex", "DepthPassPixel", "ForwardOpaqueVertex",
-                                        "ForwardOpaquePixel"};
+    const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
+                                        "ForwardOpaqueVertex", "ForwardOpaquePixel",
+                                        "GBufferVertex",       "GBufferPixel"};
+    // 렌더 경로 조건(25.2절): base pass는 경로마다, depth pass와 엔진 타입은 경로와 무관하다.
+    const struct {
+        const char* name;
+        uint32 renderPaths;
+    } pathTypes[] = {{"DepthPassVertex", 0},
+                     {"DepthPassPixel", 0},
+                     {"ForwardOpaqueVertex", shader::ShaderRenderPathForwardPlus},
+                     {"ForwardOpaquePixel", shader::ShaderRenderPathForwardPlus},
+                     {"GBufferVertex", shader::ShaderRenderPathDeferred},
+                     {"GBufferPixel", shader::ShaderRenderPathDeferred}};
+    for (const auto& expected : pathTypes) {
+        const shader::ShaderTypeDesc* type = FindType(expected.name);
+        REQUIRE(type != nullptr);
+        CHECK(type->renderPaths == expected.renderPaths);
+    }
+
+    for (const shader::ShaderTypeDesc* type : types) {
+        if ((type->flags & shader::ShaderTypeMaterialShader) == 0) {
+            CHECK(type->renderPaths == 0);
+        }
+    }
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
                                       "VelocityPositionOnlyPixel"};
     // HZB 생성 CS(22.9.1절)는 정점 입력 축이 없는 엔진 compute 타입이고 퍼뮤테이션 HZB_FORMAT은
@@ -193,7 +215,10 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* depthPixel = FindType("DepthPassPixel");
     const shader::ShaderTypeDesc* forwardVertex = FindType("ForwardOpaqueVertex");
     const shader::ShaderTypeDesc* forwardPixel = FindType("ForwardOpaquePixel");
-    REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel);
+    const shader::ShaderTypeDesc* gbufferVertex = FindType("GBufferVertex");
+    const shader::ShaderTypeDesc* gbufferPixel = FindType("GBufferPixel");
+    REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
+            gbufferPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -261,6 +286,11 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                        facts) == supported);
                             CHECK(forwardPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                       facts) == supported);
+                            // GBuffer 거르기는 ForwardOpaque와 같다(경로 조건은 desc — 25.3절).
+                            CHECK(gbufferVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts) == supported);
+                            CHECK(gbufferPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                      facts) == supported);
                             // StaticMesh가 아닌 정점 입력은 늘 빠진다.
                             CHECK(!forwardVertex->materialShouldCompile(bytes.View(), otherInput, 0,
                                                                         facts));
@@ -286,6 +316,67 @@ TEST(RendererShaders_MaterialFilterTable) {
     REQUIRE(trailing.TryAppend(bytes.View()));
     REQUIRE(trailing.TryPushBack(0));
     CHECK(!forwardPixel->materialShouldCompile(trailing.View(), staticMesh, 0, formats[0]));
+}
+
+// 쿠킹 렌더 경로 집합(형식 사실 renderPaths — 25.2절)이 base pass 타입을 고른다: ForwardPlus면
+// ForwardOpaque 둘, Deferred면 GBuffer 둘, 둘 다면 넷이고 depth pass는 경로와 무관하게 traits가
+// 정한다. 엔진 기본 머티리얼은 집합 안 경로의 타입 전부다. ShaderTypeAvailableInFormat이 같은
+// 판정이다.
+TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
+    MaterialShaderTraits unlit(manager_test::TestAllocator());
+    unlit.shadingModels = Bit(ShadingModel::Unlit);
+    MaterialShaderTraits engineDefault(manager_test::TestAllocator());
+    engineDefault.shadingModels = Bit(ShadingModel::DefaultLit);
+    engineDefault.engineDefaultMaterial = true;
+    const Array<uint8> unlitBytes = TraitsBytes(unlit);
+    const Array<uint8> defaultBytes = TraitsBytes(engineDefault);
+
+    const struct {
+        uint32 renderPaths;
+        const char* unlitTypes[4];
+        usize unlitCount;
+        usize defaultCount;
+    } cases[] = {
+        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 4},
+        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 4},
+        {shader::AllShaderRenderPaths,
+         {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"},
+         4,
+         6}};
+    constexpr uint64 Bundle = 7;
+    for (const auto& expected : cases) {
+        shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+        facts.renderPaths = expected.renderPaths;
+        Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+        REQUIRE(shader::EnumerateMaterialShaderCombinations(
+            render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
+            unlitBytes.View(), Bundle, false, plans));
+        REQUIRE(plans.Size() == expected.unlitCount);
+        for (usize index = 0; index < expected.unlitCount; ++index) {
+            bool found = false;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                found = found || plan.type->name == StringView(expected.unlitTypes[index]);
+            }
+
+            CHECK(found);
+        }
+
+        Array<shader::ShaderLibraryCombination> defaults(manager_test::TestAllocator());
+        REQUIRE(shader::EnumerateMaterialShaderCombinations(
+            render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
+            defaultBytes.View(), Bundle, false, defaults));
+        CHECK(defaults.Size() == expected.defaultCount);
+        for (const shader::ShaderLibraryCombination& plan : defaults) {
+            CHECK(shader::ShaderTypeAvailableInFormat(*plan.type, facts));
+        }
+    }
+
+    // 경로와 무관한 타입(depth pass)은 어느 집합에서나 쓰인다.
+    shader::ShaderFormatFacts deferred = FormatFacts("D3D12_SM6");
+    deferred.renderPaths = shader::ShaderRenderPathDeferred;
+    CHECK(shader::ShaderTypeAvailableInFormat(*FindType("DepthPassVertex"), deferred));
+    CHECK(!shader::ShaderTypeAvailableInFormat(*FindType("ForwardOpaquePixel"), deferred));
+    CHECK(shader::ShaderTypeAvailableInFormat(*FindType("GBufferPixel"), deferred));
 }
 
 namespace {

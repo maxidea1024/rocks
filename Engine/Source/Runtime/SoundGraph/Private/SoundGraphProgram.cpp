@@ -183,6 +183,16 @@ Result<SoundPinType> SoundGraphBuilder::OutputType(uint32 node, uint32 pin) noex
 
 Result<void> SoundGraphBuilder::Connect(uint32 fromNode, uint32 fromPin, uint32 toNode,
                                         uint32 toPin) noexcept {
+    return ConnectNode(fromNode, fromPin, toNode, toPin, false);
+}
+
+Result<void> SoundGraphBuilder::ConnectDelayed(uint32 fromNode, uint32 fromPin, uint32 toNode,
+                                               uint32 toPin) noexcept {
+    return ConnectNode(fromNode, fromPin, toNode, toPin, true);
+}
+
+Result<void> SoundGraphBuilder::ConnectNode(uint32 fromNode, uint32 fromPin, uint32 toNode,
+                                            uint32 toPin, bool delayed) noexcept {
     auto type = OutputType(fromNode, fromPin);
     if (!type) {
         return Result<void>::Failure(type.Error());
@@ -204,6 +214,7 @@ Result<void> SoundGraphBuilder::Connect(uint32 fromNode, uint32 fromPin, uint32 
 
     source.fromNode = fromNode;
     source.fromPin = fromPin;
+    source.delayed = delayed;
     return Result<void>::Success();
 }
 
@@ -345,7 +356,8 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     SoundGraphProgram& program = *made.Value().Get();
     const uint32 nodeCount = static_cast<uint32>(nodes_.Size());
 
-    // 1. 위상 정렬(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적).
+    // 1. 위상 정렬(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드 →
+    // 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다.
     Array<uint32> indegree(allocator_);
     Array<uint32> order(allocator_);
     Array<uint32> position(allocator_);
@@ -365,8 +377,15 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     for (uint32 node = 0; node < nodeCount; ++node) {
         const PendingNode& pending = nodes_[node];
         for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
-            if (sources_[pending.firstInput + pin].fromNode != NoSoundSlot) {
+            const InputSource& source = sources_[pending.firstInput + pin];
+            if (source.fromNode == NoSoundSlot) {
+                continue;
+            }
+
+            if (!source.delayed) {
                 ++indegree[node];
+            } else if (source.fromNode != node) {
+                ++indegree[source.fromNode];
             }
         }
     }
@@ -395,14 +414,28 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             (void)order.TryPushBack(node);
         }
 
-        // 이 깊이 노드를 원천으로 쓰는 입력의 차수를 내린다.
+        // 이 깊이 노드에서 나가는 순서 간선의 차수를 내린다(일반은 원천 → 받는 노드, 지연은 받는
+        // 노드 → 원천).
+        const usize levelStart = order.Size() - level.Size();
+        const auto inLevel = [&](uint32 node) noexcept {
+            return placed[node] != 0 && position[node] >= levelStart;
+        };
+
         for (uint32 node = 0; node < nodeCount; ++node) {
             const PendingNode& pending = nodes_[node];
             for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
-                const uint32 from = sources_[pending.firstInput + pin].fromNode;
-                if (from != NoSoundSlot && placed[from] != 0 && placed[node] == 0 &&
-                    position[from] >= order.Size() - level.Size()) {
-                    --indegree[node];
+                const InputSource& source = sources_[pending.firstInput + pin];
+                const uint32 from = source.fromNode;
+                if (from == NoSoundSlot) {
+                    continue;
+                }
+
+                if (!source.delayed) {
+                    if (inLevel(from) && placed[node] == 0) {
+                        --indegree[node];
+                    }
+                } else if (from != node && inLevel(node) && placed[from] == 0) {
+                    --indegree[from];
                 }
             }
         }
@@ -427,7 +460,12 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             const InputSource& source = sources_[pending.firstInput + pin];
             if (source.fromNode != NoSoundSlot) {
                 uint32& use = lastUse[nodes_[source.fromNode].firstOutput + source.fromPin];
-                use = use == SlotLivesForever || use > position[node] ? use : position[node];
+                if (source.delayed) {
+                    // 지연 원천은 블록 사이에 값을 쥔다(지속 칸).
+                    use = SlotLivesForever;
+                } else if (use != SlotLivesForever && use < position[node]) {
+                    use = position[node];
+                }
             }
         }
     }
@@ -498,6 +536,10 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         return Built::Failure(ErrorCode::OutOfMemory);
     }
 
+    for (uint32& slot : outputSlot) {
+        slot = NoSoundSlot;
+    }
+
     for (uint32 at = 0; at < nodeCount; ++at) {
         const uint32 node = order[at];
         const PendingNode& pending = nodes_[node];
@@ -523,7 +565,13 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             const InputSource& source = sources_[pending.firstInput + pin];
             uint32 slot = NoSoundSlot;
             if (source.fromNode != NoSoundSlot) {
-                slot = outputSlot[nodes_[source.fromNode].firstOutput + source.fromPin];
+                uint32& from = outputSlot[nodes_[source.fromNode].firstOutput + source.fromPin];
+                // 지연 원천은 아직 돌지 않았을 수 있다 — 칸을 지금 정한다(재사용 없는 새 칸).
+                from = from == NoSoundSlot
+                           ? addSlot(
+                                 outputTypes_[nodes_[source.fromNode].firstOutput + source.fromPin])
+                           : from;
+                slot = from;
             } else if (source.fromInput != NoSoundSlot) {
                 slot = program.inputs_[source.fromInput].slot;
             } else if (source.type == SoundPinType::Audio) {
@@ -550,11 +598,13 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
 
         for (uint32 pin = 0; pin < pending.outputCount; ++pin) {
             const uint32 output = pending.firstOutput + pin;
-            uint32 slot = NoSoundSlot;
-            if (outputTypes_[output] == SoundPinType::Audio && !freeAudio.IsEmpty()) {
+            // 지연 연결의 받는 노드가 먼저 정한 칸이면 그대로 쓴다.
+            uint32 slot = outputSlot[output];
+            if (slot == NoSoundSlot && outputTypes_[output] == SoundPinType::Audio &&
+                !freeAudio.IsEmpty()) {
                 slot = freeAudio[freeAudio.Size() - 1];
                 (void)freeAudio.TryRemoveAt(freeAudio.Size() - 1);
-            } else {
+            } else if (slot == NoSoundSlot) {
                 slot = addSlot(outputTypes_[output]);
             }
 

@@ -3,7 +3,8 @@
 // (RGBA16Float)에 emissive × pre-exposure를 쓴다(UE Unlit은 emissive를 장면 색에 그대로 쓰고 불투명의
 // alpha는 확산 세기 — Unlit은 0, BasePassPixelShader.usf:2486–2496). RS1d(24.5절)부터 DefaultLit 표면은
 // Forward+ 직접광(directional + light grid 셀의 local — Lighting/ForwardLighting.rsh)을 emissive에 더한다.
-// 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓴다.
+// 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓰고 그 깊이의 점에서
+// 조명한다(25.3절 RS2a). 렌더 경로 집합에 ForwardPlus가 있을 때만 컴파일한다(25.2절).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -21,13 +22,13 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
                         out float depth : SV_Depth
 #endif
 ) {
-    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
     // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
     const float3 direct = ForwardDirectLighting(inputs, surface);
     sceneColor = float4((surface.emissive + direct) * preExposure, 0.0);
-#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
-    depth = MeshPassPixelDepthOffsetDepth(inputs);
-#endif
 }

@@ -6,6 +6,7 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
+#include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 
 // 렌더러 셰이더 타입 desc와 거르기다(Docs/Design/Renderer 21.3–21.5절). 원문은 Engine/Shaders 아래
@@ -18,6 +19,7 @@ constexpr LogCategory LogRendererShaders{"RendererShaders"};
 
 constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
+constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
 constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
@@ -51,7 +53,8 @@ bool IsStaticMesh(shader::VertexInputTypeId vertexInputType) noexcept {
     return vertexInputType == StaticMeshVertexInputName.hash;
 }
 
-// 머티리얼 pass 타입 넷의 공통 거르기: 정점 입력 StaticMesh·지원 머티리얼, 그리고 pass 조건.
+// 머티리얼 pass 타입의 공통 거르기: 정점 입력 StaticMesh·지원 머티리얼, 그리고 pass 조건. 렌더 경로
+// 조건은 desc의 renderPaths다(열거가 거르기 전에 본다 — ShaderTypeAvailableInFormat).
 template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
 bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
                                shader::VertexInputTypeId vertexInputType, uint32,
@@ -86,13 +89,15 @@ constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
 
+// renderPaths는 ShaderRenderPathBits(0 — 두 경로가 같이 쓰는 depth pass)다.
 constexpr shader::ShaderTypeDesc
 MakeMaterialPass(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
-                 shader::ShaderMaterialShouldCompileFunction filter) noexcept {
+                 shader::ShaderMaterialShouldCompileFunction filter, uint32 renderPaths) noexcept {
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
     desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis;
     desc.materialShouldCompile = filter;
+    desc.renderPaths = renderPaths;
     desc.parameterLayouts = MeshPassLayouts;
     return desc;
 }
@@ -107,18 +112,26 @@ constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name,
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc DepthPassVertexDesc =
-    MakeMaterialPass(DepthPassVertexType, DepthPassSource, "DepthPassVertex",
-                     shader::ShaderStageVertex, &MaterialPassShouldCompile<&DepthPassVertexNeeded>);
-constexpr shader::ShaderTypeDesc DepthPassPixelDesc =
-    MakeMaterialPass(DepthPassPixelType, DepthPassSource, "DepthPassPixel",
-                     shader::ShaderStagePixel, &MaterialPassShouldCompile<&DepthPassPixelNeeded>);
-constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc =
-    MakeMaterialPass(ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex",
-                     shader::ShaderStageVertex, &MaterialPassShouldCompile<&Always>);
-constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc =
-    MakeMaterialPass(ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel",
-                     shader::ShaderStagePixel, &MaterialPassShouldCompile<&Always>);
+constexpr shader::ShaderTypeDesc DepthPassVertexDesc = MakeMaterialPass(
+    DepthPassVertexType, DepthPassSource, "DepthPassVertex", shader::ShaderStageVertex,
+    &MaterialPassShouldCompile<&DepthPassVertexNeeded>, 0);
+constexpr shader::ShaderTypeDesc DepthPassPixelDesc = MakeMaterialPass(
+    DepthPassPixelType, DepthPassSource, "DepthPassPixel", shader::ShaderStagePixel,
+    &MaterialPassShouldCompile<&DepthPassPixelNeeded>, 0);
+constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
+    ForwardOpaqueVertexType, ForwardOpaqueSource, "ForwardOpaqueVertex", shader::ShaderStageVertex,
+    &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
+    ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
+    &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathForwardPlus);
+// GBuffer 거르기는 ForwardOpaque와 같다(지원 머티리얼 전부 — 모든 shading model이 두 경로를 가진다,
+// 14.2절).
+constexpr shader::ShaderTypeDesc GBufferVertexDesc =
+    MakeMaterialPass(GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
+                     &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferPixelDesc =
+    MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
+                     &MaterialPassShouldCompile<&Always>, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -187,11 +200,20 @@ constexpr shader::ShaderTypeDesc LightGridScanAddComputeDesc = MakeLightGridComp
 constexpr shader::ShaderTypeDesc LightGridWriteComputeDesc = MakeLightGridCompute(
     LightGridWriteComputeType, LightGridWriteSource, "LightGridWriteCompute", false);
 
-constexpr const shader::ShaderTypeDesc* Types[] = {
-    &DepthPassVertexDesc,           &DepthPassPixelDesc,          &ForwardOpaqueVertexDesc,
-    &ForwardOpaquePixelDesc,        &DepthPositionOnlyVertexDesc, &VelocityPositionOnlyVertexDesc,
-    &VelocityPositionOnlyPixelDesc, &HzbBuildComputeDesc,         &LightGridCountComputeDesc,
-    &LightGridScanGroupComputeDesc, &LightGridScanAddComputeDesc, &LightGridWriteComputeDesc};
+constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
+                                                   &DepthPassPixelDesc,
+                                                   &ForwardOpaqueVertexDesc,
+                                                   &ForwardOpaquePixelDesc,
+                                                   &GBufferVertexDesc,
+                                                   &GBufferPixelDesc,
+                                                   &DepthPositionOnlyVertexDesc,
+                                                   &VelocityPositionOnlyVertexDesc,
+                                                   &VelocityPositionOnlyPixelDesc,
+                                                   &HzbBuildComputeDesc,
+                                                   &LightGridCountComputeDesc,
+                                                   &LightGridScanGroupComputeDesc,
+                                                   &LightGridScanAddComputeDesc,
+                                                   &LightGridWriteComputeDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};
@@ -243,14 +265,20 @@ MaterialBundleState
 MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                      shader::VertexInputTypeId vertexInputType,
                      const material::MaterialShaderTraitsFixed& traits) noexcept {
-    const auto has = [&](const shader::ShaderTypeName& type) noexcept {
-        return set.FindMaterialEntry(bundleId, type.hash, vertexInputType).IsOk();
+    // 집합 라이브러리의 형식에서 쓰이지 않는 타입(쿠킹하지 않은 렌더 경로의 base pass — 25.2절)은
+    // 요구하지 않는다. 쓰이는 타입은 needed일 때 있어야 한다.
+    const shader::ShaderFormatFacts& facts = set.Library().Facts();
+    const auto present = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
+        return !needed || !shader::ShaderTypeAvailableInFormat(type, facts) ||
+               set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
 
     const bool all = traits.engineDefaultMaterial;
-    const bool complete = has(ForwardOpaqueVertexType) && has(ForwardOpaquePixelType) &&
-                          (!(all || DepthPassVertexNeeded(traits)) || has(DepthPassVertexType)) &&
-                          (!(all || DepthPassPixelNeeded(traits)) || has(DepthPassPixelType));
+    const bool complete = present(ForwardOpaqueVertexDesc, true) &&
+                          present(ForwardOpaquePixelDesc, true) &&
+                          present(GBufferVertexDesc, true) && present(GBufferPixelDesc, true) &&
+                          present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
+                          present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits));
     return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
 }
 

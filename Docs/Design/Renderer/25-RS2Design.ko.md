@@ -10,14 +10,14 @@
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| RS2a | 경로 선택 `ViewDesc::renderPath`와 쿠킹 렌더 경로 집합(25.2절), PDO 셰이딩 위치(25.3절), 머티리얼 pass 타입 `GBufferVertex`·`GBufferPixel`, GBuffer 인코딩·해독 HLSL(`/Engine/Private/Deferred/GBufferEncoding.rsh`)과 같은 식의 C++(`Renderer/GBufferEncoding.h`), 직접광 함수를 표면 값 입력으로 나눔(Forward+·Deferred 공용) | 인코딩 왕복 CPU 시험(법선 10 bit·base color sRGB 8 bit·shading model 4 bit), 타입 등록·거르기 시험 |
-| RS2b | Deferred 그래프: GBuffer base pass(MRT 4 — SceneColor·A·B·C, 깊이 prepass 켬이면 Equal 읽기 전용), `DeferredLightingPass`(전체 화면 PS, SceneColor 가산), view별 경로 분기 | 단위 시험(묶음·그래프 선언), renderer self-test 통과 유지 |
+| RS2a | 쿠킹 렌더 경로 집합(25.2절 — 셰이더 타입 desc 조건), PDO 셰이딩 위치(25.3절), 머티리얼 pass 타입 `GBufferVertex`·`GBufferPixel`, GBuffer 인코딩·해독 HLSL(`/Engine/Private/Deferred/GBufferEncoding.rsh`)과 같은 식의 C++(`Renderer/GBufferEncoding.h`), 직접광 함수를 표면 값 입력으로 나눔(Forward+·Deferred 공용) | 인코딩 왕복 CPU 시험(법선 10 bit·base color sRGB 8 bit·shading model 4 bit), 타입 등록·거르기 시험, 경로 집합별 조합 열거·묶음 판정, 쿠킹 설정·라이브러리 머리 왕복 |
+| RS2b | 경로 선택 `ViewDesc::renderPath`(25.2절 — 그래프와 함께 넣어 반쯤 된 경로 값을 두지 않는다), 경로별 머티리얼 GPU 자원, Deferred 그래프: GBuffer base pass(MRT 4 — SceneColor·A·B·C, 깊이 prepass 켬이면 Equal 읽기 전용), `DeferredLightingPass`(전체 화면 PS, SceneColor 가산), view별 경로 분기 | 단위 시험(묶음·그래프 선언), renderer self-test 통과 유지 |
 | RS2c | self-test: 장면 E를 Forward+·Deferred 두 경로로 그려 영상 대조(계획 API02 — 채널 ±8·2%, 14.7절 MRD10), Deferred 깊이 = Forward+ 깊이, GBufferA 법선 = CPU 참조 법선(10 bit 양자화 안) | 장치 8개(GLES는 쿠킹 형식이 없어 NOT RUN — 25.6절) |
 
 ### 25.2 경로 선택
 
 - `ViewDesc::renderPath`(`RenderPath::ForwardPlus` 기본·`RenderPath::Deferred`)다. 결정(1절 표 "렌더 경로")대로 view마다 고르고 같은 장면의 두 view가 다른 경로여도 된다. 기본을 Forward+로 둔 것은 기존 호스트·기준 영상을 바꾸지 않기 위해서다 — UE desktop 기본은 Deferred(`r.ForwardShading` 0)라 Sandbox 호스트 선택은 RS6(후처리 기준 영상 갱신)과 함께 정한다.
-- **쿠킹 렌더 경로 집합**(교차 검증 반영): UE는 플랫폼의 `r.ForwardShading`(`IsForwardShadingEnabled`)으로 base pass 타입을 forward·deferred 중 한쪽만 컴파일한다. Rocks도 프로젝트 쿠킹 설정 `renderPaths`(`ForwardPlus`·`Deferred` 집합, 기본 `ForwardPlus`)를 두고, 쿠커가 그 집합을 형식 사실(`ShaderFormatFacts::renderPaths`)에 실어 렌더러 거르기(`ForwardOpaque*`는 ForwardPlus, `GBuffer*`는 Deferred가 있을 때만)가 본다 — 늘 두 경로를 컴파일하면 base pass job·라이브러리·쿠킹 시간이 두 배다(셰이더 컴파일 시간 우선 방침). TestContent는 두 경로를 다 쓴다(RS2c 대조). 머티리얼 묶음 완결 판정(`MaterialBundlePasses`)·엔진 기본 머티리얼 완결 검사(EC3)는 집합 안의 경로 타입만 요구한다. view가 쿠킹하지 않은 경로를 고르면 그 view의 머티리얼 판정은 Skip이고 기본 머티리얼도 없으면 그 view는 그리지 않고 렌더러마다 Error 한 번이다(조용히 다른 경로로 바꾸지 않는다). 쿠커·형식 사실 쪽 변경은 머티리얼·셰이더 시스템 세션에 알리고 함께 바꾼다.
+- **쿠킹 렌더 경로 집합**(교차 검증 반영): UE는 플랫폼의 `r.ForwardShading`(`IsForwardShadingEnabled`)으로 base pass 타입을 forward·deferred 중 한쪽만 컴파일한다. Rocks도 프로젝트 쿠킹 설정 `renderPaths`(`ForwardPlus`·`Deferred` 집합, 기본 `ForwardPlus`)를 두고, 쿠커가 그 집합을 형식 사실(`ShaderFormatFacts::renderPaths`)에 실어 렌더러 거르기(`ForwardOpaque*`는 ForwardPlus, `GBuffer*`는 Deferred가 있을 때만)가 본다 — 늘 두 경로를 컴파일하면 base pass job·라이브러리·쿠킹 시간이 두 배다(셰이더 컴파일 시간 우선 방침). TestContent는 두 경로를 다 쓴다(RS2c 대조). 경로 조건은 거르기 함수가 아니라 셰이더 타입 desc의 `renderPaths`(ShaderSystem 12.2절 SSD5·SSD25 개정 75 — `ForwardOpaque*` ForwardPlus, `GBuffer*` Deferred, depth pass·엔진 타입 0)에 둔다. 판정 `ShaderTypeAvailableInFormat` 하나를 쿠커 열거·엔진 기본 머티리얼 완결 검사(EC3)·런타임 완결성 검사·머티리얼 묶음 완결 판정(`MaterialBundlePasses` — 라이브러리 머리의 경로)이 함께 써서 집합 안의 경로 타입만 요구한다(거르기 함수에 넣으면 EC3가 경로 밖 타입을 빠진 것으로 본다). 프로젝트 쿠킹은 Engine·Project 라이브러리 둘 다 같은 집합이다(RS2b의 `DeferredLightingPass`도 Deferred가 있을 때만 — 엔진 전용 쿠킹은 설정 기본값 ForwardPlus). 집합 값은 cookKey에 든다(형식 정의 SHA가 아니다). view가 쿠킹하지 않은 경로를 고르면 그 view의 머티리얼 판정은 Skip이고 기본 머티리얼도 없으면 그 view는 그리지 않고 렌더러마다 Error 한 번이다(조용히 다른 경로로 바꾸지 않는다). 쿠커·형식 사실 쪽 변경은 머티리얼·셰이더 시스템 세션에 알리고 함께 바꾼다.
 - 경로마다 다른 것은 base pass(`ForwardOpaque` vs `GBuffer`)와 조명 pass(base pass 안 vs `DeferredLightingPass`)뿐이다. depth prepass·velocity·HZB·light grid는 두 경로가 같다(light grid는 Deferred 조명 pass도 읽는다 — 7.3절).
 
 ### 25.3 GBuffer(RS2a)
@@ -32,8 +32,8 @@
 - **머티리얼 pass 타입**(14.3절 표의 `GBuffer` — VS·PS, Opaque·Masked, 정점·표면·PDO): `GBufferVertex`(ForwardOpaqueVertex와 같은 정점 경로 — 위치 불변), `GBufferPixel`(`EvaluateMaterialSurface` → 인코딩, emissive는 MRT0). 원문 `/Engine/Private/BasePass/GBufferPass.rsf`, `RENDER_PATH_DEFERRED 1`. 거르기는 ForwardOpaque와 같다(지원 머티리얼 전부 — 모든 shading model은 두 경로를 가진다, 14.2절). GBuffer profile 퍼뮤테이션(14.3절 {기본, +D, +E, +D+E})은 D·E가 생길 때 더한다 — RS2는 기본 하나다.
 - **shading model 번호**: Rocks `ShadingModel` 번호가 UE와 같다(Unlit 0, DefaultLit 1 — 14.2절)는 것을 static_assert로 고정한다. 지운 GBufferB(0)가 Unlit으로 읽혀 조명 pass가 건너뛴다(깊이 원평면 판정과 이중 방어).
 - **법선**은 정규화하지 않은 머티리얼 출력도 그대로 인코딩하고 해독에서 정규화한다(UE와 같다).
-- **PDO 셰이딩 위치**(교차 검증 반영): UE `ApplyPixelDepthOffsetToMaterialParameters`(`Sh/Private/MaterialTemplate.ush:4839–`)는 PDO만큼 카메라에서 멀어진 위치로 조명한다. Rocks `MeshPassPixelDepthOffsetDepth`는 깊이만 밀고 셰이딩 위치는 RS1에서 옮기기로 남겨 두었다(MeshPassCommon 주석) — RS2a에서 Forward+ base pass의 조명 위치도 같은 양만큼 옮긴다(Deferred는 깊이에서 복원하므로 저절로 맞는다). 두 경로 대조에 PDO DefaultLit을 넣는다.
-- **직접광 공용화**: `ForwardDirectLighting(inputs, surface)`를 표면 값(위치·법선·V·ShadingParameters·svPosition·view 깊이) 입력의 `EvaluateDirectLighting(surface, …)`로 나누고, Forward+ base pass와 `DeferredLightingPass`가 같은 함수를 부른다(7.3절 — 계획 API02의 장치).
+- **PDO 셰이딩 위치**(교차 검증 반영): UE `ApplyPixelDepthOffsetToMaterialParameters`(`Sh/Private/MaterialTemplate.ush:4839–4910`)는 절대 world 위치(`AbsoluteWorldPosition`)만 카메라 반대쪽으로 옮기고 forward 조명이 쓰는 카메라 상대 위치(`WorldPosition_CamRelative`)는 옮기지 않는다 — UE forward와 deferred(깊이에서 복원)는 PDO 픽셀에서 조명 위치가 다르고, 원근 모드의 이동 거리(PDO·cos)도 깊이 변화(view 깊이 + PDO·cos)와 어긋난다. Rocks는 `MeshPassApplyPixelDepthOffset(inout inputs)`(깊이를 내는 같은 함수 — prepass·base pass Equal)가 셰이딩 위치를 **기록한 깊이가 나타내는 화소 광선 위 점**(원근: 위치 × (w + max(offset, 0)) / w — 카메라가 translated world 원점, 직교: view 전방 × max(offset, 0))으로 옮겨 두 경로가 같은 위치로 조명한다(Deferred는 깊이에서 복원하므로 저절로 맞는다). 머티리얼 평가 뒤에 부르므로 표면 값은 UE처럼 바뀌지 않는다. 두 경로 대조에 PDO DefaultLit을 넣는다.
+- **직접광 공용화**: 광원 읽기·BxDF·light grid 셀 순회를 `/Engine/Private/Lighting/DirectLighting.rsh`로 옮기고 표면 값 입력 `EvaluateDirectLighting(DirectLightingSurface)`(위치·법선·V·svPosition·ShadingParameters — view 깊이는 위치에서 구한다)로 나눈다. 광원 데이터·grid 버퍼 이름은 include하는 쪽이 매크로(`DIRECT_LIGHTING_LIGHT_DATA`·`DIRECT_LIGHTING_LIGHT_GRID`)로 준다 — Forward+는 base pass 파라미터(`forwardLight_*`), `DeferredLightingPass`는 자기 파라미터. `ForwardLighting.rsh`는 머티리얼 문맥을 표면 값으로 바꾸는 `ForwardDirectLighting(inputs, surface)`만 남는다(7.3절 — 계획 API02의 장치). 광원 데이터 이름(`ForwardLight*`)은 UE처럼 두 경로가 같이 쓴다.
 
 ### 25.4 Deferred 그래프(RS2b)
 
@@ -51,13 +51,14 @@
   - 장면 색: 두 경로 차이 채널 ±8/255·2% 안(계획 API02, MRD10 — 차이 원인은 GBuffer 양자화: 법선 10 bit·base color sRGB 8 bit·metallic·roughness 8 bit). 이 허용 오차는 **중간 roughness 장면**(장면 E 0.45) 조건이다 — roughness 하한 근처에서는 법선 10 bit(약 0.06°)가 하이라이트를 크게 바꾸므로 그런 픽셀은 아래 양자화 표면 CPU 참조로 대조한다(교차 검증 반영).
   - 깊이: 두 경로 bit 일치(같은 prepass).
   - GBufferA 법선: CPU 참조 법선과 10 bit 양자화 안.
-  - Deferred 장면 색도 CPU 조명 참조(양자화한 표면 값 — C++ `DecodeGBuffer(EncodeGBuffer(…))`)와 24.5절 허용 오차 안.
+  - Deferred 장면 색도 CPU 조명 참조(양자화한 표면 값 — C++ `DecodeGBuffer(EncodeGBuffer(…))`)와 24.5절 허용 오차 안. GPU의 sRGB 인코딩은 근사가 허용되고 float→UNORM 동률 처리도 구현마다 달라 GBuffer readback을 CPU 인코딩과 byte로 대조할 때는 ±1 LSB를 허용한다(RS2a 리뷰 반영).
 - 장면 D(Unlit 머티리얼 전부)를 Deferred로도 그려 Forward+와 같은 색인지(Unlit은 emissive만 — 조명 pass가 B = Unlit·깊이 0 픽셀을 각각 건너뛴다).
 - 교차 검증 반영 빈틈: depth prepass 끔 Deferred의 순서와 결과, 한 프레임에 Forward+ view와 Deferred view가 같이 있는 경우(view별 light grid·파라미터 사본), 직교·view 사각형 offset Deferred view, 마스크(Equal + clip)·양면 뒷면 법선 GBuffer, PDO DefaultLit 두 경로, 쿠킹하지 않은 경로를 고른 view의 판정.
 
 ### 25.6 남는 것
 
 - 렌더 경로 집합을 바꾸면(타입 추가 포함) 엔진·TestContent 쿠킹을 다시 해야 한다(묶음 완결 판정이 새 타입을 요구한다).
+- RS2a 렌더러는 Forward+만 그린다 — Project 집합에 ForwardPlus가 없으면 `RendererGpu::Open`이 Error 한 번과 `Unsupported`로 거부한다(Deferred만 쿠킹한 설정에서 묶음 판정은 Complete인데 base pass가 없는 어긋남을 막는다). RS2b는 묶음 판정을 (머티리얼, 경로) 단위로 넓혀 view 경로의 base pass가 있을 때 Complete가 되게 하고 이 거부를 지운다.
 - GLES 4 MRT 영상(17절 RS2 (c))은 Windows 쿠킹에 GLES 형식이 없어 renderer self-test가 NOT RUN이다(RS0b부터 같은 상태) — Android 형식 쿠킹(SH6)과 함께 확인한다.
 - GBuffer D·E·F, 메모리 없는 attachment(RQ24)·subpass(모바일 deferred 단일 pass)는 RS9·RS7·RS8이다.
 - 광원 함수가 있는 광원은 atlas(RS9) 전까지 7.3절대로 `Unsupported`다(RS1 광원 데이터에 광원 함수가 아직 없다).

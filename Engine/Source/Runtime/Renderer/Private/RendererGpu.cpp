@@ -431,6 +431,19 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
 
 Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
                                const SharedConstantSlotTable& slots) noexcept {
+    // 렌더러는 아직 Forward+ base pass만 그린다(Deferred 그래프는 RS2b —
+    // Docs/Design/Renderer 25.2절). Forward+를 쿠킹하지 않은 Project 집합은 묶음 판정이
+    // ForwardOpaque를 요구하지 않아 머티리얼마다 실패하므로, 여기서 한 번 크게 거부한다(조용히 다른
+    // 경로로 바꾸지 않는다).
+    if (projectShaders != nullptr && (projectShaders->Library().Facts().renderPaths &
+                                      shader::ShaderRenderPathForwardPlus) == 0) {
+        Log::Error(LogRenderer,
+                   "The project shader set was cooked without the ForwardPlus render path "
+                   "(cook settings renderPaths); this renderer draws only Forward+ until the "
+                   "Deferred path lands, so it cannot open");
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 깊이 픽셀 셰이더는 정점 입력 축이 없는 유틸리티 타입이고 velocity 픽셀은 메시 pass 타입이다.
     PassShaders depth;
     PassShaders velocity;

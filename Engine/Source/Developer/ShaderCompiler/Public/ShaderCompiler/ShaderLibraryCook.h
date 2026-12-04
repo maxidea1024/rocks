@@ -60,7 +60,8 @@ namespace rocks::shader {
 // 비에셋 산출물 단계 정체성의 processor). 바꾸면 모든 라이브러리 cookKey가 바뀐다.
 inline constexpr Guid ShaderLibraryCookerGuid{0x52534c434f4f4b31ull, 0x9d2e4b7a1c3f5e01ull};
 // cookKey byte 배치 버전이다(SSD46 — 배치를 바꾸면 올린다). 2: 항목마다 묶음 id(16.5절 SSD88).
-inline constexpr uint32 ShaderLibraryCookKeyVersion = 2;
+// 3: 형식 정의 해시 뒤 렌더 경로 u8(12.2절 SSD25 개정 75).
+inline constexpr uint32 ShaderLibraryCookKeyVersion = 3;
 
 struct ShaderLibraryCookDesc {
     Allocator* allocator = nullptr;

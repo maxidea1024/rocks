@@ -51,7 +51,8 @@ struct CookSettings {
     ROCKS_GENERATED_BODY()
 
     explicit CookSettings(Allocator& allocator) noexcept
-        : alwaysCook(allocator), neverCook(allocator), primaryAssets(allocator) {
+        : alwaysCook(allocator), neverCook(allocator), primaryAssets(allocator),
+          renderPaths(allocator) {
     }
 
     ROCKS_PROPERTY() Array<String> alwaysCook;
@@ -62,7 +63,19 @@ struct CookSettings {
     // 참이면 셰이더 라이브러리 단계가 개발 전용 퍼뮤테이션을 넣는다(기본 false — AssetSystem 10.3절
     // 2항). CookSettings SHA-256에 들어가고, 단계의 cookKey도 이 값을 담는다(10.3.1절 A4f3 1번).
     ROCKS_PROPERTY() bool cookDevelopmentShaders = false;
+    // 쿠킹할 렌더 경로 이름("ForwardPlus"·"Deferred" — Docs/Design/Renderer 25.2절, UE
+    // r.ForwardShading처럼 쓰지 않는 경로의 base pass 셰이더를 컴파일하지 않는다). 비면
+    // ForwardPlus다. 셰이더 라이브러리 단계가 형식 사실 renderPaths로 옮긴다(ShaderSystem 12.2절
+    // SSD25 개정 75).
+    // 순서는 뜻이 없다(비트 집합) — 순서만 바꿔도 설정 파일 SHA가 바뀌어 재쿠킹 판정이 달라질 수
+    // 있으니 한 순서(ForwardPlus, Deferred)로 쓴다.
+    ROCKS_PROPERTY() Array<String> renderPaths;
 };
+
+// CookSettings::renderPaths의 비트(ShaderRenderPathBits)다. 비면 ForwardPlus다. 모르는
+// 이름·중복이면 거짓이고 failedIndex에 순번을 둔다(LoadCookSettings가 같은 검사를 한다).
+ROCKS_ASSETCOOKER_API bool CookRenderPathBits(const CookSettings& settings, uint32& bits,
+                                              uint32& failedIndex) noexcept;
 
 // 엔진 필수 에셋 하나다(Docs/Design/AssetSystem 10.4절 결정 1 — 엔진 코드가 고정 AssetId로 쥐는
 // `/Engine` 에셋). path는 `/Engine/...` 논리 경로, id는 AssetId 텍스트(`{8-4-4-4-12}`), type은 대표
@@ -153,7 +166,9 @@ enum class CookConfigField : uint8 {
     // 번호).
     AudioCook,
     // 엔진 필수 에셋(10.4절 — index = 항목 순번, item = EngineRequiredAssetField).
-    RequiredAsset
+    RequiredAsset,
+    // 렌더 경로 이름(index = 순번 — 모르는 이름·중복, Renderer 25.2절).
+    RenderPaths
 };
 
 // TargetProfiles 실패 칸·파일의 대응이다(같은 이름 값 1:1 — 10.3.1절).

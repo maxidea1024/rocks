@@ -175,9 +175,11 @@ bool ShaderTypeRegistry::Check(const ShaderTypeDesc* desc, Span<const ShaderType
     }
 
     if ((desc->requiredFeatures & ~AllShaderFeatures) != 0 ||
+        (desc->renderPaths & ~AllShaderRenderPaths) != 0 ||
         (desc->flags & ~AllShaderTypeFlags) != 0 || !IsKnownHlsl2021(desc->hlsl2021)) {
         Fail(ErrorCode::InvalidArgument, name,
-             "shader type features, flags or HLSL 2021 choice are outside the vocabulary");
+             "shader type features, render paths, flags or HLSL 2021 choice are outside the "
+             "vocabulary");
         return false;
     }
 
