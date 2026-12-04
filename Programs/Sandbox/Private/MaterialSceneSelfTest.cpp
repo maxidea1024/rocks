@@ -25,6 +25,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <HostConfig/HostSettings.h>
 #include <Material/Material.generated.h>
+#include <Material/EngineMaterialIds.h>
 #include <Material/Material.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
@@ -109,6 +110,12 @@ constexpr double SharedSamplerTiling = 2.0;
 constexpr double MaskQuadrants[4] = {40.0 / 255.0, 100.0 / 255.0, 170.0 / 255.0, 230.0 / 255.0};
 // 장면 색 대조 허용 오차(선형 채널 — RGBA16Float와 래스터 보간 여유)다.
 constexpr float ColorTolerance = 0.01f;
+// 엔진 기본 머티리얼(M_DefaultSurface)의 격자다: 칸 parity(floor(x/100)+floor(y/100)+floor(z/100))
+// 짝수 0.2, 홀수 0.5(선형 emissive — Engine/SourceArt/Materials/M_DefaultSurface.rmaterial).
+constexpr double DefaultGridCell = 100.0;
+constexpr float DefaultGridColors[2] = {0.2f, 0.5f};
+// 격자선에서 이 거리(cm — 300~550 cm 앞에서 한두 픽셀) 안은 경계로 본다.
+constexpr double DefaultGridMargin = 4.0;
 // 장면 크기(정사각 — 원근 90°)다.
 constexpr int32 SceneSize = 256;
 // 카메라 위치다(원점 근처 — 큰 월드 정밀도는 1부가 본다).
@@ -123,7 +130,8 @@ enum class Shape : uint8 {
     Plane
 };
 
-// 장면 D 인스턴스다. material이 Count면 단면 상수 머티리얼(M_UnlitConstant)로 뒷면을 보인다.
+// 장면 D 인스턴스다. material이 Count면 section 머티리얼이 없다(엔진 기본 머티리얼로 그린다 —
+// Renderer 23.6절 RS0b5).
 struct SceneInstance {
     Shape shape = Shape::Cube;
     TestMaterial material = TestMaterial::UnlitConstant;
@@ -160,7 +168,10 @@ const SceneInstance SceneD[] = {
     {Shape::Cube, TestMaterial::Pdo,
      Place(Vec3d(0.6, 0.6, 0.6), Rotator<double>(), Vec3d(Distance, 0.0, -Row))},
     {Shape::Plane, TestMaterial::SharedSamplerClamp,
-     Place(Vec3d(0.9, 0.9, 0.9), Rotator<double>(90.0, 0.0, 0.0), Vec3d(Distance, Column, -Row))}};
+     Place(Vec3d(0.9, 0.9, 0.9), Rotator<double>(90.0, 0.0, 0.0), Vec3d(Distance, Column, -Row))},
+    // 머티리얼 없는 벽(엔진 기본 머티리얼 — 시야 전체 뒤, world x = 650 cm라 x 격자선을 피한다).
+    {Shape::Plane, TestMaterial::Count,
+     Place(Vec3d(12.0, 12.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(550.0, 0.0, 0.0))}};
 constexpr uint32 SceneDCount = sizeof(SceneD) / sizeof(SceneD[0]);
 
 // 장면 B(둘째 장면 — 같은 그래프에 기록)다: 텍스처 머티리얼 plane 하나. 둘째 프레임에서 이 장면의
@@ -359,6 +370,30 @@ void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> in
             const Vec3d hitPoint = origin + direction * best.t;
             pixel.viewZ = view.translatedWorldToView.TransformPoint(hitPoint).z;
             pixel.cameraDistance = hitPoint.Length();
+            if (instance.material == TestMaterial::Count) {
+                // 엔진 기본 머티리얼: 월드 위치 격자 parity다(id = 인스턴스 × 4 + parity).
+                const Vec3d world = hitPoint + view.cameraLocation;
+                const double cells[3] = {math::Floor(world.x / DefaultGridCell),
+                                         math::Floor(world.y / DefaultGridCell),
+                                         math::Floor(world.z / DefaultGridCell)};
+                const int64 sum = static_cast<int64>(cells[0] + cells[1] + cells[2]);
+                const uint32 parity = static_cast<uint32>(sum & 1);
+                pixel.id = best.instance * 4 + parity;
+                const double coordinates[3] = {world.x, world.y, world.z};
+                for (const double coordinate : coordinates) {
+                    const double offset =
+                        coordinate - math::Floor(coordinate / DefaultGridCell) * DefaultGridCell;
+                    pixel.nearEdge = pixel.nearEdge || offset < DefaultGridMargin ||
+                                     offset > DefaultGridCell - DefaultGridMargin;
+                }
+
+                for (int channel = 0; channel < 3; ++channel) {
+                    pixel.color[channel] = DefaultGridColors[parity];
+                }
+
+                continue;
+            }
+
             double u = best.u;
             double v = best.v;
             SampledUv(instance.material, u, v);
@@ -687,6 +722,8 @@ struct LoadedContent {
     }
 
     const Material* materials[TestMaterialCount] = {};
+    // 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId — /Engine 마운트, 모든 쿠킹에 든다)이다.
+    const Material* engineDefault = nullptr;
     Array<UploadedTexture> textures;
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
@@ -705,9 +742,15 @@ material::MaterialTextureExtent TextureExtentOf(void* user,
     return material::MaterialTextureExtent{};
 }
 
+// 시험 머티리얼의 렌더 id다(Count — 머티리얼 없음 — 는 null).
 render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
-    return render::RenderMaterialId{SlotHandle{static_cast<uint32>(material), 1}};
+    return material == TestMaterial::Count
+               ? render::RenderMaterialId{}
+               : render::RenderMaterialId{SlotHandle{static_cast<uint32>(material), 1}};
 }
+
+// 엔진 기본 머티리얼의 렌더 id다(시험 머티리얼 다음 index).
+constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
 // 한 번의 장면 실행 결과다(장면 D view 하나).
 struct SceneRun {
@@ -761,10 +804,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         return;
     }
 
-    render::RenderMaterialAdd materialAdds[TestMaterialCount];
-    for (uint32 index = 0; index < TestMaterialCount; ++index) {
-        const Material& material = *content.materials[index];
-        materialAdds[index].id = MaterialIdOf(static_cast<TestMaterial>(index));
+    // 시험 머티리얼과 엔진 기본 머티리얼(마지막)이다.
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    for (uint32 index = 0; index <= TestMaterialCount; ++index) {
+        const bool engineDefault = index == TestMaterialCount;
+        const Material& material =
+            engineDefault ? *content.engineDefault : *content.materials[index];
+        materialAdds[index].id = engineDefault ? EngineDefaultMaterialId
+                                               : MaterialIdOf(static_cast<TestMaterial>(index));
         render::RenderMaterialDesc& materialDesc = materialAdds[index].desc;
         materialDesc.parameters = material.parameters.View();
         materialDesc.artifacts = material.artifacts.View();
@@ -773,7 +820,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             static_cast<uint32>(material.referencedTextures.Size());
         materialDesc.parameterCollectionCount =
             static_cast<uint32>(material.parameterCollections.Size());
-        materialDesc.textures = content.textureRefs[index].View();
+        materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
+                                              : content.textureRefs[index].View();
     }
 
     const render::RenderMeshAdd meshAdds[] = {
@@ -823,6 +871,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         packetB.views = Span<const render::ViewDesc>(&view, 1);
         if (frame == FirstFrame) {
             packetD.changes.materialAdds = materialAdds;
+            packetD.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packetD.changes.meshAdds = meshAdds;
             packetD.changes.adds = addsD;
             packetB.changes.adds = Span<const render::RenderInstanceAdd>(&addB, 1);
@@ -1023,13 +1072,44 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
               "each test material instance is visible except the one-sided back face");
     }
 
+    // 엔진 기본 머티리얼 벽은 격자 두 색이 모두 보인다(월드 위치 공급 — 없으면 한 색, MD15).
+    uint32 parities[2] = {};
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const uint32 id = reference[pixel].id;
+        if (id != NoHit && SceneD[id / 4].material == TestMaterial::Count) {
+            ++parities[id % 4];
+        }
+    }
+
+    Check(parities[0] > 0 && parities[1] > 0,
+          "the engine default material wall shows both grid colors");
+
     const float* depth = reinterpret_cast<const float*>(run.depth.Data());
     uint32 pdoPixels = 0;
     uint32 pdoMismatches = 0;
+    // id 경계(이웃 8 픽셀에 다른 id — 래스터 덮임이 CPU 광선과 다를 수 있다)는 색 대조처럼 뺀다.
+    const auto interior = [&](usize pixel) noexcept {
+        const int32 x = static_cast<int32>(pixel % SceneSize);
+        const int32 y = static_cast<int32>(pixel / SceneSize);
+        if (x == 0 || y == 0 || x + 1 == SceneSize || y + 1 == SceneSize) {
+            return false;
+        }
+
+        for (int32 dy = -1; dy <= 1; ++dy) {
+            for (int32 dx = -1; dx <= 1; ++dx) {
+                if (reference[static_cast<usize>(y + dy) * SceneSize + x + dx].id !=
+                    reference[pixel].id) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    };
     for (usize pixel = 0; pixel < pixels; ++pixel) {
         const PixelReference& expected = reference[pixel];
         if (expected.id == NoHit || SceneD[expected.id / 4].material != TestMaterial::Pdo ||
-            depth[pixel] == 0.0f) {
+            !interior(pixel)) {
             continue;
         }
 
@@ -1133,7 +1213,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
             constexpr usize SwapTextureIndex = 2;
-            bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 3).IsOk();
+            bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 4).IsOk();
             for (const AssetId id : textureIds) {
                 const AssetLease* lease = load(id, GeneratedType<Texture>::Id());
                 loaded = loaded && lease != nullptr;
@@ -1216,6 +1296,21 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
             }
 
+            // 엔진 기본 머티리얼(고정 id)을 읽는다.
+            if (const AssetLease* lease =
+                    load(EngineDefaultSurfaceMaterialId, GeneratedType<Material>::Id());
+                lease != nullptr) {
+                (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
+                    ObjectRegistry& registry = manager.Registry();
+                    auto resolved = registry.Resolve<Material>(registry.OwnerAccess(), object);
+                    auto value = resolved ? resolved.Value().Get()
+                                          : Result<Material*>::Failure(resolved.Error());
+                    content.engineDefault = value ? value.Value() : nullptr;
+                });
+            }
+
+            loaded = loaded && content.engineDefault != nullptr &&
+                     content.engineDefault->referencedTextures.IsEmpty();
             Check(loaded, "the test materials and textures load from the cook and upload");
             MaterialMesh cube;
             MaterialMesh plane;

@@ -153,6 +153,19 @@
 - 기본 머티리얼 에셋 들어옴(머티리얼 EC4 push 32c6d80cf): `<Material/EngineMaterialIds.h>` `rocks::EngineDefaultSurfaceMaterialId`(740a1bef-3301-4c55-bd57-1e11ac78a5f3) = `/Engine/Materials/M_DefaultSurface`, `Engine/Config/EngineContent.json` 필수 항목이라 모든 쿠킹에 든다(EC3 완결 검사 통과 — D3D12_SM6). 시험 머티리얼 원본은 `.rmaterial`(임포터 `material_source`, MaterialSystem 4.7절 — 예: `Engine/SourceArt/Materials/M_DefaultSurface.rmaterial`)로 쓴다.
 - 기본 머티리얼은 고정 AssetId `EngineDefaultSurfaceMaterialId`(AssetSystem 10.4 EC4 — 상수와 `EngineContent.json` 항목 대조 시험)이고 게임 lane이 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 `engineDefaultMaterial` 머티리얼로 보낸다(렌더러 lease — 표에서 지우지 않는다). 대체가 필요한 그리기가 생겼는데 기본 머티리얼이 표에 없거나 base pass 묶음이 불완전하면 Fatal이다(EC3의 쿠킹 완결 검사를 통과한 결과와 시작 gate를 지킨 게임 쪽에서는 일어나지 않는다 — 21.4절).
 - 시험: 대체 넷과 `Wait` 비대체(판정 함수 단위 시험), 기본 머티리얼 없음의 Fatal 판정(판정 함수 — death test·probe 대화상자 금지).
+- **구현(개정 36).**
+  - 판정 함수 `ChooseSectionMaterial(own, engineDefault, hasContext)`(`Renderer/RenderMaterialTable.h`, 순수 함수) → `SectionMaterialChoice`:
+    | section 머티리얼 | 기본 머티리얼 | 결과 |
+    |---|---|---|
+    | `Draw` | — | `Own` |
+    | `Wait` | — | `Wait`(그리지 않음) |
+    | 없음(null·표에 없음) 또는 `Skip` | `Draw` | `EngineDefault` |
+    | 〃 | `Wait` | `Wait` |
+    | 〃 | 없음 또는 `Skip` | 문맥 없으면 `Wait`, 있으면 `MissingDefault` |
+  - `SceneChangeList::engineDefaultMaterial`(null이면 그대로): 같은 packet의 머티리얼 추가 뒤 `RenderMaterialTable::SetEngineDefault`가 받는다. 표가 사용자 하나를 잡아 그 머티리얼은 지워지지 않는다(바꾸면 옛 것의 사용자를 놓는다). 살아 있지 않은 id는 계약 위반(Log Error, 그대로)이다. 바꾸면 그 id를 바뀐 목록에 넣어 `Skip` section이 있는 행을 다시 만든다. 기본 머티리얼의 판정이 바뀔 때도 같다(`RebuildRowsUsing`이 기본 머티리얼 id를 `Skip` section의 사용으로 본다).
+  - `RenderScene` section 상태는 section 머티리얼 자신의 판정·원인에 `choice`를 더한다. 대체한 section의 그리기 항목은 기본 머티리얼 id로 만들고 컬·material depth 여부도 기본 머티리얼 것이다. 상태가 바뀔 때 `EngineDefault`는 Warning("drawn with the engine default material"), `MissingDefault`는 Error 로그다. 장면은 `MissingDefault` section 수를 센다.
+  - `Renderer::ApplyFrame`은 머티리얼 변경을 반영한 뒤 어느 장면이든 `MissingDefault` section이 있으면 `Log::Fatal`이다(쿠킹 완결 검사와 시작 gate를 지킨 게임에서는 일어나지 않는 계약 위반 — 21.4절). 판정 시험은 함수 단위로만 한다.
+  - self-test 4부: 장면 D 뒤에 머티리얼 없는 plane 벽(카메라 앞 550 cm, 격자 칸 경계를 피한 x)을 두고, 첫 packet이 `M_DefaultSurface`를 추가하며 `engineDefaultMaterial`로 보낸다. CPU 참조는 월드 위치 격자 parity(`floor(x/100)+floor(y/100)+floor(z/100)` 짝수 0.2, 홀수 0.5)이고 격자선 근처는 경계로 뺀다. 두 색이 모두 나와야 한다(MD15 — 월드 위치를 공급하지 않으면 한 색). 벽이 배경을 채우므로 PDO 깊이 확인도 id 경계(이웃 8 픽셀)를 뺀다(전에는 배경 깊이 0이 가장자리 덮임 차이를 가렸다). 결과: 장치 6개 PASS, GLES NOT RUN.
 
 ### 23.7 RS0b4 — 화면 연결
 

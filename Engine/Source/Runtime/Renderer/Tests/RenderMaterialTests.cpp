@@ -451,7 +451,7 @@ TEST(RenderMaterial_ConstantsEvaluatedOnRenderLane) {
 }
 
 // 시험 9: 텍스처 Pending → Ready는 다음 프레임 적용이 다시 판정해 항목을 만들고, 문맥을 바꾸면(묶음
-// 불완전) 다음 적용에서 모든 장면의 항목이 빠진다.
+// 불완전) 다음 적용에서 모든 장면의 section이 엔진 기본 머티리얼로 그려진다.
 TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
@@ -485,11 +485,102 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     REQUIRE(renderer.ApplyFrame(next, 2));
     CHECK(scene->DrawItems(0).Size() == 6);
 
+    // 묶음이 불완전해지면 section 머티리얼은 Skip이고 엔진 기본 머티리얼(다른 묶음 — 늘 Complete)로
+    // 그린다(23.6절). 기본 머티리얼은 packet으로 정한다.
+    renderer_test::TestMaterialOptions fallbackOptions;
+    fallbackOptions.shaderSet = 0x5B;
+    renderer_test::TestMaterial fallback(allocator, fallbackOptions);
+    REQUIRE(fallback.ready);
+    const render::RenderMaterialAdd fallbackAdds[] = {{Material(1), fallback.Desc()}};
+    render::RendererFramePacket withDefault;
+    withDefault.scene = Scene;
+    withDefault.changes.materialAdds = fallbackAdds;
+    withDefault.changes.engineDefaultMaterial = Material(1);
+    REQUIRE(renderer.ApplyFrame(withDefault, 3));
+    context.completeBundle = renderer.Materials().Find(Material(1))->bundleId;
     context.bundle = render::MaterialBundleState::Incomplete;
     renderer.SetMaterialContext(&context.context);
-    REQUIRE(renderer.ApplyFrame(next, 3));
-    CHECK(scene->DrawItems(0).IsEmpty());
+    REQUIRE(renderer.ApplyFrame(next, 4));
     CHECK(scene->SectionStates(0)[1].reason == RenderMaterialReason::Incomplete);
+    CHECK(scene->SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    REQUIRE(scene->DrawItems(0).Size() == 6);
+    for (const DrawItemKey& item : scene->DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(1));
+    }
+
+    CHECK(scene->MissingDefaultSections() == 0);
+}
+
+// 시험 11: 대체 판정 함수(23.6절) — 넷의 대체와 Wait 비대체, 기본 머티리얼 없음(문맥 있으면
+// MissingDefault — 렌더러 Fatal, 문맥 없으면 Wait).
+TEST(RenderMaterial_ChooseSectionMaterial) {
+    using render::ChooseSectionMaterial;
+    using render::SectionMaterialChoice;
+    SystemAllocator allocator;
+    render::RenderMaterial draw(allocator);
+    draw.verdict = RenderMaterialVerdict::Draw;
+    render::RenderMaterial skip(allocator);
+    skip.verdict = RenderMaterialVerdict::Skip;
+    render::RenderMaterial wait(allocator);
+    wait.verdict = RenderMaterialVerdict::Wait;
+    CHECK(ChooseSectionMaterial(&draw, nullptr, true) == SectionMaterialChoice::Own);
+    CHECK(ChooseSectionMaterial(&draw, &skip, true) == SectionMaterialChoice::Own);
+    CHECK(ChooseSectionMaterial(&wait, &draw, true) == SectionMaterialChoice::Wait);
+    // 대체: 머티리얼 없음과 Skip(미지원·컬렉션·묶음 불완전·자원 Failed는 모두 Skip이다).
+    CHECK(ChooseSectionMaterial(nullptr, &draw, true) == SectionMaterialChoice::EngineDefault);
+    CHECK(ChooseSectionMaterial(&skip, &draw, true) == SectionMaterialChoice::EngineDefault);
+    CHECK(ChooseSectionMaterial(&skip, &wait, true) == SectionMaterialChoice::Wait);
+    CHECK(ChooseSectionMaterial(nullptr, nullptr, true) == SectionMaterialChoice::MissingDefault);
+    CHECK(ChooseSectionMaterial(&skip, &skip, true) == SectionMaterialChoice::MissingDefault);
+    CHECK(ChooseSectionMaterial(nullptr, nullptr, false) == SectionMaterialChoice::Wait);
+    CHECK(StringView(render::SectionMaterialChoiceName(SectionMaterialChoice::MissingDefault)) ==
+          StringView("MissingDefault"));
+}
+
+// 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기
+// 전에는 MissingDefault로 세며, 표가 붙잡아 지워지지 않는다. 다른 것으로 바꾸면 옛 것은 지울 수
+// 있다.
+TEST(RenderMaterial_EngineDefaultSubstitutes) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions defaultLit;
+    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    renderer_test::TestMaterial unsupported(bench.allocator, defaultLit);
+    renderer_test::TestMaterial fallback(bench.allocator, {});
+    renderer_test::TestMaterial other(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unsupported));
+    REQUIRE(bench.AddMaterial(Material(1), fallback));
+    REQUIRE(bench.AddMaterial(Material(2), other));
+    const RenderMaterialId sections[] = {Material(0), RenderMaterialId{}};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.MissingDefaultSections() == 2);
+    CHECK(bench.scene.DrawItems(0).IsEmpty());
+
+    REQUIRE(bench.materials.SetEngineDefault(Material(1)));
+    REQUIRE(bench.Apply({}));
+    CHECK(bench.scene.MissingDefaultSections() == 0);
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::Unsupported);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
+    uint32 baseItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(1));
+        baseItems += item.pass == MeshPass::BasePass ? 1u : 0u;
+    }
+
+    CHECK(baseItems == 2);
+    CHECK(bench.materials.Remove(Material(1)).Error() == ErrorCode::Busy);
+    CHECK(bench.materials.SetEngineDefault(Material(9)).Error() == ErrorCode::StaleHandle);
+    CHECK(bench.materials.EngineDefault() == Material(1));
+
+    REQUIRE(bench.materials.SetEngineDefault(Material(2)));
+    REQUIRE(bench.Apply({}));
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(2));
+    }
+
+    CHECK(bench.materials.Remove(Material(1)).IsOk());
 }
 
 // 시험 10: 텍스처만 바꾼 갱신도 revision을 올리고(GPU 자원이 새 텍스처를 묶는다), 같은 값 갱신은
