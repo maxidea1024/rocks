@@ -1,0 +1,51 @@
+#pragma once
+
+#include <Core/Result.h>
+
+namespace rocks::ui {
+
+class UiWindow;
+
+// UiWindowSet 프레임 루프의 확장 지점이다(Docs/Design/UiToolkit 33.5절). 도구 부품(독의 떠 있는 창
+// — ToolElements DockWindowController)이 루프를 고치지 않고 얹는다. 모든 hook은 UI 스레드에서
+// 불리고 기본은 아무것도 하지 않는다. 등록한 listener는 UiWindowSet보다 먼저 사라지면 그 전에
+// RemoveListener로 뗀다.
+//
+// 사용 예:
+//   class Overlay final : public UiWindowSetListener {
+//       void OnWindowFrame(UiWindow& window, bool visible) noexcept override { ... }
+//   };
+//   set.AddListener(overlay);
+class UiWindowSetListener {
+public:
+    virtual ~UiWindowSetListener() = default;
+
+    // 창을 집합에 더했다(서비스·테두리·표면을 만든 뒤).
+    virtual void OnWindowAdded(UiWindow&) noexcept {
+    }
+
+    // 창의 프레임마다 불린다(입력·배치·표면 기록·영역 지도 게시 뒤, 그리기 목록 갱신 전 — 크기
+    // 조절 중 실시간 그리기도 포함). visible이 거짓이면 이번 프레임은 그리지 않는다(최소화·크기
+    // 0·닫기 요청).
+    virtual void OnWindowFrame(UiWindow&, bool /*visible*/) noexcept {
+    }
+
+    // 주 창이 아닌 창을 닫을 이유가 따로 있는지다(OS 닫기 요청은 집합이 이미 본다). Step이 창
+    // 프레임 뒤 묻는다.
+    virtual bool ShouldCloseWindow(UiWindow&) noexcept {
+        return false;
+    }
+
+    // 주 창이 아닌 창을 닫기 직전이다. closeRequested는 OS 닫기 요청이 있었는지다(Run 끝에 남은
+    // 창은 거짓). 실패를 돌려주면 Step은 닫기를 취소하고(닫기 요청을 지운다) Run 끝은 그 오류를
+    // 돌려준다.
+    virtual Result<void> OnWindowClosing(UiWindow&, bool /*closeRequested*/) noexcept {
+        return Result<void>::Success();
+    }
+
+    // 창을 집합에서 빼기 직전이다(창·Application이 아직 살아 있다 — 창에 건 콜백을 여기서 끊는다).
+    virtual void OnWindowRemoved(UiWindow&) noexcept {
+    }
+};
+
+} // namespace rocks::ui

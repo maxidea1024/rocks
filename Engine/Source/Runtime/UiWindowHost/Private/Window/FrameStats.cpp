@@ -1,6 +1,5 @@
-#include "FrameStats.h"
-
-#include "DemoLog.h"
+#include <UiWindowHost/Window/FrameStats.h>
+#include <UiWindowHost/WindowHostLog.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
@@ -65,10 +64,11 @@ void FrameStats::EndFrame(uint32 index) noexcept {
         return stages_[static_cast<usize>(stage)] / frames;
     };
     if (marked_ == 1u << static_cast<uint32>(FrameStage::Submit)) {
-        Log::Info(LogUiDemo, "Frame stats Submit ({Frames} frames, ms/frame): submit {Submit}",
-                  frames_, average(FrameStage::Submit));
+        Log::Info(LogUiWindowHost,
+                  "Frame stats Submit ({Frames} frames, ms/frame): submit {Submit}", frames_,
+                  average(FrameStage::Submit));
     } else {
-        Log::Info(LogUiDemo,
+        Log::Info(LogUiWindowHost,
                   "Frame stats Window {Index} ({Frames} frames, ms/frame): input {Input}, layout "
                   "{Layout}, record {Record}, paint cache {PaintCache}, regions {Regions}, batch "
                   "{Batch}; hit candidates {Candidates}",

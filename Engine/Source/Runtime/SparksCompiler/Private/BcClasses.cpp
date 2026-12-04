@@ -194,6 +194,15 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
         stored.id = symbol < c_.symbolIds_.Size() ? c_.symbolIds_[symbol] : BytecodeStableId{};
         if (entry.base != NoSymbol) {
             const Symbol& base = c_.symbols_[entry.base];
+            // 기반 TypeId(형식 9 — ScriptRuntime 10절): 엔진 기반은 schema 타입 id, Sparks 기반은
+            // manifest TypeId다.
+            if (base.kind == SymbolKind::EngineType) {
+                BytecodeStableId owner;
+                EngineIds(entry.base, stored.baseId, owner);
+            } else if (entry.base < c_.symbolIds_.Size()) {
+                stored.baseId = c_.symbolIds_[entry.base];
+            }
+
             usize found = classes.Size();
             for (usize at = 0; at < classes.Size(); ++at) {
                 found = static_cast<uint32>(classes[at] >> 32) == entry.base ? at : found;
@@ -279,6 +288,21 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                              c_.subobjectSymbols_[memberSymbol] != 0
                          ? BytecodeFieldSubobject
                          : 0u);
+                // 형식 9(ScriptRuntime 10절): 객체 필드의 대상 TypeId(엔진 타입은 schema id, Sparks
+                // 클래스는 manifest TypeId).
+                if (field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) {
+                    const uint32 target =
+                        checker_.SymbolOf(checker_.NonOptional(checker_.FieldType(memberSymbol)));
+                    if (target != NoSymbol && c_.symbols_[target].kind == SymbolKind::EngineType) {
+                        BytecodeStableId owner;
+                        EngineIds(target, field.targetId, owner);
+                    } else if (target != NoSymbol &&
+                               c_.symbols_[target].kind == SymbolKind::Class &&
+                               target < c_.symbolIds_.Size()) {
+                        field.targetId = c_.symbolIds_[target];
+                    }
+                }
+
                 stored.slots[bank] = static_cast<uint16>(stored.slots[bank] + layout.slots);
                 if (!out_.classFields.TryPushBack(field)) {
                     Fail(ErrorCode::OutOfMemory);

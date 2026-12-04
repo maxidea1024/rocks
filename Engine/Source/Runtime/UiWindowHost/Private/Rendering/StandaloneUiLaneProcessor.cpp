@@ -1,6 +1,6 @@
-#include "DemoLane.h"
-#include "DemoLog.h"
-#include "DemoShaders.h"
+#include <UiWindowHost/Rendering/StandaloneShaderHost.h>
+#include <UiWindowHost/Rendering/StandaloneUiLaneProcessor.h>
+#include <UiWindowHost/WindowHostLog.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <PlatformWindow/Window.h>
@@ -15,14 +15,14 @@ void PumpSentMessagesOnly(void*) noexcept {
 
 } // namespace
 
-DemoLaneProcessor::DemoLaneProcessor(Allocator& allocator) noexcept
+StandaloneUiLaneProcessor::StandaloneUiLaneProcessor(Allocator& allocator) noexcept
     : resources_(allocator), ui_(allocator) {
 }
 
-Result<void> DemoLaneProcessor::OnLaneStart(render::RenderLaneContext& context) noexcept {
+Result<void> StandaloneUiLaneProcessor::OnLaneStart(render::RenderLaneContext& context) noexcept {
     graphics::Device& device = context.Device();
-    if (auto opened = OpenDemoShaders(resources_, device); !opened) {
-        Log::Error(LogUiDemo, "The UI shader set could not be opened: {Problem}",
+    if (auto opened = StandaloneShaderHost::OpenShaders(resources_, device); !opened) {
+        Log::Error(LogUiWindowHost, "The UI shader set could not be opened: {Problem}",
                    resources_.Problem());
         return opened;
     }
@@ -31,12 +31,12 @@ Result<void> DemoLaneProcessor::OnLaneStart(render::RenderLaneContext& context) 
     return ui_.Open(device, resources_, graphics::PixelFormat::RGBA8UnormSrgb);
 }
 
-void DemoLaneProcessor::OnLaneStop(render::RenderLaneContext& context) noexcept {
+void StandaloneUiLaneProcessor::OnLaneStop(render::RenderLaneContext& context) noexcept {
     ui_.Close(context.Device());
     resources_.Retire(context.Device());
 }
 
-render::RenderLanePump DemoLaneProcessor::Pump() noexcept {
+render::RenderLanePump StandaloneUiLaneProcessor::Pump() noexcept {
     return {&PumpSentMessagesOnly, nullptr};
 }
 

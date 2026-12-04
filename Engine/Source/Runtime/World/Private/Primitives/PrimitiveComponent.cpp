@@ -571,6 +571,12 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     desc.settings = &bodySettings_;
     desc.material = bodyMaterial_;
     sceneMaterial_ = bodyMaterial_;
+    Array<BodyMaterial> triangleMaterials(overlappingComponents_.GetAllocator());
+    if (auto built = BuildTriangleMaterials(triangleMaterials); !built) {
+        return built;
+    }
+
+    desc.triangleMaterials = triangleMaterials.View();
     desc.motion = PhysicsBodyMotion();
     if (desc.motion == BodyMotion::Static && bodySettings_.simulatePhysics) {
         LogContextScope context("World", GetWorld().Name());
@@ -753,6 +759,9 @@ void PrimitiveComponent::ApplyBodyMaterial(const BodyMaterial& material) noexcep
 }
 
 void PrimitiveComponent::RefreshBodyContactMaterial() noexcept {
+    // 삼각형 슬롯 표는 슬롯 0이 아닌 슬롯만 바뀌어도 바뀐다(UE SetMaterial →
+    // UpdatePhysicalMaterials — complex 재질도). 같은 표면 장면이 무동작이다.
+    PushTriangleMaterials();
     const BodyMaterial effective =
         hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial();
     if (bodyMaterial_ == effective) {
@@ -805,6 +814,36 @@ void PrimitiveComponent::CreateDeferredBody() noexcept {
 // override — UE 기본 null) → BodySetup 재질 → (머티리얼 — PH7b) → 기본 재질(7.1.31절 PH7a2).
 void PrimitiveComponent::RefreshBodyMaterial() noexcept {
     ApplyBodyMaterial(hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial());
+    PushTriangleMaterials();
+}
+
+Result<void> PrimitiveComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
+}
+
+void PrimitiveComponent::PushTriangleMaterials() noexcept {
+    const PhysicsBodyHandle body = PhysicsBody();
+    if (body.IsNull() || !HasWorld()) {
+        return;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    if (scene == nullptr) {
+        return;
+    }
+
+    Array<BodyMaterial> materials(overlappingComponents_.GetAllocator());
+    if (auto built = BuildTriangleMaterials(materials); !built) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogWorld,
+                     "Primitive component #{Slot} kept its previous triangle physical materials: "
+                     "{Error}",
+                     Handle().slot, ErrorCodeName(built.Error()));
+        return;
+    }
+
+    scene->SetBodyTriangleMaterials(body, Handle(), materials.View());
 }
 
 void PrimitiveComponent::UpdateBodyMaterialValue() noexcept {

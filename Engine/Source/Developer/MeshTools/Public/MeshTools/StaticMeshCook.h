@@ -43,12 +43,12 @@ inline constexpr float StaticMeshAutoLodPowerBase = 0.75f;
 // 처리기 정체성이다(출력 배치 — 머리·renderData 채우기 — 가 바뀌면 버전 Guid를 바꾼다).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x0000000000000003ull}};
+    Guid{0x524f434b4d455356ull, 0x0000000000000004ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 inline constexpr NuggetProcessorId StaticMeshNuggetProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d45534eull, 0x0000000000000003ull}};
+    Guid{0x524f434b4d45534eull, 0x0000000000000004ull}};
 
 // 대상 프로파일의 쿠킹 정점 색 형식이다(graphicsBackends에 OpenGL이 있으면 UByte4Unorm — 5.5.2절
 // 2).

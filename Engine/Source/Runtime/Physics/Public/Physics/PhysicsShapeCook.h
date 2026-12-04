@@ -28,7 +28,12 @@ inline constexpr uint64 PhysicsLibraryCommit = 0xcf16769bb0ede9c4ull;
 // Rocks 수정 판이다(Engine/Source/ThirdParty/Jolt/Rocks.patch를 바꾸면 올린다).
 inline constexpr uint32 PhysicsLibraryPatch = 1;
 // 어댑터 쿠킹 schema 판이다(직렬화 대상·hull·메시 라이브러리 설정 값·byte 배치를 바꾸면 올린다).
-inline constexpr uint32 PhysicsCookSchema = 1;
+// 쿠킹 삼각형 메시 하나가 실을 수 있는 머티리얼 슬롯 수다(Jolt MeshShape 삼각형 재질 index 5 bit —
+// PhysicsModule 7.1.32절 PH7b2b).
+inline constexpr usize MaxCookedTriangleSlots = 32;
+
+// 판 2: 쿠킹 삼각형 메시가 삼각형 슬롯 재질 index를 싣는다(PhysicsModule 7.1.32절 PH7b2b).
+inline constexpr uint32 PhysicsCookSchema = 2;
 // 축 사상 판이다(축 A — Rocks X → 라이브러리 Z, Y → X, Z → Y, 어댑터 경계 2절).
 inline constexpr uint32 PhysicsCookAxisMapping = 1;
 // 단위 변환 판이다(cm → m — Core UnitConversion).
@@ -66,9 +71,15 @@ ROCKS_PHYSICS_API Result<void> CookConvexShape(Span<const Vec3d> points,
 // 남긴다 — 실행 중 메시와 같은 규칙): 정점·index 부족·범위 밖 index·비유한 정점·라이브러리
 // 실패(InvalidArgument), 물리 라이브러리 프로세스 자원 참조 실패(정의 불일치 InvalidArgument),
 // 할당 실패(OutOfMemory).
+//
+// slots가 있으면(삼각형마다 컴포넌트 머티리얼 슬롯 — PhysicsModule 7.1.32절 PH7b2b) 삼각형 재질
+// index를 함께 굽고 out.materialSlots에 압축 번호 → 슬롯 표를 둔다. 쓰는 슬롯이 Jolt 메시 재질
+// 한도(32)를 넘으면 슬롯 없이 굽고 Warning이다(실행 중에는 원천 삼각형이 나눠 만든다 — 쿠킹은 메시
+// 하나).
 ROCKS_PHYSICS_API Result<void> CookTriangleMeshShape(Span<const Vec3d> vertices,
                                                      Span<const uint32> indices,
                                                      const PhysicsSettings& settings,
-                                                     CookedShape& out) noexcept;
+                                                     CookedShape& out,
+                                                     Span<const uint16> slots = {}) noexcept;
 
 } // namespace rocks

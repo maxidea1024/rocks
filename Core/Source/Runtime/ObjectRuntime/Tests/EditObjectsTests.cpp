@@ -85,6 +85,8 @@ struct Observed {
     usize undo = 0;
     usize undoFields[MaxObservedObjects] = {};
     usize undoPrevious[MaxObservedObjects] = {};
+    // 편집 진입점 호출 번호다(EditBatch::serial).
+    uint64 serial = 0;
 };
 
 // 관찰자다. onBefore·onUndo가 있으면 OnBeforeEdit·OnUndoApplied 안에서 부른다(발행 중 추가·제거·
@@ -146,6 +148,7 @@ private:
             observed.result[index] = batch.results[index];
         }
 
+        observed.serial = batch.serial;
         observed.undo = batch.undo.Size();
         for (usize index = 0; index < batch.undo.Size() && index < MaxObservedObjects; ++index) {
             observed.undoFields[index] = batch.undo[index].fields.Size();
@@ -913,6 +916,89 @@ void EditInsideBefore(void* user) noexcept {
 }
 
 } // namespace
+
+namespace {
+
+// 바깥 편집의 Before에서 한 번만 다른 편집을 한다(안쪽 편집의 Before가 다시 재진입하지 않게).
+struct OnceReentrant {
+    Recorder* recorder = nullptr;
+    ReentrantEdit edit;
+};
+
+void EditOnceInsideBefore(void* user) noexcept {
+    auto& once = *static_cast<OnceReentrant*>(user);
+    once.recorder->onBefore = nullptr;
+    EditInsideBefore(&once.edit);
+}
+
+} // namespace
+
+// 편집 일련번호(EditBatch::serial — SP-RF7): 편집 진입점 호출마다 새 번호이고 그 호출의 Before·
+// After가 같은 번호다. 관찰자 안의 재진입 편집은 다른 번호다. Interactive는 Begin부터 Commit까지
+// 같은 번호, ApplyUndo는 호출마다 새 번호다.
+TEST(EditBatch_SerialPairsEntryCalls) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    Recorder recorder;
+    REQUIRE(fixture.observers.Add(recorder));
+    auto a = fixture.Make<EditTarget>(1);
+    const ObjectHandle objects[] = {a.Handle()};
+    const EditItem items[] = {{fixture.levelPath.View(), EditChangeKind::Committed}};
+    LevelWrite write{fixture, 3};
+    REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                        &WriteLevel, &write));
+    write.value = 4;
+    REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                        &WriteLevel, &write));
+    REQUIRE(recorder.count == 4);
+    CHECK(recorder.calls[0].serial != 0 && recorder.calls[0].serial == recorder.calls[1].serial);
+    CHECK(recorder.calls[2].serial == recorder.calls[3].serial);
+    CHECK(recorder.calls[2].serial > recorder.calls[0].serial);
+
+    // 재진입: 바깥 Before 안의 편집이 먼저 끝나도 짝마다 번호가 다르다.
+    recorder.count = 0;
+    OnceReentrant reentrant{&recorder, {&fixture, objects, items}};
+    recorder.onBefore = &EditOnceInsideBefore;
+    recorder.onBeforeUser = &reentrant;
+    write.value = 7;
+    REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                        &WriteLevel, &write));
+    CHECK(reentrant.edit.result == ErrorCode::None);
+    // 바깥 Before → 안쪽 Before·After → 바깥 After 순서다.
+    REQUIRE(recorder.count == 4);
+    CHECK(recorder.calls[0].serial == recorder.calls[3].serial);
+    CHECK(recorder.calls[1].serial == recorder.calls[2].serial);
+    CHECK(recorder.calls[0].serial != recorder.calls[1].serial);
+
+    // Interactive는 Begin부터 Commit까지 같은 번호다.
+    recorder.count = 0;
+    auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                        {objects, items, EditOrigin::User});
+    REQUIRE(begun);
+    InteractiveEdit edit = Move(begun.Value());
+    write.value = 9;
+    REQUIRE(edit.Update(&WriteLevel, &write));
+    REQUIRE(edit.Commit(&WriteLevel, &write));
+    REQUIRE(recorder.count == 3);
+    CHECK(recorder.calls[0].serial == recorder.calls[1].serial &&
+          recorder.calls[1].serial == recorder.calls[2].serial);
+    const uint64 interactive = recorder.calls[0].serial;
+
+    // ApplyUndo는 호출마다 새 번호다.
+    recorder.count = 0;
+    DetachedValue box(fixture.registry.ObjectAllocator());
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, objects[0],
+                             fixture.levelPath.View().steps[0].fieldId, box));
+    const Guid fields[] = {fixture.levelPath.View().steps[0].fieldId};
+    DetachedValue* const boxes[] = {&box};
+    const UndoTarget targets[] = {{objects[0], fields, boxes}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    REQUIRE(recorder.count == 2);
+    CHECK(recorder.calls[0].serial > interactive);
+    CHECK(recorder.calls[1].serial > recorder.calls[0].serial);
+}
 
 // 관찰자: Begin의 OnBeforeEdit 안의 다른 편집은 Busy다(진행 중 표시가 Before보다 먼저다). 드래그 중
 // 제거된 관찰자와 바뀐 목록의 관찰자는 그 편집의 After·Cancelled를 받지 않는다.

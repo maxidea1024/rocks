@@ -1,0 +1,156 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/SlotArray.h>
+#include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <PlatformWindow/Window.h>
+#include <PlatformWindow/WindowIconImage.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Window/FrameStats.h>
+#include <UiWindowHost/Window/UiWindow.h>
+#include <UiWindowHost/Window/UiWindowSetListener.h>
+
+namespace rocks::ui {
+
+// 여러 UiWindow의 프레임 루프다(Docs/Design/UiToolkit 33.5절 — UE FSlateApplication::Tick·
+// PrivateDrawWindows). 렌더러·벡터 이미지 atlas는 호출자 소유이고 집합보다 오래 산다. 스타일
+// 등록부는 첫 창을 만들 때 한 번 만들어 모든 창 Application이 함께 쓴다(앱 스타일은 기본
+// EditorStyle — 20.11절). 명령 목록은 창 Application마다 같은 목록을 건다.
+//
+// 한 바퀴(Step): (1) 펌프 수준 메시지 처리 후 창마다 TakeEvents, (2) 입력 라우팅, (3) 크기 반영·
+// 배치·표면 기록, 다시 그릴 창을 한 버퍼에 쌓음, (4) atlas 업로드 → 한 번에 제출 → 프레임 진행,
+// (5) 닫힌 창 정리. Step은 기다리지 않는다(시험·self-test가 직접 돌린다). Run은 그린 것이 없으면
+// 모든 Application의 다음 타이머 마감까지(상한 있음) 기다린다.
+//
+// 사용 예:
+//   UiWindowSet windows(allocator, renderer, commands, icons, makeTitle);
+//   windows.SetMainMenu(makeMenu);
+//   auto primary = windows.Add(Move(window), content, "Rocks Strata");
+//   if (!primary) { return primary.Error(); }
+//   DockWindowController docks(allocator, windows);     // 확장 지점(ToolElements)
+//   (void)docks.Attach(*primary.Value(), area);
+//   auto ran = windows.Run();                           // 주 창이 닫힐 때까지
+class ROCKS_UIWINDOWHOST_API UiWindowSet {
+public:
+    // 글자 레이블을 font로 shaping해 만든다(직접 그린 창 테두리의 제목과 창 버튼 툴팁).
+    using TitleFactory = Delegate<Result<SharedPtr<TextLabel>>(StringView, const FontStyle&)>;
+    // 주 창 제목 막대 왼쪽(OS 테두리면 내용 위 줄)에 둘 주 메뉴를 만든다(그 창의 Application과 창
+    // — UiToolkit 9.1절 UW7c).
+    using MainMenuFactory = Delegate<Result<SharedPtr<Element>>(Application&, platform::Window&)>;
+
+    UiWindowSet(Allocator& allocator, UiRenderer& renderer, const SharedPtr<CommandList>& commands,
+                VectorImageAtlas& icons, TitleFactory&& makeTitle) noexcept;
+    ~UiWindowSet() noexcept;
+
+    UiWindowSet(const UiWindowSet&) = delete;
+    UiWindowSet& operator=(const UiWindowSet&) = delete;
+
+    // 창마다 단계별 프레임 시간을 로그로 남긴다(--frame-stats, 19.5절). 창을 더하기 전에 부른다.
+    void SetFrameStats(bool enabled) noexcept;
+
+    // 새 창의 OS 아이콘(19.6절)과 스포이드 커서 그림·hotspot(25.2절)이다. 그림은 이 객체보다 오래
+    // 살아야 한다. Add가 창마다 커서 그림을 건다(걸지 못하면 원인을 Info로 남기고 Crosshair).
+    void SetWindowImages(Span<const platform::WindowIconImage> icons,
+                         Span<const platform::WindowIconImage> eyeDropperCursor,
+                         Vec2 eyeDropperHotspot) noexcept;
+
+    // 주 창(첫 창)의 주 메뉴다. 주 창을 더하기 전에 부른다(비우면 메뉴 없이).
+    void SetMainMenu(MainMenuFactory&& makeMenu) noexcept;
+
+    // 창 Application의 앱 스타일 이름이다(기본 EditorStyleName). 첫 창을 더하기 전에 부른다.
+    // name은 이 객체보다 오래 살아야 한다(상수).
+    void SetAppStyle(StringView name) noexcept;
+
+    // listener를 등록·해제한다(같은 listener를 두 번 등록하지 않는다). 할당 실패는 OutOfMemory다.
+    // listener는 집합보다 먼저 뗀다(남아 있으면 소멸자가 Error로 알린다). hook 안에서 등록·해제해도
+    // 되지만 해제된 다음 listener는 그 차례의 hook을 건너뛸 수 있다.
+    Result<void> AddListener(UiWindowSetListener& listener) noexcept;
+    void RemoveListener(UiWindowSetListener& listener) noexcept;
+
+    // window를 창으로 더한다. 첫 창이 주 창이다. window·content가 비면 InvalidArgument다. title은
+    // 직접 그린 테두리(WindowFrame::Custom)의 제목이다. 창 표면 생성은 lane 작업이 끝날 때까지
+    // 기다리므로 실패를 바로 안다. 실패하면 만든 것을 거꾸로 풀고 원인을 돌려준다(OutOfMemory,
+    // 렌더러 오류 등).
+    Result<UiWindow*> Add(UniquePtr<platform::Window> window, const SharedPtr<Element>& content,
+                          StringView title) noexcept;
+
+    // 주 창이 아닌 window를 바로 뺀다(listener OnWindowRemoved 뒤 — 주 창이면 Error 로그만). 그
+    // 창의 프레임이 제출 버퍼에 쌓인 동안(Step의 창 갱신과 제출 사이)에는 부르지 않는다 — 입력 콜백
+    // 안에서 방금 더한 창을 되돌릴 때처럼 아직 그리지 않은 창에 쓴다.
+    void Remove(UiWindow& window) noexcept;
+
+    // 한 바퀴를 돈다(기다리지 않는다). 다시 그린 창이 있으면 참이다. 오류: 주 창이 없으면 NotReady,
+    // 창 갱신·제출 오류는 그 오류(입력 라우팅 오류는 로그만 남긴다 — UI 버그를 찾게).
+    Result<bool> Step() noexcept;
+
+    // 주 창이 닫힐 때까지 Step을 돈다. 끝나면 남은 창마다 OnWindowClosing(창, false)을 부른다.
+    Result<void> Run() noexcept;
+
+    // 주 창이다(창이 없으면 nullptr).
+    UiWindow* Primary() noexcept;
+
+    // 창 제목 글자 레이블을 만든다(TitleFactory — 없으면 빈 레이블 없이 nullptr 성공).
+    Result<SharedPtr<TextLabel>> MakeTitle(StringView text, const FontStyle& font) noexcept;
+
+    Span<const platform::WindowIconImage> WindowIcons() const noexcept {
+        return windowIcons_;
+    }
+
+    Allocator& GetAllocator() noexcept {
+        return allocator_;
+    }
+
+    UiRenderer& Renderer() noexcept {
+        return renderer_;
+    }
+
+    VectorImageAtlas& Icons() noexcept {
+        return icons_;
+    }
+
+private:
+    // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). OS
+    // 테두리 주 창은 내용 위 줄에 주 메뉴를 둔다.
+    Result<void> AttachChrome(UiWindow& window, StringView title) noexcept;
+    Result<void> AttachMenuRow(UiWindow& window) noexcept;
+    Result<bool> Update(UiWindow& window, UiDrawBuffer& buffer) noexcept;
+    // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
+    // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.
+    Result<bool> Render(UiWindow& window, bool refreshCursor, UiDrawBuffer& buffer) noexcept;
+    // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
+    Result<void> DrawFrame(UiDrawBuffer& buffer) noexcept;
+    // 모든 창의 다음 타이머 마감까지 기다릴 시간(ms)이다(상한 있음).
+    uint32 IdleWaitMilliseconds() const noexcept;
+    void RemoveAt(SlotHandle slot) noexcept;
+    void NotifyFrame(UiWindow& window, bool visible) noexcept;
+
+    Allocator& allocator_;
+    UiRenderer& renderer_;
+    SharedPtr<CommandList> commands_;
+    VectorImageAtlas& icons_;
+    TitleFactory makeTitle_;
+    MainMenuFactory makeMenu_;
+    StringView appStyle_ = EditorStyleName;
+    SlotArray<UniquePtr<UiWindow>> windows_;
+    Array<UiWindowSetListener*> listeners_;
+    // 루프 한 번에 다시 그릴 창을 모두 담아 한 번 제출하는 버퍼와 이번 차례에 닫을 창이다.
+    UiDrawBuffer frame_;
+    Array<SlotHandle> closed_;
+    bool frameStats_ = false;
+    Span<const platform::WindowIconImage> windowIcons_{};
+    Span<const platform::WindowIconImage> eyeDropperCursor_{};
+    Vec2 eyeDropperHotspot_{};
+    FrameStats submitStats_;
+    // 다음 창의 frame-stats 번호다.
+    uint32 nextStatsIndex_ = 0;
+    // 모든 창이 함께 쓰는 스타일 등록부다(첫 창을 만들 때).
+    SharedPtr<StyleRegistry> styles_;
+    SlotHandle primary_{};
+};
+
+} // namespace rocks::ui
