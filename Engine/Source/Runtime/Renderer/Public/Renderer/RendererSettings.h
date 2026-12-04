@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <Renderer/LightGrid.h>
 
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
 // RegisterSettings가 호스트 설정 읽기 전에 등록한다.
@@ -11,6 +12,11 @@
 //   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
 // - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —
 //   끄면 base pass가 깊이를 쓰고 velocity·HZB가 그 깊이를 쓴다).
+// - render.light_grid.pixel_size(Boot, 8–256, 기본 64)·render.light_grid.size_z(Boot, 2–256,
+//   기본 32)·render.light_grid.max_lights_per_cell(Boot, 1–1024, 기본 32)·
+//   render.light_culling_max_distance(Boot, cm, 기본 209,715.2): Forward+ light grid다(24.4절 —
+//   UE r.Forward.LightGridPixelSize·LightGridSizeZ·MaxCulledLightsPerCell·
+//   r.LightCulling.MaxDistanceOverrideKilometers).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -32,6 +38,9 @@ ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;
 
 // 설정 render.depth_prepass 값이다(등록 전이면 기본값 — 켬). RendererGpuDesc::depthPrepass에 준다.
 ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
+
+// light grid 설정 값이다(등록 전이면 기본값). RendererDesc::lightGrid에 준다.
+ROCKS_RENDERER_API LightGridSettings LightGridSettingsFromCVars() noexcept;
 
 // 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
 // 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).

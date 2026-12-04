@@ -6,10 +6,14 @@
 #include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
 #include <MaterialSchema/MaterialAssetReference.h>
@@ -29,8 +33,14 @@ constexpr StringView AssetIdField = "assetId";
 constexpr StringView SharedField = "shared";
 // 함수 호출 깊이 상한이다(MaterialCompiler MaxFunctionCallDepth — 번역도 넘으면 V9 오류다).
 constexpr uint32 MaxCallDepth = 64;
-// 함수 그래프 순회 단계 수다(호출 먼저, 다음 파라미터 — UX4b1b3b2 2).
-constexpr usize VisitPasses = 2;
+// 함수 그래프 노드 순회 범위다(기본값 모으기는 호출 먼저, 다음 파라미터 — UX4b1b3b2 2).
+enum NodeFilter : uint8 {
+    AllNodes,
+    CallNodes,
+    ParameterNodes
+};
+
+constexpr NodeFilter DefaultsPasses[] = {CallNodes, ParameterNodes};
 // 함수 인스턴스 부모 사슬 상한이다(머티리얼 인스턴스 사슬과 같은 상한 — 순환 방지).
 constexpr usize MaxParentChain = MaxMaterialInstanceChain;
 
@@ -167,6 +177,8 @@ struct SiteCollector {
     // 기본값 모으기(UX4b1b3b2 2)면 공유 파라미터 기본값을 더한다.
     Array<ExchangeFunctionParameter>* defaults = nullptr;
     usize defaultsCall = 0;
+    // 머티리얼 인스턴스 키면 owner가 다른 자리를 구분한다(쿠킹 표 키 — UX4b2 3).
+    bool distinctOwners = false;
 
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept {
         ExchangeSettingWarning warning;
@@ -233,7 +245,8 @@ struct SiteCollector {
                          AssetId owner, Span<const Guid> callPath) noexcept {
         for (const ParameterSite& site : out) {
             if (site.type == type && site.parameterId == parameterId &&
-                SamePath(site.callPath.View(), callPath)) {
+                SamePath(site.callPath.View(), callPath) &&
+                (!distinctOwners || site.owner == owner)) {
                 return Result<void>::Success();
             }
         }
@@ -254,7 +267,8 @@ struct SiteCollector {
     }
 
     // function(MaterialFunction) 그래프의 파라미터 자리를 모으고 호출을 따라 들어간다.
-    Result<void> Visit(ObjectHandle function, Array<Guid>& path) noexcept {
+    // function(MaterialFunction) 그래프를 owner(자리의 ownerAssetId) 아래에서 돈다.
+    Result<void> Visit(ObjectHandle function, AssetId owner, Array<Guid>& path) noexcept {
         ObjectRegistry& registry = context.Registry();
         if (path.Size() >= MaxCallDepth) {
             return Warn(AssetDiagnosticCode::UnsupportedSetting, path.Size());
@@ -264,11 +278,6 @@ struct SiteCollector {
             if (open == function) {
                 return Warn(AssetDiagnosticCode::UnsupportedSetting, path.Size());
             }
-        }
-
-        auto owner = OutermostPackageId(registry, context.Access(), function);
-        if (!owner) {
-            return Result<void>::Failure(owner.Error());
         }
 
         auto lease = registry.Resolve<MaterialFunction>(context.Access(), function);
@@ -281,16 +290,27 @@ struct SiteCollector {
             return Result<void>::Failure(pointer.Error());
         }
 
-        if (auto pushed = stack.TryPushBack(function); !pushed) {
+        return VisitDocument(function, pointer.Value()->graph, owner, path);
+    }
+
+    // self(함수·머티리얼)의 그래프 document를 돈다.
+    Result<void> VisitDocument(ObjectHandle self, const nodegraph::GraphDocument& document,
+                               AssetId owner, Array<Guid>& path) noexcept {
+        if (auto pushed = stack.TryPushBack(self); !pushed) {
             return pushed;
         }
 
-        const nodegraph::GraphDocument& document = pointer.Value()->graph;
-        // 호출된 함수 먼저, 다음 이 함수의 파라미터다(UE 순회 — MaterialCachedData.cpp:430-458).
-        for (usize pass = 0; pass < VisitPasses; ++pass) {
-            const bool calls = pass == 0;
-            if (auto visited = VisitNodes(document, owner.Value(), path, calls); !visited) {
+        // 기본값 모으기면 호출된 함수 먼저, 다음 이 함수의 파라미터다(UE 순회 —
+        // MaterialCachedData.cpp:430-458). 자리 모으기는 노드 순서 한 번이다(출력 순서가 그대로다).
+        if (defaults == nullptr) {
+            if (auto visited = VisitNodes(document, owner, path, AllNodes); !visited) {
                 return visited;
+            }
+        } else {
+            for (const NodeFilter filter : DefaultsPasses) {
+                if (auto visited = VisitNodes(document, owner, path, filter); !visited) {
+                    return visited;
+                }
             }
         }
 
@@ -298,13 +318,14 @@ struct SiteCollector {
         return Result<void>::Success();
     }
 
-    // document 노드 가운데 calls면 함수 호출만, 아니면 파라미터만 처리한다.
+    // document 노드 가운데 filter에 맞는 것을 처리한다.
     Result<void> VisitNodes(const nodegraph::GraphDocument& document, AssetId owner,
-                            Array<Guid>& path, bool calls) noexcept {
+                            Array<Guid>& path, NodeFilter filter) noexcept {
         Allocator& allocator = out.GetAllocator();
         for (const nodegraph::Graph& graph : document.graphs) {
             for (const nodegraph::GraphNode& node : graph.nodes) {
-                if ((node.type == callType) != calls) {
+                const bool call = node.type == callType;
+                if ((filter == CallNodes && !call) || (filter == ParameterNodes && call)) {
                     continue;
                 }
 
@@ -410,11 +431,17 @@ struct SiteCollector {
                                                           : Result<void>::Success();
         }
 
+        // owner는 호출이 가리킨 에셋이다(함수 인스턴스면 그 인스턴스 — MaterialSystem 9.2절).
+        auto owner = OutermostPackageId(context.Registry(), context.Access(), opened.Value());
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
         if (auto pushed = path.TryPushBack(callNode); !pushed) {
             return pushed;
         }
 
-        auto visited = Visit(base.Value(), path);
+        auto visited = Visit(base.Value(), owner.Value(), path);
         (void)path.TryPopBack();
         return visited;
     }
@@ -655,8 +682,89 @@ Result<void> CollectFunctionParameterSites(AssetImportContext& context,
         return Result<void>::Failure(base.Error());
     }
 
+    auto owner = OutermostPackageId(context.Registry(), context.Access(), function);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
     Array<Guid> path(out.GetAllocator());
-    return collector.Visit(base.Value(), path);
+    return collector.Visit(base.Value(), owner.Value(), path);
+}
+
+Result<void> CollectMaterialParameterSites(AssetImportContext& context,
+                                           const material::MaterialNodeCatalog& catalog,
+                                           ObjectHandle material, Array<ParameterSite>& out,
+                                           Array<ExchangeSettingWarning>& warnings,
+                                           bool& parentMissing) noexcept {
+    parentMissing = false;
+    ObjectRegistry& registry = context.Registry();
+    NamePool* names = registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto callType = names->TryIntern(FunctionCallType);
+    if (!callType) {
+        return Result<void>::Failure(callType.Error());
+    }
+
+    // 인스턴스 사슬 끝 Material이다(UX4b2 2).
+    ObjectHandle current = material;
+    for (usize step = 0;; ++step) {
+        if (step > MaxParentChain || current == ObjectHandle{}) {
+            parentMissing = true;
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        auto type = registry.AcquireType(context.Access(), current);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        if (type.Value().IsA(TypeIdOf<Material>())) {
+            break;
+        }
+
+        if (!type.Value().IsA(TypeIdOf<MaterialInstance>())) {
+            parentMissing = true;
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        auto lease = registry.Resolve<MaterialInstance>(context.Access(), current);
+        if (!lease) {
+            parentMissing = lease.Error() != ErrorCode::OutOfMemory;
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto pointer = lease.Value().Get();
+        if (!pointer) {
+            parentMissing = pointer.Error() != ErrorCode::OutOfMemory;
+            return Result<void>::Failure(pointer.Error());
+        }
+
+        current = pointer.Value()->parent.Handle();
+    }
+
+    auto owner = OutermostPackageId(registry, context.Access(), current);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    auto lease = registry.Resolve<Material>(context.Access(), current);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto pointer = lease.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    SiteCollector collector{context,  catalog,          out,
+                            warnings, callType.Value(), Array<ObjectHandle>(out.GetAllocator())};
+    collector.distinctOwners = true;
+    Array<Guid> path(out.GetAllocator());
+    return collector.VisitDocument(current, pointer.Value()->graph, owner.Value(), path);
 }
 
 Result<void> CollectFunctionDefaults(AssetImportContext& context,
@@ -684,20 +792,33 @@ Result<void> CollectFunctionDefaults(AssetImportContext& context,
         return Result<void>::Failure(base.Error());
     }
 
+    auto owner = OutermostPackageId(context.Registry(), context.Access(), function);
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
     Array<Guid> path(out.GetAllocator());
-    return collector.Visit(base.Value(), path);
+    return collector.Visit(base.Value(), owner.Value(), path);
 }
 
 Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSite> sites,
                                      const OrderedMap<String, AssetId>& references,
                                      JsonWriter& writer, Array<ExchangeSettingWarning>& warnings,
-                                     uint64& corruptDetail) noexcept {
+                                     uint64& corruptDetail, JsonValue staticSwitches,
+                                     JsonValue staticMasks) noexcept {
     Allocator& allocator = warnings.GetAllocator();
     OverrideWriter out{writer, references, warnings, allocator};
     for (usize arrayIndex = 0; arrayIndex < sizeof(OverrideArrays) / sizeof(OverrideArrays[0]);
          ++arrayIndex) {
         const OverrideArray& array = OverrideArrays[arrayIndex];
-        const JsonValue items = exchange_detail::Member(settings, array.ueKey);
+        // static은 원소 위치가 따로 주어지면 그것이다(머티리얼 인스턴스 — UX4b2 3).
+        JsonValue items = exchange_detail::Member(settings, array.ueKey);
+        if (array.shape == ValueShape::Switch && staticSwitches.IsValid()) {
+            items = staticSwitches;
+        } else if (array.shape == ValueShape::Mask && staticMasks.IsValid()) {
+            items = staticMasks;
+        }
+
         if (!writer.Key(array.rocksKey) || !writer.BeginArray()) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }

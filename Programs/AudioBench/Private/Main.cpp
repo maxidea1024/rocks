@@ -28,6 +28,8 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
+#include <SoundGraph/SoundGraphGeneratorFactory.h>
+#include <SoundGraph/SoundGraphProgram.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -37,12 +39,16 @@
 // 표와(선택) JSON이다.
 //
 // 사용: AudioBench [--output device|null] [--seconds N] [--voices a,b,..] [--streams a,b,..]
-//                  [--convolution s,..] [--convolution-block 256|512|1024] [--soak N]
-//                  [--json path]
+//                  [--convolution s,..] [--convolution-block 256|512|1024] [--graph n,..]
+//                  [--soak N] [--json path]
 // - 기본 sweep: voice 16·32·64·128 × 스트림 0·2·8, 칸마다 60 s(3.18절).
 // - --convolution: IR 길이(초, 1–20) 목록마다 칸을 더 나눈다. 칸의 모든 재생이 stereo convolution
 //   리버브 버스(감쇠 잡음 IR, 분할 크기 --convolution-block)로 간다(3.56.7절 — 평균·최악 블록·분할
 //   생성 시간).
+// - --graph: 그래프 재생 수 목록마다 칸 하나다(그 칸은 그래프만 — SoundGraph loop 그래프: Clip
+// Player
+//   loop → Gain → mono 출력, 3.57.13절). 칸마다 그래프 블록 평균·최대 실행 시간(μs)을 적는다.
+//   오실레이터·필터·envelope 묶음은 그 노드가 생기는 f5·f6에서 그래프에 더한다.
 // - --soak N: 정상 부하(voice 32 + 스트림 2) 하나를 N초(1시간 = 3600).
 // 종료 코드: 0 측정 완료(기준 위반은 표에 적는다), 1 실패(설정·엔진·장치 — device를 요청했는데
 // Null이면 실패), 2 인자 오류.
@@ -51,6 +57,9 @@ namespace {
 using namespace rocks;
 
 constexpr uint32 MaxCells = 32;
+// 그래프 칸의 그래프 재생 수 상한과 그래프 이득이다.
+constexpr uint32 MaxBenchGraphs = 1024;
+constexpr float GraphBenchGain = 0.5f;
 constexpr uint32 MaxListValues = 8;
 constexpr uint32 DefaultCellSeconds = 60;
 constexpr uint32 SoakVoices = 32;
@@ -117,6 +126,9 @@ struct BenchArguments {
     uint32 convolutionSeconds[MaxListValues] = {};
     uint32 convolutionCount = 0;
     uint32 convolutionBlock = DefaultConvolutionBlock;
+    // 그래프 칸의 그래프 재생 수 목록이다(비면 그래프 칸 없음 — 있으면 칸은 그래프만).
+    uint32 graphs[MaxListValues] = {};
+    uint32 graphCount = 0;
 };
 
 struct CellResult {
@@ -140,6 +152,10 @@ struct CellResult {
     uint32 convolutionSeconds = 0;
     uint32 convolutionBlock = 0;
     uint64 convolutionBuildMicroseconds = 0;
+    // 그래프 칸이면 그래프 재생 수와 측정 끝의 그래프 블록 평균·최대 실행 시간(μs)이다.
+    uint32 graphs = 0;
+    double graphBlockMicroseconds = 0.0;
+    double graphBlockMaxMicroseconds = 0.0;
     // 블록 기간(ns — 평균 비율)이다.
     uint64 periodNanoseconds = 0;
 };
@@ -217,6 +233,16 @@ bool ParseArguments(Span<const StringView> arguments, BenchArguments& out) noexc
             }
         } else if (name == "--json" && hasValue) {
             out.jsonPath = value;
+        } else if (name == "--graph" && hasValue) {
+            if (!ParseList(value, out.graphs, out.graphCount)) {
+                return false;
+            }
+
+            for (uint32 item = 0; item < out.graphCount; ++item) {
+                if (out.graphs[item] == 0 || out.graphs[item] > MaxBenchGraphs) {
+                    return false;
+                }
+            }
         } else if (name == "--convolution" && hasValue) {
             if (!ParseList(value, out.convolutionSeconds, out.convolutionCount)) {
                 return false;
@@ -412,6 +438,48 @@ bool Frame(Engine& engine, FramePacer& pacer) noexcept {
     return true;
 }
 
+// 그래프 칸의 loop 그래프다(Clip Player loop(voice PCM) → Gain 0.5 → mono 출력 — 3.57.13절).
+SoundSourceRef MakeGraphSound(Allocator& allocator, const SharedPtr<const SoundPcm>& pcm,
+                              uint32 rate) noexcept {
+    using namespace rocks::soundgraph;
+    SoundGraphBuilder builder(allocator);
+    SoundNodeSettings mono;
+    mono.ints[0] = 1;
+    auto player = builder.AddNode("Sound.ClipPlayer", mono);
+    auto gain = builder.AddNode("Sound.Gain", {});
+    auto clip = builder.AddClip(pcm);
+    if (!player || !gain || !clip) {
+        return SoundSourceRef{};
+    }
+
+    SoundValue clipValue = SoundValue::Of(SoundPinType::Clip);
+    clipValue.intValue = static_cast<int32>(clip.Value());
+    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+                    builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
+                    builder.SetDefault(player.Value(), 5, SoundValue::Bool(true)).IsOk() &&
+                    builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
+                    builder.SetDefault(gain.Value(), 1, SoundValue::Float(GraphBenchGain)).IsOk() &&
+                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
+                    builder.ConnectOutput(0, gain.Value(), 0).IsOk();
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    if (!ok || !built) {
+        return SoundSourceRef{};
+    }
+
+    auto factory =
+        SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, Move(built.Value()), rate);
+    if (!factory) {
+        return SoundSourceRef{};
+    }
+
+    SoundPlayable playable;
+    playable.generator = SharedPtr<SoundGeneratorFactory>(Move(factory.Value()));
+    playable.looping = true;
+    auto sound = SoundSourceRef::TryCreate(allocator, playable);
+    return sound ? sound.Value() : SoundSourceRef{};
+}
+
 bool RunFor(Engine& engine, uint64 nanoseconds, FramePacer& pacer,
             AudioEngineSubsystem* audio = nullptr, CellResult* cell = nullptr) noexcept {
     const uint64 end = platform::MonotonicNanoseconds() + nanoseconds;
@@ -486,6 +554,23 @@ bool MeasureCell(Engine& engine, AudioEngineSubsystem& audio, AudioSceneId scene
         }
     }
 
+    if (cell.graphs != 0) {
+        const SoundSourceRef graphSound =
+            MakeGraphSound(allocator, voicePcm, audio.Device()->Mixer().Config().sampleRate);
+        if (!graphSound.IsValid()) {
+            printf("AudioBench: graph sound could not be prepared\n");
+            return false;
+        }
+
+        for (uint32 index = 0; index < cell.graphs; ++index) {
+            auto played = audio.Play2DInScene(scene, graphSound);
+            if (!played || !handles.TryPushBack(played.Value())) {
+                printf("AudioBench: graph %u could not start\n", index);
+                return false;
+            }
+        }
+    }
+
     for (uint32 index = 0; index < cell.streams; ++index) {
         auto played = audio.Play2DInScene(scene, streamSound.Value());
         if (!played || !handles.TryPushBack(played.Value())) {
@@ -529,8 +614,11 @@ bool MeasureCell(Engine& engine, AudioEngineSubsystem& audio, AudioSceneId scene
     // 칸 도중 장치 교체(빠짐·기본 변경 — 다른 장치나 Null 결과가 섞인다)는 무효다.
     cell.deviceSwapped = device.Info().swaps != swapsBefore;
     // 실현 수가 설정 수와 늘 같아야 유효하다(감쇠·가상화·상한으로 빠지면 조용히 통과시키지 않는다).
-    cell.valid = cell.minActiveVoices == cell.voices + cell.streams &&
-                 cell.maxActiveVoices == cell.voices + cell.streams &&
+    const AudioControlStats graphStats = audio.ControlStats();
+    cell.graphBlockMicroseconds = graphStats.graphBlockMicroseconds;
+    cell.graphBlockMaxMicroseconds = graphStats.graphBlockMaxMicroseconds;
+    const uint32 playing = cell.voices + cell.streams + cell.graphs;
+    cell.valid = cell.minActiveVoices == playing && cell.maxActiveVoices == playing &&
                  cell.minActiveStreams == cell.streams && cell.maxActiveStreams == cell.streams &&
                  !cell.deviceSwapped;
     for (const PlaybackHandle handle : handles) {
@@ -605,6 +693,11 @@ void PrintCell(Allocator& allocator, const CellResult& cell) noexcept {
 
     if (cell.deviceSwapped) {
         (void)notes.TryAppend("device-swapped ");
+    }
+
+    if (cell.graphs != 0) {
+        (void)notes.TryAppendFormat("graphs={} graphBlockUs={} graphBlockMaxUs={} ", cell.graphs,
+                                    cell.graphBlockMicroseconds, cell.graphBlockMaxMicroseconds);
     }
 
     if (cell.render.samples < TrustedBlockCount) {
@@ -720,6 +813,10 @@ bool WriteJson(Allocator& allocator, StringView path, const audio_bench::BenchSy
                     cell.cpuMhzBefore, cell.cpuMhzAfter, cell.underrunCallbacks, cell.starvedFrames,
                     StringView(audio::WithinHalfPeriodBudget(cell.render) ? "true" : "false"))
                  .IsOk() &&
+             out.TryAppendFormat("\"graphs\": {}, \"graphBlockUs\": {}, \"graphBlockMaxUs\": {}, ",
+                                 cell.graphs, cell.graphBlockMicroseconds,
+                                 cell.graphBlockMaxMicroseconds)
+                 .IsOk() &&
              out.TryAppendFormat("\"averagePercent\": {}, \"convolutionSeconds\": {}, "
                                  "\"convolutionBlock\": {}, \"convolutionBuildUs\": {}, ",
                                  AveragePercent(cell.render, cell.periodNanoseconds),
@@ -762,6 +859,15 @@ uint32 BuildCells(const BenchArguments& arguments, CellResult* cells) noexcept {
     const uint32* streams = arguments.streamCount != 0 ? arguments.streams : DefaultStreamCounts;
     const uint32 streamCount =
         arguments.streamCount != 0 ? arguments.streamCount : DefaultStreamListSize;
+    // 그래프 칸은 그래프만 잰다(목록마다 칸 하나).
+    if (arguments.graphCount != 0) {
+        for (uint32 g = 0; g < arguments.graphCount && count < MaxCells; ++g) {
+            cells[count++].graphs = arguments.graphs[g];
+        }
+
+        return count;
+    }
+
     const uint32 convolutionCount =
         arguments.convolutionCount != 0 ? arguments.convolutionCount : 1;
     for (uint32 v = 0; v < voiceCount; ++v) {
@@ -864,7 +970,7 @@ int RunBench(launch::ApplicationContext& context, const BenchArguments& argument
     const uint32 cellCount = BuildCells(arguments, cells);
     uint32 maxVoices = 0;
     for (uint32 index = 0; index < cellCount; ++index) {
-        const uint32 voices = cells[index].voices + cells[index].streams;
+        const uint32 voices = cells[index].voices + cells[index].streams + cells[index].graphs;
         maxVoices = voices > maxVoices ? voices : maxVoices;
     }
 

@@ -202,8 +202,8 @@ enum class ValueKind : uint8 {
     InstancedStruct,
     // rocks::Text(Localization/Text.h — 지역화 문구, 리플렉션 B9l — 같은 문서 13절), wire Text(형태
     // byte + 형태별 내용 — 비어 있음·Invariant·Localized만 저장한다). FieldValue로 통째 읽고 쓰며
-    // (FieldValue::text — 읽기는 DeepClone), 키·Set 원소·Optional 내부가 아니고 Required를 받지
-    // 않는다.
+    // (FieldValue::text — 읽기는 노드를 공유하는 Clone), 키·Set 원소·Optional 내부가 아니고
+    // Required를 받지 않는다.
     Text
 };
 

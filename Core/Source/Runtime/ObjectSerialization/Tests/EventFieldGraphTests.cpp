@@ -1,3 +1,4 @@
+#include "ReferencesOnlyTestSupport.h"
 #include <ReflectionTestFixtures/EventFixture.generated.h>
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
@@ -487,6 +488,11 @@ TEST(EventFieldGraph_LoadObjectGraphRebindsThroughStrongReference) {
         options.hooks = &saveDiagnostics;
         auto saved = SaveObjectGraph(allocator, source, access, publisher.Handle(), options);
         REQUIRE(saved);
+        // 참조만 저장(LP3f)도 이벤트 바인딩 대상을 따라간다.
+        usize onlyNodes = 0;
+        CHECK(test::references_only::MatchesFullSave(allocator, source, publisher.Handle(), {},
+                                                     &onlyNodes));
+        CHECK(onlyNodes > 1);
         CHECK(!saveDiagnostics.Has(FieldDiagnosticKind::ExternalReference, 2));
 
         ObjectRegistry& target = registries.target;

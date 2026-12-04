@@ -50,17 +50,21 @@ bool ChildUnsigned(const JsonValue& object, StringView key, uint64& out) noexcep
 
 // 자식이 보낸 문구를 Text로 만든다: 지역화 id가 있으면 Localized(부모가 다시 지역화할 수 있다),
 // 없으면 Invariant다.
-Result<Text> ChildText(Allocator& allocator, StringView source, StringView id,
-                       uint64 revision) noexcept {
+Result<Text> ChildText(StringView source, StringView id, uint64 revision) noexcept {
     if (!id.IsEmpty() && revision != 0) {
         if (auto parsed = TryParseGuid(id)) {
-            if (auto localized = Text::Localized(allocator, parsed.Value(), revision, source)) {
+            if (auto localized = Text::Localized(parsed.Value(), revision, source)) {
                 return localized;
             }
         }
     }
 
-    return Text::Invariant(allocator, source);
+    // 자식 프로세스가 보낸 byte라 검사한다(FromValue는 잘못된 UTF-8이 계약 위반이다).
+    if (auto valid = source.ValidateUtf8(); !valid) {
+        return Result<Text>::Failure(valid.Error());
+    }
+
+    return Result<Text>::Success(Text::FromValue(source));
 }
 
 ProgressPresentation ChildPresentation(StringView name) noexcept {
@@ -173,7 +177,7 @@ Result<void> ChildProgressReader::HandleBegin(const void* raw) noexcept {
         titleSource = ChildUntitledTask;
     }
 
-    auto title = ChildText(allocator_, titleSource, ChildString(object, "titleId"), revision);
+    auto title = ChildText(titleSource, ChildString(object, "titleId"), revision);
     if (!title) {
         return Result<void>::Failure(title.Error());
     }
@@ -271,7 +275,7 @@ Result<void> ChildProgressReader::HandleProgress(const void* raw) noexcept {
     if (!message.IsEmpty()) {
         uint64 revision = 0;
         (void)ChildUnsigned(object, "msgRev", revision);
-        if (auto text = ChildText(allocator_, message, ChildString(object, "msgId"), revision)) {
+        if (auto text = ChildText(message, ChildString(object, "msgId"), revision)) {
             (void)task.SetMessage(text.Value());
         }
     }
@@ -299,7 +303,7 @@ Result<void> ChildProgressReader::HandleEnd(const void* raw) noexcept {
     } else {
         uint64 revision = 0;
         (void)ChildUnsigned(object, "detailRev", revision);
-        auto text = ChildText(allocator_, detail, ChildString(object, "detailId"), revision);
+        auto text = ChildText(detail, ChildString(object, "detailId"), revision);
         if (text) {
             (void)mirrors_[index].task.Finish(outcome, text.Value());
         } else {

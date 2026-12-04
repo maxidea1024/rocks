@@ -62,12 +62,11 @@ TEST(UiWidget_ToolTipsUseToolTipBoxes) {
     auto owner = objects.ResolveForWrite<TextLabelWidget>(access, ownerHandle.Value().Handle());
     REQUIRE(owner);
     auto* label = owner.Value().Get().Value();
-    auto text = Text::Invariant(allocator, "Saves");
-    REQUIRE(text);
+    Text text = Text::FromValue("Saves");
     auto element = label->TakeElement(objects);
     REQUIRE(element);
     // 글자 툴팁은 밝은 글자 툴팁 상자다.
-    REQUIRE(label->SetToolTipText(objects, text.Value()));
+    REQUIRE(label->SetToolTipText(objects, text));
     auto plain = element.Value()->MakeToolTip();
     REQUIRE(plain);
     CHECK(StaticElementCast<ToolTip>(*plain.Value()).GetStyle() == DefaultToolTipStyle());

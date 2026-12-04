@@ -50,8 +50,7 @@ struct Hub {
     }
 
     Text MakeText(StringView source) noexcept {
-        auto text = Text::Invariant(allocator, source);
-        return text ? Move(text.Value()) : Text();
+        return Text::FromValue(source);
     }
 
     Result<ProgressTaskHandle> Begin(ProgressTaskDesc desc, StringView title) noexcept {
@@ -304,10 +303,9 @@ TEST(Progress_ErrorCodeTable) {
         // 켜기 전.
         ProgressTestAccess::ReturnToUninitialized();
         SystemAllocator allocator;
-        auto title = Text::Invariant(allocator, "Early");
-        REQUIRE(title);
+        Text title = Text::FromValue("Early");
         ProgressTaskDesc early;
-        early.title = &title.Value();
+        early.title = &title;
         CHECK(ProgressHub::Get().Begin(early).Error() == ErrorCode::NotReady);
         ProgressSnapshot snapshot(allocator);
         uint64 cursor = 0;
@@ -414,10 +412,9 @@ TEST(Progress_BeginAllocationFailuresLeakNothing) {
     {
         test::NFailAllocator allocator(system);
         REQUIRE(ProgressHub::Get().Initialize(allocator, {}));
-        auto title = Text::Invariant(system, "A title long enough to need heap storage for text");
-        REQUIRE(title);
+        Text title = Text::FromValue("A title long enough to need heap storage for text");
         ProgressTaskDesc desc;
-        desc.title = &title.Value();
+        desc.title = &title;
         desc.cancel = ProgressCancel::UserCancellable;
         // Begin의 할당 지점(원문 해석·취소 source·기록)보다 넉넉한 시도 수다.
         constexpr uint64 MaxAttempts = 16;

@@ -241,6 +241,20 @@ Result<void> RunSignalBuses(cvar::CommandContext& context) noexcept {
     return Report(context, text);
 }
 
+Result<void> RunGraphs(cvar::CommandContext& context) noexcept {
+    AudioEngineSubsystem* audio = TargetOf(context);
+    if (audio == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    if (auto described = audio->DescribeGraphs(text); !described) {
+        return described;
+    }
+
+    return Report(context, text);
+}
+
 Result<void> RunPlaybacks(cvar::CommandContext& context) noexcept {
     AudioEngineSubsystem* audio = TargetOf(context);
     if (audio == nullptr) {
@@ -409,6 +423,11 @@ constinit cvar::ConsoleCommand AudioSignalBusesCommand =
     cvar::Command<&RunSignalBuses>("audio.signalbuses")
         .Help("Print signal bus counts and the manually started signal buses");
 
+constinit cvar::ConsoleCommand AudioGraphsCommand =
+    cvar::Command<&RunGraphs>("audio.graphs")
+        .Help("Print sound graph statistics and each graph playback with its node and input "
+              "counts");
+
 constinit cvar::ConsoleCommand AudioBeatClocksCommand =
     cvar::Command<&RunBeatClocks>("audio.beatclocks")
         .Help("Print beat clocks: tempo, time signature, transport and pending commands");
@@ -421,10 +440,10 @@ constinit cvar::ConsoleCommand AudioDeviceCommand =
 
 Span<cvar::ConsoleCommand* const> AudioDiagnosticCommands() noexcept {
     static cvar::ConsoleCommand* const Commands[] = {
-        &AudioStatsCommand,      &AudioPlaybacksCommand,  &AudioPlaybackCommand,
-        &AudioBusesCommand,      &AudioCaptureCommand,    &AudioStopCaptureCommand,
-        &AudioDevicesCommand,    &AudioDeviceCommand,     &AudioBeatClocksCommand,
-        &AudioModulationCommand, &AudioSignalBusesCommand};
+        &AudioStatsCommand,      &AudioPlaybacksCommand,   &AudioPlaybackCommand,
+        &AudioBusesCommand,      &AudioCaptureCommand,     &AudioStopCaptureCommand,
+        &AudioDevicesCommand,    &AudioDeviceCommand,      &AudioBeatClocksCommand,
+        &AudioModulationCommand, &AudioSignalBusesCommand, &AudioGraphsCommand};
     return Span<cvar::ConsoleCommand* const>(Commands, sizeof(Commands) / sizeof(Commands[0]));
 }
 
@@ -554,6 +573,31 @@ Result<void> AudioEngineSubsystem::DescribeSignalBuses(StringBuilderBase& out) c
     }
 
     return out.TryAppendFormat("{} manual signal buses\n", manualSignalBuses_.Size());
+}
+
+Result<void> AudioEngineSubsystem::DescribeGraphs(StringBuilderBase& out) const noexcept {
+    const AudioControlStats& stats = lastControlStats_;
+    (void)out.TryAppendFormat(
+        "graph voices={} instances={} instanceBytes={} blockUs={} blockMaxUs={} budgetStops={} "
+        "parameterUnknown={}\n",
+        stats.graphVoices, stats.graphInstances, stats.graphInstanceBytes,
+        stats.graphBlockMicroseconds, stats.graphBlockMaxMicroseconds, stats.graphBudgetStops,
+        stats.graphParameterUnknown);
+    uint32 count = 0;
+    for (usize slot = 0; slot < playbacks_.Size(); ++slot) {
+        const GamePlayback& playback = playbacks_[slot];
+        if (!playback.live || !playback.graph) {
+            continue;
+        }
+
+        ++count;
+        (void)out.TryAppendFormat("playback {}:{} asset={} nodes={} inputs={} channels={}\n", slot,
+                                  playback.generation, playback.asset,
+                                  playback.graph->Nodes().Size(), playback.graph->Inputs().Size(),
+                                  playback.graph->OutputChannels());
+    }
+
+    return out.TryAppendFormat("{} graph playbacks\n", count);
 }
 
 Result<void> AudioEngineSubsystem::DescribeBuses(StringBuilderBase& out) const noexcept {

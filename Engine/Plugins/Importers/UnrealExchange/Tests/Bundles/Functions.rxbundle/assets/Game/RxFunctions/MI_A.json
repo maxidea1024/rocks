@@ -1,0 +1,221 @@
+{
+  "objectPath": "/Game/RxFunctions/MI_A.MI_A",
+  "class": "MaterialInstanceConstant",
+  "ueClass": "/Script/Engine.MaterialInstanceConstant",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxFunctions/M_ParamUser.M_ParamUser",
+      "class": "Material",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "ParameterStateId": {
+      "A": 516332145,
+      "B": 1078987326,
+      "C": -1688047982,
+      "D": -844789533
+    },
+    "PhysMaterialMask": null,
+    "PhysMaterial": null,
+    "PhysicalMaterialMap": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "Parent": {
+      "objectPath": "/Game/RxFunctions/M_ParamUser.M_ParamUser"
+    },
+    "NaniteOverrideMaterial": {
+      "bEnableOverride": true,
+      "OverrideMaterialEditor": null,
+      "OverrideMaterial": null,
+      "OverrideMaterialRef": null
+    },
+    "SpecularProfileOverride": null,
+    "ToonProfileOverride": null,
+    "bHasStaticPermutationResource": false,
+    "bOverrideSubsurfaceProfile": false,
+    "bOverrideSpecularProfile": false,
+    "bOverrideToonProfile": false,
+    "bOverrideBlendableLocation": true,
+    "bOverrideBlendablePriority": false,
+    "bOverridePhysMaterial": false,
+    "BlendableLocationOverride": "BL_SSRInput",
+    "BlendablePriorityOverride": 0,
+    "ScalarParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.4,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "VectorParameterValues": [],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "FontParameterValues": [],
+    "UserSceneTextureOverrides": [
+      {
+        "Key": "Glow",
+        "Value": "Bloom"
+      }
+    ],
+    "EnumerationObjects": [],
+    "BasePropertyOverrides": {
+      "bOverride_OpacityMaskClipValue": false,
+      "bOverride_BlendMode": true,
+      "bOverride_ShadingModel": false,
+      "bOverride_DitheredLODTransition": false,
+      "bOverride_CastDynamicShadowAsMasked": false,
+      "bOverride_TwoSided": true,
+      "bOverride_bIsThinSurface": false,
+      "bOverride_OutputTranslucentVelocity": false,
+      "bOverride_bHasPixelAnimation": false,
+      "bOverride_bEnableTessellation": false,
+      "bOverride_DisplacementScaling": true,
+      "bOverride_bEnableDisplacementFade": false,
+      "bOverride_DisplacementFadeRange": false,
+      "bOverride_MaxWorldPositionOffsetDisplacement": false,
+      "bOverride_CompatibleWithLumenCardSharing": false,
+      "bOverride_UsageFlags": 2,
+      "TwoSided": true,
+      "bIsThinSurface": false,
+      "DitheredLODTransition": false,
+      "bCastDynamicShadowAsMasked": false,
+      "bOutputTranslucentVelocity": false,
+      "bHasPixelAnimation": false,
+      "bEnableTessellation": false,
+      "bEnableDisplacementFade": false,
+      "bCompatibleWithLumenCardSharing": false,
+      "BlendMode": "BLEND_AlphaHoldout",
+      "ShadingModel": "MSM_DefaultLit",
+      "OpacityMaskClipValue": 0.333299994,
+      "DisplacementScaling": {
+        "Magnitude": 7,
+        "Center": 0.25
+      },
+      "DisplacementFadeRange": {
+        "StartSizePixels": 4,
+        "EndSizePixels": 1
+      },
+      "MaxWorldPositionOffsetDisplacement": 0,
+      "UsageFlags": 4194304
+    },
+    "StaticParametersRuntime": {
+      "StaticSwitchParameters": [
+        {
+          "ParameterInfo": {
+            "Name": "UseX",
+            "Association": "GlobalParameter",
+            "Index": -1
+          },
+          "bOverride": true,
+          "ExpressionGUID": {
+            "A": 0,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Value": true
+        }
+      ],
+      "MaterialLayers": {
+        "Layers": [],
+        "Blends": []
+      },
+      "bHasMaterialLayers": true
+    },
+    "ReferencedTextureGuids": [],
+    "EditorOnlyData": {
+      "subobject": "MI_GoldenEditorOnlyData",
+      "class": "/Script/Engine.MaterialInstanceEditorOnlyData",
+      "properties": {
+        "StaticParameters": {
+          "StaticComponentMaskParameters": [
+            {
+              "ParameterInfo": {
+                "Name": "MaskX",
+                "Association": "GlobalParameter",
+                "Index": -1
+              },
+              "bOverride": true,
+              "ExpressionGUID": {
+                "A": 0,
+                "B": 0,
+                "C": 0,
+                "D": 0
+              },
+              "R": true,
+              "G": false,
+              "B": false,
+              "A": false
+            }
+          ],
+          "TerrainLayerWeightParameters": [],
+          "MaterialLayers": {
+            "LayerStates": [],
+            "LayerNames": [],
+            "RestrictToLayerRelatives": [],
+            "RestrictToBlendRelatives": [],
+            "LayerGuids": [],
+            "LayerLinkStates": [],
+            "DeletedParentLayerGuids": []
+          }
+        }
+      }
+    },
+    "SubsurfaceProfile": null,
+    "SubsurfaceProfiles": [],
+    "SpecularProfiles": [],
+    "ToonProfiles": [],
+    "NeuralProfile": null,
+    "LightmassSettings": {
+      "EmissiveBoost": 3,
+      "DiffuseBoost": 1,
+      "ExportResolutionScale": 1,
+      "bCastShadowAsMasked": false,
+      "bOverrideCastShadowAsMasked": false,
+      "bOverrideEmissiveBoost": true,
+      "bOverrideDiffuseBoost": false,
+      "bOverrideExportResolutionScale": false
+    },
+    "TextureStreamingDataVersion": 0,
+    "TextureStreamingData": [],
+    "ReferencedDefaultTextures": [],
+    "AssetUserData": [],
+    "bIncludedInBaseGame": false,
+    "PreviewMesh": null,
+    "ThumbnailInfo": null,
+    "LayerParameterExpansion": [],
+    "ParameterOverviewExpansion": [],
+    "AssetImportData": null,
+    "LightingGuid": {
+      "A": -1986932020,
+      "B": 1230610436,
+      "C": -675765853,
+      "D": 1658166163
+    }
+  },
+  "data": {
+    "resolved": []
+  }
+}

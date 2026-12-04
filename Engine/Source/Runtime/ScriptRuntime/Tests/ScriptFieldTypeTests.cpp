@@ -39,7 +39,10 @@
 // 대상 TypeId, Sparks enum은 f8e). EI2f8c(엔진 struct 스크립트 필드 — 형식 지움 struct 상자
 // XF-D16)도 본다: 등록 형식, 캡처 멤버 읽기(중첩·문자열·ReadOnly — load는 ReadOnly 멤버도
 // 복원한다), 엔진 멤버 쓰기 ↔ VM, ReadOnly 멤버의 엔진 쓰기 거부, 분리 상자 멤버 경로, 그래프 왕복,
-// 상속, 배치 밖 멤버 struct·강한 참조 struct 거부.
+// 상속, 배치 밖 멤버 struct·강한 참조 struct 거부. EI2f8d1a(고정 원소 형식 배열 스크립트 필드)도
+// 본다: 수·문자열· 수학·Soft·weak 객체 원소 배열의 등록(원소 형식·상한), 캡처, 엔진 원소
+// 읽기·쓰기·넣기·빼기·비우기 ↔ VM, VM 쓰기 → 엔진, 경로 있는 Soft 원소 거부, 그래프 왕복, 중첩·enum
+// 원소 거부 문구.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -1132,6 +1135,23 @@ constexpr StringView StructSchemaText =
 constexpr StringView StructProgram = R"(open class Packed : CallTarget {
     @save var Pack = Bundle(Value: 1, Fixed: 9);
     @save var Leaf = Inner(Depth: 4);
+    @save var Spare: Inner?;
+
+    fn SetSpare(d: int32) {
+        Spare = Inner(Depth: d);
+    }
+
+    fn ClearSpare() {
+        Spare = null;
+    }
+
+    fn SpareDepth(): int32 {
+        if (let s = Spare) {
+            return s.Depth;
+        }
+
+        return -1;
+    }
 
     fn SetFixed(f: int32) {
         Pack.Fixed = f;
@@ -1154,12 +1174,14 @@ constexpr TypeId PackedType{0, 0xa01};
 constexpr TypeId SubPackedType{0, 0xa02};
 constexpr Guid PackId{0, 0xa11};
 constexpr Guid LeafId{0, 0xa12};
+constexpr Guid SpareId{0, 0xa13};
 
 constexpr StringView StructManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Packed.Packed", "id": "00000000000000000000000000000a01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Packed.SubPacked", "id": "00000000000000000000000000000a02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Packed.Packed.Pack", "id": "00000000000000000000000000000a11", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Packed.Packed.Leaf", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Packed.Packed.Leaf", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Packed.Packed.Spare", "id": "00000000000000000000000000000a13", "aliases": [], "retired": false }
 ] })json";
 
 FieldValue IntOf(Allocator& allocator, int32 value) noexcept {
@@ -1219,6 +1241,10 @@ TEST(ScriptFieldTypes_StructFields) {
             REQUIRE(pack);
             CHECK(pack->value.kind == ValueKind::Struct && pack->value.type == bundle);
             CHECK(FieldOf(lease.Value(), LeafId)->value.type == inner);
+            const FieldSchema* spare = FieldOf(lease.Value(), SpareId);
+            REQUIRE(spare);
+            CHECK(spare->value.kind == ValueKind::Optional);
+            CHECK(spare->element.kind == ValueKind::Struct && spare->element.type == inner);
             auto status = ClassifyClassDefaults(lease.Value(), allocator);
             REQUIRE(status);
             CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
@@ -1308,6 +1334,32 @@ TEST(ScriptFieldTypes_StructFields) {
             REQUIRE(ReadPath(registry, handle, {PackId, point, x}, read));
             CHECK(read.signedInteger == 3);
 
+            // `S?`(12절 EI2f8c2): 캡처 없음, 엔진 Emplace·멤버 쓰기·Reset ↔ VM, VM 쓰기·지우기 →
+            // 엔진.
+            const PathStep spareStep{SpareId};
+            const PropertyPath sparePath{Span<const PathStep>(&spareStep, 1)};
+            auto spareSet = PathIsOptionalSet(registry, access, handle, sparePath);
+            REQUIRE(spareSet);
+            CHECK(!spareSet.Value());
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(static_cast<int64>(returned(0)) == -1);
+            REQUIRE(PathEmplaceOptional(registry, access, handle, sparePath));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(returned(0) == 7);
+            REQUIRE(WritePath(registry, handle, {SpareId, depth}, IntOf(allocator, 8)));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(returned(0) == 8);
+            REQUIRE(PathResetOptional(registry, access, handle, sparePath));
+            REQUIRE(call("SpareDepth", {}));
+            CHECK(static_cast<int64>(returned(0)) == -1);
+            const uint64 six[] = {6};
+            REQUIRE(call("SetSpare", six));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {SpareId, depth}, read));
+            CHECK(read.signedInteger == 6);
+            REQUIRE(ReadPath(registry, handle, {SpareId, tag}, read));
+            CHECK(read.string.View() == StringView("inner"));
+
             // 그래프 왕복.
             auto bytes = SaveObjectGraph(allocator, registry, access, handle);
             REQUIRE(bytes);
@@ -1316,6 +1368,8 @@ TEST(ScriptFieldTypes_StructFields) {
                     LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
                 REQUIRE(loaded);
                 const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(ReadPath(registry, copy, {SpareId, depth}, read));
+                CHECK(read.signedInteger == 6);
                 REQUIRE(ReadPath(registry, copy, {PackId, value}, read));
                 CHECK(read.signedInteger == 5);
                 REQUIRE(ReadPath(registry, copy, {PackId, fixedId}, read));
@@ -1325,6 +1379,13 @@ TEST(ScriptFieldTypes_StructFields) {
                 REQUIRE(ReadPath(registry, copy, {LeafId, tag}, read));
                 CHECK(read.string.View() == StringView("inner"));
             }
+
+            // VM 지우기 → 엔진 없음.
+            REQUIRE(call("ClearSpare", {}));
+            runtime.FlushFieldWrites();
+            spareSet = PathIsOptionalSet(registry, access, handle, sparePath);
+            REQUIRE(spareSet);
+            CHECK(!spareSet.Value());
         }
 
         REQUIRE(registry.Shutdown(access));
@@ -1361,6 +1422,232 @@ TEST(ScriptFieldTypes_StructFields) {
         }
 
         REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView ArrayProgram = R"(class Lists : CallTarget {
+    @save var Counts: Array<int32> = [1, 2, 3];
+    @save var Names: Array<string> = ["a", "b"];
+    @save var Spots: Array<vec3> = [vec3(1.0, 2.0, 3.0)];
+    @save var Packs: Array<Soft<Pack>> = [];
+    var Friends: Array<CallTarget> = [];
+
+    fn CountSum(): int32 {
+        var total: int32 = 0;
+        for (c in Counts) {
+            total = total + c;
+        }
+
+        return total;
+    }
+
+    fn AddCount(v: int32) {
+        Counts.Add(v);
+    }
+
+    fn NameCount(): int {
+        return Names.Count;
+    }
+
+    fn PackCount(): int {
+        return Packs.Count;
+    }
+}
+)";
+
+constexpr TypeId ListsType{0, 0xc01};
+constexpr Guid CountsId{0, 0xc11};
+constexpr Guid NamesId{0, 0xc12};
+constexpr Guid SpotsId{0, 0xc13};
+constexpr Guid PacksId{0, 0xc14};
+constexpr Guid FriendsId{0, 0xc15};
+
+constexpr StringView ArrayManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lists.Lists", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Counts", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Names", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Spots", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Packs", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Friends", "id": "00000000000000000000000000000c15", "aliases": [], "retired": false }
+] })json";
+
+PropertyPath ElementPath(PathStep& step, Guid field, uint32 index) noexcept {
+    step = PathStep{field, index, PathSelector::Index};
+    return PropertyPath{Span<const PathStep>(&step, 1)};
+}
+
+} // namespace
+
+// 고정 원소 형식 배열 스크립트 필드의 등록·캡처·엔진 원소 연산 ↔ VM·그래프 왕복·거부.
+TEST(ScriptFieldTypes_ArrayFields) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 8});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), ArrayProgram, "Lists.spark", ArrayManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (auto registered = runtime.RegisterClasses(*linked.Value(), reason); !registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        REQUIRE(types.Acquire(ListsType));
+        {
+            auto lease = types.Acquire(ListsType);
+            REQUIRE(lease);
+            const FieldSchema* counts = FieldOf(lease.Value(), CountsId);
+            REQUIRE(counts);
+            CHECK(counts->value.kind == ValueKind::Array);
+            CHECK(counts->element.kind == ValueKind::Int32);
+            CHECK(counts->maxElements == MaxArrayElements);
+            CHECK(FieldOf(lease.Value(), NamesId)->element.kind == ValueKind::Utf8String);
+            CHECK(FieldOf(lease.Value(), SpotsId)->element.type == TypeIdOf<Vec3d>());
+            CHECK(FieldOf(lease.Value(), PacksId)->element.kind == ValueKind::SoftObjectReference);
+            CHECK(FieldOf(lease.Value(), PacksId)->element.type == TypeIdOf<SoftTarget>());
+            CHECK(FieldOf(lease.Value(), FriendsId)->element.kind ==
+                  ValueKind::WeakObjectReference);
+            CHECK(FieldOf(lease.Value(), FriendsId)->element.type == TypeIdOf<CallTarget>());
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, ListsType, {}, {});
+            REQUIRE(made);
+            auto other = registry.NewObject<CallTarget>(access, ListsType, {}, {});
+            REQUIRE(other);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Lists.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+            const PathStep countsTop{CountsId};
+            const PropertyPath countsPath{Span<const PathStep>(&countsTop, 1)};
+
+            // 캡처: 원소 수·원소 읽기.
+            auto count = PathCount(registry, access, handle, countsPath);
+            REQUIRE(count);
+            CHECK(count.Value() == 3);
+            PathStep step;
+            FieldValue read(allocator);
+            REQUIRE(PathRead(registry, access, handle, ElementPath(step, CountsId, 1), read));
+            CHECK(read.signedInteger == 2);
+            REQUIRE(PathRead(registry, access, handle, ElementPath(step, NamesId, 1), read));
+            CHECK(read.string.View() == StringView("b"));
+            const Guid y = MemberOf(types, TypeIdOf<Vec3d>(), "y");
+            {
+                const PathStep spot[] = {{SpotsId, 0, PathSelector::Index}, {y}};
+                REQUIRE(PathRead(registry, access, handle,
+                                 PropertyPath{Span<const PathStep>(spot, 2)}, read));
+                CHECK(read.float64 == 2.0);
+            }
+
+            // 엔진 원소 쓰기·넣기·빼기 → VM.
+            REQUIRE(PathWrite(registry, access, handle, ElementPath(step, CountsId, 0),
+                              IntOf(allocator, 10)));
+            REQUIRE(call("CountSum", {}));
+            CHECK(returned(0) == 15);
+            FieldValue seven = IntOf(allocator, 7);
+            REQUIRE(PathInsertElement(registry, access, handle, ElementPath(step, CountsId, 3),
+                                      &seven));
+            REQUIRE(call("CountSum", {}));
+            CHECK(returned(0) == 22);
+            REQUIRE(PathRemoveElement(registry, access, handle, ElementPath(step, CountsId, 1)));
+            REQUIRE(call("CountSum", {}));
+            CHECK(returned(0) == 20);
+
+            // VM 쓰기 → 엔진.
+            const uint64 five[] = {5};
+            REQUIRE(call("AddCount", five));
+            runtime.FlushFieldWrites();
+            count = PathCount(registry, access, handle, countsPath);
+            REQUIRE(count);
+            CHECK(count.Value() == 4);
+
+            // 비우기.
+            const PathStep namesTop{NamesId};
+            REQUIRE(PathClear(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(&namesTop, 1)}));
+            REQUIRE(call("NameCount", {}));
+            CHECK(returned(0) == 0);
+
+            // Soft 원소: 에셋 하나는 받고, 경로 있는 값·null은 거부한다.
+            FieldValue soft(allocator);
+            soft.kind = ValueKind::SoftObjectReference;
+            soft.guid = Guid{0x55, 0x66};
+            REQUIRE(
+                PathInsertElement(registry, access, handle, ElementPath(step, PacksId, 0), &soft));
+            REQUIRE(call("PackCount", {}));
+            CHECK(returned(0) == 1);
+            REQUIRE(soft.string.TryAssign("Sub"));
+            CHECK(
+                !PathInsertElement(registry, access, handle, ElementPath(step, PacksId, 1), &soft));
+            REQUIRE(call("PackCount", {}));
+            CHECK(returned(0) == 1);
+
+            // weak 객체 원소.
+            FieldValue friendValue(allocator);
+            friendValue.kind = ValueKind::WeakObjectReference;
+            friendValue.reference = other.Value().Handle();
+            REQUIRE(PathInsertElement(registry, access, handle, ElementPath(step, FriendsId, 0),
+                                      &friendValue));
+            const PathStep friendsTop{FriendsId};
+            count = PathCount(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(&friendsTop, 1)});
+            REQUIRE(count);
+            CHECK(count.Value() == 1);
+            REQUIRE(PathRead(registry, access, handle, ElementPath(step, FriendsId, 0), read));
+            CHECK(read.reference == other.Value().Handle());
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                count = PathCount(registry, access, copy, countsPath);
+                REQUIRE(count);
+                CHECK(count.Value() == 4);
+                REQUIRE(PathRead(registry, access, copy, ElementPath(step, CountsId, 3), read));
+                CHECK(read.signedInteger == 5);
+                REQUIRE(PathRead(registry, access, copy, ElementPath(step, PacksId, 0), read));
+                CHECK(read.guid == (Guid{0x55, 0x66}));
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
     }
 
     REQUIRE(registration.Unregister());

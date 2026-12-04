@@ -3,6 +3,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <UiCore/ThemeColors.h>
+#include <UiFramework/Controls/CheckState.h>
 
 namespace rocks::ui {
 
@@ -47,11 +48,12 @@ struct PropertyGridItem {
     StringView toolTip{};
     StringView valueText{};
     StringView filterText{};
-    // 상태: 활성, 편집 조건 체크(있으면 이름 앞 체크 상자 — false면 이름·값 비활성), 기본과
+    // 상태: 활성, 편집 조건 체크(있으면 이름 앞 체크 상자 — 꺼짐이면 이름·값 비활성, 섞임
+    // Indeterminate은 미정 모양이고 편집 가능 — 35.12절), 기본과
     // 다름(되돌리기 활성), 사용자 정의 되돌리기가 보임(Show Only Modified 판정), 여러 대상 값이
     // 다름("Multiple Values"), 읽기 전용(Paste 비활성).
     bool enabled = true;
-    Optional<bool> editConditionToggle{};
+    Optional<CheckState> editConditionToggle{};
     bool differsFromDefault = false;
     bool customResetVisible = false;
     bool undetermined = false;

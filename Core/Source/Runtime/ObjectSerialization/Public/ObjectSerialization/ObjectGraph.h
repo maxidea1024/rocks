@@ -173,6 +173,15 @@ struct ObjectGraphSaveOptions {
     // 그 밖의 레코드 실패는 저장 실패다.
     GraphBaseline baseline = GraphBaseline::None;
     const GraphOverrides* overrides = nullptr;
+    // 참이면 객체 참조를 담을 수 있는 필드만 encode하고 출력 byte를 만들지 않는다(참조 집합만 보는
+    // 검사용 — Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.6절 LP3f, World 저장 검증).
+    // 방문하는 필드: FieldKind::ObjectReference, 이벤트 필드, 대상 형식(컨테이너면 원소·값, Map은
+    // 키도)이 ObjectReference·WeakObjectReference·InstancedStruct·Opaque이거나 그런 멤버를 재귀로
+    // 담는 Struct. 건너뛴 필드는 hook(Soft 수집·struct 치환·진단)을 부르지 않는다. 노드 목록·외부
+    // 참조 목록·Include·Admit hook·weak 지연·객체 참조 위치의 Required 검사는 보통 저장과 같고(Soft
+    // 참조의 Required는 보지 않는다), 결과 byte와 위치 표는 빈다. baseline이 None이 아니거나
+    // writeNodeTable이면 InvalidArgument다.
+    bool referencesOnly = false;
 };
 
 // 외부 참조 대상 하나다(저장의 Admit 정책이 Import로 쓴 대상 — slot 순서 = 첫 출현 순,

@@ -667,9 +667,14 @@ Result<SharedPtr<Element>> MakeTitleBar(GalleryContext& context) noexcept {
 // 탭 묶음 셋(왼쪽·가운데·아래)을 나눈 도킹 영역이다.
 Result<SharedPtr<DockManager>> MakeDocking(GalleryContext& context) noexcept {
     auto dock = SharedPtr<DockManager>::TryMake(context.allocator, context.allocator);
-    if (!dock) {
-        return dock;
+    auto shaper =
+        SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
+    if (!dock || !shaper) {
+        return Result<SharedPtr<DockManager>>::Failure(!dock ? dock.Error() : shaper.Error());
     }
+
+    // 탭 닫기 단추 툴팁 "Close Tab"용이다(6.1절).
+    dock.Value()->SetTextShaper(shaper.Value());
 
     struct Panel {
         const char* id;

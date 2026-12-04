@@ -165,6 +165,10 @@ private:
     SharedPtr<LogBuffer> logBuffer_;
     SharedPtr<OutputLogView> outputLog_;
     SharedPtr<ProjectSettingsView> projectSettings_;
+    // 도킹 영역 탭 머리 글자(닫기 툴팁)용 셰이퍼다(처음 쓸 때 만든다).
+    SharedPtr<TextShaper> dockShaper_;
+    // dockShaper_를 만들고 area에 준다. 할당 실패는 그 오류다.
+    Result<void> ShareDockShaper(DockManager& area) noexcept;
     Delegate<void()> openProjectSettings_;
     config::ConfigContext* config_ = nullptr;
     GalleryRichTextSamples richText_;

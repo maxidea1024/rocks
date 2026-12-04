@@ -12,6 +12,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/InstanceBatches.h>
+#include <Renderer/LightGrid.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -55,13 +56,18 @@ struct RendererDesc {
     uint32 gpuSceneCapacity = DefaultGpuSceneMaxInstances;
     // InstanceIndices 목록 전체 상한(texelBufferElements — 최소 보장 65536)이다.
     uint32 maxInstanceIndices = DefaultMaxInstanceIndices;
+    // light grid 설정(24.4절 — LightGridSettingsFromCVars)과 목록 용량
+    // 상한(texelBufferElements)이다.
+    LightGridSettings lightGrid{};
+    uint32 maxLightGridEntries = DefaultMaxInstanceIndices;
 };
 
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator),
+          lightGrid(allocator) {
     }
 
     RenderView view;
@@ -80,6 +86,8 @@ struct RenderViewResult {
     Array<InstanceBatch> baseBatches;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
+    // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
+    ViewLightGrid lightGrid;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -99,6 +107,14 @@ public:
     // 남고 그 뒤 변경은 적용하지 않는다(렌더러 프레임 실패). view 단계의 할당 실패는 장면 변경이
     // 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
+
+    // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
+    // ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetMaxLightGridEntries(uint32 entries) noexcept {
+        if (entries != 0) {
+            maxLightGridEntries_ = entries;
+        }
+    }
 
     // 장면을 버린다(인스턴스를 지우고 메시 사용자 수를 내린다, 그 장면의 ViewHistory도 버린다).
     // 없으면 NotFound다.
@@ -214,6 +230,12 @@ private:
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
     uint32 maxInstanceIndices_;
+    LightGridSettings lightGrid_;
+    uint32 maxLightGridEntries_;
+    // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
+    bool lightGridRaiseLogged_ = false;
+    // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.
+    bool lightGridDropLogged_ = false;
     uint64 skippedBatches_ = 0;
     // view 결과는 프레임 사이에 다시 쓴다(가시 목록 용량 유지).
     Array<RenderViewResult> views_;

@@ -199,8 +199,8 @@ TEST(RenderMaterial_ApplyOrderRebindThenRemove) {
 TEST(RenderMaterial_VerdictsAndSectionStates) {
     Bench bench;
     REQUIRE(bench.ready);
-    renderer_test::TestMaterialOptions defaultLit;
-    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    renderer_test::TestMaterialOptions subsurface;
+    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
     renderer_test::TestMaterialOptions collection;
     collection.usesCollection = true;
     renderer_test::TestMaterialOptions corrupt;
@@ -210,7 +210,7 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     renderer_test::TestMaterialOptions textured;
     textured.usesTexture = true;
     renderer_test::TestMaterial unlit(bench.allocator, {});
-    renderer_test::TestMaterial lit(bench.allocator, defaultLit);
+    renderer_test::TestMaterial lit(bench.allocator, subsurface);
     renderer_test::TestMaterial collected(bench.allocator, collection);
     renderer_test::TestMaterial broken(bench.allocator, corrupt);
     renderer_test::TestMaterial missing(bench.allocator, otherFormat);
@@ -299,9 +299,9 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterial unlit(bench.allocator, {});
-    renderer_test::TestMaterialOptions defaultLit;
-    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
-    renderer_test::TestMaterial lit(bench.allocator, defaultLit);
+    renderer_test::TestMaterialOptions subsurface;
+    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+    renderer_test::TestMaterial lit(bench.allocator, subsurface);
     REQUIRE(bench.AddMaterial(Material(0), unlit));
     REQUIRE(bench.AddMaterial(Material(1), lit));
     const RenderMaterialId sections[] = {Material(0), Material(1)};
@@ -543,9 +543,9 @@ TEST(RenderMaterial_ChooseSectionMaterial) {
 TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
     REQUIRE(bench.ready);
-    renderer_test::TestMaterialOptions defaultLit;
-    defaultLit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
-    renderer_test::TestMaterial unsupported(bench.allocator, defaultLit);
+    renderer_test::TestMaterialOptions subsurface;
+    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+    renderer_test::TestMaterial unsupported(bench.allocator, subsurface);
     renderer_test::TestMaterial fallback(bench.allocator, {});
     renderer_test::TestMaterial other(bench.allocator, {});
     REQUIRE(bench.AddMaterial(Material(0), unsupported));

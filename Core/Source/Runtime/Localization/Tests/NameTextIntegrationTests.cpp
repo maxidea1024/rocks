@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Localization/Text.h>
+#include <Localization/TextAllocatorOverride.h>
 
 using namespace rocks;
 namespace name_text_integration_tests_file {
@@ -10,6 +11,7 @@ namespace name_text_integration_tests_file {
 TEST(NameTextIdentitySurvivesLanguageSwitchAndReadersKeepTheirSnapshot) {
     SystemAllocator allocator;
     {
+        ScopedTextAllocatorOverride scope(allocator);
         NamePool names(allocator);
         REQUIRE(names.Initialize());
         auto titleName = names.TryIntern("ui.inventory.title");
@@ -20,12 +22,12 @@ TEST(NameTextIdentitySurvivesLanguageSwitchAndReadersKeepTheirSnapshot) {
         // 게임/위젯의 이름은 세션 식별자이고 표시 문구는 별도 stable TextId다.
         // 번역을 바꿔도 intern identity를 다시 만들거나 번역된 문자열을 이름으로 쓰지 않는다.
         constexpr TextId titleId{0x524f434b53544558ULL, 101};
-        auto title = Text::Localized(allocator, titleId, 3, "Inventory");
+        auto title = Text::Localized(titleId, 3, "Inventory");
         REQUIRE(title);
         const CatalogEntry englishEntry{titleId, 3, "Inventory"};
         const CatalogEntry koreanEntry{titleId, 3, "\xEA\xB0\x80\xEB\xB0\xA9"};
-        auto english = CatalogSnapshot::Create(allocator, "en-US", 1, {&englishEntry, 1});
-        auto korean = CatalogSnapshot::Create(allocator, "ko-KR", 1, {&koreanEntry, 1});
+        auto english = CatalogSnapshot::Create("en-US", 1, {&englishEntry, 1});
+        auto korean = CatalogSnapshot::Create("ko-KR", 1, {&koreanEntry, 1});
         REQUIRE(english);
         REQUIRE(korean);
 
@@ -49,8 +51,8 @@ TEST(NameTextIdentitySurvivesLanguageSwitchAndReadersKeepTheirSnapshot) {
         korean.Value().Reset();
 
         // 게시 서비스와 원래 snapshot 래퍼를 없애도 프레임별 reader의 내용은 바뀌지 않는다.
-        auto oldLabel = ResolveText(allocator, title.Value(), oldFrame);
-        auto newLabel = ResolveText(allocator, title.Value(), newFrame);
+        auto oldLabel = ResolveText(title.Value(), oldFrame);
+        auto newLabel = ResolveText(title.Value(), newFrame);
         REQUIRE(oldLabel);
         REQUIRE(newLabel);
         CHECK(oldLabel.Value().value.View() == StringView("Inventory"));
@@ -97,18 +99,16 @@ TEST(NameTextRepeatedHeadlessSessionTeardownLeavesNoOwners) {
             previous = current.Value();
 
             constexpr TextId scoreId{0x53434f5245544558ULL, 1};
-            auto pattern = Text::Localized(allocator, scoreId, 4, "Score: {score}");
-            auto score = Text::Integer(allocator, -42);
+            ScopedTextAllocatorOverride scope(allocator);
+            auto pattern = Text::Localized(scoreId, 4, "Score: {score}");
             REQUIRE(pattern);
-            REQUIRE(score);
-            const TextArgument argument{"score", &score.Value()};
-            auto formatted = Text::Format(allocator, pattern.Value(), {&argument, 1});
-            REQUIRE(formatted);
+            Text formatted = Text::Format(pattern.Value(), {{"score", -42}});
+            REQUIRE(formatted.IsValid());
             // stale 번역은 현재 sourceRevision의 원문 형식을 사용해야 한다.
             const CatalogEntry entry{scoreId, 3, "obsolete {other}"};
-            auto snapshot = CatalogSnapshot::Create(allocator, "ko-KR", session + 1, {&entry, 1});
+            auto snapshot = CatalogSnapshot::Create("ko-KR", session + 1, {&entry, 1});
             REQUIRE(snapshot);
-            auto rendered = ResolveText(allocator, formatted.Value(), snapshot.Value());
+            auto rendered = ResolveText(formatted, snapshot.Value());
             REQUIRE(rendered);
             CHECK(rendered.Value().value.View() == StringView("Score: -42"));
             CHECK(rendered.Value().diagnostics.staleTranslations == 1);

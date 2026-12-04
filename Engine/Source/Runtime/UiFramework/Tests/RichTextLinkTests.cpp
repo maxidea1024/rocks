@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/LinkService.h>
+#include <UiFramework/Application/AccessibleNode.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/RichText/RichText.h>
 
@@ -275,6 +276,76 @@ TEST(UiFramework_RichTextLinkHiddenByEllipsis) {
     CHECK(!bench.rich->LinkBounds(0));
     CHECK(!bench.rich->LinkTarget(0)->SupportsKeyboardFocus());
     CHECK(bench.rich->QueryMouseCursor({35, 5}) == input::MouseCursor::Arrow);
+}
+
+// 링크마다 Link 역할 접근성 노드가 있고 글자는 그 링크의 원문(객체는 alt)이다. 말줄임으로 숨은
+// 링크와 뗀 초점 자식은 노드를 내지 않는다(27.7절 — UW4e).
+TEST(UiFramework_RichTextLinkAccessibleNodes) {
+    LinkTestBench bench;
+    REQUIRE(bench.Build("ab<a href=\"https://example.com/a\">c<icon src=\"Common/Save\" "
+                        "alt=\"[save]\"/>d</>ef<a id=\"two\">gh</>"));
+    const auto countLinks = [&](StringView first, StringView second) noexcept {
+        auto tree = bench.app.AccessibleTree(0);
+        if (!tree) {
+            return MaxSize;
+        }
+
+        usize found = 0;
+        for (const AccessibleNode& node : tree.Value()) {
+            if (node.role != AccessibleRole::Link) {
+                continue;
+            }
+
+            const StringView expected = found == 0 ? first : second;
+            if (node.name.View() != expected || !node.focusable) {
+                return MaxSize;
+            }
+
+            ++found;
+        }
+
+        return found;
+    };
+    CHECK(countLinks("c[save]d", "gh") == 2);
+    const SharedPtr<Element> old = bench.rich.rich->LinkTarget(0);
+    CHECK(old->GetAccessibleRole() == AccessibleRole::Link);
+    // 마크업을 바꾸면 앞 초점 자식은 노드를 내지 않는다(떼어졌고 Excluded).
+    REQUIRE(bench.rich.Set("plain <a id=\"n\">new</>"));
+    REQUIRE(bench.Update());
+    CHECK(!old->IsAccessible() && old->DefaultAccessibleText().IsEmpty());
+    CHECK(countLinks("new", {}) == 1);
+}
+
+// 링크 안 링크: 안쪽 글자는 안쪽 링크 몫이고, 바깥 링크는 나머지 글자다. 글자가 모두 안쪽 몫이면
+// 바깥 링크는 href, href가 없으면 id로 이름 짓는다(27.7절).
+TEST(UiFramework_RichTextNestedLinkAccessibleText) {
+    SystemAllocator allocator;
+    RichBench bench(allocator);
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Set("<a href=\"https://out\">pre<a id=\"in\">mid</>post</>"));
+    REQUIRE(bench.rich->LinkCount() == 2);
+    CHECK(bench.rich->LinkTarget(0)->DefaultAccessibleText() == "prepost");
+    CHECK(bench.rich->LinkTarget(1)->DefaultAccessibleText() == "mid");
+    REQUIRE(bench.Set("<a href=\"https://out\"><a id=\"in\">all</></>"));
+    CHECK(bench.rich->LinkTarget(0)->DefaultAccessibleText() == "https://out");
+    CHECK(bench.rich->LinkTarget(1)->DefaultAccessibleText() == "all");
+    REQUIRE(bench.Set("<a id=\"outer\"><a href=\"https://in\">all</></>"));
+    CHECK(bench.rich->LinkTarget(0)->DefaultAccessibleText() == "outer");
+}
+
+// 말줄임으로 숨은 링크의 초점 자식은 접근성에서 빠지고, 다시 보이면 돌아온다.
+TEST(UiFramework_RichTextLinkHiddenByEllipsisIsNotAccessible) {
+    SystemAllocator allocator;
+    RichBench bench(allocator);
+    REQUIRE(bench.Make());
+    REQUIRE(bench.rich->SetOverflow(TextOverflow::End));
+    REQUIRE(bench.Set("abcdef<a href=\"https://example.com\">gh</>"));
+    REQUIRE(bench.Layout({30, 20}));
+    REQUIRE(bench.rich->Label()->IsElided());
+    CHECK(!bench.rich->LinkTarget(0)->IsAccessible());
+    REQUIRE(bench.Layout({200, 20}));
+    CHECK(bench.rich->LinkTarget(0)->IsAccessible());
+    CHECK(bench.rich->LinkTarget(0)->DefaultAccessibleText() == "gh");
 }
 
 // 마크업을 바꾸면 hover를 지우고 앞 초점 자식을 뗀다. 초점을 쥔 링크가 있었으면 같은 번호의 새

@@ -137,7 +137,8 @@ TEST(UiFramework_RadioButtonDrawsUncheckedAndCheckedImages) {
     REQUIRE(checked.Boxes().Size() == 1);
     CHECK(probe.lastKey == icons::RadioOn);
     // 내용은 상자(16) 오른쪽 여백 4 뒤다.
-    CHECK(radio.GetContentPadding().x == RadioButtonBoxSize.x + RadioButtonPadding.x);
+    CHECK(radio.GetDerivedPadding().x == RadioButtonBoxSize.x + RadioButtonPadding.x);
+    CHECK(radio.GetContentPadding() == Vec4{});
 }
 
 TEST(UiFramework_CheckBoxTakesTheAppStyleUnlessExplicit) {

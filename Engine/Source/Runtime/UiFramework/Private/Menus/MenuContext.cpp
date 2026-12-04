@@ -30,13 +30,13 @@ Result<SharedPtr<MenuContext>> MenuContext::ForElement(Allocator& allocator, con
             [labels = &allocator, shaper](
                 StringView value, const FontStyle& font) noexcept -> Result<SharedPtr<TextLabel>> {
                 auto label = SharedPtr<TextLabel>::TryMake(*labels, *labels);
-                auto text = Text::Invariant(*labels, value);
-                if (!label || !text) {
-                    return Result<SharedPtr<TextLabel>>::Failure(!label ? label.Error()
-                                                                        : text.Error());
+                if (!label) {
+                    return Result<SharedPtr<TextLabel>>::Failure(label.Error());
                 }
 
-                auto shaped = shaper->Shape(*label.Value(), text.Value(), font.size);
+                Text text = Text::FromValue(value);
+
+                auto shaped = shaper->Shape(*label.Value(), text, font.size);
                 if (!shaped) {
                     return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }

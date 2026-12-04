@@ -80,19 +80,13 @@ static_assert(EngineInitModulesWork + EngineInitSubsystemsWork + EngineInitFinis
               "Engine::Initialize progress steps must fill the scope");
 
 // 진행 단계에 들어간다. 문구는 보고가 쓰일 때만 만든다(할당).
-void EnterEngineInitStep(ProgressScope& scope, Allocator& allocator, double work,
-                         StringView message) noexcept {
+void EnterEngineInitStep(ProgressScope& scope, double work, StringView message) noexcept {
     if (!scope.IsReporting()) {
         scope.EnterStep(work);
         return;
     }
 
-    auto text = Text::Invariant(allocator, message);
-    if (text) {
-        scope.EnterStep(work, text.Value());
-    } else {
-        scope.EnterStep(work);
-    }
+    scope.EnterStep(work, Text::FromValue(message));
 }
 
 // 초기화 단계 하나 동안 "Stage" 로그 문맥을 건다.
@@ -282,7 +276,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
 
     // 시작 화면 진행(Docs/Design/SplashScreen 8.1절): 엔진 단계 모듈 → Registry·Subsystem → 마무리.
     ProgressScope progress(EngineInitTotalWork);
-    EnterEngineInitStep(progress, allocator_, EngineInitModulesWork, "Starting engine modules");
+    EnterEngineInitStep(progress, EngineInitModulesWork, "Starting engine modules");
     {
         InitStageContext stage(InitStage::TypeRegistry);
         auto types = UniquePtr<TypeRegistry>::TryMake(allocator_, allocator_);
@@ -324,8 +318,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         initializedSteps_ = StepTypesRegistered;
     }
 
-    EnterEngineInitStep(progress, allocator_, EngineInitSubsystemsWork,
-                        "Creating engine subsystems");
+    EnterEngineInitStep(progress, EngineInitSubsystemsWork, "Creating engine subsystems");
     {
         InitStageContext stage(InitStage::ObjectRegistry);
         // 엔진 이름 pool을 Registry보다 먼저 연다(31.2절 — Registry·World가 빌린다).
@@ -436,7 +429,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     {
         // 클라이언트 시작 뒤 첫 프레임 전 단계다(UE PostEngineInit). 실패하면 시작한 클라이언트를
         // 먼저 멈춘 뒤 초기화 실패 정리를 한다.
-        EnterEngineInitStep(progress, allocator_, EngineInitFinishWork, "Finishing engine startup");
+        EnterEngineInitStep(progress, EngineInitFinishWork, "Finishing engine startup");
         InitStageContext stage(InitStage::PostEngineInit);
         if (auto started = StartPostEngineInitModules(); !started) {
             if (config_.client != nullptr) {

@@ -2862,10 +2862,12 @@ int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& p
     ExpandableArea& expandable = *basics.expandable;
     if (!paint() || !Reveal(app, expandable, viewport) || !expandable.IsExpanded() ||
         !Center(expandable.HeaderButton()) || !press(*Center(expandable.HeaderButton())) ||
-        expandable.IsExpanded() || !frame(0) || !settle(ExpandableRolloutSeconds) ||
+        expandable.IsExpanded() || !frame(0) ||
+        !settle(DefaultExpandableAreaStyle().rolloutSeconds) ||
         expandable.Rollout()->GetVisibility() != Visibility::Collapsed ||
         !app.SetFocus(0, *expandable.HeaderButton()) || !key(input::Key::Space) ||
-        !expandable.IsExpanded() || !frame(0) || !settle(ExpandableRolloutSeconds) ||
+        !expandable.IsExpanded() || !frame(0) ||
+        !settle(DefaultExpandableAreaStyle().rolloutSeconds) ||
         expandable.Rollout()->Scale() != 1) {
         return ExpandableFailed;
     }

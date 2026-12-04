@@ -112,8 +112,8 @@ struct RichBench {
     }
 
     bool Set(StringView markup) noexcept {
-        auto text = Text::Invariant(allocator, markup);
-        return text && rich->SetText(text.Value());
+        Text text = Text::FromValue(markup);
+        return text.IsValid() && rich->SetText(text);
     }
 
     bool Layout(Vec2 size) noexcept {

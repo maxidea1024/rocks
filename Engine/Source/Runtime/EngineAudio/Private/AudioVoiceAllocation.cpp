@@ -406,7 +406,7 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
     }
 
     bool slotRejected = false;
-    auto clip = AcquireClip(playable, start, record.startNow, slotRejected);
+    auto clip = AcquireClip(playable, record, start, record.startNow, slotRejected);
     if (!clip) {
         // Reserved voice는 바로 놓을 수 있다.
         (void)mixer_.ReleaseVoice(voice.Value());
@@ -421,6 +421,8 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
 
     record.voice = voice.Value();
     record.clip = clip.Value();
+    // SoundGraph 인스턴스에 StartTime과 그동안 낸 파라미터를 적용한다(첫 블록 전 — 3.57.6절).
+    ApplyGraphStart(record);
     // 복귀 fade-in은 시작 frame을 본 뒤에 시작한다(시작 대기·Deferred 동안 gain 0 — 3.41.1절).
     record.resume.Set(fadeIn ? 0.0f : 1.0f);
     record.resumePending = fadeIn;
@@ -436,12 +438,14 @@ AudioDeviceContext::StartOutcome AudioDeviceContext::StartVoice(uint32 slot, uin
 
     auto play = mixer_.PreparePlay(record.voice, clips_[record.clip].id,
                                    playable.signalSource || playable.generator ? 0u : start,
-                                   playable.looping, ParamsFor(record, now), route, spatialization);
+                                   playable.looping && !playable.generator, ParamsFor(record, now),
+                                   route, spatialization);
     if (!play) {
         (void)mixer_.ReleaseVoice(record.voice);
         ReleaseClipUser(record.clip);
         record.voice = audio::AudioVoiceHandle{};
         record.clip = 0;
+        record.graphInstance = nullptr;
         record.resume.Set(1.0f);
         record.resumePending = false;
         return StartOutcome::Failed;
@@ -587,6 +591,7 @@ void AudioDeviceContext::DetachVoice(uint32 slot, ControlBatch& batch, uint64 no
     RemoveSlot(awaitingStart_, slot);
     record.voice = audio::AudioVoiceHandle{};
     record.clip = 0;
+    record.graphInstance = nullptr;
     record.started = false;
     record.paramsDirty = false;
     record.resume.Set(1.0f);
@@ -618,6 +623,7 @@ void AudioDeviceContext::ReleaseDeferredVoice(uint32 slot, uint64 now) noexcept 
     RemoveSlot(deferred_, slot);
     record.voice = audio::AudioVoiceHandle{};
     record.clip = 0;
+    record.graphInstance = nullptr;
     record.started = false;
     record.paramsDirty = false;
     record.pendingStopFade = NoPendingStop;

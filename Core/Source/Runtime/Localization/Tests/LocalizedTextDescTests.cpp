@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/LocalizationLog.h>
 #include <Localization/LocalizedTextDesc.h>
+#include <Localization/TextAllocatorOverride.h>
 
 using namespace rocks;
 namespace localized_text_desc_tests_file {
@@ -32,9 +33,9 @@ static_assert(!IsValidLocalizedTextTable(DuplicateTable));
 static_assert(!IsValidLocalizedTextTable(EmptyKeyTable));
 static_assert(!IsValidLocalizedTextTable(EmptyNamespaceTable));
 
-Result<String> Resolve(Allocator& allocator, const Text& text, const CatalogSnapshot& catalog,
+Result<String> Resolve(const Text& text, const CatalogSnapshot& catalog,
                        TextResolveDiagnostics* diagnostics = nullptr) noexcept {
-    auto resolved = ResolveText(allocator, text, catalog);
+    auto resolved = ResolveText(text, catalog);
     if (!resolved) {
         return Result<String>::Failure(resolved.Error());
     }
@@ -82,7 +83,7 @@ uint32 CountResolveWarnings(const LocalizedTextDesc& desc, const CatalogSnapshot
 
     {
         LogInstallScope installed(logs);
-        auto shown = ResolveLocalizedText(allocator, desc, catalog);
+        auto shown = ResolveLocalizedText(desc, catalog);
         CHECK(shown);
         CHECK(shown && shown.Value().View() == expected);
         (void)logs.Pump();
@@ -121,8 +122,8 @@ TEST(CodeTextSourceRevisionMatchesGoldenAndIsNeverZero) {
 TEST(MakeLocalizedTextKeepsIdWhenSourceChanges) {
     SystemAllocator allocator;
     constexpr LocalizedTextDesc renamed{"Strata.Shell", "Menu.File", "Files"};
-    auto first = MakeLocalizedText(allocator, FileText);
-    auto second = MakeLocalizedText(allocator, renamed);
+    auto first = MakeLocalizedText(FileText);
+    auto second = MakeLocalizedText(renamed);
     REQUIRE(first);
     REQUIRE(second);
 
@@ -140,51 +141,52 @@ TEST(MakeLocalizedTextKeepsIdWhenSourceChanges) {
 
 TEST(MakeLocalizedTextResolvesSourceTranslationAndStaleTranslation) {
     SystemAllocator allocator;
-    auto text = MakeLocalizedText(allocator, FileText);
+    auto text = MakeLocalizedText(FileText);
     REQUIRE(text);
 
     TextResolveDiagnostics diagnostics;
-    auto fallback = Resolve(allocator, text.Value(), CatalogSnapshot{}, &diagnostics);
+    auto fallback = Resolve(text.Value(), CatalogSnapshot{}, &diagnostics);
     REQUIRE(fallback);
     CHECK(fallback.Value().View() == "File");
 
     const CatalogEntry current[] = {{FileTextId, FileSourceRevision, "Fichier"}};
-    auto catalog = CatalogSnapshot::Create(allocator, "fr-FR", 1, {current, 1});
+    auto catalog = CatalogSnapshot::Create("fr-FR", 1, {current, 1});
     REQUIRE(catalog);
-    auto translated = Resolve(allocator, text.Value(), catalog.Value(), &diagnostics);
+    auto translated = Resolve(text.Value(), catalog.Value(), &diagnostics);
     REQUIRE(translated);
     CHECK(translated.Value().View() == "Fichier");
     CHECK(diagnostics.staleTranslations == 0);
 
     const CatalogEntry stale[] = {{FileTextId, FileSourceRevision + 1, "Fichier"}};
-    auto old = CatalogSnapshot::Create(allocator, "fr-FR", 2, {stale, 1});
+    auto old = CatalogSnapshot::Create("fr-FR", 2, {stale, 1});
     REQUIRE(old);
-    auto staled = Resolve(allocator, text.Value(), old.Value(), &diagnostics);
+    auto staled = Resolve(text.Value(), old.Value(), &diagnostics);
     REQUIRE(staled);
     CHECK(diagnostics.staleTranslations == 1);
 }
 
 TEST(MakeLocalizedTextRejectsEmptyNamespaceKeyAndInvalidUtf8) {
     SystemAllocator allocator;
-    auto noNamespace = MakeLocalizedText(allocator, {"", "Menu.File", "File"});
-    auto noKey = MakeLocalizedText(allocator, {"Strata.Shell", "", "File"});
+    auto noNamespace = MakeLocalizedText({"", "Menu.File", "File"});
+    auto noKey = MakeLocalizedText({"Strata.Shell", "", "File"});
     CHECK(!noNamespace && noNamespace.Error() == ErrorCode::InvalidArgument);
     CHECK(!noKey && noKey.Error() == ErrorCode::InvalidArgument);
 
     const char invalid[] = {'B', 'a', 'd', '\xC3'};
     auto badSource =
-        MakeLocalizedText(allocator, {"Strata.Shell", "Bad", StringView(invalid, sizeof(invalid))});
+        MakeLocalizedText({"Strata.Shell", "Bad", StringView(invalid, sizeof(invalid))});
     CHECK(!badSource);
 
-    auto emptySource = MakeLocalizedText(allocator, {"Strata.Shell", "Status.Empty", ""});
+    auto emptySource = MakeLocalizedText({"Strata.Shell", "Status.Empty", ""});
     CHECK(emptySource);
 }
 
 TEST(MakeLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     SystemAllocator backing;
     test::NFailAllocator allocator(backing);
+    ScopedTextAllocatorOverride scope(allocator);
     {
-        auto made = MakeLocalizedText(allocator, FileText);
+        auto made = MakeLocalizedText(FileText);
         REQUIRE(made);
     }
 
@@ -192,7 +194,7 @@ TEST(MakeLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     REQUIRE(attempts > 0);
     for (uint64 nth = 1; nth <= attempts; ++nth) {
         allocator.FailOnAttempt(nth);
-        auto made = MakeLocalizedText(allocator, FileText);
+        auto made = MakeLocalizedText(FileText);
         CHECK(!made && made.Error() == ErrorCode::OutOfMemory);
         CHECK(backing.Stats().liveAllocations == 0);
     }
@@ -204,17 +206,17 @@ TEST(ResolveLocalizedTextWarnsOnlyWhenALoadedCatalogFallsBack) {
     CHECK(CountResolveWarnings(FileText, CatalogSnapshot{}, "File") == 0);
 
     const CatalogEntry current[] = {{FileTextId, FileSourceRevision, "Fichier"}};
-    auto translated = CatalogSnapshot::Create(allocator, "fr-FR", 1, {current, 1});
+    auto translated = CatalogSnapshot::Create("fr-FR", 1, {current, 1});
     REQUIRE(translated);
     CHECK(CountResolveWarnings(FileText, translated.Value(), "Fichier") == 0);
 
     const CatalogEntry stale[] = {{FileTextId, FileSourceRevision + 1, "Fichier"}};
-    auto old = CatalogSnapshot::Create(allocator, "fr-FR", 2, {stale, 1});
+    auto old = CatalogSnapshot::Create("fr-FR", 2, {stale, 1});
     REQUIRE(old);
     CHECK(CountResolveWarnings(FileText, old.Value(), "File") == 1);
 
     const CatalogEntry other[] = {{CodeTextId("Strata.Shell", "Menu.Edit"), 1, "Edition"}};
-    auto missing = CatalogSnapshot::Create(allocator, "fr-FR", 3, {other, 1});
+    auto missing = CatalogSnapshot::Create("fr-FR", 3, {other, 1});
     REQUIRE(missing);
     CHECK(CountResolveWarnings(FileText, missing.Value(), "File") == 1);
 }
@@ -222,8 +224,9 @@ TEST(ResolveLocalizedTextWarnsOnlyWhenALoadedCatalogFallsBack) {
 TEST(ResolveLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     SystemAllocator backing;
     test::NFailAllocator allocator(backing);
+    ScopedTextAllocatorOverride scope(allocator);
     {
-        auto shown = ResolveLocalizedText(allocator, FileText, CatalogSnapshot{});
+        auto shown = ResolveLocalizedText(FileText, CatalogSnapshot{});
         REQUIRE(shown);
     }
 
@@ -231,7 +234,7 @@ TEST(ResolveLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     REQUIRE(attempts > 0);
     for (uint64 nth = 1; nth <= attempts; ++nth) {
         allocator.FailOnAttempt(nth);
-        auto shown = ResolveLocalizedText(allocator, FileText, CatalogSnapshot{});
+        auto shown = ResolveLocalizedText(FileText, CatalogSnapshot{});
         CHECK(!shown && shown.Error() == ErrorCode::OutOfMemory);
         CHECK(backing.Stats().liveAllocations == 0);
     }

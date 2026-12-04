@@ -1,12 +1,14 @@
 // Forward+ 불투명 base pass다(머티리얼 셰이더 타입 ForwardOpaqueVertex·ForwardOpaquePixel — Docs/Design/
 // Renderer 21.3절, UE BasePassVertexShader.usf·BasePassPixelShader.usf). RS0은 Unlit만이다: SceneColor
 // (RGBA16Float)에 emissive × pre-exposure를 쓴다(UE Unlit은 emissive를 장면 색에 그대로 쓰고 불투명의
-// alpha는 확산 세기 — Unlit은 0, BasePassPixelShader.usf:2486–2496). RS1이 같은 타입에 DefaultLit 조명을
-// 더한다. 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓴다.
+// alpha는 확산 세기 — Unlit은 0, BasePassPixelShader.usf:2486–2496). RS1d(24.5절)부터 DefaultLit 표면은
+// Forward+ 직접광(directional + light grid 셀의 local — Lighting/ForwardLighting.rsh)을 emissive에 더한다.
+// 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓴다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Lighting/ForwardLighting.rsh"
 
 VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
@@ -22,7 +24,9 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
     const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
-    sceneColor = float4(surface.emissive, 0.0) * preExposure;
+    // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
+    const float3 direct = ForwardDirectLighting(inputs, surface);
+    sceneColor = float4((surface.emissive + direct) * preExposure, 0.0);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassPixelDepthOffsetDepth(inputs);
 #endif

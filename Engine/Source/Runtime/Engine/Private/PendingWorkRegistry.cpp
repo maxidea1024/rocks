@@ -215,10 +215,8 @@ ErrorCode PendingWorkRegistry::FinishSource(PendingWorkSource& source,
         Text fallback;
         const Text* title = &source.DisplayName();
         if (!title->IsValid()) {
-            if (auto made = Text::Invariant(allocator_, source.Name())) {
-                fallback = Move(made.Value());
-                title = &fallback;
-            }
+            fallback = Text::FromValue(source.Name());
+            title = &fallback;
         }
 
         if (title->IsValid()) {
@@ -269,13 +267,12 @@ Result<void> PendingWorkRegistry::FinishAll() noexcept {
         PendingWorkSource& source = *entries_[index].source;
         if (!taskTried && source.RemainingCount() != 0) {
             taskTried = true;
-            if (auto title = Text::Invariant(allocator_, PendingFinishTitle)) {
-                ProgressTaskDesc desc;
-                desc.title = &title.Value();
-                desc.presentation = ProgressPresentation::Blocking;
-                if (auto begun = ProgressHub::Get().Begin(desc)) {
-                    task = Move(begun.Value());
-                }
+            const Text title = Text::FromValue(PendingFinishTitle);
+            ProgressTaskDesc desc;
+            desc.title = &title;
+            desc.presentation = ProgressPresentation::Blocking;
+            if (auto begun = ProgressHub::Get().Begin(desc)) {
+                task = Move(begun.Value());
             }
         }
 

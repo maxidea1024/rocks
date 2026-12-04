@@ -8,6 +8,7 @@
 #include <Core/Hash/Sha256.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Memory.h>
 #include <MaterialCompiler/MaterialReachQuery.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
@@ -185,6 +186,8 @@ struct SourceNode {
     usize groupSource = NoIndex;
     // 그룹 첫 값이 함수 쪽 파라미터면 그 functionParameters 번호다(UX4b1b3b2 2 — 아니면 NoIndex).
     usize functionValue = NoIndex;
+    // 그룹 첫 노드의 UE 덤프 기본값과 다른가다(경고는 함수 쪽 첫 값을 정한 뒤 — UX4b1b3b2 2).
+    bool defaultDiffers = false;
     Guid parameterId;
 };
 
@@ -1316,14 +1319,7 @@ struct ExchangeMaterialGraphBuilder {
                 }
             }
 
-            if (differs) {
-                if (auto warned = Warn(AssetDiagnosticCode::ParameterDefaultConflict, index,
-                                       name.GetString());
-                    !warned) {
-                    return warned;
-                }
-            }
-
+            node.defaultDiffers = differs;
             if (leader.groupSource == NoIndex &&
                 !IsEmptyName(exchange_detail::Member(node.properties, ParameterGroupKey))) {
                 leader.groupSource = index;
@@ -1332,6 +1328,10 @@ struct ExchangeMaterialGraphBuilder {
 
         if (auto matched = MatchFunctionValues(); !matched) {
             return matched;
+        }
+
+        if (auto warned = WarnGroupConflicts(); !warned) {
+            return warned;
         }
 
         // 그룹 첫 노드마다 parameterId를 정한다(0이거나 앞 그룹과 같으면 고정 유도).
@@ -1401,6 +1401,37 @@ struct ExchangeMaterialGraphBuilder {
         }
     }
 
+    // 비트가 같은가(NaN도 같은 비트면 같다 — MaterialCompiler SameDefault와 같다).
+    template <typename Value>
+    static bool SameBits(Value left, Value right) noexcept {
+        uint8 leftBits[sizeof(Value)] = {};
+        uint8 rightBits[sizeof(Value)] = {};
+        platform::MemoryCopy(leftBits, &left, sizeof(Value));
+        platform::MemoryCopy(rightBits, &right, sizeof(Value));
+        for (usize at = 0; at < sizeof(Value); ++at) {
+            if (leftBits[at] != rightBits[at]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 이번 임포트 references에 있는 에셋인가(텍스처 값을 objectPath로 되돌릴 수 있는가).
+    bool KnownAsset(AssetId asset) const noexcept {
+        if (input.references == nullptr) {
+            return false;
+        }
+
+        for (const auto item : *input.references) {
+            if (item.value == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // 함수 쪽 값 두 개가 같은가(수 칸은 float로 — UE·Rocks 기본값은 float다, DoubleVector만
     // double).
     static bool SameFunctionValue(const ExchangeFunctionParameter& left,
@@ -1411,9 +1442,9 @@ struct ExchangeMaterialGraphBuilder {
 
         for (usize at = 0; at < exchange_material_graph::FunctionValueComponents; ++at) {
             const bool same = left.type == material::MaterialParameterType::DoubleVector
-                                  ? left.defaults[at] == right.defaults[at]
-                                  : static_cast<float>(left.defaults[at]) ==
-                                        static_cast<float>(right.defaults[at]);
+                                  ? SameBits(left.defaults[at], right.defaults[at])
+                                  : SameBits(static_cast<float>(left.defaults[at]),
+                                             static_cast<float>(right.defaults[at]));
             if (!same) {
                 return false;
             }
@@ -1442,11 +1473,18 @@ struct ExchangeMaterialGraphBuilder {
             return value.IsNumber() &&
                    component(node.properties, node.parameter->defaultKeys[0], 0);
         case material::MaterialParameterType::Vector:
-            return component(value, "R", 0) && component(value, "G", 1) &&
-                   component(value, "B", 2) && component(value, "A", 3);
-        case material::MaterialParameterType::DoubleVector:
-            return component(value, "X", 0) && component(value, "Y", 1) &&
-                   component(value, "Z", 2) && component(value, "W", 3);
+        case material::MaterialParameterType::DoubleVector: {
+            const bool color = type == material::MaterialParameterType::Vector;
+            for (usize at = 0; at < FunctionValueComponents; ++at) {
+                if (!component(value, color ? ColorComponentKeys[at] : VectorComponentKeys[at],
+                               at)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         case material::MaterialParameterType::StaticSwitch:
             out.defaults[0] = value.IsBool() && value.GetBool() ? 1.0 : 0.0;
             return value.IsBool();
@@ -1482,6 +1520,12 @@ struct ExchangeMaterialGraphBuilder {
     Result<void> MatchFunctionValues() noexcept {
         using namespace exchange_material_graph;
         const Span<const ExchangeFunctionParameter> functions = input.functionParameters;
+        // 머티리얼 그룹에 걸린 함수 값이다(나머지는 함수끼리 비교한다).
+        Array<bool> covered(allocator);
+        if (auto sized = covered.TryResize(functions.Size()); !sized) {
+            return sized;
+        }
+
         for (usize index = 0; index < nodes.Size() && !functions.IsEmpty(); ++index) {
             SourceNode& node = nodes[index];
             material::MaterialParameterType type = material::MaterialParameterType::Scalar;
@@ -1494,11 +1538,28 @@ struct ExchangeMaterialGraphBuilder {
                 exchange_detail::Member(node.properties, ParameterNameKey).GetString();
             for (usize at = 0; at < functions.Size(); ++at) {
                 const ExchangeFunctionParameter& candidate = functions[at];
-                if (candidate.type == type && candidate.callNode < index &&
-                    SameIgnoreCase(candidate.name.View(), name)) {
-                    node.functionValue = at;
-                    break;
+                if (candidate.type != type || !SameIgnoreCase(candidate.name.View(), name)) {
+                    continue;
                 }
+
+                covered[at] = true;
+                if (node.functionValue == NoIndex && candidate.callNode < index) {
+                    node.functionValue = at;
+                }
+            }
+
+            // 함수 기본 텍스처를 objectPath로 되돌릴 수 없으면 머티리얼 값을 두고 경고한다(조용히
+            // 비우지 않는다).
+            if (node.functionValue != NoIndex && type == material::MaterialParameterType::Texture &&
+                !functions[node.functionValue].asset.IsNull() &&
+                !KnownAsset(functions[node.functionValue].asset)) {
+                if (auto warned = Warn(AssetDiagnosticCode::MissingUnrealDependency,
+                                       functions[node.functionValue].callNode, name);
+                    !warned) {
+                    return warned;
+                }
+
+                node.functionValue = NoIndex;
             }
 
             ExchangeFunctionParameter first(allocator);
@@ -1526,6 +1587,68 @@ struct ExchangeMaterialGraphBuilder {
             }
         }
 
+        // 머티리얼 그룹이 없는 함수 값끼리는 처음 값과 비교한다(UE는 한 값, Rocks는 키마다 —
+        // 리뷰 반영).
+        for (usize at = 0; at < functions.Size(); ++at) {
+            if (covered[at]) {
+                continue;
+            }
+
+            for (usize later = at + 1; later < functions.Size(); ++later) {
+                const ExchangeFunctionParameter& candidate = functions[later];
+                if (covered[later] || candidate.type != functions[at].type ||
+                    !SameIgnoreCase(candidate.name.View(), functions[at].name.View())) {
+                    continue;
+                }
+
+                covered[later] = true;
+                if (SameFunctionValue(candidate, functions[at])) {
+                    continue;
+                }
+
+                if (auto warned = Warn(AssetDiagnosticCode::ParameterDefaultConflict,
+                                       candidate.callNode, candidate.name.View());
+                    !warned) {
+                    return warned;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 그룹 안 머티리얼 노드의 기본값 충돌 경고다(UX4b1b1 7 — 첫 값이 함수 쪽이면 그 값과
+    // 비교하고, 첫 노드 자기 값이 바뀌었으면 첫 노드도 경고다, UX4b1b3b2 2).
+    Result<void> WarnGroupConflicts() noexcept {
+        using namespace exchange_material_graph;
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (node.parameter == nullptr || !node.translatable) {
+                continue;
+            }
+
+            const SourceNode& head =
+                node.parameterLeader != NoIndex ? nodes[node.parameterLeader] : node;
+            bool differs = node.defaultDiffers;
+            material::MaterialParameterType type = material::MaterialParameterType::Scalar;
+            if (head.functionValue != NoIndex && FunctionType(node.parameter->kind, type)) {
+                ExchangeFunctionParameter value(allocator);
+                differs = !ReadNodeValue(node, type, value) ||
+                          !SameFunctionValue(value, input.functionParameters[head.functionValue]);
+            }
+
+            if (!differs) {
+                continue;
+            }
+
+            const StringView name =
+                exchange_detail::Member(node.properties, ParameterNameKey).GetString();
+            if (auto warned = Warn(AssetDiagnosticCode::ParameterDefaultConflict, index, name);
+                !warned) {
+                return warned;
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -1547,11 +1670,10 @@ struct ExchangeMaterialGraphBuilder {
         case material::MaterialParameterType::Vector:
         case material::MaterialParameterType::DoubleVector: {
             const bool color = value.type == material::MaterialParameterType::Vector;
-            const StringView keys[] = {color ? "R" : "X", color ? "G" : "Y", color ? "B" : "Z",
-                                       color ? "A" : "W"};
             written = static_cast<bool>(writer.BeginObject());
             for (usize at = 0; written && at < FunctionValueComponents; ++at) {
-                written = writer.Key(keys[at]) && writer.Double(value.defaults[at]);
+                written = writer.Key(color ? ColorComponentKeys[at] : VectorComponentKeys[at]) &&
+                          writer.Double(value.defaults[at]);
             }
 
             written = written && writer.EndObject();

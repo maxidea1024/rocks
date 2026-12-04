@@ -1,0 +1,25 @@
+// light grid 1단계: 셀마다 겹치는 local 광원 수다(엔진 셰이더 타입 LightGridCountCompute — Docs/Design/Renderer
+// 24.4절 RS1c2, UE 연결 목록 대신 개수 → prefix → 쓰기 세 단계). 셀당 스레드 하나가 광원을 순회한다(atomic 없음).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Lighting/LightGridCommon.rsh"
+
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> LightGridCountsOut;
+
+[numthreads(64, 1, 1)]
+void LightGridCountCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint cell = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (cell >= LightGrid.counts.z) {
+        return;
+    }
+
+    const LightGridCellBounds bounds = LightGridComputeCellBounds(LightGridCellCoordinate(cell));
+    uint count = 0u;
+    for (uint light = 0u; light < LightGrid.counts.x; ++light) {
+        if (LightGridOverlapsLight(bounds, light)) {
+            ++count;
+        }
+    }
+
+    LightGridCountsOut[cell] = count;
+}

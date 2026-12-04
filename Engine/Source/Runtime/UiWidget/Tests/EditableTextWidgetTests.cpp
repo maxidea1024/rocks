@@ -440,9 +440,9 @@ TEST(UiWidget_EditableHintErrorAndFocusPoliciesUseTheModelText) {
     auto widget = objects.ResolveForWrite<EditableTextBoxWidget>(access, handle.Value().Handle());
     REQUIRE(widget);
     auto* box = widget.Value().Get().Value();
-    auto hint = Text::Invariant(allocator, "Hint");
-    auto error = Text::Invariant(allocator, "Invalid");
-    REQUIRE(hint && error && box->SetHintText(hint.Value()) && box->SetError(error.Value()));
+    Text hint = Text::FromValue("Hint");
+    Text error = Text::FromValue("Invalid");
+    REQUIRE(hint.IsValid() && error.IsValid() && box->SetHintText(hint) && box->SetError(error));
     REQUIRE(box->SetFontSize(10));
     REQUIRE(box->SetMinDesiredWidth(60));
     auto built = box->TakeElement(objects);

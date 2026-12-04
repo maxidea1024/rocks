@@ -251,7 +251,8 @@ public:
             return true;
         case NotesKey:
             out.displayName = "Notes";
-            out.editConditionToggle = notesEnabled;
+            out.editConditionToggle =
+                notesMixed ? CheckState::Indeterminate : ToCheckState(notesEnabled);
             return true;
         case VisibleKey:
             out.displayName = "Visible";
@@ -387,6 +388,7 @@ public:
 
     void OnEditConditionChanged(uint64, bool enabled) noexcept override {
         notesEnabled = enabled;
+        notesMixed = false;
         ++editConditionChanges;
     }
 
@@ -457,6 +459,8 @@ public:
     Element* nameExtension = nullptr;
     Element* wholeRow = nullptr;
     bool notesEnabled = false;
+    // 여러 대상의 편집 조건 값이 갈린 섞임이다(35.12절).
+    bool notesMixed = false;
     bool rotationDiffers = true;
     bool tagsReadOnly = false;
     uint32 tagCount = 2;
@@ -1008,6 +1012,24 @@ TEST(ToolElements_PropertyGridRowMenuEntries) {
     CHECK(grid.OpenRowMenu(TransformKey | PropertyGridAdvancedKeyBit).Error() ==
           ErrorCode::NotFound);
     CHECK(grid.OpenRowMenu(999).Error() == ErrorCode::NotFound);
+    bench.app.Shutdown();
+}
+
+// 편집 조건 섞임(여러 대상의 값이 갈림)은 미정 모양이고 이름·값은 편집 가능이며, 누르면 켬(true)을
+// 원본에 알린다(35.12절).
+TEST(ToolElements_PropertyGridEditConditionIndeterminate) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.notesMixed = true;
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes && notes->EditCondition() && notes->ValueElement() && notes->NameLabel());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Indeterminate);
+    CHECK(notes->ValueElement()->IsEnabled() && notes->NameLabel()->GetRenderOpacity() == 1.0f);
+    bench.ClickElement(*notes->EditCondition());
+    CHECK(bench.source.editConditionChanges == 1 && bench.source.notesEnabled);
+    REQUIRE(bench.grid->UpdateItemStates());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Checked);
     bench.app.Shutdown();
 }
 

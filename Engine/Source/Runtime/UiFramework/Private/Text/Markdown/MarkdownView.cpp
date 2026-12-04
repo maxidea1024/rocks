@@ -15,9 +15,6 @@ constexpr StringView MarkdownStyleName = "Markdown";
 // 블록 RichText 스타일 집합에 더하는 이름이다(28.2절 — 문서 마크업이 쓴다).
 constexpr StringView MarkdownStrikeStyle = "Strike";
 constexpr StringView MarkdownCodeStyle = "Code";
-// 블록 마크업 Text 상한이다(원문 상한 1 MiB가 이스케이프로 최대 6배 — Text 기본 1 MiB로는
-// 모자란다).
-constexpr usize MarkdownMaxBlockMarkupBytes = usize{16} << 20;
 
 bool HasAncestor(Span<const MarkdownBlock> blocks, usize index, MarkdownBlockKind kind) noexcept {
     for (usize parent = blocks[index].parent; parent != MarkdownDocument::NoParent;
@@ -100,16 +97,13 @@ Result<void> MarkdownView::SetMarkdown(const Text& markdown) noexcept {
         }
     }
 
-    auto copy = markdown.IsValid() ? markdown.DeepClone(allocator_) : Result<Text>::Success(Text{});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = markdown.Clone();
 
     if (auto rebuilt = Rebuild(source.View()); !rebuilt) {
         return rebuilt;
     }
 
-    markdown_ = Move(copy.Value());
+    markdown_ = Move(copy);
     return Result<void>::Success();
 }
 
@@ -372,10 +366,8 @@ Result<SharedPtr<RichText>> MarkdownView::MakeBlockText(const MarkdownDocument& 
     }
 
     // 이스케이프로 블록 마크업이 원문보다 커질 수 있어 상한을 넓힌다(" → &quot; 6배 등).
-    auto markup = Text::Invariant(allocator_, document.Markup(block),
-                                  {.maxSourceBytes = MarkdownMaxBlockMarkupBytes});
     if (ready) {
-        ready = markup ? text.SetText(markup.Value()) : Result<void>::Failure(markup.Error());
+        ready = text.SetText(Text::FromValue(document.Markup(block)));
     }
 
     if (!ready) {
@@ -428,14 +420,14 @@ Result<void> MarkdownView::BuildRecords(const MarkdownDocument& document,
             auto formatted =
                 number.TryAppendFormat("{}{}", block.number, blocks[block.parent].delimiter);
             auto marker = SharedPtr<RichText>::TryMake(allocator_, allocator_, shaper_);
-            auto label = Text::Invariant(allocator_, number.View());
-            if (!formatted || !marker || !label) {
+            Text label = Text::FromValue(number.View());
+            if (!formatted || !marker) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             auto ready = marker.Value()->Initialize(textStyle_);
             if (ready) {
-                ready = marker.Value()->SetText(label.Value());
+                ready = marker.Value()->SetText(label);
             }
 
             if (!ready) {

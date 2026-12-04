@@ -47,6 +47,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
     for (const RendererFramePacket& packet : packets) {
         const char* stage = "apply";
         ErrorCode error = ErrorCode::None;
+        // light grid 버퍼 상한은 장치 값이다(24.4절 RS1c2).
+        renderer_.SetMaxLightGridEntries(device.Caps().limits.texelBufferElements);
         if (auto applied = renderer_.ApplyFrame(packet, frameNumber); !applied) {
             error = applied.Error();
         } else if (auto uploaded = gpu_.UploadScene(device, handles, packet.scene); !uploaded) {

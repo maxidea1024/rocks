@@ -1,0 +1,31 @@
+// light grid 2단계의 한 단계: 그룹(128) 안 배타 prefix와 그룹 합이다(엔진 셰이더 타입 LightGridScanGroupCompute —
+// Docs/Design/Renderer 24.4절 RS1c2). C++가 원소 수가 그룹 하나가 될 때까지 그룹 합에 같은 일을 하고, 위 단계부터
+// LightGridScanAddCompute로 그룹 합의 prefix를 더한다(셀 수 상한 없음). 큰 dispatch는 WrapGroupCount로 감싼다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/LightGridScanConstants.rsh"
+
+#define GROUP_OPERATION_THREADS 128
+#include "/Engine/Private/Common/WaveOperations.rsh"
+
+Buffer<uint> LightGridScanInput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> LightGridScanOutput;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> LightGridScanGroupSums;
+
+[numthreads(128, 1, 1)]
+void LightGridScanGroupCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint group = UnwrapLinearGroupId(groupId);
+    const uint index = group * 128u + groupIndex;
+    const uint count = LightGridScan.counts.x;
+    const uint value = index < count ? LightGridScanInput[index] : 0u;
+    // 그룹 연산은 모든 스레드가 균일한 흐름에서 부른다(barrier).
+    const uint prefix = GroupPrefixSumUint(value, groupIndex);
+    const uint total = GroupSumUint(value, groupIndex);
+    if (index < count) {
+        LightGridScanOutput[index] = prefix;
+    }
+
+    if (groupIndex == 0u) {
+        LightGridScanGroupSums[group] = total;
+    }
+}

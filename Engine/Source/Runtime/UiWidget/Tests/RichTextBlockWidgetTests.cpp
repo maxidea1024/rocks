@@ -110,8 +110,8 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
     REQUIRE(widget->SetDecorators(decorators));
     REQUIRE(widget->SetFontSize(8));
     REQUIRE(widget->SetWrapWidth(8));
-    auto markup = Text::Invariant(allocator, "A<rare>B</><img id=\"coin\"/>");
-    REQUIRE(markup && widget->SetText(markup.Value()));
+    Text markup = Text::FromValue("A<rare>B</><img id=\"coin\"/>");
+    REQUIRE(markup.IsValid() && widget->SetText(markup));
 
     auto native = widget->TakeElement(objects);
     REQUIRE(native);
@@ -147,9 +147,8 @@ TEST(UiWidget_RichTextStylesAndInlineImagePreserveClusterLayout) {
 
     // 알 수 없는 태그는 실패가 아니다 — 내용만 바깥 스타일로 두고 경고 로그다(27.1절).
     CHECK(StaticElementCast<RichText>(*native.Value()).GetPlainText() == "AB\xEF\xBF\xBC");
-    auto unknown = Text::Invariant(allocator, "<other>A</>");
-    REQUIRE(unknown);
-    REQUIRE(widget->SetText(unknown.Value()));
+    Text unknown = Text::FromValue("<other>A</>");
+    REQUIRE(widget->SetText(unknown));
     CHECK(StaticElementCast<RichText>(*native.Value()).GetPlainText() == "A");
 
     // selectable은 살아 있는 RichText에 바로 반영된다(27.11절).

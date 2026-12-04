@@ -71,6 +71,11 @@ public:
         return triggerCarries_;
     }
 
+    // 인스턴스 arena 크기(칸 + 노드 상태 — 진단 graphInstanceBytes)다.
+    usize ArenaBytes() const noexcept {
+        return arenaBytes_;
+    }
+
 private:
     void* SlotAddress(uint32 slot) const noexcept;
     void ApplyConstants() noexcept;
@@ -109,8 +114,53 @@ public:
     uint64 EndFrame() const noexcept override;
     void Reset() noexcept override;
 
+    // 블록 예산이다(3.57.8절 — 제어 쪽이 재생 전에 정한다). 블록 실행 시간이 blockNanoseconds
+    // 이상인 블록이 연속 blocks개면 그 블록에서 끝낸다(EndFrame = 지금까지 낸 frame, 뒤는 0).
+    // blocks 0은 끔이다.
+    void SetBudget(uint64 blockNanoseconds, uint32 blocks) noexcept;
+
+    // 진단 계수다(AudioRT가 쓰고 제어 쪽이 읽는다 — 원자): 렌더한 블록 수, 블록 시간 합·최대(ns),
+    // 예산으로 끝났는지.
+    uint64 RenderedBlocks() const noexcept;
+    uint64 BlockNanoseconds() const noexcept;
+    uint64 MaxBlockNanoseconds() const noexcept;
+    bool BudgetStopped() const noexcept;
+
+    // 재생 교체(3.57.10절 — 제어 쪽): 새 인스턴스를 내놓는다. AudioRT가 다음 블록 경계에서 받아
+    // fadeFrames 동안 옛 인스턴스와 선형 교차 페이드하고(0이면 바로 바꾼다), 그 뒤 옛 인스턴스를
+    // 놓을 수 있게 표시한다(CollectRetired가 제어 쪽에서 놓는다 — AudioRT는 해제하지 않는다). 오류:
+    // null·출력 채널이 다름 InvalidArgument, 앞 교체가 끝나지 않음 Busy.
+    Result<void> OfferReplacement(UniquePtr<SoundGraphInstance> next, uint32 fadeFrames) noexcept;
+
+    // 교체가 끝난 옛 인스턴스를 놓는다(제어 쪽, 묶음마다). 없으면 아무것도 하지 않는다.
+    void CollectRetired() noexcept;
+
+    // 살아 있는 인스턴스 수다(교체 중이면 둘 — 진단 graphInstances).
+    uint32 LiveInstances() const noexcept;
+
 private:
+    // 교체 상태다(제어 쪽 Offered·Idle, AudioRT Fading·Retired — 원자).
+    static constexpr uint32 ReplaceIdle = 0;
+    static constexpr uint32 ReplaceOffered = 1;
+    static constexpr uint32 ReplaceFading = 2;
+    static constexpr uint32 ReplaceRetired = 3;
+
     UniquePtr<SoundGraphInstance> instance_;
+    UniquePtr<SoundGraphInstance> incoming_;
+    UniquePtr<SoundGraphInstance> previous_;
+    uint32 replaceState_ = ReplaceIdle;
+    uint32 fadeFrames_ = 0;
+    uint64 fadeDone_ = 0;
+    // 생성 때 정한 출력 채널·rate다(교체로 바뀌지 않는다 — 제어 쪽이 읽어도 경합이 없다).
+    uint32 channels_ = 0;
+    uint32 sampleRate_ = 0;
+    uint64 budgetNanoseconds_ = 0;
+    uint32 budgetBlocks_ = 0;
+    uint32 overBudget_ = 0;
+    uint64 renderedBlocks_ = 0;
+    uint64 blockNanoseconds_ = 0;
+    uint64 maxBlockNanoseconds_ = 0;
+    uint32 budgetStopped_ = 0;
     // 지금 블록에서 아직 내지 않은 frame 위치(B면 다음 블록을 렌더한다)와 생성 누계·끝이다.
     uint32 blockRead_ = SoundGraphBlockFrames;
     uint32 blockValid_ = SoundGraphBlockFrames;

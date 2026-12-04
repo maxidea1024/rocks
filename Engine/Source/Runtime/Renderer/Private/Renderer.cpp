@@ -13,13 +13,21 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), materials_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
-      maxInstanceIndices_(desc.maxInstanceIndices), views_(allocator), history_(allocator) {
+      maxInstanceIndices_(desc.maxInstanceIndices), lightGrid_(desc.lightGrid),
+      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {
         platform::Fatal(
             "RendererDesc needs a scheduler, frameSlots in MinFrameSlots..MaxFrameSlots, a GPU "
             "Scene capacity and an instance index limit");
+    }
+
+    if (desc.lightGrid.pixelSize == 0 || desc.lightGrid.sizeZ < 2 ||
+        desc.lightGrid.maxLightsPerCell == 0 || !(desc.lightGrid.maxCullingDistance > 0.0) ||
+        desc.maxLightGridEntries == 0) {
+        platform::Fatal("RendererDesc light grid needs a pixel size, at least two depth slices, "
+                        "a per-cell list size, a culling distance and a list entry limit");
     }
 }
 
@@ -395,6 +403,39 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights);
             !gathered) {
             return gathered;
+        }
+
+        if (auto grid = BuildViewLightGrid(result.view, result.lights, scene.Lights(), lightGrid_,
+                                           maxLightGridEntries_, result.lightGrid);
+            !grid) {
+            return grid;
+        }
+
+        // Forward+ 광원 View 상수(24.5절 RS1d)다.
+        const LightGridLayout& gridLayout = result.lightGrid.layout;
+        result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
+                                               result.lightGrid.localCount, gridLayout.pixelSize,
+                                               0u};
+        result.constants.lightGridSize = {gridLayout.sizeX, gridLayout.sizeY, gridLayout.sizeZ, 0u};
+        result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
+                                             static_cast<float>(gridLayout.zParams.o),
+                                             static_cast<float>(gridLayout.zParams.s), 0.0f};
+        if (result.lightGrid.pixelSizeRaised && !lightGridRaiseLogged_) {
+            lightGridRaiseLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} light grid pixel size was raised to "
+                         "{Pixels} to fit the device typed buffer limit of {Limit} elements",
+                         desc.id.slot.index, desc.id.slot.generation,
+                         result.lightGrid.layout.pixelSize, maxLightGridEntries_);
+        }
+
+        if (result.lightGrid.droppedLocal > 0 && !lightGridDropLogged_) {
+            lightGridDropLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} drops {Count} visible local lights over "
+                         "the light grid limit (device typed buffer of {Limit} elements)",
+                         desc.id.slot.index, desc.id.slot.generation, result.lightGrid.droppedLocal,
+                         maxLightGridEntries_);
         }
 
         if (result.lights.droppedDirectional > 0 && !directionalCapLogged_) {

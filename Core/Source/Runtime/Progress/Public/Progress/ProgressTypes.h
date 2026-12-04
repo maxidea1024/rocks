@@ -139,7 +139,6 @@ struct ProgressHubStats {
     uint32 invalidWorkWarnings = 0;
     uint32 stepOverflowWarnings = 0;
     uint32 scopeDepthWarnings = 0;
-    uint32 messageCloneWarnings = 0;
     uint32 abandonedTasks = 0;
     uint32 shutdownAbandoned = 0;
 };

@@ -5,6 +5,9 @@
 #include <UiCore/Styles/GameWidgetStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/Hyperlink.h>
+#include <UiFramework/Layout/ExpandableArea.h>
+#include <UiFramework/Layout/SizeBox.h>
 
 // 스타일 등록부·앱 스타일 시험이다(Docs/Design/UiToolkit 20.11절 — UE
 // FSlateStyleRegistry·FAppStyle· ParentStyleName): 부모 사슬, 명시하지 않은 부품이 활성 집합의 값을
@@ -189,6 +192,90 @@ TEST(UiFramework_StyleRevisionNeverRepeatsAndMissingKeysFallBack) {
     REQUIRE(bench.registry->Register(EditorStyleName, empty.Value()));
     REQUIRE(bench.app.PrepareLayout(viewport, 1));
     CHECK(plain.Value()->GetStyle() == DefaultButtonStyle());
+}
+
+// 링크·펼침 영역 스타일(31.10절): 명시하지 않으면 활성 앱 스타일 "Hyperlink"·"ExpandableArea"를
+// 받고(값이 바뀌면 다시 받음), 명시 SetStyle은 그대로다.
+TEST(UiFramework_StyleRegistryAppliesLinkAndExpandableStyles) {
+    SystemAllocator allocator;
+    StyleBench bench(allocator);
+    REQUIRE(BuildStyleBench(allocator, bench));
+    auto root = SharedPtr<Element>::TryMake(allocator, allocator);
+    auto link = SharedPtr<Hyperlink>::TryMake(allocator, allocator, SharedPtr<TextShaper>{});
+    auto pinnedLink = SharedPtr<Hyperlink>::TryMake(allocator, allocator, SharedPtr<TextShaper>{});
+    auto area = SharedPtr<ExpandableArea>::TryMake(allocator, allocator, SharedPtr<TextShaper>{});
+    auto pinnedArea =
+        SharedPtr<ExpandableArea>::TryMake(allocator, allocator, SharedPtr<TextShaper>{});
+    REQUIRE(root && link && pinnedLink && area && pinnedArea);
+    REQUIRE(area.Value()->Initialize({}));
+    // pinnedArea는 Args::border로 테두리를 정한다(스타일 border보다 앞선다).
+    const StyleBrush ownBorder = StyleBrush::RoundedBox(ThemeSlot::Error, 2);
+    REQUIRE(pinnedArea.Value()->Initialize({.border = ownBorder}));
+    HyperlinkStyle pinnedLinkStyle = DefaultHyperlinkStyle();
+    pinnedLinkStyle.normal = LabelUnderline::None;
+    REQUIRE(pinnedLink.Value()->SetHyperlinkStyle(pinnedLinkStyle));
+    ExpandableAreaStyle pinnedAreaStyle = DefaultExpandableAreaStyle();
+    pinnedAreaStyle.arrowGap = 9;
+    REQUIRE(pinnedArea.Value()->SetStyle(pinnedAreaStyle));
+    REQUIRE(root.Value()->TryAddChild(link.Value()));
+    REQUIRE(root.Value()->TryAddChild(pinnedLink.Value()));
+    REQUIRE(root.Value()->TryAddChild(area.Value()));
+    REQUIRE(root.Value()->TryAddChild(pinnedArea.Value()));
+    bench.app.SetRoot(root.Value());
+    const auto viewport = Geometry::Root({200, 100}, {});
+    REQUIRE(bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(bench.app.PrepareLayout(viewport, 1));
+    CHECK(link.Value()->GetHyperlinkStyle() == DefaultHyperlinkStyle());
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Dotted);
+    CHECK(area.Value()->GetStyle() == DefaultExpandableAreaStyle());
+    CHECK(area.Value()->Border() == DefaultExpandableAreaStyle().border);
+    CHECK(pinnedArea.Value()->Border() == ownBorder);
+    // 뿌리가 기본 Element라 자식을 놓지 않는다 — 펼침 영역을 직접 놓는다.
+    const auto arrangeArea = [&]() noexcept {
+        return static_cast<bool>(area.Value()->Arrange(Geometry::Root({200, 100}, {})));
+    };
+    REQUIRE(arrangeArea());
+    const auto leftOf = [&](const Element& element) noexcept {
+        return element.GetGeometry().render.tx - area.Value()->GetGeometry().render.tx;
+    };
+    const float headerSlotX = leftOf(*area.Value()->HeaderSlot());
+    const float bodySlotX = leftOf(*area.Value()->BodySlot());
+
+    // 앱 스타일 값을 바꾸면 명시하지 않은 부품만 새 값을 받는다.
+    HyperlinkStyle appLink = DefaultHyperlinkStyle();
+    appLink.normal = LabelUnderline::Solid;
+    appLink.underlineThickness = 2;
+    ExpandableAreaStyle appArea = DefaultExpandableAreaStyle();
+    appArea.headerPadding = {6, 3, 6, 3};
+    appArea.bodyPadding = {5, 5, 5, 5};
+    appArea.arrowGap = 7;
+    appArea.border = StyleBrush::RoundedBox(ThemeSlot::Warning, 6);
+    appArea.rolloutSeconds = 0.25;
+    REQUIRE(bench.editor->Set<HyperlinkStyle>("Hyperlink", appLink));
+    REQUIRE(bench.editor->Set<ExpandableAreaStyle>("ExpandableArea", appArea));
+    REQUIRE(bench.app.PrepareLayout(viewport, 1));
+    CHECK(link.Value()->GetHyperlinkStyle() == appLink);
+    CHECK(link.Value()->CurrentUnderline() == LabelUnderline::Solid);
+    CHECK(area.Value()->GetStyle() == appArea);
+    REQUIRE(area.Value()->HeaderButton());
+    CHECK(area.Value()->HeaderButton()->GetContentPadding() == appArea.headerPadding);
+    // 본문 여백·화살표 뒤 간격도 그 칸에 다시 적용되고, 테두리는 Args::border가 없을 때만 바뀐다.
+    REQUIRE(arrangeArea());
+    const ExpandableAreaStyle& base = DefaultExpandableAreaStyle();
+    CHECK(leftOf(*area.Value()->BodySlot()) - bodySlotX ==
+          appArea.bodyPadding.x - base.bodyPadding.x);
+    CHECK(leftOf(*area.Value()->HeaderSlot()) - headerSlotX ==
+          (appArea.headerPadding.x - base.headerPadding.x) + (appArea.arrowGap - base.arrowGap));
+    CHECK(area.Value()->Border() == appArea.border);
+    CHECK(pinnedArea.Value()->Border() == ownBorder);
+    CHECK(pinnedLink.Value()->GetHyperlinkStyle() == pinnedLinkStyle);
+    CHECK(pinnedArea.Value()->GetStyle() == pinnedAreaStyle);
+
+    // 잘못된 값은 거부한다.
+    HyperlinkStyle broken = DefaultHyperlinkStyle();
+    broken.dotStep = 0;
+    CHECK(link.Value()->SetHyperlinkStyle(broken).Error() == ErrorCode::InvalidArgument);
+    bench.app.Shutdown();
 }
 
 } // namespace rocks::ui

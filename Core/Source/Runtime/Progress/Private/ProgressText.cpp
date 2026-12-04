@@ -16,19 +16,19 @@ constexpr uint32 ProgressMaxDecimalDigits = 20;
 
 } // namespace
 
-bool ProgressSourceInto(Allocator& allocator, const Text& text, String& out) noexcept {
+bool ProgressSourceInto(const Text& text, String& out) noexcept {
     out.Clear();
     if (!text.IsValid()) {
         return true;
     }
 
-    auto resolved = ProgressSourceText(allocator, text);
+    auto resolved = ProgressSourceText(text);
     if (!resolved) {
         return false;
     }
 
-    out = Move(resolved.Value().value);
-    return true;
+    // out의 allocator를 유지한다(해석 결과는 문구 allocator의 String이다).
+    return out.TryAssign(resolved.Value().value.View()).IsOk();
 }
 
 void ProgressPersistentId(const Text& text, StringBuilderBase& id, uint64& revision) noexcept {

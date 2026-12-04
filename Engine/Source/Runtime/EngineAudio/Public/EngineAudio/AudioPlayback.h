@@ -140,11 +140,17 @@ struct BeatPlay {
     BeatCommandCallback onBeat;
 };
 
+// ReplaceGraph 교차 페이드 상한(초)이다(3.57.10절).
+inline constexpr float MaxGraphReplaceFadeSeconds = 60.0f;
+
 struct PlayOptions {
     // 사운드 값에 곱하는 배수다. volume [0, MaxVoiceGain], pitch [MinPitch, MaxPitch](곱한 결과도
     // 같은 범위로 자른다).
     float volume = 1.0f;
     float pitch = 1.0f;
+    // SoundGraph 재생의 seed다(3.57.5절 — 없으면 엔진 seed 흐름에서 뽑는다, 같은 seed·mix rate·
+    // 입력이면 같은 출력). 그래프 재생이 아니면 무시한다.
+    Optional<uint64> graphSeed;
     // 시작 위치(원본 frame)다. clip frame 수 미만이어야 하고, loop면 loop 끝 미만이어야 한다.
     uint32 startFrame = 0;
     // 0에서 volume까지 올리는 길이(mix frame)다. 0이면 바로 volume이다. 제어 쪽이 묶음마다

@@ -26,23 +26,23 @@ uint64 CodeTextSourceRevision(StringView source) noexcept {
     return revision == 0 ? 1 : revision;
 }
 
-Result<Text> MakeLocalizedText(Allocator& allocator, const LocalizedTextDesc& desc) noexcept {
+Result<Text> MakeLocalizedText(const LocalizedTextDesc& desc) noexcept {
     if (desc.textNamespace.IsEmpty() || desc.key.IsEmpty()) {
         return Result<Text>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Text::Localized(allocator, CodeTextId(desc.textNamespace, desc.key),
+    return Text::Localized(CodeTextId(desc.textNamespace, desc.key),
                            CodeTextSourceRevision(desc.source), desc.source);
 }
 
-Result<String> ResolveLocalizedText(Allocator& allocator, const LocalizedTextDesc& desc,
+Result<String> ResolveLocalizedText(const LocalizedTextDesc& desc,
                                     const CatalogSnapshot& catalog) noexcept {
-    auto text = MakeLocalizedText(allocator, desc);
+    auto text = MakeLocalizedText(desc);
     if (!text) {
         return Result<String>::Failure(text.Error());
     }
 
-    auto resolved = ResolveText(allocator, text.Value(), catalog);
+    auto resolved = ResolveText(text.Value(), catalog);
     if (!resolved) {
         return Result<String>::Failure(resolved.Error());
     }

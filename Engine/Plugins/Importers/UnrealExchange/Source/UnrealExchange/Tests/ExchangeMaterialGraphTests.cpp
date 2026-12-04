@@ -1964,6 +1964,7 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
             (void)item.name.TryAssign("tint");
             return item;
         };
+
         const auto tintValue = [&](const Attempt& attempt) noexcept {
             const nodegraph::GraphNode* node = FindType(env, attempt, "Material.ScalarParameter");
             material::ScalarParameterProperties properties;
@@ -1972,7 +1973,8 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
                        : -1.0f;
         };
 
-        // 호출이 앞서면 함수 값(0.25)이 첫 값이고, 다른 함수 값(0.5)은 경고다.
+        // 호출이 앞서면 함수 값(0.25)이 첫 값이고, 다른 함수 값(0.5)과 값이 바뀐 첫 노드(0.7)가
+        // 경고다.
         Array<ExchangeFunctionParameter> before(allocator);
         REQUIRE(before.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.25)));
         REQUIRE(before.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.5)));
@@ -1980,7 +1982,7 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
         RunWith(env, allocator, user, tint, adopted, &references, false, false, before.View());
         REQUIRE(adopted.error == ErrorCode::None);
         CHECK(tintValue(adopted) == 0.25f);
-        CHECK(CountWarningKey(adopted, AssetDiagnosticCode::ParameterDefaultConflict, "Tint") == 1);
+        CHECK(CountWarningKey(adopted, AssetDiagnosticCode::ParameterDefaultConflict, "Tint") == 2);
 
         // 머티리얼 노드가 앞서면(호출 node 5) 그 값 그대로이고 다른 함수 값은 경고다.
         Array<ExchangeFunctionParameter> after(allocator);
@@ -2000,6 +2002,76 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
         REQUIRE(same.error == ErrorCode::None);
         CHECK(tintValue(same) == 0.7f);
         CHECK(CountWarnings(same, AssetDiagnosticCode::ParameterDefaultConflict) == 0);
+
+        // 그룹 멤버는 첫 값(함수 0.25)과 비교한다: 0.25 멤버는 경고 없음, 바뀐 첫 노드(0.7)는 경고.
+        JsonEdit grouped[] = {
+            tint[0],
+            {"data.nodes.+",
+             R"({"name": "S1", "class": "MaterialExpressionScalarParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "TINT", "DefaultValue": 0.25, "ExpressionGUID": {"A": 10,)"
+             R"( "B": 0, "C": 0, "D": 0}}})"}};
+        Array<ExchangeFunctionParameter> single(allocator);
+        REQUIRE(single.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.25)));
+        Attempt members(allocator);
+        RunWith(env, allocator, user, grouped, members, &references, false, false, single.View());
+        REQUIRE(members.error == ErrorCode::None);
+        CHECK(CountWarnings(members, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+        bool leaderWarned = false;
+        for (const ExchangeSettingWarning& warning : members.warnings) {
+            leaderWarned =
+                leaderWarned || (warning.code == AssetDiagnosticCode::ParameterDefaultConflict &&
+                                 warning.detail == 3);
+        }
+
+        CHECK(leaderWarned);
+
+        // 머티리얼 그룹이 없는 함수 값끼리도 처음 값과 다르면 경고다.
+        Array<ExchangeFunctionParameter> functionsOnly(allocator);
+        REQUIRE(
+            functionsOnly.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.1)));
+        REQUIRE(
+            functionsOnly.TryPushBack(parameter(1, material::MaterialParameterType::Scalar, 0.9)));
+        Attempt lonely(allocator);
+        RunWith(env, allocator, user, {}, lonely, &references, false, false, functionsOnly.View());
+        REQUIRE(lonely.error == ErrorCode::None);
+        CHECK(CountWarnings(lonely, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+
+        // Vector 첫 값은 UE 색 모양으로 바꿔 넣는다.
+        const JsonEdit color[] = {
+            {"data.nodes.+",
+             R"({"name": "V0", "class": "MaterialExpressionVectorParameter", "position": [0, 0],)"
+             R"( "inputs": [], "outputs": [{"name": "RGB", "mask": [1, 1, 1, 0]}, {"name": "R",)"
+             R"( "mask": [1, 0, 0, 0]}, {"name": "G", "mask": [0, 1, 0, 0]}, {"name": "B", "mask":)"
+             R"( [0, 0, 1, 0]}, {"name": "A", "mask": [0, 0, 0, 1]}, {"name": "RGBA", "mask":)"
+             R"( [1, 1, 1, 1]}], "properties": {"ParameterName": "Tint", "DefaultValue": {"R": 0,)"
+             R"( "G": 0, "B": 0, "A": 1}, "ExpressionGUID": {"A": 11, "B": 0, "C": 0, "D": 0}}})"}};
+        Array<ExchangeFunctionParameter> vector(allocator);
+        ExchangeFunctionParameter red = parameter(1, material::MaterialParameterType::Vector, 1.0);
+        red.defaults[3] = 1.0;
+        REQUIRE(vector.TryPushBack(Move(red)));
+        Attempt colored(allocator);
+        RunWith(env, allocator, user, color, colored, &references, false, false, vector.View());
+        REQUIRE(colored.error == ErrorCode::None);
+        CHECK(CountWarnings(colored, AssetDiagnosticCode::ParameterDefaultConflict) == 1);
+        CHECK(CountWarnings(colored, AssetDiagnosticCode::UnsupportedSetting) == 0);
+
+        // 함수 기본 텍스처를 되돌릴 수 없으면 머티리얼 값을 두고 의존 경고다.
+        const JsonEdit texture[] = {
+            {"data.nodes.+",
+             R"({"name": "T0", "class": "MaterialExpressionTextureObjectParameter", "position":)"
+             R"( [0, 0], "inputs": [], "outputs": [{"name": "", "mask": null}], "properties": {)"
+             R"("ParameterName": "Tint", "Texture": null, "ExpressionGUID": {"A": 12, "B": 0,)"
+             R"( "C": 0, "D": 0}}})"}};
+        Array<ExchangeFunctionParameter> textures(allocator);
+        ExchangeFunctionParameter far = parameter(1, material::MaterialParameterType::Texture, 0.0);
+        far.asset = AssetId{Guid{0xABCull, 1}};
+        REQUIRE(textures.TryPushBack(Move(far)));
+        Attempt unresolved(allocator);
+        RunWith(env, allocator, user, texture, unresolved, &references, false, false,
+                textures.View());
+        REQUIRE(unresolved.error == ErrorCode::None);
+        CHECK(CountWarnings(unresolved, AssetDiagnosticCode::MissingUnrealDependency) == 1);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

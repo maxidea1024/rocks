@@ -57,10 +57,7 @@ Result<void> CountedPendingWork::Initialize(Allocator& allocator, StringView nam
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto text = displayName.Clone();
-    if (!text) {
-        return Result<void>::Failure(text.Error());
-    }
+    Text text = displayName.Clone();
 
     auto source = CancelSource::Create(allocator);
     if (!source) {
@@ -69,7 +66,7 @@ Result<void> CountedPendingWork::Initialize(Allocator& allocator, StringView nam
 
     name_ = name;
     runBefore_ = runBefore;
-    displayName_ = Move(text.Value());
+    displayName_ = Move(text);
     cancel_ = Move(source.Value());
     initialized_ = true;
     return Result<void>::Success();

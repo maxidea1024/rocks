@@ -48,12 +48,12 @@ Breadcrumb::~Breadcrumb() noexcept {
 
 Result<SharedPtr<TextLabel>> Breadcrumb::MakeLabel(StringView value, float fontSize) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto text = Text::Invariant(allocator_, value);
-    if (!label || !text) {
+    Text text = Text::FromValue(value);
+    if (!label || !text.IsValid()) {
         return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text.Value(), fontSize);
+    auto shaped = shaper_->Shape(*label.Value(), text, fontSize);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }
@@ -403,9 +403,15 @@ Result<void> Breadcrumb::Arrange(const Geometry& geometry) noexcept {
 
     // 크기 0으로 놓인 부품("…"·접힌 조각)은 초점도 받지 않는다(Tab이 보이지 않는 단추에 가지
     // 않는다 — 26.7절). 보이기를 바꾸면 원하는 크기가 바뀌어 접기가 흔들리므로 초점만 끈다.
+    // 폭 0 자리의 글자·아이콘이 넘쳐 그려지지 않게 그 부품만 자른다(보이는 부품은 자르지 않는다 —
+    // 초점 외곽선이 잘리지 않게).
     overflow_->SetFocusable(collapsed_ > 0);
+    overflow_->SetClipToBounds(collapsed_ == 0);
     for (usize i = 0; i < crumbs_.Size(); ++i) {
-        crumbs_[i].button->SetFocusable(i >= collapsed_);
+        const bool shown = i >= collapsed_;
+        crumbs_[i].button->SetFocusable(shown);
+        crumbs_[i].button->SetClipToBounds(!shown);
+        crumbs_[i].delimiter->SetClipToBounds(!shown);
     }
 
     if (arranged && collapsed_ > 0) {

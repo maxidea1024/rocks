@@ -42,7 +42,7 @@ class RichTextLinkTarget;
 // 사용 예:
 //   auto rich = SharedPtr<RichText>::TryMake(allocator, allocator, shaper);
 //   (void)rich.Value()->Initialize({.font = {.size = 10}});
-//   (void)rich.Value()->SetText(Text::Invariant(allocator, "Press <Bold>Save</> <icon
+//   (void)rich.Value()->SetText(Text::FromValue("Press <Bold>Save</> <icon
 //   src=\"Common/Save\"/> or <a href=\"https://example.com\">read more</>"));
 //   rich.Value()->SetOnLinkClicked(RichText::LinkClickedHandler::CreateLambda(
 //       [](const RichTextLink& link) noexcept { return link.Id() == "settings"; }));
@@ -169,12 +169,14 @@ private:
         usize link = MaxSize;
     };
 
-    // 링크 하나다: 태그 속성 사본(data — 이름·값을 이어 둔다)과 초점 자식.
+    // 링크 하나다: 태그 속성 사본(data — 이름·값을 이어 둔다), 접근 글자(text — 이 링크가 가장
+    // 안쪽인 구간의 원문, 객체는 alt), 초점 자식.
     struct LinkRecord {
         explicit LinkRecord(Allocator& allocator) noexcept;
 
         String data;
         Array<RichTextLink::Field> fields;
+        String text;
         SharedPtr<RichTextLinkTarget> target{};
     };
 

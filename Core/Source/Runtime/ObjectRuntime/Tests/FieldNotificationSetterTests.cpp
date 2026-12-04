@@ -273,13 +273,13 @@ TEST(FieldNotificationSetter_GeneratedSetterAssignsAppliesAndNotifies) {
         REQUIRE(widget->SetStyle(style));
         CHECK(recorder.CountOf(fixture.style) == 1);
 
-        auto caption = Text::Invariant(allocator, "Title");
-        auto captionAgain = Text::Invariant(allocator, "Title");
-        REQUIRE(caption && captionAgain);
-        REQUIRE(widget->SetCaption(caption.Value()));
-        REQUIRE(widget->SetCaption(captionAgain.Value()));
+        Text caption = Text::FromValue("Title");
+        Text captionAgain = Text::FromValue("Title");
+        REQUIRE(caption.IsValid() && captionAgain.IsValid());
+        REQUIRE(widget->SetCaption(caption));
+        REQUIRE(widget->SetCaption(captionAgain));
         CHECK(recorder.CountOf(fixture.caption) == 1);
-        CHECK(widget->caption.IsIdentical(caption.Value()));
+        CHECK(widget->caption.IsIdentical(caption));
 
         const uint32 before = recorder.count;
         REQUIRE(widget->SetQuiet(5));
@@ -405,8 +405,9 @@ TEST(FieldNotificationSetter_WrongContextRejectedBeforeAssignment) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 사본 할당이 실패하면(CN-D13) 그 오류이고 필드·Apply·통지가 모두 그대로다: 문자열·struct·Text·
-// 배열(SetAndNotify)·Map·Optional<String>. 실패를 풀면 같은 쓰기가 성공한다.
+// 사본 할당이 실패하면(CN-D13) 그 오류이고 필드·Apply·통지가 모두 그대로다: 문자열·struct·
+// 배열(SetAndNotify)·Map·Optional<String>. 실패를 풀면 같은 쓰기가 성공한다. Text 사본은 노드를
+// 공유해 할당하지 않으므로(Docs/Design/Localization 4.8절) 실패 주입과 무관하게 성공한다.
 TEST(FieldNotificationSetter_CopyFailureLeavesFieldUnchanged) {
     SystemAllocator system;
     {
@@ -426,8 +427,7 @@ TEST(FieldNotificationSetter_CopyFailureLeavesFieldUnchanged) {
         REQUIRE(text.TryAssign("a label long enough to need a heap buffer for its copy, surely"));
         NotifyStyle style(system);
         REQUIRE(style.font.TryAssign("a font name long enough to need a heap buffer for its copy"));
-        auto caption = Text::Invariant(system, "caption");
-        REQUIRE(caption);
+        Text caption = Text::FromValue("caption");
         Array<int32> values(system);
         REQUIRE(values.TryPushBack(1));
         OrderedMap<int32, int32> scores(system);
@@ -440,8 +440,6 @@ TEST(FieldNotificationSetter_CopyFailureLeavesFieldUnchanged) {
         CHECK(ErrorOf(widget->SetLabel(text)) == ErrorCode::OutOfMemory);
         allocator.FailOnAttempt(1);
         CHECK(ErrorOf(widget->SetStyle(style)) == ErrorCode::OutOfMemory);
-        allocator.FailOnAttempt(1);
-        CHECK(ErrorOf(widget->SetCaption(caption.Value())) == ErrorCode::OutOfMemory);
         allocator.FailOnAttempt(1);
         CHECK(ErrorOf(widget->PutValues(values)) == ErrorCode::OutOfMemory);
         allocator.FailOnAttempt(1);
@@ -456,6 +454,11 @@ TEST(FieldNotificationSetter_CopyFailureLeavesFieldUnchanged) {
 
         REQUIRE(widget->SetLabel(text));
         CHECK(widget->label.View() == text.View() && widget->relayouts == 1 && recorder.count == 1);
+
+        allocator.FailOnAttempt(1);
+        REQUIRE(widget->SetCaption(caption));
+        allocator.DisableFailure();
+        CHECK(widget->caption.IsIdentical(caption) && recorder.count == 2);
     }
 
     CHECK(system.Stats().liveAllocations == 0);

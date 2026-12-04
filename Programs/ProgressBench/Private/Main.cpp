@@ -60,14 +60,10 @@ int RunMain(launch::ApplicationContext& context) noexcept {
         return 1;
     }
 
-    auto title = Text::Invariant(allocator, "Bench");
-    if (!title) {
-        printf("Text creation failed\n");
-        return 1;
-    }
+    Text title = Text::FromValue("Bench");
 
     ProgressTaskDesc desc;
-    desc.title = &title.Value();
+    desc.title = &title;
     Measure("unbound scope", Calls, [](uint32) noexcept {
         ProgressScope scope(1.0);
         scope.EnterStep(1.0);

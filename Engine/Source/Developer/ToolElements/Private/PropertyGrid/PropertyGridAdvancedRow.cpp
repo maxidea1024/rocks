@@ -4,6 +4,7 @@
 
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 
@@ -78,7 +79,7 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
         return faded;
     }
 
-    auto tip = SetGridToolTip(*this, allocator, grid.SharedShaper(),
+    auto tip = SetTextToolTip(*this, allocator, grid.SharedShaper(),
                               expanded_ ? PropertyGridHideAdvancedToolTip
                                         : PropertyGridShowAdvancedToolTip);
     InvalidateLayout();

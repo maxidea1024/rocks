@@ -27,7 +27,6 @@ public:
     Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept override;
 
 private:
-    Allocator& allocator_;
     FontText& text_;
 };
 

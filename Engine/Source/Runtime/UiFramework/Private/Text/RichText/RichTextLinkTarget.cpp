@@ -1,8 +1,15 @@
 #include "RichTextLinkTarget.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Text/RichText/RichText.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogRichTextLinkTarget{"UiFramework.RichText"};
+
+} // namespace
 
 RichTextLinkTarget::RichTextLinkTarget(Allocator& allocator, RichText& owner, usize index) noexcept
     : Element(allocator), owner_(&owner), index_(index) {
@@ -13,7 +20,10 @@ usize RichTextLinkTarget::Index() const noexcept {
 }
 
 void RichTextLinkTarget::SetShown(bool shown) noexcept {
-    shown_ = shown;
+    if (shown_ != shown) {
+        shown_ = shown;
+        SyncAccessibility();
+    }
 }
 
 bool RichTextLinkTarget::IsShown() const noexcept {
@@ -26,6 +36,25 @@ bool RichTextLinkTarget::HasFocus() const noexcept {
 
 void RichTextLinkTarget::Detach() noexcept {
     owner_ = nullptr;
+    SyncAccessibility();
+}
+
+void RichTextLinkTarget::SyncAccessibility() noexcept {
+    // 보이기 값과 섞지 않도록 적용한 표지와 비교한다(IsAccessible은 Hidden·Collapsed도 본다).
+    const bool excluded = !owner_ || !shown_;
+    if (excluded == accessibilityExcluded_) {
+        return;
+    }
+
+    const AccessibleBehavior behavior =
+        excluded ? AccessibleBehavior::Excluded : AccessibleBehavior::Auto;
+    if (auto set = SetAccessibility({}, {}, behavior, behavior, false); set) {
+        accessibilityExcluded_ = excluded;
+    } else {
+        Log::Warning(LogRichTextLinkTarget,
+                     "A rich text link accessibility state could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
 }
 
 bool RichTextLinkTarget::SupportsKeyboardFocus() const noexcept {
@@ -65,6 +94,25 @@ void RichTextLinkTarget::OnFocusLost(uint32) noexcept {
     if (owner_) {
         owner_->OnLinkFocusChanged();
     }
+}
+
+AccessibleRole RichTextLinkTarget::GetAccessibleRole() const noexcept {
+    return AccessibleRole::Link;
+}
+
+StringView RichTextLinkTarget::DefaultAccessibleText() const noexcept {
+    if (!owner_ || index_ >= owner_->links_.Size()) {
+        return {};
+    }
+
+    // 글자가 모두 안쪽 링크 몫이면(링크 안 링크) 주소, 그것도 없으면 id로 이름 짓는다(27.7절).
+    const RichText::LinkRecord& record = owner_->links_[index_];
+    if (!record.text.IsEmpty()) {
+        return record.text.View();
+    }
+
+    const RichTextLink link = owner_->Link(index_);
+    return !link.Href().IsEmpty() ? link.Href() : link.Id();
 }
 
 const StyleBrush* RichTextLinkTarget::FocusOutlineBrush() const noexcept {

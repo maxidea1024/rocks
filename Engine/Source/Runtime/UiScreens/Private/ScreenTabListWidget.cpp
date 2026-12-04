@@ -393,16 +393,14 @@ Result<SharedPtr<Button>> ScreenTabListWidget::MakeButton(ObjectRegistry& object
         return Result<SharedPtr<Button>>::Failure(ErrorCode::NotReady);
     }
 
-    auto text = Text::Invariant(allocator, name.Value().View());
+    Text text = Text::FromValue(name.Value().View());
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
-    if (!text || !label || !button) {
-        return Result<SharedPtr<Button>>::Failure(!text    ? text.Error()
-                                                  : !label ? label.Error()
-                                                           : button.Error());
+    if (!label || !button) {
+        return Result<SharedPtr<Button>>::Failure(!label ? label.Error() : button.Error());
     }
 
-    auto result = tree.Value().Get().Value()->GetTextShaper()->Shape(*label.Value(), text.Value(),
+    auto result = tree.Value().Get().Value()->GetTextShaper()->Shape(*label.Value(), text,
                                                                      DefaultWidgetFontSize);
     if (result) {
         result = button.Value()->SetPadding(TabButtonPadding);

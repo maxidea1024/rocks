@@ -24,6 +24,11 @@ using namespace material_graph_fixture;
 
 namespace {
 
+// 스위치가 읽은 번역 대상 칸이다(표면 번역은 늘 저장 방식을 읽는다 — 6.11절 LS-G3, 그 비트는 뺀다).
+MaterialTargetFieldMask SwitchConsulted(const MaterialTranslation& out) noexcept {
+    return out.consultedTarget & ~ToMask(MaterialTargetField::SurfaceStorage);
+}
+
 uint64 ContextIndex(StringView name) noexcept {
     const Span<const MaterialContextValue> table = MaterialContextValues();
     for (usize index = 0; index < table.Size(); ++index) {
@@ -157,7 +162,7 @@ TEST(MaterialSwitch_QualitySwitch) {
     REQUIRE(Translate(first, Traits(), out, high));
     CHECK(out.succeeded);
     CHECK(IsFloat(EntryValue(out, IrEntry::Surface, "AmbientOcclusion"), 0.2f));
-    CHECK(out.consultedTarget == ToMask(MaterialTargetField::Quality));
+    CHECK(SwitchConsulted(out) == ToMask(MaterialTargetField::Quality));
 
     MaterialTranslationTarget medium;
     medium.quality = MaterialQualityLevel::Medium;
@@ -181,7 +186,7 @@ TEST(MaterialSwitch_QualitySwitch) {
     GraphFixture plain(env);
     MaterialTranslation none(env.allocator);
     REQUIRE(Translate(plain, Traits(), none, high));
-    CHECK(none.consultedTarget == NoMaterialTargetFields);
+    CHECK(SwitchConsulted(none) == NoMaterialTargetFields);
 }
 
 // RenderPathSwitch: 조건 값 Select(편차 — 6.3절 3항). 깊이 진입점(WPO)에 닿으면 V15다.
@@ -270,7 +275,7 @@ TEST(MaterialSwitch_FormatFacts) {
     MaterialTranslation out(env.allocator);
     REQUIRE(Translate(fixture, Traits(), out, mobile));
     CHECK(IsFloat(EntryValue(out, IrEntry::Surface, "AmbientOcclusion"), 0.2f));
-    CHECK(out.consultedTarget == ToMask(MaterialTargetField::IsMobile));
+    CHECK(SwitchConsulted(out) == ToMask(MaterialTargetField::IsMobile));
 
     GraphFixture invalid(env);
     const Guid wrong = build(invalid, "IsToaster");
@@ -288,7 +293,7 @@ TEST(MaterialSwitch_FormatFacts) {
     MaterialTranslation over(env.allocator);
     REQUIRE(Translate(budget, Traits(), over));
     CHECK(IsFloat(EntryValue(over, IrEntry::Surface, "AmbientOcclusion"), 0.1f));
-    CHECK(over.consultedTarget == ToMask(MaterialTargetField::MaxSamplers));
+    CHECK(SwitchConsulted(over) == ToMask(MaterialTargetField::MaxSamplers));
 }
 
 // 실행 중 값 스위치는 두 입력을 모두 번역한다(고르지 않은 쪽의 오류도 남는다 — UE GenericSwitch).
@@ -330,7 +335,7 @@ TEST(MaterialSwitch_RuntimeAndPlatformGated) {
         REQUIRE(Translate(fixture, Traits(), out));
         CHECK(out.succeeded);
         CHECK(IsFloat(EntryValue(out, IrEntry::Surface, "AmbientOcclusion"), 0.1f));
-        CHECK(out.consultedTarget == ToMask(MaterialTargetField::RayTracing));
+        CHECK(SwitchConsulted(out) == ToMask(MaterialTargetField::RayTracing));
     }
 
     {
