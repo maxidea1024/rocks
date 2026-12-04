@@ -80,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 8);
+    REQUIRE(types.Size() == 12);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -122,8 +122,19 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(registry.RegisterVertexInputTypes(inputs));
     REQUIRE(registry.Freeze());
 
-    // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh와 HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
-    // 하나)만 나온다(머티리얼 타입은 묶음마다 — SSD88).
+    // light grid CS 넷(24.4절 RS1c2)은 퍼뮤테이션 없는 엔진 compute 타입이다.
+    const StringView lightGridTypes[] = {"LightGridCountCompute", "LightGridScanGroupCompute",
+                                         "LightGridScanAddCompute", "LightGridWriteCompute"};
+    for (const StringView name : lightGridTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->stage == shader::ShaderStageCompute && type->flags == 0);
+        CHECK(type->permutation.dimensions.Size() == 0);
+        CHECK(type->parameterLayouts.Size() == 1);
+    }
+
+    // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh, HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
+    // 하나), light grid CS 넷이 나온다(머티리얼 타입은 묶음마다 — SSD88).
     const struct {
         const char* format;
         usize hzbPermutations;
@@ -134,12 +145,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
             false, combinations));
-        REQUIRE(combinations.Size() == 3 + expected.hzbPermutations);
+        constexpr usize LightGridTypeCount = 4;
+        REQUIRE(combinations.Size() == 3 + expected.hzbPermutations + LightGridTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
             if (combination.type == hzb) {
                 ++hzbCombinations;
+                CHECK(combination.vertexInputType == shader::NoVertexInputType);
+            } else if (combination.type->stage == shader::ShaderStageCompute) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
@@ -188,8 +202,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       MaterialDomain::DeferredDecal};
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
-    const uint32 shadingModels[] = {0u, Bit(ShadingModel::Unlit), Bit(ShadingModel::DefaultLit),
-                                    Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit)};
+    // RS1d(24.5절)부터 Unlit·DefaultLit을 지원한다 — Subsurface가 섞이면 지원하지 않는다.
+    const uint32 shadingModels[] = {0u,
+                                    Bit(ShadingModel::Unlit),
+                                    Bit(ShadingModel::DefaultLit),
+                                    Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit),
+                                    Bit(ShadingModel::Subsurface),
+                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Subsurface)};
     const MaterialCapabilityTier tiers[] = {
         MaterialCapabilityTier::Mobile, MaterialCapabilityTier::Sm5, MaterialCapabilityTier::Sm6};
     const uint64 staticMesh = render::StaticMeshVertexInputName.hash;
@@ -217,7 +236,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                             const bool supported =
                                 domain == MaterialDomain::Surface &&
                                 (blend == BlendMode::Opaque || blend == BlendMode::Masked) &&
-                                models != 0 && (models & ~Bit(ShadingModel::Unlit)) == 0 &&
+                                models != 0 &&
+                                (models & ~(Bit(ShadingModel::Unlit) |
+                                            Bit(ShadingModel::DefaultLit))) == 0 &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             const bool defaultMaterial = traits.engineDefaultMaterial;
                             const bool expectDepthVertex =
@@ -251,7 +272,7 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 4u * 3u * 16u);
+    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 16u);
 
     // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
     MaterialShaderTraits supported(manager_test::TestAllocator());

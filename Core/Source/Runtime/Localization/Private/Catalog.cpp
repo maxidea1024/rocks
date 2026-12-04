@@ -88,9 +88,10 @@ Result<CatalogSnapshot> CatalogSnapshot::Clone() const noexcept {
     return Result<CatalogSnapshot>::Success(CatalogSnapshot(data_));
 }
 
-Result<CatalogSnapshot> CatalogSnapshot::Create(Allocator& allocator, StringView culture,
-                                                uint64 revision, Span<const CatalogEntry> entries,
+Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revision,
+                                                Span<const CatalogEntry> entries,
                                                 CatalogLimits limits) noexcept {
+    Allocator& allocator = detail::CurrentTextAllocator();
     if (culture.IsEmpty() || revision == 0 || limits.maxEntries > 4096 ||
         limits.maxTotalBytes > 16 * 1024 * 1024) {
         return Result<CatalogSnapshot>::Failure(ErrorCode::InvalidArgument);

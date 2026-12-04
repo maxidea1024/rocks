@@ -359,10 +359,7 @@ bool OutlinerView::ValidateName(uint64 key, StringView text, Text& error) noexce
         return true;
     }
 
-    if (auto made = Text::Invariant(allocator_, message)) {
-        error = Move(made.Value());
-    }
-
+    error = Text::FromValue(message);
     return false;
 }
 

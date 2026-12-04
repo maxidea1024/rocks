@@ -411,6 +411,33 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             return grid;
         }
 
+        // Forward+ 광원 View 상수(24.5절 RS1d)다.
+        const LightGridLayout& gridLayout = result.lightGrid.layout;
+        result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
+                                               result.lightGrid.localCount, gridLayout.pixelSize,
+                                               0u};
+        result.constants.lightGridSize = {gridLayout.sizeX, gridLayout.sizeY, gridLayout.sizeZ, 0u};
+        result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
+                                             static_cast<float>(gridLayout.zParams.o),
+                                             static_cast<float>(gridLayout.zParams.s), 0.0f};
+        if (result.lightGrid.pixelSizeRaised && !lightGridRaiseLogged_) {
+            lightGridRaiseLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} light grid pixel size was raised to "
+                         "{Pixels} to fit the device typed buffer limit of {Limit} elements",
+                         desc.id.slot.index, desc.id.slot.generation,
+                         result.lightGrid.layout.pixelSize, maxLightGridEntries_);
+        }
+
+        if (result.lightGrid.droppedLocal > 0 && !lightGridDropLogged_) {
+            lightGridDropLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} drops {Count} visible local lights over "
+                         "the light grid limit (device typed buffer of {Limit} elements)",
+                         desc.id.slot.index, desc.id.slot.generation, result.lightGrid.droppedLocal,
+                         maxLightGridEntries_);
+        }
+
         if (result.lights.droppedDirectional > 0 && !directionalCapLogged_) {
             directionalCapLogged_ = true;
             Log::Warning(LogRenderer,

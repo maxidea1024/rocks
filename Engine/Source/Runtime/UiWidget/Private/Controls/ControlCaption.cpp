@@ -36,15 +36,13 @@ AttachControlCaption(ObjectRegistry& objects, ObjectHandle owner, Element& contr
         return Result<Caption>::Failure(attached.Error());
     }
 
-    return Caption::TryCreateLambda(allocator, [shaper = Move(shaper), label = Move(label.Value()),
-                                                &allocator](StringView caption) noexcept {
+    return Caption::TryCreateLambda(allocator, [shaper = Move(shaper), label = Move(label.Value())](
+                                                   StringView caption) noexcept {
         if (caption.IsEmpty()) {
             return label->SetShapedText({}, {}, {}, DefaultWidgetFontSize, false);
         }
 
-        auto text = Text::Invariant(allocator, caption);
-        return text ? shaper->Shape(*label, text.Value(), DefaultWidgetFontSize)
-                    : Result<void>::Failure(text.Error());
+        return shaper->Shape(*label, Text::FromValue(caption), DefaultWidgetFontSize);
     });
 }
 

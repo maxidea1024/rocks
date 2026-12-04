@@ -117,17 +117,14 @@ Result<SharedPtr<Element>> ComboBoxWidgetBase::MakeOption(ObjectRegistry& object
         return Result<SharedPtr<Element>>::Failure(name.Error());
     }
 
-    auto text = Text::Invariant(allocator, string.View());
-    if (!text) {
-        return Result<SharedPtr<Element>>::Failure(text.Error());
-    }
+    Text text = Text::FromValue(string.View());
 
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
 
-    auto shaped = tree.Value().Get().Value()->GetTextShaper()->Shape(*label.Value(), text.Value(),
+    auto shaped = tree.Value().Get().Value()->GetTextShaper()->Shape(*label.Value(), text,
                                                                      DefaultWidgetFontSize);
     return shaped ? Result<SharedPtr<Element>>::Success(Move(label.Value()))
                   : Result<SharedPtr<Element>>::Failure(shaped.Error());

@@ -6,7 +6,6 @@
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderGraph/RenderGraph.h>
-#include <Renderer/RendererSettings.h>
 
 namespace sandbox::screen {
 
@@ -115,11 +114,10 @@ Span<const uint8> Bytes(const void* data, usize size) noexcept {
     return Span<const uint8>(static_cast<const uint8*>(data), size);
 }
 
-// 렌더러 기술이다(light grid는 CVar 값 — 24.4절).
+// 렌더러 기술이다. light grid는 기본값이다(UE 기본과 같다 — 설정 CVar는 생성 스레드에 스냅샷
+// 바인딩이 없어 읽지 않는다, 호스트 연결은 render.depth_prepass와 함께 RS-T6 — 24.4절).
 render::RendererDesc MakeRendererDesc(WorkerScheduler& scheduler) noexcept {
-    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
-    desc.lightGrid = render::LightGridSettingsFromCVars();
-    return desc;
+    return render::RendererDesc{&scheduler, render::DefaultFrameSlots};
 }
 
 } // namespace

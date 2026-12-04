@@ -159,12 +159,9 @@ inline bool FillValue(ValueAsset& asset, TypeRegistry& types, Allocator& allocat
         return false;
     }
 
-    auto title = Text::Invariant(allocator, "Fixture title");
-    if (!title) {
-        return false;
-    }
+    Text title = Text::FromValue("Fixture title");
 
-    asset.title = Move(title.Value());
+    asset.title = Move(title);
     for (uint32 index = 0; index < 300; ++index) {
         if (!asset.bytes.TryPushBack(static_cast<uint8>(seed + index))) {
             return false;

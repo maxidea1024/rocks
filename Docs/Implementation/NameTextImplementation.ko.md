@@ -46,7 +46,7 @@
 
 ### 생성과 이력
 
-- `Text::Invariant`: 언어와 무관한 UTF-8 원문을 소유한다.
+- `Text::FromValue`(현지화 LZ1a 전 이름 `Text::Invariant`): 언어와 무관한 UTF-8 원문을 소유한다. 노드는 문구 allocator에 있다(Docs/Design/Localization 4.8절).
 - `Text::Localized`: TextId, 0이 아닌 sourceRevision, 원문 fallback을 보존한다.
 - `Text::Integer`: locale에 의존하지 않는 signed 64-bit ASCII 10진수 문구를 만든다. 언어별 숫자 서식이나 plural 선택 기능이 아니다.
 - `Text::Format`: 패턴 Text와 이름 있는 Text 인자를 보존한다. 인자 이름은 `[A-Za-z_][A-Za-z0-9_]*`, 최대 64 byte이며 중복을 거부한다. 인자 값과 이름을 임시 입력에 의존하지 않도록 보존한다.

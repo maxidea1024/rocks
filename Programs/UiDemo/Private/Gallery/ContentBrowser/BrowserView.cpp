@@ -760,12 +760,8 @@ void BrowserView::Navigate(uint32 folder, bool record) noexcept {
     SyncPath();
     StringBuilder<> hint(allocator_);
     if (hint.TryAppend(SearchHintPrefix) && hint.TryAppend(target->name.View())) {
-        auto text = Text::Invariant(allocator_, hint.View());
-        WarnBrowserFailure(text, "make the search hint");
-        if (text) {
-            WarnBrowserFailure(search_->Box()->Editor().SetHintText(text.Value()),
-                               "show the search hint");
-        }
+        WarnBrowserFailure(search_->Box()->Editor().SetHintText(Text::FromValue(hint.View())),
+                           "show the search hint");
     } else {
         Log::Warning(LogBrowser, "The content browser search hint could not be formatted");
     }
@@ -1002,10 +998,7 @@ bool BrowserView::ValidateName(uint64 key, StringView text, Text& error) noexcep
         return true;
     }
 
-    if (auto made = Text::Invariant(allocator_, message)) {
-        error = Move(made.Value());
-    }
-
+    error = Text::FromValue(message);
     return false;
 }
 

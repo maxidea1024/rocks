@@ -404,6 +404,8 @@ private:
         // 생성기 clip 칸이 소유한다, voice를 놓으면 null).
         uint64 graphSeed = 0;
         soundgraph::SoundGraphInstance* graphInstance = nullptr;
+        // ReplaceGraph로 바꾼 그래프 원본이다(있으면 다음 인스턴스를 이것으로 만든다 — 3.57.10절).
+        SoundSourceRef graphReplacement;
         // 논리 커서(원본 frame — SeekRestart 복귀)와 그 값이 맞는 mix frame이다. cursorRunning이면
         // 묶음마다 실효 pitch로 진행한다(voice가 시작했거나 voice가 없을 때).
         double cursor = 0.0;
@@ -936,6 +938,11 @@ private:
     void ApplySetGraphParameter(const ControlCommand& command) noexcept;
     void ApplyGraphStart(Record& record) noexcept;
     void PruneGraphCaches() noexcept;
+    void ApplyReplaceGraph(const ControlCommand& command, uint64 now) noexcept;
+    // 캐시의 입력 번호를 옛 프로그램 이름으로 새 프로그램에서 다시 찾는다(같은 이름·타입만 남기고
+    // trigger는 버린다).
+    void RemapGraphCache(const Record& record, const soundgraph::SoundGraphProgram& from,
+                         const soundgraph::SoundGraphProgram& to) noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 

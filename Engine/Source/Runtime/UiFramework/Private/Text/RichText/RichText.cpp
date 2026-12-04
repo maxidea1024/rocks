@@ -90,13 +90,10 @@ Result<void> RichText::Initialize(const TextStyle& style) noexcept {
 }
 
 Result<void> RichText::SetText(const Text& markup) noexcept {
-    auto copy = markup.IsValid() ? markup.DeepClone(allocator_) : Result<Text>::Success(Text{});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = markup.Clone();
 
     Text previous = Move(text_);
-    text_ = Move(copy.Value());
+    text_ = Move(copy);
     warned_.Clear();
     auto rebuilt = Rebuild();
     if (!rebuilt) {

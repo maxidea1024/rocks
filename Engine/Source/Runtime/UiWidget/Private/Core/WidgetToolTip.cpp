@@ -86,16 +86,13 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
         return Result<void>::Failure(tree.Error());
     }
 
-    auto shared = text.Clone();
-    if (!shared) {
-        return Result<void>::Failure(shared.Error());
-    }
+    Text shared = text.Clone();
 
     auto& allocator = objects.ObjectAllocator();
     return owner.SetToolTipFactory(
         Element::ToolTipFactory::CreateLambda(
             [shaper = tree ? tree.Value().Get().Value()->GetTextShaper() : SharedPtr<TextShaper>{},
-             body = Move(shared.Value()), &allocator]() noexcept -> Result<SharedPtr<Element>> {
+             body = Move(shared), &allocator]() noexcept -> Result<SharedPtr<Element>> {
                 if (!shaper) {
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
                 }
@@ -125,19 +122,16 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
 }
 
 Result<void> Widget::SetToolTipText(ObjectRegistry& objects, const Text& text) noexcept {
-    auto copy = text.DeepClone(objects.ObjectAllocator());
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = text.Clone();
 
     if (auto live = CachedElement()) {
-        auto updated = ApplyToolTip(objects, *live, copy.Value(), toolTipWidget_.Handle());
+        auto updated = ApplyToolTip(objects, *live, copy, toolTipWidget_.Handle());
         if (!updated) {
             return updated;
         }
     }
 
-    toolTipText_ = Move(copy.Value());
+    toolTipText_ = Move(copy);
     return Result<void>::Success();
 }
 

@@ -68,10 +68,7 @@ Result<SharedPtr<Element>> TextLabelWidget::BuildElement(ObjectRegistry& objects
 }
 
 Result<void> TextLabelWidget::SetText(const Text& text) noexcept {
-    auto copy = text.IsValid() ? text.DeepClone(allocator_) : Result<Text>::Success(Text{});
-    if (!copy) {
-        return Result<void>::Failure(copy.Error());
-    }
+    Text copy = text.Clone();
 
     if (auto live = CachedElement()) {
         auto shaped = Shape(StaticElementCast<TextLabel>(*live), text, fontSize_);
@@ -80,7 +77,7 @@ Result<void> TextLabelWidget::SetText(const Text& text) noexcept {
         }
     }
 
-    text_ = Move(copy.Value());
+    text_ = Move(copy);
     NotifyPropertyChanged("text");
     return Result<void>::Success();
 }

@@ -237,6 +237,7 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::SetOcclusion:
     case ControlCommandType::SetBusSend:
     case ControlCommandType::SetGraphParameter:
+    case ControlCommandType::ReplaceGraph:
     case ControlCommandType::SetBusEffectChainOverride:
     case ControlCommandType::ClearBusEffectChainOverride:
     case ControlCommandType::UpdateBusEffectPreset:
@@ -294,6 +295,7 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::SetOcclusion:
     case ControlCommandType::SetBusSend:
     case ControlCommandType::SetGraphParameter:
+    case ControlCommandType::ReplaceGraph:
     case ControlCommandType::SetBusEffectChainOverride:
     case ControlCommandType::ClearBusEffectChainOverride:
     case ControlCommandType::UpdateBusEffectPreset:

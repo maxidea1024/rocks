@@ -562,13 +562,12 @@ Result<SharedPtr<Element>> NumericEntryBox::BuildToolTip() noexcept {
 
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    auto content = Text::Invariant(allocator_, line.View());
-    if (!label || !tip || !content) {
+    Text content = Text::FromValue(line.View());
+    if (!label || !tip || !content.IsValid()) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto shaped =
-        shaper_->Shape(*label.Value(), content.Value(), DefaultToolTipStyle().text.font.size);
+    auto shaped = shaper_->Shape(*label.Value(), content, DefaultToolTipStyle().text.font.size);
     if (shaped) {
         shaped = tip.Value()->Construct({.text = label.Value()});
     }
@@ -586,12 +585,12 @@ Result<SharedPtr<Element>> NumericEntryBox::MakeLabel(Allocator& allocator, Text
                                                       ColorRef background) noexcept {
     auto label = SharedPtr<NumericEntryLabel>::TryMake(allocator, allocator, background);
     auto glyphs = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-    auto content = Text::Invariant(allocator, text);
-    if (!label || !glyphs || !content) {
+    Text content = Text::FromValue(text);
+    if (!label || !glyphs || !content.IsValid()) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    auto ready = shaper.Shape(*glyphs.Value(), content.Value(), fontSize);
+    auto ready = shaper.Shape(*glyphs.Value(), content, fontSize);
     if (ready) {
         ready = label.Value()->TryAddChild(glyphs.Value());
     }

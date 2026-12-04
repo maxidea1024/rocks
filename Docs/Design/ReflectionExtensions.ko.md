@@ -1091,6 +1091,8 @@ public:
 
 ## 13. Text(B9l)
 
+> 현지화 LZ1a(2026-12-04, [현지화](Localization/README.ko.md) 4.7·4.8절) 이후: Text 노드는 프로세스 수명의 문구 allocator에 있다. `Text::DeepClone`과 Text 쓰기의 `valueAllocator` 의존은 없어졌고, 읽기·쓰기·Registry 사이 복사는 노드를 공유하는 `Clone`(빈 Text의 사본은 빈 Text)이다. `Text::Invariant(Allocator&, ...)`는 `Text::FromValue(StringView)`다. 아래의 DeepClone·allocator 수명 서술은 B9l 당시 기록이다.
+
 - C++ `rocks::Text`(Core/Source/Runtime/Localization/Public/Localization/Text.h:28-59 — 불변 DAG, 이동 전용). 기본 생성은 비어 있음. 클래스 필드·struct 멤버·Array·StaticArray 원소·Map 값.
 - ObjectRuntime이 Localization에 의존한다(Localization은 Core만 의존 — Localization.Build.cs. ObjectRuntime 의존 MetaSchema·Task·Serialization과 순환이 없다).
 - Localization 추가:

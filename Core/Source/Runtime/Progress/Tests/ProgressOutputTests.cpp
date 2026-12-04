@@ -110,8 +110,8 @@ struct Hub {
     }
 
     Text MakeText(StringView source) noexcept {
-        auto text = Text::Invariant(allocator, source);
-        return text ? Move(text.Value()) : Text();
+        Text text = Text::FromValue(source);
+        return text;
     }
 
     ProgressTaskHandle Begin(StringView title,
@@ -292,7 +292,7 @@ TEST(Progress_JsonlWriterGoldenLines) {
 
     // Localized 문구는 지역화 id·판을, Format 문구는 원문만 보낸다.
     constexpr TextId MessageId{0x0123456789abcdef, 0x0fedcba987654321};
-    auto localized = Text::Localized(hub.allocator, MessageId, 3, "Maps/Arena");
+    auto localized = Text::Localized(MessageId, 3, "Maps/Arena");
     REQUIRE(localized);
     CHECK(cook.SetMessage(localized.Value()));
     REQUIRE(jsonl.Flush(2 * Second));
@@ -308,11 +308,10 @@ TEST(Progress_JsonlWriterGoldenLines) {
 
     const Text pattern = hub.MakeText("Hello {Name}");
     const Text name = hub.MakeText("World");
-    const TextArgument arguments[] = {{"Name", &name}};
-    auto formatted = Text::Format(hub.allocator, pattern, Span<const TextArgument>(arguments));
-    REQUIRE(formatted);
+    const TextArgument arguments[] = {{"Name", name}};
+    Text formatted = Text::Format(pattern, Span<const TextArgument>(arguments));
     ProgressTaskDesc formattedDesc;
-    formattedDesc.title = &formatted.Value();
+    formattedDesc.title = &formatted;
     formattedDesc.presentation = ProgressPresentation::Hidden;
     auto hello = ProgressHub::Get().Begin(formattedDesc);
     REQUIRE(hello);

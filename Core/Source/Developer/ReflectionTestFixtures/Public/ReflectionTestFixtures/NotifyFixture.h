@@ -166,8 +166,7 @@ public:
         maybeSpan.Emplace();
         maybeSpan.Value().high = 3;
         constructorScale = SetScale(2.0f);
-        auto caption = Text::Invariant(allocator, "constructed");
-        constructorCaption = caption ? SetCaption(caption.Value()) : Result<void>::Success();
+        constructorCaption = SetCaption(Text::FromValue("constructed"));
     }
 
     ROCKS_PROPERTY(Notify, Apply = "Relayout") String label;

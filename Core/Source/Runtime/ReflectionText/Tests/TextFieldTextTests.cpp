@@ -118,13 +118,11 @@ TEST(TextFieldText_JsonRoundTripsForms) {
     auto root = fixture.Make();
     const ObjectHandle object = root.Handle();
     fixture.With(object, [&](TextFieldHolder& value) noexcept {
-        auto localized =
-            Text::Localized(fixture.objects.ObjectAllocator(), CaptionId, 4, "Caption");
+        auto localized = Text::Localized(CaptionId, 4, "Caption");
         REQUIRE(localized);
         value.title = Move(localized.Value());
-        auto invariant = Text::Invariant(fixture.objects.ObjectAllocator(), "plain");
-        REQUIRE(invariant);
-        value.caption.label = Move(invariant.Value());
+        Text invariant = Text::FromValue("plain");
+        value.caption.label = Move(invariant);
     });
 
     StringBuilder<1024> text(fixture.system);
@@ -186,7 +184,7 @@ TEST(TextFieldText_RejectionsAndLocalizedCommandLineOutput) {
 
     FieldValue localized(fixture.system);
     localized.kind = ValueKind::Text;
-    auto made = Text::Localized(fixture.system, CaptionId, 1, "x");
+    auto made = Text::Localized(CaptionId, 1, "x");
     REQUIRE(made);
     localized.text = Move(made.Value());
     TextCodecContext context(fixture.types, fixture.options, fixture.diagnostics, fixture.system);

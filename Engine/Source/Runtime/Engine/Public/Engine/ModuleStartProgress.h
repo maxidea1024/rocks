@@ -36,7 +36,6 @@ private:
     void CloseScope() noexcept;
 
     ModuleLoader& loader_;
-    Allocator& allocator_;
     ModuleStartObserver previous_;
     alignas(ProgressScope) unsigned char scopeStorage_[sizeof(ProgressScope)];
     ProgressScope* scope_ = nullptr;

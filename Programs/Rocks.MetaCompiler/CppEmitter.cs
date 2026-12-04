@@ -1916,6 +1916,22 @@ internal static partial class CppEmitter
                 string.Join(", ", field.EventParameters.Select((slot, at) => SlotSchemaAt(slot, $"{shape}.offsets[{at}]"))) + "};"));
         }
 
+        // 필드 편집 메타데이터 블록(Docs/Design/EditorMetadata 1.1절)은 편집 데이터 조합에만 만든다(아니면 FieldSchema::editor는 nullptr —
+        // ROCKS_EDITOR_META). 칸 순서는 FieldEditorMeta 선언 순서다.
+        for (int fieldIndex = 0; fieldIndex < type.Fields.Count; ++fieldIndex)
+        {
+            FieldModel field = type.Fields[fieldIndex];
+            if (!HasFieldEditorMeta(field))
+            {
+                continue;
+            }
+
+            string block = $"static const FieldEditorMeta rocksFieldEditor{fieldIndex}{{EditExposure::None, EditScope::Any, 0u, " +
+                $"{View(field.Spec.Category)}, {{}}, {{}}, {{}}, {{}}, {{}}, {{}}, 0.0, DisplayUnit::None, {{}}, {{}}, Guid{{}}, false, {{}}, {{}}, " +
+                $"Guid{{}}, Guid{{}}, {{}}, {View(field.Spec.AssetBundles)}}};";
+            Line(Guard(field, $"#if {EditorDataCondition}\n{block}\n#endif"));
+        }
+
         OpenFieldTable(type.Fields, Line);
         Line("static const FieldSchema fields[] = {");
         for (int fieldIndex = 0; fieldIndex < type.Fields.Count; ++fieldIndex)
@@ -1927,23 +1943,20 @@ internal static partial class CppEmitter
                     ? "{}"
                     : $"Span<const ParameterSchema>(rocksEventParameters{fieldIndex}, {field.EventParameters.Count})";
                 Line(Guard(field, $"{{{GuidValue(field.Id)}, FieldKind::Event, {field.Flags}u, {View(field.Name)}, {{}}, {NoType}, " +
-                    $"{View(field.Spec.Category)}, {View(field.Spec.DisplayName)}, {View(field.Spec.ToolName)}, {NoType}, 0u, {NoType}, {{}}, {parameters}}},"));
+                    $"{FieldEditorPointer(field, fieldIndex)}, {View(field.Spec.DisplayName)}, {View(field.Spec.ToolName)}, {NoType}, 0u, {NoType}, {parameters}}},"));
                 continue;
             }
 
             string? targetId = field.HasTargetType ? field.ReferenceId : null;
             string kind = field.IsObjectReferenceFieldKind ? "ObjectReference" : "Value";
             string head = $"{{{GuidValue(field.Id)}, FieldKind::{kind}, {field.Flags}u, {View(field.Name)}, {{}}, ";
-            string labels = $"{View(field.Spec.Category)}, {View(field.Spec.DisplayName)}, {View(field.Spec.ToolName)}";
+            // editor 칸은 예전 category 칸 자리다(TypeSchema.h — 범주 문자열을 넘기던 위치 초기화가 컴파일 오류가 되게).
+            string labels = $"{FieldEditorPointer(field, fieldIndex)}, {View(field.Spec.DisplayName)}, {View(field.Spec.ToolName)}";
             string? keyId = field.KeyHasTargetType ? field.KeyReferenceId : null;
-            // bundle 목록(에셋 A4e2a)은 FieldSchema의 마지막 칸이라, 있으면 그 앞 칸(element·maxElements·key)을 빈 값으로라도 채운다.
-            string bundles = field.Spec.AssetBundles.Length != 0 ? $", {View(field.Spec.AssetBundles)}" : "";
-            string key = field.IsMap ? $", {{ValueKind::{field.KeyKind}, {GuidValue(keyId)}}}" : bundles.Length != 0 ? ", " + NoType : "";
+            string key = field.IsMap ? $", {{ValueKind::{field.KeyKind}, {GuidValue(keyId)}}}" : "";
             Line(Guard(field, field.HasElement
-                ? $"{head}{{ValueKind::{field.Kind}, Guid{{}}}}, {labels}, {{ValueKind::{field.ElementKind}, {GuidValue(targetId)}}}, {field.MaxElements}u{key}{bundles}}},"
-                : bundles.Length != 0
-                    ? $"{head}{{ValueKind::{field.Kind}, {GuidValue(targetId)}}}, {labels}, {NoType}, 0u{key}{bundles}}},"
-                    : $"{head}{{ValueKind::{field.Kind}, {GuidValue(targetId)}}}, {labels}}},"));
+                ? $"{head}{{ValueKind::{field.Kind}, Guid{{}}}}, {labels}, {{ValueKind::{field.ElementKind}, {GuidValue(targetId)}}}, {field.MaxElements}u{key}}},"
+                : $"{head}{{ValueKind::{field.Kind}, {GuidValue(targetId)}}}, {labels}}},"));
         }
 
         Line("};");
@@ -1955,6 +1968,13 @@ internal static partial class CppEmitter
             Line($"static const Guid editorOnlyFieldIds[] = {{{string.Join(", ", editorOnly)}}};");
         }
     }
+
+    // 필드에 편집 메타데이터 블록을 만드는지다(CU1a: 범주·bundle 목록이 있을 때 — Docs/Design/EditorMetadata 4.3절).
+    private static bool HasFieldEditorMeta(FieldModel field) => field.Spec.Category.Length != 0 || field.Spec.AssetBundles.Length != 0;
+
+    // FieldSchema::editor 칸의 식이다(편집 데이터가 꺼진 조합은 ROCKS_EDITOR_META가 nullptr로 바꾼다).
+    private static string FieldEditorPointer(FieldModel field, int fieldIndex) =>
+        HasFieldEditorMeta(field) ? $"ROCKS_EDITOR_META(&rocksFieldEditor{fieldIndex})" : "nullptr";
 
     // 에디터 데이터 조합에만 있는 생성 코드를 감싸는 조건이다(Docs/Design/BuildTargets 3.4절 BS2c, UE IF_WITH_EDITORONLY_DATA).
     private const string EditorDataCondition = "ROCKS_WITH_EDITOR_DATA";

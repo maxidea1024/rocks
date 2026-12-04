@@ -104,9 +104,8 @@ Platform DesktopPlatform() noexcept {
 }
 
 // 힌트 글자를 붙인다.
-Result<void> SetHint(GalleryContext& context, EditableText& editor, StringView hint) noexcept {
-    auto text = Text::Invariant(context.allocator, hint);
-    return text ? editor.SetHintText(text.Value()) : Result<void>::Failure(text.Error());
+Result<void> SetHint(EditableText& editor, StringView hint) noexcept {
+    return editor.SetHintText(Text::FromValue(hint));
 }
 
 // 상자를 만들어 text로 시작한다.
@@ -152,7 +151,7 @@ Result<WebImageSamples> AddWebImageRows(GalleryContext& context, GalleryGrid& ro
     const Brush failure = Brush::Vector(VectorImageKey::FromPath("Common/BrokenImage"), {32, 32},
                                         colors.Get(ThemeSlot::Error));
     auto brushes = custom.Value()->SetPlaceholderBrushes(checker, failure);
-    auto hint = SetHint(context, url.Value()->Editor(), "PNG or JPEG URL");
+    auto hint = SetHint(url.Value()->Editor(), "PNG or JPEG URL");
     auto field = Wide(context, url.Value(), EditWidth);
     if (const auto error = FirstError(brushes, hint, field); error != ErrorCode::None) {
         return Return::Failure(error);
@@ -305,7 +304,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         if (status.Take(editor)) {
             auto ready = editor.Value()->Initialize({}, NormalFontSize);
             if (ready) {
-                ready = SetHint(context, *editor.Value(), "This is editable text");
+                ready = SetHint(*editor.Value(), "This is editable text");
             }
 
             if (status.Take(ready, "Editable Text")) {
@@ -321,7 +320,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         auto value = MakeText(context, ValueIdle, NormalFont, ColorRef::Specified(LabelColor));
         if (status.Take(box) && status.Take(value)) {
             EditableText& editor = box.Value()->Editor();
-            auto ready = SetHint(context, editor, "This is an editable text box");
+            auto ready = SetHint(editor, "This is an editable text box");
             const WeakPtr<TextLabel> target(value.Value());
             GalleryContext* owner = &context;
             editor.SetOnTextChanged(
@@ -362,10 +361,10 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     // 오류 표지와 팝업(UE SPopupErrorText — 22.6절).
     {
         auto box = MakeBox(context, shaper, "Untitled", false);
-        auto message = Text::Invariant(allocator, "Name is already in use");
-        if (status.Take(box) && status.Take(message)) {
+        const Text message = Text::FromValue("Name is already in use");
+        if (status.Take(box)) {
             box.Value()->SetAutoOpenErrorPopup(false);
-            auto set = box.Value()->SetError(message.Value());
+            auto set = box.Value()->SetError(message);
             if (status.Take(set, "Editable Text Box (error)")) {
                 one("Editable Text Box (error)", "EditableTextBox::SetError",
                     Wide(context, box.Value(), EditWidth));
@@ -467,7 +466,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
         if (status.Take(editor) && status.Take(box)) {
             auto ready = editor.Value()->Initialize({}, NormalFontSize);
             if (ready) {
-                ready = SetHint(context, *editor.Value(), "This is multi-line\neditable text");
+                ready = SetHint(*editor.Value(), "This is multi-line\neditable text");
             }
 
             if (status.Take(ready, "Multi-Line Editable Text")) {

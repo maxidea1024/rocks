@@ -512,13 +512,10 @@ private:
 
     // 최상위 진행 작업을 연다(hub가 켜져 있지 않으면 진행 없이 — 빈 handle).
     ProgressTaskHandle BeginTask() noexcept {
-        auto title = Text::Invariant(allocator_, CompileTaskTitle);
-        if (!title) {
-            return ProgressTaskHandle();
-        }
+        Text title = Text::FromValue(CompileTaskTitle);
 
         ProgressTaskDesc desc;
-        desc.title = &title.Value();
+        desc.title = &title;
         desc.presentation = ProgressPresentation::Background;
         desc.cancel = ProgressCancel::UserCancellable;
         auto begun = ProgressHub::Get().Begin(desc);
