@@ -21,8 +21,12 @@
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/BodyMaterialResolver.h>
 #include <Collision/BodyMaterial.h>
+#include <Collision/CollisionShape.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/HitResult.h>
+#include <World/Physics/QueryFilter.h>
+#include <World/Physics/QueryParams.h>
 #include <World/Physics/TriangleMeshData.h>
 
 namespace physics_material_tests_file {
@@ -75,6 +79,10 @@ constexpr double DeadBounce = 0.1;
 constexpr double StripWidth = 100.0;
 constexpr usize TrianglesPerStrip = 2;
 constexpr usize StripsBeyondJoltLimit = 33;
+// hit 재질 시험(PH7b3): 바닥·구의 표면 종류, line trace 높이(cm)다.
+constexpr uint8 FloorSurface = 3;
+constexpr uint8 BallSurface = 5;
+constexpr double TraceHeight = 100.0;
 
 // 원천 에셋이 있는 재질(결합 방식을 재질 값으로 쓴다)의 표지 id다.
 constexpr AssetId MaterialAsset{Guid{0x504d415445524941ull, 1}};
@@ -746,6 +754,107 @@ TEST(PhysicsMaterial_TriangleSlotsBeyondJoltLimit) {
     desc.triangleMaterials = bad;
     auto created = probe.scene->CreateBody(desc);
     CHECK(!created && created.Error() == ErrorCode::InvalidArgument);
+}
+
+// hit 재질(PH7b3 — UE FHitResult::PhysMaterial): returnPhysicalMaterial이면 질의 hit가 맞은 부분
+// 재질을 싣고(끄면 null·0), 삼각형이면 그 슬롯 재질이다. 접촉 hit의 hit 재질은 상대 쪽, self는 내
+// 쪽이다(UE NotifyHit).
+TEST(PhysicsMaterial_HitMaterials) {
+    MaterialScene scene;
+    REQUIRE(scene.scene);
+    scene.settings.notifyRigidBodyCollision = true;
+    BodyMaterial floorMaterial = WithSource(DefaultPhysicalMaterialFriction, CombineMode::Average);
+    floorMaterial.surfaceType = FloorSurface;
+    BodyMaterial ballMaterial;
+    ballMaterial.source = OtherMaterialAsset;
+    ballMaterial.surfaceType = BallSurface;
+    const BodyShapeElement ground[] = {
+        BodyShapeElement::Box(Vec3d(FloorHalf, FloorHalf, FloorThickness))};
+    const BodyShapeElement sphere[] = {BodyShapeElement::Sphere(BoxHalf)};
+    uint32 ballTag = 0;
+    uint32 floorTag = 0;
+    REQUIRE(!scene
+                 .Add(ground, Vec3d(0.0, 0.0, -FloorThickness), BodyMotion::Static, floorMaterial,
+                      &floorTag)
+                 .IsNull());
+    REQUIRE(
+        !scene.Add(sphere, Vec3d(0.0, 0.0, DropHeight), BodyMotion::Dynamic, ballMaterial, &ballTag)
+             .IsNull());
+
+    const QueryFilter filter =
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic));
+    const Vec3d side(FloorHalf * 0.5, 0.0, TraceHeight);
+    QueryParams plain;
+    HitResult hit;
+    REQUIRE(scene.scene->TraceLine(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight), filter, plain,
+                                   TraceMode::First, &hit, nullptr));
+    CHECK(hit.blockingHit && hit.physicalMaterial.IsNull() && hit.surfaceType == 0);
+    QueryParams withMaterial;
+    withMaterial.returnPhysicalMaterial = true;
+    REQUIRE(scene.scene->TraceLine(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight), filter,
+                                   withMaterial, TraceMode::First, &hit, nullptr));
+    CHECK(hit.physicalMaterial == MaterialAsset && hit.surfaceType == FloorSurface);
+
+    // 모든 hit 모드와 shape sweep도 같다.
+    Array<HitResult> all(scene.allocator);
+    REQUIRE(scene.scene->TraceLine(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight), filter,
+                                   withMaterial, TraceMode::All, nullptr, &all));
+    REQUIRE(!all.IsEmpty());
+    CHECK(all[0].physicalMaterial == MaterialAsset && all[0].surfaceType == FloorSurface);
+    HitResult swept;
+    REQUIRE(scene.scene->TraceShape(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight),
+                                    Quatd::Identity(), CollisionShape::Sphere(BoxHalf), filter,
+                                    withMaterial, TraceMode::First, &swept, nullptr));
+    CHECK(swept.physicalMaterial == MaterialAsset && swept.surfaceType == FloorSurface);
+
+    const ObjectHandle ball{FakeRegistry, ballTag, FakeGeneration};
+    const ObjectHandle floorComponent{FakeRegistry, floorTag, FakeGeneration};
+    bool floorFound = false;
+    bool found = false;
+    for (int step = 0; step < MaxDropSteps && !found; ++step) {
+        REQUIRE(scene.Steps(1));
+        for (const PhysicsContactHit& contact : scene.scene->TakeContactHits()) {
+            if (contact.myComponent == ball) {
+                found = true;
+                CHECK(contact.hit.physicalMaterial == MaterialAsset &&
+                      contact.hit.surfaceType == FloorSurface);
+                CHECK(contact.selfPhysicalMaterial == OtherMaterialAsset &&
+                      contact.selfSurfaceType == BallSurface);
+            } else if (contact.myComponent == floorComponent) {
+                // 바닥 쪽은 거꾸로다(상대 = 구).
+                floorFound = true;
+                CHECK(contact.hit.physicalMaterial == OtherMaterialAsset &&
+                      contact.selfPhysicalMaterial == MaterialAsset);
+            }
+        }
+    }
+
+    CHECK(found && floorFound);
+}
+
+// 삼각형 hit 재질(PH7b3): complex trace가 띠 1에 맞으면 슬롯 1 재질이다.
+TEST(PhysicsMaterial_TriangleHitMaterial) {
+    MaterialScene scene;
+    REQUIRE(scene.scene);
+    SharedPtr<TriangleMeshData> floor = SlotStrips(scene.allocator, 2);
+    REQUIRE(floor);
+    BodyMaterial table[2];
+    table[0].source = MaterialAsset;
+    table[1].source = OtherMaterialAsset;
+    table[1].surfaceType = BallSurface;
+    const BodyShapeElement ground[] = {BodyShapeElement::TriangleMesh(Move(floor))};
+    REQUIRE(!scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, BodyMaterial{}, nullptr, table)
+                 .IsNull());
+    QueryParams params;
+    params.traceComplex = true;
+    params.returnPhysicalMaterial = true;
+    const Vec3d above(0.0, 1.5 * StripWidth, TraceHeight);
+    HitResult hit;
+    REQUIRE(scene.scene->TraceLine(
+        above, above - Vec3d(0.0, 0.0, 2.0 * TraceHeight),
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)), params,
+        TraceMode::First, &hit, nullptr));
+    CHECK(hit.physicalMaterial == OtherMaterialAsset && hit.surfaceType == BallSurface);
 }
 
 // 접촉 마찰 결합: 마찰 0·Min 재질 바닥과 기본 재질 상자는 Min(장면 기본 Average보다 크다)이라 결합

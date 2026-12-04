@@ -76,6 +76,15 @@ public:
         pendingContext_ = context;
     }
 
+    // VM이 Sparks 클래스 필드의 값을 바꿨을 때(OnFieldWritten — handle은 VM Ref 값, fieldId는 그
+    // 필드의 FieldId) 부를 함수다(ScriptRuntime 10절 — runtime이 표지만 켜고 FlushFieldWrites가
+    // 통지한다). 할당하지 않고 VM을 다시 부르지 않아야 한다. null이면 버린다.
+    using FieldWriteSink = void (*)(void* context, uint64 handle, Guid fieldId) noexcept;
+    void SetFieldWriteSink(FieldWriteSink sink, void* context) noexcept {
+        writeSink_ = sink;
+        writeContext_ = context;
+    }
+
     // ---- VmHost ----
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
@@ -90,6 +99,8 @@ public:
     sparks::VmFaultKind MakeLiteral(sparks::VmHostCall& call) noexcept override;
     bool IsA(uint64 handle, uint64 type) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
+    void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
+                        uint32 field) noexcept override;
 
     // 지금까지 묶은 수다. 실패한 모듈 추가가 그 모듈의 묶음을 되돌린다(TruncateBindings).
     usize BindingCount() const noexcept {
@@ -98,6 +109,20 @@ public:
 
     // 묶음 표를 count개로 줄인다(그 뒤에 묶은 것을 버린다 — ScriptRuntime::AddModule 실패).
     void TruncateBindings(usize count) noexcept;
+
+    // module의 Sparks 클래스 TypeId를 아는 클래스로 더한다(링크 전 — 타입 참조가 아직 등록되지 않은
+    // Sparks 클래스를 가리켜도 묶는다, 10절). 할당 실패는 OutOfMemory.
+    Result<void> AddScriptClasses(const sparks::BytecodeModule& module) noexcept;
+
+    // 아는 Sparks 클래스 수와 그 표를 count개로 줄이기(AddModule 실패의 되돌림)다.
+    usize ScriptClassCount() const noexcept {
+        return scriptClasses_.Size();
+    }
+
+    void TruncateScriptClasses(usize count) noexcept;
+
+    // id가 이 runtime이 더한 모듈의 Sparks 클래스 TypeId인지다(등록 전 대상도 받는다 — 10절).
+    bool IsScriptClass(Guid id) const noexcept;
 
 private:
     // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
@@ -148,7 +173,11 @@ private:
     ObjectHandle context_{};
     PendingDestroyQuery pendingQuery_ = nullptr;
     void* pendingContext_ = nullptr;
+    FieldWriteSink writeSink_ = nullptr;
+    void* writeContext_ = nullptr;
     Array<Binding> bindings_;
+    // 이 runtime이 더한 모듈의 Sparks 클래스 TypeId(타입 참조 묶기 — 10절).
+    Array<Guid> scriptClasses_;
 };
 
 } // namespace rocks

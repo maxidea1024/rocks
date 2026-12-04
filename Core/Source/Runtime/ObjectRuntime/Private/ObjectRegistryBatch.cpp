@@ -53,6 +53,27 @@ Result<uint64> ObjectRegistry::MutationStamp(const ObjectAccessContext& access,
     return Result<uint64>::Success(slot->mutations);
 }
 
+Result<void> ObjectRegistry::MarkExternalWrite(const ObjectAccessContext& access,
+                                               ObjectHandle owner) noexcept {
+    auto valid = CheckAccess(access);
+    if (!valid) {
+        return valid;
+    }
+
+    platform::LockGuard lock(gate_);
+    if (auto open = OpenState(closed_, processing_); !open) {
+        return open;
+    }
+
+    Slot* slot = FindSlot(owner);
+    if (auto live = CheckLive(slot, nullptr); !live) {
+        return live;
+    }
+
+    ++slot->mutations;
+    return Result<void>::Success();
+}
+
 Result<ObjectBatchPublish>
 ObjectRegistry::BeginBatchPublish(const ObjectAccessContext& access, ObjectHandle owner,
                                   uint64 expectedStamp, Span<const BatchTargetCheck> targets,
