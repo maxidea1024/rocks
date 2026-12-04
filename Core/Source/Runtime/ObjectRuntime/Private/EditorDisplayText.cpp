@@ -26,7 +26,7 @@ constexpr char ToNameLower(char character) noexcept {
 
 // 낱말 첫 글자를 소문자로 두는 관사·전치사다(UE UnrealNames.cpp:2830-2847과 같은 순서).
 constexpr StringView DisplayArticles[] = {"In", "As",  "To",  "Or",  "At",   "On",   "If",  "Be",
-                                   "By", "The", "For", "And", "With", "When", "From"};
+                                          "By", "The", "For", "And", "With", "When", "From"};
 
 // text의 index 위치에서 관사가 시작하는지다(관사 뒤 글자가 있고 소문자가 아니어야 한다 —
 // "Instance"의 "In"은 아니다).
@@ -87,7 +87,8 @@ Result<void> DefaultDisplayName(StringView toolName, String& out) noexcept {
         if (out.ByteCount() == 0) {
             character = ToNameUpper(character);
         } else if (!digit && (wasSpace || wasOpenParen)) {
-            character = StartsDisplayArticle(toolName, index) ? ToNameLower(character) : ToNameUpper(character);
+            character = StartsDisplayArticle(toolName, index) ? ToNameLower(character)
+                                                              : ToNameUpper(character);
         }
 
         wasSpace = character == ' ';
