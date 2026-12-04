@@ -234,7 +234,12 @@ enum class AssetDiagnosticCode : uint16 {
     // 본문의 SoftEntityId 값이 사본의 Actor도 아니고 entityLevels 행도 없다(지워진 같은 Level
     // Actor 또는 대상 레벨을 모르는 다른 Level 값 — detail = 값 수). 원본 레벨이 함께 상주하면 옛
     // 값이 원본 Actor로 풀릴 수 있다.
-    UnresolvedEntityReference
+    UnresolvedEntityReference,
+    // SoundGraph 쿠킹(AudioSystem 3.57.18절 AU10f4a): 문서를 컴파일하지 못했다(오류 — detail = 첫
+    // Error 진단 코드, SoundGraphDiagnosticCode 또는 GI 번호), oneShot인데 OnFinished가 이어지지
+    // 않았다(SoundGraphNoFinish — 경고, UE OneShot interface 경고와 같은 뜻).
+    SoundGraphCompileFailed,
+    SoundGraphNoFinish
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은
