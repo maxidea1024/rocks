@@ -305,6 +305,87 @@ TEST(GraphExternal_AdmitDecidesAtFirstOccurrenceAndAggregates) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 참조만 저장(LevelPackage 02 2.6절 LP3f): 같은 집합을 보통·참조만으로 저장하면 Admit hook
+// 호출(대상· 필드·위치)·외부 참조 집계(단일 참조·배열 원소·struct 멤버 hold.target·둘째 노드)·노드
+// 목록이 같고, 참조만 저장은 byte가 비며 참조 없는 필드(number)를 encode하지 않아 작업량이 적다.
+// 차이 쓰기 기준· NodeTable과 함께면 InvalidArgument다.
+TEST(GraphExternal_ReferencesOnlyMatchesFullSave) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        ObjectRegistry source(allocator, types, {0x474578, 7});
+        {
+            Scene scene(allocator);
+            REQUIRE(scene.Build(source));
+            const ObjectHandle set[] = {scene.a, scene.b};
+            // 저장 검증과 같이 노드 표 없이 저장한다(참조만 저장은 노드 표를 쓰지 않는다).
+            auto plain = [](Admitter* hooks) noexcept {
+                ObjectGraphSaveOptions made = AdmitOptions(hooks);
+                made.writeNodeTable = false;
+                return made;
+            };
+            Admitter full;
+            Admitter only;
+            auto saved =
+                SaveObjectGraphSet(allocator, source, source.OwnerAccess(), set, plain(&full));
+            ObjectGraphSaveOptions options = plain(&only);
+            options.referencesOnly = true;
+            auto visited =
+                SaveObjectGraphSet(allocator, source, source.OwnerAccess(), set, options);
+            REQUIRE(saved && visited);
+            CHECK(visited.Value().Bytes().Size() == 0 && saved.Value().Bytes().Size() != 0);
+            REQUIRE(only.calls == full.calls && only.reports == full.reports);
+            for (uint32 index = 0; index < full.calls && index < 8; ++index) {
+                const Admitter::Call& left = full.entries[index];
+                const Admitter::Call& right = only.entries[index];
+                CHECK(left.target == right.target && left.slot == right.slot &&
+                      left.field == right.field && left.objectIndex == right.objectIndex &&
+                      left.indexed == right.indexed && left.index == right.index &&
+                      left.flags == right.flags && left.required == right.required);
+            }
+
+            const Span<const GraphExternal> expected = saved.Value().Externals();
+            const Span<const GraphExternal> got = visited.Value().Externals();
+            REQUIRE(expected.Size() == got.Size() && expected.Size() == 3);
+            for (usize index = 0; index < expected.Size(); ++index) {
+                CHECK(SameExternal(got[index], expected[index].target, expected[index].occurrences,
+                                   expected[index].commonFlags, expected[index].required));
+            }
+
+            const Span<const ObjectHandle> fullNodes = saved.Value().Nodes();
+            const Span<const ObjectHandle> onlyNodes = visited.Value().Nodes();
+            REQUIRE(fullNodes.Size() == onlyNodes.Size());
+            for (usize index = 0; index < fullNodes.Size(); ++index) {
+                CHECK(fullNodes[index] == onlyNodes[index]);
+            }
+
+            // 참조 없는 필드를 encode하지 않으므로 필요한 작업량이 적다.
+            Admitter fullWork;
+            Admitter onlyWork;
+            ObjectGraphSaveOptions onlyWorkOptions = plain(&onlyWork);
+            onlyWorkOptions.referencesOnly = true;
+            const uint64 fullCost = MinimumSaveWork(allocator, source, set, plain(&fullWork));
+            const uint64 onlyCost = MinimumSaveWork(allocator, source, set, onlyWorkOptions);
+            CHECK(onlyCost != 0 && onlyCost < fullCost);
+
+            ObjectGraphSaveOptions withTable = options;
+            withTable.writeNodeTable = true;
+            CHECK(SaveObjectGraphSet(allocator, source, source.OwnerAccess(), set, withTable)
+                      .Error() == ErrorCode::InvalidArgument);
+            ObjectGraphSaveOptions withBaseline = options;
+            withBaseline.baseline = GraphBaseline::Editor;
+            CHECK(SaveObjectGraphSet(allocator, source, source.OwnerAccess(), set, withBaseline)
+                      .Error() == ErrorCode::InvalidArgument);
+        }
+
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+        REQUIRE(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // Reject 정책은 hook 없이 진단(value 0) 뒤 InvalidArgument, Admit에 hook이 없으면 모두 Reject다.
 // hook의 Reject는 그 위치의 진단(value 0) 뒤 InvalidArgument, 실패는 그 오류, 정의되지 않은 결과는
 // InvalidArgument다. Null은 그 위치를 0으로 쓰고 진단(value 1)을 남기며 slot을 쓰지 않고(다음

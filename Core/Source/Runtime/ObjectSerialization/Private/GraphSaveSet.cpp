@@ -394,4 +394,92 @@ Result<Array<uint8>> WriteGraph(Allocator& allocator, const Array<SaveNode>& nod
     return Result<Array<uint8>>::Success(output.TakeBytes());
 }
 
+namespace {
+
+// struct 중첩을 이만큼 넘게 따라가면 참조가 있다고 본다(보수적 — LP3f).
+constexpr uint32 MaxReferenceScanDepth = 32;
+
+Result<bool> FieldMayHoldReference(TypeRegistry& types, const FieldSchema& field,
+                                   uint32 depth) noexcept;
+
+// 값 형식 하나가 객체 참조를 담을 수 있는지다.
+Result<bool> ValueMayHoldReference(TypeRegistry& types, const ValueType& value,
+                                   uint32 depth) noexcept {
+    switch (value.kind) {
+    case ValueKind::ObjectReference:
+    case ValueKind::WeakObjectReference:
+    case ValueKind::InstancedStruct:
+    case ValueKind::Opaque:
+        return Result<bool>::Success(true);
+    case ValueKind::Struct: {
+        if (depth >= MaxReferenceScanDepth) {
+            return Result<bool>::Success(true);
+        }
+
+        auto lease = types.AcquireValueType(value.type, TypeKind::Struct);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        for (const FieldSchema& member : lease.Value().Schema().fields) {
+            auto holds = FieldMayHoldReference(types, member, depth + 1);
+            if (!holds || holds.Value()) {
+                return holds;
+            }
+        }
+
+        return Result<bool>::Success(false);
+    }
+    default:
+        return Result<bool>::Success(false);
+    }
+}
+
+Result<bool> FieldMayHoldReference(TypeRegistry& types, const FieldSchema& field,
+                                   uint32 depth) noexcept {
+    if (field.kind == FieldKind::ObjectReference || IsEventField(field)) {
+        return Result<bool>::Success(true);
+    }
+
+    auto target = ValueMayHoldReference(types, FieldTargetType(field), depth);
+    if (!target || target.Value() || field.value.kind != ValueKind::Map) {
+        return target;
+    }
+
+    return ValueMayHoldReference(types, FieldKeyType(field), depth);
+}
+
+} // namespace
+
+Result<Span<const bool>> GraphEncodeContext::ReferenceFieldMask(const TypeLease& lease) noexcept {
+    const auto& schema = lease.Schema();
+    if (const usize* found = referenceMaskAt_.Find(schema.id); found != nullptr) {
+        return Result<Span<const bool>>::Success(
+            Span<const bool>(referenceMasks_.Data() + *found, schema.fields.Size()));
+    }
+
+    const usize at = referenceMasks_.Size();
+    if (auto reserved = referenceMasks_.TryReserve(at + schema.fields.Size()); !reserved) {
+        return Result<Span<const bool>>::Failure(reserved.Error());
+    }
+
+    TypeRegistry& types = registry_.Types();
+    for (const FieldSchema& field : schema.fields) {
+        auto holds = FieldMayHoldReference(types, field, 0);
+        if (!holds) {
+            (void)referenceMasks_.TryResize(at);
+            return Result<Span<const bool>>::Failure(holds.Error());
+        }
+
+        (void)referenceMasks_.TryPushBack(holds.Value());
+    }
+
+    if (auto added = referenceMaskAt_.Insert(schema.id, at); !added) {
+        return Result<Span<const bool>>::Failure(added.Error());
+    }
+
+    return Result<Span<const bool>>::Success(
+        Span<const bool>(referenceMasks_.Data() + at, schema.fields.Size()));
+}
+
 } // namespace rocks::graph_detail

@@ -426,10 +426,15 @@ constexpr usize FieldHeaderBytes = 28;
 Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
                                 const ObjectAccessContext& access, ObjectHandle handle,
                                 Budget& budget, usize maxFieldBytes, FieldEncodeContext& context,
-                                RecordBuilder& record, ObjectFieldSink& sink,
-                                usize& payloadBytes) noexcept {
+                                RecordBuilder& record, ObjectFieldSink& sink, usize& payloadBytes,
+                                Span<const bool> visit) noexcept {
     const auto& schema = sink.Lease().Schema();
     for (usize fieldIndex = 0; fieldIndex < schema.fields.Size(); ++fieldIndex) {
+        // 참조만 저장(LP3f): 객체 참조를 담을 수 없는 필드는 encode하지 않는다.
+        if (!visit.IsEmpty() && !visit[fieldIndex]) {
+            continue;
+        }
+
         const auto& field = schema.fields[fieldIndex];
         // 이벤트 필드는 값이 아니라 바인딩 기록으로 쓴다(Docs/Design/EventReflection.ko.md
         // ED19·ED20). 클래스 기본값 레코드(Registry 없음 — 원본 인스턴스)와 Required 검사는
@@ -757,12 +762,22 @@ Result<void> SaveNodeFields(Allocator& allocator, ObjectRegistry& registry,
         context.SetForcedFields(root, attach);
     }
 
+    Span<const bool> visit{};
+    if (context.ReferencesOnly()) {
+        auto mask = context.ReferenceFieldMask(nodes[nodeIndex].lease);
+        if (!mask) {
+            return Result<void>::Failure(mask.Error());
+        }
+
+        visit = mask.Value();
+    }
+
     RecordBuilder record(allocator, schema.id, schema.version, recordLimits);
     usize payloadBytes = 0;
     NodeFieldSink sink(nodes, nodeIndex, context);
-    auto encoded =
-        EncodeObjectFields(allocator, &registry, access, handle, budget,
-                           recordLimits.archive.maxTotalBytes, context, record, sink, payloadBytes);
+    auto encoded = EncodeObjectFields(allocator, &registry, access, handle, budget,
+                                      recordLimits.archive.maxTotalBytes, context, record, sink,
+                                      payloadBytes, visit);
     context.EndBaseline();
     if (!encoded) {
         return encoded;
@@ -815,6 +830,12 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     }
 
     if (set.Size() == 0) {
+        return Output::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 참조만 저장(LP3f)은 byte 출력 형식(차이 쓰기·노드 표)과 함께 쓰지 않는다.
+    if (options.referencesOnly &&
+        (options.baseline != GraphBaseline::None || options.writeNodeTable)) {
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -913,9 +934,16 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
         baseOuter = resolved.Value();
     }
 
-    auto output = WriteGraph(allocator, nodes, context, outers, baseOuter, budget.Value());
+    // 참조만 저장(LP3f)은 출력 byte와 위치 표를 만들지 않는다.
+    auto output = options.referencesOnly
+                      ? Result<Array<uint8>>::Success(Array<uint8>(allocator))
+                      : WriteGraph(allocator, nodes, context, outers, baseOuter, budget.Value());
     if (!output) {
         return Output::Failure(output.Error());
+    }
+
+    if (options.referencesOnly) {
+        context.Positions().Clear();
     }
 
     // 마지막 output 할당 callback까지 포함하여 모든 노드와 외부 참조 대상의 논리 수명을 다시
