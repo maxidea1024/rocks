@@ -62,6 +62,9 @@
 - 장면 D(Unlit 머티리얼 전부)를 Deferred로도 그려 Forward+와 같은 색인지(Unlit은 emissive만 — 조명 pass가 B = Unlit·깊이 0 픽셀을 각각 건너뛴다).
 - 교차 검증 반영 빈틈: depth prepass 끔 Deferred의 순서와 결과, 한 프레임에 Forward+ view와 Deferred view가 같이 있는 경우(view별 light grid·파라미터 사본), 직교·view 사각형 offset Deferred view, 마스크(Equal + clip)·양면 뒷면 법선 GBuffer, PDO DefaultLit 두 경로, 쿠킹하지 않은 경로를 고른 view의 판정.
 
+- **RS2c 구현**: Sandbox material scene self-test가 장면 D·E packet에 같은 카메라의 Deferred view(view id 1)를 더해 같은 그래프에서 두 경로를 그린다. 대조: 장면 E Deferred 색 대 양자화 표면 CPU 참조(채널 2/255 + 2%), Deferred 대 Forward+(채널 8/255 + 2% — 비교는 면 경계를 뺀 픽셀), GBufferA 법선 대 CPU 법선(각 0.002 rad), 장면 E 두 경로 깊이 bit 일치, 장면 D(Unlit 전부 — 마스크·양면·WPO·PDO) 두 경로 색 bit 일치. prepass 켬·끔 두 실행 모두다. 8장치 PASS(GLES는 쿠킹 형식 없음 NOT RUN).
+- **RS-T7(후속 시험 빈틈)**: 직교·view 사각형 offset Deferred view, 양면 DefaultLit 뒷면 법선 GBuffer, PDO DefaultLit 두 경로(시험 머티리얼 추가 필요), 쿠킹하지 않은 경로를 고른 view의 판정(Error 한 번·sceneColor 없음)의 self-test, Forward+ view와 Deferred view가 다른 장면에 섞인 경우. 지금은 같은 packet의 두 경로 view만 본다.
+
 ### 25.6 남는 것
 
 - 렌더 경로 집합을 바꾸면(타입 추가 포함) 엔진·TestContent 쿠킹을 다시 해야 한다(묶음 완결 판정이 새 타입을 요구한다).
