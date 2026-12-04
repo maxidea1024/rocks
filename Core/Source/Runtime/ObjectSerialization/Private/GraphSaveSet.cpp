@@ -402,7 +402,10 @@ constexpr uint32 MaxReferenceScanDepth = 32;
 Result<bool> FieldMayHoldReference(TypeRegistry& types, const FieldSchema& field,
                                    uint32 depth) noexcept;
 
-// 값 형식 하나가 객체 참조를 담을 수 있는지다.
+// 값 형식 하나가 객체 참조를 담을 수 있는지다. 새 ValueKind는 여기서 분류해야 한다(default 없이
+// 모든 열거자를 적는다 — 놓치면 참조만 저장이 그 참조를 조용히 건너뛴다).
+static_assert(ValueKindCount == 30, "classify the new ValueKind in ValueMayHoldReference");
+
 Result<bool> ValueMayHoldReference(TypeRegistry& types, const ValueType& value,
                                    uint32 depth) noexcept {
     switch (value.kind) {
@@ -410,6 +413,12 @@ Result<bool> ValueMayHoldReference(TypeRegistry& types, const ValueType& value,
     case ValueKind::WeakObjectReference:
     case ValueKind::InstancedStruct:
     case ValueKind::Opaque:
+    // 컨테이너는 대상 형식이 될 수 없다(원소는 한 단계 — 보수적으로 방문).
+    case ValueKind::Array:
+    case ValueKind::Optional:
+    case ValueKind::Map:
+    case ValueKind::Set:
+    case ValueKind::StaticArray:
         return Result<bool>::Success(true);
     case ValueKind::Struct: {
         if (depth >= MaxReferenceScanDepth) {
@@ -430,9 +439,32 @@ Result<bool> ValueMayHoldReference(TypeRegistry& types, const ValueType& value,
 
         return Result<bool>::Success(false);
     }
-    default:
+    // 객체 참조가 아닌 값이다(ClassReference는 TypeId, Soft·AssetId는 에셋 값).
+    case ValueKind::Bool:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+    case ValueKind::Guid:
+    case ValueKind::Utf8String:
+    case ValueKind::Enum:
+    case ValueKind::AssetId:
+    case ValueKind::SoftObjectReference:
+    case ValueKind::Digest256:
+    case ValueKind::Name:
+    case ValueKind::ClassReference:
+    case ValueKind::Text:
         return Result<bool>::Success(false);
     }
+
+    // 열거 밖 값(손상된 스키마)은 보수적으로 방문한다.
+    return Result<bool>::Success(true);
 }
 
 Result<bool> FieldMayHoldReference(TypeRegistry& types, const FieldSchema& field,

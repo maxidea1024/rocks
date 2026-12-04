@@ -1,3 +1,4 @@
+#include "ReferencesOnlyTestSupport.h"
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/StaticArrayFixture.generated.h>
 #include <Object/NativeMemberTraits.h>
@@ -330,6 +331,11 @@ TEST(StaticArrayGraph_RoundTripEveryElementKindTraceAndCycle) {
         auto bytes =
             SaveObjectGraph(allocator, source, source.OwnerAccess(), root.Value().Handle());
         REQUIRE(bytes);
+        // 참조만 저장(LP3f)도 정적 배열 원소 참조를 따라간다.
+        usize onlyNodes = 0;
+        CHECK(test::references_only::MatchesFullSave(allocator, source, root.Value().Handle(), {},
+                                                     &onlyNodes));
+        CHECK(onlyNodes > 1);
         auto loaded = LoadObjectGraph(allocator, target, fixture.types, target.OwnerAccess(),
                                       bytes.Value().View());
         REQUIRE(loaded);
