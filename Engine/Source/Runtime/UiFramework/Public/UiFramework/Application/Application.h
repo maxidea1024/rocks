@@ -10,6 +10,7 @@
 #include <UiCore/HitGrid.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ScreenColorService.h>
+#include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
 #include <UiCore/FocusCause.h>
@@ -95,6 +96,9 @@ public:
     // 링크 열기 서비스를 단다(Docs/Design/UiToolkit 27.10절 — 빈 포인터면 뗀다). 리치 텍스트 링크가
     // 클릭 콜백이 처리하지 않은 href를 연다.
     Result<void> SetLinkService(SharedPtr<LinkService> service) noexcept;
+    // 창 주의 서비스를 단다(Docs/Design/UiToolkit 39.1절 — 빈 포인터면 뗀다). FlashWindow·
+    // DrawWindowAttention이 쓴다.
+    Result<void> SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
 

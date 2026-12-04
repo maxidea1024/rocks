@@ -29,4 +29,10 @@ ROCKS_SOUNDGRAPH_API Result<SharedPtr<const SoundGraphProgram>>
 ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SharedPtr<const SoundPcm>> clips,
                       Allocator& allocator) noexcept;
 
+// clip 정보(cue)까지 받는 판이다(3.57.33절 — 에셋 clip 표). 오류는 위와 같다(null pcm
+// InvalidArgument).
+ROCKS_SOUNDGRAPH_API Result<SharedPtr<const SoundGraphProgram>>
+ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SoundGraphClip> clips,
+                      Allocator& allocator) noexcept;
+
 } // namespace rocks::soundgraph

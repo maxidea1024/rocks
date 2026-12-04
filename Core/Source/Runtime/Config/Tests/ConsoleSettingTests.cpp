@@ -255,6 +255,26 @@ TEST(Config_FieldConsoleNamesShareTheValue) {
     CHECK(fixture.HasDiagnostic(ConfigDiagnosticCode::InvalidSetting, 1, 41));
 }
 
+// 설정 필드 콘솔 설정의 도움말은 Help, 없으면 표시 이름, 그것도 없으면 도구 이름이다
+// (Docs/Design/EditorMetadata 1.1절 — 설정 멤버 Help는 실행 스키마 SettingsFieldSchema::help에도
+// 있다).
+TEST(Config_ConsoleSettingHelpPrefersHelpSpecifier) {
+    ConfigFixture fixture;
+    ConfigContext& context = fixture.Context();
+    REQUIRE(context.Sync());
+    const auto helpOf = [&](StringView name) noexcept {
+        auto found = context.FindConsoleSetting(name);
+        if (!found) {
+            return StringView("<missing>");
+        }
+
+        auto described = context.DescribeConsoleSetting(found.Value());
+        return described ? described.Value().help : StringView("<undescribed>");
+    };
+    CHECK(helpOf("game.rules.score_limit") == StringView("Points needed to win"));
+    CHECK(helpOf("game.rules.title") == StringView("title"));
+}
+
 // 동적 변수의 타입(int64·double·String·Name·enum)과 기본값 표기, enum의 대소문자 무시 입력, 이름
 // 문법·영역 표·성질 비트·범위 모양·겹침 거부(같은 타입 AlreadyExists·다른 타입 TypeMismatch).
 TEST(Config_ConsoleSettingTypesAndRegistration) {

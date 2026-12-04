@@ -38,6 +38,13 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// 그림자 depth(26.6절 RS3b): 머티리얼 pass 타입(WPO·마스크 caster와 엔진 기본 머티리얼)과 엔진 메시
+// pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
+// ShadowDepth다.
+ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
+ROCKS_SHADER_TYPE_NAME(ShadowDepthPixelType, "ShadowDepthPixel");
+ROCKS_SHADER_TYPE_NAME(ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex");
+ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
 // 엔진 타입(머티리얼 없음, 정점 입력 축만)이다.
 ROCKS_SHADER_TYPE_NAME(DepthPositionOnlyVertexType, "DepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex");
@@ -115,8 +122,10 @@ DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
-// 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — VS는 WPO, PS는 마스크. PDO는
-// 쓰지 않는다 — UE ShadowDepthRendering.cpp:625–633).
+// 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
+// 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,
+// HLSLMaterialTranslator.cpp:1730) 또는 모든 화소를 쓰지 않는 머티리얼(마스크)). 그림자 depth 값에
+// PDO는 적용하지 않는다(UE ShadowDepthPixelShader도 적용하지 않는다).
 ROCKS_RENDERERSHADERS_API bool
 ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 

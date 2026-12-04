@@ -451,4 +451,22 @@ TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 열거자 Help는 enum 편집 블록의 열거자 도움말로 간다(EditorMetadata 2.8절 — 편집 데이터가 꺼진
+// 빌드는 블록이 없다).
+TEST(EditorMeta_EnumeratorHelpReachesTheEnumBlock) {
+    const EnumSchema& schema = GeneratedType<TextureGroup>::Schema();
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(schema.editor != nullptr);
+    REQUIRE(schema.editor->enumeratorHelp.Size() == schema.values.Size());
+    for (usize index = 0; index < schema.values.Size(); ++index) {
+        const Span<const char> help = schema.editor->enumeratorHelp[index];
+        const bool eightBit = schema.values[index].value == 7;
+        CHECK(StringView(help.Data(), help.Size()) ==
+              (eightBit ? StringView("Eight-bit data textures") : StringView()));
+    }
+#else
+    CHECK(schema.editor == nullptr);
+#endif
+}
+
 } // namespace editor_meta_registration_tests_file

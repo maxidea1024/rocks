@@ -44,6 +44,12 @@ struct WebImageSamples {
     SharedPtr<TextLabel> status;
 };
 
+// "Window Flash" 행이다(39.1절 — self-test가 제목 막대 반짝임을 본다).
+struct WindowFlashSamples {
+    SharedPtr<Button> flash;
+    SharedPtr<Button> attention;
+};
+
 struct WidgetsPage {
     SharedPtr<Element> root;
     // self-test가 행의 활성 상태를 바꿔 본다.
@@ -56,6 +62,7 @@ struct WidgetsPage {
     // 에디터 기본 부품 행이다(31.8절 — self-test 250–257).
     EditorBasicsSamples editorBasics;
     WebImageSamples webImage;
+    WindowFlashSamples windowFlash;
 };
 
 Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept;

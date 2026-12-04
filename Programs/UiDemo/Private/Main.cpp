@@ -51,8 +51,9 @@ constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
 // 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올리고 옛 배치는 버린다 — 하위 호환
-// 없음. 3: Editor Parts 탭, 4: Web Images·Output Log 탭, Details를 Content Browser 안 독으로).
-constexpr uint32 LayoutVersion = 4;
+// 없음. 3: Editor Parts 탭, 4: Web Images·Output Log 탭, Details를 Content Browser 안 독으로,
+// 5: Lists·Game UI 탭 — 39장).
+constexpr uint32 LayoutVersion = 5;
 // 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다. 파일 규칙은 DemoSettingsFile이다
 // (손상 원본 보존, 읽지 못한 파일은 덮어쓰지 않음).
 constexpr StringView LayoutFile = "GalleryLayout.json";

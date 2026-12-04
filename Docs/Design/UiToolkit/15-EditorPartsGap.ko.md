@@ -196,11 +196,11 @@ UE 갤러리(`Runtime/AppFramework/Private/Framework/Testing/SStarshipGallery.cp
 | Colors | Colors | **있음**. 테마 색 견본 + 색 선택 부품(Rocks 추가) |
 | Text | Text | **있음**. 글꼴 크기·굵기, rich text·링크 견본 |
 | Icons | Icons | **있음** |
-| Starship Widgets | Widgets·Editor Parts | **부분**. UE `ConstructWidgetGallery`에서 살아 있는 칸(Primary·Default/Secondary·Simple·Toggle 버튼, SegmentedControl(+Alt), Check Box, Radio, SimpleComboBox·ComboBox, SSlider, SSpinBox, SNumericEntryBox(+No Spin), SEditableText·Box, 여러 줄 둘, SInlineEditableText, SSearchBox, SProgressBar(+marquee), Window Flash Button, Menu Bar, Toolbar) 가운데 **Window Flash Button**만 대응 견본이 없다(창 깜박임 API가 `PlatformWindow`에 없다 — 4절 G15). UE가 주석으로 막은 칸(SHeader·SHyperlink·SBreadcrumbTrail·SCircularThrobber·SColorBlock·SRotatorInputBox·SSeparator·SSpacer·SSpinningImage — 1120–1310행)도 Rocks는 견본을 둔다 |
-| List Widgets | — | **없음**. 갤러리 Lists 탭은 UWM 후속 순서(09장 — DT1–DT3·OL1·LS1 뒤)에 있다 |
+| Starship Widgets | Widgets·Editor Parts | **부분**. UE `ConstructWidgetGallery`에서 살아 있는 칸(Primary·Default/Secondary·Simple·Toggle 버튼, SegmentedControl(+Alt), Check Box, Radio, SimpleComboBox·ComboBox, SSlider, SSpinBox, SNumericEntryBox(+No Spin), SEditableText·Box, 여러 줄 둘, SInlineEditableText, SSearchBox, SProgressBar(+marquee), Window Flash Button, Menu Bar, Toolbar) 의 대응 견본이 모두 있다(Window Flash Button은 39.1절 GL1a — Widgets 탭 "Window Flash" 행). UE가 주석으로 막은 칸(SHeader·SHyperlink·SBreadcrumbTrail·SCircularThrobber·SColorBlock·SRotatorInputBox·SSeparator·SSpacer·SSpinningImage — 1120–1310행)도 Rocks는 견본을 둔다 |
+| List Widgets | Lists | **있음**(39.2절 GL1b — 목록·타일·트리, Add·Remove, 설정 칸, 열 머리 목록) |
 | (없음) | Web Images·Layout·Behavior·Effects·Drag & Drop·Charts·Editor Parts·Outliner·Content Browser(안에 Details·Assets 탭)·Output Log, 따로 띄우는 Project Settings 창 | Rocks 추가. 에디터 패널 견본(Outliner·Content Browser·Details·Project Settings)은 UE 에디터 패널 모양 대조(16.11–16.14절)를 따른다 |
 
-Game UI 탭(UiWidget 게임 위젯 진열)도 Lists 탭과 같은 단계에서 만든다.
+Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3절 GL1c다(나머지 견본은 GL1d).
 
 ## 4. 남은 빈칸과 담당 단계
 
@@ -215,9 +215,9 @@ Game UI 탭(UiWidget 게임 위젯 진열)도 Lists 탭과 같은 단계에서 �
 | G7 | 탭 아이콘·탭 오른쪽 클릭 메뉴·sidebar drawer·배치 선언 빌더·Window 메뉴 자동 생성 | Strata 셸 단계 |
 | G8 | 명령 아이콘·동작 형식 필드, 공용 명령 세트(`FGenericCommands`) | Strata 셸 단계(`MenuRegistry`와 함께) |
 | G9 | drop 칸 상태(Candidate·Active·Rejected·세션별) | DT1–DT3(36장) |
-| G10 | 갤러리 Lists·Game UI 탭 | UWM 후속 순서 |
+| G10 | 갤러리 Lists·Game UI 탭 | 해소(GL1b·GL1c — 39장, 남은 Game UI 견본 넷은 GL1d) |
 | G11 | 낮음: `SNumericDropDown`·`SScrollBorder`·`SResizeBox`·`SSpinningImage`·`SColorGradingWheel`·`SUniformWrapPanel`·겹친 이미지·`SWizard` | 쓰는 곳이 생길 때 |
 | G12 | 구문 강조·곡선 편집기·스플라인 | UT6·NG5 |
 | G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | 해소(LS1 — 38장) |
 | G14 | (해소 — OL1, 37장) Output Log 부품·Core 고리 sink | 완료(2026-12-04) |
-| G15 | 창 깜박임(UE `SWindow::FlashWindow` — 작업 표시줄 주의 끌기) API와 갤러리 "Window Flash" 견본 | 갤러리 Lists·Game UI 단계(G10)와 함께 |
+| G15 | 창 깜박임(UE `SWindow::FlashWindow` — 작업 표시줄 주의 끌기) API와 갤러리 "Window Flash" 견본 | 해소(GL1a — 39.1절, Mac·Android는 각 backend) |

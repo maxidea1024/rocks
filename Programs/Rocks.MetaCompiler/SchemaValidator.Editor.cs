@@ -36,13 +36,14 @@ internal static partial class SchemaValidator
         _ => "",
     };
 
-    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind)
+    private static void ValidateEditorFields(Dictionary<string, ClassModel> classes, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind,
+        bool engineModule)
     {
         foreach (ClassModel model in classes.Values.Where(model => !model.IsEnum && !model.Imported).OrderBy(model => model.Name, StringComparer.Ordinal))
         {
             foreach (FieldModel field in model.OwnFields)
             {
-                ValidateEditorField(model, field, find);
+                ValidateEditorField(model, field, find, tryFind, engineModule);
                 ValidateEditorFilters(model, field, tryFind);
             }
         }
@@ -205,7 +206,8 @@ internal static partial class SchemaValidator
         return common;
     }
 
-    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find)
+    private static void ValidateEditorField(ClassModel model, FieldModel field, Func<string, ClassModel> find, Func<string, ClassModel?> tryFind,
+        bool engineModule)
     {
         FieldEditorSpec editor = field.Spec.Editor;
         string where = $"{field.Owner}::{field.Name}";
@@ -227,10 +229,18 @@ internal static partial class SchemaValidator
                 "Remove Edit/DisplayOnly; events are bound in the event binding UI (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
         }
 
-        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스 필드와 struct 멤버만(Widget 판정은 CU1b2에서 기반 체인으로 — 지금은 WorldOnly·struct).
-        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly)
+        // 엔진 모듈의 노출 필드는 범주가 있어야 한다(UE와 같다 — UhtProperty.cs:2552-2560, EditorMetadata 2.1절).
+        if (engineModule && exposed && field.Spec.Category.Length == 0)
         {
-            throw new MetadataException($"{where}: EditScope applies only to WorldOnly class fields and struct members", "RMC3402",
+            throw new MetadataException($"{where}: an exposed field of an engine module needs a Category", "RMC3403",
+                "Add Category = \"A|B\" (Docs/Design/EditorMetadata section 2.1).").At(field.Site);
+        }
+
+        // 편집 위치(UiToolkit 7.3 (a)): WorldOnly·Widget 클래스(기반 체인에 rocks::Widget) 필드와 struct 멤버만(EditorMetadata 1.6절).
+        bool widget = !model.IsStruct && IsEditorTypeA(model.Name, "rocks::Widget", tryFind);
+        if (editor.Scope.Length != 0 && !model.IsStruct && !model.WorldOnly && !widget)
+        {
+            throw new MetadataException($"{where}: EditScope applies only to WorldOnly and widget class fields and struct members", "RMC3402",
                 "Archetype and instance are separate only for prefab nodes (WorldOnly classes) and UI widgets; remove EditScope here (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (a)).").At(field.Site);
         }
 

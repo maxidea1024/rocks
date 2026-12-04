@@ -762,6 +762,8 @@ private:
     SendGraphParameter(PlaybackHandle handle, StringView name, soundgraph::SoundPinType type,
                        const soundgraph::SoundValue& value,
                        SharedPtr<const soundgraph::SoundGraphParameterValue> holder = {}) noexcept;
+    // clip 에셋의 그래프 clip 값(PCM·cue 정보 — null은 clip 없음)이다. PCM이 없으면 NotReady.
+    Result<soundgraph::SoundGraphClip> GraphClipOf(const SoundClip* clip) noexcept;
     // 소유자 값 파라미터다(만들기 실패는 그 오류).
     Result<void>
     SendGraphHolder(PlaybackHandle handle, StringView name,

@@ -21,8 +21,21 @@ Result<void> WindowAppIcon::OnPaint(PaintList& list, int32 layer) const noexcept
     const Vec4 padding = style_.appIconPadding;
     const auto icon =
         GetGeometry().MakeChild(style_.appIconSize, {1, 0, 0, 1, padding.x, padding.y}, {}, {});
-    const LinearColor ink = list.ForegroundColor();
+    const LinearColor base = list.ForegroundColor();
+    const LinearColor ink{base.r * iconTint_.r, base.g * iconTint_.g, base.b * iconTint_.b,
+                          base.a * iconTint_.a};
     return list.TryAddBrush(icon, Brush::Vector(style_.appIcon, style_.appIconSize), ink, layer);
+}
+
+void WindowAppIcon::SetIconTint(LinearColor tint) noexcept {
+    if (!(iconTint_ == tint)) {
+        iconTint_ = tint;
+        InvalidatePaint();
+    }
+}
+
+LinearColor WindowAppIcon::IconTint() const noexcept {
+    return iconTint_;
 }
 
 } // namespace rocks::ui

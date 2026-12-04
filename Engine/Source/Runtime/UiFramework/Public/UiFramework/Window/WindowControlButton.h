@@ -36,6 +36,10 @@ public:
     // 501–520행).
     void SetFullscreen(bool fullscreen) noexcept;
     bool IsFullscreen() const noexcept;
+    // 아이콘에 곱하는 색이다(UE SImage ColorAndOpacity — 제목 막대 반짝임이 쓴다, 39.1절). 버튼 판
+    // 바탕(누름·올림 상태)과는 따로다. 기본 흰색.
+    void SetIconTint(LinearColor tint) noexcept;
+    LinearColor IconTint() const noexcept;
 
     input::WindowRegion GetWindowRegion() const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
@@ -47,6 +51,7 @@ private:
     WindowButtonRole role_;
     bool maximized_ = false;
     bool fullscreen_ = false;
+    LinearColor iconTint_{1, 1, 1, 1};
 };
 
 } // namespace rocks::ui
