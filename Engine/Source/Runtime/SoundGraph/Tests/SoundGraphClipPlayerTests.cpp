@@ -54,7 +54,8 @@ SoundGraphClip MakeClip(SystemAllocator& allocator, uint32 frames,
         samples[frame] = 1.0f;
     }
 
-    return SoundGraphClip{SharedPtr<const SoundPcm>(Move(pcm.Value())), Move(info.Value())};
+    return SoundGraphClip{SharedPtr<const SoundPcm>(Move(pcm.Value())), Move(info.Value()),
+                          SharedPtr<const SoundStreamData>()};
 }
 
 SoundCuePoint Cue(SystemAllocator& allocator, uint32 id, uint32 frame, StringView name) noexcept {

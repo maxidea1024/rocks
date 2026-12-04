@@ -69,9 +69,9 @@ Result<void> SoundGraph::FillPlayable(SoundPlayable& playable) const noexcept {
 Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocator& allocator,
                                                 ObjectRegistry& registry,
                                                 const ObjectAccessContext& access) const noexcept {
-    Array<SharedPtr<const SoundPcm>> pcms(allocator);
+    // clip 원본: 상주 PCM 또는 상주 압축(3.57.34절). sidecar 스트리밍은 받지 않는다.
     Array<const SoundClip*> sources(allocator);
-    if (!pcms.TryReserve(clips.Size()) || !sources.TryReserve(clips.Size())) {
+    if (!sources.TryReserve(clips.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -81,40 +81,52 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const SharedPtr<const SoundPcm>& pcm = resolved.Value().Get().Value()->Pcm();
-        if (!pcm) {
-            // 그래프 clip은 상주 PCM만 받는다(상주 압축은 f5). 로드 전이면 준비되지 않은 것이다.
+        const SoundClip* clip = resolved.Value().Get().Value();
+        if (!clip->Pcm() && clip->Stream() && !clip->Stream()->HasAllPayload()) {
             Log::Warning(LogSoundGraphAssets,
-                         "Sound graph clip {Index} has no resident PCM yet; the graph is not ready",
+                         "Sound graph clip {Index} streams from a sidecar; sound graphs play only "
+                         "resident clips",
                          index);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (!clip->Pcm() && !clip->Stream()) {
+            // 로드 전이면 준비되지 않은 것이다.
+            Log::Warning(
+                LogSoundGraphAssets,
+                "Sound graph clip {Index} has no resident data yet; the graph is not ready", index);
             return Result<void>::Failure(ErrorCode::NotReady);
         }
 
-        (void)pcms.TryPushBack(pcm);
-        (void)sources.TryPushBack(resolved.Value().Get().Value());
+        (void)sources.TryPushBack(clip);
     }
 
     bool same =
-        factory_ && factoryRevision_ == programRevision_ && clipSnapshots_.Size() == pcms.Size();
-    for (usize index = 0; same && index < pcms.Size(); ++index) {
-        same = clipSnapshots_[index].Get() == pcms[index].Get();
+        factory_ && factoryRevision_ == programRevision_ && clipSnapshots_.Size() == sources.Size();
+    for (usize index = 0; same && index < sources.Size(); ++index) {
+        same = clipSnapshots_[index].pcm.Get() == sources[index]->Pcm().Get() &&
+               clipSnapshots_[index].stream.Get() == sources[index]->Stream().Get();
     }
 
     if (!same) {
-        // clip 표는 PCM과 cue 정보다(3.57.33절).
-        Array<soundgraph::SoundGraphClip> table(allocator);
-        if (!table.TryReserve(pcms.Size())) {
+        // clip 표는 원본과 cue 정보다(3.57.33절).
+        Array<soundgraph::SoundGraphClip> table(*allocator_);
+        if (!table.TryReserve(sources.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        for (usize index = 0; index < pcms.Size(); ++index) {
+        for (const SoundClip* clip : sources) {
             auto info = soundgraph::MakeSoundGraphClipInfo(
-                *allocator_, Span<const SoundCuePoint>(sources[index]->cues.View()));
+                *allocator_, Span<const SoundCuePoint>(clip->cues.View()));
             if (!info) {
                 return Result<void>::Failure(info.Error());
             }
 
-            (void)table.TryPushBack(soundgraph::SoundGraphClip{pcms[index], Move(info.Value())});
+            soundgraph::SoundGraphClip entry;
+            entry.pcm = clip->Pcm();
+            entry.info = Move(info.Value());
+            entry.stream = clip->Pcm() ? SharedPtr<const SoundStreamData>() : clip->Stream();
+            (void)table.TryPushBack(Move(entry));
         }
 
         auto read = soundgraph::ReadSoundGraphProgram(
@@ -132,14 +144,9 @@ Result<void> SoundGraph::FillPlayableReferences(SoundPlayable& playable, Allocat
             return Result<void>::Failure(made.Error());
         }
 
-        Array<SharedPtr<const SoundPcm>> snapshots(*allocator_);
-        if (auto appended = snapshots.TryAppend(pcms.View()); !appended) {
-            return appended;
-        }
-
         factory_ = Move(made.Value());
         factoryRevision_ = programRevision_;
-        clipSnapshots_ = Move(snapshots);
+        clipSnapshots_ = Move(table);
     }
 
     SharedPtr<soundgraph::SoundGraphGeneratorFactory> shared = factory_;
