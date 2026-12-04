@@ -84,6 +84,43 @@ inline constexpr char LightGridScanGroupOffsetsName[] = "LightGridScanGroupOffse
 inline constexpr uint32 LightGridCellGroupSize = 64;
 inline constexpr uint32 LightGridScanGroupSize = 128;
 
+// 인스턴스 occlusion culling·간추리기·간접 인자 CS다(Renderer 27.6절 RS4b, 원문
+// /Engine/Private/Scene/InstanceOcclusionCull.rsf·InstanceListSelect.rsf·InstanceListWrite.rsf·
+// IndirectArgsBuild.rsf). 판정은 InstanceCullConstants, 나머지는 InstanceListConstants이고 scan은
+// light grid scan 타입 둘을 그대로 쓴다. 쓰기 자원은 모두 typed r32ui이고 원자 연산은 없다.
+ROCKS_SHADER_TYPE_NAME(InstanceOcclusionCullComputeType, "InstanceOcclusionCullCompute");
+ROCKS_SHADER_TYPE_NAME(InstanceListSelectComputeType, "InstanceListSelectCompute");
+ROCKS_SHADER_TYPE_NAME(InstanceListWriteComputeType, "InstanceListWriteCompute");
+ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute");
+
+inline constexpr char InstanceCullSceneDataName[] = "InstanceCullSceneData";
+inline constexpr char InstanceCullCandidatesName[] = "InstanceCullCandidates";
+inline constexpr char InstanceCullViewName[] = "InstanceCullView";
+inline constexpr char InstanceCullHzbName[] = "InstanceCullHzb";
+inline constexpr char InstanceCullFlagsName[] = "InstanceCullFlags";
+inline constexpr char InstanceListCandidatesName[] = "InstanceListCandidates";
+inline constexpr char InstanceListFlagsName[] = "InstanceListFlags";
+inline constexpr char InstanceListSelectedName[] = "InstanceListSelected";
+inline constexpr char InstanceListIndicesName[] = "InstanceListIndices";
+inline constexpr char InstanceListBatchStartsName[] = "InstanceListBatchStarts";
+inline constexpr char InstanceListSelectionName[] = "InstanceListSelection";
+inline constexpr char InstanceListPrefixName[] = "InstanceListPrefix";
+inline constexpr char InstanceListOutputName[] = "InstanceListOutput";
+inline constexpr char IndirectArgsTemplatesName[] = "IndirectArgsTemplates";
+inline constexpr char IndirectArgsSelectionName[] = "IndirectArgsSelection";
+inline constexpr char IndirectArgsPrefixName[] = "IndirectArgsPrefix";
+inline constexpr char IndirectArgsOutputName[] = "IndirectArgsOutput";
+// 그룹 스레드 수다(셰이더 [numthreads]와 같다).
+inline constexpr uint32 InstanceCullGroupSize = 64;
+inline constexpr uint32 InstanceListGroupSize = 128;
+inline constexpr uint32 IndirectArgsGroupSize = 64;
+// 판정 후보의 늘 보임 비트(WPO 인스턴스 — 27.3절)다. 하위 비트는 GPU Scene 행이다.
+inline constexpr uint32 InstanceCullAlwaysVisibleBit = 0x80000000u;
+// 간접 인자 template(indexCount, firstIndex, 묶음 시작, 묶음 수)과
+// 인자(DrawIndexedIndirectArguments)의 uint 수다.
+inline constexpr uint32 IndirectArgsTemplateUints = 4;
+inline constexpr uint32 IndirectArgsUints = 5;
+
 // HZB 텍스처 형식 퍼뮤테이션 값이다(HZB_FORMAT — 결정 RA6).
 enum class HzbFormat : uint8 {
     R16f,

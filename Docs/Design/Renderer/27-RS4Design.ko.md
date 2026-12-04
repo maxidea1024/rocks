@@ -24,10 +24,10 @@
 ### 27.3 판정(UE 식)
 
 - **상자 투영.** 인스턴스 local bounds(중심 c, 반 크기 e)와 local → translated world 행렬로 UE `BoxCullFrustum`이다(`NaniteHZBCull.ush:444–541` 원근 — 모서리 여덟의 clip 좌표, `MinW`·`MaxW`, `MinZ = MaxW·M22 + M32`, `MaxZ = MinW·M22 + M32`, `w`가 0을 걸치면 화면 전체, 직교는 `:414–442`). 화면 옆 판정은 하지 않는다(V1이 했다 — UE도 occlusion 판정은 `bSkipFrustumCull`). 직교 여부는 단계마다 그 단계의 `viewToClip`으로 정한다(1차는 직전 — UE `bPrevIsOrtho`, `BuildInstanceDrawCommands.usf:206`). 퍼뮤테이션이 아니라 상수 분기다(투영 종류가 cut 없이 바뀌어도 같은 셰이더).
-- **보임 판정.** 근평면을 걸치면(`bCrossesNearPlane`) 보임이다(UE는 `!PrevCull.bCrossesNearPlane`일 때만 HZB를 본다). 아니면 `GetScreenRect`(`:76–108`, 발자국 4 — 픽셀 중심 덮음, HZB mip 0은 반 해상도 `>> 1`, `MipLevelForRect` `:40–74`), 깊이는 `RoundUpF16(RectMax.z)`(자기 가림 방지 — `BuildInstanceDrawCommands.usf:213`), `IsVisibleHZB(rect, 4×4)`(`:195–200` — furthest 4×4 min ≤ 상자 가장 가까운 깊이면 보임, reversed-Z). mip은 HZB mip 수 − 1로 자른다(UE는 `SampleLevel` clamp에 기댄다).
+- **보임 판정.** 근평면을 걸치거나 상자가 근·원평면 사이에 없으면 보임이다(UE는 `PrevCull.bIsVisible && !PrevCull.bCrossesNearPlane`일 때만 HZB를 본다 — `BuildInstanceDrawCommands.usf:208`). 아니면 `GetScreenRect`(`:76–108`, 발자국 4 — 픽셀 중심 덮음, HZB mip 0은 반 해상도 `>> 1`, `MipLevelForRect` `:40–74`), 깊이는 `RoundUpF16(RectMax.z)`(자기 가림 방지 — `BuildInstanceDrawCommands.usf:213`), `IsVisibleHZB(rect, 4×4)`(`:195–200` — furthest 4×4 min ≤ 상자 가장 가까운 깊이면 보임, reversed-Z). mip은 HZB mip 수 − 1로 자른다(UE는 `SampleLevel` clamp에 기댄다).
 - **HZB 판정 사각형은 view 상대 (0, 0, renderSize)다.** Rocks HZB 원점이 view 사각형 시작점이므로 `GetScreenRect`의 `ViewRect`에 절대 좌표(UE `HZBTestViewRect = PrevViewInfo.ViewRect`, `NaniteShared.cpp:408`)를 넣지 않는다. 1차는 직전 renderSize, 2차는 현재 renderSize다(허용 조건상 같다).
 - **HZB 읽기는 `Load`(명시 mip, mip 크기로 좌표 clamp)다.** UE `!COMPILER_SUPPORTS_GATHER_LOD_RED` 경로(`:128–152`)의 표본점과 같은 texel이고 샘플러가 없다 — GLES에서 `R32Float`는 필터링 불가 형식이라 샘플러 경로는 mip 필터까지 점 표본이어야 하는데, `Load`는 그 조건이 없다.
-- **Rocks 편차 하나.** 직전 화면 밖이던 상자(직전 rect가 겹치는 픽셀 중심이 없음 — `bOverlapsPixelCenter` 거짓)는 1차에서 보임이다. UE는 가장자리로 clamp한 사각형을 판정해 strafe로 막 들어온 물체를 가릴 수 있다 — Rocks는 2차가 되살리지만 1차에서 그리는 편이 재검사 일을 줄인다.
+- **Rocks 편차 하나.** 사각형이 픽셀 중심을 덮지 않는 상자(`bOverlapsPixelCenter` 거짓 — 1차에서는 직전 화면 밖이던 상자, 2차에서는 픽셀 중심 사이의 작은 상자)는 보임이다. UE는 가장자리로 clamp한 사각형을 판정해 strafe로 막 들어온 물체를 가릴 수 있다 — Rocks는 2차가 되살리지만 1차에서 그리는 편이 재검사 일을 줄인다.
 - **1차(V2).** 직전 HZB, 이전 변환을 **직전 카메라 기준** translated로(velocity와 같은 공용 함수), `prevTranslatedWorldToClip`(jitter 포함 — HZB가 jitter된 깊이에서 나오므로 UE와 같다, RS6 전에는 jitter 없음)이다.
 - **2차(V4).** 1차 깊이로 만든 현재 HZB(V3), 현재 변환, `translatedWorldToClip`이다. 1차에서 보인 것은 다시 보지 않는다.
 - **판정하지 않고 늘 보임.** (가) WPO section이 있는 인스턴스(bounds 밖으로 움직일 수 있다 — UE는 `MaxWorldPositionOffsetDisplacement`로 bounds를 늘린다: 그 머티리얼 값이 생기면 RS-T11), (나) occlusion이 허용되지 않은 view(27.5절)의 모든 인스턴스.
@@ -46,13 +46,15 @@
 | 6 | 간추리기 P2 | 같은 항목, 비트 1 → P2 목록·인자 |
 | 7 | depth prepass·머티리얼 depth P2(간접) | 깊이 load(이어 그림) |
 | 8 | HZB 생성(최종) | 최종 깊이 → HZB(다음 프레임 직전 HZB) |
-| 9 | light grid | 최종 HZB를 쓴다(이 뒤여야 한다 — 5.3절) |
+| 9 | light grid | 지금 light grid는 HZB를 쓰지 않는다 — HZB 셀 판정을 더하면 최종 HZB 뒤여야 한다(5.3절) |
 | 10 | 간추리기 F | velocity·base 항목, 비트 0 ∨ 1 → F 목록·인자 |
 | 11 | velocity·base pass(간접) | 지금과 같다 |
 
 - 그림자 view는 바꾸지 않는다(V5 CPU, 직접 draw — 5.3절).
 - **2차는 보류 목록을 만들지 않는다.** 후보 전체로 dispatch하고(후보 수는 CPU가 안다) 1차 보임은 바로 돌아간다 — 간접 dispatch·원자 연산이 필요 없다.
 - **prepass를 끈 view**는 occlusion 허용이 거짓이라 1차가 모두 보임이고 4–8은 없다(base pass가 깊이를 쓴다). 그리기 경로는 같은 간접 draw다(코드 경로 하나).
+- **허용되지 않은 view의 1차**는 판정 dispatch 없이 표지 버퍼를 1로 올린다(HZB를 묶지 않는다).
+- **빈 경우.** view 항목이 없으면 간추린 목록 버퍼를 만들지 않고 CPU `InstanceIndices` view를 그대로 둔다. 그리기가 없으면 인자 버퍼도 없다(null — pass가 인자 접근을 선언하지 않는다). 쓰지 않은 버퍼를 읽는 pass를 만들지 않는다(그래프 검증).
 - **간추리기(원자 연산 없음, 결정적).** light grid와 같은 2단 prefix scan(그룹 scan → 그룹 합 scan → 더하기 — 24장 `LightGridScanGroup`·`LightGridScanAdd`와 같은 방식)이다. 단계마다 view의 해당 pass 항목 범위에서 "선택"(그 항목 후보의 표지 & 단계 마스크 ≠ 0, 그리고 항목이 그 단계 pass 묶음에 속함)의 배타 scan S를 만들고, 쓰기 pass가 항목 e(묶음 b)를 `출력[offset_b + S[e] − S[시작_b]]`에 쓴다. 묶음 수는 `S[끝_b] − S[시작_b]`이고 인자 pass가 section마다 인자를 쓴다. 출력 순서는 CPU 목록 순서다.
 - **목록 버퍼.** P1·P2·F는 CPU `InstanceIndices`와 같은 크기의 그래프 버퍼(`R32Uint` typed — 쓰기는 UAV, 그리기 VS는 SRV)이고 묶음 offset이 같다(루트 상수 offset 그대로 — 15.2절 GLES base instance 0 규칙). 각각 `texelBufferElements` 상한 안이다(CPU 목록이 이미 그 안 — 22장).
 - **표지 버퍼.** view의 V1 후보 수만큼 `R32Uint`(비트 0 1차 보임, 비트 1 2차 보임). CPU가 항목과 나란한 "후보 번호·pass 묶음" 목록(`R32Uint` — 하위 비트 후보 번호, 상위 비트 depth 묶음(P1·P2)·최종 묶음(F) 소속)을 함께 올린다.
@@ -67,12 +69,13 @@
 | 타입 | 원문 | 쓰기 자원 | 읽기 자원 |
 |---|---|---|---|
 | `InstanceOcclusionCullCompute` | `Scene/InstanceOcclusionCull.rsf` | 표지 | GPU Scene, 후보 목록, HZB(`Texture2D<float>` `Load`) |
-| `InstanceListScanGroupCompute` | `Scene/InstanceListScan.rsf` | 항목 scan, 그룹 합 | 항목 후보·묶음 목록, 표지 |
-| `InstanceListScanAddCompute` | 같은 원문 | 항목 scan | 그룹 합 scan |
-| `InstanceListWriteCompute` | `Scene/InstanceListWrite.rsf` | 출력 목록 | CPU 목록, 항목 묶음 offset, scan |
-| `IndirectArgsBuildCompute` | `Scene/IndirectArgsBuild.rsf` | 인자 | 인자 template, scan, 묶음 범위 |
+| `InstanceListSelectCompute` | `Scene/InstanceListSelect.rsf` | 선택(0·1) | 항목 후보·묶음 목록, 표지 |
+| (scan) `LightGridScanGroupCompute`·`LightGridScanAddCompute` | 24장 원문 그대로 | 배타 scan | 선택 |
+| `InstanceListWriteCompute` | `Scene/InstanceListWrite.rsf` | 출력 목록 | CPU 목록, 항목 묶음 시작, 선택, scan |
+| `IndirectArgsBuildCompute` | `Scene/IndirectArgsBuild.rsf` | 인자 | 인자 template(indexCount·firstIndex·묶음 시작·수), 선택, scan |
 
-- 쓰기 자원은 모두 `ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint>`(light grid와 같다)이고 pass마다 둘 이하다(GLES ES 3.2 compute image 최소 한도 4 안). 원자 연산은 쓰지 않는다.
+- 쓰기 자원은 모두 `ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint>`(light grid와 같다)이고 pass마다 하나(scan은 둘)다(GLES ES 3.2 compute image 최소 한도 4 안). 원자 연산은 쓰지 않는다. scan은 light grid의 다단계 scan을 공용 함수(`AddExclusiveScanPasses` — `LightGridGpu.h`)로 꺼내 같이 쓴다.
+- 구현: `Renderer/InstanceCullingGpu.h`(`AddInstanceCullPass`·`AddInstanceListPasses`·`AddIndirectArgsPass`), `RendererGpu::AddScenePasses`의 view 흐름(27.4절 순서), HZB 생성은 두 번 부르는 함수(V3 `HzbOcclusion*` — export하지 않음, 최종 `Hzb*` — 직전 HZB로 export). 판정 후보의 늘 보임 비트는 `RenderScene::OcclusionExempt`(Draw section에 WPO 머티리얼)와 GPU 행이 없는 행이다.
 - 단계 차이(1·2차, 단계 마스크)는 pass 상수(`OcclusionCullConstants`·`InstanceListConstants`)다. 공유 `View`·`Scene` slot을 쓴다.
 
 ### 27.7 그리기 기록
@@ -89,6 +92,8 @@
 - **GPU 판정 = CPU 참조.** 1·2차 표지를 읽어 와 같은 HZB(읽어 온 직전·현재 HZB)·같은 행렬로 CPU 참조와 비교한다. CPU double 값이 판정 경계(깊이 비교·사각형 픽셀 중심·mip 선택)에서 1e-5 안인 후보는 빼고 센다.
 - **머티리얼 경로(장치 6개).** 머티리얼 장면 D의 엔진 기본 머티리얼 벽 뒤에 마스크 plane과 WPO cube를 더한다(화면에 안 보임 — 기존 대조 그대로): 둘째 프레임부터 마스크 plane은 F에 없고(머티리얼 depth P1·P2 간접 경로), WPO cube는 늘 F에 있다. 기존 장면 D·E 대조와 prepass 끈 실행은 그대로 PASS다.
 - **GLES.** base instance 0 간접 draw + 루트 상수 offset 경로의 깊이가 D3D12와 같다(17절 RS4 (d)).
+- **간추리기 GPU 시험(RS4b 리뷰 반영 — `InstanceCullingSelfTest.cpp`).** 합성 표지(후보 50개 — 홀수 1, 3의 배수 짝수 2, 나머지 0)와 view 범위가 0이 아닌 위치에서 시작하는 묶음(1·5·130·44 depth, 120·0 최종 — 130은 scan 그룹을 넘는다, section 1–3개)으로 P1·P2·F 목록과 간접 인자를 읽어 CPU 기대(묶음 offset에서 CPU 순서, section마다 같은 수)와 대조한다. 엔진 셰이더만이라 GLES도 돈다.
+- **계약 검사.** view 항목 범위가 연속이 아니면(범위 안 항목 수 ≠ 그 view 묶음 수 합) Error와 실패, 그릴 section이 있는데 인자가 없으면 Error와 실패다. 판정 mip이 피라미드를 넘으면(계약 밖) 자르지 않고 보임이다.
 - **CPU 단위(RS4a).** 판정 함수(UE 식의 손 계산 값), `MipLevelForRect` 경계·mip 상한, view 사각형 offset, 허용 표, 인자 template, 후보·묶음 목록.
 - **비용.** HZB 두 번·판정·간추리기의 GPU 시간은 16장 geometry/depth 예산 안의 측정 항목이다.
 
