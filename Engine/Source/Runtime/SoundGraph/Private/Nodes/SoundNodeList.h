@@ -82,5 +82,26 @@ extern const SoundNodeType EnvelopeFollowerNode;
 // f6a3 Super Oscillator·Additive Synth(3.57.38절).
 extern const SoundNodeType SuperOscillatorNode;
 extern const SoundNodeType AdditiveSynthNode;
+// f6b1 필터(3.57.39절).
+extern const SoundNodeType OnePoleLowPassNode;
+extern const SoundNodeType OnePoleHighPassNode;
+extern const SoundNodeType BiquadFilterNode;
+extern const SoundNodeType StateVariableFilterNode;
+extern const SoundNodeType LadderFilterNode;
+extern const SoundNodeType QToBandwidthNode;
+// f6b2 Dynamic Filter·Band Splitter(3.57.39절).
+extern const SoundNodeType DynamicFilterNode;
+extern const SoundNodeType BandSplitterNode;
+// f6c1 지연·변조 효과(3.57.40절).
+extern const SoundNodeType StereoDelayNode;
+extern const SoundNodeType FlangerNode;
+extern const SoundNodeType BitcrusherNode;
+extern const SoundNodeType RingModNode;
+extern const SoundNodeType WaveShaperNode;
+// f6c2 Grain Delay(3.57.40절).
+extern const SoundNodeType GrainDelayNode;
+// f6d dynamics(3.57.41절).
+extern const SoundNodeType CompressorNode;
+extern const SoundNodeType LimiterNode;
 
 } // namespace rocks::soundgraph::nodes

@@ -48,6 +48,42 @@ internal static partial class SchemaValidator
             }
 
             ValidateEditConditions(model, find, tryFind);
+            ValidateCategoryCase(model);
+        }
+    }
+
+    // 한 클래스(상속 필드 포함)의 필드 범주 경로는 대소문자만 다른 철자를 둘 수 없다(UiToolkit 7.3 (d) — 상위 경로 마디까지, RMC3405).
+    // 타입 범주 목록(병합 값 — Hide·Show·AutoExpand·AutoCollapse·Prioritize)의 경로도 필드 범주와 같은 철자여야 한다(목록 대조는 대소문자를
+    // 구분한다 — UE는 FName이라 무시하고 맞춘다. 철자가 다르면 숨김이 조용히 듣지 않는다).
+    private static void ValidateCategoryCase(ClassModel model)
+    {
+        Dictionary<string, string> spellings = new(StringComparer.OrdinalIgnoreCase);
+        void Check(string category, string where, SourceSite site)
+        {
+            string[] segments = category.Split('|');
+            for (int count = 1; count <= segments.Length; ++count)
+            {
+                string path = string.Join('|', segments.Take(count));
+                if (spellings.TryGetValue(path, out string? seen) && seen != path)
+                {
+                    throw new MetadataException($"{where}: Category path {path} differs only in case from {seen} in {model.Name}", "RMC3405",
+                        "Spell the category the same way in every field and category list of the class (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (d)).").At(site);
+                }
+
+                spellings.TryAdd(path, path);
+            }
+        }
+
+        foreach (FieldModel field in model.Fields.Where(field => field.Spec.Category.Length != 0))
+        {
+            Check(field.Spec.Category, $"{field.Owner}::{field.Name}", field.Site);
+        }
+
+        TypeEditorSpec lists = model.EffectiveEditor;
+        foreach (string category in lists.HideCategories.Concat(lists.ShowCategories).Concat(lists.AutoExpandCategories)
+            .Concat(lists.AutoCollapseCategories).Concat(lists.PrioritizeCategories))
+        {
+            Check(category, model.Name + " category list", model.Site);
         }
     }
 
@@ -119,6 +155,85 @@ internal static partial class SchemaValidator
                 throw new MetadataException($"{toggle.Owner}::{toggle.Name}: InlineToggle bool is used by no EnableIf that reads only this bool", "RMC3413",
                     "Its row is hidden, so it would not be editable anywhere; add EnableIf = \"" + (toggle.Spec.ToolName.Length != 0 ? toggle.Spec.ToolName : toggle.Name) +
                     "\" to the field it toggles or remove InlineToggle (Docs/Design/EditorMetadata section 3.5).").At(toggle.Site);
+            }
+        }
+    }
+
+    // 타입 편집 메타데이터(EditorMetadata 2.9절 — RMC3418)를 검사하고 부모와 병합한 값(EffectiveEditor)을 채운다. 부모(기반 클래스)를 먼저
+    // 채운다(이 모듈 기반은 재귀로, import 기반은 descriptor의 병합 값).
+    private static void ValidateTypeEditors(Dictionary<string, ClassModel> classes, Func<string, ClassModel?> tryFind)
+    {
+        HashSet<string> done = new(StringComparer.Ordinal);
+        void Resolve(ClassModel model, int depth)
+        {
+            if (model.Imported || !done.Add(model.Name))
+            {
+                return;
+            }
+
+            TypeEditorSpec own = model.Editor;
+            if (own.NotPlaceable && !model.WorldOnly)
+            {
+                throw new MetadataException($"{model.Name}: NotPlaceable applies only to WorldOnly classes", "RMC3418",
+                    "Only WorldOnly classes are placed in levels (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (e)).").At(model.Site);
+            }
+
+            if (!model.IsClass)
+            {
+                model.EffectiveEditor = own;
+                return;
+            }
+
+            // 뿌리 클래스도 빈 부모와 병합한다(UHT도 SuperClass 없이 MergeCategories를 돈다 — 숨긴 것이 없는 보임 항목은 남지 않는다).
+            ClassModel? parent = model.Base.Length == 0 || model.Base == "rocks::Object" || depth > 64 ? null : tryFind(model.Base);
+            if (parent is not null)
+            {
+                Resolve(parent, depth + 1);
+            }
+
+            TypeEditorSpec merged = own.MergeWith(parent?.EffectiveEditor ?? TypeEditorSpec.None, out IReadOnlyList<string> dropped);
+            if (dropped.Count != 0)
+            {
+                throw new MetadataException($"{model.Name}: ShowCategories entry {dropped[0]} shows nothing (it is not hidden and no parent path of it is hidden)", "RMC3418",
+                    "ShowCategories re-shows a category hidden by a base class (or a sub-category of a hidden path); remove the entry (Docs/Design/EditorMetadata section 2.9).").At(model.Site);
+            }
+
+            foreach ((string key, IReadOnlyList<string> list) in new[]
+            {
+                ("HideCategories", merged.HideCategories), ("ShowCategories", merged.ShowCategories),
+                ("AutoExpandCategories", merged.AutoExpandCategories), ("AutoCollapseCategories", merged.AutoCollapseCategories),
+            })
+            {
+                if (System.Text.Encoding.UTF8.GetByteCount(string.Join(';', list)) > EditorSpecifiers.MaxCategoryListBytes)
+                {
+                    throw new MetadataException($"{model.Name}: the merged {key} list exceeds {EditorSpecifiers.MaxCategoryListBytes} bytes", "RMC3418").At(model.Site);
+                }
+            }
+
+            model.EffectiveEditor = merged;
+        }
+
+        foreach (ClassModel model in classes.Values.OrderBy(model => model.Name, StringComparer.Ordinal))
+        {
+            Resolve(model, 0);
+        }
+
+        // 이 모듈 타입 Category는 대소문자만 다른 철자를 둘 수 없다(7.3 (d) — 모듈 사이는 편집기가 합치고 진단한다).
+        Dictionary<string, (string Path, ClassModel Type)> typeSpellings = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ClassModel model in classes.Values.Where(model => !model.Imported && model.Editor.Category.Length != 0)
+            .OrderBy(model => model.Name, StringComparer.Ordinal))
+        {
+            string[] segments = model.Editor.Category.Split('|');
+            for (int count = 1; count <= segments.Length; ++count)
+            {
+                string path = string.Join('|', segments.Take(count));
+                if (typeSpellings.TryGetValue(path, out (string Path, ClassModel Type) seen) && seen.Path != path)
+                {
+                    throw new MetadataException($"{model.Name}: Category path {path} differs only in case from {seen.Path} of {seen.Type.Name}", "RMC3405",
+                        "Spell type categories the same way across the module (Docs/Design/UiToolkit/07-CorePrerequisites.ko.md 7.3 (d)).").At(model.Site);
+                }
+
+                typeSpellings.TryAdd(path, (path, model));
             }
         }
     }

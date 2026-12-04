@@ -428,6 +428,7 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     sections.velocityExcluded = 0;
     missingDefault_ -= sections.missingDefault;
     sections.missingDefault = 0;
+    sections.occlusionExempt = false;
     sections.items.Clear();
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
     const graphics::CullMode objectCull =
@@ -487,6 +488,7 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         const graphics::CullMode cull =
             material->state.twoSided ? graphics::CullMode::None : objectCull;
         const bool materialDepth = DepthPassVertexNeeded(material->traits);
+        sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
         const RenderMeshId mesh = mesh_[row];
         (void)sections.items.TryPushBack(
             materialDepth ? DrawItemKey{MeshPass::MaterialDepth, mesh, cull, id, section}

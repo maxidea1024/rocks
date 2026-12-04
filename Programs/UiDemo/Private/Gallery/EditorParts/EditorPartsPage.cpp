@@ -435,6 +435,16 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
         }
     }
 
+    // UW4u-a1 행(41.1절): 거르기.
+    if (build.Ok()) {
+        auto filtering = UniquePtr<FilteringSample>::TryMake(allocator, allocator, textShaper);
+        auto made = filtering ? filtering.Value()->Build(*page.grid, platform)
+                              : Result<void>::Failure(filtering.Error());
+        if (build.Take(made, "filtering")) {
+            page.filtering = Move(filtering.Value());
+        }
+    }
+
     // UW4d3 행(35.7절): 디테일 패널.
     if (build.Ok()) {
         auto details = BuildDetailsPanel(context, page, textShaper, platform);

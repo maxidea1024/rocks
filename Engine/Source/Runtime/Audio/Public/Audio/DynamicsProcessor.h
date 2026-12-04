@@ -2,6 +2,7 @@
 
 #include <Audio/AudioBuffer.h>
 #include <Audio/Biquad.h>
+#include <Audio/EnvelopeDetector.h>
 
 // compressor·limiter·expander·gate dynamics 처리기다(Docs/Design/AudioSystem 3.21절). UE
 // Audio::FDynamicsProcessor의 블록 경로(ProcessAudioDeinterleaveInternal)와
@@ -27,13 +28,6 @@ enum class DynamicsMode : uint8 {
     Expander,
     Gate,
     UpwardsCompressor
-};
-
-// 엔벌로프 추종기가 입력을 보는 방식이다(UE EPeakMode, TruePeak 제외).
-enum class EnvelopePeakMode : uint8 {
-    Peak,
-    MeanSquared,
-    RootMeanSquared
 };
 
 // 채널 엔벌로프를 묶는 방식이다(UE EDynamicsProcessorChannelLinkMode).
@@ -130,6 +124,13 @@ public:
     // gain을 건다 — UE는 같은 버퍼도 입력으로 본다).
     void Process(const PlanarView& view, const PlanarConstView* key) noexcept;
 
+    // 위와 같고, gains(null이 아니면)에 frame마다 실제로 곱한 선형 이득을 쓴다(3.57.41절 — UE
+    // ProcessAudio(..., OutEnvelopes)). gains 채널 수는 1–입력 채널, frame 수는 view와 같아야 한다
+    // (다르면 assert). 채널 c는 이득 채널 c mod 이득 채널 수(link면 하나)이고 input·output gain은
+    // 넣지 않는다. key audition이면 1이다.
+    void Process(const PlanarView& view, const PlanarConstView* key,
+                 const PlanarView* gains) noexcept;
+
     // 엔벌로프·평균 제곱·지연 링을 0으로 지운다.
     void Reset() noexcept;
 
@@ -141,11 +142,11 @@ public:
     }
 
     float AttackCoefficient() const noexcept {
-        return attack_;
+        return detector_.attack;
     }
 
     float ReleaseCoefficient() const noexcept {
-        return release_;
+        return detector_.release;
     }
 
     uint32 ChannelCount() const noexcept {
@@ -155,7 +156,8 @@ public:
 private:
     void Release() noexcept;
 
-    void ProcessBlock(const PlanarView& view, const PlanarConstView* key) noexcept;
+    void ProcessBlock(const PlanarView& view, const PlanarConstView* key,
+                      const PlanarView* appliedGains) noexcept;
 
     void ApplySettings(const DynamicsSettings& settings) noexcept;
 
@@ -176,10 +178,8 @@ private:
     uint32 writeIndex_ = 0;
     uint32 delayFrames_ = 0;
     // 엔벌로프 계수와 평균 제곱 창 계수다.
-    float attack_ = 0.0f;
-    float release_ = 0.0f;
-    float windowAlpha_ = 0.0f;
-    float windowBeta_ = 0.0f;
+    // 엔벌로프 감지 계수(attack·release·MS 창·모드 — 3.57.39절 공용 감지기)다.
+    EnvelopeDetector detector_;
     // 정적 곡선: 기울기, knee 두 점의 x, 반 knee 폭, 라그랑주 분모 둘.
     float slope_ = 0.0f;
     float kneeLow_ = 0.0f;
@@ -192,8 +192,7 @@ private:
     float keyGain_ = 1.0f;
     Biquad keyLowShelf_{MaxOutputChannels};
     Biquad keyHighShelf_{MaxOutputChannels};
-    float envelope_[MaxOutputChannels] = {};
-    float meanSquare_[MaxOutputChannels] = {};
+    EnvelopeState envelopes_[MaxOutputChannels] = {};
 };
 
 } // namespace rocks::audio

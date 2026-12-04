@@ -6287,6 +6287,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::EditorMetaChild",
+      "id": "562a44c05270464c9ce47b4bb7f34364",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::EditorMetaEntry",
       "id": "c2663a24992b443aac9142858008a597",
       "aliases": [],

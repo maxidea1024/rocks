@@ -12,6 +12,7 @@
 #include "RenderGraphSelfTest.h"
 #include "RenderLaneSelfTest.h"
 #include "RenderUtilitySelfTest.h"
+#include "InstanceCullingSelfTest.h"
 #include "LightGridSelfTest.h"
 #include "MaterialSceneSelfTest.h"
 #include "RendererSelfTest.h"
@@ -538,6 +539,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     if (rendererOnly) {
         failures += RunRendererChecks(name, device, result.triangle.GetAllocator());
         failures += RunLightGridChecks(name, device, result.triangle.GetAllocator());
+        failures += RunInstanceCullingChecks(name, device, result.triangle.GetAllocator());
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;

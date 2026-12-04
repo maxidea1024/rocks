@@ -82,6 +82,7 @@ internal static class FrontEndModelDump
         ["flagsEnum"] = type.FlagsEnum,
         ["toolPrefix"] = type.ToolPrefix,
         ["script"] = JsonSerializer.Serialize(type.Script, SpecOptions),
+        ["editor"] = JsonSerializer.Serialize(type.Editor, SpecOptions),
         ["structBases"] = new JsonArray([.. type.StructBaseSpellings.Select(item => (JsonNode)JsonValue.Create(item)!)]),
         ["generatedBody"] = type.HasGeneratedBody,
         ["migrate"] = Site(type.HasMigrate ? type.MigrateSite : null),
@@ -92,6 +93,7 @@ internal static class FrontEndModelDump
             ["name"] = item.Name,
             ["toolName"] = item.ToolName,
             ["displayName"] = item.DisplayName,
+            ["help"] = item.Help,
             ["value"] = item.Value,
             ["hidden"] = item.Hidden
         })]),

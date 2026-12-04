@@ -12,11 +12,6 @@ using platform::PlatformMath;
 
 namespace {
 
-// RC 시상수 비율이다(UE FAttackRelease). analog는 시정수 하나(63.2%), digital은 ln 100(99%)에 닿는
-// 시간이 어택·릴리스 시간이다.
-constexpr double AnalogTimeConstant = 1.00239343;
-constexpr double DigitalTimeConstant = 4.60517019;
-
 // ms → s 배율이다.
 constexpr double MillisecondsPerSecond = 1000.0;
 
@@ -64,18 +59,6 @@ uint32 DelayFramesFor(float milliseconds, uint32 sampleRate) noexcept {
         PlatformMath::Ceil(static_cast<double>(milliseconds) * static_cast<double>(sampleRate) /
                            MillisecondsPerSecond);
     return frames > 0.0 ? static_cast<uint32>(frames) : 0u;
-}
-
-// 어택·릴리스 계수 exp(−1000·T/(ms·fs))다. 0 ms는 0(즉시)이다.
-float TimeCoefficient(float milliseconds, uint32 sampleRate, bool analog) noexcept {
-    if (milliseconds <= 0.0f) {
-        return 0.0f;
-    }
-
-    const double timeConstant = analog ? AnalogTimeConstant : DigitalTimeConstant;
-    return static_cast<float>(
-        PlatformMath::Exp(-MillisecondsPerSecond * timeConstant /
-                          (static_cast<double>(milliseconds) * static_cast<double>(sampleRate))));
 }
 
 float SlopeFor(DynamicsMode mode, float ratio) noexcept {
@@ -143,10 +126,7 @@ DynamicsProcessor& DynamicsProcessor::operator=(DynamicsProcessor&& other) noexc
     ringCapacity_ = other.ringCapacity_;
     writeIndex_ = other.writeIndex_;
     delayFrames_ = other.delayFrames_;
-    attack_ = other.attack_;
-    release_ = other.release_;
-    windowAlpha_ = other.windowAlpha_;
-    windowBeta_ = other.windowBeta_;
+    detector_ = other.detector_;
     slope_ = other.slope_;
     kneeLow_ = other.kneeLow_;
     kneeHigh_ = other.kneeHigh_;
@@ -159,8 +139,7 @@ DynamicsProcessor& DynamicsProcessor::operator=(DynamicsProcessor&& other) noexc
     keyLowShelf_ = other.keyLowShelf_;
     keyHighShelf_ = other.keyHighShelf_;
     for (uint32 channel = 0; channel < MaxOutputChannels; ++channel) {
-        envelope_[channel] = other.envelope_[channel];
-        meanSquare_[channel] = other.meanSquare_[channel];
+        envelopes_[channel] = other.envelopes_[channel];
     }
 
     other.allocator_ = nullptr;
@@ -209,12 +188,9 @@ Result<void> DynamicsProcessor::SetSettings(const DynamicsSettings& settings) no
 void DynamicsProcessor::ApplySettings(const DynamicsSettings& settings) noexcept {
     settings_ = settings;
     delayFrames_ = DelayFramesFor(settings.lookaheadMs, sampleRate_);
-    attack_ = TimeCoefficient(settings.attackMs, sampleRate_, settings.analogMode);
-    release_ = TimeCoefficient(settings.releaseMs, sampleRate_, settings.analogMode);
-    windowAlpha_ = static_cast<float>(PlatformMath::Exp(
-        -MillisecondsPerSecond /
-        (static_cast<double>(sampleRate_) * static_cast<double>(settings.analysisWindowMs))));
-    windowBeta_ = 1.0f - windowAlpha_;
+    detector_ =
+        MakeEnvelopeDetector(sampleRate_, settings.attackMs, settings.releaseMs, settings.peakMode,
+                             settings.analogMode, settings.analysisWindowMs);
     inputGain_ = DecibelsToLinear(settings.inputGainDb);
     outputGain_ = DecibelsToLinear(settings.outputGainDb);
     keyGain_ = DecibelsToLinear(settings.keyGainDb);
@@ -241,8 +217,7 @@ void DynamicsProcessor::ApplySettings(const DynamicsSettings& settings) noexcept
 
 void DynamicsProcessor::Reset() noexcept {
     for (uint32 channel = 0; channel < MaxOutputChannels; ++channel) {
-        envelope_[channel] = 0.0f;
-        meanSquare_[channel] = 0.0f;
+        envelopes_[channel] = EnvelopeState{};
     }
 
     const usize ringFloats = static_cast<usize>(channelCount_) * ringCapacity_;
@@ -283,8 +258,16 @@ void DynamicsProcessor::Process(const PlanarView& view) noexcept {
 }
 
 void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* key) noexcept {
+    Process(view, key, nullptr);
+}
+
+void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* key,
+                                const PlanarView* gains) noexcept {
     ROCKS_ASSERT(view.channelCount == channelCount_);
     ROCKS_ASSERT(key == nullptr || (key->frameCount == view.frameCount && key->channelCount > 0));
+    ROCKS_ASSERT(gains == nullptr ||
+                 (gains->frameCount == view.frameCount && gains->channelCount > 0 &&
+                  gains->channelCount <= channelCount_));
     // 기본 생성·이동된 빈 처리기는 아무것도 하지 않는다.
     if (memory_ == nullptr) {
         return;
@@ -295,16 +278,23 @@ void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* k
     for (uint32 offset = 0; offset < view.frameCount; offset += MaxBlockFrames) {
         const uint32 remaining = view.frameCount - offset;
         const uint32 frames = remaining < MaxBlockFrames ? remaining : MaxBlockFrames;
+        PlanarView gainSlice;
+        if (gains != nullptr) {
+            gainSlice = gains->Slice(offset, frames);
+        }
+
+        const PlanarView* gainTarget = gains != nullptr ? &gainSlice : nullptr;
         if (key == nullptr) {
-            ProcessBlock(view.Slice(offset, frames), nullptr);
+            ProcessBlock(view.Slice(offset, frames), nullptr, gainTarget);
         } else {
             const PlanarConstView keySlice = key->Slice(offset, frames);
-            ProcessBlock(view.Slice(offset, frames), &keySlice);
+            ProcessBlock(view.Slice(offset, frames), &keySlice, gainTarget);
         }
     }
 }
 
-void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstView* key) noexcept {
+void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstView* key,
+                                     const PlanarView* appliedGains) noexcept {
     const uint32 frames = view.frameCount;
     // 0. key 원천(3.47.4절 — UE 순서): 외부 key는 입력 채널 수까지만 쓴다. shelf가 켜졌으면 key를
     // scratch에 옮겨 low shelf → high shelf를 건다.
@@ -351,39 +341,32 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstVi
             }
         }
 
+        if (appliedGains != nullptr) {
+            for (uint32 channel = 0; channel < appliedGains->channelCount; ++channel) {
+                for (uint32 frame = 0; frame < frames; ++frame) {
+                    appliedGains->channels[channel][frame] = 1.0f;
+                }
+            }
+        }
+
         return;
     }
 
     // 1. key × detector gain(input gain, 외부 key면 × key gain)의 채널별 엔벌로프를 scratch에 쓴다.
     const float detectorGain = external ? inputGain_ * keyGain_ : inputGain_;
-    const EnvelopePeakMode peakMode = settings_.peakMode;
     for (uint32 channel = 0; channel < keyChannels; ++channel) {
         const float* input = keySources[channel];
         float* envelopeOut = ScratchOf(channel);
-        float value = envelope_[channel];
-        float meanSquare = meanSquare_[channel];
+        EnvelopeState state = envelopes_[channel];
         for (uint32 frame = 0; frame < frames; ++frame) {
             // 비유한 표본 하나가 엔벌로프를 영구히 NaN으로 만들지 않게 0으로 본다(UE는 거르지
             // 않는다).
             const float sample = input[frame];
             const float key = math::IsFinite(sample) ? sample * detectorGain : 0.0f;
-            float normalized = 0.0f;
-            if (peakMode == EnvelopePeakMode::Peak) {
-                normalized = math::Abs(key);
-            } else {
-                meanSquare = windowBeta_ * (key * key) + windowAlpha_ * meanSquare;
-                normalized = peakMode == EnvelopePeakMode::MeanSquared
-                                 ? meanSquare
-                                 : PlatformMath::Sqrt(meanSquare);
-            }
-
-            const float difference = value - normalized;
-            value = (value <= normalized ? attack_ : release_) * difference + normalized;
-            envelopeOut[frame] = value;
+            envelopeOut[frame] = NextEnvelope(detector_, state, key);
         }
 
-        envelope_[channel] = value;
-        meanSquare_[channel] = meanSquare;
+        envelopes_[channel] = state;
     }
 
     // 2. link: 이득 채널 수를 정하고 묶은 엔벌로프를 scratch 0에 둔다.
@@ -416,6 +399,15 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstVi
         for (uint32 frame = 0; frame < frames; ++frame) {
             const float levelDb = LinearToDecibels(gains[frame], levelFloor);
             gains[frame] = GainForLevelDb(levelDb);
+        }
+    }
+
+    if (appliedGains != nullptr) {
+        for (uint32 channel = 0; channel < appliedGains->channelCount; ++channel) {
+            const float* source = ScratchOf(channel % gainChannels);
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                appliedGains->channels[channel][frame] = source[frame];
+            }
         }
     }
 

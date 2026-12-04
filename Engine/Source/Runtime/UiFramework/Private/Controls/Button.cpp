@@ -256,7 +256,7 @@ KeyReply Button::OnKeyEvent(const KeyEvent& key) noexcept {
             activePress_ = pressMethod_;
             onPressed_.ExecuteIfBound();
             if (keyPressed_ && activePress_ == ButtonPressMethod::Down) {
-                Activate(userId);
+                Activate(userId, FocusCause::Navigation);
             }
         }
 
@@ -271,7 +271,7 @@ KeyReply Button::OnKeyEvent(const KeyEvent& key) noexcept {
         const bool activate = activePress_ != ButtonPressMethod::Down;
         onReleased_.ExecuteIfBound();
         if (activate) {
-            Activate(userId);
+            Activate(userId, FocusCause::Navigation);
         }
 
         return KeyReply::Handled();
@@ -279,7 +279,7 @@ KeyReply Button::OnKeyEvent(const KeyEvent& key) noexcept {
 
     if (event.type == input::InputEventType::KeyUp && !keyPressed_ &&
         pressMethod_ == ButtonPressMethod::Up) {
-        Activate(userId);
+        Activate(userId, FocusCause::Navigation);
         return KeyReply::Handled();
     }
 
@@ -316,7 +316,7 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
         activeMethod_ = event.source == PointerSource::Mouse ? clickMethod_ : touchMethod_;
         onPressed_.ExecuteIfBound();
         if (pressed_ && activeMethod_ == ButtonClickMethod::Down) {
-            Activate(event.userId);
+            Activate(event.userId, FocusCause::Pointer);
         }
 
         return {.handled = true,
@@ -328,7 +328,7 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
     if (!pressed_ && event.type == PointerEventType::Up && GetGeometry().Contains(event.position) &&
         (event.source == PointerSource::Mouse ? clickMethod_ : touchMethod_) ==
             ButtonClickMethod::Up) {
-        Activate(event.userId);
+        Activate(event.userId, FocusCause::Pointer);
         return {.handled = true};
     }
 
@@ -348,7 +348,7 @@ PointerReply Button::OnPointerEvent(const PointerEvent& event) noexcept {
             activeMethod_ != ButtonClickMethod::Down && GetGeometry().Contains(event.position);
         ReleasePointer();
         if (activate) {
-            Activate(event.userId);
+            Activate(event.userId, FocusCause::Pointer);
         }
 
         return {.handled = true, .releaseCapture = true};
@@ -429,8 +429,13 @@ uint32 Button::ActivatingUser() const noexcept {
     return activatingUser_;
 }
 
-void Button::Activate(uint32 user) noexcept {
+FocusCause Button::ActivatingCause() const noexcept {
+    return activatingCause_;
+}
+
+void Button::Activate(uint32 user, FocusCause cause) noexcept {
     activatingUser_ = user;
+    activatingCause_ = cause;
     OnActivated();
     onClicked_.ExecuteIfBound();
 }

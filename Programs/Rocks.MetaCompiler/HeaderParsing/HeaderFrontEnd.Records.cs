@@ -104,7 +104,8 @@ internal sealed partial class HeaderFrontEnd
             ToolName = (classSpec?.ToolName ?? structSpec!.ToolName) is string toolName && toolName != TypeToolName.Default(qualified) ? toolName : "",
             BindsSpelling = structSpec?.Binds ?? "",
             BindsSite = structSpec is { Binds.Length: > 0 } ? markerSite : null,
-            Script = classSpec?.Script ?? structSpec!.Script
+            Script = classSpec?.Script ?? structSpec!.Script,
+            Editor = classSpec?.Editor ?? structSpec!.Editor
         };
         if (isStruct)
         {
@@ -458,7 +459,8 @@ internal sealed partial class HeaderFrontEnd
             Enumerators = enumerators,
             BindsSpelling = spec.Binds,
             BindsSite = spec.Binds.Length != 0 ? markerSite : null,
-            Binds = spec.Binds.Length != 0 ? CanonicalBinds(spec.Binds) : ""
+            Binds = spec.Binds.Length != 0 ? CanonicalBinds(spec.Binds) : "",
+            Editor = spec.Editor
         });
         _ = imported;
     }

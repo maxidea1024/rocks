@@ -80,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 19);
+    REQUIRE(types.Size() == 23);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -170,9 +170,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(registry.RegisterVertexInputTypes(inputs));
     REQUIRE(registry.Freeze());
 
-    // light grid CS 넷(24.4절 RS1c2)은 퍼뮤테이션 없는 엔진 compute 타입이다.
-    const StringView lightGridTypes[] = {"LightGridCountCompute", "LightGridScanGroupCompute",
-                                         "LightGridScanAddCompute", "LightGridWriteCompute"};
+    // light grid CS 넷(24.4절 RS1c2)과 인스턴스 culling CS 넷(27.6절 RS4b)은 퍼뮤테이션 없는 엔진
+    // compute 타입이다.
+    const StringView lightGridTypes[] = {
+        "LightGridCountCompute",    "LightGridScanGroupCompute",    "LightGridScanAddCompute",
+        "LightGridWriteCompute",    "InstanceOcclusionCullCompute", "InstanceListSelectCompute",
+        "InstanceListWriteCompute", "IndirectArgsBuildCompute"};
     for (const StringView name : lightGridTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -182,7 +185,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
 
     // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh, HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
-    // 하나), light grid CS 넷이 나온다(머티리얼 타입은 묶음마다 — SSD88).
+    // 하나), light grid CS 넷, 인스턴스 culling CS 넷이 나온다(머티리얼 타입은 묶음마다 — SSD88).
     const struct {
         const char* format;
         usize hzbPermutations;
@@ -194,8 +197,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
             false, combinations));
         constexpr usize LightGridTypeCount = 4;
+        constexpr usize InstanceCullTypeCount = 4;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount);
+        REQUIRE(combinations.Size() ==
+                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);

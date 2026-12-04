@@ -17,6 +17,10 @@ bool IrBuilder::Build() noexcept {
         return BuildInitializer();
     }
 
+    if (entry.kind == SyntaxKind::Struct) {
+        return BuildStructDefault();
+    }
+
     const bool handler = entry.kind == SyntaxKind::Handler;
     const uint32 block = tree_->Child(function_.node, handler ? 4 : 5);
     if (function_.symbol != NoSymbol) {
@@ -117,6 +121,19 @@ bool IrBuilder::BuildInitializer() noexcept {
         instruction.span = closing;
     }
 
+    return !Failed();
+}
+
+bool IrBuilder::BuildStructDefault() noexcept {
+    // 인자 없는 `S()`와 같은 내림(멤버 초기값 — 생성 자리 내림과 같은 출처)을 돌려준다. 위치는
+    // struct 선언이다.
+    const uint32 owner = function_.owner;
+    const uint32 type = checker_.TypeOfSymbol(owner);
+    returnType_ = type;
+    function_.returnType = type;
+    StartBlock(NewBlock());
+    const uint32 value = LowerConstruct(function_.node, owner, Span<const uint32>(), type);
+    Add(IrOp::Return, NoIrRegister, value, NoIrRegister, 0, function_.node);
     return !Failed();
 }
 

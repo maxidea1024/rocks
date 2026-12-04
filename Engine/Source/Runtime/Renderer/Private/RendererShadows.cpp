@@ -252,16 +252,16 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         range.depthOffset = static_cast<uint32>(shadows_.batches.Size());
         auto depth = AppendInstanceBatches(scene, gpuScene, casters.View(), MeshPass::ShadowDepth,
                                            maxInstanceIndices_, *allocator_, instanceIndices_,
-                                           shadows_.batches);
+                                           shadows_.batches, false, &instanceCandidates_);
         if (!depth) {
             return Result<void>::Failure(depth.Error());
         }
 
         range.depthCount = static_cast<uint32>(shadows_.batches.Size()) - range.depthOffset;
         range.materialOffset = static_cast<uint32>(shadows_.batches.Size());
-        auto material = AppendInstanceBatches(scene, gpuScene, casters.View(),
-                                              MeshPass::ShadowMaterial, maxInstanceIndices_,
-                                              *allocator_, instanceIndices_, shadows_.batches);
+        auto material = AppendInstanceBatches(
+            scene, gpuScene, casters.View(), MeshPass::ShadowMaterial, maxInstanceIndices_,
+            *allocator_, instanceIndices_, shadows_.batches, false, &instanceCandidates_);
         if (!material) {
             return Result<void>::Failure(material.Error());
         }
