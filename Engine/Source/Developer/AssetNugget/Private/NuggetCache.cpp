@@ -851,10 +851,19 @@ NuggetCachePutResult NuggetCache::Store(const NuggetCachePut& request, bool forR
             prepared.record = Move(record.Value());
         }
 
+        // 값 버퍼는 캐시 Allocator로 된 것만 옮긴다. 다른 Allocator(호출자 문맥 — 쿠킹 문맥
+        // Allocator 등)의 버퍼를 옮기면 Memory 항목이 그 Allocator를 캐시 수명 내내 붙잡아, 호출자
+        // Allocator가 먼저 사라지면 항목 해제가 사라진 Allocator로 간다. 그런 버퍼는 복사한다.
         for (usize index = 0; preparedAll && index < request.values.Size(); ++index) {
             NuggetValue& value = request.values[index];
-            auto bytes = SharedPtr<Array<uint8>>::TryMake(*allocator_, Move(value.bytes));
+            const bool owned = &value.bytes.GetAllocator() == allocator_;
+            auto bytes = owned ? SharedPtr<Array<uint8>>::TryMake(*allocator_, Move(value.bytes))
+                               : SharedPtr<Array<uint8>>::TryMake(*allocator_, *allocator_);
             preparedAll = static_cast<bool>(bytes);
+            if (preparedAll && !owned) {
+                preparedAll = static_cast<bool>(bytes.Value()->TryAppend(value.bytes.View()));
+            }
+
             if (preparedAll) {
                 (void)prepared.values.TryPushBack(HeldValue{value.id, Move(bytes.Value())});
             }

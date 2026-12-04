@@ -13,7 +13,7 @@ namespace rocks::ui {
 class RichTestShaper final : public TextShaper {
 public:
     explicit RichTestShaper(Allocator& allocator) noexcept
-        : runs(allocator), allocator_(allocator) {
+        : runs(allocator), last(allocator), allocator_(allocator) {
     }
 
     Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
@@ -31,7 +31,7 @@ public:
                            Span<const TextShapeRun> shapeRuns,
                            const ParagraphShapeOptions& options) noexcept override {
         runs.Clear();
-        if (!runs.TryAppend(shapeRuns)) {
+        if (!runs.TryAppend(shapeRuns) || !last.TryAssign(plain)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -82,6 +82,8 @@ public:
     }
 
     Array<TextShapeRun> runs;
+    // 마지막으로 모양 낸 글자다(툴팁·힌트 확인).
+    String last;
 
 private:
     Allocator& allocator_;
