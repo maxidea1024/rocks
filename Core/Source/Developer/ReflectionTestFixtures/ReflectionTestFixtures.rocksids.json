@@ -3961,6 +3961,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::count",
+      "id": "716b547e93d748139be218e708dba3e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::inner",
+      "id": "73df2567ec3847e1989519ddbe6f6ab2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::label",
+      "id": "a04bedf546834868bf7661f43bc513eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::offset",
+      "id": "352cd6c50c434279b14c1662994d1c0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::OptionalTarget::ratio",
+      "id": "f2e311b621d04a5ebd94a5273c8e7e6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::OptionalVersioned::extra",
       "id": "8c6f060d443c461aa1d75ed9e8ac8dac",
       "aliases": [],
@@ -5167,6 +5202,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::NotifyWidget::Total",
       "id": "0efa1158e3584580906eafe14d25a975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::OptionalTarget::Twice",
+      "id": "48d511158f0d4d1992489706448dcf7c",
       "aliases": [],
       "retired": false
     },
@@ -6688,6 +6730,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::OptionalTag",
       "id": "8ff77e4a8d0f45f5af538b8ca5fb8a03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::OptionalTarget",
+      "id": "2c9b8bcbf0654051a68f77de6f7161c8",
       "aliases": [],
       "retired": false
     },

@@ -120,6 +120,24 @@ protected:
     ~AssetSourceRebuildSink() = default;
 };
 
+// 복제 hook이 원본 bulk를 읽고 사본에 쓸 bulk byte를 주는 곳이다(Docs/Design/LevelPackage/
+// 04-CookDuplicateReferences.ko.md 4.2절 — 레벨 복제가 본문을 다시 인코딩한다). EditorPackageSet
+// 복제가 구현한다. hook 호출 동안만 유효하다. 원본 패키지·메모리 객체는 바뀌지 않는다.
+class AssetDuplicateSink {
+public:
+    // 원본 패키지(context.object의 패키지)의 bulk raw byte다. span은 sink가 살아 있는 동안
+    // 유효하다. 오류: 빈 ref InvalidArgument, 없는 entry NotFound, 저장소 읽기 오류.
+    virtual Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept = 0;
+
+    // 사본에서 original 자리에 raw를 쓴다(raw는 소비된다 — writer가 원본 ref 대신 새 크기·해시의
+    // ref를 쓴다). 같은 original을 두 번 바꾸면 InvalidArgument다. 오류: 빈 original
+    // InvalidArgument, 할당 실패.
+    virtual Result<void> ReplaceBulk(const BulkDataRef& original, Array<uint8>&& raw) noexcept = 0;
+
+protected:
+    ~AssetDuplicateSink() = default;
+};
+
 // hook에 넘기는 문맥이다(hook 호출 동안만 유효하다).
 struct ROCKS_ASSETRUNTIME_API AssetTypeHookContext {
     ObjectRegistry& registry;
@@ -160,6 +178,12 @@ using AssetSettingsNormalizeHook = Result<void> (*)(const AssetTypeHookContext& 
 using AssetSourceRebuildHook = Result<void> (*)(const AssetTypeHookContext& context,
                                                 Span<const StringView> assignedFields,
                                                 AssetSourceRebuildSink& sink) noexcept;
+// 복제 hook이다(LevelPackage 4.2절 — 에셋 Duplicate가 writer 복제 옵션으로 쓰기 직전에 부른다,
+// ID 수정에는 부르지 않는다). context.object는 원본 대표 에셋, context.asset은 사본 id다. 사본에만
+// 다른 bulk byte(값으로 담은 본문의 다시 매긴 Entity Guid 등)를 sink.ReplaceBulk로 준다. 같은
+// 입력이면 같은 결과여야 한다(결정성). 오류: sink·객체 접근 오류(실패하면 복제가 실패한다).
+using AssetDuplicateHook = Result<void> (*)(const AssetTypeHookContext& context,
+                                            AssetDuplicateSink& sink) noexcept;
 
 // 타입 하나의 hook이다(모두 null일 수 있다 — null이면 그 종류는 base 사슬 위로 찾는다).
 struct AssetTypeHooks {
@@ -167,6 +191,7 @@ struct AssetTypeHooks {
     AssetBuildDependencyHook buildDependencies = nullptr;
     AssetSettingsNormalizeHook normalizeSettings = nullptr;
     AssetSourceRebuildHook rebuildSource = nullptr;
+    AssetDuplicateHook duplicate = nullptr;
     // 이 타입(과 파생)이 World 데이터를 값(graph 본문)으로 담는 대표 에셋인지다 — 레벨·prefab
     // (Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.3절). 그런 패키지의 export는
     // 대표 에셋뿐이라 객체 경로가 있는 Soft 참조는 풀리지 않으므로 저장이
@@ -232,6 +257,12 @@ public:
                                Span<const StringView> assignedFields,
                                AssetSourceRebuildSink& sink) const noexcept;
 
+    // object(원본 대표 에셋 — 타입 type)의 복제 hook을 부른다(가장 가까운 hook 하나 — 없으면
+    // 아무것도 하지 않고 성공). asset은 사본 id다. 오류: hook의 오류, 타입 조회 오류.
+    Result<void> PrepareDuplicate(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle object, TypeId type, AssetId asset,
+                                  AssetDuplicateSink& sink) const noexcept;
+
     // type(또는 그 base 사슬)이 valueGraphRepresentative로 등록됐는지다. 오류: 사슬의 타입 조회
     // 오류(미등록 타입은 그 오류).
     Result<bool> IsValueGraphRepresentative(TypeId type) const noexcept;
@@ -256,6 +287,7 @@ private:
         NormalizeSettings,
         RebuildSource,
         ValueGraph,
+        Duplicate,
     };
 
     static bool HasHook(const AssetTypeHooks& hooks, HookKind kind) noexcept;

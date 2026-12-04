@@ -106,11 +106,15 @@ public:
         }
 
         const bool editorOnly = (frame.effectiveFlags & PackageWriterEditorOnlyFlag) != 0;
+        // 복제 대체(LevelPackage 4.2절): 원본 ref 자리를 대체 ref로 쓴다(번호 표는 원본 id로
+        // 잇는다).
+        const BulkDataRef* replaced = replacement_ != nullptr ? replacement_->Find(value) : nullptr;
+        const BulkDataRef& used = replaced != nullptr ? *replaced : value;
         uint32 newId = 0;
         if (const uint32* known = bulkIds_.Find(value.bulkId)) {
             // 같은 옛 id는 같은 새 id다. 크기·해시가 다르면 메모리 상태가 모순이다.
             BulkDraft& draft = bulk_[*known - 1];
-            if (!(draft.original == value)) {
+            if (!(draft.original == used)) {
                 return Result<const void*>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -121,7 +125,7 @@ public:
                 return Result<const void*>::Failure(ErrorCode::CapacityExceeded);
             }
 
-            if (auto pushed = bulk_.TryPushBack(BulkDraft{value, editorOnly}); !pushed) {
+            if (auto pushed = bulk_.TryPushBack(BulkDraft{used, editorOnly}); !pushed) {
                 return Result<const void*>::Failure(pushed.Error());
             }
 
@@ -131,7 +135,7 @@ public:
             }
         }
 
-        substituted_ = value;
+        substituted_ = used;
         substituted_.bulkId = newId;
         return Result<const void*>::Success(&substituted_);
     }
@@ -172,6 +176,10 @@ public:
 
     void SetSoftCheck(PackageSoftReferenceCheck* check) noexcept {
         softCheck_ = check;
+    }
+
+    void SetBulkReplacement(const PackageBulkReplacement* replacement) noexcept {
+        replacement_ = replacement;
     }
 
     // Soft 참조 검사가 거부한 진단 코드와 대상이다(거부가 없으면 None).
@@ -216,6 +224,7 @@ private:
     AssetId source_;
     Array<DependencyUse> softUses_;
     PackageSoftReferenceCheck* softCheck_ = nullptr;
+    const PackageBulkReplacement* replacement_ = nullptr;
     AssetDiagnosticCode rejectedSoft_ = AssetDiagnosticCode::None;
     AssetId rejectedSoftAsset_{};
     Array<BulkDraft> bulk_;
@@ -1147,6 +1156,11 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
         return InvalidOption<void>();
     }
 
+    // bulk 대체 표는 복제 쓰기에만 쓴다(LevelPackage 4.2절).
+    if (options.bulkReplacement != nullptr && options.duplicateId.IsNull()) {
+        return InvalidOption<void>();
+    }
+
     for (usize index = 1; index < options.customVersions.Size(); ++index) {
         if (!GuidLess(options.customVersions[index - 1].id, options.customVersions[index].id)) {
             return InvalidOption<void>();
@@ -1465,6 +1479,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     // 2. Objects(graph v2).
     WriterHooks hooks(allocator, registry, access, package, selfId, sourceId);
     hooks.SetSoftCheck(options.softReferenceCheck);
+    hooks.SetBulkReplacement(options.bulkReplacement);
     ObjectGraphSaveOptions save;
     save.unsaveable = UnsaveablePolicy::Exclude;
     save.unsaveableTypeFlags = unsaveableMask;

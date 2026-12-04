@@ -131,6 +131,19 @@ bool IsEngineStruct(const ValueType& type) noexcept {
     return type.kind == ValueKind::Struct && script_math::FindMathMirror(type.type) == nullptr;
 }
 
+// Optional 내부가 Buf(문자열·엔진 struct — null이 없음)인지다(12절 EI2f5e).
+bool IsBufInner(const ValueType& element) noexcept {
+    return element.kind == ValueKind::Utf8String || IsEngineStruct(element);
+}
+
+// Optional 내부로 대응하는 값 종류인지다(B4 — 내부는 값 종류뿐: 참조·Soft·Optional은 아니다).
+bool IsOptionalInner(const ValueType& element) noexcept {
+    return element.kind != ValueKind::ObjectReference &&
+           element.kind != ValueKind::WeakObjectReference &&
+           element.kind != ValueKind::SoftObjectReference && element.kind != ValueKind::Optional &&
+           LetterOf(element) != nullptr;
+}
+
 bool IsUnsignedKind(ValueKind kind) noexcept {
     return kind == ValueKind::UInt8 || kind == ValueKind::UInt16 || kind == ValueKind::UInt32 ||
            kind == ValueKind::UInt64;
@@ -377,6 +390,21 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         for (const ParameterSchema& parameter : schema.parameters) {
+            // Optional 매개변수는 단일 값 내부만이다(12절 EI2f5e — aggregate Optional 칸 API 없음).
+            if (parameter.value.kind == ValueKind::Optional) {
+                if (!IsOptionalInner(parameter.element) || IsEngineStruct(parameter.element) ||
+                    script_math::FindMathMirror(parameter.element.type) != nullptr) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "an Optional parameter must hold a number, enum or string");
+                }
+
+                expected.Append(first ? "?<" : ",?<")
+                    .Append(LetterOf(parameter.element))
+                    .Append(">");
+                first = false;
+                continue;
+            }
+
             const char* letter = LetterOf(parameter.value);
             if (letter == nullptr) {
                 return refuse(ErrorCode::Unsupported,
@@ -396,7 +424,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         expected.Append(returnsResult ? ">R<" : ">");
-        if (returnsResult && IsNullableKind(schema.result.value.kind)) {
+        if (returnsResult && (IsNullableKind(schema.result.value.kind) ||
+                              schema.result.value.kind == ValueKind::Optional)) {
             // 성공 값이 null일 수 있는 Result는 Sparks에 없다(SparksBinding B14 — RMC2601).
             return refuse(ErrorCode::Unsupported,
                           "a Result of an object or Soft reference is not exposed to scripts");
@@ -404,6 +433,14 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         if (schema.result.value.kind == ValueKind::Opaque) {
             expected.Append("void");
+        } else if (schema.result.value.kind == ValueKind::Optional) {
+            if (!IsOptionalInner(schema.result.element) || IsEngineStruct(schema.result.element) ||
+                script_math::FindMathMirror(schema.result.element.type) != nullptr) {
+                return refuse(ErrorCode::Unsupported,
+                              "an Optional result must hold a number, enum or string");
+            }
+
+            expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
         } else if (const char* letter = LetterOf(schema.result.value); letter != nullptr) {
             expected.Append(letter);
         } else {
@@ -455,6 +492,53 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
+        // Optional 필드는 `?<내부>` — 내부가 Buf면 Buf 1(null이 없음), 아니면 Scalar 1 + 내부 slot
+        // (12절 EI2f5e).
+        if (field.value.kind == ValueKind::Optional) {
+            const ValueType& element = field.element;
+            if (!IsOptionalInner(element)) {
+                return refuse(ErrorCode::Unsupported,
+                              "the Optional field holds a type with no script value mapping");
+            }
+
+            if (IsEngineStruct(element)) {
+                auto layout = StructLayoutIndex(element.type);
+                if (!layout) {
+                    return refuse(layout.Error(), "the engine struct has no script layout");
+                }
+
+                binding.structLayout = static_cast<uint32>(layout.Value());
+            } else if (const script_math::MathMirror* mirror =
+                           script_math::FindMathMirror(element.type);
+                       element.kind == ValueKind::Struct && mirror != nullptr) {
+                if (auto leaves = MathLeafIds(*mirror); !leaves) {
+                    return refuse(leaves.Error(), "the math mirror schema lacks a member");
+                }
+
+                binding.mirror = mirror;
+            }
+
+            StringBuilder<DescriptorBytes> expected(*allocator_);
+            expected.Append(">?<").Append(LetterOf(element)).Append(">");
+            if (expected.HasFailed()) {
+                return Out::Failure(expected.Status().Error());
+            }
+
+            if (expected.View() != request.descriptor) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine field '{}'",
+                                    request.name, request.descriptor, expected.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            binding.owner = GuidOf(request.owner);
+            binding.member = GuidOf(request.id);
+            binding.value = field.value;
+            binding.element = element;
+            out.bank = IsBufInner(element) ? BufBank : ScalarBank;
+            out.slots = static_cast<uint8>(IsBufInner(element) ? 1 : 1 + SlotsOf(element));
+            break;
+        }
+
         // 엔진 struct 필드는 Buf 1 slot(`st` — struct 버퍼)이고 host 배치로 읽고 쓴다(12절 EI2f5c).
         if (field.value.kind == ValueKind::Struct &&
             script_math::FindMathMirror(field.value.type) == nullptr) {
@@ -651,22 +735,18 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
 
     // 필드는 ID 경로 한 단계로 읽는다(실제 타입에서 다시 찾는다 — 파생·revision, 객체 밖 필드).
     const Binding& binding = bindings_[call.Binding()];
+    if (binding.value.kind == ValueKind::Optional) {
+        return GetOptionalField(call, binding, FromVm(object));
+    }
+
     if (binding.structLayout != NumericLimits<uint32>::Max()) {
-        // 엔진 struct는 멤버를 경로로 읽어 그림을 만든 뒤 새 struct 버퍼로 만든다(12절 EI2f5c).
-        const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                               imageStrings_.Size()};
-        PathStep steps[MaxPropertyPathSteps];
-        steps[0] = PathStep{binding.member};
-        auto image = BuildImage(FromVm(object), steps, 1, binding.structLayout);
-        if (!image) {
-            TruncateImages(sizes);
-            return Fault(call, binding, "read the field", image.Error());
+        auto made = StructFieldBuffer(call, binding, FromVm(object));
+        if (!made) {
+            return sparks::VmFaultKind::ContractViolation; // 원인은 StructFieldBuffer가 남겼다
         }
 
-        auto made = MaterializeImage(call.Execution(), image.Value());
-        TruncateImages(sizes);
-        if (!made) {
-            return Fault(call, binding, "make the struct value", made.Error());
+        if (made.Value() == nullptr) {
+            return sparks::VmFaultKind::None; // 할당 실패를 알렸다
         }
 
         return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
@@ -717,6 +797,10 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     // World 파괴 지연 대상의 쓰기는 효과 없이 건너뛴다(SparksBinding B12).
     if (IsPendingDestroy(handle)) {
         return sparks::VmFaultKind::None;
+    }
+
+    if (binding.value.kind == ValueKind::Optional) {
+        return SetOptionalField(call, binding, handle);
     }
 
     if (binding.mirror != nullptr) {
@@ -789,6 +873,10 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
                                     nullptr);
             }
 
+            if (schema.result.value.kind == ValueKind::Optional) {
+                return WriteOptionalZero(call, schema.result.element); // 없음
+            }
+
             return schema.result.value.kind == ValueKind::Opaque
                        ? sparks::VmFaultKind::None
                        : Reported(WriteZero(call, schema.result.value), binding.name,
@@ -813,6 +901,20 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
 
             cursor.scalar += mirror->slots;
             if (auto set = mirror->setArgument(invocation, index, values); !set) {
+                return Fault(call, binding, "set an argument", set.Error());
+            }
+
+            continue;
+        }
+
+        // Optional 인자는 단일 값 내부만이다(present — 12절 EI2f5e).
+        if (schema.parameters[index].value.kind == ValueKind::Optional) {
+            FieldValue argument(*allocator_);
+            if (!ReadOptionalArgument(call, schema.parameters[index].element, cursor, argument)) {
+                return StopOf(call, binding.name);
+            }
+
+            if (auto set = invocation.SetArgument(*registry_, access_, index, argument); !set) {
                 return Fault(call, binding, "set an argument", set.Error());
             }
 
@@ -918,6 +1020,16 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
 
         return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
                                                : sparks::VmFaultKind::ContractViolation;
+    }
+
+    if (schema.result.value.kind == ValueKind::Optional) {
+        FieldValue result(*allocator_);
+        if (auto read = invocation.ReadResult(result); !read) {
+            return Fault(call, binding, "read the result", read.Error());
+        }
+
+        return Reported(WriteOptionalResult(call, schema.result.element, result), binding.name,
+                        "convert the result");
     }
 
     if (const script_math::MathMirror* mirror = MirrorOf(schema.result.value)) {

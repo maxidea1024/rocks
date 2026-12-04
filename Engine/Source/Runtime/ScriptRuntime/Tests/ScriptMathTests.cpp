@@ -524,14 +524,12 @@ TEST(ScriptMath_MapsMirrorValues) {
             sparks::VmBindRequest request;
             request.kind = sparks::BytecodeRefKind::Field;
             request.owner = StableIdOf(TypeIdOf<MathTarget>());
-            const char* const unmapped[] = {"maybe"};
-            for (const char* name : unmapped) {
-                why.Clear();
-                request.name = name;
-                request.descriptor = ">st";
-                request.id = StableIdOf(FieldId(registry, name));
-                CHECK(host.Bind(request, why).Error() == ErrorCode::Unsupported);
-            }
+            // 미러 Optional은 `?<v3>`로 묶인다(EI2f5e).
+            why.Clear();
+            request.name = "MathTarget.Maybe";
+            request.descriptor = ">?<v3>";
+            request.id = StableIdOf(FieldId(registry, "maybe"));
+            CHECK(host.Bind(request, why));
 
             why.Clear();
             request.name = "MathTarget.Offset";
