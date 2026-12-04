@@ -64,6 +64,19 @@ public:
         return Guid{hi, lo};
     }
 
+    // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
+    // EI2f4).
+    static constexpr usize MaxValueSlots = 10;
+
+    // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
+    // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
+    // 값이면 원인 로그 뒤 거짓이다. 스크립트 필드의 객체 밖 연산(enum — 12절 EI2f8b)도 쓴다.
+    bool ScalarsOf(const ValueType& type, const FieldValue& value,
+                   uint64 (&slots)[MaxValueSlots]) noexcept;
+    // VM slot들(SlotsOf(type.kind)개)을 type의 FieldValue로 옮긴다. VM이 만들 수 없는 값(없는
+    // enum case, 있음 표지가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
+    bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
+
     ObjectRegistry& Registry() const noexcept {
         return *registry_;
     }
@@ -269,18 +282,6 @@ private:
     // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
-    // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
-    // EI2f4).
-    static constexpr usize MaxValueSlots = 10;
-
-    // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
-    // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
-    // 값이면 원인 로그 뒤 거짓이다.
-    bool ScalarsOf(const ValueType& type, const FieldValue& value,
-                   uint64 (&slots)[MaxValueSlots]) noexcept;
-    // VM slot들(SlotsOf(type.kind)개)을 type의 FieldValue로 옮긴다. VM이 만들 수 없는 값(없는
-    // enum case, 있음 표지가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
-    bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
     // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).

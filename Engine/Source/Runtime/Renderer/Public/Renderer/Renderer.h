@@ -61,7 +61,7 @@ struct RendererDesc {
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator) {
     }
 
     RenderView view;
@@ -78,6 +78,8 @@ struct RenderViewResult {
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
     Array<InstanceBatch> baseBatches;
+    // 가시 광원(장면 광원 표 행 — 24.2절)이다.
+    ViewLights lights;
 };
 
 class ROCKS_RENDERER_API Renderer {
@@ -224,6 +226,8 @@ private:
     uint64 viewContractViolations_ = 0;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
     bool velocityExclusionLogged_ = false;
+    // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
+    bool directionalCapLogged_ = false;
 };
 
 } // namespace rocks::render

@@ -128,7 +128,10 @@ enum class EditorWarningKind : uint8 {
     // 열기: 풀리지 않은 이벤트 바인딩(함수 없음·서명 다름)을 미해결 레코드로 보존했다(진단 asset =
     // 패키지, detail = 보존한 수 — ED24). 다시 저장하면 그대로 쓰이지만 호출되지 않고, 함수를
     // 고치거나 바인딩을 지우기 전에는 쿠킹이 거부한다.
-    UnresolvedEventBindings
+    UnresolvedEventBindings,
+    // 복제: 복제 hook의 경고다(진단 = 그 코드 — UnresolvedEntityReference, asset = 사본 id,
+    // detail — Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LP7).
+    DuplicateWarning
 };
 
 // 경고의 경로 텍스트 칸 크기다(논리 경로 상한 + NUL — 할당 없이 복사되는 경고).

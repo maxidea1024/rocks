@@ -81,9 +81,9 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry&, const Obje
 ## 6.3 저장 안전 지점
 
 ```cpp
-// 저장 전에 미룬 일을 끝낸다: 미룬 편집 효과(FlushDeferredEditEffects) → 대기 중인 파괴
-// (FlushDestroys) → 빈 파괴 대기 Level 회수를, 두 대기열이 모두 빌 때까지 되풀이한다(파괴 hook이
-// 편집 효과를 다시 쌓을 수 있다). MaxSettlePasses(8)번 안에 비지 않으면 Error 로그 뒤 Busy.
+// 저장 전에 미룬 일을 끝낸다: 미룬 편집 효과(FlushDeferredEditEffects) → World API 밖 파괴 복구
+// (RepairBypassedObjects — Tick GC 단계와 같다) → 대기 중인 파괴(FlushDestroys) → 빈 파괴 대기
+// Level 회수를, 대기열이 모두 빌 때까지 되풀이한다(파괴 hook이 편집 효과를 다시 쌓을 수 있다). MaxSettlePasses(8)번 안에 비지 않으면 Error 로그 뒤 Busy.
 // Tick·hook 안이면 Busy, 종료 이후 ShuttingDown.
 Result<void> World::SettleForSave() noexcept;
 
@@ -325,6 +325,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-04 | LP3w 2차: 편집 World 모드(Spawn·AddComponent·편입이 등록까지만 — `ActorRecord::registeredOnly`), `SettleForSave`(우회 파괴 복구 포함)·`IsSaveSettled`, `ValidateLevelForSave`(`World/LevelSaveChecks.h` — 편집·쿠킹 구성 두 번 훑기, hook은 참조만 모으고 판정은 인코딩 뒤, 한도는 LevelAssets `MaxLevel*`와 같은 값), Strip이 검증 위반을 Error 로그로 남기고 거부, `JoinLevelCluster`(nodes를 Outer 순서로 — `DescribeOuter`의 outermost로 소속 판정)와 `LevelAdoptOptions::clustered`·Actor 레코드 `clustered`, 편집 World도 Tick 설정 검증 |
 | 5 | 2026-12-04 | LP3w 1차(편입 옵션): `LevelAdoptOptions`{levelInstanceGuid·levelAsset·keepAlive}(`WorldTypes.h`), `GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`) — 레코드를 지운 직후 소멸. `clustered`는 `JoinLevelCluster`와 함께 더한다 |
 | 4 | 2026-12-04 | LP2w 구현: 소속 판정은 색인 객체 `LevelMembershipMap`(참조마다 O(n) 피함), Strip은 파괴 요청 없이 배열에서만 뺀다(`removedObjects` 칸 없음 — 임시 Registry를 버린다), 편집 World 제거는 1차 O(n) 순서 보존 |
 | 3 | 2026-12-04 | LP1w 구현: 허가가 편의 복원용 `CreationKey()`도 준다(호출 안에서만 — 계약), `CreateContext(Allocator&)` |

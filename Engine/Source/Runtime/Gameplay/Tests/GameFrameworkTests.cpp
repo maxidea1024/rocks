@@ -514,11 +514,12 @@ TEST(GameFramework_PlayerStatesNumberRegisterAndLeave) {
     REQUIRE(fixture.engine->RunFrame());
     CHECK(list() == 2);
 
-    // 늦게 생긴 GameState의 모으기: Editor World(Director 없음)에서 dummy → x → y Spawn 뒤 dummy를
-    // 지워 Level 배열 순서를 바꾼다(끝 원소가 앞으로 온다).
+    // 늦게 생긴 GameState의 모으기: Preview World(Director 없음 — 프레임워크 hook은 돈다)에서 dummy
+    // → x → y Spawn 뒤 dummy를 지워 Level 배열 순서를 바꾼다(끝 원소가 앞으로 온다). 편집 World는
+    // 게임 hook을 부르지 않아 GameState가 모으지 않는다(LevelPackage 6.6절 LP-W9).
     MapDesc editor;
     editor.name = "Editing";
-    editor.kind = WorldKind::Editor;
+    editor.kind = WorldKind::Preview;
     REQUIRE(fixture.Open(editor));
     World& editing = *fixture.Current();
     auto dummy = editing.SpawnActor<RecordingActor>();
@@ -621,7 +622,10 @@ TEST(GameFramework_DeferredOpenKeepsOptionsAndDirectorType) {
 // Spawn 중(Constructed)인 PlayerState는 GameState가 모으지 않고 자기 PostAwake에서 들어온다.
 TEST(GameFramework_FailedDirectorRollsBackGameStateAndDeferredPlayerStateJoinsLater) {
     Fixture fixture;
-    fixture.game.defaultMap.kind = WorldKind::Editor;
+    // Director를 자동으로 만들지 않고 게임 hook은 도는 World다: Client의 Game World(19.3절 — 편집
+    // World는 hook이 없고(LP-W9) Preview World에는 GameplayWorldSubsystem이 없다). Director의
+    // GameState 생성 hook은 권한과 무관하다.
+    fixture.game.netMode = NetMode::Client;
     REQUIRE(fixture.Start());
     World& world = *fixture.Current();
     CHECK(world.SpawnActor<FailingAwakeDirector>().Error() == ErrorCode::DependencyFailed);

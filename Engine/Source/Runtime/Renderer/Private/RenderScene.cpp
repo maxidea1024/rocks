@@ -32,10 +32,14 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       flags_(allocator), maxDrawDistance_(allocator), worldBounds_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), transformFrame_(allocator),
       teleportFrame_(allocator), rows_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      movedThisFrame_(allocator), movedLastFrame_(allocator) {
+      movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
+    if (auto reserved = lights_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
     usize rows = alive_.Size();
     for (const RenderInstanceAdd& add : changes.adds) {
         // 상한을 넘는 index는 적용 때 계약 위반이다(행을 늘리지 않는다).

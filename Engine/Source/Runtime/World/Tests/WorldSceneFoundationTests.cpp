@@ -108,6 +108,26 @@ protected:
     }
 };
 
+// actor에 (5, 0, 0)의 Static root를 붙인다(게임 World는 OnAwake에서, 편집 World는 편집기처럼
+// Spawn 뒤 밖에서 — 편집 World는 OnAwake를 부르지 않는다, LevelPackage 6.6절 LP-W9).
+Result<void> AttachStaticRoot(World& world, ObjectHandle actor) noexcept {
+    auto root = world.AddComponent<SceneComponent>(actor);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    auto moved = world.With<SceneComponent>(root.Value(), [](SceneComponent& scene) noexcept {
+        scene.SetMobility(ComponentMobility::Static);
+        return scene.SetRelativeLocation(Vec3d(5.0, 0.0, 0.0));
+    });
+    if (!moved) {
+        return moved;
+    }
+
+    return world.With<Actor>(
+        actor, [&](Actor& owner) noexcept { return owner.SetRootComponent(root.Value()); });
+}
+
 // OnAwake에서 Static root를 만들고 그 안에서 옮기는 Actor다(초기화 전 이동은 된다).
 class StaticRootActor final : public Actor {
     ROCKS_NATIVE_TYPE(StaticRootActor, Actor, 0x9e07b4c2d6a1f385ull, 0x4d3c8a1f7e2b5096ull)
@@ -117,21 +137,7 @@ public:
     }
 
     Result<void> OnAwake() noexcept override {
-        auto root = GetWorld().AddComponent<SceneComponent>(Handle());
-        if (!root) {
-            return Result<void>::Failure(root.Error());
-        }
-
-        auto moved =
-            GetWorld().With<SceneComponent>(root.Value(), [](SceneComponent& scene) noexcept {
-                scene.SetMobility(ComponentMobility::Static);
-                return scene.SetRelativeLocation(Vec3d(5.0, 0.0, 0.0));
-            });
-        if (!moved) {
-            return moved;
-        }
-
-        return SetRootComponent(root.Value());
+        return AttachStaticRoot(GetWorld(), Handle());
     }
 };
 
@@ -321,6 +327,10 @@ TEST(SceneFoundation_StaticMobilityRejectsMovesInGameWorlds) {
         REQUIRE(world.Initialize());
         auto actor = world.SpawnActor<StaticRootActor>();
         REQUIRE(actor);
+        if (kind == WorldKind::Editor) {
+            REQUIRE(AttachStaticRoot(world, actor.Value()));
+        }
+
         auto root = world.With<Actor>(actor.Value(),
                                       [](Actor& value) noexcept { return value.RootComponent(); });
         REQUIRE(root && !root.Value().IsNull());

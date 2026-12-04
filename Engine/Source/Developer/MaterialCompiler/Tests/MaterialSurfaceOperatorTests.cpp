@@ -442,6 +442,55 @@ TEST(MaterialSurfaceOperator_Limits) {
     }
 }
 
+// 기능 칸(F90 edge color·SSS MFP·second roughness·fuzz)을 모두 연결한 slab이다.
+Guid OperatorFeatureSlab(GraphFixture& fixture) noexcept {
+    const Guid slab = OperatorSlab(fixture);
+    const StringView features[] = {"F90", "SSSMFP", "SecondRoughnessWeight", "FuzzAmount"};
+    for (StringView key : features) {
+        fixture.Connect(AddConstant(fixture, 0.5f), "Result", slab, key);
+    }
+
+    return slab;
+}
+
+// LS-G3(6.11절 개정 83): Blendable 예산은 closure 1·byte 20이고 slab 기능 byte를 세지 않는다(UE
+// GetClosurePerPixel — RenderUtils.cpp:2330, STC:1219–1224). 기능을 모두 켠 slab 넷을 섞지 않는
+// 연산(Horizontal·Vertical·Add — parameter blending 끔)으로 이어도 예산 실패 없이 closure 하나로
+// 접는다(UE 완전 단순화와 같다).
+TEST(MaterialSurfaceOperator_BlendableFullSimplification) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", mix, "Background");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", mix, "Foreground");
+    const Guid layer = fixture.Add("Material.SurfaceVerticalLayer");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", layer, "Top");
+    fixture.Connect(OperatorFeatureSlab(fixture), "Result", layer, "Base");
+    const Guid add = fixture.Add("Material.SurfaceAdd");
+    fixture.Connect(mix, "Result", add, "A");
+    fixture.Connect(layer, "Result", add, "B");
+    fixture.Connect(add, "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(), out));
+    REQUIRE(out.succeeded);
+    for (const nodegraph::GraphDiagnostic& diagnostic : out.diagnostics.items) {
+        CHECK(diagnostic.code != ToDiagnosticCode(MaterialDiagnosticCode::BudgetExceeded));
+    }
+
+    // closure 하나: 칸마다 결과 하나이고 shading model은 상수 하나다.
+    const IrResult* model = OperatorEntry(out, IrEntry::Surface, "ShadingModel");
+    REQUIRE(model != nullptr);
+    CHECK(ValueOf(out, model->value).op == IrOp::Constant);
+    CHECK(out.shadingModels != 0 && (out.shadingModels & (out.shadingModels - 1)) == 0);
+    usize baseColors = 0;
+    for (const IrResult& result : out.module.Results()) {
+        baseColors += result.entry == IrEntry::Surface && result.slot == StringView("BaseColor");
+    }
+
+    CHECK(baseColors == 1);
+}
+
 // 도우미: MetalnessToDiffuseAlbedoF0(금속 1 → DiffuseAlbedo 0·F0 = BaseColor), 나머지 셋도 slab
 // 입력으로 번역된다(ThinFilm은 CameraVector를 쓴다).
 TEST(MaterialSurfaceOperator_Helpers) {

@@ -143,7 +143,7 @@ Result<void> PropertyGrid::Initialize(Args&& args) noexcept {
     tree_->SetSelectOnNavigation(false);
     tree_->SetRowHeightMode(ListRowHeightMode::Measured);
     auto built = tree_->SetRowHeight(PropertyGridRowMinHeight);
-    if (built) {
+    if (built && args.showFilterArea) {
         built = BuildTopBar();
     }
 
@@ -454,8 +454,9 @@ Result<void> PropertyGrid::ApplyInitialExpansion(Span<const uint64> fresh) noexc
         const bool category = IsCategory(item);
         // 범주는 펼침, 고급만 가진 범주는 접힘(UE DetailCategoryBuilderImpl.cpp 1080행).
         const bool defaultExpanded = category && !node->onlyAdvanced;
-        if (!node->sourceChildren.IsEmpty() &&
-            source_->InitialExpansion(item, false, defaultExpanded)) {
+        // 자식이 없어도 묻는다(지금 빈 범주에 나중에 자식이 생겨도 처음 펼침을 따른다 — 자식 없는
+        // 마디의 펼침은 트리가 쓰지 않는다).
+        if (source_->InitialExpansion(item, false, defaultExpanded)) {
             if (result = tree_->SetExpanded(key, true); !result) {
                 break;
             }
@@ -787,7 +788,7 @@ Result<void> PropertyGrid::SetSearchText(StringView text) noexcept {
 
     // 상자 글자를 바꾸고 바로 거른다(상자의 늦춘 알림이 오면 같은 글자로 한 번 더 거른다 — 결과는
     // 같다).
-    auto set = search_->SetText(text);
+    auto set = search_ ? search_->SetText(text) : Result<void>::Success();
     SearchChanged(text);
     return set;
 }
@@ -1099,7 +1100,9 @@ Result<SharedPtr<Element>> PropertyGrid::MakeRowMenu() noexcept {
     if (category) {
         menu.AddEntry("Copy All Properties in Category",
                       {.execute = Delegate<void()>::CreateLambda(
-                           [source, key]() noexcept { source->OnCopyCategory(key); })});
+                           [source, key]() noexcept { source->OnCopyCategory(key); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(
+                           [source, key]() noexcept { return source->CanCopy(key); })});
         menu.AddEntry("Paste All Properties in Category",
                       {.execute = Delegate<void()>::CreateLambda(
                            [source, key]() noexcept { source->OnPasteCategory(key); }),
@@ -1111,9 +1114,11 @@ Result<SharedPtr<Element>> PropertyGrid::MakeRowMenu() noexcept {
                       {.execute = Delegate<void()>::CreateLambda([self, key]() noexcept {
                            if (!self->RowPointerShortcut(key, false)) {
                                Log::Warning(LogToolElements,
-                                            "The property grid row {Key} is gone; nothing copied",
-                                            key);
+                                            "The property grid row {Key} cannot be copied", key);
                            }
+                       }),
+                       .canExecute = Delegate<bool()>::CreateLambda([self, key]() noexcept {
+                           return self->FindNode(key) && self->source_->CanCopy(key);
                        })});
         menu.AddEntry(
             group ? "Paste All Properties in Group" : "Paste",
@@ -1175,11 +1180,38 @@ bool PropertyGrid::RowPointerShortcut(uint64 key, bool paste) noexcept {
 
         source_->OnPaste(key);
     } else {
+        if (!source_->CanCopy(key)) {
+            return false;
+        }
+
         source_->OnCopy(key);
     }
 
     StartPulse(key);
     return true;
+}
+
+void PropertyGrid::ArrayElementAdded(uint64 headerKey) noexcept {
+    // 원본이 원소를 더했다 — 다시 읽고 그 머리와 조상을 펼쳐 새 원소가 보이게 한다(UE
+    // FPropertyEditor::OnAddItem "Expand containers when an item is added to them").
+    auto expanded = Refresh();
+    for (uint64 key = headerKey; expanded && key != 0;) {
+        const Node* node = FindNode(key);
+        if (!node) {
+            break;
+        }
+
+        const uint64 parent = node->parent;
+        expanded = tree_->SetExpanded(key, true);
+        key = parent;
+    }
+
+    WarnGridFailure(expanded, "show the added array element");
+}
+
+Button* PropertyGrid::ArrayAddButton(uint64 key) const noexcept {
+    auto* row = ElementCast<PropertyGridPropertyRow>(RowElement(key));
+    return row ? row->ArrayAddButton() : nullptr;
 }
 
 void PropertyGrid::ColumnsResizeFinished() noexcept {

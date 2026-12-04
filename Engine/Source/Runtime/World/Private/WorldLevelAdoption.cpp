@@ -4,7 +4,9 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Containers/InsertOutcome.h>
+#include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -317,6 +319,7 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
     // WorldEditing 2.5절).
     levelEntry.Value()->instanceGuid = levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
+    levelEntry.Value()->clustered = options.clustered;
     root.Reset();
     (void)With<Level>(level, [this](Level& value) noexcept {
         value.world_ = this;
@@ -385,6 +388,12 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
         record.levelPosition = static_cast<uint32>(position);
         record.spawnOrder = ++spawnedTotal_;
         record.entityId = actor.entityId;
+        // JoinLevelCluster와 같은 판정이다(Level이 클러스터이고 Actor가 완전한 필드 배치).
+        if (options.clustered) {
+            auto actorType = objects_.AcquireType(Access(), actor.handle);
+            record.clustered = actorType && actorType.Value().Ops().completeFieldLayout;
+        }
+
         // 용량을 위에서 확보했으므로 실패하지 않는다.
         (void)entityIndex_.Insert(actor.entityId, actor.handle);
         if (!record.components.TryEnsureCapacity(actor.componentCount)) {
@@ -529,6 +538,79 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
     }
 
     return Result<LevelAdoption>::Success(report);
+}
+
+Result<bool> World::JoinLevelCluster(ConstructionContext& transaction,
+                                     Span<const ObjectHandle> nodes) const noexcept {
+    if (nodes.IsEmpty()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle level = nodes[0];
+    auto levelType = transaction.AcquireType(level);
+    if (!levelType) {
+        return Result<bool>::Failure(levelType.Error());
+    }
+
+    if (!levelType.Value().IsNativeA(NativeTypeKey<Level>())) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // CreateLevel과 같다: 클러스터를 끈 Registry이거나 Level 타입이 완전한 배치가 아니면 클러스터
+    // 없이 둔다.
+    if (auto rooted = transaction.SetClusterRoot(level); !rooted) {
+        if (rooted.Error() == ErrorCode::Unsupported) {
+            return Result<bool>::Success(false);
+        }
+
+        return Result<bool>::Failure(rooted.Error());
+    }
+
+    // 소속이 된 Actor다(그 아래 객체만 따라 들어간다 — Spawn·AddComponent와 같다).
+    HashSet<ObjectHandle> members(allocator_);
+    for (usize index = 1; index < nodes.Size(); ++index) {
+        const ObjectHandle node = nodes[index];
+        auto summary = transaction.DescribeOuter(node);
+        if (!summary) {
+            return Result<bool>::Failure(summary.Error());
+        }
+
+        if (summary.Value().isOutermost) {
+            // Outer 없는 노드는 Actor다(LP-W1). 완전한 배치가 아니면 JoinCluster가 가입시키지 않고
+            // 성공한다(native 파생 — 클러스터 밖 일반 객체).
+            auto type = transaction.AcquireType(node);
+            if (!type) {
+                return Result<bool>::Failure(type.Error());
+            }
+
+            if (!type.Value().IsNativeA(NativeTypeKey<Actor>())) {
+                continue;
+            }
+
+            if (auto joined = transaction.JoinCluster(node, level); !joined) {
+                return Result<bool>::Failure(joined.Error());
+            }
+
+            if (JoinsCluster(transaction, node)) {
+                if (auto added = members.Add(node); !added) {
+                    return Result<bool>::Failure(added.Error());
+                }
+            }
+
+            continue;
+        }
+
+        const ObjectHandle outermost = summary.Value().outermost;
+        if (outermost != level && !members.Contains(outermost)) {
+            continue;
+        }
+
+        if (auto joined = transaction.JoinCluster(node, level); !joined) {
+            return Result<bool>::Failure(joined.Error());
+        }
+    }
+
+    return Result<bool>::Success(true);
 }
 
 } // namespace rocks

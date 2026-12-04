@@ -301,4 +301,53 @@ void World::FlushDestroys() noexcept {
     FinishLevelDestroys();
 }
 
+Result<void> World::SettleForSave() noexcept {
+    if (inTick_ || hookDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (!CanMutate()) {
+        return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
+                                                                   : ErrorCode::ShuttingDown);
+    }
+
+    ObjectAccessScope scope(Access());
+    for (uint32 pass = 0; pass < MaxSettlePasses; ++pass) {
+        // Tick과 같은 순서다: 편집 효과(Tick 시작) -> 우회 파괴 복구 -> 파괴 정리(빈 Level 회수
+        // 포함).
+        FlushDeferredEditEffects();
+        (void)RepairBypassedObjects();
+        FlushDestroys();
+        // 파괴 정리 hook이 World API 밖에서 또 파괴했을 수 있다(IsSaveSettled는 Registry의 파괴
+        // 요청 목록을 보지 않는다) — 복구할 것이 있었으면 다음 회차가 정리한다.
+        const bool repaired = RepairBypassedObjects();
+        if (!repaired && IsSaveSettled()) {
+            return Result<void>::Success();
+        }
+    }
+
+    Log::Error(LogWorld,
+               "World could not settle for save within {Passes} passes ({Effects} deferred edit "
+               "effects, {Actors} actor and {Components} component destroys still pending); a "
+               "hook keeps queuing work",
+               MaxSettlePasses, pendingEditEffects_.Size(), destroyActors_.Size(),
+               destroyComponents_.Size());
+    return Result<void>::Failure(ErrorCode::Busy);
+}
+
+bool World::IsSaveSettled() const noexcept {
+    if (inTick_ || hookDepth_ != 0 || pendingEditEffects_.Size() != 0 ||
+        destroyActors_.Size() != 0 || destroyComponents_.Size() != 0) {
+        return false;
+    }
+
+    for (const LevelRecord& level : levels_) {
+        if (level.pendingDestroy) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace rocks

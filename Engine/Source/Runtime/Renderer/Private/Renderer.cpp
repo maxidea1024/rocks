@@ -98,6 +98,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return applied;
     }
 
+    // 광원(24.2절 — 제거 → 추가 → 값 교체 → 변환 → sky light, 용량은 위 scene.Reserve가 확보)이다.
+    scene.Lights().Apply(packet.changes);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     ApplyMaterialChanges();
@@ -390,6 +392,20 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.historyReset = desc.cut || entry == nullptr || entry->sceneFrame + 1 != sceneFrame;
         const RenderView previous = result.historyReset ? result.view : entry->previous;
         FillViewConstants(result.view, previous, frame, result.constants);
+        if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights);
+            !gathered) {
+            return gathered;
+        }
+
+        if (result.lights.droppedDirectional > 0 && !directionalCapLogged_) {
+            directionalCapLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} has {Count} directional lights over the "
+                         "limit of {Limit}; the lowest priority ones are ignored",
+                         desc.id.slot.index, desc.id.slot.generation,
+                         result.lights.droppedDirectional, RendererMaxDirectionalLights);
+        }
+
         if (auto visible = ComputeVisibleRows(scene, result.view, *scheduler_, *allocator_,
                                               result.visibleRows);
             !visible) {

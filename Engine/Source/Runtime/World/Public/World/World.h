@@ -497,6 +497,24 @@ public:
         return pendingEditEffects_.Size();
     }
 
+    // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →
+    // World API 밖 파괴 복구 → 대기 중인 파괴 → 빈 파괴 대기 Level 회수를, 모두 빌 때까지
+    // 되풀이한다 (파괴 hook이 편집 효과·파괴를 다시 쌓을 수 있다). Tick의 정리 단계와 같은 함수를
+    // 부르며 hook은 그 World 종류의 규칙대로 돈다(편집 World는 OnDestroy가 없다 — 6.6절). 오류:
+    // Tick·hook 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown, MaxSettlePasses번 안에
+    // 비지 않으면 Error 로그 뒤 Busy(hook이 끝없이 다시 쌓는다).
+    //
+    // 사용 예(편집기 저장):
+    //   if (!world.IsSaveSettled()) { auto settled = world.SettleForSave(); ... }
+    Result<void> SettleForSave() noexcept;
+
+    // Tick·hook 밖이고 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
+    // 레벨 저장은 이것이 거짓이면 Busy다(저장은 World를 바꾸지 않는다 — 6.3절).
+    bool IsSaveSettled() const noexcept;
+
+    // SettleForSave가 되풀이하는 최대 횟수다.
+    static constexpr uint32 MaxSettlePasses = 8;
+
     // 영속 Entity ID로 Actor를 찾는다(Docs/Design/WorldEditing.ko.md 2.3절). 색인은 Spawn·편입이
     // 넣고 파괴 요청이 뺀다. 없으면(빈 값·파괴 요청된 Actor·다른 World) null handle이다.
     //
@@ -681,8 +699,11 @@ public:
     //   ObjectGraphLoadOptions load;
     //   load.worldOnlyCreationKey = permit.Value().CreationKey();
     //   auto root = LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes,
-    //   load); LevelAdoptOptions options; options.levelAsset = levelAssetId; auto adopted =
-    //   world.AdoptLevel(Move(root.Value()), Move(options)); permit.Value().Release();
+    //                               load);
+    //   LevelAdoptOptions options;
+    //   options.levelAsset = levelAssetId;
+    //   auto adopted = world.AdoptLevel(Move(root.Value()), Move(options));
+    //   permit.Value().Release();
     //   // adopted.Value().level은 CreateLevel로 만든 Level처럼 쓴다
     // options.levelInstanceGuid를 주면 레벨 인스턴스로 편입한다: Actor의 World 안 Entity ID가
     // DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, entityGuid)가 되어 같은 레벨
@@ -690,8 +711,27 @@ public:
     // 비어 있으면 CorruptData, 같은 Entity ID가 이 Level 안이나 World에 이미 있으면
     // AlreadyExists다(둘 다 아무것도 바꾸지 않고 원인을 로그로 남긴다). 성공하면
     // options.keepAlive와 levelAsset이 Level 레코드로 간다(실패하면 keepAlive는 options에 남는다).
+    // options.clustered(JoinLevelCluster 결과)면 Level과 완전한 필드 배치 Actor를 클러스터 소속으로
+    // 기록해 이후 AddComponent가 가입한다.
     Result<LevelAdoption> AdoptLevel(RootRef<Object>&& loaded,
                                      LevelAdoptOptions&& options = {}) noexcept;
+
+    // 편입할 레벨 본문을 만드는 트랜잭션에서(Commit 전 — 레벨 로더의 prepare 콜백) nodes를 Spawn과
+    // 같은 규칙으로 GC 클러스터에 넣는다(Docs/Design/LevelPackage/06-World.ko.md 6.9절 LP-W14):
+    // nodes[0]의 Level이 루트, 완전한 필드 배치(completeFieldLayout) Actor가 소속, 소속 Actor 아래
+    // 객체와 Level 아래 객체도 소속이다. native 파생 Actor(조상 배치만)와 그 아래는 밖에 남는다.
+    // Level을 루트로 했으면 true다. Registry 클러스터가 꺼졌거나(WorldDesc::levelClusters·
+    // RegistryOptions::clusters) Level 타입이 완전한 배치가 아니면 아무것도 하지 않고 false다
+    // (CreateLevel과 같다). 결과를 LevelAdoptOptions::clustered로 넘긴다. nodes는 Outer가 Inner보다
+    // 앞이어야 한다(그래프 노드 순서). 오류: nodes가 비었거나 nodes[0]이 Level이 아니면
+    // InvalidArgument, 트랜잭션·가입 오류는 그 오류.
+    //
+    // 사용 예(LevelBody prepare 콜백):
+    //   auto clustered = world.JoinLevelCluster(transaction, nodes);
+    //   if (!clustered) { return Result<void>::Failure(clustered.Error()); }
+    //   options.clustered = clustered.Value();
+    Result<bool> JoinLevelCluster(ConstructionContext& transaction,
+                                  Span<const ObjectHandle> nodes) const noexcept;
 
     // level을 편입할 때 받은 레벨 패키지 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
     // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
@@ -944,6 +984,9 @@ private:
         // Level 클러스터의 소속이다(Component도 같은 클러스터에 넣는다).
         bool clustered = false;
         bool awake = false;
+        // 편집 World 모드로 등록만 했다(OnRegister·시스템 상태까지 — 게임 hook 없음, LevelPackage
+        // 6.6절 LP-W9). 나중에 붙인 Component도 등록까지 진행한다.
+        bool registeredOnly = false;
         bool enabledApplied = false;
         // FinishSpawning 진행 중(재진입 방지)과 활성 전환 중(재진입 hook의 중간 상태 노출
         // 방지)이다.
@@ -1211,6 +1254,12 @@ private:
     // 새 객체의 타입이 클러스터 소속 조건(완전한 필드 배치)을 맞추는지다.
     static bool JoinsCluster(ConstructionContext& transaction, ObjectHandle object) noexcept;
     bool CanMutate() const noexcept;
+    // 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable·OnStart·OnDestroy)을 부르는 World인지다. 편집
+    // World(WorldKind::Editor)는 등록과 시스템 상태까지만 한다(LevelPackage 6.6절 LP-W9, Prefab
+    // D18 (가) — UE 편집기 World도 액터 초기화·BeginPlay를 하지 않는다).
+    bool RunsGameplayHooks() const noexcept {
+        return kind_ != WorldKind::Editor;
+    }
     // World registry의 WorldOnly 생성 키다(World 내부 생성과 허가가 쓴다).
     const void* CreationKey() const noexcept {
         return &creationKeyTag_;

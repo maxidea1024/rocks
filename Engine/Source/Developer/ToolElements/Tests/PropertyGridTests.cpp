@@ -154,8 +154,9 @@ public:
         case RenderingKey:
             return 3;
         case PhysicsKey:
-        case LightingKey:
             return 1;
+        case LightingKey:
+            return emptyLighting ? 0 : 1;
         case ShadowsGroupKey:
             return 2;
         case TagsKey:
@@ -397,6 +398,10 @@ public:
         Record(pastes, key);
     }
 
+    bool CanCopy(uint64) const noexcept override {
+        return true;
+    }
+
     bool CanPaste(uint64 key) const noexcept override {
         return key != RotationKey;
     }
@@ -461,6 +466,8 @@ public:
     bool strayCategory = false;
     bool strayElement = false;
     bool restoreSaved = false;
+    // Lighting 범주를 처음엔 비운다(나중에 자식이 생겨도 처음 펼침을 따르는지 본다).
+    bool emptyLighting = false;
 
 private:
     void Record(Array<uint64>& list, uint64 key) noexcept {
@@ -498,6 +505,7 @@ struct GridBench {
     SharedPtr<Overlay> root;
     SharedPtr<PropertyGrid> grid;
     Vec2 window = PropertyGridTestWindow;
+    bool showFilterArea = true;
     float ratio = -1;
     uint32 ratioNotices = 0;
 
@@ -522,7 +530,8 @@ struct GridBench {
                                   Delegate<void(float)>::CreateLambda([this](float value) noexcept {
                                       ratio = value;
                                       ++ratioNotices;
-                                  })});
+                                  }),
+                              .showFilterArea = showFilterArea});
         if (!initialized) {
             return false;
         }
@@ -656,13 +665,16 @@ TEST(ToolElements_PropertyGridShowsCategoriesAdvancedRowsAndArrays) {
     REQUIRE(grid.SetExpanded(TagsKey, true));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(FirstTagKey) && grid.IsItemVisible(SecondTagKey));
-    // 더하기 단추는 원본을 부르고 바로 다시 읽는다(행은 다음 배치에서 다시 묶인다).
-    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
-    REQUIRE(tags && tags->ArrayAddButton() && tags->ArrayClearButton());
-    bench.ClickElement(*tags->ArrayAddButton());
-    CHECK(bench.source.tagCount == 3);
+    // 더하기 단추는 원본을 부르고 바로 다시 읽는다(행은 다음 배치에서 다시 묶인다). 접힌 배열이면
+    // 머리를 펼쳐 새 원소를 보인다(UE OnAddItem).
+    REQUIRE(grid.SetExpanded(TagsKey, false));
+    bench.Frame(0);
+    REQUIRE(grid.ArrayAddButton(TagsKey));
+    bench.ClickElement(*grid.ArrayAddButton(TagsKey));
+    CHECK(bench.source.tagCount == 3 && grid.IsExpanded(TagsKey));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(ThirdTagKey));
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
     tags = bench.PropertyRow(TagsKey);
     REQUIRE(tags && tags->ArrayClearButton());
     bench.ClickElement(*tags->ArrayClearButton());
@@ -1228,6 +1240,30 @@ TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
     PropertyGridPropertyRow* biasRow = bench.PropertyRow(BiasKey);
     REQUIRE(biasRow);
     CHECK(biasRow->ValueElement() == bench.source.wholeRow && !biasRow->ResetButton());
+    bench.app.Shutdown();
+}
+
+// 위 줄을 숨기면 검색 상자·보기 설정 단추가 없고 SetSearchText로 거른다(프로젝트 설정 창 —
+// 35.11.32). 처음 볼 때 빈 범주에 나중에 자식이 생겨도 처음 펼침(범주 펼침)을 따른다.
+TEST(ToolElements_PropertyGridHiddenFilterAreaAndLateChildren) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.showFilterArea = false;
+    bench.source.emptyLighting = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    CHECK(!grid.Search() && !grid.ViewOptionsButton());
+    REQUIRE(grid.SetSearchText("loc"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(RotationKey));
+    REQUIRE(grid.SetSearchText(""));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(RotationKey) && !grid.IsItemVisible(LightingKey));
+
+    bench.source.emptyLighting = false;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(LightingKey) && grid.IsItemVisible(ShadowsGroupKey));
     bench.app.Shutdown();
 }
 
