@@ -41,6 +41,13 @@ inline constexpr float FilterFrequencyTolerance = 1.0e-4f;
 inline constexpr float HighPassNyquistMargin = 1.0f;
 
 // 1극 필터의 공통 상태다. 계수 하나를 보간하고 채널마다 z를 하나 둔다.
+// bypass 판정이다(Mixer: 위 문턱에서 처리하지 않음 — source 필터, Never: 늘 거름 — SoundGraph
+// One-Pole 노드, UE FInterpolatedLPF·HPF를 직접 쓰는 MetaSound 노드와 같다, 3.57.39절).
+enum class OnePoleBypass : uint8 {
+    Mixer,
+    Never
+};
+
 class ROCKS_AUDIO_API OnePoleFilterState {
 public:
     uint32 SampleRate() const noexcept {
@@ -102,7 +109,8 @@ public:
                                                           uint32 channels) noexcept;
 
     // 차단 주파수(Hz)를 바꾼다. 유한하지 않거나 음수면 InvalidArgument이고 바꾸지 않는다.
-    Result<void> SetCutoff(float cutoffHz, uint32 interpFrames) noexcept;
+    Result<void> SetCutoff(float cutoffHz, uint32 interpFrames,
+                           OnePoleBypass bypass = OnePoleBypass::Mixer) noexcept;
 
     // 제자리 처리한다. view의 채널 수는 ChannelCount()와 같아야 한다(다르면 assert).
     void Process(const PlanarView& view) noexcept;
@@ -116,7 +124,8 @@ public:
     [[nodiscard]] static Result<OnePoleHighPass> TryCreate(uint32 sampleRate,
                                                            uint32 channels) noexcept;
 
-    Result<void> SetCutoff(float cutoffHz, uint32 interpFrames) noexcept;
+    Result<void> SetCutoff(float cutoffHz, uint32 interpFrames,
+                           OnePoleBypass bypass = OnePoleBypass::Mixer) noexcept;
 
     void Process(const PlanarView& view) noexcept;
 
