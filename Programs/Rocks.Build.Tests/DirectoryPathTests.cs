@@ -13,6 +13,9 @@ internal static class DirectoryPathTests
         Containment();
         pass("directory paths: drive, UNC and POSIX roots, trailing separators, sibling prefixes and case");
 
+        FullPaths();
+        pass("directory paths: Full equals GetFullPath for normalized, relative, dotted, doubled, device and trailing-dot spellings");
+
         if (OperatingSystem.IsWindows())
         {
             await SubstDriveRootAsync(request, root);
@@ -64,6 +67,38 @@ internal static class DirectoryPathTests
             ];
             Run(cases);
             Check(Fingerprints.IsUnder("/src", "/") && !Fingerprints.IsUnder("/srcx", "/src"), "Fingerprints.IsUnder POSIX root");
+        }
+    }
+
+    // DirectoryPath.Full은 GetFullPath와 같은 값이어야 한다(빠른 길은 이미 정규화된 전체 경로만 받는다). 빠른 길이 받은 철자는 같은 문자열
+    // 인스턴스를 돌려준다.
+    private static void FullPaths()
+    {
+        string[] spellings = OperatingSystem.IsWindows()
+            ? [@"C:\work\rocks\a.h", @"c:\Work\x y\한글.h", @"C:\", @"C:\a\", @"C:\a\..\b.h", @"C:\a\.\b.h", @"C:\a\\b.h", "C:/a/b.h", @"C:\a\b.",
+               @"C:\a\b ", @"C:\a\CON", @"C:\a\nul.txt", @"C:\a\console.h", @"C:\a\CONIN$", @"C:\a\conout$.txt", @"C:\a\COM1.txt", @"C:\a\LPT¹",
+               @"\\server\share\a", @"\\?\C:\a", @"relative\a.h", @"..\a.h", "C:a.h"]
+            : ["/work/rocks/a.h", "/", "/a/", "/a/../b.h", "/a/./b.h", "/a//b.h", "/a/b.", "/a/b ", "relative/a.h", "../a.h", @"/a/b\c"];
+        foreach (string spelling in spellings)
+        {
+            string expected = Path.GetFullPath(spelling);
+            string actual = DirectoryPath.Full(spelling);
+            Check(actual == expected, $"Full({spelling}) is '{actual}' but GetFullPath gives '{expected}'");
+        }
+
+        string basePath = OperatingSystem.IsWindows() ? @"C:\work\rocks" : "/work/rocks";
+        string[] relatives = OperatingSystem.IsWindows() ? ["Engine/Source", @"Engine\Source\", @"a\..\b", "a//b", "a/./b", @"\rooted", "D:drive"]
+            : ["Engine/Source", "Engine/Source/", "a/../b", "a//b", "a/./b"];
+        foreach (string spelling in spellings.Concat(relatives).Where(value => !(OperatingSystem.IsWindows() && value is "C:a.h" or "D:drive")))
+        {
+            Check(DirectoryPath.Full(spelling, basePath) == Path.GetFullPath(spelling, basePath), $"Full({spelling}, {basePath}) must equal GetFullPath");
+        }
+
+        string[] fast = OperatingSystem.IsWindows() ? [@"C:\work\rocks\a.h", @"c:\Work\x y\한글.h", @"C:\", @"C:\a\", @"C:\a\console.h"]
+            : ["/work/rocks/a.h", "/", "/a/"];
+        foreach (string normalized in fast)
+        {
+            Check(ReferenceEquals(DirectoryPath.Full(normalized), normalized), $"Full must return the normalized full path {normalized} as is");
         }
     }
 

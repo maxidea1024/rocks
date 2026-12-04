@@ -34,3 +34,6 @@
 | BR28 | 정밀 include 검증의 inventory는 확장자와 무관한 모든 파일 이름이고, 대소문자는 파일 시스템 규칙대로, reparse point는 받은 이름으로 본다. 후보 탐색 디렉터리는 모두 본다. 설명할 수 없는 경로·`__has_include_next`·`#include_next`·`#embed`·`__has_embed`·매크로 `__has_include`는 이름 목록 방식으로 떨어진다 | header 확장자만: `.def`·확장자 없는 이름·include한 `.cpp`의 shadow를 놓친다(지금 native에도 있는 빈틈). 링크 해석: 출력 폴더 판정과 도구 빌드 ID가 받은 경로 모양에 기댄다(UnityBuildPch 4.4절) |
 | BR29 | PCH의 탐색 목록을 소비 key에 넣고, 소비 TU와 PCH의 탐색 목록이 다르면 그 TU는 저장소를 쓰지 않는다 | 무시: PCH 안 헤더가 소비 TU와 다른 순서로 풀렸을 때 정밀 include 검증이 틀린 목록으로 본다 |
 | BR30 | 메타 결과 공유 전에 inventory를 `<R>`로 정규화하고, 도구를 경로 독립으로 빌드한다(`ContinuousIntegrationBuild`·`PathMap`) | 그대로 공유: inventory에 다른 작업 사본의 절대 경로가 남고, 도구 ID가 작업 사본마다 달라 공유되지 않는다 |
+| BR31 | 계획 기록의 유효 판정은 UE `TargetMakefile`처럼 stamp·디렉터리 목록·표지 상태로 한다(9.3절) | 모든 입력의 내용 해시로 key: 해시 비용이 다시 만드는 비용과 비슷하다 |
+| BR32 | 빌드 증거의 저장소 전체 소스 스냅샷은 그대로 찍되 디렉터리 열거 정보(속성·크기·수정 시각)로 찍는다(9.4절) | `build`에서 생략: 빌드 중 소스 변경을 빌드 증거가 잡지 못하게 된다 |
+| BR33 | 계획 기록은 이진 형식이다(9.3절) | JSON: 56MB 인자를 다시 조립·파싱한다 |

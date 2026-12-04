@@ -42,6 +42,13 @@ struct IrParameterOrigin {
     Array<Guid> callPath;
     // 파라미터 이름(노드 parameterName)이다.
     String name;
+    // 기본값을 덮은 함수 인스턴스 AssetId 값이다(12.9절 MS6c 3항 — 없으면 null). 값은 담지 않는다:
+    // 쿠킹이 그 snapshot override 표에서 (parameterId, callPath 끝 overrideCalls개, 종류)로 다시
+    // 읽는다(값 너겟은 기본값을 담지 않는다).
+    Guid overrideFunction;
+    // 그 함수 인스턴스 호출부터 노드까지의 호출 수다(callPath 끝 몇 개가 상대 callPath인가 — 공유
+    // 파라미터는 0).
+    uint32 overrideCalls = 0;
 };
 
 // source를 out에 복사한다. 오류: 할당 실패.
@@ -57,6 +64,8 @@ inline Result<void> CopyIrParameterOrigin(const IrParameterOrigin& source,
         return copied;
     }
 
+    out.overrideFunction = source.overrideFunction;
+    out.overrideCalls = source.overrideCalls;
     return out.name.TryAssign(source.name.View());
 }
 

@@ -895,6 +895,14 @@ internal static partial class SchemaValidator
                         "Put AssetBundles on a SoftObjectRef field (or an array, static array, set, optional or map of them) or on a struct field that holds such fields; an AssetId value is not a reference and cannot be a bundle member.").At(field.Site);
                 }
 
+                // LazyLoad(LevelPackage 2.4절)는 AssetBundles와 같은 값 종류(소프트 참조·struct·InstancedStruct와 그 컨테이너)에만 쓴다 — struct
+                // 필드에 달면 안쪽 소프트 참조로 전파된다(유효 플래그).
+                if (field.Spec.LazyLoad && !field.AcceptsAssetBundles)
+                {
+                    throw new MetadataException($"{field.Owner}::{field.Name}: LazyLoad applies only to soft object reference, struct and instanced struct fields and containers of them", "RMC2202",
+                        "Put LazyLoad on a SoftObjectRef field (or an array, static array, set or map of them) or on a struct field that holds such fields; it makes a level or prefab load the target on demand instead of with the package.").At(field.Site);
+                }
+
                 if (field.Spec.EditorOnly && field.Spec.AssetBundles.Length != 0)
                 {
                     throw new MetadataException($"{field.Owner}::{field.Name}: AssetBundles cannot apply inside an EditorOnly field", "RMC2202",

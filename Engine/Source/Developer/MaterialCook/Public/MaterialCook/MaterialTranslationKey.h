@@ -24,13 +24,13 @@ namespace rocks {
 // 번역 너겟 정체성이다(IR·생성 규칙·값 배치가 바뀌면 버전 Guid를 바꾼다 — 모든 키가 바뀐다).
 inline constexpr NuggetProcessorId MaterialTranslationNuggetId{
     Guid{0x524f434b4d415452ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d41544eull, 0x0000000000000002ull}};
+    Guid{0x524f434b4d41544eull, 0x0000000000000003ull}};
 
 // 번역 너겟 bucket이다(소문자 규칙 — UE "MaterialTranslation" 버킷 대응, 12.1절).
 inline constexpr char MaterialTranslationBucket[] = "material_translation";
 
 // 키 본문 배치 버전이다(배치가 바뀌면 올린다).
-inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 2;
+inline constexpr uint32 MaterialTranslationKeyLayoutVersion = 3;
 
 // 생성 원문이 기대는 MaterialCommon.rsh 계약 버전이다(그 계약이 바뀌면 올린다 — 7.2절).
 inline constexpr uint32 MaterialCommonContractVersion = 1;

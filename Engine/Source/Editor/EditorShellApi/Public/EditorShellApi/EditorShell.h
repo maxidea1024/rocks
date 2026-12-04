@@ -28,6 +28,10 @@ struct EditorShellArgs {
     // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부
     // (graphics::GraphicsBackendRegistry — 모듈 로더 서비스)에 장치 생성 함수가 있다(16.12절).
     graphics::Backend graphicsBackend = graphics::Backend::D3D11;
+    // 시작 화면 넘기기(16.14절)다. 셋은 함께 있거나 함께 없다(일부만 있으면 RunShell이
+    // InvalidArguments). splash는 호스트가 소유하고 RunShell이 끝날 때까지 산다. 두 함수는 셸
+    // 스레드(호스트 스레드)에서 부른다: canHideSplash는 최소 표시 시간이 지났는지, hideSplash는
+    // 시작 화면을 닫는다(여러 번 불러도 된다).
     bool (*canHideSplash)(void* splash) noexcept = nullptr;
     void (*hideSplash)(void* splash) noexcept = nullptr;
     void* splash = nullptr;

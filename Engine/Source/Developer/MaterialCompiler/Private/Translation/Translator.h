@@ -20,6 +20,7 @@
 #include "AttributeEntry.h"
 #include "CustomOutputKind.h"
 #include "FlattenCollapsed.h"
+#include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
 #include "LoweringTable.h"
 #include "SurfaceRecord.h"
@@ -213,11 +214,25 @@ public:
     // 호출 노드)다.
     Guid ParameterIdentity(Guid node, Guid parameterId, bool shared) const noexcept;
 
+    // node 사본의 바깥 호출 사슬(안 → 바깥)에서 (parameterId, 그 호출부터의 상대 callPath — 공유는
+    // 빈 경로, type) override를 찾는다. 가장 바깥 일치가 이긴다(UE 함수 스택 순서). 레이어 합성
+    // 호출은 건너뛰고 MaterialSample 경계에서 멈춘다. 찾았으면 true다. 오류: 할당 실패.
+    Result<bool> FindFunctionOverride(Guid node, Guid parameterId, MaterialParameterType type,
+                                      bool shared, FunctionOverrideHit& out) const noexcept;
+
+    // node가 MaterialSample로 펼친 사본(이나 그 안 함수 사본)인가.
+    bool SampledCopy(Guid node) const noexcept {
+        const ExpandedOrigin* origin = origins_.Find(node);
+        return origin != nullptr && origin->sampled;
+    }
+
     // 파라미터 노드 node(펼친 id)의 출처를 IR 빌더에 기록한다(12.8절 MS3d1): 소유 에셋, 원본 호출
     // 경로(바깥 → 안), 가장 안쪽 레이어 합성 호출의 레이어. 공유 파라미터는 경로·레이어 없이
-    // Global이다(IR 정체가 호출·레이어를 섞지 않는다). 오류: 할당 실패.
+    // Global이다(IR 정체가 호출·레이어를 섞지 않는다). override는 기본값을 덮은 함수
+    // 인스턴스(FindFunctionOverride 결과 — entry가 null이면 없음)다. 오류: 할당 실패.
+
     Result<void> RecordParameterOrigin(Guid node, Guid identity, Guid parameterId, StringView name,
-                                       bool shared) noexcept;
+                                       bool shared, const FunctionOverrideHit& override) noexcept;
 
     // consumer 사본 노드의 속성이 가리키는 원본 그래프 노드 id를 같은 호출의 사본 id로 바꾼다
     // (NamedRerouteUsage declaration — 6.12절 MS2e2 노드 id 속성). 주 그래프 노드면 그대로다.

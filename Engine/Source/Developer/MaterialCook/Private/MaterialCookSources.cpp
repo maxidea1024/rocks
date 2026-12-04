@@ -1,6 +1,9 @@
+#include "MaterialCookLog.h"
+
 #include <Base/Compiler.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <CurveAssets/ColorCurveAsset.generated.h>
@@ -32,12 +35,17 @@ using material::MaterialAssetReferenceRole;
 
 // 소유한 그래프 snapshot이다(함수·머티리얼).
 struct MaterialCookSources::OwnedGraph {
-    explicit OwnedGraph(Allocator& allocator) noexcept : name(allocator), document(allocator) {
+    explicit OwnedGraph(Allocator& allocator) noexcept
+        : name(allocator), document(allocator), overrides(allocator), callPaths(allocator) {
     }
 
     bool material = false;
     String name;
     nodegraph::GraphDocument document;
+    // 함수 인스턴스 사슬의 override 표와 그 callPath 저장이다(12.9절 MS6c 1항 — 항목의 callPath는
+    // callPaths 원소를 빌린다, 원소 버퍼는 바깥 배열이 옮겨져도 그대로다).
+    Array<material::MaterialFunctionParameterOverride> overrides;
+    Array<Array<Guid>> callPaths;
     material::MaterialGraphSnapshot snapshot;
 };
 
@@ -317,12 +325,213 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
     return Result<void>::Success();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// override 항목 순서다(parameterId → callPath 사전 순, 앞이 같으면 짧은 쪽 → 종류).
+bool OverrideLess(const material::MaterialFunctionParameterOverride& left,
+                  const material::MaterialFunctionParameterOverride& right) noexcept {
+    if (!(left.parameterId == right.parameterId)) {
+        return GuidLess(left.parameterId, right.parameterId);
+    }
+
+    const usize common =
+        left.callPath.Size() < right.callPath.Size() ? left.callPath.Size() : right.callPath.Size();
+    for (usize index = 0; index < common; ++index) {
+        if (!(left.callPath[index] == right.callPath[index])) {
+            return GuidLess(left.callPath[index], right.callPath[index]);
+        }
+    }
+
+    if (left.callPath.Size() != right.callPath.Size()) {
+        return left.callPath.Size() < right.callPath.Size();
+    }
+
+    return static_cast<uint8>(left.type) < static_cast<uint8>(right.type);
+}
+
+// 객체가 든 패키지의 AssetId다(찾지 못하면 null).
+AssetId PackageOf(ObjectRegistry& registry, const ObjectAccessContext& access,
+                  ObjectHandle object) noexcept {
+    auto outermost = registry.GetOutermost(access, object);
+    if (!outermost) {
+        return AssetId{};
+    }
+
+    auto package = registry.Resolve<Package>(access, outermost.Value());
+    auto pointer = package ? package.Value().Get() : Result<Package*>::Failure(package.Error());
+    return pointer ? pointer.Value()->Id() : AssetId{};
+}
+
+} // namespace
+#endif
+
+Result<void>
+MaterialCookSources::CollectFunctionOverrides(const MaterialCookGatherContext& context,
+                                              Span<const ObjectHandle> instances, OwnedGraph& graph,
+                                              Array<MaterialCookReference>& pending) noexcept {
+#if !ROCKS_WITH_EDITOR_DATA
+    (void)context;
+    (void)instances;
+    (void)graph;
+    (void)pending;
+    return Result<void>::Success();
+#else
+    ObjectRegistry& registry = *context.registry;
+    // (key, type)가 아직 없으면 넣는다(부른 인스턴스 → 부모 순이라 처음 것이 가장 가깝다).
+    const auto add = [&](const material::ParameterKey& key, material::MaterialParameterType type,
+                         const double* values, usize count, Guid texture) noexcept {
+        const Span<const Guid> path = key.scope.callPath.View();
+        if (material::FindMaterialFunctionParameterOverride(graph.overrides.View(), key.parameterId,
+                                                            path, type) != nullptr) {
+            return Result<void>::Success();
+        }
+
+        Array<Guid> owned(*allocator_);
+        if (auto copied = owned.TryAppend(path); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = graph.callPaths.TryPushBack(Move(owned)); !pushed) {
+            return pushed;
+        }
+
+        material::MaterialFunctionParameterOverride entry;
+        entry.parameterId = key.parameterId;
+        entry.callPath = graph.callPaths[graph.callPaths.Size() - 1].View();
+        entry.type = type;
+        for (usize index = 0; index < count; ++index) {
+            entry.values[index] = values[index];
+        }
+
+        entry.texture = texture;
+        usize at = graph.overrides.Size();
+        while (at > 0 && OverrideLess(entry, graph.overrides[at - 1])) {
+            --at;
+        }
+
+        return graph.overrides.TryInsert(entry, at);
+    };
+
+    for (const ObjectHandle handle : instances) {
+        auto lease = registry.Resolve<MaterialFunctionInstance>(context.access, handle);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto value = lease.Value().Get();
+        if (!value) {
+            return Result<void>::Failure(value.Error());
+        }
+
+        const MaterialFunctionInstance& instance = *value.Value();
+        using material::MaterialParameterType;
+        // 한 인스턴스 안의 같은 키는 처음 것이 이긴다(add가 이미 있으면 넘긴다).
+        for (const auto& item : instance.scalarOverrides) {
+            const double values[] = {static_cast<double>(item.value)};
+            if (auto added = add(item.key, MaterialParameterType::Scalar, values, 1, Guid{});
+                !added) {
+                return added;
+            }
+        }
+
+        for (const auto& item : instance.vectorOverrides) {
+            const double values[] = {item.value.r, item.value.g, item.value.b, item.value.a};
+            if (auto added = add(item.key, MaterialParameterType::Vector, values, 4, Guid{});
+                !added) {
+                return added;
+            }
+        }
+
+        for (const auto& item : instance.doubleVectorOverrides) {
+            const double values[] = {item.x, item.y, item.z, item.w};
+            if (auto added = add(item.key, MaterialParameterType::DoubleVector, values, 4, Guid{});
+                !added) {
+                return added;
+            }
+        }
+
+        for (const auto& item : instance.staticSwitchOverrides) {
+            const double values[] = {item.value ? 1.0 : 0.0};
+            if (auto added = add(item.key, MaterialParameterType::StaticSwitch, values, 1, Guid{});
+                !added) {
+                return added;
+            }
+        }
+
+        for (const auto& item : instance.staticComponentMaskOverrides) {
+            const double values[] = {item.r ? 1.0 : 0.0, item.g ? 1.0 : 0.0, item.b ? 1.0 : 0.0,
+                                     item.a ? 1.0 : 0.0};
+            if (auto added =
+                    add(item.key, MaterialParameterType::StaticComponentMask, values, 4, Guid{});
+                !added) {
+                return added;
+            }
+        }
+
+        // 값이 없는 텍스처 override는 건너뛴다(UE IsValid — 부모 값으로 내려간다). 대상은 Texture
+        // 역할 참조로 연다(쿠킹 참조 동기화가 머티리얼 referencedTextures에 넣는다).
+        for (usize at = 0; at < instance.textureOverrides.Size(); ++at) {
+            const TextureParameterOverride& item = instance.textureOverrides[at];
+            if (item.value.Handle().IsNull()) {
+                continue;
+            }
+
+            const AssetId texture = PackageOf(registry, context.access, item.value.Handle());
+            if (texture == AssetId{}) {
+                Log::Warning(LogMaterialCook,
+                             "Material function instance {Asset}: the texture override of "
+                             "parameter {Parameter} has no package; it is not applied",
+                             instance.Id(), item.key.parameterId);
+                continue;
+            }
+
+            if (auto added =
+                    add(item.key, MaterialParameterType::Texture, nullptr, 0, texture.value);
+                !added) {
+                return added;
+            }
+
+            if (auto pushed = pending.TryPushBack(MaterialCookReference{
+                    material::MaterialAssetReferenceRole::Texture, texture, {}});
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        // 아직 적용하지 않는 종류다(조용히 버리지 않는다 — MS6a와 같은 대기 종류).
+        const struct {
+            usize count;
+            StringView kind;
+        } pendingKinds[] = {{instance.fontOverrides.Size(), "font"},
+                            {instance.textureCollectionOverrides.Size(), "texture collection"},
+                            {instance.virtualTextureOverrides.Size(), "runtime virtual texture"},
+                            {instance.sparseVolumeTextureOverrides.Size(), "sparse volume texture"},
+                            {instance.collectionOverrides.Size(), "parameter collection"},
+                            {instance.staticEnumOverrides.Size(), "static enum"}};
+        for (const auto& kind : pendingKinds) {
+            if (kind.count != 0) {
+                Log::Warning(
+                    LogMaterialCook,
+                    "Material function instance {Asset} overrides {Count} {Kind} "
+                    "parameters, which are not applied yet; the function defaults are used",
+                    instance.Id(), static_cast<uint64>(kind.count), kind.kind);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+#endif
+}
+
 Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& context, Guid asset,
                                            ObjectHandle object, bool material,
                                            Array<MaterialCookReference>& pending) noexcept {
     ObjectRegistry& registry = *context.registry;
-    // 함수 인스턴스는 기반 함수 그래프다(override 적용은 MS6 — 6.12절 MS2e2).
+    // 함수 인스턴스는 기반 함수 그래프와 사슬의 override 표다(12.9절 MS6c 1항).
     ObjectHandle source = object;
+    ObjectHandle instances[MaxReferenceChain];
+    uint32 instanceCount = 0;
     for (uint32 depth = 0; !material && depth < MaxReferenceChain; ++depth) {
         auto type = registry.AcquireType(context.access, source);
         if (!type) {
@@ -344,6 +553,7 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
             return Result<void>::Failure(pointer.Error());
         }
 
+        instances[instanceCount++] = source;
         source = pointer.Value()->parent.Handle();
 #else
         source = ObjectHandle{};
@@ -351,6 +561,16 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         if (source.IsNull()) {
             return Result<void>::Success();
         }
+    }
+
+    // 사슬이 상한까지 함수 인스턴스면(순환 포함) 기반 함수가 없다(번역이 Unavailable로 진단한다 —
+    // 모으기도 원인을 남긴다).
+    if (instanceCount == MaxReferenceChain) {
+        Log::Warning(LogMaterialCook,
+                     "Material function instance {Asset}: the parent chain exceeds {Limit} steps "
+                     "or loops; the function is not gathered",
+                     AssetId{asset}, static_cast<uint64>(MaxReferenceChain));
+        return Result<void>::Success();
     }
 
     auto owned = UniquePtr<OwnedGraph>::TryMake(*allocator_, *allocator_);
@@ -412,8 +632,14 @@ Result<void> MaterialCookSources::AddGraph(const MaterialCookGatherContext& cont
         }
     }
 
-    graph.snapshot =
-        material::MaterialGraphSnapshot{asset, graph.name.View(), &graph.document, usage};
+    if (auto collected = CollectFunctionOverrides(
+            context, Span<const ObjectHandle>(instances, instanceCount), graph, pending);
+        !collected) {
+        return collected;
+    }
+
+    graph.snapshot = material::MaterialGraphSnapshot{asset, graph.name.View(), &graph.document,
+                                                     usage, graph.overrides.View()};
     Array<MaterialGraphReference> found(*allocator_);
     if (auto collected = CollectMaterialGraphReferences(*registry.Names(), graph.document, found);
         !collected) {

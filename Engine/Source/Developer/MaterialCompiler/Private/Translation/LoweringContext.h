@@ -22,6 +22,7 @@
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 
+#include "FunctionOverrideHit.h"
 #include "AttributeEntry.h"
 #include "SurfaceRecord.h"
 
@@ -191,8 +192,28 @@ public:
     // InvalidProperty를 진단하고 false다. 오류: hook이 없는 노드 InvalidArgument(lowering의 잘못),
     // 할당 실패.
     Result<bool> ParameterMetadata(MaterialParameterMetadata& out) noexcept;
+    // 이 노드의 shared 속성이다(속성이 없거나 shared 필드가 없는 노드는 공유와 같다 — 정체와
+    // 출처가 일대일). 오류: 속성 읽기·할당 실패.
+    Result<bool> SharedParameter() noexcept;
+
+    // 이 파라미터 노드(원래 parameterId)의 함수 인스턴스 override다(12.9절 MS6c 2항 — 없으면 null,
+    // parameterId가 없는 노드도 null). 찾은 결과는 이어지는 RecordParameterOrigin이 출처에 남긴다.
+    // 오류: 속성 읽기·할당 실패.
+    Result<const MaterialFunctionParameterOverride*>
+    FunctionOverride(MaterialParameterType type) noexcept;
+
+    // 노드 속성의 원래 parameterId다(ReadGuid("parameterId")와 달리 함수 사본의 정체로 바꾸지
+    // 않는다 — static 값·함수 인스턴스 override의 키). 읽었으면 true다(읽지 못하면 InvalidProperty
+    // 진단).
+    Result<bool> ReadRawParameterId(Guid& out) noexcept;
+
+    // 이 노드가 MaterialSample로 펼친 표본 머티리얼(이나 그 안 함수)의 사본인가(머티리얼 인스턴스
+    // static 값은 표본 안에 걸지 않는다 — 12.9절 MS6c 10항).
+    bool SampledCopy() const noexcept;
+
     // 이 파라미터 노드의 출처를 기록한다(identity는 ReadGuid("parameterId")가 준 정체 — 공유
-    // 여부는 속성 shared). 오류: 할당 실패.
+    // 여부는 속성 shared, 마지막 FunctionOverride 결과가 같은 parameterId면 그 override). 오류:
+    // 할당 실패.
     Result<void> RecordParameterOrigin(Guid identity,
                                        const MaterialParameterMetadata& metadata) noexcept;
     // LinearColor 칸(r·g·b·a)이다.
@@ -321,6 +342,8 @@ private:
     bool propertiesOpened_ = false;
     nodegraph::PinList dynamicPins_;
     bool dynamicPinsComputed_ = false;
+    // 마지막 FunctionOverride 결과다(출처 기록용).
+    FunctionOverrideHit functionOverride_{};
     bool poisoned_ = false;
     // RejectTexture의 마지막 판정이다(도우미 안에서만 쓴다).
     bool textureRefused_ = false;

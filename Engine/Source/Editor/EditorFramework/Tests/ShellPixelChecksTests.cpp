@@ -1,0 +1,111 @@
+#include "../Private/Shell/ShellPixelChecks.h"
+
+#include <TestSupport/Test.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+
+using namespace rocks;
+using namespace rocks::editor;
+namespace shell_pixel_checks_tests_file {
+
+namespace {
+
+constexpr uint32 ImageWidth = 32;
+constexpr uint32 ImageHeight = 16;
+constexpr usize RgbaBytes = 4;
+constexpr Color Background{20, 20, 20, 255};
+constexpr Color Panel{36, 36, 36, 255};
+constexpr Color Ink{220, 220, 220, 255};
+
+// 한 색으로 채운 그림이다.
+struct TestImage {
+    explicit TestImage(Allocator& allocator) noexcept : rgba(allocator) {
+    }
+
+    bool Fill(Color color) noexcept {
+        if (!rgba.TryResize(static_cast<usize>(ImageWidth) * ImageHeight * RgbaBytes)) {
+            return false;
+        }
+
+        Paint({0, 0, ImageWidth, ImageHeight}, color);
+        return true;
+    }
+
+    void Paint(const PixelRect& rect, Color color) noexcept {
+        for (uint32 y = rect.top; y < rect.bottom; ++y) {
+            for (uint32 x = rect.left; x < rect.right; ++x) {
+                const usize offset = (static_cast<usize>(y) * ImageWidth + x) * RgbaBytes;
+                rgba[offset] = color.r;
+                rgba[offset + 1] = color.g;
+                rgba[offset + 2] = color.b;
+                rgba[offset + 3] = color.a;
+            }
+        }
+    }
+
+    ShellImageView View() const noexcept {
+        return {rgba.View(), ImageWidth, ImageHeight};
+    }
+
+    Array<uint8> rgba;
+};
+
+constexpr PixelRect Area{4, 2, 28, 14};
+
+} // namespace
+
+TEST(ShellPixelChecksFailOnBackgroundOnlyImage) {
+    SystemAllocator allocator;
+    TestImage image(allocator);
+    REQUIRE(image.Fill(Background));
+    CHECK(!IsPaintedOver(image.View(), Area, Background));
+    CHECK(!HasMarksOnOwnBackground(image.View(), Area));
+}
+
+TEST(ShellPixelChecksFailOnPlainPanelWithoutText) {
+    SystemAllocator allocator;
+    TestImage image(allocator);
+    REQUIRE(image.Fill(Background));
+    image.Paint(Area, Panel);
+    CHECK(IsPaintedOver(image.View(), Area, Background));
+    // 바탕만 칠하고 글자가 없으면 그린 것이 아니다.
+    CHECK(!HasMarksOnOwnBackground(image.View(), Area));
+}
+
+TEST(ShellPixelChecksPassWhenTextIsDrawn) {
+    SystemAllocator allocator;
+    TestImage image(allocator);
+    REQUIRE(image.Fill(Background));
+    image.Paint(Area, Panel);
+    image.Paint({10, 6, 12, 8}, Ink);
+    CHECK(IsPaintedOver(image.View(), Area, Background));
+    CHECK(HasMarksOnOwnBackground(image.View(), Area));
+}
+
+TEST(ShellPixelChecksToleranceAndEmptyRects) {
+    SystemAllocator allocator;
+    TestImage image(allocator);
+    REQUIRE(image.Fill(Background));
+    // 허용 차이 안의 흔들림은 같은 색이다.
+    const Color nearBackground{static_cast<uint8>(Background.r + ShellPixelTolerance), Background.g,
+                               Background.b, 255};
+    const Color farBackground{static_cast<uint8>(Background.r + ShellPixelTolerance + 1),
+                              Background.g, Background.b, 255};
+    CHECK(SameShellColor(Background, nearBackground));
+    CHECK(!SameShellColor(Background, farBackground));
+    image.Paint(Area, nearBackground);
+    CHECK(!IsPaintedOver(image.View(), Area, Background));
+    // 빈 rect·너무 작은 rect는 거짓이다.
+    CHECK(!IsPaintedOver(image.View(), {5, 5, 5, 9}, Background));
+    CHECK(!HasMarksOnOwnBackground(image.View(), {5, 5, 7, 9}));
+}
+
+TEST(ShellPixelChecksClampBoundsToImage) {
+    const PixelRect inside = ToPixelRect({{-3.0f, 2.5f}, {40.0f, 9.0f}}, ImageWidth, ImageHeight);
+    CHECK(inside.left == 0);
+    CHECK(inside.top == 2);
+    CHECK(inside.right == ImageWidth);
+    CHECK(inside.bottom == 9);
+}
+
+} // namespace shell_pixel_checks_tests_file

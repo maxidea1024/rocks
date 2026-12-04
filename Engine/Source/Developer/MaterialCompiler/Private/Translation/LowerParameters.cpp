@@ -183,6 +183,19 @@ Result<IrValueId> NumericParameter(LoweringContext& context, IrParameterKind kin
                       : Result<IrValueId>::Failure(idRead.Error());
     }
 
+    // 함수 인스턴스 override가 기본값을 덮는다(12.9절 MS6c 2항 — UE NumericParameter의
+    // GetParameterOverrideValueForCurrentFunction).
+    auto overridden = context.FunctionOverride(metadata.type);
+    if (!overridden) {
+        return Result<IrValueId>::Failure(overridden.Error());
+    }
+
+    if (overridden.Value() != nullptr) {
+        for (usize index = 0; index < MaxIrComponents; ++index) {
+            defaults[index] = overridden.Value()->values[index];
+        }
+    }
+
     auto conflict = ParameterConflicts(context, id, metadata, true, kind, defaults,
                                        IrTextureKind::None, Guid{});
     if (!conflict || conflict.Value()) {
@@ -410,8 +423,9 @@ Result<void> LowerChannelMaskParameter(LoweringContext& context) noexcept {
 // HLSLMaterialTranslator.cpp:8947–8965). 읽지 못하면 found가 거짓이다.
 Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept {
     found = false;
+    // static 값 키는 노드의 원래 parameterId다(6.10절 — 함수 사본의 정체가 아니다).
     Guid id;
-    auto idRead = context.ReadGuid("parameterId", id);
+    auto idRead = context.ReadRawParameterId(id);
     if (!idRead || !idRead.Value()) {
         return idRead ? Result<bool>::Success(false) : Result<bool>::Failure(idRead.Error());
     }
@@ -423,9 +437,21 @@ Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept {
     }
 
     found = true;
-    if (const MaterialStaticParameterValue* overridden =
-            context.FindStaticParameter(id, MaterialStaticParameterKind::Bool)) {
+    // 머티리얼 인스턴스 static 값이 먼저, 없으면 함수 인스턴스 override(12.9절 MS6c 2항).
+    const MaterialStaticParameterValue* overridden =
+        context.SampledCopy() ? nullptr
+                              : context.FindStaticParameter(id, MaterialStaticParameterKind::Bool);
+    if (overridden != nullptr) {
         value = overridden->value;
+    } else {
+        auto function = context.FunctionOverride(MaterialParameterType::StaticSwitch);
+        if (!function) {
+            return Result<bool>::Failure(function.Error());
+        }
+
+        if (function.Value() != nullptr) {
+            value = function.Value()->values[0] != 0.0;
+        }
     }
 
     return Result<bool>::Success(value);
@@ -513,7 +539,7 @@ Result<void> LowerStaticComponentMaskParameter(LoweringContext& context) noexcep
     }
 
     Guid id;
-    auto idRead = context.ReadGuid("parameterId", id);
+    auto idRead = context.ReadRawParameterId(id);
     if (!idRead || !idRead.Value()) {
         return idRead ? Result<void>::Success() : Result<void>::Failure(idRead.Error());
     }
@@ -528,10 +554,24 @@ Result<void> LowerStaticComponentMaskParameter(LoweringContext& context) noexcep
         }
     }
 
-    if (const MaterialStaticParameterValue* overridden =
-            context.FindStaticParameter(id, MaterialStaticParameterKind::ComponentMask)) {
+    const MaterialStaticParameterValue* overridden =
+        context.SampledCopy()
+            ? nullptr
+            : context.FindStaticParameter(id, MaterialStaticParameterKind::ComponentMask);
+    if (overridden != nullptr) {
         for (usize index = 0; index < MaxIrComponents; ++index) {
             mask[index] = overridden->mask[index];
+        }
+    } else {
+        auto function = context.FunctionOverride(MaterialParameterType::StaticComponentMask);
+        if (!function) {
+            return Result<void>::Failure(function.Error());
+        }
+
+        if (function.Value() != nullptr) {
+            for (usize index = 0; index < MaxIrComponents; ++index) {
+                mask[index] = function.Value()->values[index] != 0.0;
+            }
         }
     }
 

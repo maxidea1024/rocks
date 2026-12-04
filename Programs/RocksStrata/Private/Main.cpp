@@ -1,12 +1,18 @@
 #include "StrataLog.h"
 
 #include <Base/Compiler.h>
+#include <Core/Build/BuildInfo.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Optional.h>
+#include <Core/Text/StringBuilder.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <ModuleLoader/HostServices.h>
 #include <EditorShellApi/EditorShell.h>
+#include <HostConfig/HostSettings.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <PlatformWindow/Window.h>
+#include <SplashScreen/SplashScreen.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 
 namespace {
@@ -14,6 +20,14 @@ namespace {
 constexpr rocks::StringView SelfTestArgument = "--self-test";
 constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
+constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
+constexpr rocks::StringView SplashTitle = "Rocks Strata";
+constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
+// 버전 칸 글자의 byte 상한이다(접두와 "65535.65535.65535"가 들어간다).
+constexpr rocks::usize SplashVersionBytes = 64;
+// 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
+constexpr rocks::usize EngineDirectoryBytes = 4096;
 // 그래픽 backend 선택이다(`--graphics=D3D11` 등 — BackendName 철자,
 // Docs/Design/RocksStrata 16.12절).
 constexpr rocks::StringView GraphicsArgument = "--graphics=";
@@ -62,6 +76,73 @@ SelectGraphicsBackend(rocks::Span<const rocks::StringView> arguments) noexcept {
     return rocks::Result<rocks::graphics::Backend>::Success(DefaultGraphicsBackend);
 }
 
+bool CanHideSplash(void* splash) noexcept {
+    return static_cast<rocks::splash::SplashScreen*>(splash)->CanHide();
+}
+
+void HideSplash(void* splash) noexcept {
+    static_cast<rocks::splash::SplashScreen*>(splash)->Hide();
+}
+
+// Strata 시작 화면을 띄운다(Docs/Design/RocksStrata 16.14절, SplashScreen SP4). 띄우지 않기로
+// 했으면 빈 값(사유는 Debug 로그), 못 띄웠으면 Warning 뒤 빈 값이다(시작은 계속한다).
+rocks::Optional<rocks::splash::SplashScreen>
+ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) noexcept {
+    rocks::splash::SplashVisibilityInput input = rocks::splash::MakeSplashVisibilityInput();
+    input.interactiveHost = true;
+    input.opensMainWindow = !unattended;
+    input.unattended = unattended;
+    input.noSplashOption = noSplash;
+    // ui.splash.* 설정은 Strata에 설정 문맥이 붙을 때 읽는다(16.14절).
+    input.settingsEnabled = true;
+    input.desktop = rocks::platform::QueryDesktopSessionState();
+    const rocks::splash::SplashSkipReason reason = rocks::splash::DecideSplashVisibility(input);
+    if (reason != rocks::splash::SplashSkipReason::None) {
+        rocks::Log::Debug(rocks::editor::LogRocksStrata,
+                          "The splash screen is not shown ({Reason})",
+                          rocks::splash::SplashSkipReasonName(reason));
+        return rocks::NullOpt;
+    }
+
+    char engineDirectory[EngineDirectoryBytes];
+    auto found = rocks::FindEngineDirectory(rocks::Span<char>(engineDirectory));
+    if (!found) {
+        rocks::Log::Warning(
+            rocks::editor::LogRocksStrata,
+            "The splash screen is not shown: the engine folder was not found ({Error})",
+            rocks::ErrorCodeName(found.Error()));
+        return rocks::NullOpt;
+    }
+
+    char versionText[rocks::EngineVersion::TextBytes];
+    const rocks::usize versionLength = rocks::build::CurrentEngineVersion().ToChars(versionText);
+    char versionBytes[SplashVersionBytes];
+    rocks::FixedStringBuilder version{rocks::Span<char>(versionBytes)};
+    if (!version.TryAppendFormat("{}{}", SplashVersionPrefix,
+                                 rocks::StringView(versionText, versionLength))) {
+        rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                            "The splash version text does not fit; the version is not shown");
+        version.Clear();
+    }
+    const rocks::splash::SplashTextValue texts[] = {
+        {rocks::splash::SplashTextSlot::Title, SplashTitle},
+        {rocks::splash::SplashTextSlot::Version, version.View()},
+    };
+    rocks::splash::SplashShowDesc desc;
+    desc.kind = rocks::splash::SplashKind::Strata;
+    desc.engineDirectory = rocks::StringView(engineDirectory, found.Value());
+    desc.texts = texts;
+    auto shown = rocks::splash::SplashScreen::Show(allocator, desc);
+    if (!shown) {
+        rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                            "The splash screen could not be shown ({Error})",
+                            rocks::ErrorCodeName(shown.Error()));
+        return rocks::NullOpt;
+    }
+
+    return rocks::Optional<rocks::splash::SplashScreen>(rocks::Move(shown.Value()));
+}
+
 // 사람 없는 실행(self-test·snapshot)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1).
 void Configure(rocks::Span<const rocks::StringView> arguments,
                rocks::launch::ApplicationSettings& settings) noexcept {
@@ -80,6 +161,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
+    // 시작 화면은 부트 맨 앞에 띄우고 셸이 주 창 첫 프레임 뒤 닫는다(16.14절). 셸까지 가지 못하고
+    // 끝나면 소멸자가 닫는다.
+    rocks::Optional<rocks::splash::SplashScreen> splash =
+        ShowStrataSplash(context.DefaultAllocator(), args.selfTest || args.snapshot,
+                         HasArgument(arguments, NoSplashArgument));
+    if (splash) {
+        args.splash = &splash.Value();
+        args.canHideSplash = &CanHideSplash;
+        args.hideSplash = &HideSplash;
+    }
 
     auto backend = SelectGraphicsBackend(arguments);
     if (!backend) {

@@ -10,6 +10,9 @@
 #include <Material/Material.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialModule.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
@@ -25,6 +28,8 @@
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ParameterCollectionValueProperties.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectParameterProperties.h>
@@ -611,6 +616,223 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     ContentHash namedTwin;
     REQUIRE(keyNow(namedTwin));
     CHECK(namedTwin == namedBrick);
+}
+
+// 함수 인스턴스 override 표(12.9절 MS6c 1·5·6항): 부른 인스턴스 → 부모 순으로 (parameterId,
+// callPath, 종류)마다 가장 가까운 것(한 인스턴스 안은 처음 것)이고, 텍스처 override 대상은 Texture
+// 참조로 모인다. 키는 static 값·텍스처 사실, 빈 callPath 항목의 숫자 값·텍스처 AssetId가 바뀌면
+// 바뀌고, callPath가 있는 숫자 값은 그대로다.
+TEST(MaterialCook_GatherFunctionInstanceOverrides) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    REQUIRE(RegisterCurveAtlasTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    constexpr uint64 BaseIdValue = 0x9c0;
+    constexpr uint64 ParentIdValue = 0x9c1;
+    constexpr uint64 LeafIdValue = 0x9c2;
+    constexpr uint64 CallerIdValue = 0x9c3;
+    const Guid scalarId{0x77, 1};
+    const Guid switchId{0x77, 2};
+    const Guid textureId{0x77, 3};
+    const Guid nestedCall{0x77, 4};
+
+    RootRef<Package> packages[7];
+    const ObjectHandle base = MakeAsset<MaterialFunction>(env, BaseIdValue, packages[0], opener);
+    const ObjectHandle parent =
+        MakeAsset<MaterialFunctionInstance>(env, ParentIdValue, packages[1], opener);
+    const ObjectHandle leaf =
+        MakeAsset<MaterialFunctionInstance>(env, LeafIdValue, packages[2], opener);
+    const ObjectHandle material = MakeAsset<Material>(env, CallerIdValue, packages[3], opener);
+    const ObjectHandle brick = MakeAsset<Texture2D>(env, BrickIdValue, packages[4], opener);
+    const ObjectHandle twin = MakeAsset<Texture2D>(env, BrickTwinIdValue, packages[5], opener);
+    const ObjectHandle sky = MakeAsset<TextureCube>(env, SkyIdValue, packages[6], opener);
+    REQUIRE(!base.IsNull() && !parent.IsNull() && !leaf.IsNull() && !material.IsNull() &&
+            !brick.IsNull() && !twin.IsNull() && !sky.IsNull());
+
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+        source, base, [&](MaterialFunction& value) noexcept {
+            material::ScalarParameterProperties scalar;
+            scalar.parameterName = source.Names()->TryIntern("Gloss").Value();
+            scalar.parameterId = scalarId;
+            value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+            return AddNode(env, value.graph, Guid{0x43, 1}, "Material.ScalarParameter", scalar);
+        }));
+    const auto setTexture = [&](ObjectHandle owner, MaterialFunctionInstance& value,
+                                ObjectHandle texture) noexcept {
+        if (!source.ClearElements(access, owner, value.textureOverrides)) {
+            return false;
+        }
+
+        auto index = source.AddElement(access, owner, value.textureOverrides);
+        if (!index) {
+            return false;
+        }
+
+        value.textureOverrides[index.Value()].key.parameterId = textureId;
+        return source
+            .SetElementReference(access, owner, value.textureOverrides, index.Value(),
+                                 value.textureOverrides[index.Value()].value, texture)
+            .IsOk();
+    };
+    // 부모: Scalar 0.5(중첩 호출 callPath), StaticSwitch 참, 텍스처 벽돌, 글꼴(대기 종류 —
+    // Warning).
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, parent, [&](MaterialFunctionInstance& value) noexcept {
+            material::ScalarParameterOverride scalar(value.scalarOverrides.GetAllocator());
+            scalar.key.parameterId = scalarId;
+            scalar.value = 0.5f;
+            material::ScalarParameterOverride nested(value.scalarOverrides.GetAllocator());
+            nested.key.parameterId = scalarId;
+            nested.value = 0.25f;
+            material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
+            flag.key.parameterId = switchId;
+            flag.value = true;
+            material::FontParameterOverride font(value.fontOverrides.GetAllocator());
+            return source.SetReference(access, parent, value.parent, base).IsOk() &&
+                   value.scalarOverrides.TryPushBack(Move(scalar)).IsOk() &&
+                   nested.key.scope.callPath.TryPushBack(nestedCall).IsOk() &&
+                   value.scalarOverrides.TryPushBack(Move(nested)).IsOk() &&
+                   value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk() &&
+                   value.fontOverrides.TryPushBack(Move(font)).IsOk() &&
+                   setTexture(parent, value, brick);
+        }));
+    // 잎: Scalar 0.75 두 번(처음 것), StaticSwitch 거짓.
+    const auto setLeaf = [&](float scalarValue, bool flagValue) noexcept {
+        return asset_test::WithBorrow<MaterialFunctionInstance>(
+            source, leaf, [&](MaterialFunctionInstance& value) noexcept {
+                value.scalarOverrides.Clear();
+                value.staticSwitchOverrides.Clear();
+                material::ScalarParameterOverride first(value.scalarOverrides.GetAllocator());
+                first.key.parameterId = scalarId;
+                first.value = scalarValue;
+                material::ScalarParameterOverride later(value.scalarOverrides.GetAllocator());
+                later.key.parameterId = scalarId;
+                later.value = 9.0f;
+                material::StaticSwitchOverride flag(value.staticSwitchOverrides.GetAllocator());
+                flag.key.parameterId = switchId;
+                flag.value = flagValue;
+                return source.SetReference(access, leaf, value.parent, parent).IsOk() &&
+                       value.scalarOverrides.TryPushBack(Move(first)).IsOk() &&
+                       value.scalarOverrides.TryPushBack(Move(later)).IsOk() &&
+                       value.staticSwitchOverrides.TryPushBack(Move(flag)).IsOk();
+            });
+    };
+    REQUIRE(setLeaf(0.75f, false));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        material::FunctionCallProperties call(source.ObjectAllocator());
+        call.materialFunction.assetId = asset_test::FixedId(LeafIdValue);
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddNode(env, value.graph, Guid{0x44, 1}, "Material.FunctionCall", call);
+    }));
+
+    const MaterialCookGatherContext gather{&source, access, &opener};
+    MaterialCookSources sources(env.allocator);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return sources.Gather(gather, value.graph).IsOk();
+    }));
+    const material::MaterialGraphSnapshot* snapshot =
+        sources.FindFunction(asset_test::FixedId(LeafIdValue).value);
+    REQUIRE(snapshot != nullptr);
+    using material::MaterialParameterType;
+    const Span<const Guid> none;
+    const Guid nestedPath[] = {nestedCall};
+    const auto* scalar = material::FindMaterialFunctionParameterOverride(
+        snapshot->overrides, scalarId, none, MaterialParameterType::Scalar);
+    REQUIRE(scalar != nullptr);
+    CHECK(scalar->values[0] == 0.75);
+    const auto* nested = material::FindMaterialFunctionParameterOverride(
+        snapshot->overrides, scalarId, Span<const Guid>(nestedPath), MaterialParameterType::Scalar);
+    REQUIRE(nested != nullptr);
+    CHECK(nested->values[0] == 0.25);
+    const auto* flag = material::FindMaterialFunctionParameterOverride(
+        snapshot->overrides, switchId, none, MaterialParameterType::StaticSwitch);
+    REQUIRE(flag != nullptr);
+    CHECK(flag->values[0] == 0.0);
+    const auto* texture = material::FindMaterialFunctionParameterOverride(
+        snapshot->overrides, textureId, none, MaterialParameterType::Texture);
+    REQUIRE(texture != nullptr);
+    CHECK(texture->texture == asset_test::FixedId(BrickIdValue).value);
+    CHECK(snapshot->overrides.Size() == 4);
+    // 정렬: parameterId 순, 같으면 짧은 callPath 먼저.
+    for (usize index = 1; index < snapshot->overrides.Size(); ++index) {
+        CHECK(!GuidLess(snapshot->overrides[index].parameterId,
+                        snapshot->overrides[index - 1].parameterId));
+    }
+
+    CHECK(sources.FindTexture(asset_test::FixedId(BrickIdValue).value) != nullptr);
+    bool textureReference = false;
+    for (const MaterialCookReference& reference : sources.References()) {
+        textureReference =
+            textureReference || (reference.asset == asset_test::FixedId(BrickIdValue) &&
+                                 reference.role == material::MaterialAssetReferenceRole::Texture);
+    }
+
+    CHECK(textureReference);
+
+    MaterialCookCatalog catalog(env.allocator, *source.Names());
+    REQUIRE(catalog.Initialize());
+    const material::MaterialTraitsDesc traits{};
+    const auto keyNow = [&](ContentHash& out) noexcept {
+        return asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            MaterialCookSources current(env.allocator);
+            if (!current.Gather(gather, value.graph)) {
+                return false;
+            }
+
+            MaterialTranslationKeyDesc desc;
+            desc.catalog = &catalog;
+            desc.registry = &source;
+            desc.access = access;
+            desc.root = &value.graph;
+            desc.traits = &traits;
+            desc.sources = &current;
+            auto key = ComputeMaterialTranslationKey(desc);
+            if (!key) {
+                return false;
+            }
+
+            out = key.Value();
+            return true;
+        });
+    };
+
+    ContentHash baseKey;
+    REQUIRE(keyNow(baseKey));
+    // callPath가 있는 숫자 값은 키 밖이다(처리기가 다시 읽는다).
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, parent, [&](MaterialFunctionInstance& value) noexcept {
+            value.scalarOverrides[1].value = 0.375f;
+            return true;
+        }));
+    ContentHash nestedChanged;
+    REQUIRE(keyNow(nestedChanged));
+    CHECK(nestedChanged == baseKey);
+    // 빈 callPath 숫자 값은 키에 든다(공유 파라미터 충돌이 적중으로 숨지 않게).
+    REQUIRE(setLeaf(0.125f, false));
+    ContentHash scalarChanged;
+    REQUIRE(keyNow(scalarChanged));
+    CHECK(!(scalarChanged == baseKey));
+    // static 값은 키에 든다.
+    REQUIRE(setLeaf(0.125f, true));
+    ContentHash switchChanged;
+    REQUIRE(keyNow(switchChanged));
+    CHECK(!(switchChanged == baseKey));
+    // 빈 callPath 텍스처는 AssetId도 키에 든다: 사실이 같은 쌍둥이도 다르고, 큐브도 다르다.
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, parent,
+        [&](MaterialFunctionInstance& value) noexcept { return setTexture(parent, value, twin); }));
+    ContentHash twinTexture;
+    REQUIRE(keyNow(twinTexture));
+    CHECK(!(twinTexture == switchChanged));
+    REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
+        source, parent,
+        [&](MaterialFunctionInstance& value) noexcept { return setTexture(parent, value, sky); }));
+    ContentHash cubeTexture;
+    REQUIRE(keyNow(cubeTexture));
+    CHECK(!(cubeTexture == twinTexture));
 }
 #endif
 

@@ -100,6 +100,12 @@ public:
     // 놓고 false다(host는 그때 ContractViolation을 돌려준다).
     bool PutBuffer(uint32 at, VmBuffer* value) noexcept;
 
+    // InitializeStruct의 새 struct 버퍼다(Buf 멤버 기본값은 VmExecution::SetStructChild로 둔다 —
+    // ScriptRuntime 12절 EI2f5a). 그 밖의 호출은 null이다.
+    VmBuffer* StructBuffer() const noexcept {
+        return struct_;
+    }
+
     // 버퍼를 만들고 놓는 실행 문맥이다(NewString·NewContainer·Retain·Release).
     VmExecution& Execution() const noexcept {
         return *execution_;
@@ -122,6 +128,7 @@ private:
     Span<uint64> scalars_;
     Span<uint64> refs_;
     Span<VmBuffer*> buffers_;
+    VmBuffer* struct_ = nullptr;
     VmExecution* execution_ = nullptr;
     ErrorCode error_ = ErrorCode::None;
 };
@@ -181,7 +188,8 @@ public:
     // 살아 있는 handle이 묶은 타입(Type 묶음 번호)인지다(CAST — `as?`).
     virtual bool IsA(uint64 handle, uint64 type) noexcept;
     // 새 엔진 struct의 schema 기본값을 채운다(call.Scalars()·Refs()가 그 struct의 Scalar·Ref 구역,
-    // Buf 필드는 null로 남는다 — 엔진 struct의 Buf 필드 기본값은 연동 EI5).
+    // Buf 필드는 null로 시작하고 host가 call.StructBuffer()에 SetStructChild로 둔다 — ScriptRuntime
+    // 12절 EI2f5a).
     virtual VmFaultKind InitializeStruct(VmHostCall& call) noexcept;
     // Name·Tag 값(이름 번호 — 0은 없음)의 표기를 붙인다. 모르는 값은 false(ContractViolation).
     virtual bool AppendName(uint64 value, StringBuilderBase& out) noexcept;
