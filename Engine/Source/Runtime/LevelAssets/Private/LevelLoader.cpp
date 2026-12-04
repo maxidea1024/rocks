@@ -1,0 +1,625 @@
+#include <AssetRuntime/Package.generated.h>
+#include <Core/Diagnostics/Log.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <LevelAssets/LevelAdopt.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelBody.h>
+#include <LevelAssets/LevelLoader.h>
+#include <Platform/Atomics.h>
+#include <Platform/Sync.h>
+#include <Task/WorkerScheduler.h>
+
+// 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogLevelLoader{"LevelAssets"};
+
+// worker에서 끝나는 일 하나의 완료 표지다(결과를 쓰고 done을 Release로 세운 뒤 event를 알린다 —
+// Game은 done을 Acquire로 보고, 종료는 event를 기다린다).
+struct CompletionMark {
+    uint32 done = 0;
+    ErrorCode error = ErrorCode::None;
+    platform::ManualResetEvent event;
+
+    void Complete(ErrorCode result) noexcept {
+        error = result;
+        platform::AtomicStore<platform::MemoryOrder::Release>(&done, uint32{1});
+        event.Signal();
+    }
+
+    bool IsDone() const noexcept {
+        return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&done) != 0;
+    }
+};
+
+void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
+    static_cast<CompletionMark*>(context)->Complete(result.error);
+}
+
+} // namespace
+
+struct LevelLoader::Request {
+    explicit Request(Allocator& allocator) noexcept
+        : types(allocator), subobjects(allocator), buffer(allocator), decoded(allocator) {
+    }
+
+    enum class State : uint8 {
+        // 에셋 준비 callback을 기다린다.
+        WaitingAsset,
+        // 에셋 callback이 왔다(lease 또는 assetError).
+        AssetReady,
+        // sidecar 본문 읽기가 걸려 있다(readMark).
+        Reading,
+        // 검증이 걸려 있다(validateMark — inline 검증은 바로 표지를 세운다).
+        Validating,
+        // 결과를 냈거나 취소했다(걸린 일이 끝나면 지운다).
+        Finished
+    };
+
+    uint64 serial = 0;
+    State state = State::WaitingAsset;
+    bool cancelled = false;
+    AssetId asset{};
+    LevelLoadOptions options{};
+    LevelLoadCallback callback;
+    LoadTicket ticket;
+    AssetLease lease;
+    ErrorCode assetError = ErrorCode::None;
+    // LevelAsset에서 읽은 본문 정보와 지문 표 사본이다(Stage가 Validate까지 표를 빌린다).
+    BulkDataRef body{};
+    LevelBodyCodec codec = LevelBodyCodec::None;
+    uint64 rawBytes = 0;
+    Array<LevelBodyType> types;
+    Array<LevelBodySubobject> subobjects;
+    // 본문 byte다: sidecar면 buffer, 패키지 안이면 Package bulk span(lease가 쥔다).
+    StreamedBulk streamed;
+    BulkReadHandle read;
+    CompletionMark readMark;
+    Array<uint8> buffer;
+    Span<const uint8> stored{};
+    Array<uint8> decoded;
+    UniquePtr<LevelBodyStage> stage;
+    WorkerTaskHandle validation;
+    CompletionMark validateMark;
+};
+
+LevelLoadTicket::LevelLoadTicket(LevelLoadTicket&& other) noexcept
+    : link_(Move(other.link_)), serial_(other.serial_) {
+    other.serial_ = 0;
+}
+
+LevelLoadTicket& LevelLoadTicket::operator=(LevelLoadTicket&& other) noexcept {
+    if (this != &other) {
+        Release();
+        link_ = Move(other.link_);
+        serial_ = other.serial_;
+        other.serial_ = 0;
+    }
+
+    return *this;
+}
+
+LevelLoadTicket::~LevelLoadTicket() {
+    Release();
+}
+
+void LevelLoadTicket::Release() noexcept {
+    if (link_ && link_->owner != nullptr) {
+        link_->owner->Cancel(serial_);
+    }
+
+    link_.Reset();
+    serial_ = 0;
+}
+
+LevelLoader::LevelLoader(Allocator& allocator) noexcept
+    : allocator_(allocator), requests_(allocator) {
+}
+
+LevelLoader::~LevelLoader() {
+    if (link_) {
+        link_->owner = nullptr;
+    }
+}
+
+WorldSubsystemType LevelLoader::Type() noexcept {
+    WorldSubsystemType type;
+    type.key = SubsystemKeyOf<LevelLoader>();
+    type.name = "LevelLoader";
+    type.create = [](Allocator& allocator) noexcept -> Result<UniquePtr<WorldSubsystem>> {
+        auto created = UniquePtr<LevelLoader>::TryMake(allocator, allocator);
+        if (!created) {
+            return Result<UniquePtr<WorldSubsystem>>::Failure(created.Error());
+        }
+
+        return Result<UniquePtr<WorldSubsystem>>::Success(
+            UniquePtr<WorldSubsystem>(Move(created.Value())));
+    };
+    return type;
+}
+
+Result<void> LevelLoader::Initialize(World& world) noexcept {
+    auto link = SharedPtr<detail::LevelLoaderLink>::TryMake(allocator_);
+    if (!link) {
+        return Result<void>::Failure(link.Error());
+    }
+
+    link_ = Move(link.Value());
+    link_->owner = this;
+    world_ = &world;
+    if (auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
+        manager_ = &assets->Manager();
+    }
+
+    return Result<void>::Success();
+}
+
+void LevelLoader::Deinitialize(World& world) noexcept {
+    (void)world;
+    closed_ = true;
+    if (link_) {
+        link_->owner = nullptr;
+    }
+
+    // 걸린 비동기 일을 끝낸다(읽기는 취소 뒤 callback 완료, 검증은 worker 완료).
+    for (UniquePtr<Request>& owned : requests_) {
+        Request& request = *owned;
+        if (request.state == Request::State::Reading && !request.readMark.IsDone()) {
+            request.read.Cancel();
+            (void)request.readMark.event.Wait();
+        }
+
+        if (request.state == Request::State::Validating && !request.validateMark.IsDone()) {
+            (void)request.validation.Wait();
+            (void)request.validateMark.event.Wait();
+        }
+    }
+
+    // 결과를 내지 않은 요청은 ShuttingDown이다(callback 안의 새 요청은 closed_로 거절된다).
+    for (usize index = 0; index < requests_.Size(); ++index) {
+        Request& request = *requests_[index];
+        if (request.state != Request::State::Finished && !request.cancelled) {
+            Fail(request, ErrorCode::ShuttingDown);
+        }
+    }
+
+    requests_.Clear();
+    stats_.live = 0;
+}
+
+void LevelLoader::OnTick(World& world, const TickContext& context) noexcept {
+    (void)world;
+    (void)context;
+    Advance();
+}
+
+Result<void> LevelLoader::BindManager(AssetManager& manager) noexcept {
+    if (manager_ != nullptr && manager_ != &manager) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    manager_ = &manager;
+    return Result<void>::Success();
+}
+
+Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset>& level,
+                                                  const LevelLoadOptions& options,
+                                                  LevelLoadCallback&& callback) noexcept {
+    using Out = Result<LevelLoadTicket>;
+    if (level.asset.IsNull() || level.objectPath.ByteCount() != 0 || !callback) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (closed_ || !link_ || world_ == nullptr) {
+        return Out::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (manager_ == nullptr) {
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    auto made = UniquePtr<Request>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Out::Failure(made.Error());
+    }
+
+    Request& request = *made.Value();
+    request.serial = nextSerial_++;
+    request.asset = level.asset;
+    request.options = options;
+    AssetRequest asset;
+    asset.id = level.asset;
+    asset.expectedType = GeneratedType<LevelAsset>::Id();
+    asset.priority = options.priority;
+    auto ticket = manager_->RequestAsset(asset);
+    if (!ticket) {
+        return Out::Failure(ticket.Error());
+    }
+
+    request.ticket = Move(ticket.Value());
+    const uint64 serial = request.serial;
+    auto ready = AssetReadyCallback::TryCreate(
+        allocator_,
+        [link = link_, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            // loader가 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다.
+            if (link->owner != nullptr) {
+                link->owner->OnAssetReady(serial, Move(lease));
+            }
+        });
+    if (!ready) {
+        return Out::Failure(ready.Error());
+    }
+
+    if (auto registered = manager_->OnReady(request.ticket, TaskLane::Game, Move(ready.Value()));
+        !registered) {
+        return Out::Failure(registered.Error());
+    }
+
+    if (auto pushed = requests_.TryPushBack(Move(made.Value())); !pushed) {
+        // 등록한 callback은 티켓과 함께 회수된다(요청 객체가 사라져 늦은 통지는 serial로 버린다).
+        return Out::Failure(pushed.Error());
+    }
+
+    // callback은 요청이 목록에 들어간 뒤 옮긴다(실패하면 호출자에게 남는다 — 위 실패 경로).
+    requests_[requests_.Size() - 1]->callback = Move(callback);
+    ++stats_.requests;
+    ++stats_.live;
+    return Out::Success(LevelLoadTicket(link_, serial));
+}
+
+Result<void> LevelLoader::UnloadLevel(LoadedLevel&& level) noexcept {
+    if (!level.IsValid() || world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    LoadedLevel taken = Move(level);
+    auto destroyed = world_->DestroyLevel(taken.level_);
+    taken.lease_ = AssetLease();
+    return destroyed;
+}
+
+void LevelLoader::Advance() noexcept {
+    if (advancing_) {
+        return;
+    }
+
+    advancing_ = true;
+    // 단계 진행 중 callback이 새 요청을 더할 수 있다(색인으로 돈다 — 새 요청도 이번에 진행한다).
+    for (usize index = 0; index < requests_.Size(); ++index) {
+        (void)Step(*requests_[index]);
+    }
+
+    // 끝나고 걸린 일이 없는 요청을 지운다(순서를 지킨다).
+    usize kept = 0;
+    for (usize index = 0; index < requests_.Size(); ++index) {
+        Request& request = *requests_[index];
+        if (request.state == Request::State::Finished && Quiet(request)) {
+            continue;
+        }
+
+        if (kept != index) {
+            requests_[kept] = Move(requests_[index]);
+        }
+
+        ++kept;
+    }
+
+    if (kept != requests_.Size()) {
+        // 줄이기는 할당하지 않는다(뒤 원소 소멸).
+        (void)requests_.TryRemoveAt(kept, requests_.Size() - kept);
+    }
+
+    stats_.live = static_cast<uint32>(requests_.Size());
+    advancing_ = false;
+}
+
+LevelLoaderStats LevelLoader::Stats() const noexcept {
+    return stats_;
+}
+
+void LevelLoader::Cancel(uint64 serial) noexcept {
+    Request* request = Find(serial);
+    if (request == nullptr || request->cancelled || request->state == Request::State::Finished) {
+        return;
+    }
+
+    request->cancelled = true;
+    ++stats_.cancelled;
+    // 에셋 대기는 요청을 거둔다. 읽기는 취소를 요청한다(callback이 돌아와야 버퍼를 놓는다).
+    request->ticket = LoadTicket();
+    if (request->state == Request::State::Reading) {
+        request->read.Cancel();
+    }
+}
+
+void LevelLoader::OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept {
+    Request* request = Find(serial);
+    if (request == nullptr || request->state != Request::State::WaitingAsset) {
+        return;
+    }
+
+    request->ticket = LoadTicket();
+    if (lease) {
+        request->lease = Move(lease.Value());
+    } else {
+        request->assetError = lease.Error();
+    }
+
+    request->state = Request::State::AssetReady;
+}
+
+LevelLoader::Request* LevelLoader::Find(uint64 serial) noexcept {
+    for (UniquePtr<Request>& owned : requests_) {
+        if (owned->serial == serial) {
+            return owned.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+bool LevelLoader::Quiet(const Request& request) noexcept {
+    const bool reading = request.read.IsValid() && !request.readMark.IsDone();
+    const bool validating = request.validation.IsValid() && !request.validateMark.IsDone();
+    return !reading && !validating;
+}
+
+bool LevelLoader::Step(Request& request) noexcept {
+    for (;;) {
+        const Request::State before = request.state;
+        if (request.state == Request::State::Finished) {
+            return Quiet(request);
+        }
+
+        if (request.cancelled) {
+            if (!Quiet(request)) {
+                return false;
+            }
+
+            request.stage.Reset();
+            request.state = Request::State::Finished;
+            return true;
+        }
+
+        switch (request.state) {
+        case Request::State::WaitingAsset:
+            return false;
+        case Request::State::AssetReady:
+            if (request.assetError != ErrorCode::None) {
+                Fail(request, request.assetError);
+            } else {
+                StartRead(request);
+            }
+
+            break;
+        case Request::State::Reading:
+            if (!request.readMark.IsDone()) {
+                return false;
+            }
+
+            if (request.readMark.error != ErrorCode::None) {
+                Fail(request, request.readMark.error);
+            } else {
+                request.stored = request.buffer.View();
+                StartBody(request);
+            }
+
+            break;
+        case Request::State::Validating:
+            if (!request.validateMark.IsDone()) {
+                return false;
+            }
+
+            if (request.validateMark.error != ErrorCode::None) {
+                Fail(request, request.validateMark.error);
+            } else {
+                FinishAdopt(request);
+            }
+
+            break;
+        case Request::State::Finished:
+            break;
+        }
+
+        if (request.state == before) {
+            return false;
+        }
+    }
+}
+
+void LevelLoader::StartRead(Request& request) noexcept {
+    // LevelAsset 필드를 읽는다(에셋 Registry — 소유 스레드).
+    ErrorCode error = ErrorCode::None;
+    ObjectHandle package{};
+    auto opened = manager_->With(request.lease, [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = manager_->Registry();
+        auto asset = registry.Resolve<LevelAsset>(registry.OwnerAccess(), object);
+        if (!asset) {
+            error = asset.Error();
+            return;
+        }
+
+        auto value = asset.Value().Get();
+        if (!value) {
+            error = value.Error();
+            return;
+        }
+
+        const LevelAsset& level = *value.Value();
+        request.body = level.body;
+        request.codec = level.bodyCodec;
+        request.rawBytes = level.bodyRawBytes;
+        if (!request.types.TryAppend(level.bodyTypes.View()) ||
+            !request.subobjects.TryAppend(level.bodySubobjects.View())) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
+        auto outermost = registry.GetOutermost(registry.OwnerAccess(), object);
+        if (!outermost) {
+            error = outermost.Error();
+            return;
+        }
+
+        package = outermost.Value();
+    });
+    if (!opened) {
+        Fail(request, opened.Error());
+        return;
+    }
+
+    if (error != ErrorCode::None) {
+        Fail(request, error);
+        return;
+    }
+
+    // sidecar 본문: 한 번 읽는다(worker callback은 표지만 세운다).
+    auto streamed = manager_->OpenStreamedBulk(request.lease, request.body);
+    if (streamed) {
+        request.streamed = Move(streamed.Value());
+        if (auto sized = request.buffer.TryResize(static_cast<usize>(request.streamed.Bytes()));
+            !sized) {
+            Fail(request, sized.Error());
+            return;
+        }
+
+        auto read =
+            request.streamed.Read(0, Span<uint8>(request.buffer.Data(), request.buffer.Size()),
+                                  BulkReadPriority::Normal, &OnBodyRead, &request.readMark);
+        if (!read) {
+            Fail(request, read.Error());
+            return;
+        }
+
+        request.read = Move(read.Value());
+        request.state = Request::State::Reading;
+        return;
+    }
+
+    if (streamed.Error() != ErrorCode::Unsupported) {
+        Fail(request, streamed.Error());
+        return;
+    }
+
+    // 패키지 안 본문(sidecar 없는 프로필 — 3.4절): Package bulk span(lease가 상주를 쥔다).
+    error = ErrorCode::None;
+    opened = manager_->With(request.lease, [&](ObjectHandle) noexcept {
+        ObjectRegistry& registry = manager_->Registry();
+        auto owner = registry.Resolve<Package>(registry.OwnerAccess(), package);
+        if (!owner) {
+            error = owner.Error();
+            return;
+        }
+
+        auto value = owner.Value().Get();
+        if (!value) {
+            error = value.Error();
+            return;
+        }
+
+        auto bytes = value.Value()->BulkBytes(request.body);
+        if (!bytes) {
+            error = bytes.Error();
+            return;
+        }
+
+        request.stored = bytes.Value();
+    });
+    if (!opened || error != ErrorCode::None) {
+        Fail(request, opened ? error : opened.Error());
+        return;
+    }
+
+    StartBody(request);
+}
+
+void LevelLoader::StartBody(Request& request) noexcept {
+    auto bytes =
+        DecodeLevelBodyBytes(request.codec, request.rawBytes, request.stored, request.decoded);
+    if (!bytes) {
+        Log::Error(LogLevelLoader, "Level {Level} body could not be decoded ({Error})",
+                   request.asset.value, ErrorCodeName(bytes.Error()));
+        Fail(request, bytes.Error());
+        return;
+    }
+
+    LevelBodyLoadOptions options;
+    options.configuration = ClassDefaultsConfiguration::Cooked;
+    auto stage = BeginLevelBody(
+        allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), bytes.Value(),
+        LevelBodyTables{request.types.View(), request.subobjects.View()}, options);
+    if (!stage) {
+        Fail(request, stage.Error());
+        return;
+    }
+
+    request.stage = Move(stage.Value());
+    request.state = Request::State::Validating;
+    // 검증은 World의 worker scheduler에서 한다(없으면 여기서 — 호스트 구성).
+    if (WorkerScheduler* scheduler = world_->GcScheduler()) {
+        Request* target = &request;
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            allocator_, [target](WorkerTaskContext&) noexcept {
+                auto valid = ValidateLevelBody(*target->stage);
+                target->validateMark.Complete(valid ? ErrorCode::None : valid.Error());
+            });
+        if (!body) {
+            Fail(request, body.Error());
+            return;
+        }
+
+        auto submitted = scheduler->Submit(Move(body.Value()));
+        if (submitted) {
+            request.validation = Move(submitted.Value());
+            return;
+        }
+
+        Fail(request, submitted.Error());
+        return;
+    }
+
+    auto valid = ValidateLevelBody(*request.stage);
+    request.validateMark.Complete(valid ? ErrorCode::None : valid.Error());
+}
+
+void LevelLoader::FinishAdopt(Request& request) noexcept {
+    auto adopted =
+        AdoptLevelBody(allocator_, *world_, *request.stage, request.options.levelInstanceGuid);
+    request.stage.Reset();
+    request.buffer.Clear();
+    request.decoded.Clear();
+    request.stored = {};
+    if (!adopted) {
+        Fail(request, adopted.Error());
+        return;
+    }
+
+    LoadedLevel loaded;
+    loaded.level_ = adopted.Value().level;
+    loaded.asset_ = request.asset;
+    loaded.actors_ = adopted.Value().actors;
+    loaded.failedActors_ = adopted.Value().failedActors;
+    loaded.lease_ = Move(request.lease);
+    request.state = Request::State::Finished;
+    ++stats_.loaded;
+    LevelLoadCallback callback = Move(request.callback);
+    callback(Result<LoadedLevel>::Success(Move(loaded)));
+}
+
+void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
+    request.state = Request::State::Finished;
+    request.stage.Reset();
+    request.lease = AssetLease();
+    request.ticket = LoadTicket();
+    ++stats_.failed;
+    if (request.cancelled || !request.callback) {
+        return;
+    }
+
+    LevelLoadCallback callback = Move(request.callback);
+    callback(Result<LoadedLevel>::Failure(error));
+}
+
+} // namespace rocks

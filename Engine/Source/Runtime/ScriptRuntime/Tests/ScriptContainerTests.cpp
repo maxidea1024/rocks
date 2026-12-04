@@ -40,7 +40,13 @@ constexpr StringView SchemaText =
   { "name": "Friends", "id": @{ContainerTarget.friends}, "type": "Array<StructTarget>", "access": "readWrite" },
   { "name": "Scores", "id": @{ContainerTarget.scores}, "type": "Map<string, int32>", "access": "readWrite" },
   { "name": "Tags", "id": @{ContainerTarget.tags}, "type": "Set<int32>", "access": "readWrite" },
-  { "name": "Limited", "id": @{ContainerTarget.limited}, "type": "Array<int32>", "access": "readWrite" } ] }
+  { "name": "Limited", "id": @{ContainerTarget.limited}, "type": "Array<int32>", "access": "readWrite" },
+  { "name": "Owned", "id": @{ContainerTarget.owned}, "type": "Array<StructTarget>", "access": "readWrite" },
+  { "name": "Named", "id": @{ContainerTarget.named}, "type": "Map<string, StructTarget>", "access": "readWrite" },
+  { "name": "Links", "id": @{ContainerTarget.links}, "type": "Array<Link>", "access": "readWrite" } ] },
+{ "name": "Link", "id": @{ScriptLink}, "kind": "struct", "fields": [
+  { "name": "Target", "id": @{ScriptLink.target}, "type": "StructTarget?", "access": "readWrite" },
+  { "name": "Count", "id": @{ScriptLink.count}, "type": "int32", "access": "readWrite" } ] }
 ] })";
 
 constexpr StringView Program = R"(class Bag : ContainerTarget {
@@ -107,6 +113,20 @@ constexpr StringView Program = R"(class Bag : ContainerTarget {
         Numbers = [];
         var empty: Map<string, int32> = [];
         Scores = empty;
+    }
+
+    fn FillOwned(a: StructTarget?, b: StructTarget?) {
+        if (let x = a) {
+            if (let y = b) {
+                Owned = [x, y];
+                Named = ["first": x];
+                Links = [Link(Target: y, Count: 2)];
+            }
+        }
+    }
+
+    fn OwnedAlive(): bool {
+        return Owned[1] != null;
     }
 
     fn TooMany() {
@@ -253,6 +273,31 @@ TEST(ScriptContainer_MapsContainerFields) {
                 CHECK(fields->numbers.Size() == 0);
                 CHECK(fields->scores.Count() == 0);
             }
+
+            // Registry 컨테이너(12절 EI2f6b): 강한 참조 Array·Map, 참조 struct Array — 통지 한 번.
+            auto second =
+                registry.NewObject<StructTarget>(access, TypeIdOf<StructTarget>(), {}, {});
+            REQUIRE(second);
+            int32 ownedChanges = 0;
+            auto ownedSubscribed =
+                registry.TrySubscribe(access, handle, NotifyTarget{FieldIdOf(types, "owned")},
+                                      FieldChangeDelegate::CreateLambda(
+                                          [&](ObjectHandle, Guid) noexcept { ++ownedChanges; }));
+            REQUIRE(ownedSubscribed);
+            const uint64 pair[] = {runtime.Host().ToVm(friendObject.Value().Handle()).Value(),
+                                   runtime.Host().ToVm(second.Value().Handle()).Value()};
+            REQUIRE(method("Bag.FillOwned", {}, pair));
+            CHECK(ownedChanges == 1);
+            {
+                const ContainerTarget* fields = Read(registry, handle);
+                REQUIRE(fields);
+                CHECK(fields->owned.Size() == 2);
+                CHECK(fields->named.Count() == 1);
+                CHECK(fields->links.Size() == 1);
+            }
+
+            REQUIRE(method("Bag.OwnedAlive", {}, {}));
+            CHECK(returned() == 1);
 
             // 원소 수 상한(MaxElements 3)을 넘는 쓰기는 B33 경고·값 유지다.
             REQUIRE(method("Bag.TooMany", {}, {}));

@@ -156,8 +156,8 @@ const char* ElementLetter(const ValueType& type) noexcept {
     case ValueKind::SoftObjectReference:
         return "zs2";
     case ValueKind::WeakObjectReference:
-        return "x";
     case ValueKind::ObjectReference:
+        return "x"; // 객체 원소는 Ref 1(Registry 컨테이너 — 12절 EI2f6b)
     case ValueKind::Optional:
     case ValueKind::Array:
     case ValueKind::Map:
@@ -571,8 +571,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                     return refuse(layout.Error(), "the engine struct has no script layout");
                 }
 
-                // Map 값 struct(경로 키 아래 그림)·참조 struct 원소(상자 분리 불가)는 뒤로.
-                if (map || LayoutHasStrongReference(layout.Value())) {
+                // Map 값 struct(경로 키 아래 그림)는 f6c로. 참조 struct 원소(StructRefArray)는
+                // Registry 컨테이너 쓰기다(EI2f6b).
+                if (map) {
                     return refuse(ErrorCode::Unsupported,
                                   "this container of structs is not supported yet");
                 }

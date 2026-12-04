@@ -226,6 +226,26 @@ TEST(UiRender_InitialUploadsShareOneSubmit) {
     REQUIRE(bench.lane.Shutdown());
 }
 
+// 묶음 제출 전에 놓은 추적 텍스처는 Retire보다 먼저 업로드가 제출된다(리뷰 — 장치 Retire의 마지막
+// 사용은 그때까지 제출한 fence다).
+TEST(UiRender_ReleaseSubmitsTrackedUploadsFirst) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        constexpr uint8 pixel[] = {1, 2, 3, 255};
+        const graphics::GpuFencePoint before = bench.device.LastSubmittedFence();
+        auto image =
+            renderer.CreateTexture({.width = 1, .height = 1, .trackInitialUpload = true}, pixel);
+        REQUIRE(image);
+        renderer.ReleaseTexture(image.Value());
+        REQUIRE(bench.Settle());
+        CHECK(bench.device.LastSubmittedFence().value == before.value + 1);
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
 TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {
     LaneBench bench;
     REQUIRE(bench.Start());

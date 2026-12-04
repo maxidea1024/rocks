@@ -191,8 +191,9 @@ public:
     }
 
     // 엔진 기본 머티리얼을 정한다(23.6절). 사용자 하나를 잡아 지워지지 않게 하고, 바꾸면 옛 것의
-    // 사용자를 놓는다. 정하거나 바꾸면 id를 바뀐 목록에 넣는다(Skip section이 있는 행을 다시
-    // 만든다). 오류: StaleHandle(살아 있지 않은 id — 그대로), 할당 실패(그대로).
+    // 사용자를 놓는다. 교체만 있고 해제는 없다(렌더러 전역 — 표와 함께 사라진다, 월드를 내려도
+    // 남는다). 정하거나 바꾸면 id를 바뀐 목록에 넣는다(Skip section이 있는 행을 다시 만든다). 오류:
+    // StaleHandle(살아 있지 않은 id — 그대로), 할당 실패(그대로).
     Result<void> SetEngineDefault(RenderMaterialId id) noexcept;
 
     RenderMaterialId EngineDefault() const noexcept {
@@ -209,8 +210,15 @@ public:
         return changed_.View();
     }
 
+    // 마지막 ClearChanged 뒤 판정 문맥을 바꿨는가다(장면이 모든 행을 다시 만든다 — 문맥 유무가
+    // 머티리얼 없는 section의 Wait·MissingDefault를 가른다).
+    bool ContextChanged() const noexcept {
+        return contextChanged_;
+    }
+
     void ClearChanged() noexcept {
         changed_.Clear();
+        contextChanged_ = false;
     }
 
 private:
@@ -236,6 +244,7 @@ private:
     material::MaterialConstantWorkspace workspace_;
     uint32 liveCount_ = 0;
     RenderMaterialId engineDefault_;
+    bool contextChanged_ = false;
 };
 
 } // namespace rocks::render
