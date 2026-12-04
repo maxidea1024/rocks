@@ -20,6 +20,7 @@ constexpr LogCategory LogRendererShaders{"RendererShaders"};
 constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
+constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
 constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
@@ -200,6 +201,22 @@ constexpr shader::ShaderTypeDesc LightGridScanAddComputeDesc = MakeLightGridComp
 constexpr shader::ShaderTypeDesc LightGridWriteComputeDesc = MakeLightGridCompute(
     LightGridWriteComputeType, LightGridWriteSource, "LightGridWriteCompute", false);
 
+// Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
+constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DeferredLightingParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        DeferredLightingPixelType, DeferredLightingSource, "DeferredLightingPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = DeferredLightingLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -213,7 +230,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridCountComputeDesc,
                                                    &LightGridScanGroupComputeDesc,
                                                    &LightGridScanAddComputeDesc,
-                                                   &LightGridWriteComputeDesc};
+                                                   &LightGridWriteComputeDesc,
+                                                   &DeferredLightingPixelDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};

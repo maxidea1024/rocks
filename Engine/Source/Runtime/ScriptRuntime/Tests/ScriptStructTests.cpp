@@ -12,10 +12,10 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f5b(Docs/Design/ScriptRuntime.ko.md 12절 — 엔진 struct 배치·NEWS 기본값)의
-// 시험이다: 엔진 struct(ScriptPoint·ScriptInner — StructFixture.h)를 스크립트가 만들면 host가
-// schema 기본값(수·수학 미러·문자열·중첩 struct)을 채우고, 멤버 읽기·쓰기가 host 배치 위치로 VM
-// 안에서 돌며, 대응 없는 멤버·서술자 불일치는 묶기에서 거부한다.
+// ScriptRuntime EI2f5b(Docs/Design/ScriptRuntime/README.ko.md 12절 — 엔진 struct 배치·NEWS
+// 기본값)의 시험이다: 엔진 struct(ScriptPoint·ScriptInner — StructFixture.h)를 스크립트가 만들면
+// host가 schema 기본값(수·수학 미러·문자열·중첩 struct)을 채우고, 멤버 읽기·쓰기가 host 배치 위치로
+// VM 안에서 돌며, 대응 없는 멤버·서술자 불일치는 묶기에서 거부한다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::ScriptPoint;

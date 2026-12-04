@@ -45,33 +45,6 @@ void NoInit(void*, const SoundNodeSettings&, const SoundNodeEnvironment&) noexce
 
 // --- 상수 ---
 
-Result<void> DescribeConstantFloat(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
-    layout.AddOutput("Value", SoundPinType::Float);
-    return Result<void>::Success();
-}
-
-void ExecuteConstantFloat(void*, const SoundNodeContext& context) noexcept {
-    context.FloatOut(0) = context.settings->floats[0];
-}
-
-Result<void> DescribeConstantInt(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
-    layout.AddOutput("Value", SoundPinType::Int);
-    return Result<void>::Success();
-}
-
-void ExecuteConstantInt(void*, const SoundNodeContext& context) noexcept {
-    context.IntOut(0) = context.settings->ints[0];
-}
-
-Result<void> DescribeConstantBool(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
-    layout.AddOutput("Value", SoundPinType::Bool);
-    return Result<void>::Success();
-}
-
-void ExecuteConstantBool(void*, const SoundNodeContext& context) noexcept {
-    context.BoolOut(0) = context.settings->ints[0] != 0;
-}
-
 // --- Audio 산술 ---
 
 Result<void> DescribeAudioBinary(const SoundNodeSettings&, SoundNodeLayout& layout) noexcept {
@@ -401,12 +374,6 @@ void ExecuteConvert(void*, const SoundNodeContext& context) noexcept {
 
 } // namespace
 
-const SoundNodeType ConstantFloatNode{
-    "Sound.Constant.Float", 1, &DescribeConstantFloat, &NoState, &NoInit, &ExecuteConstantFloat};
-const SoundNodeType ConstantIntNode{
-    "Sound.Constant.Int", 1, &DescribeConstantInt, &NoState, &NoInit, &ExecuteConstantInt};
-const SoundNodeType ConstantBoolNode{
-    "Sound.Constant.Bool", 1, &DescribeConstantBool, &NoState, &NoInit, &ExecuteConstantBool};
 const SoundNodeType AddAudioNode{"Sound.Add.Audio", 1,       &DescribeAudioBinary,
                                  &NoState,          &NoInit, &ExecuteAddAudio};
 const SoundNodeType MultiplyAudioNode{

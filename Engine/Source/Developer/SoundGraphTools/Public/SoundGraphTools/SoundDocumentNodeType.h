@@ -32,6 +32,9 @@ inline constexpr StringView SoundVariableDelayedRuntimeId = "Sound.VariableDelay
 // 변수 노드의 값 핀 이름이다(Get·Get Delayed 출력, Set 입력).
 inline constexpr StringView SoundVariableValuePinName = "Value";
 
+// 상수 노드의 출력 핀 이름이다.
+inline constexpr StringView SoundConstantValuePinName = "Value";
+
 // 그래프 인터페이스 노드의 핀 이름이다.
 inline constexpr StringView SoundOnPlayPinName = "On Play";
 inline constexpr StringView SoundStartTimePinName = "Start Time";
@@ -45,7 +48,7 @@ inline constexpr StringView SoundOutputChannelPinNames[audio::MaxOutputChannels]
 enum class SoundDocumentRole : uint8 {
     // 런타임 노드 하나(runtimeId·settings).
     Runtime,
-    // 상수 노드(속성 SoundConstantProperties → 설정, runtimeId).
+    // 상수 노드(속성 SoundConstantProperties, valueType — 런타임 노드 없이 받는 핀 기본값).
     Constant,
     // 그래프 입력 OnPlay(Trigger).
     OnPlay,
@@ -74,9 +77,9 @@ enum class SoundDocumentProperties : uint8 {
 struct SoundDocumentNodeType {
     StringView type;
     SoundDocumentRole role = SoundDocumentRole::Runtime;
-    // Runtime·Constant의 런타임 노드 id다.
+    // Runtime의 런타임 노드 id다.
     StringView runtimeId;
-    // Runtime의 고정 설정이다(Constant는 속성이 채운다).
+    // Runtime의 고정 설정이다.
     SoundNodeSettings settings;
     // Constant·Input·변수의 값 타입이다.
     SoundPinType valueType = SoundPinType::Float;

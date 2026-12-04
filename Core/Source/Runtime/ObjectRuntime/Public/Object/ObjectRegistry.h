@@ -834,8 +834,8 @@ public:
     }
 
     // 이 Registry가 낸 handle의 registry 칸 값이다(0이 아니다 — 다른 Registry와 겹치지 않는다).
-    // 다른 표현(Sparks VM의 u64 Ref — Docs/Design/ScriptRuntime.ko.md SR-D2)에서 handle을 되살릴 때
-    // 쓴다. 잠금·스레드 검사 없이 부를 수 있다.
+    // 다른 표현(Sparks VM의 u64 Ref — Docs/Design/ScriptRuntime/README.ko.md SR-D2)에서 handle을
+    // 되살릴 때 쓴다. 잠금·스레드 검사 없이 부를 수 있다.
     uint64 HandleDomain() const noexcept {
         return domain_;
     }

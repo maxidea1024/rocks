@@ -1926,9 +1926,7 @@ internal static partial class CppEmitter
                 continue;
             }
 
-            string block = $"static const FieldEditorMeta rocksFieldEditor{fieldIndex}{{EditExposure::None, EditScope::Any, 0u, " +
-                $"{View(field.Spec.Category)}, {{}}, {{}}, {{}}, {{}}, {{}}, {{}}, 0.0, DisplayUnit::None, {{}}, {{}}, Guid{{}}, false, {{}}, {{}}, " +
-                $"Guid{{}}, Guid{{}}, {{}}, {View(field.Spec.AssetBundles)}}};";
+            string block = $"static const FieldEditorMeta rocksFieldEditor{fieldIndex}{FieldEditorInitializer(schema, type, field)};";
             Line(Guard(field, $"#if {EditorDataCondition}\n{block}\n#endif"));
         }
 
@@ -1969,8 +1967,61 @@ internal static partial class CppEmitter
         }
     }
 
-    // 필드에 편집 메타데이터 블록을 만드는지다(CU1a: 범주·bundle 목록이 있을 때 — Docs/Design/EditorMetadata 4.3절).
-    private static bool HasFieldEditorMeta(FieldModel field) => field.Spec.Category.Length != 0 || field.Spec.AssetBundles.Length != 0;
+    // 필드에 편집 메타데이터 블록을 만드는지다(범주·bundle 목록·편집 지정자가 하나라도 있을 때 — Docs/Design/EditorMetadata 1.1절).
+    private static bool HasFieldEditorMeta(FieldModel field) =>
+        field.Spec.Category.Length != 0 || field.Spec.AssetBundles.Length != 0 || !field.Spec.Editor.IsEmpty;
+
+    // FieldEditorMeta의 위치 초기화다(칸 순서는 Meta/EditorMetadata.h 선언 순서 — 바꾸면 여기와 같이 바꾼다).
+    private static string FieldEditorInitializer(SchemaModel schema, ClassModel type, FieldModel field)
+    {
+        FieldEditorSpec editor = field.Spec.Editor;
+        string exposure = editor.Exposure.Length == 0 ? "None" : editor.Exposure;
+        string scope = editor.Scope.Length == 0 ? "Any" : editor.Scope;
+        uint flags = 0;
+        for (int bit = 0; bit < EditorSpecifiers.FlagBits.Length; ++bit)
+        {
+            flags |= editor.HasFlag(EditorSpecifiers.FlagBits[bit]) ? 1u << bit : 0u;
+        }
+
+        string numberKind = SchemaValidator.EditNumberKind(field, schema.Find);
+        bool float32 = field.TargetKind == "Float32";
+        string Number(string token)
+        {
+            if (token.Length == 0)
+            {
+                return "{}";
+            }
+
+            return numberKind switch
+            {
+                "Int" => token == "-9223372036854775808"
+                    ? "EditNumber{EditNumber::Kind::Int, NumericLimits<int64>::Min(), 0ull, 0.0}"
+                    : $"EditNumber{{EditNumber::Kind::Int, {token}ll, 0ull, 0.0}}",
+                "UInt" => $"EditNumber{{EditNumber::Kind::UInt, 0ll, {token}ull, 0.0}}",
+                // Float32 필드의 한정자는 float로 반올림한 값이다(EditorMetadata 2.3절).
+                _ => float32
+                    ? $"EditNumber{{EditNumber::Kind::Float, 0ll, 0ull, static_cast<double>(static_cast<float>({RealLiteral(token)}))}}"
+                    : $"EditNumber{{EditNumber::Kind::Float, 0ll, 0ull, {RealLiteral(token)}}}",
+            };
+        }
+
+        string exponent = editor.SliderExponent.Length == 0 ? "0.0" : RealLiteral(editor.SliderExponent);
+        string units = editor.Units.Length == 0 ? "None" : editor.Units;
+        string after = "Guid{}";
+        if (editor.DisplayAfter.Length != 0)
+        {
+            FieldModel target = type.Fields.First(candidate => (candidate.Spec.ToolName.Length != 0 ? candidate.Spec.ToolName : candidate.Name) == editor.DisplayAfter);
+            after = GuidValue(target.Id);
+        }
+
+        return $"{{EditExposure::{exposure}, EditScope::{scope}, {flags}u, {View(field.Spec.Category)}, {View(editor.Help)}, " +
+            $"{Number(editor.Min)}, {Number(editor.Max)}, {Number(editor.SliderMin)}, {Number(editor.SliderMax)}, {Number(editor.Step)}, {exponent}, " +
+            $"DisplayUnit::{units}, {{}}, {{}}, Guid{{}}, false, {{}}, {{}}, Guid{{}}, {after}, {View(editor.ElementTitle)}, {View(field.Spec.AssetBundles)}}}";
+    }
+
+    // 숫자 토큰을 C++ double 리터럴로 쓴다(정수 토큰이면 ".0"을 붙인다).
+    private static string RealLiteral(string token) =>
+        token.Contains('.') || token.Contains('e') || token.Contains('E') ? token : token + ".0";
 
     // FieldSchema::editor 칸의 식이다(편집 데이터가 꺼진 조합은 ROCKS_EDITOR_META가 nullptr로 바꾼다).
     private static string FieldEditorPointer(FieldModel field, int fieldIndex) =>

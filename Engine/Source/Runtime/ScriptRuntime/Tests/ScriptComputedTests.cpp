@@ -12,7 +12,7 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f7(Docs/Design/ScriptRuntime.ko.md 12절 — 계산 속성)의 시험이다: 엔진
+// ScriptRuntime EI2f7(Docs/Design/ScriptRuntime/README.ko.md 12절 — 계산 속성)의 시험이다: 엔진
 // getter·setter 함수(ComputedTarget — ScriptComputedFixture.h)를 Sparks 속성으로 읽고 쓴다 — 수·
 // 수학 미러·struct·Optional, 경로 대입(GETF → 수정 → SETF), 같은 값의 setter 호출, setter 거부
 // 경고·값 유지, 파괴 지연(GETF는 부르고 SETF는 건너뜀), 묶기 거부(getter·setter 모양, 형식·서술자

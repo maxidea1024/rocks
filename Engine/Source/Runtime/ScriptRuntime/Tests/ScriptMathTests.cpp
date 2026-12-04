@@ -14,10 +14,11 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f4(Docs/Design/ScriptRuntime.ko.md 12절 — 수학 미러)의 시험이다: 엔진 수학 미러
-// 14종 필드(MathTarget — MathFixture.h)를 Sparks 수학 값으로 쓰고 읽어 VM slot과 엔진 성분 순서를
-// 직접 대조하고, float 반올림·경계, 유한성 거부, 같은 값 쓰기와 통지 수, setter·getter·ReadOnly
-// 필드, 수학 매개변수·반환·Result<Transform>, 파괴 지연 0 값, 묶기 거부를 본다.
+// ScriptRuntime EI2f4(Docs/Design/ScriptRuntime/README.ko.md 12절 — 수학 미러)의 시험이다: 엔진
+// 수학 미러 14종 필드(MathTarget — MathFixture.h)를 Sparks 수학 값으로 쓰고 읽어 VM slot과 엔진
+// 성분 순서를 직접 대조하고, float 반올림·경계, 유한성 거부, 같은 값 쓰기와 통지 수,
+// setter·getter·ReadOnly 필드, 수학 매개변수·반환·Result<Transform>, 파괴 지연 0 값, 묶기 거부를
+// 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::MathTarget;

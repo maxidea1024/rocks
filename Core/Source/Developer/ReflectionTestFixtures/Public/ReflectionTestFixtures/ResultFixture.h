@@ -9,9 +9,9 @@
 
 namespace rocks::reflection_fixture {
 
-// Result를 돌려주는 리플렉션 함수 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f1 — Sparks
-// host의 `R<T>` 묶기·호출). code 인자가 0이 아니면 그 ErrorCode로 실패한다(함수 자신의 실패 —
-// FunctionCall::FunctionError). 부를 때마다 hits가 1 오른다.
+// Result를 돌려주는 리플렉션 함수 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f1 —
+// Sparks host의 `R<T>` 묶기·호출). code 인자가 0이 아니면 그 ErrorCode로 실패한다(함수 자신의 실패
+// — FunctionCall::FunctionError). 부를 때마다 hits가 1 오른다.
 ROCKS_CLASS()
 class ResultTarget : public Object {
     ROCKS_GENERATED_BODY()

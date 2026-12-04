@@ -14,8 +14,8 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2c2 값 대응(Docs/Design/ScriptRuntime.ko.md SR-D6·8절)의 경계 시험이다: 정수
-// 폭별 최솟값·최댓값(부호·0 확장), int64 최댓값을 넘는 u64, Float32 반올림, Hidden 열거자를 뺀
+// ScriptRuntime EI2c2 값 대응(Docs/Design/ScriptRuntime/README.ko.md SR-D6·8절)의 경계 시험이다:
+// 정수 폭별 최솟값·최댓값(부호·0 확장), int64 최댓값을 넘는 u64, Float32 반올림, Hidden 열거자를 뺀
 // case 번호의 양방향 변환·이름과 Hidden 값 읽기의 계약 위반, 죽은 객체 Ref 인자·필드 값의 null,
 // interface 함수 호출(주인이 interface TypeId)과 interface `as?`, 실패한 모듈 추가의 묶음 되돌림.
 using namespace rocks;

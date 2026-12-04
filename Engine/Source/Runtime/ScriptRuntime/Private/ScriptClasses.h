@@ -9,9 +9,9 @@
 #include <SparksVm/VmSession.h>
 #include "ScriptMath.h"
 
-// 등록한 Sparks 클래스의 기록이다(Docs/Design/ScriptRuntime.ko.md 10절 — EI2d2). TypeRegistry는
-// 함수표의 `external` 포인터와 externalInstance context를 보관하므로 기록은 등록 동안 주소가
-// 바뀌지 않는다(runtime이 UniquePtr로 쥔다).
+// 등록한 Sparks 클래스의 기록이다(Docs/Design/ScriptRuntime/README.ko.md 10절 — EI2d2).
+// TypeRegistry는 함수표의 `external` 포인터와 externalInstance context를 보관하므로 기록은 등록
+// 동안 주소가 바뀌지 않는다(runtime이 UniquePtr로 쥔다).
 namespace rocks {
 
 class ScriptRuntime;

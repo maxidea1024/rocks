@@ -2077,4 +2077,37 @@ TEST(UnrealExchange_MaterialGraphFunctionValues) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 결과 3번 그래프(8.9절 10번 UX6b1 3): 엔진 기본 머티리얼 MaterialSample → Output.Surface 하나이고
+// 스키마 진단을 통과한다.
+TEST(UnrealExchange_MaterialGraphDefault) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+        Attempt attempt(allocator);
+        attempt.prepared = Edit(allocator, golden, {}, {}, attempt.edited);
+        REQUIRE(attempt.prepared);
+        ExchangeMaterialGraphInput input;
+        input.asset = &attempt.edited.asset;
+        input.traits = &attempt.traits;
+        input.nodeTypes = &env.registry;
+        input.catalog = &env.nodes;
+        input.registry = &env.objects;
+        input.access = env.access;
+        input.allocator = &allocator;
+        auto built = TranslateExchangeDefaultMaterialGraph(
+            input, AssetId{Guid{0x740a1bef33014c55ull, 0xbd571e11ac78a5f3ull}}, attempt.document,
+            attempt.layout, attempt.failure);
+        REQUIRE(built);
+        CHECK(Main(attempt).nodes.Size() == 2 && Main(attempt).edges.Size() == 1);
+        CHECK(CountType(env, attempt, "Material.MaterialSample") == 1);
+        CHECK(SchemaClean(env, allocator, attempt));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace exchange_material_graph_tests_file

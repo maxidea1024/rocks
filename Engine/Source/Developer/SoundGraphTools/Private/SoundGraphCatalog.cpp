@@ -50,6 +50,8 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
         return add(false, SoundStartTimePinName, SoundPinType::Time);
     case SoundDocumentRole::Input:
         return add(false, SoundInputValuePinName, type.valueType);
+    case SoundDocumentRole::Constant:
+        return add(false, SoundConstantValuePinName, type.valueType);
     case SoundDocumentRole::VariableGet:
     case SoundDocumentRole::VariableGetDelayed:
         return add(false, SoundVariableValuePinName, type.valueType);
@@ -66,7 +68,6 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
         return add(true, SoundOutputFinishedPinName, SoundPinType::Trigger);
     }
     case SoundDocumentRole::Runtime:
-    case SoundDocumentRole::Constant:
         break;
     }
 

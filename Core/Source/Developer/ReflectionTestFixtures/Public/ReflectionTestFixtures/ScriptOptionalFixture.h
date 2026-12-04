@@ -7,8 +7,8 @@
 #include <Object/Object.h>
 #include <ReflectionTestFixtures/ScriptStructFixture.h>
 
-// 엔진 Optional 필드·매개변수·반환 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f5e — Sparks
-// host의 `T?` 대응). 모든 필드는 unset으로 시작한다.
+// 엔진 Optional 필드·매개변수·반환 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f5e —
+// Sparks host의 `T?` 대응). 모든 필드는 unset으로 시작한다.
 namespace rocks::reflection_fixture {
 
 ROCKS_CLASS()

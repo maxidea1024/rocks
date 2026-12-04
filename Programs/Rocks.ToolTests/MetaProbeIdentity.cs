@@ -78,6 +78,12 @@ internal static class MetaProbeIdentity
     private static readonly string[] SubobjectNames = ["probe::Owner::arm", "probe::Owner::body", "probe::Owner::plain", "probe::Sub::hand_",
         "probe::Sub::hand", "probe::Owner::other"];
 
+    // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다.
+    private static readonly string[] EditorMetaTypes = ["probe::Entry"];
+
+    private static readonly string[] EditorMetaFields =
+        ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b"];
+
     public static void Create(string path)
     {
         StableIdManifest.Update(path, true, manifest =>
@@ -155,6 +161,16 @@ internal static class MetaProbeIdentity
                 "probe::Holder::cell", "probe::Holder::array", "probe::Holder::fixed", "probe::Holder::mapKey", "probe::Holder::mapValue",
                 "probe::Holder::set", "probe::Holder::maybe", "probe::Cell::cell" }
                 .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Append("probe::Holder2::target"))
+            {
+                manifest.Register("field", name);
+            }
+
+            foreach (string name in EditorMetaTypes)
+            {
+                manifest.Register("type", name);
+            }
+
+            foreach (string name in EditorMetaFields)
             {
                 manifest.Register("field", name);
             }

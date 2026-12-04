@@ -24,9 +24,9 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 
-// Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime.ko.md 10절 — SR-D8·SR-D9·SR-D10):
-// TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔ 엔진 상자), instance
-// hook(attach·release).
+// Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime/README.ko.md 10절 —
+// SR-D8·SR-D9·SR-D10): TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔
+// 엔진 상자), instance hook(attach·release).
 namespace rocks {
 
 namespace detail {
@@ -379,6 +379,16 @@ struct ScriptClassOps {
 
             slot.owned = made.Value();
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
+            // Core 검증은 native 파생만 본다 — Sparks 클래스 대상은 TypeId로 다시 본다(12절
+            // EI2f8d2b).
+            if (runtime.host_.IsOtherTypeObject(value.Handle(), field.value.type)) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script field {Field} of {Class} was rejected: the "
+                           "object is not of the field's target type",
+                           field.name, field.owner->name.View());
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
             auto encoded = runtime.host_.ToVm(value.Handle());
             if (!encoded) {
                 return Result<void>::Failure(encoded.Error());
@@ -915,6 +925,12 @@ struct ScriptClassOps {
 
                 ScriptHost::AssetSlots(item.asset.value, element[0], element[1]);
             } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
+                // Core 검증은 native 파생만 본다 — Sparks 클래스 대상은 TypeId로 다시 본다(12절
+                // EI2f8d2b).
+                if (runtime.host_.IsOtherTypeObject(item.Handle(), field.element.type)) {
+                    return reject(index, "is an object that is not of the element target type");
+                }
+
                 auto encoded = runtime.host_.ToVm(item.Handle());
                 if (!encoded) {
                     release();

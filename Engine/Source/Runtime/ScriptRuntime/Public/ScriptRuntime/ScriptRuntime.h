@@ -13,7 +13,7 @@ struct ScriptClassRecord;
 struct ScriptClassOps;
 } // namespace detail
 
-// Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
+// Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
 // (ScriptHost), 링크한 모듈들, VM session, 등록한 Sparks 클래스 타입을 가진다. ObjectRegistry
 // 하나에 묶이고 Registry 소유 스레드에서만 쓴다. 편집기 World와 Tryout World는 이 묶음을 공유하지
 // 않는다.

@@ -1,0 +1,181 @@
+#include <Renderer/DeferredLightingGpu.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Graphics/Device.h>
+#include <Platform/Atomics.h>
+#include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineStatePresets.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/RendererLog.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <RendererShaders/RendererShaderTypes.h>
+
+// Deferred 조명 pass다(Docs/Design/Renderer 25.4절 RS2b).
+namespace rocks::render {
+
+namespace {
+
+TraceScopeName DeferredLightingPassName("Renderer.DeferredLighting");
+// 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
+constexpr uint32 DeferredLightDataSlot = 0;
+constexpr uint32 DeferredLightGridSlot = 1;
+
+graphics::PipelineBindingNames DeferredLightingBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[DeferredLightDataSlot] = "forwardLight_lightData";
+    names.bufferViews[DeferredLightGridSlot] = "forwardLight_lightGrid";
+    return names;
+}
+
+// pass 람다가 값으로 잡는 기록이다.
+struct DeferredLightingRecord {
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const DeferredLightingParameters* parameters = nullptr;
+    graphics::Viewport viewport;
+    graphics::ScissorRect scissor;
+    graphics::PipelineHandle pipeline;
+    uint32* failures = nullptr;
+};
+
+} // namespace
+
+Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
+                                  const SharedConstantSlotTable& slots,
+                                  DeferredLightingShaders& out) noexcept {
+    auto pixel = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
+    if (!pixel) {
+        return Result<void>::Failure(pixel.Error());
+    }
+
+    auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
+    if (!vertex) {
+        Log::Error(LogRenderer,
+                   "Renderer deferred lighting needs FullscreenTriangleVertex in the engine shader "
+                   "set: {Error}",
+                   ErrorCodeName(vertex.Error()));
+        return Result<void>::Failure(vertex.Error());
+    }
+
+    const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(vertex.Value()),
+                                                   shaders.BindingLayout(pixel.Value())};
+    const char* reason = nullptr;
+    auto slotMap = SharedConstantSlotMap::Build(slots, stages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer, "Renderer deferred lighting shared constant map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    auto resourceMap = ShaderResourceMap::Build(
+        allocator, shader::ShaderParameterLayoutOf<DeferredLightingParameters>(), stages,
+        DeferredLightingBindingNames(), &reason);
+    if (!resourceMap) {
+        Log::Error(LogRenderer, "Renderer deferred lighting resource map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(resourceMap.Error());
+    }
+
+    auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
+    if (!map) {
+        return Result<void>::Failure(map.Error());
+    }
+
+    out.vertexEntry = vertex.Value();
+    out.pixelEntry = pixel.Value();
+    out.slotMap = slotMap.Value();
+    out.resourceMap = Move(map.Value());
+    return Result<void>::Success();
+}
+
+Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                     const DeferredLightingShaders& opened,
+                                     const DeferredLightingInputs& inputs) noexcept {
+    if (opened.resourceMap == nullptr || inputs.bindings == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, opened.pixelEntry, RendererSceneColorFormat);
+    if (!request) {
+        return Result<void>::Failure(request.Error());
+    }
+
+    GraphicsPipelineRequest pipeline = request.Value();
+    pipeline.vertexEntry = opened.vertexEntry;
+    SetBlend(pipeline.state, AdditiveBlend());
+    pipeline.state.bindings = DeferredLightingBindingNames();
+    // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
+    auto handle = cache.FindOrCreate(pipeline);
+    if (!handle) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pipeline could not be created: {Error}",
+                   ErrorCodeName(handle.Error()));
+        return Result<void>::Failure(handle.Error());
+    }
+
+    DeferredLightingParameters* parameters = graph.AllocateParameters<DeferredLightingParameters>();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (parameters == nullptr || !failures) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    parameters->sceneDepth.texture = inputs.depth;
+    parameters->gbufferA.texture = inputs.gbufferA;
+    parameters->gbufferB.texture = inputs.gbufferB;
+    parameters->gbufferC.texture = inputs.gbufferC;
+    parameters->forwardLight.lightData.view = inputs.lightData;
+    parameters->forwardLight.lightGrid.view = inputs.lightGrid;
+
+    GraphColorTarget color;
+    color.texture = inputs.sceneColor;
+    color.load = GraphLoadAction::Load;
+    GraphPassAccesses accesses(graph);
+    accesses.ColorTarget(color)
+        .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.gbufferA, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.gbufferB, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics);
+
+    DeferredLightingRecord record{
+        *inputs.bindings,
+        opened.slotMap,
+        opened.resourceMap.Get(),
+        parameters,
+        graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
+                           static_cast<float>(inputs.viewRectMin.y),
+                           static_cast<float>(inputs.renderSize.x),
+                           static_cast<float>(inputs.renderSize.y), 0.0f, 1.0f},
+        graphics::ScissorRect{
+            static_cast<uint32>(inputs.viewRectMin.x), static_cast<uint32>(inputs.viewRectMin.y),
+            static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)},
+        handle.Value(),
+        failures.Value()};
+    auto added = graph.AddPass(
+        DeferredLightingPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetPipeline(record.pipeline);
+            commands.SetViewport(record.viewport);
+            commands.SetScissor(record.scissor);
+            // 묶기가 실패하면 그리지 않는다(틀린 값을 조용히 쓰지 않는다 — 그래프마다 Error 한 번).
+            if (!record.bindings.Apply(commands, record.slotMap) ||
+                !pass.SetParameters(*record.resourceMap, record.parameters)) {
+                if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                    Log::Error(LogRenderer, "Renderer deferred lighting could not bind its "
+                                            "constants or resources; the pass adds no light");
+                }
+
+                return;
+            }
+
+            DrawFullscreenTriangle(commands);
+        });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+} // namespace rocks::render

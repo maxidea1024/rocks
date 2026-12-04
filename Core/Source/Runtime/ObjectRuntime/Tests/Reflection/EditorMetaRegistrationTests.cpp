@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+#include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <Core/Math/DisplayUnitNames.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -333,6 +335,96 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
     const FieldSchema& child = GeneratedType<PropertyNode>::Schema().fields[1];
     REQUIRE(FieldDisplayName(child, out));
     CHECK(out.View() == StringView("Transient Child"));
+}
+
+// 생성 코드가 지정자마다 편집 블록을 맞게 낸다(EditorMetadata 2장 CU1b — EditorMetaFixture.h). 편집
+// 데이터가 꺼진 빌드는 블록이 없다.
+TEST(EditorMeta_GeneratedBlocksCarrySpecifiers) {
+    using reflection_fixture::EditorMetaEntry;
+    using reflection_fixture::EditorMetaHolder;
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(GeneratedType<EditorMetaEntry>::Register(types));
+        REQUIRE(GeneratedType<EditorMetaHolder>::Register(types));
+        auto holder = types.Acquire(GeneratedType<EditorMetaHolder>::Id());
+        REQUIRE(holder);
+        const TypeSchema& schema = holder.Value().Schema();
+        const auto field = [&](StringView name) noexcept -> const FieldSchema& {
+            for (const FieldSchema& candidate : schema.fields) {
+                if (StringView(candidate.name.Data(), candidate.name.Size()) == name) {
+                    return candidate;
+                }
+            }
+
+            return schema.fields[0];
+        };
+        const auto text = [](Span<const char> value) noexcept {
+            return StringView(value.Data(), value.Size());
+        };
+#if ROCKS_WITH_EDITOR_DATA
+        const FieldEditorMeta* delay = field("delay").editor;
+        REQUIRE(delay != nullptr);
+        CHECK(delay->exposure == EditExposure::Edit);
+        CHECK(text(delay->category) == StringView("Tuning|Limits"));
+        CHECK(text(delay->help) == StringView("Seconds before respawn.\nZero disables."));
+        CHECK(delay->min.kind == EditNumber::Kind::Int && delay->min.integer == 0);
+        CHECK(delay->max.kind == EditNumber::Kind::Int && delay->max.integer == 600);
+        CHECK(delay->sliderMax.integer == 120 && delay->step.integer == 5);
+        CHECK(delay->sliderMin.kind == EditNumber::Kind::None);
+        CHECK(delay->units == DisplayUnit::Seconds);
+
+        const FieldEditorMeta* ratio = field("ratio").editor;
+        REQUIRE(ratio != nullptr);
+        CHECK(HasFlag(ratio->flags, FieldEditFlags::Advanced));
+        CHECK(HasFlag(ratio->flags, FieldEditFlags::ExclusiveMin));
+        CHECK(ratio->min.kind == EditNumber::Kind::Float && ratio->min.real == 0.0);
+        // Float32 필드의 한정자는 float로 반올림한 값이다(EditorMetadata 2.3절).
+        CHECK(ratio->max.real == static_cast<double>(0.1f));
+
+        const FieldEditorMeta* offset = field("offset").editor;
+        REQUIRE(offset != nullptr);
+        CHECK(offset->min.kind == EditNumber::Kind::Float && offset->min.real == -1.5);
+        CHECK(offset->sliderExponent == 2.0);
+        CHECK(offset->displayAfter == field("delay").id);
+
+        REQUIRE(field("note").editor != nullptr);
+        CHECK(HasFlag(field("note").editor->flags, FieldEditFlags::MultiLine));
+        const FieldEditorMeta* entries = field("entries").editor;
+        REQUIRE(entries != nullptr);
+        CHECK(text(entries->elementTitle) == StringView("Rank {rank}"));
+        CHECK(HasFlag(entries->flags, FieldEditFlags::FixedOrder));
+        CHECK(HasFlag(entries->flags, FieldEditFlags::NoDuplicate));
+        const FieldEditorMeta* bytes = field("bytes").editor;
+        REQUIRE(bytes != nullptr);
+        CHECK(bytes->exposure == EditExposure::DisplayOnly);
+        CHECK(bytes->units == DisplayUnit::Bytes &&
+              HasFlag(bytes->flags, FieldEditFlags::FixedUnits));
+        CHECK(field("hidden").editor == nullptr);
+
+        auto entry = types.AcquireValueType(GeneratedType<EditorMetaEntry>::Id(), TypeKind::Struct);
+        REQUIRE(entry);
+        const FieldEditorMeta* rank = nullptr;
+        for (const FieldSchema& member : entry.Value().Schema().fields) {
+            if (StringView(member.name.Data(), member.name.Size()) == StringView("rank")) {
+                rank = member.editor;
+            }
+        }
+
+        REQUIRE(rank != nullptr);
+        CHECK(rank->scope == EditScope::Instance);
+        CHECK(rank->min.kind == EditNumber::Kind::Int);
+        entry.Value().Reset();
+#else
+        for (const FieldSchema& candidate : schema.fields) {
+            CHECK(candidate.editor == nullptr);
+        }
+#endif
+        holder.Value().Reset();
+        CHECK(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
 }
 
 } // namespace editor_meta_registration_tests_file

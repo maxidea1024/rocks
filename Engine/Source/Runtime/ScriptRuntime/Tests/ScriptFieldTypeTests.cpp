@@ -25,19 +25,19 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f8a(Docs/Design/ScriptRuntime.ko.md 12절 — 스크립트 필드 형식: 수학 미러·Soft)의
-// 시험이다: Sparks 클래스의 수학 필드(double 판 엔진 struct, Color는 LinearColor)와 `Soft<T>?`
-// 필드(대상 TypeId의 소프트 참조)를 런타임 타입 필드로 등록하고, 캡처 초기값·엔진 경로 잎 읽기·쓰기
-// (상자 진입 — 4 slot 인라인 준비, Transform 블록 준비)·VM 쓰기가 같은 저장소를 보며, 비유한 성분·
-// 경로 있는 Soft를 거부하고, Color 범위 밖 값은 Flush 경고와 load 실패로 알리고, 그래프 왕복·차이
-// 저장(Atomic 수학 값은 통째, Transform은 멤버 단위)을 지키며, 같은 묶음 Sparks 클래스 대상 Soft는
-// 받고 미등록 엔진 대상은 거부한다. EI2f8a2(Optional 스크립트 필드 — 수·string·수학 내부)도
-// 본다: 엔진 Optional 필드 형식, 캡처의 있음·없음, 단일 값 present 쓰기, 수학 내부의 엔진
-// Emplace·Reset(상자 경유), VM 없음 → "" 쓰기의 통지, 표지 위반 load, 상속, Color? 미리 경고.
-// EI2f8b(엔진 enum 스크립트 필드 — 형식 지움 상자 ExternalFieldStorage XF-D15)도 본다: `E`·`E?`
-// 등록 형식·대상, 캡처의 enumerator 값, 엔진 쓰기 ↔ VM case, Hidden enumerator 거부(값 유지),
-// 분리 상자 경로(PathDetach → 상자 읽기·쓰기 → PathPrepareAttach), 그래프 왕복, 거부 문구(수 필드의
-// 대상 TypeId, Sparks enum은 f8e). EI2f8c(엔진 struct 스크립트 필드 — 형식 지움 struct 상자
+// ScriptRuntime EI2f8a(Docs/Design/ScriptRuntime/README.ko.md 12절 — 스크립트 필드 형식: 수학
+// 미러·Soft)의 시험이다: Sparks 클래스의 수학 필드(double 판 엔진 struct, Color는 LinearColor)와
+// `Soft<T>?` 필드(대상 TypeId의 소프트 참조)를 런타임 타입 필드로 등록하고, 캡처 초기값·엔진 경로
+// 잎 읽기·쓰기 (상자 진입 — 4 slot 인라인 준비, Transform 블록 준비)·VM 쓰기가 같은 저장소를 보며,
+// 비유한 성분· 경로 있는 Soft를 거부하고, Color 범위 밖 값은 Flush 경고와 load 실패로 알리고,
+// 그래프 왕복·차이 저장(Atomic 수학 값은 통째, Transform은 멤버 단위)을 지키며, 같은 묶음 Sparks
+// 클래스 대상 Soft는 받고 미등록 엔진 대상은 거부한다. EI2f8a2(Optional 스크립트 필드 —
+// 수·string·수학 내부)도 본다: 엔진 Optional 필드 형식, 캡처의 있음·없음, 단일 값 present 쓰기,
+// 수학 내부의 엔진 Emplace·Reset(상자 경유), VM 없음 → "" 쓰기의 통지, 표지 위반 load, 상속, Color?
+// 미리 경고. EI2f8b(엔진 enum 스크립트 필드 — 형식 지움 상자 ExternalFieldStorage XF-D15)도 본다:
+// `E`·`E?` 등록 형식·대상, 캡처의 enumerator 값, 엔진 쓰기 ↔ VM case, Hidden enumerator 거부(값
+// 유지), 분리 상자 경로(PathDetach → 상자 읽기·쓰기 → PathPrepareAttach), 그래프 왕복, 거부 문구(수
+// 필드의 대상 TypeId, Sparks enum은 f8e). EI2f8c(엔진 struct 스크립트 필드 — 형식 지움 struct 상자
 // XF-D16)도 본다: 등록 형식, 캡처 멤버 읽기(중첩·문자열·ReadOnly — load는 ReadOnly 멤버도
 // 복원한다), 엔진 멤버 쓰기 ↔ VM, ReadOnly 멤버의 엔진 쓰기 거부, 분리 상자 멤버 경로, 그래프 왕복,
 // 상속, 배치 밖 멤버 struct·강한 참조 struct 거부. EI2f8d1a(고정 원소 형식 배열 스크립트 필드)도
@@ -1440,6 +1440,8 @@ constexpr StringView ArrayProgram = R"(class Lists : CallTarget {
     @save var Spots: Array<vec3> = [vec3(1.0, 2.0, 3.0)];
     @save var Packs: Array<Soft<Pack>> = [];
     var Friends: Array<CallTarget> = [];
+    var Mates: Array<Lists> = [];
+    var Buddy: Lists?;
 
     fn CountSum(): int32 {
         var total: int32 = 0;
@@ -1470,6 +1472,8 @@ constexpr Guid NamesId{0, 0xc12};
 constexpr Guid SpotsId{0, 0xc13};
 constexpr Guid PacksId{0, 0xc14};
 constexpr Guid FriendsId{0, 0xc15};
+constexpr Guid MatesId{0, 0xc16};
+constexpr Guid BuddyId{0, 0xc17};
 
 constexpr StringView ArrayManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Lists.Lists", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
@@ -1477,7 +1481,9 @@ constexpr StringView ArrayManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Lists.Lists.Names", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Lists.Lists.Spots", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Lists.Lists.Packs", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Lists.Lists.Friends", "id": "00000000000000000000000000000c15", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Lists.Lists.Friends", "id": "00000000000000000000000000000c15", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Mates", "id": "00000000000000000000000000000c16", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lists.Lists.Buddy", "id": "00000000000000000000000000000c17", "aliases": [], "retired": false }
 ] })json";
 
 PropertyPath ElementPath(PathStep& step, Guid field, uint32 index) noexcept {
@@ -1631,6 +1637,65 @@ TEST(ScriptFieldTypes_ArrayFields) {
             CHECK(count.Value() == 1);
             REQUIRE(PathRead(registry, access, handle, ElementPath(step, FriendsId, 0), read));
             CHECK(read.reference == other.Value().Handle());
+
+            // Sparks 클래스 대상 weak 필드·원소: 같은 C++ 기반의 다른 클래스 객체는 거부한다(값
+            // 유지 — Core 검증은 native 파생만 본다, 12절 EI2f8d2b).
+            auto plain = registry.NewObject<CallTarget>(access, TypeIdOf<CallTarget>(), {}, {});
+            REQUIRE(plain);
+            FieldValue mate(allocator);
+            mate.kind = ValueKind::WeakObjectReference;
+            mate.reference = plain.Value().Handle();
+            CHECK(
+                !PathInsertElement(registry, access, handle, ElementPath(step, MatesId, 0), &mate));
+            const PathStep matesTop{MatesId};
+            count = PathCount(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(&matesTop, 1)});
+            REQUIRE(count);
+            CHECK(count.Value() == 0);
+            mate.reference = other.Value().Handle();
+            REQUIRE(
+                PathInsertElement(registry, access, handle, ElementPath(step, MatesId, 0), &mate));
+            mate.reference = plain.Value().Handle();
+            CHECK(!WritePath(registry, handle, {BuddyId}, mate));
+            REQUIRE(ReadPath(registry, handle, {BuddyId}, read));
+            CHECK(read.reference.IsNull());
+            mate.reference = other.Value().Handle();
+            REQUIRE(WritePath(registry, handle, {BuddyId}, mate));
+            REQUIRE(ReadPath(registry, handle, {BuddyId}, read));
+            CHECK(read.reference == other.Value().Handle());
+
+            // 분리 상자의 weak 대상이 붙이기 전에 죽어도 붙이기는 성공한다(죽은 대상은 대상 타입
+            // 검사로 거부하지 않는다 — weak 의미: handle은 남고 해석하면 죽음이다).
+            {
+                ObjectHandle spareHandle;
+                {
+                    auto spare = registry.NewObject<CallTarget>(access, ListsType, {}, {});
+                    REQUIRE(spare);
+                    spareHandle = spare.Value().Handle();
+                }
+
+                mate.reference = spareHandle;
+                REQUIRE(WritePath(registry, handle, {BuddyId}, mate));
+                const PathStep buddyStep{BuddyId};
+                const PropertyPath path{Span<const PathStep>(&buddyStep, 1)};
+                DetachedValue box(allocator);
+                REQUIRE(PathDetach(registry, access, handle, path, box));
+                REQUIRE(registry.RequestDestroy(access, spareHandle));
+                PreparedAttach prepared;
+                REQUIRE(PathPrepareAttach(registry, access, handle, path, box, prepared));
+                auto owner = registry.Resolve<Object>(access, handle);
+                REQUIRE(owner);
+                auto stamp = registry.MutationStamp(access, handle);
+                REQUIRE(stamp);
+                auto batch = registry.BeginBatchPublish(access, handle, stamp.Value(), {}, {});
+                REQUIRE(batch);
+                prepared.Publish(batch.Value());
+                batch.Value().End();
+                REQUIRE(ReadPath(registry, handle, {BuddyId}, read));
+                CHECK(read.reference == spareHandle);
+                auto lifecycle = registry.InspectLifecycle(access, spareHandle);
+                CHECK(!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive);
+            }
 
             // 그래프 왕복.
             auto bytes = SaveObjectGraph(allocator, registry, access, handle);

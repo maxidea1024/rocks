@@ -2,6 +2,7 @@
 
 #include "TypeRegistryRegisterInternal.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringView.h>
@@ -9,6 +10,9 @@
 namespace rocks::detail {
 
 namespace {
+
+// 타입 등록 진단 범주다.
+inline constexpr LogCategory LogTypeRegistry{"Object.TypeRegistry"};
 
 constexpr usize AlignEditorMetaOffset(usize value, usize alignment) noexcept {
     return (value + alignment - 1) & ~(alignment - 1);
@@ -109,8 +113,12 @@ bool FitsTarget(const EditNumber& number, ValueKind kind) noexcept {
         }
     }
     case EditNumber::Kind::Float:
+        // Float32 필드의 한정자는 float로 반올림한 값이다(EditorMetadata 2.3절 — 생성 코드가 그렇게
+        // 낸다).
         return (target == NumberClass::Real || target == NumberClass::Any) &&
-               math::IsFinite(number.real);
+               math::IsFinite(number.real) &&
+               (kind != ValueKind::Float32 ||
+                static_cast<double>(static_cast<float>(number.real)) == number.real);
     }
 
     return false;
@@ -343,6 +351,15 @@ bool IsCategoryList(Span<const char> list) noexcept {
     return list.Size() <= MaxCategoryListBytes;
 }
 
+// 필드 블록 거부를 원인과 함께 남긴다(생성 코드가 MetaCompiler와 다른 규칙으로 등록에서 떨어지면
+// 원인을 찾을 수 있게 — 조용한 InvalidArgument를 두지 않는다).
+Result<EditorMetaBlockLayout> RejectFieldMeta(const FieldSchema& field,
+                                              StringView reason) noexcept {
+    Log::Error(LogTypeRegistry, "Field '{Field}' editor metadata was rejected: {Reason}",
+               StringView(field.name.Data(), field.name.Size()), reason);
+    return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+}
+
 bool AddText(EditorMetaBlockLayout& layout, Span<const char> text) noexcept {
     return AddBytes(layout.textBytes, text.Size());
 }
@@ -446,19 +463,28 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
             static_cast<uint8>(meta->exposure) <= static_cast<uint8>(EditExposure::DisplayOnly) &&
             static_cast<uint8>(meta->scope) <= static_cast<uint8>(EditScope::Instance) &&
             static_cast<uint32>(meta->units) < DisplayUnitCount;
-        if (!known || (meta->scope != EditScope::Any && meta->exposure == EditExposure::None) ||
-            !IsCategoryPath(meta->category) || !IsDisplayText(meta->help, MaxHelpBytes, true) ||
-            !IsDisplayText(meta->elementTitle, MaxElementTitleBytes, false)) {
-            return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        if (!known || (meta->scope != EditScope::Any && meta->exposure == EditExposure::None)) {
+            return RejectFieldMeta(field, "unknown flag, exposure, scope or unit value");
         }
 
-        // 숫자 한정자·단위는 숫자 대상(숫자 struct 포함)에만, 종류·폭이 맞고 순서가 맞아야 한다.
+        if (!IsCategoryPath(meta->category) || !IsDisplayText(meta->help, MaxHelpBytes, true) ||
+            !IsDisplayText(meta->elementTitle, MaxElementTitleBytes, false)) {
+            return RejectFieldMeta(field, "category, help or element title breaks the text rules");
+        }
+
+        // 숫자 한정자·단위는 숫자 대상(숫자 struct 포함)에만, 종류·폭이 맞고 순서가 맞아야 한다. 한
+        // 필드의 한정자는 한 종류다(struct 대상도 — 생성 코드는 멤버 종류 하나로 낸다).
         const EditNumber* numbers[] = {&meta->min, &meta->max, &meta->sliderMin, &meta->sliderMax,
                                        &meta->step};
+        EditNumber::Kind common = EditNumber::Kind::None;
         for (const EditNumber* number : numbers) {
-            if (!FitsTarget(*number, target.kind)) {
-                return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+            if (!FitsTarget(*number, target.kind) ||
+                (number->kind != EditNumber::Kind::None && common != EditNumber::Kind::None &&
+                 number->kind != common)) {
+                return RejectFieldMeta(field, "a numeric limit does not fit the field type");
             }
+
+            common = number->kind != EditNumber::Kind::None ? number->kind : common;
         }
 
         if (!ValidRanges(*meta) || !IsPositive(meta->step) || !(meta->sliderExponent >= 0.0) ||
@@ -466,7 +492,8 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
             (meta->units != DisplayUnit::None && !numeric) ||
             (HasFlag(meta->flags, FieldEditFlags::FixedUnits) &&
              meta->units == DisplayUnit::None)) {
-            return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+            return RejectFieldMeta(field,
+                                   "range order, step, slider exponent or units are invalid");
         }
 
         if (!ValidProgram(meta->enableIf, fields) || !ValidProgram(meta->showIf, fields) ||
@@ -474,7 +501,8 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
             (meta->optionsStatic && meta->options == Guid{}) ||
             (meta->displayAfter != Guid{} &&
              (meta->displayAfter == field.id || !HasFieldId(fields, meta->displayAfter)))) {
-            return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+            return RejectFieldMeta(
+                field, "edit condition, type filter, options or DisplayAfter is invalid");
         }
 
         // bundle 목록(에셋 A4e2a)은 정규 목록이고, 소프트 참조·struct·InstancedStruct 값(Map은 키
@@ -489,7 +517,7 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
                 (field.value.kind == ValueKind::Map && key.kind == ValueKind::SoftObjectReference);
             if (!carries || IsEventField(field) || HasFlag(field.flags, FieldFlags::EditorOnly) ||
                 !IsAssetBundleList(meta->assetBundles)) {
-                return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+                return RejectFieldMeta(field, "asset bundles on a field that cannot carry them");
             }
         }
 
