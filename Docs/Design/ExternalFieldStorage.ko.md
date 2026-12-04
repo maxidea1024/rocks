@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 17 · 상태: XF1–XF8 구현, XF9 설계
+기준일: 2026-12-02 · 개정 18 · 상태: XF1–XF9 구현
 
 ## 개정 이력
 
+- 개정 18(2026-12-04): XF9 구현(20절).
 - 개정 17(2026-12-04): XF9 상세 설계(19절 — 형식 지움 Set·Map 상자 `detail::ErasedMap`, OrderedMap 재사용; 리뷰 반영: weak 값 포함(대상 TypeId는 host가 본다), 칸 정규형, 생성과 다른 규칙 기록).
 - 개정 16(2026-12-04): XF8 구현(18절 — 범위는 C++ 형식 없는 enum·struct 원소만, 고정 원소 배열은 기존 템플릿).
 - 개정 15(2026-12-04): XF8(형식 지움 배열)·XF9(형식 지움 Set·Map) 설계(17절 — ScriptRuntime EI2f8d; 리뷰 반영: 정책 템플릿 일반화, 원소 종류별 압축 저장, weak 원소, O(N) 한계).
@@ -327,3 +328,9 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **경로 `PathEnterErasedMap`(생성 `PathKeyedContainer`·`PathKeyedValueContainer`와 같은 연산·게시 순서):** 먼저 키 종류(Map — `CheckKey(kind, enum ID)`)와 값 struct(`CheckStruct(inner native)`)를 대조한다. key 없는 끝 단계는 Length·Clear(고정 아래 지역으로 옮기고 게시 뒤 소멸 — 형식 정보는 둔다)·ReadKeys(삽입 순서 복사)·Detach·Attach(루트 상자 값 연산 — XF8과 같다). key 단계는 `PathFrame::key`(실행기가 해석·검증한 정규형)를 조회 view로 바꿔 항목을 찾는다: 중간 단계는 struct 값 Descend(없으면 KeyNotFound), 끝 단계는 Contains, InsertKey(Set·struct 값 Map — 생성 `InsertPathKey`와 같은 순서: 길이 검사 → 고정 → `PrepareInsertedKey` → 키·기본 값을 상자 allocator로 만들기 → `PrepareReserve` → `CheckOwner` → `CommitReserve` → 무할당 Insert·Add, 있는 struct 값 키는 자리를 지키며 기본 값으로 교체 — 생성과 같다), EraseKey(removed — Set 원소·단일 값 복사, struct 값은 지역으로 옮긴 뒤 Erase·고정 풀기·소멸), Read·Write(단일 값 Map — 있으면 값 교체: owner 확인 → 대입 → 고정 풀기 → 옛 값 게시, 없는 키의 Write는 생성 `InsertMapValue`와 같은 순서로 끝에 넣고 previous는 present = false, Read는 KeyNotFound). 단일 값 Map의 InsertKey는 생성과 같이 InvalidArgument(InvalidValue)다. 입력 값의 종류·enum 선언은 경로 실행기가 필드 스키마로 이미 봤다(XF5와 같은 경계) — 진입은 상자 종류와 대조해 다르면 TypeMismatch다.
 - **등록:** `MakeErasedMapExternalFieldOps(slot, inner)`. `IsValidExternalField`의 Map 상자 규칙: 필드 value가 Map·Set, 키(Set 원소) enum이면 함수표 `keyNativeType`(Set은 `valueNativeType`)이 `ErasedValueNativeType()`, Map 값 struct면 `inner` 필수·`inner->nativeType`이 값 native, 값 enum이면 `valueNativeType`이 `ErasedValueNativeType()`, 그 밖은 `inner` 없음. `ResolveValueTypes`는 키 enum의 native 대조도 건너뛴다(값 enum과 같다).
 - **시험(Core — 가짜 host):** 등록 규칙(표지·inner 조합), bool 키 Map 항목 셋 파일의 1단계 거부, String 키 이질 조회의 할당 0, EraseKey 뒤 다시 넣은 키가 끝으로, 값 enum 미선언 정책(`ResolveUndeclaredEnum`), 경계 크기 Map decode, Set(enum 원소)·Map(정수·String·Soft·enum 키 × 정수·실수·String·Soft·enum·struct 값)의 Contains·InsertKey·EraseKey(removed)·ReadKeys·Length·Clear·값 Read·Write(있는 키 교체·없는 키 넣기·previous), struct 값 멤버 경로·InsertKey 기본 값, 그래프 왕복 순서 보존, 생성 `OrderedMap`·`OrderedSet` 필드와 wire byte 대조(enum 키 밑 정수 폭 둘), 파일 안 중복 키 거부(1단계), 미선언 enum 키 CorruptData.
+
+## 20. 구현(XF9)
+
+- `Private/ErasedExternalMap.cpp`: `ErasedSlot`(이동 생성은 출처를 비우고 이동 대입은 칸 교환 — 옛 값은 출처 칸이 소멸할 때 반환, 같은 allocator 칸끼리만), `ErasedSlotHash`(bits·guid·text의 SipHash)·`ErasedSlotEqual`(이질 조회), `ErasedMap`(형식 + `OrderedMap<ErasedSlot, ErasedSlot>`·`OrderedSet<ErasedSlot>`), 공유 값 연산(복사는 새 상자 뒤 교환), codec(생성 `EncodeMapField`·`DecodeMapField`와 같은 순서 — 칸 → FieldValue `SlotValue`, 1단계 중복 판정 `OrderedSet<ErasedSlotView>`, 2단계 몫에 struct 값 저장소를 더한다), 경로 `PathEnterErasedMap`(생성과 같은 연산 — 저장소 준비·확인은 생성 `ReserveForInsertion` 템플릿 재사용, EraseKey는 고정 뒤 늘 owner 확인, 키는 생성과 같이 Erase 안에서 소멸). 칸 변환 `AssignErasedSlot`·`CopyErasedSlotValue`·`MakeErasedStructSlot`·`ErasedMapShapeOf`를 공개했다(host가 같은 정규형을 쓴다 — ScriptRuntime f8d2b3). `IsValidExternalField` Map 상자 규칙(`keyNativeType` 표지 포함 — 다른 상자는 키 표지를 거부), `ResolveValueTypes`가 키 enum의 형식 지움 표지를 받는다. XF5 파일의 지역 상수 `ErasedSlot`은 `ErasedValueSlot`으로 바꿨다(이름 충돌).
+- 시험 `ErasedExternalMap_SetAndMapFields`(가짜 host — 상자 여섯: enum Set, String → int32, enum → struct, uint8 → enum, int8 → float64, Soft → String): 등록 거부 셋(Map enum 키 표지 없음, struct 값 inner 없음, Set enum 원소 표지 없음), Contains·InsertKey(있는 키 0, 미선언 enum 키 거부)·EraseKey(removed)·지운 뒤 다시 넣은 키가 끝으로·ReadKeys, 단일 값 Map 값 읽기·쓰기(previous, 없는 키 넣기 previous present = false, 없는 키 읽기 거부, InsertKey 거부), struct 값 멤버 쓰기·새 키 기본 값·있는 키 InsertKey 교체(결과 0, 기본 값), 정규형 교차(음수 int8 키 부호 확장 비트, Soft 키 asset만과 경로 있는 키는 다른 키 — 경로로 넣고 저장·로드한 상자에서 찾는다), 그래프 왕복 순서 보존, Clear(형식은 둔다), 클래스 기본값 레코드.
+- 남은 시험(리뷰 우선순위): 생성 `OrderedMap`·`OrderedSet` 필드와 wire byte 대조(키 enum 밑 정수 폭 둘, 값 struct·enum·String), 1단계 거부(bool 키 항목 셋 파일, 파일 안 중복 키, 미선언 enum 키 CorruptData, 값 enum 미선언 정책), weak 값(죽은 대상), 실수 NaN bit 패턴 유지, String 키 조회 할당 0, 경계 크기 decode, host가 넣은 키를 경로로 지우는 교차(ScriptRuntime f8d2b3 시험).

@@ -343,4 +343,192 @@ ROCKS_OBJECTRUNTIME_API RuntimeExternalFieldOps MakeErasedArrayExternalFieldOps(
 // 형식 지움 배열 상자의 경로 진입이다(생성 PathContainer와 같은 연산).
 ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedArray(PathCursor& cursor, void* value) noexcept;
 
+// ---- 형식 지움 Set·Map 상자(Docs/Design/ExternalFieldStorage.ko.md 19절 XF-D20 — XF9) ----
+
+// 형식 지움 Set 원소·Map 키·Map 값 하나의 칸이다. 종류는 칸에 없고 상자(ErasedMapShape)가 쥔다.
+// 칸 정규형(같음·해시가 기대는 값 — 깨지면 같은 키가 둘로 들어간다):
+//   - 부호 있는 정수·enum(enumerator 값): bits = int64로 부호 확장한 비트
+//   - 부호 없는 정수·bool: bits = 0 확장, 실수: 그 폭의 bit 패턴(float32는 32비트)
+//   - String: text, Soft: guid = asset, text = 객체 경로
+//   - weak 객체: guid = handle(high = registry, low = slot << 32 | generation)
+//   - struct(Map 값): structure = inner로 만든 상자 allocator 저장소
+// 쓰지 않는 칸은 0·빈 값이다. 옮김은 칸 교환이고(할당 없음) 소멸은 struct면 inner->destroy 뒤
+// 저장소를 반환한다(text의 allocator — 상자 allocator). 그래서 이동은 같은 allocator의 칸끼리만
+// 한다(한 상자 안 칸끼리 — 상자 사이는 ErasedMap::Swap과 복사뿐이다).
+class ROCKS_OBJECTRUNTIME_API ErasedSlot {
+public:
+    explicit ErasedSlot(Allocator& allocator) noexcept : text(allocator) {
+    }
+
+    ErasedSlot(ErasedSlot&& other) noexcept;
+    ErasedSlot& operator=(ErasedSlot&& other) noexcept;
+    ErasedSlot(const ErasedSlot&) = delete;
+    ErasedSlot& operator=(const ErasedSlot&) = delete;
+
+    ~ErasedSlot() {
+        ReleaseStructure();
+    }
+
+    // struct 값을 소멸·반환한다(없으면 아무것도 하지 않는다).
+    void ReleaseStructure() noexcept;
+
+    uint64 bits = 0;
+    Guid guid{};
+    String text;
+    void* structure = nullptr;
+    const RuntimeValueOps* inner = nullptr;
+};
+
+// 칸의 할당 없는 조회 값이다(키 같음은 bits·guid·text — 생성 String 키의 StringView 조회와 같다).
+struct ErasedSlotView {
+    uint64 bits = 0;
+    Guid guid{};
+    StringView text;
+};
+
+// ErasedSlot 키의 seed 해시·같음이다(ErasedSlotView 이질 조회도 같은 값).
+struct ROCKS_OBJECTRUNTIME_API ErasedSlotHash : SeededHashBase {
+    using SeededHashBase::SeededHashBase;
+
+    ErasedSlotHash() noexcept = default;
+
+    uint64 operator()(const ErasedSlot& slot) const noexcept {
+        return Of(slot.bits, slot.guid, slot.text.View());
+    }
+
+    uint64 operator()(const ErasedSlotView& view) const noexcept {
+        return Of(view.bits, view.guid, view.text);
+    }
+
+private:
+    uint64 Of(uint64 bits, const Guid& guid, StringView text) const noexcept;
+};
+
+struct ErasedSlotEqual {
+    bool operator()(const ErasedSlot& left, const ErasedSlot& right) const noexcept {
+        return left.bits == right.bits && left.guid == right.guid &&
+               left.text.View() == right.text.View();
+    }
+
+    bool operator()(const ErasedSlot& left, const ErasedSlotView& right) const noexcept {
+        return left.bits == right.bits && left.guid == right.guid && left.text.View() == right.text;
+    }
+};
+
+// 형식 지움 Set·Map 상자의 형식이다(Set은 값 칸이 없다). key는 Set 원소·Map 키 형식(enum이면 type이
+// enum ID), value는 Map 값 형식, valueInner는 struct 값의 값 연산이다.
+struct ErasedMapShape {
+    bool set = false;
+    ValueType key{};
+    ValueType value{};
+    const RuntimeValueOps* valueInner = nullptr;
+};
+
+// 형식 지움 Set·Map 상자다(XF-D20): Core OrderedMap·OrderedSet을 재사용해 해시 색인·넣은 순서·
+// 예약(PrepareReserve·CommitReserve)·순회 보호를 생성 컨테이너와 같은 구현으로 얻는다. 형식은
+// 상자가 쥔다(불변식: host load·decode 2단계가 채운다 — XF8과 같다). 소유 스레드 전용이다.
+class ROCKS_OBJECTRUNTIME_API ErasedMap {
+public:
+    using Entries = OrderedMap<ErasedSlot, ErasedSlot, ErasedSlotHash, ErasedSlotEqual>;
+    using Elements = OrderedSet<ErasedSlot, ErasedSlotHash, ErasedSlotEqual>;
+
+    explicit ErasedMap(Allocator& allocator) noexcept
+        : entries_(allocator), elements_(allocator), allocator_(&allocator) {
+    }
+
+    ErasedMap(const ErasedMap&) = delete;
+    ErasedMap& operator=(const ErasedMap&) = delete;
+
+    // 형식을 정한다(항목이 있고 형식이 다르면 먼저 비운다).
+    void SetShape(const ErasedMapShape& shape) noexcept;
+
+    const ErasedMapShape& Shape() const noexcept {
+        return shape_;
+    }
+
+    bool HasShape() const noexcept {
+        return shape_.key.kind != ValueKind::Opaque &&
+               (shape_.set || shape_.value.kind != ValueKind::Opaque);
+    }
+
+    bool IsSet() const noexcept {
+        return shape_.set;
+    }
+
+    Entries& Map() noexcept {
+        return entries_;
+    }
+
+    const Entries& Map() const noexcept {
+        return entries_;
+    }
+
+    Elements& Set() noexcept {
+        return elements_;
+    }
+
+    const Elements& Set() const noexcept {
+        return elements_;
+    }
+
+    usize Count() const noexcept {
+        return shape_.set ? elements_.Count() : entries_.Count();
+    }
+
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
+
+    // 상자 allocator의 빈 칸이다.
+    ErasedSlot MakeSlot() const noexcept {
+        return ErasedSlot(*allocator_);
+    }
+
+    // 항목을 모두 소멸한다(형식은 둔다).
+    void Clear() noexcept;
+
+    // 형식·항목·allocator를 맞바꾼다(할당 없음).
+    void Swap(ErasedMap& other) noexcept;
+
+private:
+    ErasedMapShape shape_{};
+    Entries entries_;
+    Elements elements_;
+    Allocator* allocator_;
+};
+
+// 칸 변환이다(경로·codec과 같은 정규형 — host load·prepare가 쓴다). AssignErasedSlot은 kind 값
+// value(FieldValue 칸 — String·Soft 경로는 slot의 allocator로 복사, OutOfMemory)를 slot에 두고,
+// CopyErasedSlotValue는 slot을 type의 FieldValue로 out(그 allocator로 텍스트 복사)에 담고,
+// MakeErasedStructSlot은 inner 기본 값 저장소를 allocator로 만들어 slot에 둔다(OutOfMemory).
+ROCKS_OBJECTRUNTIME_API Result<void> AssignErasedSlot(ValueKind kind, const FieldValue& value,
+                                                      ErasedSlot& slot) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<void>
+CopyErasedSlotValue(const ValueType& type, const ErasedSlot& slot, FieldValue& out) noexcept;
+ROCKS_OBJECTRUNTIME_API Result<void>
+MakeErasedStructSlot(const RuntimeValueOps& inner, Allocator& allocator, ErasedSlot& slot) noexcept;
+
+// 필드 스키마(Set·Map)의 상자 형식이다(inner는 struct 값의 값 연산 — 아니면 무시).
+ROCKS_OBJECTRUNTIME_API ErasedMapShape ErasedMapShapeOf(const FieldSchema& field,
+                                                        const RuntimeValueOps* inner) noexcept;
+
+// ErasedMap 상자의 값 연산이다(모든 형식이 공유 — 생성·소멸·복사(대상 allocator의 새 상자 뒤 교환
+// — 강한 보장)·교환·validateTree(struct 값)).
+ROCKS_OBJECTRUNTIME_API const RuntimeValueOps& ErasedMapValueOps() noexcept;
+
+// ErasedMap 상자의 native 키다.
+ROCKS_OBJECTRUNTIME_API const void* ErasedMapNativeType() noexcept;
+
+// 상자가 ErasedMap인 함수표다(생성 OrderedMap<K, V>·OrderedSet<T>와 같은 wire·경로). slot은 호출자
+// 소유({&ErasedMapValueOps(), read·write null}). struct 값이면 inner(값 struct 값 연산 — 함수표
+// inner 칸)를 주고 그 밖은 null이다(키·값 enum ID는 필드 스키마 key·element.type). host는 context·
+// load·prepareStore·commitStore·discardStore를 채우고 함수표 표지를 둔다: 키(Set 원소) enum이면
+// keyNativeType(Set은 valueNativeType)에 ErasedValueNativeType(), Map 값 enum이면 valueNativeType에
+// ErasedValueNativeType(), Map 값 struct면 valueNativeType에 그 레코드 native 키.
+ROCKS_OBJECTRUNTIME_API RuntimeExternalFieldOps MakeErasedMapExternalFieldOps(
+    const RuntimeParameterOps& slot, const RuntimeValueOps* inner) noexcept;
+
+// 형식 지움 Set·Map 상자의 경로 진입이다(생성 PathKeyedContainer와 같은 연산).
+ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedMap(PathCursor& cursor, void* value) noexcept;
+
 } // namespace rocks::detail

@@ -15,6 +15,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/ShadowSetup.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -60,6 +61,33 @@ struct RendererDesc {
     // 상한(texelBufferElements)이다.
     LightGridSettings lightGrid{};
     uint32 maxLightGridEntries = DefaultMaxInstanceIndices;
+    // 그림자 설정(26.3절 — render.shadow.*)이다.
+    ShadowSettings shadows{};
+};
+
+// 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
+struct ShadowViewBatches {
+    uint32 depthOffset = 0;
+    uint32 depthCount = 0;
+    uint32 materialOffset = 0;
+    uint32 materialCount = 0;
+};
+
+// 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 공유).
+struct ShadowFrame {
+    explicit ShadowFrame(Allocator& allocator) noexcept
+        : views(allocator), batches(allocator), ranges(allocator) {
+    }
+
+    // 우선순위 순(view별 CSM → local)이다. placed가 거짓이면 atlas에 못 들어가 그림자 없이 그린다.
+    Array<ShadowViewSetup> views;
+    // 그림자 view마다의 묶음(offset은 Renderer::InstanceIndices() 안)과 범위(views와 같은 번호)다.
+    Array<InstanceBatch> batches;
+    Array<ShadowViewBatches> ranges;
+    ShadowAtlasStats atlas;
+    // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
+    uint32 droppedDirectional = 0;
+    uint32 droppedLocal = 0;
 };
 
 // view 하나의 프레임 결과다(packet view 순서).
@@ -160,6 +188,11 @@ public:
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
     void SetMaterialContext(const RendererMaterialContext* context) noexcept;
 
+    // 마지막 ApplyFrame의 그림자 프레임이다(26장 — 다음 ApplyFrame 전까지 유효).
+    const ShadowFrame& Shadows() const noexcept {
+        return shadows_;
+    }
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효).
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
@@ -212,6 +245,8 @@ private:
     void ApplyMaterialChanges() noexcept;
     Result<void> BuildViews(const RendererFramePacket& packet, const RenderScene& scene,
                             const GpuScene& gpuScene, uint64 frame) noexcept;
+    // 그림자 프레임을 만든다(26.2–26.5절 — RendererShadows.cpp).
+    Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     bool CheckView(const RendererFramePacket& packet, usize index) noexcept;
     ViewHistoryEntry* FindHistory(RenderSceneId scene, ViewId view) noexcept;
@@ -250,6 +285,15 @@ private:
     bool velocityExclusionLogged_ = false;
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
     bool directionalCapLogged_ = false;
+    ShadowSettings shadowSettings_;
+    ShadowFrame shadows_;
+    // 그림자 생략·강등 수가 바뀔 때 Warning 한 번이다(26.4절 — 직전 값).
+    uint32 lastShadowDemoted_ = 0;
+    uint32 lastShadowDropped_ = 0;
+    uint32 lastShadowDroppedDirectional_ = 0;
+    uint32 lastShadowDroppedLocal_ = 0;
+    // 직전 프레임의 그림자 묶음 생략 수다(InstanceIndices 상한 — 바뀔 때 Error 한 번).
+    uint32 lastShadowSkipped_ = 0;
 };
 
 } // namespace rocks::render

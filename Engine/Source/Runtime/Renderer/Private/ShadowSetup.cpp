@@ -1,5 +1,6 @@
 #include <Renderer/ShadowSetup.h>
 
+#include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 
@@ -213,15 +214,27 @@ ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow,
     const uint32 tile = MaxU(settings.csmResolution, 2 * ShadowBorder + 1);
     setup.tileResolution = tile;
     setup.innerResolution = tile - 2 * ShadowBorder;
-    const double radius = cascade.radius;
-    setup.halfWidth = radius;
-    setup.depthRange = math::Max(radius, ShadowMinDepthRange);
+    setup.halfWidth = cascade.radius;
+    setup.depthRange = math::Max(cascade.radius, ShadowMinDepthRange);
+    setup.fadeAlpha = 1.0f;
+    ApplyShadowResolution(light, settings, setup);
+    return setup;
+}
+
+void ApplyShadowResolution(const RenderLightDesc& light, const ShadowSettings& settings,
+                           ShadowViewSetup& setup) noexcept {
+    if (setup.kind != ShadowViewKind::Cascade) {
+        LocalBias(light, settings, setup);
+        return;
+    }
+
+    const double radius = setup.cascade.radius;
     // 4 texel 단위 snap(UE ShadowSetup.cpp:1084–1095 — [−1, 1] 공간의 2·4/해상도 = world
     // 8R/해상도).
     const double step = 2.0 * ShadowSnapTexels * radius / setup.innerResolution;
-    const double x = math::Floor(Dot(cascade.center, setup.axisX) / step) * step;
-    const double y = math::Floor(Dot(cascade.center, setup.axisY) / step) * step;
-    const double z = Dot(cascade.center, setup.axisZ);
+    const double x = math::Floor(Dot(setup.cascade.center, setup.axisX) / step) * step;
+    const double y = math::Floor(Dot(setup.cascade.center, setup.axisY) / step) * step;
+    const double z = Dot(setup.cascade.center, setup.axisZ);
     setup.origin = setup.axisX * x + setup.axisY * y + setup.axisZ * z;
     // UE UpdateShaderDepthBias CSM 분기.
     double depthBias = settings.csmDepthBias / (2.0 * setup.depthRange);
@@ -234,13 +247,12 @@ ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow,
     setup.depthBias = static_cast<float>(math::Max(depthBias, 0.0));
     setup.slopeBias = static_cast<float>(math::Max(depthBias * slope, 0.0));
     setup.maxSlopeBias = settings.maxSlopeScaleDepthBias;
-    setup.fadeAlpha = 1.0f;
-    return setup;
 }
 
 double LocalLightScreenRadius(const RenderView& view, const RenderLightDesc& light) noexcept {
-    const double screenScale = math::Max(view.renderSize.x * 0.5 * view.invTanHalfFov[0],
-                                         view.renderSize.y * 0.5 * view.invTanHalfFov[1]);
+    // UE ProjectionScale(투영 M[0][0]·M[1][1] — 원근은 cot, 직교는 2/폭)다.
+    const double screenScale = math::Max(view.renderSize.x * 0.5 * view.viewToClip.At(0, 0),
+                                         view.renderSize.y * 0.5 * view.viewToClip.At(1, 1));
     if (light.kind == RenderLightKind::Spot) {
         // UE FSpotLightSceneProxy::GetEffectiveScreenRadius(원뿔 끝 내접 구 — 나눗셈 없는 근사
         // 그대로).
@@ -273,17 +285,23 @@ LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
         clamped *= resolutionScale;
     }
 
-    result.fadeAlpha = ShadowFadeAlpha(unclampedResolution, settings.fadeResolution,
-                                       settings.minResolution, settings.fadeExponent);
+    // fade는 배율·상한을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 기본 1).
+    result.fadeAlpha = ShadowFadeAlpha(clamped, settings.fadeResolution, settings.minResolution,
+                                       settings.fadeExponent);
     if (result.fadeAlpha < ShadowMinFadeAlpha) {
         return result;
     }
 
     const double desired = math::Max(clamped, static_cast<double>(settings.minResolution));
-    // 2의 거듭제곱 타일로 내려 배치를 안정시킨다(UE ShadowSetup.cpp:4453 부근).
-    const uint32 tile = FloorPowerOfTwo(static_cast<uint32>(desired) + 2 * ShadowBorder);
-    const uint32 inner = tile > 2 * ShadowBorder ? tile - 2 * ShadowBorder : 1;
-    result.innerResolution = MinU(inner, maxInner);
+    // 상한 이상이면 상한, 아니면 desired 이하의 가장 큰 2의 거듭제곱 − 2·border(UE
+    // ShadowSetup.cpp:4456–4457 — 해상도 변화가 늘 두 배·반이라 배치·필터가 안정된다).
+    if (desired >= maxInner) {
+        result.innerResolution = maxInner;
+        return result;
+    }
+
+    const uint32 tile = FloorPowerOfTwo(static_cast<uint32>(desired));
+    result.innerResolution = tile > 2 * ShadowBorder ? tile - 2 * ShadowBorder : 1;
     return result;
 }
 
@@ -311,8 +329,10 @@ ShadowViewSetup MakeSpotShadow(const RenderLightDesc& light, uint32 lightRow,
         centreZ = sphereRadius;
     }
 
+    // 원평면은 감쇠 반경으로 자른다(UE MaxSubjectZ = min(·, MaxDistanceToCastInLightW = Radius) —
+    // ShadowSetup.cpp:1071, SpotLightSceneProxy.cpp:102).
     setup.nearZ = math::Max(centreZ - sphereRadius, ShadowSpotMinNear);
-    setup.farZ = math::Max(centreZ + sphereRadius, setup.nearZ + 1.0);
+    setup.farZ = math::Max(math::Min(centreZ + sphereRadius, radius), setup.nearZ + 1.0);
     setup.innerResolution = innerResolution;
     setup.tileResolution = innerResolution + 2 * ShadowBorder;
     setup.fadeAlpha = fadeAlpha;
@@ -438,12 +458,16 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
     ShadowAtlasStats stats;
     Array<uint32> order(allocator);
     Array<bool> dropped(allocator);
-    if (!order.TryReserve(views.Size()) || !dropped.TryResize(views.Size())) {
+    // 한 번이라도 내린 그림자(통계는 내린 그림자 수 — 횟수가 아니다)다.
+    Array<bool> lowered(allocator);
+    if (!order.TryReserve(views.Size()) || !dropped.TryResize(views.Size()) ||
+        !lowered.TryResize(views.Size())) {
         return Result<ShadowAtlasStats>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (usize index = 0; index < views.Size(); ++index) {
         dropped[index] = views[index].tileResolution == 0;
+        lowered[index] = false;
         views[index].placed = false;
     }
 
@@ -466,16 +490,12 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
             }
         }
 
-        // 큰 타일부터(같으면 목록 순서) — 삽입 정렬(결정적, 수가 작다).
-        for (usize at = 1; at < order.Size(); ++at) {
-            for (usize scan = at; scan > 0 && views[order[scan]].tileResolution >
-                                                  views[order[scan - 1]].tileResolution;
-                 --scan) {
-                const uint32 swap = order[scan];
-                order[scan] = order[scan - 1];
-                order[scan - 1] = swap;
-            }
-        }
+        // 큰 타일부터(같으면 목록 순서 — 결정적).
+        algo::Sort(order.View(), [&](uint32 left, uint32 right) noexcept {
+            return views[left].tileResolution != views[right].tileResolution
+                       ? views[left].tileResolution > views[right].tileResolution
+                       : left < right;
+        });
 
         uint32 size = MaxU(
             CeilPowerOfTwo(static_cast<uint64>(math::Ceil(math::Sqrt(static_cast<double>(area))))),
@@ -523,12 +543,28 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
             return Result<ShadowAtlasStats>::Success(stats);
         }
 
-        // 가장 낮은 우선(목록 뒤)의 살아 있는 그림자를 반으로 내리거나 뺀다(point 면은 함께).
+        // 내릴 수 있는 그림자 가운데 가장 낮은 우선(목록 뒤)을 반으로 내린다. 모두 최소면 가장 낮은
+        // 우선 그림자를 뺀다(point 면은 함께 — 26.4절).
+        const auto halvable = [&](usize index) noexcept {
+            const uint32 halved = views[index].tileResolution / 2;
+            return halved > 2 * ShadowBorder && halved - 2 * ShadowBorder >= minResolution;
+        };
+
         usize victim = views.Size();
         for (usize index = views.Size(); index > 0; --index) {
-            if (!dropped[index - 1]) {
+            if (!dropped[index - 1] && halvable(index - 1)) {
                 victim = index - 1;
                 break;
+            }
+        }
+
+        const bool demote = victim != views.Size();
+        if (!demote) {
+            for (usize index = views.Size(); index > 0; --index) {
+                if (!dropped[index - 1]) {
+                    victim = index - 1;
+                    break;
+                }
             }
         }
 
@@ -538,7 +574,6 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
         }
 
         const uint32 halved = views[victim].tileResolution / 2;
-        const bool demote = halved > 2 * ShadowBorder && halved - 2 * ShadowBorder >= minResolution;
         for (usize index = 0; index < views.Size(); ++index) {
             if (index != victim && !sameGroup(index, victim)) {
                 continue;
@@ -547,14 +582,20 @@ Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSe
             if (demote) {
                 views[index].tileResolution = halved;
                 views[index].innerResolution = halved - 2 * ShadowBorder;
+                if (!lowered[index] && index == victim) {
+                    ++stats.demoted;
+                }
+
+                lowered[index] = true;
             } else {
                 dropped[index] = true;
+                if (lowered[index] && index == victim) {
+                    --stats.demoted;
+                }
             }
         }
 
-        if (demote) {
-            ++stats.demoted;
-        } else {
+        if (!demote) {
             ++stats.dropped;
         }
     }
