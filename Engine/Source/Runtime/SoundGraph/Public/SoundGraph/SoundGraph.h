@@ -3,6 +3,7 @@
 #include <AssetRuntime/BulkData.h>
 #include <AudioAssets/SoundClip.h>
 #include <AudioAssets/SoundSource.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <NodeGraph/GraphDocument.h>

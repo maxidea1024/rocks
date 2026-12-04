@@ -1,4 +1,5 @@
 #include <AudioAssets/SoundClip.generated.h>
+#include <Base/Compiler.h>
 #include <Core/Algorithms.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
