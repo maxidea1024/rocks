@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/FunctionCall.h>
 #include <Object/TypeRegistry.h>
@@ -7,7 +10,9 @@
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Source.h>
 #include <SparksVm/Bytecode.h>
+#include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
+#include <string.h>
 
 // ScriptRuntime 시험의 공용 도구다(Docs/Design/ScriptRuntime.ko.md 4절 — 시험에서 SparksCompiler로
 // 소스를 컴파일한다, SR-D1).
@@ -22,8 +27,11 @@ public:
           compilation_(allocator, sources_) {
     }
 
+    // manifest가 있으면 패키지의 안정 ID manifest(`Game/Game.rocksids.json` — 클래스 TypeId·필드
+    // FieldId, 이름 키는 `Game/<파일 경로에서 .spark를 뺀 것>.<클래스>[.<필드>]`)로 둔다.
     const sparks::BytecodeModule* Build(StringView schema, StringView program,
-                                        StringView file = "Main.spark") noexcept {
+                                        StringView file = "Main.spark",
+                                        StringView manifest = StringView()) noexcept {
         if (!schema.IsEmpty()) {
             auto bindings = sources_.TryAdd("Schema/Fixture.sparkbind.json", schema, diagnostics_);
             if (!bindings || !compilation_.AddBindingSchema(bindings.Value())) {
@@ -42,8 +50,18 @@ public:
         }
 
         auto added = compilation_.AddPackage(package.Value());
-        if (!added || !compilation_.AddModule(added.Value(), main.Value(), file) ||
-            !compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
+        if (!added || !compilation_.AddModule(added.Value(), main.Value(), file)) {
+            return nullptr;
+        }
+
+        if (!manifest.IsEmpty()) {
+            auto ids = sources_.TryAdd("Game/Game.rocksids.json", manifest, diagnostics_);
+            if (!ids || !compilation_.AddIdManifest(added.Value(), ids.Value())) {
+                return nullptr;
+            }
+        }
+
+        if (!compilation_.Check(diagnostics_) || diagnostics_.Count() != 0) {
             return nullptr;
         }
 
@@ -199,5 +217,78 @@ inline bool ExpandSchema(TypeRegistry& types, Span<const NamedTypeId> named, Str
 
     return !out.HasFailed();
 }
+
+// ScriptHost 범주 로그의 완성 메시지를 복사해 두는 sink다(host가 원인을 남기는지 — 12절 EI2f3
+// "조용한 Fault 없음"). 크기가 커서 정적 객체 하나(CapturedScriptLogs)를 시험마다 비워 쓴다.
+class ScriptHostLogCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 64;
+    static constexpr usize TextBytes = 256;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category != "ScriptHost" || count == MaxRecords) {
+            return Result<void>::Success();
+        }
+
+        char (&out)[TextBytes] = messages[count++];
+        const usize bytes =
+            event.message.ByteCount() < TextBytes - 1 ? event.message.ByteCount() : TextBytes - 1;
+        memcpy(out, event.message.Data(), bytes);
+        out[bytes] = 0;
+        return Result<void>::Success();
+    }
+
+    void Reset() noexcept {
+        count = 0;
+    }
+
+    // 완성 메시지에 fragment가 든 기록이 있는지다.
+    bool Contains(StringView fragment) const noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (StringView(messages[index]).Find(fragment, StringComparison::CaseSensitive) !=
+                StringView::NotFound) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    char messages[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+inline ScriptHostLogCapture CapturedScriptLogs;
+
+// Manual 모드 LogSystem에 CapturedScriptLogs를 붙인다(설치는 시험이 LogInstallScope로 한다). 앞
+// 시험이 설치 밖에서 버린 기록의 알림은 버리는 설치 하나로 먼저 소비한다. Pump 뒤에 본다.
+struct ManualScriptLogs {
+    ManualScriptLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        CapturedScriptLogs.Reset();
+        if (!logs.Start() || !logs.AddSink(CapturedScriptLogs)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    void Pump() noexcept {
+        (void)logs.Pump();
+    }
+
+    SystemAllocator allocator;
+    LogSystem logs;
+};
 
 } // namespace rocks::test::script_runtime

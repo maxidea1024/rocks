@@ -1,5 +1,4 @@
 #include "DemoColorThemes.h"
-#include "DemoFonts.h"
 #include "DemoLog.h"
 #include "DemoFiles.h"
 #include "DemoRasterImages.h"
@@ -18,7 +17,9 @@
 #include <Core/ScopeExit.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <Launch/EntryPoint.h>
+#include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockWindowController.h>
+#include <ToolFontSet/ToolFontSet.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
@@ -121,7 +122,7 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 엔진 셰이더 호스트(셰이더 타입 등록·Development 공급자 — RenderBase 9.12절 RR11)다.
     StandaloneShaderHost shaderHost(context.Modules());
-    if (!shaderHost.IsReady()) {
+    if (!shaderHost.IsStarted() || !shaderHost.Freeze()) {
         return 2;
     }
 
@@ -181,10 +182,27 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다.
-    DemoFonts fonts(allocator);
+    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 글꼴 구성은
+    // 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata 16.4절).
+    ToolFontSet fonts(allocator);
     FontText font(allocator, renderer);
-    if (!fonts.Initialize(font)) {
+    // 글꼴 파일 실패 원인은 ToolFontSet이 Error로 남긴다.
+    if (!fonts.Load()) {
+        return 4;
+    }
+
+    if (auto ready = text::InitializeTextLibraries(fonts.IcuData()); !ready) {
+        Log::Error(LogUiDemo, "The text libraries could not be initialized ({Error})",
+                   ErrorCodeName(ready.Error()));
+        return 4;
+    }
+
+    auto backend = text::CreateTextBackend({.allocator = &allocator});
+    Result<void> initialized = backend ? font.Initialize(Move(backend.Value()), fonts.Spec())
+                                       : Result<void>::Failure(backend.Error());
+    if (!initialized) {
+        Log::Error(LogUiDemo, "The gallery font could not be initialized ({Error})",
+                   ErrorCodeName(initialized.Error()));
         return 4;
     }
 

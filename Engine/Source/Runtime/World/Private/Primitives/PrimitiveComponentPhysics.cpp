@@ -76,6 +76,9 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
             LogWorld, "Primitive component #{Slot} needs physics collision to {Action} ({Code})",
             Handle().slot, StringView(action), DiagPhysicsOperationWithoutPhysicsCollision);
     }
+#else
+    // Release는 body 검사 경고를 남기지 않는다(UE도 Shipping에서 뺀다).
+    (void)checkBody;
 #endif
 }
 

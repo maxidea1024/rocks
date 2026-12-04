@@ -294,6 +294,47 @@ Result<VmBuffer*> VmExecution::NewString(StringView text) noexcept {
     return Result<VmBuffer*>::Success(allocation.buffer);
 }
 
+Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
+                                         Span<const uint64> values) noexcept {
+    constexpr usize MaxResultSlots = 31; // EXTRA의 5비트 slot 칸(TRY.B — OK와 같다)
+    // 넘겨받은 Buf 값 참조는 실패해도 놓는다(소유 이전은 무조건 — 호출자 누수가 없다).
+    const auto fail = [&](ErrorCode error) noexcept {
+        if (valueBank == static_cast<uint8>(BytecodeBank::Buf)) {
+            for (const uint64 slot : values) {
+                Release(reinterpret_cast<VmBuffer*>(static_cast<usize>(slot)));
+            }
+        }
+
+        return Result<VmBuffer*>::Failure(error);
+    };
+    if (valueBank >= BytecodeBankCount || values.Size() > MaxResultSlots ||
+        (code != 0 && !values.IsEmpty())) {
+        return fail(ErrorCode::InvalidArgument);
+    }
+
+    const Allocation allocation =
+        Allocate(VmBufferKind::Result, uint64(values.Size()) + 1, sizeof(uint64), 0);
+    if (allocation.error != ErrorCode::None) {
+        return fail(allocation.error);
+    }
+
+    if (allocation.fault != VmFaultKind::None) {
+        return fail(ErrorCode::CapacityExceeded);
+    }
+
+    VmBuffer* result = allocation.buffer;
+    result->count = static_cast<uint32>(values.Size() + 1);
+    result->valueBank = code == 0 ? valueBank : 0;
+    result->valueSlots = static_cast<uint8>(values.Size());
+    uint64* slots = reinterpret_cast<uint64*>(result->Bytes());
+    slots[0] = code;
+    for (usize at = 0; at < values.Size(); ++at) {
+        slots[at + 1] = values[at];
+    }
+
+    return Result<VmBuffer*>::Success(result);
+}
+
 VmExecution::Allocation VmExecution::Allocate(VmBufferKind kind, uint64 elements,
                                               uint64 elementBytes, uint64 budget) noexcept {
     // 단일 버퍼 상한(원소 수·byte)을 먼저 본다(SparksVm 2.2절).

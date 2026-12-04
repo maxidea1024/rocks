@@ -13,4 +13,7 @@ public sealed class ScriptRuntime : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "SparksVm"];
+
+    // Class defaults record comparison (FindChangedFields — Docs/Design/ScriptRuntime.ko.md SR-D13).
+    protected override string[] PrivateDependencies => ["ObjectSerialization"];
 }

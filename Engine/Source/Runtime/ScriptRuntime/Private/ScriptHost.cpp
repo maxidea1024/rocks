@@ -72,9 +72,23 @@ const char* LetterOf(ValueKind kind) noexcept {
         return "?<x>";
     case ValueKind::Utf8String:
         return "s";
+    case ValueKind::SoftObjectReference:
+        // 최상위 엔진 소프트 참조는 `Soft<T>?`다(SparksBinding B4 — 12절 EI2f3).
+        return "?<zs2>";
     default:
         return nullptr;
     }
+}
+
+// Scalar 값 형식의 slot 수다(Soft는 있음·AssetLo·AssetHi — 12절 EI2f3, 그 밖은 1).
+usize SlotsOf(ValueKind kind) noexcept {
+    return kind == ValueKind::SoftObjectReference ? 3 : 1;
+}
+
+// null이 될 수 있는 값 형식(객체 참조·Soft)인지다. Result 결과로 쓸 수 없다(SparksBinding B14).
+bool IsNullableKind(ValueKind kind) noexcept {
+    return kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference ||
+           kind == ValueKind::SoftObjectReference;
 }
 
 uint8 BankOf(ValueKind kind) noexcept {
@@ -136,17 +150,74 @@ const EnumeratorSchema* EnumeratorOfCase(const EnumSchema& schema, uint64 index)
     return nullptr;
 }
 
-// ReadArgument가 거짓일 때의 반환이다(할당 실패를 이미 알렸으면 None).
-sparks::VmFaultKind StopOf(const sparks::VmHostCall& call) noexcept {
-    return call.Error() != ErrorCode::None ? sparks::VmFaultKind::None
-                                           : sparks::VmFaultKind::ContractViolation;
+// 값 변환의 계약 위반에 멤버 이름을 남긴다(값의 원인은 ScalarsOf가 먼저 남긴다 — 조용히 넘기지
+// 않는다). 그 밖의 결과는 그대로 돌려준다.
+sparks::VmFaultKind Reported(sparks::VmFaultKind fault, StringView member,
+                             const char* operation) noexcept {
+    if (fault == sparks::VmFaultKind::ContractViolation) {
+        Log::Error(LogScriptHost,
+                   "Script use of engine member '{Member}' failed to {Operation}: the value has no "
+                   "Sparks mapping or does not fit the call window",
+                   member, StringView(operation));
+    }
+
+    return fault;
+}
+
+// ReadArgument가 거짓일 때의 반환이다(할당 실패를 이미 알렸으면 None, 아니면 원인 로그 뒤 계약
+// 위반).
+sparks::VmFaultKind StopOf(const sparks::VmHostCall& call, StringView member) noexcept {
+    return call.Error() != ErrorCode::None
+               ? sparks::VmFaultKind::None
+               : Reported(sparks::VmFaultKind::ContractViolation, member, "convert a script value");
+}
+
+} // namespace
+
+namespace {
+
+// 엔진 실패 코드 → Sparks `Error` case 표다(12절 EI2f1 — case 순서는 SL 03.08). 앞선 분류(VM 실패
+// OutOfMemory, 계약 위반 WrongThread·WrongContext·ShuttingDown)에 없는 모든 ErrorCode가 여기 있어야
+// 한다(시험 ScriptResult_ErrorTableCoversEveryCode).
+struct ErrorCase {
+    ErrorCode code;
+    sparks::VmScriptError script;
+};
+
+constexpr ErrorCase ErrorCases[] = {
+    {ErrorCode::NotFound, sparks::VmScriptError::NotFound},
+    {ErrorCode::InvalidArgument, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::Overflow, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::TypeMismatch, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::AlreadyExists, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::AlreadyRegistered, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::CycleDetected, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::Unsupported, sparks::VmScriptError::Unsupported},
+    {ErrorCode::UnsupportedCapability, sparks::VmScriptError::Unsupported},
+    {ErrorCode::Busy, sparks::VmScriptError::Busy},
+    {ErrorCode::NotReady, sparks::VmScriptError::Busy},
+    {ErrorCode::StaleHandle, sparks::VmScriptError::Failed},
+    {ErrorCode::Destroyed, sparks::VmScriptError::Failed},
+    {ErrorCode::ScopeClosed, sparks::VmScriptError::Failed},
+    {ErrorCode::Cancelled, sparks::VmScriptError::Failed},
+    {ErrorCode::CapacityExceeded, sparks::VmScriptError::Failed},
+    {ErrorCode::DependencyFailed, sparks::VmScriptError::Failed},
+    {ErrorCode::IoError, sparks::VmScriptError::Failed},
+    {ErrorCode::CorruptData, sparks::VmScriptError::Failed},
+    {ErrorCode::AuthenticationFailed, sparks::VmScriptError::Failed},
+};
+
+bool StopsExecution(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::WrongThread ||
+           error == ErrorCode::WrongContext || error == ErrorCode::ShuttingDown;
 }
 
 } // namespace
 
 ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
                        const ObjectAccessContext& access) noexcept
-    : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator) {
+    : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
+      scriptClasses_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -177,6 +248,37 @@ Result<void> ScriptHost::SetContext(ObjectHandle context) noexcept {
 
     context_ = context;
     return Result<void>::Success();
+}
+
+Result<void> ScriptHost::AddScriptClasses(const sparks::BytecodeModule& module) noexcept {
+    if (auto reserved = scriptClasses_.TryReserve(scriptClasses_.Size() + module.classes.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (const sparks::BytecodeClass& entry : module.classes) {
+        if (!entry.id.IsZero()) {
+            static_cast<void>(scriptClasses_.TryPushBack(GuidOf(entry.id)));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ScriptHost::IsScriptClass(Guid id) const noexcept {
+    for (const Guid& script : scriptClasses_) {
+        if (script == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void ScriptHost::TruncateScriptClasses(usize count) noexcept {
+    if (count < scriptClasses_.Size()) {
+        static_cast<void>(scriptClasses_.TryRemoveAt(count, scriptClasses_.Size() - count));
+    }
 }
 
 void ScriptHost::TruncateBindings(usize count) noexcept {
@@ -213,10 +315,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FunctionSchema& schema = function.Value().Schema();
-        if (HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult)) {
-            return refuse(ErrorCode::Unsupported,
-                          "engine functions returning Result are not bound yet (EI2f)");
-        }
+        // Result 반환 함수는 결과가 `R<T>`다(12절 EI2f1 — `Result<void>`는 `R<void>`).
+        const bool returnsResult = HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult);
 
         // 함수 schema 시그니처를 같은 문법으로 만들어 글자로 대조한다(수신자 `x` 먼저 — static은
         // 없음, SparksVm 6.1절).
@@ -238,7 +338,13 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             first = false;
         }
 
-        expected.Append(">");
+        expected.Append(returnsResult ? ">R<" : ">");
+        if (returnsResult && IsNullableKind(schema.result.value.kind)) {
+            // 성공 값이 null일 수 있는 Result는 Sparks에 없다(SparksBinding B14 — RMC2601).
+            return refuse(ErrorCode::Unsupported,
+                          "a Result of an object or Soft reference is not exposed to scripts");
+        }
+
         if (schema.result.value.kind == ValueKind::Opaque) {
             expected.Append("void");
         } else if (const char* letter = LetterOf(schema.result.value.kind); letter != nullptr) {
@@ -247,6 +353,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             return refuse(ErrorCode::Unsupported,
                           "the result type has no script value mapping yet (EI2f)");
         }
+
+        expected.Append(returnsResult ? ">" : "");
 
         if (expected.HasFailed()) {
             return Out::Failure(expected.Status().Error());
@@ -312,18 +420,25 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.member = GuidOf(request.id);
         binding.value = field.value;
         out.bank = BankOf(field.value.kind);
-        out.slots = 1;
+        out.slots = static_cast<uint8>(SlotsOf(field.value.kind));
         break;
     }
     case sparks::BytecodeRefKind::Type: {
-        // TYPE 구역 없는 타입 참조만 host에 온다(Sparks 타입은 VM이 모듈 안에서 묶는다).
+        // TYPE 구역 없는 타입 참조만 host에 온다. ID가 없으면 엔진 의미가 없는 타입(언어 타입 —
+        // `Array<int>` 같은 컨테이너 원소 표기, 발급 대기 Sparks 클래스)이라 묶음만 만든다(IsA·
+        // AppendEnumName은 거짓). ID가 있으면 등록된 엔진·Sparks 타입이거나, 이 runtime이 더한
+        // 모듈의 Sparks 클래스(RegisterClasses가 나중에 등록한다)여야 한다.
         if (request.id.IsZero()) {
-            return refuse(ErrorCode::Unsupported, "the engine type has no stable ID");
+            break;
         }
 
         const TypeId id = GuidOf(request.id);
-        const bool known = types.Acquire(id) || types.AcquireValueType(id, TypeKind::Enum) ||
-                           types.AcquireValueType(id, TypeKind::Interface);
+        bool known = types.Acquire(id) || types.AcquireValueType(id, TypeKind::Enum) ||
+                     types.AcquireValueType(id, TypeKind::Interface);
+        for (const Guid& script : scriptClasses_) {
+            known = known || script == id;
+        }
+
         if (!known) {
             return types.AcquireValueType(id, TypeKind::Struct)
                        ? refuse(ErrorCode::Unsupported, "engine struct types arrive in EI2f")
@@ -402,7 +517,8 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
         return Fault(call, binding, "read the field", read.Error());
     }
 
-    return WriteResult(call, binding.value, value);
+    return Reported(WriteResult(call, binding.value, value), binding.name,
+                    "convert the field value");
 }
 
 sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object) noexcept {
@@ -421,7 +537,7 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     FieldValue value(*allocator_);
     WindowCursor cursor;
     if (!ReadArgument(call, binding.value, cursor, value)) {
-        return StopOf(call);
+        return StopOf(call, binding.name);
     }
 
     // 쓰기는 경로 쓰기 규칙 그대로다(쓰기 검사·Busy·변경 통지·객체 밖 필드).
@@ -472,9 +588,18 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         // World 파괴 지연 대상에는 Const 함수만 부르고 그 밖은 효과 없이 건너뛴다(SparksBinding B12
         // — 결과 자리는 0 값).
         if (!HasFunctionFlag(schema.flags, FunctionFlags::Const) && IsPendingDestroy(self)) {
+            // Result 함수는 건너뛰었음을 실패로 알린다(성공으로 알리면 스크립트가 성공 경로를
+            // 탄다 — 12절 EI2f1).
+            if (HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult)) {
+                return WriteOutcome(call, schema.result.value,
+                                    sparks::VmErrorResultCode(sparks::VmScriptError::Failed),
+                                    nullptr);
+            }
+
             return schema.result.value.kind == ValueKind::Opaque
                        ? sparks::VmFaultKind::None
-                       : WriteZero(call, schema.result.value);
+                       : Reported(WriteZero(call, schema.result.value), binding.name,
+                                  "write the skipped call's zero result");
         }
     }
 
@@ -485,7 +610,7 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
     for (usize index = 0; index < schema.parameters.Size(); ++index) {
         FieldValue argument(*allocator_);
         if (!ReadArgument(call, schema.parameters[index].value, cursor, argument)) {
-            return StopOf(call);
+            return StopOf(call, binding.name);
         }
 
         if (auto set = invocation.SetArgument(*registry_, access_, index, argument); !set) {
@@ -497,6 +622,32 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         return Fault(call, binding, "invoke", invoked.Error());
     }
 
+    // Result 반환: 함수 자신의 실패는 `Error` case(코드 case + 1), 성공은 값(12절 EI2f1).
+    if (HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult)) {
+        // 함수 실패 셋(12절): 메모리 고갈은 VM 실행 실패, 문맥·스레드·종료는 계약 위반, 나머지는
+        // 스크립트가 처리할 `Error` case다.
+        const ErrorCode failed = invocation.FunctionError();
+        if (StopsExecution(failed)) {
+            return Fault(call, binding, "complete", failed);
+        }
+
+        if (failed != ErrorCode::None) {
+            return WriteOutcome(call, schema.result.value, ErrorCaseCode(binding, failed), nullptr);
+        }
+
+        if (schema.result.value.kind == ValueKind::Opaque) {
+            return WriteOutcome(call, schema.result.value, 0, nullptr);
+        }
+
+        FieldValue value(*allocator_);
+        if (auto read = invocation.ReadResult(value); !read) {
+            return Fault(call, binding, "read the result", read.Error());
+        }
+
+        return Reported(WriteOutcome(call, schema.result.value, 0, &value), binding.name,
+                        "convert the result");
+    }
+
     if (schema.result.value.kind == ValueKind::Opaque) {
         return sparks::VmFaultKind::None;
     }
@@ -506,7 +657,90 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         return Fault(call, binding, "read the result", read.Error());
     }
 
-    return WriteResult(call, schema.result.value, result);
+    return Reported(WriteResult(call, schema.result.value, result), binding.name,
+                    "convert the result");
+}
+
+bool ScriptHost::KnowsErrorCode(ErrorCode error) noexcept {
+    if (StopsExecution(error)) {
+        return true;
+    }
+
+    for (const ErrorCase& entry : ErrorCases) {
+        if (entry.code == error) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint64 ScriptHost::ErrorCaseCode(const Binding& binding, ErrorCode error) noexcept {
+    // 표에 없는 코드는 Failed와 원인 경고(새로 생긴 ErrorCode — 표에 더한다).
+    for (const ErrorCase& entry : ErrorCases) {
+        if (entry.code == error) {
+            return sparks::VmErrorResultCode(entry.script);
+        }
+    }
+
+    Log::Warning(LogScriptHost,
+                 "Engine function '{Member}' failed with {Error}, which has no Sparks Error case; "
+                 "it is reported as Error.Failed",
+                 binding.name, ErrorCodeName(error));
+    return sparks::VmErrorResultCode(sparks::VmScriptError::Failed);
+}
+
+sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const ValueType& type,
+                                             uint64 code, const FieldValue* value) noexcept {
+    // Scalar Result(T가 Scalar·void): 결과 창 Scalar 0번이 코드, 1번부터 값(실패면 0). Buf
+    // Result(T가 문자열): 결과 버퍼(VM OK·ERR와 같은 배치)를 Buf 창 0번에 둔다.
+    const bool hasValue = type.kind != ValueKind::Opaque;
+    if (!hasValue || BankOf(type.kind) == ScalarBank) {
+        const usize count = hasValue ? SlotsOf(type.kind) : 0;
+        if (call.Scalars().Size() < 1 + count) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        uint64 slots[MaxValueSlots] = {};
+        if (value != nullptr && !ScalarsOf(type, *value, slots)) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        call.Scalars()[0] = code;
+        for (usize index = 0; index < count; ++index) {
+            call.Scalars()[1 + index] = slots[index]; // 실패·값 없음이면 0
+        }
+
+        return sparks::VmFaultKind::None;
+    }
+
+    if (BankOf(type.kind) != BufBank) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    sparks::VmExecution& execution = call.Execution();
+    sparks::VmBuffer* text = nullptr;
+    if (code == 0) {
+        auto made = execution.NewString(value == nullptr ? StringView() : value->string.View());
+        if (!made) {
+            call.Fail(made.Error());
+            return sparks::VmFaultKind::None;
+        }
+
+        text = made.Value();
+    }
+
+    const uint64 slots[] = {reinterpret_cast<uint64>(text)};
+    auto result = execution.NewResult(
+        code, BufBank, code == 0 ? Span<const uint64>(slots, 1) : Span<const uint64>());
+    if (!result) {
+        // NewResult는 실패해도 넘긴 값 참조(text)를 놓는다 — 여기서 다시 놓지 않는다.
+        call.Fail(result.Error());
+        return sparks::VmFaultKind::None;
+    }
+
+    return call.PutBuffer(0, result.Value()) ? sparks::VmFaultKind::None
+                                             : sparks::VmFaultKind::ContractViolation;
 }
 
 sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall&) noexcept {
@@ -515,11 +749,12 @@ sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall&) noexcept {
 }
 
 bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
-    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type) {
+    if (type >= bindings_.Size() || bindings_[type].kind != sparks::BytecodeRefKind::Type ||
+        bindings_[type].owner == TypeId{}) {
         return false;
     }
 
-    // 엔진 클래스는 기반 사슬, 엔진 interface는 구현 표다(SR-D4).
+    // 엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현 표다(SR-D4).
     auto lease = registry_->AcquireType(access_, FromVm(handle));
     if (!lease) {
         return false;
@@ -550,40 +785,34 @@ bool ScriptHost::AppendEnumName(uint64 type, uint64 value, StringBuilderBase& ou
     return true;
 }
 
+void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32,
+                                uint32 field) noexcept {
+    // 유지 자원 필드는 엔진 필드가 아니다(VM 전용 — 10절). FieldId로 runtime에 넘긴다(옛 revision
+    // 번호·다른 모듈 기반 필드도 같은 FieldId다).
+    const sparks::BytecodeModule& bytecode = module.Module();
+    if (writeSink_ == nullptr || field >= bytecode.classFields.Size() ||
+        (bytecode.classFields[field].flags & sparks::BytecodeFieldHeld) != 0) {
+        return;
+    }
+
+    const sparks::BytecodeStableId& id = bytecode.classFields[field].id;
+    writeSink_(writeContext_, handle, Guid{id.high, id.low});
+}
+
 bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
                               FieldValue& out) noexcept {
     out.kind = type.kind;
     switch (BankOf(type.kind)) {
     case ScalarBank: {
-        if (cursor.scalar >= call.Scalars().Size()) {
+        const usize count = SlotsOf(type.kind);
+        if (cursor.scalar > call.Scalars().Size() ||
+            call.Scalars().Size() - cursor.scalar < count) {
             return false;
         }
 
-        const uint64 slot = call.Scalars()[cursor.scalar++];
-        if (type.kind == ValueKind::Bool) {
-            out.boolean = slot != 0;
-        } else if (type.kind == ValueKind::Float32) {
-            out.float32 = static_cast<float>(platform::BitCast<double>(slot));
-        } else if (type.kind == ValueKind::Float64) {
-            out.float64 = platform::BitCast<double>(slot);
-        } else if (type.kind == ValueKind::Enum) {
-            // case 번호 → 엔진 열거자 값(Hidden을 뺀 순).
-            auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
-            const EnumeratorSchema* entry =
-                lease ? EnumeratorOfCase(lease.Value().Enum(), slot) : nullptr;
-            if (entry == nullptr) {
-                return false;
-            }
-
-            out.signedInteger = entry->value;
-            out.type = type.type;
-        } else if (IsUnsignedKind(type.kind)) {
-            out.unsignedInteger = slot;
-        } else {
-            out.signedInteger = static_cast<int64>(slot);
-        }
-
-        return true;
+        const uint64* slots = call.Scalars().Data() + cursor.scalar;
+        cursor.scalar += count;
+        return FromScalars(type, slots, out);
     }
     case RefBank:
         if (cursor.ref >= call.Refs().Size()) {
@@ -617,34 +846,115 @@ bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, W
     }
 }
 
+bool ScriptHost::FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept {
+    const uint64 slot = slots[0];
+    out.kind = type.kind;
+    if (type.kind == ValueKind::Bool) {
+        out.boolean = slot != 0;
+    } else if (type.kind == ValueKind::Float32) {
+        out.float32 = static_cast<float>(platform::BitCast<double>(slot));
+    } else if (type.kind == ValueKind::Float64) {
+        out.float64 = platform::BitCast<double>(slot);
+    } else if (type.kind == ValueKind::Enum) {
+        // case 번호 → 엔진 열거자 값(Hidden을 뺀 순).
+        auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
+        const EnumeratorSchema* entry =
+            lease ? EnumeratorOfCase(lease.Value().Enum(), slot) : nullptr;
+        if (entry == nullptr) {
+            Log::Error(LogScriptHost, "Script enum case {Case} has no engine enumerator", slot);
+            return false;
+        }
+
+        out.signedInteger = entry->value;
+        out.type = type.type;
+    } else if (type.kind == ValueKind::SoftObjectReference) {
+        // [있음, AssetLo, AssetHi] → 에셋만 담은 소프트 참조(경로 없음 — 12절 EI2f3). VM의 없음은
+        // 모든 slot이 0이고(묶음 같음은 비트 비교 — SparksVm 6절) VM의 Soft 값은 늘 에셋이
+        // 있으므로, 그 밖(있음이 0·1 밖, 0이 아닌 slot을 단 없음, 에셋 0인 있음)은 VM이 만들 수
+        // 없는 값이다. 검사를 먼저 하고 통과한 값만 out에 쓴다.
+        const Guid asset = AssetOfSlots(slots[1], slots[2]);
+        if (slot > 1 || (slot == 0) != (asset == Guid{})) {
+            Log::Error(LogScriptHost,
+                       "Script Soft value [{Present}, {Lo}, {Hi}] is not a value the VM makes",
+                       slot, slots[1], slots[2]);
+            return false;
+        }
+
+        out.guid = asset;
+        out.string.Clear();
+    } else if (IsUnsignedKind(type.kind)) {
+        out.unsignedInteger = slot;
+    } else {
+        out.signedInteger = static_cast<int64>(slot);
+    }
+
+    return true;
+}
+
+bool ScriptHost::ScalarsOf(const ValueType& type, const FieldValue& value,
+                           uint64 (&slots)[MaxValueSlots]) noexcept {
+    for (uint64& entry : slots) {
+        entry = 0;
+    }
+
+    uint64& slot = slots[0];
+    if (type.kind == ValueKind::SoftObjectReference) {
+        // 에셋 안 하위 객체 경로는 Sparks `Soft<T>`로 나타낼 수 없다(에셋 단위 — 12절 EI2f3).
+        // 경로를 조용히 버리지 않고 거부한다.
+        if (value.string.ByteCount() != 0) {
+            Log::Error(LogScriptHost,
+                       "An engine soft reference with an object path ('{Path}') cannot be read "
+                       "as a Sparks Soft value",
+                       value.string.View());
+            return false;
+        }
+
+        if (value.guid != Guid{}) {
+            slots[0] = 1;
+            AssetSlots(value.guid, slots[1], slots[2]);
+        }
+
+        return true;
+    }
+
+    if (type.kind == ValueKind::Bool) {
+        slot = value.boolean ? 1 : 0;
+    } else if (type.kind == ValueKind::Float32) {
+        slot = platform::BitCast<uint64>(static_cast<double>(value.float32));
+    } else if (type.kind == ValueKind::Float64) {
+        slot = platform::BitCast<uint64>(value.float64);
+    } else if (type.kind == ValueKind::Enum) {
+        // 엔진 열거자 값 → case 번호(Hidden·선언 밖 값은 Sparks에 없다 — 계약 위반).
+        auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
+        if (!lease || !CaseOfValue(lease.Value().Enum(), value.signedInteger, slot)) {
+            Log::Error(LogScriptHost,
+                       "Engine enum value {Value} has no Sparks case (hidden or undeclared)",
+                       value.signedInteger);
+            return false;
+        }
+    } else if (IsUnsignedKind(type.kind)) {
+        slot = value.unsignedInteger;
+    } else {
+        slot = static_cast<uint64>(value.signedInteger);
+    }
+
+    return true;
+}
+
 sparks::VmFaultKind ScriptHost::WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                             const FieldValue& value) noexcept {
     switch (BankOf(type.kind)) {
     case ScalarBank: {
-        if (call.Scalars().Size() == 0) {
+        const usize count = SlotsOf(type.kind);
+        uint64 slots[MaxValueSlots] = {};
+        if (call.Scalars().Size() < count || !ScalarsOf(type, value, slots)) {
             return sparks::VmFaultKind::ContractViolation;
         }
 
-        uint64 slot = 0;
-        if (type.kind == ValueKind::Bool) {
-            slot = value.boolean ? 1 : 0;
-        } else if (type.kind == ValueKind::Float32) {
-            slot = platform::BitCast<uint64>(static_cast<double>(value.float32));
-        } else if (type.kind == ValueKind::Float64) {
-            slot = platform::BitCast<uint64>(value.float64);
-        } else if (type.kind == ValueKind::Enum) {
-            // 엔진 열거자 값 → case 번호(Hidden·선언 밖 값은 Sparks에 없다 — 계약 위반).
-            auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
-            if (!lease || !CaseOfValue(lease.Value().Enum(), value.signedInteger, slot)) {
-                return sparks::VmFaultKind::ContractViolation;
-            }
-        } else if (IsUnsignedKind(type.kind)) {
-            slot = value.unsignedInteger;
-        } else {
-            slot = static_cast<uint64>(value.signedInteger);
+        for (usize index = 0; index < count; ++index) {
+            call.Scalars()[index] = slots[index];
         }
 
-        call.Scalars()[0] = slot;
         return sparks::VmFaultKind::None;
     }
     case RefBank: {

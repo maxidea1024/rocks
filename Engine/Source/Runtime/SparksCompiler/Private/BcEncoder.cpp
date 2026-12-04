@@ -559,6 +559,13 @@ uint32 BytecodeEncoder::TypeRef(uint32 type) noexcept {
     BytecodeStableId id;
     BytecodeStableId owner;
     EngineIds(symbol, id, owner);
+    // Sparks 클래스 타입 참조는 그 클래스의 TypeId를 싣는다(ScriptRuntime 10절 — host가 `as?`를
+    // 등록된 런타임 타입으로 판정한다). 발급 대기면 0이다.
+    if (symbol != NoSymbol && c_.symbols_[symbol].kind == SymbolKind::Class &&
+        symbol < c_.symbolIds_.Size()) {
+        id = c_.symbolIds_[symbol];
+    }
+
     return AddRef(BytecodeRefKind::Type, AddString(name.View()), TypeTable(symbol), NoBytecodeIndex,
                   id, owner);
 }

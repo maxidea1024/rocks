@@ -194,6 +194,20 @@ Result<void> World::BuildWorldCollisionProfiles() noexcept {
     }
 
     collisionProfiles_ = Move(built.Value());
+    // 물리 표면 이름 표도 검사한다(PhysicsModule 7.1.32절 PH7b3 — 틀린 칸은 조용히 쓰지 않고
+    // 알린다, 같은 번호면 이름 조회는 첫 칸).
+    usize badSurface = 0;
+    const auto& collision = *static_cast<const CollisionSettings*>(registered);
+    if (!ValidatePhysicalSurfaces(collision, &badSurface)) {
+        LogContextScope context("World", Name());
+        const PhysicalSurfaceName& entry = collision.physicalSurfaces[badSurface];
+        Log::Warning(LogWorld,
+                     "Physical surface settings entry {Index} (type {Type}, '{Name}') is invalid: "
+                     "types must be 1-62, unique and named ({Code})",
+                     static_cast<uint64>(badSurface), static_cast<uint32>(entry.type),
+                     entry.name.View(), DiagCollisionProfileEntryDropped);
+    }
+
     // 의미 오류로 빠진 항목은 UE처럼 경고로 남긴다(표 생성은 실패하지 않는다).
     if (!collisionProfiles_.Diagnostics().IsEmpty()) {
         LogContextScope context("World", Name());

@@ -104,6 +104,20 @@ function Get-RocksToolProjects {
     return $projects
 }
 
+# Files under directory matching pattern, recursively (hidden files included, reparse points not followed). .NET enumeration: Get-ChildItem
+# -Recurse over the source trees took seconds on every build (Docs/Design/ReflectionHeaderParser.ko.md HP7c). A missing directory has no files.
+function Get-RocksFilesUnder([string] $directory, [string] $pattern) {
+    if (-not [System.IO.Directory]::Exists($directory)) {
+        return
+    }
+
+    $options = [System.IO.EnumerationOptions]::new()
+    $options.RecurseSubdirectories = $true
+    $options.AttributesToSkip = [System.IO.FileAttributes]::ReparsePoint
+    $options.MatchCasing = [System.IO.MatchCasing]::CaseInsensitive
+    [System.IO.Directory]::EnumerateFiles($directory, $pattern, $options)
+}
+
 # Repository-relative files whose content decides the tool build: every file of the tool project directories (Rocks.Tools.csproj itself
 # only, not its whole Programs directory), every *.Build.cs/*.Target.cs the rules assembly compiles, the MSBuild props they import,
 # global.json, the response file and the files the tools embed or copy (.clang-format, .editorconfig, Build/Toolchain.json).
@@ -123,15 +137,18 @@ function Get-RocksToolInputs {
             continue
         }
 
-        foreach ($file in Get-ChildItem -LiteralPath ([System.IO.Path]::GetDirectoryName($project)) -Recurse -File -Force) {
-            Add-File $file.FullName
+        foreach ($file in Get-RocksFilesUnder ([System.IO.Path]::GetDirectoryName($project)) '*') {
+            Add-File $file
         }
     }
 
     foreach ($tree in @('Core/Source', 'Engine/Source', 'Engine/Plugins', 'Programs')) {
-        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $tree) -Recurse -File -Force -Include '*.Build.cs', '*.Target.cs' -ErrorAction SilentlyContinue) {
-            if ([System.IO.Path]::GetRelativePath($root, $file.FullName).Replace('\', '/') -notmatch '^Programs/Rocks\.') {
-                Add-File $file.FullName
+        foreach ($file in Get-RocksFilesUnder (Join-Path $root $tree) '*.cs') {
+            $name = [System.IO.Path]::GetFileName($file)
+            if (($name.EndsWith('.Build.cs', [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $name.EndsWith('.Target.cs', [System.StringComparison]::OrdinalIgnoreCase)) -and
+                [System.IO.Path]::GetRelativePath($root, $file).Replace('\', '/') -notmatch '^Programs/Rocks\.') {
+                Add-File $file
             }
         }
     }
@@ -149,7 +166,7 @@ function Get-RocksToolInputs {
 # Content SHA-256 of a file, reusing the recorded hash when the size and both times match the record (the same rule as the incremental
 # store's large output check); otherwise the file is hashed again.
 function Get-RocksFileHash([string] $path, $memo, $next) {
-    $item = Get-Item -LiteralPath $path -Force
+    $item = [System.IO.FileInfo]::new($path)
     $key = "$($item.Length)|$($item.LastWriteTimeUtc.Ticks)|$($item.CreationTimeUtc.Ticks)"
     $relative = [System.IO.Path]::GetRelativePath($script:RocksRoot, $path).Replace('\', '/')
     $recorded = if ($null -ne $memo) { $memo.PSObject.Properties[$relative] } else { $null }

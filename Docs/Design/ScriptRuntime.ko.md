@@ -1,10 +1,18 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 13 · 상태: EI2a·EI2b·EI2c1·EI2c2·EI2d1·EI2d2a 구현, EI2d2b 설계
+기준일: 2026-12-02 · 개정 21 · 상태: EI2a–EI2e·EI2f1·EI2f3 구현(EI2f4–f11·EI2g 남음 — f2는 EI5로)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 21(2026-12-04): EI2f3 구현(리뷰 반영 — 값 원인 로그 양방향(slot 값·enum case), 건너뛴 호출 0 값 실패 로그, 검사 뒤 쓰기, 로그 단언 시험, 경로 있는 반환 시험).
+- 개정 20(2026-12-04): EI2f2(Name·Tag·Class)를 EI5로 옮기고(소비자·사전이 없다), EI2f3 Soft 설계(12절 — 리뷰 반영: lo·hi는 host 약속과 변환 한 쌍, 없음은 모든 slot 0, 멤버 이름 원인 로그, 컨테이너 원소 Soft 자리, 시험 보강).
+- 개정 19(2026-12-04): EI2f1 구현(리뷰 반영 — 실패 코드 셋 분류·ErrorCode 표·SL `Error.Failed`·파괴 지연 실패·NewResult 무조건 소유 이전·표 완전성 시험).
+- 개정 18(2026-12-04): EI2f를 f1–f11로 나누고(12절 — 의존 순) EI2f1(Result 반환·Error 대응)을 정한다.
+- 개정 17(2026-12-04): EI2e — 연동 목록(SparksEngineIntegration 개정 10)에 SE-O3·R3·R8과 EI2 상태 반영.
+- 개정 16(2026-12-04): EI2d3 구현(리뷰 반영 — 레코드 대조를 Initialize에서 등록 끝 탐침 객체로 옮김(생성 트랜잭션 override 오탐), 실패는 InvalidArgument, 공유 등록 과제 세부, Initialize 계약).
+- 개정 15(2026-12-04): EI2d3 설계(11절) — 레코드 대조는 클래스마다 첫 Initialize에서 스크립트 필드만, 그래프 왕복, 여러 Registry가 TypeRegistry를 공유할 때의 hook 문맥 문제를 EI3·EI6 과제로 기록.
+- 개정 14(2026-12-04): EI2d2b 구현(10절 "구현 중 정한 것" — 리뷰 반영, EI2c2 타입 참조 정정, interface 대상 필드는 EI2f).
 - 개정 13(2026-12-04): EI2d2 설계(10절) — 형식 9 CLAS 기반 TypeId, 클래스 등록(TypeSchema·함수표 합성), 지원 필드 형식(EI2c2 값 대응 — 그 밖은 EI2f까지 등록 거부), attach는 생존 검사 없이(생성 중 객체), SETF 통지는 instance별 bitset과 FlushFieldWrites, `ObjectRegistry::MarkExternalWrite`.
 - 개정 12(2026-12-04): EI2d1 구현(9절 그대로, 리뷰 반영 — 바뀜 비교는 유지 자원 해제 앞, 캡처 중 AWAIT 금지, MakeLiteral 결정성 계약).
 - 개정 11(2026-12-02): EI2d를 EI2d1(VM host API)·EI2d2(등록·attach·통지)·EI2d3(레코드 대조·그래프 왕복)로 나누고 EI2d1을 정한다(9절). attach의 Buf는 깊은 복사가 아니라 공유(VM 값은 COW — SparksVm LC5b2)로 정정.
@@ -124,7 +132,7 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 | EI2d2b 클래스 등록 | `ObjectRegistry::MarkExternalWrite`, `ScriptRuntime::RegisterClasses`·`UnregisterClasses`(TypeSchema·함수표 합성 — SR-D8·SR-D9), attach·release·`Initialize`, SETF 통지(bitset·`FlushFieldWrites` — SR-D7) — 10절 | 등록·생성(캡처 초기값)·Initialize(NeedsInit)·엔진 경로 읽기·쓰기·VM 쓰기 통지·소멸·거부 사유 시험 |
 | EI2d3 레코드 대조 | SR-D13(ObjectSerialization 의존), 그래프 저장·읽기 왕복 | 레코드 대조·그래프 왕복 시험 |
 | EI2e 정리 | 연동 목록 SE 항목 상태, 문서 | — |
-| EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응, 계산 속성(getter·setter FunctionId — 형식 8 REFS 칸), Result 반환 함수 | 형식별 왕복 시험 |
+| EI2f 값 확장 | 엔진 struct·배열·Name·Soft 값 대응, 계산 속성(getter·setter FunctionId — 형식 8 REFS 칸), Result 반환 함수, 스크립트 필드의 enum·struct·컨테이너 형식, component 생성 필드(default subobject), interface 대상 객체 필드(엔진 참조 검사의 interface 대상), 엔진 쪽 변경의 VM Changed 연결(스크립트 객체 Registry 통지 → VM Changed 대기열 — EI3와 함께) | 형식별 왕복 시험 |
 | EI2g 런타임 노출 표지 | 생성 schema가 `ScriptCallable` 함수·노출 필드 표지를 런타임 schema에 싣고(FunctionFlags·FieldFlags), host가 노출하지 않은 선언의 묶기를 거부 | 노출하지 않은 함수·필드 ID를 가리키는 모듈 거부 시험 |
 
 ## 5. 구현(EI2a)
@@ -191,5 +199,63 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
 - **객체 밖 함수표(SR-D9):** 지원 형식 T마다 `MakeExternalFieldOps<T, Kind>()`에 host 연산을 채운다(context = 필드 기록 — runtime·클래스·CLAS 필드 번호·저장소 위치·형식). load: 게시·staged는 `Find(ToVm(handle))`의 저장소 → 상자, raw는 캡처 → 상자(캡처가 없으면 Unsupported — 엔진이 ExternalDefaults로 남긴다, XF-D10). prepareStore: 상자 → VM 값(문자열은 새 VM 문자열, 객체는 ToVm — 다른 Registry면 WrongContext)과 instance·위치를 prepared에 둔다. commitStore: 저장소 값과 교환(실패·할당 없음). discardStore: prepared에 남은 VM 문자열을 놓는다. 엔진 쪽 쓰기는 OnFieldWritten을 부르지 않는다(Registry 경로가 통지·변경 표지를 맡는다).
 - **SETF 통지(SR-D7):** `ScriptHost::OnFieldWritten`은 필드 번호 표로 엔진 필드 색인을 찾아 instance별 bitset(attach 때 할당 — 할당 실패면 attach 실패)의 bit만 켜고 더러운 instance를 표시한다(할당·재진입 없음). `ScriptRuntime::FlushFieldWrites()`는 VM 실행 밖에서만 부른다(구독자가 VM을 다시 부를 수 있다 — 주석에 적는다). 통지 묶음을 열고 더러운 instance마다 `MarkExternalWrite`와 켜진 필드의 `NotifyIfTarget`을 내고 bit를 지운다. 그 사이 파괴 요청·회수된 객체(release가 목록에서 뺀다, 파괴 요청은 Destroyed)는 원인 로그 없이 건너뛴다(정상 경로). VM 진입(Call·RunHook·Emit)을 감싸는 EI3 host가 진입이 끝날 때마다 부른다(EI2d2는 공개 API와 시험).
 - **`ObjectRegistry::MarkExternalWrite(access, handle)`:** 그 객체의 변경 표지(`MutationStamp`)를 올린다 — 객체 밖 저장소의 VM 직접 쓰기를 asset-set 재준비·undo 기대 표지가 알게 한다(SR-D7, 엔진 경로 쓰기는 Borrow가 이미 올린다 — 주석에 적는다). 오류는 `MutationStamp`와 같다(Alive가 아니면 CheckLive 규칙).
+- **구현 중 정한 것(EI2d2b):** (1) C++ 기반이 추상(생성 함수 없음)이면 Unsupported로 거부한다(대리 클래스는 FR3). (2) 기반이 Sparks 클래스면 그 레코드의 객체 밖 필드 함수표에는 등록이 채운 dispatcher 칸이 있으므로 상속 함수표는 fieldId·external만 다시 싣는다. (3) EI2c2 정정 — 타입 참조: ID 없는 Type 참조는 엔진 의미가 없는 타입(언어 타입 `Array<int>` 같은 컨테이너 원소 표기, 발급 대기 Sparks 클래스)이라 묶음만 만든다(IsA·AppendEnumName 거짓 — 전에는 거부해서 배열을 쓰는 모듈이 링크되지 않았다). 컴파일러는 Sparks 클래스 타입 참조에 그 클래스의 TypeId를 싣고(`as?`가 등록된 런타임 타입으로 판정된다), host는 ID가 있으면 등록된 엔진·Sparks 타입이거나 runtime이 더한 모듈의 CLAS 클래스(`ScriptHost::AddScriptClasses` — 링크 전에 더하고 실패하면 되돌린다)여야 묶는다. (4) 시험 도구 `FailWith`(준비 실패의 진단·링크·등록 사유를 실패 기록으로). (5) 리뷰 반영 — 객체 필드의 대상이 자기 자신이거나 이 runtime의 Sparks 클래스면 등록 전이어도 받는다(자기 참조·같은 모듈 뒤 클래스·상호 참조 — weak 대상은 등록을 요구하지 않는다), 엔진 타입만 Registry로 확인한다. interface 대상 객체 필드는 Unsupported로 거부한다(엔진 참조 쓰기·로드가 기대 타입을 클래스 native 키로만 대조해 엔진 경로가 쓸 수 없다 — 반쪽 동작 대신 EI2f에서 엔진 쪽 interface 대상 검사와 함께). 엔진 경로 문자열 쓰기도 instance 메모리 예산을 지킨다(`VmSession::InstanceBufferFits` — 넘으면 CapacityExceeded·경고 로그). prepared에 handle을 두고 commit에서 instance 번호를 단언한다. 통지 자리가 넘치면 원인 오류 로그(가정 위반 — 조용히 버리지 않는다). (6) 상속한 Sparks 필드의 raw load는 기반 클래스의 캡처를 읽는다 — SL 필드 초기값은 그 필드를 선언한 클래스의 `$init`만 쓰고(파생은 기반 필드의 초기값을 다시 정하지 못한다 — 03.11 필드 선언), 기반 구역은 기반 `$init`만 채우므로 파생 캡처의 기반 구역과 같다(XF-D11 유지).
 - **순서 제약:** EI2d2b부터 스크립트 객체를 저장할 수 있지만 레코드 대조(SR-D13)는 EI2d3이다 — d3 전에는 저장 왕복을 쓰는 사용처(EI3)를 열지 않는다(캡처를 attach와 raw load가 함께 쓰므로 XF-D11은 구조로 성립하고 대조는 안전망이다).
 - **시험:** 등록(스키마 필드·flag·기반 필드 상속, 함수·Event 필드·subobject·interface 구현 표가 있는 엔진 기반, Abstract 기반 아래 비 Abstract), 거부 사유(ID 0, 지원하지 않는 형식, component 생성, 다른 모듈 Sparks 기반 미등록 NotFound, 중간 실패의 되돌림), 생성(캡처 초기값 — 엔진 경로 읽기), NeedsInit 클래스 Initialize, 엔진 경로 쓰기 → VM 읽기와 그 통지, 다른 타입 객체를 엔진 경로로 넣으면 거부, VM SETF → FlushFieldWrites의 통지·변경 표지(다른 모듈 Sparks 기반 필드, SETF 뒤 Flush 전 회수), 문자열·객체 필드 왕복, Transient·SaveGame·ReadOnly 대응, 소멸 release(instance 없음), `UnregisterClasses`의 Busy와 회수 뒤 성공.
+
+## 11. 설계(EI2d3 — 레코드 대조·그래프 왕복)
+
+- **레코드 대조(SR-D13 — 리뷰 반영: 등록 탐침):** `RegisterClasses`가 등록을 마친 뒤 캡처한 클래스마다 override 없는 탐침 객체 하나를 만들어 `FindChangedFields`(ObjectSerialization — ScriptRuntime이 비공개로 의존한다)로 그 사슬의 스크립트 필드(FieldId)가 클래스 기본값 레코드와 같은지 보고, 탐침을 바로 파괴·회수한다(release가 instance를 뗀다). 다르면 필드마다 원인 오류 로그를 남기고 이 호출의 등록을 되돌려 InvalidArgument로 실패한다(캡처 저장소와 instance 저장소 해석의 어긋남 — host 불변식 위반이라 데이터 손상 코드가 아니다). 엔진 필드의 차이는 보지 않는다(엔진 생성자·subobject가 정하고 레코드도 같은 결과다). NeedsInit(레코드 없음)은 대조하지 않는다. 탐침을 만들 수 없는 클래스(Within·WorldOnly 등)는 원인 경고 뒤 건너뛴다. 생성 경로에 붙이지 않는 이유: 새 spawn은 생성 트랜잭션 안에서 spawn 매개변수·prefab override가 스크립트 필드를 바꿀 수 있어 정상 객체가 오탐된다.
+- **Initialize 계약:** NeedsInit 클래스의 새 spawn에서만 `RunInit`을 부른다(EI3 — OnConstruct 앞). 로드한 객체에는 부르지 않는다(attach 뒤 decode가 값을 채운다). 캡처한 클래스는 할 일이 없다.
+- **그래프 왕복:** 스크립트 객체의 그래프 저장·로드는 SE-O3 경로 그대로다(객체 밖 필드 codec이 상자를 거쳐 VM 저장소를 읽고, 로드는 attach(캡처 값) 뒤 staged decode가 저장된 필드만 prepare·commit으로 덮는다). 차이 저장(`GraphBaseline::Editor`)은 레코드(같은 캡처의 raw load)와 같은 값을 빼므로 생략된 필드는 로드 때 캡처 값 = 레코드 값으로 돌아온다. Transient 스크립트 필드(`@edit`·`@save` 없음)는 저장되지 않는다. 레코드 없는 클래스(NeedsInit — ExternalDefaults)는 전부 저장한다. 시험은 같은 Registry 안에서 저장·로드한다(아래 한계).
+- **알려진 한계(EI3·EI6 과제):** 스크립트 타입의 instance hook·객체 밖 함수표의 context는 그 타입을 등록한 runtime(Registry 하나)다. TypeRegistry를 여러 Registry(편집기 World·Tryout World)가 공유하면 다른 Registry의 객체 생성이 이 runtime의 attach를 불러 ToVm이 WrongContext로 실패하고, 같은 TypeId를 두 runtime이 등록할 수도 없다(AlreadyExists). EI3·EI6은 클래스 등록을 TypeRegistry 단위(공유)로 두고 다음을 함께 바꾼다: attach·release·객체 밖 함수표가 객체 handle의 Registry(`HandleDomain`)로 runtime을 찾는 dispatch, 캡처(`VmInitialValues` — Buf가 그것을 만든 session의 버퍼라 다른 session이 공유하면 경계가 깨진다)를 runtime별로 두거나 session과 무관한 값 표현으로 바꾸기, raw load(클래스 기본값 레코드)가 쓸 캡처의 출처, 모든 runtime의 객체가 사라진 뒤에만 공유 등록 해제.
+- **시험:** 클래스 기본값 분류(Present·WithoutRecord(ExternalDefaults) — NeedsInit은 `$init`을 금지 경로 함수로 바꾼 손 bytecode 모사), 등록 탐침 대조 통과(탐침 회수 — 붙은 instance 0), override한 객체의 Initialize 정상, 스크립트 필드 차이의 FindChangedFields, 그래프 저장·로드 왕복(정수·문자열, Transient는 캡처 값), 차이 저장 크기, NeedsInit 객체의 Initialize와 전부 저장 왕복.
+
+## 12. 설계(EI2f — 값 확장)
+
+- **하위 단계(의존 순):**
+
+  | 단계 | 내용 |
+  |---|---|
+  | EI2f1 Result 반환 | `ReturnsResult` 엔진 함수(`R<T>`)의 묶기·호출, 엔진 ErrorCode ↔ Sparks `Error` case 대응, VM host용 Result 버퍼 생성 API |
+  | ~~EI2f2 Name·Tag~~ | EI5로 옮김(아래 "EI2f2 이동") |
+  | EI2f3 Soft | VM `Soft<T>`(AssetId 두 Scalar slot) ↔ 엔진 SoftObjectReference(AssetId + objectPath) — objectPath가 있으면 손실이라 읽기 거부 |
+  | EI2f4 수학 미러 | 엔진 수학 struct(Vector2/3/4·Quaternion·Rotator·Transform·LinearColor·Matrix — CoreTypeBindings 미러) ↔ VM 수학 글자(`v2`·`v3`·`v4`·`q`·`r`·`t`·`c`·`m` — Scalar 묶음) |
+  | EI2f5 엔진 struct | `st`·StructField 묶기(배치 `structSlots`·`offset`), InitializeStruct, host struct 버퍼 API, 멤버 단위 경로 읽기·쓰기, struct 매개변수·반환(FunctionCall 반사 칸 접근) |
+  | EI2f6 컨테이너 | `A<…>`·`M<…>`·`S<…>` ↔ 엔진 Array·Map·Set(경로 Count·Index·Key 연산), 원소 접근 API |
+  | EI2f7 계산 속성 | 형식 10 REFS 둘째 ID(setter) — getter·setter FunctionId 묶기·호출, setter 실패 경고·값 유지(B33) |
+  | EI2f8 스크립트 필드 형식 | Sparks 클래스 필드의 enum(엔진 enum·Sparks enum 등록 — SR-D12)·struct·컨테이너·Name·Soft 형식 |
+  | EI2f9 component 필드 | `NEWC`·subobject attribute 필드 — default subobject(Prefab PF1)로 엔진이 만들고 attach가 slot을 채운다 |
+  | EI2f10 interface 대상 | 엔진 참조 쓰기·로드의 interface 기대 타입 검사(`Implements`) — 그 뒤 interface 대상 스크립트 필드를 받는다 |
+  | EI2f11 엔진 변경 → VM Changed | 스크립트 객체의 Registry 통지를 VM Changed 대기열로(엔진 경로 쓰기도 `on X.Changed`) — EI3와 함께 |
+
+- **빠진 형식의 자리(리뷰 반영):** `Class<T>`(ClassReference — VM은 이름 번호 Scalar)는 EI5(f2와 함께), 엔진 `Optional<T>` 필드·매개변수는 f5(aggregate 경로), `Text`(Loc)는 EI5. 순서는 표 그대로다(계획 순서 — EI3는 EI2 전체 뒤에 시작하므로 f9를 앞당길 이유가 없다).
+
+- **EI2f1 Result 반환:**
+  - 묶기: `ReturnsResult` 함수의 서술자는 `…>R<T>`(T는 결과 값 형식의 글자, `Result<void>`는 `R<void>` — 컴파일러 AppendDescriptor와 같다). T는 지금 대응하는 Scalar·문자열 형식이다. 객체 결과(`Result<T?>`)는 SparksBinding RMC2601·S0401로 노출되지 않으므로 묶기에서 거부한다.
+  - 결과 배치(SparksBytecode 2절 — VM `TRY`·`ENDEXEC`와 같다): T가 Scalar이거나 void면 Scalar Result(결과 창 Scalar 0번 = 코드, 1번부터 값 — 실패면 0), T가 Buf면 Buf Result 버퍼(VM `OK`·`ERR`와 같은 배치). 코드 규칙(0 성공, 실패는 `Error` case + 1)은 VM의 `VmErrorResultCode`·`VmScriptError` 하나를 host와 `ERR`가 같이 쓴다. host용 VM API `VmExecution::NewResult(code, valueBank, values)` — 값 slot의 Buf 참조는 늘 넘겨받는다(실패해도 놓는다), 예산은 보지 않는다(NewString과 같다).
+  - 함수 실패 셋(리뷰 반영): (a) OutOfMemory는 VM 실행 실패(host 경로와 같이 `call.Fail`), (b) WrongThread·WrongContext·ShuttingDown은 계약 위반 Fault(원인 로그), (c) 나머지는 Sparks `Error` case. (c)의 표(case 순서는 SL 03.08 — 끝에 범용 `Failed`를 더했다):
+
+    | `Error` case | 엔진 ErrorCode |
+    |---|---|
+    | NotFound | NotFound |
+    | InvalidArgument | InvalidArgument·Overflow·TypeMismatch·AlreadyExists·AlreadyRegistered·CycleDetected |
+    | Unsupported | Unsupported·UnsupportedCapability |
+    | Busy | Busy·NotReady |
+    | Failed | StaleHandle·Destroyed·ScopeClosed·Cancelled·CapacityExceeded·DependencyFailed·IoError·CorruptData·AuthenticationFailed, 표에 없는 코드(원인 경고 — 새 ErrorCode는 표에 더한다) |
+
+    LoadFailed·SpawnFailed·NotAuthority·AlreadyTraveling·ModuleUnloading은 해당 엔진 기능(EI4·EI3·네트워크)이 자기 실패를 그 case로 낼 때 대응을 더한다. 호출 장치 실패(대상 해석 — Destroyed 등)는 지금처럼 Fault다.
+  - 파괴 지연 대상의 건너뛴 Result 함수는 실패(`Error.Failed`)다(리뷰 반영 — 성공으로 알리면 스크립트가 성공 경로를 탄다, SparksBinding B12 문구에 더했다).
+  - 시험: Result<int32>·Result<bool>·Result<float32>·Result<enum> 성공, 실패 case 대응(표의 행), Result<void> 성공·실패, Result<string>(Buf Result), 문맥 오류 Fault, 서술자 `R<void>`·`R<s>` 대조, 파괴 지연 실패, `try`·`match`로 case를 꺼내는 스크립트.
+- **EI2f1 구현:** `VmScriptError`·`VmErrorResultCode`(SparksVm `Vm.h` — VM `ERR`와 host 공용), `VmExecution::NewResult`, `ScriptHost` — `R<T>` 서술자, Result 분기(`StopsExecution` 분류 → `Fault`, 표 `ErrorCases` → `Error` case, `WriteOutcome` Scalar·Buf Result), `KnowsErrorCode`(표 완전성), `ScalarOf`(WriteResult에서 분리). 시험 fixture `ResultTarget`(ReflectionTestFixtures `ResultFixture.h` — ClassDefaults 지문 golden에 줄 추가), `ScriptResultTests.cpp`(표의 모든 행·문맥 오류 Fault·float32·enum·void·string·파괴 지연 Failed·표 완전성), SparksVm `SparksVmContainer_HostResultBuffers`(성공·실패 배치, 잘못된 입력에서 넘긴 참조 놓음). 남은 것: Scalar Result의 여러 slot 값(f4 수학 미러에서 `WriteOutcome`이 값 slot 수를 받는다), 할당 실패 주입 시험(VM 버퍼 할당은 NFail 주입이 닿지 않는다 — 실행 단위 할당 실패 시험 체계와 함께), `try`·`match` 전파 golden.
+- **EI2f2 이동(개정 20):** Name·Tag·Class는 EI2에서 묶을 것이 없다 — 엔진 `Name`·`ClassReference` 필드는 Sparks에 노출할 수 없고(SparksBinding B4 표 — 이름 대응 타입 없음, `Class<T>` 노출은 Spawn과 함께), 태그 사전(SE-G2)이 없으며, `Class<T>`를 소비하는 엔진 함수(Spawn)는 EI3다. 그래서 VM 이름 번호 ↔ 엔진 Name 토큰 표·`AppendName`·`Class<T>` 대응은 EI5(리터럴·사전 묶기 — `Tag`·`Row`·`InputAction`)와 함께 한다. 그때까지 `n` 글자 필드·매개변수는 지금처럼 묶기에서 거부한다(Unsupported, 원인 문구).
+- **EI2f3 Soft:**
+  - 값 대응: 엔진 SoftObjectReference는 최상위에서 `Soft<T>?`다(SparksBinding B4 — 빈 값이 있다). VM 배치는 Scalar 3 slot `[있음, AssetLo, AssetHi]`(컴파일러 IrBuilder — `Soft<T>`는 AssetLo·AssetHi, `?`가 있음 표지를 앞에 붙인다), 서술자 `?<zs2>`다. AssetLo는 `Guid::low`, AssetHi는 `Guid::high`다 — 컴파일러는 에셋 id를 slot에 넣지 않으므로(`Asset(...)`은 host 리터럴, `Assets.Find`는 host 처리) 이 뜻은 host 약속이다. 정의는 한 곳(`ScriptHost::AssetSlots`·`AssetOfSlots`, VmHost `StartLoad` 주석)이고 필드·인자·반환(f3), `StartLoad`(EI4), `Asset` 리터럴·`Assets.Find`(EI5)가 모두 이 한 쌍을 쓴다.
+  - 엔진 → VM(필드 읽기·함수 반환): null(에셋 0·빈 경로)은 `[0, 0, 0]`, 에셋만 있으면 `[1, low, high]`. 객체 경로(objectPath — 에셋 안 하위 객체)가 있으면 Sparks `Soft<T>`로 나타낼 수 없어(에셋 단위 참조 — SL SD19) 읽기를 거부한다: 계약 위반 Fault와 원인 오류 로그(경로 — 이어서 멤버 이름 로그, 조용히 경로를 버리지 않는다). 경로 있는 값의 노출은 Sparks에 하위 객체 참조 표기가 생길 때 함께 정한다.
+  - VM → 엔진(필드 쓰기·함수 인자): `[0, 0, 0]`이면 null, `[1, lo, hi]`면 에셋 `Guid{high, low}`·빈 경로(경로가 있던 필드도 스크립트가 쓰면 에셋만 남는다). VM의 없음은 모든 slot이 0이고(묶음 같음은 비트 비교 — SparksVm 6절, 없음은 "표지 0과 0 slot") Sparks `Soft` 값은 `Asset(...)`·`Assets.Find`만 만들어 늘 에셋이 있으므로, 그 밖(있음 0·1 밖, 0이 아닌 slot을 단 없음, 에셋 0인 있음)은 계약 위반이다. host 값 변환의 계약 위반은 멤버 이름 원인 로그를 남긴다(인자·필드·결과 모두 — 조용한 Fault 없음).
+  - 에셋 종류(T) 검사는 하지 않는다: 엔진 SoftObjectReference의 대상 TypeId는 하위 객체 클래스이고 에셋 id만으로는 종류를 알 수 없다(로드 전) — 로드 결과의 타입 검사는 EI4 `Soft.Load`가 한다.
+  - `Result<Soft<T>?>`는 SparksBinding B14(RMC2601)로 노출되지 않으므로 묶기에서 거부한다(객체 참조 결과와 같다 — nullable 결과).
+  - host 일반화: 값 형식별 Scalar slot 수(`SlotsOf` — Soft 3, 그 밖 1)를 묶기(필드 `slots`)·인자 읽기·결과 쓰기·0 값 쓰기가 같이 쓴다. Scalar Result의 값 slot도 이 수를 따른다 — f3에는 여러 slot Result가 없으므로(`Result<Soft>` 거부) 그 경로는 f4 수학 미러 시험이 처음 덮는다.
+  - 컨테이너 원소(f6 컨테이너 단계 — f5 aggregate는 엔진 struct·Optional이다): `Array<Soft<T>>` 원소는 `?`가 없는 `zs2`(2 slot)다. 엔진 원소가 null이거나 경로가 있으면 읽기를 거부한다(계약 위반 — 원소 null은 Sparks `Soft<T>`에 없다).
+  - 시험 fixture `SoftTarget`(ReflectionTestFixtures `SoftFixture.h`): 필드 `asset`(SoftObjectRef<>)·`calls`, 함수 `Same()`(필드의 에셋만 담은 값 반환, const 아님)·`Exact()`(경로까지 담은 값 — 경로 있는 반환 거부)·`Holds(value)`(인자가 필드와 같은 에셋이고 경로가 없는지)·`Lookup()`(`Result<SoftObjectRef<>>` — 묶기 거부용). 시험(`ScriptSoftTests.cpp` — high·low가 다른 Guid): VM slot 직접 단언(필드 읽기·함수 반환 `[1, low, high]`, null `[0, 0, 0]`, slot을 준 인자 — 뒤바뀐 순서는 거짓), 다른 객체 값 복사 쓰기, slot에서 쓰기(`Guid{high, low}`)·null 쓰기, 만들 수 없는 값 셋(`[1,0,0]`·`[2,…]`·`[0,7,9]`)의 필드 쓰기·인자 Fault와 필드 불변, 경로 있는 값 읽기 Fault(필드·최상위 함수·엔진 함수 반환)와 스크립트 쓰기의 경로 비움, 원인·멤버 로그 단언(`ManualScriptLogs` 캡처 — 경로, slot 값, 멤버 이름), instance 격리(같은 instance 세 번째 fault — SparksRuntime 2.6절) 때문에 Fault 경우는 새 Probe 객체에서, 파괴 지연 대상 함수의 0 값(세 slot 0), 묶기 거부(필드 서술자 `?<zs3>` InvalidArgument, `Result<Soft>` Unsupported).
+- **EI2f3 구현:** `ScriptHost` — `LetterOf`(`?<zs2>`)·`SlotsOf`·`IsNullableKind`(Result 거부 문구), `FromScalars`(VM slot → FieldValue, 검사 뒤 쓰기, slot 값·enum case 원인 로그)·`ScalarsOf`(FieldValue → slot, 경로·enum 원인 로그), `AssetSlots`·`AssetOfSlots`(lo·hi 약속 한 곳), `Reported`·`StopOf`(멤버 이름 로그 — 인자·필드·결과·건너뛴 호출 0 값), `WriteOutcome`·`WriteResult` 여러 slot. VmHost `StartLoad` 주석에 lo·hi 뜻. 시험 fixture `SoftTarget`(ClassDefaults 지문 golden에 줄 추가), `ScriptSoftTests.cpp`, 시험 지원 `ScriptHostLogCapture`·`ManualScriptLogs`.

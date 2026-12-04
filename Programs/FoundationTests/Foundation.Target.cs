@@ -61,7 +61,9 @@ public sealed class EditorTestsTarget : TargetRules
     // Links Editor modules (UE bCompileAgainstEditor): editor code and editor data are both on.
     public override bool CompileWithEditor => true;
 
-    public override IReadOnlyList<string> Modules => ["EditorTests"];
+    // The shell modules are roots too so that the public header check covers them (the check walks the target modules — Docs/Design/RocksStrata
+    // section 16.2); RocksStrata itself is Modular and cannot check public headers.
+    public override IReadOnlyList<string> Modules => ["EditorTests", "EditorShellApi", "EditorFramework"];
 
     public override bool CheckPublicHeaders => true;
 

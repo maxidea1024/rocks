@@ -21,8 +21,12 @@
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/BodyMaterialResolver.h>
 #include <Collision/BodyMaterial.h>
+#include <Collision/CollisionShape.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/HitResult.h>
+#include <World/Physics/QueryFilter.h>
+#include <World/Physics/QueryParams.h>
 #include <World/Physics/TriangleMeshData.h>
 
 namespace physics_material_tests_file {
@@ -75,6 +79,10 @@ constexpr double DeadBounce = 0.1;
 constexpr double StripWidth = 100.0;
 constexpr usize TrianglesPerStrip = 2;
 constexpr usize StripsBeyondJoltLimit = 33;
+// hit 재질 시험(PH7b3): 바닥·구의 표면 종류, line trace 높이(cm)다.
+constexpr uint8 FloorSurface = 3;
+constexpr uint8 BallSurface = 5;
+constexpr double TraceHeight = 100.0;
 
 // 원천 에셋이 있는 재질(결합 방식을 재질 값으로 쓴다)의 표지 id다.
 constexpr AssetId MaterialAsset{Guid{0x504d415445524941ull, 1}};
@@ -297,8 +305,30 @@ SharedPtr<TriangleMeshData> SlotStrips(Allocator& allocator, usize strips) noexc
     return Move(made.Value());
 }
 
+// 실행 중 메시를 만드는 구성인지다(Release는 쿠킹 형상만 — PhysicsModule 7.1.30절 PH6e3b).
+constexpr bool RuntimeMeshes = ROCKS_BUILD_RELEASE == 0;
+
+// 띠 바닥 메시 원소다(SlotStrips). cooked면 슬롯과 함께 구운 쿠킹 형상만 쓴다(원천 없음 — Release
+// 경로, PH7b2b). 쿠킹이 실패하면 빈 메시 원소다(body 만들기가 실패해 시험이 드러낸다).
+BodyShapeElement StripsElement(Allocator& allocator, usize strips, bool cooked) noexcept {
+    SharedPtr<TriangleMeshData> floor = SlotStrips(allocator, strips);
+    if (!floor || !cooked) {
+        return BodyShapeElement::TriangleMesh(Move(floor));
+    }
+
+    auto shape = SharedPtr<CookedShape>::TryMake(allocator, allocator);
+    if (!shape ||
+        !CookTriangleMeshShape(floor->vertices.View(), floor->indices.View(), TestSettings(),
+                               *shape.Value(), floor->materialSlots.View())) {
+        return BodyShapeElement::TriangleMesh(SharedPtr<TriangleMeshData>());
+    }
+
+    return BodyShapeElement::CookedTriangleMesh(Move(shape.Value()));
+}
+
 // 띠 바닥(SlotStrips — 부분 재질 part, 슬롯 재질 표 table) 위 띠 slide에서 상자(기본 재질)를
-// SlideSpeed로 민 뒤의 수평 속도다. retable이 있으면 밀기 전에 표를 그것으로 바꾼다.
+// SlideSpeed로 민 뒤의 수평 속도다. retable이 있으면 밀기 전에 표를 그것으로 바꾼다. Release는 늘
+// 쿠킹 형상이다.
 double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table,
                        const BodyMaterial& part, const Span<const BodyMaterial>* retable = nullptr,
                        bool cooked = false) noexcept {
@@ -307,24 +337,8 @@ double StripSlideSpeed(usize strips, usize slide, Span<const BodyMaterial> table
         return -1.0;
     }
 
-    SharedPtr<TriangleMeshData> floor = SlotStrips(scene.allocator, strips);
-    if (!floor) {
-        return -1.0;
-    }
-
-    // cooked면 띠를 슬롯과 함께 구워 쿠킹 형상만 쓴다(원천 없음 — Release 경로, PH7b2b).
-    BodyShapeElement element = BodyShapeElement::TriangleMesh(floor);
-    if (cooked) {
-        auto shape = SharedPtr<CookedShape>::TryMake(scene.allocator, scene.allocator);
-        if (!shape ||
-            !CookTriangleMeshShape(floor->vertices.View(), floor->indices.View(), TestSettings(),
-                                   *shape.Value(), floor->materialSlots.View())) {
-            return -1.0;
-        }
-
-        element = BodyShapeElement::CookedTriangleMesh(Move(shape.Value()));
-    }
-
+    const BodyShapeElement element =
+        StripsElement(scene.allocator, strips, cooked || !RuntimeMeshes);
     const BodyShapeElement ground[] = {element};
     uint32 tag = 0;
     const PhysicsBodyHandle mesh =
@@ -657,9 +671,7 @@ TEST(PhysicsMaterial_WeldTriangleTableValidation) {
     const PhysicsBodyHandle root =
         scene.Add(cube, Vec3d::Zero(), BodyMotion::Dynamic, BodyMaterial{});
     REQUIRE(!root.IsNull());
-    SharedPtr<TriangleMeshData> strips = SlotStrips(scene.allocator, 1);
-    REQUIRE(strips);
-    const BodyShapeElement mesh[] = {BodyShapeElement::TriangleMesh(Move(strips))};
+    const BodyShapeElement mesh[] = {StripsElement(scene.allocator, 1, !RuntimeMeshes)};
     BodyMaterial bad[1];
     bad[0].restitution = 2.0;
     BodyWeldDesc weld;
@@ -724,12 +736,15 @@ TEST(PhysicsMaterial_TriangleSlotsBeyondJoltLimit) {
     REQUIRE(probe.scene);
     BodyMaterial table[StripsBeyondJoltLimit];
     table[StripsBeyondJoltLimit - 1] = WithSource(0.0, CombineMode::Min);
-    const double last =
-        StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 1, table, BodyMaterial{});
-    const double before =
-        StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 2, table, BodyMaterial{});
-    CHECK(math::Abs(last - SlideSpeed) <= FrictionlessTolerance);
-    CHECK(before >= 0.0 && before < SlideSpeed - FrictionlessTolerance);
+    // 쿠킹 형상은 32개 넘는 슬롯을 싣지 않으므로(슬롯 없이 굽는다) 실행 중 메시 구성에서만 본다.
+    if constexpr (RuntimeMeshes) {
+        const double last = StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 1, table,
+                                            BodyMaterial{});
+        const double before = StripSlideSpeed(StripsBeyondJoltLimit, StripsBeyondJoltLimit - 2,
+                                              table, BodyMaterial{});
+        CHECK(math::Abs(last - SlideSpeed) <= FrictionlessTolerance);
+        CHECK(before >= 0.0 && before < SlideSpeed - FrictionlessTolerance);
+    }
 
     SharedPtr<TriangleMeshData> floor = SlotStrips(probe.allocator, 2);
     REQUIRE(floor);
@@ -746,6 +761,105 @@ TEST(PhysicsMaterial_TriangleSlotsBeyondJoltLimit) {
     desc.triangleMaterials = bad;
     auto created = probe.scene->CreateBody(desc);
     CHECK(!created && created.Error() == ErrorCode::InvalidArgument);
+}
+
+// hit 재질(PH7b3 — UE FHitResult::PhysMaterial): returnPhysicalMaterial이면 질의 hit가 맞은 부분
+// 재질을 싣고(끄면 null·0), 삼각형이면 그 슬롯 재질이다. 접촉 hit의 hit 재질은 상대 쪽, self는 내
+// 쪽이다(UE NotifyHit).
+TEST(PhysicsMaterial_HitMaterials) {
+    MaterialScene scene;
+    REQUIRE(scene.scene);
+    scene.settings.notifyRigidBodyCollision = true;
+    BodyMaterial floorMaterial = WithSource(DefaultPhysicalMaterialFriction, CombineMode::Average);
+    floorMaterial.surfaceType = FloorSurface;
+    BodyMaterial ballMaterial;
+    ballMaterial.source = OtherMaterialAsset;
+    ballMaterial.surfaceType = BallSurface;
+    const BodyShapeElement ground[] = {
+        BodyShapeElement::Box(Vec3d(FloorHalf, FloorHalf, FloorThickness))};
+    const BodyShapeElement sphere[] = {BodyShapeElement::Sphere(BoxHalf)};
+    uint32 ballTag = 0;
+    uint32 floorTag = 0;
+    REQUIRE(!scene
+                 .Add(ground, Vec3d(0.0, 0.0, -FloorThickness), BodyMotion::Static, floorMaterial,
+                      &floorTag)
+                 .IsNull());
+    REQUIRE(
+        !scene.Add(sphere, Vec3d(0.0, 0.0, DropHeight), BodyMotion::Dynamic, ballMaterial, &ballTag)
+             .IsNull());
+
+    const QueryFilter filter =
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic));
+    const Vec3d side(FloorHalf * 0.5, 0.0, TraceHeight);
+    QueryParams plain;
+    HitResult hit;
+    REQUIRE(scene.scene->TraceLine(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight), filter, plain,
+                                   TraceMode::First, &hit, nullptr));
+    CHECK(hit.blockingHit && hit.physicalMaterial.IsNull() && hit.surfaceType == 0);
+    QueryParams withMaterial;
+    withMaterial.returnPhysicalMaterial = true;
+    REQUIRE(scene.scene->TraceLine(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight), filter,
+                                   withMaterial, TraceMode::First, &hit, nullptr));
+    CHECK(hit.physicalMaterial == MaterialAsset && hit.surfaceType == FloorSurface);
+
+    // 모든 hit 모드와 shape sweep도 같다.
+    Array<HitResult> all(scene.allocator);
+    REQUIRE(scene.scene->TraceLine(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight), filter,
+                                   withMaterial, TraceMode::All, nullptr, &all));
+    REQUIRE(!all.IsEmpty());
+    CHECK(all[0].physicalMaterial == MaterialAsset && all[0].surfaceType == FloorSurface);
+    HitResult swept;
+    REQUIRE(scene.scene->TraceShape(side, side - Vec3d(0.0, 0.0, 2.0 * TraceHeight),
+                                    Quatd::Identity(), CollisionShape::Sphere(BoxHalf), filter,
+                                    withMaterial, TraceMode::First, &swept, nullptr));
+    CHECK(swept.physicalMaterial == MaterialAsset && swept.surfaceType == FloorSurface);
+
+    const ObjectHandle ball{FakeRegistry, ballTag, FakeGeneration};
+    const ObjectHandle floorComponent{FakeRegistry, floorTag, FakeGeneration};
+    bool floorFound = false;
+    bool found = false;
+    for (int step = 0; step < MaxDropSteps && !found; ++step) {
+        REQUIRE(scene.Steps(1));
+        for (const PhysicsContactHit& contact : scene.scene->TakeContactHits()) {
+            if (contact.myComponent == ball) {
+                found = true;
+                CHECK(contact.hit.physicalMaterial == MaterialAsset &&
+                      contact.hit.surfaceType == FloorSurface);
+                CHECK(contact.selfPhysicalMaterial == OtherMaterialAsset &&
+                      contact.selfSurfaceType == BallSurface);
+            } else if (contact.myComponent == floorComponent) {
+                // 바닥 쪽은 거꾸로다(상대 = 구).
+                floorFound = true;
+                CHECK(contact.hit.physicalMaterial == OtherMaterialAsset &&
+                      contact.selfPhysicalMaterial == MaterialAsset);
+            }
+        }
+    }
+
+    CHECK(found && floorFound);
+}
+
+// 삼각형 hit 재질(PH7b3): complex trace가 띠 1에 맞으면 슬롯 1 재질이다.
+TEST(PhysicsMaterial_TriangleHitMaterial) {
+    MaterialScene scene;
+    REQUIRE(scene.scene);
+    BodyMaterial table[2];
+    table[0].source = MaterialAsset;
+    table[1].source = OtherMaterialAsset;
+    table[1].surfaceType = BallSurface;
+    const BodyShapeElement ground[] = {StripsElement(scene.allocator, 2, !RuntimeMeshes)};
+    REQUIRE(!scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, BodyMaterial{}, nullptr, table)
+                 .IsNull());
+    QueryParams params;
+    params.traceComplex = true;
+    params.returnPhysicalMaterial = true;
+    const Vec3d above(0.0, 1.5 * StripWidth, TraceHeight);
+    HitResult hit;
+    REQUIRE(scene.scene->TraceLine(
+        above, above - Vec3d(0.0, 0.0, 2.0 * TraceHeight),
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)), params,
+        TraceMode::First, &hit, nullptr));
+    CHECK(hit.physicalMaterial == OtherMaterialAsset && hit.surfaceType == BallSurface);
 }
 
 // 접촉 마찰 결합: 마찰 0·Min 재질 바닥과 기본 재질 상자는 Min(장면 기본 Average보다 크다)이라 결합

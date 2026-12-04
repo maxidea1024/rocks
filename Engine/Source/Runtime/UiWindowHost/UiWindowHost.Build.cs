@@ -15,5 +15,5 @@ public sealed class UiWindowHost : EngineModuleRules
 
     protected override string[] PublicDependencies => ["UiFramework", "UiRender", "PlatformWindow", "TextLayout", "RenderBase", "ModuleLoader"];
 
-    protected override string[] PrivateDependencies => ["Localization"];
+    protected override string[] PrivateDependencies => ["Localization", "HostConfig"];
 }
