@@ -15,6 +15,9 @@ namespace {
 constexpr uint32 NoCompileNode = NumericLimits<uint32>::Max();
 // Random Get 공유 범위의 마지막 값(SameData)이다.
 constexpr int64 ArrayRandomLastBehavior = 2;
+// Super Oscillator voice 상한·마지막 모양(Square)이다.
+constexpr int64 SuperOscillatorMaxVoices = 16;
+constexpr int64 SuperOscillatorLastShape = 3;
 
 // 평탄한 그래프의 노드 하나다.
 struct CompileNode {
@@ -222,6 +225,7 @@ private:
     Result<void> ReadConstant(uint32 index) noexcept;
     Result<void> ReadDelayProperties(uint32 index) noexcept;
     Result<void> ReadArrayRandomProperties(uint32 index) noexcept;
+    Result<void> ReadSuperOscillatorProperties(uint32 index) noexcept;
     Result<void> ReadVariable(uint32 index) noexcept;
     Result<ValueRead> ReadValueFields(nodegraph::NodePropertyReader& reader, SoundPinType type,
                                       uint32 index, Name pin, SoundValue& out) noexcept;
@@ -496,6 +500,36 @@ Result<void> SoundGraphCompilation::ReadArrayRandomProperties(uint32 index) noex
     }
 
     node.settings.ints[1] = static_cast<int32>(value.Value());
+    return Result<void>::Success();
+}
+
+// Super Oscillator voice 수([1, 16]으로 자른다 — UE)·모양([0, 3] 밖은 오류)을 설정에
+// 둔다(3.57.38절).
+Result<void> SoundGraphCompilation::ReadSuperOscillatorProperties(uint32 index) noexcept {
+    CompileNode& node = nodes_[index];
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator_, node.node->properties.bytes.View(),
+        GeneratedType<SoundSuperOscillatorProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The super oscillator properties cannot be read");
+    }
+
+    const SoundSuperOscillatorProperties defaults;
+    auto voices = reader.Value().ReadInteger("voices", defaults.voices);
+    auto shape = reader.Value().ReadInteger("waveshape", defaults.waveshape);
+    if (!voices || !shape || shape.Value() < 0 || shape.Value() > SuperOscillatorLastShape) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The super oscillator waveshape is out of range");
+    }
+
+    const int64 count = voices.Value() < 1                          ? 1
+                        : voices.Value() > SuperOscillatorMaxVoices ? SuperOscillatorMaxVoices
+                                                                    : voices.Value();
+    node.settings.ints[0] = static_cast<int32>(count);
+    node.settings.ints[1] = static_cast<int32>(shape.Value());
     return Result<void>::Success();
 }
 
@@ -807,6 +841,10 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
             }
         } else if (node.document->properties == SoundDocumentProperties::ArrayRandom) {
             if (auto read = ReadArrayRandomProperties(index); !read) {
+                return read;
+            }
+        } else if (node.document->properties == SoundDocumentProperties::SuperOscillator) {
+            if (auto read = ReadSuperOscillatorProperties(index); !read) {
                 return read;
             }
         }

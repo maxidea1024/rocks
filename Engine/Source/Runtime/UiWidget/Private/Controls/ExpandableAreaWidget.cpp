@@ -142,7 +142,7 @@ void ExpandableAreaWidget::SetExpanded(bool expanded) noexcept {
     }
 
     // 프로그램 변경은 필드 통지만 한다(UE UExpandableArea::SetIsExpanded — 21.5a절).
-    NotifyPropertyChanged("expanded");
+    LogNotifyFailure(NotifyChanged<&ExpandableAreaWidget::expanded_>(), "expanded");
 }
 
 Event<bool>& ExpandableAreaWidget::OnExpansionChanged() noexcept {

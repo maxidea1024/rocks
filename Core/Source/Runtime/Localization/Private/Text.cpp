@@ -58,17 +58,18 @@ void ReleaseText(TextNode* node) noexcept {
 }
 
 bool IsArgumentName(StringView name) noexcept {
-    if (name.IsEmpty() || name.ByteCount() > MaxTextArgumentNameBytes) {
+    if (name.IsEmpty() || name.ByteCount() > MaxTextArgumentNameBytes ||
+        !IsTextPatternUpper(name.Data()[0])) {
         return false;
     }
-    for (usize index = 0; index < name.ByteCount(); ++index) {
+
+    for (usize index = 1; index < name.ByteCount(); ++index) {
         const char value = name.Data()[index];
-        const bool letter = (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
-        const bool digit = value >= '0' && value <= '9';
-        if (!(letter || value == '_' || (index != 0 && digit))) {
+        if (!IsTextPatternWordCharacter(value) || value == '_') {
             return false;
         }
     }
+
     return true;
 }
 
@@ -137,15 +138,16 @@ usize WriteDecimal(char (&buffer)[DecimalBufferBytes], uint64 magnitude, bool ne
     return offset;
 }
 
-Result<detail::TextNode*> NewSignedNode(int64 value) noexcept {
+// kind는 Integer(Text::Integer — ASCII 표기) 또는 Number(서식 숫자 인자)다.
+Result<detail::TextNode*> NewSignedNode(int64 value, detail::TextKind kind) noexcept {
     char buffer[DecimalBufferBytes];
     // 최소 음수에 직접 부호를 반전하지 않아 signed overflow를 피한다.
     const uint64 magnitude =
         value < 0 ? static_cast<uint64>(-(value + 1)) + 1 : static_cast<uint64>(value);
     const usize offset = WriteDecimal(buffer, magnitude, value < 0);
-    auto created = NewSourceNode(detail::TextKind::Integer,
-                                 StringView(buffer + offset, DecimalBufferBytes - offset));
+    auto created = NewSourceNode(kind, StringView(buffer + offset, DecimalBufferBytes - offset));
     if (created) {
+        created.Value()->numberKind = detail::TextNumberKind::Signed;
         created.Value()->signedValue = value;
     }
 
@@ -155,11 +157,11 @@ Result<detail::TextNode*> NewSignedNode(int64 value) noexcept {
 Result<detail::TextNode*> NewUnsignedNode(uint64 value) noexcept {
     char buffer[DecimalBufferBytes];
     const usize offset = WriteDecimal(buffer, value, false);
-    auto created = NewSourceNode(detail::TextKind::Integer,
+    auto created = NewSourceNode(detail::TextKind::Number,
                                  StringView(buffer + offset, DecimalBufferBytes - offset));
     if (created) {
+        created.Value()->numberKind = detail::TextNumberKind::Unsigned;
         created.Value()->unsignedValue = value;
-        created.Value()->isUnsigned = true;
     }
 
     return created;
@@ -176,8 +178,9 @@ Result<detail::TextNode*> NewRealNode(double value) noexcept {
         platform::Fatal("Text real argument could not be formatted");
     }
 
-    auto created = NewSourceNode(detail::TextKind::Real, text.View());
+    auto created = NewSourceNode(detail::TextKind::Number, text.View());
     if (created) {
+        created.Value()->numberKind = detail::TextNumberKind::Real;
         created.Value()->realValue = value;
     }
 
@@ -256,13 +259,14 @@ Result<Text> Text::Localized(TextId id, uint64 sourceRevision, StringView fallba
     }
 
     // 아직 외부에 게시하지 않은 단독 소유 노드의 초기화만 변경한다.
+    created.Value()->patternSyntax = true;
     created.Value()->id = id;
     created.Value()->sourceRevision = sourceRevision;
     return Result<Text>::Success(Text(created.Value()));
 }
 
 Text Text::Integer(int64 value) noexcept {
-    auto created = NewSignedNode(value);
+    auto created = NewSignedNode(value, detail::TextKind::Integer);
     return created ? Text(created.Value()) : Text();
 }
 
@@ -292,6 +296,22 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
                 platform::Fatal("Text::Format received a duplicate argument name");
             }
         }
+    }
+
+    // 인자마다 넘긴 값의 종류다(Text·코드 문구는 Text, 정수·실수는 Number).
+    TextArgumentUse provided[MaxTextArguments];
+    for (usize index = 0; index < arguments.Size(); ++index) {
+        const TextArgumentValue::Kind kind = arguments[index].value.kind_;
+        provided[index] =
+            kind == TextArgumentValue::Kind::Text || kind == TextArgumentValue::Kind::Literal
+                ? TextArgumentUse::Text
+                : TextArgumentUse::Number;
+    }
+
+    if (!detail::FormatArgumentsMatchPattern(
+            *pattern.node_, arguments, Span<const TextArgumentUse>(provided, arguments.Size()))) {
+        // 데이터 pattern의 불일치다(코드 pattern은 이미 Fatal). pattern 그대로 보인다.
+        return pattern.Clone();
     }
 
     auto allocation = NewNode(detail::TextKind::Format);
@@ -336,7 +356,7 @@ Text Text::Format(const Text& pattern, Span<const TextArgument> arguments) noexc
             value = argument.value.text_->node_;
         } else {
             auto made = argument.value.kind_ == TextArgumentValue::Kind::SignedInteger
-                            ? NewSignedNode(argument.value.signed_)
+                            ? NewSignedNode(argument.value.signed_, detail::TextKind::Number)
                         : argument.value.kind_ == TextArgumentValue::Kind::UnsignedInteger
                             ? NewUnsignedNode(argument.value.unsigned_)
                             : NewRealNode(argument.value.real_);
@@ -370,7 +390,7 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
         return Result<void>::Success();
     case detail::TextKind::Format:
     case detail::TextKind::Integer:
-    case detail::TextKind::Real:
+    case detail::TextKind::Number:
         break;
     }
 

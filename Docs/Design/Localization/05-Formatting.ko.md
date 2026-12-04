@@ -24,7 +24,11 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - **패턴이 아닌 것**: Invariant(`Invariant`·`FromValue`)와 메타데이터 문구(6.2절)는 글자 그대로다. `{`가 든 고정 문구는 `Invariant("{")`로 쓴다. `Invariant`를 `Format`의 패턴으로 쓰면 그때만 패턴으로 읽고, 문법이 틀리면 코드 문구 계약 위반과 같이 처리한다(4.6절).
 - **에셋 문구의 원문**은 디자이너가 입력한다. 인스펙터의 Text 편집기가 확정할 때 문법을 검사해 틀리면 확정하지 않고 위치와 이유를 보인다. `text-check`도 에셋 원문을 검사한다(7.4절).
 - `plural`·`selectordinal` 안의 `#`는 그 숫자를 현재 언어 표기로 쓴 것이다.
-- 따옴표는 ICU의 `DOUBLE_OPTIONAL` 규칙이다: `'`가 `{`·`}`·`#`·`|` 앞에 올 때만 인용을 시작하고, `''`는 따옴표 하나다. 그래서 `Don't`는 그대로 쓴다. 지금 `Text::Format`의 `{{`·`}}`는 없앤다.
+- 따옴표는 ICU의 `DOUBLE_OPTIONAL` 규칙이다: `'`가 `{`·`}` 앞(그리고 `plural`·`selectordinal` 바로 아래 case 문구에서는 `#` 앞)에 올 때만 인용을 시작해 다음 홀로 선 `'`까지 글자 그대로이고(닫지 않으면 끝까지), `''`는 따옴표 하나다(인용 안에서도). 그래서 `Don't`는 그대로 쓴다. ICU의 `|`는 ChoiceFormat 전용이라 받지 않으므로 특별하지 않다(개정 4 정정 — LD29). 지금 `Text::Format`의 `{{`·`}}`는 없앤다(이제 문법 오류).
+- `#`는 `plural`·`selectordinal`의 case 문구 바로 아래에서만 그 숫자다. 그 안에 든 `select`의 case 문구에서는 글자다(ICU와 같다).
+- 인자 자리 안 공백(스페이스·탭·줄바꿈)은 넘어간다(`{ Count , number }`). `select`의 selector는 `[A-Za-z0-9_]+`다. 선택 인자 하나의 case는 `MaxTextFormatCases`(32)까지다.
+- 같은 이름을 숫자 자리(`number`·`plural`·`selectordinal`)와 글자 자리(`select`)에 같이 쓰면 문법 오류다(`{Name}`·`josa`는 어느 쪽과도 맞는다).
+- **구현(LZ1c)**: 파서는 `Localization/TextPattern.h`의 constexpr 파서 하나다. 검사 모드(`CheckTextPattern` — 인자 목록과 오류 위치, `ValidateTextPattern` — 문법만)와 출력 모드(`RenderTextPattern` — 처리기가 글자·값·case 선택을 낸다)가 같은 코드를 지난다. `Loc`의 컴파일 때 검사, intern 때 인자 목록, `Format` 대조, 해석이 모두 이것을 쓴다. 오류 종류는 `TextPatternError`(위치 포함)다.
 - 인자 이름은 PascalCase다. Sparks의 이름 있는 인자 라벨(PascalCase)과 같은 표기여서 원문의 `{Current}`와 스크립트의 `Current: hp`가 글자 그대로 맞는다(6.3절). C++도 같은 규칙이다.
 - `{N, number, ::group-off}`는 묶음 기호 없이 쓴다(연도, ID). ICU 숫자 skeleton 가운데 이것만 받는다.
 - 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`·`date`·`time`·`duration`은 받지 않는다(날짜·시각은 후속 — 11.3절).
@@ -47,6 +51,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 
 ### 5.4 한국어 조사(josa)
 
+- **LZ1c 상태**: 문법(조사 목록 검사 포함)은 LZ1c에서 받고, 해석은 아래 "그 밖" 표기(두 형태 함께 — `을(를)`, `(으)로`)를 늘 쓴다. 받침 판정은 LZ4에서 더한다(11장 LZ4 행).
 - 쓰는 법: `{Name}{Name, josa, 을}`. 조사 쌍의 어느 쪽을 적어도 같다(`을`·`를` 모두 을/를 쌍).
 - 쌍: 을/를, 이/가, 은/는, 와/과, 으로/로, 아/야, 이랑/랑, 이나/나, 이며/며, 이여/여. 목록 밖 조사(에게, 에서, 의 등)는 받침과 무관하므로 번역문에 그대로 쓴다.
 - 고르는 법: 인자를 푼 결과의 마지막 글자를 본다. 닫는 괄호·따옴표·공백은 건너뛴다.
@@ -118,3 +123,12 @@ Result<String> ResolveText(const Text& text, const TextContextSnapshot& context,
 - 진단(`missingTranslations`·`staleTranslations`)은 지금과 같다. 로그는 (언어, TextId)마다 한 번만 남긴다(같은 문구가 매 프레임 Warning을 내지 않게, 8.7절).
 - 결과가 `Result`인 것은 해석 한도(`TextResolveLimits` — 깊이·작업량) 초과 때문이다. 할당 실패는 Fatal이다(4.8절).
 - 작업량 단위: catalog 조회는 이진 탐색 한 번이 1이다(지금처럼 항목마다 1이 아니다 — 7.6절).
+- **LZ1c 해석 규칙**:
+  - Localized(코드·에셋 문구)와 그 번역은 인자가 없어도 서식으로 읽는다. Invariant·`FromValue`·`Text::Integer`는 글자 그대로다(노드의 패턴 표지 `patternSyntax` — Localized만 참, 메타데이터 문구의 글자 그대로 Localized는 LZ5).
+  - 숫자 인자(`Format`에 넘긴 정수·실수)는 `Number` 이력이고 임시 영어 규칙으로 쓴다: 정수부 3자리 묶음 `,`, 소수점 `.`, 실수는 소수 3자리까지 반올림 후 끝 0을 뗀다, NaN은 `NaN`, 무한대는 `∞`. `{N}`·`{N, number}`는 묶음, `::group-off`는 묶음 없음. `Text::Integer`는 ASCII 고정 표기 그대로다(인자로 넘겨도).
+  - 복수 범주와 `=N`은 표시되는 값(CLDR 피연산자 i·v)으로 고른다: 1.0은 `1`(one), 1.5는 other, 0.9996은 `1`(one), 절댓값으로 본다(-1도 one). `=N`이 범주보다 먼저다. 반올림해 0이 된 음수(-0.0, -0.0001)는 `-0`으로 보이고(ICU 기본 부호 표시와 같다) `=0`에 맞는다.
+  - `select`는 인자 Text를 지금 언어로 푼 문자열과 selector를 비교한다(없으면 `other`).
+  - 값이 없는 인자 자리(인자 없이 쓴 서식 문구 등)는 그 자리 원문(`{Name}`)을 그대로 두고 진단 `missingArguments`를 센다.
+  - 번역의 문법이 틀리면 원문으로 대신하고 `invalidTranslations`를 센다. 데이터 원문까지 틀리면 원문 글자 그대로다. 문법은 출력 전에 검사하므로(`RenderTextPattern`) 틀린 번역이 남긴 출력·진단은 없다.
+  - 출력은 case를 배열로 모으지 않는다: 선택 인자는 끝까지 읽어 원문 자리를 얻고, 처리기에 고를 기준(같은 `=N` 값·범주 이름·select 값)을 물은 뒤 다시 읽으며 고를 위치만 기억한다(중첩된 Text를 풀며 깊어지는 스택에 case 배열이 쌓이지 않게 — LZ1c 리뷰).
+  - 작업량: 서식 원문 byte를 두 번(검사와 출력), 결과 출력 byte를 한 번 센다(Localized "x" 하나 = 노드 1 + catalog 1 + 읽기 2 + 출력 1). 고른 case는 중첩 깊이만큼 더 읽힐 수 있으나 `MaxTextFormatDepth`로 묶인 상수 배다.

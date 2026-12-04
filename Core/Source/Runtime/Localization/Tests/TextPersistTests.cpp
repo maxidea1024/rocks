@@ -51,8 +51,8 @@ TEST(TextPersist_FormsAndUnsupportedHistories) {
         CHECK(!integer && integer.Error() == ErrorCode::Unsupported);
         CHECK(view.form == TextPersistentForm::Localized && view.source == "Hello");
 
-        Text pattern = Text::FromValue("count {n}");
-        Text formatted = Text::Format(pattern, {{"n", number}});
+        Text pattern = Text::FromValue("count {N}");
+        Text formatted = Text::Format(pattern, {{"N", number}});
         REQUIRE(formatted.IsValid());
         auto format = formatted.TryGetPersistentForm(view);
         CHECK(!format && format.Error() == ErrorCode::Unsupported);
@@ -87,9 +87,9 @@ TEST(TextPersist_CloneOutlivesOriginal) {
         REQUIRE(localized);
         localizedCopy = localized.Value().Clone();
 
-        Text pattern = Text::FromValue("{a}-{b}");
+        Text pattern = Text::FromValue("{A}-{B}");
         Text shared = Text::FromValue("x");
-        Text formatted = Text::Format(pattern, {{"a", shared}, {"b", shared}});
+        Text formatted = Text::Format(pattern, {{"A", shared}, {"B", shared}});
         formatCopy = formatted.Clone();
 
         Text empty;
@@ -143,16 +143,21 @@ TEST(TextPersist_IsIdenticalComparesHistory) {
         CHECK(!seven.IsIdentical(eight));
         CHECK(!seven.IsIdentical(sevenText));
 
-        Text pattern = Text::FromValue("count {n}");
-        Text patternAgain = Text::FromValue("count {n}");
-        Text formatted = Text::Format(pattern, {{"n", seven}});
-        Text formattedAgain = Text::Format(patternAgain, {{"n", sevenAgain}});
-        Text formattedEight = Text::Format(pattern, {{"n", eight}});
-        Text formattedRenamed = Text::Format(pattern, {{"m", seven}});
-        // 숫자 인자로 바로 넘긴 것도 같은 Integer 이력이다.
-        Text formattedNumber = Text::Format(pattern, {{"n", 7}});
+        Text pattern = Text::FromValue("count {N}");
+        Text patternAgain = Text::FromValue("count {N}");
+        Text formatted = Text::Format(pattern, {{"N", seven}});
+        Text formattedAgain = Text::Format(patternAgain, {{"N", sevenAgain}});
+        Text formattedEight = Text::Format(pattern, {{"N", eight}});
+        // 인자 이름이 다르면(원문도 그 이름을 쓴다) 다르다.
+        Text patternRenamed = Text::FromValue("count {M}");
+        Text formattedRenamed = Text::Format(patternRenamed, {{"M", seven}});
+        // 숫자로 바로 넘긴 인자는 Number 이력이라(해석이 언어 규칙으로 표기한다) ASCII 고정 표기인
+        // Text::Integer 인자와 다르다.
+        Text formattedNumber = Text::Format(pattern, {{"N", 7}});
+        Text formattedNumberAgain = Text::Format(patternAgain, {{"N", 7}});
         CHECK(formatted.IsIdentical(formattedAgain));
-        CHECK(formatted.IsIdentical(formattedNumber));
+        CHECK(!formatted.IsIdentical(formattedNumber));
+        CHECK(formattedNumber.IsIdentical(formattedNumberAgain));
         CHECK(!formatted.IsIdentical(formattedEight));
         CHECK(!formatted.IsIdentical(formattedRenamed));
 

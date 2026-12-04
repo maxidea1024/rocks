@@ -1,4 +1,4 @@
-#include <UiWidget/Text/TextLabelWidget.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
@@ -78,7 +78,7 @@ Result<void> TextLabelWidget::SetText(const Text& text) noexcept {
     }
 
     text_ = Move(copy);
-    NotifyPropertyChanged("text");
+    LogNotifyFailure(NotifyChanged<&TextLabelWidget::text_>(), "text");
     return Result<void>::Success();
 }
 
@@ -100,7 +100,7 @@ Result<void> TextLabelWidget::SetFontSize(float size) noexcept {
         }
 
         fontSize_ = size;
-        NotifyPropertyChanged("fontSize");
+        LogNotifyFailure(NotifyChanged<&TextLabelWidget::fontSize_>(), "fontSize");
     }
 
     return Result<void>::Success();
@@ -131,7 +131,7 @@ Result<void> TextLabelWidget::SetEllipsis(bool enabled) noexcept {
     }
 
     ellipsis_ = enabled;
-    NotifyPropertyChanged("ellipsis");
+    LogNotifyFailure(NotifyChanged<&TextLabelWidget::ellipsis_>(), "ellipsis");
     return Result<void>::Success();
 }
 

@@ -58,7 +58,7 @@ void EditableTextWidget::SetReadOnly(bool readOnly) noexcept {
 
     if (readOnly_ != readOnly) {
         readOnly_ = readOnly;
-        NotifyPropertyChanged("readOnly");
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::readOnly_>(), "readOnly");
     }
 }
 
@@ -85,7 +85,7 @@ Result<void> EditableTextWidget::SetText(StringView text) noexcept {
     }
 
     text_.Swap(copy);
-    NotifyPropertyChanged("text");
+    LogNotifyFailure(NotifyChanged<&EditableTextWidget::text_>(), "text");
     return Result<void>::Success();
 }
 
@@ -97,7 +97,7 @@ void EditableTextWidget::OnEditedText(ObjectRegistry& objects, StringView text) 
             return;
         }
 
-        NotifyPropertyChanged("text");
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::text_>(), "text");
     }
 
     // 구독자가 SetText를 불러도 받은 글자가 유효하게 사본을 넘긴다.
@@ -133,7 +133,7 @@ Result<void> EditableTextWidget::SetPassword(bool password) noexcept {
     }
 
     password_ = password;
-    NotifyPropertyChanged("password");
+    LogNotifyFailure(NotifyChanged<&EditableTextWidget::password_>(), "password");
     return Result<void>::Success();
 }
 
@@ -151,7 +151,7 @@ Result<void> EditableTextWidget::SetFontSize(float size) noexcept {
         }
 
         fontSize_ = size;
-        NotifyPropertyChanged("fontSize");
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::fontSize_>(), "fontSize");
     }
 
     return Result<void>::Success();
@@ -185,7 +185,12 @@ Result<void> EditableTextWidget::SetCaption(const Text& value, bool error) noexc
     }
 
     (error ? errorText_ : hintText_) = Move(copy);
-    NotifyPropertyChanged(error ? "errorText" : "hintText");
+    if (error) {
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::errorText_>(), "errorText");
+    } else {
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::hintText_>(), "hintText");
+    }
+
     return Result<void>::Success();
 }
 
@@ -212,7 +217,8 @@ void EditableTextWidget::SetSelectAllTextWhenFocused(bool value) noexcept {
 
     if (selectAllOnFocus_ != value) {
         selectAllOnFocus_ = value;
-        NotifyPropertyChanged("selectAllOnFocus");
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::selectAllOnFocus_>(),
+                         "selectAllOnFocus");
     }
 }
 
@@ -223,7 +229,8 @@ void EditableTextWidget::SetSelectAllTextOnCommit(bool value) noexcept {
 
     if (selectAllOnCommit_ != value) {
         selectAllOnCommit_ = value;
-        NotifyPropertyChanged("selectAllOnCommit");
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::selectAllOnCommit_>(),
+                         "selectAllOnCommit");
     }
 }
 
@@ -234,7 +241,7 @@ void EditableTextWidget::SetRevertTextOnEscape(bool value) noexcept {
 
     if (revertOnEscape_ != value) {
         revertOnEscape_ = value;
-        NotifyPropertyChanged("revertOnEscape");
+        LogNotifyFailure(NotifyChanged<&EditableTextWidget::revertOnEscape_>(), "revertOnEscape");
     }
 }
 

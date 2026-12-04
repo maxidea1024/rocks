@@ -101,6 +101,10 @@ Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
         return GeneratedType<SoundArrayRandomProperties>::Id();
     }
 
+    if (type.properties == SoundDocumentProperties::SuperOscillator) {
+        return GeneratedType<SoundSuperOscillatorProperties>::Id();
+    }
+
     switch (type.role) {
     case SoundDocumentRole::Constant:
         return GeneratedType<SoundConstantProperties>::Id();

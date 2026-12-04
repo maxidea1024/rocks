@@ -1,4 +1,4 @@
-#include <UiWidget/Text/MarkdownWidget.h>
+#include <UiWidget/Text/MarkdownWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
 namespace rocks::ui {
@@ -60,6 +60,7 @@ Result<void> MarkdownWidget::SetText(const Text& markdown) noexcept {
     }
 
     text_ = Move(copy);
+    LogNotifyFailure(NotifyChanged<&MarkdownWidget::text_>(), "text");
     return Result<void>::Success();
 }
 
@@ -75,7 +76,11 @@ Result<void> MarkdownWidget::SetFontSize(float size) noexcept {
         }
     }
 
-    fontSize_ = size;
+    if (fontSize_ != size) {
+        fontSize_ = size;
+        LogNotifyFailure(NotifyChanged<&MarkdownWidget::fontSize_>(), "fontSize");
+    }
+
     return Result<void>::Success();
 }
 
@@ -93,7 +98,7 @@ Result<void> MarkdownWidget::SetSelectable(bool selectable) noexcept {
     }
 
     selectable_ = selectable;
-    NotifyPropertyChanged("selectable");
+    LogNotifyFailure(NotifyChanged<&MarkdownWidget::selectable_>(), "selectable");
     return Result<void>::Success();
 }
 

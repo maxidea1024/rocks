@@ -54,7 +54,7 @@ Result<void> SpinBoxWidget::SetValue(float value) noexcept {
     }
 
     value_ = next;
-    NotifyPropertyChanged("value");
+    LogNotifyFailure(NotifyChanged<&SpinBoxWidget::value_>(), "value");
     return Result<void>::Success();
 }
 
@@ -327,7 +327,8 @@ Result<SharedPtr<Element>> SpinBoxWidget::BuildElement(ObjectRegistry& objects) 
                 auto* current = widget.Value().Get().Value();
                 if (current->CachedElement().Get() == native) {
                     current->value_ = static_cast<float>(value);
-                    current->NotifyPropertyChanged("value");
+                    current->LogNotifyFailure(current->NotifyChanged<&SpinBoxWidget::value_>(),
+                                              "value");
                     current->committed_.Broadcast({objects, objects.OwnerAccess(), owner},
                                                   static_cast<float>(value),
                                                   ToWidgetSpinCommitReason(reason));
@@ -341,7 +342,8 @@ Result<SharedPtr<Element>> SpinBoxWidget::BuildElement(ObjectRegistry& objects) 
                 auto* current = widget.Value().Get().Value();
                 if (current->CachedElement().Get() == native) {
                     current->value_ = static_cast<float>(value);
-                    current->NotifyPropertyChanged("value");
+                    current->LogNotifyFailure(current->NotifyChanged<&SpinBoxWidget::value_>(),
+                                              "value");
                     current->changed_.Broadcast({objects, objects.OwnerAccess(), owner},
                                                 static_cast<float>(value));
                 }

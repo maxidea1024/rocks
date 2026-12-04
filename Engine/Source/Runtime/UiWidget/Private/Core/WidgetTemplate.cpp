@@ -7,9 +7,16 @@
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogWidgetTemplate{"UiWidget.Template"};
+
+} // namespace
 
 WidgetTemplate::WidgetTemplate(Allocator& allocator) noexcept
     : properties_(allocator), animations_(allocator), graph_(allocator), bindings_(allocator),
@@ -169,6 +176,35 @@ Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects,
         return Result<RootRef<UserWidget>>::Failure(root.Error());
     }
 
+    // 모델·위젯 필드 통지 구독은 게시된 객체에만 건다(40.3절 — 생성 중에는 연결만 쌓았다).
+    {
+        auto published = objects.ResolveForWrite<UserWidget>(access, root.Value().Handle());
+        if (!published) {
+            return Result<RootRef<UserWidget>>::Failure(published.Error());
+        }
+
+        auto screen = published.Value().Get();
+        if (!screen) {
+            return Result<RootRef<UserWidget>>::Failure(screen.Error());
+        }
+
+        if (screen.Value()->modelConnections_) {
+            auto activated = screen.Value()->modelConnections_->Activate();
+            if (!activated) {
+                // 게시된 화면을 연결 없이 남기지 않는다 — 파괴를 요청하고 실패를 돌려준다.
+                if (auto destroyed = objects.RequestDestroy(access, root.Value().Handle());
+                    !destroyed) {
+                    Log::Warning(LogWidgetTemplate,
+                                 "A screen that failed to connect its bindings could not be "
+                                 "destroyed: {Error}",
+                                 ErrorCodeName(destroyed.Error()));
+                }
+
+                return Result<RootRef<UserWidget>>::Failure(activated.Error());
+            }
+        }
+    }
+
     // 게시된 객체에 저장된 이벤트 바인딩을 다시 만든다(EventReflection ED21 — 만들지 못한 바인딩은
     // 진단만 내고 실패가 아니다).
     (void)graph.BindEvents();
@@ -179,31 +215,6 @@ Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects,
     return objects.TryPin<UserWidget>(access, root.Value().Handle());
 }
 
-namespace {
-
-Result<SharedPtr<WidgetFieldBindings>>
-SourceNotifications(ObjectRegistry& objects, UserWidget& screen, const TypeLease& sourceType,
-                    const WidgetModelSource& source) noexcept {
-    if (source.object.IsNull()) {
-        return screen.FieldNotifications(objects);
-    }
-
-    if (!sourceType.IsNativeA(NativeTypeKey<Widget>())) {
-        return source.notifications
-                   ? Result<SharedPtr<WidgetFieldBindings>>::Success(source.notifications)
-                   : Result<SharedPtr<WidgetFieldBindings>>::Failure(ErrorCode::NotReady);
-    }
-
-    auto widget = objects.ResolveForWrite<Widget>(objects.OwnerAccess(), source.object);
-    if (!widget) {
-        return Result<SharedPtr<WidgetFieldBindings>>::Failure(widget.Error());
-    }
-
-    return widget.Value().Get().Value()->FieldNotifications(objects);
-}
-
-} // namespace
-
 Result<void> WidgetTemplate::ConnectViewModel(ObjectRegistry& objects, ConstructionContext& stage,
                                               ObjectHandle owner, UserWidget& screen,
                                               Span<const ObjectHandle> nodes,
@@ -213,8 +224,7 @@ Result<void> WidgetTemplate::ConnectViewModel(ObjectRegistry& objects, Construct
     }
 
     const bool external = viewModelType_ != TypeId{};
-    if (external != !model.object.IsNull() ||
-        (model.notifications && &model.notifications->Registry() != &objects)) {
+    if (external != !model.object.IsNull()) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
@@ -263,17 +273,8 @@ Result<void> WidgetTemplate::ConnectViewModel(ObjectRegistry& objects, Construct
         }
 
         if (!screen.modelConnections_) {
-            auto source = SourceNotifications(objects, screen, type.Value(), model);
-            if (!source) {
-                return Result<void>::Failure(source.Error());
-            }
-
-            if (model.notifications && model.notifications.Get() != source.Value().Get()) {
-                return Result<void>::Failure(ErrorCode::WrongContext);
-            }
-
-            auto links = SharedPtr<WidgetModelConnections>::TryMake(allocator, allocator,
-                                                                    Move(source.Value()));
+            // 통지는 모델·위젯 객체의 Notify 필드 구독이다(40.3절 — 모델 종류와 무관).
+            auto links = SharedPtr<WidgetModelConnections>::TryMake(allocator, allocator, objects);
             if (!links) {
                 return Result<void>::Failure(links.Error());
             }
@@ -283,16 +284,6 @@ Result<void> WidgetTemplate::ConnectViewModel(ObjectRegistry& objects, Construct
 
         Result<void> linked = Result<void>::Success();
         if (connection.binding.twoWay) {
-            auto widget = stage.GetForWrite<Widget>(target);
-            if (!widget) {
-                return Result<void>::Failure(widget.Error());
-            }
-
-            auto stream = widget.Value()->FieldNotifications(objects);
-            if (!stream) {
-                return Result<void>::Failure(stream.Error());
-            }
-
             WidgetFieldBindings::Setter reverse;
             if (type.Value().IsNativeA(NativeTypeKey<Widget>())) {
                 auto sourceProperty = ResolveWidgetProperty(type.Value(), step.fieldId);
@@ -303,9 +294,9 @@ Result<void> WidgetTemplate::ConnectViewModel(ObjectRegistry& objects, Construct
                 reverse = sourceProperty.Value().live();
             }
 
-            linked = screen.modelConnections_->AddTwoWay(
-                handle, step.fieldId, target, connection.binding.targetField, Move(stream.Value()),
-                accessor.Value().live(), Move(reverse));
+            linked = screen.modelConnections_->AddTwoWay(handle, step.fieldId, target,
+                                                         connection.binding.targetField,
+                                                         accessor.Value().live(), Move(reverse));
         } else {
             linked = screen.modelConnections_->Add(handle, step.fieldId, target,
                                                    accessor.Value().live());

@@ -104,6 +104,9 @@ private:
     // 노드 실행 문맥의 칸 포인터 배열(program PinSlots 순)과 노드 상태 포인터(실행 순)다.
     Array<void*> pinAddresses_;
     Array<void*> nodeStates_;
+    // 노드 자원 자리(없으면 null — 만든 것만 채운다)와 그 저장소다(3.57.38절).
+    Array<void*> nodeResources_;
+    uint8* resources_ = nullptr;
     // 입력마다 64비트 값 칸(원자 — 제어 쪽이 쓰고 RT가 블록 시작에 읽는다), trigger 계수와 RT가 본
     // 계수다.
     Array<uint64> values_;
