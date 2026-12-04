@@ -18,8 +18,6 @@ constexpr LogCategory LogOutlinerRow{"UiDemo.Outliner"};
 constexpr Vec2 OutlinerIconSize{16, 16};
 constexpr Vec2 OutlinerEyeSize{16, 16};
 constexpr float OutlinerCellGap = 4.0f;
-constexpr float AlternateRowOpacity = 0.65f;
-constexpr float HoveredRowOpacity = 0.45f;
 // 숨은 액터 이름의 불투명도다.
 constexpr float OutlinerHiddenOpacity = 0.5f;
 
@@ -283,10 +281,10 @@ Result<void> OutlinerRow::OnPaint(PaintList& list, int32 layer) const noexcept {
         background = StyleBrush::Color(ThemeSlot::Select);
     } else if (hoverCount_ != 0) {
         background = StyleBrush::Color(ThemeSlot::Hover);
-        background.opacity = HoveredRowOpacity;
+        background.opacity = GalleryHoveredRowOpacity;
     } else if (item_.listIndex % 2 != 0) {
         background = StyleBrush::Color(ThemeSlot::Header);
-        background.opacity = AlternateRowOpacity;
+        background.opacity = GalleryAlternateRowOpacity;
     } else {
         return Result<void>::Success();
     }

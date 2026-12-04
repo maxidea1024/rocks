@@ -55,25 +55,7 @@ GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
         return Result<SharedPtr<MenuBar>>::Failure(ErrorCode::NotReady);
     }
 
-    if (dragDrop_.sample) {
-        auto registered = app.RegisterDragCandidate(dragDrop_.sample->colorZone);
-        if (registered) {
-            registered = app.RegisterDragCandidate(dragDrop_.sample->anyZone);
-        }
-
-        if (registered) {
-            registered = app.RegisterDragCandidate(dragDrop_.sample->fileZone);
-        }
-
-        if (registered && contentBrowser_) {
-            registered = contentBrowser_->RegisterOsFileDragCandidates(app);
-        }
-
-        if (!registered) {
-            return Result<SharedPtr<MenuBar>>::Failure(registered.Error());
-        }
-    }
-
+    // 끌기 후보는 요소가 창에 붙을 때 스스로 등록한다(DragCandidateLink — 36.3절).
     return gallery::BuildMainMenu(context_, app, definitions_, *commands_, window, area,
                                   browserDock_, layout_.docking, &openProjectSettings_);
 }
@@ -522,18 +504,6 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
         if (result) {
             result = AddTab(dock, ContentBrowserTab, browserDock_);
         }
-    }
-
-    // Keep old saved layouts readable until the obsolete top-level Details tab is removed.
-    if (result) {
-        auto legacy = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-        auto header = MakeText(context_, DetailsTab);
-        if (!legacy || !header) {
-            return Result<SharedPtr<DockManager>>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        result =
-            dock.RegisterTab({DetailsTab, header.Value(), legacy.Value(), DockRole::Panel, true});
     }
 
     if (result) {

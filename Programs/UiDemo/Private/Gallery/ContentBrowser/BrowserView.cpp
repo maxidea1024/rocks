@@ -512,11 +512,6 @@ void BrowserView::SetOsFileDragOver(bool over) noexcept {
     SetOsFileDragState(over, over);
 }
 
-Result<void> BrowserView::RegisterOsFileDragCandidates(Application& app) noexcept {
-    auto result = app.RegisterDragCandidate(tilePanel_);
-    return result ? app.RegisterDragCandidate(listPanel_) : Move(result);
-}
-
 void BrowserView::SetOsFileDragState(bool candidate, bool over) noexcept {
     if (tilePanel_) {
         tilePanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::Tiles,

@@ -4,29 +4,24 @@
 
 namespace rocks::ui::gallery {
 
-namespace {
-
-constexpr usize MaxLogLines = 1000;
-}
-
 LogBuffer::LogBuffer(Allocator& allocator) noexcept : allocator_(allocator), lines_(allocator) {
 }
 
 Result<void> LogBuffer::Append(StringView text) noexcept {
     String line(allocator_);
-    auto copied = line.TryAssign(text);
-    if (!copied) {
+    if (auto copied = line.TryAssign(text); !copied) {
         return copied;
     }
 
     platform::LockGuard lock(mutex_);
-    auto added = lines_.TryPushBack(Move(line));
-    if (!added) {
-        return added;
-    }
-
-    if (lines_.Size() > MaxLogLines) {
-        (void)lines_.TryRemoveAt(0);
+    if (lines_.Size() < OutputLogLineCapacity) {
+        if (auto added = lines_.TryPushBack(Move(line)); !added) {
+            return added;
+        }
+    } else {
+        // 가득 찼으면 가장 오래된 줄을 덮는다(앞을 지우며 당기지 않는다).
+        lines_[first_] = Move(line);
+        first_ = (first_ + 1) % OutputLogLineCapacity;
     }
 
     ++revision_;
@@ -40,7 +35,8 @@ Result<bool> LogBuffer::Read(String& text, uint64& revision) noexcept {
     }
 
     StringBuilder<> all(allocator_);
-    for (const String& line : lines_) {
+    for (usize i = 0; i < lines_.Size(); ++i) {
+        const String& line = lines_[(first_ + i) % lines_.Size()];
         auto added = all.TryAppend(line.View());
         if (added) {
             added = all.TryAppend("\n");
@@ -62,28 +58,12 @@ Result<bool> LogBuffer::Read(String& text, uint64& revision) noexcept {
 void LogBuffer::Clear() noexcept {
     platform::LockGuard lock(mutex_);
     lines_.Clear();
+    first_ = 0;
     ++revision_;
 }
 
 Allocator& LogBuffer::GetAllocator() const noexcept {
     return allocator_;
-}
-
-GalleryLogSink::GalleryLogSink(SharedPtr<LogBuffer> buffer) noexcept : buffer_(Move(buffer)) {
-}
-
-Result<void> GalleryLogSink::Write(const LogEvent& event) noexcept {
-    StringBuilder<> line(buffer_->GetAllocator());
-    const LogLayout layout = LogLayout::DefaultConsole();
-    layout.Render(event, {static_cast<StringBuilderBase*>(&line),
-                          [](void* context, StringView text) noexcept {
-                              static_cast<StringBuilderBase*>(context)->Append(text);
-                          }});
-    if (auto formatted = line.Status(); !formatted) {
-        return formatted;
-    }
-
-    return buffer_->Append(line.View().TrimAscii());
 }
 
 } // namespace rocks::ui::gallery

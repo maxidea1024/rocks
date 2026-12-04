@@ -11,12 +11,24 @@
 
 namespace rocks::ui {
 
+namespace {
+
+// 읽어 들일 칸 크기다(완성 이미지 픽셀을 비교한다).
+constexpr uint32 ProbeExtent = 8;
+constexpr usize RgbaChannels = 4;
+// 시험 서버 이미지는 중립 회색 128이다 — sRGB 왕복 반올림으로 ±2를 허용한다.
+constexpr uint8 GrayMin = 126;
+constexpr uint8 GrayMax = 130;
+constexpr uint8 OpaqueAlpha = 255;
+
+} // namespace
+
 int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringView url) noexcept {
-    constexpr uint32 extent = 8;
+    constexpr uint32 extent = ProbeExtent;
     constexpr uint64 timeoutNs = 10'000'000'000;
     const auto fail = [](StringView step) noexcept {
         Log::Error(LogUiDemo, "Web image pixel test failed at {Step}", step);
-        return 1;
+        return RemoteImagePixelsFailed;
     };
 
     image::RemoteImageService images(allocator);
@@ -64,18 +76,18 @@ int VerifyRemoteImagePixels(Allocator& allocator, UiRenderer& renderer, StringVi
     if (!view.Value()->OnPaint(paint, 0) || !batch.Build(paint) ||
         !DrawAndCapture(renderer, buffer, target.Value(), extent, extent, {1, 0, 1, 1}, batch,
                         pixels) ||
-        pixels.Size() != extent * extent * 4) {
+        pixels.Size() != extent * extent * RgbaChannels) {
         return fail("readback");
     }
 
-    for (usize offset = 0; offset < pixels.Size(); offset += 4) {
-        for (usize channel = 0; channel < 3; ++channel) {
-            if (pixels[offset + channel] < 126 || pixels[offset + channel] > 130) {
+    for (usize offset = 0; offset < pixels.Size(); offset += RgbaChannels) {
+        for (usize channel = 0; channel + 1 < RgbaChannels; ++channel) {
+            if (pixels[offset + channel] < GrayMin || pixels[offset + channel] > GrayMax) {
                 return fail("sRGB");
             }
         }
 
-        if (pixels[offset + 3] != 255) {
+        if (pixels[offset + RgbaChannels - 1] != OpaqueAlpha) {
             return fail("alpha");
         }
     }

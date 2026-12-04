@@ -1,5 +1,9 @@
 #include "BrowserScrollPanel.h"
 
+#include "../../DemoLog.h"
+
+#include <Core/Diagnostics/Log.h>
+
 #include <Core/Math/MathUtility.h>
 #include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Lists/ListView.h>
@@ -8,8 +12,27 @@
 
 namespace rocks::ui::gallery {
 
+namespace {
+
+// OS 파일 드롭 강조다(후보는 옅게, 활성은 진하게 — 테마 Primary).
+constexpr float DropCandidateFillOpacity = 0.08f;
+constexpr float DropActiveFillOpacity = 0.22f;
+constexpr float DropCandidateOutline = 1.0f;
+constexpr float DropActiveOutline = 2.0f;
+
+} // namespace
+
 BrowserScrollPanel::BrowserScrollPanel(Allocator& allocator) noexcept
     : Element(allocator), allocator_(allocator) {
+}
+
+BrowserScrollPanel::~BrowserScrollPanel() noexcept {
+    candidateLink_.Detach(*this);
+}
+
+void BrowserScrollPanel::OnUiHostServicesChanged() noexcept {
+    Element::OnUiHostServicesChanged();
+    candidateLink_.Attach(*this);
 }
 
 Result<void> BrowserScrollPanel::Initialize(const SharedPtr<Element>& content,
@@ -112,15 +135,18 @@ void BrowserScrollPanel::SetOsFileDragState(bool candidate, bool over) noexcept 
 
     fileCandidate_ = candidate;
     fileOver_ = over;
-    auto brush =
-        candidate ? StyleBrush::RoundedBox(LinearColor{0.04f, 0.28f, 0.65f, over ? 0.22f : 0.08f},
-                                           0, LinearColor{0, 0, 0, 0}, over ? 2.0f : 1.0f)
-                  : StyleBrush::None();
+    // 후보는 테마 Primary로 옅게, 포인터가 올라오면 진하게·굵게 그린다(36.2.1절).
+    StyleBrush brush = StyleBrush::None();
     if (candidate) {
-        brush.outlineColor = ColorRef::FromTheme(ThemeSlot::Primary);
+        brush = StyleBrush::RoundedBox(ThemeSlot::Primary, 0, ThemeSlot::Primary,
+                                       over ? DropActiveOutline : DropCandidateOutline);
+        brush.opacity = over ? DropActiveFillOpacity : DropCandidateFillOpacity;
     }
 
-    (void)dropHighlight_->SetStyleBrush(brush);
+    if (auto set = dropHighlight_->SetStyleBrush(brush); !set) {
+        Log::Warning(LogUiDemo, "The drop highlight could not be set: {Error}",
+                     ErrorCodeName(set.Error()));
+    }
 }
 
 bool BrowserScrollPanel::IsOsFileDragCandidate() const noexcept {

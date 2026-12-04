@@ -31,6 +31,15 @@ DropZone::DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bo
     SetClipToBounds(true);
 }
 
+DropZone::~DropZone() noexcept {
+    candidateLink_.Detach(*this);
+}
+
+void DropZone::OnUiHostServicesChanged() noexcept {
+    Element::OnUiHostServicesChanged();
+    candidateLink_.Attach(*this);
+}
+
 Result<void> DropZone::Initialize(StringView title) noexcept {
     auto titleLabel = MakeText(context_, title, NormalBoldFont);
     auto contentsLabel =

@@ -37,6 +37,11 @@ struct GalleryContext {
 };
 
 // UE 갤러리 이름표 색(AppStyle "Colors.White50" — 흰색 50%)이다.
+// 견본 표 줄무늬·올림 바탕 불투명도다(Outliner·Content Browser 행 — 테마 Header·Hover 색에 곱한다,
+// UE STableRow 줄무늬와 비슷한 값).
+inline constexpr float GalleryAlternateRowOpacity = 0.65f;
+inline constexpr float GalleryHoveredRowOpacity = 0.45f;
+
 inline constexpr LinearColor LabelColor{1.0f, 1.0f, 1.0f, 0.5f};
 
 // UE 글꼴 지정(StarshipCoreStyle.cpp 34–44행)이다.

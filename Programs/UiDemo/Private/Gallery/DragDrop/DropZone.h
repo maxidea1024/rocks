@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DragCandidateLink.h"
 #include "DragDropStatus.h"
 
 // 놓을 곳이다(Docs/Design/UiToolkit 29.6절). "Colors only"는 칩(ChipDragOperation)만, "Anything"은
@@ -16,6 +17,7 @@ class DropZone final : public Element {
 public:
     DropZone(GalleryContext& context, SharedPtr<DragDropStatus> status, bool colorsOnly,
              bool osFilesOnly = false) noexcept;
+    ~DropZone() noexcept override;
 
     Result<void> Initialize(StringView title) noexcept;
     // 놓인 이름을 지운다(Reset).
@@ -40,6 +42,10 @@ public:
     void SetOsFileDragOver(bool over) noexcept;
     void SetOsFileDragCandidate(bool candidate) noexcept;
 
+protected:
+    // 붙은 창의 Application에 끌기 후보로 등록한다(DragCandidateLink).
+    void OnUiHostServicesChanged() noexcept override;
+
 private:
     bool Accepts(const DragOperation* operation) const noexcept;
     void ShowContents() noexcept;
@@ -56,6 +62,7 @@ private:
     Optional<bool> verdict_{};
     SharedPtr<TextLabel> titleLabel_;
     SharedPtr<TextLabel> contentsLabel_;
+    DragCandidateLink candidateLink_;
 };
 
 } // namespace rocks::ui::gallery

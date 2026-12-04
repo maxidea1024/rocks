@@ -13,7 +13,13 @@ namespace rocks::ui::gallery {
 namespace {
 
 constexpr LogCategory LogOutput{"UiDemo.OutputLog"};
-constexpr double RefreshInterval = 0.2;
+constexpr double RefreshInterval = OutputLogRefreshSeconds;
+// 끝에서 이 픽셀 안이면 끝에 있다고 본다(줄 높이 반올림 여유).
+constexpr float TailSnapTolerance = 2.0f;
+// 입력과 출력 사이 간격이다.
+constexpr float InputGap = 4.0f;
+constexpr StringView LogCommandPrefix = "log ";
+constexpr StringView InputHint = "Enter command (help for options)";
 
 class ConsoleOutput final : public config::ConsoleSink {
 public:
@@ -27,6 +33,15 @@ public:
 private:
     SharedPtr<LogBuffer> buffer_;
 };
+
+// 버퍼에 줄을 더하고 실패하면 남긴다(할당 실패 — 줄 하나를 잃는다).
+void AppendLine(LogBuffer& buffer, StringView line) noexcept {
+    if (auto added = buffer.Append(line); !added) {
+        Log::Warning(LogOutput, "An Output Log line could not be stored: {Error}",
+                     ErrorCodeName(added.Error()));
+    }
+}
+
 } // namespace
 
 OutputLogView::OutputLogView(Allocator& allocator, SharedPtr<LogBuffer> buffer,
@@ -41,13 +56,25 @@ OutputLogView::OutputLogView(Allocator& allocator, SharedPtr<LogBuffer> buffer,
 Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noexcept {
     const Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
                              .writeClipboardText = &platform::WriteClipboardText};
+    if (!buffer_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+    if (!stack) {
+        return Result<void>::Failure(stack.Error());
+    }
+
     auto output =
         SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper, clipboard, true);
+    if (!output) {
+        return Result<void>::Failure(output.Error());
+    }
+
     auto input =
         SharedPtr<EditableTextBox>::TryMake(allocator_, allocator_, shaper, clipboard, false);
-    if (!stack || !output || !input || !buffer_) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (!input) {
+        return Result<void>::Failure(input.Error());
     }
 
     auto ready = output.Value()->Initialize("", NormalFontSize);
@@ -56,7 +83,7 @@ Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noex
     }
 
     if (ready) {
-        auto hint = Text::Invariant(allocator_, "Enter command (help for options)");
+        auto hint = Text::Invariant(allocator_, InputHint);
         ready = hint ? input.Value()->Editor().SetHintText(hint.Value())
                      : Result<void>::Failure(hint.Error());
     }
@@ -72,7 +99,7 @@ Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noex
     }
 
     if (ready) {
-        ready = stack.Value()->TryAddSlot(input.Value(), {.before = 4});
+        ready = stack.Value()->TryAddSlot(input.Value(), {.before = InputGap});
     }
 
     if (ready) {
@@ -93,11 +120,17 @@ Result<void> OutputLogView::Initialize(const SharedPtr<TextShaper>& shaper) noex
             }
 
             String copy(allocator_);
-            if (!copy.TryAssign(text)) {
+            if (auto copied = copy.TryAssign(text); !copied) {
+                Log::Warning(LogOutput, "The console command could not be copied: {Error}",
+                             ErrorCodeName(copied.Error()));
                 return;
             }
 
-            (void)input_->Editor().SetText("");
+            if (auto cleared = input_->Editor().SetText(""); !cleared) {
+                Log::Warning(LogOutput, "The console input could not be cleared: {Error}",
+                             ErrorCodeName(cleared.Error()));
+            }
+
             Execute(copy.View());
         }));
     Refresh();
@@ -118,27 +151,29 @@ void OutputLogView::Execute(StringView command) noexcept {
 
     StringBuilder<> line(allocator_);
     if (line.TryAppendFormat("> {}", command)) {
-        (void)buffer_->Append(line.View());
+        AppendLine(*buffer_, line.View());
     }
 
     if (command == "help") {
-        (void)buffer_->Append("Commands: help, clear, log <message>. Engine console commands are "
-                              "forwarded when a ConfigContext is available.");
-    } else if (command.StartsWith("log ")) {
-        Log::Info(LogOutput, "{Message}", command.SliceBytes(4, command.ByteCount() - 4));
+        AppendLine(*buffer_, "Commands: help, clear, log <message>. Engine console commands are "
+                             "forwarded when a ConfigContext is available.");
+    } else if (command.StartsWith(LogCommandPrefix)) {
+        Log::Info(LogOutput, "{Message}",
+                  command.SliceBytes(LogCommandPrefix.ByteCount(),
+                                     command.ByteCount() - LogCommandPrefix.ByteCount()));
     } else if (consoleAvailable_) {
         auto output = SharedPtr<ConsoleOutput>::TryMake(allocator_, buffer_);
-        if (output) {
-            auto executed = console_.Execute(command, output.Value());
-            if (!executed) {
-                StringBuilder<> error(allocator_);
-                if (error.TryAppendFormat("Command failed: {}", ErrorCodeName(executed.Error()))) {
-                    (void)buffer_->Append(error.View());
-                }
+        if (!output) {
+            Log::Warning(LogOutput, "The console output could not be created: {Error}",
+                         ErrorCodeName(output.Error()));
+        } else if (auto executed = console_.Execute(command, output.Value()); !executed) {
+            StringBuilder<> error(allocator_);
+            if (error.TryAppendFormat("Command failed: {}", ErrorCodeName(executed.Error()))) {
+                AppendLine(*buffer_, error.View());
             }
         }
     } else {
-        (void)buffer_->Append("Engine console is unavailable in this UiDemo session.");
+        AppendLine(*buffer_, "Engine console is unavailable in this UiDemo session.");
     }
 
     Refresh();
@@ -150,7 +185,8 @@ void OutputLogView::Refresh() noexcept {
     }
 
     EditableText& editor = output_->Editor();
-    const bool atEnd = editor.ScrollOffset() + editor.ViewHeight() >= editor.ContentHeight() - 2;
+    const bool atEnd =
+        editor.ScrollOffset() + editor.ViewHeight() >= editor.ContentHeight() - TailSnapTolerance;
     if (followTail_) {
         editor.SetScrollOffset(editor.ContentHeight());
         followTail_ = false;
@@ -164,8 +200,24 @@ void OutputLogView::Refresh() noexcept {
 }
 
 void OutputLogView::OnUiHostServicesChanged() noexcept {
+    // 붙은 창의 Application에서 새로 읽기 타이머를 시작한다(창이 바뀌면 다시).
     timer_.Reset();
     Element::OnUiHostServicesChanged();
+    Application* app = Application::Find(*this);
+    SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
+    if (!app || self.Get() != this) {
+        return;
+    }
+
+    auto timer = app->StartTimer(self, RefreshInterval,
+                                 Delegate<void()>::CreateLambda([this]() noexcept { Refresh(); }));
+    if (!timer) {
+        Log::Warning(LogOutput, "The Output Log refresh timer could not start: {Error}",
+                     ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    timer_ = Move(timer.Value());
 }
 
 Vec2 OutputLogView::ComputeDesiredSize(float) const noexcept {
@@ -178,21 +230,7 @@ Result<void> OutputLogView::Arrange(const Geometry& geometry) noexcept {
         return Result<void>::Success();
     }
 
-    auto arranged = stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
-    if (arranged && !timer_) {
-        Application* app = Application::Find(*this);
-        SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-        if (app && self) {
-            auto timer =
-                app->StartTimer(self, RefreshInterval,
-                                Delegate<void()>::CreateLambda([this]() noexcept { Refresh(); }));
-            if (timer) {
-                timer_ = Move(timer.Value());
-            }
-        }
-    }
-
-    return arranged;
+    return stack_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
 }
 
 EditableTextBox* OutputLogView::Input() const noexcept {

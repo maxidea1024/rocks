@@ -66,7 +66,6 @@ public:
     ListView* AssetView() const noexcept;
     void SetOsFileDragOver(bool over) noexcept;
     void SetOsFileDragState(bool candidate, bool over) noexcept;
-    Result<void> RegisterOsFileDragCandidates(Application& app) noexcept;
     bool IsOsFileDragCandidate() const noexcept;
     bool IsOsFileDragOver() const noexcept;
     uint32 OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept;

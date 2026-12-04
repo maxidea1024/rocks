@@ -28,7 +28,6 @@ constexpr float TileCornerRadius = 3.0f;
 constexpr float TileBorderWidth = 1.0f;
 constexpr float TileStatusDiameter = 8.0f;
 constexpr float TileStatusInset = 4.0f;
-constexpr float AlternateRowOpacity = 0.65f;
 constexpr StringView DirtyMark = "*";
 
 struct AssetTileGeometry {
@@ -393,7 +392,7 @@ Result<void> BrowserAssetRow::OnPaint(PaintList& list, int32 layer) const noexce
     StyleBrush background =
         dropTarget ? StyleBrush::RoundedBox(ThemeSlot::Select, 0, ThemeSlot::Foreground, 1.5f)
                    : StyleBrush::Color(selected_ ? ThemeSlot::Select : ThemeSlot::Header);
-    background.opacity = selected_ || dropTarget ? 1.0f : AlternateRowOpacity;
+    background.opacity = selected_ || dropTarget ? 1.0f : GalleryAlternateRowOpacity;
     return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
                             LinearColor{1, 1, 1, 1}, layer);
 }

@@ -3,6 +3,7 @@
 #include "DemoLog.h"
 #include "DemoFiles.h"
 #include "DemoProjectSettingsWindow.h"
+#include "DemoSettingsFile.h"
 #include "DemoRasterImages.h"
 #include "GameHud.h"
 #include "Gallery/GalleryCapture.h"
@@ -12,7 +13,7 @@
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
 #include <UiRemoteImage/RemoteImagePresenter.h>
-#include "Gallery/OutputLog/LogBuffer.h"
+#include "Gallery/OutputLog/GalleryLogSink.h"
 #include "LineSelfTest.h"
 #include "SurfaceSelfTest.h"
 #include "RemoteImageSelfTest.h"
@@ -48,17 +49,22 @@ using namespace rocks::ui;
 constexpr StringView GalleryTitle = "Rocks UI Gallery";
 constexpr uint32 GalleryWidth = 1280;
 constexpr uint32 GalleryHeight = 800;
-// 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올린다 — 3: Editor Parts 탭).
+// 탭 배치 저장 파일과 형식 판이다(갤러리 탭 ID가 바뀌면 판을 올리고 옛 배치는 버린다 — 하위 호환
+// 없음. 3: Editor Parts 탭, 4: Web Images·Output Log 탭, Details를 Content Browser 안 독으로).
 constexpr uint32 LayoutVersion = 4;
-constexpr uint32 PreviousLayoutVersion = 3;
-constexpr StringView LayoutDirectory = "Saved/UiDemo";
-// 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다.
+// 판은 파일 안에 적는다(LayoutVersion) — 이름에 판을 넣지 않는다. 파일 규칙은 DemoSettingsFile이다
+// (손상 원본 보존, 읽지 못한 파일은 덮어쓰지 않음).
 constexpr StringView LayoutFile = "GalleryLayout.json";
-constexpr StringView LayoutPath = "Saved/UiDemo/GalleryLayout.json";
+constexpr StringView CorruptLayoutFile = "GalleryLayout.corrupt.json";
 constexpr StringView BrowserLayoutFile = "ContentBrowserLayout.json";
-constexpr StringView BrowserLayoutPath = "Saved/UiDemo/ContentBrowserLayout.json";
+constexpr StringView CorruptBrowserLayoutFile = "ContentBrowserLayout.corrupt.json";
 constexpr uint32 BrowserLayoutVersion = 1;
-constexpr usize LayoutFileLimit = 1024 * 1024;
+// 시작 실패 종료 코드다(Docs/Design/UiToolkit 16.8절 — 1–11은 시작 실패 공용, 12–14는 웹 이미지
+// 시험 실행 방식: 12 RemoteImagePixelsFailed, 13·14 아래).
+constexpr int StartArgumentExitCode = 2;
+constexpr int LayoutSaveExitCode = 10;
+constexpr int WebImagesGalleryTestExitCode = 13;
+constexpr int WebImagesPriorityTestExitCode = 14;
 constexpr StringView TabArgument = "--tab=";
 // 화면 캡처 높이다(긴 탭의 아래쪽까지 보려고 — 기본 GalleryHeight).
 constexpr StringView SnapshotHeightArgument = "--snapshot-height=";
@@ -110,7 +116,8 @@ int Run(launch::ApplicationContext& context) noexcept {
                 argument.SliceBytes(webImageTestArgument.ByteCount(),
                                     argument.ByteCount() - webImageTestArgument.ByteCount());
             if (webImageTestUrl.IsEmpty()) {
-                return 2;
+                Log::Error(LogUiDemo, "--web-image-test needs a URL");
+                return StartArgumentExitCode;
             }
         }
 
@@ -120,7 +127,8 @@ int Run(launch::ApplicationContext& context) noexcept {
                 webImagesGalleryTestArgument.ByteCount(),
                 argument.ByteCount() - webImagesGalleryTestArgument.ByteCount());
             if (webImagesGalleryTestUrl.IsEmpty()) {
-                return 2;
+                Log::Error(LogUiDemo, "--web-images-gallery-test needs a URL");
+                return StartArgumentExitCode;
             }
         }
 
@@ -169,13 +177,19 @@ int Run(launch::ApplicationContext& context) noexcept {
     // 시험·캡처는 배율 1로 둔다.
     auto logBuffer = SharedPtr<gallery::LogBuffer>::TryMake(allocator, allocator);
     if (!logBuffer) {
-        return 2;
+        Log::Error(LogUiDemo, "The Output Log buffer could not be created ({Error})",
+                   ErrorCodeName(logBuffer.Error()));
+        return StartArgumentExitCode;
     }
 
     gallery::GalleryLogSink galleryLog(logBuffer.Value());
     LogSystem* logSystem = context.ToolLog();
-    if (logSystem && !logSystem->AddSink(galleryLog)) {
-        return 2;
+    if (logSystem) {
+        if (auto added = logSystem->AddSink(galleryLog); !added) {
+            Log::Error(LogUiDemo, "The Output Log sink could not be registered ({Error})",
+                       ErrorCodeName(added.Error()));
+            return StartArgumentExitCode;
+        }
     }
 
     ROCKS_ON_SCOPE_EXIT {
@@ -331,8 +345,12 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     gallery::WebImagesGalleryTestCatalog fixture(allocator);
-    if (!webImagesGalleryTestUrl.IsEmpty() && !fixture.Initialize(webImagesGalleryTestUrl)) {
-        return 2;
+    if (!webImagesGalleryTestUrl.IsEmpty()) {
+        if (auto initialized = fixture.Initialize(webImagesGalleryTestUrl); !initialized) {
+            Log::Error(LogUiDemo, "The web image gallery fixture could not be built ({Error})",
+                       ErrorCodeName(initialized.Error()));
+            return StartArgumentExitCode;
+        }
     }
 
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
@@ -359,7 +377,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                 ? gallery::VerifyWebImagesPriority(gallery, area.Value(), webImagesGalleryTestUrl)
                 : gallery::VerifyWebImagesGallery(gallery, webImagesGalleryTestUrl);
         if (!verified) {
-            return 1;
+            // 실패한 단계는 시험이 Error로 남겼다.
+            return webImagesPriorityTest ? WebImagesPriorityTestExitCode
+                                         : WebImagesGalleryTestExitCode;
         }
 
         if (snapshot) {
@@ -447,48 +467,32 @@ int Run(launch::ApplicationContext& context) noexcept {
                      ErrorCodeName(saving.Error()));
     }
 
-    auto& files = platform::PhysicalFileSystem();
-    Array<uint8> layoutBytes(allocator);
+    // 갤러리 탭 배치와 Content Browser 안 배치다. 판이 다르거나 손상이면 기본 배치로 시작하고
+    // (26.13 D2 — 하위 호환 없음) 손상 원본은 첫 저장 전에 남긴다.
+    DemoSettingsFile layoutFile(allocator, LayoutFile, CorruptLayoutFile);
+    DemoSettingsFile browserLayoutFile(allocator, BrowserLayoutFile, CorruptBrowserLayoutFile);
     bool exists = false;
-    auto layoutRead = ReadWholeFile(files, LayoutPath, LayoutFileLimit, layoutBytes, exists);
-    if (!layoutRead) {
-        Log::Warning(LogUiDemo,
-                     "The saved tab layout could not be read ({Error}); using the "
-                     "default layout",
-                     ErrorCodeName(layoutRead.Error()));
-    } else if (exists) {
-        // 갤러리 탭 구성이 바뀌면 판을 올리고 옛 배치는 버린다(26.13 D2 — 하위 호환 없음).
-        auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutBytes.View());
-        if (!restored && restored.Error() == ErrorCode::Unsupported) {
-            restored = area.Value()->RestoreLayout(PreviousLayoutVersion, layoutBytes.View());
-        }
-
-        if (restored && area.Value()->IsOpen(gallery::GalleryWindow::DetailsTab)) {
-            restored = area.Value()->CloseTab(gallery::GalleryWindow::DetailsTab);
-        }
-
-        if (!restored) {
+    if (layoutFile.Read(exists) && exists) {
+        if (auto restored = area.Value()->RestoreLayout(LayoutVersion, layoutFile.Bytes());
+            !restored) {
             Log::Warning(LogUiDemo,
-                         "The saved tab layout was not restored ({Error}); using the "
-                         "default layout",
+                         "The saved tab layout was not restored ({Error}); using the default "
+                         "layout",
                          ErrorCodeName(restored.Error()));
+            layoutFile.MarkCorrupt();
         }
     }
 
-    Array<uint8> browserLayoutBytes(allocator);
-    bool browserLayoutExists = false;
-    auto browserLayoutRead = ReadWholeFile(files, BrowserLayoutPath, LayoutFileLimit,
-                                           browserLayoutBytes, browserLayoutExists);
-    if (browserLayoutRead && browserLayoutExists) {
+    if (browserLayoutFile.Read(exists) && exists) {
         if (auto restored = gallery.BrowserDocking()->RestoreLayout(BrowserLayoutVersion,
-                                                                    browserLayoutBytes.View());
+                                                                    browserLayoutFile.Bytes());
             !restored) {
-            Log::Warning(LogUiDemo, "The content browser layout could not be restored: {Error}",
+            Log::Warning(LogUiDemo,
+                         "The content browser layout was not restored ({Error}); using the "
+                         "default layout",
                          ErrorCodeName(restored.Error()));
+            browserLayoutFile.MarkCorrupt();
         }
-    } else if (!browserLayoutRead) {
-        Log::Warning(LogUiDemo, "The content browser layout could not be read: {Error}",
-                     ErrorCodeName(browserLayoutRead.Error()));
     }
 
     if (!startTab.IsEmpty()) {
@@ -522,6 +526,12 @@ int Run(launch::ApplicationContext& context) noexcept {
             [&gallery]() noexcept { return gallery.PumpRemoteImages(); }));
         // 프로젝트 설정은 독 연결 없는 독립 창이다(33.13절).
         DemoProjectSettingsWindow projectSettings(allocator, windows, gallery);
+        // 아래 두 처리기는 projectSettings를 잡는다 — projectSettings보다 먼저 뗀다(gallery는 이
+        // 블록 밖에서도 산다).
+        ROCKS_ON_SCOPE_EXIT {
+            gallery.SetProjectSettingsOpen({});
+            windows.SetOsFileDragHandler({});
+        };
         gallery.SetProjectSettingsOpen(
             Delegate<void()>::CreateLambda([&projectSettings]() noexcept {
                 if (auto opened = projectSettings.Open(); !opened) {
@@ -582,36 +592,29 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    if (auto saved = gallery.BrowserDocking()->SaveLayout(BrowserLayoutVersion, browserLayoutBytes);
-        !saved) {
+    // 두 배치를 각각 저장하고 실패를 모아 알린다(하나가 실패해도 다른 하나는 저장한다). 쓰기 실패
+    // 원인은 DemoSettingsFile이 남긴다.
+    bool saved = true;
+    Array<uint8> layoutBytes(allocator);
+    if (auto serialized = gallery.BrowserDocking()->SaveLayout(BrowserLayoutVersion, layoutBytes);
+        !serialized) {
         Log::Error(LogUiDemo, "The content browser layout could not be serialized: {Error}",
-                   ErrorCodeName(saved.Error()));
-        return 10;
+                   ErrorCodeName(serialized.Error()));
+        saved = false;
+    } else if (!browserLayoutFile.Write(layoutBytes.View())) {
+        saved = false;
     }
 
-    if (auto written = WriteFileAtomically(files, allocator, LayoutDirectory, BrowserLayoutFile,
-                                           browserLayoutBytes.View());
-        !written) {
-        Log::Error(LogUiDemo, "The content browser layout could not be saved: {Error}",
-                   ErrorCodeName(written.Error()));
-        return 10;
-    }
-
-    if (auto saved = area.Value()->SaveLayout(LayoutVersion, layoutBytes); !saved) {
+    layoutBytes.Clear();
+    if (auto serialized = area.Value()->SaveLayout(LayoutVersion, layoutBytes); !serialized) {
         Log::Error(LogUiDemo, "The tab layout could not be serialized: {Error}",
-                   ErrorCodeName(saved.Error()));
-        return 10;
+                   ErrorCodeName(serialized.Error()));
+        saved = false;
+    } else if (!layoutFile.Write(layoutBytes.View())) {
+        saved = false;
     }
 
-    if (auto written =
-            WriteFileAtomically(files, allocator, LayoutDirectory, LayoutFile, layoutBytes.View());
-        !written) {
-        Log::Error(LogUiDemo, "The tab layout could not be written to {Path}: {Error}", LayoutPath,
-                   ErrorCodeName(written.Error()));
-        return 10;
-    }
-
-    return 0;
+    return saved ? 0 : LayoutSaveExitCode;
 }
 
 const launch::ApplicationDescription& Describe() noexcept {

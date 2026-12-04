@@ -1,12 +1,9 @@
 #include "DemoEditorSettings.h"
 #include "DemoLog.h"
 
-#include <AssetDatabase/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
-#include <Platform/File.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -14,26 +11,20 @@ namespace rocks::ui {
 
 namespace {
 
-constexpr StringView SettingsDirectory = "Saved/UiDemo";
 constexpr StringView BindingsFileName = "KeyBindings.json5";
 constexpr StringView CorruptBindingsFileName = "KeyBindings.corrupt.json5";
 constexpr StringView SettingsFileName = "EditorSettings.json5";
 constexpr StringView CorruptSettingsFileName = "EditorSettings.corrupt.json5";
 // 배율 잠금 설정 키다(UE SelectionDetails.PreserveScaleRatio — Docs/Design/UiToolkit 34.3절).
 constexpr StringView PreserveScaleRatioKey = "TransformInput.PreserveScaleRatio";
-constexpr uint64 SettingsFileLimit = 4 * 1024 * 1024;
-
-Span<const uint8> AsBytes(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
 
 } // namespace
 
 DemoEditorSettings::DemoEditorSettings(Allocator& allocator, BindingManager& bindings,
                                        TransformRowValue* scale) noexcept
     : allocator_(allocator), bindings_(bindings), scale_(scale),
-      bindingsFile_{BindingsFileName, CorruptBindingsFileName, Array<uint8>(allocator)},
-      settingsFile_{SettingsFileName, CorruptSettingsFileName, Array<uint8>(allocator)} {
+      bindingsFile_(allocator, BindingsFileName, CorruptBindingsFileName),
+      settingsFile_(allocator, SettingsFileName, CorruptSettingsFileName) {
 }
 
 DemoEditorSettings::~DemoEditorSettings() noexcept {
@@ -45,44 +36,11 @@ DemoEditorSettings::~DemoEditorSettings() noexcept {
     }
 }
 
-bool DemoEditorSettings::Read(SettingsFile& file, bool& exists) noexcept {
-    StringBuilder<> path(allocator_);
-    exists = false;
-    if (!path.TryAppend(SettingsDirectory) || !path.TryAppend("/") || !path.TryAppend(file.name)) {
-        file.unreadable = true;
-        Log::Error(LogUiDemo, "The path of '{File}' could not be built; its changes are not saved",
-                   file.name);
-        return false;
-    }
-
-    auto read = ReadWholeFile(platform::PhysicalFileSystem(), path.View(), SettingsFileLimit,
-                              file.original, exists);
-    if (!read) {
-        // 읽지 못한 파일(크기 초과·공유 위반·권한)은 덮어쓰지 않는다 — 저장을 막는다.
-        file.unreadable = true;
-        Log::Error(LogUiDemo,
-                   "'{Path}' could not be read ({Error}); starting with defaults and not saving "
-                   "over that file",
-                   path.View(), ErrorCodeName(read.Error()));
-        file.original.Clear();
-        return false;
-    }
-
-    return true;
-}
-
 void DemoEditorSettings::Load() noexcept {
     bool exists = false;
-    if (Read(bindingsFile_, exists) && exists) {
-        const StringView text(reinterpret_cast<const char*>(bindingsFile_.original.Data()),
-                              bindingsFile_.original.Size());
-        // 손상이면 BindingManager가 경고를 남기고 기본 단축키로 시작한다. 원본은 첫 저장 전에
-        // 남긴다.
-        if (bindings_.Deserialize(text)) {
-            bindingsFile_.original.Clear();
-        } else {
-            bindingsFile_.corrupt = true;
-        }
+    // 손상이면 BindingManager가 경고를 남기고 기본 단축키로 시작한다(원본은 첫 저장 전에 남긴다).
+    if (bindingsFile_.Read(exists) && exists && !bindings_.Deserialize(bindingsFile_.Text())) {
+        bindingsFile_.MarkCorrupt();
     }
 
     LoadSettings();
@@ -90,32 +48,25 @@ void DemoEditorSettings::Load() noexcept {
 
 void DemoEditorSettings::LoadSettings() noexcept {
     bool exists = false;
-    if (!Read(settingsFile_, exists) || !exists) {
+    if (!settingsFile_.Read(exists) || !exists) {
         return;
     }
 
-    const StringView text(reinterpret_cast<const char*>(settingsFile_.original.Data()),
-                          settingsFile_.original.Size());
     JsonDocument document(allocator_);
     JsonReadOptions options;
     options.syntax = JsonSyntax::Json5;
-    const JsonError error = document.Parse(text, options);
+    const JsonError error = document.Parse(settingsFile_.Text(), options);
     const JsonValue root = document.Root();
-    const JsonValue preserve =
-        error.code == JsonErrorCode::None && root.IsValid() && root.IsObject()
-            ? root.Find(PreserveScaleRatioKey)
-            : JsonValue();
-    const bool shaped = error.code == JsonErrorCode::None && root.IsValid() && root.IsObject() &&
-                        (!preserve.IsValid() || preserve.IsBool());
-    if (!shaped) {
-        settingsFile_.corrupt = true;
+    const bool object = error.code == JsonErrorCode::None && root.IsValid() && root.IsObject();
+    const JsonValue preserve = object ? root.Find(PreserveScaleRatioKey) : JsonValue();
+    if (!object || (preserve.IsValid() && !preserve.IsBool())) {
+        settingsFile_.MarkCorrupt();
         Log::Warning(LogUiDemo,
                      "'{File}' is not a JSON5 object with a bool '{Key}'; using the defaults",
-                     settingsFile_.name, PreserveScaleRatioKey);
+                     settingsFile_.Name(), PreserveScaleRatioKey);
         return;
     }
 
-    settingsFile_.original.Clear();
     if (preserve.IsValid() && scale_) {
         if (auto set = scale_->SetPreserveScaleRatio(preserve.GetBool()); !set) {
             Log::Warning(LogUiDemo, "The saved scale lock could not be applied ({Error})",
@@ -145,45 +96,6 @@ Result<void> DemoEditorSettings::EnableSaving() noexcept {
     return Result<void>::Success();
 }
 
-void DemoEditorSettings::Write(SettingsFile& file, StringView text) noexcept {
-    if (file.unreadable) {
-        if (!file.unreadableReported) {
-            file.unreadableReported = true;
-            Log::Error(LogUiDemo,
-                       "Changes are not saved: the existing file '{File}' could not be read at "
-                       "startup",
-                       file.name);
-        }
-
-        return;
-    }
-
-    auto& files = platform::PhysicalFileSystem();
-    if (file.corrupt) {
-        auto kept =
-            WriteFileAtomically(files, allocator_, SettingsDirectory, file.corruptName,
-                                Span<const uint8>(file.original.Data(), file.original.Size()));
-        if (!kept) {
-            Log::Error(LogUiDemo,
-                       "The corrupt file could not be preserved as '{File}' ({Error}); changes "
-                       "are not saved",
-                       file.corruptName, ErrorCodeName(kept.Error()));
-            return;
-        }
-
-        Log::Warning(LogUiDemo, "The corrupt file was preserved as '{File}'", file.corruptName);
-        file.corrupt = false;
-        file.original.Clear();
-    }
-
-    auto written =
-        WriteFileAtomically(files, allocator_, SettingsDirectory, file.name, AsBytes(text));
-    if (!written) {
-        Log::Error(LogUiDemo, "'{Directory}/{File}' could not be saved ({Error})",
-                   SettingsDirectory, file.name, ErrorCodeName(written.Error()));
-    }
-}
-
 void DemoEditorSettings::SaveBindings() noexcept {
     String text(allocator_);
     if (auto serialized = bindings_.Serialize(text); !serialized) {
@@ -192,7 +104,8 @@ void DemoEditorSettings::SaveBindings() noexcept {
         return;
     }
 
-    Write(bindingsFile_, text.View());
+    // 쓰기 실패는 DemoSettingsFile이 원인을 남긴다.
+    (void)bindingsFile_.Write(text.View());
 }
 
 void DemoEditorSettings::SaveSettings() noexcept {
@@ -217,7 +130,8 @@ void DemoEditorSettings::SaveSettings() noexcept {
         return;
     }
 
-    Write(settingsFile_, text.View());
+    // 쓰기 실패는 DemoSettingsFile이 원인을 남긴다.
+    (void)settingsFile_.Write(text.View());
 }
 
 } // namespace rocks::ui

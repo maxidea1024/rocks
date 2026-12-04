@@ -18,12 +18,11 @@ namespace rocks::ui::gallery {
 
 namespace {
 
-using image::RemoteImageState;
 constexpr usize SampleCount = WebImagesGalleryTestCatalog::SampleCount;
 
-Result<void> Fail(StringView step) noexcept {
+bool Fail(StringView step) noexcept {
     Log::Error(LogUiDemo, "Web Images gallery test failed at {Step}", step);
-    return Result<void>::Failure(ErrorCode::CorruptData);
+    return false;
 }
 
 bool Activate(Button& button) noexcept {
@@ -49,7 +48,7 @@ bool PumpUntil(GalleryWindow& gallery, Condition done) noexcept {
     while (!done()) {
         (void)gallery.PumpRemoteImages();
         const auto counts = gallery.WebImages()->Counts();
-        if (counts.active > 4 ||
+        if (counts.active > WebImagesMaxActive ||
             counts.active + counts.queued + counts.ready + counts.failed != SampleCount ||
             platform::MonotonicNanoseconds() - start > 20'000'000'000ull) {
             return false;
@@ -79,16 +78,16 @@ bool LoadCheckpoint(GalleryWindow& gallery, StringView baseUrl, StringView name,
     auto url = TryFormat(allocator, "{}/{}", baseUrl, name);
     if (!url || !single.url->Editor().SetText(url.Value().View()) || !Activate(*single.load) ||
         !PumpUntil(gallery, [&]() {
-            return single.image->State() != RemoteImageState::Loading &&
-                   single.customImage->State() != RemoteImageState::Loading;
+            return single.image->State() != image::RemoteImageState::Loading &&
+                   single.customImage->State() != image::RemoteImageState::Loading;
         })) {
         return false;
     }
 
     PaintList list(allocator);
     UiTextureId regular, custom;
-    return single.image->State() == RemoteImageState::Ready &&
-           single.customImage->State() == RemoteImageState::Ready &&
+    return single.image->State() == image::RemoteImageState::Ready &&
+           single.customImage->State() == image::RemoteImageState::Ready &&
            DrawnResource(*single.image, list, regular) && !regular.IsNull() &&
            DrawnResource(*single.customImage, list, custom) && custom == regular;
 }
@@ -107,7 +106,7 @@ bool LoadCatalog(GalleryWindow& gallery, WebImagesPage& page) noexcept {
 
     for (usize i = 0; i < SampleCount; ++i) {
         const auto expected =
-            i == SampleCount - 1 ? RemoteImageState::Failed : RemoteImageState::Ready;
+            i == SampleCount - 1 ? image::RemoteImageState::Failed : image::RemoteImageState::Ready;
         if (!page.Image(i) || page.Image(i)->State() != expected) {
             return false;
         }
@@ -132,8 +131,8 @@ TileView* FindTiles(Element& root) noexcept {
 
 } // namespace
 
-Result<void> VerifyWebImagesPriority(GalleryWindow& gallery, const SharedPtr<DockManager>& area,
-                                     StringView baseUrl) noexcept {
+bool VerifyWebImagesPriority(GalleryWindow& gallery, const SharedPtr<DockManager>& area,
+                             StringView baseUrl) noexcept {
     auto* page = gallery.WebImages();
     if (!page) {
         return Fail("priority page");
@@ -168,7 +167,7 @@ Result<void> VerifyWebImagesPriority(GalleryWindow& gallery, const SharedPtr<Doc
     if (!PumpUntil(gallery,
                    [&]() noexcept {
                        return page->Image(64) &&
-                              page->Image(64)->State() == RemoteImageState::Ready;
+                              page->Image(64)->State() == image::RemoteImageState::Ready;
                    }) ||
         page->Image(0)) {
         return Fail("visible first instead of catalog first");
@@ -185,22 +184,21 @@ Result<void> VerifyWebImagesPriority(GalleryWindow& gallery, const SharedPtr<Doc
                        for (usize index = 0; index < SampleCount; ++index) {
                            if (tiles->IsItemVisible(index + 1) &&
                                (!page->Image(index) ||
-                                page->Image(index)->State() != RemoteImageState::Ready)) {
+                                page->Image(index)->State() != image::RemoteImageState::Ready)) {
                                return false;
                            }
                        }
 
                        return true;
                    }) ||
-        !page->Image(64) || page->Image(64)->State() != RemoteImageState::Ready ||
+        !page->Image(64) || page->Image(64)->State() != image::RemoteImageState::Ready ||
         page->Counts().failed != 0) {
         return Fail("visible tiles bypass blocked offscreen transfers");
     }
 
     page->Stop();
-    return LoadCheckpoint(gallery, baseUrl, "priority-complete", allocator)
-               ? Result<void>::Success()
-               : Fail("priority completion");
+    return LoadCheckpoint(gallery, baseUrl, "priority-complete", allocator) ||
+           Fail("priority completion");
 }
 
 Result<void> WebImagesGalleryTestCatalog::Initialize(StringView baseUrl) noexcept {
@@ -233,13 +231,13 @@ Result<void> WebImagesGalleryTestCatalog::Initialize(StringView baseUrl) noexcep
     return Result<void>::Success();
 }
 
-Result<void> VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) noexcept {
+bool VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) noexcept {
     auto* page = gallery.WebImages();
     const auto& single = gallery.WidgetsSamples().webImage;
     if (!page || !single.image || !single.customImage || !single.clear || !single.load ||
         !single.url || page->IsRunning() || page->Counts().queued != SampleCount ||
-        page->Counts().active != 0 || single.image->State() != RemoteImageState::Empty ||
-        single.customImage->State() != RemoteImageState::Empty) {
+        page->Counts().active != 0 || single.image->State() != image::RemoteImageState::Empty ||
+        single.customImage->State() != image::RemoteImageState::Empty) {
         return Fail("initial controls");
     }
 
@@ -266,7 +264,7 @@ Result<void> VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) 
     page->Stop();
     const auto stopped = page->Counts();
     if (page->IsRunning() || stopped.active != 0 || stopped.ready == 0 || !page->Image(0) ||
-        page->Image(0)->State() != RemoteImageState::Ready ||
+        page->Image(0)->State() != image::RemoteImageState::Ready ||
         !LoadCheckpoint(gallery, baseUrl, "stopped", allocator) ||
         page->Counts().ready != stopped.ready) {
         return Fail("stop preserves displayed tiles");
@@ -284,8 +282,8 @@ Result<void> VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) 
 
     if (!Activate(*single.clear) || single.load->IsEnabled() || single.clear->IsEnabled() ||
         page->IsRunning() || page->Counts().queued != SampleCount ||
-        single.image->State() != RemoteImageState::Empty ||
-        single.customImage->State() != RemoteImageState::Empty) {
+        single.image->State() != image::RemoteImageState::Empty ||
+        single.customImage->State() != image::RemoteImageState::Empty) {
         return Fail("begin clear");
     }
 
@@ -296,7 +294,7 @@ Result<void> VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) 
     }
 
     for (usize i = 0; i < SampleCount; ++i) {
-        if (page->Image(i) && page->Image(i)->State() != RemoteImageState::Empty) {
+        if (page->Image(i) && page->Image(i)->State() != image::RemoteImageState::Empty) {
             return Fail("cleared tiles");
         }
     }
@@ -306,7 +304,7 @@ Result<void> VerifyWebImagesGallery(GalleryWindow& gallery, StringView baseUrl) 
         return Fail("reload after clear");
     }
 
-    return Result<void>::Success();
+    return true;
 }
 
 } // namespace rocks::ui::gallery
