@@ -392,3 +392,11 @@ L8:
 L9:
     s45 = MOVE s40    ; 53:12
     RETURN s45    ; 53:5
+
+function Pair.$default()
+  s0: int [I64]
+  b1: Pair
+L0:
+    s0 = LOADINT 0    ; 9:1
+    b1 = NEW Pair(First: s0)    ; 9:1
+    RETURN b1    ; 9:1

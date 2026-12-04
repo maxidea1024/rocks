@@ -33,8 +33,9 @@ t20 = "hi"
 t21 = "Optional"
 t22 = ">v3"
 t23 = "Actor.Location"
-t24 = "sparks 0.4.0"
-t25 = "Main"
+t24 = "Pair.$default"
+t25 = "sparks 0.4.0"
+t26 = "Main"
 ref0 = type Array<int>
 ref1 = type Map<string, int>
 ref2 = type Pair type0
@@ -42,7 +43,7 @@ ref3 = struct-field Pair.First field0
 ref4 = struct-field Pair.Second field1
 ref5 = literal Tag "Game.Door"
 ref6 = field Actor.Location args ">v3" owner 5a7e0000000000000000000000000001 getter 5a7e00000000000000000000000c0001 setter 5a7e00000000000000000000000c0002
-type0 = struct Pair s2 r0 b0 declared
+type0 = struct Pair s2 r0 b0 declared default Pair.$default
   field0 First s0 x1 : int
   field1 Second s1 x1 : Side
 type1 = enum Side declared
@@ -288,3 +289,10 @@ function Optional  scalar=15/15 ref=2/2 buf=0/0 params=4/1/0 returns sx1
   0057  MOV.S  s6, s10    ; 53:13
   0058  MOV.S  s4, s6    ; 53:12
   0059  RET  s4 x1    ; 53:5
+
+function Pair.$default  scalar=1/1 ref=0/0 buf=1/1 params=0/0/0 returns bx1
+  body 57ff2e5804ecc903bc4b25c73c2ff6b65eaf05d7e0a8366d3885c972cc984144
+  0000  LOADI  s0, 0    ; 9:1
+  0001  NEWS  b0, ref2    ; 9:1
+  0002  SETSF.S  b0, s0, ref3    ; 9:1
+  0004  RET  b0 x1    ; 9:1

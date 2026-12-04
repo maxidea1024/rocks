@@ -33,6 +33,8 @@ public:
     bool EncodeClasses(Span<const uint64> bodies) noexcept;
     // 이 모듈이 선언한 enum·struct를 모두 TYPE 표에 싣는다(형식 12 — ScriptRuntime 12절 EI2f8e1).
     bool EncodeDeclaredTypes() noexcept;
+    // struct symbol의 TYPE 항목에 기본값 함수 번호를 싣는다(형식 13 — ScriptRuntime 12절 EI2f8e3b).
+    bool SetStructDefault(uint32 symbol, uint32 function) noexcept;
 
     // 문자열 표에 넣고 번호를 돌려준다(모듈 머리의 이름).
     uint32 String(StringView text) noexcept {

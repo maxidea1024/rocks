@@ -146,6 +146,10 @@ struct BytecodeType {
     // manifest TypeId(발급 대기면 0).
     uint8 flags = 0;
     BytecodeStableId id{};
+    // 형식 13(ScriptRuntime 12절 EI2f8e3b): Sparks struct의 기본값 함수(`<Struct>.$default` —
+    // 매개변수 없이 멤버 초기값으로 만든 struct를 돌려준다, host 기본 이미지의 원천). enum·없음은
+    // NoIndex.
+    uint32 defaultFunction = NoBytecodeIndex;
     uint32 firstField = 0;
     uint32 fieldCount = 0;
     uint16 slots[BytecodeBankCount] = {}; // struct의 bank별 slot 수

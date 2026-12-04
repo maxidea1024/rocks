@@ -279,6 +279,7 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         CHECK(rejects(read));
         read.types[sideAt].flags = BytecodeTypeDeclared;
         const usize levelAt = stats->firstField;
+        const uint32 levelType = read.typeFields[levelAt].type;
         read.typeFields[levelAt].attributes = 0x8000;
         CHECK(rejects(read));
         read.typeFields[levelAt].attributes = 0;
@@ -287,6 +288,43 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         read.typeFields[levelAt].valueTargetId = BytecodeStableId{};
         read.typeFields[levelAt].type = 0x7fffffff;
         CHECK(rejects(read));
+        read.typeFields[levelAt].type = levelType;
+
+        // 형식 13(ScriptRuntime 12절 EI2f8e3b): struct는 기본값 함수 `<Struct>.$default`(매개변수
+        // 없음, Buf 1 slot 결과)를 싣고, enum에는 없다. verifier는 enum의 기본값 함수와 매개변수가
+        // 있는 함수(Door 메서드 — this)를 거부한다.
+        REQUIRE(stats->defaultFunction != NoBytecodeIndex);
+        const BytecodeFunction& made = read.functions[stats->defaultFunction];
+        CHECK(read.String(made.name) == "Stats.$default");
+        CHECK(made.returnBank == static_cast<uint8>(BytecodeBank::Buf) && made.returnSlots == 1);
+        CHECK(side->defaultFunction == NoBytecodeIndex);
+        const usize statsAt = static_cast<usize>(stats - read.types.Data());
+        const uint32 defaultAt = stats->defaultFunction;
+        read.types[sideAt].defaultFunction = defaultAt;
+        CHECK(rejects(read));
+        read.types[sideAt].defaultFunction = NoBytecodeIndex;
+        uint32 method = NoBytecodeIndex;
+        for (uint32 index = 0; index < read.functions.Size(); ++index) {
+            if (read.String(read.functions[index].name) == "Door.Plain") {
+                method = index;
+            }
+        }
+
+        REQUIRE(method != NoBytecodeIndex);
+        read.types[statsAt].defaultFunction = method;
+        CHECK(rejects(read));
+        // 함수 번호 범위 밖, 선언 표지 없는 struct(다른 모듈 항목)의 기본값 함수도 거부한다.
+        read.types[statsAt].defaultFunction = static_cast<uint32>(read.functions.Size());
+        CHECK(rejects(read));
+        read.types[statsAt].defaultFunction = defaultAt;
+        read.types[statsAt].flags = 0;
+        CHECK(rejects(read));
+        read.types[statsAt].flags = BytecodeTypeDeclared;
+        CHECK(!rejects(read));
+        StringBuilder<8192> dump(allocator);
+        REQUIRE(AppendBytecodeDump(dump, read));
+        CHECK(dump.View().Find(" default Stats.$default", StringComparison::CaseSensitive) !=
+              StringView::NotFound);
     }
 
     // 형식 12 struct 멤버: 대상(엔진 enum 없음 — Sparks enum·Soft·Map 키·값·객체), attribute, 덤프.
