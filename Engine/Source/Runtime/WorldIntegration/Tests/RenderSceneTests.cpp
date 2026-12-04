@@ -400,6 +400,56 @@ TEST(WorldIntegration_RenderSceneSkipsHiddenComponents) {
     rig.connection->Commit(true);
 }
 
+// 인스턴스 플래그는 추가 때 컴포넌트에서 채운다(Renderer 26.3절): 메시 컴포넌트 기본은 그림자
+// caster(UE UMeshComponent CastShadow 참)이고 이동성 기본은 Movable(UE USceneComponent)이다.
+// castShadow·castDynamicShadow·이동성을 바꾸면 Render 상태를 다시 만들어 새 플래그로 다시 추가된다.
+TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    ObjectHandle actor;
+    const ObjectHandle component = rig.AddMesh(actor);
+    REQUIRE(!component.IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const auto addedFlags = [&](uint32& flags) noexcept {
+        RenderSceneFrame frame;
+        if (!rig.Frame(frame) || frame.packets.Size() != 1 ||
+            frame.packets[0].changes.adds.Size() != 1) {
+            return false;
+        }
+
+        flags = frame.packets[0].changes.adds[0].desc.flags;
+        rig.connection->Commit(true);
+        return true;
+    };
+    const auto edit = [&](auto&& function) noexcept {
+        return rig.world->With<StaticMeshComponent>(component, function).IsOk();
+    };
+
+    uint32 flags = 0;
+    constexpr uint32 MovableVisible = render::RenderInstanceVisible | render::RenderInstanceMovable;
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (MovableVisible | render::RenderInstanceCastShadow));
+
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetCastDynamicShadow(false); }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == MovableVisible);
+
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetCastDynamicShadow(true);
+        value.SetCastShadow(false);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == MovableVisible);
+
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetCastShadow(true);
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow));
+}
+
 // 기본 머티리얼이 Ready 전에는 packet을 만들지 않는다(엔진 시작 gate 대용).
 TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     SceneRig rig;

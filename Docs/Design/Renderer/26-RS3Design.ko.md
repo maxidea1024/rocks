@@ -56,6 +56,7 @@
 
 ### 26.5 caster 판정(RS3a — V5)
 
+- 인스턴스 플래그는 월드 쪽 `RenderSceneSubsystem`이 인스턴스 추가 때 컴포넌트에서 채운다: `CastShadow` = `castShadow` ∧ `castDynamicShadow`(UE `FPrimitiveSceneProxy` 동적 그림자 — 메시 컴포넌트 기본 참, UE `UMeshComponent`), `Movable` = 이동성 Movable, `Visible`은 늘 켠다. 플래그를 바꾸는 setter는 render state를 다시 만들어(제거 + 추가 — UE `MarkRenderStateDirty`) 새 플래그가 간다.
 - 그림자 view마다 판정이다. caster는 `RenderInstanceCastShadow`·`RenderInstanceVisible` 인스턴스이고 그 후보 행 목록은 프레임마다 한 번 모은다. point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. **RS-T8(후속)**: 공간 색인(LooseOctree)·view 컬링 경로를 쓰는 판정(지금은 그림자 view × 후보 행 — 100만 인스턴스 규모에 필요), UE `r.Shadow.RadiusThreshold`(0.01) 작은 caster 생략, view별 fade alpha.
 - directional 단: 단 구를 광원 쪽으로 무한히 늘린 원기둥(sweep)과 인스턴스 bounds 구의 교차. spot: 원뿔 frustum, point: 반경 구 → 면 frustum으로 다시 거른다.
 - 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 그림자 셰이더 선택 조건은 UE와 같다(`SDR:2190–2193` — 위치를 바꾸는 머티리얼 `MaterialModifiesMeshPosition` = WPO·PDO(`HLSLMaterialTranslator.cpp:1730`, displacement·first person 출력은 traits에 아직 없다) 또는 모든 화소를 쓰지 않는 머티리얼 = 마스크 — 머티리얼 세션 확인 반영, 개정 66). 그림자 depth 값에 PDO는 적용하지 않는다(UE `ShadowDepthPixelShader.usf`도 적용하지 않는다 — 카메라 기준 PDO는 광원 view에 뜻이 없다).

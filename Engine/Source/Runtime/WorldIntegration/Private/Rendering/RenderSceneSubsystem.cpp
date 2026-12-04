@@ -443,11 +443,21 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         Mat4d matrix;
         Vec3d location;
-        (void)world_->With<StaticMeshComponent>(primitive.component,
-                                                [&](StaticMeshComponent& component) noexcept {
-                                                    matrix = component.WorldMatrix();
-                                                    location = component.WorldLocation();
-                                                });
+        uint32 flags = render::RenderInstanceVisible;
+        (void)world_->With<StaticMeshComponent>(
+            primitive.component, [&](StaticMeshComponent& component) noexcept {
+                matrix = component.WorldMatrix();
+                location = component.WorldLocation();
+                // 인스턴스 플래그(Renderer 26.3절): 동적 그림자 caster는 UE 프록시처럼
+                // castShadow && castDynamicShadow다. 플래그 setter는 render state를 다시 만든다.
+                if (component.CastsShadow() && component.CastsDynamicShadow()) {
+                    flags |= render::RenderInstanceCastShadow;
+                }
+
+                if (component.Mobility() == ComponentMobility::Movable) {
+                    flags |= render::RenderInstanceMovable;
+                }
+            });
         if (needsAdd) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
@@ -460,6 +470,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.mesh = primitive.meshId;
             entry.desc.localToWorld = matrix;
             entry.desc.actorWorldPosition = location;
+            entry.desc.flags = flags;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {
