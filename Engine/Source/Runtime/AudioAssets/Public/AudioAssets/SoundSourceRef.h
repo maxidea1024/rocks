@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Audio/AudioGenerator.h>
 #include <Audio/AudioSpatializer.h>
 #include <Audio/DistanceAttenuation.h>
 #include <AudioAssets/AttenuationTypes.h>
@@ -7,7 +8,9 @@
 #include <AudioAssets/Modulation/SoundModulationData.h>
 #include <AudioAssets/SignalBus/SignalBusData.h>
 #include <Core/Math/Vector3.h>
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Curves/TangentCurve.h>
 #include <AudioAssets/SoundCategoryChain.h>
@@ -122,9 +125,33 @@ ROCKS_AUDIOASSETS_API float EvaluateReverbSendLevel(const SoundAttenuation* atte
 
 // pcm(통째 PCM)과 stream(실시간 디코드할 압축 데이터 — 3.40.3절) 중 하나만 쓴다. 채널·rate·frame
 // 수는 있는 쪽에서 읽는다(ChannelCount 등 — 스트림 재생에서 pcm을 역참조하지 않게).
+// 절차 원본 팩토리다(Docs/Design/AudioSystem 3.57.11절 — UE ISoundGenerator·USynthComponent).
+// 엔진이 재생마다 제어 쪽에서 Create를 불러 audio::AudioGenerator를 만든다(생성기는 AudioRT에서
+// 돈다 — 무할당·무잠금 계약). 채널·rate는 만든 생성기와 같아야 한다(다르면 그 재생이 실패한다).
+// 팩토리는 여러 재생이 공유할 수 있다(스레드: 제어 쪽에서만 Create를 부른다).
+class ROCKS_AUDIOASSETS_API SoundGeneratorFactory {
+public:
+    virtual ~SoundGeneratorFactory() = default;
+
+    // 출력 채널(1·2·4·6·8)과 rate(clip rate 범위)다. 바뀌지 않는다.
+    virtual uint32 Channels() const noexcept = 0;
+    virtual uint32 SampleRate() const noexcept = 0;
+
+    // 재생 하나의 생성기를 만든다(제어 쪽 — 할당). 오류는 그 재생 시작 실패다.
+    virtual Result<UniquePtr<audio::AudioGenerator>> Create(Allocator& allocator) noexcept = 0;
+};
+
+// PCM 큐 팩토리다(3.57.11절 — 큐 하나는 한 번에 한 재생만 읽는다: 앞 재생의 생성기가 남아 있으면
+// Create가 Busy다). 오류: queue null InvalidArgument, 할당 실패.
+ROCKS_AUDIOASSETS_API Result<SharedPtr<SoundGeneratorFactory>>
+MakePcmQueueFactory(SharedPtr<audio::AudioPcmQueue> queue, Allocator& allocator) noexcept;
+
 struct SoundPlayable {
     SharedPtr<const SoundPcm> pcm;
     SharedPtr<const SoundStreamData> stream;
+    // 절차 원본(3.57.11절): pcm·stream·신호 버스 대신 재생마다 생성기를 만든다. non-loop이고
+    // 시작 위치는 0만이며 길이를 모른다(FrameCount는 상한 — 끝은 생성기가 정한다).
+    SharedPtr<SoundGeneratorFactory> generator;
     bool looping = false;
     // loop 구간이다(frame). 둘 다 0이면 clip 전체다.
     uint32 loopBegin = 0;
@@ -181,14 +208,26 @@ struct SoundPlayable {
     uint64 revision = 0;
 
     uint32 ChannelCount() const noexcept {
+        if (generator) {
+            return generator->Channels();
+        }
+
         return pcm ? pcm->ChannelCount() : (stream ? stream->ChannelCount() : signalChannels);
     }
 
     uint32 SampleRate() const noexcept {
+        if (generator) {
+            return generator->SampleRate();
+        }
+
         return pcm ? pcm->SampleRate() : (stream ? stream->SampleRate() : signalSampleRate);
     }
 
     uint32 FrameCount() const noexcept {
+        if (generator) {
+            return NumericLimits<uint32>::Max();
+        }
+
         return pcm ? pcm->FrameCount()
                    : (stream ? static_cast<uint32>(stream->FrameCount()) : signalFrameCount);
     }

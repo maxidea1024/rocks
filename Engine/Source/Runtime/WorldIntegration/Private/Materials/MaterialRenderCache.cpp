@@ -9,6 +9,7 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialInstanceParameters.h>
+#include <Material/MaterialReferenceTables.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
@@ -226,10 +227,20 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
             desc.formatArtifacts = ownerValue.Value()->staticPermutation.formatArtifacts.View();
         }
 
-        // parameter 단위 텍스처 표(루트 순 + override 덧붙임)를 만들고 칸마다 에셋 id를 얻는다.
+        // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
+        // override를 덧붙인 표를 만들고 칸마다 에셋 id를 얻는다.
+        Array<ObjectHandle> base(allocator_);
+        Array<ObjectHandle> collections(allocator_);
+        if (auto tables = ResolveMaterialReferenceTables(
+                registry, access, resolved.Value().artifactOwner, base, collections);
+            !tables) {
+            error = tables.Error();
+            return;
+        }
+
         Array<ObjectHandle> table(allocator_);
-        if (auto built = BuildMaterialTextureTable(registry, access, root, parameterTextures.View(),
-                                                   storage.parameters, table);
+        if (auto built = BuildMaterialTextureTable(
+                registry, access, base.View(), parameterTextures.View(), storage.parameters, table);
             !built) {
             error = built.Error();
             return;
@@ -252,7 +263,7 @@ void MaterialRenderCache::Resolve(AssetId material, Entry& entry) noexcept {
 
         desc.parameters = storage.parameters.View();
         desc.referencedTextureCount = static_cast<uint32>(storage.textureAssets.Size());
-        desc.parameterCollectionCount = static_cast<uint32>(root.parameterCollections.Size());
+        desc.parameterCollectionCount = static_cast<uint32>(collections.Size());
     });
     if (!opened) {
         error = opened.Error();

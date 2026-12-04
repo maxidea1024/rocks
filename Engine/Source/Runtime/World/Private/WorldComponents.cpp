@@ -717,9 +717,10 @@ Result<void> World::CheckComponentRules(ObjectHandle actor, ObjectHandle compone
 
     auto read = With<Component>(component, [](Component& value) noexcept {
         Candidate candidate;
-        candidate.type = value.GetType().Id();
+        const TypeLease type = value.GetType();
+        candidate.type = type.Id();
         candidate.rules = value.TypeRules();
-        candidate.editorOnly = value.IsEditorOnly();
+        candidate.editorOnly = HasFlag(type.Schema().flags, TypeFlags::EditorOnly);
         return candidate;
     });
     if (!read) {
