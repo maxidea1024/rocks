@@ -20,6 +20,30 @@ constinit cvar::BootCVar<int32> DepthPrepassVar =
               "(0).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
+    cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
+        .Help("Forward+ light grid cell size in pixels.")
+        .Range(8, 256);
+
+constinit cvar::BootCVar<int32> LightGridSizeZVar =
+    cvar::Boot("render.light_grid.size_z", static_cast<int32>(LightGridDefaultSizeZ))
+        .Help("Forward+ light grid depth slices.")
+        .Range(2, 256);
+
+constinit cvar::BootCVar<int32> LightGridMaxLightsPerCellVar =
+    cvar::Boot("render.light_grid.max_lights_per_cell",
+               static_cast<int32>(LightGridDefaultMaxLightsPerCell))
+        .Help("Average light list entries per light grid cell; the list holds cells times this "
+              "value (the device typed buffer limit can lower it). Overflowing cells shade every "
+              "visible local light.")
+        .Range(1, 1024);
+
+constinit cvar::BootCVar<float> LightCullingMaxDistanceVar =
+    cvar::Boot("render.light_culling_max_distance",
+               static_cast<float>(LightCullingDefaultMaxDistance))
+        .Help("Farthest distance in cm the light grid covers.")
+        .Range(1000.0f, 100000000.0f);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
@@ -28,7 +52,22 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         return registered;
     }
 
-    return context.Register(renderer_settings_detail::DepthPrepassVar);
+    return context.Register(renderer_settings_detail::DepthPrepassVar,
+                            renderer_settings_detail::LightGridPixelSizeVar,
+                            renderer_settings_detail::LightGridSizeZVar,
+                            renderer_settings_detail::LightGridMaxLightsPerCellVar,
+                            renderer_settings_detail::LightCullingMaxDistanceVar);
+}
+
+LightGridSettings LightGridSettingsFromCVars() noexcept {
+    LightGridSettings settings;
+    settings.pixelSize = static_cast<uint32>(renderer_settings_detail::LightGridPixelSizeVar.Get());
+    settings.sizeZ = static_cast<uint32>(renderer_settings_detail::LightGridSizeZVar.Get());
+    settings.maxLightsPerCell =
+        static_cast<uint32>(renderer_settings_detail::LightGridMaxLightsPerCellVar.Get());
+    settings.maxCullingDistance =
+        static_cast<double>(renderer_settings_detail::LightCullingMaxDistanceVar.Get());
+    return settings;
 }
 
 bool DepthPrepassSetting() noexcept {
