@@ -976,6 +976,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavMovementComponent::navMovementProperties_",
+      "id": "9b5a223d42cd4c41a5f113973f62ee2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::fixedPathBrakingDistance",
+      "id": "6c164f53d82844eb923f4815d00f3481",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::stopMovementAbortPaths",
+      "id": "a1982e3e40bb4890a9337e8daa5e4c53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::updateNavAgentWithOwnersCollision",
+      "id": "b0aab61c961f466db25548a93c66aa3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::useAccelerationForPaths",
+      "id": "561e33f51071418f90f27731aab1d243",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMovementProperties::useFixedBrakingDistanceForPaths",
+      "id": "ab999407549c4737b9509a0d24404b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PathControlPoint::position",
       "id": "c9763d9c84954963b5c665c61462d4dc",
       "aliases": [],
@@ -3372,6 +3414,20 @@
       "kind": "type",
       "name": "rocks::MovementComponent",
       "id": "d1a0b0a6b7b8445ea5e60d6b76401353",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavMovementComponent",
+      "id": "70b6ae535639485aa8c2572355086330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavMovementProperties",
+      "id": "2dd3c4ddc60d4876b45e3690b1145f0e",
       "aliases": [],
       "retired": false
     },

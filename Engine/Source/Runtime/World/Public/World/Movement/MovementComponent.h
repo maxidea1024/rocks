@@ -83,7 +83,7 @@ public:
     // 갱신 대상을 바꾼다(null은 해제 — Tick이 꺼진다, autoUpdateTickRegistration일 때). Tick 간선을
     // 옮긴다(출처 Framework). 오류: SceneComponent가 아님(TypeMismatch), 다른 World·파괴된 대상
     // (StaleHandle), 파괴 대기 대상·World 장부 밖 컴포넌트(InvalidArgument).
-    Result<void> SetUpdatedComponent(ObjectHandle component) noexcept;
+    virtual Result<void> SetUpdatedComponent(ObjectHandle component) noexcept;
 
     bool AutoRegistersUpdatedComponent() const noexcept {
         return autoRegisterUpdatedComponent_;

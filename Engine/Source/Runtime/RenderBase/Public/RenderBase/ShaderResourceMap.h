@@ -65,6 +65,12 @@ struct ResourcePlacement {
 // 표 항목 하나의 최대 자리 수다(그래픽 파이프라인의 VS·PS).
 inline constexpr usize MaxResourcePlacements = 2;
 
+// 생성 표 지도에서 호출자가 따로 묶는 자원인가다(구조체 멤버가 아닌 SRV 텍스처·샘플러·버퍼 view
+// 가운데). 참이면 지도 밖에 둔다(그 자원은 호출자가 이름으로 자리를 찾아 묶는다). 예: 머티리얼
+// pass의 MaterialTexture<k>·짝 샘플러·공유 샘플러(Docs/Design/Renderer 23.5절 개정 33 —
+// 렌더러가 머티리얼마다 묶는다).
+using ShaderResourceExternal = bool (*)(const shader::ShaderBindingResource& resource) noexcept;
+
 // 자원 표 하나의 지도다.
 //
 // 사용 예(PS가 Texture2D Albedo·SamplerState AlbedoSampler·Buffer<float4> Lights를 읽는다):
@@ -95,7 +101,8 @@ public:
     // 영어 이유를 둔다: 표가 생성 표가 아니거나 규칙 위반(ValidateShaderParameterLayout), 단계가
     // 읽는 텍스처·샘플러·버퍼 view가 이 구조체의 멤버가 아님(공유 샘플러 제외), 같은 멤버 오프셋의
     // 다른 종류, 버퍼 view·쓰기 자원이 이름 표에 없음, 세 단계 이상. 할당 실패는 OutOfMemory다.
-    // 표는 지도보다 오래 산다.
+    // 표는 지도보다 오래 산다. external이 있으면 구조체 멤버가 아니고 external이 참인 단계 자원은
+    // 지도 밖이다(오류가 아니다 — 호출자가 묶는다).
     //
     // 사용 예:
     //   const shader::ShaderBindingLayout* stages[] = {set.BindingLayout(vs),
@@ -106,7 +113,8 @@ public:
                                            const shader::ShaderParameterLayout& layout,
                                            Span<const shader::ShaderBindingLayout* const> stages,
                                            const graphics::PipelineBindingNames& names,
-                                           const char** reason = nullptr) noexcept;
+                                           const char** reason = nullptr,
+                                           ShaderResourceExternal external = nullptr) noexcept;
 
     ShaderResourceMap(ShaderResourceMap&&) noexcept = default;
     ShaderResourceMap& operator=(ShaderResourceMap&&) noexcept = default;
