@@ -411,6 +411,24 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             return grid;
         }
 
+        if (result.lightGrid.pixelSizeRaised && !lightGridRaiseLogged_) {
+            lightGridRaiseLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} light grid pixel size was raised to "
+                         "{Pixels} to fit the device typed buffer limit of {Limit} elements",
+                         desc.id.slot.index, desc.id.slot.generation,
+                         result.lightGrid.layout.pixelSize, maxLightGridEntries_);
+        }
+
+        if (result.lightGrid.droppedLocal > 0 && !lightGridDropLogged_) {
+            lightGridDropLogged_ = true;
+            Log::Warning(LogRenderer,
+                         "Render view {Index}:{Generation} drops {Count} visible local lights over "
+                         "the light grid limit (device typed buffer of {Limit} elements)",
+                         desc.id.slot.index, desc.id.slot.generation, result.lightGrid.droppedLocal,
+                         maxLightGridEntries_);
+        }
+
         if (result.lights.droppedDirectional > 0 && !directionalCapLogged_) {
             directionalCapLogged_ = true;
             Log::Warning(LogRenderer,
