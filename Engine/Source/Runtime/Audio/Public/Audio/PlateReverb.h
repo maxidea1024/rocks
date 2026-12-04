@@ -4,20 +4,29 @@
 
 // plate 리버브다(Docs/Design/AudioSystem 3.47.5절 — UE FPlateReverbFast의 표본 단위 이식). early
 // reflection(채널마다 pre-delay → 1극 LPF → FDN)과 late reflection(pre-delay → LPF → APF 넷 → 서로
-// 되먹이는 Dattorro plate 둘)을 합친다. 지연선은 생성 때 한 번에 잡고 처리는 무할당이다.
+// 되먹이는 Dattorro plate 둘)을 합친다. 지연선은 생성 때 한 번에 잡고 처리는 무할당이다. 버스
+// 리버브 효과와 SoundGraph Plate Reverb(late만 — 3.57.42절)가 쓴다.
+//
+// 사용 예:
+//   const PlateReverbLimits limits{0.0f, 2000.0f};
+//   float* memory = ...; // PlateReverb::FloatsFor(48000, limits) float
+//   PlateReverb reverb(memory, 48000, settings, limits);
+//   reverb.Process(mono, nullptr, frames, outLeft, outRight);
 namespace rocks::audio {
 
 // early FDN 지연선 수다(UE FFeedbackDelayNetwork — 넷 고정)와 late 입력 all-pass 수다.
 inline constexpr uint32 FeedbackLineCount = 4;
 inline constexpr uint32 LateInputAllPassCount = 4;
 
-class PlateReverb {
+class ROCKS_AUDIO_API PlateReverb {
 public:
-    // 지연선 전부의 float 수다(sampleRate는 IsValidMixSampleRate).
-    static usize FloatsFor(uint32 sampleRate) noexcept;
+    // 지연선 전부의 float 수다(sampleRate는 IsValidMixSampleRate, limits는 pre-delay 상한).
+    static usize FloatsFor(uint32 sampleRate, const PlateReverbLimits& limits = {}) noexcept;
 
-    // memory는 FloatsFor(sampleRate) float(0으로 채움은 생성자가 한다 — 소유는 호출자).
-    PlateReverb(float* memory, uint32 sampleRate, const PlateReverbSettings& settings) noexcept;
+    // memory는 FloatsFor(sampleRate, limits) float(0으로 채움은 생성자가 한다 — 소유는 호출자).
+    // 설정의 pre-delay는 limits 이하여야 한다(넘으면 assert, 상한으로 자른다).
+    PlateReverb(float* memory, uint32 sampleRate, const PlateReverbSettings& settings,
+                const PlateReverbLimits& limits = {}) noexcept;
 
     PlateReverb(const PlateReverb&) = delete;
     PlateReverb& operator=(const PlateReverb&) = delete;
@@ -161,6 +170,7 @@ private:
     usize used_ = 0;
     usize total_ = 0;
     uint32 sampleRate_ = 0;
+    PlateReverbLimits limits_;
     PlateReverbSettings settings_;
     EarlySide early_[2];
     float earlyGain_ = 1.0f;

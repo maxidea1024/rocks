@@ -107,5 +107,7 @@ extern const SoundNodeType LimiterNode;
 extern const SoundNodeType DiffuserNode;
 extern const SoundNodeType DelayPitchShiftNode;
 extern const SoundNodeType SubharmonizerNode;
+// f6e2 Plate Reverb(3.57.42절).
+extern const SoundNodeType PlateReverbNode;
 
 } // namespace rocks::soundgraph::nodes

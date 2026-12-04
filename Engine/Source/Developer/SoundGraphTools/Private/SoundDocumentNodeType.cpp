@@ -20,6 +20,7 @@ constexpr StringView CategorySpatial = "Spatialization";
 constexpr StringView CategoryEnvelopes = "Envelopes";
 constexpr StringView CategoryDelays = "Delays";
 constexpr StringView CategoryDynamics = "Dynamics";
+constexpr StringView CategoryReverbs = "Reverbs";
 constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
 
@@ -989,6 +990,9 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 CategoryDelays),
     RuntimeType("Sound.Subharmonizer", "Sound.Subharmonizer", NoSettings, "Subharmonizer",
                 CategoryGenerators),
+    // f6e2 Plate Reverb(3.57.42절)
+    RuntimeType("Sound.PlateReverb", "Sound.PlateReverb", NoSettings, "Plate Reverb (Stereo)",
+                CategoryReverbs),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

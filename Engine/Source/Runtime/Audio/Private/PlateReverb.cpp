@@ -1,4 +1,4 @@
-#include "PlateReverb.h"
+#include <Audio/PlateReverb.h>
 
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
@@ -25,13 +25,10 @@ constexpr float EarlyLeftAbsorptionOffsets[FeedbackLineCount] = {0.1f, -0.12f, 0
 constexpr float EarlyRightAbsorptionOffsets[FeedbackLineCount] = {0.17f, -0.07f, 0.05f, -0.11f};
 constexpr float EarlyLeftLpfLimit = 0.9999f;
 constexpr float EarlyRightLpfLimit = 0.999f;
-// early pre-delay ring의 최대(ms)다. UE는 2 s를 잡지만 리버브 값 범위(reflectionsDelay ≤ 0.3 s →
-// 300 ms)로 닿는 최대만 잡는다(출력은 같다 — 지연 N에만 달림, 메모리·flush 비용을 줄인다).
-constexpr float EarlyRingPreDelayMs = 300.0f;
+// pre-delay ring 최대는 생성 인자 PlateReverbLimits다(UE는 early·late 모두 2 s를 잡는다 — 버스
+// 리버브는 값 범위로 닿는 최대만 잡아 메모리·flush 비용을 줄인다. 출력은 같다 — 지연 N에만 달림).
 
-// late pre-delay ring의 최대(ms)와 여유 표본이다(UE는 2000 ms + 8 — lateDelay ≤ 0.1 s → 100 ms로
-// 닿는 최대만 잡는다).
-constexpr float LateRingPreDelayMs = 100.0f;
+// late pre-delay ring의 여유 표본이다(UE 2000 ms + 8).
 constexpr uint32 LatePreDelayPadding = 8;
 // late 입력 all-pass 프리셋과 diffusion 오프셋이다(UE APF1–4).
 constexpr float LateAllPassPresets[LateInputAllPassCount] = {142, 107, 379, 277};
@@ -60,14 +57,14 @@ uint32 PresetDelay(uint32 sampleRate, float preset) noexcept {
     return static_cast<uint32>(static_cast<float>(sampleRate) / PresetSampleRate * preset);
 }
 
-uint32 EarlyMaxPreDelay(uint32 sampleRate) noexcept {
+uint32 EarlyMaxPreDelay(uint32 sampleRate, const PlateReverbLimits& limits) noexcept {
     // ApplySettings의 지연 식과 같은 꼴(UE (int32)fs · ms / 1000)이다.
     return static_cast<uint32>(static_cast<float>(static_cast<int32>(sampleRate)) *
-                               EarlyRingPreDelayMs / MillisecondsPerSecondFloat);
+                               limits.earlyPreDelayMs / MillisecondsPerSecondFloat);
 }
 
-uint32 LateMaxPreDelay(uint32 sampleRate) noexcept {
-    return static_cast<uint32>(static_cast<float>(sampleRate) * LateRingPreDelayMs /
+uint32 LateMaxPreDelay(uint32 sampleRate, const PlateReverbLimits& limits) noexcept {
+    return static_cast<uint32>(static_cast<float>(sampleRate) * limits.latePreDelayMs /
                                MillisecondsPerSecondFloat) +
            LatePreDelayPadding;
 }
@@ -86,9 +83,10 @@ float NormalizedLinearToLog(float linear) noexcept {
 // 지연선 크기 목록이다(생성자가 같은 순서로 나눠 쓴다).
 constexpr uint32 SizeCount = 2 + 8 + 1 + 4 + 2 * 11;
 
-void SizesFor(uint32 sampleRate, uint32 (&sizes)[SizeCount]) noexcept {
+void SizesFor(uint32 sampleRate, const PlateReverbLimits& limits,
+              uint32 (&sizes)[SizeCount]) noexcept {
     uint32 at = 0;
-    const uint32 earlyMax = EarlyMaxPreDelay(sampleRate);
+    const uint32 earlyMax = EarlyMaxPreDelay(sampleRate, limits);
     sizes[at++] = earlyMax + 1;
     sizes[at++] = earlyMax + 1;
     for (const float preset : EarlyLeftPresets) {
@@ -99,7 +97,7 @@ void SizesFor(uint32 sampleRate, uint32 (&sizes)[SizeCount]) noexcept {
         sizes[at++] = PresetDelay(sampleRate, preset);
     }
 
-    sizes[at++] = LateMaxPreDelay(sampleRate) + 1;
+    sizes[at++] = LateMaxPreDelay(sampleRate, limits) + 1;
     for (const float preset : LateAllPassPresets) {
         sizes[at++] = PresetDelay(sampleRate, preset);
     }
@@ -125,9 +123,9 @@ void Zero(float* data, uint32 size) noexcept {
 
 } // namespace
 
-usize PlateReverb::FloatsFor(uint32 sampleRate) noexcept {
+usize PlateReverb::FloatsFor(uint32 sampleRate, const PlateReverbLimits& limits) noexcept {
     uint32 sizes[SizeCount] = {};
-    SizesFor(sampleRate, sizes);
+    SizesFor(sampleRate, limits, sizes);
     usize total = 0;
     for (const uint32 size : sizes) {
         total += size;
@@ -261,12 +259,13 @@ void PlateReverb::Plate::Step(float input, float feedback, float delay) noexcept
     (void)i.Step(taps[6]);
 }
 
-PlateReverb::PlateReverb(float* memory, uint32 sampleRate,
-                         const PlateReverbSettings& settings) noexcept
-    : memory_(memory), total_(FloatsFor(sampleRate)), sampleRate_(sampleRate), settings_(settings) {
+PlateReverb::PlateReverb(float* memory, uint32 sampleRate, const PlateReverbSettings& settings,
+                         const PlateReverbLimits& limits) noexcept
+    : memory_(memory), total_(FloatsFor(sampleRate, limits)), sampleRate_(sampleRate),
+      limits_(limits), settings_(settings) {
     Zero(memory_, static_cast<uint32>(total_));
     uint32 sizes[SizeCount] = {};
-    SizesFor(sampleRate, sizes);
+    SizesFor(sampleRate, limits, sizes);
     uint32 at = 0;
     for (EarlySide& side : early_) {
         side.preDelay.size = sizes[at++];
@@ -361,13 +360,13 @@ void PlateReverb::ApplySettings() noexcept {
     // UE: (int32)SampleRate · PreDelayMsec / 1000.0f.
     const float earlyDelay = static_cast<float>(static_cast<int32>(sampleRate_)) *
                              early.preDelayMs / MillisecondsPerSecondFloat;
-    const uint32 earlyMax = EarlyMaxPreDelay(sampleRate_);
+    const uint32 earlyMax = EarlyMaxPreDelay(sampleRate_, limits_);
     const float lowPassG = NormalizedLinearToLog(early.bandwidth);
     const float earlyFeedback = (1.0f - early.decay) * EarlyFeedbackScale;
     for (uint32 side = 0; side < 2; ++side) {
         EarlySide& target = early_[side];
         const uint32 delay = static_cast<uint32>(earlyDelay);
-        // 값 범위(≤ 300 ms)라 ring 안이다.
+        // 상한(PlateReverbLimits) 안이어야 한다.
         ROCKS_ASSERT(delay <= earlyMax);
         target.preDelay.delay = delay < earlyMax ? delay : earlyMax;
         target.lowPass.SetG(lowPassG);
@@ -388,7 +387,7 @@ void PlateReverb::ApplySettings() noexcept {
     lateGain_ = platform::PlatformMath::Pow(PlateDecibelBase, late.lateGainDb / PlateDecibelScale);
     const uint32 lateDelay = static_cast<uint32>(
         late.lateDelayMs * static_cast<float>(sampleRate_) / MillisecondsPerSecondFloat);
-    const uint32 lateMax = LateMaxPreDelay(sampleRate_);
+    const uint32 lateMax = LateMaxPreDelay(sampleRate_, limits_);
     ROCKS_ASSERT(lateDelay <= lateMax);
     latePreDelay_.delay = lateDelay < lateMax ? lateDelay : lateMax;
     lateLowPass_.SetG(1.0f - late.bandwidth);
