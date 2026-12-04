@@ -18,8 +18,13 @@ struct PhysicsContactHit {
     // 이 스텝에 my 쪽 body가 받은 solver 충격량(kg·cm/s, 월드)이다. probe 접촉은 0이다.
     Vec3d normalImpulse;
     // 첫 접촉점(location·impactPoint), 상대에서 my 쪽을 향하는 법선(normal·impactNormal),
-    // 침투 깊이(양수 cm), blockingHit 참이다.
+    // 침투 깊이(양수 cm), blockingHit 참이다. hit의 물리 재질·표면 종류는 상대(other) 쪽이다(UE
+    // NotifyHit — PhysMaterial[1], PhysicsModule 7.1.32절 PH7b3).
     HitResult hit;
+    // my 쪽 물리 재질과 표면 종류다(기본 재질이면 null·0). Rocks 추가다(UE NotifyHit는 상대 재질만
+    // 넘긴다) — hit 이벤트는 아직 넘기지 않는다(쓸 곳이 생기면 그때).
+    AssetId selfPhysicalMaterial{};
+    uint8 selfSurfaceType = 0;
 };
 
 } // namespace rocks

@@ -721,6 +721,16 @@ public:
         ignoreRadialForce_ = ignore;
     }
 
+    // MoveComponent sweep hit에 물리 재질을 실을지다(UE bReturnMaterialOnMove — 기본 거짓,
+    // PhysicsModule 7.1.32절 PH7b3). OnHit 이벤트가 받는 hit도 같다.
+    bool GetReturnMaterialOnMove() const noexcept {
+        return returnMaterialOnMove_;
+    }
+
+    void SetReturnMaterialOnMove(bool value) noexcept {
+        returnMaterialOnMove_ = value;
+    }
+
     // 이 컴포넌트를 delta만큼 옮기고 rotation으로 돌린다(UE MoveComponent —
     // Docs/Design/PhysicsModule 5.1절·7.1.10절). sweep이면 자기 body 형상으로 쓸고 가(채널·응답은
     // 자기 것, 자기 Actor와 이동 무시 목록은 뺀다) 막는 hit 앞(pullback)에 멈추고 hit를
@@ -1129,6 +1139,7 @@ private:
     ROCKS_NATIVE() BodyMaterial sceneMaterial_;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "returnMaterialOnMove") bool returnMaterialOnMove_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).
     ROCKS_NATIVE() PhysicsBodyHandle bodyHandle_;
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).

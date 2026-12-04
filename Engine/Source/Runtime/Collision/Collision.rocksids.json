@@ -430,6 +430,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CollisionSettings::physicalSurfaces",
+      "id": "f2cb9f1ab21f44518ccc125102f77009",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CollisionSettings::profileEdits",
       "id": "190c0d57a0ee4d2da6979cddd8e29f8f",
       "aliases": [],
@@ -502,6 +509,20 @@
       "kind": "field",
       "name": "rocks::CookedShapeFormat::unitConversion",
       "id": "60b4e1ae5f6146c8913695bb5a32956c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalSurfaceName::name",
+      "id": "07ffd262fe644a9c84357c809b8e0870",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalSurfaceName::type",
+      "id": "858cb5ae05e449f8b353715a825da279",
       "aliases": [],
       "retired": false
     },
@@ -614,6 +635,13 @@
       "kind": "type",
       "name": "rocks::DofMode",
       "id": "19f7645b67c64af7a8ead5e099f5dc5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicalSurfaceName",
+      "id": "fef094c7c9594fd38c62ad4ee40057c7",
       "aliases": [],
       "retired": false
     },

@@ -534,12 +534,28 @@ Result<bool> JoltPhysicsScene::TraceLine(const Vec3d& start, const Vec3d& end,
     if (mode == TraceMode::First) {
         if (collector.found) {
             *first = MakeLineHit(start, end, collector.best);
+            if (params.returnPhysicalMaterial) {
+                FillHitMaterial(collector.best, *first);
+            }
         }
 
         return Result<bool>::Success(collector.found);
     }
 
-    return FlushAllHits(start, end, CollisionShapeKind::Line, *all);
+    return FlushAllHits(start, end, CollisionShapeKind::Line, params.returnPhysicalMaterial, *all);
+}
+
+void JoltPhysicsScene::FillHitMaterial(const QueryHitRecord& record,
+                                       HitResult& hit) const noexcept {
+    JPH::BodyLockRead lock(system_.GetBodyLockInterface(), record.body);
+    if (!lock.Succeeded()) {
+        return;
+    }
+
+    const BodyMaterial& material = PartMaterialAt(PartOf(slots_[record.slot], record.part),
+                                                  *lock.GetBody().GetShape(), record.subShape);
+    hit.physicalMaterial = material.source;
+    hit.surfaceType = material.surfaceType;
 }
 
 int32 JoltPhysicsScene::HitElementIndex(const QueryHitRecord& record) const noexcept {
@@ -689,7 +705,7 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
 }
 
 Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end,
-                                            CollisionShapeKind queryKind,
+                                            CollisionShapeKind queryKind, bool material,
                                             Array<HitResult>& all) const noexcept {
     // 가장 가까운 자르기 기준(시작 겹침이 아닌 막음) 하나만 두고, 그보다 먼 hit와 다른 막음은 버린
     // 뒤 정렬한다(4.5절). 압축이 원소를 덮어쓰므로 가장 가까운 막음은 위치·fraction 값으로
@@ -734,9 +750,14 @@ Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end
     }
 
     for (const QueryHitRecord& record : queryHits_) {
-        (void)all.TryPushBack(queryKind == CollisionShapeKind::Line
-                                  ? MakeLineHit(start, end, record)
-                                  : MakeShapeHit(start, end, queryKind, record));
+        HitResult hit = queryKind == CollisionShapeKind::Line
+                            ? MakeLineHit(start, end, record)
+                            : MakeShapeHit(start, end, queryKind, record);
+        if (material) {
+            FillHitMaterial(record, hit);
+        }
+
+        (void)all.TryPushBack(hit);
     }
 
     queryHits_.Clear();
@@ -805,12 +826,15 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
         if (mode == TraceMode::First) {
             if (collector.found) {
                 *first = MakeShapeHit(start, end, queryKind, collector.best);
+                if (params.returnPhysicalMaterial) {
+                    FillHitMaterial(collector.best, *first);
+                }
             }
 
             return Result<bool>::Success(collector.found);
         }
 
-        return FlushAllHits(start, end, queryKind, *all);
+        return FlushAllHits(start, end, queryKind, params.returnPhysicalMaterial, *all);
     };
 
     // 길이 0은 겹침 판정으로 시작 겹침만 모은다(Jolt cast의 길이 0 처리에 기대지 않는다 — 7.1.8절).
