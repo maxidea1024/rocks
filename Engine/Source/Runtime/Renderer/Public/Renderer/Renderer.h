@@ -63,6 +63,8 @@ struct RendererDesc {
     uint32 maxLightGridEntries = DefaultMaxInstanceIndices;
     // 그림자 설정(26.3절 — render.shadow.*)이다.
     ShadowSettings shadows{};
+    // HZB occlusion culling(27.5절 — render.occlusion, UE r.HZBOcclusion)을 쓰는가다.
+    bool occlusion = true;
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다.
@@ -101,6 +103,9 @@ struct RenderViewResult {
     RenderView view;
     // 이전 값이 이번 값과 같은가(처음·cut·빠진 프레임 — velocity를 그리지 않는다).
     bool historyReset = true;
+    // CPU가 아는 occlusion 허용 조건(27.5절 — 설정 켬 ∧ historyReset 아님 ∧ 직전 renderSize가
+    // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
+    bool occlusionFromHistory = false;
     ViewConstants constants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
@@ -173,6 +178,11 @@ public:
     // 상수다.
     Span<const uint32> InstanceIndices() const noexcept {
         return instanceIndices_.View();
+    }
+
+    // InstanceIndices와 나란한 후보 목록(27.4절 — 후보 번호 | 간추리기 묶음 비트)이다.
+    Span<const uint32> InstanceCandidates() const noexcept {
+        return instanceCandidates_.View();
     }
 
     const SceneConstants& LastSceneConstants() const noexcept {
@@ -276,6 +286,7 @@ private:
     // scenes_와 같은 번호의 GPU Scene이다.
     Array<UniquePtr<GpuScene>> gpuScenes_;
     Array<uint32> instanceIndices_;
+    Array<uint32> instanceCandidates_;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
     uint32 maxInstanceIndices_;
@@ -300,6 +311,7 @@ private:
     // directional 상한 초과를 알렸는가(렌더러마다 Warning 한 번 — 24.2절).
     bool directionalCapLogged_ = false;
     ShadowSettings shadowSettings_;
+    bool occlusion_ = true;
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
