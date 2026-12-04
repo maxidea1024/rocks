@@ -95,14 +95,14 @@ TEST(TextNativeReadersKeepCoherentSnapshotsDuringLanguagePublicationAndClose) {
         // 이 스레드가 만드는 노드·catalog만 시험 allocator에 둔다. 읽기 스레드의 해석 결과는 각
         // 스레드의 기본 문구 allocator에 생긴다(override는 thread-local).
         ScopedTextAllocatorOverride scope(allocator);
-        auto pattern = Text::Localized({1, 1}, 1, "fallback {name}");
+        auto pattern = Text::Localized({1, 1}, 1, "fallback {Name}");
         REQUIRE(pattern);
         Text name = Text::FromValue("Rocks");
-        Text text = Text::Format(pattern.Value(), {{"name", name}});
+        Text text = Text::Format(pattern.Value(), {{"Name", name}});
         REQUIRE(text.IsValid());
         shared.text = Move(text);
-        const CatalogEntry en[] = {{{1, 1}, 1, "Hello {name}"}};
-        const CatalogEntry ko[] = {{{1, 1}, 1, "\xED\x95\x9C\xEA\xB8\x80 {name}"}};
+        const CatalogEntry en[] = {{{1, 1}, 1, "Hello {Name}"}};
+        const CatalogEntry ko[] = {{{1, 1}, 1, "\xED\x95\x9C\xEA\xB8\x80 {Name}"}};
         auto english = CatalogSnapshot::Create("en", 101, {en, 1});
         auto korean = CatalogSnapshot::Create("ko", 202, {ko, 1});
         REQUIRE(english && korean);

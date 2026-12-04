@@ -100,12 +100,12 @@ TEST(NameTextRepeatedHeadlessSessionTeardownLeavesNoOwners) {
 
             constexpr TextId scoreId{0x53434f5245544558ULL, 1};
             ScopedTextAllocatorOverride scope(allocator);
-            auto pattern = Text::Localized(scoreId, 4, "Score: {score}");
+            auto pattern = Text::Localized(scoreId, 4, "Score: {Score}");
             REQUIRE(pattern);
-            Text formatted = Text::Format(pattern.Value(), {{"score", -42}});
+            Text formatted = Text::Format(pattern.Value(), {{"Score", -42}});
             REQUIRE(formatted.IsValid());
             // stale 번역은 현재 sourceRevision의 원문 형식을 사용해야 한다.
-            const CatalogEntry entry{scoreId, 3, "obsolete {other}"};
+            const CatalogEntry entry{scoreId, 3, "obsolete {Other}"};
             auto snapshot = CatalogSnapshot::Create("ko-KR", session + 1, {&entry, 1});
             REQUIRE(snapshot);
             auto rendered = ResolveText(formatted, snapshot.Value());

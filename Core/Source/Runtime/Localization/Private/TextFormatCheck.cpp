@@ -1,0 +1,125 @@
+#include "LocalizationInternal.h"
+#include <Core/Diagnostics/Log.h>
+#include <Core/Guid.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/LocalizationLog.h>
+
+// Format의 pattern·인자 대조다(Docs/Design/Localization 4.6절). 처리는 pattern의 출처로 나눈다:
+// 코드 문구(intern한 Loc·Invariant, Invariant·FromValue를 pattern으로 쓴 것)는 코드 버그라 계약
+// 위반(Fatal), 데이터(에셋 Localized)는 디자이너의 편집이 에디터를 죽이지 않도록 Error 로그와
+// pattern 그대로다.
+namespace rocks::detail {
+
+namespace {
+
+// pattern을 진단에 적을 이름이다(키·TextId·Invariant).
+void ReportPatternProblem(const TextNode& pattern, StringView problem, StringView name) noexcept {
+    if (pattern.interned && pattern.kind == TextKind::Localized) {
+        Log::Error(LogLocalization,
+                   "Text format arguments do not match the source of '{Key}': {Problem} {Name}",
+                   pattern.key.View(), problem, name);
+    } else if (pattern.kind == TextKind::Localized) {
+        Log::Error(LogLocalization,
+                   "Text format arguments do not match the source of text {Id}: {Problem} {Name}",
+                   pattern.id, problem, name);
+    } else {
+        Log::Error(LogLocalization,
+                   "Text format arguments do not match an Invariant pattern \"{Pattern}\": "
+                   "{Problem} {Name}",
+                   pattern.source.View(), problem, name);
+    }
+}
+
+bool IsCodePattern(const TextNode& pattern) noexcept {
+    return pattern.interned || pattern.kind == TextKind::Invariant;
+}
+
+// 불일치 처리다. 코드 pattern은 Fatal, 데이터 pattern은 false(호출자가 pattern 그대로를 낸다).
+bool Mismatch(const TextNode& pattern, StringView problem, StringView name) noexcept {
+    ReportPatternProblem(pattern, problem, name);
+    if (IsCodePattern(pattern)) {
+        platform::Fatal("Text format arguments do not match the pattern");
+    }
+
+    return false;
+}
+
+} // namespace
+
+bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,
+                                 Span<const TextArgumentUse> provided) noexcept {
+    if (pattern.kind != TextKind::Localized && pattern.kind != TextKind::Invariant) {
+        platform::Fatal("Text::Format received a pattern that is not source text");
+    }
+
+    // 원문의 인자 목록이다. intern한 Loc은 미리 모아 둔 것을, 그 밖은 지금 읽는다.
+    TextPatternArgumentSet parsed;
+    const TextPatternArgument* cached = nullptr;
+    usize count = 0;
+    if (pattern.interned && pattern.kind == TextKind::Localized) {
+        cached = pattern.patternArguments.Data();
+        count = pattern.patternArguments.Size();
+    } else {
+        const TextPatternFailure failure = CheckTextPattern(pattern.source.View(), parsed);
+        if (failure.Failed()) {
+            char offset[24];
+            FixedStringBuilder where{Span<char>(offset)};
+            (void)where.TryAppendFormat("at byte {}", failure.offset);
+            ReportPatternProblem(pattern, TextPatternErrorName(failure.error), where.View());
+            if (IsCodePattern(pattern)) {
+                platform::Fatal("Text::Format received a pattern with invalid format syntax");
+            }
+
+            return false;
+        }
+
+        count = parsed.count;
+    }
+
+    auto nameAt = [&](usize index) noexcept {
+        return cached ? cached[index].name : parsed.Name(static_cast<uint32>(index));
+    };
+    auto useAt = [&](usize index) noexcept {
+        return cached ? cached[index].use : parsed.Use(static_cast<uint32>(index));
+    };
+
+    // 원문의 인자는 모두 넘겨야 하고, 숫자 자리에는 숫자를, select에는 Text를 넘긴다.
+    for (usize index = 0; index < count; ++index) {
+        const StringView name = nameAt(index);
+        usize found = IndexNone;
+        for (usize candidate = 0; candidate < arguments.Size(); ++candidate) {
+            if (arguments[candidate].name == name) {
+                found = candidate;
+                break;
+            }
+        }
+
+        if (found == IndexNone) {
+            return Mismatch(pattern, "missing", name);
+        }
+
+        const TextArgumentUse use = useAt(index);
+        if (use != TextArgumentUse::Any && use != provided[found]) {
+            return Mismatch(pattern,
+                            use == TextArgumentUse::Number ? "a number is needed for"
+                                                           : "a Text is needed for",
+                            name);
+        }
+    }
+
+    // 원문에 없는 인자는 넘기지 않는다(오타·옛 이름이 조용히 무시되지 않게).
+    for (usize candidate = 0; candidate < arguments.Size(); ++candidate) {
+        bool used = false;
+        for (usize index = 0; index < count && !used; ++index) {
+            used = nameAt(index) == arguments[candidate].name;
+        }
+
+        if (!used) {
+            return Mismatch(pattern, "unused", arguments[candidate].name);
+        }
+    }
+
+    return true;
+}
+
+} // namespace rocks::detail
