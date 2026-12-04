@@ -632,6 +632,8 @@ void AudioEngineSubsystem::OnFrameEnd(Engine& engine) noexcept {
     current_->virtualization = engine.Settings() != nullptr
                                    ? engine_audio_detail::VirtualizationFromSettings()
                                    : VirtualizationSettings{};
+    current_->graph =
+        engine.Settings() != nullptr ? engine_audio_detail::GraphFromSettings() : GraphSettings{};
     current_->focus = focusSettings_;
     if (engine.Settings() != nullptr) {
         using namespace engine_audio_detail;

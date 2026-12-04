@@ -628,6 +628,7 @@ private:
         bool generator = false;
         // SoundGraph 생성기 clip의 인스턴스다(생성기가 소유 — 3.57.18절).
         soundgraph::SoundGraphInstance* graph = nullptr;
+        soundgraph::SoundGraphGenerator* graphGenerator = nullptr;
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
@@ -1103,6 +1104,9 @@ private:
     Array<GraphParameterCache> graphCaches_;
     // 엔진 seed 흐름이다(재생마다 하나씩 — 3.57.5절).
     uint64 graphSeedCounter_ = 0;
+    // audio.graph.* 설정과 seed 흐름이 시작한 값이다.
+    GraphSettings graph_;
+    uint64 graphSeedBase_ = 0;
     Array<ControlScene> scenes_;
     // 박자 시계 스케줄러(3.52절 AU10a2)다.
     engine_audio_detail::BeatScheduler beats_;

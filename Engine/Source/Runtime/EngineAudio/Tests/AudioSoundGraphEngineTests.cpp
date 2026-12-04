@@ -1,6 +1,8 @@
 #include "AudioEngineTestSupport.h"
 
 #include <AudioAssets/SoundPcm.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <EngineAudio/AudioEngineSettings.h>
 #include <Core/Math/MathUtility.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
 #include <SoundGraph/SoundGraphProgram.h>
@@ -186,6 +188,48 @@ TEST(EngineAudio_SoundGraphLoopVirtualization) {
     REQUIRE(fixture.audio->Stop(handle, 0));
     REQUIRE(fixture.RunUntilIdle());
     CHECK(fixture.audio->ControlStats().generatorVoices == 0);
+}
+
+// 블록 예산(3.57.8절): 예산 0 %(모든 블록이 넘는다 — 시간에 기대지 않는 결정적 시험)·연속 1블록이면
+// 첫 블록에서 끝나고 graphBudgetStops를 센다. audio.graph.seed는 seed 흐름의 시작값이다. 통계는
+// 인스턴스 수·arena byte를 센다.
+TEST(EngineAudio_SoundGraphBudgetStop) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(RegisterEngineAudioSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.graph.budgetpercent",
+                                  "0"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "audio.graph.budgetblocks",
+                                  "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    AudioEngine fixture(DeterministicOptions(true), &context);
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator);
+    REQUIRE(sound.IsValid());
+    REQUIRE(fixture.audio->Play2D(sound));
+    REQUIRE(fixture.Frames(SettleFrames));
+    REQUIRE(fixture.RunUntilIdle());
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.graphBudgetStops == 1);
+    CHECK(stats.graphInstances == 0 && stats.generatorVoices == 0);
+}
+
+// 통계: 도는 그래프의 인스턴스 수·arena byte·voice 수다.
+TEST(EngineAudio_SoundGraphStats) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator);
+    REQUIRE(sound.IsValid());
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    REQUIRE(fixture.Frames(SettleFrames));
+    const AudioControlStats stats = fixture.audio->ControlStats();
+    CHECK(stats.graphVoices == 1 && stats.graphInstances == 1);
+    CHECK(stats.graphInstanceBytes > 0);
+    CHECK(stats.graphBudgetStops == 0);
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().graphInstances == 0);
 }
 
 } // namespace audio_sound_graph_engine_tests_file

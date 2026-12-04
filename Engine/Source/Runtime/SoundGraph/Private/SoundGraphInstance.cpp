@@ -2,6 +2,7 @@
 
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/Memory.h>
 
 // SoundGraph 인스턴스와 생성기다(Docs/Design/AudioSystem 3.57.5·3.57.6·3.57.8절).
@@ -309,13 +310,35 @@ void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
                 return;
             }
 
+            const uint64 begin = platform::MonotonicNanoseconds();
             instance_->RenderBlock();
+            const uint64 spent = platform::MonotonicNanoseconds() - begin;
+            const uint64 rendered =
+                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&renderedBlocks_);
+            const uint64 total =
+                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&blockNanoseconds_);
+            const uint64 peak =
+                platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&maxBlockNanoseconds_);
+            platform::AtomicStore<platform::MemoryOrder::Relaxed>(&renderedBlocks_, rendered + 1);
+            platform::AtomicStore<platform::MemoryOrder::Relaxed>(&blockNanoseconds_,
+                                                                  total + spent);
+            platform::AtomicStore<platform::MemoryOrder::Relaxed>(&maxBlockNanoseconds_,
+                                                                  spent > peak ? spent : peak);
             const uint32 finished = instance_->FinishedFrame();
             blockRead_ = 0;
             blockValid_ = finished == NoSoundSlot ? SoundGraphBlockFrames : finished;
             if (finished != NoSoundSlot) {
                 // OnFinished frame f: [0, f)를 내고 f부터 끝이다(3.57.5절).
                 end_ = generated_ + finished;
+            }
+
+            // 블록 예산: 연속 budgetBlocks_ 블록이 넘으면 이 블록을 내지 않고 끝낸다(3.57.8절).
+            overBudget_ = budgetBlocks_ != 0 && spent >= budgetNanoseconds_ ? overBudget_ + 1 : 0;
+            if (budgetBlocks_ != 0 && overBudget_ >= budgetBlocks_ &&
+                end_ == audio::NoGeneratorEndFrame) {
+                end_ = generated_;
+                blockValid_ = 0;
+                platform::AtomicStore<platform::MemoryOrder::Release>(&budgetStopped_, 1u);
             }
 
             continue;
@@ -336,6 +359,28 @@ void SoundGraphGenerator::Generate(const audio::PlanarView& out) noexcept {
     }
 }
 
+void SoundGraphGenerator::SetBudget(uint64 blockNanoseconds, uint32 blocks) noexcept {
+    budgetNanoseconds_ = blockNanoseconds;
+    budgetBlocks_ = blocks;
+    overBudget_ = 0;
+}
+
+uint64 SoundGraphGenerator::RenderedBlocks() const noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&renderedBlocks_);
+}
+
+uint64 SoundGraphGenerator::BlockNanoseconds() const noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&blockNanoseconds_);
+}
+
+uint64 SoundGraphGenerator::MaxBlockNanoseconds() const noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&maxBlockNanoseconds_);
+}
+
+bool SoundGraphGenerator::BudgetStopped() const noexcept {
+    return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&budgetStopped_) != 0;
+}
+
 uint64 SoundGraphGenerator::EndFrame() const noexcept {
     return end_;
 }
@@ -346,6 +391,7 @@ void SoundGraphGenerator::Reset() noexcept {
     blockValid_ = SoundGraphBlockFrames;
     generated_ = 0;
     end_ = audio::NoGeneratorEndFrame;
+    overBudget_ = 0;
 }
 
 } // namespace rocks::soundgraph

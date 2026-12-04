@@ -282,6 +282,34 @@ constinit cvar::CVar<float> VirtualMaxWorldDistanceVar =
               "Read every frame.")
         .Range(1.0f, MaxAudioWorldDistance);
 
+// SoundGraph(3.57.5·3.57.8절).
+constinit cvar::CVar<int32> GraphSeedVar =
+    cvar::Var("audio.graph.seed", 0)
+        .Help("Start of the sound graph seed stream (each graph playback without an explicit seed "
+              "takes the next value). Changing it restarts the stream. Read every frame.")
+        .Range(0, NumericLimits<int32>::Max());
+
+constinit cvar::CVar<float> GraphBudgetPercentVar =
+    cvar::Var("audio.graph.budgetpercent", DefaultGraphBudgetPercent)
+        .Help("Sound graph block time budget in percent of the block duration. A playback over it "
+              "for audio.graph.budgetblocks blocks in a row stops with an error. Read every "
+              "frame.")
+        .Range(0.0f, MaxGraphBudgetPercent);
+
+constinit cvar::CVar<int32> GraphBudgetBlocksVar =
+    cvar::Var("audio.graph.budgetblocks", static_cast<int32>(DefaultGraphBudgetBlocks))
+        .Help("Consecutive sound graph blocks over budget that stop the playback (0 turns the "
+              "budget off). Read every frame.")
+        .Range(0, static_cast<int32>(MaxGraphBudgetBlocks));
+
+GraphSettings GraphFromSettings() noexcept {
+    GraphSettings settings;
+    settings.seed = static_cast<uint64>(GraphSeedVar.Get());
+    settings.budgetPercent = GraphBudgetPercentVar.Get();
+    settings.budgetBlocks = static_cast<uint32>(GraphBudgetBlocksVar.Get());
+    return settings;
+}
+
 VirtualizationSettings VirtualizationFromSettings() noexcept {
     VirtualizationSettings settings;
     settings.enabled = VirtualEnabledVar.Get() != 0;
@@ -312,7 +340,8 @@ Result<void> RegisterEngineAudioSettings(config::ConfigContext& context) noexcep
         OcclusionCheckIntervalVar, OcclusionDisableVar, OcclusionFilterScaleVar, VirtualEnabledVar,
         VirtualAllowPlayWhenSilentVar, VirtualUpdateMinVar, VirtualUpdateMaxVar,
         VirtualPerfDistanceVar, VirtualForceUpdateDistanceVar, VirtualMaxWorldDistanceVar,
-        ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar);
+        ModulationEnabledVar, ModulationForceClampVar, ConcurrencyIncludeVolumeModulationVar,
+        GraphSeedVar, GraphBudgetPercentVar, GraphBudgetBlocksVar, AudioGraphsCommand);
 }
 
 uint32 ComputeEffectiveVoiceLimit(uint32 maxVoices, int32 count, float scale) noexcept {
