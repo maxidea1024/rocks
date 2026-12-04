@@ -437,6 +437,13 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
             !checked) {
             return checked;
         }
+
+        // EditorOnly 소속 객체가 없으면 쿠킹 구성 훑기가 찾을 것이 없다(EditorOnly 규칙의 대상이
+        // 없다) — 큰 레벨 편집기 저장 비용을 반으로 줄인다(LevelBench 1M — 02장 2.6절).
+        if (levelNodes.editorOnly.IsEmpty()) {
+            return out.Size() == before ? Result<void>::Success()
+                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     if (auto checked = CheckConfiguration(registry, access, membership, levelNodes, fields.Value(),
