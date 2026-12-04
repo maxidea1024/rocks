@@ -1,3 +1,4 @@
+#include "TypeRegistryEditorMeta.h"
 #include "TypeRegistryInternal.h"
 #include "TypeRegistryRegisterInternal.h"
 
@@ -86,7 +87,20 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterEnum(const EnumSchema& schem
         (sizeof(Record) + alignof(EnumeratorSchema) - 1) & ~(alignof(EnumeratorSchema) - 1);
     const usize valuesOffset = bytes;
     bytes += schema.values.Size() * sizeof(EnumeratorSchema);
-    if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolPrefix.Size())) {
+    // 편집 메타데이터 블록(Docs/Design/EditorMetadata 2.8절)을 열거자 배열 뒤에 둔다.
+    auto editorChecked = detail::ValidateEnumEditorMeta(schema.editor, schema.values.Size());
+    if (!editorChecked) {
+        return Result<TypeRegistrationToken>::Failure(editorChecked.Error());
+    }
+
+    const detail::EditorMetaBlockLayout editorBlock = [&]() noexcept {
+        detail::EditorMetaBlockLayout layout = editorChecked.Value();
+        bytes = layout.Place(bytes);
+        return layout;
+    }();
+    const usize textOffset = bytes;
+    if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolPrefix.Size()) ||
+        !AddBytes(bytes, editorBlock.textBytes)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
     }
 
@@ -156,7 +170,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterEnum(const EnumSchema& schem
     Record* record = ::new (memory.Value()) Record();
     auto* values =
         reinterpret_cast<EnumeratorSchema*>(static_cast<uint8*>(memory.Value()) + valuesOffset);
-    uint8* cursor = reinterpret_cast<uint8*>(values + schema.values.Size());
+    uint8* cursor = static_cast<uint8*>(memory.Value()) + textOffset;
     record->kind = TypeKind::Enum;
     record->schema.id = schema.id;
     record->schema.name = CopyBytes(schema.name, cursor);
@@ -173,6 +187,8 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterEnum(const EnumSchema& schem
     }
 
     record->enumSchema.values = {values, schema.values.Size()};
+    record->enumSchema.editor = detail::CopyEnumEditorMeta(
+        editorBlock, static_cast<uint8*>(memory.Value()), schema.editor, cursor);
     record->ops.nativeType = ops.nativeType;
     record->ops.module = Move(ops.module);
 

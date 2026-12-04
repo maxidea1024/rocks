@@ -6,6 +6,10 @@
 #include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/DragDrop/DropHintPaint.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
 
 // 끌어 놓기 시험이다(Docs/Design/UiToolkit 29.7절 UW4g1): 감지 문턱(엄격한 >, 마우스·터치),
 // 시작(capture 풀림·hover Leave), Enter·Leave 순서와 Over bubble·커서, 놓기 bubble·Leave →
@@ -275,7 +279,22 @@ public:
                           DragOperationCast<TestDragOperation>(event.operation.Get()) != nullptr);
     }
 
+    bool CanAcceptDragCandidate(const DragOperation&) const noexcept override {
+        return candidate;
+    }
+
+    void OnDropHintChanged(DropHintState state) noexcept override {
+        hint = state;
+        ++hintChanges;
+        onHint.ExecuteIfBound();
+    }
+
     DragOverReply over = DragOverReply::Unhandled;
+    // 드롭 표시 후보인지와 받은 표시 상태다(36.10절).
+    bool candidate = false;
+    DropHintState hint = DropHintState::None;
+    uint32 hintChanges = 0;
+    Delegate<void()> onHint;
     // 자식을 자기 크기 전체에 놓는다(scope 시험의 바깥 뿌리).
     bool fillChild = false;
     bool accept = false;
@@ -597,7 +616,9 @@ TEST(UiFramework_DragReentrancy) {
     const uint32 outerDrops = bench.outer->drops;
     REQUIRE(bench.Pointer(PointerEventType::Up, DragInnerPoint));
     CHECK(bench.operation->reason == DragEndReason::Dropped);
-    CHECK(bench.inner->leaves == innerLeaves && bench.outer->drops == outerDrops);
+    // 스스로 떨어진 요소도 살아 있으면 끝 Leave를 받는다(강조를 지울 자리 — 29.3·36.10절, UE와
+    // 같다).
+    CHECK(bench.inner->leaves == innerLeaves + 1 && bench.outer->drops == outerDrops);
 }
 
 // 끌기를 시작한 요소가 트리에서 빠져도 끌기는 계속된다.
@@ -873,13 +894,15 @@ public:
         return operation.IsA<TestDragOperation>() || operation.IsA<OsFileDragOperation>();
     }
 
-    void OnDragCandidateChanged(bool candidate) noexcept override {
-        shown = candidate;
+    void OnDropHintChanged(DropHintState state) noexcept override {
+        hint = state;
+        shown = state != DropHintState::None;
         ++changes;
         onChanged.ExecuteIfBound();
     }
 
     mutable int asked = 0;
+    DropHintState hint = DropHintState::None;
     bool shown = false;
     int changes = 0;
     Delegate<void()> onChanged;
@@ -909,7 +932,8 @@ struct CandidateBench {
 } // namespace
 
 // 후보 등록: 중복은 한 번, 세션이 없으면 판정하지 않음, 내부 끌기는 사용자마다 세션(하나가 끝나도
-// 다른 세션의 후보는 유지), OS 후보 두기·지우기, 세션 중 등록은 그 후보만 바로 판정, 숨김·비활성.
+// 다른 세션의 후보는 유지), 외부 끌기 시작·끝, 세션 중 등록은 그 후보만 바로 판정, 숨김·비활성은
+// 다음 배치에서 자동 반영(36.10절 DT2).
 TEST(UiFramework_DragCandidatesFollowSessions) {
     CandidateBench candidates;
     REQUIRE(candidates.Make());
@@ -929,23 +953,24 @@ TEST(UiFramework_DragCandidatesFollowSessions) {
     app.CancelDrag(0);
     CHECK(!first.shown && first.changes == 2);
 
-    // OS 파일 끌기 세션이 있는 동안 등록한 후보는 바로 판정한다.
-    auto os = SharedPtr<OsFileDragOperation>::TryMake(candidates.bench.allocator);
+    // 외부(OS) 끌기 세션이 있는 동안 등록한 후보는 바로 판정한다.
+    auto os = SharedPtr<OsFileDragOperation>::TryMake(candidates.bench.allocator,
+                                                      candidates.bench.allocator);
     REQUIRE(os);
-    app.SetOsDragCandidate(os.Value());
-    CHECK(first.shown && first.changes == 3);
+    REQUIRE(app.BeginExternalDrag(os.Value(), DragOutsidePoint));
+    CHECK(first.shown && first.hint == DropHintState::Candidate && first.changes == 3);
     REQUIRE(app.RegisterDragCandidate(candidates.second));
     CHECK(candidates.second->shown);
-    // 숨김·비활성 후보는 보이지 않는다(갱신을 불러야 반영 — 자동 무효화는 DT2).
+    // 숨김·비활성은 다음 배치에서 자동으로 반영된다(RefreshDragCandidates를 부르지 않는다).
     first.SetVisibility(Visibility::Collapsed);
-    app.RefreshDragCandidates();
+    REQUIRE(candidates.bench.Paint());
     CHECK(!first.shown);
     first.SetVisibility(Visibility::Visible);
     candidates.second->SetEnabled(false);
-    app.RefreshDragCandidates();
+    REQUIRE(candidates.bench.Paint());
     CHECK(first.shown && !candidates.second->shown);
-    app.SetOsDragCandidate({});
-    CHECK(!first.shown);
+    app.LeaveExternalDrag();
+    CHECK(!first.shown && !app.IsExternalDragging());
     app.UnregisterDragCandidate(first);
     app.UnregisterDragCandidate(*candidates.second);
 }
@@ -956,11 +981,12 @@ TEST(UiFramework_DragCandidateReentrancyAndExpiry) {
     CandidateBench candidates;
     REQUIRE(candidates.Make());
     Application& app = candidates.bench.app;
-    auto os = SharedPtr<OsFileDragOperation>::TryMake(candidates.bench.allocator);
+    auto os = SharedPtr<OsFileDragOperation>::TryMake(candidates.bench.allocator,
+                                                      candidates.bench.allocator);
     REQUIRE(os);
     REQUIRE(app.RegisterDragCandidate(candidates.first));
     REQUIRE(app.RegisterDragCandidate(candidates.second));
-    app.SetOsDragCandidate(os.Value());
+    REQUIRE(app.BeginExternalDrag(os.Value(), DragOutsidePoint));
     REQUIRE(candidates.first->shown && candidates.second->shown);
 
     // first가 숨겨질 때 second를 해제하고 다시 등록한다.
@@ -986,7 +1012,7 @@ TEST(UiFramework_DragCandidateReentrancyAndExpiry) {
     }
 
     app.RefreshDragCandidates();
-    app.SetOsDragCandidate({});
+    app.LeaveExternalDrag();
     CHECK(!candidates.second->shown);
     app.UnregisterDragCandidate(*candidates.second);
 }
@@ -1014,6 +1040,300 @@ TEST(UiFramework_DragCandidateBulkRegistrationDoesNotEvaluate) {
     for (const auto& candidate : many) {
         app.UnregisterDragCandidate(*candidate);
     }
+}
+
+// 표시 상태(36.10절 DT1): 후보는 Candidate, Over에 응답한 후보는 Accept면 Active·Reject면 Rejected,
+// 안쪽이 응답하면 바깥은 Candidate로 돌아간다(한 세션의 활성은 하나). 같은 대상 안 이동은 다시
+// 통지하지 않는다. 앱 끄기는 None이다.
+TEST(UiFramework_DropHintStatesFollowOverReplies) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    DropTargetElement& outer = *bench.outer;
+    DropTargetElement& inner = *bench.inner;
+    outer.candidate = true;
+    inner.candidate = true;
+    outer.over = DragOverReply::Accept;
+    REQUIRE(bench.app.RegisterDragCandidate(bench.outer));
+    REQUIRE(bench.app.RegisterDragCandidate(bench.inner));
+    REQUIRE(bench.Start());
+    CHECK(outer.hint == DropHintState::Candidate && inner.hint == DropHintState::Candidate);
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragOuterPoint));
+    CHECK(outer.hint == DropHintState::Active && inner.hint == DropHintState::Candidate);
+    const uint32 outerChanges = outer.hintChanges;
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragOuterPoint + Vec2{1, 0}));
+    CHECK(outer.hintChanges == outerChanges);
+    // 안쪽이 응답하면(거부) 바깥은 후보로 돌아가고 안쪽만 거부다.
+    inner.over = DragOverReply::Reject;
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
+    CHECK(outer.hint == DropHintState::Candidate && inner.hint == DropHintState::Rejected);
+    inner.over = DragOverReply::Accept;
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint + Vec2{1, 0}));
+    CHECK(inner.hint == DropHintState::Active);
+    // 앱 수준 끄기는 모두 None이고, 다시 켜면 돌아온다.
+    bench.app.SetDropHintsEnabled(false);
+    CHECK(outer.hint == DropHintState::None && inner.hint == DropHintState::None);
+    bench.app.SetDropHintsEnabled(true);
+    CHECK(inner.hint == DropHintState::Active && outer.hint == DropHintState::Candidate);
+    bench.app.CancelDrag(0);
+    CHECK(outer.hint == DropHintState::None && inner.hint == DropHintState::None);
+    bench.app.UnregisterDragCandidate(outer);
+    bench.app.UnregisterDragCandidate(inner);
+}
+
+// 여러 세션: 한 사용자의 활성은 다른 사용자의 후보보다 앞서고, 그 세션이 끝나도 다른 세션의 표시는
+// 남는다(36.2.1절).
+TEST(UiFramework_DropHintMergesSessions) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    DropTargetElement& outer = *bench.outer;
+    outer.candidate = true;
+    outer.over = DragOverReply::Accept;
+    REQUIRE(bench.app.RegisterDragCandidate(bench.outer));
+    REQUIRE(bench.Start(0));
+    REQUIRE(bench.Start(1));
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragOuterPoint, 1));
+    CHECK(outer.hint == DropHintState::Active);
+    bench.app.CancelDrag(1);
+    CHECK(outer.hint == DropHintState::Candidate);
+    bench.app.CancelDrag(0);
+    CHECK(outer.hint == DropHintState::None);
+    bench.app.UnregisterDragCandidate(outer);
+}
+
+// 끄는 동안 대상이 숨으면 다음 배치에서 경로를 다시 구해 활성을 지우고, 다시 보이면
+// 돌아온다(36.10절 DT2 — 호출자가 갱신을 부르지 않는다).
+TEST(UiFramework_DropHintRefreshesWhenTreeChanges) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    DropTargetElement& outer = *bench.outer;
+    outer.candidate = true;
+    outer.over = DragOverReply::Accept;
+    REQUIRE(bench.app.RegisterDragCandidate(bench.outer));
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragOuterPoint));
+    REQUIRE(outer.hint == DropHintState::Active);
+    outer.SetVisibility(Visibility::Collapsed);
+    REQUIRE(bench.Paint());
+    CHECK(outer.hint == DropHintState::None);
+    outer.SetVisibility(Visibility::Visible);
+    REQUIRE(bench.Paint());
+    CHECK(outer.hint == DropHintState::Active);
+    bench.app.CancelDrag(0);
+    bench.app.UnregisterDragCandidate(outer);
+}
+
+// 외부(OS) 끌기(36.10절 DT3): 요소가 Enter·Over·Drop을 받고, 드롭 때 연산에 넣은 경로를 읽으며,
+// 받아들임은 마지막 Over 응답이다. 사용자 끌기가 아니고, Leave는 경로에 Leave를 보낸다. 입력 끊김은
+// 세션을 취소하고 그 뒤 Drop은 거짓이다.
+TEST(UiFramework_ExternalDragRoutesToElements) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto files = SharedPtr<OsFileDragOperation>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(files);
+    DropTargetElement& outer = *bench.outer;
+    outer.over = DragOverReply::Accept;
+    outer.accept = true;
+    auto began = bench.app.BeginExternalDrag(files.Value(), DragOuterPoint);
+    REQUIRE(began);
+    CHECK(began.Value() && outer.enters == 1 && outer.overs == 1);
+    CHECK(bench.app.IsExternalDragging() && !bench.app.IsDragging(0));
+    CHECK(!bench.app.UpdateExternalDrag(DragEmptyPoint));
+    CHECK(outer.leaves == 1);
+    CHECK(bench.app.UpdateExternalDrag(DragOuterPoint));
+    String path(bench.allocator);
+    REQUIRE(path.TryAssign("C:/Files/a.png"));
+    const String paths[] = {Move(path)};
+    REQUIRE(files.Value()->SetPaths(paths));
+    CHECK(bench.app.DropExternalDrag(DragOuterPoint));
+    CHECK(outer.drops == 1 && !bench.app.IsExternalDragging());
+    REQUIRE(files.Value()->Paths().Size() == 1);
+    CHECK(files.Value()->Paths()[0].View() == "C:/Files/a.png");
+    // 받지 않는 곳에 놓으면 거짓이다.
+    REQUIRE(bench.app.BeginExternalDrag(files.Value(), DragEmptyPoint));
+    CHECK(!bench.app.DropExternalDrag(DragEmptyPoint));
+    // Leave는 세션을 끝내고, 입력 끊김 뒤의 Drop은 세션이 없어 거짓이다.
+    REQUIRE(bench.app.BeginExternalDrag(files.Value(), DragOuterPoint));
+    bench.app.LeaveExternalDrag();
+    CHECK(!bench.app.IsExternalDragging());
+    REQUIRE(bench.app.BeginExternalDrag(files.Value(), DragOuterPoint));
+    bench.app.ResetInput();
+    CHECK(!bench.app.IsExternalDragging() && !bench.app.DropExternalDrag(DragOuterPoint));
+    CHECK(bench.app.BeginExternalDrag({}, DragOuterPoint).Error() == ErrorCode::InvalidArgument);
+}
+
+// 외부 끌기와 내부 끌기는 따로 산다 — 포인터 취소는 외부 끌기를 건드리지 않는다.
+TEST(UiFramework_ExternalDragCoexistsWithInternalDrag) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto files = SharedPtr<OsFileDragOperation>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(files);
+    REQUIRE(bench.Start());
+    REQUIRE(bench.app.BeginExternalDrag(files.Value(), DragOuterPoint));
+    CHECK(bench.app.IsDragging(0) && bench.app.IsExternalDragging());
+    bench.app.CancelDrag(0);
+    CHECK(!bench.app.IsDragging(0) && bench.app.IsExternalDragging());
+    bench.app.LeaveExternalDrag();
+}
+
+// 드롭 표시 그리기(36.10절): None은 그리지 않고, 후보·활성·거부는 스타일 brush(외곽선 1·2·2, 앱
+// 스타일 키 "DropTarget" 기본값)를 그린다.
+TEST(UiFramework_PaintDropHintUsesStyle) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    const Geometry box = Geometry::Root({40, 20}, {});
+    const DropTargetStyle& style = DefaultDropTargetStyle();
+    REQUIRE(PaintDropHint(list, 0, box, DropHintState::None, style));
+    CHECK(list.Boxes().Size() == 0);
+    REQUIRE(PaintDropHint(list, 0, box, DropHintState::Candidate, style));
+    REQUIRE(PaintDropHint(list, 0, box, DropHintState::Active, style));
+    REQUIRE(PaintDropHint(list, 0, box, DropHintState::Rejected, style));
+    REQUIRE(list.Boxes().Size() == 3);
+    CHECK(list.Boxes()[0].outlineWidth == DropCandidateOutline);
+    CHECK(list.Boxes()[1].outlineWidth == DropActiveOutline);
+    CHECK(list.Boxes()[2].outlineWidth == DropRejectedOutline);
+    CHECK(list.Boxes()[2].outlineColor != list.Boxes()[1].outlineColor);
+    StyleSet styles(allocator);
+    REQUIRE(AddCoreStyles(styles));
+    const DropTargetStyle* registered = styles.Find<DropTargetStyle>("DropTarget");
+    CHECK(registered && *registered == style);
+}
+
+namespace {
+
+// 빈 자리의 형제 대상 둘(가로로 나란히)이다(36.2.1-4 A→B 전환).
+constexpr Vec4 DragSiblingARect{60, 100, 60, 60};
+constexpr Vec4 DragSiblingBRect{130, 100, 60, 60};
+constexpr Vec2 DragSiblingAPoint{90, 130};
+constexpr Vec2 DragSiblingBPoint{160, 130};
+
+} // namespace
+
+// 형제 A에서 B로 바로 옮기면 한 번의 경로 갱신에서 A의 활성을 지우고 B를 활성으로 한다 — B가 활성을
+// 받는 순간 A는 이미 활성이 아니다(36.2.1-4).
+TEST(UiFramework_DropHintMovesBetweenSiblingsInOneUpdate) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto a =
+        SharedPtr<DropTargetElement>::TryMake(bench.allocator, bench.allocator, bench.log, "a");
+    auto b =
+        SharedPtr<DropTargetElement>::TryMake(bench.allocator, bench.allocator, bench.log, "b");
+    REQUIRE(a && b);
+    REQUIRE(bench.canvas->TryAddSlot(a.Value(), SlotAt(DragSiblingARect)));
+    REQUIRE(bench.canvas->TryAddSlot(b.Value(), SlotAt(DragSiblingBRect)));
+    DropTargetElement* const siblings[] = {a.Value().Get(), b.Value().Get()};
+    for (DropTargetElement* target : siblings) {
+        target->candidate = true;
+        target->over = DragOverReply::Accept;
+    }
+
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.app.RegisterDragCandidate(a.Value()));
+    REQUIRE(bench.app.RegisterDragCandidate(b.Value()));
+    bool overlapped = false;
+    b.Value()->onHint = Delegate<void()>::CreateLambda([&]() noexcept {
+        if (b.Value()->hint == DropHintState::Active && a.Value()->hint == DropHintState::Active) {
+            overlapped = true;
+        }
+    });
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragSiblingAPoint));
+    CHECK(a.Value()->hint == DropHintState::Active && b.Value()->hint == DropHintState::Candidate);
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragSiblingBPoint));
+    CHECK(a.Value()->hint == DropHintState::Candidate && b.Value()->hint == DropHintState::Active);
+    CHECK(!overlapped);
+    bench.app.CancelDrag(0);
+    bench.app.UnregisterDragCandidate(*a.Value());
+    bench.app.UnregisterDragCandidate(*b.Value());
+}
+
+// 끄는 동안 경로의 요소를 떼면 다음 배치에서 표시를 지우고, 떨어진 요소도 살아 있으면 Leave를
+// 받는다(강조를 지울 자리 — 36.10절, UE와 같다).
+TEST(UiFramework_DropHintClearsDetachedTargetAndSendsLeave) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    DropTargetElement& inner = *bench.inner;
+    inner.candidate = true;
+    inner.over = DragOverReply::Accept;
+    REQUIRE(bench.app.RegisterDragCandidate(bench.inner));
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragInnerPoint));
+    REQUIRE(inner.hint == DropHintState::Active);
+    const uint32 leaves = inner.leaves;
+    REQUIRE(bench.outer->RemoveChild(inner));
+    REQUIRE(bench.Paint());
+    CHECK(inner.hint == DropHintState::None && inner.leaves == leaves + 1);
+    bench.app.CancelDrag(0);
+    bench.app.UnregisterDragCandidate(inner);
+}
+
+// 끄는 세션이 없으면 보이기·트리가 바뀌어도 후보를 판정하지 않는다(36.4절 — 비용 없음).
+TEST(UiFramework_DropHintTreeChangesCostNothingWithoutSession) {
+    CandidateBench candidates;
+    REQUIRE(candidates.Make());
+    Application& app = candidates.bench.app;
+    REQUIRE(app.RegisterDragCandidate(candidates.first));
+    candidates.first->SetVisibility(Visibility::Collapsed);
+    REQUIRE(candidates.bench.Paint());
+    candidates.first->SetVisibility(Visibility::Visible);
+    candidates.second->SetEnabled(false);
+    REQUIRE(candidates.bench.outer->RemoveChild(*candidates.second));
+    REQUIRE(candidates.bench.Paint());
+    CHECK(candidates.first->asked == 0 && candidates.first->changes == 0);
+    app.UnregisterDragCandidate(*candidates.first);
+}
+
+// 표시 통지 안에서 등록·해제해도(Over 응답 대상이 바뀔 때의 판정 — EvaluateDragCandidateAt) 다른
+// 후보의 표시가 어긋나지 않는다.
+TEST(UiFramework_DropHintReentrantRegistrationInNotification) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    DropTargetElement& outer = *bench.outer;
+    DropTargetElement& inner = *bench.inner;
+    outer.candidate = true;
+    inner.candidate = true;
+    outer.over = DragOverReply::Accept;
+    REQUIRE(bench.app.RegisterDragCandidate(bench.outer));
+    REQUIRE(bench.app.RegisterDragCandidate(bench.inner));
+    outer.onHint = Delegate<void()>::CreateLambda([&]() noexcept {
+        bench.app.UnregisterDragCandidate(inner);
+        (void)bench.app.RegisterDragCandidate(bench.inner);
+    });
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragOuterPoint));
+    CHECK(outer.hint == DropHintState::Active && inner.hint == DropHintState::Candidate);
+    outer.onHint = {};
+    bench.app.CancelDrag(0);
+    CHECK(outer.hint == DropHintState::None && inner.hint == DropHintState::None);
+    bench.app.UnregisterDragCandidate(outer);
+    bench.app.UnregisterDragCandidate(inner);
+}
+
+// 트리가 바뀐 뒤 경로를 다시 구하는 중에 Over 콜백이 끌기를 끝내도 안전하다(36.10절 DT2).
+TEST(UiFramework_DropHintStalePathRefreshSurvivesCancel) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Start());
+    REQUIRE(bench.Pointer(PointerEventType::Move, DragOuterPoint));
+    bench.outer->overHook = DropHook::CancelDrag;
+    bench.inner->SetVisibility(Visibility::Collapsed);
+    REQUIRE(bench.Paint());
+    CHECK(!bench.app.IsDragging(0));
+}
+
+// 외부 끌기는 사용자 0의 커서를 바꾸지 않고(OS가 효과로 정한다), 입력 끊김으로 취소되면 경로에
+// Leave를 보낸다.
+TEST(UiFramework_ExternalDragKeepsCursorAndLeavesOnReset) {
+    DragBench bench;
+    REQUIRE(bench.Make());
+    auto files = SharedPtr<OsFileDragOperation>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(files);
+    bench.outer->over = DragOverReply::Reject;
+    auto began = bench.app.BeginExternalDrag(files.Value(), DragOuterPoint);
+    REQUIRE(began && !began.Value());
+    CHECK(bench.app.QueryMouseCursor(DragOuterPoint, 0) != input::MouseCursor::Unavailable);
+    const uint32 leaves = bench.outer->leaves;
+    bench.app.ResetInput();
+    CHECK(bench.outer->leaves == leaves + 1);
 }
 
 } // namespace rocks::ui

@@ -155,6 +155,11 @@
 | SoundGraph 끝 | `OnFinished`를 한 블록 늦춰 끝냄 | 끝 frame에서 바로(3.57.5절) | frame 정확 |
 | SoundGraph 파라미터 | 무한 SPSC 큐(블록 시작 dequeue) | 입력마다 값 칸 + trigger 계수(3.57.6절) | 넘침 없음·무할당 |
 | SoundGraph 난수 seed −1 | 시각 기반(재현 안 됨) | 엔진 seed 흐름(`audio.graph.seed` — 3.57.5절) | 오프라인 재현 |
+| SoundGraph trigger 중복 | 같은 frame trigger를 여럿 둔다(Any·합침에서 같은 frame 두 번) | 같은 frame은 하나(3.57.3절) | 블록 용량 B로 넘침 없음, 세는 노드(Counter)는 같은 frame 둘을 하나로 센다 |
+| SoundGraph seed −1 노드 | 노드마다 `FPlatformTime::Cycles()` | 인스턴스 seed + 노드 번호 PCG stream(3.57.25절) | 재현·노드마다 다른 수열 |
+| SoundGraph Trigger Pipe | 대기 목록 무한 | 1024개(넘치면 새 trigger 버림) | RT 무할당 |
+| SoundGraph Stereo Panner Linear | 왼쪽 = 비율·오른쪽 = 1 − 비율(pan −1이 오른쪽 — 핀 설명과 반대), 법칙만 바꾸면 반영 안 됨 | 핀 설명대로(−1 = 왼쪽), 법칙 변화도 반영(3.57.26절) | UE 결함 |
+| SoundGraph Map Range Audio | Clamped 핀을 무시하고 늘 자름 | 핀대로 | UE 결함 |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |

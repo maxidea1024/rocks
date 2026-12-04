@@ -58,19 +58,57 @@ struct TriggerBuffer {
         count = 0;
     }
 
-    // frame에 trigger를 더한다. 앞 trigger보다 앞이거나 같은 frame이면 무시한다(불변식 — 같은 frame
-    // 중복 없음). frame은 블록 안이어야 한다.
+    // frame에 trigger를 더한다(정렬 삽입 — UE FTrigger::TriggerFrame처럼 어느 순서로 더해도
+    // 오름차순). 이미 있는 frame이면 무시한다(같은 frame 중복 없음 — 3.57.3절, UE는 중복을 둔다:
+    // 07장). frame은 블록 안이어야 한다.
     void Add(uint32 frame) noexcept {
         ROCKS_ASSERT(frame < SoundGraphBlockFrames);
-        if (count != 0 && frames[count - 1] >= frame) {
+        uint32 at = count;
+        while (at != 0 && frames[at - 1] > frame) {
+            --at;
+        }
+
+        if (at != 0 && frames[at - 1] == frame) {
             return;
         }
 
-        frames[count++] = static_cast<uint16>(frame);
+        for (uint32 index = count; index > at; --index) {
+            frames[index] = frames[index - 1];
+        }
+
+        frames[at] = static_cast<uint16>(frame);
+        ++count;
+    }
+
+    // 블록을 trigger로 나눠 처리한다(UE FTrigger::ExecuteBlock): pre(0, 첫 trigger)를 한 번(첫
+    // trigger가 0이면 부르지 않는다), trigger마다 on(trigger frame, 다음 trigger 또는 블록 끝)이다.
+    template <class Pre, class On>
+    void ExecuteBlock(uint32 blockFrames, Pre&& pre, On&& on) const noexcept {
+        const uint32 first = count != 0 ? frames[0] : blockFrames;
+        if (first > 0) {
+            pre(0u, first);
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            const uint32 end = index + 1 < count ? frames[index + 1] : blockFrames;
+            on(static_cast<uint32>(frames[index]), end);
+        }
     }
 
     bool IsTriggered() const noexcept {
         return count != 0;
+    }
+
+    // frame보다 뒤 trigger를 지운다(UE FTrigger::RemoveAfter — frame 0이면 모두).
+    void RemoveAfter(uint32 frame) noexcept {
+        if (frame == 0) {
+            count = 0;
+            return;
+        }
+
+        while (count != 0 && frames[count - 1] > frame) {
+            --count;
+        }
     }
 };
 
@@ -168,6 +206,9 @@ struct SoundNodeEnvironment {
     uint64 playbackId = 0;
     uint64 seed = 0;
     bool preview = false;
+    // 노드 init에서만 의미가 있다: 프로그램 안 노드 번호(빌더 순서 — 난수 노드의 seed −1
+    // stream, 3.57.5절).
+    uint32 node = 0;
 };
 
 // 노드 실행 문맥이다(AudioRT). 입력·출력은 칸 포인터 배열이고 타입은 노드 설명과 같다.

@@ -23,7 +23,25 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
 #include <World/Actor.generated.h>
+#include <World/Lights/DirectionalLight.generated.h>
+#include <World/Lights/DirectionalLight.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
+#include <World/Lights/Light.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LocalLightComponent.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLight.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
+#include <World/Lights/SpotLight.generated.h>
+#include <World/Lights/SpotLight.h>
+#include <World/Lights/SpotLightComponent.generated.h>
+#include <World/Lights/SpotLightComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -382,9 +400,14 @@ public:
 // 쿠킹에 없으면(엔진 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다.
 constexpr AssetId SandboxCubeMesh{Guid{0x47af4bbbfb354535ull, 0x956f52a01b8ca40aull}};
 constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff7ull}};
+// DefaultLit 상수 머티리얼이다(Programs/Sandbox/TestContent/Content/Materials/M_LitConstant —
+// Renderer 24.5절 RS1d·RS1e).
+constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c439dull}};
 
-// 정적 메시 액터 하나를 둔다(카메라 앞 — Renderer 23.7절 RS0b4d 화면 연결).
-Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at) noexcept {
+// 정적 메시 액터 하나를 둔다(카메라 앞 — Renderer 23.7절 RS0b4d 화면 연결). material이 있으면 슬롯
+// 0을 그 머티리얼로 덮는다.
+Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at,
+                       AssetId material = AssetId{}) noexcept {
     // Static mobility라 메시는 스폰을 끝내기 전에 넣는다(지연 스폰 — 초기화 뒤에는 바꿀 수 없다).
     auto actor = world.SpawnActorDeferred<StaticMeshActor>(SpawnParams::At(at));
     if (!actor) {
@@ -401,9 +424,16 @@ Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at) noexcept
     SystemAllocator allocator;
     SoftObjectRef<StaticMesh> reference(allocator);
     reference.asset = mesh;
+    SoftObjectRef<MaterialBase> materialReference(allocator);
+    materialReference.asset = material;
     auto set =
         world.With<StaticMeshComponent>(root.Value(), [&](StaticMeshComponent& component) noexcept {
-            return component.SetStaticMesh(reference);
+            if (auto meshSet = component.SetStaticMesh(reference); !meshSet) {
+                return meshSet;
+            }
+
+            return material.IsNull() ? Result<void>::Success()
+                                     : component.SetMaterial(0, materialReference);
         });
     if (!set) {
         (void)world.DestroyActor(actor.Value());
@@ -413,7 +443,21 @@ Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at) noexcept
     return world.FinishSpawning(actor.Value());
 }
 
-// 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(cube·바닥 plane).
+// 광원 액터 하나를 둔다(Renderer 24.3절 RS1b — 광원 컴포넌트의 Render 상태가 장면에 넣는다).
+template <class T>
+Result<void> SpawnLight(World& world, const Vec3d& location,
+                        const Rotator<double>& rotation) noexcept {
+    Transform at = Transform::Identity();
+    at.translation = location;
+    at.rotation = rotation.ToQuaternion();
+    auto spawned = world.SpawnActor<T>(SpawnParams::At(at));
+    return spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
+}
+
+// 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·엔진 기본
+// 머티리얼 바닥 plane), 광원 셋(RS1e 24.5절 — 위에서 비스듬히 내리쬐는 directional(pitch −46°, yaw
+// 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본 세기·색이다(UE 기본값 —
+// directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°).
 Result<void> PopulateMain(World& world, void*) noexcept {
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
@@ -430,11 +474,30 @@ Result<void> PopulateMain(World& world, void*) noexcept {
     Transform floor = Transform::Identity();
     floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
-    if (auto spawned = SpawnMesh(world, SandboxCubeMesh, cube); !spawned) {
+    if (auto spawned = SpawnMesh(world, SandboxCubeMesh, cube, SandboxLitMaterial); !spawned) {
         return spawned;
     }
 
-    return SpawnMesh(world, SandboxPlaneMesh, floor);
+    if (auto spawned = SpawnMesh(world, SandboxPlaneMesh, floor); !spawned) {
+        return spawned;
+    }
+
+    // directional: 액터 기본 pitch −46°(UE ADirectionalLight)에 스폰 yaw 25°만 더한다(스폰
+    // transform은 루트 상대 회전과 합쳐진다 — world = RootRelative × Spawn).
+    if (auto spawned = SpawnLight<DirectionalLight>(world, Vec3d(0.0, 0.0, 300.0),
+                                                    Rotator<double>(0.0, 25.0, 0.0));
+        !spawned) {
+        return spawned;
+    }
+
+    if (auto spawned = SpawnLight<PointLight>(world, Vec3d(300.0, -150.0, 80.0), Rotator<double>());
+        !spawned) {
+        return spawned;
+    }
+
+    // spot: cube를 향한다((150, −150, −150) 방향 — yaw −45°, pitch −35.26°).
+    return SpawnLight<SpotLight>(world, Vec3d(250.0, 150.0, 150.0),
+                                 Rotator<double>(-35.26, -45.0, 0.0));
 }
 
 } // namespace

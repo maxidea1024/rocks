@@ -26,7 +26,7 @@ StringView Text(Span<const char> text) noexcept {
 StringView Bundles(const TypeSchema& schema, StringView name) noexcept {
     for (const FieldSchema& field : schema.fields) {
         if (Text(field.name) == name) {
-            return Text(field.assetBundles);
+            return Text(FieldAssetBundles(field));
         }
     }
 
@@ -59,9 +59,9 @@ TEST(AssetBundleSchema_GeneratedListsAndFlags) {
     CHECK(Bundles(registered, "portrait") == "UI,Game" &&
           Bundles(registered, "weights") == "Audio");
     for (usize index = 0; index < registered.fields.Size(); ++index) {
-        if (registered.fields[index].assetBundles.Size() != 0) {
-            CHECK(registered.fields[index].assetBundles.Data() !=
-                  asset.fields[index].assetBundles.Data());
+        if (FieldAssetBundles(registered.fields[index]).Size() != 0) {
+            CHECK(FieldAssetBundles(registered.fields[index]).Data() !=
+                  FieldAssetBundles(asset.fields[index]).Data());
         }
     }
 
@@ -102,7 +102,11 @@ TEST(AssetBundleSchema_ManualRegistrationRejects) {
 
         const usize changed = target == NumericLimits<usize>::Max() ? portrait : target;
         fields[changed].flags |= extraFlags;
-        fields[changed].assetBundles = Span<const char>(bundles, StringView(bundles).ByteCount());
+        // bundle 목록은 편집 블록에 있다(EditorMetadata EM-D2) — 생성 블록을 복사해 목록만 바꾼다.
+        FieldEditorMeta bundleMeta =
+            fields[changed].editor != nullptr ? *fields[changed].editor : FieldEditorMeta{};
+        bundleMeta.assetBundles = Span<const char>(bundles, StringView(bundles).ByteCount());
+        fields[changed].editor = &bundleMeta;
         // 키를 정수로 바꾸면 Map 값(int32)과 키 모두 bundle 대상이 아니다.
         if (plainKey) {
             fields[changed].key = ValueType{ValueKind::Int32, TypeId{}};
