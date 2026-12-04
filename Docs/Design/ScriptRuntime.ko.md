@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 51 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2 구현(EI2f8d·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 52 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a 구현(EI2f8d1b·f8d2·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 52(2026-12-04): EI2f8d1a 구현(12절 — 고정 원소 형식 배열 스크립트 필드).
 - 개정 51(2026-12-04): EI2f8d1을 f8d1a(고정 원소 형식 배열 — 기존 템플릿 상자)·f8d1b(enum·struct 원소 — XF8)로 나눔, 형식 11 대상 목록은 f8d2로(12절).
 - 개정 50(2026-12-04): EI2f8d 설계(12절 — 컨테이너 스크립트 필드, ExternalFieldStorage XF8·XF9 위, f8d1 배열·f8d2 Set·Map; 리뷰 반영: weak 객체 원소, 값 없는 Insert 규칙, 중첩 거부, 원소 수 상한 경고, CLAS 대상 목록 일반형).
 - 개정 49(2026-12-04): EI2f8c2 구현(12절).
@@ -477,3 +478,10 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - C++ 형식이 없는 enum·엔진 struct 원소는 XF8 형식 지움 배열로 한다(**f8d1b**).
   - CLAS 대상 목록(형식 11)은 Map(키·값 대상 둘)이 처음 필요로 하므로 **f8d2**에서 한다. f8d1의 원소 대상(weak 객체 클래스·Soft 에셋 클래스·enum·struct)은 기존 `targetId` 하나로 담는다 — 컴파일러가 `Array<T>`·`Set<T>` 필드(Buf 1 slot)의 T 대상을 싣는다.
   - 엔진 필드 `maxElements`는 0(무제한)이 아니라 codec 상한 `MaxArrayElements`로 둔다(Core 저장의 `count > maxElements` 검사 — 0이면 비어 있지 않은 배열이 모두 거부된다).
+- **EI2f8d1a 구현(개정 52):**
+  - ScriptClasses.cpp: 등록의 `Array<…>` 분기(Buf 1 — 중첩 Unsupported, 수·문자열·수학은 표기로, 그 밖은 원소 `targetId`로: 엔진 enum·struct·같은 모듈 enum·struct 이름은 Unsupported(f8d1b), 대상 없음 InvalidArgument, 미등록 NotFound, `Soft<A>` 원소는 소프트 참조·객체는 weak), 엔진 필드 `maxElements` = `MaxArrayElements`, `LoadArray<T>`·`PrepareArray<T>`(VM 컨테이너 ↔ `Array<T>` — 원소 모양 EI2f6과 같다, 문자열 원소는 빌려 준 뒤 놓는다, Soft 원소는 null·경로 거부, 수는 유한성 검사, 예산 검사), `ArrayOpsOf<T, Kind>`·`ArrayOpsFor`(23벌, 수학 원소는 원소 native 키).
+  - 컴파일러: `Array<T>` 필드의 원소 대상(`Soft<A>`면 A)을 `targetId`로.
+  - 구현 중 확인한 것: Core는 단일 값 원소 넣기에 값을 늘 요구한다(`PathInsertElement` — 값 없으면 InvalidArgument) — 설계의 "값 없는 Insert" 걱정은 Core가 이미 막는다(struct 원소는 기본 원소 — f8d1b). VM의 빈 배열 리터럴은 원소 배치 표지가 0이라 원소가 있을 때만 모양을 대조한다. SL은 `@save` 필드에 객체 배열을 두지 못하고 객체 배열의 `Count`를 막는다(죽은 원소 — VM `Array.AliveCount` 빈틈과 같은 문제).
+  - 시험: ScriptFieldTypeTests `ArrayFields`(int32·string·vec3·Soft·weak 원소 등록 형식·상한, 레코드, 캡처 원소 읽기(수학 잎 포함), 엔진 쓰기·넣기·빼기 → VM 합, VM Add → 엔진 수, 비우기, Soft 원소 넣기·경로 있는 원소 거부(값 유지), weak 원소 넣기·읽기, 그래프 왕복), ScriptClassTests(거부 예를 `Set<int>`로).
+  - 리뷰 반영: interface 대상 원소는 Unsupported(EI2f10 — 단일 객체 필드와 같다), weak 원소의 다른 Registry 객체 원인 로그, Flush 미리 경고에 배열 길이(`MaxArrayElements` 초과)와 Color 원소 범위 밖.
+  - 남은 시험: 생성 `Array<T>` 필드와의 wire byte 대조(같은 코드라 구조로 같다 — 확인 시험), 상한 길이 경계·미리 경고, 분리 상자 원소 경로, NeedsInit null 버퍼, 다른 Registry 원소 WrongContext, interface 원소 거부, 상속한 수학 배열. `Array<T>?`(Optional 배열)는 SL 허용 여부를 확인해 단계 이름을 문구에 넣는다.

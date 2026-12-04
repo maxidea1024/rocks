@@ -547,7 +547,7 @@ TEST(ScriptClass_RefusesAndRollsBack) {
         const Case cases[] = {
             {"Mixed.spark",
              "class Fine : CallTarget {\n    var A = 1;\n}\n\nclass Bad : CallTarget {\n    var "
-             "Items = [1, 2];\n}\n",
+             "Items: Set<int> = [];\n}\n",
              R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Mixed.Fine", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Mixed.Bad", "id": "00000000000000000000000000000302", "aliases": [], "retired": false },
