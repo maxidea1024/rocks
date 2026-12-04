@@ -5,6 +5,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -355,6 +356,112 @@ void ScriptHost::TruncateImages(const usize (&sizes)[4]) noexcept {
     }
 }
 
+Result<uint32> ScriptHost::DefaultImage(usize layout) noexcept {
+    // schema 기본값 그림은 struct 타입마다 한 번 만든다(기본 생성한 값에서 멤버를 읽는다).
+    if (structLayouts_[layout].defaults != NoImage) {
+        return Result<uint32>::Success(structLayouts_[layout].defaults);
+    }
+
+    auto lease = registry_->Types().AcquireValueType(structLayouts_[layout].type, TypeKind::Struct);
+    if (!lease) {
+        return Result<uint32>::Failure(lease.Error());
+    }
+
+    const RuntimeStructOps& ops = lease.Value().StructOps();
+    auto storage = allocator_->Allocate(ops.size, ops.alignment);
+    if (!storage) {
+        return Result<uint32>::Failure(storage.Error());
+    }
+
+    ops.construct(storage.Value(), *allocator_);
+    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size()};
+    PathStep steps[MaxPropertyPathSteps];
+    auto built = BuildImage(
+        PathTarget::Value(lease.Value(), lease.Value().Struct(), storage.Value(), *allocator_),
+        steps, 0, layout);
+    ops.destroy(storage.Value());
+    static_cast<void>(allocator_->Deallocate(storage.Value()));
+    if (!built) {
+        TruncateImages(sizes);
+        return built;
+    }
+
+    structLayouts_[layout].defaults = built.Value();
+    return built;
+}
+
+sparks::VmFaultKind ScriptHost::SetStructArgument(sparks::VmHostCall& call, const Binding& binding,
+                                                  FunctionCall& invocation, usize index,
+                                                  const sparks::VmBuffer* value) noexcept {
+    const ValueType& type = invocation.Function().Schema().parameters[index].value;
+    auto layout = StructLayoutIndex(type.type);
+    if (!layout) {
+        return Fault(call, binding, "lay out a struct argument", layout.Error());
+    }
+
+    if (!StructShapeMatches(value, layout.Value())) {
+        return Fault(call, binding, "convert a script struct value", ErrorCode::TypeMismatch);
+    }
+
+    auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+    if (!lease) {
+        return Fault(call, binding, "acquire a struct argument type", lease.Error());
+    }
+
+    void* slot = invocation.StructArgument(index, lease.Value());
+    if (slot == nullptr) {
+        return Fault(call, binding, "set an argument", ErrorCode::TypeMismatch);
+    }
+
+    // 칸은 Prepare가 기본값으로 만들어 두었다 — 대응 멤버만 쓴다(숨은 멤버는 기본값, 12절).
+    PathStep steps[MaxPropertyPathSteps];
+    if (auto written = WriteStructMembers(
+            PathTarget::Value(lease.Value(), lease.Value().Struct(), slot, *allocator_), steps, 0,
+            layout.Value(), *value);
+        !written) {
+        return Fault(call, binding, "set an argument", written.Error());
+    }
+
+    return sparks::VmFaultKind::None;
+}
+
+Result<sparks::VmBuffer*> ScriptHost::StructResultBuffer(sparks::VmHostCall& call,
+                                                         const Binding& binding,
+                                                         const FunctionCall& invocation) noexcept {
+    using Out = Result<sparks::VmBuffer*>;
+    const ValueType& type = invocation.Function().Schema().result.value;
+    auto layout = StructLayoutIndex(type.type);
+    auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Struct);
+    const void* slot = lease ? invocation.StructResult(lease.Value()) : nullptr;
+    if (!layout || slot == nullptr) {
+        static_cast<void>(Fault(call, binding, "read the result", ErrorCode::TypeMismatch));
+        return Out::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 결과 칸은 읽기만 한다(경로 읽기 — PathTarget::Value는 쓰기 가능한 주소를 받는다).
+    const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
+                           imageStrings_.Size()};
+    PathStep steps[MaxPropertyPathSteps];
+    auto image = BuildImage(PathTarget::Value(lease.Value(), lease.Value().Struct(),
+                                              const_cast<void*>(slot), *allocator_),
+                            steps, 0, layout.Value());
+    if (!image) {
+        TruncateImages(sizes);
+        static_cast<void>(Fault(call, binding, "read the result", image.Error()));
+        return Out::Failure(image.Error());
+    }
+
+    auto made = MaterializeImage(call.Execution(), image.Value());
+    TruncateImages(sizes);
+    if (!made) {
+        call.Fail(made.Error());
+        return Out::Success(nullptr);
+    }
+
+    return made;
+}
+
 sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexcept {
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Type) {
@@ -367,38 +474,13 @@ sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexc
         return Fault(call, binding, "lay out the engine struct", layout.Error());
     }
 
-    // schema 기본값 그림은 struct 타입마다 한 번 만든다(기본 생성한 값에서 멤버를 읽는다).
-    if (structLayouts_[layout.Value()].defaults == NoImage) {
-        auto lease = registry_->Types().AcquireValueType(binding.owner, TypeKind::Struct);
-        if (!lease) {
-            return Fault(call, binding, "acquire the engine struct", lease.Error());
-        }
-
-        const RuntimeStructOps& ops = lease.Value().StructOps();
-        auto storage = allocator_->Allocate(ops.size, ops.alignment);
-        if (!storage) {
-            return Fault(call, binding, "make the default value", storage.Error());
-        }
-
-        ops.construct(storage.Value(), *allocator_);
-        const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                               imageStrings_.Size()};
-        PathStep steps[MaxPropertyPathSteps];
-        auto built = BuildImage(
-            PathTarget::Value(lease.Value(), lease.Value().Struct(), storage.Value(), *allocator_),
-            steps, 0, layout.Value());
-        ops.destroy(storage.Value());
-        static_cast<void>(allocator_->Deallocate(storage.Value()));
-        if (!built) {
-            TruncateImages(sizes);
-            return Fault(call, binding, "read the default value", built.Error());
-        }
-
-        structLayouts_[layout.Value()].defaults = built.Value();
+    auto defaults = DefaultImage(layout.Value());
+    if (!defaults) {
+        return Fault(call, binding, "read the default value", defaults.Error());
     }
 
     const StructLayout& entry = structLayouts_[layout.Value()];
-    const StructImage image = images_[entry.defaults];
+    const StructImage image = images_[defaults.Value()];
     if (call.Scalars().Size() != entry.slots[0] || call.Refs().Size() != entry.slots[1] ||
         call.StructBuffer() == nullptr) {
         return Fault(call, binding, "fill the new struct", ErrorCode::InvalidArgument);
@@ -413,7 +495,7 @@ sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexc
     }
 
     for (uint32 index = 0; index < entry.slots[2]; ++index) {
-        auto child = MaterializeChild(call.Execution(), entry.defaults, index);
+        auto child = MaterializeChild(call.Execution(), defaults.Value(), index);
         if (!child) {
             return Fault(call, binding, "make a default member", child.Error());
         }

@@ -5255,6 +5255,27 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::Make",
+      "id": "6cbc753dc52d429dbe35926a5fd5547f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::MakeChecked",
+      "id": "c8fe2448841a4e8189f45ecd92399e47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::StructTarget::Sum",
+      "id": "b76272d95d8a45258d7fbd0616fa2dfa",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::reflection_fixture::SubobjectOwner::arm",
       "id": "cefdd342c0794b389922d427cb0ec590",
