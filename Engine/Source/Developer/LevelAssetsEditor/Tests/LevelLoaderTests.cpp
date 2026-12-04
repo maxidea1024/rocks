@@ -32,6 +32,8 @@ namespace {
 
 constexpr uint64 LevelId = 5301;
 constexpr uint32 LevelActors = 3;
+// 쿠킹 색인에 없는 에셋이다(저장 때 없던 대상 — 의존 목록 밖 Soft 값).
+constexpr uint64 MissingAssetId = 5399;
 constexpr Guid InstanceGuid{0x1e5e1000aa000000ull, 0x77};
 
 struct LevelFields {
@@ -81,6 +83,8 @@ struct CookSetup {
     bool sidecar = true;
     // 참이면 Actor 하나가 에셋 Base(Hard)를 가리키고 Base도 쿠킹한다(basePackage).
     bool withHard = false;
+    // 참이면 Actor 하나(두 번째)가 색인에 없는 에셋을 가리킨다(쿠킹 경고, 의존 목록 밖).
+    bool withMissing = false;
 };
 
 // 편집 World 레벨(SaveActor LevelActors개 — 값·Component)을 에디터 패키지로 저장하고 쿠킹한다.
@@ -116,6 +120,10 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             if (!actor || !world.AddComponent<SaveComponent>(actor.Value()) ||
                 !world.With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
                     value.score = static_cast<int32>(index + 1);
+                    if (setup.withMissing && index == 1) {
+                        return value.asset.TryAssign(FixedId(MissingAssetId), "").IsOk();
+                    }
+
                     return !setup.withHard || index != 0 ||
                            value.asset.TryAssign(FixedId(BaseId), "").IsOk();
                 })) {
@@ -420,7 +428,8 @@ TEST(LevelLoader_LoadsCookedSidecarLevel) {
         CHECK(instance.calls == 1 && instance.error == ErrorCode::None &&
               instance.level.Actors() == LevelActors);
         const LevelLoaderStats stats = scene.loader->Stats();
-        CHECK(stats.requests == 3 && stats.loaded == 2 && stats.failed == 1 && stats.live == 0);
+        CHECK(stats.requests == 3 && stats.loaded == 2 && stats.failed == 1 && stats.live == 0 &&
+              stats.outsideSoftReferences == 0);
 
         CHECK(scene.loader->UnloadLevel(Move(first.level)));
         CHECK(scene.loader->UnloadLevel(Move(instance.level)));
@@ -494,6 +503,24 @@ TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
     CHECK(record.calls == 1 && record.error == ErrorCode::None &&
           record.level.Actors() == LevelActors);
     CHECK(baseResidentAtCallback);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+
+// 의존 목록 밖 Soft 값(02 2.4절): 쿠킹 때 없던 대상을 가리키는 값은 목록에 들지 않고, 로더가 그
+// 수를 레벨마다 Warning으로 남긴다(Stats outsideSoftReferences). 보통 레벨은 0이다.
+TEST(LevelLoader_CountsOutsideSoftReferences) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::None, true};
+    setup.withMissing = true;
+    REQUIRE(scene.Start(setup));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(scene.loader->Stats().outsideSoftReferences == 1);
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
 }
 
