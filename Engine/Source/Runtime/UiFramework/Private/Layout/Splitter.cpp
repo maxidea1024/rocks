@@ -153,7 +153,46 @@ usize Splitter::SlotCount() const noexcept {
 }
 
 float Splitter::SlotValue(usize index) const noexcept {
-    return index < slots_.Size() ? slots_[index].value : 0.0f;
+    return index < slots_.Size() ? CurrentValue(index) : 0.0f;
+}
+
+float Splitter::CurrentValue(usize index) const noexcept {
+    const SlotState& slot = slots_[index];
+    if (!slot.valueSource.IsBound()) {
+        return slot.value;
+    }
+
+    const float value = slot.valueSource.Execute();
+    return math::IsFinite(value) && value > 0.0f ? value : 0.0f;
+}
+
+Result<void> Splitter::SetSlotValueSource(usize index, Delegate<float()>&& source) noexcept {
+    if (index >= slots_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    slots_[index].valueSource = Move(source);
+    InvalidateLayout();
+    return Result<void>::Success();
+}
+
+void Splitter::SetHoveredHandleSource(Delegate<Optional<usize>()>&& source) noexcept {
+    hoveredSource_ = Move(source);
+    InvalidatePaint();
+}
+
+void Splitter::SetOnHoveredHandleChanged(Delegate<void(Optional<usize>)>&& callback) noexcept {
+    hoveredChanged_ = Move(callback);
+}
+
+void Splitter::SetHovered(Optional<usize> handle) noexcept {
+    if (handle == hovered_) {
+        return;
+    }
+
+    hovered_ = handle;
+    InvalidatePaint();
+    hoveredChanged_.ExecuteIfBound(handle);
 }
 
 Result<void> Splitter::SetSlotValue(usize index, float value) noexcept {
@@ -236,7 +275,7 @@ void Splitter::Layout(Vec2 size) noexcept {
             contentSpace += Component(ChildAt(i)->GetDesiredSize(), axis);
         } else {
             minimumSpace += math::Max(minimumSlotSize_, slots_[i].minSize);
-            coefficients += slots_[i].value;
+            coefficients += CurrentValue(i);
         }
     }
 
@@ -253,7 +292,7 @@ void Splitter::Layout(Vec2 size) noexcept {
         if (slots_[i].sizeRule == SplitterSizeRule::SizeToContent) {
             length = Component(ChildAt(i)->GetDesiredSize(), axis);
         } else {
-            length = (coefficients > 0.0f ? space * slots_[i].value / coefficients : 0.0f) - extra;
+            length = (coefficients > 0.0f ? space * CurrentValue(i) / coefficients : 0.0f) - extra;
             extra = 0.0f;
         }
 
@@ -474,13 +513,13 @@ void Splitter::ResizeByDelta(usize handle, float delta) noexcept {
     float totalCoefficients = 0.0f;
     if (slots_[previous].sizeRule == SplitterSizeRule::FractionOfParent) {
         totalLength = newPrevious;
-        totalCoefficients = slots_[previous].value;
+        totalCoefficients = CurrentValue(previous);
     }
 
     for (usize k = 0; k < afterCount; ++k) {
         if (slots_[after[k]].sizeRule == SplitterSizeRule::FractionOfParent) {
             totalLength += sizes[k];
-            totalCoefficients += slots_[after[k]].value;
+            totalCoefficients += CurrentValue(after[k]);
         }
     }
 
@@ -513,7 +552,7 @@ PointerReply Splitter::OnPreviewPointerDown(const PointerEvent& event) noexcept 
         return Element::OnPreviewPointerDown(event);
     }
 
-    hovered_ = handle;
+    SetHovered(handle);
     // 두 번 누르기는 묶인 최대 크기로 앞 칸을 맞춘다(UE OnMouseButtonDoubleClick).
     if (event.clickCount >= 2 && maxSlotSize_.IsBound()) {
         if (const Optional<Vec2> wanted = maxSlotSize_.Execute(handle.Value())) {
@@ -551,10 +590,7 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
             return {.handled = true};
         }
 
-        if (const Optional<usize> handle = HandleAt(local); handle != hovered_) {
-            hovered_ = handle;
-            InvalidatePaint();
-        }
+        SetHovered(HandleAt(local));
         break;
     case PointerEventType::Up:
     case PointerEventType::Cancel:
@@ -562,7 +598,7 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
             event.pointerId == resizePointer_) {
             EndResize();
             // 놓은 자리의 손잡이로 올림 표시를 다시 정한다(끄는 동안은 끌던 손잡이였다).
-            hovered_ = event.type == PointerEventType::Up ? HandleAt(local) : Optional<usize>{};
+            SetHovered(event.type == PointerEventType::Up ? HandleAt(local) : Optional<usize>{});
             return {.handled = true, .releaseCapture = true};
         }
         break;
@@ -575,8 +611,7 @@ PointerReply Splitter::OnPointerEvent(const PointerEvent& event) noexcept {
 
 void Splitter::OnMouseLeave(uint32 user) noexcept {
     if (!resizing_ && hovered_) {
-        hovered_.Reset();
-        InvalidatePaint();
+        SetHovered({});
     }
 
     Element::OnMouseLeave(user);
@@ -629,7 +664,9 @@ Result<void> Splitter::OnPaintOverlay(PaintList& list, int32 layer) const noexce
             continue;
         }
 
-        const bool highlighted = hovered_ && hovered_.Value() == i;
+        const Optional<usize> shown =
+            hoveredSource_.IsBound() ? hoveredSource_.Execute() : hovered_;
+        const bool highlighted = shown && shown.Value() == i;
         const StyleBrush& brush = highlighted ? style_.handleHighlight : style_.handle;
         if (brush.mode == BrushMode::None || style_.handleSize <= 0.0f) {
             continue;

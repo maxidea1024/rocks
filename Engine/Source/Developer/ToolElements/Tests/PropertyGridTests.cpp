@@ -1,0 +1,1234 @@
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Controls/ResetToDefaultButton.h>
+#include <ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/Splitter.h>
+#include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Scrolling/ScrollBar.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+#include <UiFramework/Text/TextShapeRun.h>
+
+// 디테일 격자 시험이다(Docs/Design/UiToolkit 35장 UW4d3): 원본 검사(0·중복·고급 bit·종류 자리 —
+// 실패하면 격자를 비움), 처음 펼침(저장값·고급만 가진 범주 접힘), 고급 펼침 행(마우스·키보드),
+// 검색(낱말 AND·묶음 이름·조상 펼침·검색 뒤 펼침 복원·검색 테두리·범주 이름 보기 설정), 수정된
+// 것만 보기, 빈 결과 문구, 측정 행 높이(구분선 포함), 배열 머리·원소(더하기·비우기·원소 메뉴·읽기
+// 전용), 강조 이동, 복사·붙여넣기 단축(읽기 전용·비활성·CanPaste·범주 행·맥박), 행 메뉴 항목·
+// 클립보드·커서 자리, 펼침 저장 알림(누름·키보드·모두 펼치기/접기, 검색 중 없음), 편집 조건·
+// 되돌리기 단추, 공유 열 비율(끌기를 놓을 때만 저장 알림), Rocks 키보드 이동, 스크롤 막대, 반납 행
+// 초점, 이름·한 행 공장.
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr Vec2 PropertyGridTestWindow{420, 600};
+constexpr Vec2 PropertyGridShortWindow{420, 120};
+constexpr float GridGlyphAdvance = 7.0f;
+constexpr float GridValueHeight = 18.0f;
+constexpr float GridTallValueHeight = 60.0f;
+constexpr double GridPastPulse = 0.6;
+// 분할선 끌기 거리(왼쪽 — 값 열이 넓어진다)다.
+constexpr float GridSplitterDrag = -40.0f;
+
+// 키다(범주 1–4, 속성은 범주 × 10 + 번호, 배열 원소는 머리 × 10 + 번호, 묶음 자식은 묶음 × 10 +
+// 번호).
+constexpr uint64 TransformKey = 1;
+constexpr uint64 RenderingKey = 2;
+constexpr uint64 PhysicsKey = 3;
+constexpr uint64 LightingKey = 4;
+constexpr uint64 StrayCategoryKey = 5;
+constexpr uint64 LocationKey = 10;
+constexpr uint64 RotationKey = 11;
+constexpr uint64 MobilityKey = 12;
+constexpr uint64 NotesKey = 13;
+constexpr uint64 VisibleKey = 20;
+constexpr uint64 TagsKey = 21;
+constexpr uint64 CastShadowKey = 22;
+constexpr uint64 FirstTagKey = 210;
+constexpr uint64 SecondTagKey = 211;
+constexpr uint64 ThirdTagKey = 212;
+constexpr uint64 MassKey = 30;
+constexpr uint64 ShadowsGroupKey = 40;
+constexpr uint64 BiasKey = 400;
+constexpr uint64 SoftnessKey = 401;
+
+// 시험 클립보드다(Platform 함수 포인터가 쓴다).
+char gridClipboard[64]{};
+usize gridClipboardLength = 0;
+
+Result<void> WriteGridClipboard(StringView text) noexcept {
+    if (text.ByteCount() > sizeof(gridClipboard)) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (usize i = 0; i < text.ByteCount(); ++i) {
+        gridClipboard[i] = text.Data()[i];
+    }
+
+    gridClipboardLength = text.ByteCount();
+    return Result<void>::Success();
+}
+
+StringView GridClipboard() noexcept {
+    return StringView(gridClipboard, gridClipboardLength);
+}
+
+// 코드 포인트마다 폭 7인 클러스터 하나다(굵기·크기는 무시 — 격자 이름 칸은 run 하나다).
+class GridTestShaper final : public TextShaper {
+public:
+    explicit GridTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto got = text.TryGetPersistentForm(view);
+        if (!got) {
+            return got;
+        }
+
+        return ShapePlain(label, view.source, size);
+    }
+
+    Result<void> ShapeRuns(Allocator&, TextLabel& label, StringView plain,
+                           Span<const TextShapeRun> runs,
+                           const ParagraphShapeOptions&) noexcept override {
+        return ShapePlain(label, plain, runs.IsEmpty() ? 11.0f : runs[0].font.size);
+    }
+
+private:
+    Result<void> ShapePlain(TextLabel& label, StringView plain, float size) noexcept {
+        // 코드 포인트마다 클러스터 하나다(이어지는 UTF-8 byte는 앞 클러스터에 붙인다 — "…").
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize i = 0; i < plain.ByteCount(); ++i) {
+            const bool continuation = (static_cast<uint8>(plain.Data()[i]) & 0xC0) == 0x80;
+            if (continuation && !clusters.IsEmpty()) {
+                clusters[clusters.Size() - 1].byteEnd = i + 1;
+                continue;
+            }
+
+            if (auto added = clusters.TryPushBack({.byteEnd = i + 1, .advance = GridGlyphAdvance});
+                !added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(plain, clusters.View(), {}, size + 4, false);
+    }
+
+    Allocator& allocator_;
+};
+
+// 견본 원본이다: Transform(Location·Rotation 수정됨·Mobility 고급·Notes 높은 값 칸·편집 조건),
+// Rendering(Visible 읽기 전용·Tags 배열 2개·CastShadow), Physics(고급 Mass만), Lighting(묶음
+// Shadows — Bias·Softness).
+class SampleSource final : public PropertyGridSource {
+public:
+    explicit SampleSource(Allocator& allocator) noexcept
+        : allocator_(allocator), copies(allocator), pastes(allocator), resets(allocator),
+          expansions(allocator), arrayActions(allocator) {
+    }
+
+    uint32 RootCount() const noexcept override {
+        return 4;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        constexpr uint64 roots[] = {TransformKey, RenderingKey, PhysicsKey, LightingKey};
+        return roots[index];
+    }
+
+    uint32 ChildCount(uint64 parent) const noexcept override {
+        switch (parent) {
+        case TransformKey:
+            return 4;
+        case RenderingKey:
+            return 3;
+        case PhysicsKey:
+        case LightingKey:
+            return 1;
+        case ShadowsGroupKey:
+            return 2;
+        case TagsKey:
+            return tagCount;
+        default:
+            return 0;
+        }
+    }
+
+    uint64 ChildKey(uint64 parent, uint32 index) const noexcept override {
+        if (parent == TagsKey) {
+            return FirstTagKey + index;
+        }
+
+        if (duplicate && parent == RenderingKey && index == 0) {
+            return LocationKey;
+        }
+
+        if (parent == PhysicsKey) {
+            if (badKey) {
+                return MassKey | PropertyGridAdvancedKeyBit;
+            }
+
+            if (strayCategory) {
+                return StrayCategoryKey;
+            }
+
+            if (strayElement) {
+                return FirstTagKey;
+            }
+        }
+
+        return parent * 10 + index;
+    }
+
+    bool Describe(uint64 key, PropertyGridItem& out) const noexcept override {
+        out = {};
+        out.persistId = "Sample";
+        // Tags 원소는 지금 원소 수 안의 키 전부다(원소 메뉴가 늘리고 줄인다).
+        if (key >= FirstTagKey && key < FirstTagKey + tagCount) {
+            out.kind = PropertyGridItemKind::ArrayElement;
+            out.arrayIndex = static_cast<uint32>(key - FirstTagKey);
+            out.displayName = "Tag";
+            out.readOnly = tagsReadOnly;
+            return true;
+        }
+
+        switch (key) {
+        case TransformKey:
+            out.kind = PropertyGridItemKind::Category;
+            out.displayName = "Transform";
+            return true;
+        case RenderingKey:
+            out.kind = PropertyGridItemKind::Category;
+            out.displayName = "Rendering";
+            return true;
+        case PhysicsKey:
+            out.kind = PropertyGridItemKind::Category;
+            out.displayName = "Physics";
+            return true;
+        case LightingKey:
+            out.kind = PropertyGridItemKind::Category;
+            out.displayName = "Lighting";
+            return true;
+        case StrayCategoryKey:
+            out.kind = PropertyGridItemKind::Category;
+            out.displayName = "Stray";
+            return true;
+        case ShadowsGroupKey:
+            out.kind = PropertyGridItemKind::Group;
+            out.displayName = "Shadows";
+            return true;
+        case BiasKey:
+            out.displayName = "Bias";
+            return true;
+        case SoftnessKey:
+            out.displayName = "Softness";
+            return true;
+        case LocationKey:
+            out.displayName = "Location";
+            out.internalName = "RelativeLocation";
+            out.valueText = "0 0 0";
+            return true;
+        case RotationKey:
+            out.displayName = "Rotation";
+            out.valueText = "0 90 0";
+            out.differsFromDefault = rotationDiffers;
+            return true;
+        case MobilityKey:
+            out.displayName = "Mobility";
+            out.advanced = true;
+            return true;
+        case NotesKey:
+            out.displayName = "Notes";
+            out.editConditionToggle = notesEnabled;
+            return true;
+        case VisibleKey:
+            out.displayName = "Visible";
+            out.readOnly = true;
+            return true;
+        case TagsKey:
+            out.kind = PropertyGridItemKind::ArrayHeader;
+            out.containerKind = PropertyGridContainerKind::Array;
+            out.arrayCount = tagCount;
+            out.displayName = "Tags";
+            out.readOnly = tagsReadOnly;
+            return true;
+        case CastShadowKey:
+            out.displayName = "Cast Shadow";
+            out.filterText = "shadow lighting";
+            return true;
+        case MassKey:
+            out.displayName = "Mass";
+            out.advanced = true;
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    Result<SharedPtr<Element>> MakeValueElement(const PropertyGridItem& item,
+                                                Allocator& allocator) noexcept override {
+        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!frame) {
+            return Result<SharedPtr<Element>>::Failure(frame.Error());
+        }
+
+        frame.Value()->SetDesiredSize(
+            {40, item.key == NotesKey ? GridTallValueHeight : GridValueHeight});
+        if (item.key != NotesKey) {
+            return Result<SharedPtr<Element>>::Success(frame.Value());
+        }
+
+        // Notes 값 칸은 초점을 받는 체크 상자를 담는다(Enter가 편집 조건 체크 상자보다 값 칸을
+        // 먼저 고르는지 본다).
+        auto check = SharedPtr<CheckBox>::TryMake(allocator, allocator);
+        if (!check) {
+            return Result<SharedPtr<Element>>::Failure(check.Error());
+        }
+
+        notesValueCheck = check.Value().Get();
+        auto built = frame.Value()->Construct({.content = check.Value(),
+                                               .desiredSize = Vec2{40, GridTallValueHeight},
+                                               .horizontalAlignment = StackAlignment::Start,
+                                               .verticalAlignment = StackAlignment::Start});
+        return built ? Result<SharedPtr<Element>>::Success(frame.Value())
+                     : Result<SharedPtr<Element>>::Failure(built.Error());
+    }
+
+    Result<SharedPtr<Element>> MakeNameElement(const PropertyGridItem& item,
+                                               Allocator& allocator) noexcept override {
+        if (item.key != CastShadowKey) {
+            return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
+        }
+
+        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!frame) {
+            return Result<SharedPtr<Element>>::Failure(frame.Error());
+        }
+
+        frame.Value()->SetDesiredSize({30, GridValueHeight});
+        customName = frame.Value().Get();
+        return Result<SharedPtr<Element>>::Success(frame.Value());
+    }
+
+    Result<SharedPtr<Element>> MakeNameExtension(const PropertyGridItem& item,
+                                                 Allocator& allocator) noexcept override {
+        if (item.key != RotationKey) {
+            return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
+        }
+
+        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!frame) {
+            return Result<SharedPtr<Element>>::Failure(frame.Error());
+        }
+
+        frame.Value()->SetDesiredSize({12, 12});
+        nameExtension = frame.Value().Get();
+        return Result<SharedPtr<Element>>::Success(frame.Value());
+    }
+
+    Result<SharedPtr<Element>> MakeWholeRowElement(const PropertyGridItem& item,
+                                                   Allocator& allocator) noexcept override {
+        if (item.key != BiasKey) {
+            return Result<SharedPtr<Element>>::Success(SharedPtr<Element>{});
+        }
+
+        auto frame = SharedPtr<Frame>::TryMake(allocator, allocator);
+        if (!frame) {
+            return Result<SharedPtr<Element>>::Failure(frame.Error());
+        }
+
+        frame.Value()->SetDesiredSize({60, GridValueHeight});
+        wholeRow = frame.Value().Get();
+        return Result<SharedPtr<Element>>::Success(frame.Value());
+    }
+
+    void OnResetToDefault(uint64 key) noexcept override {
+        Record(resets, key);
+    }
+
+    void OnArrayAdd(uint64) noexcept override {
+        ++tagCount;
+    }
+
+    void OnArrayClear(uint64) noexcept override {
+        tagCount = 0;
+    }
+
+    void OnArrayInsert(uint64 key) noexcept override {
+        Record(arrayActions, key);
+        ++tagCount;
+    }
+
+    void OnArrayDelete(uint64 key) noexcept override {
+        Record(arrayActions, key);
+        --tagCount;
+    }
+
+    void OnArrayDuplicate(uint64 key) noexcept override {
+        Record(arrayActions, key);
+        ++tagCount;
+    }
+
+    bool CanArrayDuplicate(uint64 key) const noexcept override {
+        return key != SecondTagKey;
+    }
+
+    void OnEditConditionChanged(uint64, bool enabled) noexcept override {
+        notesEnabled = enabled;
+        ++editConditionChanges;
+    }
+
+    void OnCopy(uint64 key) noexcept override {
+        Record(copies, key);
+    }
+
+    void OnPaste(uint64 key) noexcept override {
+        Record(pastes, key);
+    }
+
+    bool CanPaste(uint64 key) const noexcept override {
+        return key != RotationKey;
+    }
+
+    void OnExpansionChanged(const PropertyGridItem& item, bool advanced,
+                            bool expanded) noexcept override {
+        if (!expansions.TryPushBack({item.key, advanced, expanded})) {
+            ++lostRecords;
+        }
+    }
+
+    bool InitialExpansion(const PropertyGridItem& item, bool advanced,
+                          bool defaultExpanded) const noexcept override {
+        // 저장값 흉내: Rendering 접힘, Transform 고급 펼침.
+        if (restoreSaved && item.key == RenderingKey && !advanced) {
+            return false;
+        }
+
+        if (restoreSaved && item.key == TransformKey && advanced) {
+            return true;
+        }
+
+        return defaultExpanded;
+    }
+
+    // 펼침 알림에 key가 expanded로 있는지다.
+    bool Notified(uint64 key, bool advanced, bool expanded) const noexcept {
+        for (const Expansion& entry : expansions) {
+            if (entry.key == key && entry.advanced == advanced && entry.expanded == expanded) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    struct Expansion {
+        uint64 key = 0;
+        bool advanced = false;
+        bool expanded = false;
+    };
+
+    Allocator& allocator_;
+    Array<uint64> copies;
+    Array<uint64> pastes;
+    Array<uint64> resets;
+    Array<Expansion> expansions;
+    Array<uint64> arrayActions;
+    // 기록하지 못한 콜백 수다(시험이 0인지 본다).
+    uint32 lostRecords = 0;
+    Element* notesValueCheck = nullptr;
+    Element* customName = nullptr;
+    Element* nameExtension = nullptr;
+    Element* wholeRow = nullptr;
+    bool notesEnabled = false;
+    bool rotationDiffers = true;
+    bool tagsReadOnly = false;
+    uint32 tagCount = 2;
+    uint32 editConditionChanges = 0;
+    bool duplicate = false;
+    bool badKey = false;
+    bool strayCategory = false;
+    bool strayElement = false;
+    bool restoreSaved = false;
+
+private:
+    void Record(Array<uint64>& list, uint64 key) noexcept {
+        if (!list.TryPushBack(key)) {
+            ++lostRecords;
+        }
+    }
+};
+
+// 메뉴 줄을 글자로 찾는다(열린 팝업 층 포함 — root 아래 전체).
+MenuRow* FindGridMenuRow(Element& root, StringView label) noexcept {
+    if (auto* row = ElementCast<MenuRow>(&root); row && row->LabelText() == label) {
+        return row;
+    }
+
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        if (MenuRow* found = FindGridMenuRow(*root.ChildAt(i), label)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+struct GridBench {
+    explicit GridBench(Allocator& allocator) noexcept
+        : allocator(allocator), app(allocator), source(allocator) {
+        app.SetClock(clock.Function());
+    }
+
+    Allocator& allocator;
+    ManualClock clock;
+    Application app;
+    SampleSource source;
+    SharedPtr<Overlay> root;
+    SharedPtr<PropertyGrid> grid;
+    Vec2 window = PropertyGridTestWindow;
+    float ratio = -1;
+    uint32 ratioNotices = 0;
+
+    bool Make() noexcept {
+        auto shaper = SharedPtr<GridTestShaper>::TryMake(allocator, allocator);
+        if (!shaper) {
+            return false;
+        }
+
+        auto made =
+            SharedPtr<PropertyGrid>::TryMake(allocator, allocator, shaper.Value(),
+                                             Platform{.writeClipboardText = &WriteGridClipboard});
+        if (!made) {
+            return false;
+        }
+
+        grid = made.Value();
+        auto initialized =
+            grid->Initialize({.source = &source,
+                              .viewId = "Sample",
+                              .onValueRatioChanged =
+                                  Delegate<void(float)>::CreateLambda([this](float value) noexcept {
+                                      ratio = value;
+                                      ++ratioNotices;
+                                  })});
+        if (!initialized) {
+            return false;
+        }
+
+        // 메뉴 팝업 층은 Overlay 위에 붙는다(창 루트와 같다).
+        auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        if (!overlay || !overlay.Value()->TryAddChild(grid)) {
+            return false;
+        }
+
+        root = overlay.Value();
+        app.SetRoot(root);
+        Frame(0);
+        return true;
+    }
+
+    void Frame(double seconds) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        (void)app.PrepareLayout(Geometry::Root(window, {}), 1);
+    }
+
+    Vec2 RowCenter(uint64 key) const noexcept {
+        Element* row = grid->RowElement(key);
+        if (!row) {
+            return {-1, -1};
+        }
+
+        const Geometry& geometry = row->GetGeometry();
+        return geometry.render.Apply(geometry.size * 0.5f);
+    }
+
+    void Route(PointerEventType type, Vec2 at, input::MouseButton button) noexcept {
+        (void)app.RoutePointer({.type = type, .position = at, .button = button});
+    }
+
+    void Click(Vec2 at, input::MouseButton button = input::MouseButton::Left) noexcept {
+        Route(PointerEventType::Down, at, button);
+        Route(PointerEventType::Up, at, button);
+    }
+
+    void ClickElement(Element& element) noexcept {
+        const Geometry& geometry = element.GetGeometry();
+        Click(geometry.render.Apply(geometry.size * 0.5f));
+    }
+
+    void Hold(input::Key key, bool down) noexcept {
+        (void)app.RouteKey(0,
+                           down ? input::InputEvent::KeyDown(key) : input::InputEvent::KeyUp(key));
+    }
+
+    void Press(input::Key key) noexcept {
+        Hold(key, true);
+        Hold(key, false);
+    }
+
+    PropertyGridPropertyRow* PropertyRow(uint64 key) const noexcept {
+        return ElementCast<PropertyGridPropertyRow>(grid->RowElement(key));
+    }
+
+    MenuRow* MenuEntry(StringView label) const noexcept {
+        return FindGridMenuRow(*root, label);
+    }
+};
+
+} // namespace
+
+// 원본 검사: 원본 없음·두 번 Initialize·0 키·중복 키·고급 bit 키·루트 밖 범주·배열 머리 밖 원소.
+// 실패한 Refresh는 격자를 비우고(다음 배치가 옛 키를 묶지 않는다) 성공한 Refresh가 되돌린다.
+TEST(ToolElements_PropertyGridRejectsInvalidSources) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    auto shaper = SharedPtr<GridTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto empty = SharedPtr<PropertyGrid>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    REQUIRE(empty);
+    CHECK(empty.Value()->Initialize({}).Error() == ErrorCode::InvalidArgument);
+    CHECK(empty.Value()->Refresh().Error() == ErrorCode::NotReady);
+
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    CHECK(grid.Initialize({.source = &bench.source}).Error() == ErrorCode::AlreadyExists);
+    bool* const flags[] = {&bench.source.duplicate, &bench.source.badKey,
+                           &bench.source.strayCategory, &bench.source.strayElement};
+    for (bool* flag : flags) {
+        *flag = true;
+        CHECK(grid.Refresh().Error() == ErrorCode::InvalidArgument);
+        *flag = false;
+        bench.Frame(0);
+        CHECK(!grid.IsItemVisible(LocationKey) && !grid.RowElement(LocationKey));
+    }
+
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey) && grid.RowElement(LocationKey));
+    bench.app.Shutdown();
+}
+
+// 처음 펼침(범주 펼침·속성 접힘·고급만 가진 범주는 접힘이고 펼치면 고급 강제), 고급 펼침 행(접힘 →
+// 펼침 알림), 배열 머리 펼침, 측정 행 높이(구분선 1 px 포함). 처음 펼침은 알리지 않는다.
+TEST(ToolElements_PropertyGridShowsCategoriesAdvancedRowsAndArrays) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    CHECK(bench.source.expansions.IsEmpty());
+    CHECK(grid.IsExpanded(TransformKey) && grid.IsExpanded(RenderingKey));
+    CHECK(grid.IsItemVisible(LocationKey) && grid.IsItemVisible(RotationKey));
+    CHECK(!grid.IsItemVisible(MobilityKey));
+    CHECK(grid.IsItemVisible(TransformKey | PropertyGridAdvancedKeyBit));
+    CHECK(!grid.IsExpanded(PhysicsKey) && grid.IsAdvancedForced(PhysicsKey));
+    CHECK(!grid.IsItemVisible(MassKey) && !grid.IsItemVisible(FirstTagKey));
+    REQUIRE(grid.SetExpanded(PhysicsKey, true));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(MassKey));
+    CHECK(bench.source.Notified(PhysicsKey, false, true));
+    // 고급 행 키는 일반 펼침 API로 들어오지 않는다.
+    CHECK(grid.SetExpanded(TransformKey | PropertyGridAdvancedKeyBit, true).Error() ==
+          ErrorCode::NotFound);
+    CHECK(grid.SetAdvancedExpanded(TransformKey | PropertyGridAdvancedKeyBit, true).Error() ==
+          ErrorCode::NotFound);
+
+    // 고급 펼침 행을 누르면 고급 항목이 나오고 원본에 알린다.
+    bench.source.expansions.Clear();
+    bench.Click(bench.RowCenter(TransformKey | PropertyGridAdvancedKeyBit));
+    bench.Frame(0);
+    CHECK(grid.IsAdvancedExpanded(TransformKey) && grid.IsItemVisible(MobilityKey));
+    REQUIRE(bench.source.expansions.Size() == 1);
+    CHECK(bench.source.Notified(TransformKey, true, true));
+
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(FirstTagKey) && grid.IsItemVisible(SecondTagKey));
+    // 더하기 단추는 원본을 부르고 바로 다시 읽는다(행은 다음 배치에서 다시 묶인다).
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+    REQUIRE(tags && tags->ArrayAddButton() && tags->ArrayClearButton());
+    bench.ClickElement(*tags->ArrayAddButton());
+    CHECK(bench.source.tagCount == 3);
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(ThirdTagKey));
+    tags = bench.PropertyRow(TagsKey);
+    REQUIRE(tags && tags->ArrayClearButton());
+    bench.ClickElement(*tags->ArrayClearButton());
+    bench.Frame(0);
+    CHECK(bench.source.tagCount == 0 && !grid.IsItemVisible(FirstTagKey));
+    CHECK(grid.SetExpanded(999, true).Error() == ErrorCode::NotFound);
+
+    // 높은 값 칸 행은 측정 높이(내용 + 구분선)를 받는다.
+    Element* notes = grid.RowElement(NotesKey);
+    REQUIRE(notes);
+    CHECK(notes->GetGeometry().size.y >= GridTallValueHeight + PropertyGridRowSeparator);
+    Element* location = grid.RowElement(LocationKey);
+    REQUIRE(location);
+    CHECK(location->GetGeometry().size.y >= PropertyGridRowMinHeight &&
+          location->GetGeometry().size.y < GridTallValueHeight);
+    CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 원소 메뉴: Insert·Delete·Duplicate가 원본으로 가고(Duplicate는 CanArrayDuplicate), 읽기 전용
+// 배열은 더하기·비우기·원소 메뉴가 꺼진다. 원소 이름은 "Index" "[" n "]"이다.
+TEST(ToolElements_PropertyGridArrayElementMenuAndReadOnlyArrays) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    PropertyGridPropertyRow* second = bench.PropertyRow(SecondTagKey);
+    REQUIRE(second && second->ElementMenu() && second->NameLabel());
+    CHECK(second->NameLabel()->GetText() == PropertyGridIndexLabel);
+    REQUIRE(second->ElementMenu()->Open());
+    bench.Frame(0);
+    MenuRow* duplicate = bench.MenuEntry("Duplicate");
+    REQUIRE(duplicate && bench.MenuEntry("Insert") && bench.MenuEntry("Delete"));
+    CHECK(!duplicate->IsEnabled());
+    MenuRow* insert = bench.MenuEntry("Insert");
+    insert->Invoke();
+    REQUIRE(bench.source.arrayActions.Size() == 1);
+    CHECK(bench.source.arrayActions[0] == SecondTagKey && bench.source.tagCount == 3);
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(ThirdTagKey));
+
+    PropertyGridPropertyRow* first = bench.PropertyRow(FirstTagKey);
+    REQUIRE(first && first->ElementMenu());
+    REQUIRE(first->ElementMenu()->Open());
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Duplicate") && bench.MenuEntry("Duplicate")->IsEnabled());
+    bench.MenuEntry("Duplicate")->Invoke();
+    bench.Frame(0);
+    PropertyGridPropertyRow* third = bench.PropertyRow(ThirdTagKey);
+    REQUIRE(third && third->ElementMenu());
+    REQUIRE(third->ElementMenu()->Open());
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Delete"));
+    bench.MenuEntry("Delete")->Invoke();
+    bench.Frame(0);
+    REQUIRE(bench.source.arrayActions.Size() == 3);
+    CHECK(bench.source.arrayActions[1] == FirstTagKey &&
+          bench.source.arrayActions[2] == ThirdTagKey);
+
+    // 읽기 전용 배열은 구조를 바꾸는 단추가 모두 꺼진다.
+    bench.source.tagsReadOnly = true;
+    REQUIRE(grid.UpdateItemStates());
+    PropertyGridPropertyRow* tags = bench.PropertyRow(TagsKey);
+    first = bench.PropertyRow(FirstTagKey);
+    REQUIRE(tags && tags->ArrayAddButton() && tags->ArrayClearButton());
+    REQUIRE(first && first->ElementMenu());
+    CHECK(!tags->ArrayAddButton()->IsEnabled() && !tags->ArrayClearButton()->IsEnabled());
+    CHECK(!first->ElementMenu()->IsEnabled());
+    CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 범주 행 누름·키보드 오른쪽은 펼침을 바꾸고 알린다(Shift는 자손까지 — 바뀐 키마다).
+TEST(ToolElements_PropertyGridCategoryClickTogglesExpansion) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Click(bench.RowCenter(RenderingKey));
+    bench.Frame(0);
+    CHECK(!grid.IsExpanded(RenderingKey) && !grid.IsItemVisible(VisibleKey));
+    REQUIRE(bench.source.expansions.Size() == 1);
+    CHECK(bench.source.Notified(RenderingKey, false, false));
+
+    bench.Hold(input::Key::LeftShift, true);
+    bench.Click(bench.RowCenter(RenderingKey));
+    bench.Hold(input::Key::LeftShift, false);
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(RenderingKey) && grid.IsExpanded(TagsKey));
+    CHECK(grid.IsItemVisible(FirstTagKey));
+    CHECK(bench.source.Notified(RenderingKey, false, true) &&
+          bench.source.Notified(TagsKey, false, true));
+
+    // 속성 펼침(키보드 왼쪽 — 트리)도 같은 알림으로 온다.
+    Element* tags = grid.RowElement(TagsKey);
+    REQUIRE(tags);
+    REQUIRE(bench.app.SetFocus(0, *tags, FocusCause::Navigation));
+    bench.Press(input::Key::Left);
+    bench.Frame(0);
+    CHECK(!grid.IsExpanded(TagsKey) && bench.source.Notified(TagsKey, false, false));
+    CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 처음 펼침은 원본 저장값(InitialExpansion)을 따르고 알리지 않는다.
+TEST(ToolElements_PropertyGridInitialExpansionUsesSavedState) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.restoreSaved = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    CHECK(!grid.IsExpanded(RenderingKey) && grid.IsExpanded(TransformKey));
+    CHECK(grid.IsAdvancedExpanded(TransformKey) && grid.IsItemVisible(MobilityKey));
+    CHECK(!grid.IsExpanded(PhysicsKey));
+    CHECK(bench.source.expansions.IsEmpty());
+    // 이미 본 키는 다시 묻지 않는다(사용자가 바꾼 펼침이 Refresh에 남는다).
+    REQUIRE(grid.SetExpanded(RenderingKey, true));
+    REQUIRE(grid.Refresh());
+    CHECK(grid.IsExpanded(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 검색: 낱말 AND(표시 이름·내부 이름·값 글자·검색 글자·묶음 이름), 고급 강제, 빈 결과 문구, 검색
+// 테두리, 검색 뒤 펼침 복원(모두 접은 채 검색해도), 검색 중 펼침은 알리지 않음, 범주 이름은 보기
+// 설정이 켜졌을 때만 맞고 그 자식을 모두 보인다.
+TEST(ToolElements_PropertyGridSearchMatchesAllWordsAndRestoresExpansion) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(RenderingKey, false));
+    const usize notices = bench.source.expansions.Size();
+    CHECK(!grid.IsSearchBorderShown());
+    REQUIRE(grid.SetSearchText("LOC"));
+    bench.Frame(0);
+    CHECK(grid.SearchText() == "LOC" && grid.IsSearchBorderShown());
+    CHECK(grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(RotationKey));
+    CHECK(!grid.IsItemVisible(RenderingKey) && !grid.IsItemVisible(PhysicsKey));
+
+    REQUIRE(grid.SetSearchText("relative loc"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey));
+    REQUIRE(grid.SetSearchText("90"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(RotationKey) && !grid.IsItemVisible(LocationKey));
+    REQUIRE(grid.SetSearchText("lighting"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(CastShadowKey) && grid.IsExpanded(RenderingKey));
+    REQUIRE(grid.SetSearchText("mob"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(MobilityKey) && !grid.IsAdvancedExpanded(TransformKey));
+
+    // 묶음 이름이 맞으면 자식이 모두 보이고 묶음이 펼쳐진다. 자식만 맞으면 그 자식만.
+    REQUIRE(grid.SetSearchText("shadows"));
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(ShadowsGroupKey));
+    CHECK(grid.IsItemVisible(BiasKey) && grid.IsItemVisible(SoftnessKey));
+    REQUIRE(grid.SetSearchText("soft"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(SoftnessKey) && !grid.IsItemVisible(BiasKey));
+
+    REQUIRE(grid.SetSearchText("rotation xyz"));
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(TransformKey));
+    REQUIRE(grid.EmptyMessage());
+    CHECK(grid.EmptyMessage()->GetVisibility() != Visibility::Collapsed);
+
+    // 범주 이름은 보기 설정이 꺼져 있으면 맞지 않는다.
+    REQUIRE(grid.SetSearchText("transform"));
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(LocationKey));
+    REQUIRE(grid.SetViewOptions({.showChildOnCategoryMatch = true}));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey) && grid.IsItemVisible(RotationKey));
+    CHECK(grid.IsItemVisible(MobilityKey));
+    REQUIRE(grid.SetViewOptions({}));
+
+    // 검색을 지우면 검색 전 펼침(Rendering 접힘·Shadows 접힘)이 돌아오고, 그 사이 알림은 없다.
+    REQUIRE(grid.SetSearchText(""));
+    bench.Frame(0);
+    CHECK(!grid.IsExpanded(RenderingKey) && grid.IsExpanded(TransformKey));
+    CHECK(!grid.IsExpanded(ShadowsGroupKey) && !grid.IsItemVisible(MobilityKey));
+    CHECK(grid.EmptyMessage()->GetVisibility() == Visibility::Collapsed);
+    CHECK(!grid.IsSearchBorderShown());
+    CHECK(bench.source.expansions.Size() == notices);
+
+    // 모두 접은 채 검색해도 끝나면 모두 접힌 상태로 돌아온다.
+    grid.CollapseAll();
+    REQUIRE(grid.SetSearchText("loc"));
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(TransformKey) && grid.IsItemVisible(LocationKey));
+    REQUIRE(grid.SetSearchText(""));
+    bench.Frame(0);
+    CHECK(!grid.IsExpanded(TransformKey) && !grid.IsItemVisible(LocationKey));
+    bench.app.Shutdown();
+}
+
+// 수정된 것만 보기: 기본값과 다른 항목과 그 조상만 남고 빈 범주는 숨는다.
+TEST(ToolElements_PropertyGridShowOnlyModifiedKeepsChangedRows) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetViewOptions({.showOnlyModified = true}));
+    bench.Frame(0);
+    CHECK(grid.ViewOptions().showOnlyModified);
+    CHECK(grid.IsItemVisible(TransformKey) && grid.IsItemVisible(RotationKey));
+    CHECK(!grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(RenderingKey));
+    CHECK(!grid.IsItemVisible(PhysicsKey) && !grid.IsItemVisible(LightingKey));
+    REQUIRE(grid.SetViewOptions({}));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey) && grid.IsItemVisible(RenderingKey));
+    bench.app.Shutdown();
+}
+
+// 강조 이동: 접힌 범주의 고급 항목도 조상·고급을 펼쳐 보이고 강조한다(펼침은 알린다). 없는 키는
+// NotFound, 0은 지움.
+TEST(ToolElements_PropertyGridHighlightItemRevealsTheRow) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(TransformKey, false));
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(MobilityKey));
+    REQUIRE(grid.HighlightItem(MobilityKey));
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(TransformKey) && grid.IsAdvancedExpanded(TransformKey));
+    CHECK(grid.IsItemVisible(MobilityKey) && grid.RowElement(MobilityKey));
+    CHECK(bench.source.Notified(TransformKey, false, true) &&
+          bench.source.Notified(TransformKey, true, true));
+    REQUIRE(grid.HighlightedItem());
+    CHECK(*grid.HighlightedItem() == MobilityKey);
+    // 고급만 가진 접힌 범주의 항목도 보인다.
+    REQUIRE(grid.HighlightItem(MassKey));
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(PhysicsKey) && grid.IsItemVisible(MassKey));
+    CHECK(grid.HighlightItem(999).Error() == ErrorCode::NotFound);
+    CHECK(grid.HighlightItem(TransformKey | PropertyGridAdvancedKeyBit).Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(grid.HighlightItem(0));
+    CHECK(!grid.HighlightedItem());
+    bench.app.Shutdown();
+}
+
+// 복사·붙여넣기 단축: Shift+오른쪽 누름 복사, Shift+왼쪽 누름 붙여넣기. 읽기 전용·편집 조건 끔·
+// CanPaste 거짓은 붙여넣지 않는다. 범주 행에는 단축이 없다(Shift+오른쪽은 메뉴). 동작한 행은 0.5초
+// 맥박을 받는다.
+TEST(ToolElements_PropertyGridCopyPasteShortcuts) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Hold(input::Key::LeftShift, true);
+    bench.Click(bench.RowCenter(LocationKey), input::MouseButton::Right);
+    bench.Click(bench.RowCenter(LocationKey));
+    bench.Click(bench.RowCenter(VisibleKey));
+    bench.Click(bench.RowCenter(RotationKey));
+    bench.Click(bench.RowCenter(NotesKey));
+    bench.Click(bench.RowCenter(TransformKey), input::MouseButton::Right);
+    bench.Hold(input::Key::LeftShift, false);
+    bench.Frame(0);
+    REQUIRE(bench.source.copies.Size() == 1);
+    CHECK(bench.source.copies[0] == LocationKey);
+    REQUIRE(bench.source.pastes.Size() == 1);
+    CHECK(bench.source.pastes[0] == LocationKey);
+    CHECK(grid.RowMenu()->IsOpen() && bench.MenuEntry("Copy All Properties in Category"));
+    grid.RowMenu()->Close();
+    CHECK(grid.PulseAmount(LocationKey) > 0.99f && grid.PulseAmount(RotationKey) == 0);
+    bench.Frame(GridPastPulse);
+    bench.Frame(0);
+    CHECK(grid.PulseAmount(LocationKey) == 0);
+    CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 행 메뉴: 누른 자리에 열리고, 항목은 Expansion(자식 있을 때) → Edit 순서다. Paste는 읽기 전용·
+// CanPaste 거짓이면 꺼진다. 묶음·범주는 "in Group"·"in Category" 항목이다. 이름 복사는 클립보드로
+// 간다(내부 이름이 없으면 표시 이름).
+TEST(ToolElements_PropertyGridRowMenuEntries) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.RowMenu());
+    const Vec2 at = bench.RowCenter(LocationKey);
+    bench.Click(at, input::MouseButton::Right);
+    bench.Frame(0);
+    REQUIRE(grid.RowMenu()->IsOpen());
+    MenuRow* copy = bench.MenuEntry("Copy");
+    REQUIRE(copy && bench.MenuEntry("Paste") && bench.MenuEntry("Copy Display Name"));
+    CHECK(bench.MenuEntry("Paste")->IsEnabled() && !bench.MenuEntry("Collapse All"));
+    auto bounds = copy->GetGeometry().WindowBounds();
+    REQUIRE(bounds);
+    CHECK(bounds.Value().min.y >= at.y - 1 && bounds.Value().min.y < at.y + 40);
+    REQUIRE(bench.MenuEntry("Copy Internal Name"));
+    bench.MenuEntry("Copy Internal Name")->Invoke();
+    CHECK(GridClipboard() == "RelativeLocation");
+
+    REQUIRE(grid.OpenRowMenu(RotationKey));
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Paste") && bench.MenuEntry("Copy Internal Name"));
+    CHECK(!bench.MenuEntry("Paste")->IsEnabled());
+    bench.MenuEntry("Copy Internal Name")->Invoke();
+    CHECK(GridClipboard() == "Rotation");
+
+    REQUIRE(grid.OpenRowMenu(VisibleKey));
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Paste"));
+    CHECK(!bench.MenuEntry("Paste")->IsEnabled());
+    grid.RowMenu()->Close();
+
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    bench.Frame(0);
+    REQUIRE(grid.OpenRowMenu(ShadowsGroupKey));
+    bench.Frame(0);
+    CHECK(bench.MenuEntry("Copy All Properties in Group") &&
+          bench.MenuEntry("Paste All Properties in Group") && bench.MenuEntry("Expand All"));
+    REQUIRE(bench.MenuEntry("Expand All"));
+    bench.MenuEntry("Expand All")->Invoke();
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(ShadowsGroupKey));
+
+    REQUIRE(grid.OpenRowMenu(TransformKey));
+    bench.Frame(0);
+    CHECK(bench.MenuEntry("Copy All Properties in Category") &&
+          bench.MenuEntry("Paste All Properties in Category") && bench.MenuEntry("Collapse All"));
+    grid.RowMenu()->Close();
+    CHECK(grid.OpenRowMenu(TransformKey | PropertyGridAdvancedKeyBit).Error() ==
+          ErrorCode::NotFound);
+    CHECK(grid.OpenRowMenu(999).Error() == ErrorCode::NotFound);
+    bench.app.Shutdown();
+}
+
+// 편집 조건 체크 상자와 되돌리기 단추가 원본으로 간다. 열 비율은 모든 행이 함께 쓰고, 저장 알림은
+// 분할선 끌기를 놓을 때 한 번이다(비율이 그대로면 없다).
+TEST(ToolElements_PropertyGridEditConditionResetAndSharedColumns) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    PropertyGridPropertyRow* notes = bench.PropertyRow(NotesKey);
+    REQUIRE(notes);
+    REQUIRE(notes->EditCondition() && notes->ValueElement() && notes->NameLabel());
+    CHECK(notes->EditCondition()->GetState() == CheckState::Unchecked);
+    CHECK(!notes->ValueElement()->IsEnabled() && notes->NameLabel()->GetRenderOpacity() < 1.0f);
+    Element* notesValue = notes->ValueElement();
+    bench.ClickElement(*notes->EditCondition());
+    CHECK(bench.source.editConditionChanges == 1 && bench.source.notesEnabled);
+    // 상태만 다시 읽는다 — 값 칸은 그대로(다시 만들지 않음)이고 이름·값이 살아난다.
+    REQUIRE(grid.UpdateItemStates());
+    CHECK(notes->ValueElement() == notesValue && notesValue->IsEnabled());
+    CHECK(notes->NameLabel()->GetRenderOpacity() == 1.0f);
+    CHECK(notes->EditCondition()->GetState() == CheckState::Checked);
+    CHECK(!bench.PropertyRow(LocationKey)->EditCondition());
+
+    PropertyGridPropertyRow* rotation = bench.PropertyRow(RotationKey);
+    REQUIRE(rotation);
+    REQUIRE(rotation->ResetButton());
+    bench.ClickElement(*rotation->ResetButton());
+    REQUIRE(bench.source.resets.Size() == 1);
+    CHECK(bench.source.resets[0] == RotationKey);
+    CHECK(rotation->ResetButton()->Differs());
+    bench.source.rotationDiffers = false;
+    REQUIRE(grid.UpdateItemStates());
+    CHECK(!rotation->ResetButton()->Differs());
+    CHECK(!rotation->ResetButton()->IsEnabled());
+    // 읽기 전용 행은 되돌리기 자리를 두되(빈 아이콘·비활성) 값 칸을 끈다.
+    PropertyGridPropertyRow* visible = bench.PropertyRow(VisibleKey);
+    REQUIRE(visible && visible->ResetButton() && visible->ValueElement());
+    CHECK(!visible->ResetButton()->Differs() && !visible->ResetButton()->IsEnabled());
+    CHECK(!visible->ValueElement()->IsEnabled());
+
+    // 이름|값 손잡이를 끌어 놓는다 — 다른 행의 이름 칸도 같은 폭이고 저장 알림은 놓을 때 한 번이다.
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    REQUIRE(location && location->Columns() && rotation->Columns());
+    Splitter& split = *location->Columns();
+    const float handle = split.SlotOffset(1) - PropertyGridSplitterThickness * 0.5f;
+    const Vec2 grab = split.GetGeometry().render.Apply({handle, split.GetGeometry().size.y * 0.5f});
+    bench.Route(PointerEventType::Move, grab, input::MouseButton::Left);
+    CHECK(bench.ratioNotices == 0);
+    bench.Route(PointerEventType::Down, grab, input::MouseButton::Left);
+    bench.Route(PointerEventType::Move, grab + Vec2{GridSplitterDrag, 0}, input::MouseButton::Left);
+    CHECK(bench.ratioNotices == 0);
+    bench.Route(PointerEventType::Up, grab + Vec2{GridSplitterDrag, 0}, input::MouseButton::Left);
+    bench.Frame(0);
+    CHECK(bench.ratioNotices == 1 && bench.ratio == grid.Columns().ValueRatio());
+    CHECK(grid.Columns().ValueRatio() > PropertyGridValueColumnRatio);
+    CHECK(rotation->Columns()->SlotLength(0) == location->Columns()->SlotLength(0));
+    // 비율이 그대로인 놓기는 알리지 않는다.
+    grid.ColumnsResizeFinished();
+    CHECK(bench.ratioNotices == 1);
+    grid.Columns().SetValueRatio(2.0f);
+    CHECK(grid.Columns().ValueRatio() < 1.0f);
+    bench.app.Shutdown();
+}
+
+// Ctrl+Shift+C 모두 접기, Ctrl+Shift+X 모두 펼치기(격자 안 초점) — 바뀐 키마다 알린다. 모두
+// 펼치기는 걸러져 안 보이는 마디의 펼침을 지우지 않는다.
+TEST(ToolElements_PropertyGridKeyboardCollapsesAndExpandsAll) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.Tree());
+    REQUIRE(bench.app.SetFocus(0, *grid.Tree()));
+    bench.Hold(input::Key::LeftControl, true);
+    bench.Hold(input::Key::LeftShift, true);
+    bench.Press(input::Key::C);
+    bench.Frame(0);
+    CHECK(!grid.IsExpanded(TransformKey) && !grid.IsExpanded(RenderingKey));
+    CHECK(bench.source.Notified(TransformKey, false, false) &&
+          bench.source.Notified(RenderingKey, false, false));
+    bench.Press(input::Key::X);
+    bench.Hold(input::Key::LeftShift, false);
+    bench.Hold(input::Key::LeftControl, false);
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(TransformKey) && grid.IsExpanded(TagsKey));
+    CHECK(grid.IsItemVisible(FirstTagKey) && bench.source.Notified(TagsKey, false, true));
+
+    // 수정된 것만 보기로 Tags가 걸러진 채 모두 펼치기 — Tags 펼침이 남는다.
+    REQUIRE(grid.SetViewOptions({.showOnlyModified = true}));
+    REQUIRE(grid.ExpandAll());
+    REQUIRE(grid.SetViewOptions({}));
+    bench.Frame(0);
+    CHECK(grid.IsExpanded(TagsKey) && grid.IsItemVisible(FirstTagKey));
+    CHECK(bench.source.lostRecords == 0);
+    bench.app.Shutdown();
+}
+
+// 행 초점 이동(Rocks 추가 — 35.5절): ↓ 다음 행, Enter 값 칸 첫 초점(편집 조건 체크 상자보다 먼저),
+// Escape 행으로, ← 범주 접기, 고급 행 Enter·←/→. 저장 키는 "{viewId}/{persistId}"(고급은
+// "/Advanced")다.
+TEST(ToolElements_PropertyGridRowFocusNavigationAndPersistKeys) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    Element* location = grid.RowElement(LocationKey);
+    REQUIRE(location);
+    REQUIRE(bench.app.SetFocus(0, *location, FocusCause::Navigation));
+    bench.Press(input::Key::Down);
+    bench.Frame(0);
+    CHECK(bench.app.GetFocus(0).Get() == grid.RowElement(RotationKey));
+
+    // Notes 편집 조건을 켜야 값 칸 체크 상자가 초점을 받는다.
+    bench.source.notesEnabled = true;
+    REQUIRE(grid.UpdateItemStates());
+    Element* notesRow = grid.RowElement(NotesKey);
+    REQUIRE(notesRow && bench.source.notesValueCheck);
+    REQUIRE(bench.app.SetFocus(0, *notesRow, FocusCause::Navigation));
+    bench.Press(input::Key::Enter);
+    CHECK(bench.app.GetFocus(0).Get() == bench.source.notesValueCheck);
+    bench.Press(input::Key::Escape);
+    CHECK(bench.app.GetFocus(0).Get() == notesRow);
+    // 값 칸에 초점 받을 것이 없으면 행 안 첫 초점(편집 조건 체크 상자)이다.
+    bench.source.notesEnabled = false;
+    REQUIRE(grid.UpdateItemStates());
+    bench.Press(input::Key::F2);
+    SharedPtr<Element> inside = bench.app.GetFocus(0);
+    CHECK(inside && inside.Get() != notesRow && inside->IsWithin(*notesRow));
+
+    // 고급 행: Enter 토글(초점은 고급 행에 남는다), ← 접기, → 펼치기.
+    const uint64 advancedRow = TransformKey | PropertyGridAdvancedKeyBit;
+    Element* toggle = grid.RowElement(advancedRow);
+    REQUIRE(toggle);
+    REQUIRE(bench.app.SetFocus(0, *toggle, FocusCause::Navigation));
+    bench.Press(input::Key::Enter);
+    bench.Frame(0);
+    CHECK(grid.IsAdvancedExpanded(TransformKey));
+    CHECK(bench.app.GetFocus(0).Get() == grid.RowElement(advancedRow));
+    bench.Press(input::Key::Left);
+    bench.Frame(0);
+    CHECK(!grid.IsAdvancedExpanded(TransformKey));
+    bench.Press(input::Key::Right);
+    bench.Frame(0);
+    CHECK(grid.IsAdvancedExpanded(TransformKey));
+
+    Element* transform = grid.RowElement(TransformKey);
+    REQUIRE(transform);
+    REQUIRE(bench.app.SetFocus(0, *transform, FocusCause::Navigation));
+    bench.Press(input::Key::Left);
+    bench.Frame(0);
+    CHECK(!grid.IsExpanded(TransformKey));
+
+    PropertyGridItem item{};
+    REQUIRE(bench.source.Describe(TransformKey, item));
+    auto plain = grid.MakePersistKey(item, false);
+    auto advanced = grid.MakePersistKey(item, true);
+    REQUIRE(plain && advanced);
+    CHECK(plain.Value().View() == "Sample/Sample");
+    CHECK(advanced.Value().View() == "Sample/Sample/Advanced");
+    bench.app.Shutdown();
+}
+
+// 넘치면 스크롤 막대가 보이고 표 오른쪽이 16 비며 막대가 목록 위치를 따른다. 반납 행 안의 초점은
+// 지워진다. 이름 공장·한 행 공장의 요소가 행에 들어간다.
+TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.Tree() && grid.VerticalScrollBar());
+    CHECK(grid.Tree()->GetGeometry().size.x == bench.window.x);
+    bench.window = PropertyGridShortWindow;
+    bench.Frame(0);
+    CHECK(grid.Tree()->GetGeometry().size.x == bench.window.x - PropertyGridScrollBarWidth);
+    // 막대가 나타난 그 배치에서 이미 폭·높이가 있다(측정에서 빠지지 않는다).
+    CHECK(grid.VerticalScrollBar()->GetGeometry().size.x > 0 &&
+          grid.VerticalScrollBar()->GetGeometry().size.y > 0);
+    REQUIRE(grid.Tree()->SetScrollOffset(grid.Tree()->MaxScrollOffset()));
+    bench.Frame(0);
+    CHECK(grid.VerticalScrollBar()->Offset() > 0);
+    REQUIRE(grid.Tree()->SetScrollOffset(0));
+    bench.window = PropertyGridTestWindow;
+    bench.Frame(0);
+    CHECK(grid.Tree()->GetGeometry().size.x == bench.window.x);
+
+    // 값 칸 안 초점을 둔 채 그 행이 걸러지면 초점이 남지 않는다.
+    bench.source.notesEnabled = true;
+    REQUIRE(grid.UpdateItemStates());
+    REQUIRE(bench.source.notesValueCheck);
+    REQUIRE(bench.app.SetFocus(0, *bench.source.notesValueCheck));
+    REQUIRE(grid.SetExpanded(TransformKey, false));
+    bench.Frame(0);
+    SharedPtr<Element> focus = bench.app.GetFocus(0);
+    CHECK(!focus || !focus->IsWithin(*grid.Tree()));
+
+    // 열 경계는 깊이(1·2)·편집 조건 체크 상자·이름 뒤 확장과 상관없이 같다(들여쓰기·체크 상자·
+    // 확장은 이름 칸 안 — UE NameColumnBox).
+    REQUIRE(grid.SetExpanded(TransformKey, true));
+    REQUIRE(grid.SetExpanded(TagsKey, true));
+    bench.Frame(0);
+    const uint64 alignedKeys[] = {LocationKey, RotationKey, NotesKey, FirstTagKey, VisibleKey};
+    Optional<float> valueX;
+    for (uint64 key : alignedKeys) {
+        PropertyGridPropertyRow* aligned = bench.PropertyRow(key);
+        REQUIRE(aligned && aligned->Columns() && aligned->Columns()->ChildCount() == 3);
+        auto bounds = aligned->Columns()->ChildAt(1)->GetGeometry().WindowBounds();
+        REQUIRE(bounds);
+        if (!valueX) {
+            valueX = bounds.Value().min.x;
+        }
+
+        CHECK(bounds.Value().min.x == *valueX);
+    }
+
+    PropertyGridPropertyRow* rotationRow = bench.PropertyRow(RotationKey);
+    REQUIRE(rotationRow && bench.source.nameExtension);
+    CHECK(bench.source.nameExtension->IsWithin(*rotationRow->Columns()->ChildAt(0)));
+
+    // 이름 공장(Cast Shadow)·한 행 공장(Bias)이다.
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    REQUIRE(grid.SetExpanded(ShadowsGroupKey, true));
+    bench.Frame(0);
+    Element* shadow = grid.RowElement(CastShadowKey);
+    Element* bias = grid.RowElement(BiasKey);
+    REQUIRE(shadow && bias && bench.source.customName && bench.source.wholeRow);
+    CHECK(bench.source.customName->IsWithin(*shadow));
+    CHECK(bench.source.wholeRow->IsWithin(*bias));
+    PropertyGridPropertyRow* biasRow = bench.PropertyRow(BiasKey);
+    REQUIRE(biasRow);
+    CHECK(biasRow->ValueElement() == bench.source.wholeRow && !biasRow->ResetButton());
+    bench.app.Shutdown();
+}
+
+} // namespace rocks::ui

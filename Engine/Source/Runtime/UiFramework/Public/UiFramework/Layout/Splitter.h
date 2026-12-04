@@ -56,6 +56,23 @@ public:
     usize SlotCount() const noexcept;
     float SlotValue(usize index) const noexcept;
     Result<void> SetSlotValue(usize index, float value) noexcept;
+    // 칸 값을 바깥에서 읽는다(Docs/Design/UiToolkit 35.2절 d3a1 — 여러 행의 분할 막대가 한 열 폭을
+    // 나눠 쓴다). 묶이면 배치·SlotValue가 저장 값 대신 이것을 부르고, 끌기는 칸의 onResized로
+    // 알린다(바깥 값을 바꾸는 것은 호출자다). 빈 delegate는 저장 값으로 돌아간다. 범위 밖은
+    // InvalidArgument다. 0 이하·무한 값을 돌려주면 0으로 본다.
+    //
+    // 사용 예(디테일 격자 행):
+    //   (void)split->AddSlot(value, {.value = 0.6f, .onResized =
+    //   Delegate<void(float)>::CreateLambda(
+    //                                    [&columns](float v) noexcept { columns.SetValueRatio(v);
+    //                                    })});
+    //   (void)split->SetSlotValueSource(1, Delegate<float()>::CreateLambda(
+    //       [&columns]() noexcept { return columns.ValueRatio(); }));
+    Result<void> SetSlotValueSource(usize index, Delegate<float()>&& source) noexcept;
+    // 올린 손잡이를 바깥에서 정한다(묶이면 강조는 이 값 — 여러 행이 한 손잡이를 함께 올린다). 자기
+    // 판정이 바뀌면 SetOnHoveredHandleChanged로 알린다(바깥이 그 값을 모든 행에 나눈다).
+    void SetHoveredHandleSource(Delegate<Optional<usize>()>&& source) noexcept;
+    void SetOnHoveredHandleChanged(Delegate<void(Optional<usize>)>&& callback) noexcept;
     // 마지막 배치의 칸 시작(주축 로컬)·길이다(시험·앱 저장·열 머리의 열 배치).
     float SlotOffset(usize index) const noexcept;
     float SlotLength(usize index) const noexcept;
@@ -85,7 +102,14 @@ private:
         float minSize = 0.0f;
         bool resizable = true;
         Delegate<void(float)> onResized{};
+        // 바깥 값(SetSlotValueSource)이다.
+        Delegate<float()> valueSource{};
     };
+
+    // 칸 index의 지금 값(바깥 값 또는 저장 값)이다.
+    float CurrentValue(usize index) const noexcept;
+    // 올림 판정을 바꾸고(바뀌었으면) 알린다.
+    void SetHovered(Optional<usize> handle) noexcept;
 
     void ApplyStyles(const UiHostServices& host) noexcept override;
     usize Axis() const noexcept;
@@ -126,6 +150,8 @@ private:
     float grabOffset_ = 0.0f;
     Delegate<void()> finished_;
     MaxSlotSizeQuery maxSlotSize_;
+    Delegate<Optional<usize>()> hoveredSource_;
+    Delegate<void(Optional<usize>)> hoveredChanged_;
 };
 
 } // namespace rocks::ui

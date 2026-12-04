@@ -147,6 +147,11 @@ struct SurfaceReleaseWait {
     uint32 reserved = 0;
 };
 
+// Renderer 장면 도우미를 닫는 작업 값이다(종료 — 프레임이 멈춘 뒤, lane 자원 닫기 전).
+struct ScenesClose {
+    uint32 reserved = 0;
+};
+
 // capture 텍스처 생성 작업 값이다.
 struct CaptureCreate {
     render::RenderHandle handle;
@@ -159,6 +164,7 @@ struct CaptureCreate {
 ROCKS_LANE_TRANSFERABLE(sandbox::screen::ScreenPacket);
 ROCKS_LANE_TRANSFERABLE(sandbox::screen::SurfaceReleaseWait);
 ROCKS_LANE_TRANSFERABLE(sandbox::screen::CaptureCreate);
+ROCKS_LANE_TRANSFERABLE(sandbox::screen::ScenesClose);
 
 namespace sandbox::screen {
 
@@ -241,6 +247,7 @@ public:
 private:
     friend void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept;
     friend void CreateCapture(render::RenderLaneContext& context, CaptureCreate& value) noexcept;
+    friend void CloseScenesOnLane(render::RenderLaneContext& context, ScenesClose& value) noexcept;
 
     // 메시 파이프라인(뒤면 컬 0, 앞면 컬 1)·tone map·텍스처 표시 파이프라인 요청을 준비한다.
     Result<void> PrepareRequests() noexcept;
@@ -317,6 +324,10 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
 // 표면 작업이다(5.2절 — Android 표면 소실 handshake). 창 표면을 파괴한(스왑체인 Retire) 뒤
 // 장치가 끝날 때까지 기다린다. 창 표면 생성·resize·파괴는 UI 창 표면 작업이다(18.5절 9항).
 void WaitSurfaceRelease(render::RenderLaneContext& context, SurfaceReleaseWait& value) noexcept;
+
+// Renderer 장면 도우미를 닫고 그 handle을 lane Retire한다(자원 작업 — 종료 3단계 WaitFramesIdle 뒤:
+// OnLaneStop에서 닫으면 그 Retire가 장치 WaitIdle 뒤에 처리되어 closure 검사가 Busy다).
+void CloseScenesOnLane(render::RenderLaneContext& context, ScenesClose& value) noexcept;
 
 // capture 텍스처를 만들어 handle에 잇는다(자원 작업).
 void CreateCapture(render::RenderLaneContext& context, CaptureCreate& value) noexcept;
