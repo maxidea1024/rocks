@@ -18,6 +18,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/HeightFogGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
@@ -255,8 +256,8 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator), latestHzb(allocator),
-              previousHzb(allocator) {
+            : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
+              latestHzb(allocator), previousHzb(allocator) {
         }
 
         RenderSceneId scene;
@@ -270,6 +271,8 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> fogConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -397,6 +400,7 @@ private:
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
@@ -420,6 +424,7 @@ private:
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
+    HeightFogShaders heightFog_;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

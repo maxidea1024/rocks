@@ -4,6 +4,7 @@
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/HeightFog.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 
@@ -429,6 +430,17 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                                            maxLightGridEntries_, result.lightGrid);
             !grid) {
             return grid;
+        }
+
+        // height fog view 상수(28.2절 RS5a — 방향성 광원은 view 첫 directional)다.
+        const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
+        result.fog = fog.present;
+        result.fogConstants = HeightFogConstants{};
+        if (fog.present) {
+            const RenderLightDesc* sun = result.lights.directional.IsEmpty()
+                                             ? nullptr
+                                             : &scene.Lights().Desc(result.lights.directional[0]);
+            result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun);
         }
 
         // Forward+ 광원 View 상수(24.5절 RS1d)다.

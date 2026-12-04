@@ -38,6 +38,10 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// height fog pass PS다(28.2절 RS5a, 원문 /Engine/Private/Fog/HeightFogPass.rsf — 엔진 타입, 두 렌더
+// 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
+// (One·SrcAlpha 블렌드)다.
+ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 // 그림자 depth(26.6절 RS3b): 머티리얼 pass 타입(WPO·마스크 caster와 엔진 기본 머티리얼)과 엔진 메시
 // pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
 // ShadowDepth다.
