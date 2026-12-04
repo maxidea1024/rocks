@@ -1,3 +1,4 @@
+#include "ReferencesOnlyTestSupport.h"
 #include "OptionalTestSupport.h"
 #include <TestSupport/NFailAllocator.h>
 
@@ -72,6 +73,10 @@ TEST(OptionalGraph_RoundTripSetUnsetAndInnerKinds) {
 
             auto saved = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
             REQUIRE(saved);
+            // 참조만 저장(LP3f)도 Optional 안 참조를 따라간다.
+            usize onlyNodes = 0;
+            CHECK(test::references_only::MatchesFullSave(allocator, source, holder.Handle(), {},
+                                                         &onlyNodes));
             auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
                                           saved.Value().View());
             REQUIRE(loaded);
