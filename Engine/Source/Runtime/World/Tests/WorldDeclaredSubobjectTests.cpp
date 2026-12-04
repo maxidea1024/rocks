@@ -8,6 +8,7 @@
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -360,11 +361,18 @@ TEST(DefaultSubobject_LevelRoundTripAdoptsDeclaredSubobjects) {
     auto bytes =
         SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), source.Value());
     REQUIRE(bytes);
+    // World registry에 WorldOnly 객체를 다시 읽으려면 바깥 생성 허가가 있어야
+    // 한다(LevelPackage 6.7절).
+    auto permit = world.BeginExternalCreation();
+    REQUIRE(permit);
+    ObjectGraphLoadOptions loadOptions;
+    loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
     auto loaded = LoadObjectGraph(fixture.allocator, world.Objects(), fixture.types, world.Access(),
-                                  bytes.Value().View());
+                                  bytes.Value().View(), loadOptions);
     REQUIRE(loaded);
     const ObjectHandle level = loaded.Value().Handle();
     auto adopted = world.AdoptLevel(Move(loaded.Value()), ReloadInstance);
+    permit.Value().Release();
     REQUIRE(adopted);
     CHECK(adopted.Value().droppedEntries == 0);
 
@@ -460,11 +468,18 @@ TEST(DefaultSubobject_EngineActorRootSavedAsSubobject) {
     auto bytes =
         SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), source.Value());
     REQUIRE(bytes);
+    // World registry에 WorldOnly 객체를 다시 읽으려면 바깥 생성 허가가 있어야
+    // 한다(LevelPackage 6.7절).
+    auto permit = world.BeginExternalCreation();
+    REQUIRE(permit);
+    ObjectGraphLoadOptions loadOptions;
+    loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
     auto loaded = LoadObjectGraph(fixture.allocator, world.Objects(), fixture.types, world.Access(),
-                                  bytes.Value().View());
+                                  bytes.Value().View(), loadOptions);
     REQUIRE(loaded);
     const ObjectHandle level = loaded.Value().Handle();
     auto adopted = world.AdoptLevel(Move(loaded.Value()), ReloadInstance);
+    permit.Value().Release();
     REQUIRE(adopted);
     CHECK(adopted.Value().failedActors == 0);
 

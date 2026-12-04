@@ -38,6 +38,7 @@
 #include <World/SoftEntityId.h>
 #include <World/Private/LevelGraphTestAccess.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -89,8 +90,17 @@ struct AdoptionFixture {
             return Result<RootRef<Object>>::Failure(bytes.Error());
         }
 
+        // World registry에 WorldOnly 객체를 읽으려면 바깥 생성 허가가 있어야 한다(LevelPackage
+        // 6.7절). 허가는 읽는 동안만 쥔다(편입은 World API다).
+        auto permit = world->BeginExternalCreation();
+        if (!permit) {
+            return Result<RootRef<Object>>::Failure(permit.Error());
+        }
+
+        ObjectGraphLoadOptions options;
+        options.worldOnlyCreationKey = permit.Value().CreationKey();
         return LoadObjectGraph(allocator, world->Objects(), types, world->Access(),
-                               bytes.Value().View());
+                               bytes.Value().View(), options);
     }
 
     ObjectHandle RootOf(ObjectHandle actor) noexcept {

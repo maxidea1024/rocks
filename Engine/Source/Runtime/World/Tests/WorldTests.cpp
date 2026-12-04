@@ -9,6 +9,7 @@
 #include <World/Private/WorldInternal.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <World/WorldCreationPermit.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -1630,8 +1631,13 @@ TEST(World_NativeDerivedActorLevelSavesWithAncestorLayout) {
     auto saved = SaveObjectGraph(fixture.allocator, world.Objects(), world.Access(), level.Value());
     REQUIRE(saved);
     {
+        auto permit = world.BeginExternalCreation();
+        REQUIRE(permit);
+        ObjectGraphLoadOptions loadOptions;
+        loadOptions.worldOnlyCreationKey = permit.Value().CreationKey();
         auto loaded = LoadObjectGraph(fixture.allocator, world.Objects(), fixture.types,
-                                      world.Access(), saved.Value().View());
+                                      world.Access(), saved.Value().View(), loadOptions);
+        permit.Value().Release();
         REQUIRE(loaded);
         // 읽은 Level의 Actor 둘 가운데 하나가 native 타입이고, Component도 native 타입을 유지한다.
         ObjectHandle actors[2];

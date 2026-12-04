@@ -1,6 +1,6 @@
 # 레벨 패키지
 
-기준일: 2026-12-04 · 개정 2 · 상태: **설계 확정**(에셋 몫 1–5장 rocks-73, World 몫 6장 rocks-e8. 결정 LP-D1–LP-D16·LP-W1–LP-W15 권장안, 설계 교차 검증 반영).
+기준일: 2026-12-04 · 개정 3 · 상태: **설계 확정**(에셋 몫 1–5장 rocks-73, World 몫 6장 rocks-e8. 결정 LP-D1–LP-D16·LP-W1–LP-W15 권장안, 설계 교차 검증 반영).
 
 Rocks Strata SP-AS2([8.5절](../RocksStrata/08-Prerequisites.ko.md))이고 [WorldEditing](../WorldEditing.ko.md) WE4다. 편집 World의 Level을 에셋 패키지로 저장하고, 편집기·게임이 그 패키지를 World로 다시 읽는 길을 정한다. UE의 맵 에셋(`.umap` — `UWorld`와 `PersistentLevel`)에 해당한다.
 

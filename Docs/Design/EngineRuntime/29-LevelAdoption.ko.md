@@ -8,7 +8,7 @@
 
 ### 29.1 경계
 
-- **로드는 호출자가 한다.** 호출자는 레벨 패키지 단계나 시험이다. `LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes)`로 World registry에 직접 읽는다.
+- **로드는 호출자가 한다.** 호출자는 레벨 패키지 단계나 시험이다. World registry는 WorldOnly 생성 키 정책이라 바깥 생성 허가를 받아(`World::BeginExternalCreation` — 레벨 패키지 6.7절) 그 키로 World registry에 직접 읽는다: `options.worldOnlyCreationKey = permit.CreationKey()` → `LoadObjectGraph(allocator, world.Objects(), types, world.Access(), bytes, options)` → `AdoptLevel` → 허가를 놓는다.
   - 4절의 옛 문장("편입 전 로드 객체는 별도 ObjectRegistry에")은 이 장이 대신한다. registry 사이에는 객체를 옮길 수 없다. 별도 registry에서 검증하려면 같은 byte를 한 번 더 읽어야 한다.
   - 편입 전 객체는 장부 밖이다(4절 규칙). World API는 그 객체에 `InvalidArgument`·`StaleHandle`을 돌려주고, Tick·hook을 받지 않는다. 호출자의 `RootRef`가 Level을 GC에서 지킨다.
   - World 모듈은 ObjectSerialization에 의존하지 않는다(3절 의존 방향).
