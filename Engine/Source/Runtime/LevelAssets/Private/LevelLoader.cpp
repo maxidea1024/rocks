@@ -6,8 +6,11 @@
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelLoader.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/Sync.h>
 #include <Task/WorkerScheduler.h>
+#include <TraceCapture/TraceCpuScope.h>
+#include <TraceCapture/TraceMark.h>
 
 // 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
 namespace rocks {
@@ -33,6 +36,11 @@ struct CompletionMark {
         return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&done) != 0;
     }
 };
+
+// 두 시각 사이의 microsecond다(Trace 표지 값).
+uint64 MicrosecondsSince(uint64 started) noexcept {
+    return (platform::MonotonicNanoseconds() - started) / 1000;
+}
 
 void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
     static_cast<CompletionMark*>(context)->Complete(result.error);
@@ -60,6 +68,9 @@ struct LevelLoader::Request {
 
     uint64 serial = 0;
     State state = State::WaitingAsset;
+    // 단계 측정 시각이다(3.3절 측정 — 요청·읽기 시작).
+    uint64 requestedAt = 0;
+    uint64 readStartedAt = 0;
     bool cancelled = false;
     AssetId asset{};
     LevelLoadOptions options{};
@@ -229,6 +240,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
     request.serial = nextSerial_++;
     request.asset = level.asset;
     request.options = options;
+    request.requestedAt = platform::MonotonicNanoseconds();
     AssetRequest asset;
     asset.id = level.asset;
     asset.expectedType = GeneratedType<LevelAsset>::Id();
@@ -402,6 +414,9 @@ bool LevelLoader::Step(Request& request) noexcept {
             if (request.readMark.error != ErrorCode::None) {
                 Fail(request, request.readMark.error);
             } else {
+                ROCKS_TRACE_MARK("LevelLoad {} body read {} bytes {} us", request.serial,
+                                 static_cast<uint64>(request.buffer.Size()),
+                                 MicrosecondsSince(request.readStartedAt));
                 request.stored = request.buffer.View();
                 StartBody(request);
             }
@@ -430,6 +445,10 @@ bool LevelLoader::Step(Request& request) noexcept {
 }
 
 void LevelLoader::StartRead(Request& request) noexcept {
+    // 에셋 상주 대기(Hard 의존 포함)가 끝났다.
+    ROCKS_TRACE_MARK("LevelLoad {} asset resident {} us", request.serial,
+                     MicrosecondsSince(request.requestedAt));
+    request.readStartedAt = platform::MonotonicNanoseconds();
     // LevelAsset 필드를 읽는다(에셋 Registry — 소유 스레드).
     ErrorCode error = ErrorCode::None;
     ObjectHandle package{};
@@ -536,6 +555,7 @@ void LevelLoader::StartRead(Request& request) noexcept {
 }
 
 void LevelLoader::StartBody(Request& request) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Begin");
     auto bytes =
         DecodeLevelBodyBytes(request.codec, request.rawBytes, request.stored, request.decoded);
     if (!bytes) {
@@ -562,6 +582,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
         Request* target = &request;
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
             allocator_, [target](WorkerTaskContext&) noexcept {
+                ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
                 auto valid = ValidateLevelBody(*target->stage);
                 target->validateMark.Complete(valid ? ErrorCode::None : valid.Error());
             });
@@ -580,11 +601,13 @@ void LevelLoader::StartBody(Request& request) noexcept {
         return;
     }
 
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
     auto valid = ValidateLevelBody(*request.stage);
     request.validateMark.Complete(valid ? ErrorCode::None : valid.Error());
 }
 
 void LevelLoader::FinishAdopt(Request& request) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
     auto adopted =
         AdoptLevelBody(allocator_, *world_, *request.stage, request.options.levelInstanceGuid);
     request.stage.Reset();
@@ -602,6 +625,8 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.actors_ = adopted.Value().actors;
     loaded.failedActors_ = adopted.Value().failedActors;
     loaded.lease_ = Move(request.lease);
+    ROCKS_TRACE_MARK("LevelLoad {} adopted {} actors total {} us", request.serial,
+                     static_cast<uint64>(loaded.actors_), MicrosecondsSince(request.requestedAt));
     request.state = Request::State::Finished;
     ++stats_.loaded;
     LevelLoadCallback callback = Move(request.callback);
