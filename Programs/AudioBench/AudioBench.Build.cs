@@ -27,7 +27,7 @@ public sealed class AudioBenchProgram : ModuleRules
                 .Where(source => platformFolders.All(folder => folder == kept ||
                     !source.Replace('\\', '/').Contains($"/Private/{folder}/", StringComparison.Ordinal)))
                 .ToArray(),
-            PublicDependencies = ["Launch", "HostConfig", "Engine", "EngineAudio", "Audio", "AudioAssets", "AudioMiniaudio", "AudioOpus",
+            PublicDependencies = ["Launch", "HostConfig", "Engine", "EngineAudio", "Audio", "AudioAssets", "AudioMiniaudio", "AudioOpus", "SoundGraph",
                 "AudioTools", "Collision"],
             SystemLibraries = context.Platform == NativePlatform.Windows ? ["advapi32", "powrprof"] : []
         };
