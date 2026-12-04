@@ -221,13 +221,13 @@ Result<RevertSteps> ChildRevertSteps(const RevertSteps& path, Guid field) noexce
 
 Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
                              const RevertSteps& path, const RevertPosition& at, uint32 wire,
-                             Span<const uint8> payload) noexcept;
+                             Span<const uint8> payload, bool inspect) noexcept;
 
 // struct Record(전체 envelope byte)의 스키마 멤버마다 재생한다. Editor 레코드는 Transient 말고 모든
 // 멤버를 담는다.
 Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
                                const RevertSteps& path, StructView view, uint32 flags,
-                               Span<const uint8> record) noexcept {
+                               Span<const uint8> record, bool inspect) noexcept {
     const TypeSchema& schema = view.Schema();
     auto reader = RecordReader::Open(allocator, record, schema.id, schema.version, schema.version,
                                      RevertReadLimits());
@@ -260,7 +260,7 @@ Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& contex
         position.keyEnumeration = view.FieldKeyEnum(index);
         position.flags = PropagateFieldFlags(flags, member.flags);
         if (auto emitted = EmitRevertValue(allocator, context, plan, child.Value(), position,
-                                           found.Value().wireType, found.Value().payload);
+                                           found.Value().wireType, found.Value().payload, inspect);
             !emitted) {
             return emitted;
         }
@@ -271,17 +271,20 @@ Result<void> EmitRevertMembers(Allocator& allocator, RevertDecodeContext& contex
 
 Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context, RevertPlan& plan,
                              const RevertSteps& path, const RevertPosition& at, uint32 wire,
-                             Span<const uint8> payload) noexcept {
+                             Span<const uint8> payload, bool inspect) noexcept {
     const FieldSchema& field = *at.field;
     // ReadOnly 위치가 하나라도 있으면 되돌리기 전체를 거부한다(사전 단계 — 아무것도 쓰지 않는다).
-    if (HasFlag(at.flags, FieldFlags::ReadOnly)) {
+    // 기본값 읽기(CheckEditDefaults)는 ReadOnly도 읽는다.
+    if (!inspect && HasFlag(at.flags, FieldFlags::ReadOnly)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     switch (field.value.kind) {
     case ValueKind::Struct:
         if (at.structure.IsEmpty()) {
-            return Result<void>::Failure(ErrorCode::Unsupported);
+            // 검사 모드(CheckEditDefaults)는 스키마를 모르는 값을 건너뛴다(볼 범위도 없다).
+            return inspect ? Result<void>::Success()
+                           : Result<void>::Failure(ErrorCode::Unsupported);
         }
 
         if (wire != static_cast<uint32>(WireType::Record)) {
@@ -289,7 +292,8 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
         }
 
         // Atomic struct도 멤버마다 쓴다(모든 멤버를 쓰므로 결과는 통째 쓰기와 같다).
-        return EmitRevertMembers(allocator, context, plan, path, at.structure, at.flags, payload);
+        return EmitRevertMembers(allocator, context, plan, path, at.structure, at.flags, payload,
+                                 inspect);
     case ValueKind::InstancedStruct:
         // 기준은 늘 빈 값이다(A5a — 생성자는 struct lease를 얻을 수 없다).
         return AppendRevertOperation(allocator, plan, RevertOperation::Kind::ClearInstanced, path,
@@ -298,8 +302,9 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
     case ValueKind::StaticArray:
     case ValueKind::Set:
     case ValueKind::Map:
-        // 1차 범위 밖이다(컨테이너 재생은 후속 — RuntimeClassMetadata 'A5b2 1차 구현 범위').
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        // 1차 범위 밖이다(컨테이너 재생은 후속 — RuntimeClassMetadata 'A5b2 1차 구현 범위'). 검사
+        // 모드(CheckEditDefaults)는 컨테이너를 검사하지 않으므로 건너뛴다.
+        return inspect ? Result<void>::Success() : Result<void>::Failure(ErrorCode::Unsupported);
     case ValueKind::Optional:
         if (FieldIsAggregate(field)) {
             if (at.structure.IsEmpty()) {
@@ -329,7 +334,7 @@ Result<void> EmitRevertValue(Allocator& allocator, RevertDecodeContext& context,
             }
 
             return EmitRevertMembers(allocator, context, plan, path, at.structure, at.flags,
-                                     optional.Value().RecordBytes());
+                                     optional.Value().RecordBytes(), inspect);
         }
 
         break;
@@ -374,12 +379,32 @@ Result<void> PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& acc
         return Result<void>::Failure(lease.Error());
     }
 
-    auto defaults = AcquireClassDefaults(lease.Value(), scratch, diagnostic);
+    return detail::PlanDefaultValues(registry.Types(), registry.Names(), lease.Value(), path,
+                                     scratch, out, diagnostic, false);
+}
+
+namespace detail {
+
+Result<void> PlanDefaultValues(TypeRegistry& types, NamePool* names, const TypeLease& type,
+                               const PropertyPathBuffer& path, Allocator& scratch, RevertPlan& out,
+                               ClassDefaultsDiagnostic* diagnostic, bool inspect) noexcept {
+    out.operations.Clear();
+    if (path.count == 0 || path.count > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < path.count; ++index) {
+        if (path.steps[index].selector != PathSelector::None) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    auto defaults = AcquireClassDefaults(type, scratch, diagnostic);
     if (!defaults) {
         return Result<void>::Failure(defaults.Error());
     }
 
-    auto payload = FindDefaultPayload(lease.Value(), *defaults.Value(), path,
+    auto payload = FindDefaultPayload(type, *defaults.Value(), path,
                                       ClassDefaultsConfiguration::Editor, scratch);
     if (!payload) {
         return Result<void>::Failure(payload.Error());
@@ -394,46 +419,47 @@ Result<void> PlanRevert(ObjectRegistry& registry, const ObjectAccessContext& acc
     for (usize step = 0; step < path.count; ++step) {
         const bool top = step == 0;
         const Guid id = path.steps[step].fieldId;
-        const usize index = top ? lease.Value().FieldIndex(id) : view.FieldIndex(id);
+        const usize index = top ? type.FieldIndex(id) : view.FieldIndex(id);
         if (index == TypeLease::NoField) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        const TypeSchema& owner = top ? lease.Value().Schema() : view.Schema();
+        const TypeSchema& owner = top ? type.Schema() : view.Schema();
         const FieldSchema& field = owner.fields[index];
         flags = PropagateFieldFlags(flags, field.flags);
         // 최상위 setter 필드는 되돌리기도 setter로 가므로 ReadOnly(전파 포함)를 막지
         // 않는다(CN-D14).
         if (top) {
-            const RuntimeFieldOps* ops = lease.Value().FieldOps(index);
+            const RuntimeFieldOps* ops = type.FieldOps(index);
             out.throughSetter = ops && ops->setter;
         }
 
-        if (out.throughSetter) {
+        if (out.throughSetter || inspect) {
             flags &= ~static_cast<uint32>(FieldFlags::ReadOnly);
         }
 
         position.field = &field;
         position.declaringType = owner.id;
-        position.enumeration = top ? lease.Value().FieldEnum(index) : view.FieldEnum(index);
-        position.structure = top ? lease.Value().FieldStruct(index) : view.FieldStruct(index);
-        position.keyEnumeration =
-            top ? lease.Value().FieldKeyEnum(index) : view.FieldKeyEnum(index);
+        position.enumeration = top ? type.FieldEnum(index) : view.FieldEnum(index);
+        position.structure = top ? type.FieldStruct(index) : view.FieldStruct(index);
+        position.keyEnumeration = top ? type.FieldKeyEnum(index) : view.FieldKeyEnum(index);
         position.flags = flags;
         view = position.structure;
         steps.steps[step] = PathStep{id};
     }
 
     steps.count = path.count;
-    RevertDecodeContext context(scratch, registry.Types(), registry.Names(), lease.Value().Id());
+    RevertDecodeContext context(scratch, types, names, type.Id());
     auto emitted = EmitRevertValue(scratch, context, out, steps, position, payload.Value().wire,
-                                   payload.Value().bytes);
+                                   payload.Value().bytes, inspect);
     if (!emitted) {
         out.operations.Clear();
     }
 
     return emitted;
 }
+
+} // namespace detail
 
 namespace {
 

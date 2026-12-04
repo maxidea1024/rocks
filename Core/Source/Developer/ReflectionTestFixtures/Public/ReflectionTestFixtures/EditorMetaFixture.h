@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
@@ -53,9 +54,20 @@ public:
         : note(allocator), entries(allocator), preset(allocator), allocator_(&allocator) {
     }
 
-    // preset의 후보 목록이다(Options — 비어 있다, 시험은 함수 ID만 본다).
+    // preset의 후보 목록이다(Options): Low·High, delay가 100보다 크면 Ultra도(CallEditOptions
+    // 교집합 시험).
     ROCKS_FUNCTION(Pure) Array<String> PresetOptions() const noexcept {
-        return Array<String>(*allocator_);
+        Array<String> options(*allocator_);
+        const char* names[] = {"Low", "High", "Ultra"};
+        const usize count = delay > 100 ? 3 : 2;
+        for (usize index = 0; index < count; ++index) {
+            String option(*allocator_);
+            if (!option.TryAssign(StringView(names[index])) || !options.TryPushBack(Move(option))) {
+                break;
+            }
+        }
+
+        return options;
     }
 
     // 편집 조건이 부르는 함수다(EnableIf·ShowIf — 멤버 Function()·static Type::Function()).
@@ -123,6 +135,36 @@ class EditorMetaChild : public EditorMetaHolder {
 public:
     explicit EditorMetaChild(Allocator& allocator) noexcept : EditorMetaHolder(allocator) {
     }
+};
+
+// CheckEditDefaults 시험용(EditorMetadata 4.4절 — CU1e1): 기본값이 일부러 강제 범위 밖이다. 범위 안
+// 필드(fine)·숫자 struct 바깥 범위(entry — weight 1 > Max 0)·ReadOnly 필드(locked)·끝 빼기(scale)를
+// 섞는다.
+ROCKS_CLASS()
+class EditorMetaOutOfRange : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorMetaOutOfRange(Allocator&) noexcept {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Tuning", Min = 0, Max = 10) int32 count = 50;
+    ROCKS_PROPERTY(Edit, Category = "Tuning", Min = 0, Max = 10) int32 fine = 5;
+    ROCKS_PROPERTY(Edit, Category = "Tuning", Min = 0, ExclusiveMin) float scale = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Tuning", Max = 5) int32 locked = 9;
+    ROCKS_PROPERTY(Edit, Category = "Tuning", Max = 0) EditorMetaEntry entry;
+    // 위반이 아닌 것: unset Optional(값 없음), Transient(기본값 레코드에 없음 — 검사 기준 없음).
+    ROCKS_PROPERTY(Edit, Category = "Tuning", Min = 1) Optional<float> maybe;
+    ROCKS_PROPERTY(Transient, Edit, Category = "Tuning", Max = 1) int32 cache = 7;
+};
+
+// struct 기본 생성 값이 자기 범위 밖이다(CheckEditDefaults struct 경로).
+ROCKS_STRUCT()
+struct EditorMetaOutOfRangeEntry {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit, Max = 1) int32 level = 3;
+    ROCKS_PROPERTY(Edit, Max = 1) int32 ok = 1;
 };
 
 } // namespace rocks::reflection_fixture
