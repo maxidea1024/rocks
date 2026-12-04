@@ -3,6 +3,7 @@
 #include "ScriptMath.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
@@ -18,6 +19,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogScriptHostStruct{"ScriptHost"};
 
 constexpr uint8 StructScalarBank = 0;
 constexpr uint8 StructRefBank = 1;
@@ -421,6 +424,191 @@ sparks::VmFaultKind ScriptHost::InitializeStruct(sparks::VmHostCall& call) noexc
     }
 
     return sparks::VmFaultKind::None;
+}
+
+bool ScriptHost::StructShapeMatches(const sparks::VmBuffer* value, usize layout) noexcept {
+    // VM은 FieldFits로 스스로를 지키지만 host의 구역 읽기에는 이 대조가 없다(12절 EI2f5).
+    if (value == nullptr || value->kind != sparks::VmBufferKind::Struct) {
+        return false;
+    }
+
+    const uint32 scalars = structLayouts_[layout].slots[0];
+    const uint32 refs = structLayouts_[layout].slots[1];
+    if (value->indexCapacity != scalars || value->capacity != structLayouts_[layout].slots[2] ||
+        uint64(value->count) != uint64(scalars) + refs + value->capacity) {
+        return false;
+    }
+
+    const uint32 memberCount = structLayouts_[layout].memberCount;
+    for (uint32 at = 0; at < memberCount; ++at) {
+        const StructMember member = structMembers_[structLayouts_[layout].firstMember + at];
+        if (member.bank != StructBufBank) {
+            continue;
+        }
+
+        const sparks::VmBuffer* child =
+            sparks::VmStructChildAt(value, member.offset - scalars - refs);
+        if (member.value.kind == ValueKind::Utf8String) {
+            // 문자열의 null은 빈 글자다.
+            if (child != nullptr && child->kind != sparks::VmBufferKind::String) {
+                return false;
+            }
+
+            continue;
+        }
+
+        auto nested = StructLayoutIndex(member.value.type);
+        if (!nested || !StructShapeMatches(child, nested.Value())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
+                                            usize layout, const sparks::VmBuffer& value) noexcept {
+    // 모양은 호출자가 대조했다(StructShapeMatches). VM이 만들 수 없는 값(없는 enum case·float 범위
+    // 밖 등)은 TypeMismatch로 돌려 계약 위반이 되게 한다(B33 값 거부의 InvalidArgument와 가른다).
+    if (depth + 1 + script_math::MaxLeafDepth > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const uint32 scalars = structLayouts_[layout].slots[0];
+    const uint32 refs = structLayouts_[layout].slots[1];
+    const uint32 memberCount = structLayouts_[layout].memberCount;
+    for (uint32 at = 0; at < memberCount; ++at) {
+        const StructMember member = structMembers_[structLayouts_[layout].firstMember + at];
+        steps[depth] = PathStep{member.field};
+        const PropertyPath memberPath{Span<const PathStep>(steps, depth + 1)};
+        if (member.bank == StructBufBank) {
+            const sparks::VmBuffer* child =
+                sparks::VmStructChildAt(&value, member.offset - scalars - refs);
+            if (member.value.kind == ValueKind::Utf8String) {
+                FieldValue text(*allocator_);
+                text.kind = ValueKind::Utf8String;
+                if (auto assigned = text.string.TryAssign(sparks::VmStringOf(child)); !assigned) {
+                    return assigned;
+                }
+
+                if (auto written = PathWrite(*registry_, access_, target, memberPath, text);
+                    !written) {
+                    return written;
+                }
+
+                continue;
+            }
+
+            auto nested = StructLayoutIndex(member.value.type);
+            if (!nested) {
+                return Result<void>::Failure(nested.Error());
+            }
+
+            if (auto written = WriteStructMembers(target, steps, depth + 1, nested.Value(), *child);
+                !written) {
+                return written;
+            }
+
+            continue;
+        }
+
+        if (member.bank == StructRefBank) {
+            const uint64 handle = sparks::VmStructRefs(&value)[member.offset - scalars];
+            FieldValue reference(*allocator_);
+            reference.kind = member.value.kind;
+            reference.reference = handle != 0 && IsAlive(handle) ? FromVm(handle) : ObjectHandle{};
+            if (auto written = PathWrite(*registry_, access_, target, memberPath, reference);
+                !written) {
+                return written;
+            }
+
+            continue;
+        }
+
+        const uint64* slots = sparks::VmStructScalars(&value).Data() + member.offset;
+        const script_math::MathMirror* mirror = member.value.kind == ValueKind::Struct
+                                                    ? script_math::FindMathMirror(member.value.type)
+                                                    : nullptr;
+        if (mirror != nullptr) {
+            double values[script_math::MaxMathSlots] = {};
+            auto ids = MathLeafIds(*mirror);
+            if (!ids) {
+                return Result<void>::Failure(ids.Error());
+            }
+
+            if (!script_math::ValuesFromSlots(*mirror, slots, values)) {
+                Log::Error(LogScriptHostStruct,
+                           "Script struct member {Field} holds a math value the engine member "
+                           "cannot take",
+                           member.field);
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            for (uint32 leaf = 0; leaf < mirror->slots; ++leaf) {
+                const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
+                usize count = depth + 1;
+                steps[count++] = PathStep{entry[0]};
+                if (!(entry[1] == Guid{})) {
+                    steps[count++] = PathStep{entry[1]};
+                }
+
+                FieldValue component(*allocator_);
+                if (mirror->narrow) {
+                    component.kind = ValueKind::Float32;
+                    component.float32 = static_cast<float>(values[leaf]);
+                } else {
+                    component.kind = ValueKind::Float64;
+                    component.float64 = values[leaf];
+                }
+
+                if (auto written =
+                        PathWrite(*registry_, access_, target,
+                                  PropertyPath{Span<const PathStep>(steps, count)}, component);
+                    !written) {
+                    return written;
+                }
+            }
+
+            continue;
+        }
+
+        FieldValue scalar(*allocator_);
+        if (!FromScalars(member.value, slots, scalar)) {
+            Log::Error(LogScriptHostStruct,
+                       "Script struct member {Field} holds a value the engine member cannot take",
+                       member.field);
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (auto written = PathWrite(*registry_, access_, target, memberPath, scalar); !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+sparks::VmFaultKind ScriptHost::WriteStructField(sparks::VmHostCall& call, const Binding& binding,
+                                                 ObjectHandle object) noexcept {
+    if (call.Buffers().Size() == 0) {
+        return Fault(call, binding, "read the script value window", ErrorCode::InvalidArgument);
+    }
+
+    const sparks::VmBuffer* value = call.Buffers()[0];
+    if (!StructShapeMatches(value, binding.structLayout)) {
+        return Fault(call, binding, "convert a script struct value", ErrorCode::TypeMismatch);
+    }
+
+    auto kind = FieldWriteKind(object, binding.member);
+    if (!kind) {
+        return Fault(call, binding, "write the field", kind.Error());
+    }
+
+    // aggregate는 같은 값 판정 없이 쓴다(경로 쓰기의 하위 경로·컨테이너 통지와 같다 — 비교 없이).
+    AggregateSource source;
+    source.structure = value;
+    source.layout = binding.structLayout;
+    return CommitAggregate(call, binding, object, (kind.Value() & SetterField) != 0, source);
 }
 
 } // namespace rocks
