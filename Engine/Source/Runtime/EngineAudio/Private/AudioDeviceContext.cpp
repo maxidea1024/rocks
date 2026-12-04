@@ -1612,6 +1612,8 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
 
         soundgraph::SoundGraphInstance* instance = &created.Value()->Instance();
         soundgraph::SoundGraphGenerator* generator = created.Value().Get();
+        // 프로그램 clip 표의 상주 압축 clip 디코더를 준비한다(3.57.34절).
+        PrepareGraphProgramClips(*instance);
         // 블록 예산(3.57.8절): 블록 기간(B / mix rate)의 audio.graph.budgetpercent %다.
         const double blockSeconds = static_cast<double>(soundgraph::SoundGraphBlockFrames) /
                                     static_cast<double>(environment.mixRate);

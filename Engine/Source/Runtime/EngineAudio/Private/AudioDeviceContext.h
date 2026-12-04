@@ -946,6 +946,12 @@ private:
     HoldGraphValue(Record& record,
                    const SharedPtr<const soundgraph::SoundGraphParameterValue>& holder) noexcept;
     void ReleaseGraphValueHolds(uint32 clip) noexcept;
+    // 상주 압축 clip의 디코더를 인스턴스에 준비한다(3.57.34절 — 실패는
+    // Warning·graphClipUnsupported). value는 Clip·Clip 배열 값이다(그 밖 타입은 아무것도 하지
+    // 않는다).
+    void PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
+                           const soundgraph::SoundValue& value) noexcept;
+    void PrepareGraphProgramClips(soundgraph::SoundGraphInstance& instance) noexcept;
     void ApplyReplaceGraph(const ControlCommand& command, uint64 now) noexcept;
     // 캐시의 입력 번호를 옛 프로그램 이름으로 새 프로그램에서 다시 찾는다(같은 이름·타입만 남기고
     // trigger는 버린다).

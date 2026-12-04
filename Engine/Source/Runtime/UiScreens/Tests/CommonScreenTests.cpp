@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/ScopeExit.h>
 #include <Core/Text/NamePool.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
@@ -178,6 +179,58 @@ TEST(UiScreens_SwitcherRestoresExistingScreensByIndex) {
     REQUIRE(pages->RemoveScreen(first.Value()));
     CHECK(pages->ActiveScreen() == second.Value() && pages->ScreenCount() == 1);
     REQUIRE(pages->ClearScreens());
+    app.SetRoot({});
+}
+
+// 장치 직접 지정(UE SetCurrentInputType — 39.7절): 다른 장치면 알리고, 같은 장치면 알리지 않는다.
+TEST(UiScreens_DeviceStateSetDeviceNotifiesOnlyChanges) {
+    SystemAllocator allocator;
+    ScreenDeviceState state(allocator, ScreenInputDevice::KeyboardMouse);
+    uint32 changes = 0;
+    ScreenInputDevice last = ScreenInputDevice::KeyboardMouse;
+    REQUIRE(state.OnChanged().TryAddLambda([&](ScreenInputDevice device) noexcept {
+        ++changes;
+        last = device;
+    }));
+    state.SetDevice(ScreenInputDevice::KeyboardMouse);
+    CHECK(changes == 0);
+    state.SetDevice(ScreenInputDevice::Gamepad);
+    CHECK(changes == 1 && last == ScreenInputDevice::Gamepad &&
+          state.Device() == ScreenInputDevice::Gamepad);
+    state.SetDevice(ScreenInputDevice::Gamepad);
+    CHECK(changes == 1);
+}
+
+// 바깥에서 정한 장치를 라우터가 따른다(39.7절): 상태를 Gamepad로 정하면 라우터 장치·알림도
+// Gamepad이고, 그 뒤 키보드 입력은 상태를 KeyboardMouse로 되돌린다.
+TEST(UiScreens_RouterFollowsExternalDeviceState) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 31});
+    ObjectAccessScope scope(objects.OwnerAccess());
+    Application app(allocator);
+    ROCKS_ON_SCOPE_EXIT {
+        app.Shutdown();
+    };
+    auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, 0u);
+    REQUIRE(stack);
+    app.SetRoot(stack.Value());
+    {
+        ScreenInputRouter router(allocator, app, *stack.Value());
+        uint32 changes = 0;
+        router.SetOnDeviceChanged(Delegate<void(ScreenInputDevice)>::CreateLambda(
+            [&changes](ScreenInputDevice) noexcept { ++changes; }));
+        auto state = router.ObserveDevice();
+        REQUIRE(state);
+        state.Value()->SetDevice(ScreenInputDevice::Gamepad);
+        CHECK(router.Device() == ScreenInputDevice::Gamepad && changes == 1);
+        REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::A)));
+        CHECK(state.Value()->Device() == ScreenInputDevice::KeyboardMouse &&
+              router.Device() == ScreenInputDevice::KeyboardMouse && changes == 2);
+    }
+
     app.SetRoot({});
 }
 

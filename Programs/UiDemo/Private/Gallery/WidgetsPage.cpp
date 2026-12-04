@@ -1,9 +1,12 @@
 #include "WidgetsPage.h"
 
+#include "../DemoLog.h"
+
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include "ColorRows.h"
 #include "NumericInputRows.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/KeyChord.h>
@@ -26,10 +29,15 @@
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Window/WindowAttention.h>
 
 namespace rocks::ui::gallery {
 
 namespace {
+
+// "Request Attention"을 누른 뒤 작업 표시줄 주의까지 기다리는 초다(그 사이 다른 창을 앞으로 둔다).
+constexpr double WindowAttentionDelaySeconds = 3.0;
 
 // UE 갤러리 콤보 항목이다(ConstructWidgetGallery 724–737행).
 constexpr const char* ComboItems[] = {
@@ -769,6 +777,71 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
         }
     }
 
+    // 창 주의(39.1절 — UE 갤러리 1438–1444행 "Window Flash Button"): 제목 막대 반짝임과, 3초 뒤
+    // 작업 표시줄 주의(다른 창을 앞에 둔 사이 깜박이는지 사람이 본다).
+    WindowFlashSamples windowFlash;
+    {
+        auto flash = MakeTextButton(context, "Window Flash", DefaultButtonStyle());
+        auto attention = MakeTextButton(context, "Request Attention", DefaultButtonStyle());
+        if (status.Take(flash) && status.Take(attention)) {
+            Button* flashButton = flash.Value().Get();
+            flashButton->SetOnClicked(Delegate<void()>::CreateLambda([flashButton]() noexcept {
+                if (auto flashed = FlashWindow(*flashButton); !flashed) {
+                    Log::Warning(LogUiDemo, "The window title bar could not flash: {Error}",
+                                 ErrorCodeName(flashed.Error()));
+                }
+            }));
+            Button* attentionButton = attention.Value().Get();
+            auto pending = SharedPtr<SharedPtr<UiTimer>>::TryMake(context.allocator);
+            if (status.Take(pending, "attention timer")) {
+                attentionButton->SetOnClicked(Delegate<void()>::CreateLambda(
+                    [attentionButton, pending = pending.Value()]() noexcept {
+                        Application* app = Application::Find(*attentionButton);
+                        const SharedPtr<Element> self =
+                            attentionButton->Parent()
+                                ? attentionButton->Parent()->FindChild(attentionButton)
+                                : SharedPtr<Element>{};
+                        if (!app || !self) {
+                            Log::Warning(LogUiDemo, "The attention request has no window");
+                            return;
+                        }
+
+                        auto timer = app->StartTimer(
+                            self, WindowAttentionDelaySeconds,
+                            // 타이머 토큰 칸은 약하게 잡는다(강하게 잡으면 토큰 ↔ 콜백 순환이라
+                            // 콜백이 돌지 않고 단추가 사라지면 새어 나간다 — 칸은 단추 콜백이
+                            // 쥔다).
+                            Delegate<void()>::CreateLambda([attentionButton,
+                                                            slot = WeakPtr<SharedPtr<UiTimer>>(
+                                                                pending)]() noexcept {
+                                if (auto drawn = DrawWindowAttention(
+                                        *attentionButton, WindowAttentionRequest::UntilActivated);
+                                    !drawn) {
+                                    Log::Warning(LogUiDemo,
+                                                 "The window could not draw attention: {Error}",
+                                                 ErrorCodeName(drawn.Error()));
+                                }
+
+                                // 한 번만 — 콜백 안에서 자기 타이머를 놓는다.
+                                if (auto held = slot.Lock()) {
+                                    held->Reset();
+                                }
+                            }));
+                        if (!timer) {
+                            Log::Warning(LogUiDemo, "The attention timer could not start: {Error}",
+                                         ErrorCodeName(timer.Error()));
+                            return;
+                        }
+
+                        *pending = timer.Value();
+                    }));
+                const SharedPtr<Element> parts[] = {flash.Value(), attention.Value()};
+                rows.AddRow("Window Flash", "FlashWindow / DrawWindowAttention", parts);
+                windowFlash = {flash.Value(), attention.Value()};
+            }
+        }
+    }
+
     if (!status.Ok()) {
         return Result<WidgetsPage>::Failure(status.Error());
     }
@@ -780,7 +853,7 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
 
     return Result<WidgetsPage>::Success({root.Value(), Move(grid.Value()), Move(textInput),
                                          Move(checks), Move(numeric), Move(comboSample),
-                                         Move(editorBasics), Move(webImage)});
+                                         Move(editorBasics), Move(webImage), Move(windowFlash)});
 }
 
 } // namespace rocks::ui::gallery

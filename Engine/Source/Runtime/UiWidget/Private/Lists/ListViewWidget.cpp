@@ -84,6 +84,21 @@ Result<void> ListViewWidget::SetSelectedItem(ObjectHandle item) noexcept {
     return i ? SelectIndex(*i) : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+ObjectHandle ListViewWidget::SelectedItem() const noexcept {
+    const Optional<uint64> key = SelectedKey();
+    if (!key) {
+        return {};
+    }
+
+    for (const ObjectHandle item : Items()) {
+        if (ObjectListRowKey(item) == *key) {
+            return item;
+        }
+    }
+
+    return {};
+}
+
 Result<void> ListViewWidget::ScrollObjectIntoView(ObjectHandle item) noexcept {
     auto i = FindItem(item);
     return i ? ScrollIndexIntoView(*i) : Result<void>::Failure(ErrorCode::NotFound);

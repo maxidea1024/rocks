@@ -1,5 +1,6 @@
 #include "RegionMapCheck.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -7,6 +8,7 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Window/WindowAttention.h>
 #include <UiFramework/Window/WindowChrome.h>
 
 namespace rocks::ui {
@@ -308,6 +310,94 @@ TEST(UiFramework_WindowChromeScalesToPhysicalPixels) {
     // 영역 지도는 물리 픽셀 사각형이고 점마다 같은 답이다.
     IntVec2 mismatch;
     CHECK(test::RegionMapMatchesQuery(bench.app, {400, 300}, mismatch));
+}
+
+// 제목 막대 반짝임(UE SWindowTitleBar::Flash — 39.1절): 곡선 값, 트리 밖 NotReady, 1초 뒤 끝.
+TEST(UiFramework_WindowTitleBarFlashCurve) {
+    constexpr float Tolerance = 1e-4f;
+    CHECK(math::Abs(WindowTitleBar::FlashCurve(0.0f) - 0.5f) < Tolerance);
+    // 5.5 Hz에서 t = 0.5면 sin(5.5π) = −1이라 0이다.
+    CHECK(math::Abs(WindowTitleBar::FlashCurve(0.5f)) < Tolerance);
+    CHECK(WindowTitleBar::FlashCurve(1.0f) == 0.0f && WindowTitleBar::FlashCurve(-0.1f) == 0.0f);
+
+    SystemAllocator allocator;
+    auto loose = SharedPtr<WindowTitleBar>::TryMake(allocator, allocator);
+    REQUIRE(loose);
+    CHECK(loose.Value()->Flash().Error() == ErrorCode::NotReady);
+
+    ChromeBench bench;
+    REQUIRE(bench.Build());
+    const ColorRef titleColor = bench.title->GetColor();
+    REQUIRE(bench.bar->Flash());
+    CHECK(bench.bar->IsFlashing() && math::Abs(bench.bar->FlashValue() - 0.5f) < Tolerance);
+    // 창 버튼·앱 아이콘 그림이 값만큼 어두워지고(UE GetWindowTitleContentColor) 제목 글자는
+    // 그대로다.
+    const auto& close = bench.bar->ControlButton(WindowButtonRole::Close);
+    REQUIRE(close);
+    CHECK(math::Abs(close->IconTint().r - 0.5f) < Tolerance && close->IconTint().a == 1.0f);
+    CHECK(bench.title->GetColor() == titleColor);
+    constexpr double FrameStep = 0.1;
+    constexpr uint32 MaxFlashFrames = 12;
+    double now = 0;
+    for (uint32 frame = 0; frame < MaxFlashFrames && bench.bar->IsFlashing(); ++frame) {
+        now += FrameStep;
+        bench.app.BeginFrame(FrameTime{now, FrameStep});
+        REQUIRE(bench.Step());
+    }
+
+    CHECK(!bench.bar->IsFlashing() && bench.bar->FlashValue() == 0.0f);
+    constexpr LinearColor White{1, 1, 1, 1};
+    CHECK(close->IconTint() == White);
+    // 반짝이는 도중 트리에서 떨어지면 그 자리에 머물다가, 다시 붙으면 이어서 끝나고 색을 되돌린다.
+    REQUIRE(bench.bar->Flash());
+    bench.app.SetRoot({});
+    now += FrameStep;
+    bench.app.BeginFrame(FrameTime{now, FrameStep});
+    CHECK(bench.bar->IsFlashing());
+    bench.app.SetRoot(bench.chrome);
+    for (uint32 frame = 0; frame < MaxFlashFrames && bench.bar->IsFlashing(); ++frame) {
+        now += FrameStep;
+        bench.app.BeginFrame(FrameTime{now, FrameStep});
+        REQUIRE(bench.Step());
+    }
+
+    CHECK(!bench.bar->IsFlashing() && close->IconTint() == White);
+    bench.app.SetRoot({});
+}
+
+// 창 주의 서비스 경로(39.1절): 서비스가 없으면 NotReady, 있으면 요청이 그대로 간다.
+TEST(UiFramework_WindowAttentionServiceRoutes) {
+    class FakeAttention final : public WindowAttentionService {
+    public:
+        Result<void> FlashTitleBar() noexcept override {
+            ++flashes;
+            return Result<void>::Success();
+        }
+
+        Result<void> DrawAttention(WindowAttentionRequest request) noexcept override {
+            last = request;
+            ++requests;
+            return Result<void>::Success();
+        }
+
+        uint32 flashes = 0;
+        uint32 requests = 0;
+        WindowAttentionRequest last = WindowAttentionRequest::Stop;
+    };
+
+    ChromeBench bench;
+    REQUIRE(bench.Build());
+    CHECK(FlashWindow(*bench.content).Error() == ErrorCode::NotReady);
+    CHECK(DrawWindowAttention(*bench.content, WindowAttentionRequest::UntilActivated).Error() ==
+          ErrorCode::NotReady);
+    auto fake = SharedPtr<FakeAttention>::TryMake(bench.allocator);
+    REQUIRE(fake);
+    REQUIRE(bench.app.SetWindowAttentionService(fake.Value()));
+    REQUIRE(FlashWindow(*bench.content));
+    REQUIRE(DrawWindowAttention(*bench.content, WindowAttentionRequest::UntilActivated));
+    CHECK(fake.Value()->flashes == 1 && fake.Value()->requests == 1 &&
+          fake.Value()->last == WindowAttentionRequest::UntilActivated);
+    bench.app.SetRoot({});
 }
 
 } // namespace rocks::ui

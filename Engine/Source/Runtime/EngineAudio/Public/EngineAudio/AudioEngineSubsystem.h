@@ -202,8 +202,9 @@ public:
     // Set*ArrayParameter). 값은 여기서 복사해 소유자(SoundGraphParameterValue)로 보내고, 제어 쪽이
     // 재생이 끝날 때까지 쥔다(같은 내용은 다시 쓴다 — 재생마다 MaxGraphValueHolds를 넘으면 버리고
     // Warning·graphParameterDropped). 이름·타입 규칙은 값 파라미터와 같다. clip은 null이면 clip
-    // 없음이고 상주 PCM이 있어야 한다(준비는 호출자 책임). 오류: 잘못된 handle·원소가
-    // MaxSoundGraphArray 초과·비유한 수 InvalidArgument, PCM이 없는 clip NotReady, 할당 실패.
+    // 없음이고 상주 PCM이나 상주 압축 데이터가 있어야 한다(준비는 호출자 책임 — 3.57.34절). 오류:
+    // 잘못된 handle·원소가 MaxSoundGraphArray 초과·비유한 수 InvalidArgument, 데이터가 없는 clip
+    // NotReady, sidecar 스트리밍 clip Unsupported(Warning), 할당 실패.
     Result<void> SetClipParameter(PlaybackHandle handle, StringView name,
                                   const SoundClip* clip) noexcept;
     Result<void> SetStringParameter(PlaybackHandle handle, StringView name,
@@ -762,6 +763,8 @@ private:
     SendGraphParameter(PlaybackHandle handle, StringView name, soundgraph::SoundPinType type,
                        const soundgraph::SoundValue& value,
                        SharedPtr<const soundgraph::SoundGraphParameterValue> holder = {}) noexcept;
+    // clip 에셋의 그래프 clip 값(PCM·cue 정보 — null은 clip 없음)이다. PCM이 없으면 NotReady.
+    Result<soundgraph::SoundGraphClip> GraphClipOf(const SoundClip* clip) noexcept;
     // 소유자 값 파라미터다(만들기 실패는 그 오류).
     Result<void>
     SendGraphHolder(PlaybackHandle handle, StringView name,

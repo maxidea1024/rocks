@@ -140,6 +140,9 @@ struct alignas(16) ForwardLightResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> lightData;
     // light grid(셀 머리 2·셀 수 + local index 목록 — 24.4절)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightGrid;
+    // 장면 그림자 atlas(보통 Z 선형 깊이 — Gather로 읽는다, 26.7절)다. 그림자가 없으면 1×1 clear-1
+    // atlas다. 그림자 view 데이터는 lightData 뒤에 붙는다(광원 그림자 칸이 그 위치를 가리킨다).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> shadowAtlas;
 };
 
 // 그림자 depth 상수 slot `ShadowDepth`다(Renderer 26.6절 RS3b — 그림자 view마다 블록 하나, 수명

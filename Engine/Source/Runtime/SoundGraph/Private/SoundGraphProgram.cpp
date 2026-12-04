@@ -256,7 +256,8 @@ Result<uint32> SoundGraphBuilder::AddClip(SharedPtr<const SoundPcm> pcm) noexcep
     }
 
     const uint32 index = static_cast<uint32>(clips_.Size());
-    if (!clips_.TryPushBack(SoundGraphClip{Move(pcm)})) {
+    if (!clips_.TryPushBack(SoundGraphClip{Move(pcm), SharedPtr<const SoundGraphClipInfo>(),
+                                           SharedPtr<const SoundStreamData>()})) {
         return Result<uint32>::Failure(ErrorCode::OutOfMemory);
     }
 

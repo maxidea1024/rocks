@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Audio/AudioFormat.h>
+#include <AudioAssets/SoundClipData.h>
 #include <AudioAssets/SoundPcm.h>
+#include <AudioAssets/SoundStreamData.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Assert.h>
@@ -18,6 +20,11 @@
 // - 노드 종류는 함수 표(설명·상태 크기·초기화·실행)다. 상태는 인스턴스 arena 안의 byte이고
 //   초기화(=재시작)·실행은 AudioRT에서 무할당·무잠금이다.
 namespace rocks::soundgraph {
+
+class SoundGraphClipStreams;
+
+// Clip Player 런타임 노드 id다(3.57.9절).
+inline constexpr StringView SoundClipPlayerNodeId = "Sound.ClipPlayer";
 
 // 그래프 블록 frame 수다(3.57.5절 — 믹서 블록과 독립, 프로그램 상수).
 inline constexpr uint32 SoundGraphBlockFrames = 256;
@@ -165,11 +172,6 @@ struct TriggerBuffer {
     }
 };
 
-// 그래프가 읽는 clip이다(제어 쪽이 쥐는 스냅숏 — AudioRT는 원시 포인터만 본다, 3.57.5절).
-struct SoundGraphClip {
-    SharedPtr<const SoundPcm> pcm;
-};
-
 // 그래프 String 값이다(불변 — 프로그램 상수 표나 제어 쪽 파라미터 저장소가 쥐고 AudioRT는 주소만
 // 본다, 3.57.29절). String 칸은 이 주소다(null은 빈 String).
 struct SoundGraphString {
@@ -178,6 +180,63 @@ struct SoundGraphString {
 
     String text;
 };
+
+// clip cue 하나다(원본 frame·id·label — 3.57.33절).
+struct SoundGraphClipCue {
+    uint32 frame = 0;
+    int32 id = 0;
+    const SoundGraphString* label = nullptr;
+};
+
+// clip의 불변 정보다(cue — frame 순 안정 정렬, 같은 frame은 id 순). 게임·제어 쪽이 만든다.
+struct SoundGraphClipInfo {
+    explicit SoundGraphClipInfo(Allocator& allocator) noexcept
+        : cues(allocator), labels(allocator) {
+    }
+
+    Array<SoundGraphClipCue> cues;
+    Array<SoundGraphString> labels;
+};
+
+// 그래프가 읽는 clip이다(제어 쪽이 쥐는 스냅숏 — AudioRT는 원시 포인터만 본다, 3.57.5절). 원본은
+// 상주 PCM(pcm) 또는 상주 압축(stream — 3.57.34절) 하나다. info는 cue 등 정보다(null이면 없음).
+struct SoundGraphClip {
+    SharedPtr<const SoundPcm> pcm;
+    SharedPtr<const SoundGraphClipInfo> info;
+    SharedPtr<const SoundStreamData> stream;
+
+    // 원본이 있는가.
+    bool HasSource() const noexcept {
+        return static_cast<bool>(pcm) || static_cast<bool>(stream);
+    }
+};
+
+// clip 원본의 모양이다(PCM이면 SoundPcm, stream이면 플랫폼 데이터 머리 — 원본 없음은 0).
+struct SoundGraphClipShape {
+    uint32 channels = 0;
+    uint32 sampleRate = 0;
+    uint32 frames = 0;
+};
+
+inline SoundGraphClipShape SoundGraphClipShapeOf(const SoundGraphClip* clip) noexcept {
+    SoundGraphClipShape shape;
+    if (clip == nullptr) {
+        return shape;
+    }
+
+    if (clip->pcm) {
+        shape.channels = clip->pcm->ChannelCount();
+        shape.sampleRate = clip->pcm->SampleRate();
+        shape.frames = clip->pcm->FrameCount();
+    } else if (clip->stream) {
+        const audio::AudioPlatformDataHeader& header = clip->stream->View().Header();
+        shape.channels = header.channels;
+        shape.sampleRate = header.sampleRate;
+        shape.frames = static_cast<uint32>(header.frames);
+    }
+
+    return shape;
+}
 
 // 배열 칸이다(원소 view — 3.57.29절). 상수·파라미터는 SoundGraphArray를, 배열을 만드는 노드는 자기
 // 상태 버퍼를 가리킨다. 원소 표현은 SoundArrayElementBytes와 같다(Float float, Int int32, Time
@@ -330,6 +389,8 @@ struct SoundNodeEnvironment {
     // 노드 init에서만 의미가 있다: 그 노드의 공유 칸(SoundGraphSharedStates — 없으면 null,
     // 3.57.32절). 노드가 상태에 주소를 두고 AudioRT에서 쓴다.
     void* shared = nullptr;
+    // 인스턴스의 상주 압축 clip 디코더 표다(3.57.34절 — Clip Player가 init 때 쥔다, 없으면 null).
+    const SoundGraphClipStreams* clipStreams = nullptr;
 };
 
 // 노드 실행 문맥이다(AudioRT). 입력·출력은 칸 포인터 배열이고 타입은 노드 설명과 같다.
@@ -439,6 +500,11 @@ ROCKS_SOUNDGRAPH_API Span<const SoundNodeType* const> SoundNodeTypes() noexcept;
 
 // id로 찾는다(없으면 null).
 ROCKS_SOUNDGRAPH_API const SoundNodeType* FindSoundNodeType(StringView id) noexcept;
+
+// clip 에셋 cue(SoundClip::cues)로 clip 정보를 만든다(cue가 없으면 null — 3.57.33절). 오류: 할당
+// 실패.
+ROCKS_SOUNDGRAPH_API Result<SharedPtr<const SoundGraphClipInfo>>
+MakeSoundGraphClipInfo(Allocator& allocator, Span<const SoundCuePoint> cues) noexcept;
 
 // 원소 값(Clip·String은 주소 — clipValue·stringValue)으로 배열 값을 채운다(out.type은 미리
 // 정한다, 원소는 앞에서부터 덮는다). 오류: 배열 타입이 아니거나 원소 타입이 다르면 InvalidArgument,

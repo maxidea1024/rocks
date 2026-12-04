@@ -90,6 +90,7 @@ void AudioDeviceContext::ApplySetGraphParameter(const ControlCommand& command) n
             value->holder = Move(held);
         }
 
+        PrepareGraphClips(*instance, value->value);
         (void)instance->SetValue(command.graphInput, value->value);
     }
 }
@@ -125,6 +126,7 @@ void AudioDeviceContext::ApplyGraphStart(Record& record) noexcept {
             }
 
             if (value.hasValue) {
+                PrepareGraphClips(*instance, value.value);
                 (void)instance->SetValue(value.input, value.value);
             }
 
@@ -165,6 +167,44 @@ SharedPtr<const soundgraph::SoundGraphParameterValue> AudioDeviceContext::HoldGr
     }
 
     return holder;
+}
+
+void AudioDeviceContext::PrepareGraphClips(soundgraph::SoundGraphInstance& instance,
+                                           const soundgraph::SoundValue& value) noexcept {
+    const auto prepare = [&](const soundgraph::SoundGraphClip* clip) noexcept {
+        if (clip == nullptr || !clip->stream || decoders_ == nullptr) {
+            return;
+        }
+
+        if (auto prepared = instance.PrepareClipStream(*clip, *decoders_); !prepared) {
+            ++stats_.graphClipUnsupported;
+            Log::Warning(LogAudioSoundGraph,
+                         "Sound graph clip decoder could not be prepared ({Error}); the clip "
+                         "plays as silence",
+                         ErrorCodeName(prepared.Error()));
+        }
+    };
+
+    if (value.type == soundgraph::SoundPinType::Clip) {
+        prepare(value.clipValue);
+        return;
+    }
+
+    if (value.type == soundgraph::SoundPinType::ClipArray && value.arrayValue != nullptr) {
+        for (uint32 index = 0; index < value.arrayValue->count; ++index) {
+            prepare(soundgraph::SoundArrayElement(value.type, value.arrayValue->View(), index)
+                        .clipValue);
+        }
+    }
+}
+
+void AudioDeviceContext::PrepareGraphProgramClips(
+    soundgraph::SoundGraphInstance& instance) noexcept {
+    for (const soundgraph::SoundGraphClip& clip : instance.Program().Clips()) {
+        soundgraph::SoundValue value = soundgraph::SoundValue::Of(soundgraph::SoundPinType::Clip);
+        value.clipValue = &clip;
+        PrepareGraphClips(instance, value);
+    }
 }
 
 void AudioDeviceContext::ReleaseGraphValueHolds(uint32 clip) noexcept {
@@ -261,6 +301,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
 
         RemapGraphCache(*record, from, to);
         soundgraph::SoundGraphInstance* fresh = made.Value().Get();
+        PrepareGraphProgramClips(*fresh);
         const PlaybackHandle handle = command.handle;
         for (const GraphParameterCache& cache : graphCaches_) {
             if (!(cache.handle == handle)) {
@@ -268,6 +309,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             }
 
             for (const GraphCachedValue& value : cache.values) {
+                PrepareGraphClips(*fresh, value.value);
                 (void)fresh->SetValue(value.input, value.value);
             }
         }

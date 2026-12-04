@@ -380,6 +380,23 @@ Result<SharedPtr<const SoundGraphProgram>>
 ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SharedPtr<const SoundPcm>> clips,
                       Allocator& allocator) noexcept {
     using Read = Result<SharedPtr<const SoundGraphProgram>>;
+    Array<SoundGraphClip> table(allocator);
+    if (!table.TryReserve(clips.Size())) {
+        return Read::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const SharedPtr<const SoundPcm>& pcm : clips) {
+        (void)table.TryPushBack(SoundGraphClip{pcm, SharedPtr<const SoundGraphClipInfo>(),
+                                               SharedPtr<const SoundStreamData>()});
+    }
+
+    return ReadSoundGraphProgram(bytes, Span<const SoundGraphClip>(table.View()), allocator);
+}
+
+Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint8> bytes,
+                                                                 Span<const SoundGraphClip> clips,
+                                                                 Allocator& allocator) noexcept {
+    using Read = Result<SharedPtr<const SoundGraphProgram>>;
     ByteReader reader(bytes);
     const Span<const uint8> magic = reader.Take(sizeof(ProgramMagic));
     if (reader.Failed() ||
@@ -449,11 +466,11 @@ ReadSoundGraphProgram(Span<const uint8> bytes, Span<const SharedPtr<const SoundP
     }
 
     for (uint32 index = 0; index < clipCount; ++index) {
-        if (!clips[index]) {
+        if (!clips[index].HasSource()) {
             return Read::Failure(ErrorCode::InvalidArgument);
         }
 
-        programClips[index] = SoundGraphClip{clips[index]};
+        programClips[index] = clips[index];
     }
 
     // String·배열 상수 표(칸 값이 원소 주소라 크기를 먼저 정한다).

@@ -888,10 +888,12 @@ Result<void> StaticMeshComponent::CreateSystemState(SystemStateKind kind) noexce
         return MeshComponent::CreateSystemState(kind);
     }
 
-    // 숨은 컴포넌트는 장면에 넣지 않는다(UE ShouldComponentAddToScene). 가시성이 바뀌면 Render
-    // 상태를 다시 만든다.
+    // 숨은 컴포넌트는 장면에 넣지 않는다 — 숨은 그림자 caster(castHiddenShadow)는 그림자만 그리게
+    // 넣는다(UE ShouldComponentAddToScene, Renderer 26.7절). 가시성이 바뀌면 Render 상태를 다시
+    // 만든다.
     auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>();
-    if (scene == nullptr || !IsVisible() || staticMesh_.IsNull()) {
+    const bool hiddenCaster = CastsHiddenShadow() && CastsShadow() && CastsDynamicShadow();
+    if (scene == nullptr || !(IsVisible() || hiddenCaster) || staticMesh_.IsNull()) {
         return Result<void>::Success();
     }
 

@@ -275,8 +275,10 @@ void CharacterMovementComponent::FindFloor(const Vec3d& capsuleLocation, FindFlo
         mutableThis->forceNextFloorCheck_ = false;
         ComputeFloorDist(capsuleLocation, lineTraceDist, sweepTraceDist, outFloor, pawnRadius,
                          downwardSweep);
-    } else if (!movementBase_.IsNull() && CachedBaseStillBlocks()) {
-        // base가 그대로 질의에 막는 바닥이면 지난 결과를 쓴다(UE — 동적 base 판정은 CM13b).
+    } else if (!movementBase_.IsNull() && CachedBaseStillBlocks() &&
+               !IsDynamicBase(movementBase_)) {
+        // base가 그대로 질의에 막고 움직이지 않는 바닥이면 지난 결과를 쓴다(UE — Movable base는
+        // 다시 잰다).
         outFloor = currentFloor_;
         needToValidateFloor = false;
     } else {
@@ -427,8 +429,8 @@ void CharacterMovementComponent::AdjustFloorHeight() noexcept {
 }
 
 void CharacterMovementComponent::SetBaseFromFloor(const FindFloorResult& floor) noexcept {
-    // UE SetBaseFromFloor: 걸을 수 있는 바닥의 컴포넌트를 base로(따라 움직이기는 CM13b).
-    movementBase_ = floor.IsWalkableFloor() ? floor.hitResult.component : ObjectHandle{};
+    // UE SetBaseFromFloor: 걸을 수 있는 바닥의 컴포넌트를 base로 삼는다.
+    SetBase(floor.IsWalkableFloor() ? floor.hitResult.component : ObjectHandle{});
 }
 
 bool CharacterMovementComponent::IsValidLandingSpot(const Vec3d& capsuleLocation,

@@ -328,10 +328,11 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                        facts) == supported);
                             CHECK(gbufferPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                       facts) == supported);
-                            // 그림자 depth는 WPO·마스크(PDO 아님)와 엔진 기본 머티리얼이다(26.5절).
+                            // 그림자 depth는 WPO·PDO·마스크(UE MaterialModifiesMeshPosition·
+                            // WritesEveryPixel)와 엔진 기본 머티리얼이다(26.5절).
                             const bool expectShadow =
-                                supported &&
-                                (defaultMaterial || traits.usesWpo || traits.usesOpacityMask);
+                                supported && (defaultMaterial || traits.usesWpo || traits.usesPdo ||
+                                              traits.usesOpacityMask);
                             CHECK(shadowVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                       facts) == expectShadow);
                             CHECK(shadowPixel->materialShouldCompile(bytes.View(), staticMesh, 0,

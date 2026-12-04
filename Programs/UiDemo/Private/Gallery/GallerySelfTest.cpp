@@ -5,11 +5,23 @@
 #include "ContentBrowser/BrowserFolderRow.h"
 #include "ContentBrowser/BrowserView.h"
 #include "DragDrop/GalleryDragOperation.h"
+#include "GameUi/GameUiMoreRows.h"
 #include "Outliner/OutlinerRow.h"
 #include "Outliner/OutlinerView.h"
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "RichText/GalleryRichTextSamples.h"
+
+#include <UiScreens/ScreenTabListWidget.generated.h>
+#include <UiWidget/Controls/ProgressBarWidget.generated.h>
+#include <UiWidget/Controls/SliderWidget.generated.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Layout/SafeZoneWidget.generated.h>
+#include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
+#include <UiWidget/Lists/CarouselWidget.generated.h>
+#include <UiWidget/Lists/DynamicEntryBoxWidget.generated.h>
+#include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -192,7 +204,11 @@ enum Failure : int {
     TabCloseFailed = 282,
     OutlinerHoverFailed = 283,
     BrowserOsDropFailed = 284,
-    DropCandidateFailed = 285
+    DropCandidateFailed = 285,
+    WindowFlashFailed = 286,
+    ListsFailed = 287,
+    GameUiFailed = 288,
+    GameUiMoreFailed = 289
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -2771,6 +2787,364 @@ int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& pag
     return 0;
 }
 
+// 창 주의 행(39.1절)을 거친다: Window Flash는 창 주의 서비스의 제목 막대 반짝임을, Request
+// Attention은 지연 뒤 작업 표시줄 주의(UntilActivated)를 부른다. 실제 창 대신 기록 서비스를 단다.
+bool VerifyWindowFlash(Allocator& allocator, Application& app, const WidgetsPage& page,
+                       ManualClock& clock, const Geometry& viewport) noexcept {
+    class RecordingAttention final : public WindowAttentionService {
+    public:
+        Result<void> FlashTitleBar() noexcept override {
+            ++flashes;
+            return Result<void>::Success();
+        }
+
+        Result<void> DrawAttention(WindowAttentionRequest request) noexcept override {
+            last = request;
+            ++requests;
+            return Result<void>::Success();
+        }
+
+        uint32 flashes = 0;
+        uint32 requests = 0;
+        WindowAttentionRequest last = WindowAttentionRequest::Stop;
+    };
+
+    const WindowFlashSamples& samples = page.windowFlash;
+    auto probe = SharedPtr<RecordingAttention>::TryMake(allocator);
+    if (!probe || !samples.flash || !samples.attention ||
+        !app.SetWindowAttentionService(probe.Value())) {
+        return false;
+    }
+
+    RecordingAttention& record = *probe.Value();
+    bool ok = Reveal(app, *samples.flash, viewport);
+    const auto flashAt = ok ? Center(samples.flash.Get()) : Optional<Vec2>{};
+    ok = flashAt && Click(app, *flashAt) && record.flashes == 1;
+    const auto attentionAt = ok ? Center(samples.attention.Get()) : Optional<Vec2>{};
+    ok = ok && attentionAt && Click(app, *attentionAt) && record.requests == 0;
+    // 지연(3초)이 지나면 한 번 부른다.
+    constexpr double AttentionWaitSeconds = 3.2;
+    constexpr double AttentionStepSeconds = 0.1;
+    for (double done = 0; ok && done < AttentionWaitSeconds; done += AttentionStepSeconds) {
+        clock.Advance(AttentionStepSeconds);
+        app.BeginFrame();
+        ok = static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    }
+
+    ok = ok && record.requests == 1 && record.last == WindowAttentionRequest::UntilActivated;
+    // 실제 창 서비스가 없는 시험 앱이라 떼어 둔다.
+    if (!app.SetWindowAttentionService({})) {
+        return false;
+    }
+
+    return ok;
+}
+
+// Lists 탭(39.2절)을 거친다: Add·Remove 뒤 세 보기 항목, Multi에서 SelectAll, 열 머리 정렬(내림차순
+// 첫 행), Always 막대 보임. 끝나면 Widgets 탭으로 돌아간다.
+bool VerifyLists(Application& app, DockManager& area, const ListsPage& page,
+                 const Geometry& viewport) noexcept {
+    ListsSample* sample = page.sample.Get();
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto press = [&app](const Element* element) noexcept {
+        const auto at = Center(element);
+        return at && Click(app, *at);
+    };
+    if (!sample || !area.ActivateTab(GalleryWindow::ListsTab) || !paint()) {
+        return false;
+    }
+
+    // Add는 끝에 하나 더하고 세 보기가 그 항목을 찾는다. Remove는 하나 뺀다.
+    const usize before = sample->numbers.Size();
+    if (!press(sample->add.Get()) || !paint() || sample->numbers.Size() != before + 1) {
+        return false;
+    }
+
+    const uint64 added = sample->numbers.At(before).key;
+    for (usize i = 0; i < sample->ViewCount(); ++i) {
+        if (!sample->ViewAt(i)->FindIndex(added)) {
+            return false;
+        }
+    }
+
+    // Remove는 가운데 항목을 빼고 세 보기 어디에도 그 항목이 남지 않는다.
+    const uint64 removed = sample->numbers.At(sample->numbers.Size() / 2).key;
+    if (!press(sample->remove.Get()) || !paint() || sample->numbers.Size() != before) {
+        return false;
+    }
+
+    for (usize i = 0; i < sample->ViewCount(); ++i) {
+        if (sample->ViewAt(i)->FindIndex(removed)) {
+            return false;
+        }
+    }
+
+    // Multi(콤보 3번)면 SelectAll이 모두 고른다.
+    constexpr int32 MultiIndex = 3;
+    if (!sample->selection->Select(MultiIndex) || !sample->list->SelectAll() || !paint() ||
+        sample->list->SelectedKeys().Size() != sample->numbers.Size()) {
+        return false;
+    }
+
+    // 값 열을 두 번 정렬 요청하면 내림차순이다 — 첫 행은 값이 가장 큰 행이다.
+    constexpr usize ValueColumn = static_cast<usize>(ColumnTableColumn::Value);
+    sample->header->RequestSort(ValueColumn);
+    sample->header->RequestSort(ValueColumn);
+    if (!paint() || sample->header->GetSortMode(ValueColumn) != ColumnSortMode::Descending) {
+        return false;
+    }
+
+    uint32 largest = 0;
+    for (uint32 row = 1; row < ColumnTableRowCount; ++row) {
+        if (ColumnTable::ValueOf(row) > ColumnTable::ValueOf(largest)) {
+            largest = row;
+        }
+    }
+
+    if (sample->columns->RowCount() == 0 ||
+        sample->columns->ItemAtRow(0).key != ColumnTable::KeyOf(largest)) {
+        return false;
+    }
+
+    // Always Show Scroll Bar를 켜면 넘치지 않는 타일 보기도 막대가 보인다. 다시 끈다.
+    if (!press(sample->alwaysShowBar.Get()) || !paint() || !sample->tiles->IsScrollbarVisible() ||
+        !press(sample->alwaysShowBar.Get()) || !paint() || sample->tiles->IsScrollbarVisible()) {
+        return false;
+    }
+
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && paint();
+}
+
+// Game UI 탭(39.3.3절)을 거친다: 화면 스택 Push 둘·Back 하나, 대기열 Enqueue 둘·Dismiss, 탭 바꿈 뒤
+// 페이지, 캐러셀 다음 페이지, 원형 상자 Add, safe zone inset 뒤 내용 자리. 끝나면 Widgets 탭으로.
+bool VerifyGameUi(Application& app, DockManager& area, const GameUiPage& page,
+                  const Geometry& viewport) noexcept {
+    GameUiSample* sample = page.sample.Get();
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto press = [&](const SharedPtr<Button>& button) noexcept {
+        if (!button || !Reveal(app, *button, viewport)) {
+            return false;
+        }
+
+        const auto at = Center(button.Get());
+        return at && Click(app, *at) && paint();
+    };
+    if (!sample || !area.ActivateTab(GalleryWindow::GameUiTab) || !paint()) {
+        return false;
+    }
+
+    if (!press(sample->push) || !press(sample->push) || sample->stack->ScreenCount() != 2 ||
+        !press(sample->back) || sample->stack->ScreenCount() != 1) {
+        return false;
+    }
+
+    // 대기열은 먼저 넣은 화면을 보이고, Dismiss 뒤에는 다음 화면을 보인다.
+    if (!press(sample->enqueue) || !press(sample->enqueue) || sample->queue->ScreenCount() != 2) {
+        return false;
+    }
+
+    const ObjectHandle firstNotice = sample->queue->ScreenAt(0);
+    const ObjectHandle secondNotice = sample->queue->ScreenAt(1);
+    if (sample->queue->ActiveScreen() != firstNotice || !press(sample->dismiss) ||
+        sample->queue->ScreenCount() != 1 || sample->queue->ActiveScreen() != secondNotice) {
+        return false;
+    }
+
+    GalleryWidgetHost& host = sample->host;
+    ObjectRegistry& objects = host.Objects();
+    // 탭 막대의 둘째 단추(Controls)를 누르면 둘째 페이지다.
+    usize tabButton = 1;
+    Button* controls = sample->tabElement ? FindButton(*sample->tabElement, tabButton) : nullptr;
+    uint32 tabIndex = 0;
+    const bool revealed = controls && Reveal(app, *controls, viewport);
+    const auto tabAt = revealed ? Center(controls) : Optional<Vec2>{};
+    if (!tabAt || !Click(app, *tabAt) || !paint() ||
+        !host.Edit<WidgetSwitcherWidget>(sample->tabPages,
+                                         [&tabIndex](WidgetSwitcherWidget& pages) noexcept {
+                                             tabIndex = pages.ActiveIndex();
+                                             return Result<void>::Success();
+                                         }) ||
+        tabIndex != 1) {
+        return false;
+    }
+
+    uint32 carouselIndex = 0;
+    if (!press(sample->nextPage) ||
+        !host.Edit<CarouselWidget>(sample->carousel,
+                                   [&carouselIndex](CarouselWidget& pages) noexcept {
+                                       carouselIndex = pages.ActiveIndex();
+                                       return Result<void>::Success();
+                                   }) ||
+        carouselIndex != 1) {
+        return false;
+    }
+
+    const uint32 entriesBefore = sample->entries;
+    if (!press(sample->addEntry) || sample->entries != entriesBefore + 1 ||
+        !host.Edit<DynamicEntryBoxWidget>(
+            sample->entryBox, [&](DynamicEntryBoxWidget& box) noexcept {
+                auto last = box.EntryAt(objects, entriesBefore);
+                return last ? Result<void>::Success() : Result<void>::Failure(last.Error());
+            })) {
+        return false;
+    }
+
+    // inset을 주면 안쪽 내용이 그만큼 비켜난다.
+    constexpr float SafeInset = 24.0f;
+    if (!sample->safeContent || !sample->safeZoneElement ||
+        !Reveal(app, *sample->safeZoneElement, viewport)) {
+        return false;
+    }
+
+    const float before = sample->safeContent->GetGeometry().layout.Apply({}).x;
+    if (!host.Edit<SafeZoneWidget>(sample->safeZone,
+                                   [](SafeZoneWidget& zone) noexcept {
+                                       return zone.SetSafeInsets(
+                                           Vec4{SafeInset, SafeInset, SafeInset, SafeInset});
+                                   }) ||
+        !paint() || sample->safeContent->GetGeometry().layout.Apply({}).x < before + SafeInset) {
+        return false;
+    }
+
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && paint();
+}
+
+// Game UI 탭 GL1d 행(39.7절)을 거친다: Gamepad 단추 뒤 게임패드 안내만 보임, 객체 목록 Add(새
+// 항목을 고름)·Remove, 모델 슬라이더를 누르면 묶인 진행 막대가 모델 값과 같음, Play 뒤 애니메이션이
+// 끝나면 불투명도 끝 값·글자 이동 끝 값·재생 끝남.
+bool VerifyGameUiMore(Application& app, DockManager& area, const GameUiPage& page,
+                      ManualClock& clock, const Geometry& viewport) noexcept {
+    GameUiSample* sample = page.sample.Get();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Game UI {Step} check failed", step);
+        return false;
+    };
+    const auto paint = [&app, &viewport]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto press = [&](const SharedPtr<Button>& button) noexcept {
+        if (!button || !Reveal(app, *button, viewport)) {
+            return false;
+        }
+
+        const auto at = Center(button.Get());
+        return at && Click(app, *at) && paint();
+    };
+    if (!sample || !area.ActivateTab(GalleryWindow::GameUiTab) || !paint()) {
+        return fail("tab");
+    }
+
+    // 장치: Gamepad를 고르면 게임패드 안내만 보인다.
+    constexpr usize GamepadIndex = static_cast<usize>(ScreenInputDevice::Gamepad);
+    if (!press(sample->deviceButtons[GamepadIndex])) {
+        return fail("device button");
+    }
+
+    for (usize device = 0; device < ScreenInputDeviceCount; ++device) {
+        const bool shown = sample->deviceHints[device]->GetVisibility() != Visibility::Collapsed;
+        if (shown != (device == GamepadIndex)) {
+            return fail("device hint");
+        }
+    }
+
+    // 객체 목록: Add는 새 항목을 더하고 고르며, Remove Last는 하나 뺀다.
+    GalleryWidgetHost& host = sample->host;
+    usize count = 0;
+    ObjectHandle last{};
+    ObjectHandle selected{};
+    const auto readList = [&]() noexcept {
+        return static_cast<bool>(
+            host.Edit<ListViewWidget>(sample->objectList, [&](ListViewWidget& list) noexcept {
+                const Span<const ObjectHandle> items = list.Items();
+                count = items.Size();
+                last = count != 0 ? items[count - 1] : ObjectHandle{};
+                selected = list.SelectedItem();
+                return Result<void>::Success();
+            }));
+    };
+    if (!readList() || count == 0) {
+        return fail("object list");
+    }
+
+    const usize items = count;
+    if (!press(sample->addItem) || !readList() || count != items + 1 || selected != last) {
+        return fail("object list add");
+    }
+
+    if (!press(sample->removeItem) || !readList() || count != items) {
+        return fail("object list remove");
+    }
+
+    // 값 바인딩: 모델 슬라이더 오른쪽 끝 가까이를 누르면 모델 값이 바뀌고 진행 막대가 같은 값이다.
+    if (!sample->modelSlider || !Reveal(app, *sample->modelSlider, viewport)) {
+        return fail("binding slider");
+    }
+
+    constexpr float SliderPressFraction = 0.9f;
+    constexpr float SliderPressMiddle = 0.5f;
+    const Geometry& track = sample->modelSlider->GetGeometry();
+    const Vec2 near =
+        track.render.Apply({track.size.x * SliderPressFraction, track.size.y * SliderPressMiddle});
+    float modelValue = 0;
+    float boundValue = -1;
+    const bool pressed = Click(app, near) && paint();
+    const bool readModel =
+        pressed &&
+        host.Edit<SliderWidget>(sample->model, [&modelValue](SliderWidget& slider) noexcept {
+            modelValue = slider.Value();
+            return Result<void>::Success();
+        });
+    const bool readBar =
+        readModel && host.Edit<ProgressBarWidget>(sample->boundProgress,
+                                                  [&boundValue](ProgressBarWidget& bar) noexcept {
+                                                      boundValue = bar.Value();
+                                                      return Result<void>::Success();
+                                                  });
+    if (!readBar || modelValue <= 0 || boundValue != modelValue) {
+        return fail("value binding");
+    }
+
+    // 애니메이션: Play 뒤 길이보다 조금 더 지나면 끝 값이고 재생이 끝났다.
+    constexpr double AnimationSlackSeconds = 0.2;
+    constexpr double AnimationStepSeconds = 1.0 / 30.0;
+    if (!press(sample->playForward)) {
+        return fail("animation play");
+    }
+
+    for (double done = 0; done < GameUiAnimationSeconds + AnimationSlackSeconds;
+         done += AnimationStepSeconds) {
+        clock.Advance(AnimationStepSeconds);
+        app.BeginFrame();
+        if (!paint()) {
+            return fail("animation frame");
+        }
+    }
+
+    float moved = 0;
+    float opacity = 0;
+    const bool readLabel = static_cast<bool>(host.Edit<TextLabelWidget>(
+        sample->animatedLabel, [&moved](TextLabelWidget& label) noexcept {
+            moved = label.GetRenderTransform().translation.x;
+            return Result<void>::Success();
+        }));
+    const bool readOwner =
+        readLabel &&
+        host.Edit<UserWidget>(sample->animated, [&opacity](UserWidget& owner) noexcept {
+            opacity = owner.GetRenderOpacity();
+            return Result<void>::Success();
+        });
+    if (!readOwner || moved != GameUiAnimationTravel || opacity != GameUiAnimationEndOpacity ||
+        !sample->player || sample->player->Status() != WidgetAnimationStatus::Ended) {
+        return fail("animation end");
+    }
+
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && paint();
+}
+
 // 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
 // 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
 // 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
@@ -3472,6 +3846,33 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                                          clock, viewport);
         checked != 0) {
         return checked;
+    }
+
+    if (!VerifyWindowFlash(allocator, app, gallery.WidgetsSamples(), clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "Window flash verification failed");
+        return WindowFlashFailed;
+    }
+
+    if (!VerifyLists(app, *area, gallery.Lists(), viewport)) {
+        Log::Error(LogGallerySelfTest, "Lists verification failed");
+        return ListsFailed;
+    }
+
+    if (!VerifyGameUi(app, *area, gallery.GameUi(), viewport)) {
+        Log::Error(LogGallerySelfTest, "Game UI verification failed");
+        return GameUiFailed;
+    }
+
+    if (!VerifyGameUiMore(app, *area, gallery.GameUi(), clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "Game UI hardware, list, binding or animation failed");
+        return GameUiMoreFailed;
+    }
+
+    // 아래 행 시험이 맨 위 행을 누르므로 표를 다시 올린다.
+    if (const GalleryGrid* grid = gallery.Widgets();
+        !grid || grid->RowCount() == 0 || !Reveal(app, *grid->RowToggle(0), viewport)) {
+        Log::Error(LogGallerySelfTest, "The Widgets grid could not scroll back to its first row");
+        return LayoutFailed;
     }
 
     if (int checked = VerifyEditorParts(allocator, app, *area, gallery.EditorParts(), viewport);

@@ -12,6 +12,7 @@
 #include <World/ComponentValueChecks.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/NavMovementComponent.generated.h>
+#include <Collision/CollisionTypes.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -66,6 +67,12 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
         remaining -= timeTick;
         // 이번 단계를 되돌릴 때 쓸 값이다.
         const ObjectHandle oldBase = movementBase_;
+        Vec3d previousBaseLocation;
+        Quatd previousBaseRotation;
+        (void)MovementBaseTransform(oldBase, previousBaseLocation, previousBaseRotation);
+        // 질의 충돌이 꺼진 움직이는 base에서는 바닥을 잃으면 반드시 떨어진다(UE bMustJump).
+        const bool oldBaseForcesJump =
+            oldBase.IsNull() || (!BaseHasQueryCollision(oldBase) && IsDynamicBase(oldBase));
         const Vec3d oldLocation = UpdatedLocation();
         const FindFloorResult oldFloor = currentFloor_;
         MaintainHorizontalGroundVelocity();
@@ -116,7 +123,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
             const Vec3d newDelta =
                 triedLedgeMove ? Vec3d() : GetLedgeMove(oldLocation, delta, oldFloor);
             if (!(newDelta.LengthSquared() == 0.0)) {
-                RevertMove(oldLocation, oldBase, oldFloor, false);
+                RevertMove(oldLocation, oldBase, previousBaseLocation, oldFloor, false);
                 triedLedgeMove = true;
                 velocity_ = newDelta * (1.0 / timeTick);
                 remaining += timeTick;
@@ -124,7 +131,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
                 continue;
             }
 
-            const bool mustJump = zeroDelta || oldBase.IsNull();
+            const bool mustJump = zeroDelta || oldBaseForcesJump;
             if ((mustJump || !checkedFall) &&
                 CheckFall(oldFloor, currentFloor_.hitResult, delta, oldLocation, remaining,
                           timeTick, iterations, mustJump)) {
@@ -133,7 +140,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
 
             checkedFall = true;
             // 갈 곳이 없으면 제자리에 멈춘다.
-            RevertMove(oldLocation, oldBase, oldFloor, true);
+            RevertMove(oldLocation, oldBase, previousBaseLocation, oldFloor, true);
             remaining = 0.0;
             break;
         }
@@ -161,7 +168,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
         }
 
         if (!currentFloor_.IsWalkableFloor() && !currentFloor_.hitResult.startPenetrating) {
-            const bool mustJump = justTeleported_ || zeroDelta || oldBase.IsNull();
+            const bool mustJump = justTeleported_ || zeroDelta || oldBaseForcesJump;
             if ((mustJump || !checkedFall) &&
                 CheckFall(oldFloor, currentFloor_.hitResult, delta, oldLocation, remaining,
                           timeTick, iterations, mustJump)) {
@@ -632,19 +639,24 @@ bool CharacterMovementComponent::ShouldCatchAir(const FindFloorResult&,
 }
 
 void CharacterMovementComponent::RevertMove(const Vec3d& oldLocation, ObjectHandle oldBase,
+                                            const Vec3d& previousBaseLocation,
                                             const FindFloorResult& oldFloor,
                                             bool failMove) noexcept {
-    // UE RevertMove: sweep 없이 되돌리고 base·바닥을 되살린다(움직이는 base 판정은 CM13b).
+    // UE RevertMove: sweep 없이 되돌리고, 옛 base가 움직이지 않았으면 base·바닥을 되살린다.
     MoveOptions options;
     options.teleport = justTeleported_ ? TeleportMode::TeleportPhysics : TeleportMode::None;
     (void)MoveUpdatedComponentWith(oldLocation - UpdatedLocation(), UpdatedRotation(), false,
                                    nullptr, options);
     justTeleported_ = false;
-    if (!oldBase.IsNull()) {
-        movementBase_ = oldBase;
+    Vec3d oldBaseLocationNow;
+    Quatd oldBaseRotationNow;
+    const bool oldBaseValid =
+        MovementBaseTransform(oldBase, oldBaseLocationNow, oldBaseRotationNow);
+    if (oldBaseValid && (!IsDynamicBase(oldBase) || oldBaseLocationNow == previousBaseLocation)) {
+        SetBase(oldBase);
         currentFloor_ = oldFloor;
     } else {
-        movementBase_ = {};
+        SetBase({});
     }
 
     if (failMove) {
@@ -661,8 +673,31 @@ void CharacterMovementComponent::OnCharacterStuckInGeometry(const HitResult*) no
 
 // --- 충돌 응답 재정의 ---
 
-void CharacterMovementComponent::HandleImpact(const HitResult&, double, const Vec3d&) noexcept {
-    // UE HandleImpact: 경로 추종 알림(CR30)과 물리 밀기(CM13b)는 그 단계에서 붙인다.
+void CharacterMovementComponent::HandleImpact(const HitResult& impact, double,
+                                              const Vec3d&) noexcept {
+    // UE HandleImpact: Character에 알리고 시뮬레이션하는 상대를 민다(경로 추종 알림은 CR30, 부딪힌
+    // Pawn 알림은 CR31 — 35.13절).
+    CallCharacter(GetWorld(), CharacterOwner(), [&impact](Character& character) noexcept {
+        character.NotifyMoveBlockedBy(impact);
+    });
+    if (settings_.enablePhysicsInteraction) {
+        const Vec3d fallingAcceleration = -gravityDirection_ * GravityZ();
+        const Vec3d forceAccel = acceleration_ + (IsFalling() ? fallingAcceleration : Vec3d());
+        ApplyImpactPhysicsForces(impact, forceAccel, velocity_);
+    }
+}
+
+bool CharacterMovementComponent::BaseHasQueryCollision(ObjectHandle base) const noexcept {
+    if (base.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto query =
+        GetWorld().With<PrimitiveComponent>(base, [](PrimitiveComponent& primitive) noexcept {
+            auto collision = primitive.TryResolveCollision();
+            return collision && CollisionEnabledHasQuery(collision.Value().collisionEnabled);
+        });
+    return query && query.Value();
 }
 
 double CharacterMovementComponent::SlideAlongSurface(const Vec3d& delta, double time,

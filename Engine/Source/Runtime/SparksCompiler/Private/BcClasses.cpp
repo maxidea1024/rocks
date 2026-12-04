@@ -148,6 +148,60 @@ void BytecodeEncoder::AppendFieldShape(StringBuilderBase& out, uint32 type,
     }
 }
 
+// 필드(CLAS 필드·TYPE struct 멤버 — bank·slots는 채워져 있다) symbol의 대상 TypeId를 field에
+// 싣는다(형식 9·11 — ScriptRuntime 10절·12절 EI2f8). TYPE 표 등록 실패면 false.
+bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noexcept {
+    // 형식 9(ScriptRuntime 10절): 객체 필드의 대상 TypeId(엔진 타입은 schema id, Sparks
+    // 클래스는 manifest TypeId). `Soft<T>?` 필드(Scalar 3 slot)는 T의 TypeId(12절
+    // EI2f8a).
+    const uint32 nonOptional = checker_.NonOptional(checker_.FieldType(symbol));
+    const uint32 generic = checker_.SymbolOf(nonOptional);
+    const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
+                      generic != NoSymbol && c_.symbols_[generic].name == "Soft";
+    // enum 필드(`E`·`E?` — Scalar 1·2 slot)는 그 enum의 TypeId(엔진 enum은 schema id,
+    // Sparks enum은 manifest TypeId — 12절 EI2f8b).
+    const bool enumeration =
+        field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+        (field.slots == 1 || field.slots == 2) && generic != NoSymbol &&
+        (c_.symbols_[generic].kind == SymbolKind::Enum ||
+         (c_.symbols_[generic].kind == SymbolKind::EngineType &&
+          c_.symbols_[generic].index < c_.schemas_.Size() &&
+          c_.schemas_[c_.symbols_[generic].index].schema.Types()[c_.symbols_[generic].item].kind ==
+              SchemaTypeKind::Enum));
+    // struct 필드(`S`·`S?` — Buf 1 slot)는 그 struct의 TypeId(엔진 struct는 schema id,
+    // Sparks struct는 manifest TypeId — 12절 EI2f8c).
+    const bool structure =
+        field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
+        generic != NoSymbol &&
+        (c_.symbols_[generic].kind == SymbolKind::Struct ||
+         (c_.symbols_[generic].kind == SymbolKind::EngineType &&
+          c_.symbols_[generic].index < c_.schemas_.Size() &&
+          c_.schemas_[c_.symbols_[generic].index].schema.Types()[c_.symbols_[generic].item].kind ==
+              SchemaTypeKind::Struct));
+    // 배열·Set 필드(`Array<T>`·`Set<T>` — Buf 1 slot)는 원소 T의 대상(객체 클래스·
+    // enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+    const bool array = field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
+                       generic != NoSymbol &&
+                       (c_.symbols_[generic].name == "Array" || c_.symbols_[generic].name == "Set");
+    // Map 필드(`Map<K, V>` — Buf 1 slot)는 키 K의 대상을 targetId에, 값 V의 대상을
+    // valueTargetId에 싣는다(형식 11 — 12절 EI2f8d2b1).
+    const bool map = field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
+                     generic != NoSymbol && c_.symbols_[generic].name == "Map";
+    if (map) {
+        if (!FieldTarget(checker_.Argument(nonOptional, 0), field.targetId) ||
+            !FieldTarget(checker_.Argument(nonOptional, 1), field.valueTargetId)) {
+            return false;
+        }
+    } else if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) || soft ||
+               enumeration || structure || array) {
+        if (!FieldTarget(array ? checker_.Argument(nonOptional, 0) : nonOptional, field.targetId)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool BytecodeEncoder::FieldTarget(uint32 type, BytecodeStableId& out) noexcept {
     uint32 target = checker_.SymbolOf(type);
     if (target != NoSymbol && c_.symbols_[target].name == "Soft") {
@@ -173,6 +227,32 @@ bool BytecodeEncoder::FieldTarget(uint32 type, BytecodeStableId& out) noexcept {
     return !((c_.symbols_[target].kind == SymbolKind::Enum ||
               c_.symbols_[target].kind == SymbolKind::Struct) &&
              TypeTable(target) == NoBytecodeIndex);
+}
+
+bool BytecodeEncoder::EncodeDeclaredTypes() noexcept {
+    // 이 모듈이 선언한 enum·struct는 참조와 무관하게 TYPE 표에 싣는다(형식 12 선언 표지 — host가
+    // 선언 모듈에서 등록한다, ScriptRuntime 12절 EI2f8e1). 이미 참조로 실린 것은 그대로다. SL의
+    // enum·struct 선언은 모듈 최상위뿐이다(중첩 선언이 생기면 여기도 훑는다).
+    const SyntaxTree& tree = c_.trees_[module_];
+    const uint32 root = tree.Root();
+    const uint32 declarations = root == NoNode ? NoNode : tree.Child(root, 1);
+    if (declarations == NoNode) {
+        return checker_.binder_.error_ == ErrorCode::None;
+    }
+
+    for (const uint32 declaration : tree.Children(declarations)) {
+        const SyntaxKind kind = tree.Node(declaration).kind;
+        if (kind != SyntaxKind::Struct && kind != SyntaxKind::Enum) {
+            continue;
+        }
+
+        const uint32 symbol = c_.NodeSymbol(module_, tree.Child(declaration, 2));
+        if (symbol != NoSymbol && TypeTable(symbol) == NoBytecodeIndex) {
+            return false;
+        }
+    }
+
+    return checker_.binder_.error_ == ErrorCode::None;
 }
 
 bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
@@ -315,58 +395,9 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                              c_.subobjectSymbols_[memberSymbol] != 0
                          ? BytecodeFieldSubobject
                          : 0u);
-                // 형식 9(ScriptRuntime 10절): 객체 필드의 대상 TypeId(엔진 타입은 schema id, Sparks
-                // 클래스는 manifest TypeId). `Soft<T>?` 필드(Scalar 3 slot)는 T의 TypeId(12절
-                // EI2f8a).
-                const uint32 nonOptional = checker_.NonOptional(checker_.FieldType(memberSymbol));
-                const uint32 generic = checker_.SymbolOf(nonOptional);
-                const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
-                                  field.slots == 3 && generic != NoSymbol &&
-                                  c_.symbols_[generic].name == "Soft";
-                // enum 필드(`E`·`E?` — Scalar 1·2 slot)는 그 enum의 TypeId(엔진 enum은 schema id,
-                // Sparks enum은 manifest TypeId — 12절 EI2f8b).
-                const bool enumeration = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
-                                         (field.slots == 1 || field.slots == 2) &&
-                                         generic != NoSymbol &&
-                                         (c_.symbols_[generic].kind == SymbolKind::Enum ||
-                                          (c_.symbols_[generic].kind == SymbolKind::EngineType &&
-                                           c_.symbols_[generic].index < c_.schemas_.Size() &&
-                                           c_.schemas_[c_.symbols_[generic].index]
-                                                   .schema.Types()[c_.symbols_[generic].item]
-                                                   .kind == SchemaTypeKind::Enum));
-                // struct 필드(`S`·`S?` — Buf 1 slot)는 그 struct의 TypeId(엔진 struct는 schema id,
-                // Sparks struct는 manifest TypeId — 12절 EI2f8c).
-                const bool structure = field.bank == static_cast<uint8>(BytecodeBank::Buf) &&
-                                       field.slots == 1 && generic != NoSymbol &&
-                                       (c_.symbols_[generic].kind == SymbolKind::Struct ||
-                                        (c_.symbols_[generic].kind == SymbolKind::EngineType &&
-                                         c_.symbols_[generic].index < c_.schemas_.Size() &&
-                                         c_.schemas_[c_.symbols_[generic].index]
-                                                 .schema.Types()[c_.symbols_[generic].item]
-                                                 .kind == SchemaTypeKind::Struct));
-                // 배열·Set 필드(`Array<T>`·`Set<T>` — Buf 1 slot)는 원소 T의 대상(객체 클래스·
-                // enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
-                const bool array =
-                    field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
-                    generic != NoSymbol &&
-                    (c_.symbols_[generic].name == "Array" || c_.symbols_[generic].name == "Set");
-                // Map 필드(`Map<K, V>` — Buf 1 slot)는 키 K의 대상을 targetId에, 값 V의 대상을
-                // valueTargetId에 싣는다(형식 11 — 12절 EI2f8d2b1).
-                const bool map = field.bank == static_cast<uint8>(BytecodeBank::Buf) &&
-                                 field.slots == 1 && generic != NoSymbol &&
-                                 c_.symbols_[generic].name == "Map";
-                if (map) {
-                    if (!FieldTarget(checker_.Argument(nonOptional, 0), field.targetId) ||
-                        !FieldTarget(checker_.Argument(nonOptional, 1), field.valueTargetId)) {
-                        return NoBytecodeIndex;
-                    }
-                } else if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) &&
-                            field.slots == 1) ||
-                           soft || enumeration || structure || array) {
-                    if (!FieldTarget(array ? checker_.Argument(nonOptional, 0) : nonOptional,
-                                     field.targetId)) {
-                        return NoBytecodeIndex;
-                    }
+                // 형식 9·11(ScriptRuntime 10절·12절): 대상 TypeId(TYPE struct 멤버와 공용).
+                if (!FieldTargets(field, memberSymbol)) {
+                    return NoBytecodeIndex;
                 }
 
                 stored.slots[bank] = static_cast<uint16>(stored.slots[bank] + layout.slots);

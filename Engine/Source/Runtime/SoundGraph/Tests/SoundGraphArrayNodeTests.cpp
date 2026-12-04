@@ -302,7 +302,7 @@ TEST(SoundGraph_ArrayConstantsRoundTrip) {
 
     Array<uint8> bytes(allocator);
     REQUIRE(WriteSoundGraphProgram(*built.Value(), bytes));
-    auto read = ReadSoundGraphProgram(bytes.View(), {}, allocator);
+    auto read = ReadSoundGraphProgram(bytes.View(), Span<const SoundGraphClip>(), allocator);
     REQUIRE(read);
     const SoundGraphArray& names = read.Value()->Arrays()[1];
     const SoundValue first = SoundArrayElement(names.type, names.View(), 0);
@@ -348,7 +348,7 @@ TEST(SoundGraph_ParameterValueHolders) {
     CHECK(SoundGraphParameterValue::MakeScalarArray(allocator, SoundPinType::StringArray,
                                                     Span<const SoundValue>())
               .Error() == ErrorCode::InvalidArgument);
-    auto noClip = SoundGraphParameterValue::MakeClip(allocator, SharedPtr<const SoundPcm>());
+    auto noClip = SoundGraphParameterValue::MakeClip(allocator, SoundGraphClip{});
     REQUIRE(noClip);
     CHECK(noClip.Value()->Value().clipValue == nullptr);
 

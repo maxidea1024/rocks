@@ -321,7 +321,7 @@ bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noe
 }
 
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return traits.usesWpo || traits.usesOpacityMask;
+    return traits.usesWpo || traits.usesPdo || traits.usesOpacityMask;
 }
 
 MaterialBundleState

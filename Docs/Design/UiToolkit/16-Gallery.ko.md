@@ -27,7 +27,7 @@ UiDemo가 보여 주는 UI 갤러리의 페이지 구성이다(9.1절 UW4의 상
 | Text | "Text"(확장) | 16.3절 | UW4a |
 | Widgets | "Starship Widgets" | 16.4절 | UW4a–UW4d |
 | Web Images | (없음 — Rocks 추가) | 원격 이미지 견본(16.12절): 주소 384개 격자, Load All·Stop·Clear Cache, 화면 안 칸 먼저 | 사용자 브랜치(UWM) |
-| Lists | "List Widgets" | 16.5절 | UW4a·UW4c |
+| Lists | "List Widgets" | 16.5절·39.2절(목록·타일·트리, Add·Remove, 설정 칸, 열 머리 목록) | GL1b |
 | Layout | (없음 — Rocks 추가) | 16.6절 | UW4a·UW4c |
 | Behavior | (없음 — Rocks 추가) | Element 공통 기능과 앱 기능(16.9.2): 렌더 변환·불투명도·자르기·가시성 5종·전경색 상속·커서 11종·초점 이동 규칙·접근성 트리·타이머·속성 바인딩 | UW4a(초점 표시가 필요한 행은 UW4b) |
 | Effects | (없음 — Rocks 추가) | 표면·캐시·흐림: CachePanel(캐시 통계 레이블), OffscreenLayer(phase·tint), BackgroundBlur(강도·반경·저품질 대체), PostBufferUpdate(채널), Viewport(절차 생성 장면 텍스처) | UW4a |
@@ -38,7 +38,7 @@ UiDemo가 보여 주는 UI 갤러리의 페이지 구성이다(9.1절 UW4의 상
 | Drag & Drop | (없음 — Rocks 추가) | 드래그·드롭 틀(9.1절 UW4g)의 견본: 목록 행 → drop 칸(형식이 맞으면 받음·안 맞으면 거부 표시), 같은 목록 안 순서 바꾸기(끼워 넣을 자리 표시), 커서 옆 장식(아이콘 + "Move"/"Copy" 문구, Ctrl로 복사 전환), 문턱(5 px) 전 놓기 = 클릭, Escape 취소, 놓을 곳 밖·창 밖 놓기는 아무것도 바꾸지 않음(받지 않음), 목록 키보드 대안 Alt+위·아래, 받은 결과 레이블(29.6절) | UW4g |
 | Charts | (없음 — Rocks 추가, UE Trace Insights 대응) | 차트 부품(30장 UW4h)의 견본: 선·영역(10만 점 LOD), 막대·히스토그램, 산점, 계단, sparkline, flame chart(구간 5만 개), 휠 확대·끌기 이동·범례 숨김·hover 판독·구간 고름 | UW4h |
 | Editor Parts | (없음 — Rocks 추가) | 16.7절 | UW4d1–UW4d3, 그 뒤 |
-| Game UI | (없음 — Rocks 추가) | Widget 층 전용 부품과 UiScreens(16.10절): 화면 스택·대기열·전환·탭 목록, 입력 장치별 보이기, safe zone, 캐러셀 점 막대, 동적 항목 상자(원형 배치), UserWidget 애니메이션, MVVM 바인딩. 에디터 우선이라 맨 뒤에 두되 무엇이 있는지 알 수 있게 한다. 월드 위젯은 3D 장면이 필요해 갤러리에서 빼고 WorldWidgetSelfTest를 가리킨다 | UW4a2 |
+| Game UI | (없음 — Rocks 추가) | Widget 층 전용 부품과 UiScreens(16.10절): 화면 스택·대기열·전환·탭 목록, 입력 장치별 보이기, safe zone, 캐러셀 점 막대, 동적 항목 상자(원형 배치), UserWidget 애니메이션, MVVM 바인딩. 에디터 우선이라 맨 뒤에 두되 무엇이 있는지 알 수 있게 한다. 월드 위젯은 3D 장면이 필요해 갤러리에서 빼고 WorldWidgetSelfTest를 가리킨다 | GL1c·GL1d(39.3절) |
 
 Icons 탭은 SVG 경로(17장, UW4s)가 생기며 넣는다. 탭 역할은 UE 갤러리처럼 Panel이다.
 
@@ -157,7 +157,7 @@ UE "List Widgets"(1499–1620행)처럼 목록·타일·트리를 나란히 둔�
 | `--self-test`(툴바 — 32.5절) | 258 ToolBarCommandFailed, 259 ToolBarToggleFailed, 260 ToolBarComboFailed, 261 ToolBarOverflowFailed, 262 ToolBarKeyboardFailed(UW4d1e) | Editor Parts 탭 |
 | `--self-test`(회전·변환 입력·명령 표 — 34.8절) | 263 RotatorInputFailed, 264 TransformInputFailed, 265 ColorPropertyFailed, 266 BindingTableFailed, 267 BindingConflictFailed(UW4d2d) | Editor Parts 탭 |
 | `--self-test`(이름·값 격자 — 35.7절) | 268 PropertyGridLayoutFailed, 269 PropertyGridSearchFailed, 270 PropertyGridResetFailed, 271 PropertyGridAdvancedFailed, 272 PropertyGridArrayFailed(UW4d3d) | Editor Parts 탭 |
-| `--self-test`(사용자 브랜치 병합분 — UWM) | 273 BrowserViewSelectionFailed(보기 전환이 선택 유지), 274 BrowserRowBackgroundFailed(목록 행 교대·hover 바탕), 275 BrowserColumnResizeFailed(열 머리 끌기), 276 BrowserScrollFailed(타일·목록 스크롤 막대), 277 BrowserDetailsFailed(Details 행 종류·배열 펼침·추가), 278 BrowserDetailsDockFailed(Details 탭 닫기·다시 열기), 279 ProjectSettingsFailed(16.11절), 280 SpectrumEdgeFailed(색 스펙트럼 가장자리 끌기), 281 OutputLogFailed(16.13절), 282 TabCloseFailed(탭 닫기 버튼 — 다음 프레임 닫힘, 6.1절), 283 OutlinerHoverFailed(Outliner 행 hover 바탕), 284 BrowserOsDropFailed(OS 파일 놓기 → 자산), 285 DropCandidateFailed(끌기 후보 강조 — 36장) | Content Browser·Outliner·Output Log·Colors 탭, 프로젝트 설정 창 |
+| `--self-test`(사용자 브랜치 병합분 — UWM) | 273 BrowserViewSelectionFailed(보기 전환이 선택 유지), 274 BrowserRowBackgroundFailed(목록 행 교대·hover 바탕), 275 BrowserColumnResizeFailed(열 머리 끌기), 276 BrowserScrollFailed(타일·목록 스크롤 막대), 277 BrowserDetailsFailed(Details 행 종류·배열 펼침·추가), 278 BrowserDetailsDockFailed(Details 탭 닫기·다시 열기), 279 ProjectSettingsFailed(16.11절), 280 SpectrumEdgeFailed(색 스펙트럼 가장자리 끌기), 281 OutputLogFailed(16.13절), 282 TabCloseFailed(탭 닫기 버튼 — 다음 프레임 닫힘, 6.1절), 283 OutlinerHoverFailed(Outliner 행 hover 바탕), 284 BrowserOsDropFailed(OS 파일 놓기 → 자산), 285 DropCandidateFailed(끌기 후보 강조 — 36장), 286 WindowFlashFailed(Window Flash·Request Attention — 39.1절), 287 ListsFailed(39.2절), 288 GameUiFailed(39.3.3절), 289 GameUiMoreFailed(39.7절) | Content Browser·Outliner·Output Log·Colors 탭, 프로젝트 설정 창 |
 | `--web-image-test=<URL>` | 12 RemoteImagePixelsFailed | 내려받은 이미지를 그린 픽셀 확인(`RemoteImageSelfTest.cpp` — ToolTests `Native.RemoteImage.pixels`가 회색 JPEG을 내준다) |
 | `--web-images-gallery-test=<URL>` | 13 | Web Images 탭 일괄 로드·멈춤·캐시 삭제·다시 로드(`WebImagesGalleryTest.cpp` — ToolTests `Native.RemoteImage.gallery` 시험 서버가 단계별 요청 수를 검사) |
 | `--web-images-gallery-test=<URL> --web-images-priority-test` | 14 | 화면 안 칸이 화면 밖 느린 요청보다 먼저 오는지(ToolTests `Native.RemoteImage.gallery-priority`) |

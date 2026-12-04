@@ -33,8 +33,7 @@ SoundGraphParameterValue::SoundGraphParameterValue(Allocator& allocator) noexcep
     : text_(allocator), array_(allocator), clips_(allocator), strings_(allocator) {
 }
 
-Made SoundGraphParameterValue::MakeClip(Allocator& allocator,
-                                        SharedPtr<const SoundPcm> pcm) noexcept {
+Made SoundGraphParameterValue::MakeClip(Allocator& allocator, SoundGraphClip clip) noexcept {
     auto made = MakeParameterHolder(allocator);
     if (!made) {
         return Made::Failure(made.Error());
@@ -42,8 +41,8 @@ Made SoundGraphParameterValue::MakeClip(Allocator& allocator,
 
     SoundGraphParameterValue& holder = *made.Value().Get();
     holder.value_ = SoundValue::Of(SoundPinType::Clip);
-    if (pcm) {
-        holder.clip_.pcm = Move(pcm);
+    if (clip.pcm) {
+        holder.clip_ = Move(clip);
         holder.value_.clipValue = &holder.clip_;
     }
 
@@ -130,8 +129,8 @@ Made SoundGraphParameterValue::MakeStringArray(Allocator& allocator,
 }
 
 Made SoundGraphParameterValue::MakeClipArray(Allocator& allocator,
-                                             Span<const SharedPtr<const SoundPcm>> pcms) noexcept {
-    if (pcms.Size() > MaxSoundGraphArray) {
+                                             Span<const SoundGraphClip> clips) noexcept {
+    if (clips.Size() > MaxSoundGraphArray) {
         return Made::Failure(ErrorCode::CapacityExceeded);
     }
 
@@ -142,14 +141,14 @@ Made SoundGraphParameterValue::MakeClipArray(Allocator& allocator,
 
     SoundGraphParameterValue& holder = *made.Value().Get();
     Array<SoundValue> elements(allocator);
-    if (!holder.clips_.TryReserve(pcms.Size()) || !elements.TryReserve(pcms.Size())) {
+    if (!holder.clips_.TryReserve(clips.Size()) || !elements.TryReserve(clips.Size())) {
         return Made::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (const SharedPtr<const SoundPcm>& pcm : pcms) {
+    for (const SoundGraphClip& clip : clips) {
         SoundValue value = SoundValue::Of(SoundPinType::Clip);
-        if (pcm) {
-            (void)holder.clips_.TryPushBack(SoundGraphClip{pcm});
+        if (clip.pcm) {
+            (void)holder.clips_.TryPushBack(clip);
             value.clipValue = &holder.clips_[holder.clips_.Size() - 1];
         }
 

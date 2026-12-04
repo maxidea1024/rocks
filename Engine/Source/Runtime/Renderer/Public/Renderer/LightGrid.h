@@ -22,8 +22,10 @@ namespace rocks::render {
 class RenderLightTable;
 struct ViewLights;
 
-// GPU 광원 데이터의 광원당 float4 수다(24.4절 표).
-inline constexpr uint32 ForwardLightFloat4Count = 6;
+// GPU 광원 데이터의 광원당 float4 수다(24.4절 표, 26.7절 — 6: 그림자 칸 (첫 그림자 view 데이터의
+// float4 위치 — 광원들 뒤에 붙는다, 그림자 view 수(0이면 그림자 없음), 해상도 fade alpha, sharpen
+// 배율)).
+inline constexpr uint32 ForwardLightFloat4Count = 7;
 // grid 버퍼(R32Uint)의 셀 머리 uint 수(시작, 개수 | 넘침 bit)와 넘침 bit다(24.4절 RS1c2 — 머리
 // 2·셀 수 뒤에 index 목록).
 inline constexpr uint32 LightGridHeaderUints = 2;

@@ -56,9 +56,10 @@
 
 ### 26.5 caster 판정(RS3a — V5)
 
+- 인스턴스 플래그는 월드 쪽 `RenderSceneSubsystem`이 인스턴스 추가 때 컴포넌트에서 채운다: `CastShadow` = `castShadow` ∧ `castDynamicShadow`(UE `FPrimitiveSceneProxy` 동적 그림자 — 메시 컴포넌트 기본 참, UE `UMeshComponent`), `Movable` = 이동성 Movable, `Visible`은 늘 켠다. 플래그를 바꾸는 setter는 render state를 다시 만들어(제거 + 추가 — UE `MarkRenderStateDirty`) 새 플래그가 간다.
 - 그림자 view마다 판정이다. caster는 `RenderInstanceCastShadow`·`RenderInstanceVisible` 인스턴스이고 그 후보 행 목록은 프레임마다 한 번 모은다. point 광원은 반경 구로 한 번 거른 집합을 면 여섯이 같이 쓴다. **RS-T8(후속)**: 공간 색인(LooseOctree)·view 컬링 경로를 쓰는 판정(지금은 그림자 view × 후보 행 — 100만 인스턴스 규모에 필요), UE `r.Shadow.RadiusThreshold`(0.01) 작은 caster 생략, view별 fade alpha.
 - directional 단: 단 구를 광원 쪽으로 무한히 늘린 원기둥(sweep)과 인스턴스 bounds 구의 교차. spot: 원뿔 frustum, point: 반경 구 → 면 frustum으로 다시 거른다.
-- 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 VS가 필요한 조건은 WPO, PS가 필요한 조건은 마스크(UE `SDR:625–633`, `MaterialShared.cpp:4886–4895` — **PDO는 쓰지 않는다**, 카메라 기준 PDO는 광원 view에 뜻이 없다).
+- 결과는 그림자 view마다 위치+법선 묶음과 머티리얼 shadow depth 묶음이다. 머티리얼 그림자 셰이더 선택 조건은 UE와 같다(`SDR:2190–2193` — 위치를 바꾸는 머티리얼 `MaterialModifiesMeshPosition` = WPO·PDO(`HLSLMaterialTranslator.cpp:1730`, displacement·first person 출력은 traits에 아직 없다) 또는 모든 화소를 쓰지 않는 머티리얼 = 마스크 — 머티리얼 세션 확인 반영, 개정 66). 그림자 depth 값에 PDO는 적용하지 않는다(UE `ShadowDepthPixelShader.usf`도 적용하지 않는다 — 카메라 기준 PDO는 광원 view에 뜻이 없다).
 - CPU 참조 시험: 무작위 인스턴스·광원에서 판정 결과 ⊇ 볼륨-구 엄격 교차(빠진 caster 0).
 
 - **구현 세부(RS3a 2차)**: `MeshPass`에 `ShadowDepth`(4)·`ShadowMaterial`(5)를 더하고(MeshPassCount 6) 장면 그리기 항목 키는 Draw section마다 그림자 키 하나를 늘 만든다(머티리얼 그림자 판정 `ShadowDepthMaterialNeeded` = WPO ∨ 마스크 — 플래그와 무관해 키 캐시가 플래그 변경에 다시 만들 필요가 없다). caster 판정이 `RenderInstanceCastShadow`·`RenderInstanceVisible` 행만 넣는다. `Renderer::ApplyFrame`이 view 결과 뒤에 장면 그림자 프레임(`Renderer::Shadows()` — `ShadowFrame`: 우선순위 순 그림자 view, 그림자 view별 묶음 범위, atlas 통계, directional·local 계수)을 만든다(`RendererShadows.cpp`). 그림자 묶음의 인스턴스 번호도 `InstanceIndices` 안이다. 설정은 `RendererDesc::shadows`(`ShadowSettings`), 생략·강등·계수는 값이 바뀔 때 Warning 한 번이다. atlas 한 변의 장치 한도 clamp는 RS3b(GPU 쪽)다.
@@ -89,6 +90,21 @@
 - **그림자 view 데이터**(그림자 view마다 float4 6): translatedWorldToShadow 행렬 4행(타일 clip — 26.3절 구현 세부), atlas 사상 = (타일 크기/atlas 크기, 타일 왼쪽 위/atlas 크기)로 uv = 타일 왼쪽 위 + (clip.xy·(0.5, −0.5) + 0.5)·타일 크기(타일 clip에 inner/tile을 다시 곱하지 않는다), 표본 uv는 안쪽 사각형(± border)으로 clamp, (bias 관련, invMaxSubjectDepth, transitionScale, 해상도). CSM 단은 여기에 (splitNear, splitFar, fadePlane, fadeLength)을 더한다(단 전용 float4 하나 — 단은 float4 7).
 - **그림자 항**(`ForwardLightContribution`이 곱한다 — UE `GetDynamicLightingSplit` SurfaceShadow): directional은 view 깊이로 단을 고르고 전환 구간은 다음 단과 선형 보간, 마지막 단은 FadePlane부터 1로 fade. spot은 원근 투영, point는 주축으로 면 선택. **PCF는 UE manual PCF**(`SFC:160–176, 353–363`): 원시 깊이 Gather + 부드러운 전이 `saturate((stored − receiver)·transitionScale + 1)`, 커널은 `render.shadow.quality`(UE `r.ShadowQuality` 기본 5 → Manual5x5PCF 6×6 texel, 3 → Manual3x3PCF 4×4 texel). transitionScale은 UE `ComputeTransitionSize`(`r.Shadow.TransitionScale` 60, CSM은 depth bias·texel 크기). `shadowSharpen`은 UE 투영 식대로 적용한다.
 - **CPU 참조**(`Renderer/ShadowReference.h` — 시험용): 같은 투영·PCF 식.
+
+- **구현 세부(RS3c)**:
+  - 그림자 view 데이터는 별도 버퍼가 아니라 **view 광원 데이터 버퍼 뒤에 붙는다**(버퍼 view 이름 slot 상한 4와 SRV 예산을 늘리지 않는다). 렌더러가 그림자 프레임을 만든 뒤 view마다 그 view 광원들이 쓰는 그림자 view 데이터(그 view 카메라 기준 행렬)를 `forwardLightData` 뒤에 쓰고, 광원 칸 6 = (첫 데이터의 float4 위치, 그림자 view 수, fade alpha, sharpen 배율 = UE ShadowSharpen·7 + 1)이다(`ForwardLightFloat4Count` 7). 광원 데이터가 장치 typed buffer 상한을 넘으면 그 광원은 그림자 없이 그린다(값이 바뀔 때 Warning).
+  - 그림자 view 데이터는 view당 float4 9(`ShadowViewFloat4Count`): 행렬 4행, uv 사상, 안쪽 clamp 사각형, (directional 표지, near, 1/(far − near), 전이 배율), 단 분할, (atlas 한 변, 역수, 0, 0) — atlas 크기를 셰이더가 `GetDimensions`로 묻지 않는다(GLES 결합 샘플러 계획이 같은 텍스처의 Gather·크기 조회를 함께 못 만든다). 배치되지 않은 그림자 view는 전이 배율 0이라 가시도 1이다.
+  - PCF는 UE Manual5x5PCF 하나(Gather 아홉 + `HorizontalPCF5x2`)다. 품질 설정(`render.shadow.quality` 3 → 3×3)은 RS-T9다. 전이 배율은 UE `ComputeTransitionSize`의 역수(`ShadowTransitionScale` — CSM은 CSMDepthBias/(2·깊이 범위)×world texel×userBias, local은 2·userBias/60, 최소 1e-5)다. sharpen 뒤 해상도 fade다(UE ShadowProjectionPixelShader 순서).
+  - `ForwardLightResources::shadowAtlas`(그래프 텍스처 SRV `Texture2D<float>` — 짝 샘플러로 Gather)이고 그림자가 없으면 1×1 clear-1 대체 atlas다(모든 표본이 빛). Forward+ base pass와 Deferred 조명이 같은 `DirectLighting.rsh` 그림자 항을 쓴다.
+  - CPU PCF 참조 함수는 두지 않는다 — RS3d가 표면 → 광원 ray 가림 참조와 반그림자 밖 픽셀을 대조한다.
+- **RS3c 리뷰 반영(개정 69)**:
+  - 그림자 view 하나의 값은 UE `ShadowProjectionPixelShader` 순서로 만든다: 수신자 깊이를 0.99999로 자른다(clear 1로 남은 atlas 영역은 늘 빛) → PCF → sharpen(`saturate((s − 0.5)·k + 0.5)`) → 과블러 보정 제곱(`ApplyPCFOverBlurCorrection` — `CORRECT_SHADOW_PCF_BLUR`는 일반 경로에서 늘 켜짐) → 해상도 fade. CSM 전환은 두 단을 각각 이 순서로 끝낸 뒤 섞는다(UE는 단마다 투영해 `BlendFactor`로 mask에 섞는다).
+  - Deferred 조명은 UE Deferred 수신자 bias를 쓴다: 전이 배율 × lerp(z, 1, NoL), z = 1 − clamp(수신자 bias, 0, 1)이고 수신자 bias는 directional `render.shadow.csm_receiver_bias`(UE `r.Shadow.CSMReceiverBias` 0.9), spot `render.shadow.spot_receiver_bias`(UE `r.Shadow.SpotLightReceiverBias` 0.5), point는 그 그림자 view의 slope bias다(UE `GetShaderReceiverDepthBias`). Forward+는 쓰지 않는다(UE `!FORWARD_SHADING`과 같다). z는 그림자 view 데이터 칸 8의 z다.
+  - atlas와 대체 atlas는 점 표본·Clamp 샘플러로 묶는다(UE `TStaticSamplerState<SF_Point, AM_Clamp>`). Gather는 필터를 무시하고, GLES 깊이 형식은 비교 없이 선형 필터면 불완전 텍스처다.
+  - 배치되지 않은 그림자 view도 단 분할 칸(7)은 채우고 전이 배율 0으로 가시도 1(그림자 없음)이다 — 빠진 단 때문에 단 선택이 다음 단으로 넘어가지 않는다.
+  - 그림자 local 후보는 view light grid에 실린 local(`localCount`까지)만이다(잘린 광원은 그림자 데이터를 읽지 않는다).
+  - 숨은 caster: 메시 컴포넌트가 숨었어도 `castHiddenShadow` ∧ caster면 장면에 넣고 `Visible` 없이 `CastShadow`만 준다(UE `ShouldComponentAddToScene`). caster 판정은 `Visible`을 보지 않는다. 그리는 pass(깊이·base·velocity)는 `Visible`만 본다.
+  - **RS-T10(후속)**: `castShadowAsTwoSided`(그림자 pass cull 끔)·`selfShadowOnly` 인스턴스 플래그.
 
 ### 26.8 시험
 

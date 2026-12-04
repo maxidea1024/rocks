@@ -232,6 +232,130 @@ TEST(SparksStableIds_BytecodeCarriesClassIds) {
         // 형식 9(ScriptRuntime 10절): 엔진 기반의 schema TypeId(ScriptableComponent).
         CHECK(read.classes[0].baseId.high == 0x5a7e000000000000ull);
         CHECK(read.classes[0].baseId.low == 0x3);
+
+        // 형식 12(ScriptRuntime 12절 EI2f8e1): 선언한 enum·struct는 참조가 없어도(Side) TYPE 표에
+        // 선언 표지·TypeId와 함께 싣고, enum case·struct 멤버는 manifest ID, struct 멤버는 타입
+        // 표기를 싣는다.
+        const BytecodeType* side = nullptr;
+        const BytecodeType* stats = nullptr;
+        for (const BytecodeType& type : read.types) {
+            if (read.String(type.name) == "Side") {
+                side = &type;
+            } else if (read.String(type.name) == "Stats") {
+                stats = &type;
+            }
+        }
+
+        REQUIRE(side && stats);
+        CHECK(side->flags == BytecodeTypeDeclared && side->id.low == 1);
+        REQUIRE(side->fieldCount == 2);
+        CHECK(read.typeFields[side->firstField].id.low == 2);
+        CHECK(read.typeFields[side->firstField + 1].id.low == 3);
+        CHECK(read.typeFields[side->firstField].type == NoBytecodeIndex);
+        CHECK(stats->flags == BytecodeTypeDeclared && stats->id.low == 4);
+        REQUIRE(stats->fieldCount == 1);
+        const BytecodeTypeField& level = read.typeFields[stats->firstField];
+        CHECK(level.id.low == 5);
+        REQUIRE(level.type != NoBytecodeIndex);
+        CHECK(read.String(level.type) == "int");
+
+        // verifier: enum case의 타입 표기·대상과 알 수 없는 TYPE 표지는 거부한다.
+        const auto rejects = [&](BytecodeModule& changed) noexcept {
+            Array<uint8> again(allocator);
+            BytecodeModule reread(allocator);
+            BytecodeRejection why;
+            return WriteBytecodeFile(changed, again) &&
+                   !ReadBytecodeFile(again.View(), reread, why);
+        };
+        const uint32 caseAt = side->firstField;
+        const usize sideAt = static_cast<usize>(side - read.types.Data());
+        read.typeFields[caseAt].type = level.type;
+        CHECK(rejects(read));
+        read.typeFields[caseAt].type = NoBytecodeIndex;
+        read.typeFields[caseAt].targetId = BytecodeStableId{0, 9};
+        CHECK(rejects(read));
+        read.typeFields[caseAt].targetId = BytecodeStableId{};
+        read.types[sideAt].flags = 2;
+        CHECK(rejects(read));
+        read.types[sideAt].flags = BytecodeTypeDeclared;
+        const usize levelAt = stats->firstField;
+        read.typeFields[levelAt].attributes = 0x8000;
+        CHECK(rejects(read));
+        read.typeFields[levelAt].attributes = 0;
+        read.typeFields[levelAt].valueTargetId = BytecodeStableId{0, 9};
+        CHECK(rejects(read));
+        read.typeFields[levelAt].valueTargetId = BytecodeStableId{};
+        read.typeFields[levelAt].type = 0x7fffffff;
+        CHECK(rejects(read));
+    }
+
+    // 형식 12 struct 멤버: 대상(엔진 enum 없음 — Sparks enum·Soft·Map 키·값·객체), attribute, 덤프.
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Build(R"(enum Tone {
+    Low,
+    High
+}
+
+struct Gear {
+    var Pick: Tone = Tone.Low;
+    var Crate: Soft<Pack>?;
+    var Table: Map<Tone, Soft<Pack>> = [];
+    var Owner: Actor?;
+    let Fixed: int = 1;
+}
+
+class Keeper : ScriptableComponent {
+    var Kit = Gear();
+}
+)",
+                              R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Doors/Door.Tone", "id": "00000000000000000000000000000021", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Doors/Door.Tone.Low", "id": "00000000000000000000000000000022", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Doors/Door.Tone.High", "id": "00000000000000000000000000000023", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Doors/Door.Gear", "id": "00000000000000000000000000000024", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gear.Pick", "id": "00000000000000000000000000000025", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gear.Crate", "id": "00000000000000000000000000000026", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gear.Table", "id": "00000000000000000000000000000027", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gear.Owner", "id": "00000000000000000000000000000028", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Gear.Fixed", "id": "00000000000000000000000000000029", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Doors/Door.Keeper", "id": "0000000000000000000000000000002a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Doors/Door.Keeper.Kit", "id": "0000000000000000000000000000002b", "aliases": [], "retired": false }
+] })json"));
+        if (fixture.diagnostics.Count() != 0) {
+            fixture.Print();
+        }
+
+        CHECK(fixture.diagnostics.Count() == 0);
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        const BytecodeType* gear = nullptr;
+        for (const BytecodeType& type : module->types) {
+            if (module->String(type.name) == "Gear") {
+                gear = &type;
+            }
+        }
+
+        REQUIRE(gear);
+        REQUIRE(gear->fieldCount == 5);
+        const BytecodeTypeField* members = module->typeFields.Data() + gear->firstField;
+        CHECK(members[0].targetId.low == 0x21);
+        CHECK(members[0].attributes == 0);
+        CHECK(members[1].targetId.high == 0x5a7e000000000000ull);
+        CHECK(members[1].targetId.low == 0x8);
+        CHECK(members[2].targetId.low == 0x21);
+        CHECK(members[2].valueTargetId.low == 0x8);
+        CHECK(members[3].targetId.low == 0x1);
+        CHECK(members[4].attributes == BytecodeFieldLet);
+        CHECK(members[4].id.low == 0x29);
+        StringBuilder<8192> dump(allocator);
+        REQUIRE(AppendBytecodeDump(dump, *module));
+        CHECK(dump.View().Find("struct Gear", StringComparison::CaseSensitive) !=
+              StringView::NotFound);
+        CHECK(dump.View().Find(" declared id 00000000000000000000000000000024",
+                               StringComparison::CaseSensitive) != StringView::NotFound);
+        CHECK(dump.View().Find(" value-target 5a7e0000000000000000000000000008",
+                               StringComparison::CaseSensitive) != StringView::NotFound);
     }
 
     {
