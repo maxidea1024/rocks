@@ -3,6 +3,27 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::byKey",
+      "id": "a65de724a94646788ee1420167c9e405",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::list",
+      "id": "d0eebe6077ac42718381ca8489ed6b2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::maybe",
+      "id": "d26f457474e34b9290ea46eefe09798d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::NeedyComponent::needed",
       "id": "6cf66f7a989b4e579fab764ee617396e",
       "aliases": [],
@@ -154,6 +175,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerScene",
       "id": "4a7fd5b970114e2b9138abd4152bc10d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EntityLinksComponent",
+      "id": "9f75509c77fe43a3b21bc62967f2b132",
       "aliases": [],
       "retired": false
     },

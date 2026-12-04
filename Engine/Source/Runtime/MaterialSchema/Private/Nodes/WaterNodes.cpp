@@ -1,4 +1,5 @@
 #include "MaterialBuiltinNodes.h"
+#include "MaterialDynamicPins.h"
 
 #include <MaterialSchema/Nodes/Water/SceneDepthWithoutWaterProperties.generated.h>
 #include <MaterialSchema/Nodes/Water/SceneDepthWithoutWaterProperties.h>
@@ -12,7 +13,7 @@ namespace rocks::material::detail {
 namespace {
 
 constexpr MaterialPinDefinition SceneDepthWithoutWaterPins[] = {
-    MaterialInput("Input", MaterialPinType::Numeric, "Input",
+    MaterialInput("Input", MaterialPinType::Numeric, "Coordinates",
                   MaterialPinDefault::Vector2(0.0f, 0.0f)),
     MaterialOutput("Result", MaterialPinType::Numeric, ""),
 };
@@ -21,6 +22,7 @@ constexpr MaterialNodeDefinition WaterDefinitions[] = {
     MaterialNode("Material.SceneDepthWithoutWater")
         .Properties(&GeneratedType<SceneDepthWithoutWaterProperties>::Schema)
         .Pins(SceneDepthWithoutWaterPins)
+        .DynamicPins(&SceneInputDisplayNames<SceneDepthWithoutWaterProperties>)
         .Menu("Scene Depth Without Water", "Water", "Water", "Scene Depth Without Water.")
         .Features(ToMask(MaterialContextFeature::Water)),
 };

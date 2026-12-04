@@ -1,12 +1,15 @@
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
 #include <ReflectionTestFixtures/MathFixture.generated.h>
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <ReflectionTestFixtures/SoftFixture.generated.h>
+#include <ReflectionTestFixtures/TextFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/DetachedPath.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -25,7 +28,13 @@
 // (상자 진입 — 4 slot 인라인 준비, Transform 블록 준비)·VM 쓰기가 같은 저장소를 보며, 비유한 성분·
 // 경로 있는 Soft를 거부하고, Color 범위 밖 값은 Flush 경고와 load 실패로 알리고, 그래프 왕복·차이
 // 저장(Atomic 수학 값은 통째, Transform은 멤버 단위)을 지키며, 같은 묶음 Sparks 클래스 대상 Soft는
-// 받고 미등록 엔진 대상은 거부한다.
+// 받고 미등록 엔진 대상은 거부한다. EI2f8a2(Optional 스크립트 필드 — 수·string·수학 내부)도
+// 본다: 엔진 Optional 필드 형식, 캡처의 있음·없음, 단일 값 present 쓰기, 수학 내부의 엔진
+// Emplace·Reset(상자 경유), VM 없음 → "" 쓰기의 통지, 표지 위반 load, 상속, Color? 미리 경고.
+// EI2f8b(엔진 enum 스크립트 필드 — 형식 지움 상자 ExternalFieldStorage XF-D15)도 본다: `E`·`E?`
+// 등록 형식·대상, 캡처의 enumerator 값, 엔진 쓰기 ↔ VM case, Hidden enumerator 거부(값 유지),
+// 분리 상자 경로(PathDetach → 상자 읽기·쓰기 → PathPrepareAttach), 그래프 왕복, 거부 문구(수 필드의
+// 대상 TypeId, Sparks enum은 f8e).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -439,6 +448,654 @@ TEST(ScriptFieldTypes_RefusesUnregisteredSoftTarget) {
         CHECK(reason.View().Find("a Soft field's target type is not registered",
                                  StringComparison::CaseSensitive) != StringView::NotFound);
         CHECK(!types.Acquire(TypeId{0, 0x601}));
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView OptionalProgram = R"(open class Holder : CallTarget {
+    @save var Count: int32? = 3;
+    @save var Big: int?;
+    @save var Flag: bool? = true;
+    @save var Ratio: float32?;
+    @save var Caption: string?;
+    @save var Spot: vec3? = vec3(1.0, 2.0, 3.0);
+    @save var Place: Transform?;
+    @save var Tint: Color?;
+    @save var Speed: float = 1.5;
+
+    fn GCount(): int32? {
+        return Count;
+    }
+
+    fn GBig(): int? {
+        return Big;
+    }
+
+    fn GRatio(): float32? {
+        return Ratio;
+    }
+
+    fn GSpeed(): float {
+        return Speed;
+    }
+
+    fn GLabel(): string? {
+        return Caption;
+    }
+
+    fn SLabelEmpty() {
+        Caption = "";
+    }
+
+    fn ClearLabel() {
+        Caption = null;
+    }
+
+    fn GSpot(): vec3? {
+        return Spot;
+    }
+
+    fn SPlace() {
+        Place = Transform(Location: vec3(4.0, 5.0, 6.0));
+    }
+
+    fn STint(r: float) {
+        Tint = Color(R: r, A: 1.0);
+    }
+
+    fn ClearTint() {
+        Tint = null;
+    }
+}
+
+class Sub : Holder {
+}
+)";
+
+constexpr TypeId HolderType{0, 0x701};
+constexpr TypeId SubType{0, 0x702};
+constexpr Guid CountId{0, 0x711};
+constexpr Guid BigId{0, 0x712};
+constexpr Guid FlagId{0, 0x713};
+constexpr Guid RatioId{0, 0x714};
+constexpr Guid LabelId{0, 0x715};
+constexpr Guid OptionalSpotId{0, 0x716};
+constexpr Guid OptionalPlaceId{0, 0x717};
+constexpr Guid OptionalTintId{0, 0x718};
+constexpr Guid SpeedId{0, 0x719};
+
+constexpr StringView OptionalManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Holder.Holder", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Holder.Sub", "id": "00000000000000000000000000000702", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Count", "id": "00000000000000000000000000000711", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Big", "id": "00000000000000000000000000000712", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Flag", "id": "00000000000000000000000000000713", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Ratio", "id": "00000000000000000000000000000714", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Caption", "id": "00000000000000000000000000000715", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Spot", "id": "00000000000000000000000000000716", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Place", "id": "00000000000000000000000000000717", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Tint", "id": "00000000000000000000000000000718", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Holder.Holder.Speed", "id": "00000000000000000000000000000719", "aliases": [], "retired": false }
+] })json";
+
+Result<bool> IsSet(ObjectRegistry& registry, ObjectHandle object, Guid id) noexcept {
+    const PathStep step{id};
+    return PathIsOptionalSet(registry, registry.OwnerAccess(), object,
+                             PropertyPath{Span<const PathStep>(&step, 1)});
+}
+
+} // namespace
+
+// Optional 스크립트 필드(수·string·수학 내부)의 등록·캡처·엔진 경로·VM 쓰기·거부·그래프 왕복.
+TEST(ScriptFieldTypes_OptionalFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 3});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), OptionalProgram, "Holder.spark", OptionalManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        REQUIRE(types.Acquire(HolderType));
+        {
+            // 엔진 필드 형식: value Optional, element = 내부(수·Utf8String·double 판 struct).
+            auto lease = types.Acquire(HolderType);
+            REQUIRE(lease);
+            const FieldSchema* count = FieldOf(lease.Value(), CountId);
+            const FieldSchema* label = FieldOf(lease.Value(), LabelId);
+            const FieldSchema* spot = FieldOf(lease.Value(), OptionalSpotId);
+            const FieldSchema* place = FieldOf(lease.Value(), OptionalPlaceId);
+            REQUIRE(count && label && spot && place);
+            CHECK(count->value.kind == ValueKind::Optional);
+            CHECK(count->element.kind == ValueKind::Int32);
+            CHECK(FieldOf(lease.Value(), BigId)->element.kind == ValueKind::Int64);
+            CHECK(FieldOf(lease.Value(), FlagId)->element.kind == ValueKind::Bool);
+            CHECK(FieldOf(lease.Value(), RatioId)->element.kind == ValueKind::Float32);
+            CHECK(label->element.kind == ValueKind::Utf8String);
+            CHECK(spot->element.kind == ValueKind::Struct &&
+                  spot->element.type == TypeIdOf<Vec3d>());
+            CHECK(place->element.type == TypeIdOf<Transform>());
+            CHECK(FieldOf(lease.Value(), OptionalTintId)->element.type == TypeIdOf<LinearColor>());
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        const Guid x = MemberOf(types, TypeIdOf<Vec3d>(), "x");
+        const Guid y = MemberOf(types, TypeIdOf<Vec3d>(), "y");
+        const Guid red = MemberOf(types, TypeIdOf<LinearColor>(), "r");
+        const Guid translation = MemberOf(types, TypeIdOf<Transform>(), "translation");
+        {
+            // 파생 Sparks 클래스는 상속한 Optional 수학 필드를 같은 형식으로 싣는다.
+            auto sub = registry.NewObject<CallTarget>(access, SubType, {}, {});
+            REQUIRE(sub);
+            FieldValue inherited(allocator);
+            REQUIRE(ReadPath(registry, sub.Value().Handle(), {OptionalSpotId, y}, inherited));
+            CHECK(inherited.float64 == 2.0);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, HolderType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Holder.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+
+            // 캡처: 있음(Count 3·Flag true·Spot)과 없음(Big·Ratio·Label·Place).
+            FieldValue value(allocator);
+            REQUIRE(ReadPath(registry, handle, {CountId}, value));
+            CHECK(value.present && value.signedInteger == 3);
+            REQUIRE(ReadPath(registry, handle, {FlagId}, value));
+            CHECK(value.present && value.boolean);
+            REQUIRE(ReadPath(registry, handle, {BigId}, value));
+            CHECK(!value.present);
+            REQUIRE(ReadPath(registry, handle, {RatioId}, value));
+            CHECK(!value.present);
+            REQUIRE(ReadPath(registry, handle, {LabelId}, value));
+            CHECK(!value.present);
+            auto spotSet = IsSet(registry, handle, OptionalSpotId);
+            REQUIRE(spotSet);
+            CHECK(spotSet.Value());
+            REQUIRE(ReadPath(registry, handle, {OptionalSpotId, y}, value));
+            CHECK(value.float64 == 2.0);
+            auto placeSet = IsSet(registry, handle, OptionalPlaceId);
+            REQUIRE(placeSet);
+            CHECK(!placeSet.Value());
+
+            // 단일 값 내부: present 쓰기 → VM [1, 값], present = false → [0, 0].
+            FieldValue count(allocator);
+            count.kind = ValueKind::Int32;
+            count.present = true;
+            count.signedInteger = 7;
+            REQUIRE(WritePath(registry, handle, {CountId}, count));
+            REQUIRE(call("GCount", {}));
+            CHECK(returned(0) == 1 && returned(1) == 7);
+            count.present = false;
+            REQUIRE(WritePath(registry, handle, {CountId}, count));
+            REQUIRE(call("GCount", {}));
+            CHECK(returned(0) == 0 && returned(1) == 0);
+            FieldValue big(allocator);
+            big.kind = ValueKind::Int64;
+            big.present = true;
+            big.signedInteger = int64{1} << 40;
+            REQUIRE(WritePath(registry, handle, {BigId}, big));
+            REQUIRE(call("GBig", {}));
+            CHECK(returned(0) == 1 && returned(1) == (uint64{1} << 40));
+            // 음수(부호 확장) 왕복.
+            big.signedInteger = -5;
+            REQUIRE(WritePath(registry, handle, {BigId}, big));
+            REQUIRE(call("GBig", {}));
+            CHECK(returned(0) == 1 && static_cast<int64>(returned(1)) == -5);
+            REQUIRE(ReadPath(registry, handle, {BigId}, value));
+            CHECK(value.present && value.signedInteger == -5);
+            big.signedInteger = int64{1} << 40;
+            REQUIRE(WritePath(registry, handle, {BigId}, big));
+
+            // 엔진 실수의 NaN·무한은 VM에 넣지 않는다(Optional 내부·비 Optional 모두 — 값 유지).
+            const double nan = platform::BitCast<double>(uint64{0x7ff8000000000000});
+            FieldValue ratio(allocator);
+            ratio.kind = ValueKind::Float32;
+            ratio.present = true;
+            ratio.float32 = 0.5f;
+            REQUIRE(WritePath(registry, handle, {RatioId}, ratio));
+            ratio.float32 = static_cast<float>(nan);
+            CHECK(!WritePath(registry, handle, {RatioId}, ratio));
+            REQUIRE(call("GRatio", {}));
+            CHECK(returned(0) == 1 && RealOf(returned(1)) == 0.5);
+            FieldValue speed(allocator);
+            speed.kind = ValueKind::Float64;
+            speed.float64 = nan;
+            CHECK(!WritePath(registry, handle, {SpeedId}, speed));
+            REQUIRE(call("GSpeed", {}));
+            CHECK(RealOf(returned(0)) == 1.5);
+
+            // string?: 빈 문자열도 있음, present = false는 null.
+            FieldValue label(allocator);
+            label.kind = ValueKind::Utf8String;
+            label.present = true;
+            REQUIRE(WritePath(registry, handle, {LabelId}, label));
+            REQUIRE(call("GLabel", {}));
+            CHECK(runtime.Session().Execution().ReturnedBuffers()[0] != nullptr);
+            runtime.Session().Execution().ReleaseReturned();
+            label.present = false;
+            REQUIRE(WritePath(registry, handle, {LabelId}, label));
+            REQUIRE(call("GLabel", {}));
+            CHECK(runtime.Session().Execution().ReturnedBuffers()[0] == nullptr);
+
+            // VM 없음 → "" 쓰기는 바뀐 값이다(통지·엔진 읽기가 있음).
+            REQUIRE(call("SLabelEmpty", {}));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {LabelId}, value));
+            CHECK(value.present && value.string.ByteCount() == 0);
+            REQUIRE(call("ClearLabel", {}));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {LabelId}, value));
+            CHECK(!value.present);
+
+            // 수학 내부: 엔진 Reset·Emplace(상자 경유) → VM, 잎 쓰기(인라인 4 slot).
+            const PathStep spotStep{OptionalSpotId};
+            const PropertyPath spotPath{Span<const PathStep>(&spotStep, 1)};
+            REQUIRE(PathResetOptional(registry, access, handle, spotPath));
+            REQUIRE(call("GSpot", {}));
+            CHECK(returned(0) == 0 && returned(1) == 0 && returned(3) == 0);
+            REQUIRE(PathEmplaceOptional(registry, access, handle, spotPath));
+            FieldValue real(allocator);
+            real.kind = ValueKind::Float64;
+            real.float64 = 5.0;
+            REQUIRE(WritePath(registry, handle, {OptionalSpotId, x}, real));
+            REQUIRE(call("GSpot", {}));
+            CHECK(returned(0) == 1 && RealOf(returned(1)) == 5.0 && RealOf(returned(2)) == 0.0);
+
+            // 비유한 성분은 넣지 않는다(값 유지).
+            real.float64 = platform::BitCast<double>(uint64{0x7ff8000000000000});
+            CHECK(!WritePath(registry, handle, {OptionalSpotId, x}, real));
+            REQUIRE(call("GSpot", {}));
+            CHECK(RealOf(returned(1)) == 5.0);
+
+            // Transform?(11 slot — 블록 준비): VM 쓰기 → 엔진 읽기, 엔진 잎 쓰기.
+            REQUIRE(call("SPlace", {}));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {OptionalPlaceId, translation, y}, value));
+            CHECK(value.float64 == 5.0);
+            real.float64 = 9.0;
+            REQUIRE(WritePath(registry, handle, {OptionalPlaceId, translation, x}, real));
+            REQUIRE(ReadPath(registry, handle, {OptionalPlaceId, translation, x}, value));
+            CHECK(value.float64 == 9.0);
+
+            // Color?: 있음의 범위 밖은 미리 경고와 load 실패, 없음은 경고 없음.
+            const uint64 huge[] = {Real(1e39)};
+            REQUIRE(call("STint", huge));
+            runtime.FlushFieldWrites();
+            CHECK(!ReadPath(registry, handle, {OptionalTintId, red}, value));
+            logs.Pump();
+            CHECK(
+                CapturedScriptLogs.Contains("Tint of Holder was set to a value its engine field"));
+            CHECK(CapturedScriptLogs.Contains("Tint of Holder holds a value its engine field"));
+            CapturedScriptLogs.Reset();
+            REQUIRE(call("ClearTint", {}));
+            runtime.FlushFieldWrites();
+            logs.Pump();
+            CHECK(!CapturedScriptLogs.Contains("Tint of Holder was set"));
+
+            // VM이 만들 수 없는 표지는 원인 로그 뒤 load 실패다(저장소를 직접 바꿔 모사).
+            {
+                sparks::VmFieldLocation location;
+                const uint32 holder = ClassNamed(*module, "Holder");
+                REQUIRE(runtime.Session().FieldLocation(
+                    *linked.Value(), holder, module->classes[holder].firstField, location));
+                const sparks::VmInstanceStorage storage =
+                    runtime.Session().InstanceStorage(instance);
+                const uint64 saved = storage.scalars[location.at];
+                storage.scalars[location.at] = 2;
+                CHECK(!ReadPath(registry, handle, {CountId}, value));
+                storage.scalars[location.at] = saved;
+                logs.Pump();
+                CHECK(CapturedScriptLogs.Contains("optional value with flag 2"));
+            }
+
+            // 그래프 왕복: 없음은 없음, 있음은 값으로 돌아온다.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(ReadPath(registry, copy, {CountId}, value));
+                CHECK(!value.present);
+                REQUIRE(ReadPath(registry, copy, {BigId}, value));
+                CHECK(value.present && value.signedInteger == (int64{1} << 40));
+                REQUIRE(ReadPath(registry, copy, {LabelId}, value));
+                CHECK(!value.present);
+                REQUIRE(ReadPath(registry, copy, {OptionalSpotId, x}, value));
+                CHECK(value.float64 == 5.0);
+                REQUIRE(ReadPath(registry, copy, {OptionalPlaceId, translation, x}, value));
+                CHECK(value.float64 == 9.0);
+                auto tintSet = IsSet(registry, copy, OptionalTintId);
+                REQUIRE(tintSet);
+                CHECK(!tintSet.Value());
+            }
+
+            // 바꾸지 않은 객체는 레코드와 차이가 없다(없음·있음 모두 생략).
+            auto plain = registry.NewObject<CallTarget>(access, HolderType, {}, {});
+            REQUIRE(plain);
+            Array<PropertyPathBuffer> diff(allocator);
+            REQUIRE(FindChangedFields(registry, access, plain.Value().Handle(), allocator, diff));
+            CHECK(diff.IsEmpty());
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr usize EnumSchemaBytes = 2048;
+
+constexpr StringView EnumSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "Quality", "id": @{Quality}, "kind": "enum", "cases": [ "Low", "High" ] },
+{ "name": "Bias", "id": @{Bias}, "kind": "enum", "cases": [ "Low", "Zero", "High" ] }
+] })";
+
+constexpr StringView EnumProgram = R"(class Tuned : CallTarget {
+    @save var Grade: Quality = Quality.High;
+    @save var Tilt: Bias = Bias.Low;
+    @save var Maybe: Quality?;
+    var Count = 1;
+
+    fn GGrade(): Quality {
+        return Grade;
+    }
+
+    fn GMaybe(): Quality? {
+        return Maybe;
+    }
+
+    fn SMaybe() {
+        Maybe = Quality.High;
+    }
+
+    fn GTilt(): Bias {
+        return Tilt;
+    }
+}
+)";
+
+constexpr TypeId TunedType{0, 0x801};
+constexpr Guid GradeId{0, 0x811};
+constexpr Guid TiltId{0, 0x812};
+constexpr Guid MaybeId{0, 0x813};
+
+constexpr StringView EnumManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Tuned.Tuned", "id": "00000000000000000000000000000801", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Tuned.Tuned.Grade", "id": "00000000000000000000000000000811", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Tuned.Tuned.Tilt", "id": "00000000000000000000000000000812", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Tuned.Tuned.Maybe", "id": "00000000000000000000000000000813", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Tuned.Tuned.Count", "id": "00000000000000000000000000000814", "aliases": [], "retired": false }
+] })json";
+
+FieldValue EnumValue(Allocator& allocator, TypeId type, int64 value) noexcept {
+    FieldValue out(allocator);
+    out.kind = ValueKind::Enum;
+    out.type = type;
+    out.signedInteger = value;
+    return out;
+}
+
+} // namespace
+
+// 엔진 enum `E`·`E?` 스크립트 필드의 등록·캡처·엔진 경로·VM·분리 상자·거부·그래프 왕복.
+TEST(ScriptFieldTypes_EnumFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    const TypeId quality = GeneratedType<reflection_fixture::TextQuality>::Id();
+    const TypeId bias = GeneratedType<reflection_fixture::Bias>::Id();
+    const NamedTypeId named[] = {{"Quality", quality}, {"Bias", bias}};
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 4});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<EnumSchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, named, EnumSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), EnumProgram, "Tuned.spark", EnumManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        {
+            // 수 필드에 대상 TypeId가 붙은 CLAS(손으로 만든 모사)는 등록이 거부한다.
+            ScriptRuntime runtime(allocator, registry, access);
+            StringBuilder<256> reason(allocator);
+            auto& fields = const_cast<sparks::BytecodeModule*>(module)->classFields;
+            const sparks::BytecodeClass& tuned = module->classes[ClassNamed(*module, "Tuned")];
+            sparks::BytecodeTypeField& count = fields[tuned.firstField + 3];
+            const sparks::BytecodeStableId saved = count.targetId;
+            count.targetId = sparks::BytecodeStableId{quality.high, quality.low};
+            auto linked = runtime.AddModule(*module, reason);
+            REQUIRE(linked);
+            auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+            CHECK(!registered && registered.Error() == ErrorCode::InvalidArgument);
+            CHECK(reason.View().Find("a number field carries a target TypeId",
+                                     StringComparison::CaseSensitive) != StringView::NotFound);
+            count.targetId = saved;
+        }
+
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        REQUIRE(types.Acquire(TunedType));
+        {
+            auto lease = types.Acquire(TunedType);
+            REQUIRE(lease);
+            const FieldSchema* grade = FieldOf(lease.Value(), GradeId);
+            const FieldSchema* maybe = FieldOf(lease.Value(), MaybeId);
+            REQUIRE(grade && maybe);
+            CHECK(grade->value.kind == ValueKind::Enum && grade->value.type == quality);
+            CHECK(FieldOf(lease.Value(), TiltId)->value.type == bias);
+            CHECK(maybe->value.kind == ValueKind::Optional);
+            CHECK(maybe->element.kind == ValueKind::Enum && maybe->element.type == quality);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, TunedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Tuned.").Append(method);
+                auto called =
+                    runtime.Session().Call(instance, *linked.Value(),
+                                           FunctionNamed(*module, qualified.View()), {}, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+
+            // 캡처 초기값은 enumerator 값으로 읽힌다(case가 아니다 — Bias.Low는 -2).
+            FieldValue value(allocator);
+            REQUIRE(ReadPath(registry, handle, {GradeId}, value));
+            CHECK(value.kind == ValueKind::Enum && value.type == quality);
+            CHECK(value.signedInteger == static_cast<int64>(reflection_fixture::TextQuality::High));
+            REQUIRE(ReadPath(registry, handle, {TiltId}, value));
+            CHECK(value.signedInteger == -2);
+            REQUIRE(ReadPath(registry, handle, {MaybeId}, value));
+            CHECK(!value.present);
+
+            // 엔진 쓰기 → VM case.
+            REQUIRE(WritePath(registry, handle, {GradeId},
+                              EnumValue(allocator, quality,
+                                        static_cast<int64>(reflection_fixture::TextQuality::Low))));
+            REQUIRE(call("GGrade"));
+            CHECK(returned(0) == 0);
+            REQUIRE(WritePath(
+                registry, handle, {TiltId},
+                EnumValue(allocator, bias, static_cast<int64>(reflection_fixture::Bias::High))));
+            REQUIRE(call("GTilt"));
+            CHECK(returned(0) == 2);
+
+            // Hidden enumerator는 Sparks case가 없어 거부한다(값 유지).
+            CHECK(
+                !WritePath(registry, handle, {GradeId},
+                           EnumValue(allocator, quality,
+                                     static_cast<int64>(reflection_fixture::TextQuality::Secret))));
+            logs.Pump();
+            CHECK(CapturedScriptLogs.Contains("has no Sparks case (hidden or undeclared)"));
+            REQUIRE(call("GGrade"));
+            CHECK(returned(0) == 0);
+
+            // `E?`: VM 쓰기 → 엔진 있음, 엔진 없음 쓰기 → VM [0, 0].
+            REQUIRE(call("SMaybe"));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {MaybeId}, value));
+            CHECK(value.present &&
+                  value.signedInteger == static_cast<int64>(reflection_fixture::TextQuality::High));
+            FieldValue none = EnumValue(allocator, quality, 0);
+            none.present = false;
+            REQUIRE(WritePath(registry, handle, {MaybeId}, none));
+            REQUIRE(call("GMaybe"));
+            CHECK(returned(0) == 0 && returned(1) == 0);
+
+            // 분리 상자 경로(형식 지움 진입): 상자 읽기·쓰기 뒤 붙이면 상자 값이 들어간다.
+            {
+                const PathStep step{GradeId};
+                const PropertyPath path{Span<const PathStep>(&step, 1)};
+                DetachedValue box(allocator);
+                REQUIRE(PathDetach(registry, access, handle, path, box));
+                FieldValue boxed(allocator);
+                REQUIRE(PathRead(registry, access, PathTarget::Value(box), path, boxed));
+                CHECK(boxed.kind == ValueKind::Enum && boxed.signedInteger == 0);
+                REQUIRE(PathWrite(
+                    registry, access, PathTarget::Value(box), path,
+                    EnumValue(allocator, quality,
+                              static_cast<int64>(reflection_fixture::TextQuality::High))));
+                PreparedAttach prepared;
+                REQUIRE(PathPrepareAttach(registry, access, handle, path, box, prepared));
+                auto owner = registry.Resolve<Object>(access, handle);
+                REQUIRE(owner);
+                auto stamp = registry.MutationStamp(access, handle);
+                REQUIRE(stamp);
+                auto batch = registry.BeginBatchPublish(access, handle, stamp.Value(), {}, {});
+                REQUIRE(batch);
+                prepared.Publish(batch.Value());
+                batch.Value().End();
+            }
+
+            REQUIRE(call("GGrade"));
+            CHECK(returned(0) == 1);
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(ReadPath(registry, copy, {GradeId}, value));
+                CHECK(value.signedInteger ==
+                      static_cast<int64>(reflection_fixture::TextQuality::High));
+                REQUIRE(ReadPath(registry, copy, {TiltId}, value));
+                CHECK(value.signedInteger == static_cast<int64>(reflection_fixture::Bias::High));
+                REQUIRE(ReadPath(registry, copy, {MaybeId}, value));
+                CHECK(!value.present);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    {
+        // Sparks enum 필드는 런타임 enum 등록(f8e) 전이라 사유와 함께 거부한다.
+        ObjectRegistry registry(allocator, types, {0x5346, 5});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<EnumSchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, named, EnumSchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(),
+                           "enum Local {\n    A,\n    B\n}\n\nclass Locals : CallTarget {\n    var "
+                           "Pick: Local = Local.A;\n}\n",
+                           "Locals.spark", R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Locals.Local", "id": "00000000000000000000000000000901", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Locals.Local.A", "id": "00000000000000000000000000000902", "aliases": [], "retired": false },
+{ "kind": "enumCase", "name": "Game/Locals.Local.B", "id": "00000000000000000000000000000903", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Locals.Locals", "id": "00000000000000000000000000000904", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Locals.Locals.Pick", "id": "00000000000000000000000000000905", "aliases": [], "retired": false }
+] })json");
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+        CHECK(!registered && registered.Error() == ErrorCode::Unsupported);
+        if (reason.View().Find("Sparks enum fields arrive in EI2f8e",
+                               StringComparison::CaseSensitive) == StringView::NotFound) {
+            FailWith("refusal", reason.View());
+        }
         REQUIRE(registry.Shutdown(access));
     }
 

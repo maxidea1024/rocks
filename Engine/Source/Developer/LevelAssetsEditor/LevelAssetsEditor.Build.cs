@@ -18,4 +18,7 @@ public sealed class LevelAssetsEditor : EngineModuleRules
     // LevelAssets: LevelAsset and the body encode and decode. AssetDatabase: the editor package set, the index and the hook table.
     // AssetCooker: the LevelAsset cook processor.
     protected override string[] PublicDependencies => ["Core", "LevelAssets", "AssetDatabase", "AssetRuntime", "AssetCooker", "World"];
+
+    // ContentHashing for the deterministic entity IDs of level duplicates (DeriveGuid — Docs/Design/LevelPackage section 4.2).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

@@ -659,33 +659,34 @@ Result<void> LoweringContext::TypeError(StringView message, IrType left, IrType 
     return Error(MaterialDiagnosticCode::TypeMismatch, StringView(), text.View());
 }
 
-Result<NodePropertyReader*> LoweringContext::Properties() noexcept {
+Result<nodegraph::NodePropertyReader*> LoweringContext::Properties() noexcept {
     if (!propertiesOpened_) {
         propertiesOpened_ = true;
         if (definition_.propertiesSchema == nullptr) {
-            return Result<NodePropertyReader*>::Success(nullptr);
+            return Result<nodegraph::NodePropertyReader*>::Success(nullptr);
         }
 
-        auto reader = NodePropertyReader::Open(scratch_, node_.properties.bytes.View(),
-                                               definition_.propertiesSchema());
+        auto reader = nodegraph::NodePropertyReader::Open(scratch_, node_.properties.bytes.View(),
+                                                          definition_.propertiesSchema());
         if (!reader) {
             if (reader.Error() == ErrorCode::OutOfMemory) {
-                return Result<NodePropertyReader*>::Failure(reader.Error());
+                return Result<nodegraph::NodePropertyReader*>::Failure(reader.Error());
             }
 
             if (auto reported = Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
                                       "Node properties cannot be read");
                 !reported) {
-                return Result<NodePropertyReader*>::Failure(reported.Error());
+                return Result<nodegraph::NodePropertyReader*>::Failure(reported.Error());
             }
 
-            return Result<NodePropertyReader*>::Success(nullptr);
+            return Result<nodegraph::NodePropertyReader*>::Success(nullptr);
         }
 
         properties_ = Move(reader.Value());
     }
 
-    return Result<NodePropertyReader*>::Success(properties_ ? &properties_.Value() : nullptr);
+    return Result<nodegraph::NodePropertyReader*>::Success(properties_ ? &properties_.Value()
+                                                                       : nullptr);
 }
 
 namespace {
@@ -726,33 +727,34 @@ Result<bool> LoweringReadProperty(LoweringContext& context, T fallback, T& out,
 } // namespace
 
 Result<bool> LoweringContext::ReadFloat(StringView field, float fallback, float& out) noexcept {
-    return LoweringReadProperty(*this, fallback, out, [&](NodePropertyReader& reader) {
+    return LoweringReadProperty(*this, fallback, out, [&](nodegraph::NodePropertyReader& reader) {
         return reader.ReadFloat(field, fallback);
     });
 }
 
 Result<bool> LoweringContext::ReadDouble(StringView field, double fallback, double& out) noexcept {
-    return LoweringReadProperty(*this, fallback, out, [&](NodePropertyReader& reader) {
+    return LoweringReadProperty(*this, fallback, out, [&](nodegraph::NodePropertyReader& reader) {
         return reader.ReadDouble(field, fallback);
     });
 }
 
 Result<bool> LoweringContext::ReadInteger(StringView field, int64 fallback, int64& out) noexcept {
-    return LoweringReadProperty(*this, fallback, out, [&](NodePropertyReader& reader) {
+    return LoweringReadProperty(*this, fallback, out, [&](nodegraph::NodePropertyReader& reader) {
         return reader.ReadInteger(field, fallback);
     });
 }
 
 Result<bool> LoweringContext::ReadBool(StringView field, bool fallback, bool& out) noexcept {
-    return LoweringReadProperty(*this, fallback, out, [&](NodePropertyReader& reader) {
+    return LoweringReadProperty(*this, fallback, out, [&](nodegraph::NodePropertyReader& reader) {
         return reader.ReadBool(field, fallback);
     });
 }
 
 Result<bool> LoweringContext::ReadGuid(StringView field, Guid& out) noexcept {
-    auto read = LoweringReadProperty(*this, Guid{}, out, [&](NodePropertyReader& reader) {
-        return reader.ReadGuid(field, Guid{});
-    });
+    auto read =
+        LoweringReadProperty(*this, Guid{}, out, [&](nodegraph::NodePropertyReader& reader) {
+            return reader.ReadGuid(field, Guid{});
+        });
     if (!read || !read.Value() || field != StringView("parameterId")) {
         return read;
     }
@@ -877,7 +879,7 @@ bool LoweringContext::SampledCopy() const noexcept {
 }
 
 Result<bool> LoweringContext::ReadRawParameterId(Guid& out) noexcept {
-    return LoweringReadProperty(*this, Guid{}, out, [&](NodePropertyReader& reader) {
+    return LoweringReadProperty(*this, Guid{}, out, [&](nodegraph::NodePropertyReader& reader) {
         return reader.ReadGuid("parameterId", Guid{});
     });
 }
@@ -1054,8 +1056,8 @@ Result<IrValueId> LoweringContext::PinValue(const MaterialPinDefinition& pin, Na
             continue;
         }
 
-        auto reader = NodePropertyReader::Open(scratch_, entry.value.bytes.View(),
-                                               GeneratedType<MaterialPinValue>::Schema());
+        auto reader = nodegraph::NodePropertyReader::Open(
+            scratch_, entry.value.bytes.View(), GeneratedType<MaterialPinValue>::Schema());
         float components[MaxIrComponents] = {0.0f, 0.0f, 0.0f, 0.0f};
         int64 count = 0;
         Result<void> read =

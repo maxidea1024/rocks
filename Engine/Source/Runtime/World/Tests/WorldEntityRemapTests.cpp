@@ -1,0 +1,315 @@
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/EntityRemap.h>
+#include <World/Level.generated.h>
+#include <World/World.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/SkipFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+// Entity ID 다시 매기기 시험이다(Docs/Design/LevelPackage/06-World.ko.md 6.10절 LP7w): 편집 World의
+// Level(SaveActor 둘 — 첫째는 둘째를, 둘째는 다른 Level Entity를 SoftEntityId로 가리킨다)을
+// 편입하지 않은 사본 Registry로 읽어 DeriveGuid(DuplicatedEntityDomain, 새 AssetId, 옛 값)로 다시
+// 매긴다. Actor entityGuid와 같은 그래프 값(첫째의 target)은 새 값, 다른 Level 값은 그대로이고
+// 대응표는 from 정렬이다. 같은 새 AssetId로 다시 하면 같은 값(결정적)이다. 편입한 Actor·빈 새
+// 값·겹치는 새 값·issue 없음은 InvalidArgument이고 그때 아무것도 바뀌지 않는다.
+using namespace rocks;
+using world_fixture::SaveActor;
+namespace world_entity_remap_tests_file {
+
+namespace {
+
+constexpr double FrameSeconds = 1.0 / 60.0;
+constexpr Guid OtherLevelEntity{0x0e7e0000ee110000ull, 0x99};
+constexpr Guid NewAsset{0x0a55e70000dd0000ull, 0x1};
+
+struct RemapFixture {
+    RemapFixture() noexcept : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+        WorldDesc desc;
+        desc.name = "EntityRemap";
+        desc.kind = WorldKind::Editor;
+        desc.context = {0x52454d50ull, 1};
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+    }
+
+    ~RemapFixture() {
+        if (world) {
+            CHECK(world->Shutdown());
+        }
+
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    bool registered = false;
+    UniquePtr<World> world;
+};
+
+Result<Guid> IssueDuplicated(void* user, Guid old) noexcept {
+    return Result<Guid>::Success(
+        DeriveGuid(World::DuplicatedEntityDomain, *static_cast<const Guid*>(user), old));
+}
+
+Result<Guid> IssueEmpty(void*, Guid) noexcept {
+    return Result<Guid>::Success(Guid{});
+}
+
+Result<Guid> IssueSame(void*, Guid) noexcept {
+    return Result<Guid>::Success(Guid{0x5a5e, 0x1});
+}
+
+// 사본 하나다(편입하지 않은 Registry의 Level과 그 Inner).
+struct DetachedCopy {
+    DetachedCopy(RemapFixture& fixture, uint32 salt) noexcept
+        : registry(fixture.allocator, fixture.types, {0x52454d43ull, salt}),
+          nodes(fixture.allocator) {
+    }
+
+    ~DetachedCopy() {
+        root = RootRef<Object>();
+        CHECK(registry.Shutdown(registry.OwnerAccess()));
+    }
+
+    bool Load(RemapFixture& fixture, ObjectHandle level) noexcept {
+        auto bytes = SaveObjectGraph(fixture.allocator, fixture.world->Objects(),
+                                     fixture.world->Access(), level);
+        if (!bytes) {
+            return false;
+        }
+
+        auto loaded = LoadObjectGraph(fixture.allocator, registry, fixture.types,
+                                      registry.OwnerAccess(), bytes.Value().View());
+        if (!loaded) {
+            return false;
+        }
+
+        root = Move(loaded.Value());
+        nodes.Clear();
+        // Level, 그 actors의 Actor, Actor마다 Inner(Component)다(Actor는 Level의 Inner가 아니다).
+        if (!nodes.TryPushBack(root.Handle())) {
+            return false;
+        }
+
+        Array<ObjectHandle> actors(nodes.GetAllocator());
+        {
+            auto loadedLevel = registry.Resolve<Level>(registry.OwnerAccess(), root.Handle());
+            if (!loadedLevel || !actors.TryAppend(loadedLevel.Value().Get().Value()->Actors())) {
+                return false;
+            }
+        }
+
+        for (const ObjectHandle actor : actors) {
+            if (!nodes.TryPushBack(actor) ||
+                !registry.CollectInners(registry.OwnerAccess(), actor, InnerOrder::DepthFirst,
+                                        nodes)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 사본 Actor의 (entityGuid, target)이다(Actor 순).
+    bool Actors(Array<Guid>& entities, Array<Guid>& targets) noexcept {
+        auto level = registry.Resolve<Level>(registry.OwnerAccess(), root.Handle());
+        if (!level) {
+            return false;
+        }
+
+        for (const ObjectHandle actor : level.Value().Get().Value()->Actors()) {
+            auto value = registry.Resolve<SaveActor>(registry.OwnerAccess(), actor);
+            if (!value || !entities.TryPushBack(value.Value().Get().Value()->GetEntityGuid()) ||
+                !targets.TryPushBack(value.Value().Get().Value()->target.entity)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    ObjectRegistry registry;
+    RootRef<Object> root;
+    Array<ObjectHandle> nodes;
+};
+
+} // namespace
+
+TEST(WorldEntityRemap_RemapsActorsAndSameGraphReferences) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Remap");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto first = world.SpawnActor<SaveActor>(params);
+    auto second = world.SpawnActor<SaveActor>(params);
+    REQUIRE(first && second);
+    const Guid firstEntity = world.GetEntityId(first.Value());
+    const Guid secondEntity = world.GetEntityId(second.Value());
+    REQUIRE(world.With<SaveActor>(first.Value(), [&](SaveActor& actor) noexcept {
+        actor.target.entity = secondEntity;
+        return true;
+    }));
+    REQUIRE(world.With<SaveActor>(second.Value(), [&](SaveActor& actor) noexcept {
+        actor.target.entity = OtherLevelEntity;
+        return true;
+    }));
+
+    const Guid asset = NewAsset;
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &IssueDuplicated;
+    callbacks.user = const_cast<Guid*>(&asset);
+    Array<Guid> firstRun(fixture.allocator);
+    {
+        DetachedCopy copy(fixture, 1);
+        REQUIRE(copy.Load(fixture, level.Value()));
+        Array<EntityRemap> issued(fixture.allocator);
+        REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                              copy.nodes.View(), callbacks, issued));
+        REQUIRE(issued.Size() == 2);
+        CHECK(issued[0].from.high < issued[1].from.high ||
+              (issued[0].from.high == issued[1].from.high &&
+               issued[0].from.low < issued[1].from.low));
+        Array<Guid> entities(fixture.allocator);
+        Array<Guid> targets(fixture.allocator);
+        REQUIRE(copy.Actors(entities, targets));
+        REQUIRE(entities.Size() == 2);
+        const Guid newFirst = DeriveGuid(World::DuplicatedEntityDomain, asset, firstEntity);
+        const Guid newSecond = DeriveGuid(World::DuplicatedEntityDomain, asset, secondEntity);
+        CHECK(entities[0] == newFirst && entities[1] == newSecond);
+        // 같은 그래프 값은 새 값, 다른 Level 값은 그대로다.
+        CHECK(targets[0] == newSecond && targets[1] == OtherLevelEntity);
+        REQUIRE(firstRun.TryAppend(entities.View()));
+    }
+
+    // 결정적: 같은 새 AssetId로 다른 사본을 다시 매기면 같은 값이다.
+    {
+        DetachedCopy copy(fixture, 2);
+        REQUIRE(copy.Load(fixture, level.Value()));
+        Array<EntityRemap> issued(fixture.allocator);
+        REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                              copy.nodes.View(), callbacks, issued));
+        Array<Guid> entities(fixture.allocator);
+        Array<Guid> targets(fixture.allocator);
+        REQUIRE(copy.Actors(entities, targets));
+        CHECK(entities.Size() == firstRun.Size() && entities[0] == firstRun[0] &&
+              entities[1] == firstRun[1]);
+    }
+
+    // 거부: 편입한 Actor, 빈 새 값, 겹치는 새 값, issue 없음 — 사본은 바뀌지 않는다.
+    {
+        Array<EntityRemap> issued(fixture.allocator);
+        const ObjectHandle adopted[] = {first.Value()};
+        CHECK(RemapEntities(world.Objects(), fixture.types, world.Access(), adopted, callbacks,
+                            issued)
+                  .Error() == ErrorCode::InvalidArgument);
+        DetachedCopy copy(fixture, 3);
+        REQUIRE(copy.Load(fixture, level.Value()));
+        EntityRemapCallbacks empty;
+        empty.issue = &IssueEmpty;
+        CHECK(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                            copy.nodes.View(), empty, issued)
+                  .Error() == ErrorCode::InvalidArgument);
+        EntityRemapCallbacks same;
+        same.issue = &IssueSame;
+        CHECK(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                            copy.nodes.View(), same, issued)
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                            copy.nodes.View(), EntityRemapCallbacks{}, issued)
+                  .Error() == ErrorCode::InvalidArgument);
+        Array<Guid> entities(fixture.allocator);
+        Array<Guid> targets(fixture.allocator);
+        REQUIRE(copy.Actors(entities, targets));
+        CHECK(entities[0] == firstEntity && targets[0] == secondEntity);
+    }
+}
+
+// 컨테이너 안 값(6.10절 — 배열·Map 값·Optional): Component의 SoftEntityId 값도 같은 그래프 값이면
+// 새 값, 다른 Level 값은 그대로다.
+TEST(WorldEntityRemap_RemapsValuesInsideContainers) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Containers");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto first = world.SpawnActor<SaveActor>(params);
+    auto second = world.SpawnActor<SaveActor>(params);
+    REQUIRE(first && second);
+    const Guid firstEntity = world.GetEntityId(first.Value());
+    const Guid secondEntity = world.GetEntityId(second.Value());
+    auto links = world.AddComponent<world_fixture::EntityLinksComponent>(first.Value());
+    REQUIRE(links);
+    REQUIRE(world.With<world_fixture::EntityLinksComponent>(
+        links.Value(), [&](world_fixture::EntityLinksComponent& value) noexcept {
+            SoftEntityId same(fixture.allocator);
+            SoftEntityId other(fixture.allocator);
+            SoftEntityId keyed(fixture.allocator);
+            SoftEntityId otherKeyed(fixture.allocator);
+            SoftEntityId maybe(fixture.allocator);
+            same.entity = secondEntity;
+            other.entity = OtherLevelEntity;
+            keyed.entity = secondEntity;
+            otherKeyed.entity = OtherLevelEntity;
+            maybe.entity = firstEntity;
+            return value.list.TryPushBack(Move(same)).IsOk() &&
+                   value.list.TryPushBack(Move(other)).IsOk() &&
+                   value.byKey.Insert(1, Move(keyed)).IsOk() &&
+                   value.byKey.Insert(2, Move(otherKeyed)).IsOk() &&
+                   (value.maybe.Emplace(Move(maybe)), true);
+        }));
+
+    const Guid asset = NewAsset;
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &IssueDuplicated;
+    callbacks.user = const_cast<Guid*>(&asset);
+    DetachedCopy copy(fixture, 4);
+    REQUIRE(copy.Load(fixture, level.Value()));
+    Array<EntityRemap> issued(fixture.allocator);
+    REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                          copy.nodes.View(), callbacks, issued));
+    const Guid newFirst = DeriveGuid(World::DuplicatedEntityDomain, asset, firstEntity);
+    const Guid newSecond = DeriveGuid(World::DuplicatedEntityDomain, asset, secondEntity);
+    bool checked = false;
+    for (const ObjectHandle node : copy.nodes) {
+        auto value = copy.registry.Resolve<world_fixture::EntityLinksComponent>(
+            copy.registry.OwnerAccess(), node);
+        if (!value) {
+            continue;
+        }
+
+        const world_fixture::EntityLinksComponent& component = *value.Value().Get().Value();
+        REQUIRE(component.list.Size() == 2);
+        CHECK(component.list[0].entity == newSecond &&
+              component.list[1].entity == OtherLevelEntity);
+        const SoftEntityId* keyed = component.byKey.Find(1);
+        const SoftEntityId* otherKeyed = component.byKey.Find(2);
+        REQUIRE(keyed != nullptr && otherKeyed != nullptr);
+        CHECK(keyed->entity == newSecond && otherKeyed->entity == OtherLevelEntity);
+        REQUIRE(component.maybe.HasValue());
+        CHECK(component.maybe.Value().entity == newFirst);
+        checked = true;
+    }
+
+    CHECK(checked);
+}
+
+} // namespace world_entity_remap_tests_file

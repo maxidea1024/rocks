@@ -153,11 +153,17 @@ struct LevelBodyEncodeResult {
 // 오류: graph 저장의 오류(외부 참조 — 본문 밖 강한 참조 InvalidArgument, 한도 CapacityExceeded,
 // Required InvalidArgument), DescribeLevelBody의 오류, level이 Level이 아님 TypeMismatch, 할당
 // 실패.
-ROCKS_LEVELASSETS_API Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects,
-                                                   TypeRegistry& types,
-                                                   const ObjectAccessContext& access,
-                                                   ObjectHandle level, LevelSaveConfig config,
-                                                   LevelBodyEncodeResult& out) noexcept;
+// 인코딩이 쓰는 Soft 값의 AssetId 바꾸기다(복제 — 원본 레벨 자신을 가리키는 값을 사본 id로, 4.2절).
+// from이 비면 바꾸지 않는다. 쓰임 표(softUses)는 바꾸기 전 값이다.
+struct LevelBodySoftRewrite {
+    AssetId from{};
+    AssetId to{};
+};
+
+ROCKS_LEVELASSETS_API Result<void>
+EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                const ObjectAccessContext& access, ObjectHandle level, LevelSaveConfig config,
+                LevelBodyEncodeResult& out, LevelBodySoftRewrite rewrite = {}) noexcept;
 
 // 해석 옵션이다.
 struct LevelBodyLoadOptions {
@@ -212,6 +218,12 @@ public:
     // 본문 노드 수다(Validate 전 0).
     usize NodeCount() const noexcept {
         return graph_.NodeCount();
+    }
+
+    // Commit 뒤의 노드 handle이다(local ID − 1 위치 — 건너뛴 노드 자리는 null, Stage가 살아 있는
+    // 동안 유효하다). 복제 hook이 본문 객체 전체를 다시 매길 때 쓴다(4.2절).
+    Span<const ObjectHandle> Nodes() const noexcept {
+        return graph_.Nodes();
     }
 
     // Validate가 건너뛴 노드 수다(skipUnknownTypes — 2.5절 LP9).

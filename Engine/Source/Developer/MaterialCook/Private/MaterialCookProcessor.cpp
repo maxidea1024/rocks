@@ -1286,8 +1286,8 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         objectAllocator = &pointer.Value()->staticPermutation.artifacts.GetAllocator();
     }
 
-    // 변형 판정(12.9절 MS6b 2항 — 부모 사슬 대비). 사슬 끝에 루트가 없으면 UE처럼(MI:2431–2435)
-    // 변형이 아니다.
+    // 변형 판정(12.11절 MS7c — 인스턴스 자기 데이터, 색인 태그와 같은 규칙). 사슬 끝에 루트가
+    // 없으면 UE처럼(MI:2431–2435) 변형이 아니다.
     bool variant = false;
     if (auto judged = IsMaterialStaticVariant(registry, access, asset)) {
         variant = judged.Value();

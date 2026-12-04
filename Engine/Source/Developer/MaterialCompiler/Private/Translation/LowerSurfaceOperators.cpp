@@ -11,6 +11,13 @@ namespace rocks::material::detail {
 
 namespace {
 
+// 연산의 parameter blending이다(UE bUseParameterBlending — MES:2013 Select는 늘 켠다).
+enum class SurfaceBlending : uint8 {
+    Never,
+    Property,
+    Always
+};
+
 // 연산 하나의 모양이다.
 struct SurfaceOperatorShape {
     SurfaceOperator op;
@@ -24,6 +31,8 @@ struct SurfaceOperatorShape {
     float operandDefault;
     // 허용되는 흐르는 종류(SurfaceFlow 비트)다.
     uint16 allowed;
+    // parameter blending을 정하는 방법이다(한도 셈 — 6.11절 LS1a).
+    SurfaceBlending blending;
 };
 
 constexpr uint16 OperatorSlabOnly = SurfaceFlowBit(SurfaceFlow::Slab);
@@ -186,6 +195,18 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
         record.threshold = threshold < 0.0f ? 0.0f : (threshold > 1.0f ? 1.0f : threshold);
     }
 
+    if (shape.blending == SurfaceBlending::Always) {
+        record.parameterBlending = true;
+    } else if (shape.blending == SurfaceBlending::Property) {
+        bool blending = false;
+        auto read = context.ReadBool("useParameterBlending", false, blending);
+        if (!read || !read.Value()) {
+            return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+        }
+
+        record.parameterBlending = blending;
+    }
+
     record.flow = flow;
     auto surface = context.MakeSurface(record);
     if (!surface) {
@@ -203,37 +224,45 @@ Result<void> LowerSurfaceHorizontalMix(LoweringContext& context) noexcept {
                                         "Foreground",
                                         "Mix",
                                         OperatorDefaultMix,
-                                        OperatorSlabOnly};
+                                        OperatorSlabOnly,
+                                        SurfaceBlending::Property};
     return LowerSurfaceOperator(context, shape);
 }
 
 // UE SubstrateVerticalLayering(MES:2791–2993).
 Result<void> LowerSurfaceVerticalLayer(LoweringContext& context) noexcept {
-    const SurfaceOperatorShape shape = {
-        SurfaceOperator::VerticalLayer, "Vertical",      "Top", "Base", "Thickness",
-        OperatorDefaultThicknessCm,     OperatorSlabOnly};
+    const SurfaceOperatorShape shape = {SurfaceOperator::VerticalLayer,
+                                        "Vertical",
+                                        "Top",
+                                        "Base",
+                                        "Thickness",
+                                        OperatorDefaultThicknessCm,
+                                        OperatorSlabOnly,
+                                        SurfaceBlending::Property};
     return LowerSurfaceOperator(context, shape);
 }
 
 // UE SubstrateAdd(MES:2997–3168) — 매개변수 입력이 없다(operand는 쓰지 않는 상수).
 Result<void> LowerSurfaceAdd(LoweringContext& context) noexcept {
-    const SurfaceOperatorShape shape = {SurfaceOperator::Add, "Add", "A", "B", StringView(), 1.0f,
-                                        OperatorSlabOnly};
+    const SurfaceOperatorShape shape = {
+        SurfaceOperator::Add,     "Add", "A", "B", StringView(), 1.0f, OperatorSlabOnly,
+        SurfaceBlending::Property};
     return LowerSurfaceOperator(context, shape);
 }
 
 // UE SubstrateWeight(MES:3172–3297).
 Result<void> LowerSurfaceWeight(LoweringContext& context) noexcept {
     const SurfaceOperatorShape shape = {
-        SurfaceOperator::Weight, "Weight", "A", StringView(), "Weight", 1.0f,
-        OperatorWeightAllowed};
+        SurfaceOperator::Weight, "Weight", "A", StringView(), "Weight", 1.0f, OperatorWeightAllowed,
+        SurfaceBlending::Never};
     return LowerSurfaceOperator(context, shape);
 }
 
 // UE SubstrateSelect(MES:3301–3488).
 Result<void> LowerSurfaceSelect(LoweringContext& context) noexcept {
     const SurfaceOperatorShape shape = {
-        SurfaceOperator::Select, "Select", "A", "B", "SelectValue", 0.0f, OperatorSelectAllowed};
+        SurfaceOperator::Select, "Select", "A", "B", "SelectValue", 0.0f, OperatorSelectAllowed,
+        SurfaceBlending::Always};
     return LowerSurfaceOperator(context, shape);
 }
 

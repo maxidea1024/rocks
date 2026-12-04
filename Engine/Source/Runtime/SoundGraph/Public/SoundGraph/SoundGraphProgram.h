@@ -167,8 +167,8 @@ public:
     Result<uint32> AddNode(StringView typeId, const SoundNodeSettings& settings) noexcept;
 
     // 사용자 그래프 입력을 더한다(입력 번호 — SoundGraphBuiltinInputs부터). 이름 중복·예약 이름
-    // (OnPlay·OnFinished·StartTime)·Audio·Trigger 아닌 타입 규칙 위반은 InvalidArgument다(Trigger
-    // 파라미터는 받는다).
+    // (OnPlay·OnFinished·StartTime)·Audio·Trigger 아닌 타입 규칙 위반·Clip 기본값 번호가 clip 표
+    // 밖(NoSoundClip 제외)은 InvalidArgument다(Trigger 파라미터는 받는다).
     Result<uint32> AddInput(StringView name, SoundPinType type,
                             const SoundValue& defaultValue) noexcept;
 
@@ -179,7 +179,8 @@ public:
     Result<void> ConnectInput(uint32 input, uint32 toNode, uint32 toPin) noexcept;
 
     // 이어지지 않은 노드 입력의 값이다(설명 기본값을 덮는다 — 값 타입만). Clip 값은 AddClip 번호를
-    // intValue에 둔다(clipValue는 쓰지 않는다).
+    // intValue에 둔다(clipValue는 쓰지 않는다, NoSoundClip은 clip 없음). 번호가 clip 표 밖이면
+    // InvalidArgument다.
     Result<void> SetDefault(uint32 node, uint32 pin, const SoundValue& value) noexcept;
 
     // 프로그램이 쥘 clip 상수를 더한다(번호). null pcm은 InvalidArgument다.

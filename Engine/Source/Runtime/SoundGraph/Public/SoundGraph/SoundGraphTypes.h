@@ -26,6 +26,9 @@ inline constexpr uint32 SoundNodeSettingCount = 4;
 inline constexpr uint32 MaxSoundGraphNodes = 4096;
 inline constexpr uint32 MaxSoundGraphInputs = 256;
 inline constexpr uint32 MaxSoundGraphArray = 256;
+// Clip 값의 "clip 없음" 번호다(SoundValue::intValue — 빌더 clip 표 번호, 3.57.17절). 연결도
+// 기본값도 없는 Clip 입력은 clip 없음이다.
+inline constexpr int32 NoSoundClip = -1;
 
 // 핀 타입이다(3.57.3절).
 enum class SoundPinType : uint8 {
@@ -114,9 +117,11 @@ struct SoundValue {
         return result;
     }
 
+    // type의 빈 값이다(Clip은 clip 없음).
     static SoundValue Of(SoundPinType type) noexcept {
         SoundValue result;
         result.type = type;
+        result.intValue = type == SoundPinType::Clip ? NoSoundClip : 0;
         return result;
     }
 };
@@ -144,6 +149,8 @@ struct SoundNodeLayout {
 
     void AddInput(StringView name, SoundPinType type, SoundValue value = {}) noexcept {
         ROCKS_ASSERT(inputCount < MaxSoundNodePins);
+        // Clip 입력의 기본값은 늘 clip 없음이다(literal clip 기본값은 없다).
+        value = type == SoundPinType::Clip ? SoundValue::Of(type) : value;
         value.type = type;
         inputs[inputCount++] = SoundPinDesc{name, type, value};
     }

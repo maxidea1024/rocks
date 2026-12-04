@@ -749,4 +749,33 @@ TEST(ColorArithmeticKeepsHdrAndAlpha) {
     CHECK(LinearColor(1.0f, 1.0f, 1.0f, 1.0f) / 3.0f ==
           LinearColor(1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f));
 }
+// 색 온도: UE 5.8 FColorSpace::MakeFromColorTemperature(작업 색공간 sRGB·D65)와 같은 식(값은 같은
+// 식을 따로 계산한 것 — float 오차 허용), [1000, 15000]으로 자르고 음수 채널은 0, alpha
+// 1이다(Docs/Design/Renderer 24.2절).
+TEST(LinearColorFromColorTemperatureMatchesUe) {
+    struct Case {
+        float kelvin;
+        float r;
+        float g;
+        float b;
+    };
+    const Case cases[] = {{6500.0f, 1.04415548f, 0.98326838f, 1.03569281f},
+                          {3200.0f, 1.67914295f, 0.86623722f, 0.32472971f},
+                          {1000.0f, 4.60024834f, 0.03975270f, 0.0f},
+                          {500.0f, 4.60024834f, 0.03975270f, 0.0f},
+                          {15000.0f, 0.78461903f, 0.99252671f, 1.70842803f},
+                          {20000.0f, 0.78461903f, 0.99252671f, 1.70842803f}};
+    constexpr float Tolerance = 1e-4f;
+    const auto near = [](float a, float b) noexcept {
+        return (a > b ? a - b : b - a) <= Tolerance;
+    };
+    for (const Case& value : cases) {
+        const LinearColor color = LinearColor::FromColorTemperature(value.kelvin);
+        CHECK(near(color.r, value.r));
+        CHECK(near(color.g, value.g));
+        CHECK(near(color.b, value.b));
+        CHECK(color.a == 1.0f);
+    }
+}
+
 } // namespace color_tests_file

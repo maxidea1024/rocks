@@ -64,6 +64,13 @@ Result<void> FailTranslation(AssetImportContext& context, AssetDiagnosticCode co
 Result<void> ForwardSettingWarnings(AssetImportContext& context,
                                     Span<const ExchangeSettingWarning> warnings) noexcept;
 
+// text(Rocks 리플렉션 JSON 객체 하나 — 참조는 UE objectPath 텍스트)를 output에 ImportJson하고
+// 게시한다. 참조는 options.references의 AssetId로 열어 Hard로 건다. 진단을 남긴 거부는
+// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+Result<void> ImportExchangeJson(AssetImportContext& context,
+                                const UnrealExchangeImportOptions& options, StringView text,
+                                ObjectHandle output, Allocator& allocator) noexcept;
+
 // 머티리얼·함수 그래프의 스키마 진단이다(8.7절 14번 UX4b1b2 3 — MaterialCook 파일 임포터와 같다):
 // 오류가 있으면 InvalidSource / InvalidArgument(detail = 첫 오류의 진단 코드), 경고는
 // MaterialTranslationWarning(detail = 진단 코드), info는 남기지 않는다. graph.domain의 schema가

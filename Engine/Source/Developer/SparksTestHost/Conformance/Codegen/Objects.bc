@@ -62,18 +62,21 @@ t53 = "Stats{Level:int,Offset:vec3}"
 t54 = "State"
 t55 = "Mode"
 t56 = "Mode{Idle,Busy,Done}"
-t57 = "Names"
-t58 = "Scores"
-t59 = "Hum"
-t60 = "LoopHandle?"
-t61 = "Opened"
-t62 = "x"
-t63 = "x,f64>void"
-t64 = "Actor.Damaged"
-t65 = "Owner"
-t66 = "Damaged"
-t67 = "sparks 0.4.0"
-t68 = "Main"
+t57 = "Idle"
+t58 = "Busy"
+t59 = "Done"
+t60 = "Names"
+t61 = "Scores"
+t62 = "Hum"
+t63 = "LoopHandle?"
+t64 = "Opened"
+t65 = "x"
+t66 = "x,f64>void"
+t67 = "Actor.Damaged"
+t68 = "Owner"
+t69 = "Damaged"
+t70 = "sparks 0.4.0"
+t71 = "Main"
 ref0 = context World
 ref1 = field World.Audio args ">x" id 5a7e0000000000000000000000000161 owner 5a7e0000000000000000000000000010
 ref2 = field Door.Cue args ">x"
@@ -98,6 +101,10 @@ ref20 = event Actor.Damaged args "x,f64>void" id 5a7e000000000000000000000000020
 type0 = struct Stats s4 r0 b0
   field0 Level s0 x1
   field1 Offset s1 x3
+type1 = enum Mode
+  field2 Idle
+  field3 Busy
+  field4 Done
 class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init base 5a7e0000000000000000000000000007
   field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
   field Open s0 x1 bool
