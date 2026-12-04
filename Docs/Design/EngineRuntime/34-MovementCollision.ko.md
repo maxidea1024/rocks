@@ -82,9 +82,12 @@ D4가 데이터만 둔 충돌 칸(`shouldBounce`·`bounciness`·`friction`·`bou
 - `IsMoveInputIgnored()`: Controller가 있고 그 Controller가 무시하면 참(`PW:810`).
 - `MovementComponentHandle()`(UE `GetMovementComponent` — `FindComponentByClass<UPawnMovementComponent>`): 컴포넌트 순서로 처음 `PawnMovementComponent`다.
 - 상태 `controlInputVector`·`lastControlInputVector`는 영속하지 않는다(UE Transient).
+- 조종이 바뀔 때 정리(UE `Pawn.cpp:737`·`:906–912`): `UnPossessed` 끝에 쌓인 입력을 소비하고, `Restart`는 이동 컴포넌트를 `StopMovementImmediately`한 뒤 입력을 소비하고 `OnRestart`를 부른다. 옛 Controller의 입력·속도가 새 조종으로 넘어가지 않는다.
+- 비유한 입력은 모든 입력 경로가 지나는 내부 더하기에서 Warning과 함께 버린다(34.10절 11).
 
 **Controller**(UE `CT:90–188`):
-- `SetIgnoreMoveInput(ignore)`(수 세기: 참 +1, 거짓 −1, 0 아래로 가지 않음), `ResetIgnoreMoveInput()`, `IsMoveInputIgnored()`(수 > 0).
+- `SetIgnoreMoveInput(ignore)`(수 세기: 참 +1, 거짓 −1, 0 아래로 가지 않음, 255에서 멈춤 — UE uint8은 256번째에 0으로 넘친다), `ResetIgnoreMoveInput()`, `IsMoveInputIgnored()`(수 > 0).
+- `PlayerController::OnPossess`는 무시 수를 0으로 되돌린다(UE `ClientRestart` — `PlayerController.cpp:820` `ResetIgnoreInputFlags`).
 - `IsLocalController()`: 네트워크 단계 전에는 참이다(UE standalone 분기 `CT:94` — 복제·역할 판정은 CR24·CR28). `IsLocalPlayerController()`: `PlayerController`이고 `IsLocalController()`다(UE `Controller.h:420` inline — `IsPlayerController() && IsLocalController()`).
 - `IsFollowingAPath()`: 거짓(UE는 navigation system 경로 추종 — CR30 때 바꾼다).
 
@@ -101,7 +104,7 @@ UE처럼 `NavMovementComponent`·`PawnMovementComponent`는 그 자체로는 움
 
 **NavMovementComponent**(UE `NMC`, 경로 추종 연동은 CR30):
 - 데이터 `NavMovementProperties`(UE `FNavMovementProperties` — `NavigationTypes.h:418–441`): `fixedPathBrakingDistance` 0, `updateNavAgentWithOwnersCollision` 참, `useAccelerationForPaths` 거짓, `useFixedBrakingDistanceForPaths` 거짓, `stopMovementAbortPaths` 참. agent 속성(`FNavAgentProperties` 반경·높이·step 높이·이동 능력)은 내비게이션 데이터라 CR30·CM13 때 더한다.
-- `RequestDirectMove(velocity, forceMaxSpeed)`(UE `NMC:132` — velocity = 값), `RequestPathMove(moveInput)`(기반은 아무것도 하지 않는다 — UE `NMC:137`), `CanStopPathFollowing()`(참), `ClearFixedBrakingDistance()`(`useFixedBrakingDistanceForPaths` 거짓 — UE `NMC:147`), 상태 질의 `IsFalling`·`IsMovingOnGround`·`IsSwimming`·`IsFlying`·`IsCrouching`(기반 거짓, 캐릭터 이동이 재정의).
+- `RequestDirectMove(velocity, forceMaxSpeed)`(UE `NMC:132` — velocity = 값, 비유한이면 Warning과 함께 버림 — 34.10절 11), `RequestPathMove(moveInput)`(기반은 아무것도 하지 않는다 — UE `NMC:137`), `CanStopPathFollowing()`(참), `ClearFixedBrakingDistance()`(`useFixedBrakingDistanceForPaths` 거짓 — UE `NMC:147`), 상태 질의 `IsFalling`·`IsMovingOnGround`·`IsSwimming`·`IsFlying`·`IsCrouching`(기반 거짓, 캐릭터 이동이 재정의).
 - `StopMovementImmediately`는 기반 그대로다(UE는 `stopMovementAbortPaths`면 경로 추종 agent도 멈춘다 — CR30).
 
 **PawnMovementComponent**(UE `PwMC:18–110`):
@@ -110,12 +113,12 @@ UE처럼 `NavMovementComponent`·`PawnMovementComponent`는 그 자체로는 움
 - UE `OnTeleported`·`MarkForClientCameraUpdate`·비동기 물리 상태 RPC는 네트워크 단계(CR28)다.
 
 **FloatingPawnMovement**(UE `FPM`):
-- 데이터: `maxSpeed` 1200, `acceleration` 4000, `deceleration` 8000(cm/s, cm/s²), `turningBoost` 8(0 이상 — UE ClampMin). `MaxSpeed()`가 `maxSpeed`다. 상태 `positionCorrected`(영속하지 않음).
-- Tick(`FPM:23–81`): skip이면 끝 → 기반 Tick → Pawn·대상이 없으면 끝 → Controller가 있고 `IsLocalController`일 때만: (`IsLocalPlayerController`이거나 `IsFollowingAPath`가 거짓이거나 `useAccelerationForPaths`)면 `ApplyControlInputToVelocity(dt)`, 아니면 최대 속도를 넘을 때 속도를 최대 속도로 자른다. `positionCorrected` 거짓, Δ = v·dt가 1e-6보다 크면 지금 회전으로 `SafeMoveUpdatedComponent`(sweep), 막는 hit면 `HandleImpact` 뒤 `SlideAlongSurface(Δ, 1 − time, normal, hit, true)`, 위치가 보정되지 않았으면 v = (새 위치 − 옛 위치)/dt. 끝에 `UpdateComponentVelocity`. KillZ 보정(`LimitWorldBounds`)은 World 설정 때다(34.9절).
+- 데이터: `maxSpeed` 1200, `acceleration` 4000, `deceleration` 8000(cm/s, cm/s²), `turningBoost` 8(0 이상 — UE ClampMin). setter: `maxSpeed`는 0 이상(UE는 범위가 없다 — 34.10절 12), `acceleration`·`deceleration`은 유한하면 받고 절댓값을 쓴다(UE와 같다). `MaxSpeed()`가 `maxSpeed`다. 상태 `positionCorrected`(영속하지 않음).
+- Tick(`FPM:23–81`): 기반 Tick(사라진 대상 해제 — UE는 파괴 대기 대상이 skip을 통과해 Super가 푼다, 회전·발사체와 같은 순서) → skip이거나 Pawn·대상이 없으면 끝 → Controller가 있고 `IsLocalController`일 때만: (`IsLocalPlayerController`이거나 `IsFollowingAPath`가 거짓이거나 `useAccelerationForPaths`)면 `ApplyControlInputToVelocity(dt)`, 아니면 최대 속도를 넘을 때 속도를 최대 속도로 자른다. `positionCorrected` 거짓, Δ = v·dt가 1e-6보다 크면 지금 회전으로 `SafeMoveUpdatedComponent`(sweep), 막는 hit면 `HandleImpact` 뒤 `SlideAlongSurface(Δ, 1 − time, normal, hit, true)`, 위치가 보정되지 않았으면 v = (새 위치 − 옛 위치)/dt. 끝에 `UpdateComponentVelocity`. KillZ 보정(`LimitWorldBounds`)은 World 설정 때다(34.9절).
 - `ApplyControlInputToVelocity(dt)`(`FPM:103–145`): 입력 = clamp(대기 입력, 1), 아날로그 = |입력|, 최대 = `MaxSpeed()` × 아날로그, 넘침 = `IsExceedingMaxSpeed(최대)`. 아날로그 > 0이고 넘치지 않으면 v ≠ 0일 때 v += (입력 × |v| − v) × clamp(dt × `turningBoost`, 0, 1). 아니면 v ≠ 0일 때 |v| = max(|v| − |`deceleration`| × dt, 0)로 줄이고, 넘치던 중 최대 아래로 내려가면 옛 방향 × 최대로 둔다. 그다음 새 상한 = 넘치면 |v|, 아니면 최대, v += 입력 × |`acceleration`| × dt, 상한으로 자르고 입력을 소비한다.
 - `ResolvePenetration` 재정의: 기반 결과를 `positionCorrected`에 OR한다(`FPM:147`).
 
-**SpectatorPawnMovement**(UE `SPM`): `deceleration` 기본 12000, 데이터 `ignoreTimeDilation`(거짓). Tick: Pawn·대상이 없으면 끝, `ignoreTimeDilation`이면 dt 대신 `unscaledDeltaSeconds`로 Floating Tick을 부른다(UE `FApp::GetDeltaTime`).
+**SpectatorPawnMovement**(UE `SPM`): `deceleration` 기본 12000, 데이터 `ignoreTimeDilation`(거짓). Tick: `ignoreTimeDilation`이면 dt 대신 `unscaledDeltaSeconds`로 Floating Tick을 부른다(UE `FApp::GetDeltaTime`).
 
 UE `ADefaultPawn`·`ASpectatorPawn` Actor(구 충돌 + 이 이동 + 기본 입력 바인딩)는 게임 프레임워크 Actor라 이 묶음에 넣지 않는다(CR26 후속).
 
@@ -154,9 +157,11 @@ UE `ADefaultPawn`·`ASpectatorPawn` Actor(구 충돌 + 이 이동 + 기본 입�
 8. PathMover 대기는 막히지 않은 이동에서 끝난다. UE는 hit.time ≠ 0이면 끝내므로(`IT:140`), 막힌 채 pullback·float 오차로 조금 움직인 프레임마다 대기 끝과 시작이 번갈아 발행된다.
 9. 정지·처음으로 알림은 한 번이다: 발사체 bounce hook·이벤트가 멈췄으면 `HandleImpact`가 다시 멈추지 않고, PathMover는 같은 이동에서 끝 도달이 이미 멈췄으면(OneShot·OneShotReverse) 대상만 풀고, LoopReset은 시간이 이미 0이면 reset을 다시 알리지 않는다. UE는 이 경우들에 두 번 발행한다.
 10. 상태 초기화: 발사체 `StopSimulating`은 미끄러짐 상태(`isSliding`·이전 hit)를, PathMover `RestartMovement`·`StopSimulating`은 대기 상태를 지운다. UE는 남겨 다시 쓸 때 첫 bounce 마찰·경로 시간에 옛 상태가 섞인다.
+11. 비유한 이동 입력(Pawn·이동 컴포넌트·경로 추종 입력 모두)과 비유한 `RequestDirectMove` 속도는 Warning과 함께 버린다(UE는 그대로 더하거나 대입해 속도가 NaN이 된다).
+12. `FloatingPawnMovement::SetMaxSpeed`는 음수를 거부한다(UE `MaxSpeed`는 범위가 없다). Pawn이 아닌 소유 경고는 컴포넌트마다 한 번이다(자동 등록 재시도마다 내지 않는다 — UE ensure도 한 번).
 
 ### 34.11 시험
 
 - CM12a — `Physics/Tests/PhysicsMovementCollisionTests.cpp`(`MovementCollision_` 접두, Jolt World — `PhysicsBodyFixture`): 월드 중력(물리 장면 값·장면 없음 −980·발사체 scale), `ComputeSlideVector`(평면 제약 유무), `TwoWallAdjust`(90° 모서리 방향·같은 벽 nudge·반대쪽 0), `SlideAlongSurface`(벽 비스듬 이동 비율·두 벽 모서리·handleImpact 횟수), 발사체: bounce 없는 벽 충돌 정지(정지 위치·hit·이벤트 1회), bounce(반사 속도 = 손계산 `bounciness`·`friction`, `projectileBounced` 인자 옛 속도), 임계 미만 정지, 바닥 미끄러짐(중력 + 마찰로 감속·바닥 위 유지), 90° 모서리 다중 hit, 박힌 채 시작(bounce면 빠져나옴, 아니면 Abort·정지), `bounceAdditionalIterations` 남은 시간 소진(좁은 통로에서 한 Tick 여러 bounce), bounce 이벤트가 소유 Actor를 파괴하면 그 Tick 시뮬레이션 멈춤, 바닥 미끄러짐 중 `IsSliding`, 물리 시뮬레이션 대상 skip, 회전 이동이 sweep 없이 지남. World 시험(`WorldMovementComponentTests`)은 2인자 삭제에 맞춰 고친다.
 - CM12b — 같은 파일: PathMover 벽 충돌 네 동작(OneShot 정지 1회·OneShotReverse 귀환 중 막혀 정지 1회·LoopReset·PingPong 반전 hit), 끝 도달 알림의 이동 hit와 반전 끝 도달의 빈 hit, `pauseOnImpact` 대기 시작·끝 이벤트(막는 상자를 치우면 이어 감)와 대기 중 시간 고정, 끝 이벤트의 이동 hit; SpringArm probe(벽 사이 팔 끝 = hit 위치, `IsCollisionFixApplied`·`UnfixedCameraPosition`, 소유 Actor 무시, `doCollisionTest` 끔·길이 0이면 trace 없음(socketOffset이 벽 너머여도), 채널 응답 Ignore면 통과).
-- CM12c — `Gameplay/Tests/PawnMovementTests.cpp`(`PawnMovement_` 접두, 물리 장면 없는 World): Pawn 입력 더하기·소비·마지막 값, 이동 컴포넌트 위임, Controller 무시 수 세기·force, Pawn 아닌 소유 거부, Floating 가속·감속·turning boost·최대 속도·아날로그 배율·최대 넘친 상태 감속, AI Controller(`IsLocalPlayerController` 거짓) 입력 적용과 최대 속도 자르기, Controller 없으면 정지, Spectator 시간 배율 무시(unscaled delta). 충돌 미끄러짐은 CM12a 기반 시험이 덮는다.
+- CM12c — `Gameplay/Tests/PawnMovementTests.cpp`(`PawnMovement_` 접두, 물리 장면 없는 World): Pawn 입력 더하기·소비·마지막 값, 이동 컴포넌트 위임, Controller 무시 수 세기·force, Pawn 아닌 소유 거부, Floating 가속·감속·turning boost·최대 속도·아날로그 배율·최대 넘친 상태 감속, AI Controller(`IsLocalPlayerController` 거짓) 입력 적용과 최대 속도 자르기, Controller 없으면 정지, Spectator 시간 배율 무시(unscaled delta). AI 경로 추종 중 최대 속도 자르기와 `useAccelerationForPaths`, 넘치던 속도가 최대 아래로 내려가지 않음, 무시 수 255 포화, Pawn 소비의 컴포넌트 위임, possess·Restart 정리, 갱신 대상 파괴 뒤 해제. 충돌 미끄러짐은 CM12a 기반 시험(`SlideAlongSurface`)이 덮는다. `positionCorrected` 누적은 물리 장면과 Gameplay가 함께 있는 시험이 필요해(Physics 시험은 World·Collision만 의존 — Modular 시험) 캐릭터 이동(CM13) 시험과 함께 넣는다.

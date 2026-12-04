@@ -1,4 +1,6 @@
 #include <Core/Diagnostics/Log.h>
+#include <Gameplay/Components/PawnMovementComponent.generated.h>
+#include <Gameplay/Components/PawnMovementComponent.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -416,6 +418,8 @@ Result<void> PlayerController::OnPossess(ObjectHandle pawn) noexcept {
     }
 
     SetState(ControllerState::Playing);
+    // UE ClientRestart(PlayerController.cpp:820 ResetIgnoreInputFlags): 이동 입력 무시를 비운다.
+    ResetIgnoreMoveInput();
     auto targeted = GetWorld().With<CameraDirector>(
         cameraDirector_, [pawn](CameraDirector& camera) noexcept { camera.SetViewTarget(pawn); });
     (void)targeted;
@@ -596,9 +600,21 @@ void Pawn::UnPossessed() noexcept {
     if (!previous.IsNull()) {
         OnControllerChanged(previous, {});
     }
+
+    // 옛 Controller의 입력을 다음 조종으로 넘기지 않는다(UE :737, EngineRuntime 34.6절).
+    (void)ConsumeMovementInputVector();
 }
 
 void Pawn::Restart() noexcept {
+    // UE Restart(Pawn.cpp:906–912): 이동을 멈추고 쌓인 입력을 버린 뒤 다시 태어난다(34.6절).
+    const ObjectHandle movement = MovementComponentHandle();
+    if (!movement.IsNull()) {
+        (void)GetWorld().With<PawnMovementComponent>(
+            movement,
+            [](PawnMovementComponent& component) noexcept { component.StopMovementImmediately(); });
+    }
+
+    (void)ConsumeMovementInputVector();
     OnRestart();
 }
 
