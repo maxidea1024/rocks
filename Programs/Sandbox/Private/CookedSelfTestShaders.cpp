@@ -10,6 +10,7 @@
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <RenderBase/EngineShaderTypes.h>
+#include <Renderer/RendererSharedSlots.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <UiRender/UiShaderTypes.h>
 #include <stdio.h>
@@ -31,12 +32,52 @@ SystemAllocator& CookedAllocator() noexcept {
 
 } // namespace
 
+// 시험 콘텐츠 프로젝트의 엔진 디렉터리 기준 상대 경로와 쿠킹 루트 아래 경로다.
+constexpr char TestContentFromEngine[] = "/../Programs/Sandbox/TestContent/Saved/Cooked/";
+
+bool FindTestContentCook(String& root) noexcept {
+    char engine[CookedPathBytes];
+    auto found = FindEngineDirectory(Span<char>(engine));
+    if (!found) {
+        return false;
+    }
+
+    root.Clear();
+    if (!root.TryAppend(StringView(engine, found.Value())) ||
+        !root.TryAppend(TestContentFromEngine) ||
+        !root.TryAppend(ResolveRuntimeProfile(StringView()))) {
+        return false;
+    }
+
+    String manifest(root.GetAllocator());
+    if (!manifest.TryAppend(root.View()) || !manifest.TryAppend("/") ||
+        !manifest.TryAppend(CookedManifestFileName)) {
+        return false;
+    }
+
+    bool exists = false;
+    return platform::PhysicalFileSystem().FileExists(manifest.CStr(), manifest.View().ByteCount(),
+                                                     exists) &&
+           exists;
+}
+
 CookedSelfTestShaders& CookedSelfTestShaders::Get() noexcept {
     static CookedSelfTestShaders shaders(CookedAllocator());
     static bool prepared = false;
     if (!prepared) {
         prepared = true;
-        shaders.Prepare();
+        shaders.Prepare(false);
+    }
+
+    return shaders;
+}
+
+CookedSelfTestShaders& CookedSelfTestShaders::TestContent() noexcept {
+    static CookedSelfTestShaders shaders(CookedAllocator());
+    static bool prepared = false;
+    if (!prepared) {
+        prepared = true;
+        shaders.Prepare(true);
     }
 
     return shaders;
@@ -60,7 +101,7 @@ bool CookedSelfTestShaders::Cooks(graphics::Backend backend) const noexcept {
     return false;
 }
 
-void CookedSelfTestShaders::Prepare() noexcept {
+void CookedSelfTestShaders::Prepare(bool testContent) noexcept {
     char engine[CookedPathBytes] = {};
     auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
     if (!found) {
@@ -77,8 +118,17 @@ void CookedSelfTestShaders::Prepare() noexcept {
 
     const StringView profile = ResolveRuntimeProfile(StringView());
     String root(allocator_);
-    if (!ResolveCookedRoot(StringView(), StringView(engine, found.Value()), profile,
-                           ExecutableDirectoryOf(StringView(executable, executableBytes)), root)) {
+    if (testContent) {
+        if (!FindTestContentCook(root)) {
+            snprintf(reason_, sizeof(reason_),
+                     "no test content cook (run asset-cook --profile=%.*s "
+                     "--project=Programs/Sandbox/TestContent)",
+                     static_cast<int>(profile.ByteCount()), profile.Data());
+            return;
+        }
+    } else if (!ResolveCookedRoot(StringView(), StringView(engine, found.Value()), profile,
+                                  ExecutableDirectoryOf(StringView(executable, executableBytes)),
+                                  root)) {
         snprintf(reason_, sizeof(reason_), "the engine cooked root could not be resolved");
         return;
     }
@@ -118,6 +168,10 @@ void CookedSelfTestShaders::Prepare() noexcept {
         !host_.Registry().Register(render::RendererShaderTypes()) ||
         !host_.Registry().RegisterVertexInputTypes(render::EngineVertexInputTypes()) ||
         !host_.Registry().RegisterVertexInputTypes(render::RendererVertexInputTypes()) ||
+        // 렌더러 공유 상수 slot(View·Scene)이다 — 엔진 호스트에서는 Renderer 모듈 Startup이 서비스
+        // 호스트에 등록하지만 이 호스트는 서비스가 아니다(RendererGpu가 쿠킹 셰이더로 그릴 때
+        // 필요하다).
+        !render::RegisterRendererSharedConstantSlots(host_.SharedConstantSlots()) ||
         !host_.Freeze()) {
         snprintf(reason_, sizeof(reason_), "the engine shader types could not be registered");
         return;

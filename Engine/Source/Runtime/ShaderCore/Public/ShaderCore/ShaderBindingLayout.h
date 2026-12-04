@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderReadStatus.h>
 
 // 셰이더 바인딩 layout v5(셰이더 Record 값 1 BindingLayout)이다(Docs/Design/ShaderSystem 7.2절 3항,
@@ -189,12 +190,27 @@ ROCKS_SHADERCORE_API Result<void> EncodeShaderBindingLayout(const ShaderBindingL
 ROCKS_SHADERCORE_API ShaderReadStatus DecodeShaderBindingLayout(Span<const uint8> bytes,
                                                                 ShaderBindingLayout& out) noexcept;
 
-// VS·PS 쌍이 이어지는가(7.2절 7항, 16.1절 SSD37). PS 입력 TEXCOORD 집합이 VS 출력 집합의
-// 앞부분(PS가 읽는 가장 큰 n까지 VS 출력과 같다)이어야 한다 — D3D register가 선언 순서로 정해지기
-// 때문이다. 단계가 VS·PS가 아니거나 맞지 않으면 false와 reason(영어 정적 문구)이다.
-ROCKS_SHADERCORE_API bool CheckShaderStageLink(const ShaderBindingLayout& vertex,
-                                               const ShaderBindingLayout& pixel,
-                                               const char** reason = nullptr) noexcept;
+// 단계 사이 변수(TEXCOORDn)를 잇는 규칙이다(7.2절 7항 개정 — Docs/Design/Renderer 23.5절 개정 33).
+// - Prefix: PS 입력 집합이 VS 출력 집합의 앞부분이어야 한다(PS가 읽는 가장 큰 n까지 VS 출력과
+//   같다). D3D는 register가 선언 순서로 정해져 이어 붙인다.
+// - Location: PS 입력 집합이 VS 출력 집합의 부분집합이면 된다. Vulkan·OpenGL ES·Metal은
+// location으로
+//   잇고, SPIR-V 경로의 PS는 쓰지 않는 입력이 지워져(DXC 최적화 — UE SPIR-V 경로도 같다) 입력
+//   location에 구멍이 생길 수 있다.
+enum class ShaderStageLinkRule : uint8 {
+    Prefix,
+    Location
+};
+
+// backend의 연결 규칙이다(D3D12·D3D11 Prefix, 그 밖 Location).
+ROCKS_SHADERCORE_API ShaderStageLinkRule ShaderStageLinkRuleFor(ShaderBackend backend) noexcept;
+
+// VS·PS 쌍이 이어지는가(7.2절 7항, 16.1절 SSD37). rule대로 PS 입력 TEXCOORD 집합과 VS 출력 집합을
+// 대조한다. 단계가 VS·PS가 아니거나 맞지 않으면 false와 reason(영어 정적 문구)이다.
+ROCKS_SHADERCORE_API bool
+CheckShaderStageLink(const ShaderBindingLayout& vertex, const ShaderBindingLayout& pixel,
+                     const char** reason = nullptr,
+                     ShaderStageLinkRule rule = ShaderStageLinkRule::Prefix) noexcept;
 
 // 종류 이름("ConstantBuffer" 등, 정적 수명)이다. 범위 밖이면 "unknown".
 ROCKS_SHADERCORE_API const char* ShaderResourceKindName(ShaderResourceKind kind) noexcept;

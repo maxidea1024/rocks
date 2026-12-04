@@ -47,6 +47,15 @@ struct LevelBodySubobject {
     ROCKS_PROPERTY() ContentHash defaults;
 };
 
+// 본문 bulk byte의 codec이다(2.6절 본문 codec — sidecar 항목은 압축이 없어 본문 자체를 압축한다).
+ROCKS_ENUM()
+enum class LevelBodyCodec : uint8 {
+    // 본문 byte가 graph v2 그대로다(에디터 패키지 — 패키지 bulk가 압축, 패키지 안 쿠킹 본문).
+    None = 0,
+    // 본문 byte가 Zstd frame 하나다(sidecar 쿠킹 본문 — 프로필 bulkCodec이 Zstd일 때).
+    Zstd = 1
+};
+
 // 다른 Level을 가리키는 SoftEntityId 값 하나의 대상 레벨이다(4.4절 — entity 정렬, 정체성 아님).
 ROCKS_STRUCT()
 struct LevelEntityLevel {
@@ -80,6 +89,9 @@ public:
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
     // sidecar(서버 프로필은 패키지 안 — 3.4절).
     ROCKS_PROPERTY(ReadOnly) BulkDataRef body;
+    // body byte의 codec과 푼 byte 수다(None이면 0 — 2.6절, DecodeLevelBodyBytes).
+    ROCKS_PROPERTY(ReadOnly) LevelBodyCodec bodyCodec = LevelBodyCodec::None;
+    ROCKS_PROPERTY(ReadOnly) uint64 bodyRawBytes = 0;
     // 본문 노드 타입 지문 표(2.5절 — TypeId 정렬).
     ROCKS_PROPERTY(ReadOnly) Array<LevelBodyType> bodyTypes;
     // 본문 선언 subobject 노드의 subobject 기본값 지문 표(2.5절 — (owner, subobject) 정렬).

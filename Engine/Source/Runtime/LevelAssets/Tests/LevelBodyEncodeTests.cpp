@@ -215,4 +215,23 @@ TEST(LevelBody_AdoptIntoWorld) {
     REQUIRE(source.world->Shutdown());
 }
 
+// Level의 Actor 배열 상한은 본문 객체 한도 이상이다(02-PackageFormat 2.6절 — 리플렉션 기본 배열
+// 상한 65,536이면 그보다 많은 Actor의 Level을 저장할 수 없다).
+TEST(LevelBody_LevelActorArrayCoversObjectLimit) {
+    EncodeWorld fixture;
+    REQUIRE(fixture.registered);
+    auto lease = fixture.types.Acquire(GeneratedType<Level>::Id());
+    REQUIRE(lease);
+    bool found = false;
+    for (const FieldSchema& field : lease.Value().Schema().fields) {
+        const StringView name(field.name.Data(), field.name.Size());
+        if (name == "actors_") {
+            found = true;
+            CHECK(field.maxElements >= MaxLevelObjects);
+        }
+    }
+
+    CHECK(found);
+}
+
 } // namespace level_body_encode_tests_file

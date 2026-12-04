@@ -97,15 +97,25 @@ TEST(UiRender_InitialUploadTracksGraphicsFence) {
         bench.device.HoldCompletions(true);
         constexpr uint8 pixels[] = {127, 63, 31, 255};
         UiTextureDesc desc{.width = 1, .height = 1, .trackInitialUpload = true};
+        // 생성 전 제출 지점이다. 아래 질의가 생성 작업 전(Pending)이든 뒤(묶음 제출 게시)든 제출은
+        // 모두 합쳐 하나다.
+        const graphics::GpuFencePoint before = bench.device.LastSubmittedFence();
         auto image = renderer.CreateTexture(desc, pixels);
         REQUIRE(image);
         auto pending = renderer.IsInitialUploadComplete(image.Value());
         REQUIRE(pending);
         CHECK(!pending.Value());
 
+        // 만든 뒤 handle은 Ready이고, 제출 전 질의가 묶음 제출을 게시한다(아직 끝나지 않음 —
+        // false).
+        REQUIRE(bench.Settle());
+        auto unsubmitted = renderer.IsInitialUploadComplete(image.Value());
+        REQUIRE(unsubmitted);
+        CHECK(!unsubmitted.Value());
         REQUIRE(bench.Settle());
         auto submitted = bench.device.LastSubmittedFence();
         REQUIRE(!submitted.IsNull());
+        CHECK(submitted.value == before.value + 1);
         auto inFlight = renderer.IsInitialUploadComplete(image.Value());
         REQUIRE(inFlight);
         CHECK(!inFlight.Value());
@@ -139,6 +149,10 @@ TEST(UiRender_InitialUploadDropsReadyOnDeviceLoss) {
             renderer.CreateTexture({.width = 1, .height = 1, .trackInitialUpload = true}, pixel);
         REQUIRE(image);
         REQUIRE(bench.Settle());
+        // 첫 질의가 묶음 제출을 게시한다.
+        auto unsubmitted = renderer.IsInitialUploadComplete(image.Value());
+        REQUIRE(unsubmitted && !unsubmitted.Value());
+        REQUIRE(bench.Settle());
         auto ready = renderer.IsInitialUploadComplete(image.Value());
         REQUIRE(ready && ready.Value());
 
@@ -150,6 +164,86 @@ TEST(UiRender_InitialUploadDropsReadyOnDeviceLoss) {
 
     (void)bench.lane.Shutdown();
     CHECK(!bench.lane.Stats().running);
+}
+
+// 추적 텍스처 여럿은 제출 하나로 묶이고(텍스처마다 제출하지 않는다 — RenderBase 5.6절 개정 74),
+// 그 제출이 끝나면 모두 완료다. 묶음 제출 뒤에 만든 텍스처는 다음 질의가 다시 게시한다.
+TEST(UiRender_InitialUploadsShareOneSubmit) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        bench.device.HoldCompletions(true);
+        constexpr uint8 pixel[] = {10, 20, 30, 255};
+        constexpr usize TrackedCount = 8;
+        UiTextureId images[TrackedCount];
+        for (UiTextureId& image : images) {
+            auto created = renderer.CreateTexture(
+                {.width = 1, .height = 1, .trackInitialUpload = true}, pixel);
+            REQUIRE(created);
+            image = created.Value();
+        }
+
+        REQUIRE(bench.Settle());
+        const graphics::GpuFencePoint before = bench.device.LastSubmittedFence();
+        for (const UiTextureId image : images) {
+            auto done = renderer.IsInitialUploadComplete(image);
+            REQUIRE(done);
+            CHECK(!done.Value());
+        }
+
+        REQUIRE(bench.Settle());
+        const graphics::GpuFencePoint submitted = bench.device.LastSubmittedFence();
+        CHECK(submitted.value == before.value + 1);
+        bench.device.Complete(submitted.value);
+        for (const UiTextureId image : images) {
+            auto done = renderer.IsInitialUploadComplete(image);
+            REQUIRE(done);
+            CHECK(done.Value());
+        }
+
+        // 묶음 뒤에 만든 텍스처는 새 묶음이다.
+        auto late =
+            renderer.CreateTexture({.width = 1, .height = 1, .trackInitialUpload = true}, pixel);
+        REQUIRE(late);
+        REQUIRE(bench.Settle());
+        auto lateFirst = renderer.IsInitialUploadComplete(late.Value());
+        REQUIRE(lateFirst && !lateFirst.Value());
+        REQUIRE(bench.Settle());
+        const graphics::GpuFencePoint lateSubmitted = bench.device.LastSubmittedFence();
+        CHECK(lateSubmitted.value == submitted.value + 1);
+        bench.device.Complete(lateSubmitted.value);
+        auto lateDone = renderer.IsInitialUploadComplete(late.Value());
+        REQUIRE(lateDone && lateDone.Value());
+        bench.device.HoldCompletions(false);
+        for (const UiTextureId image : images) {
+            renderer.ReleaseTexture(image);
+        }
+
+        renderer.ReleaseTexture(late.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
+// 묶음 제출 전에 놓은 추적 텍스처는 Retire보다 먼저 업로드가 제출된다(리뷰 — 장치 Retire의 마지막
+// 사용은 그때까지 제출한 fence다).
+TEST(UiRender_ReleaseSubmitsTrackedUploadsFirst) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        constexpr uint8 pixel[] = {1, 2, 3, 255};
+        const graphics::GpuFencePoint before = bench.device.LastSubmittedFence();
+        auto image =
+            renderer.CreateTexture({.width = 1, .height = 1, .trackInitialUpload = true}, pixel);
+        REQUIRE(image);
+        renderer.ReleaseTexture(image.Value());
+        REQUIRE(bench.Settle());
+        CHECK(bench.device.LastSubmittedFence().value == before.value + 1);
+    }
+
+    REQUIRE(bench.lane.Shutdown());
 }
 
 TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {

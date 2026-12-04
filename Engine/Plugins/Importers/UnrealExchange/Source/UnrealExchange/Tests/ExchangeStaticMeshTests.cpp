@@ -915,6 +915,16 @@ TEST(UnrealExchange_StaticMeshCollision) {
               sphere.collisionEnabled == CollisionEnabled::QueryOnly &&
               Near(sphere.restOffset, 0.5) && !sphere.name.IsNone());
         CHECK(Near(collision.boxes[0].size.y, 4.0) && Near(collision.boxes[0].rotation.yaw, 45.0));
+        // 두께 0 상자(엔진 Plane)는 UE 실행 하한(반폭 1e-4)으로 올라가 받는다(5.5절 9번).
+        const JsonEdit flat[] = {
+            {"data.collision.AggGeom.BoxElems",
+             R"([{"X": 100, "Y": 100, "Z": 0, "CollisionEnabled": "QueryAndPhysics"}])"}};
+        Attempt plane(allocator);
+        Run(env, allocator, cube, blobs, flat, plane);
+        REQUIRE(plane.error == ErrorCode::None && plane.mesh.Spec().collision != nullptr);
+        REQUIRE(plane.mesh.Spec().collision->boxes.Size() == 1);
+        CHECK(Near(plane.mesh.Spec().collision->boxes[0].size.z, 2.0e-4) &&
+              Near(plane.mesh.Spec().collision->boxes[0].size.x, 100.0));
         CHECK(Near(collision.capsules[0].length, 10.0) &&
               collision.capsules[0].collisionEnabled == CollisionEnabled::NoCollision);
         CHECK(Near(collision.taperedCapsules[0].radius1, 2.0));

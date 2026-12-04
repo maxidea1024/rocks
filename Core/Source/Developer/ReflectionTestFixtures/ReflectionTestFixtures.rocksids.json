@@ -1000,6 +1000,90 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::friends",
+      "id": "5f9e35204c404cfea8be1164fd4c7699",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::guidKeyed",
+      "id": "73cc3536c8064b2199c90a3c14c18ed9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::inners",
+      "id": "69a9837412ef4571959fc36fb5e32009",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::limited",
+      "id": "205295a0197443298373c871c22601f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::links",
+      "id": "78c7cdda6c234861af1e6e463fddc99b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::named",
+      "id": "1d3df2ef2fa742b8a436d073b35ad2de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::names",
+      "id": "4ba2ae6612ca4ea691e31d13db5caffa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::numbers",
+      "id": "bd43a30b08924e1d93a1d58936f4e8e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::owned",
+      "id": "bc6c6f655dde467aa92a13a8e6626457",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::points",
+      "id": "716735a3febc4f618a43abe39371e9b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::scores",
+      "id": "c5b9a2777968439a86c4f621ef4fa9c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ContainerTarget::tags",
+      "id": "a5f460b238924bb3ad7fb5c9c3ff6ee9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::CoreValueBundle::heading",
       "id": "e93190c42a5544a88fd56e0d0034a996",
       "aliases": [],
@@ -5715,6 +5799,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ClassValue",
       "id": "3a518e30f01f41c49e16fc6023b0dabf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ContainerTarget",
+      "id": "797b0cf395934924b6520054e7e1cc74",
       "aliases": [],
       "retired": false
     },

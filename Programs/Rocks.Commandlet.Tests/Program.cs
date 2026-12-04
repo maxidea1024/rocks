@@ -2142,11 +2142,11 @@ try
         reimported);
     ProcessResult plainReimport = await RunUnreal("asset-reimport", "/Game/Unreal/Game/Textures/T_Rock", projectOption);
     ReportUnreal("asset-reimport of an exchange texture", plainReimport.ExitCode == 0, plainReimport);
-    // 머티리얼 함수는 종류별 임포터가 아직 없다(UX4b1b3 전 — 생기면 다른 클래스로 바꾼다).
-    ProcessResult noImporter = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Functions/MF_Noise.MF_Noise", projectOption);
+    // 머티리얼 인스턴스는 종류별 임포터가 아직 없다(UX4b2 전 — 생기면 다른 클래스로 바꾼다).
+    ProcessResult noImporter = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Materials/MI_Rock.MI_Rock", projectOption);
     ReportUnreal("asset-import-unreal skips a class without a kind importer", noImporter.ExitCode == 0 &&
-        noImporter.StdOut.Contains("asset-import-unreal: skipped /Game/Functions/MF_Noise.MF_Noise no-importer", StringComparison.Ordinal) &&
-        noImporter.StdErr.Contains("warning NoKindImporter MaterialFunction", StringComparison.Ordinal), noImporter);
+        noImporter.StdOut.Contains("asset-import-unreal: skipped /Game/Materials/MI_Rock.MI_Rock no-importer", StringComparison.Ordinal) &&
+        noImporter.StdErr.Contains("warning NoKindImporter MaterialInstanceConstant", StringComparison.Ordinal), noImporter);
     ProcessResult notFound = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Nope.Nope", "--dry-run", projectOption);
     ReportUnreal("asset-import-unreal only not in the bundle", notFound.ExitCode == 1 &&
         notFound.StdErr.Contains("asset-import-unreal: NotFound: /Game/Nope.Nope: not in the bundle", StringComparison.Ordinal), notFound);

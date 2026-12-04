@@ -9,7 +9,9 @@
 #include <UnrealExchange/UnrealAnimSequenceImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
+#include <UnrealExchange/UnrealMaterialFunctionImporter.h>
 #include <UnrealExchange/UnrealMaterialImporter.h>
+#include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
 #include <UnrealExchange/UnrealStaticMeshImporter.h>
 #include <UnrealExchange/UnrealTextureImporter.h>
@@ -47,7 +49,7 @@ StringView MeshNormalsText(ExchangeMeshNormals normals) noexcept {
 
 // 묶음 substrate 설정을 받는 클래스다(8.7절 14번 UX4b1b2 2).
 bool UsesSubstrate(ExchangeClass type) noexcept {
-    return type == ExchangeClass::Material;
+    return type == ExchangeClass::Material || type == ExchangeClass::MaterialFunction;
 }
 
 // 메시 원본 모드(5.3절)를 받는 클래스다.
@@ -178,6 +180,10 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealMaterialImporterName;
     case ExchangeClass::PhysicalMaterial:
         return UnrealPhysicalMaterialImporterName;
+    case ExchangeClass::MaterialFunction:
+        return UnrealMaterialFunctionImporterName;
+    case ExchangeClass::MaterialParameterCollection:
+        return UnrealParameterCollectionImporterName;
     default:
         break;
     }

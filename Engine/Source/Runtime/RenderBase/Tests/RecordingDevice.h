@@ -477,6 +477,11 @@ public:
         createTextureError_ = error;
     }
 
+    // None이 아니면 CreateBuffer가 이 오류로 실패한다(버퍼 생성 실패 경로 시험).
+    void SetCreateBufferError(ErrorCode error) noexcept {
+        createBufferError_ = error;
+    }
+
     // 살아 있는 버퍼 view 수다(그래프가 view를 모두 Retire했는지).
     usize LiveBufferViews() const noexcept {
         return bufferViews_.Size();
@@ -664,6 +669,7 @@ private:
     graphics::DeviceCaps caps_;
     graphics::PixelFormatCaps pixelFormatCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    ErrorCode createBufferError_ = ErrorCode::None;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
     uint32 beginFrameSuccesses_ = 0;
     ErrorCode beginFrameError_ = ErrorCode::None;
@@ -737,7 +743,9 @@ private:
     platform::Mutex gate_;
     platform::ManualResetEvent acquireOpen_{true};
     uint64 fenceValue_ = 0;
-    bool pendingTextureUpload_ = false;
+    // 쌓인 업로드 기록이 있는가다(초기 픽셀 CreateTexture·UpdateTexture·UpdateBuffer·staging 업로드
+    // — SubmitUploads가 제출하고 fence를 올린다, Device 계약 "쌓인 업로드 기록 제출").
+    bool pendingUpload_ = false;
     uint64 reclaimed_ = 0;
     uint64 ownershipTransfers_ = 0;
     uint64 failedResizes_ = 0;

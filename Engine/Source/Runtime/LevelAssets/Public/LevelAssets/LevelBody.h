@@ -67,6 +67,25 @@ DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& 
                   const ObjectAccessContext& access, Span<const uint8> bytes,
                   ClassDefaultsConfiguration configuration, LevelBodyDescription& out) noexcept;
 
+// 저장된 본문 byte(stored — body bulk의 byte)를 graph v2 byte로 푼다(2.6절 본문 codec). None이면
+// stored를 그대로(rawBytes는 0이어야 한다), Zstd면 scratch에 풀어 그 view를 돌려준다(scratch는
+// 비운 뒤 쓴다 — 반환 view는 scratch가 바뀌기 전까지 유효하다). 오류(손상 — CorruptData): None인데
+// rawBytes가 0이 아님, Zstd인데 rawBytes가 0이거나 MaxLevelBodyBytes 초과, frame 손상·잘림, 푼
+// 크기가 rawBytes와 다름, 모르는 codec 값. 할당 실패 OutOfMemory.
+//
+// 사용 예(로더):
+//   Array<uint8> scratch(allocator);
+//   auto bytes = DecodeLevelBodyBytes(asset->bodyCodec, asset->bodyRawBytes, stored, scratch);
+//   auto stage = BeginLevelBody(allocator, registry, types, access, bytes.Value(), tables, {});
+ROCKS_LEVELASSETS_API Result<Span<const uint8>>
+DecodeLevelBodyBytes(LevelBodyCodec codec, uint64 rawBytes, Span<const uint8> stored,
+                     Array<uint8>& scratch) noexcept;
+
+// raw(graph v2 본문)를 기본 Zstd frame 하나로 out에 압축한다(out은 비운 뒤 쓴다 — 쿠커, 결정적
+// byte). 오류: raw가 비었거나 MaxLevelBodyBytes 초과 InvalidArgument, 압축 오류, 할당 실패.
+ROCKS_LEVELASSETS_API Result<void> CompressLevelBodyBytes(Span<const uint8> raw,
+                                                          Array<uint8>& out) noexcept;
+
 // 타입 하나의 현재 등록 지문이다(LevelTypeFingerprints 결과 — 4.1절 cookKey 입력).
 struct LevelTypeFingerprint {
     explicit LevelTypeFingerprint(Allocator& allocator) noexcept : subobjects(allocator) {
@@ -219,7 +238,7 @@ BeginLevelBody(Allocator& allocator, ObjectRegistry& registry, TypeRegistry& typ
 
 // 2단계(어느 스레드): graph Validate 뒤 노드 타입 집합·버전·선언 subobject (소유 타입, Guid) 집합이
 // 표와 같은지 본다(다르면 CorruptData·CorruptPackage). 두 번 부르면 InvalidArgument. 오류: graph
-// Validate의 오류(byte 손상 InvalidArgument는 CorruptData·CorruptPackage로 바꾼다).
+// Validate의 오류(byte 손상 InvalidArgument·Overflow는 CorruptData·CorruptPackage로 바꾼다).
 ROCKS_LEVELASSETS_API Result<void> ValidateLevelBody(LevelBodyStage& stage) noexcept;
 
 // 3단계(소유 스레드): transaction에 본문 객체를 만들고(노드 1 = Level을 root로) 공개한다 — 생성·

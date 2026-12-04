@@ -52,43 +52,6 @@ Result<void> ForwardWarnings(AssetImportContext& context,
     return Result<void>::Success();
 }
 
-// 머티리얼 스키마 진단이다(MaterialCook 파일 임포터와 같다 — 오류가 있으면 InvalidSource, 경고는
-// MaterialTranslationWarning).
-Result<void> ValidateSchema(AssetImportContext& context, const MaterialCookCatalog& catalog,
-                            const Material& material) noexcept {
-    Allocator& allocator = context.Registry().ObjectAllocator();
-    const nodegraph::GraphSchema* schema = catalog.Registry().FindSchema(material.graph.domain);
-    if (schema == nullptr) {
-        return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0);
-    }
-
-    nodegraph::GraphDiagnosticList diagnostics(allocator);
-    const nodegraph::GraphReadView view(material.graph, catalog.Registry());
-    if (auto validated = schema->Validate(view, diagnostics); !validated) {
-        return validated;
-    }
-
-    // 첫 오류의 진단 코드를 detail로 둔다. info는 남기지 않는다.
-    bool failed = false;
-    uint64 firstError = 0;
-    for (const nodegraph::GraphDiagnostic& item : diagnostics.items) {
-        if (item.severity == nodegraph::GraphDiagnosticSeverity::Error) {
-            firstError = failed ? firstError : item.code;
-            failed = true;
-        } else if (item.severity == nodegraph::GraphDiagnosticSeverity::Warning) {
-            if (auto warned =
-                    context.Warn(AssetDiagnosticCode::MaterialTranslationWarning, item.code);
-                !warned) {
-                return warned;
-            }
-        }
-    }
-
-    return failed ? context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
-                                 firstError)
-                  : Result<void>::Success();
-}
-
 } // namespace unreal_material_import
 
 namespace unreal_material_import {
@@ -245,7 +208,9 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         material.preview = preview;
         material.graph = rocks::Move(document);
         material.layout = rocks::Move(layout);
-        if (auto validated = ValidateSchema(context, catalog, material); !validated) {
+        if (auto validated = exchange_detail::ValidateMaterialGraphSchema(
+                context, catalog.Registry(), material.graph);
+            !validated) {
             return validated;
         }
     }

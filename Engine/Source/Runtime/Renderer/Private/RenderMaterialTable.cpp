@@ -68,6 +68,43 @@ const char* RenderMaterialReasonName(RenderMaterialReason reason) noexcept {
     return "Unknown";
 }
 
+SectionMaterialChoice ChooseSectionMaterial(const RenderMaterial* own,
+                                            const RenderMaterial* engineDefault,
+                                            bool hasContext) noexcept {
+    if (own != nullptr && own->verdict == RenderMaterialVerdict::Draw) {
+        return SectionMaterialChoice::Own;
+    }
+
+    if (own != nullptr && own->verdict == RenderMaterialVerdict::Wait) {
+        return SectionMaterialChoice::Wait;
+    }
+
+    if (engineDefault != nullptr && engineDefault->verdict == RenderMaterialVerdict::Draw) {
+        return SectionMaterialChoice::EngineDefault;
+    }
+
+    if (engineDefault != nullptr && engineDefault->verdict == RenderMaterialVerdict::Wait) {
+        return SectionMaterialChoice::Wait;
+    }
+
+    return hasContext ? SectionMaterialChoice::MissingDefault : SectionMaterialChoice::Wait;
+}
+
+const char* SectionMaterialChoiceName(SectionMaterialChoice choice) noexcept {
+    switch (choice) {
+    case SectionMaterialChoice::Own:
+        return "Own";
+    case SectionMaterialChoice::EngineDefault:
+        return "EngineDefault";
+    case SectionMaterialChoice::Wait:
+        return "Wait";
+    case SectionMaterialChoice::MissingDefault:
+        return "MissingDefault";
+    }
+
+    return "Unknown";
+}
+
 RenderMaterialTable::RenderMaterialTable(Allocator& allocator) noexcept
     : allocator_(&allocator), generations_(allocator), alive_(allocator), users_(allocator),
       materials_(allocator), changed_(allocator), extents_(allocator), workspace_(allocator) {
@@ -76,6 +113,9 @@ RenderMaterialTable::RenderMaterialTable(Allocator& allocator) noexcept
 void RenderMaterialTable::SetContext(const RendererMaterialContext* context) noexcept {
     hasContext_ = context != nullptr;
     context_ = context != nullptr ? *context : RendererMaterialContext{};
+    // 문맥 유무는 머티리얼 없는 section의 판정(Wait·MissingDefault)도 바꾼다 — 장면이 모든 행을
+    // 다시 만든다(23.6절).
+    contextChanged_ = true;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (alive_[row]) {
             Evaluate(row);
@@ -202,12 +242,19 @@ Result<void> RenderMaterialTable::Update(const RenderMaterialUpdate& update) noe
         return reserved;
     }
 
+    // 텍스처를 바꾸면 판정·상수가 같아도 revision을 올린다(렌더러 GPU 자원이 revision으로 다시
+    // 만든다 — 올리지 않으면 옛 텍스처를 계속 묶는다).
+    bool texturesChanged = false;
+    for (usize index = 0; index < update.textures.Size(); ++index) {
+        texturesChanged = texturesChanged || !(material.textures[index] == update.textures[index]);
+    }
+
     if (auto copied = CopyTextures(material, update.textures); !copied) {
         return copied;
     }
 
     material.parameters = update.parameters;
-    Evaluate(update.id.slot.index);
+    Evaluate(update.id.slot.index, texturesChanged);
     return Result<void>::Success();
 }
 
@@ -243,6 +290,37 @@ void RenderMaterialTable::RefreshWaiting() noexcept {
 
 const RenderMaterial* RenderMaterialTable::Find(RenderMaterialId id) const noexcept {
     return IsLive(id) ? &materials_[id.slot.index] : nullptr;
+}
+
+Result<void> RenderMaterialTable::SetEngineDefault(RenderMaterialId id) noexcept {
+    if (!IsLive(id)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (id == engineDefault_) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = changed_.TryEnsureCapacity(changed_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    AddUser(id);
+    if (!engineDefault_.IsNull()) {
+        RemoveUser(engineDefault_);
+    }
+
+    engineDefault_ = id;
+    bool listed = false;
+    for (const RenderMaterialId changed : changed_) {
+        listed = listed || changed == id;
+    }
+
+    if (!listed) {
+        (void)changed_.TryPushBack(id);
+    }
+
+    return Result<void>::Success();
 }
 
 void RenderMaterialTable::AddUser(RenderMaterialId id) noexcept {
@@ -288,7 +366,7 @@ void RenderMaterialTable::SetVerdict(uint32 row, RenderMaterialVerdict verdict,
     material.reason = reason;
 }
 
-void RenderMaterialTable::Evaluate(uint32 row) noexcept {
+void RenderMaterialTable::Evaluate(uint32 row, bool texturesChanged) noexcept {
     RenderMaterial& material = materials_[row];
     const RenderMaterialVerdict oldVerdict = material.verdict;
     const RenderMaterialReason oldReason = material.reason;
@@ -299,8 +377,9 @@ void RenderMaterialTable::Evaluate(uint32 row) noexcept {
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
 
     const auto finish = [&]() noexcept {
-        const bool changed = material.verdict != oldVerdict || material.reason != oldReason ||
-                             !SameState(material.state, oldState) || !keptOld ||
+        const bool changed = texturesChanged || material.verdict != oldVerdict ||
+                             material.reason != oldReason || !SameState(material.state, oldState) ||
+                             !keptOld ||
                              !SameFloats(material.constants.View(), oldConstants.View());
         if (!changed) {
             return;

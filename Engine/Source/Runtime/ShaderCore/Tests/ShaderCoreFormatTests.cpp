@@ -715,6 +715,23 @@ TEST(ShaderCore_StageLinkUsesLeadingInterStageOutputs) {
 
     CHECK(strstr(reason, "leading TEXCOORDn") != nullptr);
     CHECK(!CheckShaderStageLink(pixel, vertex, &reason));
+    // Location 규칙(Vulkan·GLES·Metal): 구멍은 되고 VS에 없는 n만 거부한다.
+    for (const uint32 mask : {0b101u, 0b10u, 0b111u}) {
+        pixel.interStageMask = mask;
+        CHECK(CheckShaderStageLink(vertex, pixel, &reason, ShaderStageLinkRule::Location));
+    }
+
+    for (const uint32 mask : {0b1000u, 0b1111u}) {
+        pixel.interStageMask = mask;
+        CHECK(!CheckShaderStageLink(vertex, pixel, &reason, ShaderStageLinkRule::Location));
+    }
+
+    CHECK(ShaderStageLinkRuleFor(ShaderBackend::D3D12) == ShaderStageLinkRule::Prefix &&
+          ShaderStageLinkRuleFor(ShaderBackend::D3D11) == ShaderStageLinkRule::Prefix &&
+          ShaderStageLinkRuleFor(ShaderBackend::Vulkan) == ShaderStageLinkRule::Location &&
+          ShaderStageLinkRuleFor(ShaderBackend::OpenGL) == ShaderStageLinkRule::Location &&
+          ShaderStageLinkRuleFor(ShaderBackend::Metal) == ShaderStageLinkRule::Location);
+    pixel.interStageMask = 0b111;
     // 값 규칙: CS에는 단계 사이 마스크가 없고 TEXCOORD0–15만이다.
     ShaderBindingLayout compute(TestAllocator());
     compute.stage = ShaderStageCompute;
