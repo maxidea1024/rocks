@@ -1,8 +1,11 @@
 #include <ScriptRuntime/ScriptHost.h>
 
+#include "ScriptMath.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -41,7 +44,7 @@ bool HasFunctionFlag(uint32 flags, FunctionFlags flag) noexcept {
 
 // 엔진 값 형식의 VM 서술자 글자다(SR-D6 — SparksVm 6a절, 컴파일러 AppendDescriptor와 같다). 객체
 // 참조는 Sparks에서 늘 `T?`라(SparksBinding B4·B14·B23) `?<x>`다. 대응하지 않으면 null이다.
-const char* LetterOf(ValueKind kind) noexcept {
+const char* LetterOfKind(ValueKind kind) noexcept {
     switch (kind) {
     case ValueKind::Bool:
         return "b";
@@ -80,9 +83,26 @@ const char* LetterOf(ValueKind kind) noexcept {
     }
 }
 
-// Scalar 값 형식의 slot 수다(Soft는 있음·AssetLo·AssetHi — 12절 EI2f3, 그 밖은 1).
-usize SlotsOf(ValueKind kind) noexcept {
-    return kind == ValueKind::SoftObjectReference ? 3 : 1;
+// 엔진 값 형식의 VM 서술자 글자다(수학 미러 struct는 미러 표 — 12절 EI2f4, 그 밖의 struct는
+// 대응이 없다).
+const char* LetterOf(const ValueType& type) noexcept {
+    if (type.kind == ValueKind::Struct) {
+        const script_math::MathMirror* mirror = script_math::FindMathMirror(type.type);
+        return mirror == nullptr ? nullptr : mirror->letter;
+    }
+
+    return LetterOfKind(type.kind);
+}
+
+// Scalar 값 형식의 slot 수다(Soft는 있음·AssetLo·AssetHi — 12절 EI2f3, 수학 미러는 성분 수 —
+// EI2f4, 그 밖은 1).
+usize SlotsOf(const ValueType& type) noexcept {
+    if (type.kind == ValueKind::Struct) {
+        const script_math::MathMirror* mirror = script_math::FindMathMirror(type.type);
+        return mirror == nullptr ? 0 : mirror->slots;
+    }
+
+    return type.kind == ValueKind::SoftObjectReference ? 3 : 1;
 }
 
 // null이 될 수 있는 값 형식(객체 참조·Soft)인지다. Result 결과로 쓸 수 없다(SparksBinding B14).
@@ -91,15 +111,15 @@ bool IsNullableKind(ValueKind kind) noexcept {
            kind == ValueKind::SoftObjectReference;
 }
 
-uint8 BankOf(ValueKind kind) noexcept {
-    switch (kind) {
+uint8 BankOf(const ValueType& type) noexcept {
+    switch (type.kind) {
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
         return RefBank;
     case ValueKind::Utf8String:
         return BufBank;
     default:
-        return LetterOf(kind) == nullptr ? NoBank : ScalarBank;
+        return LetterOf(type) == nullptr ? NoBank : ScalarBank;
     }
 }
 
@@ -207,6 +227,25 @@ constexpr ErrorCase ErrorCases[] = {
     {ErrorCode::AuthenticationFailed, sparks::VmScriptError::Failed},
 };
 
+// 값 형식이 수학 미러면 그 표 항목이다(12절 EI2f4).
+const script_math::MathMirror* MirrorOf(const ValueType& type) noexcept {
+    return type.kind == ValueKind::Struct ? script_math::FindMathMirror(type.type) : nullptr;
+}
+
+// 호출의 수학 반환 값을 VM slot(mirror.slots개)으로 읽는다. 반환 칸 형식이 미러와 다르면
+// TypeMismatch, 유한하지 않은 성분이면 InvalidArgument다(원인 로그는 SlotsFromValues).
+Result<void> ReadMathResult(const FunctionCall& invocation, const script_math::MathMirror& mirror,
+                            uint64* slots) noexcept {
+    double values[script_math::MaxMathSlots] = {};
+    if (!mirror.readResult(invocation, values)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return script_math::SlotsFromValues(mirror, values, slots)
+               ? Result<void>::Success()
+               : Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 bool StopsExecution(ErrorCode error) noexcept {
     return error == ErrorCode::OutOfMemory || error == ErrorCode::WrongThread ||
            error == ErrorCode::WrongContext || error == ErrorCode::ShuttingDown;
@@ -217,7 +256,7 @@ bool StopsExecution(ErrorCode error) noexcept {
 ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
                        const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
-      scriptClasses_(allocator) {
+      scriptClasses_(allocator), mathLeaves_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -328,7 +367,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         for (const ParameterSchema& parameter : schema.parameters) {
-            const char* letter = LetterOf(parameter.value.kind);
+            const char* letter = LetterOf(parameter.value);
             if (letter == nullptr) {
                 return refuse(ErrorCode::Unsupported,
                               "a parameter type has no script value mapping yet (EI2f)");
@@ -347,7 +386,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         if (schema.result.value.kind == ValueKind::Opaque) {
             expected.Append("void");
-        } else if (const char* letter = LetterOf(schema.result.value.kind); letter != nullptr) {
+        } else if (const char* letter = LetterOf(schema.result.value); letter != nullptr) {
             expected.Append(letter);
         } else {
             return refuse(ErrorCode::Unsupported,
@@ -398,7 +437,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
-        const char* letter = LetterOf(field.value.kind);
+        const char* letter = LetterOf(field.value);
         if (letter == nullptr) {
             return refuse(ErrorCode::Unsupported,
                           "the field type has no script value mapping yet (EI2f)");
@@ -419,8 +458,16 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.owner = GuidOf(request.owner);
         binding.member = GuidOf(request.id);
         binding.value = field.value;
-        out.bank = BankOf(field.value.kind);
-        out.slots = static_cast<uint8>(SlotsOf(field.value.kind));
+        // 수학 미러 필드는 잎 경로로 읽고 쓴다 — 잎 FieldId를 묶을 때 확인한다(12절 EI2f4).
+        if (field.value.kind == ValueKind::Struct) {
+            binding.mirror = script_math::FindMathMirror(field.value.type);
+            if (auto leaves = MathLeafIds(*binding.mirror); !leaves) {
+                return refuse(leaves.Error(), "the math mirror schema lacks a member");
+            }
+        }
+
+        out.bank = BankOf(field.value);
+        out.slots = static_cast<uint8>(SlotsOf(field.value));
         break;
     }
     case sparks::BytecodeRefKind::Type: {
@@ -509,6 +556,27 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
 
     // 필드는 ID 경로 한 단계로 읽는다(실제 타입에서 다시 찾는다 — 파생·revision, 객체 밖 필드).
     const Binding& binding = bindings_[call.Binding()];
+    if (binding.mirror != nullptr) {
+        // 수학 미러는 잎마다 읽는다(12절 EI2f4).
+        double values[MaxValueSlots] = {};
+        if (auto read = ReadMathField(FromVm(object), binding, values); !read) {
+            return Fault(call, binding, "read the field", read.Error());
+        }
+
+        uint64 slots[MaxValueSlots] = {};
+        if (call.Scalars().Size() < binding.mirror->slots ||
+            !script_math::SlotsFromValues(*binding.mirror, values, slots)) {
+            return Reported(sparks::VmFaultKind::ContractViolation, binding.name,
+                            "convert the field value");
+        }
+
+        for (usize index = 0; index < binding.mirror->slots; ++index) {
+            call.Scalars()[index] = slots[index];
+        }
+
+        return sparks::VmFaultKind::None;
+    }
+
     const PathStep step{binding.member};
     FieldValue value(*allocator_);
     auto read = PathRead(*registry_, access_, FromVm(object),
@@ -532,6 +600,10 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     // World 파괴 지연 대상의 쓰기는 효과 없이 건너뛴다(SparksBinding B12).
     if (IsPendingDestroy(handle)) {
         return sparks::VmFaultKind::None;
+    }
+
+    if (binding.mirror != nullptr) {
+        return WriteMathField(call, binding, handle);
     }
 
     FieldValue value(*allocator_);
@@ -608,6 +680,24 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
     }
 
     for (usize index = 0; index < schema.parameters.Size(); ++index) {
+        // 수학 미러 인자는 C++ 형식별 변환으로 frame 칸에 넣는다(12절 EI2f4).
+        if (const script_math::MathMirror* mirror = MirrorOf(schema.parameters[index].value)) {
+            double values[MaxValueSlots] = {};
+            if (cursor.scalar > call.Scalars().Size() ||
+                call.Scalars().Size() - cursor.scalar < mirror->slots ||
+                !script_math::ValuesFromSlots(*mirror, call.Scalars().Data() + cursor.scalar,
+                                              values)) {
+                return StopOf(call, binding.name);
+            }
+
+            cursor.scalar += mirror->slots;
+            if (auto set = mirror->setArgument(invocation, index, values); !set) {
+                return Fault(call, binding, "set an argument", set.Error());
+            }
+
+            continue;
+        }
+
         FieldValue argument(*allocator_);
         if (!ReadArgument(call, schema.parameters[index].value, cursor, argument)) {
             return StopOf(call, binding.name);
@@ -639,6 +729,17 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
             return WriteOutcome(call, schema.result.value, 0, nullptr);
         }
 
+        // 수학 값은 frame 결과 칸(T)에서 읽는다 — 실패 코드는 위에서 먼저 봤다(12절 EI2f4).
+        if (const script_math::MathMirror* mirror = MirrorOf(schema.result.value)) {
+            uint64 slots[MaxValueSlots] = {};
+            if (auto read = ReadMathResult(invocation, *mirror, slots); !read) {
+                return Fault(call, binding, "read the result", read.Error());
+            }
+
+            return Reported(WriteOutcome(call, schema.result.value, 0, nullptr, slots),
+                            binding.name, "convert the result");
+        }
+
         FieldValue value(*allocator_);
         if (auto read = invocation.ReadResult(value); !read) {
             return Fault(call, binding, "read the result", read.Error());
@@ -649,6 +750,24 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
     }
 
     if (schema.result.value.kind == ValueKind::Opaque) {
+        return sparks::VmFaultKind::None;
+    }
+
+    if (const script_math::MathMirror* mirror = MirrorOf(schema.result.value)) {
+        uint64 slots[MaxValueSlots] = {};
+        if (auto read = ReadMathResult(invocation, *mirror, slots); !read) {
+            return Fault(call, binding, "read the result", read.Error());
+        }
+
+        if (call.Scalars().Size() < mirror->slots) {
+            return Reported(sparks::VmFaultKind::ContractViolation, binding.name,
+                            "convert the result");
+        }
+
+        for (usize index = 0; index < mirror->slots; ++index) {
+            call.Scalars()[index] = slots[index];
+        }
+
         return sparks::VmFaultKind::None;
     }
 
@@ -691,18 +810,23 @@ uint64 ScriptHost::ErrorCaseCode(const Binding& binding, ErrorCode error) noexce
 }
 
 sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const ValueType& type,
-                                             uint64 code, const FieldValue* value) noexcept {
+                                             uint64 code, const FieldValue* value,
+                                             const uint64* valueSlots) noexcept {
     // Scalar Result(T가 Scalar·void): 결과 창 Scalar 0번이 코드, 1번부터 값(실패면 0). Buf
     // Result(T가 문자열): 결과 버퍼(VM OK·ERR와 같은 배치)를 Buf 창 0번에 둔다.
     const bool hasValue = type.kind != ValueKind::Opaque;
-    if (!hasValue || BankOf(type.kind) == ScalarBank) {
-        const usize count = hasValue ? SlotsOf(type.kind) : 0;
+    if (!hasValue || BankOf(type) == ScalarBank) {
+        const usize count = hasValue ? SlotsOf(type) : 0;
         if (call.Scalars().Size() < 1 + count) {
             return sparks::VmFaultKind::ContractViolation;
         }
 
         uint64 slots[MaxValueSlots] = {};
-        if (value != nullptr && !ScalarsOf(type, *value, slots)) {
+        if (valueSlots != nullptr) {
+            for (usize index = 0; index < count; ++index) {
+                slots[index] = valueSlots[index];
+            }
+        } else if (value != nullptr && !ScalarsOf(type, *value, slots)) {
             return sparks::VmFaultKind::ContractViolation;
         }
 
@@ -714,7 +838,7 @@ sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const Val
         return sparks::VmFaultKind::None;
     }
 
-    if (BankOf(type.kind) != BufBank) {
+    if (BankOf(type) != BufBank) {
         return sparks::VmFaultKind::ContractViolation;
     }
 
@@ -802,9 +926,9 @@ void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& mod
 bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
                               FieldValue& out) noexcept {
     out.kind = type.kind;
-    switch (BankOf(type.kind)) {
+    switch (BankOf(type)) {
     case ScalarBank: {
-        const usize count = SlotsOf(type.kind);
+        const usize count = SlotsOf(type);
         if (cursor.scalar > call.Scalars().Size() ||
             call.Scalars().Size() - cursor.scalar < count) {
             return false;
@@ -852,7 +976,16 @@ bool ScriptHost::FromScalars(const ValueType& type, const uint64* slots, FieldVa
     if (type.kind == ValueKind::Bool) {
         out.boolean = slot != 0;
     } else if (type.kind == ValueKind::Float32) {
-        out.float32 = static_cast<float>(platform::BitCast<double>(slot));
+        // 가장 가까운 float로 반올림한다. float 범위를 넘으면 무한을 넣지 않고 거부한다(12절
+        // EI2f4).
+        const double value = platform::BitCast<double>(slot);
+        const float narrowed = static_cast<float>(value);
+        if (!math::IsFinite(narrowed)) {
+            Log::Error(LogScriptHost, "Script value {Value} does not fit an engine float32", value);
+            return false;
+        }
+
+        out.float32 = narrowed;
     } else if (type.kind == ValueKind::Float64) {
         out.float64 = platform::BitCast<double>(slot);
     } else if (type.kind == ValueKind::Enum) {
@@ -919,10 +1052,19 @@ bool ScriptHost::ScalarsOf(const ValueType& type, const FieldValue& value,
 
     if (type.kind == ValueKind::Bool) {
         slot = value.boolean ? 1 : 0;
-    } else if (type.kind == ValueKind::Float32) {
-        slot = platform::BitCast<uint64>(static_cast<double>(value.float32));
-    } else if (type.kind == ValueKind::Float64) {
-        slot = platform::BitCast<uint64>(value.float64);
+    } else if (type.kind == ValueKind::Float32 || type.kind == ValueKind::Float64) {
+        // host 경계의 VM 실수는 유한이다(SparksVm V8 — 12절 EI2f4): 엔진의 NaN·무한은 거부한다.
+        const double real =
+            type.kind == ValueKind::Float32 ? static_cast<double>(value.float32) : value.float64;
+        if (!math::IsFinite(real)) {
+            Log::Error(LogScriptHost,
+                       "Engine value {Value} is not finite; scripts only receive "
+                       "finite numbers",
+                       real);
+            return false;
+        }
+
+        slot = platform::BitCast<uint64>(real);
     } else if (type.kind == ValueKind::Enum) {
         // 엔진 열거자 값 → case 번호(Hidden·선언 밖 값은 Sparks에 없다 — 계약 위반).
         auto lease = registry_->Types().AcquireValueType(type.type, TypeKind::Enum);
@@ -943,9 +1085,9 @@ bool ScriptHost::ScalarsOf(const ValueType& type, const FieldValue& value,
 
 sparks::VmFaultKind ScriptHost::WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                             const FieldValue& value) noexcept {
-    switch (BankOf(type.kind)) {
+    switch (BankOf(type)) {
     case ScalarBank: {
-        const usize count = SlotsOf(type.kind);
+        const usize count = SlotsOf(type);
         uint64 slots[MaxValueSlots] = {};
         if (call.Scalars().Size() < count || !ScalarsOf(type, value, slots)) {
             return sparks::VmFaultKind::ContractViolation;
@@ -984,7 +1126,21 @@ sparks::VmFaultKind ScriptHost::WriteResult(sparks::VmHostCall& call, const Valu
 
 sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,
                                           const ValueType& type) noexcept {
-    // 0 값: 수는 0, enum은 첫 case(번호 0), 객체는 null, 문자열은 빈 글자다.
+    // 0 값: 수는 0, enum은 첫 case(번호 0), 객체는 null, 문자열은 빈 글자, 수학 값은 모든 성분
+    // 0이다.
+    if (type.kind == ValueKind::Struct) {
+        const usize count = SlotsOf(type);
+        if (count == 0 || call.Scalars().Size() < count) {
+            return sparks::VmFaultKind::ContractViolation;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            call.Scalars()[index] = 0;
+        }
+
+        return sparks::VmFaultKind::None;
+    }
+
     FieldValue zero(*allocator_);
     zero.kind = type.kind;
     if (type.kind == ValueKind::Enum) {
