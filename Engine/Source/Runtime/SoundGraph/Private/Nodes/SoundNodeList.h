@@ -61,5 +61,8 @@ extern const SoundNodeType StereoPannerNode;
 extern const SoundNodeType AdEnvelopeNode;
 extern const SoundNodeType AdsrEnvelopeNode;
 extern const SoundNodeType DelayNode;
+// f5c2 지연 변수(3.57.28절).
+extern const SoundNodeType VariableStoreNode;
+extern const SoundNodeType VariableDelayedNode;
 
 } // namespace rocks::soundgraph::nodes

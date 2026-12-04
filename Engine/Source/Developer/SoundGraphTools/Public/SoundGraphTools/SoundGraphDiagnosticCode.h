@@ -50,7 +50,13 @@ enum class SoundGraphDiagnosticCode : uint32 {
     // 런타임 노드 설정이 잘못됐다(빌드 결함 — 종류 표).
     InvalidSettings = 1020,
     // 출력 노드에 이 출처를 이을 수 없다(그래프 입력 → 출력 등).
-    UnsupportedSource = 1021
+    UnsupportedSource = 1021,
+    // 변수 이름이 비었다.
+    VariableEmptyName = 1022,
+    // 같은 이름 변수 노드의 타입이나 처음 값이 다르다.
+    VariableMismatch = 1023,
+    // 변수 하나에 Set이 둘 이상이다(UE와 같다).
+    VariableMultipleSet = 1024
 };
 
 } // namespace rocks::soundgraph

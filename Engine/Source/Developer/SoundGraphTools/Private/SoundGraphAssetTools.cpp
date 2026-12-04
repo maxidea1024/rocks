@@ -44,10 +44,17 @@ Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& document,
     out.Clear();
     const TypeSchema& pinValue = GeneratedType<SoundPinValue>::Schema();
     const TypeSchema& inputProperties = GeneratedType<SoundGraphInputProperties>::Schema();
+    const TypeSchema& variableProperties = GeneratedType<SoundVariableProperties>::Schema();
     for (const nodegraph::Graph& graph : document.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
             if (auto added =
                     AppendRecordClip(node.properties.bytes.View(), inputProperties, allocator, out);
+                !added) {
+                return added;
+            }
+
+            if (auto added = AppendRecordClip(node.properties.bytes.View(), variableProperties,
+                                              allocator, out);
                 !added) {
                 return added;
             }

@@ -175,6 +175,13 @@ public:
     // 노드 출력 → 노드 입력. 입력 하나는 한 번만 이을 수 있다.
     Result<void> Connect(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin) noexcept;
 
+    // 지연 연결이다(3.57.28절 — 지연 변수): 받는 노드가 원천 노드보다 먼저 돌아(순서가 거꾸로) 칸에
+    // 남은 직전 블록 값을 읽는다. 원천 칸은 다른 출력이 다시 쓰지 않는다(지속 칸). 같은 노드끼리는
+    // 순서 제약이 없다. 이 간선은 순환 검사에서 거꾸로 센다 — 받는 노드가 일반 간선으로 원천에
+    // 닿으면 Cycle이다. 오류는 Connect와 같다.
+    Result<void> ConnectDelayed(uint32 fromNode, uint32 fromPin, uint32 toNode,
+                                uint32 toPin) noexcept;
+
     // 그래프 입력 → 노드 입력.
     Result<void> ConnectInput(uint32 input, uint32 toNode, uint32 toPin) noexcept;
 
@@ -224,8 +231,12 @@ private:
         uint32 fromInput = NoSoundSlot;
         SoundValue value;
         bool hasValue = false;
+        // 지연 연결이다(ConnectDelayed).
+        bool delayed = false;
     };
 
+    Result<void> ConnectNode(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin,
+                             bool delayed) noexcept;
     Result<void> Fail(SoundGraphBuildCode code, ErrorCode error, uint32 node, uint32 pin) noexcept;
     Result<SoundPinType> OutputType(uint32 node, uint32 pin) noexcept;
 

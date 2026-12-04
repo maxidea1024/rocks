@@ -19,6 +19,7 @@ constexpr StringView CategoryFilters = "Filters";
 constexpr StringView CategorySpatial = "Spatialization";
 constexpr StringView CategoryEnvelopes = "Envelopes";
 constexpr StringView CategoryDelays = "Delays";
+constexpr StringView CategoryVariables = "Variables";
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -612,6 +613,49 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "ADSR Envelope (Audio)", CategoryEnvelopes),
     DelayType("Sound.Delay", SoundPinType::Time, "Delay (Time)"),
     DelayType("Sound.Delay.Audio", SoundPinType::Audio, "Delay (Audio)"),
+    // f5c2 변수(3.57.28절)
+    RoleType("Sound.VariableGet.Float", SoundDocumentRole::VariableGet, SoundPinType::Float,
+             "Get (Float)", CategoryVariables),
+    RoleType("Sound.VariableSet.Float", SoundDocumentRole::VariableSet, SoundPinType::Float,
+             "Set (Float)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Float", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Float, "Get Delayed (Float)", CategoryVariables),
+    RoleType("Sound.VariableGet.Int", SoundDocumentRole::VariableGet, SoundPinType::Int,
+             "Get (Int)", CategoryVariables),
+    RoleType("Sound.VariableSet.Int", SoundDocumentRole::VariableSet, SoundPinType::Int,
+             "Set (Int)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Int", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Int, "Get Delayed (Int)", CategoryVariables),
+    RoleType("Sound.VariableGet.Bool", SoundDocumentRole::VariableGet, SoundPinType::Bool,
+             "Get (Bool)", CategoryVariables),
+    RoleType("Sound.VariableSet.Bool", SoundDocumentRole::VariableSet, SoundPinType::Bool,
+             "Set (Bool)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Bool", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Bool, "Get Delayed (Bool)", CategoryVariables),
+    RoleType("Sound.VariableGet.Time", SoundDocumentRole::VariableGet, SoundPinType::Time,
+             "Get (Time)", CategoryVariables),
+    RoleType("Sound.VariableSet.Time", SoundDocumentRole::VariableSet, SoundPinType::Time,
+             "Set (Time)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Time", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Time, "Get Delayed (Time)", CategoryVariables),
+    RoleType("Sound.VariableGet.Clip", SoundDocumentRole::VariableGet, SoundPinType::Clip,
+             "Get (Clip)", CategoryVariables),
+    RoleType("Sound.VariableSet.Clip", SoundDocumentRole::VariableSet, SoundPinType::Clip,
+             "Set (Clip)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Clip", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Clip, "Get Delayed (Clip)", CategoryVariables),
+    RoleType("Sound.VariableGet.Audio", SoundDocumentRole::VariableGet, SoundPinType::Audio,
+             "Get (Audio)", CategoryVariables),
+    RoleType("Sound.VariableSet.Audio", SoundDocumentRole::VariableSet, SoundPinType::Audio,
+             "Set (Audio)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Audio", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Audio, "Get Delayed (Audio)", CategoryVariables),
+    RoleType("Sound.VariableGet.Trigger", SoundDocumentRole::VariableGet, SoundPinType::Trigger,
+             "Get (Trigger)", CategoryVariables),
+    RoleType("Sound.VariableSet.Trigger", SoundDocumentRole::VariableSet, SoundPinType::Trigger,
+             "Set (Trigger)", CategoryVariables),
+    RoleType("Sound.VariableGetDelayed.Trigger", SoundDocumentRole::VariableGetDelayed,
+             SoundPinType::Trigger, "Get Delayed (Trigger)", CategoryVariables),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

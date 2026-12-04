@@ -22,6 +22,7 @@
 - 개정 35(2026-11-27): 3.38절 읽기 손상 오류 `CorruptData` 이전(AssetSystem 19장 규칙) — 분류표(플랫폼 데이터·PCM16·ADPCM·Opus 디코더·원본 디코더·Ogg), 호출 순서·인자 위반과 payload 길이 ≠ 청크 표는 `InvalidArgument` 유지, 형식 판 불일치 `Unsupported`, `LoadCookedPcm`의 InvalidArgument→CorruptData 매핑 제거. 앞 절의 "손상은 InvalidArgument" 문장을 대체한다.
 - 개정 36(2026-11-27): 3.39절 AU5d 플랫폼 쿠킹 재정의 — TargetProfile `audioCook`(이름 있는 rate 칸 다섯·검증), `SoundClip::sampleRateQuality`, 인코딩 rate(PCM16·ADPCM만, min(표, 원본))·실효 품질(floor·clamp), 너겟 키에 인코딩 rate·실효 품질. 서버 payload 제외는 `AllowAudioVisualData` 대응 칸과 함께 전용 서버 단계(BS7)로, 스트리밍 임계는 AU6으로 미룸(3.37.2절 서버 한계 문장 갱신).
 - 개정 71(2026-12-02): 3.49절 AU8a 진단 설계 — trace 채널 audio·Audio.Playback·카운터, 버스 meter(peak·RMS), WAV 캡처(믹서 tap), 콘솔 명령 audio.stats·playbacks·playback·buses·capture.
+- 개정 112(2026-12-04): 3.57.28절 AU10f5c2 — 그래프 변수 Get·Set·Get Delayed(이름 묶음, Get 별칭, store·delayed 짝), 빌더 지연 연결, 진단 1022–1024.
 - 개정 111(2026-12-04): 3.57.27절 AU10f5c1 — AD·ADSR Envelope(Float·Audio)·Delay(Time·Audio, 최대 지연 속성 `SoundDelayProperties`), f5c를 c1·c2로 나눔, UE 결함 둘 고침.
 - 개정 110(2026-12-04): 3.57.26절 AU10f5b 구현 반영 — `Sound.Math`(UE 변형)·Abs·Min·Max·Clamp·Map Range·Crossfade·Switch And Ramp·Stereo Panner(문서 변형 47), Float ↔ Audio 자동 변환, UE 결함 셋 고침(07장).
 - 개정 109(2026-12-04): 3.57.25절 AU10f5a 구현 반영 — trigger·값 노드 21종(문서 변형 91), `TriggerBuffer` 정렬 삽입 결함 고침·RemoveAfter·ExecuteBlock, 노드 번호 seed stream, 07장 차이 셋.
