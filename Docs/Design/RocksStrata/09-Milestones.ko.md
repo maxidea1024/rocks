@@ -45,7 +45,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 | 단계 | 하위 단계와 산출물 | 완료 기준 |
 |---|---|---|
 | ST0 스펙 확정 | **ST0a** 사용자 확인: STD1(폴더 위치)·STD3·STD5(도구 부품을 Developer로)·STD9(타깃 위치). **ST0b** 8장의 "미확인" 항목을 소유 세션에 물어 채우고, World 쪽 선행(SP-AS2·SP-WD1·SP-WD2)을 맡을 세션과 순서를 정한다. **ST0c** 12장의 다른 문서 개정 반영 | 결정 상태가 "확정"이고 8장에 미확인이 없다 |
-| ST1 빌드·정책 준비 | **ST1a** 정책 목록에 `Engine/Source/Editor` 추가(1.3절 1–3). **ST1b** `EditorTests` Program 타깃(`CompileWithEditor`, Editor 그룹 모듈 시험만 모음 — 6.4절)과 빌드 시험(Editor 모듈이 Game·일반 Program에 닿으면 거부, `CompileWithEditor` Program에는 들어감). **ST1c** scaffold 템플릿에 Editor 그룹, Editor 그룹 모듈의 시작 단계 규칙(6.3절). 첫 Editor 모듈이 생기기 전이라 **ST1b의 실제 모듈 연결은 ST3·ST4의 첫 모듈과 같은 커밋**이다 | `Rocks.Build.Tests`·`Rocks.ToolTests` 통과, 정책 음성 시험(Editor 모듈의 한국어 메시지·금지 수 변환을 잡는다) |
+| ST1 빌드·정책 준비 | **ST1a** 정책 목록에 `Engine/Source/Editor` 추가(1.3절 1–3). **ST1b** `EditorTests` Program 타깃(`CompileWithEditor`, Core 층 시험과 Editor 그룹 모듈 시험을 모음 — 6.4절)과 빌드 시험(Editor 모듈이 Game·일반 Program에 닿으면 거부, `CompileWithEditor` Program에는 들어감). **ST1c** scaffold 템플릿에 Editor 그룹, Editor 그룹 모듈의 시작 단계 규칙(6.3절). 첫 Editor 모듈이 생기기 전이라 **ST1b의 실제 모듈 연결은 ST3·ST4의 첫 모듈과 같은 커밋**이다 | `Rocks.Build.Tests`·`Rocks.ToolTests` 통과, 정책 음성 시험(Editor 모듈의 한국어 메시지·금지 수 변환을 잡는다) |
 | ST2 도구 부품 분리 | **ST2a** 분류 감사: 5.3절 감사 항목을 의존 그래프로 확정하고 표를 고친다. **ST2b** `Engine/Source/Developer/ToolElements` 모듈 생성과 범주별 이동 커밋(독 → 색 → 차트 → 메뉴 막대 → 나머지), 경로가 박힌 정책·시험 include 루트 갱신(5.4절). **ST2c** 시험 이동, 도구 스타일 집합의 등록을 `ToolElements` Startup으로 옮김(스타일 형식은 `UiCore`에 남는다). **ST2d** UiDemo 의존 갱신, [UI 툴킷](../UiToolkit/README.ko.md) 2·6장 개정 | 동작 불변: UiDemo `--self-test` 캡처가 이동 전과 같다. `EngineTests`의 옮긴 시험 통과. `UiFramework` 공개 헤더에 5.3절 "옮긴다" 항목이 없다. Release Game 타깃 도달 집합에 `ToolElements`가 없다(기존 Release 배제 정책) |
 | ST3 Strata 뼈대 | **ST3a** `Engine/Source/RocksStrata.Target.cs`(Editor·Modular)와 `Programs/RocksStrata` 호스트(진입점·모듈 소스, 에디터 모듈을 `DynamicModules`로), 선행 타깃 ShaderCompileWorker, 정책의 플랫폼 폴더 등록. **ST3b** `Engine/Source/Editor/EditorFramework` 첫 모듈: 주 창, 메뉴 막대(고정 항목), 주 독 영역, 상태 표시줄, 패널 등록, 빈 패널 둘(로그 자리·부품 갤러리 자리). **ST3c** Strata 전용 스타일 추가분(`EditorFramework/Style`), 셸 문자열의 지역화 규칙(SP-AP4). **ST3d** 부트·종료 순서(6.3절), 시작 화면 `SplashKind::Strata` 연결([시작 화면](../SplashScreen/15-Stages.ko.md) SP4), `--self-test` 캡처. **ST3e** `Engine/Content/Editor/`와 쿠킹 제외 규칙(SP-AS4), CI에 Editor Development 빌드 추가 | `RocksStrata`가 프로젝트 없이 부트해 빈 셸을 그리고 정상 종료한다(Windows, Debug·Development). 종료 때 남은 객체·GPU 자원 0. self-test 캡처 기준 그림 일치. Game·Program 타깃 빌드 결과가 바뀌지 않는다 |
 
@@ -111,3 +111,15 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 4. ST4a·ST4b(편집 기반 스펙과 값 변경 Transaction) — 화면 선행이 없어 다른 세션을 기다리지 않는다.
 5. ST5a·ST5b(배치 저장, 로그 패널), ST8a·ST8c(Asset Browser 탐색·임포트) — 선행이 끝난 화면부터.
 6. 나머지는 8.6절의 막힘이 풀리는 순서대로다. World 쪽 선행 셋이 풀리면 ST4c–e → ST9a, 편집 메타데이터가 생기면 ST6, 렌더 세션의 장면 그리기가 나오면 ST9b·c 순이다.
+
+### 9.6 진행 기록
+
+| 단계 | 상태 | 근거 |
+|---|---|---|
+| ST0 | STD1·3·5·9 권장안 확정(2026-12-02) | 10장 |
+| ST1a | 완료 — 정책 목록에 `Engine/Source/Editor` | 4e782fed7 |
+| ST2 | 완료 — `ToolElements` 이동, 창 호스트 `UiWindowHost`(UI 툴킷 33장 WH1·WH2) | 4e782fed7, c95bc3cdc, 4e5bbe394 |
+| ST1b | 완료 — `EditorTests` 타깃(6.4절), 첫 Editor 모듈 `EditorBackend`와 같은 묶음 | ST4b 커밋 |
+| ST4a | 완료 — 15장 개정 2 | 15장 |
+| ST4b | 완료 — `EditorBackend` Transaction(15.12절 구현 기록), 선행 SP-RF7 | ST4b 커밋, a90628ab1 |
+| World 선행 | SP-WD1·SP-WD2 구현(WE1a·WE2·WE3a·WE3b — [World 편집 기반](../WorldEditing.ko.md) 개정 5), SP-AS4 구현(에셋 세션) | 79dbfa0e5 |

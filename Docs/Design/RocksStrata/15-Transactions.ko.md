@@ -1,6 +1,6 @@
 ## 15. Transaction(ST4a 상세 설계)
 
-`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영 15.10절).
+`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
 
 UE 근거는 5.8.4(`release`, commit `f45729c0b6f0`)의 `Editor/UnrealEd/Classes/Editor/TransBuffer.h`(`UTransBuffer` — 66–135행 `BeginInternal`), `Editor/UnrealEd/Private/EditorTransaction.cpp`(`FTransaction::IsTransient` 515–527행, `SaveObject` 701–783행, `Apply` 814–957행, `UTransBuffer::End` 1299–1371행, `Reset` 1373–1409행, `Cancel` 1411–1463행, `CanUndo` 1465–1500행, `CanRedo` 1502행, `Undo` 1615행, `Redo` 1682행), `Editor/UnrealEd/Private/ScopedTransaction.cpp`(`FScopedTransaction`)다.
 
@@ -70,9 +70,10 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 
 **잠정 기록과 확정.** `OnBeforeEdit`가 만든 기록은 **잠정**이다. 그 편집이 실제로 쓴 객체만 확정한다(CN-D19 "Transaction은 쓰인 객체(Partial 포함)를 기록"):
 - 일반 편집(`EditObjects`·`EditField`): `OnAfterEdit`의 객체별 결과에서 `Written`·`Partial`인 객체의 이번 편집 기록을 확정하고, `NotWritten`·`cancelled`인 객체의 이번 편집 기록은 철회한다(상자 해제, 그 필드를 대상에서 뺌 — 대상의 마지막 필드면 대상도 뺀다). `OnEditCancelled`(BeforeEdit 실패)는 이번 편집 기록 전부를 철회한다.
-- Interactive: Begin의 기록은 Update의 `OnAfterEdit`(kind `Interactive`)에서는 잠정 그대로 두고 쓰인 객체만 표시한다. Commit의 `OnAfterEdit`(kind `Committed`)에서 쓰인 적이 있는 객체를 확정하고 나머지를 철회한다. Cancel의 `OnEditCancelled`는 전부 철회한다(시작 값이 이미 되쓰였다).
+- Interactive: Begin의 기록은 Update의 `OnAfterEdit`(kind `Interactive`)에서는 잠정 그대로 두고 쓰인 객체만 표시한다. Commit의 `OnAfterEdit`(kind `Committed`)에서 쓰인 적이 있는 객체를 확정하고 나머지를 철회한다. Cancel의 `OnEditCancelled`는 쓰이지 않은 객체(되쓰기 성공 — cancelled)의 기록을 철회한다. 되쓰기에 실패해 drag 값으로 남은 객체(쓰인 채 — `InteractiveEdit::Cancel`이 이어서 `OnAfterEdit(Committed)`로 알린다)의 기록은 남겨 그 After가 확정한다. `OnEditCancelled` 일반 규칙도 같다: 결과가 쓰인 객체는 철회하지 않는다.
 - **편집 짝 가르기:** 잠정 기록은 "어느 편집이 만들었나"로 묶어야 한다. 관찰자 콜백 안의 재진입 편집이 Before·After를 겹쳐 부를 수 있으므로 기록부는 열린 편집의 스택을 둔다. 지금 `EditBatch`에는 편집 일련번호가 없어 Interactive의 Begin·Update·Commit과 그 안의 재진입 편집을 확실히 가를 수 없다. **코어 보강(선행 SP-RF7):** `EditBatch::serial`(편집 진입점 호출 하나마다 늘어나는 번호 — Interactive는 Begin부터 Commit·Cancel까지 같은 번호)을 더한다. ObjectRuntime의 작은 변경이고 ST4b와 같은 묶음에서 한다([변경 통지](../ChangeNotification.ko.md)에 개정으로 적는다).
 - 이미 확정된 (객체, 필드)를 뒤 편집이 다시 바꿔도 새 기록을 만들지 않으므로 철회 대상이 아니다(첫 기록 규칙).
+- **재진입 같은 칸:** 바깥 편집이 (객체, 필드)의 잠정 기록을 만든 뒤 관찰자 안의 편집이 같은 칸을 쓰면, 첫 기록 규칙으로 안쪽 편집은 기록을 만들지 않는다. 그래서 확정 판정은 일련번호만이 아니라 (객체, 항목 최상위 필드)로도 한다: 편집 After에서 쓰인 객체의 같은 필드 잠정 기록은 다른 편집이 만든 것이어도 확정한다(바깥 편집이 그 객체를 쓰지 못해도 안쪽이 쓴 변경이 기록 없이 남지 않게). 철회는 그 편집 번호의 기록만이다.
 
 **기록 실패.** 강한 참조 필드(`Unsupported`), 할당 실패 등으로 상자를 만들지 못하면 그 필드는 대상에 넣지 않는다(빈 상자를 넣으면 `ApplyUndo`가 그 객체 전체를 준비 실패로 처리한다). Transaction에 "기록 불완전" 표지를 붙이고 원인을 로그로 남긴다. 표지가 있는 Transaction도 확정된 기록은 정상으로 undo하고, undo할 때 "일부 변경은 되돌리지 못한다"를 결과와 로그로 알린다. 실패만 있고 확정된 기록이 없는 Transaction은 End에서 빈 Transaction처럼 버리되 표지의 로그는 남는다. 강한 참조 필드의 기록(handle 기록과 참조 되쓰기)은 ST4c에서 더한다(CN-D28 (c)).
 
@@ -102,8 +103,8 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 ### 15.7 그 밖의 연산과 재진입
 
 - **적용 중 표시:** 기록부는 `ApplyUndo`를 부르는 동안 자체 표시를 세운다. 그동안 `AfterUndo` hook·`OnUndoApplied`·필드 통지 구독자 안에서 부른 Begin·End·Cancel·Undo·Redo·Reset·장벽 변경은 모두 `Busy`다. `ApplyUndo`가 쥔 대상 목록·상자를 해제하지 못하게 하기 위해서다(UE `Reset`의 `ensure(!GIsTransacting)`, `CanUndo`·`CanRedo`가 진행 중 거짓 — 1468·1505행).
-- **Reset(이유)** — 모든 기록과 장벽을 비운다(UE 1403행 `ClearUndoBarriers`). 열린 Transaction이 있거나 적용 중이면 `Busy`(UE는 경고 뒤 비운다 — Rocks는 열린 범위가 끝난 뒤 다시 부르게 한다). 문서를 닫거나 World를 바꿀 때 쓴다.
-- **undo 장벽** `PushUndoBarrier`·`PopUndoBarrier` — 장벽 시점보다 앞으로는 undo하지 않는다(UE `SetUndoBarrier` — 에셋 편집기를 연 동안). 장벽은 중첩된다. 예산·개수 상한으로 가장 오래된 Transaction을 버리면 장벽 위치에서 버린 수를 빼고 0 아래로는 내리지 않는다(UE는 보정하지 않는다 — 장벽이 다른 Transaction을 가리키게 된다). redo 목록이 지워질 때 그 위치보다 위의 장벽도 내린다.
+- **Reset(이유)** — 모든 기록과 장벽을 비운다(UE 1403행 `ClearUndoBarriers`). 열린 Transaction이 있거나 적용 중·상태 통지 발행 중이면 `Busy`(UE는 경고 뒤 비운다 — Rocks는 열린 범위가 끝난 뒤 다시 부르게 한다). 문서를 닫거나 World를 바꿀 때 쓴다.
+- **undo 장벽** `PushUndoBarrier`·`PopUndoBarrier` — 장벽 시점보다 앞으로는 undo하지 않는다(UE `SetUndoBarrier` — 에셋 편집기를 연 동안). 장벽은 중첩된다. 열린 Transaction이 있으면 `Busy`다(Begin이 저장한 장벽을 빈 End·Cancel이 되살리므로 그 사이의 변경이 섞이지 않게). 예산·개수 상한으로 가장 오래된 Transaction을 버리면 장벽 위치에서 버린 수를 빼고 0 아래로는 내리지 않는다(UE는 보정하지 않는다 — 장벽이 다른 Transaction을 가리키게 된다). redo 목록이 지워질 때 그 위치보다 위의 장벽도 내린다.
 - **조회** — `CanUndo`·`CanRedo`(거부 이유 문자열 포함 — 열린 Transaction·진행 중 drag·적용 중·장벽·없음. 메뉴 항목이 비활성 이유를 툴팁으로 보인다), 다음 undo·redo 제목, 개수, 상자 수. Strata의 Edit 메뉴와 undo 기록 패널이 쓴다.
 - **통지** — `TransactionEvent`를 구독자에게 보낸다. 구독자 목록은 `EditObservers`와 같은 규칙이다(발행 중 추가는 다음부터, 제거는 즉시).
 
@@ -134,6 +135,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 |---|---|
 | 1 | 초안 |
 | 2 | 교차 검증(리뷰어 1명, 필수 6·권장 6·참고 3) 반영: 잠정 기록과 확정·철회(쓰기 없이 끝난 편집이 기록으로 남아 redo를 지우던 문제), 편집 일련번호 코어 보강 SP-RF7, Transaction id와 취소된 id의 End 무동작(안쪽 Cancel 뒤 바깥 범위 소멸), Cancel의 drag 중 `Busy`·Failure 때 Transaction 유지·기록 0개면 적용 안 함·목록에서 뗀 뒤 적용, 대상별 교환 상태(일시 실패 뒤 방향 어긋남), 기록부 자체 적용 중 표시와 재진입 `Busy`(Reset이 적용 중 상자를 해제하던 문제), 예산 단위를 상자 수·Transaction 수로(바이트 크기 API 없음 — SP-RF8), 기록 실패 필드는 대상에서 뺌, 관찰자 목록 소유와 해제 순서, 개수 갱신은 적용 성공 때만, dirty 임시 규칙, 장벽 보정과 Reset, `TransactionToken`과 "drag는 열린 Transaction 안에서" 규칙, 시험 보강, 표현 정정 |
+| 3 | ST4b 구현과 구현 리뷰(필수 1·권장 7·참고 6) 반영 — 15.12절 |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -143,3 +145,18 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 - 실패한 적용이 undo 위치를 옮기지 않고, 대상마다 교환 상태를 둔다.
 - 장벽 위치를 오래된 기록을 버릴 때 보정한다.
 - 기록은 직렬화 스냅샷이 아니라 최상위 필드 상자 교환이다(CN-D28). 기록부는 전역(`GUndo`)이 아니라 Registry마다다.
+
+### 15.12 구현 기록(ST4b)
+
+- 모듈: `Engine/Source/Editor/EditorBackend`(첫 Editor 그룹 모듈, 이름공간 `rocks::editor`). 파일: `Transactions/Transaction`·`TransactionHistory`·`TransactionRecorder`·`TransactionScope`·`TransactionToken`·`TransactionListener`(`TransactionEventKind`·`TransactionEvent`), `RegistryEditing`(15.2절 관찰자 목록 소유와 해제 순서), `EditorBackendLog`. 시험: `Tests/TransactionHistoryTests.cpp` 14개(`EditorTests` — 06장 6.4절).
+- 적용 결과 `TransactionOutcome`(Undo·Redo·Cancel): 객체별 결과 `objects`(`EditOutcome`), 방향이 맞지 않아 건너뛴 대상 수 `skipped`, 기록 불완전 `incomplete`. 로그와 함께 결과로도 알린다.
+- 객체별 교환 결과는 기록기가 자기 적용 중 `OnUndoApplied`의 대상 순서 결과로 받는다. 그래서 관찰자 목록이 Registry에 걸려 있지 않으면 Undo·Redo는 `NotReady`다.
+- dirty 임시 규칙(15.5절): 패키지 dirty API가 아직 없어 `TransactionHistory::SetRewriteHandler`(되쓴 객체마다 호출 — 적용 중이라 기록부 연산은 `Busy`)로 둔다. ST4e가 이것을 패키지 dirty에 잇는다.
+- 상태 통지의 title은 발행마다 복사한다(구독자가 기록부를 바꿔도 뒤 구독자가 받는 값이 살아 있게).
+- 취소된 id는 최근 `MaxRememberedCanceledIds`(64)개만 기억하고 Reset에도 남긴다(바깥 범위의 늦은 End가 오류가 되지 않게).
+- 예산 기본값: `DefaultMaxTransactions`(100)·`DefaultMaxTransactionBoxes`(65536).
+- 리뷰에서 남긴 항목(후속):
+  - 일시 실패(할당)로 기록하지 못한 필드가 같은 Transaction의 다음 편집에서 중간 값으로 기록될 수 있다. `incomplete` 표지는 철회된 편집의 실패도 남긴다.
+  - `FindTarget`이 선형이다. 큰 다중 선택에서는 색인을 둔다.
+  - drag 진행 중의 토큰 End는 경고하고 drag 기록을 버린다. Busy로 막을지는 ST4d(명령)에서 정한다.
+  - drag Cancel의 되쓰기 실패와 `ApplyUndo` Failure 때 Cancel이 Transaction을 유지하는 경로는 코어로 재현하기 어려워 시험이 없다.
