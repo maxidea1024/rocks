@@ -72,12 +72,14 @@ Result<void> SearchBox::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize <= 0 ||
+    // 글꼴 크기 0은 NormalFontSize다(다른 입력 부품과 같다 — SuggestionTextBox·NoticeBox).
+    const float fontSize = args.fontSize == 0 ? NormalFontSize : args.fontSize;
+    if (!shaper_ || !math::IsFinite(fontSize) || fontSize <= 0 ||
         !math::IsFinite(args.delaySeconds) || args.delaySeconds < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    fontSize_ = args.fontSize;
+    fontSize_ = fontSize;
     delayChanges_ = args.delayChanges;
     delaySeconds_ = args.delaySeconds;
     changed_ = Move(args.onTextChanged);

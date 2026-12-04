@@ -10,6 +10,7 @@
 #include "WebImages/WebImageCatalog.h"
 #include "WidgetsPage.h"
 
+#include <Core/Diagnostics/RingLogSink.h>
 #include <UiFramework/Application/Commands.h>
 #include <PlatformWindow/Window.h>
 #include <ToolElements/Docking/DockManager.h>
@@ -37,7 +38,6 @@ namespace rocks::ui::gallery {
 
 class BrowserView;
 class OutlinerView;
-class LogBuffer;
 class OutputLogView;
 class ProjectSettingsView;
 class WebImagesPage;
@@ -74,7 +74,7 @@ public:
     // 저장소다(없으면 테마 막대 없음). 둘 다 창보다 오래 살아야 한다.
     GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                   const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
-                  SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
+                  SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
                   RemoteImagePresenter* remoteImages = nullptr) noexcept;
 
     // 문자열 표를 읽고 탭을 만든다. catalog는 Web Images 탭 견본이며 창보다 오래 살아야 한다
@@ -155,7 +155,7 @@ private:
     SharedPtr<OutlinerView> outliner_;
     SharedPtr<BrowserView> contentBrowser_;
     SharedPtr<DockManager> browserDock_;
-    SharedPtr<LogBuffer> logBuffer_;
+    SharedPtr<RingLogSink> logSink_;
     SharedPtr<OutputLogView> outputLog_;
     SharedPtr<ProjectSettingsView> projectSettings_;
     // 도킹 영역 탭 머리 글자(닫기 툴팁)용 셰이퍼다(처음 쓸 때 만든다).

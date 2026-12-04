@@ -291,6 +291,15 @@ Result<void> ListView::SetRangeAnchorKey(uint64 key) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ListView::SelectAll() noexcept {
+    if (selectionMode_ != ListSelectionMode::Multi) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 count = ItemCount();
+    return count == 0 ? Result<void>::Success() : SelectRange(0, count - 1);
+}
+
 Result<void> ListView::SelectRange(uint32 first, uint32 last) noexcept {
     const uint32 begin = first < last ? first : last;
     const uint32 end = first < last ? last : first;

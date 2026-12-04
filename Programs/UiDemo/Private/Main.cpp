@@ -11,7 +11,7 @@
 #include "Gallery/GallerySelfTest.h"
 #include "Gallery/GalleryTextures.h"
 #include "Gallery/GalleryWindow.h"
-#include "Gallery/OutputLog/GalleryLogSink.h"
+#include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
 #include "LineSelfTest.h"
 #include "RemoteImageSelfTest.h"
@@ -182,14 +182,15 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 창을 띄우는 실행은 모니터별 DPI를 인식한다(Docs/Design/UiToolkit 19.2절). 결정적이어야 하는
     // 시험·캡처는 배율 1로 둔다.
-    auto logBuffer = SharedPtr<gallery::LogBuffer>::TryMake(allocator, allocator);
-    if (!logBuffer) {
-        Log::Error(LogUiDemo, "The Output Log buffer could not be created ({Error})",
-                   ErrorCodeName(logBuffer.Error()));
+    // Output Log 탭이 읽는 최근 로그 고리다(Docs/Design/UiToolkit 37.4절 — Core RingLogSink).
+    auto logSink = RingLogSink::Create(allocator, gallery::GalleryOutputLogCapacity);
+    if (!logSink) {
+        Log::Error(LogUiDemo, "The Output Log sink could not be created ({Error})",
+                   ErrorCodeName(logSink.Error()));
         return StartArgumentExitCode;
     }
 
-    gallery::GalleryLogSink galleryLog(logBuffer.Value());
+    RingLogSink& galleryLog = *logSink.Value();
     LogSystem* logSystem = context.ToolLog();
     if (logSystem) {
         if (auto added = logSystem->AddSink(galleryLog); !added) {
@@ -373,7 +374,7 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
-                                   logBuffer.Value(), config, &remoteImages);
+                                   logSink.Value(), config, &remoteImages);
     auto area = gallery.Create(webImagesGalleryTestUrl.IsEmpty() ? webImageCatalog.Samples()
                                                                  : fixture.Samples());
     if (!area) {

@@ -12,10 +12,10 @@ StyleSet::StyleSet(Allocator& allocator) noexcept
       editableTexts_(allocator), editableTextBoxes_(allocator), menuBars_(allocator),
       menus_(allocator), progressBars_(allocator), scrollBars_(allocator), hyperlinks_(allocator),
       expandableAreas_(allocator), noticeBoxes_(allocator), dropTargets_(allocator),
-      sliders_(allocator), spinBoxes_(allocator), colorPickers_(allocator), headerRows_(allocator),
-      splitters_(allocator), tableRows_(allocator), texts_(allocator), markdowns_(allocator),
-      toolTips_(allocator), windows_(allocator), brushes_(allocator), colors_(allocator),
-      floats_(allocator), margins_(allocator) {
+      outputLogs_(allocator), sliders_(allocator), spinBoxes_(allocator), colorPickers_(allocator),
+      headerRows_(allocator), splitters_(allocator), tableRows_(allocator), texts_(allocator),
+      markdowns_(allocator), toolTips_(allocator), windows_(allocator), brushes_(allocator),
+      colors_(allocator), floats_(allocator), margins_(allocator) {
 }
 
 template <typename T>
@@ -214,6 +214,14 @@ const NoticeBoxStyle* StyleSet::FindValue(StringView name, const NoticeBoxStyle*
     return Lookup(noticeBoxes_, name);
 }
 
+Result<void> StyleSet::SetValue(StringView name, const OutputLogStyle& value) noexcept {
+    return Store(outputLogs_, name, value);
+}
+
+const OutputLogStyle* StyleSet::FindValue(StringView name, const OutputLogStyle*) const noexcept {
+    return Lookup(outputLogs_, name);
+}
+
 Result<void> StyleSet::SetValue(StringView name, const DropTargetStyle& value) noexcept {
     return Store(dropTargets_, name, value);
 }
@@ -394,6 +402,11 @@ Result<void> AddCoreStyles(StyleSet& styles) noexcept {
     // 드롭 대상 표시는 Rocks 이름이다(36.10절 — UE는 SDropTarget 인자).
     if (added) {
         added = styles.Set<DropTargetStyle>("DropTarget", DefaultDropTargetStyle());
+    }
+
+    // Output Log는 Rocks 이름이다(37.3절 — UE "Log.Normal" 등 여러 키를 한 형식으로).
+    if (added) {
+        added = styles.Set<OutputLogStyle>("OutputLog", DefaultOutputLogStyle());
     }
 
     if (added) {

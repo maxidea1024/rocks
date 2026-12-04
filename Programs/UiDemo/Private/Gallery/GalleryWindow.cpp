@@ -45,11 +45,11 @@ void WarnWebImage(const Result<void>& result, StringView action) noexcept {
 
 GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                              const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
-                             SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
+                             SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
                              RemoteImagePresenter* remoteImages) noexcept
     : allocator_(allocator), strings_(allocator),
       context_{allocator, text, strings_, textures, icons, colorThemes, remoteImages},
-      definitions_(allocator), bindings_(allocator), logBuffer_(Move(logBuffer)), config_(config) {
+      definitions_(allocator), bindings_(allocator), logSink_(Move(logSink)), config_(config) {
 }
 
 Result<SharedPtr<MenuBar>>
@@ -472,8 +472,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
     if (result) {
         auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
-        auto output =
-            SharedPtr<OutputLogView>::TryMake(allocator_, allocator_, logBuffer_, config_);
+        auto output = SharedPtr<OutputLogView>::TryMake(allocator_, allocator_, logSink_, config_);
         if (!shaper) {
             return Fail("output log text shaper", shaper);
         }

@@ -1,62 +1,60 @@
 #pragma once
 
 #include "../GalleryParts.h"
-#include "LogBuffer.h"
 
-#include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/RingLogSink.h>
+#include <Core/Text/String.h>
 
 namespace rocks::ui {
 
-class EditableTextBox;
+class OutputLog;
 class TextShaper;
-class UiTimer;
-class VerticalStack;
 
 } // namespace rocks::ui
 
 namespace rocks::ui::gallery {
 
-// Output Log 견본 탭이다(Docs/Design/UiToolkit 16.7절 — UE SOutputLog 모양: 읽기 전용 출력 + 아래
-// 명령 입력. 엔진 부품은 OL1). 출력은 LogBuffer를 OutputLogRefreshSeconds마다 다시 읽고(바뀐 판만),
-// 끝에 있었으면 끝을 따라간다. 입력: help, clear, log <내용>, 그 밖은 ConfigContext가 있으면 엔진
-// 콘솔 명령으로 보낸다.
+// Output Log 견본이 쥐는 최근 로그 줄 수다(가장 오래된 줄부터 덮는다).
+inline constexpr usize GalleryOutputLogCapacity = 1000;
+
+// Output Log 탭이다(Docs/Design/UiToolkit 37.4절): 엔진 OutputLog 부품 하나와 그 명령 해석(help,
+// clear — 이 보기만 비움, log <내용>, 그 밖은 ConfigContext가 있으면 엔진 콘솔 명령 — 명령 이름은
+// 대소문자 무시). 명령 메아리·답은 sink에 바로
+// 쓴다(분류 "Console" — 로그 시스템을 거치지 않아 바로 보인다). 제안은 명령 이름 셋, 이력은 실행한
+// 명령이다.
 //
 // 사용 예:
-//   auto view = SharedPtr<OutputLogView>::TryMake(allocator, allocator, buffer, config);
-//   (void)view.Value()->Initialize(shaper);
+//   auto view = SharedPtr<OutputLogView>::TryMake(allocator, allocator, sink, config);
+//   if (!view) { return view.Error(); }
+//   if (auto ready = view.Value()->Initialize(shaper); !ready) { return ready; }
 class OutputLogView final : public Element {
     ROCKS_UI_ELEMENT(OutputLogView, Element)
 
 public:
-    // buffer는 비면 안 된다(Initialize가 InvalidArgument). config는 없어도 된다(콘솔 명령 없음).
-    OutputLogView(Allocator& allocator, SharedPtr<LogBuffer> buffer,
+    // sink는 비면 안 된다(Initialize가 InvalidArgument). config는 없어도 된다(콘솔 명령 없음).
+    OutputLogView(Allocator& allocator, SharedPtr<RingLogSink> sink,
                   config::ConfigContext* config) noexcept;
-    // 출력·입력 상자를 만든다. buffer가 없으면 InvalidArgument, 할당·글자 설정 실패는 그 오류다.
+    // 부품을 만든다. sink가 없으면 InvalidArgument, 할당·글자 설정 실패는 그 오류다.
     Result<void> Initialize(const SharedPtr<TextShaper>& shaper) noexcept;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
-    // 버퍼가 바뀌었으면 출력을 다시 읽는다(타이머가 부른다 — 시험은 직접).
-    void Refresh() noexcept;
     // 입력 한 줄을 실행한다(입력 상자 Enter와 같다).
     void Execute(StringView command) noexcept;
-    EditableTextBox* Input() const noexcept;
-    EditableTextBox* Output() const noexcept;
-
-protected:
-    void OnUiHostServicesChanged() noexcept override;
+    // 보이는 줄 중 text를 담은 줄이 있는지다(self-test).
+    bool HasLine(StringView text) const noexcept;
+    OutputLog* LogPart() const noexcept;
+    // 명령 메아리·답을 sink에 쓴다(실패는 남긴다 — 줄 하나를 잃는다).
+    void WriteLine(StringView text) noexcept;
 
 private:
     Allocator& allocator_;
-    SharedPtr<LogBuffer> buffer_;
+    SharedPtr<RingLogSink> sink_;
     config::ConsoleInputPort console_;
     bool consoleAvailable_ = false;
-    SharedPtr<VerticalStack> stack_;
-    SharedPtr<EditableTextBox> output_;
-    SharedPtr<EditableTextBox> input_;
-    SharedPtr<UiTimer> timer_;
-    uint64 revision_ = NumericLimits<uint64>::Max();
-    bool followTail_ = true;
+    SharedPtr<OutputLog> log_;
+    Array<String> history_;
 };
 
 } // namespace rocks::ui::gallery
