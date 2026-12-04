@@ -67,21 +67,28 @@ void MeshPassClipMask(MaterialInputs inputs) {
 #endif
 }
 
-// PDO를 더한 장치 깊이다(UE ApplyPixelDepthOffsetToMaterialParameters — MaterialTemplate.ush:4839–4900).
-// 카메라에서 멀어지는 쪽으로만 민다(원래 깊이로 clamp). prepass와 base pass가 같은 함수를 써야 Equal
-// 깊이가 맞는다(14.1절). 방향 모드는 생성 원문 정의 MATERIAL_PIXEL_DEPTH_OFFSET_LEGACY(MSR24)를 따르고,
-// 정의가 오기 전에는 머티리얼 기본값(AlongCameraVector — MaterialTraitsDesc)이다(21.9절).
-// 셰이딩 위치를 PDO로 옮기는 UE 갱신은 조명이 생기는 RS1에서 더한다(RS0 Unlit는 위치로 조명하지 않는다).
+// PDO를 더한 장치 깊이를 내고 셰이딩 위치를 그 깊이의 점으로 옮긴다(UE
+// ApplyPixelDepthOffsetToMaterialParameters — MaterialTemplate.ush:4839–4910). 카메라에서 멀어지는 쪽으로만
+// 민다(원래 깊이로 clamp). prepass와 base pass가 같은 함수를 써야 Equal 깊이가 맞는다(14.1절). 방향 모드는
+// 생성 원문 정의 MATERIAL_PIXEL_DEPTH_OFFSET_LEGACY(MSR24)를 따르고, 정의가 오기 전에는 머티리얼
+// 기본값(AlongCameraVector — MaterialTraitsDesc)이다(21.9절).
+//
+// 셰이딩 위치(translatedWorldPosition)는 화소 광선 위에서 기록한 깊이가 나타내는 점으로 옮긴다(Renderer
+// 25.3절 — Deferred 조명이 깊이에서 복원하는 위치와 같아 두 경로가 같은 위치로 조명한다). UE는 절대 world
+// 위치만 옮기고 forward 조명은 옮기지 않은 카메라 상대 위치를 쓰며, 원근 모드의 이동 거리도 깊이 변화와
+// 원근 배율만큼 다르다 — Rocks는 두 경로를 맞추려고 깊이와 일치하는 점을 쓴다. 머티리얼 평가 뒤에
+// 부른다(표면 값은 바뀌지 않는다 — UE와 같다). 위치만 갱신하고 screenPosition·svPosition의 w(직교면
+// z)는 두지 않는다(UE는 갱신한다) — PDO 뒤에 그 값을 읽는 소비자(안개·데칼 등)가 생기면 같이 옮긴다.
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
-float MeshPassPixelDepthOffsetDepth(MaterialInputs inputs) {
+float MeshPassApplyPixelDepthOffset(inout MaterialInputs inputs) {
     float offset = EvaluateMaterialPixelDepthOffset(inputs);
     const float3 viewForward =
         float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
     if (MaterialPassIsOrthographicView()) {
         // 직교: view 깊이에 더하고(앞으로는 막는다) 다시 투영한다.
         const float pushed = max(offset, 0.0);
-        const float4 clip =
-            mul(float4(inputs.translatedWorldPosition + viewForward * pushed, 1.0), translatedWorldToClip);
+        inputs.translatedWorldPosition += viewForward * pushed;
+        const float4 clip = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToClip);
         return clip.z / clip.w;
     }
 
@@ -89,6 +96,10 @@ float MeshPassPixelDepthOffsetDepth(MaterialInputs inputs) {
     // AlongCameraVector: 화면 가장자리에서 원근만큼 줄인다(UE PODM_CAMERAVECTOR).
     offset *= dot(-inputs.cameraVector, viewForward);
 #endif
-    return min(inputs.screenPosition.z / (inputs.screenPosition.w + offset), inputs.svPosition.z);
+    const float depth = min(inputs.screenPosition.z / (inputs.screenPosition.w + offset), inputs.svPosition.z);
+    // 카메라는 translated world 원점이다 — 화소 광선 위 view 깊이 w + max(offset, 0)인 점이다(깊이 clamp와
+    // 같은 조건).
+    inputs.translatedWorldPosition *= (inputs.screenPosition.w + max(offset, 0.0)) / inputs.screenPosition.w;
+    return depth;
 }
 #endif

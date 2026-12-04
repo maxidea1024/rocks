@@ -215,6 +215,7 @@ ShaderFormatFacts SampleFacts() noexcept {
     facts.features = ShaderFeatureCompute | ShaderFeatureVertexViewportLayerOutput;
     facts.deviceRequirements = DeviceRequiresVulkan1_1;
     facts.platformClasses = ShaderPlatformClassPc | ShaderPlatformClassMobile;
+    facts.renderPaths = AllShaderRenderPaths;
     return facts;
 }
 
@@ -834,7 +835,8 @@ TEST(ShaderCore_LibraryRoundTrip) {
           view.Facts().shaderModel == facts.shaderModel);
     CHECK(view.Facts().features == facts.features &&
           view.Facts().deviceRequirements == facts.deviceRequirements &&
-          view.Facts().platformClasses == facts.platformClasses);
+          view.Facts().platformClasses == facts.platformClasses &&
+          view.Facts().renderPaths == AllShaderRenderPaths);
     CHECK(memcmp(&view.Facts().limits, &facts.limits, sizeof(facts.limits)) == 0);
     CHECK(view.FormatDefinitionHash() == Digest(0x11) && view.TypeSetHash() == Digest(0x22));
     // 파일 SHA는 자기 칸을 0으로 둔 byte의 SHA다.
@@ -954,6 +956,9 @@ TEST(ShaderCore_LibraryBuildRejectsInvalidInput) {
     CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.formatId[0] = '\0'; }));
     CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.formatId[0] = '-'; }));
     CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.platformClasses = 1u << 7; }));
+    // 렌더 경로는 하나 이상이고 아는 비트만이다(개정 75).
+    CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.renderPaths = 0; }));
+    CHECK(BuildRejects([](E&, D& d) noexcept { d.facts.renderPaths = 1u << 2; }));
     // Engine 라이브러리는 묶음 id 0만 담는다(표본의 넷째 항목은 묶음 9 — 16.5절 SSD85).
     CHECK(BuildRejects([](E&, D& d) noexcept { d.kind = ShaderLibraryKind::Engine; }));
     CHECK(!BuildRejects([](E& e, D& d) noexcept {
@@ -1052,10 +1057,13 @@ TEST(ShaderCore_LibraryOpenRejectsCorruption) {
         },
         "value framing"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[b.Size() - 1] = 1; }, "code"));
-    // 머리: 종류·기능 등급(v3 offset 9 — Sm6 다음 값)·빈 byte·backend·형식 id·개수·오프셋.
+    // 머리: 종류·기능 등급(v3 offset 9 — Sm6 다음 값)·렌더 경로(v5 offset 10 — 0·모르는 비트)·빈
+    // byte·backend·형식 id·개수·오프셋.
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[8] = 2; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[9] = 3; }, "header"));
-    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 1; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 0; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 4; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[11] = 1; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[112] = 5; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[115] = 0x80; }, "platform classes"));
     // Engine 라이브러리의 머티리얼 묶음 항목(표본은 Project — 종류만 바꾼다).

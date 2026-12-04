@@ -20,7 +20,7 @@ Result<void> AppendTypeCombinations(const ShaderTypeDesc& type,
                                     const ShaderFormatFacts& facts, bool includeDevelopment,
                                     const MaterialFilter* material,
                                     Array<ShaderLibraryCombination>& out) noexcept {
-    if ((type.requiredFeatures & ~facts.features) != 0) {
+    if (!ShaderTypeAvailableInFormat(type, facts)) {
         return Result<void>::Success();
     }
 

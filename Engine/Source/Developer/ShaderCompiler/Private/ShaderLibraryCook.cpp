@@ -393,6 +393,8 @@ ContentHash LibraryCookKey(const ShaderLibraryCookDesc& desc, const ShaderFormat
     writer.U8(static_cast<uint8>(desc.library));
     writer.U8(desc.includeDevelopment ? 1 : 0);
     writer.Digest(format.definition.hash);
+    // 렌더 경로는 형식 정의 파일이 아니라 쿠킹 설정이 정한다(라이브러리 머리 값 — 개정 75).
+    writer.U8(static_cast<uint8>(format.definition.renderPaths));
     writer.Digest(typeSet);
     writer.U32(static_cast<uint32>(entries.Size()));
     for (const ShaderLibraryBuildEntry& entry : entries) {
