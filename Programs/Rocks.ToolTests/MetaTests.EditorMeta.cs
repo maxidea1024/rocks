@@ -162,11 +162,11 @@ internal static partial class MetaTests
 
     // 편집 조건(Docs/Design/EditorMetadata 3장 — CU1c1). Conditions(지정자)는 식이 가리킬 필드·함수·enum을 모두 둔 클래스의 필드 value다.
     private static string Conditions(string specifiers, string extra = "") =>
-        "#include <Object/ObjectRefs.h>\n" + EditorPreamble +
+        "#include <Core/Text/String.h>\n#include <Object/ObjectRefs.h>\n" + EditorPreamble +
         "ROCKS_ENUM()\nenum class Mode : rocks::uint8 {\nOff = 0,\nFast = 1,\n};\n" +
         "ROCKS_ENUM(Flags)\nenum class Bits : rocks::uint32 {\nNone = 0,\nA = 1,\n};\n" +
         "ROCKS_CLASS()\nstruct Value : public rocks::Object {\n" +
-        "explicit Value(rocks::Allocator& a) noexcept : toggle(a) {}\n" +
+        "explicit Value(rocks::Allocator& a) noexcept : toggle(a), text(a) {}\n" +
         "ROCKS_FUNCTION(Pure) bool Ready() const noexcept { return true; }\n" +
         "ROCKS_FUNCTION() bool Impure() noexcept { return true; }\n" +
         "ROCKS_FUNCTION(Pure) rocks::int32 Count() const noexcept { return 0; }\n" +
@@ -179,6 +179,7 @@ internal static partial class MetaTests
         "ROCKS_PROPERTY(Edit) Bits bits = Bits::None;\n" +
         "ROCKS_PROPERTY(Edit) rocks::ObjectRef<rocks::Object> link;\n" +
         "ROCKS_PROPERTY(Edit) rocks::Array<rocks::int32> toggle;\n" +
+        "ROCKS_PROPERTY(Edit) rocks::String text;\n" +
         extra +
         "ROCKS_PROPERTY(" + specifiers + ") rocks::int32 value = 0;\n};\n}\n";
 
@@ -194,6 +195,7 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"on &&\""),
             Conditions("Edit, EnableIf = \"count > 01\""),
             Conditions("Edit, ShowIf = \"mode == Mode::\""),
+            Conditions("Edit, EnableIf = \"on\\t\""),
             Conditions("Edit, EnableIf = \"on || " + string.Join(" || ", Enumerable.Repeat("on", 70)) + "\"")],
             "RMC3410", "");
         // 이름(RMC3411): 모르는 필드·함수·열거자, 자기 참조, Pure 아님·bool 아님·static 아님, struct의 멤버 함수.
@@ -206,6 +208,8 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"probe::Value::Ready()\""),
             Conditions("Edit, EnableIf = \"probe::Missing::Global()\""),
             Conditions("Edit, EnableIf = \"mode == Mode::Slow\""),
+            Conditions("Edit, EnableIf = \"Edited()\"", "#if ROCKS_WITH_EDITOR\nROCKS_FUNCTION(Pure, EditorOnly) bool Edited() const noexcept;\n#endif\n"),
+            Conditions("Edit, EnableIf = \"Value::Global()\""),
             EditorPreamble + "ROCKS_STRUCT()\nstruct Pack {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) bool on = false;\n" +
                 "ROCKS_PROPERTY(Edit, EnableIf = \"Ready()\") rocks::int32 rank = 0;\n};\n}\n"],
             "RMC3411", "");
@@ -232,6 +236,12 @@ internal static partial class MetaTests
             Conditions("Edit, EnableIf = \"true\""),
             Conditions("Edit, EnableIf = \"1 == 1\""),
             Conditions("Edit, EnableIf = \"toggle == null\""),
+            Conditions("Edit, EnableIf = \"text == null\""),
+            Conditions("Edit, EnableIf = \"ratio > 1e39\""),
+            Conditions("Edit, EnableIf = \"count == small\""),
+            Conditions("Edit, EnableIf = \"on && count\""),
+            Conditions("Edit, EnableIf = \"!on == on\""),
+            Conditions("Edit, EnableIf = \"bits != Bits::A\""),
             Conditions("Edit, EnableIf = \"" + string.Join(" && ", Enumerable.Repeat("count > 0", 17)) + "\"")],
             "RMC3412", "");
         // 인라인 토글(RMC3413): bool 아님·Edit 아님·쓰는 EnableIf 없음·EditScope 불일치·토글 자신의 조건·NoInlineToggle 오용.

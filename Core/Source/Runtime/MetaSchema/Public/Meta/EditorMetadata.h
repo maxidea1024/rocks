@@ -113,6 +113,9 @@ struct EditConditionOp {
     Guid field{};
     // CallFunction의 FunctionId다. staticCall이면 대상 없이 부른다.
     Guid function{};
+    // CallFunction 조회를 시작할 타입 ID다(멤버 함수는 필드를 선언한 타입, static은 Type::의 Type —
+    // TypeRegistry::FindFunction이 기반 사슬을 본다. EditorMetadata 3.3절).
+    Guid functionType{};
     bool staticCall = false;
     // PushBool 값이다.
     bool boolean = false;
@@ -164,6 +167,8 @@ struct FieldEditorMeta {
     EditConditionProgram showIf{};
     // 후보 함수(Options — 2.5절)의 FunctionId다. optionsStatic이면 static 함수다.
     Guid options{};
+    // options 조회를 시작할 타입 ID다(멤버 함수는 필드를 선언한 타입, static은 Type::의 Type).
+    Guid optionsType{};
     bool optionsStatic = false;
     Span<const Guid> allowedTypes{};
     Span<const Guid> excludedTypes{};
