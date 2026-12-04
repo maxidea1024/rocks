@@ -239,7 +239,7 @@ Result<void> OutlinerView::BuildHeader() noexcept {
             return;
         }
 
-        for (usize i = 0; i < self->tree_->ChildCount(); ++i) {
+        for (usize i = 0; i < self->tree_->RowCount(); ++i) {
             self->tree_->ChildAt(i)->InvalidateArrangement();
         }
     }));
@@ -275,6 +275,8 @@ Result<void> OutlinerView::BuildTree() noexcept {
         }
     }));
     tree_ = tree.Value();
+    // 막대 칸만큼 열 머리 오른쪽을 비워 머리와 행 칸을 맞춘다(UE SetAssociatedVerticalScrollBar).
+    tree_->SetHeaderRow(header_);
     return Result<void>::Success();
 }
 

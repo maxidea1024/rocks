@@ -3,7 +3,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/Object.h>
+#include <Object/ObjectRefs.h>
+#include <ReflectionTestFixtures/InterfaceFixture.h>
 
 namespace rocks::reflection_fixture {
 
@@ -24,7 +27,13 @@ class EditorMetaHolder : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit EditorMetaHolder(Allocator& allocator) noexcept : note(allocator), entries(allocator) {
+    explicit EditorMetaHolder(Allocator& allocator) noexcept
+        : note(allocator), entries(allocator), preset(allocator), allocator_(&allocator) {
+    }
+
+    // preset의 후보 목록이다(Options — 비어 있다, 시험은 함수 ID만 본다).
+    ROCKS_FUNCTION(Pure) Array<String> PresetOptions() const noexcept {
+        return Array<String>(*allocator_);
     }
 
     ROCKS_PROPERTY(Edit, Category = "Tuning|Limits",
@@ -41,6 +50,16 @@ public:
     Array<EditorMetaEntry> entries;
     ROCKS_PROPERTY(DisplayOnly, Category = "Lists", Units = "Bytes", FixedUnits) uint32 bytes = 0;
     ROCKS_PROPERTY() int32 hidden = 0;
+    ROCKS_PROPERTY(Edit, Category = "Refs",
+                   AllowedTypes = "rocks::reflection_fixture::EditorMetaHolder", NoClear)
+    ObjectRef<Object> link;
+    ROCKS_PROPERTY(Edit, Category = "Refs", AllowAbstract,
+                   MustImplement = "rocks::reflection_fixture::IFixtureMarked")
+    ClassRef<EditorMetaHolder> kind;
+    ROCKS_PROPERTY(Edit, Category = "Text", Options = "PresetOptions") String preset;
+
+private:
+    ROCKS_NATIVE() Allocator* allocator_;
 };
 
 } // namespace rocks::reflection_fixture

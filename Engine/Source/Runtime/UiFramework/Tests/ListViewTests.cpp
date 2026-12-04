@@ -1,7 +1,10 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Lists/TileView.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -149,7 +152,7 @@ TEST(UiFramework_ListRecyclesVisibleRowsAndReleasesFocus) {
     app.SetRoot(view.Value());
     auto viewport = Geometry::Root({100, 60}, {});
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    CHECK(list.ChildCount() == 3 && source.created == 3);
+    CHECK(list.RowCount() == 3 && source.created == 3);
     REQUIRE(app.SetFocus(0, list.ChildRefAt(0)));
     const auto middle = list.ChildRefAt(1);
     REQUIRE(list.SetScrollOffset(20));
@@ -188,9 +191,9 @@ TEST(UiFramework_ListRefreshDuringArrangeIsDeferredToTheNextArrange) {
         }
     });
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    CHECK(shrunk && list.IsRefreshPending() && list.ChildCount() == 2);
+    CHECK(shrunk && list.IsRefreshPending() && list.RowCount() == 2);
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    CHECK(!list.IsRefreshPending() && list.ChildCount() == 2 && list.ItemAtRow(1).key == 2);
+    CHECK(!list.IsRefreshPending() && list.RowCount() == 2 && list.ItemAtRow(1).key == 2);
     app.SetRoot({});
 
     RowSource treeSource;
@@ -210,9 +213,9 @@ TEST(UiFramework_ListRefreshDuringArrangeIsDeferredToTheNextArrange) {
     });
     // 그 배치는 펼치기 전 세 항목이고, 다음 배치가 1의 두 자식까지 다섯 항목이다.
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    CHECK(expandAccepted && tree.ChildCount() == 3 && tree.IsRefreshPending());
+    CHECK(expandAccepted && tree.RowCount() == 3 && tree.IsRefreshPending());
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    CHECK(tree.IsExpanded(1) && tree.ChildCount() == 5 && tree.ItemAtRow(1).key == 100);
+    CHECK(tree.IsExpanded(1) && tree.RowCount() == 5 && tree.ItemAtRow(1).key == 100);
     app.SetRoot({});
 }
 
@@ -356,35 +359,37 @@ TEST(UiFramework_TilesReflowAndTreeFlattensOnlyExpandedNodes) {
     REQUIRE(tiles);
     REQUIRE(tiles.Value()->SetTileWidth(50));
     REQUIRE(tiles.Value()->SetRowHeight(20));
+    // 막대 칸 없이 줄 나눔만 본다(막대는 38장 시험).
+    tiles.Value()->SetShowScrollbar(false);
     app.SetRoot(tiles.Value());
     REQUIRE(app.UpdatePaintCache(Geometry::Root({150, 40}, {}), 1));
-    CHECK(tiles.Value()->ChildCount() == 6);
+    CHECK(tiles.Value()->RowCount() == 6);
     REQUIRE(app.UpdatePaintCache(Geometry::Root({100, 40}, {}), 1));
-    CHECK(tiles.Value()->ChildCount() == 4);
+    CHECK(tiles.Value()->RowCount() == 4);
     source.roots = 2;
     auto tree = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
     REQUIRE(tree);
     app.SetRoot(tree.Value());
     auto bounds = Geometry::Root({80, 120}, {});
     REQUIRE(app.UpdatePaintCache(bounds, 1));
-    REQUIRE(tree.Value()->ChildCount() == 2);
+    REQUIRE(tree.Value()->RowCount() == 2);
     REQUIRE(tree.Value()->SetExpanded(1, true));
     REQUIRE(app.UpdatePaintCache(bounds, 1));
-    REQUIRE(tree.Value()->ChildCount() == 4);
+    REQUIRE(tree.Value()->RowCount() == 4);
     CHECK(tree.Value()->ItemAtRow(1).key == 100 && tree.Value()->ItemAtRow(2).depth == 1);
     tree.Value()->CollapseAll();
     REQUIRE(app.UpdatePaintCache(bounds, 1));
-    CHECK(tree.Value()->ChildCount() == 2);
+    CHECK(tree.Value()->RowCount() == 2);
     REQUIRE(tree.Value()->ExpandAll());
     REQUIRE(app.UpdatePaintCache(bounds, 1));
-    CHECK(tree.Value()->ChildCount() == 4 && tree.Value()->IsExpanded(1));
+    CHECK(tree.Value()->RowCount() == 4 && tree.Value()->IsExpanded(1));
     source.cycle = true;
     tree.Value()->Refresh();
     CHECK(!app.UpdatePaintCache(bounds, 1));
-    CHECK(tree.Value()->ChildCount() == 4);
+    CHECK(tree.Value()->RowCount() == 4);
     REQUIRE(tree.Value()->SetExpanded(1, false));
     REQUIRE(app.UpdatePaintCache(bounds, 1));
-    CHECK(tree.Value()->ChildCount() == 2);
+    CHECK(tree.Value()->RowCount() == 2);
     app.SetRoot({});
 }
 
@@ -445,10 +450,12 @@ TEST(UiFramework_ListRangeAnchorTileFixedWidthAndListIndex) {
     REQUIRE(tiles);
     REQUIRE(tiles.Value()->SetTileWidth(50));
     REQUIRE(tiles.Value()->SetRowHeight(20));
+    // 막대 칸 없이 타일 폭만 본다(막대는 38장 시험).
+    tiles.Value()->SetShowScrollbar(false);
     app.SetRoot(tiles.Value());
     const auto tileArea = Geometry::Root({140, 40}, {});
     REQUIRE(app.UpdatePaintCache(tileArea, 1));
-    REQUIRE(tiles.Value()->ChildCount() > 0);
+    REQUIRE(tiles.Value()->RowCount() > 0);
     CHECK(tiles.Value()->ChildAt(0)->GetGeometry().size.x == 70.0f);
     REQUIRE(tiles.Value()->SetTileWidth(50, false));
     REQUIRE(app.UpdatePaintCache(tileArea, 1));
@@ -484,7 +491,7 @@ TEST(UiFramework_ListMeasuredRowsUseMeasuredHeightsAndKeepTheAnchorRow) {
     const auto viewport = Geometry::Root({100, 100}, {});
     REQUIRE(app.UpdatePaintCache(viewport, 1));
     // 20, 20, 50(키 3) — 셋째 행이 100 안에 걸치고 넷째(90)부터 보인다.
-    REQUIRE(list.ChildCount() >= 4);
+    REQUIRE(list.RowCount() >= 4);
     CHECK(list.ChildAt(0)->GetGeometry().size.y == 20);
     CHECK(list.ChildAt(2)->GetGeometry().size.y == 50);
     CHECK(list.ChildAt(3)->GetGeometry().WindowBounds().Value().min.y == 90);
@@ -503,22 +510,22 @@ TEST(UiFramework_ListMeasuredRowsUseMeasuredHeightsAndKeepTheAnchorRow) {
     list.InvalidateRowHeights();
     list.Refresh();
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    usize row = list.ChildCount();
-    for (usize i = 0; i < list.ChildCount(); ++i) {
+    usize row = list.RowCount();
+    for (usize i = 0; i < list.RowCount(); ++i) {
         if (list.ItemAtRow(i).key == anchorKey) {
             row = i;
         }
     }
 
-    REQUIRE(row < list.ChildCount());
+    REQUIRE(row < list.RowCount());
     CHECK(list.ChildAt(row)->GetGeometry().WindowBounds().Value().min.y == anchorY);
 
     // 끝까지 내리면 마지막 행 아래가 화면 끝에 맞는다(잰 높이로 정확해진다).
     REQUIRE(list.ScrollToEnd());
     REQUIRE(app.UpdatePaintCache(viewport, 1));
     REQUIRE(app.UpdatePaintCache(viewport, 1));
-    const auto* last = list.ChildAt(list.ChildCount() - 1);
-    CHECK(list.ItemAtRow(list.ChildCount() - 1).key == source.roots);
+    const auto* last = list.ChildAt(list.RowCount() - 1);
+    CHECK(list.ItemAtRow(list.RowCount() - 1).key == source.roots);
     CHECK(last->GetGeometry().WindowBounds().Value().max.y == 100);
     app.SetRoot({});
 }
@@ -551,6 +558,278 @@ TEST(UiFramework_ListReusesRowsOnlyOfTheSameKind) {
     REQUIRE(tiles.Value()->SetTileWidth(20));
     tiles.Value()->SetRowHeightMode(ListRowHeightMode::Measured);
     CHECK(tiles.Value()->Arrange(viewport).Error() == ErrorCode::InvalidArgument);
+    app.SetRoot({});
+}
+
+// 목록 막대(38장 LS1): Auto는 넘칠 때만 보이고 Reserve 칸만큼 행 폭이 준다. 손잡이 크기·위치는
+// 보이는 높이·위치다. 막대를 끌면 스크롤하고, 휠·ScrollIntoView 뒤 손잡이가 따라온다. Always는 늘
+// 보이고, 끄면 칸도 막대도 없다. 흐려짐 정책은 목록에서 InvalidArgument다.
+TEST(UiFramework_ListScrollBarFollowsOverflowAndScrolls) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 3;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    app.SetRoot(list.Value());
+    const auto area = Geometry::Root({100, 50}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.GetScrollBar());
+    CHECK(!view.IsScrollbarVisible() && view.RowAreaWidth() == 100.0f);
+    CHECK(view.ItemAtRow(0).key == 1 && view.ChildAt(0)->GetGeometry().size.x == 100.0f);
+
+    source.roots = 20;
+    view.Refresh();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    ScrollBar& bar = *view.GetScrollBar();
+    // 막대 칸은 두께 + 기본 여백 2·2다(UE SScrollBar DefaultUniformPadding).
+    const float thickness = bar.GetStyle().thickness;
+    const float slot = thickness + ListScrollBarDefaultPadding * 2;
+    CHECK(view.IsScrollbarVisible() && bar.GetVisibility() == Visibility::Visible);
+    CHECK(view.RowAreaWidth() == 100.0f - slot);
+    CHECK(view.ChildAt(0)->GetGeometry().size.x == 100.0f - slot);
+    CHECK(bar.GetGeometry().layout.tx == 100.0f - ListScrollBarDefaultPadding - thickness);
+    CHECK(bar.GetGeometry().layout.ty == ListScrollBarDefaultPadding);
+    CHECK(bar.GetGeometry().size.y == 50.0f - ListScrollBarDefaultPadding * 2);
+    // 손잡이: 50 / 200 = 0.25, 맨 위.
+    CHECK(bar.ThumbSize() == 0.25f && bar.Offset() == 0.0f);
+    // 목록을 끝으로 옮기면 배치 때 손잡이가 따라온다.
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(bar.Offset() == 0.75f);
+    // 막대 끌기(트랙 맨 위를 누르고 끌면 그 위치)로 목록이 스크롤한다.
+    const Geometry& track = bar.GetGeometry();
+    const Vec2 top = track.render.Apply({thickness * 0.5f, 1});
+    REQUIRE(app.RoutePointer({PointerEventType::Down, top}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, top}));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ScrollOffset() < view.MaxScrollOffset());
+    // 손잡이를 끌어 내리면(누른 채 이동) 목록이 따라간다.
+    const double before = view.ScrollOffset();
+    const float trackLength = bar.GetGeometry().size.y;
+    const Vec2 grab = bar.GetGeometry().render.Apply(
+        {thickness * 0.5f, (bar.Offset() + bar.ThumbSize() * 0.5f) * trackLength});
+    const Vec2 lower = bar.GetGeometry().render.Apply({thickness * 0.5f, trackLength - 1});
+    REQUIRE(app.RoutePointer({PointerEventType::Down, grab}));
+    REQUIRE(app.RoutePointer({PointerEventType::Move, lower}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, lower}));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ScrollOffset() > before);
+
+    // Overlay는 칸을 두지 않는다. Always는 넘치지 않아도 보인다. 끄면 막대가 없다.
+    view.SetScrollBarPlacement(ScrollBarPlacement::Overlay);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.RowAreaWidth() == 100.0f && view.IsScrollbarVisible());
+    source.roots = 3;
+    view.Refresh();
+    REQUIRE(view.SetScrollBarVisibility(ScrollBarVisibility::Always));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.IsScrollbarVisible() && bar.ThumbSize() == 1.0f);
+    view.SetShowScrollbar(false);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!view.IsScrollbarVisible() && bar.GetVisibility() == Visibility::Hidden);
+    CHECK(view.SetScrollBarVisibility(ScrollBarVisibility::OnHover).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(view.RowCount() == 3);
+    app.SetRoot({});
+}
+
+// 휠 스크롤·트리 펼침 뒤 배치에서 손잡이가 목록을 따른다(38.2).
+TEST(UiFramework_ListScrollBarFollowsWheelAndExpansion) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    app.SetRoot(list.Value());
+    const auto area = Geometry::Root({100, 50}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.GetScrollBar());
+    CHECK(view.OnPointerEvent({.type = PointerEventType::Wheel, .position = {}, .wheel = -1})
+              .handled);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ScrollOffset() > 0);
+    CHECK(view.GetScrollBar()->Offset() == static_cast<float>(view.ScrollOffset() / 200.0));
+
+    // 펼치기 전 4행(40)은 넘치지 않는다. 1을 펼치면 6행(60)이라 막대가 보이고 손잡이는 50/60이다.
+    source.roots = 4;
+    auto tree = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(tree);
+    REQUIRE(tree.Value()->SetRowHeight(10));
+    app.SetRoot(tree.Value());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!tree.Value()->IsScrollbarVisible());
+    REQUIRE(tree.Value()->SetExpanded(1, true));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(tree.Value()->GetScrollBar());
+    CHECK(tree.Value()->IsScrollbarVisible());
+    CHECK(tree.Value()->GetScrollBar()->ThumbSize() == 50.0f / 60.0f);
+    // 행은 막대를 건드리지 않는다 — 행은 보이는 만큼이고 막대는 그 뒤 마지막 자식이다.
+    CHECK(tree.Value()->RowCount() + 1 == tree.Value()->ChildCount());
+    CHECK(tree.Value()->ChildAt(tree.Value()->ChildCount() - 1) == tree.Value()->GetScrollBar());
+    app.SetRoot({});
+}
+
+// 막대 두께·여백(ScrollView와 같은 이름): Reserve 칸은 두께 + 왼·오른 여백이고, 막대는 여백 안쪽
+// 오른쪽 끝이다. 음수·유한하지 않은 값은 거부한다.
+TEST(UiFramework_ListScrollBarThicknessAndPadding) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(list);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    REQUIRE(view.SetScrollbarThickness(6));
+    REQUIRE(view.SetScrollbarPadding({3, 2, 5, 4}));
+    app.SetRoot(list.Value());
+    const auto area = Geometry::Root({100, 50}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.GetScrollBar());
+    const ScrollBar& bar = *view.GetScrollBar();
+    CHECK(view.RowAreaWidth() == 100.0f - 14.0f);
+    CHECK(view.ChildAt(0)->GetGeometry().size.x == 86.0f);
+    CHECK(bar.GetGeometry().size.x == 6.0f && bar.GetGeometry().size.y == 44.0f);
+    CHECK(bar.GetGeometry().layout.tx == 89.0f && bar.GetGeometry().layout.ty == 2.0f);
+    CHECK(view.SetScrollbarThickness(-1).Error() == ErrorCode::InvalidArgument);
+    CHECK(view.SetScrollbarPadding({-1, 0, 0, 0}).Error() == ErrorCode::InvalidArgument);
+    CHECK(view.SetScrollbarThickness(platform::PlatformMath::Infinity<float>()).Error() ==
+          ErrorCode::InvalidArgument);
+    app.SetRoot({});
+}
+
+// 바깥 막대(UE ExternalScrollbar): 안쪽 막대를 쓰지 않고 그 막대의 상태를 맞추며, 그 막대의 끌기가
+// 목록을 스크롤한다. 비우면 안쪽 막대로 돌아간다.
+TEST(UiFramework_ListExternalScrollBar) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    auto external = SharedPtr<ScrollBar>::TryMake(allocator, allocator);
+    REQUIRE(list && external);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    view.SetExternalScrollBar(external.Value());
+    app.SetRoot(list.Value());
+    const auto area = Geometry::Root({100, 50}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.GetScrollBar() == external.Value().Get());
+    CHECK(view.RowAreaWidth() == 100.0f && view.IsScrollbarVisible());
+    CHECK(external.Value()->ThumbSize() == 0.25f);
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(external.Value()->Offset() == 0.75f);
+    // 바깥 막대 끌기(쓰는 쪽이 놓은 막대 — 여기서는 직접 배치)가 목록을 스크롤한다.
+    ScrollBar& outer = *external.Value();
+    REQUIRE(outer.Arrange(Geometry::Root({8, 50}, {})));
+    const Vec2 outerTop = outer.GetGeometry().render.Apply({4, 1});
+    CHECK(outer.OnPointerEvent({PointerEventType::Down, outerTop}).handled);
+    CHECK(outer.OnPointerEvent({PointerEventType::Up, outerTop}).handled);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ScrollOffset() < view.MaxScrollOffset());
+    // 끄면 바깥 막대도 보이지 않는다(보이기는 쓰는 쪽이 IsScrollbarVisible로 따른다).
+    view.SetShowScrollbar(false);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!view.IsScrollbarVisible());
+    view.SetShowScrollbar(true);
+    view.SetExternalScrollBar({});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.GetScrollBar() != external.Value().Get() && view.IsScrollbarVisible());
+    // 끊은 막대를 끌어도 목록은 움직이지 않는다(OnScrolled를 비웠다).
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    const double end = view.ScrollOffset();
+    CHECK(outer.OnPointerEvent({PointerEventType::Down, outerTop}).handled);
+    CHECK(outer.OnPointerEvent({PointerEventType::Up, outerTop}).handled);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ScrollOffset() == end);
+    // 안쪽 → 바깥으로 바꾸면 안쪽 막대가 숨고 칸이 0이다.
+    view.SetExternalScrollBar(external.Value());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.RowAreaWidth() == 100.0f);
+    CHECK(view.ChildAt(view.ChildCount() - 1)->GetVisibility() == Visibility::Hidden);
+    app.SetRoot({});
+    // 목록이 먼저 사라져도 바깥 막대 끌기는 끊겼다(해제 뒤 호출 없음).
+    list.Value().Reset();
+    CHECK(outer.OnPointerEvent({PointerEventType::Down, outerTop}).handled);
+}
+
+// 막대를 만들기 전에 끄면 막대 칸·막대가 없고, 다시 켜면 생긴다. 열 머리는 막대 칸만큼 오른쪽을
+// 비운다(UE SetAssociatedVerticalScrollBar). Overlay 막대 위 누름은 행을 고르지 않는다.
+TEST(UiFramework_ListScrollBarToggleHeaderAndOverlayPress) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 20;
+    Application app(allocator);
+    auto list = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    auto header = SharedPtr<HeaderRow>::TryMake(allocator, allocator, SharedPtr<TextShaper>{});
+    REQUIRE(list && header);
+    ListView& view = *list.Value();
+    REQUIRE(view.SetRowHeight(10));
+    view.SetShowScrollbar(false);
+    view.SetHeaderRow(header.Value());
+    app.SetRoot(list.Value());
+    const auto area = Geometry::Root({100, 50}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!view.GetScrollBar() && view.RowAreaWidth() == 100.0f &&
+          view.RowCount() == view.ChildCount());
+    CHECK(header.Value()->GetScrollBarReserve() == 0.0f);
+    view.SetShowScrollbar(true);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.GetScrollBar());
+    CHECK(view.IsScrollbarVisible() && view.RowCount() + 1 == view.ChildCount());
+    CHECK(header.Value()->GetScrollBarReserve() == 100.0f - view.RowAreaWidth());
+    CHECK(header.Value()->SetScrollBarReserve(-1).Error() == ErrorCode::InvalidArgument);
+
+    // Overlay: 행은 막대 밑까지 가고, 막대 위를 눌러도 막대 밑 행은 골라지지 않는다.
+    view.SetSelectionMode(ListSelectionMode::Single);
+    view.SetScrollBarPlacement(ScrollBarPlacement::Overlay);
+    REQUIRE(view.SetScrollBarVisibility(ScrollBarVisibility::Always));
+    source.roots = 3;
+    view.Refresh();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.RowAreaWidth() == 100.0f && header.Value()->GetScrollBarReserve() == 0.0f);
+    const ScrollBar& bar = *view.GetScrollBar();
+    REQUIRE(bar.ThumbSize() == 1.0f);
+    const Vec2 onBar = bar.GetGeometry().render.Apply({1, 3});
+    REQUIRE(app.RoutePointer({PointerEventType::Down, onBar}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, onBar}));
+    CHECK(!view.SelectedKey());
+    view.SetHeaderRow({});
+    app.SetRoot({});
+}
+
+// 막대를 켠 TileView는 행 영역 폭으로 열을 나누고, 막대가 생기며 열이 줄어도 요청 항목이 보인다
+// (마무리는 마지막 행 배치 뒤 — 38.5절).
+TEST(UiFramework_TileScrollBarColumnsAndRequestedItem) {
+    SystemAllocator allocator;
+    RowSource source;
+    source.roots = 4;
+    Application app(allocator);
+    auto tiles = SharedPtr<TileView>::TryMake(allocator, allocator, source);
+    REQUIRE(tiles);
+    TileView& view = *tiles.Value();
+    REQUIRE(view.SetTileWidth(25));
+    REQUIRE(view.SetRowHeight(20));
+    app.SetRoot(tiles.Value());
+    const auto area = Geometry::Root({100, 40}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    // 4개는 한 줄(4열)이라 넘치지 않는다.
+    CHECK(!view.IsScrollbarVisible() && view.RowCount() == 4);
+    // 13개면 넘쳐 막대 칸이 생기고 열이 3으로 준다. 마지막 항목을 요청하면 그 줄이 보인다.
+    source.roots = 13;
+    view.Refresh();
+    REQUIRE(view.ScrollIndexIntoView(12));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.IsScrollbarVisible() && view.RowAreaWidth() < 100.0f);
+    CHECK(view.IsItemVisible(13));
     app.SetRoot({});
 }
 

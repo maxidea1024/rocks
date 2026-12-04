@@ -81,6 +81,8 @@ internal static class MetaProbeIdentity
     // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다.
     private static readonly string[] EditorMetaTypes = ["probe::Entry"];
 
+    private static readonly string[] EditorMetaFunctions = ["probe::Value::Choices"];
+
     private static readonly string[] EditorMetaFields =
         ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b"];
 
@@ -173,6 +175,11 @@ internal static class MetaProbeIdentity
             foreach (string name in EditorMetaFields)
             {
                 manifest.Register("field", name);
+            }
+
+            foreach (string name in EditorMetaFunctions)
+            {
+                manifest.Register("function", name);
             }
 
             foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions))

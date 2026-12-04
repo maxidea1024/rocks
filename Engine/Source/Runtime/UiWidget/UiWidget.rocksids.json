@@ -729,6 +729,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ListViewBaseWidget::scrollbarPadding_",
+      "id": "f907920bb19a45e4848cb3b48686485a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewBaseWidget::scrollbarPlacement_",
+      "id": "efddb9a251994fe689d66bb5ad587a48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewBaseWidget::scrollbarVisibility_",
+      "id": "9f8aac9bcec84c84b0c1e3cd6bd18e29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ListViewBaseWidget::selectOnNavigation_",
       "id": "865b674162464738a88da29ffa8f3e5b",
       "aliases": [],
@@ -745,6 +766,13 @@
       "kind": "field",
       "name": "rocks::ui::ListViewBaseWidget::selectionMode_",
       "id": "ef2a088d0be74cfc89523204b7ef76de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewBaseWidget::showScrollbar_",
+      "id": "882954248480425bbd793c3aa86ca582",
       "aliases": [],
       "retired": false
     },

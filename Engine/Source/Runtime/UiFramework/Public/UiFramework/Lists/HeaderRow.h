@@ -61,6 +61,12 @@ public:
     bool IsColumnHideable(usize column) const noexcept;
     // 마지막 배치의 열 자리다(머리 로컬). 범위 밖은 보이지 않는 빈 값이다.
     HeaderColumnLayout ColumnLayout(usize column) const noexcept;
+    // 오른쪽에 비울 막대 칸(논리 픽셀)이다(UE SetAssociatedVerticalScrollBar — 아래 목록 막대의
+    // Reserve 칸만큼 열을 줄여 행 칸과 맞춘다. ListView::SetHeaderRow가 배치 때 맞춘다). 바뀌면
+    // 다시 배치하고 열 바뀜 콜백을 부른다(행이 다시 놓이게). 음수·유한하지 않은 값은
+    // InvalidArgument다.
+    Result<void> SetScrollBarReserve(float width) noexcept;
+    float GetScrollBarReserve() const noexcept;
 
     void SetOnSort(SortRequest&& callback) noexcept;
     // 구분선을 두 번 누르면 왼쪽 열을 헤더와 데이터 중 더 넓은 쪽에 맞춘다.
@@ -127,6 +133,7 @@ private:
     SortRequest sort_;
     ColumnContentWidthQuery contentWidth_;
     Delegate<void()> columnsChanged_;
+    float scrollBarReserve_ = 0;
 };
 
 } // namespace rocks::ui

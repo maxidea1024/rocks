@@ -187,7 +187,7 @@ Result<void> WebImageRows::Show(usize index, const SharedPtr<RemoteImageView>& i
 void WebImageRows::UpdateVisibleRange() noexcept {
     visibleFirst = visibleEnd = 0;
     const auto view = viewport.Lock();
-    if (!view || !view->ChildCount()) {
+    if (!view || !view->RowCount()) {
         return;
     }
 
@@ -210,7 +210,7 @@ void WebImageRows::UpdateVisibleRange() noexcept {
     }
 
     visibleFirst = view->ItemAtRow(0).listIndex;
-    visibleEnd = view->ItemAtRow(view->ChildCount() - 1).listIndex + 1;
+    visibleEnd = view->ItemAtRow(view->RowCount() - 1).listIndex + 1;
 }
 
 bool WebImageRows::IsVisible(usize index) const noexcept {

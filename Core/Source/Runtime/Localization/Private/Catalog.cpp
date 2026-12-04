@@ -26,6 +26,7 @@ void ReleaseCatalog(CatalogData* data) noexcept {
     }
     if (last) {
         Allocator* allocator = data->allocator;
+        NoteTextObjectDestroyed(*allocator);
         DestroyAt(data);
         if (!allocator->Deallocate(data)) {
             platform::Fatal("Catalog allocation ownership mismatch");
@@ -131,6 +132,7 @@ Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revis
     if (!memory.Value()) {
         platform::Fatal("Allocator returned null Catalog data");
     }
+    detail::NoteTextObjectCreated(allocator);
     CatalogSnapshot owned(InitializeAt<detail::CatalogData>(memory.Value(), allocator));
     owned.data_->revision = revision;
     auto copied = owned.data_->culture.TryAssign(culture);

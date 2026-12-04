@@ -45,6 +45,8 @@
 
   최종 = max(depthBias, 0), slope 몫 = max(depthBias × slope, 0), 최대 slope = `render.shadow.max_slope_scale_depth_bias`(UE `r.Shadow.MaxSlopeScaleDepthBias` 기본값 — 구현 세부에 적는다). 설정 이름은 `render.shadow.*`(CVar 시스템, 호스트 연결은 RS-T6).
 
+- **구현 세부(RS3a 1차 — `Renderer/ShadowSetup.h`)**: 투영은 광원 기저(axisZ = 빛이 나아가는 방향, axisY = 광원 tangent, axisX = Y × Z)와 원점으로 둔다. 행렬(`TranslatedWorldToShadowClip` — view 카메라 기준 translated, 행 벡터)은 **타일 전체**(안쪽 + border)에 그리는 clip이고 xy에 inner/tile 배율을 곱해 안쪽이 ±inner/tile에 온다 — border texel은 같은 투영의 바깥 깊이를 담아 PCF가 이웃 타일을 읽지 않고 point 면에서는 이것이 guard band다(화각을 따로 넓히지 않는다). directional clip z = (axisZ 거리 + D)/(2D), local은 보통 Z 원근(w = axisZ 거리)이고 저장 선형 깊이는 `ShadowLinearDepth`다. point 면 위 축: ±X·±Y 면은 +Z, ±Z 면은 +X. `RenderLightDesc::castShadows` 기본은 거짓이다(컴포넌트 읽기가 채운다 — 손으로 만든 desc·기존 시험 장면은 그림자가 없다). atlas 강등 대상은 목록 뒤(낮은 우선)의 살아 있는 그림자 하나씩이다.
+
 ### 26.4 atlas 배치(RS3a)
 
 - **장면마다 atlas 하나**(`AddScenePasses` 호출 하나 — 그 장면의 모든 view CSM과 공유 local). 크기는 그 프레임 요청 넓이를 담는 2의 거듭제곱 정사각(최소 1024) — 상한 `render.shadow.atlas_max_size`(기본 8192, GLES 장치 4096, 장치 텍스처 한도로 clamp). 형식 `D16Unorm`(설정 `render.shadow.atlas_32bit`면 `D32Float`). 그래프 일시 텍스처라 풀이 재사용한다.

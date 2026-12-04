@@ -77,6 +77,34 @@ internal static partial class MetaTests
             EditorField("Edit, Units = \"Farenheit\""),
             EditorField("Edit, FixedUnits")],
             "RMC3409", "Units");
+        // 객체·클래스 필터(RMC3415)와 그 플래그의 필드 종류(RMC3408).
+        const string target = "ROCKS_CLASS()\nstruct Target : public rocks::Object {};\n";
+        string Reference(string specifiers, string type = "rocks::ObjectRef<Target>") =>
+            "#include <Object/ClassRef.h>\n#include <Object/AssetId.h>\n" + EditorPreamble + target +
+            "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(" + specifiers + ") " + type + " value;\n};\n}\n";
+        AddRejectGroup(context, "Meta.EditorTypeFiltersAreChecked", [
+            Reference("Edit, AllowedTypes = \"probe::Missing\""),
+            Reference("Edit, AllowedTypes = \"probe::Target, probe::Value\""),
+            Reference("Edit, AllowedTypes = \"probe::Value\""),
+            Reference("Edit, ExcludedTypes = \"probe::Target,probe::Target\""),
+            Reference("Edit, MustImplement = \"probe::Target\""),
+            EditorField("Edit, AllowedTypes = \"probe::Value\"")],
+            "RMC3415", "");
+        AddRejectGroup(context, "Meta.EditorReferenceFlagsNeedReferences", [
+            EditorField("Edit, NoClear"),
+            Reference("Edit, AllowAbstract")],
+            "RMC3408", "");
+        // 후보 함수(RMC3414): 없는 함수·Pure 아님·인자·반환 형식·대상 필드 종류·struct 멤버의 멤버 함수 형식.
+        string Options(string function, string specifiers = "Edit, Options = \"Choices\"", string type = "rocks::String") =>
+            EditorPreamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : value(a) {}\n" +
+            function + "ROCKS_PROPERTY(" + specifiers + ") " + type + " value;\n};\n}\n";
+        AddRejectGroup(context, "Meta.EditorOptionsFunctionIsChecked", [
+            Options(""),
+            Options("ROCKS_FUNCTION() rocks::int32 Choices() const noexcept { return 0; }\n"),
+            Options("ROCKS_FUNCTION(Pure) rocks::int32 Choices() const noexcept { return 0; }\n"),
+            Options("ROCKS_FUNCTION(Pure) rocks::int32 Choices(rocks::int32 x) const noexcept { return x; }\n"),
+            EditorField("Edit, Options = \"Choices\"")],
+            "RMC3414", "Options");
         // 배열 제목(RMC3416): struct 원소가 아님·모르는 멤버·괄호 짝.
         const string entry = "ROCKS_STRUCT()\nstruct Entry {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY(Edit) rocks::int32 rank = 0;\n};\n";
         string Entries(string specifiers) =>

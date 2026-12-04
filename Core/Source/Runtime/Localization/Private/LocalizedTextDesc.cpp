@@ -19,13 +19,6 @@ TextId CodeTextId(StringView textNamespace, StringView key) noexcept {
     return DeriveGuid(CodeTextKeyDomain, Span<const Span<const uint8>>(parts));
 }
 
-uint64 CodeTextSourceRevision(StringView source) noexcept {
-    const Span<const uint8> parts[] = {BytesOf(source)};
-    const uint64 revision =
-        DeriveGuid(CodeTextSourceDomain, Span<const Span<const uint8>>(parts)).high;
-    return revision == 0 ? 1 : revision;
-}
-
 Result<Text> MakeLocalizedText(const LocalizedTextDesc& desc) noexcept {
     if (desc.textNamespace.IsEmpty() || desc.key.IsEmpty()) {
         return Result<Text>::Failure(ErrorCode::InvalidArgument);

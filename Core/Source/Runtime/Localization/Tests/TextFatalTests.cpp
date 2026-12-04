@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Platform/Process.h>
 #include <TestSupport/ProcessProbe.h>
@@ -37,6 +38,10 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     Text value = Text::FromValue("x");
     if (scenario == "from-value-invalid-utf8") {
         (void)Text::FromValue(StringView("\xC0\xAF", 2));
+    } else if (scenario == "loc-invalid-utf8") {
+        // 원문 UTF-8은 컴파일 때 보지 않고 첫 변환 때 본다(Loc.h 컴파일 시간 메모).
+        const Text broken = Loc("FatalTest.Broken", "x\xFF");
+        (void)broken;
     } else if (scenario == "format-empty-pattern") {
         Text empty;
         (void)Text::Format(empty, {{"Name", value}});
@@ -143,6 +148,10 @@ void CheckFatal(const char* scenario, const char* message) {
 TEST(TextFromValueInvalidUtf8IsFatal) {
     CheckFatal("from-value-invalid-utf8", "Text::FromValue received invalid UTF-8");
     CheckFatal("from-value-too-large", "Text::FromValue received more than MaxTextSourceBytes");
+}
+
+TEST(LocInvalidUtf8IsFatalOnFirstConversion) {
+    CheckFatal("loc-invalid-utf8", "A Loc or Invariant literal is not valid UTF-8");
 }
 
 TEST(TextFormatContractViolationsAreFatal) {

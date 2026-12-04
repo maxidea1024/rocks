@@ -454,7 +454,7 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     header.Value()->SetOnSort(HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ColumnSortMode mode) noexcept { self->ApplySort(column, mode); }));
     header.Value()->SetOnColumnsChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-        for (usize i = 0; i < self->list_->ChildCount(); ++i) {
+        for (usize i = 0; i < self->list_->RowCount(); ++i) {
             self->list_->ChildAt(i)->InvalidateArrangement();
         }
     }));
