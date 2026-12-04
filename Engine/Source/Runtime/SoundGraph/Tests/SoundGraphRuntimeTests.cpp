@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <SoundGraph/SoundGraphInstance.h>
 #include <SoundGraph/SoundGraphProgram.h>
 #include <TestSupport/NFailAllocator.h>
@@ -370,6 +371,97 @@ TEST(SoundGraph_RenderDoesNotAllocate) {
     generator.Reset();
     generator.Generate(view);
     CHECK(allocator.Attempts() == created);
+}
+
+// 자동 변환(AU10f3 — 3.57.17절): Float·Time → Int는 0 쪽 버림·int32 범위 clamp·NaN 0, → Bool은 0
+// 아님, Bool → 수는 1·0. 같은 타입·스칼라 밖 타입 설정은 거부한다.
+TEST(SoundGraph_ConvertNode) {
+    const SoundNodeType* convert = FindSoundNodeType("Sound.Convert");
+    REQUIRE(convert != nullptr);
+    SoundNodeLayout layout;
+    CHECK(!convert->describe(
+        Settings(static_cast<int32>(SoundPinType::Float), static_cast<int32>(SoundPinType::Float)),
+        layout));
+    CHECK(!convert->describe(
+        Settings(static_cast<int32>(SoundPinType::Audio), static_cast<int32>(SoundPinType::Float)),
+        layout));
+    const auto run = [&](SoundPinType from, SoundPinType to, const void* input,
+                         void* output) noexcept {
+        const SoundNodeSettings settings =
+            Settings(static_cast<int32>(from), static_cast<int32>(to));
+        void* inputs[] = {const_cast<void*>(input)};
+        void* outputs[] = {output};
+        SoundNodeContext context;
+        context.inputs = inputs;
+        context.outputs = outputs;
+        context.settings = &settings;
+        convert->execute(nullptr, context);
+    };
+
+    const auto floatToInt = [&](float value) noexcept {
+        int32 result = 7;
+        run(SoundPinType::Float, SoundPinType::Int, &value, &result);
+        return result;
+    };
+
+    constexpr float Large = 1.0e20f;
+    // quiet NaN 비트다.
+    constexpr uint32 QuietNanBits = 0x7fc00000u;
+    float nan = 0.0f;
+    platform::MemoryCopy(&nan, &QuietNanBits, sizeof(nan));
+    CHECK(floatToInt(2.7f) == 2);
+    CHECK(floatToInt(-2.7f) == -2);
+    CHECK(floatToInt(Large) == NumericLimits<int32>::Max());
+    CHECK(floatToInt(-Large) == NumericLimits<int32>::Min());
+    CHECK(floatToInt(nan) == 0);
+    float zero = 0.0f;
+    float half = 0.5f;
+    bool flag = true;
+    run(SoundPinType::Float, SoundPinType::Bool, &zero, &flag);
+    CHECK(!flag);
+    run(SoundPinType::Float, SoundPinType::Bool, &half, &flag);
+    CHECK(flag);
+    float fromBool = 0.0f;
+    run(SoundPinType::Bool, SoundPinType::Float, &flag, &fromBool);
+    CHECK(fromBool == 1.0f);
+    const double seconds = 1.5;
+    float fromTime = 0.0f;
+    run(SoundPinType::Time, SoundPinType::Float, &seconds, &fromTime);
+    CHECK(fromTime == 1.5f);
+    const int32 three = 3;
+    double toTime = 0.0;
+    run(SoundPinType::Int, SoundPinType::Time, &three, &toTime);
+    CHECK(toTime == 3.0);
+}
+
+// clip 없음(AU10f3에서 고친 f2 결함): 연결도 기본값도 없는 Clip 입력은 clip 표 0번이 아니라 clip
+// 없음이라 무음이다. SetDefault는 NoSoundClip을 받는다.
+TEST(SoundGraph_UnsetClipIsSilent) {
+    SystemAllocator allocator;
+    SoundGraphBuilder builder(allocator);
+    const uint32 player = builder.AddNode("Sound.ClipPlayer", Settings(1)).Value();
+    REQUIRE(builder.AddClip(RampClip(allocator, Block)));
+    REQUIRE(builder.ConnectInput(SoundGraphOnPlayInput, player, 0));
+    REQUIRE(builder.SetDefault(player, 2, SoundValue::Of(SoundPinType::Clip)));
+    REQUIRE(builder.SetOutputFormat(audio::ChannelLayout::Mono));
+    REQUIRE(builder.ConnectOutput(0, player, 4));
+    SoundGraphBuildError error;
+    auto built = builder.Build(allocator, error);
+    REQUIRE(built);
+    UniquePtr<SoundGraphInstance> instance = MakeInstance(built.Value(), allocator);
+    instance->RenderBlock();
+    instance->RenderBlock();
+    bool silent = true;
+    for (uint32 frame = 0; frame < Block; ++frame) {
+        silent = silent && instance->Output(0)[frame] == 0.0f;
+    }
+
+    CHECK(silent);
+    SoundValue outOfTable = SoundValue::Of(SoundPinType::Clip);
+    outOfTable.intValue = 1;
+    SoundGraphBuilder other(allocator);
+    const uint32 second = other.AddNode("Sound.ClipPlayer", Settings(1)).Value();
+    CHECK(other.SetDefault(second, 2, outOfTable).Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace sound_graph_runtime_tests_file
