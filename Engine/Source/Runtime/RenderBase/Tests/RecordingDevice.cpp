@@ -605,6 +605,10 @@ Result<BufferHandle> RecordingDevice::CreateBuffer(const BufferDesc& desc,
         return Result<BufferHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (createBufferError_ != ErrorCode::None) {
+        return Result<BufferHandle>::Failure(createBufferError_);
+    }
+
     auto added = buffers_.TryAdd(ResourceAccess::VertexOrIndex);
     if (!added) {
         return Result<BufferHandle>::Failure(added.Error());

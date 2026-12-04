@@ -11,6 +11,8 @@
 #include <Audio/AudioMixerTypes.h>
 #include <Audio/AudioDecoder.h>
 #include <AudioAssets/AudioAssetsTypes.h>
+#include <AssetCooker/CookProcessor.h>
+#include <AudioAssets/ImpulseResponse.generated.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundStreamData.h>
 #include <AudioOpus/OpusAudioDecoder.h>
@@ -222,9 +224,9 @@ struct CookScene {
     }
 
     // sidecar가 있으면 Sidecar 배치 bulk를 그 sink에 쓴다(없으면 패키지 안 — 서버 프로필).
-    Result<void> Cook(const SoundClipCookProcessor& processor, CookOut& out,
-                      NuggetCache* nuggets = nullptr, bool verify = false,
-                      PackageSink* sink = nullptr, PackageSink* sidecar = nullptr) noexcept {
+    Result<void> Cook(const CookProcessor& processor, CookOut& out, NuggetCache* nuggets = nullptr,
+                      bool verify = false, PackageSink* sink = nullptr,
+                      PackageSink* sidecar = nullptr) noexcept {
         entry.id = asset;
         CookContext context;
         context.allocator = &allocator;
@@ -2056,6 +2058,75 @@ TEST(SoundClipCook_RegisterProcessor) {
     CHECK(found && found.Value() == &processor);
     auto other = table.Find(TypeIdOf<Package>());
     CHECK(other && other.Value() == &fallback);
+}
+
+// 임펄스 응답 쿠킹 왕복(3.56.4절): 처리기 없이 기본 쿠킹이 samples bulk를 그대로 싣고, 쿠킹
+// 패키지의 bulk로 LoadSamples한 표본이 원본과 같다(사용자 설정도 그대로).
+TEST(ImpulseResponseCook_RoundTrip) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    scene.package.Reset();
+    scene.asset = SoundId(40);
+    auto made = NewPackage(*scene.editor, scene.EditorAccess(), scene.asset, PackageKind::Editor);
+    REQUIRE(made);
+    scene.package = Move(made.Value());
+    auto created = scene.editor->NewObject<ImpulseResponse>(
+        scene.EditorAccess(), TypeIdOf<ImpulseResponse>(), scene.package.Handle(), "");
+    REQUIRE(created);
+    const ObjectHandle handle = created.Value().Handle();
+    constexpr uint32 Frames = 3;
+    const float planar[] = {1.0f, 0.5f, -0.25f, -1.0f, 0.125f, 0.0f};
+    Array<uint8> bytes(scene.allocator);
+    for (const float value : planar) {
+        uint32 raw = 0;
+        platform::MemoryCopy(&raw, &value, sizeof(raw));
+        for (uint32 shift = 0; shift < 32; shift += 8) {
+            REQUIRE(bytes.TryPushBack(static_cast<uint8>(raw >> shift)));
+        }
+    }
+
+    auto ref = scene.sourceBulk.AddCopy(bytes.View());
+    REQUIRE(ref);
+    {
+        auto borrowed =
+            scene.editor->ResolveForWrite<ImpulseResponse>(scene.EditorAccess(), handle);
+        REQUIRE(borrowed);
+        ImpulseResponse& impulse = *borrowed.Value().Get().Value();
+        impulse.channelCount = 2;
+        impulse.sampleRate = Rate44;
+        impulse.frameCount = Frames;
+        impulse.samples = ref.Value();
+        impulse.normalizationVolumeDb = -12.0f;
+        impulse.trueStereo = true;
+    }
+
+    DefaultCookProcessor processor;
+    CookOut out(scene.allocator);
+    REQUIRE(scene.Cook(processor, out));
+    Loaded loaded;
+    REQUIRE(scene.Load(out.sink.Bytes(), loaded));
+    auto borrowed =
+        scene.cooked->ResolveForWrite<ImpulseResponse>(scene.cooked->OwnerAccess(), loaded.clip);
+    REQUIRE(borrowed);
+    ImpulseResponse& cooked = *borrowed.Value().Get().Value();
+    CHECK(cooked.channelCount == 2 && cooked.sampleRate == Rate44 && cooked.frameCount == Frames);
+    CHECK(cooked.normalizationVolumeDb == -12.0f && cooked.trueStereo);
+    const Package* owner = scene.LoadedPackage(loaded);
+    REQUIRE(owner != nullptr);
+    REQUIRE(cooked.LoadSamples(scene.allocator, &ReadPackageBulk, const_cast<Package*>(owner)));
+    REQUIRE(cooked.Samples());
+    bool same = true;
+    for (uint32 channel = 0; channel < 2; ++channel) {
+        for (uint32 frame = 0; frame < Frames; ++frame) {
+            same = same &&
+                   cooked.Samples()->Channel(channel)[frame] == planar[channel * Frames + frame];
+        }
+    }
+
+    CHECK(same);
+    auto snapshot = cooked.MakeRef();
+    REQUIRE(snapshot);
+    CHECK(snapshot.Value()->samples.Get() == cooked.Samples().Get());
 }
 
 } // namespace sound_clip_cook_tests_file
