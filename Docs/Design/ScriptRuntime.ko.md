@@ -1,10 +1,11 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-02 · 개정 54 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b 구현(EI2f8d2·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
+기준일: 2026-12-02 · 개정 55 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a 구현(EI2f8d2b·f8e·f9–f11·EI2g 남음 — f2는 EI5로, f6c는 소비자가 생길 때)
 
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 55(2026-12-04): EI2f8d2a 구현(12절 — 고정 원소 Set).
 - 개정 54(2026-12-04): EI2f8d2 설계(12절 — f8d2a Set, f8d2b Map·형식 11 CLAS 대상 두 칸; 리뷰 반영: 객체 키 Unsupported, 키 종류 단계 문구, enum 키 표지, 값 없는 넣기, Flush 경고, decode 중복 해시).
 - 개정 53(2026-12-04): EI2f8d1b 구현(12절 — enum·struct 원소 배열).
 - 개정 52(2026-12-04): EI2f8d1a 구현(12절 — 고정 원소 형식 배열 스크립트 필드).
@@ -497,3 +498,4 @@ EI2는 Sparks VM을 엔진 객체 위에서 돌리는 host를 만든다. 결과�
   - **값 없는 넣기(리뷰 반영):** 엔진 `PathInsertKey`가 기본 값을 넣으면 Soft 값은 null, enum 값은 0이 된다 — 그 값 종류에서는 prepare가 원인 로그 뒤 InvalidArgument로 거부한다(배열 원소와 같다). struct 값은 기본 값이 유효하다(ReadOnly 멤버 load 복원·배치 밖 멤버 거부는 f8c 그대로).
   - **Flush 미리 경고:** Set·Map 길이 상한(`MaxArrayElements`)과 Color 값 원소의 범위 밖은 배열과 같이 미리 알린다.
   - 시험: Set(정수·문자열·Soft·enum 원소) 등록·캡처·엔진 Contains·InsertKey·EraseKey·Clear ↔ VM·그래프 왕복, Map(정수·문자열·enum·Soft 키 × 수·문자열·struct·weak 값) 등록·키 읽기·쓰기·넣기(값 없는 Soft·enum 값 거부)·지우기·값 struct 멤버 경로·그래프 왕복, enum 키 등록 대조, 객체 키 거부 문구, 형식 11 verifier 규칙, 생성 `OrderedMap`·`OrderedSet`과 wire byte 대조(키 enum 폭 포함), 큰 Map decode(해시 중복 판정).
+- **EI2f8d2a 구현(개정 55):** ScriptClasses.cpp 등록의 `Set<…>` 분기(Buf 1 — 정수·bool·문자열·`Soft<A>`(대상 등록 확인) 원소, 실수는 Unsupported, 엔진 enum은 f8d2b, Sparks enum은 f8e, 객체는 EI3, 그 밖은 EI5 문구), 엔진 필드 value `{Set}`·key 비움·element·`maxElements` = `MaxArrayElements`. `LoadArray<C, T>`·`PrepareArray<C, T>`를 컨테이너(`Array<T>`·`OrderedSet<T>`) 공용으로 바꿨다(Set은 VM 버퍼 종류 Set·원소 모양을 key 자리로 대조, 넣기는 `OrderedSet::Add`, 만들기는 `NewContainer(Set, 값 자리 표지)` — VM이 key 자리로 옮긴다), `SetOpsOf<T, Kind>`·`SetOpsFor`(11벌). 컴파일러는 `Set<T>` 필드에도 원소 `targetId`를 싣는다(BcClasses — 배열과 같은 규칙, verifier는 Buf 1 대상을 이미 허용). 시험: ScriptFieldTypeTests `SetFields`(등록 형식, 캡처 키 순서·Contains, 엔진 InsertKey(있는 키 false)·EraseKey(removed)·Clear → VM, VM Add(같은 키 하나) → 엔진, Soft 원소 빈 캡처, 그래프 왕복 순서 보존), ScriptClassTests의 미지원 컨테이너 예는 `Map<int, int>`로(f8d2b에서 다시 바꾼다). 리뷰 반영: Soft 원소 거부 분류(대상 없음 InvalidArgument, 미등록 NotFound — 배열과 같다), load에서 엔진 같음으로 겹친 Set 원소는 VM 계약 위반이라 원인 로그 뒤 CorruptData(조용히 빼지 않는다), `NewContainer` 실패 원인 로그, Flush 미리 경고의 원소 수 상한을 Set에도. 시험 더함: bool·uint64 원소, 경로 있는 Soft 원소 거부(값 유지), `SetRefusals`(미등록 Soft 대상·엔진 enum f8d2b·Sparks enum f8e·객체 EI3). 남은 시험: 생성 `OrderedSet<T>` 필드와 wire byte 대조(같은 템플릿이라 구조상 같다).
