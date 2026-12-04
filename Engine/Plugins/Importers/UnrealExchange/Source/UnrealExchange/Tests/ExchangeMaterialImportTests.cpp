@@ -59,7 +59,9 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
 
         // 태그(10.6절 7번)다.
         CHECK(scene.FileContains(GoldenMaterialPackage, "UnrealExchange.ObjectPath") &&
-              scene.FileContains(GoldenMaterialPackage, GoldenMaterialPath));
+              scene.FileContains(GoldenMaterialPackage, GoldenMaterialPath) &&
+              scene.FileContains(GoldenMaterialPackage, "UnrealExchange.MaterialResult") &&
+              scene.FileContains(GoldenMaterialPackage, "Translated"));
 
         // 다시 실행하면 재임포트다(같은 에셋 — 필드가 같다).
         CHECK(tool.Info(info) == 0);
@@ -144,14 +146,23 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
         CHECK(tool.Unreal(run) == 0);
         CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
 
-        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 받지
-        // 않는다(Unsupported 실패라 실행 결과는 건너뜀 — 10.5절 8번).
+        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 결과
+        // 3번(엔진 기본 머티리얼 MaterialSample 그래프 — 8.9절 10번 UX6b1)이다.
         const StringView broken[] = {bundle.View(),
                                      "--only=/Game/RxFunctions/M_TranslateError.M_TranslateError",
                                      scene.project.View()};
         CHECK(tool.Unreal(broken) == 0);
-        CHECK(tool.Error("MaterialTranslationFailed") &&
-              tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
+        CHECK(tool.Error("MaterialTranslationWarning") &&
+              tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+        const StringView brokenInfo[] = {"/Game/Unreal/Game/RxFunctions/M_TranslateError",
+                                         scene.project.View()};
+        CHECK(tool.Info(brokenInfo) == 0);
+        CHECK(tool.Out("type=Material.MaterialSample") && tool.Out("type=Material.Output") &&
+              !tool.Out("type=Material.ComponentMask"));
+        CHECK(scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
+                                 "UnrealExchange.MaterialResult") &&
+              scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
+                                 "Default"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
