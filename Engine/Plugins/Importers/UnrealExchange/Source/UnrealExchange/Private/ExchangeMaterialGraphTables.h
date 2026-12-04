@@ -294,6 +294,8 @@ constexpr StringView ParameterKindNames[] = {"Scalar",       "Vector",
 
 // 기본값 칸의 최대 수다(StaticComponentMask R·G·B·A).
 constexpr usize MaxDefaultKeys = 4;
+// 함수 쪽 값의 수 칸 수다(ExchangeFunctionParameter::defaults — UX4b1b3b2 2).
+constexpr usize FunctionValueComponents = 4;
 
 // 파라미터 UE 클래스 하나와 그 종류·기본값 칸이다(빈 칸은 끝).
 struct ParameterClass {

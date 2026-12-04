@@ -181,13 +181,13 @@ TEST(UnrealExchangeMaterial_FunctionInstance) {
                                      scene.project.View()};
         CHECK(tool.Info(params) == 0);
         CHECK(tool.Out("parent=/Game/Unreal/Game/RxFunctions/MF_Params") &&
-              tool.Out("scalarOverrides[0].key.scope.kind=Global") &&
-              tool.Out("scalarOverrides[0].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
+              tool.Out("scalarOverrides[1].key.scope.kind=Global") &&
+              tool.Out("scalarOverrides[1].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
               tool.Out("scalarOverrides[0].value=0.75") &&
-              tool.Out("scalarOverrides[1].key.scope.kind=FunctionCall") &&
-              tool.Out("scalarOverrides[1].key.parameterId=00000015-0000-0000-0000-000000000000") &&
+              tool.Out("scalarOverrides[0].key.scope.kind=FunctionCall") &&
+              tool.Out("scalarOverrides[0].key.parameterId=00000015-0000-0000-0000-000000000000") &&
               tool.Out("scalarOverrides[1].value=0.75") && !tool.Out("scalarOverrides[2]") &&
-              tool.Out("scalarOverrides[1].key.scope.callPath=") &&
+              tool.Out("scalarOverrides[0].key.scope.callPath=") &&
               tool.Out("vectorOverrides[0].value.g=0.5") && !tool.Out("vectorOverrides[1]") &&
               tool.Out("staticSwitchOverrides[0].value=true") &&
               tool.Out("staticSwitchOverrides[0].key.parameterId=0000000e-") &&
