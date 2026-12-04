@@ -50,6 +50,13 @@ enum class SoundDocumentRole : uint8 {
     Output
 };
 
+// Runtime 종류의 속성 struct다(속성 → 설정 — 3.57.27절).
+enum class SoundDocumentProperties : uint8 {
+    None,
+    // SoundDelayProperties.maxDelayTime → settings.floats[0].
+    Delay
+};
+
 // 문서 노드 종류 하나다. 문자열은 정적 data다.
 struct SoundDocumentNodeType {
     StringView type;
@@ -62,6 +69,8 @@ struct SoundDocumentNodeType {
     SoundPinType valueType = SoundPinType::Float;
     // Output의 출력 형식이다.
     audio::ChannelLayout format = audio::ChannelLayout::Mono;
+    // Runtime 종류의 속성 struct다(없으면 None).
+    SoundDocumentProperties properties = SoundDocumentProperties::None;
     // 영어 메뉴 이름·분류다.
     StringView displayName;
     StringView category;

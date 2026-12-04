@@ -49,4 +49,13 @@ struct SoundGraphInputProperties {
     ROCKS_PROPERTY() Guid clipAsset;
 };
 
+// Delay 노드(Sound.Delay·Sound.Delay.Audio)의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time,
+// [0.001, 1000]으로 자른다).
+ROCKS_STRUCT()
+struct SoundDelayProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() float maxDelayTime = 5.0f;
+};
+
 } // namespace rocks::soundgraph

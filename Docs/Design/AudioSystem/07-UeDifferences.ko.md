@@ -160,6 +160,7 @@
 | SoundGraph Trigger Pipe | 대기 목록 무한 | 1024개(넘치면 새 trigger 버림) | RT 무할당 |
 | SoundGraph Stereo Panner Linear | 왼쪽 = 비율·오른쪽 = 1 − 비율(pan −1이 오른쪽 — 핀 설명과 반대), 법칙만 바꾸면 반영 안 됨 | 핀 설명대로(−1 = 왼쪽), 법칙 변화도 반영(3.57.26절) | UE 결함 |
 | SoundGraph Map Range Audio | Clamped 핀을 무시하고 늘 자름 | 핀대로 | UE 결함 |
+| SoundGraph AD Envelope | Float 변형이 지금 값을 기억하지 않아 다시 trigger가 0에서, Audio loop 지점 표본을 쓰지 않음 | 지금 값에서·loop 지점도 씀(3.57.27절) | UE 결함 |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |

@@ -17,6 +17,8 @@ constexpr StringView CategoryTriggers = "Triggers";
 constexpr StringView CategoryValues = "Values";
 constexpr StringView CategoryFilters = "Filters";
 constexpr StringView CategorySpatial = "Spatialization";
+constexpr StringView CategoryEnvelopes = "Envelopes";
+constexpr StringView CategoryDelays = "Delays";
 
 // Mixer 설정의 채널 수(mono 1, stereo 2)다.
 constexpr int32 MixerMono = 1;
@@ -98,6 +100,16 @@ constexpr SoundDocumentNodeType PlayerType(StringView type, audio::ChannelLayout
 }
 
 constexpr SoundNodeSettings NoSettings{};
+
+// Delay 노드다(설정 ints[0] = Delay Time 타입, floats[0] = 속성의 최대 지연).
+constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType,
+                                          StringView displayName) noexcept {
+    SoundDocumentNodeType result =
+        RuntimeType(type, "Sound.Delay", DocumentSettings(static_cast<int32>(timeType), 0),
+                    displayName, CategoryDelays);
+    result.properties = SoundDocumentProperties::Delay;
+    return result;
+}
 
 // 자동 변환 14쌍이다(UE TAutoConverterNode — bool·int32·float와 Time 사이, Float ↔ Audio).
 constexpr SoundDocumentNodeType ConvertTypes[] = {
@@ -585,6 +597,21 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "Switch And Ramp", CategoryFilters),
     RuntimeType("Sound.StereoPanner", "Sound.StereoPanner", DocumentSettings(0, 0), "Stereo Panner",
                 CategorySpatial),
+    // f5c envelope·Delay(3.57.27절)
+    RuntimeType("Sound.AdEnvelope.Float", "Sound.AdEnvelope",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0), "AD Envelope (Float)",
+                CategoryEnvelopes),
+    RuntimeType("Sound.AdsrEnvelope.Float", "Sound.AdsrEnvelope",
+                DocumentSettings(static_cast<int32>(SoundPinType::Float), 0),
+                "ADSR Envelope (Float)", CategoryEnvelopes),
+    RuntimeType("Sound.AdEnvelope.Audio", "Sound.AdEnvelope",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0), "AD Envelope (Audio)",
+                CategoryEnvelopes),
+    RuntimeType("Sound.AdsrEnvelope.Audio", "Sound.AdsrEnvelope",
+                DocumentSettings(static_cast<int32>(SoundPinType::Audio), 0),
+                "ADSR Envelope (Audio)", CategoryEnvelopes),
+    DelayType("Sound.Delay", SoundPinType::Time, "Delay (Time)"),
+    DelayType("Sound.Delay.Audio", SoundPinType::Audio, "Delay (Audio)"),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

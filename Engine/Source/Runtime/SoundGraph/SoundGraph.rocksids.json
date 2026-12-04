@@ -59,6 +59,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundDelayProperties::maxDelayTime",
+      "id": "d9cf849198f543faa87f69cf26550732",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundGraphInputProperties::boolValue",
       "id": "9f04ebadedad458eb27504fb3fd69f75",
       "aliases": [],
@@ -145,6 +152,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundConstantProperties",
       "id": "03a7e0f5ff5549b39a8f9755843070d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundDelayProperties",
+      "id": "a99dc18620b3414a87bda6b7e2837015",
       "aliases": [],
       "retired": false
     },
