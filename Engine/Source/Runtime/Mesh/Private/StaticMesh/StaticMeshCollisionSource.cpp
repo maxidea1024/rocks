@@ -2,6 +2,7 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 
 #include <Base/Endian.h>
+#include <Base/NumericLimits.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <Platform/Memory.h>
 
@@ -70,9 +71,17 @@ usize StaticMeshCollisionTriangleCount(const StaticMeshRenderLod& lod) noexcept 
 
 Result<void> ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod,
                                                  Span<const uint8> data, Array<Vec3d>& vertices,
-                                                 Array<uint32>& indices) noexcept {
+                                                 Array<uint32>& indices,
+                                                 Array<uint16>* slots) noexcept {
     vertices.Clear();
     indices.Clear();
+    if (slots != nullptr) {
+        slots->Clear();
+        if (auto reserved = slots->TryReserve(StaticMeshCollisionTriangleCount(lod)); !reserved) {
+            return reserved;
+        }
+    }
+
     if (auto reserved = vertices.TryReserve(lod.vertexCount); !reserved) {
         return reserved;
     }
@@ -110,7 +119,16 @@ Result<void> ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod,
             continue;
         }
 
+        if (slots != nullptr && section.materialIndex > NumericLimits<uint16>::Max()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
         for (uint32 triangle = 0; triangle < section.triangleCount; ++triangle) {
+            if (slots != nullptr) {
+                // 용량을 앞에서 잡았으므로 실패하지 않는다.
+                (void)slots->TryPushBack(static_cast<uint16>(section.materialIndex));
+            }
+
             const usize first =
                 section.firstIndex + static_cast<usize>(triangle) * IndicesPerTriangle;
             // 용량을 앞에서 잡았으므로 실패하지 않는다.

@@ -96,12 +96,12 @@ ref20 = type Array<vec3>
 ref21 = field Hp.Points args ">A<v3>"
 ref22 = type Array<string>
 ref23 = event Actor.Damaged args "x,f64>void" id 5a7e0000000000000000000000000208 owner 5a7e0000000000000000000000000001
-class0 = Hp : ScriptableComponent s3 r2 b2 init Hp.$init
+class0 = Hp : ScriptableComponent s3 r2 b2 init Hp.$init base 5a7e0000000000000000000000000007
   field Shield s0 x2 int?
   field Points b0 x1 Array<vec3>
   field Names b1 x1 Array<string>
-  field Cue r0 x1 SoundAsset edit
-  field Hum r1 x1 LoopHandle? held
+  field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
+  field Hum r1 x1 LoopHandle? held target 5a7e00000000000000000000000002e0
   field Cursor s2 x1 int
   handler Owner.Damaged Hp.on Owner.Damaged await skipWhileBusy ref16 -> ref23
   event Opened

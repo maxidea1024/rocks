@@ -22,8 +22,11 @@
 // 사용 예:
 //   gallery::GalleryWindow gallery(allocator, text);
 //   auto area = gallery.Create();
-//   DockWindows windows(allocator, device, pipeline, textures, gallery.Commands());
-//   windows.Run(Move(window), area.Value());
+//   UiWindowSet windows(allocator, renderer, gallery.Commands(), icons, makeTitle);
+//   auto primary = windows.Add(Move(window), area.Value(), title);
+//   DockWindowController docks(allocator, windows);
+//   (void)docks.Attach(*primary.Value(), area.Value());
+//   (void)windows.Run();
 namespace rocks::ui::gallery {
 
 class BrowserView;

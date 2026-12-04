@@ -1,4 +1,5 @@
 using Rocks.Build;
+using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
 
 // Tool-only UI elements (Docs/Design/RocksStrata section 5): docking and layout persistence, the menu bar, the color picker family, charts and
@@ -10,5 +11,8 @@ public sealed class ToolElements : EngineModuleRules
 
     protected override string ModuleName => "ToolElements";
 
-    protected override string[] PublicDependencies => ["UiFramework"];
+    // Starts with UiWindowHost (Default): a module must not start before a module it depends on (Docs/Design/ModuleLoader MD6).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.Default;
+
+    protected override string[] PublicDependencies => ["UiFramework", "UiWindowHost"];
 }

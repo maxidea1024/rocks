@@ -140,6 +140,17 @@ public static class MetadataRunner
         bool cleanupSafe = true;
         bool commandFailed = false;
         Exception? pendingError = null;
+        // 빌드당 MetaCompiler 프로세스 하나(serve — Docs/Design/ReflectionHeaderParser.ko.md HP7c). 처음 쓸 때 띄운다(모두 건너뛰면 띄우지 않는다).
+        MetaCompilerService? service = null;
+        var serviceGate = new Lock();
+        MetaCompilerService Service()
+        {
+            lock (serviceGate)
+            {
+                return service ??= MetaCompilerService.Start(compilerTool, context.RootDirectory, toolchain.Environment);
+            }
+        }
+
         try
         {
             foreach (MetadataModule run in runs)
@@ -319,8 +330,7 @@ public static class MetadataRunner
                 string responseFile = Path.Combine(stage, run.Name + ".metacompiler.rsp");
                 File.WriteAllText(responseFile, string.Join('\n', arguments.Skip(1)) + "\n", new System.Text.UTF8Encoding(false));
                 long moduleStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                var generated = await ProcessRunner.RunAsync(new("dotnet", [compilerTool, "@" + responseFile], context.RootDirectory,
-                    toolchain.Environment, Timeout: MetaCompilerModuleTimeout, MeasureUsage: session is not null), cancellationToken);
+                var generated = await Service().RunAsync(["@" + responseFile], MetaCompilerModuleTimeout, cancellationToken);
                 TimeSpan moduleElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(moduleStart);
                 Console.Write(generated.StdOut);
                 Console.Error.Write(generated.StdErr);
@@ -369,8 +379,7 @@ public static class MetadataRunner
                     string shadowResponse = Path.Combine(stage, run.Name + ".frontend-shadow.rsp");
                     File.WriteAllText(shadowResponse, string.Join('\n', shadowArguments.Skip(1)) + "\n", new System.Text.UTF8Encoding(false));
                     long shadowStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                    var shadowRun = await ProcessRunner.RunAsync(new("dotnet", [compilerTool, "@" + shadowResponse], context.RootDirectory,
-                        toolchain.Environment, Timeout: MetaCompilerModuleTimeout), cancellationToken);
+                    var shadowRun = await Service().RunAsync(["@" + shadowResponse], MetaCompilerModuleTimeout, cancellationToken);
                     lock (moduleGate)
                     {
                         if (reports.TryGetValue(run.Name, out System.Text.Json.Nodes.JsonObject? shadowEntry))
@@ -461,7 +470,15 @@ public static class MetadataRunner
             long setStart = System.Diagnostics.Stopwatch.GetTimestamp();
             // on이고 명세 집합이 그대로면(hit) 집합 검사를 건너뛴다(key가 도구와 모든 명세의 내용이다).
             bool setSkipped = session is { Skips: true } && setJudgement is { Hit: true };
-            int unique = setSkipped ? 0 : await RunIdsAsync(context, toolchain, compilerTool, set, cancellationToken);
+            int unique = 0;
+            if (!setSkipped)
+            {
+                ProcessResult setResult = await Service().RunAsync(set, MetaIdsCommandTimeout, cancellationToken);
+                Console.Write(setResult.StdOut);
+                Console.Error.Write(setResult.StdErr);
+                unique = setResult.ExitCode;
+            }
+
             if (setSkipped)
             {
                 session!.NoteSkipped();
@@ -538,6 +555,12 @@ public static class MetadataRunner
         }
         finally
         {
+            // 서버가 남은 요청을 마친 뒤에 stage를 지운다(요청이 stage의 응답 파일·출력을 쓴다).
+            if (service is not null)
+            {
+                await service.DisposeAsync();
+            }
+
             if (cleanupSafe)
             {
                 MetadataTemporaryCleanup.Finish([stage], pendingError is not null || commandFailed,
@@ -722,14 +745,4 @@ public static class MetadataRunner
     private static List<NativeModuleInput> TransitiveDependencies(NativeModuleInput module, IReadOnlyDictionary<string, NativeModuleInput> byName) =>
         ModuleVisibility.Of(module, byName, (name, from) =>
             throw new ArgumentException($"Module '{from}' depends on unknown module '{name}'."));
-
-    private static async Task<int> RunIdsAsync(BuildContext context, NativeToolchain toolchain, string compilerTool,
-        IReadOnlyList<string> command, CancellationToken cancellationToken)
-    {
-        var result = await ProcessRunner.RunAsync(new("dotnet", [compilerTool, .. command], context.RootDirectory,
-            toolchain.Environment, Timeout: MetaIdsCommandTimeout), cancellationToken);
-        Console.Write(result.StdOut);
-        Console.Error.Write(result.StdErr);
-        return result.ExitCode;
-    }
 }

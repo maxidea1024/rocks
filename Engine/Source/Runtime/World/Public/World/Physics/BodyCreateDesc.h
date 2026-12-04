@@ -31,6 +31,11 @@ struct BodyCreateDesc {
     bool startAwake = true;
     // 물리 재질 값이다(PhysicsModule 7.1.31절 PH7a1 — 밀도·질량 거듭제곱·접촉 결합).
     BodyMaterial material;
+    // 삼각형 메시 원소의 슬롯별 재질 표다(PhysicsModule 7.1.32절 PH7b2 — UE
+    // GetComplexPhysicalMaterials: body override면 비우고(모든 삼각형이 material), 아니면 컴포넌트
+    // 머티리얼 슬롯마다). 삼각형의 슬롯 번호(TriangleMeshData::materialSlots)로 고르고, 비었거나
+    // 범위 밖이면 material이다. 장면이 복사한다.
+    Span<const BodyMaterial> triangleMaterials;
 };
 
 } // namespace rocks

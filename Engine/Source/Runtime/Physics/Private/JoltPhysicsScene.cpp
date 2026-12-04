@@ -9,6 +9,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Atomics.h>
 #include <Platform/FloatingPointEnvironment.h>
 
 // clang-format off
@@ -187,6 +188,30 @@ bool ContactNoticeBefore(const Notice& a, const Notice& b) noexcept {
     return CompareVectors(a.estimatedImpulse, b.estimatedImpulse) < 0;
 }
 
+// 쿠킹 삼각형만 있는 메시 원소(원천 삼각형 없음)가 슬롯 없이 구워졌으면(쓰는 슬롯이 32개 초과 —
+// 7.1.32절 PH7b2b 한계) 모든 삼각형이 부분 재질이다. 슬롯 표가 있으면 조용히 넘기지 않고 알린다.
+void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
+                                     const SharedPtr<const TriangleMaterialTable>& table) noexcept {
+    if (!table) {
+        return;
+    }
+
+    for (const BodyShapeElement& element : geometry) {
+        if (element.kind == BodyGeometryKind::TriangleMesh && element.cooked &&
+            !element.triangles && element.cooked->materialSlots.IsEmpty()) {
+            // 같은 원인이 메시 인스턴스마다 반복되므로 프로세스에서 처음 한 번만 남긴다.
+            static uint32 reported = 0;
+            if (platform::AtomicExchange(&reported, 1u) == 0) {
+                Log::Warning(LogPhysics,
+                             "Cooked triangle mesh collision has no per-triangle material slots; "
+                             "all of its triangles use the body part material (reported once)");
+            }
+
+            return;
+        }
+    }
+}
+
 } // namespace
 
 JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runtime,
@@ -317,6 +342,20 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     root.objectType = desc.collision.objectType;
     root.notifyContacts = desc.settings != nullptr && desc.settings->notifyRigidBodyCollision;
     root.material = desc.material;
+    auto triangleMaterials = MakeTriangleMaterials(desc.triangleMaterials);
+    if (!triangleMaterials) {
+        if (triangleMaterials.Error() == ErrorCode::InvalidArgument) {
+            Log::Warning(LogPhysics,
+                         "Physics body was not created: its triangle physical material values are "
+                         "out of range ({Code})",
+                         DiagInvalidBodyMaterial);
+        }
+
+        return Result<PhysicsBodyHandle>::Failure(triangleMaterials.Error());
+    }
+
+    root.triangleMaterials = Move(triangleMaterials.Value());
+    WarnCookedTrianglesWithoutSlots(desc.geometry, root.triangleMaterials);
     if (auto pushed = parts.TryPushBack(root); !pushed) {
         return Result<PhysicsBodyHandle>::Failure(pushed.Error());
     }
@@ -1056,6 +1095,20 @@ Result<void> JoltPhysicsScene::WeldBody(PhysicsBodyHandle root,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 삼각형 재질 표를 먼저 만든다(실패하면 응답 묶음을 얻지 않는다).
+    auto childTriangles = MakeTriangleMaterials(child.triangleMaterials);
+    if (!childTriangles) {
+        if (childTriangles.Error() == ErrorCode::InvalidArgument) {
+            Log::Warning(
+                LogPhysics,
+                "Physics body #{Slot} did not weld a child: its triangle physical material "
+                "values are out of range ({Code})",
+                static_cast<uint64>(root.index), DiagInvalidBodyMaterial);
+        }
+
+        return Result<void>::Failure(childTriangles.Error());
+    }
+
     // 부분 응답 묶음을 얻는다(실패하면 아무것도 바꾸지 않는다 — 7.1.24절).
     auto responseSet = responseSets_.Acquire(child.responses);
     if (!responseSet) {
@@ -1083,6 +1136,8 @@ Result<void> JoltPhysicsScene::WeldBody(PhysicsBodyHandle root,
     part.welded = true;
     part.collisionEnabled = child.collisionEnabled;
     part.material = child.material;
+    part.triangleMaterials = Move(childTriangles.Value());
+    WarnCookedTrianglesWithoutSlots(child.geometry, part.triangleMaterials);
     if (auto reserved = values.TryEnsureCapacity(values.Size() + child.geometry.Size());
         !reserved) {
         responseSets_.Release(responseSet.Value());
@@ -1395,13 +1450,44 @@ JoltPhysicsScene::ContactMaterial(const JPH::Body& body,
         return nullptr;
     }
 
-    // 부분이 하나면 하위 형상을 따라 내려가지 않는다(모든 접촉·step마다 부른다).
-    if (slot->parts.Size() == 1) {
-        return &slot->parts[0].material;
+    // 부분이 하나면 부분을 찾으러 하위 형상을 따라 내려가지 않는다(모든 접촉·step마다 부른다).
+    const uint32 found = slot->parts.Size() == 1 ? 0 : ContactPart(body, subShape);
+    const BodyPart& part = slot->parts[found < slot->parts.Size() ? found : 0];
+    // 삼각형이면 그 슬롯 재질이다(7.1.32절 PH7b2 — UE face 재질, 합친 manifold는 첫 하위 형상
+    // 하나라 UE의 constraint 재질 하나와 같다). 표가 없거나 범위 밖이면 부분 재질이다.
+    uint16 triangleSlot = 0;
+    if (part.triangleMaterials && TriangleSlotAt(*body.GetShape(), subShape, triangleSlot) &&
+        triangleSlot < part.triangleMaterials->slots.Size()) {
+        return &part.triangleMaterials->slots[triangleSlot];
     }
 
-    const uint32 part = ContactPart(body, subShape);
-    return &slot->parts[part < slot->parts.Size() ? part : 0].material;
+    return &part.material;
+}
+
+Result<SharedPtr<const TriangleMaterialTable>>
+JoltPhysicsScene::MakeTriangleMaterials(Span<const BodyMaterial> materials) const noexcept {
+    using TableResult = Result<SharedPtr<const TriangleMaterialTable>>;
+    if (materials.IsEmpty()) {
+        return TableResult::Success(SharedPtr<const TriangleMaterialTable>());
+    }
+
+    for (const BodyMaterial& material : materials) {
+        if (!IsValidBodyMaterial(material)) {
+            return TableResult::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto made =
+        SharedPtr<TriangleMaterialTable>::TryMake(slots_.GetAllocator(), slots_.GetAllocator());
+    if (!made) {
+        return TableResult::Failure(made.Error());
+    }
+
+    if (auto copied = made.Value()->slots.TryAppend(materials); !copied) {
+        return TableResult::Failure(copied.Error());
+    }
+
+    return TableResult::Success(SharedPtr<const TriangleMaterialTable>(Move(made.Value())));
 }
 
 void JoltPhysicsScene::CombineContactMaterials(const BodyMaterial* first,
@@ -1437,6 +1523,51 @@ void JoltPhysicsScene::CombineContactMaterials(const BodyMaterial* first,
     settings.mCombinedRestitution = CombineValues(
         larger(restitutionMode(*first), restitutionMode(*second)),
         static_cast<float>(first->restitution), static_cast<float>(second->restitution));
+}
+
+void JoltPhysicsScene::SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
+                                                Span<const BodyMaterial> materials) noexcept {
+    AssertNotStepping();
+    if (FindSlot(body) == nullptr || part.IsNull()) {
+        return;
+    }
+
+    BodySlot& slot = slots_[body.index];
+    usize index = 0;
+    while (index < slot.parts.Size() && slot.parts[index].component != part) {
+        ++index;
+    }
+
+    if (index == slot.parts.Size()) {
+        return;
+    }
+
+    // 같은 표면 바꾸지 않는다(재질 변경마다 부른다).
+    const SharedPtr<const TriangleMaterialTable>& current = slot.parts[index].triangleMaterials;
+    const usize currentCount = current ? current->slots.Size() : 0;
+    if (currentCount == materials.Size()) {
+        bool same = true;
+        for (usize at = 0; at < currentCount && same; ++at) {
+            same = current->slots[at] == materials[at];
+        }
+
+        if (same) {
+            return;
+        }
+    }
+
+    auto table = MakeTriangleMaterials(materials);
+    if (!table) {
+        Log::Warning(LogPhysics,
+                     "Physics body #{Slot} kept its previous triangle physical materials: {Error} "
+                     "({Code})",
+                     static_cast<uint64>(body.index), ErrorCodeName(table.Error()),
+                     DiagInvalidBodyMaterial);
+        return;
+    }
+
+    // 접촉 값만이다(형상·질량은 그대로 — UE UpdatePhysicalMaterials).
+    slot.parts[index].triangleMaterials = Move(table.Value());
 }
 
 void JoltPhysicsScene::SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,

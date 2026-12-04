@@ -98,14 +98,14 @@ ref20 = event Actor.Damaged args "x,f64>void" id 5a7e000000000000000000000000020
 type0 = struct Stats s4 r0 b0
   field0 Level s0 x1
   field1 Offset s1 x3
-class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init
-  field Cue r0 x1 SoundAsset edit
+class0 = Door : ScriptableComponent s2 r2 b3 init Door.$init base 5a7e0000000000000000000000000007
+  field Cue r0 x1 SoundAsset edit target 5a7e000000000000000000000000000e
   field Open s0 x1 bool
   field Info b0 x1 Stats shape Stats{Level:int,Offset:vec3}
   field State s1 x1 Mode shape Mode{Idle,Busy,Done}
   field Names b1 x1 Array<string>
   field Scores b2 x1 Map<string, int>
-  field Hum r1 x1 LoopHandle? held
+  field Hum r1 x1 LoopHandle? held target 5a7e00000000000000000000000002e0
   hook Enable Door.on Enable
   hook Disable Door.on Disable
   handler Owner.Damaged Door.on Owner.Damaged await skipWhileBusy ref15 -> ref20

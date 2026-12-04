@@ -165,6 +165,10 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
                              const BodyMaterial&) noexcept override {
         }
 
+        void SetBodyTriangleMaterials(PhysicsBodyHandle, ObjectHandle,
+                                      Span<const BodyMaterial>) noexcept override {
+        }
+
         bool ComputePenetration(PhysicsBodyHandle, const CollisionShape&, const Vec3d&,
                                 const Quatd&, MtdResult&) const noexcept override {
             return false;

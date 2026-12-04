@@ -68,8 +68,8 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// Substrate 프로젝트 묶음: 고전 그래프 머티리얼은 임포트되고, FrontMaterial이 연결된 머티리얼은
-// Rocks가 아직 받지 못해(UX5b 전) 진단을 남기고 건너뛴다(실행 결과 Skipped — 10.5절 8번).
+// Substrate 프로젝트 묶음: 고전 그래프 머티리얼은 옛 핀 모드로, FrontMaterial이 연결된 머티리얼은
+// Substrate 모드로 임포트된다(읽지 않는 BaseColor는 InactiveMaterialPin — 8.8절 8번).
 TEST(UnrealExchangeMaterial_SubstrateBundle) {
     SystemAllocator allocator;
     {
@@ -91,9 +91,9 @@ TEST(UnrealExchangeMaterial_SubstrateBundle) {
         CHECK(tool.Out("import.importer=unreal_material 1 current"));
 
         const StringView frontRun[] = {bundle.View(), front.View(), scene.project.View()};
-        (void)tool.Unreal(frontRun);
-        CHECK(tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
-        CHECK(tool.Error("UnsupportedSetting"));
+        CHECK(tool.Unreal(frontRun) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Error("InactiveMaterialPin"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

@@ -52,10 +52,12 @@ ROCKS_MESH_API usize StaticMeshCollisionTriangleCount(const StaticMeshRenderLod&
 // 검증한 LOD byte(ValidateStaticMeshIndices 통과 — 구간·형식·index 범위)에서 위치 전부와 충돌 켠
 // 섹션의 삼각형을 꺼낸다(UE GetPhysicsTriMeshData). 삼각형은 v0·v1을 바꾼 기하 앞면 순서다(UE
 // bFlipNormals — StaticMesh.cpp:9343, 어댑터 경계 4절의 한 교환 자리). vertices·indices를 비우고
-// 채운다. 오류: 할당 실패(out은 채우던 중일 수 있다 — 버린다).
-ROCKS_MESH_API Result<void> ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod,
-                                                                Span<const uint8> data,
-                                                                Array<Vec3d>& vertices,
-                                                                Array<uint32>& indices) noexcept;
+// 채운다. slots가 있으면 삼각형마다 섹션 머티리얼 슬롯 번호를 채운다(PhysicsModule 7.1.32절 PH7b2 —
+// UE FTriMeshCollisionData::MaterialIndices). 오류: 슬롯 번호가 uint16 밖(CorruptData), 할당
+// 실패(out은 채우던 중일 수 있다 — 버린다).
+ROCKS_MESH_API Result<void>
+ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod, Span<const uint8> data,
+                                    Array<Vec3d>& vertices, Array<uint32>& indices,
+                                    Array<uint16>* slots = nullptr) noexcept;
 
 } // namespace rocks

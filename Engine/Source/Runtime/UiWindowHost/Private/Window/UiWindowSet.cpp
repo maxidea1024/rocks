@@ -1,0 +1,631 @@
+#include <UiWindowHost/Window/UiWindowSet.h>
+#include <UiWindowHost/WindowHostLog.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <UiFramework/Application/UiTimer.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Window/WindowTitleBar.h>
+
+namespace rocks::ui {
+
+namespace {
+
+// 기다릴 마감이 없을 때 쉬는 상한(ms)과 초 → ms 배율이다.
+constexpr uint32 MaxIdleWaitMilliseconds = 1000;
+constexpr double MillisecondsPerSecond = 1000.0;
+// 창 하나의 입력 큐 용량(이벤트 수)이다. 넘치면 오래된 것부터 버리고 수를 센다.
+constexpr usize InputQueueCapacity = 1024;
+
+} // namespace
+
+UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
+                         const SharedPtr<CommandList>& commands, VectorImageAtlas& icons,
+                         TitleFactory&& makeTitle) noexcept
+    : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
+      makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
+      closed_(allocator) {
+}
+
+UiWindowSet::~UiWindowSet() noexcept {
+    // listener는 집합보다 먼저 떼야 한다(계약 — 남은 listener는 소멸 뒤 이 객체를 건드린다).
+    if (!listeners_.IsEmpty()) {
+        Log::Error(LogUiWindowHost,
+                   "The window set is destroyed with {Count} listener(s) still attached; remove "
+                   "them first",
+                   listeners_.Size());
+    }
+
+    // 창마다 listener OnWindowRemoved를 부르고 뺀다(주 창은 마지막).
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull() && handle != primary_) {
+            RemoveAt(handle);
+        }
+    }
+
+    if (!primary_.IsNull()) {
+        RemoveAt(primary_);
+    }
+}
+
+void UiWindowSet::SetFrameStats(bool enabled) noexcept {
+    frameStats_ = enabled;
+    submitStats_.SetEnabled(enabled);
+}
+
+void UiWindowSet::SetWindowImages(Span<const platform::WindowIconImage> icons,
+                                  Span<const platform::WindowIconImage> eyeDropperCursor,
+                                  Vec2 eyeDropperHotspot) noexcept {
+    windowIcons_ = icons;
+    eyeDropperCursor_ = eyeDropperCursor;
+    eyeDropperHotspot_ = eyeDropperHotspot;
+}
+
+void UiWindowSet::SetMainMenu(MainMenuFactory&& makeMenu) noexcept {
+    makeMenu_ = Move(makeMenu);
+}
+
+void UiWindowSet::SetAppStyle(StringView name) noexcept {
+    appStyle_ = name;
+}
+
+Result<void> UiWindowSet::AddListener(UiWindowSetListener& listener) noexcept {
+    for (UiWindowSetListener* existing : listeners_) {
+        if (existing == &listener) {
+            return Result<void>::Success();
+        }
+    }
+
+    return listeners_.TryPushBack(&listener);
+}
+
+void UiWindowSet::RemoveListener(UiWindowSetListener& listener) noexcept {
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        if (listeners_[index] == &listener) {
+            (void)listeners_.TryRemoveAt(index, 1);
+            return;
+        }
+    }
+}
+
+UiWindow* UiWindowSet::Primary() noexcept {
+    return primary_.IsNull() ? nullptr : windows_[primary_].Get();
+}
+
+Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(StringView text,
+                                                    const FontStyle& font) noexcept {
+    if (!makeTitle_.IsBound()) {
+        return Result<SharedPtr<TextLabel>>::Success(SharedPtr<TextLabel>{});
+    }
+
+    return makeTitle_.Execute(text, font);
+}
+
+Result<void> UiWindowSet::AttachMenuRow(UiWindow& host) noexcept {
+    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)의 주 창은 내용 위 줄에 주 메뉴를 둔다(UW7c
+    // R11). 루트는 메뉴가 팝업을 열 수 있게 Overlay(팝업 호스트)다.
+    auto menu = makeMenu_.Execute(host.app_, *host.window_);
+    if (!menu) {
+        return Result<void>::Failure(menu.Error());
+    }
+
+    auto root = SharedPtr<Overlay>::TryMake(allocator_, allocator_);
+    auto stack = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+    if (!root || !stack) {
+        return Result<void>::Failure(!root ? root.Error() : stack.Error());
+    }
+
+    auto added = stack.Value()->TryAddSlot(menu.Value(), Auto);
+    if (added) {
+        added = stack.Value()->TryAddSlot(host.content_, Fill(1));
+    }
+
+    if (added) {
+        added = root.Value()->TryAddChild(stack.Value());
+    }
+
+    if (!added) {
+        return added;
+    }
+
+    host.app_.SetRoot(root.Value());
+    return Result<void>::Success();
+}
+
+Result<void> UiWindowSet::AttachChrome(UiWindow& host, StringView title) noexcept {
+    const bool main = host.primary_;
+    if (host.window_->Frame() != platform::WindowFrame::Custom) {
+        return main && makeMenu_.IsBound() ? AttachMenuRow(host) : Result<void>::Success();
+    }
+
+    auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator_, allocator_);
+    auto chrome = SharedPtr<WindowChrome>::TryMake(allocator_, allocator_);
+    if (!bar || !chrome) {
+        return Result<void>::Failure(!bar ? bar.Error() : chrome.Error());
+    }
+
+    auto label = MakeTitle(title, DefaultWindowStyle().title.font);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
+    }
+
+    // 주 창은 제목 막대 왼쪽에 주 메뉴를 둔다(UE 에디터 메인 프레임).
+    SharedPtr<Element> menu;
+    if (main && makeMenu_.IsBound()) {
+        auto made = makeMenu_.Execute(host.app_, *host.window_);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        menu = Move(made.Value());
+    }
+
+    // 창 버튼은 그 창의 동작을 부른다(닫기는 OS 닫기 경로를 탄다). 창이 UiWindow보다 먼저 사라지지
+    // 않으므로 창 포인터를 그대로 잡는다. 전체 화면이면 최대화 자리 버튼이 전체 화면을 끈다.
+    platform::Window* window = host.window_.Get();
+    auto built = bar.Value()->Construct(
+        {.title = Move(label.Value()),
+         .leftContent = Move(menu),
+         .canMaximize = window->IsResizable(),
+         .makeLabel =
+             TitleFactory::CreateLambda([this](StringView text, const FontStyle& font) noexcept {
+                 return MakeTitle(text, font);
+             }),
+         .onMinimize = Delegate<void()>::CreateLambda([window]() noexcept { window->Minimize(); }),
+         .onToggleMaximize = Delegate<void()>::CreateLambda([window]() noexcept {
+             if (window->GetWindowMode() != platform::WindowMode::Windowed) {
+                 (void)window->SetWindowMode(platform::WindowMode::Windowed);
+             } else {
+                 window->ToggleMaximize();
+             }
+         }),
+         .onClose = Delegate<void()>::CreateLambda([window]() noexcept { window->RequestClose(); }),
+         // 전체 화면 제목 줄 두 번 누르기는 창 모드로 돌린다(UE RequestToggleFullscreen — 19.2절).
+         .onToggleFullscreen = Delegate<void()>::CreateLambda([window]() noexcept {
+             (void)window->SetWindowMode(platform::WindowMode::Windowed);
+         })});
+    if (built) {
+        built = chrome.Value()->Construct({.titleBar = bar.Value(), .content = host.content_});
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    host.chrome_ = Move(chrome.Value());
+    host.app_.SetRoot(host.chrome_);
+    return Result<void>::Success();
+}
+
+Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
+                                   const SharedPtr<Element>& content, StringView title) noexcept {
+    if (!window || !content) {
+        return Result<UiWindow*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 스포이드 커서 그림을 건다(25.2절). 걸지 못하면 Crosshair로 보인다.
+    if (!eyeDropperCursor_.IsEmpty()) {
+        if (auto set = window->SetCursorImages(input::MouseCursor::EyeDropper, eyeDropperCursor_,
+                                               eyeDropperHotspot_);
+            !set) {
+            Log::Info(LogUiWindowHost, "EyeDropper cursor image is not set ({Error})",
+                      ErrorCodeName(set.Error()));
+        }
+    }
+
+    auto created =
+        UniquePtr<UiWindow>::TryMake(allocator_, allocator_, renderer_, Move(window), content);
+    if (!created) {
+        return Result<UiWindow*>::Failure(created.Error());
+    }
+
+    UiWindow& host = *created.Value();
+    host.primary_ = windows_.IsEmpty();
+    host.stats_.SetEnabled(frameStats_);
+    host.statsIndex_ = nextStatsIndex_++;
+    if (!styles_) {
+        auto styles = CreateStandardStyleRegistry(allocator_);
+        if (!styles) {
+            return Result<UiWindow*>::Failure(styles.Error());
+        }
+
+        styles_ = styles.Value();
+    }
+
+    host.app_.SetStyleRegistry(styles_);
+    if (auto styled = host.app_.SetAppStyle(appStyle_); !styled) {
+        return Result<UiWindow*>::Failure(styled.Error());
+    }
+
+    if (auto chromed = AttachChrome(host, title); !chromed) {
+        return Result<UiWindow*>::Failure(chromed.Error());
+    }
+
+    host.app_.SetVectorImageResolver(&icons_);
+    host.surfaces_.SetVectorImages(&icons_);
+    auto initialized = host.app_.SetCommands({}, commands_);
+    if (initialized) {
+        initialized = host.queue_.TryInitialize(InputQueueCapacity);
+    }
+
+    if (!initialized) {
+        return Result<UiWindow*>::Failure(initialized.Error());
+    }
+
+    // 창 표면 생성은 lane 작업이 끝날 때까지 기다리므로 실패를 바로 안다(18.4절).
+    auto native = host.window_->NativeHandle();
+    UiWindowSurfaceDesc desc;
+    desc.nativeWindow = native.window;
+    desc.nativeInstance = native.instance;
+    desc.width = 1u > host.window_->Width() ? 1u : host.window_->Width();
+    desc.height = 1u > host.window_->Height() ? 1u : host.window_->Height();
+    auto surface = renderer_.CreateWindowSurface(desc);
+    if (!surface) {
+        return Result<UiWindow*>::Failure(surface.Error());
+    }
+
+    host.surface_ = surface.Value();
+    // 창 테두리를 끄는 동안 호스트 루프가 멈추므로 창이 이 콜백으로 그 창만 다시 그리게 한다.
+    host.window_->SetLiveResizeHandler(
+        platform::Window::LiveResizeHandler::CreateLambda([this, source = &host]() noexcept {
+            if (source->liveResizeError_ != ErrorCode::None) {
+                return;
+            }
+
+            // 루프의 공용 버퍼는 이 콜백 바깥(PumpMessages를 부른 Step)이 쓰는 중이라 지역 버퍼로
+            // 그 창만 그린다. 그 프레임의 present까지 기다린다(OS 크기 변경 루프가 다음 메시지로
+            // 가기 전 — Docs/Design/UiToolkit 18.5절).
+            UiDrawBuffer buffer(allocator_);
+            // 크기 조절 루프 동안에도 프레임 시각이 흐른다(Docs/Design/UiToolkit 20.3절).
+            source->app_.BeginFrame();
+            auto rendered = Render(*source, false, buffer);
+            Result<void> drawn = Result<void>::Success();
+            if (rendered) {
+                drawn = DrawFrame(buffer);
+            }
+
+            if (rendered && rendered.Value() && drawn) {
+                drawn = renderer_.Flush();
+            }
+
+            if (!rendered) {
+                source->liveResizeError_ = rendered.Error();
+            } else if (!drawn) {
+                source->liveResizeError_ = drawn.Error();
+            }
+        }));
+    auto slot = windows_.TryAdd(Move(created.Value()));
+    if (!slot) {
+        return Result<UiWindow*>::Failure(slot.Error());
+    }
+
+    host.slot_ = slot.Value();
+    if (host.primary_) {
+        primary_ = slot.Value();
+    }
+
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnWindowAdded(host);
+    }
+
+    return Result<UiWindow*>::Success(&host);
+}
+
+void UiWindowSet::Remove(UiWindow& window) noexcept {
+    if (window.primary_) {
+        Log::Error(LogUiWindowHost, "The primary window cannot be removed from its window set");
+        return;
+    }
+
+    RemoveAt(window.slot_);
+}
+
+void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
+    if (slot.IsNull() || windows_.Find(slot) == nullptr) {
+        return;
+    }
+
+    UiWindow& window = *windows_[slot];
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnWindowRemoved(window);
+    }
+
+    if (slot == primary_) {
+        primary_ = {};
+    }
+
+    (void)windows_.TryRemove(slot);
+}
+
+void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnWindowFrame(window, visible);
+    }
+}
+
+Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept {
+    // OS 메시지는 Step 앞 PumpMessages가 창마다 나눴다. 이 창의 몫만 가져온다(19.2절).
+    host.window_->TakeEvents(host.queue_);
+    auto sized = host.consumed_.TryResize(host.queue_.Events().Size());
+    if (!sized) {
+        return Result<bool>::Failure(sized.Error());
+    }
+
+    const bool hadInput = !host.queue_.Events().IsEmpty();
+    // 프레임 시각을 입력 처리 전에 정한다(Docs/Design/UiToolkit 20.3절).
+    host.app_.BeginFrame();
+    host.stats_.Begin();
+    auto routed = host.adapter_.RouteBatch(host.queue_.Events(), host.consumed_.View(),
+                                           host.queue_.DroppedCount());
+    host.queue_.Clear();
+    // 커서 모양은 입력 처리 직후 정한다(무거운 프레임 처리 동안 OS가 이전 위치의 모양을 쓰지 않게 —
+    // 19.5절). 배치로 커서 아래 Element가 바뀌면 Render가 한 번 더 정한다.
+    if (hadInput) {
+        host.window_->SetMouseCursor(host.adapter_.MouseCursor());
+    }
+
+    host.stats_.Mark(FrameStage::Input);
+    // 입력 처리 오류는 UI 버그다. 앱을 닫지 않고 남겨 원인을 찾게 한다(넘친 큐는 정상 상황).
+    if (!routed && routed.Error() != ErrorCode::CapacityExceeded) {
+        Log::Error(LogUiWindowHost, "Input routing failed: {Error}", ErrorCodeName(routed.Error()));
+    }
+
+    if (host.liveResizeError_ != ErrorCode::None) {
+        return Result<bool>::Failure(host.liveResizeError_);
+    }
+
+    return Render(host, hadInput || !routed, buffer);
+}
+
+Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
+    if (buffer.Targets().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 그리기 목록이 받은 SVG 자리의 페이지를 그리기 전에 올린다(17.2절).
+    auto drawn = icons_.Upload();
+    if (drawn) {
+        drawn = renderer_.DrawWindows(buffer);
+    }
+
+    buffer.Clear();
+    // 한도를 넘었으면 atlas를 비운다. revision이 올라 다음 그리기가 목록을 다시 만든다.
+    (void)icons_.AdvanceFrame();
+    return drawn;
+}
+
+Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
+                                 UiDrawBuffer& buffer) noexcept {
+    uint32 width = 0, height = 0;
+    bool repaint = host.window_->ConsumeRepaint();
+    if (host.window_->ConsumeResize(width, height) && width && height) {
+        auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
+        if (!resized) {
+            return Result<bool>::Failure(resized.Error());
+        }
+
+        repaint = true;
+    }
+
+    if (host.window_->IsMinimized() || !host.window_->Width() || !host.window_->Height() ||
+        host.window_->IsCloseRequested()) {
+        NotifyFrame(host, false);
+        return Result<bool>::Success(false);
+    }
+
+    // DPI 배율은 창 루트 변환으로 준다(UE 창 루트 변환 AppScale × DPI — Docs/Design/UiToolkit
+    // 19.2절). UI 창 좌표 = client 물리 픽셀이므로 입력·영역 지도·작업 영역은 변환하지 않는다. 크기
+    // 조절 중 그리기에서도 매번 읽는다(모니터를 옮기는 중 WM_DPICHANGED가 배율을 먼저 바꾼다).
+    const float scale = host.window_->DpiScale();
+    const Vec2 viewport(static_cast<float>(host.window_->Width()) / scale,
+                        static_cast<float>(host.window_->Height()) / scale);
+    // 최대화하면 테두리·여백을 빼고 최대화 버튼을 복원 모양으로 바꾼다.
+    if (host.chrome_) {
+        host.chrome_->SetMaximized(host.window_->IsMaximized());
+        host.chrome_->SetFullscreen(host.window_->GetWindowMode() !=
+                                    platform::WindowMode::Windowed);
+        host.chrome_->SetActive(host.window_->IsActive());
+    }
+
+    auto arranged =
+        host.app_.PrepareLayout(Geometry::Root(viewport, {.m00 = scale, .m11 = scale}), scale);
+    if (!arranged) {
+        return Result<bool>::Failure(arranged.Error());
+    }
+
+    host.stats_.Mark(FrameStage::Layout);
+
+    auto prepared = host.surfaces_.Record(host.content_, host.frameNumber_++, host.window_->Width(),
+                                          host.window_->Height(), buffer);
+    if (!prepared) {
+        buffer.DiscardPending();
+        return Result<bool>::Failure(prepared.Error());
+    }
+
+    // 쌓인 표면 pass가 있으면(바깥 보관 표면 안쪽만 바뀐 경우 포함) 창과 함께 제출한다. 버리면 표면
+    // 기록기는 그렸다고 알지만 타깃은 비어 있게 된다.
+    repaint |= prepared.Value() || buffer.PendingPassCount() > 0;
+    host.stats_.Mark(FrameStage::Record);
+    auto cache = host.app_.UpdateArrangedPaintCache();
+    if (!cache) {
+        buffer.DiscardPending();
+        return Result<bool>::Failure(cache.Error());
+    }
+
+    host.stats_.Mark(FrameStage::PaintCache);
+
+    // 이번 배치의 영역 지도를 창에 게시한다(바뀐 때만 — Docs/Design/UiToolkit 19.2절). OS 영역
+    // 질의는 UI 트리 대신 이 지도를 읽는다.
+    input::WindowRegionMap regions;
+    WindowRegionMapStats regionStats;
+    host.app_.BuildWindowRegionMap(regions, &regionStats);
+    if (!regions.SameAs(host.regions_)) {
+        host.window_->PublishRegionMap(regions);
+        host.regions_ = regions;
+    }
+
+    host.stats_.Mark(FrameStage::Regions);
+    host.stats_.NoteCandidates(regionStats.candidates);
+    // 확장 지점(독의 끌기 미리보기 등 — 33.5절)이다.
+    NotifyFrame(host, true);
+
+    const bool changed = !host.presented_ || cache.Value()->Revision() != host.batchRevision_;
+    if (refreshCursor || changed) {
+        host.window_->SetMouseCursor(host.adapter_.MouseCursor());
+    }
+
+    if (changed) {
+        auto batched = host.batch_.Update(*cache.Value());
+        if (!batched) {
+            buffer.DiscardPending();
+            return Result<bool>::Failure(batched.Error());
+        }
+
+        host.batchRevision_ = cache.Value()->Revision();
+        repaint = true;
+    }
+
+    host.stats_.Mark(FrameStage::Batch);
+    host.stats_.EndFrame(host.statsIndex_);
+    if (!repaint) {
+        return Result<bool>::Success(false);
+    }
+
+    // 창 바탕은 테마 Background다(내용이 덮지 않는 틈에 보인다). 대상은 버퍼에 쌓고 제출은 Step 끝
+    // DrawFrame이 모든 창을 한 번에 한다(Docs/Design/UiToolkit 18.3절).
+    const LinearColor background = host.app_.Theme().Get(ThemeSlot::Background);
+    auto added = buffer.AddWindow(host.surface_, host.window_->Width(), host.window_->Height(),
+                                  background, host.batch_);
+    if (!added) {
+        buffer.DiscardPending();
+        return Result<bool>::Failure(added.Error());
+    }
+
+    host.presented_ = true;
+    return Result<bool>::Success(true);
+}
+
+uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
+    double wait = NoTimerDeadline;
+    for (const auto& window : windows_) {
+        wait = math::Min(wait, window->app_.SecondsUntilNextTimer());
+    }
+
+    // 마감이 없으면 상한까지만 기다린다(창 밖 상태 변화를 늦게나마 본다). 올림해서 마감 전에 깨지
+    // 않게 한다.
+    const double milliseconds = math::Ceil(wait * MillisecondsPerSecond);
+    return milliseconds >= MaxIdleWaitMilliseconds ? MaxIdleWaitMilliseconds
+                                                   : static_cast<uint32>(milliseconds);
+}
+
+Result<bool> UiWindowSet::Step() noexcept {
+    if (primary_.IsNull()) {
+        return Result<bool>::Failure(ErrorCode::NotReady);
+    }
+
+    bool painted = false;
+    // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
+    frame_.Clear();
+    closed_.Clear();
+    // 이 스레드의 OS 메시지를 한 번에 처리해 창마다 나눈다(Docs/Design/UiToolkit 19.2절).
+    platform::PumpMessages();
+    // 입력 콜백이 새 창을 열 수 있다. 슬롯 배열의 반복자·원소 참조를 콜백 너머로 보관하지 않는다.
+    const usize count = windows_.SlotCount();
+    for (usize i = 0; i < count; ++i) {
+        const SlotHandle handle = windows_.HandleAt(i);
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        UiWindow& window = *windows_[handle];
+        auto updated = Update(window, frame_);
+        if (!updated) {
+            return Result<bool>::Failure(updated.Error());
+        }
+
+        painted |= updated.Value();
+        if (handle == primary_) {
+            continue;
+        }
+
+        const bool requested = window.window_->IsCloseRequested();
+        bool closing = requested;
+        for (usize index = 0; !closing && index < listeners_.Size(); ++index) {
+            closing = listeners_[index]->ShouldCloseWindow(window);
+        }
+
+        if (!closing) {
+            continue;
+        }
+
+        Result<void> allowed = Result<void>::Success();
+        for (usize index = 0; allowed && index < listeners_.Size(); ++index) {
+            allowed = listeners_[index]->OnWindowClosing(window, requested);
+        }
+
+        if (!allowed) {
+            window.window_->ClearCloseRequest();
+            continue;
+        }
+
+        // 버퍼가 이 창의 batch를 가리킬 수 있으므로 제출 뒤에 지운다.
+        if (auto marked = closed_.TryPushBack(handle); !marked) {
+            return Result<bool>::Failure(marked.Error());
+        }
+    }
+
+    submitStats_.Begin();
+    auto drawn = DrawFrame(frame_);
+    submitStats_.Mark(FrameStage::Submit);
+    submitStats_.EndFrame(0);
+    if (!drawn) {
+        return Result<bool>::Failure(drawn.Error());
+    }
+
+    for (const SlotHandle handle : closed_) {
+        RemoveAt(handle);
+    }
+
+    return Result<bool>::Success(painted);
+}
+
+Result<void> UiWindowSet::Run() noexcept {
+    UiWindow* primary = Primary();
+    if (primary == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    while (!primary->window_->IsCloseRequested()) {
+        auto stepped = Step();
+        if (!stepped) {
+            return Result<void>::Failure(stepped.Error());
+        }
+
+        if (!stepped.Value() && !primary->window_->IsCloseRequested()) {
+            // 다음 타이머·툴팁 마감까지 기다린다(입력·깨움이 먼저 오면 바로 돈다). 다른 창 대기
+            // 큐에 남은 이벤트가 있으면 바로 돌아온다.
+            platform::WaitForMessages(IdleWaitMilliseconds());
+        }
+    }
+
+    // listener가 창을 더할 수 있어 자리 index로 걷는다.
+    for (usize slot = 0; slot < windows_.SlotCount(); ++slot) {
+        const SlotHandle handle = windows_.HandleAt(slot);
+        if (handle.IsNull() || handle == primary_) {
+            continue;
+        }
+
+        for (usize index = 0; index < listeners_.Size(); ++index) {
+            if (auto closing = listeners_[index]->OnWindowClosing(*windows_[handle], false);
+                !closing) {
+                return closing;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::ui

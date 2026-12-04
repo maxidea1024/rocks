@@ -60,8 +60,8 @@ ref13 = type Set<string>
 type0 = struct Label s1 r0 b1
   field0 Words b1 x1
   field1 Count s0 x1
-class0 = Probe : ScriptableComponent s0 r1 b1 init Probe.$init
-  field Data r0 x1 DataAsset
+class0 = Probe : ScriptableComponent s0 r1 b1 init Probe.$init base 5a7e0000000000000000000000000007
+  field Data r0 x1 DataAsset target 5a7e000000000000000000000000000d
   field Names b0 x1 Set<string>
   event Ready
 

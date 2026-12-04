@@ -42,6 +42,8 @@ struct BodyWeldDesc {
     const BodySettings* settings = nullptr;
     // 자식 물리 재질 값이다(7.1.31절 PH7a1 — 부분 재질: 밀도·질량 거듭제곱·접촉).
     BodyMaterial material;
+    // 이 부분 삼각형 메시 원소의 슬롯별 재질 표다(BodyCreateDesc::triangleMaterials와 같다).
+    Span<const BodyMaterial> triangleMaterials;
 };
 
 } // namespace rocks

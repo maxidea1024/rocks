@@ -24,10 +24,12 @@
 
 // Jolt.h가 Jolt의 모든 헤더보다 먼저 와야 한다(Core.h의 설정).
 // clang-format off
+#include <Physics/PhysicsShapeCook.h>
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Reference.h>
 #include <Jolt/Physics/Body/MotionType.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
+#include <Jolt/Physics/Collision/PhysicsMaterial.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
@@ -148,11 +150,18 @@ Result<HullInput> PrepareHull(Span<const Vec3d> points, const Vec3d& center, con
 // 실패(InvalidArgument, Warning).
 Result<JPH::Ref<JPH::Shape>> CreateHull(const HullInput& input, usize count) noexcept;
 
-// 삼각형 메시 안쪽 형상이다(점에 원소 변환 적용, 기하 앞면 순서 — 7.1.29절). 오류(Warning을
-// 남긴다): 정점·index 부족·범위 밖 index·회전 무효·비유한 정점·Jolt 실패(InvalidArgument).
+// 삼각형 메시 안쪽 형상이다(점에 원소 변환 적용, 기하 앞면 순서 — 7.1.29절). slots가 있으면
+// 삼각형마다 슬롯 재질(SlotPhysicsMaterial)을 단다(7.1.32절 PH7b2 — Jolt 메시 재질은 32개까지라
+// 쓰는 슬롯을 압축 번호로 바꾸고, 넘으면 32개씩 나눈 메시를 StaticCompound에 담는다).
+// 오류(Warning을 남긴다): 정점·index 부족·범위 밖 index·슬롯 수가 삼각형 수와 다름·회전 무효·비유한
+// 정점·Jolt 실패(InvalidArgument).
 Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertices,
-                                                Span<const uint32> indices, const Vec3d& center,
+                                                Span<const uint32> indices,
+                                                Span<const uint16> slots, const Vec3d& center,
                                                 const Quatd& rotation) noexcept;
+
+// 하위 형상 경로(루트부터)의 삼각형 슬롯 번호다(7.1.32절 PH7b2 — 슬롯 재질이 없는 잎이면 거짓).
+bool TriangleSlotAt(const JPH::Shape& root, const JPH::SubShapeID& subShape, uint16& slot) noexcept;
 
 // 쿠킹 형상 byte를 복원한다(형식은 호출자가 확인했다). 오류: 해시 불일치·빈 byte·종류가 expected가
 // 아님·Jolt 복원 실패·남는 byte(CorruptData). Warning은 호출자가 남긴다.
@@ -216,6 +225,33 @@ struct ElementShape {
     SharedShapeKey sharedKey;
 };
 
+// Jolt MeshShape 하나의 재질 수 상한이다(삼각형 재질 index 5 bit — MeshShape.h:212
+// FLAGS_MATERIAL_BITS, 넘으면 MeshShapeSettings가 실패한다 — MeshShape.cpp:161–164).
+inline constexpr usize MaxMeshShapeMaterials = MaxCookedTriangleSlots;
+
+// 삼각형 슬롯별 재질 표다(7.1.32절 PH7b2 — UE 복잡 재질 목록, 슬롯 번호로 고른다).
+struct TriangleMaterialTable {
+    explicit TriangleMaterialTable(Allocator& allocator) noexcept : slots(allocator) {
+    }
+
+    Array<BodyMaterial> slots;
+};
+
+// Jolt 메시 삼각형이 단 슬롯 재질이다(7.1.32절 PH7b2 — 컴포넌트 머티리얼 슬롯 번호만 담는다, 값은
+// 부분 표에서 고른다). Rocks가 만드는 형상에서 기본이 아닌 Jolt 재질은 이것뿐이다.
+class SlotPhysicsMaterial final : public JPH::PhysicsMaterial {
+public:
+    explicit SlotPhysicsMaterial(uint16 slot) noexcept : slot_(slot) {
+    }
+
+    uint16 Slot() const noexcept {
+        return slot_;
+    }
+
+private:
+    uint16 slot_;
+};
+
 // body 부분 하나(0 = 루트, 그 뒤 weld 자식 — 7.1.22절)다: 원소 범위, 루트 기준 상대
 // transform(루트는 항등 — scale 포함), 질량 칸(그 부분 body 값 — UE 원래 body별 질량), 질의·접촉
 // hit가 내는 컴포넌트·Actor. welded면 원소 충돌 켬을 collisionEnabled(자식 실효 값)와 교집합해
@@ -237,6 +273,9 @@ struct ShapePart {
     JPH::ObjectLayer layer = 0;
     // 부분 물리 재질 값이다(7.1.31절 PH7a1 — 밀도·질량 거듭제곱·접촉 결합).
     BodyMaterial material;
+    // 삼각형 슬롯별 재질 표다(7.1.32절 PH7b2 — 없으면 모든 삼각형이 material). 만든 뒤 바꾸지
+    // 않는다 (바꿀 때는 새 표로 갈아 끼운다 — 부분 값을 복사해도 나눠 쥔다).
+    SharedPtr<const TriangleMaterialTable> triangleMaterials;
 };
 
 // body 형상이다: inner는 원소 묶음(질량 중심 감싸기 전), mixedCollision은 잎의 충돌 켬이 서로

@@ -18,7 +18,8 @@ namespace rocks {
 //   BodyShapeElement element = BodyShapeElement::Convex(Move(points));
 //   element.cooked = Move(cooked.Value());
 struct CookedShape {
-    explicit CookedShape(Allocator& allocator) noexcept : bytes(allocator) {
+    explicit CookedShape(Allocator& allocator) noexcept
+        : bytes(allocator), materialSlots(allocator) {
     }
 
     CookedShapeFormat format;
@@ -27,6 +28,10 @@ struct CookedShape {
     // bytes의 콘텐츠 해시다(ContentHasher). 물리가 복원 전에 확인한다 — 라이브러리 복원은 길이 칸·
     // 내부 index를 믿으므로 손상 byte를 해석하지 않고 CorruptData로 거부한다.
     ContentHash hash{};
+    // 쿠킹 삼각형 메시의 압축 재질 번호 → 컴포넌트 머티리얼 슬롯 표다(PhysicsModule 7.1.32절 PH7b2b
+    // — Jolt 직렬화는 삼각형 재질 index만 남기고 재질 목록은 남기지 않는다, 복원 때 슬롯 재질을
+    // 다시 단다). 비면 삼각형별 재질이 없다. 32개 이하다(Jolt 메시 재질 한도).
+    Array<uint16> materialSlots;
 };
 
 } // namespace rocks
