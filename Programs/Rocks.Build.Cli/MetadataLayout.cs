@@ -527,6 +527,33 @@ public static class MetadataLayout
     private static void CheckShadowing(MetadataPlan plan, HashSet<string> reachable)
     {
         var byName = plan.Modules.ToDictionary(module => module.Name, NameComparer);
+        // 같은 (디렉터리, 철자)를 소비 모듈마다 다시 묻지 않는다(검사 한 번 안에서 파일 시스템은 그대로다 — 생성 모듈 × 소비 모듈 × 헤더 × include
+        // 디렉터리만큼의 File.Exists·경로 정규화가 no-op 빌드에서 10초를 넘었다, Docs/Design/ReflectionHeaderParser.ko.md HP7c).
+        var exists = new Dictionary<string, bool>(PathComparer);
+        var canonical = new Dictionary<string, string>(PathComparer);
+        var orders = new Dictionary<string, IReadOnlyList<string>>(NameComparer);
+        bool Exists(string path)
+        {
+            if (!exists.TryGetValue(path, out bool value))
+            {
+                value = File.Exists(path);
+                exists[path] = value;
+            }
+
+            return value;
+        }
+
+        string CanonicalOf(string path)
+        {
+            if (!canonical.TryGetValue(path, out string? value))
+            {
+                value = Canonical(path);
+                canonical[path] = value;
+            }
+
+            return value;
+        }
+
         foreach (MetadataModule owner in plan.Generated)
         {
             foreach (NativeModuleInput consumer in plan.Modules.Where(module => reachable.Contains(module.Name)))
@@ -537,27 +564,32 @@ public static class MetadataLayout
                     continue;
                 }
 
-                IReadOnlyList<string> order = IncludeOrder(consumer, byName);
+                if (!orders.TryGetValue(consumer.Name, out IReadOnlyList<string>? order))
+                {
+                    order = IncludeOrder(consumer, byName);
+                    orders[consumer.Name] = order;
+                }
+
                 foreach (MetadataHeader header in owner.Headers.Where(header => self || !header.Private))
                 {
-                    string? found = order.Select(directory => Path.Combine(directory, header.Include)).FirstOrDefault(File.Exists);
-                    if (found is null || !PathComparer.Equals(Canonical(found), header.Path))
+                    string? found = order.Select(directory => Path.Combine(directory, header.Include)).FirstOrDefault(Exists);
+                    if (found is null || !PathComparer.Equals(CanonicalOf(found), header.Path))
                     {
                         throw new ArgumentException($"RMC1001: module '{consumer.Name}' resolves '{header.Include}' to '{found ?? "<not found>"}' instead of the reflected header '{header.Path}' of module '{owner.Name}'. Remove or rename the shadowing header.");
                     }
 
-                    CheckGeneratedShadow(consumer, owner, order, header.Include[..^2] + ".generated.h", header.Private ? owner.GeneratedPrivate : owner.GeneratedPublic);
+                    CheckGeneratedShadow(consumer, owner, order, header.Include[..^2] + ".generated.h", header.Private ? owner.GeneratedPrivate : owner.GeneratedPublic, Exists);
                 }
 
                 // 모듈 생성 헤더도 생성 루트보다 앞선 디렉터리의 같은 철자 파일에 가려지면 안 된다.
                 if (owner.Headers.Any(header => !header.Private))
                 {
-                    CheckGeneratedShadow(consumer, owner, order, $"{owner.Name}/{owner.Name}.module.generated.h", owner.GeneratedPublic);
+                    CheckGeneratedShadow(consumer, owner, order, $"{owner.Name}/{owner.Name}.module.generated.h", owner.GeneratedPublic, Exists);
                 }
 
                 if (self && owner.Headers.Any(header => header.Private))
                 {
-                    CheckGeneratedShadow(consumer, owner, order, $"{owner.Name}/{owner.Name}.private.module.generated.h", owner.GeneratedPrivate);
+                    CheckGeneratedShadow(consumer, owner, order, $"{owner.Name}/{owner.Name}.private.module.generated.h", owner.GeneratedPrivate, Exists);
                 }
             }
         }
@@ -565,7 +597,8 @@ public static class MetadataLayout
 
     // 생성 철자는 검색 순서에서 그 생성 루트보다 앞선 디렉터리에 같은 철자 파일이 없어야 한다(작성자 디렉터리의 낡은
     // .generated.h가 생성 헤더를 가리지 않게).
-    private static void CheckGeneratedShadow(NativeModuleInput consumer, MetadataModule owner, IReadOnlyList<string> order, string spelling, string root)
+    private static void CheckGeneratedShadow(NativeModuleInput consumer, MetadataModule owner, IReadOnlyList<string> order, string spelling, string root,
+        Func<string, bool> exists)
     {
         string generatedRoot = Path.GetFullPath(root);
         foreach (string directory in order)
@@ -576,7 +609,7 @@ public static class MetadataLayout
             }
 
             string candidate = Path.Combine(directory, spelling);
-            if (File.Exists(candidate))
+            if (exists(candidate))
             {
                 throw new ArgumentException($"RMC1001: module '{consumer.Name}' resolves generated header '{spelling}' of module '{owner.Name}' to '{candidate}' before the generated root. Remove the stale or shadowing file.");
             }

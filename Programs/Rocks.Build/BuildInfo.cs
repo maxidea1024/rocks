@@ -39,7 +39,8 @@ internal sealed class FileDigests
         string full = Path.GetFullPath(path);
         if (!files.TryGetValue(full, out var digest))
         {
-            digest = Compute(full);
+            // 파일 정체가 같으면 지난 빌드의 값을 쓴다(FileHashCache — 매니페스트가 소스·헤더 전부를 빌드마다 다시 읽던 비용).
+            digest = Fingerprints.Stamp(full) is FileStamp stamp ? FileHashCache.BuildInputs.GetDigests(full, stamp, Compute, Fingerprints.Stamp) : Compute(full);
             files.Add(full, digest);
         }
 
@@ -139,6 +140,10 @@ internal sealed class PortablePaths
     private readonly List<(string Root, string Prefix, int Order)> roots = [];
 
     private readonly List<string> externalIncludes = [];
+
+    // 경로마다의 가장 긴 루트다(Best — compile action 수천 개가 같은 include 디렉터리·소스 경로를 거듭 묻는다, no-op 빌드에서 5초를 넘었다).
+    // 루트 목록은 생성 뒤 바뀌지 않으므로 결과도 바뀌지 않는다.
+    private readonly Dictionary<string, (string Root, string Prefix, int Order)?> bestRoots = new(StringComparer.Ordinal);
 
     public PortablePaths(string source, string output, string? sdk, IReadOnlyDictionary<string, string> owned)
     {
@@ -257,8 +262,20 @@ internal sealed class PortablePaths
         return result.ToString();
     }
 
-    // 가장 긴 루트(같으면 out → sdk → src → toolchain 순)다.
+    // 가장 긴 루트(같으면 out → sdk → src → toolchain 순)다. 경로마다 한 번 계산한다.
     private (string Root, string Prefix, int Order)? Best(string full)
+    {
+        if (bestRoots.TryGetValue(full, out (string Root, string Prefix, int Order)? remembered))
+        {
+            return remembered;
+        }
+
+        (string Root, string Prefix, int Order)? best = ComputeBest(full);
+        bestRoots[full] = best;
+        return best;
+    }
+
+    private (string Root, string Prefix, int Order)? ComputeBest(string full)
     {
         (string Root, string Prefix, int Order)? best = null;
         foreach (var item in roots)
