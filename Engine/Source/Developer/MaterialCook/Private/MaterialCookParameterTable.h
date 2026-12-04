@@ -10,6 +10,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <MaterialCompiler/MaterialIrParameterOrigin.h>
+#include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
@@ -49,6 +50,13 @@ public:
     // UE GatherDefaultCustomPrimitiveDataParametersFromMaterials가 머티리얼에서 찾는다). 충돌이면
     // true다. 오류: AddOrigin과 같은 읽기 실패, 할당 실패.
     Result<bool> AddPrimitiveData(const ParameterTableInputs& inputs) noexcept;
+
+    // statics에서 루트·모은 그래프의 static 파라미터 노드(StaticSwitch → Bool, StaticComponentMask
+    // → ComponentMask) 기본값과 다른 값만 남긴다(12.9절 MS6b 3항 — 그 parameterId 노드가 없거나
+    // 모든 노드 기본값과 같으면 뺀다, 순서는 그대로). 오류: AddOrigin과 같은 읽기 실패, 할당 실패.
+    Result<void>
+    KeepChangedStatics(const ParameterTableInputs& inputs,
+                       Array<material::MaterialStaticParameterValue>& statics) noexcept;
 
     // 출처의 표 번호다(없으면 NoMaterialReference — 키 사본 없이 이진 탐색, 할당하지 않는다).
     uint32 IndexOf(const ParameterTableInputs& inputs,

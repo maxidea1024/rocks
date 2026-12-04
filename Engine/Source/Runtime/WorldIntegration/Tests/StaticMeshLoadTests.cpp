@@ -1673,7 +1673,7 @@ TEST(MeshCollision_ConvexFromPackageBulk) {
 
 // PhysicsModule 7.1.27절: convex bulk가 손상된 메시는 로드 실패다(원소·body 없음). 손상 원인
 // Warning과 로드 실패 Warning이 하나씩이다. Release 구성은 convex를 읽지 않아 미룬 형상 Warning
-// 하나다.
+// 하나와 렌더 LOD가 없어 삼각형 미룸 Warning(7.1.29절 PH6d1b)이다.
 TEST(MeshCollision_ConvexCorruptBulkFails) {
     MeshLoadLogs logs;
     LogInstallScope installed(logs.logs);
@@ -1686,7 +1686,7 @@ TEST(MeshCollision_ConvexCorruptBulkFails) {
     REQUIRE(rig.Settle());
     BodyShapeElement first;
     CHECK(rig.Elements(mesh, first) == 0 && !rig.HasBody(mesh));
-    constexpr uint32 ExpectedWarnings = ROCKS_BUILD_RELEASE != 0 ? 1 : 2;
+    constexpr uint32 ExpectedWarnings = ROCKS_BUILD_RELEASE != 0 ? 1 + NoRenderLodWarnings : 2;
     CHECK(logs.Warnings() == before + ExpectedWarnings);
 }
 
@@ -2229,7 +2229,8 @@ TEST(MeshShare_SameMeshSharesSources) {
 
 // PhysicsModule 7.1.30절 PH6e2: 읽기 실패(convex bulk 손상)는 공유하지 않는다 — 컴포넌트마다 다시
 // 읽어 손상 Warning과 로드 실패 Warning이 둘씩이다. Release 구성은 convex를 읽지 않아 사본 하나를
-// 나누고 미룬 형상 Warning이 컴포넌트마다 하나다.
+// 나누고 미룬 형상 Warning과 삼각형 미룸 Warning(렌더 LOD 없음 — 7.1.29절 PH6d1b)이 컴포넌트마다
+// 하나씩이다.
 TEST(MeshShare_FailedReadIsNotShared) {
     MeshLoadLogs logs;
     LogInstallScope installed(logs.logs);
@@ -2241,7 +2242,7 @@ TEST(MeshShare_FailedReadIsNotShared) {
     REQUIRE(rig.Spawn<RenderProbeMesh>(MeshE, actors[1], meshes[1]));
     const uint32 before = logs.Warnings();
     REQUIRE(rig.Settle());
-    constexpr uint32 PerComponent = ROCKS_BUILD_RELEASE != 0 ? 1 : 2;
+    constexpr uint32 PerComponent = ROCKS_BUILD_RELEASE != 0 ? 1 + NoRenderLodWarnings : 2;
     constexpr uint32 ExpectedShared = ROCKS_BUILD_RELEASE != 0 ? 1 : 0;
     CHECK(logs.Warnings() == before + 2 * PerComponent);
     CHECK(rig.Loader()->Stats().sharedValues == ExpectedShared);
@@ -2699,7 +2700,8 @@ TEST(MeshMaterial_OverrideSettlingAndFailures) {
 }
 
 // PhysicsModule 7.1.32절 PH7b2 삼각형 슬롯: 렌더 LOD에서 읽은 삼각형마다 섹션 머티리얼 슬롯 번호가
-// 실린다(UE FTriMeshCollisionData::MaterialIndices — 시험 섹션은 슬롯 0).
+// 실린다(UE FTriMeshCollisionData::MaterialIndices — 시험 섹션은 슬롯 0). Release 구성은 원천
+// 삼각형을 읽지 않는다(쿠킹 삼각형의 슬롯은 MeshTools·Physics 쿠킹 시험이 본다).
 TEST(MeshMaterial_TriangleSlotsFromSections) {
     MeshLoadLogs logs;
     LogInstallScope installed(logs.logs);
@@ -2711,7 +2713,7 @@ TEST(MeshMaterial_TriangleSlotsFromSections) {
     REQUIRE(rig.Settle());
     REQUIRE(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
         const SharedPtr<TriangleMeshData>& triangles = target.LoadedMeshInfo().triangles;
-        CHECK(triangles);
+        CHECK(static_cast<bool>(triangles) == (ROCKS_BUILD_RELEASE == 0));
         if (!triangles) {
             return Result<void>::Success();
         }

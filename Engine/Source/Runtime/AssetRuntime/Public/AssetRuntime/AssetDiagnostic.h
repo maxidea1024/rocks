@@ -176,11 +176,12 @@ enum class AssetDiagnosticCode : uint16 {
     // 의존이 모은 참조 밖이다(MaterialDependencyUndeclared — 오류, related = 그 에셋, 노드 참조
     // 선언 결함), 번역 경고(MaterialTranslationWarning — 경고, 쿠킹 진단 setting =
     // MaterialDiagnosticCode 번호, related = 진단 에셋), 셰이더 묶음 원천이 셰이더 집합을 찾지도
-    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), static 변형 인스턴스가 부모 artifact를
-    // 쓴다(MaterialStaticVariantPending — 경고, related = 부모, MS6까지), 엔진 기본 머티리얼이
-    // 형식의 머티리얼 pass 타입 × 정점 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete —
-    // 오류, setting = 프로필 형식 번호, MaterialSystem 11.3절 EC3), 머티리얼 하나의 셰이더 job 수가
-    // 프로필 상한을 넘었다(MaterialShaderJobsOverLimit — materialShaderJobError 초과는 오류,
+    // 다시 만들지도 못했다(MaterialShaderSetMissing — 오류), 레이어 스택 override가 사슬에 있는
+    // static 변형 인스턴스가 부모 artifact를 쓴다(MaterialStaticVariantPending — 경고, related =
+    // 부모 또는 그 override 조상, MS7까지), 엔진 기본 머티리얼이 형식의 머티리얼 pass 타입 × 정점
+    // 입력 조합을 다 갖추지 못했다(MaterialDefaultIncomplete — 오류, setting = 프로필 형식 번호,
+    // MaterialSystem 11.3절 EC3), 머티리얼 하나의 셰이더 job 수가 프로필 상한을
+    // 넘었다(MaterialShaderJobsOverLimit — materialShaderJobError 초과는 오류,
     // materialShaderJobWarning 초과는 경고, setting = job 수(u32 포화), MaterialSystem 12.8절
     // MS3e·MAS13).
     MaterialReferencesOutOfSync,
@@ -213,7 +214,11 @@ enum class AssetDiagnosticCode : uint16 {
     // Unreal 교환 머티리얼(UnrealExchange 8.8절 8번): UE가 그 모드에서 읽지 않는 출력 칸이 이어져
     // 있어 잇지 않았다(경고 — Substrate가 꺼진 프로젝트의 FrontMaterial, Substrate 모드의 옛 표면
     // 핀).
-    InactiveMaterialPin
+    InactiveMaterialPin,
+    // Unreal 교환 머티리얼(UnrealExchange 8.8절 9번 4): Substrate 트리의 연산 수(15) 또는
+    // 깊이(48)가 UE 한도를 넘어 UE에서 컴파일되지 않는 머티리얼이다(경고 — Rocks는 번역한다).
+    // detail은 위 32비트가 연산 수, 아래 32비트가 깊이다.
+    SubstrateLimitExceeded
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

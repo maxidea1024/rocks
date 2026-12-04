@@ -1,4 +1,7 @@
+#include "MaterialCookLog.h"
+
 #include <AssetNugget/NuggetReflected.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/MaterialGraphReferences.h>
 #include <MaterialCompiler/MaterialConstants.h>
@@ -402,6 +405,10 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         // 같은 parameterId가 둘이면 입력 오류다(합친 사슬은 하나여야 한다).
         for (usize index = 1; index < order.Size(); ++index) {
             if (order[index]->parameterId == order[index - 1]->parameterId) {
+                Log::Error(LogMaterialCook,
+                           "Material translation key: static parameter {Parameter} has two values "
+                           "(a static switch and a component mask share the parameter id)",
+                           order[index]->parameterId);
                 return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
             }
         }

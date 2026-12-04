@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Module/ModuleImplementation.h>
+#include <GraphicsTypes/GraphicsBackend.h>
 
 namespace rocks {
 
@@ -24,6 +25,9 @@ struct EditorShellArgs {
     bool snapshot = false;
     // 창마다 단계별 프레임 시간을 로그로 남긴다(UI 툴킷 19.5절).
     bool frameStats = false;
+    // 셸이 장치를 만들 그래픽 backend다. 호스트가 그 backend 모듈을 적재해 등록부
+    // (graphics::GraphicsBackendRegistry — 모듈 로더 서비스)에 장치 생성 함수가 있다(16.12절).
+    graphics::Backend graphicsBackend = graphics::Backend::D3D11;
     bool (*canHideSplash)(void* splash) noexcept = nullptr;
     void (*hideSplash)(void* splash) noexcept = nullptr;
     void* splash = nullptr;

@@ -1,4 +1,5 @@
 #include "AudioTestSupport.h"
+#include "TestSpatializer.h"
 
 #include <Audio/OfflineAudioRender.h>
 #include <Base/InitializerList.h>
@@ -55,6 +56,15 @@ public:
     // terminal word {generation:32, reason:8}다(원자 읽기).
     static uint64 TerminalWord(AudioMixer& mixer, uint32 voice) noexcept {
         return platform::AtomicLoad(&mixer.sharedVoices_[voice].terminal);
+    }
+
+    // 공간 seqlock version이다(3.55.2절).
+    static uint32 SpatialVersion(AudioMixer& mixer, uint32 voice) noexcept {
+        return platform::AtomicLoad(&mixer.sharedVoices_[voice].spatialVersion);
+    }
+
+    static void SetSpatialVersion(AudioMixer& mixer, uint32 voice, uint32 version) noexcept {
+        platform::AtomicStore(&mixer.sharedVoices_[voice].spatialVersion, version);
     }
 
     // RT 슬롯에 적용된 파라미터다. RT 스레드에서만 부른다.
@@ -751,6 +761,53 @@ TEST(Audio_Mixer2_AbandonPreparedPlay) {
     const AudioVoiceHandle playing = PlayAt(rig, clip, 0);
     RenderBlocks(rig, 2, allocator);
     CHECK(StatusOf(mixer, playing).startMixFrame == 0);
+}
+
+// 공간 seqlock(3.55.2절): 읽기가 MaxSpatialReadAttempts번 모두 찢어지면 지난 값을 쓰고
+// spatialParamsStale을 센다. 찢어짐이 그치면 다음 블록에 게시 값이 적용된다.
+TEST(Audio_Mixer2_SpatialSeqlockStale) {
+    SystemAllocator allocator;
+    float ones[4096];
+    for (float& value : ones) {
+        value = 1.0f;
+    }
+
+    audiotest::TestSpatializer plugin;
+    AudioMixerConfig config = ConfigOf(1);
+    config.spatializer = &plugin;
+    OfflineAudioRender rig = MakeRig(config, allocator);
+    AudioMixer& mixer = rig.Mixer();
+    auto voice = mixer.AcquireVoice();
+    REQUIRE(voice);
+    AudioVoiceSpatialization spatialization;
+    spatialization.enabled = true;
+    spatialization.initial.emitterPosition = Vec3(100.0f, 100.0f, 0.0f);
+    auto play = mixer.PreparePlay(voice.Value(), RegisterOnes(mixer, ones, 4096), 0, true,
+                                  AudioVoiceParams{}, AudioMixer::MasterRoute(), spatialization);
+    REQUIRE(play);
+    play.Value().mixFrame = 0;
+    SubmitOrDie(rig, play.Value());
+    RenderBlocks(rig, 1, allocator);
+
+    AudioSpatialParams left;
+    left.emitterPosition = Vec3(100.0f, -100.0f, 0.0f);
+    REQUIRE(mixer.PublishSpatialParams(voice.Value(), left));
+    AudioMixerTestAccess::SetSeqlockReadHook(mixer, [](AudioMixer& target, uint32 index) noexcept {
+        AudioMixerTestAccess::SetSpatialVersion(
+            target, index, AudioMixerTestAccess::SpatialVersion(target, index) + 2);
+    });
+    Array<float> output = RenderBlocks(rig, 1, allocator);
+    CHECK(mixer.Counters().spatialParamsStale == 1);
+    CHECK(Left(output, 100) == 0.0f);
+    CHECK(plugin.LastParams().emitterPosition.y > 0.0f);
+
+    // hook을 걷으면 다음 블록에 마지막 게시 값이 적용된다(찢어진 읽기 사이 version은 짝수로
+    // 남았다).
+    AudioMixerTestAccess::SetSeqlockReadHook(mixer, nullptr);
+    REQUIRE(mixer.PublishSpatialParams(voice.Value(), left));
+    output = RenderBlocks(rig, 1, allocator);
+    CHECK(Left(output, 100) == 1.0f);
+    CHECK(mixer.Counters().spatialParamsStale == 1);
 }
 
 } // namespace audio_mixer_boundary_tests_file

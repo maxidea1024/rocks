@@ -8,7 +8,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
-#include <D3D11Graphics/D3D11Device.h>
+#include <Graphics/GraphicsBackendRegistry.h>
+#include <ModuleLoader/HostServices.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
@@ -241,12 +243,22 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
     Allocator& allocator = *args.allocator;
     // 장치는 렌더 lane이 소유하고 UI는 LaneUiRenderer로만 그린다(UI 툴킷 18.5절). self-test는
-    // 소프트웨어(WARP) 장치다. Direct3D 11이 없는 플랫폼은 Unsupported다(16.2절 — ST3은 Windows).
-    auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = args.selfTest});
+    // 소프트웨어 장치다.
+    // backend는 호스트가 고르고 그 모듈이 등록부에 장치 생성 함수를 넣었다(16.12절).
+    auto* backends = args.modules->Services().Find<graphics::GraphicsBackendRegistry>();
+    const graphics::GraphicsDeviceFactory create =
+        backends != nullptr ? backends->Factory(args.graphicsBackend) : nullptr;
+    if (create == nullptr) {
+        Log::Error(LogEditorFramework, "No device factory is registered for the {Backend} backend",
+                   StringView(graphics::BackendName(args.graphicsBackend)));
+        return ExitCode(ShellExit::DeviceFailed);
+    }
+
+    auto created = create(allocator, {.preferSoftware = args.selfTest}, nullptr);
     if (!created) {
         Log::Error(LogEditorFramework,
-                   "The graphics device could not be created ({Error}); Rocks Strata needs "
-                   "Direct3D 11",
+                   "The {Backend} graphics device could not be created ({Error})",
+                   StringView(graphics::BackendName(args.graphicsBackend)),
                    ErrorCodeName(created.Error()));
         return ExitCode(ShellExit::DeviceFailed);
     }

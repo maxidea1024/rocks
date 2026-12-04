@@ -405,8 +405,9 @@ void AudioMixer::MixSignalSends(VoiceSlot& slot, const PlanarView& source, Audio
                 .View();
         // 라우팅을 적용한 때 RT가 아직 그 버스를 보지 못했으면(같은 블록에 잡은 칸) 채널 맵을 지금
         // 버스 채널로 다시 만든다(RT 할당 없음).
-        if (send.busChannels != rt.channels) {
+        if (send.busChannels != rt.channels || send.mapSourceChannels != source.channelCount) {
             send.busChannels = rt.channels;
+            send.mapSourceChannels = source.channelCount;
             (void)Make2DChannelMap(source.channelCount, SignalLayoutOf(rt.channels), false,
                                    send.map);
         }
@@ -492,6 +493,7 @@ void AudioMixer::ApplySignalRoute(VoiceSlot& slot, const AudioVoiceRoute& route,
                                            ? rtSignalBuses_[want.bus.index].channels
                                            : MaxSignalBusChannels;
             target->busChannels = busChannels;
+            target->mapSourceChannels = sourceChannels;
             (void)Make2DChannelMap(sourceChannels, SignalLayoutOf(busChannels), false, target->map);
             target->level.Reset(immediate ? want.level : 0.0f);
         }

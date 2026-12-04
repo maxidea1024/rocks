@@ -44,7 +44,8 @@ struct ProductCookProcessors {
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
-    MaterialInstanceCookProcessor materialInstance;
+    // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
+    MaterialInstanceCookProcessor materialInstance{material};
     // 머티리얼 처리기가 빌리는 형식 사실·실행 안 셰이더 묶음 표와 원천 연결이다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;

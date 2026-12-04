@@ -1265,6 +1265,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "NonOptionalMipsNotDuplicated";
     case AssetDiagnosticCode::InactiveMaterialPin:
         return "InactiveMaterialPin";
+    case AssetDiagnosticCode::SubstrateLimitExceeded:
+        return "SubstrateLimitExceeded";
     }
 
     return "Unknown";
@@ -1294,6 +1296,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::OnlyFirstMipIgnored:
     case AssetDiagnosticCode::NonOptionalMipsNotDuplicated:
     case AssetDiagnosticCode::InactiveMaterialPin:
+    case AssetDiagnosticCode::SubstrateLimitExceeded:
     case AssetDiagnosticCode::NotDurable:
     case AssetDiagnosticCode::NonFiniteAttribute:
     case AssetDiagnosticCode::UvOutOfRange:
