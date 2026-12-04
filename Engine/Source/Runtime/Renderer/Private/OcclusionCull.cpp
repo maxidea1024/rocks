@@ -115,8 +115,7 @@ uint32 OcclusionMipLevelForRect(IntVec2 texelMin, IntVec2 texelMax,
     return static_cast<uint32>(level);
 }
 
-OcclusionScreenRect OcclusionScreenRectFor(const OcclusionBox& box, IntVec2 viewSize,
-                                           uint32 mipCount) noexcept {
+OcclusionScreenRect OcclusionScreenRectFor(const OcclusionBox& box, IntVec2 viewSize) noexcept {
     // UE GetScreenRect(:76–108) — view 상대 사각형(Rocks HZB 원점 = view 사각형 시작점).
     OcclusionScreenRect rect;
     rect.depth = OcclusionRoundUpF16(static_cast<float>(box.rectMax.z));
@@ -138,7 +137,6 @@ OcclusionScreenRect OcclusionScreenRectFor(const OcclusionBox& box, IntVec2 view
     rect.texelMax = IntVec2(MaxI(rect.pixelMin.x, rect.pixelMax.x) >> 1,
                             MaxI(rect.pixelMin.y, rect.pixelMax.y) >> 1);
     uint32 level = OcclusionMipLevelForRect(rect.texelMin, rect.texelMax, OcclusionFootprintPixels);
-    level = mipCount == 0 ? 0 : level > mipCount - 1 ? mipCount - 1 : level;
     rect.level = level;
     rect.texelMin = IntVec2(rect.texelMin.x >> level, rect.texelMin.y >> level);
     rect.texelMax = IntVec2(rect.texelMax.x >> level, rect.texelMax.y >> level);
@@ -173,8 +171,13 @@ bool IsVisibleOcclusion(const OcclusionBox& box, IntVec2 viewSize,
         return true;
     }
 
-    const OcclusionScreenRect rect = OcclusionScreenRectFor(box, viewSize, hzb.MipCount());
+    const OcclusionScreenRect rect = OcclusionScreenRectFor(box, viewSize);
     if (!rect.overlapsPixelCenter) {
+        return true;
+    }
+
+    // 피라미드 밖 mip(계약 밖 — 사각형이 HZB보다 크다)은 4×4가 사각형을 다 덮지 못해 보임이다.
+    if (rect.level >= hzb.MipCount()) {
         return true;
     }
 

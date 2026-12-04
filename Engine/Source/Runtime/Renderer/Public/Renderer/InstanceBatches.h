@@ -25,6 +25,8 @@ namespace rocks::render {
 class GpuScene;
 class RenderScene;
 
+// 렌더러는 view마다 depth·머티리얼 depth·base·velocity 묶음을 차례로 이어 붙이고 그림자 묶음은 모든
+// view 뒤에 붙인다 — view의 항목 범위는 연속이다(GPU 간추리기의 계약, RendererGpu가 검사한다).
 // InstanceIndices와 나란한 후보 목록 항목(27.4절)이다: 하위 비트는 그 view 가시 행 목록 안
 // 번호(후보 번호 — occlusion 표지 번호), 상위 비트는 간추리기 묶음(depth prepass·머티리얼 depth는
 // P1·P2, velocity· base는 F) 소속이다. 소속 비트가 없는 항목(그림자 묶음)은 간추리지 않는다.

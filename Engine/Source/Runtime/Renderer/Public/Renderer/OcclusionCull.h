@@ -65,11 +65,10 @@ ROCKS_RENDERER_API uint32 OcclusionMipLevelForRect(IntVec2 texelMin, IntVec2 tex
                                                    int32 footprintPixels) noexcept;
 
 // clip 사각형을 view 상대 (0, 0, viewSize) 픽셀과 HZB texel 사각형으로 바꾼다(UE GetScreenRect —
-// 픽셀 중심 덮음, HZB mip 0은 반 해상도). mip은 mipCount − 1로 자른다. depth는
-// RoundUpF16(rectMax.z)다.
+// 픽셀 중심 덮음, HZB mip 0은 반 해상도). depth는 RoundUpF16(rectMax.z)다. mip은 자르지 않는다
+// (IsVisibleOcclusion이 피라미드 밖 mip을 보임으로 본다).
 ROCKS_RENDERER_API OcclusionScreenRect OcclusionScreenRectFor(const OcclusionBox& box,
-                                                              IntVec2 viewSize,
-                                                              uint32 mipCount) noexcept;
+                                                              IntVec2 viewSize) noexcept;
 
 // 사각형의 4×4 HZB 최솟값(UE GetMinDepthFromHZB의 표본 texel — mip 크기로 clamp)이다.
 ROCKS_RENDERER_API float OcclusionMinHzbDepth(const OcclusionScreenRect& rect,

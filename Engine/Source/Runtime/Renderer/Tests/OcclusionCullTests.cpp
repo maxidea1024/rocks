@@ -136,22 +136,24 @@ TEST(OcclusionCull_OrthographicBoxAgainstHzb) {
 }
 
 // 판정 사각형(view 상대): NDC 전체는 픽셀 [0, 크기 − 1], 픽셀 중심을 덮지 않는 상자는 겹침 없음이고
-// 보임이다. mip은 mipCount − 1로 자른다. 4×4 최솟값은 사각형 texel만 본다.
+// 보임이다. 피라미드 밖 mip은 보임이다. 4×4 최솟값은 사각형 texel만 본다.
 TEST(OcclusionCull_ScreenRectAndMinDepth) {
     OcclusionBox full;
     full.rectMin = Vec3d(-1.0, -1.0, 0.1);
     full.rectMax = Vec3d(1.0, 1.0, 0.2);
     full.visible = true;
-    const OcclusionScreenRect whole = render::OcclusionScreenRectFor(full, RenderSize, 20);
+    const OcclusionScreenRect whole = render::OcclusionScreenRectFor(full, RenderSize);
     CHECK(whole.overlapsPixelCenter);
     CHECK(whole.pixelMin == IntVec2(0, 0) && whole.pixelMax == IntVec2(255, 127));
-    CHECK(render::OcclusionScreenRectFor(full, RenderSize, 1).level == 0);
+    // 화면 전체 사각형의 mip은 피라미드(mip 1개짜리 HZB) 밖이라 HZB와 무관하게 보임이다.
+    CHECK(whole.level > 0);
+    CHECK(render::IsVisibleOcclusion(full, RenderSize, SpotHzb()));
 
     // x 픽셀 3.6–3.9(중심 3.5를 덮지 않는다).
     OcclusionBox sliver = full;
     sliver.rectMin.x = 3.6 / RenderSize.x * 2.0 - 1.0;
     sliver.rectMax.x = 3.9 / RenderSize.x * 2.0 - 1.0;
-    const OcclusionScreenRect thin = render::OcclusionScreenRectFor(sliver, RenderSize, 20);
+    const OcclusionScreenRect thin = render::OcclusionScreenRectFor(sliver, RenderSize);
     CHECK(!thin.overlapsPixelCenter);
     CHECK(render::IsVisibleOcclusion(sliver, RenderSize, ConstantHzb(1.0f)));
 

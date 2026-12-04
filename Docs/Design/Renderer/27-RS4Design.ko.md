@@ -92,6 +92,8 @@
 - **GPU 판정 = CPU 참조.** 1·2차 표지를 읽어 와 같은 HZB(읽어 온 직전·현재 HZB)·같은 행렬로 CPU 참조와 비교한다. CPU double 값이 판정 경계(깊이 비교·사각형 픽셀 중심·mip 선택)에서 1e-5 안인 후보는 빼고 센다.
 - **머티리얼 경로(장치 6개).** 머티리얼 장면 D의 엔진 기본 머티리얼 벽 뒤에 마스크 plane과 WPO cube를 더한다(화면에 안 보임 — 기존 대조 그대로): 둘째 프레임부터 마스크 plane은 F에 없고(머티리얼 depth P1·P2 간접 경로), WPO cube는 늘 F에 있다. 기존 장면 D·E 대조와 prepass 끈 실행은 그대로 PASS다.
 - **GLES.** base instance 0 간접 draw + 루트 상수 offset 경로의 깊이가 D3D12와 같다(17절 RS4 (d)).
+- **간추리기 GPU 시험(RS4b 리뷰 반영 — `InstanceCullingSelfTest.cpp`).** 합성 표지(후보 50개 — 홀수 1, 3의 배수 짝수 2, 나머지 0)와 view 범위가 0이 아닌 위치에서 시작하는 묶음(1·5·130·44 depth, 120·0 최종 — 130은 scan 그룹을 넘는다, section 1–3개)으로 P1·P2·F 목록과 간접 인자를 읽어 CPU 기대(묶음 offset에서 CPU 순서, section마다 같은 수)와 대조한다. 엔진 셰이더만이라 GLES도 돈다.
+- **계약 검사.** view 항목 범위가 연속이 아니면(범위 안 항목 수 ≠ 그 view 묶음 수 합) Error와 실패, 그릴 section이 있는데 인자가 없으면 Error와 실패다. 판정 mip이 피라미드를 넘으면(계약 밖) 자르지 않고 보임이다.
 - **CPU 단위(RS4a).** 판정 함수(UE 식의 손 계산 값), `MipLevelForRect` 경계·mip 상한, view 사각형 offset, 허용 표, 인자 template, 후보·묶음 목록.
 - **비용.** HZB 두 번·판정·간추리기의 GPU 시간은 16장 geometry/depth 예산 안의 측정 항목이다.
 

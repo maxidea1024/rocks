@@ -2218,6 +2218,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(!starts ? starts.Error() : rows.Error());
             }
 
+            // view 묶음은 InstanceIndices에 이어 붙는다(Renderer::BuildViews — view마다 네 목록을
+            // 차례로, 그림자는 모든 view 뒤). 범위 안 항목이 모두 이 view 묶음이어야 간추리기가
+            // 다른 view 후보 번호를 읽지 않는다 — 계약 위반은 크게 알린다.
+            uint32 covered = 0;
+            for (const Array<InstanceBatch>* list : lists) {
+                for (const InstanceBatch& batch : *list) {
+                    covered += batch.count;
+                }
+            }
+
+            if (covered != culling.entryCount) {
+                Log::Error(LogRenderer,
+                           "Renderer view {View} instance batches are not contiguous ({Covered} of "
+                           "{Count} entries); the view is not drawn",
+                           view.view.id.slot.index, covered, culling.entryCount);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            for (uint32 index = 0; index < culling.entryCount; ++index) {
+                starts.Value()[index] = 0;
+            }
+
             for (const Array<InstanceBatch>* list : lists) {
                 for (const InstanceBatch& batch : *list) {
                     for (uint32 index = 0; index < batch.count; ++index) {
@@ -2286,6 +2308,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        uint32 mips) noexcept {
             InstanceCullConstants constants;
             constants.counts = {0u, 0u, 1u, mips};
+            // 판정 사각형은 그 단계 HZB의 view 크기다 — 1차는 직전 renderSize지만 허용 조건이 크기
+            // 같음을 요구한다(27.5절 — Renderer occlusionFromHistory).
             constants.sizes = {view.view.renderSize.x, view.view.renderSize.y, hzbExtent.x,
                                hzbExtent.y};
             constants.projection = {viewToClip[2][2], viewToClip[3][2],
@@ -2366,6 +2390,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 Span<const uint32>(templates.Value().Data(), sections * IndirectArgsTemplateUints));
             if (!args) {
                 return args;
+            }
+
+            // 그릴 section이 있는데 인자가 없으면(항목이 없는 목록) 계약 위반이다(묶음은 늘 항목
+            // 범위 안 — 조용히 넘기지 않는다).
+            if (args.Value().IsNull() && sections > 0) {
+                Log::Error(LogRenderer,
+                           "Renderer instance culling produced no indirect arguments for {Count} "
+                           "draw sections; the view draws are not recorded",
+                           sections);
+                return Result<GraphBuffer>::Failure(ErrorCode::InvalidArgument);
             }
 
             uint32 firstArg = 0;

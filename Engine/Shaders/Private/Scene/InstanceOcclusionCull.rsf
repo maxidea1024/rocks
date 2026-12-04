@@ -67,8 +67,9 @@ bool InstanceCullVisible(uint row) {
     // UE BoxCullFrustum: 모서리 여덟의 clip 좌표(직교는 w = 1이라 같은 최소·최대가 중심 ± 축 합과 같다).
     float minW = 1e30;
     float maxW = -1e30;
-    float3 rectMin = float3(1.0e30, 1.0e30, 1.0e30);
-    float3 rectMax = float3(-1.0e30, -1.0e30, -1.0e30);
+    // xy는 UE처럼 (+1, +1)·(−1, −1)에서 시작한다(saturate 뒤 같다). z는 직교에서 모서리로 정한다.
+    float3 rectMin = float3(1.0, 1.0, 1.0e30);
+    float3 rectMax = float3(-1.0, -1.0, -1.0e30);
     for (uint corner = 0u; corner < 8u; ++corner) {
         const float3 local = center + float3((corner & 1u) != 0u ? extent.x : -extent.x,
                                              (corner & 2u) != 0u ? extent.y : -extent.y,
@@ -123,7 +124,12 @@ bool InstanceCullVisible(uint row) {
     const int maxOffset = (int)InstanceCullFootprint - 1;
     int level = max(max(InstanceCullFirstBitHigh(texels.z - texels.x), InstanceCullFirstBitHigh(texels.w - texels.y)) - 1, 0);
     level += any((texels.zw >> level) - (texels.xy >> level) > maxOffset) ? 1 : 0;
-    level = min(level, (int)InstanceCull.counts.w - 1);
+    // 사각형이 HZB 크기 이하라 mip은 피라미드 안이다. 넘으면(계약 밖) 4×4가 사각형을 다 덮지 못하므로
+    // 자르지 않고 보임으로 둔다(보수 — 27.3절).
+    if (level > (int)InstanceCull.counts.w - 1) {
+        return true;
+    }
+
     texels >>= level;
     const int2 hzbSize = max(InstanceCull.sizes.zw >> level, int2(1, 1));
     float minimum = 0.0;
