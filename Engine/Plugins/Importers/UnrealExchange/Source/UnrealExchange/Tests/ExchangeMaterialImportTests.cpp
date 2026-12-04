@@ -22,6 +22,10 @@ constexpr StringView SubstrateAttributesPath =
 constexpr StringView SubstrateFrontPath =
     "/Game/RxGoldenSubstrate/M_GoldenSubstrate.M_GoldenSubstrate";
 constexpr StringView SubstrateClassicAsset = "/Game/Unreal/Game/RxGoldenSubstrate/M_Golden";
+// 함수·컬렉션 묶음이다(UX4b1b3a).
+constexpr StringView FunctionUserPath = "/Game/RxFunctions/M_FunctionUser.M_FunctionUser";
+constexpr StringView FunctionAsset = "/Game/Unreal/Game/RxFunctions/MF_BreakOut";
+constexpr StringView CollectionAsset = "/Game/Unreal/Game/RxFunctions/MPC_Golden";
 
 } // namespace
 
@@ -105,6 +109,40 @@ TEST(UnrealExchangeMaterial_SubstrateBundle) {
         const StringView attributesRun[] = {bundle.View(), attributes.View(), scene.project.View()};
         CHECK(tool.Unreal(attributesRun) == 0);
         CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 함수·컬렉션(UX4b1b3a 4·5·6): 함수 호출과 컬렉션 노드가 있는 머티리얼을 들이면 닫힘의 함수와
+// 컬렉션도 함께 만든다. 다시 실행하면 셋 다 재임포트다.
+TEST(UnrealExchangeMaterial_FunctionBundle) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux4b1b3a-functions");
+        REQUIRE(scene.ready);
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(FixtureSourcePath("Functions.rxbundle", bundle));
+        Tool tool(allocator);
+        StringBuilder<256> only(allocator);
+        REQUIRE(only.TryAppendFormat("--only={}", FunctionUserPath));
+        const StringView run[] = {bundle.View(), only.View(), scene.project.View()};
+        CHECK(tool.Unreal(run) == 0);
+        CHECK(tool.Out("asset-import-unreal: 3 created, 0 reimported, 0 failed, 0 skipped"));
+        const StringView functionInfo[] = {FunctionAsset, scene.project.View()};
+        CHECK(tool.Info(functionInfo) == 0);
+        CHECK(tool.Out("graph.domain=MaterialFunction") &&
+              tool.Out("type=Material.FunctionInput") && tool.Out("type=Material.FunctionOutput"));
+        const StringView functionImport[] = {FunctionAsset, "--import", scene.project.View()};
+        CHECK(tool.Info(functionImport) == 0);
+        CHECK(tool.Out("import.importer=unreal_material_function 1 current"));
+        const StringView collectionInfo[] = {CollectionAsset, scene.project.View()};
+        CHECK(tool.Info(collectionInfo) == 0);
+        CHECK(tool.Out("RenderMotionVectorMultiply") && tool.Out("CameraForwardAxis"));
+
+        CHECK(tool.Unreal(run) == 0);
+        CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

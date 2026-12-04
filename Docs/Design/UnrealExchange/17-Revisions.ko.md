@@ -46,3 +46,4 @@
 - 개정 44(2026-12-02): UXR14 충족, UX4b1b4b 착수 세부(8.7절 14번 UX4b1b4b) — 구조 도달이 닿는 번역 못 한 노드를 자리 노드로 둔 판정 문서를 `FindReachingUnknownNodes`로 판정(엔진 형식 정의마다 번역 대상), 출력 없는 번역 못 한 노드는 구조 도달 유지, 8의 잠정 판정을 대체.
 - 개정 45(2026-12-04): UX5b를 UX5b1(모드·출력·설정 — 지금)·UX5b2로 나누고 UX5b1 착수 세부(8.8절 8번)를 정했다. 진단 수준이 없어 스펙의 info는 경고 코드 `InactiveMaterialPin`이다. 설정 행 `ShadingModel`을 `Enum`에서 값 대응 `EnumMap`으로 고쳤다(개정 38 구현이 Rocks에 없는 값 `MSM_Strata`를 경고가 아니라 거부로 처리했다 — 8.7절 7번 규칙대로 경고 뒤 기본값).
 - 개정 46(2026-12-04): UX5b2 착수 세부(8.8절 9번) — 속성 집합 FrontMaterial의 SetAttributes 삽입, 접미·번호 핀 별칭, `bUseSSSDiffusion` 규칙, 한도 셈(parameter blending·분기 최대·함수 호출은 UX4b1b3), 새 경고 코드 `SubstrateLimitExceeded`.
+- 개정 47(2026-12-04): MaterialSystem MS6 완료로 UX4b1b3을 UX4b1b3a(함수 호출·컬렉션 노드, 함수 그래프, 함수·컬렉션 임포터 — 지금)와 UX4b1b3b(다른 에셋을 읽는 몫)로 나누고 UX4b1b3a 착수 세부를 정했다(8.7절 14번). 함수 호출 입력 이름의 약자 괄호 규칙, 번호 핀 맞추기, 함수 `shared`, 컬렉션 상한. rocks-55 알림(MaterialSystem 개정 76)의 레이어 임포트 규칙을 11번에 적었다.
