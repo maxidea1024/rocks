@@ -37,6 +37,8 @@ constexpr Guid InstanceGuid{0x1e5e1000aa000000ull, 0x77};
 struct LevelFields {
     BulkDataRef body{};
     const LevelBodyEncodeResult* encoded = nullptr;
+    // assetReferences에 둘 Hard 대상이다(null이면 비운다).
+    ObjectHandle reference{};
 };
 
 Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -63,7 +65,13 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
 
     level.objectCount = fields.encoded->description.objectCount;
     level.actorCount = fields.encoded->actorCount;
-    return Result<void>::Success();
+    if (auto cleared = registry.ClearReferences(access, asset, level.assetReferences); !cleared) {
+        return cleared;
+    }
+
+    return fields.reference.IsNull()
+               ? Result<void>::Success()
+               : registry.AddReference(access, asset, level.assetReferences, fields.reference);
 }
 
 // 쿠킹 설정이다.
@@ -71,12 +79,19 @@ struct CookSetup {
     CookBulkCodec codec = CookBulkCodec::None;
     // 거짓이면 sidecar 출력이 없다(서버 프로필 — 본문이 패키지 안).
     bool sidecar = true;
+    // 참이면 Actor 하나가 에셋 Base(Hard)를 가리키고 Base도 쿠킹한다(basePackage).
+    bool withHard = false;
 };
 
 // 편집 World 레벨(SaveActor LevelActors개 — 값·Component)을 에디터 패키지로 저장하고 쿠킹한다.
-// 쿠킹 패키지·sidecar byte를 package·sidecar에 둔다.
-bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package,
-               Array<uint8>& sidecar) noexcept {
+// 쿠킹 패키지·sidecar byte를 package·sidecar에, withHard면 Base 쿠킹 패키지를 basePackage에 둔다.
+bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Array<uint8>& sidecar,
+               Array<uint8>& basePackage) noexcept {
+    Sources sources(env.allocator);
+    if (setup.withHard && !MakeSources(env, sources)) {
+        return false;
+    }
+
     LevelBodyEncodeResult editor(env.allocator);
     {
         WorldDesc desc;
@@ -101,7 +116,8 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package,
             if (!actor || !world.AddComponent<SaveComponent>(actor.Value()) ||
                 !world.With<SaveActor>(actor.Value(), [&](SaveActor& value) noexcept {
                     value.score = static_cast<int32>(index + 1);
-                    return true;
+                    return !setup.withHard || index != 0 ||
+                           value.asset.TryAssign(FixedId(BaseId), "").IsOk();
                 })) {
                 return false;
             }
@@ -116,7 +132,9 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package,
 
     TempProject root("level-loader");
     Project project(env.allocator, root.Root());
-    if (!root.made || !project.ready || !project.Rebuild()) {
+    if (!root.made || !project.ready ||
+        (setup.withHard && !project.files.AddFile("Base.rasset", sources.base.View())) ||
+        !project.Rebuild()) {
         return false;
     }
 
@@ -140,8 +158,26 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package,
         return false;
     }
 
+    // 저장 단계처럼 Hard 대상의 handle을 assetReferences에 둔다(쿠킹 의존 부분집합 — LP4d).
+    ObjectHandle base{};
+    ObjectHandle basePackageHandle{};
+    if (setup.withHard) {
+        auto opened = set.Open(FixedId(BaseId));
+        if (!opened) {
+            return false;
+        }
+
+        basePackageHandle = opened.Value();
+        auto representative = set.Registry().FindChild(set.Access(), opened.Value(), StringView());
+        if (!representative) {
+            return false;
+        }
+
+        base = representative.Value();
+    }
+
     auto staged = set.StageBulk(FixedId(LevelId), Move(editor.bytes));
-    LevelFields fields{staged ? staged.Value() : BulkDataRef{}, &editor};
+    LevelFields fields{staged ? staged.Value() : BulkDataRef{}, &editor, base};
     if (!staged || !set.WriteSaveFields(FixedId(LevelId), &WriteFields, &fields) ||
         !set.Save(FixedId(LevelId), lock, EditorSaveOptions{})) {
         return false;
@@ -191,7 +227,30 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package,
 
     package.Clear();
     sidecar.Clear();
-    return package.TryAppend(sink.Bytes()) && sidecar.TryAppend(side.Bytes());
+    basePackage.Clear();
+    if (!package.TryAppend(sink.Bytes()) || !sidecar.TryAppend(side.Bytes())) {
+        return false;
+    }
+
+    if (!setup.withHard) {
+        return true;
+    }
+
+    // Base는 기본 처리기로 쿠킹한다(패키지 안 bulk).
+    auto baseEntry = project.index.FindById(FixedId(BaseId));
+    const EditorPackageInfo* baseInfo = set.Find(FixedId(BaseId));
+    if (!baseEntry || baseInfo == nullptr) {
+        return false;
+    }
+
+    MemoryPackageSink baseSink(env.allocator);
+    CookContext baseContext = context;
+    baseContext.package = basePackageHandle;
+    baseContext.entry = baseEntry.Value();
+    baseContext.bulkSource = baseInfo->store;
+    baseContext.sink = &baseSink;
+    baseContext.sidecar = nullptr;
+    return fallback.Cook(baseContext).IsOk() && basePackage.TryAppend(baseSink.Bytes());
 }
 
 // 결과 기록이다.
@@ -216,8 +275,9 @@ LevelLoadCallback Record(Allocator& allocator, LoadRecord& record) noexcept {
 // 쿠킹 레벨을 올린 AssetManager와 LevelLoader를 가진 World다.
 struct LevelLoadScene {
     explicit LevelLoadScene(AssetEnv& sceneEnv) noexcept
-        : env(sceneEnv), package(sceneEnv.allocator), sidecar(sceneEnv.allocator), rig(sceneEnv),
-          io(sceneEnv.allocator), scheduler(sceneEnv.allocator) {
+        : env(sceneEnv), package(sceneEnv.allocator), sidecar(sceneEnv.allocator),
+          basePackage(sceneEnv.allocator), rig(sceneEnv), io(sceneEnv.allocator),
+          scheduler(sceneEnv.allocator) {
     }
 
     ~LevelLoadScene() {
@@ -235,7 +295,7 @@ struct LevelLoadScene {
     // worker scheduler를 준다.
     bool Start(const CookSetup& setup, bool corrupt = false,
                bool workerValidation = false) noexcept {
-        if (!CookLevel(env, setup, package, sidecar)) {
+        if (!CookLevel(env, setup, package, sidecar, basePackage)) {
             return false;
         }
 
@@ -246,6 +306,10 @@ struct LevelLoadScene {
         LoaderNode& node = rig.scene.Add(LevelId);
         node.cookedPackage = package.View();
         node.cookedSidecar = sidecar.View();
+        if (!basePackage.IsEmpty()) {
+            rig.scene.Add(BaseId).cookedPackage = basePackage.View();
+        }
+
         if (!rig.Cook()) {
             return false;
         }
@@ -310,6 +374,7 @@ struct LevelLoadScene {
     AssetEnv& env;
     Array<uint8> package;
     Array<uint8> sidecar;
+    Array<uint8> basePackage;
     asset_test::ManagerRig rig;
     asset_test::GateStreamedIo io;
     WorkerScheduler scheduler;
@@ -398,6 +463,40 @@ TEST(LevelLoader_PackageBodyAndWorkerValidation) {
     }
 }
 
+// Hard 대상: Actor 하나가 Base를 가리키는 레벨은 assetReferences import로 Base에 Hard 의존하므로
+// 편입 callback이 올 때 Base가 이미 상주한다(3.3절 1단계). 내리고 놓으면 Base도 내려갈 수 있다.
+TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.withHard = true;
+    REQUIRE(scene.Start(setup));
+    REQUIRE(!scene.basePackage.IsEmpty());
+    CHECK(!scene.rig.IsLoaded(BaseId));
+    bool baseResidentAtCallback = false;
+    auto callback =
+        LevelLoadCallback::TryCreate(env.allocator, [&](Result<LoadedLevel> loaded) noexcept {
+            ++record.calls;
+            record.error = loaded ? ErrorCode::None : loaded.Error();
+            baseResidentAtCallback = scene.rig.IsLoaded(BaseId);
+            if (loaded) {
+                record.level = Move(loaded.Value());
+            }
+        });
+    REQUIRE(callback);
+    SoftObjectRef<LevelAsset> level(env.allocator);
+    REQUIRE(level.TryAssign(FixedId(LevelId), ""));
+    auto ticket = scene.loader->RequestLevel(level, {}, Move(callback.Value()));
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1 && record.error == ErrorCode::None &&
+          record.level.Actors() == LevelActors);
+    CHECK(baseResidentAtCallback);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+
 // 검증 task가 body 없이 끝나면(scheduler 취소) callback은 Cancelled다. worker 하나를 취소 요청까지
 // 붙잡는 앞선 task가 검증 task를 대기열에 남긴다(순서로 정해진다 — 시간에 기대지 않는다).
 TEST(LevelLoader_CancelledValidationFails) {
@@ -423,6 +522,49 @@ TEST(LevelLoader_CancelledValidationFails) {
     scene.loader->Advance();
     CHECK(record.calls == 1 && record.error == ErrorCode::Cancelled);
     CHECK(scene.loader->Stats().live == 0);
+}
+
+// 취소 창 두 곳: 에셋 대기 중(티켓을 놓으면 에셋 요청을 거두고 준비 통지가 와도 버린다)과 검증
+// 중(worker task가 끝난 뒤에야 요청이 사라진다). 둘 다 callback이 없다.
+TEST(LevelLoader_CancelWhileWaitingAndValidating) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}));
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        ticket.Value().Release();
+        CHECK(scene.loader->Stats().cancelled == 1);
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 0 && scene.loader->Stats().live == 0);
+    }
+
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}, false, true));
+        auto blocker = Function<void(WorkerTaskContext&)>::TryCreate(
+            env.allocator, [](WorkerTaskContext& context) noexcept {
+                while (!context.IsCancellationRequested()) {
+                }
+            });
+        REQUIRE(blocker);
+        auto held = scene.scheduler.Submit(Move(blocker.Value()));
+        REQUIRE(held);
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        ticket.Value().Release();
+        scene.loader->Advance();
+        // 검증 task가 끝나지 않아 요청이 남는다.
+        CHECK(scene.loader->Stats().live == 1 && record.calls == 0);
+        REQUIRE(scene.scheduler.Shutdown(WorkerShutdownMode::Cancel));
+        scene.schedulerStarted = false;
+        scene.loader->Advance();
+        CHECK(scene.loader->Stats().live == 0 && record.calls == 0);
+    }
 }
 
 // 손상 sidecar: 본문 읽기가 CorruptData이고 World에 Level이 생기지 않는다.

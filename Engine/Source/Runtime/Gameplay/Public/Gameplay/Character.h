@@ -1,0 +1,196 @@
+#pragma once
+
+#include <Gameplay/Components/CharacterMovementComponent.h>
+#include <Gameplay/Pawn.h>
+#include <Meta/Annotations.h>
+#include <Object/Event.h>
+#include <Object/SubobjectDefaultsContext.h>
+#include <World/Physics/HitResult.h>
+#include <World/Primitives/CapsuleComponent.h>
+
+namespace rocks {
+
+// 걷고 뛰는 Pawn이다(UE ACharacter — Docs/Design/EngineRuntime 35.2절, CM13). root는 capsule
+// (반지름 34, 반 높이 88, 충돌 profile Pawn — 다른 캐릭터가 밟고 서지 못한다), 이동은
+// CharacterMovementComponent다. 점프는 Jump()·StopJumping()으로 누르고 떼며, 이동 컴포넌트가 다음
+// 이동에서 처리한다(jumpMaxHoldTime 동안 누르고 있으면 계속 위로 민다, jumpMaxCount번까지 공중
+// 점프). control rotation의 yaw를 따른다(useControllerRotationYaw 참 — UE 기본). 조종되기 전(이동
+// 모드 None)에는 움직이지 않는다(UE와 같다 — Possess의 Restart가 기본 모드를 정한다).
+//
+// 사용 예(입력 바인딩):
+//   character.AddMovementInput(forward, axis);
+//   if (jumpPressed) { character.Jump(); } else { character.StopJumping(); }
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(WorldOnly)
+class ROCKS_GAMEPLAY_API Character : public Pawn {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // UE 생성자 capsule 크기(cm — Character.cpp)다.
+    static constexpr float DefaultCapsuleRadius = 34.0f;
+    static constexpr float DefaultCapsuleHalfHeight = 88.0f;
+
+    explicit Character(Allocator& allocator) noexcept;
+    ~Character() noexcept override;
+
+    ObjectHandle CapsuleComponentHandle() const noexcept {
+        return capsuleComponent.Handle();
+    }
+
+    ObjectHandle CharacterMovementHandle() const noexcept {
+        return characterMovement.Handle();
+    }
+
+    // capsule 크기·profile·step-up 금지를 정한다(UE ACharacter 생성자 — SpawnActor가 부른다).
+    static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
+    // --- 점프(UE ACharacter — Character.cpp) ---
+
+    // 점프 버튼을 눌렀다(UE Jump — 다음 이동에서 처리).
+    void Jump() noexcept;
+    // 점프 버튼을 뗐다(UE StopJumping — 점프 상태 정리).
+    void StopJumping() noexcept;
+    // 지금 점프할 수 있는지다(UE CanJump — 웅크림 아님 + 횟수·hold 규칙).
+    bool CanJump() const noexcept;
+    // 떨어지는 중 첫 점프를 허용하는지다(UE CanJumpWhileFalling — 기본 거짓).
+    virtual bool CanJumpWhileFalling() const noexcept {
+        return false;
+    }
+
+    // 이동 직전 점프 입력을 처리한다(UE CheckJumpInput — 이동 컴포넌트가 부른다).
+    void CheckJumpInput(double deltaSeconds) noexcept;
+    // 이동 뒤 점프 입력 시간을 센다(UE ClearJumpInput).
+    void ClearJumpInput(double deltaSeconds) noexcept;
+    // 점프 상태를 비운다(UE ResetJumpState — 떨어지는 중이 아니면 횟수도).
+    void ResetJumpState() noexcept;
+    // 점프가 위로 미는 중인지다(UE IsJumpProvidingForce).
+    bool IsJumpProvidingForce() const noexcept {
+        return jumpForceTimeRemaining_ > 0.0;
+    }
+
+    double JumpMaxHoldTime() const noexcept {
+        return jumpMaxHoldTime_;
+    }
+
+    // 오류: 음수·비유한.
+    Result<void> SetJumpMaxHoldTime(double seconds) noexcept;
+
+    int32 JumpMaxCount() const noexcept {
+        return jumpMaxCount_;
+    }
+
+    // 오류: 1 미만.
+    Result<void> SetJumpMaxCount(int32 count) noexcept;
+
+    int32 JumpCurrentCount() const noexcept {
+        return jumpCurrentCount_;
+    }
+
+    int32 JumpCurrentCountPreJump() const noexcept {
+        return jumpCurrentCountPreJump_;
+    }
+
+    bool IsPressedJump() const noexcept {
+        return pressedJump_;
+    }
+
+    double JumpForceTimeRemaining() const noexcept {
+        return jumpForceTimeRemaining_;
+    }
+
+    // 이동 컴포넌트가 점프 힘 시간을 쓴다(UE JumpForceTimeRemaining 직접 쓰기).
+    void SetJumpForceTimeRemaining(double seconds) noexcept {
+        jumpForceTimeRemaining_ = seconds;
+    }
+
+    // 웅크린 상태다(UE bIsCrouched — 웅크리기는 CM13b).
+    bool IsCrouched() const noexcept {
+        return crouched_;
+    }
+
+    // 속도를 주고 Falling으로 날린다(UE LaunchCharacter — 덮지 않는 성분은 지금 속도를 더한다).
+    void LaunchCharacter(const Vec3d& launchVelocity, bool xyOverride, bool zOverride) noexcept;
+
+    // --- 이동 컴포넌트가 부르는 알림(UE ACharacter 함수 — 이벤트를 낸다) ---
+
+    void NotifyLanded(const HitResult& hit) noexcept;
+    void NotifyJumpApex() noexcept;
+    void NotifyMovementModeChanged(MovementMode previousMode, uint8 previousCustomMode) noexcept;
+    void NotifyFalling() noexcept;
+    void NotifyWalkingOffLedge(const Vec3d& previousFloorImpactNormal,
+                               const Vec3d& previousFloorContactNormal,
+                               const Vec3d& previousLocation, double timeDelta) noexcept;
+
+    // --- 이벤트(UE delegate — hook 뒤 발행) ---
+    ROCKS_PROPERTY(Params = "hit") Event<const HitResult&> landed;
+    ROCKS_PROPERTY() Event<> jumped;
+    ROCKS_PROPERTY() Event<> jumpApexReached;
+    ROCKS_PROPERTY(Params = "previousMode,previousCustomMode")
+    Event<MovementMode, uint8> movementModeChanged;
+
+protected:
+    // 조종이 시작될 때 점프 상태를 비우고 기본 이동 모드로 둔다(UE ACharacter::Restart). 파생이
+    // 재정의하면 Character::OnRestart()를 먼저 부른다.
+    void OnRestart() noexcept override;
+
+    // Controller 없이 움직이게 한 캐릭터(runPhysicsWithNoController)는 시작 때 기본 이동 모드로
+    // 둔다(UE PostInitializeComponents). 재정의하면 Character::OnStart()를 부른다.
+    void OnStart() noexcept override;
+
+    // UE OnLanded·OnJumped·OnMovementModeChanged·Falling·OnWalkingOffLedge·OnLaunched hook이다.
+    virtual void OnLanded(const HitResult& hit) noexcept {
+        (void)hit;
+    }
+
+    virtual void OnJumped() noexcept {
+    }
+
+    virtual void OnJumpApex() noexcept {
+    }
+
+    virtual void OnMovementModeChanged(MovementMode previousMode,
+                                       uint8 previousCustomMode) noexcept {
+        (void)previousMode;
+        (void)previousCustomMode;
+    }
+
+    virtual void OnFalling() noexcept {
+    }
+
+    virtual void OnWalkingOffLedge(const Vec3d& previousFloorImpactNormal,
+                                   const Vec3d& previousFloorContactNormal,
+                                   const Vec3d& previousLocation, double timeDelta) noexcept {
+        (void)previousFloorImpactNormal;
+        (void)previousFloorContactNormal;
+        (void)previousLocation;
+        (void)timeDelta;
+    }
+
+    virtual void OnLaunched(const Vec3d& launchVelocity, bool xyOverride, bool zOverride) noexcept {
+        (void)launchVelocity;
+        (void)xyOverride;
+        (void)zOverride;
+    }
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<CapsuleComponent> capsuleComponent;
+    ROCKS_PROPERTY(Subobject) ObjectRef<CharacterMovementComponent> characterMovement;
+
+private:
+    // UE JumpIsAllowedInternal.
+    bool JumpIsAllowedInternal() const noexcept;
+    bool MovementIsFalling() const noexcept;
+    bool MovementCanAttemptJump() const noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Name = "jumpMaxHoldTime") double jumpMaxHoldTime_ = 0.0;
+    ROCKS_PROPERTY(ReadOnly, Name = "jumpMaxCount") int32 jumpMaxCount_ = 1;
+    ROCKS_NATIVE() bool pressedJump_ = false;
+    ROCKS_NATIVE() bool wasJumping_ = false;
+    ROCKS_NATIVE() bool crouched_ = false;
+    ROCKS_NATIVE() double jumpKeyHoldTime_ = 0.0;
+    ROCKS_NATIVE() double jumpForceTimeRemaining_ = 0.0;
+    ROCKS_NATIVE() int32 jumpCurrentCount_ = 0;
+    ROCKS_NATIVE() int32 jumpCurrentCountPreJump_ = 0;
+};
+
+} // namespace rocks

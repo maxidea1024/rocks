@@ -2142,11 +2142,6 @@ try
         reimported);
     ProcessResult plainReimport = await RunUnreal("asset-reimport", "/Game/Unreal/Game/Textures/T_Rock", projectOption);
     ReportUnreal("asset-reimport of an exchange texture", plainReimport.ExitCode == 0, plainReimport);
-    // 머티리얼 인스턴스는 종류별 임포터가 아직 없다(UX4b2 전 — 생기면 다른 클래스로 바꾼다).
-    ProcessResult noImporter = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Materials/MI_Rock.MI_Rock", projectOption);
-    ReportUnreal("asset-import-unreal skips a class without a kind importer", noImporter.ExitCode == 0 &&
-        noImporter.StdOut.Contains("asset-import-unreal: skipped /Game/Materials/MI_Rock.MI_Rock no-importer", StringComparison.Ordinal) &&
-        noImporter.StdErr.Contains("warning NoKindImporter MaterialInstanceConstant", StringComparison.Ordinal), noImporter);
     ProcessResult notFound = await RunUnreal("asset-import-unreal", bundle, "--only=/Game/Nope.Nope", "--dry-run", projectOption);
     ReportUnreal("asset-import-unreal only not in the bundle", notFound.ExitCode == 1 &&
         notFound.StdErr.Contains("asset-import-unreal: NotFound: /Game/Nope.Nope: not in the bundle", StringComparison.Ordinal), notFound);
@@ -2192,6 +2187,14 @@ try
     ReportUnreal("asset-import-unreal animation clip created", clipCreated.ExitCode == 0 &&
         clipCreated.StdOut.Contains("asset-import-unreal: 1 created, 1 reimported, 0 failed, 0 skipped", StringComparison.Ordinal),
         clipCreated);
+
+    // 머티리얼 인스턴스는 종류별 임포터가 아직 없다(UX4b2 전 — 생기면 다른 클래스로 바꾼다). Hard 닫힘의 M_Golden·
+    // PM_Golden은 만들어진다.
+    ProcessResult noImporter = await RunUnreal("asset-import-unreal", golden, "--only=/Game/RxGolden/MI_Golden.MI_Golden", projectOption);
+    ReportUnreal("asset-import-unreal skips a class without a kind importer", noImporter.ExitCode == 0 &&
+        noImporter.StdOut.Contains("asset-import-unreal: skipped /Game/RxGolden/MI_Golden.MI_Golden no-importer", StringComparison.Ordinal) &&
+        noImporter.StdOut.Contains("asset-import-unreal: 2 created, 0 reimported, 0 failed, 1 skipped", StringComparison.Ordinal) &&
+        noImporter.StdErr.Contains("warning NoKindImporter MaterialInstanceConstant", StringComparison.Ordinal), noImporter);
 
     ProcessResult unrealHelp = await RunUnreal("asset-import-unreal", "--help");
     ReportUnreal("asset-import-unreal help", unrealHelp.ExitCode == 0 &&

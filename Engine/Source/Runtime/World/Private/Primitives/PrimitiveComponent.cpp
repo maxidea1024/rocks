@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Physics/HitResult.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -91,6 +92,22 @@ Result<void> PrimitiveComponent::SetCanCharacterStepUpOn(rocks::CanBeCharacterBa
 
     Change(canCharacterStepUpOn_, value);
     return Result<void>::Success();
+}
+
+bool PrimitiveComponent::CanCharacterStepUp(ObjectHandle pawn) const noexcept {
+    // UE CanCharacterStepUp(PrimitiveComponent.cpp:5287).
+    if (canCharacterStepUpOn_ != rocks::CanBeCharacterBase::Owner) {
+        return canCharacterStepUpOn_ == rocks::CanBeCharacterBase::Yes;
+    }
+
+    const ObjectHandle owner = GetOwner();
+    if (owner.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto allowed = GetWorld().With<Actor>(
+        owner, [pawn](Actor& actor) noexcept { return actor.CanBeBaseForCharacter(pawn); });
+    return allowed && allowed.Value();
 }
 
 StringView PrimitiveComponent::CollisionProfileName() const noexcept {

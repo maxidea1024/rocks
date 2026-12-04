@@ -4,6 +4,7 @@
 
 ## 11. 개정 기록
 
+- 개정 12(2026-12-04): CM13 착수 — 상세 설계 [엔진 런타임 35장](../EngineRuntime/35-CharacterMovement.ko.md)(CM13a Character·이동 핵심·바닥·walking·falling·flying·점프, CM13b 웅크림·움직이는 바닥·물리 상호작용, CM13c 헤엄·물리 볼륨). root motion(CR19)·네트워크 예측(CR28)·NavWalking(CR30)·회피(CR31)는 그 선행 때.
 - 개정 11(2026-12-04): CM12 완료(CM12a·b·c) — 상세 설계 [엔진 런타임 34장](../EngineRuntime/34-MovementCollision.ko.md)(단계 CM12a 기반·발사체, CM12b PathMover·SpringArm, CM12c Pawn 이동 계열). CR27 상태 갱신(8.5절 — sweep·겹침 해소·미끄러짐·월드 중력은 구현, 나머지는 CM13).
 - 개정 10(2026-11-28): CR7 해소(컴포넌트 이벤트는 리플렉션 `Event` 필드 — EventReflection ED13, 물리 PH4e가 hit·overlap을 그렇게 넣음. 필드 없는 이벤트의 slot 표는 SE-W8 몫), CR10 구현 상태, CM3·CM5 선행과 `TimelineComponent` 행 갱신(4.1·4.2·4.6절, 3절).
 - 개정 9(2026-11-24): 데이터 먼저 예외(사용자 결정 — 5절 D1–D5, 상세 ER 24장).

@@ -35,23 +35,6 @@ constexpr StringView PhysMaterialKey = "PhysMaterial";
 constexpr StringView PhysicalMaterialField = "physicalMaterial";
 constexpr StringView ObjectPathKey = "objectPath";
 
-Result<void> Fail(AssetImportContext& context, AssetDiagnosticCode code, ErrorCode error,
-                  uint64 detail) noexcept {
-    return code == AssetDiagnosticCode::None ? Result<void>::Failure(error)
-                                             : context.Fail(code, error, detail);
-}
-
-Result<void> ForwardWarnings(AssetImportContext& context,
-                             Span<const ExchangeSettingWarning> warnings) noexcept {
-    for (const ExchangeSettingWarning& warning : warnings) {
-        if (auto warned = context.Warn(warning.code, warning.detail); !warned) {
-            return warned;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace unreal_material_import
 
 namespace unreal_material_import {
@@ -127,8 +110,9 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     if (auto translated =
             TranslateExchangeMaterialSettings(settings, traits, usage, preview, warnings, failure);
         !translated) {
-        (void)ForwardWarnings(context, warnings.View());
-        return Fail(context, failure.code, translated.Error(), failure.detail);
+        (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+        return exchange_detail::FailTranslation(context, failure.code, translated.Error(),
+                                                failure.detail);
     }
 
     // 미리보기 메시 참조(UX4b1b2 4 — 대상이 없으면 비우고 경고, Soft 참조라 순서 간선이 없다).
@@ -173,8 +157,9 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
             TranslateExchangeMaterialGraph(graph, document, layout, warnings, failure);
         !translated) {
         // 실패 앞의 경고(번역 못 한 노드 목록 등)도 남긴다.
-        (void)ForwardWarnings(context, warnings.View());
-        return Fail(context, failure.code, translated.Error(), failure.detail);
+        (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+        return exchange_detail::FailTranslation(context, failure.code, translated.Error(),
+                                                failure.detail);
     }
 
     // Substrate 모드면 ShadingModel 설정을 옮기지 않는다(8.8절 8번 4).
@@ -182,7 +167,8 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         DropExchangeShadingModelSetting(traits, warnings, settingWarnings);
     }
 
-    if (auto forwarded = ForwardWarnings(context, warnings.View()); !forwarded) {
+    if (auto forwarded = exchange_detail::ForwardSettingWarnings(context, warnings.View());
+        !forwarded) {
         return forwarded;
     }
 

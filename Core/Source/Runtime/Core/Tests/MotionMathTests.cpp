@@ -92,4 +92,33 @@ TEST(MotionMath_ToOrientation) {
     CHECK(NearVector(forward, unit.Value().x, unit.Value().y, unit.Value().z));
 }
 
+// UE FQuat::FindBetweenNormals(UnrealMath.cpp:1402): a를 b로 돌리고, 반대 방향은 직교 축으로 180°.
+TEST(MotionMath_FindBetweenNormals) {
+    const Vec3d up(0.0, 0.0, 1.0);
+    const Quatd toSide = math::FindBetweenNormals(up, Vec3d(-1.0, 0.0, 0.0));
+    const Vec3d rotated = toSide.RotateVector(up);
+    CHECK(NearVector(rotated, -1.0, 0.0, 0.0));
+    // 같은 방향은 단위 회전이다.
+    CHECK(AngularDistance(math::FindBetweenNormals(up, up), Quatd::Identity()) <= 1.0e-12);
+    // 정반대(|a.x|가 가장 크지 않음 → −X 기준 축)도 a를 b로 보낸다.
+    const Quatd flip = math::FindBetweenNormals(up, Vec3d(0.0, 0.0, -1.0));
+    CHECK(NearVector(flip.RotateVector(up), 0.0, 0.0, -1.0));
+    const Vec3d x(1.0, 0.0, 0.0);
+    CHECK(NearVector(math::FindBetweenNormals(x, Vec3d(-1.0, 0.0, 0.0)).RotateVector(x), -1.0, 0.0,
+                     0.0));
+}
+
+// UE FMath::FixedTurn(UnrealMath.cpp): 짧은 쪽으로 최대 deltaRate, 결과는 [0, 360).
+TEST(MotionMath_FixedTurn) {
+    CHECK(fabs(math::FixedTurn(350.0, 10.0, 15.0) - 5.0) <= Tolerance);
+    CHECK(fabs(math::FixedTurn(10.0, 350.0, 15.0) - 355.0) <= Tolerance);
+    CHECK(fabs(math::FixedTurn(0.0, 90.0, 6.0) - 6.0) <= Tolerance);
+    CHECK(fabs(math::FixedTurn(0.0, 90.0, 120.0) - 90.0) <= Tolerance);
+    // 0은 current, 360 이상은 desired(둘 다 감은 값).
+    CHECK(fabs(math::FixedTurn(-30.0, 90.0, 0.0) - 330.0) <= Tolerance);
+    CHECK(fabs(math::FixedTurn(0.0, -90.0, 360.0) - 270.0) <= Tolerance);
+    // 음수 rate는 절댓값이다.
+    CHECK(fabs(math::FixedTurn(0.0, 90.0, -6.0) - 6.0) <= Tolerance);
+}
+
 } // namespace motion_math_tests_file

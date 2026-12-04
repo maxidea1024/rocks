@@ -174,6 +174,9 @@ struct SourceNode {
     bool customReached = false;
     // 함수·컬렉션 참조 대상이 없어 번역 못 한 노드다(UX4b1b3a 1·2).
     bool missingReference = false;
+    // 닿는 함수 호출 노드의 입력에서 거꾸로 닿는가다. 판정 번역은 함수 원본을 받지 않아 호출 입력을
+    // lowering하지 않으므로 이 노드들은 구조 도달로 닿음이다(UX4b1b3a 1 — UX4b1b3b 전까지).
+    bool callReached = false;
     Guid id;
     // 주 그래프 nodes·layout nodes 안의 번호다(넣지 않았으면 NoIndex — 정규화 전까지 같다).
     usize slot = NoIndex;
@@ -277,15 +280,26 @@ bool IsDefaultKey(const ParameterClass& parameter, StringView key) noexcept {
     return false;
 }
 
-// 이름이 다른 enum 값의 Rocks 이름이다(없으면 빈 값).
+// enum 값의 Rocks 이름이다: 클래스 접두가 있으면 떼고, 이름이 다른 값은 표로 바꾼다. 둘 다 아니면
+// 빈 값(공용 접두 떼기를 쓴다).
 StringView FindEnumValueAlias(StringView ueClass, StringView key, StringView value) noexcept {
+    bool stripped = false;
+    for (const EnumValuePrefix& entry : EnumValuePrefixes) {
+        if (entry.ueClass == ueClass && entry.ueKey == key &&
+            value.StartsWith(entry.prefix, StringComparison::CaseSensitive)) {
+            value = value.SliceBytes(entry.prefix.ByteCount(),
+                                     value.ByteCount() - entry.prefix.ByteCount());
+            stripped = true;
+        }
+    }
+
     for (const EnumValueAlias& alias : EnumValueAliases) {
         if (alias.ueClass == ueClass && alias.ueKey == key && alias.ueValue == value) {
             return alias.rocksValue;
         }
     }
 
-    return {};
+    return stripped ? value : StringView();
 }
 
 // 함수 호출 입력 이름 "<이름> (<약자>)"을 나눈다(UX4b1b3a 1). 약자가 표에 없으면 거짓이다.
@@ -630,13 +644,24 @@ struct ExchangeMaterialGraphBuilder {
         return Result<void>::Success();
     }
 
-    // 함수 호출 노드의 덤프 모양 검사다(UX4b1b3a 1 — 입출력 수가 FunctionInputs·FunctionOutputs와
-    // 같고 입력 이름에 약자 괄호가 있다). 어긋나면 CorruptBundle이다.
+    // 함수 호출·컬렉션 노드의 덤프 모양 검사다(UX4b1b3a 1·2). 참조 칸은 null 또는
+    // `{objectPath: 문자열}`이고, 참조가 있는 함수 호출은 입출력 수가
+    // FunctionInputs·FunctionOutputs와 같고 입력 이름에 약자 괄호가 있다. 어긋나면
+    // CorruptBundle이다. 참조가 없는 호출은 번역 못 한 노드라 모양을 보지 않는다(자리 노드는 덤프
+    // 이름을 쓴다).
     Result<void> CheckFunctionCalls() noexcept {
         using namespace exchange_material_graph;
         for (usize index = 0; index < nodes.Size(); ++index) {
             const SourceNode& node = nodes[index];
-            if (node.ueClass != FunctionCallClass) {
+            for (const RequiredReference& reference : RequiredReferences) {
+                const JsonValue value = exchange_detail::Member(node.properties, reference.key);
+                if (reference.ueClass == node.ueClass && value.IsValid() && !value.IsNull() &&
+                    !exchange_detail::Member(value, ObjectPathKey).IsString()) {
+                    return Corrupt(index);
+                }
+            }
+
+            if (node.ueClass != FunctionCallClass || node.missingReference) {
                 continue;
             }
 
@@ -1110,6 +1135,20 @@ struct ExchangeMaterialGraphBuilder {
             return marked;
         }
 
+        Array<usize> callStack(allocator);
+        for (usize index = 0; index < nodes.Size(); ++index) {
+            const SourceNode& node = nodes[index];
+            if (node.reached && node.translatable && node.ueClass == FunctionCallClass) {
+                if (auto pushed = callStack.TryPushBack(index); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        if (auto marked = Mark(callStack, &SourceNode::callReached); !marked) {
+            return marked;
+        }
+
         for (usize index = 0; index < nodes.Size(); ++index) {
             const SourceNode& node = nodes[index];
             if (node.comment || node.translatable) {
@@ -1117,7 +1156,7 @@ struct ExchangeMaterialGraphBuilder {
             }
 
             structuralUntranslated += node.reached ? 1 : 0;
-            customUntranslated += node.customReached ? 1 : 0;
+            customUntranslated += node.customReached || node.callReached ? 1 : 0;
             if (auto warned =
                     Warn(AssetDiagnosticCode::UntranslatedMaterialNode, index, node.ueClass);
                 !warned) {
@@ -3129,7 +3168,7 @@ struct ExchangeMaterialGraphBuilder {
                 judged = judged || item.node == node.id;
             }
 
-            count += judged || node.customReached ? 1 : 0;
+            count += judged || node.customReached || node.callReached ? 1 : 0;
         }
 
         return count;
