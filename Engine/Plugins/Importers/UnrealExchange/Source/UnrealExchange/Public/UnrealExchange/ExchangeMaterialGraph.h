@@ -119,4 +119,13 @@ ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeMaterialGraph(
     nodegraph::GraphDocumentLayout& layout, Array<ExchangeSettingWarning>& warnings,
     ExchangeMaterialFailure& failure) noexcept;
 
+// 결과 3번 그래프다(Docs/Design/UnrealExchange 8.9절 10번 UX6b1 3): 엔진 기본 머티리얼 material을
+// 받는 Material.MaterialSample(역할 id "default") → Material.Output.Surface 하나를
+// document·layout에 쓴다(노드 id는 input.asset objectPath의 결정적 id). 오류: 입력 null·material
+// null InvalidArgument (failure.code InvalidSource), 문서 검증 위반 InvalidSource /
+// InvalidArgument(detail = 첫 GI 번호), 할당 실패.
+ROCKS_UNREALEXCHANGE_API Result<void> TranslateExchangeDefaultMaterialGraph(
+    const ExchangeMaterialGraphInput& input, AssetId material, nodegraph::GraphDocument& document,
+    nodegraph::GraphDocumentLayout& layout, ExchangeMaterialFailure& failure) noexcept;
+
 } // namespace rocks

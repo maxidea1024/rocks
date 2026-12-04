@@ -335,6 +335,8 @@ void DockManager::RebuildChildren() noexcept {
     }
 
     InvalidateLayout();
+    // 탭 전환은 활성 자식만 바꾼다 — 끄는 동안 숨은 탭의 드롭 후보를 다시 판정하게 알린다(36.10절).
+    NoteInputPathChanged();
 }
 
 Span<const SharedPtr<Element>> DockManager::ActiveChildren() const noexcept {

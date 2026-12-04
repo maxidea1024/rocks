@@ -14,7 +14,7 @@
 
 // 머티리얼 묶음 판정 시험이다(Docs/Design/Renderer 23.3절 RS0b1): Project 라이브러리에 머티리얼
 // 묶음 항목을 메모리로 만들어 base pass 타입은 늘, depth pass 타입은 traits가 요구할 때만 있어야
-// 함을 본다.
+// 함을 본다. base pass는 라이브러리 렌더 경로(25.2절)의 타입만 요구한다.
 using namespace rocks;
 namespace material_bundle_tests_file {
 
@@ -28,9 +28,11 @@ SystemAllocator& Allocator_() noexcept {
 constexpr uint64 Bundle = 11;
 constexpr uint8 Code[] = {1, 2, 3, 4};
 
-// 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다.
+// 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
+// renderPaths).
 struct BundleSet {
-    explicit BundleSet(Span<const shader::ShaderTypeName> types) noexcept
+    explicit BundleSet(Span<const shader::ShaderTypeName> types,
+                       uint32 renderPaths = shader::ShaderRenderPathForwardPlus) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -46,6 +48,7 @@ struct BundleSet {
 
         for (const shader::ShaderTypeName& type : types) {
             const bool pixel = type.hash == render::ForwardOpaquePixelType.hash ||
+                               type.hash == render::GBufferPixelType.hash ||
                                type.hash == render::DepthPassPixelType.hash;
             const uint32 stage = pixel ? shader::ShaderStagePixel : shader::ShaderStageVertex;
             shader::ShaderBindingLayout layout(Allocator_());
@@ -78,6 +81,7 @@ struct BundleSet {
         }
 
         library.facts.backend = shader::ShaderBackend::D3D12;
+        library.facts.renderPaths = renderPaths;
         library.typeSetHash = registry.TypeSetDigest();
         library.entries = entries.View();
         Array<uint8> bytes(Allocator_());
@@ -178,6 +182,47 @@ TEST(RendererShaders_MaterialBundleCompleteness) {
     BundleSet broken(noPixel);
     REQUIRE(broken.ready);
     CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
+}
+
+// 라이브러리 렌더 경로마다 그 경로의 base pass 둘을 요구한다(25.2절): Deferred만이면 GBuffer 둘로
+// 완결이고 ForwardOpaque는 보지 않는다. 두 경로면 넷 모두다. 엔진 기본 머티리얼은 경로 안 타입
+// 전부다.
+TEST(RendererShaders_MaterialBundleRenderPaths) {
+    const material::MaterialShaderTraitsFixed traits = UnlitTraits();
+    material::MaterialShaderTraitsFixed engineDefault = UnlitTraits();
+    engineDefault.engineDefaultMaterial = true;
+
+    const shader::ShaderTypeName gbuffer[] = {render::GBufferVertexType, render::GBufferPixelType};
+    BundleSet deferred(gbuffer, shader::ShaderRenderPathDeferred);
+    REQUIRE(deferred.ready);
+    CHECK(Judge(deferred, traits) == render::MaterialBundleState::Complete);
+    // ForwardPlus 라이브러리에서 GBuffer 둘만으로는 불완전이다.
+    BundleSet forwardOnly(gbuffer, shader::ShaderRenderPathForwardPlus);
+    REQUIRE(forwardOnly.ready);
+    CHECK(Judge(forwardOnly, traits) == render::MaterialBundleState::Incomplete);
+    // 두 경로 라이브러리는 넷이 다 있어야 한다.
+    BundleSet bothMissing(gbuffer, shader::AllShaderRenderPaths);
+    REQUIRE(bothMissing.ready);
+    CHECK(Judge(bothMissing, traits) == render::MaterialBundleState::Incomplete);
+    const shader::ShaderTypeName basePasses[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, render::GBufferVertexType,
+        render::GBufferPixelType};
+    BundleSet both(basePasses, shader::AllShaderRenderPaths);
+    REQUIRE(both.ready);
+    CHECK(Judge(both, traits) == render::MaterialBundleState::Complete);
+    CHECK(Judge(both, engineDefault) == render::MaterialBundleState::Incomplete);
+    // GBuffer PS가 빠지면 Deferred 라이브러리에서 불완전이다.
+    const shader::ShaderTypeName noGBufferPixel[] = {render::GBufferVertexType};
+    BundleSet broken(noGBufferPixel, shader::ShaderRenderPathDeferred);
+    REQUIRE(broken.ready);
+    CHECK(Judge(broken, traits) == render::MaterialBundleState::Incomplete);
+
+    const shader::ShaderTypeName deferredAll[] = {
+        render::DepthPassVertexType, render::DepthPassPixelType, render::GBufferVertexType,
+        render::GBufferPixelType};
+    BundleSet deferredDefault(deferredAll, shader::ShaderRenderPathDeferred);
+    REQUIRE(deferredDefault.ready);
+    CHECK(Judge(deferredDefault, engineDefault) == render::MaterialBundleState::Complete);
 }
 
 } // namespace material_bundle_tests_file

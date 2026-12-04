@@ -7,9 +7,10 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2b(Docs/Design/ScriptRuntime.ko.md SR-D2·4절)의 시험이다: VM Ref 값과 handle의
-// 왕복(slot·generation, null 0, 다른 Registry WrongContext), 생존 판정(파괴 요청·0), 문맥 handle,
-// 시험에서 컴파일한 Sparks 모듈을 runtime에 더해 실행하고 runtime을 Registry보다 먼저 닫는다.
+// ScriptRuntime EI2b(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절)의 시험이다: VM Ref 값과
+// handle의 왕복(slot·generation, null 0, 다른 Registry WrongContext), 생존 판정(파괴 요청·0), 문맥
+// handle, 시험에서 컴파일한 Sparks 모듈을 runtime에 더해 실행하고 runtime을 Registry보다 먼저
+// 닫는다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 namespace script_runtime_host_tests_file {

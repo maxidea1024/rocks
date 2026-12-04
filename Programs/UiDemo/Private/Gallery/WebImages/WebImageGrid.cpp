@@ -2,11 +2,7 @@
 
 #include "WebImageRows.h"
 
-#include "../../DemoLog.h"
-
-#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Lists/TileView.h>
-#include <UiFramework/Scrolling/ScrollBar.h>
 
 namespace rocks::ui::gallery {
 
@@ -17,7 +13,8 @@ constexpr float WebImageTileWidth = 176;
 constexpr float WebImageTileHeight = 174;
 constexpr Vec2 WebImageGridDesiredSize{320, 240};
 
-// TileView는 화면에 보이는 타일만 배치하고 입력·휠 스크롤을 처리한다.
+// TileView는 화면에 보이는 타일만 배치하고 입력·휠 스크롤·스크롤 막대(목록 막대 — 38장)를
+// 처리한다. 이 칸은 격자 최소 크기만 정한다.
 class WebImageGrid final : public Element {
     ROCKS_UI_ELEMENT(WebImageGrid, Element)
 
@@ -27,14 +24,12 @@ public:
 
     Result<void> Initialize(Allocator& allocator, const SharedPtr<WebImageRows>& rows) noexcept {
         auto tiles = SharedPtr<TileView>::TryMake(allocator, allocator, rows.ToSharedRef());
-        auto scroll = SharedPtr<ScrollBar>::TryMake(allocator, allocator);
-        if (!tiles || !scroll) {
-            return Result<void>::Failure(!tiles ? tiles.Error() : scroll.Error());
+        if (!tiles) {
+            return Result<void>::Failure(tiles.Error());
         }
 
         tiles_ = tiles.Value();
         rows->viewport = WeakPtr<TileView>(tiles_);
-        bar_ = scroll.Value();
         tiles_->SetSelectionMode(ListSelectionMode::None);
         auto built = tiles_->SetTileWidth(WebImageTileWidth);
         if (built) {
@@ -45,20 +40,6 @@ public:
             built = TryAddChild(tiles_);
         }
 
-        if (built) {
-            built = TryAddChild(bar_);
-        }
-
-        bar_->SetOnScrolled(Delegate<void(float)>::CreateLambda(
-            [target = WeakPtr<TileView>(tiles_)](float fraction) noexcept {
-                if (auto view = target.Lock()) {
-                    const double extent = view->GetGeometry().size.y + view->MaxScrollOffset();
-                    if (auto scrolled = view->SetScrollOffset(fraction * extent); !scrolled) {
-                        Log::Warning(LogUiDemo, "The web image grid could not scroll ({Error})",
-                                     ErrorCodeName(scrolled.Error()));
-                    }
-                }
-            }));
         return built;
     }
 
@@ -68,30 +49,11 @@ public:
 
     Result<void> Arrange(const Geometry& geometry) noexcept override {
         SetGeometry(geometry);
-        const float width = math::Min(geometry.size.x, bar_->GetDesiredSize().x);
-        const float available = geometry.size.x - width;
-        auto arranged =
-            tiles_->ArrangeIfNeeded(geometry.MakeChild({available, geometry.size.y}, {}, {}, {}));
-        if (!arranged) {
-            return arranged;
-        }
-
-        const double extent = tiles_->MaxScrollOffset() + geometry.size.y;
-        const float offset = extent > 0 ? static_cast<float>(tiles_->ScrollOffset() / extent) : 0;
-        const float thumb = extent > 0 ? static_cast<float>(geometry.size.y / extent) : 1;
-        bar_->SetVisibility(thumb < 1 ? Visibility::Visible : Visibility::Hidden);
-        auto synced = bar_->SetState(offset, thumb);
-        if (!synced) {
-            return synced;
-        }
-
-        return bar_->ArrangeIfNeeded(
-            geometry.MakeChild({width, geometry.size.y}, {1, 0, 0, 1, available, 0}, {}, {}));
+        return tiles_->ArrangeIfNeeded(geometry.MakeChild(geometry.size, {}, {}, {}));
     }
 
 private:
     SharedPtr<TileView> tiles_;
-    SharedPtr<ScrollBar> bar_;
 };
 
 } // namespace

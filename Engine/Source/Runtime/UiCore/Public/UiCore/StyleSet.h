@@ -12,10 +12,12 @@
 #include <UiCore/Styles/MenuBarStyle.h>
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
+#include <UiCore/Styles/DropTargetStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/ExpandableAreaStyle.h>
 #include <UiCore/Styles/HyperlinkStyle.h>
 #include <UiCore/Styles/NoticeBoxStyle.h>
+#include <UiCore/Styles/OutputLogStyle.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/SliderStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
@@ -98,6 +100,10 @@ public:
                                          const ExpandableAreaStyle*) const noexcept;
     Result<void> SetValue(StringView name, const NoticeBoxStyle& value) noexcept;
     const NoticeBoxStyle* FindValue(StringView name, const NoticeBoxStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const OutputLogStyle& value) noexcept;
+    const OutputLogStyle* FindValue(StringView name, const OutputLogStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const DropTargetStyle& value) noexcept;
+    const DropTargetStyle* FindValue(StringView name, const DropTargetStyle*) const noexcept;
     Result<void> SetValue(StringView name, const ScrollBarStyle& value) noexcept;
     const ScrollBarStyle* FindValue(StringView name, const ScrollBarStyle*) const noexcept;
     Result<void> SetValue(StringView name, const SliderStyle& value) noexcept;
@@ -158,6 +164,8 @@ private:
     Array<Entry<HyperlinkStyle>> hyperlinks_;
     Array<Entry<ExpandableAreaStyle>> expandableAreas_;
     Array<Entry<NoticeBoxStyle>> noticeBoxes_;
+    Array<Entry<DropTargetStyle>> dropTargets_;
+    Array<Entry<OutputLogStyle>> outputLogs_;
     Array<Entry<SliderStyle>> sliders_;
     Array<Entry<SpinBoxStyle>> spinBoxes_;
     Array<Entry<ColorPickerStyle>> colorPickers_;

@@ -1,18 +1,71 @@
 #include "Nodes/SoundNodeList.h"
 
+#include <Platform/Memory.h>
+
 // SoundGraph 노드 종류 표와 칸 크기다(Docs/Design/AudioSystem 3.57.3·3.57.9절).
 namespace rocks::soundgraph {
 
 namespace {
 
 // 이 빌드의 노드 종류다(대응표 3.57.A — 단계마다 더한다).
-const SoundNodeType* const RegisteredSoundNodes[] = {
-    &nodes::ConstantFloatNode,    &nodes::ConstantIntNode,      &nodes::ConstantBoolNode,
-    &nodes::AddAudioNode,         &nodes::MultiplyAudioNode,    &nodes::GainNode,
-    &nodes::AddFloatNode,         &nodes::MultiplyFloatNode,    &nodes::MixerNode,
-    &nodes::DecibelsToLinearNode, &nodes::LinearToDecibelsNode, &nodes::SemitoneToRatioNode,
-    &nodes::RatioToSemitoneNode,  &nodes::MidiToFrequencyNode,  &nodes::FrequencyToMidiNode,
-    &nodes::BpmToSecondsNode,     &nodes::ConvertNode,          &nodes::ClipPlayerNode};
+const SoundNodeType* const RegisteredSoundNodes[] = {&nodes::AddAudioNode,
+                                                     &nodes::MultiplyAudioNode,
+                                                     &nodes::GainNode,
+                                                     &nodes::AddFloatNode,
+                                                     &nodes::MultiplyFloatNode,
+                                                     &nodes::MixerNode,
+                                                     &nodes::DecibelsToLinearNode,
+                                                     &nodes::LinearToDecibelsNode,
+                                                     &nodes::SemitoneToRatioNode,
+                                                     &nodes::RatioToSemitoneNode,
+                                                     &nodes::MidiToFrequencyNode,
+                                                     &nodes::FrequencyToMidiNode,
+                                                     &nodes::BpmToSecondsNode,
+                                                     &nodes::ConvertNode,
+                                                     &nodes::ClipPlayerNode,
+                                                     &nodes::TriggerAccumulateNode,
+                                                     &nodes::TriggerAnyNode,
+                                                     &nodes::TriggerChanceNode,
+                                                     &nodes::TriggerCompareNode,
+                                                     &nodes::TriggerControlNode,
+                                                     &nodes::TriggerCounterNode,
+                                                     &nodes::TriggerDelayNode,
+                                                     &nodes::TriggerOnThresholdNode,
+                                                     &nodes::TriggerOnValueChangeNode,
+                                                     &nodes::TriggerOnceNode,
+                                                     &nodes::TriggerPipeNode,
+                                                     &nodes::TriggerRepeatNode,
+                                                     &nodes::TriggerRouteNode,
+                                                     &nodes::TriggerSelectNode,
+                                                     &nodes::TriggerSequenceNode,
+                                                     &nodes::TriggerToggleNode,
+                                                     &nodes::TriggerOnNanNode,
+                                                     &nodes::ValueNode,
+                                                     &nodes::RandomNode,
+                                                     &nodes::InterpToNode,
+                                                     &nodes::SampleAndHoldNode,
+                                                     &nodes::MathNode,
+                                                     &nodes::AbsNode,
+                                                     &nodes::MinNode,
+                                                     &nodes::MaxNode,
+                                                     &nodes::ClampNode,
+                                                     &nodes::MapRangeNode,
+                                                     &nodes::CrossfadeNode,
+                                                     &nodes::SwitchAndRampNode,
+                                                     &nodes::StereoPannerNode,
+                                                     &nodes::AdEnvelopeNode,
+                                                     &nodes::AdsrEnvelopeNode,
+                                                     &nodes::DelayNode,
+                                                     &nodes::VariableStoreNode,
+                                                     &nodes::VariableDelayedNode,
+                                                     &nodes::ArrayNumNode,
+                                                     &nodes::ArrayLastIndexNode,
+                                                     &nodes::ArrayGetNode,
+                                                     &nodes::ArraySetNode,
+                                                     &nodes::ArrayConcatenateNode,
+                                                     &nodes::ArraySubsetNode,
+                                                     &nodes::ArrayRandomGetNode,
+                                                     &nodes::ArrayShuffleNode};
 
 // 값 칸 byte 수(64비트 값 하나)다.
 constexpr usize SoundValueSlotBytes = 8;
@@ -33,12 +86,105 @@ const SoundNodeType* FindSoundNodeType(StringView id) noexcept {
     return nullptr;
 }
 
+Result<void> FillSoundGraphArray(SoundGraphArray& out, Span<const SoundValue> elements) noexcept {
+    if (!IsSoundArrayType(out.type)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (elements.Size() > MaxSoundGraphArray) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const SoundPinType element = SoundArrayElementType(out.type);
+    const usize stride = SoundArrayElementBytes(element);
+    const usize words = (elements.Size() * stride + sizeof(uint64) - 1) / sizeof(uint64);
+    if (auto resized = out.storage.TryResize(words); !resized) {
+        return resized;
+    }
+
+    auto* bytes = reinterpret_cast<uint8*>(out.storage.Data());
+    for (usize index = 0; index < elements.Size(); ++index) {
+        const SoundValue& value = elements[index];
+        if (value.type != element) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        uint8* at = bytes + index * stride;
+        switch (element) {
+        case SoundPinType::Float:
+            platform::MemoryCopy(at, &value.floatValue, stride);
+            break;
+        case SoundPinType::Int:
+            platform::MemoryCopy(at, &value.intValue, stride);
+            break;
+        case SoundPinType::Bool:
+            platform::MemoryCopy(at, &value.boolValue, stride);
+            break;
+        case SoundPinType::Time:
+            platform::MemoryCopy(at, &value.timeValue, stride);
+            break;
+        case SoundPinType::Clip:
+            platform::MemoryCopy(at, &value.clipValue, stride);
+            break;
+        default:
+            platform::MemoryCopy(at, &value.stringValue, stride);
+            break;
+        }
+    }
+
+    out.count = static_cast<uint32>(elements.Size());
+    return Result<void>::Success();
+}
+
+SoundValue SoundArrayElement(SoundPinType arrayType, const SoundArrayView& view,
+                             uint32 index) noexcept {
+    const SoundPinType element = SoundArrayElementType(arrayType);
+    SoundValue value = SoundValue::Of(element);
+    if (index >= view.count || view.data == nullptr) {
+        return value;
+    }
+
+    const uint8* at =
+        static_cast<const uint8*>(view.data) + index * SoundArrayElementBytes(element);
+    switch (element) {
+    case SoundPinType::Float:
+        platform::MemoryCopy(&value.floatValue, at, sizeof(float));
+        break;
+    case SoundPinType::Int:
+        platform::MemoryCopy(&value.intValue, at, sizeof(int32));
+        break;
+    case SoundPinType::Bool:
+        platform::MemoryCopy(&value.boolValue, at, sizeof(bool));
+        break;
+    case SoundPinType::Time:
+        platform::MemoryCopy(&value.timeValue, at, sizeof(double));
+        break;
+    case SoundPinType::Clip:
+        platform::MemoryCopy(&value.clipValue, at, sizeof(value.clipValue));
+        break;
+    case SoundPinType::String:
+        platform::MemoryCopy(&value.stringValue, at, sizeof(value.stringValue));
+        break;
+    default:
+        break;
+    }
+
+    return value;
+}
+
 usize SoundSlotBytes(SoundPinType type) noexcept {
     switch (type) {
     case SoundPinType::Audio:
         return sizeof(float) * SoundGraphBlockFrames;
     case SoundPinType::Trigger:
         return sizeof(TriggerBuffer);
+    case SoundPinType::FloatArray:
+    case SoundPinType::IntArray:
+    case SoundPinType::BoolArray:
+    case SoundPinType::ClipArray:
+    case SoundPinType::StringArray:
+    case SoundPinType::TimeArray:
+        return sizeof(SoundArrayView);
     default:
         return SoundValueSlotBytes;
     }

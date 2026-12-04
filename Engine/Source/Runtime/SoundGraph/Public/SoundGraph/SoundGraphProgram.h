@@ -142,6 +142,15 @@ public:
         return Span<const SoundGraphClip>(clips_.Data(), clips_.Size());
     }
 
+    // 프로그램이 쥔 String·배열 상수다(칸 값은 이 표의 원소 주소다 — 3.57.29절).
+    Span<const SoundGraphString> Strings() const noexcept {
+        return Span<const SoundGraphString>(strings_.Data(), strings_.Size());
+    }
+
+    Span<const SoundGraphArray> Arrays() const noexcept {
+        return Span<const SoundGraphArray>(arrays_.Data(), arrays_.Size());
+    }
+
 private:
     friend class SoundGraphBuilder;
     friend struct SoundGraphProgramAccess;
@@ -152,6 +161,8 @@ private:
     Array<SoundGraphConstant> constants_;
     Array<SoundGraphInput> inputs_;
     Array<SoundGraphClip> clips_;
+    Array<SoundGraphString> strings_;
+    Array<SoundGraphArray> arrays_;
     audio::ChannelLayout outputFormat_ = audio::ChannelLayout::Mono;
     uint32 outputSlots_[audio::MaxOutputChannels] = {};
     uint32 finishedSlot_ = NoSoundSlot;
@@ -175,6 +186,13 @@ public:
     // 노드 출력 → 노드 입력. 입력 하나는 한 번만 이을 수 있다.
     Result<void> Connect(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin) noexcept;
 
+    // 지연 연결이다(3.57.28절 — 지연 변수): 받는 노드가 원천 노드보다 먼저 돌아(순서가 거꾸로) 칸에
+    // 남은 직전 블록 값을 읽는다. 원천 칸은 다른 출력이 다시 쓰지 않는다(지속 칸). 같은 노드끼리는
+    // 순서 제약이 없다. 이 간선은 순환 검사에서 거꾸로 센다 — 받는 노드가 일반 간선으로 원천에
+    // 닿으면 Cycle이다. 오류는 Connect와 같다.
+    Result<void> ConnectDelayed(uint32 fromNode, uint32 fromPin, uint32 toNode,
+                                uint32 toPin) noexcept;
+
     // 그래프 입력 → 노드 입력.
     Result<void> ConnectInput(uint32 input, uint32 toNode, uint32 toPin) noexcept;
 
@@ -185,6 +203,14 @@ public:
 
     // 프로그램이 쥘 clip 상수를 더한다(번호). null pcm은 InvalidArgument다.
     Result<uint32> AddClip(SharedPtr<const SoundPcm> pcm) noexcept;
+
+    // 프로그램이 쥘 String 상수를 더한다(번호 — SoundValue intValue에 둔다, 3.57.29절).
+    Result<uint32> AddString(StringView text) noexcept;
+
+    // 프로그램이 쥘 배열 상수를 더한다(번호). elements는 원소 타입 값이고 Clip·String 원소는 빌더
+    // 표 번호(intValue — No* 허용)다. 배열 타입이 아니거나 원소 타입·번호가 틀리면 InvalidArgument,
+    // 원소가 MaxSoundGraphArray를 넘으면 CapacityExceeded다.
+    Result<uint32> AddArray(SoundPinType arrayType, Span<const SoundValue> elements) noexcept;
 
     // PCM 없는 clip 칸을 더한다(번호 — 직렬화 전용, 3.57.18절). 쿠킹·편집 도구가 에셋 clip 표
     // 번호만 적은 프로그램을 쓸 때 쓴다. 이런 칸이 있는 프로그램은 인스턴스를 만들 수 없다(byte로
@@ -224,8 +250,23 @@ private:
         uint32 fromInput = NoSoundSlot;
         SoundValue value;
         bool hasValue = false;
+        // 지연 연결이다(ConnectDelayed).
+        bool delayed = false;
     };
 
+    // 빌더 배열 상수다(원소는 SoundValue — Clip·String은 표 번호).
+    struct PendingArray {
+        explicit PendingArray(Allocator& allocator) noexcept : elements(allocator) {
+        }
+
+        SoundPinType type = SoundPinType::FloatArray;
+        Array<SoundValue> elements;
+    };
+
+    Result<void> ConnectNode(uint32 fromNode, uint32 fromPin, uint32 toNode, uint32 toPin,
+                             bool delayed) noexcept;
+    // 값의 표 번호(Clip·String·배열)가 이 빌더 표 안인가(No* 허용).
+    bool ValidTableValue(const SoundValue& value) const noexcept;
     Result<void> Fail(SoundGraphBuildCode code, ErrorCode error, uint32 node, uint32 pin) noexcept;
     Result<SoundPinType> OutputType(uint32 node, uint32 pin) noexcept;
 
@@ -235,6 +276,8 @@ private:
     Array<SoundPinType> outputTypes_;
     Array<SoundGraphInput> inputs_;
     Array<SoundGraphClip> clips_;
+    Array<String> strings_;
+    Array<PendingArray> arrays_;
     audio::ChannelLayout outputFormat_ = audio::ChannelLayout::Mono;
     bool formatSet_ = false;
     uint32 outputNodes_[audio::MaxOutputChannels] = {};

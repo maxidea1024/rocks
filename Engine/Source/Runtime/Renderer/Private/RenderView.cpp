@@ -104,6 +104,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "pre-exposure is not positive";
     }
 
+    if (desc.renderPath != RenderPath::ForwardPlus && desc.renderPath != RenderPath::Deferred) {
+        return "unknown render path";
+    }
+
     if (desc.projection == ViewProjection::Perspective) {
         if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
             !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {
@@ -130,6 +134,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     RenderView view;
     view.id = desc.id;
     view.projection = desc.projection;
+    view.renderPath = desc.renderPath;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = MakeViewRotation(desc.cameraRotation);
     const double width = static_cast<double>(desc.renderSize.x);

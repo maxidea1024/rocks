@@ -29,7 +29,7 @@ bool IsValueType(SoundPinType type) noexcept {
 
 SoundGraphProgram::SoundGraphProgram(Allocator& allocator) noexcept
     : nodes_(allocator), pinSlots_(allocator), slots_(allocator), constants_(allocator),
-      inputs_(allocator), clips_(allocator) {
+      inputs_(allocator), clips_(allocator), strings_(allocator), arrays_(allocator) {
     for (uint32& slot : outputSlots_) {
         slot = NoSoundSlot;
     }
@@ -47,7 +47,7 @@ uint32 SoundGraphProgram::FindInput(StringView name) const noexcept {
 
 SoundGraphBuilder::SoundGraphBuilder(Allocator& allocator) noexcept
     : allocator_(allocator), nodes_(allocator), sources_(allocator), outputTypes_(allocator),
-      inputs_(allocator), clips_(allocator) {
+      inputs_(allocator), clips_(allocator), strings_(allocator), arrays_(allocator) {
     // 기본 입력(OnPlay·StartTime)이다. 이름 할당 실패는 Build가 TooManyInputs가 아니라 메모리로
     // 본다(첫 오류).
     SoundGraphInput onPlay(allocator);
@@ -146,11 +146,8 @@ Result<uint32> SoundGraphBuilder::AddInput(StringView name, SoundPinType type,
     }
 
     // 그래프 입력은 파라미터라 값 타입과 Trigger만 된다(Audio 입력 형식은 Patch — f9).
-    const bool badClip =
-        type == SoundPinType::Clip && defaultValue.intValue != NoSoundClip &&
-        (defaultValue.intValue < 0 || static_cast<usize>(defaultValue.intValue) >= clips_.Size());
     if (name.IsEmpty() || type == SoundPinType::Audio ||
-        (IsValueType(type) && defaultValue.type != type) || badClip) {
+        (IsValueType(type) && (defaultValue.type != type || !ValidTableValue(defaultValue)))) {
         (void)Fail(SoundGraphBuildCode::TypeMismatch, ErrorCode::InvalidArgument, NoSoundSlot,
                    input);
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
@@ -183,6 +180,16 @@ Result<SoundPinType> SoundGraphBuilder::OutputType(uint32 node, uint32 pin) noex
 
 Result<void> SoundGraphBuilder::Connect(uint32 fromNode, uint32 fromPin, uint32 toNode,
                                         uint32 toPin) noexcept {
+    return ConnectNode(fromNode, fromPin, toNode, toPin, false);
+}
+
+Result<void> SoundGraphBuilder::ConnectDelayed(uint32 fromNode, uint32 fromPin, uint32 toNode,
+                                               uint32 toPin) noexcept {
+    return ConnectNode(fromNode, fromPin, toNode, toPin, true);
+}
+
+Result<void> SoundGraphBuilder::ConnectNode(uint32 fromNode, uint32 fromPin, uint32 toNode,
+                                            uint32 toPin, bool delayed) noexcept {
     auto type = OutputType(fromNode, fromPin);
     if (!type) {
         return Result<void>::Failure(type.Error());
@@ -204,6 +211,7 @@ Result<void> SoundGraphBuilder::Connect(uint32 fromNode, uint32 fromPin, uint32 
 
     source.fromNode = fromNode;
     source.fromPin = fromPin;
+    source.delayed = delayed;
     return Result<void>::Success();
 }
 
@@ -233,9 +241,7 @@ Result<void> SoundGraphBuilder::SetDefault(uint32 node, uint32 pin,
     }
 
     InputSource& source = sources_[nodes_[node].firstInput + pin];
-    if (!IsValueType(source.type) || value.type != source.type ||
-        (value.type == SoundPinType::Clip && value.intValue != NoSoundClip &&
-         (value.intValue < 0 || static_cast<usize>(value.intValue) >= clips_.Size()))) {
+    if (!IsValueType(source.type) || value.type != source.type || !ValidTableValue(value)) {
         return Fail(SoundGraphBuildCode::TypeMismatch, ErrorCode::InvalidArgument, node, pin);
     }
 
@@ -251,6 +257,88 @@ Result<uint32> SoundGraphBuilder::AddClip(SharedPtr<const SoundPcm> pcm) noexcep
 
     const uint32 index = static_cast<uint32>(clips_.Size());
     if (!clips_.TryPushBack(SoundGraphClip{Move(pcm)})) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<uint32>::Success(index);
+}
+
+bool SoundGraphBuilder::ValidTableValue(const SoundValue& value) const noexcept {
+    const auto inTable = [&](usize size) noexcept {
+        return value.intValue == NoSoundClip ||
+               (value.intValue >= 0 && static_cast<usize>(value.intValue) < size);
+    };
+
+    if (value.type == SoundPinType::Clip) {
+        return inTable(clips_.Size());
+    }
+
+    if (value.type == SoundPinType::String) {
+        return inTable(strings_.Size());
+    }
+
+    if (IsSoundArrayType(value.type)) {
+        return inTable(arrays_.Size()) &&
+               (value.intValue == NoSoundArray ||
+                arrays_[static_cast<usize>(value.intValue)].type == value.type);
+    }
+
+    return true;
+}
+
+Result<uint32> SoundGraphBuilder::AddString(StringView text) noexcept {
+    // 같은 값이면 같은 번호다(변수 처음 값 비교가 번호 비교가 된다).
+    for (uint32 existing = 0; existing < strings_.Size(); ++existing) {
+        if (strings_[existing].View() == text) {
+            return Result<uint32>::Success(existing);
+        }
+    }
+
+    const uint32 index = static_cast<uint32>(strings_.Size());
+    String copy(allocator_);
+    if (!copy.TryAssign(text) || !strings_.TryPushBack(Move(copy))) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<uint32>::Success(index);
+}
+
+Result<uint32> SoundGraphBuilder::AddArray(SoundPinType arrayType,
+                                           Span<const SoundValue> elements) noexcept {
+    if (!IsSoundArrayType(arrayType)) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (elements.Size() > MaxSoundGraphArray) {
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const SoundPinType element = SoundArrayElementType(arrayType);
+    for (const SoundValue& value : elements) {
+        if (value.type != element || !ValidTableValue(value)) {
+            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    for (uint32 existing = 0; existing < arrays_.Size(); ++existing) {
+        const PendingArray& other = arrays_[existing];
+        bool same = other.type == arrayType && other.elements.Size() == elements.Size();
+        for (usize at = 0; same && at < elements.Size(); ++at) {
+            const SoundValue& left = other.elements[at];
+            const SoundValue& right = elements[at];
+            same = left.floatValue == right.floatValue && left.intValue == right.intValue &&
+                   left.boolValue == right.boolValue && left.timeValue == right.timeValue;
+        }
+
+        if (same) {
+            return Result<uint32>::Success(existing);
+        }
+    }
+
+    const uint32 index = static_cast<uint32>(arrays_.Size());
+    PendingArray pending(allocator_);
+    pending.type = arrayType;
+    if (!pending.elements.TryAppend(elements) || !arrays_.TryPushBack(Move(pending))) {
         return Result<uint32>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -345,7 +433,8 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     SoundGraphProgram& program = *made.Value().Get();
     const uint32 nodeCount = static_cast<uint32>(nodes_.Size());
 
-    // 1. 위상 정렬(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적).
+    // 1. 위상 정렬(깊이 단위, 같은 깊이는 노드 번호 순 — 결정적). 지연 연결은 거꾸로(받는 노드 →
+    // 원천 노드) 센다 — 받는 노드가 먼저 돌아 직전 블록 값을 읽는다.
     Array<uint32> indegree(allocator_);
     Array<uint32> order(allocator_);
     Array<uint32> position(allocator_);
@@ -365,8 +454,15 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
     for (uint32 node = 0; node < nodeCount; ++node) {
         const PendingNode& pending = nodes_[node];
         for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
-            if (sources_[pending.firstInput + pin].fromNode != NoSoundSlot) {
+            const InputSource& source = sources_[pending.firstInput + pin];
+            if (source.fromNode == NoSoundSlot) {
+                continue;
+            }
+
+            if (!source.delayed) {
                 ++indegree[node];
+            } else if (source.fromNode != node) {
+                ++indegree[source.fromNode];
             }
         }
     }
@@ -395,14 +491,28 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             (void)order.TryPushBack(node);
         }
 
-        // 이 깊이 노드를 원천으로 쓰는 입력의 차수를 내린다.
+        // 이 깊이 노드에서 나가는 순서 간선의 차수를 내린다(일반은 원천 → 받는 노드, 지연은 받는
+        // 노드 → 원천).
+        const usize levelStart = order.Size() - level.Size();
+        const auto inLevel = [&](uint32 node) noexcept {
+            return placed[node] != 0 && position[node] >= levelStart;
+        };
+
         for (uint32 node = 0; node < nodeCount; ++node) {
             const PendingNode& pending = nodes_[node];
             for (uint32 pin = 0; pin < pending.inputCount; ++pin) {
-                const uint32 from = sources_[pending.firstInput + pin].fromNode;
-                if (from != NoSoundSlot && placed[from] != 0 && placed[node] == 0 &&
-                    position[from] >= order.Size() - level.Size()) {
-                    --indegree[node];
+                const InputSource& source = sources_[pending.firstInput + pin];
+                const uint32 from = source.fromNode;
+                if (from == NoSoundSlot) {
+                    continue;
+                }
+
+                if (!source.delayed) {
+                    if (inLevel(from) && placed[node] == 0) {
+                        --indegree[node];
+                    }
+                } else if (from != node && inLevel(node) && placed[from] == 0) {
+                    --indegree[from];
                 }
             }
         }
@@ -427,7 +537,12 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             const InputSource& source = sources_[pending.firstInput + pin];
             if (source.fromNode != NoSoundSlot) {
                 uint32& use = lastUse[nodes_[source.fromNode].firstOutput + source.fromPin];
-                use = use == SlotLivesForever || use > position[node] ? use : position[node];
+                if (source.delayed) {
+                    // 지연 원천은 블록 사이에 값을 쥔다(지속 칸).
+                    use = SlotLivesForever;
+                } else if (use != SlotLivesForever && use < position[node]) {
+                    use = position[node];
+                }
             }
         }
     }
@@ -465,12 +580,59 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         program.clips_[index] = clips_[index];
     }
 
+    // String·배열 상수 표다(칸 값은 원소 주소라 이후 크기를 바꾸지 않는다).
+    if (!program.strings_.TryReserve(strings_.Size()) ||
+        !program.arrays_.TryReserve(arrays_.Size())) {
+        return Built::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const String& text : strings_) {
+        SoundGraphString copy(allocator);
+        if (!copy.text.TryAssign(text.View()) || !program.strings_.TryPushBack(Move(copy))) {
+            return Built::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    const auto tableEntry = [](int32 index, auto& table) noexcept {
+        return index >= 0 && static_cast<usize>(index) < table.Size()
+                   ? &table[static_cast<usize>(index)]
+                   : nullptr;
+    };
+
+    Array<SoundValue> resolved(allocator_);
+    for (const PendingArray& pending : arrays_) {
+        resolved.Clear();
+        if (!resolved.TryAppend(pending.elements.View())) {
+            return Built::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (SoundValue& element : resolved) {
+            element.clipValue = element.type == SoundPinType::Clip
+                                    ? tableEntry(element.intValue, program.clips_)
+                                    : nullptr;
+            element.stringValue = element.type == SoundPinType::String
+                                      ? tableEntry(element.intValue, program.strings_)
+                                      : nullptr;
+        }
+
+        SoundGraphArray array(allocator);
+        array.type = pending.type;
+        if (auto filled = FillSoundGraphArray(array, resolved.View()); !filled) {
+            return Built::Failure(filled.Error());
+        }
+
+        if (!program.arrays_.TryPushBack(Move(array))) {
+            return Built::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
     const auto resolveClip = [&](SoundValue value) noexcept {
         if (value.type == SoundPinType::Clip) {
-            value.clipValue =
-                value.intValue >= 0 && static_cast<usize>(value.intValue) < program.clips_.Size()
-                    ? &program.clips_[static_cast<usize>(value.intValue)]
-                    : nullptr;
+            value.clipValue = tableEntry(value.intValue, program.clips_);
+        } else if (value.type == SoundPinType::String) {
+            value.stringValue = tableEntry(value.intValue, program.strings_);
+        } else if (IsSoundArrayType(value.type)) {
+            value.arrayValue = tableEntry(value.intValue, program.arrays_);
         }
 
         return value;
@@ -498,6 +660,10 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
         return Built::Failure(ErrorCode::OutOfMemory);
     }
 
+    for (uint32& slot : outputSlot) {
+        slot = NoSoundSlot;
+    }
+
     for (uint32 at = 0; at < nodeCount; ++at) {
         const uint32 node = order[at];
         const PendingNode& pending = nodes_[node];
@@ -523,7 +689,13 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
             const InputSource& source = sources_[pending.firstInput + pin];
             uint32 slot = NoSoundSlot;
             if (source.fromNode != NoSoundSlot) {
-                slot = outputSlot[nodes_[source.fromNode].firstOutput + source.fromPin];
+                uint32& from = outputSlot[nodes_[source.fromNode].firstOutput + source.fromPin];
+                // 지연 원천은 아직 돌지 않았을 수 있다 — 칸을 지금 정한다(재사용 없는 새 칸).
+                from = from == NoSoundSlot
+                           ? addSlot(
+                                 outputTypes_[nodes_[source.fromNode].firstOutput + source.fromPin])
+                           : from;
+                slot = from;
             } else if (source.fromInput != NoSoundSlot) {
                 slot = program.inputs_[source.fromInput].slot;
             } else if (source.type == SoundPinType::Audio) {
@@ -550,11 +722,13 @@ SoundGraphBuilder::Build(Allocator& allocator, SoundGraphBuildError& error) noex
 
         for (uint32 pin = 0; pin < pending.outputCount; ++pin) {
             const uint32 output = pending.firstOutput + pin;
-            uint32 slot = NoSoundSlot;
-            if (outputTypes_[output] == SoundPinType::Audio && !freeAudio.IsEmpty()) {
+            // 지연 연결의 받는 노드가 먼저 정한 칸이면 그대로 쓴다.
+            uint32 slot = outputSlot[output];
+            if (slot == NoSoundSlot && outputTypes_[output] == SoundPinType::Audio &&
+                !freeAudio.IsEmpty()) {
                 slot = freeAudio[freeAudio.Size() - 1];
                 (void)freeAudio.TryRemoveAt(freeAudio.Size() - 1);
-            } else {
+            } else if (slot == NoSoundSlot) {
                 slot = addSlot(outputTypes_[output]);
             }
 

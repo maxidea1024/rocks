@@ -292,6 +292,10 @@ Span<const SharedPtr<Element>> ClippingRow::ActiveChildren() const noexcept {
 }
 
 Result<void> ClippingRow::RebuildActive() noexcept {
+    // 배치마다 다시 지으므로 활성 집합이 실제로 바뀔 때만 입력 경로 바뀜을 알린다(자식 순서는
+    // 고정이라 개수와 마지막 자식으로 판정한다 — 자식 붙임·뗌은 Element가 따로 알린다).
+    const usize beforeCount = active_.Size();
+    const Element* beforeLast = beforeCount ? active_[beforeCount - 1].Get() : nullptr;
     active_.Clear();
     const usize visible = firstClipped_ < ItemCount() ? firstClipped_ : ItemCount();
     auto reserved = active_.TryReserve(visible + 1);
@@ -305,6 +309,12 @@ Result<void> ClippingRow::RebuildActive() noexcept {
 
     if (overflow_ && IsOverflowing()) {
         (void)active_.TryPushBack(overflow_);
+    }
+
+    // 넘쳐 빠진 자식은 입력 경로에서도 빠진다(36.10절 DT2).
+    const Element* afterLast = active_.IsEmpty() ? nullptr : active_[active_.Size() - 1].Get();
+    if (active_.Size() != beforeCount || afterLast != beforeLast) {
+        NoteInputPathChanged();
     }
 
     return Result<void>::Success();

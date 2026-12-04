@@ -1073,6 +1073,7 @@ ShaderFormatFacts MakeShaderFormatFacts(const ShaderFormatDefinition& definition
     facts.deviceRequirements = definition.deviceRequirements;
     facts.platformClasses = definition.platformClasses;
     facts.capabilityTier = definition.capabilityTier;
+    facts.renderPaths = definition.renderPaths;
     return facts;
 }
 

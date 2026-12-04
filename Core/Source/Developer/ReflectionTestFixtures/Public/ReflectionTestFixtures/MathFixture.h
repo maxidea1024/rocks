@@ -15,10 +15,10 @@
 #include <Object/Object.h>
 #include <Platform/Memory.h>
 
-// 수학 미러 필드·함수 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f4 — Sparks host의 수학 값
-// 대응). 미러 14종 Notify 필드, setter 필드(aimed — Apply가 호출 수를 센다), 읽기 getter 필드
-// (viewed — getter는 메모리에 (1, 0, 0)을 더한 값), ReadOnly 미러 필드(fixed), float32 단일 값,
-// 표 밖 미러(cell)·미러 Optional(maybe), 수학 매개변수·반환 함수를 둔다. 생성 setter를 모듈 밖
+// 수학 미러 필드·함수 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f4 — Sparks host의
+// 수학 값 대응). 미러 14종 Notify 필드, setter 필드(aimed — Apply가 호출 수를 센다), 읽기 getter
+// 필드 (viewed — getter는 메모리에 (1, 0, 0)을 더한 값), ReadOnly 미러 필드(fixed), float32 단일
+// 값, 표 밖 미러(cell)·미러 Optional(maybe), 수학 매개변수·반환 함수를 둔다. 생성 setter를 모듈 밖
 // 시험에서 거치므로 클래스를 export한다.
 namespace rocks::reflection_fixture {
 

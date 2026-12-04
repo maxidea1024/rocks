@@ -1202,10 +1202,19 @@ TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
     REQUIRE(bench.Make());
     PropertyGrid& grid = *bench.grid;
     REQUIRE(grid.Tree() && grid.VerticalScrollBar());
-    CHECK(grid.Tree()->GetGeometry().size.x == bench.window.x);
+    CHECK(grid.Tree()->RowAreaWidth() == bench.window.x);
+    CHECK(!grid.Tree()->IsScrollbarVisible());
     bench.window = PropertyGridShortWindow;
     bench.Frame(0);
-    CHECK(grid.Tree()->GetGeometry().size.x == bench.window.x - PropertyGridScrollBarWidth);
+    // 목록 막대가 16 칸을 비우고, 스타일 두께 막대가 칸 가운데다(38장·35.13).
+    CHECK(grid.Tree()->IsScrollbarVisible());
+    CHECK(grid.Tree()->RowAreaWidth() == bench.window.x - PropertyGridScrollBarWidth);
+    const float thickness = grid.VerticalScrollBar()->GetStyle().thickness;
+    const float side = (PropertyGridScrollBarWidth - thickness) * 0.5f;
+    CHECK(grid.VerticalScrollBar()->GetGeometry().size.x == thickness);
+    CHECK(grid.VerticalScrollBar()->GetGeometry().layout.Apply({}).x ==
+          grid.Tree()->GetGeometry().layout.Apply({}).x + grid.Tree()->GetGeometry().size.x - side -
+              thickness);
     // 막대가 나타난 그 배치에서 이미 폭·높이가 있다(측정에서 빠지지 않는다).
     CHECK(grid.VerticalScrollBar()->GetGeometry().size.x > 0 &&
           grid.VerticalScrollBar()->GetGeometry().size.y > 0);
@@ -1215,7 +1224,7 @@ TEST(ToolElements_PropertyGridScrollBarRowFocusAndFactories) {
     REQUIRE(grid.Tree()->SetScrollOffset(0));
     bench.window = PropertyGridTestWindow;
     bench.Frame(0);
-    CHECK(grid.Tree()->GetGeometry().size.x == bench.window.x);
+    CHECK(grid.Tree()->RowAreaWidth() == bench.window.x);
 
     // 값 칸 안 초점을 둔 채 그 행이 걸러지면 초점이 남지 않는다.
     bench.source.notesEnabled = true;

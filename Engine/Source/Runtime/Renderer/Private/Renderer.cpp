@@ -411,6 +411,15 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             return grid;
         }
 
+        // Forward+ 광원 View 상수(24.5절 RS1d)다.
+        const LightGridLayout& gridLayout = result.lightGrid.layout;
+        result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
+                                               result.lightGrid.localCount, gridLayout.pixelSize,
+                                               0u};
+        result.constants.lightGridSize = {gridLayout.sizeX, gridLayout.sizeY, gridLayout.sizeZ, 0u};
+        result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
+                                             static_cast<float>(gridLayout.zParams.o),
+                                             static_cast<float>(gridLayout.zParams.s), 0.0f};
         if (result.lightGrid.pixelSizeRaised && !lightGridRaiseLogged_) {
             lightGridRaiseLogged_ = true;
             Log::Warning(LogRenderer,

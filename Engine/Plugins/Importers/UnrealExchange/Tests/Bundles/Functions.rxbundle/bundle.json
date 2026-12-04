@@ -58,6 +58,11 @@
       "file": "assets/Game/RxFunctions/MI_B.json"
     },
     {
+      "objectPath": "/Game/RxFunctions/MI_NoParent.MI_NoParent",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxFunctions/MI_NoParent.json"
+    },
+    {
       "objectPath": "/Game/RxFunctions/MPC_Golden.MPC_Golden",
       "class": "MaterialParameterCollection",
       "file": "assets/Game/RxFunctions/MPC_Golden.json"

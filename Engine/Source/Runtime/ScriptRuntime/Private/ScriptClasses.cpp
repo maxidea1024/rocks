@@ -5,6 +5,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Containers/OrderedSet.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
@@ -23,9 +24,9 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 
-// Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime.ko.md 10절 — SR-D8·SR-D9·SR-D10):
-// TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔ 엔진 상자), instance
-// hook(attach·release).
+// Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime/README.ko.md 10절 —
+// SR-D8·SR-D9·SR-D10): TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔
+// 엔진 상자), instance hook(attach·release).
 namespace rocks {
 
 namespace detail {
@@ -378,6 +379,16 @@ struct ScriptClassOps {
 
             slot.owned = made.Value();
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
+            // Core 검증은 native 파생만 본다 — Sparks 클래스 대상은 TypeId로 다시 본다(12절
+            // EI2f8d2b).
+            if (runtime.host_.IsOtherTypeObject(value.Handle(), field.value.type)) {
+                Log::Error(LogScriptClass,
+                           "Engine write to script field {Field} of {Class} was rejected: the "
+                           "object is not of the field's target type",
+                           field.name, field.owner->name.View());
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
             auto encoded = runtime.host_.ToVm(value.Handle());
             if (!encoded) {
                 return Result<void>::Failure(encoded.Error());
@@ -673,6 +684,652 @@ struct ScriptClassOps {
         slot.owned = made.Value();
         WritePrepared(prepared, slot);
         return Result<void>::Success();
+    }
+
+    // ---- 배열 필드(12절 EI2f8d1a — 고정 원소 형식, 상자 Array<T>) ----
+
+    // 원소 T의 VM 모양이다(EI2f6 원소 모양 — 수·enum Scalar 1, Soft Scalar 2(`zs2`), 수학 Scalar n,
+    // weak Ref 1, 문자열 Buf 1).
+    template <class T>
+    static void ArrayElementShape(const ScriptFieldRecord& field, uint8& bank,
+                                  uint8& slots) noexcept {
+        if constexpr (IsSameV<T, String>) {
+            bank = BufBank;
+            slots = 1;
+        } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+            bank = ScalarBank;
+            slots = 2;
+        } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
+            bank = RefBank;
+            slots = 1;
+        } else if constexpr (IsClassV<T>) {
+            bank = ScalarBank;
+            slots = field.mirror->slots;
+        } else {
+            bank = ScalarBank;
+            slots = 1;
+        }
+    }
+
+    // VM 배열 버퍼 → 상자 Array<T>(원소마다 — 버퍼 모양이 원소 모양과 다르면 원인 로그 뒤 load
+    // 실패).
+    // 컨테이너 C(Array<T> 또는 OrderedSet<T> — 12절 EI2f8d1a·f8d2a)에 원소 하나를 넣는다.
+    template <class T>
+    static Result<void> AppendElement(const ScriptFieldRecord&, uint32, Array<T>& out,
+                                      T&& value) noexcept {
+        return out.TryPushBack(Move(value));
+    }
+
+    // VM Set의 원소는 고유하다 — 엔진 같음으로 겹치면 VM 계약 위반이라 조용히 빼지 않고 거부한다.
+    template <class T>
+    static Result<void> AppendElement(const ScriptFieldRecord& field, uint32 index,
+                                      OrderedSet<T>& out, T&& value) noexcept {
+        auto added = out.Add(Move(value));
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() == InsertOutcome::AlreadyPresent) {
+            Log::Error(LogScriptClass,
+                       "Script field {Field} of {Class} element {Index} repeats an earlier set "
+                       "element",
+                       field.name, field.owner->name.View(), index);
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        return Result<void>::Success();
+    }
+
+    template <class T>
+    static Result<void> ReserveElements(Array<T>& out, usize count) noexcept {
+        return out.TryReserve(count);
+    }
+
+    template <class T>
+    static Result<void> ReserveElements(OrderedSet<T>& out, usize count) noexcept {
+        return out.Reserve(count);
+    }
+
+    template <class C, class T>
+    static Result<void> LoadArray(const RuntimeExternalFieldOps& self,
+                                  const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // VM Set은 원소를 key 자리에 둔다(LC5b2).
+        constexpr bool set = !IsSameV<C, Array<T>>;
+        C& out = *static_cast<C*>(box);
+        out.Clear();
+        const sparks::VmBuffer* buffer = storage.Value().buffers[field.location.at];
+        if (buffer == nullptr) {
+            return Result<void>::Success(); // NeedsInit attach의 `$init` 전 — 빈 배열
+        }
+
+        uint8 bank = 0;
+        uint8 slots = 0;
+        ArrayElementShape<T>(field, bank, slots);
+        // 빈 VM 배열(빈 리터럴)은 원소 배치 표지가 0일 수 있다 — 원소가 있을 때만 모양을 본다.
+        const bool shaped =
+            set ? buffer->keyBank == bank && buffer->keySlots == slots && buffer->valueSlots == 0
+                : buffer->valueBank == bank && buffer->valueSlots == slots && buffer->keySlots == 0;
+        if (buffer->kind != (set ? sparks::VmBufferKind::Set : sparks::VmBufferKind::Array) ||
+            (buffer->count != 0 && !shaped)) {
+            Log::Error(LogScriptClass,
+                       "Script field {Field} of {Class} holds a container (kind {Kind}, element "
+                       "bank {Bank} x{Slots}, key x{Keys}) that does not match its element type "
+                       "(bank {ExpectedBank} x{ExpectedSlots})",
+                       field.name, field.owner->name.View(), static_cast<uint32>(buffer->kind),
+                       buffer->valueBank, buffer->valueSlots, buffer->keySlots, bank, slots);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto reserved = ReserveElements(out, buffer->count); !reserved) {
+            return reserved;
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        for (uint32 index = 0; index < buffer->count; ++index) {
+            const uint64* element = sparks::VmContainerElement(buffer, index);
+            if constexpr (IsSameV<T, String>) {
+                const auto* text =
+                    reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(element[0]));
+                String made(out.GetAllocator());
+                if (auto assigned = made.TryAssign(sparks::VmStringOf(text)); !assigned) {
+                    return assigned;
+                }
+
+                if (auto added = AppendElement(field, index, out, Move(made)); !added) {
+                    return added;
+                }
+            } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+                SoftObjectRef<Object> made(out.GetAllocator());
+                made.asset = AssetId{ScriptHost::AssetOfSlots(element[0], element[1])};
+                if (auto added = AppendElement(field, index, out, Move(made)); !added) {
+                    return added;
+                }
+            } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
+                if (auto pushed = AppendElement(
+                        field, index, out, WeakObjectRef<Object>(runtime.host_.FromVm(element[0])));
+                    !pushed) {
+                    return pushed;
+                }
+            } else if constexpr (IsClassV<T>) {
+                double values[script_math::MaxMathSlots] = {};
+                if (!script_math::ValuesFromSlots(*field.mirror, element, values)) {
+                    Log::Error(LogScriptClass,
+                               "Script field {Field} of {Class} element {Index} holds a value its "
+                               "engine field cannot store",
+                               field.name, field.owner->name.View(), index);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                T value{};
+                field.mirror->toBox(values, &value);
+                if (auto pushed = AppendElement(field, index, out, Move(value)); !pushed) {
+                    return pushed;
+                }
+            } else {
+                T value{};
+                FromScalar(element[0], value);
+                if (auto pushed = AppendElement(field, index, out, Move(value)); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 상자 Array<T> → 새 VM 배열 버퍼(원소마다 — VM이 담을 수 없는 원소는 원인 로그 뒤 거부, 예산
+    // 검사).
+    template <class C, class T>
+    static Result<void> PrepareArray(const RuntimeExternalFieldOps& self,
+                                     const ExternalFieldTarget& target, void* box,
+                                     PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        sparks::VmExecution& execution = runtime.session_.Execution();
+        constexpr bool set = !IsSameV<C, Array<T>>;
+        const C& value = *static_cast<const C*>(box);
+        usize size = 0;
+        if constexpr (set) {
+            size = value.Count();
+        } else {
+            size = value.Size();
+        }
+
+        uint8 bank = 0;
+        uint8 slots = 0;
+        ArrayElementShape<T>(field, bank, slots);
+        Array<uint64> elements(*runtime.allocator_);
+        Array<sparks::VmBuffer*> children(*runtime.allocator_);
+        const auto release = [&]() noexcept {
+            for (sparks::VmBuffer* child : children) {
+                execution.Release(child);
+            }
+        };
+        const auto reject = [&](usize index, const char* why) noexcept {
+            release();
+            Log::Error(LogScriptClass,
+                       "Engine write to script field {Field} of {Class} was rejected: element "
+                       "{Index} {Why}",
+                       field.name, field.owner->name.View(), index, StringView(why));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        };
+        if (auto sized = elements.TryResize(size * slots); !sized) {
+            return sized;
+        }
+
+        if (auto reserved = children.TryReserve(IsSameV<T, String> ? size : 0); !reserved) {
+            return reserved;
+        }
+
+        usize next = 0;
+        for (const T& item : value) {
+            const usize index = next++;
+            uint64* element = elements.Data() + index * slots;
+            if constexpr (IsSameV<T, String>) {
+                auto made = execution.NewString(item.View());
+                if (!made) {
+                    release();
+                    return Result<void>::Failure(made.Error());
+                }
+
+                static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+                element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
+            } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+                // Sparks `Soft<T>` 원소는 에셋 하나다(없음·하위 경로가 없다 — EI2f3).
+                if (item.asset.IsNull() || item.objectPath.ByteCount() != 0) {
+                    return reject(index, "is a soft reference that is null or has an object path");
+                }
+
+                ScriptHost::AssetSlots(item.asset.value, element[0], element[1]);
+            } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
+                // Core 검증은 native 파생만 본다 — Sparks 클래스 대상은 TypeId로 다시 본다(12절
+                // EI2f8d2b).
+                if (runtime.host_.IsOtherTypeObject(item.Handle(), field.element.type)) {
+                    return reject(index, "is an object that is not of the element target type");
+                }
+
+                auto encoded = runtime.host_.ToVm(item.Handle());
+                if (!encoded) {
+                    release();
+                    Log::Error(LogScriptClass,
+                               "Engine write to script field {Field} of {Class} was rejected: "
+                               "element {Index} is an object of another registry ({Error})",
+                               field.name, field.owner->name.View(), index,
+                               ErrorCodeName(encoded.Error()));
+                    return Result<void>::Failure(encoded.Error());
+                }
+
+                element[0] = encoded.Value();
+            } else if constexpr (IsClassV<T>) {
+                double components[script_math::MaxMathSlots] = {};
+                field.mirror->fromBox(&item, components);
+                if (!script_math::SlotsFromValues(*field.mirror, components, element)) {
+                    return reject(index, "is not finite");
+                }
+            } else {
+                if (!FiniteForVm(field, item)) {
+                    release();
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                element[0] = ToScalar(item);
+            }
+        }
+
+        // Set은 원소를 값 자리 표지로 주면 VM이 key 자리로 옮긴다(NewContainer — LC5b2).
+        auto made = execution.NewContainer(
+            set ? sparks::VmBufferKind::Set : sparks::VmBufferKind::Array,
+            sparks::EncodeContainerMarker(bank, slots, 0, 0), elements.View());
+        release(); // Buf 원소는 빌려 주었다(컨테이너가 참조를 더했다)
+        if (!made) {
+            // Set의 InvalidArgument는 원소가 VM 같음으로 겹친 계약 위반이다(엔진 같음과 같아야
+            // 한다).
+            Log::Error(LogScriptClass,
+                       "Engine write to script field {Field} of {Class} could not build its VM "
+                       "container ({Error})",
+                       field.name, field.owner->name.View(), ErrorCodeName(made.Error()));
+            return Result<void>::Failure(made.Error());
+        }
+
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = runtime.host_.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = BufBank;
+        if (!runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+            execution.Release(made.Value());
+            Log::Warning(LogScriptClass,
+                         "Engine write to script field {Field} of {Class} exceeds the script "
+                         "instance memory budget",
+                         field.name, field.owner->name.View());
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        slot.owned = made.Value();
+        WritePrepared(prepared, slot);
+        return Result<void>::Success();
+    }
+
+    // ---- enum·struct 원소 배열(12절 EI2f8d1b — 형식 지움 배열 상자, ExternalFieldStorage XF-D18)
+    // ----
+
+    static Result<void> LoadErasedArray(const RuntimeExternalFieldOps& self,
+                                        const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ErasedArray& out = *static_cast<ErasedArray*>(box);
+        const bool structure = field.element.kind == ValueKind::Struct;
+        if (structure) {
+            out.SetStructElements(field.structValueOps);
+        } else {
+            out.SetEnumElements(field.element.type);
+        }
+
+        out.Release();
+        const sparks::VmBuffer* buffer = storage.Value().buffers[field.location.at];
+        if (buffer == nullptr) {
+            return Result<void>::Success(); // NeedsInit attach의 `$init` 전 — 빈 배열
+        }
+
+        const uint8 bank = structure ? BufBank : ScalarBank;
+        if (buffer->kind != sparks::VmBufferKind::Array ||
+            (buffer->count != 0 &&
+             (buffer->valueBank != bank || buffer->valueSlots != 1 || buffer->keySlots != 0))) {
+            Log::Error(LogScriptClass,
+                       "Script field {Field} of {Class} holds a container that does not match its "
+                       "element type",
+                       field.name, field.owner->name.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto reserved = out.Reserve(buffer->count); !reserved) {
+            return reserved;
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        for (uint32 index = 0; index < buffer->count; ++index) {
+            const uint64* element = sparks::VmContainerElement(buffer, index);
+            if (auto appended = out.AppendDefault(); !appended) {
+                return appended;
+            }
+
+            Result<void> converted = Result<void>::Success();
+            if (structure) {
+                const auto* child =
+                    reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(element[0]));
+                if (child != nullptr) {
+                    converted = runtime.host_.WriteStructValue(
+                        PathTarget::Value(field.structType, field.structType.Struct(),
+                                          out.StructAt(index), out.GetAllocator())
+                            .AcceptingReadOnlyWrites(),
+                        field.structLayout, *child);
+                }
+            } else {
+                FieldValue value(*runtime.allocator_);
+                if (!runtime.host_.FromScalars(field.element, element, value)) {
+                    converted = Result<void>::Failure(ErrorCode::InvalidArgument);
+                } else {
+                    out.SetEnumAt(index, value.signedInteger);
+                }
+            }
+
+            if (!converted) {
+                Log::Error(LogScriptClass,
+                           "Script field {Field} of {Class} element {Index} cannot be taken by its "
+                           "engine field ({Error})",
+                           field.name, field.owner->name.View(), index,
+                           ErrorCodeName(converted.Error()));
+                return converted;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static Result<void> PrepareErasedArray(const RuntimeExternalFieldOps& self,
+                                           const ExternalFieldTarget& target, void* box,
+                                           PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord& field = *static_cast<const ScriptFieldRecord*>(self.context);
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        ScriptRuntime& runtime = *field.owner->runtime;
+        sparks::VmExecution& execution = runtime.session_.Execution();
+        ErasedArray& value = *static_cast<ErasedArray*>(box);
+        const bool structure = field.element.kind == ValueKind::Struct;
+        Array<uint64> elements(*runtime.allocator_);
+        Array<sparks::VmBuffer*> children(*runtime.allocator_);
+        const auto release = [&]() noexcept {
+            for (sparks::VmBuffer* child : children) {
+                execution.Release(child);
+            }
+        };
+        if (auto sized = elements.TryResize(value.Size()); !sized) {
+            return sized;
+        }
+
+        if (auto reserved = children.TryReserve(structure ? value.Size() : 0); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < value.Size(); ++index) {
+            if (structure) {
+                auto made = runtime.host_.StructBufferOf(
+                    execution,
+                    PathTarget::Value(field.structType, field.structType.Struct(),
+                                      value.StructAt(index), value.GetAllocator()),
+                    field.structLayout);
+                if (!made) {
+                    release();
+                    Log::Error(LogScriptClass,
+                               "Engine write to script field {Field} of {Class} element {Index} "
+                               "could not be converted ({Error})",
+                               field.name, field.owner->name.View(), index,
+                               ErrorCodeName(made.Error()));
+                    return Result<void>::Failure(made.Error());
+                }
+
+                static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+                elements[index] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
+            } else {
+                FieldValue enumerator(*runtime.allocator_);
+                enumerator.kind = ValueKind::Enum;
+                enumerator.type = field.element.type;
+                enumerator.signedInteger = value.EnumAt(index);
+                uint64 cases[ScriptHost::MaxValueSlots] = {};
+                if (!runtime.host_.ScalarsOf(field.element, enumerator, cases)) {
+                    Log::Error(LogScriptClass,
+                               "Engine write to script field {Field} of {Class} was rejected: "
+                               "element {Index} enumerator {Value} has no Sparks case (hidden or "
+                               "undeclared)",
+                               field.name, field.owner->name.View(), index,
+                               enumerator.signedInteger);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                elements[index] = cases[0];
+            }
+        }
+
+        auto made = execution.NewContainer(
+            sparks::VmBufferKind::Array,
+            sparks::EncodeContainerMarker(structure ? BufBank : ScalarBank, 1, 0, 0),
+            elements.View());
+        release(); // Buf 원소는 빌려 주었다(컨테이너가 참조를 더했다)
+        if (!made) {
+            // Set의 InvalidArgument는 원소가 VM 같음으로 겹친 계약 위반이다(엔진 같음과 같아야
+            // 한다).
+            Log::Error(LogScriptClass,
+                       "Engine write to script field {Field} of {Class} could not build its VM "
+                       "container ({Error})",
+                       field.name, field.owner->name.View(), ErrorCodeName(made.Error()));
+            return Result<void>::Failure(made.Error());
+        }
+
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = runtime.host_.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = BufBank;
+        if (!runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+            execution.Release(made.Value());
+            Log::Warning(LogScriptClass,
+                         "Engine write to script field {Field} of {Class} exceeds the script "
+                         "instance memory budget",
+                         field.name, field.owner->name.View());
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        slot.owned = made.Value();
+        WritePrepared(prepared, slot);
+        return Result<void>::Success();
+    }
+
+    static RuntimeExternalFieldOps ErasedArrayOps(const ScriptFieldRecord& field,
+                                                  const void*& nativeType) noexcept {
+        const bool structure = field.element.kind == ValueKind::Struct;
+        nativeType = structure ? field.structValueOps.nativeType : ErasedValueNativeType();
+        RuntimeExternalFieldOps ops = MakeErasedArrayExternalFieldOps(
+            field.structSlot, structure ? &field.structValueOps : nullptr);
+        ops.load = &LoadErasedArray;
+        ops.prepareStore = &PrepareErasedArray;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
+    template <class T, ValueKind Kind>
+    static RuntimeExternalFieldOps ArrayOpsOf() noexcept {
+        RuntimeExternalFieldOps ops = MakeExternalFieldOps<Array<T>, Kind>();
+        ops.load = &LoadArray<Array<T>, T>;
+        ops.prepareStore = &PrepareArray<Array<T>, T>;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
+    template <class T, ValueKind Kind>
+    static RuntimeExternalFieldOps SetOpsOf() noexcept {
+        RuntimeExternalFieldOps ops = MakeExternalFieldOps<OrderedSet<T>, Kind>();
+        ops.load = &LoadArray<OrderedSet<T>, T>;
+        ops.prepareStore = &PrepareArray<OrderedSet<T>, T>;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
+    }
+
+    // Set 원소(12절 EI2f8d2a — 고정 원소: 정수·bool·문자열·Soft).
+    static RuntimeExternalFieldOps SetOpsFor(const ScriptFieldRecord& field) noexcept {
+        switch (field.element.kind) {
+        case ValueKind::Bool:
+            return SetOpsOf<bool, ValueKind::Bool>();
+        case ValueKind::Int8:
+            return SetOpsOf<int8, ValueKind::Int8>();
+        case ValueKind::Int16:
+            return SetOpsOf<int16, ValueKind::Int16>();
+        case ValueKind::Int32:
+            return SetOpsOf<int32, ValueKind::Int32>();
+        case ValueKind::Int64:
+            return SetOpsOf<int64, ValueKind::Int64>();
+        case ValueKind::UInt8:
+            return SetOpsOf<uint8, ValueKind::UInt8>();
+        case ValueKind::UInt16:
+            return SetOpsOf<uint16, ValueKind::UInt16>();
+        case ValueKind::UInt32:
+            return SetOpsOf<uint32, ValueKind::UInt32>();
+        case ValueKind::UInt64:
+            return SetOpsOf<uint64, ValueKind::UInt64>();
+        case ValueKind::Utf8String:
+            return SetOpsOf<String, ValueKind::Utf8String>();
+        case ValueKind::SoftObjectReference:
+            return SetOpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
+        default:
+            platform::Fatal("Script set field element type has no external field ops");
+        }
+    }
+
+    template <class T>
+    static RuntimeExternalFieldOps MathArrayOps(const void*& nativeType) noexcept {
+        nativeType = NativeTypeKey<T>();
+        return ArrayOpsOf<T, ValueKind::Struct>();
+    }
+
+    static RuntimeExternalFieldOps ArrayOpsFor(const ScriptFieldRecord& field,
+                                               const void*& nativeType) noexcept {
+        switch (field.element.kind) {
+        case ValueKind::Bool:
+            return ArrayOpsOf<bool, ValueKind::Bool>();
+        case ValueKind::Int8:
+            return ArrayOpsOf<int8, ValueKind::Int8>();
+        case ValueKind::Int16:
+            return ArrayOpsOf<int16, ValueKind::Int16>();
+        case ValueKind::Int32:
+            return ArrayOpsOf<int32, ValueKind::Int32>();
+        case ValueKind::Int64:
+            return ArrayOpsOf<int64, ValueKind::Int64>();
+        case ValueKind::UInt8:
+            return ArrayOpsOf<uint8, ValueKind::UInt8>();
+        case ValueKind::UInt16:
+            return ArrayOpsOf<uint16, ValueKind::UInt16>();
+        case ValueKind::UInt32:
+            return ArrayOpsOf<uint32, ValueKind::UInt32>();
+        case ValueKind::UInt64:
+            return ArrayOpsOf<uint64, ValueKind::UInt64>();
+        case ValueKind::Float32:
+            return ArrayOpsOf<float, ValueKind::Float32>();
+        case ValueKind::Float64:
+            return ArrayOpsOf<double, ValueKind::Float64>();
+        case ValueKind::Utf8String:
+            return ArrayOpsOf<String, ValueKind::Utf8String>();
+        case ValueKind::SoftObjectReference:
+            return ArrayOpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
+        case ValueKind::WeakObjectReference:
+            return ArrayOpsOf<WeakObjectRef<Object>, ValueKind::WeakObjectReference>();
+        case ValueKind::Enum:
+            return ErasedArrayOps(field, nativeType);
+        case ValueKind::Struct:
+            if (field.mirror == nullptr) {
+                return ErasedArrayOps(field, nativeType);
+            }
+
+            break;
+        default:
+            platform::Fatal("Script array field element type has no external field ops");
+        }
+
+        const TypeId type = field.element.type;
+        if (type == TypeIdOf<Vec2d>()) {
+            return MathArrayOps<Vec2d>(nativeType);
+        }
+
+        if (type == TypeIdOf<Vec3d>()) {
+            return MathArrayOps<Vec3d>(nativeType);
+        }
+
+        if (type == TypeIdOf<Vec4d>()) {
+            return MathArrayOps<Vec4d>(nativeType);
+        }
+
+        if (type == TypeIdOf<Quatd>()) {
+            return MathArrayOps<Quatd>(nativeType);
+        }
+
+        if (type == TypeIdOf<Rotator<double>>()) {
+            return MathArrayOps<Rotator<double>>(nativeType);
+        }
+
+        if (type == TypeIdOf<LinearColor>()) {
+            return MathArrayOps<LinearColor>(nativeType);
+        }
+
+        if (type == TypeIdOf<Transform>()) {
+            return MathArrayOps<Transform>(nativeType);
+        }
+
+        platform::Fatal("Script math array element type has no external field ops");
     }
 
     // ---- `S?` 필드(12절 EI2f8c2 — 형식 지움 Optional<struct> 상자, ExternalFieldStorage XF-D17)
@@ -1191,7 +1848,9 @@ struct ScriptClassOps {
         }
 
         // 줄이는(narrow) 수학 필드만 담지 못할 수 있다(VM 값은 늘 유한하다).
-        if (found == nullptr || found->mirror == nullptr || !found->mirror->narrow) {
+        const bool array =
+            found != nullptr && (found->kind == ValueKind::Array || found->kind == ValueKind::Set);
+        if (found == nullptr || (!array && (found->mirror == nullptr || !found->mirror->narrow))) {
             return;
         }
 
@@ -1202,6 +1861,37 @@ struct ScriptClassOps {
         }
 
         const sparks::VmInstanceStorage storage = runtime.session_.InstanceStorage(instance);
+        // 배열·Set(12절 EI2f8d1a·f8d2a): codec 상한을 넘는 길이와 Color 원소의 float 범위 밖 값은
+        // 저장이 실패한다 — 미리 알린다.
+        if (array) {
+            if (usize(found->location.at) >= storage.buffers.Size()) {
+                return;
+            }
+
+            const sparks::VmBuffer* buffer = storage.buffers[found->location.at];
+            if (buffer == nullptr || buffer->count == 0) {
+                return;
+            }
+
+            bool fits = buffer->count <= MaxArrayElements;
+            if (fits && found->mirror != nullptr && found->mirror->narrow &&
+                buffer->valueSlots == found->mirror->slots) {
+                for (uint32 index = 0; fits && index < buffer->count; ++index) {
+                    fits = script_math::SlotsFitEngine(*found->mirror,
+                                                       sparks::VmContainerElement(buffer, index));
+                }
+            }
+
+            if (!fits) {
+                Log::Warning(LogScriptClass,
+                             "Script field {Field} of {Class} was set to a container ({Count} "
+                             "elements) its engine field cannot store; saving or reading it from "
+                             "the engine will fail",
+                             found->name, found->owner->name.View(), buffer->count);
+            }
+
+            return;
+        }
         if (usize(found->location.at) + found->location.slots > storage.scalars.Size()) {
             return;
         }
@@ -1238,6 +1928,14 @@ struct ScriptClassOps {
     // nativeType은 enum·struct 대상의 값 native 키다(등록이 대조한다 — 그 밖은 null로 둔다).
     static RuntimeExternalFieldOps OpsFor(const ScriptFieldRecord& field,
                                           const void*& nativeType) noexcept {
+        if (field.kind == ValueKind::Array) {
+            return ArrayOpsFor(field, nativeType);
+        }
+
+        if (field.kind == ValueKind::Set) {
+            return SetOpsFor(field);
+        }
+
         if (field.kind == ValueKind::Struct && field.mirror == nullptr) {
             nativeType = field.structValueOps.nativeType;
             return StructOps(field);
@@ -1507,6 +2205,128 @@ struct ScriptClassOps {
                 }
             } else if (field.slots == 1 && field.bank == ScalarBank) {
                 value.kind = ScalarKindOf(type);
+            } else if (field.slots == 1 && field.bank == BufBank && type.StartsWith("Set<") &&
+                       type.EndsWith(">")) {
+                // Set 필드(12절 EI2f8d2a — 고정 원소: 정수·bool·문자열·Soft).
+                const StringView inner(type.Data() + 4, type.ByteCount() - 5);
+                const TypeId target = GuidOf(field.targetId);
+                const ValueKind scalar = ScalarKindOf(inner);
+                if (scalar == ValueKind::Float32 || scalar == ValueKind::Float64) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "a set of floats has no defined equality");
+                }
+
+                if (scalar != ValueKind::Opaque) {
+                    element = ValueType{scalar, TypeId{}};
+                } else if (inner == "string") {
+                    element = ValueType{ValueKind::Utf8String, TypeId{}};
+                } else if (inner.StartsWith("Soft<")) {
+                    if (target == TypeId{}) {
+                        return refuse(ErrorCode::InvalidArgument,
+                                      "a set element has no target TypeId (the manifest entry is "
+                                      "still pending)");
+                    }
+
+                    if (target != record.id && !runtime.host_.IsScriptClass(target) &&
+                        !types.Acquire(target)) {
+                        return refuse(ErrorCode::NotFound,
+                                      "a set element's target type is not registered");
+                    }
+
+                    element = ValueType{ValueKind::SoftObjectReference, target};
+                } else if (target != TypeId{} && types.AcquireValueType(target, TypeKind::Enum)) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "enum set elements arrive in EI2f8d2b (erased keyed container)");
+                } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Enum)) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "Sparks enum set elements arrive in EI2f8e");
+                } else if (target != TypeId{}) {
+                    // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2).
+                    return refuse(ErrorCode::Unsupported,
+                                  "object set elements wait for destruction notifications (EI3) "
+                                  "to remove dead keys");
+                } else {
+                    return refuse(ErrorCode::Unsupported,
+                                  "Tag, Row, InputAction and Clock set elements arrive in EI5");
+                }
+
+                value = ValueType{ValueKind::Set, TypeId{}};
+            } else if (field.slots == 1 && field.bank == BufBank && type.StartsWith("Array<") &&
+                       type.EndsWith(">")) {
+                // 배열 필드(12절 EI2f8d1a — 고정 원소 형식).
+                const StringView inner(type.Data() + 6, type.ByteCount() - 7);
+                const TypeId target = GuidOf(field.targetId);
+                const script_math::MathMirror* mirror = MathFieldMirror(inner);
+                if (inner.StartsWith("Array<") || inner.StartsWith("Set<") ||
+                    inner.StartsWith("Map<")) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "nested containers have no engine field type");
+                }
+
+                if (ScalarKindOf(inner) != ValueKind::Opaque) {
+                    element = ValueType{ScalarKindOf(inner), TypeId{}};
+                } else if (inner == "string") {
+                    element = ValueType{ValueKind::Utf8String, TypeId{}};
+                } else if (mirror != nullptr) {
+                    element = ValueType{ValueKind::Struct, mirror->type};
+                } else if (auto enumeration = types.AcquireValueType(target, TypeKind::Enum);
+                           target != TypeId{} && enumeration) {
+                    // enum 원소(12절 EI2f8d1b — 형식 지움 배열).
+                    if ((enumeration.Value().Enum().flags &
+                         static_cast<uint32>(EnumFlags::Flags)) != 0) {
+                        return refuse(ErrorCode::Unsupported, "a flags enum has no Sparks cases");
+                    }
+
+                    element = ValueType{ValueKind::Enum, target};
+                } else if (auto structure = types.AcquireValueType(target, TypeKind::Struct);
+                           target != TypeId{} && structure) {
+                    // 엔진 struct 원소(12절 EI2f8d1b — f8c와 같은 판정).
+                    if (structure.Value().Struct().ContainsStrongReference()) {
+                        return refuse(ErrorCode::Unsupported,
+                                      "a struct holding object references cannot be a script "
+                                      "field element");
+                    }
+
+                    auto layout = runtime.host_.StructLayoutIndex(target);
+                    if (!layout) {
+                        return refuse(layout.Error(), "the engine struct has no script layout");
+                    }
+
+                    if (!runtime.host_.LayoutCoversAllMembers(layout.Value())) {
+                        return refuse(ErrorCode::Unsupported,
+                                      "the engine struct has members with no script value "
+                                      "mapping (their values would be lost)");
+                    }
+
+                    element = ValueType{ValueKind::Struct, target};
+                    structLayout = layout.Value();
+                    structLease = Move(structure.Value());
+                } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Enum) ||
+                           IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Struct)) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "Sparks enum and struct elements arrive in EI2f8e");
+                } else if (target == TypeId{}) {
+                    return refuse(ErrorCode::InvalidArgument,
+                                  "an array element has no target TypeId (the manifest entry is "
+                                  "still pending)");
+                } else if (types.AcquireValueType(target, TypeKind::Interface)) {
+                    // 단일 객체 필드와 같다 — 엔진 참조 쓰기·로드가 interface 기대 타입을 아직
+                    // 대조하지 못한다(EI2f10).
+                    return refuse(ErrorCode::Unsupported,
+                                  "interface-typed array elements arrive in EI2f10 (engine "
+                                  "reference checks for interface targets)");
+                } else if (target != record.id && !runtime.host_.IsScriptClass(target) &&
+                           !types.Acquire(target)) {
+                    return refuse(ErrorCode::NotFound,
+                                  "an array element's target type is not registered");
+                } else {
+                    // 객체 원소는 weak(XF-D5), `Soft<A>` 원소는 그 에셋 대상의 소프트 참조다.
+                    element = inner.StartsWith("Soft<")
+                                  ? ValueType{ValueKind::SoftObjectReference, target}
+                                  : ValueType{ValueKind::WeakObjectReference, target};
+                }
+
+                value = ValueType{ValueKind::Array, TypeId{}};
             } else if (field.slots == 1 && field.bank == BufBank && !field.targetId.IsZero()) {
                 // 엔진 struct 필드(`S` — Buf 1 struct 버퍼, 12절 EI2f8c).
                 if (type == "string" || type == "string?") {
@@ -1652,7 +2472,14 @@ struct ScriptClassOps {
                 script.structSlot = RuntimeParameterOps{};
                 script.structSlot.value = value.kind == ValueKind::Optional
                                               ? &ErasedOptionalStructValueOps()
-                                              : &script.structValueOps;
+                                          : value.kind == ValueKind::Array ? &ErasedArrayValueOps()
+                                                                           : &script.structValueOps;
+            }
+
+            // enum 원소 배열도 형식 지움 배열 상자다(12절 EI2f8d1b).
+            if (value.kind == ValueKind::Array && element.kind == ValueKind::Enum) {
+                script.structSlot = RuntimeParameterOps{};
+                script.structSlot.value = &ErasedArrayValueOps();
             }
 
             script.mirror =
@@ -1684,6 +2511,11 @@ struct ScriptClassOps {
             schema.name = Span<const char>(name.Data(), name.ByteCount());
             schema.value = value;
             schema.element = element;
+            // 배열 필드의 원소 수 상한은 codec 상한이다(0이면 저장이 비어 있지 않은 배열을 모두
+            // 거부한다 — 12절 EI2f8d1).
+            if (value.kind == ValueKind::Array || value.kind == ValueKind::Set) {
+                schema.maxElements = MaxArrayElements;
+            }
             RuntimeFieldOps ops;
             ops.fieldId = script.id;
             ops.external = &script.ops;

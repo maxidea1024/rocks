@@ -177,6 +177,8 @@ struct SiteCollector {
     // 기본값 모으기(UX4b1b3b2 2)면 공유 파라미터 기본값을 더한다.
     Array<ExchangeFunctionParameter>* defaults = nullptr;
     usize defaultsCall = 0;
+    // 머티리얼 인스턴스 키면 owner가 다른 자리를 구분한다(쿠킹 표 키 — UX4b2 3).
+    bool distinctOwners = false;
 
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept {
         ExchangeSettingWarning warning;
@@ -243,7 +245,8 @@ struct SiteCollector {
                          AssetId owner, Span<const Guid> callPath) noexcept {
         for (const ParameterSite& site : out) {
             if (site.type == type && site.parameterId == parameterId &&
-                SamePath(site.callPath.View(), callPath)) {
+                SamePath(site.callPath.View(), callPath) &&
+                (!distinctOwners || site.owner == owner)) {
                 return Result<void>::Success();
             }
         }
@@ -729,11 +732,13 @@ Result<void> CollectMaterialParameterSites(AssetImportContext& context,
 
         auto lease = registry.Resolve<MaterialInstance>(context.Access(), current);
         if (!lease) {
+            parentMissing = lease.Error() != ErrorCode::OutOfMemory;
             return Result<void>::Failure(lease.Error());
         }
 
         auto pointer = lease.Value().Get();
         if (!pointer) {
+            parentMissing = pointer.Error() != ErrorCode::OutOfMemory;
             return Result<void>::Failure(pointer.Error());
         }
 
@@ -757,6 +762,7 @@ Result<void> CollectMaterialParameterSites(AssetImportContext& context,
 
     SiteCollector collector{context,  catalog,          out,
                             warnings, callType.Value(), Array<ObjectHandle>(out.GetAllocator())};
+    collector.distinctOwners = true;
     Array<Guid> path(out.GetAllocator());
     return collector.VisitDocument(current, pointer.Value()->graph, owner.Value(), path);
 }

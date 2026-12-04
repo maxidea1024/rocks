@@ -51,7 +51,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 
 | UE 클래스 (파일) | 에디터 용도 | Rocks |
 |---|---|---|
-| `SListView<T>` | 로그, 검색 결과 | **있음** `ListView` + `TableRowSource` — 가상화, 선택 방식 넷, 행 높이 Fixed·Measured(35.2절), 항목 클릭 통지. 행 오른쪽 클릭·drag는 행 Element가 받는다(Outliner·Content Browser 견본). 빈칸: 목록 자체 스크롤 막대(UE 내장·`ExternalScrollbar` — LS1, 4절 G13) |
+| `SListView<T>` | 로그, 검색 결과 | **있음** `ListView` + `TableRowSource` — 가상화, 선택 방식 넷, 행 높이 Fixed·Measured(35.2절), 항목 클릭 통지. 행 오른쪽 클릭·drag는 행 Element가 받는다(Outliner·Content Browser 견본). 스크롤 막대 내장·`SetExternalScrollBar`(LS1 — 38장) |
 | `STreeView<T>` | Outliner, 클래스·경로 트리 | **있음** `TreeView` — key별 펼침, 펼침 통지(26장), 연결선(`ExpanderArrow` wires) |
 | `STileView<T>` | Content Browser 타일 | **있음** `TileView` |
 | `SHeaderRow`·`SMultiColumnTableRow` | 열 정렬·크기·숨기기 | **있음** `HeaderRow`(`HeaderColumnArgs`·`ColumnSortMode`·열 메뉴) |
@@ -158,7 +158,7 @@ UI 몫은 `PropertyGrid`(35장 — UW4d3·PGM)가 채웠다. 남은 것은 리�
 | `SCurveEditorPanel`·`FCurveEditor` | 곡선 편집 | **없음**(UT6). 선 그리기(`TryAddLines`)는 있다 |
 | `SGraphEditor`·`SGraphPanel` | 그래프 편집 | **없음**. NodeGraph `GraphView`(NG5–NG7)가 다룬다 |
 | `SSimpleTimeSlider`·`SScrubControlPanel` | 재생 막대 | **부분** `Timeline`(`TE/Controls/`). 재생 버튼 묶음은 없다 |
-| `SOutputLog` | 로그 패널 | **부분** UiDemo Output Log 견본(목록·거르기·검색). 엔진 부품(ToolElements)과 Core 공용 로그 sink로 옮기는 것은 OL1(4절 G14) |
+| `SOutputLog` | 로그 패널 | **있음** `OutputLog`(`TE/Logs/` — 37장 OL1) + Core `RingLogSink` |
 | Widget Reflector | UI 트리 검사 | **없음**(스펙 6절 "UI 트리 검사기") |
 | `SWizard` | 마법사 | **없음**(낮음) |
 | (Rocks 추가) | 차트 | `XYChart`·`Histogram`·`Sparkline`·`FlameChart`(`TE/Charts/`) |
@@ -218,6 +218,6 @@ Game UI 탭(UiWidget 게임 위젯 진열)도 Lists 탭과 같은 단계에서 �
 | G10 | 갤러리 Lists·Game UI 탭 | UWM 후속 순서 |
 | G11 | 낮음: `SNumericDropDown`·`SScrollBorder`·`SResizeBox`·`SSpinningImage`·`SColorGradingWheel`·`SUniformWrapPanel`·겹친 이미지·`SWizard` | 쓰는 곳이 생길 때 |
 | G12 | 구문 강조·곡선 편집기·스플라인 | UT6·NG5 |
-| G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | LS1(09장 UWM 후속) |
-| G14 | Output Log 부품(Mono·수준별 색·필터·콘솔 입력)을 ToolElements로, 로그 ring sink는 Core 공용 sink로 | OL1(09장 UWM 후속) |
+| G13 | 목록 자체 스크롤 막대(UE `SListView` 내장·`ExternalScrollbar`) — UiDemo `BrowserScrollPanel`·`WebImageGrid`의 각자 배선을 지움 | 해소(LS1 — 38장) |
+| G14 | (해소 — OL1, 37장) Output Log 부품·Core 고리 sink | 완료(2026-12-04) |
 | G15 | 창 깜박임(UE `SWindow::FlashWindow` — 작업 표시줄 주의 끌기) API와 갤러리 "Window Flash" 견본 | 갤러리 Lists·Game UI 단계(G10)와 함께 |

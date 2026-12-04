@@ -59,7 +59,9 @@ TEST(UnrealExchangeMaterial_ImportCommand) {
 
         // 태그(10.6절 7번)다.
         CHECK(scene.FileContains(GoldenMaterialPackage, "UnrealExchange.ObjectPath") &&
-              scene.FileContains(GoldenMaterialPackage, GoldenMaterialPath));
+              scene.FileContains(GoldenMaterialPackage, GoldenMaterialPath) &&
+              scene.FileContains(GoldenMaterialPackage, "UnrealExchange.MaterialResult") &&
+              scene.FileContains(GoldenMaterialPackage, "Translated"));
 
         // 다시 실행하면 재임포트다(같은 에셋 — 필드가 같다).
         CHECK(tool.Info(info) == 0);
@@ -144,14 +146,23 @@ TEST(UnrealExchangeMaterial_FunctionBundle) {
         CHECK(tool.Unreal(run) == 0);
         CHECK(tool.Out("asset-import-unreal: 0 created, 3 reimported, 0 failed, 0 skipped"));
 
-        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 받지
-        // 않는다(Unsupported 실패라 실행 결과는 건너뜀 — 10.5절 8번).
+        // 검증 번역(UX4b1b3b2 1): 필수 입력 없는 노드가 출력에 닿으면 쿠킹도 실패하므로 결과
+        // 3번(엔진 기본 머티리얼 MaterialSample 그래프 — 8.9절 10번 UX6b1)이다.
         const StringView broken[] = {bundle.View(),
                                      "--only=/Game/RxFunctions/M_TranslateError.M_TranslateError",
                                      scene.project.View()};
         CHECK(tool.Unreal(broken) == 0);
-        CHECK(tool.Error("MaterialTranslationFailed") &&
-              tool.Out("asset-import-unreal: 0 created, 0 reimported, 0 failed, 1 skipped"));
+        CHECK(tool.Error("MaterialTranslationWarning") &&
+              tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
+        const StringView brokenInfo[] = {"/Game/Unreal/Game/RxFunctions/M_TranslateError",
+                                         scene.project.View()};
+        CHECK(tool.Info(brokenInfo) == 0);
+        CHECK(tool.Out("type=Material.MaterialSample") && tool.Out("type=Material.Output") &&
+              !tool.Out("type=Material.ComponentMask"));
+        CHECK(scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
+                                 "UnrealExchange.MaterialResult") &&
+              scene.FileContains("Content/Unreal/Game/RxFunctions/M_TranslateError.rasset",
+                                 "Default"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -256,26 +267,37 @@ TEST(UnrealExchangeMaterial_Instance) {
         const StringView chain[] = {bundle.View(), "--only=/Game/RxFunctions/MI_B.MI_B",
                                     scene.project.View()};
         CHECK(tool.Unreal(chain) == 0);
-        CHECK(tool.Out("asset-import-unreal: 5 created, 0 reimported, 0 failed, 0 skipped"));
+        CHECK(tool.Out("asset-import-unreal: 6 created, 0 reimported, 0 failed, 0 skipped"));
+        // 레이어 표시·사용 플래그·mask 위치(맞는 자리 없음)는 경고다.
+        CHECK(tool.Error("UnmatchedParameterOverride") && tool.Error("UnsupportedSetting"));
         const StringView first[] = {"/Game/Unreal/Game/RxFunctions/MI_A", scene.project.View()};
         CHECK(tool.Info(first) == 0);
-        CHECK(tool.Out("scalarOverrides[0].key.scope.kind=Global") &&
-              tool.Out("scalarOverrides[0].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
-              tool.Out("scalarOverrides[0].value=0.4") &&
-              tool.Out("scalarOverrides[1].key.scope.kind=FunctionCall") &&
-              tool.Out("scalarOverrides[1].key.parameterId=00000015-0000-0000-0000-000000000000") &&
-              tool.Out("scalarOverrides[1].key.scope.callPath=f8ad77cd-a941-ea40-dfb8-516c2068cbf9,"
-                       "90196334-ef8c-9e1a-fcc8-467286b48ba7") &&
+        // F(MF_Params)와 FI(MFI_Params)를 함께 부르면 owner가 다른 자리가 따로다: 공유 Tint 둘,
+        // MF_Inner 안 Tint 둘(callPath 두 단계 — 바깥 → 안).
+        CHECK(tool.Out("scalarOverrides[3]") && !tool.Out("scalarOverrides[4]") &&
+              tool.Out("].key.parameterId=0000000b-0000-0000-0000-000000000000") &&
+              tool.Out("].key.parameterId=00000015-0000-0000-0000-000000000000") &&
+              tool.Out("].key.scope.kind=FunctionCall") && tool.Out("].value=0.4") &&
+              tool.Out(",90196334-ef8c-9e1a-fcc8-467286b48ba7") &&
               tool.Out("traitOverrides.twoSided=true") &&
               tool.Out("traitOverrides.displacementMagnitude=7") &&
               tool.Out("traitOverrides.displacementCenter=0.25") &&
               tool.Out("traitOverrides.blendableLocation=ScreenSpaceReflectionInput") &&
               tool.Out("--unset=traitOverrides.blendMode") &&
-              tool.Out("staticSwitchOverrides[0].value=true"));
+              tool.Out("staticSwitchOverrides[0].value=true") &&
+              tool.Out("lightBakeOverrides.emissiveBoost=3") &&
+              tool.Out("--unset=lightBakeOverrides.diffuseBoost") &&
+              tool.Out("userSceneTextureOverrides[0].key=Glow") &&
+              tool.Out("userSceneTextureOverrides[0].value=Bloom"));
         const StringView second[] = {"/Game/Unreal/Game/RxFunctions/MI_B", scene.project.View()};
         CHECK(tool.Info(second) == 0);
-        CHECK(tool.Out("parent=/Game/Unreal/Game/RxFunctions/MI_A") &&
-              tool.Out("scalarOverrides[1].value=0.9"));
+        CHECK(tool.Out("parent=/Game/Unreal/Game/RxFunctions/MI_A") && tool.Out("].value=0.9"));
+
+        const StringView orphan[] = {bundle.View(),
+                                     "--only=/Game/RxFunctions/MI_NoParent.MI_NoParent",
+                                     scene.project.View()};
+        CHECK(tool.Unreal(orphan) != 0);
+        CHECK(tool.Error("MissingDependency"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

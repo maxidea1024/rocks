@@ -14,8 +14,8 @@
 #include <Object/StructRefArray.h>
 #include <ReflectionTestFixtures/ScriptStructFixture.h>
 
-// 엔진 컨테이너 필드 fixture다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f6a — Sparks host의 `A<…>`·
-// `M<…,…>`·`S<…>` 대응). 모든 필드는 비어 시작한다.
+// 엔진 컨테이너 필드 fixture다(Docs/Design/ScriptRuntime/README.ko.md 12절 EI2f6a — Sparks host의
+// `A<…>`· `M<…,…>`·`S<…>` 대응). 모든 필드는 비어 시작한다.
 namespace rocks::reflection_fixture {
 
 ROCKS_CLASS()

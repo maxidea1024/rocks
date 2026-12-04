@@ -50,6 +50,13 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
         return add(false, SoundStartTimePinName, SoundPinType::Time);
     case SoundDocumentRole::Input:
         return add(false, SoundInputValuePinName, type.valueType);
+    case SoundDocumentRole::Constant:
+        return add(false, SoundConstantValuePinName, type.valueType);
+    case SoundDocumentRole::VariableGet:
+    case SoundDocumentRole::VariableGetDelayed:
+        return add(false, SoundVariableValuePinName, type.valueType);
+    case SoundDocumentRole::VariableSet:
+        return add(true, SoundVariableValuePinName, type.valueType);
     case SoundDocumentRole::Output: {
         for (uint32 channel = 0; channel < audio::ChannelCount(type.format); ++channel) {
             if (auto added = add(true, SoundOutputChannelPinNames[channel], SoundPinType::Audio);
@@ -61,7 +68,6 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
         return add(true, SoundOutputFinishedPinName, SoundPinType::Trigger);
     }
     case SoundDocumentRole::Runtime:
-    case SoundDocumentRole::Constant:
         break;
     }
 
@@ -86,12 +92,20 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
     return Result<void>::Success();
 }
 
-Guid CatalogPropertiesStruct(SoundDocumentRole role) noexcept {
-    switch (role) {
+Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
+    if (type.properties == SoundDocumentProperties::Delay) {
+        return GeneratedType<SoundDelayProperties>::Id();
+    }
+
+    switch (type.role) {
     case SoundDocumentRole::Constant:
         return GeneratedType<SoundConstantProperties>::Id();
     case SoundDocumentRole::Input:
         return GeneratedType<SoundGraphInputProperties>::Id();
+    case SoundDocumentRole::VariableGet:
+    case SoundDocumentRole::VariableSet:
+    case SoundDocumentRole::VariableGetDelayed:
+        return GeneratedType<SoundVariableProperties>::Id();
     default:
         return Guid{};
     }
@@ -158,7 +172,7 @@ Result<void> SoundGraphCatalog::RegisterTypes(nodegraph::NodeTypeRegistry& regis
         nodegraph::NodeTypeDescriptor descriptor;
         descriptor.type = name.Value();
         descriptor.schemaVersion = SoundDocumentNodeVersion;
-        descriptor.propertiesStruct = CatalogPropertiesStruct(type.role);
+        descriptor.propertiesStruct = CatalogPropertiesStruct(type);
         descriptor.staticPins = pins.View();
         descriptor.menu.displayName = type.displayName;
         descriptor.menu.category = type.category;

@@ -481,6 +481,27 @@ TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
 
     settings.cookDevelopmentShaders = false;
 
+    // 3b. 렌더 경로 집합(Renderer 25.2절 — 형식 정의 SHA가 아니다)도 cookKey를 바꾸고 라이브러리
+    // 머리 offset 10에 실린다(ShaderSystem 개정 75).
+    for (const char* path : {"ForwardPlus", "Deferred"}) {
+        String name(TestAllocator());
+        REQUIRE(name.TryAssign(StringView(path)));
+        REQUIRE(settings.renderPaths.TryPushBack(Move(name)));
+    }
+
+    RecordingSink bothPaths(test.staging);
+    REQUIRE(stage.Run(test.Request(profile, settings, candidates.View()), bothPaths));
+    REQUIRE(bothPaths.produced.Size() == 2);
+    CHECK(bothPaths.reused.IsEmpty());
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(!(bothPaths.produced[index].cookKey == first.produced[index].cookKey));
+        REQUIRE(bothPaths.produced[index].bytes.Size() > 10);
+        CHECK(bothPaths.produced[index].bytes[10] == AllShaderRenderPaths);
+        CHECK(first.produced[index].bytes[10] == ShaderRenderPathForwardPlus);
+    }
+
+    settings.renderPaths.Clear();
+
     // 4. 형식 정의가 바뀌면(파일 SHA-256) 그 형식만 cookKey가 바뀐다.
     REQUIRE(test.CopyFormat("D3D12_SM6", StringView("\n")));
     RecordingSink edited(test.staging);

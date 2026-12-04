@@ -148,6 +148,33 @@ void BytecodeEncoder::AppendFieldShape(StringBuilderBase& out, uint32 type,
     }
 }
 
+bool BytecodeEncoder::FieldTarget(uint32 type, BytecodeStableId& out) noexcept {
+    uint32 target = checker_.SymbolOf(type);
+    if (target != NoSymbol && c_.symbols_[target].name == "Soft") {
+        target = checker_.SymbolOf(checker_.Argument(type, 0));
+    }
+
+    if (target == NoSymbol) {
+        return true;
+    }
+
+    if (c_.symbols_[target].kind == SymbolKind::EngineType) {
+        BytecodeStableId owner;
+        EngineIds(target, out, owner);
+    } else if ((c_.symbols_[target].kind == SymbolKind::Class ||
+                c_.symbols_[target].kind == SymbolKind::Enum ||
+                c_.symbols_[target].kind == SymbolKind::Struct) &&
+               target < c_.symbolIds_.Size()) {
+        out = c_.symbolIds_[target];
+    }
+
+    // Sparks enum·struct는 TYPE 표에 늘 싣는다(host가 런타임 등록에 case 표·배치를 쓴다 — 12절
+    // EI2f8b·f8e). TypeTable은 실패하면 원인(할당)을 이미 남겼다.
+    return !((c_.symbols_[target].kind == SymbolKind::Enum ||
+              c_.symbols_[target].kind == SymbolKind::Struct) &&
+             TypeTable(target) == NoBytecodeIndex);
+}
+
 bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
     const SyntaxTree& tree = c_.trees_[module_];
     const uint32 root = tree.Root();
@@ -317,28 +344,27 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                                          c_.schemas_[c_.symbols_[generic].index]
                                                  .schema.Types()[c_.symbols_[generic].item]
                                                  .kind == SchemaTypeKind::Struct));
-                if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) ||
-                    soft || enumeration || structure) {
-                    const uint32 target =
-                        checker_.SymbolOf(soft ? checker_.Argument(nonOptional, 0) : nonOptional);
-                    if (target != NoSymbol && c_.symbols_[target].kind == SymbolKind::EngineType) {
-                        BytecodeStableId owner;
-                        EngineIds(target, field.targetId, owner);
-                    } else if (target != NoSymbol &&
-                               (c_.symbols_[target].kind == SymbolKind::Class ||
-                                c_.symbols_[target].kind == SymbolKind::Enum ||
-                                c_.symbols_[target].kind == SymbolKind::Struct) &&
-                               target < c_.symbolIds_.Size()) {
-                        field.targetId = c_.symbolIds_[target];
+                // 배열·Set 필드(`Array<T>`·`Set<T>` — Buf 1 slot)는 원소 T의 대상(객체 클래스·
+                // enum·struct, `Soft<A>` 원소면 A — 12절 EI2f8d1·f8d2a).
+                const bool array =
+                    field.bank == static_cast<uint8>(BytecodeBank::Buf) && field.slots == 1 &&
+                    generic != NoSymbol &&
+                    (c_.symbols_[generic].name == "Array" || c_.symbols_[generic].name == "Set");
+                // Map 필드(`Map<K, V>` — Buf 1 slot)는 키 K의 대상을 targetId에, 값 V의 대상을
+                // valueTargetId에 싣는다(형식 11 — 12절 EI2f8d2b1).
+                const bool map = field.bank == static_cast<uint8>(BytecodeBank::Buf) &&
+                                 field.slots == 1 && generic != NoSymbol &&
+                                 c_.symbols_[generic].name == "Map";
+                if (map) {
+                    if (!FieldTarget(checker_.Argument(nonOptional, 0), field.targetId) ||
+                        !FieldTarget(checker_.Argument(nonOptional, 1), field.valueTargetId)) {
+                        return NoBytecodeIndex;
                     }
-
-                    // Sparks enum 필드의 enum은 TYPE 표에 늘 싣는다(host가 런타임 enum 등록에 case
-                    // 표를 쓴다 — 12절 EI2f8b·f8e).
-                    // TypeTable은 Sparks enum에 실패하면 원인(할당)을 이미 남겼다.
-                    if (target != NoSymbol &&
-                        (c_.symbols_[target].kind == SymbolKind::Enum ||
-                         c_.symbols_[target].kind == SymbolKind::Struct) &&
-                        TypeTable(target) == NoBytecodeIndex) {
+                } else if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) &&
+                            field.slots == 1) ||
+                           soft || enumeration || structure || array) {
+                    if (!FieldTarget(array ? checker_.Argument(nonOptional, 0) : nonOptional,
+                                     field.targetId)) {
                         return NoBytecodeIndex;
                     }
                 }

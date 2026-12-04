@@ -7,9 +7,6 @@
 // SoundGraphTypes.cpp가 만든다.
 namespace rocks::soundgraph::nodes {
 
-extern const SoundNodeType ConstantFloatNode;
-extern const SoundNodeType ConstantIntNode;
-extern const SoundNodeType ConstantBoolNode;
 extern const SoundNodeType AddAudioNode;
 extern const SoundNodeType MultiplyAudioNode;
 extern const SoundNodeType GainNode;
@@ -25,5 +22,53 @@ extern const SoundNodeType FrequencyToMidiNode;
 extern const SoundNodeType BpmToSecondsNode;
 extern const SoundNodeType ConvertNode;
 extern const SoundNodeType ClipPlayerNode;
+// f5a trigger·값 노드(3.57.24절).
+extern const SoundNodeType TriggerAccumulateNode;
+extern const SoundNodeType TriggerAnyNode;
+extern const SoundNodeType TriggerChanceNode;
+extern const SoundNodeType TriggerCompareNode;
+extern const SoundNodeType TriggerControlNode;
+extern const SoundNodeType TriggerCounterNode;
+extern const SoundNodeType TriggerDelayNode;
+extern const SoundNodeType TriggerOnThresholdNode;
+extern const SoundNodeType TriggerOnValueChangeNode;
+extern const SoundNodeType TriggerOnceNode;
+extern const SoundNodeType TriggerPipeNode;
+extern const SoundNodeType TriggerRepeatNode;
+extern const SoundNodeType TriggerRouteNode;
+extern const SoundNodeType TriggerSelectNode;
+extern const SoundNodeType TriggerSequenceNode;
+extern const SoundNodeType TriggerToggleNode;
+extern const SoundNodeType TriggerOnNanNode;
+extern const SoundNodeType ValueNode;
+extern const SoundNodeType RandomNode;
+extern const SoundNodeType InterpToNode;
+extern const SoundNodeType SampleAndHoldNode;
+// f5b 수학·혼합 노드(3.57.24절).
+extern const SoundNodeType MathNode;
+extern const SoundNodeType AbsNode;
+extern const SoundNodeType MinNode;
+extern const SoundNodeType MaxNode;
+extern const SoundNodeType ClampNode;
+extern const SoundNodeType MapRangeNode;
+extern const SoundNodeType CrossfadeNode;
+extern const SoundNodeType SwitchAndRampNode;
+extern const SoundNodeType StereoPannerNode;
+// f5c envelope·Delay(3.57.24절).
+extern const SoundNodeType AdEnvelopeNode;
+extern const SoundNodeType AdsrEnvelopeNode;
+extern const SoundNodeType DelayNode;
+// f5c2 지연 변수(3.57.28절).
+extern const SoundNodeType VariableStoreNode;
+extern const SoundNodeType VariableDelayedNode;
+// f5d1 배열(3.57.29절).
+extern const SoundNodeType ArrayNumNode;
+extern const SoundNodeType ArrayLastIndexNode;
+extern const SoundNodeType ArrayGetNode;
+extern const SoundNodeType ArraySetNode;
+extern const SoundNodeType ArrayConcatenateNode;
+extern const SoundNodeType ArraySubsetNode;
+extern const SoundNodeType ArrayRandomGetNode;
+extern const SoundNodeType ArrayShuffleNode;
 
 } // namespace rocks::soundgraph::nodes

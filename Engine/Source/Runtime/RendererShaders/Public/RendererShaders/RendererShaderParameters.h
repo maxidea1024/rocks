@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
 
@@ -102,6 +103,14 @@ struct alignas(16) ViewConstants {
     uint32 stateFrameIndex = 0;
     uint32 frameIndexMod8 = 0;
     uint32 postVolumeUserFlags = 0;
+    // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
+    // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
+    // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
+    shader::ShaderUint4 forwardLightCounts;
+    // light grid 셀 수 x·y·z와 예약 0이다(UE CulledGridSize).
+    shader::ShaderUint4 lightGridSize;
+    // light grid Z 분포 b·o·s와 예약 0이다(UE LightGridZParams).
+    shader::ShaderFloat4 lightGridZParams;
 };
 
 // 장면 상수 slot `Scene`이다(RenderBase 9.5절 표, 수명 PerFrame, ViewSet마다).
@@ -120,6 +129,17 @@ struct alignas(16) SceneResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceData;
     // 그리기 항목마다의 인스턴스 번호 목록이다(RenderBase 10.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> instanceIndices;
+};
+
+// Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
+// 이름 forwardLight로 포함하면 HLSL 이름은 forwardLight_lightData·forwardLight_lightGrid다. base
+// pass만 읽는다(view마다 다르다).
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) ForwardLightResources {
+    // GPU 광원 데이터(directional 다음 local, 광원당 float4 6개 — 24.4절 표)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> lightData;
+    // light grid(셀 머리 2·셀 수 + local index 목록 — 24.4절)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightGrid;
 };
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
@@ -185,6 +205,21 @@ struct alignas(16) LightGridScanConstants {
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
     SceneResources sceneResources;
+    ForwardLightResources forwardLight;
+};
+
+// Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
+// 텍스처는 Load로 읽는다(짝 샘플러는 셰이더가 쓰지 않아 묶이지 않는다). 광원 자원은 Forward+와 같은
+// 구조체라 HLSL 이름(forwardLight_lightData·forwardLight_lightGrid)도 같다.
+ROCKS_SHADER_PARAMETERS(Name = "DeferredLighting")
+struct alignas(16) DeferredLightingParameters {
+    // 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // GBuffer A·B·C(Renderer/GBufferEncoding.h 배치)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
+    ForwardLightResources forwardLight;
 };
 
 } // namespace rocks::render

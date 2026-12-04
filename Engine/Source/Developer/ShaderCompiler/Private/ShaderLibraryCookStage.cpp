@@ -304,6 +304,17 @@ private:
                 slots_[index].skipped = true;
             }
 
+            // 쿠킹할 렌더 경로는 프로젝트 쿠킹 설정이 정한다(ShaderSystem 12.2절 SSD25 개정 75 —
+            // 형식 사실 renderPaths, 렌더러 base pass 타입 거르기). 설정 읽기가 이미 검사했다.
+            uint32 renderPaths = 0;
+            uint32 renderPathFailure = 0;
+            if (!CookRenderPathBits(*request_.settings, renderPaths, renderPathFailure)) {
+                Log::Error(LogShaderLibraryCook, "Cook settings renderPaths[{Index}] is invalid",
+                           renderPathFailure);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            created.Value()->definition.renderPaths = renderPaths;
             if (!snapshots_.TryPushBack(Move(created.Value()))) {
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }

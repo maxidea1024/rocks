@@ -235,7 +235,10 @@ TEST(EventField_RejectsBadSchemas) {
              ErrorCode::InvalidArgument},
             {"asset bundles",
              [](CarrierTables& t, RuntimeTypeOps&) noexcept {
-                 t.fields[0].assetBundles = Text("Ui");
+                 // bundle 목록은 편집 블록에 있다(EditorMetadata EM-D2). 이벤트 필드는 받지 않는다.
+                 static FieldEditorMeta bundles;
+                 bundles.assetBundles = Text("Ui");
+                 t.fields[0].editor = &bundles;
              },
              ErrorCode::InvalidArgument},
             {"missing event ops",

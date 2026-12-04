@@ -11,8 +11,8 @@
 #include <TestSupport/Test.h>
 #include "ScriptRuntimeTestSupport.h"
 
-// ScriptRuntime EI2f1(Docs/Design/ScriptRuntime.ko.md 12절 — Result 반환)의 시험이다: Result를
-// 돌려주는 엔진 함수(ResultTarget — ResultFixture.h)를 Sparks 메서드가 부르고, 성공
+// ScriptRuntime EI2f1(Docs/Design/ScriptRuntime/README.ko.md 12절 — Result 반환)의 시험이다:
+// Result를 돌려주는 엔진 함수(ResultTarget — ResultFixture.h)를 Sparks 메서드가 부르고, 성공
 // 값(int32·bool·float32·enum· string — Buf Result), 함수 실패의 `Error` case 대응(표의 행),
 // Result<void>, 문맥 오류의 계약 위반, 파괴 지연 대상의 실패(Error.Failed)를 본다.
 using namespace rocks;

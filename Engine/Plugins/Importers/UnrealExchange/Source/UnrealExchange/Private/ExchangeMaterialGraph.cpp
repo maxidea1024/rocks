@@ -59,6 +59,12 @@ constexpr StringView NodeRole = "node:";
 constexpr StringView CommentRole = "comment:";
 constexpr StringView GraphRole = "graph:main";
 constexpr StringView OutputRole = "output";
+// 결과 3번 그래프의 노드다(8.9절 10번 UX6b1 3).
+constexpr StringView DefaultRole = "default";
+constexpr StringView MaterialSampleType = "Material.MaterialSample";
+constexpr StringView MaterialSampleOutputPin = "Front Material";
+constexpr StringView DefaultMaterialClass = "Material";
+constexpr float DefaultSampleOffset = 300.0f;
 constexpr StringView SurfaceRole = "surface";
 constexpr StringView DomainRole = "domain";
 constexpr StringView FrontAttributesRole = "attrs:front";
@@ -3560,6 +3566,74 @@ struct ExchangeMaterialGraphBuilder {
         return count;
     }
 
+    // 결과 3번 그래프다(8.9절 10번 UX6b1 3): 엔진 기본 머티리얼 MaterialSample → Output.Surface.
+    Result<void> BuildDefault(AssetId material) noexcept {
+        using namespace exchange_material_graph;
+        auto domainName = Intern(MaterialDomainName);
+        if (!domainName) {
+            return Result<void>::Failure(domainName.Error());
+        }
+
+        document.domain = domainName.Value();
+        document.mainGraph = ContentGuid(owner, GraphRole, StringView());
+        nodegraph::Graph graph(allocator);
+        graph.id = document.mainGraph;
+        if (auto pushed = document.graphs.TryPushBack(Move(graph)); !pushed) {
+            return pushed;
+        }
+
+        nodegraph::GraphLayout placed(allocator);
+        placed.graph = document.mainGraph;
+        if (auto pushed = layout.graphs.TryPushBack(Move(placed)); !pushed) {
+            return pushed;
+        }
+
+        StringBuilder<256> properties(allocator);
+        if (auto built = properties.TryAppendFormat(
+                R"({{"materialReference": {{"assetId": "{}", "expectedClass": "{}"}}}})", material,
+                DefaultMaterialClass);
+            !built) {
+            return built;
+        }
+
+        auto output = AddGeneratedNode(OutputRole, OutputType, Vec2(), StringView());
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        auto sample = AddGeneratedNode(DefaultRole, MaterialSampleType,
+                                       Vec2(-DefaultSampleOffset, 0.0f), properties.View());
+        if (!sample) {
+            return Result<void>::Failure(sample.Error());
+        }
+
+        if (auto connected =
+                Connect(sample.Value(), MaterialSampleOutputPin, output.Value(), OutputSurfacePin);
+            !connected) {
+            return connected;
+        }
+
+        if (auto canonical =
+                nodegraph::CanonicalizeGraphDocument(document, &layout, names, allocator);
+            !canonical) {
+            return canonical;
+        }
+
+        nodegraph::GraphViolationList violations(allocator);
+        if (auto valid = nodegraph::ValidateGraphDocument(document, &layout, *input.nodeTypes,
+                                                          allocator, violations);
+            !valid) {
+            if (valid.Error() == ErrorCode::InvalidArgument && !violations.items.IsEmpty()) {
+                return Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                            static_cast<uint64>(violations.items[0].rule));
+            }
+
+            return valid;
+        }
+
+        return Result<void>::Success();
+    }
+
     // 전체 흐름이다.
     Result<void> Run() noexcept {
         using namespace exchange_material_graph;
@@ -3669,6 +3743,37 @@ Result<void> TranslateExchangeMaterialGraph(const ExchangeMaterialGraphInput& in
         Array<exchange_material_graph::SourceNode>(*input.allocator),
         OrderedMap<String, usize>(*input.allocator)};
     return builder.Run();
+}
+
+Result<void> TranslateExchangeDefaultMaterialGraph(const ExchangeMaterialGraphInput& input,
+                                                   AssetId material,
+                                                   nodegraph::GraphDocument& document,
+                                                   nodegraph::GraphDocumentLayout& layout,
+                                                   ExchangeMaterialFailure& failure) noexcept {
+    failure = ExchangeMaterialFailure();
+    if (input.asset == nullptr || input.nodeTypes == nullptr || input.catalog == nullptr ||
+        input.registry == nullptr || input.allocator == nullptr || material.IsNull()) {
+        failure.code = AssetDiagnosticCode::InvalidSource;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    document.graphs.Clear();
+    document.domain = Name();
+    document.mainGraph = Guid{};
+    layout.graphs.Clear();
+    Array<ExchangeSettingWarning> warnings(*input.allocator);
+    ExchangeMaterialGraphBuilder builder{
+        input,
+        document,
+        layout,
+        warnings,
+        failure,
+        *input.allocator,
+        input.nodeTypes->Names(),
+        input.asset->objectPath,
+        Array<exchange_material_graph::SourceNode>(*input.allocator),
+        OrderedMap<String, usize>(*input.allocator)};
+    return builder.BuildDefault(material);
 }
 
 } // namespace rocks

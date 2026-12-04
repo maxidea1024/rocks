@@ -1,0 +1,362 @@
+#include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogEvent.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Logs/OutputLog.h>
+#include <UiCore/KeyEvent.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/StyleSet.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Tests/BasicsBench.h>
+#include <UiFramework/Text/TextLabel.h>
+
+// Output Log 시험이다(Docs/Design/UiToolkit 37.5절): 줄 나눔(빈 줄·CR·CRLF·탭)·글자, 수준별 색,
+// 수준 거르기(All·Filtered·None × 분류), 분류 이름순·Show All 토글, 검색, 끝 따라가기(멈춤·다시
+// 따라감· 크기 변경), 명령 확정, 복사(Ctrl+C)·Select All·행 메뉴, 이 보기만 비우기, 잃은 항목,
+// 스타일 키·행 높이 다시 재기.
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr usize OutputLogTestCapacity = 64;
+constexpr LogCategory LogOutputLogTest{"ToolElements.OutputLogTest"};
+// 끝 따라가기 시험에서 목록을 넘치게 하는 줄 수다.
+constexpr int OutputLogOverflowLines = 40;
+
+// Ctrl+C가 쓴 클립보드 글자다(시험 전역 — 실제 클립보드를 건드리지 않는다).
+String* gOutputLogClipboard = nullptr;
+
+Result<void> WriteOutputLogClipboard(StringView text) noexcept {
+    return gOutputLogClipboard ? gOutputLogClipboard->TryAssign(text)
+                               : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+struct OutputLogBench {
+    BasicsBench bench;
+    SharedPtr<RingLogSink> sink;
+    SharedPtr<OutputLog> log;
+    Array<String> commands{bench.allocator};
+
+    bool Make(bool withInput = true, SharedPtr<RingLogSink> shared = {}) noexcept {
+        bench.shaper = MakeShaper(bench.allocator);
+        auto view =
+            SharedPtr<OutputLog>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                          Platform{.writeClipboardText = &WriteOutputLogClipboard});
+        if (!bench.shaper || !view) {
+            return false;
+        }
+
+        if (shared) {
+            sink = shared;
+        } else {
+            auto made = RingLogSink::Create(bench.allocator, OutputLogTestCapacity);
+            if (!made) {
+                return false;
+            }
+
+            sink = made.Value();
+        }
+
+        log = view.Value();
+        OutputLog::Args args{.sink = sink};
+        if (withInput) {
+            args.onCommand =
+                Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
+                    String copy(bench.allocator);
+                    if (!copy.TryAssign(text) || !commands.TryPushBack(Move(copy))) {
+                        Log::Error(LogOutputLogTest, "A test command could not be recorded");
+                    }
+                });
+        }
+
+        // 실패 원인을 남긴다(시험 실패를 바로 읽을 수 있게).
+        if (auto ready = log->Initialize(Move(args)); !ready) {
+            Log::Error(LogOutputLogTest, "Output log initialization failed: {Error}",
+                       ErrorCodeName(ready.Error()));
+            return false;
+        }
+
+        return bench.Make(log);
+    }
+
+    bool Write(LogLevel level, StringView category, StringView message) noexcept {
+        LogEvent event;
+        event.level = level;
+        event.category = category;
+        event.message = message;
+        if (!sink->Write(event)) {
+            return false;
+        }
+
+        log->Refresh();
+        return bench.Frame();
+    }
+
+    // 행 글자가 text인 목록 행이다(없으면 nullptr).
+    const TextLabel* RowWithText(StringView text) const noexcept {
+        ListView& list = *log->List();
+        for (usize i = 0; i < list.ChildCount(); ++i) {
+            const auto* label = ElementCast<TextLabel>(list.ChildAt(i));
+            if (label && label->GetText() == text) {
+                return label;
+            }
+        }
+
+        return nullptr;
+    }
+};
+
+} // namespace
+
+// 줄 글자는 "[분류] 메시지"이고, 여러 줄은 줄마다 행이다(이어지는 줄은 분류 없음). 빈 줄은
+// 건너뛰고(끝 줄바꿈·앞 줄바꿈), CR·CRLF도 줄바꿈이며 탭은 공백 넷이다(UE와 같다). 수준은 첫 줄의
+// 것이다.
+TEST(ToolElements_OutputLogSplitsLinesLikeUnreal) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "Started\n"));
+    REQUIRE(bench.Write(LogLevel::Warning, "Asset", "\nMissing\r\nsecond\rthird"));
+    REQUIRE(bench.Write(LogLevel::Error, "Render", "a\tb"));
+    REQUIRE(bench.Write(LogLevel::Info, "Empty", ""));
+    REQUIRE(bench.log->VisibleLineCount() == 5);
+    CHECK(bench.log->VisibleLineText(0) == "[Engine] Started");
+    CHECK(bench.log->VisibleLineText(1) == "[Asset] Missing");
+    CHECK(bench.log->VisibleLineText(2) == "second");
+    CHECK(bench.log->VisibleLineText(3) == "third");
+    CHECK(bench.log->VisibleLineLevel(3) == LogLevel::Warning);
+    CHECK(bench.log->VisibleLineText(4) == "[Render] a    b");
+}
+
+// 행 색은 수준별이다(경고 Warning·오류 Error·그 밖 글자색 — UE "Log.Warning"·"Log.Error").
+TEST(ToolElements_OutputLogColorsRowsByLevel) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "info"));
+    REQUIRE(bench.Write(LogLevel::Warning, "Engine", "warn"));
+    REQUIRE(bench.Write(LogLevel::Fatal, "Engine", "fatal"));
+    const OutputLogStyle& style = bench.log->GetStyle();
+    const TextLabel* info = bench.RowWithText("[Engine] info");
+    const TextLabel* warn = bench.RowWithText("[Engine] warn");
+    const TextLabel* fatal = bench.RowWithText("[Engine] fatal");
+    REQUIRE(info && warn && fatal);
+    CHECK(info->GetColor() == style.text.color);
+    CHECK(warn->GetColor() == ColorRef::FromTheme(style.warning));
+    CHECK(fatal->GetColor() == ColorRef::FromTheme(style.error));
+    CHECK(info->GetAccessibleRole() == AccessibleRole::ListItem);
+}
+
+// 수준 묶음 거르기: None은 숨기고, Filtered는 켠 분류만, All은 분류와 무관하다.
+TEST(ToolElements_OutputLogFiltersByVerbosityAndCategory) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "info"));
+    REQUIRE(bench.Write(LogLevel::Warning, "Asset", "warn"));
+    REQUIRE(bench.Write(LogLevel::Error, "Asset", "error"));
+    bench.log->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::None);
+    bench.log->SetLevelFilter(OutputLogVerbosity::Errors, OutputLogLevelFilter::None);
+    CHECK(bench.log->VisibleLineCount() == 1);
+    bench.log->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::Filtered);
+    bench.log->SetLevelFilter(OutputLogVerbosity::Errors, OutputLogLevelFilter::Filtered);
+    bench.log->SetCategoryEnabled("Asset", false);
+    bench.log->SetCategoryEnabled("Engine", false);
+    CHECK(bench.log->VisibleLineCount() == 0);
+    // All은 꺼진 분류도 보인다(묶음마다).
+    bench.log->SetLevelFilter(OutputLogVerbosity::Messages, OutputLogLevelFilter::All);
+    REQUIRE(bench.log->VisibleLineCount() == 1);
+    CHECK(bench.log->VisibleLineText(0) == "[Engine] info");
+    bench.log->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::All);
+    CHECK(bench.log->VisibleLineCount() == 2);
+    CHECK(bench.log->LevelFilter(OutputLogVerbosity::Errors) == OutputLogLevelFilter::Filtered);
+}
+
+// 분류는 이름순이고(대소문자 무시), Show All은 토글이다(모두 켜져 있으면 모두 끈다 — UE와 같다).
+TEST(ToolElements_OutputLogSortsCategoriesAndTogglesShowAll) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Zeta", "z"));
+    REQUIRE(bench.Write(LogLevel::Info, "alpha", "a"));
+    REQUIRE(bench.Write(LogLevel::Info, "Beta", "b"));
+    REQUIRE(bench.log->CategoryCount() == 3);
+    CHECK(bench.log->CategoryName(0) == "alpha" && bench.log->CategoryName(1) == "Beta" &&
+          bench.log->CategoryName(2) == "Zeta");
+    CHECK(bench.log->AreAllCategoriesShown());
+    bench.log->ToggleShowAllCategories();
+    CHECK(!bench.log->AreAllCategoriesShown() && bench.log->VisibleLineCount() == 0);
+    bench.log->SetCategoryEnabled("Beta", true);
+    bench.log->ToggleShowAllCategories();
+    CHECK(bench.log->AreAllCategoriesShown() && bench.log->VisibleLineCount() == 3);
+}
+
+// 검색은 ASCII 대소문자를 무시하는 부분 문자열(분류 포함)이다.
+TEST(ToolElements_OutputLogSearchesCaseInsensitively) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "Loaded Map"));
+    REQUIRE(bench.Write(LogLevel::Info, "Audio", "Device ready"));
+    REQUIRE(bench.log->SetSearchText("map"));
+    REQUIRE(bench.log->VisibleLineCount() == 1);
+    CHECK(bench.log->VisibleLineText(0) == "[Engine] Loaded Map");
+    REQUIRE(bench.log->SetSearchText("AUDIO"));
+    CHECK(bench.log->VisibleLineCount() == 1);
+    REQUIRE(bench.log->SetSearchText(""));
+    CHECK(bench.log->VisibleLineCount() == 2);
+}
+
+// 끝에 있으면 새 줄을 따라가고, 위로 스크롤하면 멈추며, 끝으로 오면 다시 따라간다. 거르기를 바꾸면
+// 끝으로 간다(UE bIsUserScrolled·RequestForceScroll).
+TEST(ToolElements_OutputLogFollowsTailLikeUnreal) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make(false));
+    for (int i = 0; i < OutputLogOverflowLines; ++i) {
+        REQUIRE(bench.Write(LogLevel::Info, "Engine", "line"));
+    }
+
+    ListView& list = *bench.log->List();
+    REQUIRE(list.MaxScrollOffset() > 0);
+    CHECK(list.ScrollOffset() == list.MaxScrollOffset() && bench.log->IsFollowingTail());
+    REQUIRE(list.SetScrollOffset(0));
+    REQUIRE(bench.bench.Frame());
+    CHECK(!bench.log->IsFollowingTail());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "more"));
+    CHECK(list.ScrollOffset() == 0);
+    REQUIRE(list.SetScrollOffset(list.MaxScrollOffset()));
+    REQUIRE(bench.bench.Frame());
+    CHECK(bench.log->IsFollowingTail());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "tail"));
+    CHECK(list.ScrollOffset() == list.MaxScrollOffset());
+    // 위로 올린 뒤 거르기를 바꾸면 끝으로 간다.
+    REQUIRE(list.SetScrollOffset(0));
+    REQUIRE(bench.bench.Frame());
+    bench.log->SetLevelFilter(OutputLogVerbosity::Warnings, OutputLogLevelFilter::None);
+    REQUIRE(bench.bench.Frame());
+    CHECK(bench.log->IsFollowingTail() && list.ScrollOffset() == list.MaxScrollOffset());
+}
+
+// 입력 확정은 onCommand로 가고 상자를 비운다. 빈 입력은 보내지 않는다. 입력이 없으면 입력 줄이
+// 없다.
+TEST(ToolElements_OutputLogCommitsCommands) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    SuggestionTextBox* input = bench.log->Input();
+    REQUIRE(input && input->Box());
+    EditableText& editor = input->Box()->Editor();
+    REQUIRE(input->SetText("stat fps"));
+    editor.OnFocusReceived(0);
+    REQUIRE(editor.SendKey(0, input::InputEvent::KeyDown(input::Key::Enter)).IsHandled());
+    REQUIRE(bench.commands.Size() == 1);
+    CHECK(bench.commands[0].View() == "stat fps" && input->GetText().IsEmpty());
+    // 빈 입력의 Enter는 보내지 않는다. 처리 여부는 편집기 몫이라 보지 않고 명령 수만 본다.
+    (void)editor.SendKey(0, input::InputEvent::KeyDown(input::Key::Enter));
+    CHECK(bench.commands.Size() == 1);
+    editor.OnFocusLost(0);
+
+    OutputLogBench plain;
+    REQUIRE(plain.Make(false));
+    CHECK(plain.log->Input() == nullptr);
+}
+
+// 고른 줄은 보이는 순서로 줄바꿈으로 이어지고 Ctrl+C가 클립보드에 넣는다. Select All은 모두 고른다.
+// 목록 위 오른쪽 누름은 행 메뉴를 연다.
+TEST(ToolElements_OutputLogCopiesSelectsAllAndOpensMenu) {
+    OutputLogBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "first"));
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "second"));
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "third"));
+    ListView& list = *bench.log->List();
+    // 셋째 줄 키를 얻은 뒤 첫째 줄을 고르고 셋째 줄을 더한다.
+    REQUIRE(list.SelectIndex(2));
+    REQUIRE(list.SelectedKeys().Size() == 1);
+    const uint64 third = list.SelectedKeys()[0];
+    REQUIRE(list.SelectIndex(0));
+    REQUIRE(list.SetItemSelection(third, true));
+    String clipboard(bench.bench.allocator);
+    gOutputLogClipboard = &clipboard;
+    const auto down = input::InputEvent::KeyDown(input::Key::C);
+    CHECK(bench.log->OnKeyEvent(KeyEvent{.input = down, .chord = {.control = true}}).IsHandled());
+    gOutputLogClipboard = nullptr;
+    CHECK(clipboard.View() == "[Engine] first\n[Engine] third");
+    bench.log->SelectAllLines();
+    CHECK(list.SelectedKeys().Size() == 3);
+
+    const Geometry& rows = list.GetGeometry();
+    const Vec2 at = rows.render.Apply(rows.size * 0.5f);
+    REQUIRE(bench.bench.app.RoutePointer(
+        {PointerEventType::Down, at, 0, 0, PointerSource::Mouse, input::MouseButton::Right}));
+    REQUIRE(bench.bench.app.RoutePointer(
+        {PointerEventType::Up, at, 0, 0, PointerSource::Mouse, input::MouseButton::Right}));
+    CHECK(bench.log->RowMenu()->IsOpen());
+    bench.log->RowMenu()->Close();
+}
+
+// Clear Log는 이 보기만 비운다(UE OnClearLog — 같은 sink를 보는 다른 보기는 그대로, 뒤 기록은
+// 보인다).
+TEST(ToolElements_OutputLogClearsOnlyThisView) {
+    OutputLogBench first;
+    REQUIRE(first.Make(false));
+    OutputLogBench second;
+    REQUIRE(second.Make(false, first.sink));
+    REQUIRE(first.Write(LogLevel::Info, "Engine", "before"));
+    second.log->Refresh();
+    first.log->ClearLog();
+    CHECK(first.log->VisibleLineCount() == 0 && second.log->VisibleLineCount() == 1);
+    REQUIRE(first.Write(LogLevel::Info, "Engine", "after"));
+    REQUIRE(first.log->VisibleLineCount() == 1);
+    CHECK(first.log->VisibleLineText(0) == "[Engine] after");
+}
+
+// 글자 복사가 실패해 잃은 항목은 고정 문구로 보인다(37.2절).
+TEST(ToolElements_OutputLogShowsLostEntries) {
+    SystemAllocator allocator;
+    ::rocks::test::NFailAllocator failing(allocator);
+    auto made = RingLogSink::Create(failing, 1);
+    REQUIRE(made);
+    OutputLogBench bench;
+    REQUIRE(bench.Make(false, made.Value()));
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "kept"));
+    LogEvent event;
+    event.level = LogLevel::Error;
+    event.category = "Engine.With.A.Longer.Category";
+    event.message = "replaced";
+    failing.FailOnAttempt(1);
+    CHECK(!made.Value()->Write(event));
+    failing.DisableFailure();
+    bench.log->Refresh();
+    REQUIRE(bench.log->VisibleLineCount() == 1);
+    CHECK(bench.log->VisibleLineText(0).EndsWith(OutputLogLostMessage));
+}
+
+// 명시하지 않으면 앱 스타일 "OutputLog"를 받고, 글꼴이 바뀌면 행 높이를 다시 잰다.
+TEST(ToolElements_OutputLogUsesAppStyleAndRemeasuresRows) {
+    OutputLogBench bench;
+    auto registry = SharedPtr<StyleRegistry>::TryMake(bench.bench.allocator, bench.bench.allocator);
+    auto core = SharedPtr<StyleSet>::TryMake(bench.bench.allocator, bench.bench.allocator);
+    auto editor = SharedPtr<StyleSet>::TryMake(bench.bench.allocator, bench.bench.allocator);
+    REQUIRE(registry && core && editor);
+    REQUIRE(AddCoreStyles(*core.Value()));
+    REQUIRE(editor.Value()->SetParentName(CoreStyleName));
+    OutputLogStyle app = DefaultOutputLogStyle();
+    app.warning = ThemeSlot::Primary;
+    REQUIRE(editor.Value()->Set<OutputLogStyle>("OutputLog", app));
+    REQUIRE(registry.Value()->Register(CoreStyleName, core.Value()));
+    REQUIRE(registry.Value()->Register(EditorStyleName, editor.Value()));
+    bench.bench.app.SetStyleRegistry(registry.Value());
+    REQUIRE(bench.bench.app.SetAppStyle(EditorStyleName));
+    REQUIRE(bench.Make());
+    CHECK(bench.log->GetStyle() == app);
+    CHECK(DefaultOutputLogStyle().text.font.typeface == Typeface::Mono);
+    CHECK(DefaultOutputLogStyle().text.font.size == OutputLogFontSize);
+
+    const float before = bench.log->RowHeight();
+    OutputLogStyle big = app;
+    big.text.font.size = OutputLogFontSize * 2;
+    bench.log->SetStyle(big);
+    CHECK(bench.log->GetStyle() == big && bench.log->RowHeight() > before);
+}
+
+} // namespace rocks::ui

@@ -40,12 +40,17 @@ TraceScopeName BasePassName("Renderer.BasePass");
 // 장면 자원의 버퍼 view 이름(생성 HLSL — 포함 멤버 sceneResources)과 그 자리다.
 constexpr uint32 InstanceDataSlot = 0;
 constexpr uint32 InstanceIndicesSlot = 1;
+// Forward+ 광원 자원 slot이다(24.5절 RS1d — base pass만 읽는다).
+constexpr uint32 ForwardLightDataSlot = 2;
+constexpr uint32 ForwardLightGridSlot = 3;
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
 
 graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[InstanceDataSlot] = "sceneResources_instanceData";
     names.bufferViews[InstanceIndicesSlot] = "sceneResources_instanceIndices";
+    names.bufferViews[ForwardLightDataSlot] = "forwardLight_lightData";
+    names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
     return names;
 }
 
@@ -442,8 +447,23 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // Deferred 조명 pass(25.4절 RS2b): 엔진 집합이 Deferred를 쿠킹했을 때만 열린다(NotFound면
+    // Deferred view를 만날 때 알린다).
+    DeferredLightingShaders deferred;
+    bool deferredOpen = false;
+    if (auto opened = OpenDeferredLighting(*allocator_, shaders, slots, deferred); opened) {
+        deferredOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     shaders_ = &shaders;
     project_ = projectShaders;
+    deferredLighting_ = Move(deferred);
+    deferredLightingOpen_ = deferredOpen;
+    renderPathMissingReported_[0] = false;
+    renderPathMissingReported_[1] = false;
+    deferredBlendMissingReported_ = false;
     slots_ = &slots;
     depthShaders_ = Move(depth);
     velocityShaders_ = Move(velocity);
@@ -555,6 +575,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     meshStates_.Clear();
     hzb_ = HzbPipeline{};
     lightGrid_ = LightGridPipelines{};
+    deferredLighting_ = DeferredLightingShaders{};
+    deferredLightingOpen_ = false;
     shaders_ = nullptr;
     project_ = nullptr;
 }
@@ -1023,17 +1045,39 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
     const material::MaterialArtifact& artifact = *found->artifact;
     const uint32 textureCount = static_cast<uint32>(artifact.textures.Size());
-    auto baseVertex = project_->FindMaterialEntry(found->bundleId, ForwardOpaqueVertexType.hash,
+    // 경로별 base pass(25.4절 RS2b): Project 라이브러리의 쿠킹 렌더 경로마다 연다(묶음 판정이 경로
+    // 안 타입을 모두 요구한다 — RS2a).
+    const uint32 renderPaths = project_->Library().Facts().renderPaths;
+    const auto openBase = [&](const shader::ShaderTypeName& vertexType,
+                              const shader::ShaderTypeName& pixelType,
+                              MaterialPassShaders& out) noexcept -> const char* {
+        auto vertex = project_->FindMaterialEntry(found->bundleId, vertexType.hash,
                                                   StaticMeshVertexInputName.hash);
-    auto basePixel = project_->FindMaterialEntry(found->bundleId, ForwardOpaquePixelType.hash,
+        auto pixel = project_->FindMaterialEntry(found->bundleId, pixelType.hash,
                                                  StaticMeshVertexInputName.hash);
-    if (!baseVertex || !basePixel) {
-        return fail("base pass shaders are missing from the project shader set");
+        if (!vertex || !pixel) {
+            return "base pass shaders are missing from the project shader set";
+        }
+
+        if (!OpenMaterialPass(*project_, vertex.Value(), *project_, pixel.Value(), textureCount,
+                              out)) {
+            return "base pass binding maps could not be built";
+        }
+
+        return nullptr;
+    };
+
+    if ((renderPaths & shader::ShaderRenderPathForwardPlus) != 0) {
+        if (const char* reason =
+                openBase(ForwardOpaqueVertexType, ForwardOpaquePixelType, entry->base)) {
+            return fail(reason);
+        }
     }
 
-    if (!OpenMaterialPass(*project_, baseVertex.Value(), *project_, basePixel.Value(), textureCount,
-                          entry->base)) {
-        return fail("base pass binding maps could not be built");
+    if ((renderPaths & shader::ShaderRenderPathDeferred) != 0) {
+        if (const char* reason = openBase(GBufferVertexType, GBufferPixelType, entry->gbuffer)) {
+            return fail(reason);
+        }
     }
 
     // 머티리얼 depth(21.4절): WPO·마스크·PDO면 머티리얼 VS, 마스크·PDO면 머티리얼 PS, 아니면 엔진
@@ -1311,7 +1355,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 머티리얼 pass는 Project 집합이 있을 때만이다. 없으면 depth prepass가 깊이의 유일한 생산자라
     // 늘 그린다(23.5절).
     const bool materials = project_ != nullptr;
-    const bool prepass = desc_.depthPrepass || !materials;
+    // view마다 정한다(아래 — 머티리얼 pass를 그리지 않는 view는 prepass가 깊이를 만든다).
+    bool prepass = desc_.depthPrepass || !materials;
     // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 표에서 빠진 머티리얼을 놓을
     // 목록으로 옮긴다.
     FlushRetiringMaterials(device, false);
@@ -1389,9 +1434,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // location으로 정점 배치를 만들고(없는 색·UV는 공용 기본 stream), 머티리얼 텍스처를 import해
     // 자리마다 묶는다. 그리지 못하는 묶음은 건너뛴다(머티리얼 실패는 PrepareMaterial이, 배치
     // 실패는 메시마다 한 번 로그한다).
+    // gbuffer면 base pass를 GBuffer 셰이더·색 타깃 넷으로 그린다(25.4절 RS2b).
     const auto recordMaterialDraws =
-        [&](MeshPass pass, Span<const InstanceBatch> batches,
-            GraphPassAccesses& accesses) noexcept -> Result<Span<const DrawBatch>> {
+        [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
+            bool gbuffer = false) noexcept -> Result<Span<const DrawBatch>> {
         auto draws = graph.Arena().TryNewArray<DrawBatch>(batches.Size());
         if (!draws) {
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
@@ -1408,8 +1454,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 continue;
             }
 
-            const MaterialPassShaders& shaders =
-                pass == MeshPass::BasePass ? material->base : material->depth;
+            const MaterialPassShaders& shaders = pass != MeshPass::BasePass ? material->depth
+                                                 : gbuffer                  ? material->gbuffer
+                                                                            : material->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -1486,8 +1533,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             request.state.layout.streams =
                 Span<const graphics::VertexStream>(layout.streams, layout.streamCount);
             if (pass == MeshPass::BasePass) {
-                request.state.colorTargetCount = 1;
+                request.state.colorTargetCount = gbuffer ? 4 : 1;
                 request.state.colorFormats[0] = RendererSceneColorFormat;
+                if (gbuffer) {
+                    request.state.colorFormats[1] = RendererGBufferAFormat;
+                    request.state.colorFormats[2] = RendererGBufferBFormat;
+                    request.state.colorFormats[3] = RendererGBufferCFormat;
+                }
+
                 // prepass 켬: 깊이 쓰기 없이 GreaterEqual, early pass에서 마스크한 머티리얼만
                 // Equal(UE MaskedInEarlyPass — 결정 RB3). 끔: 쓰기와 함께 GreaterEqual.
                 graphics::DepthStencilState depth = prepass ? DepthRead() : DepthReadWrite();
@@ -1635,6 +1688,41 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // view 렌더 경로(25.4절 RS2b): Project 라이브러리가 그 경로를 쿠킹했고(Deferred는 엔진
+        // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
+        // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
+        // 않는다).
+        const bool deferred = view.view.renderPath == RenderPath::Deferred;
+        const uint32 pathBit =
+            deferred ? shader::ShaderRenderPathDeferred : shader::ShaderRenderPathForwardPlus;
+        const bool pathCooked = materials &&
+                                (project_->Library().Facts().renderPaths & pathBit) != 0 &&
+                                (!deferred || deferredLightingOpen_);
+        if (materials && !pathCooked && !renderPathMissingReported_[deferred ? 1 : 0]) {
+            Log::Error(LogRenderer,
+                       "A view uses the {Path} render path, but the cooked shaders do not include "
+                       "it (cook settings renderPaths); its material passes are not drawn",
+                       deferred ? StringView("Deferred") : StringView("ForwardPlus"));
+            renderPathMissingReported_[deferred ? 1 : 0] = true;
+        }
+
+        // Deferred 조명은 SceneColor 가산 블렌드가 필요하다(25.4절 — 형식 능력 Blendable, GLES는 ES
+        // 3.2 core가 RGBA16F 블렌드를 준다). 없으면 그 장치에서 Deferred view는 머티리얼 pass 없이
+        // 렌더러마다 Error 한 번이다(Unsupported — 장면 전체를 실패시키지 않는다).
+        const bool deferredSupported =
+            !deferred ||
+            graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(RendererSceneColorFormat),
+                                         graphics::PixelFormatCaps::Blendable);
+        if (pathCooked && !deferredSupported && !deferredBlendMissingReported_) {
+            Log::Error(LogRenderer,
+                       "A view uses the Deferred render path, but this device cannot blend the "
+                       "scene color format; its material passes are not drawn (Unsupported)");
+            deferredBlendMissingReported_ = true;
+        }
+
+        const bool drawMaterials = materials && pathCooked && deferredSupported;
+        prepass = desc_.depthPrepass || !drawMaterials;
+
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
                               bindings,
@@ -1728,10 +1816,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         output.lightGrid = lightGridOutput.grid;
         // base pass(23.5절): 장면 색을 지우고 Draw section 전부를 머티리얼 셰이더로 그린다. prepass
         // 켬이면 깊이를 읽기만 하고(Load), 끔이면 깊이를 지우고 쓴다.
+        // Deferred면 GBuffer base pass다(25.4절 — 색 타깃 SceneColor·A·B·C를 모두 0으로 지운다).
         const auto addBasePass = [&]() noexcept -> Result<void> {
             GraphPassAccesses baseAccesses(graph);
-            auto baseDraws =
-                recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(), baseAccesses);
+            auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
+                                                 baseAccesses, deferred);
             if (!baseDraws) {
                 return Result<void>::Failure(baseDraws.Error());
             }
@@ -1749,6 +1838,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphColorTarget colorTarget;
             colorTarget.texture = sceneColor.Value();
             colorTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+            baseAccesses.ColorTarget(colorTarget);
+            if (deferred) {
+                const graphics::PixelFormat formats[] = {
+                    RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat};
+                const char* names[] = {"GBufferA", "GBufferB", "GBufferC"};
+                GraphTexture* outputsOf[] = {&output.gbufferA, &output.gbufferB, &output.gbufferC};
+                for (usize index = 0; index < 3; ++index) {
+                    graphics::TextureDesc gbufferDesc = colorDesc;
+                    gbufferDesc.format = formats[index];
+                    auto texture = graph.CreateTexture(gbufferDesc, names[index]);
+                    if (!texture) {
+                        return Result<void>::Failure(texture.Error());
+                    }
+
+                    GraphColorTarget target;
+                    target.texture = texture.Value();
+                    target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+                    baseAccesses.ColorTarget(target);
+                    *outputsOf[index] = texture.Value();
+                }
+            }
+
             GraphDepthTarget depthTarget;
             depthTarget.texture = depth.Value();
             if (prepass) {
@@ -1758,11 +1869,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 depthTarget.clearDepth = 0.0f;
             }
 
-            baseAccesses.ColorTarget(colorTarget)
-                .DepthTarget(depthTarget)
+            // view마다 광원 자원이 달라 파라미터 사본에 넣는다(24.5절 RS1d).
+            MeshPassParameters* baseParameters = graph.AllocateParameters<MeshPassParameters>();
+            if (baseParameters == nullptr) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            *baseParameters = *parameters;
+            baseParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
+            baseParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
+            baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+                .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord baseRecord = record;
+            baseRecord.parameters = baseParameters;
             baseRecord.draws = baseDraws.Value();
             baseRecord.failures = baseFailures.Value();
             baseRecord.passLabel = "base pass";
@@ -1780,7 +1902,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다).
-        if (materials && !prepass) {
+        if (drawMaterials && !prepass) {
             if (auto added = addBasePass(); !added) {
                 return added;
             }
@@ -1837,8 +1959,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // prepass 켬: base pass는 velocity 뒤다(23.5절 순서 — prepass → velocity → base → HZB).
-        if (materials && prepass) {
+        if (drawMaterials && prepass) {
             if (auto added = addBasePass(); !added) {
+                return added;
+            }
+        }
+
+        // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB 앞)이다.
+        if (drawMaterials && deferred) {
+            DeferredLightingInputs lighting;
+            lighting.sceneColor = output.sceneColor;
+            lighting.depth = depth.Value();
+            lighting.gbufferA = output.gbufferA;
+            lighting.gbufferB = output.gbufferB;
+            lighting.gbufferC = output.gbufferC;
+            lighting.lightData = lightGridOutput.lightDataView;
+            lighting.lightGrid = lightGridOutput.gridView;
+            lighting.viewRectMin = view.view.viewRectMin;
+            lighting.renderSize = view.view.renderSize;
+            lighting.bindings = &bindings;
+            if (auto added =
+                    AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
+                !added) {
                 return added;
             }
         }

@@ -179,15 +179,15 @@ TEST(UiFramework_ListViewReleasesRowsOnlyOnTheExplicitPath) {
         REQUIRE(view.Value()->SetRowHeight(20));
         app.SetRoot(view.Value());
         REQUIRE(app.UpdatePaintCache(TeardownViewport, 1));
-        const usize rows = view.Value()->ChildCount();
+        const usize rows = view.Value()->RowCount();
         REQUIRE(rows == 3);
         // 명시 해제는 보이는 행마다 원본에 돌려준다(UE HandleRowReleased).
         view.Value()->ReleaseAllRows();
         CHECK(source.released == rows);
-        CHECK(view.Value()->ChildCount() == 0);
+        CHECK(view.Value()->RowCount() == 0);
         // 다음 배치에서 다시 만든다.
         REQUIRE(app.UpdatePaintCache(TeardownViewport, 1));
-        CHECK(view.Value()->ChildCount() == rows);
+        CHECK(view.Value()->RowCount() == rows);
         app.SetRoot({});
     }
 

@@ -25,6 +25,16 @@ inline constexpr uint32 SoundDocumentNodeVersion = 1;
 // 자동 변환 런타임 노드 id다(설정 ints[0] = 원래 타입, ints[1] = 바꿀 타입 — SoundPinType 값).
 inline constexpr StringView SoundConvertRuntimeId = "Sound.Convert";
 
+// 지연 변수 런타임 노드 id다(설정 ints[0] = 값 타입 — 3.57.28절).
+inline constexpr StringView SoundVariableStoreRuntimeId = "Sound.VariableStore";
+inline constexpr StringView SoundVariableDelayedRuntimeId = "Sound.VariableDelayed";
+
+// 변수 노드의 값 핀 이름이다(Get·Get Delayed 출력, Set 입력).
+inline constexpr StringView SoundVariableValuePinName = "Value";
+
+// 상수 노드의 출력 핀 이름이다.
+inline constexpr StringView SoundConstantValuePinName = "Value";
+
 // 그래프 인터페이스 노드의 핀 이름이다.
 inline constexpr StringView SoundOnPlayPinName = "On Play";
 inline constexpr StringView SoundStartTimePinName = "Start Time";
@@ -38,7 +48,7 @@ inline constexpr StringView SoundOutputChannelPinNames[audio::MaxOutputChannels]
 enum class SoundDocumentRole : uint8 {
     // 런타임 노드 하나(runtimeId·settings).
     Runtime,
-    // 상수 노드(속성 SoundConstantProperties → 설정, runtimeId).
+    // 상수 노드(속성 SoundConstantProperties, valueType — 런타임 노드 없이 받는 핀 기본값).
     Constant,
     // 그래프 입력 OnPlay(Trigger).
     OnPlay,
@@ -47,21 +57,36 @@ enum class SoundDocumentRole : uint8 {
     // 사용자 파라미터(속성 SoundGraphInputProperties, valueType).
     Input,
     // 그래프 출력(format — 문서에 하나).
-    Output
+    Output,
+    // 변수 읽기 Get(속성 SoundVariableProperties, valueType — 같은 블록의 Set 값, 컴파일러 별칭).
+    VariableGet,
+    // 변수 쓰기 Set(변수마다 하나 — Value 입력).
+    VariableSet,
+    // 변수 지연 읽기 Get Delayed(직전 블록의 Set 값 — 되먹임, 런타임 store·delayed 짝).
+    VariableGetDelayed
+};
+
+// Runtime 종류의 속성 struct다(속성 → 설정 — 3.57.27절).
+enum class SoundDocumentProperties : uint8 {
+    None,
+    // SoundDelayProperties.maxDelayTime → settings.floats[0].
+    Delay
 };
 
 // 문서 노드 종류 하나다. 문자열은 정적 data다.
 struct SoundDocumentNodeType {
     StringView type;
     SoundDocumentRole role = SoundDocumentRole::Runtime;
-    // Runtime·Constant의 런타임 노드 id다.
+    // Runtime의 런타임 노드 id다.
     StringView runtimeId;
-    // Runtime의 고정 설정이다(Constant는 속성이 채운다).
+    // Runtime의 고정 설정이다.
     SoundNodeSettings settings;
-    // Constant·Input의 값 타입이다.
+    // Constant·Input·변수의 값 타입이다.
     SoundPinType valueType = SoundPinType::Float;
     // Output의 출력 형식이다.
     audio::ChannelLayout format = audio::ChannelLayout::Mono;
+    // Runtime 종류의 속성 struct다(없으면 None).
+    SoundDocumentProperties properties = SoundDocumentProperties::None;
     // 영어 메뉴 이름·분류다.
     StringView displayName;
     StringView category;

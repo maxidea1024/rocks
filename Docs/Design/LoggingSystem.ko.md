@@ -344,6 +344,11 @@ LogContextScope stage("Stage", "BeginPlay");
   - 지금 `JsonWriter`는 `Array<Frame>`과 중복 키 `HashMap`을 할당한다(`Json.h:373–374`). 로그 속성 이름의 중복은 템플릿 검증에서 이미 막힌다.
   - 출력은 렌더 버퍼(`FixedStringBuilder`)에 쓴다. 이 경로에서 할당이 0인지는 LG3·LG4 무할당 시험이 확인한다.
 - `DateTime` 서식에 고정 폭 밀리초 표기를 추가한다(기존 `{}` 출력은 그대로).
+- `RingLogSink`(2026-12-04 — UI 세션 OL1, UiToolkit 37.2절 — UE `FOutputLogHistory`): 최근 기록 N건을 고리로 쥐는 sink다. Output Log 화면이 `Read(revision, out)`로 판이 바뀌었을 때만 읽는다.
+  - 레이아웃은 쓰지 않는다. 수준·카테고리·렌더된 메시지·순서 번호를 복사한다.
+  - 안쪽 잠금 하나로 어느 스레드에서든 부를 수 있다. 화면은 LogSystem을 거치지 않고 명령 답을 직접 `Write`할 수 있다(로그 파일에는 남지 않는다).
+  - 가득 차면 가장 오래된 자리를 덮고 그 버퍼를 다시 쓴다(64 KiB를 넘는 버퍼는 새로 만든다).
+  - 글자 복사가 실패하면 새 자리는 되돌리고, 덮어쓴 자리는 잃은 항목(`lost`)으로 남긴다.
 
 ### 9.1 파일 sink와 암호화
 

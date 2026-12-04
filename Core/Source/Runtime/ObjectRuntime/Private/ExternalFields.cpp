@@ -104,21 +104,31 @@ bool IsValidExternalField(const FieldSchema& field, const RuntimeFieldOps& ops) 
         return false;
     }
 
-    // 형식 지움 상자(XF-D15)는 함수표 표지(valueNativeType)와 상자 native 키가 함께이고 단일 값
-    // 필드에만 둔다.
+    // 형식 지움 상자(XF-D15·XF-D17·XF-D18)는 상자 native 키로 가린다. 각 상자는 맞는 필드 모양과
+    // 함수표 표지(valueNativeType — enum 대상은 ErasedValueNativeType, struct 대상은 그 레코드
+    // native)·inner(struct 내부 값 연산)를 함께 가져야 하고, 고정 형식 상자는 형식 지움
+    // 표지·inner를 갖지 않는다.
+    const void* box = slot->value->nativeType;
     const bool erasedMark = ops.valueNativeType == ErasedValueNativeType();
-    const bool erasedBox = slot->value->nativeType == ErasedValueNativeType();
-    if (erasedMark != erasedBox || (erasedMark && aggregate)) {
-        return false;
-    }
-
-    // 형식 지움 Optional<struct> 상자(XF-D17)는 함수표 inner와 함께, Optional<struct> 필드에만,
-    // inner native가 함수표 valueNativeType과 같아야 한다.
-    const bool optionalBox = slot->value->nativeType == ErasedOptionalStructNativeType();
-    if (optionalBox != (external->inner != nullptr) ||
-        (optionalBox &&
-         (field.value.kind != ValueKind::Optional || field.element.kind != ValueKind::Struct ||
-          external->inner->nativeType != ops.valueNativeType))) {
+    const RuntimeValueOps* inner = external->inner;
+    if (box == ErasedValueNativeType()) {
+        if (!erasedMark || aggregate || inner != nullptr) {
+            return false;
+        }
+    } else if (box == ErasedOptionalStructNativeType()) {
+        if (inner == nullptr || field.value.kind != ValueKind::Optional ||
+            field.element.kind != ValueKind::Struct || inner->nativeType != ops.valueNativeType) {
+            return false;
+        }
+    } else if (box == ErasedArrayNativeType()) {
+        const bool structure = field.element.kind == ValueKind::Struct;
+        if (field.value.kind != ValueKind::Array ||
+            (field.element.kind != ValueKind::Enum && !structure) ||
+            (structure ? inner == nullptr || inner->nativeType != ops.valueNativeType
+                       : inner != nullptr || !erasedMark)) {
+            return false;
+        }
+    } else if (erasedMark || inner != nullptr) {
         return false;
     }
 

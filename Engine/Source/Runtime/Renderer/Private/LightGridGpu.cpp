@@ -226,6 +226,7 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
     }
 
     out.lightData = lightData.Value();
+    out.lightDataView = lightDataView;
     // local 광원이 없으면 CS 없이 (0, 0) 머리만 올린다(셰이딩은 local 수 0이면 grid를 읽지 않는다).
     if (grid.localCount == 0) {
         const uint32 empty[LightGridHeaderUints] = {};
@@ -244,7 +245,15 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
             return uploaded;
         }
 
+        graphics::BufferViewDesc viewDesc;
+        viewDesc.format = graphics::PixelFormat::R32Uint;
+        auto view = graph.CreateBufferView(buffer.Value(), viewDesc);
+        if (!view) {
+            return Result<void>::Failure(view.Error());
+        }
+
         out.grid = buffer.Value();
+        out.gridView = view.Value();
         return Result<void>::Success();
     }
 
@@ -369,6 +378,7 @@ Result<void> AddLightGridPasses(RenderGraph& graph, const LightGridPipelines& pi
     }
 
     out.grid = gridBuffer.Value().buffer;
+    out.gridView = gridBuffer.Value().read;
     return Result<void>::Success();
 }
 

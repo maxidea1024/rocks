@@ -97,7 +97,7 @@ PlayerDocument BuildPlayerDocument(SoundDocument& document) noexcept {
     nodes.gain = document.Add("Sound.Gain");
     nodes.volume = document.AddInput("Sound.Input.Float", "Volume", VolumeDefault);
     nodes.output = document.Add("Sound.Output.Mono");
-    SoundPinValue clip;
+    SoundPinValue clip(document.env.objects.ObjectAllocator());
     clip.clipAsset = ClipAssetId;
     document.SetValue(nodes.player, "Clip", clip);
     document.Connect(nodes.onPlay, "On Play", nodes.player, "Play");
@@ -166,15 +166,19 @@ TEST(SoundGraphTools_CatalogRegistersDocumentTypes) {
     const nodegraph::ConnectVerdict convert = env.catalog.Schema().CanConnect(view, query);
     CHECK(convert.action == nodegraph::ConnectAction::MakeWithConversion);
     CHECK(convert.conversionNodeType == env.Intern("Sound.Convert.IntToFloat"));
-    query.from = nodegraph::PinRef{player, env.Intern("Out 0")};
+    // Trigger → Float는 변환이 없다.
+    query.from = nodegraph::PinRef{player, env.Intern("On Play")};
     query.fromPin = pins.Find(query.from.pin);
     const nodegraph::ConnectVerdict deny = env.catalog.Schema().CanConnect(view, query);
     CHECK(deny.action == nodegraph::ConnectAction::Deny);
     CHECK(deny.reasonCode == static_cast<uint32>(SoundGraphDiagnosticCode::TypeMismatch));
+    query.from = nodegraph::PinRef{player, env.Intern("Out 0")};
+    query.fromPin = pins.Find(query.from.pin);
     query.to = nodegraph::PinRef{gain, env.Intern("In")};
     query.toPin = gainPins.Find(query.to.pin);
     CHECK(env.catalog.Schema().CanConnect(view, query).action == nodegraph::ConnectAction::Make);
-    CHECK(SoundConvertNodeType(SoundPinType::Float, SoundPinType::Audio).IsEmpty());
+    CHECK(SoundConvertNodeType(SoundPinType::Int, SoundPinType::Audio).IsEmpty());
+    CHECK(!SoundConvertNodeType(SoundPinType::Audio, SoundPinType::Float).IsEmpty());
 }
 
 // 컴파일: 문서 프로그램은 빌더로 직접 만든 프로그램과 출력·OnFinished frame이 같고 파라미터 표가
@@ -255,7 +259,7 @@ TEST(SoundGraphTools_CompileFlattensCollapsedGraphs) {
     const Guid player = document.Add("Sound.ClipPlayer.Mono");
     const Guid volume = document.AddInput("Sound.Input.Float", "Volume", VolumeDefault);
     const Guid output = document.Add("Sound.Output.Mono");
-    SoundPinValue clipValue;
+    SoundPinValue clipValue(env.objects.ObjectAllocator());
     clipValue.clipAsset = ClipAssetId;
     document.SetValue(player, "Clip", clipValue);
     document.Connect(onPlay, "On Play", player, "Play");
@@ -311,7 +315,8 @@ TEST(SoundGraphTools_CompileInsertsConversionsAndPrunes) {
     PlayerDocument nodes = BuildPlayerDocument(document);
     const Guid steps = document.AddInput("Sound.Input.Int", "Steps", 1.0f);
     // 속성 struct가 있는 종류는 속성 Record가 있어야 한다(GI13).
-    const Guid unused = document.Add("Sound.Constant.Bool", env.Save(SoundConstantProperties{}));
+    const Guid unused = document.Add(
+        "Sound.Constant.Bool", env.Save(SoundConstantProperties(env.objects.ObjectAllocator())));
     nodegraph::Graph& main = document.Graph(SoundMainGraphId);
     for (nodegraph::GraphEdge& edge : main.edges) {
         if (edge.toNode == nodes.gain && edge.toPin == env.Intern("Gain")) {
@@ -379,7 +384,8 @@ TEST(SoundGraphTools_CompileReportsDocumentErrors) {
         SoundDocument document(env);
         PlayerDocument nodes = BuildPlayerDocument(document);
         const Guid other = document.Add("Sound.Gain");
-        document.Connect(nodes.player, "Out 0", other, "Gain");
+        // Trigger → Float는 자동 변환이 없다.
+        document.Connect(nodes.player, "On Finished", other, "Gain");
         document.Connect(other, "Out", nodes.output, "Out 0");
         nodegraph::Graph& main = document.Graph(SoundMainGraphId);
         for (usize index = 0; index < main.edges.Size(); ++index) {

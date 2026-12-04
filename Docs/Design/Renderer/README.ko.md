@@ -54,3 +54,5 @@
 - [22. RS0a2 설계](22-RS0a2Design.ko.md)
 - [23. RS0b 설계](23-RS0bDesign.ko.md)
 - [24. RS1 설계(Forward+ 직접광)](24-RS1Design.ko.md)
+- [25. RS2 설계(Deferred)](25-RS2Design.ko.md)
+- [26. RS3 설계(그림자)](26-RS3Design.ko.md)

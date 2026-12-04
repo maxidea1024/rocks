@@ -3,6 +3,7 @@
 #include "BrowserViewMode.h"
 
 #include "../GalleryParts.h"
+#include "BrowserModel.h"
 
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/TableRowSource.h>
@@ -43,6 +44,10 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    // OS 파일 끌기다(36.10절 DT3): 폴더 행이면 그 폴더가 놓을 곳이다(BrowserView 판정).
+    DragOverReply OnDragOver(const DragEvent& event) noexcept override;
+    void OnDragLeave(const DragEvent& event) noexcept override;
+    bool OnDrop(const DragEvent& event) noexcept override;
 
 private:
     Result<void> ArrangeTile(const Geometry& geometry) noexcept;
@@ -50,6 +55,8 @@ private:
 
     Allocator& allocator_;
     BrowserView& view_;
+    // OS 파일 끌기에서 이 행이 받은 폴더 id다(없으면 BrowserNoItem — Leave에서 지운다).
+    uint32 dropFolder_ = BrowserNoItem;
     BrowserViewMode mode_;
     GalleryContext* context_ = nullptr;
     SharedPtr<Frame> icon_;

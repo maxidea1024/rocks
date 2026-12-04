@@ -14,5 +14,5 @@ public sealed class AssetCooker : EngineModuleRules
     protected override string[] PublicDependencies => ["AssetDatabase", "AssetRuntime", "AssetNugget", "ObjectSerialization", "ReflectionText", "TargetProfiles"];
 
     // ContentHashing: content hashes of the module's own outputs (Docs/Design/ContentHash.ko.md CH6).
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "ShaderCore"];
 }

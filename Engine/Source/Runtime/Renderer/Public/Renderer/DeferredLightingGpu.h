@@ -1,0 +1,67 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderResourceMap.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <RenderBase/SharedConstantSlotMap.h>
+#include <RenderBase/SharedConstantSlotTable.h>
+#include <RenderGraph/RenderGraph.h>
+
+// Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
+// FullscreenTriangleVertex·DeferredLightingPixel로 SceneColor에 직접광을 가산한다(깊이 attachment
+// 없음 — 깊이·GBuffer A·B·C는 SRV, 광원 데이터·grid는 버퍼 view). RendererGpu가 Deferred view마다
+// GBuffer base pass 뒤에 넣는다.
+//
+// 사용 예(엔진 집합을 열 때 한 번, view마다 pass 하나):
+//   render::DeferredLightingShaders shaders;
+//   if (render::OpenDeferredLighting(allocator, engineSet, slots, shaders).Error() ==
+//       ErrorCode::NotFound) { /* Deferred를 쿠킹하지 않았다 — Deferred view는 그리지 않는다 */ }
+//   render::DeferredLightingInputs inputs{...};
+//   render::AddDeferredLightingPass(graph, cache, engineSet, shaders, inputs);
+namespace rocks::render {
+
+// 열린 조명 pass 셰이더다.
+struct DeferredLightingShaders {
+    uint32 vertexEntry = NoShaderSetEntry;
+    uint32 pixelEntry = NoShaderSetEntry;
+    SharedConstantSlotMap slotMap;
+    UniquePtr<ShaderResourceMap> resourceMap;
+};
+
+// view 하나의 조명 pass 입력이다(그래프 자원 — 같은 그래프의 것).
+struct DeferredLightingInputs {
+    GraphTexture sceneColor;
+    GraphTexture depth;
+    GraphTexture gbufferA;
+    GraphTexture gbufferB;
+    GraphTexture gbufferC;
+    GraphBufferView lightData;
+    GraphBufferView lightGrid;
+    // view 사각형(픽셀)이다.
+    IntVec2 viewRectMin;
+    IntVec2 renderSize;
+    // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    const SharedConstantBindings* bindings = nullptr;
+};
+
+// 엔진 집합에서 조명 pass 셰이더를 연다. 실패: 집합에 DeferredLightingPixel이 없음(렌더 경로 집합에
+// Deferred가 없는 쿠킹) NotFound — 로그 없음(호출자가 Deferred view를 만날 때 알린다),
+// FullscreenTriangleVertex가 없거나 공유 상수·자원 지도를 만들 수 없음은 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
+                                                     const SharedConstantSlotTable& slots,
+                                                     DeferredLightingShaders& out) noexcept;
+
+// view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프
+// arena·파이프라인 오류(그래프 오류로도 남는다).
+ROCKS_RENDERER_API Result<void>
+AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                        const DeferredLightingShaders& opened,
+                        const DeferredLightingInputs& inputs) noexcept;
+
+} // namespace rocks::render

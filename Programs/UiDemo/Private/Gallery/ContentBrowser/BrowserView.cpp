@@ -16,6 +16,8 @@
 #include <ToolElements/Controls/Breadcrumb.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -452,7 +454,7 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     header.Value()->SetOnSort(HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ColumnSortMode mode) noexcept { self->ApplySort(column, mode); }));
     header.Value()->SetOnColumnsChanged(Delegate<void()>::CreateLambda([self]() noexcept {
-        for (usize i = 0; i < self->list_->ChildCount(); ++i) {
+        for (usize i = 0; i < self->list_->RowCount(); ++i) {
             self->list_->ChildAt(i)->InvalidateArrangement();
         }
     }));
@@ -479,6 +481,24 @@ Result<void> BrowserView::BuildAssetPanel() noexcept {
     tiles_ = tiles.Value();
     tilePanel_ = tilePanel.Value();
     listPanel_ = listPanel.Value();
+    // 자산 판은 폴더 행이 받지 않은 자리에 놓인 OS 파일을 지금 폴더로 받는다(36.10절 DT3).
+    BrowserScrollPanel* const panels[] = {tilePanel_.Get(), listPanel_.Get()};
+    for (BrowserScrollPanel* panel : panels) {
+        panel->SetFileDrop(BrowserScrollPanel::CanDropFiles::CreateLambda([this]() noexcept {
+                               const BrowserItem* current = model_.Find(current_);
+                               return current && current->folder && current_ != model_.RootId();
+                           }),
+                           BrowserScrollPanel::DropFilesHandler::CreateLambda(
+                               [this](Span<const String> paths) noexcept {
+                                   return DropFiles(paths, BrowserNoItem);
+                               }));
+        panel->SetClearDropFolder(
+            BrowserScrollPanel::ClearDropFolder::CreateLambda([this]() noexcept {
+                // 바뀌었는지는 쓰지 않는다(바뀌면 그 행이 다시 그린다).
+                (void)SetOsFileDropFolder(BrowserNoItem);
+            }));
+    }
+
     details_ = details.Value();
     list_ = list.Value();
     listScroll_ = listScroll.Value();
@@ -511,30 +531,46 @@ ListView* BrowserView::AssetView() const noexcept {
     return list_.Get();
 }
 
-void BrowserView::SetOsFileDragOver(bool over) noexcept {
-    SetOsFileDragState(over, over);
+DropHintState BrowserView::AssetDropHint() const noexcept {
+    const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
+    return panel ? panel->DropHint() : DropHintState::None;
 }
 
-void BrowserView::SetOsFileDragState(bool candidate, bool over) noexcept {
-    if (tilePanel_) {
-        tilePanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::Tiles,
-                                       over && mode_ == BrowserViewMode::Tiles);
+DragOverReply BrowserView::OsFileDragOverFolder(const DragEvent& event, uint32 id, bool tree,
+                                                bool inside) noexcept {
+    if (!event.operation || !event.operation->IsA<OsFileDragOperation>()) {
+        return DragOverReply::Unhandled;
     }
 
-    if (listPanel_) {
-        listPanel_->SetOsFileDragState(candidate && mode_ == BrowserViewMode::List,
-                                       over && mode_ == BrowserViewMode::List);
+    const BrowserItem* item = model_.Find(id);
+    if (inside && item && item->folder && id != model_.RootId()) {
+        // 바뀌었는지는 쓰지 않는다(바뀌면 해당 행이 다시 그린다).
+        (void)SetOsFileDropFolder(id, tree);
+        return DragOverReply::Accept;
+    }
+
+    // 폴더 카드 밖(타일 여백)·자산 카드·가상 루트다 — 이 행 강조를 지우고 위로 넘긴다.
+    OsFileDragLeaveFolder(id, tree);
+    return DragOverReply::Unhandled;
+}
+
+void BrowserView::OsFileDragLeaveFolder(uint32 id, bool tree) noexcept {
+    if (IsOsFileDropTarget(id, tree)) {
+        // 강조를 지운다(바뀌면 해당 행이 다시 그린다).
+        (void)SetOsFileDropFolder(BrowserNoItem);
     }
 }
 
-bool BrowserView::IsOsFileDragCandidate() const noexcept {
-    const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
-    return panel && panel->IsOsFileDragCandidate();
-}
+bool BrowserView::OsFileDropOnFolder(const DragEvent& event, uint32 id, bool tree,
+                                     bool inside) noexcept {
+    const auto* files = DragOperationCast<OsFileDragOperation>(event.operation.Get());
+    if (!files || OsFileDragOverFolder(event, id, tree, inside) != DragOverReply::Accept) {
+        return false;
+    }
 
-bool BrowserView::IsOsFileDragOver() const noexcept {
-    const auto& panel = mode_ == BrowserViewMode::Tiles ? tilePanel_ : listPanel_;
-    return panel && panel->IsOsFileDragOver();
+    // 놓으면 강조를 지운다(바뀌면 해당 행이 다시 그린다).
+    (void)SetOsFileDropFolder(BrowserNoItem);
+    return DropFiles(files->Paths(), id);
 }
 
 ScrollBar* BrowserView::AssetScrollBar() const noexcept {
@@ -633,28 +669,6 @@ uint64 BrowserView::AssetKeyAt(Vec2 window) const noexcept {
     return BrowserNoItem;
 }
 
-uint32 BrowserView::OsFileDropFolderAt(Vec2 window, const Element* hit) const noexcept {
-    // hit grid가 찾은 경로만 따라가므로 보이는 행 전체를 매 이동마다 순회하지 않는다.
-    for (const Element* current = hit; current && current != this; current = current->Parent()) {
-        if (const auto* row = ElementCast<BrowserAssetRow>(current)) {
-            const auto* item = model_.Find(static_cast<uint32>(row->Key()));
-            return row->ContainsDropPoint(window) && item && item->folder ? item->id
-                                                                          : BrowserNoItem;
-        }
-
-        if (const auto* row = ElementCast<BrowserFolderRow>(current)) {
-            const auto id = static_cast<uint32>(row->Key());
-            const auto* item = model_.Find(id);
-            return row->GetGeometry().Contains(window) && item && item->folder &&
-                           id != model_.RootId()
-                       ? id
-                       : BrowserNoItem;
-        }
-    }
-
-    return BrowserNoItem;
-}
-
 uint32 BrowserView::OsFileDropFolder() const noexcept {
     return osFileDropFolder_;
 }
@@ -672,6 +686,14 @@ bool BrowserView::SetOsFileDropFolder(uint32 folder, bool tree) noexcept {
     const uint32 previous = osFileDropFolder_;
     osFileDropFolder_ = folder;
     osFileDropTree_ = tree;
+    // 폴더 행이 놓을 곳이면 자산 판 강조를 끈다(활성 강조는 실제 대상 하나 — 36.2.2).
+    BrowserScrollPanel* const panels[] = {tilePanel_.Get(), listPanel_.Get()};
+    for (BrowserScrollPanel* panel : panels) {
+        if (panel) {
+            panel->SetDropHintSuppressed(folder != BrowserNoItem);
+        }
+    }
+
     ListView* views[] = {AssetView(), folders_.Get()};
     for (ListView* view : views) {
         if (!view) {

@@ -55,6 +55,11 @@ private:
     void EngineIds(uint32 symbol, BytecodeStableId& id, BytecodeStableId& owner,
                    BytecodeStableId* getter = nullptr,
                    BytecodeStableId* setter = nullptr) const noexcept;
+    // CLASS 필드 대상 TypeId(형식 9·11 — ScriptRuntime 12절)다: type(`Soft<A>`면 A)의 심볼이 엔진
+    // 타입이면 schema id, Sparks 클래스·enum·struct면 manifest TypeId를 out에 둔다(그 밖은 그대로
+    // 0). Sparks enum·struct는 TYPE 표에 싣는다(host가 런타임 등록에 쓴다 — 실패하면 false, 원인은
+    // TypeTable이 남겼다).
+    bool FieldTarget(uint32 type, BytecodeStableId& out) noexcept;
     // CLASS 필드의 타입 표기(형식 v5 — SparksReload K4)를 out에 붙인다.
     void AppendFieldType(StringBuilderBase& out, uint32 type) noexcept;
     // CLASS 필드의 형태 표기(형식 v6 — SparksReload 5절)를 out에 붙인다. open은 이 형태에서 이미

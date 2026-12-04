@@ -39,7 +39,15 @@ uint64 EncodeSoundValue(const SoundValue& value) noexcept {
                       "Clip pointers must fit a 64-bit slot");
         platform::MemoryCopy(&bits, &value.clipValue, sizeof(value.clipValue));
         break;
+    case SoundPinType::String:
+        platform::MemoryCopy(&bits, &value.stringValue, sizeof(value.stringValue));
+        break;
     default:
+        // 배열은 SoundGraphArray 주소다(칸에 쓸 때 view로 푼다).
+        if (IsSoundArrayType(value.type)) {
+            platform::MemoryCopy(&bits, &value.arrayValue, sizeof(value.arrayValue));
+        }
+
         break;
     }
 
@@ -64,14 +72,23 @@ void StoreSoundBits(void* slot, SoundPinType type, uint64 bits) noexcept {
     case SoundPinType::Clip:
         platform::MemoryCopy(slot, &bits, sizeof(const SoundGraphClip*));
         break;
+    case SoundPinType::String:
+        platform::MemoryCopy(slot, &bits, sizeof(const SoundGraphString*));
+        break;
     default:
+        if (IsSoundArrayType(type)) {
+            const SoundGraphArray* array = nullptr;
+            platform::MemoryCopy(&array, &bits, sizeof(array));
+            *static_cast<SoundArrayView*>(slot) =
+                array != nullptr ? array->View() : SoundArrayView{};
+        }
+
         break;
     }
 }
 
 bool IsSoundValueType(SoundPinType type) noexcept {
-    return type == SoundPinType::Float || type == SoundPinType::Int || type == SoundPinType::Bool ||
-           type == SoundPinType::Time || type == SoundPinType::Clip;
+    return type != SoundPinType::Audio && type != SoundPinType::Trigger;
 }
 
 } // namespace
@@ -196,7 +213,10 @@ void SoundGraphInstance::ApplyConstants() noexcept {
 void SoundGraphInstance::InitializeNodes() noexcept {
     const Span<const SoundGraphNodeRecord> nodes = program_->Nodes();
     for (usize index = 0; index < nodes.Size(); ++index) {
-        nodes[index].type->init(nodeStates_[index], nodes[index].settings, environment_);
+        // 노드마다 자기 번호를 받는다(seed −1 난수 노드가 노드마다 다른 stream을 쓴다 — 3.57.5절).
+        SoundNodeEnvironment nodeEnvironment = environment_;
+        nodeEnvironment.node = nodes[index].sourceNode;
+        nodes[index].type->init(nodeStates_[index], nodes[index].settings, nodeEnvironment);
     }
 }
 

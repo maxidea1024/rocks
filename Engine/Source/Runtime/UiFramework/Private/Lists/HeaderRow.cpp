@@ -240,6 +240,24 @@ HeaderColumnLayout HeaderRow::ColumnLayout(usize column) const noexcept {
             .visible = true};
 }
 
+Result<void> HeaderRow::SetScrollBarReserve(float width) noexcept {
+    if (!math::IsFinite(width) || width < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (width != scrollBarReserve_) {
+        scrollBarReserve_ = width;
+        InvalidateLayout();
+        columnsChanged_.ExecuteIfBound();
+    }
+
+    return Result<void>::Success();
+}
+
+float HeaderRow::GetScrollBarReserve() const noexcept {
+    return scrollBarReserve_;
+}
+
 void HeaderRow::SetOnSort(SortRequest&& callback) noexcept {
     sort_ = Move(callback);
 }
@@ -352,8 +370,10 @@ Result<void> HeaderRow::Arrange(const Geometry& geometry) noexcept {
 
     // 칸 줄 아래에 구분선 두께만큼 비운다(UE HorizontalSeparatorThickness).
     const float height = math::Max(0.0f, geometry.size.y - style_.separatorThickness);
-    auto arranged = splitter_->ArrangeIfNeeded(
-        geometry.MakeChild({geometry.size.x, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    // 오른쪽 막대 칸은 비운다(바탕·구분선은 전체 폭 — UE 머리 끝 spacer).
+    const float width = math::Max(0.0f, geometry.size.x - scrollBarReserve_);
+    auto arranged =
+        splitter_->ArrangeIfNeeded(geometry.MakeChild({width, height}, {1, 0, 0, 1, 0, 0}, {}, {}));
     // 열 메뉴 자리 anchor는 원점에 크기 0이다(지점은 OpenAt이 준다 — 26.9절).
     if (arranged && columnMenu_) {
         arranged = columnMenu_->ArrangeIfNeeded(geometry.MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));

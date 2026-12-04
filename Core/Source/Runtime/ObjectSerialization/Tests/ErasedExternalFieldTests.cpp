@@ -24,6 +24,8 @@
 // ReadOnly 멤버(경로 쓰기 거부, struct 루트 AcceptingReadOnlyWrites는 허용)·분리 상자·그래프 왕복.
 // 형식 지움 Optional<struct> 상자(XF-D17 — XF7)도 본다: 상자 값 연산(inner 없는 Emplace 거부·복사·
 // 교환), 등록 규칙(inner 없음 거부), Emplace·Reset·Query·멤버 경로·OptionalUnset, 그래프 왕복.
+// 형식 지움 배열 상자(XF-D18 — XF8)도 본다: enum·struct 원소 배열의 등록 규칙, 원소 읽기·쓰기·
+// 넣기·빼기·비우기·struct 원소 멤버 경로, 그래프 왕복, 상자 값 연산(복사).
 using namespace rocks;
 using reflection_fixture::TextQuality;
 namespace erased_external_field_tests_file {
@@ -968,6 +970,326 @@ TEST(ErasedExternalField_OptionalStruct) {
         }
 
         CHECK(world.types.Unregister(registered.Value()));
+        world.host.structType = TypeLease{};
+        CHECK(world.registration.Unregister());
+        CHECK(world.types.Shutdown());
+    }
+}
+
+namespace {
+
+constexpr TypeId ArrayedType{0x584665, 4};
+constexpr Guid GradesId{0x584665, 0x40};
+constexpr Guid LayersId{0x584665, 0x41};
+
+// 가짜 배열 host다(handle별 형식 지움 배열 둘 — attach는 [High]·[기본 struct 하나]).
+struct ArrayHost {
+    explicit ArrayHost(Allocator& allocator) noexcept
+        : pendingGrades(allocator), pendingLayers(allocator), allocator(&allocator) {
+    }
+
+    struct Slot {
+        explicit Slot(Allocator& allocator) noexcept : grades(allocator), layers(allocator) {
+        }
+
+        ObjectHandle handle{};
+        detail::ErasedArray grades;
+        detail::ErasedArray layers;
+    };
+
+    Slot* Find(ObjectHandle handle) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (slots[index]->handle == handle) {
+                return slots[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    Slot* slots[MaxInstances] = {};
+    usize count = 0;
+    TypeId quality{};
+    RuntimeValueOps inner;
+    TypeLease structType;
+    RuntimeParameterOps slot;
+    detail::ErasedArray pendingGrades;
+    detail::ErasedArray pendingLayers;
+    Allocator* allocator;
+};
+
+ArrayHost& ArrayHostOf(const void* context) noexcept {
+    return *static_cast<ArrayHost*>(const_cast<void*>(context));
+}
+
+// 필드 기록(context)이다.
+struct ArrayField {
+    ArrayHost* host = nullptr;
+    bool structure = false;
+};
+
+void FillDefaults(ArrayHost& host, detail::ErasedArray& grades,
+                  detail::ErasedArray& layers) noexcept {
+    grades.SetEnumElements(host.quality);
+    layers.SetStructElements(host.inner);
+    if (grades.AppendDefault()) {
+        grades.SetEnumAt(0, static_cast<int64>(TextQuality::High));
+    }
+
+    static_cast<void>(layers.AppendDefault());
+}
+
+Result<void> AttachArrays(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                          Object&) noexcept {
+    ArrayHost& host = ArrayHostOf(self.context);
+    if (host.count == MaxInstances) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    auto made = host.allocator->Allocate(sizeof(ArrayHost::Slot), alignof(ArrayHost::Slot));
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    auto* slot = ::new (made.Value()) ArrayHost::Slot(*host.allocator);
+    slot->handle = handle;
+    FillDefaults(host, slot->grades, slot->layers);
+    host.slots[host.count++] = slot;
+    return Result<void>::Success();
+}
+
+void ReleaseArrays(const RuntimeExternalInstanceOps& self, ObjectHandle handle) noexcept {
+    ArrayHost& host = ArrayHostOf(self.context);
+    for (usize index = 0; index < host.count; ++index) {
+        if (host.slots[index]->handle == handle) {
+            ArrayHost::Slot* slot = host.slots[index];
+            host.slots[index] = host.slots[host.count - 1];
+            --host.count;
+            slot->~Slot();
+            static_cast<void>(host.allocator->Deallocate(slot));
+            return;
+        }
+    }
+}
+
+Result<void> LoadArrayField(const RuntimeExternalFieldOps& self, const ExternalFieldTarget& target,
+                            void* box) noexcept {
+    const ArrayField& field = *static_cast<const ArrayField*>(self.context);
+    ArrayHost& host = *field.host;
+    const RuntimeValueOps& ops = detail::ErasedArrayValueOps();
+    if (target.registry == nullptr && target.construction == nullptr) {
+        detail::ErasedArray grades(*host.allocator);
+        detail::ErasedArray layers(*host.allocator);
+        FillDefaults(host, grades, layers);
+        return ops.copy(box, field.structure ? &layers : &grades, *host.allocator);
+    }
+
+    ArrayHost::Slot* slot = host.Find(target.handle);
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return ops.copy(box, field.structure ? &slot->layers : &slot->grades, *host.allocator);
+}
+
+struct PreparedArray {
+    ArrayHost::Slot* target = nullptr;
+};
+
+Result<void> PrepareArrayField(const RuntimeExternalFieldOps& self,
+                               const ExternalFieldTarget& target, void* box,
+                               PreparedExternalStore& prepared) noexcept {
+    const ArrayField& field = *static_cast<const ArrayField*>(self.context);
+    ArrayHost& host = *field.host;
+    ArrayHost::Slot* slot = host.Find(target.handle);
+    if (slot == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    detail::ErasedArray& pending = field.structure ? host.pendingLayers : host.pendingGrades;
+    if (auto copied = detail::ErasedArrayValueOps().copy(&pending, box, *host.allocator); !copied) {
+        return copied;
+    }
+
+    PreparedArray ready{slot};
+    platform::MemoryCopy(prepared.bytes, &ready, sizeof(ready));
+    return Result<void>::Success();
+}
+
+void CommitArrayField(const RuntimeExternalFieldOps& self,
+                      PreparedExternalStore& prepared) noexcept {
+    const ArrayField& field = *static_cast<const ArrayField*>(self.context);
+    PreparedArray ready;
+    platform::MemoryCopy(&ready, prepared.bytes, sizeof(ready));
+    if (field.structure) {
+        ready.target->layers.Swap(field.host->pendingLayers);
+    } else {
+        ready.target->grades.Swap(field.host->pendingGrades);
+    }
+}
+
+struct ArrayWorld {
+    explicit ArrayWorld(Allocator& allocator) noexcept
+        : types(allocator), registration(types, allocator), host(allocator) {
+    }
+
+    // withInner가 거짓이면 struct 원소 배열에 inner 없는 함수표로 등록을 시도한다(거부 시험).
+    Result<TypeRegistrationToken> Register(bool withInner = true) noexcept {
+        auto lease = types.AcquireValueType(GeneratedType<AssignInner>::Id(), TypeKind::Struct);
+        if (!lease) {
+            return Result<TypeRegistrationToken>::Failure(lease.Error());
+        }
+
+        host.quality = GeneratedType<TextQuality>::Id();
+        host.structType = Move(lease.Value());
+        detail::StructValueOps(host.structType, host.inner);
+        host.slot = RuntimeParameterOps{};
+        host.slot.value = &detail::ErasedArrayValueOps();
+        contexts[0] = ArrayField{&host, false};
+        contexts[1] = ArrayField{&host, true};
+        ops[0] = detail::MakeErasedArrayExternalFieldOps(host.slot, nullptr);
+        ops[1] =
+            detail::MakeErasedArrayExternalFieldOps(host.slot, withInner ? &host.inner : nullptr);
+        for (usize index = 0; index < 2; ++index) {
+            ops[index].context = &contexts[index];
+            ops[index].load = &LoadArrayField;
+            ops[index].prepareStore = &PrepareArrayField;
+            ops[index].commitStore = &CommitArrayField;
+            ops[index].discardStore = &Discard;
+        }
+
+        fields[0] = FieldSchema{};
+        fields[0].id = GradesId;
+        fields[0].name = {"Grades", 6};
+        fields[0].value = {ValueKind::Array, TypeId{}};
+        fields[0].element = {ValueKind::Enum, host.quality};
+        fields[0].maxElements = MaxArrayElements;
+        fields[1] = FieldSchema{};
+        fields[1].id = LayersId;
+        fields[1].name = {"Layers", 6};
+        fields[1].value = {ValueKind::Array, TypeId{}};
+        fields[1].element = {ValueKind::Struct, GeneratedType<AssignInner>::Id()};
+        fields[1].maxElements = MaxArrayElements;
+        fieldOps[0] = RuntimeFieldOps{};
+        fieldOps[0].fieldId = GradesId;
+        fieldOps[0].external = &ops[0];
+        fieldOps[0].valueNativeType = detail::ErasedValueNativeType();
+        fieldOps[1] = RuntimeFieldOps{};
+        fieldOps[1].fieldId = LayersId;
+        fieldOps[1].external = &ops[1];
+        fieldOps[1].valueNativeType = host.inner.nativeType;
+        auto runtime = MakeRuntimeTypeOps<Erased>();
+        runtime.fields = fieldOps;
+        runtime.completeFieldLayout = true;
+        runtime.generatedFieldCodecs = true;
+        runtime.externalInstance.context = &host;
+        runtime.externalInstance.attach = &AttachArrays;
+        runtime.externalInstance.release = &ReleaseArrays;
+        return types.Register({ArrayedType, 1, fields, {"Arrayed", 7}}, Move(runtime));
+    }
+
+    TypeRegistry types;
+    ModuleRegistration registration;
+    ArrayHost host;
+    ArrayField contexts[2];
+    RuntimeExternalFieldOps ops[2];
+    FieldSchema fields[2];
+    RuntimeFieldOps fieldOps[2];
+};
+
+PropertyPath IndexPath(PathStep& step, Guid field, uint32 index) noexcept {
+    step = PathStep{field, index, PathSelector::Index};
+    return PropertyPath{Span<const PathStep>(&step, 1)};
+}
+
+} // namespace
+
+// 형식 지움 배열: 등록 규칙, enum·struct 원소 연산, 그래프 왕복.
+TEST(ErasedExternalField_ArrayElements) {
+    SystemAllocator allocator;
+    {
+        ArrayWorld world(allocator);
+        REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(world.registration));
+        // struct 원소 배열에 inner가 없으면 거부한다.
+        CHECK(world.Register(false).Error() == ErrorCode::InvalidArgument);
+        auto registered = world.Register();
+        REQUIRE(registered);
+        const Guid value = MemberId(world.types, GeneratedType<AssignInner>::Id(), "value");
+        {
+            ObjectRegistry registry(allocator, world.types, {0x584665, 4});
+            const ObjectAccessContext access = registry.OwnerAccess();
+            {
+                auto lease = world.types.Acquire(ArrayedType);
+                REQUIRE(lease);
+                auto status = ClassifyClassDefaults(lease.Value(), allocator);
+                REQUIRE(status);
+                CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+            }
+
+            {
+                auto object = registry.NewObject<Erased>(access, ArrayedType);
+                REQUIRE(object);
+                const ObjectHandle handle = object.Value().Handle();
+                ArrayHost::Slot* slot = world.host.Find(handle);
+                REQUIRE(slot);
+                PathStep step;
+                FieldValue read(allocator);
+
+                // enum 원소: 읽기·쓰기·넣기·빼기·선언 안 된 값 거부.
+                REQUIRE(PathRead(registry, access, handle, IndexPath(step, GradesId, 0), read));
+                CHECK(read.kind == ValueKind::Enum &&
+                      read.signedInteger == static_cast<int64>(TextQuality::High));
+                REQUIRE(PathWrite(registry, access, handle, IndexPath(step, GradesId, 0),
+                                  QualityValue(allocator, TextQuality::Low)));
+                CHECK(slot->grades.EnumAt(0) == static_cast<int64>(TextQuality::Low));
+                FieldValue high = QualityValue(allocator, TextQuality::High);
+                REQUIRE(PathInsertElement(registry, access, handle, IndexPath(step, GradesId, 1),
+                                          &high));
+                CHECK(slot->grades.Size() == 2);
+                FieldValue undeclared = QualityValue(allocator, TextQuality::Low);
+                undeclared.signedInteger = 77;
+                CHECK(
+                    !PathWrite(registry, access, handle, IndexPath(step, GradesId, 0), undeclared));
+                REQUIRE(PathRemoveElement(registry, access, handle, IndexPath(step, GradesId, 0)));
+                CHECK(slot->grades.Size() == 1);
+                CHECK(slot->grades.EnumAt(0) == static_cast<int64>(TextQuality::High));
+
+                // struct 원소: 멤버 쓰기, 기본 원소 넣기, 비우기.
+                const PathStep member[] = {{LayersId, 0, PathSelector::Index}, {value}};
+                REQUIRE(PathWrite(registry, access, handle,
+                                  PropertyPath{Span<const PathStep>(member, 2)},
+                                  IntValue(allocator, 9)));
+                CHECK(static_cast<AssignInner*>(slot->layers.StructAt(0))->value == 9);
+                REQUIRE(PathInsertElement(registry, access, handle, IndexPath(step, LayersId, 1),
+                                          nullptr));
+                CHECK(slot->layers.Size() == 2);
+
+                // 그래프 왕복.
+                auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+                REQUIRE(bytes);
+                {
+                    auto loaded = LoadObjectGraph(allocator, registry, world.types, access,
+                                                  bytes.Value().View());
+                    REQUIRE(loaded);
+                    ArrayHost::Slot* copy = world.host.Find(loaded.Value().Handle());
+                    REQUIRE(copy);
+                    CHECK(copy->grades.Size() == 1);
+                    CHECK(copy->grades.EnumAt(0) == static_cast<int64>(TextQuality::High));
+                    CHECK(copy->layers.Size() == 2);
+                    CHECK(static_cast<AssignInner*>(copy->layers.StructAt(0))->value == 9);
+                }
+
+                const PathStep layersTop{LayersId};
+                REQUIRE(PathClear(registry, access, handle,
+                                  PropertyPath{Span<const PathStep>(&layersTop, 1)}));
+                CHECK(slot->layers.Size() == 0);
+            }
+
+            REQUIRE(registry.Shutdown(access));
+        }
+
+        CHECK(world.types.Unregister(registered.Value()));
+        world.host.pendingLayers.Release();
         world.host.structType = TypeLease{};
         CHECK(world.registration.Unregister());
         CHECK(world.types.Shutdown());

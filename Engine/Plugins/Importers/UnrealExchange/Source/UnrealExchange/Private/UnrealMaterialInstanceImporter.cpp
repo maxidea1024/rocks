@@ -37,6 +37,26 @@ constexpr StringView TraitOverridesField = "traitOverrides";
 // 레이어 칸 경고의 key다(MS7 전 — UX4b2 6).
 constexpr StringView LayersWarningKey = "MaterialLayers";
 
+// UE FUserSceneTextureOverride → UserSceneTextureOverride(UX4b2 6).
+constexpr ExchangeSettingRow UserSceneTextureMembers[] = {
+    exchange_detail::Renamed("Key", "key"),
+    exchange_detail::Renamed("Value", "value"),
+};
+constexpr usize UserSceneTextureMemberCount =
+    sizeof(UserSceneTextureMembers) / sizeof(UserSceneTextureMembers[0]);
+constexpr StringView LightmassKey = "LightmassSettings";
+constexpr StringView LightBakeField = "lightBakeOverrides";
+constexpr StringView BlendModeKey = "BlendMode";
+constexpr StringView BlendModeFlag = "bOverride_BlendMode";
+// Substrate 프로젝트에서 Rocks가 Translucent로 옮기는 UE 값이다(머티리얼 설정과 같은 경고).
+constexpr StringView ColoredTransmittanceName = "BLEND_TranslucentColoredTransmittance";
+constexpr StringView UsageValueKey = "UsageFlags";
+constexpr StringView TerrainLayersKey = "TerrainLayerWeightParameters";
+constexpr StringView EditorLayersKey = "MaterialLayers";
+constexpr StringView RuntimeLayersKey = "MaterialLayers";
+// 레이어 경고의 detail이다(MS7 전 — 칸 번호가 아니다).
+constexpr uint64 LayersWarningDetail = 0;
+
 // 설정 행 표다(UX4b2 2·5·6 — override 배열·trait·static·blendable 칸은 코드가 쓴다).
 constexpr ExchangeSettingRow InstanceRows[] = {
     ExchangeSettingRow{ParentKey, ExchangeSettingKind::Reference, 0, nullptr, 0, StringView(),
@@ -54,13 +74,10 @@ constexpr ExchangeSettingRow InstanceRows[] = {
     exchange_detail::UnsupportedRow("bOverrideSubsurfaceProfile", "false"),
     exchange_detail::UnsupportedRow("bOverrideSpecularProfile", "false"),
     exchange_detail::UnsupportedRow("bOverrideToonProfile", "false"),
-    exchange_detail::UnsupportedRow("UserSceneTextureOverrides", "[]"),
-    exchange_detail::UnsupportedRow(
-        "LightmassSettings",
-        R"({"EmissiveBoost": 1, "DiffuseBoost": 1, "ExportResolutionScale": 1,)"
-        R"( "bCastShadowAsMasked": false, "bOverrideCastShadowAsMasked": false,)"
-        R"( "bOverrideEmissiveBoost": false, "bOverrideDiffuseBoost": false,)"
-        R"( "bOverrideExportResolutionScale": false})"),
+    ExchangeSettingRow{"UserSceneTextureOverrides", ExchangeSettingKind::StructArray, 0,
+                       UserSceneTextureMembers, UserSceneTextureMemberCount, StringView(),
+                       "userSceneTextureOverrides"},
+    exchange_detail::Row(LightmassKey, ExchangeSettingKind::Ignore),
     // 코드가 쓰는 칸이다(3·4).
     exchange_detail::Row("ScalarParameterValues", ExchangeSettingKind::Ignore),
     exchange_detail::Row("VectorParameterValues", ExchangeSettingKind::Ignore),
@@ -183,6 +200,22 @@ constexpr TraitRow BaseTraitRows[] = {
      TraitKind::Bool},
 };
 
+// LightmassSettings의 켜진 override다(UE FLightmassMaterialInterfaceSettings → lightBakeOverrides).
+constexpr TraitRow LightmassRows[] = {
+    {"bOverrideCastShadowAsMasked",
+     "bCastShadowAsMasked",
+     {},
+     "castShadowAsMasked",
+     TraitKind::Bool},
+    {"bOverrideEmissiveBoost", "EmissiveBoost", {}, "emissiveBoost", TraitKind::Float},
+    {"bOverrideDiffuseBoost", "DiffuseBoost", {}, "diffuseBoost", TraitKind::Float},
+    {"bOverrideExportResolutionScale",
+     "ExportResolutionScale",
+     {},
+     "exportResolutionScale",
+     TraitKind::Float},
+};
+
 // 인스턴스 최상위 칸이다.
 constexpr TraitRow InstanceTraitRows[] = {
     {"bOverrideBlendableLocation",
@@ -196,6 +229,11 @@ constexpr TraitRow InstanceTraitRows[] = {
      "blendablePriority",
      TraitKind::Int},
 };
+
+// object의 멤버 가운데 rows(flag·value)와 extra에 없는 것은 UnsupportedSetting(key = 멤버)이다.
+Result<void> WarnUnknownMembers(JsonValue object, Span<const TraitRow> rows,
+                                Span<const StringView> extra,
+                                Array<ExchangeSettingWarning>& warnings) noexcept;
 
 ExchangeSettingWarning Warning(AssetDiagnosticCode code, uint64 detail, StringView key) noexcept {
     ExchangeSettingWarning warning;
@@ -267,6 +305,32 @@ Result<void> WriteTraits(JsonValue source, Span<const TraitRow> rows, JsonWriter
                              (enumName.IsEmpty() ? writer.Value(value) : writer.String(enumName));
         if (!written) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WarnUnknownMembers(JsonValue object, Span<const TraitRow> rows,
+                                Span<const StringView> extra,
+                                Array<ExchangeSettingWarning>& warnings) noexcept {
+    for (usize at = 0; object.IsObject() && at < object.Size(); ++at) {
+        const StringView key = object.KeyAt(at);
+        bool known = false;
+        for (const TraitRow& row : rows) {
+            known = known || row.flag == key || row.value == key;
+        }
+
+        for (const StringView& other : extra) {
+            known = known || other == key;
+        }
+
+        if (!known) {
+            if (auto pushed = warnings.TryPushBack(Warning(AssetDiagnosticCode::UnsupportedSetting,
+                                                           ExchangeUnknownSettingDetail, key));
+                !pushed) {
+                return pushed;
+            }
         }
     }
 
@@ -351,9 +415,8 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
     const JsonValue runtime = exchange_detail::Member(asset.settings, StaticRuntimeKey);
     const JsonValue hasLayers = exchange_detail::Member(runtime, HasLayersKey);
     if (hasLayers.IsBool() && hasLayers.GetBool()) {
-        if (auto pushed =
-                warnings.TryPushBack(Warning(AssetDiagnosticCode::UnsupportedSetting,
-                                             ExchangeUnknownSettingDetail, LayersWarningKey));
+        if (auto pushed = warnings.TryPushBack(Warning(AssetDiagnosticCode::UnsupportedSetting,
+                                                       LayersWarningDetail, LayersWarningKey));
             !pushed) {
             return pushed;
         }
@@ -363,7 +426,7 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
     const JsonValue basePropertyOverrides =
         exchange_detail::Member(asset.settings, BasePropertyKey);
     const JsonValue usage = exchange_detail::Member(basePropertyOverrides, UsageOverrideKey);
-    if (usage.IsNumber() && usage.TryGetDouble().Value() != 0.0) {
+    if (usage.IsValid() && !(usage.IsNumber() && usage.TryGetDouble().Value() == 0.0)) {
         if (auto pushed = warnings.TryPushBack(
                 Warning(AssetDiagnosticCode::UnsupportedSetting, 0, UsageOverrideKey));
             !pushed) {
@@ -371,12 +434,57 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
         }
     }
 
-    const JsonValue staticMasks = exchange_detail::Member(
-        exchange_detail::Member(
-            exchange_detail::Member(exchange_detail::Member(asset.settings, EditorOnlyDataKey),
-                                    SubobjectPropertiesKey),
-            StaticParametersKey),
-        StaticMasksKey);
+    const JsonValue editorStatics = exchange_detail::Member(
+        exchange_detail::Member(exchange_detail::Member(asset.settings, EditorOnlyDataKey),
+                                SubobjectPropertiesKey),
+        StaticParametersKey);
+    const JsonValue staticMasks = exchange_detail::Member(editorStatics, StaticMasksKey);
+    const JsonValue lightmass = exchange_detail::Member(asset.settings, LightmassKey);
+
+    // 코드가 읽는 구조의 모르는 멤버와 옮기지 않는 칸(UX4b2 6).
+    const StringView baseExtra[] = {UsageOverrideKey, UsageValueKey};
+    const StringView runtimeExtra[] = {StaticSwitchesKey, RuntimeLayersKey, HasLayersKey};
+    const StringView editorExtra[] = {StaticMasksKey, TerrainLayersKey, EditorLayersKey};
+    if (auto checked = WarnUnknownMembers(basePropertyOverrides,
+                                          Span<const TraitRow>(BaseTraitRows), baseExtra, warnings);
+        !checked) {
+        return checked;
+    }
+
+    if (auto checked =
+            WarnUnknownMembers(lightmass, Span<const TraitRow>(LightmassRows), {}, warnings);
+        !checked) {
+        return checked;
+    }
+
+    if (auto checked = WarnUnknownMembers(runtime, {}, runtimeExtra, warnings); !checked) {
+        return checked;
+    }
+
+    if (auto checked = WarnUnknownMembers(editorStatics, {}, editorExtra, warnings); !checked) {
+        return checked;
+    }
+
+    const JsonValue terrain = exchange_detail::Member(editorStatics, TerrainLayersKey);
+    if (terrain.IsValid() && !(terrain.IsArray() && terrain.Size() == 0)) {
+        if (auto pushed = warnings.TryPushBack(
+                Warning(AssetDiagnosticCode::UnsupportedSetting, 0, TerrainLayersKey));
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    // Substrate 프로젝트의 ColoredTransmittance는 Translucent로 바뀐다(머티리얼 설정과 같다).
+    const JsonValue blendFlag = exchange_detail::Member(basePropertyOverrides, BlendModeFlag);
+    const JsonValue blendValue = exchange_detail::Member(basePropertyOverrides, BlendModeKey);
+    if (options->substrate && blendFlag.IsBool() && blendFlag.GetBool() && blendValue.IsString() &&
+        blendValue.GetString() == ColoredTransmittanceName) {
+        if (auto pushed = warnings.TryPushBack(
+                Warning(AssetDiagnosticCode::UnsupportedSetting, 0, BlendModeKey));
+            !pushed) {
+            return pushed;
+        }
+    }
     StringBuilder<> text(allocator);
     JsonWriter writer(text);
     uint64 corruptDetail = 0;
@@ -409,6 +517,16 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
 
     if (auto written =
             WriteTraits(asset.settings, Span<const TraitRow>(InstanceTraitRows), writer, warnings);
+        !written) {
+        return written;
+    }
+
+    if (!writer.EndObject() || !writer.Key(LightBakeField) || !writer.BeginObject()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto written =
+            WriteTraits(lightmass, Span<const TraitRow>(LightmassRows), writer, warnings);
         !written) {
         return written;
     }

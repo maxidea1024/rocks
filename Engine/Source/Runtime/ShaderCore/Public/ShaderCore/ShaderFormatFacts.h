@@ -34,6 +34,8 @@ struct ShaderFormatFacts {
     uint32 platformClasses = 0;
     // 기능 등급(형식 정의 capabilityTier — 12.1절 개정 73)이다.
     ShaderCapabilityTier capabilityTier = ShaderCapabilityTier::Mobile;
+    // 쿠킹한 렌더 경로(ShaderRenderPathBits — 개정 75, 프로젝트 쿠킹 설정)다. 기본은 Forward+다.
+    uint32 renderPaths = ShaderRenderPathForwardPlus;
 
     StringView FormatId() const noexcept {
         return StringView(formatId);

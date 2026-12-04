@@ -10,9 +10,9 @@
 #include <Object/RuntimeTypeOps.h>
 #include <SparksVm/Vm.h>
 
-// ScriptHost의 Optional 값과 struct 필드 버퍼다(Docs/Design/ScriptRuntime.ko.md 12절 EI2f5e):
-// 내부가 Scalar(수·enum·수학 미러)면 `[있음, 내부 slot…]`, Buf(문자열·엔진 struct)면 null이
-// 없음이다. 단일 값 내부는 FieldValue::present, 수학 미러·struct 내부는
+// ScriptHost의 Optional 값과 struct 필드 버퍼다(Docs/Design/ScriptRuntime/README.ko.md 12절
+// EI2f5e): 내부가 Scalar(수·enum·수학 미러)면 `[있음, 내부 slot…]`, Buf(문자열·엔진 struct)면
+// null이 없음이다. 단일 값 내부는 FieldValue::present, 수학 미러·struct 내부는
 // PathIsOptionalSet·CommitAggregate다.
 namespace rocks {
 

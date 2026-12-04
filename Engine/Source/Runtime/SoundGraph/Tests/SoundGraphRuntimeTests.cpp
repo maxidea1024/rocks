@@ -101,8 +101,10 @@ TEST(SoundGraph_BuilderErrors) {
     {
         SoundGraphBuilder builder(allocator);
         const uint32 gain = builder.AddNode("Sound.Gain", {}).Value();
-        const uint32 constant = builder.AddNode("Sound.Constant.Float", {}).Value();
-        CHECK(builder.Connect(constant, 0, gain, 0).Error() == ErrorCode::InvalidArgument);
+        SoundNodeSettings floatValue;
+        floatValue.ints[0] = static_cast<int32>(SoundPinType::Float);
+        const uint32 value = builder.AddNode("Sound.Value", floatValue).Value();
+        CHECK(builder.Connect(value, 2, gain, 0).Error() == ErrorCode::InvalidArgument);
         CHECK(builder.FirstError().code == SoundGraphBuildCode::TypeMismatch);
     }
 
@@ -383,7 +385,7 @@ TEST(SoundGraph_ConvertNode) {
         Settings(static_cast<int32>(SoundPinType::Float), static_cast<int32>(SoundPinType::Float)),
         layout));
     CHECK(!convert->describe(
-        Settings(static_cast<int32>(SoundPinType::Audio), static_cast<int32>(SoundPinType::Float)),
+        Settings(static_cast<int32>(SoundPinType::Audio), static_cast<int32>(SoundPinType::Int)),
         layout));
     const auto run = [&](SoundPinType from, SoundPinType to, const void* input,
                          void* output) noexcept {

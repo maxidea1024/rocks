@@ -34,7 +34,38 @@ Result<void> AppendRecordClip(Span<const uint8> record, const TypeSchema& schema
         return Result<void>::Failure(clip.Error());
     }
 
-    return clip.Value() == Guid{} ? Result<void>::Success() : out.TryPushBack(clip.Value());
+    if (clip.Value() != Guid{}) {
+        if (auto added = out.TryPushBack(clip.Value()); !added) {
+            return added;
+        }
+    }
+
+    // Clip 배열 원소다(3.57.29절).
+    auto elements = reader.Value().OpenStructArray("arrayValue",
+                                                   GeneratedType<SoundArrayElementValue>::Schema());
+    if (!elements) {
+        return Result<void>::Failure(elements.Error());
+    }
+
+    for (usize index = 0; index < elements.Value().Count(); ++index) {
+        auto element = elements.Value().Element(index);
+        if (!element) {
+            return Result<void>::Failure(element.Error());
+        }
+
+        auto elementClip = element.Value().ReadGuid("clipAsset", Guid{});
+        if (!elementClip) {
+            return Result<void>::Failure(elementClip.Error());
+        }
+
+        if (elementClip.Value() != Guid{}) {
+            if (auto added = out.TryPushBack(elementClip.Value()); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -44,10 +75,24 @@ Result<void> CollectSoundGraphClipIds(const nodegraph::GraphDocument& document,
     out.Clear();
     const TypeSchema& pinValue = GeneratedType<SoundPinValue>::Schema();
     const TypeSchema& inputProperties = GeneratedType<SoundGraphInputProperties>::Schema();
+    const TypeSchema& variableProperties = GeneratedType<SoundVariableProperties>::Schema();
+    const TypeSchema& constantProperties = GeneratedType<SoundConstantProperties>::Schema();
     for (const nodegraph::Graph& graph : document.graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (auto added = AppendRecordClip(node.properties.bytes.View(), constantProperties,
+                                              allocator, out);
+                !added) {
+                return added;
+            }
+
             if (auto added =
                     AppendRecordClip(node.properties.bytes.View(), inputProperties, allocator, out);
+                !added) {
+                return added;
+            }
+
+            if (auto added = AppendRecordClip(node.properties.bytes.View(), variableProperties,
+                                              allocator, out);
                 !added) {
                 return added;
             }

@@ -25,10 +25,6 @@ namespace {
 
 inline constexpr LogCategory LogGallery{"UiDemo.Gallery"};
 
-bool IsActiveDropTarget(Element& root, const Element& target, const Element* hit) noexcept {
-    return hit && hit->IsWithin(target) && target.IsInputPathActive(root, true, true);
-}
-
 // 탭을 만들다 실패한 단계를 남긴다(self-test·실행 실패의 원인을 바로 알 수 있게).
 template <typename T>
 Result<SharedPtr<DockManager>> Fail(StringView step, const Result<T>& failed) noexcept {
@@ -49,11 +45,11 @@ void WarnWebImage(const Result<void>& result, StringView action) noexcept {
 
 GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const GalleryTextures& textures,
                              const VectorImageAtlas* icons, ColorThemeStore* colorThemes,
-                             SharedPtr<LogBuffer> logBuffer, config::ConfigContext* config,
+                             SharedPtr<RingLogSink> logSink, config::ConfigContext* config,
                              RemoteImagePresenter* remoteImages) noexcept
     : allocator_(allocator), strings_(allocator),
       context_{allocator, text, strings_, textures, icons, colorThemes, remoteImages},
-      definitions_(allocator), bindings_(allocator), logBuffer_(Move(logBuffer)), config_(config) {
+      definitions_(allocator), bindings_(allocator), logSink_(Move(logSink)), config_(config) {
 }
 
 Result<SharedPtr<MenuBar>>
@@ -226,83 +222,6 @@ BrowserView* GalleryWindow::ContentBrowser() const noexcept {
 
 const SharedPtr<DockManager>& GalleryWindow::BrowserDocking() const noexcept {
     return browserDock_;
-}
-
-bool GalleryWindow::HandleOsFileDrop(DockManager& area, Vec2 position,
-                                     Span<const String> paths) noexcept {
-    if (paths.IsEmpty()) {
-        return false;
-    }
-
-    Application* app = Application::Find(area);
-    Element* hit = app ? app->HitTest(position) : nullptr;
-    const bool browserAssets = contentBrowser_ && contentBrowser_->AssetView() &&
-                               IsActiveDropTarget(area, *contentBrowser_->AssetView(), hit);
-    const bool browserTree = contentBrowser_ && contentBrowser_->FolderTree() &&
-                             IsActiveDropTarget(area, *contentBrowser_->FolderTree(), hit);
-    const uint32 folder = (browserAssets || browserTree)
-                              ? contentBrowser_->OsFileDropFolderAt(position, hit)
-                              : BrowserNoItem;
-    if (browserAssets || (browserTree && folder != BrowserNoItem)) {
-        return contentBrowser_->DropFiles(paths, folder);
-    }
-
-    if (dragDrop_.sample && dragDrop_.sample->fileZone &&
-        IsActiveDropTarget(area, *dragDrop_.sample->fileZone, hit)) {
-        dragDrop_.sample->fileZone->ShowFiles(paths);
-        return true;
-    }
-
-    return false;
-}
-
-bool GalleryWindow::UpdateOsFileDrag(DockManager& area, Vec2 position, bool active,
-                                     bool* repaint) noexcept {
-    Application* app = active ? Application::Find(area) : nullptr;
-    Element* hit = app ? app->HitTest(position) : nullptr;
-    const bool browserCandidate = active && contentBrowser_ && contentBrowser_->AssetView() &&
-                                  contentBrowser_->AssetView()->IsInputPathActive(area, true);
-    const bool zoneCandidate = active && dragDrop_.sample && dragDrop_.sample->fileZone &&
-                               dragDrop_.sample->fileZone->IsInputPathActive(area, true);
-    const bool assetArea =
-        browserCandidate && IsActiveDropTarget(area, *contentBrowser_->AssetView(), hit);
-    const bool treeArea = active && contentBrowser_ && contentBrowser_->FolderTree() &&
-                          IsActiveDropTarget(area, *contentBrowser_->FolderTree(), hit);
-    const uint32 folder = (assetArea || treeArea)
-                              ? contentBrowser_->OsFileDropFolderAt(position, hit)
-                              : BrowserNoItem;
-    const bool browser =
-        (assetArea && (folder != BrowserNoItem ||
-                       contentBrowser_->CurrentFolder() != contentBrowser_->Model().RootId())) ||
-        (treeArea && folder != BrowserNoItem);
-    const bool zone = zoneCandidate && IsActiveDropTarget(area, *dragDrop_.sample->fileZone, hit);
-    if (contentBrowser_) {
-        const bool overAssets = browser && assetArea && folder == BrowserNoItem;
-        const bool showAssetCandidate = browserCandidate && !(browser && folder != BrowserNoItem);
-        if (repaint && (contentBrowser_->IsOsFileDragOver() != overAssets ||
-                        contentBrowser_->IsOsFileDragCandidate() != showAssetCandidate)) {
-            *repaint = true;
-        }
-
-        contentBrowser_->SetOsFileDragState(showAssetCandidate, overAssets);
-        if (contentBrowser_->SetOsFileDropFolder(browser ? folder : BrowserNoItem,
-                                                 browser && treeArea) &&
-            repaint) {
-            *repaint = true;
-        }
-    }
-
-    if (dragDrop_.sample && dragDrop_.sample->fileZone) {
-        const auto previous = dragDrop_.sample->fileZone->Verdict();
-        if (repaint && previous.ValueOr(false) != zone) {
-            *repaint = true;
-        }
-
-        dragDrop_.sample->fileZone->SetOsFileDragCandidate(zoneCandidate);
-        dragDrop_.sample->fileZone->SetOsFileDragOver(zone);
-    }
-
-    return browser || zone;
 }
 
 OutputLogView* GalleryWindow::OutputLog() const noexcept {
@@ -553,8 +472,7 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
     if (result) {
         auto shaper = SharedPtr<FontTextShaper>::TryMake(allocator_, allocator_, context_.text);
-        auto output =
-            SharedPtr<OutputLogView>::TryMake(allocator_, allocator_, logBuffer_, config_);
+        auto output = SharedPtr<OutputLogView>::TryMake(allocator_, allocator_, logSink_, config_);
         if (!shaper) {
             return Fail("output log text shaper", shaper);
         }
