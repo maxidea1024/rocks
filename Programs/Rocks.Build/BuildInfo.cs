@@ -300,8 +300,32 @@ internal sealed class PortablePaths
 
     private static string Relative(string root, string full)
     {
-        string relative = Path.GetRelativePath(root, full);
+        string relative = Under(root, full) ?? Path.GetRelativePath(root, full);
         return relative == "." ? "" : Encode(relative.Replace('\\', '/'));
+    }
+
+    // full(정규화된 전체 경로)이 root 자신이면 ".", 그 아래면 root 뒤의 부분이다 — GetRelativePath와 같은 값이다. 그 밖은 null(호출자가
+    // GetRelativePath를 쓴다). GetRelativePath는 두 인자를 GetFullPath로 다시 정규화한다(인자마다 불려 no-op 빌드에서 0.6초였다,
+    // Docs/Design/BuildReuse 9.2절).
+    private static string? Under(string root, string full)
+    {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!full.StartsWith(root, comparison) || DirectoryPath.Full(root) != root || DirectoryPath.Full(full) != full)
+        {
+            return null;
+        }
+
+        if (full.Length == root.Length)
+        {
+            return ".";
+        }
+
+        if (Path.EndsInDirectorySeparator(root))
+        {
+            return full[root.Length..];
+        }
+
+        return full[root.Length] == Path.DirectorySeparatorChar ? full[(root.Length + 1)..] : null;
     }
 }
 

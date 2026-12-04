@@ -108,6 +108,7 @@ native 밖 시간(빌드 증거 시작·끝, 규칙·메타 배치)은 4–5초�
 | BT-P1 | 계획 기록 형식·읽기·쓰기·유효 조건(9.3 1·2·4·5), 무효 이유 한 줄 | 시험: 조건마다 하나씩 바꿔 무효 이유가 나오는가, 바꾸지 않으면 기록을 쓰는가, 기록으로 만든 계획이 처음부터 만든 계획과 같은가(직렬화 왕복 동일) |
 | BT-P2 | Cli가 기록으로 규칙·메타 배치·native 계획을 건너뜀(9.3 3) | no-op 벽시계·할당 측정, 새 `.cpp`·새 헤더·표지 추가·규칙 수정 각각에서 처음부터 만든 빌드와 같은 결과 |
 | BT-P3 | 9.4 — **끝(2026-12-04)** | ToolTests `SourceSnapshot`·`Evidence.`·`IdentityInventory` 11개, 통합 시험, no-op 메타 action 42개 모두 건너뜀(배치 결과 같음) |
+| BT-A3 | **끝(2026-12-04)**: `DirectoryPath.Full`이 Windows의 `/` 철자(규칙 경로)와 `Full(path, base)`의 뿌리 없는 상대 경로도 OS 호출 없이 정규화한다(바꾼 철자가 정규화된 전체 경로일 때만 — 값은 GetFullPath와 같다). BuildInfo `PortablePaths.Relative`는 root 아래 경로면 GetRelativePath(두 인자를 다시 정규화) 대신 뒷부분을 쓴다 | Rocks.Build.Tests 123 묶음(상대·`/` 철자 동치 추가), EngineModular 동기화 빌드 뒤 no-op executed=0(BuildInfo 키 그대로) |
 | BT-A2 | 파일 정체(크기·수정 시각·파일 ID)를 디렉터리 단위로 받는다. 디렉터리 핸들 하나로 `GetFileInformationByHandleEx(FileIdBothDirectoryInfo)`를 부르고, 볼륨 일련번호는 그 핸들의 `GetFileInformationByHandle`에서 얻는다. 지금은 파일마다 핸들을 열어 `GetFileInformationByHandle`을 부른다(no-op CPU 표본 `OpenHandle` 1.75초). 핸들 없이 이름으로 묻는 `GetFileInformationByName`(Windows 11 24H2)은 이 기계(26300)에서 `VolumeSerialNumber`·`FileId128` 칸을 0으로 준다(바이트 덤프로 확인). 그래서 지금 기록된 정체 문자열(`볼륨:파일색인`)과 같은 값을 만들 수 없어 쓰지 않는다 | 정체 문자열이 파일마다 여는 방식과 같음(시험), no-op CPU |
 | BT-D | 조용한 때 측정을 스펙 표에 적음 | clang 0개 측정 3회 |
 
