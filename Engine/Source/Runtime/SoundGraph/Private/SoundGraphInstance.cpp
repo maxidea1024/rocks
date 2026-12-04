@@ -366,6 +366,10 @@ const float* SoundGraphInstance::Output(uint32 channel) const noexcept {
     return static_cast<const float*>(SlotAddress(program_->OutputSlot(channel)));
 }
 
+const void* SoundGraphInstance::ValueOutput(uint32 index) const noexcept {
+    return SlotAddress(program_->ValueOutputs()[index].slot);
+}
+
 uint32 SoundGraphInstance::FinishedFrame() const noexcept {
     const uint32 slot = program_->FinishedSlot();
     if (slot == NoSoundSlot) {
