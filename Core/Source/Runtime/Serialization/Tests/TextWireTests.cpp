@@ -81,8 +81,8 @@ TEST(TextWire_FormsMatchGoldenAndRoundTrip) {
 
 TEST(TextWire_MalformedFormsAreRejectedWithoutMovingCursor) {
     SystemAllocator allocator;
-    // 형태 byte 3·255는 InvalidArgument다.
-    const uint8 badForms[] = {3, 255};
+    // 형태 byte 4·255는 CorruptData다.
+    const uint8 badForms[] = {4, 255};
     for (uint8 form : badForms) {
         const uint8 bytes[] = {form, 0, 0, 0, 0, 0, 0, 0, 0};
         auto reader = ArchiveReader::Create(bytes);
@@ -222,6 +222,122 @@ TEST(TextWire_WriterRejectsInconsistentValuesWithoutPartialBytes) {
 
         CHECK(SameBytes(writer.View(), reference.View()));
     }
+}
+
+// 형태 3 CodeLiteral(코드 문구 참조 — Docs/Design/Localization 4.9절): String 키 + String 원문이다.
+// textId·revision은 저장하지 않는다. 키는 비어 있지 않고 TextWireMaxKeyBytes 이하다.
+TEST(TextWire_CodeLiteralRoundTripsAndRejectsBadKeys) {
+    SystemAllocator allocator;
+    ArchiveWriter out(allocator);
+    TextWireValue code;
+    code.form = TextWireForm::CodeLiteral;
+    code.key = "A.B";
+    code.source = "x";
+    REQUIRE(WriteTextWire(out, code));
+    const uint8 golden[] = {3, 3, 0, 0, 0, 0, 0, 0, 0,  'A', '.', 'B', // key "A.B"
+                            1, 0, 0, 0, 0, 0, 0, 0, 'x'};              // source "x"
+    CHECK(SameBytes(out.View(), golden));
+    auto reader = ArchiveReader::Create(golden);
+    REQUIRE(reader);
+    auto read = ReadTextWire(reader.Value());
+    REQUIRE(read);
+    CHECK(read.Value().form == TextWireForm::CodeLiteral && read.Value().key == StringView("A.B") &&
+          read.Value().source == StringView("x") && read.Value().textId == Guid{} &&
+          read.Value().sourceRevision == 0);
+    CHECK(reader.Value().Position() == sizeof(golden));
+
+    // 잘림·빈 키·긴 키는 CorruptData이고 cursor는 그대로다.
+    for (usize length = 1; length < sizeof(golden); ++length) {
+        auto cut = ArchiveReader::Create(Span<const uint8>(golden, length));
+        REQUIRE(cut);
+        CHECK(ReadTextWire(cut.Value()).Error() == ErrorCode::CorruptData);
+        CHECK(cut.Value().Position() == 0);
+    }
+
+    const uint8 emptyKey[] = {3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 'x'};
+    auto emptyReader = ArchiveReader::Create(emptyKey);
+    REQUIRE(emptyReader);
+    CHECK(ReadTextWire(emptyReader.Value()).Error() == ErrorCode::CorruptData);
+    CHECK(emptyReader.Value().Position() == 0);
+    Array<uint8> longKey(allocator);
+    REQUIRE(longKey.TryPushBack(3));
+    AppendU64(longKey, TextWireMaxKeyBytes + 1);
+    for (usize index = 0; index <= TextWireMaxKeyBytes; ++index) {
+        REQUIRE(longKey.TryPushBack('K'));
+    }
+
+    AppendU64(longKey, 0);
+    auto longReader = ArchiveReader::Create(longKey.View());
+    REQUIRE(longReader);
+    CHECK(ReadTextWire(longReader.Value()).Error() == ErrorCode::CorruptData);
+    CHECK(longReader.Value().Position() == 0);
+
+    // writer는 형태에 맞지 않는 칸을 거부하고 byte를 남기지 않는다.
+    ArchiveWriter rejected(allocator);
+    TextWireValue withId = code;
+    withId.textId = Guid{1, 2};
+    TextWireValue withRevision = code;
+    withRevision.sourceRevision = 1;
+    TextWireValue noKey = code;
+    noKey.key = StringView();
+    TextWireValue badUtf8Key = code;
+    badUtf8Key.key = StringView("\xFF", 1);
+    char tooLong[TextWireMaxKeyBytes + 1];
+    for (char& value : tooLong) {
+        value = 'K';
+    }
+
+    TextWireValue tooLongKey = code;
+    tooLongKey.key = StringView(tooLong, sizeof(tooLong));
+    TextWireValue localizedWithKey;
+    localizedWithKey.form = TextWireForm::Localized;
+    localizedWithKey.textId = Guid{1, 2};
+    localizedWithKey.sourceRevision = 1;
+    localizedWithKey.key = "A.B";
+    TextWireValue invariantWithKey;
+    invariantWithKey.form = TextWireForm::Invariant;
+    invariantWithKey.key = "A.B";
+    TextWireValue emptyWithKey;
+    emptyWithKey.key = "A.B";
+    const TextWireValue* inconsistent[] = {&withId,           &withRevision, &noKey,
+                                           &badUtf8Key,       &tooLongKey,   &localizedWithKey,
+                                           &invariantWithKey, &emptyWithKey};
+    for (const TextWireValue* value : inconsistent) {
+        CHECK(WriteTextWire(rejected, *value).Error() == ErrorCode::InvalidArgument);
+        CHECK(rejected.View().Size() == 0);
+    }
+
+    // 최대 길이 키는 받는다.
+    TextWireValue longest = code;
+    longest.key = StringView(tooLong, TextWireMaxKeyBytes);
+    CHECK(WriteTextWire(rejected, longest));
+
+    // 읽을 때 키의 잘못된 UTF-8은 reader가 거부한다.
+    const uint8 badKey[] = {3, 1, 0, 0, 0, 0, 0, 0, 0, 0xFF, 1, 0, 0, 0, 0, 0, 0, 0, 'x'};
+    auto badKeyReader = ArchiveReader::Create(badKey);
+    REQUIRE(badKeyReader);
+    CHECK(ReadTextWire(badKeyReader.Value()).Error() == ErrorCode::CorruptData);
+    CHECK(badKeyReader.Value().Position() == 0);
+
+    // 키와 원문이 writer 자신의 버퍼를 가리켜도 된다(키는 prefix로 먼저 복사한다).
+    ArchiveWriter self(allocator);
+    REQUIRE(self.WriteU32(0));
+    REQUIRE(self.WriteString("K.Ey"));
+    const Span<const uint8> bytes = self.View();
+    const StringView aliased(reinterpret_cast<const char*>(bytes.Data()) + 4 + 8, 4);
+    TextWireValue alias;
+    alias.form = TextWireForm::CodeLiteral;
+    alias.key = aliased;
+    alias.source = aliased;
+    REQUIRE(WriteTextWire(self, alias));
+    auto aliasReader = ArchiveReader::Create(self.View());
+    REQUIRE(aliasReader);
+    REQUIRE(aliasReader.Value().ReadU32());
+    REQUIRE(aliasReader.Value().ReadStringView());
+    auto aliasRead = ReadTextWire(aliasReader.Value());
+    REQUIRE(aliasRead);
+    CHECK(aliasRead.Value().key == StringView("K.Ey") &&
+          aliasRead.Value().source == StringView("K.Ey"));
 }
 
 TEST(TextWire_SourceMayAliasTheWriterBuffer) {

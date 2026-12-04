@@ -24,9 +24,12 @@ struct alignas(16) HarnessSlot {
 
 class NodeHarness {
 public:
-    NodeHarness(StringView id, const SoundNodeSettings& settings, uint64 seed = 0,
-                uint32 node = 0) noexcept
-        : allocator_(), slots_(allocator_), state_(allocator_), settings_(settings) {
+    // withResource면 노드 자원(있으면)을 인스턴스처럼 만든다. 기본은 자원 없이(자원을 null로 받는
+    // 노드의 자원 없는 경로 — limiter 없이 DSP만 볼 때).
+    NodeHarness(StringView id, const SoundNodeSettings& settings, uint64 seed = 0, uint32 node = 0,
+                bool withResource = false) noexcept
+        : allocator_(), slots_(allocator_), state_(allocator_), resource_(allocator_),
+          settings_(settings) {
         type_ = FindSoundNodeType(id);
         if (type_ == nullptr || !type_->describe(settings_, layout_)) {
             platform::Fatal("Sound node harness could not describe the node");
@@ -65,8 +68,30 @@ public:
             }
         }
 
+        // 노드 자원(3.57.38절)은 인스턴스처럼 init 전에 만든다.
+        if (withResource && type_->resourceBytes != nullptr) {
+            if (!resource_.TryResize(
+                    type_->resourceBytes(settings_, environment_) / sizeof(HarnessSlot) + 1) ||
+                !type_->createResource(resource_.Data()->bytes, settings_, environment_,
+                                       allocator_)) {
+                platform::Fatal("Sound node harness could not create the node resource");
+            }
+
+            hasResource_ = true;
+            environment_.resource = resource_.Data()->bytes;
+        }
+
         type_->init(state_.Data()->bytes, settings_, environment_);
     }
+
+    ~NodeHarness() noexcept {
+        if (hasResource_) {
+            type_->destroyResource(resource_.Data()->bytes);
+        }
+    }
+
+    NodeHarness(const NodeHarness&) = delete;
+    NodeHarness& operator=(const NodeHarness&) = delete;
 
     TriggerBuffer& TriggerIn(uint32 pin) noexcept {
         return *reinterpret_cast<TriggerBuffer*>(slots_[pin].bytes);
@@ -175,6 +200,8 @@ private:
     SystemAllocator allocator_;
     Array<HarnessSlot> slots_;
     Array<HarnessSlot> state_;
+    Array<HarnessSlot> resource_;
+    bool hasResource_ = false;
     SoundNodeSettings settings_;
     SoundNodeEnvironment environment_;
     SoundNodeLayout layout_;

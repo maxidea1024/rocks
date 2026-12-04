@@ -24,7 +24,7 @@ LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 �
 | LZ1a | 문구 allocator(4.8절)와 allocator 인자 삭제, `Text::Invariant` → `FromValue`, `Format`·`FromValue`·`Integer`가 `Text`를 돌려줌, `TextArgumentValue`(Text·정수·실수), `DeepClone` 삭제, `ResolveText`·`CatalogSnapshot::Create`의 allocator 삭제, 저장소 전체 쓰는 곳 변경과 시험 이전, 시험 전용 헤더 정책 `test-only-header` |
 | LZ1b | `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 키·NUL·길이 검사 — 원문 UTF-8은 첫 변환 때, LD28), intern 표(주소 빠른 길·모듈 내림 통지), 문구 allocator 누수 확인과 통계 함수(4.8절), TextId v2, 음성 컴파일 시험 자리, 컴파일 시간·변환 비용 측정 |
 | LZ1c | constexpr 서식 파서 하나(5.2절 — consteval 검사·해석 공용), 패턴 표지, `{{`·`}}` 폐지, `Invariant` 글자 그대로, `Format` 인자 이름 대조와 출처별 처리(4.6절), 임시 영어 규칙(5.5절) |
-| LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec |
+| LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec(wire 형태 3·JSON `{"key","source"}`), intern 표 키 색인 |
 | LZ1e | `TextContextProvider`·`TextContextSnapshot`·`SourceTextContextProvider`, `ResolveText`의 문맥 인자(5.6·8.3절) |
 
 ### 11.2 순서와 선행

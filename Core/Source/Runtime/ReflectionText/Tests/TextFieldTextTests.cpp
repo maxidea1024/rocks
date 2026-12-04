@@ -2,6 +2,7 @@
 
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/TextFieldFixture.generated.h>
+#include <Localization/Loc.h>
 #include <ReflectionText/TextJson.h>
 
 // 리플렉션 B9l Text 값의 텍스트·JSON 시험이다(Docs/Design/ReflectionExtensions.ko.md 10.4·13절,
@@ -167,7 +168,11 @@ TEST(TextFieldText_RejectionsAndLocalizedCommandLineOutput) {
         "{\"title\":{\"id\":\"00000000-0000-5446-0000-000000000007\",\"source\":\"a\"}}",
         "{\"title\":{\"id\":\"00000000-0000-5446-0000-000000000007\",\"revision\":1,\"source\":"
         "\"a\",\"x\":1}}",
-        "{\"title\":7}"};
+        "{\"title\":7}",
+        // 코드 문구 객체: 키 문법 위반, 원문 빠짐, 모르는 키(Docs/Design/Localization 4.9절).
+        "{\"title\":{\"key\":\"Bad Key\",\"source\":\"a\"}}", "{\"title\":{\"key\":\"Json.Test\"}}",
+        "{\"title\":{\"key\":\"Json.Test\",\"source\":\"a\",\"id\":\"x\"}}",
+        "{\"title\":{\"key\":5,\"source\":\"a\"}}"};
     for (const char* input : inputs) {
         JsonDocument document(fixture.system);
         REQUIRE(document.Parse(StringView(input)).Succeeded());
@@ -192,5 +197,67 @@ TEST(TextFieldText_RejectionsAndLocalizedCommandLineOutput) {
     auto formatted = FormatTextScalar(
         context, TextScalarType{ValueType{ValueKind::Text, {}}, nullptr}, localized, out);
     CHECK(!formatted && formatted.Error() == ErrorCode::Unsupported);
+}
+
+// 코드 문구(Loc)는 JSON에서 {"key", "source"} 객체이고, 읽으면 키로 지금 원문(이 프로세스의 Loc —
+// 같은 intern 노드)을 찾는다. 명령행 출력은 쓸 수 없다(Unsupported — JSON 객체로 쓴다).
+TEST(TextFieldText_JsonCodeLiteralRoundTripsByKey) {
+    TextObjects fixture;
+    auto root = fixture.Make();
+    const ObjectHandle object = root.Handle();
+    fixture.With(object, [](TextFieldHolder& value) noexcept {
+        value.title = Loc("JsonTest.Title", "Json title");
+    });
+
+    StringBuilder<1024> text(fixture.system);
+    REQUIRE(Export(AssignmentTarget::Live(fixture.objects, fixture.access, object), fixture.options,
+                   text));
+    CHECK(text.View().Contains("\"key\"", StringComparison::CaseSensitive));
+    CHECK(text.View().Contains("\"JsonTest.Title\"", StringComparison::CaseSensitive));
+    CHECK(text.View().Contains("\"Json title\"", StringComparison::CaseSensitive));
+    CHECK(!text.View().Contains("\"revision\"", StringComparison::CaseSensitive));
+
+    auto copy = fixture.Make();
+    JsonDocument document(fixture.system);
+    REQUIRE(document.Parse(text.View()).Succeeded());
+    fixture.diagnostics.Clear();
+    auto imported = ImportJson(
+        document.Root(), AssignmentTarget::Live(fixture.objects, fixture.access, copy.Handle()),
+        fixture.options, fixture.diagnostics);
+    REQUIRE(imported);
+    REQUIRE(imported.Value().Publish());
+    fixture.With(copy.Handle(), [](TextFieldHolder& value) noexcept {
+        const Text title = Loc("JsonTest.Title", "Json title");
+        CHECK(value.title.IsIdentical(title, {.maxDepth = 1, .maxWork = 0}));
+    });
+
+    FieldValue code(fixture.system);
+    code.kind = ValueKind::Text;
+    code.text = Loc("JsonTest.Title", "Json title");
+    TextCodecContext context(fixture.types, fixture.options, fixture.diagnostics, fixture.system);
+    StringBuilder<64> out(fixture.system);
+    auto formatted = FormatTextScalar(
+        context, TextScalarType{ValueType{ValueKind::Text, {}}, nullptr}, code, out);
+    CHECK(!formatted && formatted.Error() == ErrorCode::Unsupported);
+
+    // 이 프로세스에 없는(등록부에도 없는) 키는 저장된 원문으로 읽힌 코드 문구다.
+    JsonDocument stored(fixture.system);
+    REQUIRE(stored
+                .Parse(StringView(
+                    "{\"title\":{\"key\":\"JsonTest.Stored\",\"source\":\"Stored source\"}}"))
+                .Succeeded());
+    fixture.diagnostics.Clear();
+    auto storedImport = ImportJson(
+        stored.Root(), AssignmentTarget::Live(fixture.objects, fixture.access, copy.Handle()),
+        fixture.options, fixture.diagnostics);
+    REQUIRE(storedImport);
+    REQUIRE(storedImport.Value().Publish());
+    fixture.With(copy.Handle(), [](TextFieldHolder& value) noexcept {
+        TextPersistentView view;
+        REQUIRE(value.title.TryGetPersistentForm(view));
+        CHECK(view.form == TextPersistentForm::CodeLiteral &&
+              view.key == StringView("JsonTest.Stored") &&
+              view.source == StringView("Stored source"));
+    });
 }
 } // namespace text_field_text_tests_file

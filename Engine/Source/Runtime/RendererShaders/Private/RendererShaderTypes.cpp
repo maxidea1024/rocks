@@ -31,6 +31,10 @@ constexpr char LightGridCountSource[] = "/Engine/Private/Lighting/LightGridCount
 constexpr char LightGridScanGroupSource[] = "/Engine/Private/Lighting/LightGridScanGroup.rsf";
 constexpr char LightGridScanAddSource[] = "/Engine/Private/Lighting/LightGridScanAdd.rsf";
 constexpr char LightGridWriteSource[] = "/Engine/Private/Lighting/LightGridWrite.rsf";
+constexpr char InstanceOcclusionCullSource[] = "/Engine/Private/Scene/InstanceOcclusionCull.rsf";
+constexpr char InstanceListSelectSource[] = "/Engine/Private/Scene/InstanceListSelect.rsf";
+constexpr char InstanceListWriteSource[] = "/Engine/Private/Scene/InstanceListWrite.rsf";
+constexpr char IndirectArgsBuildSource[] = "/Engine/Private/Scene/IndirectArgsBuild.rsf";
 constexpr char StaticMeshVertexInputSource[] =
     "/Engine/Private/VertexInput/StaticMeshVertexInput.rsh";
 
@@ -238,6 +242,36 @@ constexpr shader::ShaderTypeDesc LightGridScanAddComputeDesc = MakeLightGridComp
 constexpr shader::ShaderTypeDesc LightGridWriteComputeDesc = MakeLightGridCompute(
     LightGridWriteComputeType, LightGridWriteSource, "LightGridWriteCompute", false);
 
+// 인스턴스 occlusion culling·간추리기·간접 인자 CS다(27.6절 RS4b — 퍼뮤테이션 없음, 모든 형식).
+constexpr shader::ShaderParameterLayout InstanceCullLayouts[] = {
+    shader::ShaderParameterLayoutOf<InstanceCullConstants>()};
+constexpr shader::ShaderParameterLayout InstanceListLayouts[] = {
+    shader::ShaderParameterLayoutOf<InstanceListConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeInstanceCompute(const shader::ShaderTypeName& type,
+                                                     const char* source, const char* entry,
+                                                     bool cull) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    if (cull) {
+        desc.parameterLayouts = InstanceCullLayouts;
+    } else {
+        desc.parameterLayouts = InstanceListLayouts;
+    }
+
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc InstanceOcclusionCullComputeDesc =
+    MakeInstanceCompute(InstanceOcclusionCullComputeType, InstanceOcclusionCullSource,
+                        "InstanceOcclusionCullCompute", true);
+constexpr shader::ShaderTypeDesc InstanceListSelectComputeDesc = MakeInstanceCompute(
+    InstanceListSelectComputeType, InstanceListSelectSource, "InstanceListSelectCompute", false);
+constexpr shader::ShaderTypeDesc InstanceListWriteComputeDesc = MakeInstanceCompute(
+    InstanceListWriteComputeType, InstanceListWriteSource, "InstanceListWriteCompute", false);
+constexpr shader::ShaderTypeDesc IndirectArgsBuildComputeDesc = MakeInstanceCompute(
+    IndirectArgsBuildComputeType, IndirectArgsBuildSource, "IndirectArgsBuildCompute", false);
+
 // Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -272,7 +306,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
-                                                   &ShadowDepthLinearPixelDesc};
+                                                   &ShadowDepthLinearPixelDesc,
+                                                   &InstanceOcclusionCullComputeDesc,
+                                                   &InstanceListSelectComputeDesc,
+                                                   &InstanceListWriteComputeDesc,
+                                                   &IndirectArgsBuildComputeDesc};
 
 constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVertexInputType(
     StaticMeshVertexInputName, StaticMeshVertexInputSource, shader::ShaderTypeOwner::Engine)};

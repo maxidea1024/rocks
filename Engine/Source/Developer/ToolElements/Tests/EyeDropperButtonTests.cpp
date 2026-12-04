@@ -1,3 +1,5 @@
+#include "ToolElementsTestShaper.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
@@ -17,46 +19,6 @@
 namespace rocks::ui {
 
 namespace {
-
-// 코드 포인트마다 8 px 폭 클러스터 하나다.
-class DropperTestShaper final : public TextShaper {
-public:
-    explicit DropperTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        auto got = text.TryGetPersistentForm(view);
-        if (!got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        auto points = view.source.TryCodePoints();
-        if (!points) {
-            return Result<void>::Failure(points.Error());
-        }
-
-        usize index = 0;
-        for (char32_t point : points.Value()) {
-            (void)point;
-            auto offset = view.source.TryByteOffsetOfCodePoint(++index);
-            if (!offset) {
-                return Result<void>::Failure(offset.Error());
-            }
-
-            auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 8.0f});
-            if (!added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
 
 // 정해 둔 자리·색을 돌려주는 가짜 화면 색 서비스다(읽은 횟수를 센다).
 class DropperScreenProbe final : public ScreenColorService {
@@ -88,7 +50,7 @@ struct DropperBench {
     }
 
     Result<void> Build(Allocator& allocator, bool withService) noexcept {
-        auto shaper = SharedPtr<DropperTestShaper>::TryMake(allocator, allocator);
+        auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
         auto made = shaper
                         ? SharedPtr<EyeDropperButton>::TryMake(allocator, allocator, shaper.Value())
                         : Result<SharedPtr<EyeDropperButton>>::Failure(shaper.Error());
@@ -260,7 +222,7 @@ TEST(ToolElements_ColorPickerEyeDropperRevertsToItsStartColor) {
     ManualClock clock;
     Application app(allocator);
     app.SetClock(clock.Function());
-    auto shaper = SharedPtr<DropperTestShaper>::TryMake(allocator, allocator);
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
     auto probe = SharedPtr<DropperScreenProbe>::TryMake(allocator);
     REQUIRE(shaper && probe);
     auto picker = SharedPtr<ColorPicker>::TryMake(allocator, allocator, shaper.Value(), Platform{});

@@ -42,8 +42,12 @@ void CopyFieldEditorMetas(const EditorMetaBlockLayout& layout, uint8* block,
 // 두 필드 블록이 같은지다(둘 다 null이면 같다 — 상속 필드 대조).
 bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* right) noexcept;
 
-// 타입 블록(null이면 없음)을 검사한다.
-Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta) noexcept;
+// 타입 블록(null이면 없음)을 검사한다. struct 블록은 표시 문자열만 갖고(범주 목록·플래그 없음),
+// NotPlaceable은 WorldOnly 클래스만이다(typeFlags — TypeFlags 비트, EditorMetadata 2.9절). 거부는
+// 원인을 Object.TypeRegistry Error 로그로 남긴다.
+Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
+                                                     Span<const char> typeName, uint32 typeFlags,
+                                                     bool isStruct) noexcept;
 
 // 타입 블록 복사본을 돌려준다(null이면 null).
 const TypeEditorMeta* CopyTypeEditorMeta(const EditorMetaBlockLayout& layout, uint8* block,

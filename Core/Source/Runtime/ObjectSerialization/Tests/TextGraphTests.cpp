@@ -1,5 +1,7 @@
 #include <ReflectionTestFixtures/TextFieldFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextRegistry.h>
+#include <Localization/Loc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -296,6 +298,115 @@ TEST(TextGraph_FormsRoundTripInEveryPosition) {
         }
 
         REQUIRE(source.Shutdown(source.OwnerAccess()));
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// 코드 문구(Loc)는 모든 자리에서 키 참조(CodeLiteral)로 저장되고, 읽으면 키로 지금 원문을 찾는다
+// (Docs/Design/Localization 4.9절): 이 프로세스의 Loc이면 그 intern 노드, 등록부에 있으면 등록부
+// 원문, 둘 다 없으면 저장된 원문이다. 다시 저장하면 같은 byte다.
+TEST(TextGraph_CodeLiteralsRoundTripByKey) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry source(allocator, types, {0x5447, 8});
+        RootRef<TextFieldHolder> holder = New(source);
+        With(source, holder.Handle(), [&](TextFieldHolder& value) noexcept {
+            value.title = Loc("GraphTest.Title", "Graph title");
+            REQUIRE(value.lines.TryPushBack(Loc("GraphTest.Line", "Graph line")));
+            REQUIRE(value.byKey.Insert(1u, Loc("GraphTest.Value", "Graph value")));
+            value.caption.label = Loc("GraphTest.Caption", "Graph caption");
+            // 코드에 없는(등록부에도 없는) 키는 저장된 원문으로 읽힌 코드 문구다.
+            auto removed = Text::CodeLiteral("GraphTest.Removed", "Stored note");
+            REQUIRE(removed);
+            value.note = Move(removed.Value());
+        });
+
+        auto saved = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
+        REQUIRE(saved);
+        holder.Reset();
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+
+        auto check = [&](ObjectRegistry& target, ObjectHandle handle, StringView note) noexcept {
+            With(target, handle, [&](TextFieldHolder& value) noexcept {
+                const Text title = Loc("GraphTest.Title", "Graph title");
+                CHECK(value.title.IsIdentical(title, {.maxDepth = 1, .maxWork = 0}));
+                REQUIRE(value.lines.Size() == 1);
+                const Text line = Loc("GraphTest.Line", "Graph line");
+                CHECK(value.lines[0].IsIdentical(line, {.maxDepth = 1, .maxWork = 0}));
+                const Text caption = Loc("GraphTest.Caption", "Graph caption");
+                CHECK(value.caption.label.IsIdentical(caption, {.maxDepth = 1, .maxWork = 0}));
+                const Text mapped = Loc("GraphTest.Value", "Graph value");
+                CHECK(value.byKey.Find(1u) &&
+                      value.byKey.Find(1u)->IsIdentical(mapped, {.maxDepth = 1, .maxWork = 0}));
+                TextPersistentView view;
+                REQUIRE(value.note.TryGetPersistentForm(view));
+                CHECK(view.form == TextPersistentForm::CodeLiteral &&
+                      view.key == StringView("GraphTest.Removed") && view.source == note);
+            });
+        };
+
+        {
+            ObjectRegistry target(allocator, types, {0x5447, 9});
+            {
+                auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                              saved.Value().View());
+                REQUIRE(loaded);
+                check(target, loaded.Value().Handle(), "Stored note");
+                auto again = SaveObjectGraph(allocator, target, target.OwnerAccess(),
+                                             loaded.Value().Handle());
+                REQUIRE(again);
+                CHECK(test::graph::SameBytes(saved.Value().View(), again.Value().View()));
+            }
+
+            REQUIRE(target.Shutdown(target.OwnerAccess()));
+        }
+
+        // 원문 언어 데이터가 지금 원문을 주면 저장된 옛 원문 대신 그것이 보인다.
+        const CodeTextSource registered[] = {{"GraphTest.Removed", "Current note"}};
+        REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(registered)));
+        {
+            ObjectRegistry target(allocator, types, {0x5447, 10});
+            {
+                auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                              saved.Value().View());
+                REQUIRE(loaded);
+                check(target, loaded.Value().Handle(), "Current note");
+            }
+
+            REQUIRE(target.Shutdown(target.OwnerAccess()));
+        }
+
+        ClearCodeTextRegistry();
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// wire가 받는 CodeLiteral 키(길이만 본다)라도 키 문법(Localization IsValidTextKey) 밖이면 복원
+// 1단계가 CorruptData로 거부한다(2단계 적용이 실패하지 않게).
+TEST(TextGraph_CodeLiteralRejectsKeysOutsideTheGrammar) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry target(allocator, types, {0x5447, 11});
+        const StringView keys[] = {"Bad Key", "A..B", "\xED\x95\x9C"};
+        for (const StringView key : keys) {
+            ArchiveWriter content(allocator);
+            REQUIRE(content.WriteU8(static_cast<uint8>(TextWireForm::CodeLiteral)));
+            REQUIRE(content.WriteString(key));
+            REQUIRE(content.WriteString("x"));
+            const Array<uint8> graph = TitleGraph(allocator, content.View());
+            auto loaded =
+                LoadObjectGraph(allocator, target, types, target.OwnerAccess(), graph.View());
+            CHECK(!loaded && loaded.Error() == ErrorCode::CorruptData);
+            CHECK(target.Stats().liveObjects == 0);
+        }
+
         REQUIRE(target.Shutdown(target.OwnerAccess()));
     }
 

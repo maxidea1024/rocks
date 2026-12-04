@@ -258,8 +258,16 @@ void DynamicsProcessor::Process(const PlanarView& view) noexcept {
 }
 
 void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* key) noexcept {
+    Process(view, key, nullptr);
+}
+
+void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* key,
+                                const PlanarView* gains) noexcept {
     ROCKS_ASSERT(view.channelCount == channelCount_);
     ROCKS_ASSERT(key == nullptr || (key->frameCount == view.frameCount && key->channelCount > 0));
+    ROCKS_ASSERT(gains == nullptr ||
+                 (gains->frameCount == view.frameCount && gains->channelCount > 0 &&
+                  gains->channelCount <= channelCount_));
     // 기본 생성·이동된 빈 처리기는 아무것도 하지 않는다.
     if (memory_ == nullptr) {
         return;
@@ -270,16 +278,23 @@ void DynamicsProcessor::Process(const PlanarView& view, const PlanarConstView* k
     for (uint32 offset = 0; offset < view.frameCount; offset += MaxBlockFrames) {
         const uint32 remaining = view.frameCount - offset;
         const uint32 frames = remaining < MaxBlockFrames ? remaining : MaxBlockFrames;
+        PlanarView gainSlice;
+        if (gains != nullptr) {
+            gainSlice = gains->Slice(offset, frames);
+        }
+
+        const PlanarView* gainTarget = gains != nullptr ? &gainSlice : nullptr;
         if (key == nullptr) {
-            ProcessBlock(view.Slice(offset, frames), nullptr);
+            ProcessBlock(view.Slice(offset, frames), nullptr, gainTarget);
         } else {
             const PlanarConstView keySlice = key->Slice(offset, frames);
-            ProcessBlock(view.Slice(offset, frames), &keySlice);
+            ProcessBlock(view.Slice(offset, frames), &keySlice, gainTarget);
         }
     }
 }
 
-void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstView* key) noexcept {
+void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstView* key,
+                                     const PlanarView* appliedGains) noexcept {
     const uint32 frames = view.frameCount;
     // 0. key 원천(3.47.4절 — UE 순서): 외부 key는 입력 채널 수까지만 쓴다. shelf가 켜졌으면 key를
     // scratch에 옮겨 low shelf → high shelf를 건다.
@@ -323,6 +338,14 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstVi
             const float* source = channel < keyChannels ? keySources[channel] : nullptr;
             for (uint32 frame = 0; frame < frames; ++frame) {
                 output[frame] = source != nullptr ? source[frame] : 0.0f;
+            }
+        }
+
+        if (appliedGains != nullptr) {
+            for (uint32 channel = 0; channel < appliedGains->channelCount; ++channel) {
+                for (uint32 frame = 0; frame < frames; ++frame) {
+                    appliedGains->channels[channel][frame] = 1.0f;
+                }
             }
         }
 
@@ -376,6 +399,15 @@ void DynamicsProcessor::ProcessBlock(const PlanarView& view, const PlanarConstVi
         for (uint32 frame = 0; frame < frames; ++frame) {
             const float levelDb = LinearToDecibels(gains[frame], levelFloor);
             gains[frame] = GainForLevelDb(levelDb);
+        }
+    }
+
+    if (appliedGains != nullptr) {
+        for (uint32 channel = 0; channel < appliedGains->channelCount; ++channel) {
+            const float* source = ScratchOf(channel % gainChannels);
+            for (uint32 frame = 0; frame < frames; ++frame) {
+                appliedGains->channels[channel][frame] = source[frame];
+            }
         }
     }
 

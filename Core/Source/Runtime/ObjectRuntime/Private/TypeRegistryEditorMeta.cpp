@@ -421,6 +421,11 @@ bool IsCategoryPath(Span<const char> path) noexcept {
     usize segments = 0;
     usize start = 0;
     for (usize index = 0; index <= path.Size(); ++index) {
+        // ';'는 범주 목록 구분자라 경로에 쓸 수 없다(EditorMetadata 2.9절).
+        if (index != path.Size() && path[index] == ';') {
+            return false;
+        }
+
         if (index == path.Size() || path[index] == '|') {
             const usize length = index - start;
             if (length == 0 || length > MaxCategorySegmentBytes || path[start] == ' ' ||
@@ -585,12 +590,32 @@ bool SameFieldEditorMeta(const FieldEditorMeta* left, const FieldEditorMeta* rig
            SameText(left->assetBundles, right->assetBundles);
 }
 
-Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta) noexcept {
+Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta,
+                                                     Span<const char> typeName, uint32 typeFlags,
+                                                     bool isStruct) noexcept {
     EditorMetaBlockLayout layout;
     layout.metaSize = sizeof(TypeEditorMeta);
     layout.metaAlign = alignof(TypeEditorMeta);
     if (meta == nullptr) {
         return Result<EditorMetaBlockLayout>::Success(layout);
+    }
+
+    const auto reject = [&](StringView reason) noexcept {
+        Log::Error(LogTypeRegistry, "Type '{Type}' editor metadata was rejected: {Reason}",
+                   StringView(typeName.Data(), typeName.Size()), reason);
+        return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+    };
+    const bool classOnly =
+        meta->flags != 0 || meta->hideCategories.Size() != 0 || meta->showCategories.Size() != 0 ||
+        meta->autoExpandCategories.Size() != 0 || meta->autoCollapseCategories.Size() != 0 ||
+        meta->prioritizeCategories.Size() != 0;
+    if (isStruct && classOnly) {
+        return reject("a struct has only DisplayName, Category and Help");
+    }
+
+    if (HasFlag(meta->flags, TypeEditFlags::NotPlaceable) &&
+        (typeFlags & static_cast<uint32>(TypeFlags::WorldOnly)) == 0) {
+        return reject("NotPlaceable applies only to WorldOnly classes");
     }
 
     if ((meta->flags & ~KnownTypeEditFlags) != 0 ||
@@ -600,7 +625,7 @@ Result<EditorMetaBlockLayout> ValidateTypeEditorMeta(const TypeEditorMeta* meta)
         !IsCategoryList(meta->autoExpandCategories) ||
         !IsCategoryList(meta->autoCollapseCategories) ||
         !IsCategoryList(meta->prioritizeCategories)) {
-        return Result<EditorMetaBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        return reject("unknown flags, display text, category path or category list syntax");
     }
 
     layout.metas = 1;

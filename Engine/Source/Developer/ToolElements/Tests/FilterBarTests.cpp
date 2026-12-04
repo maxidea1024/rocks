@@ -1,0 +1,278 @@
+#include "ToolElementsTestShaper.h"
+
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Filtering/FilterBar.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Menus/MenuPanel.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/TextLabel.h>
+
+// 필터 막대 시험이다(Docs/Design/UiToolkit 41.1절 — UE 5.8 SBasicFilterBar·SFilter): 추가
+// 메뉴(Reset Filters·범주 묶음·체크), 칩 누름·Ctrl·Alt·두 번·가운데 단추, 문맥 메뉴(오른쪽
+// 단추·Shift+F10) 항목, 꺼진 칩 모양과 접근성, 알림.
+namespace rocks::ui {
+
+namespace {
+
+constexpr Vec2 FilterBarTestArea{400, 300};
+constexpr float FilterBarTestDimmed = 0.45f;
+
+struct FilterBarBench {
+    SystemAllocator allocator;
+    Application app{allocator};
+    SharedPtr<Overlay> root;
+    SharedPtr<FilterBar> bar;
+    int32 changes = 0;
+
+    bool Build() noexcept {
+        auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+        auto made = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        if (!shaper || !made) {
+            return false;
+        }
+
+        auto filter = SharedPtr<FilterBar>::TryMake(allocator, allocator, shaper.Value());
+        if (!filter) {
+            return false;
+        }
+
+        static const FilterBarItem items[] = {{"Mesh", "Type", ThemeSlot::AccentBlue},
+                                              {"Texture", "Type", ThemeSlot::AccentRed},
+                                              {"Sound", "Type", ThemeSlot::AccentGreen},
+                                              {"Modified", "State", ThemeSlot::AccentOrange}};
+        root = made.Value();
+        bar = filter.Value();
+        FilterBarBench* self = this;
+        if (!bar->Construct(
+                {.filters = items, .onChanged = Delegate<void()>::CreateLambda([self]() noexcept {
+                                       ++self->changes;
+                                   })}) ||
+            !root->TryAddChild(bar)) {
+            return false;
+        }
+
+        app.SetRoot(root);
+        return Frame();
+    }
+
+    bool Frame() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(FilterBarTestArea, {}), 1));
+    }
+
+    static Vec2 Center(const Element& element) noexcept {
+        auto bounds = element.GetGeometry().WindowBounds();
+        return bounds ? (bounds.Value().min + bounds.Value().max) * 0.5f : Vec2{};
+    }
+
+    bool Click(const Element& element, input::MouseButton button = input::MouseButton::Left,
+               uint8 clickCount = 1) noexcept {
+        const Vec2 point = Center(element);
+        return app.RoutePointer({.type = PointerEventType::Down,
+                                 .position = point,
+                                 .button = button,
+                                 .clickCount = clickCount}) &&
+               app.RoutePointer(
+                   {.type = PointerEventType::Up, .position = point, .button = button});
+    }
+
+    // modifier를 누른 채 누른다(Application 키 상태).
+    bool ClickWith(input::Key modifier, const Element& element) noexcept {
+        return app.RouteKey(0, input::InputEvent::KeyDown(modifier)) && Click(element) &&
+               app.RouteKey(0, input::InputEvent::KeyUp(modifier));
+    }
+
+    static MenuPanel* Panel(MenuAnchor& anchor) noexcept {
+        return ElementCast<MenuPanel>(anchor.MenuContent());
+    }
+
+    // 열린 메뉴 패널에서 label 행을 찾는다.
+    static MenuRow* FindRow(MenuAnchor& anchor, StringView label) noexcept {
+        MenuPanel* panel = Panel(anchor);
+        for (usize i = 0; panel && i < panel->ChildCount(); ++i) {
+            auto* row = ElementCast<MenuRow>(panel->ChildAt(i));
+            if (row && row->LabelText() == label) {
+                return row;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // 열린 메뉴 패널에 묶음 제목(대문자)이 있는가다.
+    static bool HasHeading(MenuAnchor& anchor, StringView heading) noexcept {
+        MenuPanel* panel = Panel(anchor);
+        for (usize i = 0; panel && i < panel->ChildCount(); ++i) {
+            Element* child = panel->ChildAt(i);
+            auto* label =
+                child->ChildCount() == 1 ? ElementCast<TextLabel>(child->ChildAt(0)) : nullptr;
+            if (label && label->GetText() == heading) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    ~FilterBarBench() noexcept {
+        app.SetRoot({});
+    }
+};
+
+} // namespace
+
+TEST(ToolElements_FilterBarAddMenuAddsRemovesAndResets) {
+    FilterBarBench bench;
+    REQUIRE(bench.Build());
+    FilterBar& bar = *bench.bar;
+    MenuAnchor& add = *bar.AddButton();
+    CHECK(bar.FilterCount() == 4 && !bar.IsAdded(0) && bar.Chip(0) == nullptr &&
+          !bar.HasAnyFilters());
+    // 추가 메뉴: Reset Filters(칩이 없어 꺼짐), 범주 묶음 TYPE·STATE, 체크는 칩이 있는지다.
+    REQUIRE(bench.Click(add));
+    REQUIRE(add.IsOpen());
+    REQUIRE(bench.Frame());
+    MenuRow* reset = FilterBarBench::FindRow(add, "Reset Filters");
+    REQUIRE(reset);
+    CHECK(!reset->IsEnabled());
+    CHECK(FilterBarBench::HasHeading(add, "TYPE") && FilterBarBench::HasHeading(add, "STATE"));
+    MenuRow* texture = FilterBarBench::FindRow(add, "Texture");
+    REQUIRE(texture && FilterBarBench::FindRow(add, "Modified"));
+    CHECK(texture->CheckKind() == MenuCheckKind::Check && !texture->IsChecked());
+    // 고르면 칩을 더하고 켠다.
+    REQUIRE(bench.Click(*texture));
+    CHECK(!add.IsOpen() && bar.IsAdded(1) && bar.IsEnabled(1) && bench.changes == 1);
+    // 다시 열면 체크되어 있고 Reset Filters를 쓸 수 있다. 고르면 칩을 지운다.
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Click(add));
+    REQUIRE(bench.Frame());
+    texture = FilterBarBench::FindRow(add, "Texture");
+    REQUIRE(texture);
+    CHECK(texture->IsChecked() && FilterBarBench::FindRow(add, "Reset Filters")->IsEnabled());
+    REQUIRE(bench.Click(*texture));
+    CHECK(!bar.IsAdded(1) && bar.Chip(1) == nullptr && bench.changes == 2);
+    // 코드로 셋을 더한다(하나는 꺼진 채). 있는 칩에 AddFilter는 켬만 바꾼다.
+    REQUIRE(bar.AddFilter(0));
+    REQUIRE(bar.AddFilter(2, false));
+    REQUIRE(bar.AddFilter(3));
+    CHECK(bench.changes == 5 && !bar.IsEnabled(2));
+    REQUIRE(bar.AddFilter(0, false));
+    CHECK(bar.IsAdded(0) && !bar.IsEnabled(0) && bench.changes == 6);
+    CHECK(bar.AddFilter(9).Error() == ErrorCode::InvalidArgument);
+    CHECK(bar.RemoveFilter(1).Error() == ErrorCode::NotFound);
+    CHECK(bar.SetFilterEnabled(1, true).Error() == ErrorCode::NotFound);
+    CHECK(bar.EnableOnly(1).Error() == ErrorCode::NotFound);
+    CHECK(bar.RemoveAllBut(1).Error() == ErrorCode::NotFound);
+    // 꺼진 칩은 흐리고 접근성은 체크 상자(Unchecked)다.
+    REQUIRE(bench.Frame());
+    Button* sound = bar.Chip(2);
+    REQUIRE(sound);
+    CHECK(sound->GetRenderOpacity() == FilterBarTestDimmed);
+    CHECK(sound->GetAccessibleRole() == AccessibleRole::CheckBox &&
+          sound->GetAccessibleState().checked == AccessibleCheck::Unchecked);
+    // Reset Filters는 칩을 모두 지운다.
+    REQUIRE(bench.Click(add));
+    REQUIRE(bench.Frame());
+    reset = FilterBarBench::FindRow(add, "Reset Filters");
+    REQUIRE(reset);
+    REQUIRE(bench.Click(*reset));
+    CHECK(!bar.HasAnyFilters() && bench.changes == 7);
+    bar.RemoveAll();
+    CHECK(bench.changes == 7);
+}
+
+TEST(ToolElements_FilterBarChipClicksFollowUeModifiers) {
+    FilterBarBench bench;
+    REQUIRE(bench.Build());
+    FilterBar& bar = *bench.bar;
+    REQUIRE(bar.AddFilter(0, false));
+    REQUIRE(bar.AddFilter(1, false));
+    REQUIRE(bar.AddFilter(2, false));
+    REQUIRE(bench.Frame());
+    bench.changes = 0;
+    // 누름은 켬·끔이고 알린다. 같은 값으로 켜면 알리지 않는다.
+    REQUIRE(bench.Click(*bar.Chip(1)));
+    CHECK(bar.IsEnabled(1) && bench.changes == 1);
+    CHECK(bar.Chip(1)->GetRenderOpacity() == 1.0f &&
+          bar.Chip(1)->GetAccessibleState().checked == AccessibleCheck::Checked);
+    REQUIRE(bar.SetFilterEnabled(1, true));
+    CHECK(bench.changes == 1);
+    // Ctrl+누름은 모두 켜고, Alt+누름은 모두 끈다(UE FilterCtrlClicked·AltClicked).
+    REQUIRE(bench.ClickWith(input::Key::LeftControl, *bar.Chip(0)));
+    CHECK(bar.IsEnabled(0) && bar.IsEnabled(1) && bar.IsEnabled(2) && bench.changes == 2);
+    REQUIRE(bench.ClickWith(input::Key::LeftAlt, *bar.Chip(0)));
+    CHECK(!bar.IsEnabled(0) && !bar.IsEnabled(1) && !bar.IsEnabled(2) && bench.changes == 3);
+    // 두 번 누름: 첫 누름이 켜고, 두 번째가 이것만 켠다(UE FilterDoubleClicked).
+    REQUIRE(bar.SetFilterEnabled(0, true));
+    REQUIRE(bench.Click(*bar.Chip(2)));
+    REQUIRE(bench.Click(*bar.Chip(2), input::MouseButton::Left, 2));
+    CHECK(bar.IsEnabled(2) && !bar.IsEnabled(0) && !bar.IsEnabled(1));
+    // 두 번째 누름을 칩 밖에서 놓으면 아무 일도 없고, 칩이 굳지 않아 다음 누름은 켬·끔이다.
+    const Vec2 first = FilterBarBench::Center(*bar.Chip(0));
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Down, .position = first, .clickCount = 2}));
+    REQUIRE(bench.app.RoutePointer(
+        {.type = PointerEventType::Up, .position = FilterBarTestArea - Vec2{1, 1}}));
+    CHECK(!bar.IsEnabled(0) && bar.IsEnabled(2));
+    REQUIRE(bench.Click(*bar.Chip(0)));
+    CHECK(bar.IsEnabled(0) && bar.IsEnabled(2));
+    // 가운데 단추는 지운다(UE FilterMiddleButtonClicked).
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Click(*bar.Chip(1), input::MouseButton::Middle));
+    CHECK(!bar.IsAdded(1) && bar.IsAdded(0) && bar.IsAdded(2));
+}
+
+TEST(ToolElements_FilterBarChipMenuRunsUeEntries) {
+    FilterBarBench bench;
+    REQUIRE(bench.Build());
+    FilterBar& bar = *bench.bar;
+    REQUIRE(bar.AddFilter(0));
+    REQUIRE(bar.AddFilter(2, false));
+    REQUIRE(bar.AddFilter(3));
+    REQUIRE(bench.Frame());
+    MenuAnchor& menu = *bar.ChipMenu();
+    const auto open = [&](usize chip) noexcept {
+        return bench.Click(*bar.Chip(chip), input::MouseButton::Right) && menu.IsOpen() &&
+               bench.Frame();
+    };
+    const auto run = [&](StringView label) noexcept {
+        MenuRow* row = FilterBarBench::FindRow(menu, label);
+        return row && bench.Click(*row) && !menu.IsOpen() && bench.Frame();
+    };
+    // 오른쪽 단추: 묶음 제목 둘과 이름이 든 항목(UE 5.8 글자).
+    REQUIRE(open(3));
+    CHECK(FilterBarBench::HasHeading(menu, "FILTER OPTIONS") &&
+          FilterBarBench::HasHeading(menu, "BULK FILTER OPTIONS"));
+    CHECK(FilterBarBench::FindRow(menu, "Remove: Modified") &&
+          FilterBarBench::FindRow(menu, "Remove All But This: Modified"));
+    CHECK(FilterBarBench::FindRow(menu, "Remove: Modified")->HasToolTip());
+    REQUIRE(run("Enable Only This: Modified"));
+    CHECK(bar.IsEnabled(3) && !bar.IsEnabled(0) && !bar.IsEnabled(2));
+    REQUIRE(open(0));
+    REQUIRE(run("Enable All Filters"));
+    CHECK(bar.IsEnabled(0) && bar.IsEnabled(2) && bar.IsEnabled(3));
+    REQUIRE(open(0));
+    REQUIRE(run("Disable All Filters"));
+    CHECK(!bar.IsEnabled(0) && !bar.IsEnabled(2) && !bar.IsEnabled(3));
+    REQUIRE(open(2));
+    REQUIRE(run("Remove: Sound"));
+    CHECK(!bar.IsAdded(2) && bar.IsAdded(0) && bar.IsAdded(3));
+    // Shift+F10은 초점 칩의 문맥 메뉴를 연다.
+    REQUIRE(bench.app.SetFocus(0, *bar.Chip(3)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::F10)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    REQUIRE(menu.IsOpen() && bench.Frame());
+    REQUIRE(run("Remove All But This: Modified"));
+    CHECK(bar.IsAdded(3) && !bar.IsAdded(0));
+    REQUIRE(bar.AddFilter(1));
+    REQUIRE(bench.Frame());
+    REQUIRE(open(1));
+    REQUIRE(run("Remove All Filters"));
+    CHECK(!bar.HasAnyFilters());
+}
+
+} // namespace rocks::ui

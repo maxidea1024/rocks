@@ -19,6 +19,7 @@ constexpr StringView CategoryFilters = "Filters";
 constexpr StringView CategorySpatial = "Spatialization";
 constexpr StringView CategoryEnvelopes = "Envelopes";
 constexpr StringView CategoryDelays = "Delays";
+constexpr StringView CategoryDynamics = "Dynamics";
 constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
 
@@ -128,6 +129,13 @@ constexpr SoundDocumentNodeType DelayType(StringView type, SoundPinType timeType
                     displayName, CategoryDelays);
     result.properties = SoundDocumentProperties::Delay;
     return result;
+}
+
+// 속성 struct가 있는 Runtime 종류다(3.57.40절 — Stereo Delay·Grain Delay 최대 지연).
+constexpr SoundDocumentNodeType WithProperties(SoundDocumentNodeType type,
+                                               SoundDocumentProperties properties) noexcept {
+    type.properties = properties;
+    return type;
 }
 
 // 자동 변환 14쌍이다(UE TAutoConverterNode — bool·int32·float와 Time 사이, Float ↔ Audio).
@@ -936,6 +944,51 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 CategoryFilters),
     RuntimeType("Sound.QToBandwidth", "Sound.QToBandwidth", NoSettings,
                 "Convert Filter Q To Bandwidth", CategoryFilters),
+    // f6b2 Dynamic Filter·Band Splitter(3.57.39절)
+    RuntimeType("Sound.DynamicFilter", "Sound.DynamicFilter", DocumentSettings(0, 0),
+                "Dynamic Filter", CategoryFilters),
+    RuntimeType("Sound.DynamicFilter.Sidechain", "Sound.DynamicFilter", DocumentSettings(1, 0),
+                "Dynamic Filter (Sidechain)", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.2", "Sound.BandSplitter", DocumentSettings(2, 1),
+                "Mono 2-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.3", "Sound.BandSplitter", DocumentSettings(3, 1),
+                "Mono 3-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.4", "Sound.BandSplitter", DocumentSettings(4, 1),
+                "Mono 4-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Mono.5", "Sound.BandSplitter", DocumentSettings(5, 1),
+                "Mono 5-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.2", "Sound.BandSplitter", DocumentSettings(2, 2),
+                "Stereo 2-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.3", "Sound.BandSplitter", DocumentSettings(3, 2),
+                "Stereo 3-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.4", "Sound.BandSplitter", DocumentSettings(4, 2),
+                "Stereo 4-Band Splitter", CategoryFilters),
+    RuntimeType("Sound.BandSplitter.Stereo.5", "Sound.BandSplitter", DocumentSettings(5, 2),
+                "Stereo 5-Band Splitter", CategoryFilters),
+    // f6c1 지연·변조 효과(3.57.40절)
+    WithProperties(RuntimeType("Sound.StereoDelay", "Sound.StereoDelay", NoSettings, "Stereo Delay",
+                               CategoryDelays),
+                   SoundDocumentProperties::StereoDelay),
+    RuntimeType("Sound.Flanger", "Sound.Flanger", NoSettings, "Flanger", CategoryFilters),
+    RuntimeType("Sound.Bitcrusher", "Sound.Bitcrusher", NoSettings, "Bitcrusher", CategoryFilters),
+    RuntimeType("Sound.RingMod", "Sound.RingMod", NoSettings, "Ring Modulator", CategoryFilters),
+    RuntimeType("Sound.WaveShaper", "Sound.WaveShaper", NoSettings, "WaveShaper", CategoryFilters),
+    // f6c2 Grain Delay(3.57.40절)
+    WithProperties(RuntimeType("Sound.GrainDelay", "Sound.GrainDelay", NoSettings, "Grain Delay",
+                               CategoryDelays),
+                   SoundDocumentProperties::GrainDelay),
+    // f6d dynamics(3.57.41절)
+    RuntimeType("Sound.Compressor", "Sound.Compressor", DocumentSettings(0, 0), "Compressor",
+                CategoryDynamics),
+    RuntimeType("Sound.Compressor.Sidechain", "Sound.Compressor", DocumentSettings(1, 0),
+                "Compressor (Sidechain)", CategoryDynamics),
+    RuntimeType("Sound.Limiter", "Sound.Limiter", NoSettings, "Limiter", CategoryDynamics),
+    // f6e1 Diffuser·Delay Pitch Shift·Subharmonizer(3.57.42절)
+    RuntimeType("Sound.Diffuser", "Sound.Diffuser", NoSettings, "Diffuser", CategoryDelays),
+    RuntimeType("Sound.DelayPitchShift", "Sound.DelayPitchShift", NoSettings, "Delay Pitch Shift",
+                CategoryDelays),
+    RuntimeType("Sound.Subharmonizer", "Sound.Subharmonizer", NoSettings, "Subharmonizer",
+                CategoryGenerators),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

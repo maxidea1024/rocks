@@ -5,6 +5,7 @@
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 
 namespace rocks::ui {
@@ -12,6 +13,7 @@ namespace rocks::ui {
 namespace {
 
 // 스타일 키다(StyleSet).
+constexpr LogCategory LogComboBox{"UiFramework.ComboBox"};
 constexpr StringView ComboBoxStyleKey = "ComboBox";
 constexpr StringView ComboBoxRowStyleKey = "ComboBox.Row";
 
@@ -153,6 +155,8 @@ Result<void> ComboBox::Construct(Args&& args) noexcept {
     }
 
     SetOptionFactory(Move(args.makeOption));
+    makeHeader_ = Move(args.makeHeader);
+    SetFocusMenuOnOpen(makeHeader_.IsBound());
     SetOnSelectionChanged(Move(args.onSelectionChanged));
     SetOnOpening(Move(args.onOpening));
     return Refresh(args.count, args.selected);
@@ -287,20 +291,11 @@ Result<void> ComboBox::Select(int32 index, SelectionCause cause) noexcept {
 
 void ComboBox::Highlight(int32 index) noexcept {
     highlighted_ = index;
+    // 다음 배치에서 보이게 한다 — 거르기로 행이 막 접혔으면 지금 geometry는 낡았다(23.2절).
     if (auto scroll = scroll_.Lock();
         scroll && index >= 0 && static_cast<usize>(index) < rows_.Size()) {
-        auto row = rows_[static_cast<usize>(index)].Lock();
-        const auto& viewport = scroll->GetGeometry();
-        if (row && viewport.size.y > 0) {
-            AffineTransform2D inverse;
-            if (viewport.render.TryInverse(inverse)) {
-                const auto position = inverse.Compose(row->GetGeometry().render).Apply({});
-                const float overflow = position.y + row->GetGeometry().size.y - viewport.size.y;
-                if (position.y < 0 || overflow > 0) {
-                    (void)scroll->SetScrollOffset(scroll->GetScrollOffset() +
-                                                  (position.y < 0 ? position.y : overflow));
-                }
-            }
+        if (auto row = rows_[static_cast<usize>(index)].Lock()) {
+            scroll->RequestScrollIntoView(row, ScrollIntoViewAlignment::Nearest);
         }
     }
 
@@ -383,6 +378,28 @@ Result<SharedPtr<Element>> ComboBox::MakeMenu() noexcept {
         return Result<SharedPtr<Element>>::Failure(attached.Error());
     }
 
+    // 머리가 있으면 목록 위에 둔다(머리는 Auto, 목록은 남은 높이).
+    SharedPtr<Element> body = scroll.Value();
+    if (makeHeader_.IsBound()) {
+        auto header = makeHeader_.Execute();
+        auto column = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
+        if (!header || !header.Value() || header.Value()->Parent() || !column) {
+            return Result<SharedPtr<Element>>::Failure(
+                !header ? header.Error() : (!column ? column.Error() : ErrorCode::InvalidArgument));
+        }
+
+        attached = column.Value()->TryAddSlot(header.Value(), {});
+        if (attached) {
+            attached = column.Value()->TryAddSlot(scroll.Value(), {.rule = StackSizeRule::Fill});
+        }
+
+        if (!attached) {
+            return Result<SharedPtr<Element>>::Failure(attached.Error());
+        }
+
+        body = column.Value();
+    }
+
     auto bounds = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto border = SharedPtr<Frame>::TryMake(allocator_, allocator_);
     if (!bounds || !border) {
@@ -397,7 +414,7 @@ Result<SharedPtr<Element>> ComboBox::MakeMenu() noexcept {
     }
 
     if (attached) {
-        attached = border.Value()->TryAddChild(scroll.Value());
+        attached = border.Value()->TryAddChild(body);
     }
 
     if (attached) {
@@ -421,7 +438,76 @@ Result<SharedPtr<Element>> ComboBox::MakeMenu() noexcept {
     scroll_ = WeakPtr<ScrollView>(scroll.Value());
     rows_ = Move(rows);
     Highlight(selected_ >= 0 ? selected_ : 0);
+    RefreshOptionFilter();
     return Result<SharedPtr<Element>>::Success(Move(bounds.Value()));
+}
+
+void ComboBox::SetOptionFilter(Delegate<bool(usize)>&& filter) noexcept {
+    filter_ = Move(filter);
+}
+
+bool ComboBox::IsOptionVisible(usize index) const noexcept {
+    return index < count_ && (!filter_.IsBound() || filter_.Execute(index));
+}
+
+void ComboBox::RefreshOptionFilter(bool highlightFirst) noexcept {
+    int32 firstVisible = -1;
+    for (usize i = 0; i < rows_.Size(); ++i) {
+        const bool visible = IsOptionVisible(i);
+        if (auto row = rows_[i].Lock()) {
+            row->SetVisibility(visible ? Visibility::Visible : Visibility::Collapsed);
+        }
+
+        if (visible && firstVisible < 0) {
+            firstVisible = static_cast<int32>(i);
+        }
+    }
+
+    if (highlightFirst || highlighted_ < 0 || !IsOptionVisible(static_cast<usize>(highlighted_))) {
+        Highlight(firstVisible);
+    }
+}
+
+void ComboBox::MoveHighlight(int32 step) noexcept {
+    if (step == 0 || !count_) {
+        return;
+    }
+
+    // 보이는 행만 센다(끝에서 멈춘다). 걸음 수는 항목 수로 자른다(부호 뒤집기 넘침 없음).
+    const int32 direction = step < 0 ? -1 : 1;
+    const int64 wanted = step < 0 ? -static_cast<int64>(step) : static_cast<int64>(step);
+    const int64 steps = wanted < static_cast<int64>(count_) ? wanted : static_cast<int64>(count_);
+    // 강조가 없으면 목록 바깥에서 시작한다(아래로는 첫, 위로는 마지막 보이는 행).
+    int32 current = highlighted_ >= 0 ? highlighted_
+                    : direction > 0   ? -1
+                                      : static_cast<int32>(count_);
+    int32 found = highlighted_;
+    for (int64 left = steps; left > 0; --left) {
+        int32 probe = current + direction;
+        while (probe >= 0 && probe < static_cast<int32>(count_) &&
+               !IsOptionVisible(static_cast<usize>(probe))) {
+            probe += direction;
+        }
+
+        if (probe < 0 || probe >= static_cast<int32>(count_)) {
+            break;
+        }
+
+        current = probe;
+        found = probe;
+    }
+
+    if (found != highlighted_ && found >= 0) {
+        Highlight(found);
+    }
+}
+
+Result<void> ComboBox::SelectHighlighted(SelectionCause cause) noexcept {
+    if (highlighted_ < 0 || !IsOptionVisible(static_cast<usize>(highlighted_))) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return Select(highlighted_, cause);
 }
 
 KeyReply ComboBox::OnKeyEvent(const KeyEvent& key) noexcept {
@@ -429,22 +515,35 @@ KeyReply ComboBox::OnKeyEvent(const KeyEvent& key) noexcept {
     if (event.type == input::InputEventType::KeyDown && count_) {
         const bool up = event.key == input::Key::Up;
         if (up || event.key == input::Key::Down) {
-            const int32 current = IsOpen() ? highlighted_ : selected_;
-            const int32 last = static_cast<int32>(count_) - 1;
-            const int32 next =
-                up ? (current > 0 ? current - 1 : 0) : (current < last ? current + 1 : last);
             if (IsOpen()) {
-                Highlight(next);
+                MoveHighlight(up ? -1 : 1);
             } else {
-                (void)Select(next, SelectionCause::Key);
+                const int32 last = static_cast<int32>(count_) - 1;
+                const int32 next = up ? (selected_ > 0 ? selected_ - 1 : 0)
+                                      : (selected_ < last ? selected_ + 1 : last);
+                if (auto selected = Select(next, SelectionCause::Key); !selected) {
+                    Log::Warning(LogComboBox,
+                                 "The combo box could not select option {Index}: {Error}", next,
+                                 ErrorCodeName(selected.Error()));
+                    return KeyReply::Unhandled();
+                }
             }
 
             return KeyReply::Handled();
         }
 
-        // 확인 동작(Enter·Space·패드 South)이면 강조 항목을 고른다(20.8절).
+        // 확인 동작(Enter·Space·패드 South)이면 강조 항목을 고른다(20.8절). 보이는 강조가 없으면
+        // 아무것도 고르지 않는다.
         if (IsOpen() && key.action == NavigationAction::Accept) {
-            (void)Select(highlighted_, SelectionCause::Direct);
+            if (highlighted_ >= 0) {
+                if (auto selected = SelectHighlighted(SelectionCause::Direct); !selected) {
+                    Log::Warning(LogComboBox,
+                                 "The combo box could not select the highlighted option: {Error}",
+                                 ErrorCodeName(selected.Error()));
+                    return KeyReply::Unhandled();
+                }
+            }
+
             return KeyReply::Handled();
         }
     }

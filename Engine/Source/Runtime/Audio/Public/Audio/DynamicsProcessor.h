@@ -124,6 +124,13 @@ public:
     // gain을 건다 — UE는 같은 버퍼도 입력으로 본다).
     void Process(const PlanarView& view, const PlanarConstView* key) noexcept;
 
+    // 위와 같고, gains(null이 아니면)에 frame마다 실제로 곱한 선형 이득을 쓴다(3.57.41절 — UE
+    // ProcessAudio(..., OutEnvelopes)). gains 채널 수는 1–입력 채널, frame 수는 view와 같아야 한다
+    // (다르면 assert). 채널 c는 이득 채널 c mod 이득 채널 수(link면 하나)이고 input·output gain은
+    // 넣지 않는다. key audition이면 1이다.
+    void Process(const PlanarView& view, const PlanarConstView* key,
+                 const PlanarView* gains) noexcept;
+
     // 엔벌로프·평균 제곱·지연 링을 0으로 지운다.
     void Reset() noexcept;
 
@@ -149,7 +156,8 @@ public:
 private:
     void Release() noexcept;
 
-    void ProcessBlock(const PlanarView& view, const PlanarConstView* key) noexcept;
+    void ProcessBlock(const PlanarView& view, const PlanarConstView* key,
+                      const PlanarView* appliedGains) noexcept;
 
     void ApplySettings(const DynamicsSettings& settings) noexcept;
 

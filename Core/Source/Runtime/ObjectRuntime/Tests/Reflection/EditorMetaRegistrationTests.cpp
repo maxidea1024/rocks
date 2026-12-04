@@ -256,6 +256,25 @@ TEST(EditorMeta_TypeAndEnumBlocksAreCopiedAndChecked) {
         meta.flags = 1u << 20;
         CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
               ErrorCode::InvalidArgument);
+        // NotPlaceable은 WorldOnly 클래스만이다(EditorMetadata 2.9절 — PropertyNode는 WorldOnly가
+        // 아니다).
+        meta.flags = static_cast<uint32>(TypeEditFlags::NotPlaceable);
+        CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+
+        // struct 블록은 표시 문자열만 받는다(범주 목록·플래그는 클래스만).
+        using reflection_fixture::EditorMetaEntry;
+        TypeSchema entry = GeneratedType<EditorMetaEntry>::Schema();
+        TypeEditorMeta structMeta;
+        structMeta.displayName = Text("Entry");
+        structMeta.hideCategories = Text("Hidden");
+        entry.editor = &structMeta;
+        CHECK(types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
+        structMeta.hideCategories = {};
+        structMeta.flags = static_cast<uint32>(TypeEditFlags::HiddenInPicker);
+        CHECK(types.RegisterStruct(entry, GeneratedType<EditorMetaEntry>::Ops()).Error() ==
+              ErrorCode::InvalidArgument);
         CHECK(types.Shutdown());
     }
 
