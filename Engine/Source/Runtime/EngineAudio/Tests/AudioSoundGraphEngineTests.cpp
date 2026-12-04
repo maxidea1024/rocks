@@ -94,8 +94,8 @@ SoundSourceRef LevelGraphSound(Allocator& allocator, bool looping = false,
         return SoundSourceRef{};
     }
 
-    auto factory =
-        SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, Move(built.Value()), TestRate);
+    auto factory = SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, allocator,
+                                                                  Move(built.Value()), TestRate);
     if (!factory) {
         return SoundSourceRef{};
     }
@@ -162,8 +162,8 @@ SoundSourceRef ArrayLevelGraphSound(Allocator& allocator) noexcept {
         return SoundSourceRef{};
     }
 
-    auto factory =
-        SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, Move(built.Value()), TestRate);
+    auto factory = SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, allocator,
+                                                                  Move(built.Value()), TestRate);
     if (!factory) {
         return SoundSourceRef{};
     }

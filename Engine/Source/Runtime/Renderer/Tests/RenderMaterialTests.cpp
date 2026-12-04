@@ -307,8 +307,8 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     const RenderMaterialId sections[] = {Material(0), Material(1)};
     const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
     REQUIRE(bench.Add(adds));
-    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass).
-    REQUIRE(bench.scene.DrawItems(0).Size() == 3);
+    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass·그림자 depth — 26.5절).
+    REQUIRE(bench.scene.DrawItems(0).Size() == 4);
     for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
         CHECK(item.section == 0);
     }
@@ -369,12 +369,16 @@ TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
     const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
     REQUIRE(bench.Add(adds));
     const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
-    REQUIRE(items.Size() == 5);
+    // 마스크 section의 그림자는 머티리얼 그림자 depth다(26.5절 — 마스크·WPO).
+    REQUIRE(items.Size() == 7);
     CHECK(items[0] ==
           (DrawItemKey{MeshPass::MaterialDepth, Mesh, graphics::CullMode::Back, Material(0), 0}));
     CHECK(items[1].pass == MeshPass::BasePass && items[1].section == 0);
-    CHECK(items[2].pass == MeshPass::PositionDepth && items[3].pass == MeshPass::Velocity &&
-          items[3].section == 1);
+    CHECK(items[2] ==
+          (DrawItemKey{MeshPass::ShadowMaterial, Mesh, graphics::CullMode::Back, Material(0), 0}));
+    CHECK(items[3].pass == MeshPass::PositionDepth && items[4].pass == MeshPass::Velocity &&
+          items[4].section == 1);
+    CHECK(items[6].pass == MeshPass::ShadowDepth && items[6].material.IsNull());
     CHECK(bench.scene.VelocityExcludedSections() == 1);
     CHECK(bench.Batches(MeshPass::Velocity).Size() == 1);
 }
@@ -483,7 +487,7 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     render::RendererFramePacket next;
     next.scene = Scene;
     REQUIRE(renderer.ApplyFrame(next, 2));
-    CHECK(scene->DrawItems(0).Size() == 6);
+    CHECK(scene->DrawItems(0).Size() == 8);
 
     // 묶음이 불완전해지면 section 머티리얼은 Skip이고 엔진 기본 머티리얼(다른 묶음 — 늘 Complete)로
     // 그린다(23.6절). 기본 머티리얼은 packet으로 정한다.
@@ -503,7 +507,7 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     REQUIRE(renderer.ApplyFrame(next, 4));
     CHECK(scene->SectionStates(0)[1].reason == RenderMaterialReason::Incomplete);
     CHECK(scene->SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
-    REQUIRE(scene->DrawItems(0).Size() == 6);
+    REQUIRE(scene->DrawItems(0).Size() == 8);
     for (const DrawItemKey& item : scene->DrawItems(0)) {
         CHECK(item.material.IsNull() || item.material == Material(1));
     }

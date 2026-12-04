@@ -327,6 +327,9 @@ struct SoundNodeEnvironment {
     // 노드 init에서만 의미가 있다: 프로그램 안 노드 번호(빌더 순서 — 난수 노드의 seed −1
     // stream, 3.57.5절).
     uint32 node = 0;
+    // 노드 init에서만 의미가 있다: 그 노드의 공유 칸(SoundGraphSharedStates — 없으면 null,
+    // 3.57.32절). 노드가 상태에 주소를 두고 AudioRT에서 쓴다.
+    void* shared = nullptr;
 };
 
 // 노드 실행 문맥이다(AudioRT). 입력·출력은 칸 포인터 배열이고 타입은 노드 설명과 같다.
@@ -426,6 +429,9 @@ struct SoundNodeType {
     void (*init)(void* state, const SoundNodeSettings& settings,
                  const SoundNodeEnvironment& environment) noexcept = nullptr;
     void (*execute)(void* state, const SoundNodeContext& context) noexcept = nullptr;
+    // 같은 프로그램 인스턴스가 나누는 공유 칸(3.57.32절 — 없으면 null): 크기와 초기화(제어 쪽).
+    usize (*sharedBytes)(const SoundNodeSettings& settings) noexcept = nullptr;
+    void (*sharedInit)(void* shared, const SoundNodeSettings& settings) noexcept = nullptr;
 };
 
 // 등록된 노드 종류 표다(이 빌드의 노드 — 대응표 3.57.A의 단계별).

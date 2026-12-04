@@ -467,8 +467,8 @@ SoundSourceRef MakeGraphSound(Allocator& allocator, const SharedPtr<const SoundP
         return SoundSourceRef{};
     }
 
-    auto factory =
-        SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, Move(built.Value()), rate);
+    auto factory = SharedPtr<SoundGraphGeneratorFactory>::TryMake(allocator, allocator,
+                                                                  Move(built.Value()), rate);
     if (!factory) {
         return SoundSourceRef{};
     }

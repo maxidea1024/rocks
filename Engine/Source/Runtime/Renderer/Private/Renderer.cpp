@@ -14,7 +14,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       meshes_(allocator), materials_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), gpuSceneCapacity_(desc.gpuSceneCapacity),
       maxInstanceIndices_(desc.maxInstanceIndices), lightGrid_(desc.lightGrid),
-      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator) {
+      maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator), history_(allocator),
+      shadowSettings_(desc.shadows), shadows_(allocator) {
     if (desc.scheduler == nullptr || desc.frameSlots < MinFrameSlots ||
         desc.frameSlots > MaxFrameSlots || desc.gpuSceneCapacity == 0 ||
         desc.maxInstanceIndices == 0) {
@@ -123,7 +124,19 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
         viewCount_ = 0;
         instanceIndices_.Clear();
+        shadows_.views.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
         return built;
+    }
+
+    if (auto shadows = BuildShadows(scene, gpuScene); !shadows) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        shadows_.views.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        return shadows;
     }
 
     return Result<void>::Success();

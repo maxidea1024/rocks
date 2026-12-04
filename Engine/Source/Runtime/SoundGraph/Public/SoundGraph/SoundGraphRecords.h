@@ -105,6 +105,15 @@ struct SoundVariableProperties {
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
 
+// Random Get 노드(Sound.ArrayRandomGet.*)의 속성이다(공유 범위 — 0 SameNode, 1
+// SameNodeInComposition(기본), 2 SameData, UE Shared State Behavior 생성자 핀, 3.57.32절).
+ROCKS_STRUCT()
+struct SoundArrayRandomProperties {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() int32 sharedStateBehavior = 1;
+};
+
 // Delay 노드(Sound.Delay·Sound.Delay.Audio)의 속성이다(최대 지연 초 — 생성 때만, UE Max Delay Time,
 // [0.001, 1000]으로 자른다).
 ROCKS_STRUCT()

@@ -97,6 +97,10 @@ Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
         return GeneratedType<SoundDelayProperties>::Id();
     }
 
+    if (type.properties == SoundDocumentProperties::ArrayRandom) {
+        return GeneratedType<SoundArrayRandomProperties>::Id();
+    }
+
     switch (type.role) {
     case SoundDocumentRole::Constant:
         return GeneratedType<SoundConstantProperties>::Id();

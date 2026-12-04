@@ -1,6 +1,7 @@
 #include "SoundNodeList.h"
 #include "SoundNodeValues.h"
 
+#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
 
@@ -282,30 +283,68 @@ void MergeTriggers(const TriggerBuffer& first, const TriggerBuffer& second, Firs
     }
 }
 
-// --- Random Get(가중치·반복 금지 창) ---
+// --- Random Get(가중치·반복 금지 창, 공유 상태 — 3.57.32절) ---
 
-struct ArrayRandomState {
-    ArrayRandomState(uint64 seed, uint32 node) noexcept
-        : stream(seed, SoundNodeRandomStream(node)), instanceSeed(seed), node(node) {
-    }
+// 공유 범위다(설정 ints[1] — UE Shared State Behavior).
+enum class ArraySharedBehavior : int32 {
+    SameNode = 0,
+    SameNodeInComposition = 1,
+    SameData = 2
+};
 
-    RandomStream stream;
-    uint64 instanceSeed = 0;
-    uint32 node = 0;
+// SameData 공유 칸의 표 크기다(가득 차면 가장 오래 안 쓴 칸을 다시 쓴다).
+constexpr uint32 ArraySameDataSlots = 16;
+
+// 고르기 핵심이다(공유 칸에 들 수 있다): stream·seed 추적·반복 금지 창. 처음 쓸 때 seed를 정한다.
+struct RandomPickCore {
+    RandomStream stream{0};
     SoundSeedTracker tracker;
-    ArrayElementValue value;
-    int32 index = NoArrayIndex;
-    // 반복 금지 창(최근 고른 번호 — 고리)이다.
     uint16 history[MaxArrayHistory] = {};
     uint32 historyCount = 0;
     uint32 historyHead = 0;
     uint32 order = 0;
 };
 
+struct RandomDataSlot {
+    uint64 hash = 0;
+    uint64 lastUse = 0;
+    bool used = false;
+    RandomPickCore core;
+};
+
+// Random Get 공유 칸이다(노드 하나 — SameNode 핵심과 SameData 표).
+struct RandomGetShared {
+    RandomPickCore node;
+    RandomDataSlot data[ArraySameDataSlots];
+    uint64 tick = 0;
+};
+
+struct ArrayRandomState {
+    ArrayRandomState(uint64 seed, uint32 node, void* shared) noexcept
+        : instanceSeed(seed), node(node), shared(static_cast<RandomGetShared*>(shared)) {
+    }
+
+    RandomPickCore local;
+    uint64 instanceSeed = 0;
+    uint32 node = 0;
+    RandomGetShared* shared = nullptr;
+    ArrayElementValue value;
+    int32 index = NoArrayIndex;
+};
+
+ArraySharedBehavior RandomSharedBehavior(const SoundNodeSettings& settings) noexcept {
+    return static_cast<ArraySharedBehavior>(settings.ints[1]);
+}
+
 Result<void> DescribeArrayRandomGet(const SoundNodeSettings& settings,
                                     SoundNodeLayout& layout) noexcept {
     if (auto checked = CheckArrayType(settings); !checked) {
         return checked;
+    }
+
+    if (settings.ints[1] < static_cast<int32>(ArraySharedBehavior::SameNode) ||
+        settings.ints[1] > static_cast<int32>(ArraySharedBehavior::SameData)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const SoundPinType arrayType = ArrayTypeSetting(settings);
@@ -315,6 +354,7 @@ Result<void> DescribeArrayRandomGet(const SoundNodeSettings& settings,
     layout.AddInput("Weights", SoundPinType::FloatArray);
     layout.AddInput("Seed", SoundPinType::Int, SoundValue::Int(DefaultSoundSeed));
     layout.AddInput("No Repeats", SoundPinType::Int, SoundValue::Int(DefaultNoRepeats));
+    layout.AddInput("Enable Shared State", SoundPinType::Bool, SoundValue::Bool(false));
     layout.AddOutput("On Next", SoundPinType::Trigger);
     layout.AddOutput("On Reset", SoundPinType::Trigger);
     layout.AddOutput("Value", SoundArrayElementType(arrayType));
@@ -324,10 +364,89 @@ Result<void> DescribeArrayRandomGet(const SoundNodeSettings& settings,
 
 void InitArrayRandomGet(void* state, const SoundNodeSettings&,
                         const SoundNodeEnvironment& environment) noexcept {
-    (void)ConstructAt<ArrayRandomState>(state, environment.seed, environment.node);
+    (void)ConstructAt<ArrayRandomState>(state, environment.seed, environment.node,
+                                        environment.shared);
 }
 
-bool InRandomHistory(const ArrayRandomState& random, uint32 index) noexcept {
+usize ArrayRandomGetSharedBytes(const SoundNodeSettings&) noexcept {
+    return sizeof(RandomGetShared);
+}
+
+void InitArrayRandomGetShared(void* shared, const SoundNodeSettings&) noexcept {
+    (void)ConstructAt<RandomGetShared>(shared);
+}
+
+// 배열 내용 hash다(SameData — 원소 byte, String은 원문, Clip은 PCM 주소).
+uint64 ArrayContentHash(SoundPinType arrayType, const SoundArrayView& array) noexcept {
+    uint64 hash = HashCombine(MixHash(static_cast<uint64>(arrayType)), array.count);
+    for (uint32 index = 0; index < array.count; ++index) {
+        const SoundValue element = SoundArrayElement(arrayType, array, index);
+        uint64 bits = 0;
+        switch (element.type) {
+        case SoundPinType::Float:
+            platform::MemoryCopy(&bits, &element.floatValue, sizeof(float));
+            break;
+        case SoundPinType::Int:
+            bits = static_cast<uint32>(element.intValue);
+            break;
+        case SoundPinType::Bool:
+            bits = element.boolValue ? 1u : 0u;
+            break;
+        case SoundPinType::Time:
+            platform::MemoryCopy(&bits, &element.timeValue, sizeof(double));
+            break;
+        case SoundPinType::Clip:
+            bits = reinterpret_cast<usize>(
+                element.clipValue != nullptr ? element.clipValue->pcm.Get() : nullptr);
+            break;
+        default:
+            bits = HashStringBytes(element.stringValue != nullptr ? element.stringValue->text.View()
+                                                                  : StringView());
+            break;
+        }
+
+        hash = HashCombine(hash, bits);
+    }
+
+    return hash;
+}
+
+// 이번 trigger가 쓰는 고르기 핵심이다(공유 꺼짐·공유 칸 없음이면 자기 것).
+RandomPickCore& RandomCoreFor(ArrayRandomState& random, const SoundNodeContext& context,
+                              const SoundArrayView& array) noexcept {
+    if (!context.BoolIn(6) || random.shared == nullptr) {
+        return random.local;
+    }
+
+    RandomGetShared& shared = *random.shared;
+    if (RandomSharedBehavior(*context.settings) != ArraySharedBehavior::SameData) {
+        return shared.node;
+    }
+
+    const uint64 hash = ArrayContentHash(ArrayTypeSetting(*context.settings), array);
+    RandomDataSlot* chosen = &shared.data[0];
+    for (RandomDataSlot& slot : shared.data) {
+        if (slot.used && slot.hash == hash) {
+            chosen = &slot;
+            break;
+        }
+
+        if (!slot.used || (chosen->used && slot.lastUse < chosen->lastUse)) {
+            chosen = &slot;
+        }
+    }
+
+    if (!chosen->used || chosen->hash != hash) {
+        *chosen = RandomDataSlot{};
+        chosen->used = true;
+        chosen->hash = hash;
+    }
+
+    chosen->lastUse = ++shared.tick;
+    return chosen->core;
+}
+
+bool InRandomHistory(const RandomPickCore& random, uint32 index) noexcept {
     for (uint32 at = 0; at < random.historyCount; ++at) {
         if (random.history[at] == index) {
             return true;
@@ -352,7 +471,7 @@ uint32 RandomHistoryOrder(int32 noRepeats, uint32 count) noexcept {
 }
 
 // 다음 번호를 고른다(UE FArrayRandomGet::NextValue — 가중치 Weights[i mod W], 음수는 0).
-uint32 NextRandomArrayIndex(ArrayRandomState& random, uint32 count, const SoundArrayView& weights,
+uint32 NextRandomArrayIndex(RandomPickCore& random, uint32 count, const SoundArrayView& weights,
                             int32 noRepeats) noexcept {
     const uint32 order = RandomHistoryOrder(noRepeats, count);
     if (order != random.order) {
@@ -428,8 +547,9 @@ void ExecuteArrayRandomGet(void* state, const SoundNodeContext& context) noexcep
     MergeTriggers(
         context.TriggerIn(1), context.TriggerIn(0),
         [&](uint32 frame) noexcept {
-            random.tracker.Evaluate(seed, random.stream, random.instanceSeed, random.node);
-            random.stream.Reset();
+            RandomPickCore& core = RandomCoreFor(random, context, array);
+            core.tracker.Evaluate(seed, core.stream, random.instanceSeed, random.node);
+            core.stream.Reset();
             onReset.Add(frame);
         },
         [&](uint32 frame) noexcept {
@@ -438,9 +558,10 @@ void ExecuteArrayRandomGet(void* state, const SoundNodeContext& context) noexcep
                 return;
             }
 
-            random.tracker.Evaluate(seed, random.stream, random.instanceSeed, random.node);
+            RandomPickCore& core = RandomCoreFor(random, context, array);
+            core.tracker.Evaluate(seed, core.stream, random.instanceSeed, random.node);
             const uint32 chosen =
-                NextRandomArrayIndex(random, array.count, context.ArrayIn(3), context.IntIn(5));
+                NextRandomArrayIndex(core, array.count, context.ArrayIn(3), context.IntIn(5));
             random.index = static_cast<int32>(chosen);
             random.value.Load(ArrayElementAt(array, bytes, chosen % array.count), bytes);
         });
@@ -448,23 +569,29 @@ void ExecuteArrayRandomGet(void* state, const SoundNodeContext& context) noexcep
     context.IntOut(3) = random.index;
 }
 
-// --- Shuffle(Fisher–Yates, 끝에서 Auto Shuffle) ---
+// --- Shuffle(Fisher–Yates, 끝에서 Auto Shuffle, 공유 상태 — 3.57.32절) ---
 
-struct ArrayShuffleState {
-    ArrayShuffleState(uint64 seed, uint32 node) noexcept
-        : stream(seed, SoundNodeRandomStream(node)), instanceSeed(seed), node(node) {
-    }
-
-    RandomStream stream;
-    uint64 instanceSeed = 0;
-    uint32 node = 0;
+// 섞기 핵심이다(공유 칸에 들 수 있다).
+struct ShuffleCore {
+    RandomStream stream{0};
     SoundSeedTracker tracker;
-    ArrayElementValue value;
     uint16 indices[MaxSoundGraphArray] = {};
     uint32 size = 0;
     uint32 current = 0;
     int32 previous = NoArrayIndex;
     bool built = false;
+};
+
+struct ArrayShuffleState {
+    ArrayShuffleState(uint64 seed, uint32 node, void* shared) noexcept
+        : instanceSeed(seed), node(node), shared(static_cast<ShuffleCore*>(shared)) {
+    }
+
+    ShuffleCore local;
+    uint64 instanceSeed = 0;
+    uint32 node = 0;
+    ShuffleCore* shared = nullptr;
+    ArrayElementValue value;
 };
 
 Result<void> DescribeArrayShuffle(const SoundNodeSettings& settings,
@@ -480,6 +607,7 @@ Result<void> DescribeArrayShuffle(const SoundNodeSettings& settings,
     layout.AddInput("In Array", arrayType);
     layout.AddInput("Seed", SoundPinType::Int, SoundValue::Int(DefaultSoundSeed));
     layout.AddInput("Auto Shuffle", SoundPinType::Bool, SoundValue::Bool(true));
+    layout.AddInput("Enable Shared State", SoundPinType::Bool, SoundValue::Bool(false));
     layout.AddOutput("On Next", SoundPinType::Trigger);
     layout.AddOutput("On Shuffle", SoundPinType::Trigger);
     layout.AddOutput("On Reset Seed", SoundPinType::Trigger);
@@ -489,11 +617,20 @@ Result<void> DescribeArrayShuffle(const SoundNodeSettings& settings,
 
 void InitArrayShuffle(void* state, const SoundNodeSettings&,
                       const SoundNodeEnvironment& environment) noexcept {
-    (void)ConstructAt<ArrayShuffleState>(state, environment.seed, environment.node);
+    (void)ConstructAt<ArrayShuffleState>(state, environment.seed, environment.node,
+                                         environment.shared);
+}
+
+usize ArrayShuffleSharedBytes(const SoundNodeSettings&) noexcept {
+    return sizeof(ShuffleCore);
+}
+
+void InitArrayShuffleShared(void* shared, const SoundNodeSettings&) noexcept {
+    (void)ConstructAt<ShuffleCore>(shared);
 }
 
 // 섞는다(Fisher–Yates). 섞은 첫 번호가 직전 값이면 1..N−1 중 하나와 바꾼다(UE).
-void ShuffleArrayIndices(ArrayShuffleState& shuffle) noexcept {
+void ShuffleArrayIndices(ShuffleCore& shuffle) noexcept {
     for (uint32 at = shuffle.size; at > 1; --at) {
         const auto other =
             static_cast<uint32>(shuffle.stream.NextInt32InRange(0, static_cast<int32>(at) - 1));
@@ -514,7 +651,8 @@ void ShuffleArrayIndices(ArrayShuffleState& shuffle) noexcept {
 }
 
 void ExecuteArrayShuffle(void* state, const SoundNodeContext& context) noexcept {
-    ArrayShuffleState& shuffle = *static_cast<ArrayShuffleState*>(state);
+    ArrayShuffleState& node = *static_cast<ArrayShuffleState*>(state);
+    ShuffleCore& shuffle = context.BoolIn(6) && node.shared != nullptr ? *node.shared : node.local;
     const usize bytes = ArrayElementSize(ArrayTypeSetting(*context.settings));
     const SoundArrayView& array = context.ArrayIn(3);
     const int32 seed = context.IntIn(4);
@@ -526,7 +664,7 @@ void ExecuteArrayShuffle(void* state, const SoundNodeContext& context) noexcept 
     TriggerBuffer& onShuffle = context.TriggerOut(1);
     onShuffle.Clear();
     if (count != 0) {
-        shuffle.tracker.Evaluate(seed, shuffle.stream, shuffle.instanceSeed, shuffle.node);
+        shuffle.tracker.Evaluate(seed, shuffle.stream, node.instanceSeed, node.node);
         // 크기 변화는 다시 만든다(첫 섞기는 On Shuffle 없음 — UE).
         if (!shuffle.built || shuffle.size != count) {
             shuffle.built = true;
@@ -550,7 +688,7 @@ void ExecuteArrayShuffle(void* state, const SoundNodeContext& context) noexcept 
 
             const uint32 chosen = shuffle.indices[shuffle.current++];
             shuffle.previous = static_cast<int32>(chosen);
-            shuffle.value.Load(ArrayElementAt(array, bytes, chosen % array.count), bytes);
+            node.value.Load(ArrayElementAt(array, bytes, chosen % array.count), bytes);
         };
 
         // frame 순서로, 같은 frame은 Reset Seed·Shuffle·Next 순이다(UE 처리 순).
@@ -583,7 +721,7 @@ void ExecuteArrayShuffle(void* state, const SoundNodeContext& context) noexcept 
         }
     }
 
-    shuffle.value.Store(context.outputs[3], bytes);
+    node.value.Store(context.outputs[3], bytes);
 }
 
 } // namespace
@@ -612,11 +750,14 @@ const SoundNodeType ArrayConcatenateNode{
 const SoundNodeType ArraySubsetNode{"Sound.ArraySubset",          1,
                                     &DescribeArraySubset,         &ArrayStateBytes<ArrayBuffer>,
                                     &ArrayStateInit<ArrayBuffer>, &ExecuteArraySubset};
-const SoundNodeType ArrayRandomGetNode{"Sound.ArrayRandomGet",  1,
-                                       &DescribeArrayRandomGet, &ArrayStateBytes<ArrayRandomState>,
-                                       &InitArrayRandomGet,     &ExecuteArrayRandomGet};
-const SoundNodeType ArrayShuffleNode{"Sound.ArrayShuffle",  1,
-                                     &DescribeArrayShuffle, &ArrayStateBytes<ArrayShuffleState>,
-                                     &InitArrayShuffle,     &ExecuteArrayShuffle};
+const SoundNodeType ArrayRandomGetNode{
+    "Sound.ArrayRandomGet",     1,
+    &DescribeArrayRandomGet,    &ArrayStateBytes<ArrayRandomState>,
+    &InitArrayRandomGet,        &ExecuteArrayRandomGet,
+    &ArrayRandomGetSharedBytes, &InitArrayRandomGetShared};
+const SoundNodeType ArrayShuffleNode{"Sound.ArrayShuffle",     1,
+                                     &DescribeArrayShuffle,    &ArrayStateBytes<ArrayShuffleState>,
+                                     &InitArrayShuffle,        &ExecuteArrayShuffle,
+                                     &ArrayShuffleSharedBytes, &InitArrayShuffleShared};
 
 } // namespace rocks::soundgraph::nodes

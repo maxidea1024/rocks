@@ -399,8 +399,10 @@ TEST(RenderScene_DrawItemCacheAndWorldBounds) {
     REQUIRE(scene != nullptr);
     // 추가 한 번 + 머티리얼 추가 뒤 다시 만들기 한 번(23.4절 — 바뀐 머티리얼을 쓰는 행).
     CHECK(scene->DrawItemRebuilds() == 2);
-    // Draw section 하나: 위치 전용 depth·velocity·base pass 순(23.4절 개정 32).
-    REQUIRE(scene->DrawItems(0).Size() == 3);
+    // Draw section 하나: 위치 전용 depth·velocity·base pass·그림자 depth 순(23.4절 개정
+    // 32, 26.5절).
+    REQUIRE(scene->DrawItems(0).Size() == 4);
+    CHECK(scene->DrawItems(0)[3].pass == render::MeshPass::ShadowDepth);
     CHECK(scene->DrawItems(0)[0] ==
           (render::DrawItemKey{
               render::MeshPass::PositionDepth, MeshId(0), graphics::CullMode::Back, {}, 0}));

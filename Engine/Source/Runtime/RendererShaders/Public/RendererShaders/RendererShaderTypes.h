@@ -115,6 +115,11 @@ DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcep
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
+// 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — VS는 WPO, PS는 마스크. PDO는
+// 쓰지 않는다 — UE ShadowDepthRendering.cpp:625–633).
+ROCKS_RENDERERSHADERS_API bool
+ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
 // 머티리얼 묶음 판정이다(23.3절 RS0b1).
 enum class MaterialBundleState : uint8 {
     // 집합의 쿠킹 렌더 경로마다 base pass 둘과 traits가 요구하는 depth pass 타입이 있다.

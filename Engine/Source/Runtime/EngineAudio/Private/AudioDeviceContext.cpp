@@ -1603,7 +1603,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         environment.mixRate = mixer_.Config().sampleRate;
         environment.seed = record.graphSeed;
         environment.playbackId = record.sequence;
-        auto created = graph->CreateGraph(allocator_, environment);
+        auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {
             Log::Warning(LogAudioDevice, "Sound graph instance could not be created ({Error})",
                          ErrorCodeName(created.Error()));
