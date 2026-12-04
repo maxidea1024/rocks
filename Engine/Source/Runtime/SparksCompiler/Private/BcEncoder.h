@@ -50,7 +50,11 @@ private:
                   BytecodeStableId owner = {}) noexcept;
     // 엔진 schema 심볼(타입·필드·함수·이벤트)의 선언 ID와 주인 TypeId다(형식 8 REFS — ScriptRuntime
     // SR-D3). 엔진 심볼이 아니면 둘 다 0이다.
-    void EngineIds(uint32 symbol, BytecodeStableId& id, BytecodeStableId& owner) const noexcept;
+    // symbol의 엔진 선언 ID와 주인 TypeId다. 계산 속성 필드면 id는 0이고 getter·setter(있으면)에
+    // FunctionId를 둔다(형식 10 — ScriptRuntime 12절 EI2f7).
+    void EngineIds(uint32 symbol, BytecodeStableId& id, BytecodeStableId& owner,
+                   BytecodeStableId* getter = nullptr,
+                   BytecodeStableId* setter = nullptr) const noexcept;
     // CLASS 필드의 타입 표기(형식 v5 — SparksReload K4)를 out에 붙인다.
     void AppendFieldType(StringBuilderBase& out, uint32 type) noexcept;
     // CLASS 필드의 형태 표기(형식 v6 — SparksReload 5절)를 out에 붙인다. open은 이 형태에서 이미
