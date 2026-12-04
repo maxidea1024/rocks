@@ -46,10 +46,11 @@ float GraphPeak(AudioEngine& fixture) noexcept {
 }
 
 // OnPlay → Clip Player(1.0 상수 clip) → Gain(파라미터 Level) → mono 출력인 재생 원본이다.
-// looping이면 loop 그래프(가상화 대상 — 감쇠 1인 넓은 내부 반경의 비공간 감쇠)다.
-SoundSourceRef
-LevelGraphSound(Allocator& allocator, bool looping = false,
-                SoundVirtualizationMode mode = SoundVirtualizationMode::Restart) noexcept {
+// looping이면 loop 그래프(가상화 대상 — 감쇠 1인 넓은 내부 반경의 비공간 감쇠)다. 출력 앞에 고정
+// 이득 tail(Gain 기본값)을 한 번 더 곱하고, stereo면 같은 신호를 두 채널에 낸다(교체 시험).
+SoundSourceRef LevelGraphSound(Allocator& allocator, bool looping = false,
+                               SoundVirtualizationMode mode = SoundVirtualizationMode::Restart,
+                               float tail = 1.0f, bool stereo = false) noexcept {
     const uint32 frames = TestRate * GraphClipSeconds;
     auto pcm = SoundPcm::TryAllocate(allocator, 1, frames, TestRate);
     if (!pcm) {
@@ -66,21 +67,27 @@ LevelGraphSound(Allocator& allocator, bool looping = false,
     mono.ints[0] = 1;
     auto player = builder.AddNode("Sound.ClipPlayer", mono);
     auto gain = builder.AddNode("Sound.Gain", {});
+    auto last = builder.AddNode("Sound.Gain", {});
     auto clip = builder.AddClip(SharedPtr<const SoundPcm>(Move(pcm.Value())));
     auto level = builder.AddInput("Level", SoundPinType::Float, SoundValue::Float(DefaultLevel));
-    if (!player || !gain || !clip || !level) {
+    if (!player || !gain || !last || !clip || !level) {
         return SoundSourceRef{};
     }
 
     SoundValue clipValue = SoundValue::Of(SoundPinType::Clip);
     clipValue.intValue = static_cast<int32>(clip.Value());
-    const bool ok = builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
-                    builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
-                    builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
-                    builder.ConnectInput(level.Value(), gain.Value(), 1).IsOk() &&
-                    builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
-                    builder.ConnectOutput(0, gain.Value(), 0).IsOk() &&
-                    builder.ConnectFinished(player.Value(), 1).IsOk();
+    const bool ok =
+        builder.ConnectInput(SoundGraphOnPlayInput, player.Value(), 0).IsOk() &&
+        builder.SetDefault(player.Value(), 2, clipValue).IsOk() &&
+        builder.Connect(player.Value(), 4, gain.Value(), 0).IsOk() &&
+        builder.ConnectInput(level.Value(), gain.Value(), 1).IsOk() &&
+        builder.Connect(gain.Value(), 0, last.Value(), 0).IsOk() &&
+        builder.SetDefault(last.Value(), 1, SoundValue::Float(tail)).IsOk() &&
+        builder.SetOutputFormat(stereo ? audio::ChannelLayout::Stereo : audio::ChannelLayout::Mono)
+            .IsOk() &&
+        builder.ConnectOutput(0, last.Value(), 0).IsOk() &&
+        (!stereo || builder.ConnectOutput(1, last.Value(), 0).IsOk()) &&
+        builder.ConnectFinished(player.Value(), 1).IsOk();
     SoundGraphBuildError error;
     auto built = builder.Build(allocator, error);
     if (!ok || !built) {
@@ -227,6 +234,42 @@ TEST(EngineAudio_SoundGraphStats) {
     CHECK(stats.graphVoices == 1 && stats.graphInstances == 1);
     CHECK(stats.graphInstanceBytes > 0);
     CHECK(stats.graphBudgetStops == 0);
+    REQUIRE(fixture.audio->Stop(handle, 0));
+    REQUIRE(fixture.RunUntilIdle());
+    CHECK(fixture.audio->ControlStats().graphInstances == 0);
+}
+
+// 재생 교체(3.57.10절): 같은 voice에서 새 그래프로 바꾸고(교차 페이드 뒤 새 그래프 출력), 같은
+// 이름· 타입의 값 파라미터는 다시 적용한다. 출력 채널이 다른 그래프·그래프가 아닌 원본·범위 밖
+// fade는 InvalidArgument다. 교체 중 인스턴스는 둘로 센다.
+TEST(EngineAudio_SoundGraphReplace) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const SoundSourceRef sound = LevelGraphSound(fixture.allocator);
+    const SoundSourceRef halved =
+        LevelGraphSound(fixture.allocator, false, SoundVirtualizationMode::Restart, 0.5f);
+    const SoundSourceRef stereo =
+        LevelGraphSound(fixture.allocator, false, SoundVirtualizationMode::Restart, 1.0f, true);
+    REQUIRE(sound.IsValid() && halved.IsValid() && stereo.IsValid());
+    const PlaybackHandle handle = fixture.audio->Play2D(sound).Value();
+    REQUIRE(fixture.audio->SetFloatParameter(handle, "Level", FirstLevel));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(GraphNear(GraphPeak(fixture), FirstLevel * GraphDirectGain));
+
+    CHECK(fixture.audio->ReplaceGraph(handle, stereo, 0.0f).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.audio->ReplaceGraph(handle, sound, -1.0f).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.audio->ReplaceGraph(handle, SoundSourceRef{}, 0.0f).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 교차 페이드 0.1 s 뒤에는 새 그래프(꼬리 이득 0.5)에 캐시 값(Level 0.25)이 적용된 출력이다.
+    constexpr float ReplaceFadeSeconds = 0.1f;
+    REQUIRE(fixture.audio->ReplaceGraph(handle, halved, ReplaceFadeSeconds));
+    REQUIRE(fixture.Frames(1));
+    CHECK(fixture.audio->ControlStats().graphReplacements == 1);
+    REQUIRE(fixture.Frames(SettleFrames * 4));
+    CHECK(GraphNear(GraphPeak(fixture), FirstLevel * 0.5f * GraphDirectGain));
+    CHECK(fixture.audio->ControlStats().graphInstances == 1);
+    CHECK(fixture.audio->ControlStats().graphReplaceFailures == 0);
     REQUIRE(fixture.audio->Stop(handle, 0));
     REQUIRE(fixture.RunUntilIdle());
     CHECK(fixture.audio->ControlStats().graphInstances == 0);
