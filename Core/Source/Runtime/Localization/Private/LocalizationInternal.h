@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Localization/Text.h>
+#include <Localization/TextPattern.h>
 #include <Core/Containers/Array.h>
 
 namespace rocks::detail {
@@ -9,12 +10,25 @@ enum class TextKind : uint8 {
     Invariant,
     Localized,
     Format,
-    // Text::Integer·정수 서식 인자의 10진 표기다(해석은 Invariant와 같고, 저장할 수 있는 형태가
+    // Text::Integer의 locale 독립 ASCII 10진 표기다(해석은 Invariant와 같고, 저장할 수 있는 형태가
     // 아닌 것만 다르다 — 리플렉션 B9l TryGetPersistentForm).
     Integer,
-    // 실수 서식 인자다. source는 locale 독립 최단 10진 표기다(언어별 표기는 LZ1c — Docs/Design/
-    // Localization 5.5절).
+    // Format에 넘긴 숫자 인자다(정수·실수). 해석이 언어 규칙으로 표기하고 복수형을 고른다. source는
+    // locale 독립 10진 표기다(비교·진단용).
+    Number
+};
+
+// 숫자 인자의 값 종류다.
+enum class TextNumberKind : uint8 {
+    Signed,
+    Unsigned,
     Real
+};
+
+// 서식 원문의 인자 하나다(intern 노드가 미리 모아 둔다 — name은 그 노드 원문을 가리킨다).
+struct TextPatternArgument {
+    StringView name;
+    TextArgumentUse use = TextArgumentUse::Any;
 };
 
 struct TextArgumentData {
@@ -31,7 +45,8 @@ struct TextArgumentData {
 // 않는다. references=0이 된 노드만 cleanupNext에 연결해 할당 없는 반복 해제에 사용한다.
 struct TextNode {
     TextNode(Allocator& owner, TextKind value) noexcept
-        : allocator(&owner), kind(value), key(owner), source(owner), arguments(owner) {
+        : allocator(&owner), kind(value), key(owner), source(owner), arguments(owner),
+          patternArguments(owner) {
     }
 
     Allocator* allocator;
@@ -42,6 +57,8 @@ struct TextNode {
     // intern 노드(코드 문구 — Loc·Invariant, Docs/Design/Localization 4.4절)다. 게시 전에 정하고
     // 바뀌지 않는다. intern 노드는 참조 계수를 쓰지 않고 해제하지 않는다(프로세스 끝까지 산다).
     bool interned = false;
+    // 서식 문구다(Localized — 해석이 원문·번역을 서식 문법으로 읽는다). Invariant·숫자는 거짓이다.
+    bool patternSyntax = false;
     // 코드 문구의 키다(intern한 Loc 노드만 — Invariant와 다른 노드는 비어 있다).
     String key;
     String source;
@@ -49,11 +66,13 @@ struct TextNode {
     uint64 sourceRevision = 0;
     TextNode* pattern = nullptr;
     Array<TextArgumentData> arguments;
-    // 숫자 이력의 값이다(Integer·Real). 언어별 서식(LZ1c)이 쓴다.
+    // 숫자 인자의 값이다(Number). 언어 규칙의 표기와 복수형이 쓴다.
+    TextNumberKind numberKind = TextNumberKind::Signed;
     int64 signedValue = 0;
     uint64 unsignedValue = 0;
     double realValue = 0.0;
-    bool isUnsigned = false;
+    // intern한 Localized 노드의 서식 인자 목록이다(Format 대조가 원문을 다시 읽지 않게).
+    Array<TextPatternArgument> patternArguments;
 };
 
 struct CatalogOwnedEntry {
@@ -103,6 +122,14 @@ Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;
 Result<void> RetainCatalog(CatalogData*) noexcept;
 void ReleaseCatalog(CatalogData*) noexcept;
+// Format의 pattern과 인자를 대조한다(Docs/Design/Localization 4.6절). provided는 인자마다 넘긴 값의
+// 종류(Text 또는 Number)다. pattern이 원문 Text가 아니면 Fatal이다. 문법 오류·인자 불일치는
+// pattern이 코드 문구(intern 노드·Invariant·FromValue)면 Error 로그 뒤 Fatal, 데이터(에셋
+// Localized)면 Error 로그와 false(호출자가 pattern 그대로를 돌려준다)다.
+bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,
+                                 Span<const TextArgumentUse> provided) noexcept;
+
+// 인자 이름 규칙(PascalCase [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하)이다.
 bool IsArgumentName(StringView) noexcept;
 
 } // namespace rocks::detail

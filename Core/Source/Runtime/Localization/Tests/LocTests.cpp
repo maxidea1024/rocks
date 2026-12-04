@@ -142,7 +142,7 @@ TEST(Loc_InternNodesAreNotCountedOrReleased) {
 TEST(Loc_LeakCountTracksOrdinaryTextObjects) {
     const uint64 baseline = GetTextMemoryStats().liveObjects;
     {
-        Text value = Text::FromValue("leak count");
+        Text value = Text::FromValue("leak {Count}");
         Text line = Text::Format(value, {{"Count", 3}});
         // FromValue 노드, Format 노드, 정수 인자 노드다.
         CHECK(GetTextMemoryStats().liveObjects == baseline + 3);

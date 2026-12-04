@@ -2,6 +2,7 @@
 
 #include <Base/TypeTraits.h>
 #include <Localization/Catalog.h>
+#include <Localization/TextPattern.h>
 
 namespace rocks {
 
@@ -17,12 +18,6 @@ class TextLiteral;
 // Text 하나가 받을 수 있는 원문 byte의 상한이다. FromValue·Format의 내부 한도이고, Localized는
 // TextCreateLimits로 더 좁힐 수 있다.
 inline constexpr usize MaxTextSourceBytes = usize{16} << 20;
-
-// 서식 인자의 최대 개수다.
-inline constexpr uint32 MaxTextArguments = 64;
-
-// 인자 이름의 최대 byte 수다.
-inline constexpr usize MaxTextArgumentNameBytes = 64;
 
 namespace detail {
 
@@ -168,11 +163,18 @@ public:
     // locale 독립 ASCII 10진수다. 언어별 숫자 표기는 Format 인자로 넘긴 숫자에서 한다.
     static Text Integer(int64 value) noexcept;
 
-    // pattern의 {Name} 자리에 arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사
-    // 없음). 이름은 ASCII [A-Za-z_][A-Za-z0-9_]*, MaxTextArgumentNameBytes 이하, 중복 금지다.
-    // 문법과 빠진 인자는 해석 때 검사한다(ResolveText). Fatal(계약 위반 — 모든 구성): pattern이
-    // 비어 있음, 인자 이름이 규칙에 맞지 않거나 겹침, Text 인자가 비어 있음, 인자가
-    // MaxTextArguments를 넘음.
+    // pattern의 인자 자리(Localization/TextPattern.h 문법 — {Name}, {Count, plural, ...} 등)에
+    // arguments를 넣은 Text다. pattern과 Text 인자는 공유 보존한다(복사 없음). 이름은 PascalCase
+    // [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하, 중복 금지다. 인자 이름 집합은 pattern
+    // 원문의 인자 이름 집합과 같아야 하고, 숫자 자리(number·plural·selectordinal)에는 숫자를,
+    // select에는 Text를 넘긴다(Docs/Design/Localization 4.6절). 언어가 바뀌면 같은 이력을 다시
+    // 푼다. pattern은 원문을 가진 Text여야 한다(Loc·Localized는 늘 서식으로, Invariant·FromValue는
+    // pattern으로 쓸 때만 서식으로 읽는다).
+    // Fatal(계약 위반 — 모든 구성): pattern이 비어 있거나 원문 Text가 아님, 인자 이름 규칙
+    // 위반·중복, Text 인자가 비어 있음, 인자가 MaxTextArguments를 넘음, 그리고 pattern이 코드
+    // 문구(Loc· Invariant·FromValue)일 때의 문법 오류·인자 불일치. pattern이 데이터(에셋 문구 —
+    // Localized)이면 문법 오류·인자 불일치는 Error 로그와 pattern 그대로의 Text다(화면에 {Name}이
+    // 보여 문제가 숨지 않는다).
     //
     // 사용 예:
     //   Text line = Text::Format(pattern, {{"Name", playerName}, {"Score", 120}});
@@ -226,6 +228,10 @@ private:
 struct TextResolveDiagnostics {
     uint64 missingTranslations = 0;
     uint64 staleTranslations = 0;
+    // 값이 없는 인자 자리 수다(그 자리 원문 {Name}이 그대로 보인다 — 인자 없이 쓴 서식 문구 등).
+    uint64 missingArguments = 0;
+    // 문법이 틀려 원문으로 대신한 번역 수다(들어오는 문 — 7.9절 — 을 거치지 않은 번역).
+    uint64 invalidTranslations = 0;
 };
 
 // 해석 결과다. value는 문구 allocator의 String이다.
@@ -242,12 +248,17 @@ struct ResolvedText {
 
 // text를 catalog의 언어로 푼 문자열이다. 명시 snapshot의 culture만 사용한다. invalid snapshot은
 // 번역 없음이며 localized 원문으로 fallback한다. id 누락은 missing, sourceRevision 불일치는 stale를
-// 방문 횟수대로 센다. invariant는 진단 없이 해석한다. 문법은 {name}, {{, }}만 허용한다. 불완전
-// brace/없는 이름은 InvalidArgument다. 삽입 인자의 결과에 있는 brace는 다시 파싱하지 않는다. 결과
-// String은 입력/스냅샷과 독립 소유다. maxDepth는 root=1, pattern/인자 방문마다 +1이며 64 초과
-// 설정은 InvalidArgument다. work는 노드 방문·원문/패턴 byte 검사·출력 byte·catalog/arg 후보
-// 방문·arg 이름 비교 byte를 누적한다. output은 각 중간/최종 String의 payload 한도다. budget 초과는
-// CapacityExceeded다. 실패는 부분 결과를 반환하지 않는다.
+// 방문 횟수대로 센다. Localized(코드·에셋 문구)와 그 번역은 서식
+// 문법(Localization/TextPattern.h)으로 읽는다 — 인자가 없어도 그렇다('{' 는 { ).
+// Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자와 복수형은 임시 영어 규칙이다(묶음 ,
+// 3자리, 소수점 ., 실수는 소수 3자리까지 — Docs/Design/Localization 5.5절, LZ4가 언어별 규칙으로
+// 바꾼다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의 문법이 틀리면
+// 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로 두고
+// missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다. 결과 String은 입력/스냅샷과
+// 독립 소유다. maxDepth는 root=1, pattern/인자 방문마다 +1이며 64 초과 설정은 InvalidArgument다.
+// work는 노드 방문·원문/패턴 byte 검사·출력 byte·catalog/arg 후보 방문·arg 이름 비교 byte를
+// 누적한다. output은 각 중간/최종 String의 payload 한도다. budget 초과는 CapacityExceeded다. 실패는
+// 부분 결과를 반환하지 않는다.
 ROCKS_LOCALIZATION_API Result<ResolvedText> ResolveText(const Text&, const CatalogSnapshot&,
                                                         TextResolveLimits = {}) noexcept;
 

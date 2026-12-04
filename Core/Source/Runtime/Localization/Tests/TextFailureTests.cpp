@@ -14,12 +14,12 @@ namespace {
 // Text를 돌려준다 — TextAllocatorOverride.h).
 Result<void> RunTextLifecycle(Allocator& allocator) noexcept {
     ScopedTextAllocatorOverride scope(allocator);
-    const CatalogEntry entries[] = {{{1, 2}, 1, "{name}: {count} / {name}"}, {{3, 4}, 1, "Rocks"}};
+    const CatalogEntry entries[] = {{{1, 2}, 1, "{Name}: {Count} / {Name}"}, {{3, 4}, 1, "Rocks"}};
     auto snapshot = CatalogSnapshot::Create("ko-KR", 10, {entries, 2});
     if (!snapshot) {
         return Result<void>::Failure(snapshot.Error());
     }
-    auto pattern = Text::Localized({1, 2}, 1, "{name} {count}");
+    auto pattern = Text::Localized({1, 2}, 1, "{Name} {Count}");
     if (!pattern) {
         return Result<void>::Failure(pattern.Error());
     }
@@ -27,7 +27,7 @@ Result<void> RunTextLifecycle(Allocator& allocator) noexcept {
     if (!name) {
         return Result<void>::Failure(name.Error());
     }
-    Text formatted = Text::Format(pattern.Value(), {{"name", name.Value()}, {"count", -42}});
+    Text formatted = Text::Format(pattern.Value(), {{"Name", name.Value()}, {"Count", -42}});
     if (!formatted.IsValid()) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -85,9 +85,9 @@ TEST(TextResolveEachAllocationFailurePreservesReusableHistoryAndSnapshot) {
         CatalogSnapshot catalog;
         {
             ScopedTextAllocatorOverride scope(owner);
-            Text pattern = Text::FromValue("{a}-{b}-{a}");
+            Text pattern = Text::FromValue("{A}-{B}-{A}");
             Text a = Text::FromValue("Alpha");
-            text = Text::Format(pattern, {{"a", a}, {"b", 17}});
+            text = Text::Format(pattern, {{"A", a}, {"B", 17}});
             auto created = CatalogSnapshot::Create("en", 1, {});
             REQUIRE(text.IsValid() && created);
             catalog = Move(created.Value());
@@ -127,11 +127,11 @@ TEST(TextFormatAllocationFailureLeavesExistingArgumentsUsable) {
     test::NFailAllocator allocator(backing);
     {
         ScopedTextAllocatorOverride scope(allocator);
-        Text pattern = Text::FromValue("{first}/{second}");
+        Text pattern = Text::FromValue("{First}/{Second}");
         Text a = Text::FromValue("one");
         Text b = Text::FromValue("two");
         REQUIRE(pattern.IsValid() && a.IsValid() && b.IsValid());
-        const TextArgument args[] = {{"first", a}, {"second", b}};
+        const TextArgument args[] = {{"First", a}, {"Second", b}};
         allocator.DisableFailure();
         uint64 attempts;
         {

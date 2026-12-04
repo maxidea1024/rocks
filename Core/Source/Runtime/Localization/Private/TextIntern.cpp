@@ -238,6 +238,31 @@ void CheckLiteralUtf8(StringView key, StringView source) noexcept {
     }
 }
 
+// Loc 원문의 서식 인자를 모아 노드에 둔다(Format 대조가 원문을 다시 읽지 않게 — 리터럴마다 한 번).
+// 이름은 노드 원문을 가리킨다(노드는 해제하지 않고 원문은 바뀌지 않는다). 문법은 Loc이 컴파일 때
+// 이미 보았으므로({·} 가 든 원문) 실패는 계약 위반이다.
+void CollectPatternArguments(TextNode& node) noexcept {
+    const StringView source = node.source.View();
+    if (!platform::FindByte(source.Data(), '{', source.ByteCount())) {
+        return;
+    }
+
+    TextPatternArgumentSet parsed;
+    if (CheckTextPattern(source, parsed).Failed()) {
+        platform::Fatal("A Loc literal has invalid format syntax");
+    }
+
+    if (!node.patternArguments.TryReserve(parsed.count)) {
+        platform::Fatal("Out of memory while interning a text literal");
+    }
+
+    for (uint32 index = 0; index < parsed.count; ++index) {
+        if (!node.patternArguments.TryPushBack({parsed.Name(index), parsed.Use(index)})) {
+            platform::Fatal("Out of memory while interning a text literal");
+        }
+    }
+}
+
 // intern 노드를 만든다. id·revision을 미리 채운다(4.3절).
 TextNode* NewInternNode(bool invariant, StringView key, StringView source) noexcept {
     Allocator& allocator = DefaultTextAllocator();
@@ -250,8 +275,10 @@ TextNode* NewInternNode(bool invariant, StringView key, StringView source) noexc
     }
 
     if (!invariant) {
+        node->patternSyntax = true;
         node->id = CodeKeyTextId(key);
         node->sourceRevision = CodeTextSourceRevision(source);
+        CollectPatternArguments(*node);
     }
 
     return node;

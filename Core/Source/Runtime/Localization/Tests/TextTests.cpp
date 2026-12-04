@@ -69,7 +69,7 @@ TEST(TextIntegerHasExactSignedDecimalBoundaryGoldens) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(TextFormatNumberArgumentsKeepLocaleIndependentDigits) {
+TEST(TextFormatNumberArgumentsUseTemporaryEnglishRules) {
     SystemAllocator allocator;
     {
         ScopedTextAllocatorOverride scope(allocator);
@@ -79,7 +79,8 @@ TEST(TextFormatNumberArgumentsKeepLocaleIndependentDigits) {
         Text text = Text::Format(
             pattern, {{"Signed", -42}, {"Unsigned", big}, {"Real", 2.5}, {"Small", small}});
         REQUIRE(text.IsValid());
-        CheckText(text, "-42 18446744073709551615 2.5 -8");
+        // 숫자 인자는 언어 규칙으로 쓴다(지금은 임시 영어 — 묶음 , 3자리, 5.5절).
+        CheckText(text, "-42 18,446,744,073,709,551,615 2.5 -8");
         // 숫자 이력은 저장할 수 있는 형태가 아니다.
         TextPersistentView view;
         CHECK(!text.TryGetPersistentForm(view));
@@ -125,15 +126,16 @@ TEST(TextLocalizedDistinguishesMissingStaleAndMatchingTranslation) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(TextFormatUnicodeEscapesRepeatedNamesAndOpaqueArgumentBraces) {
+TEST(TextFormatUnicodeQuotesRepeatedNamesAndOpaqueArgumentBraces) {
     SystemAllocator allocator;
     {
         ScopedTextAllocatorOverride scope(allocator);
+        // '{' 와 '}' 는 인용한 글자다(ICU 따옴표 — {{·}} 이스케이프는 없어졌다). 인자의 결과에 든
+        // 중괄호는 다시 읽지 않는다.
         Text pattern =
-            Text::FromValue("\xED\x95\x9C\xEA\xB8\x80 {{ {item} }} \xF0\x9F\x8E\xAE {item}");
+            Text::FromValue("\xED\x95\x9C\xEA\xB8\x80 '{' {Item} '}' \xF0\x9F\x8E\xAE {Item}");
         Text argument = Text::FromValue("{unbound} \xF0\x9F\x8E\xAE");
-        Text unused = Text::FromValue("unused");
-        Text text = Text::Format(pattern, {{"item", argument}, {"unused", unused}});
+        Text text = Text::Format(pattern, {{"Item", argument}});
         REQUIRE(text.IsValid());
         CheckText(text, "\xED\x95\x9C\xEA\xB8\x80 { {unbound} \xF0\x9F\x8E\xAE } \xF0\x9F\x8E\xAE "
                         "{unbound} \xF0\x9F\x8E\xAE");
@@ -149,8 +151,8 @@ TEST(TextFormatRetainsHistoryAndCopiesNamesAfterScratchDestruction) {
         {
             String source(allocator);
             String argumentName(allocator);
-            REQUIRE(source.TryAssign("hello {player}"));
-            REQUIRE(argumentName.TryAssign("player"));
+            REQUIRE(source.TryAssign("hello {Player}"));
+            REQUIRE(argumentName.TryAssign("Player"));
             Text pattern = Text::FromValue(source.View());
             Text value = Text::FromValue(Korean);
             formatted = FormatOne(pattern, argumentName.View(), value);
@@ -167,22 +169,36 @@ TEST(TextFormatRetainsHistoryAndCopiesNamesAfterScratchDestruction) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(TextFormatDefersSyntaxAndMissingBindingErrorsUntilResolve) {
+TEST(TextFormatDataPatternErrorsKeepThePatternVisible) {
     SystemAllocator allocator;
     {
         ScopedTextAllocatorOverride scope(allocator);
-        const char* patterns[] = {"{", "}", "{}", "{missing}", "{a-b}", "{a{b}", "{{}"};
+        // 데이터(에셋 Localized) pattern의 문법 오류는 Format이 Error 로그와 pattern 그대로를
+        // 돌려주고, 해석은 원문 글자 그대로 낸다(화면에 보여 문제가 숨지 않는다 — 4.6절). 코드
+        // pattern의 같은 오류는 Fatal이다(TextFatalTests).
+        const char* patterns[] = {"{", "}", "{}", "{missing}", "{A-B}", "{A{B}", "{{}"};
         for (const char* source : patterns) {
-            Text pattern = Text::FromValue(source);
-            Text format = Text::Format(pattern, {});
-            REQUIRE(format.IsValid());
-            auto result = ResolveText(format, {});
-            CHECK(!result && result.Error() == ErrorCode::InvalidArgument);
+            auto pattern = Text::Localized({7, 8}, 1, source);
+            REQUIRE(pattern);
+            Text format = Text::Format(pattern.Value(), Span<const TextArgument>());
+            CHECK(format.IsIdentical(pattern.Value(), {.maxDepth = 1, .maxWork = 0}));
+            CheckText(format, source);
         }
-        Text pattern = Text::FromValue("{{}}|");
-        Text format = Text::Format(pattern, {});
-        REQUIRE(format.IsValid());
-        CheckText(format, "{}|");
+
+        // 인자가 원문과 맞지 않아도(빠짐·남음·종류) 같다.
+        auto pattern = Text::Localized({7, 9}, 1, "{Count, plural, one {# item} other {# items}}");
+        REQUIRE(pattern);
+        Text word = Text::FromValue("x");
+        Text missing = Text::Format(pattern.Value(), Span<const TextArgument>());
+        Text extra = Text::Format(pattern.Value(), {{"Count", 1}, {"Extra", word}});
+        Text kind = Text::Format(pattern.Value(), {{"Count", word}});
+        CHECK(missing.IsIdentical(pattern.Value(), {.maxDepth = 1, .maxWork = 0}));
+        CHECK(extra.IsIdentical(pattern.Value(), {.maxDepth = 1, .maxWork = 0}));
+        CHECK(kind.IsIdentical(pattern.Value(), {.maxDepth = 1, .maxWork = 0}));
+
+        // 인용: '{' 는 {, '' 는 ', 인용 안의 '' 도 ' 다. 홀로 선 ' 는 글자다.
+        Text quoted = Text::Format(Text::FromValue("'{''}'|Don't"), Span<const TextArgument>());
+        CheckText(quoted, "{'}|Don't");
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
@@ -191,12 +207,12 @@ TEST(TextFormatParsesSelectedTranslationAndCountsRepeatedLocalizedVisits) {
     SystemAllocator allocator;
     {
         ScopedTextAllocatorOverride scope(allocator);
-        auto pattern = Text::Localized(GreetingId, 1, "source {person}");
+        auto pattern = Text::Localized(GreetingId, 1, "source {Person}");
         auto person = Text::Localized({50, 60}, 1, "Rocks");
         REQUIRE(pattern && person);
-        Text text = FormatOne(pattern.Value(), "person", person.Value());
+        Text text = FormatOne(pattern.Value(), "Person", person.Value());
         REQUIRE(text.IsValid());
-        const CatalogEntry entries[] = {{GreetingId, 1, "{person} / {person}"}};
+        const CatalogEntry entries[] = {{GreetingId, 1, "{Person} / {Person}"}};
         auto catalog = CatalogSnapshot::Create("ko", 2, {entries, 1});
         REQUIRE(catalog);
         auto result = ResolveText(text, catalog.Value());
@@ -230,8 +246,8 @@ TEST(TextResolveOutputDepthAndWorkLimitsFailWithoutMutatingInputs) {
         limits.maxDepth = 65;
         auto invalidDepth = ResolveText(literal, {}, limits);
         CHECK(!invalidDepth && invalidDepth.Error() == ErrorCode::InvalidArgument);
-        Text pattern = Text::FromValue("{v}");
-        Text formatted = FormatOne(pattern, "v", literal);
+        Text pattern = Text::FromValue("{V}");
+        Text formatted = FormatOne(pattern, "V", literal);
         REQUIRE(formatted.IsValid());
         limits = {};
         limits.maxDepth = 1;
@@ -259,10 +275,10 @@ TEST(TextCreationLimitsAndSharedDeepHistoryReleaseNeedNoAllocation) {
         limits.maxSourceBytes = MaxTextSourceBytes + 1;
         auto badLimits = Text::Localized(GreetingId, 1, "x", limits);
         CHECK(!badLimits && badLimits.Error() == ErrorCode::InvalidArgument);
-        Text pattern = Text::FromValue("{v}");
+        Text pattern = Text::FromValue("{V}");
         Text chain = Text::FromValue("leaf");
         for (usize depth = 0; depth < 2048; ++depth) {
-            Text next = FormatOne(pattern, "v", chain);
+            Text next = FormatOne(pattern, "V", chain);
             REQUIRE(next.IsValid());
             chain = Move(next);
         }
@@ -282,15 +298,15 @@ TEST(TextResolveMaximumDepthBoundaryHasExactGolden) {
     SystemAllocator allocator;
     {
         ScopedTextAllocatorOverride scope(allocator);
-        Text pattern = Text::FromValue("{v}");
+        Text pattern = Text::FromValue("{V}");
         Text chain = Text::FromValue("x");
         for (usize count = 0; count < 63; ++count) {
-            Text next = FormatOne(pattern, "v", chain);
+            Text next = FormatOne(pattern, "V", chain);
             REQUIRE(next.IsValid());
             chain = Move(next);
         }
         CheckText(chain, "x");
-        Text tooDeep = FormatOne(pattern, "v", chain);
+        Text tooDeep = FormatOne(pattern, "V", chain);
         REQUIRE(tooDeep.IsValid());
         auto rejected = ResolveText(tooDeep, {});
         CHECK(!rejected && rejected.Error() == ErrorCode::CapacityExceeded);
