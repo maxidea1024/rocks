@@ -1,10 +1,10 @@
 # 런타임 HTTP 요청 모듈
 
-Windows x64 기준으로 구현한 범위와 후속 전송 기능의 목표를 함께 기록한다. 실행한 시험은 9절에서 확인할 수 있다.
+Windows x64·macOS·Android(같은 libcurl 백엔드)에서 구현한 범위와 후속 전송 기능의 목표를 함께 기록한다. 실행한 시험은 9절에서 확인할 수 있다.
 
 ## 현재 구현 범위 (2026-12-03)
 
-Windows x64에서 libcurl multi 기반 전송과 `HttpClient`의 전용 스레드, 대기 순서,
+Windows x64·macOS·Android에서 libcurl multi 기반 전송과 `HttpClient`의 전용 스레드, 대기 순서,
 요청 수·요청 payload·응답 payload 한도, 전체 시간 제한, 취소, 완료 큐 수거를 제공한다.
 완료 알림(`Initialize`의 `onCompletion` — 사용자 병합 검증 2026-12-04)은 완료 하나를 꺼낼 수
 있게 된 직후 작업 스레드에서 잠금 밖으로 부른다. 소비자는 폴링 대신 이 알림으로 깨운다(시험은
@@ -17,12 +17,12 @@ HTTP 상태 코드는 전송 성공 여부와 분리하며 응답 헤더는 우�
 요청별이고, allocator의 여유 용량이나 libcurl 내부 메모리는 이 숫자에 포함되지 않는다.
 
 현재 자동 리다이렉트, 프록시, 재시도, 스트리밍 응답, HTTP/2와 압축 응답은 지원하지
-않는다. 시간 제한을 끄는 옵션과 구조화된 응답 헤더도 아직 없다. HTTPS는 Schannel의
-시스템 신뢰 저장소와 호스트 검증을 사용하지만 로컬 CA를 이용한 TLS 검증은 남아 있다.
+않는다. 시간 제한을 끄는 옵션과 구조화된 응답 헤더도 아직 없다. HTTPS는 Windows에서 Schannel의
+시스템 신뢰 저장소, macOS·Android에서 Mbed TLS와 OS 인증서 묶음(5절)으로 인증서·호스트를 검증하지만 로컬 CA를 이용한 TLS 시험은 남아 있다.
 인증서 폐기 검사는 닿을 때만 한다(5절).
 취소 또는 시간 초과는 이미 서버에서 시작된 작업을 되돌리지 않는다. DNS resolver의
 시스템 호출이 지연되면 종료 시 resolver 스레드 회수가 지연될 수 있으며 이 경계는
-아직 테스트하지 않았다. Windows x64와 macOS 외 플랫폼의 클라이언트는 Unsupported다. 이후 절의
+아직 테스트하지 않았다. Windows x64·macOS·Android 외 플랫폼의 클라이언트는 Unsupported다. 이후 절의
 기능과 테스트는 목표이며 현재 완료된 기능으로 간주하지 않는다.
 
 ## 1. 목적과 영역
@@ -33,7 +33,7 @@ HTTP 상태 코드는 전송 성공 여부와 분리하며 응답 헤더는 우�
 - 공개 API는 Rocks 타입으로 작성하며 libcurl 헤더·핸들·콜백을 노출하지 않는다. 백엔드는 교체 가능하다.
 - HTTP/HTTPS만 사용한다. 다른 libcurl 프로토콜을 공개하지 않고 리다이렉트에도 같은 프로토콜 제한을 적용한다.
 - libcurl은 프로젝트의 ThirdParty 규칙에 따라 소스·원본 아카이브 해시·라이선스·변경 내역·플랫폼 빌드 설정을 추적한다. 외부 시스템에 우연히 설치된 DLL이나 실행 파일을 런타임 의존성으로 사용하지 않는다.
-- 최초 백엔드 및 테스트 대상은 Windows다. 나머지 플랫폼은 빌드와 TLS를 검증하기 전까지 지원 완료로 표시하지 않고, 미지원 플랫폼이 예기치 않게 컴파일·링크에 성공한 것처럼 보이지 않게 한다.
+- 최초 백엔드 및 테스트 대상은 Windows였고 macOS·Android는 같은 libcurl 백엔드를 쓴다(5절). 나머지 플랫폼은 빌드와 TLS를 검증하기 전까지 지원 완료로 표시하지 않고, 미지원 플랫폼이 예기치 않게 컴파일·링크에 성공한 것처럼 보이지 않게 한다.
 - HttpRequest와 향후 Socket·Transport·Replication은 서로 의존하거나 같은 이벤트 루프를 강제하지 않는다. 대용량 HTTP 전송과 실시간 패킷의 작업·메모리 예산을 분리한다. 공통 주소·DNS·TLS 계층은 실제 공유 요구가 생겼을 때 별도 설계한다. 전용 서버의 HTTP와 실시간 전송은 독립적으로 선택하며 SSE는 HTTP 서비스의 스트림이다.
 
 ## 2. 계층과 소유권
@@ -81,7 +81,7 @@ Windows 초기 구성은 libcurl multi, Windows TLS/Schannel, 시스템 신뢰 �
 - **전역 초기화(2026-12-04 결정)**: `curl_global_init`·`curl_global_cleanup`은 프로세스 참조 수(`CurlGlobal` — 첫 획득이 초기화, 마지막 반납이 정리, 내부 잠금)로 한 번만 한다(UE 5.8 `FCurlHttpManager::InitCurl` → `UE::Curl::ConditionalInitialize`도 프로세스에 한 번). 여러 `HttpClient`(캐시·원격 이미지 서비스마다 하나)가 동시에 있어도 된다. 다른 libcurl 소비자는 엔진 안에 없다.
 - **인증서 폐기 검사(2026-12-04 결정)**: `CURLSSLOPT_REVOKE_BEST_EFFORT` — CRL·OCSP에 닿으면 검사하고, 닿지 못하면(오프라인·방화벽) 그 때문에 실패하지 않는다. Schannel 기본(엄격)은 폐기 정보 서버에 닿지 못하면 HTTPS 전체가 실패하고, UE는 OpenSSL 자체 인증서 묶음을 써 폐기 검사를 하지 않는다(`CurlHttp.cpp` `CURLOPT_SSL_CTX_FUNCTION`). 인증서·호스트 이름 검증은 그대로 켠다.
 
-- **macOS 백엔드(2026-12-06 결정)**: NSURLSession(`Private/Mac/AppleHttpBackend.mm` — UE `FAppleHttp`와 같은 OS 전송)이다. 현재 curl은 Secure Transport를 뺐고 저장소에 다른 TLS 라이브러리가 없으며, OS에 딸린 libcurl은 1절 규칙(외부 시스템 바이너리를 런타임 의존성으로 쓰지 않는다)에 걸린다. 작업 스레드(`Private/HttpClientWorker.cpp`)는 두 플랫폼이 같이 쓰고, 백엔드는 `HttpTransferBackend.h`가 고른다(CurlBackend와 같은 모양). 쿠키·자격 증명 저장소·URL 캐시·시스템 프록시는 끄고(libcurl 구성과 같다) 리다이렉트는 따라가지 않는다. NSURLSession이 스스로 하는 압축 해제를 막도록 요청에 Accept-Encoding이 없으면 `identity`를 보낸다. 다른 점: 응답 헤더는 상태 줄과 필드로 다시 만든 모양(같은 이름 필드는 ", "로 합쳐지고 중간 응답은 없다)이고, 연결 시한(`connectTimeoutMs`)은 따로 걸 수 없어 전체 시한만 적용한다. `backendCode`는 NSURLError 코드다. 확인(2026-12-06, Apple M5 Pro): UiDemo `--web-image-test`가 로컬 HTTP 서버의 회색 JPEG로 통과했고, 없는 주소는 NotFound, 공개 HTTPS 이미지는 받아 그렸다(그림이 회색이 아니라 픽셀 비교만 실패). Mac에서 EngineTests가 빌드되지 않아(SDK `_stdio.h` 충돌·OpenEXR 경고) 네이티브 시험은 돌리지 못했다.
+- **macOS·Android 백엔드(2026-12-06 결정 — 같은 날의 NSURLSession 백엔드를 대신한다)**: Windows와 같은 libcurl multi 백엔드(`Private/Curl`)다. UE도 Android·Linux에서 libcurl을 쓰고 플랫폼마다 전송을 따로 두지 않는 편이 계약·시험을 하나로 지킨다. curl은 Secure Transport를 뺐고 Apple SecTrust 검증(`vtls/apple.c`)은 OpenSSL·GnuTLS와만 묶이므로, TLS는 Mbed TLS 4.1.2(`Engine/Source/ThirdParty/MbedTls`, TF-PSA-Crypto 포함, Apache-2.0)로 한다. 구성은 TLS 1.2·1.3 클라이언트만이고(서버·DTLS·PSK·PSA 키 저장·인증서 쓰기 끔 — `rocks/rocks_*_user_config.h`), 엔트로피는 getrandom(Android)·/dev/urandom(macOS), 스레드는 pthread다. curl 구성은 `curl-8.23.0/rocks/Posix/curl_config.h`(CMake `curl_config-cmake.h.in`에서 손으로 옮김, Windows와 같은 기능 집합)이고, 신뢰 루트는 macOS `/etc/ssl/cert.pem`(`CURL_CA_BUNDLE`), Android `/system/etc/security/cacerts`(`CURL_CA_PATH`)다. macOS 키체인에만 더한 루트(기업 프록시 등)는 이 묶음에 없으므로 신뢰하지 않는다. 폐기 검사 옵션(`REVOKE_BEST_EFFORT`)은 Mbed TLS 백엔드가 쓰지 않는다(폐기 검사 없음 — UE OpenSSL 구성과 같다). curl.h는 Windows에서 SDK 헤더 쌍으로 감싸야 하므로 백엔드는 `"CurlApi.h"`를 include하고 HttpRequest.Build.cs가 `Private/Win64` 또는 `Private/Posix`를 private include 디렉터리로 더한다. macOS는 curl `lib/macos.c`가 부르는 SystemConfiguration·CoreFoundation 프레임워크를 링크한다. 확인(2026-12-06, Apple M5 Pro): EngineTests `Http` 37개, `Rocks.ToolTests native`의 `Native.HttpTransport`·`Native.HttpCache`·`Native.RemoteImage` 53개가 macOS에서 통과했다(이 날부터 이 시험들을 macOS에서도 등록한다). 공개 HTTPS는 TLS 1.3으로 받았고(NASA 이미지 서버), badssl.com의 만료·자체 서명·호스트 불일치·신뢰하지 않는 루트 인증서는 모두 CURLE_PEER_FAILED_VERIFICATION(60)으로 거부했다. Android는 arm64 EngineTests 빌드까지 확인했고 기기 실행·인증서 경로 검증은 아직이다.
 
 Linux, Android, Apple과 콘솔은 빌드 규칙·TLS·인증서·네트워크 권한·정지/재개·SDK 정책을 각각 검증한다. 플랫폼 네이티브 백엔드를 추가해도 공개 요청 및 완료 계약은 같아야 한다. 컴파일 시 지원 목록과 런타임 capability 조회 결과가 일치해야 한다.
 

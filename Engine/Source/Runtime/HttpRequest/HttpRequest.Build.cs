@@ -8,14 +8,23 @@ public sealed class HttpRequest : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Core"];
 
+    // The curl backend includes "CurlApi.h" from the platform folder: Private/Win64 wraps curl.h in the Windows SDK header pair, and
+    // Private/Posix (macOS, Android) includes it as is.
+    protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => context.Platform switch
+    {
+        NativePlatform.Windows when context.Architecture == NativeArchitecture.X64 => [context.PathInRoot($"{ModuleDirectory}/Private/Win64")],
+        NativePlatform.MacOS or NativePlatform.Android => [context.PathInRoot($"{ModuleDirectory}/Private/Posix")],
+        _ => []
+    };
+
     public override NativeModuleInput Configure(BuildContext context)
     {
-        // Transfer backends: libcurl multi on Windows x64 (Private/Win64), NSURLSession on macOS (Private/Mac).
-        // Both share Private/HttpClientWorker.cpp; the other platforms build Private/Unsupported instead.
-        bool hasCurl = context.Platform == NativePlatform.Windows && context.Architecture == NativeArchitecture.X64;
-        bool hasApple = context.Platform == NativePlatform.MacOS;
-        string backend = hasCurl ? "Win64" : hasApple ? "Mac" : "Unsupported";
-        bool hasBackend = hasCurl || hasApple;
+        // Transfer backend: libcurl multi (Private/Curl) on Windows x64 (Schannel), macOS and Android (Mbed TLS), shared with
+        // Private/HttpClientWorker.cpp. The other platforms build Private/Unsupported instead.
+        bool hasCurl = (context.Platform == NativePlatform.Windows && context.Architecture == NativeArchitecture.X64) ||
+            context.Platform == NativePlatform.MacOS || context.Platform == NativePlatform.Android;
+        string backend = hasCurl ? "Curl" : "Unsupported";
+        bool hasBackend = hasCurl;
         var module = base.Configure(context);
         return module with
         {
@@ -24,7 +33,6 @@ public sealed class HttpRequest : EngineModuleRules
                 (PlatformFolders.All(folder => !IsPlatformSource(source, folder)) &&
                  (hasBackend || !source.Replace('\\', '/').EndsWith("/Private/HttpClientWorker.cpp", StringComparison.OrdinalIgnoreCase)))).ToArray(),
             PrivateDependencies = hasCurl ? ["LibCurl"] : [],
-            Frameworks = hasApple ? ["Foundation"] : [],
             // Tells dependents (tests) whether HttpClient has a transfer backend here (without one Initialize returns
             // Unsupported) and whether it is the libcurl one (curl-level tests).
             PublicDefines = [.. module.PublicDefines, $"ROCKS_HTTPREQUEST_CURL_BACKEND={(hasCurl ? 1 : 0)}",
@@ -32,7 +40,7 @@ public sealed class HttpRequest : EngineModuleRules
         };
     }
 
-    private static readonly string[] PlatformFolders = ["Win64", "Mac", "Unsupported"];
+    private static readonly string[] PlatformFolders = ["Curl", "Unsupported", "Win64", "Posix"];
 
     private static bool IsPlatformSource(string source, string folder)
     {
