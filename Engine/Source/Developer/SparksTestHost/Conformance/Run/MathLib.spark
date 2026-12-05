@@ -59,11 +59,11 @@ fn Logs(x: float): string {
 }
 
 fn Trig(x: float): string {
-    return "${Math.Sin(x)} ${Math.Cos(x)} ${Math.Tan(x)} ${Math.Atan(x)}";
+    return "${Math.Sin(x)} ${Math.Cos(x)} ${Math.Tan(x)} ${Format.Fixed(Math.Atan(x), 9)}"; // atan·asin·acos bits follow the platform libm (SE-B3)
 }
 
 fn Inverse(x: float): string {
-    return "${Math.Asin(x)} ${Math.Acos(x)} ${Math.Atan2(x, 1.0)}";
+    return "${Format.Fixed(Math.Asin(x), 9)} ${Format.Fixed(Math.Acos(x), 9)} ${Math.Atan2(x, 1.0)}";
 }
 
 fn Angles(x: float): string {
@@ -108,7 +108,7 @@ fn Flat(a: vec2): float {
 
 fn Turn(axis: vec3, radians: float, v: vec3): vec3 {
     let q = quat.FromAxisAngle(axis, radians);
-    return q.Rotate(v);
+    return SnapVector(q.Rotate(v));
 }
 
 fn Undo(q: quat): quat {
@@ -120,7 +120,7 @@ fn Angles3(q: quat): Rotator {
 }
 
 fn Axes(r: Rotator): string {
-    return "${r.ToQuat()} ${r.Forward()} ${r.Right()} ${r.Up()}";
+    return "${SnapQuat(r.ToQuat())} ${SnapVector(r.Forward())} ${SnapVector(r.Right())} ${SnapVector(r.Up())}";
 }
 
 fn Place(t: Transform, v: vec3): string {
@@ -145,4 +145,18 @@ fn MaxWide(a: uint64, b: uint64): uint64 {
 
 fn ClampSingle(x: float32, lo: float32, hi: float32): float32 {
     return Math.Clamp(x, lo, hi);
+}
+
+// Rotations carry the platform libm's sin·cos bits (SE-B3), so they are compared at 1e-9.
+fn Snap(x: float): float {
+    return Math.Round(x * 1e9) / 1e9 + 0.0;
+}
+
+fn SnapVector(v: vec3): vec3 {
+    return vec3(Snap(v.X), Snap(v.Y), Snap(v.Z));
+}
+
+// X·Y keep their sign so -0.0 stays visible.
+fn SnapQuat(q: quat): string {
+    return "(${q.X}, ${q.Y}, ${Snap(q.Z)}, ${Snap(q.W)})";
 }

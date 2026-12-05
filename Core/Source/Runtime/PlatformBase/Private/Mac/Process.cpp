@@ -8,6 +8,7 @@
 #include <crt_externs.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <poll.h>
@@ -38,6 +39,9 @@ constexpr uint32 CloseWaitMilliseconds = 10'000;
 // RunProcess가 pipe를 기다리는 동안 직접 자식의 종료를 확인하는 간격이다. POSIX poll은 프로세스
 // 종료를 함께 기다릴 수 없다.
 constexpr int ExitCheckMilliseconds = 50;
+
+// 종료할 때 프로세스 트리를 내려가며 모으는 자손 수의 상한이다. 넘는 자손은 그룹 신호에만 맡긴다.
+constexpr int MaxTreeProcesses = 256;
 
 FileStatus Errno() noexcept {
     return detail::PosixFileError(errno);
@@ -267,8 +271,52 @@ ExitObservation WaitExitFor(Process::State& state, uint32 milliseconds) noexcept
     return result;
 }
 
+// 자식의 자손 가운데 다른 프로세스 그룹에 든 것까지 끝낸다. macOS에는 Windows job처럼 자손을 묶는
+// OS 객체가 없고, 자식이 다시 Process::Start로 띄운 손자는 제 그룹(POSIX_SPAWN_SETPGROUP)에 들어
+// 자식 그룹 신호에 걸리지 않는다(셰이더 워커가 띄운 도구 프로세스). 그래서 트리를 내려가며
+// 프로세스마다 SIGSTOP으로 멈춘 뒤(그 사이의 fork를 막는다) 자식 목록(proc_listpids
+// PROC_PPID_ONLY)을 읽고, 모은 프로세스와 그것이 이끄는 그룹을 SIGKILL로 끝낸다. 끝난 직접 자식의
+// 자식은 launchd로 옮겨져 목록에 없으므로 그룹 신호(KillGroup)가 맡는다.
+void KillDescendants(const Process::State& state) noexcept {
+    if (state.reapedElsewhere) {
+        return;
+    }
+
+    if (!state.exited) {
+        (void)kill(state.pid, SIGSTOP);
+    }
+
+    pid_t found[MaxTreeProcesses];
+    int count = 0;
+    pid_t children[MaxTreeProcesses];
+    const auto visit = [&](pid_t parent) noexcept {
+        const int bytes = proc_listpids(PROC_PPID_ONLY, static_cast<uint32_t>(parent), children,
+                                        static_cast<int>(sizeof(children)));
+        const int listed = bytes > 0 ? bytes / static_cast<int>(sizeof(pid_t)) : 0;
+        for (int index = 0; index < listed && count < MaxTreeProcesses; ++index) {
+            if (children[index] > 0) {
+                (void)kill(children[index], SIGSTOP);
+                found[count++] = children[index];
+            }
+        }
+    };
+    visit(state.pid);
+    for (int next = 0; next < count; ++next) {
+        visit(found[next]);
+    }
+
+    for (int index = 0; index < count; ++index) {
+        if (getpgid(found[index]) == found[index]) {
+            (void)kill(-found[index], SIGKILL);
+        }
+
+        (void)kill(found[index], SIGKILL);
+    }
+}
+
 // 남은 자손을 끝낸다. 자식을 아직 회수하지 않았으면 그룹 번호는 이 자식의 그룹이다.
 void KillGroup(const Process::State& state) noexcept {
+    KillDescendants(state);
     if (!state.reapedElsewhere) {
         kill(-state.pid, SIGKILL);
     }
@@ -633,6 +681,8 @@ FileStatus Process::Terminate() noexcept {
         return {};
     }
 
+    // 다른 그룹으로 옮긴 자손을 먼저 끝낸다(직접 자식을 멈춘 채 트리를 읽는다).
+    KillDescendants(*state_);
     // 자식을 아직 회수하지 않았으므로 그룹 번호는 이 자식의 그룹이다. 자식이 그룹을 바꿨어도 직접
     // 자식은 따로 끝낸다. macOS는 회수되지 않은 zombie만 남은 그룹에 신호를 보내면 ESRCH가 아니라
     // EPERM을 돌려준다. 그래서 직접 자식이 끝난 뒤의 EPERM은 살아 있는 구성원이 없다는 뜻으로 본다.

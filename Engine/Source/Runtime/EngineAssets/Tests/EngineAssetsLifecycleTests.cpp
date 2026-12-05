@@ -346,6 +346,10 @@ TEST(EngineAssets_AdmissionVariables) {
             REQUIRE(RegisterEngineAssetsSettings(settings));
             REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test",
                                            "asset.cooked_root", disk.Root()));
+            // 시험 장면은 Windows 프로파일로 쿠킹한다(PrepareSettings와 같다 — 호스트 기본
+            // 프로파일은 플랫폼마다 다르다).
+            REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test",
+                                           "asset.runtime_profile", "Windows"));
             if (countLimited != 0) {
                 REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test",
                                                "asset.loader.max_packages_in_flight", "1"));
@@ -402,6 +406,8 @@ TEST(EngineAssets_LoaderWorkersVariable) {
         REQUIRE(RegisterEngineAssetsSettings(settings));
         REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test", "asset.cooked_root",
                                        disk.Root()));
+        REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test",
+                                       "asset.runtime_profile", "Windows"));
         if (values[index] != nullptr) {
             REQUIRE(settings.AddAssignment(config::ConfigLayer::Session, "test",
                                            "asset.loader.workers", values[index]));
