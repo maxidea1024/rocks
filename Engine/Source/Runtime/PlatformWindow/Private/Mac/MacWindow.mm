@@ -115,8 +115,69 @@ constexpr double CursorImagePoints = 32.0;
 
 // 표준 OS 커서다. macOS에 없는 모양은 가까운 것으로 둔다: Move는 펼친 손, Wait는 화살표(대기
 // 표시는 OS가 응답 없음일 때 스스로 띄운다). 대각선 크기 조절은 macOS 15 frame 크기 조절 커서다.
+// macOS에는 공개 대기 커서가 없다(무지개 공은 OS가 앱 무응답일 때만 띄운다). SF Symbol 모래시계를
+// 흰 테두리를 두른 검은 그림으로 그려 커서로 쓴다(Windows IDC_WAIT 대응). 한 번 만들어 둔다.
+NSCursor* WaitCursor() noexcept {
+    static NSCursor* cursor = nil;
+    if (cursor != nil) {
+        return cursor;
+    }
+
+    NSImage* symbol = nil;
+    if (@available(macOS 11.0, *)) {
+        NSImageSymbolConfiguration* configuration =
+            [NSImageSymbolConfiguration configurationWithPointSize:15.0
+                                                            weight:NSFontWeightSemibold];
+        symbol = [[NSImage imageWithSystemSymbolName:@"hourglass" accessibilityDescription:nil]
+            imageWithSymbolConfiguration:configuration];
+    }
+
+    if (symbol == nil) {
+        return [NSCursor arrowCursor];
+    }
+
+    [symbol retain];
+    constexpr CGFloat Side = 24.0;
+    constexpr CGFloat Outline = 1.5;
+    const NSSize glyph = [symbol size];
+    NSImage* image = [NSImage
+         imageWithSize:NSMakeSize(Side, Side)
+               flipped:NO
+        drawingHandler:^BOOL(NSRect bounds) {
+          const NSRect target =
+              NSMakeRect((NSWidth(bounds) - glyph.width) / 2.0,
+                         (NSHeight(bounds) - glyph.height) / 2.0, glyph.width, glyph.height);
+          // 그림을 색 하나로 칠한 사본이다(template 그림이라 모양만 쓴다).
+          auto tinted = ^NSImage*(NSColor* color) {
+            return [NSImage imageWithSize:glyph
+                                  flipped:NO
+                           drawingHandler:^BOOL(NSRect rect) {
+                             [symbol drawInRect:rect];
+                             [color set];
+                             NSRectFillUsingOperation(rect, NSCompositingOperationSourceAtop);
+                             return YES;
+                           }];
+          };
+          NSImage* white = tinted([NSColor whiteColor]);
+          for (int dx = -1; dx <= 1; ++dx) {
+              for (int dy = -1; dy <= 1; ++dy) {
+                  if (dx != 0 || dy != 0) {
+                      [white drawInRect:NSOffsetRect(target, dx * Outline, dy * Outline)];
+                  }
+              }
+          }
+
+          [tinted([NSColor blackColor]) drawInRect:target];
+          return YES;
+        }];
+    cursor = [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(Side / 2.0, Side / 2.0)];
+    return cursor;
+}
+
 NSCursor* SystemCursorFor(input::MouseCursor shape) noexcept {
     switch (shape) {
+    case input::MouseCursor::Wait:
+        return WaitCursor();
     case input::MouseCursor::ResizeHorizontal:
         return [NSCursor resizeLeftRightCursor];
     case input::MouseCursor::ResizeVertical:
