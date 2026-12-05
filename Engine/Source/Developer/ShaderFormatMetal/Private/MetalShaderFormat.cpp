@@ -292,6 +292,20 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
         return;
     }
 
+    // 개발 대체 모드(UseMetalSourceFallback)는 MSL 소스(UTF-8, NUL 없음)를 결과 값으로 낸다.
+    if (context.metal->sourceOnly) {
+        Array<uint8> text(allocator);
+        if (!text.TryResize(msl.View().ByteCount())) {
+            FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
+            return;
+        }
+
+        platform::MemoryCopy(text.Data(), msl.View().Data(), text.Size());
+        SucceedShaderJob(result, text, bound.bindingLayout);
+        AddShaderJobWarnings(result, "DXC", warnings.View());
+        return;
+    }
+
     char source[MaxShaderToolPathBytes];
     char library[MaxShaderToolPathBytes];
     if (!PathOf(context.scratchDirectory, SourceName, source) ||

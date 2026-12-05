@@ -519,6 +519,7 @@ private:
                                  uint32 plane, Span<uint8> out) noexcept;
     Result<uint64> FlushUploadsLocked() noexcept;
     Result<void> WaitIdleLocked() noexcept;
+    id<MTLRenderPipelineState> CopyPipelineFor(MTLPixelFormat format) noexcept;
     Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
@@ -556,6 +557,16 @@ private:
     ObjRef<id<MTLBlitCommandEncoder>> blitEncoder_;
     // 이 기록에서 render encoder를 연 적이 있다(다시 열 때는 Load로 연다).
     bool renderOpened_ = false;
+    // 스왑체인 패스 대상 복사(CopyPassTarget)의 그리기 파이프라인이다. drawable(BGRA8)과 대상
+    // 텍스처(RGBA8) 형식이 달라 blit으로 옮길 수 없으므로 전체 화면 삼각형이 읽어 쓴다. 대상
+    // 형식별로 처음 쓸 때 만든다.
+    struct CopyPipeline {
+        MTLPixelFormat format = MTLPixelFormatInvalid;
+        ObjRef<id<MTLRenderPipelineState>> state;
+    };
+    static constexpr uint32 CopyPipelineCapacity = 4;
+    CopyPipeline copyPipelines_[CopyPipelineCapacity];
+    uint32 copyPipelineCount_ = 0;
     // 그리기별 상수의 CPU 사본이다(기록 시작 때 0).
     alignas(16) uint8 constantValues_[MaxDrawConstantBytes] = {};
     // SetConstantData 사본(4 KiB 이하)이다.

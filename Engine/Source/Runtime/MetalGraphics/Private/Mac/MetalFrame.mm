@@ -1167,8 +1167,78 @@ Result<void> MetalDevice::ClearWritableBufferView(BufferViewHandle view, uint32 
     return Result<void>::Success();
 }
 
-// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 framebufferOnly라 복사 원본이 될 수
-// 없다.
+namespace {
+
+// 스왑체인 복사 셰이더다. 전체 화면 삼각형이 원본 텍셀을 그대로 읽는다(sRGB 형식끼리는 읽을 때
+// 풀고 쓸 때 다시 묶는다).
+constexpr char CopyShaderSource[] = R"msl(
+#include <metal_stdlib>
+using namespace metal;
+struct CopyVertex { float4 position [[position]]; };
+vertex CopyVertex RocksCopyVertex(uint id [[vertex_id]]) {
+    const float2 corner = float2((id << 1) & 2, id & 2);
+    CopyVertex out;
+    out.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
+    return out;
+}
+fragment float4 RocksCopyFragment(CopyVertex in [[stage_in]],
+                                  texture2d<float, access::read> source [[texture(0)]]) {
+    return source.read(uint2(in.position.xy));
+}
+)msl";
+
+} // namespace
+
+id<MTLRenderPipelineState> MetalDevice::CopyPipelineFor(MTLPixelFormat format) noexcept {
+    for (uint32 index = 0; index < copyPipelineCount_; ++index) {
+        if (copyPipelines_[index].format == format) {
+            return copyPipelines_[index].state.Get();
+        }
+    }
+
+    if (copyPipelineCount_ == CopyPipelineCapacity) {
+        return nil;
+    }
+
+    @autoreleasepool {
+        NSError* error = nil;
+        MTLCompileOptions* options = [[[MTLCompileOptions alloc] init] autorelease];
+        [options setLanguageVersion:MTLLanguageVersion2_4];
+        NSString* source = [NSString stringWithUTF8String:CopyShaderSource];
+        id<MTLLibrary> library = [device_.Get() newLibraryWithSource:source
+                                                             options:options
+                                                               error:&error];
+        if (library == nil) {
+            return nil;
+        }
+
+        id<MTLFunction> vertex = [library newFunctionWithName:@"RocksCopyVertex"];
+        id<MTLFunction> fragment = [library newFunctionWithName:@"RocksCopyFragment"];
+        [library release];
+        MTLRenderPipelineDescriptor* desc =
+            [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
+        [desc setVertexFunction:vertex];
+        [desc setFragmentFunction:fragment];
+        [[[desc colorAttachments] objectAtIndexedSubscript:0] setPixelFormat:format];
+        id<MTLRenderPipelineState> state =
+            vertex != nil && fragment != nil
+                ? [device_.Get() newRenderPipelineStateWithDescriptor:desc error:&error]
+                : nil;
+        [vertex release];
+        [fragment release];
+        if (state == nil) {
+            return nil;
+        }
+
+        CopyPipeline& entry = copyPipelines_[copyPipelineCount_++];
+        entry.format = format;
+        entry.state = ObjRef<id<MTLRenderPipelineState>>::Adopt(state);
+        return state;
+    }
+}
+
+// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 BGRA8이라 그리기로 옮긴다
+// (CopyPipelineFor).
 Result<void> MetalDevice::CopyPassTarget(TextureHandle destination) noexcept {
     platform::LockGuard lock(gate_);
     if (!recording_) {
@@ -1181,9 +1251,44 @@ Result<void> MetalDevice::CopyPassTarget(TextureHandle destination) noexcept {
     }
 
     if (target_.swapChain) {
-        auto failed = Fail("copying the swap chain pass target is not supported on Metal");
-        (void)failed;
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        const SwapChainRecord* swapChain = swapChains_.Find(presentTarget_.slot);
+        if (swapChain == nullptr || !swapChain->drawable || !record->renderTarget ||
+            record->sampleCount > 1 || record->mipLevels != 1 ||
+            record->dimension != TextureDimension::Texture2D || record->width != target_.width ||
+            record->height != target_.height || record->format != target_.format) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        id<MTLTexture> source = [swapChain->drawable.Get() texture];
+        id<MTLTexture> copy = record->texture.Get();
+        id<MTLRenderPipelineState> state = CopyPipelineFor([copy pixelFormat]);
+        if (state == nil) {
+            return Fail("swap chain copy pipeline creation");
+        }
+
+        // 기록 순서를 지키도록 지금 encoder를 닫고 복사 패스를 따로 연다. 뒤 그리기는
+        // RenderEncoder가 Load로 다시 연다.
+        EndEncoders();
+        @autoreleasepool {
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            MTLRenderPassColorAttachmentDescriptor* color =
+                [[pass colorAttachments] objectAtIndexedSubscript:0];
+            [color setTexture:copy];
+            [color setLoadAction:MTLLoadActionDontCare];
+            [color setStoreAction:MTLStoreActionStore];
+            id<MTLRenderCommandEncoder> encoder =
+                [frameCommands_.Get() renderCommandEncoderWithDescriptor:pass];
+            if (encoder == nil) {
+                return Fail("MTLCommandBuffer renderCommandEncoderWithDescriptor (copy)");
+            }
+
+            [encoder setRenderPipelineState:state];
+            [encoder setFragmentTexture:source atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [encoder endEncoding];
+        }
+
+        return Result<void>::Success();
     }
 
     const TextureRecord* passTexture = textures_.Find(target_.texture.slot);

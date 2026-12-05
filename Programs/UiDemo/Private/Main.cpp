@@ -698,7 +698,11 @@ const launch::ApplicationDescription& Describe() noexcept {
     static constexpr launch::ApplicationDescription description{
         .name = "UiDemo",
         .kind = launch::ApplicationKind::EngineHost,
-        .settings = {.toolLogging = launch::ToolLogging::Stderr},
+        // UiDemo는 자체 검사까지 늘 창을 띄우므로 창 시스템 메인 스레드 호스트를 늘 건다(macOS는
+        // Cocoa run loop가 메인 스레드를 쓰고 본문은 게임 스레드에서 돈다 — Docs/Design/
+        // MacPlatform.ko.md 3절. 다른 플랫폼은 본문을 바로 부른다).
+        .settings = {.toolLogging = launch::ToolLogging::Stderr,
+                     .mainThreadHost = &platform::RunCocoaMainThreadHost},
         .run = &Run};
     return description;
 }

@@ -3782,6 +3782,13 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
 
 } // namespace
 
+// OS가 끌어다 놓는 파일 경로처럼 쓰는 이 플랫폼의 표본 폴더다(경로 구분자가 플랫폼마다 다르다).
+#if ROCKS_PLATFORM_WINDOWS
+#define DroppedSamplePath "C:\\Samples\\"
+#else
+#define DroppedSamplePath "/Samples/"
+#endif
+
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                   const SharedPtr<DockManager>& area) noexcept {
     if (!VerifyProjectSettings(allocator, gallery)) {
@@ -3849,10 +3856,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     String droppedFiles[] = {String(allocator), String(allocator), String(allocator),
                              String(allocator)};
-    if (!droppedFiles[0].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[1].TryAssign("C:\\Samples\\SM_Demo.fbx") ||
-        !droppedFiles[2].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[3].TryAssign("C:\\Samples\\Readme")) {
+    if (!droppedFiles[0].TryAssign(DroppedSamplePath "T_Demo.PNG") ||
+        !droppedFiles[1].TryAssign(DroppedSamplePath "SM_Demo.fbx") ||
+        !droppedFiles[2].TryAssign(DroppedSamplePath "T_Demo.PNG") ||
+        !droppedFiles[3].TryAssign(DroppedSamplePath "Readme")) {
         return BrowserOsDropFailed;
     }
 
@@ -3925,9 +3932,9 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                               static_cast<uint32>(BrowserKey(browser, "Curves"))};
     const BrowserViewMode folderModes[] = {BrowserViewMode::Tiles, BrowserViewMode::List};
     String folderFiles[] = {String(allocator), String(allocator), String(allocator)};
-    if (!folderFiles[0].TryAssign("C:\\Samples\\TileDrop.png") ||
-        !folderFiles[1].TryAssign("C:\\Samples\\ListDrop.png") ||
-        !folderFiles[2].TryAssign("C:\\Samples\\TreeDrop.png")) {
+    if (!folderFiles[0].TryAssign(DroppedSamplePath "TileDrop.png") ||
+        !folderFiles[1].TryAssign(DroppedSamplePath "ListDrop.png") ||
+        !folderFiles[2].TryAssign(DroppedSamplePath "TreeDrop.png")) {
         return BrowserOsDropFailed;
     }
 
@@ -4576,5 +4583,7 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     return 0;
 }
+
+#undef DroppedSamplePath
 
 } // namespace rocks::ui::gallery

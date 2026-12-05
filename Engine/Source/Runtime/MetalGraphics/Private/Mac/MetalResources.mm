@@ -63,17 +63,36 @@ uint32 SizeIndexOf(const shader::ShaderBindingLayout& layout) noexcept {
     return storage ? RootConstantsBufferIndex + 1 + buffers : NoSizeIndex;
 }
 
-// metallib 하나를 라이브러리로 읽어 첫 함수(SPIRV-Cross 진입점, main0 등)를 얻는다.
+// 셰이더 코드 하나를 라이브러리로 읽어 첫 함수(SPIRV-Cross 진입점, main0 등)를 얻는다. 코드는
+// metallib(머리 "MTLB")이거나, MetalToolchain이 없는 개발 환경의 MSL 소스(UTF-8)다 — 소스는 여기서
+// 컴파일한다(MSL 2.4, 형식 mslVersion).
 id<MTLFunction> LoadFunction(id<MTLDevice> device, Span<const uint8> code,
                              NSError** error) noexcept {
-    dispatch_data_t data =
-        dispatch_data_create(code.Data(), code.Size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-    if (data == nullptr) {
-        return nil;
+    const bool metallib =
+        code.Size() >= 4 && code[0] == 'M' && code[1] == 'T' && code[2] == 'L' && code[3] == 'B';
+    id<MTLLibrary> library = nil;
+    if (metallib) {
+        dispatch_data_t data = dispatch_data_create(code.Data(), code.Size(), nullptr,
+                                                    DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        if (data == nullptr) {
+            return nil;
+        }
+
+        library = [device newLibraryWithData:data error:error];
+        dispatch_release(data);
+    } else {
+        NSString* source = [[[NSString alloc] initWithBytes:code.Data()
+                                                     length:code.Size()
+                                                   encoding:NSUTF8StringEncoding] autorelease];
+        if (source == nil) {
+            return nil;
+        }
+
+        MTLCompileOptions* options = [[[MTLCompileOptions alloc] init] autorelease];
+        [options setLanguageVersion:MTLLanguageVersion2_4];
+        library = [device newLibraryWithSource:source options:options error:error];
     }
 
-    id<MTLLibrary> library = [device newLibraryWithData:data error:error];
-    dispatch_release(data);
     if (library == nil) {
         return nil;
     }
@@ -126,7 +145,8 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
     [layer setDevice:device_.Get()];
     // Metal layer는 RGBA8 순서를 받지 않는다. sRGB 쓰기 인코딩은 BGRA8Unorm_sRGB가 한다.
     [layer setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
-    [layer setFramebufferOnly:YES];
+    // CopyPassTarget(화면 캡처)가 drawable을 셰이더로 읽으므로 framebufferOnly를 끈다.
+    [layer setFramebufferOnly:NO];
     [layer setDisplaySyncEnabled:desc.vsync ? YES : NO];
     [layer setMaximumDrawableCount:3];
     record.width = desc.width;

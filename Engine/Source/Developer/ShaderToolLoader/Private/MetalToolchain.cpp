@@ -143,4 +143,21 @@ void LocateMetalToolchain(MetalToolchain& out) noexcept {
     out.found = true;
 }
 
+void UseMetalSourceFallback(MetalToolchain& out) noexcept {
+    out = MetalToolchain{};
+    static constexpr char Version[] =
+        "Rocks MSL source fallback 1 (no MetalToolchain; the Metal device compiles MSL at load)";
+    static constexpr const char* Identities[MetalToolExecutables] = {
+        "rocks-msl-source-fallback-1/metal", "rocks-msl-source-fallback-1/metallib"};
+    static_assert(sizeof(Version) <= MaxMetalVersionBytes, "fallback version must fit");
+    memcpy(out.version, Version, sizeof(Version));
+    for (usize index = 0; index < MetalToolExecutables; ++index) {
+        out.sha256[index] = Sha256::Hash(Span<const uint8>(
+            reinterpret_cast<const uint8*>(Identities[index]), strlen(Identities[index])));
+    }
+
+    out.found = true;
+    out.sourceOnly = true;
+}
+
 } // namespace rocks::shader
