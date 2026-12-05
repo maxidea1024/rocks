@@ -49,7 +49,7 @@ public sealed class SandboxProgram : ModuleRules
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "D3D12Graphics",
-                "D3D11Graphics", "VulkanGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
+                "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
                 .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>())]

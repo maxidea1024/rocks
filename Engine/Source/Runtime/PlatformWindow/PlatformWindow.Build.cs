@@ -30,7 +30,10 @@ public sealed class PlatformWindow : EngineModuleRules
             // other platforms have no window backend yet and return Unsupported.
             // The entry point (Private/PlatformWindowModule.cpp) is built on every platform.
             // Private/Common holds platform-neutral input conversions (tested on every platform).
-            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", $"{backend}/{platformDirectory}")],
+            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", $"{backend}/{platformDirectory}"),
+                // macOS has no clipboard or screen pixel backend yet; it uses the Unsupported answers for those two.
+                .. (mac ? [context.PathInRoot($"{backend}/Unsupported/UnsupportedClipboard.cpp"),
+                           context.PathInRoot($"{backend}/Unsupported/UnsupportedScreenPixel.cpp")] : Array.Empty<string>())],
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
             PublicDependencies = PublicDependencies,
             // The Android window listens to the Launch activity layer (launch::android::SetActivityListener).

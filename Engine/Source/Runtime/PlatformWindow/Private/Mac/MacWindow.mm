@@ -54,6 +54,23 @@ constexpr uint32 LowSurrogateLast = 0xDFFF;
 constexpr uint32 SurrogateBase = 0x10000;
 constexpr uint32 SurrogateShift = 10;
 
+// 게임 lane의 WaitForMessages를 깨우는 신호다(Android backend와 같은 모양). 메인 스레드가 창 큐에
+// 이벤트를 넣거나 창 상태를 바꾸면 신호를 올리고, WaitForMessages는 지난 대기 뒤 신호가 없을 때만
+// 기다린다. 잠금 순서: 창 mutex → messageGate.
+Mutex messageGate;
+ConditionVariable messageSignal;
+uint64 messageSignals = 0;
+uint64 consumedSignals = 0;
+
+void SignalMessages() noexcept {
+    {
+        LockGuard guard(messageGate);
+        ++messageSignals;
+    }
+
+    messageSignal.NotifyAll();
+}
+
 // UTF-8 제목을 NSString으로 만든다(Windows와 같은 255 UTF-16 단위, 글자 경계에서 자름). 반환값은
 // autorelease 객체다. 잘못된 UTF-8은 nil이다.
 NSString* TitleString(StringView title) noexcept {
@@ -72,7 +89,10 @@ NSString* TitleString(StringView title) noexcept {
 
 class MacWindow final : public Window {
 public:
-    MacWindow() noexcept = default;
+    // 이벤트 배열 원소의 기본 생성자가 noexcept 표시가 없어도 UniquePtr::TryMake가 받도록 직접
+    // 둔다.
+    MacWindow() noexcept {
+    }
 
     ~MacWindow() override {
         RunOnMainThread(&DestroyOnMainThread, this);
@@ -95,8 +115,7 @@ public:
                                : Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
-    void PumpEvents(input::InputQueue& queue) noexcept override {
-        mac::CycleFrameAutoreleasePool();
+    void TakeEvents(input::InputQueue& queue) noexcept override {
         LockGuard guard(mutex_);
         for (usize index = 0; index < pendingCount_; ++index) {
             (void)queue.Push(pending_[index]);
@@ -161,7 +180,7 @@ public:
     }
 
     Result<void> SetTitle(StringView title) noexcept override {
-        if (!title.IsValidUtf8()) {
+        if (!title.ValidateUtf8()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -187,18 +206,26 @@ public:
     // --- 메인 스레드 쪽(view·delegate가 부른다) ---
 
     void Push(const input::InputEvent& event) noexcept {
-        LockGuard guard(mutex_);
-        if (pendingCount_ == PendingEventCapacity) {
-            overflowed_ = true;
-            return;
+        {
+            LockGuard guard(mutex_);
+            if (pendingCount_ == PendingEventCapacity) {
+                overflowed_ = true;
+            } else {
+                pending_[pendingCount_++] = event;
+            }
         }
 
-        pending_[pendingCount_++] = event;
+        SignalMessages();
     }
 
-    void RequestClose() noexcept {
-        LockGuard guard(mutex_);
-        closeRequested_ = true;
+    // 닫기 버튼(메인 스레드)과 코드의 닫기 요청(게임 lane)이 같이 쓴다. 창은 파괴하지 않는다.
+    void RequestClose() noexcept override {
+        {
+            LockGuard guard(mutex_);
+            closeRequested_ = true;
+        }
+
+        SignalMessages();
     }
 
     void UpdateSize() noexcept {
@@ -211,6 +238,7 @@ public:
             width_ = width;
             height_ = height;
             resized_ = true;
+            SignalMessages();
         }
     }
 
@@ -226,8 +254,12 @@ public:
     }
 
     void SetMinimized(bool minimized) noexcept {
-        LockGuard guard(mutex_);
-        minimized_ = minimized;
+        {
+            LockGuard guard(mutex_);
+            minimized_ = minimized;
+        }
+
+        SignalMessages();
     }
 
     // view 좌표의 마우스 위치를 client 픽셀로 바꾼다.
@@ -404,8 +436,13 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return Result<UniquePtr<Window>>::Failure(error);
     };
 
-    if (desc.width == 0 || desc.height == 0 || !desc.title.IsValidUtf8()) {
+    if (desc.width == 0 || desc.height == 0 || !desc.title.ValidateUtf8()) {
         return fail(ErrorCode::InvalidArgument, nullptr);
+    }
+
+    // 직접 그린 테두리(Custom)는 Windows만 지원한다.
+    if (!SupportsFrame(desc.frame)) {
+        return fail(ErrorCode::Unsupported, nullptr);
     }
 
     // Cocoa 창은 메인 스레드 호스트(RunCocoaMainThreadHost)가 run loop를 도는 프로세스에서만
@@ -433,6 +470,49 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
 
 DesktopSessionState QueryDesktopSessionState() noexcept {
     return DesktopSessionState::Unknown;
+}
+
+bool Window::SupportsFrame(WindowFrame frame) noexcept {
+    return frame == WindowFrame::System;
+}
+
+// 끌기 그림 창은 아직 없다(UiToolkit 끌기는 그림 없이 동작한다).
+Result<UniquePtr<DragImage>> DragImage::Create(Allocator&, const Window&, IntVec2, IntVec2,
+                                               Span<const uint8>, uint8) noexcept {
+    return Result<UniquePtr<DragImage>>::Failure(ErrorCode::Unsupported);
+}
+
+// macOS 창은 Retina 배율을 OS가 늘 알려 준다(backingScaleFactor). 따로 켤 것이 없다.
+bool EnableHighDpiAwareness() noexcept {
+    return false;
+}
+
+// 다른 스레드가 보낸 메시지를 기다리는 Win32 개념이 없다.
+void PumpSentMessages() noexcept {
+}
+
+// Cocoa 이벤트는 메인 스레드 run loop가 받아 창 큐에 넣으므로 게임 lane이 펌프할 OS 메시지가 없다.
+// 대신 게임 스레드의 프레임 autorelease pool을 여기서 비운다(루프마다 한 번 부른다).
+void PumpMessages() noexcept {
+    mac::CycleFrameAutoreleasePool();
+}
+
+void WaitForMessages(uint32 milliseconds) noexcept {
+    LockGuard guard(messageGate);
+    if (messageSignals == consumedSignals) {
+        (void)messageSignal.Wait(messageGate, milliseconds);
+    }
+
+    consumedSignals = messageSignals;
+}
+
+bool HasPendingWindowEvents() noexcept {
+    LockGuard guard(messageGate);
+    return messageSignals != consumedSignals;
+}
+
+void WakeMessageWait() noexcept {
+    SignalMessages();
 }
 
 } // namespace rocks::platform

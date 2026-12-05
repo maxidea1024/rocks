@@ -43,6 +43,50 @@
     "patches": []
   },
   "hosts": {
+    "macos-arm64": {
+      "archive": {
+        "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-SpirvCross-1.4.363.0-r1/SpirvCross-1.4.363.0-r1-macos-arm64.tar.gz",
+        "sha256": "a8f0d911c37bcb4e668c7f49ade86a819033df510de4eba66632575f484a58ab",
+        "size": 7517346
+      },
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6",
+          "size": 11358,
+          "role": "notice"
+        },
+        {
+          "path": "lib/libspirv-cross-c-shared.dylib.dSYM/Contents/Info.plist",
+          "sha256": "c74ee0ff1286b4b26391d7f46b1c2d309b5b27820d29805530ebd9c3d947ad64",
+          "blake3": "5aa47837b337956490033845a98b5fc9512ba769b556e65d59a8843300bcb666",
+          "size": 658,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libspirv-cross-c-shared.dylib.dSYM/Contents/Resources/DWARF/libspirv-cross-c-shared.dylib",
+          "sha256": "52cb5b6af10d324d09748c973e7de336e9d3209aaebe02578f6251f00e91264f",
+          "blake3": "279734a283fc74015ad1faac7ca419a84c05662f4ebb78557ac3cb544fff78a0",
+          "size": 27212900,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libspirv-cross-c-shared.dylib.dSYM/Contents/Resources/Relocations/aarch64/libspirv-cross-c-shared.dylib.yml",
+          "sha256": "907ee0782292b3ba309dd64b7409a91f9983b6501f512c0ad66684010554d2a0",
+          "blake3": "f64b38a1a223c557f328ed9e80e1f52bd7392fc4fdc6be4dd6b0f6cf5c33b87a",
+          "size": 1208318,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libspirv-cross-c-shared.dylib",
+          "sha256": "05758d403f1a15e802ddbc85bac110654703d11e8585958a606c5295b39c4f04",
+          "blake3": "34416321045e8006ee7d5124e7f91265668188b30a263acb4b03831ce48c8492",
+          "size": 2523936,
+          "role": "runtime"
+        }
+      ]
+    },
     "windows-x64": {
       "archive": {
         "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-SpirvCross-1.4.363.0-r1/SpirvCross-1.4.363.0-r1-windows-x64.tar.gz",

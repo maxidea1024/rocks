@@ -42,6 +42,7 @@
 #include <D3D12Graphics/D3D12Device.h>
 #include <Graphics/GpuFenceEvent.h>
 #include <Graphics/GraphicsLog.h>
+#include <MetalGraphics/MetalDevice.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
 #endif
@@ -1031,6 +1032,7 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     BackendResult glesDesktop(allocator);
     BackendResult vulkan(allocator);
     BackendResult vulkanSoftware(allocator);
+    BackendResult metal(allocator);
     graphics::DeviceCreateReport report;
     RunBackend("D3D12", graphics::CreateD3D12Device(allocator, desc, &report), d3d12, &report);
     graphics::DeviceDesc software = desc;
@@ -1066,12 +1068,15 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
            "executables\n");
 #endif
     RunVulkan(allocator, desc, vulkan, vulkanSoftware);
+    // macOS Apple silicon의 Metal이다(다른 OS에서는 Unsupported로 NOT RUN).
+    RunBackend("Metal", graphics::CreateMetalDevice(allocator, desc, &report), metal, &report);
     // 엔진 셰이더 probe의 장치 사이 대조(Docs/Design/EngineShaders 8.5절)와 coverage 사유.
     failures += ReportEngineShaderCrossDevice();
     if (engineShadersOnly || cookedShadersOnly || texturesOnly || shaderReloadOnly ||
         rendererOnly) {
         const bool ranAny = d3d12.ran || warp.ran || d3d11.ran || d3d11Warp.ran ||
-                            glesProfile.ran || glesDesktop.ran || vulkan.ran || vulkanSoftware.ran;
+                            glesProfile.ran || glesDesktop.ran || vulkan.ran ||
+                            vulkanSoftware.ran || metal.ran;
         printf("%s self-test: %s (%u failure%s)\n",
                engineShadersOnly   ? "Engine shader"
                : cookedShadersOnly ? "Cooked shader"
@@ -1094,11 +1099,12 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     Compare(d3d12, vulkan, "D3D12 vs Vulkan");
     Compare(d3d12, vulkanSoftware, "D3D12 vs Vulkan software");
     const bool anyRan = d3d12.ran || warp.ran || d3d11.ran || d3d11Warp.ran || glesProfile.ran ||
-                        glesDesktop.ran || vulkan.ran || vulkanSoftware.ran;
+                        glesDesktop.ran || vulkan.ran || vulkanSoftware.ran || metal.ran;
     if (!anyRan) {
-        Log::Error(graphics::LogGraphics,
-                   "No graphics backend could create a device (D3D12, D3D11, OpenGL ES, Vulkan and "
-                   "their software fallbacks all failed); see the warnings above for each stage");
+        Log::Error(
+            graphics::LogGraphics,
+            "No graphics backend could create a device (D3D12, D3D11, OpenGL ES, Vulkan, Metal and "
+            "their software fallbacks all failed); see the warnings above for each stage");
     }
     printf("Graphics self-test: %s (%u failure%s)\n",
            failures == 0 && anyRan ? "PASS" : (anyRan ? "FAIL" : "NOT RUN"), failures,

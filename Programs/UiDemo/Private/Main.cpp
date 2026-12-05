@@ -26,6 +26,7 @@
 #include <Core/ScopeExit.h>
 #include <Core/Text/NumberText.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
@@ -221,7 +222,12 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
+    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다).
+#if ROCKS_PLATFORM_MAC
+    auto created = graphics::CreateMetalDevice(allocator, {});
+#else
     auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
+#endif
     if (!created) {
         return 1;
     }
