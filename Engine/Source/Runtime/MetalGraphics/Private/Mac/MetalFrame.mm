@@ -23,9 +23,76 @@ MTLLoadAction LoadOf(LoadAction action) noexcept {
     return MTLLoadActionDontCare;
 }
 
-// 그리기 단계 순서(ConstantBufferStageIndex)의 Vertex·Pixel만 다룬다.
+// 단계 순서(ConstantBufferStageIndex)다.
 constexpr uint32 VertexStage = 0;
 constexpr uint32 PixelStage = 1;
+constexpr uint32 ComputeStage = 2;
+
+// ApplyConstants·ApplySlots가 자원을 거는 encoder 감쌈이다. render는 VS·PS, compute는 CS만 받는다.
+struct RenderBinder {
+    id<MTLRenderCommandEncoder> encoder;
+
+    static bool Accepts(uint32 stage) noexcept {
+        return stage == VertexStage || stage == PixelStage;
+    }
+
+    void Bytes(uint32 stage, const void* data, NSUInteger length, NSUInteger index) const noexcept {
+        if (stage == VertexStage) {
+            [encoder setVertexBytes:data length:length atIndex:index];
+        } else {
+            [encoder setFragmentBytes:data length:length atIndex:index];
+        }
+    }
+
+    void Buffer(uint32 stage, id<MTLBuffer> buffer, NSUInteger offset,
+                NSUInteger index) const noexcept {
+        if (stage == VertexStage) {
+            [encoder setVertexBuffer:buffer offset:offset atIndex:index];
+        } else {
+            [encoder setFragmentBuffer:buffer offset:offset atIndex:index];
+        }
+    }
+
+    void Texture(uint32 stage, id<MTLTexture> texture, NSUInteger index) const noexcept {
+        if (stage == VertexStage) {
+            [encoder setVertexTexture:texture atIndex:index];
+        } else {
+            [encoder setFragmentTexture:texture atIndex:index];
+        }
+    }
+
+    void Sampler(uint32 stage, id<MTLSamplerState> sampler, NSUInteger index) const noexcept {
+        if (stage == VertexStage) {
+            [encoder setVertexSamplerState:sampler atIndex:index];
+        } else {
+            [encoder setFragmentSamplerState:sampler atIndex:index];
+        }
+    }
+};
+
+struct ComputeBinder {
+    id<MTLComputeCommandEncoder> encoder;
+
+    static bool Accepts(uint32 stage) noexcept {
+        return stage == ComputeStage;
+    }
+
+    void Bytes(uint32, const void* data, NSUInteger length, NSUInteger index) const noexcept {
+        [encoder setBytes:data length:length atIndex:index];
+    }
+
+    void Buffer(uint32, id<MTLBuffer> buffer, NSUInteger offset, NSUInteger index) const noexcept {
+        [encoder setBuffer:buffer offset:offset atIndex:index];
+    }
+
+    void Texture(uint32, id<MTLTexture> texture, NSUInteger index) const noexcept {
+        [encoder setTexture:texture atIndex:index];
+    }
+
+    void Sampler(uint32, id<MTLSamplerState> sampler, NSUInteger index) const noexcept {
+        [encoder setSamplerState:sampler atIndex:index];
+    }
+};
 
 } // namespace
 
@@ -311,6 +378,7 @@ Result<void> MetalDevice::BeginRecording(const Target& target,
     passDescriptor_ = ObjRef<MTLRenderPassDescriptor*>::Retain(pass);
     renderEncoder_.Reset();
     blitEncoder_.Reset();
+    computeEncoder_.Reset();
     renderOpened_ = false;
     target_ = target;
     recording_ = true;
@@ -321,8 +389,10 @@ Result<void> MetalDevice::BeginRecording(const Target& target,
     }
 
     boundIndex_ = {};
-    for (BufferViewHandle& view : boundViews_) {
-        view = {};
+    for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
+        boundViews_[slot] = {};
+        boundWriteViews_[slot] = {};
+        boundWriteTextures_[slot] = {};
     }
 
     for (uint32 stage = 0; stage < ConstantBufferStageCount; ++stage) {
@@ -368,6 +438,11 @@ id<MTLRenderCommandEncoder> MetalDevice::RenderEncoder() noexcept {
         blitEncoder_.Reset();
     }
 
+    if (computeEncoder_) {
+        [computeEncoder_.Get() endEncoding];
+        computeEncoder_.Reset();
+    }
+
     MTLRenderPassDescriptor* pass = passDescriptor_.Get();
     if (renderOpened_) {
         // 앞 encoder가 저장한 내용을 잇는다(clear는 처음 한 번만).
@@ -395,6 +470,11 @@ id<MTLBlitCommandEncoder> MetalDevice::BlitEncoder() noexcept {
         renderEncoder_.Reset();
     }
 
+    if (computeEncoder_) {
+        [computeEncoder_.Get() endEncoding];
+        computeEncoder_.Reset();
+    }
+
     if (!blitEncoder_) {
         @autoreleasepool {
             blitEncoder_ = ObjRef<id<MTLBlitCommandEncoder>>::Retain(
@@ -405,10 +485,36 @@ id<MTLBlitCommandEncoder> MetalDevice::BlitEncoder() noexcept {
     return blitEncoder_.Get();
 }
 
+id<MTLComputeCommandEncoder> MetalDevice::ComputeEncoder() noexcept {
+    if (renderEncoder_) {
+        [renderEncoder_.Get() endEncoding];
+        renderEncoder_.Reset();
+    }
+
+    if (blitEncoder_) {
+        [blitEncoder_.Get() endEncoding];
+        blitEncoder_.Reset();
+    }
+
+    if (!computeEncoder_) {
+        @autoreleasepool {
+            computeEncoder_ = ObjRef<id<MTLComputeCommandEncoder>>::Retain(
+                [frameCommands_.Get() computeCommandEncoder]);
+        }
+    }
+
+    return computeEncoder_.Get();
+}
+
 void MetalDevice::EndEncoders() noexcept {
     if (renderEncoder_) {
         [renderEncoder_.Get() endEncoding];
         renderEncoder_.Reset();
+    }
+
+    if (computeEncoder_) {
+        [computeEncoder_.Get() endEncoding];
+        computeEncoder_.Reset();
     }
 
     if (blitEncoder_) {
@@ -624,8 +730,8 @@ Result<void> MetalDevice::SetConstantData(ShaderStage stage, uint32 slot,
     return Result<void>::Success();
 }
 
-bool MetalDevice::ApplyConstants(id<MTLRenderCommandEncoder> encoder,
-                                 const PipelineRecord& pipeline) noexcept {
+template <class Binder>
+bool MetalDevice::ApplyConstants(const Binder& binder, const PipelineRecord& pipeline) noexcept {
     uint32 bytes[ConstantBufferStageCount][MaxConstantBufferSlots] = {};
     const ConstantBufferSlots& slots = pipeline.slots.constantSlots;
     for (uint32 stage = 0; stage < ConstantBufferStageCount; ++stage) {
@@ -648,7 +754,11 @@ bool MetalDevice::ApplyConstants(id<MTLRenderCommandEncoder> encoder,
         return false;
     }
 
-    for (uint32 stage = VertexStage; stage <= PixelStage; ++stage) {
+    for (uint32 stage = 0; stage < ConstantBufferStageCount; ++stage) {
+        if (!Binder::Accepts(stage)) {
+            continue;
+        }
+
         for (uint32 slot = 0; slot < MaxConstantBufferSlots; ++slot) {
             if ((slots.usedMask[stage] & (1u << slot)) == 0) {
                 continue;
@@ -661,16 +771,9 @@ bool MetalDevice::ApplyConstants(id<MTLRenderCommandEncoder> encoder,
             }
 
             if (buffer == nil) {
-                const void* data = inlineConstants_[stage][slot];
-                if (stage == VertexStage) {
-                    [encoder setVertexBytes:data length:bound.bytes atIndex:slot];
-                } else {
-                    [encoder setFragmentBytes:data length:bound.bytes atIndex:slot];
-                }
-            } else if (stage == VertexStage) {
-                [encoder setVertexBuffer:buffer offset:0 atIndex:slot];
+                binder.Bytes(stage, inlineConstants_[stage][slot], bound.bytes, slot);
             } else {
-                [encoder setFragmentBuffer:buffer offset:0 atIndex:slot];
+                binder.Buffer(stage, buffer, 0, slot);
             }
         }
     }
@@ -688,8 +791,8 @@ const TextureRecord* MetalDevice::BoundTexture(uint32 stage, uint32 slot) const 
     return texture;
 }
 
-bool MetalDevice::ApplySlots(id<MTLRenderCommandEncoder> encoder,
-                             const PipelineRecord& pipeline) noexcept {
+template <class Binder>
+bool MetalDevice::ApplySlots(const Binder& binder, const PipelineRecord& pipeline) noexcept {
     for (uint32 index = 0; index < pipeline.slots.count; ++index) {
         const PipelineSlotBinding& binding = pipeline.slots.bindings[index];
         if (binding.role == PipelineSlotRole::SharedSampler &&
@@ -699,27 +802,21 @@ bool MetalDevice::ApplySlots(id<MTLRenderCommandEncoder> encoder,
     }
 
     // 구조화 버퍼의 byte 수(SPIRV-Cross 크기 side table, Metal buffer 인덱스로 찾는다)다.
-    uint32 sizes[2][MaxBufferSizeEntries] = {};
+    uint32 sizes[ConstantBufferStageCount][MaxBufferSizeEntries] = {};
     for (uint32 index = 0; index < pipeline.slots.count; ++index) {
         const PipelineSlotBinding& binding = pipeline.slots.bindings[index];
         const uint32 stage = ConstantBufferStageIndex(binding.stage);
-        if (stage > PixelStage) {
+        if (stage >= ConstantBufferStageCount || !Binder::Accepts(stage)) {
             continue;
         }
 
         const NSUInteger location = binding.location;
-        const bool vertex = stage == VertexStage;
         switch (binding.role) {
         case PipelineSlotRole::Texture: {
             const TextureRecord* bound = BoundTexture(stage, binding.location);
-            id<MTLTexture> texture =
-                bound->sampleView ? bound->sampleView.Get() : bound->texture.Get();
-            if (vertex) {
-                [encoder setVertexTexture:texture atIndex:location];
-            } else {
-                [encoder setFragmentTexture:texture atIndex:location];
-            }
-
+            binder.Texture(stage,
+                           bound->sampleView ? bound->sampleView.Get() : bound->texture.Get(),
+                           location);
             break;
         }
         case PipelineSlotRole::Sampler:
@@ -730,27 +827,20 @@ bool MetalDevice::ApplySlots(id<MTLRenderCommandEncoder> encoder,
                 sampler = BoundTexture(stage, binding.pair)->sampler;
             }
 
-            if (vertex) {
-                [encoder setVertexSamplerState:sampler atIndex:location];
-            } else {
-                [encoder setFragmentSamplerState:sampler atIndex:location];
-            }
-
+            binder.Sampler(stage, sampler, location);
             break;
         }
-        case PipelineSlotRole::BufferView: {
-            const BufferViewRecord* record = bufferViews_.Find(boundViews_[binding.slot].slot);
+        case PipelineSlotRole::BufferView:
+        case PipelineSlotRole::WritableBuffer: {
+            const bool write = binding.role == PipelineSlotRole::WritableBuffer;
+            const BufferViewRecord* record = bufferViews_.Find(
+                (write ? boundWriteViews_[binding.slot] : boundViews_[binding.slot]).slot);
             if (record == nullptr) {
                 return false;
             }
 
             if (record->kind == BufferViewKind::Typed) {
-                if (vertex) {
-                    [encoder setVertexTexture:record->texture.Get() atIndex:location];
-                } else {
-                    [encoder setFragmentTexture:record->texture.Get() atIndex:location];
-                }
-
+                binder.Texture(stage, record->texture.Get(), location);
                 break;
             }
 
@@ -758,31 +848,26 @@ bool MetalDevice::ApplySlots(id<MTLRenderCommandEncoder> encoder,
                 sizes[stage][location] = static_cast<uint32>(record->bytes);
             }
 
-            if (vertex) {
-                [encoder setVertexBuffer:record->buffer.Get()
-                                  offset:static_cast<NSUInteger>(record->offset)
-                                 atIndex:location];
-            } else {
-                [encoder setFragmentBuffer:record->buffer.Get()
-                                    offset:static_cast<NSUInteger>(record->offset)
-                                   atIndex:location];
+            binder.Buffer(stage, record->buffer.Get(), static_cast<NSUInteger>(record->offset),
+                          location);
+            break;
+        }
+        case PipelineSlotRole::WritableTexture: {
+            const TextureRecord* record = textures_.Find(boundWriteTextures_[binding.slot].slot);
+            if (record == nullptr) {
+                return false;
             }
 
+            binder.Texture(stage, record->texture.Get(), location);
             break;
         }
-        case PipelineSlotRole::WritableBuffer:
-        case PipelineSlotRole::WritableTexture:
-            // compute 전용이다(Metal 장치는 아직 compute가 없다).
-            break;
         }
     }
 
-    if (pipeline.sizeIndex[0] != NoSizeIndex) {
-        [encoder setVertexBytes:sizes[0] length:sizeof(sizes[0]) atIndex:pipeline.sizeIndex[0]];
-    }
-
-    if (pipeline.sizeIndex[1] != NoSizeIndex) {
-        [encoder setFragmentBytes:sizes[1] length:sizeof(sizes[1]) atIndex:pipeline.sizeIndex[1]];
+    for (uint32 stage = 0; stage < ConstantBufferStageCount; ++stage) {
+        if (Binder::Accepts(stage) && pipeline.sizeIndex[stage] != NoSizeIndex) {
+            binder.Bytes(stage, sizes[stage], sizeof(sizes[stage]), pipeline.sizeIndex[stage]);
+        }
     }
 
     return true;
@@ -838,9 +923,10 @@ id<MTLRenderCommandEncoder> MetalDevice::PrepareDraw(bool indexed) noexcept {
         return nil;
     }
 
-    id<MTLRenderPipelineState> state = PipelineStateFor(*pipeline);
+    id<MTLRenderPipelineState> state = pipeline->compute ? nil : PipelineStateFor(*pipeline);
     id<MTLRenderCommandEncoder> encoder = state != nil ? RenderEncoder() : nil;
-    if (encoder == nil || !ApplyConstants(encoder, *pipeline) || !ApplySlots(encoder, *pipeline)) {
+    const RenderBinder binder{encoder};
+    if (encoder == nil || !ApplyConstants(binder, *pipeline) || !ApplySlots(binder, *pipeline)) {
         return nil;
     }
 
@@ -969,30 +1055,104 @@ void MetalDevice::DrawIndexedIndirect(BufferHandle arguments, uint64 offset) noe
               indirectBufferOffset:static_cast<NSUInteger>(offset)];
 }
 
-// compute는 아직 없다(CreateComputePipeline이 Unsupported라 묶일 파이프라인이 없다).
+id<MTLComputeCommandEncoder> MetalDevice::PrepareDispatch() noexcept {
+    const PipelineRecord* pipeline = pipelines_.Find(boundPipeline_);
+    if (!recording_ || pipeline == nullptr || !pipeline->compute || !BufferViewsBound()) {
+        return nil;
+    }
+
+    // 쓰기 slot마다 맞는 view가 묶여야 한다(D3D11 PrepareDispatch와 같은 판정).
+    BoundBufferViewInfo written[MaxDrawBufferViews] = {};
+    for (uint32 slot = 0; slot < MaxDrawBufferViews; ++slot) {
+        const BufferViewRecord* view = bufferViews_.Find(boundWriteViews_[slot].slot);
+        if (view != nullptr) {
+            written[slot] = {true, view->kind, view->shaderType, view->stride};
+        }
+
+        if ((pipeline->writeTextures & (1u << slot)) != 0 &&
+            textures_.Find(boundWriteTextures_[slot].slot) == nullptr) {
+            return nil;
+        }
+    }
+
+    if (!DrawBufferSlotsSatisfied(pipeline->writeSlots, written)) {
+        return nil;
+    }
+
+    id<MTLComputeCommandEncoder> encoder = ComputeEncoder();
+    const ComputeBinder binder{encoder};
+    if (encoder == nil || !ApplyConstants(binder, *pipeline) || !ApplySlots(binder, *pipeline)) {
+        return nil;
+    }
+
+    [encoder setComputePipelineState:pipeline->computeState.Get()];
+    [encoder setBytes:constantValues_
+               length:sizeof(constantValues_)
+              atIndex:RootConstantsBufferIndex];
+    return encoder;
+}
+
 void MetalDevice::Dispatch(uint32 groupCountX, uint32 groupCountY, uint32 groupCountZ) noexcept {
-    (void)groupCountX;
-    (void)groupCountY;
-    (void)groupCountZ;
     platform::LockGuard lock(gate_);
-    ++ignoredDraws_;
+    const uint32 counts[3] = {groupCountX, groupCountY, groupCountZ};
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        if (counts[axis] > caps_.limits.computeGroupCount[axis]) {
+            ++ignoredDraws_;
+            return;
+        }
+    }
+
+    id<MTLComputeCommandEncoder> encoder = PrepareDispatch();
+    if (encoder == nil) {
+        ++ignoredDraws_;
+        return;
+    }
+
+    if (groupCountX == 0 || groupCountY == 0 || groupCountZ == 0) {
+        return;
+    }
+
+    [encoder dispatchThreadgroups:MTLSizeMake(groupCountX, groupCountY, groupCountZ)
+            threadsPerThreadgroup:pipelines_.Find(boundPipeline_)->threads];
 }
 
 void MetalDevice::DispatchIndirect(BufferHandle arguments, uint64 offset) noexcept {
-    (void)arguments;
-    (void)offset;
     platform::LockGuard lock(gate_);
-    ++ignoredDraws_;
+    id<MTLBuffer> buffer = IndirectArguments(arguments, offset, sizeof(DispatchIndirectArguments));
+    id<MTLComputeCommandEncoder> encoder = buffer != nil ? PrepareDispatch() : nil;
+    if (encoder == nil) {
+        ++ignoredDraws_;
+        return;
+    }
+
+    [encoder dispatchThreadgroupsWithIndirectBuffer:buffer
+                               indirectBufferOffset:static_cast<NSUInteger>(offset)
+                              threadsPerThreadgroup:pipelines_.Find(boundPipeline_)->threads];
 }
 
 void MetalDevice::SetWritableBufferView(uint32 slot, BufferViewHandle view) noexcept {
-    (void)slot;
-    (void)view;
+    platform::LockGuard lock(gate_);
+    if (slot >= MaxDrawBufferViews) {
+        return;
+    }
+
+    const BufferViewRecord* record = bufferViews_.Find(view.slot);
+    const bool writable = record != nullptr && record->access == ViewAccess::ReadWrite;
+    boundWriteViews_[slot] = writable ? view : BufferViewHandle{};
+    // 쓰기 slot은 버퍼·텍스처가 같은 번호 공간이다(나중에 묶은 하나만 남는다).
+    boundWriteTextures_[slot] = {};
 }
 
 void MetalDevice::SetWritableTexture(uint32 slot, TextureHandle view) noexcept {
-    (void)slot;
-    (void)view;
+    platform::LockGuard lock(gate_);
+    if (slot >= MaxDrawBufferViews) {
+        return;
+    }
+
+    const TextureRecord* record = textures_.Find(view.slot);
+    const bool writable = record != nullptr && record->writable;
+    boundWriteTextures_[slot] = writable ? view : TextureHandle{};
+    boundWriteViews_[slot] = {};
 }
 
 void MetalDevice::SetViewport(const Viewport& viewport) noexcept {

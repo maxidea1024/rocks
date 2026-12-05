@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Memory.h>
 #include <PlatformWindow/Window.h>
+#include <ShaderCore/ShaderMetalCodeHeader.h>
 
 namespace rocks::graphics::metal {
 
@@ -64,10 +65,21 @@ uint32 SizeIndexOf(const shader::ShaderBindingLayout& layout) noexcept {
 }
 
 // 셰이더 코드 하나를 라이브러리로 읽어 첫 함수(SPIRV-Cross 진입점, main0 등)를 얻는다. 코드는
-// metallib(머리 "MTLB")이거나, MetalToolchain이 없는 개발 환경의 MSL 소스(UTF-8)다 — 소스는 여기서
-// 컴파일한다(MSL 2.4, 형식 mslVersion).
-id<MTLFunction> LoadFunction(id<MTLDevice> device, Span<const uint8> code,
-                             NSError** error) noexcept {
+// ShaderMetalCodeHeader 머리 뒤에 metallib(머리 "MTLB")이거나, MetalToolchain이 없는 개발 환경의
+// MSL 소스(UTF-8)다 — 소스는 여기서 컴파일한다(MSL 2.4, 형식 mslVersion). header가 있으면 머리를
+// 돌려준다.
+id<MTLFunction> LoadFunction(id<MTLDevice> device, Span<const uint8> shaderCode, NSError** error,
+                             shader::ShaderMetalCodeHeader* header = nullptr) noexcept {
+    shader::ShaderMetalCodeHeader read;
+    Span<const uint8> code;
+    if (!shader::ReadShaderMetalCodeHeader(shaderCode, read, code)) {
+        return nil;
+    }
+
+    if (header != nullptr) {
+        *header = read;
+    }
+
     const bool metallib =
         code.Size() >= 4 && code[0] == 'M' && code[1] == 'T' && code[2] == 'L' && code[3] == 'B';
     id<MTLLibrary> library = nil;
@@ -809,16 +821,82 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
     return Result<PipelineHandle>::Success(PipelineHandle{added.Value()});
 }
 
-// compute는 아직 없다(DeviceFeatures::computeShaders 거짓): Metal dispatch는 셰이더의 thread group
-// 크기가 필요한데 셰이더 layout에 그 값이 없다.
 Result<PipelineHandle>
 MetalDevice::CreateComputePipeline(const ComputePipelineDesc& desc) noexcept {
-    (void)desc;
     platform::LockGuard lock(gate_);
-    auto assigned = lastError_.TryAssign(
-        StringView("compute pipelines are not supported by the Metal device yet"));
-    (void)assigned;
-    return Result<PipelineHandle>::Failure(ErrorCode::Unsupported);
+    if (!ValidateComputePipelineDesc(desc)) {
+        auto failed = Fail("compute pipeline needs valid drawConstantBytes");
+        (void)failed;
+        return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    char error[PipelineSlotErrorBytes] = {};
+    const DeviceShaderCode* shader = nullptr;
+    PipelineRecord record;
+    record.drawConstantBytes = desc.drawConstantBytes;
+    if (!FindComputeShader(shaders_, desc, shader, error) ||
+        !ResolvePipelineSlots(Span<const DeviceShaderCode* const>(&shader, 1), desc.bindings,
+                              desc.drawConstantBytes, record.slots, error)) {
+        auto failed = Fail(error);
+        (void)failed;
+        return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (record.slots.debugBuffer) {
+        auto failed = Fail("the pixel debug buffer is not available on Metal yet");
+        (void)failed;
+        return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto reserved = ReserveRetireCapacity(1);
+    if (!reserved) {
+        return Result<PipelineHandle>::Failure(reserved.Error());
+    }
+
+    record.compute = true;
+    record.bufferSlots = record.slots.bufferSlots;
+    record.writeSlots = record.slots.writeSlots;
+    record.writeTextures = record.slots.writeTextures;
+    record.sizeIndex[ConstantBufferStageIndex(ShaderStage::Compute)] =
+        SizeIndexOf(shader->Layout());
+    @autoreleasepool {
+        NSError* failure = nil;
+        shader::ShaderMetalCodeHeader header;
+        id<MTLFunction> function = LoadFunction(device_.Get(), shader->Code(), &failure, &header);
+        if (function == nil) {
+            return FailWith<PipelineHandle>("compute shader library", failure);
+        }
+
+        const uint32* size = header.threadGroupSize;
+        const uint64 threads = static_cast<uint64>(size[0]) * size[1] * size[2];
+        if (threads == 0 || threads > caps_.limits.computeGroupInvocations) {
+            [function release];
+            auto failed = Fail("compute shader thread group size is missing or above the limit");
+            (void)failed;
+            return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        record.threads = MTLSizeMake(size[0], size[1], size[2]);
+        record.computeState = ObjRef<id<MTLComputePipelineState>>::Adopt(
+            [device_.Get() newComputePipelineStateWithFunction:function error:&failure]);
+        [function release];
+        if (!record.computeState) {
+            return FailWith<PipelineHandle>("newComputePipelineStateWithFunction", failure);
+        }
+
+        if (threads > [record.computeState.Get() maxTotalThreadsPerThreadgroup]) {
+            auto failed = Fail("compute shader thread group is larger than the pipeline allows");
+            (void)failed;
+            return Result<PipelineHandle>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto added = pipelines_.TryAdd(Move(record));
+    if (!added) {
+        return Result<PipelineHandle>::Failure(added.Error());
+    }
+
+    return Result<PipelineHandle>::Success(PipelineHandle{added.Value()});
 }
 
 id<MTLRenderPipelineState> MetalDevice::PipelineStateFor(PipelineRecord& pipeline) noexcept {
@@ -953,8 +1031,13 @@ void MetalDevice::Retire(PipelineHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->state), Move(record->swapState), Move(record->depthStencil),
-          Move(record->descriptor));
+    if (record->compute) {
+        Defer(Move(record->computeState));
+    } else {
+        Defer(Move(record->state), Move(record->swapState), Move(record->depthStencil),
+              Move(record->descriptor));
+    }
+
     auto removed = pipelines_.TryRemove(handle.slot);
     (void)removed;
 }

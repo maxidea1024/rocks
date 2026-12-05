@@ -5,6 +5,7 @@
 #include <Platform/Process.h>
 #include <ShaderCompilerCommon/ShaderSpirvBindings.h>
 #include <ShaderCompilerCommon/SpirvRewrite.h>
+#include <ShaderCore/ShaderMetalCodeHeader.h>
 #include <ShaderToolLoader/MetalToolchain.h>
 #include <ShaderToolLoader/ShaderToolCalls.h>
 #include <stdio.h>
@@ -109,6 +110,43 @@ bool RunTool(const char* executable, Span<const platform::ProcessArgument> argum
 
 platform::ProcessArgument Argument(const char* text) noexcept {
     return platform::ProcessArgument{text, strlen(text)};
+}
+
+// SPIR-V의 OpExecutionMode LocalSize(compute 스레드 그룹 크기)를 찾는다. 없으면 0이다.
+void FindLocalSize(Span<const uint32> words, uint32 (&size)[3]) noexcept {
+    constexpr usize HeaderWords = 5;
+    constexpr uint32 OpExecutionMode = 16;
+    constexpr uint32 ExecutionModeLocalSize = 17;
+    size[0] = size[1] = size[2] = 0;
+    usize index = HeaderWords;
+    while (index < words.Size()) {
+        const uint32 count = words[index] >> 16;
+        const uint32 opcode = words[index] & 0xFFFFu;
+        if (count == 0 || index + count > words.Size()) {
+            return;
+        }
+
+        if (opcode == OpExecutionMode && count == 6 && words[index + 2] == ExecutionModeLocalSize) {
+            size[0] = words[index + 3];
+            size[1] = words[index + 4];
+            size[2] = words[index + 5];
+            return;
+        }
+
+        index += count;
+    }
+}
+
+// 결과 코드(ShaderMetalCodeHeader 머리 + body)를 만든다.
+bool WithCodeHeader(const ShaderMetalCodeHeader& header, Span<const uint8> body,
+                    Array<uint8>& out) noexcept {
+    if (!out.TryResize(ShaderMetalCodeHeaderBytes + body.Size())) {
+        return false;
+    }
+
+    (void)WriteShaderMetalCodeHeader(header, Span<uint8>(out.Data(), out.Size()));
+    platform::MemoryCopy(out.Data() + ShaderMetalCodeHeaderBytes, body.Data(), body.Size());
+    return true;
 }
 
 } // namespace metal_format_detail
@@ -292,15 +330,22 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
         return;
     }
 
+    // compute 그룹 크기는 코드 머리로 장치에 넘긴다(ShaderMetalCodeHeader).
+    ShaderMetalCodeHeader header;
+    if (job.stage == ShaderStageCompute) {
+        FindLocalSize(rewritten.View(), header.threadGroupSize);
+    }
+
     // 개발 대체 모드(UseMetalSourceFallback)는 MSL 소스(UTF-8, NUL 없음)를 결과 값으로 낸다.
     if (context.metal->sourceOnly) {
         Array<uint8> text(allocator);
-        if (!text.TryResize(msl.View().ByteCount())) {
+        const Span<const uint8> source(reinterpret_cast<const uint8*>(msl.View().Data()),
+                                       msl.View().ByteCount());
+        if (!WithCodeHeader(header, source, text)) {
             FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
             return;
         }
 
-        platform::MemoryCopy(text.Data(), msl.View().Data(), text.Size());
         SucceedShaderJob(result, text, bound.bindingLayout);
         AddShaderJobWarnings(result, "DXC", warnings.View());
         return;
@@ -334,12 +379,18 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
 
     const platform::ProcessArgument libraryArguments[] = {Argument("-o"), Argument(LibraryName),
                                                           Argument(AirName)};
-    Array<uint8> code(allocator);
+    Array<uint8> metallib(allocator);
     if (!RunTool(context.metal->executables[MetalLibrarianIndex], libraryArguments,
                  context.scratchDirectory, toolDiagnostics) ||
-        !ReadBytes(library, code)) {
+        !ReadBytes(library, metallib)) {
         FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "metallib failed",
                       toolDiagnostics.View());
+        return;
+    }
+
+    Array<uint8> code(allocator);
+    if (!WithCodeHeader(header, metallib.View(), code)) {
+        FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
         return;
     }
 

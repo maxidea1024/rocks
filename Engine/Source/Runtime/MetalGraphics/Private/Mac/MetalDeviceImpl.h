@@ -99,6 +99,13 @@ struct PipelineRecord {
     // 고정 slot 표(셰이더 layout의 Metal 인덱스)다.
     PipelineSlots slots;
     ObjRef<id<MTLRenderPipelineState>> state;
+    // compute 파이프라인 상태와 셰이더의 스레드 그룹 크기(ShaderMetalCodeHeader)다.
+    ObjRef<id<MTLComputePipelineState>> computeState;
+    MTLSize threads = {0, 0, 0};
+    bool compute = false;
+    // compute가 쓰는 버퍼 view slot과 쓰기 텍스처 slot 마스크다.
+    DrawBufferSlots writeSlots;
+    uint32 writeTextures = 0;
     // 스왑체인 패스용 변형이다(색 0이 RGBA8UnormSrgb인 파이프라인을 BGRA8Unorm_sRGB로, 처음 쓸 때
     // 만든다). descriptor는 그 변형을 만들 원본이다.
     ObjRef<id<MTLRenderPipelineState>> swapState;
@@ -115,8 +122,9 @@ struct PipelineRecord {
     uint32 streamMask = 0;
     DrawBufferSlots bufferSlots;
     uint32 drawConstantBytes = 0;
-    // 단계(VS·PS)마다 셰이더 버퍼 크기 side table의 buffer 인덱스다(없으면 NoSizeIndex).
-    uint32 sizeIndex[2] = {NoSizeIndex, NoSizeIndex};
+    // 단계(VS·PS·CS, ConstantBufferStageIndex)마다 셰이더 버퍼 크기 side table의 buffer
+    // 인덱스다(없으면 NoSizeIndex).
+    uint32 sizeIndex[3] = {NoSizeIndex, NoSizeIndex, NoSizeIndex};
     bool writesDepthStencil = false;
     // 색 0이 RGBA8UnormSrgb다(스왑체인 패스에서 변형을 쓴다).
     bool swapVariant = false;
@@ -415,14 +423,20 @@ private:
     id<MTLBlitCommandEncoder> BlitEncoder() noexcept;
     // 열린 encoder를 모두 닫는다.
     void EndEncoders() noexcept;
+    // compute encoder다(render·blit encoder를 닫고 연다).
+    id<MTLComputeCommandEncoder> ComputeEncoder() noexcept;
     // 그리기 직전 조건을 보고 모든 상태를 encoder에 건다. 그릴 수 없으면 nil이다.
     id<MTLRenderCommandEncoder> PrepareDraw(bool indexed) noexcept;
-    // 파이프라인이 읽는 상수 버퍼를 건다. 하나라도 없거나 작으면 거짓이다.
-    bool ApplyConstants(id<MTLRenderCommandEncoder> encoder,
-                        const PipelineRecord& pipeline) noexcept;
-    // 파이프라인 slot 표대로 텍스처·샘플러·버퍼 view와 크기 side table을 건다. 공유 샘플러에 준
-    // 값이 없으면 거짓이다.
-    bool ApplySlots(id<MTLRenderCommandEncoder> encoder, const PipelineRecord& pipeline) noexcept;
+    // dispatch 직전 조건을 보고 compute 상태를 건다. 할 수 없으면 nil이다.
+    id<MTLComputeCommandEncoder> PrepareDispatch() noexcept;
+    // 파이프라인이 읽는 상수 버퍼를 binder(render·compute encoder 감쌈, MetalFrame.mm)로 건다.
+    // 하나라도 없거나 작으면 거짓이다.
+    template <class Binder>
+    bool ApplyConstants(const Binder& binder, const PipelineRecord& pipeline) noexcept;
+    // 파이프라인 slot 표대로 텍스처·샘플러·버퍼 view·쓰기 자원과 크기 side table을 건다. 공유
+    // 샘플러에 준 값이 없거나 쓰기 자원이 없으면 거짓이다.
+    template <class Binder>
+    bool ApplySlots(const Binder& binder, const PipelineRecord& pipeline) noexcept;
     // 지금 패스에 맞는 파이프라인 상태다(스왑체인 패스면 BGRA 변형).
     id<MTLRenderPipelineState> PipelineStateFor(PipelineRecord& pipeline) noexcept;
     const TextureRecord* BoundTexture(uint32 stage, uint32 slot) const noexcept;
@@ -559,6 +573,7 @@ private:
     ObjRef<MTLRenderPassDescriptor*> passDescriptor_;
     ObjRef<id<MTLRenderCommandEncoder>> renderEncoder_;
     ObjRef<id<MTLBlitCommandEncoder>> blitEncoder_;
+    ObjRef<id<MTLComputeCommandEncoder>> computeEncoder_;
     // 이 기록에서 render encoder를 연 적이 있다(다시 열 때는 Load로 연다).
     bool renderOpened_ = false;
     // 스왑체인 패스 대상 복사(CopyPassTarget)의 그리기 파이프라인이다. drawable(BGRA8)과 대상
@@ -586,6 +601,9 @@ private:
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
     BoundIndexBuffer boundIndex_;
     BufferViewHandle boundViews_[MaxDrawBufferViews];
+    // compute 쓰기 slot이다(버퍼와 텍스처가 같은 번호 공간 — 나중에 묶은 하나만 남는다).
+    BufferViewHandle boundWriteViews_[MaxDrawBufferViews];
+    TextureHandle boundWriteTextures_[MaxDrawBufferViews];
     SlotHandle boundTextures_[ConstantBufferStageCount][MaxResourceSlots] = {};
     id<MTLSamplerState> boundSamplers_[ConstantBufferStageCount][MaxResourceSlots] = {};
     uint32 stencilReference_ = 0;

@@ -233,7 +233,7 @@ void MetalDevice::QueryCaps() noexcept {
     DeviceLimits& limits = caps.limits;
     limits.vertex = stage;
     limits.pixel = stage;
-    // compute는 아직 없다(아래 computeShaders). 한도는 형식 값이다.
+    // compute 한도는 형식 값이다(storage image는 compute만).
     limits.compute = stage;
     limits.compute.storageImages = StageStorageImages;
     limits.pipelineSampledTextures = stage.sampledTextures * 2;
@@ -283,8 +283,8 @@ void MetalDevice::QueryCaps() noexcept {
     limits.samplerAnisotropy = MaxAnisotropy;
 
     DeviceFeatures& features = caps.features;
-    // Metal dispatch는 셰이더의 thread group 크기를 알아야 하는데 셰이더 layout에 그 값이 없다.
-    features.computeShaders = false;
+    // dispatch 그룹 크기는 Metal 코드 머리(ShaderMetalCodeHeader)에서 읽는다.
+    features.computeShaders = true;
     features.depthClamp = true;
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
