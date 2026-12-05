@@ -222,12 +222,12 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
-    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다).
-#if ROCKS_PLATFORM_MAC
+    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다). 이 호스트에 없는
+    // backend는 Unsupported로 넘어간다(Sandbox ScreenHost의 Auto 순서와 같다).
     auto created = graphics::CreateMetalDevice(allocator, {});
-#else
-    auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
-#endif
+    if (!created && created.Error() == ErrorCode::Unsupported) {
+        created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
+    }
     if (!created) {
         return 1;
     }

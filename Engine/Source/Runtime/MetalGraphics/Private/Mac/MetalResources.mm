@@ -1,5 +1,6 @@
 #include "MetalDeviceImpl.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Memory.h>
 #include <PlatformWindow/Window.h>
@@ -1001,7 +1002,7 @@ Result<id<MTLSamplerState>> MetalDevice::SamplerFor(const SamplerDesc& desc) noe
         [sampler setRAddressMode:AddressOf(desc.addressW)];
         [sampler setBorderColor:BorderOf(desc.borderColor)];
         [sampler setLodMinClamp:0.0f];
-        [sampler setLodMaxClamp:FLT_MAX];
+        [sampler setLodMaxClamp:NumericLimits<float>::Max()];
         if (desc.comparison) {
             [sampler setCompareFunction:CompareOf(desc.compare)];
         }

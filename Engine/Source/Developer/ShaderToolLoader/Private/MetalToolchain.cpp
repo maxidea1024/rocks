@@ -160,4 +160,11 @@ void UseMetalSourceFallback(MetalToolchain& out) noexcept {
     out.sourceOnly = true;
 }
 
+void LocateMetalToolchainOrSourceFallback(MetalToolchain& out) noexcept {
+    LocateMetalToolchain(out);
+    if (!out.found && metal_toolchain_detail::HostCompilesMetalSource()) {
+        UseMetalSourceFallback(out);
+    }
+}
+
 } // namespace rocks::shader

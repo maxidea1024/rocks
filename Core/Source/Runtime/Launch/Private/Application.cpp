@@ -541,7 +541,7 @@ int ApplicationRunner::RunBody(ApplicationRunner& runner) noexcept {
     // 메인 스레드 호스트가 있으면 본문을 그 호스트가 만든 스레드에서 돌린다(MacPlatform 3절).
     const MainThreadHostFunction host =
         runner.embedded_ ? nullptr : runner.settings_.mainThreadHost;
-    const int exitCode = host == nullptr                  ? RunDescription(&runner)
+    const int exitCode = host == nullptr                ? RunDescription(&runner)
                          : runner.preloaded_ != nullptr ? host(&RunDescription, &runner)
                                                         : host(&RunHostedDescription, &runner);
     context.toolLog_ = nullptr;

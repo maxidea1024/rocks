@@ -56,6 +56,11 @@ ROCKS_SHADERTOOLLOADER_API void LocateMetalToolchain(MetalToolchain& out) noexce
 // 실행 파일 경로는 비어 있다. 이 결과(MSL 소스)는 macOS Metal 장치만 열 수 있다.
 ROCKS_SHADERTOOLLOADER_API void UseMetalSourceFallback(MetalToolchain& out) noexcept;
 
+// 워커가 쓰는 Metal 도구다: LocateMetalToolchain이 찾지 못하고 이 호스트의 Metal 장치가 MSL 소스를
+// 컴파일할 수 있으면(macOS — Xcode 없는 개발 환경) UseMetalSourceFallback 결과다. 그 밖에는
+// LocateMetalToolchain 결과 그대로다.
+ROCKS_SHADERTOOLLOADER_API void LocateMetalToolchainOrSourceFallback(MetalToolchain& out) noexcept;
+
 // `metal -v` 출력에서 버전 줄("Apple "로 시작하고 " version "이 든 줄)과 "Target:" 줄을 뽑아 out에
 // 둔다(CR은 뺀다). 버전 줄이 없거나 out이 작으면 false다. 다른 줄(InstalledDir 등)은 넣지 않는다.
 ROCKS_SHADERTOOLLOADER_API bool ParseMetalVersion(StringView output,
