@@ -16,4 +16,9 @@ bool IsCocoaHostRunning() noexcept;
 // 않는다.
 void CycleFrameAutoreleasePool() noexcept;
 
+// 앱 종료 요청(Cmd+Q·Dock 종료·로그아웃)을 모든 Rocks 창의 닫기 요청으로 옮긴다(메인 스레드).
+// Windows WM_QUIT이 모든 창에 IsCloseRequested를 세우는 것과 같은 계약이다. 정의는 MacWindow.mm에
+// 있다.
+void RequestCloseAllWindows() noexcept;
+
 } // namespace rocks::platform::mac

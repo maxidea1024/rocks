@@ -2,6 +2,7 @@
 #include "MacMainThread.h"
 
 #include <Core/Memory/UniquePtr.h>
+#include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <PlatformWindow/Window.h>
 
@@ -58,6 +59,11 @@ constexpr uint32 SurrogateShift = 10;
 // 이벤트를 넣거나 창 상태를 바꾸면 신호를 올리고, WaitForMessages는 지난 대기 뒤 신호가 없을 때만
 // 기다린다. 잠금 순서: 창 mutex → messageGate.
 Mutex messageGate;
+
+// EnableHighDpiAwareness를 부른 뒤 1이다(AtomicLoad·AtomicStore로만). 켜면 WindowDesc 크기를 논리
+// 단위(point)로 보고 DpiScale이 backingScaleFactor를 돌려준다. 끄면 결정적 시험·캡처처럼 배율 1로
+// 두고 WindowDesc 크기를 물리 픽셀로 본다.
+uint32 highDpiAware = 0;
 ConditionVariable messageSignal;
 uint64 messageSignals = 0;
 uint64 consumedSignals = 0;
@@ -150,6 +156,22 @@ public:
         return height_;
     }
 
+    float DpiScale() const noexcept override {
+        LockGuard guard(mutex_);
+        return dpiScale_;
+    }
+
+    bool ConsumeDpiChange(float& scale) noexcept override {
+        LockGuard guard(mutex_);
+        if (!dpiChanged_) {
+            return false;
+        }
+
+        dpiChanged_ = false;
+        scale = dpiScale_;
+        return true;
+    }
+
     bool ConsumeResize(uint32& width, uint32& height) noexcept override {
         LockGuard guard(mutex_);
         if (!resized_) {
@@ -232,6 +254,12 @@ public:
         const NSRect bounds = [view_ bounds];
         const double scale = [window_ backingScaleFactor];
         LockGuard guard(mutex_);
+        const float dpiScale = dpiAware_ ? static_cast<float>(scale) : 1.0f;
+        if (dpiScale != dpiScale_) {
+            dpiScale_ = dpiScale;
+            dpiChanged_ = true;
+        }
+
         const uint32 width = mac::PointsToPixels(bounds.size.width, scale);
         const uint32 height = mac::PointsToPixels(bounds.size.height, scale);
         if (width != width_ || height != height_) {
@@ -296,7 +324,9 @@ private:
         NSString* title = TitleString(desc.title);
         NSScreen* screen = [NSScreen mainScreen];
         const double scale = screen != nil ? [screen backingScaleFactor] : 1.0;
-        const NSRect content = NSMakeRect(0.0, 0.0, desc.width / scale, desc.height / scale);
+        dpiAware_ = AtomicLoad(&highDpiAware) != 0;
+        const double points = dpiAware_ ? 1.0 : scale;
+        const NSRect content = NSMakeRect(0.0, 0.0, desc.width / points, desc.height / points);
         NSWindowStyleMask style =
             NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
         if (desc.resizable) {
@@ -349,6 +379,7 @@ private:
         {
             LockGuard guard(mutex_);
             resized_ = false;
+            dpiChanged_ = false;
         }
 
         if (desc.visible) {
@@ -413,6 +444,10 @@ private:
     bool minimized_ = false;
     uint32 width_ = 0;
     uint32 height_ = 0;
+    float dpiScale_ = 1.0f;
+    bool dpiChanged_ = false;
+    // 만들 때 정하고 그 뒤 바뀌지 않는다.
+    bool dpiAware_ = false;
     // 메인 스레드만 만진다.
     NSWindow* window_ = nil;
     RocksCocoaView* view_ = nil;
@@ -484,9 +519,11 @@ Result<UniquePtr<DragImage>> DragImage::Create(Allocator&, const Window&, IntVec
     return Result<UniquePtr<DragImage>>::Failure(ErrorCode::Unsupported);
 }
 
-// macOS 창은 Retina 배율을 OS가 늘 알려 준다(backingScaleFactor). 따로 켤 것이 없다.
+// macOS는 Retina 배율을 OS가 늘 알려 준다(backingScaleFactor). 켜면 이후 만드는 창이 그 배율을
+// DpiScale로 알린다(Windows per-monitor DPI 인식과 같은 계약).
 bool EnableHighDpiAwareness() noexcept {
-    return false;
+    AtomicStore(&highDpiAware, uint32{1});
+    return true;
 }
 
 // 다른 스레드가 보낸 메시지를 기다리는 Win32 개념이 없다.
@@ -707,3 +744,19 @@ void WakeMessageWait() noexcept {
 }
 
 @end
+
+namespace rocks::platform::mac {
+
+void RequestCloseAllWindows() noexcept {
+    for (NSWindow* window in [NSApp windows]) {
+        id delegate = [window delegate];
+        if ([delegate isKindOfClass:[RocksCocoaWindowDelegate class]]) {
+            RocksCocoaWindowDelegate* rocksDelegate = delegate;
+            if (rocksDelegate->owner != nullptr) {
+                rocksDelegate->owner->RequestClose();
+            }
+        }
+    }
+}
+
+} // namespace rocks::platform::mac

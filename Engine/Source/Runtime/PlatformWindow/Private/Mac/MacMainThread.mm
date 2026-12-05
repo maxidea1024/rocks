@@ -138,12 +138,14 @@ void RunMainThreadCall(void* raw) noexcept {
 - (void)requestQuit:(id)sender {
     (void)sender;
     rocks::launch::RequestTermination();
+    rocks::platform::mac::RequestCloseAllWindows();
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
     (void)sender;
     rocks::platform::hostState.terminatePending = true;
     rocks::launch::RequestTermination();
+    rocks::platform::mac::RequestCloseAllWindows();
     // 본문이 이미 끝나 정지가 메인 큐에 들어가 있으면 그 정지가 곧 응답한다.
     return NSTerminateLater;
 }
