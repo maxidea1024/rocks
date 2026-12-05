@@ -382,13 +382,22 @@ Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept 
     return Render(host, hadInput || !routed, buffer);
 }
 
+Result<void> UiWindowSet::UploadPaintResources() noexcept {
+    auto uploaded = icons_.Upload();
+    if (uploaded && font_ != nullptr) {
+        uploaded = font_->Upload();
+    }
+
+    return uploaded;
+}
+
 Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
     if (buffer.Targets().IsEmpty()) {
         return Result<void>::Success();
     }
 
-    // 그리기 목록이 받은 SVG 자리의 페이지를 그리기 전에 올린다(17.2절).
-    auto drawn = icons_.Upload();
+    // 그리기 목록이 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절).
+    auto drawn = UploadPaintResources();
     if (drawn) {
         drawn = renderer_.DrawWindows(buffer);
     }

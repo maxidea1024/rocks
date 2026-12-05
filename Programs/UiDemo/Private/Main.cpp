@@ -414,7 +414,7 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         if (snapshot) {
             constexpr StringView tab[] = {gallery::GalleryWindow::WebImagesTab};
-            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tab,
+            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font, tab,
                                            GalleryWidth, snapshotHeight)
                        ? 0
                        : 7;
@@ -445,7 +445,7 @@ int Run(launch::ApplicationContext& context) noexcept {
             }
         }
 
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
+        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
                                                     gallery::GalleryWindow::TopLevelTabs,
                                                     GalleryWidth, snapshotHeight);
             !captured) {
@@ -464,8 +464,9 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         gallery::NotificationsSample* notes = gallery.EditorParts().notifications.Get();
         if (auto captured = gallery::CaptureNotifications(
-                allocator, renderer, area.Value(), icons, gallery::GalleryWindow::EditorPartsTab,
-                notificationLayer.Value(), Delegate<void()>::CreateLambda([notes]() noexcept {
+                allocator, renderer, area.Value(), icons, font,
+                gallery::GalleryWindow::EditorPartsTab, notificationLayer.Value(),
+                Delegate<void()>::CreateLambda([notes]() noexcept {
                     if (notes) {
                         notes->ShowSnapshotSet();
                     }
@@ -486,8 +487,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
 
         constexpr StringView settingsTab[] = {gallery::GalleryWindow::ProjectSettingsTab};
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, settings.Value(), icons,
-                                                    settingsTab, GalleryWidth, snapshotHeight);
+        if (auto captured =
+                gallery::CaptureGallery(allocator, renderer, settings.Value(), icons, font,
+                                        settingsTab, GalleryWidth, snapshotHeight);
             !captured) {
             Log::Error(LogUiDemo, "The Project Settings snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
@@ -594,6 +596,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
+        windows.SetFontText(&font);
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
         // 원격 이미지 완료를 유휴 중에도 반영한다(Docs/Design/UiToolkit 33.13절).
