@@ -30,10 +30,7 @@ public sealed class PlatformWindow : EngineModuleRules
             // other platforms have no window backend yet and return Unsupported.
             // The entry point (Private/PlatformWindowModule.cpp) is built on every platform.
             // Private/Common holds platform-neutral input conversions (tested on every platform).
-            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", $"{backend}/{platformDirectory}"),
-                // macOS has no clipboard or screen pixel backend yet; it uses the Unsupported answers for those two.
-                .. (mac ? [context.PathInRoot($"{backend}/Unsupported/UnsupportedClipboard.cpp"),
-                           context.PathInRoot($"{backend}/Unsupported/UnsupportedScreenPixel.cpp")] : Array.Empty<string>())],
+            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", $"{backend}/{platformDirectory}")],
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
             PublicDependencies = PublicDependencies,
             // The Android window listens to the Launch activity layer (launch::android::SetActivityListener).
@@ -47,8 +44,9 @@ public sealed class PlatformWindow : EngineModuleRules
             // (Win64TextServices — CoCreateInstance and the TSF interface and category GUIDs).
             // libandroid holds ANativeWindow, ALooper and AInputQueue.
             SystemLibraries = windows ? ["user32", "wtsapi32", "gdi32", "imm32", "dwmapi", "shell32", "ole32", "uuid"] : android ? ["android"] : [],
-            // Cocoa windows and events, QuartzCore for the layer-backed view, GameController for gamepads.
-            Frameworks = mac ? ["Cocoa", "QuartzCore", "GameController"] : []
+            // Cocoa windows, events and the pasteboard, QuartzCore for the layer-backed view, GameController for gamepads,
+            // ScreenCaptureKit for the screen pixel under the cursor (eyedropper).
+            Frameworks = mac ? ["Cocoa", "QuartzCore", "GameController", "ScreenCaptureKit"] : []
         };
     }
 }

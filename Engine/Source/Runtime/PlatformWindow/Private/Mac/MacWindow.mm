@@ -1,10 +1,15 @@
 #include "../Common/MacInputMapping.h"
 #include "MacMainThread.h"
 
+#include "../Common/PointerLock.h"
+
+#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <PlatformWindow/Window.h>
+
+#include <dispatch/dispatch.h>
 
 // AssertMacros.h의 소문자 매크로(check·verify·require)를 만들지 않게 한다(UE와 같다).
 #define __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES 0
@@ -90,6 +95,73 @@ NSString* TitleString(StringView title) noexcept {
 
     const NSRange last = [text rangeOfComposedCharacterSequenceAtIndex:MaxTitleUtf16Units];
     return [text substringToIndex:last.location];
+}
+
+// 표준 커서 모양 수다(MouseCursor 값 범위).
+constexpr usize MouseCursorCount = static_cast<usize>(input::LastMouseCursor) + 1;
+
+// 표준 OS 커서가 없는 모양이 쓰는 그림 커서의 논리 크기(point)다. Windows 96 DPI 커서 32 픽셀과
+// 같은 크기다.
+constexpr double CursorImagePoints = 32.0;
+
+// 표준 OS 커서다. macOS에 없는 모양은 가까운 것으로 둔다: Move는 펼친 손, Wait는 화살표(대기
+// 표시는 OS가 응답 없음일 때 스스로 띄운다). 대각선 크기 조절은 macOS 15 frame 크기 조절 커서다.
+NSCursor* SystemCursorFor(input::MouseCursor shape) noexcept {
+    switch (shape) {
+    case input::MouseCursor::ResizeHorizontal:
+        return [NSCursor resizeLeftRightCursor];
+    case input::MouseCursor::ResizeVertical:
+        return [NSCursor resizeUpDownCursor];
+    case input::MouseCursor::Text:
+        return [NSCursor IBeamCursor];
+    case input::MouseCursor::Hand:
+        return [NSCursor pointingHandCursor];
+    case input::MouseCursor::Crosshair:
+    case input::MouseCursor::EyeDropper:
+        return [NSCursor crosshairCursor];
+    case input::MouseCursor::Move:
+        return [NSCursor openHandCursor];
+    case input::MouseCursor::ResizeNorthWestSouthEast:
+        if (@available(macOS 15.0, *)) {
+            return [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionTopLeft
+                                              inDirections:NSCursorFrameResizeDirectionsAll];
+        }
+        return [NSCursor crosshairCursor];
+    case input::MouseCursor::ResizeNorthEastSouthWest:
+        if (@available(macOS 15.0, *)) {
+            return [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionTopRight
+                                              inDirections:NSCursorFrameResizeDirectionsAll];
+        }
+        return [NSCursor crosshairCursor];
+    case input::MouseCursor::Unavailable:
+        return [NSCursor operationNotAllowedCursor];
+    default:
+        return [NSCursor arrowCursor];
+    }
+}
+
+// 주 화면(Cocoa 화면 좌표 원점 화면)이다.
+NSScreen* PrimaryScreen() noexcept {
+    NSArray<NSScreen*>* screens = [NSScreen screens];
+    return [screens count] != 0 ? [screens objectAtIndex:0] : nil;
+}
+
+// 데스크톱 좌표 배율이다. 데스크톱 좌표는 Windows 가상 화면처럼 주 화면 왼쪽 위 원점이고, DPI 인식
+// 프로세스면 주 화면 배율의 픽셀, 아니면 point다(창마다 같은 값이어야 창 사이 변환이 맞는다).
+double DesktopScale(bool dpiAware) noexcept {
+    NSScreen* primary = PrimaryScreen();
+    return dpiAware && primary != nil ? [primary backingScaleFactor] : 1.0;
+}
+
+double PrimaryHeight() noexcept {
+    NSScreen* primary = PrimaryScreen();
+    return primary != nil ? NSHeight([primary frame]) : 0.0;
+}
+
+// 메인 큐에 비동기로 넘긴다. 창 소멸은 같은 직렬 큐에서 동기로 돌므로 그 전에 넘긴 일이 먼저
+// 끝난다.
+void PostToMainThread(void (*function)(void*) noexcept, void* context) noexcept {
+    dispatch_async_f(dispatch_get_main_queue(), context, function);
 }
 
 } // namespace
@@ -226,6 +298,292 @@ public:
                                : Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
+    // --- 커서(Docs/Design/UiToolkit 21.3·23.5·25.2절) ---
+
+    void SetMouseCursor(input::MouseCursor shape) noexcept override {
+        {
+            LockGuard guard(mutex_);
+            if (shape == cursorShape_) {
+                return;
+            }
+
+            cursorShape_ = shape;
+        }
+
+        PostToMainThread(&ApplyCursorOnMainThread, this);
+    }
+
+    Result<void> SetCursorImages(input::MouseCursor cursor, Span<const WindowIconImage> images,
+                                 Vec2 hotspotFraction) noexcept override {
+        if (images.IsEmpty() || !AreWindowIconsValid(images) ||
+            static_cast<usize>(cursor) >= MouseCursorCount || !(hotspotFraction.x >= 0.0f) ||
+            !(hotspotFraction.x <= 1.0f) || !(hotspotFraction.y >= 0.0f) ||
+            !(hotspotFraction.y <= 1.0f)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        struct Request {
+            MacWindow* window;
+            input::MouseCursor cursor;
+            Span<const WindowIconImage> images;
+            Vec2 hotspot;
+            bool created;
+        } request{this, cursor, images, hotspotFraction, false};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.created = value.window->CreateCursorOnMainThread(value.cursor, value.images,
+                                                                       value.hotspot);
+            },
+            &request);
+        return request.created ? Result<void>::Success()
+                               : Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    Result<void> SetCursorVisible(bool visible) noexcept override {
+        {
+            LockGuard guard(mutex_);
+            if (cursorHidden_ == !visible) {
+                return Result<void>::Success();
+            }
+
+            cursorHidden_ = !visible;
+        }
+
+        PostToMainThread(&ApplyCursorOnMainThread, this);
+        return Result<void>::Success();
+    }
+
+    // macOS에는 커서 가두기 API가 없다. 가둔 동안 client 밖으로 나간 이동을 가장자리로 되돌린다.
+    Result<void> SetMouseLocked(bool locked) noexcept override {
+        LockGuard guard(mutex_);
+        mouseLocked_ = locked;
+        return Result<void>::Success();
+    }
+
+    // 잠근 동안 커서는 잠금 자리에 멈추고(CGAssociateMouseAndMouseCursorPosition) 이동량은 마우스
+    // 이벤트의 delta(point × 배율)로 낸다. 되돌림 다툼이 없어 Windows Raw Input 방식과 같은 결과다.
+    Result<void> LockPointer(float x, float y) noexcept override {
+        {
+            LockGuard guard(mutex_);
+            pointerLock_.Lock(x, y);
+        }
+
+        RunOnMainThread(&ApplyPointerLockOnMainThread, this);
+        return Result<void>::Success();
+    }
+
+    void UnlockPointer() noexcept override {
+        {
+            LockGuard guard(mutex_);
+            if (!pointerLock_.IsLocked()) {
+                return;
+            }
+
+            pointerLock_.Unlock();
+        }
+
+        RunOnMainThread(&ApplyPointerLockOnMainThread, this);
+    }
+
+    Result<void> SetCursorPosition(float x, float y) noexcept override {
+        {
+            LockGuard guard(mutex_);
+            if (!focused_) {
+                return Result<void>::Success();
+            }
+
+            pointerLock_.NoteWarp(x, y);
+        }
+
+        struct Request {
+            MacWindow* window;
+            float x;
+            float y;
+            bool moved;
+        } request{this, x, y, false};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.moved = value.window->WarpOnMainThread(value.x, value.y);
+            },
+            &request);
+        return request.moved ? Result<void>::Success() : Result<void>::Failure(ErrorCode::IoError);
+    }
+
+    // --- 데스크톱 좌표·창 동작 ---
+
+    Result<IntVec2> ClientToDesktop(IntVec2 point) const noexcept override {
+        struct Request {
+            const MacWindow* window;
+            IntVec2 point;
+        } request{this, point};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.point = value.window->ClientToDesktopOnMainThread(value.point);
+            },
+            &request);
+        return Result<IntVec2>::Success(request.point);
+    }
+
+    Result<IntVec2> DesktopToClient(IntVec2 point) const noexcept override {
+        struct Request {
+            const MacWindow* window;
+            IntVec2 point;
+        } request{this, point};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.point = value.window->DesktopToClientOnMainThread(value.point);
+            },
+            &request);
+        return Result<IntVec2>::Success(request.point);
+    }
+
+    bool IsAtDesktopPoint(IntVec2 point) const noexcept override {
+        struct Request {
+            const MacWindow* window;
+            IntVec2 point;
+            bool hit;
+        } request{this, point, false};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                const MacWindow& self = *value.window;
+                const NSPoint screen = self.DesktopToScreen(value.point);
+                value.hit = [NSWindow windowNumberAtPoint:screen
+                                belowWindowWithWindowNumber:0] == [self.window_ windowNumber];
+            },
+            &request);
+        return request.hit;
+    }
+
+    Result<IntRect> WorkAreaAt(IntVec2 clientPoint) const noexcept override {
+        struct Request {
+            const MacWindow* window;
+            IntVec2 point;
+            IntRect area;
+            bool found;
+        } request{this, clientPoint, {}, false};
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& value = *static_cast<Request*>(raw);
+                value.found = value.window->WorkAreaOnMainThread(value.point, value.area);
+            },
+            &request);
+        return request.found ? Result<IntRect>::Success(request.area)
+                             : Result<IntRect>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    void Minimize() noexcept override {
+        PostToMainThread(
+            [](void* raw) noexcept { [static_cast<MacWindow*>(raw)->window_ miniaturize:nil]; },
+            this);
+    }
+
+    // zoom:은 화면을 채우는 크기와 앞 크기를 오간다(macOS 최대화).
+    void ToggleMaximize() noexcept override {
+        if (!resizable_) {
+            return;
+        }
+
+        PostToMainThread(
+            [](void* raw) noexcept { [static_cast<MacWindow*>(raw)->window_ zoom:nil]; }, this);
+    }
+
+    bool IsMaximized() const noexcept override {
+        LockGuard guard(mutex_);
+        return maximized_;
+    }
+
+    // 전체 화면은 macOS 전체 화면 공간(toggleFullScreen:)이다. Windows처럼 Fullscreen 요청도 테두리
+    // 없는 전체 화면(WindowedFullscreen)이다. 전환은 애니메이션 뒤 끝나고 GetWindowMode는 끝난
+    // 상태를 알린다.
+    Result<void> SetWindowMode(WindowMode mode) noexcept override {
+        const bool fullscreen = mode != WindowMode::Windowed;
+        {
+            LockGuard guard(mutex_);
+            if (fullscreen == fullscreen_) {
+                return Result<void>::Success();
+            }
+        }
+
+        PostToMainThread(
+            [](void* raw) noexcept {
+                [static_cast<MacWindow*>(raw)->window_ toggleFullScreen:nil];
+            },
+            this);
+        return Result<void>::Success();
+    }
+
+    WindowMode GetWindowMode() const noexcept override {
+        LockGuard guard(mutex_);
+        return fullscreen_ ? WindowMode::WindowedFullscreen : WindowMode::Windowed;
+    }
+
+    bool IsResizable() const noexcept override {
+        return resizable_;
+    }
+
+    bool IsActive() const noexcept override {
+        return HasFocus();
+    }
+
+    WindowFrame Frame() const noexcept override {
+        return WindowFrame::System;
+    }
+
+    bool ConsumeRepaint() noexcept override {
+        LockGuard guard(mutex_);
+        const bool requested = repaint_;
+        repaint_ = false;
+        return requested;
+    }
+
+    void ShowAndActivate() noexcept override {
+        PostToMainThread(
+            [](void* raw) noexcept {
+                [static_cast<MacWindow*>(raw)->window_ makeKeyAndOrderFront:nil];
+                if (@available(macOS 14.0, *)) {
+                    [NSApp activate];
+                } else {
+                    [NSApp activateIgnoringOtherApps:YES];
+                }
+            },
+            this);
+    }
+
+    // Dock 아이콘을 튀긴다(UE FMacWindow::DrawAttention — 정보 요청은 앱이 활성이 될 때까지 한 번).
+    Result<void> DrawAttention(WindowAttention request) noexcept override {
+        switch (request) {
+        case WindowAttention::UntilActivated:
+            PostToMainThread(
+                [](void* raw) noexcept {
+                    auto& self = *static_cast<MacWindow*>(raw);
+                    if (![NSApp isActive]) {
+                        self.attentionRequest_ =
+                            [NSApp requestUserAttention:NSInformationalRequest];
+                    }
+                },
+                this);
+            return Result<void>::Success();
+        case WindowAttention::Stop:
+            PostToMainThread(
+                [](void* raw) noexcept {
+                    auto& self = *static_cast<MacWindow*>(raw);
+                    if (self.attentionRequest_ != 0) {
+                        [NSApp cancelUserAttentionRequest:self.attentionRequest_];
+                        self.attentionRequest_ = 0;
+                    }
+                },
+                this);
+            return Result<void>::Success();
+        default:
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     // --- 메인 스레드 쪽(view·delegate가 부른다) ---
 
     void Push(const input::InputEvent& event) noexcept {
@@ -254,7 +612,9 @@ public:
     void UpdateSize() noexcept {
         const NSRect bounds = [view_ bounds];
         const double scale = PixelScale();
+        const bool zoomed = [window_ isZoomed];
         LockGuard guard(mutex_);
+        maximized_ = zoomed;
         const float dpiScale = static_cast<float>(scale);
         if (dpiScale != dpiScale_) {
             dpiScale_ = dpiScale;
@@ -272,14 +632,154 @@ public:
     }
 
     void SetFocus(bool focused) noexcept {
+        bool unlocked = false;
         {
             LockGuard guard(mutex_);
             focused_ = focused;
+            // 초점을 잃으면 포인터 잠금을 스스로 푼다(Windows와 같은 계약).
+            if (!focused && pointerLock_.IsLocked()) {
+                pointerLock_.Unlock();
+                unlocked = true;
+            }
+        }
+
+        if (unlocked) {
+            ApplyPointerLock();
         }
 
         if (!focused) {
             Push(input::InputEvent::FocusLost());
         }
+    }
+
+    void SetFullscreen(bool fullscreen) noexcept {
+        {
+            LockGuard guard(mutex_);
+            fullscreen_ = fullscreen;
+            repaint_ = true;
+        }
+
+        SignalMessages();
+    }
+
+    void RequestRepaint() noexcept {
+        {
+            LockGuard guard(mutex_);
+            repaint_ = true;
+        }
+
+        SignalMessages();
+    }
+
+    // 마우스 이동 하나다(메인 스레드). 포인터를 잠갔으면 잠금 자리의 이동량을, 아니면 client 위치를
+    // 낸다. 커서를 가뒀으면 client 밖 이동을 가장자리로 되돌린다.
+    void HandleMove(NSEvent* event) noexcept {
+        const double scale = PixelScale();
+        input::InputEvent move;
+        bool push = false;
+        bool clampWarp = false;
+        float clampX = 0;
+        float clampY = 0;
+        {
+            LockGuard guard(mutex_);
+            if (pointerLock_.IsLocked()) {
+                const float dx = static_cast<float>([event deltaX] * scale);
+                const float dy = static_cast<float>([event deltaY] * scale);
+                if (dx != 0.0f || dy != 0.0f) {
+                    move = input::InputEvent::MouseMoveRelative(pointerLock_.AnchorX(),
+                                                                pointerLock_.AnchorY(), dx, dy);
+                    push = true;
+                }
+            } else {
+                const mac::PixelPoint point = PixelsOf(event);
+                float x = point.x;
+                float y = point.y;
+                if (mouseLocked_ && focused_ && width_ != 0 && height_ != 0) {
+                    const float maxX = static_cast<float>(width_ - 1);
+                    const float maxY = static_cast<float>(height_ - 1);
+                    const float cx = x < 0.0f ? 0.0f : (x > maxX ? maxX : x);
+                    const float cy = y < 0.0f ? 0.0f : (y > maxY ? maxY : y);
+                    if (cx != x || cy != y) {
+                        clampWarp = true;
+                        clampX = cx;
+                        clampY = cy;
+                        x = cx;
+                        y = cy;
+                    }
+                }
+
+                pointerLock_.NoteMove(x, y);
+                move = input::InputEvent::MouseMove(x, y);
+                push = true;
+            }
+        }
+
+        if (clampWarp) {
+            (void)WarpOnMainThread(clampX, clampY);
+        }
+
+        if (push) {
+            Push(move);
+        }
+    }
+
+    // 버튼 이벤트의 위치다(메인 스레드). 포인터를 잠갔으면 잠금 자리다.
+    mac::PixelPoint ButtonPoint(NSEvent* event) noexcept {
+        {
+            LockGuard guard(mutex_);
+            if (pointerLock_.IsLocked()) {
+                return {pointerLock_.AnchorX(), pointerLock_.AnchorY()};
+            }
+        }
+
+        const mac::PixelPoint point = PixelsOf(event);
+        LockGuard guard(mutex_);
+        pointerLock_.NoteMove(point.x, point.y);
+        return point;
+    }
+
+    // 커서가 view 안으로 들어왔거나 나갔다(메인 스레드 — tracking area).
+    void SetMouseInside(bool inside) noexcept {
+        mouseInside_ = inside;
+        ApplyCursor();
+    }
+
+    // 지금 모양·보임을 OS 커서에 반영한다(메인 스레드). 커서가 view 밖이면 숨김만 푼다.
+    void ApplyCursor() noexcept {
+        input::MouseCursor shape = input::MouseCursor::Arrow;
+        bool hidden = false;
+        {
+            LockGuard guard(mutex_);
+            shape = cursorShape_;
+            hidden = cursorHidden_ || pointerLock_.IsLocked();
+        }
+
+        if (!mouseInside_) {
+            hidden = false;
+        }
+
+        if (hidden != hideApplied_) {
+            if (hidden) {
+                [NSCursor hide];
+            } else {
+                [NSCursor unhide];
+            }
+
+            hideApplied_ = hidden;
+        }
+
+        if (!mouseInside_) {
+            return;
+        }
+
+        NSCursor* custom = customCursors_[static_cast<usize>(shape)];
+        if (custom == nil && shape == input::MouseCursor::EyeDropper &&
+            !eyeDropperFallbackLogged_) {
+            eyeDropperFallbackLogged_ = true;
+            Log::Info(LogPlatformWindow, "EyeDropper cursor has no image; using Crosshair");
+        }
+
+        [(custom != nil ? custom : SystemCursorFor(shape)) set];
     }
 
     void SetMinimized(bool minimized) noexcept {
@@ -325,6 +825,187 @@ public:
     }
 
 private:
+    static void ApplyCursorOnMainThread(void* raw) noexcept {
+        static_cast<MacWindow*>(raw)->ApplyCursor();
+    }
+
+    static void ApplyPointerLockOnMainThread(void* raw) noexcept {
+        static_cast<MacWindow*>(raw)->ApplyPointerLock();
+    }
+
+    // 잠금 상태를 OS에 반영한다(메인 스레드). 잠그면 커서를 잠금 자리로 옮기고 마우스와 커서의
+    // 연결을 끊는다(이동량만 온다).
+    void ApplyPointerLock() noexcept {
+        bool locked = false;
+        float x = 0;
+        float y = 0;
+        {
+            LockGuard guard(mutex_);
+            locked = pointerLock_.IsLocked();
+            x = pointerLock_.AnchorX();
+            y = pointerLock_.AnchorY();
+        }
+
+        if (locked) {
+            (void)WarpOnMainThread(x, y);
+            CGAssociateMouseAndMouseCursorPosition(false);
+            pointerAssociated_ = false;
+        } else if (!pointerAssociated_) {
+            CGAssociateMouseAndMouseCursorPosition(true);
+            pointerAssociated_ = true;
+        }
+
+        ApplyCursor();
+    }
+
+    // straight alpha RGBA 그림들로 커서를 만든다(메인 스레드). 크기가 다른 그림은 한 NSImage의
+    // 표현들로 넣어 화면 배율에 맞는 것을 OS가 고른다.
+    bool CreateCursorOnMainThread(input::MouseCursor shape, Span<const WindowIconImage> images,
+                                  Vec2 hotspot) noexcept {
+        uint32 smallest = images[0].width;
+        bool hasStandard = false;
+        for (const WindowIconImage& image : images) {
+            smallest = image.width < smallest ? image.width : smallest;
+            hasStandard = hasStandard || image.width >= static_cast<uint32>(CursorImagePoints);
+        }
+
+        const double points = hasStandard ? CursorImagePoints : static_cast<double>(smallest);
+        NSImage* picture = [[[NSImage alloc] initWithSize:NSMakeSize(points, points)] autorelease];
+        for (const WindowIconImage& image : images) {
+            NSBitmapImageRep* rep = [[[NSBitmapImageRep alloc]
+                initWithBitmapDataPlanes:nullptr
+                              pixelsWide:static_cast<NSInteger>(image.width)
+                              pixelsHigh:static_cast<NSInteger>(image.height)
+                           bitsPerSample:8
+                         samplesPerPixel:4
+                                hasAlpha:YES
+                                isPlanar:NO
+                          colorSpaceName:NSDeviceRGBColorSpace
+                            bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+                             bytesPerRow:static_cast<NSInteger>(image.width) * 4
+                            bitsPerPixel:32] autorelease];
+            if (rep == nil || [rep bitmapData] == nullptr) {
+                return false;
+            }
+
+            const uint8* source = image.rgba.Data();
+            uint8* target = [rep bitmapData];
+            for (usize index = 0; index < image.rgba.Size(); ++index) {
+                target[index] = source[index];
+            }
+
+            [rep setSize:NSMakeSize(points, points * image.height / image.width)];
+            [picture addRepresentation:rep];
+        }
+
+        const NSSize size = [picture size];
+        NSCursor* cursor = [[NSCursor alloc]
+            initWithImage:picture
+                  hotSpot:NSMakePoint(hotspot.x * size.width, hotspot.y * size.height)];
+        if (cursor == nil) {
+            return false;
+        }
+
+        NSCursor*& slot = customCursors_[static_cast<usize>(shape)];
+        if (slot != nil) {
+            [slot release];
+        }
+
+        slot = cursor;
+        ApplyCursor();
+        return true;
+    }
+
+    // client 픽셀 → Cocoa 화면 point(주 화면 왼쪽 아래 원점, 메인 스레드).
+    NSPoint ClientToScreen(float x, float y) const noexcept {
+        const double scale = PixelScale();
+        const NSPoint view = NSMakePoint(x / scale, NSHeight([view_ bounds]) - y / scale);
+        return [window_ convertPointToScreen:[view_ convertPoint:view toView:nil]];
+    }
+
+    // Cocoa 화면 point → client 픽셀(메인 스레드).
+    IntVec2 ScreenToClient(NSPoint screen) const noexcept {
+        const double scale = PixelScale();
+        const NSPoint view = [view_ convertPoint:[window_ convertPointFromScreen:screen]
+                                        fromView:nil];
+        return {static_cast<int32>(lround(view.x * scale)),
+                static_cast<int32>(lround((NSHeight([view_ bounds]) - view.y) * scale))};
+    }
+
+public:
+    // 데스크톱 좌표 → Cocoa 화면 point(메인 스레드).
+    NSPoint DesktopToScreen(IntVec2 point) const noexcept {
+        const double scale = DesktopScale(dpiAware_);
+        return NSMakePoint(point.x / scale, PrimaryHeight() - point.y / scale);
+    }
+
+private:
+    IntVec2 ClientToDesktopOnMainThread(IntVec2 point) const noexcept {
+        const NSPoint screen =
+            ClientToScreen(static_cast<float>(point.x), static_cast<float>(point.y));
+        const double scale = DesktopScale(dpiAware_);
+        return {static_cast<int32>(lround(screen.x * scale)),
+                static_cast<int32>(lround((PrimaryHeight() - screen.y) * scale))};
+    }
+
+    IntVec2 DesktopToClientOnMainThread(IntVec2 point) const noexcept {
+        return ScreenToClient(DesktopToScreen(point));
+    }
+
+    // 커서를 client 점으로 옮긴다(메인 스레드). CGWarp 뒤 연결을 다시 맞춰 OS의 이동 억제 시간을
+    // 없앤다(포인터 잠금 중이면 끊긴 채 둔다).
+    bool WarpOnMainThread(float x, float y) const noexcept {
+        const NSPoint screen = ClientToScreen(x, y);
+        const CGPoint global = CGPointMake(screen.x, PrimaryHeight() - screen.y);
+        if (CGWarpMouseCursorPosition(global) != kCGErrorSuccess) {
+            return false;
+        }
+
+        if (pointerAssociated_) {
+            CGAssociateMouseAndMouseCursorPosition(true);
+        }
+
+        return true;
+    }
+
+    // client 점이 놓인(가장 가까운) 화면의 작업 영역(메뉴 막대·Dock 제외, 전체 화면이면 화면
+    // 전체)을 client 좌표로 낸다(메인 스레드).
+    bool WorkAreaOnMainThread(IntVec2 point, IntRect& area) const noexcept {
+        const NSPoint screenPoint =
+            ClientToScreen(static_cast<float>(point.x), static_cast<float>(point.y));
+        NSScreen* best = nil;
+        double bestDistance = 0;
+        for (NSScreen* screen in [NSScreen screens]) {
+            const NSRect frame = [screen frame];
+            const double dx = screenPoint.x < NSMinX(frame)   ? NSMinX(frame) - screenPoint.x
+                              : screenPoint.x > NSMaxX(frame) ? screenPoint.x - NSMaxX(frame)
+                                                              : 0.0;
+            const double dy = screenPoint.y < NSMinY(frame)   ? NSMinY(frame) - screenPoint.y
+                              : screenPoint.y > NSMaxY(frame) ? screenPoint.y - NSMaxY(frame)
+                                                              : 0.0;
+            const double distance = dx * dx + dy * dy;
+            if (best == nil || distance < bestDistance) {
+                best = screen;
+                bestDistance = distance;
+            }
+        }
+
+        if (best == nil) {
+            return false;
+        }
+
+        bool fullscreen = false;
+        {
+            LockGuard guard(mutex_);
+            fullscreen = fullscreen_;
+        }
+
+        const NSRect rect = fullscreen ? [best frame] : [best visibleFrame];
+        area = IntRect(ScreenToClient(NSMakePoint(NSMinX(rect), NSMaxY(rect))),
+                       ScreenToClient(NSMakePoint(NSMaxX(rect), NSMinY(rect))));
+        return true;
+    }
+
     bool CreateOnMainThread(const WindowDesc& desc) noexcept {
         NSString* title = TitleString(desc.title);
         dpiAware_ = AtomicLoad(&highDpiAware) != 0;
@@ -344,14 +1025,25 @@ private:
             return false;
         }
 
+        resizable_ = desc.resizable;
         [window_ setReleasedWhenClosed:NO];
         [window_ setAcceptsMouseMovedEvents:YES];
+        [window_ setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
         if (title != nil) {
             [window_ setTitle:title];
         }
 
         view_ = [[RocksCocoaView alloc] initWithFrame:content];
         view_->owner = this;
+        // 커서 모양은 cursorUpdate:에서, 들어오고 나감은 mouseEntered·Exited에서 맞춘다.
+        NSTrackingArea* tracking = [[NSTrackingArea alloc]
+            initWithRect:NSZeroRect
+                 options:NSTrackingCursorUpdate | NSTrackingMouseEnteredAndExited |
+                         NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                   owner:view_
+                userInfo:nil];
+        [view_ addTrackingArea:tracking];
+        [tracking release];
         // wantsLayer는 여기서 켜지 않는다. 그래픽 backend가 CAMetalLayer를 먼저 주고 켜야
         // layer-hosting view가 된다. 먼저 켜면 AppKit이 만든 backing layer를 나중에 바꾸게 되고,
         // 그때는 drawable을 present해도 창에 보이지 않는다.
@@ -400,6 +1092,28 @@ private:
 
     static void DestroyOnMainThread(void* raw) noexcept {
         auto& self = *static_cast<MacWindow*>(raw);
+        if (self.hideApplied_) {
+            [NSCursor unhide];
+            self.hideApplied_ = false;
+        }
+
+        if (!self.pointerAssociated_) {
+            CGAssociateMouseAndMouseCursorPosition(true);
+            self.pointerAssociated_ = true;
+        }
+
+        if (self.attentionRequest_ != 0) {
+            [NSApp cancelUserAttentionRequest:self.attentionRequest_];
+            self.attentionRequest_ = 0;
+        }
+
+        for (NSCursor*& cursor : self.customCursors_) {
+            if (cursor != nil) {
+                [cursor release];
+                cursor = nil;
+            }
+        }
+
         if (self.keyUpMonitor_ != nil) {
             [NSEvent removeMonitor:self.keyUpMonitor_];
             [self.keyUpMonitor_ release];
@@ -448,9 +1162,23 @@ private:
     uint32 height_ = 0;
     float dpiScale_ = 1.0f;
     bool dpiChanged_ = false;
+    bool maximized_ = false;
+    bool fullscreen_ = false;
+    bool repaint_ = false;
+    input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
+    bool cursorHidden_ = false;
+    bool mouseLocked_ = false;
+    PointerLock pointerLock_;
     // 만들 때 정하고 그 뒤 바뀌지 않는다.
     bool dpiAware_ = false;
+    bool resizable_ = true;
     // 메인 스레드만 만진다.
+    NSCursor* customCursors_[MouseCursorCount] = {};
+    bool mouseInside_ = false;
+    bool hideApplied_ = false;
+    bool pointerAssociated_ = true;
+    bool eyeDropperFallbackLogged_ = false;
+    NSInteger attentionRequest_ = 0;
     NSWindow* window_ = nil;
     RocksCocoaView* view_ = nil;
     RocksCocoaWindowDelegate* delegate_ = nil;
@@ -621,7 +1349,7 @@ void WakeMessageWait() noexcept {
         return;
     }
 
-    const rocks::platform::mac::PixelPoint point = owner->PixelsOf(event);
+    const rocks::platform::mac::PixelPoint point = owner->ButtonPoint(event);
     owner->Push(rocks::input::InputEvent::MouseMove(point.x, point.y));
     owner->Push(down ? rocks::input::InputEvent::MouseDown(button)
                      : rocks::input::InputEvent::MouseUp(button));
@@ -632,8 +1360,28 @@ void WakeMessageWait() noexcept {
         return;
     }
 
-    const rocks::platform::mac::PixelPoint point = owner->PixelsOf(event);
-    owner->Push(rocks::input::InputEvent::MouseMove(point.x, point.y));
+    owner->HandleMove(event);
+}
+
+- (void)cursorUpdate:(NSEvent*)event {
+    (void)event;
+    if (owner != nullptr) {
+        owner->SetMouseInside(true);
+    }
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+    (void)event;
+    if (owner != nullptr) {
+        owner->SetMouseInside(true);
+    }
+}
+
+- (void)mouseExited:(NSEvent*)event {
+    (void)event;
+    if (owner != nullptr) {
+        owner->SetMouseInside(false);
+    }
 }
 
 - (void)mouseDown:(NSEvent*)event {
@@ -714,6 +1462,21 @@ void WakeMessageWait() noexcept {
     (void)notification;
     if (owner != nullptr) {
         owner->UpdateSize();
+        owner->RequestRepaint();
+    }
+}
+
+- (void)windowDidEnterFullScreen:(NSNotification*)notification {
+    (void)notification;
+    if (owner != nullptr) {
+        owner->SetFullscreen(true);
+    }
+}
+
+- (void)windowDidExitFullScreen:(NSNotification*)notification {
+    (void)notification;
+    if (owner != nullptr) {
+        owner->SetFullscreen(false);
     }
 }
 
@@ -742,6 +1505,7 @@ void WakeMessageWait() noexcept {
     (void)notification;
     if (owner != nullptr) {
         owner->SetMinimized(false);
+        owner->RequestRepaint();
     }
 }
 
