@@ -20,7 +20,7 @@ class MacWindow;
 
 } // namespace rocks::platform
 
-// 입력을 받는 내용 view다. layer-backed이며 그래픽 backend가 layer를 CAMetalLayer로 정한다(MD7).
+// 입력을 받는 내용 view다. 그래픽 backend가 CAMetalLayer를 붙여 layer-hosting view로 만든다(MD7).
 @interface RocksCocoaView : NSView {
 @public
     rocks::platform::MacWindow* owner;
@@ -320,7 +320,9 @@ private:
 
         view_ = [[RocksCocoaView alloc] initWithFrame:content];
         view_->owner = this;
-        [view_ setWantsLayer:YES];
+        // wantsLayer는 여기서 켜지 않는다. 그래픽 backend가 CAMetalLayer를 먼저 주고 켜야
+        // layer-hosting view가 된다. 먼저 켜면 AppKit이 만든 backing layer를 나중에 바꾸게 되고,
+        // 그때는 drawable을 present해도 창에 보이지 않는다.
         [window_ setContentView:view_];
         delegate_ = [[RocksCocoaWindowDelegate alloc] init];
         delegate_->owner = this;

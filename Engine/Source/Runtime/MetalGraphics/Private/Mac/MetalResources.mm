@@ -9,18 +9,38 @@ namespace rocks::graphics::metal {
 
 namespace {
 
-// layer 설정을 메인 스레드에서 한다(CAMetalLayer를 view에 붙이고 크기·배율을 맞춘다).
+// layer 생성·설정을 메인 스레드에서 한다(CAMetalLayer를 만들어 view에 붙이고 크기·배율을 맞춘다).
+// Core Animation은 layer 속성을 바꾼 스레드의 암묵 transaction으로 모으고, 그 transaction은 그
+// 스레드의 run loop가 돌 때 commit된다. 게임·렌더 스레드에는 run loop가 없어 거기서 만든 layer
+// 설정은 render server에 닿지 않고, present한 drawable도 창에 보이지 않는다.
 struct LayerSetup {
     CAMetalLayer* layer = nil;
     NSView* view = nil;
+    id<MTLDevice> device = nil;
     uint32 width = 0;
     uint32 height = 0;
     bool attach = false;
+    bool vsync = true;
 };
 
 void SetUpLayerOnMainThread(void* raw) noexcept {
     LayerSetup& setup = *static_cast<LayerSetup*>(raw);
     if (setup.attach) {
+        setup.layer = [[CAMetalLayer alloc] init];
+        if (setup.layer == nil) {
+            return;
+        }
+
+        [setup.layer setDevice:setup.device];
+        // Metal layer는 RGBA8 순서를 받지 않는다. sRGB 쓰기 인코딩은 BGRA8Unorm_sRGB가 한다.
+        [setup.layer setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
+        // CopyPassTarget(화면 캡처)가 drawable을 셰이더로 읽으므로 framebufferOnly를 끈다.
+        [setup.layer setFramebufferOnly:NO];
+        // 스왑 체인 알파는 화면에 쓰지 않는다(D3D 스왑 체인과 같다). opaque가 아니면 창 합성이
+        // 알파로 섞어 알파를 0으로 남기는 그리기가 비쳐 보인다.
+        [setup.layer setOpaque:YES];
+        [setup.layer setDisplaySyncEnabled:setup.vsync ? YES : NO];
+        [setup.layer setMaximumDrawableCount:3];
         // layer를 먼저 주고 wantsLayer를 켜면 layer-hosting view가 된다(AppKit이 layer를 바꾸지
         // 않는다).
         [setup.view setLayer:setup.layer];
@@ -173,24 +193,22 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
 
     SwapChainRecord record;
     record.view = ObjRef<NSView*>::Retain(static_cast<NSView*>(desc.surface.window));
-    record.layer = ObjRef<CAMetalLayer*>::Adopt([[CAMetalLayer alloc] init]);
+    record.width = desc.width;
+    record.height = desc.height;
+    record.vsync = desc.vsync;
+    LayerSetup setup;
+    setup.view = record.view.Get();
+    setup.device = device_.Get();
+    setup.width = desc.width;
+    setup.height = desc.height;
+    setup.attach = true;
+    setup.vsync = desc.vsync;
+    platform::RunOnMainThread(&SetUpLayerOnMainThread, &setup);
+    record.layer = ObjRef<CAMetalLayer*>::Adopt(setup.layer);
     if (!record.layer) {
         return FailWith<SwapChainHandle>("CAMetalLayer creation failed");
     }
 
-    CAMetalLayer* layer = record.layer.Get();
-    [layer setDevice:device_.Get()];
-    // Metal layer는 RGBA8 순서를 받지 않는다. sRGB 쓰기 인코딩은 BGRA8Unorm_sRGB가 한다.
-    [layer setPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB];
-    // CopyPassTarget(화면 캡처)가 drawable을 셰이더로 읽으므로 framebufferOnly를 끈다.
-    [layer setFramebufferOnly:NO];
-    [layer setDisplaySyncEnabled:desc.vsync ? YES : NO];
-    [layer setMaximumDrawableCount:3];
-    record.width = desc.width;
-    record.height = desc.height;
-    record.vsync = desc.vsync;
-    LayerSetup setup{layer, record.view.Get(), desc.width, desc.height, true};
-    platform::RunOnMainThread(&SetUpLayerOnMainThread, &setup);
     auto added = swapChains_.TryAdd(Move(record));
     if (!added) {
         return Result<SwapChainHandle>::Failure(added.Error());
@@ -227,7 +245,11 @@ Result<void> MetalDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
 }
 
 void MetalDevice::ConfigureLayer(SwapChainRecord& record) noexcept {
-    LayerSetup setup{record.layer.Get(), record.view.Get(), record.width, record.height, false};
+    LayerSetup setup;
+    setup.layer = record.layer.Get();
+    setup.view = record.view.Get();
+    setup.width = record.width;
+    setup.height = record.height;
     platform::RunOnMainThread(&SetUpLayerOnMainThread, &setup);
 }
 
