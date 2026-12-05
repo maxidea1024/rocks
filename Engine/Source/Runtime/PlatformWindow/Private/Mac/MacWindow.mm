@@ -35,6 +35,13 @@ class MacWindow;
 }
 @end
 
+// 창이다. 제목 막대·가장자리 누름을 NonClientPressed로 알린다(Windows WM_NCLBUTTONDOWN과 같다).
+@interface RocksCocoaWindow : NSWindow {
+@public
+    rocks::platform::MacWindow* owner;
+}
+@end
+
 // 창 delegate다. 닫기·크기·포커스·최소화를 창 상태로 옮긴다.
 @interface RocksCocoaWindowDelegate : NSObject <NSWindowDelegate> {
 @public
@@ -1445,7 +1452,86 @@ private:
                 static_cast<int32>(lround((NSHeight([view_ bounds]) - view.y) * scale))};
     }
 
+    // WindowDesc 위치를 적용한다(메인 스레드). desktopPosition은 창 전체(또는 client) 좌상단의
+    // 데스크톱 좌표다. 위치가 없으면 작업 영역 가운데(centerInWorkArea) 또는 AppKit 기본 가운데다.
+    void PlaceOnMainThread(const WindowDesc& desc) noexcept {
+        if (desc.useDesktopPosition) {
+            const NSPoint top = DesktopToScreen(desc.desktopPosition);
+            if (desc.positionClientOrigin) {
+                NSRect content = [window_ contentRectForFrameRect:[window_ frame]];
+                content.origin = NSMakePoint(top.x, top.y - NSHeight(content));
+                [window_ setFrame:[window_ frameRectForContentRect:content] display:NO];
+            } else {
+                [window_ setFrameTopLeftPoint:top];
+            }
+
+            return;
+        }
+
+        NSScreen* screen = [window_ screen] != nil ? [window_ screen] : [NSScreen mainScreen];
+        if (desc.centerInWorkArea && screen != nil) {
+            const NSRect work = [screen visibleFrame];
+            NSRect frame = [window_ frame];
+            frame.size.width = NSWidth(frame) < NSWidth(work) ? NSWidth(frame) : NSWidth(work);
+            frame.size.height = NSHeight(frame) < NSHeight(work) ? NSHeight(frame) : NSHeight(work);
+            frame.origin.x = NSMinX(work) + (NSWidth(work) - NSWidth(frame)) / 2.0;
+            frame.origin.y = NSMinY(work) + (NSHeight(work) - NSHeight(frame)) / 2.0;
+            [window_ setFrame:frame display:NO];
+            return;
+        }
+
+        [window_ center];
+    }
+
 public:
+    // 제목 막대·가장자리를 눌렀다(메인 스레드).
+    void PushNonClientPressed() noexcept {
+        input::InputEvent pressed;
+        pressed.type = input::InputEventType::NonClientPressed;
+        Push(pressed);
+    }
+
+    // 커서가 view 밖으로 나갔다(메인 스레드). 버튼을 누른 채면 뗄 때까지 미룬다(Windows는 capture
+    // 동안 WM_MOUSELEAVE를 보내지 않는다).
+    void NoteMouseExited() noexcept {
+        if ([NSEvent pressedMouseButtons] != 0) {
+            pendingLeave_ = true;
+            return;
+        }
+
+        pendingLeave_ = false;
+        PushMouseLeave();
+    }
+
+    void NoteMouseEntered() noexcept {
+        pendingLeave_ = false;
+    }
+
+    // 버튼을 뗐다(메인 스레드). 미룬 나감이 있고 모든 버튼이 떨어졌으며 커서가 밖이면 보낸다.
+    void NoteButtonReleased(NSEvent* event) noexcept {
+        if (!pendingLeave_) {
+            return;
+        }
+
+        const NSUInteger others =
+            [NSEvent pressedMouseButtons] & ~(static_cast<NSUInteger>(1) << [event buttonNumber]);
+        if (others != 0) {
+            return;
+        }
+
+        pendingLeave_ = false;
+        const NSPoint view = [view_ convertPoint:[event locationInWindow] fromView:nil];
+        if (!NSPointInRect(view, [view_ bounds])) {
+            PushMouseLeave();
+        }
+    }
+
+    void PushMouseLeave() noexcept {
+        input::InputEvent leave;
+        leave.type = input::InputEventType::MouseLeave;
+        Push(leave);
+    }
+
     // 데스크톱 좌표 → Cocoa 화면 point(메인 스레드).
     NSPoint DesktopToScreen(IntVec2 point) const noexcept {
         const double scale = DesktopScale(dpiAware_);
@@ -1529,15 +1615,16 @@ private:
             style |= NSWindowStyleMaskResizable;
         }
 
-        window_ = [[NSWindow alloc] initWithContentRect:content
-                                              styleMask:style
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
+        window_ = [[RocksCocoaWindow alloc] initWithContentRect:content
+                                                      styleMask:style
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
         if (window_ == nil) {
             failedCall = "NSWindow initWithContentRect";
             return false;
         }
 
+        window_->owner = this;
         resizable_ = desc.resizable;
         [window_ setReleasedWhenClosed:NO];
         [window_ setAcceptsMouseMovedEvents:YES];
@@ -1565,7 +1652,7 @@ private:
         delegate_->owner = this;
         [window_ setDelegate:delegate_];
         [window_ makeFirstResponder:view_];
-        [window_ center];
+        PlaceOnMainThread(desc);
         // Command를 누른 채 뗀 키의 keyUp은 NSApplication이 view로 보내지 않는다. 그대로면 키가
         // 눌린 채 남으므로 앱 local monitor가 이 창의 그런 keyUp을 view로 넘긴다(5.2절).
         RocksCocoaView* view = view_;
@@ -1635,6 +1722,7 @@ private:
         }
 
         if (self.window_ != nil) {
+            self.window_->owner = nullptr;
             [self.window_ setDelegate:nil];
             [self.window_ orderOut:nil];
             [self.window_ close];
@@ -1726,9 +1814,11 @@ private:
     bool pointerAssociated_ = true;
     bool eyeDropperFallbackLogged_ = false;
     NSInteger attentionRequest_ = 0;
-    NSWindow* window_ = nil;
+    RocksCocoaWindow* window_ = nil;
     RocksCocoaView* view_ = nil;
     RocksCocoaWindowDelegate* delegate_ = nil;
+    // 버튼을 누른 채 view 밖으로 나갔다 — 뗄 때 밖이면 MouseLeave를 보낸다(메인 스레드).
+    bool pendingLeave_ = false;
     id keyUpMonitor_ = nil;
 };
 
@@ -1790,10 +1880,146 @@ bool Window::SupportsFrame(WindowFrame frame) noexcept {
     return frame == WindowFrame::System;
 }
 
-// 끌기 그림 창은 아직 없다(UiToolkit 끌기는 그림 없이 동작한다).
-Result<UniquePtr<DragImage>> DragImage::Create(Allocator&, const Window&, IntVec2, IntVec2,
-                                               Span<const uint8>, uint8) noexcept {
-    return Result<UniquePtr<DragImage>>::Failure(ErrorCode::Unsupported);
+namespace {
+
+// 데스크톱 위를 따라다니는 끌기 그림 창이다(Windows 레이어 창과 같은 계약). 마우스를 통과시키고
+// 활성화되지 않으므로 입력·포커스는 원래 창에 남는다. 창은 메인 스레드에서만 만진다.
+class MacDragImage final : public DragImage {
+public:
+    ~MacDragImage() override {
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& self = *static_cast<MacDragImage*>(raw);
+                if (self.window_ != nil) {
+                    [self.window_ orderOut:nil];
+                    [self.window_ release];
+                    self.window_ = nil;
+                }
+            },
+            this);
+    }
+
+    bool Initialize(IntVec2 position, IntVec2 size, Span<const uint8> rgba,
+                    uint8 opacity) noexcept {
+        position_ = position;
+        size_ = size;
+        rgba_ = rgba;
+        opacity_ = opacity;
+        RunOnMainThread(
+            [](void* raw) noexcept { static_cast<MacDragImage*>(raw)->CreateOnMainThread(); },
+            this);
+        rgba_ = {};
+        return window_ != nil;
+    }
+
+    void MoveTo(IntVec2 position) noexcept override {
+        position_ = position;
+        RunOnMainThread(
+            [](void* raw) noexcept {
+                auto& self = *static_cast<MacDragImage*>(raw);
+                if (self.window_ != nil) {
+                    [self.window_ setFrame:self.FrameAt(self.position_) display:NO];
+                }
+            },
+            this);
+    }
+
+private:
+    // 데스크톱 픽셀 사각형 → Cocoa 화면 사각형이다(창 좌표와 같은 배율 — DesktopScale).
+    NSRect FrameAt(IntVec2 position) const noexcept {
+        const double scale = DesktopScale(AtomicLoad(&highDpiAware) != 0);
+        const double width = size_.x / scale;
+        const double height = size_.y / scale;
+        return NSMakeRect(position.x / scale, PrimaryHeight() - position.y / scale - height, width,
+                          height);
+    }
+
+    void CreateOnMainThread() noexcept {
+        // 알파는 Windows와 같이 무시하고 창 전체 불투명도(opacity)만 쓴다.
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CFDataRef data = CFDataCreate(nullptr, rgba_.Data(), static_cast<CFIndex>(rgba_.Size()));
+        CGDataProviderRef provider =
+            data != nullptr ? CGDataProviderCreateWithCFData(data) : nullptr;
+        CGImageRef image =
+            provider != nullptr && space != nullptr
+                ? CGImageCreate(static_cast<size_t>(size_.x), static_cast<size_t>(size_.y), 8, 32,
+                                static_cast<size_t>(size_.x) * 4, space,
+                                static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast), provider,
+                                nullptr, false, kCGRenderingIntentDefault)
+                : nullptr;
+        if (provider != nullptr) {
+            CGDataProviderRelease(provider);
+        }
+
+        if (data != nullptr) {
+            CFRelease(data);
+        }
+
+        if (space != nullptr) {
+            CGColorSpaceRelease(space);
+        }
+
+        if (image == nullptr) {
+            Log::Warning(LogPlatformWindow, "The drag image could not be created");
+            return;
+        }
+
+        const NSRect frame = FrameAt(position_);
+        NSWindow* window = [[NSWindow alloc] initWithContentRect:frame
+                                                       styleMask:NSWindowStyleMaskBorderless
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+        if (window == nil) {
+            CGImageRelease(image);
+            return;
+        }
+
+        [window setReleasedWhenClosed:NO];
+        [window setOpaque:NO];
+        [window setBackgroundColor:[NSColor clearColor]];
+        [window setHasShadow:NO];
+        [window setIgnoresMouseEvents:YES];
+        [window setLevel:NSPopUpMenuWindowLevel];
+        [window setAlphaValue:opacity_ / 255.0];
+        [window setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                      NSWindowCollectionBehaviorTransient |
+                                      NSWindowCollectionBehaviorIgnoresCycle];
+        NSView* content = [window contentView];
+        [content setWantsLayer:YES];
+        [[content layer] setContents:(__bridge id)image];
+        [[content layer] setContentsGravity:kCAGravityResize];
+        CGImageRelease(image);
+        [window orderFrontRegardless];
+        window_ = window;
+    }
+
+    NSWindow* window_ = nil;
+    IntVec2 position_{};
+    IntVec2 size_{};
+    Span<const uint8> rgba_{};
+    uint8 opacity_ = 255;
+};
+
+} // namespace
+
+Result<UniquePtr<DragImage>> DragImage::Create(Allocator& allocator, const Window& owner,
+                                               IntVec2 position, IntVec2 size,
+                                               Span<const uint8> rgba, uint8 opacity) noexcept {
+    (void)owner;
+    if (size.x <= 0 || size.y <= 0 || uint64(size.x) * uint64(size.y) * 4 != rgba.Size()) {
+        return Result<UniquePtr<DragImage>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto image = UniquePtr<MacDragImage>::TryMake(allocator);
+    if (!image) {
+        return Result<UniquePtr<DragImage>>::Failure(image.Error());
+    }
+
+    if (!image.Value()->Initialize(position, size, rgba, opacity)) {
+        return Result<UniquePtr<DragImage>>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    return Result<UniquePtr<DragImage>>::Success(UniquePtr<DragImage>(Move(image.Value())));
 }
 
 // macOS는 Retina 배율을 OS가 늘 알려 준다(backingScaleFactor). 켜면 이후 만드는 창이 그 배율을
@@ -1981,8 +2207,16 @@ void WakeMessageWait() noexcept {
 
     const rocks::platform::mac::PixelPoint point = owner->ButtonPoint(event);
     owner->Push(rocks::input::InputEvent::MouseMove(point.x, point.y));
-    owner->Push(down ? rocks::input::InputEvent::MouseDown(button)
-                     : rocks::input::InputEvent::MouseUp(button));
+    if (down) {
+        // Windows와 같이 왼쪽 버튼의 짝수 번째 연속 누름만 두 번 누르기다(WM_LBUTTONDBLCLK).
+        const NSInteger clicks = [event clickCount];
+        const rocks::uint8 count =
+            button == rocks::input::MouseButton::Left && clicks >= 2 && clicks % 2 == 0 ? 2 : 1;
+        owner->Push(rocks::input::InputEvent::MouseDown(button, point.x, point.y, count));
+    } else {
+        owner->Push(rocks::input::InputEvent::MouseUp(button, point.x, point.y));
+        owner->NoteButtonReleased(event);
+    }
 }
 
 - (void)pushMove:(NSEvent*)event {
@@ -2003,6 +2237,7 @@ void WakeMessageWait() noexcept {
 - (void)mouseEntered:(NSEvent*)event {
     (void)event;
     if (owner != nullptr) {
+        owner->NoteMouseEntered();
         owner->SetMouseInside(true);
     }
 }
@@ -2011,6 +2246,7 @@ void WakeMessageWait() noexcept {
     (void)event;
     if (owner != nullptr) {
         owner->SetMouseInside(false);
+        owner->NoteMouseExited();
     }
 }
 
@@ -2063,13 +2299,41 @@ void WakeMessageWait() noexcept {
     const bool shift = ([event modifierFlags] & NSEventModifierFlagShift) != 0;
     const double delta = shift ? [event deltaX] : [event deltaY];
     if (delta != 0.0) {
-        owner->Push(rocks::input::InputEvent::MouseWheel(static_cast<float>(delta)));
+        const rocks::platform::mac::PixelPoint point = owner->ButtonPoint(event);
+        owner->Push(
+            rocks::input::InputEvent::MouseWheel(static_cast<float>(delta), point.x, point.y));
     }
 }
 
 @end
 
+@implementation RocksCocoaWindow
+
+- (void)sendEvent:(NSEvent*)event {
+    const NSEventType type = [event type];
+    if (owner != nullptr &&
+        (type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown)) {
+        NSView* content = [self contentView];
+        const NSPoint point = [content convertPoint:[event locationInWindow] fromView:nil];
+        if (content == nil || !NSPointInRect(point, [content bounds])) {
+            owner->PushNonClientPressed();
+        }
+    }
+
+    [super sendEvent:event];
+}
+
+@end
+
 @implementation RocksCocoaWindowDelegate
+
+// 가장자리 끌기로 크기 조절을 시작했다(Windows WM_ENTERSIZEMOVE와 같이 메뉴·툴팁을 닫는다).
+- (void)windowWillStartLiveResize:(NSNotification*)notification {
+    (void)notification;
+    if (owner != nullptr) {
+        owner->PushNonClientPressed();
+    }
+}
 
 // 닫기 버튼은 창을 파괴하지 않고 닫기 요청만 세운다(Windows와 같은 계약).
 - (BOOL)windowShouldClose:(NSWindow*)sender {
