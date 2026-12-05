@@ -1,7 +1,9 @@
 #include "../Common/MacInputMapping.h"
 #include "MacMainThread.h"
 
+#include "../Common/OsFileDragSession.h"
 #include "../Common/PointerLock.h"
+#include "../Common/TextInputSession.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
@@ -27,7 +29,7 @@ class MacWindow;
 } // namespace rocks::platform
 
 // 입력을 받는 내용 view다. 그래픽 backend가 CAMetalLayer를 붙여 layer-hosting view로 만든다(MD7).
-@interface RocksCocoaView : NSView {
+@interface RocksCocoaView : NSView <NSTextInputClient> {
 @public
     rocks::platform::MacWindow* owner;
 }
@@ -167,10 +169,12 @@ void PostToMainThread(void (*function)(void*) noexcept, void* context) noexcept 
 } // namespace
 
 class MacWindow final : public Window {
+    struct DragRecord;
+
 public:
     // 이벤트 배열 원소의 기본 생성자가 noexcept 표시가 없어도 UniquePtr::TryMake가 받도록 직접
     // 둔다.
-    MacWindow() noexcept {
+    explicit MacWindow(Allocator& allocator) noexcept : allocator_(allocator) {
     }
 
     ~MacWindow() override {
@@ -195,6 +199,7 @@ public:
     }
 
     void TakeEvents(input::InputQueue& queue) noexcept override {
+        DispatchFileDrags();
         LockGuard guard(mutex_);
         for (usize index = 0; index < pendingCount_; ++index) {
             (void)queue.Push(pending_[index]);
@@ -409,6 +414,121 @@ public:
             },
             &request);
         return request.moved ? Result<void>::Success() : Result<void>::Failure(ErrorCode::IoError);
+    }
+
+    // --- OS 파일 끌어 놓기(Docs/Design/UiToolkit 36.5·36.9절) ---
+    //
+    // view가 NSDraggingDestination이다. AppKit 끌기 콜백은 메인 스레드에서 오므로 단계를 창 큐에
+    // 넣고, 게임 lane이 TakeEvents에서 OsFileDragSession으로 처리기에 보낸다. 받아들임 답은 다음
+    // draggingUpdated:가 읽는다(한 프레임 늦는다). 놓기는 마지막 답이 참이면 받는다.
+
+    Result<void> SetOsFileDropHandler(OsFileDropHandler&& handler) noexcept override {
+        osFileDrop_ = Move(handler);
+        UpdateDragRegistration();
+        return Result<void>::Success();
+    }
+
+    Result<void> SetOsFileDragHandler(OsFileDragHandler&& handler) noexcept override {
+        dragSession_.SetHandler(Move(handler));
+        UpdateDragRegistration();
+        return Result<void>::Success();
+    }
+
+    // --- 텍스트 입력(Docs/Design/UiToolkit 19.2절 — macOS 입력기) ---
+    //
+    // view가 NSTextInputClient다. 활성 문맥이 IME를 받으면 keyDown을 입력기(NSTextInputContext)로
+    // 넘기고, 입력기 콜백(setMarkedText·insertText·unmarkText)을 메인 스레드에서 TextInputSession에
+    // 기록한 뒤 그 번호를 TextInputMethod 표지로 큐에 싣는다(Windows IMM 경로와 같은 기록). 게임
+    // lane이 표지 자리에서 ProcessTextInput으로 적용한다. 세션은 두 스레드가 쓰므로 textMutex_로
+    // 지킨다. textMutex_를 쥔 채 메인 스레드를 기다리지 않는다(메인 스레드도 그 잠금을 기다린다).
+
+    void ActivateTextInput(TextInputClient& client) noexcept override {
+        TextInputClient* current = nullptr;
+        {
+            LockGuard guard(textMutex_);
+            current = textInput_.Active();
+        }
+
+        if (current != nullptr && current != &client) {
+            DeactivateTextInput(*current);
+        }
+
+        const bool allows = client.AllowsInputMethod();
+        {
+            LockGuard guard(textMutex_);
+            if (textInput_.Active() != &client) {
+                textInput_.Activate(client);
+            }
+
+            inputMethodAllowed_ = allows;
+        }
+
+        if (!allows) {
+            // 비밀번호·읽기 전용이면 만들던 조합을 버린다(평문 조합이 남지 않게).
+            RunOnMainThread(&DiscardCompositionOnMainThread, this);
+        }
+
+        UpdateCaret(client);
+    }
+
+    void DeactivateTextInput(TextInputClient& client) noexcept override {
+        {
+            LockGuard guard(textMutex_);
+            if (textInput_.Active() != &client) {
+                return;
+            }
+        }
+
+        // 만들던 글자를 확정한다(초점을 옮기면 조합이 확정되는 관례). 확정 기록은 Deactivate가 먼저
+        // 처리한다.
+        RunOnMainThread(&CommitCompositionOnMainThread, this);
+        LockGuard guard(textMutex_);
+        (void)textInput_.Deactivate(client);
+        inputMethodAllowed_ = false;
+        caretValid_ = false;
+    }
+
+    void CancelTextComposition(TextInputClient& client) noexcept override {
+        {
+            LockGuard guard(textMutex_);
+            if (textInput_.Active() != &client) {
+                return;
+            }
+        }
+
+        RunOnMainThread(&DiscardCompositionOnMainThread, this);
+        LockGuard guard(textMutex_);
+        (void)textInput_.Cancel(client);
+    }
+
+    void NotifyTextInputLayoutChanged(TextInputClient& client) noexcept override {
+        {
+            LockGuard guard(textMutex_);
+            if (textInput_.Active() != &client) {
+                return;
+            }
+        }
+
+        UpdateCaret(client);
+        PostToMainThread(
+            [](void* raw) noexcept {
+                auto& self = *static_cast<MacWindow*>(raw);
+                [[self.view_ inputContext] invalidateCharacterCoordinates];
+            },
+            this);
+    }
+
+    void ProcessTextInput(uint32 record) noexcept override {
+        TextInputClient* client = nullptr;
+        {
+            LockGuard guard(textMutex_);
+            (void)textInput_.Process(record);
+            client = textInput_.Active();
+        }
+
+        if (client != nullptr) {
+            UpdateCaret(*client);
+        }
     }
 
     // --- 데스크톱 좌표·창 동작 ---
@@ -738,6 +858,215 @@ public:
         return point;
     }
 
+    // 끌기 단계 하나를 큐에 넣는다(메인 스레드). Over는 앞 Over를 덮는다.
+    NSDragOperation QueueDrag(OsFileDragPhase phase, id<NSDraggingInfo> info) noexcept {
+        NSPasteboard* board = [info draggingPasteboard];
+        NSDictionary* options = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
+        const bool files = [board canReadObjectForClasses:@[ [NSURL class] ] options:options];
+        const bool copy = ([info draggingSourceOperationMask] & NSDragOperationCopy) != 0;
+        const NSPoint view = [view_ convertPoint:[info draggingLocation] fromView:nil];
+        const double scale = PixelScale();
+        const IntVec2 point{
+            static_cast<int32>(lround(view.x * scale)),
+            static_cast<int32>(lround((NSHeight([view_ bounds]) - view.y) * scale))};
+        NSArray* paths = nil;
+        if (phase == OsFileDragPhase::Drop) {
+            NSArray<NSURL*>* urls = [board readObjectsForClasses:@[ [NSURL class] ]
+                                                         options:options];
+            NSMutableArray* list = [NSMutableArray arrayWithCapacity:[urls count]];
+            for (NSURL* url in urls) {
+                if ([url path] != nil) {
+                    [list addObject:[url path]];
+                }
+            }
+
+            paths = [list copy];
+        }
+
+        bool accepted = false;
+        {
+            LockGuard guard(mutex_);
+            accepted = dragAccepted_;
+            if (phase == OsFileDragPhase::Enter) {
+                // 처리기가 답하기 전 첫 답은 받을 수 있어 보이는 끌기면 복사다.
+                accepted = files && copy && dragHandlersBound_;
+                dragAccepted_ = accepted;
+            }
+
+            DragRecord* last = dragCount_ != 0 ? &drags_[dragCount_ - 1] : nullptr;
+            if (phase == OsFileDragPhase::Over && last != nullptr &&
+                last->phase == OsFileDragPhase::Over) {
+                last->copy = copy;
+                last->point = point;
+            } else if (dragCount_ < MaxDragRecords) {
+                drags_[dragCount_++] = DragRecord{phase, files, copy, point, paths};
+                paths = nil;
+            }
+        }
+
+        if (paths != nil) {
+            // 큐가 찼다 — 놓기를 버린다.
+            [paths release];
+            accepted = false;
+        }
+
+        SignalMessages();
+        return accepted ? NSDragOperationCopy : NSDragOperationNone;
+    }
+
+    // keyDown이다(메인 스레드). 활성 문맥이 IME를 받으면 입력기에 먼저 넘긴다. 입력기가 키를
+    // 썼으면(조합 중이었거나 조합이 생겼고 명령으로 넘기지 않았으면) KeyDown을 내지 않는다
+    // (Windows VK_PROCESSKEY와 같다). 아니면 KeyDown과 확정 문자(Text)를 낸다.
+    void HandleKeyDown(NSEvent* event) noexcept {
+        const input::Key key = mac::KeyFromVirtualKeyCode([event keyCode]);
+        // Command·Control 조합(Cmd+C 등)은 문자 입력이 아니다(Windows는 Ctrl 조합이 제어 문자로,
+        // Alt 조합은 WM_SYSCHAR로 빠진다).
+        const NSEventModifierFlags shortcut =
+            NSEventModifierFlagCommand | NSEventModifierFlagControl;
+        const bool shortcutKey = ([event modifierFlags] & shortcut) != 0;
+        bool useInputMethod = false;
+        {
+            LockGuard guard(textMutex_);
+            useInputMethod = inputMethodAllowed_ && textInput_.AcceptsInputMethod();
+        }
+
+        if (!useInputMethod || shortcutKey) {
+            if (key != input::Key::None) {
+                Push(input::InputEvent::KeyDown(key, [event isARepeat]));
+            }
+
+            if (!shortcutKey) {
+                PushText([event characters]);
+            }
+
+            return;
+        }
+
+        const bool hadMarked = markedText_ != nil;
+        keyEvent_ = {};
+        keyEvent_.active = true;
+        (void)[[view_ inputContext] handleEvent:event];
+        keyEvent_.active = false;
+        const bool consumed =
+            !keyEvent_.command && (hadMarked || keyEvent_.markedChanged || markedText_ != nil);
+        if (consumed) {
+            if (keyEvent_.plain != nil) {
+                [keyEvent_.plain release];
+                keyEvent_.plain = nil;
+            }
+
+            return;
+        }
+
+        if (key != input::Key::None) {
+            Push(input::InputEvent::KeyDown(key, [event isARepeat]));
+        }
+
+        if (keyEvent_.plain != nil) {
+            PushText(keyEvent_.plain);
+            [keyEvent_.plain release];
+            keyEvent_.plain = nil;
+        }
+    }
+
+    // NSTextInputClient 콜백(메인 스레드)이다.
+
+    void SetMarkedText(NSString* text, NSRange selected) noexcept {
+        keyEvent_.markedChanged = true;
+        if ([text length] == 0) {
+            // 빈 조합은 취소다(지운 뒤 남은 글자가 없다).
+            if (markedText_ != nil) {
+                ClearMarkedText();
+                RecordInputMethod(TextInputRecordKind::End, nil, 0);
+            }
+
+            return;
+        }
+
+        if (markedText_ != nil) {
+            [markedText_ release];
+        }
+
+        markedText_ = [text copy];
+        markedCursor_ = selected.location == NSNotFound ? [text length] : selected.location;
+        RecordInputMethod(TextInputRecordKind::Composition, text,
+                          static_cast<uint32>(markedCursor_));
+    }
+
+    void InsertText(NSString* text) noexcept {
+        if (markedText_ != nil) {
+            // 조합 확정이다.
+            ClearMarkedText();
+            RecordInputMethod(TextInputRecordKind::Commit, text, 0);
+            return;
+        }
+
+        if (keyEvent_.active && !keyEvent_.markedChanged) {
+            // 조합 없는 키 입력이다 — keyDown이 KeyDown 뒤 Text로 낸다.
+            if (keyEvent_.plain == nil) {
+                keyEvent_.plain = [text mutableCopy];
+            } else {
+                [keyEvent_.plain appendString:text];
+            }
+
+            return;
+        }
+
+        // 키 밖 입력(문자 보기·받아쓰기)이나 조합 확정 직후 이어 넣는 글자는 확정 기록 하나다.
+        RecordInputMethod(TextInputRecordKind::Commit, text, 0);
+    }
+
+    void UnmarkText() noexcept {
+        if (markedText_ == nil) {
+            return;
+        }
+
+        NSString* text = [markedText_ retain];
+        ClearMarkedText();
+        RecordInputMethod(TextInputRecordKind::Commit, text, 0);
+        [text release];
+    }
+
+    void NoteCommand() noexcept {
+        if (keyEvent_.active) {
+            keyEvent_.command = true;
+        }
+    }
+
+    bool HasMarkedText() const noexcept {
+        return markedText_ != nil;
+    }
+
+    NSRange MarkedRange() const noexcept {
+        return markedText_ != nil ? NSMakeRange(0, [markedText_ length])
+                                  : NSMakeRange(NSNotFound, 0);
+    }
+
+    NSRange SelectedRange() const noexcept {
+        return NSMakeRange(markedText_ != nil ? markedCursor_ : 0, 0);
+    }
+
+    // 후보 창 자리다(메인 스레드). 게임 lane이 맞춰 둔 caret 사각형을 화면 좌표로 바꾼다.
+    NSRect CaretScreenRect() const noexcept {
+        Box2<float> caret;
+        bool valid = false;
+        {
+            LockGuard guard(textMutex_);
+            caret = caret_;
+            valid = caretValid_;
+        }
+
+        if (!valid) {
+            const NSRect frame = [window_ frame];
+            return NSMakeRect(NSMinX(frame), NSMinY(frame), 0, 0);
+        }
+
+        const double scale = PixelScale();
+        const NSPoint origin = ClientToScreen(caret.min.x, caret.max.y);
+        return NSMakeRect(origin.x, origin.y, (caret.max.x - caret.min.x) / scale,
+                          (caret.max.y - caret.min.y) / scale);
+    }
+
     // 커서가 view 안으로 들어왔거나 나갔다(메인 스레드 — tracking area).
     void SetMouseInside(bool inside) noexcept {
         mouseInside_ = inside;
@@ -825,6 +1154,190 @@ public:
     }
 
 private:
+    // 끌기 처리기가 있으면 view가 파일 URL 끌기를 받는다(게임 lane → 메인 스레드).
+    void UpdateDragRegistration() noexcept {
+        const bool bound = dragSession_.HasHandler() || osFileDrop_.IsBound();
+        {
+            LockGuard guard(mutex_);
+            if (bound == dragHandlersBound_) {
+                return;
+            }
+
+            dragHandlersBound_ = bound;
+        }
+
+        PostToMainThread(
+            [](void* raw) noexcept {
+                auto& self = *static_cast<MacWindow*>(raw);
+                bool bound = false;
+                {
+                    LockGuard guard(self.mutex_);
+                    bound = self.dragHandlersBound_;
+                }
+
+                if (bound) {
+                    [self.view_ registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+                } else {
+                    [self.view_ unregisterDraggedTypes];
+                }
+            },
+            this);
+    }
+
+    // 큐에 쌓인 끌기 단계를 처리기에 보낸다(게임 lane).
+    void DispatchFileDrags() noexcept {
+        DragRecord records[MaxDragRecords];
+        usize count = 0;
+        {
+            LockGuard guard(mutex_);
+            for (; count < dragCount_; ++count) {
+                records[count] = drags_[count];
+            }
+
+            dragCount_ = 0;
+        }
+
+        for (usize index = 0; index < count; ++index) {
+            const DragRecord& record = records[index];
+            bool accepted = false;
+            switch (record.phase) {
+            case OsFileDragPhase::Enter:
+                accepted = dragSession_.HasHandler()
+                               ? dragSession_.Enter(record.files, record.copy, record.point)
+                               : record.files && record.copy && osFileDrop_.IsBound();
+                break;
+            case OsFileDragPhase::Over:
+                accepted = dragSession_.HasHandler()
+                               ? dragSession_.Over(record.copy, record.point)
+                               : record.files && record.copy && osFileDrop_.IsBound();
+                break;
+            case OsFileDragPhase::Leave:
+                dragSession_.Leave();
+                break;
+            case OsFileDragPhase::Drop:
+                DispatchDrop(record);
+                break;
+            default:
+                break;
+            }
+
+            if (record.paths != nil) {
+                [record.paths release];
+            }
+
+            LockGuard guard(mutex_);
+            dragAccepted_ = accepted;
+        }
+    }
+
+    void DispatchDrop(const DragRecord& record) noexcept {
+        const bool viaSession = dragSession_.HasHandler();
+        if (viaSession && !dragSession_.BeginDrop(record.point)) {
+            return;
+        }
+
+        Array<String> paths(allocator_);
+        bool read = record.paths != nil && [record.paths count] != 0;
+        for (NSString* text in record.paths) {
+            const char* bytes = [text UTF8String];
+            String path(allocator_);
+            if (bytes == nullptr ||
+                !path.TryAssign(
+                    StringView(bytes, [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding])) ||
+                !paths.TryPushBack(Move(path))) {
+                Log::Warning(LogPlatformWindow, "Dropped file paths could not be stored");
+                read = false;
+                break;
+            }
+        }
+
+        if (viaSession) {
+            if (read) {
+                (void)dragSession_.Drop(record.point, paths.View());
+            } else {
+                dragSession_.Leave();
+            }
+        } else if (read && osFileDrop_.IsBound()) {
+            osFileDrop_.Execute(record.point, paths.View());
+        }
+    }
+
+    // 입력기 기록 하나를 넣고 번호를 표지로 싣는다(메인 스레드). 넘치면 OS 조합을 버린다.
+    void RecordInputMethod(TextInputRecordKind kind, NSString* text, uint32 cursor) noexcept {
+        const NSUInteger length = text != nil ? [text length] : 0;
+        TextInputRecordResult result;
+        if (length > MaxTextInputCodeUnits) {
+            LockGuard guard(textMutex_);
+            result = textInput_.RecordOverflow();
+        } else {
+            unichar units[MaxTextInputCodeUnits];
+            if (length != 0) {
+                [text getCharacters:units range:NSMakeRange(0, length)];
+            }
+
+            LockGuard guard(textMutex_);
+            result = textInput_.Record(
+                kind, Span<const char16_t>(reinterpret_cast<const char16_t*>(units), length),
+                cursor);
+        }
+
+        if (result.overflowed) {
+            Log::Warning(LogPlatformWindow,
+                         "Input method records overflowed; the composition was cancelled");
+            ClearMarkedText();
+            [[view_ inputContext] discardMarkedText];
+        }
+
+        if (result.serial) {
+            Push(input::InputEvent::TextInputMethod(*result.serial));
+        }
+    }
+
+    void ClearMarkedText() noexcept {
+        if (markedText_ != nil) {
+            [markedText_ release];
+            markedText_ = nil;
+        }
+
+        markedCursor_ = 0;
+    }
+
+    static void CommitCompositionOnMainThread(void* raw) noexcept {
+        auto& self = *static_cast<MacWindow*>(raw);
+        if (self.markedText_ != nil) {
+            self.UnmarkText();
+            [[self.view_ inputContext] discardMarkedText];
+        }
+    }
+
+    static void DiscardCompositionOnMainThread(void* raw) noexcept {
+        auto& self = *static_cast<MacWindow*>(raw);
+        if (self.markedText_ != nil) {
+            self.ClearMarkedText();
+            for (usize index = 0; index < self.dragCount_; ++index) {
+                if (self.drags_[index].paths != nil) {
+                    [self.drags_[index].paths release];
+                    self.drags_[index].paths = nil;
+                }
+            }
+
+            self.dragCount_ = 0;
+            [[self.view_ inputContext] discardMarkedText];
+        }
+    }
+
+    // 활성 문맥의 caret 사각형을 맞춰 둔다(게임 lane — 문맥 질의는 이 스레드에서만).
+    void UpdateCaret(TextInputClient& client) noexcept {
+        uint32 begin = 0;
+        uint32 length = 0;
+        client.GetSelection(begin, length);
+        Box2<float> caret;
+        const bool valid = client.GetTextBounds(begin, 0, caret);
+        LockGuard guard(textMutex_);
+        caret_ = caret;
+        caretValid_ = valid;
+    }
+
     static void ApplyCursorOnMainThread(void* raw) noexcept {
         static_cast<MacWindow*>(raw)->ApplyCursor();
     }
@@ -1107,6 +1620,7 @@ private:
             self.attentionRequest_ = 0;
         }
 
+        self.ClearMarkedText();
         for (NSCursor*& cursor : self.customCursors_) {
             if (cursor != nil) {
                 [cursor release];
@@ -1172,7 +1686,40 @@ private:
     // 만들 때 정하고 그 뒤 바뀌지 않는다.
     bool dpiAware_ = false;
     bool resizable_ = true;
+    Allocator& allocator_;
+    // 끌기 단계 큐다(mutex_ — 메인 스레드가 넣고 게임 lane이 뺀다).
+    static constexpr usize MaxDragRecords = 16;
+    struct DragRecord {
+        OsFileDragPhase phase = OsFileDragPhase::Leave;
+        bool files = false;
+        bool copy = false;
+        IntVec2 point{};
+        NSArray* paths = nil;
+    };
+    DragRecord drags_[MaxDragRecords];
+    usize dragCount_ = 0;
+    bool dragAccepted_ = false;
+    bool dragHandlersBound_ = false;
+    // 게임 lane만 만진다.
+    OsFileDragSession dragSession_;
+    OsFileDropHandler osFileDrop_;
+    // 텍스트 입력 세션과 caret이다(textMutex_ — 메인 스레드 기록, 게임 lane 적용). 잠금 순서:
+    // textMutex_ → mutex_(Push).
+    mutable Mutex textMutex_;
+    TextInputSession textInput_;
+    bool inputMethodAllowed_ = false;
+    Box2<float> caret_;
+    bool caretValid_ = false;
     // 메인 스레드만 만진다.
+    struct KeyEventState {
+        bool active = false;
+        bool markedChanged = false;
+        bool command = false;
+        NSMutableString* plain = nil;
+    };
+    KeyEventState keyEvent_;
+    NSString* markedText_ = nil;
+    NSUInteger markedCursor_ = 0;
     NSCursor* customCursors_[MouseCursorCount] = {};
     bool mouseInside_ = false;
     bool hideApplied_ = false;
@@ -1218,7 +1765,7 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return fail(ErrorCode::Unsupported, nullptr);
     }
 
-    auto created = UniquePtr<MacWindow>::TryMake(allocator);
+    auto created = UniquePtr<MacWindow>::TryMake(allocator, allocator);
     if (!created) {
         return fail(created.Error(), nullptr);
     }
@@ -1297,22 +1844,105 @@ void WakeMessageWait() noexcept {
     return YES;
 }
 
+// super를 부르지 않는다(처리하지 않은 키의 경고음을 막는다).
 - (void)keyDown:(NSEvent*)event {
-    if (owner == nullptr) {
-        return;
+    if (owner != nullptr) {
+        owner->HandleKeyDown(event);
     }
+}
 
-    const rocks::input::Key key = rocks::platform::mac::KeyFromVirtualKeyCode([event keyCode]);
-    if (key != rocks::input::Key::None) {
-        owner->Push(rocks::input::InputEvent::KeyDown(key, [event isARepeat]));
-    }
+// --- NSDraggingDestination(OS 파일 끌어 놓기) ---
 
-    // super를 부르지 않는다(처리하지 않은 키의 경고음을 막는다). Command·Control 조합(Cmd+C 등)은
-    // 문자 입력이 아니다(Windows는 Ctrl 조합이 제어 문자로, Alt 조합은 WM_SYSCHAR로 빠진다).
-    const NSEventModifierFlags shortcut = NSEventModifierFlagCommand | NSEventModifierFlagControl;
-    if (([event modifierFlags] & shortcut) == 0) {
-        owner->PushText([event characters]);
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return owner != nullptr ? owner->QueueDrag(rocks::platform::OsFileDragPhase::Enter, sender)
+                            : NSDragOperationNone;
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    return owner != nullptr ? owner->QueueDrag(rocks::platform::OsFileDragPhase::Over, sender)
+                            : NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    if (owner != nullptr) {
+        (void)owner->QueueDrag(rocks::platform::OsFileDragPhase::Leave, sender);
     }
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    return owner != nullptr &&
+           owner->QueueDrag(rocks::platform::OsFileDragPhase::Drop, sender) != NSDragOperationNone;
+}
+
+// --- NSTextInputClient(입력기) ---
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    if (owner != nullptr) {
+        NSString* text =
+            [string isKindOfClass:[NSAttributedString class]] ? [string string] : string;
+        owner->InsertText(text);
+    }
+}
+
+- (void)setMarkedText:(id)string
+        selectedRange:(NSRange)selectedRange
+     replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    if (owner != nullptr) {
+        NSString* text =
+            [string isKindOfClass:[NSAttributedString class]] ? [string string] : string;
+        owner->SetMarkedText(text, selectedRange);
+    }
+}
+
+- (void)unmarkText {
+    if (owner != nullptr) {
+        owner->UnmarkText();
+    }
+}
+
+// 입력기가 처리하지 않은 키(지우기·화살표·Enter)다. KeyDown으로 UI에 간다.
+- (void)doCommandBySelector:(SEL)selector {
+    (void)selector;
+    if (owner != nullptr) {
+        owner->NoteCommand();
+    }
+}
+
+- (BOOL)hasMarkedText {
+    return owner != nullptr && owner->HasMarkedText();
+}
+
+- (NSRange)markedRange {
+    return owner != nullptr ? owner->MarkedRange() : NSMakeRange(NSNotFound, 0);
+}
+
+- (NSRange)selectedRange {
+    return owner != nullptr ? owner->SelectedRange() : NSMakeRange(0, 0);
+}
+
+- (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText {
+    return @[];
+}
+
+// 문맥 글자는 게임 lane만 읽으므로 입력기에 문서 글자를 주지 않는다(조합·확정은 그대로 된다).
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range
+                                               actualRange:(NSRangePointer)actualRange {
+    (void)range;
+    (void)actualRange;
+    return nil;
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    (void)range;
+    (void)actualRange;
+    return owner != nullptr ? owner->CaretScreenRect() : NSZeroRect;
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+    (void)point;
+    return NSNotFound;
 }
 
 - (void)keyUp:(NSEvent*)event {
