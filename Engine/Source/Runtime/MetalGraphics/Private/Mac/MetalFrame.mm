@@ -711,7 +711,9 @@ bool MetalDevice::ApplySlots(id<MTLRenderCommandEncoder> encoder,
         const bool vertex = stage == VertexStage;
         switch (binding.role) {
         case PipelineSlotRole::Texture: {
-            id<MTLTexture> texture = BoundTexture(stage, binding.location)->texture.Get();
+            const TextureRecord* bound = BoundTexture(stage, binding.location);
+            id<MTLTexture> texture =
+                bound->sampleView ? bound->sampleView.Get() : bound->texture.Get();
             if (vertex) {
                 [encoder setVertexTexture:texture atIndex:location];
             } else {

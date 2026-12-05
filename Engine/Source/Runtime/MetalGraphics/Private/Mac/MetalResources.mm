@@ -411,12 +411,30 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
         }
 
         [texture setUsage:usage];
-        if (!desc.swizzle.IsIdentity()) {
+        // 그리기·쓰기 대상 텍스처는 swizzle을 받지 않는다(Metal 검증). 그때는 읽기 view에 건다.
+        const bool swizzled = !desc.swizzle.IsIdentity();
+        const bool swizzleView = swizzled && (renderTarget || depthTarget || storage);
+        if (swizzled && !swizzleView) {
             [texture setSwizzle:SwizzleOf(desc.swizzle)];
         }
 
         record.texture =
             ObjRef<id<MTLTexture>>::Adopt([device_.Get() newTextureWithDescriptor:texture]);
+        if (record.texture && swizzleView && sampled) {
+            id<MTLTexture> base = record.texture.Get();
+            record.sampleView = ObjRef<id<MTLTexture>>::Adopt([base
+                newTextureViewWithPixelFormat:[base pixelFormat]
+                                  textureType:[base textureType]
+                                       levels:NSMakeRange(0, [base mipmapLevelCount])
+                                       slices:NSMakeRange(0, desc.dimension ==
+                                                                     TextureDimension::Texture3D
+                                                                 ? 1u
+                                                                 : record.slices)
+                                      swizzle:SwizzleOf(desc.swizzle)]);
+            if (!record.sampleView) {
+                return FailWith<TextureHandle>("newTextureViewWithPixelFormat (swizzle)");
+            }
+        }
     }
 
     if (!record.texture) {
@@ -750,6 +768,16 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
 
         record.state = ObjRef<id<MTLRenderPipelineState>>::Adopt(
             [device_.Get() newRenderPipelineStateWithDescriptor:pipeline error:&failure]);
+        // SPIR-V 셰이더는 점 기본도형용으로 점 크기를 늘 쓴다(Vulkan 규칙). Metal은 점 크기를 쓰는
+        // 정점 셰이더를 점 외 topology class와 함께 받지 않으므로, 그때는 class를 정하지 않고
+        // 다시 만든다(class는 layer 출력 셰이더에만 필요하다).
+        if (!record.state && TopologyClassOf(desc.topology) != MTLPrimitiveTopologyClassPoint) {
+            [pipeline setInputPrimitiveTopology:MTLPrimitiveTopologyClassUnspecified];
+            failure = nil;
+            record.state = ObjRef<id<MTLRenderPipelineState>>::Adopt(
+                [device_.Get() newRenderPipelineStateWithDescriptor:pipeline error:&failure]);
+        }
+
         if (!record.state) {
             return FailWith<PipelineHandle>("newRenderPipelineStateWithDescriptor", failure);
         }
@@ -909,7 +937,7 @@ void MetalDevice::Retire(TextureHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->texture));
+    Defer(Move(record->texture), Move(record->sampleView));
     auto removed = textures_.TryRemove(handle.slot);
     (void)removed;
 }

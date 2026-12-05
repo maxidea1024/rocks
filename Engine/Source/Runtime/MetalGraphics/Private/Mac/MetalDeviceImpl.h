@@ -51,6 +51,10 @@ struct BufferViewRecord {
 struct TextureRecord {
     // 텍스처(view면 원 텍스처의 MTLTexture view)다.
     ObjRef<id<MTLTexture>> texture;
+    // 셰이더가 읽는 swizzle view다. Metal은 RenderTarget·ShaderWrite 텍스처에 swizzle을 둘 수
+    // 없으므로 그런 텍스처의 swizzle은 이 view가 진다(D3D12처럼 읽기에만 적용). 없으면 texture를
+    // 읽는다.
+    ObjRef<id<MTLTexture>> sampleView;
     TextureDimension dimension = TextureDimension::Texture2D;
     uint32 width = 0;
     uint32 height = 0;
