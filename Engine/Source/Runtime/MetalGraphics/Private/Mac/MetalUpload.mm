@@ -9,10 +9,27 @@ namespace rocks::graphics::metal {
 
 namespace {
 
-// 색·압축 형식만 blit으로 올리고 읽는다. 깊이·스텐실·비디오 형식의 CPU 데이터 경로는 아직 없다.
+// 색·압축·깊이·깊이 스텐실 형식을 blit으로 올리고 읽는다. 비디오(2-plane) 형식의 CPU 데이터
+// 경로는 아직 없다.
 bool HasBlitLayout(PixelFormat format) noexcept {
     const PixelFormatKind kind = GetPixelFormatInfo(format).kind;
-    return kind == PixelFormatKind::Color || kind == PixelFormatKind::Compressed;
+    return kind == PixelFormatKind::Color || kind == PixelFormatKind::Compressed ||
+           kind == PixelFormatKind::Depth || kind == PixelFormatKind::DepthStencil;
+}
+
+// plane 하나를 고르는 blit 선택이다(깊이 스텐실의 plane 0은 깊이, 1은 스텐실).
+MTLBlitOption PlaneBlitOption(PixelFormat format, uint32 plane) noexcept {
+    if (GetPixelFormatInfo(format).kind != PixelFormatKind::DepthStencil) {
+        return MTLBlitOptionNone;
+    }
+
+    return plane == 0 ? MTLBlitOptionDepthFromDepthStencil : MTLBlitOptionStencilFromDepthStencil;
+}
+
+// blit 원본 offset이 맞춰야 하는 byte다(블록 byte, 다중 plane은 깊이 texel 4).
+uint32 BlitAlignment(PixelFormat format) noexcept {
+    const PixelFormatInfo& info = GetPixelFormatInfo(format);
+    return info.planeCount > 1 ? 4u : info.blockBytes;
 }
 
 // slice 하나씩 올리는 blit의 원본 image 간격이다(3D·배열 텍스처만 0이 아니다).
@@ -254,8 +271,8 @@ Result<void> MetalDevice::RecordBufferUpload(id<MTLBuffer> target, uint64 offset
 Result<void> MetalDevice::RecordTextureUpload(const TextureRecord& record, uint32 mipLevel,
                                               id<MTLBuffer> source, uint64 offset) noexcept {
     if (!HasBlitLayout(record.format)) {
-        auto assigned = lastError_.TryAssign(StringView(
-            "depth, stencil and video texture data uploads are not supported on Metal yet"));
+        auto assigned = lastError_.TryAssign(
+            StringView("video texture data uploads are not supported on Metal yet"));
         (void)assigned;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -263,11 +280,11 @@ Result<void> MetalDevice::RecordTextureUpload(const TextureRecord& record, uint3
     const uint32 width = MipExtent(record.width, mipLevel);
     const uint32 height = MipExtent(record.height, mipLevel);
     const uint32 depth = MipDepth(record, mipLevel);
-    const uint64 rowBytes = PixelFormatRowBytes(record.format, width);
-    const uint64 image = rowBytes * PixelFormatBlockRows(record.format, height);
-    const uint64 sliceBytes = image * depth;
-    const uint32 blockBytes = GetPixelFormatInfo(record.format).blockBytes;
-    if (blockBytes != 0 && offset % blockBytes != 0) {
+    // 이미지마다 plane 0 전체 다음 plane 1이다(PixelFormatImageBytes 배치).
+    const uint32 planes = PixelFormatPlaneCount(record.format);
+    const uint64 sliceBytes = PixelFormatImageBytes(record.format, width, height) * depth;
+    const uint32 alignment = BlitAlignment(record.format);
+    if (alignment != 0 && offset % alignment != 0) {
         auto space = StageUpload(sliceBytes * record.slices);
         if (!space) {
             return Result<void>::Failure(space.Error());
@@ -281,19 +298,27 @@ Result<void> MetalDevice::RecordTextureUpload(const TextureRecord& record, uint3
     }
 
     for (uint32 slice = 0; slice < record.slices; ++slice) {
-        UploadOp op;
-        op.kind = UploadOp::Kind::BufferToTexture;
-        op.buffer = source;
-        op.bufferOffset = offset + slice * sliceBytes;
-        op.bytesPerRow = rowBytes;
-        op.bytesPerImage = BytesPerImageOf(record, image);
-        op.texture = record.texture.Get();
-        op.slice = slice;
-        op.level = mipLevel;
-        op.extent = MTLSizeMake(width, height, depth);
-        auto pushed = PushUpload(op);
-        if (!pushed) {
-            return pushed;
+        uint64 planeOffset = offset + slice * sliceBytes;
+        for (uint32 plane = 0; plane < planes; ++plane) {
+            const uint64 rowBytes = PixelFormatPlaneRowBytes(record.format, plane, width);
+            const uint64 image = rowBytes * PixelFormatPlaneRows(record.format, plane, height);
+            UploadOp op;
+            op.kind = UploadOp::Kind::BufferToTexture;
+            op.buffer = source;
+            op.bufferOffset = planeOffset;
+            op.bytesPerRow = rowBytes;
+            op.bytesPerImage = BytesPerImageOf(record, image);
+            op.texture = record.texture.Get();
+            op.slice = slice;
+            op.level = mipLevel;
+            op.extent = MTLSizeMake(width, height, depth);
+            op.options = PlaneBlitOption(record.format, plane);
+            auto pushed = PushUpload(op);
+            if (!pushed) {
+                return pushed;
+            }
+
+            planeOffset += image * depth;
         }
     }
 
@@ -347,9 +372,9 @@ Result<void> MetalDevice::ReadTexture(TextureHandle handle, uint32 mipLevel, uin
 // 모든 깊이 면이다.
 Result<void> MetalDevice::ReadSubresource(const TextureRecord& record, uint32 mipLevel,
                                           uint32 slice, uint32 plane, Span<uint8> out) noexcept {
-    if (!HasBlitLayout(record.format) || plane != 0) {
-        auto assigned = lastError_.TryAssign(
-            StringView("depth, stencil and video texture reads are not supported on Metal yet"));
+    if (!HasBlitLayout(record.format) || plane >= PixelFormatPlaneCount(record.format)) {
+        auto assigned =
+            lastError_.TryAssign(StringView("video texture reads are not supported on Metal yet"));
         (void)assigned;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -357,8 +382,8 @@ Result<void> MetalDevice::ReadSubresource(const TextureRecord& record, uint32 mi
     const uint32 width = MipExtent(record.width, mipLevel);
     const uint32 height = MipExtent(record.height, mipLevel);
     const uint32 depth = MipDepth(record, mipLevel);
-    const uint64 rowBytes = PixelFormatRowBytes(record.format, width);
-    const uint64 image = rowBytes * PixelFormatBlockRows(record.format, height);
+    const uint64 rowBytes = PixelFormatPlaneRowBytes(record.format, plane, width);
+    const uint64 image = rowBytes * PixelFormatPlaneRows(record.format, plane, height);
     auto staging = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
         newBufferWithLength:static_cast<NSUInteger>(image * depth)
                     options:MTLResourceStorageModeShared]);
@@ -381,6 +406,7 @@ Result<void> MetalDevice::ReadSubresource(const TextureRecord& record, uint32 mi
     op.slice = record.dimension == TextureDimension::Texture3D ? 0u : slice;
     op.level = mipLevel;
     op.extent = MTLSizeMake(width, height, depth);
+    op.options = PlaneBlitOption(record.format, plane);
     auto pushed = PushUpload(op);
     if (!pushed) {
         return pushed;

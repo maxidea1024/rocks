@@ -538,6 +538,8 @@ private:
     Result<uint64> FlushUploadsLocked() noexcept;
     Result<void> WaitIdleLocked() noexcept;
     id<MTLRenderPipelineState> CopyPipelineFor(MTLPixelFormat format) noexcept;
+    id<MTLLibrary> UtilityLibrary() noexcept;
+    id<MTLComputePipelineState> FillPipeline() noexcept;
     Result<ReadbackRequest> RequestReadbackLocked(TextureHandle target) noexcept;
     Result<bool> TryReadbackLocked(ReadbackHandle handle, Span<uint8> out) noexcept;
     void ReleaseReadbackLocked(ReadbackHandle handle) noexcept;
@@ -584,6 +586,9 @@ private:
         ObjRef<id<MTLRenderPipelineState>> state;
     };
     static constexpr uint32 CopyPipelineCapacity = 4;
+    // 장치 내부 셰이더 라이브러리와 32 bit 채우기 kernel(ClearWritableBufferView)이다.
+    ObjRef<id<MTLLibrary>> utilityLibrary_;
+    ObjRef<id<MTLComputePipelineState>> fillPipeline_;
     CopyPipeline copyPipelines_[CopyPipelineCapacity];
     uint32 copyPipelineCount_ = 0;
     // 그리기별 상수의 CPU 사본이다(기록 시작 때 0).

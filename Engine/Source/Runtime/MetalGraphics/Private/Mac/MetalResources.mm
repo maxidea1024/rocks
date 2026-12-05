@@ -116,6 +116,31 @@ id<MTLFunction> LoadFunction(id<MTLDevice> device, Span<const uint8> shaderCode,
     return function;
 }
 
+// view의 swizzle이다. 깊이 스텐실의 스텐실 plane view는 D3D처럼 스텐실 값을 G에 둔다(Metal
+// X32_Stencil8 view는 R에 둔다 — R·B는 0, A는 1). desc 선택은 그 위에 놓인다.
+MTLTextureSwizzleChannels ViewSwizzleOf(PixelFormat format, uint32 plane,
+                                        const ChannelSwizzle& swizzle) noexcept {
+    const bool stencil =
+        GetPixelFormatInfo(format).kind == PixelFormatKind::DepthStencil && plane == 1;
+    if (!stencil) {
+        return SwizzleOf(swizzle);
+    }
+
+    const auto map = [](SwizzleSource source) noexcept {
+        switch (source) {
+        case SwizzleSource::Green:
+            return MTLTextureSwizzleRed;
+        case SwizzleSource::Alpha:
+        case SwizzleSource::One:
+            return MTLTextureSwizzleOne;
+        default:
+            return MTLTextureSwizzleZero;
+        }
+    };
+    return MTLTextureSwizzleChannelsMake(map(swizzle.red), map(swizzle.green), map(swizzle.blue),
+                                         map(swizzle.alpha));
+}
+
 MTLStencilDescriptor* StencilDescriptorOf(const StencilFace& face, uint8 readMask,
                                           uint8 writeMask) noexcept {
     MTLStencilDescriptor* stencil = [[[MTLStencilDescriptor alloc] init] autorelease];
@@ -533,7 +558,7 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
                           textureType:TextureTypeOf(dimension, source->sampleCount)
                                levels:NSMakeRange(subresources.firstMip, subresources.mipCount)
                                slices:NSMakeRange(subresources.firstSlice, subresources.sliceCount)
-                              swizzle:SwizzleOf(desc.swizzle)]);
+                              swizzle:ViewSwizzleOf(source->format, desc.plane, desc.swizzle)]);
     if (!record.texture) {
         return FailWith<TextureHandle>("newTextureViewWithPixelFormat (texture view)");
     }

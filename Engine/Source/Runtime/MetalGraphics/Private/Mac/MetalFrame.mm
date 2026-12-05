@@ -1222,7 +1222,10 @@ Result<void> MetalDevice::CopyBuffer(BufferHandle destination, uint64 destinatio
     if (size == 0 || destination == source || destinationOffset % 4 != 0 || sourceOffset % 4 != 0 ||
         size % 4 != 0 || destinationOffset > to->size || to->size - destinationOffset < size ||
         sourceOffset > from->size || from->size - sourceOffset < size) {
-        return Fail("buffer copy range is empty, out of range, unaligned or within one buffer");
+        auto failed =
+            Fail("buffer copy range is empty, out of range, unaligned or within one buffer");
+        (void)failed;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     id<MTLBlitCommandEncoder> blit = BlitEncoder();
@@ -1266,8 +1269,10 @@ Result<void> MetalDevice::CopyTexture(TextureHandle destination, TextureHandle s
         to->dimension != TextureDimension::Texture2D ||
         from->dimension != TextureDimension::Texture2D || attached(destination) ||
         attached(source)) {
-        return Fail("texture copy needs two distinct non-view single-plane 2D textures of the "
-                    "same size and format outside the current pass");
+        auto failed = Fail("texture copy needs two distinct non-view single-plane 2D textures of "
+                           "the same size and format outside the current pass");
+        (void)failed;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     id<MTLBlitCommandEncoder> blit = BlitEncoder();
@@ -1301,39 +1306,60 @@ Result<void> MetalDevice::ClearWritableBufferView(BufferViewHandle view, uint32 
     }
 
     if (record->access != ViewAccess::ReadWrite) {
-        return Fail("only writable views can be cleared");
+        auto failed = Fail("only writable views can be cleared");
+        (void)failed;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const bool clearable =
         record->kind == BufferViewKind::Raw ||
         (record->kind == BufferViewKind::Typed &&
          (record->format == PixelFormat::R32Uint || record->format == PixelFormat::R32Sint));
-    const uint8 byte = static_cast<uint8>(value & 0xFFu);
-    const bool repeated = value == byte * 0x01010101u;
-    if (!clearable || !repeated) {
-        auto failed = Fail("only raw and R32Uint or R32Sint typed views can be cleared, with a "
-                           "value whose four bytes are equal on Metal");
+    if (!clearable) {
+        auto failed = Fail("only raw and R32Uint or R32Sint typed views can be cleared");
         (void)failed;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    id<MTLBlitCommandEncoder> blit = BlitEncoder();
-    if (blit == nil) {
-        return Fail("MTLCommandBuffer blitCommandEncoder");
+    // 네 byte가 같은 값은 blit fill, 그 밖은 32 bit 채우기 kernel이다(view 범위만).
+    const uint8 byte = static_cast<uint8>(value & 0xFFu);
+    if (value == byte * 0x01010101u) {
+        id<MTLBlitCommandEncoder> blit = BlitEncoder();
+        if (blit == nil) {
+            return Fail("MTLCommandBuffer blitCommandEncoder");
+        }
+
+        [blit fillBuffer:record->buffer.Get()
+                   range:NSMakeRange(static_cast<NSUInteger>(record->offset),
+                                     static_cast<NSUInteger>(record->bytes))
+                   value:byte];
+        return Result<void>::Success();
     }
 
-    [blit fillBuffer:record->buffer.Get()
-               range:NSMakeRange(static_cast<NSUInteger>(record->offset),
-                                 static_cast<NSUInteger>(record->bytes))
-               value:byte];
+    id<MTLComputePipelineState> fill = FillPipeline();
+    id<MTLComputeCommandEncoder> encoder = fill != nil ? ComputeEncoder() : nil;
+    if (encoder == nil) {
+        return Fail("buffer fill pipeline creation");
+    }
+
+    constexpr NSUInteger GroupSize = 64;
+    const uint32 words = static_cast<uint32>(record->bytes / 4);
+    const uint32 arguments[2] = {value, words};
+    [encoder setComputePipelineState:fill];
+    [encoder setBuffer:record->buffer.Get()
+                offset:static_cast<NSUInteger>(record->offset)
+               atIndex:0];
+    [encoder setBytes:arguments length:sizeof(arguments) atIndex:1];
+    [encoder dispatchThreadgroups:MTLSizeMake((words + GroupSize - 1) / GroupSize, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(GroupSize, 1, 1)];
     return Result<void>::Success();
 }
 
 namespace {
 
-// 스왑체인 복사 셰이더다. 전체 화면 삼각형이 원본 텍셀을 그대로 읽는다(sRGB 형식끼리는 읽을 때
-// 풀고 쓸 때 다시 묶는다).
-constexpr char CopyShaderSource[] = R"msl(
+// 장치 내부 셰이더다. 스왑체인 복사는 전체 화면 삼각형이 원본 텍셀을 그대로 읽는다(sRGB 형식끼리는
+// 읽을 때 풀고 쓸 때 다시 묶는다). 채우기는 view 범위의 32 bit 단어를 한 값으로 쓴다.
+constexpr char UtilityShaderSource[] = R"msl(
 #include <metal_stdlib>
 using namespace metal;
 struct CopyVertex { float4 position [[position]]; };
@@ -1347,9 +1373,49 @@ fragment float4 RocksCopyFragment(CopyVertex in [[stage_in]],
                                   texture2d<float, access::read> source [[texture(0)]]) {
     return source.read(uint2(in.position.xy));
 }
+kernel void RocksFillWords(device uint* words [[buffer(0)]], constant uint2& fill [[buffer(1)]],
+                           uint id [[thread_position_in_grid]]) {
+    if (id < fill.y) {
+        words[id] = fill.x;
+    }
+}
 )msl";
 
 } // namespace
+
+id<MTLLibrary> MetalDevice::UtilityLibrary() noexcept {
+    if (!utilityLibrary_) {
+        @autoreleasepool {
+            NSError* error = nil;
+            MTLCompileOptions* options = [[[MTLCompileOptions alloc] init] autorelease];
+            [options setLanguageVersion:MTLLanguageVersion2_4];
+            NSString* source = [NSString stringWithUTF8String:UtilityShaderSource];
+            utilityLibrary_ =
+                ObjRef<id<MTLLibrary>>::Adopt([device_.Get() newLibraryWithSource:source
+                                                                          options:options
+                                                                            error:&error]);
+        }
+    }
+
+    return utilityLibrary_.Get();
+}
+
+id<MTLComputePipelineState> MetalDevice::FillPipeline() noexcept {
+    id<MTLLibrary> library = UtilityLibrary();
+    if (!fillPipeline_ && library != nil) {
+        @autoreleasepool {
+            NSError* error = nil;
+            id<MTLFunction> function = [library newFunctionWithName:@"RocksFillWords"];
+            if (function != nil) {
+                fillPipeline_ = ObjRef<id<MTLComputePipelineState>>::Adopt(
+                    [device_.Get() newComputePipelineStateWithFunction:function error:&error]);
+                [function release];
+            }
+        }
+    }
+
+    return fillPipeline_.Get();
+}
 
 id<MTLRenderPipelineState> MetalDevice::CopyPipelineFor(MTLPixelFormat format) noexcept {
     for (uint32 index = 0; index < copyPipelineCount_; ++index) {
@@ -1362,21 +1428,15 @@ id<MTLRenderPipelineState> MetalDevice::CopyPipelineFor(MTLPixelFormat format) n
         return nil;
     }
 
+    id<MTLLibrary> library = UtilityLibrary();
+    if (library == nil) {
+        return nil;
+    }
+
     @autoreleasepool {
         NSError* error = nil;
-        MTLCompileOptions* options = [[[MTLCompileOptions alloc] init] autorelease];
-        [options setLanguageVersion:MTLLanguageVersion2_4];
-        NSString* source = [NSString stringWithUTF8String:CopyShaderSource];
-        id<MTLLibrary> library = [device_.Get() newLibraryWithSource:source
-                                                             options:options
-                                                               error:&error];
-        if (library == nil) {
-            return nil;
-        }
-
         id<MTLFunction> vertex = [library newFunctionWithName:@"RocksCopyVertex"];
         id<MTLFunction> fragment = [library newFunctionWithName:@"RocksCopyFragment"];
-        [library release];
         MTLRenderPipelineDescriptor* desc =
             [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
         [desc setVertexFunction:vertex];
