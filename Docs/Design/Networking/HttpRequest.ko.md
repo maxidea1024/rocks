@@ -22,7 +22,7 @@ HTTP 상태 코드는 전송 성공 여부와 분리하며 응답 헤더는 우�
 인증서 폐기 검사는 닿을 때만 한다(5절).
 취소 또는 시간 초과는 이미 서버에서 시작된 작업을 되돌리지 않는다. DNS resolver의
 시스템 호출이 지연되면 종료 시 resolver 스레드 회수가 지연될 수 있으며 이 경계는
-아직 테스트하지 않았다. Windows x64 외 플랫폼의 클라이언트는 Unsupported다. 이후 절의
+아직 테스트하지 않았다. Windows x64와 macOS 외 플랫폼의 클라이언트는 Unsupported다. 이후 절의
 기능과 테스트는 목표이며 현재 완료된 기능으로 간주하지 않는다.
 
 ## 1. 목적과 영역
@@ -80,6 +80,8 @@ Windows 초기 구성은 libcurl multi, Windows TLS/Schannel, 시스템 신뢰 �
 
 - **전역 초기화(2026-12-04 결정)**: `curl_global_init`·`curl_global_cleanup`은 프로세스 참조 수(`CurlGlobal` — 첫 획득이 초기화, 마지막 반납이 정리, 내부 잠금)로 한 번만 한다(UE 5.8 `FCurlHttpManager::InitCurl` → `UE::Curl::ConditionalInitialize`도 프로세스에 한 번). 여러 `HttpClient`(캐시·원격 이미지 서비스마다 하나)가 동시에 있어도 된다. 다른 libcurl 소비자는 엔진 안에 없다.
 - **인증서 폐기 검사(2026-12-04 결정)**: `CURLSSLOPT_REVOKE_BEST_EFFORT` — CRL·OCSP에 닿으면 검사하고, 닿지 못하면(오프라인·방화벽) 그 때문에 실패하지 않는다. Schannel 기본(엄격)은 폐기 정보 서버에 닿지 못하면 HTTPS 전체가 실패하고, UE는 OpenSSL 자체 인증서 묶음을 써 폐기 검사를 하지 않는다(`CurlHttp.cpp` `CURLOPT_SSL_CTX_FUNCTION`). 인증서·호스트 이름 검증은 그대로 켠다.
+
+- **macOS 백엔드(2026-12-06 결정)**: NSURLSession(`Private/Mac/AppleHttpBackend.mm` — UE `FAppleHttp`와 같은 OS 전송)이다. 현재 curl은 Secure Transport를 뺐고 저장소에 다른 TLS 라이브러리가 없으며, OS에 딸린 libcurl은 1절 규칙(외부 시스템 바이너리를 런타임 의존성으로 쓰지 않는다)에 걸린다. 작업 스레드(`Private/HttpClientWorker.cpp`)는 두 플랫폼이 같이 쓰고, 백엔드는 `HttpTransferBackend.h`가 고른다(CurlBackend와 같은 모양). 쿠키·자격 증명 저장소·URL 캐시·시스템 프록시는 끄고(libcurl 구성과 같다) 리다이렉트는 따라가지 않는다. NSURLSession이 스스로 하는 압축 해제를 막도록 요청에 Accept-Encoding이 없으면 `identity`를 보낸다. 다른 점: 응답 헤더는 상태 줄과 필드로 다시 만든 모양(같은 이름 필드는 ", "로 합쳐지고 중간 응답은 없다)이고, 연결 시한(`connectTimeoutMs`)은 따로 걸 수 없어 전체 시한만 적용한다. `backendCode`는 NSURLError 코드다. 확인(2026-12-06, Apple M5 Pro): UiDemo `--web-image-test`가 로컬 HTTP 서버의 회색 JPEG로 통과했고, 없는 주소는 NotFound, 공개 HTTPS 이미지는 받아 그렸다(그림이 회색이 아니라 픽셀 비교만 실패). Mac에서 EngineTests가 빌드되지 않아(SDK `_stdio.h` 충돌·OpenEXR 경고) 네이티브 시험은 돌리지 못했다.
 
 Linux, Android, Apple과 콘솔은 빌드 규칙·TLS·인증서·네트워크 권한·정지/재개·SDK 정책을 각각 검증한다. 플랫폼 네이티브 백엔드를 추가해도 공개 요청 및 완료 계약은 같아야 한다. 컴파일 시 지원 목록과 런타임 capability 조회 결과가 일치해야 한다.
 

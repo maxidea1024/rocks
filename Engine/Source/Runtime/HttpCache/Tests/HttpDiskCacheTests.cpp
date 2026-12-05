@@ -294,7 +294,7 @@ TEST(HttpDiskCache_ClearOnlyOwnedRegularFiles) {
 
 // HttpClient 전송 백엔드가 있는 곳에서만 CachedHttpClient가 초기화된다(HttpRequest.Build.cs가
 // 알리는 정의).
-#if ROCKS_HTTPREQUEST_CURL_BACKEND
+#if ROCKS_HTTPREQUEST_BACKEND
 TEST(HttpCache_ClearBarrierCancelsPriorRequestAndRetriesStarvedWorker) {
     Fixture fixture;
     REQUIRE(fixture.SetUp());

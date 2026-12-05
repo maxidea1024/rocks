@@ -10,18 +10,29 @@ public sealed class HttpRequest : EngineModuleRules
 
     public override NativeModuleInput Configure(BuildContext context)
     {
+        // Transfer backends: libcurl multi on Windows x64 (Private/Win64), NSURLSession on macOS (Private/Mac).
+        // Both share Private/HttpClientWorker.cpp; the other platforms build Private/Unsupported instead.
         bool hasCurl = context.Platform == NativePlatform.Windows && context.Architecture == NativeArchitecture.X64;
+        bool hasApple = context.Platform == NativePlatform.MacOS;
+        string backend = hasCurl ? "Win64" : hasApple ? "Mac" : "Unsupported";
+        bool hasBackend = hasCurl || hasApple;
         var module = base.Configure(context);
         return module with
         {
-            // Platforms with libcurl build Private/Win64 (the transfer backend); the others build Private/Unsupported.
-            Sources = module.Sources.Where(source => IsPlatformSource(source, hasCurl ? "Win64" : "Unsupported") ||
-                (!IsPlatformSource(source, "Win64") && !IsPlatformSource(source, "Unsupported"))).ToArray(),
+            Sources = module.Sources.Where(source =>
+                IsPlatformSource(source, backend) ||
+                (PlatformFolders.All(folder => !IsPlatformSource(source, folder)) &&
+                 (hasBackend || !source.Replace('\\', '/').EndsWith("/Private/HttpClientWorker.cpp", StringComparison.OrdinalIgnoreCase)))).ToArray(),
             PrivateDependencies = hasCurl ? ["LibCurl"] : [],
-            // Tells dependents (tests) whether HttpClient has a transfer backend here; without one Initialize returns Unsupported.
-            PublicDefines = [.. module.PublicDefines, $"ROCKS_HTTPREQUEST_CURL_BACKEND={(hasCurl ? 1 : 0)}"]
+            Frameworks = hasApple ? ["Foundation"] : [],
+            // Tells dependents (tests) whether HttpClient has a transfer backend here (without one Initialize returns
+            // Unsupported) and whether it is the libcurl one (curl-level tests).
+            PublicDefines = [.. module.PublicDefines, $"ROCKS_HTTPREQUEST_CURL_BACKEND={(hasCurl ? 1 : 0)}",
+                $"ROCKS_HTTPREQUEST_BACKEND={(hasBackend ? 1 : 0)}"]
         };
     }
+
+    private static readonly string[] PlatformFolders = ["Win64", "Mac", "Unsupported"];
 
     private static bool IsPlatformSource(string source, string folder)
     {

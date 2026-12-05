@@ -1,7 +1,7 @@
 #include <HttpRequest/HttpClient.h>
 
-#include "../HttpRequestLog.h"
-#include "CurlBackend.h"
+#include "HttpRequestLog.h"
+#include "HttpTransferBackend.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
@@ -11,8 +11,8 @@ namespace rocks::http {
 
 namespace {
 
-// 할 일이 없을 때 작업 스레드가 curl poll로 기다리는 최대 시간이다(깨우기 실패에도 이 간격으로 다시
-// 본다).
+// 할 일이 없을 때 작업 스레드가 백엔드 Wait로 기다리는 최대 시간이다(깨우기 실패에도 이 간격으로
+// 다시 본다).
 constexpr uint32 MaxPollWaitMs = 1000;
 
 uint64 ElapsedMs(uint64 sinceNs, uint64 nowNs) noexcept {
@@ -33,8 +33,8 @@ struct RequestNode {
         completion.id = requestId;
     }
 
-    detail::CurlTransfer* Transfer() noexcept {
-        return reinterpret_cast<detail::CurlTransfer*>(transferStorage);
+    detail::HttpTransfer* Transfer() noexcept {
+        return reinterpret_cast<detail::HttpTransfer*>(transferStorage);
     }
 
     RequestNode* next = nullptr;
@@ -45,7 +45,7 @@ struct RequestNode {
     RequestState state = RequestState::Pending;
     bool cancelled = false;
     bool hasTransfer = false;
-    alignas(detail::CurlTransfer) unsigned char transferStorage[sizeof(detail::CurlTransfer)]{};
+    alignas(detail::HttpTransfer) unsigned char transferStorage[sizeof(detail::HttpTransfer)]{};
 };
 
 struct ClientState {
@@ -61,7 +61,7 @@ struct ClientState {
     platform::Mutex shutdownGate;
     platform::ManualResetEvent ready;
     platform::Thread worker;
-    detail::CurlBackend* backend = nullptr;
+    detail::HttpTransferBackend* backend = nullptr;
     RequestNode* requests = nullptr;
     RequestNode* tail = nullptr;
     usize requestCount = 0;
@@ -132,7 +132,7 @@ void DestroyTransfer(RequestNode& node) noexcept {
     }
 }
 
-void RemoveTransfer(detail::CurlBackend& backend, RequestNode& node) noexcept {
+void RemoveTransfer(detail::HttpTransferBackend& backend, RequestNode& node) noexcept {
     if (!backend.Remove(*node.Transfer())) {
         platform::Fatal("HTTP multi handle could not remove an attached request");
     }
@@ -140,7 +140,7 @@ void RemoveTransfer(detail::CurlBackend& backend, RequestNode& node) noexcept {
 
 void WorkerMain(void* context) noexcept {
     auto& state = *static_cast<ClientState*>(context);
-    detail::CurlBackend backend;
+    detail::HttpTransferBackend backend;
     auto initialized = backend.Initialize();
     {
         platform::LockGuard lock(state.gate);
@@ -265,7 +265,7 @@ void WorkerMain(void* context) noexcept {
             }
 
             const uint32 remainingMs = state.options.timeoutMs - static_cast<uint32>(elapsedMs);
-            auto* transfer = InitializeAt<detail::CurlTransfer>(
+            auto* transfer = InitializeAt<detail::HttpTransfer>(
                 action->transferStorage, state.allocator, action->request,
                 state.options.maxResponseBodyBytes, state.options.maxResponseHeaderBytes);
             action->hasTransfer = true;
@@ -330,7 +330,7 @@ void WorkerMain(void* context) noexcept {
         }
 
         bool completedAny = false;
-        while (detail::CurlTransfer* completed = backend.TakeCompleted()) {
+        while (detail::HttpTransfer* completed = backend.TakeCompleted()) {
             completedAny = true;
             RequestNode* owner = nullptr;
             {
