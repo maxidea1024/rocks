@@ -60,9 +60,10 @@ constexpr uint32 SurrogateShift = 10;
 // 기다린다. 잠금 순서: 창 mutex → messageGate.
 Mutex messageGate;
 
-// EnableHighDpiAwareness를 부른 뒤 1이다(AtomicLoad·AtomicStore로만). 켜면 WindowDesc 크기를 논리
-// 단위(point)로 보고 DpiScale이 backingScaleFactor를 돌려준다. 끄면 결정적 시험·캡처처럼 배율 1로
-// 두고 WindowDesc 크기를 물리 픽셀로 본다.
+// EnableHighDpiAwareness를 부른 뒤 1이다(AtomicLoad·AtomicStore로만). WindowDesc 크기는 늘 논리
+// 단위(point)다. 켜면 client 픽셀이 point × backingScaleFactor이고 DpiScale이 그 배율이다. 끄면
+// Windows의 DPI 미인식 창처럼 client 픽셀 = point(배율 1)로 그리고 OS가 화면 배율로 늘려 보인다
+// (결정적 시험·캡처는 이쪽이라 픽셀 크기가 WindowDesc와 같다).
 uint32 highDpiAware = 0;
 ConditionVariable messageSignal;
 uint64 messageSignals = 0;
@@ -252,9 +253,9 @@ public:
 
     void UpdateSize() noexcept {
         const NSRect bounds = [view_ bounds];
-        const double scale = [window_ backingScaleFactor];
+        const double scale = PixelScale();
         LockGuard guard(mutex_);
-        const float dpiScale = dpiAware_ ? static_cast<float>(scale) : 1.0f;
+        const float dpiScale = static_cast<float>(scale);
         if (dpiScale != dpiScale_) {
             dpiScale_ = dpiScale;
             dpiChanged_ = true;
@@ -290,11 +291,15 @@ public:
         SignalMessages();
     }
 
+    // point → client 픽셀 배율이다(메인 스레드). DPI 인식 창은 화면 배율, 아니면 1이다.
+    double PixelScale() const noexcept {
+        return dpiAware_ ? [window_ backingScaleFactor] : 1.0;
+    }
+
     // view 좌표의 마우스 위치를 client 픽셀로 바꾼다.
     mac::PixelPoint PixelsOf(NSEvent* event) noexcept {
         const NSPoint point = [view_ convertPoint:[event locationInWindow] fromView:nil];
-        return mac::ViewPointToPixels(point.x, point.y, [view_ bounds].size.height,
-                                      [window_ backingScaleFactor]);
+        return mac::ViewPointToPixels(point.x, point.y, [view_ bounds].size.height, PixelScale());
     }
 
     // keyDown의 문자를 Text 이벤트로 넣는다(UTF-16 → code point, 제어 문자·함수 키 제외).
@@ -322,11 +327,8 @@ public:
 private:
     bool CreateOnMainThread(const WindowDesc& desc) noexcept {
         NSString* title = TitleString(desc.title);
-        NSScreen* screen = [NSScreen mainScreen];
-        const double scale = screen != nil ? [screen backingScaleFactor] : 1.0;
         dpiAware_ = AtomicLoad(&highDpiAware) != 0;
-        const double points = dpiAware_ ? 1.0 : scale;
-        const NSRect content = NSMakeRect(0.0, 0.0, desc.width / points, desc.height / points);
+        const NSRect content = NSMakeRect(0.0, 0.0, desc.width, desc.height);
         NSWindowStyleMask style =
             NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
         if (desc.resizable) {
