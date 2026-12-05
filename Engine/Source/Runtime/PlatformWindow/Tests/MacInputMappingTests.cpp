@@ -90,6 +90,21 @@ TEST(MacInputMapping_CapsLockMakesAPressAndOthersNothing) {
     CHECK(mac::ModifierEvents(0x00, ~uint64{0}, events) == 0);
 }
 
+// 창 밖에서 바뀐 modifier: 앞뒤 flags의 차이마다 down·up 하나. 같으면 없다. CapsLock은 보지 않는다.
+TEST(MacInputMapping_ModifierChangesReconcileFlags) {
+    input::InputEvent events[mac::MaxModifierChanges];
+    CHECK(mac::ModifierChanges(0, 0, events) == 0);
+    CHECK(mac::ModifierChanges(0, uint64{1} << 16, events) == 0);
+    CHECK(mac::ModifierChanges(0, mac::DeviceLeftShiftMask | mac::DeviceRightCommandMask, events) ==
+          2);
+    CHECK(events[0].type == InputEventType::KeyDown && events[0].key == Key::LeftShift);
+    CHECK(events[1].type == InputEventType::KeyDown && events[1].key == Key::RightSuper);
+    CHECK(mac::ModifierChanges(mac::DeviceLeftShiftMask, mac::DeviceLeftOptionMask, events) == 2);
+    CHECK(events[0].type == InputEventType::KeyUp && events[0].key == Key::LeftShift);
+    CHECK(events[1].type == InputEventType::KeyDown && events[1].key == Key::LeftAlt);
+    CHECK(mac::DeviceModifierBits(~uint64{0}) == 0x207Fu);
+}
+
 TEST(MacInputMapping_MouseButtonNumbers) {
     input::MouseButton button = input::MouseButton::Count;
     CHECK(mac::MouseButtonFromNumber(0, button) && button == input::MouseButton::Left);

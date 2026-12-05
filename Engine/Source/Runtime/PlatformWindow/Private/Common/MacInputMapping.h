@@ -39,6 +39,18 @@ input::Key KeyFromVirtualKeyCode(uint16 keyCode) noexcept;
 uint32 ModifierEvents(uint16 keyCode, uint64 modifierFlags,
                       input::InputEvent (&out)[MaxModifierEvents]) noexcept;
 
+// 장치 의존 modifier 비트 여덟 개(Shift·Control·Option·Command 왼쪽·오른쪽)다.
+inline constexpr uint32 MaxModifierChanges = 8;
+
+// 앞서 알던 modifierFlags와 이벤트의 modifierFlags를 비교해 바뀐 modifier마다 KeyDown·KeyUp을 out에
+// 쓰고 그 수를 돌려준다(UE FMacApplication::ConditionallyUpdateModifierKeys). 창 밖에서 누르거나 뗀
+// modifier는 flagsChanged가 오지 않으므로 마우스·키 이벤트마다 맞춘다. CapsLock은 보지 않는다.
+uint32 ModifierChanges(uint64 previousFlags, uint64 currentFlags,
+                       input::InputEvent (&out)[MaxModifierChanges]) noexcept;
+
+// 장치 의존 modifier 비트만 남긴다.
+uint64 DeviceModifierBits(uint64 modifierFlags) noexcept;
+
 // NSEvent buttonNumber(0 왼쪽, 1 오른쪽, 2 가운데, 3·4 옆 버튼)를 input::MouseButton으로 바꾼다. 그
 // 밖의 번호는 false다.
 bool MouseButtonFromNumber(int64 buttonNumber, input::MouseButton& button) noexcept;

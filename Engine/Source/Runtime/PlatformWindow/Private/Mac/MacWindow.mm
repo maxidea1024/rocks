@@ -758,6 +758,26 @@ public:
         }
     }
 
+    // 이벤트의 modifier 상태를 알던 상태와 맞춘다(메인 스레드 — UE
+    // ConditionallyUpdateModifierKeys). 창 밖에서 누른 Shift로 클릭해도 Shift가 눌린 것으로 보인다.
+    void SyncModifiers(uint64 modifierFlags) noexcept {
+        const uint64 current = mac::DeviceModifierBits(modifierFlags);
+        if (current == modifierFlags_) {
+            return;
+        }
+
+        input::InputEvent events[mac::MaxModifierChanges];
+        const uint32 count = mac::ModifierChanges(modifierFlags_, current, events);
+        modifierFlags_ = current;
+        for (uint32 index = 0; index < count; ++index) {
+            Push(events[index]);
+        }
+    }
+
+    void SyncModifiers(NSEvent* event) noexcept {
+        SyncModifiers(static_cast<uint64>([event modifierFlags]));
+    }
+
     void SetFocus(bool focused) noexcept {
         bool unlocked = false;
         {
@@ -775,7 +795,11 @@ public:
         }
 
         if (!focused) {
+            // FocusLost가 눌린 키를 모두 놓는다. 다시 초점을 얻으면 그때 상태로 맞춘다.
             Push(input::InputEvent::FocusLost());
+            modifierFlags_ = 0;
+        } else {
+            SyncModifiers(static_cast<uint64>([NSEvent modifierFlags]));
         }
     }
 
@@ -925,6 +949,7 @@ public:
     // 썼으면(조합 중이었거나 조합이 생겼고 명령으로 넘기지 않았으면) KeyDown을 내지 않는다
     // (Windows VK_PROCESSKEY와 같다). 아니면 KeyDown과 확정 문자(Text)를 낸다.
     void HandleKeyDown(NSEvent* event) noexcept {
+        SyncModifiers(event);
         const input::Key key = mac::KeyFromVirtualKeyCode([event keyCode]);
         // Command·Control 조합(Cmd+C 등)은 문자 입력이 아니다(Windows는 Ctrl 조합이 제어 문자로,
         // Alt 조합은 WM_SYSCHAR로 빠진다).
@@ -1819,6 +1844,8 @@ private:
     RocksCocoaWindowDelegate* delegate_ = nil;
     // 버튼을 누른 채 view 밖으로 나갔다 — 뗄 때 밖이면 MouseLeave를 보낸다(메인 스레드).
     bool pendingLeave_ = false;
+    // 마지막으로 큐에 알린 장치 modifier 비트다(메인 스레드).
+    uint64 modifierFlags_ = 0;
     id keyUpMonitor_ = nil;
 };
 
@@ -2176,6 +2203,7 @@ void WakeMessageWait() noexcept {
         return;
     }
 
+    owner->SyncModifiers(event);
     const rocks::input::Key key = rocks::platform::mac::KeyFromVirtualKeyCode([event keyCode]);
     if (key != rocks::input::Key::None) {
         owner->Push(rocks::input::InputEvent::KeyUp(key));
@@ -2187,11 +2215,15 @@ void WakeMessageWait() noexcept {
         return;
     }
 
+    // Shift·Control·Option·Command는 상태 비교로, CapsLock은 토글 누름으로 알린다.
+    owner->SyncModifiers(event);
     rocks::input::InputEvent events[rocks::platform::mac::MaxModifierEvents];
     const rocks::uint32 count = rocks::platform::mac::ModifierEvents(
         [event keyCode], static_cast<rocks::uint64>([event modifierFlags]), events);
-    for (rocks::uint32 index = 0; index < count; ++index) {
-        owner->Push(events[index]);
+    if (count == rocks::platform::mac::MaxModifierEvents) {
+        for (rocks::uint32 index = 0; index < count; ++index) {
+            owner->Push(events[index]);
+        }
     }
 }
 
@@ -2205,6 +2237,7 @@ void WakeMessageWait() noexcept {
         return;
     }
 
+    owner->SyncModifiers(event);
     const rocks::platform::mac::PixelPoint point = owner->ButtonPoint(event);
     owner->Push(rocks::input::InputEvent::MouseMove(point.x, point.y));
     if (down) {
@@ -2224,6 +2257,7 @@ void WakeMessageWait() noexcept {
         return;
     }
 
+    owner->SyncModifiers(event);
     owner->HandleMove(event);
 }
 
@@ -2298,6 +2332,7 @@ void WakeMessageWait() noexcept {
 
     const bool shift = ([event modifierFlags] & NSEventModifierFlagShift) != 0;
     const double delta = shift ? [event deltaX] : [event deltaY];
+    owner->SyncModifiers(event);
     if (delta != 0.0) {
         const rocks::platform::mac::PixelPoint point = owner->ButtonPoint(event);
         owner->Push(

@@ -369,6 +369,30 @@ uint32 ModifierEvents(uint16 keyCode, uint64 modifierFlags,
     return 0;
 }
 
+uint32 ModifierChanges(uint64 previousFlags, uint64 currentFlags,
+                       input::InputEvent (&out)[MaxModifierChanges]) noexcept {
+    uint32 count = 0;
+    for (const ModifierKey& modifier : ModifierKeys) {
+        const bool was = (previousFlags & modifier.deviceMask) != 0;
+        const bool now = (currentFlags & modifier.deviceMask) != 0;
+        if (was != now) {
+            out[count++] = now ? input::InputEvent::KeyDown(modifier.key)
+                               : input::InputEvent::KeyUp(modifier.key);
+        }
+    }
+
+    return count;
+}
+
+uint64 DeviceModifierBits(uint64 modifierFlags) noexcept {
+    uint64 bits = 0;
+    for (const ModifierKey& modifier : ModifierKeys) {
+        bits |= modifier.deviceMask;
+    }
+
+    return modifierFlags & bits;
+}
+
 bool MouseButtonFromNumber(int64 buttonNumber, input::MouseButton& button) noexcept {
     switch (buttonNumber) {
     case LeftButtonNumber:
