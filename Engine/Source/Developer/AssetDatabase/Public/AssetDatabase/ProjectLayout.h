@@ -26,18 +26,18 @@ inline constexpr bool FileSystemNormalizesNames = IsMac;
 
 // 절대 OS 경로의 byte 상한이다(UTF-8 byte로 센다 — 끝 NUL은 넣지 않는다). Windows는 긴 경로 32767
 // UTF-16 단위에서 NUL과 PlatformBase가 붙이는 UNC 긴 경로 접두의 실질 증가(6)를 뺀 값이고(UTF-8
-// byte 수 ≥ UTF-16 단위 수라 보수적이다), POSIX PATH_MAX(macOS 1024, 그 밖 4096)는 NUL을 포함하므로
-// 1을 뺀다.
+// byte 수 ≥ UTF-16 단위 수라 보수적이다), POSIX PATH_MAX(Darwin — macOS·iOS 1024, 그 밖 4096)는
+// NUL을 포함하므로 1을 뺀다.
 inline constexpr usize WindowsLongPathUnits = 32767;
 inline constexpr usize WindowsUncPrefixGrowth = 6;
-inline constexpr usize MacPathMax = 1024;
+inline constexpr usize DarwinPathMax = 1024;
 inline constexpr usize PosixPathMax = 4096;
 
 constexpr usize MaxNativePathBytes() noexcept {
     if constexpr (IsWindows) {
         return WindowsLongPathUnits - 1 - WindowsUncPrefixGrowth;
-    } else if constexpr (IsMac) {
-        return MacPathMax - 1;
+    } else if constexpr (IsApple) {
+        return DarwinPathMax - 1;
     } else {
         return PosixPathMax - 1;
     }

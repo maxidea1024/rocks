@@ -563,8 +563,11 @@ TEST(CookSampling_BackendAndPlatformNamesRoundTrip) {
     CHECK(ParseGraphicsPlatformName(StringView("Linux")).Error() == ErrorCode::NotFound);
     CHECK(ParseGraphicsPlatformName(StringView("Unknown")).Error() == ErrorCode::NotFound);
     // 실행 파일 플랫폼 이름(HostConfig HostPlatformName과 같은 철자)과 맞는다.
+    // iOS 실행 파일은 시뮬레이터에서도 IOS다(시뮬레이터 프로필은 실행 중 조회로 고른다 —
+    // IosPlatform ND3).
     const GraphicsPlatform expected = IsWindows ? GraphicsPlatform::Windows
                                       : IsMac   ? GraphicsPlatform::Mac
+                                      : IsIOS   ? GraphicsPlatform::IOS
                                                 : GraphicsPlatform::Android;
     CHECK(HostGraphicsPlatform() == expected);
 }

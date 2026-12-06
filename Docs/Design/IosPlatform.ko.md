@@ -315,6 +315,8 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 | IP8 | UiDemo 시뮬레이터 실행·self-test 통과(종료 코드 0), 터치 스크롤. Mac UiDemo self-test도 통과 |
 | IP9 | 기기(`-p:IosSdk=device`) Sandbox 빌드·링크(Mach-O platform iOS, minos 17.0). 서명 정보가 없으면 패키징이 설정 방법과 함께 실패한다. 이 Mac에는 코드 서명 인증서가 없어 기기 서명·설치는 확인하지 못했다 |
 
+시험(시뮬레이터): EngineTests 8942건이 모두 통과한다. 자식 프로세스를 쓰는 시험(Fatal 음성 대조, ShaderCompileWorker 채널, 잠금 자식)은 `ProcessSpawnExpected()`로 건너뛰고, 디렉터리 감시 시험은 Unsupported를 확인한다. iOS 경로 상한은 macOS와 같은 Darwin PATH_MAX 1024다(`MaxNativePathBytes`). Mac EngineTests·FoundationTests(정책 검사 포함)도 iOS 변경 뒤 통과한다.
+
 Sandbox `--self-test`(시뮬레이터): 종료 코드 0, Metal 쿠킹 표 대조 PASS, Pawn 입력 PASS. Metal 그리기 self-test는 Sandbox 시험 셰이더가 공급자를 요구해 NOT RUN이다(7.3절).
 
 남은 일: 기기 서명·설치·실행(사용자 인증서), 게임패드 실행 확인, safe area(메뉴 막대가 Dynamic Island와 겹친다), 화면 키보드·IME(PW3), Sandbox 시험 셰이더 쿠킹, self-test 보고서 파일 회수, 기기 시험 실행기.
