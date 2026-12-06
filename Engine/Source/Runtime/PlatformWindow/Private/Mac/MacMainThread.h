@@ -6,7 +6,7 @@
 // 들어 있어 .mm 파일 어디서나 include한다.
 namespace rocks::platform::mac {
 
-// RunCocoaMainThreadHost가 NSApplication run loop를 돌고 있는지다(게임 스레드 본문이 도는 동안
+// RunMainThreadHost가 NSApplication run loop를 돌고 있는지다(게임 스레드 본문이 도는 동안
 // true). false면 Cocoa 창을 만들 수 없다(콘솔 도구·시험 실행기).
 bool IsCocoaHostRunning() noexcept;
 

@@ -1,7 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// curl 8.23.0. Windows x64 uses the Schannel configuration (rocks/Win64); macOS and Android use the POSIX configuration
+// curl 8.23.0. Windows x64 uses the Schannel configuration (rocks/Win64); macOS, iOS and Android use the POSIX configuration
 // (rocks/Posix) with Mbed TLS. Other targets compile nothing.
 public sealed class LibCurl : ThirdPartyModuleRules
 {
@@ -20,13 +20,13 @@ public sealed class LibCurl : ThirdPartyModuleRules
             };
         }
 
-        if (context.Platform == NativePlatform.MacOS || context.Platform == NativePlatform.Android)
+        if (context.Platform is NativePlatform.MacOS or NativePlatform.IOS or NativePlatform.Android)
         {
             return input with
             {
                 PrivateIncludeDirectories = [context.PathInRoot($"{source}/lib"), context.PathInRoot($"{source}/rocks/Posix")],
                 PrivateDependencies = ["MbedTls"],
-                // lib/macos.c calls SCDynamicStoreCopyProxies once at curl_global_init (the getaddrinfo proxy-lookup workaround).
+                // lib/macos.c calls SCDynamicStoreCopyProxies once at curl_global_init (the getaddrinfo proxy-lookup workaround, macOS only).
                 Frameworks = context.Platform == NativePlatform.MacOS ? ["CoreFoundation", "SystemConfiguration"] : []
             };
         }

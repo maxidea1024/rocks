@@ -8,7 +8,8 @@
 #include <GameController/GameController.h>
 #undef __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES
 
-// macOS 게임패드 backend다(Docs/Design/MacPlatform.ko.md 5.4절, UE AppleControllerInterface).
+// macOS·iOS 공용 게임패드 backend다(Docs/Design/MacPlatform.ko.md 5.4절, IosPlatform.ko.md 6.5절,
+// UE AppleControllerInterface).
 // 연결·해제 알림은 메인 스레드로 오고, Poll(게임 스레드)이 슬롯마다 extendedGamepad 값을 읽어 바뀐
 // 것만 이벤트로 넣는다(Windows XInput과 같은 계약). 슬롯은 연결 순서로 가장 작은 빈 자리를 쓴다.
 namespace rocks::platform {

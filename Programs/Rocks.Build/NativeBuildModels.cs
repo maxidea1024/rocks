@@ -165,9 +165,11 @@ public enum CodeOptimization { Default, Never, Always }
 /// </summary>
 /// <summary>
 /// 번역 단위 언어다. <see cref="ObjectiveCpp"/>는 Apple 대상의 <c>.mm</c>(Objective-C++, Docs/Design/MacPlatform.ko.md 6절 MD2)이며
-/// C++와 같은 언어 인자에 Objective-C 런타임 인자를 더한다.
+/// C++와 같은 언어 인자에 Objective-C 런타임 인자를 더한다. <see cref="ObjectiveC"/>는 Apple 대상의 <c>.m</c>(Objective-C)이며 외부
+/// 라이브러리 glue만 쓴다(예: iOS에서 AVFoundation을 쓰는 miniaudio 구현 — Docs/Design/IosPlatform.ko.md). C와 같은 언어 인자에
+/// Objective-C 런타임 인자를 더한다.
 /// </summary>
-public enum NativeLanguage { Cpp, C, ObjectiveCpp }
+public enum NativeLanguage { Cpp, C, ObjectiveCpp, ObjectiveC }
 
 /// <summary>호스트 실행 도구와 target SDK/ABI 신원을 분리하여 전달한다.</summary>
 public sealed record NativeToolchain
@@ -283,6 +285,18 @@ public sealed record AndroidPackage(string PackageName, string? AssetsDirectory 
     public static string LibraryFileName(string module) => "lib" + module + ".so";
 }
 
+/// <summary>
+/// iOS 앱 번들(<c>&lt;이름&gt;.app</c>)로 묶는 실행 파일이다(Docs/Design/IosPlatform.ko.md 9절). iOS 대상의 Monolithic 실행 파일만 받는다.
+/// 링크한 실행 파일은 보통 실행 파일과 같고, 빌드 뒤 Rocks.Build.Cli가 번들을 조립하고 서명한다.
+/// </summary>
+/// <param name="BundleIdentifier">번들 ID다(예: <c>com.rocks.sandbox</c>). 점으로 나눈 조각이 둘 이상이고 조각마다 영문자·숫자·하이픈이다.</param>
+/// <param name="ResourcesDirectory">번들 루트에 같은 상대 경로로 넣을 자료 폴더(절대 경로, 선택)다.</param>
+public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null)
+{
+    /// <summary>번들 디렉터리 이름이다(<c>bin/&lt;모듈&gt;.app</c>).</summary>
+    public static string BundleDirectoryName(string module) => module + ".app";
+}
+
 /// <summary>입력 경로는 request.RootDirectory 기준이다. dependency의 public 설정만 전파한다.</summary>
 public sealed record NativeModuleInput
 {
@@ -296,6 +310,10 @@ public sealed record NativeModuleInput
     // Android APK로 묶는 실행 파일이면 패키지 정보다(AndroidPackage). null이면 보통 실행 파일이다. Android 대상의 Monolithic 실행 파일만
     // 받는다(입력 검증). dependency로 전파하지 않는다.
     public AndroidPackage? AndroidPackage { get; init; }
+
+    // iOS 앱 번들로 묶는 실행 파일이면 번들 정보다(IosPackage). iOS 대상의 Monolithic 실행 파일만 받는다(입력 검증). dependency로 전파하지
+    // 않는다.
+    public IosPackage? IosPackage { get; init; }
 
     public IReadOnlyList<string> Sources { get; init; } = [];
 

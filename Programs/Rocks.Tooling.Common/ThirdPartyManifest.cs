@@ -273,8 +273,8 @@ public sealed partial record ThirdPartyManifest(
     private static readonly Regex Sha256Text = new("^[0-9a-f]{64}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly Regex DefineName = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    // 번역 단위로 받는 확장자다(.c는 C17, 나머지는 C++23).
-    private static readonly string[] TranslationUnitExtensions = [".c", ".cpp", ".cc"];
+    // 번역 단위로 받는 확장자다(.c는 C17, .m은 Apple 대상만 짓는 Objective-C(C17), 나머지는 C++23).
+    private static readonly string[] TranslationUnitExtensions = [".c", ".m", ".cpp", ".cc"];
 
     private static readonly string[] TopLevel =
     [
@@ -499,7 +499,7 @@ public sealed partial record ThirdPartyManifest(
         {
             if (!TranslationUnitExtensions.Any(extension => unit.EndsWith(extension, StringComparison.Ordinal)))
             {
-                throw new FormatException($"translationUnits: '{unit}' must be a .c (C17), .cpp or .cc (C++23) file");
+                throw new FormatException($"translationUnits: '{unit}' must be a .c (C17), .m (Objective-C, Apple only), .cpp or .cc (C++23) file");
             }
         }
 
@@ -618,7 +618,7 @@ public sealed partial record ThirdPartyManifest(
                 throw new FormatException("rtti: only true is allowed (omit the field for the default, RTTI off)");
             }
 
-            if (kind != ThirdPartyKind.Code || !translationUnits.Any(unit => !unit.EndsWith(".c", StringComparison.Ordinal)))
+            if (kind != ThirdPartyKind.Code || !translationUnits.Any(unit => !unit.EndsWith(".c", StringComparison.Ordinal) && !unit.EndsWith(".m", StringComparison.Ordinal)))
             {
                 throw new FormatException("rtti: only a code library with C++ translation units (.cpp, .cc) declares it");
             }

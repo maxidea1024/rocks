@@ -228,6 +228,18 @@ namespace Rocks.Build.Cli
             }
 
             bool iosSimulator = iosSdk == "simulator";
+            bool iosRun = options.GetValueOrDefault("ios-run", "off") switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => throw new ArgumentException("ios-run must be on or off.")
+            };
+            if (iosRun && (args[0] != "build" || !iosSimulator))
+            {
+                throw new ArgumentException("--ios-run on runs a simulator app bundle after 'build' with --ios-sdk simulator only (device launch: " +
+                    "xcrun devicectl device process launch).");
+            }
+
             string platformName = android ? "android-" + androidAbi : ios ? (iosSimulator ? "ios-simulator" : "ios")
                 : OperatingSystem.IsWindows() ? "windows" : "macos";
             // 끝 구분자를 뗀다(out\custom\이면 아래 증거 preset이 빈 조각을 가져 거부됐다).
@@ -549,6 +561,32 @@ namespace Rocks.Build.Cli
                         string apk = await AndroidPackager.PackageAsync(apkModule, result.ModuleOutputs[apkModule.Name], output, androidAbi,
                             androidApi, configuration, cancellationToken);
                         Console.WriteLine($"Android package: {apk}");
+                    }
+                }
+
+                // iOS 앱 번들 프로그램(IosPackage)은 링크한 실행 파일을 <이름>.app으로 묶고 서명한다(Docs/Design/IosPlatform.ko.md 9절).
+                // --ios-run on이면 시뮬레이터에 설치하고 띄운다(--ios-run-args는 앱 인자, 공백으로 나눈다).
+                if (ios)
+                {
+                    foreach (NativeModuleInput appModule in modules.Where(module => module.IosPackage is not null &&
+                                 result.ModuleOutputs.ContainsKey(module.Name)))
+                    {
+                        string bundle = await IosPackager.PackageAsync(appModule, result.ModuleOutputs[appModule.Name], toolchain, configuration,
+                            engineVersion, cancellationToken);
+                        Console.WriteLine($"iOS app bundle: {bundle}");
+                        if (iosRun)
+                        {
+                            string[] appArguments = options.GetValueOrDefault("ios-run-args", "")
+                                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            int appExit = await IosSimulator.InstallAndLaunchAsync(root, bundle, appModule.IosPackage!.BundleIdentifier,
+                                options.GetValueOrDefault("ios-device"), appArguments, toolchain.Environment, cancellationToken);
+                            Console.WriteLine($"iOS app {appModule.Name} exited with {appExit}.");
+                            if (appExit != 0)
+                            {
+                                await evidence.FinishAsync($"iOS app {appModule.Name} exited with {appExit}.");
+                                return 1;
+                            }
+                        }
                     }
                 }
 

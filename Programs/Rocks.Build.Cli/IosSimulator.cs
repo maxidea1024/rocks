@@ -35,4 +35,62 @@ internal static class IosSimulator
 
         return run.ExitCode;
     }
+
+    /// <summary>
+    /// 앱 번들을 시뮬레이터에 설치하고 띄운다(Docs/Design/IosPlatform.ko.md 9절 run-ios). <paramref name="device"/>가 이름·UDID면 먼저 부팅하고
+    /// (이미 켜져 있으면 그대로 둔다), 없으면 켜진 시뮬레이터다. 앱의 stdout·stderr를 이 콘솔로 이어 받고(<c>--console-pty</c>) 앱이 끝날 때까지
+    /// 기다린다. 앞 실행이 남아 있으면 끝내고 다시 띄운다.
+    /// </summary>
+    public static async Task<int> InstallAndLaunchAsync(string root, string bundle, string bundleIdentifier, string? device,
+        IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?> environment, CancellationToken cancellationToken)
+    {
+        string target = string.IsNullOrWhiteSpace(device) ? DefaultDevice : device;
+        if (target != DefaultDevice)
+        {
+            // 이미 부팅된 기기면 simctl boot가 실패(Unable to boot device in current state: Booted)하므로 결과를 보지 않고, 설치가 실패를 알린다.
+            var boot = await ProcessRunner.RunAsync(new("xcrun", ["simctl", "boot", target], root, environment, Timeout: LaunchTimeout),
+                cancellationToken);
+            if (boot.ExitCode != 0 && !boot.StdErr.Contains("current state: Booted", StringComparison.Ordinal))
+            {
+                Console.Error.Write(boot.StdErr);
+                return boot.ExitCode;
+            }
+        }
+
+        var install = await ProcessRunner.RunAsync(new("xcrun", ["simctl", "install", target, Path.GetFullPath(bundle)], root, environment,
+            Timeout: LaunchTimeout), cancellationToken);
+        if (install.ExitCode != 0)
+        {
+            Console.Error.Write(install.StdErr);
+            Console.Error.WriteLine("simctl install failed (is a simulator booted? pass --ios-device).");
+            return install.ExitCode;
+        }
+
+        var start = new System.Diagnostics.ProcessStartInfo("xcrun") { UseShellExecute = false, WorkingDirectory = root };
+        foreach (string argument in new[] { "simctl", "launch", "--console-pty", "--terminate-running-process", target, bundleIdentifier }
+                     .Concat(arguments))
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        foreach ((string key, string? value) in environment)
+        {
+            start.Environment[key] = value;
+        }
+
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Could not start xcrun simctl launch.");
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+
+        return process.ExitCode;
+    }
+
+    private static readonly TimeSpan LaunchTimeout = TimeSpan.FromMinutes(5);
 }

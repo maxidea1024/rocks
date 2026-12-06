@@ -204,12 +204,14 @@ StringView ResolveRuntimeProfile(StringView configured) noexcept {
     }
 
     // 지원 플랫폼이 늘면(Linux 등) 여기서 이름을 정해야 한다 — 모르는 플랫폼은 빌드 오류다.
-    static_assert(IsWindows || IsMac || IsAndroid,
+    static_assert(IsWindows || IsMac || IsAndroid || IsIOS,
                   "Add the default runtime profile id of the new platform");
     if constexpr (IsWindows) {
         return "Windows";
     } else if constexpr (IsMac) {
         return "Mac";
+    } else if constexpr (IsIOS) {
+        return "IOS";
     } else {
         return "Android";
     }

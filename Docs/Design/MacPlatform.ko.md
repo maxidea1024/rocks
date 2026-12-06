@@ -50,11 +50,11 @@ UE와 같이 메인 스레드와 게임 스레드를 나눈다(MD1). Cocoa는 �
 
 - **위치:**
   - Launch(Core)는 AppKit을 모른다. 콘솔 도구가 AppKit을 링크하지 않게 하려는 것이다. Launch에는 hook `ApplicationSettings::mainThreadHost`(`MainThreadHostFunction`)만 둔다. 이 hook은 본문을 다른 스레드에서 돌리고 그 반환값을 돌려준다.
-  - Cocoa run loop와 `RunOnMainThread`는 PlatformWindow(Engine)의 `platform::RunCocoaMainThreadHost`에 둔다(MD8).
+  - Cocoa run loop와 `RunOnMainThread`는 PlatformWindow(Engine)의 `platform::RunMainThreadHost`에 둔다(MD8).
   - 창을 쓰는 프로그램이 `Configure`에서 hook을 넣는다. Sandbox는 `--window`·`--self-test`일 때 넣는다.
-  - 다른 플랫폼에서 `RunCocoaMainThreadHost`는 본문을 바로 부른다.
+  - 다른 플랫폼에서 `RunMainThreadHost`는 본문을 바로 부른다.
   - hook이 있으면 `ApplicationContext`는 본문 스레드(게임 스레드)에서 쓴다(Application.h 계약 개정).
-- **`RunCocoaMainThreadHost`의 순서(macOS):**
+- **`RunMainThreadHost`의 순서(macOS):**
   1. 메인 스레드에서 `NSApplication` 생성, `setActivationPolicy:Regular`, Quit 하나짜리 메뉴, `finishLaunching`.
   2. 게임 스레드(`platform::Thread`, 이름 "GameThread")를 띄워 본문을 돌린다. 스택은 UE와 같이 Debug 64 MB, 그 밖 128 MB다(`CocoaThread.cpp:11–16`, 이름 있는 상수). macOS 보조 스레드 기본값 512 KB로는 지금 8 MB 주 스레드에서 돌던 본문을 감당하지 못한다.
   3. 메인 스레드는 `[NSApp run]`을 돈다.
@@ -172,7 +172,7 @@ view 좌표(점, 좌하단 원점)를 `convertPointToBacking`으로 픽셀로 �
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | MW1 | Rocks.Build `.mm` 컴파일·입력 검증·도구(format·policy·include 소유)의 `.mm` 지원 | 없음 |
-| MW2 | Launch `mainThreadHost` hook(플랫폼 중립, LaunchTests로 시험), PlatformWindow `RunCocoaMainThreadHost`(메인 run loop·게임 스레드·Quit·종료 join)·`RunOnMainThread` | MW1 |
+| MW2 | Launch `mainThreadHost` hook(플랫폼 중립, LaunchTests로 시험), PlatformWindow `RunMainThreadHost`(메인 run loop·게임 스레드·Quit·종료 join)·`RunOnMainThread` | MW1 |
 | MW3 | PlatformWindow Mac 창·이벤트 큐·키보드·마우스·문자·좌표, 변환 순수 함수와 시험 | MW2 |
 | MW4 | GameController 게임패드 backend | MW3 |
 | MW5 | Sandbox Cocoa 모드 연결·macOS 창 자체 시험 | MW3 |

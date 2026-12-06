@@ -146,6 +146,23 @@ TEST(Launch_FirstStageFailureCleansNothing) {
     CHECK(state.stops == 0);
 }
 
+// 본문 뒤 정리를 나중에 하는 실행(iOS 호스트의 finish)은 기록(progress)으로 남은 단계를 정리한다. 두
+// 번째 정리는 아무것도 하지 않는다.
+TEST(Launch_StageProgressStopsLaterOnce) {
+    FakeState state;
+    launch::detail::LaunchStageProgress<sizeof(Stages) / sizeof(Stages[0])> progress;
+    int exitCode = 0;
+    REQUIRE(launch::detail::StartLaunchStages(Stages, state, progress, exitCode));
+    CHECK(state.stops == 0);
+    launch::detail::StopLaunchStages(Stages, state, progress);
+    CHECK(state.stops == 2);
+    launch::detail::StopLaunchStages(Stages, state, progress);
+    CHECK(state.stops == 2);
+    char marks[256];
+    CollectMarks(state, marks, sizeof(marks));
+    CHECK(strcmp(marks, "A B C C A ") == 0);
+}
+
 // 정리 함수가 있지만 실패해도 계속하는 단계(D)다. 실패하면 시작하지 않은 단계라 정리하지 않는다.
 constexpr launch::detail::LaunchStage<FakeState> ContinuingStages[] = {
     {"A", &StartA, &Stop, launch::detail::StageFailure::Abort, AbortExitCode},

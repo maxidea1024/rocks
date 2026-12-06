@@ -1930,7 +1930,7 @@ Result<UniquePtr<Window>> Window::Create(Allocator& allocator, const WindowDesc&
         return fail(ErrorCode::Unsupported, nullptr);
     }
 
-    // Cocoa 창은 메인 스레드 호스트(RunCocoaMainThreadHost)가 run loop를 도는 프로세스에서만
+    // Cocoa 창은 메인 스레드 호스트(RunMainThreadHost)가 run loop를 도는 프로세스에서만
     // 만든다.
     if (!mac::IsCocoaHostRunning()) {
         return fail(ErrorCode::Unsupported, nullptr);

@@ -335,7 +335,7 @@ internal static class ActionGraph
                 // Clang thread safety analysis(Docs/Design/Synchronization 13.1절, D20·D32): Rocks 모듈만 켜고 외부 라이브러리에는 걸지
                 // 않는다. clang-cl도 같은 철자를 받는다. 경고 인자라 AST가 바뀌지 않으므로 AST 프로필(MetaCompiler 입력)에는 넣지
                 // 않는다. 경고는 프로필의 /WX·-Werror로 오류다.
-                if (!module.ThirdParty && language != NativeLanguage.C)
+                if (!module.ThirdParty && language is not (NativeLanguage.C or NativeLanguage.ObjectiveC))
                 {
                     arguments.Add("-Wthread-safety");
                 }
@@ -378,6 +378,7 @@ internal static class ActionGraph
                 windows ? ["/c", language == NativeLanguage.C ? "/TC" : "/TP", file, "/Fo{OUTPUT0}"]
                 : language == NativeLanguage.C ? ["-c", "-x", "c", file, "-o", "{OUTPUT0}"]
                 : language == NativeLanguage.ObjectiveCpp ? ["-c", "-x", "objective-c++", file, "-o", "{OUTPUT0}"]
+                : language == NativeLanguage.ObjectiveC ? ["-c", "-x", "objective-c", file, "-o", "{OUTPUT0}"]
                 : ["-c", file, "-o", "{OUTPUT0}"];
             // 물리 action은 depfile을 쓰게 한다(의존 기록의 원천 — Docs/Design/UnityBuildPch.ko.md 4.1절). 논리 명령(compile DB·
             // BuildInfo)에는 넣지 않는다. clang-cl은 -MD·-MF를 /clang:로만 받는다(실측).
@@ -951,13 +952,14 @@ internal static class ActionGraph
         configuration == NativeConfiguration.Release && Optimizes(configuration, optimization);
 
     /// <summary>
-    /// 확장자가 정확히 소문자 <c>.c</c>인 소스만 C이고 소문자 <c>.mm</c>은 Objective-C++다. 대문자 <c>.C</c>는 관례상 C++이므로 C로 보지
+    /// 확장자가 정확히 소문자 <c>.c</c>인 소스만 C이고 소문자 <c>.mm</c>은 Objective-C++, 소문자 <c>.m</c>은 Objective-C다. 대문자 <c>.C</c>는 관례상 C++이므로 C로 보지
     /// 않는다.
     /// </summary>
     internal static NativeLanguage LanguageOf(string source) => Path.GetExtension(source) switch
     {
         ".c" => NativeLanguage.C,
         ".mm" => NativeLanguage.ObjectiveCpp,
+        ".m" => NativeLanguage.ObjectiveC,
         _ => NativeLanguage.Cpp,
     };
 
@@ -970,7 +972,7 @@ internal static class ActionGraph
             throw new ArgumentException($"Invalid native language: {language}");
         }
 
-        bool c = language == NativeLanguage.C;
+        bool c = language is NativeLanguage.C or NativeLanguage.ObjectiveC;
         bool release = configuration == NativeConfiguration.Release;
         bool asan = configuration == NativeConfiguration.Asan;
         bool optimize = Optimizes(configuration, optimization);
@@ -1029,7 +1031,7 @@ internal static class ActionGraph
                 yield return flag;
             }
 
-            if (language == NativeLanguage.ObjectiveCpp)
+            if (language is NativeLanguage.ObjectiveCpp or NativeLanguage.ObjectiveC)
             {
                 // 수동 참조 계수(MRC)다. UE 모듈 규칙의 기본(bEnableObjCAutomaticReferenceCounting = false)과 같다(MacPlatform MD4).
                 yield return "-fno-objc-arc";

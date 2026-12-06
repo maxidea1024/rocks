@@ -43,6 +43,8 @@ public sealed class SandboxProgram : ModuleRules
             AndroidPackage = context.Platform == NativePlatform.Android
                 ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"))
                 : null,
+            // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
+            IosPackage = context.Platform == NativePlatform.IOS ? new IosPackage("com.rocks.sandbox") : null,
             Sources = context.Sources("Programs/Sandbox/Private"),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],

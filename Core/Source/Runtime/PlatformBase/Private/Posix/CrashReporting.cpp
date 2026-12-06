@@ -762,6 +762,8 @@ const char* CrashModuleJson() noexcept {
 const char* CrashPlatformName() noexcept {
 #if ROCKS_PLATFORM_MAC
     return "MacOS";
+#elif ROCKS_PLATFORM_IOS
+    return "IOS";
 #else
     return "Android";
 #endif

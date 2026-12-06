@@ -73,6 +73,8 @@ TEST(EngineAssets_ResolveRuntimeProfile) {
         CHECK(fallback == "Windows");
     } else if constexpr (IsMac) {
         CHECK(fallback == "Mac");
+    } else if constexpr (IsIOS) {
+        CHECK(fallback == "IOS");
     } else {
         CHECK(fallback == "Android");
     }

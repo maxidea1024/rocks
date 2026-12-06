@@ -58,7 +58,7 @@ HostState hostState;
 void JoinGameThread() noexcept {
     if (hostState.gameThread != nullptr && hostState.gameThread->IsJoinable() &&
         hostState.gameThread->Join() != ThreadStatus::Success) {
-        Fatal("RunCocoaMainThreadHost could not join the game thread");
+        Fatal("RunMainThreadHost could not join the game thread");
     }
 }
 
@@ -207,13 +207,13 @@ void CycleFrameAutoreleasePool() noexcept {
 
 } // namespace mac
 
-int RunCocoaMainThreadHost(int (*body)(void*) noexcept, void* context) noexcept {
+int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) noexcept) noexcept {
     if (![NSThread isMainThread]) {
-        Fatal("RunCocoaMainThreadHost must run on the process main thread");
+        Fatal("RunMainThreadHost must run on the process main thread");
     }
 
     if (AtomicLoad(&hostState.running) != 0) {
-        Fatal("RunCocoaMainThreadHost is already running");
+        Fatal("RunMainThreadHost is already running");
     }
 
     RocksApplicationDelegate* delegate = nil;
@@ -239,7 +239,7 @@ int RunCocoaMainThreadHost(int (*body)(void*) noexcept, void* context) noexcept 
     options.name = GameThreadName;
     options.stackBytes = GameThreadStackBytes;
     if (gameThread.Start(&RunGameThread, &hostState, options) != ThreadStatus::Success) {
-        Fatal("RunCocoaMainThreadHost could not start the game thread");
+        Fatal("RunMainThreadHost could not start the game thread");
     }
 
     @autoreleasepool {

@@ -130,6 +130,11 @@ internal static class InputValidation
                 ValidateAndroidPackage(request, module, package);
             }
 
+            if (module.IosPackage is { } iosPackage)
+            {
+                ValidateIosPackage(request, module, iosPackage);
+            }
+
             if (module.WindowsSubsystem != WindowsSubsystem.Console && module.Kind != NativeModuleKind.Executable)
             {
                 throw new ArgumentException($"Module {module.Name}: WindowsSubsystem applies only to executables.");
@@ -187,13 +192,14 @@ internal static class InputValidation
                     $"{request.Toolchain.Platform}. Declare them only when BuildContext.Platform is MacOS or IOS.");
             }
 
-            // Objective-C++(.mm)는 Apple 대상만 컴파일한다(Docs/Design/MacPlatform.ko.md 6절 MD2). 다른 대상에 넘어오면 Apple backend
-            // 폴더를 잘못 고른 규칙이다.
-            string? objectiveCpp = module.Sources.FirstOrDefault(source => ActionGraph.LanguageOf(source) == NativeLanguage.ObjectiveCpp);
+            // Objective-C++(.mm)·Objective-C(.m)는 Apple 대상만 컴파일한다(Docs/Design/MacPlatform.ko.md 6절 MD2). 다른 대상에 넘어오면
+            // Apple backend 폴더를 잘못 고른 규칙이다.
+            string? objectiveCpp = module.Sources.FirstOrDefault(source =>
+                ActionGraph.LanguageOf(source) is NativeLanguage.ObjectiveCpp or NativeLanguage.ObjectiveC);
             if (objectiveCpp is not null && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
-                throw new ArgumentException($"Module {module.Name}: Objective-C++ source '{objectiveCpp}' is Apple-only, but the toolchain " +
-                    $"targets {request.Toolchain.Platform}. List .mm sources only when BuildContext.Platform is MacOS or IOS.");
+                throw new ArgumentException($"Module {module.Name}: Objective-C/C++ source '{objectiveCpp}' is Apple-only, but the toolchain " +
+                    $"targets {request.Toolchain.Platform}. List .m and .mm sources only when BuildContext.Platform is MacOS or IOS.");
             }
 
             foreach (string define in module.PublicDefines.Concat(module.PrivateDefines).Concat(module.ConsumerDefines))
@@ -393,6 +399,41 @@ internal static class InputValidation
         {
             throw new ArgumentException($"Module {module.Name}: invalid Android package name '{package.PackageName}' " +
                 "(two or more dot-separated segments of ASCII letters, digits and underscores, each starting with a letter).");
+        }
+    }
+
+    // iOS 앱 번들 실행 파일(Docs/Design/IosPlatform.ko.md 9절)은 iOS 대상의 Monolithic 실행 파일만 받고, 번들 ID는 점으로 나눈 조각 둘
+    // 이상, 조각마다 영문자·숫자·하이픈이다(Apple CFBundleIdentifier 규칙).
+    private static void ValidateIosPackage(NativeBuildRequest request, NativeModuleInput module, IosPackage package)
+    {
+        if (module.Kind != NativeModuleKind.Executable)
+        {
+            throw new ArgumentException($"Module {module.Name}: IosPackage applies only to executables.");
+        }
+
+        if (request.Toolchain.Platform != NativePlatform.IOS)
+        {
+            throw new ArgumentException($"Module {module.Name}: IosPackage is iOS-only, but the toolchain targets " +
+                $"{request.Toolchain.Platform}. Declare it only when BuildContext.Platform is IOS.");
+        }
+
+        if (request.LinkType != NativeLinkType.Monolithic)
+        {
+            throw new ArgumentException($"Module {module.Name}: an IosPackage executable needs a Monolithic target.");
+        }
+
+        string[] segments = package.BundleIdentifier.Split('.');
+        bool valid = segments.Length >= 2 && segments.All(segment => segment.Length != 0 &&
+            segment.All(value => char.IsAsciiLetterOrDigit(value) || value == '-'));
+        if (!valid)
+        {
+            throw new ArgumentException($"Module {module.Name}: invalid iOS bundle identifier '{package.BundleIdentifier}' " +
+                "(two or more dot-separated segments of ASCII letters, digits and hyphens).");
+        }
+
+        if (package.ResourcesDirectory is string resources && !Path.IsPathFullyQualified(resources))
+        {
+            throw new ArgumentException($"Module {module.Name}: IosPackage resources directory must be an absolute path: {resources}");
         }
     }
 

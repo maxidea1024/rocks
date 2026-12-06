@@ -1,7 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Mbed TLS 4.1.2 (with the bundled TF-PSA-Crypto). It is the TLS backend of libcurl on macOS and Android; Windows uses Schannel, so
+// Mbed TLS 4.1.2 (with the bundled TF-PSA-Crypto). It is the TLS backend of libcurl on macOS, iOS and Android; Windows uses Schannel, so
 // other platforms compile nothing.
 public sealed class MbedTls : ThirdPartyModuleRules
 {
@@ -10,7 +10,7 @@ public sealed class MbedTls : ThirdPartyModuleRules
     public override NativeModuleInput Configure(BuildContext context)
     {
         NativeModuleInput input = base.Configure(context);
-        if (context.Platform != NativePlatform.MacOS && context.Platform != NativePlatform.Android)
+        if (context.Platform is not (NativePlatform.MacOS or NativePlatform.IOS or NativePlatform.Android))
         {
             return input with { Sources = [] };
         }

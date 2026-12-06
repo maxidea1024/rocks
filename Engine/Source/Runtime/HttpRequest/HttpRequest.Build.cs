@@ -9,20 +9,20 @@ public sealed class HttpRequest : EngineModuleRules
     protected override string[] PublicDependencies => ["Core"];
 
     // The curl backend includes "CurlApi.h" from the platform folder: Private/Win64 wraps curl.h in the Windows SDK header pair, and
-    // Private/Posix (macOS, Android) includes it as is.
+    // Private/Posix (macOS, iOS, Android) includes it as is.
     protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => context.Platform switch
     {
         NativePlatform.Windows when context.Architecture == NativeArchitecture.X64 => [context.PathInRoot($"{ModuleDirectory}/Private/Win64")],
-        NativePlatform.MacOS or NativePlatform.Android => [context.PathInRoot($"{ModuleDirectory}/Private/Posix")],
+        NativePlatform.MacOS or NativePlatform.IOS or NativePlatform.Android => [context.PathInRoot($"{ModuleDirectory}/Private/Posix")],
         _ => []
     };
 
     public override NativeModuleInput Configure(BuildContext context)
     {
-        // Transfer backend: libcurl multi (Private/Curl) on Windows x64 (Schannel), macOS and Android (Mbed TLS), shared with
+        // Transfer backend: libcurl multi (Private/Curl) on Windows x64 (Schannel), macOS, iOS and Android (Mbed TLS), shared with
         // Private/HttpClientWorker.cpp. The other platforms build Private/Unsupported instead.
         bool hasCurl = (context.Platform == NativePlatform.Windows && context.Architecture == NativeArchitecture.X64) ||
-            context.Platform == NativePlatform.MacOS || context.Platform == NativePlatform.Android;
+            context.Platform is NativePlatform.MacOS or NativePlatform.IOS or NativePlatform.Android;
         string backend = hasCurl ? "Curl" : "Unsupported";
         bool hasBackend = hasCurl;
         var module = base.Configure(context);

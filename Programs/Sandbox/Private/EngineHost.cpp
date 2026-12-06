@@ -978,6 +978,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
 // 자식 실행 결과다.
 struct ChildRun {
+    // 이 플랫폼은 자식 프로세스를 띄울 수 없다(iOS — Docs/Design/IosPlatform.ko.md ND4).
+    bool unsupported = false;
     bool exited = false;
     uint32 code = 0;
     StringView stderrText;
@@ -1004,6 +1006,7 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     run.errorCapacity = errorCapacity;
     run.timeoutMilliseconds = SelfTestTimeoutMilliseconds;
     const platform::ProcessRunResult result = platform::RunProcess(info, run);
+    child.unsupported = result.status.code == platform::FileCode::Unsupported;
     child.exited =
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
@@ -1784,6 +1787,14 @@ uint32 RunEngineHostSelfTest() noexcept {
         {"--engine", 8}, {"--frames", 8}, {frames, framesText.ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    // 엔진 호스트 검사는 모두 자기 실행 파일을 자식으로 띄운다. 띄울 수 없는 플랫폼에서는 실패가
+    // 아니라 실행하지 않은 검사다.
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: child process checks (this platform cannot start "
+               "processes)\n");
+        return 0;
+    }
+
     const char* const expected[] = {
         "[Info][Engine] Engine initialized with ",
         "[Info][RenderBase] Engine shader types are frozen: ",

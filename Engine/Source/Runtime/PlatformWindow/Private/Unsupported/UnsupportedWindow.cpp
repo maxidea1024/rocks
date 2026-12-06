@@ -59,7 +59,7 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
 }
 
 // 메인 스레드를 나누지 않는 플랫폼이다(Docs/Design/MacPlatform.ko.md 3절).
-int RunCocoaMainThreadHost(int (*body)(void*) noexcept, void* context) noexcept {
+int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) noexcept) noexcept {
     return body(context);
 }
 

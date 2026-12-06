@@ -84,7 +84,7 @@ public:
     // 작업 스레드에서(내부 잠금 밖) 부른다 — 짧게 끝내야 하고 Submit·Cancel·TryTakeCompletion은
     // 불러도 되지만 이 클라이언트의 Shutdown·소멸은 부르면 안 된다(작업 스레드를 기다린다). 비우면
     // 알리지 않는다(폴링). 오류: 두 번째 호출이나 잘못된 옵션은 InvalidArgument, Windows x64·macOS·
-    // Android 외 플랫폼은 Unsupported, 스레드·백엔드 시작 실패는 DependencyFailed, 할당 실패는
+    // iOS·Android 외 플랫폼은 Unsupported, 스레드·백엔드 시작 실패는 DependencyFailed, 할당 실패는
     // OutOfMemory다.
     Result<void> Initialize(HttpClientOptions options = {},
                             Delegate<void()> onCompletion = {}) noexcept;

@@ -62,7 +62,10 @@ public abstract class ThirdPartyModuleRules : ModuleRules
         {
             Name = ModuleName,
             ModuleDirectory = library,
-            Sources = code ? manifest.TranslationUnits.Select(unit => context.PathInRoot($"{library}/{unit}")).ToArray() : [],
+            // Objective-C units (.m) are Apple-only glue, built only for macOS and iOS.
+            Sources = code ? manifest.TranslationUnits
+                .Where(unit => NativePlatforms.IsApple(context.Platform) || !unit.EndsWith(".m", StringComparison.Ordinal))
+                .Select(unit => context.PathInRoot($"{library}/{unit}")).ToArray() : [],
             // ISPC sources (manifest ispcUnits) are compiled with the pinned ISPC (Docs/Design/BuildTargets section 3.12).
             IspcSources = manifest.IspcUnits.Select(unit => context.PathInRoot($"{library}/{unit}")).ToArray(),
             PublicIncludeDirectories = manifest.IncludeDirectories.Select(directory => context.PathInRoot($"{library}/{directory}")).ToArray(),

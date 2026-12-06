@@ -705,7 +705,7 @@ const launch::ApplicationDescription& Describe() noexcept {
         // Cocoa run loop가 메인 스레드를 쓰고 본문은 게임 스레드에서 돈다 — Docs/Design/
         // MacPlatform.ko.md 3절. 다른 플랫폼은 본문을 바로 부른다).
         .settings = {.toolLogging = launch::ToolLogging::Stderr,
-                     .mainThreadHost = &platform::RunCocoaMainThreadHost},
+                     .mainThreadHost = &platform::RunMainThreadHost},
         .run = &Run};
     return description;
 }

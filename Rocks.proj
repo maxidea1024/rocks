@@ -36,6 +36,9 @@
     <!-- iOS cross build (macOS host): -p:RocksPlatform=ios [-p:IosSdk=simulator|device] [-p:IosDevice=simulator name or UDID] -->
     <PlatformArgument Condition="'$(IosSdk)' != ''">$(PlatformArgument) --ios-sdk $(IosSdk)</PlatformArgument>
     <PlatformArgument Condition="'$(IosDevice)' != ''">$(PlatformArgument) --ios-device &quot;$(IosDevice)&quot;</PlatformArgument>
+    <!-- iOS app bundle programs (IosPackage) are packaged as <Program>.app by Build. -t:RunIos also installs and launches the app on the
+         simulator; -p:IosRunArgs="..." passes app arguments (space separated). Docs/Design/IosPlatform.ko.md section 9. -->
+    <IosRunArgument Condition="'$(IosRunArgs)' != ''">--ios-run-args &quot;$(IosRunArgs)&quot;</IosRunArgument>
     <!-- Build mode (Docs/Design/UnityBuildPch.ko.md section 11): -p:Unity=on|off -p:Pch=on|off -p:Adaptive=on|off. The defaults are on.
          CI passes -p:Adaptive=off (no working file separation); the verification variant is -p:Unity=off -p:Pch=off. -->
     <BuildModeArguments Condition="'$(Unity)' != ''">--unity $(Unity)</BuildModeArguments>
@@ -55,6 +58,9 @@
   </Target>
   <Target Name="Build" DependsOnTargets="BootstrapTools">
     <Exec Command="$(Tool) build $(CommonArguments) --target $(RocksTarget)" />
+  </Target>
+  <Target Name="RunIos" DependsOnTargets="BootstrapTools">
+    <Exec Command="$(Tool) build $(CommonArguments) --target $(RocksTarget) --ios-run on $(IosRunArgument)" />
   </Target>
   <Target Name="Test" DependsOnTargets="BootstrapTools">
     <Exec Command="$(Tool) test $(CommonArguments) --target $(RocksTarget)" />

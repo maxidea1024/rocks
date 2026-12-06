@@ -131,7 +131,7 @@ void Configure(Span<const StringView> arguments,
     }
 
     if (!engine || window) {
-        settings.mainThreadHost = &rocks::platform::RunCocoaMainThreadHost;
+        settings.mainThreadHost = &rocks::platform::RunMainThreadHost;
     }
 }
 
