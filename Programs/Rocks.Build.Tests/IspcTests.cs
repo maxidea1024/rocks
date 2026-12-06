@@ -202,6 +202,7 @@ internal static class IspcTests
             Check(escaped.SequenceEqual([Path.GetFullPath(Path.Combine(fixture, "한글 dir", "inc.isph"))]),
                 "ISPC octal escaped dependency: " + string.Join(" | ", escaped));
         }
+
         try
         {
             IspcTools.ParseDependencies("a\0b\n", cwd);
