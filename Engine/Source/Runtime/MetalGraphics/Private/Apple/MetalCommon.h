@@ -27,14 +27,6 @@ inline constexpr uint32 MaxInlineBytes = 4096;
 // 서로 다른 SamplerDesc 조합 수의 상한이다(D3D11·D3D12와 같다).
 inline constexpr uint32 SamplerCapacity = 256;
 inline constexpr uint32 MaxMipLevels = 16;
-// iOS 시뮬레이터는 버퍼 위 linear texture(typed view)를 Private 버퍼에만 만든다. 그래서
-// 시뮬레이터에서 셰이더 view를 만들 수 있는 버퍼는 Private로 두고 초기 데이터·읽기를 blit으로
-// 옮긴다 (Docs/Design/IosPlatform.ko.md 7.1절).
-#if TARGET_OS_SIMULATOR
-inline constexpr bool ShaderBuffersArePrivate = true;
-#else
-inline constexpr bool ShaderBuffersArePrivate = false;
-#endif
 // 업로드 ring 안 원본 정렬이다. buffer → texture blit의 원본 offset은 texel(블록) byte의 배수여야
 // 하고 Metal이 받는 형식의 texel·블록 byte는 모두 16의 약수다.
 inline constexpr uint64 UploadAlignment = 16;

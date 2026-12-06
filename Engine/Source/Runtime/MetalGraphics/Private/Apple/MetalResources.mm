@@ -281,7 +281,7 @@ Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
     record.size = desc.size;
     record.desc = desc;
     record.privateStorage =
-        ShaderBuffersArePrivate &&
+        shaderBuffersPrivate_ &&
         HasAnyBufferUsage(desc.usage, BufferUsage::ShaderRead | BufferUsage::ShaderWrite);
     if (record.privateStorage) {
         // 초기 데이터는 업로드 blit이 쓴다(이 버퍼를 쓰는 제출보다 먼저 flush된다).

@@ -40,7 +40,8 @@ struct BufferRecord {
     ObjRef<id<MTLBuffer>> buffer;
     uint64 size = 0;
     BufferDesc desc;
-    // Private 저장소다(ShaderBuffersArePrivate). CPU가 contents를 볼 수 없어 읽기는 blit이다.
+    // Private 저장소다(MetalDevice::shaderBuffersPrivate_). CPU가 contents를 볼 수 없어 읽기는
+    // blit이다.
     bool privateStorage = false;
 };
 
@@ -576,6 +577,10 @@ private:
     PixelFormatCaps formatCaps_[MaxPixelFormatNumber + 1] = {};
     uint32 sampleCounts_[MaxPixelFormatNumber + 1] = {};
     DeviceCaps caps_;
+    // 셰이더 view를 만들 수 있는 버퍼를 Private로 만든다. iOS 시뮬레이터는 버퍼 위 linear
+    // texture(typed view)를 Private 버퍼에만 만들어서, 초기 데이터·읽기를 blit으로 옮긴다
+    // (Docs/Design/IosPlatform.ko.md 7.1절). 장치 생성 때 platform::RunsInSimulator()로 정한다.
+    bool shaderBuffersPrivate_ = false;
     uint32 samplerCount_ = 0;
     ObjRef<id<MTLDevice>> device_;
     ObjRef<id<MTLCommandQueue>> queue_;

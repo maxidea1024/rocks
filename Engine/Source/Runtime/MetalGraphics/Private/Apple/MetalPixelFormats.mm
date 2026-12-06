@@ -1,5 +1,7 @@
 #include "MetalPixelFormats.h"
 
+#include <Base/Compiler.h>
+
 namespace rocks::graphics::metal {
 
 namespace {

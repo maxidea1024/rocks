@@ -274,7 +274,9 @@ TEST(CookSampling_OnlyTheTableCombinationsAreTargets) {
     }
 
     CHECK(targets == TargetCount + sizeof(SharedColumnTargets) / sizeof(SharedColumnTargets[0]));
-    for (const PixelFormat format : {PixelFormat::ASTC4x4Unorm, PixelFormat::BC7Unorm}) {
+    constexpr PixelFormat SharedColumnFormats[] = {PixelFormat::ASTC4x4Unorm,
+                                                   PixelFormat::BC7Unorm};
+    for (const PixelFormat format : SharedColumnFormats) {
         CHECK(CookSamplingGuarantee(Backend::Metal, GraphicsPlatform::IOSSimulator, format) ==
               CookSamplingGuarantee(Backend::Metal, GraphicsPlatform::IOS, format));
     }

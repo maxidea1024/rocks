@@ -94,6 +94,15 @@
     "ROCKS_PLATFORM_* does not match the target OS (ROCKS_PLATFORM_MAC is macOS only, ROCKS_PLATFORM_IOS is iOS only)."
 #endif
 
+// iOS 시뮬레이터 대상이면 1이다(컴파일러의 시뮬레이터 환경 — Docs/Design/IosPlatform.ko.md ND3).
+// 기기와 시뮬레이터를 가르는 코드는 이 매크로가 아니라 실행 중 질의 platform::RunsInSimulator()
+// (Platform/Simulator.h)를 쓴다. 이 매크로는 그 구현(PlatformBase Private/IOS)만 읽는다.
+#if ROCKS_PLATFORM_IOS && defined(__APPLE_EMBEDDED_SIMULATOR__)
+#define ROCKS_PLATFORM_IOS_SIMULATOR 1
+#else
+#define ROCKS_PLATFORM_IOS_SIMULATOR 0
+#endif
+
 // MSVC 런타임 선택(/MD·/MDd·/MT·/MTd)을 object에 기록한다. 링커는 기록이 다른 object를 함께
 // 링크하면 LNK2038로 거부한다(게임 모듈을 엔진과 다른 런타임 선택으로 빌드해 섞는 실수를 잡는다).
 // MSVC STL의 yvals.h가 같은 이름과 값으로 기록하는데, 엔진 소스는 STL 헤더를 거의 include하지

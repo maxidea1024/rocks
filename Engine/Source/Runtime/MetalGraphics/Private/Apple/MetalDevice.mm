@@ -5,6 +5,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <Platform/Simulator.h>
 
 @implementation RocksMetalLossFlag
 @end
@@ -127,19 +128,16 @@ Result<void> MetalDevice::Initialize(const DeviceDesc& desc) noexcept {
 
         // Apple silicon GPU(Apple7 이상 — Mac, A14 이상 iOS 기기, ND8)만 받는다. CookSampling
         // Metal·Mac 보장과 Private 텍스처 업로드 규칙이 그 family를 전제로 한다. iOS 시뮬레이터
-        // GPU는 Apple2· Common1만 알리므로(호스트 Apple silicon GPU 위의 번역 층이다 —
+        // GPU는 Apple2·Common1만 알리므로(호스트 Apple silicon GPU 위의 번역 층이다 —
         // Docs/Design/IosPlatform.ko.md 7.1절 R1) 시뮬레이터에서는 Apple2를 하한으로 본다.
-#if TARGET_OS_SIMULATOR
-        constexpr MTLGPUFamily MinimumFamily = MTLGPUFamilyApple2;
-        constexpr const char* MinimumFamilyText =
-            "the Metal device is not in the Apple2 GPU family (iOS simulator)";
-#else
-        constexpr MTLGPUFamily MinimumFamily = MTLGPUFamilyApple7;
-        constexpr const char* MinimumFamilyText =
-            "the Metal device is not in the Apple7 GPU family (Apple silicon)";
-#endif
-        if (![device_.Get() supportsFamily:MinimumFamily]) {
-            auto failed = Fail(MinimumFamilyText);
+        const bool simulator = platform::RunsInSimulator();
+        shaderBuffersPrivate_ = simulator;
+        const MTLGPUFamily minimumFamily = simulator ? MTLGPUFamilyApple2 : MTLGPUFamilyApple7;
+        const char* const minimumFamilyText =
+            simulator ? "the Metal device is not in the Apple2 GPU family (iOS simulator)"
+                      : "the Metal device is not in the Apple7 GPU family (Apple silicon)";
+        if (![device_.Get() supportsFamily:minimumFamily]) {
+            auto failed = Fail(minimumFamilyText);
             (void)failed;
             return Result<void>::Failure(ErrorCode::Unsupported);
         }

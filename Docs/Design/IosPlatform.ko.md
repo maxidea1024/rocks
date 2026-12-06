@@ -188,9 +188,9 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 - iOS 기기와 시뮬레이터의 차이(R1 — 시뮬레이터 장치 조회로 확인함, 2026-12):
   - BC 압축 텍스처는 iOS에서 기대하지 않는다(`supportsBCTextureCompression`). iOS 프로필은 ASTC다(7.3절). 쿠킹 보장 표는 PixelFormat 7절의 Metal·iOS 열이다.
   - `D24Unorm_S8Uint`·`X24_Stencil8`은 iOS에 없다(Mac 전용 API). iOS에서는 형식 대응이 Invalid이고 능력이 없다.
-  - 시뮬레이터 GPU는 `MTLGPUFamilyApple2`·`Common1`까지만 알린다(호스트 Apple silicon GPU 위의 번역 층). 그래서 최소 계열 확인은 기기 Apple7(ND8), 시뮬레이터 Apple2다. 이 분기는 Metal backend 안의 `TARGET_OS_SIMULATOR` 하나다(ND3의 예외 — 장치가 계열을 낮게 알리는 것을 고칠 방법이 없다).
+  - 시뮬레이터 GPU는 `MTLGPUFamilyApple2`·`Common1`까지만 알린다(호스트 Apple silicon GPU 위의 번역 층). 그래서 최소 계열 확인은 기기 Apple7(ND8), 시뮬레이터 Apple2다. 장치 생성이 `platform::RunsInSimulator()`로 고른다(ND3).
   - cube array는 Apple4부터다. `features.textureCubeArray`를 장치 조회(`Apple4` 또는 `Mac2`)로 채운다. 시뮬레이터는 없다.
-  - 시뮬레이터는 버퍼 위 linear texture(typed buffer view)를 Private 버퍼에만 만든다. 시뮬레이터에서 `ShaderRead`·`ShaderWrite` 버퍼는 Private로 만들고 초기 데이터는 업로드 blit, `ReadBuffer`는 Shared 버퍼로 복사해 읽는다(`ShaderBuffersArePrivate`). typed view의 texture 설명은 버퍼의 `resourceOptions`를 그대로 쓴다.
+  - 시뮬레이터는 버퍼 위 linear texture(typed buffer view)를 Private 버퍼에만 만든다. 시뮬레이터에서 `ShaderRead`·`ShaderWrite` 버퍼는 Private로 만들고 초기 데이터는 업로드 blit, `ReadBuffer`는 Shared 버퍼로 복사해 읽는다(장치 생성 때 `RunsInSimulator()`로 정한다). typed view의 texture 설명은 버퍼의 `resourceOptions`를 그대로 쓴다.
   - 32비트 float 텍스처의 선형 필터는 iOS에서 보장하지 않는다(쿠킹 표 S).
 - tile GPU용 memoryless 깊이 버퍼 같은 최적화는 후속이다.
 
@@ -290,7 +290,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 |---|---|---|
 | ND1 | 최소 배포 대상 iOS 17.0, arm64만 | UE 5.7 iOS 셰이더 라이브러리 문제가 iOS 17 이상에서는 생기지 않고(Epic 포럼), iOS 17은 A12 이상을 지원한다. 사용자가 다른 값을 원하면 `Toolchain.json` 한 곳만 바꾼다 |
 | ND2 | SDK 변형(기기·시뮬레이터)을 같은 `IOS` 플랫폼의 빌드 선택으로 둔다. 기본은 시뮬레이터 | 소스·규칙은 같고 triple·sysroot·셰이더 형식만 다르다. 이 Mac에서 실행할 수 있는 쪽을 기본으로 한다 |
-| ND3 | 시뮬레이터·기기를 가르는 전처리기 매크로를 두지 않는다 | 기능 차이는 Metal 장치 조회로 가른다. 매크로로 가르면 시뮬레이터에서 확인한 코드가 기기 코드와 달라진다 |
+| ND3 | 시뮬레이터·기기를 코드에서 전처리기로 가르지 않는다. 필요한 곳은 실행 중 질의 `platform::RunsInSimulator()`(`Platform/Simulator.h`)나 Metal 장치 조회로 가른다. 질의의 구현만 `Base/Compiler.h`의 `ROCKS_PLATFORM_IOS_SIMULATOR`(컴파일러의 시뮬레이터 환경)를 읽는다 | 전처리기로 가르면 시뮬레이터에서 컴파일·확인한 코드가 기기 코드와 달라진다. 실행 중 질의면 두 경로가 같이 컴파일된다. 원시 대상 매크로(`TARGET_OS_SIMULATOR`)는 정책상 `Compiler.h` 밖에서 쓰지 않는다 |
 | ND4 | 자식 프로세스는 시뮬레이터에서도 Unsupported | 기기 계약과 같게 두어 시뮬레이터에서 통과한 코드가 기기에서 다르게 실패하지 않게 한다 |
 | ND5 | iOS 기본 로그 sink는 `os_log` | stderr를 보는 사람이 없다(Android logcat과 같은 자리). `simctl launch --console-pty`는 stderr도 보여 준다 |
 | ND6 | `RunCocoaMainThreadHost` → `RunMainThreadHost` | iOS는 Cocoa(AppKit)가 아니다. 이름을 플랫폼 중립으로 두고 backend가 고른다 |
