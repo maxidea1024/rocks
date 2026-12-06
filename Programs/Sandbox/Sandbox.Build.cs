@@ -30,7 +30,9 @@ public sealed class SandboxProgram : ModuleRules
     public override NativeModuleInput Configure(BuildContext context)
     {
         bool release = context.Configuration == NativeConfiguration.Release;
-        bool shaderProvider = !release;
+        // iOS cannot start the shader compile worker (no child processes), so the app opens host-cooked engine shaders only
+        // (Docs/Design/IosPlatform.ko.md ND10).
+        bool shaderProvider = !release && context.Platform != NativePlatform.IOS;
         bool openGl = context.Platform != NativePlatform.Windows || !release;
         // The self-test reads the trace file of --trace-file with TraceAnalysis (Developer) outside Release only.
         bool traceAnalysis = !release;
@@ -44,7 +46,7 @@ public sealed class SandboxProgram : ModuleRules
                 ? new AndroidPackage("com.rocks.sandbox", context.PathInRoot("Programs/Sandbox/AndroidAssets"))
                 : null,
             // iOS builds Sandbox as an app bundle (Sandbox.app — Docs/Design/IosPlatform.ko.md section 9).
-            IosPackage = context.Platform == NativePlatform.IOS ? new IosPackage("com.rocks.sandbox") : null,
+            IosPackage = context.Platform == NativePlatform.IOS ? new IosPackage("com.rocks.sandbox", EngineContent: true) : null,
             Sources = context.Sources("Programs/Sandbox/Private"),
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],

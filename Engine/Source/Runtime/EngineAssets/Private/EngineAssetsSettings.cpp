@@ -2,6 +2,7 @@
 
 #include <Config/CVar.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Platform/Simulator.h>
 
 // `asset.*` CVar 정의와 등록, 쿠킹 루트·실행 프로파일 결정이다(Docs/Design/AssetSystem 11.8절
 // 3). 부팅 값은 시작 때 한 번 읽고, Pump·GC 예산은 프레임마다 설정 sync 뒤에 읽는다.
@@ -35,7 +36,7 @@ constinit BootCVar<String> CookedRootVar =
 constinit BootCVar<String> RuntimeProfileVar =
     cvar::Boot("asset.runtime_profile", "")
         .Help("Runtime target profile id the cooked content must match. Empty means the build "
-              "platform name (Windows, Mac or Android). Fixed after startup.");
+              "platform name (Windows, Mac, IOS, IOSSimulator or Android). Fixed after startup.");
 
 constinit BootCVar<int32> LoaderWorkersVar =
     cvar::Boot("asset.loader.workers", DefaultLoaderWorkers)
@@ -211,7 +212,9 @@ StringView ResolveRuntimeProfile(StringView configured) noexcept {
     } else if constexpr (IsMac) {
         return "Mac";
     } else if constexpr (IsIOS) {
-        return "IOS";
+        // 시뮬레이터는 기기와 다른 쿠킹 대상이다(METAL_IOS_SIM — Docs/Design/IosPlatform.ko.md
+        // 7.3절, ND3 실행 중 조회).
+        return platform::RunsInSimulator() ? StringView("IOSSimulator") : StringView("IOS");
     } else {
         return "Android";
     }

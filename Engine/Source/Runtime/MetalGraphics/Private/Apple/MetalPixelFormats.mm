@@ -118,7 +118,12 @@ MTLPixelFormat PixelFormatOf(PixelFormat format) noexcept {
     case PF::D32Float:
         return MTLPixelFormatDepth32Float;
     case PF::D24UnormS8Uint:
+#if ROCKS_PLATFORM_MAC
         return MTLPixelFormatDepth24Unorm_Stencil8;
+#else
+        // iOS GPU에는 D24S8이 없다(장치 능력이 None이라 이 형식으로 만들지 않는다).
+        return MTLPixelFormatInvalid;
+#endif
     case PF::D32FloatS8Uint:
         return MTLPixelFormatDepth32Float_Stencil8;
     case PF::BC1Unorm:
@@ -199,8 +204,12 @@ MTLPixelFormat ViewPixelFormat(PixelFormat texture, uint32 plane, PixelFormat vi
             return PixelFormatOf(texture);
         }
 
+#if ROCKS_PLATFORM_MAC
         return texture == PF::D32FloatS8Uint ? MTLPixelFormatX32_Stencil8
                                              : MTLPixelFormatX24_Stencil8;
+#else
+        return texture == PF::D32FloatS8Uint ? MTLPixelFormatX32_Stencil8 : MTLPixelFormatInvalid;
+#endif
     }
 
     if (info.planeCount > 1) {
@@ -271,7 +280,11 @@ PixelFormatCaps QueryFormatCaps(id<MTLDevice> device, PixelFormat format) noexce
     case PF::D32FloatS8Uint:
         return DepthTarget;
     case PF::D24UnormS8Uint:
+#if ROCKS_PLATFORM_MAC
         return [device isDepth24Stencil8PixelFormatSupported] ? DepthTarget : Caps::None;
+#else
+        return Caps::None;
+#endif
     case PF::ASTC4x4Hdr:
     case PF::ASTC6x6Hdr:
     case PF::ASTC8x8Hdr:

@@ -453,10 +453,51 @@ Result<void> MetalDevice::ReadBuffer(BufferHandle handle, uint64 offset, Span<ui
         return waited;
     }
 
-    platform::MemoryCopy(out.Data(),
-                         static_cast<const uint8*>([record->buffer.Get() contents]) + offset,
-                         out.Size());
-    return Result<void>::Success();
+    if (!record->privateStorage) {
+        platform::MemoryCopy(out.Data(),
+                             static_cast<const uint8*>([record->buffer.Get() contents]) + offset,
+                             out.Size());
+        return Result<void>::Success();
+    }
+
+    // Private 버퍼(시뮬레이터 셰이더 버퍼)는 Shared 버퍼로 복사해 읽는다.
+    auto staging = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
+        newBufferWithLength:static_cast<NSUInteger>(out.Size())
+                    options:MTLResourceStorageModeShared]);
+    if (!staging) {
+        return Fail("newBufferWithLength (buffer readback)");
+    }
+
+    auto reserved = ReserveRetireCapacity(1);
+    if (!reserved) {
+        return reserved;
+    }
+
+    UploadOp op;
+    op.kind = UploadOp::Kind::BufferToBuffer;
+    op.buffer = record->buffer.Get();
+    op.bufferOffset = offset;
+    op.target = staging.Get();
+    op.targetOffset = 0;
+    op.size = out.Size();
+    auto pushed = PushUpload(op);
+    if (!pushed) {
+        return pushed;
+    }
+
+    auto flushed = FlushUploadsLocked();
+    if (!flushed) {
+        KeepUntilDestruction(ObjRef<id>::Adopt(staging.Detach()));
+        return Result<void>::Failure(flushed.Error());
+    }
+
+    Result<void> outcome = WaitFenceOwner(flushed.Value());
+    if (outcome) {
+        platform::MemoryCopy(out.Data(), [staging.Get() contents], out.Size());
+    }
+
+    Defer(Move(staging));
+    return outcome;
 }
 
 // 쌓인 업로드를 업로드 command buffer의 blit으로 실행하고 신호한 fence 값을 돌려준다(잠금 안, 소유

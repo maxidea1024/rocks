@@ -29,9 +29,12 @@ constexpr usize ArgumentBytes = 64;
 struct MinimumVersion {
     ShaderVersion msl;
     uint32 macos;
+    uint32 ios;
 };
 
-constexpr MinimumVersion MinimumVersions[] = {{{2, 4}, 12}, {{3, 0}, 13}, {{3, 1}, 14}};
+// MSL 버전의 최소 OS(major)다. iOS는 배포 하한(17 — Docs/Design/IosPlatform.ko.md ND1)보다 낮지
+// 않게 둔다(MSL 2.4 → iOS 15, 3.0 → 16, 3.1 → 17이지만 앱이 17 미만에서 돌지 않는다).
+constexpr MinimumVersion MinimumVersions[] = {{{2, 4}, 12, 17}, {{3, 0}, 13, 17}, {{3, 1}, 14, 17}};
 
 ShaderWorkerJobStatus MetalJobStatus(ShaderToolOutcome outcome) noexcept {
     switch (outcome) {
@@ -151,6 +154,17 @@ bool WithCodeHeader(const ShaderMetalCodeHeader& header, Span<const uint8> body,
 
 } // namespace metal_format_detail
 
+uint32 MetalMinimumIOSVersion(ShaderVersion msl) noexcept {
+    using namespace metal_format_detail;
+    for (const MinimumVersion& entry : MinimumVersions) {
+        if (entry.msl == msl) {
+            return entry.ios;
+        }
+    }
+
+    return 0;
+}
+
 uint32 MetalMinimumMacOSVersion(ShaderVersion msl) noexcept {
     using namespace metal_format_detail;
     for (const MinimumVersion& entry : MinimumVersions) {
@@ -169,7 +183,7 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     using namespace metal_format_detail;
     if (format.compiler.path != ShaderCompilerPath::DxcSpirvMsl ||
         format.compiler.spirvTargetEnv != SpirvTargetEnv::Vulkan1_1 ||
-        format.compiler.mslPlatform != MslPlatform::MacOS) {
+        format.compiler.mslPlatform == MslPlatform::None) {
         FailShaderJob(result, ShaderWorkerJobStatus::UnsupportedCapability,
                       "the Metal processor does not implement the format's compiler path",
                       format.Id());
@@ -189,9 +203,11 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
         return;
     }
 
-    const uint32 minimumMacOS = MetalMinimumMacOSVersion(format.compiler.mslVersion);
+    const bool ios = format.compiler.mslPlatform != MslPlatform::MacOS;
+    const uint32 minimumOS = ios ? MetalMinimumIOSVersion(format.compiler.mslVersion)
+                                 : MetalMinimumMacOSVersion(format.compiler.mslVersion);
     char profile[MaxShaderProfileBytes];
-    if (minimumMacOS == 0 || context.scratchDirectory.IsEmpty() ||
+    if (minimumOS == 0 || context.scratchDirectory.IsEmpty() ||
         !MakeShaderProfile(job.stage, format.compiler.shaderModel, profile) ||
         job.options.optimization >= ShaderOptimizationLevels) {
         FailShaderJob(result, ShaderWorkerJobStatus::ToolError,
@@ -322,6 +338,7 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     cross.mslBufferSizeIndex = bound.metalBufferSizeIndex;
     cross.mslMajor = format.compiler.mslVersion.major;
     cross.mslMinor = format.compiler.mslVersion.minor;
+    cross.mslIos = ios;
     String msl(allocator);
     const ShaderToolOutcome crossed =
         CrossCompileSpirv(context.tools->SpirvCross(), cross, msl, diagnostics);
@@ -362,10 +379,16 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
 
     char standard[ArgumentBytes];
     char minimum[ArgumentBytes];
-    snprintf(standard, sizeof(standard), "-std=macos-metal%u.%u",
+    // iOS는 air 대상 triple로 기기·시뮬레이터를 가른다(같은 metal 도구 — 7.2절).
+    snprintf(standard, sizeof(standard), "-std=%s-metal%u.%u", ios ? "ios" : "macos",
              static_cast<unsigned>(format.compiler.mslVersion.major),
              static_cast<unsigned>(format.compiler.mslVersion.minor));
-    snprintf(minimum, sizeof(minimum), "-mmacosx-version-min=%u", minimumMacOS);
+    if (!ios) {
+        snprintf(minimum, sizeof(minimum), "-mmacosx-version-min=%u", minimumOS);
+    } else {
+        snprintf(minimum, sizeof(minimum), "--target=air64-apple-ios%u.0%s", minimumOS,
+                 format.compiler.mslPlatform == MslPlatform::IOSSimulator ? "-simulator" : "");
+    }
     const platform::ProcessArgument compileArguments[] = {Argument("-c"),    Argument(standard),
                                                           Argument(minimum), Argument("-o"),
                                                           Argument(AirName), Argument(SourceName)};

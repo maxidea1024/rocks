@@ -1018,8 +1018,13 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     // 묶음(RenderBase 엔진 타입·Development 공급자 모듈)을 시작한 뒤 Freeze한다. 모든 backend
     // 검사가 끝날 때까지 산다.
     shaders::SelfTestShaderHost shaderHost(modules);
-    Check(shaderHost.IsReady(), "Sandbox",
-          "the engine shader host registers, starts the engine modules and freezes");
+    if (shaders::SourcesAvailable()) {
+        Check(shaderHost.IsReady(), "Sandbox",
+              "the engine shader host registers, starts the engine modules and freezes");
+    } else {
+        printf("  [NOT RUN] Sandbox: engine shader host (no Sandbox shader sources next to the "
+               "engine folder — app bundle)\n");
+    }
     graphics::DeviceDesc desc;
     desc.enableValidation = true;
     // D3D12만 쓰고 다른 backend는 무시한다.

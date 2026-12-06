@@ -291,7 +291,10 @@ public sealed record AndroidPackage(string PackageName, string? AssetsDirectory 
 /// </summary>
 /// <param name="BundleIdentifier">번들 ID다(예: <c>com.rocks.sandbox</c>). 점으로 나눈 조각이 둘 이상이고 조각마다 영문자·숫자·하이픈이다.</param>
 /// <param name="ResourcesDirectory">번들 루트에 같은 상대 경로로 넣을 자료 폴더(절대 경로, 선택)다.</param>
-public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null)
+/// <param name="EngineContent">true면 엔진 설정(<c>Engine/Config</c>)과 엔진 쿠킹 결과(<c>Engine/Saved/Cooked/IOS</c> 또는
+/// <c>IOSSimulator</c> — <c>asset-cook --engine</c>)를 번들의 <c>Engine/</c> 아래에 넣는다. iOS는 셰이더를 실행 중에 만들 수 없어 엔진
+/// 셰이더는 호스트에서 쿠킹한 라이브러리로 연다(IosPlatform ND10).</param>
+public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null, bool EngineContent = false)
 {
     /// <summary>번들 디렉터리 이름이다(<c>bin/&lt;모듈&gt;.app</c>).</summary>
     public static string BundleDirectoryName(string module) => module + ".app";

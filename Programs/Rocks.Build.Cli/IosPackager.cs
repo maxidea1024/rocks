@@ -27,7 +27,7 @@ internal static class IosPackager
     /// 링크된 <paramref name="executable"/>을 <c>bin/&lt;module&gt;.app</c>으로 묶고 서명해 번들 경로를 돌려준다. 기기 서명 설정이 없으면
     /// 설정 방법을 담은 <see cref="InvalidOperationException"/>이다.
     /// </summary>
-    public static async Task<string> PackageAsync(NativeModuleInput module, string executable, NativeToolchain toolchain,
+    public static async Task<string> PackageAsync(string root, NativeModuleInput module, string executable, NativeToolchain toolchain,
         NativeConfiguration configuration, EngineVersion version, CancellationToken cancellationToken)
     {
         IosPackage package = module.IosPackage ?? throw new ArgumentException($"Module {module.Name} has no IosPackage.");
@@ -60,11 +60,23 @@ internal static class IosPackager
         File.WriteAllText(Path.Combine(bundle, "PkgInfo"), "APPL????", Encoding.ASCII);
         if (package.ResourcesDirectory is string resources && Directory.Exists(resources))
         {
-            foreach (string file in Directory.GetFiles(resources, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            CopyTree(resources, bundle);
+        }
+
+        // 엔진 설정과 엔진 쿠킹 결과다. 실행 파일 위에서 Engine/Config를 찾으므로 번들의 Engine/가 엔진 폴더가 된다.
+        if (package.EngineContent)
+        {
+            string cookProfile = toolchain.Simulator ? "IOSSimulator" : "IOS";
+            string cooked = Path.Combine(root, "Engine", "Saved", "Cooked", cookProfile);
+            CopyTree(Path.Combine(root, "Engine", "Config"), Path.Combine(bundle, "Engine", "Config"));
+            if (File.Exists(Path.Combine(cooked, "CookedManifest.rman")))
             {
-                string destination = Path.Combine(bundle, Path.GetRelativePath(resources, file));
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(file, destination);
+                CopyTree(cooked, Path.Combine(bundle, "Engine", "Saved", "Cooked", cookProfile));
+            }
+            else
+            {
+                Console.WriteLine($"warning: no engine cook for {cookProfile}; the app has no engine shaders. Cook on this Mac with " +
+                    $"RocksCommandlet asset-cook --engine --profile={cookProfile} (Docs/Design/IosPlatform.ko.md section 7.3).");
             }
         }
 
@@ -162,6 +174,23 @@ internal static class IosPackager
         await RunAsync("plutil", ["-extract", "Entitlements", "xml1", "-o", destination, decoded], environment, cancellationToken);
         await RunAsync("plutil", ["-replace", "get-task-allow", "-bool", debuggable ? "YES" : "NO", destination], environment,
             cancellationToken);
+    }
+
+    // 폴더 아래 파일을 같은 상대 경로로 복사한다. 쿠커의 작업 폴더(.staging 등 점으로 시작하는 항목)는 넣지 않는다.
+    private static void CopyTree(string source, string destination)
+    {
+        foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            string relative = Path.GetRelativePath(source, file);
+            if (relative.Split(Path.DirectorySeparatorChar).Any(part => part.StartsWith('.')))
+            {
+                continue;
+            }
+
+            string target = Path.Combine(destination, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
     }
 
     private static void Key(StringBuilder plist, string key) => plist.Append("<key>").Append(SecurityElement.Escape(key)).Append("</key>\n");

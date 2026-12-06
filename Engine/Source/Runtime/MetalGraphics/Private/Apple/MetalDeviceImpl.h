@@ -40,6 +40,8 @@ struct BufferRecord {
     ObjRef<id<MTLBuffer>> buffer;
     uint64 size = 0;
     BufferDesc desc;
+    // Private 저장소다(ShaderBuffersArePrivate). CPU가 contents를 볼 수 없어 읽기는 blit이다.
+    bool privateStorage = false;
 };
 
 // 버퍼 view(GX2)다. 구조화·raw view는 버퍼 구간(buffer, offset, bytes), typed view는 버퍼 위의
@@ -142,7 +144,8 @@ struct PipelineRecord {
 // 창 view의 CAMetalLayer다. drawable은 BeginFrame이 처음 얻어 present할 때까지 쥔다.
 struct SwapChainRecord {
     ObjRef<CAMetalLayer*> layer;
-    ObjRef<NSView*> view;
+    // 창 view(NSView*·UIView*)다. 메인 스레드에서 놓는다.
+    ObjRef<NSObject*> view;
     ObjRef<id<CAMetalDrawable>> drawable;
     uint32 width = 0;
     uint32 height = 0;

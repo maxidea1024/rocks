@@ -183,25 +183,28 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 
 ### 7.1 MetalGraphics 나누기
 
-- 지금 `Private/Mac`의 거의 전부(장치·자원·프레임·업로드·픽셀 형식)는 AppKit을 쓰지 않는다. 이것을 `Private/Apple`로 옮긴다.
-- `Private/Mac`에는 `NSView`에 layer를 붙이는 부분만, `Private/IOS`에는 `UIView`의 `CAMetalLayer`를 쓰는 부분만 남긴다. 두 파일은 같은 내부 함수(`AttachLayer` 꼴)를 정의한다.
-- iOS 기기와 시뮬레이터의 차이:
-  - BC 압축 텍스처는 iOS에서 기대하지 않는다(`supportsBCTextureCompression`). iOS 프로필은 ASTC다(7.3절).
-  - 시뮬레이터는 일부 기능이 없다(예: shared 저장 텍스처). CPU 업로드는 staging buffer + blit 경로를 쓰고, 지원 여부는 `MTLDevice` 조회로 고른다(12절 확인 항목 R1).
-  - 장치 생성 때 `supportsFamily`로 최소 GPU 계열(Apple7 — A14 이상, ND8)을 확인한다. 모자라면 Unsupported와 이유를 돌려준다.
+- 장치·자원·프레임·업로드·픽셀 형식은 AppKit을 쓰지 않으므로 `Private/Apple`에 둔다(구현됨).
+- layer 연결만 플랫폼 파일이다. `Private/Apple/MetalLayerHost.h`가 `AcquireViewLayer`·`ViewContentsScale`·`ConfigurePlatformLayer`를 선언하고, `Private/Mac/MetalLayerMac.mm`(`NSView`에 `CAMetalLayer`를 만들어 붙이고 `displaySyncEnabled`를 정함)과 `Private/IOS/MetalLayerIOS.mm`(`layerClass`가 `CAMetalLayer`인 `UIView`의 layer를 쓰고 `contentScaleFactor`를 읽음)이 정의한다.
+- iOS 기기와 시뮬레이터의 차이(R1 — 시뮬레이터 장치 조회로 확인함, 2026-12):
+  - BC 압축 텍스처는 iOS에서 기대하지 않는다(`supportsBCTextureCompression`). iOS 프로필은 ASTC다(7.3절). 쿠킹 보장 표는 PixelFormat 7절의 Metal·iOS 열이다.
+  - `D24Unorm_S8Uint`·`X24_Stencil8`은 iOS에 없다(Mac 전용 API). iOS에서는 형식 대응이 Invalid이고 능력이 없다.
+  - 시뮬레이터 GPU는 `MTLGPUFamilyApple2`·`Common1`까지만 알린다(호스트 Apple silicon GPU 위의 번역 층). 그래서 최소 계열 확인은 기기 Apple7(ND8), 시뮬레이터 Apple2다. 이 분기는 Metal backend 안의 `TARGET_OS_SIMULATOR` 하나다(ND3의 예외 — 장치가 계열을 낮게 알리는 것을 고칠 방법이 없다).
+  - cube array는 Apple4부터다. `features.textureCubeArray`를 장치 조회(`Apple4` 또는 `Mac2`)로 채운다. 시뮬레이터는 없다.
+  - 시뮬레이터는 버퍼 위 linear texture(typed buffer view)를 Private 버퍼에만 만든다. 시뮬레이터에서 `ShaderRead`·`ShaderWrite` 버퍼는 Private로 만들고 초기 데이터는 업로드 blit, `ReadBuffer`는 Shared 버퍼로 복사해 읽는다(`ShaderBuffersArePrivate`). typed view의 texture 설명은 버퍼의 `resourceOptions`를 그대로 쓴다.
+  - 32비트 float 텍스처의 선형 필터는 iOS에서 보장하지 않는다(쿠킹 표 S).
 - tile GPU용 memoryless 깊이 버퍼 같은 최적화는 후속이다.
 
 ### 7.2 셰이더 형식
 
 | 형식 | 용도 | 컴파일 |
 |---|---|---|
-| `METAL_IOS`(자리 → 지원) | iOS 기기 | DXC → SPIR-V → SPIRV-Cross MSL(`mslPlatform: ios`) → `xcrun -sdk iphoneos metal`·`metallib` |
-| `METAL_IOS_SIM`(새로) | iOS 시뮬레이터 | 같은 MSL → `xcrun -sdk iphonesimulator metal`(시뮬레이터 air 대상) |
+| `METAL_IOS` | iOS 기기 | DXC → SPIR-V → SPIRV-Cross MSL(`mslPlatform: ios`) → `metal -std=ios-metalX.Y --target=air64-apple-ios17.0`·`metallib` |
+| `METAL_IOS_SIM` | iOS 시뮬레이터 | 같은 MSL(`mslPlatform: ios-simulator`) → `--target=air64-apple-ios17.0-simulator` |
 
 - 기기와 시뮬레이터 metallib는 대상이 달라 서로 열리지 않는다. 그래서 형식을 나눈다(ND9).
 - MSL 버전은 `METAL_SM5`와 같은 2.4에서 시작한다(iOS 17이 넘는 하한).
 - `MetalToolchain` 시스템 도구의 지문은 SDK별(`macosx`·`iphoneos`·`iphonesimulator`)로 따로 잡는다.
-- 형식 처리기 `ShaderFormatMetal`이 플랫폼·SDK 값을 형식 정의에서 읽는다. 처리기 버전을 올린다.
+- 형식 처리기 `ShaderFormatMetal`이 플랫폼 값을 형식 정의(`mslPlatform`)에서 읽는다. Mac과 같은 `metal`·`metallib` 도구가 `-std`·`--target`만 바꿔 iOS를 컴파일한다. 처리기 버전은 8이다. 두 형식은 `platformClass: Mobile`이라 `capabilityTier`도 Mobile이다.
 
 ### 7.3 대상 프로필과 쿠킹
 

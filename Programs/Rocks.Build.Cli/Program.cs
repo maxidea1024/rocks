@@ -571,7 +571,7 @@ namespace Rocks.Build.Cli
                     foreach (NativeModuleInput appModule in modules.Where(module => module.IosPackage is not null &&
                                  result.ModuleOutputs.ContainsKey(module.Name)))
                     {
-                        string bundle = await IosPackager.PackageAsync(appModule, result.ModuleOutputs[appModule.Name], toolchain, configuration,
+                        string bundle = await IosPackager.PackageAsync(root, appModule, result.ModuleOutputs[appModule.Name], toolchain, configuration,
                             engineVersion, cancellationToken);
                         Console.WriteLine($"iOS app bundle: {bundle}");
                         if (iosRun)

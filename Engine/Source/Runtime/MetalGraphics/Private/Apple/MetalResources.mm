@@ -1,4 +1,5 @@
 #include "MetalDeviceImpl.h"
+#include "MetalLayerHost.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -16,7 +17,7 @@ namespace {
 // 설정은 render server에 닿지 않고, present한 drawable도 창에 보이지 않는다.
 struct LayerSetup {
     CAMetalLayer* layer = nil;
-    NSView* view = nil;
+    NSObject* view = nil;
     id<MTLDevice> device = nil;
     uint32 width = 0;
     uint32 height = 0;
@@ -24,16 +25,16 @@ struct LayerSetup {
     bool vsync = true;
 };
 
-// view 참조를 메인 스레드에서 놓는다. 창이 먼저 부서졌으면 이것이 마지막 참조라 NSView가 여기서
-// 해제된다(AppKit 객체는 메인 스레드에서만 해제한다).
+// view 참조를 메인 스레드에서 놓는다. 창이 먼저 부서졌으면 이것이 마지막 참조라 view가 여기서
+// 해제된다(AppKit·UIKit 객체는 메인 스레드에서만 해제한다).
 void ReleaseViewOnMainThread(void* raw) noexcept {
-    [static_cast<NSView*>(raw) release];
+    [static_cast<NSObject*>(raw) release];
 }
 
 void SetUpLayerOnMainThread(void* raw) noexcept {
     LayerSetup& setup = *static_cast<LayerSetup*>(raw);
     if (setup.attach) {
-        setup.layer = [[CAMetalLayer alloc] init];
+        setup.layer = AcquireViewLayer(setup.view);
         if (setup.layer == nil) {
             return;
         }
@@ -46,17 +47,11 @@ void SetUpLayerOnMainThread(void* raw) noexcept {
         // 스왑 체인 알파는 화면에 쓰지 않는다(D3D 스왑 체인과 같다). opaque가 아니면 창 합성이
         // 알파로 섞어 알파를 0으로 남기는 그리기가 비쳐 보인다.
         [setup.layer setOpaque:YES];
-        [setup.layer setDisplaySyncEnabled:setup.vsync ? YES : NO];
+        ConfigurePlatformLayer(setup.layer, setup.vsync);
         [setup.layer setMaximumDrawableCount:3];
-        // layer를 먼저 주고 wantsLayer를 켜면 layer-hosting view가 된다(AppKit이 layer를 바꾸지
-        // 않는다).
-        [setup.view setLayer:setup.layer];
-        [setup.view setWantsLayer:YES];
     }
 
-    NSWindow* window = [setup.view window];
-    const CGFloat scale = window != nil ? [window backingScaleFactor] : 1.0;
-    [setup.layer setContentsScale:scale];
+    [setup.layer setContentsScale:ViewContentsScale(setup.view)];
     [setup.layer setDrawableSize:CGSizeMake(setup.width, setup.height)];
 }
 
@@ -199,7 +194,7 @@ Result<SwapChainHandle> MetalDevice::CreateSwapChain(const SwapChainDesc& desc) 
     }
 
     SwapChainRecord record;
-    record.view = ObjRef<NSView*>::Retain(static_cast<NSView*>(desc.surface.window));
+    record.view = ObjRef<NSObject*>::Retain(static_cast<NSObject*>(desc.surface.window));
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
@@ -285,12 +280,30 @@ Result<BufferHandle> MetalDevice::CreateBuffer(const BufferDesc& desc,
     BufferRecord record;
     record.size = desc.size;
     record.desc = desc;
-    record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
-        newBufferWithBytes:initial.Data()
-                    length:static_cast<NSUInteger>(desc.size)
-                   options:MTLResourceStorageModeShared]);
-    if (!record.buffer) {
-        return FailWith<BufferHandle>("newBufferWithBytes");
+    record.privateStorage =
+        ShaderBuffersArePrivate &&
+        HasAnyBufferUsage(desc.usage, BufferUsage::ShaderRead | BufferUsage::ShaderWrite);
+    if (record.privateStorage) {
+        // 초기 데이터는 업로드 blit이 쓴다(이 버퍼를 쓰는 제출보다 먼저 flush된다).
+        record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
+            newBufferWithLength:static_cast<NSUInteger>(desc.size)
+                        options:MTLResourceStorageModePrivate]);
+        if (!record.buffer) {
+            return FailWith<BufferHandle>("newBufferWithLength (private)");
+        }
+
+        auto uploaded = RecordBufferUpload(record.buffer.Get(), 0, initial);
+        if (!uploaded) {
+            return Result<BufferHandle>::Failure(uploaded.Error());
+        }
+    } else {
+        record.buffer = ObjRef<id<MTLBuffer>>::Adopt([device_.Get()
+            newBufferWithBytes:initial.Data()
+                        length:static_cast<NSUInteger>(desc.size)
+                       options:MTLResourceStorageModeShared]);
+        if (!record.buffer) {
+            return FailWith<BufferHandle>("newBufferWithBytes");
+        }
     }
 
     auto added = buffers_.TryAdd(Move(record));
@@ -354,7 +367,7 @@ Result<BufferViewHandle> MetalDevice::CreateBufferView(BufferHandle handle,
             MTLTextureDescriptor* texture = [MTLTextureDescriptor
                 textureBufferDescriptorWithPixelFormat:PixelFormatOf(desc.format)
                                                  width:static_cast<NSUInteger>(range.elementCount)
-                                       resourceOptions:MTLResourceStorageModeShared
+                                       resourceOptions:[buffer->buffer.Get() resourceOptions]
                                                  usage:usage];
             record.texture = ObjRef<id<MTLTexture>>::Adopt([buffer->buffer.Get()
                 newTextureWithDescriptor:texture
@@ -1108,9 +1121,9 @@ void MetalDevice::Retire(SwapChainHandle handle) noexcept {
     }
 
     // drawable과 layer는 마지막으로 쓴 프레임이 끝난 뒤 놓는다. view는 GPU가 쓰지 않으므로 지금
-    // 메인 스레드에서 놓는다(회수 목록은 소유 스레드에서 비워져 NSView가 그 스레드에서 해제될 수
+    // 메인 스레드에서 놓는다(회수 목록은 소유 스레드에서 비워져 view가 그 스레드에서 해제될 수
     // 있다).
-    if (NSView* view = record->view.Detach(); view != nil) {
+    if (NSObject* view = record->view.Detach(); view != nil) {
         platform::RunOnMainThread(&ReleaseViewOnMainThread, view);
     }
 

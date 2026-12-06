@@ -1,8 +1,10 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Metal graphics backend (macOS on Apple silicon, Docs/Design/MacPlatform.ko.md MD7). Device creation returns Unsupported on
-// other platforms. The implementation is Objective-C++ (.mm, manual reference counting — MD4).
+// Metal graphics backend (macOS on Apple silicon, Docs/Design/MacPlatform.ko.md MD7; iOS, Docs/Design/IosPlatform.ko.md section 7).
+// Device creation returns Unsupported on other platforms. The implementation is Objective-C++ (.mm, manual reference counting — MD4):
+// Private/Apple holds the device, resources, frames and uploads shared by macOS and iOS; Private/Mac (NSView) and Private/IOS (UIView)
+// only connect the window view to its CAMetalLayer.
 public sealed class MetalGraphics : EngineModuleRules
 {
     protected override string ModuleName => "MetalGraphics";
@@ -20,6 +22,7 @@ public sealed class MetalGraphics : EngineModuleRules
     {
         string backend = $"{ModuleDirectory}/Private";
         bool mac = context.Platform == NativePlatform.MacOS;
+        bool ios = context.Platform == NativePlatform.IOS;
         return new()
         {
             Name = ModuleName,
@@ -27,13 +30,15 @@ public sealed class MetalGraphics : EngineModuleRules
             Unity = UnityFor(context),
             UnityExclude = UnityExclude(context),
             // The entry point (Private/<Module>Module.cpp) is built on every platform.
-            Sources = [ModuleEntrySource(context), .. context.Sources(mac ? $"{backend}/Mac" : $"{backend}/Unsupported")],
+            Sources = [ModuleEntrySource(context), .. (mac ? [.. context.Sources($"{backend}/Apple"), .. context.Sources($"{backend}/Mac")]
+                : ios ? [.. context.Sources($"{backend}/Apple"), .. context.Sources($"{backend}/IOS")]
+                : context.Sources($"{backend}/Unsupported"))],
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
             PublicDependencies = PublicDependencies,
             PrivateDependencies = PrivateDependencies,
             // Shaders arrive cooked (metallib from the shader library, ShaderSystem METAL_SM5). MSL source is
             // compiled at run time only as a fallback (newLibraryWithSource) when no metallib is supplied.
-            Frameworks = mac ? ["Metal", "QuartzCore", "Foundation", "AppKit"] : []
+            Frameworks = mac ? ["Metal", "QuartzCore", "Foundation", "AppKit"] : ios ? ["Metal", "QuartzCore", "Foundation", "UIKit"] : []
         };
     }
 }

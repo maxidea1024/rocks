@@ -2,6 +2,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
+#include <Platform/Simulator.h>
 
 // EngineAssets 설정 결정 시험이다(Docs/Design/AssetSystem 11.8절 3, 10.3.1절 A4f4 5번): 쿠킹
 // 루트(설정 값 → 엔진 전용 실행의 엔진 쿠킹 루트 → 실행 파일 디렉터리 + /Cooked), 실행 프로파일
@@ -74,7 +75,7 @@ TEST(EngineAssets_ResolveRuntimeProfile) {
     } else if constexpr (IsMac) {
         CHECK(fallback == "Mac");
     } else if constexpr (IsIOS) {
-        CHECK(fallback == "IOS");
+        CHECK(fallback == (platform::RunsInSimulator() ? "IOSSimulator" : "IOS"));
     } else {
         CHECK(fallback == "Android");
     }
