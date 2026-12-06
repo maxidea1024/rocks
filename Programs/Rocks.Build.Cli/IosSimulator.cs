@@ -68,7 +68,10 @@ internal static class IosSimulator
 
         var start = new System.Diagnostics.ProcessStartInfo("xcrun")
         {
-            UseShellExecute = false, WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true
+            UseShellExecute = false,
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
         foreach (string argument in new[] { "simctl", "launch", "--console-pty", "--terminate-running-process", target, bundleIdentifier }
                      .Concat(arguments))

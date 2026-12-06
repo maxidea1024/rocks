@@ -33,8 +33,8 @@ struct LaunchStageProgress {
     usize reached = 0;
 };
 
-// stages를 순서대로 시작한다. Abort 단계가 실패하면 exitCode에 그 종료 코드를 두고 false다. 단계마다
-// state.MarkStage(Startup, name)를 부른다.
+// stages를 순서대로 시작한다. Abort 단계가 실패하면 exitCode에 그 종료 코드를 두고 false다.
+// 단계마다 state.MarkStage(Startup, name)를 부른다.
 template <typename State, usize Count>
 bool StartLaunchStages(const LaunchStage<State> (&stages)[Count], State& state,
                        LaunchStageProgress<Count>& progress, int& exitCode) noexcept {

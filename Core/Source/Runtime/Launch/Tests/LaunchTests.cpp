@@ -146,8 +146,8 @@ TEST(Launch_FirstStageFailureCleansNothing) {
     CHECK(state.stops == 0);
 }
 
-// 본문 뒤 정리를 나중에 하는 실행(iOS 호스트의 finish)은 기록(progress)으로 남은 단계를 정리한다. 두
-// 번째 정리는 아무것도 하지 않는다.
+// 본문 뒤 정리를 나중에 하는 실행(iOS 호스트의 finish)은 기록(progress)으로 남은 단계를 정리한다.
+// 두 번째 정리는 아무것도 하지 않는다.
 TEST(Launch_StageProgressStopsLaterOnce) {
     FakeState state;
     launch::detail::LaunchStageProgress<sizeof(Stages) / sizeof(Stages[0])> progress;

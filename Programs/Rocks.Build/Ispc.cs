@@ -166,7 +166,8 @@ public static class IspcTools
     /// <summary>
     /// <c>-MMM</c> 의존 파일을 읽는다: 한 줄에 경로 하나(escape 없음 — 공백 경로도 그대로), 빈 줄은 건너뛴다. 상대 경로는 ISPC를 실행한
     /// 작업 디렉터리 기준이고 구분자가 섞여 나온다(실측 <c>../a b\inc.isph</c>). 정규 절대 경로를 처음 나온 순서대로 중복 없이 돌려준다.
-    /// NUL이 있으면 <see cref="InvalidDataException"/>이다.
+    /// NUL이 있으면 <see cref="InvalidDataException"/>이다. Windows 밖에서는 ASCII 밖 byte가 <c>\ooo</c>(세 자리 8진수) escape로 나오므로
+    /// (실측 macOS: <c>\355\225\234</c>) byte로 되돌려 UTF-8로 읽는다. Windows에서 <c>\</c>는 구분자이고 ASCII 밖 경로는 계획 때 거부한다.
     /// </summary>
     public static IReadOnlyList<string> ParseDependencies(string text, string workingDirectory)
     {
@@ -185,6 +186,11 @@ public static class IspcTools
                 throw new InvalidDataException("The ISPC dependency file contains a NUL character.");
             }
 
+            if (!OperatingSystem.IsWindows())
+            {
+                line = DecodeOctalEscapes(line);
+            }
+
             string full = System.IO.Path.GetFullPath(line, workingDirectory);
             if (seen.Add(full))
             {
@@ -193,5 +199,48 @@ public static class IspcTools
         }
 
         return result;
+    }
+
+    // "\ooo" 세 자리 8진수 escape를 byte로 되돌린다. 다른 문자는 UTF-8 byte 그대로 두고 전체를 UTF-8로 읽는다.
+    private static string DecodeOctalEscapes(string line)
+    {
+        if (!line.Contains('\\'))
+        {
+            return line;
+        }
+
+        var bytes = new List<byte>(line.Length);
+        Span<byte> encoded = stackalloc byte[4];
+        for (int index = 0; index < line.Length; ++index)
+        {
+            if (line[index] == '\\' && index + 3 < line.Length && IsOctal(line[index + 1]) && IsOctal(line[index + 2]) && IsOctal(line[index + 3]))
+            {
+                int value = (line[index + 1] - '0') * 64 + (line[index + 2] - '0') * 8 + (line[index + 3] - '0');
+                if (value <= byte.MaxValue)
+                {
+                    bytes.Add((byte)value);
+                    index += 3;
+                    continue;
+                }
+            }
+
+            if (System.Text.Rune.DecodeFromUtf16(line.AsSpan(index), out System.Text.Rune rune, out int consumed) !=
+                System.Buffers.OperationStatus.Done)
+            {
+                rune = System.Text.Rune.ReplacementChar;
+                consumed = 1;
+            }
+
+            int written = rune.EncodeToUtf8(encoded);
+            index += consumed - 1;
+            for (int part = 0; part < written; ++part)
+            {
+                bytes.Add(encoded[part]);
+            }
+        }
+
+        return System.Text.Encoding.UTF8.GetString(bytes.ToArray());
+
+        static bool IsOctal(char value) => value is >= '0' and <= '7';
     }
 }

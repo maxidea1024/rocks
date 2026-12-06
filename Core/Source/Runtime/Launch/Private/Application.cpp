@@ -553,10 +553,10 @@ int ApplicationRunner::RunBody(ApplicationRunner& runner) noexcept {
         hostedRunner_ = &runner;
     }
 
-    const int exitCode =
-        host == nullptr                ? RunDescription(&runner)
-        : runner.preloaded_ != nullptr ? host(&RunDescription, &runner, &FinishFromHost)
-                                       : host(&RunHostedDescription, &runner, &FinishFromHost);
+    const int exitCode = host == nullptr ? RunDescription(&runner)
+                         : runner.preloaded_ != nullptr
+                             ? host(&RunDescription, &runner, &FinishFromHost)
+                             : host(&RunHostedDescription, &runner, &FinishFromHost);
     hostedRunner_ = nullptr;
     context.toolLog_ = nullptr;
     context.modules_ = nullptr;
