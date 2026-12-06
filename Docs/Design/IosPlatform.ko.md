@@ -301,3 +301,20 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 | ND11 | UIScene 수명을 처음부터 쓴다 | iOS 27 SDK로 빌드한 UIKit 앱은 scene 수명을 쓰지 않으면 실행되지 않는다(Apple TN3187, 개발자 포럼). 다중 scene은 쓰지 않는다 |
 | ND12 | 앱 창은 Android처럼 하나, 전체 화면, 크기·제목 무시 | 모바일 앱은 OS가 창 크기를 정한다. `Window`의 Android 계약(AndroidPlatform AD9)을 그대로 쓴다 |
 | ND13 | 백그라운드 진입은 Android 창 파괴 gate와 같은 handshake로 렌더를 멈춘 뒤 돌려보낸다(2초 제한) | 백그라운드 GPU 제출은 command buffer 오류가 되고 앱이 끝날 수 있다. 같은 `Window` 계약(`ConsumeSurfaceLost`·`AcknowledgeSurfaceLost`)을 쓰면 호스트 코드가 하나다 |
+
+## 14. 진행
+
+2026-12-06에 IP1–IP9를 구현했다(`feature/ios`). 확인은 이 Mac(Apple silicon, Xcode 27.2, iPhone 17 시뮬레이터)에서 했다.
+
+| 단계 | 결과 |
+|---|---|
+| IP1–IP2 | iOS 대상(시뮬레이터·기기), PlatformBase `Private/IOS`, `simctl spawn` 시험 실행기. FoundationTests 시뮬레이터 통과 |
+| IP3–IP5 | Engine 모듈 iOS 빌드(오디오 Ambient 범주 — PlayAndRecord 기본값은 시뮬레이터에서 CoreAudio RPC 시간 초과로 멈췄다), UIKit 호스트·UIScene·게임 스레드, 앱 번들·ad-hoc 서명·`RunIos`, 전체 화면 창, 홈 → 복귀 |
+| IP6 | MetalGraphics `Private/Apple` 나누기, `METAL_IOS`·`METAL_IOS_SIM`, `IOS`·`IOSSimulator` 프로필, 쿠킹 표 Metal·iOS 열, 엔진 쿠킹 번들 복사. Sandbox `--engine --window`가 시뮬레이터에서 쿠킹 엔진 셰이더로 그린다(월드 메시는 프로젝트 쿠킹이 없어 Mac과 같이 비어 있다) |
+| IP7 | 터치·두 손가락 제스처·하드웨어 키·회전(TouchInput 4.3절). 게임패드는 연결된 패드가 없어 확인하지 못했다 |
+| IP8 | UiDemo 시뮬레이터 실행·self-test 통과(종료 코드 0), 터치 스크롤. Mac UiDemo self-test도 통과 |
+| IP9 | 기기(`-p:IosSdk=device`) Sandbox 빌드·링크(Mach-O platform iOS, minos 17.0). 서명 정보가 없으면 패키징이 설정 방법과 함께 실패한다. 이 Mac에는 코드 서명 인증서가 없어 기기 서명·설치는 확인하지 못했다 |
+
+Sandbox `--self-test`(시뮬레이터): 종료 코드 0, Metal 쿠킹 표 대조 PASS, Pawn 입력 PASS. Metal 그리기 self-test는 Sandbox 시험 셰이더가 공급자를 요구해 NOT RUN이다(7.3절).
+
+남은 일: 기기 서명·설치·실행(사용자 인증서), 게임패드 실행 확인, safe area(메뉴 막대가 Dynamic Island와 겹친다), 화면 키보드·IME(PW3), Sandbox 시험 셰이더 쿠킹, self-test 보고서 파일 회수, 기기 시험 실행기.

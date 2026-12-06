@@ -251,9 +251,10 @@ OS 경계:
 |---|---|---|
 | `Private/Common` | OS 호출 없는 공용 수명·동기화 규칙 | 모든 대상 |
 | `Private/Win64` | Windows backend | Windows |
-| `Private/Posix` | thread·mutex·조건 변수·clock·동기/비동기 파일·디렉터리·virtual memory의 POSIX 공통 구현, errno 변환(`PosixFileError.h`) | macOS·Android |
-| `Private/Apple` | `PosixPlatform.h` hook의 Apple 구현(`st_mtimespec`, `renamex_np`, `F_FULLFSYNC`, `pthread_threadid_np`, 상대 시간 조건 변수 대기, `MADV_FREE`, 시스템 라이브러리 디렉터리 `/usr/lib/`) | macOS |
-| `Private/Mac` | 기본 경로(`_NSGetExecutablePath`·`~/Library`) | macOS |
+| `Private/Posix` | thread·mutex·조건 변수·clock·동기/비동기 파일·디렉터리·virtual memory의 POSIX 공통 구현, errno 변환(`PosixFileError.h`) | macOS·iOS·Android |
+| `Private/Apple` | `PosixPlatform.h` hook의 Apple 구현(`st_mtimespec`, `renamex_np`, `F_FULLFSYNC`, `pthread_threadid_np`, 상대 시간 조건 변수 대기, `MADV_FREE`, 시스템 라이브러리 디렉터리 `/usr/lib/`), 기본 경로·프로세스 조회 | macOS·iOS |
+| `Private/Mac` | macOS 전용(자식 프로세스, 디렉터리 감시, 시스템 로그) | macOS |
+| `Private/IOS` | iOS 전용: `os_log` 시스템 로그, 자식 프로세스·디렉터리 감시 Unsupported, `RunsInSimulator`([iOS 실행 기반](IosPlatform.ko.md) 4절) | iOS |
 | `Private/Android` | hook의 Android 구현(`st_mtim`, `renameat2(RENAME_NOREPLACE)` system call과 미지원 시 검사 후 rename, `fsync`, `gettid`, `CLOCK_MONOTONIC` 조건 변수, `MADV_DONTNEED`, 시스템 라이브러리는 이름 그대로 링커 검색)과 경로(`/proc/self/exe`, 앱 등록 디렉터리) | Android |
 
 POSIX 공통 코드는 hook 밖의 OS 전용 API를 직접 쓰지 않는다. policy 검사는 `Posix`·`Apple`·`Android`를 native backend 디렉터리로 인정한다. 테스트 지원 코드도 `Core/Source/Developer/TestSupport/Private/Posix`로 합쳤다.
@@ -270,6 +271,8 @@ dotnet msbuild Rocks.proj -t:Test -p:RocksPlatform=android -p:AndroidAbi=x86_64
 ```
 
 컴파일 인자는 desktop과 같은 경고·언어 규칙에 `--target=<abi>-linux-android<api>`·`-fPIC`·`-DROCKS_PLATFORM_ANDROID=1`을 더하고, 링크는 `-static-libstdc++`다(엔진은 STL을 쓰지 않지만 compiler runtime이 필요). 메타컴파일러는 같은 NDK clang으로 AST를 만들며 검토한 대상 인자만 허용한다. `test`는 실행 파일을 `/data/local/tmp/rocks-test`에 올려 실행하고 보고서를 회수하며, host에서 자식 프로세스를 띄우는 harness(Fatal 음성 대조)·self·meta 검사는 Android에서 아직 실행하지 않는다. Android ASan과 Installed SDK 내보내기는 거부한다. Windows host에서 x86_64는 빌드·에뮬레이터 테스트 662건 통과, arm64는 Release 빌드만 확인했다. macOS host 교차 빌드와 macOS 자체 빌드는 하지 않았다.
+
+iOS(2026-12-06): Xcode iOS SDK로 교차 빌드한다(`-p:RocksPlatform=ios [-p:IosSdk=simulator|device]`, 기본 시뮬레이터, iOS 17.0 이상 arm64). 앱은 UIKit 호스트(`UIApplicationMain` + UIScene, 게임 스레드에서 본문 — `RunMainThreadHost`)로 돌고, 창은 하나의 전체 화면이며 백그라운드 진입은 Android 창 파괴와 같은 surface-lost handshake로 렌더를 멈춘다. 실행 중 시뮬레이터 여부는 매크로가 아니라 `platform::RunsInSimulator()`(`Platform/Simulator.h`)로 묻는다 — 쿠킹 프로필 `IOS`·`IOSSimulator` 선택에 쓴다. 자식 프로세스·디렉터리 감시는 시뮬레이터에서도 Unsupported다(기기 계약과 같게 — IosPlatform ND4). 시뮬레이터에서 Sandbox(엔진 창·쿠킹 엔진 셰이더)와 UiDemo(self-test 통과)를 돌렸고, 기기는 빌드·링크까지 확인했다(서명은 사용자의 Apple Development 인증서와 프로필이 필요하다). 자세한 결과와 남은 일은 [iOS 실행 기반](IosPlatform.ko.md) 14절이다.
 
 Android 창·입력(UE처럼 NativeActivity 상속 액티비티와 `android_native_app_glue`, 터치·마우스·키·패드·뒤로 가기)은 아직 없다(`PlatformWindow`는 Android에서 Unsupported). 설계는 [Android 실행 기반](AndroidPlatform.ko.md)(앱 진입·창·수명·APK)과 [터치 입력](TouchInput.ko.md) 4.2절(입력 변환)이다. macOS 창·입력은 [macOS 실행 기반](MacPlatform.ko.md)이다.
 

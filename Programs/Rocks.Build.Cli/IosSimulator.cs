@@ -66,7 +66,10 @@ internal static class IosSimulator
             return install.ExitCode;
         }
 
-        var start = new System.Diagnostics.ProcessStartInfo("xcrun") { UseShellExecute = false, WorkingDirectory = root };
+        var start = new System.Diagnostics.ProcessStartInfo("xcrun")
+        {
+            UseShellExecute = false, WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true
+        };
         foreach (string argument in new[] { "simctl", "launch", "--console-pty", "--terminate-running-process", target, bundleIdentifier }
                      .Concat(arguments))
         {
@@ -78,7 +81,36 @@ internal static class IosSimulator
             start.Environment[key] = value;
         }
 
-        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Could not start xcrun simctl launch.");
+        // simctl launch는 앱 종료 코드를 돌려주지 않는다(IosPlatform R4). iOS 호스트가 끝내기 직전 남기는 줄(ExitCodePrefix)을 읽어 그 값을
+        // 돌려준다. 그 줄이 없으면(앱이 강제로 끝났거나 크래시) 실패다.
+        int? appExitCode = null;
+        void Forward(string? line, TextWriter writer)
+        {
+            if (line is null)
+            {
+                return;
+            }
+
+            writer.WriteLine(line);
+            string trimmed = line.Trim();
+            if (trimmed.StartsWith(ExitCodePrefix, StringComparison.Ordinal) &&
+                int.TryParse(trimmed.AsSpan(ExitCodePrefix.Length), System.Globalization.NumberStyles.AllowLeadingSign,
+                    System.Globalization.CultureInfo.InvariantCulture, out int code))
+            {
+                appExitCode = code;
+            }
+        }
+
+        using var process = new System.Diagnostics.Process { StartInfo = start };
+        process.OutputDataReceived += (_, data) => Forward(data.Data, Console.Out);
+        process.ErrorDataReceived += (_, data) => Forward(data.Data, Console.Error);
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Could not start xcrun simctl launch.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
         try
         {
             await process.WaitForExitAsync(cancellationToken);
@@ -89,8 +121,22 @@ internal static class IosSimulator
             throw;
         }
 
-        return process.ExitCode;
+        if (process.ExitCode != 0)
+        {
+            return process.ExitCode;
+        }
+
+        if (appExitCode is not int exitCode)
+        {
+            Console.Error.WriteLine($"The app ended without '{ExitCodePrefix} <n>' (it was killed or crashed; see the simulator crash reports).");
+            return 1;
+        }
+
+        return exitCode;
     }
+
+    /// <summary>iOS 호스트(PlatformWindow IOSMainThread.mm)가 프로세스를 끝내기 직전 stderr에 남기는 줄의 앞부분이다.</summary>
+    public const string ExitCodePrefix = "Rocks process exit code: ";
 
     private static readonly TimeSpan LaunchTimeout = TimeSpan.FromMinutes(5);
 }

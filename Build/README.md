@@ -8,6 +8,7 @@
 - `clang-format`(버전은 `Build/Toolchain.json`의 `clangFormat.version` — 지금 21.1.6). `ROCKS_CLANG_FORMAT`에 실행 파일 경로를 지정한다. `pwsh Build/InstallFormatter.ps1 [-ToolchainRoot <디렉터리>]`은 고정 SHA-256을 확인한 후 네이티브 바이너리를 `<디렉터리>/clang-format-<버전>`(기본 `out/toolchains`)에 설치한다. C# 서식 검사의 `dotnet format`은 위 .NET SDK에 들어 있어 따로 설치하지 않는다.
 - Windows는 Visual Studio C++ 도구와 Windows SDK가 필요하다. 검증한 Windows 도구 모음은 LLVM 22.1.8과 이미지·Visual Studio의 기본 MSVC다. Windows 최소는 Clang 21이라 LLVM 21.1.6도 빌드되지만 검증 목록 밖으로 기록된다. 검증한 도구 모음·최소 Clang·LLVM 설치 파일 SHA-256은 `Build/Toolchain.json` 한 파일이 정한다([Clang 버전 지원](../Docs/Design/ClangVersionSupport.ko.md) 6절 — MetaCompiler는 형식 철자를 정규 형식 탐침으로 읽어 Clang 21·22의 JSON AST 모양을 모두 받는다). Rocks.Build는 도구 모음을 찾을 때 제조사별 최소 Clang(Apple clang과 업스트림 LLVM을 따로)과, Windows에서는 고른 MSVC STL(`yvals_core.h`)이 요구하는 최소 Clang을 첫 컴파일 전에 확인한다. 검증 목록(정규화한 `--version` 첫 줄 전체) 밖이면 한 줄 알리고 build-evidence에 `toolchainVerified: false`를 남긴 뒤 진행하고, `/p:RequireVerifiedToolchain=on`(Rocks.Build.Cli `--require-verified-toolchain on`, CI가 쓴다)이면 실패한다. MSVC STL 14.52 이상은 Clang 22 미만을 거부하므로(STL1000) 오래된 LLVM을 쓰려면 `ROCKS_MSVC_TOOLSET`(예: `14.44`)로 나란히 설치된 도구 모음을 고른다 — Visual Studio 환경을 만들 때 VsDevCmd `-vcvars_ver`로 넘기고, 그 버전이 아니면 빌드를 시작하지 않는다. `pwsh Build/InstallLlvm.ps1 [-Version <버전>] [-ToolchainRoot <디렉터리>]`은 표에 고정한 LLVM 공식 설치 파일(기본은 표의 `llvm.windows.version`)의 SHA-256을 확인한 후 7-Zip으로 풀어(설치 코드는 실행하지 않는다) `<디렉터리>/llvm-<버전>`(기본 `out/toolchains`)에 두고 그 실행 안에서 `bin`을 PATH 맨 앞에 둔다. 개발 PC는 저장소 밖 고정 위치에 받아 사용자 PATH에 영구히 둔다([빌드 환경 설정](../Docs/Guides/BuildEnvironment.ko.md) 2절). CI(Windows)는 LLVM 22.1.8과 이미지 기본 MSVC로, macOS는 Xcode의 Apple clang으로 돈다(`.github/workflows/foundation.yml`). macOS는 Xcode 도구와 macOS SDK가 필요하며 기본 배포 대상은 macOS 13.0이다.
 - Android 교차 빌드의 NDK: CI는 `Build/Toolchain.json`의 `android.ndk.version`(지금 29.0.14206865)을 `pwsh Build/SelectAndroidNdk.ps1`로 골라 `ANDROID_NDK_HOME`에 둔다. 로컬은 `ANDROID_NDK_HOME`(또는 `ANDROID_NDK_ROOT`, `/p:AndroidNdk=<경로>` — Rocks.Build.Cli `--android-ndk`)으로 고르고, 없으면 Android SDK(`ANDROID_HOME` 먼저)의 가장 높은 NDK를 쓴다. Android 최소 Clang(20) 미만 NDK는 거부한다.
+- iOS 교차 빌드(macOS 호스트): Xcode(iOS SDK와 시뮬레이터 런타임, Metal Toolchain). 엔진 셰이더는 실행 중에 만들 수 없으므로 앱에 넣을 엔진 쿠킹을 먼저 만든다(`RocksCommandlet asset-cook --engine --profile=IOSSimulator` 또는 `--profile=IOS`). 기기 번들 서명은 `ROCKS_IOS_SIGNING_IDENTITY`(Apple Development 인증서 이름 — `security find-identity -v -p codesigning`)와 `ROCKS_IOS_PROVISIONING_PROFILE`(`.mobileprovision` 경로)이 필요하다. 시뮬레이터는 ad-hoc 서명이라 둘 다 필요 없다. 설계는 [iOS 실행 기반](../Docs/Design/IosPlatform.ko.md)이다.
 - C++ 컴파일러와 C# 컴파일러의 경고, MSBuild 경고는 오류로 취급한다. 경고 비활성화나 단계 축소는 허용하지 않는다.
 
 ## 엔진 빌드
@@ -20,6 +21,17 @@ dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=Foundati
 dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=EngineModular       # Engine 층 Modular 시험(엔진 플러그인 시험 제외)
 dotnet msbuild Rocks.proj /t:Build /p:Configuration=Release /p:RocksTarget=Engine
 ```
+
+iOS(macOS 호스트):
+
+```text
+dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=Foundation /p:RocksPlatform=ios      # 시뮬레이터에서 시험
+dotnet msbuild Rocks.proj /t:Build /p:Configuration=Debug /p:RocksTarget=Sandbox /p:RocksPlatform=ios        # out/dotnet-ios-simulator-sandbox-debug/bin/Sandbox.app
+dotnet msbuild Rocks.proj /t:RunIos /p:RocksTarget=UiDemo /p:RocksPlatform=ios "/p:IosRunArgs=--self-test"   # 켜진 시뮬레이터에 설치·실행, 앱 종료 코드를 돌려줌
+dotnet msbuild Rocks.proj /t:Build /p:Configuration=Debug /p:RocksTarget=Sandbox /p:RocksPlatform=ios /p:IosSdk=device   # 기기(서명 환경 변수 필요)
+```
+
+`/p:IosDevice=<이름|UDID>`로 시뮬레이터를 고른다(없으면 켜진 기기). `simctl launch`는 앱 종료 코드를 돌려주지 않으므로 iOS 호스트가 끝내기 직전 `Rocks process exit code: <n>`을 남기고 `RunIos`가 그 값을 돌려준다.
 
 Visual Studio 솔루션·프로젝트 파일(UE GenerateProjectFiles 대응, [설계](../Docs/Design/ProjectFiles.ko.md)):
 
