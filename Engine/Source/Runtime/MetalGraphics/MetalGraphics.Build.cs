@@ -31,7 +31,8 @@ public sealed class MetalGraphics : EngineModuleRules
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
             PublicDependencies = PublicDependencies,
             PrivateDependencies = PrivateDependencies,
-            // Shaders arrive cooked (metallib from the shader library, ShaderSystem METAL_SM5); there is no run-time compiler.
+            // Shaders arrive cooked (metallib from the shader library, ShaderSystem METAL_SM5). MSL source is
+            // compiled at run time only as a fallback (newLibraryWithSource) when no metallib is supplied.
             Frameworks = mac ? ["Metal", "QuartzCore", "Foundation", "AppKit"] : []
         };
     }

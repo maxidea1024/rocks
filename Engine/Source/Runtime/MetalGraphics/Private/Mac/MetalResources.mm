@@ -24,6 +24,12 @@ struct LayerSetup {
     bool vsync = true;
 };
 
+// view 참조를 메인 스레드에서 놓는다. 창이 먼저 부서졌으면 이것이 마지막 참조라 NSView가 여기서
+// 해제된다(AppKit 객체는 메인 스레드에서만 해제한다).
+void ReleaseViewOnMainThread(void* raw) noexcept {
+    [static_cast<NSView*>(raw) release];
+}
+
 void SetUpLayerOnMainThread(void* raw) noexcept {
     LayerSetup& setup = *static_cast<LayerSetup*>(raw);
     if (setup.attach) {
@@ -1101,8 +1107,14 @@ void MetalDevice::Retire(SwapChainHandle handle) noexcept {
         return;
     }
 
-    // drawable과 layer는 마지막으로 쓴 프레임이 끝난 뒤 놓는다.
-    Defer(Move(record->drawable), Move(record->layer), Move(record->view));
+    // drawable과 layer는 마지막으로 쓴 프레임이 끝난 뒤 놓는다. view는 GPU가 쓰지 않으므로 지금
+    // 메인 스레드에서 놓는다(회수 목록은 소유 스레드에서 비워져 NSView가 그 스레드에서 해제될 수
+    // 있다).
+    if (NSView* view = record->view.Detach(); view != nil) {
+        platform::RunOnMainThread(&ReleaseViewOnMainThread, view);
+    }
+
+    Defer(Move(record->drawable), Move(record->layer));
     auto removed = swapChains_.TryRemove(handle.slot);
     (void)removed;
 }

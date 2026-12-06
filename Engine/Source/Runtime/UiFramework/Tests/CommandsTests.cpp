@@ -334,6 +334,19 @@ TEST(UiFramework_CommandsCommandKeyRunsControlShortcutOnMac) {
     CHECK(list.Process({.key = input::Key::F, .super = true}, false));
     CHECK(finds == 1);
     CHECK(!list.Process({.key = input::Key::S, .alt = true}, false));
+    // Command 단축키 명령이 꺼져 있으면 같은 키의 Ctrl 명령으로 넘어가지 않는다.
+    constexpr Guid closeId{7, 3};
+    constexpr Guid closeTabId{7, 4};
+    REQUIRE(set.Add(closeId, "Close", "", {{.key = input::Key::W, .super = true}, {}}));
+    REQUIRE(set.Add(closeTabId, "Close Tab", "", {{.key = input::Key::W, .control = true}, {}}));
+    int closeTabs = 0;
+    REQUIRE(list.Map(
+        closeId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                  .canExecute = Delegate<bool()>::CreateLambda([]() noexcept { return false; })}));
+    REQUIRE(list.Map(closeTabId,
+                     {.execute = Delegate<void()>::CreateLambda([&]() noexcept { ++closeTabs; })}));
+    CHECK(!list.Process({.key = input::Key::W, .super = true}, false));
+    CHECK(closeTabs == 0);
 }
 
 } // namespace rocks::ui

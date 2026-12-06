@@ -1407,14 +1407,6 @@ private:
         auto& self = *static_cast<MacWindow*>(raw);
         if (self.markedText_ != nil) {
             self.ClearMarkedText();
-            for (usize index = 0; index < self.dragCount_; ++index) {
-                if (self.drags_[index].paths != nil) {
-                    [self.drags_[index].paths release];
-                    self.drags_[index].paths = nil;
-                }
-            }
-
-            self.dragCount_ = 0;
             [[self.view_ inputContext] discardMarkedText];
         }
     }

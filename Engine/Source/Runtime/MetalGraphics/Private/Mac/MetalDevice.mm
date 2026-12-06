@@ -6,6 +6,9 @@
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 
+@implementation RocksMetalLossFlag
+@end
+
 namespace rocks::graphics {
 
 namespace metal {
@@ -31,7 +34,8 @@ constexpr uint32 InterStageVectors = 16;
 } // namespace
 
 bool WaitEventValue(id<MTLSharedEvent> event, MTLSharedEventListener* listener,
-                    dispatch_semaphore_t semaphore, uint64 value) noexcept {
+                    dispatch_semaphore_t semaphore, RocksMetalLossFlag* loss,
+                    uint64 value) noexcept {
     uint64 signaled = [event signaledValue];
     if (signaled < value) {
         [event notifyListener:listener
@@ -43,12 +47,13 @@ bool WaitEventValue(id<MTLSharedEvent> event, MTLSharedEventListener* listener,
         signaled = [event signaledValue];
     }
 
-    return signaled != LostFenceValue;
+    return signaled != LostFenceValue &&
+           (loss == nil || platform::AtomicLoad<platform::MemoryOrder::Acquire>(&loss->lost) == 0);
 }
 
 bool EventWaitSource::WaitSubmission(uint64 value, void* token) noexcept {
     (void)token;
-    return WaitEventValue(event, listener, semaphore, value);
+    return WaitEventValue(event, listener, semaphore, loss, value);
 }
 
 MetalDevice::MetalDevice(Allocator& allocator) noexcept
@@ -135,9 +140,10 @@ Result<void> MetalDevice::Initialize(const DeviceDesc& desc) noexcept {
         queue_ = ObjRef<id<MTLCommandQueue>>::Adopt([device_.Get() newCommandQueue]);
         event_ = ObjRef<id<MTLSharedEvent>>::Adopt([device_.Get() newSharedEvent]);
         listener_ = ObjRef<MTLSharedEventListener*>::Adopt([[MTLSharedEventListener alloc] init]);
+        loss_ = ObjRef<RocksMetalLossFlag*>::Adopt([[RocksMetalLossFlag alloc] init]);
         ownerSemaphore_ = dispatch_semaphore_create(0);
         watcherSemaphore_ = dispatch_semaphore_create(0);
-        if (!queue_ || !event_ || !listener_ || ownerSemaphore_ == nullptr ||
+        if (!queue_ || !event_ || !listener_ || !loss_ || ownerSemaphore_ == nullptr ||
             watcherSemaphore_ == nullptr) {
             return Fail("Metal command queue or shared event creation failed");
         }
@@ -145,6 +151,7 @@ Result<void> MetalDevice::Initialize(const DeviceDesc& desc) noexcept {
         fenceSource_.event = event_.Get();
         fenceSource_.listener = listener_.Get();
         fenceSource_.semaphore = watcherSemaphore_;
+        fenceSource_.loss = loss_.Get();
         auto watching = timeline_.StartWatcher(fenceSource_, "MetalFence");
         if (!watching) {
             return Fail("fence watcher thread creation failed");
@@ -507,16 +514,19 @@ Result<uint64> MetalDevice::CommitCommands(id<MTLCommandBuffer> commands) noexce
 
     const uint64 value = fenceValue_ + 1;
     [commands encodeSignalEvent:event_.Get() value:value];
-    // 실패한 command buffer는 장치 손실로 본다. event를 최대 값으로 올려 기다리는 쪽을 깨운다
-    // (완료 처리기는 장치보다 오래 살 수 있으므로 event만 붙든다 — MRC block은 캡처한 객체를
-    // retain한다).
+    // 실패한 command buffer는 장치 손실로 본다. 손실 표지를 세우고 event를 최대 값으로 올려
+    // 기다리는 쪽을 깨운다. 뒤에 제출한 command buffer의 신호가 event 값을 덮어도 표지는 남는다
+    // (완료 처리기는 장치보다 오래 살 수 있으므로 event와 표지만 붙든다 — MRC block은 캡처한
+    // 객체를 retain한다).
     id<MTLSharedEvent> event = event_.Get();
+    RocksMetalLossFlag* loss = loss_.Get();
     [commands addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
       if ([buffer status] == MTLCommandBufferStatusError) {
           NSError* error = [buffer error];
           const char* reason = error != nil ? [[error localizedDescription] UTF8String] : "";
           Log::Error(LogGraphicsMetal, "Metal command buffer failed: {Reason}",
                      StringView(reason != nullptr ? reason : ""));
+          platform::AtomicStore<platform::MemoryOrder::Release>(&loss->lost, 1u);
           [event setSignaledValue:LostFenceValue];
       }
     }];
@@ -528,7 +538,8 @@ Result<uint64> MetalDevice::CommitCommands(id<MTLCommandBuffer> commands) noexce
 
 uint64 MetalDevice::CompletedFence() noexcept {
     const uint64 completed = [event_.Get() signaledValue];
-    if (completed == LostFenceValue) {
+    if (completed == LostFenceValue ||
+        platform::AtomicLoad<platform::MemoryOrder::Acquire>(&loss_.Get()->lost) != 0) {
         timeline_.MarkLost();
         if (platform::AtomicExchange<platform::MemoryOrder::AcquireRelease>(&lossLogged_, 1u) ==
             0) {
@@ -546,7 +557,7 @@ uint64 MetalDevice::CompletedFence() noexcept {
 }
 
 Result<void> MetalDevice::WaitFenceOwner(uint64 value) noexcept {
-    (void)WaitEventValue(event_.Get(), listener_.Get(), ownerSemaphore_, value);
+    (void)WaitEventValue(event_.Get(), listener_.Get(), ownerSemaphore_, loss_.Get(), value);
     (void)CompletedFence();
     if (timeline_.IsLost()) {
         return Result<void>::Failure(ErrorCode::Destroyed);
