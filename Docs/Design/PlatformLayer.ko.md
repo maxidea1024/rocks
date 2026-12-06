@@ -245,7 +245,7 @@ OS 경계:
 
 ## 모바일 플랫폼 (2026-11-11: desktop + mobile은 우선 Android)
 
-사용자 결정으로 mobile은 Android에 먼저 집중하고 iOS는 보류한다. PlatformBase는 다음 구조다.
+사용자 결정으로 mobile은 Android에 먼저 집중하고 iOS는 보류했다. iOS는 2026-12-06 사용자 요청으로 착수했고 설계는 [iOS 실행 기반](IosPlatform.ko.md)이다. PlatformBase는 다음 구조다.
 
 | 디렉터리 | 내용 | 빌드 대상 |
 |---|---|---|
