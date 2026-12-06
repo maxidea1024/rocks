@@ -435,6 +435,16 @@ internal static class InputValidation
         {
             throw new ArgumentException($"Module {module.Name}: IosPackage resources directory must be an absolute path: {resources}");
         }
+
+        foreach (string directory in package.RepositoryDirectories ?? [])
+        {
+            if (directory.Length == 0 || Path.IsPathRooted(directory) ||
+                directory.Split('/', '\\').Any(part => part.Length == 0 || part == "." || part == ".."))
+            {
+                throw new ArgumentException($"Module {module.Name}: IosPackage repository directory must be a relative path without " +
+                    $"'.' or '..' segments: {directory}");
+            }
+        }
     }
 
     // ISPC 원본(NativeModuleInput.IspcSources — Docs/Design/BuildTargets 3.12절 BD46)은 .ispc 경로여야 한다. 같은 basename 둘은 생성 헤더

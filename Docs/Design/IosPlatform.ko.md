@@ -210,8 +210,9 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 
 - `Engine/Config/TargetProfiles/IOS.json`(Metal → `METAL_IOS`, 텍스처 ASTC)과 `IOSSimulator.json`(Metal → `METAL_IOS_SIM`)을 더한다.
 - iOS에서는 셰이더를 실행 중에 만들 수 없다. 개발 셰이더 공급자는 ShaderCompileWorker 자식 프로세스를 띄우는데, iOS에는 자식 프로세스가 없다(4절). 그래서 엔진 셰이더는 호스트(Mac)에서 쿠킹한 라이브러리를 앱 번들에 넣는다(ND10).
-  - `Commandlet asset-cook --engine --profile=IOSSimulator` → `Engine/Saved/Cooked/IOSSimulator` → 패키저가 번들 `Cooked/`로 복사한다.
-  - Sandbox는 이미 있는 쿠킹 엔진 셰이더 경로(ShaderSystem SSD48)로 연다. UiDemo에는 같은 경로를 더한다(지금은 공급자만 쓴다).
+  - `RocksCommandlet asset-cook --engine --profile=IOSSimulator`(Mac 호스트) → `Engine/Saved/Cooked/IOSSimulator` → 패키저가 `IosPackage.EngineContent`이면 `Engine/Config`와 함께 번들 `Engine/Saved/Cooked/<프로필>`로 복사한다. 쿠킹이 없으면 경고와 쿠킹 명령을 알린다. 실행 프로필은 `ResolveRuntimeProfile`이 실행 중 조회(`platform::RunsInSimulator()` — ND3)로 `IOS`·`IOSSimulator`를 고른다.
+  - Sandbox는 이미 있는 쿠킹 엔진 셰이더 경로(ShaderSystem SSD48)로 연다.
+  - UiDemo는 `StandaloneShaderHost::AttachCookedLibraries`로 엔진 쿠킹 라이브러리를 붙인다(공급자가 없는 빌드 — iOS·Release). 쿠킹 라이브러리는 타입 집합이 같을 때만 열리므로(엔진 쿠킹은 출시 타깃 Sandbox의 타입 — BuildTargets 3.10절) 그 빌드는 RendererShaders도 링크한다. 서명 검증은 EngineAssets 몫이라 이 경로는 서명하지 않은 개발 쿠킹만 읽는다(Release·서명 봉투는 Unsupported).
   - Sandbox 자체 셰이더(`/Plugin/Sandbox`)를 쓰는 그리기 self-test는 iOS에서 NOT RUN이다. 쿠킹 대상에 넣는 일은 후속이다.
 
 ## 8. 오디오·HTTP
@@ -232,7 +233,8 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 - **`run-ios`(개발):**
   - 시뮬레이터: 기기 선택(`--ios-device <이름|UDID>`, 없으면 켜진 기기, 그것도 없으면 오류), `simctl boot`, `simctl install`, `simctl launch --console-pty <기기> <번들 ID> <인자…>`.
   - 기기: `xcrun devicectl device install app`, `devicectl device process launch --console`.
-- **시험 결과 회수:** 앱의 self-test 보고서는 앱 컨테이너 `tmp/`에 쓰고, 실행기가 `simctl get_app_container <기기> <번들 ID> data`로 찾아 읽는다(Android 보고서 회수와 같은 자리).
+- **번들 자료:** `IosPackage.RepositoryDirectories`(저장소 루트 기준 상대 폴더)를 같은 상대 경로로 복사한다. 번들은 저장소 루트를 흉내 내므로(번들의 `Engine/`가 엔진 폴더) 엔진 폴더 기준으로 읽는 개발 자료를 그대로 찾는다. UiDemo는 `Engine/Content/Ui`, 도구 글꼴·ICU 자료(`Engine/Source/ThirdParty/IcuData`·`TestFont*`), `Programs/UiDemo/Content`를 넣는다.
+- **시험 결과 회수:** `simctl launch`는 종료 코드를 돌려주지 않는다(R4). iOS 호스트가 프로세스를 끝내기 직전 `Rocks process exit code: <n>`을 stderr(`--console-pty`로 보인다)와 os_log에 남긴다. self-test 판정은 그 줄로 한다. 보고서 파일 회수는 후속이다.
 
 ## 10. 시험 실행과 검증
 

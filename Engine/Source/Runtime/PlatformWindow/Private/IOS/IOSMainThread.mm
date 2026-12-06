@@ -14,6 +14,8 @@
 #include <UIKit/UIKit.h>
 #include <crt_externs.h>
 #include <dispatch/dispatch.h>
+#include <os/log.h>
+#include <stdio.h>
 #include <stdlib.h>
 #undef __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES
 
@@ -84,6 +86,12 @@ void FinishOnMainThread(void*) noexcept {
     }
 
     AtomicStore(&hostState.running, uint32{0});
+    // simctl launch는 앱 종료 코드를 돌려주지 않는다(Docs/Design/IosPlatform.ko.md R4). 본문의 로그
+    // 시스템은 이미 정리되었으므로 stderr(`simctl launch --console-pty`)와 os_log로 직접 남겨
+    // 실행기가 결과를 읽는다. finish는 돌아오지 않으므로 그 앞에서 남긴다.
+    fprintf(stderr, "Rocks process exit code: %d\n", hostState.exitCode);
+    fflush(stderr);
+    os_log(OS_LOG_DEFAULT, "Rocks process exit code: %d", hostState.exitCode);
     if (hostState.finish != nullptr) {
         hostState.finish(hostState.exitCode);
     }

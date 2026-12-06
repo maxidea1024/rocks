@@ -63,6 +63,18 @@ internal static class IosPackager
             CopyTree(resources, bundle);
         }
 
+        // 저장소 상대 폴더다(번들은 저장소 루트를 흉내 낸다 — 엔진 폴더 기준 개발 자료).
+        foreach (string directory in package.RepositoryDirectories ?? [])
+        {
+            string source = Path.Combine(root, directory);
+            if (!Directory.Exists(source))
+            {
+                throw new InvalidOperationException($"iOS bundle content directory does not exist: {source}");
+            }
+
+            CopyTree(source, Path.Combine(bundle, directory));
+        }
+
         // 엔진 설정과 엔진 쿠킹 결과다. 실행 파일 위에서 Engine/Config를 찾으므로 번들의 Engine/가 엔진 폴더가 된다.
         if (package.EngineContent)
         {

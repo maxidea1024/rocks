@@ -25,7 +25,10 @@
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NumberText.h>
+#include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <HostConfig/HostSettings.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -47,6 +50,31 @@ namespace {
 
 using namespace rocks;
 using namespace rocks::ui;
+
+// 개발 셰이더 공급자가 없는 빌드(Release, iOS — UiDemo.Build.cs)는 엔진 쿠킹의 셰이더 라이브러리를
+// 연다(Docs/Design/IosPlatform.ko.md 7.3절).
+inline constexpr bool CookedEngineShaders = UIDEMO_COOKED_SHADERS != 0;
+
+// 엔진 쿠킹 루트(`<Engine>/Saved/Cooked/<실행 프로파일>`)의 셰이더 라이브러리를 붙인다.
+bool AttachEngineCook(Allocator& allocator, StandaloneShaderHost& shaderHost) noexcept {
+    char engine[4096];
+    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    if (!found) {
+        Log::Error(LogUiDemo, "The engine directory was not found for the cooked engine shaders");
+        return false;
+    }
+
+    String root(allocator);
+    if (auto resolved = ResolveCookedRoot(StringView(), StringView(engine, found.Value()),
+                                          ResolveRuntimeProfile(StringView()), StringView(), root);
+        !resolved) {
+        Log::Error(LogUiDemo, "The engine cook root could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return false;
+    }
+
+    return static_cast<bool>(shaderHost.AttachCookedLibraries(allocator, root.View()));
+}
 
 // UI 갤러리 창 크기다(Docs/Design/UiToolkit 16장).
 // 갤러리 창 제목이다(직접 그린 제목 막대와 OS 작업 표시줄에 같이 쓴다).
@@ -219,6 +247,10 @@ int Run(launch::ApplicationContext& context) noexcept {
     // 엔진 셰이더 호스트(셰이더 타입 등록·Development 공급자 — RenderBase 9.12절 RR11)다.
     StandaloneShaderHost shaderHost(context.Modules());
     if (!shaderHost.IsStarted() || !shaderHost.Freeze()) {
+        return 2;
+    }
+
+    if (CookedEngineShaders && !AttachEngineCook(allocator, shaderHost)) {
         return 2;
     }
 

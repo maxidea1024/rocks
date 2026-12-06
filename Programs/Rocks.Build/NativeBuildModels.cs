@@ -294,7 +294,11 @@ public sealed record AndroidPackage(string PackageName, string? AssetsDirectory 
 /// <param name="EngineContent">true면 엔진 설정(<c>Engine/Config</c>)과 엔진 쿠킹 결과(<c>Engine/Saved/Cooked/IOS</c> 또는
 /// <c>IOSSimulator</c> — <c>asset-cook --engine</c>)를 번들의 <c>Engine/</c> 아래에 넣는다. iOS는 셰이더를 실행 중에 만들 수 없어 엔진
 /// 셰이더는 호스트에서 쿠킹한 라이브러리로 연다(IosPlatform ND10).</param>
-public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null, bool EngineContent = false)
+/// <param name="RepositoryDirectories">저장소 루트 기준 상대 폴더(예: <c>Engine/Source/ThirdParty/IcuData</c>)다. 번들은 저장소 루트를 흉내 내므로
+/// (번들의 <c>Engine/</c>가 엔진 폴더) 같은 상대 경로로 복사한다. 실행 중 엔진 폴더 기준으로 읽는 개발 자료(글꼴·ICU 자료·예제 자료)를 넣는다.
+/// 상대 경로이고 <c>..</c> 조각이 없어야 한다.</param>
+public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null, bool EngineContent = false,
+    IReadOnlyList<string>? RepositoryDirectories = null)
 {
     /// <summary>번들 디렉터리 이름이다(<c>bin/&lt;모듈&gt;.app</c>).</summary>
     public static string BundleDirectoryName(string module) => module + ".app";

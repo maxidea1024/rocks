@@ -47,7 +47,14 @@ internal static class IosPackageTests
 
         Rejects(WithPackage(cross, new IosPackage("com.rocks.fixture", "relative/resources")), "absolute path",
             "relative resources directory accepted");
-        InputValidation.Validate(WithPackage(cross, new IosPackage("com.rocks.fixture-1")));
+        foreach (string directory in new[] { "", "/abs/dir", "Engine/../Secrets", "Engine//Config", "./Engine" })
+        {
+            Rejects(WithPackage(cross, new IosPackage("com.rocks.fixture", RepositoryDirectories: [directory])), "repository directory",
+                $"repository directory '{directory}' accepted");
+        }
+
+        InputValidation.Validate(WithPackage(cross, new IosPackage("com.rocks.fixture-1",
+            RepositoryDirectories: ["Engine/Source/ThirdParty/IcuData", "Programs/UiDemo/Content"])));
     }
 
     private static void Rejects(NativeBuildRequest request, string diagnostic, string message)
