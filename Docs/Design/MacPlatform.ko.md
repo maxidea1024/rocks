@@ -120,6 +120,7 @@ view 좌표(점, 좌하단 원점)를 `convertPointToBacking`으로 픽셀로 �
 - **반복:** `[event isARepeat]`는 `repeat` 표지다.
 - **문자:** `keyDown:`에서 `[event characters]`의 각 code point를 `Text` 이벤트로 넣는다. Command·Control 조합(Cmd+C 등)은 문자 입력이 아니므로 넣지 않는다(Windows는 Ctrl 조합이 제어 문자로, Alt 조합이 `WM_SYSCHAR`로 빠지는 것과 맞춘다). 제어 문자(0x20 미만, 0x7F)와 함수 키 사적 영역(U+F700–U+F8FF)은 뺀다. 조합(한글·일본어)은 PW3에서 `NSTextInputClient`로 바꾼다(MD5).
 - **시스템 단축키:** Command 조합 중 메뉴가 처리한 Cmd+Q 외에는 view까지 오면 키 이벤트로 넘긴다.
+- **주 명령 modifier:** UI 명령 단축키는 Ctrl로 정의하고, Mac에서는 Command로도 부른다(UE `FModifierKeysState::IsControlDown`이 Mac에서 Command인 것과 같다). `CommandList::Process`가 Command chord에 묶인 명령이 없으면 같은 키의 Ctrl chord 명령을 실행한다(⌘S = Ctrl+S). 편집 칸은 원래 Ctrl·Command를 함께 받는다. 앱 메뉴는 UE 5.4 이후와 같이 창 안 메뉴 막대다(화면 위 막대에는 Quit만 둔다).
 - **Command 중 keyUp:** Command를 누른 채 뗀 키의 keyUp은 NSApplication이 view로 보내지 않는다. 그대로 두면 키가 눌린 채 남는다. 앱 local monitor(`addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp`)가 Command가 켜진 keyUp을 key window의 view로 넘긴다.
 
 ### 5.3 마우스

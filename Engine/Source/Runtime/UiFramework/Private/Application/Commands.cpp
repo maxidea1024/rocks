@@ -752,6 +752,27 @@ bool CommandList::Process(KeyChord chord, bool repeat) const noexcept {
         return false;
     }
 
+    if (ProcessExact(chord, repeat)) {
+        return true;
+    }
+
+    // Mac은 Command가 주 명령 modifier다(UE FModifierKeysState::IsControlDown — Mac Command,
+    // Docs/Design/MacPlatform.ko.md 5.2절). Command chord에 묶인 명령이 없으면 Ctrl로 묶은
+    // 단축키를 부른다(⌘S가 Ctrl+S 저장). Ctrl 자체로 누르면 그대로 맞는다.
+    if constexpr (ROCKS_PLATFORM_MAC != 0) {
+        if (chord.super && !chord.control) {
+            KeyChord primary = chord;
+            primary.super = false;
+            primary.control = true;
+            return ProcessExact(primary, repeat);
+        }
+    }
+
+    return false;
+}
+
+bool CommandList::ProcessExact(KeyChord chord, bool repeat) const noexcept {
+
     // 같은 chord가 둘 이상이면 첫 것을 실행하고 겹침을 알린다(조용히 하나만 고르지 않는다
     // — 34.5절).
     SharedPtr<CommandAction> chosen;

@@ -169,6 +169,8 @@ public:
     Result<void> Map(Guid id, CommandAction action) noexcept;
     bool Unmap(Guid id) noexcept;
     bool Execute(Guid id) const noexcept;
+    // chord에 묶인 명령을 실행한다. Mac은 Command(super) chord가 Ctrl chord 명령도 부른다(주
+    // 명령 modifier — Docs/Design/MacPlatform.ko.md 5.2절).
     bool Process(KeyChord chord, bool repeat) const noexcept;
     bool IsEnabled(Guid id) const noexcept;
     bool IsVisible(Guid id) const noexcept;
@@ -181,6 +183,9 @@ public:
     const BindingManager& Bindings() const noexcept;
 
 private:
+    // chord가 그대로 묶인 명령만 찾는다.
+    bool ProcessExact(KeyChord chord, bool repeat) const noexcept;
+
     struct Entry {
         Guid id;
         SharedPtr<CommandAction> action;
