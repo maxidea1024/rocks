@@ -33,6 +33,9 @@
     <PlatformArgument Condition="'$(AndroidApi)' != ''">$(PlatformArgument) --android-api $(AndroidApi)</PlatformArgument>
     <PlatformArgument Condition="'$(AndroidNdk)' != ''">$(PlatformArgument) --android-ndk &quot;$(AndroidNdkText)&quot;</PlatformArgument>
     <PlatformArgument Condition="'$(Adb)' != ''">$(PlatformArgument) --adb &quot;$(Adb)&quot;</PlatformArgument>
+    <!-- iOS cross build (macOS host): -p:RocksPlatform=ios [-p:IosSdk=simulator|device] [-p:IosDevice=simulator name or UDID] -->
+    <PlatformArgument Condition="'$(IosSdk)' != ''">$(PlatformArgument) --ios-sdk $(IosSdk)</PlatformArgument>
+    <PlatformArgument Condition="'$(IosDevice)' != ''">$(PlatformArgument) --ios-device &quot;$(IosDevice)&quot;</PlatformArgument>
     <!-- Build mode (Docs/Design/UnityBuildPch.ko.md section 11): -p:Unity=on|off -p:Pch=on|off -p:Adaptive=on|off. The defaults are on.
          CI passes -p:Adaptive=off (no working file separation); the verification variant is -p:Unity=off -p:Pch=off. -->
     <BuildModeArguments Condition="'$(Unity)' != ''">--unity $(Unity)</BuildModeArguments>

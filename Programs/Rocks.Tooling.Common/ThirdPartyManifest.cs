@@ -204,7 +204,7 @@ public sealed partial record ThirdPartyManifest(
     }
 
     /// <summary>platformDefines의 키로 허용하는 플랫폼 이름이다(NativePlatform 열거자 이름과 같다).</summary>
-    public static readonly IReadOnlyList<string> PlatformNames = ["Windows", "MacOS", "Android"];
+    public static readonly IReadOnlyList<string> PlatformNames = ["Windows", "MacOS", "Android", "IOS"];
 
     /// <summary>
     /// platformDefines의 아키텍처 키 이름이다(NativeArchitecture 열거자 이름과 같다). 키는 <c>"Android.X64"</c>처럼

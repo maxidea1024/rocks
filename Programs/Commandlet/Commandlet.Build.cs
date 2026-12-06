@@ -8,9 +8,9 @@ public sealed class CommandletHost : ModuleRules
         Name = "RocksCommandlet",
         ModuleDirectory = "Programs/Commandlet",
         Kind = NativeModuleKind.Executable,
-        // Commandlet is a desktop tool. Android has no standard output backend, so only the common sources are listed (it is not built
-        // unless a target includes it). The platform directory holds the standard output channel (StandardOutput.cpp).
-        Sources = context.Platform == NativePlatform.Android
+        // Commandlet is a desktop tool. Android and iOS have no standard output backend, so only the common sources are listed (it is not
+        // built unless a target includes it). The platform directory holds the standard output channel (StandardOutput.cpp).
+        Sources = NativePlatforms.IsMobile(context.Platform)
             ? context.Sources("Programs/Commandlet/Private/Common")
             : context.Sources("Programs/Commandlet/Private/Common", $"Programs/Commandlet/Private/{context.PlatformDirectory}"),
         PrivateIncludeDirectories = [context.PathInRoot("Programs/Commandlet/Private/Common")],

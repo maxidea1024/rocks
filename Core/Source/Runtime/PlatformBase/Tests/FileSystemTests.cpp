@@ -584,6 +584,44 @@ TEST(FileSystem_StandardDirectories) {
     CHECK(bytes == Length(cachePath) && memcmp(buffer, cachePath, bytes) == 0);
 }
 
+TEST(FileSystem_SetWorkingDirectory) {
+    CHECK(SetWorkingDirectory(nullptr).code == FileCode::InvalidArgument);
+    CHECK(SetWorkingDirectory("").code == FileCode::InvalidArgument);
+    char original[1024];
+    usize originalBytes = 0;
+    REQUIRE(GetStandardDirectory(StandardDirectory::Working, original, sizeof(original),
+                                 originalBytes));
+    Scratch missing;
+    REQUIRE(missing.Make("missing-cwd"));
+    CHECK(SetWorkingDirectory(missing.path).code == FileCode::NotFound);
+    // 실패한 호출은 작업 디렉터리를 바꾸지 않는다.
+    char current[1024];
+    usize currentBytes = 0;
+    REQUIRE(
+        GetStandardDirectory(StandardDirectory::Working, current, sizeof(current), currentBytes));
+    CHECK(currentBytes == originalBytes && memcmp(current, original, originalBytes) == 0);
+
+    Scratch target;
+    REQUIRE(target.Make("cwd"));
+    REQUIRE(PhysicalFileSystem().MakeDirectory(target.path, target.length));
+    // 상대 경로로 들어간 뒤 절대 경로로 돌아온다. 시험이 중간에 끝나도 원래 디렉터리로 돌아온다.
+    struct Restore {
+        const char* path;
+        ~Restore() noexcept {
+            (void)SetWorkingDirectory(path);
+        }
+    } restore{original};
+    REQUIRE(SetWorkingDirectory(target.path));
+    REQUIRE(
+        GetStandardDirectory(StandardDirectory::Working, current, sizeof(current), currentBytes));
+    CHECK(currentBytes > target.length &&
+          memcmp(current + currentBytes - target.length, target.path, target.length) == 0);
+    REQUIRE(SetWorkingDirectory(original));
+    REQUIRE(
+        GetStandardDirectory(StandardDirectory::Working, current, sizeof(current), currentBytes));
+    CHECK(currentBytes == originalBytes && memcmp(current, original, originalBytes) == 0);
+}
+
 TEST(FileSystem_WrapperDefaultsAreUnsupported) {
     MinimalFileSystem minimal;
     FileInfo info;

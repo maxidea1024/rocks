@@ -1,4 +1,4 @@
-#include "../Apple/ApplePlatformPath.h"
+#include "ApplePlatformPath.h"
 
 #include <Platform/Memory.h>
 #include <Platform/Path.h>
@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-// 주의: macOS 실기기에서 아직 빌드·실행하지 않았다.
+// macOS·iOS 공용이다(iOS의 HOME은 앱 컨테이너다 — Docs/Design/IosPlatform.ko.md 4절).
 namespace rocks::platform {
 namespace {
 

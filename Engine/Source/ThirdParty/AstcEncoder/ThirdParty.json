@@ -64,6 +64,10 @@
       "ASTCENC_NEON=0",
       "ASTCENC_X86_GATHERS=0"
     ],
+    "IOS.Arm64": [
+      "ASTCENC_SSE=0",
+      "ASTCENC_NEON=1"
+    ],
     "MacOS.Arm64": [
       "ASTCENC_SSE=0",
       "ASTCENC_NEON=1"

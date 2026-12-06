@@ -7,7 +7,7 @@ namespace Rocks.Build.Cli;
 /// Clean·Rebuild가 부른다(Rebuild는 clean 다음 build).
 /// 사용 예: <c>Rocks.Build.Cli clean --root . --target Sandbox --configuration Debug</c>.
 /// <list type="bullet">
-/// <item><c>--platform host|android</c>(기본 host), <c>--android-abi</c>(기본 arm64), <c>--output</c>: build와 같은 출력 경로 규칙이다.</item>
+/// <item><c>--platform host|android|ios</c>(기본 host), <c>--android-abi</c>(기본 arm64), <c>--ios-sdk</c>(기본 simulator), <c>--output</c>: build와 같은 출력 경로 규칙이다.</item>
 /// <item>지울 디렉터리는 <c>&lt;root&gt;/out</c>의 엄격한 하위이고 Rocks 빌드 출력 표지가 있어야 한다: <c>.native-build.lock</c>, 또는
 /// <c>.rocks-invocation.lock</c>과 실행 기록(<c>action-report.json</c>·<c>game-build-evidence.json</c>·<c>build-evidence.json</c> — 네이티브 빌드 전에
 /// 실패한 빌드의 출력). 프로젝트 파일 디렉터리(<c>&lt;root&gt;/out/ProjectFiles</c>와 그 아래)는 호출 잠금이 있어도 늘 거부한다.
@@ -46,7 +46,8 @@ internal static class CleanCommand
         // 게임 프로젝트(--project): 게임 출력 규칙(GameProjectLayout)이고 경계 루트는 프로젝트 디렉터리다(Docs/Design/ProjectFiles.ko.md 7.3절).
         if (options.TryGetValue("project", out string? project))
         {
-            if (options.ContainsKey("root") || options.ContainsKey("platform") || options.ContainsKey("android-abi"))
+            if (options.ContainsKey("root") || options.ContainsKey("platform") || options.ContainsKey("android-abi") ||
+                options.ContainsKey("ios-sdk"))
             {
                 throw new ArgumentException("--project cleans a game output; --root, --platform and --android-abi belong to engine targets.");
             }
@@ -61,12 +62,13 @@ internal static class CleanCommand
 
         string root = PathSpelling.OnDisk(Path.GetFullPath(options.GetValueOrDefault("root", Directory.GetCurrentDirectory())));
         string platform = options.GetValueOrDefault("platform", "host");
-        if (platform is not ("host" or "android"))
+        if (platform is not ("host" or "android" or "ios"))
         {
-            throw new ArgumentException("platform must be host or android.");
+            throw new ArgumentException("platform must be host, android or ios.");
         }
 
         string platformName = platform == "android" ? "android-" + options.GetValueOrDefault("android-abi", "arm64")
+            : platform == "ios" ? (options.GetValueOrDefault("ios-sdk", "simulator") == "device" ? "ios" : "ios-simulator")
             : OperatingSystem.IsWindows() ? "windows" : "macos";
         string output = PathSpelling.OnDisk(Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.GetValueOrDefault("output",
             EnginePlanning.DefaultOutput(root, platformName, target, configuration)))));

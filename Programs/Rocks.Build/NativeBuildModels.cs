@@ -2,8 +2,21 @@ using System.Text.Json.Serialization;
 
 namespace Rocks.Build;
 
-// Android는 Windows·macOS host에서 NDK로 교차 빌드한다(그 밖의 host/target 조합은 거부).
-public enum NativePlatform { Windows, MacOS, Android }
+// Android는 Windows·macOS host에서 NDK로 교차 빌드한다. IOS는 macOS host에서 Xcode iOS SDK(기기 또는 시뮬레이터)로 교차 빌드한다
+// (Docs/Design/IosPlatform.ko.md 3절). 그 밖의 host/target 조합은 거부한다.
+public enum NativePlatform { Windows, MacOS, Android, IOS }
+
+/// <summary>
+/// 플랫폼 묶음 판별이다. Apple 대상(macOS·iOS)은 Objective-C++(<c>.mm</c>)·framework를 받고 Xcode 도구로 빌드한다.
+/// </summary>
+public static class NativePlatforms
+{
+    /// <summary>Apple 대상(macOS·iOS)인가.</summary>
+    public static bool IsApple(NativePlatform platform) => platform is NativePlatform.MacOS or NativePlatform.IOS;
+
+    /// <summary>앱 패키지로만 실행하는 모바일 대상(Android·iOS)인가. Modular·Asan·Coverage·ISPC를 받지 않는다.</summary>
+    public static bool IsMobile(NativePlatform platform) => platform is NativePlatform.Android or NativePlatform.IOS;
+}
 
 /// <summary>
 /// 대상 CPU 아키텍처다. 컴파일러가 보고한 실제 대상 triple(<see cref="NativeToolchain.TargetTriple"/>)에서 정한다.
@@ -73,6 +86,7 @@ public static class NativeConfigurations
         NativePlatform.Windows => "ROCKS_PLATFORM_WINDOWS=1",
         NativePlatform.MacOS => "ROCKS_PLATFORM_MAC=1",
         NativePlatform.Android => "ROCKS_PLATFORM_ANDROID=1",
+        NativePlatform.IOS => "ROCKS_PLATFORM_IOS=1",
         _ => throw new ArgumentException($"Invalid native platform: {platform}")
     };
 }
@@ -203,6 +217,12 @@ public sealed record NativeToolchain
 
     // 대상 아키텍처다(TargetTriple에서 정한다). discovery를 거치지 않아 TargetTriple이 빈 툴체인은 ArgumentException이다.
     public NativeArchitecture Architecture => NativeArchitectures.FromTriple(TargetTriple);
+
+    /// <summary>
+    /// iOS 시뮬레이터 대상인가(triple 환경 조각 <c>-simulator</c> — Docs/Design/IosPlatform.ko.md 3.1절). 기기와 시뮬레이터는 같은
+    /// <see cref="NativePlatform.IOS"/>이고 sysroot·셰이더 형식·서명만 다르다.
+    /// </summary>
+    public bool Simulator => Platform == NativePlatform.IOS && TargetTriple.EndsWith("-simulator", StringComparison.Ordinal);
 
     // 컴파일러 드라이버 바이너리 내용의 SHA-256(소문자 hex 64자)이다. 같은 버전 줄을 내는 다른 벤더 빌드를 구별한다.
     public string CompilerDigest { get; init; } = "";
@@ -574,7 +594,7 @@ public static class LinkTypes
     }
 
     /// <summary>
-    /// 플랫폼 폴더 이름이다(UE Binaries/&lt;Platform&gt;): Windows <c>Win64</c>, macOS <c>Mac</c>, Android <c>Android</c>. 빌드 문맥
+    /// 플랫폼 폴더 이름이다(UE Binaries/&lt;Platform&gt;): Windows <c>Win64</c>, macOS <c>Mac</c>, Android <c>Android</c>, iOS <c>IOS</c>. 빌드 문맥
     /// (<c>BuildContext.PlatformDirectory</c>)과 플러그인 binaries 폴더가 같은 표를 쓴다. 새 플랫폼은 명시적으로 더한다. 모르는 값은
     /// <see cref="ArgumentOutOfRangeException"/>이고 그 인자 이름은 <paramref name="parameterName"/>이다(호출자의 속성 이름을 진단에 쓴다).
     /// </summary>
@@ -583,6 +603,7 @@ public static class LinkTypes
         NativePlatform.Windows => "Win64",
         NativePlatform.MacOS => "Mac",
         NativePlatform.Android => "Android",
+        NativePlatform.IOS => "IOS",
         _ => throw new ArgumentOutOfRangeException(parameterName, platform, "Unsupported native platform.")
     };
 
@@ -597,9 +618,9 @@ public static class LinkTypes
             ? Path.Combine([output, "Plugins", .. plugin.Directory.Split('/'), "Binaries", PlatformDirectory(platform)])
             : Path.Combine(output, "bin");
 
-    /// <summary>공유 라이브러리 확장자다(Windows <c>.dll</c>, macOS <c>.dylib</c>, 그 밖 <c>.so</c>).</summary>
+    /// <summary>공유 라이브러리 확장자다(Windows <c>.dll</c>, Apple <c>.dylib</c>, 그 밖 <c>.so</c>).</summary>
     public static string SharedLibraryExtension(NativePlatform platform) =>
-        platform == NativePlatform.Windows ? ".dll" : platform == NativePlatform.MacOS ? ".dylib" : ".so";
+        platform == NativePlatform.Windows ? ".dll" : NativePlatforms.IsApple(platform) ? ".dylib" : ".so";
 
     /// <summary>
     /// 공유 라이브러리 파일 이름이다(<see cref="SharedLibraryStem"/>과 확장자). 사용 예:

@@ -20,7 +20,7 @@ public static class ToolchainCheck
     /// </summary>
     public static bool Verify(NativePlatform platform, string compilerVersion, string? stlHeader)
     {
-        string name = platform.ToString();
+        string name = TableName(platform);
         if (ToolchainTable.ParseClangVersion(compilerVersion) is not (string version, int major, bool appleClang))
         {
             throw new InvalidOperationException($"Cannot read the Clang version from '{compilerVersion}'.");
@@ -91,9 +91,13 @@ public static class ToolchainCheck
     public static string? Enforce(NativeToolchain toolchain, bool required) =>
         required && Notice(toolchain) is string notice ? notice + $"; --{RequireVerifiedOption} on accepts only verified toolchains." : null;
 
+    // Build/Toolchain.json의 플랫폼 행 이름이다. iOS는 macOS와 같은 Xcode Apple clang이므로 macOS 행(최소·검증 목록)을 쓴다.
+    private static string TableName(NativePlatform platform) =>
+        platform == NativePlatform.IOS ? nameof(NativePlatform.MacOS) : platform.ToString();
+
     /// <summary>검증 목록 밖 도구 모음의 한 줄 알림이다(검증한 도구 모음이면 null).</summary>
     public static string? Notice(NativeToolchain toolchain) =>
         toolchain.ToolchainVerified ? null
             : $"Toolchain: {toolchain.CompilerVersion} is not a verified {toolchain.Platform} toolchain " +
-              $"(verified: {string.Join("; ", ToolchainTable.VerifiedCompilers(toolchain.Platform.ToString()).DefaultIfEmpty("none"))}; Build/Toolchain.json)";
+              $"(verified: {string.Join("; ", ToolchainTable.VerifiedCompilers(TableName(toolchain.Platform)).DefaultIfEmpty("none"))}; Build/Toolchain.json)";
 }

@@ -1,5 +1,7 @@
 #include <TestSupport/ProcessProbe.h>
 
+#include <Base/Compiler.h>
+
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 
@@ -9,15 +11,15 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/utsname.h>
 #include <unistd.h>
 
 namespace rocks::test {
 
 bool ProcessSpawnExpected() noexcept {
-    // macOS와 Android가 이 구현을 함께 쓴다. 지원 여부는 실행 중인 커널로 가린다(Darwin만 지원).
-    utsname name{};
-    return uname(&name) == 0 && strcmp(name.sysname, "Darwin") == 0;
+    // macOS·Android·iOS가 이 구현을 함께 쓴다. 자식 프로세스는 macOS만 지원한다(Android는 아직,
+    // iOS는 기기 계약대로 시뮬레이터에서도 Unsupported — Docs/Design/IosPlatform.ko.md ND4). iOS도
+    // Darwin 커널이라 uname으로는 가릴 수 없으므로 컴파일 대상으로 정한다.
+    return IsMac;
 }
 
 usize ReadUtf8Arguments(int argc, const char* const* argv, char* buffer, usize capacity,

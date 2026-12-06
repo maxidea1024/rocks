@@ -37,6 +37,9 @@
     "MA_ENABLE_OPENSL"
   ],
   "platformDefines": {
+    "IOS": [
+      "MA_NO_RUNTIME_LINKING"
+    ],
     "MacOS": [
       "MA_NO_RUNTIME_LINKING"
     ]

@@ -84,13 +84,13 @@ namespace Rocks.Build.Cli
             {
                 "game" => new HashSet<string>(["sdk", "project", "target", "configuration", "output", "compiler", "jobs", SingleFileCommand.Option, MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 "sdk" => new HashSet<string>(["root", "target", "configuration", "configurations", "output", "compiler", "rules", "jobs", "destination", "register", MetadataLayout.VerifySourcesOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
-                "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", MetadataLayout.VerifySourcesOption, PlanOnlyOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
+                "build" or "test" => new HashSet<string>(["root", "target", "configuration", "output", "compiler", "rules", "jobs", "platform", SingleFileCommand.Option, "android-abi", "android-api", "android-ndk", "adb", "ios-sdk", "ios-device", MetadataLayout.VerifySourcesOption, PlanOnlyOption, RequireVerifiedToolchainOption, .. BuildModeOptions], StringComparer.Ordinal),
                 // 미리 빌드한 바이너리를 사용자 저장소에 받는다(build·test는 받지 않는다, Docs/Design/ShaderSystem 8절 2항).
                 "bootstrap" => new HashSet<string>(["root", "library", "store", "mirror", "offline", "windows-sdk"], StringComparer.Ordinal),
                 // bootstrap한 도구 파일의 BLAKE3를 manifest에 기록한다(Docs/Design/ContentHash.ko.md 4.1.3절).
                 ThirdPartyRecordBlake3Command.Name => new HashSet<string>(["root", "library", "store"], StringComparer.Ordinal),
                 // 출력 디렉터리 하나를 비운다(Docs/Design/ProjectFiles.ko.md 7.3절 — Visual Studio Clean·Rebuild가 부른다).
-                CleanCommand.Name => new HashSet<string>(["root", "project", "target", "configuration", "platform", "android-abi", "output"], StringComparer.Ordinal),
+                CleanCommand.Name => new HashSet<string>(["root", "project", "target", "configuration", "platform", "android-abi", "ios-sdk", "output"], StringComparer.Ordinal),
                 // 설치 SDK 등록부와 게임 프로젝트 연결(Docs/Design/ProjectFiles.ko.md 10.1·10.2절).
                 SdkCommands.Register => new HashSet<string>(["sdk"], StringComparer.Ordinal),
                 SdkCommands.Unregister => new HashSet<string>(["sdk", "id"], StringComparer.Ordinal),
@@ -188,17 +188,24 @@ namespace Rocks.Build.Cli
             }
 
             var targetName = options.GetValueOrDefault("target", args[0] == "sdk" ? "Engine" : "Foundation");
-            // --platform android면 NDK로 교차 빌드한다(--android-abi arm64|x86_64, --android-api, --android-ndk).
+            // --platform android면 NDK로 교차 빌드한다(--android-abi arm64|x86_64, --android-api, --android-ndk). --platform ios면 Xcode iOS
+            // SDK로 교차 빌드한다(--ios-sdk simulator|device, 기본 simulator — Docs/Design/IosPlatform.ko.md 3.1절).
             var platform = options.GetValueOrDefault("platform", "host");
-            if (platform is not ("host" or "android"))
+            if (platform is not ("host" or "android" or "ios"))
             {
-                throw new ArgumentException("platform must be host or android.");
+                throw new ArgumentException("platform must be host, android or ios.");
             }
 
             bool android = platform == "android";
+            bool ios = platform == "ios";
             if (!android && options.Keys.Any(key => key.StartsWith("android-", StringComparison.Ordinal) || key == "adb"))
             {
                 throw new ArgumentException("--android-* and --adb options require --platform android.");
+            }
+
+            if (!ios && options.Keys.Any(key => key.StartsWith("ios-", StringComparison.Ordinal)))
+            {
+                throw new ArgumentException("--ios-* options require --platform ios.");
             }
 
             if (android && options.ContainsKey("compiler"))
@@ -206,15 +213,23 @@ namespace Rocks.Build.Cli
                 throw new ArgumentException("--compiler is not used for --platform android; pass --android-ndk instead.");
             }
 
-            if (android && args[0] == "sdk")
+            if ((android || ios) && args[0] == "sdk")
             {
-                throw new ArgumentException("Installed SDK export does not support --platform android yet.");
+                throw new ArgumentException($"Installed SDK export does not support --platform {platform} yet.");
             }
 
             string androidAbi = options.GetValueOrDefault("android-abi", "arm64");
             int androidApi = int.TryParse(options.GetValueOrDefault("android-api", "26"), out var api) ? api
                 : throw new ArgumentException("android-api must be an integer.");
-            string platformName = android ? "android-" + androidAbi : OperatingSystem.IsWindows() ? "windows" : "macos";
+            string iosSdk = options.GetValueOrDefault("ios-sdk", "simulator");
+            if (iosSdk is not ("simulator" or "device"))
+            {
+                throw new ArgumentException("ios-sdk must be simulator or device.");
+            }
+
+            bool iosSimulator = iosSdk == "simulator";
+            string platformName = android ? "android-" + androidAbi : ios ? (iosSimulator ? "ios-simulator" : "ios")
+                : OperatingSystem.IsWindows() ? "windows" : "macos";
             // 끝 구분자를 뗀다(out\custom\이면 아래 증거 preset이 빈 조각을 가져 거부됐다).
             var output = PathSpelling.OnDisk(Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.GetValueOrDefault("output",
                 EnginePlanning.DefaultOutput(root, platformName, targetName, configuration)))));
@@ -237,6 +252,7 @@ namespace Rocks.Build.Cli
 
             var toolchain = knownToolchain ?? (android
                 ? await NativeToolchains.DiscoverAndroidAsync(androidAbi, androidApi, options.GetValueOrDefault("android-ndk"), cancellationToken)
+                : ios ? await NativeToolchains.DiscoverIosAsync(iosSimulator, options.GetValueOrDefault("compiler"), cancellationToken)
                 : await NativeToolchains.DiscoverAsync(options.GetValueOrDefault("compiler"), cancellationToken));
             if (NativeToolchains.EnvironmentNotice(toolchain) is string notice)
             {
@@ -546,24 +562,34 @@ namespace Rocks.Build.Cli
                     var report = Path.Combine(output, "foundation-report.json");
                     evidence.BeginTests(report);
                     var executable = result.ModuleOutputs[rules.Target.TestExecutable];
-                    if (android)
+                    if (android || ios)
                     {
-                        // 기기·에뮬레이터에서 native 테스트를 실행하고 보고서를 회수한다. host에서 자식
-                        // 프로세스를 띄우는 harness(Fatal 음성 대조 등)와 self·meta 검사는 Android에서 아직
-                        // 실행하지 않는다.
+                        // 기기·에뮬레이터·시뮬레이터에서 native 테스트를 실행하고 보고서를 받는다. host에서 자식
+                        // 프로세스를 띄우는 harness(Fatal 음성 대조 등)와 self·meta 검사는 모바일에서 아직
+                        // 실행하지 않는다. iOS는 시뮬레이터만 시험한다(기기 시험은 IP9 — Docs/Design/IosPlatform.ko.md).
+                        if (ios && !toolchain.Simulator)
+                        {
+                            throw new ArgumentException("iOS tests run on the simulator only (--ios-sdk simulator).");
+                        }
+
+                        string mobileName = android ? "Android" : "iOS";
                         var deviceStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                        int deviceExit = await AndroidDevice.RunTestsAsync(root, executable, report, options.GetValueOrDefault("adb"),
-                            toolchain.Environment, cancellationToken);
-                        evidence.RecordStep("foundation-android", [executable, "--seed", "7351", "--json", report], deviceExit,
+                        int deviceExit = android
+                            ? await AndroidDevice.RunTestsAsync(root, executable, report, options.GetValueOrDefault("adb"),
+                                toolchain.Environment, cancellationToken)
+                            : await IosSimulator.RunTestsAsync(root, executable, report, options.GetValueOrDefault("ios-device"),
+                                toolchain.Environment, cancellationToken);
+                        evidence.RecordStep(android ? "foundation-android" : "foundation-ios-simulator",
+                            [executable, "--seed", "7351", "--json", report], deviceExit,
                             System.Diagnostics.Stopwatch.GetElapsedTime(deviceStart), tests: true);
-                        Console.WriteLine("Android: device tests and host object checks only; host harness, self, and meta checks were not run.");
+                        Console.WriteLine($"{mobileName}: device tests and host object checks only; host harness, self, and meta checks were not run.");
                         if (deviceExit != 0)
                         {
-                            await evidence.FinishAsync("Android device tests failed.");
+                            await evidence.FinishAsync($"{mobileName} device tests failed.");
                             return 1;
                         }
 
-                        // 오브젝트 검사(결정적 수학의 외부 심볼·금지 명령)는 host에서 오브젝트만 읽으므로 Android에서도 돈다.
+                        // 오브젝트 검사(결정적 수학의 외부 심볼·금지 명령)는 host에서 오브젝트만 읽으므로 모바일에서도 돈다.
                         var objectsCommand = new[] { HostTool(root, "Rocks.ToolTests"), "objects", "--root", root,
                             "--compile-commands", result.CompilationDatabasePath, "--json", Path.Combine(output, "tool-objects-report.json") };
                         var objectsStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -579,8 +605,8 @@ namespace Rocks.Build.Cli
                             return 1;
                         }
 
-                        var androidCompleted = await evidence.FinishAsync();
-                        return androidCompleted.Status == "PASS" ? 0 : 1;
+                        var mobileCompleted = await evidence.FinishAsync();
+                        return mobileCompleted.Status == "PASS" ? 0 : 1;
                     }
 
                     var testStart = System.Diagnostics.Stopwatch.GetTimestamp();

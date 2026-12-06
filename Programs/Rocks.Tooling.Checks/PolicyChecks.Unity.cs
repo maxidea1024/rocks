@@ -26,7 +26,7 @@ public static partial class PolicyChecks
     private static readonly (NativePlatform Platform, NativeArchitecture Architecture)[] UnityPlatforms =
     [
         (NativePlatform.Windows, NativeArchitecture.X64), (NativePlatform.MacOS, NativeArchitecture.Arm64),
-        (NativePlatform.Android, NativeArchitecture.Arm64)
+        (NativePlatform.Android, NativeArchitecture.Arm64), (NativePlatform.IOS, NativeArchitecture.Arm64)
     ];
 
     /// <summary>

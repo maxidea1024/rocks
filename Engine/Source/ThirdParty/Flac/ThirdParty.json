@@ -51,6 +51,9 @@
     "Windows": [
       "ROCKS_FLAC_WIN_UTF8_IO=1"
     ],
+    "IOS": [
+      "HAVE_FSEEKO=1"
+    ],
     "MacOS": [
       "HAVE_FSEEKO=1"
     ],

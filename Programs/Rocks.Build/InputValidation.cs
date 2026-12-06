@@ -44,6 +44,8 @@ internal static class InputValidation
             NativePlatform.MacOS => OperatingSystem.IsMacOS(),
             // NDK는 Windows·macOS host를 지원한다.
             NativePlatform.Android => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(),
+            // iOS는 Xcode가 있는 macOS host만이다(Docs/Design/IosPlatform.ko.md 3.1절).
+            NativePlatform.IOS => OperatingSystem.IsMacOS(),
             _ => throw new ArgumentException($"Toolchain.Platform: unsupported value {request.Toolchain.Platform}.")
         };
         if (!hostMatches)
@@ -51,9 +53,9 @@ internal static class InputValidation
             throw new PlatformNotSupportedException($"Toolchain.Platform {request.Toolchain.Platform}: this native host is not supported for that target.");
         }
 
-        if (request.Toolchain.Platform == NativePlatform.Android && request.Configuration is NativeConfiguration.Asan or NativeConfiguration.Coverage)
+        if (NativePlatforms.IsMobile(request.Toolchain.Platform) && request.Configuration is NativeConfiguration.Asan or NativeConfiguration.Coverage)
         {
-            throw new ArgumentException($"Toolchain.Platform Android: the {request.Configuration} configuration is not supported yet (use Debug, Development, or Release).");
+            throw new ArgumentException($"Toolchain.Platform {request.Toolchain.Platform}: the {request.Configuration} configuration is not supported yet (use Debug, Development, or Release).");
         }
         // Release는 ThinLTO bitcode object를 만든다. MSVC lib.exe·link.exe는 bitcode를 읽지 못하고, 다른
         // 버전의 LLVM 도구는 새 bitcode를 읽지 못할 수 있으므로 compiler와 같은 폴더의 llvm-lib·lld-link를
@@ -179,19 +181,19 @@ internal static class InputValidation
                 ValidateLinkName(module.Name, "Frameworks", framework);
             }
 
-            if (module.Frameworks.Count != 0 && request.Toolchain.Platform != NativePlatform.MacOS)
+            if (module.Frameworks.Count != 0 && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Frameworks are Apple-only, but the toolchain targets " +
-                    $"{request.Toolchain.Platform}. Declare them only when BuildContext.Platform is MacOS.");
+                    $"{request.Toolchain.Platform}. Declare them only when BuildContext.Platform is MacOS or IOS.");
             }
 
             // Objective-C++(.mm)는 Apple 대상만 컴파일한다(Docs/Design/MacPlatform.ko.md 6절 MD2). 다른 대상에 넘어오면 Apple backend
             // 폴더를 잘못 고른 규칙이다.
             string? objectiveCpp = module.Sources.FirstOrDefault(source => ActionGraph.LanguageOf(source) == NativeLanguage.ObjectiveCpp);
-            if (objectiveCpp is not null && request.Toolchain.Platform != NativePlatform.MacOS)
+            if (objectiveCpp is not null && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Objective-C++ source '{objectiveCpp}' is Apple-only, but the toolchain " +
-                    $"targets {request.Toolchain.Platform}. List .mm sources only when BuildContext.Platform is MacOS.");
+                    $"targets {request.Toolchain.Platform}. List .mm sources only when BuildContext.Platform is MacOS or IOS.");
             }
 
             foreach (string define in module.PublicDefines.Concat(module.PrivateDefines).Concat(module.ConsumerDefines))
@@ -273,9 +275,9 @@ internal static class InputValidation
             return;
         }
 
-        if (request.Toolchain.Platform == NativePlatform.Android)
+        if (NativePlatforms.IsMobile(request.Toolchain.Platform))
         {
-            throw new ArgumentException("Modular linking is not supported on Android; use LinkType Monolithic.");
+            throw new ArgumentException($"Modular linking is not supported on {request.Toolchain.Platform}; use LinkType Monolithic.");
         }
 
         if (!LinkTypes.SupportsConfiguration(request.LinkType, request.Configuration))
@@ -412,9 +414,9 @@ internal static class InputValidation
                 "in a C++ API), or declare the kernel in a third-party library (ThirdParty.json ispcUnits).");
         }
 
-        if (platform == NativePlatform.Android)
+        if (NativePlatforms.IsMobile(platform))
         {
-            throw new ArgumentException($"Module {module.Name}: ISPC sources are not supported for Android targets (Docs/Design/BuildTargets " +
+            throw new ArgumentException($"Module {module.Name}: ISPC sources are not supported for {platform} targets (Docs/Design/BuildTargets " +
                 "section 3.12, BD46). Declare IspcSources only for desktop platforms.");
         }
 

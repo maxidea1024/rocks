@@ -42,14 +42,18 @@
 #endif
 
 // 대상 OS 매크로다. 빌드 시스템(Rocks.Build)이 정확히 하나를 1로 정의한다(ROCKS_PLATFORM_WINDOWS·
-// ROCKS_PLATFORM_MAC·ROCKS_PLATFORM_ANDROID). 정의되지 않은 매크로는 0으로 본다. 합이 1이 아니거나
-// 컴파일러가 정하는 대상(_WIN32·__APPLE__·__ANDROID__)과 어긋나면 빌드 오류다.
+// ROCKS_PLATFORM_MAC·ROCKS_PLATFORM_ANDROID·ROCKS_PLATFORM_IOS). 정의되지 않은 매크로는 0으로 본다.
+// 합이 1이 아니거나 컴파일러가 정하는 대상(_WIN32·__APPLE__·__ANDROID__)과 어긋나면 빌드 오류다.
 // - OS API를 쓰는 분기(#if ROCKS_PLATFORM_*)는 native backend 디렉터리
 //   (PlatformBase/Private/<플랫폼> 등)에만 둔다(정책 검사 platform-boundary). OS별 구현은
 //   디렉터리로 나누는 것이 기본이다.
-// - 테스트·공통 코드의 플랫폼별 기대값은 if constexpr로 rocks::IsWindows·IsMac·IsAndroid를 쓴다.
+// - 테스트·공통 코드의 플랫폼별 기대값은 if constexpr로 rocks::IsWindows·IsMac·IsAndroid·IsIOS·
+//   IsApple(macOS·iOS)을 쓴다.
 // - 원시 OS 매크로(_WIN32·__APPLE__·__ANDROID__·__linux__ 등)는 이 파일에서만 쓴다.
-// - ROCKS_PLATFORM_MAC은 macOS 대상만이다. iOS 같은 다른 Apple 대상은 아직 지원하지 않아 거부한다.
+// - ROCKS_PLATFORM_MAC은 macOS 대상만, ROCKS_PLATFORM_IOS는 iOS 대상(기기·시뮬레이터)만이다.
+// 시뮬레이터와
+//   기기를 가르는 매크로는 두지 않는다(Docs/Design/IosPlatform.ko.md ND3). tvOS·visionOS 같은 다른
+//   Apple 대상은 거부한다.
 //
 // 사용 예:
 //   if constexpr (rocks::IsMac && rocks::IsArm64) {
@@ -67,19 +71,27 @@
 #define ROCKS_PLATFORM_ANDROID 0
 #endif
 
+#ifndef ROCKS_PLATFORM_IOS
+#define ROCKS_PLATFORM_IOS 0
+#endif
+
 #if (ROCKS_PLATFORM_WINDOWS != 0 && ROCKS_PLATFORM_WINDOWS != 1) ||                                \
     (ROCKS_PLATFORM_MAC != 0 && ROCKS_PLATFORM_MAC != 1) ||                                        \
     (ROCKS_PLATFORM_ANDROID != 0 && ROCKS_PLATFORM_ANDROID != 1) ||                                \
-    ROCKS_PLATFORM_WINDOWS + ROCKS_PLATFORM_MAC + ROCKS_PLATFORM_ANDROID != 1
+    (ROCKS_PLATFORM_IOS != 0 && ROCKS_PLATFORM_IOS != 1) ||                                        \
+    ROCKS_PLATFORM_WINDOWS + ROCKS_PLATFORM_MAC + ROCKS_PLATFORM_ANDROID + ROCKS_PLATFORM_IOS != 1
 #error                                                                                             \
-    "Exactly one of ROCKS_PLATFORM_WINDOWS, ROCKS_PLATFORM_MAC and ROCKS_PLATFORM_ANDROID must be 1 (set by Rocks.Build)."
+    "Exactly one of ROCKS_PLATFORM_WINDOWS, ROCKS_PLATFORM_MAC, ROCKS_PLATFORM_ANDROID and ROCKS_PLATFORM_IOS must be 1 (set by Rocks.Build)."
 #endif
 
 #if (ROCKS_PLATFORM_WINDOWS && !defined(_WIN32)) ||                                                \
     (ROCKS_PLATFORM_MAC &&                                                                         \
      (!defined(__APPLE__) || !defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__))) ||          \
-    (ROCKS_PLATFORM_ANDROID && !defined(__ANDROID__))
-#error "ROCKS_PLATFORM_* does not match the target OS (ROCKS_PLATFORM_MAC is macOS only)."
+    (ROCKS_PLATFORM_ANDROID && !defined(__ANDROID__)) ||                                           \
+    (ROCKS_PLATFORM_IOS &&                                                                         \
+     (!defined(__APPLE__) || !defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)))
+#error                                                                                             \
+    "ROCKS_PLATFORM_* does not match the target OS (ROCKS_PLATFORM_MAC is macOS only, ROCKS_PLATFORM_IOS is iOS only)."
 #endif
 
 // MSVC 런타임 선택(/MD·/MDd·/MT·/MTd)을 object에 기록한다. 링커는 기록이 다른 object를 함께
@@ -343,6 +355,8 @@ inline constexpr bool IsArm64 = ROCKS_ARCH_ARM64 != 0;
 inline constexpr bool IsWindows = ROCKS_PLATFORM_WINDOWS != 0;
 inline constexpr bool IsMac = ROCKS_PLATFORM_MAC != 0;
 inline constexpr bool IsAndroid = ROCKS_PLATFORM_ANDROID != 0;
+inline constexpr bool IsIOS = ROCKS_PLATFORM_IOS != 0;
+inline constexpr bool IsApple = IsMac || IsIOS;
 
 // 빌드 구성이다(위 ROCKS_BUILD_* 매크로와 같다). 함수 안에서는 if constexpr로 분기한다.
 inline constexpr bool IsDebugBuild = ROCKS_BUILD_DEBUG != 0;
@@ -354,6 +368,8 @@ inline constexpr bool IsReleaseBuild = ROCKS_BUILD_RELEASE != 0;
 // 의미는 없다(할당기는 자체 정렬 계약을 따른다).
 // - Windows x64: 64 (UE Engine/Source/Runtime/Core/Public/Windows/WindowsPlatform.h:206)
 // - macOS arm64: 128 (UE Engine/Source/Runtime/Core/Public/Mac/MacPlatform.h:63, Apple Silicon)
+// - iOS arm64: 128 (Apple GPU·CPU 같은 계열. UE IOS 플랫폼 헤더 대조는
+// Docs/Design/IosPlatform.ko.md U1)
 // - Android arm64: 64 (UE는 Android 값을 따로 두지 않고 기본값을 쓴다,
 //   Engine/Source/Runtime/Core/Public/HAL/Platform.h:990)
 //
@@ -361,7 +377,7 @@ inline constexpr bool IsReleaseBuild = ROCKS_BUILD_RELEASE != 0;
 //   struct alignas(CacheLineSize) PaddedCounter {
 //       uint64 value = 0; // platform::AtomicLoad·AtomicStore로 접근
 //   };
-inline constexpr usize CacheLineSize = IsMac && IsArm64 ? 128 : 64;
+inline constexpr usize CacheLineSize = IsApple && IsArm64 ? 128 : 64;
 
 static_assert(IsX64 != IsArm64, "exactly one supported CPU architecture must be selected");
 static_assert(sizeof(void*) == 8, "Rocks requires a 64-bit target");
