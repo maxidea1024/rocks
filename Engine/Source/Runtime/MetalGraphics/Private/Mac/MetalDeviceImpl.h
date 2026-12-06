@@ -19,6 +19,15 @@
 
 #include <dispatch/dispatch.h>
 
+// 실패한 command buffer가 남기는 장치 손실 표지다(완료 처리기가 세우고 장치·fence 관찰자가
+// 읽는다). event 값만으로는 뒤에 제출한 command buffer의 신호가 손실 값을 덮을 수 있어 따로 둔다.
+// 완료 처리기는 장치보다 오래 살 수 있으므로 참조 계수 객체다(block이 retain한다).
+@interface RocksMetalLossFlag : NSObject {
+@public
+    rocks::uint32 lost;
+}
+@end
+
 // Metal 장치 구현의 선언이다. 정의는 기능별 파일에 나눈다(D3D11 backend와 같은 나눔).
 // - MetalDevice.mm: 생성·장치 능력·장치 정보·fence·소유권·회수
 // - MetalResources.mm: 스왑체인·버퍼·버퍼 view·텍스처·view·셰이더·파이프라인·샘플러·상수
@@ -214,7 +223,7 @@ public:
 };
 
 // fence 관찰 스레드가 제출 하나의 완료를 기다리는 경계다(MTLSharedEvent 알림과 semaphore).
-// 장치가 손실되면 event 값이 LostFenceValue가 되어 대기가 풀린다.
+// 장치가 손실되면 event 값이 LostFenceValue가 되어 대기가 풀리고 loss 표지가 선다.
 class EventWaitSource final : public FenceWaitSource {
 public:
     bool WaitSubmission(uint64 value, void* token) noexcept override;
@@ -222,11 +231,14 @@ public:
     id<MTLSharedEvent> event = nil;
     MTLSharedEventListener* listener = nil;
     dispatch_semaphore_t semaphore = nullptr;
+    RocksMetalLossFlag* loss = nil;
 };
 
-// event가 value에 닿을 때까지 기다린다(semaphore는 호출자 전용). 손실이면 false다.
+// event가 value에 닿을 때까지 기다린다(semaphore는 호출자 전용). 손실(event 손실 값 또는 loss
+// 표지)이면 false다.
 bool WaitEventValue(id<MTLSharedEvent> event, MTLSharedEventListener* listener,
-                    dispatch_semaphore_t semaphore, uint64 value) noexcept;
+                    dispatch_semaphore_t semaphore, RocksMetalLossFlag* loss,
+                    uint64 value) noexcept;
 
 class MetalDevice final : public Device, private CommandContext {
 public:
@@ -565,6 +577,7 @@ private:
     ObjRef<id<MTLDevice>> device_;
     ObjRef<id<MTLCommandQueue>> queue_;
     ObjRef<id<MTLSharedEvent>> event_;
+    ObjRef<RocksMetalLossFlag*> loss_;
     ObjRef<MTLSharedEventListener*> listener_;
     dispatch_semaphore_t ownerSemaphore_ = nullptr;
     dispatch_semaphore_t watcherSemaphore_ = nullptr;

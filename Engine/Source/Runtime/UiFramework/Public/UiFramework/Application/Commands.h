@@ -183,8 +183,9 @@ public:
     const BindingManager& Bindings() const noexcept;
 
 private:
-    // chord가 그대로 묶인 명령만 찾는다.
-    bool ProcessExact(KeyChord chord, bool repeat) const noexcept;
+    // chord가 그대로 묶인 명령만 찾아 실행한다. bound는 chord에 묶인 명령이 있으면(실행 여부와
+    // 무관하게) true가 된다.
+    bool ProcessExact(KeyChord chord, bool repeat, bool& bound) const noexcept;
 
     struct Entry {
         Guid id;
