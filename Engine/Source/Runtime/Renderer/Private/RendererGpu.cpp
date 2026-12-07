@@ -3185,8 +3185,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 후처리 사슬(29장 RS6a): 장면 색 → 표시 색. 표시 대상이 있으면 그 스왑체인에, 없으면 view
-        // 버퍼 크기의 표시 색 텍스처에 쓴다. 노출 텍스처는 다음 프레임 이력으로 export한다.
+        // 후처리 사슬(29장 RS6a–c): 장면 색 → 표시 색. 표시 대상이 있으면 그 스왑체인의 출력
+        // 사각형에, 없으면 view 버퍼와 출력 사각형을 덮는 표시 색 텍스처에 쓴다. 노출 텍스처는 다음
+        // 프레임 이력으로 export한다.
         if (!output.sceneColor.IsNull()) {
             if (!post_.ready) {
                 if (auto opened = OpenPostChain(*shaders_, cache, post_); !opened) {
@@ -3204,7 +3205,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             post.preExposure = view.view.preExposure;
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
-            post.outputRectMin = view.view.viewRectMin;
+            post.outputRectMin = view.view.outputRectMin;
+            post.outputSize = view.view.outputSize;
+            post.frameIndex = view.view.frameIndex;
             for (const ExposureEntry& entry : buffers.previousExposure) {
                 if (entry.view == view.view.id) {
                     auto previous = graph.ImportTexture(entry.handle, "PostExposurePrevious");
@@ -3232,8 +3235,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayed = true;
             } else {
                 graphics::TextureDesc displayDesc;
-                displayDesc.width = depthDesc.width;
-                displayDesc.height = depthDesc.height;
+                const uint32 outputRight =
+                    static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
+                const uint32 outputBottom =
+                    static_cast<uint32>(view.view.outputRectMin.y + view.view.outputSize.y);
+                displayDesc.width = depthDesc.width > outputRight ? depthDesc.width : outputRight;
+                displayDesc.height =
+                    depthDesc.height > outputBottom ? depthDesc.height : outputBottom;
                 displayDesc.format = RendererDisplayFormat;
                 displayDesc.usage = graphics::TextureUsage::RenderTarget;
                 auto displayColor = graph.CreateTexture(displayDesc, "DisplayColor");

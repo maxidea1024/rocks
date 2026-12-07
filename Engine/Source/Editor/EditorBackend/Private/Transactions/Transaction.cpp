@@ -15,6 +15,17 @@ usize Transaction::TargetCount() const noexcept {
     return count;
 }
 
+usize Transaction::SnapshotBytes() const noexcept {
+    usize bytes = 0;
+    for (const UniquePtr<TransactionStep>& step : steps_) {
+        if (step->IsStructural()) {
+            bytes += step->structural->SnapshotBytes();
+        }
+    }
+
+    return bytes;
+}
+
 usize Transaction::BoxCount() const noexcept {
     usize count = 0;
     for (const UniquePtr<TransactionStep>& step : steps_) {

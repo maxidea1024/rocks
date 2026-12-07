@@ -20,6 +20,9 @@ public:
     FontTextShaper(Allocator& allocator, FontText& text) noexcept;
 
     Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept override;
+    // 양식 그대로 셰이핑한다(FontText::SetText — 굵기·자간 유지).
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override;
     // 글꼴이 섞인 문단이다(Docs/Design/UiToolkit 27.6절 — FontText::ShapeRuns).
     Result<void> ShapeRuns(Allocator& allocator, TextLabel& label, StringView plain,
                            Span<const TextShapeRun> runs,

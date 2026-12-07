@@ -719,11 +719,12 @@ TEST(TransactionStep_CutStrongReferences) {
     const ObjectHandle* targets = fixture.targets;
     REQUIRE(SetCutStart(fixture) == ErrorCode::None);
     const ObjectHandle doomed[] = {targets[0]};
-    CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr)) == ErrorCode::NotFound);
+    CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr, nullptr)) ==
+          ErrorCode::NotFound);
 
     {
         TransactionScope scope(history, "Cut");
-        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr);
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
         REQUIRE(cut);
         CHECK(cut.Value() == 2);
     }
@@ -746,7 +747,8 @@ TEST(TransactionStep_CutStrongReferences) {
     const Guid group = FieldIdOf("group");
     {
         TransactionScope scope(history, "Cut Next Only");
-        auto cut = history.CutStrongReferences(doomed, &SkipGroup, const_cast<Guid*>(&group));
+        auto cut =
+            history.CutStrongReferences(doomed, &SkipGroup, nullptr, const_cast<Guid*>(&group));
         REQUIRE(cut);
         CHECK(cut.Value() == 1);
     }
@@ -763,7 +765,7 @@ TEST(TransactionStep_CutStrongReferences) {
     const ObjectHandle second[] = {targets[1]};
     {
         TransactionScope scope(history, "Refused");
-        CHECK(ErrorOf(history.CutStrongReferences(second, nullptr, nullptr)) ==
+        CHECK(ErrorOf(history.CutStrongReferences(second, nullptr, nullptr, nullptr)) ==
               ErrorCode::Unsupported);
     }
 
@@ -810,7 +812,7 @@ TEST(TransactionStep_CutReadOnlyAndMapAfterStep) {
     {
         TransactionScope scope(history, "Step Then Cut");
         REQUIRE(fixture.AddStep(log, 1) != nullptr);
-        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr);
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
         REQUIRE(cut);
         CHECK(cut.Value() == 2);
     }
@@ -868,7 +870,7 @@ TEST(TransactionStep_CutRefusesRequiredField) {
     const ObjectHandle doomed[] = {target};
     {
         TransactionScope scope(history, "Refused");
-        CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr)) ==
+        CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr, nullptr)) ==
               ErrorCode::Unsupported);
     }
 
@@ -892,7 +894,7 @@ TEST(TransactionStep_CutKeepsFirstRecord) {
         TransactionScope scope(history, "Retarget Then Cut");
         REQUIRE(fixture.SetNext(targets[2]));
         const ObjectHandle doomed[] = {targets[2]};
-        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr);
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
         REQUIRE(cut);
         CHECK(cut.Value() == 1);
     }

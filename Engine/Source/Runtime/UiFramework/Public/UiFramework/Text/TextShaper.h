@@ -19,6 +19,13 @@ class ROCKS_UIFRAMEWORK_API TextShaper {
 public:
     virtual ~TextShaper() noexcept = default;
     virtual Result<void> Shape(TextLabel& label, const Text& text, float fontSize) noexcept = 0;
+    // 이미 푼 글자 resolved를 style(글꼴·크기·자간)로 셰이핑해 label에 넘긴다(Docs/Design/
+    // Localization 9.2a절 — TextLabel::BindText가 언어가 바뀔 때마다 부른다). 기본 구현: style이
+    // 기본 양식(Regular·자간 0)이면 Shape(label, Text::FromValue(resolved), style.size), 아니면
+    // Unsupported다(조용히 Regular로 바꾸지 않는다 — 글꼴 백엔드가 있는 셰이퍼가 재정의한다).
+    // 잘못된 UTF-8은 Fatal이다(FromValue 계약 — resolved는 해석 결과라 늘 유효하다).
+    virtual Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                                     const FontStyle& style) noexcept;
     // 글꼴이 섞인 문단(plain — 태그 없는 원문, 인라인 객체 자리는 U+FFFC)을 run대로 셰이핑해
     // label에 넘긴다(Docs/Design/UiToolkit 27.6절 — 공용 text::ShapeParagraphRuns). 클러스터는 모두
     // 글꼴 기준선 값(hasMetrics)을 싣고, 문단 기준선은 options.defaultFont다.

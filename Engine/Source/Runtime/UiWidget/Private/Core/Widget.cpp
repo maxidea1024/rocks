@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Materials/MaterialBrush.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/UiWidget.module.generated.h>
 
@@ -12,6 +13,10 @@ constexpr LogCategory LogWidgetNotify{"UiWidget.Notify"};
 
 Result<void> RegisterWidgetTypes(ModuleRegistration& registration) noexcept {
     return generated::UiWidget::RegisterModuleTypes(registration);
+}
+
+SharedPtr<MaterialBrush> Widget::AnimatedMaterial() const noexcept {
+    return {};
 }
 
 Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept {

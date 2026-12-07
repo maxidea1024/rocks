@@ -3,6 +3,9 @@
 #include <UiFramework/Text/TextLabel.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Platform/Fatal.h>
+#include <UiCore/UiHostServices.h>
+#include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
 
@@ -125,6 +128,14 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
     }
 
     source_ = Move(string);
+    // 묶인 문구 밖에서 글자를 바꾸면(성공했을 때만) 묶음을 푼다(다음 언어 전환에 옛 Text로
+    // 되돌아가지 않게).
+    if (!shapingBound_ && boundText_.IsValid()) {
+        boundText_.Reset();
+        boundShaper_.Reset();
+        provisional_ = false;
+    }
+
     clusters_ = Move(newClusters);
     selectionBegin_ = 0;
     selectionEnd_ = 0;
@@ -665,6 +676,13 @@ bool TextLabel::HasClusterPaint() const noexcept {
 }
 
 Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 잠정 글자(원문 문맥으로 푼 글자)는 화면에 나오면 안 된다(9.2a절 — 트리 밖 owner가
+    // RefreshText를 빠뜨린 계약 위반이다).
+    if (provisional_) {
+        platform::Fatal("A bound text label was painted before it was resolved against its "
+                        "text context; call RefreshText before painting an off-tree label");
+    }
+
     const auto& area = GetGeometry();
     const LinearColor color = color_.Resolve(list.Theme(), list.ColorContext());
     // 표지를 쓰는 넘침 정책이고 영역을 넘쳤을 때만 잘라 그린다(Clip은 그대로 — UE Clip).
@@ -924,6 +942,113 @@ Result<void> TextLabel::PaintDecorations(PaintList& list, const Geometry& area, 
 
 AccessibleRole TextLabel::GetAccessibleRole() const noexcept {
     return AccessibleRole::Text;
+}
+
+Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
+                                 const FontStyle& style) noexcept {
+    if (!text.IsValid() || !shaper || !math::IsFinite(style.size) || style.size <= 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 붙은 트리에 문맥이 있으면 그것으로 풀고 기록한다. 아니면 원문 문맥으로 잠정 셰이핑하고
+    // 기록을 비워 첫 측정에서 호스트 문맥으로 다시 풀게 한다(잠정 글자는 그려지지 않는다).
+    const UiHostServices* host = FindUiHostServices();
+    const bool hostContext = host != nullptr && host->TextContext().IsValid();
+    // 새 글자를 보이지 못하면 이전 묶음으로 되돌린다(레이블은 이전 글자를 그대로 가진다).
+    Text previousText = Move(boundText_);
+    SharedPtr<TextShaper> previousShaper = Move(boundShaper_);
+    const FontStyle previousStyle = boundStyle_;
+    boundText_ = text.Clone();
+    boundShaper_ = Move(shaper);
+    boundStyle_ = style;
+    bool shown = false;
+    auto shaped = ShapeBound(hostContext ? host->TextContext() : TextContextSnapshot::Source(),
+                             true, shown);
+    if (!shown) {
+        boundText_ = Move(previousText);
+        boundShaper_ = Move(previousShaper);
+        boundStyle_ = previousStyle;
+        return shaped;
+    }
+
+    provisional_ = !hostContext;
+    SetAppliedTextRevision(hostContext ? host->TextRevision() : NotAppliedTextRevision);
+    return shaped;
+}
+
+Result<void> TextLabel::RefreshText(const TextContextSnapshot& context) noexcept {
+    if (!context.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!boundText_.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    // 문맥으로 푼 시도가 있었으므로 잠정이 아니다(실패는 ShapeBound가 Error로 남겼다).
+    bool shown = false;
+    auto refreshed = ShapeBound(context, false, shown);
+    provisional_ = false;
+    return refreshed;
+}
+
+bool TextLabel::IsTextBound() const noexcept {
+    return boundText_.IsValid();
+}
+
+void TextLabel::ApplyTextContext(const UiHostServices& host) noexcept {
+    if (!boundText_.IsValid()) {
+        return;
+    }
+
+    if (!host.TextContext().IsValid()) {
+        platform::Fatal("A bound text label was laid out under a UI host without a text context "
+                        "provider");
+    }
+
+    // 실패는 ShapeBound가 Error로 남긴다(레이블은 원문 패턴이나 이전 글자를 보인다).
+    bool shown = false;
+    (void)ShapeBound(host.TextContext(), false, shown);
+    provisional_ = false;
+}
+
+Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool force,
+                                   bool& shown) noexcept {
+    shown = false;
+    // 셰이퍼가 이 레이블을 다시 묶어도 푼 글자·패턴이 호출 끝까지 살게 문구와 shaper를 붙잡는다.
+    const Text held = boundText_.Clone();
+    const SharedPtr<TextShaper> shaper = boundShaper_;
+    // 해석 실패(한도 초과)는 숨기지 않는다: Error를 남기고 원문 패턴을 보인다(9.2a절 —
+    // `{Count}`가 보이는 상태). 패턴이 없으면(숫자 이력) 이전 글자를 그대로 둔다.
+    auto resolved = ResolveText(held, context);
+    StringView text;
+    if (resolved) {
+        text = resolved.Value().value.View();
+    } else {
+        Log::Error(LogTextLabel, "A bound text label could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        text = held.SourcePattern();
+        if (text.IsEmpty()) {
+            return Result<void>::Failure(resolved.Error());
+        }
+    }
+
+    if (force || text != source_.View()) {
+        // 셰이퍼 호출은 SetShapedText로 돌아온다(그 동안은 묶음을 풀지 않는다). 바깥 셰이핑
+        // 중에 불렸을 수 있으므로 이전 값을 되돌린다.
+        const bool wasShapingBound = shapingBound_;
+        shapingBound_ = true;
+        auto shaped = shaper->ShapeStyled(*this, text, boundStyle_);
+        shapingBound_ = wasShapingBound;
+        if (!shaped) {
+            Log::Error(LogTextLabel, "A bound text label could not be shaped: {Error}",
+                       ErrorCodeName(shaped.Error()));
+            return shaped;
+        }
+    }
+
+    shown = true;
+    return resolved ? Result<void>::Success() : Result<void>::Failure(resolved.Error());
 }
 
 } // namespace rocks::ui

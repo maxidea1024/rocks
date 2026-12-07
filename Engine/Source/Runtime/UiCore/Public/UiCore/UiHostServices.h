@@ -5,6 +5,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <Localization/TextContext.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/LinkService.h>
@@ -123,6 +124,14 @@ public:
     void NoteInputPathChanged() const noexcept;
     uint64 InputPathRevision() const noexcept;
 
+    // 이 호스트 아래 문구를 풀 해석 문맥이다(Docs/Design/Localization 9.2a절 — Application이 공급자
+    // 에서 프레임마다 받아 넣는다). 문맥이 바뀌면 Element::Prepass가 ApplyTextContext를 부른다.
+    // 무효 문맥으로 비운다(공급자 없음).
+    void SetTextContext(TextContextSnapshot context) noexcept;
+    const TextContextSnapshot& TextContext() const noexcept;
+    // 지금 문맥의 revision이다(없으면 0 — Localization 8.3절의 프로세스 전역 값).
+    uint64 TextRevision() const noexcept;
+
 private:
     PopupWorkArea popupWorkArea_;
     SharedPtr<TextInputService> textInput_;
@@ -143,6 +152,7 @@ private:
     uint64 frameActionEpoch_ = 0;
     uint64 styleChanges_ = 1;
     mutable uint64 inputPathRevision_ = 0;
+    TextContextSnapshot textContext_;
 };
 
 } // namespace rocks::ui

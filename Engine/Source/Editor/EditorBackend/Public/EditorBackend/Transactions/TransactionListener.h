@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
 
@@ -21,11 +23,17 @@ enum class TransactionEventKind : uint8 {
     HistoryChanged
 };
 
-// 상태 통지 하나다. title은 통지 동안만 유효하다(HistoryChanged·Reset은 비어 있다).
+// 상태 통지 하나다. title·revived·removed는 통지 동안만 유효하다(HistoryChanged·Reset은 비어
+// 있다). revived·removed는 그 적용(UndoApplied·RedoApplied·Canceled, Cancel이 Transaction을 남긴
+// Finalized)에서 구조 단계가 되살린·없앤 객체
+// handle이다(Docs/Design/RocksStrata/17-StructuralChanges .ko.md 17.11절 c2 — 되살린 객체는 변경
+// 통지 구독이 없으므로 Inspector·Outliner가 다시 구독한다).
 struct TransactionEvent {
     TransactionEventKind kind = TransactionEventKind::HistoryChanged;
     uint64 id = 0;
     StringView title{};
+    Span<const ObjectHandle> revived{};
+    Span<const ObjectHandle> removed{};
 };
 
 // 기록부 상태 구독자다(Strata Edit 메뉴·undo 기록 패널). 소유 스레드에서 불린다. 발행 중 추가는

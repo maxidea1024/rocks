@@ -563,6 +563,11 @@ public:
     //   if (!world.IsSettled()) { auto settled = world.Settle(); ... }
     Result<void> Settle() noexcept;
 
+    // Settle을 지금 부를 수 있는지다(바꾸지 않는 검사 — 에디터 구조 기록의 적용 전 검사,
+    // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절). 오류는 Settle의 진입 오류와
+    // 같다: Tick·hook 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown.
+    Result<void> CheckSettle() const noexcept;
+
     // Tick·hook 밖이고 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
     // 레벨 저장은 이것이 거짓이면 Busy다(저장은 World를 바꾸지 않는다 — 6.3절).
     bool IsSettled() const noexcept;

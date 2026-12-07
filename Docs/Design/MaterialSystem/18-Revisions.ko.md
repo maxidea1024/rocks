@@ -4,7 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 86(초안) | 2026-12-07 | UiToolkit 41.12절 b4: `DynamicMaterialInstance`를 MaterialRuntime에 둔다(3.2절 — UI가 Material 에셋 모듈 없이 쓴다). 9.5·9.6절 — 실행 오류는 `ErrorCode::Unsupported`, 종류별 설정과 DynamicBool, 비트 비교 version, 부모 표는 렌더 표 공간. 파라미터 표 깊은 복사·값 묶음(`MaterialParameterCopy.h`)은 MaterialSchema |
+| 87(초안) | 2026-12-07 | UiToolkit 41.13절 b5 교차 검증: 9.6절 `FindSlot(Name)`은 표와 pool이 다른 이름에 WrongContext |
+| 86 | 2026-12-07 | UiToolkit 41.12절 b4: `DynamicMaterialInstance`를 MaterialRuntime에 둔다(3.2절 — UI가 Material 에셋 모듈 없이 쓴다). 9.5·9.6절 — 실행 오류는 `ErrorCode::Unsupported`, 종류별 설정과 DynamicBool, 비트 비교 version, 부모 표는 렌더 표 공간. 파라미터 표 깊은 복사·값 묶음(`MaterialParameterCopy.h`)은 MaterialSchema |
 | 85(초안) | 2026-12-07 | UiToolkit 41.4절(UW4u-b)에 맞춰 5장 UserInterface 행과 16장 MUT1을 고쳤다: UI 머티리얼 pass는 정점 입력 축 없는 머티리얼 셰이더 타입(UE `FSlateMaterialShaderVS·PS`)이고 엔진 기본 머티리얼도 컴파일한다. MaterialRuntime에 `MaterialCapabilityTierOf`(RendererShaders에서 옮김 — ShaderCore 의존)·`SelectMaterialArtifact`(Renderer 고르기 공유)·9.6절 `DynamicMaterialInstance` 구현이 들어간다. 9.6절에 런타임 텍스처 칸 규칙(참조 번호 ≥ referencedTextureCount)을 더했다 |
 | 84(초안) | 2026-12-04 | 6.11절 LS-G3 Adaptive — UE 예산 루프(STC:624–1430) 그대로: 예산 입력(번역 대상 surfaceStorage·surfaceBytesPerPixel·surfaceClosuresPerPixel — 키 layout 5), 기록 BSDF 기능 표지(UE ESubstrateBsdfFeature — 연결·고전 preset 표), 경로마다 편 연산 트리·깊이 순 점진 blending·기능 끄기·실패 V9, 결과 MaterialSurfaceLayout(종류·분류·closure·uint·기능·단순화) → traits.surface(traits 버전 2). 배치는 LayeredSurface LS0 = UE 5.8(렌더 결정) |
 | 83(초안) | 2026-12-04 | 6.11절 LS-G3 정리 — Blendable(closure 1·byte 20)에서는 UE 예산 루프가 완전 단순화로 끝나 Rocks 접기와 같다(LS1 끝), Adaptive 점진 단순화·플랫폼별 closure 수는 LayeredSurface LS2 |

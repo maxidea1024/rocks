@@ -17,6 +17,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <Renderer/RendererSettings.h>
+#include <Renderer/ViewResolution.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
@@ -667,9 +668,33 @@ uint32 ScreenHost::PendingUploads() const noexcept {
 
 bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) noexcept {
     (void)world;
-    const auto& host = *static_cast<const ScreenHost*>(user);
+    auto& host = *static_cast<ScreenHost*>(user);
     if (host.width_ == 0 || host.height_ == 0) {
         return false;
+    }
+
+    // 화면 비율(Docs/Design/Renderer 29.8절 RS6c): 출력은 창 전체이고 render 사각형은
+    // render.screen_percentage(0이면 표시 픽셀 수의 자동 비율)로 줄이거나 늘린다.
+    const IntVec2 output(static_cast<int32>(host.width_), static_cast<int32>(host.height_));
+    const float percentage = render::ScreenPercentageSetting();
+    const float fraction = percentage > 0.0f
+                               ? percentage / 100.0f
+                               : render::AutoResolutionFraction(int64{output.x} * output.y);
+    render::ScaledViewRect rect;
+    if (!render::ScaleViewRect(IntVec2(0, 0), output, fraction, rect)) {
+        if (host.screenPercentageWarned_ != percentage) {
+            host.screenPercentageWarned_ = percentage;
+            Log::Warning(LogSandboxScreen,
+                         "render.screen_percentage {Percentage} is outside 1 to 400; the scene "
+                         "renders at 100 percent",
+                         percentage);
+        }
+
+        rect.min = IntVec2(0, 0);
+        rect.size = output;
+    } else {
+        // 받아들인 값이면 표지를 지운다 — 같은 범위 밖 값으로 돌아오면 다시 알린다.
+        host.screenPercentageWarned_ = 0.0f;
     }
 
     out.id = render::ViewId{SlotHandle{0, 1}};
@@ -677,8 +702,13 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
     out.nearPlane = ScreenNearPlane;
-    out.renderSize = IntVec2(static_cast<int32>(host.width_), static_cast<int32>(host.height_));
-    out.bufferSize = out.renderSize;
+    out.viewRectMin = rect.min;
+    out.renderSize = rect.size;
+    out.bufferSize = IntVec2(rect.min.x + rect.size.x, rect.min.y + rect.size.y);
+    out.outputRectMin = IntVec2(0, 0);
+    out.outputSize = output;
+    // 양자화 dither grain·RS6d jitter의 프레임 번호다(UE ViewState 프레임 번호).
+    out.frameIndex = static_cast<uint32>(host.submitted_);
     // 렌더 경로는 설정 render.path다(Docs/Design/Renderer 28.6절).
     out.renderPath = render::RenderPathSetting();
     return true;

@@ -313,7 +313,7 @@ void World::FlushDestroys() noexcept {
     FinishLevelDestroys();
 }
 
-Result<void> World::Settle() noexcept {
+Result<void> World::CheckSettle() const noexcept {
     if (inTick_ || hookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -321,6 +321,14 @@ Result<void> World::Settle() noexcept {
     if (!CanMutate()) {
         return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
                                                                    : ErrorCode::ShuttingDown);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::Settle() noexcept {
+    if (auto entered = CheckSettle(); !entered) {
+        return entered;
     }
 
     ObjectAccessScope scope(Access());
