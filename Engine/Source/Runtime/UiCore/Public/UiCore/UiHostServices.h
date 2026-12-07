@@ -8,6 +8,7 @@
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/LinkService.h>
+#include <UiCore/ModalWindowService.h>
 #include <UiCore/WindowAttentionService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/StyleRegistry.h>
@@ -53,6 +54,9 @@ public:
     // 창 주의 서비스다(39.1절 — 제목 막대 반짝임·작업 표시줄 주의).
     void SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
     const SharedPtr<WindowAttentionService>& WindowAttention() const noexcept;
+    // 모달 창 서비스다(41.3절 — 이 창이 owner인 모달 창을 연다).
+    void SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
+    const SharedPtr<ModalWindowService>& ModalWindows() const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
@@ -126,6 +130,7 @@ private:
     SharedPtr<ScreenColorService> screenColor_;
     SharedPtr<LinkService> link_;
     SharedPtr<WindowAttentionService> attention_;
+    SharedPtr<ModalWindowService> modalWindows_;
     FrameTime time_{};
     SharedPtr<StyleRegistry> registry_;
     String appStyle_;

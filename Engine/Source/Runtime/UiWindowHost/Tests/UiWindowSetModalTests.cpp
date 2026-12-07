@@ -1,0 +1,564 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Window/ModalWindow.h>
+#include <UiFramework/Window/WindowChrome.h>
+#include <UiFramework/Window/WindowTitleBar.h>
+#include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
+#include <UiWindowHost/Window/UiWindowSetListener.h>
+
+// 모달 창 시험이다(Docs/Design/UiToolkit 41.3절 a3a — UE FSlateApplication::AddModalWindow·
+// ShouldProcessUserInputMessages·ProcessWindowActivatedEvent): 창 공장
+// 설정(owner·가운데·숨김·최소화 없음), 내용에 맞춘 크기(새 크기로 그린 뒤 보임·최소·최대·0), owner
+// 입력 차단(누름·키·초점 정리와 복원), 누름·활성화 시 앞으로·반짝임, 막힌 창 닫기 요청 지움, 쌓임,
+// 닫기(같은 차례 입력 풀림·주 창 닫기 유지), X는 닫기 요청 콜백, 콜백 안에서 열고 닫기, owner를
+// 빼면 모달이 먼저 빠짐, 서비스 경로. OS 창 대신 입력을 넣고 호출을 세는 가짜 창을 쓴다.
+namespace rocks::ui {
+
+namespace {
+
+constexpr uint32 ModalFakeWidth = 320;
+constexpr uint32 ModalFakeHeight = 200;
+constexpr Vec2 ModalContentSize{150, 90};
+// 직접 그린 제목 막대가 그리는 창 버튼·앱 아이콘 경로다(UiCore/Styles/CoreIcons.h와 같다). 시험
+// atlas에는 이 경로에 작은 사각형을 등록한다(엔진 아이콘 폴더에 기대지 않는다).
+constexpr StringView WindowIconPaths[] = {
+    "CoreWidgets/Window/Minimize",       "CoreWidgets/Window/Maximize",
+    "CoreWidgets/Window/Restore",        "CoreWidgets/Window/Close",
+    "CoreWidgets/Window/ExitFullscreen", "Common/RocksLogo"};
+constexpr StringView WindowIconSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\">"
+    "<rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"#FFFFFF\"/></svg>";
+
+// 넣은 입력을 TakeEvents로 내주고 창 호출(앞으로·크기·가운데)을 세는 가짜 창이다.
+class FakeModalWindow final : public platform::Window {
+public:
+    FakeModalWindow(Allocator& allocator, platform::WindowFrame frame) noexcept
+        : pending(allocator), frame_(frame) {
+    }
+
+    void TakeEvents(input::InputQueue& queue) noexcept override {
+        for (const input::InputEvent& event : pending) {
+            pushed = queue.Push(event) && pushed;
+        }
+
+        pending.Clear();
+    }
+
+    bool IsCloseRequested() const noexcept override {
+        return closeRequested;
+    }
+
+    void ClearCloseRequest() noexcept override {
+        closeRequested = false;
+    }
+
+    uint32 Width() const noexcept override {
+        return width;
+    }
+
+    uint32 Height() const noexcept override {
+        return height;
+    }
+
+    bool ConsumeResize(uint32& outWidth, uint32& outHeight) noexcept override {
+        if (!resized) {
+            return false;
+        }
+
+        resized = false;
+        outWidth = width;
+        outHeight = height;
+        return true;
+    }
+
+    bool HasFocus() const noexcept override {
+        return active;
+    }
+
+    bool IsMinimized() const noexcept override {
+        return false;
+    }
+
+    platform::NativeWindowHandle NativeHandle() const noexcept override {
+        return {};
+    }
+
+    Result<void> SetTitle(StringView) noexcept override {
+        return Result<void>::Success();
+    }
+
+    platform::WindowFrame Frame() const noexcept override {
+        return frame_;
+    }
+
+    void ShowAndActivate() noexcept override {
+        ++activations;
+        visible = true;
+    }
+
+    Result<void> SetClientSize(uint32 newWidth, uint32 newHeight) noexcept override {
+        width = newWidth;
+        height = newHeight;
+        resized = true;
+        ++resizes;
+        return Result<void>::Success();
+    }
+
+    Result<void> CenterOn(const platform::Window&) noexcept override {
+        ++centers;
+        return Result<void>::Success();
+    }
+
+    bool Add(const input::InputEvent& event) noexcept {
+        return static_cast<bool>(pending.TryPushBack(event));
+    }
+
+    bool Click(float x, float y) noexcept {
+        return Add(input::InputEvent::MouseMove(x, y)) &&
+               Add(input::InputEvent::MouseDown(input::MouseButton::Left, x, y)) &&
+               Add(input::InputEvent::MouseUp(input::MouseButton::Left, x, y));
+    }
+
+    Array<input::InputEvent> pending;
+    uint32 width = ModalFakeWidth;
+    uint32 height = ModalFakeHeight;
+    bool resized = false;
+    bool closeRequested = false;
+    bool visible = true;
+    bool active = true;
+    // 큐가 넘치지 않았다.
+    bool pushed = true;
+    int activations = 0;
+    int resizes = 0;
+    int centers = 0;
+
+private:
+    platform::WindowFrame frame_;
+};
+
+// 키를 세는 초점 요소다(막힌 창 키 차단·초점 정리와 복원). 크기가 없어 창 크기 맞춤에 끼지 않는다.
+class KeyCounter final : public Element {
+    ROCKS_UI_ELEMENT(KeyCounter, Element)
+
+public:
+    using Element::Element;
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    KeyReply OnKeyEvent(const KeyEvent& key) noexcept override {
+        if (key.input.type == input::InputEventType::KeyDown) {
+            ++keys;
+        }
+
+        return KeyReply::Handled();
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {};
+    }
+
+    int keys = 0;
+};
+
+// 누름을 세는 단추 하나(와 키 요소)를 담은 창 내용이다.
+struct ModalContent {
+    SharedPtr<Overlay> root;
+    SharedPtr<Button> button;
+    SharedPtr<KeyCounter> keys;
+    int clicks = 0;
+    Delegate<void()> onClick;
+
+    bool Build(Allocator& allocator, Vec2 size = ModalContentSize) noexcept {
+        auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        auto made = SharedPtr<Button>::TryMake(allocator, allocator);
+        auto face = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto counter = SharedPtr<KeyCounter>::TryMake(allocator, allocator);
+        if (!overlay || !made || !face || !counter) {
+            return false;
+        }
+
+        face.Value()->SetDesiredSize(size);
+        ModalContent* self = this;
+        if (!made.Value()->Construct(
+                {.content = face.Value(),
+                 .onClicked = Delegate<void()>::CreateLambda([self]() noexcept {
+                     ++self->clicks;
+                     self->onClick.ExecuteIfBound();
+                 })}) ||
+            !overlay.Value()->TryAddSlot(counter.Value(), 0) ||
+            !overlay.Value()->TryAddSlot(made.Value(), 1)) {
+            return false;
+        }
+
+        root = overlay.Value();
+        button = made.Value();
+        keys = counter.Value();
+        return true;
+    }
+};
+
+// 빠진 창 순서를 남긴다.
+class RemovalOrder final : public UiWindowSetListener {
+public:
+    explicit RemovalOrder(Allocator& allocator) noexcept : removed(allocator) {
+    }
+
+    void OnWindowRemoved(UiWindow& window) noexcept override {
+        kept = removed.TryPushBack(&window) && kept;
+    }
+
+    Array<UiWindow*> removed;
+    bool kept = true;
+};
+
+struct ModalBench {
+    SystemAllocator allocator;
+    NullUiRenderer renderer{allocator};
+    VectorImageAtlas icons{allocator, renderer};
+    UiWindowSet windows{allocator, renderer, {}, icons, {}};
+    platform::WindowFrame frame = platform::WindowFrame::System;
+    // 공장이 만든 가짜 창과 받은 설정이다. failNext면 공장이 실패한다.
+    Array<FakeModalWindow*> made{allocator};
+    platform::WindowDesc lastDesc{};
+    bool failNext = false;
+    FakeModalWindow* primaryFake = nullptr;
+    UiWindow* primary = nullptr;
+    ModalContent primaryContent;
+
+    bool Build() noexcept {
+        for (const StringView path : WindowIconPaths) {
+            if (!icons.Register(path, {reinterpret_cast<const uint8*>(WindowIconSvg.Data()),
+                                       WindowIconSvg.ByteCount()})) {
+                return false;
+            }
+        }
+
+        ModalBench* self = this;
+        windows.SetWindowFactory(UiWindowSet::WindowFactory::CreateLambda(
+            [self](
+                const platform::WindowDesc& desc) noexcept -> Result<UniquePtr<platform::Window>> {
+                if (self->failNext) {
+                    self->failNext = false;
+                    return Result<UniquePtr<platform::Window>>::Failure(
+                        ErrorCode::DependencyFailed);
+                }
+
+                auto window = UniquePtr<FakeModalWindow>::TryMake(self->allocator, self->allocator,
+                                                                  desc.frame);
+                if (!window) {
+                    return Result<UniquePtr<platform::Window>>::Failure(window.Error());
+                }
+
+                window.Value()->width = desc.width;
+                window.Value()->height = desc.height;
+                window.Value()->visible = desc.visible;
+                self->lastDesc = desc;
+                if (!self->made.TryPushBack(window.Value().Get())) {
+                    return Result<UniquePtr<platform::Window>>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                return Result<UniquePtr<platform::Window>>::Success(
+                    UniquePtr<platform::Window>(Move(window.Value())));
+            }));
+        auto native = UniquePtr<FakeModalWindow>::TryMake(allocator, allocator, frame);
+        if (!native || !primaryContent.Build(allocator)) {
+            return false;
+        }
+
+        primaryFake = native.Value().Get();
+        auto added = windows.Add(UniquePtr<platform::Window>(Move(native.Value())),
+                                 primaryContent.root, "Primary");
+        if (!added) {
+            return false;
+        }
+
+        primary = added.Value();
+        return Step();
+    }
+
+    bool Step() noexcept {
+        return static_cast<bool>(windows.Step());
+    }
+
+    // 내용에 맞춘 모달이 보일 때까지 돈다(크기 맞춤 → 새 크기로 그림 → 보임).
+    bool Settle() noexcept {
+        return Step() && Step();
+    }
+};
+
+} // namespace
+
+TEST(UiWindowHost_ModalWindowBlocksOwnerInputAndStacks) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    // 모달이 없으면 owner 단추가 눌리고 키는 초점 요소로 간다(누름은 초점을 단추로 옮기므로 초점은
+    // 누른 뒤 둔다).
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
+    REQUIRE(bench.primaryFake->Add(input::InputEvent::KeyDown(input::Key::A)));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1 && bench.primaryContent.keys->keys == 1);
+    REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
+    // 내용에 맞춘 모달: owner·가운데·숨김·최소화 없음으로 만들고, 크기를 맞춘 뒤 새 크기로 한 번
+    // 그리고 보인다. owner 초점은 풀린다(기억한다).
+    ModalContent first;
+    REQUIRE(first.Build(bench.allocator));
+    auto opened = bench.windows.AddModalWindow({.title = "First"}, first.root, *bench.primary);
+    REQUIRE(opened);
+    REQUIRE(bench.made.Size() == 1);
+    FakeModalWindow& firstFake = *bench.made[0];
+    CHECK(bench.lastDesc.owner == bench.primaryFake && bench.lastDesc.centerOnOwner &&
+          !bench.lastDesc.visible && !bench.lastDesc.minimizable && !bench.lastDesc.maximizable &&
+          !firstFake.visible);
+    CHECK(bench.primary->App().GetFocus(0) == nullptr);
+    REQUIRE(bench.Step());
+    CHECK(firstFake.resizes == 1 && firstFake.centers == 1 && !firstFake.visible);
+    REQUIRE(bench.Step());
+    CHECK(firstFake.visible);
+    const Vec2 desired = first.root->GetDesiredSize();
+    CHECK(desired.x >= ModalContentSize.x &&
+          firstFake.width == static_cast<uint32>(math::Ceil(desired.x)) &&
+          firstFake.height == static_cast<uint32>(math::Ceil(desired.y)));
+    UiWindow* firstWindow = bench.windows.FindModalWindow(opened.Value());
+    REQUIRE(firstWindow);
+    CHECK(bench.windows.ActiveModalWindow() == firstWindow);
+    CHECK(bench.windows.IsInputBlocked(*bench.primary) &&
+          !bench.windows.IsInputBlocked(*firstWindow));
+    // 막힌 owner: 누름·키는 버리고 누름이면 모달이 앞으로 온다. 닫기 요청도 지운다.
+    int activations = firstFake.activations;
+    REQUIRE(bench.primary->App().SetFocus(0, bench.primaryContent.keys));
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.primaryFake->Add(input::InputEvent::KeyDown(input::Key::B)));
+    bench.primaryFake->closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1 && bench.primaryContent.keys->keys == 1);
+    CHECK(firstFake.activations > activations && !bench.primaryFake->closeRequested);
+    // 막힌 owner가 활성이 되면(Alt+Tab) 모달이 앞으로 온다.
+    activations = firstFake.activations;
+    bench.primaryFake->active = false;
+    REQUIRE(bench.Step());
+    bench.primaryFake->active = true;
+    REQUIRE(bench.Step());
+    CHECK(firstFake.activations == activations + 1);
+    // 모달 단추는 눌린다.
+    REQUIRE(firstFake.Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(first.clicks == 1);
+    // 크기를 준 두 번째 모달은 보인 채 만들고 바로 앞으로 온다 — 첫 모달도 막힌다.
+    ModalContent second;
+    REQUIRE(second.Build(bench.allocator));
+    int closeRequests = 0;
+    auto stacked =
+        bench.windows.AddModalWindow({.title = "Second",
+                                      .size = {200, 120},
+                                      .onCloseRequested = Delegate<void()>::CreateLambda(
+                                          [&closeRequests]() noexcept { ++closeRequests; })},
+                                     second.root, *firstWindow);
+    REQUIRE(stacked);
+    FakeModalWindow& secondFake = *bench.made[1];
+    CHECK(bench.lastDesc.visible && bench.lastDesc.width == 200 && secondFake.activations == 1);
+    REQUIRE(bench.Step());
+    CHECK(secondFake.resizes == 0 && bench.windows.IsInputBlocked(*firstWindow));
+    REQUIRE(firstFake.Click(10, 10));
+    firstFake.closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(first.clicks == 1 && secondFake.activations > 1 && !firstFake.closeRequested &&
+          bench.windows.FindModalWindow(opened.Value()) != nullptr);
+    // 모달 창 X는 닫기 요청 콜백이다(콜백이 닫지 않으면 남는다).
+    secondFake.closeRequested = true;
+    REQUIRE(bench.Step());
+    CHECK(closeRequests == 1 && bench.windows.FindModalWindow(stacked.Value()) != nullptr);
+    // 닫으면 바로 스택에서 빠져(같은 차례 입력이 풀림) 아래 모달이 앞으로 오고, 창은 다음 Step에서
+    // 빠진다.
+    const int firstActivations = firstFake.activations;
+    REQUIRE(bench.windows.CloseModalWindow(stacked.Value()));
+    CHECK(bench.windows.ActiveModalWindow() == firstWindow &&
+          firstFake.activations > firstActivations);
+    CHECK(bench.windows.CloseModalWindow(stacked.Value()).Error() == ErrorCode::NotFound);
+    REQUIRE(bench.Step());
+    CHECK(bench.windows.FindModalWindow(stacked.Value()) == nullptr);
+    // 콜백 없는 모달의 X는 바로 닫는다. 마지막 모달이 닫히면 owner가 앞으로 오고 초점이 돌아오며
+    // 다시 입력을 받는다.
+    const int primaryActivations = bench.primaryFake->activations;
+    firstFake.closeRequested = true;
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(bench.windows.ActiveModalWindow() == nullptr &&
+          bench.primaryFake->activations > primaryActivations);
+    CHECK(bench.primary->App().GetFocus(0) == bench.primaryContent.keys);
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 2 && bench.primaryFake->pushed && firstFake.pushed);
+}
+
+TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    // owner 단추 콜백(입력 처리 도중) 안에서 모달을 연다.
+    ModalContent dialog;
+    REQUIRE(dialog.Build(bench.allocator));
+    ModalWindowId id = 0;
+    ModalBench* b = &bench;
+    bench.primaryContent.onClick = Delegate<void()>::CreateLambda([b, &dialog, &id]() noexcept {
+        auto opened = OpenModalWindow(*b->primaryContent.button,
+                                      {.title = "Quit?", .size = {160, 100}}, dialog.root);
+        id = opened ? opened.Value() : 0;
+    });
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    REQUIRE(bench.Step());
+    REQUIRE(id != 0);
+    REQUIRE(bench.Step());
+    FakeModalWindow& dialogFake = *bench.made[0];
+    // 모달 단추 콜백 안에서 닫고 주 창 닫기를 요청하면, 닫기 요청은 막히지 않고 남는다.
+    dialog.onClick = Delegate<void()>::CreateLambda([b, &dialog, &id]() noexcept {
+        CHECK(CloseModalWindow(*dialog.button, id));
+        b->primaryFake->closeRequested = true;
+    });
+    REQUIRE(dialogFake.Click(10, 10));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(dialog.clicks == 1 && bench.primaryFake->closeRequested &&
+          bench.windows.ActiveModalWindow() == nullptr);
+    bench.primaryFake->closeRequested = false;
+    // onCloseRequested 안에서 닫는다.
+    ModalContent closing;
+    REQUIRE(closing.Build(bench.allocator));
+    ModalWindowId closingId = 0;
+    auto made = bench.windows.AddModalWindow(
+        {.title = "Close",
+         .size = {100, 60},
+         .onCloseRequested = Delegate<void()>::CreateLambda(
+             [b, &closingId]() noexcept { CHECK(b->windows.CloseModalWindow(closingId)); })},
+        closing.root, *bench.primary);
+    REQUIRE(made);
+    closingId = made.Value();
+    REQUIRE(bench.Step());
+    bench.made[bench.made.Size() - 1]->closeRequested = true;
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(bench.windows.FindModalWindow(closingId) == nullptr);
+    // 크기: 최대 너비로 자르고, 최소 높이로 키우고, 최소 크기가 첫 크기다.
+    ModalContent wide;
+    REQUIRE(wide.Build(bench.allocator, {500, 20}));
+    auto clamped = bench.windows.AddModalWindow(
+        {.title = "Clamp", .minSize = {120, 80}, .maxSize = {300, 0}}, wide.root, *bench.primary);
+    REQUIRE(clamped);
+    FakeModalWindow& clampedFake = *bench.made[bench.made.Size() - 1];
+    CHECK(bench.lastDesc.width == 120 && bench.lastDesc.height == 80);
+    REQUIRE(bench.Settle());
+    CHECK(clampedFake.width == 300 && clampedFake.height == 80 && clampedFake.visible);
+    REQUIRE(bench.windows.CloseModalWindow(clamped.Value()));
+    REQUIRE(bench.Step());
+    // 원하는 크기가 0인 내용은 첫 크기로 보인다(숨은 채 owner만 막지 않는다).
+    auto empty = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(empty);
+    auto shown = bench.windows.AddModalWindow({.title = "Empty"}, empty.Value(), *bench.primary);
+    REQUIRE(shown);
+    FakeModalWindow& emptyFake = *bench.made[bench.made.Size() - 1];
+    REQUIRE(bench.Settle());
+    CHECK(emptyFake.visible && emptyFake.resizes == 0);
+    REQUIRE(bench.windows.CloseModalWindow(shown.Value()));
+    REQUIRE(bench.Step());
+    // 창 공장 실패·잘못된 크기·부모 있는 내용·없는 owner.
+    ModalContent failed;
+    REQUIRE(failed.Build(bench.allocator));
+    bench.failNext = true;
+    CHECK(bench.windows.AddModalWindow({.title = "Fail"}, failed.root, *bench.primary).Error() ==
+          ErrorCode::DependencyFailed);
+    CHECK(bench.windows
+              .AddModalWindow({.title = "Huge", .size = {1e9f, 10}}, failed.root, *bench.primary)
+              .Error() == ErrorCode::InvalidArgument);
+    auto parent = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(parent && parent.Value()->TryAddChild(failed.root));
+    CHECK(bench.windows.AddModalWindow({.title = "Parent"}, failed.root, *bench.primary).Error() ==
+          ErrorCode::InvalidArgument);
+    // owner(비주 창)를 빼면 그 모달이 먼저 빠진다(OS가 owned 창을 함께 부순다).
+    ModalContent ownerContent;
+    REQUIRE(ownerContent.Build(bench.allocator));
+    auto ownerNative = UniquePtr<FakeModalWindow>::TryMake(bench.allocator, bench.allocator,
+                                                           platform::WindowFrame::System);
+    REQUIRE(ownerNative);
+    auto ownerWindow = bench.windows.Add(UniquePtr<platform::Window>(Move(ownerNative.Value())),
+                                         ownerContent.root, "Owner");
+    REQUIRE(ownerWindow);
+    ModalContent owned;
+    REQUIRE(owned.Build(bench.allocator));
+    auto ownedId = bench.windows.AddModalWindow({.title = "Owned", .size = {100, 60}}, owned.root,
+                                                *ownerWindow.Value());
+    REQUIRE(ownedId);
+    UiWindow* ownedWindow = bench.windows.FindModalWindow(ownedId.Value());
+    REQUIRE(ownedWindow);
+    REQUIRE(bench.Step());
+    RemovalOrder order(bench.allocator);
+    REQUIRE(bench.windows.AddListener(order));
+    bench.windows.Remove(*ownerWindow.Value());
+    CHECK(order.kept && order.removed.Size() == 2 && order.removed[0] == ownedWindow &&
+          bench.windows.ActiveModalWindow() == nullptr);
+    bench.windows.RemoveListener(order);
+}
+
+TEST(UiWindowHost_ModalWindowFlashesCustomTitleBar) {
+    ModalBench bench;
+    bench.frame = platform::WindowFrame::Custom;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    auto opened = bench.windows.AddModalWindow({.title = "Flash", .size = {200, 120}}, content.root,
+                                               *bench.primary);
+    REQUIRE(opened);
+    REQUIRE(bench.Step());
+    UiWindow* modal = bench.windows.FindModalWindow(opened.Value());
+    REQUIRE(modal);
+    auto* chrome = ElementCast<WindowChrome>(modal->App().GetRoot().Get());
+    REQUIRE(chrome && chrome->TitleBar());
+    // 모달 제목 막대의 최소화·최대화 단추는 꺼져 있다(UE SWindowTitleBar —
+    // IsEnabled(HasMinimizeBox)).
+    const auto& minimize = chrome->TitleBar()->ControlButton(WindowButtonRole::Minimize);
+    const auto& maximize = chrome->TitleBar()->ControlButton(WindowButtonRole::Maximize);
+    const auto& close = chrome->TitleBar()->ControlButton(WindowButtonRole::Close);
+    CHECK(minimize && !minimize->IsEnabled() && maximize && !maximize->IsEnabled() && close &&
+          close->IsEnabled());
+    CHECK(!chrome->TitleBar()->IsFlashing());
+    // 막힌 owner를 누르면 모달 제목 막대가 반짝인다(UE FlashWindow).
+    REQUIRE(bench.primaryFake->Click(10, 40));
+    REQUIRE(bench.Step());
+    CHECK(chrome->TitleBar()->IsFlashing());
+}
+
+TEST(UiWindowHost_ModalWindowServiceOpensFromElements) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    // 창 요소에서 서비스로 연다(owner는 그 요소의 창).
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    auto opened = OpenModalWindow(*bench.primaryContent.button,
+                                  {.title = "Service", .size = {180, 100}}, content.root);
+    REQUIRE(opened);
+    CHECK(bench.lastDesc.owner == bench.primaryFake);
+    REQUIRE(bench.Step());
+    CHECK(bench.windows.ActiveModalWindow() == bench.windows.FindModalWindow(opened.Value()));
+    // 이미 창에 있는 내용(다른 창의 루트)은 InvalidArgument다.
+    CHECK(OpenModalWindow(*bench.primaryContent.button, {.title = "Again"}, content.root).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(CloseModalWindow(*content.button, opened.Value()));
+    REQUIRE(bench.Step());
+    CHECK(bench.windows.ActiveModalWindow() == nullptr);
+    // 창 밖 요소는 서비스가 없다(NotReady).
+    ModalContent loose;
+    REQUIRE(loose.Build(bench.allocator));
+    CHECK(OpenModalWindow(*loose.button, {.title = "Loose"}, loose.root).Error() ==
+          ErrorCode::NotReady);
+    CHECK(CloseModalWindow(*loose.button, opened.Value()).Error() == ErrorCode::NotReady);
+}
+
+} // namespace rocks::ui

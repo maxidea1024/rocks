@@ -20,6 +20,7 @@
 
 namespace rocks::ui {
 
+class UiWindowModalService;
 class UiWindowSet;
 
 // OS 창 하나와 그 UI 상태다(Docs/Design/UiToolkit 33.5절 — UE SWindow와 그 FGenericWindow 연결).
@@ -117,6 +118,13 @@ private:
     SharedPtr<DesktopScreenColor> screenColor_;
     SharedPtr<SystemLinkService> links_;
     SharedPtr<NativeWindowAttention> attention_;
+    // 이 창이 owner인 모달 창 서비스다(41.3절 — UiWindowSet::Add가 단다).
+    SharedPtr<UiWindowModalService> modal_;
+    // 모달에 막혀 입력을 정리했다(풀리면 기억한 초점을 되돌린다 — 41.3절).
+    bool modalBlocked_ = false;
+    WeakPtr<Element> focusBeforeModal_;
+    // 직전 Step에 OS 창이 활성이었다(막힌 창이 활성이 되면 모달을 앞으로 가져온다).
+    bool wasActive_ = false;
     // --frame-stats 단계별 시간이다(제출은 모든 창을 한 번에 하므로 UiWindowSet이 센다).
     FrameStats stats_;
     // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).
