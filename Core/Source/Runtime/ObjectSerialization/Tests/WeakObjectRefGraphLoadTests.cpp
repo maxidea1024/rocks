@@ -2,7 +2,8 @@
 
 // 리플렉션 B9d1 WeakObjectRef PROPERTY의 복원·GC
 // 시험이다(Docs/Design/ReflectionExtensions.ko.md 5.1절, 17절 B9d 항목): weak 값은 같은 그래프 안
-// 노드 번호만 받고(외부 참조 번호·범위 밖 번호 InvalidArgument), 노드 대상은 강한 참조와 같은 기대
+// 노드 번호와 외부 참조 번호(Strata 17.4절 weak 외부 import)를 받고(범위 밖 번호 CorruptData), 노드
+// 대상은 강한 참조와 같은 기대
 // 형식 규칙(TypeMismatch)을 따르며, weak 간선은 편의 복원의 도달 검사·GC가 따라가지 않고, weak를
 // 담은 struct는 1단계 관찰 대상이 될 수 없다.
 using namespace rocks;
@@ -51,10 +52,10 @@ ErrorCode Validate(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& 
 
 } // namespace
 
-// weak 값은 같은 그래프 안 노드 번호만 받는다: 외부 참조 번호(0x80000000 | i — 같은 번호의 강한
-// 참조는 받는다)와 nodeCount를 넘는 번호는 단일 필드·배열 원소 모두 InvalidArgument다. 0(null)과
-// 자기 번호는 받는다.
-TEST(WeakObjectRefGraphLoad_RejectsExternalAndOutOfRangeNumbers) {
+// weak 값은 노드 번호와 외부 참조 번호(0x80000000 | i — 1 ≤ i ≤ externalCount,
+// GraphWeakExternalPolicy:: Import가 쓴다)를 받는다. nodeCount를 넘는 번호와 externalCount 밖 외부
+// 번호는 단일 필드·배열 원소 모두 CorruptData다. 0(null)과 자기 번호는 받는다.
+TEST(WeakObjectRefGraphLoad_AcceptsExternalAndRejectsOutOfRangeNumbers) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     REQUIRE(RegisterFixture(types));
@@ -69,7 +70,8 @@ TEST(WeakObjectRefGraphLoad_RejectsExternalAndOutOfRangeNumbers) {
             ErrorCode expected;
         };
 
-        const Case singles[] = {{"target", external, 1, ErrorCode::CorruptData},
+        const Case singles[] = {{"target", external, 1, ErrorCode::None},
+                                {"target", test::graph::ExternalBit | 2, 1, ErrorCode::CorruptData},
                                 {"strong", external, 1, ErrorCode::None},
                                 {"target", 2, 0, ErrorCode::CorruptData},
                                 {"target", 1, 0, ErrorCode::None},
@@ -91,8 +93,7 @@ TEST(WeakObjectRefGraphLoad_RejectsExternalAndOutOfRangeNumbers) {
         const Span<const uint32> arrays[] = {Span<const uint32>(externalElement, 2),
                                              Span<const uint32>(rangeElement, 2),
                                              Span<const uint32>(validElement, 3)};
-        const ErrorCode expected[] = {ErrorCode::CorruptData, ErrorCode::CorruptData,
-                                      ErrorCode::None};
+        const ErrorCode expected[] = {ErrorCode::None, ErrorCode::CorruptData, ErrorCode::None};
         for (usize index = 0; index < 3; ++index) {
             Array<uint8> payload = U32ArrayPayload(allocator, arrays[index]);
             Array<uint8> record =

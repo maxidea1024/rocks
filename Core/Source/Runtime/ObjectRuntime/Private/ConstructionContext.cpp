@@ -39,6 +39,20 @@ Result<void> ConstructionContext::CheckOpen() const noexcept {
     return Result<void>::Success();
 }
 
+Result<void> ConstructionContext::ReviveFrom(const ObjectSlotHold& hold) noexcept {
+    if (auto state = CheckOpen(); !state) {
+        return state;
+    }
+
+    if (!hold.IsEmpty() && hold.registry_ != &registry_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    revive_ = hold.IsEmpty() ? nullptr : &hold;
+    reviveUnkeyed_ = 0;
+    return Result<void>::Success();
+}
+
 Result<void> ConstructionContext::Commit(Span<const ObjectHandle> roots,
                                          Span<RootRef<Object>> out) noexcept {
     if (auto state = CheckOpen(); !state) {
@@ -205,11 +219,28 @@ Result<ObjectHandle> ConstructionContext::CreateImpl(TypeId type, const void* na
         }
     }
 
+    // ReviveFrom 뒤 hold가 놓이거나 이동했으면 새 슬롯 생성으로 조용히 넘어가지 않는다.
+    if (revive_ != nullptr && revive_->registry_ != &registry_) {
+        error_ = ErrorCode::InvalidArgument;
+        return Result<ObjectHandle>::Failure(error_);
+    }
+
+    // Outer도 이름도 없는 Create는 열쇠 없는 hold 항목을 등록 순서대로 받는다(17.4절).
+    ObjectHandle unkeyed;
+    if (revive_ != nullptr && outer.IsNull() && name.IsEmpty() &&
+        reviveUnkeyed_ < revive_->UnkeyedCount()) {
+        unkeyed = revive_->UnkeyedAt(reviveUnkeyed_);
+    }
+
     auto object = registry_.CreatePending(access_, type, transaction_, nativeType, outer, name,
-                                          origin, worldOnlyCreationKey_);
+                                          origin, worldOnlyCreationKey_, revive_, unkeyed);
     if (!object) {
         error_ = object.Error();
         return Result<ObjectHandle>::Failure(error_);
+    }
+
+    if (!unkeyed.IsNull()) {
+        ++reviveUnkeyed_;
     }
 
     auto stored = staged_.TryPushBack(object.Value());

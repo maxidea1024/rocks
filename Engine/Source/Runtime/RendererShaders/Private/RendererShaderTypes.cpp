@@ -1,6 +1,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -311,13 +312,15 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
-// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog)다.
+// 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog, 28.5절 RS5d3
+// SkyAtmosphere)다.
 constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
@@ -449,23 +452,6 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVe
 
 } // namespace
 
-material::MaterialCapabilityTier
-MaterialCapabilityTierOf(const shader::ShaderFormatFacts& format) noexcept {
-    switch (format.capabilityTier) {
-    case shader::ShaderCapabilityTier::Mobile:
-        return material::MaterialCapabilityTier::Mobile;
-    case shader::ShaderCapabilityTier::Sm5:
-        return material::MaterialCapabilityTier::Sm5;
-    case shader::ShaderCapabilityTier::Sm6:
-        return material::MaterialCapabilityTier::Sm6;
-    }
-
-    // 형식 정의·라이브러리 읽기가 범위를 검사하므로 여기 오면 계약 위반이다.
-    Log::Error(LogRendererShaders, "Shader format {Format} has an unknown capability tier {Tier}",
-               format.FormatId(), static_cast<uint32>(format.capabilityTier));
-    return material::MaterialCapabilityTier::Mobile;
-}
-
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
     if (traits.domain != MaterialDomain::Surface ||
@@ -479,7 +465,7 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return false;
     }
 
-    return static_cast<uint8>(MaterialCapabilityTierOf(format)) >=
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
            static_cast<uint8>(traits.minimumTier);
 }
 

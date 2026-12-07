@@ -108,6 +108,36 @@ GraphEncodeContext::WriteReferenceWire(ArchiveWriter& out, ObjectHandle target,
     }
 
     if (slot != 0) {
+        // weak import로만 들어온 slot의 강한 출현은 hook 허락을 거친다(weak Import는 묻지
+        // 않았다 — GraphWeakExternalPolicy). Null이면 이번 값만 null이고 다음 출현에 다시 묻는다.
+        if (externals_[slot - 1].weakOnly) {
+            auto admitted =
+                AdmitExternalReference(target, actual->Id(), expectation.schemaType, slot);
+            if (!admitted) {
+                return Result<void>::Failure(admitted.Error());
+            }
+
+            if (admitted.Value() == ExternalAdmission::Reject) {
+                return RejectExternal();
+            }
+
+            if (admitted.Value() == ExternalAdmission::Null) {
+                if (auto reported = Report(FieldDiagnosticKind::ExternalReference, 1); !reported) {
+                    return reported;
+                }
+
+                if (auto required = CheckRequired(true); !required) {
+                    return required;
+                }
+
+                return out.WriteU32(0);
+            }
+
+            if (admitted.Value() != ExternalAdmission::Import) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
         return WriteImported(out, slot);
     }
 
@@ -130,11 +160,12 @@ GraphEncodeContext::WriteReferenceWire(ArchiveWriter& out, ObjectHandle target,
 }
 
 // weak 참조 하나다(Docs/Design/ReflectionExtensions.ko.md 5.1절): null·비정규 null·죽은 대상
-// (StaleHandle·Destroyed — 회수·재사용·논리 파괴·cutoff)은 진단 없이 0이다. 살아 있으면 강한 참조와
-// 같은 기대 형식 검사(TypeMismatch) 뒤 집합 안이면 local ID, 밖이면 WriteExternalWeak다. 다른
-// Registry의 handle은 WrongContext(정책·hook 질의 전)이고 접근·문맥·종료·재진입 오류는 그대로
-// 돌려준다 — weak 값이 잘못된 문맥을 가리키는 것은 정상 상태가 아니다. slot 캐시(강한 참조가
-// Import한 대상)는 보지 않는다.
+// (StaleHandle·Destroyed — 회수·재사용·논리 파괴·cutoff)은 진단 없이
+// 0이다(GraphWeakExternalPolicy:: Import면 집합 밖 죽은 대상은 타입 없는 import다 — ImportWeak).
+// 살아 있으면 강한 참조와 같은 기대 형식 검사(TypeMismatch) 뒤 집합 안이면 local ID, 밖이면
+// WriteExternalWeak다. 다른 Registry의 handle은 WrongContext(정책·hook 질의 전)이고
+// 접근·문맥·종료·재진입 오류는 그대로 돌려준다 — weak 값이 잘못된 문맥을 가리키는 것은 정상 상태가
+// 아니다. slot 캐시(강한 참조가 Import한 대상)는 보지 않는다.
 Result<void>
 GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle target,
                                            const ReferenceExpectation& expectation) noexcept {
@@ -175,8 +206,11 @@ GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle targ
     } else {
         auto acquired = registry_.AcquireType(access_, target);
         if (!acquired) {
-            return dead(acquired.Error()) ? out.WriteU32(0)
-                                          : Result<void>::Failure(acquired.Error());
+            if (!dead(acquired.Error())) {
+                return Result<void>::Failure(acquired.Error());
+            }
+
+            return importWeak_ ? ImportWeak(out, target, TypeLease{}) : out.WriteU32(0);
         }
 
         discovered = Move(acquired.Value());
@@ -204,6 +238,10 @@ GraphEncodeContext::WriteWeakReferenceWire(ArchiveWriter& out, ObjectHandle targ
     auto unsaveable = WriteUnsaveable(out, target, *actual, false);
     if (!unsaveable || unsaveable.Value()) {
         return unsaveable ? Result<void>::Success() : Result<void>::Failure(unsaveable.Error());
+    }
+
+    if (importWeak_) {
+        return ImportWeak(out, target, Move(discovered));
     }
 
     return WriteExternalWeak(out, target, discovered, expectation);
@@ -839,6 +877,12 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
+    // weak 외부 import는 Include의 weak 지연 덮어쓰기와 겹치고 참조만 보는 검사에는 뜻이 없다.
+    if (options.weakExternals == GraphWeakExternalPolicy::Import &&
+        (options.externals == GraphExternalPolicy::Include || options.referencesOnly)) {
+        return Output::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 차이 쓰기 기준 구성은 저장 정책과 맞아야 한다(A5b — Editor는 EditorOnly를 쓰고 Cooked는 뺀다,
     // 포함 필터 저장은 차이 형식이 아니다).
     if (options.baseline != GraphBaseline::None) {
@@ -947,7 +991,8 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     }
 
     // 마지막 output 할당 callback까지 포함하여 모든 노드와 외부 참조 대상의 논리 수명을 다시
-    // 확인한 뒤 게시한다(결과의 handle이 게시 시점에 모두 생존 객체다).
+    // 확인한 뒤 게시한다(결과의 handle이 게시 시점에 모두 생존 객체다). weak 전용 import는 죽은
+    // 대상을 그대로 쓰는 것이 계약이므로 보지 않는다(GraphWeakExternalPolicy::Import).
     auto alive = [&](ObjectHandle handle) noexcept -> Result<void> {
         auto lifecycle = registry.InspectLifecycle(access, handle);
         if (!lifecycle) {
@@ -977,6 +1022,10 @@ Result<ObjectGraphSaveResult> SaveObjectGraphSet(Allocator& allocator, ObjectReg
     }
 
     for (const GraphExternal& external : context.Externals()) {
+        if (external.weakOnly) {
+            continue;
+        }
+
         if (auto live = alive(external.target); !live) {
             return Output::Failure(live.Error());
         }

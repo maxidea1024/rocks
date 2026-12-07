@@ -63,3 +63,8 @@ Rocks의 게임 UI와 에디터(Rocks Strata)는 하나의 UI 툴킷을 사용�
 - [34. 회전·변환 입력과 명령 단축키 표(UW4d2 상세 설계)](34-EditorInputs.ko.md)
 - [35. 이름·값 격자 — 디테일 패널 부품(UW4d3 상세 설계)](35-PropertyGrid.ko.md)
 - [36. 드롭 후보 표시와 외부 파일 드래그(29장 후속)](36-DropTargets.ko.md)
+- [37. Output Log 부품(OL1 — 9장 UWM 후속)](37-OutputLog.ko.md)
+- [38. 목록 스크롤 막대(LS1 — 9장 UWM 후속)](38-ListScrollBar.ko.md)
+- [39. 갤러리 Lists·Game UI 탭과 창 깜박임(GL1 — 15장 G10·G15)](39-ListsGameUiTabs.ko.md)
+- [40. 위젯 바인딩을 변경 통지 위로(CN5 UI 몫 — ChangeNotification CN-D23)](40-BindingChangeNotification.ko.md)
+- [41. 편집 거르기·알림·모달과 UI 머티리얼(UW4u — 15장 G4–G6, 9장 UW4u)](41-EditorDialogsAndUiMaterial/README.ko.md)

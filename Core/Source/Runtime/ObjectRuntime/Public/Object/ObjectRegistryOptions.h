@@ -117,6 +117,9 @@ struct ObjectStats {
     uint32 reservedObjects = 0;
     uint32 destroyRequested = 0;
     uint32 retiredObjects = 0;
+    // 회수 뒤 슬롯 묶음(ObjectSlotHold)에 붙잡힌 슬롯 수다(객체는 없다 — Docs/Design/RocksStrata/
+    // 17-StructuralChanges.ko.md 17.4절).
+    uint32 heldSlots = 0;
     uint32 roots = 0;
     uint32 borrows = 0;
     uint32 backendHolds = 0;

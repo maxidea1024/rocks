@@ -57,8 +57,9 @@ Result<uint64> ObjectRegistry::BeginConstruction(const ObjectAccessContext& acce
 Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& access, TypeId type,
                                                    uint64 transaction, const void* nativeType,
                                                    ObjectHandle outer, StringView name,
-                                                   ObjectOrigin origin,
-                                                   const void* creationKey) noexcept {
+                                                   ObjectOrigin origin, const void* creationKey,
+                                                   const ObjectSlotHold* revive,
+                                                   ObjectHandle reviveUnkeyed) noexcept {
     auto valid = CheckAccess(access);
     if (!valid) {
         return Result<ObjectHandle>::Failure(valid.Error());
@@ -154,6 +155,9 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
     const usize pathBytes = ChildPathBytes(outerSummary, name.ByteCount());
     // 10·11. 이름 있는 객체와 대표 자식은 색인에 넣는다(Outer 없는 이름 없는 객체는 넣지 않는다).
     const bool named = hasOuter || !name.IsEmpty();
+    // 되살릴 붙잡힌 슬롯이다(없으면 빈 목록 첫 슬롯을 쓴다).
+    Slot* target = nullptr;
+    bool failRevive = false;
     uint64 hash = 0;
     uint32 grownCapacity = 0;
     if (named) {
@@ -213,6 +217,41 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
         if (taken) {
             return fail(ErrorCode::AlreadyExists);
         }
+
+        // 되살리기(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.4절): 열쇠가 묶음 항목과
+        // 같으면 그 붙잡힌 슬롯에 만든다. 아직 붙잡히지 않은 슬롯(살아 있음·회수 대기·이미
+        // 되살림)은 새 슬롯으로 대신하지 않고 거부한다. 처리 표시 아래라 게시까지 슬롯 상태가
+        // 바뀌지 않는다.
+        if (revive != nullptr) {
+            const ObjectHandle held = revive->Find(outerKey, hash, record->Key());
+            if (!held.IsNull()) {
+                platform::LockGuard lock(gate_);
+                target = FindSlot(held);
+                if (target == nullptr || target->state != SlotState::Held) {
+                    target = nullptr;
+                    failRevive = true;
+                }
+            }
+        }
+
+        if (failRevive) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    } else if (!reviveUnkeyed.IsNull()) {
+        // 열쇠 없는 되살리기(Outer도 이름도 없는 객체 — ConstructionContext가 등록 순서로 고른
+        // 항목)다. 붙잡히지 않은 슬롯은 새 슬롯으로 대신하지 않고 거부한다.
+        {
+            platform::LockGuard lock(gate_);
+            target = FindSlot(reviveUnkeyed);
+            if (target == nullptr || target->state != SlotState::Held) {
+                target = nullptr;
+                failRevive = true;
+            }
+        }
+
+        if (failRevive) {
+            return fail(ErrorCode::InvalidArgument);
+        }
     }
 
     // 12. 객체 할당·슬롯. 처리 표시 아래라 그동안 다른 생성·회수가 chunk 표·빈 슬롯 목록을 바꾸지
@@ -244,7 +283,7 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
     bool needChunk = false;
     {
         platform::LockGuard lock(gate_);
-        needChunk = freeSlots_ == nullptr;
+        needChunk = target == nullptr && freeSlots_ == nullptr;
     }
 
     if (needChunk) {
@@ -325,15 +364,38 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
         ReleaseGcGrowth(gcGrowth);
     }
 
+    // 되살릴 슬롯을 다시 본다: 11단계 확인 뒤 할당 콜백(소유 스레드)이 묶음을 놓았으면 슬롯은 이미
+    // 빈 목록에 있다. 이 뒤 게시까지는 사용자 코드가 돌지 않는다.
+    if (target != nullptr) {
+        bool held = false;
+        {
+            platform::LockGuard lock(gate_);
+            held = target->state == SlotState::Held;
+        }
+
+        if (!held) {
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
+
     Slot* freeSlot = nullptr;
     ObjectHandle handle;
     NameEntry* previousTable = nullptr;
     {
         // 상태·이름 색인·부모 고리를 한 잠금 안에서 게시한다(공개 전 객체도 이름을 점유한다).
         platform::LockGuard lock(gate_);
-        freeSlot = freeSlots_;
-        freeSlots_ = ColdOf(*freeSlot).nextInList;
-        ColdOf(*freeSlot).nextInList = nullptr;
+        if (target != nullptr) {
+            freeSlot = target;
+            // generation이 그대로이므로 변경 표지를 올려 (handle, 표지) 쌍이 옛 객체와 겹치지 않게
+            // 한다(옛 객체에서 읽은 표지로 준비한 쓰기가 되살린 객체에 통과하지 않는다).
+            ++freeSlot->mutations;
+        } else {
+            freeSlot = freeSlots_;
+            freeSlots_ = ColdOf(*freeSlot).nextInList;
+            ColdOf(*freeSlot).nextInList = nullptr;
+            ++freeSlotProbes_;
+        }
+
         if constexpr (IsDebugBuild) {
             // 회수(FinishReclaim)는 cold 레코드를 빈 상태로 되돌린다. 재사용 생성이 칸 몇 개를
             // 덮어써 결과가 같아 보여도 계약이 깨졌으면 여기서 멈춘다(GC 설계 6절 Slot hot·cold
@@ -349,7 +411,6 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
             }
         }
 
-        ++freeSlotProbes_;
         handle = HandleOf(*freeSlot);
         freeSlot->SetState(tally_, SlotState::Reserved);
         ColdOf(*freeSlot).storage = memory.Value();

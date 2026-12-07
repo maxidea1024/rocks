@@ -135,8 +135,8 @@ bool ReportTextLeaks() noexcept {
     }
 
     Log::Error(LogLocalization,
-               "{Count} Text objects (Text nodes or catalogs) are still alive; a Text or "
-               "CatalogSnapshot was not released",
+               "{Count} Text objects (Text nodes, catalogs or text contexts) are still alive; "
+               "a Text, CatalogSnapshot or TextContextSnapshot was not released",
                live);
     return false;
 }

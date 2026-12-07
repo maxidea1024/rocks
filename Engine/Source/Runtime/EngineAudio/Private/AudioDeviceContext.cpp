@@ -342,6 +342,13 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     modulation_.TakeMixEnded(batch.modulationMixEnded);
     // SoundGraph 출력 감시 값(3.57.44절 f7a1b)이다.
     FillGraphWatches(batch);
+    // Debug Log(3.57.44절 f7a2)다.
+    for (ClipEntry& entry : clips_) {
+        if (entry.graphServices) {
+            DrainGraphLogs(entry);
+        }
+    }
+
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();
 }
@@ -1397,6 +1404,11 @@ void AudioDeviceContext::ReclaimClips() noexcept {
                                 GraphNanosecondsPerMicrosecond);
                     }
 
+                    // 남은 Debug Log를 쓴다(label·값 주소가 아직 산다 — 3.57.44절 f7a2).
+                    if (entry.graphServices) {
+                        DrainGraphLogs(entry);
+                    }
+
                     entry = ClipEntry{};
                     // 인스턴스가 끝났다 — 파라미터 값 소유자를 놓는다(3.57.31절).
                     ReleaseGraphValueHolds(static_cast<uint32>(&entry - clips_.Data()));
@@ -1652,6 +1664,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         entry.graph = instance;
         entry.graphGenerator = generator;
         entry.graphServices = Move(services.Value());
+        entry.graphPlaybackId = environment.playbackId;
         return Acquired::Success(static_cast<uint32>(freeEntry));
     }
 

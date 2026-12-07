@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
+#include <UiCore/Rendering/UiMaterial.h>
 
 namespace rocks::ui {
 
@@ -62,6 +63,29 @@ public:
     //   auto done = renderer.IsInitialUploadComplete(texture);
     //   if (done && done.Value()) { StartFadeIn(); }
     virtual Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept;
+    // 머티리얼을 등록한다(Docs/Design/UiToolkit 41.4절 b2 — 기술·수명은 UiMaterial.h).
+    // brush.material에 넣어 그린다. 판정(셰이더·형식 artifact·텍스처)은 그릴 때 하고 실패는 대체로
+    // 그린다(b3 표) — 등록은 기술 모양만 검사한다. 오류: textures 수 < referencedTextureCount는
+    // InvalidArgument, 머티리얼을 그리지 않는 렌더러는 Unsupported(기본).
+    //
+    // 사용 예:
+    //   auto id = renderer.CreateMaterial(desc);
+    //   if (id) { brush.material = id.Value(); }
+    virtual Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept;
+    // 파라미터·텍스처를 바꾼다(동적 인스턴스 값 — 프레임에 한 번 묶어 부른다). 파라미터 수는 등록
+    // 때와 같아야 하고, 텍스처는 referencedTextureCount 칸 이상이어야 한다(런타임 칸 수는 바뀔 수
+    // 있다). 값은 돌아오기 전에 복사된다(UiMaterial.h 수명). 오류: 모르는 id NotFound, 수가 틀리면
+    // InvalidArgument, 기본 Unsupported.
+    virtual Result<void> UpdateMaterial(UiMaterialId material,
+                                        Span<const material::MaterialParameterInfo> parameters,
+                                        Span<const UiTextureId> textures) noexcept;
+    // 해제한다. 이미 넘긴 프레임은 그때의 머티리얼로 그린다. 대체 머티리얼(SetDefaultMaterial)이면
+    // 대체도 지운다. 모르는 id는 무시한다.
+    virtual void ReleaseMaterial(UiMaterialId material) noexcept;
+    // 자기 머티리얼을 그릴 수 없는 brush가 대신 쓸 머티리얼이다(b3 대체 표 — 엔진 기본 머티리얼).
+    // 호스트가 부른다. NoUiMaterial은 대체를 지운다. 오류: 모르는 id NotFound, 기본 Unsupported.
+    virtual Result<void> SetDefaultMaterial(UiMaterialId material) noexcept;
+
     // 장치를 잃었는지다(어느 스레드에서나 부른다). 잃은 뒤에는 캐시에 남은 텍스처도 표시를 멈춘다.
     // 헤드리스 렌더러는 거짓이다.
     virtual bool IsDeviceLost() const noexcept;

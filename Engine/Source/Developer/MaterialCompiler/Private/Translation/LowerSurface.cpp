@@ -775,10 +775,16 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
         }
 
         record.Field(SurfaceField::Opacity) = opacity.Value();
-        // UE SubstrateCreateUIMaterial: Additive는 emissive × opacity다(SLC:677–716).
+        // UE SubstrateCreateUIMaterial: Additive는 emissive × saturate(opacity)다(SLC:677–716 —
+        // opacity를 먼저 0..1로 자른다. UI pass의 알파도 saturate한 opacity다).
         if (usage == SurfaceUsage::UserInterface &&
             context.Traits().blendMode == BlendMode::Additive) {
-            auto scaled = context.Binary(IrOp::Multiply, color.Value(), opacity.Value(),
+            auto clamped = context.Unary(IrOp::Saturate, opacity.Value(), NumberRule::FloatOnly);
+            if (!clamped) {
+                return Result<void>::Failure(clamped.Error());
+            }
+
+            auto scaled = context.Binary(IrOp::Multiply, color.Value(), clamped.Value(),
                                          NumberRule::FloatOnly);
             if (!scaled) {
                 return Result<void>::Failure(scaled.Error());

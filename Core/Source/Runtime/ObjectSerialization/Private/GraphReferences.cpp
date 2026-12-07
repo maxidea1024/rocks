@@ -74,7 +74,9 @@ Result<void> CheckExternalToken(TypeRegistry& types, StageData& data, uint32 ext
                                 HashMap<ImportKey, bool, ImportKeyHash>& recorded) noexcept {
     Budget& budget = data.budget;
     const TypeLease& declared = data.importLeases[externalIndex - 1];
-    if (expectation.schemaType != Guid{}) {
+    // 타입 없는 import(죽은 weak 대상)는 양립을 볼 선언 타입이 없다 — 쌍만 기록해 대상이 살아
+    // 있으면 2b가 실제 타입으로 판정한다.
+    if (expectation.schemaType != Guid{} && declared.IsValid()) {
         if (auto spent = budget.Spend(1); !spent) {
             return spent;
         }
@@ -157,6 +159,15 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
             return spent;
         }
 
+        // 빈 TypeId는 타입 없는 import다(빈 lease — 강한 값이 쓰면 아래 token 검사가 거부한다).
+        if (type == TypeId{}) {
+            if (!data.importLeases.TryPushBack(TypeLease{})) {
+                platform::Fatal("Object graph import lease reservation failed");
+            }
+
+            continue;
+        }
+
         auto lease = types.Acquire(type);
         if (!lease) {
             return Result<void>::Failure(lease.Error());
@@ -180,6 +191,12 @@ Result<void> ValidateReferenceTypes(Allocator& allocator, TypeRegistry& types, S
             const ReferenceToken& token = node.tokens[tokenIndex];
             const ReferenceExpectation& expectation = node.expectations[token.expectation];
             if (const uint32 external = ExternalIndexOf(token); external != 0) {
+                // 타입 없는 import는 죽은 대상이라 강한 값의 대상이 될 수 없다(강한 import는 생존
+                // 객체여야 한다 — 편의 복원의 죽은 import와 같은 StaleHandle).
+                if (!token.weak && !data.importLeases[external - 1].IsValid()) {
+                    return Result<void>::Failure(ErrorCode::StaleHandle);
+                }
+
                 if (auto checked = CheckExternalToken(types, data, external, expectation,
                                                       compatible, recorded);
                     !checked) {

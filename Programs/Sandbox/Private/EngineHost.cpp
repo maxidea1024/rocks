@@ -50,6 +50,7 @@
 #include <Platform/Process.h>
 #include <Progress/ProgressHub.h>
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Core/Optional.h>
 #include <Platform/Atomics.h>
 #include <Platform/Thread.h>
@@ -1353,7 +1354,7 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
         }
 
         if (auto begun = splash::StartupProgress::Begin(allocator, startupDesc)) {
-            if (auto source = begun.Value().MakeSplashSource(allocator, nullptr)) {
+            if (auto source = begun.Value().MakeSplashSource(allocator, TextContextSnapshot::Source())) {
                 desc.source = source.Value();
             }
 
@@ -1698,14 +1699,19 @@ uint32 CheckWorldScreen() noexcept {
         return 1;
     }
 
+    // 첫 항목(D3D12 Forward+)이 기준 영상과, 나머지는 첫 항목과 대조한다. setting은 더하는 설정
+    // 인자다(D3D12 Deferred — Renderer 28.6절 RS5e 두 경로 대조).
     struct Backend {
         const char* name;
         const char* argument;
         bool optional;
+        const char* setting;
     };
-    const Backend backends[] = {{"d3d12", "--graphics=d3d12", false},
-                                {"d3d11", "--graphics=d3d11", false},
-                                {"vulkan", "--graphics=vulkan", true}};
+    const Backend backends[] = {
+        {"d3d12", "--graphics=d3d12", false, nullptr},
+        {"d3d12-deferred", "--graphics=d3d12", false, "--set=render.path=1"},
+        {"d3d11", "--graphics=d3d11", false, nullptr},
+        {"vulkan", "--graphics=vulkan", true, nullptr}};
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
     (void)framesText.TryAppendFormat("{}", WorldScreenFrames);
@@ -1728,9 +1734,15 @@ uint32 CheckWorldScreen() noexcept {
             {backend.argument, StringView(backend.argument).ByteCount()},
             {"--capture", 9},
             {capture.CStr(), capture.View().ByteCount()},
-            {assignment.CStr(), assignment.View().ByteCount()}};
+            {assignment.CStr(), assignment.View().ByteCount()},
+            {backend.setting,
+             backend.setting != nullptr ? StringView(backend.setting).ByteCount() : 0}};
+        const usize argumentCount =
+            sizeof(arguments) / sizeof(arguments[0]) - (backend.setting != nullptr ? 0 : 1);
         static char errorText[SelfTestOutputBytes];
-        const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+        const ChildRun child =
+            RunChild(Span<const platform::ProcessArgument>(arguments, argumentCount), errorText,
+                     sizeof(errorText));
         raster::DecodeResult decoded(allocator);
         const bool captured =
             child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);

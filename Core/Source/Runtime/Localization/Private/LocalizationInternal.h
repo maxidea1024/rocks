@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Localization/TextPattern.h>
 #include <Core/Containers/Array.h>
 
@@ -99,6 +100,20 @@ struct CatalogData {
     String culture;
     uint64 revision = 0;
     Array<CatalogOwnedEntry> entries;
+};
+
+// 해석 문맥의 데이터다(TextContext.cpp). 만든 뒤 바뀌지 않는다. 원문 문맥(immortal)은 참조
+// 계수를 쓰지 않고 해제하지 않는다(프로세스 끝까지 산다).
+struct TextContextData {
+    explicit TextContextData(Allocator* owner) noexcept : allocator(owner) {
+    }
+
+    Allocator* allocator;
+    uint64 references = 1;
+    bool immortal = false;
+    uint64 revision = 0;
+    usize count = 0;
+    CatalogSnapshot chain[MaxTextCultureChain];
 };
 
 // 기본 문구 allocator다(프로세스 수명, 실패는 Fatal). intern 노드는 시험 override와 무관하게 늘

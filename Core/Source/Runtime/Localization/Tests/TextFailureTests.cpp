@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 using namespace rocks;
 namespace text_failure_tests_file {
@@ -46,7 +47,13 @@ Result<void> RunTextLifecycle(Allocator& allocator) noexcept {
     pattern.Value().Reset();
     name.Value().Reset();
     store.Close();
-    auto output = ResolveText(textClone, read.Value());
+    // 문맥이 catalog를 붙잡으므로 읽은 snapshot을 먼저 놓아도 된다.
+    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&read.Value(), 1));
+    if (!context) {
+        return Result<void>::Failure(context.Error());
+    }
+    read.Value().Reset();
+    auto output = ResolveText(textClone, context.Value());
     if (!output) {
         return Result<void>::Failure(output.Error());
     }
@@ -82,7 +89,7 @@ TEST(TextResolveEachAllocationFailurePreservesReusableHistoryAndSnapshot) {
     test::NFailAllocator output(outputBacking);
     {
         Text text;
-        CatalogSnapshot catalog;
+        TextContextSnapshot context;
         {
             ScopedTextAllocatorOverride scope(owner);
             Text pattern = Text::FromValue("{A}-{B}-{A}");
@@ -90,12 +97,12 @@ TEST(TextResolveEachAllocationFailurePreservesReusableHistoryAndSnapshot) {
             text = Text::Format(pattern, {{"A", a}, {"B", 17}});
             auto created = CatalogSnapshot::Create("en", 1, {});
             REQUIRE(text.IsValid() && created);
-            catalog = Move(created.Value());
+            context = test::localization::ContextOf(created.Value());
         }
         uint64 attempts;
         {
             ScopedTextAllocatorOverride scope(output);
-            auto result = ResolveText(text, catalog);
+            auto result = ResolveText(text, context);
             REQUIRE(result);
             CHECK(result.Value().value.View() == StringView("Alpha-17-Alpha"));
             attempts = output.Attempts();
@@ -105,14 +112,14 @@ TEST(TextResolveEachAllocationFailurePreservesReusableHistoryAndSnapshot) {
         for (uint64 nth = 1; nth <= attempts; ++nth) {
             ScopedTextAllocatorOverride scope(output);
             output.FailOnAttempt(nth);
-            auto failed = ResolveText(text, catalog);
+            auto failed = ResolveText(text, context);
             CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
             CHECK(outputBacking.Stats().liveAllocations == 0);
             CHECK(owner.Stats().liveAllocations == retained);
-            CHECK(catalog.Culture() == StringView("en"));
+            CHECK(context.Chain()[0].Culture() == StringView("en"));
             output.DisableFailure();
             {
-                auto retry = ResolveText(text, catalog);
+                auto retry = ResolveText(text, context);
                 REQUIRE(retry);
                 CHECK(retry.Value().value.View() == StringView("Alpha-17-Alpha"));
             }
@@ -148,7 +155,7 @@ TEST(TextFormatAllocationFailureLeavesExistingArgumentsUsable) {
             allocator.DisableFailure();
             Text retry = Text::Format(pattern, {args, 2});
             REQUIRE(retry.IsValid());
-            auto output = ResolveText(retry, {});
+            auto output = ResolveText(retry, TextContextSnapshot::Source());
             REQUIRE(output);
             CHECK(output.Value().value.View() == StringView("one/two"));
         }

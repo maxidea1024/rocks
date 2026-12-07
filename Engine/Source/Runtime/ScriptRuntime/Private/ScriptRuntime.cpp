@@ -27,8 +27,8 @@ bool GoneOrDestroyed(ErrorCode error) noexcept {
 ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
     : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
-      classes_(allocator), enums_(allocator), instances_(allocator), dirty_(allocator),
-      session_(allocator, &host_) {
+      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
+      dirty_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);
 }
 
@@ -42,6 +42,11 @@ ScriptRuntime::~ScriptRuntime() noexcept {
 
     if (!classes_.IsEmpty()) {
         platform::Fatal("ScriptRuntime destroyed while Sparks classes are registered");
+    }
+
+    // 런타임 struct 함수표는 기록의 배치를 가리킨다(12절 EI2f8e3d).
+    if (!structs_.IsEmpty()) {
+        platform::Fatal("ScriptRuntime destroyed while Sparks structs are registered");
     }
 
     // session(마지막 멤버)이 먼저 소멸하고 모듈은 그 뒤에 놓인다.

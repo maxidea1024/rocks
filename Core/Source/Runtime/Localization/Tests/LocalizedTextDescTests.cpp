@@ -7,6 +7,7 @@
 #include <Localization/LocalizationLog.h>
 #include <Localization/LocalizedTextDesc.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 using namespace rocks;
 namespace localized_text_desc_tests_file {
@@ -33,9 +34,9 @@ static_assert(!IsValidLocalizedTextTable(DuplicateTable));
 static_assert(!IsValidLocalizedTextTable(EmptyKeyTable));
 static_assert(!IsValidLocalizedTextTable(EmptyNamespaceTable));
 
-Result<String> Resolve(const Text& text, const CatalogSnapshot& catalog,
+Result<String> Resolve(const Text& text, const TextContextSnapshot& context,
                        TextResolveDiagnostics* diagnostics = nullptr) noexcept {
-    auto resolved = ResolveText(text, catalog);
+    auto resolved = ResolveText(text, context);
     if (!resolved) {
         return Result<String>::Failure(resolved.Error());
     }
@@ -69,7 +70,7 @@ public:
 constexpr uint32 SetupFailed = 0xFFFFFFFFu;
 
 // ResolveLocalizedText를 부르고 남긴 Localization Warning 수를 센다.
-uint32 CountResolveWarnings(const LocalizedTextDesc& desc, const CatalogSnapshot& catalog,
+uint32 CountResolveWarnings(const LocalizedTextDesc& desc, const TextContextSnapshot& context,
                             StringView expected) {
     SystemAllocator allocator;
     LogSystemConfig config;
@@ -83,7 +84,7 @@ uint32 CountResolveWarnings(const LocalizedTextDesc& desc, const CatalogSnapshot
 
     {
         LogInstallScope installed(logs);
-        auto shown = ResolveLocalizedText(desc, catalog);
+        auto shown = ResolveLocalizedText(desc, context);
         CHECK(shown);
         CHECK(shown && shown.Value().View() == expected);
         (void)logs.Pump();
@@ -145,14 +146,14 @@ TEST(MakeLocalizedTextResolvesSourceTranslationAndStaleTranslation) {
     REQUIRE(text);
 
     TextResolveDiagnostics diagnostics;
-    auto fallback = Resolve(text.Value(), CatalogSnapshot{}, &diagnostics);
+    auto fallback = Resolve(text.Value(), TextContextSnapshot::Source(), &diagnostics);
     REQUIRE(fallback);
     CHECK(fallback.Value().View() == "File");
 
     const CatalogEntry current[] = {{FileTextId, FileSourceRevision, "Fichier"}};
     auto catalog = CatalogSnapshot::Create("fr-FR", 1, {current, 1});
     REQUIRE(catalog);
-    auto translated = Resolve(text.Value(), catalog.Value(), &diagnostics);
+    auto translated = Resolve(text.Value(), test::localization::ContextOf(catalog.Value()), &diagnostics);
     REQUIRE(translated);
     CHECK(translated.Value().View() == "Fichier");
     CHECK(diagnostics.staleTranslations == 0);
@@ -160,7 +161,7 @@ TEST(MakeLocalizedTextResolvesSourceTranslationAndStaleTranslation) {
     const CatalogEntry stale[] = {{FileTextId, FileSourceRevision + 1, "Fichier"}};
     auto old = CatalogSnapshot::Create("fr-FR", 2, {stale, 1});
     REQUIRE(old);
-    auto staled = Resolve(text.Value(), old.Value(), &diagnostics);
+    auto staled = Resolve(text.Value(), test::localization::ContextOf(old.Value()), &diagnostics);
     REQUIRE(staled);
     CHECK(diagnostics.staleTranslations == 1);
 }
@@ -200,25 +201,25 @@ TEST(MakeLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     }
 }
 
-TEST(ResolveLocalizedTextWarnsOnlyWhenALoadedCatalogFallsBack) {
+TEST(ResolveLocalizedTextWarnsOnlyWhenATranslatedContextFallsBack) {
     SystemAllocator allocator;
-    // 빈 catalog: 원문이 정상이라 알리지 않는다.
-    CHECK(CountResolveWarnings(FileText, CatalogSnapshot{}, "File") == 0);
+    // 원문 언어(빈 사슬): 원문이 정상이라 알리지 않는다.
+    CHECK(CountResolveWarnings(FileText, TextContextSnapshot::Source(), "File") == 0);
 
     const CatalogEntry current[] = {{FileTextId, FileSourceRevision, "Fichier"}};
     auto translated = CatalogSnapshot::Create("fr-FR", 1, {current, 1});
     REQUIRE(translated);
-    CHECK(CountResolveWarnings(FileText, translated.Value(), "Fichier") == 0);
+    CHECK(CountResolveWarnings(FileText, test::localization::ContextOf(translated.Value()), "Fichier") == 0);
 
     const CatalogEntry stale[] = {{FileTextId, FileSourceRevision + 1, "Fichier"}};
     auto old = CatalogSnapshot::Create("fr-FR", 2, {stale, 1});
     REQUIRE(old);
-    CHECK(CountResolveWarnings(FileText, old.Value(), "File") == 1);
+    CHECK(CountResolveWarnings(FileText, test::localization::ContextOf(old.Value()), "File") == 1);
 
     const CatalogEntry other[] = {{CodeTextId("Strata.Shell", "Menu.Edit"), 1, "Edition"}};
     auto missing = CatalogSnapshot::Create("fr-FR", 3, {other, 1});
     REQUIRE(missing);
-    CHECK(CountResolveWarnings(FileText, missing.Value(), "File") == 1);
+    CHECK(CountResolveWarnings(FileText, test::localization::ContextOf(missing.Value()), "File") == 1);
 }
 
 TEST(ResolveLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
@@ -226,7 +227,7 @@ TEST(ResolveLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     test::NFailAllocator allocator(backing);
     ScopedTextAllocatorOverride scope(allocator);
     {
-        auto shown = ResolveLocalizedText(FileText, CatalogSnapshot{});
+        auto shown = ResolveLocalizedText(FileText, TextContextSnapshot::Source());
         REQUIRE(shown);
     }
 
@@ -234,7 +235,7 @@ TEST(ResolveLocalizedTextEveryAllocationFailureLeavesNoLeaks) {
     REQUIRE(attempts > 0);
     for (uint64 nth = 1; nth <= attempts; ++nth) {
         allocator.FailOnAttempt(nth);
-        auto shown = ResolveLocalizedText(FileText, CatalogSnapshot{});
+        auto shown = ResolveLocalizedText(FileText, TextContextSnapshot::Source());
         CHECK(!shown && shown.Error() == ErrorCode::OutOfMemory);
         CHECK(backing.Stats().liveAllocations == 0);
     }

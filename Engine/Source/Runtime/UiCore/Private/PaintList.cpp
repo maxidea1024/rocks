@@ -249,7 +249,9 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
     }
 
     PaintBox box{geometry, tint, layer};
-    box.resource = brush.resource;
+    box.resource = brush.material.IsNull() ? brush.resource : SlotHandle{};
+    box.material = brush.material;
+    box.materialSize = geometry.size;
     const bool crop = region.min != Vec2{} || region.max != geometry.size;
     const auto addPiece = [&](Vec2 origin) noexcept -> Result<void> {
         if (crop) {
@@ -268,8 +270,10 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
             box.uvEnd = uv + Vec2{span.x * ((end.x - origin.x) / extent.x),
                                   span.y * ((end.y - origin.y) / extent.y)};
             box.geometry = geometry.MakeChild(end - start, {1, 0, 0, 1, start.x, start.y}, {}, {});
+            origin = start;
         }
 
+        box.materialOrigin = origin;
         return TryAddBox(box);
     };
     if (brush.mode == BrushMode::RoundedBox) {
@@ -282,12 +286,21 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
                                : brush.outline.cornerRadii;
         box.outlineWidth = brush.outline.width;
         box.outlineColor = brush.outline.color;
+        if (!brush.material.IsNull()) {
+            // 머티리얼 TexCoord 0은 Image처럼 brush uv·mirror다(UE ElementBatcher 사각형 경로).
+            // 모양은 정점 로컬 uv(material.xy)로 정하므로 비머티리얼처럼 0..1에 묶이지 않는다.
+            const Box2<float> uv = brush.uv;
+            box.uvStart = {brush.mirrorX ? uv.max.x : uv.min.x,
+                           brush.mirrorY ? uv.max.y : uv.min.y};
+            box.uvEnd = {brush.mirrorX ? uv.min.x : uv.max.x, brush.mirrorY ? uv.min.y : uv.max.y};
+        }
+
         return addPiece({});
     }
 
     if (brush.mode == BrushMode::Image) {
         Box2<float> uv = brush.uv;
-        if (!brush.vectorImage.IsNull()) {
+        if (!brush.vectorImage.IsNull() && brush.material.IsNull()) {
             // 벡터 brush: 그릴 화소 크기로 래스터화한 자리로 바꾼다(17.2절). 화소 크기는 로컬 크기
             // x 누적 변환의 두 열 길이를 반올림한 것이다(UE FVectorCacheKey는 IntPoint로 버린다 —
             // float 오차로 1 px 큰 래스터가 생기지 않게 반올림한다).

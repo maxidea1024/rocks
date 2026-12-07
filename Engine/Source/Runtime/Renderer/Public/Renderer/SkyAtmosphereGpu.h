@@ -98,6 +98,11 @@ AddSkyAtmosphereViewLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderSe
                               const SkyAtmosphereSceneLuts& sceneLuts,
                               const SharedConstantBindings& bindings) noexcept;
 
+// 대기가 없는 view의 투명 pass가 묶는 빈 AP 볼륨을 만든다(28.5절 RS5d3 — 1×1×1 RGBA16Float, 빈
+// compute pass가 쓰기 상태로 연다). 셰이더는 SkyAtmosphere 상수가 0이면 읽지 않는다(UE 검은 볼륨
+// dummy 자리). 실패: 그래프 텍스처·arena 오류.
+ROCKS_RENDERER_API Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept;
+
 // view 하나의 하늘 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 ROCKS_RENDERER_API Result<void>

@@ -156,6 +156,21 @@ double World::GravityZ() const noexcept {
     return physicsScene_ != nullptr ? physicsScene_->GravityZ() : DefaultGravityZ;
 }
 
+Result<void> World::AddPhysicsVolume(ObjectHandle volume) noexcept {
+    if (volume.IsNull() || physicsVolumes_.Contains(volume)) {
+        return Result<void>::Success();
+    }
+
+    return physicsVolumes_.TryPushBack(volume);
+}
+
+void World::RemovePhysicsVolume(ObjectHandle volume) noexcept {
+    const usize index = physicsVolumes_.Find(volume);
+    if (index < physicsVolumes_.Size()) {
+        (void)physicsVolumes_.TryRemoveAtSwap(index);
+    }
+}
+
 Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {
     // 접점은 Initialized(Subsystem 초기화 중과 BeginPlay 전)와 TearingDown(정리 중)에만 바꾼다 —
     // 게임 진행 중에 바뀌면 body가 다른 장면을 가리킨다(PhysicsModule 7.1.1절).

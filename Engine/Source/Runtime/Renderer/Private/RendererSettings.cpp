@@ -20,6 +20,12 @@ constinit cvar::BootCVar<int32> DepthPrepassVar =
               "(0).")
         .Range(0, 1);
 
+constinit cvar::BootCVar<int32> RenderPathVar =
+    cvar::Boot("render.path", static_cast<int32>(RenderPath::ForwardPlus))
+        .Help("Render path of the host scene views: Forward+ (0) or Deferred (1).")
+        .Range(static_cast<int32>(RenderPath::ForwardPlus),
+               static_cast<int32>(RenderPath::Deferred));
+
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
         .Help("Forward+ light grid cell size in pixels.")
@@ -53,6 +59,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
     }
 
     return context.Register(renderer_settings_detail::DepthPrepassVar,
+                            renderer_settings_detail::RenderPathVar,
                             renderer_settings_detail::LightGridPixelSizeVar,
                             renderer_settings_detail::LightGridSizeZVar,
                             renderer_settings_detail::LightGridMaxLightsPerCellVar,
@@ -72,6 +79,10 @@ LightGridSettings LightGridSettingsFromCVars() noexcept {
 
 bool DepthPrepassSetting() noexcept {
     return renderer_settings_detail::DepthPrepassVar.Get() != 0;
+}
+
+RenderPath RenderPathSetting() noexcept {
+    return static_cast<RenderPath>(renderer_settings_detail::RenderPathVar.Get());
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

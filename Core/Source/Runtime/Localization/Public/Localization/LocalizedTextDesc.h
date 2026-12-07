@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Localization/CodeTextId.h>
-#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 
 namespace rocks {
 
@@ -35,15 +35,15 @@ ROCKS_LOCALIZATION_API TextId CodeTextId(StringView textNamespace, StringView ke
 // UTF-8)·할당 오류는 Text::Localized의 것.
 ROCKS_LOCALIZATION_API Result<Text> MakeLocalizedText(const LocalizedTextDesc& desc) noexcept;
 
-// desc를 catalog로 푼 문자열이다(UI 부품에 넘길 표시 문자열). catalog가 유효한데 번역이 없거나
-// 낡아 원문으로 보이면 namespace·key·culture와 함께 Warning을 남긴다(빈 catalog — 번역을 싣지 않은
-// 상태 — 는 원문이 정상이라 남기지 않는다). 오류는 MakeLocalizedText·ResolveText·할당 오류다.
+// desc를 context로 푼 문자열이다(UI 부품에 넘길 표시 문자열). 번역 언어에서 번역이 없거나 낡아
+// 원문으로 보이면 namespace·key·사슬 첫 culture와 함께 Warning을 남긴다(원문 언어 — 빈 사슬 — 는
+// 원문이 정상이라 남기지 않는다). 오류는 MakeLocalizedText·ResolveText의 것이다.
 //
 // 사용 예:
-//   auto shown = ResolveLocalizedText(FileMenuText, catalog);
+//   auto shown = ResolveLocalizedText(FileMenuText, provider.Acquire());
 //   if (shown) { menu.AddEntry(shown.Value().View(), action); }
 ROCKS_LOCALIZATION_API Result<String> ResolveLocalizedText(const LocalizedTextDesc& desc,
-                                                           const CatalogSnapshot& catalog) noexcept;
+                                                           const TextContextSnapshot& context) noexcept;
 
 // 표 안에 같은 (textNamespace, key)가 둘이면 AlreadyExists, 빈 textNamespace·key는
 // InvalidArgument다. 표를 쓰는 모듈이 시작 때 부른다(O(n^2) — 표는 수백 항목 이하다).

@@ -95,6 +95,27 @@ struct FlagContainers final : Object {
     ROCKS_PROPERTY(SaveGame) FlagSlot fixed[2];
 };
 
+// 복원 건너뛰기(FieldDecodePolicy::skippedFlags — Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md
+// 11.3절) fixture다: SaveGame 값 필드, 플래그 없는 struct 필드·struct 원소 배열(안의 SaveGame 멤버
+// FlagSlot::kept — 멤버 단위 건너뛰기), SaveGame 강한 참조(건너뛴 참조는 간선이 아니다)와 플래그
+// 없는 강한 참조, SaveGame Required 참조(Required 실효 값 검사에서 빠진다)를 담는다
+// (FieldDecodeSkipTests).
+ROCKS_CLASS()
+struct SkipHolder final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit SkipHolder(Allocator& allocator) noexcept : slots(allocator) {
+    }
+
+    ROCKS_PROPERTY(SaveGame) int32 score = 0;
+    ROCKS_PROPERTY() int32 plain = 0;
+    ROCKS_PROPERTY() FlagSlot slot;
+    ROCKS_PROPERTY() Array<FlagSlot> slots;
+    ROCKS_PROPERTY(SaveGame) ObjectRef<Object> skippedLink;
+    ROCKS_PROPERTY() ObjectRef<Object> link;
+    ROCKS_PROPERTY(SaveGame, Required) ObjectRef<Object> needed;
+};
+
 // LazyLoad(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절) fixture다. LazySlot은 플래그 없는
 // 소프트 참조 멤버를 담은 struct이고, LazyHolder는 LazyLoad를 단 소프트 참조·배열·struct
 // 필드(struct 멤버로 전파)와 플래그 없는 소프트 참조를 담는다(유효 플래그 시험 —

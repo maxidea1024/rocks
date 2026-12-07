@@ -219,7 +219,7 @@ struct ProgressSelfStep {
 
 ProgressSelfStep ReadSelfProgress(const ProgressTaskRecord& record) noexcept;
 
-// 문구의 원문(source culture)이다(9.2절 — invalid CatalogSnapshot으로 fallback 원문을 얻는다).
+// 문구의 원문(source culture)이다(9.2절 — 원문 언어 문맥 TextContextSnapshot::Source로 푼다).
 Result<ResolvedText> ProgressSourceText(const Text& text) noexcept;
 
 } // namespace rocks::detail
