@@ -264,6 +264,10 @@ TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {
         DrawBatch batch(bench.allocator);
         REQUIRE(BuildBoxes(batch, bench.allocator, texture.Value(), 2));
         UiDrawBuffer buffer(bench.allocator);
+        // 머티리얼 시간은 Clear를 넘어 남고(호스트가 프레임마다 넣는다) 대상마다 복사된다(41.11절
+        // b3b 10항).
+        buffer.SetMaterialTime({1.5f, 2.5f, 0.25f});
+        buffer.Clear();
         REQUIRE(buffer.AddOffscreen(target.Value(), 32, 16, {0, 0, 0, 1}, batch));
         FrameArena arena(bench.allocator);
         auto packet = renderer.RecordWindows(arena, buffer);
@@ -272,6 +276,8 @@ TEST(UiRender_LaneRendererCopiesDrawBufferIndependently) {
         const UiFrameTarget& copy = packet.Value().Targets()[0];
         CHECK(copy.renderTarget == renderer.HandleOf(target.Value()));
         CHECK(copy.window.IsNull() && copy.width == 32 && copy.height == 16);
+        CHECK(copy.materialTime.time == 1.5f && copy.materialTime.realTime == 2.5f &&
+              copy.materialTime.deltaTime == 0.25f);
         REQUIRE(copy.batch.commands.Size() == batch.Commands().Size());
         REQUIRE(copy.batch.vertices.Size() == batch.Vertices().Size());
         // 명령의 텍스처 id는 렌더 handle과 sampling으로 바뀐다.

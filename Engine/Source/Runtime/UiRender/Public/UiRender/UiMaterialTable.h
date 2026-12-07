@@ -232,6 +232,10 @@ public:
         return Find(default_);
     }
 
+    // 살아 있고 artifact를 고른 행 가운데 bundleId 셰이더 묶음을 쓰는 것이 있는가다(렌더러가 쓰지
+    // 않는 묶음의 파이프라인을 놓는다 — 41.11절 10항).
+    bool UsesBundle(uint64 bundleId) const noexcept;
+
     uint32 LiveCount() const noexcept {
         return liveCount_;
     }

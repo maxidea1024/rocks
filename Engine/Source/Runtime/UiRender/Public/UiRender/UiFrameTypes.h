@@ -3,6 +3,7 @@
 #include <RenderBase/RenderHandle.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/Rendering/UiDrawTypes.h>
+#include <UiCore/Rendering/UiMaterial.h>
 #include <UiCore/Rendering/UiSceneRecord.h>
 
 namespace rocks::ui {
@@ -43,6 +44,8 @@ struct UiFrameTarget {
     LinearColor clear{0, 0, 0, 1};
     UiFrameBatch batch;
     Span<UiFramePass> passes;
+    // 머티리얼 시간이다(UiDrawBuffer::MaterialTime의 복사 — 이 대상의 표면·장면 batch에도 쓴다).
+    UiMaterialTime materialTime;
 };
 
 } // namespace rocks::ui
