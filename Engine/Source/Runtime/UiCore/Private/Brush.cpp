@@ -14,7 +14,8 @@ bool Brush::IsValid() const noexcept {
            outlineValid && imageSize.IsFinite() && imageSize.x >= 0 && imageSize.y >= 0 &&
            uv.IsValid() && margin.IsFinite() && margin.x >= 0 && margin.y >= 0 && margin.z >= 0 &&
            margin.w >= 0 && margin.x + margin.z <= 1 && margin.y + margin.w <= 1 &&
-           tint.IsFinite() && (vectorImage.IsNull() || mode == BrushMode::Image);
+           tint.IsFinite() &&
+           (vectorImage.IsNull() || mode == BrushMode::Image || !material.IsNull());
 }
 
 Brush Brush::RoundedBox(LinearColor fill, float radius, LinearColor outlineColor,

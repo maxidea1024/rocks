@@ -74,12 +74,13 @@ public:
     virtual Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept;
     // 파라미터·텍스처를 바꾼다(동적 인스턴스 값 — 프레임에 한 번 묶어 부른다). 파라미터 수는 등록
     // 때와 같아야 하고, 텍스처는 referencedTextureCount 칸 이상이어야 한다(런타임 칸 수는 바뀔 수
-    // 있다). 수명은 CreateMaterial과 같다(이전 값 표는 이 갱신이 적용된 프레임의 GPU 완료까지
-    // 산다). 오류: 모르는 id NotFound, 수가 틀리면 InvalidArgument, 기본 Unsupported.
+    // 있다). 값은 돌아오기 전에 복사된다(UiMaterial.h 수명). 오류: 모르는 id NotFound, 수가 틀리면
+    // InvalidArgument, 기본 Unsupported.
     virtual Result<void> UpdateMaterial(UiMaterialId material,
                                         Span<const material::MaterialParameterInfo> parameters,
                                         Span<const UiTextureId> textures) noexcept;
-    // 해제한다. 이미 넘긴 프레임은 그때의 머티리얼로 그린다. 모르는 id는 무시한다.
+    // 해제한다. 이미 넘긴 프레임은 그때의 머티리얼로 그린다. 대체 머티리얼(SetDefaultMaterial)이면
+    // 대체도 지운다. 모르는 id는 무시한다.
     virtual void ReleaseMaterial(UiMaterialId material) noexcept;
     // 자기 머티리얼을 그릴 수 없는 brush가 대신 쓸 머티리얼이다(b3 대체 표 — 엔진 기본 머티리얼).
     // 호스트가 부른다. NoUiMaterial은 대체를 지운다. 오류: 모르는 id NotFound, 기본 Unsupported.

@@ -1,7 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
@@ -137,6 +137,78 @@ TEST(UiCore_MaterialBrushRoundedBoxAndCrop) {
     CHECK(Near(vertices[4].material.x, 0.25f) && Near(vertices[6].material.x, 0.75f));
 }
 
+TEST(UiCore_MaterialBrushRoundedBoxKeepsBrushUv) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    // 머티리얼 둥근 상자의 TexCoord 0은 Image처럼 brush uv(tiling)·mirror다(UE 사각형 경로).
+    Brush rounded = Brush::RoundedBox({1, 1, 1, 1}, 4.0f, {0, 0, 0, 1}, 1.0f);
+    rounded.material = MaterialA;
+    rounded.uv = {{0, 0}, {2, 2}};
+    rounded.mirrorX = true;
+    REQUIRE(list.TryAddBrush(Placed(80, 24), rounded, {1, 1, 1, 1}, 0));
+    // 머티리얼이 없는 둥근 상자는 셰이더가 uv로 모양을 정하므로 0..1 그대로다.
+    Brush plain = Brush::RoundedBox({1, 1, 1, 1}, 4.0f, {0, 0, 0, 1}, 1.0f);
+    plain.uv = {{0, 0}, {2, 2}};
+    REQUIRE(list.TryAddBrush(Placed(80, 24, 100), plain, {1, 1, 1, 1}, 0));
+    const Span<const PaintBox> boxes = list.Boxes();
+    REQUIRE(boxes.Size() == 2);
+    CHECK(boxes[0].uvStart == Vec2(2, 0) && boxes[0].uvEnd == Vec2(0, 2));
+    CHECK(boxes[1].uvStart == Vec2(0, 0) && boxes[1].uvEnd == Vec2(1, 1));
+    // 모양 uv(정점 로컬 uv)는 brush uv와 무관하게 0..1이다.
+    DrawBatch batch(allocator);
+    REQUIRE(batch.Build(list));
+    CHECK(LocalUvsFollowPositions(batch.Vertices().Slice(0, 4), {0, 0}, {80, 24}, 1.0f));
+}
+
+TEST(UiCore_MaterialBrushPixelSizeRotatedAndNonUniform) {
+    SystemAllocator allocator;
+    // 픽셀 크기는 로컬 크기 x 누적 변환 두 열 길이다(41.10절 — UE는 layout 배율만). 90도 회전은
+    // 열 길이가 1이라 로컬 크기 그대로, 비균등 배율 (2, 3)은 축마다 따로 곱한다.
+    PaintList rotated(allocator);
+    REQUIRE(rotated.TryAddBrush(Geometry::Root({64, 32}, {0, 1, -1, 0, 50, 0}),
+                                MaterialBrush(BrushMode::Image, MaterialA), {1, 1, 1, 1}, 0));
+    DrawBatch turned(allocator);
+    REQUIRE(turned.Build(rotated));
+    REQUIRE(turned.Vertices().Size() == 4);
+    CHECK(turned.Vertices()[0].material == Vec4(0, 0, 64, 32));
+    CHECK(turned.Vertices()[2].material == Vec4(1, 1, 64, 32));
+
+    PaintList stretched(allocator);
+    REQUIRE(stretched.TryAddBrush(Geometry::Root({64, 32}, {2, 0, 0, 3, 0, 0}),
+                                  MaterialBrush(BrushMode::Image, MaterialA), {1, 1, 1, 1}, 0));
+    DrawBatch scaled(allocator);
+    REQUIRE(scaled.Build(stretched));
+    REQUIRE(scaled.Vertices().Size() == 4);
+    CHECK(scaled.Vertices()[0].material == Vec4(0, 0, 128, 96));
+    CHECK(scaled.Vertices()[2].material == Vec4(1, 1, 128, 96));
+}
+
+TEST(UiCore_MaterialBrushNineSliceCropAndMirror) {
+    SystemAllocator allocator;
+    // 9분할을 잘라 그려도(영역 그리기) 남은 조각은 brush 전체 기준 로컬 uv다. mirror는 TexCoord
+    // 0에만 들어가고 로컬 uv에는 들어가지 않는다(UE MaterialTexCoords).
+    PaintList list(allocator);
+    Brush box = MaterialBrush(BrushMode::Box, MaterialA);
+    box.mirrorX = true;
+    REQUIRE(list.TryAddBrushRegion(Placed(64, 32, 100), box, {1, 1, 1, 1}, 0, {{8, 0}, {40, 32}}));
+    REQUIRE(!list.Boxes().IsEmpty());
+    for (const PaintBox& piece : list.Boxes()) {
+        CHECK(piece.material == MaterialA && piece.materialSize == Vec2(64, 32));
+    }
+
+    DrawBatch batch(allocator);
+    REQUIRE(batch.Build(list));
+    CHECK(LocalUvsFollowPositions(batch.Vertices(), {100, 0}, {64, 32}, 1.0f));
+    float smallest = 1.0f;
+    float largest = 0.0f;
+    for (const DrawVertex& vertex : batch.Vertices()) {
+        smallest = math::Min(smallest, vertex.material.x);
+        largest = math::Max(largest, vertex.material.x);
+    }
+
+    CHECK(Near(smallest, 0.125f) && Near(largest, 0.625f));
+}
+
 TEST(UiCore_MaterialBrushWinsOverVectorImage) {
     SystemAllocator allocator;
     PaintList list(allocator);
@@ -146,6 +218,12 @@ TEST(UiCore_MaterialBrushWinsOverVectorImage) {
     REQUIRE(list.TryAddBrush(Placed(16, 16), brush, {1, 1, 1, 1}, 0));
     REQUIRE(list.Boxes().Size() == 1);
     CHECK(list.Boxes()[0].material == MaterialA && list.Boxes()[0].resource.IsNull());
+    // 머티리얼이 vectorImage를 대신 쓰므로 9분할 모드도 유효하다(머티리얼 없는 벡터 9분할은
+    // 아니다).
+    brush.mode = BrushMode::Box;
+    CHECK(brush.IsValid());
+    brush.material = NoUiMaterial;
+    CHECK(!brush.IsValid());
 }
 
 TEST(UiCore_MaterialBatchSplitsAtMaterialBoundary) {
