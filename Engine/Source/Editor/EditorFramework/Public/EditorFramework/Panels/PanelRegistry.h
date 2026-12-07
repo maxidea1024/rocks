@@ -18,7 +18,7 @@ using PanelContentFactory = Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>
 using PanelLabelFactory =
     Delegate<Result<SharedPtr<ui::TextLabel>>(StringView, const ui::FontStyle&)>;
 
-// 패널 하나의 등록 정보다. 문자열은 Register가 복사한다(표시 이름은 셸 catalog로 풀어 담는다).
+// 패널 하나의 등록 정보다. 문자열은 Register가 복사한다(표시 이름은 셸 문맥으로 풀어 담는다).
 struct PanelDesc {
     // 배치 저장과 다시 열기에 쓰는 고정 ID다(표시 문자열과 분리 — 독 영역 규칙).
     StringView id{};
@@ -44,9 +44,9 @@ struct PanelDesc {
 //   (void)panels.Open("Log");
 class ROCKS_EDITORFRAMEWORK_API PanelRegistry {
 public:
-    // area는 패널을 여는 주 독 영역, catalog는 표시 이름을 푸는 셸 catalog다(둘 다 이 객체보다
-    // 오래 산다).
-    PanelRegistry(Allocator& allocator, ui::DockManager& area, const CatalogSnapshot& catalog,
+    // area는 패널을 여는 주 독 영역이다(이 객체보다 오래 산다). context는 표시 이름을 푸는 셸
+    // 문맥이다(사본을 쥔다).
+    PanelRegistry(Allocator& allocator, ui::DockManager& area, const TextContextSnapshot& context,
                   PanelLabelFactory&& makeLabel) noexcept;
 
     PanelRegistry(const PanelRegistry&) = delete;
@@ -84,7 +84,7 @@ private:
 
     Allocator& allocator_;
     ui::DockManager& area_;
-    const CatalogSnapshot& catalog_;
+    TextContextSnapshot context_;
     PanelLabelFactory makeLabel_;
     Array<UniquePtr<Entry>> entries_;
 };

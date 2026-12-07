@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Text.h>
 #include <Localization/TextAllocatorOverride.h>
+#include "TextContextTestSupport.h"
 
 using namespace rocks;
 namespace text_tests_file {
@@ -12,8 +13,9 @@ constexpr TextId GreetingId{10, 20};
 constexpr char Korean[] = "\xED\x95\x9C\xEA\xB8\x80";
 constexpr char Emoji[] = "\xF0\x9F\x8E\xAE";
 
-void CheckText(const Text& text, StringView expected, const CatalogSnapshot& catalog = {}) {
-    auto resolved = ResolveText(text, catalog);
+void CheckText(const Text& text, StringView expected,
+               const TextContextSnapshot& context = TextContextSnapshot::Source()) {
+    auto resolved = ResolveText(text, context);
     REQUIRE(resolved);
     CHECK(resolved.Value().value.View() == expected);
 }
@@ -39,7 +41,7 @@ TEST(TextFromValueOwnsUtf8AndEmbeddedNullAfterInputDestruction) {
             }
         }
         const char expected[] = {'a', '\0', '\xED', '\x95', '\x9C'};
-        auto output = ResolveText(text, {});
+        auto output = ResolveText(text, TextContextSnapshot::Source());
         REQUIRE(output);
         text.Reset();
         CHECK(output.Value().value.View() == StringView(expected, sizeof(expected)));
@@ -94,15 +96,16 @@ TEST(TextLocalizedDistinguishesMissingStaleAndMatchingTranslation) {
         ScopedTextAllocatorOverride scope(allocator);
         auto text = Text::Localized(GreetingId, 2, "source fallback");
         REQUIRE(text);
-        auto missing = ResolveText(text.Value(), {});
+        auto missing = ResolveText(text.Value(), TextContextSnapshot::Source());
         REQUIRE(missing);
         CHECK(missing.Value().value.View() == StringView("source fallback"));
-        CHECK(missing.Value().diagnostics.missingTranslations == 1);
+        // 원문 언어(빈 사슬)는 번역을 찾지 않으므로 세지 않는다(5.6절).
+        CHECK(missing.Value().diagnostics.missingTranslations == 0);
         CHECK(missing.Value().diagnostics.staleTranslations == 0);
         const CatalogEntry staleEntry[] = {{GreetingId, 1, "old translation"}};
         auto staleCatalog = CatalogSnapshot::Create("ko", 10, {staleEntry, 1});
         REQUIRE(staleCatalog);
-        auto stale = ResolveText(text.Value(), staleCatalog.Value());
+        auto stale = ResolveText(text.Value(), test::localization::ContextOf(staleCatalog.Value()));
         REQUIRE(stale);
         CHECK(stale.Value().value.View() == StringView("source fallback"));
         CHECK(stale.Value().diagnostics.missingTranslations == 0);
@@ -110,7 +113,7 @@ TEST(TextLocalizedDistinguishesMissingStaleAndMatchingTranslation) {
         const CatalogEntry correctEntry[] = {{GreetingId, 2, Korean}};
         auto correctCatalog = CatalogSnapshot::Create("ko", 11, {correctEntry, 1});
         REQUIRE(correctCatalog);
-        auto translated = ResolveText(text.Value(), correctCatalog.Value());
+        auto translated = ResolveText(text.Value(), test::localization::ContextOf(correctCatalog.Value()));
         REQUIRE(translated);
         CHECK(translated.Value().value.View() == StringView(Korean));
         CHECK(translated.Value().diagnostics.missingTranslations == 0);
@@ -118,7 +121,7 @@ TEST(TextLocalizedDistinguishesMissingStaleAndMatchingTranslation) {
         const CatalogEntry unrelatedEntry[] = {{{100, 200}, 2, "unrelated"}};
         auto unrelated = CatalogSnapshot::Create("en", 3, {unrelatedEntry, 1});
         REQUIRE(unrelated);
-        auto absent = ResolveText(text.Value(), unrelated.Value());
+        auto absent = ResolveText(text.Value(), test::localization::ContextOf(unrelated.Value()));
         REQUIRE(absent);
         CHECK(absent.Value().value.View() == StringView("source fallback"));
         CHECK(absent.Value().diagnostics.missingTranslations == 1);
@@ -215,7 +218,7 @@ TEST(TextFormatParsesSelectedTranslationAndCountsRepeatedLocalizedVisits) {
         const CatalogEntry entries[] = {{GreetingId, 1, "{Person} / {Person}"}};
         auto catalog = CatalogSnapshot::Create("ko", 2, {entries, 1});
         REQUIRE(catalog);
-        auto result = ResolveText(text, catalog.Value());
+        auto result = ResolveText(text, test::localization::ContextOf(catalog.Value()));
         REQUIRE(result);
         CHECK(result.Value().value.View() == StringView("Rocks / Rocks"));
         CHECK(result.Value().diagnostics.missingTranslations == 2);
@@ -232,29 +235,29 @@ TEST(TextResolveOutputDepthAndWorkLimitsFailWithoutMutatingInputs) {
         TextResolveLimits limits;
         limits.maxOutputBytes = 4;
         limits.maxDepth = 1;
-        auto exact = ResolveText(literal, {}, limits);
+        auto exact = ResolveText(literal, TextContextSnapshot::Source(), limits);
         REQUIRE(exact);
         CHECK(exact.Value().value.View() == StringView(Emoji));
         limits.maxOutputBytes = 3;
-        auto overOutput = ResolveText(literal, {}, limits);
+        auto overOutput = ResolveText(literal, TextContextSnapshot::Source(), limits);
         CHECK(!overOutput && overOutput.Error() == ErrorCode::CapacityExceeded);
         limits = {};
         limits.maxWork = 0;
-        auto overWork = ResolveText(literal, {}, limits);
+        auto overWork = ResolveText(literal, TextContextSnapshot::Source(), limits);
         CHECK(!overWork && overWork.Error() == ErrorCode::CapacityExceeded);
         limits = {};
         limits.maxDepth = 65;
-        auto invalidDepth = ResolveText(literal, {}, limits);
+        auto invalidDepth = ResolveText(literal, TextContextSnapshot::Source(), limits);
         CHECK(!invalidDepth && invalidDepth.Error() == ErrorCode::InvalidArgument);
         Text pattern = Text::FromValue("{V}");
         Text formatted = FormatOne(pattern, "V", literal);
         REQUIRE(formatted.IsValid());
         limits = {};
         limits.maxDepth = 1;
-        auto tooShallow = ResolveText(formatted, {}, limits);
+        auto tooShallow = ResolveText(formatted, TextContextSnapshot::Source(), limits);
         CHECK(!tooShallow && tooShallow.Error() == ErrorCode::CapacityExceeded);
         limits.maxDepth = 2;
-        auto enough = ResolveText(formatted, {}, limits);
+        auto enough = ResolveText(formatted, TextContextSnapshot::Source(), limits);
         REQUIRE(enough);
         CHECK(enough.Value().value.View() == StringView(Emoji));
         CheckText(literal, Emoji);
@@ -283,7 +286,7 @@ TEST(TextCreationLimitsAndSharedDeepHistoryReleaseNeedNoAllocation) {
             chain = Move(next);
         }
         Text clone = chain.Clone();
-        auto bounded = ResolveText(chain, {});
+        auto bounded = ResolveText(chain, TextContextSnapshot::Source());
         CHECK(!bounded && bounded.Error() == ErrorCode::CapacityExceeded);
         failing.FailOnAttempt(1);
         chain.Reset();
@@ -308,7 +311,7 @@ TEST(TextResolveMaximumDepthBoundaryHasExactGolden) {
         CheckText(chain, "x");
         Text tooDeep = FormatOne(pattern, "V", chain);
         REQUIRE(tooDeep.IsValid());
-        auto rejected = ResolveText(tooDeep, {});
+        auto rejected = ResolveText(tooDeep, TextContextSnapshot::Source());
         CHECK(!rejected && rejected.Error() == ErrorCode::CapacityExceeded);
     }
     CHECK(allocator.Stats().liveAllocations == 0);

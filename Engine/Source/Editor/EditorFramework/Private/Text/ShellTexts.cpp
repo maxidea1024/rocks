@@ -6,7 +6,7 @@
 
 namespace rocks::editor {
 
-Result<void> ShellTexts::Resolve(const CatalogSnapshot& catalog) noexcept {
+Result<void> ShellTexts::Resolve(const TextContextSnapshot& context) noexcept {
     if (!strings_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -17,7 +17,7 @@ Result<void> ShellTexts::Resolve(const CatalogSnapshot& catalog) noexcept {
     }
 
     for (const LocalizedTextDesc& desc : table) {
-        auto resolved = ResolveLocalizedText(desc, catalog);
+        auto resolved = ResolveLocalizedText(desc, context);
         if (!resolved) {
             Log::Error(LogEditorFramework, "Shell text '{Key}' could not be resolved ({Error})",
                        desc.key, ErrorCodeName(resolved.Error()));

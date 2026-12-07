@@ -29,6 +29,7 @@ LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 �
 
 ### 11.2 순서와 선행
 
+- LZ2에서 함께 맞출 쓰는 곳(다른 세션 알림, 2026-12-05): UI 알림(`NotificationInfo` — UW4u-a2)은 표시 글자가 `Text`이고 고정 문구가 `Loc`이지만 만들 때 `shaper->Resolve`로 한 번 풀어 셰이핑하므로 언어가 바뀌어도 다시 풀지 않는다 — 9.2절 revision 캐시로 다시 풀게 한다. 필터 막대(UW4u-a1)의 메뉴·툴팁 문구는 메뉴 빌더가 StringView를 받아 영어 원문 상수다 — 메뉴 API Text 전환과 함께 옮긴다.
 - LZ1 → LZ2는 연달아 한다(하드코딩 문자열을 먼저 없앤다). LZ1은 Localization과 그 쓰는 곳(약 170곳의 `Text::Invariant`, allocator 인자)을 바꾸므로 여러 세션의 파일에 닿는다. 착수 전에 공지하고 짧게 끝낸다.
 - LZ2는 UI 세션의 진행 중 작업과 같은 파일을 많이 고친다. 시작 전에 UI 세션과 범위·순서를 맞춘다.
 - LZ1의 영속 형태 CodeLiteral과 `valueAllocator` 정리는 리플렉션·ObjectSerialization 쪽과 함께 정한다.
