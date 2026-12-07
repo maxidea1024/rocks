@@ -1027,16 +1027,17 @@ TEST(Movement_ReflectionAndSaveRoundTrip) {
         usize fields;
     };
 
-    // 필드 수는 상속분 포함(Component 3, SceneComponent 12 — 태그 ER 31.4절 포함). Movement 9,
-    // Rotating 3, Projectile 22(이벤트 projectileStopped·projectileBounced 포함 — 34.8절),
-    // PathMover 16(teleportType·checkIfStillInWorld, 이벤트 다섯 포함 — 26.1절·34.8절), SpringArm
-    // 17 (probeChannel — 34.5절).
+    // 필드 수는 상속분 포함(Component 3, SceneComponent 14 — 태그 ER 31.4절, 물리 볼륨 35.14절
+    // 포함). Movement 11(물리 볼륨 등록 둘 — 35.14절), Rotating 3, Projectile 22(이벤트
+    // projectileStopped·projectileBounced 포함 — 34.8절), PathMover 16(teleportType·
+    // checkIfStillInWorld, 이벤트 다섯 포함 — 26.1절·34.8절), SpringArm 17 (probeChannel —
+    // 34.5절).
     const Expected expected[] = {
-        {ObjectTypeIdOf<MovementComponent>(), ObjectTypeIdOf<Component>(), 12},
-        {ObjectTypeIdOf<RotatingMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 15},
-        {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 34},
-        {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(), 28},
-        {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(), 29},
+        {ObjectTypeIdOf<MovementComponent>(), ObjectTypeIdOf<Component>(), 14},
+        {ObjectTypeIdOf<RotatingMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 17},
+        {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(), 36},
+        {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(), 30},
+        {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(), 31},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

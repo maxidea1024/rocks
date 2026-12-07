@@ -38,6 +38,25 @@ public:
     ConstructionContext(const ConstructionContext&) = delete;
     ConstructionContext& operator=(const ConstructionContext&) = delete;
 
+    // 이 트랜잭션의 Create(선언 subobject 생성 포함)가 hold의 붙잡힌 슬롯에 객체를 되살리게 한다
+    // (ObjectSlotHold — Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.4절). (Outer, 이름
+    // 비교 열쇠)가 hold 항목과 같은 Create는 그 슬롯에 같은 handle로 만들고, 그 슬롯이 아직
+    // 붙잡히지 않았으면(살아 있음·회수 대기·이미 되살림) 11단계 뒤 InvalidArgument다. 같은 항목이
+    // 없는 Create는 보통 생성이다. hold는 트랜잭션이 끝날 때까지 살아 있어야 하고 바꾸지 않는다 —
+    // 그 사이 놓거나 이동한 hold로 하는 Create는 보통 생성으로 넘어가지 않고 InvalidArgument다.
+    //
+    // 오류: 트랜잭션 상태(CheckOpen 규칙), hold가 다른 Registry의 것(InvalidArgument — 빈 hold는
+    // 받는다). 실패해도 트랜잭션을 오류로 고정하지 않는다.
+    //
+    // 사용 예:
+    //   ConstructionContext transaction(registry, access);
+    //   if (auto revive = transaction.ReviveFrom(hold); !revive) {
+    //       return revive;
+    //   }
+    Result<void> ReviveFrom(const ObjectSlotHold& hold) noexcept;
+    // 임시 묶음은 문장 끝에 놓여 매달린다.
+    Result<void> ReviveFrom(const ObjectSlotHold&&) = delete;
+
     // type 객체를 outer 아래 name으로 만든다(Docs/Design/ObjectFoundations.ko.md 1절). 공개 전
     // 객체도 생성 때부터 이름을 점유하므로 다른 트랜잭션이 같은 이름을 만들 수 없다.
     //
@@ -515,6 +534,8 @@ private:
     ObjectRegistry& registry_;
     ObjectAccessContext access_;
     const void* worldOnlyCreationKey_ = nullptr;
+    // 되살리기 묶음이다(ReviveFrom — 없으면 null).
+    const ObjectSlotHold* revive_ = nullptr;
     Array<ObjectHandle> staged_;
     uint64 transaction_ = 0;
     ErrorCode error_ = ErrorCode::None;

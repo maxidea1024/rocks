@@ -383,6 +383,8 @@ void FloatingPawnMovement::ApplyControlInputToVelocity(double deltaSeconds) noex
 SpectatorPawnMovement::SpectatorPawnMovement(Allocator& allocator) noexcept
     : FloatingPawnMovement(allocator) {
     deceleration_ = DefaultSpectatorDeceleration;
+    // UE ASpectatorPawn 생성자(SpectatorPawn.cpp:25): 관전자는 물리 볼륨을 추적하지 않는다.
+    SetComponentShouldUpdatePhysicsVolume(false);
 }
 
 void SpectatorPawnMovement::OnTick(const TickContext& context) noexcept {

@@ -927,6 +927,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MovementComponent::autoRegisterPhysicsVolumeUpdates_",
+      "id": "c4d39f368ce443c093c1fab51102892d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MovementComponent::autoRegisterUpdatedComponent_",
       "id": "469a5beaf5454e8fad5424697cd76519",
       "aliases": [],
@@ -936,6 +943,13 @@
       "kind": "field",
       "name": "rocks::MovementComponent::autoUpdateTickRegistration_",
       "id": "07df18abcaf0456c88647cbb92cf1c78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MovementComponent::componentShouldUpdatePhysicsVolume_",
+      "id": "3090e3e350b349f7bd8848725f492f20",
       "aliases": [],
       "retired": false
     },
@@ -1153,6 +1167,41 @@
       "kind": "field",
       "name": "rocks::PathMoverComponent::teleportType_",
       "id": "e76226c44c564223887997e77370fbe2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsVolume::fluidFriction_",
+      "id": "e1b1c5a1061a4e53b28d8be1dcc58594",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsVolume::physicsOnContact_",
+      "id": "21a542c7f2204fa0a531ce5089089cc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsVolume::priority_",
+      "id": "ab12b2053442468e805a3191cbe78126",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsVolume::terminalVelocity_",
+      "id": "04de8c5af1b44250a5c01712ac95fd57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsVolume::waterVolume_",
+      "id": "b72b236e73a7460f993e89903b1a96aa",
       "aliases": [],
       "retired": false
     },
@@ -2502,8 +2551,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SceneComponent::physicsVolumeChanged",
+      "id": "992aa5d861c4433999f9b84a58f42918",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SceneComponent::relative_",
       "id": "1713d9606fad4c06b1796784725b290c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SceneComponent::shouldUpdatePhysicsVolume_",
+      "id": "24c8f6b4a6c24fcfacfe340ab50533c3",
       "aliases": [],
       "retired": false
     },
@@ -3153,6 +3216,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::PhysicsVolume::collisionComponent",
+      "id": "a2a74ab6eca94789bc4651e9628c4ecc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::PlaneReflectionCapture::captureComponent",
       "id": "b1a2c1ae078f4186bd58abfa87ddadcd",
       "aliases": [],
@@ -3463,6 +3533,13 @@
       "kind": "type",
       "name": "rocks::PathMoverComponent",
       "id": "4e410d65cabb4ea48da8854b7760bc34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsVolume",
+      "id": "a4e18920682d4bbb8f079d90bb399671",
       "aliases": [],
       "retired": false
     },

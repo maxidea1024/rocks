@@ -12,6 +12,9 @@ namespace rocks {
 
 NavMovementComponent::NavMovementComponent(Allocator& allocator) noexcept
     : MovementComponent(allocator) {
+    // UE UNavMovementComponent 생성자(NavMovementComponent.cpp:23): 경로 추종 이동은 물리 볼륨을
+    // 추적한다(Docs/Design/EngineRuntime 35.14절).
+    SetComponentShouldUpdatePhysicsVolume(true);
 }
 
 Result<void>

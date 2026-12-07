@@ -348,9 +348,20 @@ public:
     static constexpr double MinBrakingSubStepTime = 1.0 / 75.0;
     static constexpr double MaxBrakingSubStepTime = 1.0 / 20.0;
     static constexpr double MinPerchRadius = 0.11;
-    // UE 기본 물리 볼륨 값(UPhysicsSettingsCore — 종단 속도 cm/s, 유체 마찰, ERD91)이다.
-    static constexpr double DefaultTerminalVelocity = 4000.0;
-    static constexpr double DefaultFluidFriction = 0.3;
+    // 볼륨 유체 마찰에 곱하는 배율이다(UE PhysFlying·PhysSwimming의 0.5 × FluidFriction).
+    static constexpr double FluidFrictionScale = 0.5;
+    // 헤엄 상수(UE CharacterMovementConstants::SWIMBOBSPEED cm/s, PhysSwimming·StartSwimming
+    // 리터럴 — 35.14절): 수면 출렁임 속도, 위로 가는 속도 감쇠 문턱(최대 헤엄 속도 비율), 위 가속을
+    // 제한하는 잠김 깊이와 그 제한 값, 출렁임에서 수평 속력을 빼는 비율, 수면 조정 거리(cm).
+    static constexpr double SwimBobSpeed = -80.0;
+    static constexpr double SwimUpVelocityFraction = 0.33;
+    static constexpr double SwimLimitedUpAccelDepth = 0.65;
+    static constexpr double SwimLimitedUpAccelZ = 0.1;
+    static constexpr double SwimBobHorizontalFactor = 0.7;
+    static constexpr double WaterLineNudge = 0.1;
+    // 물 밖으로 뛰기 검사(UE CheckWaterJump): 벽 찾기 거리·위 검사 거리(capsule 반지름 배율).
+    static constexpr double WaterJumpWallDistanceScale = 1.2;
+    static constexpr double WaterJumpCheckDistanceScale = 3.2;
     // 시뮬레이션 단계 범위(UE ClampMin·Max)다.
     static constexpr double MinSimulationTimeStep = 0.0166;
     static constexpr double MaxSimulationTimeStepLimit = 0.50;
@@ -531,6 +542,16 @@ public:
         return settings_.canCrouch;
     }
 
+    // 헤엄칠 수 있는지다(UE CanEverSwim — canSwim).
+    bool CanEverSwim() const noexcept {
+        return settings_.canSwim;
+    }
+
+    // 물 볼륨에 잠긴 비율 [0, 1]이다(UE ImmersionDepth — 35.14절). 물 볼륨이 아니면 0, capsule
+    // 반 높이나 buoyancy가 0이면 1, 아니면 capsule 위에서 아래로 그은 선분이 볼륨 형상에 들어가는
+    // 비율로 1 − time이다(못 들어가면 1).
+    double ImmersionDepth() const noexcept;
+
     // 지금 웅크릴 수 있는 상태다(UE CanCrouchInCurrentState — 땅·공중, 시뮬레이션 아님).
     virtual bool CanCrouchInCurrentState() const noexcept;
     // capsule을 웅크린 높이로 줄인다(UE Crouch — 35.12절). 다음 이동 전에 상태 갱신이 부른다.
@@ -629,6 +650,26 @@ protected:
     virtual void PhysWalking(double deltaSeconds, int32 iterations) noexcept;
     virtual void PhysFalling(double deltaSeconds, int32 iterations) noexcept;
     virtual void PhysFlying(double deltaSeconds, int32 iterations) noexcept;
+
+    // --- 헤엄(35.14절 — UE PhysSwimming·StartSwimming·Swim·FindWaterLine·PhysicsVolumeChanged) ---
+    virtual void PhysSwimming(double deltaSeconds, int32 iterations) noexcept;
+    // 막 물에 들어왔다: 속도를 고치고 수면까지 옮긴 뒤 남은 시간을 헤엄친다.
+    void StartSwimming(const Vec3d& oldLocation, const Vec3d& oldVelocity, double timeTick,
+                       double remainingTime, int32 iterations) noexcept;
+    // delta만큼 헤엄쳐 옮기고 물을 벗어났으면 수면으로 되돌린다. 물 밖에 쓴 시간 비율을 돌려준다.
+    double Swim(const Vec3d& delta, HitResult& hit) noexcept;
+    // outOfWater → inWater line trace로 물 볼륨의 수면 자리를 찾는다(없으면 outOfWater).
+    Vec3d FindWaterLine(const Vec3d& inWater, const Vec3d& outOfWater) noexcept;
+    // 헤엄치다 벽에 닿았다(UE HandleSwimmingWallHit — 기본 빈).
+    virtual void HandleSwimmingWallHit(const HitResult& hit, double deltaSeconds) noexcept;
+    // 물에서 나오며 뛸지다(UE ShouldJumpOutOfWater — control rotation이 위를 보고 위로 움직임).
+    virtual bool ShouldJumpOutOfWater(Vec3d& jumpDir) noexcept;
+    // 물에서 뛰어나왔다(UE JumpOutOfWater — 기본 빈).
+    virtual void JumpOutOfWater(const Vec3d& wallNormal) noexcept;
+    // 앞에 낮은 벽(올라설 수 있는 턱)이 있는지다(UE CheckWaterJump).
+    bool CheckWaterJump(const Vec3d& checkPoint, Vec3d& wallNormal) noexcept;
+    void OnPhysicsVolumeChanged(ObjectHandle newVolume) noexcept override;
+
     // 기본은 아무것도 하지 않는다(UE PhysCustom).
     virtual void PhysCustom(double deltaSeconds, int32 iterations) noexcept;
     virtual void OnMovementModeChanged(MovementMode previousMode,
@@ -766,6 +807,8 @@ private:
     // 갱신 대상의 componentOverlapBegan 구독이다(대상이 바뀌면 옮긴다).
     ROCKS_NATIVE() ObjectHandle touchSubscribedComponent_;
     ROCKS_NATIVE() DelegateHandle touchSubscription_;
+    // FindWaterLine이 재사용하는 line trace hit 목록이다.
+    ROCKS_NATIVE() Array<HitResult> waterLineHits_;
     // 이동 중 갱신 대상을 바꾸면 이동 끝에 적용한다(UE bDeferUpdateMoveComponent).
     ROCKS_NATIVE() bool deferUpdateMoveComponent_ = false;
     ROCKS_NATIVE() ObjectHandle deferredUpdatedComponent_;

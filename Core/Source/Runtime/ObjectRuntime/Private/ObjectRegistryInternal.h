@@ -51,7 +51,11 @@ enum class SlotState : uint8 {
     DestroyRequested,
     Retired,
     Reclaiming,
-    Exhausted
+    Exhausted,
+    // 회수됐지만 슬롯 묶음(ObjectSlotHold — Docs/Design/RocksStrata/17-StructuralChanges.ko.md
+    // 17.4절)에 등록돼 같은 generation으로 붙잡힌 슬롯이다. 객체가 없고 빈 목록에 없다. 되살리기
+    // 생성이 Reserved로, 묶음 놓기가 Free(또는 Exhausted)로 바꾼다.
+    Held
 };
 
 // state 슬롯을 세는 통계 칸이다(Free·Exhausted는 세지 않아 null). Retired와 Reclaiming은 같이 센다.
@@ -66,6 +70,8 @@ inline uint32* StateTally(ObjectStats& tally, SlotState state) noexcept {
     case SlotState::Retired:
     case SlotState::Reclaiming:
         return &tally.retiredObjects;
+    case SlotState::Held:
+        return &tally.heldSlots;
     default:
         return nullptr;
     }
@@ -90,8 +96,9 @@ struct alignas(64) ObjectRegistry::Slot {
     // 이름 색인에 있다·부모 고리에 있다·변경 통지 상태가 있다(notifyStates_ — Docs/Design/
     // ChangeNotification.ko.md CN-D4)·회수 관찰 표지가 있다(Docs/Design/ReclaimObserver.ko.md
     // RO-D2)·객체 밖 필드 host 저장소가 붙었다(Docs/Design/ExternalFieldStorage.ko.md XF-D6 —
-    // attach 성공 뒤 켜고 release 직전에 끈다). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이
-    // byte의 모든 쓰기(이름 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지)는 소유
+    // attach 성공 뒤 켜고 release 직전에 끈다)·슬롯 묶음에 등록됐다(ObjectSlotHold — 회수가 빈 목록
+    // 대신 Held로 둔다, 묶음 놓기가 끈다). 한 byte의 bit다(hot 레코드에 빈칸이 없다). 이
+    // byte의 모든 쓰기(이름 색인·Retire·Discard·생성 되돌리기·통지 상태·회수 관찰 표지·묶음)는 소유
     // 스레드에서만 한다 — bit field의 read-modify-write가 다른 스레드와 겹치지 않는다(병렬 mark는
     // processing_ 동안에만 돌고 이 byte를 쓰지 않는다).
     bool indexed : 1 = false;
@@ -99,7 +106,8 @@ struct alignas(64) ObjectRegistry::Slot {
     bool notified : 1 = false;
     bool reclaimWatched : 1 = false;
     bool externalAttached : 1 = false;
-    // (이 byte의 남은 여유는 세 bit다.)
+    bool held : 1 = false;
+    // (이 byte의 남은 여유는 두 bit다.)
     // 클러스터 장부의 inCount다(ClusterCell 주석 — 클러스터를 켠 Registry만 쓴다). 같은 클러스터 안
     // 간선(가장 흔한 쓰기)은 이 계수만 바꾸고, 참조 추가는 대상 슬롯을 검증으로 이미 읽었으므로
     // 장부 칸을 따로 읽지 않는다(GcScaleExperiment.ko.md 14절). 공개 전 가입

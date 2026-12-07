@@ -38,7 +38,8 @@ struct SetterAccess;
 
 // 레지스트리에서 관찰한 한 시점의 논리 상태다. 값은 객체 수명이나 접근권을 보존하지 않는다.
 // Unreachable은 증분 GC cutoff에서 아직 Retired로 분류되지 않은 white 객체다.
-// Retired는 명시 파괴와 GC 회수 중 어느 경로인지 구별하지 않는다.
+// Retired는 명시 파괴와 GC 회수 중 어느 경로인지 구별하지 않는다. 회수 뒤 슬롯
+// 묶음(ObjectSlotHold)에 붙잡힌 handle도 Retired다.
 enum class ObjectLifecycle : uint8 {
     Alive,
     DestroyRequested,
