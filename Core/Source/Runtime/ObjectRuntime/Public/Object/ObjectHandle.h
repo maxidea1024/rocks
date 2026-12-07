@@ -20,6 +20,23 @@ struct ObjectHandle {
     bool operator==(const ObjectHandle&) const noexcept = default;
 };
 
+// handle의 전순서다(registry·slot·generation 순 — 정렬·이진 검색·중복 제거용이며 의미 있는 순서는
+// 아니다).
+//
+// 사용 예:
+//   algo::Sort(handles.View(), &ObjectHandleLess);
+inline bool ObjectHandleLess(const ObjectHandle& left, const ObjectHandle& right) noexcept {
+    if (left.registry != right.registry) {
+        return left.registry < right.registry;
+    }
+
+    if (left.slot != right.slot) {
+        return left.slot < right.slot;
+    }
+
+    return left.generation < right.generation;
+}
+
 // handle 전체(registry·slot·generation)의 실행 중 해시다(Core HashMap 키·Registry 내부 색인이 같이
 // 쓴다 — 회수된 세대의 옛 handle은 새 객체와 다른 값이다).
 template <>

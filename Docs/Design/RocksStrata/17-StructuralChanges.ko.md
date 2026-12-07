@@ -312,7 +312,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
 
 - **모듈 의존:** EditorBackend가 World에 기댄다(17.9절).
 - **진입점:** `EditorBackend/WorldEditing/StructuralEdits.h`의 17.9절 함수들이다. 삭제는 17.3절 1–5단계 그대로다.
-  - 1단계 들어오는 강한 참조 찾기는 Registry 훑기다. 코어에 참조자 찾기 API를 더한다(`ObjectRegistry::CollectStrongReferrers(access, targets, out)` — 결과마다 owner·최상위 FieldId·모양, ST4c3c의 코어 몫). GC trace는 필드를 알려 주지 않기 때문이다. 모양이 ST4c3a 밖(struct 멤버·StructRefArray·정적 배열 안)이면 삭제 전체가 `Unsupported`다. 끊지 못한 참조를 남긴 채 지우지 않는다.
+  - 1단계 들어오는 강한 참조 찾기는 Registry 훑기다. 코어에 참조자 찾기 API를 더한다(간선 수는 `ObjectRegistry::FindStrongReferrers`, 필드 대응은 `CollectStrongReferrers` — 결과마다 owner·최상위 FieldId·모양, ST4c3c c1). GC trace는 필드를 알려 주지 않기 때문이다. 모양이 ST4c3a 밖(struct 멤버·StructRefArray·정적 배열 안)이면 삭제 전체가 `Unsupported`다. 끊지 못한 참조를 남긴 채 지우지 않는다.
   - **World 장부 간선은 뺀다:** Level `actors_`(Level → Actor), Actor `components_`·`rootComponent_`처럼 World가 관리하는 소유 간선은 1단계 대상이 아니다. 구조 기록의 위치(17.5절)가 맡는다. 값 기록으로 끊으면 undo 때 `RestoreActor`가 넣은 항목을 값 단계가 다시 써 중복된다.
   - **함께 지우는 루트 사이 참조도 끊는다:** 여러 루트를 함께 지울 때 서로 다른 삭제 루트 사이의 강한 참조도 들어오는 참조처럼 기록하고 null로 쓴다. 스냅샷은 루트마다 따로라, 먼저 되살리는 쪽의 강한 import가 아직 `Held`인 다른 루트를 가리키면 로드가 `StaleHandle`이기 때문이다. 값 단계는 모든 되살리기 뒤에 적용되므로 되쓰기가 성립한다.
   - **null 쓰기는 강제다:** 끊기는 편집 진입점(EditField)이 아니라 참조 기록을 만든 뒤 null 내용을 적용하는 되쓰기다(ReadOnly·Required·CanEdit·검증 hook을 보지 않는다 — UE 강제 삭제가 ReadOnly 참조도 null로 만드는 것과 같다). 기록은 값 단계에 확정 기록으로 넣는다.

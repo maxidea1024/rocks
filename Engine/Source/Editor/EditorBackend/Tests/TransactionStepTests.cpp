@@ -591,6 +591,141 @@ TEST(TransactionStep_BridgePinsSurviveCollectDuringApply) {
     CHECK(fixture.Next() == fixture.targets[0]);
 }
 
+namespace {
+
+// group 항목은 끊지 않는 거르기다(진입점의 World 장부 간선 거르기 자리).
+bool SkipGroup(void* user, const StrongReferenceField& entry) noexcept {
+    return !(entry.field == *static_cast<const Guid*>(user));
+}
+
+// holder를 기록 없이 next t0, group [t0, t1]로 둔다(Registry 직접 — 편집 진입점이 아니다).
+ErrorCode SetCutStart(Fixture& fixture) noexcept {
+    return fixture.With([&](AssignHolder& holder) noexcept {
+        const ObjectHandle* targets = fixture.targets;
+        const Result<void> steps[] = {
+            fixture.registry.SetReference(fixture.access, fixture.holder, holder.next, targets[0]),
+            fixture.registry.AddReference(fixture.access, fixture.holder, holder.group, targets[0]),
+            fixture.registry.AddReference(fixture.access, fixture.holder, holder.group,
+                                          targets[1])};
+        for (const Result<void>& step : steps) {
+            if (!step) {
+                return Result<void>::Failure(step.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+bool GroupIs(Fixture& fixture, ObjectHandle first, ObjectHandle second) noexcept {
+    bool same = false;
+    (void)fixture.With([&](AssignHolder& holder) noexcept {
+        same = holder.group.Size() == 2 && holder.group[0] == first && holder.group[1] == second;
+        return Result<void>::Success();
+    });
+    return same;
+}
+
+Guid FieldIdOf(const char* name) noexcept {
+    for (const FieldSchema& field : GeneratedType<AssignHolder>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == StringView(name)) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+} // namespace
+
+// 강제 참조 끊기(17.11절 ST4c3c): 열린 Transaction 밖은 NotFound. 대상을 가리키는 필드를 null로
+// 끊고(끊은 수 — 배열 길이 그대로) 끊기 전 내용을 확정 기록으로 남겨 undo가 되살리고 redo가 다시
+// 끊는다. 끊긴 대상은 기록의 고정으로 GC를 넘긴다. 거르기가 뺀 항목은 그대로이고, 끊을 수 없는
+// 자리(정적 배열 slots)가 남으면 Unsupported로 아무것도 쓰지 않는다.
+TEST(TransactionStep_CutStrongReferences) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(SetCutStart(fixture) == ErrorCode::None);
+    const ObjectHandle doomed[] = {targets[0]};
+    CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr)) == ErrorCode::NotFound);
+
+    {
+        TransactionScope scope(history, "Cut");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 2);
+    }
+
+    CHECK(fixture.Next().IsNull() && GroupIs(fixture, ObjectHandle{}, targets[1]));
+    REQUIRE(history.UndoCount() == 1);
+    // next 기록 1 + group 기록 2 handle(t0, t1)
+    CHECK(history.BoxCount() == 3);
+    fixture.targetRoots[0] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(fixture.registry.Resolve<AssignTarget>(fixture.access, targets[0]));
+
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0] && GroupIs(fixture, targets[0], targets[1]));
+    REQUIRE(history.Redo());
+    CHECK(fixture.Next().IsNull() && GroupIs(fixture, ObjectHandle{}, targets[1]));
+    REQUIRE(history.Undo());
+
+    // 거르기: group 항목은 끊지 않는다.
+    const Guid group = FieldIdOf("group");
+    {
+        TransactionScope scope(history, "Cut Next Only");
+        auto cut = history.CutStrongReferences(doomed, &SkipGroup, const_cast<Guid*>(&group));
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(fixture.Next().IsNull() && GroupIs(fixture, targets[0], targets[1]));
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0]);
+
+    // 끊을 수 없는 자리(slots[0] → t1)가 있으면 아무것도 쓰지 않는다.
+    REQUIRE(fixture.With([&](AssignHolder& holder) noexcept {
+        return fixture.registry.SetReference(fixture.access, fixture.holder, holder.slots[0],
+                                             targets[1]);
+    }) == ErrorCode::None);
+    const ObjectHandle second[] = {targets[1]};
+    {
+        TransactionScope scope(history, "Refused");
+        CHECK(ErrorOf(history.CutStrongReferences(second, nullptr, nullptr)) ==
+              ErrorCode::Unsupported);
+    }
+
+    CHECK(GroupIs(fixture, targets[0], targets[1]));
+}
+
+// 첫 기록 규칙: 같은 Transaction에서 먼저 바꾼 필드를 끊으면 옛 기록(Transaction 전 내용)을 두고
+// 새 기록은 버린다 — undo는 Transaction 전으로 돌아간다.
+TEST(TransactionStep_CutKeepsFirstRecord) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(SetCutStart(fixture) == ErrorCode::None);
+    {
+        TransactionScope scope(history, "Retarget Then Cut");
+        REQUIRE(fixture.SetNext(targets[2]));
+        const ObjectHandle doomed[] = {targets[2]};
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(fixture.Next().IsNull());
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0]);
+    REQUIRE(history.Redo());
+    CHECK(fixture.Next().IsNull());
+}
+
 // 받지 않는 모양(정적 배열 안 참조 slots)은 기록 불완전이다: 그것만 바꾼 Transaction은 End가
 // 버리고, 값 필드와 함께면 값 필드만 되돌린다.
 TEST(TransactionStep_UnsupportedShapeIsIncomplete) {

@@ -156,6 +156,29 @@ public:
     //   }
     Result<void> RecordStructural(UniquePtr<StructuralStep>& step) noexcept;
 
+    // 강한 참조 끊기의 거르기다(CutStrongReferences — 참이면 그 항목을 끊는다).
+    using ReferrerFilter = bool (*)(void* user, const StrongReferenceField& entry) noexcept;
+
+    // targets를 강한 참조로 가리키는 필드를 null로 끊고 끊기 전 내용을 열린 Transaction에 확정
+    // 기록으로 넣는다(17.11절 ST4c3c — 삭제 1단계, UE 강제 삭제의 참조 null 쓰기). 찾기는
+    // CollectStrongReferrers이고 filter(nullptr이면 모두)를 통과한 항목만 끊는다 — 진입점이 World
+    // 장부 간선(Level actors 등)과 같이 지우는 부분 트리 안의 참조를 거른다. 쓰기는 편집 진입점이
+    // 아니라 참조 기록의 되쓰기(ApplyUndo — ReadOnly·CanEdit·검증 hook을 보지 않는다)이고, 쓰인
+    // owner의 기록을 열린 값 단계에 넣는다((owner, 필드)의 기록이 이미 있으면 그 옛 기록을 둔다 —
+    // 첫 기록 규칙). 적용 동안 targets를 고정한다(기록으로만 남는 동안 회수되지 않게). 결과는 끊은
+    // handle 수다(쓰인 owner만).
+    //
+    // 오류: CheckStructuralEntry의 오류, 찾기 오류, 거른 항목 중 끊을 수 없는 모양(None)이 있으면
+    // Unsupported, 할당 실패, ApplyUndo의 Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는
+    // 쓰인 owner를 기록한 뒤 첫 오류로 실패한다(진입점은 삭제를 멈추고, 쓰인 끊기는 Transaction의
+    // undo·Cancel이 되돌린다).
+    //
+    // 사용 예(삭제 진입점):
+    //   auto cut = history.CutStrongReferences(doomed, &SkipLedgerAndSubtree, &context);
+    //   if (!cut) { return cut.Error(); }   // 아무것도 지우지 않는다
+    Result<usize> CutStrongReferences(Span<const ObjectHandle> targets, ReferrerFilter filter,
+                                      void* user) noexcept;
+
     // 열린 Transaction이 있는지와 그 id(없으면 0)다.
     bool IsOpen() const noexcept {
         return depth_ > 0;

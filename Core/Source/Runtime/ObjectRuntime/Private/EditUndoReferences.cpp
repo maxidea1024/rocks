@@ -5,6 +5,7 @@
 #include "PropertyPathInternal.h"
 
 #include <Base/PlacementNew.h>
+#include <Core/Algorithms.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 
@@ -99,6 +100,134 @@ Result<void> UndoReferenceValue::AppendHandles(Array<ObjectHandle>& out) const n
     }
 
     return out.TryAppend(Handles());
+}
+
+usize UndoReferenceValue::NullTargets(bool (*match)(void* user, ObjectHandle handle) noexcept,
+                                      void* user) noexcept {
+    switch (shape_) {
+    case UndoReferenceShape::Single:
+        if (!single_.IsNull() && match(user, single_)) {
+            single_ = ObjectHandle{};
+            return 1;
+        }
+
+        return 0;
+    case UndoReferenceShape::Array: {
+        usize count = 0;
+        for (ObjectHandle& element : elements_) {
+            if (!element.IsNull() && match(user, element)) {
+                element = ObjectHandle{};
+                ++count;
+            }
+        }
+
+        return count;
+    }
+    case UndoReferenceShape::Map:
+        return clone_ != nullptr ? ops_->nullMatching(clone_, match, user) : 0;
+    case UndoReferenceShape::None:
+        break;
+    }
+
+    return 0;
+}
+
+namespace {
+
+// 정렬된 대상 집합에 handle이 있는지다(NullTargets·필드 세기의 match).
+bool InSortedTargets(void* user, ObjectHandle handle) noexcept {
+    const auto& targets = *static_cast<const Span<const ObjectHandle>*>(user);
+    return algo::BinarySearch(targets, handle, &ObjectHandleLess) != algo::NotFound;
+}
+
+} // namespace
+
+Result<void> CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    Span<const ObjectHandle> targets,
+                                    Array<StrongReferenceField>& out) noexcept {
+    Array<StrongReferrer> referrers(registry.ObjectAllocator());
+    if (auto found = registry.FindStrongReferrers(access, targets, referrers); !found) {
+        return found;
+    }
+
+    if (referrers.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 대상 집합의 정렬 사본이다(필드의 handle마다 이진 검색 — 중복은 검색에 영향이 없다).
+    Array<ObjectHandle> sorted(registry.ObjectAllocator());
+    if (auto appended = sorted.TryAppend(targets); !appended) {
+        return appended;
+    }
+
+    algo::Sort(sorted.View(), &ObjectHandleLess);
+    Span<const ObjectHandle> sortedView = sorted.View();
+    const usize before = out.Size();
+    auto fail = [&out, before](ErrorCode error) noexcept {
+        (void)out.TryResize(before);
+        return Result<void>::Failure(error);
+    };
+    Array<ObjectHandle> handles(registry.ObjectAllocator());
+    for (const StrongReferrer& referrer : referrers) {
+        auto lease = registry.AcquireType(access, referrer.owner);
+        if (!lease) {
+            return fail(lease.Error());
+        }
+
+        uint64 accounted = 0;
+        const Span<const FieldSchema> fields = lease.Value().Schema().fields;
+        for (const FieldSchema& schema : fields) {
+            const UndoReferenceShape shape = ShapeOf(schema);
+            if (shape == UndoReferenceShape::None) {
+                continue;
+            }
+
+            UndoReferenceValue record(registry.ObjectAllocator());
+            if (auto captured =
+                    CaptureUndoReferences(registry, access, referrer.owner, schema.id, record);
+                !captured) {
+                return fail(captured.Error());
+            }
+
+            handles.Clear();
+            if (auto appended = record.AppendHandles(handles); !appended) {
+                return fail(appended.Error());
+            }
+
+            uint32 hits = 0;
+            for (const ObjectHandle handle : handles) {
+                if (!handle.IsNull() && InSortedTargets(&sortedView, handle)) {
+                    ++hits;
+                }
+            }
+
+            if (hits == 0) {
+                continue;
+            }
+
+            accounted += hits;
+            if (auto pushed =
+                    out.TryPushBack(StrongReferenceField{referrer.owner, schema.id, shape, hits});
+                !pushed) {
+                return fail(pushed.Error());
+            }
+        }
+
+        if (accounted > referrer.edgeCount) {
+            platform::Fatal("Reference fields hold more target edges than the type Trace visits");
+        }
+
+        if (accounted < referrer.edgeCount) {
+            const auto rest = static_cast<uint32>(referrer.edgeCount - accounted);
+            if (auto pushed = out.TryPushBack(
+                    StrongReferenceField{referrer.owner, Guid{}, UndoReferenceShape::None, rest});
+                !pushed) {
+                return fail(pushed.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
