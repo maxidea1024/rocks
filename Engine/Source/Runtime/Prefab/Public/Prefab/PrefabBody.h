@@ -1,0 +1,107 @@
+#pragma once
+
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
+#include <Prefab/PrefabAsset.h>
+#include <Prefab/PrefabLimits.h>
+#include <WorldBody/WorldBody.h>
+
+// 프리팹 원형 본문 인코딩과 노드 정보 검증이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md
+// 11.4절).
+namespace rocks {
+
+// contentRevision을 셀 때 본문의 자기 참조(원형 자신을 가리키는 Soft 값)를 바꿔 넣는 표지
+// AssetId다(11.4절 — 복제가 자기 참조를 사본 id로 바꿔도 contentRevision이 그대로 맞다).
+inline constexpr AssetId PrefabSelfReference{Guid{0x524f434b53505246ull, 0x53454c4652454631ull}};
+
+// 선언 subobject 노드 NodeGuid의 파생 도메인이다(3.4절).
+inline constexpr char PrefabSubobjectNodeDomain[] = "Rocks.Prefab.SubobjectNode.v1";
+
+// Actor도 선언 subobject도 아닌 노드(Actor가 더한 Component)의 NodeGuid를 묻는 콜백이다(편집
+// 세션이 기억한다 — Component에는 entity ID가 없다).
+struct PrefabNodeGuids {
+    // 그런 노드마다 부른다. 0이 아닌 Guid를 돌려준다(0이면 저장이 InvalidArgument·
+    // PrefabDuplicateNodeGuid). 실패를 돌려주면 그 오류로 저장을 끝낸다.
+    Result<Guid> (*nodeGuid)(ObjectHandle node, void* user) noexcept = nullptr;
+    // 콜백에 그대로 넘긴다. EncodePrefabBody가 돌아올 때까지 살아 있어야 한다(쥐지 않는다).
+    void* user = nullptr;
+};
+
+// EncodePrefabBody의 결과다.
+struct PrefabBodyEncodeResult {
+    explicit PrefabBodyEncodeResult(Allocator& allocator) noexcept
+        : bytes(allocator), nodeInfo(allocator), description(allocator), softUses(allocator) {
+    }
+
+    // graph v2 Editor 본문(NodeTable 있음, BaseOuter 없음, 외부 참조 0)이다.
+    Array<uint8> bytes;
+    // 본문 노드 순서의 노드 정보다.
+    Array<PrefabNodeInfo> nodeInfo;
+    // 본문 타입 표·노드 수다(DescribeWorldBody와 같다).
+    WorldBodyDescription description;
+    // 본문 Soft 값과 쓰임 표지다(EncodeWorldBody와 같다).
+    Array<WorldBodySoftUse> softUses;
+};
+
+// 선언 subobject 노드의 NodeGuid다: DeriveGuid(PrefabSubobjectNodeDomain, 소유 노드 NodeGuid,
+// SubobjectGuid). 어느 스레드에서나 부른다.
+ROCKS_PREFAB_API Guid PrefabSubobjectNodeGuid(const Guid& owner, const Guid& subobject) noexcept;
+
+// roots(편집 World 최상위 Actor)에서 Editor 본문을 인코딩한다(11.4절). 노드 집합: roots를 NodeGuid
+// (= entityGuid) 순으로 정렬하고 root마다 그 자신과 CollectInners(DepthFirst) 결과를 붙인다(Actor가
+// 소유한 것은 모두 원형이다 — 필드가 가리키지 않는 Inner 포함). 집합 밖 참조(강한·weak·이벤트
+// 바인딩의 살아 있는 대상)와 집합 밖 entity를 가리키는 SoftEntityId 값은 원형 밖 World 참조라
+// 거부한다(조용히 null로 쓰지 않는다 — 이미 죽은 weak·바인딩 대상은 graph 계약대로 null이다).
+// NodeGuid: 선언 subobject 노드는 파생 식, Actor 노드(root와 그 밖)는 entityGuid, 그 밖은 콜백이다.
+// 소유 스레드 전용이다. 같은 값이면 같은 byte다(roots 순서와 무관 — 입력 검사도 범주마다 roots
+// 전체를 본다). failure는 들어올 때 비우고, 실패하면 진단 없는 오류도 failure.error에 담는다.
+// 실패하면 out은 빈다.
+//
+// 사용 예(편집기 저장 — SavePrefab):
+//   PrefabBodyEncodeResult encoded(allocator);
+//   auto done = EncodePrefabBody(allocator, world.Objects(), types, world.Access(), roots,
+//                                guids, encoded, failure);
+//
+// 오류(처음 걸린 범주, failure 진단): roots가 비었거나 null·stale 원소 InvalidArgument, 다른
+// Registry의 handle WrongContext, 접근 오류(Busy·ShuttingDown 등) 그 코드, roots 수가
+// MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit, 중복 InvalidArgument(PrefabNodeLimit 말고는
+// 진단 없음), Actor가 아님
+// TypeMismatch·PrefabUnsaveableNode, Outer가 있음 InvalidArgument·PrefabUnsaveableNode, Actor
+// entityGuid 0·root끼리 같은 entityGuid InvalidArgument·PrefabDuplicateNodeGuid, 노드 수가
+// MaxPrefabNodes 초과 CapacityExceeded·PrefabNodeLimit(graph 저장 전), 저장할 수 없는
+// 노드(Transient·Deprecated 클래스, Level 파생) Unsupported·PrefabUnsaveableNode, 집합 밖 참조
+// InvalidArgument· PrefabExternalReference(대상 타입은 로그), 그 밖의 graph 저장 오류(다른 한도
+// CapacityExceeded — 진단 없음, Required InvalidArgument), 집합 밖 entity의 SoftEntityId
+// InvalidArgument· PrefabExternalReference, 콜백 없는데 콜백이 필요한 노드 InvalidArgument, 콜백
+// 실패 그 오류, 본문 NodeTable이 집합과 어긋남(내부 오류) InvalidArgument·CorruptData, NodeGuid
+// 0·중복 InvalidArgument·PrefabDuplicateNodeGuid, 할당 실패.
+//
+// rewrite: 본문 Soft 값의 AssetId 바꾸기다(복제 — 원본 자신을 사본 id로, contentRevision — 자기
+// 자신을 PrefabSelfReference로). softUses는 바꾸기 전 값이다.
+ROCKS_PREFAB_API Result<void>
+EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+                 const ObjectAccessContext& access, Span<const ObjectHandle> roots,
+                 const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
+                 AssetDiagnostic* failure = nullptr, WorldBodySoftRewrite rewrite = {}) noexcept;
+
+// nodeInfo가 body NodeTable과 맞는지 본다(registry 없이 — ReadGraphNodeTable). 종류 0 노드의
+// NodeGuid는 registry 없이 대조할 수 없다(Actor 행을 맞바꿔도 통과 — 본문 Actor entityGuid 대조는
+// PF2d 해석이 Commit 뒤에 한다). 어느 스레드에서나 부른다. failure는 들어올 때 비운다.
+//
+// 사용 예(해석 2단계 — PF2d):
+//   if (auto checked = ValidatePrefabNodeInfo(allocator, body, nodeInfo, &diagnostic); !checked) {
+//       return checked;
+//   }
+//
+// 오류(failure 진단, 대조 순서대로): NodeTable 읽기 오류(ReadGraphNodeTable — 형식 Unsupported·
+// 한도 CapacityExceeded 포함 그 코드)·PrefabNodeTableMismatch,
+// 길이가 다름, 종류 1 노드인데 kind ≠ ClassSubobject·subobject가 항목과 다름·NodeGuid가 파생 식과
+// 다름, 종류 0인데 kind ≠ Object·subobject ≠ 0이면 CorruptData·PrefabNodeTableMismatch, NodeGuid
+// 0·중복 CorruptData·PrefabDuplicateNodeGuid(소유 노드 NodeGuid가 0이면 subobject 노드의 파생
+// 대조가 먼저라 PrefabNodeTableMismatch), 할당 실패.
+ROCKS_PREFAB_API Result<void> ValidatePrefabNodeInfo(Allocator& allocator, Span<const uint8> body,
+                                                     Span<const PrefabNodeInfo> nodeInfo,
+                                                     AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

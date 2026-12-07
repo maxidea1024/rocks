@@ -31,6 +31,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabCacheActor::cached",
+      "id": "0c413c845fd745e9973441ca0336a75a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabCacheActor::kept",
+      "id": "4d7ae760ea8d44b0952cd10e2dfbf124",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabEventComponent::fired",
+      "id": "f40fd410ee5f4065ade94a7afcd5c571",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabEventComponent::total",
+      "id": "2a070ec5e032425aba72d970b09a619b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabSoftActor::editorOnly",
+      "id": "71efbae348594670b8ed2bd1efcfc74a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabSoftActor::lazy",
+      "id": "950ffea82a8648a59c8fec5f74ed38f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabSoftActor::plain",
+      "id": "c35a7ac50123431e81fe5f70df55d029",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabSoftActor::required",
+      "id": "4d35dec516bd4154bfbb9bfe24f7450c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PrefabTransientComponent::value",
+      "id": "08b012117ad64a6abccea230d05edf22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ReferenceProbeComponent::editorStrong",
       "id": "f9be90a8053d4d8ba1941e460f580d0f",
       "aliases": [],
@@ -112,6 +175,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::SubobjectSceneComponent::setting",
       "id": "5ac793ad210840c3a90ac0b4ab7fa067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::PrefabEventComponent::Add",
+      "id": "48c27324244a4a65a6fb8aa70099f95d",
       "aliases": [],
       "retired": false
     },
@@ -224,6 +294,41 @@
       "kind": "type",
       "name": "rocks::world_fixture::NeedyComponent",
       "id": "f9baff0c326a4661836c34668c854d16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabCacheActor",
+      "id": "91fa04428f6d46358fb133c17461a329",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabDeprecatedActor",
+      "id": "a5ae330f7527478dabdbf98c734785e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabEventComponent",
+      "id": "63849704e3c74358863f1eff31f9dc32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabSoftActor",
+      "id": "04ae1f9b9617404a839ccc26523a1076",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PrefabTransientComponent",
+      "id": "93113848511e42d09574e0d257c07abc",
       "aliases": [],
       "retired": false
     },

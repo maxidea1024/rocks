@@ -4,7 +4,7 @@
 
 ## 11. PF2 구현 명세
 
-기준일 2026-12-07(개정 7, 교차 검증 1차 반영 — 11.10절). 5.2절 PF2 행을 구현 단위로 내린다. 3.1·3.6절과 다르면 이 장이 정본이다(11.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(0d764af5b)이다. 레벨 패키지([LevelPackage](../LevelPackage/README.ko.md), 이하 LP)가 같은 "World 데이터를 값으로 담는 패키지" 방식을 먼저 구현했으므로(LP-D1·D2) PF2는 그 본문 계층을 공용으로 떼어 쓴다.
+기준일 2026-12-07(개정 8, PF2c 구현 반영 — 11.10절). 5.2절 PF2 행을 구현 단위로 내린다. 3.1·3.6절과 다르면 이 장이 정본이다(11.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(0d764af5b)이다. 레벨 패키지([LevelPackage](../LevelPackage/README.ko.md), 이하 LP)가 같은 "World 데이터를 값으로 담는 패키지" 방식을 먼저 구현했으므로(LP-D1·D2) PF2는 그 본문 계층을 공용으로 떼어 쓴다.
 
 ### 11.1 범위
 
@@ -123,14 +123,34 @@ ContentHash ComputePrefabContentRevision(Span<const uint8> body, Span<const Pref
 - **registry 없는 NodeTable 읽기**(ObjectSerialization, PF2c): 지금 노드 종류·SubobjectGuid·outer는 `ObjectGraphStage::Validate` 뒤 `NodeSummary`로만 얻는다(`ObjectGraph.h:465-476`). Stage는 registry(World 정책)를 요구하므로 `ReadGraphNodeTable(Allocator&, Span<const uint8> bytes, const ObjectGraphLimits&, Array<GraphNodeTableEntry>& out)`를 더한다. 항목은 `{TypeId type, uint32 outer, uint8 kind, Guid subobject}`(이름은 담지 않는다)이다. 종류 1 노드의 타입은 소유 타입의 subobject 표에서만 나오므로(`GraphInternal.h:24`) registry 없는 읽기에서는 `type`이 0이고 소유 노드는 `outer`가 가리킨다. 읽기는 머리·NodeTable을 파싱·검증하고 Record는 경계(길이 prefix·남는 byte)만 확인한다(내용은 읽지 않는다 — byte 손상·모르는 노드 종류·자기 번호 이상을 가리키는 outer `CorruptData`, 형식 번호 `Unsupported`, 노드·외부 참조 수 한도 `CapacityExceeded`, NodeTable 없음·한도 인자 2^31 이상 `InvalidArgument` — 편의 복원의 envelope 읽기와 같은 코드다). 어느 스레드나 부른다.
 - `ValidatePrefabNodeInfo`: 길이가 NodeTable과 다르면, 종류 1 노드인데 `kind ≠ ClassSubobject`·`subobject`가 항목과 다름·NodeGuid가 파생 식과 다름, 종류 0인데 `kind ≠ Object`·`subobject ≠ 0`이면 `CorruptData`·`PrefabNodeTableMismatch`. NodeGuid 0·중복은 `CorruptData`·`PrefabDuplicateNodeGuid`. 로드 쪽 진단이며 3.11절의 `CorruptPackage`는 패키지 진단으로 옮길 때다.
 - **해시 형식**(`Prefab/PrefabRevision.h`, `ContentHasher` — 도메인·길이 접두는 `DeriveGuid`와 같은 꼴):
-  - `contentRevision` = 해시(도메인 `"Rocks.Prefab.Content.v1"`의 길이 접두(u32 LE) + byte, body 길이(u64 LE) + byte, 노드 수(u32 LE), 노드마다 NodeGuid 16 byte·kind 1 byte·SubobjectGuid 16 byte). Guid·TypeId는 `GuidBytes`(high·low 각각 big-endian 8 byte — `DeriveGuid.h`)로 넣는다.
+  - `contentRevision` = 해시(도메인 `"Rocks.Prefab.Content.v1"`의 길이 접두(u32 LE) + byte, body 길이(u64 LE) + byte, 노드 수(u32 LE), 노드마다 NodeGuid 16 byte·kind 1 byte·SubobjectGuid 16 byte). Guid·TypeId는 `GuidBytes`(high·low 각각 big-endian 8 byte — `DeriveGuid.h`)로 넣는다. **body는 자기 참조를 표지로 바꾼 본문이다**: 본문 Soft 값이 원형 자신(`asset`)을 가리키면 `SavePrefab`이 `WorldBodySoftRewrite{asset, PrefabSelfReference}`로 한 번 더 인코딩해 그 byte로 해시한다(자기 참조가 없으면 저장 본문 그대로). 그래서 복제가 자기 참조를 사본 id로 바꿔도 사본의 `contentRevision`이 다시 셀 필요 없이 맞다. `PrefabSelfReference`는 고정 AssetId `{0x524f434b53505246, 0x53454c4652454631}`("ROCKSPRF"·"SELFREF1")다.
   - `resolvedRevision`은 11.5절.
+
+- **구현에서 정한 점(PF2c1·PF2c2)**:
+  - `EncodePrefabBody`·`ValidatePrefabNodeInfo`는 끝 인자로 `AssetDiagnostic* failure = nullptr`를 받는다(진단 코드는 위 표대로).
+  - `PrefabExternalReference`의 대상 타입은 Error 로그로 남긴다(`AssetDiagnostic::related`는 AssetId 칸이다).
+  - 다른 Registry 판정은 handle의 registry 칸(`ObjectRegistry::HandleDomain`)으로 한다(이 Registry로는 남의 slot을 볼 수 없다).
+  - 노드 정보는 인코딩한 본문 NodeTable(`ReadGraphNodeTable` — Fixed 노드 순서 = 집합 순서)에서 종류·SubobjectGuid를 읽어 만든다.
+  - 한도 값: `MaxPrefabTotalFields` 2^20, `MaxPrefabTotalElements` 2^22, `MaxPrefabValueBytes` 16 MiB(`Prefab/PrefabLimits.h`).
+  - LevelScript 파생 거부는 LevelScript 클래스가 생기는 단계(LS)에서 더한다(지금 그 클래스가 없다).
+  - `objectCount`와 NodeTable 대조는 해석(PF2d 2단계)이 한다.
+  - 진단 이름 표는 `PackageReader.cpp` `AssetDiagnosticName` 하나다(AssetEditCommandlet도 이것을 쓴다).
+  - 시험은 `PrefabAsset_NodeInfoRejectsZeroAndDuplicateGuids`를 따로 둔다. 이벤트 바인딩 대상 거부 시험은 이벤트 필드가 있는 World fixture와 함께 PF2c4에서 한다.
+  - 같은 Actor에 Component 4096개를 붙이는 시험이 `World::ComposeComponentName`의 O(n²)를 드러냈다(4096개 18.5초 — World 담당에 보고, 인코딩은 4 ms). 노드 한도 시험은 Actor 65개 × Component 63개로 나눈다(0.4초).
+  - 리뷰 반영(PF2c1·PF2c2):
+    - 입력 검사는 **범주마다 roots 전체를 본다**(null·stale → 다른 Registry → 접근 오류 → roots 수 → 중복 → Actor 아님 → Outer → entityGuid). 결과가 roots 순서와 무관하다. stale(`StaleHandle`·`Destroyed`)은 `InvalidArgument`, 그 밖의 접근 오류(`Busy`·`ShuttingDown`)는 그 코드다.
+    - roots 수가 `MaxPrefabNodes`를 넘으면 중복 검사(정렬) 전에 `CapacityExceeded`·`PrefabNodeLimit`이다. root끼리 같은 entityGuid는 정렬 직후 `InvalidArgument`·`PrefabDuplicateNodeGuid`다(graph 전).
+    - root가 아닌 Actor 노드(정책 없는 Registry에서만 생긴다)도 NodeGuid = entityGuid이고 `SoftEntityId` 허용 집합에 든다(entity 0이면 `PrefabDuplicateNodeGuid`).
+    - `failure`는 들어올 때 비우고, 진단 없는 실패도 `failure.error`에 담는다(`SaveLevel`과 같다). 실패하면 `out`은 빈다.
+    - 노드 종류는 공개 상수 `GraphNodeKindObject`·`GraphNodeKindDeclaredSubobject`(`ObjectGraph.h`)다. `ReadGraphNodeTable` 계약에 "선언 subobject 항목은 outer ≥ 1(아니면 `CorruptData`)"을 적고 시험한다. 소유 노드 번호를 쓰는 곳은 범위를 한 번 더 본다.
+    - `ValidatePrefabNodeInfo`는 종류 0 노드의 NodeGuid를 registry 없이 대조할 수 없다. Actor 행을 맞바꿔도 통과하므로 본문 Actor entityGuid 대조는 PF2d 해석이 Commit 뒤에 한다. 소유 노드 NodeGuid가 0이면 파생 대조가 먼저라 `PrefabNodeTableMismatch`다.
+    - 원형 밖 weak·이벤트 바인딩 거부는 **살아 있는 대상**에 대한 것이다. 이미 죽은 대상은 graph 계약대로 null이다.
 
 **에셋 hook**(`Prefab` 모듈 `RegisterPrefabAssetHooks` — 편집기·쿠커가 부른다):
 
 - `valueGraphRepresentative = true`(LP3a — `PrefabAsset` 패키지 안을 가리키는 형식 없는 Soft 값 거부가 레벨과 같이 걸린다).
 - 태그 hook: `bodyTypes` 행마다 `Prefab.BodyType` = 타입 Guid 표준 문자열 태그(LP 4.1절 `Level.BodyType`과 같은 꼴 — PF8 cookKey 입력. 지금 넣어 PF8 때 재색인이 없게 한다).
-- 복제 hook(`duplicate`): 본문 Soft 값이 원본 자신을 가리키면 사본 id로 바꾼다(`WorldBodySoftRewrite` — LP 4.2절과 같다). 본문을 정책 없는 임시 Registry에 해석해 `EncodePrefabBody`를 다시 부르고(NodeGuid는 원본 nodeInfo 그대로 — 콜백이 노드 번호로 찾는다) 의존 표를 다시 분류한다. NodeGuid는 바꾸지 않는다(주소는 원형마다라 겹쳐도 문제가 없다).
+- 복제 hook(`duplicate`): 본문 Soft 값이 원본 자신을 가리키면 사본 id로 바꾼다(`WorldBodySoftRewrite` — LP 4.2절과 같다). 본문을 정책 없는 임시 Registry에 해석해 `EncodePrefabBody`를 다시 부르고(NodeGuid는 원본 nodeInfo 그대로 — 콜백이 노드 번호로 찾는다) 사본의 본문 bulk만 바꾼다(`AssetDuplicateSink::ReplaceBulk` — 복제 hook은 대표 객체의 칸을 바꿀 수 없다). 나머지 칸은 원본 그대로 맞다: 의존 표는 자기 대상을 넣지 않으므로 바뀌지 않고, `contentRevision`은 자기 참조를 표지로 바꾼 본문의 해시라 사본에서도 같다. NodeGuid는 바꾸지 않는다(주소는 원형마다라 겹쳐도 문제가 없다). 다시 인코딩한 타입 표가 원본 표와 다르면(저장 뒤 클래스 배치·기본값이 바뀜) `Unsupported`와 Error 로그로 끝낸다 — 원본을 다시 저장한 뒤 복제한다.
 - 쿠킹 처리기는 PF8 전까지 `Unsupported`와 Error 로그(`Prefab cooking requires PF8 flattening`)로 실패한다 — 편집 본문을 그대로 쿠킹 패키지에 담지 않는다(조용한 대체 없음).
 
 **편집기 저장**(`PrefabEditor` 모듈, Developer — 의존 Prefab·AssetDatabase·WorldBodyEditor):
@@ -141,9 +161,16 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
                                     AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
 ```
 
-- 순서는 `SaveLevel`과 같다: set에 색인·hook 표 없음 `InvalidArgument` → 패키지 열기(열려 있지 않으면 — 열기 오류 그대로) → 대표 타입이 `PrefabAsset`이 아님 `TypeMismatch` → 읽기 전용 패키지 `NewerVersion`(`LevelEditing.cpp:188-196`과 같다) → `World::IsSettled` 거짓 `Busy` → roots가 world의 Actor이고 모두 같은 Level 소속인지(아니면 `InvalidArgument`·`PrefabUnsaveableNode`) → `EncodePrefabBody` → `ValidatePrefabNodeInfo`(자기 검사) → `ClassifyWorldBodyDependencies` → `StageBulk` → 칸 쓰기(실패하면 옛 값으로 되돌림) → 패키지 저장. 레벨 저장 검증(LP 6.4절)은 부르지 않는다 — 프리팹 경계 규칙은 인코딩이 본다.
+- 순서는 `SaveLevel`과 같다: set에 색인·hook 표 없음 `InvalidArgument` → 패키지 열기(열려 있지 않으면 — 열기 오류 그대로) → 대표 타입이 `PrefabAsset`이 아님 `TypeMismatch` → 읽기 전용 패키지 `NewerVersion`(`LevelEditing.cpp:188-196`과 같다) → `World::IsSettled` 거짓 `Busy` → roots가 world의 Actor이고 모두 같은 Level 소속인지(아니면 `InvalidArgument`·`PrefabUnsaveableNode`) → `EncodePrefabBody` → `ValidatePrefabNodeInfo`(자기 검사) → `ClassifyWorldBodyDependencies`(규칙 `{softRepresentatives 비움, self = asset}`) → `contentRevision`(본문 Soft 쓰임에 `asset`이 있으면 표지로 바꿔 다시 인코딩한 byte로) → `StageBulk` → 칸 쓰기(실패하면 옛 값으로 되돌림) → 패키지 저장. 레벨 저장 검증(LP 6.4절)은 부르지 않는다 — 프리팹 경계 규칙은 인코딩이 본다.
 - 실패 원자성: 칸 쓰기 전 실패는 패키지 객체를 바꾸지 않는다. 칸 쓰기 뒤 디스크 저장이 실패하면 메모리의 에셋 객체는 새 값이고 dirty로 남는다(레벨 저장과 같다).
 - 편집 World는 PF3 전에는 시험이 만든 World다(편집 열기는 PF3).
+- **구현에서 정한 점(PF2c3·PF2c4)**:
+  - 새 프리팹 패키지는 `EditorPackageSet::Create(path, PrefabAsset 타입, id)`로 만든다(빈 대표 에셋 — 첫 `SavePrefab`이 본문을 쓴다). 레벨의 `NewLevelAsset` 같은 팩토리는 편집 열기(PF3) 때 더한다.
+  - Level 소속 검사는 이 World의 Actor인 root끼리만 본다(`World::GetActorLevel`이 실패하는 root — null·다른 Registry·Component — 는 건너뛰고 인코딩 입력 검사가 그 코드로 거부한다).
+  - `PrefabSaveResult`는 `objects`·`roots`·`missingReferences`·`selfReference`다. 분류 규칙은 `PrefabReferenceRules(asset)`(공개)이다.
+  - Required Soft 대상 없음은 `ClassifyWorldBodyReferences`대로 `NotFound`·`MissingDependency`다.
+  - 쿠킹 거부 처리기는 `PrefabEditor` `PrefabCookProcessor`(`PrefabCookProcessorId`)·`RegisterPrefabCookProcessor`다. 제품 명령 실행 파일(`ProductAssetSetup`)이 Prefab hook과 이 처리기를 등록한다 — 등록하지 않으면 기본 처리기가 편집 본문을 그대로 쿠킹한다(조용한 대체).
+  - 시험 이름: `SavePrefab`의 다른 Level 몫은 `PrefabAsset_SaveRejectsRootsInDifferentLevels`, 이벤트 바인딩·패키지 바뀜 없음은 `PrefabAsset_SaveRejectsExternalEventBinding`(fixture `PrefabEventComponent`), 의존 분류 fixture는 `PrefabSoftActor`(plain·LazyLoad·EditorOnly·Required Soft 필드)다. `PrefabAsset_NodeInfoMaxElementsMatchesLimit`은 `nodeInfo`의 리플렉션 `MaxElements` 리터럴이 `MaxPrefabNodes`와 같은지 본다.
 
 ### 11.5 `resolvedRevision`과 해석된 원형(PF2d)
 
@@ -196,5 +223,7 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
 - **PF2에 없는 칸**: `base`·`overrides`·`crossReferences`는 PF4·PF6에서 더한다(11.1절).
 
 ### 11.10 개정 기록
+
+- 개정 8(2026-12-07): PF2c 구현 반영 — `contentRevision`은 자기 참조를 `PrefabSelfReference`로 바꾼 본문의 해시(복제 hook은 본문 bulk만 바꾼다), 입력 검사 범주 순서·roots 수 한도·root 아닌 Actor 노드 규칙·실패 때 진단과 out, 노드 종류 공개 상수, `SavePrefab` 순서의 분류 규칙·`contentRevision` 단계, PF2c3·PF2c4 구현 결정, AS 4.6절 진단 등록.
 
 - 개정 7(2026-12-07): 첫 작성. 교차 검증 1차(필수 4·권장 10·시험 빈틈·참고 4) 반영 — 노드 집합을 Include에서 `CollectInners` + Admit 전부 거부로(Include는 Admit hook을 부르지 않고 경계 밖을 끌어온다), 본문을 값 칸에서 패키지 안 bulk로(배열 원소 상한), registry 없는 `ReadGraphNodeTable`, 의존 칸 쓰기를 경로 쓰기에서 저장 칸 콜백·`ReplaceReferenceArray`로, roots 입력 검사·정규 순서, Actor NodeGuid = `entityGuid`·밖 `SoftEntityId` 거부, 해시 byte 형식과 기준·중첩 자리, Discard 관찰자 `WrongContext`·Shutdown 규칙, 캐시 AssetId당 한 항목·키 뒤 실패만 기억, 해석의 표 판정(`CheckWorldBodyTables`), Commit root 번호 오류, codec 상한 인자, `skippedFlags` 겹침·간선·이벤트, `Prefab.BodyType` 태그·복제 hook, 클래스 기본값 Soft 의존은 레벨과 공통 후속, 시험 보강. 교차 검증 2차(필수 2·권장 4·참고 4) 반영 — 집합 밖 저장 불가 대상이 null로 빠지지 않게 `UnsaveablePolicy::Keep`, 해시의 Guid byte는 `GuidBytes`, 캐시 키를 본문 복사 없이 먼저 구함, Level 소속 검사는 `SavePrefab`으로, 편집기용 관찰자 없는 캐시, 종류 1 노드의 `type` 0, `CollectInners`와 Include 차이·`BulkBytes` 진단·PF5 entity 규칙 기록.

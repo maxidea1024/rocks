@@ -32,6 +32,11 @@ constexpr uint32 ForwardOuter = 5;
 constexpr uint32 OldFormatVersion = 2;
 // 2^31 — 노드 수 상한을 넘는 한도다.
 constexpr uint32 OversizedLimit = 0x80000000u;
+// externalCount 칸에 넣는, 기본 maxExternalReferences보다 큰 값이다.
+constexpr uint32 OversizedExternalCount = 70000;
+// NodeTable 항목의 고정 byte(종류 1 + Guid 16 + outer 4 + 이름 길이 8)와 이름 길이 위치다.
+constexpr usize EntryFixedBytes = 1 + sizeof(Guid) + sizeof(uint32) + sizeof(uint64);
+constexpr usize EntryNameLengthOffset = 1 + sizeof(Guid) + sizeof(uint32);
 // 소유 객체 graph의 노드 수다(소유 객체, 선언 subobject 셋, 더한 부품).
 constexpr usize OwnerNodes = 5;
 constexpr usize DeclaredNodes = 3;
@@ -123,6 +128,22 @@ ErrorCode ReadPatched(Allocator& allocator, Span<const uint8> whole, usize at, u
     return Read(allocator, copy.View());
 }
 
+// 첫 선언 subobject 항목의 outer 위치다(항목을 이름 길이로 건너뛴다 — 없으면 0).
+usize FirstDeclaredOuterOffset(Span<const uint8> whole) noexcept {
+    usize at = test::graph::HeaderBytes;
+    const uint32 count = test::graph::ReadU32(whole, test::graph::NodeCountOffset);
+    for (uint32 index = 0; index < count; ++index) {
+        if (whole[at] == GraphNodeKindDeclaredSubobject) {
+            return at + 1 + sizeof(Guid);
+        }
+
+        at += EntryFixedBytes +
+              static_cast<usize>(test::graph::ReadU64(whole, at + EntryNameLengthOffset));
+    }
+
+    return 0;
+}
+
 } // namespace
 
 // 항목마다 Stage Validate의 NodeSummary와 같다: 객체 노드는 타입·outer, 선언 subobject 노드는
@@ -149,8 +170,9 @@ TEST(Graph_ReadNodeTableMatchesStage) {
             REQUIRE(summary);
             const GraphNodeTableEntry& entry = nodes[index];
             CHECK(entry.outer == summary.Value().outer);
-            CHECK((entry.kind == 1) == summary.Value().declaredSubobject);
-            if (entry.kind == 1) {
+            CHECK((entry.kind == GraphNodeKindDeclaredSubobject) ==
+                  summary.Value().declaredSubobject);
+            if (entry.kind == GraphNodeKindDeclaredSubobject) {
                 ++declared;
                 CHECK(entry.type == TypeId{});
                 CHECK(entry.subobject == summary.Value().subobjectId);
@@ -169,9 +191,10 @@ TEST(Graph_ReadNodeTableMatchesStage) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 거부: 자른 입력·모르는 노드 종류·자기 번호 이상의 outer CorruptData, formatVersion 2
-// Unsupported, maxObjects보다 많은 노드 CapacityExceeded, 2^31 한도 InvalidArgument, NodeTable
-// 없는 graph InvalidArgument. 실패하면 out은 빈다.
+// 거부: 자른 입력·magic 손상·모르는 노드 종류·자기 번호 이상의 outer·소유 노드 없는 선언
+// subobject CorruptData, formatVersion 2 Unsupported, maxObjects보다 많은 노드·
+// maxExternalReferences보다 많은 외부 참조 CapacityExceeded, 2^31 한도(노드·외부 참조)
+// InvalidArgument, NodeTable 없는 graph InvalidArgument. 실패하면 out은 빈다.
 TEST(Graph_ReadNodeTableRejectsCorrupt) {
     SystemAllocator allocator;
     {
@@ -188,6 +211,12 @@ TEST(Graph_ReadNodeTableRejectsCorrupt) {
               ErrorCode::CorruptData);
         CHECK(ReadPatched(allocator, whole, test::graph::VersionOffset, OldFormatVersion, false) ==
               ErrorCode::Unsupported);
+        CHECK(ReadPatched(allocator, whole, 0, 0, true) == ErrorCode::CorruptData);
+        CHECK(ReadPatched(allocator, whole, test::graph::ExternalCountOffset,
+                          OversizedExternalCount, false) == ErrorCode::CapacityExceeded);
+        const usize declaredOuter = FirstDeclaredOuterOffset(whole);
+        REQUIRE(declaredOuter != 0);
+        CHECK(ReadPatched(allocator, whole, declaredOuter, 0, false) == ErrorCode::CorruptData);
 
         ObjectGraphLimits few;
         few.maxObjects = OwnerNodes - 1;
@@ -195,6 +224,9 @@ TEST(Graph_ReadNodeTableRejectsCorrupt) {
         ObjectGraphLimits oversized;
         oversized.maxObjects = OversizedLimit;
         CHECK(Read(allocator, whole, oversized) == ErrorCode::InvalidArgument);
+        ObjectGraphLimits oversizedExternals;
+        oversizedExternals.maxExternalReferences = OversizedLimit;
+        CHECK(Read(allocator, whole, oversizedExternals) == ErrorCode::InvalidArgument);
 
         // NodeTable 없는 graph(패키지 형태 — 노드 표는 바깥이 가진다).
         const ObjectAccessContext access = fixture.registry.OwnerAccess();

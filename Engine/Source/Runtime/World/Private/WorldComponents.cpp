@@ -740,7 +740,33 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
         }
     }
 
-    for (uint64 number = 0;; ++number) {
+    // 타입별 다음 번호다(Prefab 10.7절 — 번호가 올라가기만 해서 Component n개의 이름 짓기가 선형).
+    auto counters = componentNameCounters_.FindOrAddWith(actor.slot, [this]() noexcept {
+        return Result<Array<ComponentNameCounter>>::Success(
+            Array<ComponentNameCounter>(allocator_));
+    });
+    if (!counters) {
+        return Result<usize>::Failure(counters.Error());
+    }
+
+    Array<ComponentNameCounter>& list = *counters.Value().value;
+    ComponentNameCounter* counter = nullptr;
+    for (ComponentNameCounter& entry : list) {
+        if (entry.type == type) {
+            counter = &entry;
+            break;
+        }
+    }
+
+    if (counter == nullptr) {
+        if (!list.TryPushBack(ComponentNameCounter{type, 0})) {
+            return Result<usize>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        counter = &list[list.Size() - 1];
+    }
+
+    for (uint64 number = counter->next;; ++number) {
         char digits[MaxComponentNameDigits];
         usize digitCount = 0;
         uint64 rest = number;
@@ -768,6 +794,7 @@ Result<usize> World::ComposeComponentName(ObjectHandle actor, TypeId type,
         }
 
         if (!taken.Value()) {
+            counter->next = number + 1;
             return Result<usize>::Success(length);
         }
     }

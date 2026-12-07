@@ -72,6 +72,20 @@ public:
         return *allocator_;
     }
 
+    // 담은 값의 저장소다(빈 상자는 nullptr). 값 형식을 아는 호출자가 그 형식으로 직접 읽고 고칠 때
+    // 쓴다(ScriptRuntime의 Sparks struct 상자 멤버 변환 — Docs/Design/ScriptRuntime 12절
+    // EI2f8e3e2). 다음 분리·Reset까지 유효하다.
+    //
+    // 사용 예:
+    //   auto* numbers = static_cast<detail::ErasedArray*>(box.Value());
+    void* Value() noexcept {
+        return storage_;
+    }
+
+    const void* Value() const noexcept {
+        return storage_;
+    }
+
     // 값을 소멸하고 저장소와 lease를 반환한다(빈 상자는 무동작). 해제 콜백은 이 안에서 돈다 — 묶음
     // 게시 구간 밖에서 부른다. 해제 콜백이 같은 상자에 다시 분리하면 계약 위반이다(인라인 저장소의
     // 값이 아직 소멸 중이다).
