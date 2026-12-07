@@ -98,6 +98,9 @@ public:
     usize BoxCount() const noexcept;
     usize ConfirmedCount() const noexcept;
 
+    // 구조 단계가 지금 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
+    usize SnapshotBytes() const noexcept;
+
     // 구조 단계가 있는지다.
     bool HasStructural() const noexcept;
 
