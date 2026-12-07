@@ -140,11 +140,11 @@ Vec3d CharacterMovementComponent::LimitAirControl(double, const Vec3d& fallAccel
 Vec3d CharacterMovementComponent::NewFallVelocity(const Vec3d& initialVelocity,
                                                   const Vec3d& gravity,
                                                   double deltaSeconds) const noexcept {
-    // UE NewFallVelocity: 중력을 더하고 종단 속도로 자른다(기본 볼륨 값 — ERD91).
+    // UE NewFallVelocity: 중력을 더하고 지금 물리 볼륨의 종단 속도로 자른다(35.14절).
     Vec3d result = initialVelocity;
     if (deltaSeconds > 0.0) {
         result = result + gravity * deltaSeconds;
-        const double terminalLimit = math::Abs(DefaultTerminalVelocity);
+        const double terminalLimit = math::Abs(PhysicsVolumeValues().terminalVelocity);
         if (result.LengthSquared() > terminalLimit * terminalLimit) {
             const Vec3d gravityDir = component_checks::SafeNormal(gravity);
             if (Dot(result, gravityDir) > terminalLimit) {
@@ -307,6 +307,13 @@ void CharacterMovementComponent::PhysFalling(double deltaSeconds, int32 iteratio
 
         double lastMoveTimeSlice = timeTick;
         double subTimeTickRemaining = timeTick * (1.0 - hit.time);
+        if (IsSwimming()) {
+            // 막 물에 들어갔다(UE PhysFalling — 35.14절).
+            remaining += subTimeTickRemaining;
+            StartSwimming(oldLocation, oldVelocity, timeTick, remaining, iterations);
+            return;
+        }
+
         if (!hit.blockingHit) {
             // 막히지 않았다 — 아래 수평 속도 정리로 간다.
         } else if (IsValidLandingSpot(UpdatedLocation(), hit)) {
@@ -500,8 +507,13 @@ void CharacterMovementComponent::ProcessLanded(const HitResult& hit, double rema
 }
 
 void CharacterMovementComponent::SetPostLandedPhysics(const HitResult& hit) noexcept {
-    // UE SetPostLandedPhysics(물 판정은 CM13c): 땅 모드로 바꾸고 착지한 body를 민다.
+    // UE SetPostLandedPhysics: 물 볼륨이면 헤엄, 아니면 땅 모드로 바꾸고 착지한 body를 민다.
     if (CharacterOwner().IsNull()) {
+        return;
+    }
+
+    if (CanEverSwim() && IsInWater()) {
+        SetMovementMode(MovementMode::Swimming);
         return;
     }
 
@@ -522,12 +534,12 @@ void CharacterMovementComponent::SetPostLandedPhysics(const HitResult& hit) noex
 // --- 날기 ---
 
 void CharacterMovementComponent::PhysFlying(double deltaSeconds, int32) noexcept {
-    // UE PhysFlying(root motion·치트 비행 제외). 유체 마찰은 기본 볼륨 값(ERD91).
+    // UE PhysFlying(root motion·치트 비행 제외). 유체 마찰은 지금 물리 볼륨 값이다(35.14절).
     if (deltaSeconds < MinTickTime) {
         return;
     }
 
-    const double friction = 0.5 * DefaultFluidFriction;
+    const double friction = FluidFrictionScale * PhysicsVolumeValues().fluidFriction;
     CalcVelocity(deltaSeconds, friction, true, MaxBrakingDeceleration());
     justTeleported_ = false;
     Vec3d oldLocation = UpdatedLocation();

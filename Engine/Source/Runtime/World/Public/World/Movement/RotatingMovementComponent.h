@@ -22,6 +22,8 @@ public:
 
     explicit RotatingMovementComponent(Allocator& allocator) noexcept
         : MovementComponent(allocator) {
+        // UE RotatingMovementComponent.cpp:12 — 회전만 하므로 물리 볼륨을 고르지 않는다.
+        SetAutoRegisterPhysicsVolumeUpdates(false);
     }
 
     const Rotator<double>& RotationRate() const noexcept {

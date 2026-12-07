@@ -5,7 +5,11 @@
 #include <Gameplay/Character.h>
 #include <Gameplay/Components/CharacterMovementComponent.generated.h>
 #include <Gameplay/Components/CharacterMovementComponent.h>
+#include <Gameplay/Components/FloatingPawnMovement.generated.h>
+#include <Gameplay/Components/FloatingPawnMovement.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
+#include <Gameplay/Components/SpectatorPawnMovement.generated.h>
+#include <Gameplay/Components/SpectatorPawnMovement.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -17,6 +21,12 @@
 #include <World/Component.generated.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/NavMovementComponent.generated.h>
+#include <World/Movement/PathMoverComponent.generated.h>
+#include <World/Movement/PathMoverComponent.h>
+#include <World/Movement/RotatingMovementComponent.generated.h>
+#include <World/Movement/RotatingMovementComponent.h>
+#include <World/Physics/PhysicsVolume.generated.h>
+#include <World/Physics/PhysicsVolume.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -81,6 +91,70 @@ public:
     }
 };
 
+// 물리 볼륨 hook 기록이다(볼륨이 파괴된 뒤에도 읽는다). order는 일어난 순서다(E 진입, L 이탈,
+// 시험이 다는 physicsVolumeChanged 구독은 C).
+struct VolumeHookRecord {
+    static constexpr int32 MaxOrder = 16;
+
+    void Note(char what) noexcept {
+        if (orderCount < MaxOrder) {
+            order[orderCount] = what;
+            ++orderCount;
+        }
+    }
+
+    bool OrderIs(const char* expected) const noexcept {
+        int32 index = 0;
+        for (; expected[index] != '\0'; ++index) {
+            if (index >= orderCount || order[index] != expected[index]) {
+                return false;
+            }
+        }
+
+        return index == orderCount;
+    }
+
+    void Reset() noexcept {
+        entered = 0;
+        left = 0;
+        orderCount = 0;
+        lastActor = {};
+    }
+
+    int32 entered = 0;
+    int32 left = 0;
+    ObjectHandle lastActor;
+    char order[MaxOrder] = {};
+    int32 orderCount = 0;
+};
+
+// 진입·이탈 hook을 세는 물리 볼륨이다(UE ActorEnteredVolume·ActorLeavingVolume).
+class CountingVolume final : public PhysicsVolume {
+    ROCKS_NATIVE_TYPE(CountingVolume, PhysicsVolume, 0x5b2e9c4a7d13f068ull, 0xc61a8f3e02b7d495ull)
+
+public:
+    explicit CountingVolume(Allocator& allocator) noexcept : PhysicsVolume(allocator) {
+    }
+
+    void OnActorEnteredVolume(ObjectHandle actor) noexcept override {
+        if (record != nullptr) {
+            ++record->entered;
+            record->lastActor = actor;
+            record->Note('E');
+        }
+    }
+
+    void OnActorLeavingVolume(ObjectHandle actor) noexcept override {
+        if (record != nullptr) {
+            ++record->left;
+            record->lastActor = actor;
+            record->Note('L');
+        }
+    }
+
+    VolumeHookRecord* record = nullptr;
+};
+
 Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
     auto registered = RegisterNativeClass<BlockActor>(types);
     if (!registered) {
@@ -88,7 +162,12 @@ Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
     }
 
     auto rejecting = RegisterNativeClass<RejectBaseActor>(types);
-    return rejecting ? Result<void>::Success() : Result<void>::Failure(rejecting.Error());
+    if (!rejecting) {
+        return Result<void>::Failure(rejecting.Error());
+    }
+
+    auto counting = RegisterNativeClass<CountingVolume>(types);
+    return counting ? Result<void>::Success() : Result<void>::Failure(counting.Error());
 }
 
 struct Fixture {
@@ -451,7 +530,8 @@ TEST(CharacterMovement_FlyingAcceleratesAndBrakes) {
         CHECK(value.SetVelocity(Vec3d(600.0, 0.0, 0.0)));
     }));
     fixture.Frames(1);
-    const double friction = 0.5 * CharacterMovementComponent::DefaultFluidFriction;
+    const double friction =
+        CharacterMovementComponent::FluidFrictionScale * DefaultPhysicsVolumeFluidFriction;
     const double braked =
         600.0 * (1.0 - friction * 2.0 * FrameSeconds) * (1.0 - friction * FrameSeconds);
     CHECK(NearVector(VelocityOf(world, movement), Vec3d(braked, 0.0, 0.0), 1.0e-6));
@@ -480,8 +560,7 @@ TEST(CharacterMovement_FallingParabolaAndTerminal) {
         CHECK(value.SetVelocity(Vec3d(0.0, 0.0, -5000.0)));
     }));
     fixture.Frames(1);
-    CHECK(Near(VelocityOf(world, movement).z, -CharacterMovementComponent::DefaultTerminalVelocity,
-               1.0e-6));
+    CHECK(Near(VelocityOf(world, movement).z, -DefaultPhysicsVolumeTerminalVelocity, 1.0e-6));
     // 거의 멈춘 수평 속도에서 공중 조작은 boost(×2)다.
     CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
         CHECK(value.SetVelocity(Vec3d()));
@@ -1285,6 +1364,678 @@ TEST(CharacterMovement_SlopeWalkableAngle) {
             CHECK(at.z < StandHeight + 20.0);
         }
     }
+}
+
+// --- 물리 볼륨·헤엄(35.14절 — CM13c) ---
+
+namespace {
+
+// 물 시험 볼륨의 유체 마찰이다(가라앉는 속도를 짧은 시험 안에서 줄인다).
+constexpr double PoolFluidFriction = 3.0;
+
+// 시험 볼륨 값이다(기본은 UE 기본 볼륨 값, 물 아님, 모든 채널 겹침).
+struct VolumeDesc {
+    Vec3d center;
+    Vec3d halfExtent =
+        Vec3d(PhysicsVolume::DefaultVolumeHalfExtent, PhysicsVolume::DefaultVolumeHalfExtent,
+              PhysicsVolume::DefaultVolumeHalfExtent);
+    bool water = false;
+    int32 priority = 0;
+    double terminalVelocity = DefaultPhysicsVolumeTerminalVelocity;
+    double fluidFriction = DefaultPhysicsVolumeFluidFriction;
+    bool physicsOnContact = false;
+    VolumeHookRecord* record = nullptr;
+    CollisionResponse worldDynamicResponse = CollisionResponse::Overlap;
+    CollisionResponse pawnResponse = CollisionResponse::Overlap;
+};
+
+template <class VolumeType = PhysicsVolume>
+ObjectHandle SpawnVolume(World& world, const VolumeDesc& desc) noexcept {
+    auto spawned = world.SpawnActorDeferred<VolumeType>(
+        SpawnParams::At(Transform(Quatd::Identity(), desc.center, Vec3d::One())));
+    if (!spawned) {
+        return {};
+    }
+
+    auto shape = world.With<VolumeType>(spawned.Value(), [&desc](VolumeType& volume) noexcept {
+        volume.SetWaterVolume(desc.water);
+        volume.SetPriority(desc.priority);
+        CHECK(volume.SetTerminalVelocity(desc.terminalVelocity));
+        CHECK(volume.SetFluidFriction(desc.fluidFriction));
+        volume.SetPhysicsOnContact(desc.physicsOnContact);
+        if constexpr (IsSameV<VolumeType, CountingVolume>) {
+            volume.record = desc.record;
+        }
+
+        return volume.CollisionComponentHandle();
+    });
+    if (!shape || shape.Value().IsNull()) {
+        return {};
+    }
+
+    // 시험 World에는 collision profile 표가 없어 OverlapAllDynamic 값을 직접 준다(질의만,
+    // WorldDynamic, 모든 채널 겹침).
+    CHECK(world.With<BoxComponent>(shape.Value(), [&desc](BoxComponent& box) noexcept {
+        CHECK(box.SetCollisionEnabled(CollisionEnabled::QueryOnly));
+        CHECK(box.SetCollisionObjectType(CollisionChannel::WorldDynamic));
+        CHECK(box.SetCollisionResponseToAllChannels(CollisionResponse::Overlap));
+        CHECK(box.SetCollisionResponseToChannel(CollisionChannel::WorldDynamic,
+                                                desc.worldDynamicResponse));
+        CHECK(box.SetCollisionResponseToChannel(CollisionChannel::Pawn, desc.pawnResponse));
+        CHECK(box.SetBoxExtent(desc.halfExtent));
+    }));
+    if (!world.FinishSpawning(spawned.Value())) {
+        return {};
+    }
+
+    return spawned.Value();
+}
+
+// 캐릭터 capsule이 고른 물리 볼륨이다(null은 기본 볼륨).
+ObjectHandle VolumeOf(World& world, ObjectHandle character) noexcept {
+    auto root =
+        world.With<Actor>(character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    if (!root) {
+        return {};
+    }
+
+    auto volume = world.With<SceneComponent>(
+        root.Value(), [](SceneComponent& scene) noexcept { return scene.PhysicsVolumeHandle(); });
+    return volume ? volume.Value() : ObjectHandle{};
+}
+
+// frames 안에 mode가 되면 참이다(그 프레임에서 멈춘다).
+bool FramesUntilMode(Fixture& fixture, ObjectHandle movement, MovementMode mode, int frames,
+                     const Vec3d* push = nullptr, ObjectHandle character = {}) noexcept {
+    World& world = fixture.Current();
+    for (int frame = 0; frame < frames; ++frame) {
+        if (push != nullptr) {
+            Push(world, character, *push);
+        }
+
+        fixture.Frames(1);
+        if (ModeOf(world, movement) == mode) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
+// 35.14절: 겹친 볼륨은 priority가 큰 쪽, physicsOnContact가 거짓이면 원점이 안이어야, 참이면 닿기만
+// 해도 고른다. 볼륨 밖은 기본 볼륨(null — UE 기본 값)이다.
+TEST(CharacterMovement_VolumePriorityAndContact) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeDesc wide;
+    wide.center = Vec3d(0.0, 0.0, 100.0);
+    wide.halfExtent = Vec3d(400.0, 100.0, 300.0);
+    wide.priority = 1;
+    VolumeDesc narrow = wide;
+    narrow.halfExtent = Vec3d(60.0, 100.0, 300.0);
+    narrow.priority = 5;
+    // 원점 규칙(x 850 – 950)과 닿기 규칙(y 500 – 700) 볼륨이다.
+    VolumeDesc edge = wide;
+    edge.center = Vec3d(900.0, 0.0, 100.0);
+    edge.halfExtent = Vec3d(50.0, 100.0, 300.0);
+    VolumeDesc contact = edge;
+    contact.center = Vec3d(900.0, 600.0, 100.0);
+    contact.physicsOnContact = true;
+    const ObjectHandle wideVolume = SpawnVolume(world, wide);
+    const ObjectHandle narrowVolume = SpawnVolume(world, narrow);
+    REQUIRE(!SpawnVolume(world, edge).IsNull());
+    const ObjectHandle contactVolume = SpawnVolume(world, contact);
+    REQUIRE(!wideVolume.IsNull());
+    REQUIRE(!narrowVolume.IsNull());
+    REQUIRE(!contactVolume.IsNull());
+    CHECK(world.PhysicsVolumes().Size() == 4);
+
+    // 반지름 34 capsule이 x 950 면에 닿지만 원점은 밖이다(x 980).
+    const Vec3d spots[] = {Vec3d(0.0, 0.0, StandHeight), Vec3d(250.0, 0.0, StandHeight),
+                           Vec3d(600.0, 0.0, StandHeight), Vec3d(980.0, 0.0, StandHeight),
+                           Vec3d(980.0, 600.0, StandHeight)};
+    const ObjectHandle expected[] = {narrowVolume, wideVolume, ObjectHandle{}, ObjectHandle{},
+                                     contactVolume};
+    ObjectHandle characters[5];
+    for (usize index = 0; index < 5; ++index) {
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(spots[index], characters[index], movement));
+    }
+
+    fixture.Frames(1);
+    for (usize index = 0; index < 5; ++index) {
+        CHECK(VolumeOf(world, characters[index]) == expected[index]);
+    }
+
+    const PhysicsVolumeProperties fallback = ResolvePhysicsVolume(world, ObjectHandle{});
+    CHECK(fallback.priority == DefaultPhysicsVolumePriority);
+    CHECK(Near(fallback.terminalVelocity, DefaultPhysicsVolumeTerminalVelocity));
+    CHECK(Near(fallback.fluidFriction, DefaultPhysicsVolumeFluidFriction));
+    CHECK(!fallback.waterVolume);
+}
+
+// 35.14절: 걸어 물에 들어가면 Swimming이고 볼륨 진입 hook·physicsVolumeChanged가 한 번 난다.
+// 볼륨이 사라지면 기본 볼륨으로 돌아가고(이탈 hook·이벤트) 헤엄을 멈춰 떨어진다.
+TEST(CharacterMovement_WalksIntoWaterAndVolumeRemoval) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeHookRecord hooks;
+    VolumeDesc pool;
+    pool.center = Vec3d(400.0, 0.0, 100.0);
+    pool.halfExtent = Vec3d(150.0, 150.0, 300.0);
+    pool.water = true;
+    pool.record = &hooks;
+    const ObjectHandle volume = SpawnVolume<CountingVolume>(world, pool);
+    REQUIRE(!volume.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    fixture.Frames(1);
+    REQUIRE(ModeOf(world, movement) == MovementMode::Walking);
+    CHECK(VolumeOf(world, character).IsNull());
+
+    struct ChangeRecord {
+        int32 changes = 0;
+        ObjectHandle last;
+    } changes;
+    auto root =
+        world.With<Actor>(character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    REQUIRE(root);
+    CHECK(world.With<SceneComponent>(root.Value(), [&changes](SceneComponent& scene) noexcept {
+        CHECK(scene.physicsVolumeChanged.TryAddLambda(
+            [&changes](WeakObjectRef<Actor> newVolume) noexcept {
+                ++changes.changes;
+                changes.last = newVolume.Handle();
+            }));
+    }));
+
+    const Vec3d forward(1.0, 0.0, 0.0);
+    REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 90, &forward, character));
+    CHECK(VolumeOf(world, character) == volume);
+    CHECK(changes.changes == 1);
+    CHECK(changes.last == volume);
+    CHECK(hooks.entered == 1);
+    CHECK(hooks.left == 0);
+    CHECK(hooks.lastActor == character);
+    // 원점이 x 250을 막 넘었다.
+    CHECK(LocationOf(world, character).x > 250.0);
+    CHECK(LocationOf(world, character).x < 300.0);
+
+    REQUIRE(world.DestroyActor(volume));
+    fixture.Frames(1);
+    CHECK(world.PhysicsVolumes().Size() == 0);
+    CHECK(VolumeOf(world, character).IsNull());
+    CHECK(changes.changes == 2);
+    CHECK(changes.last.IsNull());
+    CHECK(hooks.left == 1);
+    CHECK(ModeOf(world, movement) != MovementMode::Swimming);
+}
+
+// 35.14절: 물이 아닌 볼륨의 종단 속도(1000)에서 낙하가 멈추고, 날기 감속에 볼륨 유체 마찰(2.0 →
+// 0.5 × 2.0)이 쓰인다(35.7절 손계산과 같은 식).
+TEST(CharacterMovement_VolumeTerminalVelocityAndFluidFriction) {
+    constexpr double VolumeTerminal = 1000.0;
+    constexpr double VolumeFluidFriction = 2.0;
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    VolumeDesc air;
+    air.center = Vec3d(0.0, 0.0, 5000.0);
+    air.halfExtent = Vec3d(1000.0, 1000.0, 5000.0);
+    air.terminalVelocity = VolumeTerminal;
+    air.fluidFriction = VolumeFluidFriction;
+    const ObjectHandle volume = SpawnVolume(world, air);
+    REQUIRE(!volume.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, 8000.0), character, movement));
+    fixture.Frames(1);
+    REQUIRE(VolumeOf(world, character) == volume);
+    REQUIRE(ModeOf(world, movement) == MovementMode::Falling);
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CHECK(value.SetVelocity(Vec3d(0.0, 0.0, -5000.0)));
+    }));
+    fixture.Frames(1);
+    CHECK(Near(VelocityOf(world, movement).z, -VolumeTerminal, 1.0e-6));
+
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        value.SetMovementMode(MovementMode::Flying);
+        CHECK(value.SetVelocity(Vec3d(600.0, 0.0, 0.0)));
+    }));
+    fixture.Frames(1);
+    const double friction = CharacterMovementComponent::FluidFrictionScale * VolumeFluidFriction;
+    const double braked =
+        600.0 * (1.0 - friction * 2.0 * FrameSeconds) * (1.0 - friction * FrameSeconds);
+    CHECK(NearVector(VelocityOf(world, movement), Vec3d(braked, 0.0, 0.0), 1.0e-6));
+}
+
+// 35.14절: 떨어져 물에 들어가면 Swimming이다. 다 잠기면 buoyancy 1은 중력을 지워 멈춰 뜨고,
+// buoyancy 0은 마찰과 맞서는 속도로 가라앉는다.
+TEST(CharacterMovement_FallsIntoWaterAndBuoyancy) {
+    // 떠 있음: 30 프레임 동안 속도·위치가 거의 그대로다.
+    constexpr double FloatSpeedTolerance = 5.0;
+    constexpr double FloatDriftTolerance = 3.0;
+    // 가라앉음: 제동 마찰(×2)과 유체 마찰이 중력과 맞서는 속도(약 980 / (1.5 × 3) ≈ 218)에
+    // 가깝다.
+    constexpr double MinSinkSpeed = 150.0;
+    constexpr double MinSunkDistance = 50.0;
+    for (const bool floats : {true, false}) {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        VolumeDesc pool;
+        pool.center = Vec3d(0.0, 0.0, -5000.0);
+        pool.halfExtent = Vec3d(1000.0, 1000.0, 5000.0);
+        pool.water = true;
+        pool.fluidFriction = PoolFluidFriction;
+        REQUIRE(!SpawnVolume(world, pool).IsNull());
+        ObjectHandle character;
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, 400.0), character, movement));
+        if (!floats) {
+            CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+                CharacterMovementSettings settings = value.Settings();
+                settings.buoyancy = 0.0;
+                CHECK(value.SetSettings(settings));
+            }));
+        }
+
+        REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 120));
+        CHECK(LocationOf(world, character).z < 0.0);
+        constexpr int SettleFrames = 300;
+        fixture.Frames(SettleFrames);
+        REQUIRE(ModeOf(world, movement) == MovementMode::Swimming);
+        double depth = 0.0;
+        CHECK(WithMovement(world, movement, [&depth](CharacterMovementComponent& value) noexcept {
+            depth = value.ImmersionDepth();
+        }));
+        CHECK(Near(depth, 1.0));
+        const double settledZ = LocationOf(world, character).z;
+        constexpr int WatchFrames = 30;
+        fixture.Frames(WatchFrames);
+        const double sinkSpeed = -VelocityOf(world, movement).z;
+        const double sunk = settledZ - LocationOf(world, character).z;
+        if (floats) {
+            CHECK(math::Abs(sinkSpeed) < FloatSpeedTolerance);
+            CHECK(math::Abs(sunk) < FloatDriftTolerance);
+        } else {
+            CHECK(sinkSpeed > MinSinkSpeed);
+            CHECK(sunk > MinSunkDistance);
+        }
+    }
+}
+
+// 35.14절: 물에서 위로 launch하면 Falling으로 물을 벗어나고(기본 볼륨), 다시 떨어져 들어오면
+// Swimming이다.
+TEST(CharacterMovement_LaunchedOutOfWaterFallsBackIn) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    VolumeDesc pool;
+    pool.center = Vec3d(0.0, 0.0, -500.0);
+    pool.halfExtent = Vec3d(1000.0, 1000.0, 500.0);
+    pool.water = true;
+    pool.fluidFriction = PoolFluidFriction;
+    const ObjectHandle volume = SpawnVolume(world, pool);
+    REQUIRE(!volume.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, -300.0), character, movement));
+    REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 10));
+    CHECK(VolumeOf(world, character) == volume);
+
+    CHECK(world.With<Character>(character, [](Character& value) noexcept {
+        value.LaunchCharacter(Vec3d(0.0, 0.0, 1500.0), true, true);
+    }));
+    bool leftWater = false;
+    for (int frame = 0; frame < 60 && !leftWater; ++frame) {
+        fixture.Frames(1);
+        leftWater = LocationOf(world, character).z > 100.0;
+    }
+
+    REQUIRE(leftWater);
+    CHECK(ModeOf(world, movement) == MovementMode::Falling);
+    CHECK(VolumeOf(world, character).IsNull());
+    REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 180));
+    CHECK(VolumeOf(world, character) == volume);
+    CHECK(LocationOf(world, character).z < 0.0);
+}
+
+// 35.14절: 얕은 물(윗면 z 100)에 선 캐릭터의 잠긴 비율은 capsule 위에서 아래로 그은 선분이 물에
+// 들어가는 비율이다(1 − time). canSwim이 거짓이면 물에 걸어 들어가도 걷는다.
+TEST(CharacterMovement_ImmersionDepthAndCannotSwim) {
+    constexpr double WaterTop = 100.0;
+    {
+        Fixture fixture(true);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        REQUIRE(!fixture.Floor().IsNull());
+        VolumeDesc pool;
+        pool.center = Vec3d(0.0, 0.0, 0.0);
+        pool.halfExtent = Vec3d(300.0, 300.0, WaterTop);
+        pool.water = true;
+        REQUIRE(!SpawnVolume(world, pool).IsNull());
+        ObjectHandle character;
+        ObjectHandle movement;
+        REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+        REQUIRE(FramesUntilMode(fixture, movement, MovementMode::Swimming, 10));
+        fixture.Frames(30);
+        const double halfHeight = Character::DefaultCapsuleHalfHeight;
+        const double bottom = LocationOf(world, character).z - halfHeight;
+        const double expected = (WaterTop - bottom) / (2.0 * halfHeight);
+        double depth = 0.0;
+        CHECK(WithMovement(world, movement, [&depth](CharacterMovementComponent& value) noexcept {
+            depth = value.ImmersionDepth();
+        }));
+        CHECK(expected > 0.3);
+        CHECK(expected < 0.9);
+        CHECK(Near(depth, expected, 1.0e-6));
+    }
+
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeDesc pool;
+    pool.center = Vec3d(400.0, 0.0, 100.0);
+    pool.halfExtent = Vec3d(150.0, 150.0, 300.0);
+    pool.water = true;
+    const ObjectHandle volume = SpawnVolume(world, pool);
+    REQUIRE(!volume.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CharacterMovementSettings settings = value.Settings();
+        settings.canSwim = false;
+        CHECK(value.SetSettings(settings));
+    }));
+    const Vec3d forward(1.0, 0.0, 0.0);
+    CHECK(!FramesUntilMode(fixture, movement, MovementMode::Swimming, 60, &forward, character));
+    CHECK(VolumeOf(world, character) == volume);
+    CHECK(ModeOf(world, movement) == MovementMode::Walking);
+}
+
+namespace {
+
+// 캐릭터 root capsule handle이다.
+ObjectHandle CapsuleOf(World& world, ObjectHandle character) noexcept {
+    auto root =
+        world.With<Actor>(character, [](Actor& actor) noexcept { return actor.RootComponent(); });
+    return root ? root.Value() : ObjectHandle{};
+}
+
+} // namespace
+
+// 35.14절: 볼륨을 옮겨 가면 옛 볼륨 이탈 hook → physicsVolumeChanged(값은 아직 옛 볼륨) → 값 →
+// 새 볼륨 진입 hook 순서다(UE SetPhysicsVolume).
+TEST(CharacterMovement_VolumeChangeOrder) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeHookRecord hooks;
+    VolumeDesc first;
+    first.center = Vec3d(0.0, 0.0, 100.0);
+    first.halfExtent = Vec3d(150.0, 150.0, 300.0);
+    first.record = &hooks;
+    VolumeDesc second = first;
+    second.center = Vec3d(300.0, 0.0, 100.0);
+    const ObjectHandle firstVolume = SpawnVolume<CountingVolume>(world, first);
+    const ObjectHandle secondVolume = SpawnVolume<CountingVolume>(world, second);
+    REQUIRE(!firstVolume.IsNull());
+    REQUIRE(!secondVolume.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    fixture.Frames(1);
+    REQUIRE(VolumeOf(world, character) == firstVolume);
+    CHECK(hooks.OrderIs("E"));
+    hooks.Reset();
+
+    const ObjectHandle capsule = CapsuleOf(world, character);
+    struct EventRecord {
+        VolumeHookRecord* hooks = nullptr;
+        World* world = nullptr;
+        ObjectHandle capsule;
+        ObjectHandle valueDuringEvent;
+        ObjectHandle newVolume;
+    } seen{&hooks, &world, capsule, {}, {}};
+    CHECK(world.With<SceneComponent>(capsule, [&seen](SceneComponent& scene) noexcept {
+        CHECK(scene.physicsVolumeChanged.TryAddLambda(
+            [&seen](WeakObjectRef<Actor> newVolume) noexcept {
+                seen.hooks->Note('C');
+                seen.newVolume = newVolume.Handle();
+                (void)seen.world->With<SceneComponent>(
+                    seen.capsule, [&seen](SceneComponent& value) noexcept {
+                        seen.valueDuringEvent = value.PhysicsVolumeHandle();
+                    });
+            }));
+    }));
+
+    const Vec3d forward(1.0, 0.0, 0.0);
+    constexpr int CrossFrames = 90;
+    bool crossed = false;
+    for (int frame = 0; frame < CrossFrames && !crossed; ++frame) {
+        Push(world, character, forward);
+        fixture.Frames(1);
+        crossed = VolumeOf(world, character) == secondVolume;
+    }
+
+    REQUIRE(crossed);
+    CHECK(hooks.OrderIs("LCE"));
+    CHECK(hooks.lastActor == character);
+    CHECK(seen.newVolume == secondVolume);
+    CHECK(seen.valueDuringEvent == firstVolume);
+}
+
+// 35.14절: 갱신 대상을 떼면 옛 대상의 추적이 꺼지고 기본 볼륨으로 떠난다. 다시 걸면 고른다.
+// componentShouldUpdatePhysicsVolume이 거짓이면 새 대상도 기본 볼륨이다(UE MC:84–91). 이동
+// 컴포넌트 종류마다 UE 생성자 기본값이다.
+TEST(CharacterMovement_UpdatedComponentVolumeRegistration) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeHookRecord hooks;
+    VolumeDesc area;
+    area.center = Vec3d(0.0, 0.0, 100.0);
+    area.halfExtent = Vec3d(300.0, 300.0, 300.0);
+    area.record = &hooks;
+    const ObjectHandle volume = SpawnVolume<CountingVolume>(world, area);
+    REQUIRE(!volume.IsNull());
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    fixture.Frames(1);
+    REQUIRE(VolumeOf(world, character) == volume);
+    const ObjectHandle capsule = CapsuleOf(world, character);
+    auto tracking = [&world, capsule]() noexcept {
+        auto value = world.With<SceneComponent>(capsule, [](SceneComponent& scene) noexcept {
+            return scene.ShouldUpdatePhysicsVolume();
+        });
+        return value && value.Value();
+    };
+    CHECK(tracking());
+    hooks.Reset();
+
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        CHECK(value.ComponentShouldUpdatePhysicsVolume());
+        CHECK(value.SetUpdatedComponent({}));
+    }));
+    CHECK(!tracking());
+    CHECK(VolumeOf(world, character).IsNull());
+    CHECK(hooks.OrderIs("L"));
+
+    CHECK(WithMovement(world, movement, [capsule](CharacterMovementComponent& value) noexcept {
+        CHECK(value.SetUpdatedComponent(capsule));
+    }));
+    CHECK(tracking());
+    CHECK(VolumeOf(world, character) == volume);
+    CHECK(hooks.OrderIs("LE"));
+
+    CHECK(WithMovement(world, movement, [capsule](CharacterMovementComponent& value) noexcept {
+        value.SetComponentShouldUpdatePhysicsVolume(false);
+        CHECK(value.SetUpdatedComponent(capsule));
+    }));
+    CHECK(!tracking());
+    CHECK(VolumeOf(world, character).IsNull());
+    CHECK(hooks.OrderIs("LEL"));
+    // 추적이 꺼져 움직여도 다시 고르지 않는다.
+    const Vec3d forward(1.0, 0.0, 0.0);
+    for (int frame = 0; frame < 10; ++frame) {
+        Push(world, character, forward);
+        fixture.Frames(1);
+    }
+
+    CHECK(VolumeOf(world, character).IsNull());
+
+    // UE 생성자 기본값: Rotating·InterpTo(PathMover)는 자동 등록 거짓, Nav 계열은 추적 참,
+    // Spectator는 추적 거짓.
+    auto holder = world.SpawnActorDeferred<BlockActor>();
+    REQUIRE(holder);
+    auto rotating = world.AddComponent<RotatingMovementComponent>(holder.Value());
+    auto mover = world.AddComponent<PathMoverComponent>(holder.Value());
+    auto floating = world.AddComponent<FloatingPawnMovement>(holder.Value());
+    auto spectator = world.AddComponent<SpectatorPawnMovement>(holder.Value());
+    REQUIRE(rotating && mover && floating && spectator);
+    struct Expected {
+        ObjectHandle component;
+        bool autoRegister;
+        bool componentShould;
+    };
+    const Expected expected[] = {{rotating.Value(), false, false},
+                                 {mover.Value(), false, false},
+                                 {floating.Value(), true, true},
+                                 {spectator.Value(), true, false}};
+    for (const Expected& entry : expected) {
+        CHECK(world.With<MovementComponent>(
+            entry.component, [&entry](MovementComponent& value) noexcept {
+                CHECK(value.AutoRegistersPhysicsVolumeUpdates() == entry.autoRegister);
+                CHECK(value.ComponentShouldUpdatePhysicsVolume() == entry.componentShould);
+            }));
+    }
+}
+
+// 35.14절: 고르기 경로. Primitive가 아닌 컴포넌트는 WorldDynamic 반지름 0 구 질의와 같은
+// 판정(볼륨의 WorldDynamic 응답이 Overlap이어야), overlap 이벤트를 내는 capsule은 겹침 장부(Pawn과
+// 겹치는 볼륨), 이벤트가 꺼진 capsule은 자기 object type 채널 질의(자기 응답 묶음은 보지 않는다 —
+// UE ComponentOverlapMultiByChannel)다.
+TEST(CharacterMovement_VolumeSelectionPaths) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeDesc plain;
+    plain.center = Vec3d(0.0, 0.0, 100.0);
+    plain.halfExtent = Vec3d(300.0, 300.0, 300.0);
+    plain.priority = 1;
+    VolumeDesc pawnOnly = plain;
+    pawnOnly.priority = 5;
+    pawnOnly.worldDynamicResponse = CollisionResponse::Ignore;
+    VolumeDesc dynamicOnly = plain;
+    dynamicOnly.priority = 9;
+    dynamicOnly.pawnResponse = CollisionResponse::Ignore;
+    const ObjectHandle plainVolume = SpawnVolume(world, plain);
+    const ObjectHandle pawnVolume = SpawnVolume(world, pawnOnly);
+    const ObjectHandle dynamicVolume = SpawnVolume(world, dynamicOnly);
+    REQUIRE(!plainVolume.IsNull());
+    REQUIRE(!pawnVolume.IsNull());
+    REQUIRE(!dynamicVolume.IsNull());
+
+    // Primitive가 아닌 컴포넌트: WorldDynamic을 무시하는 볼륨은 빠지고 priority 9가 이긴다.
+    auto holder = world.SpawnActorDeferred<BlockActor>();
+    REQUIRE(holder);
+    auto marker = world.AddComponent<SceneComponent>(holder.Value());
+    REQUIRE(marker);
+    CHECK(world.With<SceneComponent>(marker.Value(), [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(0.0, 0.0, 100.0)));
+        scene.SetShouldUpdatePhysicsVolume(true);
+    }));
+    REQUIRE(world.FinishSpawning(holder.Value()));
+    // Actor 시작(다음 프레임 시작)의 overlap 갱신이 고른다.
+    fixture.Frames(1);
+    auto markerVolume = [&world, &marker]() noexcept {
+        auto value = world.With<SceneComponent>(marker.Value(), [](SceneComponent& scene) noexcept {
+            return scene.PhysicsVolumeHandle();
+        });
+        return value ? value.Value() : ObjectHandle{};
+    };
+    CHECK(markerVolume() == dynamicVolume);
+    // 옮기면(transform setter → overlap 갱신) 볼륨 밖이라 기본 볼륨이다.
+    CHECK(world.With<SceneComponent>(marker.Value(), [](SceneComponent& scene) noexcept {
+        CHECK(scene.SetRelativeLocation(Vec3d(2000.0, 0.0, 100.0)));
+    }));
+    CHECK(markerVolume().IsNull());
+
+    // 겹침 장부: Pawn을 무시하는 볼륨은 장부에 없어 priority 5가 이긴다.
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    // 시험 World에는 profile 표가 없어 capsule object type이 기본값이다. UE Pawn profile처럼 준다.
+    const ObjectHandle capsule = CapsuleOf(world, character);
+    CHECK(world.With<PrimitiveComponent>(capsule, [](PrimitiveComponent& primitive) noexcept {
+        CHECK(primitive.SetCollisionObjectType(CollisionChannel::Pawn));
+    }));
+    fixture.Frames(1);
+    CHECK(VolumeOf(world, character) == pawnVolume);
+
+    // 채널 질의: capsule이 WorldDynamic을 무시해도(자기 응답) Pawn 채널로 볼륨을 찾는다.
+    CHECK(world.With<PrimitiveComponent>(capsule, [](PrimitiveComponent& primitive) noexcept {
+        primitive.SetGenerateOverlapEvents(false);
+        CHECK(primitive.SetCollisionResponseToChannel(CollisionChannel::WorldDynamic,
+                                                      CollisionResponse::Ignore));
+        primitive.UpdatePhysicsVolume(true);
+    }));
+    CHECK(VolumeOf(world, character) == pawnVolume);
+    CHECK(world.With<PhysicsVolume>(pawnVolume,
+                                    [](PhysicsVolume& volume) noexcept { volume.SetPriority(0); }));
+    CHECK(world.With<PrimitiveComponent>(capsule, [](PrimitiveComponent& primitive) noexcept {
+        primitive.UpdatePhysicsVolume(true);
+    }));
+    CHECK(VolumeOf(world, character) == plainVolume);
+}
+
+// 35.14절 오류: 볼륨 값 setter는 비유한 값을 받지 않고(값 그대로), SetPhysicsVolume은 볼륨이 아닌
+// handle을 받지 않는다(지금 볼륨 그대로).
+TEST(CharacterMovement_VolumeErrors) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(!fixture.Floor().IsNull());
+    VolumeDesc area;
+    area.center = Vec3d(0.0, 0.0, 100.0);
+    area.halfExtent = Vec3d(300.0, 300.0, 300.0);
+    const ObjectHandle volume = SpawnVolume(world, area);
+    REQUIRE(!volume.IsNull());
+    const double notANumber = nan("");
+    const double infinity = HUGE_VAL;
+    CHECK(world.With<PhysicsVolume>(volume, [&](PhysicsVolume& value) noexcept {
+        auto terminal = value.SetTerminalVelocity(notANumber);
+        CHECK(!terminal && terminal.Error() == ErrorCode::InvalidArgument);
+        auto friction = value.SetFluidFriction(infinity);
+        CHECK(!friction && friction.Error() == ErrorCode::InvalidArgument);
+        CHECK(Near(value.TerminalVelocity(), DefaultPhysicsVolumeTerminalVelocity));
+        CHECK(Near(value.FluidFriction(), DefaultPhysicsVolumeFluidFriction));
+    }));
+
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, StandHeight), character, movement));
+    fixture.Frames(1);
+    REQUIRE(VolumeOf(world, character) == volume);
+    const ObjectHandle capsule = CapsuleOf(world, character);
+    CHECK(world.With<SceneComponent>(capsule, [character](SceneComponent& scene) noexcept {
+        auto rejected = scene.SetPhysicsVolume(character, true);
+        CHECK(!rejected);
+    }));
+    CHECK(VolumeOf(world, character) == volume);
 }
 
 } // namespace gameplay_character_movement_tests_file

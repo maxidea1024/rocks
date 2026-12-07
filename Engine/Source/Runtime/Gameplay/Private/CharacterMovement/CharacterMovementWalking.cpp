@@ -76,6 +76,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
         const Vec3d oldLocation = UpdatedLocation();
         const FindFloorResult oldFloor = currentFloor_;
         MaintainHorizontalGroundVelocity();
+        const Vec3d oldVelocity = velocity_;
         acceleration_ = math::VectorPlaneProject(acceleration_, -gravityDirection_);
         // 난간 이동을 시도한 단계는 그 속도를 그대로 쓴다(UE CVar bLedgeMovementApplyDirectMove).
         if (!triedLedgeMove) {
@@ -96,6 +97,12 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
             remaining = 0.0;
         } else {
             MoveAlongFloor(moveVelocity, timeTick, &stepDown);
+            if (IsSwimming()) {
+                // 막 물에 들어갔다(UE PhysWalking — 35.14절).
+                StartSwimming(oldLocation, oldVelocity, timeTick, remaining, iterations);
+                return;
+            }
+
             if (movementMode_ != startingMode || customMovementMode_ != startingCustomMode) {
                 // 이동 중 모드가 바뀌었으면 쓰지 못한 시간을 새 모드로 돈다.
                 const double desiredDist = delta.Length();
@@ -165,6 +172,12 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
             const Vec3d adjustment = GetPenetrationAdjustment(hit);
             (void)ResolvePenetration(adjustment, hit, UpdatedRotation());
             forceNextFloorCheck_ = true;
+        }
+
+        if (IsSwimming()) {
+            // 빠져나오다 물에 들어갔다(UE PhysWalking).
+            StartSwimming(oldLocation, velocity_, timeTick, remaining, iterations);
+            return;
         }
 
         if (!currentFloor_.IsWalkableFloor() && !currentFloor_.hitResult.startPenetrating) {
