@@ -22,6 +22,11 @@
 - 개정 35(2026-11-27): 3.38절 읽기 손상 오류 `CorruptData` 이전(AssetSystem 19장 규칙) — 분류표(플랫폼 데이터·PCM16·ADPCM·Opus 디코더·원본 디코더·Ogg), 호출 순서·인자 위반과 payload 길이 ≠ 청크 표는 `InvalidArgument` 유지, 형식 판 불일치 `Unsupported`, `LoadCookedPcm`의 InvalidArgument→CorruptData 매핑 제거. 앞 절의 "손상은 InvalidArgument" 문장을 대체한다.
 - 개정 36(2026-11-27): 3.39절 AU5d 플랫폼 쿠킹 재정의 — TargetProfile `audioCook`(이름 있는 rate 칸 다섯·검증), `SoundClip::sampleRateQuality`, 인코딩 rate(PCM16·ADPCM만, min(표, 원본))·실효 품질(floor·clamp), 너겟 키에 인코딩 rate·실효 품질. 서버 payload 제외는 `AllowAudioVisualData` 대응 칸과 함께 전용 서버 단계(BS7)로, 스트리밍 임계는 AU6으로 미룸(3.37.2절 서버 한계 문장 갱신).
 - 개정 71(2026-12-02): 3.49절 AU8a 진단 설계 — trace 채널 audio·Audio.Playback·카운터, 버스 meter(peak·RMS), WAV 캡처(믹서 tap), 콘솔 명령 audio.stats·playbacks·playback·buses·capture.
+- 개정 136(2026-12-05): 3.57.44절 AU10f7a1a 구현 — 그래프 값 출력(빌더·프로그램 형식 3·인스턴스·문서 역할·컴파일 진단 1025–1028).
+- 개정 135(2026-12-05): 3.57.43절 AU10f6f 구현 — ITD·Mid-Side·Linear To Log·Note Quantizer·Scale to Note Array, MIDI To Frequency Int 변형, f6 끝.
+- 개정 134(2026-12-05): 3.57.44절 AU10f7 Rocks 시스템 연결 설계(f7a–f7f 나눔, 서비스 포인터·재생 링크, Debug Log·출력 감시·Send·Receive·모듈레이션·신호 버스·BeatClock·Wave Writer).
+- 개정 133(2026-12-05): 3.57.42절 AU10f6e2 구현 — PlateReverb 공개·PlateReverbLimits·ClampLateReflectionSettings, Plate Reverb 노드, f6e 끝.
+- 개정 132(2026-12-05): 3.57.43절 AU10f6f 설계 — ITD Panner·Mid-Side·MIDI·주파수·음계 노드.
 - 개정 131(2026-12-05): 3.57.42절 AU10f6e1 구현 — Diffuser·Delay Pitch Shift·Subharmonizer.
 - 개정 130(2026-12-05): 3.57.42절 AU10f6e 설계(e1 Diffuser·Delay Pitch Shift·Subharmonizer, e2 Plate Reverb).
 - 개정 129(2026-12-05): 3.57.41절 AU10f6d 구현 — 처리기 이득 출력, Compressor·Limiter, harness 노드 자원, f6d 끝.

@@ -93,21 +93,21 @@
     "external/deflate/common_defs.h": "ca9c9d75b40e45c79324787ed95d9b8d214dc17e3d62c7072bc3717ca525859a",
     "external/deflate/lib/adler32.c": "63099826db3ddf84c15bfba30940f9689917185df8c30ff27a2bc2b7cb6a19f2",
     "external/deflate/lib/arm/adler32_impl.h": "b7e43d7b91db98d774243cf29ee41941edf93e71b5a3f5cc3ede34d8b70a93d9",
-    "external/deflate/lib/arm/cpu_features.c": "c75efd51385cb7f5aa729d95a8f5b3888920fd3fc7e198554f69d1e0dad2f62c",
+    "external/deflate/lib/arm/cpu_features.c": "ca888a064233308a34ae3f51b02bd4228bce29585799067f8c5eae7f33cd2fc8",
     "external/deflate/lib/arm/cpu_features.h": "0cff5c0110021dc8b18511e328f913f1bad21f31ad927497d1f428db4e6ed239",
     "external/deflate/lib/arm/crc32_impl.h": "5a24f5087e665b30516f83c2e09a58ed01dab867895a6cefc2f1c833d12482d3",
     "external/deflate/lib/arm/crc32_pmull_helpers.h": "e469001ad29607cab992ae29c9eaac331427d6b103d11d58d37158b3aa0be95c",
     "external/deflate/lib/arm/crc32_pmull_wide.h": "c53a58d1e3dc5e75d23c1338fed6cc431ee6fbdfcd4ac94f576579258ac34a88",
     "external/deflate/lib/arm/matchfinder_impl.h": "11cd6a9c47d2dadf746f7a944c72c672b40bc83b2ffb43356e0b7ced6b6b8038",
     "external/deflate/lib/bt_matchfinder.h": "6e3834eb2de5c759479bbdab9471f3569f8aa2bcbba81f4f917c84ebff0050ad",
-    "external/deflate/lib/cpu_features_common.h": "f4eb0800558e9116dd14446ccfb9b1896f970aec6de42c18366a29bde73fd0da",
+    "external/deflate/lib/cpu_features_common.h": "abe6341d9be66938f2f84a5759b50d03c46e292bab409166013644bbb9ffda95",
     "external/deflate/lib/crc32_multipliers.h": "4685f86b4035627d81c802627d8148ac17861ede15d2af741f06c66022a4c4d0",
     "external/deflate/lib/crc32_tables.h": "2aa0c8590795ab7d2722bdcd1be816d4808b6e7d301b52bd5ed4c5c1c72b996e",
     "external/deflate/lib/decompress_template.h": "ade3034c1d5c840cb31bd9738a015be804862a8dfce03c14ac2f5b3a826792b8",
-    "external/deflate/lib/deflate_compress.c": "9ab16d9e029d1045a025d41e7f85772406570ac734392be14d29c02798a90715",
+    "external/deflate/lib/deflate_compress.c": "d4d78660d87c53a3ba1fbb147cf9fed2b7718ce7c3a4e25d6b3c5dd92d17392c",
     "external/deflate/lib/deflate_compress.h": "cd3a74bb22e5358e9571184294b1f3600e2a72bde483485eda242a92bb7124b0",
     "external/deflate/lib/deflate_constants.h": "72ea6e5f0abe53e781203e3f383603a765a768b860a09b3356be36bfd87c8af3",
-    "external/deflate/lib/deflate_decompress.c": "bc16ab65325ce4ac14af830b2cf6c805770beab01fd2f09226dca3dfa3f8bb47",
+    "external/deflate/lib/deflate_decompress.c": "33df6ffb1ea5f2cd31f272737fed74d9047dd87eb4efb38965afc0d5c562352c",
     "external/deflate/lib/gzip_constants.h": "135661faa24f45407517f9f73380cf89890613aeba27b3a4f5cfba0e74e85ae0",
     "external/deflate/lib/hc_matchfinder.h": "b37e8c48957f8d7773a847a1d5a5fe5343b85e0f9c43ddce2e55eb24d58a1704",
     "external/deflate/lib/ht_matchfinder.h": "a682872f0d05919e13d53b49df42039062c177c65d19095da958162425883c0c",
@@ -162,7 +162,7 @@
     "src/lib/OpenEXRCore/internal_dwa_decoder.h": "8ba8764413ff8c1fcaf2a3d676f3b72cd7e9cf46e332e9a356a53379c1b088c5",
     "src/lib/OpenEXRCore/internal_dwa_encoder.h": "2b56ccf5087b84eba02a2af5190895cc71fef3c7fb71bea107bf5156a3d5ccf9",
     "src/lib/OpenEXRCore/internal_dwa_helpers.h": "e78472060b89e2a58ce226f8ff100c93ddb6c306ae52b6f4bb06b92dbfe3d99b",
-    "src/lib/OpenEXRCore/internal_dwa_simd.h": "4d92a8b22faf391fce57d082c3c8b8f88b41c22fafd3b33951ea2de1eae18e91",
+    "src/lib/OpenEXRCore/internal_dwa_simd.h": "c3df847a3961b1f51e1680a29ac6754dc941ec84aa0121cd8a0f8ab49d51268e",
     "src/lib/OpenEXRCore/internal_file.h": "678e0838ec830c117b409672d021b23a8cb3656023ce076e242142a5b3a595ba",
     "src/lib/OpenEXRCore/internal_float_vector.h": "17e218220e6a57ccb0d6fdb1b92b0caeebc87b5896b6def853edc2a165f7a32e",
     "src/lib/OpenEXRCore/internal_huf.c": "31df8e896a7d0a7d95c761674ce1e4cbeb6bd7e07ef0f3ec449ddabd1dc3e02e",
@@ -373,6 +373,26 @@
   ],
   "modifications": [
     {
+      "file": "external/deflate/lib/arm/cpu_features.c",
+      "upstreamSha256": "c75efd51385cb7f5aa729d95a8f5b3888920fd3fc7e198554f69d1e0dad2f62c",
+      "reason": "Cast the auxv byte count comparisons to int (filled is int): -Wsign-compare on AArch64 Linux/Android, where this path is compiled."
+    },
+    {
+      "file": "external/deflate/lib/cpu_features_common.h",
+      "upstreamSha256": "f4eb0800558e9116dd14446ccfb9b1896f970aec6de42c18366a29bde73fd0da",
+      "reason": "Mark the parameters of the no-op disable_cpu_features_for_testing as used (-Wunused-parameter on the ARM path)."
+    },
+    {
+      "file": "external/deflate/lib/deflate_compress.c",
+      "upstreamSha256": "9ab16d9e029d1045a025d41e7f85772406570ac734392be14d29c02798a90715",
+      "reason": "Make the pointer-difference vs. size comparisons explicit (-Wsign-compare with 64-bit long) and mark the unused compressor parameter of libdeflate_deflate_compress_bound as used (-Wunused-parameter); behavior is unchanged because the differences are never negative."
+    },
+    {
+      "file": "external/deflate/lib/deflate_decompress.c",
+      "upstreamSha256": "bc16ab65325ce4ac14af830b2cf6c805770beab01fd2f09226dca3dfa3f8bb47",
+      "reason": "Compare the remaining input with a signed sizeof in REFILL_BITS (-Wsign-compare with 64-bit long) and mark the unused num_offset_syms parameter of build_litlen_decode_table as used (-Wunused-parameter)."
+    },
+    {
       "file": "external/deflate/lib/x86/cpu_features.h",
       "upstreamSha256": "7bfbea8cd8e801209771f2190f27bbd3d4e386ce13dd8401a2c276e5bccd1593",
       "reason": "Do not add the evex512 target feature with LLVM 22 or later, which removed it (the target attribute was ignored, -Wignored-attributes, and the AVX-512 intrinsics then failed to inline); Apple clang and older clang keep the upstream behavior."
@@ -406,6 +426,11 @@
       "file": "src/lib/OpenEXRCore/channel_list.c",
       "upstreamSha256": "44b8be85def0fdcd819ec5166e4d5380fafc38ea11c79ba3bb9d53abdd339d48",
       "reason": "Use the {0} zero initializer for the channel entry (-Wmissing-field-initializers); the value is unchanged."
+    },
+    {
+      "file": "src/lib/OpenEXRCore/internal_dwa_simd.h",
+      "upstreamSha256": "4d92a8b22faf391fce57d082c3c8b8f88b41c22fafd3b33951ea2de1eae18e91",
+      "reason": "Close the x86-only block of initializeFuncs right after check_for_x86_simd, so the AArch64 NEON build also reads the f16c, avx and sse2 flags (all zero there) and references the x86 dispatch candidates (-Wunused-variable and -Wunused-function); the selected functions are unchanged."
     },
     {
       "file": "src/lib/OpenEXRCore/internal_structs.c",

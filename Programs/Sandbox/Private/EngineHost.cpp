@@ -978,6 +978,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
 // 자식 실행 결과다.
 struct ChildRun {
+    // 이 플랫폼은 자식 프로세스를 띄울 수 없다(iOS — Docs/Design/IosPlatform.ko.md ND4).
+    bool unsupported = false;
     bool exited = false;
     uint32 code = 0;
     StringView stderrText;
@@ -1004,6 +1006,7 @@ ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorTe
     run.errorCapacity = errorCapacity;
     run.timeoutMilliseconds = SelfTestTimeoutMilliseconds;
     const platform::ProcessRunResult result = platform::RunProcess(info, run);
+    child.unsupported = result.status.code == platform::FileCode::Unsupported;
     child.exited =
         result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
     child.code = result.exit.code;
@@ -1193,6 +1196,43 @@ bool CheckInjectedInputReachesPawn() noexcept {
     }
 
     return passed;
+}
+
+// 창 수명: 창을 만들고 몇 번 펌프하고 제목을 바꾼 뒤 파괴한다(macOS Cocoa 창의 메인 스레드 호출
+// 경로 — Docs/Design/MacPlatform.ko.md 7절). 창 backend가 없거나 데스크톱이 없으면 NOT
+// RUN이다(돌려준 값 2). 순서는 펌프 횟수로 정한다.
+int CheckWindowLifecycle(Allocator& allocator) noexcept {
+    constexpr uint32 PumpCount = 3;
+    platform::WindowDesc desc;
+    desc.title = "Rocks Sandbox self-test";
+    desc.width = WindowWidth;
+    desc.height = WindowHeight;
+    auto window = platform::Window::Create(allocator, desc);
+    if (!window) {
+        return window.Error() == ErrorCode::Unsupported ||
+                       window.Error() == ErrorCode::DependencyFailed
+                   ? 2
+                   : 1;
+    }
+
+    input::InputQueue queue(allocator);
+    if (!queue.TryInitialize(InputQueueCapacity)) {
+        return 1;
+    }
+
+    for (uint32 pump = 0; pump < PumpCount; ++pump) {
+        window.Value()->PumpEvents(queue);
+        queue.Clear();
+    }
+
+    const bool titled = static_cast<bool>(window.Value()->SetTitle("Rocks Sandbox self-test 2"));
+    const bool sized = window.Value()->Width() != 0 && window.Value()->Height() != 0;
+    const bool handle = window.Value()->NativeHandle().window != nullptr;
+    // overlong 2바이트 sequence다.
+    const bool invalidTitle =
+        window.Value()->SetTitle(StringView("\xC0\xAF")).Error() == ErrorCode::InvalidArgument;
+    window.Value().Reset();
+    return titled && sized && handle && invalidTitle ? 0 : 1;
 }
 
 // 장치 능력을 기기 특성으로 옮기면 품질 등급 요구(기기 조건)가 그 값으로 판정된다(설정 CF4 —
@@ -1747,6 +1787,14 @@ uint32 RunEngineHostSelfTest() noexcept {
         {"--engine", 8}, {"--frames", 8}, {frames, framesText.ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    // 엔진 호스트 검사는 모두 자기 실행 파일을 자식으로 띄운다. 띄울 수 없는 플랫폼에서는 실패가
+    // 아니라 실행하지 않은 검사다.
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: child process checks (this platform cannot start "
+               "processes)\n");
+        return 0;
+    }
+
     const char* const expected[] = {
         "[Info][Engine] Engine initialized with ",
         "[Info][RenderBase] Engine shader types are frozen: ",
@@ -1788,6 +1836,15 @@ uint32 RunEngineHostSelfTest() noexcept {
     const bool terminated = CheckTerminationRequestBridge();
     printf("  [%s] engine host: a termination request ends the engine run normally\n",
            terminated ? "PASS" : "FAIL");
+    const int windowLifecycle = CheckWindowLifecycle(allocator);
+    if (windowLifecycle == 2) {
+        printf(
+            "  [NOT RUN] engine host: window lifecycle (no window backend or desktop session)\n");
+    } else {
+        printf("  [%s] engine host: a window is created, pumped, retitled and destroyed\n",
+               windowLifecycle == 0 ? "PASS" : "FAIL");
+    }
+
     const bool input = CheckInjectedInputReachesPawn();
     printf("  [%s] engine host: a queued key reaches the possessed pawn through the local player\n",
            input ? "PASS" : "FAIL");
@@ -1800,7 +1857,7 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 worldScreen = CheckWorldScreen();
     return (passed ? 0u : 1u) + (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u);
+           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

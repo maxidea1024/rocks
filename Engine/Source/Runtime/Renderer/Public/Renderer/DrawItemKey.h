@@ -23,10 +23,16 @@ enum class MeshPass : uint8 {
     // RenderInstanceCastShadow 행만 넣는다.
     ShadowDepth = 4,
     // 머티리얼 그림자 depth(WPO 또는 마스크 section — ShadowDepthVertex·ShadowDepthPixel)다.
-    ShadowMaterial = 5
+    ShadowMaterial = 5,
+    // 투명(28.3절 RS5b — 투명 블렌드 section만, TranslucentVertex·TranslucentPixel)이다. view마다
+    // 거리 정렬한 묶음(AppendTranslucentBatches)으로 그린다.
+    Translucent = 6,
+    // 굴절 누적(28.4절 RS5c — 굴절 머티리얼 section만, Translucent 항목과 함께 있다,
+    // DistortionVertex·DistortionPixel)이다. 투명과 같은 묶음 규칙으로 그린다.
+    Distortion = 7
 };
 
-inline constexpr uint32 MeshPassCount = 6;
+inline constexpr uint32 MeshPassCount = 8;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

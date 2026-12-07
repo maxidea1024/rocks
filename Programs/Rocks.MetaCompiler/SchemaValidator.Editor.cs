@@ -465,7 +465,9 @@ internal static partial class SchemaValidator
 
         bool StringTarget() => field.TargetKind == "Utf8String";
         bool StructTarget() => field.TargetKind == "Struct";
-        bool ColorTarget() => field.TargetKind == "Struct" && field.Reference is "rocks::LinearColor" or "rocks::Color";
+        // Core 색 타입은 CoreTypeBindings 미러(ColorBinding 등)로 들어오므로 미러가 묶는 실제 타입 이름으로 본다.
+        bool ColorTarget() => field.TargetKind == "Struct" && field.Reference is string color && tryFind(color) is ClassModel colorType &&
+            (colorType.Binds.Length != 0 ? colorType.Binds : colorType.Name) is "rocks::LinearColor" or "rocks::Color";
         (string Flag, Func<bool> Allowed, string Where)[] flagRules =
         [
             ("MultiLine", StringTarget, "string fields"),

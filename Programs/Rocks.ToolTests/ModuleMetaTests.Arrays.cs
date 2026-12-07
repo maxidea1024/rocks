@@ -239,7 +239,8 @@ internal static partial class ModuleMetaTests
                     ["maxElements"] = 65536,
                     ["bitfield"] = false,
                     ["assetBundles"] = "",
-                    ["scriptName"] = ""
+                    ["scriptName"] = "",
+                    ["editor"] = DefaultFieldEditor()
                 });
             });
             await Reject(layout.RunArrayModuleAsync("Upper", [layout.Descriptor("Lower"), nested]), "RMC1000", "holds a reference array");
@@ -264,7 +265,8 @@ internal static partial class ModuleMetaTests
                     ["maxElements"] = 65536,
                     ["bitfield"] = false,
                     ["assetBundles"] = "",
-                    ["scriptName"] = ""
+                    ["scriptName"] = "",
+                    ["editor"] = DefaultFieldEditor()
                 }));
                 await Reject(layout.RunArrayModuleAsync("Upper", [layout.Descriptor("Lower"), cycle]), "RMC2302", "cycle");
             }
@@ -274,4 +276,8 @@ internal static partial class ModuleMetaTests
             await Reject(layout.RunArrayModuleAsync("Upper", [layout.Descriptor("Lower"), hidden]), "RMC2006", "uses private struct");
         });
     }
+
+    // 편집 메타가 없는 필드의 descriptor editor 객체다(descriptor 19 — 필드마다 있다). 손으로 만든 필드 항목에 붙인다.
+    private static System.Text.Json.Nodes.JsonNode DefaultFieldEditor() => System.Text.Json.Nodes.JsonNode.Parse(
+        """{"exposure":"","scope":"","help":"","flags":[],"min":"","max":"","sliderMin":"","sliderMax":"","step":"","sliderExponent":"","units":"","elementTitle":"","displayAfter":"","allowedTypes":[],"excludedTypes":[],"mustImplement":"","options":"","enableIf":"","showIf":""}""")!;
 }

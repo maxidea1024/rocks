@@ -80,13 +80,27 @@ protected:
     // 1/r² 단위 배율이다. lumensFactor는 Lumens의 입체각 계수다(Point 1/(4π), Spot 원뿔).
     float BrightnessWithUnits(float lumensFactor) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "useInverseSquaredFalloff")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "useInverseSquaredFalloff", Edit, Advanced, Category = "Light",
+        Help = "Use physically based inverse squared falloff instead of the falloff exponent.")
     bool useInverseSquaredFalloff_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightFalloffExponent")
+    ROCKS_PROPERTY(ReadOnly, Name = "lightFalloffExponent", Edit, Advanced, Category = "Light",
+                   Min = 0.0001, SliderMin = 2, SliderMax = 16,
+                   EnableIf = "!useInverseSquaredFalloff",
+                   Help = "Falloff exponent when inverse squared falloff is off.")
     float lightFalloffExponent_ = DefaultLightFalloffExponent;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceRadius") float sourceRadius_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "softSourceRadius") float softSourceRadius_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceLength") float sourceLength_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceRadius", Edit, Category = "Light", Min = 0, Max = 10000,
+                   SliderMax = 1000, Units = "Centimeters",
+                   Help = "Radius of the light source shape.")
+    float sourceRadius_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "softSourceRadius", Edit, Category = "Light", Min = 0,
+                   Max = 10000, SliderMax = 1000, Units = "Centimeters",
+                   Help = "Soft radius of the light source shape.")
+    float softSourceRadius_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceLength", Edit, Category = "Light", Min = 0, Max = 10000,
+                   SliderMax = 1000, Units = "Centimeters",
+                   Help = "Length of the light source shape.")
+    float sourceLength_ = 0.0f;
 };
 
 } // namespace rocks

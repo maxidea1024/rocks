@@ -25,12 +25,16 @@ public sealed class PlatformBase : CoreModuleRules
             {
                 NativePlatform.MacOS => context.Sources($"{backend}/Mac", $"{backend}/Apple", $"{backend}/Posix",
                     $"{backend}/Common"),
+                // iOS shares the Darwin hooks and the Apple path, process query and APK stub with macOS; its own folder holds the
+                // unified logging sink and the Unsupported child processes and directory watching (Docs/Design/IosPlatform.ko.md section 4).
+                NativePlatform.IOS => context.Sources($"{backend}/IOS", $"{backend}/Apple", $"{backend}/Posix",
+                    $"{backend}/Common"),
                 NativePlatform.Android => context.Sources($"{backend}/Android", $"{backend}/Posix", $"{backend}/Common"),
                 _ => context.Sources($"{backend}/{context.PlatformDirectory}", $"{backend}/Common")
             },
             PublicIncludeDirectories = [context.PathInRoot($"{ModuleDirectory}/Public")],
-            // Mac sources use the sibling Apple shared headers, so they are also inputs of incremental builds.
-            PrivateIncludeDirectories = context.Platform == NativePlatform.MacOS
+            // Mac and iOS sources use the sibling Apple shared headers, so they are also inputs of incremental builds.
+            PrivateIncludeDirectories = NativePlatforms.IsApple(context.Platform)
                 ? [context.PathInRoot($"{backend}/Apple")]
                 : [],
             PublicDependencies = PublicDependencies,

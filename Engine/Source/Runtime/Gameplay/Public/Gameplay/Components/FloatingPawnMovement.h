@@ -79,12 +79,19 @@ protected:
     // 이동 입력을 속도에 반영하고 입력을 소비한다(UE ApplyControlInputToVelocity — :103–145).
     virtual void ApplyControlInputToVelocity(double deltaSeconds) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "deceleration") double deceleration_ = DefaultDeceleration;
+    ROCKS_PROPERTY(ReadOnly, Name = "deceleration", Edit, Category = "Floating Pawn Movement")
+    double deceleration_ = DefaultDeceleration;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSpeed") double maxSpeed_ = DefaultMaxSpeed;
-    ROCKS_PROPERTY(ReadOnly, Name = "acceleration") double acceleration_ = DefaultAcceleration;
-    ROCKS_PROPERTY(ReadOnly, Name = "turningBoost") double turningBoost_ = DefaultTurningBoost;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSpeed", Edit, Category = "Floating Pawn Movement", Min = 0,
+                   Units = "CentimetersPerSecond")
+    double maxSpeed_ = DefaultMaxSpeed;
+    ROCKS_PROPERTY(ReadOnly, Name = "acceleration", Edit, Category = "Floating Pawn Movement")
+    double acceleration_ = DefaultAcceleration;
+    ROCKS_PROPERTY(ReadOnly, Name = "turningBoost", Edit, Category = "Floating Pawn Movement",
+                   Min = 0,
+                   Help = "Extra acceleration when turning away from the current velocity.")
+    double turningBoost_ = DefaultTurningBoost;
     // 이번 Tick에 침투 해소로 위치가 보정됐는지다(UE bPositionCorrected — 영속하지 않음).
     ROCKS_NATIVE() bool positionCorrected_ = false;
 };

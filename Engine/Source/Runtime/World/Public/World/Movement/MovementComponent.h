@@ -288,20 +288,43 @@ protected:
     virtual bool OverlapTest(const Vec3d& location, const Quatd& rotation,
                              double inflation) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "velocity") Vec3d velocity_;
+    ROCKS_PROPERTY(ReadOnly, Name = "velocity", Edit, Category = "Velocity",
+                   Units = "CentimetersPerSecond",
+                   Help = "Current velocity of the updated component.")
+    Vec3d velocity_;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "constrainToPlane") bool constrainToPlane_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintNormal") Vec3d planeConstraintNormal_;
-    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintOrigin") Vec3d planeConstraintOrigin_;
-    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintAxis")
+    ROCKS_PROPERTY(ReadOnly, Name = "constrainToPlane", Edit, Category = "Planar Movement",
+                   Help = "Keep movement on a plane.")
+    bool constrainToPlane_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintNormal", Edit, Category = "Planar Movement",
+                   EnableIf = "constrainToPlane",
+                   Help = "Normal of the plane when the axis setting is Custom.")
+    Vec3d planeConstraintNormal_;
+    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintOrigin", Edit, Category = "Planar Movement",
+                   EnableIf = "constrainToPlane", Units = "Centimeters",
+                   Help = "Point on the plane used when snapping to it.")
+    Vec3d planeConstraintOrigin_;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "planeConstraintAxis", Edit, Category = "Planar Movement",
+        EnableIf = "constrainToPlane", DisplayName = "Plane Constraint Axis Setting",
+        Help = "Axis that sets the plane normal. Custom uses the plane constraint normal.")
     PlaneConstraintAxis planeConstraintAxis_ = PlaneConstraintAxis::Custom;
-    ROCKS_PROPERTY(ReadOnly, Name = "snapToPlaneAtStart") bool snapToPlaneAtStart_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoRegisterUpdatedComponent")
+    ROCKS_PROPERTY(ReadOnly, Name = "snapToPlaneAtStart", Edit, Category = "Planar Movement",
+                   EnableIf = "constrainToPlane",
+                   Help = "Move the updated component onto the plane when movement starts.")
+    bool snapToPlaneAtStart_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "autoRegisterUpdatedComponent", Edit,
+                   Category = "Movement Component",
+                   Help = "Use the owner root component as the updated component when none is set.")
     bool autoRegisterUpdatedComponent_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoUpdateTickRegistration")
+    ROCKS_PROPERTY(ReadOnly, Name = "autoUpdateTickRegistration", Edit,
+                   Category = "Movement Component",
+                   Help = "Turn ticking off while there is no updated component.")
     bool autoUpdateTickRegistration_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "tickBeforeOwner") bool tickBeforeOwner_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "tickBeforeOwner", Edit, Category = "Movement Component",
+                   Help = "Tick before the owning actor.")
+    bool tickBeforeOwner_ = true;
     ROCKS_NATIVE() ObjectHandle updatedComponent_;
     // OverlapTest가 재사용하는 무시 Actor 목록이다(이동 무시 목록 + 소유 Actor).
     ROCKS_NATIVE() Array<ObjectHandle> overlapIgnoreActors_;

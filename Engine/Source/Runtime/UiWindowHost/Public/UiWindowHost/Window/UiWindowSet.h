@@ -6,11 +6,14 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Input/InputEvent.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/WindowIconImage.h>
+#include <UiCore/ModalWindowService.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Window/FrameStats.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
@@ -136,6 +139,34 @@ public:
     // 주 창이다(창이 없으면 nullptr).
     UiWindow* Primary() noexcept;
 
+    // 모달 창 등이 쓰는 OS 창 공장이다(Docs/Design/UiToolkit 41.3절 — 비우면
+    // platform::Window::Create, 시험은 가짜 창). 잡은 대상은 집합보다 오래 산다.
+    using WindowFactory =
+        Delegate<Result<UniquePtr<platform::Window>>(const platform::WindowDesc&)>;
+    void SetWindowFactory(WindowFactory&& factory) noexcept;
+    // owner 위에 모달 창을 연다(UE FSlateApplication::AddModalWindow — 41.3절). 창 공장으로 owner·
+    // 가운데 놓기 창을 만들고 owner와 같은 테두리를 단다. 크기가 0이면 숨긴 채 만들어 첫 배치에서
+    // 내용 원하는 크기(최소·최대로 자름)로 맞추고 owner 가운데로 옮긴 뒤 보인다. 열린 동안 맨 위
+    // 모달만 입력을 받는다. content가 비었거나 이미 트리에 있으면(부모 있음·다른 창의 루트)
+    // InvalidArgument, owner가 이 집합의 창이 아니면 NotFound, 창 공장·Add 오류는 그 오류다.
+    //
+    // 사용 예(보통은 창 요소의 OpenModalWindow — 서비스 경로):
+    //   auto id = windows.AddModalWindow({.title = "Confirm"}, content, *primary);
+    Result<ModalWindowId> AddModalWindow(ModalWindowRequest&& request,
+                                         const SharedPtr<Element>& content,
+                                         UiWindow& owner) noexcept;
+    // 모달 창을 닫는다(바로 스택에서 빠져 입력이 풀리고, 창은 다음 Step에서 빠지며 아래 모달이나
+    // owner가 앞으로 온다). 없거나 이미 닫는 중이면 NotFound다.
+    Result<void> CloseModalWindow(ModalWindowId id) noexcept;
+    // 맨 위 모달 창이다(없으면 nullptr — 닫는 중인 모달은 건너뛴다). 포인터는 그 창이 빠지기
+    // 전(CloseModalWindow 뒤 다음 Step·Remove)까지 쓴다.
+    UiWindow* ActiveModalWindow() noexcept;
+    // id의 모달 창이다(없거나 이미 빠졌으면 nullptr — 수명은 ActiveModalWindow와 같다).
+    UiWindow* FindModalWindow(ModalWindowId id) noexcept;
+    // 모달 창이 열려 있고 window가 맨 위 모달이 아니면 참이다(입력을 버린다 — UE
+    // ShouldProcessUserInputMessages).
+    bool IsInputBlocked(const UiWindow& window) const noexcept;
+
     // 창 제목 글자 레이블을 만든다(TitleFactory — 없으면 빈 레이블 없이 nullptr 성공).
     Result<SharedPtr<TextLabel>> MakeTitle(StringView text, const FontStyle& font) noexcept;
 
@@ -155,10 +186,24 @@ public:
         return icons_;
     }
 
+    // 레이블 글리프를 래스터하는 글꼴이다(nullptr이면 없음). 창 배율로 다시 래스터한 글리프를
+    // 그리기 전에 올린다(FontText::Upload — 19.2절 DPI). font는 이 객체보다 오래 살아야 한다.
+    void SetFontText(FontText* font) noexcept {
+        font_ = font;
+    }
+
+    // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
+    // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
+    Result<void> UploadPaintResources() noexcept;
+
 private:
     // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). OS
     // 테두리 주 창은 내용 위 줄에 주 메뉴를 둔다.
-    Result<void> AttachChrome(UiWindow& window, StringView title) noexcept;
+    // modal이면 제목 막대의 최소화·최대화 단추를 끈다(41.3절 — UE SWindowTitleBar IsEnabled).
+    Result<void> AttachChrome(UiWindow& window, StringView title, bool modal) noexcept;
+    Result<UiWindow*> AddWindow(UniquePtr<platform::Window> window,
+                                const SharedPtr<Element>& content, StringView title,
+                                bool modal) noexcept;
     Result<void> AttachMenuRow(UiWindow& window) noexcept;
     Result<bool> Update(UiWindow& window, UiDrawBuffer& buffer) noexcept;
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
@@ -176,12 +221,51 @@ private:
     bool HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase phase, IntVec2 position,
                           Span<const String> paths) noexcept;
     void RemoveAt(SlotHandle slot) noexcept;
+
+    struct ModalEntry {
+        ModalWindowId id = 0;
+        SlotHandle window{};
+        SlotHandle owner{};
+        Delegate<void()> onCloseRequested{};
+        // CloseModal 없이 빠지면 부른다(ModalWindowRequest::onRemoved).
+        Delegate<void()> onRemoved{};
+        Vec2 minSize{};
+        Vec2 maxSize{};
+        bool autoSize = false;
+        // 크기를 맞췄다(크기를 준 모달은 처음부터).
+        bool sized = false;
+        // 크기를 맞춘 뒤 새 크기로 한 번 그리고 보인다(늘어난 첫 프레임을 보이지 않는다).
+        bool showPending = false;
+        // 닫는 중이다(창은 다음 Step에서 빠진다 — 스택에서는 이미 없는 것으로 본다).
+        bool closing = false;
+    };
+
+    // 창에 모달 서비스를 단다(Add).
+    Result<void> AttachModalService(UiWindow& window) noexcept;
+    usize FindModalIndex(SlotHandle window) const noexcept;
+    // 막힌 창의 입력을 거른다(사용자 입력은 버리고, 누름이면 맨 위 모달을 앞으로 가져와 반짝인다).
+    Span<const input::InputEvent> FilterBlockedInput(Span<const input::InputEvent> events) noexcept;
+    void BringModalToFront() noexcept;
+    // 맨 위의 닫히지 않는 모달 항목이다(없으면 nullptr).
+    const ModalEntry* TopModal() const noexcept;
+    // 모달 동안 막히는 창의 입력을 정리하고(capture·키보드 초점·팝업 — 초점은 기억한다), 풀린 창의
+    // 초점을 되돌린다(UE AddModalWindow ReleaseAllPointerCapture).
+    void UpdateBlockedWindows() noexcept;
+    // owner인 모달을 맨 위부터 먼저 뺀다(owner를 부수기 전에 — Windows는 owned 창을 함께 부순다).
+    void RemoveOwnedModals(SlotHandle owner) noexcept;
+    // 내용에 맞춘 모달 창의 크기·자리를 정하고 보인다(첫 배치 뒤).
+    void FitModal(ModalEntry& entry, UiWindow& window) noexcept;
+    // 모달 창의 닫기 요청(X·Alt+F4)을 요청 콜백이나 닫기로 바꾼다.
+    void HandleModalCloseRequest(usize index) noexcept;
+    // 빠진 창이 모달이면 스택에서 빼고 다음 창을 앞으로 가져온다.
+    void OnWindowRemovedForModal(SlotHandle slot) noexcept;
     void NotifyFrame(UiWindow& window, bool visible) noexcept;
 
     Allocator& allocator_;
     UiRenderer& renderer_;
     SharedPtr<CommandList> commands_;
     VectorImageAtlas& icons_;
+    FontText* font_ = nullptr;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;
@@ -198,6 +282,12 @@ private:
     Span<const platform::WindowIconImage> windowIcons_{};
     Span<const platform::WindowIconImage> eyeDropperCursor_{};
     Vec2 eyeDropperHotspot_{};
+    // 모달 스택이다(맨 끝이 맨 위 — 41.3절).
+    Array<ModalEntry> modals_;
+    ModalWindowId nextModalId_ = 1;
+    WindowFactory windowFactory_;
+    // 막힌 창의 걸러 낸 입력이다(Update마다 다시 쓴다).
+    Array<input::InputEvent> filtered_;
     FrameStats submitStats_;
     // 다음 창의 frame-stats 번호다.
     uint32 nextStatsIndex_ = 0;

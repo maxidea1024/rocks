@@ -108,13 +108,26 @@ public:
     virtual void GetCameraView(double deltaSeconds, CameraViewInfo& out) const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "fieldOfView") double fieldOfView_ = DefaultFieldOfView;
-    ROCKS_PROPERTY(ReadOnly, Name = "projection")
+    ROCKS_PROPERTY(ReadOnly, Name = "fieldOfView", Edit, Category = "Camera Settings", Min = 5,
+                   Max = 170, Units = "Degrees",
+                   Help = "Horizontal field of view in perspective mode.")
+    double fieldOfView_ = DefaultFieldOfView;
+    ROCKS_PROPERTY(ReadOnly, Name = "projection", Edit, Category = "Camera Settings",
+                   DisplayName = "Projection Mode")
     CameraProjection projection_ = CameraProjection::Perspective;
-    ROCKS_PROPERTY(ReadOnly, Name = "orthoWidth") double orthoWidth_ = DefaultOrthoWidth;
-    ROCKS_PROPERTY(ReadOnly, Name = "aspectRatio") double aspectRatio_ = DefaultAspectRatio;
-    ROCKS_PROPERTY(ReadOnly, Name = "constrainAspectRatio") bool constrainAspectRatio_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "usePawnControlRotation") bool usePawnControlRotation_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "orthoWidth", Edit, Category = "Camera Settings", Min = 0,
+                   ExclusiveMin, Units = "Centimeters",
+                   Help = "Width of the view in orthographic mode.")
+    double orthoWidth_ = DefaultOrthoWidth;
+    ROCKS_PROPERTY(ReadOnly, Name = "aspectRatio", Edit, Category = "Camera Settings", Min = 0.1,
+                   Max = 100, EnableIf = "constrainAspectRatio", Help = "Width divided by height.")
+    double aspectRatio_ = DefaultAspectRatio;
+    ROCKS_PROPERTY(ReadOnly, Name = "constrainAspectRatio", Edit, Category = "Camera Options",
+                   Help = "Add black bars when the view does not match the aspect ratio.")
+    bool constrainAspectRatio_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "usePawnControlRotation", Edit, Category = "Camera Options",
+                   Help = "Use the view rotation of the controlling pawn.")
+    bool usePawnControlRotation_ = false;
 };
 
 } // namespace rocks

@@ -75,7 +75,7 @@ struct HostSettingsOptions {
     Span<const config::QualityBudgetRule> qualityBudgets{};
 };
 
-// 이 실행 파일의 플랫폼 이름이다("Windows"·"Mac"·"Android" — 플랫폼 층 폴더 이름).
+// 이 실행 파일의 플랫폼 이름이다("Windows"·"Mac"·"IOS"·"Android" — 플랫폼 층 폴더 이름).
 ROCKS_HOSTCONFIG_API StringView HostPlatformName() noexcept;
 
 // 플랫폼 기기 특성(DeviceTraitNames::Platform = platform, SystemMemoryMiB =

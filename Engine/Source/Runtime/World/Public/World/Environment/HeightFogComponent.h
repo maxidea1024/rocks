@@ -7,8 +7,9 @@
 namespace rocks {
 
 // 높이에 따라 짙어지는 안개다(UE UExponentialHeightFogComponent — 이름은 ComponentCatalog CD6,
-// Docs/Design/EngineRuntime 27.3절). 안개 높이는 컴포넌트 월드 Z다. 데이터만 있다: 렌더 연결 전에는
-// 그리지 않는다.
+// Docs/Design/EngineRuntime 27.3절). 안개 높이는 컴포넌트 월드 Z다. Render 상태는 광원과 같은
+// RenderLightScene에 들어가고(Renderer 28.2절 — 렌더 장면은 첫 안개를 쓴다), 값·위치가 바뀌면 다시
+// 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
@@ -38,8 +39,19 @@ public:
     double FogHeight() const noexcept;
     double SecondFogHeight() const noexcept;
 
+protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings") HeightFogSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Exponential Height Fog Component",
+                   FlattenStruct)
+    HeightFogSettings settings_;
+    // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
+    ROCKS_NATIVE() uint32 renderFogIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderFogGeneration_ = 0;
 };
 
 } // namespace rocks

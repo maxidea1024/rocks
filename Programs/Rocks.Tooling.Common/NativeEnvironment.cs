@@ -104,7 +104,8 @@ public static class NativeEnvironment
     /// <summary>macOS 대상의 Keyed 변수다(Xcode 선택·SDK·배포 대상·결정적 archive·SOURCE_DATE_EPOCH).</summary>
     public static readonly IReadOnlyList<string> MacKeyedVariables =
     [
-        "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET", "ZERO_AR_DATE", "SOURCE_DATE_EPOCH"
+        "DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET", "IPHONEOS_DEPLOYMENT_TARGET", "ZERO_AR_DATE",
+        "SOURCE_DATE_EPOCH"
     ];
 
     /// <summary>macOS 호스트의 Runtime 변수다(ROCKS_CLANG_FORMAT은 Windows와 같은 이유로 더한다).</summary>

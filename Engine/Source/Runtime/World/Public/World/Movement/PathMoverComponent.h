@@ -28,8 +28,12 @@ ROCKS_STRUCT()
 struct PathControlPoint {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Vec3d position;
-    ROCKS_PROPERTY() bool positionIsRelative = true;
+    ROCKS_PROPERTY(Edit, Category = "Location", Units = "Centimeters",
+                   DisplayName = "Position Control Point")
+    Vec3d position;
+    ROCKS_PROPERTY(Edit, Category = "Location",
+                   Help = "Treat the position as relative to the start location.")
+    bool positionIsRelative = true;
 };
 
 // 제어점 사이를 일정 시간에 선형으로 오가는 이동이다(UE UInterpToMovementComponent — 이름은
@@ -264,18 +268,36 @@ private:
                            float& timeRemainder) noexcept;
     double SimulationTimeStep(double remainingSeconds, int32 iteration) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "controlPoints") Array<PathControlPoint> controlPoints_;
-    ROCKS_PROPERTY(ReadOnly, Name = "duration") float duration_ = DefaultDuration;
-    ROCKS_PROPERTY(ReadOnly, Name = "behaviour")
+    ROCKS_PROPERTY(ReadOnly, Name = "controlPoints", Edit, Category = "Control",
+                   Help = "Points the component moves through.")
+    Array<PathControlPoint> controlPoints_;
+    ROCKS_PROPERTY(ReadOnly, Name = "duration", Edit, Category = "Control", Min = 0.1,
+                   Units = "Seconds", Help = "Time to move through all control points.")
+    float duration_ = DefaultDuration;
+    ROCKS_PROPERTY(ReadOnly, Name = "behaviour", Edit, Category = "Behaviour",
+                   DisplayName = "Behaviour Type", Help = "What happens at the end of the path.")
     PathMoverBehaviour behaviour_ = PathMoverBehaviour::OneShot;
-    ROCKS_PROPERTY(ReadOnly, Name = "pauseOnImpact") bool pauseOnImpact_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sweep") bool sweep_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "teleportType") TeleportMode teleportType_ = TeleportMode::None;
-    ROCKS_PROPERTY(ReadOnly, Name = "checkIfStillInWorld") bool checkIfStillInWorld_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceSubStepping") bool forceSubStepping_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationTimeStep")
+    ROCKS_PROPERTY(ReadOnly, Name = "pauseOnImpact", Edit, Category = "Behaviour",
+                   Help = "Pause when hitting something.")
+    bool pauseOnImpact_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "sweep", Edit, Category = "Behaviour",
+                   Help = "Sweep when moving.")
+    bool sweep_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "teleportType", Edit, Category = "Behaviour",
+                   Help = "Teleport mode used when moving.")
+    TeleportMode teleportType_ = TeleportMode::None;
+    ROCKS_PROPERTY(ReadOnly, Name = "checkIfStillInWorld", Edit, Category = "Behaviour",
+                   Help = "Stop when the component leaves the world bounds.")
+    bool checkIfStillInWorld_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceSubStepping", Edit, Category = "Simulation",
+                   Help = "Always split the movement into substeps.")
+    bool forceSubStepping_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationTimeStep", Edit, Category = "Simulation",
+                   Min = 0.0166, Max = 0.5, Units = "Seconds",
+                   Help = "Largest time step of one substep.")
     double maxSimulationTimeStep_ = DefaultMaxSimulationTimeStep;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationIterations")
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSimulationIterations", Edit, Category = "Simulation",
+                   Min = 1, Max = 25, Help = "Largest number of substeps per tick.")
     int32 maxSimulationIterations_ = DefaultMaxSimulationIterations;
     ROCKS_PROPERTY(ReadOnly, Name = "speedMultiplier") float speedMultiplier_ = 0.0f;
     ROCKS_NATIVE() Array<Segment> segments_;

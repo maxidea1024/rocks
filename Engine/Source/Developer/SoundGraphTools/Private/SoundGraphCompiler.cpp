@@ -172,6 +172,12 @@ SoundGraphDiagnosticCode BuildDiagnosticCode(SoundGraphBuildCode code) noexcept 
         return SoundGraphDiagnosticCode::TooManyInputs;
     case SoundGraphBuildCode::TypeMismatch:
         return SoundGraphDiagnosticCode::TypeMismatch;
+    case SoundGraphBuildCode::DuplicateOutputName:
+        return SoundGraphDiagnosticCode::DuplicateOutputName;
+    case SoundGraphBuildCode::TooManyOutputs:
+        return SoundGraphDiagnosticCode::TooManyOutputs;
+    case SoundGraphBuildCode::MissingValueOutput:
+        return SoundGraphDiagnosticCode::UnconnectedValueOutput;
     default:
         return SoundGraphDiagnosticCode::InvalidSettings;
     }
@@ -193,6 +199,12 @@ StringView BuildDiagnosticMessage(SoundGraphBuildCode code) noexcept {
         return "The sound graph has too many inputs";
     case SoundGraphBuildCode::TypeMismatch:
         return "The value type does not match the pin";
+    case SoundGraphBuildCode::DuplicateOutputName:
+        return "Another graph value output has the same name";
+    case SoundGraphBuildCode::TooManyOutputs:
+        return "The sound graph has too many value outputs";
+    case SoundGraphBuildCode::MissingValueOutput:
+        return "A graph value output is not connected";
     default:
         return "The runtime node rejected its settings or connection";
     }
@@ -204,8 +216,8 @@ public:
                           nodegraph::GraphDiagnosticList& diagnostics) noexcept
         : input_(input), allocator_(allocator), diagnostics_(diagnostics), flat_(allocator),
           owners_(allocator), nodes_(allocator), order_(allocator), incoming_(allocator),
-          links_(allocator), variables_(allocator), builder_(allocator),
-          builderOrigins_(allocator) {
+          links_(allocator), variables_(allocator), builder_(allocator), builderOrigins_(allocator),
+          valueOutputs_(allocator) {
     }
 
     Result<SharedPtr<const SoundGraphProgram>> Run() noexcept;
@@ -252,6 +264,7 @@ private:
     Result<void> AddRuntimeNode(uint32 index) noexcept;
     Result<void> ConnectRuntimeNode(uint32 index) noexcept;
     Result<void> ConnectOutput(uint32 index) noexcept;
+    Result<void> ConnectValueOutput(uint32 index) noexcept;
     Result<void> ConnectPin(uint32 index, const nodegraph::GraphEdge& edge, uint32 toNode,
                             uint32 toPin, SoundPinType toType) noexcept;
     Result<void> CheckRetainedEdges(uint32 index, const SoundNodeLayout& layout) noexcept;
@@ -281,6 +294,8 @@ private:
     SoundGraphBuilder builder_;
     // 빌더 노드 번호 → 문서 노드 색인(변환 노드는 받는 노드)이다.
     Array<uint32> builderOrigins_;
+    // 값 출력 노드(문서 순서 — 3.57.44절 f7a1)다.
+    Array<uint32> valueOutputs_;
     uint32 outputNode_ = NoCompileNode;
     uint32 errors_ = 0;
     Name rerouteIn_;
@@ -791,6 +806,14 @@ Result<void> SoundGraphCompilation::ClassifyNodes() noexcept {
             continue;
         }
 
+        if (role == SoundDocumentRole::ValueOutput) {
+            if (!valueOutputs_.TryPushBack(index)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
         if (IsVariableRole(role)) {
             if (auto read = ReadVariable(index); !read) {
                 return read;
@@ -959,8 +982,12 @@ Result<void> SoundGraphCompilation::Prune() noexcept {
         return forward;
     }
 
-    // 출력과 남은 노드 모두에서 뒤로(남은 노드의 출처도 남긴다).
+    // 출력(값 출력 포함)과 남은 노드 모두에서 뒤로(남은 노드의 출처도 남긴다).
     nodes_[outputNode_].kept = true;
+    for (const uint32 output : valueOutputs_) {
+        nodes_[output].kept = true;
+    }
+
     for (uint32 index = 0; index < nodes_.Size(); ++index) {
         if (nodes_[index].kept && !stack.TryPushBack(index)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1651,6 +1678,78 @@ Result<void> SoundGraphCompilation::ConnectOutput(uint32 index) noexcept {
     return Result<void>::Success();
 }
 
+// 값 출력 노드(이름 — SoundGraphOutputProperties)를 빌더 값 출력으로 더하고 Value 핀 출처를 잇는다
+// (3.57.44절 f7a1). 출처는 런타임 노드 출력이어야 한다(채널 출력과 같은 규칙).
+Result<void> SoundGraphCompilation::ConnectValueOutput(uint32 index) noexcept {
+    const CompileNode& node = nodes_[index];
+    auto reader =
+        nodegraph::NodePropertyReader::Open(allocator_, node.node->properties.bytes.View(),
+                                            GeneratedType<SoundGraphOutputProperties>::Schema());
+    if (!reader) {
+        return reader.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                            "The graph value output properties cannot be read");
+    }
+
+    auto name = reader.Value().ReadText("name");
+    if (!name) {
+        return Report(SoundGraphDiagnosticCode::InvalidProperties, index, Name(),
+                      "The graph value output properties cannot be read");
+    }
+
+    if (name.Value().IsEmpty()) {
+        return Report(SoundGraphDiagnosticCode::EmptyOutputName, index, Name(),
+                      "The graph value output has no name");
+    }
+
+    auto key = PinKey(SoundValueOutputPinName);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    const nodegraph::GraphEdge* edge = FindIncoming(index, key.Value());
+    const PinSource source = edge != nullptr ? Trace(*edge) : PinSource{};
+    if (source.node == NoCompileNode) {
+        return Report(SoundGraphDiagnosticCode::UnconnectedValueOutput, index, key.Value(),
+                      "The graph value output has no source");
+    }
+
+    ValueSource from;
+    auto found = SourceOf(source, from);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (!found.Value()) {
+        return Result<void>::Success();
+    }
+
+    if (from.kind != ValueSourceKind::Node) {
+        return Report(SoundGraphDiagnosticCode::UnsupportedSource, index, key.Value(),
+                      "Only a node output can feed a graph value output");
+    }
+
+    if (from.type != node.document->valueType) {
+        return Report(SoundGraphDiagnosticCode::TypeMismatch, index, key.Value(),
+                      "The graph value output takes a different type");
+    }
+
+    auto added = builder_.AddValueOutput(name.Value(), node.document->valueType);
+    if (!added) {
+        return added.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(added.Error())
+                                                       : ReportBuilderError(index);
+    }
+
+    auto linked = builder_.ConnectValueOutput(added.Value(), from.builderNode, from.pin);
+    if (!linked) {
+        return linked.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(linked.Error())
+                                                        : ReportBuilderError(index);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SoundGraphCompilation::ReportBuilderError(uint32 fallbackNode) noexcept {
     const SoundGraphBuildError& error = builder_.FirstError();
     const uint32 origin =
@@ -1745,6 +1844,12 @@ Result<SharedPtr<const SoundGraphProgram>> SoundGraphCompilation::Run() noexcept
 
     if (auto output = ConnectOutput(outputNode_); !output) {
         return Compiled::Failure(output.Error());
+    }
+
+    for (const uint32 output : valueOutputs_) {
+        if (auto connected = ConnectValueOutput(output); !connected) {
+            return Compiled::Failure(connected.Error());
+        }
     }
 
     if (errors_ != 0) {

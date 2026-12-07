@@ -80,9 +80,15 @@ protected:
     // 지역 bounds다(파생이 채운다 — Shape는 boundsScale을 곱하지 않는다, UE와 같다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override = 0;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "shapeColor") Color shapeColor_ = DefaultShapeColor;
-    ROCKS_PROPERTY(ReadOnly, Name = "lineThickness") float lineThickness_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacle") bool dynamicObstacle_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "shapeColor", Edit, Advanced, Category = "Shape",
+                   Help = "Color used to draw the shape.")
+    Color shapeColor_ = DefaultShapeColor;
+    ROCKS_PROPERTY(ReadOnly, Name = "lineThickness", Edit, Category = "Shape", Min = 0,
+                   Help = "Line thickness used to draw the shape.")
+    float lineThickness_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacle", Edit, Category = "Navigation",
+                   Help = "Treat the shape as a dynamic obstacle for navigation.")
+    bool dynamicObstacle_ = false;
 };
 
 } // namespace rocks

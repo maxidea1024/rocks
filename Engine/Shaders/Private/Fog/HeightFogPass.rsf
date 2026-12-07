@@ -1,0 +1,42 @@
+// height fog pass PS다(엔진 셰이더 타입 HeightFogPixel — Docs/Design/Renderer 28.2절 RS5a, UE
+// HeightFogPixelShader.usf ExponentialPixelMain). FullscreenTriangleVertex와 짝이고 렌더 타깃은
+// SceneColor 하나(블렌드 One·SrcAlpha, RGB만), 깊이 attachment는 없다(깊이는 SRV). 픽셀마다:
+//   1. 깊이가 있으면 픽셀 중심·view 사각형·깊이에서 clipToTranslatedWorld로 위치를 되돌린다(translated
+//      world 원점 = 카메라라 위치가 곧 카메라 → 수신점 벡터다).
+//   2. 하늘(깊이 0 — UE bFogOnlyOnRenderedOpaque 기본 거짓)은 근평면 점의 방향으로 하늘 거리만큼이다
+//      (직교면 근평면 점 + 전방 × 하늘 거리).
+//   3. 안개(Fog/HeightFog.rsh)를 노출 전 배율로 곱해 내보낸다.
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/HeightFogParameters.rsh"
+#include "/Engine/Private/Fog/HeightFog.rsh"
+
+// 근평면 device 깊이(reversed-Z)다.
+#define HEIGHT_FOG_NEAR_DEVICE_DEPTH 1.0
+
+float3 HeightFogTranslatedPosition(float2 ndc, float depth) {
+    const float4 homogeneous = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
+    return homogeneous.xyz / homogeneous.w;
+}
+
+float4 HeightFogPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float depth = sceneDepth.Load(int3(int2(svPosition.xy), 0));
+    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    float3 cameraToReceiver;
+    if (depth > 0.0) {
+        cameraToReceiver = HeightFogTranslatedPosition(ndc, depth);
+    } else {
+        const float3 nearPoint = HeightFogTranslatedPosition(ndc, HEIGHT_FOG_NEAR_DEVICE_DEPTH);
+        if (viewToClip._44 >= 1.0) {
+            const float3 viewForward =
+                float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+            cameraToReceiver = nearPoint + viewForward * fogDistances.y;
+        } else {
+            cameraToReceiver = normalize(nearPoint) * fogDistances.y;
+        }
+    }
+
+    const float4 fog = EvaluateHeightFog(cameraToReceiver);
+    return float4(fog.rgb * preExposure, fog.a);
+}

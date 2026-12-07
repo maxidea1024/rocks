@@ -16,6 +16,10 @@ enum class RenderLightRole : uint8 {
     Light,
     // sky light(장면에 하나 — 가장 최근 것).
     Sky,
+    // height fog(장면에 하나 — 첫 것, Renderer 28.2절).
+    Fog,
+    // sky atmosphere(장면에 하나 — 가장 최근 것, Renderer 28.5절).
+    SkyAtmosphere,
     // RS9까지 보내지 않는다(rect).
     Unsupported,
     // 광원 컴포넌트가 아니거나 사라졌다.
@@ -27,6 +31,8 @@ struct RenderLightRead {
     RenderLightRole role = RenderLightRole::Missing;
     render::RenderLightDesc light;
     render::RenderSkyLightDesc sky;
+    render::RenderHeightFogDesc fog;
+    render::RenderSkyAtmosphereDesc atmosphere;
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source

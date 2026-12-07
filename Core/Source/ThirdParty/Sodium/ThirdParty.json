@@ -172,6 +172,33 @@
     "HAVE_ALLOCA=1"
   ],
   "platformDefines": {
+    "IOS": [
+      "CONFIGURED=1",
+      "HAVE_ALLOCA_H=1",
+      "HAVE_ATOMIC_OPS=1",
+      "HAVE_C11_MEMORY_FENCES=1",
+      "HAVE_GCC_MEMORY_FENCES=1",
+      "HAVE_INLINE_ASM=1",
+      "HAVE_INTTYPES_H=1",
+      "HAVE_STDINT_H=1",
+      "TLS=_Thread_local",
+      "HAVE_CLOCK_GETTIME=1",
+      "HAVE_GETPID=1",
+      "HAVE_MADVISE=1",
+      "HAVE_MLOCK=1",
+      "HAVE_MMAP=1",
+      "HAVE_MPROTECT=1",
+      "HAVE_NANOSLEEP=1",
+      "HAVE_POSIX_MEMALIGN=1",
+      "HAVE_PTHREAD=1",
+      "HAVE_RAISE=1",
+      "HAVE_SYSCONF=1",
+      "HAVE_SYS_MMAN_H=1",
+      "HAVE_SYS_PARAM_H=1",
+      "HAVE_ARC4RANDOM=1",
+      "HAVE_ARC4RANDOM_BUF=1",
+      "HAVE_MEMSET_S=1"
+    ],
     "MacOS": [
       "CONFIGURED=1",
       "HAVE_ALLOCA_H=1",
@@ -214,6 +241,9 @@
       "HAVE_AVX512FINTRIN_H=1",
       "HAVE_WMMINTRIN_H=1",
       "HAVE_RDRAND=1"
+    ],
+    "IOS.Arm64": [
+      "HAVE_ARMCRYPTO=1"
     ],
     "MacOS.Arm64": [
       "HAVE_ARMCRYPTO=1"
@@ -1215,6 +1245,7 @@
     "Own build definitions: libsodium does not officially support builds without configure (install docs: 'untested and unsupported'). Definitions follow the per-target definitions of upstream build.zig; on Windows (clang-cl), common.h decides HAVE_*INTRIN_H and HAVE_ARMCRYPTO itself from _MSC_VER. Warning policy approval: Docs/Design/Crypto.ko.md section 5.1.",
     "asm off: HAVE_AMD64_ASM and HAVE_AVX_ASM are not defined (.S unsupported, Windows x64 ABI mismatch). The stable branch's HAVE_XGETBV_ASM is required to detect AVX on x86-64 outside Windows (it is not in the 1.0.22 point release).",
     "Android supports API 26, so HAVE_SYS_RANDOM_H, which lacks the getrandom declaration, is not defined. Rocks connects OS randomness (PlatformBase SecureRandom) with randombytes_set_implementation before sodium_init, so the internal RNG (randombytes_internal_random.c) is not imported.",
+    "iOS uses the macOS definitions except HAVE_SYS_RANDOM_H and HAVE_GETENTROPY: the iOS SDK has no sys/random.h (getentropy is declared only there), so randombytes_sysrandom.c falls back to arc4random_buf (HAVE_ARC4RANDOM_BUF).",
     "-fno-strict-aliasing and -fno-strict-overflow: same as upstream configure (when -fno-strict-overflow is accepted, -fwrapv is not passed separately). clang turns -fno-strict-overflow into -fwrapv (including -fwrapv-pointer since clang 21), and clang 20 and earlier (NDK) reject passing both by turning one into an unused warning (-Werror). build.zig's -flax-vector-conversions (configure only below gcc 4.3) and -Werror=vla (an argument that changes the warning policy; upstream CI guarantees no VLA) are not added.",
     "linkTimeOptimization false: configure and upstream CI build and test without LTO. Excluding it from Rocks Release ThinLTO keeps code generation of constant-time barriers and per-CPU-class target functions the same as upstream (Docs/Design/Crypto.ko.md section 5.1).",
     "sanitizerInstrumentation false (decision D9): the install docs say sanitizer instrumentation is not supported (signed overflow and the like are intended behavior), and upstream CI has no sanitizer jobs. In the Asan configuration only libsodium is compiled without instrumentation; the adapter, the lightweight AES layer and format code are instrumented. Asan cannot catch memory errors inside libsodium, so the adapter checks every length first (5.1: misuse must never be reached).",

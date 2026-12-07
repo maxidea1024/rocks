@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
+#include <UiCore/Element.h>
 #include <UiCore/StackLayout.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
 #include <UiFramework/Lists/HeaderColumnSizing.h>
@@ -23,6 +25,10 @@ struct HeaderColumnArgs {
     ColumnSortMode sortMode = ColumnSortMode::None;
     bool hideable = true;
     bool visible = true;
+    // 머리 칸에 글자 대신 둘 요소다(UE SHeaderRow::Column HeaderContent — 41.3절 a3b, 예:
+    // CheckBoxList의 모두 체크 상자). 있으면 label은 머리에 그리지 않고 열 메뉴 이름으로만 쓴다.
+    // 요소는 다른 트리에 없어야 한다(있으면 AddColumn이 그 추가 오류를 돌려준다).
+    SharedPtr<Element> content{};
 };
 
 } // namespace rocks::ui

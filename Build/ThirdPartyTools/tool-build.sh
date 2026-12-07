@@ -47,8 +47,9 @@ rocks_expand_verified_source() {
     rm -rf "$destination.unpack" "$destination"
     mkdir -p "$destination.unpack" "$(dirname "$destination")"
     tar -xzf "$archive" -C "$destination.unpack"
-    count=$(find "$destination.unpack" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
-    if [ "$count" != "1" ]; then
+    # Not "count": the callers' dependency and patch loops use that name (POSIX sh has no local variables).
+    topLevel=$(find "$destination.unpack" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+    if [ "$topLevel" != "1" ]; then
         echo "$url must contain exactly one top-level directory" >&2
         exit 1
     fi

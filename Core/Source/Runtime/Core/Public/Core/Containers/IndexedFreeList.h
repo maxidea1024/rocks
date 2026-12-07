@@ -112,7 +112,7 @@ public:
 
         uint64 head = head_.Load<platform::MemoryOrder::Relaxed>();
         while (true) {
-            next_[index].Store<platform::MemoryOrder::Relaxed>(IndexOf(head));
+            next_[index].template Store<platform::MemoryOrder::Relaxed>(IndexOf(head));
             StepPolicy::Step("IndexedFreeList.PushLinked");
             if (head_.CompareExchangeWeak<platform::MemoryOrder::Release,
                                           platform::MemoryOrder::Relaxed>(
@@ -133,7 +133,7 @@ public:
 
             // top이 그 사이 다른 스레드에 꺼내져 다시 쓰였으면 next는 낡은 값이지만, 그때는 태그가
             // 바뀌어 CAS가 실패한다(칸 배열은 해제하지 않으므로 읽기는 안전하다).
-            const uint32 next = next_[top].Load<platform::MemoryOrder::Relaxed>();
+            const uint32 next = next_[top].template Load<platform::MemoryOrder::Relaxed>();
             StepPolicy::Step("IndexedFreeList.PopReadNext");
             if (head_.CompareExchangeWeak<platform::MemoryOrder::Acquire,
                                           platform::MemoryOrder::Acquire>(

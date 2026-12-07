@@ -37,9 +37,9 @@ enum class DofMode : uint8 {
 // Unwalkable이면 각도를 보지 않는다.
 ROCKS_ENUM()
 enum class WalkableSlopeBehavior : uint8 {
-    Default,
-    Increase,
-    Decrease,
+    Default ROCKS_ENUMERATOR(DisplayName = "Unchanged"),
+    Increase ROCKS_ENUMERATOR(DisplayName = "Increase Walkable Slope"),
+    Decrease ROCKS_ENUMERATOR(DisplayName = "Decrease Walkable Slope"),
     Unwalkable
 };
 
@@ -49,9 +49,12 @@ ROCKS_STRUCT()
 struct WalkableSlope {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() WalkableSlopeBehavior behavior = WalkableSlopeBehavior::Default;
+    ROCKS_PROPERTY(Edit, Category = "Walkable Slope", DisplayName = "Walkable Slope Behavior")
+    WalkableSlopeBehavior behavior = WalkableSlopeBehavior::Default;
     // 경사 각도(도)다. Increase·Decrease일 때 쓴다.
-    ROCKS_PROPERTY() float angleDegrees = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Walkable Slope", Min = 0, Max = 90, Units = "Degrees",
+                   DisplayName = "Walkable Slope Angle")
+    float angleDegrees = 0.0f;
 
     friend constexpr bool operator==(const WalkableSlope&, const WalkableSlope&) noexcept = default;
 };
@@ -81,59 +84,102 @@ struct BodySettings {
 
     // 사용자 지정 충돌(profile 이름이 "Custom"이거나 표에 없을 때만 쓰인다 — 6.1절).
     ROCKS_PROPERTY() CollisionEnabled collisionEnabled = CollisionEnabled::QueryAndPhysics;
-    ROCKS_PROPERTY() CollisionChannel objectType = CollisionChannel::WorldStatic;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Object Type",
+                   Help = "Channel of the body when the collision profile is custom.")
+    CollisionChannel objectType = CollisionChannel::WorldStatic;
     // 기본 응답 묶음과 다른 칸만 담는다(채널 표시 이름).
-    ROCKS_PROPERTY() Array<ChannelResponse> customResponses;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision Responses",
+                   Help = "Responses to other channels when the collision profile is custom.")
+    Array<ChannelResponse> customResponses;
 
     // 시뮬레이션·질량(6.2절).
-    ROCKS_PROPERTY() bool simulatePhysics = false;
-    ROCKS_PROPERTY() bool startAwake = true;
-    ROCKS_PROPERTY() bool enableGravity = true;
-    ROCKS_PROPERTY() bool overrideMass = false;
-    ROCKS_PROPERTY() float massInKgOverride = DefaultMassOverrideKilograms;
-    ROCKS_PROPERTY() float massScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Physics") bool simulatePhysics = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "simulatePhysics")
+    bool startAwake = true;
+    ROCKS_PROPERTY(Edit, Category = "Physics") bool enableGravity = true;
+    ROCKS_PROPERTY(Edit, Category = "Physics", InlineToggle) bool overrideMass = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics", Min = 0.001, EnableIf = "overrideMass",
+                   DisplayName = "Mass (kg)")
+    float massInKgOverride = DefaultMassOverrideKilograms;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", Min = 0.001,
+                   Help = "Scale of the computed mass.")
+    float massScale = 1.0f;
     // 계산한 질량 중심에 더하는 위치(cm, body 공간)다.
-    ROCKS_PROPERTY() Vec3d centerOfMassOffset = Vec3d(0.0, 0.0, 0.0);
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", Units = "Centimeters")
+    Vec3d centerOfMassOffset = Vec3d(0.0, 0.0, 0.0);
     // 계산한 관성 주축값의 축별 배율이다.
-    ROCKS_PROPERTY() Vec3d inertiaTensorScale = Vec3d(1.0, 1.0, 1.0);
-    ROCKS_PROPERTY() bool updateMassWhenScaleChanges = true;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics")
+    Vec3d inertiaTensorScale = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics") bool updateMassWhenScaleChanges = true;
     // 감쇠(1/s)다.
-    ROCKS_PROPERTY() float linearDamping = DefaultLinearDamping;
-    ROCKS_PROPERTY() float angularDamping = 0.0f;
-    ROCKS_PROPERTY() bool gyroscopicTorque = false;
-    ROCKS_PROPERTY() bool overrideMaxAngularVelocity = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics") float linearDamping = DefaultLinearDamping;
+    ROCKS_PROPERTY(Edit, Category = "Physics") float angularDamping = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Physics", DisplayName = "Gyroscopic Torque Enabled")
+    bool gyroscopicTorque = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics", InlineToggle)
+    bool overrideMaxAngularVelocity = false;
     // 최대 각속도(도/s)다. overrideMaxAngularVelocity가 거짓이면 프로젝트 물리 설정 값을 쓴다.
-    ROCKS_PROPERTY() float maxAngularVelocity = DefaultMaxAngularVelocityDegrees;
-    ROCKS_PROPERTY() bool continuousCollision = false;
-    ROCKS_PROPERTY() bool smoothEdgeCollisions = false;
-    ROCKS_PROPERTY() bool overrideSolverIterations = false;
-    ROCKS_PROPERTY() uint8 positionIterations = DefaultPositionIterations;
-    ROCKS_PROPERTY() uint8 velocityIterations = DefaultVelocityIterations;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "overrideMaxAngularVelocity",
+                   Units = "DegreesPerSecond")
+    float maxAngularVelocity = DefaultMaxAngularVelocityDegrees;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Collision", DisplayName = "Use CCD",
+                   Help = "Continuous collision detection for fast bodies.")
+    bool continuousCollision = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Collision") bool smoothEdgeCollisions = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics", InlineToggle) bool overrideSolverIterations = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "overrideSolverIterations",
+                   DisplayName = "Position Solver Iteration Count")
+    uint8 positionIterations = DefaultPositionIterations;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "overrideSolverIterations",
+                   DisplayName = "Velocity Solver Iteration Count")
+    uint8 velocityIterations = DefaultVelocityIterations;
     // 시뮬레이션하지 않는 body를 부모 body에 합친다.
-    ROCKS_PROPERTY() bool autoWeld = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "!simulatePhysics",
+                   Help = "Merge the body into its parent when attached.")
+    bool autoWeld = false;
 
     // 이벤트·자유도·보행(6.3절).
     // 접촉(hit) 이벤트를 낸다.
-    ROCKS_PROPERTY() bool notifyRigidBodyCollision = false;
-    ROCKS_PROPERTY() bool generateWakeEvents = false;
-    ROCKS_PROPERTY() DofMode dofMode = DofMode::Default;
-    ROCKS_PROPERTY() bool lockTranslation = true;
-    ROCKS_PROPERTY() bool lockRotation = true;
-    ROCKS_PROPERTY() bool lockXTranslation = false;
-    ROCKS_PROPERTY() bool lockYTranslation = false;
-    ROCKS_PROPERTY() bool lockZTranslation = false;
-    ROCKS_PROPERTY() bool lockXRotation = false;
-    ROCKS_PROPERTY() bool lockYRotation = false;
-    ROCKS_PROPERTY() bool lockZRotation = false;
-    ROCKS_PROPERTY() Vec3d customDofPlaneNormal = Vec3d(0.0, 0.0, 0.0);
-    ROCKS_PROPERTY() bool overrideWalkableSlope = false;
-    ROCKS_PROPERTY() WalkableSlope walkableSlope;
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Simulation Generates Hit Events")
+    bool notifyRigidBodyCollision = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics") bool generateWakeEvents = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", DisplayName = "Mode",
+                   Help = "Degrees of freedom the body may move in.")
+    DofMode dofMode = DofMode::Default;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints",
+                   ShowIf = "dofMode == DofMode::CustomPlane",
+                   DisplayName = "Lock Axis Translation")
+    bool lockTranslation = true;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints",
+                   ShowIf = "dofMode == DofMode::CustomPlane", DisplayName = "Lock Axis Rotation")
+    bool lockRotation = true;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", ShowIf = "dofMode == DofMode::SixDOF")
+    bool lockXTranslation = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", ShowIf = "dofMode == DofMode::SixDOF")
+    bool lockYTranslation = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", ShowIf = "dofMode == DofMode::SixDOF")
+    bool lockZTranslation = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", ShowIf = "dofMode == DofMode::SixDOF")
+    bool lockXRotation = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", ShowIf = "dofMode == DofMode::SixDOF")
+    bool lockYRotation = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints", ShowIf = "dofMode == DofMode::SixDOF")
+    bool lockZRotation = false;
+    ROCKS_PROPERTY(Edit, Category = "Physics|Constraints",
+                   ShowIf = "dofMode == DofMode::CustomPlane", DisplayName = "Plane Normal")
+    Vec3d customDofPlaneNormal = Vec3d(0.0, 0.0, 0.0);
+    ROCKS_PROPERTY(Edit, Category = "Physics", InlineToggle) bool overrideWalkableSlope = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Physics", EnableIf = "overrideWalkableSlope",
+                   DisplayName = "Walkable Slope Override")
+    WalkableSlope walkableSlope;
     // body 물리 재질 override다(UE FBodyInstance::PhysMaterialOverride — PhysicalMaterial 에셋의
     // soft 참조, 없으면 null). World 객체의 에셋 참조는 soft 참조라(EngineRuntime 30.1절) 패키지
     // 의존·redirect에 잡힌다. Collision은 PhysicalMaterial을 모르므로 타입 없는 참조이고 대상
     // 클래스는 해석 때 검사한다(PhysicsModule 7.1.31절 PH7a2 — 컴포넌트가 World 해석 접점으로
     // 로드한다, 하위 객체 경로는 받지 않는다).
-    ROCKS_PROPERTY() SoftObjectRef<Object> physMaterialOverride;
+    ROCKS_PROPERTY(Edit, Category = "Collision",
+                   Help = "Physical material used instead of the material of the mesh.")
+    SoftObjectRef<Object> physMaterialOverride;
 };
 
 } // namespace rocks

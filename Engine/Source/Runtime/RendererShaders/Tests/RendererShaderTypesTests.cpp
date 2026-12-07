@@ -80,7 +80,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 23);
+    REQUIRE(types.Size() == 34);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -185,7 +185,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
 
     // 엔진 열거에는 엔진 메시 타입 셋 × StaticMesh, HZB CS의 퍼뮤테이션(D3D12 둘, GLES는 R32f
-    // 하나), light grid CS 넷, 인스턴스 culling CS 넷이 나온다(머티리얼 타입은 묶음마다 — SSD88).
+    // 하나), light grid CS 넷, 인스턴스 culling CS 넷, height fog PS 하나가 나온다(머티리얼 타입은
+    // 묶음마다 — SSD88).
     const struct {
         const char* format;
         usize hzbPermutations;
@@ -198,16 +199,24 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             false, combinations));
         constexpr usize LightGridTypeCount = 4;
         constexpr usize InstanceCullTypeCount = 4;
+        constexpr usize HeightFogTypeCount = 1;
+        constexpr usize DistortionApplyTypeCount = 1;
+        // sky atmosphere LUT CS 넷과 하늘 pass PS 하나(28.5절 RS5d2)다.
+        constexpr usize SkyAtmosphereTypeCount = 5;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() ==
-                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount);
+        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
+                                           InstanceCullTypeCount + HeightFogTypeCount +
+                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
             if (combination.type == hzb) {
                 ++hzbCombinations;
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
-            } else if (combination.type->stage == shader::ShaderStageCompute) {
+            } else if (combination.type->stage == shader::ShaderStageCompute ||
+                       combination.type == FindType("HeightFogPixel") ||
+                       combination.type == FindType("DistortionApplyPixel") ||
+                       combination.type == FindType("SkyAtmospherePixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash);
@@ -259,8 +268,13 @@ TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* gbufferPixel = FindType("GBufferPixel");
     const shader::ShaderTypeDesc* shadowVertex = FindType("ShadowDepthVertex");
     const shader::ShaderTypeDesc* shadowPixel = FindType("ShadowDepthPixel");
+    const shader::ShaderTypeDesc* translucentVertex = FindType("TranslucentVertex");
+    const shader::ShaderTypeDesc* translucentPixel = FindType("TranslucentPixel");
+    const shader::ShaderTypeDesc* distortionVertex = FindType("DistortionVertex");
+    const shader::ShaderTypeDesc* distortionPixel = FindType("DistortionPixel");
     REQUIRE(depthVertex && depthPixel && forwardVertex && forwardPixel && gbufferVertex &&
-            gbufferPixel && shadowVertex && shadowPixel);
+            gbufferPixel && shadowVertex && shadowPixel && translucentVertex && translucentPixel &&
+            distortionVertex && distortionPixel);
 
     const shader::ShaderFormatFacts formats[] = {
         FormatFacts("D3D12_SM6"), FormatFacts("D3D11_SM5"), FormatFacts("VULKAN_SM5"),
@@ -287,7 +301,7 @@ TEST(RendererShaders_MaterialFilterTable) {
             for (const BlendMode blend : blends) {
                 for (const uint32 models : shadingModels) {
                     for (const MaterialCapabilityTier tier : tiers) {
-                        for (uint32 flags = 0; flags < 16; ++flags) {
+                        for (uint32 flags = 0; flags < 32; ++flags) {
                             MaterialShaderTraits traits(manager_test::TestAllocator());
                             traits.domain = domain;
                             traits.blendMode = blend;
@@ -297,23 +311,30 @@ TEST(RendererShaders_MaterialFilterTable) {
                             traits.usesPdo = (flags & 2u) != 0;
                             traits.usesOpacityMask = (flags & 4u) != 0;
                             traits.engineDefaultMaterial = (flags & 8u) != 0;
+                            traits.usesDistortion = (flags & 16u) != 0;
                             const Array<uint8> bytes = TraitsBytes(traits);
 
-                            // 스펙 식(21.4절)이다.
+                            // 스펙 식(21.4절·28.3절 — 투명 블렌드는 투명 pass 타입만)이다.
+                            const bool translucent =
+                                blend == BlendMode::Translucent || blend == BlendMode::Additive;
                             const bool supported =
                                 domain == MaterialDomain::Surface &&
-                                (blend == BlendMode::Opaque || blend == BlendMode::Masked) &&
+                                (blend == BlendMode::Opaque || blend == BlendMode::Masked ||
+                                 translucent) &&
                                 models != 0 &&
                                 (models & ~(Bit(ShadingModel::Unlit) |
                                             Bit(ShadingModel::DefaultLit))) == 0 &&
                                 static_cast<uint8>(formatTier) >= static_cast<uint8>(tier);
                             const bool defaultMaterial = traits.engineDefaultMaterial;
+                            const bool opaque = supported && (defaultMaterial || !translucent);
                             const bool expectDepthVertex =
-                                supported && (defaultMaterial || traits.usesWpo || traits.usesPdo ||
-                                              traits.usesOpacityMask);
+                                supported && (defaultMaterial ||
+                                              (!translucent && (traits.usesWpo || traits.usesPdo ||
+                                                                traits.usesOpacityMask)));
                             const bool expectDepthPixel =
                                 supported &&
-                                (defaultMaterial || traits.usesOpacityMask || traits.usesPdo);
+                                (defaultMaterial ||
+                                 (!translucent && (traits.usesOpacityMask || traits.usesPdo)));
 
                             material::MaterialShaderTraitsFixed fixed;
                             usize consumed = 0;
@@ -325,19 +346,35 @@ TEST(RendererShaders_MaterialFilterTable) {
                             CHECK(depthPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                     facts) == expectDepthPixel);
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts) == supported);
+                                                                       facts) == opaque);
                             CHECK(forwardPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                      facts) == supported);
+                                                                      facts) == opaque);
+                            // 투명 pass는 투명 블렌드와 엔진 기본 머티리얼이다(28.3절).
+                            CHECK(translucentVertex->materialShouldCompile(bytes.View(), staticMesh,
+                                                                           0, facts) ==
+                                  (supported && (defaultMaterial || translucent)));
+                            CHECK(translucentPixel->materialShouldCompile(bytes.View(), staticMesh,
+                                                                          0, facts) ==
+                                  (supported && (defaultMaterial || translucent)));
+                            // 굴절 누적은 굴절 투명 머티리얼과 엔진 기본 머티리얼이다(28.4절).
+                            const bool expectDistortion =
+                                supported &&
+                                (defaultMaterial || (translucent && traits.usesDistortion));
+                            CHECK(distortionVertex->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectDistortion);
+                            CHECK(distortionPixel->materialShouldCompile(
+                                      bytes.View(), staticMesh, 0, facts) == expectDistortion);
                             // GBuffer 거르기는 ForwardOpaque와 같다(경로 조건은 desc — 25.3절).
                             CHECK(gbufferVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                       facts) == supported);
+                                                                       facts) == opaque);
                             CHECK(gbufferPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
-                                                                      facts) == supported);
+                                                                      facts) == opaque);
                             // 그림자 depth는 WPO·PDO·마스크(UE MaterialModifiesMeshPosition·
                             // WritesEveryPixel)와 엔진 기본 머티리얼이다(26.5절).
                             const bool expectShadow =
-                                supported && (defaultMaterial || traits.usesWpo || traits.usesPdo ||
-                                              traits.usesOpacityMask);
+                                supported && (defaultMaterial ||
+                                              (!translucent && (traits.usesWpo || traits.usesPdo ||
+                                                                traits.usesOpacityMask)));
                             CHECK(shadowVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                       facts) == expectShadow);
                             CHECK(shadowPixel->materialShouldCompile(bytes.View(), staticMesh, 0,
@@ -353,7 +390,7 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 16u);
+    CHECK(checked == 5u * 3u * 4u * 6u * 3u * 32u);
 
     // 손상 바이트(잘림·뒤에 남는 byte)는 false다(계약 위반 — Log Error).
     MaterialShaderTraits supported(manager_test::TestAllocator());
@@ -371,8 +408,8 @@ TEST(RendererShaders_MaterialFilterTable) {
 
 // 쿠킹 렌더 경로 집합(형식 사실 renderPaths — 25.2절)이 base pass 타입을 고른다: ForwardPlus면
 // ForwardOpaque 둘, Deferred면 GBuffer 둘, 둘 다면 넷이고 depth pass는 경로와 무관하게 traits가
-// 정한다. 엔진 기본 머티리얼은 집합 안 경로의 타입 전부다. ShaderTypeAvailableInFormat이 같은
-// 판정이다.
+// 정한다. 엔진 기본 머티리얼은 집합 안 경로의 타입 전부(투명 둘 포함 — 28.3절)다.
+// ShaderTypeAvailableInFormat이 같은 판정이다.
 TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     MaterialShaderTraits unlit(manager_test::TestAllocator());
     unlit.shadingModels = Bit(ShadingModel::Unlit);
@@ -388,12 +425,12 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         usize unlitCount;
         usize defaultCount;
     } cases[] = {
-        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 6},
-        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 6},
+        {shader::ShaderRenderPathForwardPlus, {"ForwardOpaqueVertex", "ForwardOpaquePixel"}, 2, 10},
+        {shader::ShaderRenderPathDeferred, {"GBufferVertex", "GBufferPixel"}, 2, 10},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel"},
          4,
-         8}};
+         12}};
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");

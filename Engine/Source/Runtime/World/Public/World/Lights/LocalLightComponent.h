@@ -76,11 +76,16 @@ protected:
     // 단위가 EV가 아니면 음수 세기를 0으로 둔다(단위가 바뀐 뒤 — UE PostEditChangeProperty).
     void ClampIntensityForUnits() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "intensityUnits")
+    ROCKS_PROPERTY(ReadOnly, Name = "intensityUnits", Edit, Category = "Light",
+                   Help = "Units of the intensity value.")
     LightUnits intensityUnits_ = LightUnits::Unitless;
-    ROCKS_PROPERTY(ReadOnly, Name = "attenuationRadius")
+    ROCKS_PROPERTY(ReadOnly, Name = "attenuationRadius", Edit, Category = "Light", Min = 0,
+                   SliderMin = 8, SliderMax = 16384, SliderExponent = 5, Units = "Centimeters",
+                   Help = "Radius beyond which the light has no influence.")
     float attenuationRadius_ = DefaultAttenuationRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "inverseExposureBlend") float inverseExposureBlend_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "inverseExposureBlend", Edit, Advanced, Category = "Light",
+                   Min = 0, Max = 1, Help = "Blend toward ignoring the camera exposure.")
+    float inverseExposureBlend_ = 0.0f;
 };
 
 } // namespace rocks

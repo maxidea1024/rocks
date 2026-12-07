@@ -25,14 +25,20 @@
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NumberText.h>
+#include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <HostConfig/HostSettings.h>
+#include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 #include <ToolElements/Docking/DockWindowController.h>
 #include <ToolFontSet/ToolFontSet.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <UiRemoteImage/RemoteImagePresenter.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/VectorImageAtlas.h>
@@ -44,6 +50,31 @@ namespace {
 
 using namespace rocks;
 using namespace rocks::ui;
+
+// 개발 셰이더 공급자가 없는 빌드(Release, iOS — UiDemo.Build.cs)는 엔진 쿠킹의 셰이더 라이브러리를
+// 연다(Docs/Design/IosPlatform.ko.md 7.3절).
+inline constexpr bool CookedEngineShaders = UIDEMO_COOKED_SHADERS != 0;
+
+// 엔진 쿠킹 루트(`<Engine>/Saved/Cooked/<실행 프로파일>`)의 셰이더 라이브러리를 붙인다.
+bool AttachEngineCook(Allocator& allocator, StandaloneShaderHost& shaderHost) noexcept {
+    char engine[4096];
+    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    if (!found) {
+        Log::Error(LogUiDemo, "The engine directory was not found for the cooked engine shaders");
+        return false;
+    }
+
+    String root(allocator);
+    if (auto resolved = ResolveCookedRoot(StringView(), StringView(engine, found.Value()),
+                                          ResolveRuntimeProfile(StringView()), StringView(), root);
+        !resolved) {
+        Log::Error(LogUiDemo, "The engine cook root could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return false;
+    }
+
+    return static_cast<bool>(shaderHost.AttachCookedLibraries(allocator, root.View()));
+}
 
 // UI 갤러리 창 크기다(Docs/Design/UiToolkit 16장).
 // 갤러리 창 제목이다(직접 그린 제목 막대와 OS 작업 표시줄에 같이 쓴다).
@@ -219,7 +250,17 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
-    auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
+    if (CookedEngineShaders && !AttachEngineCook(allocator, shaderHost)) {
+        return 2;
+    }
+
+    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다). 이 호스트에 없는
+    // backend는 Unsupported로 넘어간다(Sandbox ScreenHost의 Auto 순서와 같다).
+    auto created = graphics::CreateMetalDevice(allocator, {});
+    if (!created && created.Error() == ErrorCode::Unsupported) {
+        created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
+    }
+
     if (!created) {
         return 1;
     }
@@ -406,7 +447,7 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         if (snapshot) {
             constexpr StringView tab[] = {gallery::GalleryWindow::WebImagesTab};
-            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tab,
+            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font, tab,
                                            GalleryWidth, snapshotHeight)
                        ? 0
                        : 7;
@@ -437,13 +478,57 @@ int Run(launch::ApplicationContext& context) noexcept {
             }
         }
 
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
+        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
                                                     gallery::GalleryWindow::TopLevelTabs,
                                                     GalleryWidth, snapshotHeight);
             !captured) {
             Log::Error(LogUiDemo, "The gallery snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
             return 7;
+        }
+
+        // 알림 장면(41.2절 — Editor Parts 탭 위 Info·Pending·Details 알림)을 찍는다.
+        auto notificationLayer = gallery.MakeNotificationList();
+        if (!notificationLayer) {
+            Log::Error(LogUiDemo, "The snapshot notification list could not be made: {Error}",
+                       ErrorCodeName(notificationLayer.Error()));
+            return 7;
+        }
+
+        gallery::NotificationsSample* notes = gallery.EditorParts().notifications.Get();
+        if (auto captured = gallery::CaptureNotifications(
+                allocator, renderer, area.Value(), icons, font,
+                gallery::GalleryWindow::EditorPartsTab, notificationLayer.Value(),
+                Delegate<void()>::CreateLambda([notes]() noexcept {
+                    if (notes) {
+                        notes->ShowSnapshotSet();
+                    }
+                }),
+                GalleryWidth, snapshotHeight);
+            !captured) {
+            Log::Error(LogUiDemo, "The notification snapshot failed: {Error}",
+                       ErrorCodeName(captured.Error()));
+            return 7;
+        }
+
+        // 대화상자(41.3절 a3b — 모달 창 내용, 내용에 맞춘 크기)를
+        // 찍는다(Gallery-Dialog-<이름>.ppm).
+        if (gallery::DialogsSample* dialogs = gallery.EditorParts().dialogs.Get()) {
+            usize index = 0;
+            for (gallery::DialogsSnapshot which : gallery::DialogsSnapshots) {
+                const StringView snapshot = gallery::DialogsSnapshotNames[index++];
+                auto dialog = dialogs->MakeSnapshotDialog(which);
+                auto name = dialog ? TryFormat(allocator, "Gallery-Dialog-{}.ppm", snapshot)
+                                   : Result<String>::Failure(dialog.Error());
+                auto captured = name ? gallery::CaptureElement(allocator, renderer, dialog.Value(),
+                                                               icons, font, name.Value().View())
+                                     : Result<void>::Failure(name.Error());
+                if (!captured) {
+                    Log::Error(LogUiDemo, "The {Dialog} dialog snapshot failed: {Error}", snapshot,
+                               ErrorCodeName(captured.Error()));
+                    return 7;
+                }
+            }
         }
 
         // 프로젝트 설정 창(독립 창 — 16.11절)도 찍는다(Gallery-Project Settings.ppm).
@@ -455,8 +540,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
 
         constexpr StringView settingsTab[] = {gallery::GalleryWindow::ProjectSettingsTab};
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, settings.Value(), icons,
-                                                    settingsTab, GalleryWidth, snapshotHeight);
+        if (auto captured =
+                gallery::CaptureGallery(allocator, renderer, settings.Value(), icons, font,
+                                        settingsTab, GalleryWidth, snapshotHeight);
             !captured) {
             Log::Error(LogUiDemo, "The Project Settings snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
@@ -563,6 +649,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
+        windows.SetFontText(&font);
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
         // 원격 이미지 완료를 유휴 중에도 반영한다(Docs/Design/UiToolkit 33.13절).
@@ -596,12 +683,31 @@ int Run(launch::ApplicationContext& context) noexcept {
 
                 return Result<SharedPtr<Element>>::Success(bar.Value());
             }));
-        auto primary = windows.Add(Move(window.Value()), mainArea, GalleryTitle);
+        // 창 내용은 독 영역 위에 알림 목록을 겹친다(Docs/Design/UiToolkit 41.2절 — 창 Application에
+        // 단다).
+        auto notifications = gallery.MakeNotificationList();
+        auto windowContent = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        Result<void> stacked = !notifications   ? Result<void>::Failure(notifications.Error())
+                               : !windowContent ? Result<void>::Failure(windowContent.Error())
+                                                : windowContent.Value()->TryAddSlot(mainArea, 0);
+        if (stacked) {
+            stacked = windowContent.Value()->TryAddSlot(notifications.Value(), 1);
+        }
+
+        if (!stacked) {
+            Log::Error(LogUiDemo, "The gallery notification layer could not be made: {Error}",
+                       ErrorCodeName(stacked.Error()));
+            return 9;
+        }
+
+        auto primary = windows.Add(Move(window.Value()), windowContent.Value(), GalleryTitle);
         if (!primary) {
             Log::Error(LogUiDemo, "The gallery window could not be created: {Error}",
                        ErrorCodeName(primary.Error()));
             return 9;
         }
+
+        primary.Value()->App().SetNotificationList(notifications.Value());
 
         // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(Docs/Design/UiToolkit 33.6절). 집합보다 먼저
         // 부서진다(선언 순서).
@@ -648,7 +754,11 @@ const launch::ApplicationDescription& Describe() noexcept {
     static constexpr launch::ApplicationDescription description{
         .name = "UiDemo",
         .kind = launch::ApplicationKind::EngineHost,
-        .settings = {.toolLogging = launch::ToolLogging::Stderr},
+        // UiDemo는 자체 검사까지 늘 창을 띄우므로 창 시스템 메인 스레드 호스트를 늘 건다(macOS는
+        // Cocoa run loop가 메인 스레드를 쓰고 본문은 게임 스레드에서 돈다 — Docs/Design/
+        // MacPlatform.ko.md 3절. 다른 플랫폼은 본문을 바로 부른다).
+        .settings = {.toolLogging = launch::ToolLogging::Stderr,
+                     .mainThreadHost = &platform::RunMainThreadHost},
         .run = &Run};
     return description;
 }

@@ -551,6 +551,8 @@ public static partial class PolicyChecks
     /// <list type="bullet">
     /// <item>정확히 <c>.c</c>인 파일: C 모드와 C17이어야 하고 외부 라이브러리 루트(<see cref="ThirdPartyManifest.ThirdPartyRoots"/>) 아래에만
     /// 있어야 한다.</item>
+    /// <item>정확히 <c>.m</c>인 파일: Objective-C 모드와 C17이어야 하고 외부 라이브러리 루트 아래에만 있어야 한다(Apple glue).</item>
+    /// <item>정확히 <c>.mm</c>인 파일: Objective-C++ 모드와 C++23이어야 한다.</item>
     /// <item>그 밖의 파일: C++ 모드와 C++23이어야 한다.</item>
     /// </list>
     /// <paramref name="directory"/>는 상대 <paramref name="file"/>의 기준 폴더다(compile DB의 directory).
@@ -560,7 +562,11 @@ public static partial class PolicyChecks
         List<CheckFailure> failures = [];
         void Fail(string message) => failures.Add(new(file, 0, "warning-language", message));
         bool windows = arguments.Contains("/WX", StringComparer.Ordinal);
-        bool c = Path.GetExtension(file).Equals(".c", StringComparison.Ordinal);
+        string extension = Path.GetExtension(file);
+        bool objectiveC = extension.Equals(".m", StringComparison.Ordinal);
+        bool c = objectiveC || extension.Equals(".c", StringComparison.Ordinal);
+        string cLanguage = objectiveC ? "objective-c" : "c";
+        string cppLanguage = extension.Equals(".mm", StringComparison.Ordinal) ? "objective-c++" : "c++";
 
         string? language = null;
         string? standard = null;
@@ -607,9 +613,10 @@ public static partial class PolicyChecks
 
         if (c)
         {
-            if (language != "c")
+            if (language != cLanguage)
             {
-                Fail("C source must be compiled in C mode (" + (windows ? "/TC" : "-x c") + ")");
+                Fail(objectiveC ? "Objective-C source must be compiled in Objective-C mode (-x objective-c)"
+                    : "C source must be compiled in C mode (" + (windows ? "/TC" : "-x c") + ")");
             }
 
             if (standard != "c17")
@@ -626,9 +633,10 @@ public static partial class PolicyChecks
         }
         else
         {
-            if (language != "c++")
+            if (language != cppLanguage)
             {
-                Fail("C++ source must be compiled in C++ mode" + (windows ? " (/TP)" : ""));
+                Fail(cppLanguage == "c++" ? "C++ source must be compiled in C++ mode" + (windows ? " (/TP)" : "")
+                    : "Objective-C++ source must be compiled in Objective-C++ mode (-x objective-c++)");
             }
 
             if (standard != "c++23")

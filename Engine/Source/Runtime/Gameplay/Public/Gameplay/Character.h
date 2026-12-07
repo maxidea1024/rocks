@@ -148,10 +148,10 @@ public:
                                const Vec3d& previousLocation, double timeDelta) noexcept;
 
     // --- 이벤트(UE delegate — hook 뒤 발행) ---
-    ROCKS_PROPERTY(Params = "hit") Event<const HitResult&> landed;
-    ROCKS_PROPERTY() Event<> jumped;
-    ROCKS_PROPERTY() Event<> jumpApexReached;
-    ROCKS_PROPERTY(Params = "previousMode,previousCustomMode")
+    ROCKS_PROPERTY(Category = "Character", Params = "hit") Event<const HitResult&> landed;
+    ROCKS_PROPERTY(Category = "Character") Event<> jumped;
+    ROCKS_PROPERTY(Category = "Character") Event<> jumpApexReached;
+    ROCKS_PROPERTY(Category = "Character", Params = "previousMode,previousCustomMode")
     Event<MovementMode, uint8> movementModeChanged;
     ROCKS_PROPERTY(Params = "halfHeightAdjust,scaledHalfHeightAdjust")
     Event<double, double> crouchStarted;
@@ -229,8 +229,12 @@ private:
     bool MovementIsFalling() const noexcept;
     bool MovementCanAttemptJump() const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "jumpMaxHoldTime") double jumpMaxHoldTime_ = 0.0;
-    ROCKS_PROPERTY(ReadOnly, Name = "jumpMaxCount") int32 jumpMaxCount_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "jumpMaxHoldTime", Edit, Category = "Character", Min = 0,
+                   Units = "Seconds", Help = "Longest time holding jump keeps adding upward speed.")
+    double jumpMaxHoldTime_ = 0.0;
+    ROCKS_PROPERTY(ReadOnly, Name = "jumpMaxCount", Edit, Category = "Character", Min = 1,
+                   Help = "Jumps allowed before landing, counting the first one.")
+    int32 jumpMaxCount_ = 1;
     ROCKS_NATIVE() bool pressedJump_ = false;
     ROCKS_NATIVE() bool wasJumping_ = false;
     ROCKS_NATIVE() bool crouched_ = false;

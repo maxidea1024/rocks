@@ -199,10 +199,11 @@ public static class RepositoryUnity
     /// verifies the batches (platform-specific sources and platform-conditional code are not compiled on other hosts). Reflection
     /// generated sources are batched on every platform regardless of this list.
     /// Windows and Android (NDK cross build) are verified on the development host, macOS by the CI macOS job (there is no local
-    /// macOS toolchain, so a change to macOS-only sources is verified by a CI run).
+    /// macOS toolchain, so a change to macOS-only sources is verified by a CI run), iOS (simulator and device SDKs) on a macOS host
+    /// with Xcode (Docs/Design/IosPlatform.ko.md).
     /// </summary>
     public static readonly IReadOnlyList<NativePlatform> VerifiedPlatforms =
-        [NativePlatform.Windows, NativePlatform.Android, NativePlatform.MacOS];
+        [NativePlatform.Windows, NativePlatform.Android, NativePlatform.MacOS, NativePlatform.IOS];
 
     /// <summary>The Unity setting to use for a build context: On is kept only on verified platforms.</summary>
     public static UnityMode Effective(UnityMode requested, BuildContext context) =>

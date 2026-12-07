@@ -48,7 +48,8 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "boxExtent")
+    ROCKS_PROPERTY(ReadOnly, Name = "boxExtent", Edit, Category = "Shape", Min = 0,
+                   Units = "Centimeters", Help = "Half extent of the box on each axis.")
     Vec3d boxExtent_ = Vec3d(DefaultBoxHalfExtent, DefaultBoxHalfExtent, DefaultBoxHalfExtent);
 };
 

@@ -282,14 +282,17 @@ void AddBindingRow(GalleryContext& context, GameUiSample& sample, GalleryGrid& r
 }
 
 // 애니메이션을 mode로 재생한다. 이전 재생은 StopAllAnimations로 끝낸다(핸들을 놓아도 UserWidget이
-// 끝까지 소유한다 — UserWidgetAnimation.h). 새 재생 핸들은 self-test가 상태를 본다.
+// 끝까지 소유한다 — UserWidgetAnimation.h). 새 재생 핸들은 self-test가 상태를 본다. 왕복은 다른
+// 버튼을 누를 때까지 계속 오간다(loops 0 — 1회면 한 번 왕복하고 멈춰 왕복으로 보이지 않는다).
 Result<void> PlayAnimation(GameUiSample& sample, WidgetAnimationMode mode) noexcept {
     GalleryWidgetHost& host = sample.host;
     return host.Edit<UserWidget>(sample.animated, [&](UserWidget& owner) noexcept {
         return host.Edit<WidgetAnimation>(
             sample.animation.Handle(), [&](WidgetAnimation& clip) noexcept {
                 owner.StopAllAnimations();
-                auto played = owner.PlayAnimation(host.Objects(), clip, {.mode = mode});
+                const uint32 loops = mode == WidgetAnimationMode::PingPong ? 0u : 1u;
+                auto played =
+                    owner.PlayAnimation(host.Objects(), clip, {.mode = mode, .loops = loops});
                 if (!played) {
                     return Result<void>::Failure(played.Error());
                 }

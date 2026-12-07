@@ -36,6 +36,12 @@ namespace rocks::config {
 class ConfigContext;
 }
 
+namespace rocks::ui {
+
+class NotificationList;
+
+} // namespace rocks::ui
+
 namespace rocks::ui::gallery {
 
 class BrowserView;
@@ -95,6 +101,9 @@ public:
     // 프로젝트 설정 창의 내용(탭 하나인 고정 도킹 영역)을 만든다(16.11절). 보기는 처음 한 번 만들고
     // 다시 부르면 같은 보기를 새 영역에 담는다. 할당 실패는 그 오류다.
     Result<SharedPtr<DockManager>> CreateProjectSettings() noexcept;
+    // 창 하나의 알림 목록을 만든다(Docs/Design/UiToolkit 41.2절 — 갤러리 글꼴·창 세션 클립보드).
+    // 창 내용 Overlay 맨 위에 두고 그 창 Application에 단다.
+    Result<SharedPtr<NotificationList>> MakeNotificationList() noexcept;
 
     // 탭의 행 격자와 배치 탭의 도킹 영역이다(Create 뒤에만 유효하다 — self-test가 쓴다).
     const GalleryGrid* Widgets() const noexcept;

@@ -95,9 +95,13 @@ enum class SpirvTargetEnv : uint8 {
     Vulkan1_1
 };
 
+// MSL 대상 플랫폼이다(형식 정의 compiler.mslPlatform: "macos"·"ios"·"ios-simulator"). iOS 기기와
+// 시뮬레이터 metallib는 air 대상이 달라 서로 열리지 않는다(Docs/Design/IosPlatform.ko.md ND9).
 enum class MslPlatform : uint8 {
     None,
-    MacOS
+    MacOS,
+    IOS,
+    IOSSimulator
 };
 
 // 도구를 돌리는 개발 호스트다(binary manifest 호스트 키와 같은 철자: windows-x64·macos-arm64).

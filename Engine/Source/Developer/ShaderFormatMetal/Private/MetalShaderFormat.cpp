@@ -5,6 +5,7 @@
 #include <Platform/Process.h>
 #include <ShaderCompilerCommon/ShaderSpirvBindings.h>
 #include <ShaderCompilerCommon/SpirvRewrite.h>
+#include <ShaderCore/ShaderMetalCodeHeader.h>
 #include <ShaderToolLoader/MetalToolchain.h>
 #include <ShaderToolLoader/ShaderToolCalls.h>
 #include <stdio.h>
@@ -28,9 +29,12 @@ constexpr usize ArgumentBytes = 64;
 struct MinimumVersion {
     ShaderVersion msl;
     uint32 macos;
+    uint32 ios;
 };
 
-constexpr MinimumVersion MinimumVersions[] = {{{2, 4}, 12}, {{3, 0}, 13}, {{3, 1}, 14}};
+// MSL 버전의 최소 OS(major)다. iOS는 배포 하한(17 — Docs/Design/IosPlatform.ko.md ND1)보다 낮지
+// 않게 둔다(MSL 2.4 → iOS 15, 3.0 → 16, 3.1 → 17이지만 앱이 17 미만에서 돌지 않는다).
+constexpr MinimumVersion MinimumVersions[] = {{{2, 4}, 12, 17}, {{3, 0}, 13, 17}, {{3, 1}, 14, 17}};
 
 ShaderWorkerJobStatus MetalJobStatus(ShaderToolOutcome outcome) noexcept {
     switch (outcome) {
@@ -111,7 +115,55 @@ platform::ProcessArgument Argument(const char* text) noexcept {
     return platform::ProcessArgument{text, strlen(text)};
 }
 
+// SPIR-V의 OpExecutionMode LocalSize(compute 스레드 그룹 크기)를 찾는다. 없으면 0이다.
+void FindLocalSize(Span<const uint32> words, uint32 (&size)[3]) noexcept {
+    constexpr usize HeaderWords = 5;
+    constexpr uint32 OpExecutionMode = 16;
+    constexpr uint32 ExecutionModeLocalSize = 17;
+    size[0] = size[1] = size[2] = 0;
+    usize index = HeaderWords;
+    while (index < words.Size()) {
+        const uint32 count = words[index] >> 16;
+        const uint32 opcode = words[index] & 0xFFFFu;
+        if (count == 0 || index + count > words.Size()) {
+            return;
+        }
+
+        if (opcode == OpExecutionMode && count == 6 && words[index + 2] == ExecutionModeLocalSize) {
+            size[0] = words[index + 3];
+            size[1] = words[index + 4];
+            size[2] = words[index + 5];
+            return;
+        }
+
+        index += count;
+    }
+}
+
+// 결과 코드(ShaderMetalCodeHeader 머리 + body)를 만든다.
+bool WithCodeHeader(const ShaderMetalCodeHeader& header, Span<const uint8> body,
+                    Array<uint8>& out) noexcept {
+    if (!out.TryResize(ShaderMetalCodeHeaderBytes + body.Size())) {
+        return false;
+    }
+
+    (void)WriteShaderMetalCodeHeader(header, Span<uint8>(out.Data(), out.Size()));
+    platform::MemoryCopy(out.Data() + ShaderMetalCodeHeaderBytes, body.Data(), body.Size());
+    return true;
+}
+
 } // namespace metal_format_detail
+
+uint32 MetalMinimumIOSVersion(ShaderVersion msl) noexcept {
+    using namespace metal_format_detail;
+    for (const MinimumVersion& entry : MinimumVersions) {
+        if (entry.msl == msl) {
+            return entry.ios;
+        }
+    }
+
+    return 0;
+}
 
 uint32 MetalMinimumMacOSVersion(ShaderVersion msl) noexcept {
     using namespace metal_format_detail;
@@ -131,7 +183,7 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     using namespace metal_format_detail;
     if (format.compiler.path != ShaderCompilerPath::DxcSpirvMsl ||
         format.compiler.spirvTargetEnv != SpirvTargetEnv::Vulkan1_1 ||
-        format.compiler.mslPlatform != MslPlatform::MacOS) {
+        format.compiler.mslPlatform == MslPlatform::None) {
         FailShaderJob(result, ShaderWorkerJobStatus::UnsupportedCapability,
                       "the Metal processor does not implement the format's compiler path",
                       format.Id());
@@ -151,9 +203,11 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
         return;
     }
 
-    const uint32 minimumMacOS = MetalMinimumMacOSVersion(format.compiler.mslVersion);
+    const bool ios = format.compiler.mslPlatform != MslPlatform::MacOS;
+    const uint32 minimumOS = ios ? MetalMinimumIOSVersion(format.compiler.mslVersion)
+                                 : MetalMinimumMacOSVersion(format.compiler.mslVersion);
     char profile[MaxShaderProfileBytes];
-    if (minimumMacOS == 0 || context.scratchDirectory.IsEmpty() ||
+    if (minimumOS == 0 || context.scratchDirectory.IsEmpty() ||
         !MakeShaderProfile(job.stage, format.compiler.shaderModel, profile) ||
         job.options.optimization >= ShaderOptimizationLevels) {
         FailShaderJob(result, ShaderWorkerJobStatus::ToolError,
@@ -284,11 +338,33 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
     cross.mslBufferSizeIndex = bound.metalBufferSizeIndex;
     cross.mslMajor = format.compiler.mslVersion.major;
     cross.mslMinor = format.compiler.mslVersion.minor;
+    cross.mslIos = ios;
     String msl(allocator);
     const ShaderToolOutcome crossed =
         CrossCompileSpirv(context.tools->SpirvCross(), cross, msl, diagnostics);
     if (crossed != ShaderToolOutcome::Success) {
         FailShaderJob(result, MetalJobStatus(crossed), diagnostics.View());
+        return;
+    }
+
+    // compute 그룹 크기는 코드 머리로 장치에 넘긴다(ShaderMetalCodeHeader).
+    ShaderMetalCodeHeader header;
+    if (job.stage == ShaderStageCompute) {
+        FindLocalSize(rewritten.View(), header.threadGroupSize);
+    }
+
+    // 개발 대체 모드(UseMetalSourceFallback)는 MSL 소스(UTF-8, NUL 없음)를 결과 값으로 낸다.
+    if (context.metal->sourceOnly) {
+        Array<uint8> text(allocator);
+        const Span<const uint8> source(reinterpret_cast<const uint8*>(msl.View().Data()),
+                                       msl.View().ByteCount());
+        if (!WithCodeHeader(header, source, text)) {
+            FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
+            return;
+        }
+
+        SucceedShaderJob(result, text, bound.bindingLayout);
+        AddShaderJobWarnings(result, "DXC", warnings.View());
         return;
     }
 
@@ -303,10 +379,16 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
 
     char standard[ArgumentBytes];
     char minimum[ArgumentBytes];
-    snprintf(standard, sizeof(standard), "-std=macos-metal%u.%u",
+    // iOS는 air 대상 triple로 기기·시뮬레이터를 가른다(같은 metal 도구 — 7.2절).
+    snprintf(standard, sizeof(standard), "-std=%s-metal%u.%u", ios ? "ios" : "macos",
              static_cast<unsigned>(format.compiler.mslVersion.major),
              static_cast<unsigned>(format.compiler.mslVersion.minor));
-    snprintf(minimum, sizeof(minimum), "-mmacosx-version-min=%u", minimumMacOS);
+    if (!ios) {
+        snprintf(minimum, sizeof(minimum), "-mmacosx-version-min=%u", minimumOS);
+    } else {
+        snprintf(minimum, sizeof(minimum), "--target=air64-apple-ios%u.0%s", minimumOS,
+                 format.compiler.mslPlatform == MslPlatform::IOSSimulator ? "-simulator" : "");
+    }
     const platform::ProcessArgument compileArguments[] = {Argument("-c"),    Argument(standard),
                                                           Argument(minimum), Argument("-o"),
                                                           Argument(AirName), Argument(SourceName)};
@@ -320,12 +402,18 @@ void MetalShaderFormatBackend::Compile(const ShaderFormatDefinition& format,
 
     const platform::ProcessArgument libraryArguments[] = {Argument("-o"), Argument(LibraryName),
                                                           Argument(AirName)};
-    Array<uint8> code(allocator);
+    Array<uint8> metallib(allocator);
     if (!RunTool(context.metal->executables[MetalLibrarianIndex], libraryArguments,
                  context.scratchDirectory, toolDiagnostics) ||
-        !ReadBytes(library, code)) {
+        !ReadBytes(library, metallib)) {
         FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "metallib failed",
                       toolDiagnostics.View());
+        return;
+    }
+
+    Array<uint8> code(allocator);
+    if (!WithCodeHeader(header, metallib.View(), code)) {
+        FailShaderJob(result, ShaderWorkerJobStatus::ToolError, "out of memory");
         return;
     }
 

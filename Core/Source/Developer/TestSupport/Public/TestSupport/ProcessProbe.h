@@ -6,8 +6,8 @@
 // 파일을 "--process-probe <모드> ..."로 다시 띄운 자식이다(PlatformBase/Tests/ProcessProbe.cpp).
 namespace rocks::test {
 
-// 이 플랫폼에서 Process::Start가 지원되어야 하는지다(Windows·macOS true, Android false). 지원되어야
-// 하는 플랫폼에서 Unsupported가 나오면 시험이 실패한다.
+// 이 플랫폼에서 Process::Start가 지원되어야 하는지다(Windows·macOS true, Android·iOS false).
+// 지원되어야 하는 플랫폼에서 Unsupported가 나오면 시험이 실패한다.
 bool ProcessSpawnExpected() noexcept;
 
 // 현재 프로세스의 명령줄 인자를 UTF-8로 다시 읽는다. index 0은 실행 파일이다. 부모가 넘긴 인자를

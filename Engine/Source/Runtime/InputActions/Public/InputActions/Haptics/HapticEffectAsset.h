@@ -32,7 +32,7 @@ public:
         return effect.id != Guid{} ? effect.id : Id().value;
     }
 
-    ROCKS_PROPERTY() HapticEffect effect;
+    ROCKS_PROPERTY(Edit, Category = "Force Feedback Effect", FlattenStruct) HapticEffect effect;
     // effect.channels의 curveAsset slot이 가리키는 커브 에셋이다(Hard — 2.9절 IA9).
     ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;
 };

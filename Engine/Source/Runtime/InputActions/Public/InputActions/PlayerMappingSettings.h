@@ -23,11 +23,15 @@ struct PlayerMappingSettings {
     }
 
     // 사용자 설정의 저장 키다. 프로젝트 안에서 유일하다.
-    ROCKS_PROPERTY() String name;
-    ROCKS_PROPERTY() Text displayName;
-    ROCKS_PROPERTY() Text displayCategory;
+    ROCKS_PROPERTY(Edit, Category = "Settings",
+                   Help = "Unique name of the mapping used to save rebinds.")
+    String name;
+    ROCKS_PROPERTY(Edit, Category = "Settings") Text displayName;
+    ROCKS_PROPERTY(Edit, Category = "Settings") Text displayCategory;
     // 이 매핑을 쓰는 키 프로필 id다. 비면 모든 프로필이다.
-    ROCKS_PROPERTY() Array<String> supportedProfiles;
+    ROCKS_PROPERTY(Edit, Category = "Settings", DisplayName = "Supported Key Profile Ids",
+                   Help = "Key profiles that use this mapping. Empty means every profile.")
+    Array<String> supportedProfiles;
 };
 
 } // namespace rocks::input

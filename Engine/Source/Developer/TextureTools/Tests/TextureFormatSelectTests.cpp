@@ -493,7 +493,7 @@ TEST(TextureFormatSelect_ArgumentErrors) {
     CHECK(SelectTextureFormat(Request(static_cast<C>(17), S::RGBA8, false), target, false, choice)
               .Error() == ErrorCode::InvalidArgument);
     TextureFormatTarget wrong;
-    wrong.platform = static_cast<GraphicsPlatform>(3);
+    wrong.platform = static_cast<GraphicsPlatform>(graphics::GraphicsPlatformCount);
     CHECK(SelectTextureFormat(Request(C::Default, S::RGBA8, false), wrong, false, choice).Error() ==
           ErrorCode::InvalidArgument);
     wrong = TextureFormatTarget{};

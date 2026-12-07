@@ -18,11 +18,15 @@ namespace rocks::graphics {
 enum class GraphicsPlatform : uint8 {
     Windows,
     Mac,
-    Android
+    Android,
+    // iOS 기기·시뮬레이터 대상 프로필이다(Docs/Design/IosPlatform.ko.md 7.3절 — 두 Metal 형식은
+    // 서로 열리지 않아 프로필을 나눈다).
+    IOS,
+    IOSSimulator
 };
 
 // GraphicsPlatform 열거자 수다.
-inline constexpr uint32 GraphicsPlatformCount = 3;
+inline constexpr uint32 GraphicsPlatformCount = 5;
 
 // "Windows" 같은 이름이다. 범위 밖이면 "Unknown"이다.
 ROCKS_GRAPHICSTYPES_API const char* GraphicsPlatformName(GraphicsPlatform platform) noexcept;
@@ -32,13 +36,15 @@ ROCKS_GRAPHICSTYPES_API const char* GraphicsPlatformName(GraphicsPlatform platfo
 ROCKS_GRAPHICSTYPES_API Result<GraphicsPlatform>
 ParseGraphicsPlatformName(StringView name) noexcept;
 
-// 이 실행 파일이 빌드된 플랫폼이다(Base IsWindows·IsMac·IsAndroid — 빌드 시스템이 하나만 참으로
-// 정한다).
+// 이 실행 파일이 빌드된 플랫폼이다(Base IsWindows·IsMac·IsAndroid·IsIOS — 빌드 시스템이 하나만
+// 참으로 정한다). iOS는 기기·시뮬레이터를 컴파일 때 가르지 않으므로(IosPlatform ND3) IOS다.
 constexpr GraphicsPlatform HostGraphicsPlatform() noexcept {
     if constexpr (IsAndroid) {
         return GraphicsPlatform::Android;
     } else if constexpr (IsMac) {
         return GraphicsPlatform::Mac;
+    } else if constexpr (IsIOS) {
+        return GraphicsPlatform::IOS;
     } else {
         return GraphicsPlatform::Windows;
     }

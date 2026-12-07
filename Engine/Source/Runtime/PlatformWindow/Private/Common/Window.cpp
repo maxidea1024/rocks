@@ -17,6 +17,14 @@ Result<void> Window::DrawAttention(WindowAttention) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> Window::SetClientSize(uint32, uint32) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+Result<void> Window::CenterOn(const Window&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 void Window::ToggleMaximize() noexcept {
 }
 

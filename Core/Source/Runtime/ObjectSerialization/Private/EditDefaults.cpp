@@ -298,7 +298,12 @@ Result<void> CheckStructDefaults(ObjectRegistry& registry, const ObjectAccessCon
         return Result<void>::Failure(memory.Error());
     }
 
-    detail::ConstructValue(ops, memory.Value(), scratch);
+    // 생성 실패(OutOfMemory)면 저장소는 빈 채다 — 반납하고 그 오류를 돌려준다.
+    if (auto constructed = detail::ConstructValue(ops, memory.Value(), scratch); !constructed) {
+        (void)scratch.Deallocate(memory.Value());
+        return constructed;
+    }
+
     const PathTarget target = PathTarget::Value(lease, view, memory.Value(), scratch);
     PathStep steps[MaxPropertyPathSteps];
     const FieldEditorMeta* editors[MaxPropertyPathSteps];

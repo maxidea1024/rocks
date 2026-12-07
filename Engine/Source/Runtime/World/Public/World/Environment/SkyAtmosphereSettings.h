@@ -21,9 +21,14 @@ ROCKS_STRUCT()
 struct SkyAtmosphereTentDistribution {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float tipAltitude = 25.0f;
-    ROCKS_PROPERTY() float tipValue = 1.0f;
-    ROCKS_PROPERTY() float width = 15.0f;
+    ROCKS_PROPERTY(Edit, Category = "Tent", SliderMin = 0, SliderMax = 60, Units = "Kilometers",
+                   FixedUnits)
+    float tipAltitude = 25.0f;
+    ROCKS_PROPERTY(Edit, Category = "Tent", Min = 0, SliderMax = 1, SliderExponent = 4)
+    float tipValue = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Tent", Min = 0, SliderMin = 0.01, SliderMax = 20,
+                   Units = "Kilometers", FixedUnits)
+    float width = 15.0f;
 
     friend constexpr bool operator==(const SkyAtmosphereTentDistribution&,
                                      const SkyAtmosphereTentDistribution&) noexcept = default;
@@ -45,40 +50,70 @@ struct SkyAtmosphereSettings {
     static constexpr float OzoneRawG = 0.001881f;
     static constexpr float OzoneRawB = 0.000085f;
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Planet")
     SkyAtmosphereTransformMode transformMode =
         SkyAtmosphereTransformMode::PlanetTopAtAbsoluteWorldOrigin;
-    ROCKS_PROPERTY() float bottomRadius = 6360.0f;
-    ROCKS_PROPERTY() float atmosphereHeight = 6420.0f - 6360.0f;
-    ROCKS_PROPERTY() Color groundAlbedo = Color(170, 170, 170);
-    ROCKS_PROPERTY() float multiScatteringFactor = 1.0f;
-    ROCKS_PROPERTY() float traceSampleCountScale = 1.0f;
-    ROCKS_PROPERTY() float rayleighScatteringScale = RayleighRawB;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Planet", Min = 0.1, Max = 10000, SliderMin = 1,
+                   SliderMax = 7000, SliderExponent = 5, Units = "Kilometers", FixedUnits,
+                   DisplayName = "Ground Radius")
+    float bottomRadius = 6360.0f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere", Min = 0.1, SliderMin = 1, SliderMax = 200,
+                   SliderExponent = 2, Units = "Kilometers", FixedUnits)
+    float atmosphereHeight = 6420.0f - 6360.0f;
+    ROCKS_PROPERTY(Edit, Category = "Planet", NoAlpha) Color groundAlbedo = Color(170, 170, 170);
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere", Min = 0, Max = 100, SliderMax = 2,
+                   DisplayName = "MultiScattering")
+    float multiScatteringFactor = 1.0f;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Atmosphere", Min = 0.25, SliderMax = 8,
+                   SliderExponent = 3)
+    float traceSampleCountScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Rayleigh", Min = 0, SliderMax = 2,
+                   SliderExponent = 4)
+    float rayleighScatteringScale = RayleighRawB;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Rayleigh", NoAlpha)
     LinearColor rayleighScattering =
         LinearColor(RayleighRawR * (1.0f / RayleighRawB), RayleighRawG * (1.0f / RayleighRawB),
                     RayleighRawB * (1.0f / RayleighRawB), 1.0f * (1.0f / RayleighRawB));
-    ROCKS_PROPERTY() float rayleighExponentialDistribution = 8.0f;
-    ROCKS_PROPERTY() float mieScatteringScale = 0.003996f;
-    ROCKS_PROPERTY() LinearColor mieScattering = LinearColor::White();
-    ROCKS_PROPERTY() float mieAbsorptionScale = 0.000444f;
-    ROCKS_PROPERTY() LinearColor mieAbsorption = LinearColor::White();
-    ROCKS_PROPERTY() float mieAnisotropy = 0.8f;
-    ROCKS_PROPERTY() float mieExponentialDistribution = 1.2f;
-    ROCKS_PROPERTY() float otherAbsorptionScale = OzoneRawG;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Rayleigh", Min = 0.001, SliderMin = 0.01,
+                   SliderMax = 20, SliderExponent = 5, Units = "Kilometers", FixedUnits)
+    float rayleighExponentialDistribution = 8.0f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Mie", Min = 0, SliderMax = 5, SliderExponent = 4)
+    float mieScatteringScale = 0.003996f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Mie", NoAlpha)
+    LinearColor mieScattering = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Mie", Min = 0, SliderMax = 5, SliderExponent = 4)
+    float mieAbsorptionScale = 0.000444f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Mie", NoAlpha)
+    LinearColor mieAbsorption = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Mie", Min = 0, Max = 0.999)
+    float mieAnisotropy = 0.8f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Mie", Min = 0.001, SliderMin = 0.01,
+                   SliderMax = 10, SliderExponent = 5, Units = "Kilometers", FixedUnits)
+    float mieExponentialDistribution = 1.2f;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Absorption", Min = 0, SliderMax = 0.2,
+                   SliderExponent = 3, DisplayName = "Absorption Scale")
+    float otherAbsorptionScale = OzoneRawG;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Absorption", NoAlpha, DisplayName = "Absorption")
     LinearColor otherAbsorption =
         LinearColor(OzoneRawR * (1.0f / OzoneRawG), OzoneRawG * (1.0f / OzoneRawG),
                     OzoneRawB * (1.0f / OzoneRawG), 1.0f * (1.0f / OzoneRawG));
-    ROCKS_PROPERTY() SkyAtmosphereTentDistribution otherTentDistribution;
-    ROCKS_PROPERTY() LinearColor skyLuminanceFactor = LinearColor::White();
-    ROCKS_PROPERTY() LinearColor skyAndAerialPerspectiveLuminanceFactor = LinearColor::White();
-    ROCKS_PROPERTY() float aerialPerspectiveViewDistanceScale = 1.0f;
-    ROCKS_PROPERTY() float heightFogContribution = 1.0f;
-    ROCKS_PROPERTY() float transmittanceMinLightElevationAngle = -90.0f;
-    ROCKS_PROPERTY() float aerialPerspectiveStartDepth = 0.1f;
-    ROCKS_PROPERTY() bool holdout = false;
-    ROCKS_PROPERTY() bool renderInMainPass = true;
+    ROCKS_PROPERTY(Edit, Category = "Atmosphere - Absorption", DisplayName = "Tent Distribution")
+    SkyAtmosphereTentDistribution otherTentDistribution;
+    ROCKS_PROPERTY(Edit, Category = "Art Direction", NoAlpha)
+    LinearColor skyLuminanceFactor = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Art Direction", NoAlpha)
+    LinearColor skyAndAerialPerspectiveLuminanceFactor = LinearColor::White();
+    ROCKS_PROPERTY(Edit, Category = "Art Direction", Min = 0, SliderMax = 3, SliderExponent = 2)
+    float aerialPerspectiveViewDistanceScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Art Direction", Min = 0, SliderMax = 1, SliderExponent = 2)
+    float heightFogContribution = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Art Direction", Min = -90, Max = 90, Units = "Degrees")
+    float transmittanceMinLightElevationAngle = -90.0f;
+    ROCKS_PROPERTY(Edit, Category = "Art Direction", Min = 0.001, SliderMax = 10,
+                   Units = "Kilometers", FixedUnits)
+    float aerialPerspectiveStartDepth = 0.1f;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering") bool holdout = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Rendering") bool renderInMainPass = true;
 
     friend bool operator==(const SkyAtmosphereSettings&,
                            const SkyAtmosphereSettings&) noexcept = default;

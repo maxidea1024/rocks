@@ -3,6 +3,9 @@
 namespace rocks::http {
 
 HttpClient::HttpClient(Allocator& allocator) noexcept : allocator_(allocator) {
+    // 전송 백엔드가 없어 두 칸을 쓰지 않는다(clang -Wunused-private-field).
+    (void)allocator_;
+    (void)state_;
 }
 
 HttpClient::~HttpClient() noexcept = default;

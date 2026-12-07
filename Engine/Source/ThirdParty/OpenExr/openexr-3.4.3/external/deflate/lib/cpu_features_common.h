@@ -87,6 +87,9 @@ disable_cpu_features_for_testing(u32 *features,
 				 const struct cpu_feature *feature_table,
 				 size_t feature_table_length)
 {
+	(void)features;
+	(void)feature_table;
+	(void)feature_table_length;
 }
 #endif /* !TEST_SUPPORT__DO_NOT_USE */
 

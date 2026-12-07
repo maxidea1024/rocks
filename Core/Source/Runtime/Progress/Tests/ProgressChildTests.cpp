@@ -11,6 +11,7 @@
 #include <Progress/ProgressCounter.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressJsonlWriter.h>
+#include <TestSupport/ProcessProbe.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -384,6 +385,9 @@ ChildRun RunChild(Hub& hub, const char* scenario, platform::ProcessStreamMode in
 // 시험 18: 정상 왕복(자식의 최상위·하위 작업이 부모 아래로, Succeeded·종료 0), 비정상 종료 →
 // Failed, end 없는 정상 종료 → Abandoned, 다른 판의 줄 → 진행만 끊고 자식은 계속.
 TEST(Progress_ChildProcessRoundTrips) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
     REQUIRE(ChildProbeRegistered);
     Hub hub;
     REQUIRE(hub.ready);
@@ -418,6 +422,9 @@ TEST(Progress_ChildProcessRoundTrips) {
 
 // 시험 19: 부모 취소 → cancel 줄 → 자식이 Cancelled로 끝나고 종료 코드 130.
 TEST(Progress_ChildProcessCancelLine) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
     REQUIRE(ChildProbeRegistered);
     Hub hub;
     REQUIRE(hub.ready);
@@ -434,6 +441,9 @@ TEST(Progress_ChildProcessCancelLine) {
 // 시험 20: --parent-control 자식은 stdin EOF(부모가 입력을 닫음)를 취소로 보고, 수신하지 않는
 // 자식은 닫힌 stdin이어도 끝까지 간다.
 TEST(Progress_ChildProcessInputEof) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
     REQUIRE(ChildProbeRegistered);
     Hub hub;
     REQUIRE(hub.ready);
@@ -453,6 +463,9 @@ TEST(Progress_ChildProcessInputEof) {
 
 // 시험 21: 자식이 취소를 무시하면 유예 뒤 강제 종료하고 남은 하위 작업은 Failed다.
 TEST(Progress_ChildProcessForcedTermination) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
     REQUIRE(ChildProbeRegistered);
     Hub hub;
     REQUIRE(hub.ready);

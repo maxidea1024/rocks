@@ -2325,6 +2325,7 @@ initializeFuncs (void)
     fromHalfZigZag       = fromHalfZigZag_scalar;
 
     check_for_x86_simd (&f16c, &avx, &sse2);
+#endif
 
     //
     // Setup HALF <-> FLOAT conversion implementations
@@ -2366,5 +2367,4 @@ initializeFuncs (void)
         dctInverse8x8_6 = dctInverse8x8_sse2_6;
         dctInverse8x8_7 = dctInverse8x8_sse2_7;
     }
-#endif
 }

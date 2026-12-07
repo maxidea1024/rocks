@@ -1,0 +1,51 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RendererShaders/RendererShaderParameters.h>
+
+// height fog의 view 상수 계산과 CPU 참조 평가다(Docs/Design/Renderer 28.2절 RS5a). 상수는 UE
+// InitFogConstants(FogRendering.cpp:371–445)와 같은 값이고, 평가는 UE GetExponentialHeightFog
+// (HeightFogCommon.ush:228–420 — 시작 거리·두 층·방향성 inscattering 켬, inscattering cubemap·sky
+// atmosphere 영향·볼륨 안개 끔)와 같은 식이다. GPU 셰이더 /Engine/Private/Fog/HeightFog.rsh가 같은
+// 상수로 같은 식을 돌리고 self-test가 둘을 비교한다.
+//
+// 사용 예(view마다 한 번, 픽셀 하나 참조):
+//   const HeightFogConstants constants = render::ComputeHeightFogConstants(fog, cameraZ, sun);
+//   const render::HeightFogSample sample =
+//       render::EvaluateHeightFog(constants, cameraToReceiver);  // dst = rgb + dst × a
+namespace rocks::render {
+
+// 깊이가 원평면(하늘 — reversed-Z 0)인 픽셀의 안개 거리(cm)다(UE UE_OLD_WORLD_MAX — 28.2절).
+inline constexpr double HeightFogSkyDistance = 2097152.0;
+// 관측 높이를 층 높이 위로 이만큼까지만 둔다(UE MaxObserverHeightDifference 65536 — 정밀도 보호).
+inline constexpr double HeightFogMaxObserverHeightDifference = 65536.0;
+// 원점 접기 지수의 범위다(UE IEEE float 지수 −126+1 .. 127−1).
+inline constexpr double HeightFogMinCollapsedPower = -125.0;
+inline constexpr double HeightFogMaxCollapsedPower = 126.0;
+// 방향성 exponent 범위다(UE FFogUniformParameters DirectionalInscatteringColor.w clamp).
+inline constexpr double HeightFogMinDirectionalExponent = 0.000001;
+inline constexpr double HeightFogMaxDirectionalExponent = 1000.0;
+// 방향성 inscattering이 없을 때 시작 거리 칸 값이다(UE InscatteringLightDirection.w −1).
+inline constexpr float HeightFogNoDirectionalInscattering = -1.0f;
+
+// 안개 한 점의 결과다: 섞기는 dst = color + dst × transmittance다(UE 블렌드 One·SrcAlpha).
+struct HeightFogSample {
+    Vec3d color;
+    double transmittance = 1.0;
+};
+
+// view 하나의 안개 상수를 만든다. fog.present가 거짓이면 0 상수(호출자는 pass를 넣지 않는다)다.
+// cameraZ는 카메라 world Z(cm), sun은 방향성 inscattering 광원(장면 첫 directional — 없으면
+// nullptr, UE AtmosphereLights[0] 또는 SimpleDirectionalLight)이다. 직교 높이 보정
+// (r.OrthoFogHeightAdjustment)은 하지 않는다(후속).
+ROCKS_RENDERER_API HeightFogConstants ComputeHeightFogConstants(
+    const RenderHeightFogDesc& fog, double cameraZ, const RenderLightDesc* sun) noexcept;
+
+// 카메라 → 수신점 벡터(cm, world 축 — translated 위치와 같다)의 안개를 평가한다. 상수는
+// ComputeHeightFogConstants 결과다(카메라 Z는 상수 fogDistances.z).
+ROCKS_RENDERER_API HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
+                                                     const Vec3d& cameraToReceiver) noexcept;
+
+} // namespace rocks::render

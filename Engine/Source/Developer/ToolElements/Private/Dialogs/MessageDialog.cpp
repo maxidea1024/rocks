@@ -1,0 +1,364 @@
+#include <ToolElements/Dialogs/MessageDialog.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogMessageDialog{"ToolElements.MessageDialog"};
+// 배치 값이다(UE SChoiceDialog::Construct).
+constexpr float MessageRootPadding = 16.0f;
+constexpr float MessageTextGap = 16.0f;
+constexpr float MessageButtonAreaTop = 32.0f;
+constexpr float MessageMaxHeight = 550.0f;
+// 단추 최소 폭이다(UE StandardDialog.MinDesiredSlotWidth).
+constexpr float MessageMinButtonWidth = 80.0f;
+// 복사 단추와 Apply to All 사이다(UE Padding(16,0,0,0)).
+constexpr float ApplyToAllGap = 16.0f;
+// 복사 단추 여백·아이콘이다(UE ContentPadding(2)·Icons.Clipboard 16).
+constexpr float CopyButtonPadding = 2.0f;
+constexpr Vec2 CopyIconSize = icons::Icon16;
+// 한 형식의 단추 수 상한이다(UE SChoiceDialog switch — 가장 긴 것이 셋).
+constexpr usize MaxMessageButtons = 3;
+
+struct MessageButtonSet {
+    AppReturnType values[MaxMessageButtons]{};
+    usize count = 0;
+};
+
+// 형식별 단추다(UE SChoiceDialog switch — 순서 그대로).
+MessageButtonSet ButtonsFor(AppMessageType type) noexcept {
+    using enum AppReturnType;
+    switch (type) {
+    case AppMessageType::Ok:
+        return {{Ok}, 1};
+    case AppMessageType::YesNo:
+    case AppMessageType::YesNoYesAllNoAll:
+        return {{Yes, No}, 2};
+    case AppMessageType::OkCancel:
+        return {{Ok, Cancel}, 2};
+    case AppMessageType::YesNoCancel:
+    case AppMessageType::YesNoYesAllNoAllCancel:
+        return {{Yes, No, Cancel}, 3};
+    case AppMessageType::CancelRetryContinue:
+        return {{Continue, Retry, Cancel}, 3};
+    case AppMessageType::YesNoYesAll:
+        return {{Yes, No, YesAll}, 3};
+    }
+
+    return {};
+}
+
+bool HasApplyToAll(AppMessageType type) noexcept {
+    return type == AppMessageType::YesNoYesAllNoAll ||
+           type == AppMessageType::YesNoYesAllNoAllCancel;
+}
+
+// 단추 글자다(UE FDialogButtonTexts).
+Text ButtonText(AppReturnType value) noexcept {
+    switch (value) {
+    case AppReturnType::No:
+        return Loc("ToolElements.Dialog.No", "No");
+    case AppReturnType::Yes:
+        return Loc("ToolElements.Dialog.Yes", "Yes");
+    case AppReturnType::YesAll:
+        return Loc("ToolElements.Dialog.YesAll", "Yes All");
+    case AppReturnType::NoAll:
+        return Loc("ToolElements.Dialog.NoAll", "No All");
+    case AppReturnType::Cancel:
+        return Loc("ToolElements.Dialog.Cancel", "Cancel");
+    case AppReturnType::Ok:
+        return Loc("ToolElements.Dialog.Ok", "OK");
+    case AppReturnType::Retry:
+        return Loc("ToolElements.Dialog.Retry", "Retry");
+    case AppReturnType::Continue:
+        return Loc("ToolElements.Dialog.Continue", "Continue");
+    }
+
+    return Text{};
+}
+
+// 범주 아이콘이다(UE FDialogUtils::GetMessageCategoryIcon — *WithColor.Large).
+struct CategoryIcon {
+    VectorImageKey image{};
+    ThemeSlot color = ThemeSlot::Foreground;
+};
+
+Optional<CategoryIcon> IconFor(AppMessageCategory category) noexcept {
+    switch (category) {
+    case AppMessageCategory::Warning:
+        return CategoryIcon{icons::Warning, ThemeSlot::Warning};
+    case AppMessageCategory::Error:
+        return CategoryIcon{icons::Warning, ThemeSlot::Error};
+    case AppMessageCategory::Success:
+        return CategoryIcon{icons::Success, ThemeSlot::Success};
+    case AppMessageCategory::Info:
+        return CategoryIcon{icons::Info, ThemeSlot::Foreground};
+    }
+
+    return {};
+}
+
+} // namespace
+
+MessageDialog::MessageDialog(Allocator& allocator, SharedPtr<TextShaper> shaper,
+                             Platform platform) noexcept
+    : CustomDialog(allocator, shaper), allocator_(allocator), shaper_(Move(shaper)),
+      platform_(platform), message_(allocator), values_(allocator) {
+}
+
+MessageDialog::~MessageDialog() noexcept = default;
+
+Result<void> MessageDialog::Initialize(Args&& args) noexcept {
+    if (initialized_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    const MessageButtonSet set = ButtonsFor(args.type);
+    const Optional<CategoryIcon> icon = IconFor(args.category);
+    if (!shaper_ || set.count == 0 || !icon || !math::IsFinite(args.wrapMessageAt) ||
+        args.wrapMessageAt < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (args.message.IsValid()) {
+        if (auto resolved = shaper_->Resolve(args.message, message_); !resolved) {
+            return resolved;
+        }
+    }
+
+    auto label = MakePlainLabel(allocator_, *shaper_, message_.View(), NormalFontSize);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
+    }
+
+    if (auto wrapped = label.Value()->SetWrapping(args.wrapMessageAt, text::TextAlignment::Left);
+        !wrapped) {
+        return wrapped;
+    }
+
+    auto before = BuildBeforeButtons(args.type);
+    if (!before || !values_.TryReserve(set.count)) {
+        return Result<void>::Failure(before ? ErrorCode::OutOfMemory : before.Error());
+    }
+
+    CustomDialogButton buttons[MaxMessageButtons];
+    for (usize i = 0; i < set.count; ++i) {
+        const AppReturnType value = set.values[i];
+        buttons[i].text = ButtonText(value);
+        // 첫 단추가 기본 단추다(UE SChoiceDialog — 첫 슬롯에 초점·PrimaryButton).
+        buttons[i].primary = i == 0;
+        buttons[i].role = i == 0                           ? CustomDialogButtonRole::Confirm
+                          : value == AppReturnType::Cancel ? CustomDialogButtonRole::Cancel
+                                                           : CustomDialogButtonRole::Custom;
+        (void)values_.TryPushBack(value);
+    }
+
+    auto built = CustomDialog::Initialize({.title = Move(args.title),
+                                           .content = label.Value(),
+                                           .buttons = Span<CustomDialogButton>(buttons, set.count),
+                                           .icon = icon.Value().image,
+                                           .iconColor = icon.Value().color,
+                                           .iconSize = icons::Icon24,
+                                           .iconAlignment = StackAlignment::Start,
+                                           .beforeButtons = before.Value(),
+                                           .rootPadding = {MessageRootPadding, MessageRootPadding,
+                                                           MessageRootPadding, MessageRootPadding},
+                                           .buttonAreaPadding = {0, MessageButtonAreaTop, 0, 0},
+                                           .contentAreaPadding = {MessageTextGap, 0, 0, 0},
+                                           .scrollBoxMaxHeight = MessageMaxHeight,
+                                           .minButtonWidth = MessageMinButtonWidth,
+                                           .uniformButtons = true});
+    if (!built) {
+        values_.Clear();
+        copy_ = nullptr;
+        applyToAll_ = nullptr;
+        return built;
+    }
+
+    initialized_ = true;
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<Element>> MessageDialog::BuildBeforeButtons(AppMessageType type) noexcept {
+    auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
+    auto copy = SharedPtr<Button>::TryMake(allocator_, allocator_);
+    auto glyph = SharedPtr<Frame>::TryMake(allocator_, allocator_);
+    auto check = SharedPtr<CheckBox>::TryMake(allocator_, allocator_);
+    if (!row || !copy || !glyph || !check) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 복사 단추다(UE "Copy Message" SimpleButton).
+    glyph.Value()->SetDesiredSize(CopyIconSize);
+    glyph.Value()->SetVisibility(Visibility::HitTestInvisible);
+    auto built = glyph.Value()->SetStyleBrush(StyleBrush::SvgForeground(icons::Copy, CopyIconSize));
+    if (built) {
+        built = copy.Value()->Construct(
+            {.content = glyph.Value(),
+             .style = SimpleButtonStyle(),
+             .contentPadding = {CopyButtonPadding, CopyButtonPadding, CopyButtonPadding,
+                                CopyButtonPadding},
+             .onClicked = Delegate<void()>::CreateLambda([this]() noexcept {
+                 if (auto copied = CopyMessage(); !copied) {
+                     Log::Warning(LogMessageDialog, "The message could not be copied: {Error}",
+                                  ErrorCodeName(copied.Error()));
+                 }
+             })});
+    }
+
+    String text(allocator_);
+    if (built) {
+        built = shaper_->Resolve(Loc("ToolElements.Dialog.CopyMessageTooltip",
+                                     "Copy the text in this message to the clipboard (CTRL+C)"),
+                                 text);
+    }
+
+    if (built) {
+        built = SetTextToolTip(*copy.Value(), allocator_, shaper_, text.View());
+    }
+
+    if (built) {
+        built = row.Value()->TryAddSlot(copy.Value(), {.alignment = StackAlignment::Center});
+    }
+
+    // Apply to All이다(UE — 다른 형식은 자리만 차지하고 숨는다).
+    if (built) {
+        built = shaper_->Resolve(Loc("ToolElements.Dialog.ApplyToAll", "Apply to All"), text);
+    }
+
+    if (built) {
+        auto label = MakePlainLabel(allocator_, *shaper_, text.View(), NormalFontSize);
+        if (!label) {
+            return Result<SharedPtr<Element>>::Failure(label.Error());
+        }
+
+        label.Value()->SetVisibility(Visibility::HitTestInvisible);
+        built = check.Value()->TryAddChild(label.Value());
+    }
+
+    if (built) {
+        built = shaper_->Resolve(
+            Loc("ToolElements.Dialog.ApplyToAllTooltip",
+                "Make your choice of Yes or No apply to all remaining items in the current "
+                "operation"),
+            text);
+    }
+
+    if (built) {
+        built = SetTextToolTip(*check.Value(), allocator_, shaper_, text.View());
+    }
+
+    if (built) {
+        check.Value()->SetVisibility(HasApplyToAll(type) ? Visibility::Visible
+                                                         : Visibility::Hidden);
+        built = row.Value()->TryAddSlot(
+            check.Value(), {.before = ApplyToAllGap, .alignment = StackAlignment::Center});
+    }
+
+    if (!built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
+    }
+
+    copy_ = copy.Value();
+    applyToAll_ = check.Value();
+    return Result<SharedPtr<Element>>::Success(row.Value());
+}
+
+Result<void> MessageDialog::Show(const Element& from, ResultCallback&& onResult) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (IsOpen()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    // 대화상자는 닫힐 때까지 창이 쥔다(CustomDialog::Finish가 콜백 동안 붙잡는다). 결과 콜백은
+    // 부르기 전에 꺼낸다(콜백 안에서 다른 대화상자를 열어도 섞이지 않게).
+    onResult_ = Move(onResult);
+    auto shown =
+        CustomDialog::Show(from, ClosedCallback::CreateLambda([this](int32 pressed) noexcept {
+                               ResultCallback callback = Move(onResult_);
+                               callback.ExecuteIfBound(MapResult(pressed));
+                           }));
+    if (!shown) {
+        onResult_.Unbind();
+    }
+
+    return shown;
+}
+
+AppReturnType MessageDialog::MapResult(int32 pressed) const noexcept {
+    // 단추 없이 닫히면 Cancel이다(UE SChoiceDialog Response 초기값).
+    if (pressed < 0) {
+        return AppReturnType::Cancel;
+    }
+
+    const AppReturnType value = ButtonValue(static_cast<usize>(pressed));
+    if (applyToAll_ && applyToAll_->GetVisibility() == Visibility::Visible &&
+        applyToAll_->GetState() == CheckState::Checked) {
+        if (value == AppReturnType::Yes) {
+            return AppReturnType::YesAll;
+        }
+
+        if (value == AppReturnType::No) {
+            return AppReturnType::NoAll;
+        }
+    }
+
+    return value;
+}
+
+AppReturnType MessageDialog::ButtonValue(usize index) const noexcept {
+    return index < values_.Size() ? values_[index] : AppReturnType::Cancel;
+}
+
+Result<void> MessageDialog::CopyMessage() noexcept {
+    if (!platform_.writeClipboardText) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return platform_.writeClipboardText(message_.View());
+}
+
+CheckBox* MessageDialog::ApplyToAllCheckBox() const noexcept {
+    return applyToAll_.Get();
+}
+
+Button* MessageDialog::CopyButton() const noexcept {
+    return copy_.Get();
+}
+
+StringView MessageDialog::MessageText() const noexcept {
+    return message_.View();
+}
+
+KeyReply MessageDialog::OnKeyEvent(const KeyEvent& key) noexcept {
+    const bool command = (key.chord.control || key.chord.super) && !key.chord.alt;
+    if (key.input.type == input::InputEventType::KeyDown && command &&
+        key.input.key == input::Key::C) {
+        if (auto copied = CopyMessage(); !copied) {
+            Log::Warning(LogMessageDialog, "The message could not be copied: {Error}",
+                         ErrorCodeName(copied.Error()));
+        }
+
+        return KeyReply::Handled();
+    }
+
+    return CustomDialog::OnKeyEvent(key);
+}
+
+} // namespace rocks::ui

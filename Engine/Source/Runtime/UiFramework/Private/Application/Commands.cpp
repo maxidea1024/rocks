@@ -752,14 +752,38 @@ bool CommandList::Process(KeyChord chord, bool repeat) const noexcept {
         return false;
     }
 
+    bool bound = false;
+    if (ProcessExact(chord, repeat, bound)) {
+        return true;
+    }
+
+    // Mac은 Command가 주 명령 modifier다(UE FModifierKeysState::IsControlDown — Mac Command,
+    // Docs/Design/MacPlatform.ko.md 5.2절). Command chord에 묶인 명령이 아예 없을 때만 Ctrl로
+    // 묶은 단축키를 부른다(⌘S가 Ctrl+S 저장). 묶인 명령이 지금 꺼져 있으면 다른 명령으로 넘기지
+    // 않는다. Ctrl 자체로 누르면 그대로 맞는다.
+    if constexpr (ROCKS_PLATFORM_MAC != 0) {
+        if (!bound && chord.super && !chord.control) {
+            KeyChord primary = chord;
+            primary.super = false;
+            primary.control = true;
+            return ProcessExact(primary, repeat, bound);
+        }
+    }
+
+    return false;
+}
+
+bool CommandList::ProcessExact(KeyChord chord, bool repeat, bool& bound) const noexcept {
+
     // 같은 chord가 둘 이상이면 첫 것을 실행하고 겹침을 알린다(조용히 하나만 고르지 않는다
     // — 34.5절).
     SharedPtr<CommandAction> chosen;
     Guid chosenId{};
     for (const auto& entry : actions_) {
         auto keys = bindings_.Chords(*commands_.Find(entry.id));
-        if ((chord == keys.primary || chord == keys.secondary) &&
-            (!repeat || entry.action->repeat)) {
+        const bool matches = chord == keys.primary || chord == keys.secondary;
+        bound = bound || matches;
+        if (matches && (!repeat || entry.action->repeat)) {
             if (!chosen) {
                 chosen = entry.action;
                 chosenId = entry.id;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlateReverb.h"
+#include <Audio/PlateReverb.h>
 #include <Core/Memory/Allocator.h>
 
 // 리버브 효과다(Docs/Design/AudioSystem 3.47.5절 — UE FSubmixEffectReverb). wet level을 입력에 블록

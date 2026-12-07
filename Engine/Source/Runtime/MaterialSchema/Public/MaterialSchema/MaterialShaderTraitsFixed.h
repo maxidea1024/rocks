@@ -31,6 +31,7 @@ struct MaterialShaderTraitsFixed {
     bool usesPreviousWpo = false;
     bool usesPdo = false;
     bool usesOpacityMask = false;
+    bool usesDistortion = false;
     MaterialContextFeatureMask vertexFeatures = NoMaterialContextFeatures;
     MaterialContextFeatureMask pixelFeatures = NoMaterialContextFeatures;
     MaterialCapabilityTier minimumTier = MaterialCapabilityTier::Mobile;

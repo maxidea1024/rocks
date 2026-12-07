@@ -1,0 +1,37 @@
+// 투명 pass다(머티리얼 셰이더 타입 TranslucentVertex·TranslucentPixel — Docs/Design/Renderer 28.3절 RS5b,
+// UE BasePassPixelShader.usf 투명 분기). 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite)
+// 머티리얼만 컴파일하고 두 렌더 경로가 같이 쓴다(투명은 늘 forward). 색은 emissive + Forward+ 직접광
+// (UE TLM_SurfaceForwardShading)이고, 안개는 픽셀 위치에서 평가한다(UE Compute Fog Per Pixel — 공유
+// slot Fog, 안개 없는 view는 0 상수 = 투과율 1). 출력·블렌드는 UE 식(BasePassPixelShader.usf:2319–2331,
+// TranslucentRendering.cpp GetTranslucentBlendState)이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#include "/Engine/Private/Fog/HeightFog.rsh"
+
+VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    const float opacity = saturate(EvaluateMaterialOpacity(inputs));
+    const float3 surfaceColor = surface.emissive + ForwardDirectLighting(inputs, surface);
+    const float3 color = surfaceColor * preExposure;
+    // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
+    float4 fog = EvaluateHeightFog(inputs.translatedWorldPosition);
+    fog.rgb *= preExposure;
+#if MATERIAL_BLEND_ADDITIVE
+    return float4(color * fog.a * opacity, 0.0);
+#elif MATERIAL_BLEND_MODULATE
+    // 곱하는 값이라 노출 전 배율을 곱하지 않는다.
+    return float4(lerp(float3(1.0, 1.0, 1.0), surfaceColor, fog.a * fog.a), opacity);
+#elif MATERIAL_BLEND_ALPHA_COMPOSITE
+    return float4(color * fog.a + fog.rgb * opacity, opacity);
+#else
+    return float4(color * fog.a + fog.rgb, opacity);
+#endif
+}

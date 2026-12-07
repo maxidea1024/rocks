@@ -487,6 +487,19 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         // 양면 머티리얼은 컬하지 않는다(21.3절 — UE DepthRendering.cpp:1016–1017).
         const graphics::CullMode cull =
             material->state.twoSided ? graphics::CullMode::None : objectCull;
+        // 투명 section은 투명 항목 하나다(28.3절 — depth·velocity·base·그림자가 아니다). 굴절
+        // 머티리얼은 굴절 누적 항목도 갖는다(28.4절).
+        if (TranslucentPassNeeded(material->traits)) {
+            (void)sections.items.TryPushBack(
+                DrawItemKey{MeshPass::Translucent, mesh_[row], cull, id, section});
+            if (DistortionPassNeeded(material->traits)) {
+                (void)sections.items.TryPushBack(
+                    DrawItemKey{MeshPass::Distortion, mesh_[row], cull, id, section});
+            }
+
+            continue;
+        }
+
         const bool materialDepth = DepthPassVertexNeeded(material->traits);
         sections.occlusionExempt = sections.occlusionExempt || material->traits.usesWpo;
         const RenderMeshId mesh = mesh_[row];

@@ -32,14 +32,22 @@ public:
     explicit ReverbZoneComponent(Allocator& allocator) noexcept;
 
     // 꺼지면 등록하지 않는다(UE bEnabled).
-    ROCKS_PROPERTY() bool zoneEnabled = true;
-    ROCKS_PROPERTY() float priority = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Audio Volume", DisplayName = "Enabled")
+    bool zoneEnabled = true;
+    ROCKS_PROPERTY(Edit, Category = "Audio Volume",
+                   Help = "Higher priority zones win where zones overlap.")
+    float priority = 0.0f;
     // 리버브(UE FReverbSettings — 거짓이면 World 기본 리버브, volume [0, 1], fade s)다.
-    ROCKS_PROPERTY() bool applyReverb = true;
-    ROCKS_PROPERTY() float reverbVolume = 0.5f;
-    ROCKS_PROPERTY() float reverbFadeTime = 2.0f;
+    ROCKS_PROPERTY(Edit, Category = "Reverb",
+                   Help = "Use the reverb of this zone. Off uses the world reverb.")
+    bool applyReverb = true;
+    ROCKS_PROPERTY(Edit, Category = "Reverb", Min = 0, Max = 1, DisplayName = "Volume")
+    float reverbVolume = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Reverb", Min = 0, Units = "Seconds", DisplayName = "Fade Time")
+    float reverbFadeTime = 2.0f;
     // 안팎 설정(AU7h2b)이다.
-    ROCKS_PROPERTY() ZoneInteriorSettings interior;
+    ROCKS_PROPERTY(Edit, Category = "Ambient Zone", DisplayName = "Ambient Zone Settings")
+    ZoneInteriorSettings interior;
 
     // 리버브 프리셋 스냅숏(ReverbPreset::MakeValue — 없으면 리버브 없음)이다.
     void SetReverbPreset(Optional<ReverbPresetValue> preset) noexcept;

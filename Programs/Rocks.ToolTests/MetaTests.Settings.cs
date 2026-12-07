@@ -30,9 +30,9 @@ internal static partial class MetaTests
             foreach ((string expected, string reason) in new[]
             {
                 ("#include <Meta/SettingsSchema.h>", "settings schema include"),
-                (", 8u, Span<const char>(\"render.graph.immediate\", 22)},", "console name with RenderRead"),
-                (", 3u, Span<const char>(\"\", 0)},", "UserConfig with RestartRequired"),
-                (", 20u, Span<const char>(\"render.graph.mode\", 17)},", "StartupOnly with DevelopmentOnly"),
+                (", 8u, Span<const char>(\"render.graph.immediate\", 22), Span<const char>(\"\", 0)},", "console name with RenderRead"),
+                (", 3u, Span<const char>(\"\", 0), Span<const char>(\"\", 0)},", "UserConfig with RestartRequired"),
+                (", 20u, Span<const char>(\"render.graph.mode\", 17), Span<const char>(\"\", 0)},", "StartupOnly with DevelopmentOnly"),
                 ("static const SettingsSchema settings{Span<const char>(\"Render\", 6), Span<const char>(\"RenderGraph\", 11), Span<const SettingsFieldSchema>(settingsFields, 3)};",
                     "settings struct schema"),
                 ("static const SettingsSchema settings{Span<const char>(\"Game\", 4), Span<const char>(\"Empty\", 5), Span<const SettingsFieldSchema>{}};",

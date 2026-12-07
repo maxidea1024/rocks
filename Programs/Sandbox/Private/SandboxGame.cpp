@@ -53,9 +53,10 @@ using namespace rocks;
 
 inline constexpr LogCategory LogSandboxGame{"Sandbox.Game"};
 
-// 로그로 확인하는 키다.
-constexpr input::Key WatchedKeys[] = {input::Key::W, input::Key::A,     input::Key::S,
-                                      input::Key::D, input::Key::Space, input::Key::Back};
+// 로그로 확인하는 키다. Enter·Backspace·Up은 iOS 시뮬레이터 자동 확인이 보낼 수 있는 키다.
+constexpr input::Key WatchedKeys[] = {input::Key::W,     input::Key::A,         input::Key::S,
+                                      input::Key::D,     input::Key::Space,     input::Key::Back,
+                                      input::Key::Enter, input::Key::Backspace, input::Key::Up};
 constexpr input::MouseButton WatchedButtons[] = {input::MouseButton::Left,
                                                  input::MouseButton::Right};
 constexpr input::GamepadButton WatchedGamepadButtons[] = {input::GamepadButton::South,
