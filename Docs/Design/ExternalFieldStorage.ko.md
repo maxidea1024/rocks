@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 25 · 상태: XF1–XF9·XF10a·XF10b 구현, XF10c 자기 참조 설계
+기준일: 2026-12-02 · 개정 26 · 상태: XF1–XF9·XF10a·XF10b·XF10c 구현
 
 ## 개정 이력
 
+- 개정 26(2026-12-07): XF10c 구현(26절 "구현에서 정한 점"), 리뷰 반영 XF-D32(InstancedStruct 담기 거부·독립 Record 데이터 깊이).
 - 개정 25(2026-12-07): XF10c 자기 참조 struct 설계(26절).
 - 개정 24(2026-12-07): XF10b 구현(25절).
 - 개정 23(2026-12-07): XF10b 상세 설계(24절 — 컨테이너·Optional 멤버는 기존 상자에 위임, 멤버 함수표 문맥, 단일 값 멤버 분리·붙이기).
@@ -405,3 +406,10 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 - **XF-D31 데이터 깊이 불변식:** Core의 고정 크기 스택(codec 위치 프레임 `MaxPropertyPathSteps`·decode Record 스택 `MaxRecordDepth`·경로 단계)은 struct 값의 위치 깊이 + 담긴 깊이 ≤ `MaxStructDepth`를 전제한다(InstancedStruct 11절 규칙과 같다). 자기 참조 struct는 정적 깊이가 이것을 보장하지 않으므로 값의 데이터 깊이(struct 값 단계 수 — 자기 상자 원소를 따라 센다)를 불변식으로 지킨다: 깊이를 늘리는 길마다 위치 + 깊이 > `MaxStructDepth`면 CapacityExceeded(원인과 함께)이고 아무것도 바꾸지 않는다. 길: 경로 원소 넣기·Map 항목 넣기·Optional Emplace(위치 + 원소 정적 깊이 — `CheckInstancedStructDepth`와 같은 식), Attach(위치 + 상자 데이터 깊이 — `detail::ErasedStructDataDepth`가 상자 값을 따라 센다, 한도 + 1에서 멈춘다), decode(Record 스택 한도 — 이미 CapacityExceeded), 등록하는 쪽의 외부 입력(ScriptRuntime VM → 엔진: VM 버퍼 깊이를 쓰기 전에 잰다). 복사·기본 생성은 깊이를 늘리지 않는다. 불변식 아래에서 encode·`BuildPath`는 한도를 넘지 않는다(넘으면 계약 위반 — 지금처럼 Fatal). 한도는 최상위 필드의 트리가 16단계다(깊은 그래프는 Registry 객체 참조로 만든다 — 값 트리는 얕은 구조용).
 - **XF-D30 상호 재귀:** 서로를 상자로 담는 struct 둘 이상(`A { Bs: Array<B> }`·`B { As: Array<A> }`)은 이 단계에서 받지 않는다(한 레코드씩 등록하므로 앞 struct가 뒤 struct를 찾지 못한다 — 묶음 등록이 필요하다). 등록하는 쪽(ScriptRuntime)이 사유와 함께 건너뛴다. 자기 참조만으로 트리·그래프 값의 흔한 모양(`Node`)을 덮는다.
 - **시험(ObjectSerialization ErasedStruct):** `Array<self>`·`Map<String, self>`·`Optional<self>` 멤버 struct 등록, 원소 넣기·2단계 원소 멤버 쓰기·Record 왕복(중첩 2단계), 복사, 해제가 Busy 아님(자기 계수 없음), 직접 멤버·정적 배열 자기 대상 InvalidArgument, native 불일치 TypeMismatch, 자기 struct를 담은 다른 struct의 형질·깊이, 깊이 한도 경계(넣기·Emplace·Attach 직전 성공·직후 CapacityExceeded, 깊은 Record decode 거부), `Optional<self>` 둘인 struct의 EditDefaults 검사가 끝난다.
+- **XF-D32 InstancedStruct·독립 Record(리뷰 반영):** InstancedStruct 깊이 규칙(위치 + 담긴 struct 정적 깊이)은 자기 참조 struct의 데이터 깊이를 보지 못한다(정적 깊이는 자기 간선을 세지 않는다 — 자기 참조 struct를 struct 멤버로 담은 struct도 같다). InstancedStruct 값은 템플릿 생성 코드로만 다뤄 형식 지움 깊이 계산을 넣을 자리가 없으므로, 등록 형질 `containsSelfReference`(자기 간선 또는 그 형질을 가진 struct 멤버·원소 — `StructView::ContainsSelfReference()`)를 두고 `CheckInstancedStructContent`가 거부한다(InstancedStruct<Base>의 Base도). 독립 struct Record(`SaveStructRecord`·`LoadStructRecord` — 위치 0의 값 루트)는 받는다: 저장은 값의 데이터 깊이(`detail::ErasedStructDataDepth`)가 `MaxStructDepth`를 넘으면 CapacityExceeded, 읽기는 Record 스택 한도가 막는다.
+- **구현에서 정한 점(개정 26):**
+  - 등록: `ResolveValueTypes(..., self, selfNative)` — 자기 대상은 `RegisterStruct`만 준다. 자기 대상 자리의 형질 조건은 하나로 줄였다: 자기 struct가 강한 참조를 담으면 어느 자기 자리(원소 배열 포함 — 자기 원소 배열이 참조 struct 원소 배열이 되어 원소가 Registry 컨테이너를 담게 된다)든 InvalidArgument다.
+  - 데이터 깊이: `ErasedStructMember::depth`(담긴 생성 struct의 정적 깊이 — 등록하는 쪽이 lease의 `Depth()`로 채운다)와 `detail::ErasedValueDataDepth`·`ErasedDefaultDataDepth`. 런타임 struct 내용은 칸의 값 연산(`slot.inner`)을 따라 센다. `PathCursor::PositionDepth()`(분리 상자 `position_`과 같은 식)·`CheckDataDepth()`가 원소 넣기·Map 항목 넣기·Optional Emplace·`AttachValue`·`AttachExternal`에서 부른다 — 사유는 `PropertyPathError::TooDeep`(CapacityExceeded).
+  - 자기 값 연산(`RuntimeValueOps`)은 배치 `Assign` 뒤 `detail::StructValueOps(const RuntimeStructOps&, out)`(새 overload)로 채운다 — 상자·형식 채우기는 주소만 쥔다(native 키만 먼저 정한다).
+  - decode 깊이와 `Optional<self>` EditDefaults 종료는 기존 한도(Record 스택·`StructHasEditLimits` 깊이 인자)와 자기 멈춤으로 지켜지며 따로 시험하지 않았다. 남은 시험 빈틈(리뷰 권장): 데이터 깊이 정확히 16인 트리의 가장 깊은 노드에서 `BuildPath`를 부르는 진단(미해결 Soft 참조 등)으로 프레임 17을 밟는 왕복, 손으로 만든 17단계 바이트 decode가 CapacityExceeded인지 — 런타임 struct 멤버에 Soft 참조가 생길 때(EI5) 함께 넣는다.
+  - 시험(`ErasedStruct_SelfReference`): `Array<self>`·`Optional<self>` 등록, `ContainsSelfReference`와 InstancedStruct 담기 거부, native 불일치 TypeMismatch, 직접 멤버 InvalidArgument, 15단계 사슬(값 깊이 16)과 그 아래 넣기·Emplace CapacityExceeded(TooDeep), 한 단계 위 Emplace 성공, Record 왕복, Attach 위치 경계(위치 1 성공·위치 2 거부), 깊은 값 복사, 해제(Busy 아님). `Map<K, self>`는 ScriptRuntime 시험이 덮는다.

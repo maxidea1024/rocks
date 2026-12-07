@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 74(2026-12-07): EI2f8e3e3 구현(자기 참조 struct — 12절 구현 기록).
 - 개정 73(2026-12-07): EI2f8e3e3 자기 참조 struct 설계(ExternalFieldStorage 26절 XF10c).
 - 개정 72(2026-12-07): EI2f8e3e2 구현(Sparks struct 상자 멤버 host·등록).
 - 개정 71(2026-12-07): EI2f8e3e1 구현(Core XF10b — ExternalFieldStorage 25절).

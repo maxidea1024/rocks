@@ -321,6 +321,12 @@ public:
     // index < size(아니면 InvalidArgument(IndexOutOfRange)). 선택자가 Index가 아니어도
     // InvalidArgument(IndexOutOfRange)다.
     Result<void> CheckIndex(usize size) noexcept;
+    // 지금 단계 값이 놓인 위치 깊이다(그 값을 감싼 struct 단계 수 — 시작 struct 값은 1, 분리 상자는
+    // 원래 자리 깊이부터). InstancedStruct 깊이 규칙과 같은 식이다.
+    uint32 PositionDepth() const noexcept;
+    // 지금 자리에 데이터 깊이 depth인 값을 놓을 수 있는지다(ExternalFieldStorage XF-D31 — 위치 깊이
+    // + depth ≤ MaxStructDepth, depth 0은 정적 보장). 넘으면 CapacityExceeded(TooDeep)다.
+    Result<void> CheckDataDepth(uint32 depth) noexcept;
 
     // 지금 단계의 컨테이너 필드(Array·Map·Set)에 newLength개를 둘 수 있는지다(MaxElements —
     // CapacityExceeded(TooManyElements)).

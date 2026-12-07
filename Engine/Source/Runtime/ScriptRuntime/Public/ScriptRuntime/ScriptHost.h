@@ -417,6 +417,9 @@ private:
     Result<void> WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
                                     usize layout, const sparks::VmBuffer& value,
                                     bool defaults = false) noexcept;
+    // WriteStructValue·WriteStructDefaults의 본체다(새 단계 배열 — 중첩 수 writeNesting_ 방어).
+    Result<void> WriteStructNested(const PathTarget& target, usize layout,
+                                   const sparks::VmBuffer& value, bool defaults) noexcept;
     // 컨테이너 필드 읽기·쓰기다(12절 EI2f6a — 원소마다 경로, 쓰기는 상자 안 Clear + 넣기).
     sparks::VmFaultKind GetContainerField(sparks::VmHostCall& call, const Binding& binding,
                                           ObjectHandle object) noexcept;
@@ -541,6 +544,9 @@ private:
     Array<ImageChild> imageChildren_;
     Array<String> imageStrings_;
     Array<ImageBox> imageBoxes_;
+    // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
+    // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
+    usize writeNesting_ = 0;
 };
 
 } // namespace rocks

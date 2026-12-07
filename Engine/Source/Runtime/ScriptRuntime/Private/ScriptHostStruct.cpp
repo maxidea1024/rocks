@@ -836,8 +836,26 @@ Result<void> ScriptHost::WriteStructValue(const PathTarget& target, usize layout
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
+    return WriteStructNested(target, layout, value, false);
+}
+
+Result<void> ScriptHost::WriteStructNested(const PathTarget& target, usize layout,
+                                           const sparks::VmBuffer& value, bool defaults) noexcept {
+    // 상자 원소의 struct 값은 새 쓰기로 들어온다 — 자기 참조 struct의 VM 값은 깊이 제한이 없으므로
+    // 엔진 깊이 한도(MaxStructDepth) 밖의 중첩은 쓰기 전에 거부한다(Core 붙이기가 정확한 깊이를
+    // 막는다 — 이것은 C 스택 방어다).
+    if (writeNesting_ > MaxStructDepth) {
+        Log::Error(LogScriptHostStruct,
+                   "Script struct value nests deeper than the engine struct depth limit {Limit}",
+                   MaxStructDepth);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     PathStep steps[MaxPropertyPathSteps];
-    return WriteStructMembers(target, steps, 0, layout, value);
+    ++writeNesting_;
+    auto written = WriteStructMembers(target, steps, 0, layout, value, defaults);
+    --writeNesting_;
+    return written;
 }
 
 Result<void> ScriptHost::WriteStructDefaults(const PathTarget& target, usize layout,
@@ -846,8 +864,7 @@ Result<void> ScriptHost::WriteStructDefaults(const PathTarget& target, usize lay
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    PathStep steps[MaxPropertyPathSteps];
-    return WriteStructMembers(target, steps, 0, layout, value, true);
+    return WriteStructNested(target, layout, value, true);
 }
 
 namespace {
@@ -1124,9 +1141,21 @@ Result<void> ScriptHost::WriteBoxedMember(const PathTarget& target, PropertyPath
         return converted;
     }
 
+    // 자기 참조 struct의 VM 값은 깊이 제한이 없다 — 엔진 깊이 한도(XF-D31)를 넘으면 Core가 붙이기를
+    // 거부하고, 엔진 쪽 읽기·쓰기가 실패하는 원인을 여기서 남긴다.
     PreparedAttach prepared;
-    if (auto located = PathPrepareAttach(*registry_, access_, target, path, box, prepared);
+    PropertyPathFailure failure;
+    if (auto located =
+            PathPrepareAttach(*registry_, access_, target, path, box, prepared, &failure);
         !located) {
+        if (located.Error() == ErrorCode::CapacityExceeded &&
+            failure.reason == PropertyPathError::TooDeep) {
+            Log::Error(LogScriptHostStruct,
+                       "Script struct member {Field} holds a value nested deeper than the engine "
+                       "struct depth limit {Limit}",
+                       member.field, MaxStructDepth);
+        }
+
         return located;
     }
 

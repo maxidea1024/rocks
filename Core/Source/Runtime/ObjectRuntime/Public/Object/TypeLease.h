@@ -106,6 +106,10 @@ public:
     // 사용 예:
     //   if (lease.Struct().ContainsInstancedStruct()) { /* InstancedStruct에 담을 수 없다 */ }
     bool ContainsInstancedStruct() const noexcept;
+    // 자기 참조 struct(상자 멤버로 자신을 담는 struct — ExternalFieldStorage XF10c)를 (중첩 struct·
+    // 원소까지) 담는지다. 참이면 값의 struct 깊이가 데이터마다 달라 정적 깊이(Depth)로 놓인 자리를
+    // 정할 수 없으므로 InstancedStruct에 담을 수 없다(XF-D32).
+    bool ContainsSelfReference() const noexcept;
 
     // 선언된 struct 플래그 TypeFlags::Atomic(ROCKS_STRUCT(Atomic))이 있는지다 — 값이 통째
     // 단위다(Docs/Design/ReflectionExtensions.ko.md 3.1절: 차이 저장은 멤버 하나라도 기준과

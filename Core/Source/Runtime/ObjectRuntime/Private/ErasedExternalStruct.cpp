@@ -357,7 +357,118 @@ Result<void> PathMember(const RuntimeStructFieldOps& self, PathCursor& cursor,
     return SlotEnd(cursor, member.type, slot);
 }
 
+bool IsErasedStruct(const RuntimeValueOps* ops) noexcept {
+    return ops != nullptr && ops->constructWith == &ConstructStruct;
+}
+
+uint32 SlotsDepth(const ErasedStructLayout& layout, const ErasedSlot* slots, uint32 limit) noexcept;
+
+// 런타임 struct 값 하나의 데이터 깊이다(limit을 넘으면 limit + 1).
+uint32 StructDepth(const void* value, uint32 limit) noexcept {
+    return SlotsDepth(*ErasedStructLayoutOf(value), ErasedStructSlots(value), limit);
+}
+
+// 형식 지움 상자(원소 struct가 런타임 struct)의 내용 깊이다(컨테이너는 단계를 더하지 않는다).
+uint32 BoxDepth(ValueKind kind, const void* box, uint32 limit) noexcept {
+    uint32 best = 0;
+    if (kind == ValueKind::Array) {
+        const auto& array = *static_cast<const ErasedArray*>(box);
+        for (usize index = 0; index < array.Size() && best <= limit; ++index) {
+            const uint32 depth = StructDepth(array.StructAt(index), limit);
+            best = depth > best ? depth : best;
+        }
+    } else if (kind == ValueKind::Map) {
+        const auto& map = *static_cast<const ErasedMap*>(box);
+        for (auto entry : map.Map()) {
+            if (best > limit) {
+                break;
+            }
+
+            const uint32 depth = StructDepth(entry.value.structure, limit);
+            best = depth > best ? depth : best;
+        }
+    } else if (kind == ValueKind::Optional) {
+        const auto& optional = *static_cast<const ErasedOptionalStruct*>(box);
+        if (optional.HasValue()) {
+            best = StructDepth(optional.Value(), limit);
+        }
+    }
+
+    return best;
+}
+
+uint32 SlotsDepth(const ErasedStructLayout& layout, const ErasedSlot* slots,
+                  uint32 limit) noexcept {
+    if (limit == 0) {
+        return 1;
+    }
+
+    uint32 best = 1;
+    for (usize index = 0; index < layout.MemberCount() && best <= limit; ++index) {
+        // struct 멤버·상자 멤버 모두 칸이 값과 값 연산을 쥔다(런타임 struct 내용만 데이터로 센다).
+        const ErasedStructMember& member = layout.Member(index);
+        const ErasedSlot& slot = slots[index];
+        uint32 content = member.depth;
+        if (slot.inner != nullptr) {
+            const uint32 held =
+                ErasedValueDataDepth(member.type.kind, *slot.inner, slot.structure, limit - 1);
+            content = held > content ? held : content;
+        }
+
+        best = content + 1 > best ? content + 1 : best;
+    }
+
+    return best;
+}
+
 } // namespace
+
+uint32 ErasedValueDataDepth(ValueKind kind, const RuntimeValueOps& ops, const void* value,
+                            uint32 limit) noexcept {
+    if (value == nullptr) {
+        return 0;
+    }
+
+    if (kind == ValueKind::Struct) {
+        return IsErasedStruct(&ops) ? StructDepth(value, limit) : 0;
+    }
+
+    if (&ops == &ErasedArrayValueOps()) {
+        const auto& array = *static_cast<const ErasedArray*>(value);
+        return array.IsStruct() && IsErasedStruct(array.Inner())
+                   ? BoxDepth(ValueKind::Array, value, limit)
+                   : 0;
+    }
+
+    if (&ops == &ErasedMapValueOps()) {
+        const auto& map = *static_cast<const ErasedMap*>(value);
+        return !map.IsSet() && IsErasedStruct(map.Shape().valueInner)
+                   ? BoxDepth(ValueKind::Map, value, limit)
+                   : 0;
+    }
+
+    if (&ops == &ErasedOptionalStructValueOps()) {
+        const auto& optional = *static_cast<const ErasedOptionalStruct*>(value);
+        return IsErasedStruct(optional.Inner()) ? BoxDepth(ValueKind::Optional, value, limit) : 0;
+    }
+
+    return 0;
+}
+
+uint32 ErasedStructDataDepth(const RuntimeStructOps& ops, const void* value,
+                             uint32 limit) noexcept {
+    return value != nullptr && ops.constructWith == &ConstructStruct ? StructDepth(value, limit)
+                                                                     : 0;
+}
+
+uint32 ErasedDefaultDataDepth(const RuntimeValueOps& inner, uint32 limit) noexcept {
+    if (!IsErasedStruct(&inner)) {
+        return 0;
+    }
+
+    const auto& layout = *static_cast<const ErasedStructLayout*>(inner.constructContext);
+    return layout.MemberCount() == 0 ? 1 : SlotsDepth(layout, &layout.DefaultSlot(0), limit);
+}
 
 const RuntimeValueOps& ErasedSlotValueOps() noexcept {
     return SlotBoxOps;

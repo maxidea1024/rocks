@@ -20,14 +20,18 @@ namespace detail {
 // ObjectRefMap)·InstancedStruct(중첩 금지 — 깊이를 등록 값으로 정한다)·Required 멤버(2c의 Required
 // 실효 값 검사가 등록 형질로 최상위 필드를 고른다)를 담는 struct와 WorldOnly 소유자가 필요한
 // struct(NATIVE 멤버 형질 — 담긴 타입은 실행 중 정해지므로 소유 객체 클래스로 판정할 수 없다)는
-// InvalidArgument다. 빈 view도 InvalidArgument다.
+// InvalidArgument다. 자기 참조 struct를 담은 struct(ContainsSelfReference — 값 깊이가 데이터마다
+// 달라 정적 깊이 합 규칙으로 놓인 자리를 정할 수 없다, ExternalFieldStorage XF-D32)도
+// InvalidArgument다(selfReference가 참이면 받는다 — 위치 깊이 0의 값 루트인 독립 struct Record는
+// 값의 데이터 깊이를 따로 본다). 빈 view도 InvalidArgument다.
 //
 // 사용 예:
 //   if (auto allowed = detail::CheckInstancedStructContent(lease.Struct()); !allowed) { ... }
-inline Result<void> CheckInstancedStructContent(StructView view) noexcept {
+inline Result<void> CheckInstancedStructContent(StructView view,
+                                                bool selfReference = false) noexcept {
     if (view.IsEmpty() || view.ContainsStrongReference() || view.ContainsReferenceArray() ||
         view.ContainsInstancedStruct() || view.ContainsRequired() ||
-        view.RequiresWorldOnlyOwner()) {
+        view.RequiresWorldOnlyOwner() || (!selfReference && view.ContainsSelfReference())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
