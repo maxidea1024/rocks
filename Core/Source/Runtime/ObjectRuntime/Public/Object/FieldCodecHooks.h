@@ -191,8 +191,8 @@ struct FieldCodecFrame;
 //   ObjectGraphLoadOptions options;
 //   options.policy.undeclaredEnum = UndeclaredEnumPolicy::ReportAndDefault;
 //   options.hooks = &hooks;
-// 가상 함수를 더하면 모든 것을 넘기는 파생(LevelBodyStage::SkipHooks 등)도 함께 고친다 — 넘기지
-// 않은 함수는 조용히 기본 동작이 된다.
+// 가상 함수를 더하면 모든 것을 넘기는 파생(WorldBodyStage::SkipHooks·WorldBody 인코딩 hook 등)도
+// 함께 고친다 — 넘기지 않은 함수는 조용히 기본 동작이 된다.
 class FieldCodecHooks {
 public:
     virtual Result<void> Report(const FieldDiagnostic&) noexcept {

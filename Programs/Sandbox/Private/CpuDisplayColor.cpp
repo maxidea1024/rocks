@@ -281,6 +281,14 @@ int EncodeSrgb8(double linear) noexcept {
     return static_cast<int>(floor(encoded * 255.0 + 0.5));
 }
 
+void FilmicDisplayLinear(const double (&linear)[3], const render::TonemapConstants& constants,
+                         double (&display)[3]) noexcept {
+    const Color3 out = FilmicDisplayColor(Color3{{linear[0], linear[1], linear[2]}}, constants);
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        display[channel] = out.c[channel];
+    }
+}
+
 DisplayPixel ExpectedTonemapPixel(const float (&scene)[3],
                                   const render::TonemapConstants& constants) noexcept {
     const Color3 display = FilmicDisplayColor(

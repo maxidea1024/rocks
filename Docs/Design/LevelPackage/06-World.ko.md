@@ -86,14 +86,14 @@ Result<LevelStripResult> StripEditorOnlyLevelObjects(ObjectRegistry&, const Obje
 // (RepairBypassedObjects — Tick GC 단계와 같다) → 대기 중인 파괴(FlushDestroys) → 빈 파괴 대기
 // Level 회수를, 대기열이 모두 빌 때까지 되풀이한다(파괴 hook이 편집 효과를 다시 쌓을 수 있다). MaxSettlePasses(8)번 안에 비지 않으면 Error 로그 뒤 Busy.
 // Tick·hook 안이면 Busy, 종료 이후 ShuttingDown.
-Result<void> World::SettleForSave() noexcept;
+Result<void> World::Settle() noexcept;
 
 // Tick·hook 밖이고, 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
-bool World::IsSaveSettled() const noexcept;
+bool World::IsSettled() const noexcept;
 ```
 
-- `SettleForSave`는 Tick의 정리 단계와 같은 함수를 부른다(따로 만들지 않는다). 파괴 hook은 그 World 종류의 규칙대로 돈다(편집 World 모드 — 6.6절).
-- 저장(3.2절 1단계)은 `IsSaveSettled`가 거짓이면 `Busy`이고, 편집기(Strata)가 `SettleForSave` 뒤 다시 부른다. 저장 자체는 World를 바꾸지 않는다.
+- `Settle`는 Tick의 정리 단계와 같은 함수를 부른다(따로 만들지 않는다). 파괴 hook은 그 World 종류의 규칙대로 돈다(편집 World 모드 — 6.6절).
+- 저장(3.2절 1단계)은 `IsSettled`가 거짓이면 `Busy`이고, 편집기(Strata)가 `Settle` 뒤 다시 부른다. 저장 자체는 World를 바꾸지 않는다.
 
 ## 6.4 레벨 저장 검증
 
@@ -216,7 +216,7 @@ Result<LevelAdoption> World::AdoptActors(ObjectHandle level, Span<RootRef<Actor>
 | 프리팹 spawn(staged graph — Prefab 3.3절, 실행 중 hook 안 포함) | 허가 → `AdoptActors(expandedPrefab)` | PF3 |
 | 붙여넣기·편집 복제(graph 복원 → `ReissueEntityGuids`) | 허가 → `AdoptActors` | WE1b |
 | Tryout 복제(편집 World → Tryout World graph 복원) | Tryout World의 허가 → `AdoptLevel` | ST10 |
-| 구조 기록 복원(삭제 undo — ST4c) | World API(`SpawnActor`(entityGuid)·`RestoreComponent`)로 만들고 값 적용, 기록한 배열 위치에 되돌림 | ST4c |
+| 구조 기록 복원(삭제 undo — ST4c) | World 내부 키로 스냅샷을 붙잡은 슬롯에 로드(`RestoreActor`·`RestoreComponent` — RocksStrata 17.7절)하고 `AdoptActors` 내부 경로로 기록한 배열 위치에 넣음 | ST4c2c |
 | 시험의 장부 밖 객체(4.6절 규칙 시험) | 허가 | LP1w |
 | 쿠커·복제 hook·새 레벨 팩토리 | 키 정책 없는 임시 Registry라 필요 없음 | — |
 
@@ -316,19 +316,20 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 |---|---|---|
 | LP1w | World registry를 키와 함께 만들기, 내부 API가 키를 씀, `WorldCreationPermit`(`World/WorldCreationPermit.h`)·`BeginExternalCreation`·남은 허가 처리, 장부 밖 시험을 허가로 — **구현**(2026-12-04, 시험 `WorldCreationPermit_*`) | LP1 |
 | LP2w | `label`(EditorOnly·setter·`ids add --field`), EditorOnly 판정 하나(virtual 제거), `LevelMembershipMap`, `StripEditorOnlyLevelObjects`, 편집 World 순서 보존 제거, `DuplicatedEntityDomain`, `LevelSaveConfig`(`World/LevelSaveConfig.h`) — **구현**(2026-12-04, 시험 `LevelPackage_*`) | LP1w |
-| LP3w | 외부 참조 hook 판정(ObjectSerialization 비공개 의존), `ValidateLevelForSave`(LD6 Object 참조·EditorOnly 규칙)·`LevelDiagnosticCode`, `SettleForSave`·`IsSaveSettled`, `LevelAdoptOptions`·`GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`), `JoinLevelCluster`와 편입 `clustered`(Level·Actor), 편집 World 모드(LP-W9) | LP2w |
+| LP3w | 외부 참조 hook 판정(ObjectSerialization 비공개 의존), `ValidateLevelForSave`(LD6 Object 참조·EditorOnly 규칙)·`LevelDiagnosticCode`, `Settle`·`IsSettled`, `LevelAdoptOptions`·`GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`), `JoinLevelCluster`와 편입 `clustered`(Level·Actor), 편집 World 모드(LP-W9) | LP2w |
 | LP7w | `RemapEntities`(WE1b `ReissueEntityGuids`와 공용) | LP3w |
 | PF3·WE1b와 함께 | `AdoptActors` | LP1w |
 
-시험(World 몫): Include 발견 순서가 값에서만 나옴(두 프로세스·다른 등록 순서·열기 → 저장 byte 같음, 편집 World 삭제 → undo → 저장 byte 같음), 소속 판정 넷(Member·ExpandedPrefab·OtherLevel·OutsideWorld); Strip의 배열 압축·하위 객체 파괴·편입 Level 거부·검증 재실행; 지점별 검증 표 양성·음성(EditorOnly 필드 예외 포함); `SettleForSave`가 hook이 다시 쌓은 효과까지 비움·hook 안 `Busy`·`MaxSettlePasses` 초과; 편입 AssetId 기록·조회; keepAlive가 Actor 정리 뒤·순회 밖·World 종료 때 소멸(순서를 계수기로 단언), 편입 실패 때 호출자 소유; 클러스터(complete Actor 소속·native Actor 비소속·꺼진 Registry, 편입 뒤 `AddComponent` 가입); 편집 World 모드(게임 hook 없음, 열기 손실 실패); 허가 발급 조건(hook 안 성공)·키 없는/다른 키 생성 거부·남은 허가 Shutdown `Busy`; 다시 매기기의 상호 참조·다른 Level 값 유지·편입 객체 거부·겹침 거부·배치 파생 값.
+시험(World 몫): Include 발견 순서가 값에서만 나옴(두 프로세스·다른 등록 순서·열기 → 저장 byte 같음, 편집 World 삭제 → undo → 저장 byte 같음), 소속 판정 넷(Member·ExpandedPrefab·OtherLevel·OutsideWorld); Strip의 배열 압축·하위 객체 파괴·편입 Level 거부·검증 재실행; 지점별 검증 표 양성·음성(EditorOnly 필드 예외 포함); `Settle`가 hook이 다시 쌓은 효과까지 비움·hook 안 `Busy`·`MaxSettlePasses` 초과; 편입 AssetId 기록·조회; keepAlive가 Actor 정리 뒤·순회 밖·World 종료 때 소멸(순서를 계수기로 단언), 편입 실패 때 호출자 소유; 클러스터(complete Actor 소속·native Actor 비소속·꺼진 Registry, 편입 뒤 `AddComponent` 가입); 편집 World 모드(게임 hook 없음, 열기 손실 실패); 허가 발급 조건(hook 안 성공)·키 없는/다른 키 생성 거부·남은 허가 Shutdown `Busy`; 다시 매기기의 상호 참조·다른 Level 값 유지·편입 객체 거부·겹침 거부·배치 파생 값.
 
 ## 6.14 개정 기록
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-07 | 6.7절 경로 목록: 구조 기록 복원을 RocksStrata 17.7절(`RestoreActor`·`RestoreComponent` → `AdoptActors` 내부 경로)로. `SettleForSave`·`IsSaveSettled`를 `Settle`·`IsSettled`로 개명(같은 동작) |
 | 8 | 2026-12-04 | 검증 비용(rocks-73 LevelBench 1M: 편집기 저장 검증 = Editor 인코딩 1.27배, 쿠킹 검증 두 번): Strip이 검증 결과 `found`를 돌려주고 쿠커는 따로 검증하지 않는다, EditorOnly 소속이 없으면 편집기 저장의 쿠킹 구성 훑기를 건너뛴다 |
 | 7 | 2026-12-04 | 6.6절 편집 열기 손실: 기본을 실패에서 Warning + 읽기 전용으로(rocks-73 연결 때 제안 — 03장과 맞춤) |
-| 6 | 2026-12-04 | LP3w 2차: 편집 World 모드(Spawn·AddComponent·편입이 등록까지만 — `ActorRecord::registeredOnly`), `SettleForSave`(우회 파괴 복구 포함)·`IsSaveSettled`, `ValidateLevelForSave`(`World/LevelSaveChecks.h` — 편집·쿠킹 구성 두 번 훑기, hook은 참조만 모으고 판정은 인코딩 뒤, 한도는 LevelAssets `MaxLevel*`와 같은 값), Strip이 검증 위반을 Error 로그로 남기고 거부, `JoinLevelCluster`(nodes를 Outer 순서로 — `DescribeOuter`의 outermost로 소속 판정)와 `LevelAdoptOptions::clustered`·Actor 레코드 `clustered`, 편집 World도 Tick 설정 검증 |
+| 6 | 2026-12-04 | LP3w 2차: 편집 World 모드(Spawn·AddComponent·편입이 등록까지만 — `ActorRecord::registeredOnly`), `Settle`(우회 파괴 복구 포함)·`IsSettled`, `ValidateLevelForSave`(`World/LevelSaveChecks.h` — 편집·쿠킹 구성 두 번 훑기, hook은 참조만 모으고 판정은 인코딩 뒤, 한도는 LevelAssets `MaxLevel*`와 같은 값), Strip이 검증 위반을 Error 로그로 남기고 거부, `JoinLevelCluster`(nodes를 Outer 순서로 — `DescribeOuter`의 outermost로 소속 판정)와 `LevelAdoptOptions::clustered`·Actor 레코드 `clustered`, 편집 World도 Tick 설정 검증 |
 | 5 | 2026-12-04 | LP3w 1차(편입 옵션): `LevelAdoptOptions`{levelInstanceGuid·levelAsset·keepAlive}(`WorldTypes.h`), `GetLevelAsset`, `LevelKeepAlive`(`World/LevelKeepAlive.h`) — 레코드를 지운 직후 소멸. `clustered`는 `JoinLevelCluster`와 함께 더한다 |
 | 4 | 2026-12-04 | LP2w 구현: 소속 판정은 색인 객체 `LevelMembershipMap`(참조마다 O(n) 피함), Strip은 파괴 요청 없이 배열에서만 뺀다(`removedObjects` 칸 없음 — 임시 Registry를 버린다), 편집 World 제거는 1차 O(n) 순서 보존 |
 | 3 | 2026-12-04 | LP1w 구현: 허가가 편의 복원용 `CreationKey()`도 준다(호출 안에서만 — 계약), `CreateContext(Allocator&)` |

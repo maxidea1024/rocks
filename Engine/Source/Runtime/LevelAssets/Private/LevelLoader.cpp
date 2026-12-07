@@ -140,10 +140,10 @@ struct LevelLoader::Request {
     ErrorCode assetError = ErrorCode::None;
     // LevelAsset에서 읽은 본문 정보와 지문 표 사본이다(Stage가 Validate까지 표를 빌린다).
     BulkDataRef body{};
-    LevelBodyCodec codec = LevelBodyCodec::None;
+    WorldBodyCodec codec = WorldBodyCodec::None;
     uint64 rawBytes = 0;
-    Array<LevelBodyType> types;
-    Array<LevelBodySubobject> subobjects;
+    Array<WorldBodyType> types;
+    Array<WorldBodySubobject> subobjects;
     // 의존 목록 밖 Soft 값 수다(02 2.4절).
     OutsideSoftCounter softCounter;
     // 본문 byte다: sidecar면 buffer, 패키지 안이면 Package bulk span(lease가 쥔다).
@@ -153,7 +153,7 @@ struct LevelLoader::Request {
     Array<uint8> buffer;
     Span<const uint8> stored{};
     Array<uint8> decoded;
-    UniquePtr<LevelBodyStage> stage;
+    UniquePtr<WorldBodyStage> stage;
     WorkerTaskHandle validation;
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
     bool validated = false;
@@ -653,8 +653,8 @@ void LevelLoader::StartRead(Request& request) noexcept {
 
 void LevelLoader::StartBody(Request& request) noexcept {
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Begin");
-    auto bytes =
-        DecodeLevelBodyBytes(request.codec, request.rawBytes, request.stored, request.decoded);
+    auto bytes = DecodeWorldBodyBytes(request.codec, request.rawBytes, MaxLevelBodyBytes,
+                                      request.stored, request.decoded);
     if (!bytes) {
         Log::Error(LogLevelLoader, "Level {Level} body could not be decoded ({Error})",
                    request.asset.value, ErrorCodeName(bytes.Error()));
@@ -662,14 +662,14 @@ void LevelLoader::StartBody(Request& request) noexcept {
         return;
     }
 
-    LevelBodyLoadOptions options;
+    WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Cooked;
     // 모르는 타입의 Actor는 경고와 함께 빼고 편입한다(2.5절 LP9 — UE와 같다).
     options.skipUnknownTypes = true;
     options.hooks = &request.softCounter;
     auto stage = BeginLevelBody(
         allocator_, world_->Objects(), world_->Objects().Types(), world_->Access(), bytes.Value(),
-        LevelBodyTables{request.types.View(), request.subobjects.View()}, options);
+        WorldBodyTables{request.types.View(), request.subobjects.View()}, options);
     if (!stage) {
         Fail(request, stage.Error());
         return;
@@ -684,7 +684,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
             allocator_, [target](WorkerTaskContext& context) noexcept {
                 // 결과는 task 끝 상태다(실패면 Failed와 그 오류 — Request를 건드리지 않는다).
                 ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
-                if (auto valid = ValidateLevelBody(*target->stage); !valid) {
+                if (auto valid = ValidateWorldBody(*target->stage); !valid) {
                     context.Fail(valid.Error());
                 }
             });
@@ -704,7 +704,7 @@ void LevelLoader::StartBody(Request& request) noexcept {
     }
 
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
-    auto valid = ValidateLevelBody(*request.stage);
+    auto valid = ValidateWorldBody(*request.stage);
     request.validated = true;
     request.validateError = valid ? ErrorCode::None : valid.Error();
 }

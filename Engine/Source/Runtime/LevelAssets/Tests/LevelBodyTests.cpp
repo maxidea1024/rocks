@@ -95,15 +95,15 @@ struct Scene {
         return true;
     }
 
-    Result<UniquePtr<LevelBodyStage>> Begin(Span<const uint8> bytes, const LevelBodyTables& tables,
-                                            const LevelBodyLoadOptions& options) noexcept {
+    Result<UniquePtr<WorldBodyStage>> Begin(Span<const uint8> bytes, const WorldBodyTables& tables,
+                                            const WorldBodyLoadOptions& options) noexcept {
         return BeginLevelBody(allocator, target, types, target.OwnerAccess(), bytes, tables,
                               options);
     }
 
     // 세 단계를 끝까지 한다. 성공하면 root의 arm count다(실패면 -1과 오류 코드).
-    int32 Load(Span<const uint8> bytes, const LevelBodyTables& tables,
-               const LevelBodyLoadOptions& options, ErrorCode& error) noexcept {
+    int32 Load(Span<const uint8> bytes, const WorldBodyTables& tables,
+               const WorldBodyLoadOptions& options, ErrorCode& error) noexcept {
         error = ErrorCode::None;
         auto stage = Begin(bytes, tables, options);
         if (!stage) {
@@ -111,7 +111,7 @@ struct Scene {
             return -1;
         }
 
-        if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+        if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
             error = valid.Error();
             return -1;
         }
@@ -145,8 +145,8 @@ struct Scene {
     ObjectRegistry target;
 };
 
-LevelBodyTables Tables(const LevelBodyDescription& description) noexcept {
-    return LevelBodyTables{description.types.View(), description.subobjects.View()};
+WorldBodyTables Tables(const WorldBodyDescription& description) noexcept {
+    return WorldBodyTables{description.types.View(), description.subobjects.View()};
 }
 
 // 진단만 받는 hook이다(Editor 읽기 전용 해석에 필요하다).
@@ -181,7 +181,7 @@ TEST(LevelBody_DescribeAndRoundTrip) {
                                                   : ClassDefaultsConfiguration::Cooked;
             Array<uint8> body(allocator);
             REQUIRE(scene.SaveBody(baseline, body));
-            LevelBodyDescription description(allocator);
+            WorldBodyDescription description(allocator);
             REQUIRE(DescribeLevelBody(allocator, scene.source, scene.types,
                                       scene.source.OwnerAccess(), body.View(), configuration,
                                       description));
@@ -193,17 +193,17 @@ TEST(LevelBody_DescribeAndRoundTrip) {
                 CHECK(left.high < right.high || (left.high == right.high && left.low < right.low));
             }
 
-            for (const LevelBodyType& row : description.types) {
+            for (const WorldBodyType& row : description.types) {
                 CHECK(row.schemaVersion == 1);
                 CHECK(row.classDefaults != ContentHash{});
             }
 
             REQUIRE(description.subobjects.Size() == 3);
-            for (const LevelBodySubobject& row : description.subobjects) {
+            for (const WorldBodySubobject& row : description.subobjects) {
                 CHECK(row.owner == TypeIdOf<SubobjectOwner>());
             }
 
-            LevelBodyLoadOptions options;
+            WorldBodyLoadOptions options;
             options.configuration = configuration;
             ErrorCode error = ErrorCode::None;
             CHECK(scene.Load(body.View(), Tables(description), options, error) == 7);
@@ -223,38 +223,38 @@ TEST(LevelBody_TableAndByteCorruption) {
         REQUIRE(scene.Start());
         Array<uint8> body(allocator);
         REQUIRE(scene.SaveBody(GraphBaseline::Editor, body));
-        LevelBodyDescription description(allocator);
+        WorldBodyDescription description(allocator);
         REQUIRE(DescribeLevelBody(allocator, scene.source, scene.types, scene.source.OwnerAccess(),
                                   body.View(), ClassDefaultsConfiguration::Editor, description));
-        LevelBodyLoadOptions options;
+        WorldBodyLoadOptions options;
         options.configuration = ClassDefaultsConfiguration::Editor;
         AssetDiagnosticCode diagnostic = AssetDiagnosticCode::None;
         options.diagnostic = &diagnostic;
-        auto expectCorrupt = [&](const Array<LevelBodyType>& types,
-                                 const Array<LevelBodySubobject>& subobjects,
+        auto expectCorrupt = [&](const Array<WorldBodyType>& types,
+                                 const Array<WorldBodySubobject>& subobjects,
                                  Span<const uint8> bytes) noexcept {
             ErrorCode error = ErrorCode::None;
             diagnostic = AssetDiagnosticCode::None;
-            CHECK(scene.Load(bytes, LevelBodyTables{types.View(), subobjects.View()}, options,
+            CHECK(scene.Load(bytes, WorldBodyTables{types.View(), subobjects.View()}, options,
                              error) == -1);
             CHECK(error == ErrorCode::CorruptData);
             CHECK(diagnostic == AssetDiagnosticCode::CorruptPackage);
         };
         auto copyTypes = [&]() noexcept {
-            Array<LevelBodyType> copy(allocator);
+            Array<WorldBodyType> copy(allocator);
             CHECK(copy.TryAppend(description.types.View()));
             return copy;
         };
         auto copySubobjects = [&]() noexcept {
-            Array<LevelBodySubobject> copy(allocator);
+            Array<WorldBodySubobject> copy(allocator);
             CHECK(copy.TryAppend(description.subobjects.View()));
             return copy;
         };
 
         // 정렬 위반(두 행 바꿈).
         {
-            Array<LevelBodyType> swapped = copyTypes();
-            const LevelBodyType first = swapped[0];
+            Array<WorldBodyType> swapped = copyTypes();
+            const WorldBodyType first = swapped[0];
             swapped[0] = swapped[1];
             swapped[1] = first;
             expectCorrupt(swapped, description.subobjects, body.View());
@@ -262,7 +262,7 @@ TEST(LevelBody_TableAndByteCorruption) {
 
         // 노드 타입이 표에 없음(행 하나 뺌).
         {
-            Array<LevelBodyType> missing = copyTypes();
+            Array<WorldBodyType> missing = copyTypes();
             REQUIRE(missing.TryRemoveAt(0));
             expectCorrupt(missing, description.subobjects, body.View());
         }
@@ -270,8 +270,8 @@ TEST(LevelBody_TableAndByteCorruption) {
         // 쓰이지 않는 행: 등록됐지만 본문에 없는 타입 행을 정렬 자리에 더한다(Editor는 지문 차이를
         // 진단만 하므로 2단계까지 간다).
         {
-            Array<LevelBodyType> extra = copyTypes();
-            LevelBodyType unused;
+            Array<WorldBodyType> extra = copyTypes();
+            WorldBodyType unused;
             unused.type = TypeIdOf<SubobjectOwnerChild>();
             unused.schemaVersion = 1;
             usize at = 0;
@@ -287,12 +287,12 @@ TEST(LevelBody_TableAndByteCorruption) {
 
         // subobject 행 빠짐(2단계)·없는 Guid(1단계).
         {
-            Array<LevelBodySubobject> missing = copySubobjects();
+            Array<WorldBodySubobject> missing = copySubobjects();
             REQUIRE(missing.TryRemoveAt(0));
             expectCorrupt(description.types, missing, body.View());
-            Array<LevelBodySubobject> unknown = copySubobjects();
+            Array<WorldBodySubobject> unknown = copySubobjects();
             unknown[0].subobject = Guid{0x5eed, 0x5eed};
-            Array<LevelBodySubobject> sorted(allocator);
+            Array<WorldBodySubobject> sorted(allocator);
             REQUIRE(sorted.TryPushBack(unknown[0]));
             expectCorrupt(description.types, sorted, body.View());
         }
@@ -320,30 +320,30 @@ TEST(LevelBody_VersionAndDefaultsVerdicts) {
         REQUIRE(scene.Start());
         Array<uint8> body(allocator);
         REQUIRE(scene.SaveBody(GraphBaseline::Editor, body));
-        LevelBodyDescription description(allocator);
+        WorldBodyDescription description(allocator);
         REQUIRE(DescribeLevelBody(allocator, scene.source, scene.types, scene.source.OwnerAccess(),
                                   body.View(), ClassDefaultsConfiguration::Editor, description));
         AssetDiagnosticCode diagnostic = AssetDiagnosticCode::None;
-        auto begin = [&](const Array<LevelBodyType>& types, ClassDefaultsConfiguration config,
+        auto begin = [&](const Array<WorldBodyType>& types, ClassDefaultsConfiguration config,
                          FieldCodecHooks* hooks) noexcept {
-            LevelBodyLoadOptions options;
+            WorldBodyLoadOptions options;
             options.configuration = config;
             options.hooks = hooks;
             options.diagnostic = &diagnostic;
             diagnostic = AssetDiagnosticCode::None;
             return scene.Begin(
-                body.View(), LevelBodyTables{types.View(), description.subobjects.View()}, options);
+                body.View(), WorldBodyTables{types.View(), description.subobjects.View()}, options);
         };
         auto edited = [&](auto&& change) noexcept {
-            Array<LevelBodyType> copy(allocator);
+            Array<WorldBodyType> copy(allocator);
             CHECK(copy.TryAppend(description.types.View()));
             change(copy[0]);
             return copy;
         };
 
         {
-            Array<LevelBodyType> unknown(allocator);
-            LevelBodyType row;
+            Array<WorldBodyType> unknown(allocator);
+            WorldBodyType row;
             row.type = UnknownType;
             row.schemaVersion = 1;
             REQUIRE(unknown.TryPushBack(row));
@@ -352,14 +352,14 @@ TEST(LevelBody_VersionAndDefaultsVerdicts) {
         }
 
         {
-            auto lower = edited([](LevelBodyType& row) noexcept { row.schemaVersion = 0; });
+            auto lower = edited([](WorldBodyType& row) noexcept { row.schemaVersion = 0; });
             auto stage = begin(lower, ClassDefaultsConfiguration::Editor, nullptr);
             CHECK(!stage && stage.Error() == ErrorCode::Unsupported &&
                   diagnostic == AssetDiagnosticCode::UnsupportedVersion);
         }
 
         {
-            auto higher = edited([](LevelBodyType& row) noexcept { row.schemaVersion = 2; });
+            auto higher = edited([](WorldBodyType& row) noexcept { row.schemaVersion = 2; });
             auto cooked = begin(higher, ClassDefaultsConfiguration::Cooked, nullptr);
             CHECK(!cooked && cooked.Error() == ErrorCode::Unsupported &&
                   diagnostic == AssetDiagnosticCode::UnsupportedVersion);
@@ -371,21 +371,21 @@ TEST(LevelBody_VersionAndDefaultsVerdicts) {
             REQUIRE(readOnly);
             CHECK(readOnly.Value()->ReadOnly());
             // 표 버전이 실제 노드 버전과 달라 2단계가 손상으로 본다.
-            CHECK(ValidateLevelBody(*readOnly.Value()).Error() == ErrorCode::CorruptData);
+            CHECK(ValidateWorldBody(*readOnly.Value()).Error() == ErrorCode::CorruptData);
         }
 
         {
-            auto changed = edited([](LevelBodyType& row) noexcept {
+            auto changed = edited([](WorldBodyType& row) noexcept {
                 row.classDefaults = ContentHash{};
                 row.classDefaults.bytes[0] = 1;
             });
             auto cooked = begin(changed, ClassDefaultsConfiguration::Cooked, nullptr);
             CHECK(!cooked && diagnostic == AssetDiagnosticCode::UnsupportedVersion);
-            LevelBodyLoadOptions options;
+            WorldBodyLoadOptions options;
             options.configuration = ClassDefaultsConfiguration::Editor;
             ErrorCode error = ErrorCode::None;
             CHECK(scene.Load(body.View(),
-                             LevelBodyTables{changed.View(), description.subobjects.View()},
+                             WorldBodyTables{changed.View(), description.subobjects.View()},
                              options, error) == 7);
             auto stage = begin(changed, ClassDefaultsConfiguration::Editor, nullptr);
             REQUIRE(stage);
@@ -407,16 +407,16 @@ TEST(LevelBody_StageOrderAndPrepare) {
         REQUIRE(scene.Start());
         Array<uint8> body(allocator);
         REQUIRE(scene.SaveBody(GraphBaseline::Editor, body));
-        LevelBodyDescription description(allocator);
+        WorldBodyDescription description(allocator);
         REQUIRE(DescribeLevelBody(allocator, scene.source, scene.types, scene.source.OwnerAccess(),
                                   body.View(), ClassDefaultsConfiguration::Editor, description));
-        LevelBodyLoadOptions options;
+        WorldBodyLoadOptions options;
         options.configuration = ClassDefaultsConfiguration::Editor;
         struct Seen {
             usize nodes = 0;
             ErrorCode fail = ErrorCode::None;
         } seen;
-        LevelBodyPrepare prepare;
+        WorldBodyPrepare prepare;
         prepare.user = &seen;
         prepare.prepare = [](ConstructionContext&, Span<const ObjectHandle> nodes,
                              void* user) noexcept -> Result<void> {
@@ -432,15 +432,15 @@ TEST(LevelBody_StageOrderAndPrepare) {
             ConstructionContext transaction(scene.target, scene.target.OwnerAccess());
             CHECK(CommitLevelBody(*stage.Value(), transaction, prepare).Error() ==
                   ErrorCode::InvalidArgument);
-            REQUIRE(ValidateLevelBody(*stage.Value()));
+            REQUIRE(ValidateWorldBody(*stage.Value()));
             CHECK(stage.Value()->NodeCount() == 4);
-            CHECK(ValidateLevelBody(*stage.Value()).Error() == ErrorCode::InvalidArgument);
+            CHECK(ValidateWorldBody(*stage.Value()).Error() == ErrorCode::InvalidArgument);
         }
 
         {
             seen.fail = ErrorCode::Busy;
             auto stage = scene.Begin(body.View(), Tables(description), options);
-            REQUIRE(stage && ValidateLevelBody(*stage.Value()));
+            REQUIRE(stage && ValidateWorldBody(*stage.Value()));
             {
                 ConstructionContext transaction(scene.target, scene.target.OwnerAccess());
                 CHECK(CommitLevelBody(*stage.Value(), transaction, prepare).Error() ==
@@ -457,7 +457,7 @@ TEST(LevelBody_StageOrderAndPrepare) {
             seen.fail = ErrorCode::None;
             seen.nodes = 0;
             auto stage = scene.Begin(body.View(), Tables(description), options);
-            REQUIRE(stage && ValidateLevelBody(*stage.Value()));
+            REQUIRE(stage && ValidateWorldBody(*stage.Value()));
             ConstructionContext transaction(scene.target, scene.target.OwnerAccess());
             auto root = CommitLevelBody(*stage.Value(), transaction, prepare);
             REQUIRE(root);
