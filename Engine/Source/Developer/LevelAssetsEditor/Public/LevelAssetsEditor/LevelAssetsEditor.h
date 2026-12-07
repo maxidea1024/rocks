@@ -5,9 +5,11 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <LevelAssets/LevelBody.h>
+#include <WorldBodyEditor/WorldBodyReferences.h>
 
 // 레벨 패키지 편집기 도구다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절,
-// 03-SaveLoad.ko.md 3.2절): LevelAsset의 타입 hook, 본문 Soft 쓰임의 의존 분류, 새 레벨 팩토리.
+// 03-SaveLoad.ko.md 3.2절): LevelAsset의 타입 hook, 본문 Soft 쓰임의 의존 분류 규칙(분류 자체는
+// WorldBodyEditor), 새 레벨 팩토리.
 // 편집기 저장·열기는 World 저장 검증(6.4절)이 생기면 여기에 더한다.
 //
 // 스레드: 편집기 패키지 집합의 소유 스레드 전용이다.
@@ -30,46 +32,10 @@ inline constexpr StringView LevelBodyTypeTagKey = "Level.BodyType";
 ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
 RegisterLevelAssetHooks(AssetTypeHookTable& table) noexcept;
 
-// 본문 Soft 값 하나가 들어갈 의존 목록이다(2.4절 표).
-enum class LevelReferenceKind : uint8 {
-    // assetReferences — 레벨과 함께 읽는다(import → Hard).
-    Hard,
-    // editorAssetReferences — EditorOnly 쓰임만(EditorOnly 의존).
-    EditorOnly,
-    // softReferences — 다른 레벨·LazyLoad(Soft 의존).
-    Soft,
-    // 어느 목록에도 넣지 않는다(대상 없음, 또는 EditorOnly 쓰임만 있는 다른 레벨 값).
-    None
-};
-
-// 분류 중 찾은 문제다(저장은 경고로 알리고 값은 그대로 둔다 — 2.4절).
-enum class LevelReferenceIssue : uint8 {
-    None,
-    // 대상 에셋이 색인에 없다.
-    Missing
-};
-
-// 분류 한 행이다(입력 softUses와 같은 순서).
-struct LevelReferenceRow {
-    explicit LevelReferenceRow(Allocator& allocator) noexcept : value(allocator) {
-    }
-
-    SoftObjectRef<> value;
-    LevelReferenceKind kind = LevelReferenceKind::None;
-    LevelReferenceIssue issue = LevelReferenceIssue::None;
-    bool required = false;
-};
-
-// uses(EncodeLevelBody의 softUses)를 2.4절 표 순서로 분류한다: 대상의 대표 타입이 값 본문 대표
-// 에셋(레벨 — hooks 표지)이면 EditorOnly가 아닌 쓰임이 있을 때만 Soft(레벨끼리 Hard로 묶지 않는다),
-// 아니면 plain 쓰임이 있으면 Hard, lazy 쓰임만 있으면 Soft, EditorOnly 쓰임만 있으면 EditorOnly다.
-// 색인에 없는 대상은 None·Missing이다(경고 — 다만 Required 쓰임이면 MissingDependency 오류).
-// 오류(failure 진단): Required 쓰임의 대상 없음 MissingDependency / NotFound(related = 대상), 색인·
-// hook 조회 오류, 할당 실패.
-ROCKS_LEVELASSETSEDITOR_API Result<void>
-ClassifyLevelReferences(Allocator& allocator, const AssetIndex& index,
-                        const AssetTypeHookTable& hooks, Span<const LevelBodySoftUse> uses,
-                        Array<LevelReferenceRow>& out, AssetDiagnostic* failure = nullptr) noexcept;
+// 레벨 본문의 의존 분류 규칙이다(2.4절 표 — Docs/Design/Prefab 11.2절 WorldBodyEditor): 다른
+// 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). 자기 에셋 규칙은
+// 쓰지 않는다. 반환 값의 목록은 프로그램 수명 동안 산다.
+ROCKS_LEVELASSETSEDITOR_API WorldBodyReferenceRules LevelReferenceRules() noexcept;
 
 // set에 path의 새 레벨(LevelAsset)을 만든다(asset-new·편집기 "새 레벨" — 3.2절): 빈 Level 하나의
 // 본문을 정책 없는 임시 Registry에서 인코딩해 StageBulk·WriteSaveFields로 대표 에셋에 둔다(노드
