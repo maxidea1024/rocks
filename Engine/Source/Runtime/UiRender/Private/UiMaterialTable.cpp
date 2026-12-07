@@ -368,6 +368,17 @@ const UiMaterialRow* UiMaterialTable::Find(UiMaterialId id) const noexcept {
     return IsLive(id) ? &rows_[id.index] : nullptr;
 }
 
+bool UiMaterialTable::UsesBundle(uint64 bundleId) const noexcept {
+    for (uint32 index = 0; index < alive_.Size(); ++index) {
+        if (alive_[index] && rows_[index].artifact != nullptr &&
+            rows_[index].bundleId == bundleId) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool UiMaterialTable::IsLive(UiMaterialId id) const noexcept {
     return !id.IsNull() && id.index < alive_.Size() && alive_[id.index] &&
            generations_[id.index] == id.generation;

@@ -598,6 +598,7 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         target.width = source.width;
         target.height = source.height;
         target.clear = source.clear;
+        target.materialTime = buffer.MaterialTime();
         auto batch = CopyBatch(arena, *source.batch);
         auto passes = arena.TryNewArray<UiFramePass>(source.passCount);
         if (!batch || !passes) {
