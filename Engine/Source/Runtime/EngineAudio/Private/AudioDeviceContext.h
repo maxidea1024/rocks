@@ -12,6 +12,7 @@
 #include <EngineAudio/AudioControlStats.h>
 #include <EngineAudio/AudioSpatialization.h>
 #include <SoundGraph/SoundGraphInstance.h>
+#include <SoundGraph/SoundGraphServices.h>
 
 // 제어 쪽 재생 상태다(Docs/Design/AudioSystem 3.35.6·3.41절). 제어 pipe 한 스레드만
 // 부른다(Inline이면 게임 스레드, 종료 drain에서는 lane이 멈춘 뒤 게임 스레드). 믹서 제어 면과 장치
@@ -633,6 +634,11 @@ private:
         // SoundGraph 생성기 clip의 인스턴스다(생성기가 소유 — 3.57.18절).
         soundgraph::SoundGraphInstance* graph = nullptr;
         soundgraph::SoundGraphGenerator* graphGenerator = nullptr;
+        // 그 인스턴스의 출력 감시 칸이다(3.57.44절 f7a1b — 믹서가 생성기를 돌려준 뒤 함께 놓는다).
+        UniquePtr<soundgraph::SoundGraphServices> graphServices;
+        // 로그 링에서 이미 센 버린 기록 수(graphLogDropped 증분)와 로그 줄의 재생 id다(f7a2).
+        uint64 graphLogDroppedSeen = 0;
+        uint64 graphPlaybackId = 0;
     };
 
     // 신호 버스 칸(3.54.4절): 키·채널·믹서 handle·참조 수(send voice·원본 clip·follower·수동)·수동
@@ -957,6 +963,16 @@ private:
     // trigger는 버린다).
     void RemapGraphCache(const Record& record, const soundgraph::SoundGraphProgram& from,
                          const soundgraph::SoundGraphProgram& to) noexcept;
+    // SoundGraph 출력 감시(3.57.44절 f7a1b — AudioSoundGraph.cpp): 명령 적용, 재생 인스턴스 칸
+    // 켜기(감시를 걸 때·voice를 받을 때·교체 뒤), 교체 때 이름·형식으로 다시 찾기, 묶음 채우기.
+    void ApplyGraphWatchCommand(const ControlCommand& command) noexcept;
+    void BindGraphWatches(const Record& record, soundgraph::SoundGraphServices& services,
+                          const soundgraph::SoundGraphProgram& program, bool freshCells) noexcept;
+    void RemapGraphWatches(const Record& record, const soundgraph::SoundGraphProgram& from,
+                           const soundgraph::SoundGraphProgram& to) noexcept;
+    void FillGraphWatches(ControlBatch& batch) noexcept;
+    // Debug Log 링을 비워 로그로 쓴다(3.57.44절 f7a2 — 묶음마다·clip 칸을 놓기 직전).
+    void DrainGraphLogs(ClipEntry& entry) noexcept;
     void UpdateBuses() noexcept;
     void PublishRoutes() noexcept;
 
@@ -1125,6 +1141,23 @@ private:
     };
 
     Array<GraphParameterCache> graphCaches_;
+
+    // SoundGraph 출력 감시다(3.57.44절 f7a1b). services·program은 묶은 감시 칸 묶음과 그 칸을 켠
+    // 프로그램(voice가 없으면 null)이고 triggersSeen은 그 칸에서 이미 돌려준 trigger 누계다.
+    // ended면 다음 묶음에 끝을 알리고 지운다.
+    struct GraphWatch {
+        PlaybackHandle handle;
+        GraphOutputWatch watch;
+        uint32 output = 0;
+        uint64 triggersSeen = 0;
+        const soundgraph::SoundGraphServices* services = nullptr;
+        const soundgraph::SoundGraphProgram* program = nullptr;
+        bool ended = false;
+    };
+
+    void BindGraphWatch(GraphWatch& watch, soundgraph::SoundGraphServices& services,
+                        const soundgraph::SoundGraphProgram& program, bool freshCells) noexcept;
+    Array<GraphWatch> graphWatches_;
 
     // 재생 clip 칸이 쥔 파라미터 값 소유자다(노드 상태가 주소를 블록 너머로 쥘 수 있어 칸이 끝날
     // 때까지 — 3.57.31절).

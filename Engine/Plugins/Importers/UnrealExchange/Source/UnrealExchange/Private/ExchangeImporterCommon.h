@@ -4,6 +4,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <UnrealExchange/ExchangeBundle.h>
+#include <UnrealExchange/ExchangeMaterialGraph.h>
 #include <UnrealExchange/ExchangeSettings.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.h>
 
@@ -64,12 +65,60 @@ Result<void> FailTranslation(AssetImportContext& context, AssetDiagnosticCode co
 Result<void> ForwardSettingWarnings(AssetImportContext& context,
                                     Span<const ExchangeSettingWarning> warnings) noexcept;
 
+// 이번 임포트의 자기 출력 하나다(참조 텍스트 path → 출력 대표 객체 —
+// AssetImportContext::OpenAsset은 자기 출력을 받지 않는다, 8.9절 10번 UX6b2 7).
+struct ExchangeLocalOutput {
+    StringView path;
+    ObjectHandle object;
+};
+
 // text(Rocks 리플렉션 JSON 객체 하나 — 참조는 UE objectPath 텍스트)를 output에 ImportJson하고
-// 게시한다. 참조는 options.references의 AssetId로 열어 Hard로 건다. 진단을 남긴 거부는
-// InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
+// 게시한다. 참조는 locals(같은 텍스트가 먼저)의 출력, 아니면 options.references의 AssetId로 열어
+// Hard로 건다. 진단을 남긴 거부는 InvalidSource / CorruptData, 그 밖은 진단 없이 그 오류다.
 Result<void> ImportExchangeJson(AssetImportContext& context,
                                 const UnrealExchangeImportOptions& options, StringView text,
-                                ObjectHandle output, Allocator& allocator) noexcept;
+                                ObjectHandle output, Allocator& allocator,
+                                Span<const ExchangeLocalOutput> locals = {}) noexcept;
+
+// 머티리얼·인스턴스 data의 구운 결과 키다(8.9절 2번).
+inline constexpr StringView ExchangeBakedKey = "baked";
+
+// MaterialBakedFallback detail의 종류다(8.9절 10번 UX6b2 5 — 종류 << 32 | 값).
+enum class BakedFallbackKind : uint64 {
+    Applied = 0,
+    ShadingModel = 1,
+    DroppedOutput = 2,
+    InstanceNotBaked = 3
+};
+
+inline constexpr uint32 BakedFallbackKindShift = 32;
+
+inline uint64 BakedFallbackDetail(BakedFallbackKind kind, uint64 value) noexcept {
+    return static_cast<uint64>(kind) << BakedFallbackKindShift | value;
+}
+
+// 결과 2번 보조 출력 key다(8.9절 10번 UX6b2 2 — "Baked_<속성>", ExchangeBakedPropertyNames 순).
+inline constexpr StringView ExchangeBakedOutputKeys[ExchangeBakedPropertyCount] = {
+    "Baked_BaseColor", "Baked_Normal",      "Baked_Metallic",
+    "Baked_Roughness", "Baked_Specular",    "Baked_EmissiveColor",
+    "Baked_Opacity",   "Baked_OpacityMask", "Baked_AmbientOcclusion"};
+
+// 만든 보조 텍스처들이다(ExchangeBakedPropertyNames 순).
+struct ExchangeBakedOutputs {
+    ObjectHandle objects[ExchangeBakedPropertyCount];
+    ExchangeBakedTexture textures[ExchangeBakedPropertyCount];
+};
+
+// asset(Material·MaterialInstanceConstant, data.baked 객체)의 구운 속성마다 보조 출력
+// Output("Baked_<속성>", Texture2D)을 만들어 원본(4.6절 2번 — Texture2D 규칙)과 설정(srgb =
+// linear의 반대, compressionSettings = ExchangeBakedCompression, V10 기대 종류를 정하는
+// virtualTextureStreaming 거짓·lodGroup World)을 쓴다(UX6b2 2). blobs는
+// CollectImportBlobs가 모은 asset.blobs 순 byte다. 오류: 속성 배열 모양(리더가 본 것과 다름)
+// CorruptBundle / CorruptData(detail = 속성 번호), 원본 변환 거부 그 코드(detail = 속성 번호),
+// Output·AddBulk·Registry 오류, 할당 실패.
+Result<void> CreateBakedTextures(AssetImportContext& context, const ExchangeAsset& asset,
+                                 Span<const Span<const uint8>> blobs,
+                                 ExchangeBakedOutputs& out) noexcept;
 
 // 머티리얼·함수 그래프의 스키마 진단이다(8.7절 14번 UX4b1b2 3 — MaterialCook 파일 임포터와 같다):
 // 오류가 있으면 InvalidSource / InvalidArgument(detail = 첫 오류의 진단 코드), 경고는

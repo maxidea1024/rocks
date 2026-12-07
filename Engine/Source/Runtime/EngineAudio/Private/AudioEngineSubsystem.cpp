@@ -89,12 +89,13 @@ struct AudioEngineSubsystem::Control {
 };
 
 AudioEngineSubsystem::AudioEngineSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), playbacks_(allocator), freeSlots_(allocator), ignored_(allocator),
-      delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator), emitters_(allocator),
-      readyTickets_(allocator), freeReadyTickets_(allocator), busModifiers_(allocator),
-      manualSignalBuses_(allocator), reverbZones_(allocator), busMeters_(allocator),
-      capturePath_(allocator), activeReverbs_(allocator), deferredOcclusionAnswers_(allocator),
-      freeEmitters_(allocator), pendingSceneRemovals_(allocator), freeBatches_(allocator) {
+    : allocator_(allocator), graphWatches_(allocator), playbacks_(allocator), freeSlots_(allocator),
+      ignored_(allocator), delivering_(allocator), scenes_(allocator), sceneEpochs_(allocator),
+      emitters_(allocator), readyTickets_(allocator), freeReadyTickets_(allocator),
+      busModifiers_(allocator), manualSignalBuses_(allocator), reverbZones_(allocator),
+      busMeters_(allocator), capturePath_(allocator), activeReverbs_(allocator),
+      deferredOcclusionAnswers_(allocator), freeEmitters_(allocator),
+      pendingSceneRemovals_(allocator), freeBatches_(allocator) {
 }
 
 AudioEngineSubsystem::~AudioEngineSubsystem() {
@@ -469,6 +470,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
             !batch.modulationMixEnded.TryReserve(engine_audio_detail::MaxControlMixes +
                                                  engine_audio_detail::MaxGlobalBusValues) ||
             !batch.busMeters.TryReserve(audio::MaxMixerBuses) ||
+            !batch.graphWatches.TryReserve(MaxGraphOutputWatches) ||
             !batch.occlusionRequests.TryReserve(OcclusionRequestsPerBatch)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -516,6 +518,7 @@ Result<void> AudioEngineSubsystem::StartControl() noexcept {
 void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
     delivering_.Clear();
     UpdateDeviceSwap(engine);
+    ResetGraphWatchTriggers();
     if (control_ != nullptr && !drained_) {
         ControlBatch* batch = nullptr;
         while (returned_.TryPop(batch)) {
@@ -529,6 +532,7 @@ void AudioEngineSubsystem::OnFrameBegin(Engine& engine) noexcept {
 
             CollectBeatEvents(*batch);
             CollectModulation(*batch);
+            CollectGraphWatches(*batch);
 
             lastControlStats_ = batch->stats;
             CollectDiagnostics(*batch);

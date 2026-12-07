@@ -44,6 +44,24 @@ struct PlaybackHandle {
     }
 };
 
+// SoundGraph 출력 감시 handle이다(Docs/Design/AudioSystem 3.57.44절 f7a1b —
+// AudioEngineSubsystem::WatchGraphOutput). generation 0은 무효다.
+struct GraphOutputWatch {
+    uint32 slot = 0;
+    uint32 generation = 0;
+
+    bool IsValid() const noexcept {
+        return generation != 0;
+    }
+
+    friend bool operator==(GraphOutputWatch left, GraphOutputWatch right) noexcept {
+        return left.slot == right.slot && left.generation == right.generation;
+    }
+};
+
+// 동시에 걸 수 있는 SoundGraph 출력 감시 수다(게임 쪽 표 — 3.57.44절 f7a1b).
+inline constexpr uint32 MaxGraphOutputWatches = 64;
+
 enum class PlaybackStatus : uint8 {
     // 수락했고 아직 시작 결과가 없다.
     Pending,

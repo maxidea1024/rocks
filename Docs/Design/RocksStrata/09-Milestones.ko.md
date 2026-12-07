@@ -125,3 +125,4 @@ ST12는 종류마다 따로 착수한다. 순서와 범위는 각 도메인 문�
 | ST3a | 완료 — Editor 타깃 `RocksStrata`(Modular), 호스트, `EditorShellApi`, `EditorFramework` 첫 셸(빈 주 창·독), self-test(프레임 3) — 16장 | ST3a 커밋 |
 | ST3b | 완료 — 셸 화면(주 메뉴 File·Edit·Window·Help, 주 독 영역, 상태 표시줄, 패널 둘), `PanelRegistry`, Developer `ToolFontSet`(UiDemo도 사용), self-test 구조 검사 — 16장 | ST3b 커밋 |
 | World 선행 | SP-WD1·SP-WD2 구현(WE1a·WE2·WE3a·WE3b — [World 편집 기반](../WorldEditing.ko.md) 개정 5), SP-AS4 구현(에셋 세션) | 79dbfa0e5 |
+| ST4c 설계 | 17장 개정 2(교차 검증 반영) — 결정 STD17–STD20, 단계 ST4c1–ST4c4 | 17장 |

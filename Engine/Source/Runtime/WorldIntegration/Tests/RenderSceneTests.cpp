@@ -837,13 +837,16 @@ TEST(WorldIntegration_RenderSceneSkyAtmosphere) {
     rig.connection->Commit(true);
 }
 
-// 연결 없이 만든 광원은 장면 handle이 없고, 연결이 늦게 붙으면 다시 만들어 들어간다.
+// 연결 없이 만든 광원·안개·대기는 장면 handle이 없고, 연결이 늦게 붙으면 다시 만들어 들어간다
+// (Renderer 28.6절 RS5e — 늦은 연결은 Render 상태 컴포넌트를 모두 다시 표시한다).
 TEST(WorldIntegration_RenderSceneLateConnectionAddsLights) {
     SceneRig rig;
     REQUIRE(rig.Begin());
     REQUIRE(rig.scene->AttachConnection(nullptr));
     const ObjectHandle light = rig.AddLight<PointLightComponent>();
     REQUIRE(!light.IsNull());
+    REQUIRE(!rig.AddLight<HeightFogComponent>().IsNull());
+    REQUIRE(!rig.AddLight<SkyAtmosphereComponent>().IsNull());
     CHECK(!IsTrue(rig.world->With<PointLightComponent>(
         light, [](PointLightComponent& value) noexcept { return value.HasRenderLight(); })));
     REQUIRE(rig.scene->AttachConnection(rig.connection.Get()));
@@ -851,6 +854,9 @@ TEST(WorldIntegration_RenderSceneLateConnectionAddsLights) {
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets.Size() == 1);
     CHECK(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.fogChanged && frame.packets[0].changes.fog.present);
+    CHECK(frame.packets[0].changes.skyAtmosphereChanged &&
+          frame.packets[0].changes.skyAtmosphere.present);
     rig.connection->Commit(true);
     CHECK(IsTrue(rig.world->With<PointLightComponent>(
         light, [](PointLightComponent& value) noexcept { return value.HasRenderLight(); })));

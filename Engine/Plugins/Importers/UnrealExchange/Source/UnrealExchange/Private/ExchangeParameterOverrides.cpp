@@ -949,6 +949,59 @@ Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSit
     return Result<void>::Success();
 }
 
+Result<void> WriteBakedOverrides(Span<const BakedOverride> overrides,
+                                 const OrderedMap<String, AssetId>& references, JsonWriter& writer,
+                                 Array<ExchangeSettingWarning>& warnings) noexcept {
+    OverrideWriter out{writer, references, warnings, warnings.GetAllocator()};
+    for (const OverrideArray& array : OverrideArrays) {
+        if (!writer.Key(array.rocksKey) || !writer.BeginArray()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0;
+             array.type == material::MaterialParameterType::Texture && index < overrides.Size();
+             ++index) {
+            if (overrides[index].site == nullptr || !writer.BeginObject()) {
+                return Result<void>::Failure(overrides[index].site == nullptr
+                                                 ? ErrorCode::InvalidArgument
+                                                 : ErrorCode::OutOfMemory);
+            }
+
+            if (auto key = out.WriteKey(*overrides[index].site); !key) {
+                return key;
+            }
+
+            if (!writer.Key(ValueField) || !writer.String(overrides[index].value) ||
+                !writer.EndObject()) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        if (!writer.EndArray()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+usize CountParameterOverrides(JsonValue settings, JsonValue staticSwitches,
+                              JsonValue staticMasks) noexcept {
+    usize count = 0;
+    for (const OverrideArray& array : OverrideArrays) {
+        JsonValue items = exchange_detail::Member(settings, array.ueKey);
+        if (array.shape == ValueShape::Switch && staticSwitches.IsValid()) {
+            items = staticSwitches;
+        } else if (array.shape == ValueShape::Mask && staticMasks.IsValid()) {
+            items = staticMasks;
+        }
+
+        count += items.IsArray() ? items.Size() : 0;
+    }
+
+    return count;
+}
+
 bool IsParameterOverrideKey(StringView key) noexcept {
     for (const OverrideArray& array : OverrideArrays) {
         if (array.ueKey == key) {
