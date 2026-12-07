@@ -1,6 +1,6 @@
 ## 41. 편집 거르기·알림·모달과 UI 머티리얼(UW4u — 15장 G4–G6, 9장 UW4u)
 
-- 상태: 개정 4(2026-12-05 — a3a 구현 완료, 41.7절). 개정 3은 a2(41.6절), 개정 2는 a1(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
+- 상태: 개정 6(2026-12-07 — a3b 구현, 41.8절). 개정 5는 a3b 설계 구체화(41.3절 a3b), 개정 4는 a3a 구현(41.7절), 개정 3은 a2(41.6절), 개정 2는 a1(41.5절), 개정 1은 설계. 이 장이 UW4u의 기준이다.
 - 범위: 15장 빈칸 G4(필터 식·필터 칩·검색 콤보)·G5(알림 toast)·G6(모달·대화상자)와 9장 UW4u(UI 머티리얼 연결)다.
 - 나눔:
   - UW4u-a는 머티리얼이 필요 없는 편집 부품이다(ToolElements). a1 거르기, a2 알림, a3 모달·대화상자.
@@ -110,16 +110,37 @@ a3a(모달 창 기반)와 a3b(대화상자 부품)로 나눈다. 단계마다 �
 
 #### a3b 대화상자 부품(ToolElements `Dialogs/`)
 
-1. `CustomDialog`(UE `SCustomDialog`): 제목, 아이콘(선택), 내용 Element, 단추 줄(글자·기본·취소 표지)이다. 단추를 누르면 결과 번호를 알리고 닫는다.
-   - Enter는 기본 단추, Escape는 취소 단추(없으면 창 닫기 = 취소 결과 `CustomDialogClosed`)다. 창 X도 같다.
-   - 창 크기는 내용에 맞춘다(최소·최대 — UE AutoSized).
-   - `Show(from, onResult)`: from의 창 위 모달로 연다(`OpenModalWindow`).
-2. `MessageDialog`(UE `FMessageDialog`·`SMessageDialog`): 메시지 + 표준 단추 묶음(`AppMessageType` — UE `EAppMsgType`: Ok, YesNo, OkCancel, YesNoCancel, CancelRetryContinue, YesNoYesAllNoAll, YesNoYesAllNoAllCancel, YesNoYesAll)이고 결과는 `AppReturnType`(UE `EAppReturnType`)이다.
-   - 아이콘은 정보·경고·오류·질문(UE `EAppMsgCategory`)이다.
-   - 메시지는 고를 수 있는 글자이고 "Copy Message" 단추가 있다(UE SMessageDialog).
-3. `CheckBoxList`(UE `SCheckBoxList`): 머리 "모두" 체크(세 상태 — 일부만이면 Indeterminate) + 항목 체크 목록이다. 머리를 누르면 모두 켬·끔이고, 고른 항목 집합을 낸다. 대화상자 내용으로도 쓴다.
-4. **갤러리**: Editor Parts 탭 "Dialogs" 묶음 — Message(Ok·YesNoCancel·오류), Custom(내용 + 단추 셋), CheckBoxList 대화상자 열기 단추와 결과 글자. 모달 동안 갤러리 창은 입력을 받지 않는다.
-5. **시험**: 대화상자 결과(단추·Enter·Escape·창 X), 표준 단추 묶음과 결과 값, 복사, CheckBoxList 세 상태. self-test 1건(창 안 가짜 모달 서비스 — 내용을 갤러리 위 층에 둔다).
+근거는 UE 5.8 `Engine/Source/Developer/ToolWidgets/{Public,Private}/Dialog/SCustomDialog`·`SMessageDialog`·`DialogUtils`, `SCheckBoxList`, `Engine/Source/Editor/UnrealEd/Private/Dialogs/Dialogs.cpp`(`SChoiceDialog` — 에디터 `FMessageDialog::Open`이 쓰는 대화상자), `GenericPlatformMisc.h`(`EAppMsgType`·`EAppReturnType`·`EAppMsgCategory`)다.
+
+1. **값 형식**(파일마다 하나):
+   - `AppMessageType`(UE `EAppMsgType`): Ok, YesNo, OkCancel, YesNoCancel, CancelRetryContinue, YesNoYesAllNoAll, YesNoYesAllNoAllCancel, YesNoYesAll.
+   - `AppReturnType`(UE `EAppReturnType` — 같은 순서): No, Yes, YesAll, NoAll, Cancel, Ok, Retry, Continue.
+   - `AppMessageCategory`(UE `EAppMsgCategory` — 같은 순서): Warning, Error, Success, Info.
+   - `CustomDialogButtonRole`(UE `SCustomDialog::EButtonRole`): Custom, Cancel, Confirm.
+2. **`CustomDialog`**(UE `SCustomDialog`): 모달 창 안 내용이다(창 자체는 a3a 모달 창 — UE는 SWindow를 상속하지만 Rocks는 창 호스트가 창을 만든다).
+   - `CustomDialogButton`: 글자(`Text`)·툴팁·누름 콜백·역할·`primary`(UE `SetPrimary` — `PrimaryButtonStyle`)·`focus`(UE `SetFocus`)·`enabled`. 단추마다 `SetButtonEnabled(index, enabled)`로 나중에 바꾼다(UE `TAttribute<bool>` 대신).
+   - 인자(UE 기본값): 제목, 내용 Element, 단추 목록, 아이콘(`VectorImageKey` — 비면 없음, 크기 `iconSize` 0이면 아이콘 원래 크기 대신 24), `beforeButtons`(단추 앞 왼쪽 칸 — UE `BeforeButtons`), `rootPadding` 4, `buttonAreaPadding` (20,16,0,0), `contentAreaPadding` 0, `useScrollBox` 참·`scrollBoxMaxHeight` 300, `autoCloseOnButtonPress` 참, `clientSize`(0이면 내용에 맞춤 — UE `ESizingRule::Autosized`), `minButtonWidth` 0(메시지 대화상자는 80 — UE `StandardDialog.MinDesiredSlotWidth`), `uniformButtons` 거짓(참이면 모든 단추 폭이 가장 넓은 단추와 같다 — UE `SChoiceDialog` `SUniformGridPanel`), 단추 사이 8(UE `StandardDialog.SlotPadding` 왼쪽 8).
+   - 배치(UE `Construct`·`CreateContentBox`·`CreateButtonBox`): 테두리(바탕 `ToolPanel.GroupBorder` = 테마 Panel, 여백 rootPadding) 안에 세로로 [아이콘 | 내용(scrollBoxMaxHeight를 넘으면 세로 스크롤)] 줄(채움)과 [beforeButtons | 빈 칸 | 단추들(오른쪽)] 줄(buttonAreaPadding)이다. 단추가 없으면 단추 줄도 없다.
+   - 결과: 단추를 누르면 `LastPressedButton`에 번호를 남기고, autoClose면 창을 닫은 뒤 단추 콜백을 부른다(UE `OnHotkeyPressed` 순서). 창이 닫히면 `onClosed(result)`를 한 번 부른다 — result는 누른 단추 번호, 단추 없이 닫혔으면 `CustomDialogClosed`(-1 — UE `INDEX_NONE`).
+   - 키(UE `FDialogCommands` Confirm=Enter·Cancel=Escape): Enter는 Confirm 역할 단추(마지막 것 — UE "the last with that role"), Escape는 Cancel 역할 단추다. 초점 단추가 Enter를 먼저 받는다(UE `SButton`이 먼저 처리). Escape에 Cancel 단추가 없으면 창을 닫는다(결과 `CustomDialogClosed` — UE는 아무것도 하지 않는다; Rocks는 모든 대화상자를 Escape로 닫을 수 있게 한다).
+   - 창 X·Alt+F4: 닫는다(결과 `CustomDialogClosed` — UE도 창 닫힘이 `OnClosed`이고 `LastPressedButton`은 -1이다).
+   - 처음 초점(UE `CreateButtonBox` 규칙): `focus` 단추가 있으면 마지막 것, 없으면 마지막 primary 또는 Confirm 단추, 없으면 마지막 단추다. 열 때 그 단추에 초점을 준다(UE `SetWidgetToFocusOnActivate`).
+   - 열기: `Show(from, onClosed)` — from이 붙은 창 위 모달로 연다(`OpenModalWindow` — 제목·clientSize, 크기 조절 없음, 창 X는 위 규칙). 이미 열려 있으면 AlreadyExists, 모달 서비스가 없으면 NotReady(`OpenModalWindow`와 같다). `Close(result)`로 코드에서 닫는다.
+3. **`MessageDialog`**(UE 에디터 `SChoiceDialog` — `FMessageDialog::Open`): `CustomDialog`로 만든다.
+   - 인자: 범주(`AppMessageCategory`, 기본 Warning — UE `OpenMsgDlgInt`), 형식(`AppMessageType`), 메시지(`Text`), 제목, `wrapMessageAt` 512.
+   - 단추(UE `SChoiceDialog` switch — 첫 단추가 primary·Confirm): Ok=[Ok], YesNo=[Yes, No], OkCancel=[Ok, Cancel], YesNoCancel=[Yes, No, Cancel], CancelRetryContinue=[Continue, Retry, Cancel], YesNoYesAllNoAll=[Yes, No], YesNoYesAllNoAllCancel=[Yes, No, Cancel], YesNoYesAll=[Yes, No, YesAll]. Cancel 단추는 Cancel 역할이다. 글자는 UE `FDialogButtonTexts`(Loc 키 `ToolElements.Dialog.Yes` 등 — "No"·"Yes"·"Yes All"·"No All"·"Cancel"·"OK"·"Retry"·"Continue").
+   - "Apply to All" 체크 상자(UE `SChoiceDialog` — YesNoYesAllNoAll·YesNoYesAllNoAllCancel만 보임, 다른 형식은 자리만 차지하고 숨음): 켜고 Yes·No를 누르면 결과가 YesAll·NoAll이다. 툴팁 "Make your choice of Yes or No apply to all remaining items in the current operation".
+   - 결과 `onClosed(AppReturnType)`: 누른 단추의 값이다. Escape·창 X는 Cancel이다(UE `SChoiceDialog` — `Response` 초기값 Cancel, `OnKeyDown` Escape → Cancel; Cancel 단추가 없는 형식도 같다).
+   - 배치(UE 값): rootPadding 16, 아이콘 24(위 정렬), 메시지 왼쪽 16, 내용 최대 높이 550(UE `MaxHeight(550)` — 넘으면 스크롤), 단추 줄 위 32, 단추 최소 폭 80·같은 폭. 메시지 글꼴은 Normal(UE `StandardDialog.LargeFont` = Normal).
+   - 아이콘(UE `FDialogUtils::GetMessageCategoryIcon` — `*WithColor.Large`): Warning·Error는 경고 삼각형(`icons::Warning`)에 Warning·Error 색, Success는 `icons::Success`에 Success 색, Info는 `icons::Info`에 Foreground다.
+   - 복사(UE "Copy Message"): 단추 줄 왼쪽 SimpleButton(`icons::Copy`, 툴팁 "Copy the text in this message to the clipboard (CTRL+C)")과 Ctrl+C(macOS Cmd+C)가 메시지를 클립보드에 쓴다(`Platform::writeClipboardText` — 없으면 Unsupported를 Warning 로그). 메시지는 고를 수 없는 글자다(UE `STextBlock`와 같다 — 복사 단추·Ctrl+C로 대신한다).
+4. **`CheckBoxList`**(UE `SCheckBoxList`): 머리 줄([모두 체크 상자 | 항목 열 글자]) + 체크 목록(ListView, 선택 없음)이다.
+   - 인자: 항목 열 글자(`itemHeaderLabel`), `includeGlobalCheckBoxInHeaderRow` 참(거짓이면 머리 체크 상자를 숨기고 자리는 둔다 — UE Hidden), 바뀜 콜백(항목 번호, 머리 체크면 -1 — UE `OnItemCheckStateChanged`).
+   - 항목: `AddItem(Text, checked)`·`AddItem(Element, checked)` → 번호, `RemoveItem(index)`, `RemoveAll()`, `IsItemChecked(index)`(범위 밖은 거짓), `Values(out)`(UE `GetValues`), `Count()`.
+   - 머리 체크 상태(UE `UpdateAllChecked`): 켠 것·끈 것이 섞이면 Indeterminate, 모두 켜짐이면 Checked, 그 밖(빈 목록 포함)은 Unchecked. 머리를 누르면 Checked가 아니면 모두 켜고 Checked면 모두 끈다(UE `SCheckBox` 토글 — Indeterminate → Checked).
+   - 열: 체크 열 고정 폭 23(UE `CheckBoxColumnWidth`), 항목 열 채움. 머리 칸 안 체크 상자를 위해 `HeaderColumnArgs::content`(UE `SHeaderRow::Column` `HeaderContent`)를 더한다 — 열 머리 칸이 글자 대신 그 요소를 담는다.
+5. **갤러리**: Editor Parts 탭 "Dialogs" 묶음 — Message 단추 셋(Ok 정보, YesNoCancel 경고, YesNoYesAllNoAll 오류), Custom 단추(내용 글자 + 단추 셋 "Save"(primary·Confirm)·"Don't Save"·"Cancel"(Cancel)), Check List 단추(CheckBoxList 대화상자 — OK·Cancel)와 마지막 결과 글자. 모달 동안 갤러리 창은 입력을 받지 않는다(a3a).
+6. **시험**: `CustomDialog` 결과(단추 번호·Enter=Confirm·Escape=Cancel·Cancel 없는 Escape·창 X=-1, 처음 초점 규칙, autoClose 끔, 이미 열림, 서비스 없음 NotReady, 단추 끄기), `MessageDialog` 형식별 단추·결과 값·Apply to All·Escape·X=Cancel·복사(단추·Ctrl+C·클립보드 없음), `CheckBoxList` 세 상태·머리 토글·추가·빼기·콜백 번호, HeaderRow 머리 칸 내용. 시험의 모달 서비스는 가짜(내용을 두 번째 Application 루트로 두고 닫힘을 센다)다. self-test 292 `DialogsFailed`(갤러리 Dialogs 단추로 열고 단추·키로 닫아 결과 글자 확인 — self-test Application에 가짜 모달 서비스를 달아 내용을 갤러리 위 Overlay 층에 둔다).
 
 ### 41.4 UW4u-b UI 머티리얼(9장 UW4u)
 
@@ -168,3 +189,23 @@ a3a(모달 창 기반)와 a3b(대화상자 부품)로 나눈다. 단계마다 �
 6. **닫기**: 모달 창 X·Alt+F4는 `onCloseRequested`(비면 바로 닫기)다. 막힌 창의 닫기 요청은 지우고 모달을 앞으로 가져온다(주 창이 모달 동안 닫히지 않는다). owner가 빠지면 그 모달도 닫는다. 맨 위가 닫히면 아래 모달이나 owner가 앞으로 온다.
 7. **플랫폼**: `WindowDesc::minimizable`·`maximizable`(모달은 끔 — 직접 그린 제목 막대의 최소화·최대화 단추도 끈다, UE `SWindowTitleBar` `IsEnabled(HasMinimizeBox)` — 단추는 남는다), `WindowDesc::owner`·`centerOnOwner`, `Window::SetClientSize`·`CenterOn`은 Win64만 구현했다(그 밖은 Unsupported — 내용에 맞춤은 Warning을 남기고 첫 크기로 보인다). 다른 플랫폼 owner는 무시한다.
 8. **시험**: `UiWindowHost_ModalWindowBlocksOwnerInputAndStacks`(창 공장 설정·내용에 맞춤·owner 입력·키·닫기 차단·누름 시 앞으로·쌓임·X 콜백·닫힌 뒤 앞으로·다시 입력), `UiWindowHost_ModalWindowServiceOpensFromElements`(서비스 경로·이미 트리에 있는 내용·창 밖 NotReady).
+
+### 41.8 a3b 구현 중 정한 것(개정 6)
+
+1. **자리**: 값 형식·`CustomDialogButton`·`CustomDialog`·`MessageDialog`는 ToolElements `Dialogs/`, `CheckBoxList`는 `Controls/`다(UE `SCheckBoxList`도 `Dialog/` 밖 — 대화상자 밖에서도 쓴다). 체크 목록 행은 비공개 `CheckBoxListRow`(열 머리 `ColumnLayout` 자리에 체크 상자·항목 요소를 둔다)다.
+2. **MessageDialog는 CustomDialog를 상속한다**: `Initialize(Args)`·`Show(from, ResultCallback)`가 바탕의 같은 이름을 가린다(결과는 단추 번호를 `AppReturnType`으로 바꿔 알린다 — 바탕 포인터로 부른 `Show`는 번호다). Ctrl/Cmd+C는 `OnKeyEvent` 재정의다. `Platform`은 값으로 쥔다(갤러리·편집기가 지역 값을 넘긴다).
+3. **Enter**: 메시지 대화상자도 첫 단추가 Confirm이라 Enter가 그 단추다(UE `SChoiceDialog`는 초점 단추만 Enter를 받는다 — 처음 초점이 첫 단추라 보통 같다).
+4. **Apply to All**: 결과를 바꿀 때 체크 상자가 보이는지도 본다(숨은 형식에서 코드로 켠 상태는 무시 — UE는 형식으로 본다, 결과가 같다).
+5. **스크롤 상자**: `useScrollBox`면 내용을 `ScrollView` 안에 두고 `SizeBox` 최대 높이로 감싼다. 체크 목록처럼 제 높이를 가진 내용은 `useScrollBox = false`로 둔다(갤러리 Check List).
+6. **단추 칸**: `uniformButtons`면 `UniformGrid`(칸 왼쪽 8, 최소 칸 폭 `minButtonWidth`), 아니면 `HorizontalStack`(단추마다 앞 8·최소 폭). 칸은 단추 줄 남은 폭의 오른쪽 끝이다. `beforeButtons`는 왼쪽 제 폭 칸이다. 메시지 대화상자의 `beforeButtons`는 [복사 단추 | 16 | Apply to All](숨은 형식은 자리만)이다.
+7. **체크 상태 묶음**: 머리·행 체크 상자는 `CheckBox::BindState`로 모델을 따른다(UE `IsChecked` 속성) — 누르면 바뀔 값만 알리고 모델이 바뀌면 다음 속성 갱신에서 따라온다. 행은 항목 키(더한 순서로 커지는 수 — 이분 탐색)로 항목을 찾는다. `SetItemChecked`(Rocks 추가 — 콜백 없음)를 더했다. 행 높이는 `Measured`(최소 20)다.
+8. **수명**: `CustomDialog::Finish`·`PressButton`은 자기를 붙잡고 창 닫기 → 단추 콜백 → `onClosed` 순서로 부른다(콜백 안에서 대화상자를 놓아도 된다 — 닫힌 창이 다음 프레임에 빠질 때 풀린다). 창 요청의 콜백은 대화상자를 약하게 잡는다. 열 때마다 `LastPressedButton`을 비운다. 처음 초점은 열 때 한 번 `Application::Find(*this)`(모달 창 Application)로 준다 — 없으면 Debug 로그(UE는 창이 활성이 될 때마다 준다 — 모달은 열린 동안 앞에 있으므로 한 번으로 둔다).
+11. **닫힌 뒤 입력**: 창은 다음 프레임에 빠지므로 같은 입력 묶음의 누름·키가 닫힌 대화상자에 더 올 수 있다. 닫힌 대화상자의 `PressButton`은 NotReady(단추 누름이면 Debug 로그), 키는 처리하지 않는다 — 단추 콜백은 한 번만 불린다.
+12. **키 조합**: Enter·Escape는 수식 키 없는 첫 누름만이다(UE `FDialogCommands`는 수식 키 없는 조합, 명령은 반복 없음). 키를 누른 채 새 대화상자가 떠도 자동 반복이 바로 확정하지 않는다. 꺼진 단추는 단축키로도 눌리지 않는다(UE `OnHotkeyPressed`는 enabled를 보지 않는다 — Rocks는 꺼진 단추를 누를 수 없게 맞춘다). Cancel 단추가 꺼져 있으면 Escape로 닫히지 않는다(창 X는 닫는다).
+13. **다시 열기**: 닫은 창이 빠지기 전(같은 프레임, `onClosed` 안 포함)에는 내용이 아직 그 창에 붙어 있어 `Show`가 InvalidArgument다(창 호스트 내용 검사 — 41.7절 5). 다음 프레임부터 다시 연다.
+14. **호스트가 뺀 창**: `ModalWindowRequest::onRemoved`를 더했다 — `CloseModal` 없이 창이 빠지면(owner 창이 빠짐·창 집합 정리) 한 번 부른다(UiWindowSet `OnWindowRemovedForModal` — 닫는 중이던 창은 부르지 않는다). `CustomDialog`는 단추 없이 닫힌 것(`CustomDialogClosed`)으로 알린다(UE 창 닫힘 `OnClosed`는 사유와 무관).
+15. **실패한 Initialize**: 반쯤 만든 단추 상태(단추·역할·처음 초점, MessageDialog의 값·복사 단추·Apply to All)를 되돌린다. 바탕·여백은 남지만 자식이 없어 보이지 않는다.
+16. **체크 목록 항목**: 다른 트리에 있는 요소(부모 있음·다른 Application 루트)는 `AddItem`이 InvalidArgument다(조용히 떼어 오지 않는다). 행은 다른 체크 목록 행에 묶였던 항목만 떼어 온다.
+17. **스크롤 칸**: 스크롤 상자 경로도 내용 칸이 남은 폭을 채운다(UE `SHorizontalBox` 슬롯 기본이 FillWidth(1) — 스크롤 없는 경로의 명시 FillWidth와 같다).
+9. **갤러리**: Editor Parts 탭 "Dialogs" 행(Message Info·Message Warning·Message Error·Custom·Check List 단추와 "Last result:" 글자). Custom은 경고 아이콘을 단다. Check List는 `Rock_*` 넷(번갈아 켬)이고 결과에 켠 수를 남긴다.
+10. **시험**: `ToolElements_CustomDialog*`(11건 — 단추 번호·제목·다시 열기, Enter·Escape·초점, Cancel 없는 Escape·창 X·같은 프레임 다시 열기·Close(값), autoClose 끔, 꺼진 단추, 처음 초점 규칙, 서비스 없음·초기화 오류, 콜백 안 놓기와 다음 프레임 해제, 닫힌 뒤 누름·키, 반복·수식 키, 호스트가 뺀 창), `UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval`의 `onRemoved`(owner 제거는 부름·CloseModal은 안 부름), `ToolElements_MessageDialog*`(5건 — 형식별 단추·값·Apply to All 보임, Apply to All 결과, Escape·X=Cancel·Enter, 복사 단추·Ctrl+C·클립보드 없음, 초기화 오류), `ToolElements_CheckBoxList*`(4건 — 세 상태·추가·빼기·값, 머리 토글, 행 토글 번호·머리 숨김, 오류·다른 트리 요소·머리 칸 내용). 시험 공용 틀은 `DialogTestBench.h`(가짜 모달 서비스 — 닫힌 내용은 다음 프레임에 뗀다). self-test 292 `DialogsFailed`(Info OK, Warning Escape=Cancel·처음 초점, Error Apply to All=Yes All, Custom Enter=Save, Check List 머리 체크 뒤 OK=4 of 4 — `SelfTestModalService`가 내용을 갤러리 Overlay 층 2에 둔다).

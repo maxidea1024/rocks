@@ -450,8 +450,14 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     // 크기: 최대 너비로 자르고, 최소 높이로 키우고, 최소 크기가 첫 크기다.
     ModalContent wide;
     REQUIRE(wide.Build(bench.allocator, {500, 20}));
-    auto clamped = bench.windows.AddModalWindow(
-        {.title = "Clamp", .minSize = {120, 80}, .maxSize = {300, 0}}, wide.root, *bench.primary);
+    int32 clampedRemoved = 0;
+    auto clamped =
+        bench.windows.AddModalWindow({.title = "Clamp",
+                                      .minSize = {120, 80},
+                                      .maxSize = {300, 0},
+                                      .onRemoved = Delegate<void()>::CreateLambda(
+                                          [&clampedRemoved]() noexcept { ++clampedRemoved; })},
+                                     wide.root, *bench.primary);
     REQUIRE(clamped);
     FakeModalWindow& clampedFake = *bench.made[bench.made.Size() - 1];
     CHECK(bench.lastDesc.width == 120 && bench.lastDesc.height == 80);
@@ -459,6 +465,8 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     CHECK(clampedFake.width == 300 && clampedFake.height == 80 && clampedFake.visible);
     REQUIRE(bench.windows.CloseModalWindow(clamped.Value()));
     REQUIRE(bench.Step());
+    // CloseModal로 닫은 창은 빠져도 onRemoved를 부르지 않는다.
+    CHECK(clampedRemoved == 0);
     // 원하는 크기가 0인 내용은 첫 크기로 보인다(숨은 채 owner만 막지 않는다).
     auto empty = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
     REQUIRE(empty);
@@ -493,8 +501,13 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     REQUIRE(ownerWindow);
     ModalContent owned;
     REQUIRE(owned.Build(bench.allocator));
-    auto ownedId = bench.windows.AddModalWindow({.title = "Owned", .size = {100, 60}}, owned.root,
-                                                *ownerWindow.Value());
+    int32 ownedRemoved = 0;
+    auto ownedId =
+        bench.windows.AddModalWindow({.title = "Owned",
+                                      .size = {100, 60},
+                                      .onRemoved = Delegate<void()>::CreateLambda(
+                                          [&ownedRemoved]() noexcept { ++ownedRemoved; })},
+                                     owned.root, *ownerWindow.Value());
     REQUIRE(ownedId);
     UiWindow* ownedWindow = bench.windows.FindModalWindow(ownedId.Value());
     REQUIRE(ownedWindow);
@@ -504,6 +517,8 @@ TEST(UiWindowHost_ModalWindowCallbacksSizesAndOwnerRemoval) {
     bench.windows.Remove(*ownerWindow.Value());
     CHECK(order.kept && order.removed.Size() == 2 && order.removed[0] == ownedWindow &&
           bench.windows.ActiveModalWindow() == nullptr);
+    // CloseModal 없이 빠졌으므로 받는 쪽에 한 번 알린다.
+    CHECK(ownedRemoved == 1);
     bench.windows.RemoveListener(order);
 }
 

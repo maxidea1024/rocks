@@ -227,6 +227,8 @@ private:
         SlotHandle window{};
         SlotHandle owner{};
         Delegate<void()> onCloseRequested{};
+        // CloseModal 없이 빠지면 부른다(ModalWindowRequest::onRemoved).
+        Delegate<void()> onRemoved{};
         Vec2 minSize{};
         Vec2 maxSize{};
         bool autoSize = false;

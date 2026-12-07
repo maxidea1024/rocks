@@ -26,4 +26,12 @@ Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
                                   const SharedPtr<NotificationList>& notifications,
                                   Delegate<void()>&& show, uint32 width, uint32 height) noexcept;
 
+// 요소 하나를 제 원하는 크기로 찍는다(Docs/Design/UiToolkit 41.3절 — 내용에 맞춘 모달 창 내용,
+// Saved/UiDemo/<name>). 넓은 한도(ElementCaptureMeasureExtent)로 한 번 재고 그 크기(올림)로 그린다.
+// 원하는 크기가 0이거나 한도를 넘으면 InvalidArgument다.
+inline constexpr float ElementCaptureMeasureExtent = 2048.0f;
+Result<void> CaptureElement(Allocator& allocator, UiRenderer& renderer,
+                            const SharedPtr<Element>& element, VectorImageAtlas& icons,
+                            FontText& font, StringView name) noexcept;
+
 } // namespace rocks::ui::gallery

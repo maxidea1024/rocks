@@ -3,6 +3,7 @@
 #include "../DemoCapture.h"
 
 #include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiCore/ManualClock.h>
@@ -220,6 +221,54 @@ Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
     }
 
     return WritePpm(allocator, "Gallery-Notifications.ppm", rgba.View(), width, height);
+}
+
+Result<void> CaptureElement(Allocator& allocator, UiRenderer& renderer,
+                            const SharedPtr<Element>& element, VectorImageAtlas& icons,
+                            FontText& font, StringView name) noexcept {
+    if (!element) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ManualClock clock;
+    Application app(allocator);
+    app.SetClock(clock.Function());
+    app.SetRoot(element);
+    app.SetVectorImageResolver(&icons);
+    ROCKS_ON_SCOPE_EXIT {
+        app.SetRoot({});
+    };
+    const Vec2 extent(ElementCaptureMeasureExtent, ElementCaptureMeasureExtent);
+    app.BeginFrame();
+    if (auto arranged = app.PrepareLayout(Geometry::Root(extent, {}), 1); !arranged) {
+        return arranged;
+    }
+
+    const Vec2 desired = element->GetDesiredSize();
+    if (!(desired.x > 0) || !(desired.y > 0) || desired.x > extent.x || desired.y > extent.y) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto width = static_cast<uint32>(math::Ceil(desired.x));
+    const auto height = static_cast<uint32>(math::Ceil(desired.y));
+    auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer.ReleaseTexture(target.Value());
+    };
+    clock.Advance(CaptureFrameSeconds);
+    app.BeginFrame();
+    Array<uint8> rgba(allocator);
+    auto rendered = Render(allocator, renderer, target.Value(), app, element, icons, font, width,
+                           height, 0, rgba);
+    if (!rendered) {
+        return rendered;
+    }
+
+    return WritePpm(allocator, name, rgba.View(), width, height);
 }
 
 } // namespace rocks::ui::gallery
