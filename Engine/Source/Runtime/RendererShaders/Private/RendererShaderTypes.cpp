@@ -23,6 +23,8 @@ constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
+constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
+constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -329,6 +331,41 @@ constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
 constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
     MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
 
+// 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷)다.
+constexpr shader::ShaderParameterLayout DistortionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeDistortionPass(shader::ShaderTypeName name, StringView entry,
+                                                    uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, DistortionSource, entry, stage, &MaterialPassShouldCompile<&DistortionPassNeeded>, 0);
+    desc.parameterLayouts = DistortionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistortionVertexDesc =
+    MakeDistortionPass(DistortionVertexType, "DistortionVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc DistortionPixelDesc =
+    MakeDistortionPass(DistortionPixelType, "DistortionPixel", shader::ShaderStagePixel);
+
+// 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DistortionApplyParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeDistortionApplyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        DistortionApplyPixelType, DistortionApplySource, "DistortionApplyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = DistortionApplyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistortionApplyPixelDesc = MakeDistortionApplyPixel();
+
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
                                                    &ForwardOpaqueVertexDesc,
@@ -347,6 +384,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &HeightFogPixelDesc,
                                                    &TranslucentVertexDesc,
                                                    &TranslucentPixelDesc,
+                                                   &DistortionVertexDesc,
+                                                   &DistortionPixelDesc,
+                                                   &DistortionApplyPixelDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
@@ -400,6 +440,10 @@ bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) no
            traits.blendMode == BlendMode::Modulate || traits.blendMode == BlendMode::AlphaComposite;
 }
 
+bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return TranslucentPassNeeded(traits) && traits.usesDistortion;
+}
+
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) &&
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
@@ -433,6 +477,8 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, !translucent) &&
         present(GBufferPixelDesc, !translucent) && present(TranslucentVertexDesc, translucent) &&
         present(TranslucentPixelDesc, translucent) &&
+        present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
+        present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&
         present(DepthPassVertexDesc, all || DepthPassVertexNeeded(traits)) &&
         present(DepthPassPixelDesc, all || DepthPassPixelNeeded(traits)) &&
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&

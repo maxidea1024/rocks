@@ -21,14 +21,34 @@ ROCKS_STRUCT()
 struct ZoneInteriorSettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float exteriorVolume = 1.0f;
-    ROCKS_PROPERTY() float exteriorTime = 0.5f;
-    ROCKS_PROPERTY() float exteriorLowPassFrequency = MaxAttenuationFilterFrequency;
-    ROCKS_PROPERTY() float exteriorLowPassTime = 0.5f;
-    ROCKS_PROPERTY() float interiorVolume = 1.0f;
-    ROCKS_PROPERTY() float interiorTime = 0.5f;
-    ROCKS_PROPERTY() float interiorLowPassFrequency = MaxAttenuationFilterFrequency;
-    ROCKS_PROPERTY() float interiorLowPassTime = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 1,
+                   Help = "Volume of sounds outside the zone heard from inside.")
+    float exteriorVolume = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
+                   Help = "Time to fade to the exterior volume.")
+    float exteriorTime = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 20000, Units = "Hertz",
+                   DisplayName = "Exterior LPF",
+                   Help = "Low pass cutoff for sounds outside the zone heard from inside.")
+    float exteriorLowPassFrequency = MaxAttenuationFilterFrequency;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
+                   DisplayName = "Exterior LPFTime",
+                   Help = "Time to fade to the exterior low pass cutoff.")
+    float exteriorLowPassTime = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 1,
+                   Help = "Volume of sounds inside the zone heard from outside.")
+    float interiorVolume = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
+                   Help = "Time to fade to the interior volume.")
+    float interiorTime = 0.5f;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Max = 20000, Units = "Hertz",
+                   DisplayName = "Interior LPF",
+                   Help = "Low pass cutoff for sounds inside the zone heard from outside.")
+    float interiorLowPassFrequency = MaxAttenuationFilterFrequency;
+    ROCKS_PROPERTY(Edit, Category = "Interior Settings", Min = 0, Units = "Seconds",
+                   DisplayName = "Interior LPFTime",
+                   Help = "Time to fade to the interior low pass cutoff.")
+    float interiorLowPassTime = 0.5f;
 };
 
 // 영역 안에서 버스 효과 체인을 바꾼다(UE FAudioVolumeSubmixOverrideSettings — chain이 비면 건너뜀).

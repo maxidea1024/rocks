@@ -387,47 +387,89 @@ protected:
     }
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "staticMesh") SoftObjectRef<StaticMesh> staticMesh_;
-    ROCKS_PROPERTY(ReadOnly, Name = "forcedLodModel") int32 forcedLodModel_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "minLod") int32 minLod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideMinLod") bool overrideMinLod_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "wireframeColorOverride")
+    ROCKS_PROPERTY(ReadOnly, Name = "staticMesh", Edit, Category = "Static Mesh")
+    SoftObjectRef<StaticMesh> staticMesh_;
+    ROCKS_PROPERTY(ReadOnly, Name = "forcedLodModel", Edit, Advanced, Category = "LOD", Min = 0,
+                   Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
+    int32 forcedLodModel_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "minLod", Edit, Advanced, Category = "LOD", Min = 0,
+                   EnableIf = "overrideMinLod", DisplayName = "Min LOD")
+    int32 minLod_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideMinLod", Edit, Advanced, Category = "LOD",
+                   DisplayName = "Override Min LOD")
+    bool overrideMinLod_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "wireframeColorOverride", Edit, Advanced,
+                   Category = "Rendering", EnableIf = "overrideWireframeColor")
     Color wireframeColorOverride_ = DefaultWireframeColor;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideWireframeColor") bool overrideWireframeColor_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "worldPositionOffsetDisableDistance")
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideWireframeColor", Edit, Category = "Rendering",
+                   InlineToggle)
+    bool overrideWireframeColor_ = false;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "worldPositionOffsetDisableDistance", Edit, Advanced,
+        Category = "Rendering", Min = 0, Units = "Centimeters",
+        Help = "Distance beyond which world position offset is off. Zero means no limit.")
     int32 worldPositionOffsetDisableDistance_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffset")
+    ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffset", Edit, Advanced,
+                   Category = "Rendering")
     bool evaluateWorldPositionOffset_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "worldPositionOffsetWritesVelocity")
+    ROCKS_PROPERTY(ReadOnly, Name = "worldPositionOffsetWritesVelocity", Edit, Advanced,
+                   Category = "Rendering")
     bool worldPositionOffsetWritesVelocity_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffsetInRayTracing")
+    ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffsetInRayTracing", Edit, Advanced,
+                   Category = "Ray Tracing")
     bool evaluateWorldPositionOffsetInRayTracing_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceNaniteForMasked") bool forceNaniteForMasked_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite") bool disallowNanite_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceNaniteForMasked", Edit, Advanced, Category = "Rendering")
+    bool forceNaniteForMasked_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering")
+    bool disallowNanite_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite") bool forceDisableNanite_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "nanitePixelProgrammableDistance")
+    ROCKS_PROPERTY(ReadOnly, Name = "nanitePixelProgrammableDistance", Edit, Advanced,
+                   Category = "Rendering", Min = 0, Units = "Centimeters")
     float nanitePixelProgrammableDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideLightMapRes") bool overrideLightMapRes_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "overriddenLightMapRes")
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideLightMapRes", Edit, Category = "Lighting",
+                   InlineToggle)
+    bool overrideLightMapRes_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "overriddenLightMapRes", Edit, Category = "Lighting", Min = 4,
+                   Max = 4096, Step = 4, EnableIf = "overrideLightMapRes",
+                   Help = "Light map resolution. Must be a multiple of 4.")
     int32 overriddenLightMapRes_ = DefaultOverriddenLightMapRes;
-    ROCKS_PROPERTY(ReadOnly, Name = "castDistanceFieldIndirectShadow")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "castDistanceFieldIndirectShadow", Edit, Advanced, Category = "Lighting",
+        EnableIf = "mobility != ComponentMobility::Static && castShadow && castDynamicShadow",
+        DisplayName = "Distance Field Indirect Shadow")
     bool castDistanceFieldIndirectShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "distanceFieldIndirectShadowMinVisibility")
+    ROCKS_PROPERTY(ReadOnly, Name = "distanceFieldIndirectShadowMinVisibility", Edit, Advanced,
+                   Category = "Lighting", Min = 0, Max = 1,
+                   EnableIf = "mobility != ComponentMobility::Static && castShadow && "
+                              "castDynamicShadow && castDistanceFieldIndirectShadow",
+                   DisplayName = "Distance Field Indirect Shadow Min Visibility")
     float distanceFieldIndirectShadowMinVisibility_ =
         DefaultDistanceFieldIndirectShadowMinVisibility;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideDistanceFieldSelfShadowBias")
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideDistanceFieldSelfShadowBias", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "affectDistanceFieldLighting")
     bool overrideDistanceFieldSelfShadowBias_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "distanceFieldSelfShadowBias")
+    ROCKS_PROPERTY(ReadOnly, Name = "distanceFieldSelfShadowBias", Edit, Advanced,
+                   Category = "Lighting", Min = 0,
+                   EnableIf = "overrideDistanceFieldSelfShadowBias && affectDistanceFieldLighting")
     float distanceFieldSelfShadowBias_ = 0.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "useSubDivisions") bool useSubDivisions_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "subDivisionStepSize")
     int32 subDivisionStepSize_ = DefaultSubDivisionStepSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "useDefaultCollision") bool useDefaultCollision_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles") bool sortTriangles_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "reverseCulling") bool reverseCulling_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreInstanceForTextureStreaming")
+    ROCKS_PROPERTY(ReadOnly, Name = "useDefaultCollision", Edit, Category = "Collision",
+                   Help = "Use the collision settings of the mesh.")
+    bool useDefaultCollision_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
+    bool sortTriangles_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "reverseCulling", Edit, Advanced, Category = "Lighting")
+    bool reverseCulling_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "ignoreInstanceForTextureStreaming", Edit, Advanced,
+                   Category = "Texture Streaming")
     bool ignoreInstanceForTextureStreaming_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "streamingDistanceMultiplier")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "streamingDistanceMultiplier", Edit, Advanced,
+        Category = "Texture Streaming", Min = 0,
+        Help =
+            "Scale of the texture streaming resolution for UV 0. Higher values stream more detail.")
     float streamingDistanceMultiplier_ = 1.0f;
 
     // 메시 로드 통지 함수다(33.4절 — 에셋 범위에서 사본, World 범위에서 넣기).

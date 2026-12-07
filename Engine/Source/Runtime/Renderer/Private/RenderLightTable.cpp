@@ -240,6 +240,26 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         fog_ = changes.fog;
     }
 
+    if (changes.skyAtmosphereChanged) {
+        const RenderSkyAtmosphereDesc& atmosphere = changes.skyAtmosphere;
+        const bool valid =
+            !atmosphere.present ||
+            (atmosphere.bottomRadiusKm > 0.0f &&
+             atmosphere.topRadiusKm > atmosphere.bottomRadiusKm &&
+             IsFinite(atmosphere.rayleighScattering) && IsFinite(atmosphere.mieExtinction) &&
+             IsFinite(atmosphere.absorptionExtinction) && IsFinite(atmosphere.planetCenterKm) &&
+             IsNonNegative(atmosphere.rayleighScattering) &&
+             IsNonNegative(atmosphere.mieScattering) && IsNonNegative(atmosphere.mieAbsorption) &&
+             IsNonNegative(atmosphere.absorptionExtinction));
+        if (!valid) {
+            Violation(
+                "sky atmosphere", RenderLightId{},
+                "sky atmosphere radii or coefficients are not finite, ordered and non-negative");
+        } else {
+            atmosphere_ = atmosphere;
+        }
+    }
+
     if (changes.skyLightChanged) {
         const RenderSkyLightDesc& sky = changes.skyLight;
         if (!IsFinite(sky.color) || !IsFinite(sky.lowerHemisphereColor) ||

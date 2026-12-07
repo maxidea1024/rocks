@@ -8,7 +8,8 @@
 namespace rocks {
 
 // 하늘·공기 원근을 만드는 대기다(UE USkyAtmosphereComponent — Docs/Design/EngineRuntime 27.2절).
-// 데이터만 있다: 렌더(RS9) 연결 전에는 그리지 않는다.
+// Render 상태는 광원과 같은 RenderLightScene에 들어가고(Renderer 28.5절 — 렌더 장면은 가장 최근에
+// 추가된 대기를 쓴다), 값·위치가 바뀌면 다시 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS()
@@ -34,8 +35,18 @@ public:
     // 행성 중심(km)이다(UE SkyAtmosphereCommonData.cpp:166 — 27.2절).
     Vec3d PlanetCenterKm() const noexcept;
 
+protected:
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    void OnTransformUpdated() noexcept override;
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings") SkyAtmosphereSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Planet", FlattenStruct)
+    SkyAtmosphereSettings settings_;
+    // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
+    ROCKS_NATIVE() uint32 renderAtmosphereIndex_ = 0;
+    ROCKS_NATIVE() uint32 renderAtmosphereGeneration_ = 0;
 };
 
 } // namespace rocks

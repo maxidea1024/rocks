@@ -337,17 +337,35 @@ private:
     Result<Vec3d> ToLocalVector(const Vec3d& world) const noexcept;
     Quatd LocalQuaternionAtKey(float key) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "position") InterpCurve<Vec3d> position_;
-    ROCKS_PROPERTY(ReadOnly, Name = "rotation") InterpCurve<Quatd> rotation_;
-    ROCKS_PROPERTY(ReadOnly, Name = "scale") InterpCurve<Vec3d> scale_;
-    ROCKS_PROPERTY(ReadOnly, Name = "reparamStepsPerSegment")
+    ROCKS_PROPERTY(ReadOnly, Name = "position", Edit, Category = "Points",
+                   Help = "Point positions in local space.")
+    InterpCurve<Vec3d> position_;
+    ROCKS_PROPERTY(ReadOnly, Name = "rotation", Edit, Category = "Points",
+                   Help = "Point rotations in local space.")
+    InterpCurve<Quatd> rotation_;
+    ROCKS_PROPERTY(ReadOnly, Name = "scale", Edit, Category = "Points", Help = "Point scales.")
+    InterpCurve<Vec3d> scale_;
+    ROCKS_PROPERTY(ReadOnly, Name = "reparamStepsPerSegment", Edit, Advanced, Category = "Spline",
+                   Min = 4, Max = 100,
+                   Help = "Samples per segment used to map distance to the spline parameter.")
     int32 reparamStepsPerSegment_ = DefaultReparamStepsPerSegment;
-    ROCKS_PROPERTY(ReadOnly, Name = "duration") float duration_ = DefaultDuration;
-    ROCKS_PROPERTY(ReadOnly, Name = "stationaryEndpoints") bool stationaryEndpoints_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "closedLoop") bool closedLoop_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "loopPositionOverride") bool loopPositionOverride_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "loopPosition") float loopPosition_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "defaultUpVector")
+    ROCKS_PROPERTY(ReadOnly, Name = "duration", Edit, Category = "Spline", Min = 0,
+                   Units = "Seconds", Help = "Time to travel the whole spline.")
+    float duration_ = DefaultDuration;
+    ROCKS_PROPERTY(ReadOnly, Name = "stationaryEndpoints", Edit, Advanced, Category = "Spline",
+                   EnableIf = "!closedLoop", Help = "Keep the tangents at the end points at zero.")
+    bool stationaryEndpoints_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "closedLoop", Edit, Category = "Spline",
+                   Help = "Connect the last point back to the first.")
+    bool closedLoop_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "loopPositionOverride", Edit, Category = "Spline", InlineToggle)
+    bool loopPositionOverride_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "loopPosition", Edit, Category = "Spline",
+                   EnableIf = "loopPositionOverride",
+                   Help = "Input key at which a closed loop returns to the first point.")
+    float loopPosition_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "defaultUpVector", Edit, Category = "Spline",
+                   Help = "Up direction used when a point has no rotation.")
     Vec3d defaultUpVector_ = Vec3d(0.0, 0.0, 1.0);
     // 유도 값이다(25.4절 — 영속하지 않는다).
     ROCKS_NATIVE() mutable Array<ReparamEntry> reparam_;

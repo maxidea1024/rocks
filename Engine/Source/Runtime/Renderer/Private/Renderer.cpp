@@ -491,6 +491,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.materialDepthBatches.Clear();
         result.baseBatches.Clear();
         result.translucentBatches.Clear();
+        result.distortionBatches.Clear();
         // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
         // 정한다).
         struct PassBatches {
@@ -517,14 +518,24 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
         // 투명(28.3절)은 view마다 뒤 → 앞이다.
         auto translucent = AppendTranslucentBatches(
-            scene, gpuScene, result.visibleRows.View(), result.view.cameraLocation,
-            maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
-            &instanceCandidates_);
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
+            result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+            result.translucentBatches, &instanceCandidates_);
         if (!translucent) {
             return Result<void>::Failure(translucent.Error());
         }
 
         skipped += translucent.Value();
+        // 굴절 누적(28.4절)도 같은 규칙이다.
+        auto distortion = AppendTranslucentBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::Distortion,
+            result.view.cameraLocation, maxInstanceIndices_, *allocator_, instanceIndices_,
+            result.distortionBatches, &instanceCandidates_);
+        if (!distortion) {
+            return Result<void>::Failure(distortion.Error());
+        }
+
+        skipped += distortion.Value();
         if (!result.historyReset) {
             auto velocity = AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,

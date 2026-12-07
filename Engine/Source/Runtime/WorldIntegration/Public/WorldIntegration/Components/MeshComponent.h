@@ -159,12 +159,19 @@ private:
     void FinishMaterialSettling() noexcept;
     static void OnMaterialReady(const ComponentAssetReady& ready) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideMaterials")
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideMaterials", Edit, Advanced, Category = "Rendering",
+                   Help = "Materials used instead of the mesh materials, by slot.")
     Array<SoftObjectRef<MaterialBase>> overrideMaterials_;
-    ROCKS_PROPERTY(ReadOnly, Name = "overlayMaterial") SoftObjectRef<MaterialBase> overlayMaterial_;
-    ROCKS_PROPERTY(ReadOnly, Name = "overlayMaterialMaxDrawDistance")
+    ROCKS_PROPERTY(ReadOnly, Name = "overlayMaterial", Edit, Advanced, Category = "Rendering",
+                   Help = "Material drawn over the whole mesh.")
+    SoftObjectRef<MaterialBase> overlayMaterial_;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "overlayMaterialMaxDrawDistance", Edit, Advanced, Category = "Rendering",
+        Min = 0, Units = "Centimeters",
+        Help = "Distance beyond which the overlay material is not drawn. Zero means no limit.")
     float overlayMaterialMaxDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "materialSlotsOverlayMaterial")
+    ROCKS_PROPERTY(ReadOnly, Name = "materialSlotsOverlayMaterial", Edit, Advanced,
+                   Category = "Rendering", Help = "Overlay materials by slot.")
     Array<SoftObjectRef<MaterialBase>> materialSlotsOverlayMaterial_;
     // override 슬롯마다의 물리 재질 값과 상태다(실행 상태 — 상태 값은 MeshComponent.cpp
     // MaterialSlotState).

@@ -76,8 +76,12 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "capsuleRadius") float capsuleRadius_ = DefaultCapsuleRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "capsuleHalfHeight")
+    ROCKS_PROPERTY(ReadOnly, Name = "capsuleRadius", Edit, Category = "Shape", Min = 0,
+                   Units = "Centimeters")
+    float capsuleRadius_ = DefaultCapsuleRadius;
+    ROCKS_PROPERTY(ReadOnly, Name = "capsuleHalfHeight", Edit, Category = "Shape", Min = 0,
+                   Units = "Centimeters",
+                   Help = "Half height including the hemisphere caps. Never less than the radius.")
     float capsuleHalfHeight_ = DefaultCapsuleHalfHeight;
 };
 

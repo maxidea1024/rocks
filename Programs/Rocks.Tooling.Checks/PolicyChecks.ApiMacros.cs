@@ -64,6 +64,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadMotorMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/GamepadSlotTable.h",
+        // 시험이 iOS·Mac 입력 대응 표를 Windows에서 직접 푼다.
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/IosInputMapping.h",
+        "Engine/Source/Runtime/PlatformWindow/Private/Common/MacInputMapping.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/ModifierLatch.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/PointerLock.h",
         "Engine/Source/Runtime/PlatformWindow/Private/Common/PointerTouchMapping.h",

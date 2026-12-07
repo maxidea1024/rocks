@@ -76,6 +76,11 @@ public:
         return fog_;
     }
 
+    // 장면 sky atmosphere다(28.5절 — present 거짓이면 없다).
+    const RenderSkyAtmosphereDesc& SkyAtmosphere() const noexcept {
+        return atmosphere_;
+    }
+
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
     }
@@ -96,6 +101,7 @@ private:
     Array<RenderLightDesc> descs_;
     RenderSkyLightDesc skyLight_;
     RenderHeightFogDesc fog_;
+    RenderSkyAtmosphereDesc atmosphere_;
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
 };

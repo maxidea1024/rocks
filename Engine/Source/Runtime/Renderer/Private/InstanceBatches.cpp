@@ -62,9 +62,10 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
 }
 
 Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
-                                        Span<const uint32> visibleRows, const Vec3d& cameraLocation,
-                                        usize maxIndices, Allocator& scratch,
-                                        Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                        Span<const uint32> visibleRows, MeshPass pass,
+                                        const Vec3d& cameraLocation, usize maxIndices,
+                                        Allocator& scratch, Array<uint32>& indices,
+                                        Array<InstanceBatch>& batches,
                                         Array<uint32>* candidates) noexcept {
     // 정렬 항목(거리 제곱 — 내림차순)이다.
     struct TranslucentEntry {
@@ -84,7 +85,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         const Span<const DrawItemKey> items = scene.DrawItems(row);
         const Vec3d offset = scene.WorldBounds(row).origin - cameraLocation;
         for (usize item = 0; item < items.Size(); ++item) {
-            if (items[item].pass != MeshPass::Translucent) {
+            if (items[item].pass != pass) {
                 continue;
             }
 
@@ -114,7 +115,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
 
         const DrawItemKey& key = scene.DrawItems(entry.sceneRow)[entry.item];
         if (auto pushed = batches.TryPushBack(
-                InstanceBatch{MeshPass::Translucent, key.mesh, key.cull, key.material, key.section,
+                InstanceBatch{pass, key.mesh, key.cull, key.material, key.section,
                               static_cast<uint32>(indices.Size()), 1});
             !pushed) {
             return Result<uint32>::Failure(pushed.Error());

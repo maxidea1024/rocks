@@ -31,9 +31,10 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(static_cast<uint8>(traits.translucencyPass));
     writer.WriteU8(static_cast<uint8>(traits.quality));
     writer.WriteU8(static_cast<uint8>(traits.minimumTier));
-    const bool flags[] = {traits.twoSided,        traits.writesVelocity,       traits.castsShadow,
-                          traits.usesWpo,         traits.usesPreviousWpo,      traits.usesPdo,
-                          traits.usesOpacityMask, traits.engineDefaultMaterial};
+    const bool flags[] = {
+        traits.twoSided,        traits.writesVelocity,        traits.castsShadow,
+        traits.usesWpo,         traits.usesPreviousWpo,       traits.usesPdo,
+        traits.usesOpacityMask, traits.engineDefaultMaterial, traits.usesDistortion};
     for (bool flag : flags) {
         writer.WriteU8(flag ? 1 : 0);
     }
@@ -75,9 +76,9 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     const uint8 pass = reader.ReadU8();
     const uint8 quality = reader.ReadU8();
     const uint8 tier = reader.ReadU8();
-    bool* const flags[] = {&out.twoSided,        &out.writesVelocity,       &out.castsShadow,
-                           &out.usesWpo,         &out.usesPreviousWpo,      &out.usesPdo,
-                           &out.usesOpacityMask, &out.engineDefaultMaterial};
+    bool* const flags[] = {&out.twoSided,        &out.writesVelocity,        &out.castsShadow,
+                           &out.usesWpo,         &out.usesPreviousWpo,       &out.usesPdo,
+                           &out.usesOpacityMask, &out.engineDefaultMaterial, &out.usesDistortion};
     for (bool* flag : flags) {
         const uint8 value = reader.ReadU8();
         if (value > 1) {
@@ -158,6 +159,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.usesPreviousWpo = fixed.usesPreviousWpo;
     out.usesPdo = fixed.usesPdo;
     out.usesOpacityMask = fixed.usesOpacityMask;
+    out.usesDistortion = fixed.usesDistortion;
     out.vertexFeatures = fixed.vertexFeatures;
     out.pixelFeatures = fixed.pixelFeatures;
     out.minimumTier = fixed.minimumTier;

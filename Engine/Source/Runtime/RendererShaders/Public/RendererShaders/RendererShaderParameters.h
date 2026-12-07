@@ -269,6 +269,8 @@ ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
     SceneResources sceneResources;
     ForwardLightResources forwardLight;
+    // 장면 깊이(reversed-Z — 굴절 누적 pass만 묶는다, Renderer 28.4절 RS5c)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
 };
 
 // Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
@@ -291,6 +293,16 @@ ROCKS_SHADER_PARAMETERS(Name = "HeightFog")
 struct alignas(16) HeightFogParameters {
     // 장면 깊이(reversed-Z — 0이면 하늘)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+};
+
+// 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다
+// Load로 읽는다(bilinear는 셰이더가 직접 한다).
+ROCKS_SHADER_PARAMETERS(Name = "DistortionApply")
+struct alignas(16) DistortionApplyParameters {
+    // 누적 offset(RGBA16Float — 양수부 rg, 음수부 ba, × 4)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> distortion;
+    // 투명 뒤 SceneColor의 복사본이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
 };
 
 } // namespace rocks::render

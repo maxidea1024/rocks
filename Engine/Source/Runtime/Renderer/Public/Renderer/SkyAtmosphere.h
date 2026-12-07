@@ -1,0 +1,205 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
+#include <Core/Result.h>
+#include <RenderData/RenderLightDesc.h>
+
+// sky atmosphere의 CPU 참조다(Docs/Design/Renderer 28.5절 RS5d). UE SkyAtmosphere.usf·
+// SkyAtmosphereCommon.ush의 기본 경로(LUT 넷, FASTSKY·FASTAERIALPERSPECTIVE 하늘 pass, 태양 원반)와
+// SkyAtmosphereCommonData.cpp(지면 transmittance·view 값)를 double로 옮긴다. GPU 셰이더
+// /Engine/Private/Sky/SkyAtmosphereCommon.rsh가 같은 식·같은 LUT 표본(Load bilinear)을 쓰고
+// self-test가 둘을 비교한다. 거리는 km(대기)와 cm(translated world)를 함수 이름·인자 이름으로
+// 구분한다.
+//
+// 사용 예(프레임마다):
+//   render::SkyAtmosphereLuts luts(allocator);
+//   render::BuildSkyTransmittanceLut(atmosphere, luts.transmittance);
+//   render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance, luts.multiScattering);
+//   const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+//       atmosphere, cameraLocation, viewForward, nearClipCm);
+//   render::BuildSkyViewLut(atmosphere, view, sun, luts, luts.skyView);
+namespace rocks::render {
+
+// LUT 크기다(UE r.SkyAtmosphere.*LUT.Width·Height·DepthResolution 기본).
+inline constexpr uint32 SkyTransmittanceLutWidth = 256;
+inline constexpr uint32 SkyTransmittanceLutHeight = 64;
+inline constexpr uint32 SkyMultiScatteringLutSize = 32;
+inline constexpr uint32 SkyViewLutWidth = 192;
+inline constexpr uint32 SkyViewLutHeight = 104;
+inline constexpr uint32 SkyAerialPerspectiveLutSize = 32;
+inline constexpr uint32 SkyAerialPerspectiveLutDepth = 16;
+// LUT 텍셀의 float 수(RGBA)다.
+inline constexpr uint32 SkyLutChannels = 4;
+// AP 볼륨 깊이(km — UE r.SkyAtmosphere.AerialPerspectiveLUT.Depth)다.
+inline constexpr double SkyAerialPerspectiveDepthKm = 96.0;
+// 표본 수다(UE CVar 기본 — TransmittanceLUT.SampleCount, MultiScatteringLUT.SampleCount,
+// SampleCountMin, FastSkyLUT.SampleCountMin, SkyAtmosphereBaseSampleCount·SampleCountMax 32,
+// DistanceToSampleCountMax 150 km, AP 조각당 기본 1·최대 2).
+inline constexpr double SkyTransmittanceSampleCount = 10.0;
+inline constexpr double SkyMultiScatteringSampleCount = 15.0;
+inline constexpr double SkySampleCountMin = 2.0;
+inline constexpr double SkyViewSampleCountMin = 4.0;
+inline constexpr double SkyBaseSampleCount = 32.0;
+inline constexpr double SkyMaxSampleCount = 32.0;
+inline constexpr double SkyDistanceToSampleCountMaxKm = 150.0;
+inline constexpr double SkyAerialPerspectiveBaseSamplesPerSlice = 1.0;
+inline constexpr double SkyAerialPerspectiveMaxSamplesPerSlice = 2.0;
+// cm → km(UE CM_TO_SKY_UNIT)다.
+inline constexpr double SkyKilometersPerCentimeter = 1.0e-5;
+// 정밀도 offset(km — UE PLANET_RADIUS_OFFSET 1 m)과 하늘 카메라를 지면 위로 올리는 높이(km — UE
+// ComputeViewData PlanetRadiusOffset 5 m)다.
+inline constexpr double SkyPlanetRadiusOffsetKm = 0.001;
+inline constexpr double SkyCameraAboveGroundKm = 0.005;
+// sky view LUT를 쓰는 높이 상한 비율(UE PLANET_RADIUS_RATIO_SAFE_EDGE)이다.
+inline constexpr double SkyPlanetRadiusRatioSafeEdge = 1.00000155763;
+// ray march 표본 위치(구간 안 비율 — UE DEFAULT_SAMPLE_OFFSET, 픽셀 noise 끔)다.
+inline constexpr double SkySampleOffset = 0.3;
+// 기본 ray 끝 상한(km — UE IntegrateSingleScatteredLuminance tMaxMax 기본)이다.
+inline constexpr double SkyDefaultMaxTraceKm = 9000000.0;
+// 태양 원반 휘도 상한(UE MaxLightLuminance)과 하늘 pass 출력 상한(UE Max10BitsFloat × 0.5)이다.
+inline constexpr double SkyMaxLightDiskLuminance = 64000.0;
+inline constexpr double SkyMaxOutputLuminance = 64512.0 * 0.5;
+// 지면 transmittance의 관측 높이(km)와 표본 수(UE GetTransmittanceAtGroundLevel)다.
+inline constexpr double SkyGroundTransmittanceHeightKm = 0.5;
+inline constexpr double SkyGroundTransmittanceSampleCount = 15.0;
+// AP 근거리 fade 폭의 역수(1/km — UE NearFadeOutRangeInvDepthKm, 1 cm)다.
+inline constexpr double SkyAerialPerspectiveNearFadeInvKm = 1.0 / 0.00001;
+
+// 대기 광원 하나의 셰이더 값이다(28.5절 — UE View.AtmosphereLight*).
+struct SkyAtmosphereLight {
+    bool present = false;
+    // 광원 쪽 단위 벡터(world)다.
+    Vec3d direction{0.0, 0.0, 1.0};
+    // 우주 조도(광원 색 — transmittance 전)다.
+    Vec3d illuminance;
+    // 원반 cos 반각과 원반 휘도(UE GetLightDiskLuminance)다.
+    double cosHalfApex = 1.0;
+    Vec3d diskLuminance;
+};
+
+// view 하나의 대기 값이다(UE FAtmosphereSetup::ComputeViewData — SkyAtmosphereCommonData.cpp:271).
+struct SkyAtmosphereViewData {
+    // 하늘 카메라(지면 + 5 m 아래면 올린 카메라)와 행성 중심의 translated 위치(cm)다.
+    Vec3d skyCameraTranslated;
+    Vec3d planetCenterTranslated;
+    // 행성 중심 → 하늘 카메라 거리(cm)다.
+    double viewHeightCm = 0.0;
+    // sky view LUT 기준 축(행 — Forward, Left, Up): local = (dot(f, d), dot(l, d), dot(u, d))다.
+    Vec3d referential[3];
+    // AP 시작 깊이(km — UE GetValidAerialPerspectiveStartDepthInCm × 1e-5)다.
+    double aerialPerspectiveStartDepthKm = 0.0;
+};
+
+// 대기 trace 표본 수다(UE FSkyAtmosphereInternalCommonParameters 몫 — trace 배율 반영).
+struct SkySampleCounts {
+    double sampleCountMax = SkyBaseSampleCount;
+    double viewSampleCountMax = SkyBaseSampleCount;
+    double aerialPerspectiveSamplesPerSlice = SkyAerialPerspectiveBaseSamplesPerSlice;
+};
+
+// 매질 한 점이다(UE MediumSampleRGB 가운데 쓰는 칸).
+struct SkyMediumSample {
+    Vec3d scattering;
+    Vec3d extinction;
+    Vec3d scatteringMie;
+    Vec3d scatteringRay;
+};
+
+// CPU LUT 넷이다(RGBA float, 행 우선 — AP는 (z × 높이 + y) × 너비 + x). GPU 읽기 결과와 같은
+// 배치다.
+struct SkyAtmosphereLuts {
+    explicit SkyAtmosphereLuts(Allocator& allocator) noexcept
+        : transmittance(allocator), multiScattering(allocator), skyView(allocator),
+          aerialPerspective(allocator) {
+    }
+
+    Array<float> transmittance;
+    Array<float> multiScattering;
+    Array<float> skyView;
+    Array<float> aerialPerspective;
+};
+
+// 하늘 pass 한 픽셀의 결과다: 섞기는 dst = luminance + dst × transmittance다(UE 블렌드
+// One·SrcAlpha).
+struct SkyAtmospherePixel {
+    Vec3d luminance;
+    double transmittance = 1.0;
+};
+
+// 장면 대기 광원을 고른다(번호마다 색 휘도가 가장 큰 directional — 같으면 광원 표의 행이 작은 것,
+// UE FScene::AddLightSceneInfo 4713행). lights는 장면 광원 기술 목록(행 순)이다.
+ROCKS_RENDERER_API void
+SelectSkyAtmosphereLights(Span<const RenderLightDesc* const> lights,
+                          const RenderLightDesc* (&out)[RenderAtmosphereLightCount]) noexcept;
+
+// 대기 광원의 셰이더 값이다(light가 null이면 없음). 원반 cos 반각 = √(1 − sourceRadius²), 원반 휘도
+// = 원반 색 배율 × 색 / (2π(1 − cos 반각)).
+ROCKS_RENDERER_API SkyAtmosphereLight MakeSkyAtmosphereLight(const RenderLightDesc* light) noexcept;
+
+// 광원 쪽 방향(world 단위 벡터)의 지면 transmittance다(UE GetTransmittanceAtGroundLevel — 지면 +
+// 0.5 km, 고도각 ≥ 최소 고도각, 15 표본).
+ROCKS_RENDERER_API Vec3d ComputeSkyTransmittanceAtGround(const RenderSkyAtmosphereDesc& atmosphere,
+                                                         const Vec3d& lightDirection) noexcept;
+
+// 표본 수를 trace 배율로 정한다.
+ROCKS_RENDERER_API SkySampleCounts
+ResolveSkySampleCounts(const RenderSkyAtmosphereDesc& atmosphere) noexcept;
+
+// view 값이다. cameraLocation은 world 카메라 위치(cm — translated 원점), viewForward는 world 단위
+// 앞 방향, nearClipCm은 근평면 거리다.
+ROCKS_RENDERER_API SkyAtmosphereViewData
+ComputeSkyAtmosphereViewData(const RenderSkyAtmosphereDesc& atmosphere, const Vec3d& cameraLocation,
+                             const Vec3d& viewForward, double nearClipCm) noexcept;
+
+// 행성 중심 기준 위치(km)의 매질이다(UE SampleAtmosphereMediumRGB).
+ROCKS_RENDERER_API SkyMediumSample SampleSkyAtmosphereMedium(
+    const RenderSkyAtmosphereDesc& atmosphere, const Vec3d& planetPositionKm) noexcept;
+
+// sky view LUT 매개화다(UE UvToSkyViewLutParams·SkyViewLutParamsToUv — 서브 텍셀 범위 포함, 근사
+// acos·atan2 대신 정확한 함수). 방향은 기준 축 local(Z 위)이고 높이는 행성 중심 기준 km다.
+ROCKS_RENDERER_API Vec3d ComputeSkyViewLutDirection(double u, double v, double viewHeightKm,
+                                                    double bottomRadiusKm) noexcept;
+ROCKS_RENDERER_API Vec2d ComputeSkyViewLutUv(const Vec3d& localDirection, double viewHeightKm,
+                                             double bottomRadiusKm) noexcept;
+
+// LUT를 만든다(out을 채운다). 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> BuildSkyTransmittanceLut(const RenderSkyAtmosphereDesc& atmosphere,
+                                                         Array<float>& out) noexcept;
+ROCKS_RENDERER_API Result<void>
+BuildSkyMultiScatteringLut(const RenderSkyAtmosphereDesc& atmosphere,
+                           Span<const float> transmittance, Array<float>& out) noexcept;
+// sky view LUT다(luts의 transmittance·multiScattering을 읽는다).
+ROCKS_RENDERER_API Result<void> BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere,
+                                                const SkyAtmosphereViewData& view,
+                                                const SkyAtmosphereLight& light,
+                                                const SkyAtmosphereLuts& luts,
+                                                Array<float>& out) noexcept;
+// 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
+ROCKS_RENDERER_API Result<void>
+BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
+                                const SkyAtmosphereViewData& view, const SkyAtmosphereLight& light,
+                                const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts,
+                                Array<float>& out) noexcept;
+
+// LUT bilinear·trilinear 표본이다(clamp, 텍셀 중심 (i + 0.5)/크기 — 셰이더 Load 넷·여덟과 같은 식).
+ROCKS_RENDERER_API Vec4d SampleSkyLut2D(Span<const float> lut, uint32 width, uint32 height,
+                                        double u, double v) noexcept;
+ROCKS_RENDERER_API Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uint32 height,
+                                        uint32 depth, double u, double v, double w) noexcept;
+
+// 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
+// LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기
+// 광원 둘(원반)이다.
+ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmospherePixel(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, double deviceDepth, const Vec3d& translatedPosition, double ndcX,
+    double ndcY) noexcept;
+
+} // namespace rocks::render

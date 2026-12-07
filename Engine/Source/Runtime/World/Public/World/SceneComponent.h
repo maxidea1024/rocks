@@ -437,7 +437,8 @@ private:
     // WE-D7·WE-D16). 편집 경로는 무효 값을 받고 Apply가 경고를 남긴다(UE와 같다 — WE-D8), Mobility
     // 검사는 BeforeEdit다.
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnRelativeTransformAssigned",
-                   Name = "relativeTransform", ScriptReadOnly)
+                   Name = "relativeTransform", ScriptReadOnly, Edit, Category = "Transform",
+                   Help = "Location, rotation and scale relative to the attach parent.")
     Transform relative_;
     ROCKS_SETTER(AssignRelativeTransform, relative_)
     // 월드 행렬 캐시다(Component::world_를 가리지 않게 worldMatrix_라 한다).
@@ -453,28 +454,36 @@ private:
     // 절대 플래그다(편집·경로 쓰기는 setter — Apply가 변환 전파를 미룬다, 실행 중 API SetAbsolute는
     // 검사 뒤 같은 setter를 부른다. WorldEditing 3.2절).
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteLocation",
-                   ScriptReadOnly)
+                   ScriptReadOnly, Edit, Advanced, Category = "Transform",
+                   Help = "Treat the relative location as a world location.")
     bool absoluteLocation_ = false;
     ROCKS_SETTER(AssignAbsoluteLocation, absoluteLocation_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteRotation",
-                   ScriptReadOnly)
+                   ScriptReadOnly, Edit, Advanced, Category = "Transform",
+                   Help = "Treat the relative rotation as a world rotation.")
     bool absoluteRotation_ = false;
     ROCKS_SETTER(AssignAbsoluteRotation, absoluteRotation_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteScale",
-                   ScriptReadOnly)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAbsoluteAssigned", Name = "absoluteScale", Edit,
+                   Advanced, Category = "Transform",
+                   Help = "Treat the relative scale as a world scale.", ScriptReadOnly)
     bool absoluteScale_ = false;
     ROCKS_SETTER(AssignAbsoluteScale, absoluteScale_)
     // Mobility는 구조 명령이다(자식에도 쓴다 — WorldEditing 3.1절 6항).
-    ROCKS_PROPERTY(ReadOnly, Name = "mobility", ScriptReadOnly)
+    ROCKS_PROPERTY(ReadOnly, Name = "mobility", ScriptReadOnly, DisplayOnly, Category = "Mobility",
+                   Help = "Whether the component can move after the world starts. Static and "
+                          "Stationary components cannot move in a game world.")
     ComponentMobility mobility_ = ComponentMobility::Movable;
     // 가시성이다(편집·경로 쓰기는 setter — Apply가 Render 상태·OnVisibilityChanged를 미룬다, 실행
     // 중 API SetVisibility·SetHiddenInGame은 같은 setter를 부른다).
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVisibilityAssigned", Name = "visible",
-                   ScriptReadOnly)
+                   ScriptReadOnly, Edit, Category = "Rendering",
+                   Help = "Whether the component is rendered.")
     bool visible_ = true;
     ROCKS_SETTER(AssignVisible, visible_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnVisibilityAssigned", Name = "hiddenInGame",
-                   ScriptReadOnly)
+    ROCKS_PROPERTY(
+        ReadOnly, Notify, Apply = "OnVisibilityAssigned", Name = "hiddenInGame", ScriptReadOnly,
+        Edit, Category = "Rendering",
+        Help = "Hide the component in game worlds while keeping it visible in the editor.")
     bool hiddenInGame_ = false;
     ROCKS_SETTER(AssignHiddenInGame, hiddenInGame_)
     ROCKS_NATIVE() Vec3d velocity_;
