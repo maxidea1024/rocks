@@ -41,7 +41,7 @@ public:
     ROCKS_PROPERTY() Guid id;
     // 바인딩이 가리키는 액션이다(null 원소 없음). chord 대상은 넣어도 되고 안 넣어도 된다.
     ROCKS_PROPERTY(Required) ObjectRefArray<InputAction> actions;
-    ROCKS_PROPERTY() InputContextData data;
+    ROCKS_PROPERTY(Edit, Category = "Mappings", FlattenStruct) InputContextData data;
     // data의 바인딩(기본·프로필) 모디파이어의 응답 커브 slot이 가리키는 커브 에셋이다(Hard — 2.9절
     // IA9).
     ROCKS_PROPERTY(Required) ObjectRefArray<FloatCurveAsset> curveAssets;

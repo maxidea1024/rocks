@@ -42,7 +42,8 @@ struct ROCKS_INPUTACTIONS_API HapticEffect {
     Result<void> TryCopyFrom(const HapticEffect& other) noexcept;
 
     ROCKS_PROPERTY() Guid id;
-    ROCKS_PROPERTY() Array<HapticChannel> channels;
+    ROCKS_PROPERTY(Edit, Category = "Force Feedback Effect", DisplayName = "Channel Details")
+    Array<HapticChannel> channels;
 };
 
 } // namespace rocks::input

@@ -102,25 +102,49 @@ struct ROCKS_INPUTACTIONS_API InputModifier {
     // other를 복사한다. 실패(OutOfMemory)면 이것은 그대로다.
     Result<void> TryCopyFrom(const InputModifier& other) noexcept;
 
-    ROCKS_PROPERTY() InputModifierKind kind = InputModifierKind::DeadZone;
+    ROCKS_PROPERTY(Edit, Category = "Settings", Help = "Modifier applied to the input value.")
+    InputModifierKind kind = InputModifierKind::DeadZone;
     // DeadZone.
-    ROCKS_PROPERTY() float lowerThreshold = DefaultDeadZoneLower;
-    ROCKS_PROPERTY() float upperThreshold = DefaultDeadZoneUpper;
-    ROCKS_PROPERTY() DeadZoneType deadZoneType = DeadZoneType::Radial;
+    ROCKS_PROPERTY(Edit, Category = "Settings", Min = 0, Max = 1,
+                   ShowIf = "kind == InputModifierKind::DeadZone")
+    float lowerThreshold = DefaultDeadZoneLower;
+    ROCKS_PROPERTY(Edit, Category = "Settings", Min = 0, Max = 1,
+                   ShowIf = "kind == InputModifierKind::DeadZone")
+    float upperThreshold = DefaultDeadZoneUpper;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::DeadZone",
+                   DisplayName = "Type")
+    DeadZoneType deadZoneType = DeadZoneType::Radial;
     // Scalar.
-    ROCKS_PROPERTY() Vec3d scalar = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::Scalar")
+    Vec3d scalar = Vec3d(1.0, 1.0, 1.0);
     // Negate.
-    ROCKS_PROPERTY() bool negateX = true;
-    ROCKS_PROPERTY() bool negateY = true;
-    ROCKS_PROPERTY() bool negateZ = true;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::Negate",
+                   DisplayName = "X")
+    bool negateX = true;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::Negate",
+                   DisplayName = "Y")
+    bool negateY = true;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::Negate",
+                   DisplayName = "Z")
+    bool negateZ = true;
     // Swizzle.
-    ROCKS_PROPERTY() SwizzleOrder swizzle = SwizzleOrder::YXZ;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::Swizzle",
+                   DisplayName = "Order")
+    SwizzleOrder swizzle = SwizzleOrder::YXZ;
     // ResponseCurveExponential.
-    ROCKS_PROPERTY() Vec3d curveExponent = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Category = "Settings",
+                   ShowIf = "kind == InputModifierKind::ResponseCurveExponential")
+    Vec3d curveExponent = Vec3d(1.0, 1.0, 1.0);
     // ResponseCurveUser(키가 없고 기본값도 없으면 그 축은 0 — UE null 커브).
-    ROCKS_PROPERTY() TangentCurve responseX;
-    ROCKS_PROPERTY() TangentCurve responseY;
-    ROCKS_PROPERTY() TangentCurve responseZ;
+    ROCKS_PROPERTY(Edit, Category = "Settings",
+                   ShowIf = "kind == InputModifierKind::ResponseCurveUser")
+    TangentCurve responseX;
+    ROCKS_PROPERTY(Edit, Category = "Settings",
+                   ShowIf = "kind == InputModifierKind::ResponseCurveUser")
+    TangentCurve responseY;
+    ROCKS_PROPERTY(Edit, Category = "Settings",
+                   ShowIf = "kind == InputModifierKind::ResponseCurveUser")
+    TangentCurve responseZ;
     // 축마다 커브 에셋 slot이다(소유 InputAction·InputContext의 curveAssets 번호, 없으면
     // NoCurveAssetSlot — 2.9절 IA9). 모으기가 에셋 커브를 response*에 복사하고 slot을
     // 비운다(평가기는 비운 값만 받는다).
@@ -128,11 +152,21 @@ struct ROCKS_INPUTACTIONS_API InputModifier {
     ROCKS_PROPERTY() uint32 responseYAsset = NoCurveAssetSlot;
     ROCKS_PROPERTY() uint32 responseZAsset = NoCurveAssetSlot;
     // FovScaling.
-    ROCKS_PROPERTY() float fovScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::FovScaling",
+                   DisplayName = "FOVScale")
+    float fovScale = 1.0f;
     // SmoothDelta.
-    ROCKS_PROPERTY() SmoothDeltaMethod smoothMethod = SmoothDeltaMethod::Lerp;
-    ROCKS_PROPERTY() float smoothSpeed = DefaultSmoothDeltaSpeed;
-    ROCKS_PROPERTY() float easingExponent = DefaultSmoothDeltaExponent;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::SmoothDelta",
+                   DisplayName = "Smoothing Method")
+    SmoothDeltaMethod smoothMethod = SmoothDeltaMethod::Lerp;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::SmoothDelta",
+                   DisplayName = "Speed")
+    float smoothSpeed = DefaultSmoothDeltaSpeed;
+    ROCKS_PROPERTY(Edit, Category = "Settings", ShowIf = "kind == InputModifierKind::SmoothDelta",
+                   EnableIf =
+                       "smoothMethod == SmoothDeltaMethod::EaseIn || smoothMethod == "
+                       "SmoothDeltaMethod::EaseOut || smoothMethod == SmoothDeltaMethod::EaseInOut")
+    float easingExponent = DefaultSmoothDeltaExponent;
 };
 
 // value에 modifier를 적용한다. 결과 타입은 value 타입이다(쓰지 않는 성분은 0 — UE

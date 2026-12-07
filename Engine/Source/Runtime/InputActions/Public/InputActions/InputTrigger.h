@@ -49,26 +49,59 @@ ROCKS_STRUCT()
 struct InputTrigger {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() InputTriggerType type = InputTriggerType::Down;
-    ROCKS_PROPERTY() float actuationThreshold = DefaultActuationThreshold;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings",
+                   Help = "Rule that decides when the action fires.")
+    InputTriggerType type = InputTriggerType::Down;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings")
+    float actuationThreshold = DefaultActuationThreshold;
     // 시간 트리거(Hold·HoldAndRelease·Tap·RepeatedTap·Pulse).
-    ROCKS_PROPERTY() bool affectedByTimeDilation = false;
+    ROCKS_PROPERTY(
+        Edit, Category = "Trigger Settings",
+        ShowIf = "type == InputTriggerType::Hold || type == InputTriggerType::HoldAndRelease || "
+                 "type == InputTriggerType::Tap || type == InputTriggerType::RepeatedTap || type "
+                 "== InputTriggerType::Pulse")
+    bool affectedByTimeDilation = false;
     // Hold.
-    ROCKS_PROPERTY() float holdTime = DefaultHoldTime;
-    ROCKS_PROPERTY() bool oneShot = false;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", Min = 0, Units = "Seconds",
+                   ShowIf = "type == InputTriggerType::Hold", DisplayName = "Hold Time Threshold")
+    float holdTime = DefaultHoldTime;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", ShowIf = "type == InputTriggerType::Hold",
+                   DisplayName = "Is One Shot")
+    bool oneShot = false;
     // HoldAndRelease(UE는 Hold와 다른 클래스라 기본값이 다르다 — 0.5).
-    ROCKS_PROPERTY() float holdAndReleaseTime = DefaultHoldAndReleaseTime;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", Min = 0, Units = "Seconds",
+                   ShowIf = "type == InputTriggerType::HoldAndRelease",
+                   DisplayName = "Hold Time Threshold")
+    float holdAndReleaseTime = DefaultHoldAndReleaseTime;
     // Tap·RepeatedTap.
-    ROCKS_PROPERTY() float tapReleaseTime = DefaultTapReleaseTime;
+    ROCKS_PROPERTY(
+        Edit, Category = "Trigger Settings", Min = 0, Units = "Seconds",
+        ShowIf = "type == InputTriggerType::Tap || type == InputTriggerType::RepeatedTap",
+        DisplayName = "Tap Release Time Threshold")
+    float tapReleaseTime = DefaultTapReleaseTime;
     // RepeatedTap.
-    ROCKS_PROPERTY() float repeatDelay = DefaultRepeatDelay;
-    ROCKS_PROPERTY() uint32 tapCount = DefaultRepeatedTapCount;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", Min = 0, Units = "Seconds",
+                   ShowIf = "type == InputTriggerType::RepeatedTap")
+    float repeatDelay = DefaultRepeatDelay;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", Min = 1,
+                   ShowIf = "type == InputTriggerType::RepeatedTap",
+                   DisplayName = "Number Of Taps Which Trigger Repeat")
+    uint32 tapCount = DefaultRepeatedTapCount;
     // Pulse.
-    ROCKS_PROPERTY() bool triggerOnStart = true;
-    ROCKS_PROPERTY() float pulseInterval = DefaultPulseInterval;
-    ROCKS_PROPERTY() uint32 triggerLimit = 0;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", ShowIf = "type == InputTriggerType::Pulse")
+    bool triggerOnStart = true;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", Min = 0, Units = "Seconds",
+                   ShowIf = "type == InputTriggerType::Pulse", DisplayName = "Interval")
+    float pulseInterval = DefaultPulseInterval;
+    ROCKS_PROPERTY(Edit, Category = "Trigger Settings", ShowIf = "type == InputTriggerType::Pulse",
+                   Help = "Number of pulses before the trigger stops. 0 is unlimited.")
+    uint32 triggerLimit = 0;
     // ChordAction·ChordBlocker.
-    ROCKS_PROPERTY() Guid chordActionId;
+    ROCKS_PROPERTY(
+        Edit, Category = "Trigger Settings",
+        ShowIf = "type == InputTriggerType::ChordAction || type == InputTriggerType::ChordBlocker",
+        DisplayName = "Chord Action")
+    Guid chordActionId;
     // TriggerContext::chordStates 색인이다(평가기가 쓴다).
     ROCKS_NATIVE() uint32 chordAction = NoChordAction;
 };
