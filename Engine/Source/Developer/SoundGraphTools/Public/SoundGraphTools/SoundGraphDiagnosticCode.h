@@ -56,7 +56,15 @@ enum class SoundGraphDiagnosticCode : uint32 {
     // 같은 이름 변수 노드의 타입이나 처음 값이 다르다.
     VariableMismatch = 1023,
     // 변수 하나에 Set이 둘 이상이다(UE와 같다).
-    VariableMultipleSet = 1024
+    VariableMultipleSet = 1024,
+    // 그래프 값 출력 이름이 비었다(3.57.44절 f7a1).
+    EmptyOutputName = 1025,
+    // 그래프 값 출력 이름이 겹친다.
+    DuplicateOutputName = 1026,
+    // 그래프 값 출력 수 한도(MaxSoundGraphValueOutputs)를 넘는다.
+    TooManyOutputs = 1027,
+    // 그래프 값 출력에 출처가 없다.
+    UnconnectedValueOutput = 1028
 };
 
 } // namespace rocks::soundgraph

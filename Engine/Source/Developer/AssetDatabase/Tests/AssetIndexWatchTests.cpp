@@ -1402,6 +1402,13 @@ TEST(AssetIndexWatch_RealWatcher) {
     platform::FileSystem& files = platform::PhysicalFileSystem();
     AssetIndexWatch watch(env.allocator, index, AssetMount::Game, files, ReadOptions(), source,
                           clock);
+    if constexpr (IsIOS) {
+        // iOS에는 디렉터리 감시가 없다(Docs/Design/IosPlatform.ko.md 4절): 시작이 Unsupported다.
+        const Result<void> started = watch.Start();
+        CHECK(!started && started.Error() == ErrorCode::Unsupported);
+        return;
+    }
+
     REQUIRE(watch.Start());
     CHECK(index.Count() == 0);
     constexpr uint32 MaxRounds = 200;

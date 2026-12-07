@@ -1175,11 +1175,14 @@ internal static class CompilerDriver
                 Remember(group, argument);
                 continue;
             }
-            // Android 교차 빌드 대상(NDK clang)은 검토한 ABI와 API level만 받는다.
+            // Android 교차 빌드 대상(NDK clang)은 검토한 ABI와 API level만 받는다. iOS 교차 빌드 대상(Xcode clang)은 arm64와
+            // 최소 배포 버전 17 이상, 기기 또는 시뮬레이터만 받는다(Docs/Design/IosPlatform.ko.md 3절).
             if (!clangCl && argument.StartsWith("--target=", StringComparison.Ordinal))
             {
                 if (!System.Text.RegularExpressions.Regex.IsMatch(argument,
-                        "^--target=(aarch64|x86_64)-linux-android(2[6-9]|3[0-9])$"))
+                        "^--target=(aarch64|x86_64)-linux-android(2[6-9]|3[0-9])$") &&
+                    !System.Text.RegularExpressions.Regex.IsMatch(argument,
+                        "^--target=arm64-apple-ios(1[7-9]|[2-9][0-9])\\.[0-9]+(-simulator)?$"))
                 {
                     throw InvalidArgument(argument);
                 }
@@ -1261,14 +1264,18 @@ internal static class CompilerDriver
                 throw InvalidArgument("-isysroot");
             }
 
+            // iOS 대상이면 그 SDK(기기 iphoneos, 시뮬레이터 iphonesimulator)를, 아니면 macOS SDK를 묻는다.
+            string[] sdkQuery = groups.TryGetValue("target", out string? appleTarget) && appleTarget.Contains("-apple-ios", StringComparison.Ordinal)
+                ? ["--sdk", appleTarget.EndsWith("-simulator", StringComparison.Ordinal) ? "iphonesimulator" : "iphoneos", "--show-sdk-path"]
+                : ["--show-sdk-path"];
             string xcrun = NativeEnvironment.FindExecutable("xcrun", environment);
-            ProcessResult selected = await ProcessRunner.RunAsync(new(xcrun, ["--show-sdk-path"], root, environment,
+            ProcessResult selected = await ProcessRunner.RunAsync(new(xcrun, sdkQuery, root, environment,
                 Timeout: TimeSpan.FromSeconds(30)));
             if (selected.ExitCode != 0 || !Directory.Exists(selected.StdOut.Trim()) ||
                 !CanonicalPath.Equals(sdk, selected.StdOut.Trim()))
             {
-                throw new MetadataException("SDK sysroot does not match the selected macOS SDK: " + sdk,
-                    "RMC1000", "Pass the SDK selected by xcrun --show-sdk-path or change the selected Xcode SDK.");
+                throw new MetadataException("SDK sysroot does not match the selected Apple SDK: " + sdk,
+                    "RMC1000", "Pass the SDK selected by xcrun [--sdk <name>] --show-sdk-path or change the selected Xcode SDK.");
             }
         }
     }

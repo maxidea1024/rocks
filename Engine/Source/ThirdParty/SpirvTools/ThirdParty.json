@@ -50,6 +50,50 @@
     "patches": []
   },
   "hosts": {
+    "macos-arm64": {
+      "archive": {
+        "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-SpirvTools-1.4.363.0-r1/SpirvTools-1.4.363.0-r1-macos-arm64.tar.gz",
+        "sha256": "895b21bc4ddcb049d567702a2f2eaec56d018bdbbc46c22e1e4036ccbdeb769a",
+        "size": 39384566
+      },
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6",
+          "size": 11358,
+          "role": "notice"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib.dSYM/Contents/Info.plist",
+          "sha256": "a2cd15239368c65452a6de65958d3cca2f3c45e6a31ed490b60d3e708336a67d",
+          "blake3": "781b005cfb72b23a412a65f59ee8ea1611e49343d462928352209ab05e76f868",
+          "size": 651,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib.dSYM/Contents/Resources/DWARF/libSPIRV-Tools-c.dylib",
+          "sha256": "ea48a83876ee9f415f09f1b9be6647aa8619bfd0f058ff15049de84d23ce3a0b",
+          "blake3": "73f0b3daa9af29c8904e39f8b21fb669e4b2cd48b34b3c06b22824a38b3498a3",
+          "size": 116489280,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib.dSYM/Contents/Resources/Relocations/aarch64/libSPIRV-Tools-c.dylib.yml",
+          "sha256": "663f18f47e8d5034bc1d80206e90306577b615f375c048c5685db86424abf28a",
+          "blake3": "176f2060c8bc7f3290be6195b7364e60d9eb38cf7bf44c1ce5923f27ab572eb9",
+          "size": 3701239,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib",
+          "sha256": "82481d661a41387e784ae79ebc52b2854b8620776134d7a01eecda4c6e420a6e",
+          "blake3": "340c982f0f9327a7c2ae2abcd2c9be9fddc6b4a613a7fffb0fbf3fc868f2c079",
+          "size": 3254880,
+          "role": "runtime"
+        }
+      ]
+    },
     "windows-x64": {
       "archive": {
         "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-SpirvTools-1.4.363.0-r1/SpirvTools-1.4.363.0-r1-windows-x64.tar.gz",

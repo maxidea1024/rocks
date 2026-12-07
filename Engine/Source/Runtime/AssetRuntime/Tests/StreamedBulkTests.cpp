@@ -10,6 +10,7 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -1370,6 +1371,11 @@ bool StreamedBulkProbeFails(const char* scenario, const char* message) noexcept 
 // 수명 위반(AS 20.6 7·10): Pending 손잡이 소멸, 살아 있는 StreamedBulk를 남긴 AssetManager 파괴는
 // 자식 프로세스가 Fatal로 끝나고 그 문구를 남긴다.
 TEST(StreamedBulk_LifetimeViolationsAreFatal) {
+    // 자식 프로세스가 없는 플랫폼(Android·iOS)은 Fatal 음성 대조를 돌리지 않는다.
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
     REQUIRE(StreamedBulkProbeRegistered);
     CHECK(StreamedBulkProbeFails("pending-handle", "BulkReadHandle destroyed while its read"));
     CHECK(StreamedBulkProbeFails("live-bulk", "streamed bulk handles are alive"));

@@ -20,6 +20,9 @@ constexpr int32 MixerStereoChannels = 2;
 constexpr float SemitonesPerOctave = 12.0f;
 constexpr float MidiA4Note = 69.0f;
 constexpr float MidiA4Frequency = 440.0f;
+// MIDI 노트 범위 끝과 기본 노트(UE MIDI To Frequency)다.
+constexpr float MaxMidiNote = 127.0f;
+constexpr float DefaultMidiNote = 60.0f;
 // 분당 초·온음표의 4분음표 수다(UE BPM To Seconds — 60 / BPM × 4 / Divisions × Multiplier).
 constexpr double SecondsPerMinute = 60.0;
 constexpr double QuartersPerWhole = 4.0;
@@ -234,11 +237,32 @@ void ExecuteRatioToSemitone(void*, const SoundNodeContext& context) noexcept {
                      : 0.0f;
 }
 
+// MIDI To Frequency(3.57.43절 f6f — 설정 ints[0] 0 Float·1 Int 입력, 기본 60, [0, 127]로 자른다 —
+// UE. Int도 float 결과다 — UE Int 변형은 Hz 아래를 버린다: 고침).
+Result<void> DescribeMidiToFrequency(const SoundNodeSettings& settings,
+                                     SoundNodeLayout& layout) noexcept {
+    if (settings.ints[0] < 0 || settings.ints[0] > 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (settings.ints[0] == 0) {
+        layout.AddInput("In", SoundPinType::Float, SoundValue::Float(DefaultMidiNote));
+    } else {
+        layout.AddInput("In", SoundPinType::Int,
+                        SoundValue::Int(static_cast<int32>(DefaultMidiNote)));
+    }
+
+    layout.AddOutput("Out", SoundPinType::Float);
+    return Result<void>::Success();
+}
+
 void ExecuteMidiToFrequency(void*, const SoundNodeContext& context) noexcept {
+    float note =
+        context.settings->ints[0] == 0 ? context.FloatIn(0) : static_cast<float>(context.IntIn(0));
+    note = note < 0.0f ? 0.0f : (note > MaxMidiNote ? MaxMidiNote : note);
     context.FloatOut(0) =
-        MidiA4Frequency *
-        static_cast<float>(platform::PlatformMath::Pow(
-            2.0, static_cast<double>((context.FloatIn(0) - MidiA4Note) / SemitonesPerOctave)));
+        MidiA4Frequency * static_cast<float>(platform::PlatformMath::Pow(
+                              2.0, static_cast<double>((note - MidiA4Note) / SemitonesPerOctave)));
 }
 
 void ExecuteFrequencyToMidi(void*, const SoundNodeContext& context) noexcept {
@@ -395,7 +419,8 @@ const SoundNodeType SemitoneToRatioNode{
 const SoundNodeType RatioToSemitoneNode{
     "Sound.RatioToSemitone", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteRatioToSemitone};
 const SoundNodeType MidiToFrequencyNode{
-    "Sound.MidiToFrequency", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteMidiToFrequency};
+    "Sound.MidiToFrequency", 1, &DescribeMidiToFrequency, &NoState, &NoInit,
+    &ExecuteMidiToFrequency};
 const SoundNodeType FrequencyToMidiNode{
     "Sound.FrequencyToMidi", 1, &DescribeFloatUnary, &NoState, &NoInit, &ExecuteFrequencyToMidi};
 const SoundNodeType BpmToSecondsNode{

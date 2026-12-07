@@ -599,7 +599,8 @@ ShaderToolOutcome CrossCompileSpirv(const SpirvCrossFunctions& cross,
             ok = setUint(options, SPVC_COMPILER_OPTION_MSL_VERSION,
                          SPVC_MAKE_MSL_VERSION(request.mslMajor, request.mslMinor, 0)) ==
                      SPVC_SUCCESS &&
-                 setUint(options, SPVC_COMPILER_OPTION_MSL_PLATFORM, SPVC_MSL_PLATFORM_MACOS) ==
+                 setUint(options, SPVC_COMPILER_OPTION_MSL_PLATFORM,
+                         request.mslIos ? SPVC_MSL_PLATFORM_IOS : SPVC_MSL_PLATFORM_MACOS) ==
                      SPVC_SUCCESS &&
                  setBool(options, SPVC_COMPILER_OPTION_MSL_TEXTURE_BUFFER_NATIVE, SPVC_TRUE) ==
                      SPVC_SUCCESS;

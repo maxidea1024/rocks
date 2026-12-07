@@ -34,7 +34,13 @@ public sealed class AudioMiniaudio : EngineModuleRules
             Sources = input.Sources
                 .Where(source => !source.Replace('\\', '/').Contains($"/Private/{excluded}/", StringComparison.Ordinal))
                 .ToArray(),
-            Frameworks = context.Platform == NativePlatform.MacOS ? ["CoreFoundation", "CoreAudio", "AudioToolbox"] : [],
+            // iOS: miniaudio's AVAudioSession backend (MiniaudioGlue.m) also needs AVFoundation and Foundation.
+            Frameworks = context.Platform switch
+            {
+                NativePlatform.MacOS => ["CoreFoundation", "CoreAudio", "AudioToolbox"],
+                NativePlatform.IOS => ["CoreFoundation", "Foundation", "AudioToolbox", "AVFoundation"],
+                _ => []
+            },
             SystemLibraries = windows ? ["ole32"] : []
         };
     }

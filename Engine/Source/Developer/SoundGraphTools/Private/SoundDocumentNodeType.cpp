@@ -21,6 +21,7 @@ constexpr StringView CategoryEnvelopes = "Envelopes";
 constexpr StringView CategoryDelays = "Delays";
 constexpr StringView CategoryDynamics = "Dynamics";
 constexpr StringView CategoryReverbs = "Reverbs";
+constexpr StringView CategoryMusic = "Music";
 constexpr StringView CategoryVariables = "Variables";
 constexpr StringView CategoryArrays = "Array";
 
@@ -171,6 +172,19 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
              CategoryGraph),
     RoleType("Sound.Input.Float", SoundDocumentRole::Input, SoundPinType::Float, "Float Input",
              CategoryInputs),
+    // 이름 붙은 값 출력(3.57.44절 f7a1)
+    RoleType("Sound.ValueOutput.Float", SoundDocumentRole::ValueOutput, SoundPinType::Float,
+             "Float Output", CategoryOutputs),
+    RoleType("Sound.ValueOutput.Int", SoundDocumentRole::ValueOutput, SoundPinType::Int,
+             "Int Output", CategoryOutputs),
+    RoleType("Sound.ValueOutput.Bool", SoundDocumentRole::ValueOutput, SoundPinType::Bool,
+             "Bool Output", CategoryOutputs),
+    RoleType("Sound.ValueOutput.Time", SoundDocumentRole::ValueOutput, SoundPinType::Time,
+             "Time Output", CategoryOutputs),
+    RoleType("Sound.ValueOutput.Trigger", SoundDocumentRole::ValueOutput, SoundPinType::Trigger,
+             "Trigger Output", CategoryOutputs),
+    RoleType("Sound.ValueOutput.String", SoundDocumentRole::ValueOutput, SoundPinType::String,
+             "String Output", CategoryOutputs),
     RoleType("Sound.Input.Int", SoundDocumentRole::Input, SoundPinType::Int, "Int Input",
              CategoryInputs),
     RoleType("Sound.Input.Bool", SoundDocumentRole::Input, SoundPinType::Bool, "Bool Input",
@@ -229,8 +243,11 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
                 "Semitone To Frequency Multiplier", CategoryConversions),
     RuntimeType("Sound.RatioToSemitone", "Sound.RatioToSemitone", NoSettings,
                 "Frequency Multiplier To Semitone", CategoryConversions),
-    RuntimeType("Sound.MidiToFrequency", "Sound.MidiToFrequency", NoSettings, "MIDI To Frequency",
-                CategoryConversions),
+    RuntimeType("Sound.MidiToFrequency", "Sound.MidiToFrequency", NoSettings,
+                "MIDI To Frequency (Float)", CategoryConversions),
+    // f6f: Int 입력 변형(3.57.43절)
+    RuntimeType("Sound.MidiToFrequency.Int", "Sound.MidiToFrequency", DocumentSettings(1, 0),
+                "MIDI To Frequency (Int32)", CategoryConversions),
     RuntimeType("Sound.FrequencyToMidi", "Sound.FrequencyToMidi", NoSettings, "Frequency To MIDI",
                 CategoryConversions),
     RuntimeType("Sound.BpmToSeconds", "Sound.BpmToSeconds", NoSettings, "BPM To Seconds",
@@ -993,6 +1010,18 @@ constexpr SoundDocumentNodeType DocumentTypes[] = {
     // f6e2 Plate Reverb(3.57.42절)
     RuntimeType("Sound.PlateReverb", "Sound.PlateReverb", NoSettings, "Plate Reverb (Stereo)",
                 CategoryReverbs),
+    // f6f 공간·음악(3.57.43절)
+    RuntimeType("Sound.ItdPanner", "Sound.ItdPanner", NoSettings, "ITD Panner", CategorySpatial),
+    RuntimeType("Sound.MidSideEncode", "Sound.MidSideEncode", NoSettings, "Mid-Side Encode",
+                CategorySpatial),
+    RuntimeType("Sound.MidSideDecode", "Sound.MidSideDecode", NoSettings, "Mid-Side Decode",
+                CategorySpatial),
+    RuntimeType("Sound.LinearToLogFrequency", "Sound.LinearToLogFrequency", NoSettings,
+                "Linear To Log Frequency", CategoryMath),
+    RuntimeType("Sound.MidiNoteQuantizer", "Sound.MidiNoteQuantizer", NoSettings,
+                "MIDI Note Quantizer", CategoryMusic),
+    RuntimeType("Sound.ScaleToNoteArray", "Sound.ScaleToNoteArray", NoSettings,
+                "Scale to Note Array", CategoryMusic),
     // 자동 변환
     ConvertTypes[0],
     ConvertTypes[1],

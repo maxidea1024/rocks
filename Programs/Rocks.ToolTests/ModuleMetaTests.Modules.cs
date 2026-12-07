@@ -561,7 +561,7 @@ internal static partial class ModuleMetaTests
             Verify.Equal(0, (await layout.RunLowerAsync()).ExitCode, "lower module with an exported base");
             using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(layout.Descriptor("Lower"))))
             {
-                Verify.Equal(15, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 15");
+                Verify.Equal(Rocks.MetaCompiler.ModuleDescriptor.DescriptorSchema, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema");
                 Verify.That(Type(descriptor, "probe::Parent").GetProperty("flags").EnumerateArray().Any(flag => flag.GetString() == "Exported"),
                     "the exported class carries the Exported flag");
             }

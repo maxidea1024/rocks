@@ -296,7 +296,7 @@ internal static partial class MetaTests
         {
             using Probe probe = new(options, actualEnvironment, generator, compiler);
             string source = Preamble + "ROCKS_CLASS()\nclass Value : public rocks::Object {\n" +
-                "ROCKS_GENERATED_BODY()\n" + "ROCKS_PROPERTY(ReadOnly, Category=\"능력\", DisplayName=\"체력🎮\") rocks::int32 count = 0;\n" +
+                "ROCKS_GENERATED_BODY()\n" + "ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category=\"능력\", DisplayName=\"체력🎮\") rocks::int32 count = 0;\n" +
                 "public: rocks::int32 Read() const noexcept { return count; }\n};\n}\n";
             await probe.GenerateAsync(source);
             string generated = probe.GeneratedText();

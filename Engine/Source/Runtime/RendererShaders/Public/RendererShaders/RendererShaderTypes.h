@@ -38,10 +38,18 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// height fog pass PS다(28.2절 RS5a, 원문 /Engine/Private/Fog/HeightFogPass.rsf — 엔진 타입, 두 렌더
+// 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
+// (One·SrcAlpha 블렌드)다.
+ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
 // 그림자 depth(26.6절 RS3b): 머티리얼 pass 타입(WPO·마스크 caster와 엔진 기본 머티리얼)과 엔진 메시
 // pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
 // ShadowDepth다.
 ROCKS_SHADER_TYPE_NAME(ShadowDepthVertexType, "ShadowDepthVertex");
+// 투명 pass(28.3절 RS5b, 원문 /Engine/Private/BasePass/TranslucentPass.rsf): 투명 블렌드
+// 머티리얼만의 머티리얼 pass 타입(두 렌더 경로)이다. 파라미터는 메시 pass 넷 + Fog다.
+ROCKS_SHADER_TYPE_NAME(TranslucentVertexType, "TranslucentVertex");
+ROCKS_SHADER_TYPE_NAME(TranslucentPixelType, "TranslucentPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPixelType, "ShadowDepthPixel");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex");
 ROCKS_SHADER_TYPE_NAME(ShadowDepthLinearPixelType, "ShadowDepthLinearPixel");
@@ -155,6 +163,10 @@ RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 // DepthPassVertex: WPO·PDO·마스크 가운데 하나라도 쓴다(아니면 DepthPositionOnlyVertex가 그린다).
 ROCKS_RENDERERSHADERS_API bool
 DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite — 28.3절)인가다. 투명 머티리얼은 투명
+// pass 타입만 갖고 depth·base·그림자 pass 타입은 갖지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

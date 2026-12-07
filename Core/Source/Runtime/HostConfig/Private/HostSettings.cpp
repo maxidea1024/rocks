@@ -88,6 +88,8 @@ StringView HostPlatformName() noexcept {
         return "Windows";
     } else if constexpr (IsMac) {
         return "Mac";
+    } else if constexpr (IsIOS) {
+        return "IOS";
     } else {
         return "Android";
     }

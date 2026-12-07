@@ -71,6 +71,11 @@ public:
         return skyLight_;
     }
 
+    // 장면 height fog다(28.2절 — present 거짓이면 없다).
+    const RenderHeightFogDesc& HeightFog() const noexcept {
+        return fog_;
+    }
+
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
     }
@@ -90,6 +95,7 @@ private:
     Array<bool> alive_;
     Array<RenderLightDesc> descs_;
     RenderSkyLightDesc skyLight_;
+    RenderHeightFogDesc fog_;
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
 };

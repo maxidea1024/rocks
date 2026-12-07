@@ -13,6 +13,7 @@
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Window/FrameStats.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
@@ -185,6 +186,16 @@ public:
         return icons_;
     }
 
+    // 레이블 글리프를 래스터하는 글꼴이다(nullptr이면 없음). 창 배율로 다시 래스터한 글리프를
+    // 그리기 전에 올린다(FontText::Upload — 19.2절 DPI). font는 이 객체보다 오래 살아야 한다.
+    void SetFontText(FontText* font) noexcept {
+        font_ = font;
+    }
+
+    // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
+    // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
+    Result<void> UploadPaintResources() noexcept;
+
 private:
     // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). OS
     // 테두리 주 창은 내용 위 줄에 주 메뉴를 둔다.
@@ -252,6 +263,7 @@ private:
     UiRenderer& renderer_;
     SharedPtr<CommandList> commands_;
     VectorImageAtlas& icons_;
+    FontText* font_ = nullptr;
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;

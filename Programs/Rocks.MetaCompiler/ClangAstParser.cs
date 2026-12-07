@@ -34,6 +34,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
 
     private SourceSite currentSite = new(inputs[0].Path, 1);
     private readonly Dictionary<string, byte[]> sourceBytes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SourceLines?> sourceLines = new(StringComparer.Ordinal);
     // 주석을 공백으로 바꾼 원문이다(DeclarationPrefixHas — 다른 원문 검사는 원래 byte를 쓰는 sourceBytes다).
     private readonly Dictionary<string, byte[]> uncommentedSourceBytes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string? File, int Offset)> locations = new(StringComparer.Ordinal);

@@ -69,6 +69,9 @@ public:
     // 출력 채널 블록(B frame)이다(RenderBlock 뒤).
     const float* Output(uint32 channel) const noexcept;
 
+    // 값 출력 칸(형식은 program ValueOutputs()[index].type — RenderBlock 뒤, 3.57.44절 f7a1)이다.
+    const void* ValueOutput(uint32 index) const noexcept;
+
     // 이번 블록의 OnFinished 첫 frame이다(없으면 NoSoundSlot).
     uint32 FinishedFrame() const noexcept;
 

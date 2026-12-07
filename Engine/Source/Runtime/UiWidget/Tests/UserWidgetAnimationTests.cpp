@@ -133,6 +133,20 @@ TEST(UiWidget_AnimationFramesPauseReverseSeekLoopAndRestoreState) {
     REQUIRE(forever.Value()->Reverse());
     REQUIRE(forever.Value()->Advance(0.125));
     CHECK(forever.Value()->CurrentTime() == 0.875f);
+    // 무한 왕복은 양 끝에서 방향을 바꾸며 끝나지 않는다.
+    screen->StopAllAnimations();
+    auto bouncing = screen->PlayAnimation(objects, definition,
+                                          {.mode = WidgetAnimationMode::PingPong, .loops = 0});
+    REQUIRE(bouncing);
+    auto& bounce = *bouncing.Value();
+    for (uint32 leg = 0; leg < 6; ++leg) {
+        REQUIRE(bounce.Advance(1));
+        CHECK(bounce.Status() == WidgetAnimationStatus::Playing);
+        CHECK(bounce.IsReversed() == (leg % 2 == 0));
+    }
+
+    REQUIRE(bounce.Advance(0.25));
+    CHECK(!bounce.IsReversed() && bounce.CurrentTime() == 0.25f);
     screen->ReleaseElements();
     CHECK(forever.Value()->Status() == WidgetAnimationStatus::Ended);
     app.SetRoot({});

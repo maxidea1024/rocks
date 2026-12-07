@@ -206,6 +206,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphOutputProperties::name",
+      "id": "8ba8bbc72fcc440787444e889aa9c728",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::soundgraph::SoundPinValue::arrayValue",
       "id": "0f5c011b2d5346d082dd964255ecb282",
       "aliases": [],
@@ -376,6 +383,13 @@
       "kind": "type",
       "name": "rocks::soundgraph::SoundGraphInputProperties",
       "id": "64d9939ad78e47ada459f6cdba068df0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundGraphOutputProperties",
+      "id": "b64f6b0436b94aaa9ab1fe310b062c15",
       "aliases": [],
       "retired": false
     },

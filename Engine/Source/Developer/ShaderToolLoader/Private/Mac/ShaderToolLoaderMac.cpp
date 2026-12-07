@@ -38,27 +38,7 @@ platform::FileStatus GetShaderToolStoreRoot(char* buffer, usize capacity, usize&
     return {};
 }
 
-// macOS DXC 산출물(dylib, WinAdapter.h COM 대응)은 아직 없다(P3 macOS 산출물 후속).
-ShaderToolLoadStatus QueryDxcVersion(const DxcFunctions&, uint32& major, uint32& minor) noexcept {
-    major = 0;
-    minor = 0;
-    ShaderToolLoadStatus status;
-    status.code = ShaderToolLoadCode::UnsupportedHost;
-    status.tool = DxcToolName;
-    return status;
-}
-
-// DXC 컴파일은 Windows 구현만 있다(dxcapi.h를 Windows 헤더와 함께 include하는 Private/Win64).
-ShaderToolLoadStatus CompileWithDxc(const DxcFunctions&, const DxcCompileRequest&,
-                                    DxcCompileResult& result) noexcept {
-    result.object.Clear();
-    result.diagnostics.Clear();
-    result.compiled = false;
-    ShaderToolLoadStatus status;
-    status.code = ShaderToolLoadCode::UnsupportedHost;
-    status.tool = DxcToolName;
-    return status;
-}
+// DXC 호출(QueryDxcVersion·CompileWithDxc)은 ShaderToolDxcMac.cpp다(dxcapi.h·WinAdapter.h).
 
 // FXC는 Windows 도구다(Windows 밖에는 구현이 없다 — 11.1절 SH1e E3).
 ShaderToolOutcome CompileWithFxc(const FxcFunctions&, const FxcCompileRequest&,

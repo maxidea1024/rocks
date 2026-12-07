@@ -26,7 +26,8 @@ constexpr double CaptureFrameSeconds = 1.0 / 60.0;
 // 지금 앞에 있는 탭을 그려 RGBA를 읽는다.
 Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId target,
                     Application& app, const SharedPtr<Element>& root, VectorImageAtlas& icons,
-                    uint32 width, uint32 height, uint64 frame, Array<uint8>& rgba) noexcept {
+                    FontText& font, uint32 width, uint32 height, uint64 frame,
+                    Array<uint8>& rgba) noexcept {
     const Vec2 size(static_cast<float>(width), static_cast<float>(height));
     if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), 1); !arranged) {
         return arranged;
@@ -52,6 +53,10 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
     }
 
     if (auto uploaded = icons.Upload(); !uploaded) {
+        return uploaded;
+    }
+
+    if (auto uploaded = font.Upload(); !uploaded) {
         return uploaded;
     }
 
@@ -97,7 +102,8 @@ Result<void> WritePpm(Allocator& allocator, StringView name, Span<const uint8> r
 
 Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
                             const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
-                            Span<const StringView> tabs, uint32 width, uint32 height) noexcept {
+                            FontText& font, Span<const StringView> tabs, uint32 width,
+                            uint32 height) noexcept {
     auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
     if (!target) {
         return Result<void>::Failure(target.Error());
@@ -132,8 +138,8 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
 
         clock.Advance(CaptureFrameSeconds);
         app.BeginFrame();
-        auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, width,
-                               height, frame++, rgba);
+        auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, font,
+                               width, height, frame++, rgba);
         if (!rendered) {
             return rendered;
         }
@@ -153,7 +159,8 @@ Result<void> CaptureGallery(Allocator& allocator, UiRenderer& renderer,
 
 Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
                                   const SharedPtr<DockManager>& area, VectorImageAtlas& icons,
-                                  StringView tab, const SharedPtr<NotificationList>& notifications,
+                                  FontText& font, StringView tab,
+                                  const SharedPtr<NotificationList>& notifications,
                                   Delegate<void()>&& show, uint32 width, uint32 height) noexcept {
     auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
     if (!target) {
@@ -205,8 +212,8 @@ Result<void> CaptureNotifications(Allocator& allocator, UiRenderer& renderer,
     }
 
     Array<uint8> rgba(allocator);
-    auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, width,
-                           height, 0, rgba);
+    auto rendered = Render(allocator, renderer, target.Value(), app, host.Value(), icons, font,
+                           width, height, 0, rgba);
     app.SetRoot({});
     if (!rendered) {
         return rendered;

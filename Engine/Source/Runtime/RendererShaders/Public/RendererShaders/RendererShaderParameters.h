@@ -159,6 +159,29 @@ struct alignas(16) ShadowDepthConstants {
     shader::ShaderFloat4 shadowLinearDepth;
 };
 
+// height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
+// FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
+// Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
+// /Engine/Private/Fog/HeightFog.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "Fog")
+struct alignas(16) HeightFogConstants {
+    // (첫 층 원점 접기 — 밀도 × 2^(−falloff × (관측 높이 − 층 높이)), 첫 층 falloff, 관측 높이
+    // 상한, 시작 거리)다(UE ExponentialFogParameters).
+    shader::ShaderFloat4 exponentialFogParameters;
+    // (둘째 층 원점 접기, falloff, 밀도, 높이)다(UE ExponentialFogParameters2).
+    shader::ShaderFloat4 exponentialFogParameters2;
+    // (첫 층 밀도, 높이, inscattering cubemap 0, cutoff 거리)다(UE ExponentialFogParameters3).
+    shader::ShaderFloat4 exponentialFogParameters3;
+    // (inscattering 색, 1 − 최대 불투명도)다(UE ExponentialFogColorParameter).
+    shader::ShaderFloat4 exponentialFogColorParameter;
+    // 방향성 광원 쪽 단위 벡터(xyz)와 방향성 시작 거리(w — 방향성이 없으면 −1)다.
+    shader::ShaderFloat4 inscatteringLightDirection;
+    // 방향성 inscattering 색(× 광원 휘도)과 exponent(w)다.
+    shader::ShaderFloat4 directionalInscatteringColor;
+    // (끝 거리 — 0이면 없음, 하늘 픽셀 거리, 카메라 world Z, 0)이다(cm).
+    shader::ShaderFloat4 fogDistances;
+};
+
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshDraw", RootConstants)
@@ -260,6 +283,14 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     ForwardLightResources forwardLight;
+};
+
+// height fog pass 파라미터 구조체다(Renderer 28.2절 RS5a — 엔진 타입 HeightFogPixel). 깊이는 Load로
+// 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "HeightFog")
+struct alignas(16) HeightFogParameters {
+    // 장면 깊이(reversed-Z — 0이면 하늘)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
 };
 
 } // namespace rocks::render

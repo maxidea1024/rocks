@@ -190,6 +190,9 @@ private:
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;
     bool skyInFlight_ = false;
+    // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.
+    bool fogDirty_ = false;
+    bool fogInFlight_ = false;
     bool rectReported_ = false;
     bool capsuleReported_ = false;
     bool multipleSkyReported_ = false;

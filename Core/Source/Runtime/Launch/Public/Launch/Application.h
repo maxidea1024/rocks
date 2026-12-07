@@ -69,10 +69,17 @@ enum class DefaultAllocatorKind : uint8 {
 // 스레드(게임 스레드)에서 돌리고, 부른 스레드(프로세스 메인 스레드)는 OS 이벤트 루프에 내준 뒤
 // body가 끝나면 그 반환값을 돌려준다. body를 정확히 한 번 부르고 끝날 때까지 기다려야 한다.
 //
-// macOS 창 프로그램은 Cocoa가 창·이벤트를 메인 스레드에서만 받으므로 PlatformWindow의
-// platform::RunCocoaMainThreadHost를 넣는다(UE MAC_SEPARATE_GAME_THREAD). 그 함수는 다른
-// 플랫폼에서 body를 바로 부른다.
-using MainThreadHostFunction = int (*)(int (*body)(void* context) noexcept, void* context) noexcept;
+// macOS·iOS 창 프로그램은 Cocoa·UIKit이 창·이벤트를 메인 스레드에서만 받으므로 PlatformWindow의
+// platform::RunMainThreadHost를 넣는다(UE MAC_SEPARATE_GAME_THREAD, iOS MainAppThread). 그 함수는
+// 다른 플랫폼에서 body를 바로 부른다.
+//
+// finish는 돌아올 수 없는 호스트(iOS — UIApplicationMain은 돌아오지 않는다, Docs/Design/
+// IosPlatform.ko.md 5절)가 body가 끝난 뒤 메인 스레드에서 body의 반환값으로 부른다. Launch가 호스트
+// 뒤에 하던 정리를 하고 그 값으로 프로세스를 끝낸다(돌아오지 않는다). 돌아오는 호스트는 부르지
+// 않는다.
+using MainThreadHostFinish = void (*)(int exitCode) noexcept;
+using MainThreadHostFunction = int (*)(int (*body)(void* context) noexcept, void* context,
+                                       MainThreadHostFinish finish) noexcept;
 
 // 실행 설정이다. ApplicationDescription::settings가 기본값이고, configure가 명령줄을 본 뒤 고칠 수
 // 있다.
@@ -113,7 +120,7 @@ struct ApplicationSettings {
     // 진입은 호스트의 메인 스레드를 바꾸지 않으려고 무시한다.
     //
     // 사용 예(configure에서):
-    //   settings.mainThreadHost = &platform::RunCocoaMainThreadHost;
+    //   settings.mainThreadHost = &platform::RunMainThreadHost;
     MainThreadHostFunction mainThreadHost = nullptr;
 };
 

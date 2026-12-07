@@ -41,9 +41,15 @@ ResourceAccess CanonicalAccess(ResourceAccess access) noexcept {
 
 namespace {
 
-// 접근 상태의 image layout이다. 셰이더 읽기만이면 SHADER_READ_ONLY, 복사 원본만이면 TRANSFER_SRC,
-// 읽기가 섞이거나 UAV면 GENERAL이다. Unknown·Discard는 내용이 필요 없으므로 UNDEFINED다.
-VkImageLayout LayoutFor(ResourceAccess access) noexcept {
+// 깊이·스텐실 aspect 비트다.
+constexpr VkImageAspectFlags DepthStencilAspects =
+    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+
+// 접근 상태의 image layout이다. 셰이더 읽기만이면 SHADER_READ_ONLY(깊이·스텐실 이미지는
+// DEPTH_STENCIL_READ_ONLY — UE처럼 SRV 읽기와 DepthRead 합친 읽기가 layout 하나를 쓴다), 복사
+// 원본만이면 TRANSFER_SRC, 읽기가 섞이거나 UAV면 GENERAL이다. Unknown·Discard는 내용이 필요
+// 없으므로 UNDEFINED다.
+VkImageLayout LayoutFor(ResourceAccess access, VkImageAspectFlags aspect) noexcept {
     if (access == ResourceAccess::Unknown || access == ResourceAccess::Discard) {
         return VK_IMAGE_LAYOUT_UNDEFINED;
     }
@@ -77,7 +83,8 @@ VkImageLayout LayoutFor(ResourceAccess access) noexcept {
     }
 
     if ((access & ~SrvAccessMask) == ResourceAccess::Unknown) {
-        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        return (aspect & DepthStencilAspects) != 0 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                   : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 
     return VK_IMAGE_LAYOUT_GENERAL;
@@ -150,7 +157,8 @@ bool CoversStages(ResourceAccess from, ResourceAccess to) noexcept {
 // 다음
 //   전이가 UNDEFINED에서 시작하므로 실제 layout이 무엇이든 맞다(placed 텍스처가 처음 상태
 //   Unknown으로 돌아가는 업로드·readback 기록).
-bool BarrierNeeded(ResourceAccess from, ResourceAccess to, bool uavOrder) noexcept {
+bool BarrierNeeded(ResourceAccess from, ResourceAccess to, bool uavOrder,
+                   VkImageAspectFlags aspect) noexcept {
     if (to == ResourceAccess::Unknown || to == ResourceAccess::Discard) {
         return false;
     }
@@ -164,8 +172,8 @@ bool BarrierNeeded(ResourceAccess from, ResourceAccess to, bool uavOrder) noexce
                !HasAnyAccess(to, ResourceAccess::DepthWrite);
     }
 
-    return LayoutFor(from) != LayoutFor(to) || IsWritableAccess(from) || IsWritableAccess(to) ||
-           !CoversStages(from, to);
+    return LayoutFor(from, aspect) != LayoutFor(to, aspect) || IsWritableAccess(from) ||
+           IsWritableAccess(to) || !CoversStages(from, to);
 }
 
 } // namespace
@@ -174,7 +182,7 @@ bool VulkanDevice::AccessBarrier(VkCommandBuffer buffer, VkImage image, uint32 f
                                  uint32 mipCount, ResourceAccess from, ResourceAccess to,
                                  bool uavOrder, VkImageAspectFlags aspect, uint32 firstLayer,
                                  uint32 layerCount) noexcept {
-    if (!BarrierNeeded(from, to, uavOrder)) {
+    if (!BarrierNeeded(from, to, uavOrder, aspect)) {
         return false;
     }
 
@@ -184,8 +192,8 @@ bool VulkanDevice::AccessBarrier(VkCommandBuffer buffer, VkImage image, uint32 f
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.srcAccessMask = WriteAccess(source.access);
     barrier.dstAccessMask = destination.access;
-    barrier.oldLayout = LayoutFor(from);
-    barrier.newLayout = LayoutFor(to);
+    barrier.oldLayout = LayoutFor(from, aspect);
+    barrier.newLayout = LayoutFor(to, aspect);
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
@@ -218,7 +226,7 @@ void VulkanDevice::AcquireBarrier(VkCommandBuffer buffer, const TextureRecord& r
                                   const ResolvedSubresourceRange& range,
                                   ResourceAccess to) noexcept {
     // 내용이 필요 없는 상태로의 획득은 낼 것이 없다(BarrierNeeded와 같은 규칙).
-    if (LayoutFor(to) == VK_IMAGE_LAYOUT_UNDEFINED) {
+    if (LayoutFor(to, record.aspect) == VK_IMAGE_LAYOUT_UNDEFINED) {
         return;
     }
 
@@ -228,7 +236,7 @@ void VulkanDevice::AcquireBarrier(VkCommandBuffer buffer, const TextureRecord& r
     barrier.srcAccessMask = AcquireSource.access;
     barrier.dstAccessMask = destination.access;
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    barrier.newLayout = LayoutFor(to);
+    barrier.newLayout = LayoutFor(to, record.aspect);
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = record.image;
@@ -278,8 +286,8 @@ VkImageMemoryBarrier2 ImageBarrier2(VkImage image, VkImageAspectFlags aspect, ui
     barrier.srcAccessMask = WriteAccess(source.access);
     barrier.dstStageMask = destination.stage;
     barrier.dstAccessMask = destination.access;
-    barrier.oldLayout = LayoutFor(from);
-    barrier.newLayout = LayoutFor(to);
+    barrier.oldLayout = LayoutFor(from, aspect);
+    barrier.newLayout = LayoutFor(to, aspect);
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
@@ -383,7 +391,7 @@ void VulkanDevice::TrackTransition(TextureRecord& record, SlotHandle slot,
         ForEachStateRun(record, range,
                         [&](uint32 mip, uint32 mipCount, uint32 layer, uint32 layerCount,
                             ResourceAccess from) noexcept {
-                            if (BarrierNeeded(from, after, uavOrder)) {
+                            if (BarrierNeeded(from, after, uavOrder, record.aspect)) {
                                 SuspendRenderPass();
                             }
 
@@ -687,7 +695,7 @@ VulkanDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexc
         if (transition.acquire && !record->heap.IsNull()) {
             // aliasing 획득(TrackTransition과 같은 barrier)이다. 그래프는 획득을 나누지 않지만
             // 받으면 범위 전체를 UNDEFINED에서 바꾼다.
-            if (LayoutFor(after) != VK_IMAGE_LAYOUT_UNDEFINED) {
+            if (LayoutFor(after, record->aspect) != VK_IMAGE_LAYOUT_UNDEFINED) {
                 VkImageMemoryBarrier2 barrier = ImageBarrier2(
                     record->image, record->aspect, range.firstMip, range.mipCount, range.firstSlice,
                     range.sliceCount, ResourceAccess::Unknown, after);
@@ -699,7 +707,7 @@ VulkanDevice::BeginTransitions(Span<const ResourceTransition> transitions) noexc
             ForEachStateRun(*record, range,
                             [&](uint32 mip, uint32 mipCount, uint32 layer, uint32 layerCount,
                                 ResourceAccess from) noexcept {
-                                if (BarrierNeeded(from, after, uav)) {
+                                if (BarrierNeeded(from, after, uav, record->aspect)) {
                                     (void)splitImageBarriers_.TryPushBack(
                                         ImageBarrier2(record->image, record->aspect, mip, mipCount,
                                                       layer, layerCount, from, after));

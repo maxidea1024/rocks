@@ -4,6 +4,7 @@
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/HeightFog.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneVisibility.h>
 
@@ -431,6 +432,17 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             return grid;
         }
 
+        // height fog view 상수(28.2절 RS5a — 방향성 광원은 view 첫 directional)다.
+        const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
+        result.fog = fog.present;
+        result.fogConstants = HeightFogConstants{};
+        if (fog.present) {
+            const RenderLightDesc* sun = result.lights.directional.IsEmpty()
+                                             ? nullptr
+                                             : &scene.Lights().Desc(result.lights.directional[0]);
+            result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun);
+        }
+
         // Forward+ 광원 View 상수(24.5절 RS1d)다.
         const LightGridLayout& gridLayout = result.lightGrid.layout;
         result.constants.forwardLightCounts = {result.lightGrid.directionalCount,
@@ -478,6 +490,7 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         result.velocityBatches.Clear();
         result.materialDepthBatches.Clear();
         result.baseBatches.Clear();
+        result.translucentBatches.Clear();
         // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
         // 정한다).
         struct PassBatches {
@@ -502,6 +515,16 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
 
             skipped += appended.Value();
         }
+        // 투명(28.3절)은 view마다 뒤 → 앞이다.
+        auto translucent = AppendTranslucentBatches(
+            scene, gpuScene, result.visibleRows.View(), result.view.cameraLocation,
+            maxInstanceIndices_, *allocator_, instanceIndices_, result.translucentBatches,
+            &instanceCandidates_);
+        if (!translucent) {
+            return Result<void>::Failure(translucent.Error());
+        }
+
+        skipped += translucent.Value();
         if (!result.historyReset) {
             auto velocity = AppendInstanceBatches(
                 scene, gpuScene, result.visibleRows.View(), MeshPass::Velocity, maxInstanceIndices_,

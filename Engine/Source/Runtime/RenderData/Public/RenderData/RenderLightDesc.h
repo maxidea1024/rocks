@@ -100,6 +100,27 @@ struct RenderLightTransform {
     Vec3d tangent;
 };
 
+// 장면 height fog 값이다(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환 뒤 값,
+// SceneCore.cpp:399–407: 밀도·falloff는 표시 배율 ÷ 1000, 둘째 층 높이 = 높이 + offset). 층은
+// 둘이다.
+struct RenderHeightFogDesc {
+    bool present = false;
+    float density[2] = {};
+    float heightFalloff[2] = {};
+    // 층 높이(cm, 월드 Z)다.
+    double height[2] = {};
+    // 안개 inscattering 색(선형 휘도 — UE FogInscatteringLuminance)과 방향성 inscattering 색(UE
+    // DirectionalInscatteringLuminance — 광원 휘도를 곱하기 전)이다.
+    Vec3d inscatteringColor;
+    Vec3d directionalInscatteringColor;
+    float directionalInscatteringExponent = 4.0f;
+    float directionalInscatteringStartDistance = 10000.0f;
+    float maxOpacity = 1.0f;
+    float startDistance = 0.0f;
+    float endDistance = 0.0f;
+    float cutoffDistance = 0.0f;
+};
+
 // 장면 sky light 값이다(24.2절 — RS1은 값만 두고 SH는 0, capture는 RS7).
 struct RenderSkyLightDesc {
     bool present = false;

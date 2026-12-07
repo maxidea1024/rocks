@@ -12,9 +12,11 @@ internal static class PlatformSelectionTests
             "macOS must select Mac sources.");
         Check((context with { Platform = NativePlatform.Android }).PlatformDirectory == "Android",
             "Android must select Android sources.");
+        Check((context with { Platform = NativePlatform.IOS }).PlatformDirectory == "IOS",
+            "iOS must select IOS sources.");
 
         var builder = new NativeBuildEngine();
-        foreach (NativePlatform invalid in new[] { (NativePlatform)(-1), (NativePlatform)3,
+        foreach (NativePlatform invalid in new[] { (NativePlatform)(-1), (NativePlatform)4,
                      (NativePlatform)int.MaxValue })
         {
             try

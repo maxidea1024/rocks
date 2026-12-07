@@ -9,7 +9,7 @@
 #include <TestSupport/Test.h>
 
 #if ROCKS_MONOLITHIC
-#include <HttpRequest/Private/Win64/CurlBackend.h>
+#include <HttpRequest/Private/Curl/CurlBackend.h>
 #endif
 
 #include <string.h>

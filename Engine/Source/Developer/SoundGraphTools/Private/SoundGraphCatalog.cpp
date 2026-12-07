@@ -57,6 +57,8 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
         return add(false, SoundVariableValuePinName, type.valueType);
     case SoundDocumentRole::VariableSet:
         return add(true, SoundVariableValuePinName, type.valueType);
+    case SoundDocumentRole::ValueOutput:
+        return add(true, SoundValueOutputPinName, type.valueType);
     case SoundDocumentRole::Output: {
         for (uint32 channel = 0; channel < audio::ChannelCount(type.format); ++channel) {
             if (auto added = add(true, SoundOutputChannelPinNames[channel], SoundPinType::Audio);
@@ -118,6 +120,8 @@ Guid CatalogPropertiesStruct(const SoundDocumentNodeType& type) noexcept {
         return GeneratedType<SoundConstantProperties>::Id();
     case SoundDocumentRole::Input:
         return GeneratedType<SoundGraphInputProperties>::Id();
+    case SoundDocumentRole::ValueOutput:
+        return GeneratedType<SoundGraphOutputProperties>::Id();
     case SoundDocumentRole::VariableGet:
     case SoundDocumentRole::VariableSet:
     case SoundDocumentRole::VariableGetDelayed:

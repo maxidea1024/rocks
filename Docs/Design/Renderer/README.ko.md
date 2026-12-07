@@ -57,3 +57,4 @@
 - [25. RS2 설계(Deferred)](25-RS2Design.ko.md)
 - [26. RS3 설계(그림자)](26-RS3Design.ko.md)
 - [27. RS4 설계(2단계 occlusion·GPU 인스턴스 culling·간접 draw)](27-RS4Design.ko.md)
+- [28. RS5 설계(투명·하늘·안개)](28-RS5Design.ko.md)

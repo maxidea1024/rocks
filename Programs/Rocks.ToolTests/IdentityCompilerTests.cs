@@ -22,7 +22,7 @@ internal static class IdentityCompilerTests
             using var probe = new Probe(options, environment);
             probe.Manifest(TypeId, FieldId);
             byte[] manifestBefore = File.ReadAllBytes(probe.ManifestPath);
-            probe.Source(Source("ROCKS_CLASS()", "ROCKS_PROPERTY(ReadOnly, Category = \"Game\")"));
+            probe.Source(Source("ROCKS_CLASS()", "ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = \"Game\")"));
             await probe.Success("--identity-manifest", probe.ManifestPath);
             // 타입 ID는 생성 헤더(Id)에, 필드 ID와 클래스 버전은 생성 소스(Schema 본문)에 있다.
             byte[] generated = File.ReadAllBytes(probe.Output);
@@ -89,7 +89,7 @@ internal static class IdentityCompilerTests
         {
             using var probe = new Probe(options, environment);
             probe.Manifest(TypeId, FieldId);
-            string multiline = "ROCKS_PROPERTY(\n    ReadOnly, // flag\n    Category = \"Game\"\n) /* separate type */";
+            string multiline = "ROCKS_PROPERTY(\n    ReadOnly, DisplayOnly, // flag\n    Category = \"Game\"\n) /* separate type */";
             probe.Source(Source("ROCKS_CLASS()", multiline));
             await probe.Success("--identity-manifest", probe.ManifestPath);
             probe.Source(Prefix + "ROCKS_CLASS()\nclass Value : public rocks::Object {\n" +

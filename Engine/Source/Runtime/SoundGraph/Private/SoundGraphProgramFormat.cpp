@@ -34,6 +34,10 @@ struct SoundGraphProgramAccess {
         return program.inputs_;
     }
 
+    static Array<SoundGraphValueOutput>& ValueOutputs(SoundGraphProgram& program) noexcept {
+        return program.valueOutputs_;
+    }
+
     static Array<SoundGraphClip>& Clips(SoundGraphProgram& program) noexcept {
         return program.clips_;
     }
@@ -313,6 +317,7 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
     writer.WriteU32LE(static_cast<uint32>(program.Strings().Size()));
     writer.WriteU32LE(static_cast<uint32>(program.Arrays().Size()));
     writer.WriteU32LE(program.FinishedSlot());
+    writer.WriteU32LE(static_cast<uint32>(program.ValueOutputs().Size()));
     for (uint32 channel = 0; channel < program.OutputChannels(); ++channel) {
         writer.WriteU32LE(program.OutputSlot(channel));
     }
@@ -373,6 +378,16 @@ Result<void> WriteSoundGraphProgram(const SoundGraphProgram& program, Array<uint
         writer.WriteU32LE(input.slot);
     }
 
+    for (const SoundGraphValueOutput& output : program.ValueOutputs()) {
+        if (output.name.View().ByteCount() > MaxProgramNameBytes) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        WriteProgramText(writer, output.name.View());
+        writer.WriteU8(static_cast<uint8>(output.type));
+        writer.WriteU32LE(output.slot);
+    }
+
     return writer.Status();
 }
 
@@ -425,10 +440,12 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
     const uint32 stringCount = reader.ReadU32LE();
     const uint32 arrayCount = reader.ReadU32LE();
     const uint32 finished = reader.ReadU32LE();
+    const uint32 valueOutputCount = reader.ReadU32LE();
     if (reader.Failed() || format > LastProgramLayout || nodeCount > MaxSoundGraphNodes ||
-        inputCount > MaxSoundGraphInputs || inputCount < SoundGraphBuiltinInputs ||
-        pinCount > nodeCount * 2 * MaxSoundNodePins || slotCount > pinCount + inputCount + 2 ||
-        stringCount > bytes.Size() / sizeof(uint32) || arrayCount > bytes.Size() / sizeof(uint32)) {
+        valueOutputCount > MaxSoundGraphValueOutputs || inputCount > MaxSoundGraphInputs ||
+        inputCount < SoundGraphBuiltinInputs || pinCount > nodeCount * 2 * MaxSoundNodePins ||
+        slotCount > pinCount + inputCount + 2 || stringCount > bytes.Size() / sizeof(uint32) ||
+        arrayCount > bytes.Size() / sizeof(uint32)) {
         return Read::Failure(ErrorCode::CorruptData);
     }
 
@@ -597,6 +614,32 @@ Result<SharedPtr<const SoundGraphProgram>> ReadSoundGraphProgram(Span<const uint
         }
 
         if (!input.name.TryAssign(name) || !inputs.TryPushBack(Move(input))) {
+            return Read::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<SoundGraphValueOutput>& valueOutputs = SoundGraphProgramAccess::ValueOutputs(program);
+    if (!valueOutputs.TryReserve(valueOutputCount)) {
+        return Read::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 index = 0; index < valueOutputCount; ++index) {
+        SoundGraphValueOutput output(allocator);
+        StringView name;
+        if (!ReadProgramText(reader, name)) {
+            return Read::Failure(ErrorCode::CorruptData);
+        }
+
+        const uint8 type = reader.ReadU8();
+        output.slot = reader.ReadU32LE();
+        if (reader.Failed() || type >= SoundPinTypeCount ||
+            static_cast<SoundPinType>(type) == SoundPinType::Audio || output.slot >= slotCount ||
+            slots[output.slot].type != static_cast<SoundPinType>(type)) {
+            return Read::Failure(ErrorCode::CorruptData);
+        }
+
+        output.type = static_cast<SoundPinType>(type);
+        if (!output.name.TryAssign(name) || !valueOutputs.TryPushBack(Move(output))) {
             return Read::Failure(ErrorCode::OutOfMemory);
         }
     }

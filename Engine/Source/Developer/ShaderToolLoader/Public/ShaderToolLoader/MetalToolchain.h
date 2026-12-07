@@ -42,11 +42,24 @@ struct MetalToolchain {
     // 버전 줄과 Target 줄("\n"으로 이음)이다.
     char version[MaxMetalVersionBytes] = {};
     Sha256Digest sha256[MetalToolExecutables] = {};
+    // 실행 파일 없이 MSL 소스를 결과로 내는 개발 대체 모드다(UseMetalSourceFallback). 결과 값 0은
+    // metallib가 아니라 UTF-8 MSL이고 Metal 장치가 적재 때 컴파일한다(newLibraryWithSource).
+    bool sourceOnly = false;
 };
 
 // 이 호스트의 Metal 도구를 찾아 out에 둔다(out은 먼저 비운다). 찾지 못하거나 버전을 읽지 못하면
 // found가 false다(오류가 아니다 — 그 형식 job이 UnsupportedCapability가 된다).
 ROCKS_SHADERTOOLLOADER_API void LocateMetalToolchain(MetalToolchain& out) noexcept;
+
+// macOS에 MetalToolchain(Xcode)이 없을 때 쓰는 개발 대체 도구를 out에 둔다: found·sourceOnly가 참,
+// 버전은 대체 모드 이름, 지문은 고정 문자열의 SHA-256이다(실제 도구와 job 키가 겹치지 않는다).
+// 실행 파일 경로는 비어 있다. 이 결과(MSL 소스)는 macOS Metal 장치만 열 수 있다.
+ROCKS_SHADERTOOLLOADER_API void UseMetalSourceFallback(MetalToolchain& out) noexcept;
+
+// 워커가 쓰는 Metal 도구다: LocateMetalToolchain이 찾지 못하고 이 호스트의 Metal 장치가 MSL 소스를
+// 컴파일할 수 있으면(macOS — Xcode 없는 개발 환경) UseMetalSourceFallback 결과다. 그 밖에는
+// LocateMetalToolchain 결과 그대로다.
+ROCKS_SHADERTOOLLOADER_API void LocateMetalToolchainOrSourceFallback(MetalToolchain& out) noexcept;
 
 // `metal -v` 출력에서 버전 줄("Apple "로 시작하고 " version "이 든 줄)과 "Target:" 줄을 뽑아 out에
 // 둔다(CR은 뺀다). 버전 줄이 없거나 out이 작으면 false다. 다른 줄(InstalledDir 등)은 넣지 않는다.

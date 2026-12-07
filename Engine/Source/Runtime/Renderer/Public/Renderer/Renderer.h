@@ -96,8 +96,8 @@ struct ShadowFrame {
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator),
-          lightGrid(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
+          lights(allocator), lightGrid(allocator) {
     }
 
     RenderView view;
@@ -107,6 +107,9 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
+    // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 0)다.
+    bool fog = false;
+    HeightFogConstants fogConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
@@ -117,6 +120,8 @@ struct RenderViewResult {
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
     Array<InstanceBatch> baseBatches;
+    // 투명 묶음(28.3절 — 뒤 → 앞 거리 정렬, 묶음마다 인스턴스 1, 간추리기 없음)이다.
+    Array<InstanceBatch> translucentBatches;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.

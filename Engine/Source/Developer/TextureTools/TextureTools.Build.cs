@@ -28,11 +28,11 @@ public sealed class TextureTools : EngineModuleRules
     protected override string[] PrivateDependencies => ["ImageCodec", "DeterministicMath", "AstcEncoder", "Task"];
 
     // IspcTextureCompressor encodes BC6H and BC7 (section 12.17.6). ISPC sources are desktop-only (Docs/Design/BuildTargets section 3.12,
-    // BD46), so Android targets build without it and report BC6H and BC7 encoding as Unsupported (format selection never picks them there).
+    // BD46), so Android and iOS targets build without it and report BC6H and BC7 encoding as Unsupported (format selection never picks them there).
     public override NativeModuleInput Configure(BuildContext context)
     {
         NativeModuleInput module = base.Configure(context);
-        return context.Platform == NativePlatform.Android
+        return NativePlatforms.IsMobile(context.Platform)
             ? module
             : module with { PrivateDependencies = [.. module.PrivateDependencies, "IspcTextureCompressor"] };
     }

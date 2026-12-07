@@ -1,6 +1,6 @@
 # 편집 메타데이터(CU1)
 
-기준일: 2026-12-05 · 개정 5 · 상태: **설계 확정**(교차 검증 반영)
+기준일: 2026-12-05 · 개정 6 · 상태: **설계 확정**(교차 검증 반영)
 
 리플렉션 필드·타입이 Inspector(디테일 패널)·프로젝트 설정·선택 목록에 어떻게 보이고 편집되는지를 정하는 데이터다. UiToolkit [7장](../UiToolkit/07-CorePrerequisites.ko.md) CU1과 7.3절(편집 위치·도움말·타입 표시·분류 계층·타입 단위 지정자)의 세부 설계이고, Strata [SP-RF3](../RocksStrata/08-Prerequisites.ko.md)의 내용이다. 소비처는 Strata Inspector(ST6 — UiToolkit 35장 PropertyGrid에 원본 서술을 넘긴다), UiDemo 프로젝트 설정 창, 클래스·자산 선택 목록, Sparks 언어 서버다.
 
@@ -48,4 +48,5 @@ UE 기준은 5.8.4(로컬 클론 `C:\github\UnrealEngine`, commit `f45729c0b6f09
 | 3 | 2026-12-04 | CU1c를 CU1c1(MetaCompiler)·CU1c2(평가기)로 나눔, 편집 조건 판정 세부 3.6절(원자 피연산자·Float32 리터럴 반올림·enum 이름 세 형식·자기 참조·`NoInlineToggle` 규칙·descriptor 18 원문) |
 | 4 | 2026-12-04 | CU1c2 평가 대상·API(3.4.1절), 함수 조회 타입 `functionType`·`optionsType`(static 함수의 타입을 실행 중에 알 수 없음), CU1b 리뷰 반영 기록(04 CU1c1 행), `sliderExponent` 기본값 0 정정 |
 | 5 | 2026-12-05 | CU1d 결정(2.9절 — UHT 병합 규칙, 병합은 MetaCompiler, descriptor 19, 실행 병합 함수 위치 ObjectRuntime), CU1c 리뷰 반영(3.2 함수 이름 규칙·3.4.1 Weak null·로그 키·3.5 기반 토글 범위·3.6 열거자 이름 토큰) |
+| 6 | 2026-12-05 | CU1e를 CU1e1·CU1e2로 나눔, CU1e2 결정(2.4절 — 환산 헤더 위치, 호환 안 되는 환산은 오류, 정확한 계수, 표시 단위 설정은 인자, 입력 식 문법·`+=`의 지금 값은 저장 단위), CU1e1 리뷰 기록 |
 | 1 | 2026-12-04 | 초안: UE 5.8 Details 메타 조사(키 목록·소비처·UHT 검증·빈도)와 Rocks 현재 상태(`FieldSchema`의 `category`·`displayName`만, `Specifiers.cs:364-368`) 대조 |

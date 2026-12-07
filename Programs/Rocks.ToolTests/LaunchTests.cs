@@ -279,6 +279,14 @@ internal static partial class LaunchTests
             Verify.Contains("LAUNCH HOST JOINED", hosted.StdErr, "host joined the body thread");
             LaunchResult hostedExit = await Run(console, "--crash-off", "--thread-host", "exit", "42");
             Verify.Equal(42, hostedExit.ExitCode, "host must return the body exit code\n" + hostedExit.StdErr);
+            // 돌아오지 못하는 호스트(iOS — Docs/Design/IosPlatform.ko.md 5절)는 finish로 끝낸다: 종료 코드는 본문의 값이고, 남은 Launch
+            // 정리가 돈다(범용 할당자 파괴가 남은 할당을 Fatal로 알린다).
+            LaunchResult finished = await Run(console, "--crash-off", "--thread-host-finish", "exit", "42");
+            Verify.Equal(42, finished.ExitCode, "finish must exit with the body exit code\n" + finished.StdErr);
+            Verify.Contains("LAUNCH HOST JOINED", finished.StdErr, "finishing host joined the body thread");
+            LaunchResult finishedLeak = await Run(console, "--crash-off", "--thread-host-finish", "allocator-leak");
+            Verify.Contains("BinnedAllocator destroyed with live allocations", finishedLeak.StdErr,
+                "finish ran the remaining launch stage stops\n" + finishedLeak.StdErr);
             LaunchResult direct = await Run(console, "--crash-off", "host-thread");
             Verify.Equal(1, direct.ExitCode, "body without a host\n" + direct.StdErr);
             Verify.Contains("LAUNCH BODY ON MAIN THREAD", direct.StdErr, "without a host the body runs on the main thread");

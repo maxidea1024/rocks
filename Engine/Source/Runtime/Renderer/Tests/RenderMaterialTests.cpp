@@ -383,6 +383,60 @@ TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
     CHECK(bench.Batches(MeshPass::Velocity).Size() == 1);
 }
 
+// 투명 section(28.3절 RS5b)은 Translucent 항목 하나다(depth·velocity·base·그림자 없음). 투명 묶음은
+// (행, section)마다 인스턴스 하나로 카메라에서 먼 것부터, 같은 거리면 행·section 순이다.
+TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions translucentOptions;
+    translucentOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial translucent(bench.allocator, translucentOptions);
+    renderer_test::TestMaterial opaque(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), translucent));
+    REQUIRE(bench.AddMaterial(Material(1), opaque));
+    const RenderMaterialId mixed[] = {Material(0), Material(1)};
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    // 행 0(가까움, 섞임) · 행 1(멂) · 행 2(행 1과 같은 거리 — 반대편)다.
+    const RenderInstanceAdd adds[] = {
+        {Instance(0), InstanceWith(mixed, Mat4d::Translation(Vec3d(100.0, 0.0, 0.0)))},
+        {Instance(1), InstanceWith(both, Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))},
+        {Instance(2), InstanceWith(both, Mat4d::Translation(Vec3d(-500.0, 0.0, 0.0)))}};
+    REQUIRE(bench.Add(adds));
+    const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
+    REQUIRE(items.Size() == 5);
+    CHECK(items[0] ==
+          (DrawItemKey{MeshPass::Translucent, Mesh, graphics::CullMode::Back, Material(0), 0}));
+    CHECK(items[1].pass == MeshPass::PositionDepth && items[1].section == 1);
+    CHECK(bench.Batches(MeshPass::BasePass).Size() == 1);
+
+    Array<uint32> rows(bench.allocator);
+    REQUIRE(rows.TryPushBack(0u) && rows.TryPushBack(1u) && rows.TryPushBack(2u));
+    Array<uint32> indices(bench.allocator);
+    Array<uint32> candidates(bench.allocator);
+    Array<render::InstanceBatch> batches(bench.allocator);
+    auto appended =
+        render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(), Vec3d(), 1024,
+                                         bench.allocator, indices, batches, &candidates);
+    REQUIRE(appended && appended.Value() == 0u);
+    REQUIRE(batches.Size() == 5 && indices.Size() == 5 && candidates.Size() == 5);
+    const uint32 expectedRows[] = {1, 1, 2, 2, 0};
+    const uint32 expectedSections[] = {0, 1, 0, 1, 0};
+    for (usize index = 0; index < batches.Size(); ++index) {
+        CHECK(batches[index].pass == MeshPass::Translucent && batches[index].count == 1 &&
+              batches[index].offset == index);
+        CHECK(batches[index].section == expectedSections[index]);
+        CHECK(indices[index] == bench.gpu.GpuRowOf(expectedRows[index]));
+        CHECK(candidates[index] == 0u);
+    }
+
+    // 상한이면 넘친 묶음을 센다.
+    Array<uint32> limited(bench.allocator);
+    Array<render::InstanceBatch> limitedBatches(bench.allocator);
+    auto capped = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(), Vec3d(), 2,
+                                                   bench.allocator, limited, limitedBatches);
+    REQUIRE(capped && capped.Value() == 3u && limitedBatches.Size() == 2);
+}
+
 // 시험 7: 같은 packet 열이면 같은 묶음이다(키 순 — 메시·컬·머티리얼·section, 묶음 안 장면 행 순).
 TEST(RenderMaterial_BatchOrderIsDeterministic) {
     const auto run = [](Array<render::InstanceBatch>& out, Array<uint32>& indices,

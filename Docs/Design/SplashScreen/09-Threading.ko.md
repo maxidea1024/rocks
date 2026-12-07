@@ -26,7 +26,7 @@
 
 ### 9.3 macOS
 
-- 창 프로그램은 `mainThreadHost = RunCocoaMainThreadHost`로 돌아(Launch, MacPlatform 3절) 프로세스 메인 스레드가 Cocoa 이벤트 루프를 돈다. 스플래시는 그 메인 스레드에서 산다.
+- 창 프로그램은 `mainThreadHost = RunMainThreadHost`로 돌아(Launch, MacPlatform 3절) 프로세스 메인 스레드가 Cocoa 이벤트 루프를 돈다. 스플래시는 그 메인 스레드에서 산다.
 - `Show`·`Hide`는 `platform::RunOnMainThread`(PlatformWindow, 동기 — MacPlatform 3절)로 창을 만들고 닫는다(맨 `dispatch_sync`를 쓰지 않는다 — 메인 스레드가 닫힌 뒤의 Fatal 규칙을 받기 위해). 그래서 macOS의 Show는 창 생성(디코딩 포함)을 기다린다. 메인 스레드는 이벤트 루프뿐이라 짧다.
 - 창은 테두리 없는 `NSWindow`다(`NSPanel`은 기본 `hidesOnDeactivate`라 다른 앱으로 옮기면 사라진다 — UE도 `NSWindow`, `MPS` 290행). 그림자, 주 화면 가운데, `backingScaleFactor`로 이미지를 고른다.
 - 갱신은 메인 run loop의 `NSTimer`(0.1 s, 보간 중 1/60 s)를 `NSRunLoopCommonModes`에 건 것이다(이벤트 추적 모드에서도 돈다). 타이머가 `poll`을 부른다.

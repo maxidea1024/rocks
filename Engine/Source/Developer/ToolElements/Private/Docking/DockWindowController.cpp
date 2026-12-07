@@ -276,9 +276,9 @@ Result<void> DockWindowController::UpdateDragImage(Entry& entry) noexcept {
     // 창 그리기가 쓰는 공용 버퍼와 섞이지 않게 지역 버퍼로 미리보기만 그린다.
     UiDrawBuffer buffer(allocator_);
     result = buffer.AddOffscreen(target.Value(), width, height, PreviewClear, batch);
-    // 미리보기가 받은 SVG 자리의 페이지를 그리기 전에 올린다(17.2절 프레임 순서).
+    // 미리보기가 받은 SVG 자리의 페이지와 글리프를 그리기 전에 올린다(17.2절 프레임 순서).
     if (result) {
-        result = icons.Upload();
+        result = windows_.UploadPaintResources();
     }
 
     if (result) {

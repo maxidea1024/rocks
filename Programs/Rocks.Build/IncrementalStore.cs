@@ -378,7 +378,7 @@ internal static class Fingerprints
         IReadOnlyList<string> keyed = toolchain.Platform switch
         {
             NativePlatform.Windows => NativeEnvironment.WindowsKeyedVariables,
-            NativePlatform.MacOS => NativeEnvironment.MacKeyedVariables,
+            NativePlatform.MacOS or NativePlatform.IOS => NativeEnvironment.MacKeyedVariables,
             _ => NativeEnvironment.AndroidKeyedVariables
         };
         StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

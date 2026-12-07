@@ -27,6 +27,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
+#include <Platform/Path.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -3780,6 +3781,19 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
            settingsView->Source().FieldText("Project Name") == editedName.View();
 }
 
+// OS가 끌어다 놓는 파일 경로처럼 쓰는 이 호스트 경로 문법의 표본 경로(표본 폴더 + name)를 out에
+// 둔다(루트·구분자가 플랫폼마다 다르다).
+Result<void> AssignDroppedSample(String& out, StringView name) noexcept {
+    const StringView folder = platform::HostPathStyle() == platform::PathStyle::Windows
+                                  ? StringView("C:\\Samples\\")
+                                  : StringView("/Samples/");
+    if (auto assigned = out.TryAssign(folder); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(name);
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
@@ -3849,10 +3863,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     String droppedFiles[] = {String(allocator), String(allocator), String(allocator),
                              String(allocator)};
-    if (!droppedFiles[0].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[1].TryAssign("C:\\Samples\\SM_Demo.fbx") ||
-        !droppedFiles[2].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[3].TryAssign("C:\\Samples\\Readme")) {
+    if (!AssignDroppedSample(droppedFiles[0], "T_Demo.PNG") ||
+        !AssignDroppedSample(droppedFiles[1], "SM_Demo.fbx") ||
+        !AssignDroppedSample(droppedFiles[2], "T_Demo.PNG") ||
+        !AssignDroppedSample(droppedFiles[3], "Readme")) {
         return BrowserOsDropFailed;
     }
 
@@ -3925,9 +3939,9 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                               static_cast<uint32>(BrowserKey(browser, "Curves"))};
     const BrowserViewMode folderModes[] = {BrowserViewMode::Tiles, BrowserViewMode::List};
     String folderFiles[] = {String(allocator), String(allocator), String(allocator)};
-    if (!folderFiles[0].TryAssign("C:\\Samples\\TileDrop.png") ||
-        !folderFiles[1].TryAssign("C:\\Samples\\ListDrop.png") ||
-        !folderFiles[2].TryAssign("C:\\Samples\\TreeDrop.png")) {
+    if (!AssignDroppedSample(folderFiles[0], "TileDrop.png") ||
+        !AssignDroppedSample(folderFiles[1], "ListDrop.png") ||
+        !AssignDroppedSample(folderFiles[2], "TreeDrop.png")) {
         return BrowserOsDropFailed;
     }
 
