@@ -21,7 +21,8 @@ namespace rocks::editor {
 // 사용 예(구조 진입점):
 //   if (auto entered = history.CheckStructuralEntry(); !entered) { return entered; }
 //   ... World를 바꾸고 기록을 만든다 ...
-//   if (auto recorded = history.RecordStructural(Move(step)); !recorded) { ... 되돌린다 ... }
+//   UniquePtr<StructuralStep> step = ...;
+//   if (auto recorded = history.RecordStructural(step); !recorded) { ... 되돌린다 ... }
 class StructuralStep {
 public:
     virtual ~StructuralStep() = default;

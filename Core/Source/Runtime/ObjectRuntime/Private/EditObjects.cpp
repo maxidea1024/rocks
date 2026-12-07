@@ -1131,18 +1131,6 @@ private:
     ObjectRegistry& registry_;
 };
 
-bool HandleBefore(const ObjectHandle& left, const ObjectHandle& right) noexcept {
-    if (left.registry != right.registry) {
-        return left.registry < right.registry;
-    }
-
-    if (left.slot != right.slot) {
-        return left.slot < right.slot;
-    }
-
-    return left.generation < right.generation;
-}
-
 // 대상 모양 검사의 결과다(가장 많은 값 필드 수·참조 필드 수).
 struct UndoTargetWidth {
     bool valid = false;
@@ -1185,7 +1173,7 @@ UndoTargetWidth CheckUndoTargets(Span<const UndoTarget> targets) noexcept {
 // 같은 객체가 두 대상이면 참이다(objects를 제자리 정렬 — O(n log n), 호출자가 대상 순서로 다시
 // 채운다).
 bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
-    algo::Sort(objects, &HandleBefore);
+    algo::Sort(objects, &ObjectHandleLess);
     for (usize index = 1; index < objects.Size(); ++index) {
         if (objects[index - 1] == objects[index]) {
             return true;
