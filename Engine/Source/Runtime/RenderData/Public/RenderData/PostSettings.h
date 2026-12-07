@@ -24,6 +24,25 @@ enum class AutoExposureMethod : uint8 {
     Manual = 1
 };
 
+// 공간 anti-aliasing 방식이다(UE EAntiAliasingMethod — Docs/Design/Renderer 29.8절 RS6c, temporal은
+// RS6d).
+enum class AntiAliasingMethod : uint8 {
+    // 없음(UE AAM_None)이다.
+    None = 0,
+    // tone map 뒤 FXAA(UE AAM_FXAA — r.FXAA.Quality 4, preset 29)다.
+    Fxaa = 1
+};
+
+// render 크기 ≠ 출력 크기일 때 내장 spatial upscale 필터다(UE EUpscaleMethod·r.Upscale.Quality).
+enum class UpscaleMethod : uint8 {
+    // 가장 가까운 texel(UE r.Upscale.Quality 0)이다.
+    Nearest = 0,
+    // bilinear(UE 1)다.
+    Bilinear = 1,
+    // Catmull-Rom 5표본(UE 3 — 기본)이다.
+    CatmullRom = 2
+};
+
 struct PostSettings {
     // UE r.DefaultFeature.AutoExposure.Bias 기본값이다.
     static constexpr float DefaultExposureBias = 1.0f;
@@ -50,6 +69,9 @@ struct PostSettings {
     static constexpr float DefaultExpandGamut = 1.0f;
     static constexpr float DefaultToneCurveAmount = 1.0f;
     static constexpr float DefaultVignetteIntensity = 0.4f;
+    // tone map sharpen(UE Sharpen 기본 0)과 상한(UE GetSharpenSetting clamp 10)이다.
+    static constexpr float DefaultSharpen = 0.0f;
+    static constexpr float MaxSharpen = 10.0f;
     // bloom(UE BM_SOG, Docs/Design/Renderer 29.7절) 기본값이다. 단 1이 가장 큰 해상도(1/2)다.
     static constexpr uint32 BloomStageCount = 6;
     static constexpr float DefaultBloomIntensity = 0.675f;
@@ -95,6 +117,15 @@ struct PostSettings {
     float toneCurveAmount = DefaultToneCurveAmount;
     // 화면 가장자리 어둡게(UE VignetteIntensity — cos⁴ 법칙, 0이면 끔)다.
     float vignetteIntensity = DefaultVignetteIntensity;
+    // 공간 anti-aliasing(29.8절 — UE 기본 TSR을 못 쓸 때 내려가는 FXAA, temporal 기본은 RS6d)이다.
+    AntiAliasingMethod antiAliasing = AntiAliasingMethod::Fxaa;
+    // render 크기 ≠ 출력 크기일 때 upscale 필터(UE r.Upscale.Quality 기본 3)다.
+    UpscaleMethod upscaleMethod = UpscaleMethod::CatmullRom;
+    // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.
+    float sharpen = DefaultSharpen;
+    // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은
+    // CPU 정확 대조용 Rocks 확장)다.
+    bool quantizationDither = true;
     // bloom 세기(UE BloomIntensity — 0이면 bloom pass가 없다)와 Gaussian 몫 배율(UE
     // BloomGaussianIntensity)이다.
     float bloomIntensity = DefaultBloomIntensity;

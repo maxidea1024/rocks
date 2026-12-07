@@ -329,4 +329,23 @@ TEST(TextDefaultAllocatorNeedsNoAllocatorArgument) {
     text.Reset();
     CheckText(other, "Hello Rocks, 3");
 }
+
+// SourcePattern 시험의 번역 문구 id와 원문 revision이다.
+constexpr TextId PatternTextId{0x5450415454455231ULL, 1};
+constexpr uint64 PatternTextRevision = 1;
+
+TEST(TextSourcePatternIsTheUnresolvedOuterSource) {
+    CHECK(Text().SourcePattern().IsEmpty());
+    CHECK(Text::FromValue("{Name}").SourcePattern() == StringView("{Name}"));
+    auto localized = Text::Localized(PatternTextId, PatternTextRevision, "{Count} items");
+    REQUIRE(localized);
+    CHECK(localized.Value().SourcePattern() == StringView("{Count} items"));
+
+    // Format은 그 pattern의 원문이다(인자를 넣지 않는다).
+    const Text formatted =
+        Text::Format(Text::FromValue("<{Name}>"), {{"Name", Text::FromValue("Rocks")}});
+    CHECK(formatted.SourcePattern() == StringView("<{Name}>"));
+    CHECK(Text::Integer(42).SourcePattern().IsEmpty());
+}
+
 } // namespace text_tests_file

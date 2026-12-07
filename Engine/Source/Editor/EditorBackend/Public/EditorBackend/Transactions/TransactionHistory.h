@@ -21,6 +21,8 @@ namespace rocks::editor {
 // 예산의 기본값이다(15.5절 — 바이트 크기 API가 없어 Transaction 수·상자 수로 센다, SP-RF8).
 inline constexpr usize DefaultMaxTransactions = 100;
 inline constexpr usize DefaultMaxTransactionBoxes = 65536;
+// 구조 기록 스냅샷 byte 예산의 기본값이다(17.8절 — 상자 수와 따로 센다).
+inline constexpr usize DefaultMaxTransactionSnapshotBytes = usize(64) * 1024 * 1024;
 // 동시에 열린 편집(관찰자 OnBeforeEdit와 OnAfterEdit 사이) 수의 상한이다. 편집 중첩은 hook·관찰자
 // 안의 재귀라 얕다 — 넘으면 Fatal(관찰자 재귀 폭주, 17.11절 ST4c3b).
 inline constexpr usize MaxNestedEdits = 64;
@@ -47,6 +49,7 @@ inline constexpr usize MaxRememberedCanceledIds = 64;
 struct TransactionLimits {
     usize maxTransactions = DefaultMaxTransactions;
     usize maxBoxes = DefaultMaxTransactionBoxes;
+    usize maxSnapshotBytes = DefaultMaxTransactionSnapshotBytes;
 };
 
 // undo·redo를 지금 할 수 있는지와 아니면 그 이유다(메뉴 항목의 비활성 툴팁 — 15.7절).
@@ -139,6 +142,18 @@ public:
     usize UndoCount() const noexcept;
     usize RedoCount() const noexcept;
     usize BoxCount() const noexcept;
+    // 모든 Transaction의 구조 단계가 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
+    usize SnapshotBytes() const noexcept;
+
+    // 기록부가 기록을 담는 allocator다(구조 진입점이 기록을 같은 allocator로 만든다).
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    // 기록하는 Registry다(구조 진입점이 World Registry와 같은지 본다).
+    ObjectRegistry& Registry() const noexcept {
+        return registry_;
+    }
 
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
@@ -158,30 +173,34 @@ public:
 
     // 강한 참조 끊기의 거르기다(CutStrongReferences — 참이면 그 항목을 끊는다).
     using ReferrerFilter = bool (*)(void* user, const StrongReferenceField& entry) noexcept;
+    // 간선 하나(owner의 필드 안 target handle)의 거르기다(참이면 끊는다 — 여러 루트를 함께 지울 때
+    // 같은 루트 안 간선을 남기고 루트 사이 간선만 끊는다).
+    using EdgeFilter = bool (*)(void* user, ObjectHandle owner, ObjectHandle target) noexcept;
 
     // targets를 강한 참조로 가리키는 필드를 null로 끊고 끊기 전 내용을 열린 Transaction에 확정
     // 기록으로 넣는다(17.11절 ST4c3c — 삭제 1단계, UE 강제 삭제의 참조 null 쓰기). 찾기는
-    // CollectStrongReferrers이고 filter(nullptr이면 모두)를 통과한 항목만 끊는다 — 진입점이 World
-    // 장부 간선(Level actors 등)과 같이 지우는 부분 트리 안의 참조를 거른다. 쓰기는 편집 진입점이
-    // 아니라 참조 기록의 되쓰기(ApplyUndo — ReadOnly·CanEdit·검증 hook을 보지 않는다)이고, 쓰인
-    // owner의 기록을 열린 값 단계에 넣는다((owner, 필드)의 기록이 이미 있으면 그 옛 기록을 둔다 —
-    // 첫 기록 규칙). 적용 동안 targets를 고정한다(기록으로만 남는 동안 회수되지 않게). 결과는 끊은
-    // handle 수다(쓰인 owner만).
+    // CollectStrongReferrers이고 filter(nullptr이면 모두)를 통과한 항목의 handle 중
+    // edge(nullptr이면 모두)가 받은 것만 끊는다 — 진입점이 World 장부 간선(Level actors 등)과 같이
+    // 지우는 부분 트리 안의 참조를 거른다. 끊을 handle이 없는 필드·owner는 쓰지도 기록하지도
+    // 않는다. 쓰기는 편집 진입점이 아니라 참조 기록의 되쓰기(ApplyUndo — ReadOnly·CanEdit·검증
+    // hook을 보지 않는다)이고, 쓰인 owner의 기록을 열린 값 단계에 넣는다((owner, 필드)의 기록이
+    // 이미 있으면 그 옛 기록을 둔다 — 첫 기록 규칙). 적용 동안 targets를 고정한다(기록으로만 남는
+    // 동안 회수되지 않게). 결과는 끊은 handle 수다(null로 바꾼 handle — 쓰인 owner만).
     //
     // 관찰자는 끊기를 다른 되쓰기처럼 OnUndoApplied(origin Undo)로 받는다(dirty는 RewriteHandler가
-    // 알린다). 끊는 Required 필드는 저장이 null을 거부하므로 받지 않는다.
+    // 알린다). 끊을 handle이 남은 Required 필드는 저장이 null을 거부하므로 받지 않는다.
     //
     // 오류: CheckStructuralEntry의 오류, 찾기 오류(생성 트랜잭션 진행 중 Busy 등), 거른 항목 중
-    // 끊을 수 없는 모양(None)이나 Required 필드가 있으면 Unsupported, 할당 실패, ApplyUndo의
-    // Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는 쓰인 owner를 기록으로 되돌린 뒤 첫
-    // 오류로 실패한다(아무것도 쓰지 않은 것과 같다 — 진입점은 삭제를 멈춘다). 되돌리지 못한 owner만
-    // Error 로그와 함께 기록으로 남아 Transaction의 undo·Cancel이 되돌린다.
+    // 끊을 수 없는 모양(None)이나 끊을 handle이 남은 Required 필드가 있으면 Unsupported, 할당 실패,
+    // ApplyUndo의 Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는 쓰인 owner를 기록으로
+    // 되돌린 뒤 첫 오류로 실패한다(아무것도 쓰지 않은 것과 같다 — 진입점은 삭제를 멈춘다). 되돌리지
+    // 못한 owner만 Error 로그와 함께 기록으로 남아 Transaction의 undo·Cancel이 되돌린다.
     //
     // 사용 예(삭제 진입점):
-    //   auto cut = history.CutStrongReferences(doomed, &SkipLedgerAndSubtree, &context);
+    //   auto cut = history.CutStrongReferences(doomed, &SkipLedger, &AcrossRoots, &context);
     //   if (!cut) { return cut.Error(); }   // 아무것도 지우지 않는다
     Result<usize> CutStrongReferences(Span<const ObjectHandle> targets, ReferrerFilter filter,
-                                      void* user) noexcept;
+                                      EdgeFilter edge, void* user) noexcept;
 
     // 열린 Transaction이 있는지와 그 id(없으면 0)다.
     bool IsOpen() const noexcept {
@@ -241,7 +260,9 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
-    void Emit(TransactionEventKind kind, uint64 id, StringView title) noexcept;
+    void Emit(TransactionEventKind kind, uint64 id, StringView title,
+              Span<const ObjectHandle> revived = {},
+              Span<const ObjectHandle> removed = {}) noexcept;
     TransactionAvailability Availability(bool undo) const noexcept;
 
     Allocator& allocator_;
@@ -269,6 +290,9 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
+    // 마지막 적용에서 구조 단계가 되살린·없앤 객체다(통지 목록 — 발행 전에 지역 목록으로 옮긴다).
+    Array<ObjectHandle> revived_;
+    Array<ObjectHandle> removed_;
     // 기록부 자신의 적용에서 OnUndoApplied로 받은 객체별 결과다(대상 순서).
     Array<EditObjectResult> appliedResults_;
     bool appliedReceived_ = false;

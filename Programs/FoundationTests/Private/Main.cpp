@@ -3,6 +3,7 @@
 #include <Core/App/ProcessCommandLine.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -646,6 +647,10 @@ int RunRunner(launch::ApplicationContext& context) noexcept {
     }
 
     rocks::test::processModules = &context.Modules();
+    // 공급자를 건 적 없는 UI 호스트가 원문 언어로 풀게 한다(Docs/Design/Localization 9.2a절 —
+    // 시험마다 공급자를 걸지 않는다). 기본 공급자가 없는 경우를 보는 시험은 nullptr로 덮는다.
+    rocks::SourceTextContextProvider sourceText;
+    const rocks::TextContextProviderScope textContext(&sourceText);
     const int exitCode = RunTestRunner(static_cast<int>(arguments.Size() + 1), argv);
     rocks::test::processModules = nullptr;
     return exitCode;

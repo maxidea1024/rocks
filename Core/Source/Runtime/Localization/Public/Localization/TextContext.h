@@ -120,7 +120,7 @@ protected:
 //
 // 사용 예:
 //   SourceTextContextProvider source;
-//   application.SetTextContextProvider(source);
+//   application.SetTextContextProvider(&source);
 class ROCKS_LOCALIZATION_API SourceTextContextProvider final : public TextContextProvider {
 public:
     SourceTextContextProvider() noexcept;
@@ -132,5 +132,30 @@ public:
 private:
     MulticastDelegate<void(uint64)> changed_;
 };
+
+// 공급자를 건 적 없는 호스트(ui::Application 등)가 쓰는 프로세스 기본 공급자를 설치한다
+// (Docs/Design/Localization 9.2a절 — LogInstallScope와 같은 꼴). 중첩하면 안쪽이 이기고, 끝나면 앞
+// 값으로 되돌린다. nullptr로 덮으면 "공급자 없음"이다(그 상태를 시험할 때). 범위는 안쪽부터 닫혀야
+// 한다(어기면 Fatal). provider는 범위보다 오래 살아야 한다. 설치·해제는 게임 스레드에서 한다.
+//
+// 사용 예(시험 실행기, 엔진 부트):
+//   SourceTextContextProvider source;
+//   TextContextProviderScope installed(&source);
+class ROCKS_LOCALIZATION_API TextContextProviderScope {
+public:
+    explicit TextContextProviderScope(TextContextProvider* provider) noexcept;
+    ~TextContextProviderScope() noexcept;
+    TextContextProviderScope(const TextContextProviderScope&) = delete;
+    TextContextProviderScope& operator=(const TextContextProviderScope&) = delete;
+
+private:
+    TextContextProvider* installed_;
+    TextContextProvider* previous_;
+};
+
+// 지금 설치된 기본 공급자다(없으면 nullptr). 게임 스레드에서 부른다. 돌려받은 포인터는 그것을
+// 설치한 범위가 닫힐 때까지만 유효하다 — 쥐어 두지 말고 쓸 때마다 다시 묻는다(Application은
+// 프레임마다 묻는다).
+ROCKS_LOCALIZATION_API TextContextProvider* DefaultTextContextProvider() noexcept;
 
 } // namespace rocks

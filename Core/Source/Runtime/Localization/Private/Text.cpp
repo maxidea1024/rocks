@@ -452,6 +452,27 @@ Result<void> Text::TryGetPersistentForm(TextPersistentView& out) const noexcept 
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+StringView Text::SourcePattern() const noexcept {
+    if (!node_) {
+        return StringView();
+    }
+
+    // 게시된 노드는 불변이므로 잠그지 않고 읽는다. Format의 pattern은 원문 문구(Invariant·
+    // Localized)만 받으므로 한 단계만 내려간다.
+    switch (node_->kind) {
+    case detail::TextKind::Invariant:
+    case detail::TextKind::Localized:
+        return node_->source.View();
+    case detail::TextKind::Format:
+        return node_->pattern != nullptr ? node_->pattern->source.View() : StringView();
+    case detail::TextKind::Integer:
+    case detail::TextKind::Number:
+        break;
+    }
+
+    return StringView();
+}
+
 namespace {
 
 // IsIdentical의 예산이다(노드 방문 + 비교 byte — ResolveText의 work와 같은 단위).

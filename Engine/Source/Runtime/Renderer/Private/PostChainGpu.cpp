@@ -9,11 +9,15 @@
 #include <RenderBase/FullscreenPass.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
+#include <Renderer/PostUpscale.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/Upscaler.h>
+#include <Renderer/ViewResolution.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
-// 후처리 사슬 1차(histogram·노출·bloom·CombineLUT·tone map)다(Docs/Design/Renderer 29장 RS6a·RS6b).
+// 후처리 사슬 1차(histogram·노출·bloom·CombineLUT·tone map·FXAA·spatial
+// upscale)다(Docs/Design/Renderer 29장 RS6a–c).
 namespace rocks::render {
 
 namespace {
@@ -25,6 +29,9 @@ TraceScopeName CombineLutPassName("Renderer.CombineLut");
 TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
 TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
 TraceScopeName BloomBlurPassName("Renderer.BloomBlur");
+TraceScopeName PostFxaaPassName("Renderer.PostFxaa");
+// UE SharpenDiv6(sharpen ÷ 6)다.
+constexpr float PostSharpenDivisor = 6.0f;
 
 // compute 하나의 dispatch 기록이다(pass 람다가 값으로 잡는다). 읽기 텍스처는 slot 둘까지다.
 template <class Constants>
@@ -116,6 +123,18 @@ Result<uint32> FindSlot(ShaderSet& shaders, uint32 entry, const char* name,
     }
 
     return slot;
+}
+
+Result<uint32> FindPixelEntry(ShaderSet& shaders, uint64 type, const char* name) noexcept {
+    auto entry = shaders.FindEntry(type, shader::NoVertexInputType);
+    if (!entry) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain needs {Type} in the engine shader set (recook the engine "
+                   "shaders): {Error}",
+                   name, ErrorCodeName(entry.Error()));
+    }
+
+    return entry;
 }
 
 Result<graphics::PipelineHandle> OpenCompute(ShaderSet& shaders, PipelineCache& cache,
@@ -305,6 +324,94 @@ Result<GraphTexture> AddBloomPasses(RenderGraph& graph, const PostChainShaders& 
     return Result<GraphTexture>::Success(result);
 }
 
+// 사슬 한 pass의 출력이다(29.8절): 표시 대상(스왑체인·출력 텍스처의 출력 사각형) 또는 LDR 중간.
+struct PostStageTarget {
+    bool display = false;
+    GraphTexture texture{};
+    IntVec2 min;
+    IntVec2 size;
+    GraphLoadAction load = GraphLoadAction::Clear;
+};
+
+Result<PostStageTarget> CreateLdrTarget(RenderGraph& graph, IntVec2 size,
+                                        const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format = PostLdrFormat;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return Result<PostStageTarget>::Failure(texture.Error());
+    }
+
+    PostStageTarget target;
+    target.texture = texture.Value();
+    target.min = IntVec2(0, 0);
+    target.size = size;
+    target.load = GraphLoadAction::Clear;
+    return Result<PostStageTarget>::Success(target);
+}
+
+void AddStageTarget(GraphPassAccesses& accesses, const PostChainInputs& inputs,
+                    const PostStageTarget& target) noexcept {
+    if (target.display && !inputs.swapChain.IsNull()) {
+        accesses.SwapChainTarget(inputs.swapChain, target.load, inputs.clear);
+        return;
+    }
+
+    GraphColorTarget color;
+    color.texture = target.display ? inputs.outputTexture : target.texture;
+    color.load = target.load;
+    color.clear = inputs.clear;
+    accesses.ColorTarget(color);
+}
+
+graphics::Viewport StageViewport(const PostStageTarget& target) noexcept {
+    return graphics::Viewport{static_cast<float>(target.min.x),
+                              static_cast<float>(target.min.y),
+                              static_cast<float>(target.size.x),
+                              static_cast<float>(target.size.y),
+                              0.0f,
+                              1.0f};
+}
+
+graphics::ScissorRect StageScissor(const PostStageTarget& target) noexcept {
+    return graphics::ScissorRect{
+        static_cast<uint32>(target.min.x), static_cast<uint32>(target.min.y),
+        static_cast<uint32>(target.size.x), static_cast<uint32>(target.size.y)};
+}
+
+// LDR 입력 하나를 읽는 전체 화면 pass(FXAA·upscale)다.
+template <class Constants>
+Result<void> AddLdrStage(RenderGraph& graph, PipelineCache& cache, TraceScopeName& name,
+                         const GraphicsPipelineRequest& request, uint32 slot, GraphTexture input,
+                         const PostChainInputs& inputs, const PostStageTarget& target,
+                         const Constants& constants) noexcept {
+    GraphPassAccesses accesses(graph);
+    accesses.Texture(input, graphics::ResourceAccess::SrvGraphics);
+    AddStageTarget(accesses, inputs, target);
+    const graphics::Viewport viewport = StageViewport(target);
+    const graphics::ScissorRect scissor = StageScissor(target);
+    const char* const passName = name.Name();
+    auto added = graph.AddFullscreenPass(
+        name, GraphPassFlags::None, accesses, cache, request, [=](GraphPassContext& pass) noexcept {
+            graphics::CommandContext& commands = pass.Commands();
+            commands.SetViewport(viewport);
+            commands.SetScissor(scissor);
+            commands.SetTexture(graphics::ShaderStage::Pixel, slot, pass.Texture(input));
+            if (!commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
+                Log::Error(LogRenderer, "Renderer post {Pass} constants could not be set",
+                           passName);
+            }
+        });
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
@@ -361,6 +468,26 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(request.Error());
     }
 
+    auto tonemapLdr = FullscreenPipelineRequest(shaders, tonemap.Value(), PostLdrFormat);
+    auto fxaaEntry = FindPixelEntry(shaders, PostFxaaPixelType.hash, "PostFxaaPixel");
+    auto upscaleEntry = FindPixelEntry(shaders, PostUpscalePixelType.hash, "PostUpscalePixel");
+    if (!tonemapLdr || !fxaaEntry || !upscaleEntry) {
+        return Result<void>::Failure(!tonemapLdr  ? tonemapLdr.Error()
+                                     : !fxaaEntry ? fxaaEntry.Error()
+                                                  : upscaleEntry.Error());
+    }
+
+    auto fxaaDisplay = FullscreenPipelineRequest(shaders, fxaaEntry.Value(), RendererDisplayFormat);
+    auto fxaaLdr = FullscreenPipelineRequest(shaders, fxaaEntry.Value(), PostLdrFormat);
+    auto upscaleDisplay =
+        FullscreenPipelineRequest(shaders, upscaleEntry.Value(), RendererDisplayFormat);
+    if (!fxaaDisplay || !fxaaLdr || !upscaleDisplay) {
+        Log::Error(LogRenderer, "Renderer post FXAA or upscale pipeline request failed");
+        return Result<void>::Failure(!fxaaDisplay ? fxaaDisplay.Error()
+                                     : !fxaaLdr   ? fxaaLdr.Error()
+                                                  : upscaleDisplay.Error());
+    }
+
     auto histogramScene = FindSlot(shaders, histogramEntry, PostSceneColorName, "PostHistogram");
     auto eyeHistogram = FindSlot(shaders, eyeEntry, EyeAdaptationHistogramName, "EyeAdaptation");
     auto eyePrevious = FindSlot(shaders, eyeEntry, EyeAdaptationPreviousName, "EyeAdaptation");
@@ -372,9 +499,12 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     auto bloomExposure = FindSlot(shaders, downsampleEntry, PostExposureName, "BloomDownsample");
     auto bloomFilter = FindSlot(shaders, blurEntry, BloomFilterName, "BloomBlur");
     auto bloomAdditive = FindSlot(shaders, blurEntry, BloomAdditiveName, "BloomBlur");
-    const Result<uint32>* slots[] = {&histogramScene,  &eyeHistogram, &eyePrevious,  &tonemapScene,
-                                     &tonemapExposure, &tonemapLut,   &tonemapBloom, &bloomInput,
-                                     &bloomExposure,   &bloomFilter,  &bloomAdditive};
+    auto fxaaInput = FindSlot(shaders, fxaaEntry.Value(), PostLdrColorName, "PostFxaa");
+    auto upscaleInput = FindSlot(shaders, upscaleEntry.Value(), PostLdrColorName, "PostUpscale");
+    const Result<uint32>* slots[] = {&histogramScene,  &eyeHistogram, &eyePrevious,   &tonemapScene,
+                                     &tonemapExposure, &tonemapLut,   &tonemapBloom,  &bloomInput,
+                                     &bloomExposure,   &bloomFilter,  &bloomAdditive, &fxaaInput,
+                                     &upscaleInput};
     for (const Result<uint32>* slot : slots) {
         if (!*slot) {
             return Result<void>::Failure(slot->Error());
@@ -388,6 +518,16 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.bloomBlur = blur.Value();
     out.tonemapRequest = request.Value();
     out.tonemapRequest.state.drawConstantBytes = sizeof(PostTonemapConstants);
+    out.tonemapLdrRequest = tonemapLdr.Value();
+    out.tonemapLdrRequest.state.drawConstantBytes = sizeof(PostTonemapConstants);
+    out.fxaaRequest = fxaaDisplay.Value();
+    out.fxaaRequest.state.drawConstantBytes = sizeof(PostFxaaConstants);
+    out.fxaaLdrRequest = fxaaLdr.Value();
+    out.fxaaLdrRequest.state.drawConstantBytes = sizeof(PostFxaaConstants);
+    out.upscaleRequest = upscaleDisplay.Value();
+    out.upscaleRequest.state.drawConstantBytes = sizeof(PostUpscaleConstants);
+    out.fxaaInputSlot = fxaaInput.Value();
+    out.upscaleInputSlot = upscaleInput.Value();
     out.histogramSceneColorSlot = histogramScene.Value();
     out.eyeHistogramSlot = eyeHistogram.Value();
     out.eyePreviousSlot = eyePrevious.Value();
@@ -420,7 +560,27 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const bool native = inputs.outputSize.x == 0 && inputs.outputSize.y == 0;
+    const IntVec2 outputSize = native ? inputs.renderSize : inputs.outputSize;
+    if (!IsViewResolutionValid(inputs.renderSize, outputSize) || inputs.outputRectMin.x < 0 ||
+        inputs.outputRectMin.y < 0) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain output rectangle is invalid (render {RenderX}x{RenderY}, "
+                   "output {OutputX}x{OutputY}); the view is not displayed",
+                   inputs.renderSize.x, inputs.renderSize.y, outputSize.x, outputSize.y);
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const PostSettings& settings = *inputs.settings;
+    if (settings.antiAliasing != AntiAliasingMethod::None &&
+        settings.antiAliasing != AntiAliasingMethod::Fxaa) {
+        Log::Error(LogRenderer,
+                   "Renderer post chain anti-aliasing method {Method} is unknown; the view is not "
+                   "displayed",
+                   static_cast<int32>(settings.antiAliasing));
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const EyeAdaptationParameters parameters = ComputeEyeAdaptationParameters(settings);
     const float oneOverPreExposure = 1.0f / inputs.preExposure;
     PostChainOutputs outputs;
@@ -620,10 +780,29 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
 
     outputs.lut = lut.Value();
 
-    // tone map(PC8): 출력 사각형 viewport·scissor, 픽셀마다 SceneColor Load.
+    // tone map(PC8) → FXAA(PC9) → spatial upscale(PC10)(29.8절). 마지막 pass만 표시 대상의 출력
+    // 사각형에 쓰고 앞 pass는 render 크기 LDR 중간(원점 사각형, 부호화 값)에 쓴다.
+    const bool fxaa = settings.antiAliasing == AntiAliasingMethod::Fxaa;
+    const bool upscale = outputSize.x != inputs.renderSize.x || outputSize.y != inputs.renderSize.y;
+    PostStageTarget display;
+    display.display = true;
+    display.min = inputs.outputRectMin;
+    display.size = inputs.renderSize;
+    display.load = inputs.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
+    PostStageTarget tonemapTarget = display;
+    if (fxaa || upscale) {
+        auto ldr = CreateLdrTarget(graph, inputs.renderSize, "PostTonemapLdr");
+        if (!ldr) {
+            return Result<PostChainOutputs>::Failure(ldr.Error());
+        }
+
+        tonemapTarget = ldr.Value();
+        outputs.tonemapLdr = tonemapTarget.texture;
+    }
+
     PostTonemapConstants constants;
-    constants.rect = {inputs.viewRectMin.x, inputs.viewRectMin.y, inputs.outputRectMin.x,
-                      inputs.outputRectMin.y};
+    constants.rect = {inputs.viewRectMin.x, inputs.viewRectMin.y, tonemapTarget.min.x,
+                      tonemapTarget.min.y};
     const float width = static_cast<float>(inputs.renderSize.x);
     const float height = static_cast<float>(inputs.renderSize.y);
     const double aspect = static_cast<double>(height) / static_cast<double>(width);
@@ -633,36 +812,31 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                              oneOverPreExposure};
     constants.vignette = {static_cast<float>(vignetteScale),
                           static_cast<float>(aspect * vignetteScale),
-                          static_cast<float>(CombineLutSize), 0.0f};
+                          static_cast<float>(CombineLutSize), tonemapTarget.display ? 0.0f : 1.0f};
     constants.bloom = {hasBloom ? static_cast<float>(outputs.bloomSize.x) : 1.0f,
                        hasBloom ? static_cast<float>(outputs.bloomSize.y) : 1.0f,
                        hasBloom ? 1.0f : 0.0f, 0.0f};
-    const GraphLoadAction load =
-        inputs.clearOutput ? GraphLoadAction::Clear : GraphLoadAction::Load;
+    // sharpen은 UE GetSharpenSetting처럼 [0, 10]으로 자른다(NaN·음수는 끔).
+    const float sharpen = settings.sharpen > 0.0f ? (settings.sharpen < PostSettings::MaxSharpen
+                                                         ? settings.sharpen
+                                                         : PostSettings::MaxSharpen)
+                                                  : 0.0f;
+    double grainX = 0.0;
+    double grainY = 0.0;
+    PostGrainOffset(inputs.frameIndex, grainX, grainY);
+    constants.finish = {sharpen / PostSharpenDivisor,
+                        settings.quantizationDither ? PostQuantizationDither : 0.0f,
+                        static_cast<float>(grainX), static_cast<float>(grainY)};
+    constants.grain = {1.0f / static_cast<float>(inputs.sceneColorExtent.x),
+                       1.0f / static_cast<float>(inputs.sceneColorExtent.y), width, height};
     GraphPassAccesses accesses(graph);
     accesses.Texture(inputs.sceneColor, graphics::ResourceAccess::SrvGraphics)
         .Texture(outputs.exposure, graphics::ResourceAccess::SrvGraphics)
         .Texture(outputs.lut, graphics::ResourceAccess::SrvGraphics)
         .Texture(bloomTexture, graphics::ResourceAccess::SrvGraphics);
-    if (!inputs.swapChain.IsNull()) {
-        accesses.SwapChainTarget(inputs.swapChain, load, inputs.clear);
-    } else {
-        GraphColorTarget color;
-        color.texture = inputs.outputTexture;
-        color.load = load;
-        color.clear = inputs.clear;
-        accesses.ColorTarget(color);
-    }
-
-    const graphics::Viewport viewport{static_cast<float>(inputs.outputRectMin.x),
-                                      static_cast<float>(inputs.outputRectMin.y),
-                                      width,
-                                      height,
-                                      0.0f,
-                                      1.0f};
-    const graphics::ScissorRect scissor{
-        static_cast<uint32>(inputs.outputRectMin.x), static_cast<uint32>(inputs.outputRectMin.y),
-        static_cast<uint32>(inputs.renderSize.x), static_cast<uint32>(inputs.renderSize.y)};
+    AddStageTarget(accesses, inputs, tonemapTarget);
+    const graphics::Viewport viewport = StageViewport(tonemapTarget);
+    const graphics::ScissorRect scissor = StageScissor(tonemapTarget);
     const GraphTexture sceneColor = inputs.sceneColor;
     const GraphTexture exposureTexture = outputs.exposure;
     const GraphTexture lutTexture = outputs.lut;
@@ -671,7 +845,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
     const uint32 lutSlot = opened.tonemapLutSlot;
     const uint32 bloomSlot = opened.tonemapBloomSlot;
     auto added = graph.AddFullscreenPass(
-        PostTonemapPassName, GraphPassFlags::None, accesses, cache, opened.tonemapRequest,
+        PostTonemapPassName, GraphPassFlags::None, accesses, cache,
+        tonemapTarget.display ? opened.tonemapRequest : opened.tonemapLdrRequest,
         [=](GraphPassContext& pass) noexcept {
             graphics::CommandContext& commands = pass.Commands();
             commands.SetViewport(viewport);
@@ -688,6 +863,53 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         });
     if (!added) {
         return Result<PostChainOutputs>::Failure(added.Error());
+    }
+
+    GraphTexture current = tonemapTarget.texture;
+    if (fxaa) {
+        PostStageTarget fxaaTarget = display;
+        if (upscale) {
+            auto ldr = CreateLdrTarget(graph, inputs.renderSize, "PostFxaaLdr");
+            if (!ldr) {
+                return Result<PostChainOutputs>::Failure(ldr.Error());
+            }
+
+            fxaaTarget = ldr.Value();
+            outputs.fxaaLdr = fxaaTarget.texture;
+        }
+
+        PostFxaaConstants fxaaConstants;
+        fxaaConstants.area = {fxaaTarget.min.x, fxaaTarget.min.y, 0, 0};
+        fxaaConstants.extents = {width, height, 0.0f, 0.0f};
+        fxaaConstants.quality = {PostFxaaSubpix, PostFxaaEdgeThreshold, PostFxaaEdgeThresholdMin,
+                                 fxaaTarget.display ? 1.0f : 0.0f};
+        auto pass = AddLdrStage(graph, cache, PostFxaaPassName,
+                                fxaaTarget.display ? opened.fxaaRequest : opened.fxaaLdrRequest,
+                                opened.fxaaInputSlot, current, inputs, fxaaTarget, fxaaConstants);
+        if (!pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
+
+        current = fxaaTarget.texture;
+    }
+
+    if (upscale) {
+        // 내장 spatial(29.8절 — UE AddDefaultUpscalePass)이 출력 사각형에 쓴다.
+        SpatialUpscaler upscaler(opened.upscaleRequest, opened.upscaleInputSlot,
+                                 settings.upscaleMethod);
+        UpscaleInputs upscaleInputs;
+        upscaleInputs.color = current;
+        upscaleInputs.renderSize = inputs.renderSize;
+        upscaleInputs.swapChain = inputs.swapChain;
+        upscaleInputs.outputTexture = inputs.outputTexture;
+        upscaleInputs.outputRectMin = inputs.outputRectMin;
+        upscaleInputs.outputSize = outputSize;
+        upscaleInputs.clearOutput = inputs.clearOutput;
+        upscaleInputs.clear = inputs.clear;
+        auto pass = upscaler.AddPasses(graph, cache, upscaleInputs);
+        if (!pass) {
+            return Result<PostChainOutputs>::Failure(pass.Error());
+        }
     }
 
     return Result<PostChainOutputs>::Success(outputs);

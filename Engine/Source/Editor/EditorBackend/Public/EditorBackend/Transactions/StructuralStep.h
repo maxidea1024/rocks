@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 
@@ -40,6 +41,22 @@ public:
 
     // 예산 계수다(15.5절 상자 수 — 스냅샷 byte는 따로 센다, 17.8절).
     virtual usize BoxCount() const noexcept = 0;
+
+    // 이 단계가 만들거나 없애는 객체 handle이다(적용 통지의 되살린·없앤 목록 — 17.11절 c2). 기본은
+    // 없음이다.
+    virtual Span<const ObjectHandle> Objects() const noexcept {
+        return {};
+    }
+
+    // 지금 Objects()가 있는 쪽인지다(적용이 성공한 뒤 기록부가 통지 목록을 고른다).
+    virtual bool ObjectsPresent() const noexcept {
+        return true;
+    }
+
+    // 지금 쥔 스냅샷 byte다(스냅샷 예산 — TransactionLimits::maxSnapshotBytes).
+    virtual usize SnapshotBytes() const noexcept {
+        return 0;
+    }
 };
 
 } // namespace rocks::editor

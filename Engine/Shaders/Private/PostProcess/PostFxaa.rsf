@@ -1,0 +1,179 @@
+// FXAA다(엔진 셰이더 타입 PostFxaaPixel — Docs/Design/Renderer 29.8절 RS6c, UE FXAAShader.usf FxaaPS와 Fxaa3_11.ush
+// FXAA_PC 품질 경로, r.FXAA.Quality 4 = preset 29). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 tone map
+// 결과(LdrColor — 원점 사각형, 장치 부호화 값)의 같은 texel에서 FXAA를 돈다. 휘도는 UE가 바꾼 FxaaLuma(부호화 rgb ·
+// (0.299, 0.587, 0.114))이고 표본은 텍스처 안쪽 bilinear 경계로 자른 bilinear(Load 넷)다. 출력은 부호화 값이고, 표시 대상(sRGB
+// view)에 쓰면 선형으로 되돌린다. 알파는 1이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostFxaaConstants.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> LdrColor;
+
+// UE FxaaLuma 가중(Rec.601 — 부호화 rgb)이다.
+static const float3 PostFxaaLumaWeights = float3(0.299, 0.587, 0.114);
+
+// UE FXAA_QUALITY__PRESET 29의 끝 탐색 걸음(texel)이다.
+static const uint FxaaStepCount = 12;
+static const float FxaaSteps[FxaaStepCount] = {1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0};
+
+float FxaaLumaOf(float4 color) {
+    return dot(color.rgb, PostFxaaLumaWeights);
+}
+
+float FxaaLumaAt(float2 size, float2 uv) {
+    return FxaaLumaOf(PostSampleClamped(LdrColor, size, uv));
+}
+
+float FxaaLumaOffset(int2 texel, int2 offset, int2 maximum) {
+    return FxaaLumaOf(LdrColor.Load(int3(clamp(texel + offset, int2(0, 0), maximum), 0)));
+}
+
+float4 PostFxaaPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const int2 texel = int2(position.xy) - PostFxaa.area.xy;
+    const float2 size = PostFxaa.extents.xy;
+    const float2 rcpFrame = 1.0 / size;
+    const int2 maximum = int2(size) - 1;
+    float2 posM = (float2(texel) + 0.5) * rcpFrame;
+    const float4 rgbyM = LdrColor.Load(int3(clamp(texel, int2(0, 0), maximum), 0));
+    const float lumaM = FxaaLumaOf(rgbyM);
+    float lumaS = FxaaLumaOffset(texel, int2(0, 1), maximum);
+    const float lumaE = FxaaLumaOffset(texel, int2(1, 0), maximum);
+    float lumaN = FxaaLumaOffset(texel, int2(0, -1), maximum);
+    const float lumaW = FxaaLumaOffset(texel, int2(-1, 0), maximum);
+
+    const float rangeMax = max(max(lumaN, lumaW), max(lumaE, max(lumaS, lumaM)));
+    const float rangeMin = min(min(lumaN, lumaW), min(lumaE, min(lumaS, lumaM)));
+    const float range = rangeMax - rangeMin;
+    float4 result = rgbyM;
+    if (range >= max(PostFxaa.quality.z, rangeMax * PostFxaa.quality.y)) {
+        const float lumaNW = FxaaLumaOffset(texel, int2(-1, -1), maximum);
+        const float lumaSE = FxaaLumaOffset(texel, int2(1, 1), maximum);
+        const float lumaNE = FxaaLumaOffset(texel, int2(1, -1), maximum);
+        const float lumaSW = FxaaLumaOffset(texel, int2(-1, 1), maximum);
+
+        const float lumaNS = lumaN + lumaS;
+        const float lumaWE = lumaW + lumaE;
+        const float subpixRcpRange = 1.0 / range;
+        const float subpixNSWE = lumaNS + lumaWE;
+        const float edgeHorz1 = (-2.0 * lumaM) + lumaNS;
+        const float edgeVert1 = (-2.0 * lumaM) + lumaWE;
+        const float lumaNESE = lumaNE + lumaSE;
+        const float lumaNWNE = lumaNW + lumaNE;
+        const float edgeHorz2 = (-2.0 * lumaE) + lumaNESE;
+        const float edgeVert2 = (-2.0 * lumaN) + lumaNWNE;
+        const float lumaNWSW = lumaNW + lumaSW;
+        const float lumaSWSE = lumaSW + lumaSE;
+        const float edgeHorz4 = (abs(edgeHorz1) * 2.0) + abs(edgeHorz2);
+        const float edgeVert4 = (abs(edgeVert1) * 2.0) + abs(edgeVert2);
+        const float edgeHorz3 = (-2.0 * lumaW) + lumaNWSW;
+        const float edgeVert3 = (-2.0 * lumaS) + lumaSWSE;
+        const float edgeHorz = abs(edgeHorz3) + edgeHorz4;
+        const float edgeVert = abs(edgeVert3) + edgeVert4;
+
+        const float subpixNWSWNESE = lumaNWSW + lumaNESE;
+        float lengthSign = rcpFrame.x;
+        const bool horzSpan = edgeHorz >= edgeVert;
+        const float subpixA = subpixNSWE * 2.0 + subpixNWSWNESE;
+        if (!horzSpan) {
+            lumaN = lumaW;
+            lumaS = lumaE;
+        } else {
+            lengthSign = rcpFrame.y;
+        }
+
+        const float subpixB = (subpixA * (1.0 / 12.0)) - lumaM;
+        const float gradientN = lumaN - lumaM;
+        const float gradientS = lumaS - lumaM;
+        float lumaNN = lumaN + lumaM;
+        const float lumaSS = lumaS + lumaM;
+        const bool pairN = abs(gradientN) >= abs(gradientS);
+        const float gradient = max(abs(gradientN), abs(gradientS));
+        if (pairN) {
+            lengthSign = -lengthSign;
+        }
+
+        const float subpixC = saturate(abs(subpixB) * subpixRcpRange);
+        float2 posB = posM;
+        const float2 offNP = horzSpan ? float2(rcpFrame.x, 0.0) : float2(0.0, rcpFrame.y);
+        if (!horzSpan) {
+            posB.x += lengthSign * 0.5;
+        } else {
+            posB.y += lengthSign * 0.5;
+        }
+
+        float2 posN = posB - offNP * FxaaSteps[0];
+        float2 posP = posB + offNP * FxaaSteps[0];
+        const float subpixD = ((-2.0) * subpixC) + 3.0;
+        float lumaEndN = FxaaLumaAt(size, posN);
+        const float subpixE = subpixC * subpixC;
+        float lumaEndP = FxaaLumaAt(size, posP);
+        if (!pairN) {
+            lumaNN = lumaSS;
+        }
+
+        const float gradientScaled = gradient * (1.0 / 4.0);
+        const float lumaMM = lumaM - lumaNN * 0.5;
+        const float subpixF = subpixD * subpixE;
+        const bool lumaMLTZero = lumaMM < 0.0;
+        lumaEndN -= lumaNN * 0.5;
+        lumaEndP -= lumaNN * 0.5;
+        bool doneN = abs(lumaEndN) >= gradientScaled;
+        bool doneP = abs(lumaEndP) >= gradientScaled;
+        if (!doneN) {
+            posN -= offNP * FxaaSteps[1];
+        }
+
+        bool doneNP = (!doneN) || (!doneP);
+        if (!doneP) {
+            posP += offNP * FxaaSteps[1];
+        }
+
+        // UE의 펼친 단계(P2–P11)와 같은 순서다: 한쪽이라도 덜 끝났으면 다시 읽고 판정한 뒤 다음 걸음.
+        for (uint index = 2; index < FxaaStepCount && doneNP; ++index) {
+            if (!doneN) {
+                lumaEndN = FxaaLumaAt(size, posN) - lumaNN * 0.5;
+            }
+
+            if (!doneP) {
+                lumaEndP = FxaaLumaAt(size, posP) - lumaNN * 0.5;
+            }
+
+            doneN = abs(lumaEndN) >= gradientScaled;
+            doneP = abs(lumaEndP) >= gradientScaled;
+            if (!doneN) {
+                posN -= offNP * FxaaSteps[index];
+            }
+
+            doneNP = (!doneN) || (!doneP);
+            if (!doneP) {
+                posP += offNP * FxaaSteps[index];
+            }
+        }
+
+        const float dstN = horzSpan ? posM.x - posN.x : posM.y - posN.y;
+        const float dstP = horzSpan ? posP.x - posM.x : posP.y - posM.y;
+        const bool goodSpanN = (lumaEndN < 0.0) != lumaMLTZero;
+        const float spanLength = dstP + dstN;
+        const bool goodSpanP = (lumaEndP < 0.0) != lumaMLTZero;
+        const float spanLengthRcp = 1.0 / spanLength;
+        const bool directionN = dstN < dstP;
+        const float dstMin = min(dstN, dstP);
+        const bool goodSpan = directionN ? goodSpanN : goodSpanP;
+        const float subpixG = subpixF * subpixF;
+        const float pixelOffset = (dstMin * (-spanLengthRcp)) + 0.5;
+        const float subpixH = subpixG * PostFxaa.quality.x;
+        const float pixelOffsetGood = goodSpan ? pixelOffset : 0.0;
+        const float pixelOffsetSubpix = max(pixelOffsetGood, subpixH);
+        if (!horzSpan) {
+            posM.x += pixelOffsetSubpix * lengthSign;
+        } else {
+            posM.y += pixelOffsetSubpix * lengthSign;
+        }
+
+        result = PostSampleClamped(LdrColor, size, posM);
+    }
+
+    const float3 color = PostFxaa.quality.w > 0.5 ? SrgbToLinear(saturate(result.rgb)) : result.rgb;
+    return float4(color, 1.0);
+}
