@@ -193,6 +193,9 @@ private:
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.
     bool fogDirty_ = false;
     bool fogInFlight_ = false;
+    // 장면 대기를 다시 보낼지·보낸 packet이 아직 commit 전인지다(Renderer 28.5절).
+    bool atmosphereDirty_ = false;
+    bool atmosphereInFlight_ = false;
     bool rectReported_ = false;
     bool capsuleReported_ = false;
     bool multipleSkyReported_ = false;
