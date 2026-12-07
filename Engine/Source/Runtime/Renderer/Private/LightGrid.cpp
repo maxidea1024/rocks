@@ -236,7 +236,10 @@ Result<void> BuildViewLightGrid(const RenderView& view, const ViewLights& lights
 
     usize slot = 0;
     for (const uint32 row : lights.directional) {
-        PackForwardLightData(table.Desc(row), view.cameraLocation,
+        // 대기 광원은 지면 transmittance를 곱한 색이다(28.5절).
+        RenderLightDesc desc = table.Desc(row);
+        desc.color = table.LightingColor(row);
+        PackForwardLightData(desc, view.cameraLocation,
                              &out.forwardLightData[slot++ * ForwardLightFloat4Count]);
     }
 

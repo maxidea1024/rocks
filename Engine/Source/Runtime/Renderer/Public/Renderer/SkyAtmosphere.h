@@ -9,6 +9,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 // sky atmosphere의 CPU 참조다(Docs/Design/Renderer 28.5절 RS5d). UE SkyAtmosphere.usf·
 // SkyAtmosphereCommon.ush의 기본 경로(LUT 넷, FASTSKY·FASTAERIALPERSPECTIVE 하늘 pass, 태양 원반)와
@@ -167,6 +168,15 @@ ROCKS_RENDERER_API Vec3d ComputeSkyViewLutDirection(double u, double v, double v
                                                     double bottomRadiusKm) noexcept;
 ROCKS_RENDERER_API Vec2d ComputeSkyViewLutUv(const Vec3d& localDirection, double viewHeightKm,
                                              double bottomRadiusKm) noexcept;
+
+// view 하나의 SkyAtmosphere 상수다(28.5절 RS5d2 — RendererShaders SkyAtmosphereConstants 배치).
+// lights는 대기 광원 둘이다(없는 광원은 방향 +Z, cos 반각 1, 조도·원반 0).
+ROCKS_RENDERER_API SkyAtmosphereConstants ComputeSkyAtmosphereConstants(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount]) noexcept;
+
+// view 앞 방향(world 단위 벡터 — view 공간 +Z)이다.
+ROCKS_RENDERER_API Vec3d SkyAtmosphereViewForward(const Mat4d& viewToTranslatedWorld) noexcept;
 
 // LUT를 만든다(out을 채운다). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> BuildSkyTransmittanceLut(const RenderSkyAtmosphereDesc& atmosphere,

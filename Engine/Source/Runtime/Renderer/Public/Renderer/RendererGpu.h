@@ -20,6 +20,7 @@
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
+#include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
@@ -135,6 +136,13 @@ struct RendererSceneOutput {
     GraphBuffer cullingFlags{};
     bool occlusion = false;
     GraphTexture occlusionHzb{};
+    // sky atmosphere LUT(28.5절 RS5d2 — 시험·진단이 export해 읽는다, 대기가 없거나 머티리얼 pass가
+    // 없는 view는 비어 있다): 장면 transmittance·다중 산란(장면의 view들이 같은 텍스처)과 view sky
+    // view·AP 볼륨이다.
+    GraphTexture skyTransmittanceLut{};
+    GraphTexture skyMultiScatteringLut{};
+    GraphTexture skyViewLut{};
+    GraphTexture skyAerialPerspectiveVolume{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -261,7 +269,7 @@ private:
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
-              latestHzb(allocator), previousHzb(allocator) {
+              skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator) {
         }
 
         RenderSceneId scene;
@@ -277,6 +285,8 @@ private:
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
+        // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> skyAtmosphereConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -411,6 +421,7 @@ private:
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
@@ -435,6 +446,8 @@ private:
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
     HeightFogShaders heightFog_;
+    // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
+    SkyAtmosphereShaders skyAtmosphere_;
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion_;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.

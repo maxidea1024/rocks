@@ -16,6 +16,7 @@
 #include <Core/Math/Float16.h>
 #include <Renderer/Distortion.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/MatrixFactory.h>
@@ -980,6 +981,52 @@ render::RenderHeightFogDesc SceneEFog() noexcept {
     return fog;
 }
 
+// 일곱째 프레임에 장면 E에 넣는 sky atmosphere다(28.5절 RS5d2 — UE 기본 대기를 InternalInit로 바꾼
+// 값). AP 시작 깊이를 0으로 줄여 가까운 장면 물체도 AP 조회 경로를 거치고, 카메라를 지면 위
+// SceneEAtmosphereAltitudeKm에 둔다(행성 반경 6360 km에서 float 위치는 약 0.25 m 단위라 지면 바로
+// 위 카메라는 GPU float과 CPU double 대조가 지면 교차에서 갈린다 — UE도 같은 float 한계다).
+constexpr double SceneEAtmosphereAltitudeKm = 1.0;
+
+render::RenderSkyAtmosphereDesc SceneEAtmosphere() noexcept {
+    render::RenderSkyAtmosphereDesc atmosphere;
+    atmosphere.present = true;
+    atmosphere.rayleighScattering = Vec3d(0.005802, 0.013558, 0.0331);
+    atmosphere.mieScattering = Vec3d(0.003996, 0.003996, 0.003996);
+    atmosphere.mieAbsorption = Vec3d(0.000444, 0.000444, 0.000444);
+    atmosphere.mieExtinction = atmosphere.mieScattering + atmosphere.mieAbsorption;
+    atmosphere.absorptionExtinction = Vec3d(0.00065, 0.001881, 0.000085);
+    atmosphere.absorptionDensity0LayerWidth = 25.0f;
+    atmosphere.absorptionDensity0LinearTerm = 1.0f / 15.0f;
+    atmosphere.absorptionDensity0ConstantTerm = 1.0f - 25.0f / 15.0f;
+    atmosphere.absorptionDensity1LinearTerm = -1.0f / 15.0f;
+    atmosphere.absorptionDensity1ConstantTerm = 1.0f + 25.0f / 15.0f;
+    atmosphere.groundAlbedo = Vec3d(0.4, 0.4, 0.4);
+    atmosphere.planetCenterKm = Vec3d(0.0, 0.0, -6360.0 - SceneEAtmosphereAltitudeKm);
+    atmosphere.aerialPerspectiveStartDepthKm = 0.0f;
+    return atmosphere;
+}
+
+// 일곱째 프레임의 대기 광원(번호 0)이다: 아무것도 비추지 않는 directional(lighting channel 없음 —
+// 장면 색은 둘째 프레임과 같다)이고 낮은 해가 벽 뒤 왼쪽에 있다(원반은 벽에 가린다). 우선순위가
+// 낮아 CSM·안개 방향성 광원은 그대로 광원 0이다.
+constexpr uint32 SceneEAtmosphereLightRow = SceneELightCount;
+
+render::RenderLightDesc SceneEAtmosphereLight() noexcept {
+    render::RenderLightDesc desc;
+    desc.kind = render::RenderLightKind::Directional;
+    desc.direction = Vec3d(1.0, -0.35, 0.12).TryNormalize().Value();
+    desc.tangent =
+        (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+            .TryNormalize()
+            .Value();
+    desc.color = Vec3d(8.0, 8.0, 8.0);
+    desc.sourceRadius = static_cast<float>(math::Sin(0.5 * math::DegreesToRadians(0.5357)));
+    desc.lightingChannels = 0;
+    desc.forwardShadingPriority = -1;
+    desc.atmosphereSunLightIndex = 0;
+    return desc;
+}
+
 // 한 번의 장면 실행 결과다(장면 D view 하나).
 struct SceneRun {
     explicit SceneRun(Allocator& allocator) noexcept
@@ -988,7 +1035,9 @@ struct SceneRun {
           deferredLitDepth(allocator), gbufferA(allocator), foggedLit(allocator),
           foggedDeferredLit(allocator), translucentLit(allocator),
           translucentDeferredLit(allocator), distortedLit(allocator),
-          distortedDeferredLit(allocator) {
+          distortedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
+          skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
+          skyAerialPerspective(allocator) {
     }
 
     render::RenderView view;
@@ -1020,6 +1069,16 @@ struct SceneRun {
     Array<uint8> distortedLit;
     Array<uint8> distortedDeferredLit;
     uint32 distortionBatches[2] = {};
+    // 일곱째 프레임(장면 E에 sky atmosphere — 28.5절 RS5d2, 안개·투명·굴절 plane은 뺐다)의 두 경로
+    // 장면 색, view 대기 값과 Forward view의 LUT 넷(RGBA16Float)이다.
+    Array<uint8> skyLit;
+    Array<uint8> skyDeferredLit;
+    Array<uint8> skyTransmittance;
+    Array<uint8> skyMultiScattering;
+    Array<uint8> skyViewLut;
+    Array<uint8> skyAerialPerspective;
+    render::SkyAtmosphereViewData skyViews[2];
+    bool skyFrameViews = false;
     // 장면 E 그림자(RS3d 26.8절)다.
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
@@ -1295,6 +1354,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
     }
 
+    // 일곱째 프레임(28.5절 RS5d2): 투명·굴절 plane을 빼고 대기와 대기 광원을 더한다.
+    render::RenderInstanceId removesSky[TranslucentPlaneCount + DistortionPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        removesSky[index] = addsT[index].id;
+    }
+
+    for (uint32 index = 0; index < DistortionPlaneCount; ++index) {
+        removesSky[TranslucentPlaneCount + index] = addsR[index].id;
+    }
+
+    const render::RenderLightAdd skyLightAdd{
+        render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()};
+
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -1338,7 +1410,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 여섯째 프레임 장면 E(굴절 — 28.4절)의 두 경로 장면 색이다.
     render::RenderHandle exportedDistorted[2];
     const uint64 distortionFrame = translucentFrame + 1;
-    for (uint64 frame = FirstFrame; frame <= distortionFrame; ++frame) {
+    // 일곱째 프레임 장면 E(sky atmosphere — 28.5절)의 두 경로 장면 색과 Forward view LUT 넷이다.
+    render::RenderHandle exportedSky[2];
+    render::RenderHandle exportedSkyLuts[4];
+    const uint64 skyFrame = distortionFrame + 1;
+    for (uint64 frame = FirstFrame; frame <= skyFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1365,6 +1441,13 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.adds = addsT;
         } else if (frame == distortionFrame) {
             packetE.changes.adds = addsR;
+        } else if (frame == skyFrame) {
+            packetE.changes.removes = removesSky;
+            packetE.changes.fogChanged = true;
+            packetE.changes.fog = render::RenderHeightFogDesc{};
+            packetE.changes.lightAdds = Span<const render::RenderLightAdd>(&skyLightAdd, 1);
+            packetE.changes.skyAtmosphereChanged = true;
+            packetE.changes.skyAtmosphere = SceneEAtmosphere();
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1495,6 +1578,30 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     ok = ok && distorted.IsOk();
                     exportedDistorted[path] =
                         distorted ? distorted.Value() : render::RenderHandle{};
+                }
+            }
+
+            if (ok && frame == skyFrame) {
+                // 대기 프레임(28.5절): 둘째 프레임 색이 하늘 pass 전 색이다(안개·투명·굴절을 뺐다).
+                out.skyFrameViews =
+                    renderer.Views().Size() == 2 && renderer.Views()[0].skyAtmosphere &&
+                    renderer.Views()[1].skyAtmosphere && renderer.Views()[0].skyAtmosphereMainPass;
+                for (uint32 path = 0; path < 2 && out.skyFrameViews; ++path) {
+                    out.skyViews[path] = renderer.Views()[path].skyAtmosphereView;
+                    auto sky = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && sky.IsOk();
+                    exportedSky[path] = sky ? sky.Value() : render::RenderHandle{};
+                }
+
+                const render::GraphTexture luts[4] = {
+                    outputs[3].skyTransmittanceLut, outputs[3].skyMultiScatteringLut,
+                    outputs[3].skyViewLut, outputs[3].skyAerialPerspectiveVolume};
+                for (uint32 index = 0; index < 4 && out.skyFrameViews; ++index) {
+                    auto lut = luts[index].IsNull()
+                                   ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                   : graph.ExportTexture(luts[index]);
+                    ok = ok && lut.IsOk();
+                    exportedSkyLuts[index] = lut ? lut.Value() : render::RenderHandle{};
                 }
             }
 
@@ -1644,6 +1751,40 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedDistorted[path], removals);
+    }
+
+    // 대기 프레임 장면 색과 LUT 넷(28.5절)이다.
+    Array<uint8>* skyBytes[2] = {&out.skyLit, &out.skyDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedSky[path]);
+        const bool read = texture && skyBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+                          device.ReadTexture(texture.Value(), 0, 0, skyBytes[path]->View()).IsOk();
+        if (!read) {
+            skyBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedSky[path], removals);
+    }
+
+    Array<uint8>* lutBytes[4] = {&out.skyTransmittance, &out.skyMultiScattering, &out.skyViewLut,
+                                 &out.skyAerialPerspective};
+    const usize lutTexels[4] = {
+        static_cast<usize>(render::SkyTransmittanceLutWidth) * render::SkyTransmittanceLutHeight,
+        static_cast<usize>(render::SkyMultiScatteringLutSize) * render::SkyMultiScatteringLutSize,
+        static_cast<usize>(render::SkyViewLutWidth) * render::SkyViewLutHeight,
+        static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+            render::SkyAerialPerspectiveLutSize * render::SkyAerialPerspectiveLutDepth};
+    for (uint32 index = 0; index < 4; ++index) {
+        auto texture = handles.Texture(exportedSkyLuts[index]);
+        const bool read = texture &&
+                          lutBytes[index]->TryResize(lutTexels[index] * render::SkyLutChannels *
+                                                     sizeof(uint16)) &&
+                          device.ReadTexture(texture.Value(), 0, 0, lutBytes[index]->View()).IsOk();
+        if (!read) {
+            lutBytes[index]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedSkyLuts[index], removals);
     }
 
     close();
@@ -2787,6 +2928,201 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     }
 }
 
+// sky atmosphere 대조 허용 오차다(28.5절 — LUT는 채널 상대 2% + 절대 1e-4, float16 저장).
+constexpr double SkyLutTolerance = 1.0e-4;
+constexpr double SkyLutRelativeTolerance = 0.02;
+// 하늘 픽셀이 바뀌었다고 보는 최소 차이다.
+constexpr double SkyChangeThreshold = 1.0 / 255.0;
+// 화면 방향을 만드는 두 NDC 깊이(셰이더 SkyScreenDirection과 같다)다.
+constexpr double SkyNearDeviceDepth = 1.0;
+constexpr double SkyMidDeviceDepth = 0.5;
+
+Vec3d SkyUnproject(const Mat4d& clipToTranslatedWorld, double ndcX, double ndcY,
+                   double depth) noexcept {
+    const Vec4d point = clipToTranslatedWorld.TransformVector4(Vec4d(ndcX, ndcY, depth, 1.0));
+    return Vec3d(point.x, point.y, point.z) / point.w;
+}
+
+// 대기 프레임 대조(28.5절 RS5d2): (1) Forward view의 GPU LUT 넷이 CPU LUT와 같다, (2) 두 경로마다
+// 모든 픽셀이 CPU 하늘 pass 값(하늘은 sky view LUT + 원반, 불투명은 AP 볼륨)을 둘째 프레임 색 위에
+// 섞은 값과 같다(dst = L + dst × T), (3) 하늘 픽셀이 모두 바뀌고 지평선 위에서 대기 해 쪽이
+// 반대쪽보다 밝다(Mie 앞 산란).
+void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    Check(run.skyFrameViews, "both scene E views carry the sky atmosphere on the sky frame");
+    const render::RenderSkyAtmosphereDesc atmosphere = SceneEAtmosphere();
+    const render::RenderLightDesc sun = SceneEAtmosphereLight();
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
+    const render::RenderView& view = run.litView;
+    render::SkyAtmosphereLuts luts(allocator);
+    const bool built =
+        run.skyFrameViews &&
+        render::BuildSkyTransmittanceLut(atmosphere, luts.transmittance).IsOk() &&
+        render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance.View(),
+                                           luts.multiScattering)
+            .IsOk() &&
+        render::BuildSkyViewLut(atmosphere, run.skyViews[0], lights[0], luts, luts.skyView)
+            .IsOk() &&
+        render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyViews[0], lights[0],
+                                                view.clipToTranslatedWorld, luts,
+                                                luts.aerialPerspective)
+            .IsOk();
+    Check(built, "the CPU sky atmosphere LUTs build");
+    if (!built) {
+        return;
+    }
+
+    const struct {
+        const char* name;
+        const Array<uint8>* gpu;
+        const Array<float>* cpu;
+    } lutChecks[] = {{"transmittance", &run.skyTransmittance, &luts.transmittance},
+                     {"multi-scattering", &run.skyMultiScattering, &luts.multiScattering},
+                     {"sky view", &run.skyViewLut, &luts.skyView},
+                     {"aerial perspective", &run.skyAerialPerspective, &luts.aerialPerspective}};
+    for (const auto& lut : lutChecks) {
+        const bool sized = lut.gpu->Size() == lut.cpu->Size() * sizeof(uint16);
+        Check(sized, "the sky atmosphere LUTs read back");
+        if (!sized) {
+            printf("    %s sky %s LUT: %u bytes, expected %u\n", label, lut.name,
+                   static_cast<uint32>(lut.gpu->Size()),
+                   static_cast<uint32>(lut.cpu->Size() * sizeof(uint16)));
+            continue;
+        }
+
+        const uint16* gpu = reinterpret_cast<const uint16*>(lut.gpu->Data());
+        uint32 mismatches = 0;
+        double worst = 0.0;
+        usize worstIndex = 0;
+        for (usize index = 0; index < lut.cpu->Size(); ++index) {
+            const double expected = (*lut.cpu)[index];
+            const double actual = Float16{gpu[index]}.ToFloat();
+            const double tolerance =
+                SkyLutTolerance + SkyLutRelativeTolerance * math::Abs(expected);
+            const double ratio = math::Abs(actual - expected) / tolerance;
+            if (ratio > worst) {
+                worst = ratio;
+                worstIndex = index;
+            }
+
+            if (!(math::Abs(actual - expected) <= tolerance)) {
+                if (mismatches == 0) {
+                    printf("    %s sky %s LUT texel %u channel %u: %g, expected %g\n", label,
+                           lut.name, static_cast<uint32>(index / render::SkyLutChannels),
+                           static_cast<uint32>(index % render::SkyLutChannels), actual, expected);
+                }
+
+                ++mismatches;
+            }
+        }
+
+        Check(mismatches == 0, "the GPU sky atmosphere LUTs match the CPU reference");
+        if (mismatches != 0) {
+            printf("    %s sky %s LUT: %u mismatching channels, worst texel %u channel %u at %g x "
+                   "tolerance\n",
+                   label, lut.name, mismatches,
+                   static_cast<uint32>(worstIndex / render::SkyLutChannels),
+                   static_cast<uint32>(worstIndex % render::SkyLutChannels), worst);
+        }
+    }
+
+    const Array<uint8>* before[2] = {&run.litColor, &run.deferredLitColor};
+    const Array<uint8>* after[2] = {&run.skyLit, &run.skyDeferredLit};
+    const Array<uint8>* depthBytes[2] = {&run.litDepth, &run.deferredLitDepth};
+    for (uint32 path = 0; path < 2; ++path) {
+        const bool sized = after[path]->Size() == pixels * 4 * sizeof(uint16) &&
+                           before[path]->Size() == after[path]->Size() &&
+                           depthBytes[path]->Size() == pixels * sizeof(float);
+        Check(sized, "the sky atmosphere scene E colors read back");
+        if (!sized) {
+            continue;
+        }
+
+        const uint16* pre = reinterpret_cast<const uint16*>(before[path]->Data());
+        const uint16* post = reinterpret_cast<const uint16*>(after[path]->Data());
+        const float* depths = reinterpret_cast<const float*>(depthBytes[path]->Data());
+        uint32 mismatches = 0;
+        uint32 skyPixels = 0;
+        uint32 skyChanged = 0;
+        double towardDot = -2.0;
+        double awayDot = 2.0;
+        double towardLuminance = 0.0;
+        double awayLuminance = 0.0;
+        for (int32 y = 0; y < SceneSize; ++y) {
+            for (int32 x = 0; x < SceneSize; ++x) {
+                const usize pixel = static_cast<usize>(y) * SceneSize + x;
+                const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+                const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
+                const double depth = depths[pixel];
+                const bool sky = !(depth > 0.0);
+                const Vec3d nearPoint =
+                    SkyUnproject(view.clipToTranslatedWorld, ndcX, ndcY, SkyNearDeviceDepth);
+                const Vec3d midPoint =
+                    SkyUnproject(view.clipToTranslatedWorld, ndcX, ndcY, SkyMidDeviceDepth);
+                const Vec3d direction = (midPoint - nearPoint).TryNormalize().Value();
+                const Vec3d translated =
+                    sky ? Vec3d() : SkyUnproject(view.clipToTranslatedWorld, ndcX, ndcY, depth);
+                const render::SkyAtmospherePixel expected = render::EvaluateSkyAtmospherePixel(
+                    atmosphere, run.skyViews[path], lights, luts, direction, sky ? 0.0 : depth,
+                    translated, ndcX, ndcY);
+                const double luminance[3] = {expected.luminance.x, expected.luminance.y,
+                                             expected.luminance.z};
+                bool pixelMismatch = false;
+                bool pixelChanged = false;
+                double actualSum = 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    const double source = Float16{pre[pixel * 4 + channel]}.ToFloat();
+                    const double actual = Float16{post[pixel * 4 + channel]}.ToFloat();
+                    const double value = luminance[channel] + source * expected.transmittance;
+                    const double tolerance = FogTolerance + FogRelativeTolerance * math::Abs(value);
+                    const bool off = !(math::Abs(actual - value) <= tolerance);
+                    if (off && mismatches == 0 && !pixelMismatch) {
+                        printf("    %s sky path %u pixel (%d, %d) channel %u: %f, expected %f "
+                               "(source %f, T %f, depth %g)\n",
+                               label, path, x, y, channel, actual, value, source,
+                               expected.transmittance, depth);
+                    }
+
+                    pixelMismatch = pixelMismatch || off;
+                    pixelChanged = pixelChanged || math::Abs(actual - source) > SkyChangeThreshold;
+                    actualSum += actual;
+                }
+
+                mismatches += pixelMismatch ? 1u : 0u;
+                // 지평선 아래 하늘 픽셀은 sky view LUT가 지면을 비추지 않아(UE Ground 끔) 거의
+                // 0이다.
+                if (sky && direction.z > 0.0) {
+                    ++skyPixels;
+                    skyChanged += pixelChanged ? 1u : 0u;
+                    const double toward = Dot(direction, sun.direction);
+                    if (toward > towardDot) {
+                        towardDot = toward;
+                        towardLuminance = actualSum;
+                    }
+
+                    if (toward < awayDot) {
+                        awayDot = toward;
+                        awayLuminance = actualSum;
+                    }
+                }
+            }
+        }
+
+        Check(mismatches == 0, "the sky atmosphere pass matches the CPU reference on both paths");
+        Check(skyPixels > 0 && skyChanged == skyPixels,
+              "the sky atmosphere changes every sky pixel above the horizon");
+        Check(towardLuminance > awayLuminance,
+              "the sky is brighter toward the atmosphere sun than away from it");
+        if (mismatches != 0 || skyChanged != skyPixels || !(towardLuminance > awayLuminance)) {
+            printf("    %s sky path %u: %u mismatches, %u of %u sky pixels changed, toward %f "
+                   "(dot %f), away %f (dot %f)\n",
+                   label, path, mismatches, skyChanged, skyPixels, towardLuminance, towardDot,
+                   awayLuminance, awayDot);
+        }
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -2809,6 +3145,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     CheckFog(label, run);
     CheckTranslucent(label, run, allocator);
     CheckDistortion(label, run, allocator);
+    CheckSkyAtmosphere(label, run, allocator);
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
     Check(run.color.Size() == run.deferredColor.Size() &&

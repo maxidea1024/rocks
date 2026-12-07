@@ -547,6 +547,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
+    SkyAtmosphereShaders sky;
+    if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
+        return opened;
+    }
+
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion;
     if (auto opened = OpenDistortion(*allocator_, shaders, slots, distortion); !opened) {
@@ -556,6 +562,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     shaders_ = &shaders;
     project_ = projectShaders;
     heightFog_ = Move(fog);
+    skyAtmosphere_ = Move(sky);
     distortion_ = Move(distortion);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
@@ -627,6 +634,14 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         block->Release(device);
     }
 
+    for (UniquePtr<ConstantBlock>& block : scene.fogConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.skyAtmosphereConstants) {
+        block->Release(device);
+    }
+
     if (auto pushed = retired.TryPushBack(scene.instanceData); !pushed) {
         Log::Error(LogRenderer,
                    "GPU Scene buffer handle {Index} could not be handed back for retire: {Error}",
@@ -684,6 +699,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLighting_ = DeferredLightingShaders{};
     deferredLightingOpen_ = false;
     heightFog_ = HeightFogShaders{};
+    skyAtmosphere_ = SkyAtmosphereShaders{};
+    distortion_ = DistortionShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
 }
@@ -905,6 +922,22 @@ Result<ConstantBlock*> RendererGpu::FogConstantBlock(SceneBuffers& scene, usize 
     }
 
     return Result<ConstantBlock*>::Success(scene.fogConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::SkyAtmosphereConstantBlock(SceneBuffers& scene,
+                                                               usize index) noexcept {
+    while (scene.skyAtmosphereConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            shader::ShaderParameterLayoutOf<render::SkyAtmosphereConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.skyAtmosphereConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.skyAtmosphereConstants[index].Get());
 }
 
 Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, MeshPass pass,
@@ -2102,6 +2135,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         sampledAtlas = fallback.Value();
     }
 
+    // 장면 sky atmosphere LUT(28.5절 RS5d2 — 대기가 있는 첫 머티리얼 view가 만든다, 장면 view들이
+    // 같은 텍스처를 읽는다)다.
+    bool skySceneLutsReady = false;
+    SkyAtmosphereSceneLuts skySceneLuts;
     for (usize viewIndex = 0; viewIndex < views.Size(); ++viewIndex) {
         const RenderViewResult& view = views[viewIndex];
         auto viewBlock = ViewConstantBlock(buffers, viewIndex);
@@ -2896,6 +2933,69 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
                 !added) {
                 return added;
+            }
+        }
+
+        // sky atmosphere(28.5절 RS5d2 — 불투명 조명 뒤, 안개 앞, 두 경로): 장면 LUT 둘(장면에 한
+        // 번), view LUT 둘, 하늘 pass(renderInMainPass일 때)다.
+        if (drawMaterials && view.skyAtmosphere) {
+            auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
+            if (!skyBlock) {
+                return Result<void>::Failure(skyBlock.Error());
+            }
+
+            if (auto set = skyBlock.Value()->SetStruct(view.skyAtmosphereConstants); !set) {
+                return set;
+            }
+
+            if (auto committed = skyBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            auto skyCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+            if (!skyCopy) {
+                return Result<void>::Failure(skyCopy.Error());
+            }
+
+            if (!skyCopy.Value()->Bind("SkyAtmosphere", skyBlock.Value())) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (!skySceneLutsReady) {
+                auto sceneLuts = AddSkyAtmosphereSceneLutPasses(graph, cache, *shaders_,
+                                                                skyAtmosphere_, *skyCopy.Value());
+                if (!sceneLuts) {
+                    return Result<void>::Failure(sceneLuts.Error());
+                }
+
+                skySceneLuts = sceneLuts.Value();
+                skySceneLutsReady = true;
+            }
+
+            auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
+                                                          skySceneLuts, *skyCopy.Value());
+            if (!viewLuts) {
+                return Result<void>::Failure(viewLuts.Error());
+            }
+
+            output.skyTransmittanceLut = skySceneLuts.transmittance;
+            output.skyMultiScatteringLut = skySceneLuts.multiScattering;
+            output.skyViewLut = viewLuts.Value().skyView;
+            output.skyAerialPerspectiveVolume = viewLuts.Value().aerialPerspective;
+            if (view.skyAtmosphereMainPass) {
+                SkyAtmospherePassInputs skyInputs;
+                skyInputs.sceneColor = output.sceneColor;
+                skyInputs.depth = depth.Value();
+                skyInputs.sceneLuts = skySceneLuts;
+                skyInputs.viewLuts = viewLuts.Value();
+                skyInputs.viewRectMin = view.view.viewRectMin;
+                skyInputs.renderSize = view.view.renderSize;
+                skyInputs.bindings = skyCopy.Value();
+                if (auto added =
+                        AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyInputs);
+                    !added) {
+                    return added;
+                }
             }
         }
 
