@@ -191,28 +191,12 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
                                                           : unique.Error());
         }
 
-        HashMap<Guid, uint8> channels(allocator);
+        // 트랙 검사·중복·Scalar/Vector 혼합은 재생(Bind)과 같은 규칙이다(41.13절 3항).
+        if (auto valid = ValidateWidgetAnimationTracks(clip->Tracks()); !valid) {
+            return Result<WidgetTemplate>::Failure(valid.Error());
+        }
+
         for (const auto& track : clip->Tracks()) {
-            if (track.channel > static_cast<uint8>(WidgetAnimationChannel::Angle) ||
-                !track.curve.KeyCount()) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            const auto flag = static_cast<uint8>(1u << track.channel);
-            auto* mask = channels.Find(track.target);
-            if (mask) {
-                if ((*mask & flag) != 0) {
-                    return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
-                }
-
-                *mask |= flag;
-            } else {
-                auto recorded = channels.Insert(track.target, flag);
-                if (!recorded) {
-                    return Result<WidgetTemplate>::Failure(recorded.Error());
-                }
-            }
-
             if (track.target != Guid{} && !targets.Contains(track.target)) {
                 return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
             }

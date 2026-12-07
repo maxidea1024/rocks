@@ -399,4 +399,32 @@ TEST(TextContext_SourceProviderGivesTheSourceContextAndNeverNotifies) {
     CHECK(calls == 0);
 }
 
+TEST(TextContext_ProviderScopesNestAndRestore) {
+    // 시험 실행기가 원문 공급자를 걸어 둔다(Programs/FoundationTests Main).
+    TextContextProvider* const runner = DefaultTextContextProvider();
+    CHECK(runner != nullptr);
+
+    SourceTextContextProvider outer;
+    SourceTextContextProvider inner;
+    {
+        const TextContextProviderScope outerScope(&outer);
+        CHECK(DefaultTextContextProvider() == &outer);
+        {
+            const TextContextProviderScope innerScope(&inner);
+            CHECK(DefaultTextContextProvider() == &inner);
+            {
+                // nullptr로 덮으면 "공급자 없음"이다.
+                const TextContextProviderScope none(nullptr);
+                CHECK(DefaultTextContextProvider() == nullptr);
+            }
+
+            CHECK(DefaultTextContextProvider() == &inner);
+        }
+
+        CHECK(DefaultTextContextProvider() == &outer);
+    }
+
+    CHECK(DefaultTextContextProvider() == runner);
+}
+
 } // namespace text_context_tests_file

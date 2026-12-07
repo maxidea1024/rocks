@@ -24,23 +24,51 @@ Span<const WidgetAnimationTrack> WidgetAnimation::Tracks() const noexcept {
 
 Result<void> WidgetAnimation::SetTrack(Guid target, WidgetAnimationChannel channel,
                                        const TangentCurve& curve) noexcept {
-    if (channel > WidgetAnimationChannel::Angle || curve.KeyCount() == 0) {
+    if (static_cast<uint8>(channel) >= WidgetTransformChannelCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const auto id = static_cast<uint8>(channel);
-    for (auto& track : tracks_) {
-        if (track.target == target && track.channel == id) {
-            return track.curve.TryCopyFrom(curve);
+    return StoreTrack(target, channel, Name{}, curve);
+}
+
+Result<void> WidgetAnimation::SetMaterialTrack(Guid target, WidgetAnimationChannel channel,
+                                               Name parameter, const TangentCurve& curve) noexcept {
+    if (!IsMaterialChannel(channel)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 같은 대상·파라미터에 Scalar와 Vector를 섞지 않는다(41.13절 3항).
+    const bool vector = channel != WidgetAnimationChannel::MaterialScalar;
+    for (const auto& track : tracks_) {
+        const auto other = static_cast<WidgetAnimationChannel>(track.channel);
+        if (track.target == target && track.parameter == parameter && IsMaterialChannel(other) &&
+            (other != WidgetAnimationChannel::MaterialScalar) != vector) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }
 
+    return StoreTrack(target, channel, parameter, curve);
+}
+
+Result<void> WidgetAnimation::StoreTrack(Guid target, WidgetAnimationChannel channel,
+                                         Name parameter, const TangentCurve& curve) noexcept {
     WidgetAnimationTrack track(tracks_.GetAllocator());
     track.target = target;
-    track.channel = id;
-    auto copied = track.curve.TryCopyFrom(curve);
-    if (!copied) {
+    track.channel = static_cast<uint8>(channel);
+    track.parameter = parameter;
+    if (auto copied = track.curve.TryCopyFrom(curve); !copied) {
         return copied;
+    }
+
+    if (auto valid = ValidateWidgetAnimationTrack(track); !valid) {
+        return valid;
+    }
+
+    for (auto& existing : tracks_) {
+        if (existing.target == target && existing.channel == track.channel &&
+            existing.parameter == parameter) {
+            return existing.curve.TryCopyFrom(curve);
+        }
     }
 
     return tracks_.TryPushBack(Move(track));

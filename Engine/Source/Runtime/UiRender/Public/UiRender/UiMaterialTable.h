@@ -9,6 +9,7 @@
 #include <MaterialRuntime/MaterialTextureExtent.h>
 #include <MaterialSchema/MaterialArtifact.h>
 #include <MaterialSchema/MaterialFormatArtifact.h>
+#include <MaterialSchema/MaterialParameterCopy.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
@@ -100,10 +101,6 @@ struct ROCKS_UIRENDER_API UiMaterialSource {
     // desc의 parameters·artifacts·formatArtifacts를 allocator로 깊게 복사한다. 오류: 할당 실패.
     static Result<UiMaterialSource> TryCopy(const UiMaterialDesc& desc,
                                             Allocator& allocator) noexcept;
-    // 파라미터 값 표만 깊게 복사한다(UpdateMaterial). 오류: 할당 실패.
-    static Result<Array<material::MaterialParameterInfo>>
-    TryCopyParameters(Span<const material::MaterialParameterInfo> parameters,
-                      Allocator& allocator) noexcept;
 
     Array<material::MaterialParameterInfo> parameters;
     Array<material::MaterialArtifact> artifacts;
@@ -198,10 +195,11 @@ public:
     Result<void> Create(UiMaterialId id, UiMaterialSource&& source,
                         Span<const UiMaterialTextureInput> textures) noexcept;
 
-    // 파라미터 값 표와 텍스처 칸을 바꾸고 다시 판정한다. 파라미터 수는 등록 때와 같아야 하고,
-    // 텍스처는 referencedTextureCount 칸 이상이다. 오류: StaleHandle(살아 있지 않은 id),
-    // InvalidArgument(수), 할당 실패(머티리얼은 그대로).
-    Result<void> Update(UiMaterialId id, Array<material::MaterialParameterInfo>&& parameters,
+    // 파라미터 값(등록 표의 번호마다 — 키는 그대로, 41.12절 4항)과 텍스처 칸을 바꾸고 다시
+    // 판정한다. 값 수는 등록 때 파라미터 수와 같아야 하고, 텍스처는 referencedTextureCount 칸
+    // 이상이다. 오류: StaleHandle(살아 있지 않은 id), InvalidArgument(수), 할당 실패(머티리얼은
+    // 그대로).
+    Result<void> Update(UiMaterialId id, Span<const material::MaterialParameterValue> values,
                         Span<const UiMaterialTextureInput> textures) noexcept;
 
     // 텍스처 칸만 바꾼다(텍스처 크기 변경·해제 — 41.11절 4항). 오류는 Update와 같다.

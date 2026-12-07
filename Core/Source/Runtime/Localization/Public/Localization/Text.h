@@ -223,6 +223,16 @@ public:
     //   if (auto got = text.TryGetPersistentForm(view); got) { /* view.form·view.source를 쓴다 */ }
     Result<void> TryGetPersistentForm(TextPersistentView& out) const noexcept;
 
+    // 해석하지 않은 바깥 노드의 원문 패턴이다(Docs/Design/Localization 9.2a절 — 해석이 실패한
+    // 레이블이 `{Count}`가 보이는 원문을 셰이핑한다). Invariant·Localized·코드 문구는 그 원문,
+    // Format은 그 pattern의 원문, 숫자 이력과 빈 Text는 빈 값이다. 할당하지 않는다. 이 Text를 바꾸거나
+    // 해제하기 전까지 유효하다.
+    //
+    // 사용 예:
+    //   auto shown = ResolveText(text, context);
+    //   const StringView visible = shown ? shown.Value().value.View() : text.SourcePattern();
+    StringView SourcePattern() const noexcept;
+
     // other와 이력 구조가 같은지 본다(값 같음 — Docs/Design/ChangeNotification.ko.md CN-D15, UE
     // FText::IdenticalTo의 깊은 비교와 같은 자리). 같은 노드를 공유하면 바로 같다. 아니면
     // 형태·원문 byte·ID·source revision을 비교하고, Format은 패턴과 인자(이름 byte·값)를 순서대로

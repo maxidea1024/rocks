@@ -563,6 +563,11 @@ public:
     //   if (!world.IsSettled()) { auto settled = world.Settle(); ... }
     Result<void> Settle() noexcept;
 
+    // Settle을 지금 부를 수 있는지다(바꾸지 않는 검사 — 에디터 구조 기록의 적용 전 검사,
+    // Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절). 오류는 Settle의 진입 오류와
+    // 같다: Tick·hook 안 Busy, Created InvalidArgument, 종료 이후 ShuttingDown.
+    Result<void> CheckSettle() const noexcept;
+
     // Tick·hook 밖이고 미룬 편집 효과·파괴 대기 Actor·Component·파괴 대기 Level이 하나도 없는지다.
     // 레벨 저장은 이것이 거짓이면 Busy다(저장은 World를 바꾸지 않는다 — 6.3절).
     bool IsSettled() const noexcept;
@@ -835,9 +840,10 @@ public:
     // Component를 정리한다. 파괴 대기 Actor는 Destroyed다.
     //
     // Component의 Outer는 actor이고 이름은 `<타입 도구 이름>_<n>`이다(Docs/Design/Prefab 10.7절 —
-    // n은 그 Actor 아래 비어 있는 가장 작은 0 이상의 수, 파괴 요청한 Component의 이름은 회수 전까지
-    // 점유, Sparks 타입 `A.B`는 마지막 조각, 64 byte를 넘지 않게 타입 이름을 자른다). 생성 출처는
-    // Default다(선언 subobject와 구분).
+    // n은 그 Actor·타입의 다음 번호에서 시작해 비어 있는 첫 수이고 번호는 올라가기만 한다(UE처럼
+    // 회수된 같은 타입 Component의 번호를 되쓰지 않고, 실패한 AddComponent도 번호 하나를 쓴다).
+    // 파괴 요청한 Component의 이름은 회수 전까지 점유, Sparks 타입 `A.B`는 마지막 조각, 64 byte를
+    // 넘지 않게 타입 이름을 자른다). 생성 출처는 Default다(선언 subobject와 구분).
     //
     // 사용 예:
     //   auto light = world.AddComponent<PointLightComponent>(actor);   // "PointLightComponent_0"
@@ -1053,6 +1059,12 @@ private:
     friend class WorldCreationPermit;
     friend class Component;
     friend class SceneComponent;
+
+    // Actor 하나에서 한 타입의 AddComponent 이름 다음 번호다(componentNameCounters_).
+    struct ComponentNameCounter {
+        TypeId type;
+        uint64 next = 0;
+    };
 
     // World가 관리하는 Actor 수명 기록이다. Actor 저장소는 Level이, Component는 Actor가 소유한다.
     struct ActorRecord {
@@ -1286,8 +1298,10 @@ private:
     // 공용). 자식 목록 용량은 호출자가 확보했다.
     void LinkAttachment(ObjectHandle child, ObjectHandle parent) noexcept;
     // AddComponent가 만들 Component 이름 `<타입 도구 이름>_<n>`을 out(MaxNameComponentBytes 이상)에
-    // 쓰고 길이를 돌려준다. n은 actor 아래 이름이 비어 있는 가장 작은 0 이상의 수다(Docs/Design/
-    // Prefab 10.7절 — UE MakeUniqueObjectName). 타입 조회·IsNameTaken 오류를 그대로 돌려준다.
+    // 쓰고 길이를 돌려준다. n은 그 Actor·타입의 다음 번호(componentNameCounters_)에서 시작해 actor
+    // 아래 이름이 비어 있는 첫 수이고, n + 1을 다음 번호로 남긴다(Docs/Design/Prefab 10.7절 — UE
+    // MakeUniqueObjectName의 Outer·클래스별 번호). 번호 칸을 늘리지 못하면 OutOfMemory, 타입 조회·
+    // IsNameTaken 오류는 그대로 돌려준다.
     Result<usize> ComposeComponentName(ObjectHandle actor, TypeId type, Span<char> out) noexcept;
 
     // --- Actor 묶음 편입(WorldLevelAdoption.cpp — detail::ActorBatch 주석) ---
@@ -1439,6 +1453,10 @@ private:
     // Component 색인이다(슬롯 번호 → ComponentRecord). AddComponent가 넣고 World 정리가 회수 요청
     // 직전에 뺀다. 우회 파괴로 Borrow를 얻을 수 없는 Component의 소유 Actor·Tick 등록을 찾는다.
     HashMap<uint32, ComponentRecord> componentRecords_;
+    // AddComponent 이름의 Actor별 타입별 다음 번호다(Actor 슬롯 번호 → 타입마다 한 칸 — Prefab
+    // 10.7절). AddComponent를 쓴 Actor만 항목을 가진다(1M Actor 기록이 칸을 따로 지지 않게).
+    // Actor 기록을 뺄 때 같이 뺀다. 타입 수가 작아 칸 찾기는 선형 탐색이다.
+    HashMap<uint32, Array<ComponentNameCounter>> componentNameCounters_;
     ObjectHandle persistentLevel_;
     Array<ObjectHandle> pendingStart_;
     Array<ObjectHandle> pendingComponentStart_;

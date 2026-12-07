@@ -86,6 +86,7 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
 void Element::NotifyUiHostAttached() noexcept {
     styleHost_ = nullptr;
     styleRevision_ = 0;
+    textRevision_ = NotAppliedTextRevision;
     OnUiHostServicesChanged();
     for (usize i = 0; i < children_.Size(); ++i) {
         children_[i]->NotifyUiHostAttached();
@@ -368,6 +369,9 @@ KeyReply Element::OnKeyEvent(const KeyEvent& key) noexcept {
 }
 
 void Element::ApplyStyles(const UiHostServices&) noexcept {
+}
+
+void Element::ApplyTextContext(const UiHostServices&) noexcept {
 }
 
 void Element::OnUiHostServicesChanged() noexcept {
@@ -689,6 +693,16 @@ Result<void> Element::Prepass(float scale) noexcept {
             styleRevision_ = revision;
             styleHost_ = host;
             ApplyStyles(*host);
+            layoutDirty_ = true;
+            measureChildren_ = true;
+        }
+
+        // 해석 문맥도 같은 규칙이다(Docs/Design/Localization 9.2a절 — 언어가 바뀌면 문구를 다시
+        // 풀고 다시 잰다).
+        const uint64 textRevision = host->TextRevision();
+        if (textRevision != textRevision_) {
+            textRevision_ = textRevision;
+            ApplyTextContext(*host);
             layoutDirty_ = true;
             measureChildren_ = true;
         }

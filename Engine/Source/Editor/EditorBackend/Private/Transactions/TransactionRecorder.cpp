@@ -12,9 +12,8 @@ void TransactionRecorder::OnAfterEdit(const EditBatch& batch) noexcept {
 }
 
 void TransactionRecorder::OnEditCancelled(const EditBatch& batch) noexcept {
-    if (batch.origin != EditOrigin::Undo) {
-        history_.WithdrawEdit(batch);
-    }
+    // origin Undo도 열린 편집 세기를 닫아야 한다 — 기록 철회는 WithdrawEdit가 거른다.
+    history_.WithdrawEdit(batch);
 }
 
 void TransactionRecorder::OnUndoApplied(const EditBatch& batch) noexcept {

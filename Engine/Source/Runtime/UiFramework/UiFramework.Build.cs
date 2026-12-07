@@ -9,5 +9,7 @@ public sealed class UiFramework : EngineModuleRules
     // Md4c parses markdown for MarkdownView (Docs/Design/UiToolkit/28-Markdown.ko.md section 28.1).
     protected override string[] PrivateDependencies => ["PlatformBase", "Md4c"];
 
-    protected override string[] PublicDependencies => ["UiCore", "TextLayout", "Localization"];
+    // MaterialRuntime/MaterialSchema back MaterialBrush (the dynamic material instance value table, Docs/Design/UiToolkit
+    // section 41.12).
+    protected override string[] PublicDependencies => ["UiCore", "TextLayout", "Localization", "MaterialSchema", "MaterialRuntime"];
 }

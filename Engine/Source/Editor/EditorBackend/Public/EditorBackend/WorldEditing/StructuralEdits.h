@@ -1,0 +1,63 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <World/World.h>
+
+namespace rocks::editor {
+
+// 기록되는 World 구조 변경 진입점이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.9절·
+// 17.11절 ST4c3c — UE는 Modify된 Actor를 Transaction이 객체째 쥔다, Rocks는 같은 handle로 되살리는
+// 스냅샷 기록이다). 열린 Transaction에 구조 단계를 더해 undo·redo가 Actor를 없애고 같은 handle로
+// 되살리게 한다.
+//
+// 공통 규칙:
+// - history는 world의 Registry(world.Objects())를 기록해야 하고(아니면 InvalidArgument), world는
+//   편집 World여야 한다(아니면 Unsupported — Game·Tryout은 기록하지 않는다).
+// - 열린 Transaction이 없으면 기록 없이 연산하고 Warning을 남긴다(15.4절 — 명령 계층은 늘 연다).
+//   적용 중·열린 편집·진행 중 InteractiveEdit는 Busy다(TransactionHistory::CheckStructuralEntry).
+// - 기록은 world를 가리킨다. 기록부(RegistryEditing)는 world보다 먼저 부순다.
+// - 되살린 객체에는 변경 통지 구독이 없다. TransactionEvent::revived로 다시 구독한다.
+
+// Actor를 Spawn하고 생성을 기록한다(undo는 없애고 redo는 같은 handle로 되살린다). 오류: 공통
+// 규칙의 오류, Spawn 오류(World::SpawnActor), 기록 할당·RecordStructural 실패(그때 Actor는 파괴
+// 요청된다).
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Add Lamp");
+//   auto lamp = SpawnActorRecorded(editing.History(), world, LampTypeId);
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
+                   const SpawnParams& params = {}) noexcept;
+
+template <class T>
+Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world,
+                                        const SpawnParams& params = {}) noexcept {
+    return SpawnActorRecorded(history, world, ObjectTypeIdOf<T>(), params);
+}
+
+// Actor들을 지우고 기록한다(17.3절 생명 주기 — undo는 같은 handle·이름·Level 순서로 되살린다).
+// 순서: 바깥에서 부분 트리를 가리키는 강한 참조와 서로 다른 삭제 루트 사이의 강한 참조를 null로
+// 끊어 기록하고(TransactionHistory::CutStrongReferences — World 장부 간선과 같은 루트 안 참조는
+// 그대로), 모두 스냅샷을 찍은 뒤 모두 파괴하고, 정리(Settle)·회수(Collect)로 슬롯을 붙잡는다.
+//
+// 부착(ST4c3c c3 전까지): 삭제하지 않는 SceneComponent가 부분 트리 안에 붙어 있거나 한 루트의
+// 노드가 다른 삭제 루트에 붙어 있으면 Unsupported다(기록 없이 떼어져 undo가 되붙이지 못한다).
+// 부분 트리가 바깥 부모에 붙은 것은 받는다(되살리기가 다시 붙인다).
+//
+// 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기 Actor InvalidArgument, 이 World의 Actor가 아님
+// (GetActorState의 오류), 부착 Unsupported, 끊기 오류(끊을 수 없는 참조 모양·Required 필드
+// Unsupported 등 — 아무것도 바꾸지 않는다), 스냅샷 오류(아무것도 지우지 않는다 — 끊기 기록은
+// 열린 Transaction에 남으므로 실패한 명령의 Transaction은 호출자가 Cancel한다), 파괴 요청 실패(그
+// Actor만 남고 나머지는 지워져 기록된다), RecordStructural 실패(기록으로 되살린 뒤 그 오류).
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Delete Actors");
+//   if (auto deleted = DestroyActorsRecorded(editing.History(), world, selection); !deleted) {
+//       ...   // 명령 계층은 scope를 Cancel한다
+//   }
+ROCKS_EDITORBACKEND_API Result<void>
+DestroyActorsRecorded(TransactionHistory& history, World& world,
+                      Span<const ObjectHandle> actors) noexcept;
+
+} // namespace rocks::editor

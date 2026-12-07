@@ -12,6 +12,9 @@ static const float PostLogLinearRange = 14.0;
 static const float PostLogLinearGrey = 0.18;
 static const float PostLogExposureGrey = 444.0 / 1023.0;
 
+// sRGB 작업 공간 휘도 가중(UE Luminance — LuminanceFactors, Rec.709 Y)이다(sharpen 29.8절).
+static const float3 PostLuminanceWeights = float3(0.2126390059, 0.7151686788, 0.0721923154);
+
 float3 PostLogToLin(float3 logColor) {
     return exp2((logColor - PostLogExposureGrey) * PostLogLinearRange) * PostLogLinearGrey;
 }

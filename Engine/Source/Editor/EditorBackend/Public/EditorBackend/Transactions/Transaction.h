@@ -26,7 +26,8 @@ struct TransactionField {
     // reference가 담은 반대쪽 handle의 고정이다(17.11절 A2 — 같은 Transaction의 구조 단계가 덮는
     // handle은 고정하지 않는다).
     Array<RootRef<Object>> pins;
-    // 예산 계수다(값 상자 1, 참조 기록은 기록 때 handle 수 — 최소 1).
+    // 예산 계수다(값 상자 1, 참조 기록은 담은 서로 다른 non-null handle 수 — 최소 1, 고정할 때마다
+    // 다시 센다).
     usize weight = 1;
     // 기록을 만든 편집의 일련번호다(EditBatch::serial — 잠정 기록의 짝).
     uint64 serial = 0;
@@ -96,6 +97,9 @@ public:
     // 수(확정된 값 기록 + 구조 단계 수 — 0이면 빈 Transaction)다.
     usize BoxCount() const noexcept;
     usize ConfirmedCount() const noexcept;
+
+    // 구조 단계가 지금 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
+    usize SnapshotBytes() const noexcept;
 
     // 구조 단계가 있는지다.
     bool HasStructural() const noexcept;

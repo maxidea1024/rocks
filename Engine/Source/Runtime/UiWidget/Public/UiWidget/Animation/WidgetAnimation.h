@@ -16,12 +16,27 @@ public:
     Result<void> SetDuration(float seconds) noexcept;
     float Duration() const noexcept;
     Guid StableId() const noexcept;
+    // 변환·불투명도 채널 트랙을 두거나 곡선을 바꾼다. 오류: 머티리얼 채널·범위 밖·빈 곡선
+    // InvalidArgument.
     Result<void> SetTrack(Guid target, WidgetAnimationChannel channel,
                           const TangentCurve& curve) noexcept;
+    // 대상 위젯 동적 머티리얼의 파라미터 트랙을 두거나 곡선을 바꾼다(Docs/Design/UiToolkit 41.13절
+    // — 정체는 target·channel·parameter). parameter는 이 애니메이션 Registry pool의 토큰이다.
+    // 오류: 머티리얼 채널이 아니거나 이름 None·빈 곡선 InvalidArgument, 같은 대상·파라미터에
+    // Scalar와 Vector 채널을 섞으면 TypeMismatch.
+    //
+    // 사용 예:
+    //   (void)clip.SetMaterialTrack(imageId, WidgetAnimationChannel::MaterialScalar, glowName,
+    //   curve);
+    Result<void> SetMaterialTrack(Guid target, WidgetAnimationChannel channel, Name parameter,
+                                  const TangentCurve& curve) noexcept;
     Span<const WidgetAnimationTrack> Tracks() const noexcept;
 
 private:
     friend class WidgetAsset;
+    // 검사한 트랙을 더하거나 같은 정체의 곡선을 바꾼다.
+    Result<void> StoreTrack(Guid target, WidgetAnimationChannel channel, Name parameter,
+                            const TangentCurve& curve) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "stableId") Guid stableId_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "duration") float duration_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "tracks") Array<WidgetAnimationTrack> tracks_;

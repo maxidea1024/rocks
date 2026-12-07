@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/ClassFlagFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 
 #include <Base/Compiler.h>
@@ -236,6 +237,19 @@ EditWrite ProbeEntry(void* user, ObjectHandle, uint32) noexcept {
     return EditWrite{EditWriteState::NotWritten, false, ErrorCode::None};
 }
 
+// 쓰기 콜백 안에서 열린 Transaction의 Cancel을 부른다(열린 편집 — Busy).
+struct CancelProbe {
+    Fixture& fixture;
+    uint64 id = 0;
+    ErrorCode seen = ErrorCode::None;
+};
+
+EditWrite ProbeCancel(void* user, ObjectHandle, uint32) noexcept {
+    auto& probe = *static_cast<CancelProbe*>(user);
+    probe.seen = ErrorOf(probe.fixture.History().Cancel(probe.id));
+    return EditWrite{EditWriteState::NotWritten, false, ErrorCode::None};
+}
+
 // group에 target을 붙이는 쓰기 콜백이다(owner Borrow를 쥐고 Registry 컨테이너 API로).
 struct GroupAdd {
     Fixture& fixture;
@@ -306,8 +320,8 @@ TEST(TransactionStep_SealingAndOrder) {
 }
 
 // 구조 진입 검사: 열린 Transaction 없음 NotFound, 편집 쓰기 안(열린 편집)·진행 중 Interactive Busy,
-// 편집이 끝나면(일반·Interactive Cancel) 다시 된다. 빈 단계는 InvalidArgument이고 실패한 단계는
-// 호출자에게 남는다.
+// 편집이 끝나면(일반·Interactive Cancel — origin Undo 포함) 다시 된다. 빈 단계는
+// InvalidArgument이고 실패한 단계는 호출자에게 남는다.
 TEST(TransactionStep_StructuralEntryChecks) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -334,11 +348,26 @@ TEST(TransactionStep_StructuralEntryChecks) {
     }
 
     REQUIRE(history.CheckStructuralEntry());
+    // origin Undo 편집도 쓰이지 않거나 취소되면 열린 편집에서 빠진다.
+    probe.seen = ErrorCode::None;
+    REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::Undo},
+                        &ProbeEntry, &probe));
+    CHECK(probe.seen == ErrorCode::Busy);
+    REQUIRE(history.CheckStructuralEntry());
+    {
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                            {objects, items, EditOrigin::Undo});
+        REQUIRE(begun);
+        REQUIRE(begun.Value().Cancel());
+    }
+
+    REQUIRE(history.CheckStructuralEntry());
     UniquePtr<StructuralStep> empty;
     CHECK(ErrorOf(history.RecordStructural(empty)) == ErrorCode::InvalidArgument);
 }
 
-// 실패 계약: 첫 단계(마지막 구조 단계)의 실패는 Failure이고 아무것도 쓰지 않는다. 값 단계를 쓴 뒤
+// 실패 계약: 첫 단계(마지막 구조 단계)의 실패와 이번 방향 구조 단계의 CheckApply 거부는 Failure이고
+// 아무것도 쓰지 않는다. 값 단계를 쓴 뒤
 // 구조 단계가 실패하면 Success와 단계별 실패이고, 남은 값 단계도 적용된다. 실패한 구조 단계는
 // redo에서 건너뛴다.
 TEST(TransactionStep_FailureContract) {
@@ -363,7 +392,14 @@ TEST(TransactionStep_FailureContract) {
     CHECK(ErrorOf(history.Undo()) == ErrorCode::Busy);
     CHECK(fixture.Count() == 2 && history.UndoCount() == 1);
 
+    // 값 단계 뒤의 구조 단계를 지금 적용할 수 없으면 쓰기 전에 거부한다(위치 그대로).
     last->fail = ErrorCode::None;
+    first->ready = ErrorCode::Busy;
+    const usize checked = log.count;
+    CHECK(ErrorOf(history.Undo()) == ErrorCode::Busy);
+    CHECK(fixture.Count() == 2 && history.UndoCount() == 1 && log.count == checked);
+    first->ready = ErrorCode::None;
+
     first->fail = ErrorCode::StaleHandle;
     auto undone = history.Undo();
     REQUIRE(undone);
@@ -382,7 +418,8 @@ TEST(TransactionStep_FailureContract) {
 }
 
 // Cancel: 구조 단계를 지금 적용할 수 없으면 Busy로 거부하고 Transaction을 연 채 둔다. 값 단계를
-// 되쓴 뒤 구조 단계가 실패하면 버리지 않고 닫힌 Transaction으로 남긴다.
+// 되쓴 뒤 구조 단계가 실패하면 버리지 않고 닫힌 Transaction으로 남긴다 — 그 뒤 undo는 구조 단계만,
+// redo는 전부를 적용한다.
 TEST(TransactionStep_CancelRules) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -405,8 +442,45 @@ TEST(TransactionStep_CancelRules) {
     CHECK(canceled.Value().structuralFailed == 1 && canceled.Value().objects.written == 1);
     CHECK(fixture.Count() == 0);
     CHECK(!history.IsOpen() && history.UndoCount() == 1);
-    // 바깥 범위의 늦은 End는 받아 준다.
+    // 바깥 범위의 늦은 End·같은 id의 Cancel은 아무것도 하지 않는다.
     REQUIRE(history.End(begun.Value()));
+    auto again = history.Cancel(begun.Value());
+    REQUIRE(again);
+    CHECK(again.Value().objects.written == 0 && history.UndoCount() == 1);
+
+    // 남은 Transaction의 undo는 실패한 구조 단계만 다시 시도하고(값 대상은 이미 되쓰였다), redo는
+    // 취소했던 값 편집까지 되살린다.
+    step->fail = ErrorCode::None;
+    const usize before = log.count;
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 1 && undone.Value().skipped == 1);
+    CHECK(undone.Value().objects.written == 0 && fixture.Count() == 0);
+    REQUIRE(log.count == before + 1);
+    CHECK(log.calls[before].toRedoSide);
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralApplied == 1 && fixture.Count() == 5);
+}
+
+// 편집 관찰자 안(열린 편집)의 Cancel은 Busy이고 Transaction을 연 채 둔다.
+TEST(TransactionStep_CancelInsideEditIsBusy) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    auto begun = history.Begin("Inside");
+    REQUIRE(begun);
+    REQUIRE(fixture.SetCount(4));
+    const ObjectHandle objects[] = {fixture.holder};
+    const EditItem items[] = {{fixture.countPath.View(), EditChangeKind::Committed}};
+    CancelProbe probe{fixture, begun.Value()};
+    REQUIRE(EditObjects(fixture.registry, fixture.access, {objects, items, EditOrigin::User},
+                        &ProbeCancel, &probe));
+    CHECK(probe.seen == ErrorCode::Busy);
+    CHECK(history.IsOpen() && fixture.Count() == 4);
+    REQUIRE(history.Cancel(begun.Value()));
+    CHECK(fixture.Count() == 0);
 }
 
 // 참조 기록: next(ObjectRef)와 group(ObjectRefArray) 편집이 되돌려지고, 끊긴 대상은 고정되어 GC를
@@ -456,6 +530,380 @@ TEST(TransactionStep_ReferenceRecordsAndPins) {
     CHECK(fixture.registry.Resolve<AssignTarget>(fixture.access, targets[0]));
     CHECK(fixture.registry.Resolve<AssignTarget>(fixture.access, targets[1]));
     CHECK(!fixture.registry.Resolve<AssignTarget>(fixture.access, targets[2]));
+
+    // undo는 구조 단계를 되돌리지만 group 기록의 t2가 회수되어 holder 대상 전체가 실패한다(쓰지
+    // 않는다).
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 1 && undone.Value().objects.failed == 1);
+    CHECK(fixture.Next().IsNull() && fixture.GroupSize() == 0);
+}
+
+// 다리 고정: 적용이 두 객체의 참조를 기록 쪽으로 옮길 때, 앞 객체의 되쓰기 콜백이 Collect를 불러도
+// 뒤 객체에서 떨어진 대상은 다시 고정되기 전에 회수되지 않는다. 예산 계수는 적용 뒤 다시 센다.
+TEST(TransactionStep_BridgePinsSurviveCollectDuringApply) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    auto second =
+        fixture.registry.NewObject<AssignHolder>(fixture.access, TypeIdOf<AssignHolder>(), {}, {});
+    REQUIRE(second);
+    const ObjectHandle holders[] = {fixture.holder, second.Value().Handle()};
+    FieldValue value(allocator);
+    value.kind = ValueKind::ObjectReference;
+    for (usize index = 0; index < 2; ++index) {
+        value.reference = fixture.targets[index];
+        const ObjectHandle one[] = {holders[index]};
+        REQUIRE(EditField(fixture.registry, fixture.access, one, fixture.nextPath.View(), value,
+                          EditChangeKind::Committed, EditOrigin::User));
+    }
+
+    for (RootRef<AssignTarget>& root : fixture.targetRoots) {
+        root = RootRef<AssignTarget>();
+    }
+
+    {
+        TransactionScope scope(history, "Clear Both");
+        value.reference = ObjectHandle{};
+        REQUIRE(EditField(fixture.registry, fixture.access, holders, fixture.nextPath.View(), value,
+                          EditChangeKind::Committed, EditOrigin::User));
+    }
+
+    REQUIRE(history.Undo());
+    CHECK(history.BoxCount() == 2);
+    ErrorCode collected = ErrorCode::None;
+    usize calls = 0;
+    history.SetRewriteHandler(TransactionHistory::RewriteHandler::CreateLambda(
+        [&fixture, &collected, &calls](ObjectHandle) noexcept {
+            if (calls++ == 0) {
+                collected = ErrorOf(fixture.registry.Collect(fixture.access));
+            }
+        }));
+    // redo가 두 객체의 next를 기록 쪽으로 옮긴다 — 첫 되쓰기 콜백의 Collect가 둘째 대상을 회수하면
+    // 다음 undo가 실패한다.
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().objects.written == 2 && calls == 2 && collected == ErrorCode::None);
+    history.SetRewriteHandler({});
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().objects.written == 2 && undone.Value().objects.failed == 0);
+    CHECK(fixture.Next() == fixture.targets[0]);
+}
+
+namespace {
+
+// 적용 알림(OnUndoApplied)마다 Collect를 부르는 관찰자다(다리 고정의 빈틈을 드러낸다).
+class CollectOnApply final : public EditObserver {
+public:
+    explicit CollectOnApply(Fixture& fixture) noexcept : fixture_(fixture) {
+    }
+
+    void OnBeforeEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnAfterEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnEditCancelled(const EditBatch&) noexcept override {
+    }
+
+    void OnUndoApplied(const EditBatch&) noexcept override {
+        ++calls;
+        const auto collected = fixture_.registry.Collect(fixture_.access);
+        if (!collected && error == ErrorCode::None) {
+            error = collected.Error();
+        }
+    }
+
+    usize calls = 0;
+    ErrorCode error = ErrorCode::None;
+
+private:
+    Fixture& fixture_;
+};
+
+} // namespace
+
+// 다리 고정은 단계 여럿에 걸친다(c1 리뷰): [V1(next t0 → t1), 구조, V2(next t1 → t2)]를 undo하면
+// V2가 t1을 객체에 넣고 V1 교환이 그것을 다시 떼어 V1 기록에 넣는다 — 다시 고정하기 전 V1의 적용
+// 알림에서 Collect가 돌아도 t1이 회수되지 않아야 redo가 된다.
+TEST(TransactionStep_BridgePinsAcrossSteps) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(fixture.SetNext(targets[0]));
+    StepLog log;
+    {
+        TransactionScope scope(history, "Retarget Twice");
+        REQUIRE(fixture.SetNext(targets[1]));
+        REQUIRE(fixture.AddStep(log, 1) != nullptr);
+        REQUIRE(fixture.SetNext(targets[2]));
+    }
+
+    for (RootRef<AssignTarget>& root : fixture.targetRoots) {
+        root = RootRef<AssignTarget>();
+    }
+
+    CollectOnApply collector(fixture);
+    REQUIRE(fixture.editing.Observers().Add(collector));
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().objects.failed == 0 && fixture.Next() == targets[0]);
+    CHECK(collector.calls == 2 && collector.error == ErrorCode::None);
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().objects.failed == 0 && fixture.Next() == targets[2]);
+    fixture.editing.Observers().Remove(collector);
+}
+
+namespace {
+
+// group 항목은 끊지 않는 거르기다(진입점의 World 장부 간선 거르기 자리).
+bool SkipGroup(void* user, const StrongReferenceField& entry) noexcept {
+    return !(entry.field == *static_cast<const Guid*>(user));
+}
+
+// holder를 기록 없이 next t0, group [t0, t1]로 둔다(Registry 직접 — 편집 진입점이 아니다).
+ErrorCode SetCutStart(Fixture& fixture) noexcept {
+    return fixture.With([&](AssignHolder& holder) noexcept {
+        const ObjectHandle* targets = fixture.targets;
+        const Result<void> steps[] = {
+            fixture.registry.SetReference(fixture.access, fixture.holder, holder.next, targets[0]),
+            fixture.registry.AddReference(fixture.access, fixture.holder, holder.group, targets[0]),
+            fixture.registry.AddReference(fixture.access, fixture.holder, holder.group,
+                                          targets[1])};
+        for (const Result<void>& step : steps) {
+            if (!step) {
+                return Result<void>::Failure(step.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
+
+bool GroupIs(Fixture& fixture, ObjectHandle first, ObjectHandle second) noexcept {
+    bool same = false;
+    (void)fixture.With([&](AssignHolder& holder) noexcept {
+        same = holder.group.Size() == 2 && holder.group[0] == first && holder.group[1] == second;
+        return Result<void>::Success();
+    });
+    return same;
+}
+
+Guid FieldIdOf(const char* name) noexcept {
+    for (const FieldSchema& field : GeneratedType<AssignHolder>::Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == StringView(name)) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+} // namespace
+
+// 강제 참조 끊기(17.11절 ST4c3c): 열린 Transaction 밖은 NotFound. 대상을 가리키는 필드를 null로
+// 끊고(끊은 수 — 배열 길이 그대로) 끊기 전 내용을 확정 기록으로 남겨 undo가 되살리고 redo가 다시
+// 끊는다. 끊긴 대상은 기록의 고정으로 GC를 넘긴다. 거르기가 뺀 항목은 그대로이고, 끊을 수 없는
+// 자리(정적 배열 slots)가 남으면 Unsupported로 아무것도 쓰지 않는다.
+TEST(TransactionStep_CutStrongReferences) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(SetCutStart(fixture) == ErrorCode::None);
+    const ObjectHandle doomed[] = {targets[0]};
+    CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr, nullptr)) ==
+          ErrorCode::NotFound);
+
+    {
+        TransactionScope scope(history, "Cut");
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 2);
+    }
+
+    CHECK(fixture.Next().IsNull() && GroupIs(fixture, ObjectHandle{}, targets[1]));
+    REQUIRE(history.UndoCount() == 1);
+    // next 기록 1 + group 기록 2 handle(t0, t1)
+    CHECK(history.BoxCount() == 3);
+    fixture.targetRoots[0] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(fixture.registry.Resolve<AssignTarget>(fixture.access, targets[0]));
+
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0] && GroupIs(fixture, targets[0], targets[1]));
+    REQUIRE(history.Redo());
+    CHECK(fixture.Next().IsNull() && GroupIs(fixture, ObjectHandle{}, targets[1]));
+    REQUIRE(history.Undo());
+
+    // 거르기: group 항목은 끊지 않는다.
+    const Guid group = FieldIdOf("group");
+    {
+        TransactionScope scope(history, "Cut Next Only");
+        auto cut =
+            history.CutStrongReferences(doomed, &SkipGroup, nullptr, const_cast<Guid*>(&group));
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(fixture.Next().IsNull() && GroupIs(fixture, targets[0], targets[1]));
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0]);
+
+    // 끊을 수 없는 자리(slots[0] → t1)가 있으면 아무것도 쓰지 않는다.
+    REQUIRE(fixture.With([&](AssignHolder& holder) noexcept {
+        return fixture.registry.SetReference(fixture.access, fixture.holder, holder.slots[0],
+                                             targets[1]);
+    }) == ErrorCode::None);
+    const ObjectHandle second[] = {targets[1]};
+    {
+        TransactionScope scope(history, "Refused");
+        CHECK(ErrorOf(history.CutStrongReferences(second, nullptr, nullptr, nullptr)) ==
+              ErrorCode::Unsupported);
+    }
+
+    CHECK(GroupIs(fixture, targets[0], targets[1]));
+}
+
+// 구조 단계 뒤(새 값 단계)의 끊기: ReadOnly 단일 참조(anchorLink)와 Map 값(named a — 키는 그대로)을
+// 끊고, undo가 둘을 되살린 뒤 구조 단계를 되돌리며 redo가 다시 끊는다. 끊지 않은 next는 그대로다.
+TEST(TransactionStep_CutReadOnlyAndMapAfterStep) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(fixture.With([&](AssignHolder& holder) noexcept {
+        const Result<void> steps[] = {
+            fixture.registry.SetReference(fixture.access, fixture.holder, holder.anchorLink,
+                                          targets[0]),
+            fixture.registry.SetMapReference(fixture.access, fixture.holder, holder.named,
+                                             StringView("a"), targets[0]),
+            fixture.registry.SetReference(fixture.access, fixture.holder, holder.next, targets[1])};
+        for (const Result<void>& step : steps) {
+            if (!step) {
+                return Result<void>::Failure(step.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    }) == ErrorCode::None);
+    auto isCut = [&fixture, targets](bool cut) noexcept {
+        bool same = false;
+        (void)fixture.With([&](AssignHolder& holder) noexcept {
+            const ObjectHandle expected = cut ? ObjectHandle{} : targets[0];
+            const ObjectHandle* a = holder.named.Find(StringView("a"));
+            same = holder.anchorLink.Handle() == expected && a != nullptr && *a == expected &&
+                   holder.next.Handle() == targets[1];
+            return Result<void>::Success();
+        });
+        return same;
+    };
+
+    StepLog log;
+    const ObjectHandle doomed[] = {targets[0]};
+    {
+        TransactionScope scope(history, "Step Then Cut");
+        REQUIRE(fixture.AddStep(log, 1) != nullptr);
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 2);
+    }
+
+    CHECK(isCut(true));
+    fixture.targetRoots[0] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(history.Undo());
+    CHECK(isCut(false));
+    REQUIRE(log.count == 1 && log.calls[0].id == 1);
+    REQUIRE(history.Redo());
+    CHECK(isCut(true));
+}
+
+// Required 필드를 끊으면 owner를 저장할 수 없게 되므로 끊기 전체가 Unsupported이고 아무것도 쓰지
+// 않는다(c1 리뷰).
+TEST(TransactionStep_CutRefusesRequiredField) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle target = fixture.targets[0];
+    auto made = fixture.registry.NewObject<reflection_fixture::ClassFlagHolder>(
+        fixture.access, TypeIdOf<reflection_fixture::ClassFlagHolder>(), {}, {});
+    REQUIRE(made);
+    const ObjectHandle owner = made.Value().Handle();
+    auto readBoth = [&](ObjectHandle& strong, ObjectHandle& needed) noexcept {
+        auto borrowed =
+            fixture.registry.Resolve<reflection_fixture::ClassFlagHolder>(fixture.access, owner);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto resolved = borrowed.Value().Get();
+        if (!resolved) {
+            return false;
+        }
+
+        strong = resolved.Value()->strong.Handle();
+        needed = resolved.Value()->needed.Handle();
+        return true;
+    };
+    {
+        auto borrowed =
+            fixture.registry.Resolve<reflection_fixture::ClassFlagHolder>(fixture.access, owner);
+        REQUIRE(borrowed);
+        auto resolved = borrowed.Value().Get();
+        REQUIRE(resolved);
+        REQUIRE(
+            fixture.registry.SetReference(fixture.access, owner, resolved.Value()->strong, target));
+        REQUIRE(
+            fixture.registry.SetReference(fixture.access, owner, resolved.Value()->needed, target));
+    }
+
+    const ObjectHandle doomed[] = {target};
+    {
+        TransactionScope scope(history, "Refused");
+        CHECK(ErrorOf(history.CutStrongReferences(doomed, nullptr, nullptr, nullptr)) ==
+              ErrorCode::Unsupported);
+    }
+
+    ObjectHandle strong{};
+    ObjectHandle needed{};
+    REQUIRE(readBoth(strong, needed));
+    CHECK(strong == target && needed == target);
+    CHECK(history.UndoCount() == 0);
+}
+
+// 첫 기록 규칙: 같은 Transaction에서 먼저 바꾼 필드를 끊으면 옛 기록(Transaction 전 내용)을 두고
+// 새 기록은 버린다 — undo는 Transaction 전으로 돌아간다.
+TEST(TransactionStep_CutKeepsFirstRecord) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle* targets = fixture.targets;
+    REQUIRE(SetCutStart(fixture) == ErrorCode::None);
+    {
+        TransactionScope scope(history, "Retarget Then Cut");
+        REQUIRE(fixture.SetNext(targets[2]));
+        const ObjectHandle doomed[] = {targets[2]};
+        auto cut = history.CutStrongReferences(doomed, nullptr, nullptr, nullptr);
+        REQUIRE(cut);
+        CHECK(cut.Value() == 1);
+    }
+
+    CHECK(fixture.Next().IsNull());
+    REQUIRE(history.Undo());
+    CHECK(fixture.Next() == targets[0]);
+    REQUIRE(history.Redo());
+    CHECK(fixture.Next().IsNull());
 }
 
 // 받지 않는 모양(정적 배열 안 참조 slots)은 기록 불완전이다: 그것만 바꾼 Transaction은 End가

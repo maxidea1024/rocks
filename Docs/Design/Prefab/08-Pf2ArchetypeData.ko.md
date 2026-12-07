@@ -4,7 +4,7 @@
 
 ## 11. PF2 구현 명세
 
-기준일 2026-12-07(개정 7, 교차 검증 1차 반영 — 11.10절). 5.2절 PF2 행을 구현 단위로 내린다. 3.1·3.6절과 다르면 이 장이 정본이다(11.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(0d764af5b)이다. 레벨 패키지([LevelPackage](../LevelPackage/README.ko.md), 이하 LP)가 같은 "World 데이터를 값으로 담는 패키지" 방식을 먼저 구현했으므로(LP-D1·D2) PF2는 그 본문 계층을 공용으로 떼어 쓴다.
+기준일 2026-12-07(개정 10, PF2d1·d2 구현 반영 — 11.10절). 5.2절 PF2 행을 구현 단위로 내린다. 3.1·3.6절과 다르면 이 장이 정본이다(11.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(0d764af5b)이다. 레벨 패키지([LevelPackage](../LevelPackage/README.ko.md), 이하 LP)가 같은 "World 데이터를 값으로 담는 패키지" 방식을 먼저 구현했으므로(LP-D1·D2) PF2는 그 본문 계층을 공용으로 떼어 쓴다.
 
 ### 11.1 범위
 
@@ -85,7 +85,7 @@ class PrefabAsset final : public Asset {
   4. 집합의 노드마다 저장 불가 판정(아래)을 하고 걸리면 그 노드로 실패한다(조용히 빼지 않는다).
   5. graph `externals = Admit`·`unsaveable = UnsaveablePolicy::Keep`으로 저장하고 `AdmitExternalReference`는 모든 대상을 거부한다 — 강한·weak·이벤트 바인딩 대상 모두 원형 밖 World 참조라 `InvalidArgument`·`PrefabExternalReference`(related = 대상 타입)다(3.5절, D12). `Keep`이어야 한다: 기본 `Exclude`는 집합 밖 저장 불가 대상(Transient·Deprecated 클래스)을 Admit을 묻기 전에 null로 쓰고 진단만 남긴다(`GraphSave.cpp` 96-100행). 집합 안 저장 불가 노드는 4단계가 이미 거부했다.
 - **Include와 다른 점**: `CollectInners`는 필드가 가리키지 않는 Inner(어느 필드에도 없는 Component, Transient 필드만 소유한 Inner)도 집합에 넣는다 — Actor가 소유한 것은 모두 원형이다. 지금 World에는 그런 객체가 생기는 길이 없지만 생기면 저장(또는 저장 불가 거부)된다.
-- **입력 검사**(순서대로, 첫 실패로 끝남): roots가 비었거나 null·stale 원소 `InvalidArgument`, 다른 Registry의 handle `WrongContext`, 중복 `InvalidArgument`, Actor가 아님(Component면 BaseOuter가 생긴다) `TypeMismatch`, Outer가 있음 `InvalidArgument`. 진단은 앞 셋이 없고 나머지는 `PrefabUnsaveableNode`다. 서로 다른 Level 소속 검사는 World가 있는 `SavePrefab`이 한다(`EncodePrefabBody`는 Registry만 받는다 — 복제 hook이 World 없는 임시 Registry에서 부른다).
+- **입력 검사**(순서대로, 첫 실패로 끝남): roots가 비었거나 null 원소 `InvalidArgument`, 다른 Registry의 handle `WrongContext`, stale 원소 `InvalidArgument`, 중복 `InvalidArgument`, Actor가 아님(Component면 BaseOuter가 생긴다) `TypeMismatch`, Outer가 있음 `InvalidArgument`. 진단은 앞 셋이 없고 나머지는 `PrefabUnsaveableNode`다. 서로 다른 Level 소속 검사는 World가 있는 `SavePrefab`이 한다(`EncodePrefabBody`는 Registry만 받는다 — 복제 hook이 World 없는 임시 Registry에서 부른다).
 - **저장할 수 없는 노드**(`PrefabUnsaveableNode`, `Unsupported`): Transient·Deprecated 클래스(RX 9.2절), `Level` 파생, LevelScript 파생(1.3절). native 파생은 **저장한다**(11.9절 — LP-D7 규칙과 같다).
 - **노드 수**: graph 한도 `maxObjects = MaxPrefabNodes`(4096 — `Prefab/PrefabLimits.h`, 3.8절)다. 집합을 정하는 3단계에서 먼저 센다 — 넘으면 graph 저장 전에 `CapacityExceeded`·`PrefabNodeLimit`이다. 그 밖의 graph 한도(필드·원소·byte) 초과는 `CapacityExceeded`이고 진단은 `PrefabNodeLimit`이 아니다(graph 진단 그대로).
 
@@ -123,14 +123,37 @@ ContentHash ComputePrefabContentRevision(Span<const uint8> body, Span<const Pref
 - **registry 없는 NodeTable 읽기**(ObjectSerialization, PF2c): 지금 노드 종류·SubobjectGuid·outer는 `ObjectGraphStage::Validate` 뒤 `NodeSummary`로만 얻는다(`ObjectGraph.h:465-476`). Stage는 registry(World 정책)를 요구하므로 `ReadGraphNodeTable(Allocator&, Span<const uint8> bytes, const ObjectGraphLimits&, Array<GraphNodeTableEntry>& out)`를 더한다. 항목은 `{TypeId type, uint32 outer, uint8 kind, Guid subobject}`(이름은 담지 않는다)이다. 종류 1 노드의 타입은 소유 타입의 subobject 표에서만 나오므로(`GraphInternal.h:24`) registry 없는 읽기에서는 `type`이 0이고 소유 노드는 `outer`가 가리킨다. 읽기는 머리·NodeTable을 파싱·검증하고 Record는 경계(길이 prefix·남는 byte)만 확인한다(내용은 읽지 않는다 — byte 손상·모르는 노드 종류·자기 번호 이상을 가리키는 outer `CorruptData`, 형식 번호 `Unsupported`, 노드·외부 참조 수 한도 `CapacityExceeded`, NodeTable 없음·한도 인자 2^31 이상 `InvalidArgument` — 편의 복원의 envelope 읽기와 같은 코드다). 어느 스레드나 부른다.
 - `ValidatePrefabNodeInfo`: 길이가 NodeTable과 다르면, 종류 1 노드인데 `kind ≠ ClassSubobject`·`subobject`가 항목과 다름·NodeGuid가 파생 식과 다름, 종류 0인데 `kind ≠ Object`·`subobject ≠ 0`이면 `CorruptData`·`PrefabNodeTableMismatch`. NodeGuid 0·중복은 `CorruptData`·`PrefabDuplicateNodeGuid`. 로드 쪽 진단이며 3.11절의 `CorruptPackage`는 패키지 진단으로 옮길 때다.
 - **해시 형식**(`Prefab/PrefabRevision.h`, `ContentHasher` — 도메인·길이 접두는 `DeriveGuid`와 같은 꼴):
-  - `contentRevision` = 해시(도메인 `"Rocks.Prefab.Content.v1"`의 길이 접두(u32 LE) + byte, body 길이(u64 LE) + byte, 노드 수(u32 LE), 노드마다 NodeGuid 16 byte·kind 1 byte·SubobjectGuid 16 byte). Guid·TypeId는 `GuidBytes`(high·low 각각 big-endian 8 byte — `DeriveGuid.h`)로 넣는다.
+  - `contentRevision` = 해시(도메인 `"Rocks.Prefab.Content.v1"`의 길이 접두(u32 LE) + byte, body 길이(u64 LE) + byte, 노드 수(u32 LE), 노드마다 NodeGuid 16 byte·kind 1 byte·SubobjectGuid 16 byte). Guid·TypeId는 `GuidBytes`(high·low 각각 big-endian 8 byte — `DeriveGuid.h`)로 넣는다. **body는 자기 참조를 표지로 바꾼 본문이다**(정규화 — `Prefab` 모듈 `ComputePrefabNormalizedRevision` 하나가 한다): 본문 Soft 값이 원형 자신(`asset`)을 가리키면 `WorldBodySoftRewrite{asset, PrefabSelfReference}`로 한 번 더 인코딩해 그 byte로 해시한다(자기 참조가 없으면 저장 본문 그대로). 두 번째 인코딩의 nodeInfo는 저장할 nodeInfo와 같아야 한다(`PrefabNodeGuids` 콜백은 결정적이어야 한다 — 다르면 `InvalidArgument`·`PrefabDuplicateNodeGuid`와 Error 로그). 그래서 복제가 자기 참조를 사본 id로 바꿔도 사본의 `contentRevision`이 다시 셀 필요 없이 맞다. `PrefabSelfReference`는 고정 AssetId `{0x524f434b53505246, 0x53454c4652454631}`("ROCKSPRF"·"SELFREF1")다.
   - `resolvedRevision`은 11.5절.
 
-**에셋 hook**(`Prefab` 모듈 `RegisterPrefabAssetHooks` — 편집기·쿠커가 부른다):
+- **구현에서 정한 점(PF2c1·PF2c2)**:
+  - `EncodePrefabBody`·`ValidatePrefabNodeInfo`는 끝 인자로 `AssetDiagnostic* failure = nullptr`를 받는다(진단 코드는 위 표대로).
+  - `PrefabExternalReference`의 대상 타입은 Error 로그로 남긴다(`AssetDiagnostic::related`는 AssetId 칸이다).
+  - 다른 Registry 판정은 handle의 registry 칸(`ObjectRegistry::HandleDomain`)으로 한다(이 Registry로는 남의 slot을 볼 수 없다).
+  - 노드 정보는 인코딩한 본문 NodeTable(`ReadGraphNodeTable` — Fixed 노드 순서 = 집합 순서)에서 종류·SubobjectGuid를 읽어 만든다.
+  - 한도 값: `MaxPrefabTotalFields` 2^20, `MaxPrefabTotalElements` 2^22, `MaxPrefabValueBytes` 16 MiB(`Prefab/PrefabLimits.h`).
+  - LevelScript 파생 거부는 LevelScript 클래스가 생기는 단계(LS)에서 더한다(지금 그 클래스가 없다).
+  - `objectCount`와 NodeTable 대조는 해석(PF2d 2단계)이 한다.
+  - 진단 이름 표는 `PackageReader.cpp` `AssetDiagnosticName` 하나다(AssetEditCommandlet도 이것을 쓴다).
+  - 시험은 `PrefabAsset_NodeInfoRejectsZeroAndDuplicateGuids`를 따로 둔다. 이벤트 바인딩 대상 거부 시험은 이벤트 필드가 있는 World fixture와 함께 PF2c4에서 한다.
+  - 같은 Actor에 Component 4096개를 붙이는 시험이 `World::ComposeComponentName`의 O(n²)를 드러냈다(4096개 18.5초 — World 담당에 보고, 인코딩은 4 ms). 노드 한도 시험은 Actor 65개 × Component 63개로 나눈다(0.4초).
+  - 리뷰 반영(PF2c1·PF2c2):
+    - 입력 검사는 **범주마다 roots 전체를 본다**(null → 다른 Registry → stale·접근 오류 → roots 수 → 중복 → Actor 아님 → Outer → entityGuid — 남의 Registry handle은 조회할 수 없으므로 Registry 대조가 stale보다 먼저다). 결과가 roots 순서와 무관하다. stale(`StaleHandle`·`Destroyed`)은 `InvalidArgument`, 그 밖의 접근 오류(`Busy`·`ShuttingDown`)는 그 코드다.
+    - roots 수가 `MaxPrefabNodes`를 넘으면 중복 검사(정렬) 전에 `CapacityExceeded`·`PrefabNodeLimit`이다. root끼리 같은 entityGuid는 정렬 직후 `InvalidArgument`·`PrefabDuplicateNodeGuid`다(graph 전).
+    - root가 아닌 Actor 노드(정책 없는 Registry에서만 생긴다)도 NodeGuid = entityGuid이고 `SoftEntityId` 허용 집합에 든다(entity 0이면 `PrefabDuplicateNodeGuid`).
+    - `failure`는 들어올 때 비우고, 진단 없는 실패도 `failure.error`에 담는다(`SaveLevel`과 같다). 실패하면 `out`은 빈다.
+    - 노드 종류는 공개 상수 `GraphNodeKindObject`·`GraphNodeKindDeclaredSubobject`(`ObjectGraph.h`)다. `ReadGraphNodeTable` 계약에 "선언 subobject 항목은 outer ≥ 1(아니면 `CorruptData`)"을 적고 시험한다. 소유 노드 번호를 쓰는 곳은 범위를 한 번 더 본다.
+    - `ValidatePrefabNodeInfo`는 종류 0 노드의 NodeGuid를 registry 없이 대조할 수 없다. Actor 행을 맞바꿔도 통과하므로 본문 Actor entityGuid 대조는 PF2d 해석이 Commit 뒤에 한다. 소유 노드 NodeGuid가 0이면 파생 대조가 먼저라 `PrefabNodeTableMismatch`다.
+    - 원형 밖 weak·이벤트 바인딩 거부는 **살아 있는 대상**에 대한 것이다. 이미 죽은 대상은 graph 계약대로 null이다.
+
+**에셋 hook**(`PrefabEditor` 모듈 `RegisterPrefabAssetHooks` — 편집기·쿠커가 부른다. 편집기 기능이라 Developer 모듈에 둔다 — 레벨의 `LevelAssetsEditor`와 같다):
 
 - `valueGraphRepresentative = true`(LP3a — `PrefabAsset` 패키지 안을 가리키는 형식 없는 Soft 값 거부가 레벨과 같이 걸린다).
 - 태그 hook: `bodyTypes` 행마다 `Prefab.BodyType` = 타입 Guid 표준 문자열 태그(LP 4.1절 `Level.BodyType`과 같은 꼴 — PF8 cookKey 입력. 지금 넣어 PF8 때 재색인이 없게 한다).
-- 복제 hook(`duplicate`): 본문 Soft 값이 원본 자신을 가리키면 사본 id로 바꾼다(`WorldBodySoftRewrite` — LP 4.2절과 같다). 본문을 정책 없는 임시 Registry에 해석해 `EncodePrefabBody`를 다시 부르고(NodeGuid는 원본 nodeInfo 그대로 — 콜백이 노드 번호로 찾는다) 의존 표를 다시 분류한다. NodeGuid는 바꾸지 않는다(주소는 원형마다라 겹쳐도 문제가 없다).
+- 복제 hook(`duplicate`): 본문 Soft 값이 원본 자신을 가리키면 사본 id로 바꾼다(`WorldBodySoftRewrite` — LP 4.2절과 같다). 사본의 본문 bulk만 바꾼다(`AssetDuplicateSink::ReplaceBulk` — 복제 hook은 대표 객체의 칸을 바꿀 수 없다). 나머지 칸은 원본 그대로 맞다: 의존 표는 자기 대상을 넣지 않으므로 바뀌지 않고, `contentRevision`은 자기 참조를 표지로 바꾼 본문의 해시라 사본에서도 같다. NodeGuid는 바꾸지 않는다(주소는 원형마다라 겹쳐도 문제가 없다). 순서:
+  1. 본문을 정책 없는 임시 Registry에 해석한다(모든 root, 바인딩은 `keepUnresolvedEventBindings`). Component NodeGuid는 원본 nodeInfo에서 찾는다(Stage 노드 handle → 노드 번호 색인).
+  2. `ComputePrefabNormalizedRevision(self = 원본, expected = 원본 nodeInfo)`로 **불변식을 직접 확인한다**. 자기 참조가 없으면 사본 본문은 원본 byte 그대로라 bulk를 바꾸지 않고 끝낸다(저장 뒤 클래스 기본값이 바뀌어도 복제된다). 자기 참조가 있는데 정규화 해시가 원본 `contentRevision`과 다르면(저장 뒤 graph writer·codec·클래스 배치·기본값이 바뀌어 같은 값이 다른 byte가 된다 — 사본 `contentRevision`이 본문과 어긋난다) `Unsupported`와 Error 로그("save it again before duplicating it")로 끝낸다.
+  3. 같으면 `{원본 → 사본}`으로 다시 인코딩해 사본 bulk를 바꾼다. 실패는 단계 이름과 오류 코드를 Error 로그로 남긴다(sink는 오류만 받는다).
 - 쿠킹 처리기는 PF8 전까지 `Unsupported`와 Error 로그(`Prefab cooking requires PF8 flattening`)로 실패한다 — 편집 본문을 그대로 쿠킹 패키지에 담지 않는다(조용한 대체 없음).
 
 **편집기 저장**(`PrefabEditor` 모듈, Developer — 의존 Prefab·AssetDatabase·WorldBodyEditor):
@@ -141,9 +164,22 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
                                     AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
 ```
 
-- 순서는 `SaveLevel`과 같다: set에 색인·hook 표 없음 `InvalidArgument` → 패키지 열기(열려 있지 않으면 — 열기 오류 그대로) → 대표 타입이 `PrefabAsset`이 아님 `TypeMismatch` → 읽기 전용 패키지 `NewerVersion`(`LevelEditing.cpp:188-196`과 같다) → `World::IsSettled` 거짓 `Busy` → roots가 world의 Actor이고 모두 같은 Level 소속인지(아니면 `InvalidArgument`·`PrefabUnsaveableNode`) → `EncodePrefabBody` → `ValidatePrefabNodeInfo`(자기 검사) → `ClassifyWorldBodyDependencies` → `StageBulk` → 칸 쓰기(실패하면 옛 값으로 되돌림) → 패키지 저장. 레벨 저장 검증(LP 6.4절)은 부르지 않는다 — 프리팹 경계 규칙은 인코딩이 본다.
+- 순서는 `SaveLevel`과 같다: set에 색인·hook 표 없음 `InvalidArgument` → 패키지 열기(열려 있지 않으면 — 열기 오류 그대로) → 대표 타입이 `PrefabAsset`이 아님 `TypeMismatch` → 읽기 전용 패키지 `NewerVersion`(`LevelEditing.cpp:188-196`과 같다) → `World::IsSettled` 거짓 `Busy` → roots가 world의 Actor이고 모두 같은 Level 소속인지(아니면 `InvalidArgument`·`PrefabUnsaveableNode`) → `EncodePrefabBody` → `ValidatePrefabNodeInfo`(자기 검사) → `ClassifyWorldBodyDependencies`(규칙 `{softRepresentatives 비움, self = asset}`) → `contentRevision`(본문 Soft 쓰임에 `asset`이 있으면 표지로 바꿔 다시 인코딩한 byte로) → `StageBulk` → 칸 쓰기(실패하면 옛 값으로 되돌림) → 패키지 저장. 레벨 저장 검증(LP 6.4절)은 부르지 않는다 — 프리팹 경계 규칙은 인코딩이 본다.
 - 실패 원자성: 칸 쓰기 전 실패는 패키지 객체를 바꾸지 않는다. 칸 쓰기 뒤 디스크 저장이 실패하면 메모리의 에셋 객체는 새 값이고 dirty로 남는다(레벨 저장과 같다).
 - 편집 World는 PF3 전에는 시험이 만든 World다(편집 열기는 PF3).
+- **구현에서 정한 점(PF2c3·PF2c4)**:
+  - 새 프리팹 패키지는 `EditorPackageSet::Create(path, PrefabAsset 타입, id)`로 만든다(빈 대표 에셋 — 첫 `SavePrefab`이 본문을 쓴다). 레벨의 `NewLevelAsset` 같은 팩토리는 편집 열기(PF3) 때 더한다.
+  - Level 소속 검사는 이 World의 Actor인 root끼리만 본다(`World::GetActorLevel`이 실패하는 root — null·다른 Registry·Component·죽은 handle — 는 건너뛰고 인코딩 입력 검사가 그 코드로 거부한다). 단 `GetActorLevel`이 실패했는데 World Registry의 Actor 타입이면(바깥 생성 허가로 만들고 장부 등록 전) 이 World의 Actor가 아니므로 `InvalidArgument`·`PrefabUnsaveableNode`와 Error 로그다.
+  - `PrefabSaveResult`는 `objects`·`roots`·`missingReferences`·`selfReference`다. 분류 규칙은 `PrefabReferenceRules(asset)`(공개)이다.
+  - Required Soft 대상 없음은 `ClassifyWorldBodyReferences`대로 `NotFound`·`MissingDependency`다.
+  - 쿠킹 거부 처리기는 `PrefabEditor` `PrefabCookProcessor`(`PrefabCookProcessorId`)·`RegisterPrefabCookProcessor`다. 제품 명령 실행 파일(`ProductAssetSetup`)이 Prefab hook과 이 처리기를 등록한다 — 등록하지 않으면 기본 처리기가 편집 본문을 그대로 쿠킹한다(조용한 대체).
+  - 2차 리뷰 반영:
+    - 정규화 절차는 `ComputePrefabNormalizedRevision`(`Prefab/PrefabBody.h`) 하나다. `SavePrefab`은 자기 참조가 있을 때 이것을 부르고(기대 nodeInfo = 처음 인코딩의 nodeInfo), 복제가 같은 함수로 불변식을 확인한다. 공용 `SameTables` 대리 검사는 지웠다.
+    - `contentRevision`은 저장 byte의 해시가 아니다. 본문 무결성 확인에 쓰려면 정규화해야 한다. 원본과 사본이 다른 본문으로 같은 `contentRevision`을 가지므로, `contentRevision`으로 파생 데이터를 묶는 쪽(PF8 cookKey, 공유 캐시)은 AssetId도 함께 넣는다. PF2d 캐시 키는 (AssetId, `resolvedRevision`)이라 이미 그렇다.
+    - 표지 정규화는 "복제 hook은 bulk만 바꾼다"는 sink 제약 아래의 결정이다. 정공법(sink에 사본 대표 객체의 칸 쓰기를 더함)은 AssetDatabase 몫이고, 그때 사본의 `contentRevision`을 다시 세는 방식으로 바꿀 수 있다.
+    - **알려진 한계**: ID 수정(`FixDuplicateId`)은 복제 hook을 부르지 않는다(`AssetTypeHooks.h`). 그래서 자기 참조가 있는 프리팹의 id를 바꾸면 본문 자기 참조와 정규화가 옛 id에 남는다. 레벨도 같은 문제다(Entity ID). AssetDatabase 후속(ID 수정이 복제 hook 또는 같은 계약의 hook을 부름)으로 기록한다. 그 전에는 id를 바꾼 뒤 다시 저장하면 맞아진다.
+    - `contentRevision` 시험에 고정 입력의 기대 해시(golden) 하나를 더해 형식과 해시 알고리즘을 함께 고정한다.
+  - 시험 이름: `SavePrefab`의 다른 Level 몫은 `PrefabAsset_SaveRejectsRootsInDifferentLevels`, 이벤트 바인딩·패키지 바뀜 없음은 `PrefabAsset_SaveRejectsExternalEventBinding`(fixture `PrefabEventComponent`), 의존 분류 fixture는 `PrefabSoftActor`(plain·LazyLoad·EditorOnly·Required Soft 필드)다. `PrefabAsset_NodeInfoMaxElementsMatchesLimit`은 `nodeInfo`의 리플렉션 `MaxElements` 리터럴이 `MaxPrefabNodes`와 같은지 본다.
 
 ### 11.5 `resolvedRevision`과 해석된 원형(PF2d)
 
@@ -161,6 +197,14 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
   - 생성 때 AssetManager Discard 관찰자를 등록하고 소멸 때 해제한다. 통지가 그 AssetId를 보고하면 그 항목과 실패 기억을 버린다. 캐시 밖에서 `SharedPtr`을 쥔 쪽(진행 중 spawn)은 그대로 쓴다.
 - 조회 길(PF3이 쓴다): `GetPrefabArchetype(cache, types, configuration, package, asset, id, AssetDiagnostic*)` 한 함수(Game 전용) — 1단계 판정과 `resolvedRevision` 계산 → 캐시 조회 → 없으면 입력 복사와 2·3단계를 그 자리에서 하고 넣는다.
 - **PF5로 넘기는 것**: 레벨에서 고른 Actor로 프리팹을 만들면(Actor NodeGuid = 그 `entityGuid`) 레벨에 남은 배치 인스턴스의 Actor는 파생 ID를 받는다. 레벨 쪽에서 그 Actor를 가리키던 `SoftEntityId` 값을 파생 ID로 다시 매기는 규칙은 PF5가 정한다.
+- **PF2d 단계**: d1 `resolvedRevision`·`ResolvePrefabArchetype`·`PrefabArchetype`, d2 편집기 형태 캐시(`PrefabArchetypeCache(Allocator&)`)·`GetPrefabArchetype`, d3 AssetManager Discard 통지(11.6절)·게임 형태 캐시 생성자·AS 11.7절 개정.
+- **d1·d2 구현 반영**(위 문단과 다른 점):
+  - 키 함수는 `ComputePrefabResolvedRevision(Allocator&, TypeRegistry&, ClassDefaultsConfiguration, const ContentHash& contentRevision, Span<const WorldBodyType> bodyTypes)`다. `bodySubobjects`는 받지 않는다 — subobject 기본값 지문은 소유 타입의 지금 등록(`WorldTypeFingerprints`)에서 나오므로 저장 표가 필요 없다. 타입 순서는 `bodyTypes` 순서다(정렬은 표 판정이 확인한다 — 어긋난 표는 다른 키가 되지만 1단계에서 실패한다).
+  - 키 함수는 표 판정을 하지 않는다. 1단계 판정은 `ResolvePrefabArchetype`이 한다. 그 실패(지문 다름·높은 스키마 등)는 키를 구한 뒤라 기억한다 — 위 "키를 구한 뒤의 판정" 규칙과 같은 결과다. 키 전 실패는 키 계산의 실패(미등록 타입 `NotFound`, 지문 계산 실패)뿐이다.
+  - 키는 조회하는 쪽이 한 번 구해 입력(`PrefabArchetypeInput::resolvedRevision`)에 담는다. 해석은 다시 세지 않는다(3단계의 "계산"을 뺀다). 그래서 `CopyPrefabArchetypeInput`은 키 인자를 받는다.
+  - `PrefabArchetype`은 spawn이 WorldBody 해석에 넘길 `BodyTypes`·`BodySubobjects`, 구성(`Configuration`), Editor 지문 다름 표지(`ChangedDefaults` — Warning과 계속한 원형)를 더 담는다. 노드 찾기는 `FindNode(NodeGuid) → 노드 번호`(없으면 `NotFound`)다.
+  - 캐시 API: `Find(AssetId, revision)`(성공 항목만), `FindFailure(AssetId, revision, AssetDiagnosticCode*)`, `Insert(SharedPtr)`(null `InvalidArgument`), `RememberFailure`(오류 None `InvalidArgument`, `OutOfMemory`는 기억하지 않고 성공), `Forget(AssetId)`, `Size()`. `GetPrefabArchetype`은 실패 진단의 `asset`을 채운다. 입력 복사 실패(지연 읽기·빈 bulk 참조)는 기억하지 않는다.
+  - `PrefabRevision_ResolvedChangesWithContentAndTypeFingerprint`는 지금 등록을 프로세스 안에서 바꿀 수 없어서, 시험이 지금 등록의 지문으로 형식을 다시 세어 키와 같은지 보고, 형식의 각 자리(스키마 버전·클래스 기본값·subobject 기본값)를 바꾸면 값이 달라지는지 본다. 저장 지문(`bodyTypes` 행)을 바꿔도 키가 그대로인지도 본다.
 
 ### 11.6 AssetManager Discard 통지(PF2d)
 
@@ -179,8 +223,8 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
 |---|---|---|
 | PF2a | `WorldBody` 모듈 이동·이름 바꾸기, `CheckWorldBodyTables`, `CommitWorldBody` root 목록, `EncodeWorldBody` 공통부(노드 정책 인자), `WorldBodyEditor`(`ClassifyWorldBodyDependencies`·`ReplaceReferenceArray`) | 기존 Level·LevelBody·LevelEditing·LevelLoader·LevelCook 시험 그대로 통과(이름만 바뀜), LevelBench 결과 같음, `WorldBody_CommitMultipleRoots`, `WorldBody_CommitRejectsBadRootNodes`(범위 밖·중복·Outer 있음·건너뛴 노드·out 길이) |
 | PF2b | `skippedFlags` | `FieldDecode_SkippedFlagsKeepBaseline`(필드·struct 멤버·배열 원소·이벤트 바인딩, Required 제외), `FieldDecode_SkippedFlagsOverlapRejected`(excluded·include), `FieldDecode_SkippedValueStillValidated`(손상 byte·범위 밖 참조 거부), `FieldDecode_SkippedReferenceIsNotAnEdge` |
-| PF2c | `ReadGraphNodeTable`, `Prefab` 모듈·`PrefabAsset`·인코딩·노드 정보·`contentRevision`·hook(표지·태그·복제·쿠킹 거부), `PrefabEditor` `SavePrefab`, 진단 다섯 | `Graph_ReadNodeTableMatchesStage`·`Graph_ReadNodeTableRejectsCorrupt`, `PrefabAsset_RoundTripNodesAndBody`(저장 → 패키지 다시 열기 → 본문을 새 Registry에 다중 root Commit해 값·subobject·부착 대조), `PrefabAsset_BodyIsDiffAgainstClassRecord`, `PrefabAsset_DuplicateTransientKeptInBodyExcludedAtSpawn`, `PrefabAsset_NodeInfoMustMatchNodeTable`(길이·순서·종류·SubobjectGuid·파생 NodeGuid·0·중복·objectCount), `PrefabAsset_RejectsUnsaveableNodes`(Transient·Deprecated·Level·LevelScript, 저장 불가 Component도 조용히 null이 아님), `PrefabAsset_NativeDerivedNodesRoundTrip`, `PrefabAsset_RejectsExternalWorldReference`(강한·weak·이벤트 바인딩·밖 `SoftEntityId`·밖의 Transient 클래스 객체 참조가 조용히 null이 되지 않음, 패키지 바뀜 없음), `PrefabAsset_RejectsBadRoots`(빈·null·다른 Registry·중복·Component·Outer, `SavePrefab`의 다른 Level 소속), `PrefabAsset_RootOrderDoesNotChangeBytes`, `PrefabAsset_NodeGuidRules`(Actor entityGuid 0, 콜백 없음·실패 전파, 중복), `PrefabAsset_BodyTablesCarryTypeFingerprints`, `PrefabAsset_NodeLimitIsCapacityExceeded`(4097 노드는 graph 전에, 다른 graph 한도는 다른 진단), `PrefabAsset_ContentRevisionDeterministic`, `PrefabAsset_SaveDependencies`(Hard·EditorOnly·Soft·missing 경고·Required Soft `MissingDependency`·자기 대상 import 없음), `PrefabAsset_SaveRejectsReadOnlyBusyAndWrongType`, `PrefabAsset_RepresentativeRejectsSoftIntoPrefab`, `PrefabAsset_TagsListBodyTypes`, `PrefabAsset_DuplicateRewritesSelfReference`, `PrefabCook_UnsupportedUntilFlatten` |
-| PF2d | Discard 통지, `resolvedRevision`, 해석된 원형·캐시 | `AssetManager_DiscardObserverReportsUnitAssets`(구성 AssetId·관찰자 안 요청 WrongContext·Pump 안 등록·해제 WrongContext·상한·없는 id·Shutdown 무통지·Shutdown 뒤 해제), `PrefabRevision_ResolvedChangesWithContentAndTypeFingerprint`(내용·스키마 버전·클래스 기본값·subobject 기본값·구성), `PrefabArchetype_TableJudgement`(Cooked 지문 다름 UnsupportedVersion·Editor Warning·높은 스키마·미등록), `PrefabArchetypeCache_HoldsNoLeaseAndDropsOnDiscard`, `PrefabArchetypeCache_KeepsOneRevisionPerAsset`, `PrefabArchetypeCache_RemembersOnlyKeyedFailures`, `PrefabArchetypeCache_HitDoesNotCopyBody`, `PrefabArchetypeCache_EditorFormWithoutObserver`, `PrefabArchetype_IndexesNodesAndRoots` |
+| PF2c | `ReadGraphNodeTable`, `Prefab` 모듈·`PrefabAsset`·인코딩·노드 정보·`contentRevision`·hook(표지·태그·복제·쿠킹 거부), `PrefabEditor` `SavePrefab`, 진단 다섯 | `Graph_ReadNodeTableMatchesStage`·`Graph_ReadNodeTableRejectsCorrupt`, `PrefabAsset_RoundTripNodesAndBody`(저장 → 패키지 다시 열기 → 본문을 새 Registry에 다중 root Commit해 값·subobject·부착 대조), `PrefabAsset_BodyIsDiffAgainstClassRecord`, `PrefabAsset_DuplicateTransientKeptInBodyExcludedAtSpawn`, `PrefabAsset_NodeInfoMustMatchNodeTable`(길이·순서·종류·SubobjectGuid·파생 NodeGuid·0·중복·objectCount), `PrefabAsset_RejectsUnsaveableNodes`(Transient·Deprecated·Level·LevelScript, 저장 불가 Component도 조용히 null이 아님), `PrefabAsset_NativeDerivedNodesRoundTrip`, `PrefabAsset_RejectsExternalWorldReference`(강한·weak·이벤트 바인딩·밖 `SoftEntityId`·밖의 Transient 클래스 객체 참조가 조용히 null이 되지 않음, 패키지 바뀜 없음), `PrefabAsset_RejectsBadRoots`(빈·null·다른 Registry·중복·Component·Outer, `SavePrefab`의 다른 Level 소속), `PrefabAsset_RootOrderDoesNotChangeBytes`, `PrefabAsset_NodeGuidRules`(Actor entityGuid 0, 콜백 없음·실패 전파, 중복), `PrefabAsset_BodyTablesCarryTypeFingerprints`, `PrefabAsset_NodeLimitIsCapacityExceeded`(4097 노드는 graph 전에, 다른 graph 한도는 다른 진단), `PrefabAsset_ContentRevisionDeterministic`, `PrefabAsset_SaveDependencies`(Hard·EditorOnly·Soft·missing 경고·Required Soft `MissingDependency`·자기 대상 import 없음), `PrefabAsset_SaveRejectsReadOnlyBusyAndWrongType`, `PrefabAsset_RepresentativeRejectsSoftIntoPrefab`, `PrefabAsset_TagsListBodyTypes`, `PrefabAsset_DuplicateRewritesSelfReference`(선언 subobject·더한 Component·원형 안 바인딩·태그·의존 표), `PrefabAsset_DuplicateChecksSavedRevision`(정규화가 저장 값과 다르면 `Unsupported`, 자기 참조 없으면 본문 그대로), `PrefabCook_UnsupportedUntilFlatten` |
+| PF2d | Discard 통지, `resolvedRevision`, 해석된 원형·캐시 | `AssetManager_DiscardObserverReportsUnitAssets`(구성 AssetId·관찰자 안 요청 WrongContext·Pump 안 등록·해제 WrongContext·상한·없는 id·Shutdown 무통지·Shutdown 뒤 해제), `PrefabRevision_ResolvedChangesWithContentAndTypeFingerprint`(내용·스키마 버전·클래스 기본값·subobject 기본값·구성), `PrefabArchetype_TableJudgement`(Cooked 지문 다름 UnsupportedVersion·Editor Warning·높은 스키마·미등록), `PrefabArchetypeCache_HoldsNoLeaseAndDropsOnDiscard`(d3), `PrefabArchetypeCache_KeepsOneRevisionPerAsset`(저장 뒤 옛 항목 바꿈·다른 AssetId 유지·쥔 옛 원형 유지·Forget), `PrefabArchetypeCache_RemembersOnlyKeyedFailures`(높은 스키마 기억·되돌려도 기억·Forget 뒤 재해석·미등록 타입 무기억·할당 실패 무기억·잘못된 인자), `PrefabArchetypeCache_HitDoesNotCopyBody`(bulk 참조를 지워도 적중·복사 실패 무기억), `PrefabArchetypeCache_EditorFormWithoutObserver`(쥔 채 패키지 닫기·Forget·다시 열어 같은 키), `PrefabArchetype_IndexesNodesAndRoots`(NodeGuid 색인·root 목록·World를 닫아도 본문 유지). `PrefabArchetype_TableJudgement`는 objectCount 다름·NodeGuid 0(`CorruptData`·`PrefabDuplicateNodeGuid`)도 본다. 캐시 시험은 편집기 패키지가 필요해 `PrefabEditor` 시험에 둔다 |
 
 - 5.3절 PF2 시험 이름 가운데 `PrefabAsset_SummaryCarriesBodyTypeFingerprints`는 `PrefabAsset_BodyTablesCarryTypeFingerprints`로(Summary 행이 아니라 본문 표 — LP-D2), `PrefabAsset_RejectsUnsaveableAndNativeDerivedNodes`는 `RejectsUnsaveableNodes`와 `NativeDerivedNodesRoundTrip`으로, `PrefabRevision_ResolvedChangesWithBaseNestedAndTypeFingerprint`의 기준·중첩 몫은 PF6 시험으로 옮긴다.
 - 단계마다 Debug 빌드·format·policy·바뀐 시험을 돌린다. 새 리플렉션 타입은 `ids add --type`·`--field`로 등록한다. PF2a는 rocks-e8(레벨 패키지 World 몫)에게 이름 바뀜을 알린다.
@@ -196,5 +240,9 @@ Result<PrefabSaveResult> SavePrefab(Allocator&, EditorPackageSet&, AssetDatabase
 - **PF2에 없는 칸**: `base`·`overrides`·`crossReferences`는 PF4·PF6에서 더한다(11.1절).
 
 ### 11.10 개정 기록
+
+- 개정 10(2026-12-07): PF2d1·d2 구현 반영 — d1·d2·d3 단계 나눔, 키 함수 인자(`bodySubobjects` 없음)·표 판정은 해석이·키는 입력에 담음, 원형 추가 칸(타입 표·구성·`ChangedDefaults`), 캐시 API, 키 시험 방식, 시험 세부. 2차 리뷰 반영 뒤 발견: Core 수집 규칙상 `softUses`는 치환 뒤 값이라 정규화의 자기 참조 판정은 표지(`PrefabSelfReference`)로 한다.
+- 개정 9(2026-12-07): PF2c 2차 리뷰 반영 — 정규화 함수 `ComputePrefabNormalizedRevision` 공용화(콜백 결정성 확인), 복제가 정규화 해시로 불변식을 직접 확인·자기 참조 없으면 본문 그대로·실패 원인 로그, hook을 `PrefabEditor`로 옮김, 장부에 없는 Actor root 거부, 입력 검사 handle 순서 문구 정정, `contentRevision`의 AssetId 동반·sink 제약·ID 수정 한계 기록, golden 해시·복제 시험 보강.
+- 개정 8(2026-12-07): PF2c 구현 반영 — `contentRevision`은 자기 참조를 `PrefabSelfReference`로 바꾼 본문의 해시(복제 hook은 본문 bulk만 바꾼다), 입력 검사 범주 순서·roots 수 한도·root 아닌 Actor 노드 규칙·실패 때 진단과 out, 노드 종류 공개 상수, `SavePrefab` 순서의 분류 규칙·`contentRevision` 단계, PF2c3·PF2c4 구현 결정, AS 4.6절 진단 등록.
 
 - 개정 7(2026-12-07): 첫 작성. 교차 검증 1차(필수 4·권장 10·시험 빈틈·참고 4) 반영 — 노드 집합을 Include에서 `CollectInners` + Admit 전부 거부로(Include는 Admit hook을 부르지 않고 경계 밖을 끌어온다), 본문을 값 칸에서 패키지 안 bulk로(배열 원소 상한), registry 없는 `ReadGraphNodeTable`, 의존 칸 쓰기를 경로 쓰기에서 저장 칸 콜백·`ReplaceReferenceArray`로, roots 입력 검사·정규 순서, Actor NodeGuid = `entityGuid`·밖 `SoftEntityId` 거부, 해시 byte 형식과 기준·중첩 자리, Discard 관찰자 `WrongContext`·Shutdown 규칙, 캐시 AssetId당 한 항목·키 뒤 실패만 기억, 해석의 표 판정(`CheckWorldBodyTables`), Commit root 번호 오류, codec 상한 인자, `skippedFlags` 겹침·간선·이벤트, `Prefab.BodyType` 태그·복제 hook, 클래스 기본값 Soft 의존은 레벨과 공통 후속, 시험 보강. 교차 검증 2차(필수 2·권장 4·참고 4) 반영 — 집합 밖 저장 불가 대상이 null로 빠지지 않게 `UnsaveablePolicy::Keep`, 해시의 Guid byte는 `GuidBytes`, 캐시 키를 본문 복사 없이 먼저 구함, Level 소속 검사는 `SavePrefab`으로, 편집기용 관찰자 없는 캐시, 종류 1 노드의 `type` 0, `CollectInners`와 Include 차이·`BulkBytes` 진단·PF5 entity 규칙 기록.

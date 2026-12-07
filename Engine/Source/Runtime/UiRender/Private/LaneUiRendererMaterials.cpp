@@ -1,11 +1,14 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <MaterialSchema/MaterialParameterCopy.h>
+#include <MaterialSchema/ParameterKey.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
 
 // LaneUiRenderer의 머티리얼 함수다(Docs/Design/UiToolkit 41.11절 b3a). 게임 lane이 기술을 깊게
 // 복사하고 텍스처 칸을 렌더 lane 값으로 바꿔 작업으로 넘긴다. 렌더 lane 작업이 UiLaneRenderer의
-// 머티리얼 표를 고친다(lane FIFO라 프레임 packet과 순서가 정해진다 — 8항).
+// 머티리얼 표를 고친다(lane FIFO라 프레임 packet과 순서가 정해진다 — 8항). 값 갱신은 게임 lane에
+// 보류했다가 프레임 기록 앞에 id마다 한 번 보낸다(41.12절 4항).
 
 namespace rocks::ui::detail {
 
@@ -23,8 +26,8 @@ struct UiMaterialUpdateTask {
     UiLaneRenderer* renderer = nullptr;
     UiMaterialId id{};
     // 거짓이면 텍스처 칸만 바꾼다(텍스처 크기 변경·해제).
-    bool hasParameters = false;
-    Array<material::MaterialParameterInfo> parameters;
+    bool hasValues = false;
+    Array<material::MaterialParameterValue> values;
     Array<UiMaterialTextureInput> textures;
 };
 
@@ -81,9 +84,8 @@ void CreateMaterialOnLane(render::RenderLaneContext&, detail::UiMaterialCreateTa
 
 void UpdateMaterialOnLane(render::RenderLaneContext&, detail::UiMaterialUpdateTask& task) noexcept {
     UiMaterialTable& table = task.renderer->Materials();
-    auto updated = task.hasParameters
-                       ? table.Update(task.id, Move(task.parameters), task.textures.View())
-                       : table.UpdateTextures(task.id, task.textures.View());
+    auto updated = task.hasValues ? table.Update(task.id, task.values.View(), task.textures.View())
+                                  : table.UpdateTextures(task.id, task.textures.View());
     if (!updated) {
         LogLaneFailure("update", task.id, updated.Error());
     }
@@ -159,8 +161,22 @@ Result<UiMaterialId> LaneUiRenderer::CreateMaterial(const UiMaterialDesc& desc) 
         return Created::Failure(made.Error());
     }
 
+    if (!lifetime_) {
+        auto made = SharedPtr<UiRendererLifetime>::TryMake(allocator_);
+        if (!made) {
+            return Created::Failure(made.Error());
+        }
+
+        lifetime_ = Move(made.Value());
+    }
+
     MaterialEntry entry(allocator_);
-    entry.parameterCount = static_cast<uint32>(desc.parameters.Size());
+    if (auto copied = material::TryCopyMaterialParameters(desc.parameters, allocator_); !copied) {
+        return Created::Failure(copied.Error());
+    } else {
+        entry.parameters = Move(copied.Value());
+    }
+
     entry.referencedTextureCount = desc.referencedTextureCount;
     if (auto copied = entry.textures.TryAppend(desc.textures); !copied) {
         return Created::Failure(copied.Error());
@@ -188,41 +204,122 @@ Result<void> LaneUiRenderer::UpdateMaterial(UiMaterialId material,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (parameters.Size() != entry->parameterCount ||
+    if (parameters.Size() != entry->parameters.Size() ||
         textures.Size() < entry->referencedTextureCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    detail::UiMaterialUpdateTask task{&laneRenderer_, material, true,
-                                      Array<material::MaterialParameterInfo>(allocator_),
-                                      Array<UiMaterialTextureInput>(allocator_)};
-    if (auto copied = UiMaterialSource::TryCopyParameters(parameters, allocator_); !copied) {
-        return Result<void>::Failure(copied.Error());
-    } else {
-        task.parameters = Move(copied.Value());
+    // 값만 바뀐 같은 표여야 한다(렌더 lane은 값 묶음을 번호마다 덮어쓴다).
+    for (usize index = 0; index < parameters.Size(); ++index) {
+        const material::MaterialParameterInfo& registered = entry->parameters[index];
+        if (parameters[index].type != registered.type ||
+            material::CompareParameterKeys(parameters[index].key, registered.key) != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
-    if (auto made = MakeTextureInputs(textures, task.textures); !made) {
-        return made;
+    // 할당을 먼저 확보한다(실패하면 보류는 그대로다).
+    if (auto resized = entry->pendingValues.TryResize(parameters.Size()); !resized) {
+        return resized;
     }
 
-    // 게임 lane 기록을 먼저 확보한다(게시가 성공한 뒤 실패할 일이 없게).
-    Array<UiTextureId> ids(allocator_);
-    if (auto copied = ids.TryAppend(textures); !copied) {
-        return copied;
+    if (auto reserved = entry->pendingTextures.TryEnsureCapacity(textures.Size()); !reserved) {
+        return reserved;
     }
 
-    if (auto posted = lane_.PostResource(Move(task), &UpdateMaterialOnLane); !posted) {
-        return posted;
+    (void)material::CopyMaterialParameterValues(parameters, entry->pendingValues.View());
+    entry->pendingTextures.Clear();
+    (void)entry->pendingTextures.TryAppend(textures);
+    if (!entry->pending) {
+        entry->pending = true;
+        ++pendingMaterials_;
     }
 
-    entry->textures = Move(ids);
+    // 새 값은 재시도를 기다리지 않고 다시 그리기를 요청한다.
+    if (entry->retrying) {
+        entry->retrying = false;
+        --retryingMaterials_;
+    }
+
     return Result<void>::Success();
 }
 
+void LaneUiRenderer::FlushMaterialUpdates() noexcept {
+    for (usize index = 0; pendingMaterials_ > 0 && index < materials_.SlotCount(); ++index) {
+        MaterialEntry* entry = materials_.FindAt(index);
+        if (entry == nullptr || !entry->pending) {
+            continue;
+        }
+
+        const UiMaterialId material = materials_.HandleAt(index);
+        detail::UiMaterialUpdateTask task{&laneRenderer_, material, true,
+                                          Array<material::MaterialParameterValue>(allocator_),
+                                          Array<UiMaterialTextureInput>(allocator_)};
+        ErrorCode error = ErrorCode::None;
+        if (auto copied = task.values.TryAppend(entry->pendingValues.View()); !copied) {
+            error = copied.Error();
+        } else if (auto made = MakeTextureInputs(entry->pendingTextures.View(), task.textures);
+                   !made) {
+            error = made.Error();
+        } else if (auto posted = lane_.PostResource(Move(task), &UpdateMaterialOnLane); !posted) {
+            error = posted.Error();
+        }
+
+        if (error != ErrorCode::None) {
+            // 보류로 남겨 다음에 그리는 프레임의 Flush에서 다시 보낸다(렌더 lane은 그동안 옛
+            // 값으로 그린다). 재시도는 다시 그리기를 요청하지 않는다(41.12절 4항 — 실패가
+            // 이어져도 매 프레임 그리지 않는다).
+            if (!entry->flushFailureReported) {
+                entry->flushFailureReported = true;
+                Log::Error(LogUiLaneMaterial,
+                           "UI material {Index}:{Generation} update could not be posted ({Error}); "
+                           "it is retried with the next drawn frame",
+                           material.index, material.generation, ErrorCodeName(error));
+            }
+
+            if (!entry->retrying) {
+                entry->retrying = true;
+                ++retryingMaterials_;
+            }
+
+            continue;
+        }
+
+        // 보낸 텍스처 목록이 확정 목록이 된다(재게시가 본다). 옛 목록은 다음 보류에 재사용한다.
+        Array<UiTextureId> sent = Move(entry->pendingTextures);
+        entry->pendingTextures = Move(entry->textures);
+        entry->textures = Move(sent);
+        entry->pending = false;
+        entry->flushFailureReported = false;
+        --pendingMaterials_;
+        if (entry->retrying) {
+            entry->retrying = false;
+            --retryingMaterials_;
+        }
+    }
+}
+
+bool LaneUiRenderer::HasPendingMaterialUpdates() const noexcept {
+    return pendingMaterials_ > retryingMaterials_;
+}
+
+WeakPtr<UiRendererLifetime> LaneUiRenderer::LifetimeToken() const noexcept {
+    return lifetime_;
+}
+
 void LaneUiRenderer::ReleaseMaterial(UiMaterialId material) noexcept {
-    if (materials_.Find(material) == nullptr) {
+    const MaterialEntry* entry = materials_.Find(material);
+    if (entry == nullptr) {
         return;
+    }
+
+    // 보류 갱신은 버린다(41.12절 4항).
+    if (entry->pending) {
+        --pendingMaterials_;
+    }
+
+    if (entry->retrying) {
+        --retryingMaterials_;
     }
 
     (void)materials_.TryRemove(material);
@@ -264,6 +361,8 @@ void LaneUiRenderer::ClearMaterials() noexcept {
     }
 
     materials_.Clear();
+    pendingMaterials_ = 0;
+    retryingMaterials_ = 0;
 }
 
 usize LaneUiRenderer::LiveMaterials() const noexcept {
@@ -289,7 +388,7 @@ void LaneUiRenderer::PostMaterialTextureUpdates(UiTextureId texture) noexcept {
 
         const UiMaterialId material = materials_.HandleAt(index);
         detail::UiMaterialUpdateTask task{&laneRenderer_, material, false,
-                                          Array<material::MaterialParameterInfo>(allocator_),
+                                          Array<material::MaterialParameterValue>(allocator_),
                                           Array<UiMaterialTextureInput>(allocator_)};
         ErrorCode error = ErrorCode::None;
         if (auto made = MakeTextureInputs(entry->textures.View(), task.textures); !made) {

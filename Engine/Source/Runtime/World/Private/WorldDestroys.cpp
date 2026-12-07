@@ -240,6 +240,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 
     const SlotHandle slot = *actorIndex_.Find(actor.slot);
     actorIndex_.Erase(actor.slot);
+    componentNameCounters_.Erase(actor.slot);
     auto removed = actors_.TryRemove(slot);
     (void)removed;
     ++destroyedTotal_;
@@ -312,7 +313,7 @@ void World::FlushDestroys() noexcept {
     FinishLevelDestroys();
 }
 
-Result<void> World::Settle() noexcept {
+Result<void> World::CheckSettle() const noexcept {
     if (inTick_ || hookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -320,6 +321,14 @@ Result<void> World::Settle() noexcept {
     if (!CanMutate()) {
         return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
                                                                    : ErrorCode::ShuttingDown);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::Settle() noexcept {
+    if (auto entered = CheckSettle(); !entered) {
+        return entered;
     }
 
     ObjectAccessScope scope(Access());
