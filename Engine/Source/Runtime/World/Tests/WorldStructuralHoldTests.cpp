@@ -255,8 +255,10 @@ TEST(StructuralHold_RejectsInvalidRequests) {
     REQUIRE(world.Shutdown());
 }
 
-// 삭제 → undo → redo → undo: 같은 hold로 같은 handle·이름·Entity ID·Level 위치·Component 순서가
-// 돌아온다. 회수 전이라 슬롯이 아직 붙잡히지 않았으면 InvalidArgument이고 World는 그대로다.
+// 삭제 → undo → redo → undo: 같은 handle·이름·Entity ID·Level 위치·Component 순서가 돌아온다.
+// 회수 전이라 슬롯이 아직 붙잡히지 않았으면 InvalidArgument이고 World는 그대로다. 되살린 뒤에도
+// 등록이 남아 있는 동안 다른 hold의 삭제는 거부되고, 기록이 hold를 놓으면(17.7절) 같은 hold로 다시
+// 지울 수 있다(redo).
 TEST(StructuralHold_RestoreActorRevivesTheSameHandles) {
     HoldFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -313,6 +315,12 @@ TEST(StructuralHold_RestoreActorRevivesTheSameHandles) {
         REQUIRE(fixture.NameOf(partB.Value(), restoredName));
         CHECK(restoredName.View() == nameB.View());
         CHECK(world.GetComponentState(partA.Value()).IsOk());
+
+        ObjectSlotHold other;
+        CHECK(world.DestroyActor(middle.Value(), other).Error() == ErrorCode::InvalidArgument);
+        CHECK(other.IsEmpty());
+        CHECK(world.GetActorLevel(middle.Value()).IsOk());
+        hold.Release();
     }
 
     // 되살린 뒤 위치 번호가 맞아야 뒤 Actor 삭제가 Level 배열과 어긋나지 않는다(어긋나면 Fatal).
@@ -368,6 +376,102 @@ TEST(StructuralHold_RestoreComponentKeepsPositionAndName) {
     }
 
     CHECK(world.GetComponentState(parts[1]).IsOk());
+    hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
+// hold 밖 handle로 만들어진 로드(빈 hold)는 되살리기가 아니라 InvalidArgument이고 World·hold는
+// 그대로다. 로드한 노드는 파괴 요청되어 회수 뒤 다시 시도할 수 있다. 범위 밖 위치는 끝에 넣는다.
+TEST(StructuralHold_RestoreRejectsAForeignHoldAndRetries) {
+    HoldFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto kept = world.SpawnActor<HoldActor>();
+    auto removed = world.SpawnActor<HoldActor>();
+    REQUIRE(kept && removed);
+    auto part = world.AddComponent<HoldComponent>(removed.Value());
+    REQUIRE(part);
+    const Guid entity = world.GetEntityId(removed.Value());
+
+    Array<uint8> bytes(fixture.allocator);
+    Array<ObjectHandle> imports(fixture.allocator);
+    REQUIRE(Snapshot(fixture, removed.Value(), bytes, imports));
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyActor(removed.Value(), hold));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    REQUIRE(world.Objects().Stats().heldSlots == 2);
+
+    ObjectSlotHold empty;
+    CHECK(world.RestoreActor(level, bytes.View(), imports.View(), empty, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(world.FindActorByEntityId(entity).IsNull());
+    Array<ObjectHandle> actors(fixture.allocator);
+    REQUIRE(LevelActors(world, level, actors));
+    CHECK(actors.Size() == 1);
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    CHECK(world.Objects().Stats().heldSlots == 2);
+
+    constexpr uint32 PastTheEnd = 99;
+    auto restored = world.RestoreActor(level, bytes.View(), imports.View(), hold, PastTheEnd);
+    REQUIRE(restored);
+    CHECK(restored.Value() == removed.Value());
+    REQUIRE(LevelActors(world, level, actors));
+    REQUIRE(actors.Size() == 2);
+    CHECK(actors[0] == kept.Value());
+    CHECK(actors[1] == removed.Value());
+    CHECK(world.GetComponentState(part.Value()).IsOk());
+    hold.Release();
+    REQUIRE(world.DestroyActor(removed.Value()));
+    REQUIRE(world.Settle());
+    REQUIRE(world.Shutdown());
+}
+
+// 다른 Actor의 SceneComponent에 붙어 있던 Actor를 되살리면 같은 부모에 다시 붙는다. 부모가 그새
+// 없어졌으면 붙이지 않는다.
+TEST(StructuralHold_RestoreReattachesToAnOuterParent) {
+    HoldFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto anchor = world.SpawnActor<HoldActor>();
+    auto rider = world.SpawnActor<HoldActor>();
+    REQUIRE(anchor && rider);
+    auto mount = world.AddComponent<SceneComponent>(anchor.Value());
+    auto seat = world.AddComponent<SceneComponent>(rider.Value());
+    REQUIRE(mount && seat);
+    REQUIRE(world.With<SceneComponent>(seat.Value(), [&](SceneComponent& value) noexcept {
+        return value.AttachTo(mount.Value());
+    }));
+
+    Array<uint8> bytes(fixture.allocator);
+    Array<ObjectHandle> imports(fixture.allocator);
+    REQUIRE(Snapshot(fixture, rider.Value(), bytes, imports));
+    auto parentOf = [&]() noexcept {
+        auto parent = world.With<SceneComponent>(
+            seat.Value(), [](SceneComponent& value) noexcept { return value.Parent(); });
+        return parent ? parent.Value() : ObjectHandle{};
+    };
+
+    ObjectSlotHold hold;
+    REQUIRE(world.DestroyActor(rider.Value(), hold));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    REQUIRE(world.RestoreActor(level, bytes.View(), imports.View(), hold, 1));
+    CHECK(parentOf() == mount.Value());
+    hold.Release();
+
+    // 부모를 지운 뒤 다시 삭제 → 되살리기: 부착을 비운다.
+    REQUIRE(world.DestroyComponent(mount.Value()));
+    REQUIRE(world.DestroyActor(rider.Value(), hold));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    REQUIRE(world.RestoreActor(level, bytes.View(), imports.View(), hold, 1));
+    CHECK(parentOf().IsNull());
     hold.Release();
     REQUIRE(world.Shutdown());
 }

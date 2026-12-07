@@ -281,11 +281,17 @@ Result<RootRef<Object>> LoadObjectGraph(Allocator& allocator, ObjectRegistry& re
     }
 
     for (ObjectHandle target : options.imports) {
+        // 다른 Registry의 handle은 단계형 2b(CheckImports)와 같이 WrongContext다(죽은 handle과
+        // 구별한다).
+        if (!target.IsNull() && !registry.OwnsHandle(target)) {
+            return Output::Failure(ErrorCode::WrongContext);
+        }
+
         auto type = registry.AcquireType(access, target);
         if (!type) {
             // 죽은 대상은 타입 없는 import로 둔다(weak 전용이면 2b가 handle 그대로 받고, 강한 값이
             // 쓰면 Validate가 StaleHandle로 거부한다 — Docs/Design/RocksStrata/
-            // 17-StructuralChanges.ko.md 17.4절). 다른 Registry의 handle·접근 오류는 그대로다.
+            // 17-StructuralChanges.ko.md 17.4절). 접근 오류는 그대로다.
             const bool dead =
                 type.Error() == ErrorCode::StaleHandle || type.Error() == ErrorCode::Destroyed;
             if (!dead || !registry.OwnsHandle(target)) {
