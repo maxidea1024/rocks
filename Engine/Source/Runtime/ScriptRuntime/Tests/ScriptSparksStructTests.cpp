@@ -284,7 +284,7 @@ TEST(ScriptSparksStructs_RegisterAndRoundTrip) {
             const RuntimeStructOps& ops = kit.Value().Struct().StructOps();
             auto storage = allocator.Allocate(ops.size, ops.alignment);
             REQUIRE(storage);
-            REQUIRE(detail::ConstructValue(ops, storage.Value(), allocator));
+            REQUIRE(rocks::detail::ConstructValue(ops, storage.Value(), allocator));
             const PathTarget target =
                 PathTarget::Value(kit.Value(), kit.Value().Struct(), storage.Value(), allocator);
             PathStep steps[3];
