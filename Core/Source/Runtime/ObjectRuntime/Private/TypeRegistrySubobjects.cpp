@@ -117,9 +117,13 @@ Result<SubobjectBlockLayout> ValidateSubobjectList(const TypeSchema& schema,
         const SubobjectSchema& entry = schema.subobjects[index];
         const RuntimeSubobjectOps& entryOps = ops.subobjects[index];
         const bool rootEntry = (entry.flags & static_cast<uint32>(SubobjectFlags::Root)) != 0;
+        // 소유 필드는 생성 접근자 또는 런타임 참조 칸 중 정확히 하나다(XF-D36).
+        const bool slotField = entryOps.referenceSlot != NoReferenceSlot;
         if (entry.id == Guid{} || entry.type == TypeId{} || entryOps.id != entry.id ||
-            entryOps.field == nullptr || (entry.flags & ~KnownSubobjectFlags) != 0 ||
-            entry.attachParent < -1 || entry.attachParent >= static_cast<int32>(index) ||
+            (entryOps.field == nullptr) != slotField ||
+            (slotField && entryOps.referenceSlot >= ops.referenceSlotCount) ||
+            (entry.flags & ~KnownSubobjectFlags) != 0 || entry.attachParent < -1 ||
+            entry.attachParent >= static_cast<int32>(index) ||
             (rootEntry && (root == nullptr || entry.attachParent != -1))) {
             return Result<SubobjectBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
@@ -133,6 +137,21 @@ Result<SubobjectBlockLayout> ValidateSubobjectList(const TypeSchema& schema,
             !HasFlag(field->flags, FieldFlags::ReadOnly) ||
             (field->flags & ForbiddenSubobjectFieldFlags) != 0) {
             return Result<SubobjectBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 칸 소유 필드는 그 필드 함수표가 같은 칸이어야 한다(칸 필드 함수표 — XF-D35).
+        if (slotField) {
+            bool sameSlot = false;
+            for (const RuntimeFieldOps& fieldOps : ops.fields) {
+                if (fieldOps.fieldId == entry.id) {
+                    sameSlot = fieldOps.referenceSlot == entryOps.referenceSlot;
+                    break;
+                }
+            }
+
+            if (!sameSlot) {
+                return Result<SubobjectBlockLayout>::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         for (usize previous = 0; previous < index; ++previous) {

@@ -103,7 +103,8 @@ Result<uint32> ObjectRegistry::ReplaceRevision(const ObjectAccessContext& access
         return fail(dropped.Error());
     }
 
-    PrepareReferenceLayout(gcType.Value(), *slot->object, firstForRecord);
+    PrepareReferenceLayout(gcType.Value(), *slot->object, firstForRecord,
+                           slot->type.ObjectOffset());
     TypeLease previous;
     {
         platform::LockGuard lock(gate_);

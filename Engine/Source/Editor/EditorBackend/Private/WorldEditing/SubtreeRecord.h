@@ -2,6 +2,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include "AttachRecord.h"
+
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectSlotHold.h>
@@ -23,8 +25,9 @@ struct SubtreeEntry {
     }
 
     ObjectHandle root{};
-    ObjectHandle level{};
-    // 없앨 때 Level actors 안 색인이다.
+    // Actor 루트면 Level, Component 루트면 소유 Actor다.
+    ObjectHandle owner{};
+    // 없앨 때 owner 목록(Level actors·Actor components) 안 색인이다.
     uint32 position = 0;
     // CollectSubtree(root) 목록이다(스냅샷 노드·hold 순서).
     Array<ObjectHandle> nodes;
@@ -44,9 +47,11 @@ struct SubtreeEntry {
     bool changed = false;
 };
 
-// Actor 생성·삭제의 구조 기록이다(17.6절 StructuralRecord의 Subtree 종류). 루트마다 항목 하나를
-// 두고(삭제 한 번의 여러 Actor, Spawn은 하나) 적용이 쪽에 맞춰 모두 없애거나 되살린다. 항목별 있음
-// 표시라 같은 방향을 다시 적용하면 남은 항목만 한다(StructuralStep 계약). 소유 스레드 전용이고
+// Actor·Component 생성·삭제의 구조 기록이다(17.6절 StructuralRecord의 Subtree 종류, 17.11절 c3).
+// 루트마다 항목 하나를 두고(삭제 한 번의 여러 루트, 생성은 하나) 적용이 쪽에 맞춰 모두 없애거나
+// 되살린다. 항목별 있음 표시라 같은 방향을 다시 적용하면 남은 항목만 한다(StructuralStep 계약). 한
+// 기록은 한 종류의 루트만 담는다. 삭제의 부착 변경(떼기·승격)은 안의 부착 기록이 쥔다 — 없애기는
+// 부착을 뒤 상태로 옮긴 뒤 없애고, 되살리기는 되살린 뒤 전 상태로 옮긴다. 소유 스레드 전용이고
 // World보다 먼저 부순다(소멸자가 "없음" 쪽 hold·고정을 놓는다 — 17.8절).
 class SubtreeRecord final : public StructuralStep {
 public:
@@ -56,25 +61,38 @@ public:
         Destroy
     };
 
-    SubtreeRecord(Allocator& allocator, World& world, Kind kind) noexcept;
+    // 루트 종류다.
+    enum class Roots : uint8 {
+        Actor,
+        Component
+    };
 
-    // 지금 있는 Actor root를 항목으로 더한다(노드 목록은 DescribePresent·RemoveAll이 구한다). 오류:
-    // 할당 실패.
+    SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept;
+
+    // 삭제의 부착 변경을 쥐는 기록이다(진입점이 떼기·승격을 여기에 기록하며 한다).
+    AttachRecord& Attachments() noexcept {
+        return attach_;
+    }
+
+    // 지금 있는 루트(Actor 또는 Component)를 항목으로 더한다(노드 목록은
+    // DescribePresent·RemoveAll이 구한다). 오류: 할당 실패.
     Result<void> AddRoot(ObjectHandle root) noexcept;
 
     // 있는 항목의 노드 목록·Level·위치를 지금 상태에서 구하고 통지·덮개 목록을 다시 만든다(Spawn
     // 기록). 오류: CollectSubtree·GetActorLevel의 오류, 할당 실패.
     Result<void> DescribePresent() noexcept;
 
-    // 3·4단계와 정리다: 있는 항목을 모두 스냅샷(강한 import 고정) → 모두 DestroyActor(root, hold) →
-    // Settle. 스냅샷 실패는 아무것도 바꾸지 않고 그 오류다. 파괴 요청 실패는 그 항목만 있음으로
-    // 남기고 첫 오류다(나머지는 없앤다). 회수(5단계)는 Finish다 — 기록부가 덮인 고정을 놓은 뒤라야
-    // 회수된다(삭제 진입점은 RecordStructural이 부른다).
+    // 3·4단계와 정리다: 부착을 뒤 상태로 옮기고 → 있는 항목을 모두 스냅샷(강한 import 고정) → 모두
+    // DestroyActor·DestroyComponent(root, hold) → Settle. 스냅샷 실패는 아무것도 바꾸지 않고 그
+    // 오류다. 파괴 요청 실패는 그 항목만 있음으로 남기고 첫 오류다(나머지는 없앤다). 회수(5단계)는
+    // Finish다 — 기록부가 덮인 고정을 놓은 뒤라야 회수된다(삭제 진입점은 RecordStructural이
+    // 부른다).
     Result<void> Detach() noexcept;
 
-    // 없는 항목을 (Level, 위치) 오름차순으로 모두 되살린다(RestoreActor). 회수 대기 노드가 있으면
-    // 진행 중 증분 cycle을 닫고 먼저 Collect한다. 실패한 항목은 없음으로 두고 같은 Level의 뒤
-    // 항목도 건너뛴 뒤(위치 색인이 어긋난다) 다른 Level을 계속하고 첫 오류다.
+    // 없는 항목을 (owner, 위치) 오름차순으로 모두 되살리고(RestoreActor·RestoreComponent) 부착을 전
+    // 상태로 옮긴다. 회수 대기 노드가 있으면 진행 중 증분 cycle을 닫고 먼저 Collect한다. 실패한
+    // 항목은 없음으로 두고 같은 owner의 뒤 항목도 건너뛴 뒤(위치 색인이 어긋난다) 다른 owner를
+    // 계속하고 첫 오류다.
     Result<void> RestoreAll() noexcept;
 
     // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
@@ -112,9 +130,14 @@ private:
     // 둔다).
     Result<void> RebuildObjects() noexcept;
 
+    // 로그의 루트 이름이다("Actor"·"Component").
+    StringView RootNoun() const noexcept;
+
     Allocator& allocator_;
     World& world_;
     Kind kind_;
+    Roots roots_;
+    AttachRecord attach_;
     Array<UniquePtr<SubtreeEntry>> entries_;
     // 모든 항목의 노드(항목 순)와 그 정렬 사본(Covers)이다.
     Array<ObjectHandle> objects_;

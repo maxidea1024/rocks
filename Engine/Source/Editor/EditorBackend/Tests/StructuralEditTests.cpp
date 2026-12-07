@@ -18,6 +18,7 @@
 #include <World/SceneComponent.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/SubobjectFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // World 구조 기록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3c c2·
@@ -39,7 +40,9 @@ using editor::TransactionHistory;
 using editor::TransactionLimits;
 using editor::TransactionListener;
 using editor::TransactionScope;
+using world_fixture::EditorMarkerScene;
 using world_fixture::ReferenceProbeComponent;
+using world_fixture::SubobjectActor;
 
 namespace {
 
@@ -64,6 +67,8 @@ struct HookClose {
     TransactionHistory* history = nullptr;
     uint64 id = 0;
     bool ran = false;
+    // 참이면 등록(OnRegister) 때 닫는다(추가 기록 실패 시험).
+    bool onRegister = false;
 };
 
 HookClose g_hookClose;
@@ -75,7 +80,22 @@ public:
     explicit HookComponent(Allocator& allocator) noexcept : Component(allocator) {
     }
 
+    Result<void> OnRegister() noexcept override {
+        if (g_hookClose.onRegister) {
+            Close();
+        }
+
+        return Result<void>::Success();
+    }
+
     void OnUnregister() noexcept override {
+        if (!g_hookClose.onRegister) {
+            Close();
+        }
+    }
+
+private:
+    static void Close() noexcept {
         if (g_hookClose.history != nullptr) {
             (void)g_hookClose.history->End(g_hookClose.id);
             g_hookClose.history = nullptr;
@@ -198,6 +218,68 @@ struct Fixture {
                 return world->Objects().SetReference(world->Access(), probe, value.strong, target);
             });
         return set.IsOk();
+    }
+
+    // actor에 SceneComponent를 더해 parent(null이면 없음)에 붙이고 상대 위치를 둔다.
+    template <class T = SceneComponent>
+    ObjectHandle MakeScene(ObjectHandle actor, ObjectHandle parent,
+                           const Vec3d& location) noexcept {
+        auto added = world->AddComponent<T>(actor);
+        if (!added) {
+            return {};
+        }
+
+        auto placed =
+            world->With<SceneComponent>(added.Value(), [&](SceneComponent& scene) noexcept {
+                if (!parent.IsNull()) {
+                    if (auto attached = scene.AttachTo(parent); !attached) {
+                        return attached;
+                    }
+                }
+
+                return scene.SetRelativeLocation(location);
+            });
+        return placed ? added.Value() : ObjectHandle{};
+    }
+
+    bool SetRoot(ObjectHandle actor, ObjectHandle root) noexcept {
+        auto set = world->With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.SetRootComponent(root); });
+        return set.IsOk();
+    }
+
+    ObjectHandle ParentOf(ObjectHandle scene) noexcept {
+        auto parent = world->With<SceneComponent>(
+            scene, [](SceneComponent& value) noexcept { return value.Parent(); });
+        return parent ? parent.Value() : ObjectHandle{};
+    }
+
+    bool SocketIs(ObjectHandle scene, StringView socket) noexcept {
+        auto same = world->With<SceneComponent>(scene, [&](SceneComponent& value) noexcept {
+            return value.AttachSocketName() == socket;
+        });
+        return same && same.Value();
+    }
+
+    Vec3d RelativeOf(ObjectHandle scene) noexcept {
+        auto relative = world->With<SceneComponent>(scene, [](SceneComponent& value) noexcept {
+            return value.RelativeTransform().translation;
+        });
+        return relative ? relative.Value() : Vec3d(-1.0, -1.0, -1.0);
+    }
+
+    Vec3d WorldOf(ObjectHandle scene) noexcept {
+        auto location = world->With<SceneComponent>(
+            scene, [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        return location ? location.Value() : Vec3d(-1.0, -1.0, -1.0);
+    }
+
+    // actor의 Components 목록 사본이다.
+    Array<ObjectHandle> ComponentsOf(ObjectHandle actor) noexcept {
+        Array<ObjectHandle> out(allocator);
+        (void)world->With<Actor>(
+            actor, [&](Actor& value) noexcept { (void)out.TryAppend(value.Components()); });
+        return out;
     }
 
     // probe의 강한 참조를 기록되는 편집으로 바꾼다(열린 Transaction의 참조 기록이 옛 대상을 쥔다).
@@ -404,7 +486,7 @@ TEST(StructuralEdit_CutsReferencesBetweenRoots) {
 }
 
 // 부착: 바깥 부모에 붙은 Actor는 지우고 되살리면 다시 붙는다. 바깥 SceneComponent가 붙어 있는
-// Actor는 c3 전까지 Unsupported이고 아무것도 바꾸지 않는다.
+// Actor를 지우면 그것을 떼어 기록하고 undo가 되붙인다(17.11절 c3).
 TEST(StructuralEdit_AttachmentRules) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -428,9 +510,11 @@ TEST(StructuralEdit_AttachmentRules) {
     {
         TransactionScope scope(history, "Delete Anchor");
         const ObjectHandle roots[] = {anchor.Value()};
-        CHECK(ErrorOf(DestroyActorsRecorded(history, world, roots)) == ErrorCode::Unsupported);
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
     }
 
+    CHECK(!fixture.IsAlive(anchor.Value()) && parentOf().IsNull());
+    REQUIRE(history.Undo());
     CHECK(fixture.IsAlive(anchor.Value()) && parentOf() == mount.Value());
     CHECK(history.UndoCount() == 0);
     {
@@ -899,6 +983,310 @@ TEST(StructuralEdit_LostDeleteRootIsSkipped) {
     CHECK(redone.Value().structuralFailed == 0);
     REQUIRE(world.Settle());
     CHECK(!fixture.IsAlive(actor.Value()));
+}
+
+// 위치 비교 허용 오차다(KeepWorld 다시 계산의 반올림 — cm).
+constexpr double LocationTolerance = 1e-6;
+
+bool Near(const Vec3d& left, const Vec3d& right) noexcept {
+    const Vec3d delta = left - right;
+    return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z <
+           LocationTolerance * LocationTolerance;
+}
+
+bool SameList(const Array<ObjectHandle>& left, const Array<ObjectHandle>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 기록되는 부착·떼기(17.11절 c3): 부모·socket·상대 Transform이 undo·redo로 정확히 오가고
+// KeepWorld가 월드 위치를 지킨다. 이미 그 상태면 기록하지 않는다.
+TEST(StructuralEdit_AttachRecordedRoundTrip) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    const ObjectHandle first = fixture.MakeScene(actor.Value(), {}, Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle second = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 200.0, 0.0));
+    const ObjectHandle child = fixture.MakeScene(actor.Value(), first, Vec3d(10.0, 20.0, 30.0));
+    REQUIRE(!first.IsNull() && !second.IsNull() && !child.IsNull());
+    const Vec3d placed = fixture.WorldOf(child);
+    {
+        TransactionScope scope(history, "Attach");
+        REQUIRE(AttachRecorded(history, world, child, second, AttachmentRules::KeepWorldTransform(),
+                               "Hand"));
+    }
+
+    CHECK(fixture.ParentOf(child) == second && fixture.SocketIs(child, "Hand"));
+    CHECK(Near(fixture.WorldOf(child), placed));
+    CHECK(history.UndoCount() == 1);
+    const Vec3d moved = fixture.RelativeOf(child);
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(fixture.ParentOf(child) == first && fixture.SocketIs(child, ""));
+        CHECK(fixture.RelativeOf(child) == Vec3d(10.0, 20.0, 30.0));
+        REQUIRE(history.Redo());
+        CHECK(fixture.ParentOf(child) == second && fixture.SocketIs(child, "Hand"));
+        CHECK(fixture.RelativeOf(child) == moved);
+    }
+
+    // 같은 상태는 기록하지 않는다(빈 Transaction은 버린다).
+    {
+        TransactionScope scope(history, "Same");
+        REQUIRE(AttachRecorded(history, world, child, second, AttachmentRules::KeepWorldTransform(),
+                               "Hand"));
+    }
+
+    CHECK(history.UndoCount() == 1);
+    {
+        TransactionScope scope(history, "Detach");
+        REQUIRE(DetachRecorded(history, world, child));
+    }
+
+    CHECK(fixture.ParentOf(child).IsNull() && Near(fixture.WorldOf(child), placed));
+    REQUIRE(history.Undo());
+    CHECK(fixture.ParentOf(child) == second && fixture.RelativeOf(child) == moved);
+    CHECK(ErrorOf(AttachRecorded(history, world, child, actor.Value())) != ErrorCode::None);
+}
+
+// Actor 삭제는 붙은 다른 Actor를 KeepWorld로 떼고 undo가 되붙인다(UE UWorld::DestroyActor —
+// 17.11절 c3). 삭제한 Actor가 바깥 부모에 붙어 있었어도 undo가 원래 부모·상대 위치로 되붙인다.
+TEST(StructuralEdit_ActorDeleteDetachesAttachments) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto parentActor = world.SpawnActor<EditActor>();
+    auto childActor = world.SpawnActor<EditActor>();
+    REQUIRE(parentActor && childActor);
+    const ObjectHandle parentRoot =
+        fixture.MakeScene(parentActor.Value(), {}, Vec3d(50.0, 0.0, 0.0));
+    const ObjectHandle childRoot =
+        fixture.MakeScene(childActor.Value(), parentRoot, Vec3d(0.0, 5.0, 0.0));
+    REQUIRE(!parentRoot.IsNull() && !childRoot.IsNull());
+    REQUIRE(fixture.SetRoot(parentActor.Value(), parentRoot));
+    REQUIRE(fixture.SetRoot(childActor.Value(), childRoot));
+    const Vec3d placed = fixture.WorldOf(childRoot);
+    {
+        TransactionScope scope(history, "Delete Parent");
+        const ObjectHandle roots[] = {parentActor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(fixture.ParentOf(childRoot).IsNull() && Near(fixture.WorldOf(childRoot), placed));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(fixture.IsAlive(parentRoot) && fixture.ParentOf(childRoot) == parentRoot);
+        CHECK(fixture.RelativeOf(childRoot) == Vec3d(0.0, 5.0, 0.0));
+        REQUIRE(history.Redo());
+        CHECK(fixture.ParentOf(childRoot).IsNull() && Near(fixture.WorldOf(childRoot), placed));
+    }
+
+    REQUIRE(history.Undo());
+    {
+        TransactionScope scope(history, "Delete Child");
+        const ObjectHandle roots[] = {childActor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(!fixture.IsAlive(childRoot));
+    REQUIRE(history.Undo());
+    CHECK(fixture.ParentOf(childRoot) == parentRoot);
+    CHECK(fixture.RelativeOf(childRoot) == Vec3d(0.0, 5.0, 0.0));
+}
+
+// 서로 붙은 두 Actor를 함께 지우면 루트 사이 부착을 떼어 기록하고 undo가 둘을 되살린 뒤 되붙인다.
+TEST(StructuralEdit_DeleteAttachedRootsTogether) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto parentActor = world.SpawnActor<EditActor>();
+    auto childActor = world.SpawnActor<EditActor>();
+    REQUIRE(parentActor && childActor);
+    const ObjectHandle parentRoot =
+        fixture.MakeScene(parentActor.Value(), {}, Vec3d(0.0, 0.0, 9.0));
+    const ObjectHandle childRoot =
+        fixture.MakeScene(childActor.Value(), parentRoot, Vec3d(1.0, 2.0, 3.0));
+    REQUIRE(!parentRoot.IsNull() && !childRoot.IsNull());
+    {
+        TransactionScope scope(history, "Delete Both");
+        const ObjectHandle roots[] = {childActor.Value(), parentActor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(!fixture.IsAlive(parentRoot) && !fixture.IsAlive(childRoot));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(fixture.ParentOf(childRoot) == parentRoot);
+        CHECK(fixture.RelativeOf(childRoot) == Vec3d(1.0, 2.0, 3.0));
+        REQUIRE(history.Redo());
+        CHECK(!fixture.IsAlive(parentRoot) && !fixture.IsAlive(childRoot));
+    }
+}
+
+// 기록되는 Component 추가(17.11절 c3): undo는 없애고 redo는 같은 handle·Components 위치로 되살린다.
+TEST(StructuralEdit_AddComponentRecorded) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    REQUIRE(world.AddComponent<SceneComponent>(actor.Value()));
+    ObjectHandle added{};
+    {
+        TransactionScope scope(history, "Add");
+        auto made = AddComponentRecorded<SceneComponent>(history, world, actor.Value());
+        REQUIRE(made);
+        added = made.Value();
+    }
+
+    REQUIRE(world.AddComponent<SceneComponent>(actor.Value()));
+    const Array<ObjectHandle> before = fixture.ComponentsOf(actor.Value());
+    REQUIRE(before.Size() == 3 && before[1] == added);
+    // 뒤에 더한 Component를 먼저 치워야 undo 위치가 맞는다 — 여기서는 끝 Component를 두고 가운데를
+    // 되살리는지 본다.
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(!fixture.IsAlive(added) && fixture.ComponentsOf(actor.Value()).Size() == 2);
+        REQUIRE(history.Redo());
+        CHECK(SameList(fixture.ComponentsOf(actor.Value()), before));
+    }
+}
+
+// 추가 사이 hook이 Transaction을 닫으면 기록이 실패하고 Component를 지운다(17.11절 c2 재검토 중 1).
+TEST(StructuralEdit_HookClosesTransactionDuringAdd) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    auto begun = history.Begin("Add");
+    REQUIRE(begun);
+    g_hookClose = HookClose{&history, begun.Value(), false, true};
+    CHECK(ErrorOf(AddComponentRecorded<HookComponent>(history, world, actor.Value())) ==
+          ErrorCode::NotFound);
+    REQUIRE(g_hookClose.ran);
+    g_hookClose = HookClose{};
+    REQUIRE(world.Settle());
+    CHECK(fixture.ComponentsOf(actor.Value()).IsEmpty() && history.UndoCount() == 0);
+}
+
+// Component 삭제의 UE 승격(17.11절 c3): EditorOnly 아닌 첫 자식이 지운 Component의 부모로 가고
+// 나머지 자식은 그 아래로 간다(KeepWorld). undo는 같은 위치로 되살리고 원래 계층으로 되붙인다.
+TEST(StructuralEdit_DestroyComponentPromotesChildren) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle doomed = fixture.MakeScene(actor.Value(), root, Vec3d(100.0, 0.0, 0.0));
+    const ObjectHandle marker =
+        fixture.MakeScene<EditorMarkerScene>(actor.Value(), doomed, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle promoted = fixture.MakeScene(actor.Value(), doomed, Vec3d(0.0, 2.0, 0.0));
+    const ObjectHandle other = fixture.MakeScene(actor.Value(), doomed, Vec3d(0.0, 0.0, 3.0));
+    REQUIRE(!root.IsNull() && !doomed.IsNull() && !marker.IsNull() && !promoted.IsNull() &&
+            !other.IsNull());
+    REQUIRE(fixture.SetRoot(actor.Value(), root));
+    const Array<ObjectHandle> before = fixture.ComponentsOf(actor.Value());
+    const Vec3d markerAt = fixture.WorldOf(marker);
+    const Vec3d promotedAt = fixture.WorldOf(promoted);
+    const Vec3d otherAt = fixture.WorldOf(other);
+    {
+        TransactionScope scope(history, "Delete Component");
+        const ObjectHandle components[] = {doomed};
+        REQUIRE(DestroyComponentsRecorded(history, world, components));
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        CHECK(!fixture.IsAlive(doomed));
+        CHECK(fixture.ParentOf(promoted) == root);
+        CHECK(fixture.ParentOf(marker) == promoted && fixture.ParentOf(other) == promoted);
+        CHECK(Near(fixture.WorldOf(marker), markerAt) &&
+              Near(fixture.WorldOf(promoted), promotedAt) && Near(fixture.WorldOf(other), otherAt));
+        REQUIRE(history.Undo());
+        CHECK(SameList(fixture.ComponentsOf(actor.Value()), before));
+        CHECK(fixture.ParentOf(doomed) == root &&
+              fixture.RelativeOf(doomed) == Vec3d(100.0, 0.0, 0.0));
+        CHECK(fixture.ParentOf(marker) == doomed && fixture.ParentOf(promoted) == doomed &&
+              fixture.ParentOf(other) == doomed);
+        CHECK(fixture.RelativeOf(promoted) == Vec3d(0.0, 2.0, 0.0));
+        REQUIRE(history.Redo());
+    }
+}
+
+// 부모와 자식 Component를 함께 지우면 차례로 승격하고 undo가 둘 다 원래 계층으로 되살린다.
+TEST(StructuralEdit_DestroyParentAndChildComponents) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    const ObjectHandle parent = fixture.MakeScene(actor.Value(), root, Vec3d(10.0, 0.0, 0.0));
+    const ObjectHandle child = fixture.MakeScene(actor.Value(), parent, Vec3d(0.0, 10.0, 0.0));
+    const ObjectHandle leaf = fixture.MakeScene(actor.Value(), child, Vec3d(0.0, 0.0, 10.0));
+    REQUIRE(!root.IsNull() && !parent.IsNull() && !child.IsNull() && !leaf.IsNull());
+    REQUIRE(fixture.SetRoot(actor.Value(), root));
+    const Array<ObjectHandle> before = fixture.ComponentsOf(actor.Value());
+    const Vec3d leafAt = fixture.WorldOf(leaf);
+    {
+        TransactionScope scope(history, "Delete Two");
+        const ObjectHandle components[] = {parent, child};
+        REQUIRE(DestroyComponentsRecorded(history, world, components));
+    }
+
+    CHECK(!fixture.IsAlive(parent) && !fixture.IsAlive(child));
+    CHECK(fixture.ParentOf(leaf) == root && Near(fixture.WorldOf(leaf), leafAt));
+    REQUIRE(history.Undo());
+    CHECK(SameList(fixture.ComponentsOf(actor.Value()), before));
+    CHECK(fixture.ParentOf(parent) == root && fixture.ParentOf(child) == parent &&
+          fixture.ParentOf(leaf) == child);
+    CHECK(fixture.RelativeOf(leaf) == Vec3d(0.0, 0.0, 10.0));
+    REQUIRE(history.Redo());
+    CHECK(fixture.ParentOf(leaf) == root);
+}
+
+// 루트 Component와 선언 subobject는 지우지 않는다(Unsupported — UE도 Instance Component만).
+TEST(StructuralEdit_ComponentDeleteRefusals) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    auto declared = world.SpawnActor<SubobjectActor>();
+    REQUIRE(actor && declared);
+    const ObjectHandle root = fixture.MakeScene(actor.Value(), {}, Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!root.IsNull() && fixture.SetRoot(actor.Value(), root));
+    auto part = world.With<SubobjectActor>(
+        declared.Value(), [](SubobjectActor& value) noexcept { return value.Part(); });
+    REQUIRE(part && !part.Value().IsNull());
+    TransactionScope scope(history, "Refused");
+    const ObjectHandle rootOnly[] = {root};
+    CHECK(ErrorOf(DestroyComponentsRecorded(history, world, rootOnly)) == ErrorCode::Unsupported);
+    const ObjectHandle partOnly[] = {part.Value()};
+    CHECK(ErrorOf(DestroyComponentsRecorded(history, world, partOnly)) == ErrorCode::Unsupported);
+    const ObjectHandle extra = fixture.MakeScene(actor.Value(), root, Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!extra.IsNull());
+    const ObjectHandle twice[] = {extra, extra};
+    CHECK(ErrorOf(DestroyComponentsRecorded(history, world, twice)) == ErrorCode::InvalidArgument);
+    CHECK(fixture.IsAlive(root) && fixture.IsAlive(part.Value()));
 }
 
 } // namespace structural_edit_tests_file

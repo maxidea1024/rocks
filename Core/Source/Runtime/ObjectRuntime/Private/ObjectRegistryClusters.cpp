@@ -236,7 +236,7 @@ void ObjectRegistry::LeaveTrace(Slot& slot) noexcept {
     MarkState state{this, nullptr};
     state.ledgerOwner = slot.index;
     TraceVisitor visitor(&state, &ObjectRegistry::LeaveVisited);
-    slot.type.Ops().trace(*slot.object, visitor);
+    detail::TraceObject(slot.type, *slot.object, visitor);
     platform::LockGuard lock(gate_);
     const uint32 outer = HotOf(slot.index).outer;
     if (outer != NoSlot) {
@@ -952,7 +952,7 @@ Result<void> ObjectRegistry::VerifyClusterLedger() noexcept {
             Recount recount{this, index, state & ClusterIdMask, &incoming, &outgoing};
             TraceVisitor visitor(&recount, +visit);
             const GcHot& hot = HotOf(index);
-            gcTypes_[hot.type].trace(*hot.object, visitor);
+            gcTypes_[hot.type].TraceWithReferenceSlots(*hot.object, visitor);
             if (hot.outer != NoSlot) {
                 visit(&recount, HandleOf(*SlotAt(hot.outer)));
             }

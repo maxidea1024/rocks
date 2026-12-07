@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/PlacementNew.h>
 #include <Object/ReferenceLayout.h>
 #include <Base/TypeTraits.h>
@@ -18,6 +19,13 @@ namespace rocks {
 
 class ConstructionContext;
 class SubobjectDefaultsContext;
+
+// 런타임 참조 칸이 없다는 표지다(RuntimeFieldOps·RuntimeSubobjectOps::referenceSlot — Docs/Design/
+// ExternalFieldStorage.ko.md XF11).
+inline constexpr uint32 NoReferenceSlot = NumericLimits<uint32>::Max();
+// 손 함수표 타입 하나가 가질 수 있는 런타임 참조 칸 수의 상한이다(XF-D33 — 칸은 지금 선언
+// subobject 소유 필드만 쓴다, MaxClassSubobjects와 같다).
+inline constexpr uint32 MaxReferenceSlots = 256;
 class DelegateHandle;
 struct FrameLayout;
 class ArchiveWriter;
@@ -505,6 +513,11 @@ struct RuntimeFieldOps {
     // 표와 그 context의 수명은 host가 이 함수표의 revision이 retire될 때까지 지킨다(module lease와
     // 같은 규칙 — 등록은 표를 복사하지 않는다).
     const RuntimeExternalFieldOps* external = nullptr;
+    // 런타임 참조 칸 번호다(Docs/Design/ExternalFieldStorage.ko.md XF-D35 — 칸 필드는
+    // MakeReferenceSlotFieldOps가 만든다, 그 밖 필드는 NoReferenceSlot). 칸 필드는 ObjectReference
+    // 단일 값이고 번호는 그 타입의 referenceSlotCount보다 작으며 칸마다 필드 하나다(등록
+    // InvalidArgument).
+    uint32 referenceSlot = NoReferenceSlot;
 
     // 칸을 이 함수표를 self로 넘겨 부른다(칸이 비었으면 InvalidArgument — 호출자 편의).
     Result<void> Read(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -996,9 +1009,12 @@ struct RuntimeEventOps {
 // 펼친 표). field는 소유 객체 안 소유 필드(ObjectRef<T>)의 주소를 돌려준다 — ObjectRuntime이 소유
 // 타입을 모른 채 배선하고(ConstructionContext::CreateDeclaredSubobjects), 기본값 덮기 문맥이 멤버
 // 포인터를 항목에 맞춘다(SubobjectDefaultsContext::With). owner는 이 타입 또는 파생 객체여야 한다.
+// 손 함수표 타입(Sparks 클래스)은 field 대신 referenceSlot에 소유 필드인 런타임 참조 칸 번호를 둔다
+// (Docs/Design/ExternalFieldStorage.ko.md XF-D36 — 둘 중 정확히 하나, 칸이면 field는 null).
 struct RuntimeSubobjectOps {
     Guid id;
     void* (*field)(Object& owner) noexcept = nullptr;
+    uint32 referenceSlot = NoReferenceSlot;
 };
 
 // 생성·추적·소멸 콜백은 noexcept이며 Registry 잠금 밖에서 실행된다.
@@ -1098,7 +1114,54 @@ struct RuntimeTypeOps {
     // 필드가 없는 클래스도 둘 수 있다(필드 없는 스크립트 클래스의 VM instance). 위반은 등록
     // InvalidArgument다.
     RuntimeExternalInstanceOps externalInstance{};
+    // 런타임 참조 칸 수다(Docs/Design/ExternalFieldStorage.ko.md XF-D33 — 기반 사슬 칸 포함, 기본
+    // 0). 손 함수표 타입(Sparks 클래스)이 native 크기 뒤에 강한 ObjectRef 칸을 붙인다: Registry가
+    // 칸을 저장소 꼬리(detail::ReferenceSlotStart)에 두고 native 생성자 직후 null로 채우며, trace·
+    // GC 표식·참조 위치 표가 ops.trace 뒤 칸을 방문한다. 칸이 있으면 hasStrongReferences가
+    // 참이어야 하고 MaxReferenceSlots 이하다. 칸이 있는 기반의 파생은 size·alignment를 바꾸지 않고
+    // 칸 수는 기반 이상이다(칸 k의 위치가 사슬 안에서 하나다). 위반은 등록 InvalidArgument
+    // (상한은 CapacityExceeded)다.
+    uint32 referenceSlotCount = 0;
 };
+
+namespace detail {
+
+// 런타임 참조 칸 하나의 저장 형식이다(handle 하나 — standard-layout ObjectRef<Object>).
+inline constexpr usize ReferenceSlotSize = sizeof(ObjectHandle);
+inline constexpr usize ReferenceSlotAlignment = alignof(ObjectHandle);
+
+// 저장소 시작에서 첫 런타임 참조 칸까지의 거리다(XF-D33 — native 크기를 칸 정렬로 올린다).
+inline usize ReferenceSlotStart(const RuntimeTypeOps& ops) noexcept {
+    return (ops.size + ReferenceSlotAlignment - 1) & ~(ReferenceSlotAlignment - 1);
+}
+
+// 객체 저장소의 크기다(native 크기 + 런타임 참조 칸). 할당과 소유자 저장소 범위 검사가 쓴다.
+inline usize ObjectStorageSize(const RuntimeTypeOps& ops) noexcept {
+    return ops.referenceSlotCount == 0
+               ? ops.size
+               : ReferenceSlotStart(ops) + usize(ops.referenceSlotCount) * ReferenceSlotSize;
+}
+
+// 객체 저장소의 정렬이다.
+inline usize ObjectStorageAlignment(const RuntimeTypeOps& ops) noexcept {
+    return ops.referenceSlotCount != 0 && ops.alignment < ReferenceSlotAlignment
+               ? ReferenceSlotAlignment
+               : ops.alignment;
+}
+
+} // namespace detail
+
+// 런타임 참조 칸 slot을 필드 fieldId로 내보이는 함수표다(Docs/Design/ExternalFieldStorage.ko.md
+// XF-D35). read(게시 객체 — 칸 handle을 FieldValue::reference로), write·writeStaged(Registry·
+// 트랜잭션 SetReference — 대상은 스키마 기대 타입의 파생이어야 한다, 아니면 TypeMismatch),
+// encode·decode(EncodeThroughFieldValue·DecodeThroughFieldValue)를 싣고 경로 thunk는 없다. 필드
+// 스키마는 ObjectReference 단일 값이어야 한다(등록이 본다). 반환값은 값 복사로 등록에 넘긴다.
+//
+// 사용 예(Sparks 클래스의 소유 component 필드 — 칸 0):
+//   ops.fields = ...; // 그 가운데 하나가 MakeReferenceSlotFieldOps(fieldId, 0)
+//   ops.referenceSlotCount = 1;
+ROCKS_OBJECTRUNTIME_API RuntimeFieldOps MakeReferenceSlotFieldOps(Guid fieldId,
+                                                                  uint32 slot) noexcept;
 
 // noexcept T(Allocator&)가 있으면 registry allocator를 주입하고, 없으면 noexcept T()를 사용한다.
 // Abstract 메타데이터는 생성 callback 없이 등록하고 생성 시도는 Unsupported로 거부한다.

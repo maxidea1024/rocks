@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 16(2026-12-07 — ST4c3c c3 설계: Component·부착 기록, 삭제의 기록된 떼기·UE 승격, 17.11절).
+상태: 개정 17(2026-12-07 — ST4c3d 1M 객체 삭제 비용 측정, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -424,10 +424,34 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 1M 객체 편집 World에서 Actor 하나 삭제의 구간을 잰다. 구간은 참조 훑기, 스냅샷, 파괴, `Settle`, 동기 `Collect`, 되살리기다. 결과는 이 절에 숫자로 남긴다. 의미 있게 크면(사람이 느끼는 지연 — 100 ms 이상) Actor 부분 트리만 보는 회수 경로를 코어에 더하는 후속 단계를 연다(17.3절 6).
 
+측정(개정 17, 2026-12-07): 도구는 `Programs/StrataBench`다(CompileWithEditor Program, Development). 편집 World에 Actor 200,000개를 두고 Actor마다 루트 SceneComponent 하나와 그 아래 자식 3개를 붙였다(살아 있는 객체 1,000,001개). 지우는 Actor 하나는 노드 5개, 스냅샷 6,166 byte다. 다섯 번 재서 최소(괄호는 최대)를 적는다.
+
+| 구간 | 1M 객체 | 100k 객체 |
+|---|---|---|
+| `CollectSubtree` | 0.003 ms (0.024) | 0.002 ms |
+| `CollectStrongReferrers`(Registry 전체 훑기) | 35–40 ms (48) | 3.1 ms |
+| `SaveObjectGraphSet`(스냅샷) | 0.11 ms (0.35) | 0.10 ms |
+| `DestroyActor(hold)` | 0.007 ms | 0.006 ms |
+| `Settle` | 0.02 ms | 0.016 ms |
+| 동기 `Collect`(1,000,001개 검사) | 0.16 ms (0.22) | 0.016 ms |
+| `RestoreActor` | 0.16 ms (0.29) | 0.14 ms |
+| 기록 삭제 전체(`TransactionScope` 끝까지) | 33–40 ms (53) | 2.5 ms |
+| undo | 0.18 ms (0.23) | 0.12 ms |
+| redo | 0.68 ms (1.05) | 0.08 ms |
+| 기록부가 가득 찬 뒤 삭제(가장 오래된 구조 Transaction 버림·`RefreshAllPins`) | 35–39 ms (50) | — |
+
+결론:
+- 기록 삭제의 비용은 거의 모두 참조자 훑기다. 훑기는 객체 수에 선형이다(객체당 약 37 ns). 1M에서 100 ms 기준 아래다.
+- 회수(`Settle`·동기 `Collect`)는 1M에서도 0.2 ms 아래다. 그래서 17.3절 6의 "Actor 부분 트리만 보는 회수 경로" 후속은 열지 않는다.
+- undo·redo는 훑지 않는다(끊기 기록을 되쓴다). 1 ms 아래다.
+- 기록부가 가득 차 구조 Transaction을 버릴 때의 `RefreshAllPins`는 재는 범위 안에서 보이지 않는다(가득 찬 기록부의 삭제가 빈 기록부와 같다).
+- 남는 위험: 훑기가 선형이라 약 2.5M 객체에서 100 ms에 닿는다. 그 규모의 World가 생기면 훑기를 작업자로 나누는 후속(GC 표식과 같은 `WorkerScheduler` 분할)을 연다. 지금은 열지 않는다.
+
 ### 17.12 개정 기록
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 17 | 2026-12-07 | ST4c3d 측정(17.11절): 1M 객체 편집 World에서 기록 삭제 33–40 ms(거의 모두 `CollectStrongReferrers` 선형 훑기), 회수 0.2 ms 아래라 부분 트리 회수 후속은 열지 않음, undo·redo 1 ms 아래, 가득 찬 기록부의 `RefreshAllPins` 비용 보이지 않음, 측정 도구 `Programs/StrataBench` |
 | 16 | 2026-12-07 | ST4c3c c3 설계(17.11절): `AddComponentRecorded`·`DestroyComponentsRecorded`·`AttachRecorded`·`DetachRecorded`, `AttachRecord`(항목별 전·뒤 부착 상태), 부분 트리 기록의 Component 항목·안에 쥔 부착 기록, Actor 삭제의 기록된 떼기(UE `UWorld::DestroyActor`), Component 삭제의 UE 승격(`DestroyComponent(true)` 비루트 경로), 루트·선언 subobject `Unsupported`, c2 부착 검사 없앰 |
 | 15 | 2026-12-07 | ST4c3c c2 재검토(17.11절): `ReserveStructural(steps)` 확보 풀·확보 기록의 진입 검사 생략·`CancelReservation`, hook이 닫은 Transaction의 `RevertCut`, 확보 기록 실패 Fatal 없앰(Spawn 파괴·삭제 되살리기와 `RevertCut`), 같은 Level 뒤 항목 건너뜀, 잃은 루트 `lost`, 코어 `CheckCollectSafepoint`(이름 바꿈)·증분 cycle 닫기, 끊기 뒤 hook 편집 Warning, `RefreshAllPins`·`StructuralStep::RefreshPins`, 바꾼 것 없는 성공은 쓴 것이 아님 |
 | 14 | 2026-12-07 | ST4c3c c2 리뷰(17.11절): 덮개는 기록부 전체(`IsCovered`), 스냅샷 강한 import 고정, `StructuralStep` 늘 적용·항목별 부분 실패·`Prepare`·`AppendChanged`·`Finish`·`ReleaseCoveredPins`(단계 칸 `redoSide` 없앰), `ReserveStructural`, 끊기 영수증 `CutReceipt`·`RevertCut`, 진입 `CheckSettle`·코어 `ObjectRegistry::CheckCollect`, 노드 목록 맞바꾸기 |
