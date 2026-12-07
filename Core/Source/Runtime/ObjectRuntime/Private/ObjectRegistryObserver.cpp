@@ -304,7 +304,7 @@ Result<void> ObjectRegistry::Discard(const ObjectAccessContext& access,
             }
 
             if (observe) {
-                node.type.Ops().trace(*node.object, visitor);
+                detail::TraceObject(node.type, *node.object, visitor);
             }
         }
 

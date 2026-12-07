@@ -138,7 +138,7 @@ void ObjectRegistry::MarkBatch(void* pointer, const ObjectHandle* handles, uint3
 void ObjectRegistry::VisitStrongEdges(const GcType& type, const Object& object,
                                       TraceVisitor& visitor) const noexcept {
     if (type.layout != GcType::Layout::Table) {
-        type.trace(object, visitor);
+        type.TraceWithReferenceSlots(object, visitor);
         return;
     }
 
@@ -206,7 +206,7 @@ void ObjectRegistry::VisitStrongEdges(const GcType& type, const Object& object,
                     state.diverged = true;
                 }
             });
-        type.trace(object, check);
+        type.TraceWithReferenceSlots(object, check);
         if (compare.diverged || !compare.Next().IsNull()) {
             platform::Fatal("Reference layout table diverged from the type Trace");
         }
@@ -232,9 +232,15 @@ void ObjectRegistry::PrefetchArrays(uint32 index) const noexcept {
     }
 }
 
-void ObjectRegistry::PrepareReferenceLayout(uint16 index, const Object& object,
-                                            bool firstForRecord) noexcept {
+void ObjectRegistry::PrepareReferenceLayout(uint16 index, const Object& object, bool firstForRecord,
+                                            usize objectOffset) noexcept {
     GcType& type = gcTypes_[index];
+    // 런타임 참조 칸의 객체 기준 시작(XF-D34 — 키는 저장소 기준이라 첫 객체의 기반 위치로 정한다).
+    if (type.referenceSlotCount != 0 &&
+        (firstForRecord || type.layout == GcType::Layout::Unknown)) {
+        type.referenceSlotOffset = type.referenceSlotStart - objectOffset;
+    }
+
     // 항목은 같은 코드(trace·참조 위치 함수)의 타입·revision이 공유한다(Docs/Design/
     // TypeRevision.ko.md TR-D13). 타입 레코드의 첫 객체는 표를 다시 정한다 — 같은 코드면 같은 표가
     // 나오고, C++ 모듈을 다시 올려 같은 주소에 다른 배치의 코드가 놓였으면 옛 표를 쓰지 않는다.
@@ -257,6 +263,12 @@ void ObjectRegistry::PrepareReferenceLayout(uint16 index, const Object& object,
 
     detail::ReferenceLayoutBuilder builder(&object);
     type.referenceLayout(object, builder);
+    // 런타임 참조 칸을 표 끝에 둔다(trace 뒤 칸 방문 순서와 같다 — XF-D34).
+    const auto* slots = reinterpret_cast<const unsigned char*>(&object) + type.referenceSlotOffset;
+    for (uint32 slot = 0; slot < type.referenceSlotCount; ++slot) {
+        builder.Single(slots + usize(slot) * detail::ReferenceSlotSize);
+    }
+
     if (!builder.Supported()) {
         return;
     }

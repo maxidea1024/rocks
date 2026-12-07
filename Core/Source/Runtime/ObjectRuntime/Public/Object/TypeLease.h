@@ -5,9 +5,11 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
+class Object;
 class TypeRegistry;
 class TypeLease;
 struct RuntimeTypeOps;
@@ -181,6 +183,14 @@ public:
     // 같은지를 돌려준다(다르면 construct가 같은 타입에서 다른 기반 위치를 돌려준 함수표 오류다). 빈
     // lease는 Fatal이다.
     bool RecordObjectOffset(usize offset) const noexcept;
+
+    // 이 타입 객체 object의 런타임 참조 칸 slot 주소다(Docs/Design/ExternalFieldStorage.ko.md
+    // XF-D33 — 저장소 시작 = object − ObjectOffset(), 칸 = 저장소 시작 + detail::ReferenceSlotStart
+    // + slot × 칸 크기). object는 이 lease 타입의 객체여야 한다(칸 배치는 사슬 안에서 하나지만 기반
+    // 위치는 그 타입 레코드에 기록된다). slot이 Ops().referenceSlotCount 밖이거나 아직 이 타입의
+    // 객체를 만든 적이 없으면(기반 위치 기록 전) nullptr. 빈 lease는 Fatal이다.
+    ObjectHandle* ReferenceSlot(Object& object, uint32 slot) const noexcept;
+    const ObjectHandle* ReferenceSlot(const Object& object, uint32 slot) const noexcept;
 
     // 클래스 기본값 레코드다(Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드' — 만드는 쪽은
     // ObjectSerialization AcquireClassDefaults가 builder를 준다). 게시된 레코드가 있으면 그것을,
@@ -376,5 +386,17 @@ private:
     TypeRegistry* owner_ = nullptr;
     void* record_ = nullptr;
 };
+
+class TraceVisitor;
+
+namespace detail {
+
+// type(object의 타입 lease)의 trace와 런타임 참조 칸을 visitor로 방문한다(Docs/Design/
+// ExternalFieldStorage.ko.md XF-D34 — lease로 trace하는 모든 자리가 쓴다: 칸 null도 Visit한다,
+// 간선마다 방문자와 같은 규칙).
+ROCKS_OBJECTRUNTIME_API void TraceObject(const TypeLease& type, const Object& object,
+                                         TraceVisitor& visitor) noexcept;
+
+} // namespace detail
 
 } // namespace rocks

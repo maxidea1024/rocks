@@ -41,6 +41,8 @@ Result<uint16> ObjectRegistry::AcquireGcType(const RuntimeTypeOps& ops) noexcept
     // 링커가 같은 코드를 합쳐도 공유가 맞다.
     const void* key = reinterpret_cast<const void*>(ops.trace);
     const bool leaf = !ops.hasStrongReferences && options_.policy.packageNativeType == nullptr;
+    // 런타임 참조 칸이 다른 타입(같은 trace의 스크립트 클래스)은 항목을 나눈다(XF-D34).
+    const usize slotStart = ops.referenceSlotCount == 0 ? 0 : detail::ReferenceSlotStart(ops);
     uint32 bucket = gcTypeIndexCapacity_ == 0 ? 0 : GcTypeBucket(key, gcTypeIndexCapacity_);
     for (uint32 probe = 0; probe < gcTypeIndexCapacity_; ++probe) {
         const uint16 index = gcTypeIndex_[bucket];
@@ -50,7 +52,9 @@ Result<uint16> ObjectRegistry::AcquireGcType(const RuntimeTypeOps& ops) noexcept
 
         const GcType& type = gcTypes_[index];
         if (type.key != key || type.referenceLayout != ops.referenceLayout ||
-            type.parallelTraceSafe != ops.parallelTraceSafe || type.leaf != leaf) {
+            type.parallelTraceSafe != ops.parallelTraceSafe || type.leaf != leaf ||
+            type.referenceSlotCount != ops.referenceSlotCount ||
+            type.referenceSlotStart != slotStart) {
             bucket = (bucket + 1) & (gcTypeIndexCapacity_ - 1);
             continue;
         }
@@ -113,6 +117,8 @@ Result<uint16> ObjectRegistry::AcquireGcType(const RuntimeTypeOps& ops) noexcept
     type.referenceLayout = ops.referenceLayout;
     type.parallelTraceSafe = ops.parallelTraceSafe;
     type.leaf = leaf;
+    type.referenceSlotStart = slotStart;
+    type.referenceSlotCount = ops.referenceSlotCount;
     uint32 slot = GcTypeBucket(key, gcTypeIndexCapacity_);
     while (gcTypeIndex_[slot] != 0) {
         slot = (slot + 1) & (gcTypeIndexCapacity_ - 1);

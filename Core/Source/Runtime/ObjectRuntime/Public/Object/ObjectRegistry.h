@@ -1074,7 +1074,8 @@ private:
     // 큐에서 몇 칸 앞 객체의 배열 버퍼를 미리 읽는다(참조 위치 표의 배열 칸만).
     void PrefetchArrays(uint32 index) const noexcept;
     // 잠금 밖·처리 표시 아래: 새 객체로 그 타입의 참조 위치 표를 정한다(첫 객체에서 한 번).
-    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord) noexcept;
+    void PrepareReferenceLayout(uint16 type, const Object& object, bool firstForRecord,
+                                usize objectOffset) noexcept;
     // ReplaceRevision의 변경 통지 구독 재매김이다(ObjectRegistryNotify.cpp — 소유 스레드, 할당을
     // 먼저 마치고 바꾼다). 새 revision에 없는 대상의 목록은 removed로 옮겨 지운 수를 돌려준다.
     Result<uint32> RemapNotifyTargets(
