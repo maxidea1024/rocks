@@ -37,7 +37,7 @@ enum class SpeedTreeWindType : uint8 {
     Better = 3,
     Best = 4,
     Palm = 5,
-    BestPlus = 6
+    BestPlus ROCKS_ENUMERATOR(DisplayName = "BestPlus") = 6
 };
 
 } // namespace rocks::material

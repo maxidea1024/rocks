@@ -67,7 +67,7 @@ private:
 
         TypeId type{};
         ErrorCode error = ErrorCode::None;
-        LevelTypeFingerprint value;
+        WorldTypeFingerprint value;
     };
 
     // type의 기억한 지문이다(없으면 구해 넣는다). 오류: 할당 실패(지문 실패는 행의 error).

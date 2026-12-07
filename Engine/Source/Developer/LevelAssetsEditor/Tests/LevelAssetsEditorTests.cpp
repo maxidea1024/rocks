@@ -12,7 +12,8 @@
 // 레벨 패키지 편집기 도구 시험이다(Docs/Design/LevelPackage 2.4·3.2절): LevelAsset hook 등록(값
 // 본문 표지·태그, 두 번 등록 AlreadyExists), 새 레벨 팩토리 → 저장 → 색인 태그·본문 해석(Level
 // 하나, Actor 0), 본문 Soft 쓰임 분류(다른 레벨은 Hard가 아니라 Soft — EditorOnly 쓰임만이면 None,
-// 일반 에셋은 plain Hard·lazy Soft·EditorOnly, 없는 대상 Missing·Required면 MissingDependency).
+// 일반 에셋은 plain Hard·lazy Soft·EditorOnly, 없는 대상 Missing·Required면 MissingDependency,
+// 자기 에셋 규칙 None).
 using namespace rocks;
 using namespace rocks::editor_set_test;
 namespace level_assets_editor_tests_file {
@@ -32,9 +33,9 @@ bool HasTag(const AssetIndexEntry& entry, StringView key, StringView value) noex
     return false;
 }
 
-LevelBodySoftUse Use(Allocator& allocator, uint64 asset, bool plain, bool lazy, bool editorOnly,
+WorldBodySoftUse Use(Allocator& allocator, uint64 asset, bool plain, bool lazy, bool editorOnly,
                      bool required = false) noexcept {
-    LevelBodySoftUse use(allocator);
+    WorldBodySoftUse use(allocator);
     CHECK(use.value.TryAssign(FixedId(asset), ""));
     use.plain = plain;
     use.lazy = lazy;
@@ -103,14 +104,14 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
             REQUIRE(bytes);
             ObjectRegistry target(env.allocator, env.types, {0x4c4145ull, 7});
             {
-                LevelBodyLoadOptions options;
+                WorldBodyLoadOptions options;
                 options.configuration = ClassDefaultsConfiguration::Editor;
                 auto stage = BeginLevelBody(
                     env.allocator, target, env.types, target.OwnerAccess(), bytes.Value(),
-                    LevelBodyTables{asset->bodyTypes.View(), asset->bodySubobjects.View()},
+                    WorldBodyTables{asset->bodyTypes.View(), asset->bodySubobjects.View()},
                     options);
                 REQUIRE(stage);
-                REQUIRE(ValidateLevelBody(*stage.Value()));
+                REQUIRE(ValidateWorldBody(*stage.Value()));
                 ConstructionContext transaction(target, target.OwnerAccess());
                 auto level = CommitLevelBody(*stage.Value(), transaction, {});
                 REQUIRE(level);
@@ -123,27 +124,40 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
         }
 
         // 분류(2.4절 표).
-        Array<LevelBodySoftUse> uses(env.allocator);
+        Array<WorldBodySoftUse> uses(env.allocator);
         REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, true, true, true)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, LevelId, true, false, false)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, LevelId, false, false, true)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, false, true, true)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, BaseId, false, false, true)));
         REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false)));
-        Array<LevelReferenceRow> rows(env.allocator);
-        REQUIRE(ClassifyLevelReferences(env.allocator, project.index, hooks, uses.View(), rows));
+        Array<WorldBodyReferenceRow> rows(env.allocator);
+        REQUIRE(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
+                                            LevelReferenceRules(), rows));
         REQUIRE(rows.Size() == 6);
-        CHECK(rows[0].kind == LevelReferenceKind::Hard);
-        CHECK(rows[1].kind == LevelReferenceKind::Soft);
-        CHECK(rows[2].kind == LevelReferenceKind::None);
-        CHECK(rows[3].kind == LevelReferenceKind::Soft);
-        CHECK(rows[4].kind == LevelReferenceKind::EditorOnly);
-        CHECK(rows[5].kind == LevelReferenceKind::None &&
-              rows[5].issue == LevelReferenceIssue::Missing);
+        CHECK(rows[0].kind == WorldBodyReferenceKind::Hard);
+        CHECK(rows[1].kind == WorldBodyReferenceKind::Soft);
+        CHECK(rows[2].kind == WorldBodyReferenceKind::None);
+        CHECK(rows[3].kind == WorldBodyReferenceKind::Soft);
+        CHECK(rows[4].kind == WorldBodyReferenceKind::EditorOnly);
+        CHECK(rows[5].kind == WorldBodyReferenceKind::None &&
+              rows[5].issue == WorldBodyReferenceIssue::Missing);
+        // 자기 에셋 규칙(프리팹 — WorldBodyEditor): 대상이 self면 None이고 색인을 보지 않는다.
+        {
+            WorldBodyReferenceRules self;
+            self.self = FixedId(BaseId);
+            REQUIRE(
+                ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(), self, rows));
+            CHECK(rows[0].kind == WorldBodyReferenceKind::None &&
+                  rows[0].issue == WorldBodyReferenceIssue::None);
+            // 대표 타입 규칙이 없으면 다른 레벨의 plain 쓰임도 Hard다.
+            CHECK(rows[1].kind == WorldBodyReferenceKind::Hard);
+        }
+
         REQUIRE(uses.TryPushBack(Use(env.allocator, MissingId, true, false, false, true)));
         AssetDiagnostic failure;
-        CHECK(ClassifyLevelReferences(env.allocator, project.index, hooks, uses.View(), rows,
-                                      &failure)
+        CHECK(ClassifyWorldBodyReferences(env.allocator, project.index, uses.View(),
+                                          LevelReferenceRules(), rows, &failure)
                   .Error() == ErrorCode::NotFound);
         CHECK(failure.code == AssetDiagnosticCode::MissingDependency &&
               failure.related == FixedId(MissingId));

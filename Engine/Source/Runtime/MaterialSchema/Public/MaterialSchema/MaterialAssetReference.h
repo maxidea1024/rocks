@@ -19,9 +19,9 @@ struct MaterialAssetReference {
     ROCKS_GENERATED_BODY()
 
     // null이면 참조 없음이다.
-    ROCKS_PROPERTY() AssetId assetId;
+    ROCKS_PROPERTY(Edit, Category = "Reference", DisplayName = "Asset") AssetId assetId;
     // 기대 클래스의 도구 이름이다(TypeSchema::toolName, 예: "Texture2D").
-    ROCKS_PROPERTY() Name expectedClass;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Reference") Name expectedClass;
 
     bool IsNull() const noexcept {
         return assetId.IsNull();

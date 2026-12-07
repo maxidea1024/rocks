@@ -12,7 +12,8 @@ ROCKS_STRUCT()
 struct TexturePropertyProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() ExposedTextureProperty property = ExposedTextureProperty::TextureSize;
+    ROCKS_PROPERTY(Edit, Category = "Texture Property", DisplayName = "Texture Property")
+    ExposedTextureProperty property = ExposedTextureProperty::TextureSize;
 };
 
 } // namespace rocks::material

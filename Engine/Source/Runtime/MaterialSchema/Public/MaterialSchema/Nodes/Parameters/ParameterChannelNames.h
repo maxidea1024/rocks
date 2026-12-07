@@ -16,10 +16,10 @@ struct ParameterChannelNames {
         : r(allocator), g(allocator), b(allocator), a(allocator) {
     }
 
-    ROCKS_PROPERTY() String r;
-    ROCKS_PROPERTY() String g;
-    ROCKS_PROPERTY() String b;
-    ROCKS_PROPERTY() String a;
+    ROCKS_PROPERTY(Edit, Category = "Vector Parameter") String r;
+    ROCKS_PROPERTY(Edit, Category = "Vector Parameter") String g;
+    ROCKS_PROPERTY(Edit, Category = "Vector Parameter") String b;
+    ROCKS_PROPERTY(Edit, Category = "Vector Parameter") String a;
 };
 
 } // namespace rocks::material

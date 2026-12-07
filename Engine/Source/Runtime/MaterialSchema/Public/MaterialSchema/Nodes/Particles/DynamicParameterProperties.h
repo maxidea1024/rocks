@@ -18,9 +18,11 @@ struct DynamicParameterProperties {
     explicit DynamicParameterProperties(Allocator& allocator) noexcept : paramNames(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<String> paramNames;
-    ROCKS_PROPERTY() LinearColor defaultValue = LinearColor(1.0f, 1.0f, 1.0f, 1.0f);
-    ROCKS_PROPERTY() uint32 parameterIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Dynamic Parameter", FixedSize) Array<String> paramNames;
+    ROCKS_PROPERTY(Edit, Category = "Dynamic Parameter")
+    LinearColor defaultValue = LinearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    ROCKS_PROPERTY(Edit, Category = "Dynamic Parameter", Min = 0, Max = 3)
+    uint32 parameterIndex = 0;
 };
 
 } // namespace rocks::material

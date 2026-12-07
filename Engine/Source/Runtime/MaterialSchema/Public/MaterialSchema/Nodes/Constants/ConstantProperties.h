@@ -11,7 +11,7 @@ ROCKS_STRUCT()
 struct ConstantProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() float r {};
+    ROCKS_PROPERTY(Edit, Category = "Constant", DisplayName = "Value") float r {};
 };
 
 } // namespace rocks::material

@@ -12,8 +12,10 @@ ROCKS_STRUCT()
 struct TransformVectorProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() VectorTransformSource transformSourceType = VectorTransformSource::Tangent;
-    ROCKS_PROPERTY() VectorTransformDestination transformType = VectorTransformDestination::World;
+    ROCKS_PROPERTY(Edit, Category = "Transform", DisplayName = "Source")
+    VectorTransformSource transformSourceType = VectorTransformSource::Tangent;
+    ROCKS_PROPERTY(Edit, Category = "Transform", DisplayName = "Destination")
+    VectorTransformDestination transformType = VectorTransformDestination::World;
 };
 
 } // namespace rocks::material

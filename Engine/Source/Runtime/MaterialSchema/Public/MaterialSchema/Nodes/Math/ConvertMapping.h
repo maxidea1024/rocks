@@ -11,10 +11,10 @@ ROCKS_STRUCT()
 struct ConvertMapping {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 inputIndex = 0;
-    ROCKS_PROPERTY() int32 inputComponentIndex = 0;
-    ROCKS_PROPERTY() int32 outputIndex = 0;
-    ROCKS_PROPERTY() int32 outputComponentIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Convert") int32 inputIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Convert") int32 inputComponentIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Convert") int32 outputIndex = 0;
+    ROCKS_PROPERTY(Edit, Category = "Convert") int32 outputComponentIndex = 0;
 };
 
 } // namespace rocks::material

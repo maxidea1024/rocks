@@ -12,9 +12,9 @@ namespace rocks::material {
 // RE/Public/Materials/MaterialExpressionViewProperty.h).
 ROCKS_ENUM()
 enum class ExposedViewProperty : uint8 {
-    BufferSize = 0,
+    BufferSize ROCKS_ENUMERATOR(DisplayName = "Render Target Size") = 0,
     FieldOfView = 1,
-    TanHalfFieldOfView = 2,
+    TanHalfFieldOfView ROCKS_ENUMERATOR(DisplayName = "Tan(0.5 * Field Of View)") = 2,
     ViewSize = 3,
     ViewPosition = 4,
     CameraPosition = 5,
@@ -24,14 +24,15 @@ enum class ExposedViewProperty : uint8 {
     TemporalSampleOffset = 9,
     RuntimeVirtualTextureOutputLevel = 10,
     RuntimeVirtualTextureOutputDerivative = 11,
-    PreExposure = 12,
+    PreExposure ROCKS_ENUMERATOR(DisplayName = "Pre-Exposure") = 12,
     RuntimeVirtualTextureMaxLevel = 13,
-    ResolutionFraction = 14,
-    PostVolumeUserFlags = 15,
+    ResolutionFraction ROCKS_ENUMERATOR(DisplayName = "ScreenPercentage / 100") = 14,
+    PostVolumeUserFlags ROCKS_ENUMERATOR(DisplayName = "Post Process Volume User Flags") = 15,
     FirstPersonFieldOfView = 16,
-    FirstPersonTanHalfFieldOfView = 17,
+    FirstPersonTanHalfFieldOfView
+    ROCKS_ENUMERATOR(DisplayName = "Tan(0.5 * First Person Field Of View)") = 17,
     FirstPersonScale = 18,
-    NearPlane = 19
+    NearPlane ROCKS_ENUMERATOR(DisplayName = "View Near Plane") = 19
 };
 
 } // namespace rocks::material

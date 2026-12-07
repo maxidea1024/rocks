@@ -254,8 +254,9 @@ private:
     // 셰이더 교체 뒤 요청과 UI 파이프라인을 새 집합으로 다시 만든다. 요청 준비가 실패하면 false다
     // (UI 다시 만들기 실패는 Error를 남기고 옛 UI 파이프라인으로 계속 그린다).
     bool ApplyShaderSwap(render::RenderFrameContext& context) noexcept;
-    // Renderer 장면(packet.scenes)을 그리고 첫 장면 색을 tone map한다. 장면 색이 없으면(view 없음)
-    // false이고 아무 pass도 더하지 않는다(호출자가 내장 장면으로 그린다).
+    // Renderer 장면(packet.scenes)을 그린다 — 렌더러 후처리 사슬이 장면 색 view를 스왑체인에 쓴다
+    // (Renderer 29.2절). 장면 색이 없으면(view 없음) false이고 스왑체인에 아무 pass도 더하지
+    // 않는다(호출자가 내장 장면으로 그린다).
     bool AddRendererScenes(render::RenderFrameContext& context, render::RenderGraph& graph,
                            graphics::SwapChainHandle swapChain,
                            const ScreenPacket& packet) noexcept;

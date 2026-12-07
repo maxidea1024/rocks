@@ -13,7 +13,8 @@ struct MaterialPreviewSettings {
     ROCKS_GENERATED_BODY()
 
     // 미리보기 메시(비면 엔진 기본 구)다.
-    ROCKS_PROPERTY() material::MaterialAssetReference mesh;
+    ROCKS_PROPERTY(Edit, Category = "Previewing", DisplayName = "Preview Mesh")
+    material::MaterialAssetReference mesh;
     // 미리보기 카메라 회전(도, UE EditorPitch·EditorYaw).
     ROCKS_PROPERTY() int32 cameraPitch = 0;
     ROCKS_PROPERTY() int32 cameraYaw = 0;

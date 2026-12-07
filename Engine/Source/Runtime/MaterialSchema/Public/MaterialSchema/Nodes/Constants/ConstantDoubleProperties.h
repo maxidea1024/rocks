@@ -11,7 +11,7 @@ ROCKS_STRUCT()
 struct ConstantDoubleProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() double value {};
+    ROCKS_PROPERTY(Edit, Category = "Constant") double value {};
 };
 
 } // namespace rocks::material

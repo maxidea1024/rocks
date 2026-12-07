@@ -42,7 +42,7 @@ Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHand
 
 } // namespace
 
-Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, LevelBodyStage& stage,
+Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
                                      LevelAdoptOptions&& options,
                                      LevelBodyAdoptChecks checks) noexcept {
     auto permit = world.BeginExternalCreation();
@@ -58,7 +58,7 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, LevelBo
         }
 
         ClusterJoin join{allocator, world};
-        LevelBodyPrepare prepare;
+        WorldBodyPrepare prepare;
         prepare.prepare = &JoinCluster;
         prepare.user = &join;
         auto committed = CommitLevelBody(stage, *context.Value(), prepare);

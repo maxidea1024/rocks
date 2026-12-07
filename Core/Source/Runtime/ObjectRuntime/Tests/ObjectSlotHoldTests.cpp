@@ -447,9 +447,9 @@ TEST(ObjectSlotHold_HoldAfterDiscardAndFreshMutationStamp) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 열쇠: Outer도 이름도 없는 객체는 붙잡기만 하고 되살릴 수 없다(이름 없는 Create는 새 슬롯이다).
-// 같은 (Outer, 열쇠) 둘(Discard된 옛 Chair와 새 Chair)은 InvalidArgument다. 되살릴 이름을 다른
-// 객체가 차지했으면 AlreadyExists가 먼저다.
+// 열쇠: Outer도 이름도 없는 객체는 열쇠 없이 등록 순서로 되살리고, Commit하지 않은 되살리기는
+// Rollback으로 다시 붙잡힌다. 같은 (Outer, 열쇠) 둘(Discard된 옛 Chair와 새 Chair)은
+// InvalidArgument다. 되살릴 이름을 다른 객체가 차지했으면 AlreadyExists가 먼저다.
 TEST(ObjectSlotHold_KeysRejectAmbiguityAndNameCollision) {
     SystemAllocator allocator;
     {
@@ -471,10 +471,12 @@ TEST(ObjectSlotHold_KeysRejectAmbiguityAndNameCollision) {
         {
             ConstructionContext transaction(registry, access);
             REQUIRE(transaction.ReviveFrom(looseHold.Value()));
-            auto fresh = transaction.Create<Object>(HoldNodeType);
-            REQUIRE(fresh);
-            CHECK(fresh.Value().slot != loose.Value().slot);
+            auto revived = transaction.Create<Object>(HoldNodeType);
+            REQUIRE(revived);
+            CHECK(revived.Value() == loose.Value());
         }
+
+        CHECK(Is(registry, loose.Value(), ObjectLifecycle::Retired));
 
         RootRef<Object> oldRoot;
         auto old = NewNode(registry, level.Value(), "Chair", &oldRoot);
@@ -570,6 +572,97 @@ TEST(ObjectSlotHold_ReviveDuringIncrementalMarking) {
         CHECK(registry.CollectionPhase() == GcPhase::Idle);
         CHECK(Is(registry, deleted.chair, ObjectLifecycle::Alive));
         CHECK(Is(registry, deleted.leg, ObjectLifecycle::Alive));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// Outer도 이름도 없는 객체(World의 Actor)는 열쇠가 없어 등록 순서로 되살린다: 그 트랜잭션의 열쇠
+// 없는 Create가 열쇠 없는 항목을 HoldSlots에 준 순서대로 받고(열쇠 있는 Inner는 열쇠로), 남은
+// 항목이 없으면 보통 생성이다. 받을 슬롯이 붙잡히지 않았으면 InvalidArgument다.
+TEST(ObjectSlotHold_RevivesUnkeyedObjectsInHoldOrder) {
+    constexpr usize UnkeyedCount = 9;
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterTypes(types));
+        ObjectRegistry registry(allocator, types, {0x484f01, 11});
+        const auto access = registry.OwnerAccess();
+        ObjectHandle actors[UnkeyedCount];
+        ObjectHandle parts[UnkeyedCount];
+        // 등록 목록은 Actor 뒤에 그 Inner가 오는 스냅샷 노드 순서다(순서를 섞어 정렬이 열쇠 없는
+        // 항목의 순서를 지키는지 본다 — 역순으로 만든다).
+        ObjectHandle listed[UnkeyedCount * 2];
+        for (usize index = 0; index < UnkeyedCount; ++index) {
+            RootRef<Object> actorRoot;
+            RootRef<Object> partRoot;
+            auto actor = NewNode(registry, {}, "", &actorRoot);
+            REQUIRE(actor);
+            auto part = NewNode(registry, actor.Value(), "Part", &partRoot);
+            REQUIRE(part);
+            actors[index] = actor.Value();
+            parts[index] = part.Value();
+            REQUIRE(registry.Discard(access, actors[index]));
+        }
+
+        for (usize index = 0; index < UnkeyedCount; ++index) {
+            const usize source = UnkeyedCount - 1 - index;
+            listed[index * 2] = actors[source];
+            listed[index * 2 + 1] = parts[source];
+        }
+
+        auto hold = registry.HoldSlots(access, Span<const ObjectHandle>(listed, UnkeyedCount * 2));
+        REQUIRE(hold);
+        REQUIRE(Collect(registry));
+        CHECK(registry.Stats().heldSlots == UnkeyedCount * 2);
+
+        {
+            ConstructionContext transaction(registry, access);
+            REQUIRE(transaction.ReviveFrom(hold.Value()));
+            ObjectHandle made[UnkeyedCount * 2 + 1];
+            for (usize index = 0; index < UnkeyedCount; ++index) {
+                auto actor = transaction.Create<Object>(HoldNodeType, ObjectHandle{}, "");
+                REQUIRE(actor);
+                CHECK(actor.Value() == listed[index * 2]);
+                auto part = transaction.Create<Object>(HoldNodeType, actor.Value(), "Part");
+                REQUIRE(part);
+                CHECK(part.Value() == listed[index * 2 + 1]);
+                made[index * 2] = actor.Value();
+                made[index * 2 + 1] = part.Value();
+            }
+
+            // 열쇠 없는 항목을 다 쓴 뒤의 열쇠 없는 Create는 보통 생성이다.
+            auto extra = transaction.Create<Object>(HoldNodeType, ObjectHandle{}, "");
+            REQUIRE(extra);
+            for (const ObjectHandle handle : listed) {
+                CHECK(extra.Value() != handle);
+            }
+
+            made[UnkeyedCount * 2] = extra.Value();
+            RootRef<Object> roots[UnkeyedCount * 2 + 1];
+            REQUIRE(transaction.Commit(Span<const ObjectHandle>(made, UnkeyedCount * 2 + 1),
+                                       Span<RootRef<Object>>(roots, UnkeyedCount * 2 + 1)));
+            CHECK(registry.Stats().heldSlots == 0);
+        }
+
+        // 되살린 Actor를 다시 지우되 첫 Actor만 root로 붙잡아 회수를 막는다: 첫 열쇠 없는 Create가
+        // 그 슬롯(회수 대기)을 받으므로 InvalidArgument이고 새 슬롯으로 대신하지 않는다.
+        auto blocker = registry.TryPin<Object>(access, listed[0]);
+        REQUIRE(blocker);
+        for (usize index = 0; index < UnkeyedCount; ++index) {
+            REQUIRE(registry.Discard(access, listed[index * 2]));
+        }
+
+        REQUIRE(Collect(registry));
+        {
+            ConstructionContext transaction(registry, access);
+            REQUIRE(transaction.ReviveFrom(hold.Value()));
+            CHECK(transaction.Create<Object>(HoldNodeType, ObjectHandle{}, "").Error() ==
+                  ErrorCode::InvalidArgument);
+        }
+
+        blocker.Value().Reset();
+        hold.Value().Release();
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

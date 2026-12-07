@@ -1,0 +1,111 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <RenderData/PostSettings.h>
+
+// 자동·수동 노출의 파라미터와 CPU 참조다(Docs/Design/Renderer 29.3절 RS6a). 파라미터는 UE 5.8
+// GetEyeAdaptationParameters(PostProcessEyeAdaptation.cpp:593–772)와 같은 식이고, 평균·적응 한 걸음은
+// UE PostProcessHistogramCommon.ush ComputeAverageLuminanceWithoutOutlier·ComputeEyeAdaptation과
+// PostProcessEyeAdaptation.usf EyeAdaptationCommon을 double로 옮겼다. GPU 셰이더
+// /Engine/Private/PostProcess/EyeAdaptation.rsf가 같은 식을 float로 돌리고 self-test가 둘을 비교한다.
+//
+// 사용 예(view마다 한 프레임 — 평균은 histogram에서):
+//   const render::EyeAdaptationParameters parameters =
+//       render::ComputeEyeAdaptationParameters(view.post);
+//   const double average = render::HistogramAverageLuminance(histogram, parameters);
+//   const render::EyeAdaptationResult result =
+//       render::EyeAdaptationStep(average, previous.exposureScale, deltaTime, cut, parameters);
+namespace rocks::render {
+
+// histogram bucket 수다(UE HISTOGRAM_SIZE).
+inline constexpr uint32 PostHistogramBucketCount = 64;
+// 18% 회색이다(UE kMiddleGrey).
+inline constexpr double ExposureMiddleGrey = 0.18;
+// 렌즈 감쇠(UE r.EyeAdaptation.LensAttenuation 기본)다. 흰점 휘도 최대 = 0.78 ÷ 감쇠 = 1이다.
+inline constexpr double ExposureLensAttenuation = 0.78;
+inline constexpr double ExposureLensAttenuationReference = 0.78;
+// 지수 적응으로 바꾸는 거리(f-stop, UE r.EyeAdaptation.ExponentialTransitionDistance 기본)다.
+inline constexpr double ExposureExponentialTransitionDistance = 1.5;
+// histogram 0번 bucket 가중(UE r.EyeAdaptation.BlackHistogramBucketInfluence 기본 — 검정 배경을
+// 빼고 센다)이다.
+inline constexpr double ExposureBlackBucketInfluence = 0.0;
+// 지수 적응 배율 M의 기준 프레임 간격(초, UE 1/60)이다.
+inline constexpr double ExposureReferenceFrameTime = 1.0 / 60.0;
+// 속도·노출·백분율 하한과 범위다(UE FMath::Max(…, 0.001)·max(0.0001, …)·Clamp(…, 1, 99)).
+inline constexpr double ExposureMinSpeed = 0.001;
+inline constexpr double ExposureMinValue = 0.0001;
+inline constexpr double ExposureMinPercent = 1.0;
+inline constexpr double ExposureMaxPercent = 99.0;
+// 백분율이 이만큼 가까우면 평균이 1이다(UE 특례 — 0.0001).
+inline constexpr double ExposurePercentEqualEpsilon = 0.0001;
+// 휘도 가중(UE r.AutoExposure.LuminanceMethod 0 — RGB 균등)이다.
+inline constexpr double ExposureLuminanceWeight = 1.0 / 3.0;
+
+// view 하나의 노출 파라미터다(UE FEyeAdaptationParameters의 쓰는 칸).
+struct EyeAdaptationParameters {
+    bool manual = false;
+    // 늘 바로 목표인가(수동, 노출 범위가 비었음, 음수 속도 — UE ForceTarget의 설정 몫)다.
+    bool alwaysForceTarget = false;
+    // histogram 위치 = log2(휘도) × scale + bias다.
+    double histogramScale = 0.0;
+    double histogramBias = 0.0;
+    // histogram이 세는 가장 어두운 휘도(2^LogMin)와 흰점 휘도 최대(렌즈 감쇠)다.
+    double luminanceMin = 0.0;
+    double luminanceMax = 1.0;
+    // 뺄 백분율(0.01 – 0.99)이다.
+    double lowPercent = 0.0;
+    double highPercent = 0.0;
+    // 목표 평균 휘도 범위(흰점 × 회색 배율)다.
+    double minAverageLuminance = 0.0;
+    double maxAverageLuminance = 0.0;
+    double speedUp = 0.0;
+    double speedDown = 0.0;
+    double exponentialUpM = 0.0;
+    double exponentialDownM = 0.0;
+    double startDistance = ExposureExponentialTransitionDistance;
+    // 회색 보정(2^bias — UE MiddleGreyExposureCompensation, 곡선 없음)이다.
+    double compensation = 1.0;
+    double blackBucketInfluence = ExposureBlackBucketInfluence;
+};
+
+// 노출 한 걸음 결과다(UE EyeAdaptationBuffer[0] — GPU 노출 텍스처 RGBA와 같은 순서).
+struct EyeAdaptationResult {
+    // 장면 색에 곱할 노출 배율(보정 ÷ 적응 노출)이다.
+    double exposureScale = 1.0;
+    // 목표에 도달했을 때의 배율이다.
+    double targetScale = 1.0;
+    double averageLuminance = 0.0;
+    double compensation = 1.0;
+};
+
+// 설정에서 파라미터를 만든다(UE 식 — 29.3절).
+ROCKS_RENDERER_API EyeAdaptationParameters
+ComputeEyeAdaptationParameters(const PostSettings& settings) noexcept;
+
+// 수동 노출의 물리 카메라 EV100이다(log2(N² × 셔터 × 100 ÷ max(1, ISO)), 끄면 0 — UE
+// CalculateManualAutoExposure).
+ROCKS_RENDERER_API double ManualExposureEv100(const PostSettings& settings) noexcept;
+
+// 휘도 하나를 histogram 두 bucket에 나눠 더한다(UE PostProcessHistogram.usf — 0번 bucket 몫은 흑
+// bucket 가중을 곱한다). luminance는 이미 max(…, LuminanceMin)을 거친 값이다. histogram은
+// PostHistogramBucketCount 칸이다.
+ROCKS_RENDERER_API void AccumulateHistogram(double luminance, double weight,
+                                            const EyeAdaptationParameters& parameters,
+                                            Span<double> histogram) noexcept;
+
+// 외곽값을 뺀 평균 휘도다(UE ComputeAverageLuminanceWithoutOutlier). histogram은 bucket 수 칸이다.
+ROCKS_RENDERER_API double HistogramAverageLuminance(Span<const double> histogram,
+                                                    const EyeAdaptationParameters& parameters) noexcept;
+
+// 적응 한 걸음이다(UE EyeAdaptationCommon·ComputeEyeAdaptation). previousExposureScale은 직전 결과
+// exposureScale(0이면 1로 본다), forceTarget이면 바로 목표다(cut·이력 없음 — 설정 몫은
+// alwaysForceTarget).
+ROCKS_RENDERER_API EyeAdaptationResult EyeAdaptationStep(
+    double averageLuminance, double previousExposureScale, double deltaTime, bool forceTarget,
+    const EyeAdaptationParameters& parameters) noexcept;
+
+// 고정 노출 배율이다(UE GetEyeAdaptationFixedExposure — 0.18 ÷ 평균 범위 가운데 × 보정).
+ROCKS_RENDERER_API double FixedExposureScale(const EyeAdaptationParameters& parameters) noexcept;
+
+} // namespace rocks::render

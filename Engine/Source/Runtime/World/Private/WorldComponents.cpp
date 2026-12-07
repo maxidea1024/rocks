@@ -1,4 +1,5 @@
 #include <Object/ConstructionContext.h>
+#include <Object/ObjectSlotHold.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -257,6 +258,47 @@ Result<void> World::DestroyComponent(ObjectHandle component) noexcept {
         value.state_ = ComponentState::PendingDestroy;
         UnregisterTicks(value.ticks_);
     });
+}
+
+Result<void> World::DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept {
+    if (!hold.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectAccessScope scope(Access());
+    auto state = ReadComponentState(component);
+    if (!state) {
+        return Result<void>::Failure(
+            state.Error() == ErrorCode::Destroyed ? ErrorCode::Destroyed : ErrorCode::StaleHandle);
+    }
+
+    // 소유 Actor의 파괴로 대기 중이어도 붙잡을 부분 트리는 Actor 쪽이 정한다.
+    if (state.Value() == ComponentState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<ObjectHandle> subtree(allocator_);
+    if (auto collected = CollectSubtree(component, subtree); !collected) {
+        return collected;
+    }
+
+    auto held = objects_.HoldSlots(Access(), subtree.View());
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    if (auto destroyed = DestroyComponent(component); !destroyed) {
+        return destroyed;
+    }
+
+    componentRecords_.Find(component.slot)->discardOnDestroy = true;
+    hold = Move(held.Value());
+    return Result<void>::Success();
 }
 
 const char* SystemStateKindName(SystemStateKind kind) noexcept {

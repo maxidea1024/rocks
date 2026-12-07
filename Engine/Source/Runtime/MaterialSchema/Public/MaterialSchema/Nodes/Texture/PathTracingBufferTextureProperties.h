@@ -13,7 +13,8 @@ ROCKS_STRUCT()
 struct PathTracingBufferTextureProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Path Tracing Buffer Texture",
+                   DisplayName = "Buffer Texture (Path Tracing)")
     PathTracingBufferTextureId pathTracingBufferTextureId = PathTracingBufferTextureId::Radiance;
 };
 

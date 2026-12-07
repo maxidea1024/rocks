@@ -13,8 +13,9 @@ ROCKS_STRUCT()
 struct SkyAtmosphereLightIlluminanceProperties {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() int32 lightIndex {};
-    ROCKS_PROPERTY() PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
+    ROCKS_PROPERTY(Edit, Category = "Texture Coordinate", Min = 0, Max = 1) int32 lightIndex {};
+    ROCKS_PROPERTY(Edit, Category = "Sky Atmosphere Light Illuminance")
+    PositionOrigin worldPositionOriginType = PositionOrigin::Absolute;
 };
 
 } // namespace rocks::material
