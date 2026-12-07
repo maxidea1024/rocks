@@ -103,11 +103,12 @@ public:
     Result<void> End(uint64 id) noexcept;
 
     // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
-    // 오류: 진행 중 InteractiveEdit·적용 중 Busy(Transaction 유지), 구조 단계를 지금 적용할 수
-    // 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지), 모르는 id InvalidArgument,
-    // 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지). 대상별·단계별 실패는 결과로 알린다.
-    // 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다("없음" 쪽 hold를
-    // 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized).
+    // 오류: 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지), 구조
+    // 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지), 모르는 id
+    // InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지). 대상별·단계별 실패는
+    // 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다
+    // ("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized). 그 id는 취소된 id로
+    // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다.
     Result<TransactionOutcome> Cancel(uint64 id) noexcept;
 
     // 여러 프레임에 걸친 작업(drag)의 Transaction을 연다(15.3절 5). 오류는 Begin과 같다.
@@ -115,8 +116,9 @@ public:
 
     // 가장 최근의 되돌리지 않은 Transaction을 되돌린다 / 가장 최근에 되돌린 것을 다시 한다(15.5절).
     // 단계는 undo면 뒤에서부터, redo면 앞에서부터 적용한다(17.11절 ST4c3b). 오류는 CanUndo·
-    // CanRedo의 거부 이유, 관찰자 목록이 Registry에 걸려 있지 않으면 NotReady, 첫 단계를 쓰기 전
-    // Failure는 그 오류(위치 그대로). 첫 단계를 쓴 뒤의 오류와 대상별 실패는 결과로 알린다.
+    // CanRedo의 거부 이유, 관찰자 목록이 Registry에 걸려 있지 않으면 NotReady, 이번 방향의 구조
+    // 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류, 첫 단계를 쓰기 전 Failure는
+    // 그 오류(모두 위치 그대로). 첫 단계를 쓴 뒤의 오류와 대상별 실패는 결과로 알린다.
     Result<TransactionOutcome> Undo() noexcept;
     Result<TransactionOutcome> Redo() noexcept;
     TransactionAvailability CanUndo() const noexcept;
@@ -194,9 +196,14 @@ private:
     // transaction의 단계를 방향 순서로 적용한다: redoSide == wantRedoSide인 대상·구조 단계만
     // 적용하고 쓰인 것의 방향을 뒤집는다(17.11절 ST4c3b 실패 계약).
     Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
-    // 참조 기록의 handle을 다시 고정한다(null·구조 단계가 덮는 것·중복 제외). count면 예산 계수도
-    // 기록 때 값으로 둔다. 실패는 Warning이다.
-    void PinReferences(Transaction& transaction, TransactionField& field, bool count) noexcept;
+    // 참조 기록의 handle을 다시 고정하고(null·구조 단계가 덮는 것·중복 제외) 예산 계수를 서로 다른
+    // handle 수로 다시 센다. 실패는 Warning이다.
+    void PinReferences(Transaction& transaction, TransactionField& field) noexcept;
+    // 적용할 대상들의 참조 필드 지금 내용(교환 뒤 기록에 들어올 handle)을 out에 고정한다(적용
+    // 동안의 다리 고정). 오류: 할당 실패(그때 아무것도 쓰지 않았다).
+    Result<void> PinCurrentReferences(Transaction& transaction,
+                                      Span<TransactionTarget* const> chosen,
+                                      Array<RootRef<Object>>& out) noexcept;
     // 구조 단계 step이 덮는 handle의 고정을 transaction에서 놓는다.
     static void ReleaseCoveredPins(Transaction& transaction, const StructuralStep& step) noexcept;
     // 열린 편집 serial 목록이다(관찰자 Before에서 넣고 After·Cancelled에서 뺀다).

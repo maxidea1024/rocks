@@ -176,8 +176,7 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
     return Result<void>::Success();
 }
 
-void TransactionHistory::PinReferences(Transaction& transaction, TransactionField& field,
-                                       bool count) noexcept {
+void TransactionHistory::PinReferences(Transaction& transaction, TransactionField& field) noexcept {
     field.pins.Clear();
     if (field.reference.Get() == nullptr) {
         return;
@@ -185,10 +184,6 @@ void TransactionHistory::PinReferences(Transaction& transaction, TransactionFiel
 
     Array<ObjectHandle> handles(allocator_);
     Result<void> pinned = field.reference->AppendHandles(handles);
-    if (pinned && count) {
-        field.weight = handles.Size() > 1 ? handles.Size() : 1;
-    }
-
     if (pinned) {
         algo::Sort(handles.View(), &HandleBefore);
         pinned = field.pins.TryReserve(handles.Size());
@@ -211,6 +206,20 @@ void TransactionHistory::PinReferences(Transaction& transaction, TransactionFiel
         }
 
         (void)field.pins.TryPushBack(Move(pin.Value()));
+    }
+
+    // 예산 계수는 지금 기록이 담은 서로 다른 handle 수다(적용 뒤 반대쪽으로 바뀌면 다시 센다 —
+    // 할당 실패면 앞 계수를 둔다).
+    if (pinned) {
+        usize distinct = 0;
+        for (usize index = 0; index < handles.Size(); ++index) {
+            if (!handles[index].IsNull() &&
+                (index == 0 || !(handles[index - 1] == handles[index]))) {
+                ++distinct;
+            }
+        }
+
+        field.weight = distinct > 1 ? distinct : 1;
     }
 
     if (!pinned || failed != 0) {
@@ -236,6 +245,56 @@ void TransactionHistory::ReleaseCoveredPins(Transaction& transaction,
             }
         }
     }
+}
+
+Result<void> TransactionHistory::PinCurrentReferences(Transaction& transaction,
+                                                      Span<TransactionTarget* const> chosen,
+                                                      Array<RootRef<Object>>& out) noexcept {
+    Array<ObjectHandle> handles(allocator_);
+    for (const TransactionTarget* target : chosen) {
+        for (const TransactionField& field : target->fields) {
+            if (field.reference.Get() == nullptr) {
+                continue;
+            }
+
+            // 읽을 수 없는 대상(죽은 객체 등)은 적용이 그 객체의 실패로 알린다 — 고정할 것이 없다.
+            UndoReferenceValue current(registry_.ObjectAllocator());
+            if (!CaptureUndoReferences(registry_, access_, target->object, field.field, current)) {
+                continue;
+            }
+
+            if (auto appended = current.AppendHandles(handles); !appended) {
+                return appended;
+            }
+        }
+    }
+
+    algo::Sort(handles.View(), &HandleBefore);
+    if (auto reserved = out.TryReserve(handles.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < handles.Size(); ++index) {
+        const ObjectHandle handle = handles[index];
+        if (handle.IsNull() || (index > 0 && handles[index - 1] == handle) ||
+            IsCovered(transaction.steps_.View(), handle)) {
+            continue;
+        }
+
+        // 객체가 강하게 쥔 handle이라 고정 실패는 계약 위반 쪽이다 — 알리고 나머지를 고정한다.
+        auto pin = registry_.TryPin<Object>(access_, handle);
+        if (!pin) {
+            Log::Warning(LogEditorBackend,
+                         "Transaction '{Title}' could not keep object #{Slot} alive while "
+                         "rewriting references ({Error})",
+                         transaction.Title(), handle.slot, ErrorCodeName(pin.Error()));
+            continue;
+        }
+
+        (void)out.TryPushBack(Move(pin.Value()));
+    }
+
+    return Result<void>::Success();
 }
 
 void TransactionHistory::TrackEdit(uint64 serial) noexcept {
@@ -479,18 +538,14 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
                    : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지).
+    // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지). 편집
+    // 관찰자 안(열린 편집)도 구조 진입과 같이 Busy다 — 그 편집의 잠정 기록을 버리지 않는다.
     if (auto entered = registry_.CheckEditEntry(access_); !entered) {
         return Result<TransactionOutcome>::Failure(entered.Error());
     }
 
-    // 구조 단계를 지금 적용할 수 없으면 쓰기 전에 거부한다(World Tick·hook 안 — Transaction 유지).
-    for (const UniquePtr<TransactionStep>& step : Open()->steps_) {
-        if (step->IsStructural()) {
-            if (auto ready = step->structural->CheckApply(); !ready) {
-                return Result<TransactionOutcome>::Failure(ready.Error());
-            }
-        }
+    if (openEditCount_ != 0) {
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
     if (auto reserved = canceledIds_.TryReserve(MaxRememberedCanceledIds); !reserved) {
@@ -691,8 +746,27 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
     }
 
     (void)ranges.TryPushBack(targets.Size());
+    // 이번 방향의 구조 단계를 지금 적용할 수 없으면(World Tick·hook 안 등 일시 Busy) 쓰기 전에
+    // 거부한다 — 값 단계를 쓴 뒤 구조 단계가 실패해 undo 위치가 옮겨지는 일을 막는다(17.11절).
+    for (const UniquePtr<TransactionStep>& step : transaction.steps_) {
+        if (step->IsStructural() && step->redoSide == wantRedoSide) {
+            if (auto ready = step->structural->CheckApply(); !ready) {
+                return Result<TransactionOutcome>::Failure(ready.Error());
+            }
+        }
+    }
+
+    // 교환으로 객체에서 떨어져 기록에 들어올 handle(참조 필드의 지금 내용)을 적용 동안 고정한다 —
+    // 교환 뒤 다시 고정하기 전에 관찰자·hook·되쓰기 콜백이 Collect를 불러도 회수되지 않게
+    // (17.11절 A2). 적용이 끝나면 놓는다.
+    Array<RootRef<Object>> bridge(allocator_);
+    if (auto bridged = PinCurrentReferences(transaction, chosen.View(), bridge); !bridged) {
+        return Result<TransactionOutcome>::Failure(bridged.Error());
+    }
+
     applying_ = true;
-    // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다).
+    // 첫 단계를 쓴 뒤의 오류는 단계별 실패다(쓴 단계를 되돌릴 수 없다). 쓰인 객체가 없는 값
+    // 단계는 쓴 것이 아니다.
     bool wrote = false;
     for (usize order = 0; order < stepCount; ++order) {
         // undo는 뒤에서부터, redo는 앞에서부터다.
@@ -754,7 +828,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             continue;
         }
 
-        wrote = true;
+        wrote = wrote || result.Value().written + result.Value().partial > 0;
         Merge(applied.objects, result.Value());
         const bool known = appliedReceived_ && appliedResults_.Size() == count;
         if (!known && result.Value().failed != 0) {
@@ -783,7 +857,7 @@ Result<TransactionOutcome> TransactionHistory::Apply(Transaction& transaction,
             // 참조 기록은 이제 반대쪽 handle을 담는다 — 다시 고정한다(17.11절 A2).
             for (TransactionField& field : target.fields) {
                 if (field.reference.Get() != nullptr) {
-                    PinReferences(transaction, field, false);
+                    PinReferences(transaction, field);
                 }
             }
 
@@ -999,7 +1073,7 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
             if (captured) {
                 captured = target->fields.TryPushBack(Move(made));
                 if (captured) {
-                    PinReferences(*transaction, target->fields[target->fields.Size() - 1], true);
+                    PinReferences(*transaction, target->fields[target->fields.Size() - 1]);
                 }
             }
 
@@ -1082,7 +1156,12 @@ void TransactionHistory::ResolveAfter(const EditBatch& batch) noexcept {
 }
 
 void TransactionHistory::WithdrawEdit(const EditBatch& batch) noexcept {
+    // 열린 편집은 origin과 관계없이 닫는다(RecordBefore가 모두 센다).
     UntrackEdit(batch.serial);
+    if (batch.origin == EditOrigin::Undo) {
+        return;
+    }
+
     Transaction* transaction = Open();
     TransactionStep* step = transaction != nullptr ? OpenValueStep(*transaction) : nullptr;
     if (step == nullptr || applying_) {
