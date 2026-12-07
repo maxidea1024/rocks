@@ -4,7 +4,7 @@
 
 ## 12. PF3 구현 명세
 
-기준일 2026-12-07(개정 2, 명세 리뷰 반영 — 12.10절). 5.2절 PF3 행과 3.3·3.9·3.10절을 구현 단위로 내린다. 3.3·3.9·3.10절과 다르면 이 장이 정본이다(12.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(5f7c7226c)이다.
+기준일 2026-12-07(개정 3, PF3b 리뷰 반영 — 12.10절). 5.2절 PF3 행과 3.3·3.9·3.10절을 구현 단위로 내린다. 3.3·3.9·3.10절과 다르면 이 장이 정본이다(12.9절). 근거 코드는 2026-12-07 `feature/engine-runtime`(5f7c7226c)이다.
 
 ### 12.1 범위
 
@@ -99,10 +99,10 @@ uint32 GetActorLedgerEntry(ObjectHandle actor) const noexcept;  // 없으면 0
 
 ### 12.3 WorldBody·Core 보강(PF3b)
 
-- `WorldBodyLoadOptions::skippedFlags`(uint32, 기본 0) — graph decode 정책 `skippedFlags`로 넘긴다(11.3절). spawn은 `DuplicateTransient | NonTryoutDuplicateTransient`다(3.3절 7항).
-- `WorldBodyLoadOptions::judged`(`const WorldBodyTableCheck*`, 기본 null) — null이 아니면 Begin이 `CheckWorldBodyTables`를 부르지 않고 그 결과(`changedDefaults`·`readOnly`)를 쓴다. 원형은 해석 때 판정했고(11.5절) TypeLease를 쥐므로 spawn마다 기본값 레코드 지문을 다시 셀 필요가 없다(3.9절 "spawn 경로에서 하지 않는 일"). PF3b에서 `PrefabArchetype`이 판정 결과 사본을 보관하고 `Judged()`로 내주게 바꾼다(지금은 `ChangedDefaults()` bool만 있다). `readOnly`인 판정은 받지 않는다(`InvalidArgument` — 원형 해석이 새 스키마를 거부한다). 판정은 구성에 묶이므로 spawn은 `archetype.Configuration()`이 `PrefabWorld` 구성과 다르면 `InvalidArgument`다(Begin의 EditorOnly 제외도 구성으로 정한다).
-- **여러 본문 한 Commit**: `CommitWorldBody`를 셋으로 나눈다 — `StageWorldBodyObjects(stage, transaction) → Span<const ObjectHandle>`(root 검사 없이 생성·적용·Required, 실패면 transaction 고정), 호출자의 prepare·`transaction.Commit(roots, out)`, `FinishWorldBodyCommit(stage)`(이벤트 바인딩·건너뛴 노드 Warning). `CommitWorldBody`는 셋을 잇는 편의 함수로 남는다(레벨 경로 그대로). SpawnPrefabBatch가 인스턴스마다 Stage 하나를 한 transaction에 올리고 한 번 Commit한다.
-- **생성 출처 `PrefabNode`**: `ObjectOrigin::PrefabNode`(값 2)를 더하고 `ConstructionContext::SetCreationOrigin(ObjectOrigin)`(그 트랜잭션의 일반 `Create`가 쓸 출처, 기본 `Default` — `ClassSubobject`는 `InvalidArgument`)으로 정한다. spawn이 생성 문맥에 정하고 graph 복원의 객체 노드 생성(종류 0)이 그대로 받는다 — graph·WorldBody 옵션을 늘리지 않는다(리뷰 반영으로 처음 적은 `objectOrigin` 옵션 둘을 바꾼다). 선언 subobject 노드는 지금처럼 `ClassSubobject`다. graph 저장은 `ClassSubobject`만 따로 다루므로(종류 1) `PrefabNode` 객체는 일반 객체 노드로 저장된다 — 편집 World의 프리팹 편집 열기도 `PrefabNode`로 만들고 저장이 그대로 받는다. `InstanceAdded`·`Runtime`은 PF4·PF5다.
+- `WorldBodyLoadOptions::skippedFlags`(uint32, 기본 0) — graph decode 정책 `skippedFlags`로 넘긴다(11.3절). spawn은 `DuplicateTransient | NonTryoutDuplicateTransient`다(3.3절 7항). EditorOnly 제외(Cooked)와 겹치면 Begin이 진단 없이 `InvalidArgument`다(graph Validate에 맡기면 본문 손상으로 바뀐다).
+- `WorldBodyLoadOptions::judged`(`const WorldBodyTableCheck*`, 기본 null) — null이 아니면 Begin이 `CheckWorldBodyTables`를 부르지 않고 그 결과(`changedDefaults`·`readOnly`)를 쓴다. 원형은 해석 때 판정했고(11.5절) TypeLease를 쥐므로 spawn마다 기본값 레코드 지문을 다시 셀 필요가 없다(3.9절 "spawn 경로에서 하지 않는 일"). PF3b에서 `PrefabArchetype`이 판정 결과 사본을 보관하고 `Judged()`로 내주게 바꾼다(지금은 `ChangedDefaults()` bool만 있다). `readOnly`인 판정은 받지 않는다(`InvalidArgument` — 원형 해석이 새 스키마를 거부한다). `WorldBodyTableCheck`는 판정 구성(`configuration`)을 담고 Begin은 해석 구성과 다르거나 `skipUnknownTypes`와 함께면 `InvalidArgument`다(판정은 건너뛰기 없이 계산한다). 판정은 구성에 묶이므로 spawn은 `archetype.Configuration()`이 `PrefabWorld` 구성과 다르면 `InvalidArgument`다(Begin의 EditorOnly 제외도 구성으로 정한다).
+- **여러 본문 한 Commit**: `CommitWorldBody`를 셋으로 나눈다 — `StageWorldBodyObjects(stage, transaction) → Span<const ObjectHandle>`(root 검사 없이 생성·적용·Required, 실패면 transaction 고정), 호출자의 prepare·`transaction.Commit(roots, out)`, `FinishWorldBodyCommit(stage)`(이벤트 바인딩·건너뛴 노드 Warning — 표지는 성공 뒤에 켠다). `CommitWorldBody`는 셋을 잇는 편의 함수로 남는다(레벨 경로 그대로). Stage의 모든 실패(graph 사전 확인 실패 포함)와 Commit 경로의 prepare 실패는 transaction을 고정한다(본문 하나가 빠진 채 나머지가 공개되지 않게). 실패한 Stage는 다시 쓰지 않는다(새 Stage). 장부 밖 정리 `World::DiscardUnadopted`는 장부에 든 Actor·Component와 편입된 Level을 파괴하지 않는다(Log Error). SpawnPrefabBatch가 인스턴스마다 Stage 하나를 한 transaction에 올리고 한 번 Commit한다.
+- **생성 출처 `PrefabNode`**: `ObjectOrigin::PrefabNode`(값 2)를 더하고 `ConstructionContext::SetCreationOrigin(ObjectOrigin)`(그 트랜잭션의 일반 `Create`가 쓸 출처, 기본 `Default` — `ClassSubobject`는 `InvalidArgument`)으로 정한다. spawn이 생성 문맥에 정하고 graph 복원의 객체 노드 생성(종류 0)이 그대로 받는다 — graph·WorldBody 옵션을 늘리지 않는다(리뷰 반영으로 처음 적은 `objectOrigin` 옵션 둘을 바꾼다). 선언 subobject 노드는 지금처럼 `ClassSubobject`다. graph 저장은 `ClassSubobject`만 따로 다루므로(종류 1) `PrefabNode` 객체는 일반 객체 노드로 저장된다 — 편집 World의 프리팹 편집 열기도 `PrefabNode`로 만들고 저장이 그대로 받는다. `InstanceAdded`·`Runtime`은 PF4·PF5다. **한계(PF5 전에 해소)**: graph v2 형식과 slot hold에 출처가 없어 구조 복원(undo — `ReviveFrom`)·Tryout 복제·붙여넣기는 출처를 잃는다(`PrefabNode` → 트랜잭션 출처). PF3에서 출처를 읽는 곳이 없어 지금은 영향이 없다. PF5(출처로 `InstanceAdded`와 구분) 전에 hold 항목에 출처를 기록해 되살리기가 복원하게 하고 graph 복원 경로 처리를 정한다.
 
 ### 12.4 파생 Entity ID
 
@@ -222,5 +222,6 @@ Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld&, const SharedPtr<con
 
 ### 12.10 개정 기록
 
+- 개정 3(2026-12-07): PF3b 코드 리뷰 반영 — Stage·prepare 실패의 transaction 고정, `skippedFlags` 겹침은 Begin `InvalidArgument`, 판정 구성 대조·건너뛰기와 함께 거부, Finish 표지 순서, `DiscardUnadopted` 방어, 출처 한계와 해소 단계(PF5).
 - 개정 2(2026-12-07): 명세 리뷰 반영 — 저장 값 `entityGuid` = 파생 ID와 원형 안 `SoftEntityId` 다시 매기기, 장부 계수 미리 올리기·되돌리기 무통지, 깨우기·켜기 사이 `finishing` 유지·구간 실패 정의, 장부 풀기는 hook 안·Shutdown 뒤 허용, 소비 규칙은 부분 트리 파괴 요청, 클러스터는 Actor·Component만 가입하고 실제 소속을 적음(계약 검사 없음), 목록 붙이기 시점·되돌리기·`ReleaseLevel`, 다른 구간 부착 거부, `LevelMembershipMap`의 `ExpandedPrefab`, `AdoptLevel`의 빈 `spawnedActors` 검사, 원형 판정 사본·구성 일치, 생성 출처는 `ConstructionContext::SetCreationOrigin`, 일괄 spawn 부분 성공 의미·instanceGuid 중복, `DeriveGuid` 입력 경계·BLAKE3, 오류표 보강, P3-D1 근거 정정(WorldSubsystem 소유도 된다), `tracked` 진단 없음.
 - 개정 1(2026-12-07): 첫 작성. 결정 P3-D1(World 밖 `PrefabWorld`), P3-D2(`AdoptActors` — 구간 원자 hook·spawn 목록·장부 칸), owner·instigator는 인스턴스의 모든 Actor(3.3절의 "최상위 Actor"를 고친다 — prefab 인스턴스는 한 게임플레이 단위라 안쪽 Actor만 owner가 비면 피해 귀속·관련성 판정이 갈린다), `PrefabSpawnResult.actors`는 모든 Actor(노드 순서), 원형 판정 결과 재사용(`judged`), 여러 본문 한 Commit, `ObjectOrigin::PrefabNode`, `SpawnPrefab_CrossGraphStrongAndWeakReferences`는 PF6으로.
