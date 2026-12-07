@@ -1,4 +1,5 @@
 #include "UserWidgetAnimationSet.h"
+#include <Core/Diagnostics/Log.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -6,6 +7,29 @@
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogWidgetAnimation{"UiWidget.Animation"};
+
+// brush에서 파라미터 slot을 찾고 종류를 검사한다(Scalar 채널은 Scalar, Vector 채널은 Vector).
+Result<uint32> FindMaterialSlot(const MaterialBrush& brush, Name parameter, bool vector) noexcept {
+    auto slot = brush.FindSlot(parameter);
+    if (!slot) {
+        return slot;
+    }
+
+    auto type = brush.Instance().SlotType(slot.Value());
+    if (!type) {
+        return Result<uint32>::Failure(type.Error());
+    }
+
+    const auto expected =
+        vector ? material::MaterialParameterType::Vector : material::MaterialParameterType::Scalar;
+    if (type.Value() != expected) {
+        return Result<uint32>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return slot;
+}
 
 float& Component(WidgetTransform& transform, float& opacity,
                  WidgetAnimationChannel channel) noexcept {
@@ -26,6 +50,13 @@ float& Component(WidgetTransform& transform, float& opacity,
         return transform.angle;
     case WidgetAnimationChannel::Opacity:
         return opacity;
+    // 머티리얼 채널은 변환 칸이 없다(부르는 쪽이 IsMaterialChannel로 거른다).
+    case WidgetAnimationChannel::MaterialScalar:
+    case WidgetAnimationChannel::MaterialVectorR:
+    case WidgetAnimationChannel::MaterialVectorG:
+    case WidgetAnimationChannel::MaterialVectorB:
+    case WidgetAnimationChannel::MaterialVectorA:
+        return opacity;
     }
 
     return opacity;
@@ -34,7 +65,7 @@ float& Component(WidgetTransform& transform, float& opacity,
 } // namespace
 
 UserWidgetAnimation::UserWidgetAnimation(Allocator& allocator) noexcept
-    : targets_(allocator), channels_(allocator) {
+    : targets_(allocator), channels_(allocator), materials_(allocator) {
 }
 
 Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app, UserWidget& owner,
@@ -59,12 +90,12 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
         return Result<void>::Failure(index.Error());
     }
 
-    for (const auto& track : clip.Tracks()) {
-        if (track.channel > static_cast<uint8>(WidgetAnimationChannel::Angle) ||
-            !track.curve.KeyCount()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    // 트랙 검사·중복·Scalar/Vector 혼합은 템플릿 검사와 같은 규칙이다(41.13절 3항).
+    if (auto valid = ValidateWidgetAnimationTracks(clip.Tracks()); !valid) {
+        return valid;
+    }
 
+    for (const auto& track : clip.Tracks()) {
         ObjectHandle handle = owner.Handle();
         if (track.target != Guid{}) {
             const auto* target = index.Value().Find(track.target);
@@ -94,19 +125,36 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
             }
         }
 
-        auto& target = targets_[targetIndex];
-        const uint8 flag = static_cast<uint8>(1u << track.channel);
-        if ((target.mask & flag) != 0) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        const auto property = static_cast<WidgetAnimationChannel>(track.channel);
+        usize materialIndex = 0;
+        if (IsMaterialChannel(property)) {
+            auto bound = BindMaterial(objects, targetIndex, track);
+            if (!bound) {
+                Log::Error(LogWidgetAnimation,
+                           "Widget animation material channel {Channel} could not bind ({Error})",
+                           track.channel, ErrorCodeName(bound.Error()));
+                return Result<void>::Failure(bound.Error());
+            }
+
+            materialIndex = bound.Value();
+        } else {
+            // 변환 채널만 mask를 쓴다(값 0–7 — 검사가 범위를 먼저 막았다). 다른 Guid가 같은 위젯이
+            // 되는 경우도 막는다.
+            const auto flag = static_cast<uint8>(1u << track.channel);
+            if ((targets_[targetIndex].mask & flag) != 0) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+
+            targets_[targetIndex].mask |= flag;
         }
 
-        target.mask |= flag;
         auto added = channels_.TryEmplaceBack(channels_.GetAllocator());
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
 
         added.Value()->target = targetIndex;
+        added.Value()->material = materialIndex;
         added.Value()->property = static_cast<WidgetAnimationChannel>(track.channel);
         auto copied = added.Value()->curve.TryCopyFrom(track.curve);
         if (!copied) {
@@ -162,7 +210,200 @@ Result<void> UserWidgetAnimation::Apply(bool restore) noexcept {
     return result;
 }
 
+Result<usize> UserWidgetAnimation::BindMaterial(ObjectRegistry& objects, usize targetIndex,
+                                                const WidgetAnimationTrack& track) noexcept {
+    const auto channel = static_cast<WidgetAnimationChannel>(track.channel);
+    const bool vector = channel != WidgetAnimationChannel::MaterialScalar;
+    const auto bit = static_cast<uint8>(1u << MaterialChannelComponent(channel));
+    for (usize index = 0; index < materials_.Size(); ++index) {
+        MaterialTarget& record = materials_[index];
+        if (record.target == targetIndex && record.parameter == track.parameter) {
+            if (record.vector != vector) {
+                return Result<usize>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            if ((record.mask & bit) != 0) {
+                return Result<usize>::Failure(ErrorCode::AlreadyExists);
+            }
+
+            record.mask |= bit;
+            return Result<usize>::Success(index);
+        }
+    }
+
+    const auto access = objects.OwnerAccess();
+    auto widget = objects.Resolve<Widget>(access, targets_[targetIndex].handle);
+    if (!widget) {
+        return Result<usize>::Failure(widget.Error());
+    }
+
+    auto brush = widget.Value().Get().Value()->AnimatedMaterial();
+    if (!brush) {
+        return Result<usize>::Failure(ErrorCode::NotReady);
+    }
+
+    // 렌더러가 죽은 brush는 아무것도 쓰기 전에 막는다(41.13절 4항).
+    if (!brush->IsRendererAlive()) {
+        return Result<usize>::Failure(ErrorCode::Destroyed);
+    }
+
+    auto slot = FindMaterialSlot(*brush, track.parameter, vector);
+    if (!slot) {
+        return Result<usize>::Failure(slot.Error());
+    }
+
+    MaterialTarget record;
+    record.target = targetIndex;
+    record.parameter = track.parameter;
+    record.brush = WeakPtr<MaterialBrush>(brush);
+    record.slot = slot.Value();
+    record.mask = bit;
+    record.vector = vector;
+    if (auto added = materials_.TryPushBack(Move(record)); !added) {
+        return Result<usize>::Failure(added.Error());
+    }
+
+    return Result<usize>::Success(materials_.Size() - 1);
+}
+
+Result<void> UserWidgetAnimation::ResolveMaterial(MaterialTarget& record, Widget& widget) noexcept {
+    auto current = widget.AnimatedMaterial();
+    if (!current) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto previous = record.brush.Lock();
+    if (previous.Get() != current.Get()) {
+        // 위젯이 brush를 바꿨다 — 새 brush에서 파라미터를 다시 찾는다(실패하면 기록은 옛 brush를
+        // 그대로 가리켜 되돌리기가 바꾼 값을 되돌린다).
+        auto slot = FindMaterialSlot(*current, record.parameter, record.vector);
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        if (options_.restoreState && record.captured && previous) {
+            if (auto restored = RestoreMaterial(record, *previous); !restored) {
+                Log::Error(LogWidgetAnimation,
+                           "Widget animation could not restore the replaced material brush "
+                           "({Error})",
+                           ErrorCodeName(restored.Error()));
+            }
+        }
+
+        record.brush = WeakPtr<MaterialBrush>(current);
+        record.slot = slot.Value();
+        record.captured = false;
+    }
+
+    if (!record.captured) {
+        const auto& values = current->Instance().Parameters()[record.slot].defaults;
+        for (uint32 component = 0; component < material::MaterialParameterComponents; ++component) {
+            record.original[component] = values[component];
+        }
+
+        record.captured = true;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> UserWidgetAnimation::WriteMaterial(
+    const MaterialTarget& record, MaterialBrush& brush,
+    const float (&values)[material::MaterialParameterComponents]) noexcept {
+    if (!record.vector) {
+        return brush.SetScalar(record.slot, values[0]);
+    }
+
+    // 애니메이션하지 않는 칸은 지금 값 그대로다(재생 중 코드가 바꾼 값 — 41.13절 5항).
+    const auto& current = brush.Instance().Parameters()[record.slot].defaults;
+    float merged[material::MaterialParameterComponents];
+    for (uint32 component = 0; component < material::MaterialParameterComponents; ++component) {
+        merged[component] = (record.mask & (1u << component)) != 0
+                                ? values[component]
+                                : static_cast<float>(current[component]);
+    }
+
+    return brush.SetVector(record.slot, LinearColor(merged[0], merged[1], merged[2], merged[3]));
+}
+
+Result<void> UserWidgetAnimation::RestoreMaterial(const MaterialTarget& record,
+                                                  MaterialBrush& brush) noexcept {
+    float values[material::MaterialParameterComponents];
+    for (uint32 component = 0; component < material::MaterialParameterComponents; ++component) {
+        values[component] = static_cast<float>(record.original[component]);
+    }
+
+    auto written = WriteMaterial(record, brush, values);
+    if (!written && written.Error() == ErrorCode::Destroyed) {
+        // 렌더러가 소멸했다 — 값은 인스턴스에 들어갔다(실패로 치지 않는다).
+        Log::Warning(LogWidgetAnimation,
+                     "Widget animation restored a material value whose renderer is gone");
+        return Result<void>::Success();
+    }
+
+    return written;
+}
+
+Result<void> UserWidgetAnimation::Restore() noexcept {
+    // 끝까지 간다: 대상 하나가 실패해도 나머지를 되돌리고 첫 오류를 돌려준다(41.13절 5항).
+    // 순서는 변환·불투명도 먼저, 머티리얼 나중이다.
+    const auto access = objects_->OwnerAccess();
+    ErrorCode first = ErrorCode::None;
+    const auto note = [&first](const Result<void>& result) noexcept {
+        if (!result) {
+            Log::Error(LogWidgetAnimation, "Widget animation could not restore a value ({Error})",
+                       ErrorCodeName(result.Error()));
+            first = first == ErrorCode::None ? result.Error() : first;
+        }
+    };
+
+    for (usize index = 0; index < targets_.Size(); ++index) {
+        Target& target = targets_[index];
+        if (target.mask == 0) {
+            continue;
+        }
+
+        auto widget = objects_->ResolveForWrite<Widget>(access, target.handle);
+        if (!widget) {
+            note(Result<void>::Failure(widget.Error()));
+            continue;
+        }
+
+        auto* value = widget.Value().Get().Value();
+        target.next = value->GetRenderTransform();
+        target.nextOpacity = value->GetRenderOpacity();
+        for (const auto& channel : channels_) {
+            if (channel.target == index && !IsMaterialChannel(channel.property)) {
+                Component(target.next, target.nextOpacity, channel.property) =
+                    Component(target.original, target.originalOpacity, channel.property);
+            }
+        }
+
+        if ((target.mask & ~1u) != 0) {
+            note(value->SetRenderTransform(target.next));
+        }
+
+        if (target.mask & 1u) {
+            note(value->SetRenderOpacity(target.nextOpacity));
+        }
+    }
+
+    // 마지막으로 값을 넣은 brush에 되돌린다(위젯이 그 뒤 brush를 바꿨어도 바꾼 값을 되돌린다).
+    for (const MaterialTarget& record : materials_) {
+        auto brush = record.brush.Lock();
+        if (brush && record.captured) {
+            note(RestoreMaterial(record, *brush));
+        }
+    }
+
+    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
+}
+
 Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
+    if (restore) {
+        return Restore();
+    }
+
     const auto access = objects_->OwnerAccess();
     // 한 프레임의 모든 채널을 먼저 평가·검증하고 위젯마다 한 번에 적용한다.
     for (auto& target : targets_) {
@@ -180,15 +421,34 @@ Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
         }
     }
 
+    for (MaterialTarget& record : materials_) {
+        auto widget = objects_->Resolve<Widget>(access, targets_[record.target].handle);
+        if (!widget) {
+            return Result<void>::Failure(widget.Error());
+        }
+
+        auto resolved = ResolveMaterial(record, *widget.Value().Get().Value());
+        if (!resolved) {
+            Log::Error(LogWidgetAnimation,
+                       "Widget animation lost its material parameter target ({Error})",
+                       ErrorCodeName(resolved.Error()));
+            return resolved;
+        }
+    }
+
     for (const auto& channel : channels_) {
-        auto& target = targets_[channel.target];
-        const float value =
-            restore ? Component(target.original, target.originalOpacity, channel.property)
-                    : channel.curve.Evaluate(static_cast<float>(time_));
+        const float value = channel.curve.Evaluate(static_cast<float>(time_));
         if (!math::IsFinite(value)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        if (IsMaterialChannel(channel.property)) {
+            // 머티리얼 값은 clamp하지 않는다(UE와 같다).
+            materials_[channel.material].next[MaterialChannelComponent(channel.property)] = value;
+            continue;
+        }
+
+        auto& target = targets_[channel.target];
         Component(target.next, target.nextOpacity, channel.property) =
             channel.property == WidgetAnimationChannel::Opacity ? math::Clamp(value, 0.0f, 1.0f)
                                                                 : value;
@@ -224,6 +484,18 @@ Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
         }
     }
 
+    // 머티리얼은 변환 뒤에 넣는다(설정 오류는 애니메이션 실패다 — 값은 인스턴스에 남는다).
+    for (const MaterialTarget& record : materials_) {
+        auto brush = record.brush.Lock();
+        if (!brush) {
+            return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        if (auto written = WriteMaterial(record, *brush, record.next); !written) {
+            return written;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -255,6 +527,7 @@ void UserWidgetAnimation::End(WidgetAnimationEnd reason) noexcept {
     app_.Reset();
     channels_.Reset();
     targets_.Reset();
+    materials_.Reset();
     auto callback = Move(options_.onEnded);
     callback.ExecuteIfBound(reason);
 }

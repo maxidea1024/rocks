@@ -337,6 +337,19 @@ struct AssetManagerSnapshot {
     uint64 lateEdgesIntoDiscarding = 0;
 };
 
+// Discard 통지 관찰자 수 상한이다(11.7절 15 — 넘으면 AddDiscardObserver가 CapacityExceeded).
+inline constexpr uint32 MaxAssetDiscardObservers = 64;
+
+// 상주 단위 Discard 통지 관찰자다(11.7절 15). assets는 Discard를 시작한 단위의 구성 AssetId이고
+// 관찰자 안에서만 유효하다. Game 스레드, Pump 안에서 OnReady callback과 같은 문맥으로 불린다(Pump·
+// LoadBlocking·Shutdown·관찰자 등록·해제는 WrongContext, 요청은 된다).
+using AssetDiscardObserver = void (*)(Span<const AssetId> assets, void* user) noexcept;
+
+// AddDiscardObserver가 준 관찰자 id다(0은 없음 — 해제는 이 값으로 한다).
+struct AssetDiscardObserverId {
+    uint64 value = 0;
+};
+
 class ROCKS_ASSETRUNTIME_API AssetManager final {
 public:
     explicit AssetManager(const AssetManagerConfig& config) noexcept;
@@ -449,6 +462,31 @@ public:
         fn(lease.Object());
         return Result<void>::Success();
     }
+
+    // 상주 단위 Discard 통지 관찰자를 등록한다(11.7절 15). 에셋 lease를 쥐지 않는 파생 캐시(해석된
+    // 프리팹 원형 등)가 상주가 끝난 에셋의 항목을 버리는 데 쓴다. Pump가 단위의 Discard를 시작하면
+    // (Closing → Discarding) 그 단위의 구성 AssetId로 관찰자마다 한 번, 등록 순서로 부른다.
+    // Shutdown은 통지하지 않는다 — Shutdown 전에 해제한다. user는 관찰자를 해제할 때까지 살아야
+    // 한다. Game 스레드, Pump·callback 밖에서 부른다.
+    //
+    // 사용 예:
+    //   auto id = manager.AddDiscardObserver(
+    //       [](Span<const AssetId> assets, void* user) noexcept {
+    //           for (const AssetId asset : assets) { static_cast<Cache*>(user)->Forget(asset); }
+    //       },
+    //       &cache);
+    //   if (!id) { return Result<void>::Failure(id.Error()); }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, callback·관찰자 안 WrongContext, Shutdown 뒤
+    // ShuttingDown, null 관찰자 InvalidArgument, MaxAssetDiscardObservers를 넘으면
+    // CapacityExceeded.
+    Result<AssetDiscardObserverId> AddDiscardObserver(AssetDiscardObserver observer,
+                                                      void* user) noexcept;
+
+    // 관찰자를 해제한다(이 호출 뒤로는 부르지 않는다). Shutdown 뒤에는 아무것도 하지 않고 성공한다.
+    // 오류: 시작 전 InvalidArgument, WrongThread, callback·관찰자 안 WrongContext, 없는(이미
+    // 해제한) id NotFound.
+    Result<void> RemoveDiscardObserver(AssetDiscardObserverId id) noexcept;
 
     // 11.7절 4의 순서로 한 단계 진행한다. 오류: WrongThread, callback 안 WrongContext, Shutdown 뒤
     // ShuttingDown, 초기화 전 InvalidArgument.

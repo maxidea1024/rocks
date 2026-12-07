@@ -24,7 +24,7 @@ asset-alias-prune [--mount=Game|Engine]   (기본 /Game 표만 — 엔진 표는
 asset-orphans-list
 asset-orphans-delete <path>
 asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json]
-asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
+asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --engine] [--verify-sidecars]   (--engine: 엔진 쿠킹 루트 — 10.4절)
 nugget-gc --max-bytes=<n> --unused-days=<n>   (Rockpile backend면 `rockpile gc`로 위임 — --max-bytes → maxBytes, --unused-days → maxUnusedDays)
 공통 옵션: --project=<dir>(기본: 현재 디렉터리에서 위로 *.rocksproject 탐색), --wait=<초>(쓰기 잠금 대기, 기본 0),

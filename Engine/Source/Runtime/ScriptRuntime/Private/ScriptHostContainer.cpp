@@ -139,7 +139,7 @@ Result<void> ScriptHost::ReadElement(sparks::VmExecution& execution, const PathT
         }
 
         const usize sizes[] = {images_.Size(), imageSlots_.Size(), imageChildren_.Size(),
-                               imageStrings_.Size()};
+                               imageStrings_.Size(), imageBoxes_.Size()};
         auto image = BuildImage(target, steps, path.steps.Size(), layout);
         if (!image) {
             TruncateImages(sizes);

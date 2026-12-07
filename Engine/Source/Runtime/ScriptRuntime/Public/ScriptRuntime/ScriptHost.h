@@ -3,9 +3,11 @@
 #include <Base/NumericLimits.h>
 #include <Object/ObjectAccessContext.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
+#include <Object/DetachedPath.h>
 #include <Object/ObjectHandle.h>
 #include <Object/TypeLease.h>
 #include <SparksVm/VmHost.h>
@@ -193,8 +195,22 @@ public:
     // id가 이 runtime이 더한 모듈의 Sparks 클래스 TypeId인지다(등록 전 대상도 받는다 — 10절).
     bool IsScriptClass(Guid id) const noexcept;
 
+    // Sparks struct 상자 멤버(컨테이너·`S?` — Buf 1 slot, 12절 EI2f8e3e2)의 VM 버퍼 ↔ 엔진 상자
+    // 변환이다(ScriptRuntime 기록이 채운다 — context는 그 기록). fromVm은 상자를 비우고 buffer(null
+    // = 빈 컨테이너·없음)로 채운다(모양이 다르면 원인 로그 뒤 InvalidArgument). toVm은 상자로 새
+    // VM 버퍼를 만든다(`S?` 없음은 null — 소유는 호출자).
+    struct BoxedMember {
+        const void* context = nullptr;
+        Result<void> (*fromVm)(const void* context, const sparks::VmBuffer* buffer,
+                               void* box) noexcept = nullptr;
+        Result<void> (*toVm)(const void* context, const void* box,
+                             sparks::VmBuffer*& out) noexcept = nullptr;
+    };
+
     // struct 멤버 하나의 host 배치다(12절 EI2f5b): bank·slot 수와 버퍼 전체 기준 절대 위치.
     // 엔진 struct는 스키마로 세고, Sparks struct는 TYPE 멤버 배치를 그대로 쓴다(AddStructLayout).
+    // box는 Sparks struct 상자 멤버의 변환이다(그 밖은 null — Buf 1 slot, 그림은 멤버를 분리한
+    // 상자로 옮긴다).
     struct StructMember {
         Guid field{};
         ValueType value{};
@@ -205,6 +221,7 @@ public:
         uint8 bank = 0;
         uint8 slots = 0;
         uint16 offset = 0;
+        const BoxedMember* box = nullptr;
     };
 
     // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를
@@ -225,6 +242,9 @@ public:
     // 정한다). 다른 runtime이 같은 TypeRegistry에 등록한 Sparks struct는 이 host가 스키마로 센다
     // (TYPE은 bank별 선언 순이라 같다 — 여러 runtime의 등록 공유는 EI3 때 정한다).
     void RetireStructLayout(TypeId type) noexcept;
+    // type 배치의 기본값 그림이 쥔 분리 상자를 놓는다(상자는 시작 위치의 struct lease를 쥔다 —
+    // 런타임 struct 해제 전에 부른다, 12절 EI2f8e3e2). 그림은 다시 만들게 표지를 지운다.
+    void ReleaseStructImages(TypeId type) noexcept;
 
 private:
     // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
@@ -272,6 +292,10 @@ private:
         uint32 memberCount = 0;
         uint16 slots[sparks::BytecodeBankCount] = {};
         uint32 defaults = NoImage;
+        // 기본값 그림 트리가 쥔 상자(imageBoxes_[firstDefaultBox, +defaultBoxCount))다
+        // (ReleaseStructImages가 놓는다).
+        uint32 firstDefaultBox = 0;
+        uint32 defaultBoxCount = 0;
         // 모든 스키마 필드가 배치 멤버인지다(중첩 struct는 LayoutCoversAllMembers가 따로 본다).
         bool complete = false;
         // 해제된 런타임 struct의 배치다(RetireStructLayout — 찾지 않는다).
@@ -290,7 +314,15 @@ private:
     enum class ImageChildKind : uint8 {
         Null,
         String,
-        Struct
+        Struct,
+        // Sparks struct 상자 멤버(imageBoxes_ 번호 — 12절 EI2f8e3e2).
+        Box
+    };
+
+    // 그림이 쥔 상자 멤버 값이다(멤버를 분리한 상자와 그 변환).
+    struct ImageBox {
+        UniquePtr<DetachedValue> value;
+        const BoxedMember* member = nullptr;
     };
 
     struct ImageChild {
@@ -299,6 +331,8 @@ private:
     };
 
     static constexpr uint32 NoImage = NumericLimits<uint32>::Max();
+    // 그림 배열 수다(images_·imageSlots_·imageChildren_·imageStrings_·imageBoxes_ — ImageSizes).
+    static constexpr usize ImageArrays = 5;
 
     // 필드 쓰기 방식 표지다(FieldWriteKind — 생성 setter·읽기 getter가 있는지).
     static constexpr uint8 SetterField = 1;
@@ -383,6 +417,9 @@ private:
     Result<void> WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
                                     usize layout, const sparks::VmBuffer& value,
                                     bool defaults = false) noexcept;
+    // WriteStructValue·WriteStructDefaults의 본체다(새 단계 배열 — 중첩 수 writeNesting_ 방어).
+    Result<void> WriteStructNested(const PathTarget& target, usize layout,
+                                   const sparks::VmBuffer& value, bool defaults) noexcept;
     // 컨테이너 필드 읽기·쓰기다(12절 EI2f6a — 원소마다 경로, 쓰기는 상자 안 Clear + 넣기).
     sparks::VmFaultKind GetContainerField(sparks::VmHostCall& call, const Binding& binding,
                                           ObjectHandle object) noexcept;
@@ -470,7 +507,13 @@ private:
     Result<sparks::VmBuffer*> StructResultBuffer(sparks::VmHostCall& call, const Binding& binding,
                                                  const FunctionCall& invocation) noexcept;
     // 그림 배열을 sizes(images·slots·children·strings 크기)로 되돌린다(임시 그림을 지운다).
-    void TruncateImages(const usize (&sizes)[4]) noexcept;
+    void TruncateImages(const usize (&sizes)[ImageArrays]) noexcept;
+    // Sparks struct 상자 멤버 하나를 VM 자식(null = 빈 컨테이너·없음)으로 바꾼다(12절 EI2f8e3e2).
+    // 상자는 source(그 멤버를 담은 struct 타입의 임시 기본 값)에서 분리한다 — 대상의 옛 값을
+    // 복사하지 않는다(붙이기는 같은 멤버 FieldSchema만 본다).
+    Result<void> WriteBoxedMember(const PathTarget& target, PropertyPath path,
+                                  const PathTarget& source, const StructMember& member,
+                                  const sparks::VmBuffer* child) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
@@ -500,6 +543,10 @@ private:
     Array<uint64> imageSlots_;
     Array<ImageChild> imageChildren_;
     Array<String> imageStrings_;
+    Array<ImageBox> imageBoxes_;
+    // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
+    // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
+    usize writeNesting_ = 0;
 };
 
 } // namespace rocks

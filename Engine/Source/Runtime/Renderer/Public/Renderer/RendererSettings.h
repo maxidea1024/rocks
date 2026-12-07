@@ -20,6 +20,10 @@
 //   render.light_culling_max_distance(Boot, cm, 기본 209,715.2): Forward+ light grid다(24.4절 —
 //   UE r.Forward.LightGridPixelSize·LightGridSizeZ·MaxCulledLightsPerCell·
 //   r.LightCulling.MaxDistanceOverrideKilometers).
+// - render.screen_percentage(실행 중 변경, 0–400, 기본 0): 호스트 장면 view의 화면 비율
+//   백분율이다(29.8절 RS6c — UE r.ScreenPercentage). 0은 자동(AutoResolutionFraction — 1280×720은
+//   100%), 양수는 그 백분율이고 1보다 작은 양수는 ScaleViewRect가 거부한다(호스트가 Log Warning
+//   뒤 100%로 그린다).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -44,6 +48,9 @@ ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
 
 // 설정 render.path 값이다(등록 전이면 기본값 — Forward+). 호스트가 ViewDesc::renderPath에 준다.
 ROCKS_RENDERER_API RenderPath RenderPathSetting() noexcept;
+
+// 설정 render.screen_percentage 값이다(등록 전이면 기본값 0 — 자동).
+ROCKS_RENDERER_API float ScreenPercentageSetting() noexcept;
 
 // light grid 설정 값이다(등록 전이면 기본값). RendererDesc::lightGrid에 준다.
 ROCKS_RENDERER_API LightGridSettings LightGridSettingsFromCVars() noexcept;

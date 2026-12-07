@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -41,6 +42,10 @@ struct PopupRequest {
 
 // 요소가 커서를 정하지 않았다는 표지다(cursorOverride_ — 부모나 기본 커서를 쓴다).
 inline constexpr uint8 NoCursorOverride = 255;
+
+// 요소가 아직 해석 문맥을 받지 않았다는 표지다(textRevision_ — 문맥 revision은 0 또는 1부터 늘어나는
+// 값이라 겹치지 않는다).
+inline constexpr uint64 NotAppliedTextRevision = NumericLimits<uint64>::Max();
 
 // 중립 접근성 역할이다. 플랫폼 어댑터는 제어 이름과 역할을 별개로 전달한다.
 enum class AccessibleRole : uint8 {
@@ -489,6 +494,16 @@ protected:
     // 스타일이 바뀌었거나(등록부·활성 집합) 처음 측정된다(20.11절). 명시 스타일이 없는 부품은
     // host의 활성 집합에서 자기 키로 스타일을 받는다. 측정(Prepass) 앞에서 불린다.
     virtual void ApplyStyles(const UiHostServices& host) noexcept;
+    // 호스트의 해석 문맥이 바뀌었거나(언어 전환·catalog 재게시) 처음 측정된다(Docs/Design/
+    // Localization 9.2a절). 문구를 풀어 보관하는 요소(TextLabel 등)가 host.TextContext()로 다시
+    // 푼다. 문맥 없는 호스트(TextRevision 0)에서도 한 번 불린다. 측정(Prepass) 앞, ApplyStyles 뒤에
+    // 불린다.
+    virtual void ApplyTextContext(const UiHostServices& host) noexcept;
+    // 이 요소가 revision의 문맥으로 이미 풀었다고 기록한다(측정 밖에서 스스로 푼 요소 — TextLabel
+    // BindText). NotAppliedTextRevision이면 다음 측정에서 ApplyTextContext를 다시 부른다.
+    void SetAppliedTextRevision(uint64 revision) noexcept {
+        textRevision_ = revision;
+    }
     // 이 요소가 호스트 묶음이 있는 트리에 붙었다(묶음을 단 루트가 되거나, 묶음 있는 트리에 하위
     // 트리로 들어감 — 측정 여부와 무관하게 비활성 Switcher 페이지·안 고른 탭도 받는다). 소멸자에서
     // 미룬 해체 통지를 넣을 묶음을 기억하는 요소가 FindUiHostServicesRef로 받아 둔다(21.4절).
@@ -592,6 +607,9 @@ private:
     void NotifyUiHostAttached() noexcept;
     // 마지막으로 스타일을 받은 호스트 묶음이다(다른 앱으로 옮겨지면 revision이 같아도 다시 받는다).
     const UiHostServices* styleHost_ = nullptr;
+    // 마지막으로 ApplyTextContext를 부른 문맥 revision이다. NotAppliedTextRevision이면 아직이다
+    // (문맥 없는 호스트의 0과 구별해 처음 한 번은 꼭 부른다).
+    uint64 textRevision_ = NotAppliedTextRevision;
 
     // 부모 전경색 inherited 아래에서 이 요소가 자식에게 물려줄 전경색이다. disabled는 이 요소나
     // 조상이 비활성인지다.

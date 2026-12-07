@@ -16,7 +16,7 @@
 //         "values": { ... },                 // 리플렉션 ExportJson(Edit 용도 — 스키마 필드 순서)
 //         "sources": [                       // 필드 경로의 byte 순서
 //           { "path": "maxPasses",
-//             "stack": [ { "layer": "Engine", "tag": "Render.json", "source": "..." }, ... ] }
+//             "stack": [ { "layer": "Engine", "tag": "Render.json5", "source": "..." }, ... ] }
 //         ]
 //       }
 //     ],

@@ -1,8 +1,9 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Editor backend (Docs/Design/RocksStrata sections 4 and 15): the headless editing core of Rocks Strata - transactions (undo/redo over the object
-// edit entry points), and later selection, typed commands and edit documents. It has no UI and no device, so EditorTests runs it without a window.
+// Editor backend (Docs/Design/RocksStrata sections 4, 15 and 17): the headless editing core of Rocks Strata - transactions (undo/redo over the
+// object edit entry points), recorded world structure changes, and later selection, typed commands and edit documents. It has no UI and no
+// device, so EditorTests runs it without a window.
 // Editor module: built only into Editor targets and CompileWithEditor programs.
 public sealed class EditorBackend : EngineModuleRules
 {
@@ -10,5 +11,9 @@ public sealed class EditorBackend : EngineModuleRules
 
     protected override string ModuleName => "EditorBackend";
 
-    protected override string[] PublicDependencies => ["ObjectRuntime"];
+    // World: structural edit entry points record actor spawn and delete (Docs/Design/RocksStrata section 17.9). ObjectSerialization takes the
+    // in-memory snapshots that bring deleted actors back (section 17.5).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "World"];
+
+    protected override string[] PrivateDependencies => ["ObjectSerialization"];
 }

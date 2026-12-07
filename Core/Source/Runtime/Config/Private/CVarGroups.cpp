@@ -4,15 +4,15 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 
-// 프리셋 묶음이다(Docs/Design/CVarSystem.ko.md 10·11절 — CVR5): 등록 상태, `Quality.json` 검사와 값
-// 덮어쓰기, Sync의 묶음 해결 반복(펼침 → 다시 계산 → 조합 검증), 조합 검증 입력과 결과 조회.
+// 프리셋 묶음이다(Docs/Design/CVarSystem.ko.md 10·11절 — CVR5): 등록 상태, `Quality.json5` 검사와
+// 값 덮어쓰기, Sync의 묶음 해결 반복(펼침 → 다시 계산 → 조합 검증), 조합 검증 입력과 결과 조회.
 namespace rocks::config {
 
 namespace detail {
 
 namespace {
 
-// `Quality.json`이 들어올 수 있는 파일 층이다(엔진·엔진 플랫폼·프로젝트·프로젝트 플랫폼 — Config
+// `Quality.json5`이 들어올 수 있는 파일 층이다(엔진·엔진 플랫폼·프로젝트·프로젝트 플랫폼 — Config
 // 6.1).
 bool IsQualityFileLayer(ConfigLayer layer) noexcept {
     return layer == ConfigLayer::Engine || layer == ConfigLayer::EnginePlatform ||
@@ -200,7 +200,7 @@ Result<bool> CheckCodeItem(ConfigState& state, const GroupState& group, int32 le
     return Result<bool>::Success(false);
 }
 
-// 묶음 펼침에 쓸 항목 값 표기를 고른다: `Quality.json`의 값(강한 파일부터), 그다음 코드 값. 항목
+// 묶음 펼침에 쓸 항목 값 표기를 고른다: `Quality.json5`의 값(강한 파일부터), 그다음 코드 값. 항목
 // 변수에 맞지 않는 값은 그 값만 건너뛰고(같은 (입력, 묶음, 등급, 항목)에 Error 한 번) 다음으로 강한
 // 것을 본다. 항목 변수가 아직 등록되지 않았으면 JSON 종류만 본다(나머지는 등록 때 본다). 반환: 펼칠
 // 값이 있는지.
@@ -775,7 +775,7 @@ Result<bool> ValidateQualityDocument(ConfigState& state, const ConfigEntry& entr
         if (auto reported =
                 Report(state, ConfigDiagnosticCode::LayerNotAllowed, ConfigSeverity::Error,
                        entry.layer, entry.sourceName.View(), &position, {},
-                       "Quality.json belongs to the engine and project file layers");
+                       "Quality.json5 belongs to the engine and project file layers");
             !reported) {
             return Result<bool>::Failure(reported.Error());
         }
@@ -1149,7 +1149,7 @@ Result<void> ReportQualityDocuments(ConfigState& state, usize& reported) noexcep
                         ReportOnce(state, state.reportedUnresolved, itemKey.View(),
                                    ConfigDiagnosticCode::InvalidSetting, ConfigSeverity::Warning,
                                    entry.layer, entry.sourceName.View(), itemKey.View(),
-                                   "Quality.json changes values of code-defined preset "
+                                   "Quality.json5 changes values of code-defined preset "
                                    "entries only; this entry is not defined for the level");
                     if (!done) {
                         return Result<void>::Failure(done.Error());

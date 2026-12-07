@@ -102,12 +102,12 @@ struct BodyWorld {
     ObjectHandle level_{};
 };
 
-LevelBodyTables Tables(const LevelBodyEncodeResult& body) noexcept {
-    return LevelBodyTables{body.description.types.View(), body.description.subobjects.View()};
+WorldBodyTables Tables(const LevelBodyEncodeResult& body) noexcept {
+    return WorldBodyTables{body.description.types.View(), body.description.subobjects.View()};
 }
 
-LevelBodyLoadOptions EditorOptions() noexcept {
-    LevelBodyLoadOptions options;
+WorldBodyLoadOptions EditorOptions() noexcept {
+    WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Editor;
     return options;
 }
@@ -159,7 +159,7 @@ TEST(LevelBody_ValidateOnWorkerThread) {
         REQUIRE(stage);
         ErrorCode validated = ErrorCode::DependencyFailed;
         auto validate = [&]() noexcept {
-            auto result = ValidateLevelBody(*stage.Value());
+            auto result = ValidateWorldBody(*stage.Value());
             validated = result ? ErrorCode::None : result.Error();
         };
         REQUIRE(RunOnWorker(validate));
@@ -197,7 +197,7 @@ TEST(LevelBody_MutatedBytesFailCleanly) {
                                mutated.View(), Tables(body), EditorOptions());
             if (!stage) {
                 error = stage.Error();
-            } else if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+            } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
                 error = valid.Error();
             } else {
                 ConstructionContext transaction(target, target.OwnerAccess());
@@ -263,7 +263,7 @@ TEST(LevelBody_AllocationFailures) {
                                         body.bytes.View(), Tables(body), EditorOptions());
             if (!stage) {
                 error = stage.Error();
-            } else if (auto valid = ValidateLevelBody(*stage.Value()); !valid) {
+            } else if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
                 error = valid.Error();
             } else {
                 ConstructionContext transaction(target, target.OwnerAccess());
@@ -298,34 +298,35 @@ TEST(LevelBody_BodyCodecRoundTripAndCorruption) {
     REQUIRE(fixture.Encode(body));
     const Span<const uint8> raw = body.bytes.View();
     Array<uint8> packed(fixture.allocator);
-    REQUIRE(CompressLevelBodyBytes(raw, packed));
+    REQUIRE(CompressWorldBodyBytes(raw, MaxLevelBodyBytes, packed));
     Array<uint8> scratch(fixture.allocator);
     {
-        auto decoded =
-            DecodeLevelBodyBytes(LevelBodyCodec::Zstd, raw.Size(), packed.View(), scratch);
+        auto decoded = DecodeWorldBodyBytes(WorldBodyCodec::Zstd, raw.Size(), MaxLevelBodyBytes,
+                                            packed.View(), scratch);
         REQUIRE(decoded);
         CHECK(decoded.Value().Size() == raw.Size() &&
               platform::MemoryEquals(decoded.Value().Data(), raw.Data(), raw.Size()));
-        auto plain = DecodeLevelBodyBytes(LevelBodyCodec::None, 0, raw, scratch);
+        auto plain = DecodeWorldBodyBytes(WorldBodyCodec::None, 0, MaxLevelBodyBytes, raw, scratch);
         REQUIRE(plain);
         CHECK(plain.Value().Data() == raw.Data() && plain.Value().Size() == raw.Size());
     }
 
-    auto corrupt = [&](LevelBodyCodec codec, uint64 rawBytes, Span<const uint8> stored) noexcept {
-        return DecodeLevelBodyBytes(codec, rawBytes, stored, scratch).Error() ==
+    auto corrupt = [&](WorldBodyCodec codec, uint64 rawBytes, Span<const uint8> stored) noexcept {
+        return DecodeWorldBodyBytes(codec, rawBytes, MaxLevelBodyBytes, stored, scratch).Error() ==
                ErrorCode::CorruptData;
     };
-    CHECK(corrupt(LevelBodyCodec::None, raw.Size(), raw));
-    CHECK(corrupt(LevelBodyCodec::Zstd, 0, packed.View()));
-    CHECK(corrupt(LevelBodyCodec::Zstd, uint64{MaxLevelBodyBytes} + 1, packed.View()));
-    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size() + 1, packed.View()));
-    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size() - 1, packed.View()));
-    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size(),
+    CHECK(corrupt(WorldBodyCodec::None, raw.Size(), raw));
+    CHECK(corrupt(WorldBodyCodec::Zstd, 0, packed.View()));
+    CHECK(corrupt(WorldBodyCodec::Zstd, uint64{MaxLevelBodyBytes} + 1, packed.View()));
+    CHECK(corrupt(WorldBodyCodec::Zstd, raw.Size() + 1, packed.View()));
+    CHECK(corrupt(WorldBodyCodec::Zstd, raw.Size() - 1, packed.View()));
+    CHECK(corrupt(WorldBodyCodec::Zstd, raw.Size(),
                   Span<const uint8>(packed.Data(), packed.Size() / 2)));
-    CHECK(corrupt(LevelBodyCodec::Zstd, raw.Size(), raw));
-    CHECK(corrupt(static_cast<LevelBodyCodec>(7), 0, raw));
+    CHECK(corrupt(WorldBodyCodec::Zstd, raw.Size(), raw));
+    CHECK(corrupt(static_cast<WorldBodyCodec>(7), 0, raw));
     Array<uint8> empty(fixture.allocator);
-    CHECK(CompressLevelBodyBytes(Span<const uint8>(), empty).Error() == ErrorCode::InvalidArgument);
+    CHECK(CompressWorldBodyBytes(Span<const uint8>(), MaxLevelBodyBytes, empty).Error() ==
+          ErrorCode::InvalidArgument);
 }
 
 // 모르는 노드 타입 건너뛰기(2.5절 LP9): WorldTestFixtures 타입(SaveActor·SaveComponent)이 든 본문을
@@ -359,7 +360,7 @@ TEST(LevelBody_SkipsUnknownTypes) {
         REQUIRE(made);
         World& target = *made.Value();
         REQUIRE(target.Initialize());
-        LevelBodyLoadOptions options = EditorOptions();
+        WorldBodyLoadOptions options = EditorOptions();
         {
             auto stage =
                 BeginLevelBody(fixture.allocator, target.Objects(), worldOnly, target.Access(),
@@ -371,7 +372,7 @@ TEST(LevelBody_SkipsUnknownTypes) {
         auto stage = BeginLevelBody(fixture.allocator, target.Objects(), worldOnly, target.Access(),
                                     mixed.bytes.View(), Tables(mixed), options);
         REQUIRE(stage);
-        REQUIRE(ValidateLevelBody(*stage.Value()));
+        REQUIRE(ValidateWorldBody(*stage.Value()));
         // SaveActor 셋과 그 Component(선언 subobject·추가 Component 포함)를 건너뛴다.
         CHECK(stage.Value()->SkippedNodes() >= 6);
         auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value());
@@ -445,12 +446,12 @@ TEST(LevelBody_SkipsOwnerOfDeclaredSubobjectWithRequiredTarget) {
         REQUIRE(made);
         World& target = *made.Value();
         REQUIRE(target.Initialize());
-        LevelBodyLoadOptions options = EditorOptions();
+        WorldBodyLoadOptions options = EditorOptions();
         options.skipUnknownTypes = true;
         auto stage = BeginLevelBody(fixture.allocator, target.Objects(), narrow, target.Access(),
                                     body.bytes.View(), Tables(body), options);
         REQUIRE(stage);
-        REQUIRE(ValidateLevelBody(*stage.Value()));
+        REQUIRE(ValidateWorldBody(*stage.Value()));
         auto adopted = AdoptLevelBody(fixture.allocator, target, *stage.Value());
         REQUIRE(adopted);
         // 남은 Actor는 보통 Actor 하나다(SaveActor·NeedyActor 둘 다 빠졌다).

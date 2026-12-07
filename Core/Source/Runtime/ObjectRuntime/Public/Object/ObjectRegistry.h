@@ -40,6 +40,13 @@ Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
 
 } // namespace detail
 
+// 강한 간선으로 대상을 가리키는 객체 하나다(ObjectRegistry::FindStrongReferrers의 결과).
+// edgeCount는 그 객체의 Trace가 대상 집합의 handle을 방문한 횟수다(같은 대상을 두 번 가리키면 2).
+struct StrongReferrer {
+    ObjectHandle owner{};
+    uint32 edgeCount = 0;
+};
+
 // 비이동 객체 저장소와 GC를 소유한다. Allocator/TypeRegistry가 먼저 생성되고 나중에 파괴되어야
 // 한다. 객체 접근·변경·GC는 생성 스레드 전용이다. gate는 통계와 참조 계수를 보호할 뿐, 사용자 객체
 // 필드를 스레드 안전하게 만들지 않는다. 별도 래퍼의 반환/복제 예외는 ObjectRefs 참고. 종료 시 모든
@@ -265,6 +272,31 @@ public:
     //   }
     Result<void> CollectInners(const ObjectAccessContext&, ObjectHandle outer, InnerOrder,
                                Array<ObjectHandle>& out) noexcept;
+
+    // targets 중 하나를 강한 간선으로 가리키는 객체를 모두 찾아 슬롯 순서로 out 끝에 붙인다
+    // (Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3c — 삭제 전 참조 끊기의
+    // 1단계, UE FReferenceFinder 대응). 공개된 Alive 객체(DestroyRequested·cutoff white 제외)마다
+    // GC 표식과 같은 강한 간선 방문(참조 위치 표 또는 Trace)으로 targets에 닿는 간선 수를 센다.
+    // Registry가 방문하는 신원 간선(inner → outer, 패키지 정책의 자식 고리)은 필드가 아니라 세지
+    // 않는다. targets는 중복이어도 되고 살아 있지 않은 handle이어도 된다(가리키는 간선이 없을
+    // 뿐이다). 대상 자신도 다른 대상을 가리키면 결과에 든다(같이 지우는 쪽을 거르는 일은 호출자
+    // 몫이다). 비용은 살아 있는 객체 수에 비례한다(전체 순회 — 편집 삭제 같은 드문 동작용).
+    //
+    // 처리: 처리 표시(그동안 Registry 변경 재진입은 Busy)를 세우고 잠금 밖에서 돈다. Trace는
+    // Registry를 부르지 않는다(GC와 같은 계약).
+    //
+    // 오류: 접근(WrongThread·WrongContext), 종료 ShuttingDown, 처리 중·생성 트랜잭션 진행 중 Busy
+    // (staged 객체의 참조는 순회에서 빠지므로 Collect처럼 막는다), null target InvalidArgument,
+    // 할당 실패(OutOfMemory 등 — out은 호출 전 길이로 돌아간다).
+    //
+    // 사용 예:
+    //   Array<StrongReferrer> referrers(allocator);
+    //   const ObjectHandle doomed[] = {actor};
+    //   if (auto found = registry.FindStrongReferrers(access, doomed, referrers); !found) {
+    //       return found;
+    //   }
+    Result<void> FindStrongReferrers(const ObjectAccessContext&, Span<const ObjectHandle> targets,
+                                     Array<StrongReferrer>& out) noexcept;
 
     template <class T = Object>
     Result<Borrow<T>> Resolve(const ObjectAccessContext& access, ObjectHandle handle) noexcept {
@@ -886,6 +918,13 @@ public:
     //   if (registry.HasPendingReclaim()) { registry.DrainRetired(access, frame); }
     Result<GcReport> Collect(const ObjectAccessContext&, WorkerScheduler* scheduler = nullptr,
                              GcReclaim reclaim = GcReclaim::Immediately) noexcept;
+    // 지금 Collect를 부를 수 있는지다(Collect의 진입 거부와 같다 — 접근 규칙 오류, 처리·생성
+    // 트랜잭션·Borrow·증분 수집 진행 중 Busy). 잠금만 잡고 할당하지 않으며 아무것도 바꾸지 않는다.
+    // 같은 스레드에서 Collect까지 다른 상태 변화가 없으면 Collect도 이 이유로는 거부하지 않는다.
+    //
+    // 사용 예(구조 undo가 쓰기 전에 거부 — Docs/Design/RocksStrata 17.11절):
+    //   if (auto ready = registry.CheckCollect(access); !ready) { return ready; }
+    Result<void> CheckCollect(const ObjectAccessContext&) const noexcept;
     // Begin/Step은 Borrow=0·활성 생성=0인 소유 스레드 safepoint에서만 진행한다.
     // slice 사이에는 mutator를 재개하며 root/간선/신규 게시가 삽입 장벽을 거친다.
     Result<void> BeginCollection(const ObjectAccessContext&) noexcept;

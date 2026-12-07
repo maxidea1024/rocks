@@ -3,6 +3,7 @@
 #include <RenderBase/RenderLane.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiRender/UiFramePacket.h>
+#include <UiRender/UiMaterialTable.h>
 
 namespace rocks::ui {
 
@@ -29,7 +30,12 @@ struct UiUploadQueue;
 //   5.6절 개정 74).
 //
 // 스레드: 모든 함수가 lane.Start를 부른 게임 lane 전용이다. 수명: lane과 laneRenderer는 이 객체보다
-// 오래 살고, 이 객체를 부수기 전에 만든 자원을 돌려준다(남은 것은 소멸자가 Retire한다).
+// 오래 살고, 이 객체를 부수기 전에 만든 자원을 돌려준다(남은 것은 소멸자가 Retire하고, 머티리얼은
+// 렌더 lane 표를 비운다 — 같은 laneRenderer에 다시 만들어도 된다).
+// allocator: 텍스처 픽셀(RenderBlob)과 머티리얼 복사본을 만들어 렌더 lane이 놓으므로 다른 스레드의
+// 해제를 허용해야 하고 laneRenderer보다 오래 살아야 한다. 머티리얼 복사본은 프레임보다 오래 사는
+// 소유 배열이다 — LaneTransfer.h의 "가변 목록은 프레임 arena + Span" 규칙의 예외로, RenderBlob과
+// 같은 소유 전달이다.
 class ROCKS_UIRENDER_API LaneUiRenderer final : public UiRenderer {
 public:
     LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
@@ -55,6 +61,30 @@ public:
     Result<void> WaitCapture(uint64 capture) noexcept override;
     Result<void> TakeCapture(uint64 capture, Array<uint8>& rgba) noexcept override;
     Result<void> Flush() noexcept override;
+    // 머티리얼(41.11절 b3a): 기술을 부르는 동안 깊게 복사해 렌더 lane
+    // 표(UiLaneRenderer::Materials)로 넘긴다. 텍스처 칸은 id마다 없음·해제·살아 있음(렌더
+    // handle·크기)으로 바꿔 넘긴다. UpdateMaterial은 검사 뒤 값만 보류하고
+    // FlushMaterialUpdates(RecordWindows 맨 앞)가 id마다 한 번 보낸다(41.12절 4항).
+    Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept override;
+    Result<void> UpdateMaterial(UiMaterialId material,
+                                Span<const material::MaterialParameterInfo> parameters,
+                                Span<const UiTextureId> textures) noexcept override;
+    void ReleaseMaterial(UiMaterialId material) noexcept override;
+    Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
+    bool HasPendingMaterialUpdates() const noexcept override;
+    WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
+
+    // 보류한 머티리얼 갱신을 id마다 렌더 lane 작업 하나로 보낸다(41.12절 4항). 텍스처 칸은 이때
+    // 렌더 lane 값으로 바꾼다(그 사이 해제된 텍스처는 Missing). 게시에 실패한 id는 보류로 남아 다음
+    // Flush에서 다시 보내고 Error 로그를 id마다 한 번 남긴다. RecordWindows가 맨 앞에서 부른다 —
+    // 호스트가 따로 부를 일은 없다.
+    void FlushMaterialUpdates() noexcept;
+
+    // 머티리얼 artifact를 고를 품질이다(기본 None — 엔진 호스트는 렌더러와 같은 값을 넣는다). 렌더
+    // lane 표가 모든 머티리얼을 다시 판정한다. 오류: lane 작업 게시 실패.
+    Result<void> SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
+
+    usize LiveMaterials() const noexcept;
 
     // lane 쪽 짝이다(그 lane 작업 값에 담는다 — 렌더 lane 객체 주소).
     UiLaneRenderer& LaneRenderer() const noexcept {
@@ -84,6 +114,30 @@ private:
         uint32 height = 0;
     };
 
+    // 게임 lane 머티리얼 기록이다(갱신 검사·텍스처 변경 재게시 — 41.11절 4항, 보류 갱신 — 41.12절
+    // 4항).
+    struct MaterialEntry {
+        explicit MaterialEntry(Allocator& allocator) noexcept
+            : parameters(allocator), textures(allocator), pendingValues(allocator),
+              pendingTextures(allocator) {
+        }
+
+        // 등록 때 파라미터 표다(갱신의 수·키·종류 검사).
+        Array<material::MaterialParameterInfo> parameters;
+        uint32 referencedTextureCount = 0;
+        // 렌더 lane에 보낸 텍스처 id다(텍스처 크기 변경·해제 재게시가 본다).
+        Array<UiTextureId> textures;
+        // 보내지 않은 마지막 갱신이다(pending일 때만 뜻이 있다 — 할당은 재사용한다).
+        Array<material::MaterialParameterValue> pendingValues;
+        Array<UiTextureId> pendingTextures;
+        bool pending = false;
+        // Flush 게시 실패를 알렸는지다(성공하면 다음 실패를 다시 알린다).
+        bool flushFailureReported = false;
+        // 게시가 실패해 다음에 그리는 프레임을 기다리는지다(다시 그리기를 요청하지 않는다 —
+        // 41.12절 4항). 새 UpdateMaterial이 지운다.
+        bool retrying = false;
+    };
+
     Result<render::RenderHandle>
     CreateDeviceTexture(const UiTextureDesc& desc, Span<const uint8> pixels,
                         SharedPtr<detail::UiUploadFence> upload = {}) noexcept;
@@ -91,12 +145,26 @@ private:
     // 마지막 묶음 제출 뒤 게시한 추적 텍스처 생성이 있으면 묶음 제출 작업을 게시한다(게임 lane —
     // 완료 질의가 const라 표지는 mutable이다).
     void PostUploadSubmit() const noexcept;
+    // 텍스처 id들을 렌더 lane 칸 값으로 바꾼다(없음·해제·살아 있음).
+    Result<void> MakeTextureInputs(Span<const UiTextureId> ids,
+                                   Array<UiMaterialTextureInput>& inputs) const noexcept;
+    // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
+    // 텍스처 Retire보다 먼저 부른다).
+    void PostMaterialTextureUpdates(UiTextureId texture) noexcept;
+    // 렌더 lane 머티리얼 표를 비운다(소멸자 — 41.11절 b3a 리뷰 2항).
+    void ClearMaterials() noexcept;
 
     Allocator& allocator_;
     render::RenderLane& lane_;
     UiLaneRenderer& laneRenderer_;
     SlotArray<TextureEntry> textures_;
     SlotArray<WindowEntry> windows_;
+    SlotArray<MaterialEntry> materials_;
+    // 보류 갱신이 있는 머티리얼 수와 그중 재시도 중인 수다.
+    usize pendingMaterials_ = 0;
+    usize retryingMaterials_ = 0;
+    // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).
+    SharedPtr<UiRendererLifetime> lifetime_;
     // 요청했고 아직 가져가지 않은 화면 읽기 번호다(모르는 번호 NotFound와 대기 중 NotReady를
     // 가른다).
     Array<uint64> captures_;

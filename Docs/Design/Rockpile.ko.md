@@ -568,7 +568,7 @@ AssetSystem 9절의 `NuggetBackend { Get, Put, Remove, Touch }`(`.rnug` 통째·
 ### 12.1 계층과 세션 고정
 
 - `NuggetCache` = Memory(프로세스 안) → 선택된 backend 하나(`NuggetRockpileBackend` 또는 `NuggetFileSystemBackend`).
-- 선택: `Config/AssetNuggets.json`의 `backend`. `rockpile`·`filesystem`·`off`는 그대로, `auto`는 프로세스 시작 때 Rockpile에 접속(필요하면 자동 실행)되면 `rockpile`, 아니면 `filesystem`(경고). 결정은 프로세스 시작 때 한 번이고, 자식 프로세스는 부모의 결정을 물려받는다. 도중 실패는 "캐시 없음"으로만 내려간다(R-2). 서로 다른 최상위 프로세스(에디터와 별도 쿠킹 명령)는 다른 결정을 할 수 있으며, 각각은 일관된다.
+- 선택: `Config/AssetNuggets.json5`의 `backend`. `rockpile`·`filesystem`·`off`는 그대로, `auto`는 프로세스 시작 때 Rockpile에 접속(필요하면 자동 실행)되면 `rockpile`, 아니면 `filesystem`(경고). 결정은 프로세스 시작 때 한 번이고, 자식 프로세스는 부모의 결정을 물려받는다. 도중 실패는 "캐시 없음"으로만 내려간다(R-2). 서로 다른 최상위 프로세스(에디터와 별도 쿠킹 명령)는 다른 결정을 할 수 있으며, 각각은 일관된다.
 - 세션 고정: 첫 접속의 (저장소 Guid, upstream 구성 해시)를 고정한다. 바뀌면(서버 재시작으로 다른 저장소·upstream이 열림, 6.6절 빈 저장소 교체 포함) 그 세션은 "캐시 없음"으로 내린다.
 - key → (RecordDigest, 판 번호, 값별 표현)을 세션 동안 고정한다.
   - 한 Record의 값은 한 판에서만 모은다. 값을 나눠 받을 때는 기대 digest·표현을 싣는다(8.4·8.6절).
@@ -619,7 +619,7 @@ Build 의존 순환의 SCC 구성원은 함께 만들어지므로 **SCC 하나�
 
 | 대상 | 규칙 |
 |---|---|
-| `Config/AssetNuggets.json`(버전 관리, 프로젝트) | `backend`(12.1절), `required`, `localPath`(FileSystem), `generation`(프로젝트 세대). **너겟 키·cookKey에 들어가지 않는다** — 예외는 프로젝트 세대 값 하나다(엔진 세대와 함께 키에 들어간다, 11.4절·AssetSystem 9.1절 결정 4) |
+| `Config/AssetNuggets.json5`(버전 관리, 프로젝트) | `backend`(12.1절), `required`, `localPath`(FileSystem), `generation`(프로젝트 세대). **너겟 키·cookKey에 들어가지 않는다** — 예외는 프로젝트 세대 값 하나다(엔진 세대와 함께 키에 들어간다, 11.4절·AssetSystem 9.1절 결정 4) |
 | 사용자·기계 설정 | 제어 디렉터리 `config.json`과 환경 변수 allowlist(`ROCKS_ROCKPILE_HOME`·`ROCKS_ROCKPILE_EXE`·`ROCKS_ROCKPILE_TOKEN_FILE` 등): upstream URL·토큰 파일 경로·저장소 루트·자동 실행 끄기 |
 | `--verify-nuggets` | 적중 결과와 재생성 결과를 대조. 불일치면 두 digest와 출처를 보고한다(어느 쪽이 틀렸는지 판정하지 않는다). 대상 계층은 `--verify-nuggets-source=local`·`=remote`(기본 둘 다, AssetSystem 13절 옵션 문법) |
 | `nugget-gc` | NuggetFileSystemBackend 전용. Rockpile이면 `rockpile gc`로 위임하고 옵션 대응(`--max-bytes` → 물리 `maxBytes`, `--unused-days` → `maxUnusedDays`)을 따른다 |
@@ -770,7 +770,7 @@ Programs/
 - **Compression.ko.md**: 213–214행·1268–1270행에 결과 압축과 저장 압축 구분, 14.1절에 `Codec` 저장 머리(`RCDC`) 형식.
 - **RepositoryLayout.ko.md**: `Programs/Rocks.Rockpile.*` 트리.
 - **PlatformLayer.ko.md**: P1 프로세스·로컬 채널 행.
-- **CoreDataFoundations.ko.md** 132행: `AssetNuggets.json`은 키에 들어가지 않는다.
+- **CoreDataFoundations.ko.md** 132행: `AssetNuggets.json5`은 키에 들어가지 않는다.
 - **Serialization 구현 문서**: 언어 사이 정본(명세 파일·골든 파일 위치).
 - **README.md**: 설계 문서 목록.
 - **global.json**: SDK를 런타임 10.0.15 이상을 포함하는 패치로 올린다(13.6절).
@@ -819,7 +819,7 @@ R3 project store, R4 BuildArtifactCache, OIDC, 로컬 파일 참조(큰 blob을 
 | 프로토콜·보안, 정합성 | 중요 | C++ 계약의 스레드·수명·취소·`Name` bucket | Task 관례·소유권 이전·고정 ASCII bucket(12.2절) |
 | 프로토콜·보안 | 중요 | 사용자 단위 공유가 처리기 버전 누락의 피해 범위를 넓힘 | 위험으로 명시(11.4절) |
 | 프로토콜·보안, 정합성 | 중요 | CI·터미널에서 분리 실행의 handle 상속·job·신호 | 10.4절 실행 규칙 |
-| 정합성 | 중요 | `--verify-nuggets`·`nugget-gc`·AssetNuggets.json 대응 없음 | 12.4절 |
+| 정합성 | 중요 | `--verify-nuggets`·`nugget-gc`·AssetNuggets.json5 대응 없음 | 12.4절 |
 | 정합성 | 중요 | SCC 원자 게시 단위 | SCC 하나 = Record 하나(12.3절) |
 | 정합성 | 중요 | 완료 기준이 A4·A5에 의존 | R1a·R1b 분리(2절) |
 | 정합성 | 중요 | PlatformBase TCP 소켓은 NetCore 계획과 충돌, C++ HTTP는 범용 기능 중복 | TCP·HTTP를 C++에 넣지 않고 `LocalChannel`·프레임(8.1·12.6절) |

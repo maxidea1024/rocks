@@ -1,0 +1,457 @@
+#include "SubtreeRecord.h"
+
+#include <EditorBackend/EditorBackendLog.h>
+
+#include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
+#include <Object/FieldCodecHooks.h>
+#include <Object/ObjectRegistry.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <Platform/Fatal.h>
+#include <World/Level.generated.h>
+#include <World/Level.h>
+#include <World/World.h>
+
+namespace rocks::editor::detail {
+
+namespace {
+
+// 스냅샷의 강한 외부 참조는 모두 import로 쓴다(17.5절 — Admit: 들어오는 강한 참조를 끊은 뒤라
+// 바깥 대상은 살아 있는 객체다).
+struct ImportAllExternals final : FieldCodecHooks {
+    Result<ExternalAdmission>
+    AdmitExternalReference(const ExternalReferenceInfo&) noexcept override {
+        return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
+    }
+};
+
+// 회수가 끝나 붙잡힌 노드인지다(아니면 회수 대기 — 외부 Borrow 등).
+bool IsReclaimed(World& world, ObjectHandle node) noexcept {
+    auto state = world.Objects().InspectLifecycle(world.Access(), node);
+    return state && state.Value() == ObjectLifecycle::Retired;
+}
+
+} // namespace
+
+SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind) noexcept
+    : allocator_(allocator), world_(world), kind_(kind), entries_(allocator), objects_(allocator),
+      covered_(allocator) {
+}
+
+Result<void> SubtreeRecord::AddRoot(ObjectHandle root) noexcept {
+    auto made = UniquePtr<SubtreeEntry>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value()->root = root;
+    return entries_.TryPushBack(Move(made.Value()));
+}
+
+Result<void> SubtreeRecord::DescribePresent() noexcept {
+    if (!AnyPresent()) {
+        return Result<void>::Success();
+    }
+
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->present) {
+            continue;
+        }
+
+        if (auto described = Describe(*entry); !described) {
+            return described;
+        }
+    }
+
+    return RebuildObjects();
+}
+
+Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
+    entry.nodes.Clear();
+    if (auto collected = world_.CollectSubtree(entry.root, entry.nodes); !collected) {
+        return collected;
+    }
+
+    auto level = world_.GetActorLevel(entry.root);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    entry.level = level.Value();
+    const ObjectHandle root = entry.root;
+    bool listed = false;
+    usize position = 0;
+    auto found = world_.With<Level>(entry.level, [&](Level& value) noexcept {
+        const Span<const ObjectHandle> actors = value.Actors();
+        for (usize index = 0; index < actors.Size() && !listed; ++index) {
+            listed = actors[index] == root;
+            position = index;
+        }
+    });
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    // GetActorLevel이 준 Level의 actors에 없으면 World 장부가 어긋났다(계약 위반).
+    if (!listed) {
+        platform::Fatal("An actor is missing from the actor list of its own level");
+    }
+
+    entry.position = static_cast<uint32>(position);
+    return Result<void>::Success();
+}
+
+Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
+    ImportAllExternals hooks;
+    ObjectGraphSaveOptions options;
+    options.externals = GraphExternalPolicy::Admit;
+    options.weakExternals = GraphWeakExternalPolicy::Import;
+    options.writeNodeTable = true;
+    options.unsaveable = UnsaveablePolicy::Keep;
+    options.hooks = &hooks;
+    auto saved = SaveObjectGraphSet(allocator_, world_.Objects(), world_.Access(),
+                                    entry.nodes.View(), options);
+    if (!saved) {
+        return Result<void>::Failure(saved.Error());
+    }
+
+    entry.imports.Clear();
+    if (auto reserved = entry.imports.TryReserve(saved.Value().Externals().Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const GraphExternal& external : saved.Value().Externals()) {
+        (void)entry.imports.TryPushBack(external.target);
+    }
+
+    PinImports(entry, saved.Value().Externals());
+    entry.snapshot = saved.Value().TakeBytes();
+    return Result<void>::Success();
+}
+
+void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept {
+    // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다(UE
+    // FTransaction::AddReferencedObjects — 17.11절 c2 리뷰). 약한 import는 쥐지 않는다.
+    entry.pins.Clear();
+    usize strong = 0;
+    for (const GraphExternal& external : externals) {
+        strong += external.weakOnly ? 0 : 1;
+    }
+
+    usize failed = 0;
+    ErrorCode firstError = ErrorCode::None;
+    if (auto reserved = entry.pins.TryReserve(strong); !reserved) {
+        failed = strong;
+        firstError = reserved.Error();
+    }
+
+    for (usize index = 0; failed == 0 && index < externals.Size(); ++index) {
+        if (externals[index].weakOnly) {
+            continue;
+        }
+
+        auto pin = world_.Objects().TryPin<Object>(world_.Access(), externals[index].target);
+        if (!pin) {
+            ++failed;
+            firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
+            continue;
+        }
+
+        (void)entry.pins.TryPushBack(Move(pin.Value()));
+    }
+
+    if (failed != 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                     "alive ({Error}); restoring it may fail",
+                     failed, entry.root.slot, ErrorCodeName(firstError));
+    }
+}
+
+Result<void> SubtreeRecord::RebuildObjects() noexcept {
+    usize total = 0;
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        total += entry->nodes.Size();
+    }
+
+    // 새 배열에 만든 뒤 맞바꾼다 — 할당이 실패하면 옛 덮개가 남아 고정 제외가 사라지지 않는다.
+    Array<ObjectHandle> objects(allocator_);
+    Array<ObjectHandle> covered(allocator_);
+    Result<void> reserved = objects.TryReserve(total);
+    if (reserved) {
+        reserved = covered.TryReserve(total);
+    }
+
+    if (!reserved) {
+        return reserved;
+    }
+
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        (void)objects.TryAppend(entry->nodes.View());
+    }
+
+    (void)covered.TryAppend(objects.View());
+    algo::Sort(covered.View(), &ObjectHandleLess);
+    objects_ = Move(objects);
+    covered_ = Move(covered);
+    return Result<void>::Success();
+}
+
+Result<void> SubtreeRecord::Detach() noexcept {
+    if (!AnyPresent()) {
+        return Result<void>::Success();
+    }
+
+    if (auto described = DescribePresent(); !described) {
+        return described;
+    }
+
+    // 모두 찍은 뒤 모두 파괴한다(17.3절 3단계) — 하나라도 못 찍으면 아무것도 바꾸지 않는다.
+    Result<void> prepared = Result<void>::Success();
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present && prepared) {
+            prepared = Snapshot(*entry);
+        }
+    }
+
+    if (!prepared) {
+        for (UniquePtr<SubtreeEntry>& entry : entries_) {
+            if (entry->present) {
+                entry->snapshot.Empty();
+                entry->imports.Empty();
+                entry->pins.Empty();
+            }
+        }
+
+        return prepared;
+    }
+
+    ErrorCode firstError = ErrorCode::None;
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->present) {
+            continue;
+        }
+
+        if (auto destroyed = world_.DestroyActor(entry->root, entry->hold); !destroyed) {
+            Log::Warning(LogEditorBackend, "Actor #{Slot} could not be deleted ({Error})",
+                         entry->root.slot, ErrorCodeName(destroyed.Error()));
+            firstError = firstError == ErrorCode::None ? destroyed.Error() : firstError;
+            entry->snapshot.Empty();
+            entry->imports.Empty();
+            entry->pins.Empty();
+            continue;
+        }
+
+        entry->present = false;
+        entry->changed = true;
+        reclaimDue_ = true;
+    }
+
+    // 정리(이름 놓기 — 17.3절 5단계). 회수는 Finish다.
+    if (auto settled = world_.Settle(); !settled) {
+        Log::Warning(LogEditorBackend, "Deleting actors could not settle the world ({Error})",
+                     ErrorCodeName(settled.Error()));
+    }
+
+    // 되살리기는 (Level, 위치) 오름차순이다 — 없앨 때의 색인이라 같은 Level의 여러 항목이 원래
+    // 순서로 돌아간다.
+    algo::Sort(entries_.View(), [](const UniquePtr<SubtreeEntry>& left,
+                                   const UniquePtr<SubtreeEntry>& right) noexcept {
+        if (!(left->level == right->level)) {
+            return ObjectHandleLess(left->level, right->level);
+        }
+
+        return left->position < right->position;
+    });
+    if (auto rebuilt = RebuildObjects(); !rebuilt) {
+        Log::Warning(LogEditorBackend, "A deleted actor list could not be reordered ({Error})",
+                     ErrorCodeName(rebuilt.Error()));
+    }
+
+    return firstError == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(firstError);
+}
+
+void SubtreeRecord::Finish() noexcept {
+    if (!reclaimDue_) {
+        return;
+    }
+
+    // 동기 회수로 슬롯을 붙잡는다(17.3절 5단계). 회수되지 않은 노드는 회수 대기다.
+    reclaimDue_ = false;
+    if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
+        Log::Warning(LogEditorBackend,
+                     "Deleting actors could not collect the deleted objects ({Error})",
+                     ErrorCodeName(collected.Error()));
+    }
+
+    usize pending = 0;
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present) {
+            continue;
+        }
+
+        for (const ObjectHandle node : entry->nodes) {
+            pending += IsReclaimed(world_, node) ? 0 : 1;
+        }
+    }
+
+    if (pending > 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} deleted object(s) are not reclaimed yet (still borrowed or pinned); "
+                     "undo collects again before restoring them",
+                     pending);
+    }
+}
+
+Result<void> SubtreeRecord::RestoreAll() noexcept {
+    bool pending = false;
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present) {
+            continue;
+        }
+
+        for (const ObjectHandle node : entry->nodes) {
+            pending = pending || !IsReclaimed(world_, node);
+        }
+    }
+
+    // 회수 대기 노드는 다시 수집한다(17.3절 5단계 — 그래도 남으면 RestoreActor가 실패한다).
+    if (pending) {
+        if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
+            Log::Warning(LogEditorBackend,
+                         "Restoring actors could not collect the deleted objects ({Error})",
+                         ErrorCodeName(collected.Error()));
+        }
+    }
+
+    // 실패한 항목은 없음으로 두고 나머지를 계속 되살린다(첫 오류를 돌려준다 — 같은 방향을 다시
+    // 적용하면 남은 항목만 한다).
+    ErrorCode firstError = ErrorCode::None;
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present) {
+            continue;
+        }
+
+        auto restored = world_.RestoreActor(entry->level, entry->snapshot.View(),
+                                            entry->imports.View(), entry->hold, entry->position);
+        if (!restored) {
+            Log::Warning(LogEditorBackend, "Actor #{Slot} could not be restored ({Error})",
+                         entry->root.slot, ErrorCodeName(restored.Error()));
+            firstError = firstError == ErrorCode::None ? restored.Error() : firstError;
+            continue;
+        }
+
+        // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
+        entry->snapshot.Empty();
+        entry->imports.Empty();
+        entry->pins.Empty();
+        entry->hold.Release();
+        entry->present = true;
+        entry->changed = true;
+    }
+
+    return firstError == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(firstError);
+}
+
+bool SubtreeRecord::AnyPresent() const noexcept {
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool SubtreeRecord::AnyAbsent() const noexcept {
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->present) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> SubtreeRecord::CheckApply() const noexcept {
+    if (auto settled = world_.CheckSettle(); !settled) {
+        return settled;
+    }
+
+    return world_.Objects().CheckCollect(world_.Access());
+}
+
+Result<void> SubtreeRecord::Prepare() noexcept {
+    return DescribePresent();
+}
+
+Result<void> SubtreeRecord::Apply(bool toRedoSide) noexcept {
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        entry->changed = false;
+    }
+
+    // redo 쪽은 작업 전 상태다: 삭제면 있음, Spawn이면 없음. 이미 그 쪽인 항목은 그대로다.
+    const bool wantPresent = toRedoSide == (kind_ == Kind::Destroy);
+    return wantPresent ? RestoreAll() : Detach();
+}
+
+usize SubtreeRecord::AppendChanged(Array<ObjectHandle>& revived,
+                                   Array<ObjectHandle>& removed) const noexcept {
+    usize changed = 0;
+    Result<void> listed = Result<void>::Success();
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (!entry->changed) {
+            continue;
+        }
+
+        changed += entry->nodes.Size();
+        if (listed) {
+            listed = (entry->present ? revived : removed).TryAppend(entry->nodes.View());
+        }
+    }
+
+    // 자리는 기록부가 확보했다(Prepare 뒤 Objects() 합) — 넘치면 계약이 어긋났다.
+    if (!listed) {
+        Log::Warning(LogEditorBackend,
+                     "Objects changed by a structural undo could not be listed ({Error}); "
+                     "listeners may miss them",
+                     ErrorCodeName(listed.Error()));
+    }
+
+    return changed;
+}
+
+bool SubtreeRecord::Covers(ObjectHandle handle) const noexcept {
+    return algo::BinarySearch(covered_.View(), handle, &ObjectHandleLess) != algo::NotFound;
+}
+
+usize SubtreeRecord::BoxCount() const noexcept {
+    return entries_.Size();
+}
+
+Span<const ObjectHandle> SubtreeRecord::Objects() const noexcept {
+    return objects_.View();
+}
+
+void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept {
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        for (usize index = entry->pins.Size(); index > 0; --index) {
+            if (covering.Covers(entry->pins[index - 1].Handle())) {
+                (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
+            }
+        }
+    }
+}
+
+usize SubtreeRecord::SnapshotBytes() const noexcept {
+    usize bytes = 0;
+    for (const UniquePtr<SubtreeEntry>& entry : entries_) {
+        bytes += entry->snapshot.Size();
+    }
+
+    return bytes;
+}
+
+} // namespace rocks::editor::detail

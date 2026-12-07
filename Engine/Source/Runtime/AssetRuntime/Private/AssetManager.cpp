@@ -12,13 +12,13 @@ namespace rocks {
 
 AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) noexcept
     : owner(owner), config(config), allocator(*config.loader.allocator),
-      loaderConfig(config.loader), tickets(allocator), deferred(allocator), scopes(allocator),
-      primaries(allocator), packages(allocator), entryPackage(allocator), packageOf(allocator),
-      units(allocator), edges(allocator), edgeNodeOf(allocator), edgeNodes(allocator),
-      freeEdgeNodes(allocator), emptiedEdgeNodes(allocator), published(allocator),
-      changes(allocator), workStack(allocator), mergeSet(allocator), cycleOwners(allocator),
-      cycleTargets(allocator), scratchAssets(allocator), scratchSlots(allocator),
-      deliver(allocator) {
+      loaderConfig(config.loader), discardedAssets(allocator), discardedUnitEnds(allocator),
+      tickets(allocator), deferred(allocator), scopes(allocator), primaries(allocator),
+      packages(allocator), entryPackage(allocator), packageOf(allocator), units(allocator),
+      edges(allocator), edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
+      emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
+      mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
+      scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
 }
 
 AssetManager::Impl::~Impl() {
@@ -512,12 +512,18 @@ Result<AssetManagerPumpResult> AssetManager::Pump(const AssetManagerPumpBudget& 
     result.residentUnitsCreated = impl.createdUnits;
     const bool edgesApplied = static_cast<bool>(impl.ApplyEdgeChanges());
     impl.CompleteTickets();
+    // Discard 통지 자리(11.7절 15)도 여기서 잡는다 — 못 잡으면 이 Pump는 (7)을 건너뛴다.
+    impl.discardedAssets.Clear();
+    impl.discardedUnitEnds.Clear();
     if (edgesApplied && impl.scratchAssets.TryReserve(impl.packages.Size()) &&
-        impl.scratchSlots.TryReserve(impl.packages.Size())) {
+        impl.scratchSlots.TryReserve(impl.packages.Size()) &&
+        impl.discardedAssets.TryReserve(impl.packages.Size()) &&
+        impl.discardedUnitEnds.TryReserve(impl.units.Size())) {
         impl.JudgeClosing();
         impl.releasedPackages = 0;
         result.discardedPackages = impl.ProcessClosing(budget.maxDiscards);
         result.releasedPackages = impl.releasedPackages;
+        impl.NotifyDiscards();
     }
 
     result.callbacks = impl.DeliverCallbacks();
@@ -758,6 +764,77 @@ Result<AssetLease> AssetManager::DuplicateLease(const AssetLease& lease) noexcep
 
     // 복제본은 scope가 없다(11.7절 14).
     return impl.MakeLease(impl.Slot(lease.slot_).package, ManagerNoIndex);
+}
+
+Result<AssetDiscardObserverId> AssetManager::AddDiscardObserver(AssetDiscardObserver observer,
+                                                                void* user) noexcept {
+    using Out = AssetDiscardObserverId;
+    if (impl_ == nullptr) {
+        return Result<Out>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<Out>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.inCallback) {
+        return Result<Out>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (impl.shutDown) {
+        return Result<Out>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (observer == nullptr) {
+        return Result<Out>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (impl.discardObserverCount >= MaxAssetDiscardObservers) {
+        return Result<Out>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    ManagerDiscardObserver& entry = impl.discardObservers[impl.discardObserverCount++];
+    entry.observer = observer;
+    entry.user = user;
+    entry.id = impl.nextDiscardObserver++;
+    return Result<Out>::Success(Out{entry.id});
+}
+
+Result<void> AssetManager::RemoveDiscardObserver(AssetDiscardObserverId id) noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.inCallback) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // Shutdown 뒤에는 통지가 없으므로 해제할 것도 없다(11.7절 15).
+    if (impl.shutDown) {
+        return Result<void>::Success();
+    }
+
+    for (uint32 index = 0; index < impl.discardObserverCount; ++index) {
+        if (impl.discardObservers[index].id != id.value || id.value == 0) {
+            continue;
+        }
+
+        // 등록 순서를 지키도록 뒤 칸을 당긴다.
+        for (uint32 next = index + 1; next < impl.discardObserverCount; ++next) {
+            impl.discardObservers[next - 1] = impl.discardObservers[next];
+        }
+
+        impl.discardObservers[--impl.discardObserverCount] = ManagerDiscardObserver{};
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
 }
 
 void AssetLease::Drop() noexcept {

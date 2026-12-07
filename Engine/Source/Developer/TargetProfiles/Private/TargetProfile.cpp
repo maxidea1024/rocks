@@ -21,7 +21,7 @@ using reflection_text::TextDiagnostics;
 // bulk 정렬 범위다(쿠킹 패키지 writer와 같다 — PackageWriteOptions).
 constexpr uint32 ProfileBulkAlignmentMin = 8;
 constexpr uint32 ProfileBulkAlignmentMax = 65536;
-constexpr StringView ProfileJsonExtension = ".json";
+constexpr StringView ProfileJsonExtension = ".json5";
 
 Result<void> ProfileFail(TargetProfileFailure* failure, TargetProfileFile file,
                          TargetProfileField field, ErrorCode error, uint32 index = 0) noexcept {
@@ -252,9 +252,12 @@ Result<void> ApplyConfigJsonFile(Allocator& allocator, platform::FileSystem& fil
         return Result<void>::Success();
     }
 
+    // 사람이 고치는 설정 파일이라 JSON5로 읽는다(Docs/Design/ConfigSystem.ko.md 4.1절).
     JsonDocument document(allocator);
+    JsonReadOptions read;
+    read.syntax = JsonSyntax::Json5;
     const JsonError parsed =
-        document.Parse(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()));
+        document.Parse(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), read);
     if (!parsed.Succeeded()) {
         if (parsed.code == JsonErrorCode::OutOfMemory) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);

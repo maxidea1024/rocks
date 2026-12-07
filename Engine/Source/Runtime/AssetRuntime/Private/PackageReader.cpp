@@ -1295,6 +1295,16 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "SoundGraphCompileFailed";
     case AssetDiagnosticCode::SoundGraphNoFinish:
         return "SoundGraphNoFinish";
+    case AssetDiagnosticCode::PrefabNodeTableMismatch:
+        return "PrefabNodeTableMismatch";
+    case AssetDiagnosticCode::PrefabDuplicateNodeGuid:
+        return "PrefabDuplicateNodeGuid";
+    case AssetDiagnosticCode::PrefabUnsaveableNode:
+        return "PrefabUnsaveableNode";
+    case AssetDiagnosticCode::PrefabExternalReference:
+        return "PrefabExternalReference";
+    case AssetDiagnosticCode::PrefabNodeLimit:
+        return "PrefabNodeLimit";
     }
 
     return "Unknown";

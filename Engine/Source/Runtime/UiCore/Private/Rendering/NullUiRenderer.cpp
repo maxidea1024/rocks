@@ -1,5 +1,7 @@
 #include <UiCore/Rendering/NullUiRenderer.h>
 
+#include <Core/Move.h>
+
 namespace rocks::ui {
 
 namespace {
@@ -16,8 +18,8 @@ bool PixelsMatch(const UiTextureDesc& desc, Span<const uint8> pixels) noexcept {
 } // namespace
 
 NullUiRenderer::NullUiRenderer(Allocator& allocator) noexcept
-    : UiRenderer(allocator), textures_(allocator), windows_(allocator), materials_(allocator),
-      captures_(allocator) {
+    : UiRenderer(allocator), allocator_(allocator), textures_(allocator), windows_(allocator),
+      materials_(allocator), captures_(allocator) {
 }
 
 Result<UiWindowSurfaceId>
@@ -105,13 +107,22 @@ Result<UiMaterialId> NullUiRenderer::CreateMaterial(const UiMaterialDesc& desc) 
         return Result<UiMaterialId>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!lifetime_) {
+        auto made = SharedPtr<UiRendererLifetime>::TryMake(allocator_);
+        if (!made) {
+            return Result<UiMaterialId>::Failure(made.Error());
+        }
+
+        lifetime_ = Move(made.Value());
+    }
+
     return materials_.TryAdd({desc.parameters.Size(), desc.referencedTextureCount});
 }
 
 Result<void> NullUiRenderer::UpdateMaterial(UiMaterialId material,
                                             Span<const material::MaterialParameterInfo> parameters,
                                             Span<const UiTextureId> textures) noexcept {
-    const MaterialShape* shape = materials_.Find(material);
+    MaterialShape* shape = materials_.Find(material);
     if (shape == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -121,11 +132,21 @@ Result<void> NullUiRenderer::UpdateMaterial(UiMaterialId material,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!shape->pending) {
+        shape->pending = true;
+        ++pendingMaterials_;
+    }
+
     ++stats_.materialUpdates;
     return Result<void>::Success();
 }
 
 void NullUiRenderer::ReleaseMaterial(UiMaterialId material) noexcept {
+    // 보류 갱신은 버린다(41.12절 4항).
+    if (const MaterialShape* shape = materials_.Find(material); shape && shape->pending) {
+        --pendingMaterials_;
+    }
+
     if (materials_.TryRemove(material) && material == defaultMaterial_) {
         defaultMaterial_ = NoUiMaterial;
     }
@@ -138,6 +159,14 @@ Result<void> NullUiRenderer::SetDefaultMaterial(UiMaterialId material) noexcept 
 
     defaultMaterial_ = material;
     return Result<void>::Success();
+}
+
+bool NullUiRenderer::HasPendingMaterialUpdates() const noexcept {
+    return pendingMaterials_ > 0;
+}
+
+WeakPtr<UiRendererLifetime> NullUiRenderer::LifetimeToken() const noexcept {
+    return lifetime_;
 }
 
 Result<bool> NullUiRenderer::IsInitialUploadComplete(UiTextureId texture) const noexcept {
@@ -184,6 +213,14 @@ Result<void> NullUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     for (const UiSurfacePass& pass : buffer.Passes()) {
         if (!textures_.IsValid(pass.target)) {
             ++stats_.passesSkipped;
+        }
+    }
+
+    // 보류 갱신은 이 프레임과 함께 보낸 것으로 본다(실제 렌더러의 RecordWindows Flush).
+    for (usize index = 0; pendingMaterials_ > 0 && index < materials_.SlotCount(); ++index) {
+        if (MaterialShape* shape = materials_.FindAt(index); shape && shape->pending) {
+            shape->pending = false;
+            --pendingMaterials_;
         }
     }
 

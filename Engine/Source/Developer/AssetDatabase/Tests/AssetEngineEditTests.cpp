@@ -343,7 +343,7 @@ TEST(AssetSources_EngineRootReserved) {
     CHECK(location.root.View() == EngineSourceRootName &&
           location.relative.View() == "SourceArt/Base.png");
 
-    REQUIRE(scene.files.AddFile("Config/AssetSources.json",
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json5",
                                 BytesOf("{\"roots\": {\"Art\": \"Art\", \"engine\": \"X\"}}")));
     AssetDiagnostic failure;
     auto reserved = roots.Load(scene.files, &failure);
@@ -357,18 +357,18 @@ TEST(AssetSources_EngineRootReserved) {
         "{\"roots\": {\"Art\": \"Art\", \"Core\": \"Engine/SourceArt\"}}",
     };
     for (const char* text : overlapping) {
-        scene.files.Remove("Config/AssetSources.json");
-        REQUIRE(scene.files.AddFile("Config/AssetSources.json", BytesOf(text)));
+        scene.files.Remove("Config/AssetSources.json5");
+        REQUIRE(scene.files.AddFile("Config/AssetSources.json5", BytesOf(text)));
         AssetDiagnostic overlap;
         auto rejected = roots.Load(scene.files, &overlap);
         CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument &&
               overlap.code == AssetDiagnosticCode::InvalidSource && overlap.detail == 2);
     }
 
-    scene.files.Remove("Config/AssetSources.json");
-    REQUIRE(scene.files.AddFile("Config/AssetSources.json",
-                                BytesOf("{\"roots\": {\"Sibling\": \"EngineArt\"}}")));
-    REQUIRE(roots.Load(scene.files));
+    scene.files.Remove("Config/AssetSources.json5");
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json5",
+                                BytesOf("// JSON5\n{ roots: { Sibling: 'EngineArt', }, }")));
+    REQUIRE(roots.Load(scene.files)); // 사람이 고치는 파일이라 JSON5로 읽는다(Config 4.1절)
     CHECK(roots.Roots().Size() == 3);
 
     // 엔진 안 프로젝트의 기본 Project 루트: 그 아래 원본도 `Engine` 루트다.
@@ -388,7 +388,7 @@ TEST(AssetSources_EngineRootReserved) {
     ProjectLayout plain(env.allocator);
     REQUIRE(plain.Initialize(scene.root.Root(), StringView()));
     AssetSourceRoots plainRoots(env.allocator, plain);
-    scene.files.Remove("Config/AssetSources.json");
+    scene.files.Remove("Config/AssetSources.json5");
     REQUIRE(plainRoots.Load(scene.files));
     CHECK(plainRoots.Roots().Size() == 1 &&
           plainRoots.Roots()[0].name.View() == ProjectSourceRootName);

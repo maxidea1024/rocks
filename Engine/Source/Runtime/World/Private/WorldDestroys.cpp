@@ -109,8 +109,14 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
     // Object::Destroy로 우회 파괴되어 접근할 수 없는 Component도 회수 요청은 그대로 한다. 그 전에
     // 색인에서 빼 복구가 World의 요청을 우회 파괴로 보지 않게 한다(사본 Tick 등록도 해제 — 우회
     // 파괴된 Component는 ticks_를 읽을 수 없다).
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    const bool discard =
+        entry != nullptr && entry->component == component && entry->discardOnDestroy;
     ForgetComponent(component);
     RequestDestroyOwned(component);
+    if (discard) {
+        DiscardOwnedNames(component);
+    }
     gcPending_ = true;
     destroyedDuringCycle_ = true;
 }
@@ -221,7 +227,12 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         }
     }
 
+    const bool discard = record->discardOnDestroy;
     RequestDestroyOwned(actor);
+    if (discard) {
+        DiscardOwnedNames(actor);
+    }
+
     // 파괴 요청을 거치지 않은 정리(World API 밖 파괴·종료)도 Entity 색인에서 뺀다.
     if (const ActorRecord* forgotten = FindActorRecord(actor)) {
         ForgetEntityId(*forgotten);
@@ -229,6 +240,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 
     const SlotHandle slot = *actorIndex_.Find(actor.slot);
     actorIndex_.Erase(actor.slot);
+    componentNameCounters_.Erase(actor.slot);
     auto removed = actors_.TryRemove(slot);
     (void)removed;
     ++destroyedTotal_;
@@ -301,7 +313,7 @@ void World::FlushDestroys() noexcept {
     FinishLevelDestroys();
 }
 
-Result<void> World::SettleForSave() noexcept {
+Result<void> World::CheckSettle() const noexcept {
     if (inTick_ || hookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -311,6 +323,14 @@ Result<void> World::SettleForSave() noexcept {
                                                                    : ErrorCode::ShuttingDown);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> World::Settle() noexcept {
+    if (auto entered = CheckSettle(); !entered) {
+        return entered;
+    }
+
     ObjectAccessScope scope(Access());
     for (uint32 pass = 0; pass < MaxSettlePasses; ++pass) {
         // Tick과 같은 순서다: 편집 효과(Tick 시작) -> 우회 파괴 복구 -> 파괴 정리(빈 Level 회수
@@ -318,10 +338,10 @@ Result<void> World::SettleForSave() noexcept {
         FlushDeferredEditEffects();
         (void)RepairBypassedObjects();
         FlushDestroys();
-        // 파괴 정리 hook이 World API 밖에서 또 파괴했을 수 있다(IsSaveSettled는 Registry의 파괴
+        // 파괴 정리 hook이 World API 밖에서 또 파괴했을 수 있다(IsSettled는 Registry의 파괴
         // 요청 목록을 보지 않는다) — 복구할 것이 있었으면 다음 회차가 정리한다.
         const bool repaired = RepairBypassedObjects();
-        if (!repaired && IsSaveSettled()) {
+        if (!repaired && IsSettled()) {
             return Result<void>::Success();
         }
     }
@@ -335,7 +355,7 @@ Result<void> World::SettleForSave() noexcept {
     return Result<void>::Failure(ErrorCode::Busy);
 }
 
-bool World::IsSaveSettled() const noexcept {
+bool World::IsSettled() const noexcept {
     if (inTick_ || hookDepth_ != 0 || pendingEditEffects_.Size() != 0 ||
         destroyActors_.Size() != 0 || destroyComponents_.Size() != 0) {
         return false;

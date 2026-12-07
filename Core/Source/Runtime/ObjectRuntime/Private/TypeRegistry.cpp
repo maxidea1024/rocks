@@ -303,7 +303,8 @@ void TypeRegistry::DestroyRecord(Record* record) noexcept {
             Record* targets[] = {record->fieldTypes[index],
                                  record->fieldKeyTypes ? record->fieldKeyTypes[index] : nullptr};
             for (Record* target : targets) {
-                if (!target) {
+                // 자기 대상(XF-D28)은 의존 계수를 올리지 않았다.
+                if (!target || target == record) {
                     continue;
                 }
 

@@ -1,0 +1,135 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Result.h>
+#include <Graphics/DeviceTypes.h>
+#include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderData/PostSettings.h>
+#include <RenderGraph/RenderGraph.h>
+
+// 후처리 사슬(PostChain)의 그래프 쪽이다(Docs/Design/Renderer 29장 RS6a–c). view 하나의
+// SceneColor를 histogram(PC6) → 노출 → bloom(PC7) → CombineLUT → tone map(PC8) → FXAA(PC9) →
+// spatial upscale(PC10)으로 표시 색에 옮긴다. 노출은 직전 프레임 노출 텍스처(이력)를 읽어 적응한다.
+// 출력은 스왑체인(호스트 표시 대상) 또는 그래프 텍스처의 출력 사각형이다. RendererGpu가 view의 장면
+// pass 뒤에 넣고, 시험은 합성 SceneColor로 직접 부른다.
+//
+// 사용 예(엔진 집합을 열 때 한 번, view마다 사슬 하나):
+//   render::PostChainShaders post;
+//   render::OpenPostChain(engineSet, cache, post);
+//   render::PostChainInputs inputs;
+//   inputs.sceneColor = sceneColor;  inputs.sceneColorExtent = bufferSize;  inputs.viewRectMin =
+//   ...;  inputs.renderSize = ...; inputs.settings = &view.post;  inputs.deltaTime =
+//   view.deltaTime; inputs.previousExposure = imported;  // 없으면 null — 바로 목표
+//   inputs.outputTexture = display;      // 또는 inputs.swapChain
+//   auto outputs = render::AddPostChainPasses(graph, cache, post, inputs);
+//   graph.ExportTexture(outputs.Value().exposure);   // 다음 프레임 이력
+namespace rocks::render {
+
+// 표시 색 형식이다(29.2절 — 선형 값을 쓰고 sRGB 부호화는 대상 view가 한다).
+inline constexpr graphics::PixelFormat RendererDisplayFormat =
+    graphics::PixelFormat::RGBA8UnormSrgb;
+// 노출 텍스처(1×1 — (노출 배율, 목표 배율, 평균 휘도, 보정)), histogram(폭 bucket 수, 행 group),
+// LUT 형식이다(29.3·29.4절).
+inline constexpr graphics::PixelFormat PostExposureFormat = graphics::PixelFormat::RGBA32Float;
+inline constexpr graphics::PixelFormat PostHistogramFormat = graphics::PixelFormat::R32Float;
+inline constexpr graphics::PixelFormat PostLutFormat = graphics::PixelFormat::RGBA16Float;
+// bloom 단 텍스처 형식이다(29.7절 — UE PF_FloatRGB, GLES image 저장 때문에 RGBA16Float).
+inline constexpr graphics::PixelFormat PostBloomFormat = graphics::PixelFormat::RGBA16Float;
+// tone map·FXAA 중간 형식이다(29.8절 — 장치 부호화 값, UE SDR tone map 출력 PF_B8G8R8A8).
+inline constexpr graphics::PixelFormat PostLdrFormat = graphics::PixelFormat::RGBA8Unorm;
+// FXAA 품질 값(UE PostProcessAA.cpp — fxaaQualitySubpix·EdgeThreshold·EdgeThresholdMin)이다.
+inline constexpr float PostFxaaSubpix = 0.75f;
+inline constexpr float PostFxaaEdgeThreshold = 0.166f;
+inline constexpr float PostFxaaEdgeThresholdMin = 0.0833f;
+// 8 bit 표시 대상의 양자화 dither 폭(UE BackbufferQuantizationDithering 1/255)이다.
+inline constexpr float PostQuantizationDither = 1.0f / 255.0f;
+
+// 열린 사슬 셰이더다(OpenPostChain).
+struct PostChainShaders {
+    graphics::PipelineHandle histogram;
+    graphics::PipelineHandle eyeAdaptation;
+    graphics::PipelineHandle combineLut;
+    graphics::PipelineHandle bloomDownsample;
+    graphics::PipelineHandle bloomBlur;
+    GraphicsPipelineRequest tonemapRequest;
+    // 같은 셰이더의 LDR 중간(PostLdrFormat) 출력이다.
+    GraphicsPipelineRequest tonemapLdrRequest;
+    GraphicsPipelineRequest fxaaRequest;
+    GraphicsPipelineRequest fxaaLdrRequest;
+    GraphicsPipelineRequest upscaleRequest;
+    uint32 histogramSceneColorSlot = 0;
+    uint32 eyeHistogramSlot = 0;
+    uint32 eyePreviousSlot = 0;
+    uint32 tonemapSceneColorSlot = 0;
+    uint32 tonemapExposureSlot = 0;
+    uint32 tonemapLutSlot = 0;
+    uint32 tonemapBloomSlot = 0;
+    uint32 bloomInputSlot = 0;
+    uint32 bloomExposureSlot = 0;
+    uint32 bloomFilterSlot = 0;
+    uint32 bloomAdditiveSlot = 0;
+    uint32 fxaaInputSlot = 0;
+    uint32 upscaleInputSlot = 0;
+    bool ready = false;
+};
+
+// view 하나의 사슬 입력이다(그래프 자원은 같은 그래프의 것).
+struct PostChainInputs {
+    GraphTexture sceneColor;
+    // SceneColor 텍스처 폭·높이(bloom 축소의 UV)다.
+    IntVec2 sceneColorExtent;
+    // SceneColor의 view 사각형(픽셀)이다.
+    IntVec2 viewRectMin;
+    IntVec2 renderSize;
+    const PostSettings* settings = nullptr;
+    float preExposure = 1.0f;
+    // 프레임 간격(초 — UE DeltaWorldTime)이다.
+    float deltaTime = 0.0f;
+    // 바로 목표로 갈지(view cut·history reset)다. previousExposure가 null이어도 바로 목표다.
+    bool forceTarget = true;
+    // 직전 프레임 노출 텍스처(PostExposureFormat 1×1)다. null이면 이력 없음이다.
+    GraphTexture previousExposure{};
+    // 출력: 스왑체인이 null이 아니면 그 스왑체인, 아니면 outputTexture(RendererDisplayFormat 렌더
+    // 타깃)다. 출력 사각형 왼쪽 위는 outputRectMin, 크기는 outputSize((0, 0)이면 renderSize —
+    // 다르면 spatial upscale, 29.8절)다.
+    graphics::SwapChainHandle swapChain{};
+    GraphTexture outputTexture{};
+    IntVec2 outputRectMin;
+    IntVec2 outputSize;
+    // 양자화 dither grain의 프레임 번호(ViewDesc::frameIndex)다.
+    uint32 frameIndex = 0;
+    // 출력 대상을 먼저 clear 색으로 지울지(처음 쓰는 view)다. 아니면 Load다.
+    bool clearOutput = true;
+    graphics::ClearColor clear{0.0f, 0.0f, 0.0f, 1.0f};
+};
+
+// 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
+struct PostChainOutputs {
+    // histogram 행 텍스처(수동 노출이면 비어 있는 64×1)다.
+    GraphTexture histogram;
+    uint32 histogramRows = 0;
+    GraphTexture exposure;
+    GraphTexture lut;
+    // bloom 결과(1단 크기 — 세기 0이면 null)와 그 크기다(29.7절).
+    GraphTexture bloom;
+    IntVec2 bloomSize;
+    // tone map·FXAA의 LDR 중간(render 크기 PostLdrFormat, 원점 사각형 — 29.8절)이다. 그 단이 마지막
+    // pass면(표시 대상에 직접 쓰면) null이다.
+    GraphTexture tonemapLdr;
+    GraphTexture fxaaLdr;
+};
+
+// 엔진 집합에서 사슬 셰이더를 열고 compute 파이프라인을 만든다. 실패: 타입이 없음(엔진 셰이더
+// 쿠킹이 오래됨) NotFound, 파이프라인 오류 — 모두 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
+                                              PostChainShaders& out) noexcept;
+
+// view 하나의 사슬을 넣는다. 실패: 열리지 않음 NotReady, settings null·빈 크기·SceneColor 크기
+// 없음·출력 없음·render ÷ 출력 비가 [0.01, 4] 밖 InvalidArgument(Log Error), 그래프 오류.
+ROCKS_RENDERER_API Result<PostChainOutputs>
+AddPostChainPasses(RenderGraph& graph, PipelineCache& cache, const PostChainShaders& opened,
+                   const PostChainInputs& inputs) noexcept;
+
+} // namespace rocks::render

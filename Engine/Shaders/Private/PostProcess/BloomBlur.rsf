@@ -1,0 +1,50 @@
+// bloom Gaussian blur 한 축이다(엔진 셰이더 타입 BloomBlurCompute — Docs/Design/Renderer 29.7절 RS6b, UE
+// FilterPixelShader.usf MainCS와 PostProcessWeightedSampleSum.cpp Compute1DGaussianFilterKernel). 커널은 UE CPU 표와
+// 같은 식을 여기서 계산한다(i = −R, −R + 2, …, R마다 두 texel을 bilinear 표본 하나로 묶고 합으로 정규화).
+// 표본은 출력 픽셀 중심 UV + 위치 × kernel.xy, 경계 밖은 0으로 줄어드는 bilinear다(UE manual UV border).
+// 가중 × tint를 더한 뒤 additive가 있으면 앞 단을 같은 UV에서 안쪽 경계 clamp bilinear로 더한다. 알파는 0이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/BloomBlurConstants.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> BloomFilter;
+Texture2D<float4> BloomAdditive;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> BloomTarget;
+
+// UE LegacyCompatibilityConstant다(Renderer/PostBloom.h PostBloomGaussianExponent).
+static const float BloomGaussianExponent = -16.7;
+
+float BloomGaussianWeight(float x, float radius) {
+    const float distance = abs(x) / radius;
+    return exp(BloomGaussianExponent * distance * distance);
+}
+
+[numthreads(8, 8, 1)]
+void BloomBlurCompute(uint3 id : SV_DispatchThreadID) {
+    const float2 outputSize = BloomBlur.sizes.zw;
+    if (any(float2(id.xy) >= outputSize)) {
+        return;
+    }
+
+    const float2 filterSize = BloomBlur.sizes.xy;
+    const float2 uv = (float2(id.xy) + 0.5) / outputSize;
+    const float radius = BloomBlur.kernel.z;
+    const int integerRadius = (int)BloomBlur.kernel.w;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float sum = 0.0;
+    for (int index = -integerRadius; index <= integerRadius; index += 2) {
+        const float weight0 = BloomGaussianWeight(float(index), radius);
+        const float weight1 = index != integerRadius ? BloomGaussianWeight(float(index + 1), radius) : 0.0;
+        const float total = weight0 + weight1;
+        const float offset = float(index) + weight1 / total;
+        color += PostSampleBorder(BloomFilter, filterSize, uv + offset * BloomBlur.kernel.xy).rgb * total;
+        sum += total;
+    }
+
+    color *= BloomBlur.tint.rgb / sum;
+    if (BloomBlur.tint.w > 0.5) {
+        color += PostSampleClamped(BloomAdditive, BloomBlur.additive.xy, uv).rgb;
+    }
+
+    BloomTarget[id.xy] = float4(color, 0.0);
+}

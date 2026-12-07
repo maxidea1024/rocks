@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/Transactions/StructuralStep.h>
+#include <Object/ObjectRefs.h>
+#include <Object/ObjectSlotHold.h>
+
+namespace rocks {
+class World;
+struct GraphExternal;
+} // namespace rocks
+
+namespace rocks::editor::detail {
+
+// 구조 기록의 루트 하나다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 c2). 없앨 때
+// 노드 목록·Level·위치·스냅샷을 채우고 강한 import를 고정한다. 되살리면 스냅샷·외부 handle·고정을
+// 버리고 hold를 놓는다.
+struct SubtreeEntry {
+    explicit SubtreeEntry(Allocator& allocator) noexcept
+        : nodes(allocator), snapshot(allocator), imports(allocator), pins(allocator) {
+    }
+
+    ObjectHandle root{};
+    ObjectHandle level{};
+    // 없앨 때 Level actors 안 색인이다.
+    uint32 position = 0;
+    // CollectSubtree(root) 목록이다(스냅샷 노드·hold 순서).
+    Array<ObjectHandle> nodes;
+    Array<uint8> snapshot;
+    Array<ObjectHandle> imports;
+    // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은 기록부가
+    // 놓게 한다).
+    Array<RootRef<Object>> pins;
+    ObjectSlotHold hold;
+    bool present = true;
+    // 마지막 Apply가 있음·없음을 바꿨다(통지 목록).
+    bool changed = false;
+};
+
+// Actor 생성·삭제의 구조 기록이다(17.6절 StructuralRecord의 Subtree 종류). 루트마다 항목 하나를
+// 두고(삭제 한 번의 여러 Actor, Spawn은 하나) 적용이 쪽에 맞춰 모두 없애거나 되살린다. 항목별 있음
+// 표시라 같은 방향을 다시 적용하면 남은 항목만 한다(StructuralStep 계약). 소유 스레드 전용이고
+// World보다 먼저 부순다(소멸자가 "없음" 쪽 hold·고정을 놓는다 — 17.8절).
+class SubtreeRecord final : public StructuralStep {
+public:
+    // Spawn은 redo 쪽이 있음, Destroy는 redo 쪽이 없음이다.
+    enum class Kind : uint8 {
+        Spawn,
+        Destroy
+    };
+
+    SubtreeRecord(Allocator& allocator, World& world, Kind kind) noexcept;
+
+    // 지금 있는 Actor root를 항목으로 더한다(노드 목록은 DescribePresent·RemoveAll이 구한다). 오류:
+    // 할당 실패.
+    Result<void> AddRoot(ObjectHandle root) noexcept;
+
+    // 있는 항목의 노드 목록·Level·위치를 지금 상태에서 구하고 통지·덮개 목록을 다시 만든다(Spawn
+    // 기록). 오류: CollectSubtree·GetActorLevel의 오류, 할당 실패.
+    Result<void> DescribePresent() noexcept;
+
+    // 3·4단계와 정리다: 있는 항목을 모두 스냅샷(강한 import 고정) → 모두 DestroyActor(root, hold) →
+    // Settle. 스냅샷 실패는 아무것도 바꾸지 않고 그 오류다. 파괴 요청 실패는 그 항목만 있음으로
+    // 남기고 첫 오류다(나머지는 없앤다). 회수(5단계)는 Finish다 — 기록부가 덮인 고정을 놓은 뒤라야
+    // 회수된다(삭제 진입점은 RecordStructural이 부른다).
+    Result<void> Detach() noexcept;
+
+    // 없는 항목을 (Level, 위치) 오름차순으로 모두 되살린다(RestoreActor). 회수 대기 노드가 있으면
+    // 먼저 Collect한다. 실패한 항목은 없음으로 두고 나머지를 계속한 뒤 첫 오류다.
+    Result<void> RestoreAll() noexcept;
+
+    // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
+    bool AnyPresent() const noexcept;
+    bool AnyAbsent() const noexcept;
+
+    // CheckSettle·CheckCollect다(쓰기 전에 Tick·hook·Borrow 안 Busy).
+    Result<void> CheckApply() const noexcept override;
+    // 있는 항목의 부분 트리를 다시 구한다(통지 목록 확보의 크기).
+    Result<void> Prepare() noexcept override;
+    Result<void> Apply(bool toRedoSide) noexcept override;
+    usize AppendChanged(Array<ObjectHandle>& revived,
+                        Array<ObjectHandle>& removed) const noexcept override;
+    // 5단계 회수다: 없앤 뒤면 동기 Collect로 슬롯을 붙잡는다. 회수되지 않은 노드는 Warning(회수
+    // 대기 — 되살리기 전에 다시 수집한다).
+    void Finish() noexcept override;
+    bool Covers(ObjectHandle handle) const noexcept override;
+    void ReleaseCoveredPins(const StructuralStep& covering) noexcept override;
+    usize BoxCount() const noexcept override;
+    Span<const ObjectHandle> Objects() const noexcept override;
+    usize SnapshotBytes() const noexcept override;
+
+private:
+    // entry의 노드 목록·Level·위치를 지금 상태에서 구한다.
+    Result<void> Describe(SubtreeEntry& entry) noexcept;
+    // entry를 17.5절 설정으로 찍는다.
+    Result<void> Snapshot(SubtreeEntry& entry) noexcept;
+    // entry의 강한 import를 고정한다(실패는 Warning — 되살리기가 그 import의 실패로 알린다).
+    void PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept;
+    // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을
+    // 둔다).
+    Result<void> RebuildObjects() noexcept;
+
+    Allocator& allocator_;
+    World& world_;
+    Kind kind_;
+    Array<UniquePtr<SubtreeEntry>> entries_;
+    // 모든 항목의 노드(항목 순)와 그 정렬 사본(Covers)이다.
+    Array<ObjectHandle> objects_;
+    Array<ObjectHandle> covered_;
+    // Detach가 없앤 뒤 아직 회수(Finish)하지 않았다.
+    bool reclaimDue_ = false;
+};
+
+} // namespace rocks::editor::detail

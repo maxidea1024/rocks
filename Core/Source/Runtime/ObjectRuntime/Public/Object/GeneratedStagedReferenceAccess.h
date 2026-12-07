@@ -104,10 +104,23 @@ struct ReferenceMapStage {
         return transaction.AssignMapReferences(owner, target, keys.View(), values.View());
     }
 
+    static usize NullMatching(void* clone, bool (*match)(void*, ObjectHandle) noexcept,
+                              void* user) noexcept {
+        usize count = 0;
+        static_cast<Map*>(clone)->ForEach(
+            [&count, match, user](const K&, ObjectHandle& value) noexcept {
+                if (!value.IsNull() && match(user, value)) {
+                    value = ObjectHandle{};
+                    ++count;
+                }
+            });
+        return count;
+    }
+
     // 대상 타입 키는 ReferenceArrayStage::Ops와 같이 처음 쓸 때 NativeTypeKey<T>()로 만든다.
     static const ReferenceStageOps& Ops() noexcept {
-        static const ReferenceStageOps ops{NativeTypeKey<T>(), &DestroyClone, &Collect, &Publish,
-                                           &PublishStaged};
+        static const ReferenceStageOps ops{NativeTypeKey<T>(), &DestroyClone,  &Collect,
+                                           &Publish,           &PublishStaged, &NullMatching};
         return ops;
     }
 };

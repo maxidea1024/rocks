@@ -881,4 +881,41 @@ ROCKS_OBJECTSERIALIZATION_API Result<RootRef<Object>>
 LoadObjectGraph(Allocator&, ObjectRegistry&, TypeRegistry&, const ObjectAccessContext&,
                 Span<const uint8>, ObjectGraphLoadOptions = {}) noexcept;
 
+// NodeTable 노드 종류다(graph 형식 3 — Docs/Design/Prefab 10.4절). 객체 노드는 새 객체를 만들고,
+// 선언 subobject 노드는 소유 노드가 만든 subobject에 묶인다(항상 소유 노드가 있다 — outer ≥ 1).
+inline constexpr uint8 GraphNodeKindObject = 0;
+inline constexpr uint8 GraphNodeKindDeclaredSubobject = 1;
+
+// NodeTable 항목 하나다(ReadGraphNodeTable — 이름은 담지 않는다).
+struct GraphNodeTableEntry {
+    // 노드 객체의 타입이다. 선언 subobject 노드(kind 1)는 0이다 — 그 타입은 소유 타입의 subobject
+    // 표에서만 나오므로 registry 없이는 모른다.
+    TypeId type{};
+    // 0 = 그래프 밖, 1..자기 번호 − 1 = 노드(선언 subobject 노드는 소유 노드 — 언제나 1 이상).
+    uint32 outer = 0;
+    // 노드 종류다(GraphNodeKindObject·GraphNodeKindDeclaredSubobject).
+    uint8 kind = GraphNodeKindObject;
+    // 선언 subobject 노드의 SubobjectGuid다(kind 0이면 0).
+    Guid subobject{};
+};
+
+// graph v2 bytes의 머리와 NodeTable을 registry 없이 읽어 노드마다 out에 담는다(Docs/Design/Prefab/
+// 08-Pf2ArchetypeData.ko.md 11.4절 — 프리팹 노드 정보 검증이 Stage 없이 쓴다). Record는 경계만
+// 확인하고 내용은 읽지 않는다. 어느 스레드에서나 부른다(입력 byte만 읽는다).
+//
+// 사용 예:
+//   Array<GraphNodeTableEntry> nodes(allocator);
+//   if (auto read = ReadGraphNodeTable(allocator, body, MakePrefabGraphLimits(), nodes); !read) {
+//       return read;
+//   }
+//
+// 오류(실패하면 out은 빈다): limits의 maxObjects·maxExternalReferences가 2^31 − 1 초과
+// InvalidArgument, envelope 손상(magic·정의되지 않은 flags·nodeCount 0·길이 부족·항목 타입 0·모르는
+// 노드 종류·소유 노드 없는(outer 0) 선언 subobject 항목·남는 byte) CorruptData, formatVersion이 3이
+// 아님 Unsupported, nodeCount·externalCount 상한 CapacityExceeded, NodeTable 없음 InvalidArgument,
+// 자기 번호 이상을 가리키는 outer CorruptData, 작업량 한도 CapacityExceeded, 할당 실패 OutOfMemory.
+ROCKS_OBJECTSERIALIZATION_API Result<void>
+ReadGraphNodeTable(Allocator& allocator, Span<const uint8> bytes, const ObjectGraphLimits& limits,
+                   Array<GraphNodeTableEntry>& out) noexcept;
+
 } // namespace rocks

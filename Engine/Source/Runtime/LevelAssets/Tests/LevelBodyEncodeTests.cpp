@@ -120,15 +120,15 @@ TEST(LevelBody_EncodeWorldLevel) {
     for (const Case& item : cases) {
         ObjectRegistry target(fixture.allocator, fixture.types, {0x4c4245ull, 2});
         {
-            LevelBodyLoadOptions options;
+            WorldBodyLoadOptions options;
             options.configuration = item.configuration;
             auto stage = BeginLevelBody(fixture.allocator, target, fixture.types,
                                         target.OwnerAccess(), item.body->bytes.View(),
-                                        LevelBodyTables{item.body->description.types.View(),
+                                        WorldBodyTables{item.body->description.types.View(),
                                                         item.body->description.subobjects.View()},
                                         options);
             REQUIRE(stage);
-            REQUIRE(ValidateLevelBody(*stage.Value()));
+            REQUIRE(ValidateWorldBody(*stage.Value()));
             ConstructionContext transaction(target, target.OwnerAccess());
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
             REQUIRE(root);
@@ -160,8 +160,8 @@ TEST(LevelBody_AdoptIntoWorld) {
     LevelBodyEncodeResult body(source.allocator);
     REQUIRE(EncodeLevelBody(source.allocator, source.world->Objects(), source.types,
                             source.world->Access(), level.Value(), LevelSaveConfig::Editor, body));
-    const LevelBodyTables tables{body.description.types.View(), body.description.subobjects.View()};
-    LevelBodyLoadOptions options;
+    const WorldBodyTables tables{body.description.types.View(), body.description.subobjects.View()};
+    WorldBodyLoadOptions options;
     options.configuration = ClassDefaultsConfiguration::Editor;
 
     WorldDesc desc;
@@ -174,7 +174,7 @@ TEST(LevelBody_AdoptIntoWorld) {
     auto begin = [&]() noexcept {
         auto stage = BeginLevelBody(source.allocator, target.Objects(), source.types,
                                     target.Access(), body.bytes.View(), tables, options);
-        CHECK(stage && ValidateLevelBody(*stage.Value()));
+        CHECK(stage && ValidateWorldBody(*stage.Value()));
         return stage;
     };
     {

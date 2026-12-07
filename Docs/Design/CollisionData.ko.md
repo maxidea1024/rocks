@@ -89,7 +89,7 @@
 - 이름은 `String`이고 비교는 ASCII 대소문자 무시다(UE `FName` 비교와 같고, D2의 `collisionProfileName`과 같은 규칙). Rocks `Name`을 쓰지 않는 이유: `Name`은 실행 세션 pool 토큰이라 설정 struct·표가 pool 수명에 묶인다. 이름 수가 적어 문자열 비교 비용이 문제 되지 않는다.
 - bool 필드에 `b` 접두를 붙이지 않는다(Rocks 규칙 — `canModify`·`traceType`·`staticObject`).
 - `helpMessage`는 UE에서 `WITH_EDITORONLY_DATA`(기본 "Needs description")다. Rocks 설정 struct에는 아직 출시 제외 지정자가 없어(설정 체계 7절 — `ShippingExcluded`는 CF5 쿠킹 때 더한다) 지금은 일반 필드이고, CF5 때 `ShippingExcluded`를 단다.
-- **엔진 기본 데이터**는 `Engine/Config/Engine.json`의 `"Collision"` 섹션에 둔다(UE `Config/BaseEngine.ini:3102-3121`의 `+Profiles` 19개와 같은 내용 — 이름·충돌 켬·object type·사용자 지정 응답·설명·`canModify`). 코드 기본값은 빈 배열이다(`TracePresets`와 같은 방식 — 설정 체계 1절, 기본 데이터는 엔진 층 파일). 프로젝트는 자기 `Config/Engine.json`에서 배열 연산(`$add`·`$remove` 등 — 설정 체계 4.2절)으로 profile·채널을 더한다.
+- **엔진 기본 데이터**는 `Engine/Config/Engine.json5`의 `"Collision"` 섹션에 둔다(UE `Config/BaseEngine.ini:3102-3121`의 `+Profiles` 19개와 같은 내용 — 이름·충돌 켬·object type·사용자 지정 응답·설명·`canModify`). 코드 기본값은 빈 배열이다(`TracePresets`와 같은 방식 — 설정 체계 1절, 기본 데이터는 엔진 층 파일). 프로젝트는 자기 `Config/Engine.json5`에서 배열 연산(`$add`·`$remove` 등 — 설정 체계 4.2절)으로 profile·채널을 더한다.
 - **들이지 않는 UE 기본 데이터**: `+OldProfiles` 5개, `+ProfileRedirects` 5개, `+CollisionChannelRedirects` 4개(`BaseEngine.ini:3123-3138`)는 옛 이름을 새 이름으로 옮기는 하위호환 데이터라 들이지 않는다(하위호환 없음 원칙). redirect 기능 자체는 두어 프로젝트가 profile·채널 이름을 바꿀 때 쓴다(기본 목록은 빈 배열).
 - `DefaultProjectile` 같은 UE 상수 이름 중 `BaseEngine.ini`에 없는 것은 게임이 정의하는 것이라 엔진 데이터에 넣지 않는다.
 
@@ -211,7 +211,7 @@
 
 1. 채널·응답·충돌 켬 enum 값과 이름이 UE와 같다(64채널 번호, `GizmoCollisionChannel` = 8). `CollisionEnabledIntersection` 36쌍과 Has* 판정 18개가 UE 함수 결과표와 같다.
 2. `CollisionResponses` 연산: 생성·Set의 변경 여부·SetAll·Replace·Min(응답 3 × 3 = 9쌍)·비교.
-3. 엔진 기본 데이터: `Engine/Config/Engine.json`을 설정 import로 읽어 표를 만들면 진단 0이고, profile 19개의 이름·순서·충돌 켬·object type·`canModify`가 UE `BaseEngine.ini`와 같으며, profile마다 64칸 응답이 UE 규칙으로 계산한 기대값(시험에 UE ini 줄을 옮긴 고정 기대표)과 같다.
+3. 엔진 기본 데이터: `Engine/Config/Engine.json5`을 설정 import로 읽어 표를 만들면 진단 0이고, profile 19개의 이름·순서·충돌 켬·object type·`canModify`가 UE `BaseEngine.ini`와 같으며, profile마다 64칸 응답이 UE 규칙으로 계산한 기대값(시험에 UE ini 줄을 옮긴 고정 기대표)과 같다.
 4. 표 생성 규칙: 사용자 채널 이름·종류·기본 응답, 범위 밖·중복 채널 진단, 같은 이름 채널 진단, 예약 이름 `Custom`·빈 이름 제거, 같은 이름 profile은 마지막만, 없는·trace·미사용 object type 제거, 없는 채널 응답 칸만 건너뜀, `profileEdits` 적용, 두 redirect(받음·대상 없음 진단), 대소문자 무시 조회.
 5. 해석: profile 이름 → profile 값, `Custom` → `BodySettings` 값(+ 없는 채널 건너뜀), 없는 이름 → `Custom` 값 + `profileMissing`, redirect 이름, `MakeCustomCollision` 왕복(해석 → 사용자 지정으로 옮김 → `Custom`으로 해석 = 같은 값, 차이 칸만 기록).
 6. `BodySettings` 기본값이 6절 표와 같다. 영속 왕복은 컴포넌트 저장 경로로 CD2에서 확인한다(`PrimitiveComponent::bodySettings` — 실제로 저장되는 자리).
@@ -235,7 +235,7 @@
 | 단계 | 내용 | 맡는 곳 | 완료 기준 |
 |---|---|---|---|
 | CD0 | 이 문서 | Jolt 담당 세션 | 리뷰어 1명 반영 |
-| CD1 | 2–6절 타입·설정 struct·`Engine.json` 기본 데이터·표 생성·해석·`BodySettings`·7절 시험 | Jolt 담당 세션 | 7절 시험, format·policy |
+| CD1 | 2–6절 타입·설정 struct·`Engine.json5` 기본 데이터·표 생성·해석·`BodySettings`·7절 시험 | Jolt 담당 세션 | 7절 시험, format·policy |
 | CD2 | `PrimitiveComponent::bodySettings` 필드, 충돌 setter(UE처럼 `Custom`으로 바꾸는 것 포함. profile 이름을 정하는 모든 경로 — 이름 setter 포함 — 에서 해석 결과를 `MakeCustomCollision`으로 body에 옮겨 둔다: 5절, 없는 profile이 UE처럼 마지막 해석 값으로 돌아가게), World가 초기화 때 설정 문맥에서 표를 만들어 갖기(설정 문맥이 없으면 빈 표 — 모든 이름이 `profileMissing`), 컴포넌트 등록 때 `profileMissing` 경고 한 번 | D2 세션(엔진 런타임 24.3절) | D2 시험에 해석 경로 추가 |
 | CD3 | Jolt 필터·overlap·probe·DOF 사상(8절) | 물리 모듈 단계(CR16, M4) | 어댑터 시험 |
 
@@ -246,7 +246,7 @@
 | CDD1 | 새 모듈 `Collision`(World·Mesh 아래) | 구현 중 `Mesh` 모듈(`Mesh/SimpleCollision.h`, MA3a)에 같은 `rocks::CollisionEnabled`가 이미 있음을 찾았다(리플렉션 ID 중복 RMC2101). 같은 개념을 두 번 정의하지 않고, World는 에셋 모듈에 의존하지 않으므로(엔진 런타임 3절·24.3.1절) 둘 아래 모듈을 만들어 옮겼다. Mesh의 enum은 같은 타입 ID로 옮겼다(`ids move`). 버린 대안: World에 두고 World→Mesh 의존(에셋 의존 금지 위반), Mesh enum을 World가 쓰기(같음), Core에 두기(Core는 가볍게 — 엔진 기능 데이터) |
 | CDD2 | 채널 64개(UE 5.8) | UE 5.8이 GameTraceChannel을 50까지 늘렸다. 32개로 줄이면 UE 프로젝트 설정을 옮길 수 없다 |
 | CDD3 | 이름은 `String`, ASCII 대소문자 무시 | D2와 같은 규칙. `Name`은 pool 수명에 묶인다 |
-| CDD4 | profile 데이터는 설정(`Engine.json` "Collision"), 코드 기본값은 빈 배열 | UE와 같은 자리(엔진 설정 파일). 코드에 표를 굳히면 프로젝트가 배열 연산으로 바꾸는 흐름이 둘로 갈린다 |
+| CDD4 | profile 데이터는 설정(`Engine.json5` "Collision"), 코드 기본값은 빈 배열 | UE와 같은 자리(엔진 설정 파일). 코드에 표를 굳히면 프로젝트가 배열 연산으로 바꾸는 흐름이 둘로 갈린다 |
 | CDD5 | 옛 이름 redirect 기본 데이터는 들이지 않고 기능만 둔다 | 하위호환 없음 원칙 |
 | CDD6 | 의미 오류는 항목을 빼고 진단(실패 아님) | UE와 같다. 프로젝트 설정 하나의 실수로 엔진 시작이 막히지 않게 한다. 모양 오류는 설정 import가 거부한다 |
 | CDD7 | 실효 값은 저장하지 않고 해석 함수로 계산 | UE는 profile 값을 body에 복사해 저장하지만, Rocks는 이름(+`Custom` 값)만 영속이라 표가 바뀌면 다시 계산된다(D2 ERD40과 같은 방향) |

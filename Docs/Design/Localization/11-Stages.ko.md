@@ -27,6 +27,15 @@ LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 �
 | LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec(wire 형태 3·JSON `{"key","source"}`), intern 표 키 색인 |
 | LZ1e | `TextContextProvider`·`TextContextSnapshot`·`SourceTextContextProvider`, `ResolveText`의 문맥 인자(5.6·8.3절) |
 
+LZ2도 UI 세션·Strata 세션과 맞춘 순서로 나눈다(2026-12-07 — 두 세션 동의, 기다릴 단계 없음. UI 세션의 머티리얼 작업 파일 Brush·PaintList·UiRender·Image·ImageWidget·RetainedPanel·갤러리는 피하고 갤러리·UiDemo는 호출만 고친다).
+
+| 하위 단계 | 내용 |
+|---|---|
+| LZ2a | UI 바탕(9.2a절): 호스트 문맥·`Application` 공급자·기본 공급자 설치 범위·`Element::ApplyTextContext`·`TextLabel::BindText`·`RefreshText`·`TextShaper::ShapeStyled` |
+| LZ2b | UI API Text 전환(9.1절 UiCore·UiFramework·UiWindowHost 행): 툴팁·접근성, 메뉴·`MenuLabelFactory`, `MakePlainLabel`·`ShapePlainLabel`, `TextComboBox`, 대화상자·편집 상자 문구·오류 캡션, 창 제목. 쓰는 곳을 `BindText`로, `TextShaper::Resolve` 호출자를 호스트 문맥 helper로 옮기고 가상 `Resolve` 삭제 |
+| LZ2c | 위쪽 모듈: UiWidget(`RefreshText` → 문맥 훅)·ToolElements 문구 상수, EditorFramework(`ShellTexts`·`LocalizedTextDesc` 삭제, `PanelRegistry`·상태 표시줄·셸 메뉴), 알림 다시 풀기·필터 막대 문구 |
+| LZ2d | 나머지: Progress 미리 풀기 제거, SplashScreen, LZ1a `FromValue` 자리 검토, `CommonText`, LP1–LP3 정책 검사 |
+
 ### 11.2 순서와 선행
 
 - LZ2에서 함께 맞출 쓰는 곳(다른 세션 알림, 2026-12-05): UI 알림(`NotificationInfo` — UW4u-a2)은 표시 글자가 `Text`이고 고정 문구가 `Loc`이지만 만들 때 `shaper->Resolve`로 한 번 풀어 셰이핑하므로 언어가 바뀌어도 다시 풀지 않는다 — 9.2절 revision 캐시로 다시 풀게 한다. 필터 막대(UW4u-a1)의 메뉴·툴팁 문구는 메뉴 빌더가 StringView를 받아 영어 원문 상수다 — 메뉴 API Text 전환과 함께 옮긴다.

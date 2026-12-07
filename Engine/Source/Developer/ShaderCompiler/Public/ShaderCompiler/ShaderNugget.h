@@ -17,7 +17,8 @@
 //
 // 위치: root는 프로젝트가 있으면 프로젝트 루트, 없으면(엔진 셰이더만 — Sandbox·self-test·엔진 내장
 // 라이브러리) 엔진 폴더(HostConfig FindEngineDirectory)다.
-// `<root>/Config/AssetNuggets.json`(선택)을 읽고 기본 위치는 `<root>/Intermediate/AssetNuggets/`다.
+// `<root>/Config/AssetNuggets.json5`(선택)을 읽고 기본 위치는
+// `<root>/Intermediate/AssetNuggets/`다.
 //
 // 사용 예:
 //   String root(allocator);

@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
+#include <Renderer/ViewResolution.h>
 
 namespace rocks::render {
 
@@ -90,6 +91,16 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "view rectangle does not fit in the buffer";
     }
 
+    if (desc.outputSize.x == 0 && desc.outputSize.y == 0) {
+        if (desc.outputRectMin.x != 0 || desc.outputRectMin.y != 0) {
+            return "output rectangle min is set without an output size";
+        }
+    } else if (desc.outputRectMin.x < 0 || desc.outputRectMin.y < 0 ||
+               !IsViewResolutionValid(desc.renderSize, desc.outputSize)) {
+        return "output rectangle min is negative or the render size is outside 1% to 400% of the "
+               "output size";
+    }
+
     if (!desc.cameraLocation.IsFinite() || !IsFiniteRotator(desc.cameraRotation) ||
         !math::IsFinite(desc.time) || !math::IsFinite(desc.realTime) ||
         !math::IsFinite(desc.deltaTime)) {
@@ -135,6 +146,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     view.id = desc.id;
     view.projection = desc.projection;
     view.renderPath = desc.renderPath;
+    view.post = desc.post;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = MakeViewRotation(desc.cameraRotation);
     const double width = static_cast<double>(desc.renderSize.x);
@@ -188,6 +200,10 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc) noexcept {
     view.renderSize = desc.renderSize;
     view.bufferSize = desc.bufferSize;
     view.viewRectMin = desc.viewRectMin;
+    const bool native = desc.outputSize.x == 0 && desc.outputSize.y == 0;
+    view.outputRectMin = native ? desc.viewRectMin : desc.outputRectMin;
+    view.outputSize = native ? desc.renderSize : desc.outputSize;
+    view.frameIndex = desc.frameIndex;
     view.time = desc.time;
     view.realTime = desc.realTime;
     view.deltaTime = desc.deltaTime;
