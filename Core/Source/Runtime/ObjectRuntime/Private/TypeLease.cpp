@@ -640,6 +640,36 @@ bool TypeLease::HasGeneratedFieldCodecs() const noexcept {
     return true;
 }
 
+const ObjectHandle* TypeLease::ReferenceSlot(const Object& object, uint32 slot) const noexcept {
+    const RuntimeTypeOps& ops = Ops();
+    const usize offset = ObjectOffset();
+    if (slot >= ops.referenceSlotCount || offset == NoObjectOffset) {
+        return nullptr;
+    }
+
+    const auto* start = reinterpret_cast<const unsigned char*>(&object) - offset;
+    return reinterpret_cast<const ObjectHandle*>(start + detail::ReferenceSlotStart(ops) +
+                                                 usize(slot) * detail::ReferenceSlotSize);
+}
+
+ObjectHandle* TypeLease::ReferenceSlot(Object& object, uint32 slot) const noexcept {
+    return const_cast<ObjectHandle*>(ReferenceSlot(static_cast<const Object&>(object), slot));
+}
+
+namespace detail {
+
+void TraceObject(const TypeLease& type, const Object& object, TraceVisitor& visitor) noexcept {
+    const RuntimeTypeOps& ops = type.Ops();
+    ops.trace(object, visitor);
+    for (uint32 slot = 0; slot < ops.referenceSlotCount; ++slot) {
+        if (const ObjectHandle* handle = type.ReferenceSlot(object, slot)) {
+            visitor.Visit(*handle);
+        }
+    }
+}
+
+} // namespace detail
+
 bool TypeLease::RecordObjectOffset(usize offset) const noexcept {
     if (!record_) {
         platform::Fatal("Access to an empty TypeLease");
@@ -678,6 +708,13 @@ bool IsExternalAt(const Record& record, usize index) noexcept {
     return position != Record::NoOps && record.ops.fields[position].external != nullptr;
 }
 
+// 스키마 위치 index 필드의 런타임 참조 칸 번호다(칸 필드가 아니면 NoReferenceSlot).
+template <class Record>
+uint32 ReferenceSlotAt(const Record& record, usize index) noexcept {
+    const uint32 position = record.opsIndex[index];
+    return position == Record::NoOps ? NoReferenceSlot : record.ops.fields[position].referenceSlot;
+}
+
 // 두 레코드의 객체 안 필드가 FieldId로 짝지어 같은지다(객체 밖 필드는 revision 사이에 달라도 된다 —
 // Docs/Design/ExternalFieldStorage.ko.md XF-D9). 색인이 아니라 ID로 짝짓는 것은 객체 밖 필드가
 // 사이에 끼면 색인이 revision마다 밀리기 때문이다.
@@ -694,8 +731,10 @@ bool SameInObjectFields(const Record& left, const Record& right) noexcept {
         bool matched = false;
         for (usize other = 0; other < right.schema.fields.Size(); ++other) {
             if (right.schema.fields[other].id == field.id) {
+                // 런타임 참조 칸 필드는 칸 번호까지 같아야 한다(XF-D35).
                 matched =
                     !IsExternalAt(right, other) &&
+                    ReferenceSlotAt(left, index) == ReferenceSlotAt(right, other) &&
                     detail::ContainsInheritedFields({&field, 1}, {&right.schema.fields[other], 1});
                 break;
             }
@@ -728,6 +767,7 @@ bool TypeLease::HasSameObjectLayout(const TypeLease& other) const noexcept {
     // 앞부분 규칙을 양쪽으로 맞추면 같은 표다(필드는 같은 수에 포함 관계).
     return left.kind == TypeKind::Class && right.kind == TypeKind::Class &&
            left.ops.size == right.ops.size && left.ops.alignment == right.ops.alignment &&
+           left.ops.referenceSlotCount == right.ops.referenceSlotCount &&
            left.ops.nativeType == right.ops.nativeType &&
            (left.schema.flags & LayoutFlags) == (right.schema.flags & LayoutFlags) &&
            left.schema.withinType == right.schema.withinType && SameInObjectFields(left, right) &&

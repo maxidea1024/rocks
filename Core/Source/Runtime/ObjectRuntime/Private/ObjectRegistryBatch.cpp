@@ -216,7 +216,7 @@ void ObjectRegistry::CheckBatchContainer(const void* storage, usize bytes) const
 
     const uptr start = StorageStartOf(*source);
     const uptr location = reinterpret_cast<uptr>(storage);
-    const usize size = source->type.Ops().size;
+    const usize size = detail::ObjectStorageSize(source->type.Ops());
     if (size < bytes || location < start || location - start > size - bytes) {
         platform::Fatal("Batch publish location is outside the owner storage");
     }

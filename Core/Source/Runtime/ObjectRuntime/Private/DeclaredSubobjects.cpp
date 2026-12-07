@@ -3,6 +3,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/SubobjectDefaultsContext.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 
 // 선언 subobject의 생성·배선·기본값 덮기다(Docs/Design/Prefab 10.2·10.3절 — UE
 // CreateDefaultSubobject 대응). ObjectRuntime은 소유 타입을 모르므로 생성 연산표의 필드
@@ -70,6 +71,24 @@ const FieldSchema* FindField(const TypeSchema& schema, Guid id) noexcept {
     return nullptr;
 }
 
+// 펼친 표 항목 entry의 소유 필드 handle 주소다(Docs/Design/ExternalFieldStorage.ko.md XF-D36 —
+// 런타임 참조 칸이면 소유 타입 lease로 칸 주소, 아니면 생성 접근자의 첫 멤버 주소). ownerType은
+// owner의 타입 lease다. 등록이 칸 번호를 검사했고 owner가 있으면 기반 위치가 기록되어 있으므로
+// null이면 계약 위반이다.
+ObjectHandle* SubobjectFieldAddress(const TypeLease& ownerType, const RuntimeSubobjectOps& entry,
+                                    Object& owner) noexcept {
+    if (entry.referenceSlot == NoReferenceSlot) {
+        return static_cast<ObjectHandle*>(entry.field(owner));
+    }
+
+    ObjectHandle* slot = ownerType.ReferenceSlot(owner, entry.referenceSlot);
+    if (slot == nullptr) {
+        platform::Fatal("A declared subobject reference slot lies outside its owner type");
+    }
+
+    return slot;
+}
+
 // 필드 schema의 실효 도구 이름(Name= 또는 C++ 이름)이다 — 선언 subobject의 객체 이름이다.
 StringView SubobjectName(const TypeSchema& schema, Guid id) noexcept {
     if (const FieldSchema* field = FindField(schema, id)) {
@@ -83,7 +102,9 @@ StringView SubobjectName(const TypeSchema& schema, Guid id) noexcept {
 } // namespace
 
 Result<void> ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerType, Object& owner,
-                                    Span<Object* const> subobjects) noexcept {
+                                    Span<Object* const> subobjects,
+                                    ConstructionContext* transaction,
+                                    Span<const ObjectHandle> handles) noexcept {
     TypeLease chain[MaxSubobjectOwnerDepth];
     usize depth = 0;
     TypeId current = ownerType.Schema().id;
@@ -101,9 +122,10 @@ Result<void> ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerT
         chain[depth++] = Move(acquired.Value());
     }
 
-    SubobjectDefaultsContext context(owner, ownerType, subobjects);
+    SubobjectDefaultsContext context(owner, ownerType, subobjects, transaction, handles);
     for (usize index = depth; index > 0; --index) {
         if (auto hook = chain[index - 1].Ops().initSubobjectDefaults) {
+            context.SetDeclaringType(chain[index - 1]);
             if (auto applied = hook(context); !applied) {
                 return applied;
             }
@@ -114,14 +136,36 @@ Result<void> ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerT
 }
 
 SubobjectDefaultsContext::SubobjectDefaultsContext(Object& owner, const TypeLease& ownerType,
-                                                   Span<Object* const> subobjects) noexcept
-    : owner_(owner), ownerType_(ownerType), subobjects_(subobjects) {
+                                                   Span<Object* const> subobjects,
+                                                   ConstructionContext* transaction,
+                                                   Span<const ObjectHandle> handles) noexcept
+    : owner_(owner), ownerType_(ownerType), declaring_(&ownerType), subobjects_(subobjects),
+      transaction_(transaction), handles_(handles) {
+}
+
+usize SubobjectDefaultsContext::IndexOf(Guid id) const noexcept {
+    const Span<const RuntimeSubobjectOps> entries = ownerType_.Ops().subobjects;
+    for (usize index = 0; index < entries.Size() && index < subobjects_.Size(); ++index) {
+        if (entries[index].id == id) {
+            return index;
+        }
+    }
+
+    return NoIndex;
+}
+
+Object* SubobjectDefaultsContext::Subobject(usize index) const noexcept {
+    return index < subobjects_.Size() ? subobjects_[index] : nullptr;
+}
+
+ObjectHandle SubobjectDefaultsContext::SubobjectHandle(usize index) const noexcept {
+    return transaction_ != nullptr && index < handles_.Size() ? handles_[index] : ObjectHandle{};
 }
 
 Object* SubobjectDefaultsContext::Find(const void* field) const noexcept {
     const Span<const RuntimeSubobjectOps> entries = ownerType_.Ops().subobjects;
     for (usize index = 0; index < entries.Size() && index < subobjects_.Size(); ++index) {
-        if (entries[index].field(owner_) == field) {
+        if (SubobjectFieldAddress(ownerType_, entries[index], owner_) == field) {
             return subobjects_[index];
         }
     }
@@ -217,7 +261,7 @@ Result<usize> ConstructionContext::CreateDeclaredSubobjects(ObjectHandle owner,
 
     const Span<const RuntimeSubobjectOps> ops = lease.Ops().subobjects;
     for (usize index = 0; index < count; ++index) {
-        auto* field = static_cast<ObjectHandle*>(ops[index].field(*ownerObject.Value()));
+        ObjectHandle* field = SubobjectFieldAddress(lease, ops[index], *ownerObject.Value());
         if (auto set = registry_.SetEdge(access_, owner, *field, out[index], transaction_, nullptr);
             !set) {
             return failWith(set.Error());
@@ -289,7 +333,8 @@ Result<usize> ConstructionContext::CreateDeclaredSubobjects(ObjectHandle owner,
 
     // 3. 기본값 덮기: base 사슬의 hook을 가장 먼 base부터 부른다.
     if (auto applied = ApplySubobjectDefaults(types, lease, *ownerObject.Value(),
-                                              Span<Object* const>(objects, count));
+                                              Span<Object* const>(objects, count), this,
+                                              Span<const ObjectHandle>(out.Data(), count));
         !applied) {
         return failWith(applied.Error());
     }
@@ -319,7 +364,7 @@ Result<ObjectHandle> ConstructionContext::DeclaredSubobject(ObjectHandle owner,
     }
 
     return Result<ObjectHandle>::Success(
-        *static_cast<const ObjectHandle*>(ops[index].field(*ownerObject.Value())));
+        *SubobjectFieldAddress(ownerType.Value(), ops[index], *ownerObject.Value()));
 }
 
 Result<void> ConstructionContext::RestoreDeclaredSubobjectList(ObjectHandle owner) noexcept {
@@ -376,7 +421,7 @@ Result<void> ConstructionContext::RestoreDeclaredSubobjectList(ObjectHandle owne
             return failWith(ErrorCode::CorruptData);
         }
 
-        auto* field = static_cast<ObjectHandle*>(ops[index].field(*ownerObject.Value()));
+        ObjectHandle* field = SubobjectFieldAddress(lease, ops[index], *ownerObject.Value());
         if (field->IsNull()) {
             if (auto set =
                     registry_.SetEdge(access_, owner, *field, child.Value(), transaction_, nullptr);
@@ -433,7 +478,7 @@ Result<bool> ObjectRegistry::ClearSubobjectField(const ObjectAccessContext& acce
     bool cleared = false;
     const Span<const RuntimeSubobjectOps> ops = type.Value().Ops().subobjects;
     for (usize index = 0; index < ops.Size() && !subobject.IsNull(); ++index) {
-        auto* field = static_cast<ObjectHandle*>(ops[index].field(*object.Value()));
+        ObjectHandle* field = SubobjectFieldAddress(type.Value(), ops[index], *object.Value());
         if (*field != subobject) {
             continue;
         }

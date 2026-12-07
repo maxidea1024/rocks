@@ -457,6 +457,13 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 런타임 참조 칸 소유 클래스(손 함수표 — Docs/Design/ExternalFieldStorage.ko.md XF-D35)는 기록
+    // 모드 임시 인스턴스(native 크기)에 칸이 없다.
+    if (lease.Ops().referenceSlotCount != 0) {
+        diagnostic.reason = ClassDefaultsReason::ManualFields;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // subobject 타입마다 클래스 레코드와 같은 조건(구체·완전한 필드 배치·생성 코덱)을 요구한다.
     const Span<const SubobjectSchema> table = lease.Schema().subobjects;
     TypeLease leases[MaxClassSubobjects];

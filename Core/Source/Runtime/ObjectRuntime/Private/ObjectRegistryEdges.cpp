@@ -42,7 +42,8 @@ Result<void> ObjectRegistry::CheckContainerOwnerLocked(ObjectHandle owner, const
     // 저장소 시작은 hot의 object에서 유도한다(StorageStartOf — cold를 읽지 않는다).
     const uptr start = StorageStartOf(*source);
     const uptr location = reinterpret_cast<uptr>(storage);
-    const usize size = source->type.Ops().size;
+    // 런타임 참조 칸까지가 소유자 저장소다(XF-D33).
+    const usize size = detail::ObjectStorageSize(source->type.Ops());
     if (size < storageBytes || location < start || location - start > size - storageBytes) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -140,7 +141,7 @@ Result<void> ObjectRegistry::SetEdge(const ObjectAccessContext& access, ObjectHa
                 }
 
                 const uptr start = StorageStartOf(*source);
-                const usize size = source->type.Ops().size;
+                const usize size = detail::ObjectStorageSize(source->type.Ops());
                 if (location < start || location - start > size - sizeof(ObjectHandle)) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
