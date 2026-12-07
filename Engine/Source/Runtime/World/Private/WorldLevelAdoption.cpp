@@ -482,6 +482,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
         const ActorRecord* record = recorded != nullptr ? actors_.Find(*recorded) : nullptr;
         if (record != nullptr && record->handle == actor.handle) {
             actorIndex_.Erase(actor.handle.slot);
+            componentNameCounters_.Erase(actor.handle.slot);
             if (levelRecord != nullptr && levelRecord->actorCount != 0) {
                 --levelRecord->actorCount;
             }

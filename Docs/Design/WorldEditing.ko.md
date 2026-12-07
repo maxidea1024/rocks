@@ -1,6 +1,6 @@
 # World 편집 기반 — 객체 영속 ID와 필드 편집 경로
 
-기준일: 2026-12-04 · 개정 6 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
+기준일: 2026-12-07 · 개정 8 · 상태: **구현 중**(결정 WE-D1–WE-D19 권장안, 교차 검증 1회·에셋 세션 리뷰 1회 반영 — 8장). WE1a·WE2·WE3a·WE3b 구현.
 
 에디터(Rocks Strata)가 World를 편집하려면 세 가지가 먼저 있어야 한다. 편집 명령·Transaction·저장이 객체를 가리킬 **영속 ID**(Strata 선행 SP-WD1), Inspector·undo가 World 필드를 쓸 **편집 경로**(SP-WD2), World를 에디터 패키지로 저장하고 다시 여는 **레벨 패키지**(SP-AS2)다. 이 문서는 앞의 둘을 정하고, 레벨 패키지의 World 쪽 몫은 요구와 순서만 적는다(패키지 형식은 [에셋 시스템](AssetSystem/README.ko.md) 쪽과 함께 따로 쓴다). 담당: 에디터 세션(2026-12-02 사용자 결정 — 맡을 세션이 없던 항목).
 
@@ -19,7 +19,7 @@
 | 실행 중 식별 | `ObjectHandle{registry, slot, generation}` — 영속 값이 아니다 | `Object/ObjectHandle.h:11-21` |
 | Outer·이름 | 생성 때 정하고 바꿀 수 없다(Rename·Outer 변경은 넣지 않는다 — 객체 기반 결정 2). 이름은 Outer 안에서 대소문자 무시로 유일 | `ObjectFoundations.ko.md:30-35, 941` |
 | Actor·Level의 Outer·이름 | 없다(`transaction.Create<Actor>(type)`). Level의 `name`은 Registry 이름이 아니라 String 필드 | `WorldActors.cpp:73`, `WorldLevels.cpp:49` |
-| Component의 Outer·이름 | Outer = Actor, 이름 = `<타입>_<n>`(비어 있는 가장 작은 n), 선언 subobject는 필드 이름. `AddComponent`는 이름을 받지 않고, 파괴를 요청한 Component의 이름은 회수 전까지 점유된다 | `World.h:602-605`, `WorldComponents.cpp:47-56` |
+| Component의 Outer·이름 | Outer = Actor, 이름 = `<타입>_<n>`(Actor·타입마다 올리는 다음 번호에서 빈 첫 n — 같은 타입은 회수된 번호를 되쓰지 않음, Prefab 10.7절), 선언 subobject는 필드 이름. `AddComponent`는 이름을 받지 않고, 파괴를 요청한 Component의 이름은 회수 전까지 점유된다 | `World.h:602-605`, `WorldComponents.cpp:47-56` |
 | Actor 파괴 | 요청 뒤 프레임 끝까지 미뤄진다 | `World.h:292-294` |
 | Actor·Component Guid | 없다. 프리팹이 "Actor 영속 Entity Guid"를 선행으로 적었다(Unpack·PF7) | `Prefab/04:183`, `Prefab/05:47` |
 | 영속 참조 | `SoftObjectRef` = AssetId + 패키지 안 객체 경로. World 객체용 `SoftEntityId`는 계획만(EIP 957행, 프리팹 D12는 그때까지 원형 밖 World 참조 저장을 거부) | `SoftObjectRef.h:10-35` |
@@ -200,6 +200,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-02 | 첫 초안. 조사 둘(Rocks World 식별·저장·필드 편집 현황, UE 5.8 액터 식별·레벨 저장·변환 편집) 바탕 |
+| 8 | 2026-12-07 | 1장 Component 이름 번호를 Actor·타입별 다음 번호로 맞춤(Prefab 10.7절 개정 7 — 가장 작은 빈 번호 찾기가 Actor당 O(n²)이었다) |
 | 7 | 2026-12-07 | Strata 17장(ST4c2)에 맞춤: `RestoreComponent` 서명을 스냅샷·hold·위치로, 이름 놓기는 hold 오버로드 파괴의 정리 끝(2.4절·WE1b) |
 | 6 | 2026-12-04 | 레벨 패키지 문서 확정에 맞춤(그 문서 5.4절 요청): 4장을 레벨 패키지 문서 요약으로, 레벨 에셋 복제는 복제 hook + `RemapEntities`(WE-D17), 대상 레벨 힌트는 `entityLevels`(LP-D9), `SoftObjectRef` 거부 자리는 MetaCompiler·저장·쿠커(LP-D8), Actor Outer·이름 없음(LP-W1)·`label` EditorOnly(LP-W2) |
 | 5 | 2026-12-02 | WE3b 구현과 리뷰(필수 2·권장 4·참고 4) 반영: 미룬 편집 효과를 객체별 비트(`EditEffect`)로 일반화, 실행 중 API는 비트를 먼저 켜고(대기열 안 씀) 쓰였을 때만 끈다, Tick은 제자리 갱신(`TickScheduler::RegistrationOf`), 파괴 요청 객체 편집 거부, 태그 편집 경로 한계 |
