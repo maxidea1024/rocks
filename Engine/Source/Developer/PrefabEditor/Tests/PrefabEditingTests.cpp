@@ -5,10 +5,11 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
+#include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.generated.h>
-#include <Prefab/PrefabAssetHooks.h>
 #include <Prefab/PrefabModule.h>
 #include <Prefab/PrefabRevision.h>
+#include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <PrefabEditor/PrefabEditing.h>
 #include <World/Actor.generated.h>
@@ -21,7 +22,8 @@
 // 편집기 프리팹 저장 시험이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4·11.8절 PF2c):
 // 편집 World의 Actor로 프리팹 패키지를 저장하고 다시 열어 다중 root로 해석하며, 의존 분류·자기
 // 참조·거부(읽기 전용·안전 지점·타입·Level 소속·원형 밖 참조 — 패키지 바뀜 없음)·대표 표지·본문
-// 타입 태그·복제의 자기 참조 바꾸기·쿠킹 거부를 본다.
+// 타입 태그·복제의 자기 참조 바꾸기와 contentRevision 확인·쿠킹 거부를 본다. 해석된 원형
+// 캐시(11.5절 PF2d)의 편집기 형태도 여기서 본다(편집기 패키지가 있어야 한다).
 using namespace rocks;
 using namespace rocks::editor_set_test;
 using world_fixture::PrefabEventComponent;
@@ -44,6 +46,8 @@ constexpr usize ActorSubobjects = 3;
 constexpr Guid PartNode{0x5041525447554944ull, 1};
 constexpr Guid ProbeNode{0x50524f4245000000ull, 1};
 constexpr uint64 ReaderContextKind = 0x50524652ull;
+// 등록되지 않은 TypeId다(어느 byte 순서로 정렬해도 마지막이라 표 정렬을 깨지 않는다).
+constexpr Guid UnknownType{~0ull, ~0ull};
 // 의존 표에 없는 대상의 종류 표지다(PackageDependencyKind 값은 1부터).
 constexpr PackageDependencyKind NoDependency = static_cast<PackageDependencyKind>(0);
 
@@ -161,6 +165,19 @@ struct PrefabScene {
                               : nullptr;
     }
 
+    // id 패키지의 대표 PrefabAsset이다(쓰기 — 시험이 저장된 값을 흉내 내 바꾼다).
+    PrefabAsset* MutableAsset(uint64 id) noexcept {
+        auto package = set->Open(FixedId(id));
+        if (!package) {
+            return nullptr;
+        }
+
+        auto representative =
+            set->Registry().FindChild(set->Access(), package.Value(), StringView());
+        return representative ? Pointer<PrefabAsset>(set->Registry(), representative.Value())
+                              : nullptr;
+    }
+
     // id 패키지 본문 byte다(패키지 저장소에서 읽는다).
     Result<Span<const uint8>> Body(uint64 id = PrefabId) noexcept {
         const PrefabAsset* asset = Asset(id);
@@ -170,6 +187,55 @@ struct PrefabScene {
         }
 
         return info->store->ReadBulk(asset->body);
+    }
+
+    // id 패키지의 해석된 원형을 cache로 얻는다(편집기 구성 — GetPrefabArchetype).
+    Result<SharedPtr<const PrefabArchetype>>
+    Archetype(PrefabArchetypeCache& cache, uint64 id = PrefabId,
+              AssetDiagnostic* failure = nullptr) noexcept {
+        using Out = SharedPtr<const PrefabArchetype>;
+        auto package = set->Open(FixedId(id));
+        if (!package) {
+            return Result<Out>::Failure(package.Error());
+        }
+
+        const Package* owner = Pointer<Package>(set->Registry(), package.Value());
+        const PrefabAsset* asset = Asset(id);
+        if (owner == nullptr || asset == nullptr) {
+            return Result<Out>::Failure(ErrorCode::NotFound);
+        }
+
+        return GetPrefabArchetype(cache, env.allocator, env.types,
+                                  ClassDefaultsConfiguration::Editor, *owner, *asset, FixedId(id),
+                                  failure);
+    }
+
+    // id 패키지의 지금 resolvedRevision이다(편집기 구성).
+    ContentHash Key(uint64 id = PrefabId) noexcept {
+        const PrefabAsset* asset = Asset(id);
+        CHECK(asset != nullptr);
+        if (asset == nullptr) {
+            return ContentHash{};
+        }
+
+        auto key = ComputePrefabResolvedRevision(env.allocator, env.types,
+                                                 ClassDefaultsConfiguration::Editor,
+                                                 MakePrefabResolveKeyInput(*asset));
+        CHECK(key);
+        return key ? key.Value() : ContentHash{};
+    }
+
+    // SaveActor 하나(score)를 root로 id 프리팹을 저장한다.
+    bool SaveScore(ObjectHandle actor, int32 score, uint64 id = PrefabId) noexcept {
+        if (!world->With<SaveActor>(actor, [&](SaveActor& value) noexcept {
+                value.score = score;
+                return true;
+            })) {
+            return false;
+        }
+
+        const ObjectHandle roots[] = {actor};
+        return Save(roots, {}, id).IsOk();
     }
 
     AssetEnv env;
@@ -558,8 +624,10 @@ TEST(PrefabAsset_TagsListBodyTypes) {
 }
 
 // 복제(11.4절): 본문 Soft 값이 원본 자신을 가리키면 사본에서는 사본 id다(다른 값은 그대로).
-// 사본의 contentRevision은 원본과 같고, 사본 본문을 자기 참조 표지로 바꿔 다시 인코딩한 해시와
-// 같다(다시 셀 필요 없이 맞다). 노드 정보는 원본 그대로다.
+// 원형에 선언 subobject(SubobjectActor)·더한 Component(콜백 NodeGuid — 복제가 원본 nodeInfo에서
+// 찾는다)·원형 안 이벤트 바인딩이 있어도 사본 본문에 그대로 남는다. 사본의 contentRevision·노드
+// 정보는 원본과 같고, contentRevision은 사본 본문을 자기 참조 표지로 바꿔 다시 인코딩한 해시와
+// 같다(다시 셀 필요 없이 맞다). 사본 색인 항목의 태그·의존 표는 원본과 같다.
 TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     PrefabScene scene("prefab-duplicate");
     REQUIRE(scene.ready);
@@ -567,18 +635,35 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     REQUIRE(scene.NewPrefab(OtherPrefabId, "/Game/Prefabs/Other"));
     const ObjectHandle self = scene.Spawn<SaveActor>();
     const ObjectHandle other = scene.Spawn<SaveActor>();
+    const ObjectHandle owner = scene.Spawn<SubobjectActor>();
+    auto publisher = scene.world->AddComponent<PrefabEventComponent>(self);
+    REQUIRE(publisher);
+    auto add = scene.env.types.FindFunctionByName(GeneratedType<PrefabEventComponent>::Id(), "Add");
+    REQUIRE(add);
+    REQUIRE(scene.world->With<PrefabEventComponent>(
+        publisher.Value(), [&](PrefabEventComponent& value) noexcept {
+            return value.fired
+                .TryBind(scene.world->Objects(), scene.world->Access(), publisher.Value(),
+                         add.Value().Schema().id)
+                .IsOk();
+        }));
     REQUIRE(scene.world->With<SaveActor>(self, [&](SaveActor& value) noexcept {
         return value.asset.TryAssign(FixedId(PrefabId), "").IsOk();
     }));
     REQUIRE(scene.world->With<SaveActor>(other, [&](SaveActor& value) noexcept {
         return value.asset.TryAssign(FixedId(BaseId), "").IsOk();
     }));
-    const ObjectHandle roots[] = {self, other};
-    REQUIRE(scene.Save(roots, {}));
+    OneGuid guids{publisher.Value(), ProbeNode};
+    const ObjectHandle roots[] = {self, other, owner};
+    auto saved = scene.Save(roots, guids.Guids());
+    REQUIRE(saved);
+    REQUIRE(saved.Value().selfReference);
     const PrefabAsset* original = scene.Asset();
     REQUIRE(original != nullptr);
     const ContentHash revision = original->contentRevision;
-    const usize nodes = original->nodeInfo.Size();
+    Array<PrefabNodeInfo> nodes(scene.env.allocator);
+    REQUIRE(nodes.TryAppend(original->nodeInfo.View()));
+    CHECK(nodes.Size() == 3 + ActorSubobjects + 1);
 
     auto copyPath = ParseLogicalPath(scene.env.allocator, "/Game/Prefabs/CrateCopy");
     REQUIRE(copyPath);
@@ -586,32 +671,126 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     const PrefabAsset* copy = scene.Asset(CopyId);
     REQUIRE(copy != nullptr);
     CHECK(copy->contentRevision == revision);
-    CHECK(copy->nodeInfo.Size() == nodes);
+    REQUIRE(copy->nodeInfo.Size() == nodes.Size());
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        CHECK(copy->nodeInfo[index].node == nodes[index].node);
+        CHECK(copy->nodeInfo[index].kind == nodes[index].kind);
+        CHECK(copy->nodeInfo[index].subobject == nodes[index].subobject);
+    }
+
+    // 사본 색인 항목의 태그·의존 표는 원본과 같다.
+    auto originalEntry = scene.project.index.FindById(FixedId(PrefabId));
+    auto copyEntry = scene.project.index.FindById(FixedId(CopyId));
+    REQUIRE(originalEntry && copyEntry);
+    CHECK(copyEntry.Value()->tags.Size() == originalEntry.Value()->tags.Size());
+    for (const PackageTag& tag : originalEntry.Value()->tags) {
+        CHECK(HasTag(*copyEntry.Value(), tag.key.View(), tag.value.View()));
+    }
+
+    CHECK(copyEntry.Value()->dependencies.Size() == originalEntry.Value()->dependencies.Size());
+    for (const PackageDependencyEntry& dependency : originalEntry.Value()->dependencies) {
+        bool same = false;
+        for (const PackageDependencyEntry& copied : copyEntry.Value()->dependencies) {
+            same = same || (copied.asset == dependency.asset && copied.kind == dependency.kind);
+        }
+
+        CHECK(same);
+    }
+
     auto body = scene.Body(CopyId);
     REQUIRE(body);
-
     Committed committed(scene.env.allocator, scene.env.types);
     REQUIRE(CommitBody(scene.env.allocator, scene.env.types, *copy, body.Value(), committed));
     const ObjectAccessContext access = committed.registry.OwnerAccess();
     bool rewritten = false;
     bool kept = false;
+    bool bound = false;
+    bool subobjects = false;
+    OneGuid probe{{}, ProbeNode};
     Array<ObjectHandle> handles(scene.env.allocator);
     for (const RootRef<Object>& held : committed.roots) {
         REQUIRE(handles.TryPushBack(held.Handle()));
+        auto type = committed.registry.AcquireType(access, held.Handle());
+        REQUIRE(type);
+        if (type.Value().Schema().id == GeneratedType<SubobjectActor>::Id()) {
+            auto value = committed.registry.Resolve<SubobjectActor>(access, held.Handle());
+            REQUIRE(value);
+            subobjects = !value.Value().Get().Value()->Part().IsNull();
+            continue;
+        }
+
         auto value = committed.registry.Resolve<SaveActor>(access, held.Handle());
         REQUIRE(value);
         const AssetId target = value.Value().Get().Value()->asset.asset;
         rewritten = rewritten || target == FixedId(CopyId);
         kept = kept || target == FixedId(BaseId);
         CHECK(!(target == FixedId(PrefabId)));
+        Array<ObjectHandle> inners(scene.env.allocator);
+        REQUIRE(committed.registry.CollectInners(access, held.Handle(), InnerOrder::DepthFirst,
+                                                 inners));
+        for (const ObjectHandle inner : inners) {
+            auto component = committed.registry.Resolve<PrefabEventComponent>(access, inner);
+            if (component) {
+                probe.node = inner;
+                bound = bound || component.Value().Get().Value()->fired.BindingCount() == 1;
+            }
+        }
     }
 
-    CHECK(rewritten && kept);
+    CHECK(rewritten && kept && bound && subobjects);
     PrefabBodyEncodeResult normalized(scene.env.allocator);
     REQUIRE(EncodePrefabBody(scene.env.allocator, committed.registry, scene.env.types, access,
-                             handles.View(), {}, normalized, nullptr,
+                             handles.View(), probe.Guids(), normalized, nullptr,
                              WorldBodySoftRewrite{FixedId(CopyId), PrefabSelfReference}));
     CHECK(ComputePrefabContentRevision(normalized.bytes.View(), copy->nodeInfo.View()) == revision);
+}
+
+// 복제는 contentRevision 불변식을 확인한다(11.4절): 자기 참조가 있는 원형의 본문이 저장된
+// contentRevision으로 다시 인코딩되지 않으면(저장 뒤 클래스 배치·기본값·본문 형식이 바뀐 경우 —
+// 여기서는 메모리의 contentRevision을 바꿔 흉내 낸다) Unsupported이고 사본이 생기지 않는다. 자기
+// 참조가 없으면 본문을 다시 쓰지 않으므로 같은 상황에서도 복제되고 사본 본문은 원본 byte 그대로다.
+TEST(PrefabAsset_DuplicateChecksSavedRevision) {
+    PrefabScene scene("prefab-duplicate-stale");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    REQUIRE(scene.NewPrefab(OtherPrefabId, "/Game/Prefabs/Other"));
+    const ObjectHandle self = scene.Spawn<SaveActor>();
+    REQUIRE(scene.world->With<SaveActor>(self, [&](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(PrefabId), "").IsOk();
+    }));
+    const ObjectHandle selfRoots[] = {self};
+    REQUIRE(scene.Save(selfRoots, {}));
+    const ObjectHandle plain = scene.Spawn<SaveActor>();
+    const ObjectHandle plainRoots[] = {plain};
+    REQUIRE(scene.Save(plainRoots, {}, OtherPrefabId));
+
+    PrefabAsset* stale = scene.MutableAsset(PrefabId);
+    REQUIRE(stale != nullptr);
+    stale->contentRevision.bytes[0] ^= 1;
+    auto copyPath = ParseLogicalPath(scene.env.allocator, "/Game/Prefabs/CrateCopy");
+    REQUIRE(copyPath);
+    auto refused =
+        scene.set->Duplicate(FixedId(PrefabId), copyPath.Value(), FixedId(CopyId), scene.lock);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::Unsupported);
+    CHECK(scene.set->Find(FixedId(CopyId)) == nullptr);
+    CHECK(!scene.project.index.FindById(FixedId(CopyId)));
+
+    PrefabAsset* untouched = scene.MutableAsset(OtherPrefabId);
+    REQUIRE(untouched != nullptr);
+    untouched->contentRevision.bytes[0] ^= 1;
+    const ContentHash revision = untouched->contentRevision;
+    auto before = scene.Body(OtherPrefabId);
+    REQUIRE(before);
+    const Array<uint8> originalBody = Copy(scene.env.allocator, before.Value());
+    REQUIRE(scene.set->Duplicate(FixedId(OtherPrefabId), copyPath.Value(), FixedId(CopyId),
+                                 scene.lock));
+    const PrefabAsset* copy = scene.Asset(CopyId);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->contentRevision == revision);
+    auto after = scene.Body(CopyId);
+    REQUIRE(after);
+    CHECK(SameBytes(after.Value(), originalBody.View()));
 }
 
 // 쿠킹 처리기는 PF8 전까지 거부한다: PrefabAsset 타입에 등록되고(표 조회가 이 처리기), Cook은
@@ -642,6 +821,189 @@ TEST(PrefabCook_UnsupportedUntilFlatten) {
     CHECK(!cooked && cooked.Error() == ErrorCode::Unsupported);
     CHECK(failure.error == ErrorCode::Unsupported && failure.asset == FixedId(PrefabId) &&
           failure.code == AssetDiagnosticCode::None);
+}
+
+// 캐시는 AssetId마다 항목 하나다(11.5절): 저장으로 키가 바뀐 뒤 조회하면 옛 항목을
+// 바꾼다(편집기에서 저장마다 옛 revision이 쌓이지 않는다). 다른 AssetId는 따로 둔다. 캐시 밖에서 쥔
+// 옛 원형은 그대로 쓴다. Forget은 그 AssetId 항목만 버린다.
+TEST(PrefabArchetypeCache_KeepsOneRevisionPerAsset) {
+    PrefabScene scene("prefab-archetype-revisions");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    REQUIRE(scene.NewPrefab(OtherPrefabId, "/Game/Prefabs/Other"));
+    const ObjectHandle actor = scene.Spawn<SaveActor>();
+    const ObjectHandle other = scene.Spawn<SaveActor>();
+    REQUIRE(scene.SaveScore(actor, 1));
+    REQUIRE(scene.SaveScore(other, 2, OtherPrefabId));
+
+    PrefabArchetypeCache cache(scene.env.allocator);
+    const ContentHash firstKey = scene.Key();
+    auto first = scene.Archetype(cache);
+    REQUIRE(first);
+    CHECK(first.Value()->ResolvedRevision() == firstKey);
+    CHECK(cache.Size() == 1);
+    CHECK(cache.Find(FixedId(PrefabId), firstKey).Get() == first.Value().Get());
+    auto kept = scene.Archetype(cache, OtherPrefabId);
+    REQUIRE(kept);
+    CHECK(cache.Size() == 2);
+
+    REQUIRE(scene.SaveScore(actor, ChangedScore));
+    const ContentHash secondKey = scene.Key();
+    CHECK(!(secondKey == firstKey));
+    auto second = scene.Archetype(cache);
+    REQUIRE(second);
+    CHECK(second.Value().Get() != first.Value().Get());
+    CHECK(second.Value()->ResolvedRevision() == secondKey);
+    CHECK(cache.Size() == 2);
+    CHECK(cache.Find(FixedId(PrefabId), firstKey).Get() == nullptr);
+    CHECK(cache.Find(FixedId(PrefabId), secondKey).Get() == second.Value().Get());
+    CHECK(first.Value()->ResolvedRevision() == firstKey);
+    CHECK(!first.Value()->Body().IsEmpty());
+
+    cache.Forget(FixedId(PrefabId));
+    CHECK(cache.Size() == 1);
+    CHECK(cache.Find(FixedId(PrefabId), secondKey).Get() == nullptr);
+    CHECK(cache.Find(FixedId(OtherPrefabId), scene.Key(OtherPrefabId)).Get() == kept.Value().Get());
+}
+
+// 실패 기억(11.5절 — 3.11절): 키를 구한 뒤의 해석 실패(여기서는 저장 표의 스키마가 지금보다 높음 —
+// Unsupported·NewerVersion)는 (AssetId, resolvedRevision)으로 기억해 다음 조회가 해석 없이 그
+// 실패를 돌려준다. 기억한 진단 코드는 첫 호출이 진단을 넘겼는지와 무관하다(첫 호출은 null). 저장
+// 표는 키에 들어가므로 표를 되돌리면 다른 키라 다시 해석해 성공하고 실패 항목을 바꾼다. 키 전
+// 실패(미등록 타입 NotFound)는 기억하지 않는다. 할당 실패는 기억하지 않고, 빈 오류와 null 원형은
+// InvalidArgument다. Clear는 모든 항목을 버린다.
+TEST(PrefabArchetypeCache_RemembersOnlyKeyedFailures) {
+    PrefabScene scene("prefab-archetype-failures");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    REQUIRE(scene.NewPrefab(OtherPrefabId, "/Game/Prefabs/Other"));
+    const ObjectHandle actor = scene.Spawn<SaveActor>();
+    const ObjectHandle other = scene.Spawn<SaveActor>();
+    REQUIRE(scene.SaveScore(actor, 1));
+    REQUIRE(scene.SaveScore(other, 2, OtherPrefabId));
+    const ContentHash key = scene.Key();
+    PrefabAsset* asset = scene.MutableAsset(PrefabId);
+    REQUIRE(asset != nullptr && !asset->bodyTypes.IsEmpty());
+
+    PrefabArchetypeCache cache(scene.env.allocator);
+    ++asset->bodyTypes[0].schemaVersion;
+    const ContentHash newer = scene.Key();
+    CHECK(!(newer == key));
+    auto refused = scene.Archetype(cache);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::Unsupported);
+    CHECK(cache.Size() == 1);
+    CHECK(cache.Find(FixedId(PrefabId), newer).Get() == nullptr);
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    CHECK(cache.FindFailure(FixedId(PrefabId), newer, &code) == ErrorCode::Unsupported);
+    CHECK(code == AssetDiagnosticCode::NewerVersion);
+
+    AssetDiagnostic failure;
+    auto remembered = scene.Archetype(cache, PrefabId, &failure);
+    REQUIRE(!remembered);
+    CHECK(remembered.Error() == ErrorCode::Unsupported);
+    CHECK(failure.error == ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(failure.asset == FixedId(PrefabId));
+
+    --asset->bodyTypes[0].schemaVersion;
+    CHECK(scene.Key() == key);
+    auto resolved = scene.Archetype(cache);
+    REQUIRE(resolved);
+    CHECK(cache.Size() == 1);
+    CHECK(cache.FindFailure(FixedId(PrefabId), newer) == ErrorCode::None);
+
+    // 키 전 실패는 기억하지 않는다.
+    cache.Forget(FixedId(PrefabId));
+    const Guid type = asset->bodyTypes[asset->bodyTypes.Size() - 1].type;
+    asset->bodyTypes[asset->bodyTypes.Size() - 1].type = UnknownType;
+    failure = AssetDiagnostic{};
+    auto unknown = scene.Archetype(cache, PrefabId, &failure);
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+    CHECK(failure.error == ErrorCode::NotFound && failure.asset == FixedId(PrefabId));
+    CHECK(cache.Size() == 0);
+    asset->bodyTypes[asset->bodyTypes.Size() - 1].type = type;
+
+    CHECK(cache.RememberFailure(FixedId(PrefabId), key, ErrorCode::OutOfMemory,
+                                AssetDiagnosticCode::None));
+    CHECK(cache.Size() == 0);
+    CHECK(cache.RememberFailure(FixedId(PrefabId), key, ErrorCode::None, AssetDiagnosticCode::None)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.Insert(SharedPtr<const PrefabArchetype>()).Error() == ErrorCode::InvalidArgument);
+    CHECK(cache.Size() == 0);
+
+    REQUIRE(scene.Archetype(cache));
+    REQUIRE(scene.Archetype(cache, OtherPrefabId));
+    CHECK(cache.Size() == 2);
+    cache.Clear();
+    CHECK(cache.Size() == 0);
+}
+
+// 적중하면 본문을 복사하지 않는다(11.5절 — 키는 본문 byte 없이 구한다): 본문 bulk 참조를 지운
+// 뒤에도 같은 원형이 돌아온다. Forget 뒤에는 입력 복사가 본문을 읽다 실패하고(InvalidArgument — 빈
+// ref) 그 실패는 기억하지 않는다. 참조를 되돌리면 다시 해석한다(새 원형, 같은 키).
+TEST(PrefabArchetypeCache_HitDoesNotCopyBody) {
+    PrefabScene scene("prefab-archetype-hit");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle actor = scene.Spawn<SaveActor>();
+    REQUIRE(scene.SaveScore(actor, 1));
+    PrefabAsset* asset = scene.MutableAsset(PrefabId);
+    REQUIRE(asset != nullptr);
+
+    PrefabArchetypeCache cache(scene.env.allocator);
+    auto first = scene.Archetype(cache);
+    REQUIRE(first);
+    const BulkDataRef body = asset->body;
+    asset->body = BulkDataRef{};
+    auto hit = scene.Archetype(cache);
+    REQUIRE(hit);
+    CHECK(hit.Value().Get() == first.Value().Get());
+
+    cache.Forget(FixedId(PrefabId));
+    AssetDiagnostic failure;
+    auto copied = scene.Archetype(cache, PrefabId, &failure);
+    REQUIRE(!copied);
+    CHECK(copied.Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.asset == FixedId(PrefabId));
+    CHECK(cache.Size() == 0);
+
+    asset->body = body;
+    auto again = scene.Archetype(cache);
+    REQUIRE(again);
+    CHECK(again.Value().Get() != first.Value().Get());
+    CHECK(again.Value()->ResolvedRevision() == first.Value()->ResolvedRevision());
+}
+
+// 편집기 형태(11.5절 — AssetManager·Discard 관찰자 없음): 원형은 에셋 lease를 쥐지 않으므로 쥔 채로
+// 패키지를 닫을 수 있고 원형 본문은 그대로다. 캐시는 닫힘을 모르므로 항목이 남고 Forget으로
+// 정리한다. 다시 열면 같은 키로 새로 해석한다.
+TEST(PrefabArchetypeCache_EditorFormWithoutObserver) {
+    PrefabScene scene("prefab-archetype-editor");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle actor = scene.Spawn<SaveActor>();
+    REQUIRE(scene.SaveScore(actor, ChangedScore));
+    auto stored = scene.Body();
+    REQUIRE(stored);
+    const Array<uint8> body = Copy(scene.env.allocator, stored.Value());
+
+    PrefabArchetypeCache cache(scene.env.allocator);
+    auto held = scene.Archetype(cache);
+    REQUIRE(held);
+    REQUIRE(scene.set->Close(FixedId(PrefabId)));
+    CHECK(scene.set->Find(FixedId(PrefabId)) == nullptr);
+    CHECK(SameBytes(held.Value()->Body(), body.View()));
+    CHECK(cache.Size() == 1);
+    cache.Forget(FixedId(PrefabId));
+    CHECK(cache.Size() == 0);
+    CHECK(SameBytes(held.Value()->Body(), body.View()));
+
+    auto reopened = scene.Archetype(cache);
+    REQUIRE(reopened);
+    CHECK(reopened.Value().Get() != held.Value().Get());
+    CHECK(reopened.Value()->ResolvedRevision() == held.Value()->ResolvedRevision());
 }
 
 } // namespace prefab_editing_tests_file

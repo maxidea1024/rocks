@@ -425,11 +425,13 @@ ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoReferences(ObjectRegistry& regis
 // 최상위 참조 필드와 그 모양이고, edgeCount는 그 필드 안에서 대상 집합을 가리키는 handle 수다.
 // shape가 None이면 field는 0 Guid이고 edgeCount는 그 owner의 Trace 간선 중 최상위 참조 필드로
 // 설명되지 않은 수다(struct 멤버·StructRefArray·정적 배열·수동 Trace 간선 — 기록할 수 없는 모양).
+// required는 필드가 Required(값·원소마다 non-null — 저장이 null을 거부한다)인지다.
 struct StrongReferenceField {
     ObjectHandle owner{};
     Guid field{};
     UndoReferenceShape shape = UndoReferenceShape::None;
     uint32 edgeCount = 0;
+    bool required = false;
 };
 
 // targets를 강한 간선으로 가리키는 owner의 참조 필드를 out 끝에 붙인다(Docs/Design/RocksStrata/

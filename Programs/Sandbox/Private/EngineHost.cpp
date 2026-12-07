@@ -14,6 +14,7 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <Base/NumericLimits.h>
 #include <Base/PlacementNew.h>
 #include <Collision/CollisionSettings.h>
 #include <Core/Containers/Array.h>
@@ -159,6 +160,9 @@ constexpr uint64 ShowWindowAfterFrames = 1;
 // 창 크기다(client 영역 픽셀).
 constexpr uint32 WindowWidth = 1280;
 constexpr uint32 WindowHeight = 720;
+// `--resize-at-frame`의 시험 크기다(16:9가 아니고 8의 배수가 아닌 비율 결과를 낸다).
+constexpr uint32 ResizeTestWidth = 1000;
+constexpr uint32 ResizeTestHeight = 600;
 
 // 시작 화면 Shaders 단계다(Docs/Design/SplashScreen 8.3절 PG5 연결). 창 렌더 경로(장치 생성·렌더
 // lane 시작)를 이 단계로 보고하고, 엔진 셰이더 준비 진행(EngineShaderHost::SetPreparationProgress —
@@ -250,6 +254,8 @@ public:
         uint64 requestTerminationAtFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 큐에 KeyDown(W)를 넣는다.
         uint64 injectKeyAtFrame = 0;
+        // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
+        uint64 resizeAtFrame = 0;
         // 창(선택)과 게임패드 backend(선택)다. hook보다 오래 산다.
         platform::Window* window = nullptr;
         platform::GamepadBackend* gamepads = nullptr;
@@ -315,6 +321,16 @@ public:
         }
 
         if (options_.window != nullptr) {
+            if (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame) {
+                if (auto resized =
+                        options_.window->SetClientSize(ResizeTestWidth, ResizeTestHeight);
+                    !resized) {
+                    Log::Error(LogSandboxHost, "The test window resize failed: {Error}",
+                               ErrorCodeName(resized.Error()));
+                    engine.RequestExit();
+                }
+            }
+
             options_.window->PumpEvents(queue_);
             // 창 포커스가 비활성 창 볼륨(audio.unfocused.volume)을 정한다(3.35.9절).
             if (auto* audio = engine.GetSubsystem<AudioEngineSubsystem>()) {
@@ -793,6 +809,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
     hookOptions.injectKeyAtFrame = options.injectKeyAtFrame;
+    hookOptions.resizeAtFrame = options.resizeAtFrame;
     hookOptions.window = window.Get();
     hookOptions.gamepads = gamepads.Get();
     hookOptions.client = &client;
@@ -1642,6 +1659,9 @@ uint32 CheckStartupShaderStep() noexcept {
 // 화면 비교 기준이다(RenderBase 8절 — backend 사이·기준 영상 대조): 채널 ±8, 어긋난 픽셀 2% 이하.
 constexpr uint32 WorldScreenChannelTolerance = 8;
 constexpr double WorldScreenMaxMismatchRatio = 0.02;
+// 화면 비율 캡처(50·150)가 100% 캡처와 적어도 이만큼 달라야 한다(비율이 실제로 적용됐는지 —
+// 측정 50% 0.73%, 150% 0.30%, 같은 비율의 두 경로는 0.003%).
+constexpr double WorldScreenMinScaledDifferenceRatio = 0.001;
 constexpr uint32 WorldScreenFrames = 60;
 
 bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
@@ -1682,6 +1702,9 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
 // 게임 월드 화면 시험이다(Docs/Design/Renderer 23.7절 RS0b4e): TestContent 쿠킹으로 backend마다
 // 창 엔진을 자식으로 돌려 화면을 capture하고 (가) D3D12와 다른 backend가 같은 기준(±8·2%) 안이고
 // (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준 안인지 본다.
+// (다) 화면 비율(29.8절 RS6c): render.screen_percentage 50·150을 Forward+·Deferred로 찍어 두 경로가
+// 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼 뒤(--resize-at-frame)
+// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다.
 // 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckWorldScreen() noexcept {
     SystemAllocator allocator;
@@ -1700,33 +1723,100 @@ uint32 CheckWorldScreen() noexcept {
         return 1;
     }
 
-    // 첫 항목(D3D12 Forward+)이 기준 영상과, 나머지는 첫 항목과 대조한다. setting은 더하는 설정
-    // 인자다(D3D12 Deferred — Renderer 28.6절 RS5e 두 경로 대조).
+    // 첫 항목(D3D12 Forward+)이 기준 영상과 대조한다. 나머지는 compareTo 항목과 대조하고(그
+    // 항목이 찍히지 않았으면 NOT RUN — NoCompare는 첫 항목과 같은 크기면 첫 항목과 달라야 한다:
+    // 화면
+    // 비율이 적용됐다는 증거다), sameSizeAsFirst면 크기가 첫 항목과
+    // 같아야, 아니면 달라야 한다. settings는 더하는 설정 인자다(D3D12 Deferred — Renderer 28.6절
+    // RS5e 두 경로 대조, 화면 비율 — 29.8절 RS6c). resize는 --resize-at-frame 1이다.
     struct Backend {
         const char* name;
         const char* argument;
         bool optional;
-        const char* setting;
+        const char* settings[2];
+        usize compareTo;
+        bool sameSizeAsFirst;
+        bool resize;
     };
+    constexpr usize NoCompare = NumericLimits<usize>::Max();
     const Backend backends[] = {
-        {"d3d12", "--graphics=d3d12", false, nullptr},
-        {"d3d12-deferred", "--graphics=d3d12", false, "--set=render.path=1"},
-        {"d3d11", "--graphics=d3d11", false, nullptr},
-        {"vulkan", "--graphics=vulkan", true, nullptr}};
+        {"d3d12", "--graphics=d3d12", false, {nullptr, nullptr}, 0, true, false},
+        {"d3d12-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.path=1", nullptr},
+         0,
+         true,
+         false},
+        {"d3d11", "--graphics=d3d11", false, {nullptr, nullptr}, 0, true, false},
+        {"vulkan", "--graphics=vulkan", true, {nullptr, nullptr}, 0, true, false},
+        {"d3d12-sp50",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.screen_percentage=50", nullptr},
+         NoCompare,
+         true,
+         false},
+        {"d3d12-sp50-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.screen_percentage=50", "--set=render.path=1"},
+         4,
+         true,
+         false},
+        {"d3d12-sp150",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.screen_percentage=150", nullptr},
+         NoCompare,
+         true,
+         false},
+        {"d3d12-sp150-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.screen_percentage=150", "--set=render.path=1"},
+         6,
+         true,
+         false},
+        {"d3d12-resize-sp50",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.screen_percentage=50", nullptr},
+         NoCompare,
+         false,
+         true},
+        {"d3d12-resize-sp50-deferred",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.screen_percentage=50", "--set=render.path=1"},
+         8,
+         false,
+         true}};
+    constexpr usize BackendCount = sizeof(backends) / sizeof(backends[0]);
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
     (void)framesText.TryAppendFormat("{}", WorldScreenFrames);
     raster::DecodeResult first(allocator);
+    // 찍힌 capture 경로다(compareTo 대조 — 없으면 빈 문자열).
+    Array<String> captured(allocator);
+    if (!captured.TryReserve(BackendCount)) {
+        return 1;
+    }
+
     uint32 failures = 0;
-    for (usize index = 0; index < sizeof(backends) / sizeof(backends[0]); ++index) {
+    for (usize index = 0; index < BackendCount; ++index) {
         const Backend& backend = backends[index];
+        if (!captured.TryEmplaceBack(allocator)) {
+            return 1;
+        }
+
         String capture(allocator);
         if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../WorldScreen-") ||
             !capture.TryAppend(StringView(backend.name)) || !capture.TryAppend(".png")) {
             return 1;
         }
 
-        const platform::ProcessArgument arguments[] = {
+        const platform::ProcessArgument fixedArguments[] = {
             {"--engine", 8},
             {"--window", 8},
             {"--no-splash", 11},
@@ -1735,19 +1825,38 @@ uint32 CheckWorldScreen() noexcept {
             {backend.argument, StringView(backend.argument).ByteCount()},
             {"--capture", 9},
             {capture.CStr(), capture.View().ByteCount()},
-            {assignment.CStr(), assignment.View().ByteCount()},
-            {backend.setting,
-             backend.setting != nullptr ? StringView(backend.setting).ByteCount() : 0}};
-        const usize argumentCount =
-            sizeof(arguments) / sizeof(arguments[0]) - (backend.setting != nullptr ? 0 : 1);
+            {assignment.CStr(), assignment.View().ByteCount()}};
+        constexpr usize FixedArgumentCount = sizeof(fixedArguments) / sizeof(fixedArguments[0]);
+        // 더하는 인자: 설정 칸 전부와 --resize-at-frame 1이다.
+        constexpr usize ResizeArgumentCount = 2;
+        constexpr usize MaxArgumentCount = FixedArgumentCount +
+                                           sizeof(Backend::settings) / sizeof(const char*) +
+                                           ResizeArgumentCount;
+        platform::ProcessArgument arguments[MaxArgumentCount] = {};
+        usize argumentCount = 0;
+        for (const platform::ProcessArgument& argument : fixedArguments) {
+            arguments[argumentCount++] = argument;
+        }
+
+        for (const char* setting : backend.settings) {
+            if (setting != nullptr) {
+                arguments[argumentCount++] = {setting, StringView(setting).ByteCount()};
+            }
+        }
+
+        if (backend.resize) {
+            arguments[argumentCount++] = {"--resize-at-frame", 17};
+            arguments[argumentCount++] = {"1", 1};
+        }
+
         static char errorText[SelfTestOutputBytes];
         const ChildRun child =
             RunChild(Span<const platform::ProcessArgument>(arguments, argumentCount), errorText,
                      sizeof(errorText));
         raster::DecodeResult decoded(allocator);
-        const bool captured =
+        const bool wasCaptured =
             child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
-        if (!captured) {
+        if (!wasCaptured) {
             if (backend.optional) {
                 printf("  [NOT RUN] engine host: world screen %s (the backend did not run)\n",
                        backend.name);
@@ -1761,6 +1870,7 @@ uint32 CheckWorldScreen() noexcept {
             continue;
         }
 
+        (void)captured[index].TryAppend(capture.View());
         if (index == 0) {
             first.image.width = decoded.image.width;
             first.image.height = decoded.image.height;
@@ -1782,10 +1892,63 @@ uint32 CheckWorldScreen() noexcept {
             continue;
         }
 
-        const double ratio = MismatchRatio(decoded.image, first.image);
+        // 나머지 대조는 모두 첫 항목(d3d12)의 크기·영상을 쓴다.
+        if (first.image.width == 0) {
+            printf("  [NOT RUN] engine host: world screen %s (d3d12 was not captured)\n",
+                   backend.name);
+            continue;
+        }
+
+        // 출력 크기 = 창 크기(화면 비율과 무관 — 29.8절), resize 뒤에는 다른 크기다.
+        const bool sameSize =
+            decoded.image.width == first.image.width && decoded.image.height == first.image.height;
+        if (sameSize != backend.sameSizeAsFirst) {
+            printf("  [FAIL] engine host: world screen %s is %ux%u (d3d12 %ux%u, expected %s)\n",
+                   backend.name, decoded.image.width, decoded.image.height, first.image.width,
+                   first.image.height, backend.sameSizeAsFirst ? "the same" : "a different size");
+            ++failures;
+            continue;
+        }
+
+        if (backend.compareTo == NoCompare) {
+            if (!sameSize) {
+                printf("  [PASS] engine host: world screen %s is %ux%u\n", backend.name,
+                       decoded.image.width, decoded.image.height);
+                continue;
+            }
+
+            const double ratio = MismatchRatio(decoded.image, first.image);
+            const bool scaled = ratio >= WorldScreenMinScaledDifferenceRatio;
+            printf("  [%s] engine host: world screen %s is %ux%u and differs from d3d12 "
+                   "(%.4f%% differing pixels)\n",
+                   scaled ? "PASS" : "FAIL", backend.name, decoded.image.width,
+                   decoded.image.height, ratio * 100.0);
+            failures += scaled ? 0u : 1u;
+            continue;
+        }
+
+        const Backend& against = backends[backend.compareTo];
+        if (backend.compareTo == 0) {
+            const double ratio = MismatchRatio(decoded.image, first.image);
+            const bool same = ratio <= WorldScreenMaxMismatchRatio;
+            printf("  [%s] engine host: world screen %s matches d3d12 (%.4f%% differing pixels)\n",
+                   same ? "PASS" : "FAIL", backend.name, ratio * 100.0);
+            failures += same ? 0u : 1u;
+            continue;
+        }
+
+        raster::DecodeResult expected(allocator);
+        if (captured[backend.compareTo].IsEmpty() ||
+            !LoadPng(allocator, captured[backend.compareTo].CStr(), expected)) {
+            printf("  [NOT RUN] engine host: world screen %s (%s was not captured)\n", backend.name,
+                   against.name);
+            continue;
+        }
+
+        const double ratio = MismatchRatio(decoded.image, expected.image);
         const bool same = ratio <= WorldScreenMaxMismatchRatio;
-        printf("  [%s] engine host: world screen %s matches d3d12 (%.4f%% differing pixels)\n",
-               same ? "PASS" : "FAIL", backend.name, ratio * 100.0);
+        printf("  [%s] engine host: world screen %s matches %s (%.4f%% differing pixels)\n",
+               same ? "PASS" : "FAIL", backend.name, against.name, ratio * 100.0);
         failures += same ? 0u : 1u;
     }
 

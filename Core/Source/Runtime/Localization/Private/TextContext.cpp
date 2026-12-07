@@ -9,6 +9,9 @@ namespace {
 // SourceTextContextRevision을 쓰므로 그 다음부터 준다.
 uint64 nextTextContextRevision = SourceTextContextRevision + 1;
 
+// TextContextProviderScope가 설치한 기본 공급자다.
+TextContextProvider* defaultTextContextProvider = nullptr;
+
 void RetainContext(TextContextData* data) noexcept {
     if (data != nullptr && !data->immortal) {
         platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&data->references, 1);
@@ -163,6 +166,23 @@ TextContextSnapshot SourceTextContextProvider::Acquire() const noexcept {
 
 MulticastDelegate<void(uint64)>& SourceTextContextProvider::OnTextRevisionChanged() noexcept {
     return changed_;
+}
+
+TextContextProviderScope::TextContextProviderScope(TextContextProvider* provider) noexcept
+    : installed_(provider),
+      previous_(platform::AtomicExchange(&detail::defaultTextContextProvider, provider)) {
+}
+
+TextContextProviderScope::~TextContextProviderScope() noexcept {
+    TextContextProvider* current =
+        platform::AtomicExchange(&detail::defaultTextContextProvider, previous_);
+    if (current != installed_) {
+        platform::Fatal("TextContextProviderScope instances were not closed innermost first");
+    }
+}
+
+TextContextProvider* DefaultTextContextProvider() noexcept {
+    return platform::AtomicLoad(&detail::defaultTextContextProvider);
 }
 
 } // namespace rocks

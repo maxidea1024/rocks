@@ -3,8 +3,10 @@
 #include "CpuDisplayColor.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/FrameArena.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderHandle.h>
@@ -36,10 +38,14 @@ void Check(bool condition, const char* what) noexcept {
 // 합성 장면이다. 띠 장면(64×48, view (1, 1)–61×45 — 홀수라 마지막 열·행은 histogram에서 빠진다):
 // 왼쪽 30열 0.5, 나머지 2.0, view 밖·마지막 열·행은 1000(세면 평균이 크게 바뀐다). 점광 장면
 // (400×240, view (4, 2)–390×236 — bloom fast 단이 생긴다): 바탕 0.05, 8×8 사각형 50, 한 픽셀 500,
-// 가로 선 8, view 밖 1000(bloom 1단이 view 사각형 안만 읽는지 본다).
+// 가로 선 8, view 밖 1000(bloom 1단이 view 사각형 안만 읽는지 본다). 가장자리 장면(29.8절 RS6c
+// 마무리 단): 바탕 0.03, 완만한 계단(3y < x)·대각선(4(x + y) > 3 폭 + 2 높이) 영역 0.8(배율로 노출
+// 뒤 선형 값이 되게 한다 — 휘도 대비가 FXAA 임계값에서 멀다), view 밖 1000(sharpen 이웃이 view
+// 안만 읽는지 본다).
 enum class ScenePattern : uint8 {
     Bands,
-    Spots
+    Spots,
+    Edges
 };
 
 struct SceneDesc {
@@ -62,6 +68,8 @@ constexpr double SpotsBackground = 0.05;
 constexpr double SpotsSquare = 50.0;
 constexpr double SpotsPixel = 500.0;
 constexpr double SpotsLine = 8.0;
+constexpr double EdgesDark = 0.03;
+constexpr double EdgesBright = 0.8;
 // 점광 장면의 사각형·점·선 위치(버퍼 픽셀)다.
 constexpr int32 SquareMinX = 100;
 constexpr int32 SquareMinY = 60;
@@ -115,6 +123,12 @@ double SceneValue(const SceneDesc& scene, int32 x, int32 y, double scale) noexce
         return OutsideValue;
     }
 
+    if (scene.pattern == ScenePattern::Edges) {
+        const bool stair = 3 * localY < localX;
+        const bool diagonal = 4 * (localX + localY) > 3 * scene.viewWidth + 2 * scene.viewHeight;
+        return (stair || diagonal ? EdgesBright : EdgesDark) * scale;
+    }
+
     if (x >= SquareMinX && x < SquareMinX + SquareSide && y >= SquareMinY &&
         y < SquareMinY + SquareSide) {
         return SpotsSquare * scale;
@@ -139,6 +153,33 @@ double RoundHalf(double value) noexcept {
 // 장면 texel(half로 올라간 값 × preExposure)이다.
 double SceneTexel(const SceneDesc& scene, int32 x, int32 y, double scale) noexcept {
     return RoundHalf(SceneValue(scene, x, y, scale) * PreExposure);
+}
+
+// sharpen 설정의 분모(UE r.Tonemapper.Sharpen ÷ 6 — PostTonemap.rsf PostSharpen)다.
+constexpr double SharpenDivisor = 6.0;
+
+// PostTonemap.rsf PostSharpen이다: 이웃 넷(view 사각형으로 자름)으로 색 += (합 − 4 × 색) ×
+// (−mask × sharpen ÷ 6), mask = saturate(1 − 노출 배율 × max|ΔY|). 장면이 회색이라 Y = 값이다.
+double SharpenedTexel(const SceneDesc& scene, int32 x, int32 y, double scale, double sharpen,
+                      double exposureScale) noexcept {
+    const int32 maxX = scene.viewMinX + scene.viewWidth - 1;
+    const int32 maxY = scene.viewMinY + scene.viewHeight - 1;
+    auto load = [&](int32 dx, int32 dy) noexcept {
+        const int32 nx = x + dx < scene.viewMinX ? scene.viewMinX : (x + dx > maxX ? maxX : x + dx);
+        const int32 ny = y + dy < scene.viewMinY ? scene.viewMinY : (y + dy > maxY ? maxY : y + dy);
+        return SceneTexel(scene, nx, ny, scale);
+    };
+    const double center = load(0, 0);
+    const double neighbors[4] = {load(-1, 0), load(1, 0), load(0, -1), load(0, 1)};
+    double maxDelta = 0.0;
+    double sum = 0.0;
+    for (const double neighbor : neighbors) {
+        maxDelta = math::Max(maxDelta, math::Abs(center - neighbor));
+        sum += neighbor;
+    }
+
+    const double edgeMask = Saturate(1.0 - exposureScale * maxDelta);
+    return center + (sum - center * 4.0) * (-edgeMask * sharpen / SharpenDivisor);
 }
 
 // CPU histogram이다(GPU와 같은 quad 규칙 — 정규화 전 텍셀 수 단위, 넓이로 나눈다).
@@ -519,11 +560,19 @@ void ExpectedDisplay(const ReferenceLut& lut, const SceneDesc& scene, int32 x, i
     const double cosine = 1.0 / (vx * vx + vy * vy + 1.0);
     const double vignette = settings.vignetteIntensity > 0.0f ? cosine * cosine : 1.0;
     const double size = static_cast<double>(render::CombineLutSize);
+    // sharpen은 [0, 10]으로 자른다(UE GetSharpenSetting), 음수는 bloom을 더한 합에서 0이다.
+    const double sharpen = settings.sharpen > 0.0f
+                               ? math::Min(static_cast<double>(settings.sharpen),
+                                           static_cast<double>(render::PostSettings::MaxSharpen))
+                               : 0.0;
+    const double texel = sharpen > 0.0
+                             ? SharpenedTexel(scene, x, y, scale, sharpen, exposure / PreExposure)
+                             : SceneTexel(scene, x, y, scale);
     double uvw[3];
     for (uint32 channel = 0; channel < 3; ++channel) {
         const double bloomValue = bloom != nullptr ? SampleClamped(*bloom, u, v, channel) : 0.0;
         const double linear =
-            (SceneTexel(scene, x, y, scale) + bloomValue) / PreExposure * exposure * vignette;
+            math::Max(texel + bloomValue, 0.0) / PreExposure * exposure * vignette;
         uvw[channel] = LinToLog(linear + LogToLin(0.0)) * ((size - 1.0) / size) + 0.5 / size;
     }
 
@@ -885,6 +934,779 @@ void CheckBloom(const FrameResult& frame, const SceneDesc& scene, double scale,
     Check(peak > 0.0, "the bloom reference is not empty");
 }
 
+// 마무리 단(29.8절 RS6c — FXAA·spatial upscale·sharpen·양자화 dither) 시험이다. 각 단은 GPU가
+// 쓴 앞 단 LDR 중간(readback)에 CPU 식을 적용해 대조한다(단마다 따로 — 앞 단 오차가 FXAA 분기를
+// 흔들지 않게). CPU 식은 셰이더와 같은 float 연산이다.
+//
+// LDR 중간(RGBA8Unorm — 부호화 값)의 GPU readback이다.
+struct LdrImage {
+    int32 width = 0;
+    int32 height = 0;
+    const uint8* bytes = nullptr;
+
+    float Load(int32 x, int32 y, uint32 channel) const noexcept {
+        const int32 cx = ClampIndex(x, width - 1);
+        const int32 cy = ClampIndex(y, height - 1);
+        return static_cast<float>(bytes[(static_cast<usize>(cy) * width + cx) * 4 + channel]) /
+               255.0f;
+    }
+};
+
+float FinishLerp(float a, float b, float t) noexcept {
+    return a + (b - a) * t;
+}
+
+float FinishSaturate(float value) noexcept {
+    return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+}
+
+float FinishAbs(float value) noexcept {
+    return value < 0.0f ? -value : value;
+}
+
+float FinishMax(float a, float b) noexcept {
+    return a > b ? a : b;
+}
+
+float FinishMin(float a, float b) noexcept {
+    return a < b ? a : b;
+}
+
+// PostCommon.rsh PostLoadBilinear·PostSampleClamped(텍스처 안쪽 경계로 자른 bilinear)다.
+float LdrSampleClamped(const LdrImage& image, float u, float v, uint32 channel) noexcept {
+    const float sizeX = static_cast<float>(image.width);
+    const float sizeY = static_cast<float>(image.height);
+    const float cu = math::Clamp(u, 0.5f / sizeX, (sizeX - 0.5f) / sizeX);
+    const float cv = math::Clamp(v, 0.5f / sizeY, (sizeY - 0.5f) / sizeY);
+    const float px = cu * sizeX - 0.5f;
+    const float py = cv * sizeY - 0.5f;
+    const float bx = math::Floor(px);
+    const float by = math::Floor(py);
+    const float fx = px - bx;
+    const float fy = py - by;
+    const int32 x0 = static_cast<int32>(bx);
+    const int32 y0 = static_cast<int32>(by);
+    const float top = FinishLerp(image.Load(x0, y0, channel), image.Load(x0 + 1, y0, channel), fx);
+    const float bottom =
+        FinishLerp(image.Load(x0, y0 + 1, channel), image.Load(x0 + 1, y0 + 1, channel), fx);
+    return FinishLerp(top, bottom, fy);
+}
+
+// PostFxaa.rsf FxaaLumaOf(Rec.601 — 부호화 rgb)다.
+constexpr float FxaaLumaR = 0.299f;
+constexpr float FxaaLumaG = 0.587f;
+constexpr float FxaaLumaB = 0.114f;
+// UE FXAA preset 29의 끝 탐색 걸음이다(PostFxaa.rsf FxaaSteps).
+constexpr float FxaaSearchSteps[] = {1.0f, 1.5f, 2.0f, 2.0f, 2.0f, 2.0f,
+                                     2.0f, 2.0f, 2.0f, 2.0f, 4.0f, 8.0f};
+
+float FxaaLoadLuma(const LdrImage& image, int32 x, int32 y) noexcept {
+    return image.Load(x, y, 0) * FxaaLumaR + image.Load(x, y, 1) * FxaaLumaG +
+           image.Load(x, y, 2) * FxaaLumaB;
+}
+
+float FxaaSampleLuma(const LdrImage& image, float u, float v) noexcept {
+    return LdrSampleClamped(image, u, v, 0) * FxaaLumaR +
+           LdrSampleClamped(image, u, v, 1) * FxaaLumaG +
+           LdrSampleClamped(image, u, v, 2) * FxaaLumaB;
+}
+
+// FXAA 비교의 동점 처리다. 8 bit 두 단계 장면은 끝 탐색 표본이 정확히 gradient ÷ 4 같은 동점을
+// 만들고(UE FXAA도 같다), 그 비교는 장치의 float 연산 순서(FMA 등)에 따라 갈린다. 차가
+// FxaaTieEpsilon 이하인 비교는 choices의 다음 비트로 정하고 count를 센다 — 시험이 갈래를 모두 펼쳐
+// GPU가 그 중 하나와 같은지 본다.
+constexpr float FxaaTieEpsilon = 1.0e-5f;
+constexpr uint32 MaxFxaaTies = 8;
+
+struct FxaaTies {
+    uint32 choices = 0;
+    uint32 count = 0;
+
+    bool Decide(float a, float b, bool exact) noexcept {
+        if (FinishAbs(a - b) > FxaaTieEpsilon) {
+            return exact;
+        }
+
+        // MaxFxaaTies 뒤의 동점은 펼치지 않고 CPU 비교 결과를 그대로 쓴다.
+        const bool choice = count < MaxFxaaTies ? ((choices >> count) & 1u) != 0 : exact;
+        ++count;
+        return choice;
+    }
+
+    bool GreaterEqual(float a, float b) noexcept {
+        return Decide(a, b, a >= b);
+    }
+
+    bool Less(float a, float b) noexcept {
+        return Decide(a, b, a < b);
+    }
+};
+
+// PostFxaa.rsf의 CPU 식이다(texel 하나의 부호화 결과, 자르기 전).
+void CpuFxaa(const LdrImage& image, int32 x, int32 y, FxaaTies& ties, float (&out)[3]) noexcept {
+    const float rcpX = 1.0f / static_cast<float>(image.width);
+    const float rcpY = 1.0f / static_cast<float>(image.height);
+    float posMX = (static_cast<float>(x) + 0.5f) * rcpX;
+    float posMY = (static_cast<float>(y) + 0.5f) * rcpY;
+    const float lumaM = FxaaLoadLuma(image, x, y);
+    float lumaS = FxaaLoadLuma(image, x, y + 1);
+    const float lumaE = FxaaLoadLuma(image, x + 1, y);
+    float lumaN = FxaaLoadLuma(image, x, y - 1);
+    const float lumaW = FxaaLoadLuma(image, x - 1, y);
+    const float rangeMax =
+        FinishMax(FinishMax(lumaN, lumaW), FinishMax(lumaE, FinishMax(lumaS, lumaM)));
+    const float rangeMin =
+        FinishMin(FinishMin(lumaN, lumaW), FinishMin(lumaE, FinishMin(lumaS, lumaM)));
+    const float range = rangeMax - rangeMin;
+    if (!ties.GreaterEqual(range, FinishMax(render::PostFxaaEdgeThresholdMin,
+                                            rangeMax * render::PostFxaaEdgeThreshold))) {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = image.Load(x, y, channel);
+        }
+
+        return;
+    }
+
+    const float lumaNW = FxaaLoadLuma(image, x - 1, y - 1);
+    const float lumaSE = FxaaLoadLuma(image, x + 1, y + 1);
+    const float lumaNE = FxaaLoadLuma(image, x + 1, y - 1);
+    const float lumaSW = FxaaLoadLuma(image, x - 1, y + 1);
+    const float lumaNS = lumaN + lumaS;
+    const float lumaWE = lumaW + lumaE;
+    const float subpixRcpRange = 1.0f / range;
+    const float subpixNSWE = lumaNS + lumaWE;
+    const float edgeHorz1 = (-2.0f * lumaM) + lumaNS;
+    const float edgeVert1 = (-2.0f * lumaM) + lumaWE;
+    const float lumaNESE = lumaNE + lumaSE;
+    const float lumaNWNE = lumaNW + lumaNE;
+    const float edgeHorz2 = (-2.0f * lumaE) + lumaNESE;
+    const float edgeVert2 = (-2.0f * lumaN) + lumaNWNE;
+    const float lumaNWSW = lumaNW + lumaSW;
+    const float lumaSWSE = lumaSW + lumaSE;
+    const float edgeHorz4 = (FinishAbs(edgeHorz1) * 2.0f) + FinishAbs(edgeHorz2);
+    const float edgeVert4 = (FinishAbs(edgeVert1) * 2.0f) + FinishAbs(edgeVert2);
+    const float edgeHorz3 = (-2.0f * lumaW) + lumaNWSW;
+    const float edgeVert3 = (-2.0f * lumaS) + lumaSWSE;
+    const float edgeHorz = FinishAbs(edgeHorz3) + edgeHorz4;
+    const float edgeVert = FinishAbs(edgeVert3) + edgeVert4;
+    const float subpixNWSWNESE = lumaNWSW + lumaNESE;
+    float lengthSign = rcpX;
+    const bool horzSpan = ties.GreaterEqual(edgeHorz, edgeVert);
+    const float subpixA = subpixNSWE * 2.0f + subpixNWSWNESE;
+    if (!horzSpan) {
+        lumaN = lumaW;
+        lumaS = lumaE;
+    } else {
+        lengthSign = rcpY;
+    }
+
+    const float subpixB = (subpixA * (1.0f / 12.0f)) - lumaM;
+    const float gradientN = lumaN - lumaM;
+    const float gradientS = lumaS - lumaM;
+    float lumaNN = lumaN + lumaM;
+    const float lumaSS = lumaS + lumaM;
+    const bool pairN = ties.GreaterEqual(FinishAbs(gradientN), FinishAbs(gradientS));
+    const float gradient = FinishMax(FinishAbs(gradientN), FinishAbs(gradientS));
+    if (pairN) {
+        lengthSign = -lengthSign;
+    }
+
+    const float subpixC = FinishSaturate(FinishAbs(subpixB) * subpixRcpRange);
+    float posBX = posMX;
+    float posBY = posMY;
+    const float offX = horzSpan ? rcpX : 0.0f;
+    const float offY = horzSpan ? 0.0f : rcpY;
+    if (!horzSpan) {
+        posBX += lengthSign * 0.5f;
+    } else {
+        posBY += lengthSign * 0.5f;
+    }
+
+    float posNX = posBX - offX * FxaaSearchSteps[0];
+    float posNY = posBY - offY * FxaaSearchSteps[0];
+    float posPX = posBX + offX * FxaaSearchSteps[0];
+    float posPY = posBY + offY * FxaaSearchSteps[0];
+    const float subpixD = ((-2.0f) * subpixC) + 3.0f;
+    float lumaEndN = FxaaSampleLuma(image, posNX, posNY);
+    const float subpixE = subpixC * subpixC;
+    float lumaEndP = FxaaSampleLuma(image, posPX, posPY);
+    if (!pairN) {
+        lumaNN = lumaSS;
+    }
+
+    const float gradientScaled = gradient * (1.0f / 4.0f);
+    const float lumaMM = lumaM - lumaNN * 0.5f;
+    const float subpixF = subpixD * subpixE;
+    const bool lumaMLTZero = ties.Less(lumaMM, 0.0f);
+    lumaEndN -= lumaNN * 0.5f;
+    lumaEndP -= lumaNN * 0.5f;
+    bool doneN = ties.GreaterEqual(FinishAbs(lumaEndN), gradientScaled);
+    bool doneP = ties.GreaterEqual(FinishAbs(lumaEndP), gradientScaled);
+    if (!doneN) {
+        posNX -= offX * FxaaSearchSteps[1];
+        posNY -= offY * FxaaSearchSteps[1];
+    }
+
+    bool doneNP = (!doneN) || (!doneP);
+    if (!doneP) {
+        posPX += offX * FxaaSearchSteps[1];
+        posPY += offY * FxaaSearchSteps[1];
+    }
+
+    constexpr usize StepCount = sizeof(FxaaSearchSteps) / sizeof(FxaaSearchSteps[0]);
+    for (usize index = 2; index < StepCount && doneNP; ++index) {
+        if (!doneN) {
+            lumaEndN = FxaaSampleLuma(image, posNX, posNY) - lumaNN * 0.5f;
+        }
+
+        if (!doneP) {
+            lumaEndP = FxaaSampleLuma(image, posPX, posPY) - lumaNN * 0.5f;
+        }
+
+        doneN = ties.GreaterEqual(FinishAbs(lumaEndN), gradientScaled);
+        doneP = ties.GreaterEqual(FinishAbs(lumaEndP), gradientScaled);
+        if (!doneN) {
+            posNX -= offX * FxaaSearchSteps[index];
+            posNY -= offY * FxaaSearchSteps[index];
+        }
+
+        doneNP = (!doneN) || (!doneP);
+        if (!doneP) {
+            posPX += offX * FxaaSearchSteps[index];
+            posPY += offY * FxaaSearchSteps[index];
+        }
+    }
+
+    const float dstN = horzSpan ? posMX - posNX : posMY - posNY;
+    const float dstP = horzSpan ? posPX - posMX : posPY - posMY;
+    const bool goodSpanN = ties.Less(lumaEndN, 0.0f) != lumaMLTZero;
+    const float spanLength = dstP + dstN;
+    const bool goodSpanP = ties.Less(lumaEndP, 0.0f) != lumaMLTZero;
+    const float spanLengthRcp = 1.0f / spanLength;
+    const bool directionN = ties.Less(dstN, dstP);
+    const float dstMin = FinishMin(dstN, dstP);
+    const bool goodSpan = directionN ? goodSpanN : goodSpanP;
+    const float subpixG = subpixF * subpixF;
+    const float pixelOffset = (dstMin * (-spanLengthRcp)) + 0.5f;
+    const float subpixH = subpixG * render::PostFxaaSubpix;
+    const float pixelOffsetGood = goodSpan ? pixelOffset : 0.0f;
+    const float pixelOffsetSubpix = FinishMax(pixelOffsetGood, subpixH);
+    if (!horzSpan) {
+        posMX += pixelOffsetSubpix * lengthSign;
+    } else {
+        posMY += pixelOffsetSubpix * lengthSign;
+    }
+
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        out[channel] = LdrSampleClamped(image, posMX, posMY, channel);
+    }
+}
+
+// PostUpscale.rsf의 CPU 식이다(출력 사각형 안 local 픽셀 하나, 자르기 전).
+void CpuUpscale(const LdrImage& image, render::UpscaleMethod method, IntVec2 outputSize,
+                int32 localX, int32 localY, float (&out)[3]) noexcept {
+    const float sizeX = static_cast<float>(image.width);
+    const float sizeY = static_cast<float>(image.height);
+    const float u = (static_cast<float>(localX) + 0.5f) / static_cast<float>(outputSize.x);
+    const float v = (static_cast<float>(localY) + 0.5f) / static_cast<float>(outputSize.y);
+    if (method == render::UpscaleMethod::Nearest) {
+        const int32 x = ClampIndex(static_cast<int32>(math::Floor(u * sizeX)), image.width - 1);
+        const int32 y = ClampIndex(static_cast<int32>(math::Floor(v * sizeY)), image.height - 1);
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = image.Load(x, y, channel);
+        }
+
+        return;
+    }
+
+    if (method == render::UpscaleMethod::Bilinear) {
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            out[channel] = LdrSampleClamped(image, u, v, channel);
+        }
+
+        return;
+    }
+
+    // UE GetBicubic2DCatmullRomSamples(5표본, 모서리 넷을 뺀 가중).
+    const float rcpX = 1.0f / sizeX;
+    const float rcpY = 1.0f / sizeY;
+    const float pixelX = u * sizeX;
+    const float pixelY = v * sizeY;
+    const float baseX = math::Floor(pixelX - 0.5f) + 1.0f;
+    const float baseY = math::Floor(pixelY - 0.5f) + 1.0f;
+    const float fx = pixelX - baseX;
+    const float fy = pixelY - baseY;
+    const float fx2 = fx * fx;
+    const float fy2 = fy * fy;
+    const float t0x = (0.25f * fx2 - 0.0625f) * (1.125f - 0.5f * fy2);
+    const float t0y = (0.25f * fy2 - 0.0625f) * (1.125f - 0.5f * fx2);
+    const float w0x = t0x - 2.0f * fx * t0x;
+    const float w0y = t0y - 2.0f * fy * t0y;
+    const float w3x = t0x + 2.0f * fx * t0x;
+    const float w3y = t0y + 2.0f * fy * t0y;
+    const float centerX = (baseX - 0.5f) * rcpX;
+    const float centerY = (baseY - 0.5f) * rcpY;
+    const float shiftX = ((1.25f - fx2) * fx + 0.5f) * rcpX;
+    const float shiftY = ((1.25f - fy2) * fy + 0.5f) * rcpY;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        float color = LdrSampleClamped(image, centerX - rcpX, centerY + shiftY, channel) * w0x;
+        color += LdrSampleClamped(image, centerX + 2.0f * rcpX, centerY + shiftY, channel) * w3x;
+        color += LdrSampleClamped(image, centerX + shiftX, centerY + shiftY, channel) *
+                 (1.0f - w0x - w3x - w0y - w3y);
+        color += LdrSampleClamped(image, centerX + shiftX, centerY - rcpY, channel) * w0y;
+        color += LdrSampleClamped(image, centerX + shiftX, centerY + 2.0f * rcpY, channel) * w3y;
+        out[channel] = color;
+    }
+}
+
+// 부호화 결과를 sRGB 표시 대상에 쓴 8 bit 값이다(셰이더가 saturate 뒤 선형으로 되돌리고 view가
+// 다시 부호화한다).
+int FinishEncoded8(float encoded) noexcept {
+    return static_cast<int>(math::Floor(FinishSaturate(encoded) * 255.0f + 0.5f));
+}
+
+// 마무리 시험 view 하나다. outputSize가 render 크기(장면 view 크기)와 다르면 upscale이다.
+struct FinishView {
+    const SceneDesc* scene = nullptr;
+    double scale = 1.0;
+    const render::PostSettings* settings = nullptr;
+    IntVec2 outputMin;
+    IntVec2 outputSize;
+    uint32 frameIndex = 0;
+};
+
+struct FinishViewResult {
+    explicit FinishViewResult(Allocator& allocator) noexcept
+        : tonemapLdr(allocator), fxaaLdr(allocator) {
+    }
+
+    float exposure[4] = {};
+    // render 크기 RGBA8 LDR 중간이다(그 단이 마지막 pass면 빈 배열).
+    Array<uint8> tonemapLdr;
+    Array<uint8> fxaaLdr;
+};
+
+struct FinishResult {
+    explicit FinishResult(Allocator& allocator) noexcept
+        : display(allocator), first(allocator), second(allocator) {
+    }
+
+    bool ok = false;
+    IntVec2 extent;
+    // 출력 텍스처(extent 크기 RGBA8 sRGB 부호화)다.
+    Array<uint8> display;
+    FinishViewResult first;
+    FinishViewResult second;
+};
+
+bool ReadRgba8(Rig& rig, render::RenderHandle handle, IntVec2 size, Array<uint8>& out) noexcept {
+    auto texture = rig.handles.Texture(handle);
+    return texture && out.TryResize(static_cast<usize>(size.x) * static_cast<usize>(size.y) * 4) &&
+           rig.device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(out.Data(), out.Size()))
+               .IsOk();
+}
+
+// view 하나·둘(같은 출력 텍스처 — 첫 view clear, 둘째 Load)의 사슬 한 프레임이다. 노출 이력은 없다
+// (바로 목표).
+void RunFinishFrame(Rig& rig, Span<const FinishView> views, IntVec2 extent,
+                    FinishResult& result) noexcept {
+    result.ok = false;
+    result.extent = extent;
+    constexpr usize MaxViews = 2;
+    render::RenderHandle scenes[MaxViews];
+    render::RenderHandle exposures[MaxViews];
+    render::RenderHandle tonemaps[MaxViews];
+    render::RenderHandle fxaas[MaxViews];
+    render::RenderHandle displayHandle;
+    FinishViewResult* outputs[MaxViews] = {&result.first, &result.second};
+    bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
+    for (usize index = 0; ok && index < views.Size(); ++index) {
+        scenes[index] = CreateScene(rig, *views[index].scene, views[index].scale);
+        ok = !scenes[index].IsNull();
+    }
+
+    Check(ok, "the finish scene colors are created");
+    if (ok) {
+        auto cleared = rig.arena.Reset();
+        (void)cleared;
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &rig.device;
+        graphDesc.handles = &rig.handles;
+        graphDesc.pool = &rig.pool;
+        graphDesc.arena = &rig.arena;
+        graphDesc.frame = ++rig.frame;
+        render::RenderGraph graph(graphDesc);
+        graphics::TextureDesc outputDesc;
+        outputDesc.width = static_cast<uint32>(extent.x);
+        outputDesc.height = static_cast<uint32>(extent.y);
+        outputDesc.format = render::RendererDisplayFormat;
+        outputDesc.usage = graphics::TextureUsage::RenderTarget;
+        auto output = graph.CreateTexture(outputDesc, "PostFinishDisplay");
+        ok = output.IsOk();
+        for (usize index = 0; ok && index < views.Size(); ++index) {
+            const FinishView& view = views[index];
+            auto sceneColor = graph.ImportTexture(scenes[index], "PostFinishScene");
+            render::PostChainInputs inputs;
+            inputs.sceneColor = sceneColor ? sceneColor.Value() : render::GraphTexture{};
+            inputs.sceneColorExtent = IntVec2(static_cast<int32>(view.scene->width),
+                                              static_cast<int32>(view.scene->height));
+            inputs.viewRectMin = IntVec2(view.scene->viewMinX, view.scene->viewMinY);
+            inputs.renderSize = IntVec2(view.scene->viewWidth, view.scene->viewHeight);
+            inputs.settings = view.settings;
+            inputs.preExposure = PreExposure;
+            inputs.deltaTime = ShortFrame;
+            inputs.forceTarget = true;
+            inputs.outputTexture = output.Value();
+            inputs.outputRectMin = view.outputMin;
+            inputs.outputSize = view.outputSize;
+            inputs.frameIndex = view.frameIndex;
+            inputs.clearOutput = index == 0;
+            inputs.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+            auto chain = render::AddPostChainPasses(graph, rig.cache, rig.post, inputs);
+            Check(chain.IsOk(), "the finish post chain passes are added");
+            ok = chain.IsOk();
+            if (!ok) {
+                break;
+            }
+
+            auto exposure =
+                graph.ExportTexture(chain.Value().exposure, graphics::ResourceAccess::SrvCompute);
+            ok = exposure.IsOk();
+            exposures[index] = exposure ? exposure.Value() : render::RenderHandle{};
+            if (ok && !chain.Value().tonemapLdr.IsNull()) {
+                auto exported = graph.ExportTexture(chain.Value().tonemapLdr);
+                ok = exported.IsOk();
+                tonemaps[index] = exported ? exported.Value() : render::RenderHandle{};
+            }
+
+            if (ok && !chain.Value().fxaaLdr.IsNull()) {
+                auto exported = graph.ExportTexture(chain.Value().fxaaLdr);
+                ok = exported.IsOk();
+                fxaas[index] = exported ? exported.Value() : render::RenderHandle{};
+            }
+        }
+
+        if (ok) {
+            auto shown = graph.ExportTexture(output.Value());
+            ok = shown.IsOk();
+            displayHandle = shown ? shown.Value() : render::RenderHandle{};
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the finish post chain graph executes");
+        if (!executed) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(rig.device.WaitIdle().IsOk(), "the device finishes the finish frame");
+    for (usize index = 0; ok && index < views.Size(); ++index) {
+        const IntVec2 renderSize(views[index].scene->viewWidth, views[index].scene->viewHeight);
+        auto exposureTexture = rig.handles.Texture(exposures[index]);
+        ok = exposureTexture &&
+             rig.device
+                 .ReadTexture(exposureTexture.Value(), 0, 0,
+                              Span<uint8>(reinterpret_cast<uint8*>(outputs[index]->exposure),
+                                          sizeof(outputs[index]->exposure)))
+                 .IsOk();
+        outputs[index]->tonemapLdr.Clear();
+        outputs[index]->fxaaLdr.Clear();
+        if (ok && !tonemaps[index].IsNull()) {
+            ok = ReadRgba8(rig, tonemaps[index], renderSize, outputs[index]->tonemapLdr);
+        }
+
+        if (ok && !fxaas[index].IsNull()) {
+            ok = ReadRgba8(rig, fxaas[index], renderSize, outputs[index]->fxaaLdr);
+        }
+    }
+
+    if (ok) {
+        ok = ReadRgba8(rig, displayHandle, extent, result.display);
+    }
+
+    Check(ok, "the finish frame textures read back");
+    result.ok = ok;
+    for (usize index = 0; index < MaxViews; ++index) {
+        rig.Retire(scenes[index]);
+        rig.Retire(exposures[index]);
+        rig.Retire(tonemaps[index]);
+        rig.Retire(fxaas[index]);
+    }
+
+    rig.Retire(displayHandle);
+}
+
+// render 40×30(버퍼 48×40, view (3, 5)), 61×45(64×48, (1, 1)), 64×48(64×48, (0, 0))이다.
+constexpr SceneDesc EdgesSmallScene{48, 40, 3, 5, 40, 30, ScenePattern::Edges};
+constexpr SceneDesc EdgesOddScene{64, 48, 1, 1, 61, 45, ScenePattern::Edges};
+constexpr SceneDesc EdgesLargeScene{64, 48, 0, 0, 64, 48, ScenePattern::Edges};
+// 출력 텍스처의 출력 사각형 둘레 여백(clear 검정이 남는지 본다)이다.
+constexpr int32 FinishMargin = 3;
+// dither 켬과 끔의 차 허용(표시 허용 + dither 1/255 — 29.8절 시험 (d))이다.
+constexpr int DitherTolerance = DisplayTolerance + 1;
+// dither 시험의 프레임 번호다(Halton 오프셋이 0이 아니게).
+constexpr uint32 DitherFrameIndex = 3;
+
+// 마무리 시험 설정이다: 수동 노출(물리 카메라 없음)·bloom 끔·vignette 끔·dither 끔·AA 없음.
+render::PostSettings FinishSettings() noexcept {
+    render::PostSettings settings;
+    settings.exposureMethod = render::AutoExposureMethod::Manual;
+    settings.applyPhysicalCameraExposure = false;
+    settings.bloomIntensity = 0.0f;
+    settings.vignetteIntensity = 0.0f;
+    settings.quantizationDither = false;
+    settings.antiAliasing = render::AntiAliasingMethod::None;
+    return settings;
+}
+
+// Edges 장면 값이 노출 뒤 EdgesDark·EdgesBright가 되는 배율이다.
+double FinishScale(const render::PostSettings& settings) noexcept {
+    return 1.0 / render::FixedExposureScale(render::ComputeEyeAdaptationParameters(settings));
+}
+
+bool PixelNear(const uint8* actual, const int (&expected)[3], int tolerance) noexcept {
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const int difference = static_cast<int>(actual[channel]) - expected[channel];
+        if (difference > tolerance || -difference > tolerance) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// tone map LDR 중간(GPU) = CPU tone map(부호화 값 8 bit)이다.
+void CheckTonemapLdr(const ReferenceLut& lut, const FinishViewResult& view, const SceneDesc& scene,
+                     double scale, const render::PostSettings& settings,
+                     const char* what) noexcept {
+    uint32 bad = 0;
+    for (int32 y = 0; y < scene.viewHeight; ++y) {
+        for (int32 x = 0; x < scene.viewWidth; ++x) {
+            int expected[3];
+            ExpectedDisplay(lut, scene, x + scene.viewMinX, y + scene.viewMinY, scale,
+                            view.exposure[0], settings, nullptr, expected);
+            const uint8* actual =
+                view.tonemapLdr.Data() + (static_cast<usize>(y) * scene.viewWidth + x) * 4;
+            if (!PixelNear(actual, expected, DisplayTolerance)) {
+                if (bad == 0) {
+                    printf("    %s pixel (%d, %d): GPU (%d, %d, %d) CPU (%d, %d, %d)\n", what, x, y,
+                           actual[0], actual[1], actual[2], expected[0], expected[1], expected[2]);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// 출력 텍스처의 사각형(min·size)이 expected(local x, y)와 같은지다.
+template <class Expected>
+uint32 CountRectMismatches(const FinishResult& frame, IntVec2 min, IntVec2 size,
+                           const Expected& expectedOf, const char* what) noexcept {
+    uint32 bad = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            int expected[3];
+            expectedOf(x, y, expected);
+            const uint8* actual =
+                frame.display.Data() +
+                (static_cast<usize>(y + min.y) * frame.extent.x + (x + min.x)) * 4;
+            if (!PixelNear(actual, expected, DisplayTolerance)) {
+                if (bad == 0) {
+                    printf("    %s pixel (%d, %d): GPU (%d, %d, %d) CPU (%d, %d, %d)\n", what, x, y,
+                           actual[0], actual[1], actual[2], expected[0], expected[1], expected[2]);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    return bad;
+}
+
+// 출력 사각형들 밖이 clear 검정인지다.
+bool OutsideIsClear(const FinishResult& frame, Span<const FinishView> views) noexcept {
+    for (int32 y = 0; y < frame.extent.y; ++y) {
+        for (int32 x = 0; x < frame.extent.x; ++x) {
+            bool inside = false;
+            for (const FinishView& view : views) {
+                inside = inside || (x >= view.outputMin.x && y >= view.outputMin.y &&
+                                    x < view.outputMin.x + view.outputSize.x &&
+                                    y < view.outputMin.y + view.outputSize.y);
+            }
+
+            const uint8* pixel =
+                frame.display.Data() + (static_cast<usize>(y) * frame.extent.x + x) * 4;
+            if (!inside && (pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)) {
+                printf("    outside pixel (%d, %d) is (%d, %d, %d)\n", x, y, pixel[0], pixel[1],
+                       pixel[2]);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// GPU 픽셀이 CPU FXAA의 동점 갈래 중 하나와 같은지다. expected는 첫 갈래(진단 출력)다.
+bool FxaaMatches(const LdrImage& image, int32 x, int32 y, const uint8* actual,
+                 int (&expected)[3]) noexcept {
+    uint32 limit = 1;
+    for (uint32 mask = 0; mask < limit; ++mask) {
+        FxaaTies ties;
+        ties.choices = mask;
+        float color[3];
+        CpuFxaa(image, x, y, ties, color);
+        int candidate[3];
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            candidate[channel] = FinishEncoded8(color[channel]);
+            if (mask == 0) {
+                expected[channel] = candidate[channel];
+            }
+        }
+
+        if (PixelNear(actual, candidate, DisplayTolerance)) {
+            return true;
+        }
+
+        const uint32 needed = 1u << (ties.count < MaxFxaaTies ? ties.count : MaxFxaaTies);
+        limit = needed > limit ? needed : limit;
+    }
+
+    return false;
+}
+
+// LDR 중간 FXAA 결과(render 크기 RGBA8) = CPU FXAA(앞 단 LDR)다.
+void CheckFxaaLdr(const LdrImage& input, const Array<uint8>& output, const char* what) noexcept {
+    uint32 bad = 0;
+    for (int32 y = 0; y < input.height; ++y) {
+        for (int32 x = 0; x < input.width; ++x) {
+            int expected[3];
+            const uint8* actual = output.Data() + (static_cast<usize>(y) * input.width + x) * 4;
+            if (!FxaaMatches(input, x, y, actual, expected)) {
+                if (bad == 0) {
+                    printf("    %s pixel (%d, %d): GPU (%d, %d, %d) CPU (%d, %d, %d)\n", what, x, y,
+                           actual[0], actual[1], actual[2], expected[0], expected[1], expected[2]);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// 출력 사각형 = CPU FXAA(GPU tone map LDR 중간)다(upscale 없음).
+void CheckFxaaDisplay(const FinishResult& frame, const FinishView& view,
+                      const FinishViewResult& result, const char* what) noexcept {
+    const LdrImage ldr{view.scene->viewWidth, view.scene->viewHeight, result.tonemapLdr.Data()};
+    uint32 bad = 0;
+    for (int32 y = 0; y < view.outputSize.y; ++y) {
+        for (int32 x = 0; x < view.outputSize.x; ++x) {
+            int expected[3];
+            const uint8* actual =
+                frame.display.Data() +
+                (static_cast<usize>(y + view.outputMin.y) * frame.extent.x + x + view.outputMin.x) *
+                    4;
+            if (!FxaaMatches(ldr, x, y, actual, expected)) {
+                if (bad == 0) {
+                    printf("    %s pixel (%d, %d): GPU (%d, %d, %d) CPU (%d, %d, %d)\n", what, x, y,
+                           actual[0], actual[1], actual[2], expected[0], expected[1], expected[2]);
+                }
+
+                ++bad;
+            }
+        }
+    }
+
+    Check(bad == 0, what);
+}
+
+// 출력 사각형 = CPU upscale(GPU 앞 단 LDR 중간)이다.
+void CheckUpscaleDisplay(const FinishResult& frame, const FinishView& view,
+                         const Array<uint8>& input, const char* what) noexcept {
+    const LdrImage ldr{view.scene->viewWidth, view.scene->viewHeight, input.Data()};
+    const render::UpscaleMethod method = view.settings->upscaleMethod;
+    const uint32 bad = CountRectMismatches(
+        frame, view.outputMin, view.outputSize,
+        [&](int32 x, int32 y, int (&expected)[3]) noexcept {
+            float color[3];
+            CpuUpscale(ldr, method, view.outputSize, x, y, color);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                expected[channel] = FinishEncoded8(color[channel]);
+            }
+        },
+        what);
+    Check(bad == 0, what);
+}
+
+// 두 RGBA8 배열의 채널 차가 tolerance 안인지 보고 바뀐 픽셀 수를 돌려준다.
+uint32 CompareLdr(const Array<uint8>& left, const Array<uint8>& right, int tolerance,
+                  const char* what) noexcept {
+    uint32 changed = 0;
+    uint32 bad = 0;
+    const bool sameSize = left.Size() == right.Size();
+    for (usize pixel = 0; sameSize && pixel < left.Size() / 4; ++pixel) {
+        bool differs = false;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const int difference = static_cast<int>(left[pixel * 4 + channel]) -
+                                   static_cast<int>(right[pixel * 4 + channel]);
+            differs = differs || difference != 0;
+            bad += (difference > tolerance || -difference > tolerance) ? 1u : 0u;
+        }
+
+        changed += differs ? 1u : 0u;
+    }
+
+    Check(sameSize && bad == 0, what);
+    return changed;
+}
+
+// 두 프레임 출력의 채널 차가 tolerance 안이고, 바뀐 픽셀 수를 돌려준다.
+uint32 CompareDisplays(const FinishResult& left, const FinishResult& right, int tolerance,
+                       const char* what) noexcept {
+    uint32 changed = 0;
+    uint32 bad = 0;
+    const usize pixels = static_cast<usize>(left.extent.x) * left.extent.y;
+    for (usize pixel = 0; pixel < pixels && left.display.Size() == right.display.Size(); ++pixel) {
+        bool differs = false;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            const int difference = static_cast<int>(left.display[pixel * 4 + channel]) -
+                                   static_cast<int>(right.display[pixel * 4 + channel]);
+            differs = differs || difference != 0;
+            if (difference > tolerance || -difference > tolerance) {
+                if (bad == 0) {
+                    printf("    %s pixel %zu channel %u differs by %d\n", what,
+                           static_cast<size_t>(pixel), channel, difference);
+                }
+
+                ++bad;
+            }
+        }
+
+        changed += differs ? 1u : 0u;
+    }
+
+    Check(bad == 0 && left.display.Size() == right.display.Size(), what);
+    return changed;
+}
+
+// 노출·bloom 프레임(29.3–29.7절)의 설정이다: 마무리 단은 끈다(AA 없음, dither 끔 — 표시 색이
+// CPU tone map과 바로 같다).
+render::PostSettings PlainSettings() noexcept {
+    render::PostSettings settings;
+    settings.antiAliasing = render::AntiAliasingMethod::None;
+    settings.quantizationDither = false;
+    return settings;
+}
+
 void CheckDisplay(const ReferenceLut& lut, const FrameResult& frame, const SceneDesc& scene,
                   double scale, const render::PostSettings& settings, const Image* bloom,
                   const char* what) noexcept {
@@ -931,7 +1753,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         Rig rig(device, allocator);
         Check(render::OpenPostChain(*set, rig.cache, rig.post).IsOk(),
               "the post chain opens with the engine shader set");
-        const render::PostSettings settings;
+        const render::PostSettings settings = PlainSettings();
         const render::EyeAdaptationParameters parameters =
             render::ComputeEyeAdaptationParameters(settings);
         FrameResult current(allocator);
@@ -989,7 +1811,7 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         }
 
         // 프레임 5: 수동 노출(물리 카메라)·bloom 세기 0 → 고정 배율, histogram·bloom 없음.
-        render::PostSettings manual;
+        render::PostSettings manual = PlainSettings();
         manual.exposureMethod = render::AutoExposureMethod::Manual;
         manual.bloomIntensity = 0.0f;
         const render::EyeAdaptationParameters manualParameters =
@@ -1020,12 +1842,190 @@ uint32 RunPostChainChecks(const char* name, graphics::Device& device,
         }
 
         // 프레임 7: threshold — 노출 뒤 휘도 1 아래는 bloom에 들지 않는다.
-        render::PostSettings threshold;
+        render::PostSettings threshold = PlainSettings();
         threshold.bloomThreshold = TestBloomThreshold;
         RunFrame(rig, SpotsScene, 1.0, threshold, ShortFrame, true, current);
         if (current.ok) {
             CheckBloom(current, SpotsScene, 1.0, threshold, allocator, bloom,
                        "the thresholded bloom equals the CPU reference");
+        }
+
+        // 마무리 단(29.8절 RS6c) — 수동 노출·bloom·vignette 끔, Edges 장면.
+        const render::PostSettings plain = FinishSettings();
+        const double finishScale = FinishScale(plain);
+        FinishResult finish(allocator);
+        FinishResult again(allocator);
+
+        // (a) FXAA만(upscale 없음, 표시 대상 직접): tone map LDR = CPU, 표시 = CPU FXAA, 결정성.
+        render::PostSettings fxaa = plain;
+        fxaa.antiAliasing = render::AntiAliasingMethod::Fxaa;
+        const FinishView fxaaView{&EdgesSmallScene,
+                                  finishScale,
+                                  &fxaa,
+                                  IntVec2(FinishMargin, FinishMargin),
+                                  IntVec2(40, 30),
+                                  0};
+        const IntVec2 fxaaExtent(40 + FinishMargin * 2, 30 + FinishMargin * 2);
+        RunFinishFrame(rig, Span<const FinishView>(&fxaaView, 1), fxaaExtent, finish);
+        if (finish.ok) {
+            CheckTonemapLdr(lut, finish.first, EdgesSmallScene, finishScale, fxaa,
+                            "the tone map LDR intermediate equals the CPU tone map");
+            CheckFxaaDisplay(finish, fxaaView, finish.first,
+                             "the FXAA display equals the CPU FXAA of the tone map LDR");
+            Check(OutsideIsClear(finish, Span<const FinishView>(&fxaaView, 1)),
+                  "FXAA leaves the outside of the output rectangle cleared");
+            RunFinishFrame(rig, Span<const FinishView>(&fxaaView, 1), fxaaExtent, again);
+            Check(again.ok && again.display.Size() == finish.display.Size() &&
+                      platform::MemoryEquals(again.display.Data(), finish.display.Data(),
+                                             finish.display.Size()),
+                  "FXAA is deterministic (the same frame twice is bit-identical)");
+        }
+
+        // (b) upscale 세 방식 × 확대·홀수 확대·축소, 출력 min은 8의 배수가 아니다.
+        struct UpscaleCase {
+            const SceneDesc* scene;
+            IntVec2 outputSize;
+        };
+        const UpscaleCase upscaleCases[] = {{&EdgesSmallScene, IntVec2(64, 48)},
+                                            {&EdgesOddScene, IntVec2(100, 73)},
+                                            {&EdgesLargeScene, IntVec2(40, 30)}};
+        const render::UpscaleMethod methods[] = {render::UpscaleMethod::Nearest,
+                                                 render::UpscaleMethod::Bilinear,
+                                                 render::UpscaleMethod::CatmullRom};
+        for (const render::UpscaleMethod method : methods) {
+            render::PostSettings upscale = plain;
+            upscale.upscaleMethod = method;
+            for (const UpscaleCase& upscaleCase : upscaleCases) {
+                const FinishView view{upscaleCase.scene,
+                                      finishScale,
+                                      &upscale,
+                                      IntVec2(FinishMargin + 2, FinishMargin),
+                                      upscaleCase.outputSize,
+                                      0};
+                const IntVec2 extent(upscaleCase.outputSize.x + FinishMargin * 2 + 2,
+                                     upscaleCase.outputSize.y + FinishMargin * 2);
+                RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+                if (!finish.ok) {
+                    continue;
+                }
+
+                CheckTonemapLdr(lut, finish.first, *upscaleCase.scene, finishScale, upscale,
+                                "the tone map LDR before upscale equals the CPU tone map");
+                CheckUpscaleDisplay(finish, view, finish.first.tonemapLdr,
+                                    "the upscaled display equals the CPU upscale");
+                Check(OutsideIsClear(finish, Span<const FinishView>(&view, 1)),
+                      "upscale leaves the outside of the output rectangle cleared");
+            }
+        }
+
+        // 100%에서 출력 min ≠ render min(view (3, 5) → 출력 (5, 2)): tone map이 마지막 pass로
+        // 옮긴다.
+        {
+            const FinishView view{&EdgesSmallScene, finishScale,     &plain,
+                                  IntVec2(5, 2),    IntVec2(40, 30), 0};
+            const IntVec2 extent(40 + 5 + FinishMargin, 30 + 2 + FinishMargin);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                const float exposure = finish.first.exposure[0];
+                const uint32 bad = CountRectMismatches(
+                    finish, view.outputMin, view.outputSize,
+                    [&](int32 x, int32 y, int (&expected)[3]) noexcept {
+                        ExpectedDisplay(lut, EdgesSmallScene, x + EdgesSmallScene.viewMinX,
+                                        y + EdgesSmallScene.viewMinY, finishScale, exposure, plain,
+                                        nullptr, expected);
+                    },
+                    "the moved tone map display equals the CPU tone map");
+                Check(bad == 0,
+                      "a 100 percent view with a different output min equals the CPU tone map");
+                Check(OutsideIsClear(finish, Span<const FinishView>(&view, 1)),
+                      "the moved view leaves the outside cleared");
+            }
+        }
+
+        // (c) FXAA + Catmull-Rom + sharpen 1: 단마다 CPU 대조.
+        {
+            render::PostSettings combined = fxaa;
+            combined.upscaleMethod = render::UpscaleMethod::CatmullRom;
+            combined.sharpen = 1.0f;
+            const FinishView view{&EdgesSmallScene, finishScale,
+                                  &combined,        IntVec2(FinishMargin, FinishMargin),
+                                  IntVec2(64, 48),  0};
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&view, 1), extent, finish);
+            if (finish.ok) {
+                CheckTonemapLdr(lut, finish.first, EdgesSmallScene, finishScale, combined,
+                                "the sharpened tone map LDR equals the CPU sharpen and tone map");
+                const LdrImage tonemapped{40, 30, finish.first.tonemapLdr.Data()};
+                CheckFxaaLdr(tonemapped, finish.first.fxaaLdr,
+                             "the FXAA LDR intermediate equals the CPU FXAA");
+                CheckUpscaleDisplay(finish, view, finish.first.fxaaLdr,
+                                    "the FXAA, Catmull-Rom and sharpen display equals the CPU");
+            }
+        }
+
+        // (d) dither 켬: tone map이 마지막 pass·FXAA가 중간인 경우 모두 끈 값 ±3, 일부 픽셀이
+        // 바뀐다.
+        {
+            render::PostSettings dithered = plain;
+            dithered.quantizationDither = true;
+            const FinishView offView{&EdgesSmallScene, finishScale,
+                                     &plain,           IntVec2(FinishMargin, FinishMargin),
+                                     IntVec2(40, 30),  DitherFrameIndex};
+            FinishView onView = offView;
+            onView.settings = &dithered;
+            RunFinishFrame(rig, Span<const FinishView>(&offView, 1), fxaaExtent, finish);
+            RunFinishFrame(rig, Span<const FinishView>(&onView, 1), fxaaExtent, again);
+            if (finish.ok && again.ok) {
+                const uint32 changed = CompareDisplays(
+                    finish, again, DitherTolerance,
+                    "the dithered tone map stays within 3/255 of the undithered one");
+                Check(changed > 0, "the quantization dither changes some pixels");
+            }
+
+            render::PostSettings middleOff = fxaa;
+            middleOff.upscaleMethod = render::UpscaleMethod::Bilinear;
+            render::PostSettings middleOn = middleOff;
+            middleOn.quantizationDither = true;
+            const FinishView middleOffView{&EdgesSmallScene, finishScale,
+                                           &middleOff,       IntVec2(FinishMargin, FinishMargin),
+                                           IntVec2(64, 48),  DitherFrameIndex};
+            FinishView middleOnView = middleOffView;
+            middleOnView.settings = &middleOn;
+            const IntVec2 extent(64 + FinishMargin * 2, 48 + FinishMargin * 2);
+            RunFinishFrame(rig, Span<const FinishView>(&middleOffView, 1), extent, finish);
+            RunFinishFrame(rig, Span<const FinishView>(&middleOnView, 1), extent, again);
+            // FXAA는 dither로 1 바뀐 휘도에서 동점 갈래가 바뀔 수 있어(위 FxaaTies) 표시 색끼리가
+            // 아니라 단마다 본다: dither가 든 tone map LDR = 끈 값 ±3, FXAA LDR = CPU FXAA(그
+            // 입력).
+            if (finish.ok && again.ok) {
+                const uint32 changed = CompareLdr(
+                    finish.first.tonemapLdr, again.first.tonemapLdr, DitherTolerance,
+                    "the dithered tone map LDR stays within 3/255 of the undithered one");
+                Check(changed > 0, "the dither before FXAA changes some pixels");
+                const LdrImage dithered{40, 30, again.first.tonemapLdr.Data()};
+                CheckFxaaLdr(dithered, again.first.fxaaLdr,
+                             "the FXAA of the dithered tone map equals the CPU FXAA");
+            }
+        }
+
+        // (e) view 둘이 같은 출력 텍스처에 upscale(첫 view clear, 둘째 Load — 첫 사각형 보존).
+        {
+            render::PostSettings upscale = plain;
+            const FinishView views[] = {{&EdgesSmallScene, finishScale, &upscale,
+                                         IntVec2(FinishMargin, FinishMargin), IntVec2(64, 48), 0},
+                                        {&EdgesOddScene, finishScale, &upscale,
+                                         IntVec2(FinishMargin * 2 + 64, FinishMargin),
+                                         IntVec2(100, 73), 0}};
+            const IntVec2 extent(FinishMargin * 3 + 64 + 100, FinishMargin * 2 + 73);
+            RunFinishFrame(rig, Span<const FinishView>(views, 2), extent, finish);
+            if (finish.ok) {
+                CheckUpscaleDisplay(finish, views[0], finish.first.tonemapLdr,
+                                    "the first view survives the second view's upscale");
+                CheckUpscaleDisplay(finish, views[1], finish.second.tonemapLdr,
+                                    "the second view upscales into its own rectangle");
+                Check(OutsideIsClear(finish, Span<const FinishView>(views, 2)),
+                      "two views leave the outside of both rectangles cleared");
+            }
         }
 
         rig.Retire(rig.previousExposure);

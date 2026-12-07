@@ -3,6 +3,7 @@
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabRevision.h>
 #include <PrefabEditor/PrefabEditing.h>
+#include <World/Actor.generated.h>
 
 // 편집기 프리팹 저장이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.4절 PF2c).
 namespace rocks {
@@ -125,28 +126,49 @@ Result<ObjectHandle> OpenPrefabPackage(EditorPackageSet& set, AssetId id,
     return set.Open(id, nullptr, failure);
 }
 
-// roots 가운데 이 World의 Actor인 것이 모두 같은 Level 소속인지 본다(Actor가 아닌 root는 인코딩
-// 입력 검사가 그 코드로 거부한다 — 여기서는 건너뛴다).
-bool SameLevel(World& world, Span<const ObjectHandle> roots) noexcept {
+// roots의 Level 소속 판정이다.
+enum class RootLevels : uint8 {
+    // 이 World 장부의 Actor root가 모두 같은 Level이다.
+    Same,
+    // 서로 다른 Level의 Actor root가 있다.
+    Different,
+    // World Registry의 Actor인데 World 장부에 없다(바깥 생성 허가로 만들고 등록 전 — 이 World의
+    // Actor가 아니다).
+    Unregistered
+};
+
+// roots의 Level 소속을 본다(Actor가 아닌 root·다른 Registry·죽은 handle은 인코딩 입력 검사가 그
+// 코드로 거부한다 — 여기서는 건너뛴다).
+RootLevels CheckRootLevels(World& world, Span<const ObjectHandle> roots) noexcept {
+    ObjectRegistry& objects = world.Objects();
     ObjectHandle level{};
     for (const ObjectHandle root : roots) {
-        if (root.IsNull() || root.registry != world.Objects().HandleDomain()) {
+        if (root.IsNull() || root.registry != objects.HandleDomain()) {
             continue;
         }
 
         auto owner = world.GetActorLevel(root);
         if (!owner) {
+            auto type = objects.AcquireType(world.Access(), root);
+            if (type) {
+                auto actor =
+                    objects.Types().IsA(type.Value().Schema().id, GeneratedType<Actor>::Id());
+                if (actor && actor.Value()) {
+                    return RootLevels::Unregistered;
+                }
+            }
+
             continue;
         }
 
         if (level.IsNull()) {
             level = owner.Value();
         } else if (!(level == owner.Value())) {
-            return false;
+            return RootLevels::Different;
         }
     }
 
-    return true;
+    return RootLevels::Same;
 }
 
 Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& set,
@@ -205,11 +227,19 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Busy, asset);
     }
 
-    if (!SameLevel(world, roots)) {
-        Log::Error(LogPrefabEditing,
-                   "Prefab {Prefab} roots belong to different levels; an archetype is made from "
-                   "actors of one level",
-                   asset.value);
+    if (const RootLevels levels = CheckRootLevels(world, roots); levels != RootLevels::Same) {
+        if (levels == RootLevels::Different) {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} roots belong to different levels; an archetype is made "
+                       "from actors of one level",
+                       asset.value);
+        } else {
+            Log::Error(LogPrefabEditing,
+                       "Prefab {Prefab} has a root actor that is not registered in the world; an "
+                       "archetype is made from actors of the world",
+                       asset.value);
+        }
+
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::PrefabUnsaveableNode,
                                    ErrorCode::InvalidArgument, asset);
     }
@@ -247,20 +277,19 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         result.selfReference = result.selfReference || use.value.asset == asset;
     }
 
-    // contentRevision(11.4절): 자기 참조는 PrefabSelfReference로 바꾼 본문의 해시다(복제가 자기
-    // 참조를 사본 id로 바꿔도 맞다).
+    // contentRevision(11.4절 정규화): 자기 참조가 있으면 PrefabSelfReference로 바꾼 본문의
+    // 해시다(복제가 자기 참조를 사본 id로 바꿔도 맞다). 두 번째 인코딩의 노드 정보는 저장할 노드
+    // 정보와 같아야 한다(콜백 결정성).
     ContentHash revision{};
     if (result.selfReference) {
-        PrefabBodyEncodeResult normalized(allocator);
-        if (auto made = EncodePrefabBody(allocator, world.Objects(), types, world.Access(), roots,
-                                         guids, normalized, failure,
-                                         WorldBodySoftRewrite{asset, PrefabSelfReference});
-            !made) {
-            return PrefabEditForward<Out>(failure, made.Error(), asset);
+        auto normalized =
+            ComputePrefabNormalizedRevision(allocator, world.Objects(), types, world.Access(),
+                                            roots, guids, asset, encoded.nodeInfo.View(), failure);
+        if (!normalized) {
+            return PrefabEditForward<Out>(failure, normalized.Error(), asset);
         }
 
-        revision =
-            ComputePrefabContentRevision(normalized.bytes.View(), normalized.nodeInfo.View());
+        revision = normalized.Value().contentRevision;
     } else {
         revision = ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
     }

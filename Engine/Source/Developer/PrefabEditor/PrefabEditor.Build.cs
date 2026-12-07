@@ -2,8 +2,8 @@ using Rocks.Build;
 using Rocks.Build.Rules;
 
 // Prefab editor tools (Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md section 11.4): the prefab save step (SavePrefab — archetype body
-// encode, dependency classification, save fields and package save) and the PrefabAsset cook processor that rejects cooking until the
-// PF8 flattening. Developer module: editors, cookers and tool programs link it.
+// encode, dependency classification, save fields and package save), the PrefabAsset asset hooks (value graph representative, body type
+// tags, duplicate self reference rewrite) and the PrefabAsset cook processor that rejects cooking until the PF8 flattening. Developer module: editors, cookers and tool programs link it.
 public sealed class PrefabEditor : EngineModuleRules
 {
     protected override string Group => "Developer";

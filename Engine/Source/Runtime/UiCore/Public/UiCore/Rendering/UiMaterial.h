@@ -41,17 +41,20 @@ using UiMaterialId = SlotHandle;
 inline constexpr UiMaterialId NoUiMaterial{};
 
 struct UiMaterialDesc {
-    // 파라미터 값 표다(Material::parameters 순, 동적 인스턴스면 그 값 표).
+    // 파라미터 값 표다(Material::parameters 순, 동적 인스턴스면 그 값 표). 텍스처 값은 렌더 표
+    // 공간 번호다(41.12절 3항): 머티리얼이면 referencedTextures 번호, 머티리얼 인스턴스면
+    // BuildMaterialTextureTable이 override 텍스처를 덧붙이고 고친 번호.
     Span<const material::MaterialParameterInfo> parameters;
     // 번역 결과 표다. 렌더러가 formatArtifacts에서 (장치 형식, 품질)로 고른다.
     Span<const material::MaterialArtifact> artifacts;
     Span<const material::MaterialFormatArtifact> formatArtifacts;
-    // 쿠킹 데이터 검증의 표 크기다(Material::referencedTextures·parameterCollections 수).
+    // 렌더 표 공간의 텍스처 수다(머티리얼이면 referencedTextures 수, 인스턴스면 override를 덧붙인
+    // 표 크기 — 쿠킹 데이터 검증의 표 크기 이상이다)와 parameterCollections 수다.
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
-    // 텍스처다. 앞 referencedTextureCount 칸은 Material::referencedTextures 순(없는 텍스처는
-    // NoUiTexture)이고, 그 뒤는 소유자가 붙인 런타임 칸이다(참조 번호 referencedTextureCount + k —
-    // MaterialSystem 9.6절). 수가 referencedTextureCount보다 작으면 InvalidArgument다.
+    // 텍스처다. 앞 referencedTextureCount 칸은 렌더 표 순(없는 텍스처는 NoUiTexture)이고, 그 뒤는
+    // 소유자가 붙인 런타임 칸이다(참조 번호 referencedTextureCount + k — MaterialSystem 9.6절).
+    // 수가 referencedTextureCount보다 작으면 InvalidArgument다.
     Span<const UiTextureId> textures;
 };
 

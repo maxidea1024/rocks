@@ -24,7 +24,9 @@ namespace rocks {
 //                       검사·게시 직전 재확인), 단계 0개·정규형이 아닌 단계(InvalidArgument),
 //                       유효 플래그가 ReadOnly가 아닌데 등록된 write가 낸 Unsupported
 //   Syntax            — 문자열 경로 문법(InvalidArgument)
-//   TooDeep           — MaxPropertyPathSteps(17) 단계 초과(InvalidArgument)
+//   TooDeep           — MaxPropertyPathSteps(17) 단계 초과(InvalidArgument), 런타임 struct
+//                       값을 넣거나 붙이면 위치 깊이 + 데이터 깊이가 MaxStructDepth를 넘음
+//                       (CapacityExceeded — ExternalFieldStorage XF-D31)
 //   UnknownProperty   — 문자열 경로의 모르는 이름(NotFound — 도구가 AS 4.6절 UnknownProperty
 //                       진단으로 바꾼다)
 //   UnknownField      — FieldId 체인의 없는 필드(스키마가 바뀐 옛 경로, NotFound)

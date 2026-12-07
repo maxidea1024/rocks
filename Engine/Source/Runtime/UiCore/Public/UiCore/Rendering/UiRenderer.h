@@ -1,10 +1,15 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/Rendering/UiMaterial.h>
 
 namespace rocks::ui {
+
+// 렌더러 생존 표지다(Docs/Design/UiToolkit 41.12절 6항). 렌더러가 SharedPtr로 쥐고, 렌더러보다 오래
+// 살 수 있는 소유자(MaterialBrush)가 WeakPtr로 본다. 내용은 없다.
+struct UiRendererLifetime {};
 
 // UI 렌더러 계약이다(UE FSlateRenderer, Docs/Design/UiToolkit 3.7·18.3절). 그래픽 타입이 없고 모든
 // 호출은 게임 lane 하나에서 한다(그래서 UE의 자원 critical section이 없다). UiRender가 RenderLane
@@ -72,10 +77,12 @@ public:
     //   auto id = renderer.CreateMaterial(desc);
     //   if (id) { brush.material = id.Value(); }
     virtual Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept;
-    // 파라미터·텍스처를 바꾼다(동적 인스턴스 값 — 프레임에 한 번 묶어 부른다). 파라미터 수는 등록
-    // 때와 같아야 하고, 텍스처는 referencedTextureCount 칸 이상이어야 한다(런타임 칸 수는 바뀔 수
-    // 있다). 값은 돌아오기 전에 복사된다(UiMaterial.h 수명). 오류: 모르는 id NotFound, 수가 틀리면
-    // InvalidArgument, 기본 Unsupported.
+    // 파라미터·텍스처를 바꾼다(동적 인스턴스 값 — 41.12절 4항). 검사는 바로 하고, 값은 id마다
+    // 마지막 것만 남겨 다음 프레임 기록(DrawWindows) 앞에 한 번 보낸다(같은 프레임에 여러 번 불러도
+    // 렌더 작업은 하나다). 파라미터는 등록 때 표와 수·키·종류가 같아야 하고(값만 다르다), 텍스처는
+    // referencedTextureCount 칸 이상이어야 한다(런타임 칸 수는 바뀔 수 있다). 값은 돌아오기 전에
+    // 복사된다(UiMaterial.h 수명). 오류: 모르는 id NotFound, 수·키·종류가 틀리면 InvalidArgument,
+    // 할당 실패, 기본 Unsupported.
     virtual Result<void> UpdateMaterial(UiMaterialId material,
                                         Span<const material::MaterialParameterInfo> parameters,
                                         Span<const UiTextureId> textures) noexcept;
@@ -85,6 +92,13 @@ public:
     // 자기 머티리얼을 그릴 수 없는 brush가 대신 쓸 머티리얼이다(b3 대체 표 — 엔진 기본 머티리얼).
     // 호스트가 부른다. NoUiMaterial은 대체를 지운다. 오류: 모르는 id NotFound, 기본 Unsupported.
     virtual Result<void> SetDefaultMaterial(UiMaterialId material) noexcept;
+    // 아직 보내지 않은 머티리얼 갱신이 있는지다(41.12절 5항 — 창은 바뀐 프레임만 그리므로, 값만
+    // 바뀐 프레임도 호스트가 이것을 보고 다시 그린다). 게시가 실패해 재시도를 기다리는 갱신은 세지
+    // 않는다(다른 이유로 그리는 프레임에 다시 보낸다 — 41.12절 4항). 기본 거짓이다.
+    virtual bool HasPendingMaterialUpdates() const noexcept;
+    // 렌더러 생존 표지다(41.12절 6항). 머티리얼을 그리는 렌더러는 첫 CreateMaterial 때 만들어
+    // 소멸할 때까지 쥔다. 표지가 없으면 빈 WeakPtr다(기본).
+    virtual WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept;
 
     // 장치를 잃었는지다(어느 스레드에서나 부른다). 잃은 뒤에는 캐시에 남은 텍스처도 표시를 멈춘다.
     // 헤드리스 렌더러는 거짓이다.

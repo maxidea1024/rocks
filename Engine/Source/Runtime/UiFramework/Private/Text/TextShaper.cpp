@@ -67,6 +67,15 @@ Result<void> TextShaper::ShapeRuns(Allocator&, TextLabel& label, StringView plai
     return Shape(label, text, run.font.size);
 }
 
+Result<void> TextShaper::ShapeStyled(TextLabel& label, StringView resolved,
+                                     const FontStyle& style) noexcept {
+    if (style.typeface != Typeface::Regular || style.letterSpacing != 0) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Shape(label, Text::FromValue(resolved), style.size);
+}
+
 Result<void> TextShaper::Resolve(const Text& text, String& out) noexcept {
     // 원문 언어 문맥이다(지역화 Text는 원문으로 풀린다 — 창의 문맥으로 푸는 일은 LZ2, Docs/Design/
     // Localization 9.1절).

@@ -79,6 +79,16 @@ void UiWindowSet::SetAppStyle(StringView name) noexcept {
     appStyle_ = name;
 }
 
+void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept {
+    textProvider_ = provider;
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull()) {
+            windows_[handle]->App().SetTextContextProvider(provider);
+        }
+    }
+}
+
 Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
     if (!windows_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -314,6 +324,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
     }
 
     host.slot_ = slot.Value();
+    host.App().SetTextContextProvider(textProvider_);
     if (host.primary_) {
         primary_ = slot.Value();
     }
@@ -452,7 +463,10 @@ Result<void> UiWindowSet::DrawFrame(UiDrawBuffer& buffer) noexcept {
 Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
                                  UiDrawBuffer& buffer) noexcept {
     uint32 width = 0, height = 0;
+    // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
+    // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
     bool repaint = host.window_->ConsumeRepaint();
+    repaint = renderer_.HasPendingMaterialUpdates() || repaint;
     if (host.window_->ConsumeResize(width, height) && width && height) {
         auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
         if (!resized) {

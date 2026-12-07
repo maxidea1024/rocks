@@ -47,6 +47,10 @@ struct RenderView {
     IntVec2 renderSize;
     IntVec2 bufferSize;
     IntVec2 viewRectMin;
+    // 표시 출력 사각형이다(29.8절 — ViewDesc::outputSize가 (0, 0)이면 render 사각형과 같다).
+    IntVec2 outputRectMin;
+    IntVec2 outputSize;
+    uint32 frameIndex = 0;
     float time = 0.0f;
     float realTime = 0.0f;
     float deltaTime = 0.0f;
