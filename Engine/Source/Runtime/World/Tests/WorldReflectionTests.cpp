@@ -274,9 +274,9 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속
         // tickSettings·enabled·componentTags.
-        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 12},
+        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 14},
         {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields},
-        {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 14},
+        {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 16},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

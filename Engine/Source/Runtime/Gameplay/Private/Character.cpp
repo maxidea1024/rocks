@@ -47,6 +47,9 @@ Result<void> Character::InitSubobjectDefaults(SubobjectDefaultsContext& context)
             return stepped;
         }
 
+        // UE Character.cpp:82 — capsule이 물리 볼륨을 추적한다(헤엄 — 35.14절).
+        capsule.SetShouldUpdatePhysicsVolume(true);
+
         return capsule.SetCollisionProfileName(PawnCollisionProfile);
     });
 }

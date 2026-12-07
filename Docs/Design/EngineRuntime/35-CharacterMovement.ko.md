@@ -61,7 +61,7 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 ### 35.7 Walking·Falling·Flying
 
 - Walking(UE `PhysWalking`·`MoveAlongFloor`·`ComputeGroundMovementDelta`·`MaintainHorizontalGroundVelocity`·`StepUp`·`CanStepUp`·`CheckFall`·`StartFalling`·`HandleWalkingOffLedge`·`GetLedgeMove`·`CheckLedgeDirection`·`CanWalkOffLedges`·`ShouldCatchAir`·`RevertMove`·`OnCharacterStuckInGeometry`): UE와 같다. CVar 기본(`bLedgeMovementDetectEdgeNormal`·`bLedgeMovementApplyDirectMove`·`bRestoreFloorWhenMissingBaseComponent` 참)의 동작만 들인다. `StepUp`의 되돌리기는 UE `FScopedCapsuleMovementUpdate::RevertMove` 대신 시작 위치·회전으로 sweep 없는 teleport다(35.10절 3).
-- Falling(UE `PhysFalling`·`GetFallingLateralAcceleration`·`GetAirControl`·`BoostAirControl`·`ShouldLimitAirControl`·`LimitAirControl`·`NewFallVelocity`·`IsValidLandingSpot`·`ShouldCheckForValidLandingSpot`·`ProcessLanded`·`SetPostLandedPhysics`·`HandleSlopeBoosting`): UE와 같다(CVar `ForceJumpPeakSubstep` 1). 종단 속도는 물리 볼륨이 생기기 전까지 UE 기본 볼륨 값 4000 cm/s, 유체 마찰 0.3이다(UE `UPhysicsSettingsCore::DefaultTerminalVelocity`·`DefaultFluidFriction`). 끼인 자리 탈출의 무작위 속도(UE `RandomStream`)는 컴포넌트마다 고정 seed의 Core 난수다(결정성).
+- Falling(UE `PhysFalling`·`GetFallingLateralAcceleration`·`GetAirControl`·`BoostAirControl`·`ShouldLimitAirControl`·`LimitAirControl`·`NewFallVelocity`·`IsValidLandingSpot`·`ShouldCheckForValidLandingSpot`·`ProcessLanded`·`SetPostLandedPhysics`·`HandleSlopeBoosting`): UE와 같다(CVar `ForceJumpPeakSubstep` 1). 종단 속도·유체 마찰은 지금 물리 볼륨 값이다(35.14절 — 볼륨 밖은 UE 기본 볼륨 값 4000 cm/s·0.3, UE `UPhysicsSettingsCore::DefaultTerminalVelocity`·`DefaultFluidFriction`). 끼인 자리 탈출의 무작위 속도(UE `RandomStream`)는 컴포넌트마다 고정 seed의 Core 난수다(결정성).
 - Flying(UE `PhysFlying`), 점프(UE `DoJump`·`CanAttemptJump`·`NotifyJumpApex`), 충돌 응답 재정의(UE `SlideAlongSurface`·`ComputeSlideVector`·`TwoWallAdjust`·`ResolvePenetrationImpl`·`GetPenetrationAdjustment`)도 UE와 같다. `GetSimulationTimeStep`은 UE와 같다(최대 반복 경고 로그는 Debug).
 - `HandleImpact`의 물리 밀기(`ApplyImpactPhysicsForces`)는 CM13b다. CM13a의 착지는 그 호출 없이 모드만 바꾼다.
 
@@ -72,7 +72,7 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 | ERD88 | 모듈 | `Character`·`CharacterMovementComponent`는 Gameplay | Pawn·Controller를 안다(ERD85) |
 | ERD89 | 중력 방향 | 처음부터 UE 5.8 임의 중력 방향(`gravityDirection`)을 따른다 | 모든 Z 계산이 중력 공간을 거쳐 나중에 넣기 어렵다 |
 | ERD90 | 실행 범위 | 권한 있는 단독 실행 경로(`ControlledCharacterMove` → `PerformMovement`)만. 저장 이동·서버 보정·시뮬레이션 프록시 smoothing은 CR28 | CD15 |
-| ERD91 | 물리 볼륨 | CM13c 전에는 UE 기본 볼륨 값(종단 4000, 유체 마찰 0.3, 물 아님) | 기본 volume과 같은 동작 |
+| ERD91 | 물리 볼륨 | 기본 볼륨은 Actor 없이 null handle + UE 기본 값(종단 4000, 유체 마찰 0.3, 물 아님 — 35.14절), 볼륨은 `PhysicsVolume` Actor | 기본 volume과 같은 동작, Actor 하나를 World마다 만들 이유가 없다 |
 | ERD92 | 조종 회전 | Pawn `useControllerRotation*`·`FaceRotation`을 함께 들인다 | Character 기본(yaw 참)이 동작하려면 필요 |
 | ERD93 | 조정 값 | UE 속성 이름·기본값 그대로 `CharacterMovementSettings` 구조체 하나에 묶고(`Settings`·`SetSettings` — 범위 검사), 자주 바꾸는 값만 단축 setter. `walkableFloorZ`가 기준이고 각도는 계산 값 | 속성 60여 개의 getter·setter 반복을 피하고 검사를 한곳에 둔다 |
 
@@ -136,3 +136,47 @@ CM13a에 들어간 시험(2026-12-04): 설정·중력 방향·모드 상태 머�
 3. `bFastAttachedMove`·`bBasedMovementIgnorePhysicsBase`·`bBaseOnAttachmentRoot`·`FormerBaseVelocityDecayHalfLife`(기본 0 — 즉시)는 들이지 않는다.
 4. `NotifyBumpedPawn`(회피 RVO)은 CR31이다.
 5. base를 따라가는 이동의 base 무시(UE `MOVECOMP_IgnoreBases` — `IsBasedOnActor` 양방향)는 직접 base Actor만 이동 무시 목록에 잠시 넣어 흉내 낸다. base의 base 사슬과 캐릭터 위에 선 Actor는 보지 않는다.
+
+### 35.14 CM13c — 물리 볼륨·헤엄
+
+설계일 2026-12-07(CM13b 커밋 5e8043fde 뒤). CR27의 나머지인 물리 볼륨과 그 위의 헤엄이다. 추가 경로 약어: `PV` = `Engine/Source/Runtime/Engine/Private/PhysicsVolume.cpp`, `SC` = `…/Private/Components/SceneComponent.cpp`, `PC` = `…/Private/Components/PrimitiveComponent.cpp`, `MC` = `…/Private/Components/MovementComponent.cpp`.
+
+**영역 형상 선분 진입(Core — 28.2절에 더한다).** `TrySegmentEntry(shape, start, end) → Result<VolumeSegmentEntry { bool hit; double time; }>`: 선분이 형상에 처음 닿는 비율 time ∈ [0, 1]이다. start가 안(경계 포함)이면 time 0이다(UE 볼록 brush의 `LineTraceComponent` — 안에서 시작하면 시작 hit). 상자는 회전을 푼 slab, 구는 이차식, 캡슐은 축 선분까지의 거리로 원기둥 옆면과 두 반구를 푼다. 비유한 값·잘못된 형상은 `InvalidArgument`다. 길이 0 선분은 start가 안이면 hit time 0, 아니면 hit 없음이다.
+
+**`PhysicsVolume`(World — UE `APhysicsVolume`, `PV`).** 영역 형상 Actor다(`World/Physics/PhysicsVolume.h`). root는 선언 `BoxComponent`(반 크기 100 — UE 기본 brush `UCubeBuilder` 200, Shape 기본 profile `OverlapAllDynamic` — UE 생성자와 같다). UE brush 대신 Shape를 쓰는 것은 CD1이다.
+- 영속 필드(UE 이름·기본값): `terminalVelocity` 4000(UE `UPhysicsSettingsCore::DefaultTerminalVelocity`), `priority` 0, `fluidFriction` 0.3(`DefaultFluidFriction`), `waterVolume` 거짓, `physicsOnContact` 거짓. 범주는 UE 그대로(`CharacterMovement`, `physicsOnContact`만 `Volume`).
+- `IsOverlapInVolume(scene)`(UE `PV:107`): `physicsOnContact`면 참. 아니면 root가 Shape면 그 형상까지의 거리(`TryDistanceToShape(대상 WorldLocation)`)가 0일 때만 참(거리를 못 재면 거짓), root가 Shape가 아니면 참(UE "root primitive가 없으면 안").
+- hook(virtual) `OnActorEnteredVolume(actor)`·`OnActorLeavingVolume(actor)`(UE `ActorEnteredVolume`·`ActorLeavingVolume` — 기본 빈 함수). `GravityZ()`는 World 중력(UE `GetGravityZ`).
+- 등록: 프레임워크 PostAwake에서 World 목록에 넣고(UE `PostInitializeComponents` → `AddPhysicsVolume`), EndPlay에서 빼고, 파괴·Level 내림(`Destroyed`·`RemovedFromWorld` — UE `PV:57`, World 전환·종료는 아니다)이면 root와 겹친 컴포넌트 가운데 `shouldUpdatePhysicsVolume`인 것의 볼륨을 다시 고른다(UE `PV:63` — 그 동안 이 볼륨은 후보에서 빠진다. UE는 `generateOverlapEvents`를 잠시 끄고, Rocks는 "떠나는 중" 표지).
+- 기본 볼륨: UE는 World마다 `ADefaultPhysicsVolume` Actor(priority −1000000)를 만든다. Rocks는 Actor를 만들지 않고 null handle을 기본 볼륨으로 읽는다. 값은 `PhysicsVolumeProperties DefaultPhysicsVolumeProperties()`(종단 4000·유체 마찰 0.3·물 아님·priority `DefaultPhysicsVolumePriority` −1000000)다. `ResolvePhysicsVolume(world, handle)`이 handle의 값(없거나 사라진 handle은 기본값)을 돌려준다.
+
+**World 목록(UE `UWorld::AddPhysicsVolume`·`RemovePhysicsVolume`·`GetNonDefaultPhysicsVolumeCount`).** `World::AddPhysicsVolume(handle)`·`RemovePhysicsVolume(handle)`·`PhysicsVolumes()`(Span). `PhysicsVolume`만 부른다. 할당 실패면 Warning을 남기고 그 볼륨은 목록 밖이다(겹침 장부 선택은 목록과 무관하게 동작하고, 목록이 비어 보이면 기본 볼륨 지름길을 탄다 — 아래).
+
+**컴포넌트의 볼륨(UE `USceneComponent::PhysicsVolume`·`UpdatePhysicsVolume`·`SetPhysicsVolume`·`PhysicsVolumeChangedDelegate`, `SC:3128–3262`, `PC:4783`).**
+- `SceneComponent`: 영속 `shouldUpdatePhysicsVolume`(거짓, `Edit, Advanced, Category = "Physics"` — UE `EditAnywhere, AdvancedDisplay`), 상태 `physicsVolume`(handle, 영속하지 않음 — null은 기본 볼륨), 이벤트 `physicsVolumeChanged(WeakObjectRef<Actor> 새 볼륨)`(UE `PhysicsVolumeChangedDelegate` — 기본 볼륨이면 빈 참조). `PhysicsVolumeHandle()`·`ShouldUpdatePhysicsVolume()`·`SetShouldUpdatePhysicsVolume`·`SetPhysicsVolume(handle, notify)`·`virtual UpdatePhysicsVolume(notify)`.
+- `SetPhysicsVolume`: notify이고 바뀌면 옛 볼륨 `OnActorLeavingVolume(owner)` → 이벤트 → 값 → 새 볼륨 `OnActorEnteredVolume(owner)`(UE 순서). notify가 아니면 값만.
+- 갱신 조건: 컴포넌트가 World에 있고 소유 Actor가 Playing일 때만(Rocks overlap 규칙과 같다). `UpdateOverlaps` 끝에서는 `shouldUpdatePhysicsVolume`일 때만 부른다.
+- `SceneComponent::UpdatePhysicsVolume`(Primitive가 아닌 컴포넌트): UE는 위치의 반지름 0 구로 overlap 질의(채널 `WorldDynamic` — UE `USceneComponent::GetCollisionObjectType`, 응답 기본 모두 Block, 자기 Actor 제외, 막음 무시)를 하고 겹친 볼륨을 모두 받는다(`SC:3142` — 구 질의라 `IsOverlapInVolume`을 보지 않는다). Rocks는 목록 볼륨마다 같은 판정(`PhysicsVolume::OverlapsPointQuery(point, channel)` — 떠나는 중이 아니고, 자기 Actor가 아니고, root Shape의 질의 충돌이 켜져 있고 channel 응답이 Overlap이며 점이 형상 안)을 해 priority 최대를 고른다. 없으면 기본.
+- `PrimitiveComponent::UpdatePhysicsVolume`(UE `PC:4783`): 목록이 비면 기본. `generateOverlapEvents`·질의 충돌이 켜져 있으면 겹침 장부의 상대 가운데 `generateOverlapEvents`인 것의 소유 Actor가 `PhysicsVolume`이면 priority 최대 + `IsOverlapInVolume`. 아니면 UE `Super::UpdatePhysicsVolume`의 Primitive 분기: 목록 볼륨 root bounds와 자기 `Bounds()`가 구·상자 모두 겹치는 것이 있을 때만(UE는 볼륨 20개 이하일 때만 미리 거른다 — Rocks는 개수와 상관없이) 자기 형상으로 `ComponentOverlapAllByChannel`(채널 = 자기 object type, 응답 기본 모두 Block — UE `ComponentOverlapMultiByChannel`, 자기 응답 묶음은 보지 않는다. 자기 Actor 제외, 막음 무시. 질의가 할당 실패면 Warning 뒤 지금 볼륨을 둔다) — 결과 Actor가 `PhysicsVolume`이고 priority 최대 + `IsOverlapInVolume`이면 고른다.
+- 부르는 곳: `UpdateOverlaps` 끝(UE `UpdateOverlapsImpl` 끝 — 자식 갱신 뒤)이다. transform setter·`MoveComponent`·Actor 시작이 모두 `UpdateOverlaps`를 부르므로 UE `OnUpdateTransform`(`SC:3732`)의 호출도 여기서 덮는다. 볼륨이 움직여 겹침이 바뀌어도 상대의 볼륨은 상대가 움직일 때 고른다(UE와 같다).
+
+**이동 컴포넌트(UE `UMovementComponent` — `MC:52–90`·`285–305`).** 영속 `autoRegisterPhysicsVolumeUpdates`(참)·`componentShouldUpdatePhysicsVolume`(거짓, `NavMovementComponent` 참, `SpectatorPawnMovement` 거짓 — UE 생성자들. `RotatingMovementComponent`·`PathMoverComponent`는 `autoRegisterPhysicsVolumeUpdates` 거짓 — UE `RotatingMovementComponent.cpp:12`·`InterpToMovementComponent.cpp:21`), `Edit, Category = "Movement Component"`(뒤는 `EnableIf = "autoRegisterPhysicsVolumeUpdates"`). `SetUpdatedComponent`: 옛 대상은 (자동이면) `shouldUpdatePhysicsVolume` 거짓 + `SetPhysicsVolume(null, notify)`, 이벤트 구독 해제. 새 대상은 구독(UE `AddUniqueDynamic` — 자동 여부와 무관), 자동이면 `SetShouldUpdatePhysicsVolume(componentShould…)`, 참이면 `UpdatePhysicsVolume(notify)`, 거짓이면 `SetPhysicsVolume(null, notify)`(UE `MC:84–91`. 시작 전이면 Actor 시작의 overlap 갱신이 대신한다). hook `virtual OnPhysicsVolumeChanged(newVolume)`(UE `PhysicsVolumeChanged` — 기본 빈 함수). `PhysicsVolumeHandle()`(대상 것, 대상 없으면 기본)·`PhysicsVolumeValues()`(`ResolvePhysicsVolume`)·`IsInWater()`. `OnUnregister`에서 구독을 푼다. 구독 실패(할당)는 Warning이다. Character capsule도 `shouldUpdatePhysicsVolume` 참이다(UE `Character.cpp:82`).
+
+**캐릭터 이동(UE `CMC:3780–3860`·`4430–4870`·`6764–6880`).** 상수(UE 그대로, 이름 있는 상수): `SwimBobSpeed` −80, 헤엄 위 속도 감쇠 비율 0.33, 위 가속 제한 깊이 0.65·제한 값 0.1, 헤엄 계단 법선 |Z| < 0.2·위아래 (−0.2, 0.5), 수면 조정 0.1 cm, `CheckWaterJump` 벽 거리 1.2 × 반지름·위 검사 3.2 × 반지름.
+- 볼륨 값 쓰기: `NewFallVelocity` 종단 속도, `PhysFlying` 유체 마찰(0.5 × `fluidFriction`), `PhysSwimming`이 지금 볼륨 값을 쓴다(ERD91·`DefaultTerminalVelocity`·`DefaultFluidFriction` 상수는 기본 볼륨 값으로 옮긴다).
+- `ImmersionDepth`(UE `CMC:3807`): 물 볼륨이 아니면 0. capsule 반 높이 또는 `buoyancy`가 0이면 1. 아니면 capsule 위(중력 반대 쪽 반 높이)에서 아래로 볼륨 root 형상에 `TrySegmentEntry` — 없으면 1, 있으면 1 − time. root가 Shape가 아니면 1(UE brush 없음 = hit 없음).
+- `PhysSwimming`·`StartSwimming`·`Swim`·`FindWaterLine`(UE 그대로 — root motion 분기 제외). `FindWaterLine`은 `LineTraceAll`(물 밖 → 물 안, 대상 object type 채널, 소유 Actor 제외)에서 첫 "물 `PhysicsVolume`의 컴포넌트, world geometry 아님(Movable이거나 object type이 `WorldStatic`이 아님 — UE `IsWorldGeometry`)" hit를 찾아 지금 볼륨이면 안쪽으로, 아니면 바깥쪽으로 0.1 cm 민다.
+- 진입: `StartNewPhysics`의 Swimming → `PhysSwimming`. `PhysFalling`(이동 hit 뒤)·`PhysWalking`(바닥 이동 뒤, 침투 해소 뒤) "막 물에 들어감" → `StartSwimming`(UE `CMC:5042`·`5746`·`5846`). `SetDefaultMovementMode`·`SetPostLandedPhysics`는 `canSwim && IsInWater`면 헤엄 모드다.
+- `OnPhysicsVolumeChanged`(UE `CMC:6764`): 물이고 못 헤엄치면 아무것도(경로 추종 중단은 CR30), 헤엄 중이 아니면 Swimming. 물이 아니고 헤엄 중이면 Falling, 위로 가속 중 + `ShouldJumpOutOfWater`(Controller control rotation pitch > `jumpOutOfWaterPitch`이고 위로 움직임, 방향 = control rotation 방향) + 방향·가속 내적 > 0 + `CheckWaterJump`(capsule을 앞으로 1.2 × 반지름 sweep해 Pawn 아닌 벽을 맞으면 `maxOutOfWaterStepHeight` 위에서 벽 쪽으로 3.2 × 반지름 line trace — 막히지 않거나 걸을 수 있는 면이면 참)이면 `JumpOutOfWater(wallNormal)`(virtual 빈 함수) 뒤 중력 공간 Z 속도 = `outOfWaterZ`.
+- `HandleSwimmingWallHit`(virtual 빈 함수)도 UE와 같다.
+
+**시험(CM13c).** `CharacterMovement_` 접두(물리 있는 Game World): 볼륨 고르기(겹치는 두 볼륨의 priority, `physicsOnContact` 거짓이면 원점이 안이어야, 켜면 닿기만 해도, 볼륨 없으면 기본 값), 진입·이탈 hook·이벤트 순서와 대상, 볼륨 파괴 뒤 기본 볼륨으로 돌아감, 비물 볼륨의 종단 속도(1000에서 멈춤)·유체 마찰(날기 감속), 걸어 물에 들어가면 Swimming·떨어져 들어가면 Swimming, 깊은 물에서 `buoyancy` 1이면 뜬 채, 0이면 가라앉음, 수면에서 위로 헤엄치면 물 밖에서 Falling, `ImmersionDepth`(반쯤 잠김 손계산), `canSwim` 거짓이면 물에서도 헤엄 모드가 아님, 볼륨 옮김의 순서(이탈 hook → 이벤트(값은 옛 볼륨) → 진입 hook), 갱신 대상 떼기·다시 걸기·`componentShouldUpdatePhysicsVolume` 거짓의 기본 볼륨과 이동 컴포넌트 종류별 기본값, 고르기 경로 셋(Primitive 아닌 컴포넌트의 WorldDynamic 응답 판정, 겹침 장부, 이벤트 꺼진 capsule의 자기 object type 채널 질의 — 자기 응답 무시), 오류(비유한 setter, 볼륨 아닌 handle). Core 시험(`VolumeShapeTests`)에 `TrySegmentEntry`(세 형상의 밖·안 시작, 빗나감, 길이 0, 회전 상자, 캡슐 옆면·위아래 반구, 접선, 끝이 경계(time 1), 상자 모서리, 비유한).
+
+CM13c 둘째 묶음(같은 장 — 35.12절에서 넘어온 시험 빈틈): perch·가장자리 착지, 떨어지며 벽 미끄러짐·slope boosting·도랑, 제동 substep 손계산, `useControllerDesiredRotation`·옆 중력 회전, `applyGravityWhileJumping` 거짓, 끼임 탈출, 저장된 중력 방향 로드, 이동 중 갱신 대상 교체, `positionCorrected`, `ApplyDownwardForce`·`ApplyRepulsionForce`·`CapsuleTouched`·`stayBasedInAir`. 헤엄 쪽: 물 밖으로 뛰기(`ShouldJumpOutOfWater`·`CheckWaterJump`·`outOfWaterZ`), 위로 헤엄쳐 수면 탈출(`Swim`·`FindWaterLine` 0.1 cm 조정), 옆 중력의 헤엄·`ImmersionDepth`, 저장 값이 비유한인 볼륨의 PostAwake 보정. `walkableSlope` 덮어쓰기는 `BodySettings` 공개 setter가 생길 때다.
+
+### 35.15 CM13c UE와 다른 점
+
+1. 기본 물리 볼륨은 Actor가 아니라 null handle과 고정 값이다(UE `ADefaultPhysicsVolume` — 프로젝트 물리 설정 값). Rocks 물리 설정에 종단 속도·유체 마찰 항목이 생기면 그 값을 읽는다.
+2. 볼륨 형상은 brush 대신 `BoxComponent` root다(CD1). 구·캡슐 볼륨은 필요할 때 같은 기반으로 더한다.
+3. `ImmersionDepth`의 볼륨 line trace(UE `LineTraceComponent`)는 영역 형상 선분 진입 해석 계산이다(35.13절 2와 같은 이유 — 컴포넌트 단위 trace가 없다). 같은 형상이라 값이 같다.
+4. Primitive의 질의 경로에서 bounds 미리 거르기는 볼륨 수와 상관없이 한다(UE는 20개 이하일 때만). 결과는 같고 질의만 줄어든다. Primitive가 아닌 컴포넌트는 반지름 0 구 질의 대신 목록 볼륨마다 충돌 응답·점 포함 판정이다(같은 결과).
