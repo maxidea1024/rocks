@@ -5,8 +5,10 @@
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
+#include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -18,9 +20,10 @@
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
-// World 구조 기록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3c c2):
-// SpawnActorRecorded·DestroyActorsRecorded의 undo·redo 왕복(같은 handle·Level 순서·Entity ID),
-// 들어오는 강한 참조와 루트 사이 참조 끊기, 부착 규칙, 통지 목록, 스냅샷 예산, 오류.
+// World 구조 기록 시험이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 ST4c3c c2·
+// c2 리뷰): SpawnActorRecorded·DestroyActorsRecorded의 undo·redo 왕복(같은 handle·Level 순서·Entity
+// ID), 들어오는 강한 참조와 루트 사이 참조 끊기, 부착 규칙, 통지 목록, 스냅샷 예산, 기록부 전체
+// 덮개·import 고정·부분 되살리기, 오류.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -50,6 +53,11 @@ public:
     }
 };
 
+// World 장부 밖의 객체다(지운 Actor만 강하게 가리키는 바깥 대상 — import 고정 시험).
+class LooseThing final : public Object {
+    ROCKS_NATIVE_TYPE(LooseThing, Object, 0x2f8d61c4a95e07b3ull, 0xc7a3e0b51d4f9628ull)
+};
+
 template <class T>
 ErrorCode ErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
@@ -66,6 +74,13 @@ struct Fixture {
         if (token) {
             actorToken = token.Value();
             hasToken = true;
+        }
+
+        auto loose = RegisterNativeClass<LooseThing>(types);
+        registered = registered && loose.IsOk();
+        if (loose) {
+            looseToken = loose.Value();
+            hasLooseToken = true;
         }
 
         WorldDesc desc;
@@ -89,6 +104,10 @@ struct Fixture {
     ~Fixture() {
         editing.Reset();
         world.Reset();
+        if (hasLooseToken) {
+            CHECK(types.Unregister(looseToken).IsOk());
+        }
+
         if (hasToken) {
             CHECK(types.Unregister(actorToken).IsOk());
         }
@@ -144,6 +163,23 @@ struct Fixture {
         return set.IsOk();
     }
 
+    // probe의 강한 참조를 기록되는 편집으로 바꾼다(열린 Transaction의 참조 기록이 옛 대상을 쥔다).
+    bool EditPoint(ObjectHandle probe, ObjectHandle target) noexcept {
+        auto lease = types.Acquire(TypeIdOf<ReferenceProbeComponent>());
+        PropertyPathBuffer path;
+        if (!lease || !ParsePropertyPath(lease.Value(), StringView("strong"), path)) {
+            return false;
+        }
+
+        FieldValue field(allocator);
+        field.kind = ValueKind::ObjectReference;
+        field.reference = target;
+        const ObjectHandle objects[] = {probe};
+        auto edited = EditField(world->Objects(), world->Access(), objects, path.View(), field,
+                                EditChangeKind::Committed, EditOrigin::User);
+        return edited && edited.Value().written == 1;
+    }
+
     ObjectHandle Pointed(ObjectHandle probe) noexcept {
         auto read = world->With<ReferenceProbeComponent>(
             probe, [](ReferenceProbeComponent& value) noexcept { return value.strong.Handle(); });
@@ -154,7 +190,9 @@ struct Fixture {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken actorToken;
+    TypeRegistrationToken looseToken;
     bool hasToken = false;
+    bool hasLooseToken = false;
     bool registered = false;
     UniquePtr<World> world;
     UniquePtr<RegistryEditing> editing;
@@ -469,6 +507,148 @@ TEST(StructuralEdit_RefusesGameWorldAndOtherRegistry) {
     }
 
     CHECK(editor.IsAlive(actor.Value()));
+}
+
+// 다른 Transaction의 참조 기록이 지운 노드를 쥐어도 회수를 막지 않는다(기록부 전체 덮개 — c2 리뷰
+// 상 1): 앞 Transaction이 probe 참조를 null로 바꿔 옛 대상(지울 Actor의 Component)을 기록하고, 뒤
+// Transaction이 그 Actor를 지우면 슬롯이 붙잡히고 undo·redo가 왕복한다.
+TEST(StructuralEdit_OtherTransactionPinDoesNotBlock) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto keeper = world.SpawnActor<EditActor>();
+    auto doomed = world.SpawnActor<EditActor>();
+    REQUIRE(keeper && doomed);
+    auto outside = world.AddComponent<ReferenceProbeComponent>(keeper.Value());
+    auto part = world.AddComponent<ReferenceProbeComponent>(doomed.Value());
+    REQUIRE(outside && part);
+    REQUIRE(fixture.Point(outside.Value(), part.Value()));
+    {
+        TransactionScope scope(history, "Unpoint");
+        REQUIRE(fixture.EditPoint(outside.Value(), ObjectHandle{}));
+    }
+
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle roots[] = {doomed.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    CHECK(world.Objects().Stats().heldSlots == 2);
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone);
+        CHECK(undone.Value().structuralFailed == 0);
+        CHECK(fixture.IsAlive(doomed.Value()) && fixture.IsAlive(part.Value()));
+        REQUIRE(history.Undo());
+        CHECK(fixture.Pointed(outside.Value()) == part.Value());
+        REQUIRE(history.Redo());
+        CHECK(fixture.Pointed(outside.Value()).IsNull());
+        REQUIRE(history.Redo());
+        CHECK(!fixture.IsAlive(doomed.Value()) && world.Objects().Stats().heldSlots == 2);
+    }
+}
+
+// 스냅샷의 강한 import는 "없음" 동안 고정된다(c2 리뷰 상 2): 지운 Actor만 가리키던 장부 밖
+// 객체가 회수되지 않아 undo가 같은 참조로 되살린다.
+TEST(StructuralEdit_OutsideImportStaysAlive) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto doomed = world.SpawnActor<EditActor>();
+    REQUIRE(doomed);
+    auto probe = world.AddComponent<ReferenceProbeComponent>(doomed.Value());
+    REQUIRE(probe);
+    ObjectHandle loose{};
+    {
+        auto made = world.Objects().NewObject<Object>(world.Access(), NativeTypeIdOf<LooseThing>());
+        REQUIRE(made);
+        loose = made.Value().Handle();
+        REQUIRE(fixture.Point(probe.Value(), loose));
+    }
+
+    REQUIRE(world.Objects().Collect(world.Access()));
+    REQUIRE(fixture.IsAlive(loose));
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle roots[] = {doomed.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(fixture.IsAlive(loose));
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralFailed == 0);
+    CHECK(fixture.Pointed(probe.Value()) == loose);
+    REQUIRE(history.Redo());
+    REQUIRE(history.Undo());
+    CHECK(fixture.Pointed(probe.Value()) == loose);
+}
+
+// 여러 루트 중 일부만 되살리면(그 Level이 없어짐) undo는 단계별 실패이고 되살린 것만 통지된다.
+// 구조 단계는 늘 적용되므로 redo가 되살린 것을 다시 지우고 다음 undo가 다시 되살린다(c2 리뷰 중
+// 3·4).
+TEST(StructuralEdit_PartialRestoreThenRedo) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto side = world.CreateLevel("Side");
+    REQUIRE(side);
+    SpawnParams onSide;
+    onSide.level = side.Value();
+    auto kept = world.SpawnActor<EditActor>();
+    auto lost = world.SpawnActor<EditActor>(onSide);
+    REQUIRE(kept && lost);
+    EventProbe probe;
+    REQUIRE(history.AddListener(probe));
+    {
+        TransactionScope scope(history, "Delete Both");
+        const ObjectHandle roots[] = {kept.Value(), lost.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, roots));
+    }
+
+    REQUIRE(world.DestroyLevel(side.Value()));
+    REQUIRE(world.Settle());
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone);
+        CHECK(undone.Value().structuralFailed == 1);
+        CHECK(fixture.IsAlive(kept.Value()) && !fixture.IsAlive(lost.Value()));
+        CHECK(probe.revived == 1 && probe.first == kept.Value());
+        CHECK(history.UndoCount() == 0 && history.RedoCount() == 1);
+        auto redone = history.Redo();
+        REQUIRE(redone);
+        CHECK(redone.Value().structuralFailed == 0);
+        CHECK(!fixture.IsAlive(kept.Value()));
+        CHECK(probe.removed == 1 && probe.first == kept.Value());
+    }
+
+    history.RemoveListener(probe);
+}
+
+// Borrow 안(World::With 콜백)의 삭제는 회수할 수 없어 쓰기 전에 Busy다(c2 리뷰 중 6).
+TEST(StructuralEdit_RefusesInsideBorrow) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    {
+        TransactionScope scope(history, "Delete Inside");
+        const ObjectHandle roots[] = {actor.Value()};
+        auto inside = world.With<Actor>(actor.Value(), [&](Actor&) noexcept {
+            return ErrorOf(DestroyActorsRecorded(history, world, roots));
+        });
+        REQUIRE(inside);
+        CHECK(inside.Value() == ErrorCode::Busy);
+    }
+
+    CHECK(fixture.IsAlive(actor.Value()) && history.UndoCount() == 0);
 }
 
 } // namespace structural_edit_tests_file

@@ -58,8 +58,17 @@ bool StructHasEditLimits(StructView view, usize depth) noexcept {
             continue;
         }
 
-        if (HasEditLimits(member.editor) ||
-            StructHasEditLimits(view.FieldStruct(index), depth + 1)) {
+        if (HasEditLimits(member.editor)) {
+            return true;
+        }
+
+        // 자기 대상(`Optional<self>` — ExternalFieldStorage XF-D29)은 새 범위를 더하지 않는다.
+        const StructView inner = view.FieldStruct(index);
+        if (!inner.IsEmpty() && inner.Schema().id == view.Schema().id) {
+            continue;
+        }
+
+        if (StructHasEditLimits(inner, depth + 1)) {
             return true;
         }
     }

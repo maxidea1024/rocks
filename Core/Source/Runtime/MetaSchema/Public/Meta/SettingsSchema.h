@@ -3,7 +3,7 @@
 #include <Meta/TypeSchema.h>
 
 // 설정 struct 메타데이터다(Docs/Design/ConfigSystem.ko.md 7절). `ROCKS_STRUCT(Settings(Branch="…",
-// Section="…"))`로 선언한 struct는 설정 계층의 섹션 하나다: branch 파일(`Render.json`)의 최상위 키
+// Section="…"))`로 선언한 struct는 설정 계층의 섹션 하나다: branch 파일(`Render.json5`)의 최상위 키
 // Section이 이 struct 값으로 읽힌다. MetaCompiler가 그 struct의 GeneratedType에
 // `static const SettingsSchema& Settings() noexcept`를 더 낸다(UE `UCLASS(config=…)`·
 // `UDeveloperSettings` 대응). 필드 설정 지정자(UserConfig·ConsoleName·RestartRequired·StartupOnly·

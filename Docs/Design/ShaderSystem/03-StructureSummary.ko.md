@@ -6,8 +6,8 @@
 
 ```text
 Engine/Shaders/{Public,Private,Shared}             .rsf(엔트리)·.rsh(include)·.h(C++·HLSL 공용)
-Engine/Config/ShaderFormats/<id>.json              형식 정의(12절)
-Engine/Config/TargetProfiles/<id>.json             graphicsBackends·shaderFormats(12절, 파일은 AssetSystem 10절)
+Engine/Config/ShaderFormats/<id>.json5              형식 정의(12절)
+Engine/Config/TargetProfiles/<id>.json5             graphicsBackends·shaderFormats(12절, 파일은 AssetSystem 10절)
 Engine/Source/ThirdParty/<Lib>/                    DXC·SPIRV-Cross·SPIRV-Tools·FXC(binary manifest·오프라인 빌드 스크립트), SPIRV-Reflect(C 원본), Vulkan-Headers(headers)(8절)
 Engine/Source/Runtime/ShaderCore                   셰이더 타입·퍼뮤테이션 ID·파라미터 메타데이터·셰이더 전용 정렬 타입·라이브러리 로드
 Engine/Source/Developer/ShaderCompilerCommon       형식 정의 읽기·워커 메시지 형식·형식 컴파일 인터페이스(두 프로세스 공용, 11.1절)

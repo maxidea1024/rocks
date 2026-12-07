@@ -4,7 +4,7 @@
 
 // 엔진 기본 머티리얼의 고정 AssetId다(Docs/Design/MaterialSystem 11.3절 EC4b, AssetSystem 10.4절
 // EC4). 에셋은 `/Engine/Materials/M_DefaultSurface`(원본 Engine/SourceArt/Materials/
-// M_DefaultSurface.rmaterial)이고 `Engine/Config/EngineContent.json`의 필수 항목이라 모든 쿠킹에
+// M_DefaultSurface.rmaterial)이고 `Engine/Config/EngineContent.json5`의 필수 항목이라 모든 쿠킹에
 // 든다. 시험 MaterialCook_EngineDefaultMaterialAsset이 이 상수와 표 항목을 대조한다.
 // 패키지 형식 판을 올리면(옛 판은 하위 호환 없이 거부) 원본에서 이 id로 다시 임포트한다
 // (`asset-import /Engine/Materials/M_DefaultSurface <원본> --asset-id=740a1bef-3301-4c55-bd57-

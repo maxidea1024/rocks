@@ -5,7 +5,7 @@
 // CVar CVR5 프리셋 묶음 시험이다(Docs/Design/CVarSystem.ko.md 10·11절, Config 6.1절): 묶음 등급이
 // 품질 묶음 층에 펼쳐져 프로젝트 값을 이기고 더 강한 층(세션)에는 진다, 등급을 바꾸면 앞 펼침이
 // 빠진다, 정의되지 않은 등급 거부(UndefinedLevel), 늦게 등록한 항목 변수는 등록 때 펼친 값을
-// 받는다, `Quality.json`은 코드 항목의 값만 바꾼다(잘못된 값은 진단 한 번 뒤 코드 값, 파일 층만,
+// 받는다, `Quality.json5`은 코드 항목의 값만 바꾼다(잘못된 값은 진단 한 번 뒤 코드 값, 파일 층만,
 // ReportUnresolved의 모르는 묶음·등급·항목), 묶음의 묶음, 조합 검증은 펼칠 등급만 낮추고 묶음
 // 변수는 그대로(장치가 바뀌면 원래 선택 복귀), Sync 안에서 갔다 돌아온 칸은 세대가 그대로다. 등록
 // 규칙(순환· 겹침·코드 값 검사)과 묶음 해결의 결정성은 CVarGroupRuleTests.cpp다.
@@ -138,7 +138,7 @@ TEST(CVar_GroupLateMembersAndNestedGroups) {
     CHECK(GroupShadow.Get() == 2 && GroupShadowDistance.Get() == 6000.f);
 }
 
-// `Quality.json`은 코드 항목의 값만 바꾼다(가장 강한 파일이 이긴다). 항목 변수에 맞지 않는 값은
+// `Quality.json5`은 코드 항목의 값만 바꾼다(가장 강한 파일이 이긴다). 항목 변수에 맞지 않는 값은
 // 진단을 한 번 남기고 그 값만 건너뛴다(다음으로 강한 파일의 값). 파일 층이 아니면 거부한다.
 // ReportUnresolved가 모르는 묶음· 정의되지 않은 등급·코드 항목이 아닌 이름을 알린다.
 TEST(CVar_GroupQualityFileChangesValuesOnly) {

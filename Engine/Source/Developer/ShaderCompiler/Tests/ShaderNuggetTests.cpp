@@ -14,7 +14,7 @@ using namespace rocks::shader;
 using namespace rocks::shader_source_test;
 
 // 셰이더 Record 값 표·너겟 위치(Docs/Design/ShaderSystem 10절)와 컴파일 옵션 파서(11.1절 SC9)
-// 시험이다. 너겟 시험은 임시 root에 fixture Config/AssetNuggets.json을 둔다(실제
+// 시험이다. 너겟 시험은 임시 root에 fixture Config/AssetNuggets.json5을 둔다(실제
 // Engine/Intermediate를 쓰지 않는다).
 namespace {
 
@@ -124,7 +124,7 @@ TEST(ShaderNugget_DamagedRecordsAreRejected) {
 TEST(ShaderNugget_OpensCacheUnderRootAndStoresRecords) {
     Fixture fixture;
     REQUIRE(fixture.Make("nugget"));
-    REQUIRE(fixture.Write("Config/AssetNuggets.json",
+    REQUIRE(fixture.Write("Config/AssetNuggets.json5",
                           "{ \"localPath\": \"Cache/Shader\", \"required\": true, "
                           "\"generation\": \"01234567-89ab-cdef-0123-456789abcdef\" }"));
     String root(TestAllocator());
@@ -197,7 +197,7 @@ TEST(ShaderNugget_DefaultLocationAndSettingsErrors) {
     // 모르는 키는 거부하고 칸을 알려 준다.
     Fixture bad;
     REQUIRE(bad.Make("nuggetbad"));
-    REQUIRE(bad.Write("Config/AssetNuggets.json", "{ \"unknown\": 1 }"));
+    REQUIRE(bad.Write("Config/AssetNuggets.json5", "{ \"unknown\": 1 }"));
     NuggetSystemClock clock;
     NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);
     NuggetSettingsFailure failure;

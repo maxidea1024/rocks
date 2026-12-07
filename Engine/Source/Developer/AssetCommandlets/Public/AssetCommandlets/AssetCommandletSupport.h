@@ -126,7 +126,7 @@ struct AssetCommandContext {
     AssetImportTranslator importTranslator{};
     AssetCookProcessorSetup cookProcessors{};
     // 프로세스 설정 문맥이다(호스트 HostSettings — 부팅에 실패했거나 시험이면 null). asset-cook은
-    // 처리기 등록 전에 쿠킹 프로젝트의 `Config/Engine.json`을 이 문맥의 Project 층으로 넣는다
+    // 처리기 등록 전에 쿠킹 프로젝트의 `Config/Engine.json5`을 이 문맥의 Project 층으로 넣는다
     // (Docs/Design/PhysicsModule 7.1.30절 PH6e3c — 처리기가 실행 중 장면과 같은 프로젝트 설정으로
     // 굽게). null이면 넣지 않는다.
     config::ConfigContext* settings = nullptr;

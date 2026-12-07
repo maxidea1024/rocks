@@ -1596,7 +1596,7 @@ TEST(AssetImport_MultipleOutputs) {
                                  static_cast<uint32>(AssetDiagnosticCode::UvOutOfRange)));
     REQUIRE(scene.PutSource(RockSource, text.View()));
     const char roots[] = "{\"roots\": {\"Project\": \"Content/Elsewhere\"}}";
-    REQUIRE(scene.files.AddFile("Config/AssetSources.json", Bytes(roots)));
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json5", Bytes(roots)));
     AssetService service(env.allocator, scene.layout, scene.Config(env));
     REQUIRE(service.Initialize());
     const String source = scene.Absolute(env.allocator, RockSource);
@@ -1859,10 +1859,10 @@ TEST(AssetImport_Rejects) {
     CHECK(rejects("/Game/Rock", missing, {}, {}, ErrorCode::NotFound,
                   AssetDiagnosticCode::MissingSource) &&
           failure.detail == 0);
-    REQUIRE(scene.files.AddFile("Config/AssetSources.json", Bytes("{")));
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json5", Bytes("{")));
     CHECK(rejects("/Game/Rock", inputs, {}, {}, ErrorCode::InvalidArgument,
                   AssetDiagnosticCode::InvalidSource));
-    scene.files.Remove("Config/AssetSources.json");
+    scene.files.Remove("Config/AssetSources.json5");
 
     // 임포터 실패: Fail 진단(원본 뒤·출력 뒤)·진단 없는 실패(주 출력 뒤).
     auto failsAt = [&](int32 stage, ErrorCode error, AssetDiagnosticCode code,
@@ -2190,7 +2190,7 @@ TEST(AssetImport_AllocationFailures) {
     assignments.Add("scale=2").Add("note=n");
     // 원본을 절대 경로로 기록하게(경고 자리) Project를 다른 곳으로 둔다.
     const char roots[] = "{\"roots\": {\"Project\": \"Content/Elsewhere\"}}";
-    REQUIRE(scene.files.AddFile("Config/AssetSources.json", Bytes(roots)));
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json5", Bytes(roots)));
     TaggedFailAllocator failing(env.allocator);
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
@@ -3450,7 +3450,7 @@ TEST(AssetImportStatus_Rejects) {
     }
 
     // 원본 루트 표 손상(JSON 문법)은 Load의 오류다.
-    REQUIRE(scene.files.AddFile("Config/AssetSources.json", Bytes("{")));
+    REQUIRE(scene.files.AddFile("Config/AssetSources.json5", Bytes("{")));
     {
         AssetService service(env.allocator, scene.layout, scene.Config(env));
         REQUIRE(service.Initialize());
@@ -3465,7 +3465,7 @@ TEST(AssetImportStatus_Rejects) {
         CHECK(service.ImportStatus("/Game/Villain", status) && !status.Owned());
     }
 
-    scene.files.Remove("Config/AssetSources.json");
+    scene.files.Remove("Config/AssetSources.json5");
 }
 
 // 임포트 상태 할당 실패: 소유 기록(원본 둘)·참조 기록의 모든 할당 실패가 OutOfMemory·진단 None이고

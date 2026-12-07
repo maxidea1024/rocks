@@ -28,7 +28,7 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 
 // 이 reader·writer가 쓰는 형식 버전이다(다른 값은 UnsupportedVersion).
 // 3: 항목의 sidecar 크기·SHA-256(AS 20.1 5 — 스트리밍 bulk).
-// 4: 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절 — EngineContent.json).
+// 4: 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절 — EngineContent.json5).
 // 5: 항목의 선택 sidecar 크기·SHA-256(AS 21.1 4 — 선택 payload).
 inline constexpr uint32 CookedManifestFormatVersion = 6;
 
@@ -267,7 +267,7 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     String profileId;
     ContentHash profileSettings{};
     ContentHash cookSettings{};
-    // 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json`)의 SHA-256이다(AS 10.4절 결정 4).
+    // 엔진 콘텐츠 설정(`Engine/Config/EngineContent.json5`)의 SHA-256이다(AS 10.4절 결정 4).
     ContentHash engineContentSettings{};
     uint32 cookerVersion = 0;
     // 진단용이다(병합·로드 판정에 쓰지 않는다 — AS 10절).

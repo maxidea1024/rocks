@@ -17,13 +17,13 @@ namespace rocks::config {
 enum class ConfigLayer : uint8 {
     // 설정 struct의 기본값·콘솔 설정 등록값(파일이 없다 — 출처 스택에 넣지 않는다).
     CodeDefault,
-    // Engine/Config/<Branch>.json
+    // Engine/Config/<Branch>.json5
     Engine,
-    // Engine/Config/<Platform>/<Branch>.json(플랫폼 부모 사슬을 약한 것부터 — 3.3절)
+    // Engine/Config/<Platform>/<Branch>.json5(플랫폼 부모 사슬을 약한 것부터 — 3.3절)
     EnginePlatform,
-    // <Project>/Config/<Branch>.json
+    // <Project>/Config/<Branch>.json5
     Project,
-    // <Project>/Config/<Platform>/<Branch>.json
+    // <Project>/Config/<Platform>/<Branch>.json5
     ProjectPlatform,
     // 플러그인·게임 기능이 더하는 층(태그 = 묶음 이름)
     Feature,
@@ -65,8 +65,16 @@ StringView ConfigLayerName(ConfigLayer layer) noexcept;
 inline constexpr StringView DefaultConfigBranches[] = {
     "Engine", "Game", "Input", "Render", "Quality", "DeviceProfiles", "Editor"};
 
-// 프리셋 묶음 값 파일(`Quality.json` — 묶음 → 등급 → 항목 → 값, 6.1절)의 branch 이름이다. 이 branch
-// 문서는 설정 struct 섹션이 아니라 코드가 정의한 묶음 항목의 값만 담는다(CVar 11절).
+// 엔진·프로젝트(플랫폼 포함) branch 파일의 확장자다(4.1절 — 사람이 고치는 파일은 JSON5로 읽고
+// 이름으로 구분한다). 예: `Engine/Config/Render.json5`, `<Project>/Config/Android/Render.json5`.
+inline constexpr StringView ConfigFileExtension = ".json5";
+
+// 사용자 층 파일의 확장자다(4.1·8절 — 엔진이 결정적 JSON으로 다시 쓰는 파일이라 `.json`이다. 읽기는
+// 다른 층처럼 JSON5로 관대하게 받는다). 예: `<UserData>/<Project>/Config/Render.json`.
+inline constexpr StringView UserConfigFileExtension = ".json";
+
+// 프리셋 묶음 값 파일(`Quality.json5` — 묶음 → 등급 → 항목 → 값, 6.1절)의 branch 이름이다. 이
+// branch 문서는 설정 struct 섹션이 아니라 코드가 정의한 묶음 항목의 값만 담는다(CVar 11절).
 inline constexpr StringView QualityBranch = "Quality";
 
 // branch 파일 안에서 콘솔 설정 이름 → 값 섹션의 예약 키다(3.2절 — `"Settings": {"a.b": 1}`).
@@ -187,7 +195,7 @@ enum class ConfigDiagnosticCode : uint8 {
     // CVar의 `Validate` 검사 함수가 값을 거부했다(메시지는 검사 함수가 돌려준 이유 —
     // CVar 4.2·12절).
     ValidationFailed,
-    // 프리셋 묶음이 정의하지 않은 등급이다(묶음 변수 쓰기, `Quality.json`의 등급 키 — CVar
+    // 프리셋 묶음이 정의하지 않은 등급이다(묶음 변수 쓰기, `Quality.json5`의 등급 키 — CVar
     // 11·12절).
     UndefinedLevel,
     // 경고: 묶음 펼침이 MaxGroupPasses 번 안에 멈추지 않았다(묶음끼리 서로 바꾸는 순환 — 마지막

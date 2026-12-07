@@ -39,7 +39,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
 | A2c3 | 명령과 Commandlet 타입 등록(7.1절 15) | `asset-new`·`asset-set`·`asset-info`·`asset-list --type` |
 | A2d | 색인 캐시(`Intermediate/AssetIndex.cache`)·감시 갱신(7절) | `asset-index-rebuild` |
 | A2e | 작업: 별칭 표, 이동·이름 변경(파일·디렉터리), 복제, 삭제, 중복 ID 해결, 고아 출력(16.1절), `Detach`(6) | `asset-move`·`asset-duplicate`·`asset-delete`·`asset-fix-duplicate-id`·`asset-alias-*`·`asset-orphans-*` |
-| A2f | 임포트 프레임워크(세부 7.1절 18 — A2f1a·A2f1b·A2f2): `Importer`(입력 원본 byte·옵션 → 출력 그래프·bulk), 원본 루트(`Config/AssetSources.json`), 임포트·재임포트(제자리 갱신 — 8), `SourceChanged`, ImportOwner 대조(7) | `asset-import`·`asset-reimport`(시험 임포터로 확인, 텍스처 임포터는 A5) |
+| A2f | 임포트 프레임워크(세부 7.1절 18 — A2f1a·A2f1b·A2f2): `Importer`(입력 원본 byte·옵션 → 출력 그래프·bulk), 원본 루트(`Config/AssetSources.json5`), 임포트·재임포트(제자리 갱신 — 8), `SourceChanged`, ImportOwner 대조(7) | `asset-import`·`asset-reimport`(시험 임포터로 확인, 텍스처 임포터는 A5) |
 
 5. **dirty**(리뷰, A2c 교차 검증으로 고침): 명시 `EditorPackageSet::MarkDirty(package)`(UE `MarkPackageDirty`·`UPackage::SetDirtyFlag`)만 세대를 올린다. `EditorPackageSet`의 편집 진입점(서비스 API 대입·하위 객체 생성·Discard·bulk `AddUnsaved`)이 대상 패키지에 `MarkDirty`를 부른다. `ReferenceObserver`는 계수·진단용이고 dirty에 쓰지 않는다(그것은 다른 패키지 사이 강한 간선의 순 합산만 보아 같은 대상 패키지 안 다른 객체로의 변경·스칼라·Soft·bulk·하위 객체 추가를 놓친다). 저장은 직렬화 시작 때의 세대를 기억하고 끝에 같을 때만 dirty를 지운다(5.5절 7).
 
@@ -272,7 +272,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
 
 18. **A2f 세부**(2026-11-22, 설계 — 교차 검증 1회 반영: 필수 4·권장 7): 임포트 프레임워크. 셋으로 나눠 A2f1a(진단 등록·원본 루트·원본 읽기·임포터 표) → A2f1b(새 임포트·옵션·설정·`asset-import`·에셋 명령 모듈 이전) → A2f2(재임포트·임포트 상태·`asset-reimport`)로 한다. UE 대응: `UFactory`(형식 목록·`FactoryCreateBinary`)·`FReimportHandler`(`CanReimport`·`Reimport`)·`UAssetImportData`(원본 파일·해시)·Interchange 팩토리(기존 에셋을 같은 클래스로만 갱신). 이름은 Rocks식(`AssetImporter`·`AssetImporterTable`·`AssetSourceRoots`), UE 이름은 대응표에만.
     - 진단 등록(4.6절 이름 그대로 `AssetDiagnosticCode`에 더한다): `MissingSource`·`SourceChanged`·`InvalidSource`·`UnsupportedSourceFormat`·`AbsoluteSourcePath`(경고)·`ImporterOutdated`·`InvalidImportOption`·`UnknownProperty`. `LossySource`·`NonSrgbSource`·`IgnoredSourceChannels`·`SrgbIgnored`·`PreserveBorderWithWrap`은 A5 텍스처 임포터가 더한다.
-    - **원본 루트**(`AssetSourceRoots`, 4.5절 — A2f1a): `Config/AssetSources.json` = `{"roots": {"<이름>": "<경로>"}}`(경로는 프로젝트 루트 기준 상대 또는 절대, `/` 또는 OS 구분자, 이름은 1–`MaxImportRootBytes` byte의 `[A-Za-z0-9_]`). 파일이 없거나 `Project`가 없으면 `Project` = 프로젝트 루트를 더한다(있으면 그 값). 읽기 실패·형식 위반은 그 명령 실패(`InvalidArgument`, 진단 `InvalidSource` — 파일·위치). 이 단계는 읽기만 한다(편집 명령 없음 — 사용자가 손으로 쓰는 버전 관리 데이터, 별칭 표와 같다).
+    - **원본 루트**(`AssetSourceRoots`, 4.5절 — A2f1a): `Config/AssetSources.json5` = `{"roots": {"<이름>": "<경로>"}}`(경로는 프로젝트 루트 기준 상대 또는 절대, `/` 또는 OS 구분자, 이름은 1–`MaxImportRootBytes` byte의 `[A-Za-z0-9_]`). 파일이 없거나 `Project`가 없으면 `Project` = 프로젝트 루트를 더한다(있으면 그 값). 읽기 실패·형식 위반은 그 명령 실패(`InvalidArgument`, 진단 `InvalidSource` — 파일·위치). 이 단계는 읽기만 한다(편집 명령 없음 — 사용자가 손으로 쓰는 버전 관리 데이터, 별칭 표와 같다).
       - 기록(절대 OS 경로 → (root, relative)): 경로를 정규화(`.`·`..` 접기, 구분자 `/`)한 뒤 경로 구성요소 단위로 가장 긴 접두 루트를 고른다. 비교는 경로 정책과 같은 규칙(7.1절 10 — 대소문자 무시 caseless 비교, 모든 플랫폼 — Windows·macOS 기본 FS가 대소문자를 무시하고, 대소문자만 다른 두 루트는 같은 루트로 본다)이고 같은 길이면 이름 byte 순 첫째다. relative는 루트 아래 `/` 구분 상대 경로(1–`MaxImportRelativePathBytes`). 어느 루트 아래도 아니면 root = 빈 문자열, relative = 정규화한 절대 경로, 경고 `AbsoluteSourcePath`.
       - 풀기((root, relative) → OS 경로): 모르는 root 이름은 `MissingSource`(detail = 원본 번호), 빈 root는 relative 그대로(절대 경로).
     - **원본 읽기**(A2f1a): 파일 전체를 읽는다(원본 하나 상한 `MaxImportSourceBytes` = 1 GiB, 한 임포트의 합 상한 `MaxImportTotalSourceBytes` = 2 GiB — 넘으면 `InvalidSource` / CapacityExceeded, UE도 원본을 통째로 메모리에 읽는다). SHA-256과 byte 수를 기록한다. 없으면 `MissingSource`, 읽기 IO 오류는 그 원본 오류(진단 `InvalidSource`).
@@ -396,7 +396,7 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
     - **상태(2026-11-26)**: 구현·시험 완료(UnrealExchange UX2b2와 함께). `FixDuplicateId`의 접두 전파는 같은 코드 경로(복제와 같은 기록 옮기기)라 따로 시험하지 않았다.
 
 22. **A2g — id 지정 임포트**(2026-12-02, 설계 — BLAKE3 일괄 B(5.3절) 뒤 렌더 rocks-23 요청, 권장안으로 확정, 교차 검증 1회 반영: 막는 문제 0·중요 6·경미 9):
-    - 문제: 형식 판을 올리면 옛 패키지를 읽지 못한다. 하위 호환이 없으니 원본에서 다시 임포트해야 하는데, 새 임포트는 새 id를 받는다. 그러면 에셋 사이 참조, 별칭 표, 코드·설정의 고정 id(`/Engine` `EngineContent.json`·`EngineDefaultSurfaceMaterialId` 등)가 끊긴다. 판을 올릴 때마다 그렇다.
+    - 문제: 형식 판을 올리면 옛 패키지를 읽지 못한다. 하위 호환이 없으니 원본에서 다시 임포트해야 하는데, 새 임포트는 새 id를 받는다. 그러면 에셋 사이 참조, 별칭 표, 코드·설정의 고정 id(`/Engine` `EngineContent.json5`·`EngineDefaultSurfaceMaterialId` 등)가 끊긴다. 판을 올릴 때마다 그렇다.
     - 서비스: `AssetImportIds{AssetId main; Span<const AssetImportOutputId> outputs;}`(`AssetImportOutputId{StringView key; AssetId id;}`)를 둔다. `AssetImportGroupMember::ids`와 `AssetService::Import`의 끝 인자 `const AssetImportIds& ids = {}`가 같은 꼴을 쓴다. 주 출력은 `main`이 0이 아니면 그 값, 추가 출력은 키가 `outputs`에 있으면 그 값이고, 나머지는 지금처럼 `AssetId::TryNew()`다.
     - 판정(PrepareImport — 원본을 읽기 전, 경로 점유 판정 뒤):
       - 재임포트 구성원이 id를 주면 `InvalidImportOption` / InvalidArgument다. 재임포트는 id를 이미 지킨다.

@@ -11,12 +11,12 @@
 
 // 임포트 원본 루트와 원본 읽기다(Docs/Design/AssetSystem 4.5절, 7.1절 18 — A2f1a). 원본은
 // 이름 있는 루트 기준 상대 경로로 기록해(ImportRecord sources[].root·relativePath) 다른 기기·
-// 체크아웃 위치에서도 같은 원본을 찾는다. 루트 표는 `Config/AssetSources.json`(사용자가 손으로 쓰는
-// 버전 관리 데이터 — 별칭 표와 같다)이고 이 모듈은 읽기만 한다.
+// 체크아웃 위치에서도 같은 원본을 찾는다. 루트 표는 `Config/AssetSources.json5`(사용자가 손으로
+// 쓰는 버전 관리 데이터 — 별칭 표와 같다)이고 이 모듈은 읽기만 한다.
 namespace rocks {
 
 // 원본 루트 표 파일 이름(Config 아래)과 기본 루트 이름이다.
-inline constexpr StringView AssetSourceRootsFileName = "AssetSources.json";
+inline constexpr StringView AssetSourceRootsFileName = "AssetSources.json5";
 inline constexpr StringView ProjectSourceRootName = "Project";
 // 엔진 디렉터리를 가리키는 내장 루트 이름이다(Docs/Design/AssetSystem 4.7절 6 — 예약, 표가 정의하면
 // 오류, `/Engine` 대상 원본은 이 루트 아래여야 한다).
@@ -63,7 +63,7 @@ public:
     AssetSourceRoots(const AssetSourceRoots&) = delete;
     AssetSourceRoots& operator=(const AssetSourceRoots&) = delete;
 
-    // `Config/AssetSources.json` = `{"roots": {"<이름>": "<경로>"}}`를 읽는다. 이름은 1–
+    // `Config/AssetSources.json5` = `{"roots": {"<이름>": "<경로>"}}`를 읽는다. 이름은 1–
     // MaxImportRootBytes byte의 `[A-Za-z0-9_]`, 경로는 프로젝트 루트 기준 상대 또는 절대(`/`·OS
     // 구분자, `.`·`..` 정규화). 파일이 없거나 `Project`가 없으면 `Project` = 프로젝트 루트를
     // 더한다. 배치에 엔진 디렉터리가 있으면 내장 `Engine` = 엔진 디렉터리를 더한다(표의 `Engine`

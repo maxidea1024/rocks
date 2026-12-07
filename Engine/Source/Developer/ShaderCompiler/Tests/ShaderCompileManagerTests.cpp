@@ -499,7 +499,7 @@ TEST(ShaderCompileManager_UsesWarmNuggetCache) {
         return;
     }
 
-    REQUIRE(test.fixture.Write("Project/Config/AssetNuggets.json", NuggetSettings));
+    REQUIRE(test.fixture.Write("Project/Config/AssetNuggets.json5", NuggetSettings));
     char project[ManagerPathBytes];
     REQUIRE(test.fixture.Child("Project", project, sizeof(project)));
     Array<ShaderCompileJob> jobs(TestAllocator());
@@ -558,7 +558,7 @@ TEST(ShaderCompileManager_UsesWarmNuggetCache) {
     }
 
     // 값 0이 없는 Record는 손상이라 다시 컴파일한다(같은 세대의 다른 캐시 root에 같은 키로 둔다).
-    REQUIRE(test.fixture.Write("Other/Config/AssetNuggets.json", NuggetSettings));
+    REQUIRE(test.fixture.Write("Other/Config/AssetNuggets.json5", NuggetSettings));
     char other[ManagerPathBytes];
     REQUIRE(test.fixture.Child("Other", other, sizeof(other)));
     NuggetCache cache(TestAllocator(), platform::PhysicalFileSystem(), clock);

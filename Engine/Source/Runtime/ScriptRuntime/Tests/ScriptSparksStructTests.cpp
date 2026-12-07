@@ -655,8 +655,8 @@ TEST(ScriptSparksStructs_Refusals) {
     }
 
     {
-        // VM 안에서만 쓰는 struct(컨테이너를 거친 자기 참조·그런 struct를 담은 struct·멤버 없음)는
-        // 모듈 등록을 막지 않는다 — 그 struct를 쓰는 필드(`Array<S>`·`S?`)는 건너뛴 사유로
+        // VM 안에서만 쓰는 struct(서로를 컨테이너로 담는 struct·그런 struct를 담은 struct·멤버
+        // 없음)는 모듈 등록을 막지 않는다 — 그 struct를 쓰는 필드(`Array<S>`·`S?`)는 건너뛴 사유로
         // 거부된다.
         ObjectRegistry registry(allocator, types, {0x5346, 24});
         const ObjectAccessContext access = registry.OwnerAccess();
@@ -671,12 +671,15 @@ TEST(ScriptSparksStructs_Refusals) {
 { "kind": "field", "name": "Game/Only.User.Many", "id": "00000000000000000000000000000e16", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Only.Only.Next", "id": "00000000000000000000000000000e17", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Only.Wrap", "id": "00000000000000000000000000000e18", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Only.Wrap.Inner", "id": "00000000000000000000000000000e19", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Only.Wrap.Inner", "id": "00000000000000000000000000000e19", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Only.Pair", "id": "00000000000000000000000000000e1a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Only.Pair.Back", "id": "00000000000000000000000000000e1b", "aliases": [], "retired": false }
 ] })json";
         const auto build = [&](Compiled& compiled, StringView field) noexcept {
             StringBuilder<512> program(allocator);
             program
-                .Append("struct Only {\n    var N: int32 = 0;\n    var Next: Array<Only> = [];\n}"
+                .Append("struct Only {\n    var N: int32 = 0;\n    var Next: Array<Pair> = [];\n}"
+                        "\n\nstruct Pair {\n    var Back: Array<Only> = [];\n}"
                         "\n\nstruct Wrap {\n    var Inner = Only();\n}\n\nstruct Void {\n}\n\n"
                         "class User : CallTarget {\n    @save var Count = 1;\n")
                 .Append(field)
@@ -704,6 +707,7 @@ TEST(ScriptSparksStructs_Refusals) {
 
             CHECK(types.Acquire(TypeId{0, 0xe14}));
             CHECK(!types.AcquireValueType(TypeId{0, 0xe11}, TypeKind::Struct));
+            CHECK(!types.AcquireValueType(TypeId{0, 0xe1a}, TypeKind::Struct));
             CHECK(!types.AcquireValueType(TypeId{0, 0xe18}, TypeKind::Struct));
             CHECK(!types.AcquireValueType(TypeId{0, 0xe13}, TypeKind::Struct));
             REQUIRE(registry.Shutdown(access));
@@ -717,7 +721,8 @@ TEST(ScriptSparksStructs_Refusals) {
         } uses[] = {
             {"    @save var Many: Array<Only> = [];", ErrorCode::Unsupported,
              "Sparks class 'User': the Sparks struct 'Only' is not registered (it holds itself "
-             "through a container"},
+             "through another struct's container (mutually recursive structs are not "
+             "registered)"},
             {"    @save var Many: Wrap?;", ErrorCode::NotFound,
              "Sparks class 'User': the Sparks struct 'Wrap' is not registered (it holds the "
              "Sparks struct 'Only', which is not registered"},
@@ -1177,6 +1182,298 @@ TEST(ScriptSparksStructs_BoxedMembers) {
         REQUIRE(registry.Shutdown(access));
         REQUIRE(runtime.UnregisterClasses());
         CHECK(!types.AcquireValueType(BagType, TypeKind::Struct));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView GroveProgram = R"(struct Node {
+    var Value: int32 = 0;
+    var Kids: Array<Node> = [];
+    var ByName: Map<string, Node> = [];
+}
+
+struct Tree {
+    var Root = Node();
+}
+
+class Grove : CallTarget {
+    @save var Top = Tree();
+    @save var Forest: Array<Node> = [];
+
+    fn Chain(levels: int): Node {
+        var node = Node(Value: 99);
+        for (_ in 0..<levels) {
+            node = Node(Value: 7, Kids: [node]);
+        }
+
+        return node;
+    }
+
+    fn Grow(levels: int) {
+        Top = Tree(Root: Chain(levels));
+    }
+
+    fn Plant(levels: int) {
+        Forest = [Chain(levels)];
+    }
+
+    fn Name() {
+        Top = Tree(Root: Node(Value: 1, ByName: ["a": Node(Value: 5, Kids: [Node(Value: 6)])]));
+    }
+
+    fn Deep(levels: int): int32 {
+        var node = Top.Root;
+        for (_ in 0..<levels) {
+            if (let kid = node.Kids[0]) {
+                node = kid;
+            } else {
+                return -1;
+            }
+        }
+
+        return node.Value;
+    }
+
+    fn NamedA(): int32 {
+        if (let n = Top.Root.ByName["a"]) {
+            if (let kid = n.Kids[0]) {
+                return n.Value * 10 + kid.Value;
+            }
+        }
+
+        return -1;
+    }
+}
+)";
+
+constexpr StringView GroveManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Grove.Node", "id": "00000000000000000000000000000f51", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Grove.Tree", "id": "00000000000000000000000000000f52", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Grove.Grove", "id": "00000000000000000000000000000f53", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Grove.Node.Value", "id": "00000000000000000000000000000f61", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Grove.Node.Kids", "id": "00000000000000000000000000000f62", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Grove.Node.ByName", "id": "00000000000000000000000000000f63", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Grove.Tree.Root", "id": "00000000000000000000000000000f64", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Grove.Grove.Top", "id": "00000000000000000000000000000f65", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Grove.Grove.Forest", "id": "00000000000000000000000000000f66", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId NodeType{0, 0xf51};
+constexpr TypeId TreeType{0, 0xf52};
+constexpr TypeId GroveType{0, 0xf53};
+constexpr Guid NodeValueId{0, 0xf61};
+constexpr Guid KidsId{0, 0xf62};
+constexpr Guid ByNameId{0, 0xf63};
+constexpr Guid RootId{0, 0xf64};
+constexpr Guid TopId{0, 0xf65};
+constexpr Guid ForestId{0, 0xf66};
+
+// Top.Root 아래 Kids[0]을 levels번 내려간 뒤 tail(인덱스가 있으면 index 원소) 단계다.
+PropertyPath TreePath(PathStep (&steps)[MaxPropertyPathSteps], usize levels, Guid tail,
+                      uint32 index = NumericLimits<uint32>::Max()) noexcept {
+    usize count = 0;
+    steps[count++] = PathStep{TopId};
+    steps[count++] = PathStep{RootId};
+    for (usize level = 0; level < levels; ++level) {
+        steps[count++] = PathStep{KidsId, 0, PathSelector::Index};
+    }
+
+    steps[count++] = index == NumericLimits<uint32>::Max()
+                         ? PathStep{tail}
+                         : PathStep{tail, index, PathSelector::Index};
+    return PropertyPath{Span<const PathStep>(steps, count)};
+}
+
+} // namespace
+
+// 자기 참조 Sparks struct(12절 EI2f8e3e3 — ExternalFieldStorage XF10c): `Array<Node>`·
+// `Map<string, Node>` 멤버 등록, VM → 엔진(깊이 한도 경계 — 넘으면 원인 로그, 엔진 값 그대로),
+// 엔진 → VM, 엔진 깊이 거부, 클래스 필드 `Array<Node>`, 그래프 왕복, 자기 lease를 쥔 해제(Busy
+// 되돌림 포함).
+TEST(ScriptSparksStructs_SelfReference) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 41});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), GroveProgram, "Grove.spark", GroveManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        {
+            // 자기 대상 멤버: 원소·Map 값이 Node 자신, 정적 깊이는 자기 간선을 세지 않는다.
+            auto node = types.AcquireValueType(NodeType, TypeKind::Struct);
+            REQUIRE(node);
+            const Span<const FieldSchema> fields = node.Value().Schema().fields;
+            REQUIRE(fields.Size() == 3);
+            CHECK(fields[1].value.kind == ValueKind::Array && fields[1].element.type == NodeType);
+            CHECK(fields[2].value.kind == ValueKind::Map && fields[2].element.type == NodeType);
+            CHECK(node.Value().Struct().Depth() == 1);
+            CHECK(node.Value().Struct().ContainsSelfReference());
+            // Node를 struct 멤버로 담은 Tree도 그 형질을 물려받는다(InstancedStruct에 담지 못한다).
+            auto tree = types.AcquireValueType(TreeType, TypeKind::Struct);
+            REQUIRE(tree);
+            CHECK(tree.Value().Struct().ContainsSelfReference());
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        FieldValue read(allocator);
+        {
+            auto made = registry.NewObject<CallTarget>(access, GroveType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const PathTarget target = PathTarget(handle);
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Grove.").Append(method);
+                auto called = runtime.Session().Call(instance, *linked.Value(),
+                                                     FunctionNamed(*module, qualified.View()),
+                                                     scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&](usize index) noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[index];
+            };
+            const auto count = [&](const PathTarget& on, PropertyPath path) noexcept {
+                auto counted = PathCount(registry, access, on, path);
+                return counted ? counted.Value() : NumericLimits<usize>::Max();
+            };
+
+            // 엔진 기본 생성: 빈 자기 상자.
+            CHECK(count(target, TreePath(steps, 0, KidsId)) == 0);
+
+            // VM → 엔진: Top(깊이 1) 아래 Root + 14단계 = 값 깊이 16 — 한도 안이다.
+            const uint64 fourteen[] = {14};
+            REQUIRE(call("Grow", fourteen));
+            runtime.FlushFieldWrites();
+            REQUIRE(PathRead(registry, access, target, TreePath(steps, 14, NodeValueId), read));
+            CHECK(read.signedInteger == 99);
+            CHECK(count(target, TreePath(steps, 14, KidsId)) == 0);
+
+            // 한 단계 더(깊이 17): 필드 값은 VM에 있고 엔진은 읽을 때 변환한다 — 엔진 깊이 한도
+            // 밖의 값은 엔진에서 읽히지 않는다(CapacityExceeded, 원인 로그). VM은 그대로 쓴다.
+            const uint64 fifteen[] = {15};
+            REQUIRE(call("Grow", fifteen));
+            runtime.FlushFieldWrites();
+            auto tooDeep = PathCount(registry, access, target, TreePath(steps, 0, KidsId));
+            CHECK(!tooDeep && tooDeep.Error() == ErrorCode::CapacityExceeded);
+            logs.Pump();
+            CHECK(CapturedScriptLogs.Contains("deeper than the engine struct depth limit"));
+            REQUIRE(call("Deep", fifteen));
+            CHECK(returned(0) == 99);
+            REQUIRE(call("Grow", fourteen));
+            runtime.FlushFieldWrites();
+            REQUIRE(PathRead(registry, access, target, TreePath(steps, 14, NodeValueId), read));
+            CHECK(read.signedInteger == 99);
+
+            // 엔진 → VM: 가장 깊은 원소 쓰기.
+            REQUIRE(PathWrite(registry, access, target, TreePath(steps, 14, NodeValueId),
+                              IntOf(allocator, 42)));
+            REQUIRE(call("Deep", fourteen));
+            CHECK(returned(0) == 42);
+
+            // 엔진 쪽 넣기도 깊이 한도를 지킨다(위치 16 + 원소 1).
+            PropertyPathFailure failure;
+            auto deeper = PathInsertElement(registry, access, target,
+                                            TreePath(steps, 14, KidsId, 0), nullptr, &failure);
+            CHECK(!deeper && deeper.Error() == ErrorCode::CapacityExceeded);
+            REQUIRE(PathInsertElement(registry, access, target, TreePath(steps, 13, KidsId, 1),
+                                      nullptr));
+            CHECK(count(target, TreePath(steps, 13, KidsId)) == 2);
+
+            // Map 값 자기 대상과 클래스 필드 Array<Node>.
+            REQUIRE(call("Name", {}));
+            const uint64 three[] = {3};
+            REQUIRE(call("Plant", three));
+            runtime.FlushFieldWrites();
+            CHECK(count(target, TreePath(steps, 0, ByNameId)) == 1);
+            steps[0] = PathStep{ForestId, 0, PathSelector::Index};
+            for (usize level = 1; level <= 3; ++level) {
+                steps[level] = PathStep{KidsId, 0, PathSelector::Index};
+            }
+
+            steps[4] = PathStep{NodeValueId};
+            REQUIRE(PathRead(registry, access, target, PropertyPath{Span<const PathStep>(steps, 5)},
+                             read));
+            CHECK(read.signedInteger == 99);
+
+            // 그래프 왕복: 로드한 객체의 VM 값이 Map 값 자기 원소를 잇는다.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const uint32 copied =
+                    runtime.Session().Find(runtime.Host().ToVm(loaded.Value().Handle()).Value());
+                REQUIRE(copied != sparks::NoBytecodeIndex);
+                auto named = runtime.Session().Call(
+                    copied, *linked.Value(), FunctionNamed(*module, "Grove.NamedA"), {}, {}, {});
+                REQUIRE(named && named.Value().outcome == sparks::VmOutcome::Returned);
+                CHECK(returned(0) == 56);
+                REQUIRE(PathRead(registry, access, PathTarget(loaded.Value().Handle()),
+                                 PropertyPath{Span<const PathStep>(steps, 5)}, read));
+                CHECK(read.signedInteger == 99);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        {
+            // 바깥이 Node를 쥐면 해제는 Busy로 멈춘다(자기 lease는 놓았다가 되돌린다) —
+            // 놓은 뒤 다시 부르면 이어서 해제한다.
+            auto held = types.AcquireValueType(NodeType, TypeKind::Struct);
+            REQUIRE(held);
+            auto first = runtime.UnregisterClasses();
+            CHECK(!first && first.Error() == ErrorCode::Busy);
+            CHECK(!types.AcquireValueType(TreeType, TypeKind::Struct));
+        }
+
+        // 자기 대상은 의존 계수를 올리지 않는다(자기 해제가 Busy 아님).
+        REQUIRE(runtime.UnregisterClasses());
+        CHECK(!types.AcquireValueType(NodeType, TypeKind::Struct));
+    }
+
+    {
+        // 기본값이 자기 값을 만들면(`Kids = [Loop()]`) 기본값 함수가 끝없이 재귀한다 — SL이 컴파일
+        // 때 거부한다(런타임 등록까지 오지 않는다).
+        constexpr StringView LoopManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Loop.Loop", "id": "00000000000000000000000000000f71", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Loop.Loop.N", "id": "00000000000000000000000000000f72", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Loop.Loop.Kids", "id": "00000000000000000000000000000f73", "aliases": [], "retired": false }
+] })json";
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module = compiled.Build(
+            schema.View(),
+            "struct Loop {\n    var N: int32 = 0;\n    var Kids: Array<Loop> = [Loop()];\n}\n",
+            "Loop.spark", LoopManifest);
+        CHECK(module == nullptr);
+        CHECK(Contains(compiled.FirstDiagnostic(), "leads back to 'Loop' without end"));
     }
 
     REQUIRE(registration.Unregister());

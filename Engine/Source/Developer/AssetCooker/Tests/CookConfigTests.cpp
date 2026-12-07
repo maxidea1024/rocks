@@ -106,7 +106,7 @@ String EngineConfigFromSource(Allocator& allocator) noexcept {
 TEST(CookConfig_ProfileMerge) {
     ConfigScene scene;
     REQUIRE(scene.Ready());
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
                         "{\"graphicsBackends\": [\"D3D12\"], \"shaderFormats\": "
                         "{\"D3D12\": {\"formats\": [\"D3D12_SM6\"]}}, \"bulkAlignment\": 8192}"));
     TargetProfile profile(scene.env.allocator);
@@ -114,13 +114,13 @@ TEST(CookConfig_ProfileMerge) {
     CHECK(profile.id.View() == "Windows" && profile.graphicsBackends.Size() == 1 &&
           profile.graphicsBackends[0].View() == "D3D12" &&
           profile.bulkCodec == CookBulkCodec::None && profile.bulkAlignment == 8192);
-    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
                         "{\"id\": \"Windows\", \"bulkCodec\": \"Zstd\"}"));
     REQUIRE(scene.Profile("Windows", profile, nullptr));
     CHECK(profile.graphicsBackends.Size() == 1 && profile.bulkCodec == CookBulkCodec::Zstd &&
           profile.bulkAlignment == 8192);
     // 다시 읽어도 앞 값이 남지 않는다(기본값에서 시작).
-    scene.files.Remove("Project/TargetProfiles/Windows.json");
+    scene.files.Remove("Project/TargetProfiles/Windows.json5");
     REQUIRE(scene.Profile("Windows", profile, nullptr));
     CHECK(profile.bulkCodec == CookBulkCodec::None);
 
@@ -163,7 +163,7 @@ TEST(CookConfig_ProfileRejects) {
     CHECK(scene.Profile(maxId, profile, &failure).Error() == ErrorCode::InvalidArgument &&
           failure.file == CookConfigFile::EngineProfile && failure.field == CookConfigField::None);
     // 엔진 파일 없음(프로젝트 파일만 있어도).
-    REQUIRE(scene.Write("Project/TargetProfiles/Console.json", "{}"));
+    REQUIRE(scene.Write("Project/TargetProfiles/Console.json5", "{}"));
     CHECK(scene.Profile("Console", profile, &failure).Error() == ErrorCode::InvalidArgument &&
           failure.code == AssetDiagnosticCode::InvalidSetting &&
           failure.file == CookConfigFile::EngineProfile);
@@ -190,10 +190,10 @@ TEST(CookConfig_ProfileRejects) {
          CookConfigField::Text},
     };
     for (const Case& item : cases) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", item.engine));
-        scene.files.Remove("Project/TargetProfiles/Windows.json");
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", item.engine));
+        scene.files.Remove("Project/TargetProfiles/Windows.json5");
         if (item.project != nullptr) {
-            REQUIRE(scene.Write("Project/TargetProfiles/Windows.json", item.project));
+            REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", item.project));
         }
 
         TextDiagnostics diagnostics(scene.env.allocator);
@@ -211,9 +211,9 @@ TEST(CookConfig_ProfileRejects) {
     // 경계 값은 받는다.
     const char* accepted[] = {"{\"bulkAlignment\": 0}", "{\"bulkAlignment\": 8}",
                               "{\"bulkAlignment\": 65536}"};
-    scene.files.Remove("Project/TargetProfiles/Windows.json");
+    scene.files.Remove("Project/TargetProfiles/Windows.json5");
     for (const char* text : accepted) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", text));
         CHECK(scene.Profile("Windows", profile, &failure));
     }
 
@@ -223,19 +223,19 @@ TEST(CookConfig_ProfileRejects) {
     memset(large.Data(), ' ', large.Size());
     large[0] = '{';
     large[large.Size() - 1] = '}';
-    scene.files.Remove("Engine/TargetProfiles/Windows.json");
-    REQUIRE(scene.files.AddFile("Engine/TargetProfiles/Windows.json", large.View()));
+    scene.files.Remove("Engine/TargetProfiles/Windows.json5");
+    REQUIRE(scene.files.AddFile("Engine/TargetProfiles/Windows.json5", large.View()));
     auto tooLarge = scene.Profile("Windows", profile, &failure);
     CHECK(!tooLarge && tooLarge.Error() == ErrorCode::CapacityExceeded &&
           failure.field == CookConfigField::File && failure.code == AssetDiagnosticCode::None);
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{}", MemoryFault::Read));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}", MemoryFault::Read));
     auto unreadable = scene.Profile("Windows", profile, &failure);
     CHECK(!unreadable && unreadable.Error() != ErrorCode::InvalidArgument &&
           failure.code == AssetDiagnosticCode::None &&
           failure.file == CookConfigFile::EngineProfile);
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{}", MemoryFault::Size));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}", MemoryFault::Size));
     CHECK(!scene.Profile("Windows", profile, nullptr));
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{}", MemoryFault::OpenBusy));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}", MemoryFault::OpenBusy));
     CHECK(!scene.Profile("Windows", profile, nullptr));
 }
 
@@ -253,16 +253,16 @@ TEST(CookConfig_SettingsFields) {
     uint32 renderPathFailure = 0;
     CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
           renderPaths == shader::ShaderRenderPathForwardPlus);
-    REQUIRE(scene.Write("Project/CookSettings.json",
+    REQUIRE(scene.Write("Project/CookSettings.json5",
                         "{\"renderPaths\": [\"Deferred\", \"ForwardPlus\"]}"));
     REQUIRE(scene.Settings(settings, nullptr));
     CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
           renderPaths == shader::AllShaderRenderPaths);
-    REQUIRE(scene.Write("Project/CookSettings.json", "{\"renderPaths\": [\"Deferred\"]}"));
+    REQUIRE(scene.Write("Project/CookSettings.json5", "{\"renderPaths\": [\"Deferred\"]}"));
     REQUIRE(scene.Settings(settings, nullptr));
     CHECK(CookRenderPathBits(settings, renderPaths, renderPathFailure) &&
           renderPaths == shader::ShaderRenderPathDeferred);
-    REQUIRE(scene.Write("Project/CookSettings.json",
+    REQUIRE(scene.Write("Project/CookSettings.json5",
                         "{\"alwaysCook\": [\"/Game/Maps/\", \"/Game/Boot\"], "
                         "\"neverCook\": [\"/Game/Dev/\"], \"cookSoftReferences\": true, "
                         "\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": "
@@ -343,7 +343,7 @@ TEST(CookConfig_SettingsRejects) {
          0},
         {"{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": \"/Game/\"}]}",
          CookConfigField::Text, 0},
-        {"{\"alwaysCook\": [\"/Game/A\",]}", CookConfigField::Json, 0},
+        {"{\"alwaysCook\": [\"/Game/A\",,]}", CookConfigField::Json, 0}, // JSON5도 빈 칸은 오류
         {"{\"alwaysCook\": \"/Game/A\"}", CookConfigField::Text, 0},
         {"{\"cookSoft\": true}", CookConfigField::Text, 0},
         // 렌더 경로: 모르는 이름·중복(순번).
@@ -352,7 +352,7 @@ TEST(CookConfig_SettingsRejects) {
         {"{\"renderPaths\": [\"forwardplus\"]}", CookConfigField::RenderPaths, 0},
     };
     for (const Case& item : cases) {
-        REQUIRE(scene.Write("Project/CookSettings.json", item.text));
+        REQUIRE(scene.Write("Project/CookSettings.json5", item.text));
         CookSettings settings(scene.env.allocator);
         CookConfigFailure failure;
         auto read = scene.Settings(settings, &failure);
@@ -362,7 +362,7 @@ TEST(CookConfig_SettingsRejects) {
               failure.index == item.index && failure.item == item.item);
     }
 
-    REQUIRE(scene.Write("Project/CookSettings.json", "{}", MemoryFault::Read));
+    REQUIRE(scene.Write("Project/CookSettings.json5", "{}", MemoryFault::Read));
     CookSettings settings(scene.env.allocator);
     CookConfigFailure failure;
     auto read = scene.Settings(settings, &failure);
@@ -376,7 +376,7 @@ TEST(CookConfig_Hashes) {
     ConfigScene scene;
     REQUIRE(scene.Ready());
     CookConfigContext context = scene.Context(scene.env.allocator);
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
                         "{\"graphicsBackends\": [\"D3D12\"], \"shaderFormats\": "
                         "{\"D3D12\": {\"formats\": [\"D3D12_SM6\"]}}}"));
     TargetProfile base(scene.env.allocator);
@@ -444,7 +444,7 @@ TEST(CookConfig_Hashes) {
         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": [\"/Game/A/\"]}]}",
     };
     for (const char* text : variants) {
-        REQUIRE(scene.Write("Project/CookSettings.json", text));
+        REQUIRE(scene.Write("Project/CookSettings.json5", text));
         CookSettings variant(scene.env.allocator);
         REQUIRE(scene.Settings(variant, nullptr));
         CHECK(distinct(HashCookSettings(context, variant).Value()));
@@ -480,7 +480,7 @@ TEST(CookConfig_ProfileFieldMapping) {
 TEST(CookConfig_Boundaries) {
     ConfigScene scene;
     REQUIRE(scene.Ready());
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{"));
     TargetProfile profile(scene.env.allocator);
     CHECK(scene.Profile("Windows", profile, nullptr).Error() == ErrorCode::InvalidArgument);
     CookConfigFailure failure;
@@ -488,7 +488,7 @@ TEST(CookConfig_Boundaries) {
           failure.file == CookConfigFile::EngineProfile && failure.field == CookConfigField::None);
 
     // failure 없이 디렉터리 거부.
-    REQUIRE(scene.Write("Project/CookSettings.json",
+    REQUIRE(scene.Write("Project/CookSettings.json5",
                         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": "
                         "[\"/Game/A\"]}]}"));
     CookSettings rejected(scene.env.allocator);
@@ -518,12 +518,12 @@ TEST(CookConfig_Boundaries) {
 TEST(CookConfig_AllocationFailures) {
     ConfigScene scene;
     REQUIRE(scene.Ready());
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
                         "{\"graphicsBackends\": [\"D3D12\", \"Vulkan\"], \"shaderFormats\": "
                         "{\"D3D12\": {\"formats\": [\"D3D12_SM6_WITH_A_LONGER_FORMAT_NAME\"]}, "
                         "\"Vulkan\": {\"formats\": [\"VULKAN_SM5\"]}}}"));
-    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json", "{\"bulkCodec\": \"Zstd\"}"));
-    REQUIRE(scene.Write("Project/CookSettings.json",
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", "{\"bulkCodec\": \"Zstd\"}"));
+    REQUIRE(scene.Write("Project/CookSettings.json5",
                         "{\"alwaysCook\": [\"/Game/Maps/LongerDirectoryName/\"], "
                         "\"neverCook\": [\"/Game/Development/OnlyForEditorTools/\"], "
                         "\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": "
@@ -593,7 +593,7 @@ TEST(CookConfig_TextureProfile) {
     CookConfigFailure failure;
 
     // 기본값.
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
     REQUIRE(scene.Profile("Windows", profile, &failure));
     CHECK(profile.textureLodGroups.IsEmpty() && profile.textureNorm16Supported);
     const TextureLodGroup fallback = FindTextureLodGroup(profile, TextureGroup::World);
@@ -608,11 +608,11 @@ TEST(CookConfig_TextureProfile) {
           fallback.maxLodSizeHigh == -1 && fallback.maxLodSizeEpic == -1);
 
     // 키별 병합.
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
                         "{\"textureLodGroups\": {"
                         "\"World\": {\"maxLodSize\": 16384, \"minMagFilter\": \"Aniso\"},"
                         "\"UI\": {\"mipGenSettings\": \"NoMipmaps\"}}}"));
-    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json",
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
                         "{\"textureLodGroups\": {"
                         "\"World\": {\"lodBias\": 1},"
                         "\"Bokeh\": {\"maxLodSize\": 256, \"mipFilter\": \"Linear\"}},"
@@ -627,7 +627,7 @@ TEST(CookConfig_TextureProfile) {
     CHECK(ui->mipGenSettings == TextureMipGenSettings::NoMipmaps && ui->maxLodSize == 4096);
     CHECK(bokeh->maxLodSize == 256 && bokeh->mipFilter == TextureLodMipFilter::Linear &&
           bokeh->minMagFilter == TextureLodMinMagFilter::Aniso && bokeh->lodBias == 0);
-    scene.files.Remove("Project/TargetProfiles/Windows.json");
+    scene.files.Remove("Project/TargetProfiles/Windows.json5");
 
     // 검증(index = TextureGroup 값).
     struct Case {
@@ -651,7 +651,7 @@ TEST(CookConfig_TextureProfile) {
         {"{\"textureLodGroups\": {\"UI\": {\"maxLodSizeEpic\": -5}}}", TextureGroup::UI},
     };
     for (const Case& item : rejects) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", item.text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", item.text));
         auto read = scene.Profile("Windows", profile, &failure);
         CHECK(!read && read.Error() == ErrorCode::InvalidArgument &&
               failure.code == AssetDiagnosticCode::InvalidSetting &&
@@ -683,7 +683,7 @@ TEST(CookConfig_TextureProfile) {
         "\"cookPlatformTilingDisabled\": true}}}",
     };
     for (const char* text : accepted) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", text));
         CHECK(scene.Profile("Windows", profile, &failure));
     }
 
@@ -696,7 +696,7 @@ TEST(CookConfig_TextureProfile) {
         "{\"textureNorm16Supported\": 1}",
     };
     for (const char* text : unknown) {
-        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", text));
+        REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", text));
         TextDiagnostics diagnostics(scene.env.allocator);
         auto read = ReadTargetProfile(scene.Context(scene.env.allocator), "Windows", profile,
                                       diagnostics, &failure);
@@ -705,7 +705,7 @@ TEST(CookConfig_TextureProfile) {
 
     // SHA-256이 텍스처 칸을 포함한다.
     CookConfigContext context = scene.Context(scene.env.allocator);
-    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json", "{}"));
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
     REQUIRE(scene.Profile("Windows", profile, nullptr));
     auto plain = HashTargetProfile(context, profile);
     REQUIRE(plain);

@@ -25,7 +25,7 @@
 | `ui.splash.min_seconds` | float, 0–10 | 2.0 | 최소 표시 시간(초, 9.7절). 0이면 기다리지 않는다. 게임·Strata 공통 |
 
 ```json5
-// <Project>/Config/Engine.json
+// <Project>/Config/Engine.json5
 "Settings": {
   "ui.splash.game.show_progress_text": true,
   "ui.splash.game.copyright": "(c) 2026 My Studio"
