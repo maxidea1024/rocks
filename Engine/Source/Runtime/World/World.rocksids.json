@@ -1179,6 +1179,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsSpringComponent::ignoreSelf_",
+      "id": "40aaf3dc95a14fb287be3278733257c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsSpringComponent::springChannel_",
+      "id": "4c2fff6e452a4d238698409a4e83f432",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsSpringComponent::springDamping_",
+      "id": "3193a3362d114259847b27fe317fba1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsSpringComponent::springLengthAtRest_",
+      "id": "82a9b2d0f7e94d97b6bc5fa16c8823fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsSpringComponent::springRadius_",
+      "id": "97bc0fc6f14949968603fe2fc2c9f49a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsSpringComponent::springStiffness_",
+      "id": "971bde6386d24921a4a679358ce13661",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsThrusterComponent::thrustStrength_",
+      "id": "27ded59a91644665878d732ff0e9ad7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsVolume::fluidFriction_",
       "id": "e1b1c5a1061a4e53b28d8be1dcc58594",
       "aliases": [],
@@ -2404,6 +2453,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RadialForceComponent::falloff_",
+      "id": "b40015ab23df4006a917e70861210860",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RadialForceComponent::forceStrength_",
+      "id": "e7909eeb940c461e80218fde62a99ccb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RadialForceComponent::ignoreOwningActor_",
+      "id": "67ead03ab59940e4bb05ffc1e6fa909a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RadialForceComponent::impulseStrength_",
+      "id": "e31a757364ab47e6ae32532db2efa47a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RadialForceComponent::impulseVelocityChange_",
+      "id": "8263d876f3214183b2fabcddd76b2eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RadialForceComponent::objectTypesToAffect_",
+      "id": "13d893daf35e40b28c816a3408ce763c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RadialForceComponent::radius_",
+      "id": "b558a4d28ed046e691d1c6eb683d608e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RectLightComponent::barnDoorAngle_",
       "id": "0bfa81c2117146ecae667a2ec07a56a2",
       "aliases": [],
@@ -3545,6 +3643,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PhysicsSpringComponent",
+      "id": "15185bdafa9249738fac32ed244ac76b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PhysicsThrusterComponent",
+      "id": "819ba65568b34a588b564b1cf5155e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PhysicsVolume",
       "id": "a4e18920682d4bbb8f079d90bb399671",
       "aliases": [],
@@ -3617,6 +3729,13 @@
       "kind": "type",
       "name": "rocks::RadialFalloff",
       "id": "a53d50a97ed64b68989a69913c12635d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RadialForceComponent",
+      "id": "29f00cfb116443f9b3c5058b78deb04c",
       "aliases": [],
       "retired": false
     },
