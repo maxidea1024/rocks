@@ -28,14 +28,17 @@ struct InputBinding {
         : key(allocator), triggers(allocator), modifiers(allocator) {
     }
 
-    ROCKS_PROPERTY() Guid action;
-    ROCKS_PROPERTY() String key;
-    ROCKS_PROPERTY() Array<InputTrigger> triggers;
-    ROCKS_PROPERTY() Array<InputModifier> modifiers;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Input") Guid action;
+    ROCKS_PROPERTY(Edit, Category = "Input") String key;
+    ROCKS_PROPERTY(Edit, Category = "Input", ElementTitle = "type") Array<InputTrigger> triggers;
+    ROCKS_PROPERTY(Edit, Category = "Input", ElementTitle = "kind") Array<InputModifier> modifiers;
+    ROCKS_PROPERTY(Edit, Category = "Input|Settings")
     MappingSettingBehavior settingBehavior = MappingSettingBehavior::InheritFromAction;
     // settingBehavior가 Override일 때 쓴다.
-    ROCKS_PROPERTY() Optional<PlayerMappingSettings> mappingSettings;
+    ROCKS_PROPERTY(Edit, Category = "Input|Settings",
+                   EnableIf = "settingBehavior == MappingSettingBehavior::Override",
+                   DisplayName = "Player Mappable Key Settings")
+    Optional<PlayerMappingSettings> mappingSettings;
 };
 
 } // namespace rocks::input

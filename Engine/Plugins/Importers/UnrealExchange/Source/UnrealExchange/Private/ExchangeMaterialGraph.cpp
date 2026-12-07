@@ -65,6 +65,43 @@ constexpr StringView MaterialSampleType = "Material.MaterialSample";
 constexpr StringView MaterialSampleOutputPin = "Front Material";
 constexpr StringView DefaultMaterialClass = "Material";
 constexpr float DefaultSampleOffset = 300.0f;
+// 결과 2번 그래프의 노드다(8.9절 10번 UX6b2 3).
+constexpr StringView BakedRole = "baked:";
+constexpr StringView BakedParameterOwner = "UnrealExchange";
+constexpr StringView BakedParameterPrefix = "Baked";
+constexpr StringView TextureParameterType = "Material.TextureSampleParameter2D";
+constexpr StringView BakedTextureClass = "Texture2D";
+// 구운 텍스처 samplerType 이름이다(MaterialSchema SamplerType 열거자).
+constexpr StringView NormalSampler = "Normal";
+constexpr StringView GrayscaleSampler = "Grayscale";
+constexpr StringView LinearGrayscaleSampler = "LinearGrayscale";
+constexpr StringView ColorSampler = "Color";
+constexpr StringView LinearColorSampler = "LinearColor";
+constexpr StringView ColorOutputPin = "RGB";
+constexpr StringView RedOutputPin = "R";
+
+// 구운 속성 하나의 보조 텍스처 압축(UX6b2 2)과 연결(텍스처 출력 핀 → 표면 노드·Material.Output의
+// 속성 이름 핀 — UX6b2 3)이다.
+struct BakedWire {
+    TextureCompressionSettings compression;
+    StringView texturePin;
+    bool surface;
+    bool output;
+};
+
+// ExchangeBakedPropertyNames 순이다(Opacity는 출력 칸 표의 "둘 다").
+constexpr BakedWire BakedWires[ExchangeBakedPropertyCount] = {
+    {TextureCompressionSettings::Default, ColorOutputPin, true, false},
+    {TextureCompressionSettings::Normalmap, ColorOutputPin, true, false},
+    {TextureCompressionSettings::Grayscale, RedOutputPin, true, false},
+    {TextureCompressionSettings::Grayscale, RedOutputPin, true, false},
+    {TextureCompressionSettings::Grayscale, RedOutputPin, true, false},
+    {TextureCompressionSettings::HDR, ColorOutputPin, true, false},
+    {TextureCompressionSettings::Grayscale, RedOutputPin, true, true},
+    {TextureCompressionSettings::Grayscale, RedOutputPin, false, true},
+    {TextureCompressionSettings::Grayscale, RedOutputPin, false, true},
+};
+
 constexpr StringView SurfaceRole = "surface";
 constexpr StringView DomainRole = "domain";
 constexpr StringView FrontAttributesRole = "attrs:front";
@@ -93,6 +130,9 @@ constexpr float SurfaceColumn = -2.0f * GeneratedNodeSpacing;
 constexpr float DomainColumn = -1.0f * GeneratedNodeSpacing;
 constexpr float ConstantColumn = -3.0f * GeneratedNodeSpacing;
 constexpr float ConstantNodeSpacing = 60.0f;
+// 결과 2번 텍스처 열과 세로 간격이다(UX6b2 3).
+constexpr float BakedTextureColumn = -4.0f * GeneratedNodeSpacing;
+constexpr float BakedTextureSpacing = GeneratedNodeSpacing;
 // position 배열 길이다(x, y).
 constexpr usize PositionComponents = 2;
 // 내용 해시에서 Guid로 쓰는 바이트 수와 한 칸의 비트 수다.
@@ -269,6 +309,19 @@ Guid FixedParameterId(StringView owner, ParameterKind kind, StringView name) noe
     const StringView parts[] = {owner, ParameterRole, ParameterKindNames[static_cast<usize>(kind)],
                                 name};
     return HashGuid<Sha256>(Span<const StringView>(parts));
+}
+
+// 구운 속성 텍스처 파라미터의 samplerType 이름이다(번역 V10 — UE GetSamplerTypeForTexture가
+// 압축·SRGB에서 기대하는 값, UX6b2 3).
+StringView BakedSamplerTypeName(usize property, bool srgb) noexcept {
+    switch (ExchangeBakedCompression(property)) {
+    case TextureCompressionSettings::Normalmap:
+        return NormalSampler;
+    case TextureCompressionSettings::Grayscale:
+        return srgb ? GrayscaleSampler : LinearGrayscaleSampler;
+    default:
+        return srgb ? ColorSampler : LinearColorSampler;
+    }
 }
 
 const ParameterClass* FindParameterClass(StringView ueClass) noexcept {
@@ -1806,7 +1859,11 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         void* value = memory.Value();
-        ::rocks::detail::ConstructValue(ops, value, allocator);
+        if (auto made = ::rocks::detail::ConstructValue(ops, value, allocator); !made) {
+            static_cast<void>(allocator.Deallocate(value));
+            return made;
+        }
+
         Result<void> result = fill(lease.Value(), value);
         if (result) {
             auto saved =
@@ -3566,8 +3623,8 @@ struct ExchangeMaterialGraphBuilder {
         return count;
     }
 
-    // 결과 3번 그래프다(8.9절 10번 UX6b1 3): 엔진 기본 머티리얼 MaterialSample → Output.Surface.
-    Result<void> BuildDefault(AssetId material) noexcept {
+    // 임포터가 만드는 그래프(결과 2·3번)의 빈 주 그래프다.
+    Result<void> BeginGenerated() noexcept {
         using namespace exchange_material_graph;
         auto domainName = Intern(MaterialDomainName);
         if (!domainName) {
@@ -3584,8 +3641,116 @@ struct ExchangeMaterialGraphBuilder {
 
         nodegraph::GraphLayout placed(allocator);
         placed.graph = document.mainGraph;
-        if (auto pushed = layout.graphs.TryPushBack(Move(placed)); !pushed) {
-            return pushed;
+        return layout.graphs.TryPushBack(Move(placed));
+    }
+
+    // 임포터가 만든 그래프를 정규화하고 검증한다(위반은 변환 결함 — InvalidSource).
+    Result<void> FinishGenerated() noexcept {
+        if (auto canonical =
+                nodegraph::CanonicalizeGraphDocument(document, &layout, names, allocator);
+            !canonical) {
+            return canonical;
+        }
+
+        nodegraph::GraphViolationList violations(allocator);
+        if (auto valid = nodegraph::ValidateGraphDocument(document, &layout, *input.nodeTypes,
+                                                          allocator, violations);
+            !valid) {
+            if (valid.Error() == ErrorCode::InvalidArgument && !violations.items.IsEmpty()) {
+                return Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                            static_cast<uint64>(violations.items[0].rule));
+            }
+
+            return valid;
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 결과 2번 그래프다(8.9절 10번 UX6b2 3): 구운 텍스처 파라미터 → SurfaceFromShadingModel·Output.
+    Result<void> BuildBaked(Span<const ExchangeBakedTexture> textures) noexcept {
+        using namespace exchange_material_graph;
+        if (auto begun = BeginGenerated(); !begun) {
+            return begun;
+        }
+
+        auto output = AddGeneratedNode(OutputRole, OutputType, Vec2(), StringView());
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        const StringView shading = ShadingPresetName(input.traits->shadingModel);
+        if (shading.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        StringBuilder<128> surfaceProperties(allocator);
+        JsonWriter surfaceWriter(surfaceProperties);
+        if (auto written = WriteSingle(surfaceWriter, ShadingOverrideKey, shading); !written) {
+            return written;
+        }
+
+        auto surface = AddGeneratedNode(SurfaceRole, SurfaceType, Vec2(SurfaceColumn, 0.0f),
+                                        surfaceProperties.View());
+        if (!surface) {
+            return Result<void>::Failure(surface.Error());
+        }
+
+        if (auto linked = Connect(surface.Value(), ResultPin, output.Value(), OutputSurfacePin);
+            !linked) {
+            return linked;
+        }
+
+        for (usize property = 0; property < ExchangeBakedPropertyCount; ++property) {
+            const StringView name = ExchangeBakedPropertyNames[property];
+            StringBuilder<64> role(allocator);
+            StringBuilder<256> properties(allocator);
+            if (auto made = role.TryAppendFormat("{}{}", BakedRole, name); !made) {
+                return made;
+            }
+
+            if (auto made = properties.TryAppendFormat(
+                    R"({{"texture": {{"assetId": "{}", "expectedClass": "{}"}}, )"
+                    R"("samplerType": "{}", "parameterName": "{}{}", "parameterId": "{}"}})",
+                    textures[property].asset, BakedTextureClass,
+                    BakedSamplerTypeName(property, textures[property].srgb), BakedParameterPrefix,
+                    name, ExchangeBakedParameterId(property));
+                !made) {
+                return made;
+            }
+
+            const Vec2 position(BakedTextureColumn,
+                                static_cast<float>(property) * BakedTextureSpacing);
+            auto texture =
+                AddGeneratedNode(role.View(), TextureParameterType, position, properties.View());
+            if (!texture) {
+                return Result<void>::Failure(texture.Error());
+            }
+
+            const BakedWire& wire = BakedWires[property];
+            if (wire.surface) {
+                if (auto linked = Connect(texture.Value(), wire.texturePin, surface.Value(), name);
+                    !linked) {
+                    return linked;
+                }
+            }
+
+            if (wire.output) {
+                if (auto linked = Connect(texture.Value(), wire.texturePin, output.Value(), name);
+                    !linked) {
+                    return linked;
+                }
+            }
+        }
+
+        return FinishGenerated();
+    }
+
+    // 결과 3번 그래프다(8.9절 10번 UX6b1 3): 엔진 기본 머티리얼 MaterialSample → Output.Surface.
+    Result<void> BuildDefault(AssetId material) noexcept {
+        using namespace exchange_material_graph;
+        if (auto begun = BeginGenerated(); !begun) {
+            return begun;
         }
 
         StringBuilder<256> properties(allocator);
@@ -3613,25 +3778,7 @@ struct ExchangeMaterialGraphBuilder {
             return connected;
         }
 
-        if (auto canonical =
-                nodegraph::CanonicalizeGraphDocument(document, &layout, names, allocator);
-            !canonical) {
-            return canonical;
-        }
-
-        nodegraph::GraphViolationList violations(allocator);
-        if (auto valid = nodegraph::ValidateGraphDocument(document, &layout, *input.nodeTypes,
-                                                          allocator, violations);
-            !valid) {
-            if (valid.Error() == ErrorCode::InvalidArgument && !violations.items.IsEmpty()) {
-                return Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
-                            static_cast<uint64>(violations.items[0].rule));
-            }
-
-            return valid;
-        }
-
-        return Result<void>::Success();
+        return FinishGenerated();
     }
 
     // 전체 흐름이다.
@@ -3774,6 +3921,60 @@ Result<void> TranslateExchangeDefaultMaterialGraph(const ExchangeMaterialGraphIn
         Array<exchange_material_graph::SourceNode>(*input.allocator),
         OrderedMap<String, usize>(*input.allocator)};
     return builder.BuildDefault(material);
+}
+
+Result<void> TranslateExchangeBakedMaterialGraph(const ExchangeMaterialGraphInput& input,
+                                                 Span<const ExchangeBakedTexture> textures,
+                                                 nodegraph::GraphDocument& document,
+                                                 nodegraph::GraphDocumentLayout& layout,
+                                                 ExchangeMaterialFailure& failure) noexcept {
+    failure = ExchangeMaterialFailure();
+    bool texturesValid = textures.Size() == ExchangeBakedPropertyCount;
+    for (usize index = 0; texturesValid && index < textures.Size(); ++index) {
+        texturesValid = !textures[index].asset.IsNull();
+    }
+
+    if (input.asset == nullptr || input.traits == nullptr || input.nodeTypes == nullptr ||
+        input.catalog == nullptr || input.registry == nullptr || input.allocator == nullptr ||
+        !texturesValid) {
+        failure.code = AssetDiagnosticCode::InvalidSource;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    document.graphs.Clear();
+    document.domain = Name();
+    document.mainGraph = Guid{};
+    layout.graphs.Clear();
+    Array<ExchangeSettingWarning> warnings(*input.allocator);
+    ExchangeMaterialGraphBuilder builder{
+        input,
+        document,
+        layout,
+        warnings,
+        failure,
+        *input.allocator,
+        input.nodeTypes->Names(),
+        input.asset->objectPath,
+        Array<exchange_material_graph::SourceNode>(*input.allocator),
+        OrderedMap<String, usize>(*input.allocator)};
+    return builder.BuildBaked(textures);
+}
+
+Guid ExchangeBakedParameterId(usize property) noexcept {
+    using namespace exchange_material_graph;
+    if (property >= ExchangeBakedPropertyCount) {
+        return Guid{};
+    }
+
+    const StringView parts[] = {BakedParameterOwner, BakedRole,
+                                ExchangeBakedPropertyNames[property]};
+    return HashGuid<Sha256>(Span<const StringView>(parts));
+}
+
+TextureCompressionSettings ExchangeBakedCompression(usize property) noexcept {
+    return property < ExchangeBakedPropertyCount
+               ? exchange_material_graph::BakedWires[property].compression
+               : TextureCompressionSettings::Default;
 }
 
 } // namespace rocks

@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Rect.h>
+#include <UiCore/GlyphResolver.h>
 #include <UiCore/VectorImageResolver.h>
 #include <UiCore/Geometry.h>
 #include <UiCore/Brush.h>
@@ -63,6 +64,12 @@ struct PaintBox {
     bool lineAntialias = false;
     float dashLength = 0.0f;
     float dashOffset = 0.0f;
+    // 머티리얼이다(41.4절 b2 — 있으면 resource 대신 쓴다). materialOrigin은 이 조각이 brush 전체
+    // 안에서 시작하는 로컬 위치, materialSize는 brush 전체의 로컬 크기다(정점 material 칸의 로컬
+    // uv· 픽셀 크기 — UE MaterialTexCoords·PixelSize). materialSize가 0이면 상자 자신이 전체다.
+    SlotHandle material{};
+    Vec2 materialOrigin{};
+    Vec2 materialSize{};
     bool operator==(const PaintBox&) const noexcept = default;
 };
 
@@ -74,6 +81,8 @@ struct PaintGlyph {
     Box2<float> uv;
     // 단색 텍스트는 흰색을 쓴다. 최종 색은 스타일 색과 레이블 색의 곱이다.
     LinearColor tint{1, 1, 1, 1};
+    // 배율이 1이 아닌 변환으로 그릴 때 그 배율로 다시 래스터할 원본이다(비면 늘려 그린다).
+    PaintGlyphSource source{};
 };
 
 // UE 5.8 비활성 효과의 알파 배율이다(SlateElementPixelShader.usf 645행 OutColor.a *= .45f).
@@ -87,6 +96,9 @@ public:
     // 할당에 실패하면 기존 목록을 유지한다.
     Result<void> TryAddBox(const PaintBox& box) noexcept;
 
+    // 글리프 왼쪽 위를 창 픽셀에 맞춘다. 축 정렬 변환의 배율이 1이 아니고 글리프에 원본(source)이
+    // 있으면 그 배율로 다시 래스터한 자리를 그린다(UE FontScale — Retina·고 DPI에서 늘린 글자가
+    // 뿌옇게 보이지 않게, Docs/Design/UiToolkit 19.2절). 다시 래스터하지 못한 글리프는 늘려 그린다.
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
 

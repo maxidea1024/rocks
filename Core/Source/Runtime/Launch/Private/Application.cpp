@@ -128,9 +128,21 @@ private:
 
     // 보호 프레임 안의 본문이다(인라인되지 않는 별도 함수, D34).
     static int GuardedStages(void* context) noexcept;
+    // 돌아오지 못하는 메인 스레드 호스트(iOS)가 본문이 끝난 뒤 메인 스레드에서 부른다. 호스트 뒤에
+    // 하던 정리(남은 단계 정리·크래시 수집 떼기)를 하고 종료 코드로 프로세스를 끝낸다.
+    [[noreturn]] static void FinishFromHost(int exitCode) noexcept;
+    // 호스트 본문을 돌리는 실행 상태다(FinishFromHost가 찾는다). 프로세스에 하나다.
+    static ApplicationRunner* hostedRunner_;
     static int RunBody(ApplicationRunner& runner) noexcept;
     // 본문(description_.run)이다. 메인 스레드 호스트가 다른 스레드에서 부를 수 있게 void* 모양이다.
     static int RunDescription(void* context) noexcept;
+    // 메인 스레드 호스트가 만든 본문 스레드에서 모듈을 시작하고 본문을 돈다(로더는 그 스레드가
+    // 만들어야 한다 — 로더 스레드만 단계를 시작한다).
+    static int RunHostedDescription(void* context) noexcept;
+    // 본문을 메인 스레드 호스트가 만든 다른 스레드에서 도는지다.
+    bool Hosted() const noexcept {
+        return !embedded_ && settings_.mainThreadHost != nullptr && !onHostThread_;
+    }
 
     static bool StartCommandLine(ApplicationRunner& runner) noexcept;
     static bool StartSettings(ApplicationRunner& runner) noexcept;
@@ -187,6 +199,11 @@ private:
     // Modular 진입이 manifest로 만든 로더다(빌린다 — 실행 흐름 뒤 그 진입이 파괴한다). 있으면
     // "Launch.Modules"는 로더를 만들지 않고 부트 모듈만 시작한다.
     ModuleLoader* preloaded_ = nullptr;
+    // 본문 스레드(RunHostedDescription)에서 모듈을 시작·정지하는 중이다.
+    bool onHostThread_ = false;
+    // 시작 단계와 시작한 단계 기록이다(GuardedStages가 채운다). FinishFromHost가 남은 정리를 한다.
+    detail::LaunchStage<ApplicationRunner> stages_[StageCount] = {};
+    detail::LaunchStageProgress<StageCount> stageProgress_;
     // 프로세스 모듈 로더다(Monolithic — 범용 할당자로 만든다). 범용 할당자보다 먼저 파괴한다(단계
     // 역순).
     UniquePtr<ModuleLoader> modules_;
@@ -437,6 +454,12 @@ void ApplicationRunner::StopToolLog(ApplicationRunner& runner) noexcept {
 }
 
 bool ApplicationRunner::StartModules(ApplicationRunner& runner) noexcept {
+    // 메인 스레드 호스트가 있으면 로더 스레드가 본문 스레드여야 하므로 본문 스레드에서 시작한다
+    // (RunHostedDescription). Modular 진입의 로더는 이미 이 스레드가 만들었으므로 여기서 시작한다.
+    if (runner.Hosted() && runner.preloaded_ == nullptr) {
+        return true;
+    }
+
     // 로더를 정하고 부트 모듈(EarliestPossible)을 시작한다(Docs/Design/ModuleLoader 3.11·
     // 3.14절). Monolithic은 이 실행 파일의 모듈 표로 로더를 만들고, Modular는 Modular 진입이
     // manifest로 만든 로더를 쓴다. 실패는 여기서 한 번 기록한다(로더는 기록하지 않는다).
@@ -476,7 +499,7 @@ bool ApplicationRunner::StartModules(ApplicationRunner& runner) noexcept {
 
 void ApplicationRunner::StopModules(ApplicationRunner& runner) noexcept {
     ModuleLoader* loader = runner.Loader();
-    if (loader == nullptr) {
+    if (loader == nullptr || (runner.Hosted() && runner.preloaded_ == nullptr)) {
         return;
     }
 
@@ -526,7 +549,15 @@ int ApplicationRunner::RunBody(ApplicationRunner& runner) noexcept {
     // 메인 스레드 호스트가 있으면 본문을 그 호스트가 만든 스레드에서 돌린다(MacPlatform 3절).
     const MainThreadHostFunction host =
         runner.embedded_ ? nullptr : runner.settings_.mainThreadHost;
-    const int exitCode = host != nullptr ? host(&RunDescription, &runner) : RunDescription(&runner);
+    if (host != nullptr) {
+        hostedRunner_ = &runner;
+    }
+
+    const int exitCode = host == nullptr ? RunDescription(&runner)
+                         : runner.preloaded_ != nullptr
+                             ? host(&RunDescription, &runner, &FinishFromHost)
+                             : host(&RunHostedDescription, &runner, &FinishFromHost);
+    hostedRunner_ = nullptr;
     context.toolLog_ = nullptr;
     context.modules_ = nullptr;
     return exitCode;
@@ -535,6 +566,47 @@ int ApplicationRunner::RunBody(ApplicationRunner& runner) noexcept {
 int ApplicationRunner::RunDescription(void* context) noexcept {
     ApplicationRunner& runner = *static_cast<ApplicationRunner*>(context);
     return runner.description_.run(runner.context_);
+}
+
+int ApplicationRunner::RunHostedDescription(void* context) noexcept {
+    ApplicationRunner& runner = *static_cast<ApplicationRunner*>(context);
+    // 이 스레드에서는 Start/StopModules가 건너뛰지 않고 로더를 만들고 내린다.
+    runner.onHostThread_ = true;
+    const bool started = StartModules(runner);
+    int exitCode = ModuleStartupFailureExitCode;
+    if (started) {
+        runner.context_.modules_ = runner.Loader();
+        exitCode = RunDescription(&runner);
+        StopModules(runner);
+        runner.context_.modules_ = nullptr;
+    }
+
+    runner.onHostThread_ = false;
+    return exitCode;
+}
+
+ApplicationRunner* ApplicationRunner::hostedRunner_ = nullptr;
+
+void ApplicationRunner::FinishFromHost(int exitCode) noexcept {
+    ApplicationRunner* runner = hostedRunner_;
+    if (runner == nullptr) {
+        platform::Fatal("Rocks launch: a main thread host finished without a hosted application");
+    }
+
+    hostedRunner_ = nullptr;
+    runner->context_.toolLog_ = nullptr;
+    runner->context_.modules_ = nullptr;
+    detail::StopLaunchStages(runner->stages_, *runner, runner->stageProgress_);
+    if (runner->crashInstalled_) {
+        platform::RemoveCrashReporting();
+        runner->crashInstalled_ = false;
+    }
+
+    if (runner->context_.exitWithoutStaticTeardown_) {
+        platform::ExitProcessWithoutTeardown(exitCode);
+    }
+
+    exit(exitCode);
 }
 
 ROCKS_NOINLINE int ApplicationRunner::GuardedStages(void* context) noexcept {
@@ -551,7 +623,11 @@ ROCKS_NOINLINE int ApplicationRunner::GuardedStages(void* context) noexcept {
         {"Launch.Modules", &StartModules, &StopModules, detail::StageFailure::Abort,
          ModuleStartupFailureExitCode},
     };
-    return detail::RunLaunchStages(stages, runner, &RunBody);
+    for (usize index = 0; index < StageCount; ++index) {
+        runner.stages_[index] = stages[index];
+    }
+
+    return detail::RunLaunchStages(runner.stages_, runner, &RunBody, runner.stageProgress_);
 }
 
 int ApplicationRunner::Run() noexcept {

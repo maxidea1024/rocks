@@ -41,7 +41,11 @@ enum class SoundGraphBuildCode : uint8 {
     ReservedInputName,
     MissingOutput,
     TooManyNodes,
-    TooManyInputs
+    TooManyInputs,
+    // 값 출력(3.57.44절 f7a1): 이름 중복·상한·연결 누락이다.
+    DuplicateOutputName,
+    TooManyOutputs,
+    MissingValueOutput
 };
 
 // 빌드 오류 위치다(노드·핀은 해당 없으면 NoSoundSlot).
@@ -88,6 +92,17 @@ struct SoundGraphInput {
     uint32 slot = NoSoundSlot;
 };
 
+// 이름 붙은 값 출력이다(3.57.44절 f7a1 — UE 그래프 출력, Audio 아닌 형식). 출력 감시가 이름으로
+// 찾는다.
+struct SoundGraphValueOutput {
+    explicit SoundGraphValueOutput(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    String name;
+    SoundPinType type = SoundPinType::Float;
+    uint32 slot = NoSoundSlot;
+};
+
 class ROCKS_SOUNDGRAPH_API SoundGraphProgram {
 public:
     explicit SoundGraphProgram(Allocator& allocator) noexcept;
@@ -114,6 +129,13 @@ public:
 
     // 이름의 입력 번호다(없으면 NoSoundSlot).
     uint32 FindInput(StringView name) const noexcept;
+
+    Span<const SoundGraphValueOutput> ValueOutputs() const noexcept {
+        return Span<const SoundGraphValueOutput>(valueOutputs_.Data(), valueOutputs_.Size());
+    }
+
+    // 이름의 값 출력 번호다(없으면 NoSoundSlot).
+    uint32 FindValueOutput(StringView name) const noexcept;
 
     audio::ChannelLayout OutputFormat() const noexcept {
         return outputFormat_;
@@ -160,6 +182,7 @@ private:
     Array<SoundGraphSlot> slots_;
     Array<SoundGraphConstant> constants_;
     Array<SoundGraphInput> inputs_;
+    Array<SoundGraphValueOutput> valueOutputs_;
     Array<SoundGraphClip> clips_;
     Array<SoundGraphString> strings_;
     Array<SoundGraphArray> arrays_;
@@ -222,6 +245,12 @@ public:
     Result<void> ConnectOutput(uint32 channel, uint32 fromNode, uint32 fromPin) noexcept;
     Result<void> ConnectFinished(uint32 fromNode, uint32 fromPin) noexcept;
 
+    // 이름 붙은 값 출력을 더한다(번호 — 3.57.44절 f7a1). Audio·빈 이름은 TypeMismatch, 이름 중복은
+    // DuplicateOutputName, MaxSoundGraphValueOutputs를 넘으면 TooManyOutputs(CapacityExceeded)다.
+    // 모든 값 출력은 Build 전에 연결해야 한다(MissingValueOutput).
+    Result<uint32> AddValueOutput(StringView name, SoundPinType type) noexcept;
+    Result<void> ConnectValueOutput(uint32 output, uint32 fromNode, uint32 fromPin) noexcept;
+
     // 프로그램을 만든다. 오류(error에 위치): 순환·출력 채널 누락 InvalidArgument, 할당 실패. 앞
     // 함수들의 오류도 첫 오류로 남아 Build가 그 오류로 실패한다.
     Result<SharedPtr<const SoundGraphProgram>> Build(Allocator& allocator,
@@ -275,6 +304,10 @@ private:
     Array<InputSource> sources_;
     Array<SoundPinType> outputTypes_;
     Array<SoundGraphInput> inputs_;
+    // 값 출력과 그 원천(노드·핀 — 연결 안 됐으면 NoSoundSlot)이다.
+    Array<SoundGraphValueOutput> valueOutputs_;
+    Array<uint32> valueOutputNodes_;
+    Array<uint32> valueOutputPins_;
     Array<SoundGraphClip> clips_;
     Array<String> strings_;
     Array<PendingArray> arrays_;

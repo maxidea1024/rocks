@@ -50,7 +50,7 @@ double AxisDeltaRotation(double rate, double deltaSeconds) noexcept {
 } // namespace
 
 CharacterMovementComponent::CharacterMovementComponent(Allocator& allocator) noexcept
-    : PawnMovementComponent(allocator), movementUpdated(allocator),
+    : PawnMovementComponent(allocator), movementUpdated(allocator), waterLineHits_(allocator),
       random_(CharacterMovementRandomSeed), repulsionOverlaps_(allocator),
       capsuleQueryIgnoreActors_(allocator), baseTickPrerequisites_(allocator) {
 }
@@ -476,8 +476,10 @@ void CharacterMovementComponent::OnMovementModeChanged(MovementMode previousMode
 }
 
 void CharacterMovementComponent::SetDefaultMovementMode() noexcept {
-    // UE SetDefaultMovementMode(CMC:1319). 물 판정은 물리 볼륨(CM13c) 전에는 늘 거짓이다.
-    if (CharacterOwner().IsNull() || movementMode_ != settings_.defaultLandMovementMode) {
+    // UE SetDefaultMovementMode(CMC:1319): 물 볼륨 안이면 기본 물 모드다(35.14절).
+    if (CanEverSwim() && IsInWater()) {
+        SetMovementMode(settings_.defaultWaterMovementMode);
+    } else if (CharacterOwner().IsNull() || movementMode_ != settings_.defaultLandMovementMode) {
         const double savedVelocityZ = GravitySpaceZ(velocity_);
         SetMovementMode(settings_.defaultLandMovementMode);
         // 걷기가 이 자리에서 실패하면(바닥 없음) 한 프레임 늦지 않게 바로 떨어진다.
@@ -1150,13 +1152,15 @@ void CharacterMovementComponent::StartNewPhysics(double deltaSeconds, int32 iter
     case MovementMode::Flying:
         PhysFlying(deltaSeconds, iterations);
         break;
+    case MovementMode::Swimming:
+        PhysSwimming(deltaSeconds, iterations);
+        break;
     case MovementMode::Custom:
         PhysCustom(deltaSeconds, iterations);
         break;
-    case MovementMode::Swimming:
     default:
-        // 헤엄은 CM13c다 — 그 전에는 지원하지 않는 모드로 멈춘다(UE default 분기).
-        Log::Warning(LogGameplay, "Character movement mode {Mode} is not supported yet",
+        // 알 수 없는 모드는 멈춘다(UE default 분기).
+        Log::Warning(LogGameplay, "Character movement mode {Mode} is not supported",
                      static_cast<uint32>(movementMode_));
         SetMovementMode(MovementMode::None);
         break;

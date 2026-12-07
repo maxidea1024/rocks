@@ -61,8 +61,13 @@ public:
     float CosHalfConeAngle() const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "innerConeAngle") float innerConeAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "outerConeAngle") float outerConeAngle_ = DefaultOuterConeAngle;
+    ROCKS_PROPERTY(ReadOnly, Name = "innerConeAngle", Edit, Category = "Light", SliderMin = 1,
+                   SliderMax = 80, Units = "Degrees", Help = "Cone angle with full intensity.")
+    float innerConeAngle_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "outerConeAngle", Edit, Category = "Light", SliderMin = 1,
+                   SliderMax = 80, Units = "Degrees",
+                   Help = "Cone angle where the light reaches zero.")
+    float outerConeAngle_ = DefaultOuterConeAngle;
 };
 
 } // namespace rocks

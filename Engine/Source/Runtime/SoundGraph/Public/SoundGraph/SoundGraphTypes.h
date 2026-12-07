@@ -22,6 +22,7 @@
 namespace rocks::soundgraph {
 
 class SoundGraphClipStreams;
+struct SoundGraphServices;
 
 // Clip Player 런타임 노드 id다(3.57.9절).
 inline constexpr StringView SoundClipPlayerNodeId = "Sound.ClipPlayer";
@@ -34,6 +35,8 @@ inline constexpr uint32 MaxSoundNodePins = 64;
 inline constexpr uint32 SoundNodeSettingCount = 4;
 inline constexpr uint32 MaxSoundGraphNodes = 4096;
 inline constexpr uint32 MaxSoundGraphInputs = 256;
+// 이름 붙은 값 출력 상한이다(3.57.44절 f7a1 — 출력 감시·Patch 출력).
+inline constexpr uint32 MaxSoundGraphValueOutputs = 64;
 inline constexpr uint32 MaxSoundGraphArray = 256;
 // Clip 값의 "clip 없음" 번호다(SoundValue::intValue — 빌더 clip 표 번호, 3.57.17절). 연결도
 // 기본값도 없는 Clip 입력은 clip 없음이다.
@@ -394,6 +397,9 @@ struct SoundNodeEnvironment {
     void* resource = nullptr;
     // 인스턴스의 상주 압축 clip 디코더 표다(3.57.34절 — Clip Player가 init 때 쥔다, 없으면 null).
     const SoundGraphClipStreams* clipStreams = nullptr;
+    // 엔진이 소유한 그래프 밖 칸 묶음이다(3.57.44절 f7a1b — 출력 감시 칸, 없으면 null). 인스턴스가
+    // RenderBlock 끝에 쓴다.
+    SoundGraphServices* services = nullptr;
 };
 
 // 노드 실행 문맥이다(AudioRT). 입력·출력은 칸 포인터 배열이고 타입은 노드 설명과 같다.

@@ -8,6 +8,7 @@
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 #include <World/World.h>
 #include <stdio.h>
 #include <string.h>
@@ -551,6 +552,11 @@ bool ProbeFails(StringView root, const char* message) noexcept {
 // 종료 계약(11.8절 6): lease를 OnEngineShutdown에서 놓지 않으면 Subsystem 정리의 AssetManager
 // 파괴가 자식 프로세스 Fatal로 끝난다(문구 대조).
 TEST(EngineAssets_LeaseHeldPastShutdownIsFatal) {
+    // 자식 프로세스가 없는 플랫폼(Android·iOS)은 Fatal 음성 대조를 돌리지 않는다.
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
     REQUIRE(EngineAssetsProbeRegistered);
     DiskScene disk("fatal");
     REQUIRE(disk.Write());

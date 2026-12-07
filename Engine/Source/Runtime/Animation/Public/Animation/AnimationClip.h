@@ -34,26 +34,26 @@ enum class ClipInterpolation : uint8 {
 ROCKS_ENUM()
 enum class RootMotionRootLock : uint8 {
     RefPose = 0,
-    FirstFrame = 1,
+    FirstFrame ROCKS_ENUMERATOR(DisplayName = "Anim First Frame") = 1,
     Zero = 2
 };
 
 // additive 클립 종류다(UE EAdditiveAnimationType).
 ROCKS_ENUM()
 enum class AdditiveType : uint8 {
-    None = 0,
+    None ROCKS_ENUMERATOR(DisplayName = "No additive") = 0,
     LocalSpace = 1,
-    MeshSpaceRotation = 2
+    MeshSpaceRotation ROCKS_ENUMERATOR(DisplayName = "Mesh Space") = 2
 };
 
 // additive 기준 pose다(UE EAdditiveBasePoseType).
 ROCKS_ENUM()
 enum class AdditiveBasePose : uint8 {
     None = 0,
-    RefPose = 1,
-    Scaled = 2,
-    Frame = 3,
-    LocalFrame = 4
+    RefPose ROCKS_ENUMERATOR(DisplayName = "Skeleton Reference Pose") = 1,
+    Scaled ROCKS_ENUMERATOR(DisplayName = "Selected animation scaled") = 2,
+    Frame ROCKS_ENUMERATOR(DisplayName = "Selected animation frame") = 3,
+    LocalFrame ROCKS_ENUMERATOR(DisplayName = "Frame from this animation") = 4
 };
 
 // 클립 이벤트 하나다(UE FAnimNotifyEvent — 7.3절). duration > 0이면 구간 이벤트다. 시간은 클립 시작
@@ -66,12 +66,17 @@ struct ClipEvent {
     ROCKS_PROPERTY() float duration = 0.0f;
     // 이벤트 트랙 번호다(0 이상 — AnimationClip::eventTracks가 있으면 그 범위).
     ROCKS_PROPERTY() int32 track = 0;
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() Name type;
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Event", DisplayName = "Notify Name") Name name;
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Event",
+                   Help = "Event kind that selects the gameplay handler.")
+    Name type;
     // 발생 확률이다([0, 1], UE NotifyTriggerChance 기본 1).
-    ROCKS_PROPERTY() float triggerChance = 1.0f;
-    ROCKS_PROPERTY() bool triggerOnDedicatedServer = true;
-    ROCKS_PROPERTY() bool triggerOnFollower = false;
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings", Min = 0, Max = 1,
+                   DisplayName = "Notify Trigger Chance")
+    float triggerChance = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings")
+    bool triggerOnDedicatedServer = true;
+    ROCKS_PROPERTY(Edit, Category = "Anim Notify Trigger Settings") bool triggerOnFollower = false;
 };
 
 // 동기 마커 하나다(UE FAnimSyncMarker).
@@ -93,10 +98,13 @@ ROCKS_STRUCT()
 struct RootMotionSettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() bool enable = false;
-    ROCKS_PROPERTY() RootMotionRootLock rootLock = RootMotionRootLock::RefPose;
-    ROCKS_PROPERTY() bool forceRootLock = false;
-    ROCKS_PROPERTY() bool useNormalizedScale = true;
+    ROCKS_PROPERTY(Edit, Category = "Root Motion", DisplayName = "Enable Root Motion")
+    bool enable = false;
+    ROCKS_PROPERTY(Edit, Category = "Root Motion", DisplayName = "Root Motion Root Lock")
+    RootMotionRootLock rootLock = RootMotionRootLock::RefPose;
+    ROCKS_PROPERTY(Edit, Category = "Root Motion") bool forceRootLock = false;
+    ROCKS_PROPERTY(Edit, Category = "Root Motion", DisplayName = "Use Normalized Root Motion Scale")
+    bool useNormalizedScale = true;
 };
 
 class AnimationClip;
@@ -107,11 +115,22 @@ ROCKS_STRUCT()
 struct AdditiveSettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() AdditiveType type = AdditiveType::None;
-    ROCKS_PROPERTY() AdditiveBasePose basePose = AdditiveBasePose::None;
-    ROCKS_PROPERTY() ObjectRef<AnimationClip> basePoseClip;
+    ROCKS_PROPERTY(Edit, Category = "Additive Settings", DisplayName = "Additive Anim Type")
+    AdditiveType type = AdditiveType::None;
+    ROCKS_PROPERTY(Edit, Category = "Additive Settings", ShowIf = "type != AdditiveType::None",
+                   DisplayName = "Base Pose Type")
+    AdditiveBasePose basePose = AdditiveBasePose::None;
+    ROCKS_PROPERTY(Edit, Category = "Additive Settings",
+                   ShowIf = "type != AdditiveType::None && (basePose == AdditiveBasePose::Scaled "
+                            "|| basePose == AdditiveBasePose::Frame)",
+                   DisplayName = "Base Pose Animation")
+    ObjectRef<AnimationClip> basePoseClip;
     // 기준 pose 프레임이다(Frame·LocalFrame — 0 이상).
-    ROCKS_PROPERTY() int32 basePoseFrame = 0;
+    ROCKS_PROPERTY(Edit, Category = "Additive Settings", Min = 0,
+                   ShowIf = "type != AdditiveType::None && (basePose == AdditiveBasePose::Frame || "
+                            "basePose == AdditiveBasePose::LocalFrame)",
+                   DisplayName = "Ref Frame Index")
+    int32 basePoseFrame = 0;
 };
 
 // 플랫폼별 frame rate다(UE FPerPlatformFrameRate — 7.5절 4). overrides는 TargetProfile 이름별
@@ -127,8 +146,10 @@ struct ROCKS_ANIMATION_API PlatformFrameRate {
     }
 
     // 기본값은 UE UAnimationSettings::DefaultFrameRate와 같은 30/1이다.
-    ROCKS_PROPERTY() FrameRate defaultRate = FrameRate::TryCreate(30, 1).Value();
-    ROCKS_PROPERTY() OrderedMap<Name, FrameRate> overrides;
+    ROCKS_PROPERTY(Edit, Category = "Per Platform", DisplayName = "Default")
+    FrameRate defaultRate = FrameRate::TryCreate(30, 1).Value();
+    ROCKS_PROPERTY(Edit, Category = "Per Platform", DisplayName = "Per Platform")
+    OrderedMap<Name, FrameRate> overrides;
 
     // platform의 값이다(덮어쓰기 표에 없거나 None이면 기본값).
     FrameRate Resolve(Name platform) const noexcept;
@@ -224,7 +245,7 @@ class AnimationAsset : public Asset {
     ROCKS_GENERATED_BODY()
 
 public:
-    ROCKS_PROPERTY() ObjectRef<Skeleton> skeleton;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Animation") ObjectRef<Skeleton> skeleton;
 };
 
 // 애니메이션 클립이다(UE UAnimSequence — 7.1절). 원본(source)·이벤트 트랙 이름은 EditorOnly이고,
@@ -262,14 +283,16 @@ public:
 #endif
     ROCKS_PROPERTY() Array<ClipEvent> events;
     ROCKS_PROPERTY() Array<ClipSyncMarker> syncMarkers;
-    ROCKS_PROPERTY() ClipInterpolation interpolation = ClipInterpolation::Linear;
-    ROCKS_PROPERTY() float rateScale = 1.0f;
-    ROCKS_PROPERTY() bool loop = false;
-    ROCKS_PROPERTY() RootMotionSettings rootMotion;
-    ROCKS_PROPERTY() AdditiveSettings additive;
+    ROCKS_PROPERTY(Edit, Category = "Animation")
+    ClipInterpolation interpolation = ClipInterpolation::Linear;
+    ROCKS_PROPERTY(Edit, Category = "Animation") float rateScale = 1.0f;
+    ROCKS_PROPERTY(Edit, Category = "Animation") bool loop = false;
+    ROCKS_PROPERTY(Edit, Category = "Root Motion", FlattenStruct) RootMotionSettings rootMotion;
+    ROCKS_PROPERTY(Edit, Category = "Additive Settings", FlattenStruct) AdditiveSettings additive;
     // 쿠킹 샘플링 비율이다(플랫폼별).
-    ROCKS_PROPERTY() PlatformFrameRate targetFrameRate;
-    ROCKS_PROPERTY() Name retargetSource;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Animation", DisplayName = "Platform Target Frame Rate")
+    PlatformFrameRate targetFrameRate;
+    ROCKS_PROPERTY(Edit, Category = "Animation") Name retargetSource;
     ROCKS_PROPERTY() ClipPlaybackData playback;
 };
 

@@ -15,6 +15,7 @@ public:
         uint64 packetsDrawn = 0;
         uint64 textureUpdates = 0;
         uint64 passesSkipped = 0;
+        uint64 materialUpdates = 0;
     };
 
     explicit NullUiRenderer(Allocator& allocator) noexcept;
@@ -31,6 +32,13 @@ public:
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
+    // 머티리얼은 id만 발급하고 기술 모양(수)만 검사한다(41.4절 b2 6항).
+    Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept override;
+    Result<void> UpdateMaterial(UiMaterialId material,
+                                Span<const material::MaterialParameterInfo> parameters,
+                                Span<const UiTextureId> textures) noexcept override;
+    void ReleaseMaterial(UiMaterialId material) noexcept override;
+    Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
     Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
@@ -41,9 +49,18 @@ public:
     // 살아 있는 텍스처·창 표면 수다(누수 확인).
     usize LiveTextures() const noexcept;
     usize LiveWindowSurfaces() const noexcept;
+    usize LiveMaterials() const noexcept;
+    // SetDefaultMaterial로 정한 대체 머티리얼이다(없으면 NoUiMaterial).
+    UiMaterialId DefaultMaterial() const noexcept;
     const Stats& Statistics() const noexcept;
 
 private:
+    // 갱신 검사에 쓰는 등록 때 수다.
+    struct MaterialShape {
+        usize parameterCount = 0;
+        uint32 referencedTextureCount = 0;
+    };
+
     struct Capture {
         uint64 id = 0;
         uint32 width = 0;
@@ -52,6 +69,8 @@ private:
 
     SlotArray<UiTextureDesc> textures_;
     SlotArray<UiWindowSurfaceDesc> windows_;
+    SlotArray<MaterialShape> materials_;
+    UiMaterialId defaultMaterial_ = NoUiMaterial;
     Array<Capture> captures_;
     uint64 nextCapture_ = 0;
     Stats stats_;

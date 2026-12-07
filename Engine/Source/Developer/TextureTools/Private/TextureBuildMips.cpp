@@ -528,6 +528,11 @@ Result<void> GenerateStep(const PlaneView& source, const MutablePlane& dest, con
     return RunRows(execution, plan, &job, &StepRows);
 }
 
+// x86 SSE가 무효 연산(0 × ∞ 등)에 내는 기본 NaN이다(부호 비트가 선 quiet NaN).
+float X86DefaultNan() noexcept {
+    return platform::BitCast<float>(0xFFC00000u);
+}
+
 // UE GenerateMipBorder(TCM 1110–1178): 테두리 texel을 직전 mip 2×2 발자국 안의 원본 테두리 texel
 // 평균으로 다시 쓴다(합에 1/개수를 곱함 — FLinearColor::operator/=, 원본이 2의 거듭제곱이면 Wrap
 // 조회, 아니면 Clamp).
@@ -557,8 +562,19 @@ void RedrawBorder(const PlaneView& source, const MutablePlane& dest) noexcept {
                 }
             }
 
-            const float inverse = 1.0f / weight;
             float* target = dest.At(x, y);
+            if (weight == 0.0f) {
+                // 원본 테두리가 발자국 밖이면(홀수 크기의 마지막 열·행) UE는 0 × (1/0)이다. 그
+                // NaN 비트는 하드웨어마다 다르므로(x86 0xFFC00000, Arm 0x7FC00000) golden을 만든
+                // x86 값을 그대로 쓴다.
+                for (usize channel = 0; channel < Channels; ++channel) {
+                    target[channel] = X86DefaultNan();
+                }
+
+                continue;
+            }
+
+            const float inverse = 1.0f / weight;
             for (usize channel = 0; channel < Channels; ++channel) {
                 target[channel] = sum[channel] * inverse;
             }

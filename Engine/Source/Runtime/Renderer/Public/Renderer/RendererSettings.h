@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <RenderData/ViewDesc.h>
 #include <Renderer/LightGrid.h>
 
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
@@ -12,6 +13,8 @@
 //   실제 용량은 GpuSceneCapacityFor(장치 typed buffer 원소 수 ÷ 11과의 작은 값)다.
 // - render.depth_prepass(Boot, 0·1, 기본 1): base pass 앞에 depth prepass를 그리는가다(23.5절 —
 //   끄면 base pass가 깊이를 쓰고 velocity·HZB가 그 깊이를 쓴다).
+// - render.path(Boot, 0·1, 기본 0): 호스트 장면 view의 렌더 경로다(28.6절 — 0 Forward+, 1 Deferred,
+//   UE r.ForwardShading 자리. 렌더러는 view마다 경로를 받고 호스트가 이 값을 준다).
 // - render.light_grid.pixel_size(Boot, 8–256, 기본 64)·render.light_grid.size_z(Boot, 2–256,
 //   기본 32)·render.light_grid.max_lights_per_cell(Boot, 1–1024, 기본 32)·
 //   render.light_culling_max_distance(Boot, cm, 기본 209,715.2): Forward+ light grid다(24.4절 —
@@ -38,6 +41,9 @@ ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;
 
 // 설정 render.depth_prepass 값이다(등록 전이면 기본값 — 켬). RendererGpuDesc::depthPrepass에 준다.
 ROCKS_RENDERER_API bool DepthPrepassSetting() noexcept;
+
+// 설정 render.path 값이다(등록 전이면 기본값 — Forward+). 호스트가 ViewDesc::renderPath에 준다.
+ROCKS_RENDERER_API RenderPath RenderPathSetting() noexcept;
 
 // light grid 설정 값이다(등록 전이면 기본값). RendererDesc::lightGrid에 준다.
 ROCKS_RENDERER_API LightGridSettings LightGridSettingsFromCVars() noexcept;

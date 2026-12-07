@@ -36,6 +36,10 @@ inline constexpr float RenderLightMaxCascadeDistributionExponent = 10.0f;
 inline constexpr float RenderLightDefaultCascadeTransitionFraction = 0.1f;
 inline constexpr float RenderLightMaxCascadeTransitionFraction = 0.3f;
 
+// 대기 태양이 아님을 뜻하는 번호와 대기 태양 수(UE NUM_ATMOSPHERE_LIGHTS)다.
+inline constexpr int32 RenderNoAtmosphereSunLight = -1;
+inline constexpr uint32 RenderAtmosphereLightCount = 2;
+
 struct RenderLightDesc {
     RenderLightKind kind = RenderLightKind::Point;
     // world 위치(cm)다(directional은 쓰지 않는다).
@@ -79,6 +83,10 @@ struct RenderLightDesc {
     float cascadeDistributionExponent = RenderLightDefaultCascadeDistributionExponent;
     float cascadeTransitionFraction = RenderLightDefaultCascadeTransitionFraction;
     float shadowCascadeBiasDistribution = 1.0f;
+    // 대기 태양 번호(UE AtmosphereSunLightIndex — directional만, 0·1, 대기 태양이 아니면 −1)와
+    // 원반 색 배율(UE AtmosphereSunDiskColorScale)이다(Renderer 28.5절 RS5d).
+    int32 atmosphereSunLightIndex = RenderNoAtmosphereSunLight;
+    Vec3d atmosphereSunDiskColorScale{1.0, 1.0, 1.0};
 };
 
 struct RenderLightAdd {
@@ -98,6 +106,68 @@ struct RenderLightTransform {
     Vec3d position;
     Vec3d direction;
     Vec3d tangent;
+};
+
+// 장면 height fog 값이다(Renderer 28.2절 — UE FExponentialHeightFogSceneInfo 변환 뒤 값,
+// SceneCore.cpp:399–407: 밀도·falloff는 표시 배율 ÷ 1000, 둘째 층 높이 = 높이 + offset). 층은
+// 둘이다.
+struct RenderHeightFogDesc {
+    bool present = false;
+    float density[2] = {};
+    float heightFalloff[2] = {};
+    // 층 높이(cm, 월드 Z)다.
+    double height[2] = {};
+    // 안개 inscattering 색(선형 휘도 — UE FogInscatteringLuminance)과 방향성 inscattering 색(UE
+    // DirectionalInscatteringLuminance — 광원 휘도를 곱하기 전)이다.
+    Vec3d inscatteringColor;
+    Vec3d directionalInscatteringColor;
+    float directionalInscatteringExponent = 4.0f;
+    float directionalInscatteringStartDistance = 10000.0f;
+    float maxOpacity = 1.0f;
+    float startDistance = 0.0f;
+    float endDistance = 0.0f;
+    float cutoffDistance = 0.0f;
+};
+
+// 장면 sky atmosphere 값이다(Renderer 28.5절 RS5d — UE FAtmosphereSetup::InternalInit 변환 뒤 값,
+// SkyAtmosphereCommonData.cpp:93–147). 거리는 km, 산란·흡수 계수는 1/km다.
+struct RenderSkyAtmosphereDesc {
+    bool present = false;
+    float bottomRadiusKm = 6360.0f;
+    // 바닥 + max(0.1, 대기 높이)다.
+    float topRadiusKm = 6420.0f;
+    // 선형 지면 albedo(sRGB 8비트 색을 바꾼 값)다.
+    Vec3d groundAlbedo;
+    // clamp [0, 100]이다.
+    float multiScatteringFactor = 1.0f;
+    Vec3d rayleighScattering;
+    // −1/지수 분포(km)다.
+    float rayleighDensityExpScale = -1.0f / 8.0f;
+    Vec3d mieScattering;
+    Vec3d mieAbsorption;
+    // 산란 + 흡수다.
+    Vec3d mieExtinction;
+    float miePhaseG = 0.8f;
+    float mieDensityExpScale = -1.0f / 1.2f;
+    // 흡수(오존) 소광과 텐트 분포를 바꾼 두 직선(높이 < 층 폭이면 0번)이다.
+    Vec3d absorptionExtinction;
+    float absorptionDensity0LayerWidth = 0.0f;
+    float absorptionDensity0ConstantTerm = 0.0f;
+    float absorptionDensity0LinearTerm = 0.0f;
+    float absorptionDensity1ConstantTerm = 0.0f;
+    float absorptionDensity1LinearTerm = 0.0f;
+    // 행성 중심(world km)이다.
+    Vec3d planetCenterKm;
+    Vec3d skyLuminanceFactor{1.0, 1.0, 1.0};
+    Vec3d skyAndAerialPerspectiveLuminanceFactor{1.0, 1.0, 1.0};
+    float aerialPerspectiveViewDistanceScale = 1.0f;
+    // AP 시작 깊이(km, ≥ 0)다.
+    float aerialPerspectiveStartDepthKm = 0.1f;
+    float traceSampleCountScale = 1.0f;
+    // 지면 transmittance 계산의 최소 광원 고도각(도)이다.
+    float transmittanceMinLightElevationAngle = -90.0f;
+    // 거짓이면 하늘 pass를 그리지 않는다(LUT는 만든다 — UE bRenderInMainPass).
+    bool renderInMainPass = true;
 };
 
 // 장면 sky light 값이다(24.2절 — RS1은 값만 두고 SH는 0, capture는 RS7).

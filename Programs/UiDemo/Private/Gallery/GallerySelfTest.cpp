@@ -27,6 +27,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Clock.h>
+#include <Platform/Path.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -34,6 +35,8 @@
 #include <UiFramework/Colors/ColorBlock.h>
 #include <ToolElements/Colors/ColorSpectrum.h>
 #include <ToolElements/Controls/Breadcrumb.h>
+#include <ToolElements/Controls/CheckBoxList.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
@@ -52,6 +55,7 @@
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Controls/SpinBox.h>
@@ -65,6 +69,7 @@
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Scrolling/ScrollView.h>
@@ -211,7 +216,9 @@ enum Failure : int {
     ListsFailed = 287,
     GameUiFailed = 288,
     GameUiMoreFailed = 289,
-    FilteringFailed = 290
+    FilteringFailed = 290,
+    NotificationsFailed = 291,
+    DialogsFailed = 292
 };
 
 // 끌기 문턱(5)을 넘는 이동과 넘지 않는 이동이다(self-test 236–241).
@@ -2417,6 +2424,266 @@ int VerifyEditorInputs(Application& app, DockManager& area, EditorPartsPage& pag
     return 0;
 }
 
+// 알림(41.2절 — 291): 띄우기 단추가 창 목록에 알림을 더하고, Info는 지속 뒤 사라지며, Pending의
+// 안 단추(Complete·Fail·Retry·Dismiss)가 상태를 바꾸고, Details의 하이퍼링크·체크 상자가 알리며,
+// Manual은 Dismiss 전까지 남는다.
+bool VerifyNotifications(Application& app, DockManager& area, EditorPartsPage& page,
+                         ManualClock& clock, const Geometry& viewport) noexcept {
+    constexpr double NotificationStepSeconds = 0.05;
+    NotificationsSample* sample = page.notifications.Get();
+    NotificationList* list = app.GetNotificationList();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Notifications {Step} check failed", step);
+        return false;
+    };
+    const auto run = [&](double seconds) noexcept {
+        for (double done = 0; done < seconds - 1e-9; done += NotificationStepSeconds) {
+            clock.Advance(NotificationStepSeconds);
+            app.BeginFrame();
+            if (!app.UpdatePaintCache(viewport, 1)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto press = [&](Element* element) noexcept {
+        const auto at = element ? Center(element) : Optional<Vec2>{};
+        return at && Click(app, *at) && run(NotificationStepSeconds);
+    };
+    const auto show = [&](Button* button) noexcept {
+        return button && Reveal(app, *button, viewport) && press(button);
+    };
+    if (!sample || !list || !area.ActivateTab(GalleryWindow::EditorPartsTab) || !run(0.1)) {
+        return fail("tab");
+    }
+
+    // Info: 나타나고(0.5) 지속(1) 뒤 사라진다(2) — 목록에서 빠진다.
+    if (!show(sample->InfoButton()) || list->Count() != 1 || sample->Status() != "Info shown" ||
+        !run(4.0) || list->Count() != 0) {
+        return fail("info");
+    }
+
+    // Pending: Complete는 Success 뒤 사라진다.
+    if (!show(sample->PendingButton()) || !sample->PendingItem() || !run(0.6) ||
+        sample->PendingItem()->GetCompletionState() != NotificationCompletionState::Pending ||
+        !press(sample->PendingItem()->ButtonAt(0)) || sample->Status() != "Completed" ||
+        sample->PendingItem()->GetCompletionState() != NotificationCompletionState::Success ||
+        !run(4.0) || list->Count() != 0) {
+        return fail("pending complete");
+    }
+
+    // Pending: Fail → Retry(다시 Pending) → Fail → Dismiss.
+    if (!show(sample->PendingButton()) || !run(0.6)) {
+        return fail("pending again");
+    }
+
+    NotificationItem* pending = sample->PendingItem();
+    if (!pending || !press(pending->ButtonAt(1)) ||
+        pending->GetCompletionState() != NotificationCompletionState::Fail || !run(0.1) ||
+        pending->ButtonAt(2)->GetVisibility() != Visibility::Visible ||
+        !press(pending->ButtonAt(2)) ||
+        pending->GetCompletionState() != NotificationCompletionState::Pending || !run(0.1) ||
+        !press(pending->ButtonAt(1)) || !run(0.1) || !press(pending->ButtonAt(3)) ||
+        sample->Status() != "Dismissed" || !run(2.5) || list->Count() != 0) {
+        return fail("pending retry");
+    }
+
+    // Pending 둘: 첫 알림의 Fail은 첫 알림만 바꾼다(알림마다 자기 대상).
+    if (!show(sample->PendingButton()) || !show(sample->PendingButton()) || list->Count() != 2 ||
+        !run(0.6)) {
+        return fail("two pending");
+    }
+
+    NotificationItem* first = list->Item(0);
+    NotificationItem* second = list->Item(1);
+    if (!first || !second || !press(first->ButtonAt(1)) ||
+        first->GetCompletionState() != NotificationCompletionState::Fail ||
+        second->GetCompletionState() != NotificationCompletionState::Pending || !run(0.1) ||
+        !press(first->ButtonAt(3)) || !press(second->ButtonAt(0)) ||
+        second->GetCompletionState() != NotificationCompletionState::Success || !run(4.0) ||
+        list->Count() != 0) {
+        return fail("two pending actions");
+    }
+
+    // Details: 하이퍼링크·체크 상자가 알린다.
+    if (!show(sample->DetailsButton()) || list->Count() != 1 || !run(0.6)) {
+        return fail("details");
+    }
+
+    NotificationItem* details = list->Item(0);
+    if (!details || !press(details->HyperlinkElement()) || sample->Status() != "Show Log clicked" ||
+        !press(details->CheckBoxElement()) || sample->Status() != "Don't show again: on" ||
+        !run(4.0) || list->Count() != 0) {
+        return fail("details actions");
+    }
+
+    // Manual: 사라지지 않다가 Dismiss로 사라진다.
+    if (!show(sample->ManualButton()) || !run(3.0) || list->Count() != 1 || !sample->ManualItem() ||
+        !press(sample->ManualItem()->ButtonAt(0)) || sample->Status() != "Manual dismissed" ||
+        !run(2.5) || list->Count() != 0) {
+        return fail("manual");
+    }
+
+    return true;
+}
+
+// self-test의 모달 창 서비스다(41.3절 — 292). 실제 창 대신 내용을 갤러리 Overlay 위 층에 두고,
+// 닫으면 다음 Flush에서 뗀다(창 호스트처럼 다음 프레임에 빠진다 — 키·누름 처리 중에 떼지 않는다).
+class SelfTestModalService final : public ModalWindowService {
+public:
+    explicit SelfTestModalService(Overlay& host) noexcept : host_(host) {
+    }
+
+    Result<ModalWindowId> OpenModal(ModalWindowRequest&& request,
+                                    const SharedPtr<Element>& content) noexcept override {
+        if (!content || content->Parent() || open_ != 0) {
+            return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Flush();
+        // 실제 창 호스트처럼 다른 창에 붙은 내용은 받지 않는다.
+        if (content->FindUiHostServices()) {
+            return Result<ModalWindowId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto added = host_.TryAddSlot(content, ModalLayer); !added) {
+            return Result<ModalWindowId>::Failure(added.Error());
+        }
+
+        onCloseRequested_ = Move(request.onCloseRequested);
+        content_ = content;
+        open_ = ++nextId_;
+        return Result<ModalWindowId>::Success(open_);
+    }
+
+    Result<void> CloseModal(ModalWindowId id) noexcept override {
+        if (id == 0 || id != open_) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        open_ = 0;
+        onCloseRequested_.Unbind();
+        ++closes;
+        return Result<void>::Success();
+    }
+
+    // 닫힌 내용을 Overlay에서 뗀다.
+    void Flush() noexcept {
+        if (open_ == 0 && content_) {
+            (void)host_.RemoveChild(*content_);
+            content_ = nullptr;
+        }
+    }
+
+    bool IsOpen() const noexcept {
+        return open_ != 0;
+    }
+
+    int32 closes = 0;
+
+private:
+    // 알림 목록(1) 위 층이다.
+    static constexpr int32 ModalLayer = 2;
+
+    Overlay& host_;
+    SharedPtr<Element> content_;
+    Delegate<void()> onCloseRequested_{};
+    ModalWindowId open_ = 0;
+    ModalWindowId nextId_ = 0;
+};
+
+// 대화상자(41.3절 a3b — 292): 갤러리 Dialogs 단추가 모달 대화상자를 열고, 단추·Escape·Enter·Apply
+// to All·체크 목록 머리 체크로 닫은 결과가 상태 글자에 남는다.
+bool VerifyDialogs(Application& app, DockManager& area, EditorPartsPage& page, Overlay& host,
+                   const Geometry& viewport) noexcept {
+    Allocator& allocator = page.data->allocator;
+    DialogsSample* sample = page.dialogs.Get();
+    auto service = SharedPtr<SelfTestModalService>::TryMake(allocator, host);
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Dialogs {Step} check failed", step);
+        return false;
+    };
+    if (!sample || !service || !app.SetModalWindowService(service.Value())) {
+        return fail("setup");
+    }
+
+    // 끝나면 서비스를 뗀다(뒤 시험은 모달 없이).
+    auto detach = MakeScopeExit([&]() noexcept {
+        service.Value()->Flush();
+        (void)app.SetModalWindowService({});
+    });
+    const auto paint = [&]() noexcept {
+        service.Value()->Flush();
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    const auto press = [&](Element* element) noexcept {
+        const auto at = element ? Center(element) : Optional<Vec2>{};
+        return at && Click(app, *at) && paint();
+    };
+    const auto key = [&](input::Key pressed) noexcept {
+        return app.RouteKey(0, input::InputEvent::KeyDown(pressed)).IsOk() &&
+               app.RouteKey(0, input::InputEvent::KeyUp(pressed)).IsOk() && paint();
+    };
+    // 단추로 열고 한 번 그린다(대화상자 배치).
+    const auto open = [&](Button* button) noexcept {
+        return button && Reveal(app, *button, viewport) && press(button) &&
+               service.Value()->IsOpen() && sample->LastDialog() &&
+               sample->LastDialog()->IsOpen() && paint();
+    };
+    if (!area.ActivateTab(GalleryWindow::EditorPartsTab) || !paint()) {
+        return fail("tab");
+    }
+
+    // Message Info: OK 단추.
+    if (!open(sample->MessageInfoButton()) || sample->LastDialog()->ButtonCount() != 1 ||
+        !press(sample->LastDialog()->ButtonAt(0)) || service.Value()->IsOpen() ||
+        sample->Status() != "Message: OK") {
+        return fail("message info");
+    }
+
+    // Message Warning: Escape는 Cancel이다(처음 초점은 Yes 단추).
+    if (!open(sample->MessageWarningButton()) || sample->LastDialog()->ButtonCount() != 3 ||
+        app.GetFocus(0).Get() != sample->LastDialog()->ButtonAt(0) || !key(input::Key::Escape) ||
+        service.Value()->IsOpen() || sample->Status() != "Message: Cancel") {
+        return fail("message warning");
+    }
+
+    // Message Error: Apply to All을 켜고 Yes는 Yes All이다.
+    if (!open(sample->MessageErrorButton())) {
+        return fail("message error open");
+    }
+
+    auto* message = ElementCast<MessageDialog>(sample->LastDialog());
+    if (!message || !message->ApplyToAllCheckBox() ||
+        message->ApplyToAllCheckBox()->GetVisibility() != Visibility::Visible ||
+        !press(message->ApplyToAllCheckBox()) ||
+        message->ApplyToAllCheckBox()->GetState() != CheckState::Checked ||
+        !press(message->ButtonAt(0)) || sample->Status() != "Message: Yes All") {
+        return fail("message error");
+    }
+
+    // Custom: Enter는 초점(primary Save) 단추다.
+    if (!open(sample->CustomButton()) || sample->LastDialog()->ButtonCount() != 3 ||
+        !key(input::Key::Enter) || service.Value()->IsOpen() ||
+        sample->Status() != "Custom: Save") {
+        return fail("custom");
+    }
+
+    // Check List: 머리 체크(섞임 → 모두 켬) 뒤 OK.
+    if (!open(sample->CheckListButton()) || !sample->CheckList() ||
+        sample->CheckList()->HeaderState() != CheckState::Indeterminate ||
+        !press(sample->CheckList()->HeaderCheckBox()) ||
+        sample->CheckList()->HeaderState() != CheckState::Checked ||
+        !press(sample->LastDialog()->ButtonAt(0)) ||
+        sample->Status() != "Check List: OK (4 of 4 checked)" || service.Value()->closes != 5) {
+        return fail("check list");
+    }
+
+    return paint();
+}
+
 // 거르기(41.1절 — 290): 검색 상자에 친 식이 견본 자산을 거르고(이름 포함·OR·키 비교·수 비교), 필터
 // 막대 칩은 형식 OR·크기 AND로 더 거르며, 틀린 식은 상자 오류 표시와 빈 목록이고, 검색 콤보는 친
 // 글자로 거른 항목을 Enter로 원본 번호로 고른다.
@@ -3673,6 +3940,19 @@ bool VerifyProjectSettings(Allocator& allocator, GalleryWindow& gallery) noexcep
            settingsView->Source().FieldText("Project Name") == editedName.View();
 }
 
+// OS가 끌어다 놓는 파일 경로처럼 쓰는 이 호스트 경로 문법의 표본 경로(표본 폴더 + name)를 out에
+// 둔다(루트·구분자가 플랫폼마다 다르다).
+Result<void> AssignDroppedSample(String& out, StringView name) noexcept {
+    const StringView folder = platform::HostPathStyle() == platform::PathStyle::Windows
+                                  ? StringView("C:\\Samples\\")
+                                  : StringView("/Samples/");
+    if (auto assigned = out.TryAssign(folder); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(name);
+}
+
 } // namespace
 
 int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
@@ -3697,7 +3977,14 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return LayoutFailed;
     }
 
+    // 창처럼 알림 목록을 맨 위에 둔다(41.2절).
+    auto notifications = gallery.MakeNotificationList();
+    if (!notifications || !host.Value()->TryAddSlot(notifications.Value(), 1)) {
+        return LayoutFailed;
+    }
+
     app.SetRoot(host.Value());
+    app.SetNotificationList(notifications.Value());
     if (!app.SetCommands({}, gallery.Commands())) {
         return LayoutFailed;
     }
@@ -3735,10 +4022,10 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
 
     String droppedFiles[] = {String(allocator), String(allocator), String(allocator),
                              String(allocator)};
-    if (!droppedFiles[0].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[1].TryAssign("C:\\Samples\\SM_Demo.fbx") ||
-        !droppedFiles[2].TryAssign("C:\\Samples\\T_Demo.PNG") ||
-        !droppedFiles[3].TryAssign("C:\\Samples\\Readme")) {
+    if (!AssignDroppedSample(droppedFiles[0], "T_Demo.PNG") ||
+        !AssignDroppedSample(droppedFiles[1], "SM_Demo.fbx") ||
+        !AssignDroppedSample(droppedFiles[2], "T_Demo.PNG") ||
+        !AssignDroppedSample(droppedFiles[3], "Readme")) {
         return BrowserOsDropFailed;
     }
 
@@ -3811,9 +4098,9 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
                               static_cast<uint32>(BrowserKey(browser, "Curves"))};
     const BrowserViewMode folderModes[] = {BrowserViewMode::Tiles, BrowserViewMode::List};
     String folderFiles[] = {String(allocator), String(allocator), String(allocator)};
-    if (!folderFiles[0].TryAssign("C:\\Samples\\TileDrop.png") ||
-        !folderFiles[1].TryAssign("C:\\Samples\\ListDrop.png") ||
-        !folderFiles[2].TryAssign("C:\\Samples\\TreeDrop.png")) {
+    if (!AssignDroppedSample(folderFiles[0], "TileDrop.png") ||
+        !AssignDroppedSample(folderFiles[1], "ListDrop.png") ||
+        !AssignDroppedSample(folderFiles[2], "TreeDrop.png")) {
         return BrowserOsDropFailed;
     }
 
@@ -3994,6 +4281,16 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyFiltering(app, *area, gallery.EditorParts(), viewport)) {
         Log::Error(LogGallerySelfTest, "Filtering search, chips or searchable combo failed");
         return FilteringFailed;
+    }
+
+    if (!VerifyNotifications(app, *area, gallery.EditorParts(), clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "Notifications show, buttons, links or expiry failed");
+        return NotificationsFailed;
+    }
+
+    if (!VerifyDialogs(app, *area, gallery.EditorParts(), *host.Value(), viewport)) {
+        Log::Error(LogGallerySelfTest, "Dialogs open, buttons, keys or results failed");
+        return DialogsFailed;
     }
 
     if (!area->ActivateTab(GalleryWindow::WidgetsTab) || !app.UpdatePaintCache(viewport, 1)) {

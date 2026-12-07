@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
@@ -8,6 +9,7 @@
 #include <World/Component.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MoveOptions.h>
+#include <World/Physics/PhysicsVolumeTypes.h>
 #include <World/Physics/TeleportMode.h>
 #include <World/Physics/WorldGravity.h>
 
@@ -137,6 +139,38 @@ public:
     // 없으면 DefaultGravityZ. 발사체가 scale을 곱한다.
     virtual double GravityZ() const noexcept;
 
+    // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE MovementComponent.cpp:52–90·285–305) ---
+
+    // 갱신 대상의 물리 볼륨이다(null은 기본 볼륨 — 대상이 없어도 null).
+    ObjectHandle PhysicsVolumeHandle() const noexcept;
+
+    // 지금 물리 볼륨의 값이다(UE GetPhysicsVolume()->… — 기본 볼륨이면 기본값).
+    PhysicsVolumeProperties PhysicsVolumeValues() const noexcept;
+
+    // 물 볼륨 안인지다(UE IsInWater).
+    bool IsInWater() const noexcept;
+
+    bool AutoRegistersPhysicsVolumeUpdates() const noexcept {
+        return autoRegisterPhysicsVolumeUpdates_;
+    }
+
+    // 참이면 SetUpdatedComponent가 대상의 shouldUpdatePhysicsVolume을
+    // componentShouldUpdatePhysicsVolume로 둔다(UE bAutoRegisterPhysicsVolumeUpdates). 다음 대상
+    // 지정부터 적용된다.
+    void SetAutoRegisterPhysicsVolumeUpdates(bool autoRegister) noexcept {
+        autoRegisterPhysicsVolumeUpdates_ = autoRegister;
+    }
+
+    bool ComponentShouldUpdatePhysicsVolume() const noexcept {
+        return componentShouldUpdatePhysicsVolume_;
+    }
+
+    // 갱신 대상이 물리 볼륨을 추적할지다(UE bComponentShouldUpdatePhysicsVolume — 기본 거짓, 경로
+    // 추종 이동(NavMovementComponent)은 참). 다음 대상 지정부터 적용된다.
+    void SetComponentShouldUpdatePhysicsVolume(bool update) noexcept {
+        componentShouldUpdatePhysicsVolume_ = update;
+    }
+
     // --- 평면 제약(UE MovementComponent.cpp:417–516) ---
 
     bool IsConstrainedToPlane() const noexcept {
@@ -258,6 +292,14 @@ public:
 
 protected:
     Result<void> OnRegister() noexcept override;
+    // 갱신 대상의 physicsVolumeChanged 구독을 푼다.
+    void OnUnregister() noexcept override;
+
+    // 갱신 대상의 물리 볼륨이 바뀌었다(UE PhysicsVolumeChanged — 기본은 아무것도 하지 않는다).
+    // newVolume은 PhysicsVolume Actor거나 null(기본 볼륨)이다.
+    virtual void OnPhysicsVolumeChanged(ObjectHandle newVolume) noexcept {
+        (void)newVolume;
+    }
     Result<void> OnAwake() noexcept override;
     void OnStart() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
@@ -288,23 +330,61 @@ protected:
     virtual bool OverlapTest(const Vec3d& location, const Quatd& rotation,
                              double inflation) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "velocity") Vec3d velocity_;
+    ROCKS_PROPERTY(ReadOnly, Name = "velocity", Edit, Category = "Velocity",
+                   Units = "CentimetersPerSecond",
+                   Help = "Current velocity of the updated component.")
+    Vec3d velocity_;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "constrainToPlane") bool constrainToPlane_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintNormal") Vec3d planeConstraintNormal_;
-    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintOrigin") Vec3d planeConstraintOrigin_;
-    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintAxis")
+    ROCKS_PROPERTY(ReadOnly, Name = "constrainToPlane", Edit, Category = "Planar Movement",
+                   Help = "Keep movement on a plane.")
+    bool constrainToPlane_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintNormal", Edit, Category = "Planar Movement",
+                   EnableIf = "constrainToPlane",
+                   Help = "Normal of the plane when the axis setting is Custom.")
+    Vec3d planeConstraintNormal_;
+    ROCKS_PROPERTY(ReadOnly, Name = "planeConstraintOrigin", Edit, Category = "Planar Movement",
+                   EnableIf = "constrainToPlane", Units = "Centimeters",
+                   Help = "Point on the plane used when snapping to it.")
+    Vec3d planeConstraintOrigin_;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "planeConstraintAxis", Edit, Category = "Planar Movement",
+        EnableIf = "constrainToPlane", DisplayName = "Plane Constraint Axis Setting",
+        Help = "Axis that sets the plane normal. Custom uses the plane constraint normal.")
     PlaneConstraintAxis planeConstraintAxis_ = PlaneConstraintAxis::Custom;
-    ROCKS_PROPERTY(ReadOnly, Name = "snapToPlaneAtStart") bool snapToPlaneAtStart_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoRegisterUpdatedComponent")
+    ROCKS_PROPERTY(ReadOnly, Name = "snapToPlaneAtStart", Edit, Category = "Planar Movement",
+                   EnableIf = "constrainToPlane",
+                   Help = "Move the updated component onto the plane when movement starts.")
+    bool snapToPlaneAtStart_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "autoRegisterUpdatedComponent", Edit,
+                   Category = "Movement Component",
+                   Help = "Use the owner root component as the updated component when none is set.")
     bool autoRegisterUpdatedComponent_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoUpdateTickRegistration")
+    ROCKS_PROPERTY(ReadOnly, Name = "autoUpdateTickRegistration", Edit,
+                   Category = "Movement Component",
+                   Help = "Turn ticking off while there is no updated component.")
     bool autoUpdateTickRegistration_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "tickBeforeOwner") bool tickBeforeOwner_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "tickBeforeOwner", Edit, Category = "Movement Component",
+                   Help = "Tick before the owning actor.")
+    bool tickBeforeOwner_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "autoRegisterPhysicsVolumeUpdates", Edit,
+                   Category = "Movement Component",
+                   Help = "Apply the component physics volume setting to the updated component.")
+    bool autoRegisterPhysicsVolumeUpdates_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "componentShouldUpdatePhysicsVolume", Edit,
+                   Category = "Movement Component", EnableIf = "autoRegisterPhysicsVolumeUpdates",
+                   Help = "Make the updated component track the physics volume it is in.")
+    bool componentShouldUpdatePhysicsVolume_ = false;
+    // 갱신 대상의 physicsVolumeChanged 구독이다.
+    ROCKS_NATIVE() ObjectHandle volumeSubscribedComponent_;
+    ROCKS_NATIVE() DelegateHandle volumeSubscription_;
     ROCKS_NATIVE() ObjectHandle updatedComponent_;
     // OverlapTest가 재사용하는 무시 Actor 목록이다(이동 무시 목록 + 소유 Actor).
     ROCKS_NATIVE() Array<ObjectHandle> overlapIgnoreActors_;
+
+    // 갱신 대상의 physicsVolumeChanged를 구독한다·푼다(UE AddUniqueDynamic·RemoveDynamic).
+    void SubscribePhysicsVolume() noexcept;
+    void UnsubscribePhysicsVolume() noexcept;
 };
 
 } // namespace rocks

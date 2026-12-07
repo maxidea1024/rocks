@@ -216,4 +216,131 @@ TEST(VolumeShape_ConvexHullOrientationAndFlatness) {
     CHECK(RejectsVolume(TryDistanceToConvexHull(flat, Vec3d(0.5, 0.5, -5.0))));
 }
 
+// 35.14절: 선분 진입 비율(TrySegmentEntry). 밖에서 들어가는 첫 자리, 안에서 시작하면 0, 빗나감,
+// 길이 0, 회전, 오류.
+namespace {
+
+bool EntersAt(const Result<VolumeSegmentEntry>& entry, double expected) noexcept {
+    if (!entry || !entry.Value().hit) {
+        printf("  no entry, expected %.12g\n", expected);
+        return false;
+    }
+
+    const bool same = fabs(entry.Value().time - expected) <= VolumeTolerance;
+    if (!same) {
+        printf("  entry %.12g, expected %.12g\n", entry.Value().time, expected);
+    }
+
+    return same;
+}
+
+bool Misses(const Result<VolumeSegmentEntry>& entry) noexcept {
+    return entry && !entry.Value().hit && entry.Value().time == 0.0;
+}
+
+} // namespace
+
+TEST(VolumeShape_SegmentEntryBox) {
+    // 원점 중심 반 크기 (10, 20, 30) 상자.
+    auto box = VolumeShape::TryBox(Vec3d(0, 0, 0), Quatd::Identity(), Vec3d(10, 20, 30));
+    REQUIRE(box);
+    // 위에서 아래로: z 50 → −50, 윗면 z 30에서 0.2.
+    CHECK(EntersAt(TrySegmentEntry(box.Value(), Vec3d(0, 0, 50), Vec3d(0, 0, -50)), 0.2));
+    // 옆에서: x −30 → 30, 면 x −10에서 1/3.
+    CHECK(EntersAt(TrySegmentEntry(box.Value(), Vec3d(-30, 5, 0), Vec3d(30, 5, 0)), 1.0 / 3.0));
+    // 안에서 시작하면 0, 경계에서 시작해도 0.
+    CHECK(EntersAt(TrySegmentEntry(box.Value(), Vec3d(1, 2, 3), Vec3d(100, 0, 0)), 0.0));
+    CHECK(EntersAt(TrySegmentEntry(box.Value(), Vec3d(10, 0, 0), Vec3d(100, 0, 0)), 0.0));
+    // 끝이 면에 못 미치면, 옆으로 비껴가면, 축에 평행하게 밖을 지나면 빗나감.
+    CHECK(Misses(TrySegmentEntry(box.Value(), Vec3d(0, 0, 100), Vec3d(0, 0, 31))));
+    CHECK(Misses(TrySegmentEntry(box.Value(), Vec3d(-30, 0, 0), Vec3d(30, 0, 100))));
+    CHECK(Misses(TrySegmentEntry(box.Value(), Vec3d(-30, 25, 0), Vec3d(30, 25, 0))));
+    // 길이 0: 밖이면 빗나감, 안이면 0.
+    CHECK(Misses(TrySegmentEntry(box.Value(), Vec3d(0, 0, 40), Vec3d(0, 0, 40))));
+    CHECK(EntersAt(TrySegmentEntry(box.Value(), Vec3d(0, 0, 0), Vec3d(0, 0, 0)), 0.0));
+    // z축으로 90도 돈 상자는 x 방향 반 크기가 20이다: x −40 → 40에서 0.25.
+    auto turned = VolumeShape::TryBox(
+        Vec3d(0, 0, 0), Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(10, 20, 30));
+    REQUIRE(turned);
+    CHECK(EntersAt(TrySegmentEntry(turned.Value(), Vec3d(-40, 0, 0), Vec3d(40, 0, 0)), 0.25));
+}
+
+TEST(VolumeShape_SegmentEntrySphereCapsule) {
+    auto sphere = VolumeShape::TrySphere(Vec3d(100, 0, 0), 10.0);
+    REQUIRE(sphere);
+    // 중심선: x 0 → 200, 표면 x 90에서 0.45.
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(0, 0, 0), Vec3d(200, 0, 0)), 0.45));
+    // y 6 옆을 지나면 표면 x = 100 − 8 = 92에서 0.46.
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(0, 6, 0), Vec3d(200, 6, 0)), 0.46));
+    CHECK(Misses(TrySegmentEntry(sphere.Value(), Vec3d(0, 11, 0), Vec3d(200, 11, 0))));
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(100, 0, 5), Vec3d(0, 0, 0)), 0.0));
+
+    // 반지름 10, 반 높이 30 캡슐(축 선분 z ±20).
+    auto capsule = VolumeShape::TryCapsule(Vec3d(0, 0, 0), Quatd::Identity(), 10.0, 30.0);
+    REQUIRE(capsule);
+    // 옆면: x −50 → 50(z 5), 면 x −10에서 0.4.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(-50, 0, 5), Vec3d(50, 0, 5)), 0.4));
+    // 위 반구 꼭대기: z 100 → 0, z 30에서 0.7.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(0, 0, 100), Vec3d(0, 0, 0)), 0.7));
+    // 반구 높이(z 26)에서 옆으로: 반구 단면 반지름 8 → x −8, x −50 → 50에서 0.42.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(-50, 0, 26), Vec3d(50, 0, 26)), 0.42));
+    CHECK(Misses(TrySegmentEntry(capsule.Value(), Vec3d(-50, 0, 31), Vec3d(50, 0, 31))));
+    // 눕힌 캡슐(pitch 90 — 축이 x): 위에서 아래로 z 50 → −50이 x 15(옆면 안)에서 0.4.
+    auto lying = VolumeShape::TryCapsule(
+        Vec3d(0, 0, 0), Rotator<double>(90.0, 0.0, 0.0).ToQuaternion(), 10.0, 30.0);
+    REQUIRE(lying);
+    CHECK(EntersAt(TrySegmentEntry(lying.Value(), Vec3d(15, 0, 50), Vec3d(15, 0, -50)), 0.4));
+}
+
+// 경계 사례: 아래 반구 진입, 구·캡슐 안에서 시작, 접선, 끝이 경계에 정확히 닿음(time 1), 상자
+// 모서리, 구·캡슐의 길이 0 선분.
+TEST(VolumeShape_SegmentEntryBoundaryCases) {
+    auto capsule = VolumeShape::TryCapsule(Vec3d(0, 0, 0), Quatd::Identity(), 10.0, 30.0);
+    REQUIRE(capsule);
+    // 아래 반구 바닥: z −100 → 0, z −30에서 0.7.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(0, 0, -100), Vec3d(0, 0, 0)), 0.7));
+    // 아래 반구 높이(z −26)에서 옆으로: 단면 반지름 8 → x −8, x −50 → 50에서 0.42.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(-50, 0, -26), Vec3d(50, 0, -26)), 0.42));
+    // 안(반구 안 포함)에서 시작하면 0.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(0, 0, 25), Vec3d(100, 0, 25)), 0.0));
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(3, 0, -5), Vec3d(3, 0, -500)), 0.0));
+    // 끝이 위 반구 꼭대기(z 30)에 정확히 닿으면 time 1.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(0, 0, 130), Vec3d(0, 0, 30)), 1.0));
+    // 길이 0: 반구 안이면 0, 밖이면 빗나감.
+    CHECK(EntersAt(TrySegmentEntry(capsule.Value(), Vec3d(0, 0, 28), Vec3d(0, 0, 28)), 0.0));
+    CHECK(Misses(TrySegmentEntry(capsule.Value(), Vec3d(9, 0, 28), Vec3d(9, 0, 28))));
+
+    auto sphere = VolumeShape::TrySphere(Vec3d(100, 0, 0), 10.0);
+    REQUIRE(sphere);
+    // 안에서 시작하면 0, 접선(y 10)은 x 100에서 닿는다(0.5).
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(95, 0, 0), Vec3d(300, 0, 0)), 0.0));
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(0, 10, 0), Vec3d(200, 10, 0)), 0.5));
+    // 끝이 표면 x 90에 정확히 닿으면 time 1.
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(0, 0, 0), Vec3d(90, 0, 0)), 1.0));
+    // 길이 0: 안이면 0, 밖이면 빗나감.
+    CHECK(EntersAt(TrySegmentEntry(sphere.Value(), Vec3d(105, 0, 0), Vec3d(105, 0, 0)), 0.0));
+    CHECK(Misses(TrySegmentEntry(sphere.Value(), Vec3d(111, 0, 0), Vec3d(111, 0, 0))));
+
+    // 상자 모서리(x 10, y 20)를 대각선으로 지나면 모서리에서 닿는다: (0, 10) → (20, 30)의 0.5.
+    auto box = VolumeShape::TryBox(Vec3d(0, 0, 0), Quatd::Identity(), Vec3d(10, 20, 30));
+    REQUIRE(box);
+    CHECK(EntersAt(TrySegmentEntry(box.Value(), Vec3d(20, 30, 0), Vec3d(0, 10, 0)), 0.5));
+    // 모서리를 바로 비껴가면 빗나감.
+    CHECK(Misses(TrySegmentEntry(box.Value(), Vec3d(21, 30, 0), Vec3d(11, 40, 0))));
+}
+
+TEST(VolumeShape_SegmentEntryErrors) {
+    auto box = VolumeShape::TryBox(Vec3d(0, 0, 0), Quatd::Identity(), Vec3d(1, 1, 1));
+    REQUIRE(box);
+    const double notANumber = nan("");
+    auto badEnd = TrySegmentEntry(box.Value(), Vec3d(0, 0, 5), Vec3d(0, 0, notANumber));
+    CHECK(!badEnd && badEnd.Error() == ErrorCode::InvalidArgument);
+    auto badStart = TrySegmentEntry(box.Value(), Vec3d(notANumber, 0, 5), Vec3d(0, 0, 0));
+    CHECK(!badStart && badStart.Error() == ErrorCode::InvalidArgument);
+    VolumeShape broken = box.Value();
+    broken.boxHalfExtent.x = -1.0;
+    auto badShape = TrySegmentEntry(broken, Vec3d(0, 0, 5), Vec3d(0, 0, 0));
+    CHECK(!badShape && badShape.Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace volume_shape_tests_file

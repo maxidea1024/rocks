@@ -197,6 +197,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer,
                          MakeLabelFactory(allocator, font));
     ui::UiWindowSet windows(allocator, renderer, {}, icons, MakeLabelFactory(allocator, font));
     windows.SetFrameStats(args.frameStats);
+    windows.SetFontText(&font);
     if (auto styled = windows.SetStyleRegistry(styles.Value().registry); !styled) {
         Log::Error(LogEditorFramework, "The shell styles could not be set ({Error})",
                    ErrorCodeName(styled.Error()));

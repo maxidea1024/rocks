@@ -103,5 +103,20 @@ extern const SoundNodeType GrainDelayNode;
 // f6d dynamics(3.57.41절).
 extern const SoundNodeType CompressorNode;
 extern const SoundNodeType LimiterNode;
+// f6e1 Diffuser·Delay Pitch Shift·Subharmonizer(3.57.42절).
+extern const SoundNodeType DiffuserNode;
+extern const SoundNodeType DelayPitchShiftNode;
+extern const SoundNodeType SubharmonizerNode;
+// f6e2 Plate Reverb(3.57.42절).
+extern const SoundNodeType PlateReverbNode;
+// f6f 공간·음악(3.57.43절).
+extern const SoundNodeType ItdPannerNode;
+extern const SoundNodeType MidSideEncodeNode;
+extern const SoundNodeType MidSideDecodeNode;
+extern const SoundNodeType LinearToLogFrequencyNode;
+extern const SoundNodeType MidiNoteQuantizerNode;
+extern const SoundNodeType ScaleToNoteArrayNode;
+// f7a2 Debug Log(3.57.44절).
+extern const SoundNodeType DebugLogNode;
 
 } // namespace rocks::soundgraph::nodes

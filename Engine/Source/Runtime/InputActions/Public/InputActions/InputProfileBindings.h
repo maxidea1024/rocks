@@ -19,8 +19,9 @@ struct InputProfileBindings {
     }
 
     // 키 프로필 id다(5.2절).
-    ROCKS_PROPERTY() String profile;
-    ROCKS_PROPERTY() Array<InputBinding> bindings;
+    ROCKS_PROPERTY(Edit, Category = "Mappings") String profile;
+    ROCKS_PROPERTY(Edit, Category = "Mappings", ElementTitle = "key", DisplayName = "Mappings")
+    Array<InputBinding> bindings;
 };
 
 } // namespace rocks::input

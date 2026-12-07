@@ -372,4 +372,27 @@ Result<bool> ComponentOverlapAll(World& world, ObjectHandle component, const Vec
     return Result<bool>::Success(!overlaps.IsEmpty());
 }
 
+Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
+                                          const Vec3d& position, const Quatd& rotation,
+                                          CollisionChannel channel, const QueryParams& params,
+                                          Array<OverlapResult>& overlaps) noexcept {
+    overlaps.Clear();
+    const PhysicsScene* scene = world.GetPhysicsScene();
+    ComponentQuery query;
+    if (scene == nullptr || !ReadComponentQuery(world, component, query) ||
+        !IsTraceableShape(position, position, rotation, CollisionShape::Sphere(0.0))) {
+        return Result<bool>::Success(false);
+    }
+
+    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 기본(모두 Block)이다.
+    auto overlapped = scene->OverlapBody(query.body, query.part, position, rotation,
+                                         QueryFilter::ByChannel(channel), params, overlaps);
+    if (!overlapped) {
+        overlaps.Clear();
+        return overlapped;
+    }
+
+    return Result<bool>::Success(!overlaps.IsEmpty());
+}
+
 } // namespace rocks

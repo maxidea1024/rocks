@@ -699,8 +699,9 @@ struct RuntimeStructOps {
     // 21절 XF-D22): 있으면 Core는 construct 대신 constructWith(storage, allocator,
     // constructContext)를 부른다(detail::ConstructValue). 그때 construct는
     // detail::ConstructWithoutContext(Fatal)여야 한다 — 문맥 없는 직접 호출이 조용히 틀리지 않게.
+    // 런타임 생성은 할당할 수 있어 실패(OutOfMemory)를 돌려준다 — 실패하면 storage는 빈 저장소다.
     // 생성 코드는 비워 둔다.
-    void (*constructWith)(void*, Allocator&, const void* context) noexcept = nullptr;
+    Result<void> (*constructWith)(void*, Allocator&, const void* context) noexcept = nullptr;
     const void* constructContext = nullptr;
 };
 
@@ -737,8 +738,8 @@ struct RuntimeValueOps {
     Result<void> (*validateTree)(const void* value) noexcept = nullptr;
     // 문맥이 필요한 생성이다(RuntimeStructOps::constructWith와 같은 규칙 — 런타임 struct의 값
     // 연산 사본이 옮긴다). 위치 초기화(값 표 상수)와 맞게 끝에 둔다.
-    void (*constructWith)(void* storage, Allocator& allocator,
-                          const void* context) noexcept = nullptr;
+    Result<void> (*constructWith)(void* storage, Allocator& allocator,
+                                  const void* context) noexcept = nullptr;
     const void* constructContext = nullptr;
 };
 
@@ -838,15 +839,18 @@ namespace detail {
                                                                   Allocator& allocator) noexcept;
 
 // struct·값 하나를 storage에 기본 값으로 만든다(XF-D22): constructWith가 있으면 constructContext와
-// 함께, 없으면 construct다. Core 안의 struct·값 생성은 모두 이 함수를 쓴다(직접 construct 호출
-// 금지).
+// 함께(할당 실패는 OutOfMemory — storage는 빈 저장소로 남는다), 없으면 construct다(늘 성공). Core
+// 안의 struct·값 생성은 모두 이 함수를 쓴다(직접 construct 호출 금지 — policy
+// struct-construct-calls).
 template <class Ops>
-void ConstructValue(const Ops& ops, void* storage, Allocator& allocator) noexcept {
+[[nodiscard]] Result<void> ConstructValue(const Ops& ops, void* storage,
+                                          Allocator& allocator) noexcept {
     if (ops.constructWith != nullptr) {
-        ops.constructWith(storage, allocator, ops.constructContext);
-    } else {
-        ops.construct(storage, allocator);
+        return ops.constructWith(storage, allocator, ops.constructContext);
     }
+
+    ops.construct(storage, allocator);
+    return Result<void>::Success();
 }
 
 // 형식 지움 객체 밖 상자의 native 키다(Docs/Design/ExternalFieldStorage.ko.md XF-D15 — 상자와

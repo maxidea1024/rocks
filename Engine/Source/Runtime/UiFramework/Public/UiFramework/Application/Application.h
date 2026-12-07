@@ -9,6 +9,7 @@
 #include <UiCore/DragEvent.h>
 #include <UiCore/HitGrid.h>
 #include <UiCore/LinkService.h>
+#include <UiCore/ModalWindowService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
@@ -23,6 +24,8 @@ namespace rocks::ui {
 // 외부(OS) 끌기의 포인터 번호다(Docs/Design/UiToolkit 36.10절 — 실제 포인터 번호와 겹치지 않게
 // uint32 최댓값 바로 아래).
 inline constexpr uint32 ExternalDragPointerId = NumericLimits<uint32>::Max() - 1;
+
+class NotificationList;
 
 // BuildWindowRegionMap의 작업량이다(Docs/Design/UiToolkit 19.5절 — 선형 상한 시험·진단용).
 struct WindowRegionMapStats {
@@ -99,6 +102,15 @@ public:
     // 창 주의 서비스를 단다(Docs/Design/UiToolkit 39.1절 — 빈 포인터면 뗀다). FlashWindow·
     // DrawWindowAttention이 쓴다.
     Result<void> SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
+    // 모달 창 서비스를 단다(Docs/Design/UiToolkit 41.3절 — 빈 포인터면 뗀다). OpenModalWindow·
+    // CloseModalWindow가 쓴다.
+    Result<void> SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
+    // 이 창의 알림 목록이다(Docs/Design/UiToolkit 41.2절 — UE FSlateNotificationManager). 앱이 창
+    // 루트 Overlay 맨 위에 둔 목록을 약하게 단다(빈 포인터면 뗀다). NotificationList::Find가 쓴다.
+    void SetNotificationList(const SharedPtr<NotificationList>& list) noexcept;
+    // 단 목록이다(없거나 이미 사라졌으면 nullptr). 목록은 창 트리가 쥐므로 돌려준 포인터는 그
+    // 트리가 바뀌기 전까지만 쓴다(오래 쥘 일은 NotificationList::Find를 다시 부른다).
+    NotificationList* GetNotificationList() const noexcept;
     // 그 포인터의 capture가 커서를 잠갔는지다(시험·진단).
     bool IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept;
 
@@ -652,6 +664,7 @@ private:
     uint64 styleRevision_ = 0;
     ClockFunction clock_;
     FrameTime frameTime_{};
+    WeakPtr<NotificationList> notificationList_;
     double lastClock_ = 0;
     double clockOffset_ = 0;
     uint64 frameSerial_ = 0;

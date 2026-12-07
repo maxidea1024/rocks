@@ -5,6 +5,7 @@
 #include <TextLayout/CompositeFont.h>
 #include <TextLayout/GlyphCache.h>
 #include <TextLayout/TextShaping.h>
+#include <UiCore/GlyphResolver.h>
 #include <UiCore/Style.h>
 #include <UiFramework/Text/ParagraphShapeOptions.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -22,12 +23,17 @@
 //   FontText text(allocator, renderer);
 //   if (!text.Initialize(Move(backend), spec)) { ... }
 //   text.SetText(*label, "레이블 Label", 18);
+//
+// 레이블 글리프는 배율 1로 래스터하고, 그리는 변환의 배율이 다르면(Retina·고 DPI 창, 확대 층)
+// 그리기 목록 기록 때 그 배율로 다시 래스터한다(GlyphResolver — UE FontScale, Docs/Design/UiToolkit
+// 19.2절). 그렇게 넣은 글리프 화소는 그 프레임의 그리기 전에 Upload가 올린다(UiWindowSet::
+// SetFontText를 주면 창 묶음이 부른다).
 namespace rocks::ui {
 
-class ROCKS_UIWINDOWHOST_API FontText {
+class ROCKS_UIWINDOWHOST_API FontText final : public GlyphResolver {
 public:
     FontText(Allocator& allocator, UiRenderer& renderer) noexcept;
-    ~FontText() noexcept;
+    ~FontText() noexcept override;
 
     FontText(const FontText&) = delete;
     FontText& operator=(const FontText&) = delete;
@@ -55,6 +61,14 @@ public:
     // utf8의 ICU 단어 경계를 out에 쓴다(0은 빼고 끝은 넣는다 — text::TextBackend FindBoundaries
     // (Word), 편집 텍스트 더블클릭·Ctrl 이동). Initialize 전이면 NotReady다.
     Result<void> FindWordBoundaries(StringView utf8, Array<usize>& out) noexcept;
+
+    // 그리기 목록 기록 때 래스터한 글리프의 cache 텍스처를 GPU에 맞춘다. 그 프레임의 모든 기록
+    // 뒤, DrawWindows 전에 게임 lane에서 부른다(바뀐 것이 없으면 아무 일도 하지 않는다).
+    Result<void> Upload() noexcept;
+
+    // GlyphResolver: source 글리프를 scale 배율로 cache에 넣은 자리다. Initialize 전이면
+    // NotReady다.
+    Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale) noexcept override;
 
 private:
     Result<void> Shape(TextLabel& label, StringView value, float size, StringView typeface,

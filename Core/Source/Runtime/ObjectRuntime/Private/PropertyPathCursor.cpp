@@ -165,6 +165,20 @@ Result<void> PathCursor::CheckWeakTarget(const void* staticNative) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> PathCursor::CheckWeakTargetType(TypeId expected) noexcept {
+    // 검증 지점(5단계)이 non-null 대상의 실제 타입 lease를 쥐었다(생존·문맥 검사 포함).
+    if (!input_ || input_->reference.IsNull() || expected == TypeId{}) {
+        return Result<void>::Success();
+    }
+
+    if (!referencedType_.IsValid() ||
+        (!referencedType_.IsA(expected) && !referencedType_.Implements(expected))) {
+        return Fail(ErrorCode::TypeMismatch, PropertyPathError::StaticTypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> PathCursor::CheckClassTarget(const void* staticNative, TypeId current) noexcept {
     // 검증 지점(6단계)이 non-null 값의 클래스 lease를 쥐었다(등록·스키마 Base 파생 검사 포함).
     if (!input_ || input_->guid == Guid{}) {

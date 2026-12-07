@@ -23,11 +23,15 @@ internal static class HttpTransportTests
     private static readonly byte[] BarrierResponse =
         Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 
+    // HttpRequest가 libcurl 전송 백엔드를 빌드하는 호스트다(HttpRequest.Build.cs — Windows x64, macOS; Android는 기기에서만 돈다).
+    // 원격 이미지·HTTP 캐시 시험도 같은 호스트에서 돈다.
+    internal static bool HostHasCurlBackend() =>
+        (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64) || OperatingSystem.IsMacOS();
+
     public static void Register(TestSuite suite, Options options, IReadOnlyDictionary<string, string?> environment, string executable)
     {
         string name = Path.GetFileNameWithoutExtension(executable);
-        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
-            (name != "EngineTests" && name != "EngineModularTests"))
+        if (!HttpTransportTests.HostHasCurlBackend() || (name != "EngineTests" && name != "EngineModularTests"))
         {
             return;
         }

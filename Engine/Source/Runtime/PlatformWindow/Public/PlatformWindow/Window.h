@@ -68,6 +68,8 @@ enum class WindowZone : uint8 {
     SystemMenu
 };
 
+class Window;
+
 // 창 생성 설정이다.
 struct WindowDesc {
     // UTF-8 제목이다. 창이 복사한다(UTF-16 255단위를 넘으면 글자 경계에서 자른다). 잘못된 UTF-8은
@@ -92,6 +94,17 @@ struct WindowDesc {
     // Windows에서 OS가 고른 모니터의 작업 영역 가운데에 창 전체를 놓는다. 작업 영역보다 크면
     // 해당 축만 줄인다. useDesktopPosition으로 좌표를 지정하면 그 좌표를 우선한다.
     bool centerInWorkArea = false;
+    // OS owner 창이다(Docs/Design/UiToolkit 41.3절 — 모달 창). Windows에서는 owner 위에 늘 있고
+    // owner와 함께 최소화되며 작업 표시줄 단추가 없다(CreateWindowEx hWndParent). owner는 이 창보다
+    // 오래 산다. 다른 플랫폼은 무시한다(창이 따로 뜬다).
+    const Window* owner = nullptr;
+    // OS 최소화·최대화 단추다(모달 창은 끈다 — 41.3절, UE SupportsMinimize·SupportsMaximize).
+    bool minimizable = true;
+    bool maximizable = true;
+    // owner 창 가운데에 창 전체를 놓는다(owner가 있을 때 — owner 모니터 DPI 크기로 만들고, 작업
+    // 영역으로 줄여 그 안으로 밀어 넣는다. owner가 최소화돼 있으면 그 모니터 가운데).
+    // useDesktopPosition이 우선한다.
+    bool centerOnOwner = false;
 };
 
 // 창 계층의 로그 카테고리다(Docs/Design/LoggingSystem.ko.md 13절). 창 생성 실패는 창을 여는
@@ -382,6 +395,14 @@ public:
     // 지원하지 않는 플랫폼은 Unsupported, OS 실패는 없다(FlashWindowEx는 이전 상태를 돌려줄
     // 뿐이다).
     virtual Result<void> DrawAttention(WindowAttention request) noexcept;
+    // client 크기를 바꾼다(논리 픽셀 — WindowDesc와 같은 단위, 창 DPI로 올림, Docs/Design/UiToolkit
+    // 41.3절 내용에 맞춘 모달 창). 크기 이벤트는 평소처럼 ConsumeResize로 온다. 0이면
+    // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.
+    virtual Result<void> SetClientSize(uint32 width, uint32 height) noexcept;
+    // other 창 가운데에 창 전체를 놓는다(other 모니터의 작업 영역으로 줄이고 그 안으로 밀어 넣는다
+    // — 41.3절, other가 최소화돼 있으면 그 모니터 가운데). other에 native 창이 없으면
+    // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.
+    virtual Result<void> CenterOn(const Window& other) noexcept;
 
     // 렌더 surface를 잃었는지다(Android: 창이 사라진다 — Docs/Design/AndroidPlatform.ko.md 4절).
     // true를 돌려받은 호스트는 그 창의 swapchain·EGL window surface를 놓고 AcknowledgeSurfaceLost를
@@ -506,5 +527,28 @@ ROCKS_PLATFORMWINDOW_API bool HasPendingWindowEvents() noexcept;
 // 스레드에서나 부를 수 있다. 기다리는 스레드가 없으면 다음 대기가 바로 돌아온다(Windows는 펌프
 // 스레드에 빈 메시지를 게시한다).
 ROCKS_PLATFORMWINDOW_API void WakeMessageWait() noexcept;
+
+// 창 시스템 메인 스레드 호스트다(launch::MainThreadHostFunction 모양, Docs/Design/MacPlatform.ko.md
+// 3절, IosPlatform.ko.md 5절). 창을 쓰는 프로그램이 Launch configure에서
+// ApplicationSettings::mainThreadHost에 넣는다.
+// - macOS: 이 스레드(프로세스 메인 스레드)에서 NSApplication을 만들고 run loop를 돌며, 본문은 게임
+//   스레드("GameThread", 큰 스택)에서 돈다. 본문이 끝나면 run loop를 멈추고 게임 스레드를 join한 뒤
+//   본문 반환값을 돌려준다. Cmd+Q·로그아웃은 launch::RequestTermination()으로 잇는다. 본문은
+//   돌아가기 전에 창을 모두 파괴해야 한다.
+// - iOS: UIApplicationMain을 부르고(돌아오지 않는다) 본문은 게임 스레드에서 돈다. 본문이 끝나면
+//   메인 스레드에서 finish(본문 반환값)를 부른다 — Launch가 남은 정리를 하고 프로세스를 끝낸다.
+// - 그 밖의 플랫폼: body(context)를 바로 부른다.
+//
+// 사용 예(configure에서):
+//   settings.mainThreadHost = &platform::RunMainThreadHost;
+ROCKS_PLATFORMWINDOW_API int RunMainThreadHost(int (*body)(void* context) noexcept, void* context,
+                                               void (*finish)(int exitCode) noexcept) noexcept;
+
+// function(context)를 창 시스템 메인 스레드에서 돌리고 끝날 때까지 기다린다. macOS에서 Cocoa·Metal
+// layer를 만지는 코드(그래픽 backend의 CAMetalLayer 설정 등)가 쓴다. 메인 스레드에서 부르거나 다른
+// 플랫폼이면 바로 부른다. macOS 게임 스레드가 본문을 끝낸 뒤 부르면 Fatal이다(메인 스레드가 join
+// 중이라 교착한다).
+ROCKS_PLATFORMWINDOW_API void RunOnMainThread(void (*function)(void* context) noexcept,
+                                              void* context) noexcept;
 
 } // namespace rocks::platform

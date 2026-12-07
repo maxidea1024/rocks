@@ -90,7 +90,10 @@ Result<void> ResetReferenceStruct(AssignmentState& state, PropertyPath path, Str
                 return unit ? Result<void>::Success() : Result<void>::Failure(unit.Error());
             }
 
-            unit.Value()->box.ResetToDefault();
+            if (auto reset = unit.Value()->box.ResetToDefault(); !reset) {
+                return reset;
+            }
+
             unit.Value()->dirty = true;
         }
 

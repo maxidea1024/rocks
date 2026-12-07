@@ -2,8 +2,21 @@ using System.Text.Json.Serialization;
 
 namespace Rocks.Build;
 
-// Android는 Windows·macOS host에서 NDK로 교차 빌드한다(그 밖의 host/target 조합은 거부).
-public enum NativePlatform { Windows, MacOS, Android }
+// Android는 Windows·macOS host에서 NDK로 교차 빌드한다. IOS는 macOS host에서 Xcode iOS SDK(기기 또는 시뮬레이터)로 교차 빌드한다
+// (Docs/Design/IosPlatform.ko.md 3절). 그 밖의 host/target 조합은 거부한다.
+public enum NativePlatform { Windows, MacOS, Android, IOS }
+
+/// <summary>
+/// 플랫폼 묶음 판별이다. Apple 대상(macOS·iOS)은 Objective-C++(<c>.mm</c>)·framework를 받고 Xcode 도구로 빌드한다.
+/// </summary>
+public static class NativePlatforms
+{
+    /// <summary>Apple 대상(macOS·iOS)인가.</summary>
+    public static bool IsApple(NativePlatform platform) => platform is NativePlatform.MacOS or NativePlatform.IOS;
+
+    /// <summary>앱 패키지로만 실행하는 모바일 대상(Android·iOS)인가. Modular·Asan·Coverage·ISPC를 받지 않는다.</summary>
+    public static bool IsMobile(NativePlatform platform) => platform is NativePlatform.Android or NativePlatform.IOS;
+}
 
 /// <summary>
 /// 대상 CPU 아키텍처다. 컴파일러가 보고한 실제 대상 triple(<see cref="NativeToolchain.TargetTriple"/>)에서 정한다.
@@ -73,6 +86,7 @@ public static class NativeConfigurations
         NativePlatform.Windows => "ROCKS_PLATFORM_WINDOWS=1",
         NativePlatform.MacOS => "ROCKS_PLATFORM_MAC=1",
         NativePlatform.Android => "ROCKS_PLATFORM_ANDROID=1",
+        NativePlatform.IOS => "ROCKS_PLATFORM_IOS=1",
         _ => throw new ArgumentException($"Invalid native platform: {platform}")
     };
 }
@@ -151,9 +165,11 @@ public enum CodeOptimization { Default, Never, Always }
 /// </summary>
 /// <summary>
 /// 번역 단위 언어다. <see cref="ObjectiveCpp"/>는 Apple 대상의 <c>.mm</c>(Objective-C++, Docs/Design/MacPlatform.ko.md 6절 MD2)이며
-/// C++와 같은 언어 인자에 Objective-C 런타임 인자를 더한다.
+/// C++와 같은 언어 인자에 Objective-C 런타임 인자를 더한다. <see cref="ObjectiveC"/>는 Apple 대상의 <c>.m</c>(Objective-C)이며 외부
+/// 라이브러리 glue만 쓴다(예: iOS에서 AVFoundation을 쓰는 miniaudio 구현 — Docs/Design/IosPlatform.ko.md). C와 같은 언어 인자에
+/// Objective-C 런타임 인자를 더한다.
 /// </summary>
-public enum NativeLanguage { Cpp, C, ObjectiveCpp }
+public enum NativeLanguage { Cpp, C, ObjectiveCpp, ObjectiveC }
 
 /// <summary>호스트 실행 도구와 target SDK/ABI 신원을 분리하여 전달한다.</summary>
 public sealed record NativeToolchain
@@ -203,6 +219,12 @@ public sealed record NativeToolchain
 
     // 대상 아키텍처다(TargetTriple에서 정한다). discovery를 거치지 않아 TargetTriple이 빈 툴체인은 ArgumentException이다.
     public NativeArchitecture Architecture => NativeArchitectures.FromTriple(TargetTriple);
+
+    /// <summary>
+    /// iOS 시뮬레이터 대상인가(triple 환경 조각 <c>-simulator</c> — Docs/Design/IosPlatform.ko.md 3.1절). 기기와 시뮬레이터는 같은
+    /// <see cref="NativePlatform.IOS"/>이고 sysroot·셰이더 형식·서명만 다르다.
+    /// </summary>
+    public bool Simulator => Platform == NativePlatform.IOS && TargetTriple.EndsWith("-simulator", StringComparison.Ordinal);
 
     // 컴파일러 드라이버 바이너리 내용의 SHA-256(소문자 hex 64자)이다. 같은 버전 줄을 내는 다른 벤더 빌드를 구별한다.
     public string CompilerDigest { get; init; } = "";
@@ -263,6 +285,25 @@ public sealed record AndroidPackage(string PackageName, string? AssetsDirectory 
     public static string LibraryFileName(string module) => "lib" + module + ".so";
 }
 
+/// <summary>
+/// iOS 앱 번들(<c>&lt;이름&gt;.app</c>)로 묶는 실행 파일이다(Docs/Design/IosPlatform.ko.md 9절). iOS 대상의 Monolithic 실행 파일만 받는다.
+/// 링크한 실행 파일은 보통 실행 파일과 같고, 빌드 뒤 Rocks.Build.Cli가 번들을 조립하고 서명한다.
+/// </summary>
+/// <param name="BundleIdentifier">번들 ID다(예: <c>com.rocks.sandbox</c>). 점으로 나눈 조각이 둘 이상이고 조각마다 영문자·숫자·하이픈이다.</param>
+/// <param name="ResourcesDirectory">번들 루트에 같은 상대 경로로 넣을 자료 폴더(절대 경로, 선택)다.</param>
+/// <param name="EngineContent">true면 엔진 설정(<c>Engine/Config</c>)과 엔진 쿠킹 결과(<c>Engine/Saved/Cooked/IOS</c> 또는
+/// <c>IOSSimulator</c> — <c>asset-cook --engine</c>)를 번들의 <c>Engine/</c> 아래에 넣는다. iOS는 셰이더를 실행 중에 만들 수 없어 엔진
+/// 셰이더는 호스트에서 쿠킹한 라이브러리로 연다(IosPlatform ND10).</param>
+/// <param name="RepositoryDirectories">저장소 루트 기준 상대 폴더(예: <c>Engine/Source/ThirdParty/IcuData</c>)다. 번들은 저장소 루트를 흉내 내므로
+/// (번들의 <c>Engine/</c>가 엔진 폴더) 같은 상대 경로로 복사한다. 실행 중 엔진 폴더 기준으로 읽는 개발 자료(글꼴·ICU 자료·예제 자료)를 넣는다.
+/// 상대 경로이고 <c>..</c> 조각이 없어야 한다.</param>
+public sealed record IosPackage(string BundleIdentifier, string? ResourcesDirectory = null, bool EngineContent = false,
+    IReadOnlyList<string>? RepositoryDirectories = null)
+{
+    /// <summary>번들 디렉터리 이름이다(<c>bin/&lt;모듈&gt;.app</c>).</summary>
+    public static string BundleDirectoryName(string module) => module + ".app";
+}
+
 /// <summary>입력 경로는 request.RootDirectory 기준이다. dependency의 public 설정만 전파한다.</summary>
 public sealed record NativeModuleInput
 {
@@ -276,6 +317,10 @@ public sealed record NativeModuleInput
     // Android APK로 묶는 실행 파일이면 패키지 정보다(AndroidPackage). null이면 보통 실행 파일이다. Android 대상의 Monolithic 실행 파일만
     // 받는다(입력 검증). dependency로 전파하지 않는다.
     public AndroidPackage? AndroidPackage { get; init; }
+
+    // iOS 앱 번들로 묶는 실행 파일이면 번들 정보다(IosPackage). iOS 대상의 Monolithic 실행 파일만 받는다(입력 검증). dependency로 전파하지
+    // 않는다.
+    public IosPackage? IosPackage { get; init; }
 
     public IReadOnlyList<string> Sources { get; init; } = [];
 
@@ -574,7 +619,7 @@ public static class LinkTypes
     }
 
     /// <summary>
-    /// 플랫폼 폴더 이름이다(UE Binaries/&lt;Platform&gt;): Windows <c>Win64</c>, macOS <c>Mac</c>, Android <c>Android</c>. 빌드 문맥
+    /// 플랫폼 폴더 이름이다(UE Binaries/&lt;Platform&gt;): Windows <c>Win64</c>, macOS <c>Mac</c>, Android <c>Android</c>, iOS <c>IOS</c>. 빌드 문맥
     /// (<c>BuildContext.PlatformDirectory</c>)과 플러그인 binaries 폴더가 같은 표를 쓴다. 새 플랫폼은 명시적으로 더한다. 모르는 값은
     /// <see cref="ArgumentOutOfRangeException"/>이고 그 인자 이름은 <paramref name="parameterName"/>이다(호출자의 속성 이름을 진단에 쓴다).
     /// </summary>
@@ -583,6 +628,7 @@ public static class LinkTypes
         NativePlatform.Windows => "Win64",
         NativePlatform.MacOS => "Mac",
         NativePlatform.Android => "Android",
+        NativePlatform.IOS => "IOS",
         _ => throw new ArgumentOutOfRangeException(parameterName, platform, "Unsupported native platform.")
     };
 
@@ -597,9 +643,9 @@ public static class LinkTypes
             ? Path.Combine([output, "Plugins", .. plugin.Directory.Split('/'), "Binaries", PlatformDirectory(platform)])
             : Path.Combine(output, "bin");
 
-    /// <summary>공유 라이브러리 확장자다(Windows <c>.dll</c>, macOS <c>.dylib</c>, 그 밖 <c>.so</c>).</summary>
+    /// <summary>공유 라이브러리 확장자다(Windows <c>.dll</c>, Apple <c>.dylib</c>, 그 밖 <c>.so</c>).</summary>
     public static string SharedLibraryExtension(NativePlatform platform) =>
-        platform == NativePlatform.Windows ? ".dll" : platform == NativePlatform.MacOS ? ".dylib" : ".so";
+        platform == NativePlatform.Windows ? ".dll" : NativePlatforms.IsApple(platform) ? ".dylib" : ".so";
 
     /// <summary>
     /// 공유 라이브러리 파일 이름이다(<see cref="SharedLibraryStem"/>과 확장자). 사용 예:

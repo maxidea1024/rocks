@@ -12,6 +12,8 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/World.h>
+#include <World/WorldLog.h>
+#include <Core/Diagnostics/Log.h>
 
 // 이동 컴포넌트 기반이다(Docs/Design/EngineRuntime 26.3절 D4, 34.2절 CM12). sweep 이동·침투 해소
 // 도우미는 Docs/Design/PhysicsModule 7.1.13절, 미끄러짐·월드 중력은 34.2절이다.
@@ -57,16 +59,47 @@ Result<void> MovementComponent::SetUpdatedComponent(ObjectHandle component) noex
         }
     }
 
-    // UE SetUpdatedComponent(MovementComponent.cpp:52): 옛 대상의 간선을 떼고 새 대상에 건다.
+    // UE SetUpdatedComponent(MovementComponent.cpp:52): 옛 대상의 물리 볼륨 추적을 끄고(바뀔 때만)
+    // 구독·간선을 떼고 새 대상에 건다.
     if (HasWorld() && !updatedComponent_.IsNull()) {
+        if (updatedComponent_ != component && autoRegisterPhysicsVolumeUpdates_) {
+            (void)GetWorld().With<SceneComponent>(
+                updatedComponent_, [](SceneComponent& old) noexcept {
+                    old.SetShouldUpdatePhysicsVolume(false);
+                    if (old.GetState() != ComponentState::PendingDestroy) {
+                        (void)old.SetPhysicsVolume({}, true);
+                    }
+                });
+        }
+
         (void)GetWorld().RemoveTickPrerequisite({updatedComponent_}, {Handle()},
                                                 TickEdgeSource::Framework);
+    }
+
+    if (updatedComponent_ != component) {
+        UnsubscribePhysicsVolume();
     }
 
     updatedComponent_ = component;
     if (HasWorld() && !component.IsNull()) {
         // 대상이 OnTick을 켜지 않았으면 InvalidArgument다 — 간선이 필요 없다.
         (void)GetWorld().AddTickPrerequisite({component}, {Handle()}, TickEdgeSource::Framework);
+        // 자동 등록 여부와 상관없이 구독한다(UE — 나중에 켜질 수 있다). 시작 전이면
+        // UpdatePhysicsVolume은 아무것도 하지 않고 Actor 시작의 overlap 갱신이 고른다.
+        SubscribePhysicsVolume();
+        if (autoRegisterPhysicsVolumeUpdates_) {
+            const bool track = componentShouldUpdatePhysicsVolume_;
+            (void)GetWorld().With<SceneComponent>(component,
+                                                  [track](SceneComponent& scene) noexcept {
+                                                      scene.SetShouldUpdatePhysicsVolume(track);
+                                                      // UE MovementComponent.cpp:84–91.
+                                                      if (track) {
+                                                          scene.UpdatePhysicsVolume(true);
+                                                      } else {
+                                                          (void)scene.SetPhysicsVolume({}, true);
+                                                      }
+                                                  });
+        }
     }
 
     if (autoUpdateTickRegistration_) {
@@ -104,6 +137,57 @@ Result<void> MovementComponent::OnRegister() noexcept {
     }
 
     return Result<void>::Success();
+}
+
+void MovementComponent::OnUnregister() noexcept {
+    UnsubscribePhysicsVolume();
+    Component::OnUnregister();
+}
+
+void MovementComponent::SubscribePhysicsVolume() noexcept {
+    const ObjectHandle target = updatedComponent_;
+    if (target == volumeSubscribedComponent_ || !HasWorld()) {
+        return;
+    }
+
+    UnsubscribePhysicsVolume();
+    if (target.IsNull()) {
+        return;
+    }
+
+    World* world = &GetWorld();
+    const ObjectHandle self = Handle();
+    auto added = world->With<SceneComponent>(target, [&](SceneComponent& scene) noexcept {
+        return scene.physicsVolumeChanged.TryAddLambda(
+            [world, self](WeakObjectRef<Actor> newVolume) noexcept {
+                const ObjectHandle volume = newVolume.Handle();
+                (void)world->With<MovementComponent>(
+                    self, [volume](MovementComponent& movement) noexcept {
+                        movement.OnPhysicsVolumeChanged(volume);
+                    });
+            });
+    });
+    if (!added) {
+        // 구독이 없으면 물·종단 속도 같은 볼륨 변화가 이동에 닿지 않는다.
+        Log::Warning(LogWorld, "Movement component could not subscribe to physics volume changes");
+        return;
+    }
+
+    volumeSubscription_ = added.Value();
+    volumeSubscribedComponent_ = target;
+}
+
+void MovementComponent::UnsubscribePhysicsVolume() noexcept {
+    if (!volumeSubscribedComponent_.IsNull() && HasWorld()) {
+        const DelegateHandle subscription = volumeSubscription_;
+        (void)GetWorld().With<SceneComponent>(
+            volumeSubscribedComponent_, [subscription](SceneComponent& scene) noexcept {
+                (void)scene.physicsVolumeChanged.Remove(subscription);
+            });
+    }
+
+    volumeSubscribedComponent_ = {};
+    volumeSubscription_ = {};
 }
 
 Result<void> MovementComponent::OnAwake() noexcept {
@@ -296,6 +380,27 @@ bool MovementComponent::IsUpdatedSimulatingPhysics() const noexcept {
 double MovementComponent::GravityZ() const noexcept {
     // UE GetGravityZ(MovementComponent.cpp:371) — physics volume 대신 World 중력(34.2절 ERD82).
     return HasWorld() ? GetWorld().GravityZ() : DefaultGravityZ;
+}
+
+ObjectHandle MovementComponent::PhysicsVolumeHandle() const noexcept {
+    if (updatedComponent_.IsNull() || !HasWorld()) {
+        return ObjectHandle{};
+    }
+
+    auto volume =
+        GetWorld().With<SceneComponent>(updatedComponent_, [](SceneComponent& scene) noexcept {
+            return scene.PhysicsVolumeHandle();
+        });
+    return volume ? volume.Value() : ObjectHandle{};
+}
+
+PhysicsVolumeProperties MovementComponent::PhysicsVolumeValues() const noexcept {
+    return HasWorld() ? ResolvePhysicsVolume(GetWorld(), PhysicsVolumeHandle())
+                      : DefaultPhysicsVolumeProperties();
+}
+
+bool MovementComponent::IsInWater() const noexcept {
+    return PhysicsVolumeValues().waterVolume;
 }
 
 void MovementComponent::HandleImpact(const HitResult&, double, const Vec3d&) noexcept {

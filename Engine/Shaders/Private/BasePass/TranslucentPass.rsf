@@ -1,0 +1,47 @@
+// 투명 pass다(머티리얼 셰이더 타입 TranslucentVertex·TranslucentPixel — Docs/Design/Renderer 28.3절 RS5b,
+// UE BasePassPixelShader.usf 투명 분기). 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite)
+// 머티리얼만 컴파일하고 두 렌더 경로가 같이 쓴다(투명은 늘 forward). 색은 emissive + Forward+ 직접광
+// (UE TLM_SurfaceForwardShading)이고, 안개는 픽셀 위치에서 평가한다(UE Compute Fog Per Pixel — 공유
+// slot Fog, 안개 없는 view는 0 상수 = 투과율 1). 대기가 있으면 안개를 카메라 AP 위에 얹는다(28.5절 RS5d3 — UE
+// GetAerialPerspectiveLuminanceTransmittanceWithFogOver, 공유 slot SkyAtmosphere와 MeshPass AP 볼륨). 출력·블렌드는
+// UE 식(BasePassPixelShader.usf:2319–2331, TranslucentRendering.cpp GetTranslucentBlendState)이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#include "/Engine/Private/Fog/HeightFog.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
+
+VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    const float opacity = saturate(EvaluateMaterialOpacity(inputs));
+    const float3 surfaceColor = surface.emissive + ForwardDirectLighting(inputs, surface);
+    const float3 color = surfaceColor * preExposure;
+    // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
+    float4 fog = EvaluateHeightFog(inputs.translatedWorldPosition);
+    if (SkyAtmospherePresent()) {
+        // 안개를 AP 위에(AP가 보통 더 옅다): rgb = 안개 + AP × 안개 투과율, 투과율은 곱이다.
+        const float2 viewUv = (inputs.svPosition.xy - viewRectMin) * invRenderSize;
+        const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+        const float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, inputs.translatedWorldPosition, ndc);
+        fog = float4(fog.rgb + ap.rgb * fog.a, fog.a * ap.a);
+    }
+
+    fog.rgb *= preExposure;
+#if MATERIAL_BLEND_ADDITIVE
+    return float4(color * fog.a * opacity, 0.0);
+#elif MATERIAL_BLEND_MODULATE
+    // 곱하는 값이라 노출 전 배율을 곱하지 않는다.
+    return float4(lerp(float3(1.0, 1.0, 1.0), surfaceColor, fog.a * fog.a), opacity);
+#elif MATERIAL_BLEND_ALPHA_COMPOSITE
+    return float4(color * fog.a + fog.rgb * opacity, opacity);
+#else
+    return float4(color * fog.a + fog.rgb, opacity);
+#endif
+}

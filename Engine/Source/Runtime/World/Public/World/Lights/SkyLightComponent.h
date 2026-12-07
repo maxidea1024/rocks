@@ -100,17 +100,34 @@ public:
     Result<void> SetLowerHemisphereColor(const LinearColor& color) noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "realTimeCapture") bool realTimeCapture_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceType")
+    ROCKS_PROPERTY(ReadOnly, Name = "realTimeCapture", Edit, Category = "Light",
+                   EnableIf = "mobility != ComponentMobility::Static",
+                   Help = "Capture the sky every frame.")
+    bool realTimeCapture_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceType", Edit, Category = "Light",
+                   EnableIf = "!realTimeCapture", Help = "Where the sky light gets its lighting.")
     SkyLightSourceType sourceType_ = SkyLightSourceType::CapturedScene;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceCubemapAngle") float sourceCubemapAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cubemapResolution")
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceCubemapAngle", Edit, Category = "Light",
+                   EnableIf = "sourceType == SkyLightSourceType::SpecifiedCubemap", SliderMin = 0,
+                   SliderMax = 360, Units = "Degrees",
+                   Help = "Rotation of the source cubemap around the up axis.")
+    float sourceCubemapAngle_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "cubemapResolution", Edit, Category = "Light", Min = 1,
+                   Help = "Resolution of the captured cubemap.")
     int32 cubemapResolution_ = DefaultCubemapResolution;
-    ROCKS_PROPERTY(ReadOnly, Name = "skyDistanceThreshold")
+    ROCKS_PROPERTY(ReadOnly, Name = "skyDistanceThreshold", Edit, Category = "Light", Min = 0,
+                   Units = "Centimeters",
+                   Help = "Distance beyond which the scene is captured as sky.")
     float skyDistanceThreshold_ = DefaultSkyDistanceThreshold;
-    ROCKS_PROPERTY(ReadOnly, Name = "captureEmissiveOnly") bool captureEmissiveOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereIsBlack") bool lowerHemisphereIsBlack_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereColor")
+    ROCKS_PROPERTY(ReadOnly, Name = "captureEmissiveOnly", Edit, Advanced, Category = "Light",
+                   Help = "Capture only emissive materials.")
+    bool captureEmissiveOnly_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereIsBlack", Edit, Advanced, Category = "Light",
+                   DisplayName = "Lower Hemisphere Is Solid Color",
+                   Help = "Replace the lower hemisphere with a solid color.")
+    bool lowerHemisphereIsBlack_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereColor", Edit, Advanced, Category = "Light",
+                   EnableIf = "lowerHemisphereIsBlack", Help = "Color of the lower hemisphere.")
     LinearColor lowerHemisphereColor_ = LinearColor::Black();
 };
 

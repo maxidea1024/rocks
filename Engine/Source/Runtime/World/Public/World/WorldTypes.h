@@ -120,17 +120,33 @@ struct TickSettings {
     ROCKS_WORLD_API static Result<void> Validate(const TickSettings& settings) noexcept;
 
     // OnTick을 받는다. 실행 단계는 phase(PrePhysics·PostPhysics·PreRender 중 하나)다.
-    ROCKS_PROPERTY() bool tick = false;
-    ROCKS_PROPERTY() TickPhase phase = TickPhase::PrePhysics;
+    ROCKS_PROPERTY(Edit, Category = "Tick Settings", DisplayName = "Tick",
+                   Help = "Receive OnTick in the selected phase.")
+    bool tick = false;
+    ROCKS_PROPERTY(
+        Edit, Advanced, Category = "Tick Settings", DisplayName = "Tick Phase",
+        Help = "Frame phase that runs OnTick. Must be PrePhysics, PostPhysics or PreRender.")
+    TickPhase phase = TickPhase::PrePhysics;
     // OnFixedTick을 Physics 단계(고정 스텝마다)에서 받는다.
-    ROCKS_PROPERTY() bool fixedTick = false;
+    ROCKS_PROPERTY(Edit, Category = "Tick Settings",
+                   Help = "Receive OnFixedTick on every fixed physics step.")
+    bool fixedTick = false;
     // OnLateTick을 LateUpdate 단계에서 받는다.
-    ROCKS_PROPERTY() bool lateTick = false;
+    ROCKS_PROPERTY(Edit, Category = "Tick Settings",
+                   Help = "Receive OnLateTick in the LateUpdate phase.")
+    bool lateTick = false;
     // 같은 단계 안의 순서(작을수록 먼저)와 실행 간격(초, 0이면 매번)이다. 모든 hook에 공통이다.
-    ROCKS_PROPERTY() int32 priority = 0;
-    ROCKS_PROPERTY() double intervalSeconds = 0.0;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Tick Settings",
+                   Help = "Order within the same phase. Lower values run first.")
+    int32 priority = 0;
+    ROCKS_PROPERTY(Edit, Category = "Tick Settings", DisplayName = "Tick Interval", Min = 0,
+                   Units = "Seconds", Help = "Time between ticks. Zero ticks every frame.")
+    double intervalSeconds = 0.0;
     // World pause 중에도 unscaled delta로 실행한다.
-    ROCKS_PROPERTY() bool tickWhenPaused = false;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Tick Settings",
+                   DisplayName = "Tick Even When Paused",
+                   Help = "Keep ticking with unscaled time while the world is paused.")
+    bool tickWhenPaused = false;
 };
 
 // 등록할 수 있는 Tick 설정인지다(TickSettings 설명의 규칙).

@@ -26,6 +26,12 @@
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialBase.h>
 #include <World/Actor.generated.h>
+#include <World/Environment/HeightFog.generated.h>
+#include <World/Environment/HeightFog.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Environment/SkyAtmosphere.generated.h>
+#include <World/Environment/SkyAtmosphere.h>
+#include <World/Environment/SkyAtmosphereComponent.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -53,9 +59,10 @@ using namespace rocks;
 
 inline constexpr LogCategory LogSandboxGame{"Sandbox.Game"};
 
-// 로그로 확인하는 키다.
-constexpr input::Key WatchedKeys[] = {input::Key::W, input::Key::A,     input::Key::S,
-                                      input::Key::D, input::Key::Space, input::Key::Back};
+// 로그로 확인하는 키다. Enter·Backspace·Up은 iOS 시뮬레이터 자동 확인이 보낼 수 있는 키다.
+constexpr input::Key WatchedKeys[] = {input::Key::W,     input::Key::A,         input::Key::S,
+                                      input::Key::D,     input::Key::Space,     input::Key::Back,
+                                      input::Key::Enter, input::Key::Backspace, input::Key::Up};
 constexpr input::MouseButton WatchedButtons[] = {input::MouseButton::Left,
                                                  input::MouseButton::Right};
 constexpr input::GamepadButton WatchedGamepadButtons[] = {input::GamepadButton::South,
@@ -479,11 +486,21 @@ Result<void> SpawnLight(World& world, const Vec3d& location,
 // 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
 // 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
 // directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
-// 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°).
+// 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°). 원점에
+// height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)를
+// 둔다.
 Result<void> PopulateMain(World& world, void*) noexcept {
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
+    }
+
+    if (auto fog = world.SpawnActor<HeightFog>(SpawnParams::At(Transform::Identity())); !fog) {
+        return Result<void>::Failure(fog.Error());
+    }
+
+    if (auto sky = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity())); !sky) {
+        return Result<void>::Failure(sky.Error());
     }
 
     constexpr double MeshDistance = 400.0;

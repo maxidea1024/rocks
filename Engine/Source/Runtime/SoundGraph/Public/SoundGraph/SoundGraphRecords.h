@@ -65,6 +65,18 @@ struct SoundConstantProperties {
     ROCKS_PROPERTY() Array<SoundArrayElementValue> arrayValue;
 };
 
+// 그래프 값 출력 노드(Sound.ValueOutput.*)의 속성이다(이름 — 출력 감시가 이 이름으로 찾는다,
+// 3.57.44절 f7a1).
+ROCKS_STRUCT()
+struct SoundGraphOutputProperties {
+    ROCKS_GENERATED_BODY()
+
+    explicit SoundGraphOutputProperties(Allocator& allocator) noexcept : name(allocator) {
+    }
+
+    ROCKS_PROPERTY() String name;
+};
+
 // 그래프 입력 노드(Sound.Input.*)의 속성이다(파라미터 이름과 기본값 — 3.57.6절).
 ROCKS_STRUCT()
 struct SoundGraphInputProperties {

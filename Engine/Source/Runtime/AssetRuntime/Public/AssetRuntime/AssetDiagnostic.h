@@ -230,6 +230,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 파라미터가 부모 닫힘에 없어 옮기지 못했다(경고 — UE도 쓰이지 않는 override를 남긴다).
     // detail은 위 32비트가 UE override 배열 번호, 아래 32비트가 원소 번호다.
     UnmatchedParameterOverride,
+    // Unreal 교환 머티리얼 결과 2번(UnrealExchange 8.9절 10번 UX6b2 5, 경고): 번역하지 못한
+    // 머티리얼을 구운 표면으로 바꿨다. detail은 위 32비트가 종류(0 결과 2번이 됨, 1 shading model을
+    // 바꿈, 2 이어진 출력 칸을 버림, 3 인스턴스가 굽지 않음), 아래 32비트가 그 값이다.
+    MaterialBakedFallback,
     // 레벨 복제(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LP7, 경고): 사본
     // 본문의 SoftEntityId 값이 사본의 Actor도 아니고 entityLevels 행도 없다(지워진 같은 Level
     // Actor 또는 대상 레벨을 모르는 다른 Level 값 — detail = 값 수). 원본 레벨이 함께 상주하면 옛

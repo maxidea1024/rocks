@@ -42,25 +42,42 @@ public:
     }
 
     // 마찰·정지 마찰 계수다(0 이상 — 정지 마찰은 Jolt가 쓰지 않는다, 값은 보존).
-    ROCKS_PROPERTY() float friction = static_cast<float>(DefaultPhysicalMaterialFriction);
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0)
+    float friction = static_cast<float>(DefaultPhysicalMaterialFriction);
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0,
+                   Help = "Static friction. Kept for import; the solver uses friction only.")
     float staticFriction = static_cast<float>(DefaultPhysicalMaterialStaticFriction);
     // 반발 계수다([0, 1]).
-    ROCKS_PROPERTY() float restitution = static_cast<float>(DefaultPhysicalMaterialRestitution);
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0, Max = 1)
+    float restitution = static_cast<float>(DefaultPhysicalMaterialRestitution);
     // 밀도(g/cm³)다(0 이상 — 형상 질량).
-    ROCKS_PROPERTY() float density = static_cast<float>(DefaultPhysicalMaterialDensity);
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0, Units = "GramsPerCubicCentimeter",
+                   FixedUnits)
+    float density = static_cast<float>(DefaultPhysicalMaterialDensity);
     // 질량 거듭제곱이다(UE RaiseMassToPower — [0.1, 1]).
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Advanced", Min = 0.1, Max = 1,
+                   Help = "Exponent applied to the solid mass so large objects weigh less.")
     float raiseMassToPower = static_cast<float>(DefaultPhysicalMaterialRaiseMassToPower);
     // 접촉 결합 방식이다(두 재질 가운데 큰 값 — UE ChooseCombineMode).
-    ROCKS_PROPERTY() CombineMode frictionCombineMode = CombineMode::Average;
-    ROCKS_PROPERTY() CombineMode restitutionCombineMode = CombineMode::Average;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material")
+    CombineMode frictionCombineMode = CombineMode::Average;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material")
+    CombineMode restitutionCombineMode = CombineMode::Average;
     // 잠듦 문턱이다(0 이상 — 값만 보존).
-    ROCKS_PROPERTY() float sleepLinearVelocityThreshold = DefaultSleepLinearVelocityThreshold;
-    ROCKS_PROPERTY() float sleepAngularVelocityThreshold = DefaultSleepAngularVelocityThreshold;
-    ROCKS_PROPERTY() int32 sleepCounterThreshold = DefaultSleepCounterThreshold;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0, Units = "CentimetersPerSecond",
+                   Help = "Kept for import; the physics scene uses one sleep threshold.")
+    float sleepLinearVelocityThreshold = DefaultSleepLinearVelocityThreshold;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0, Units = "RadiansPerSecond",
+                   Help = "Kept for import; the physics scene uses one sleep threshold.")
+    float sleepAngularVelocityThreshold = DefaultSleepAngularVelocityThreshold;
+    ROCKS_PROPERTY(Edit, Category = "Physical Material", Min = 0,
+                   Help = "Kept for import; the physics scene uses one sleep threshold.")
+    int32 sleepCounterThreshold = DefaultSleepCounterThreshold;
     // 표면 종류다(UE EPhysicalSurface — 0 = Default, 1–62 = 프로젝트 표면, 이름 표는 PH7b).
-    ROCKS_PROPERTY() uint8 surfaceType = DefaultPhysicalSurface;
+    ROCKS_PROPERTY(Edit, Category = "Physical Properties", Max = 62,
+                   Help = "Surface type: 0 is Default, 1 to 62 name the project's Physical Surface "
+                          "entries.")
+    uint8 surfaceType = DefaultPhysicalSurface;
 
     // 값이 범위 안인지다(마찰·정지 마찰·밀도·잠듦 문턱은 유한한 0 이상, 반발 [0, 1], 질량 거듭제곱
     // [0.1, 1], 표면 62 이하 — IsValidBodyMaterial과 같은 범위에 잠듦 문턱을 더한다). 오류:

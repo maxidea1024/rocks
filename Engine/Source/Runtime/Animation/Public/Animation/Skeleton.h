@@ -50,12 +50,13 @@ ROCKS_STRUCT()
 struct BoneSocket {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Name name;
-    ROCKS_PROPERTY() Name boneName;
-    ROCKS_PROPERTY() Vec3d relativeLocation;
-    ROCKS_PROPERTY() Rotator<double> relativeRotation;
-    ROCKS_PROPERTY() Vec3d relativeScale = Vec3d(1.0, 1.0, 1.0);
-    ROCKS_PROPERTY() bool forceAlwaysAnimated = true;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Socket Parameters", DisplayName = "Socket Name")
+    Name name;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Socket Parameters") Name boneName;
+    ROCKS_PROPERTY(Edit, Category = "Socket Parameters") Vec3d relativeLocation;
+    ROCKS_PROPERTY(Edit, Category = "Socket Parameters") Rotator<double> relativeRotation;
+    ROCKS_PROPERTY(Edit, Category = "Socket Parameters") Vec3d relativeScale = Vec3d(1.0, 1.0, 1.0);
+    ROCKS_PROPERTY(Edit, Category = "Socket Parameters") bool forceAlwaysAnimated = true;
 };
 
 // 스켈레톤 커브 정보다(UE FCurveMetaData — 이름, 머티리얼·morph 표시, 연결 본, LOD 상한).
@@ -120,15 +121,20 @@ public:
 
     ROCKS_PROPERTY() BoneHierarchy bones;
     // bones와 같은 길이다(구현 — 애니메이션 평가가 쓴다).
-    ROCKS_PROPERTY() Array<BoneTranslationRetarget> retargetModes;
+    ROCKS_PROPERTY(Edit, Category = "Skeleton", FixedSize,
+                   DisplayName = "Translation Retargeting Modes",
+                   Help = "Translation retargeting mode of each bone.")
+    Array<BoneTranslationRetarget> retargetModes;
     ROCKS_PROPERTY() Array<VirtualBone> virtualBones;
     ROCKS_PROPERTY() Array<BoneSocket> sockets;
     ROCKS_PROPERTY() Array<SkeletonCurveInfo> curves;
     // 보존 필드(montage·리타깃 단계).
     ROCKS_PROPERTY() Array<AnimSlotGroup> slotGroups;
     ROCKS_PROPERTY() Array<NamedReferencePose> retargetSources;
-    ROCKS_PROPERTY() Array<SoftObjectRef<Skeleton>> compatibleSkeletons;
-    ROCKS_PROPERTY() bool useRetargetModesFromCompatibleSkeleton = false;
+    ROCKS_PROPERTY(Edit, Category = "Compatible Skeletons")
+    Array<SoftObjectRef<Skeleton>> compatibleSkeletons;
+    ROCKS_PROPERTY(Edit, Category = "Compatible Skeletons")
+    bool useRetargetModesFromCompatibleSkeleton = false;
 };
 
 // skeleton이 6.2·6.4절 불변식을 지키는지 본다. 차례: 본 계층(ValidateBoneHierarchy), retargetModes

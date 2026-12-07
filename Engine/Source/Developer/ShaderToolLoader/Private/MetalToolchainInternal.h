@@ -9,4 +9,7 @@ namespace rocks::shader::metal_toolchain_detail {
 bool FindMetalExecutables(char (&metal)[MaxShaderToolPathBytes],
                           char (&metallib)[MaxShaderToolPathBytes]) noexcept;
 
+// 이 호스트에서 MSL 소스 대체 결과(UseMetalSourceFallback)를 열 Metal 장치가 있는지다(macOS만 참).
+bool HostCompilesMetalSource() noexcept;
+
 } // namespace rocks::shader::metal_toolchain_detail

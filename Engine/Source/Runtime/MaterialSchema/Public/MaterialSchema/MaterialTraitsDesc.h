@@ -101,4 +101,12 @@ struct MaterialTraitsDesc {
     ROCKS_PROPERTY() MaterialPostProcessTraits postProcess;
 };
 
+// 굴절(distortion pass)을 쓰는가다(UE IsDistorted — Renderer 28.4절): 블렌드가
+// Translucent·Additive·AlphaComposite이고 usesDistortion이며 굴절 방식이 None이 아니다.
+constexpr bool UsesDistortion(const MaterialTraitsDesc& desc) noexcept {
+    return (desc.blendMode == BlendMode::Translucent || desc.blendMode == BlendMode::Additive ||
+            desc.blendMode == BlendMode::AlphaComposite) &&
+           desc.usesDistortion && desc.refractionMethod != RefractionMethod::None;
+}
+
 } // namespace rocks::material

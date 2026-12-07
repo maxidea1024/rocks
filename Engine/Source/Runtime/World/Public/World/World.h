@@ -385,8 +385,21 @@ public:
 
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/EngineRuntime 34.2절 ERD82): 물리 장면이
     // 있으면 그 설정 값(시뮬레이션 body와 같다), 없으면 DefaultGravityZ(−980). World 설정
-    // override와 물리 볼륨은 아직 없다.
+    // override는 아직 없다. 물리 볼륨의 중력(PhysicsVolume::GravityZ)도 이 값이다(UE와 같다).
     double GravityZ() const noexcept;
+
+    // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE UWorld::AddPhysicsVolume·
+    // RemovePhysicsVolume·GetNonDefaultPhysicsVolumeIterator) ---
+
+    // 기본이 아닌 물리 볼륨(PhysicsVolume Actor) 목록이다. 비어 있으면 컴포넌트는 볼륨을 고르지
+    // 않고 기본 볼륨(null)이다.
+    Span<const ObjectHandle> PhysicsVolumes() const noexcept {
+        return physicsVolumes_.View();
+    }
+
+    // PhysicsVolume이 시작·끝에서 부른다. 이미 있으면 그대로다. 오류: 할당 실패(OutOfMemory).
+    Result<void> AddPhysicsVolume(ObjectHandle volume) noexcept;
+    void RemovePhysicsVolume(ObjectHandle volume) noexcept;
 
     // Physics 단계의 고정 스텝 루프 안인지다(사용자 Fixed hook·PhysicsSimulate — 엔진 런타임
     // 15.4절). 힘 API가 고정 스텝 하나에만 줄지(참) 프레임의 모든 고정 스텝에 줄지(거짓 — UE
@@ -1371,6 +1384,8 @@ private:
     uint32 engineStageFailures_ = 0;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
+    // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).
+    Array<ObjectHandle> physicsVolumes_{allocator_};
     uint64 engineStageNanoseconds_[EngineStageCount] = {};
 };
 

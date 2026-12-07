@@ -165,7 +165,27 @@ void DetachHost(ModuleLoader& modules) noexcept {
     Host().Detach(modules.Services());
 }
 
+bool SourcesAvailable() noexcept {
+    char engine[PathBytes] = {};
+    if (!FindEngineDirectory(Span<char>(engine, sizeof(engine)))) {
+        return false;
+    }
+
+    char path[PathBytes];
+    const int bytes = snprintf(path, sizeof(path), "%s/../Programs/Sandbox/Shaders", engine);
+    platform::FileInfo info;
+    return bytes > 0 && static_cast<usize>(bytes) < sizeof(path) &&
+           platform::PhysicalFileSystem().Stat(path, static_cast<usize>(bytes), info) &&
+           info.type == platform::FileType::Directory;
+}
+
 SelfTestShaderHost::SelfTestShaderHost(ModuleLoader& modules) noexcept : modules_(modules) {
+    // 원문 트리가 없는 실행(iOS 앱 번들)은 Sandbox 셰이더를 만들 수 없다(Docs/Design/
+    // IosPlatform.ko.md 7.3절 — 그리기 self-test는 NOT RUN이다).
+    if (!SourcesAvailable()) {
+        return;
+    }
+
     attached_ = AttachHost(modules, SandboxShaderScope::SelfTest).IsOk();
     if (!attached_) {
         return;

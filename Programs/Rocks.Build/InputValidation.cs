@@ -44,6 +44,8 @@ internal static class InputValidation
             NativePlatform.MacOS => OperatingSystem.IsMacOS(),
             // NDK는 Windows·macOS host를 지원한다.
             NativePlatform.Android => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(),
+            // iOS는 Xcode가 있는 macOS host만이다(Docs/Design/IosPlatform.ko.md 3.1절).
+            NativePlatform.IOS => OperatingSystem.IsMacOS(),
             _ => throw new ArgumentException($"Toolchain.Platform: unsupported value {request.Toolchain.Platform}.")
         };
         if (!hostMatches)
@@ -51,9 +53,9 @@ internal static class InputValidation
             throw new PlatformNotSupportedException($"Toolchain.Platform {request.Toolchain.Platform}: this native host is not supported for that target.");
         }
 
-        if (request.Toolchain.Platform == NativePlatform.Android && request.Configuration is NativeConfiguration.Asan or NativeConfiguration.Coverage)
+        if (NativePlatforms.IsMobile(request.Toolchain.Platform) && request.Configuration is NativeConfiguration.Asan or NativeConfiguration.Coverage)
         {
-            throw new ArgumentException($"Toolchain.Platform Android: the {request.Configuration} configuration is not supported yet (use Debug, Development, or Release).");
+            throw new ArgumentException($"Toolchain.Platform {request.Toolchain.Platform}: the {request.Configuration} configuration is not supported yet (use Debug, Development, or Release).");
         }
         // Release는 ThinLTO bitcode object를 만든다. MSVC lib.exe·link.exe는 bitcode를 읽지 못하고, 다른
         // 버전의 LLVM 도구는 새 bitcode를 읽지 못할 수 있으므로 compiler와 같은 폴더의 llvm-lib·lld-link를
@@ -128,6 +130,11 @@ internal static class InputValidation
                 ValidateAndroidPackage(request, module, package);
             }
 
+            if (module.IosPackage is { } iosPackage)
+            {
+                ValidateIosPackage(request, module, iosPackage);
+            }
+
             if (module.WindowsSubsystem != WindowsSubsystem.Console && module.Kind != NativeModuleKind.Executable)
             {
                 throw new ArgumentException($"Module {module.Name}: WindowsSubsystem applies only to executables.");
@@ -179,19 +186,20 @@ internal static class InputValidation
                 ValidateLinkName(module.Name, "Frameworks", framework);
             }
 
-            if (module.Frameworks.Count != 0 && request.Toolchain.Platform != NativePlatform.MacOS)
+            if (module.Frameworks.Count != 0 && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Frameworks are Apple-only, but the toolchain targets " +
-                    $"{request.Toolchain.Platform}. Declare them only when BuildContext.Platform is MacOS.");
+                    $"{request.Toolchain.Platform}. Declare them only when BuildContext.Platform is MacOS or IOS.");
             }
 
-            // Objective-C++(.mm)는 Apple 대상만 컴파일한다(Docs/Design/MacPlatform.ko.md 6절 MD2). 다른 대상에 넘어오면 Apple backend
-            // 폴더를 잘못 고른 규칙이다.
-            string? objectiveCpp = module.Sources.FirstOrDefault(source => ActionGraph.LanguageOf(source) == NativeLanguage.ObjectiveCpp);
-            if (objectiveCpp is not null && request.Toolchain.Platform != NativePlatform.MacOS)
+            // Objective-C++(.mm)·Objective-C(.m)는 Apple 대상만 컴파일한다(Docs/Design/MacPlatform.ko.md 6절 MD2). 다른 대상에 넘어오면
+            // Apple backend 폴더를 잘못 고른 규칙이다.
+            string? objectiveCpp = module.Sources.FirstOrDefault(source =>
+                ActionGraph.LanguageOf(source) is NativeLanguage.ObjectiveCpp or NativeLanguage.ObjectiveC);
+            if (objectiveCpp is not null && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
-                throw new ArgumentException($"Module {module.Name}: Objective-C++ source '{objectiveCpp}' is Apple-only, but the toolchain " +
-                    $"targets {request.Toolchain.Platform}. List .mm sources only when BuildContext.Platform is MacOS.");
+                throw new ArgumentException($"Module {module.Name}: Objective-C/C++ source '{objectiveCpp}' is Apple-only, but the toolchain " +
+                    $"targets {request.Toolchain.Platform}. List .m and .mm sources only when BuildContext.Platform is MacOS or IOS.");
             }
 
             foreach (string define in module.PublicDefines.Concat(module.PrivateDefines).Concat(module.ConsumerDefines))
@@ -273,9 +281,9 @@ internal static class InputValidation
             return;
         }
 
-        if (request.Toolchain.Platform == NativePlatform.Android)
+        if (NativePlatforms.IsMobile(request.Toolchain.Platform))
         {
-            throw new ArgumentException("Modular linking is not supported on Android; use LinkType Monolithic.");
+            throw new ArgumentException($"Modular linking is not supported on {request.Toolchain.Platform}; use LinkType Monolithic.");
         }
 
         if (!LinkTypes.SupportsConfiguration(request.LinkType, request.Configuration))
@@ -394,6 +402,51 @@ internal static class InputValidation
         }
     }
 
+    // iOS 앱 번들 실행 파일(Docs/Design/IosPlatform.ko.md 9절)은 iOS 대상의 Monolithic 실행 파일만 받고, 번들 ID는 점으로 나눈 조각 둘
+    // 이상, 조각마다 영문자·숫자·하이픈이다(Apple CFBundleIdentifier 규칙).
+    private static void ValidateIosPackage(NativeBuildRequest request, NativeModuleInput module, IosPackage package)
+    {
+        if (module.Kind != NativeModuleKind.Executable)
+        {
+            throw new ArgumentException($"Module {module.Name}: IosPackage applies only to executables.");
+        }
+
+        if (request.Toolchain.Platform != NativePlatform.IOS)
+        {
+            throw new ArgumentException($"Module {module.Name}: IosPackage is iOS-only, but the toolchain targets " +
+                $"{request.Toolchain.Platform}. Declare it only when BuildContext.Platform is IOS.");
+        }
+
+        if (request.LinkType != NativeLinkType.Monolithic)
+        {
+            throw new ArgumentException($"Module {module.Name}: an IosPackage executable needs a Monolithic target.");
+        }
+
+        string[] segments = package.BundleIdentifier.Split('.');
+        bool valid = segments.Length >= 2 && segments.All(segment => segment.Length != 0 &&
+            segment.All(value => char.IsAsciiLetterOrDigit(value) || value == '-'));
+        if (!valid)
+        {
+            throw new ArgumentException($"Module {module.Name}: invalid iOS bundle identifier '{package.BundleIdentifier}' " +
+                "(two or more dot-separated segments of ASCII letters, digits and hyphens).");
+        }
+
+        if (package.ResourcesDirectory is string resources && !Path.IsPathFullyQualified(resources))
+        {
+            throw new ArgumentException($"Module {module.Name}: IosPackage resources directory must be an absolute path: {resources}");
+        }
+
+        foreach (string directory in package.RepositoryDirectories ?? [])
+        {
+            if (directory.Length == 0 || Path.IsPathRooted(directory) ||
+                directory.Split('/', '\\').Any(part => part.Length == 0 || part == "." || part == ".."))
+            {
+                throw new ArgumentException($"Module {module.Name}: IosPackage repository directory must be a relative path without " +
+                    $"'.' or '..' segments: {directory}");
+            }
+        }
+    }
+
     // ISPC 원본(NativeModuleInput.IspcSources — Docs/Design/BuildTargets 3.12절 BD46)은 .ispc 경로여야 한다. 같은 basename 둘은 생성 헤더
     // (<원본 이름>_ispc.h)가 겹치므로 거부한다(대소문자를 무시한다 — Windows·macOS 파일 시스템). Android 대상은 지원하지 않는다(쿠커는
     // 데스크톱 호스트에서만 돈다). ISPC 고정 인자는 모듈 인자로 바꿀 수 없다 — 모듈 인자는 C++ compile에만 간다.
@@ -412,9 +465,9 @@ internal static class InputValidation
                 "in a C++ API), or declare the kernel in a third-party library (ThirdParty.json ispcUnits).");
         }
 
-        if (platform == NativePlatform.Android)
+        if (NativePlatforms.IsMobile(platform))
         {
-            throw new ArgumentException($"Module {module.Name}: ISPC sources are not supported for Android targets (Docs/Design/BuildTargets " +
+            throw new ArgumentException($"Module {module.Name}: ISPC sources are not supported for {platform} targets (Docs/Design/BuildTargets " +
                 "section 3.12, BD46). Declare IspcSources only for desktop platforms.");
         }
 

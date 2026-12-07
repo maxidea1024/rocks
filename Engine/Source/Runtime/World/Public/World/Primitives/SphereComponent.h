@@ -50,7 +50,9 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sphereRadius") float sphereRadius_ = DefaultSphereRadius;
+    ROCKS_PROPERTY(ReadOnly, Name = "sphereRadius", Edit, Category = "Shape", Min = 0,
+                   Units = "Centimeters")
+    float sphereRadius_ = DefaultSphereRadius;
 };
 
 } // namespace rocks

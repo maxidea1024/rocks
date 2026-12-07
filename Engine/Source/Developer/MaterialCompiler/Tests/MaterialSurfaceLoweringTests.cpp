@@ -281,6 +281,42 @@ TEST(MaterialSurface_TranslucentOpacity) {
     CHECK(ValueOf(out, opacity->value).op == IrOp::Saturate);
 }
 
+// UI Additive: emissive는 color × saturate(opacity)다(UE SubstrateCreateUIMaterial — opacity를 먼저
+// 0..1로 자른다, UiToolkit 41.4절 결정 3).
+TEST(MaterialSurface_UserInterfaceAdditiveSaturatesOpacity) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid node = fixture.Add("Material.SurfaceUserInterface");
+    const Guid opacity = AddVarying(fixture, 1.5f);
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", node, "Color");
+    fixture.Connect(opacity, "Result", node, "Opacity");
+    fixture.Connect(node, "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, Traits(BlendMode::Additive, MaterialDomain::UserInterface), out));
+    REQUIRE(out.succeeded);
+    const IrResult* emissive = FindEntry(out, IrEntry::Surface, "Emissive");
+    REQUIRE(emissive != nullptr);
+    // emissive 식(곱과 그 성분 넓히기) 안에 opacity의 saturate가 있다(전에는 opacity를 그대로
+    // 곱했다).
+    bool clamped = false;
+    IrValueId pending[] = {emissive->value, NoIrValue, NoIrValue, NoIrValue,
+                           NoIrValue,       NoIrValue, NoIrValue, NoIrValue};
+    usize count = 1;
+    for (usize at = 0; at < count; ++at) {
+        const IrValue& value = ValueOf(out, pending[at]);
+        clamped = clamped || value.op == IrOp::Saturate;
+        for (uint8 operand = 0; operand < value.operandCount && value.op != IrOp::Saturate;
+             ++operand) {
+            if (count < sizeof(pending) / sizeof(pending[0])) {
+                pending[count++] = value.operands[operand];
+            }
+        }
+    }
+
+    CHECK(clamped);
+}
+
 // 번호표에 없는 shading model(PreintegratedSkin)은 UE 이름의 InvalidProperty다.
 TEST(MaterialSurface_UnsupportedShadingModel) {
     TranslatorEnv env;

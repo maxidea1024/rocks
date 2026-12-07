@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -71,6 +72,25 @@ public:
         return skyLight_;
     }
 
+    // 장면 height fog다(28.2절 — present 거짓이면 없다).
+    const RenderHeightFogDesc& HeightFog() const noexcept {
+        return fog_;
+    }
+
+    // 장면 sky atmosphere다(28.5절 — present 거짓이면 없다).
+    const RenderSkyAtmosphereDesc& SkyAtmosphere() const noexcept {
+        return atmosphere_;
+    }
+
+    // 대기 광원 번호(0·1)의 광원이다(28.5절 — 번호마다 색 휘도가 가장 큰 directional, 같으면 행이
+    // 작은 것). 없으면 nullptr다. 대기가 없어도 고른다(원반·산란은 대기가 있을 때만 쓴다).
+    const RenderLightDesc* AtmosphereLight(uint32 index) const noexcept;
+
+    // 행의 조명 색이다(28.5절): 대기가 있고 그 행이 대기 광원이면 색 × 지면 transmittance(UE
+    // GetSunIlluminanceAccountingForSkyAtmospherePerPixelTransmittance — 픽셀마다 transmittance
+    // 끔), 아니면 색 그대로다(UE ResetAtmosphereLightsProperties). GPU 광원 데이터가 쓴다.
+    Vec3d LightingColor(uint32 row) const noexcept;
+
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
     }
@@ -84,12 +104,22 @@ public:
 
 private:
     bool IsLive(RenderLightId id) const noexcept;
+    // 대기 광원과 그 지면 transmittance를 다시 고른다(Apply 끝).
+    void RefreshAtmosphereLights() noexcept;
     void Violation(const char* command, RenderLightId id, const char* reason) noexcept;
 
     Array<uint32> generations_;
     Array<bool> alive_;
     Array<RenderLightDesc> descs_;
     RenderSkyLightDesc skyLight_;
+    RenderHeightFogDesc fog_;
+    RenderSkyAtmosphereDesc atmosphere_;
+    // 대기 광원 행(없으면 NoAtmosphereLightRow)과 그 지면 transmittance다.
+    static constexpr uint32 NoAtmosphereLightRow = NumericLimits<uint32>::Max();
+    uint32 atmosphereRows_[RenderAtmosphereLightCount] = {NoAtmosphereLightRow,
+                                                          NoAtmosphereLightRow};
+    Vec3d atmosphereTransmittance_[RenderAtmosphereLightCount] = {Vec3d(1.0, 1.0, 1.0),
+                                                                  Vec3d(1.0, 1.0, 1.0)};
     uint32 liveCount_ = 0;
     uint64 contractViolations_ = 0;
 };

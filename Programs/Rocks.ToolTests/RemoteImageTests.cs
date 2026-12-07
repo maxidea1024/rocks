@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
@@ -38,8 +37,7 @@ internal static partial class RemoteImageTests
     public static void Register(TestSuite suite, Options options, IReadOnlyDictionary<string, string?> environment, string executable)
     {
         string name = Path.GetFileNameWithoutExtension(executable);
-        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
-            (name != "EngineTests" && name != "EngineModularTests"))
+        if (!HttpTransportTests.HostHasCurlBackend() || (name != "EngineTests" && name != "EngineModularTests"))
         {
             return;
         }

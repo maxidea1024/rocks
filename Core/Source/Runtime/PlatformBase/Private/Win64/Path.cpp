@@ -135,4 +135,26 @@ FileStatus GetStandardDirectory(StandardDirectory kind, char* buffer, usize capa
     return {FileCode::InvalidArgument, 0};
 }
 
+FileStatus SetWorkingDirectory(const char* path) noexcept {
+    if (path == nullptr) {
+        return {FileCode::InvalidArgument, 0};
+    }
+    usize bytes = 0;
+    while (path[bytes] != '\0') {
+        ++bytes;
+    }
+    if (bytes == 0) {
+        return {FileCode::InvalidArgument, 0};
+    }
+    detail::WidePath native;
+    auto valid = native.Initialize(path, bytes);
+    if (!valid) {
+        return valid;
+    }
+    if (!SetCurrentDirectoryW(native.Value())) {
+        return detail::NativeError(GetLastError());
+    }
+    return {};
+}
+
 } // namespace rocks::platform

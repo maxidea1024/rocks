@@ -89,12 +89,25 @@ public:
     PostProcessVolumeProperties VolumeProperties() const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "settings") PostProcessSettings settings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "priority") float priority_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "blendRadius") float blendRadius_ = DefaultBlendRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "blendWeight") float blendWeight_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "postProcessEnabled") bool postProcessEnabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "unbound") bool unbound_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "settings", Edit, Category = "Post Process Volume",
+                   FlattenStruct)
+    PostProcessSettings settings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "priority", Edit, Category = "Post Process Volume",
+                   Help = "Order among overlapping volumes. Higher values win.")
+    float priority_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "blendRadius", Edit, Category = "Post Process Volume", Min = 0,
+                   SliderMax = 6000, Units = "Centimeters",
+                   Help = "Distance outside the volume over which settings blend in.")
+    float blendRadius_ = DefaultBlendRadius;
+    ROCKS_PROPERTY(ReadOnly, Name = "blendWeight", Edit, Category = "Post Process Volume",
+                   SliderMin = 0, SliderMax = 1, Help = "Weight of the settings. One is full.")
+    float blendWeight_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "postProcessEnabled", Edit, Category = "Post Process Volume",
+                   DisplayName = "Enabled")
+    bool postProcessEnabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "unbound", Edit, Category = "Post Process Volume",
+                   Help = "Affect the whole world instead of only the volume.")
+    bool unbound_ = true;
 };
 
 } // namespace rocks

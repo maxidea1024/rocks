@@ -13,9 +13,37 @@ public static class NativeToolchains
     /// </summary>
     public const string NoDefaultConfig = "--no-default-config";
 
-    public static async Task<NativeToolchain> DiscoverAsync(string? compiler = null,
+    public static Task<NativeToolchain> DiscoverAsync(string? compiler = null,
+        CancellationToken cancellationToken = default) => DiscoverHostOrAppleAsync(compiler, null, cancellationToken);
+
+    /// <summary>
+    /// iOS 최소 배포 대상의 기본값이다(Docs/Design/IosPlatform.ko.md 3.1절 ND1). <c>IPHONEOS_DEPLOYMENT_TARGET</c>으로 더 높게만 바꿀 수 있다.
+    /// </summary>
+    public const string IosDeploymentTarget = "17.0";
+
+    /// <summary>
+    /// macOS host에서 iOS를 교차 빌드하는 Xcode toolchain을 찾는다(Docs/Design/IosPlatform.ko.md 3.1절). simulator면
+    /// <c>iphonesimulator</c> SDK와 <c>arm64-apple-ios&lt;버전&gt;-simulator</c>, 아니면 <c>iphoneos</c> SDK와 <c>arm64-apple-ios&lt;버전&gt;</c>이다.
+    /// 컴파일러는 macOS 빌드와 같은 Apple clang이다(compiler를 주면 그것).
+    /// </summary>
+    public static Task<NativeToolchain> DiscoverIosAsync(bool simulator, string? compiler = null,
         CancellationToken cancellationToken = default)
     {
+        if (!OperatingSystem.IsMacOS())
+        {
+            throw new PlatformNotSupportedException("iOS builds require a macOS host with Xcode.");
+        }
+
+        return DiscoverHostOrAppleAsync(compiler, simulator, cancellationToken);
+    }
+
+    // iosSimulator가 null이면 이 host 대상(Windows·macOS), 아니면 iOS(값이 시뮬레이터 여부)다. iOS는 macOS 경로와 같고 SDK·대상 인자만 다르다.
+    private static async Task<NativeToolchain> DiscoverHostOrAppleAsync(string? compiler, bool? iosSimulator,
+        CancellationToken cancellationToken)
+    {
+        bool ios = iosSimulator is not null;
+        NativePlatform targetPlatform = ios ? NativePlatform.IOS : OperatingSystem.IsWindows() ? NativePlatform.Windows : NativePlatform.MacOS;
+        string? sdkName = iosSimulator switch { true => "iphonesimulator", false => "iphoneos", null => null };
         var reported = await NativeEnvironment.CreateReportedAsync(compiler, cancellationToken);
         var environment = reported.Variables;
         bool windows = OperatingSystem.IsWindows();
@@ -108,42 +136,60 @@ public static class NativeToolchains
         else
         {
             xcrun = NativeEnvironment.FindExecutable("xcrun", environment);
-            var sdk = await ProcessRunner.RunAsync(new ProcessSpec(xcrun, ["--show-sdk-path"],
+            // macOS는 SDKROOT·선택된 Xcode의 기본 SDK, iOS는 --sdk로 고른 iphoneos·iphonesimulator SDK다.
+            string[] sdkSelect = sdkName is null ? [] : ["--sdk", sdkName];
+            var sdk = await ProcessRunner.RunAsync(new ProcessSpec(xcrun, [.. sdkSelect, "--show-sdk-path"],
                 Directory.GetCurrentDirectory(), environment), cancellationToken);
             if (sdk.ExitCode != 0 || !Directory.Exists(sdk.StdOut.Trim()))
             {
-                throw new InvalidOperationException("Cannot identify the macOS SDK.");
+                throw new InvalidOperationException(sdkName is null ? "Cannot identify the macOS SDK."
+                    : $"Cannot identify the {sdkName} SDK (install Xcode with the iOS platform): {sdk.StdErr.Trim()}");
             }
 
             string sdkPath = sdk.StdOut.Trim();
             foreach ((string option, string key) in new[] { ("--show-sdk-version", "sdk-version"), ("--show-sdk-build-version", "sdk-build-version") })
             {
-                var sdkVersion = await ProcessRunner.RunAsync(new ProcessSpec(xcrun, [option],
+                var sdkVersion = await ProcessRunner.RunAsync(new ProcessSpec(xcrun, [.. sdkSelect, option],
                     Directory.GetCurrentDirectory(), environment), cancellationToken);
                 if (sdkVersion.ExitCode != 0 || string.IsNullOrWhiteSpace(sdkVersion.StdOut))
                 {
-                    throw new InvalidOperationException("Cannot identify macOS SDK ABI: " + option);
+                    throw new InvalidOperationException($"Cannot identify {sdkName ?? "macOS"} SDK ABI: " + option);
                 }
 
                 sdkAbi.Add(option + "=" + sdkVersion.StdOut.Trim());
                 abiFields.Add(key + "=" + sdkVersion.StdOut.Trim());
             }
 
-            string deployment = EnvironmentValue("MACOSX_DEPLOYMENT_TARGET");
+            string deploymentVariable = ios ? "IPHONEOS_DEPLOYMENT_TARGET" : "MACOSX_DEPLOYMENT_TARGET";
+            string deploymentDefault = ios ? IosDeploymentTarget : "13.0";
+            string deployment = EnvironmentValue(deploymentVariable);
             if (deployment.Length == 0)
             {
-                deployment = "13.0";
+                deployment = deploymentDefault;
             }
 
-            if (!Version.TryParse(deployment, out var minimum) || minimum.Major < 13 ||
+            if (!Version.TryParse(deployment, out var minimum) || minimum < Version.Parse(deploymentDefault) ||
                 deployment.Any(value => !char.IsAsciiDigit(value) && value != '.'))
             {
-                throw new ArgumentException("MACOSX_DEPLOYMENT_TARGET must be a numeric version >= 13.0.");
+                throw new ArgumentException($"{deploymentVariable} must be a numeric version >= {deploymentDefault}.");
             }
 
-            environment["MACOSX_DEPLOYMENT_TARGET"] = deployment;
-            compile.Add("-mmacosx-version-min=" + deployment);
-            link.Add("-mmacosx-version-min=" + deployment);
+            environment[deploymentVariable] = deployment;
+            if (ios)
+            {
+                // iOS는 대상 triple로 배포 대상과 기기·시뮬레이터를 함께 정한다(arm64만 — IosPlatform 3.1절).
+                string target = "--target=arm64-apple-ios" + deployment + (iosSimulator == true ? "-simulator" : "");
+                compile.Add(target);
+                link.Add(target);
+                sdkAbi.Add("sdk=" + sdkName);
+                abiFields.Add("sdk=" + sdkName);
+            }
+            else
+            {
+                compile.Add("-mmacosx-version-min=" + deployment);
+                link.Add("-mmacosx-version-min=" + deployment);
+            }
+
             sdkAbi.Add("deployment=" + deployment);
             abiFields.Add("deployment=" + deployment);
             compile.AddRange(["-isysroot", sdkPath]);
@@ -170,13 +216,13 @@ public static class NativeToolchains
         }
 
         (string? stlHeader, string? stlProblem) = windows ? ReadStlHeader(EnvironmentValue("VCToolsInstallDir")) : (null, null);
-        var abi = new List<string> { "rocks-native-abi-v2", windows ? "Windows" : "MacOS", RuntimeInformation.ProcessArchitecture.ToString() };
+        var abi = new List<string> { "rocks-native-abi-v2", targetPlatform.ToString(), RuntimeInformation.ProcessArchitecture.ToString() };
         abi.AddRange(AbiVersionLines(version.StdOut, compilerVersion, triple));
         abi.AddRange(sdkAbi);
         abiFields.Sort(StringComparer.Ordinal);
         return new NativeToolchain
         {
-            Platform = windows ? NativePlatform.Windows : NativePlatform.MacOS,
+            Platform = targetPlatform,
             CompilerPath = compilerPath,
             ArchiverPath = archiver,
             LinkerPath = linker,
@@ -188,7 +234,7 @@ public static class NativeToolchains
             FingerprintPaths = paths.Distinct(PathComparer).ToArray(),
             RuntimeFiles = runtime,
             CompilerVersion = compilerVersion,
-            ToolchainVerified = ToolchainCheck.Verify(windows ? NativePlatform.Windows : NativePlatform.MacOS, compilerVersion, stlHeader),
+            ToolchainVerified = ToolchainCheck.Verify(targetPlatform, compilerVersion, stlHeader),
             StlClangCheck = windows ? ToolchainCheck.StlStatus(stlHeader, stlProblem) : null,
             TargetTriple = triple,
             CompilerDigest = compilerDigest,

@@ -834,6 +834,12 @@ public:
     // 할당 실패면 장부를 그대로 둔다(다음 갱신 때 다시 계산한다).
     void UpdateOverlaps() noexcept override;
 
+    // 물리 볼륨을 고른다(UE UPrimitiveComponent::UpdatePhysicsVolume — Docs/Design/EngineRuntime
+    // 35.14절). World 볼륨 목록이 비면 기본 볼륨, overlap 이벤트·질의 충돌이 켜져 있으면 겹침
+    // 장부의 볼륨(상대가 generateOverlapEvents) 가운데 priority 최대 + IsOverlapInVolume, 아니면
+    // 자기 형상 overlap 질의(볼륨 bounds와 겹칠 때만)의 볼륨에서 같은 규칙이다.
+    void UpdatePhysicsVolume(bool notify) noexcept override;
+
     // 물리 결과를 컴포넌트에 쓴다(Docs/Design/PhysicsModule 3.4절 — Physics의 PhysicsResults만
     // 부른다). 월드 위치(cm)·회전으로 옮기되 자기 body로 되돌려 보내지 않는다(UE
     // MOVECOMP_SkipPhysicsMove). 부착된 자식은 따라가고 자기 body를 옮긴다. 오류: 이동 실패(그대로
@@ -853,27 +859,29 @@ public:
     //          const HitResult& sweep) noexcept { ... });
     //
     // Actor·컴포넌트 인자는 WeakObjectRef다(Sparks가 객체 인자로 받는다 — SparksBinding B14).
-    ROCKS_PROPERTY(Params = "hitComponent,otherActor,otherComponent,normalImpulse,hit")
+    ROCKS_PROPERTY(Category = "Collision",
+                   Params = "hitComponent,otherActor,otherComponent,normalImpulse,hit")
     Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
           WeakObjectRef<PrimitiveComponent>, Vec3d, const HitResult&>
         componentHit;
-    ROCKS_PROPERTY(Params = "overlappedComponent,otherActor,otherComponent,fromSweep,sweepResult")
+    ROCKS_PROPERTY(Category = "Collision",
+                   Params = "overlappedComponent,otherActor,otherComponent,fromSweep,sweepResult")
     Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
           WeakObjectRef<PrimitiveComponent>, bool, const HitResult&>
         componentOverlapBegan;
-    ROCKS_PROPERTY(Params = "overlappedComponent,otherActor,otherComponent")
+    ROCKS_PROPERTY(Category = "Collision", Params = "overlappedComponent,otherActor,otherComponent")
     Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
           WeakObjectRef<PrimitiveComponent>>
         componentOverlapEnded;
 
     // 깨움·잠듦 이벤트다(UE OnComponentWake·OnComponentSleep — 7.1.19절, generateWakeEvents일
     // 때만, 결과 반영 때 컴포넌트 자세 반영 뒤). 뼈 이름 인자는 skeletal(CM7) 때 더한다.
-    ROCKS_PROPERTY(Params = "wakingComponent")
+    ROCKS_PROPERTY(Category = "Collision", Params = "wakingComponent")
     Event<WeakObjectRef<PrimitiveComponent>> componentWake;
-    ROCKS_PROPERTY(Params = "sleepingComponent")
+    ROCKS_PROPERTY(Category = "Collision", Params = "sleepingComponent")
     Event<WeakObjectRef<PrimitiveComponent>> componentSleep;
     // 물리 body를 만들었거나(Created) 지웠다(Destroyed — UE OnComponentPhysicsStateChanged).
-    ROCKS_PROPERTY(Params = "changedComponent,stateChange")
+    ROCKS_PROPERTY(Category = "Physics", Params = "changedComponent,stateChange")
     Event<WeakObjectRef<PrimitiveComponent>, ComponentPhysicsStateChange>
         componentPhysicsStateChanged;
 
@@ -922,56 +930,147 @@ protected:
     }
 
     // 파생 생성자가 기본값을 바꾼다(UE 파생 생성자처럼 — Shape castDynamicShadow 등).
-    ROCKS_PROPERTY(ReadOnly, Name = "minDrawDistance") float minDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "desiredMaxDrawDistance") float desiredMaxDrawDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "neverDistanceCull") bool neverDistanceCull_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowCullDistanceVolume") bool allowCullDistanceVolume_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadow") bool castShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castDynamicShadow") bool castDynamicShadow_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castStaticShadow") bool castStaticShadow_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castContactShadow") bool castContactShadow_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "castFarShadow") bool castFarShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castInsetShadow") bool castInsetShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castHiddenShadow") bool castHiddenShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castCinematicShadow") bool castCinematicShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castShadowAsTwoSided") bool castShadowAsTwoSided_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "selfShadowOnly") bool selfShadowOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "castVolumetricTranslucentShadow")
+    ROCKS_PROPERTY(ReadOnly, Name = "minDrawDistance", Edit, Advanced, Category = "LOD", Min = 0,
+                   Units = "Centimeters", Help = "Distance below which the primitive is not drawn.")
+    float minDrawDistance_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "desiredMaxDrawDistance", Edit, Advanced, Category = "LOD",
+                   Min = 0, Units = "Centimeters",
+                   Help = "Distance beyond which the primitive is not drawn. Zero means no limit.")
+    float desiredMaxDrawDistance_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "neverDistanceCull", Edit, Advanced, Category = "LOD",
+                   Help = "Ignore distance culling, including cull distance volumes.")
+    bool neverDistanceCull_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "allowCullDistanceVolume", Edit, Advanced, Category = "LOD",
+                   Help = "Let cull distance volumes set the draw distance.")
+    bool allowCullDistanceVolume_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castShadow", Edit, Category = "Lighting",
+                   Help = "Whether the primitive casts shadows.")
+    bool castShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castDynamicShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Dynamic Shadow",
+                   Help = "Cast shadows from movable lights.")
+    bool castDynamicShadow_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castStaticShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Static Shadow",
+                   Help = "Cast shadows into baked lighting.")
+    bool castStaticShadow_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castContactShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Contact Shadow",
+                   Help = "Cast screen-space contact shadows.")
+    bool castContactShadow_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "castFarShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Far Shadow",
+                   Help = "Cast shadows in the far cascades of directional lights.")
+    bool castFarShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castInsetShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow && !selfShadowOnly", DisplayName = "Dynamic Inset Shadow",
+                   Help = "Use a per-object shadow for higher shadow resolution.")
+    bool castInsetShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castHiddenShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Hidden Shadow",
+                   Help = "Cast shadows even when the primitive is hidden.")
+    bool castHiddenShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castCinematicShadow", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow && mobility == ComponentMobility::Movable",
+                   Help = "Cast shadows only from lights that allow cinematic shadows.")
+    bool castCinematicShadow_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castShadowAsTwoSided", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", DisplayName = "Shadow Two Sided",
+                   Help = "Cast shadows from both faces of each triangle.")
+    bool castShadowAsTwoSided_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selfShadowOnly", Edit, Advanced, Category = "Lighting",
+                   EnableIf = "castShadow", Help = "Shadow only the primitive itself.")
+    bool selfShadowOnly_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castVolumetricTranslucentShadow", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "castShadow",
+                   DisplayName = "Volumetric Translucent Shadow",
+                   Help = "Cast shadows from translucent materials using volume lighting.")
     bool castVolumetricTranslucentShadow_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "receiveMobileCsmShadows") bool receiveMobileCsmShadows_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "singleSampleShadowFromStationaryLights")
+    ROCKS_PROPERTY(ReadOnly, Name = "receiveMobileCsmShadows", Edit, Advanced, Category = "Mobile",
+                   DisplayName = "Receive CSM Shadows",
+                   Help = "Receive cascaded shadows from the directional light on mobile.")
+    bool receiveMobileCsmShadows_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "singleSampleShadowFromStationaryLights", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "mobility != ComponentMobility::Static",
+                   Help = "Use a single shadow sample per primitive for stationary lights.")
     bool singleSampleShadowFromStationaryLights_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectDynamicIndirectLighting")
+    ROCKS_PROPERTY(ReadOnly, Name = "affectDynamicIndirectLighting", Edit, Advanced,
+                   Category = "Lighting", Help = "Contribute to dynamic indirect lighting.")
     bool affectDynamicIndirectLighting_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "affectDistanceFieldLighting")
+    ROCKS_PROPERTY(ReadOnly, Name = "affectDistanceFieldLighting", Edit, Advanced,
+                   Category = "Lighting",
+                   Help = "Contribute to distance field lighting and shadows.")
     bool affectDistanceFieldLighting_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "receivesDecals") bool receivesDecals_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderInMainPass") bool renderInMainPass_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderInDepthPass") bool renderInDepthPass_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInReflectionCaptures")
+    ROCKS_PROPERTY(ReadOnly, Name = "receivesDecals", Edit, Advanced, Category = "Rendering")
+    bool receivesDecals_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "renderInMainPass", Edit, Advanced, Category = "Rendering",
+                   Help = "Draw the primitive in the main pass.")
+    bool renderInMainPass_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "renderInDepthPass", Edit, Advanced, Category = "Rendering",
+                   EnableIf = "!renderInMainPass",
+                   Help = "Draw the primitive in the depth pass when it is not in the main pass.")
+    bool renderInDepthPass_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "visibleInReflectionCaptures", Edit, Advanced,
+                   Category = "Rendering")
     bool visibleInReflectionCaptures_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInRealTimeSkyCaptures")
+    ROCKS_PROPERTY(ReadOnly, Name = "visibleInRealTimeSkyCaptures", Edit, Advanced,
+                   Category = "Rendering")
     bool visibleInRealTimeSkyCaptures_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibleInSceneCaptureOnly")
+    ROCKS_PROPERTY(ReadOnly, Name = "visibleInSceneCaptureOnly", Edit, Advanced,
+                   Category = "Rendering", Help = "Visible only in scene captures.")
     bool visibleInSceneCaptureOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "hiddenInSceneCapture") bool hiddenInSceneCapture_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ownerNoSee") bool ownerNoSee_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "onlyOwnerSee") bool onlyOwnerSee_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "holdout") bool holdout_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "treatAsBackgroundForOcclusion")
+    ROCKS_PROPERTY(ReadOnly, Name = "hiddenInSceneCapture", Edit, Advanced, Category = "Rendering",
+                   Help = "Not drawn in scene captures.")
+    bool hiddenInSceneCapture_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "ownerNoSee", Edit, Advanced, Category = "Rendering",
+                   Help = "Hide the primitive from the view of its owner.")
+    bool ownerNoSee_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "onlyOwnerSee", Edit, Advanced, Category = "Rendering",
+                   Help = "Show the primitive only in the view of its owner.")
+    bool onlyOwnerSee_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "holdout", Edit, Advanced, Category = "Rendering",
+                   Help = "Render as a holdout that cuts out the image alpha.")
+    bool holdout_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "treatAsBackgroundForOcclusion", Edit, Advanced,
+                   Category = "Rendering",
+                   Help = "Treat the primitive as background when testing occlusion.")
     bool treatAsBackgroundForOcclusion_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useAsOccluder") bool useAsOccluder_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "renderCustomDepth") bool renderCustomDepth_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "customDepthStencilValue") int32 customDepthStencilValue_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "customDepthStencilWriteMask")
+    ROCKS_PROPERTY(ReadOnly, Name = "useAsOccluder", Edit, Advanced, Category = "Rendering",
+                   Help = "Use the primitive to occlude others.")
+    bool useAsOccluder_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "renderCustomDepth", Edit, Advanced, Category = "Rendering",
+                   DisplayName = "Render CustomDepth Pass",
+                   Help = "Draw the primitive into the custom depth buffer.")
+    bool renderCustomDepth_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "customDepthStencilValue", Edit, Advanced,
+                   Category = "Rendering", EnableIf = "renderCustomDepth", Min = 0, Max = 255,
+                   DisplayName = "CustomDepth Stencil Value",
+                   Help = "Stencil value written with custom depth.")
+    int32 customDepthStencilValue_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "customDepthStencilWriteMask", Edit, Advanced,
+                   Category = "Rendering", EnableIf = "renderCustomDepth",
+                   Help = "Stencil bits written with custom depth.")
     RendererStencilMask customDepthStencilWriteMask_ = RendererStencilMask::Default;
-    ROCKS_PROPERTY(ReadOnly, Name = "translucencySortPriority") int32 translucencySortPriority_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "translucencySortDistanceOffset")
+    ROCKS_PROPERTY(ReadOnly, Name = "translucencySortPriority", Edit, Advanced,
+                   Category = "Rendering",
+                   Help = "Sort order among translucent primitives. Higher values draw later.")
+    int32 translucencySortPriority_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "translucencySortDistanceOffset", Edit, Advanced,
+                   Category = "Rendering", Units = "Centimeters",
+                   Help = "Offset added to the camera distance used to sort translucency.")
     float translucencySortDistanceOffset_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "lightingChannels") rocks::LightingChannels lightingChannels_;
-    ROCKS_PROPERTY(ReadOnly, Name = "boundsScale") float boundsScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "generateOverlapEvents") bool generateOverlapEvents_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn")
+    ROCKS_PROPERTY(ReadOnly, Name = "lightingChannels", Edit, Advanced, Category = "Lighting",
+                   Help = "Lighting channels that affect the primitive.")
+    rocks::LightingChannels lightingChannels_;
+    ROCKS_PROPERTY(ReadOnly, Name = "boundsScale", Edit, Advanced, Category = "Rendering", Min = 0,
+                   ExclusiveMin, SliderMin = 1, SliderMax = 10,
+                   Help = "Scale applied to the bounds used for culling.")
+    float boundsScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "generateOverlapEvents", Edit, Category = "Collision",
+                   Help = "Generate overlap events with other primitives.")
+    bool generateOverlapEvents_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
+                   Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
 
 protected:
@@ -1148,8 +1247,12 @@ private:
     Result<void> EditCustomCollision(Edit&& edit) noexcept;
 
     // 빈 값 = 클래스 기본(DefaultCollisionProfileName).
-    ROCKS_PROPERTY(ReadOnly, Name = "collisionProfileName") String collisionProfileName_;
-    ROCKS_PROPERTY(ReadOnly, Name = "bodySettings") BodySettings bodySettings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "collisionProfileName", Edit, Category = "Collision",
+                   DisplayName = "Collision Presets",
+                   Help = "Collision profile name. Empty uses the class default profile.")
+    String collisionProfileName_;
+    ROCKS_PROPERTY(ReadOnly, Name = "bodySettings", Edit, Category = "Collision", FlattenStruct)
+    BodySettings bodySettings_;
     // 실효 body 물리 재질 값이다(실행 상태 — 원천은 재질 에셋 참조, PH7a2).
     ROCKS_NATIVE() BodyMaterial bodyMaterial_;
     // 해석 접점이 넣은 override 재질 값이다(실행 상태 — hasOverrideMaterial_이 참일 때만 뜻이
@@ -1158,10 +1261,18 @@ private:
     ROCKS_NATIVE() bool hasOverrideMaterial_ = false;
     // body(또는 weld 부분)에 들어간 재질 값이다(접촉 값만 바꿀 때 질량 값을 두려고 쥔다).
     ROCKS_NATIVE() BodyMaterial sceneMaterial_;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse") bool ignoreRadialImpulse_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce") bool ignoreRadialForce_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "returnMaterialOnMove") bool returnMaterialOnMove_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "traceComplexOnMove") bool traceComplexOnMove_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialImpulse", Edit, Category = "Physics",
+                   Help = "Ignore radial impulses.")
+    bool ignoreRadialImpulse_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "ignoreRadialForce", Edit, Category = "Physics",
+                   Help = "Ignore radial forces.")
+    bool ignoreRadialForce_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "returnMaterialOnMove", Edit, Advanced, Category = "Collision",
+                   Help = "Return the physical material in sweep hits when moving.")
+    bool returnMaterialOnMove_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "traceComplexOnMove", Edit, Advanced, Category = "Collision",
+                   Help = "Sweep against complex collision when moving.")
+    bool traceComplexOnMove_ = false;
     // 물리 body다(실행 상태 — 저장하지 않는다).
     ROCKS_NATIVE() PhysicsBodyHandle bodyHandle_;
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).

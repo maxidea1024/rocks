@@ -1,6 +1,7 @@
 #include <SoundGraph/SoundGraphInstance.h>
 
 #include <Core/Move.h>
+#include <SoundGraph/SoundGraphServices.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
@@ -85,6 +86,29 @@ void StoreSoundBits(void* slot, SoundPinType type, uint64 bits) noexcept {
 
         break;
     }
+}
+
+// 값 칸(Float·Int·Bool·Time)을 64비트 표현으로 읽는다(감시 칸 — StoreSoundBits의 반대).
+uint64 LoadWatchBits(const void* slot, SoundPinType type) noexcept {
+    uint64 bits = 0;
+    switch (type) {
+    case SoundPinType::Float:
+        platform::MemoryCopy(&bits, slot, sizeof(float));
+        break;
+    case SoundPinType::Int:
+        platform::MemoryCopy(&bits, slot, sizeof(int32));
+        break;
+    case SoundPinType::Bool:
+        bits = *static_cast<const bool*>(slot) ? 1u : 0u;
+        break;
+    case SoundPinType::Time:
+        platform::MemoryCopy(&bits, slot, sizeof(double));
+        break;
+    default:
+        break;
+    }
+
+    return bits;
 }
 
 bool IsSoundValueType(SoundPinType type) noexcept {
@@ -360,10 +384,46 @@ void SoundGraphInstance::RenderBlock() noexcept {
         context.frames = SoundGraphBlockFrames;
         node.type->execute(nodeStates_[index], context);
     }
+
+    if (environment_.services != nullptr) {
+        PublishWatches();
+    }
+}
+
+// 칸 program이 이 프로그램인 값 출력만 감시 칸에 쓴다(3.57.44절 f7a1b). 값은 release 저장,
+// Trigger는 이 블록 trigger 수를 더하고 String은 쓰지 않는다. 블록 수는 마지막에 올린다(값을 본 뒤
+// 읽는 제어 쪽이 acquire로 짝짓는다).
+void SoundGraphInstance::PublishWatches() noexcept {
+    const Span<const SoundGraphValueOutput> outputs = program_->ValueOutputs();
+    for (usize index = 0; index < outputs.Size(); ++index) {
+        SoundGraphWatchCell& cell = environment_.services->watches[index];
+        if (platform::AtomicLoad<platform::MemoryOrder::Acquire>(&cell.program) != program_.Get()) {
+            continue;
+        }
+
+        const SoundGraphValueOutput& output = outputs[index];
+        const void* slot = SlotAddress(output.slot);
+        if (output.type == SoundPinType::Trigger) {
+            const uint32 count = static_cast<const TriggerBuffer*>(slot)->count;
+            if (count != 0) {
+                (void)platform::AtomicFetchAdd<platform::MemoryOrder::Release>(&cell.triggers,
+                                                                               count);
+            }
+        } else if (output.type != SoundPinType::String) {
+            platform::AtomicStore<platform::MemoryOrder::Release>(&cell.bits,
+                                                                  LoadWatchBits(slot, output.type));
+        }
+
+        (void)platform::AtomicFetchAdd<platform::MemoryOrder::Release>(&cell.blocks, 1);
+    }
 }
 
 const float* SoundGraphInstance::Output(uint32 channel) const noexcept {
     return static_cast<const float*>(SlotAddress(program_->OutputSlot(channel)));
+}
+
+const void* SoundGraphInstance::ValueOutput(uint32 index) const noexcept {
+    return SlotAddress(program_->ValueOutputs()[index].slot);
 }
 
 uint32 SoundGraphInstance::FinishedFrame() const noexcept {

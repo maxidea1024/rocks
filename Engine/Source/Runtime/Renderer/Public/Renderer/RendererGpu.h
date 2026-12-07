@@ -18,6 +18,9 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/DistortionGpu.h>
+#include <Renderer/HeightFogGpu.h>
+#include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
@@ -71,6 +74,9 @@ inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 
 // 장면 색 형식이다(23.5절 RB5 — clear (0, 0, 0, 0), base pass가 emissive × preExposure를 쓴다).
 inline constexpr graphics::PixelFormat RendererSceneColorFormat =
+    graphics::PixelFormat::RGBA16Float;
+// 굴절 누적 텍스처 형식이다(28.4절 RS5c — UE PF_FloatRGBA, offset 양수부·음수부).
+inline constexpr graphics::PixelFormat RendererDistortionFormat =
     graphics::PixelFormat::RGBA16Float;
 // GBuffer A·B·C 형식이다(25.3절 — UE r.GBufferFormat 1, Renderer/GBufferEncoding.h 배치). 모두
 // 0으로 지운다(A = 0·B.a = Unlit — 조명 pass가 건너뛴다).
@@ -130,6 +136,13 @@ struct RendererSceneOutput {
     GraphBuffer cullingFlags{};
     bool occlusion = false;
     GraphTexture occlusionHzb{};
+    // sky atmosphere LUT(28.5절 RS5d2 — 시험·진단이 export해 읽는다, 대기가 없거나 머티리얼 pass가
+    // 없는 view는 비어 있다): 장면 transmittance·다중 산란(장면의 view들이 같은 텍스처)과 view sky
+    // view·AP 볼륨이다.
+    GraphTexture skyTransmittanceLut{};
+    GraphTexture skyMultiScatteringLut{};
+    GraphTexture skyViewLut{};
+    GraphTexture skyAerialPerspectiveVolume{};
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -255,8 +268,8 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator), latestHzb(allocator),
-              previousHzb(allocator) {
+            : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator) {
         }
 
         RenderSceneId scene;
@@ -270,6 +283,10 @@ private:
         Array<UniquePtr<ConstantBlock>> viewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
+        // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> fogConstants;
+        // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> skyAtmosphereConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -332,7 +349,7 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              textures(allocator) {
+              translucent(allocator), distortion(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -349,6 +366,12 @@ private:
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;
+        // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
+        MaterialPassShaders translucent;
+        bool hasTranslucent = false;
+        // 굴절 누적 pass(28.4절 — 굴절 머티리얼)다.
+        MaterialPassShaders distortion;
+        bool hasDistortion = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -397,6 +420,8 @@ private:
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> FogConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> SkyAtmosphereConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<void> PrepareHzb(graphics::Device& device, PipelineCache& cache) noexcept;
     const SceneBuffers* FindScene(RenderSceneId scene) const noexcept;
     void ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept;
@@ -420,6 +445,11 @@ private:
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
+    HeightFogShaders heightFog_;
+    // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
+    SkyAtmosphereShaders skyAtmosphere_;
+    // 굴절 적용 pass(28.4절 RS5c)다.
+    DistortionShaders distortion_;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

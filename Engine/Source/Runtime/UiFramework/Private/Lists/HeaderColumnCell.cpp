@@ -11,7 +11,7 @@ HeaderColumnCell::HeaderColumnCell(Allocator& allocator) noexcept
     : Button(allocator), allocator_(allocator) {
 }
 
-Result<void> HeaderColumnCell::Initialize(const SharedPtr<TextLabel>& label,
+Result<void> HeaderColumnCell::Initialize(const SharedPtr<Element>& content,
                                           StackAlignment align) noexcept {
     auto icon = SharedPtr<Image>::TryMake(allocator_, allocator_);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
@@ -22,8 +22,8 @@ Result<void> HeaderColumnCell::Initialize(const SharedPtr<TextLabel>& label,
     // 글자 | 화살표(UE 121–140행 — 화살표는 글자 오른쪽 간격 4).
     StackPanel::SlotArgs slots[2] = {};
     usize count = 0;
-    if (label) {
-        slots[count++] = {.align = StackAlignment::Center, .content = label};
+    if (content) {
+        slots[count++] = {.align = StackAlignment::Center, .content = content};
     }
 
     slots[count++] = {.align = StackAlignment::Center, .content = icon.Value()};

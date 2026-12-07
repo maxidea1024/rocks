@@ -189,10 +189,20 @@ internal static class IspcTests
     private static void DependencyParser(string fixture)
     {
         string cwd = Path.Combine(fixture, "stage");
-        IReadOnlyList<string> parsed = IspcTools.ParseDependencies("../a b/k.ispc\r\n../a b\\inc.isph\n\n../a b/k.ispc\n" + Path.Combine(fixture, "abs.isph") + "\n", cwd);
+        // '\\' is a separator only on Windows (elsewhere it is a file name character), so the mixed separator line is Windows-only.
+        string include = OperatingSystem.IsWindows() ? "../a b\\inc.isph" : "../a b/inc.isph";
+        IReadOnlyList<string> parsed = IspcTools.ParseDependencies("../a b/k.ispc\r\n" + include + "\n\n../a b/k.ispc\n" + Path.Combine(fixture, "abs.isph") + "\n", cwd);
         Check(parsed.SequenceEqual([Path.GetFullPath(Path.Combine(fixture, "a b", "k.ispc")), Path.GetFullPath(Path.Combine(fixture, "a b", "inc.isph")),
             Path.Combine(fixture, "abs.isph")]), "ISPC dependency lines: " + string.Join(" | ", parsed));
         Check(IspcTools.ParseDependencies("", cwd).Count == 0, "an empty ISPC dependency file has no dependencies");
+        if (!OperatingSystem.IsWindows())
+        {
+            // ISPC escapes bytes outside ASCII as three octal digits (measured on macOS): "\355\225\234\352\270\200" is "한글".
+            IReadOnlyList<string> escaped = IspcTools.ParseDependencies("../\\355\\225\\234\\352\\270\\200 dir/inc.isph\n", cwd);
+            Check(escaped.SequenceEqual([Path.GetFullPath(Path.Combine(fixture, "한글 dir", "inc.isph"))]),
+                "ISPC octal escaped dependency: " + string.Join(" | ", escaped));
+        }
+
         try
         {
             IspcTools.ParseDependencies("a\0b\n", cwd);

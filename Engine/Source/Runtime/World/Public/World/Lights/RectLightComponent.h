@@ -63,10 +63,18 @@ public:
     Result<void> SetBarnDoorLength(float length) noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceWidth") float sourceWidth_ = DefaultSourceSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceHeight") float sourceHeight_ = DefaultSourceSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "barnDoorAngle") float barnDoorAngle_ = MaxBarnDoorAngle;
-    ROCKS_PROPERTY(ReadOnly, Name = "barnDoorLength") float barnDoorLength_ = DefaultBarnDoorLength;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceWidth", Edit, Category = "Light", Min = 1, Max = 100000,
+                   SliderMax = 1000, Units = "Centimeters")
+    float sourceWidth_ = DefaultSourceSize;
+    ROCKS_PROPERTY(ReadOnly, Name = "sourceHeight", Edit, Category = "Light", Min = 1, Max = 100000,
+                   SliderMax = 1000, Units = "Centimeters")
+    float sourceHeight_ = DefaultSourceSize;
+    ROCKS_PROPERTY(ReadOnly, Name = "barnDoorAngle", Edit, Category = "Light", Min = 0, Max = 88,
+                   Units = "Degrees", Help = "Angle of the barn doors around the light.")
+    float barnDoorAngle_ = MaxBarnDoorAngle;
+    ROCKS_PROPERTY(ReadOnly, Name = "barnDoorLength", Edit, Category = "Light", Min = 0.1,
+                   Units = "Centimeters", Help = "Length of the barn doors.")
+    float barnDoorLength_ = DefaultBarnDoorLength;
 };
 
 } // namespace rocks

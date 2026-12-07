@@ -196,6 +196,12 @@ TEST(Config_HotReloadWatcherEventReachesSyncPoint) {
     REQUIRE(LoadConfigFiles(context, platform::PhysicalFileSystem()));
     REQUIRE(context.Sync());
     ConfigFileReloader reloader(context, platform::PhysicalFileSystem());
+    if constexpr (IsIOS) {
+        // iOS에는 디렉터리 감시가 없다(Docs/Design/IosPlatform.ko.md 4절): 감시기 시작이 실패를
+        // 알린다.
+        CHECK(!reloader.Start(true));
+        return;
+    }
     REQUIRE(reloader.Start(true));
 
     REQUIRE(paths.tree.Write("Game/Config/Render.json", R"({"RenderGraph": {"maxPasses": 70}})"));

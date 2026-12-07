@@ -11,6 +11,11 @@ constexpr usize NineSliceAxisCount = 3;
 constexpr usize NineSlicePieceCount = NineSliceAxisCount * NineSliceAxisCount;
 constexpr usize NineSliceEdgeCount = NineSliceAxisCount + 1;
 
+// 글리프를 다시 래스터하는 배율의 단위(1/16)와 상한이다. 상한을 넘는 확대는 늘려 그린다(글리프
+// 하나가 atlas를 넘지 않게).
+constexpr float GlyphScaleSteps = 16;
+constexpr float MaxGlyphRasterScale = 8;
+
 } // namespace
 
 PaintList::PaintList(Allocator& allocator) noexcept
@@ -76,23 +81,59 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다.
     const AffineTransform2D& render = geometry.render;
     const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
+    // 다시 래스터할 배율이다(0이면 늘려 그린다). 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가
+    // cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
+    float rasterScale = 0;
+    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
+        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
+        if (quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale) {
+            rasterScale = quantized;
+        }
+    }
+
     for (const PaintGlyph& glyph : glyphs) {
         if (glyph.size.x == 0 || glyph.size.y == 0) {
             continue;
         }
 
         Vec2 position = glyph.position;
-        if (snap) {
+        Vec2 size = glyph.size;
+        SlotHandle resource = glyph.resource;
+        Box2<float> uv = glyph.uv;
+        bool placed = false;
+        if (rasterScale > 0 && glyph.source.resolver != nullptr) {
+            // 펜 위치를 창 픽셀에 맞추고 그 배율 래스터의 정수 bearing을 더한다(UE와 같다).
+            auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale);
+            if (resolved) {
+                const ResolvedGlyph& raster = resolved.Value();
+                if (raster.size.x <= 0 || raster.size.y <= 0) {
+                    continue;
+                }
+
+                const Vec2 pen = position + glyph.source.penOffset;
+                const Vec2 window = render.Apply(pen);
+                position.x =
+                    pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
+                position.y =
+                    pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
+                size = {raster.size.x / render.m00, raster.size.y / render.m11};
+                resource = raster.resource;
+                uv = raster.uv;
+                placed = true;
+            }
+        }
+
+        if (!placed && snap) {
             const Vec2 window = render.Apply(position);
             position.x += (math::Round(window.x) - window.x) / render.m00;
             position.y += (math::Round(window.y) - window.y) / render.m11;
         }
 
         const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
-        PaintBox box{geometry.MakeChild(glyph.size, offset, {}, {}), tint(glyph.tint), layer};
-        box.resource = glyph.resource;
-        box.uvStart = glyph.uv.min;
-        box.uvEnd = glyph.uv.max;
+        PaintBox box{geometry.MakeChild(size, offset, {}, {}), tint(glyph.tint), layer};
+        box.resource = resource;
+        box.uvStart = uv.min;
+        box.uvEnd = uv.max;
         auto added = TryAddBox(box);
         if (!added) {
             return added;
@@ -208,7 +249,9 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
     }
 
     PaintBox box{geometry, tint, layer};
-    box.resource = brush.resource;
+    box.resource = brush.material.IsNull() ? brush.resource : SlotHandle{};
+    box.material = brush.material;
+    box.materialSize = geometry.size;
     const bool crop = region.min != Vec2{} || region.max != geometry.size;
     const auto addPiece = [&](Vec2 origin) noexcept -> Result<void> {
         if (crop) {
@@ -227,8 +270,10 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
             box.uvEnd = uv + Vec2{span.x * ((end.x - origin.x) / extent.x),
                                   span.y * ((end.y - origin.y) / extent.y)};
             box.geometry = geometry.MakeChild(end - start, {1, 0, 0, 1, start.x, start.y}, {}, {});
+            origin = start;
         }
 
+        box.materialOrigin = origin;
         return TryAddBox(box);
     };
     if (brush.mode == BrushMode::RoundedBox) {
@@ -246,7 +291,7 @@ Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush&
 
     if (brush.mode == BrushMode::Image) {
         Box2<float> uv = brush.uv;
-        if (!brush.vectorImage.IsNull()) {
+        if (!brush.vectorImage.IsNull() && brush.material.IsNull()) {
             // 벡터 brush: 그릴 화소 크기로 래스터화한 자리로 바꾼다(17.2절). 화소 크기는 로컬 크기
             // x 누적 변환의 두 열 길이를 반올림한 것이다(UE FVectorCacheKey는 IntPoint로 버린다 —
             // float 오차로 1 px 큰 래스터가 생기지 않게 반올림한다).

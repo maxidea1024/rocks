@@ -81,11 +81,19 @@ internal static partial class ModuleMetaTests
             // 모듈 생성 소스는 두 등록 함수를 정의한다. public 함수는 import한 모듈을 먼저 등록하고 이 모듈 타입을 base 먼저(헤더를 건너)
             // 등록한다. private 함수는 public 함수를 먼저 부른 뒤 private 타입만 등록한다. 함수마다 자기 모듈 키를 가진다.
             string source = File.ReadAllText(layout.ModuleSource("Upper"));
-            foreach (string include in new[] { "Upper/Upper.module.generated.h", "Upper/Upper.private.module.generated.h", "Lower/Lower.module.generated.h",
+            foreach (string include in new[] { "Upper/Upper.module.generated.h", "Upper/Upper.private.module.generated.h",
                          "Upper/Value.generated.h", "Upper/Leaf.generated.h", "Upper/Detail.generated.h" })
             {
                 Verify.Contains($"#include <{include}>", source, "module source include");
             }
+
+            // 의존 모듈의 등록 함수는 그 모듈 생성 헤더를 include하지 않고 기본 인자 없이 직접 선언한다(import는 도달, include 루트는
+            // 보임이라 비공개 의존 쪽 모듈의 헤더가 보이지 않을 수 있다 — ReflectionGeneratedSources 5.5절 개정 8).
+            Verify.That(!source.Contains("Lower/Lower.module.generated.h", StringComparison.Ordinal), "module source must not include a dependency module header:\n" + source);
+            string declaration = "::rocks::Result<void> RegisterModuleTypes(::rocks::ModuleRegistration& registration, const ::rocks::ModuleLease& module) noexcept;";
+            Verify.That(Compact(source).Contains(Compact($"namespace rocks::generated::Lower {{ #ifdef ROCKS_LOWER_API ROCKS_LOWER_API {declaration} #else " +
+                $"{declaration} #endif }}"), StringComparison.Ordinal),
+                "module source declares the dependency registration function:\n" + source);
 
             string compactSource = Compact(source);
             int privateDefinition = compactSource.IndexOf("::rocks::Result<void>RegisterPrivateModuleTypes(", StringComparison.Ordinal);
@@ -561,7 +569,7 @@ internal static partial class ModuleMetaTests
             Verify.Equal(0, (await layout.RunLowerAsync()).ExitCode, "lower module with an exported base");
             using (JsonDocument descriptor = JsonDocument.Parse(File.ReadAllBytes(layout.Descriptor("Lower"))))
             {
-                Verify.Equal(15, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema 15");
+                Verify.Equal(Rocks.MetaCompiler.ModuleDescriptor.DescriptorSchema, descriptor.RootElement.GetProperty("schema").GetInt32(), "descriptor schema");
                 Verify.That(Type(descriptor, "probe::Parent").GetProperty("flags").EnumerateArray().Any(flag => flag.GetString() == "Exported"),
                     "the exported class carries the Exported flag");
             }

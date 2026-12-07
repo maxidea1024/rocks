@@ -145,6 +145,13 @@ FormatName UncompressedFallback(const TextureFormatRequest& request) noexcept {
     return FormatName::Bgra8;
 }
 
+// ASTC 압축 대상인 모바일 플랫폼이다(Android, iOS 기기·시뮬레이터 — Docs/Design/IosPlatform.ko.md
+// 7.3절). iOS는 Android와 같은 ASTC 대체·32F 필터 없음·비압축 볼륨 규칙이다(UE iOS도 ASTC다).
+bool IsAstcPlatform(GraphicsPlatform platform) noexcept {
+    return platform == GraphicsPlatform::Android || platform == GraphicsPlatform::IOS ||
+           platform == GraphicsPlatform::IOSSimulator;
+}
+
 // 압축을 끄는 조건이다(Texture.cpp 4237–4263). Android 볼륨은 비압축이다(12.16.2 — GLES는 ETC2·EAC
 // 3D가 없고 ASTC 3D는 확장이 있어야 한다, UE의 ETC2 대체와 다르다).
 bool NoCompression(const TextureFormatRequest& request,
@@ -153,8 +160,7 @@ bool NoCompression(const TextureFormatRequest& request,
         request.lodGroup == TextureGroup::ColorLookupTable ||
         request.lodGroup == TextureGroup::Bokeh ||
         request.lodGroup == TextureGroup::IESLightProfile ||
-        (target.platform == GraphicsPlatform::Android &&
-         request.dimension == TextureDimension::Volume)) {
+        (IsAstcPlatform(target.platform) && request.dimension == TextureDimension::Volume)) {
         return true;
     }
 
@@ -380,7 +386,7 @@ Result<void> Select(const TextureFormatRequest& request, const TextureFormatTarg
         // 검증을 끈 대상은 플랫폼 기본이다(UE — Android만 32F 필터를 못 한다,
         // AndroidTargetPlatformControls.cpp 500).
         const bool filterable = target.backends == 0
-                                    ? target.platform != GraphicsPlatform::Android
+                                    ? !IsAstcPlatform(target.platform)
                                     : Guaranteed(target, wide, graphics::CookSamplingCaps);
         if (!filterable) {
             name = name == FormatName::R32f ? FormatName::R16f : FormatName::Rgba16f;
@@ -398,7 +404,7 @@ Result<void> Select(const TextureFormatRequest& request, const TextureFormatTarg
     // 순서).
     TextureAstcMode astcMode = TextureAstcMode::Rgba;
     PixelFormat format = LinearFormat(name);
-    if (target.platform == GraphicsPlatform::Android && IsCompressedName(name)) {
+    if (IsAstcPlatform(target.platform) && IsCompressedName(name)) {
         format = AndroidFormat(name, request, alpha, astcMode);
     }
 

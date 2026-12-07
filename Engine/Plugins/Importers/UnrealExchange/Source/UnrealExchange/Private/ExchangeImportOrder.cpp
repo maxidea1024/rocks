@@ -1,3 +1,6 @@
+#include "ExchangeImporterCommon.h"
+#include "ExchangeJsonRead.h"
+
 #include <UnrealExchange/ExchangeImportOrder.h>
 
 #include <Core/Algorithms.h>
@@ -74,6 +77,10 @@ struct ExchangePlanAccess {
 };
 
 namespace {
+
+// 보조 경로 버퍼 크기다(8.9절 10번 UX6b2 8 — 대상 경로 + "_" + 가장 긴 key, 상한을 넘는 경로도
+// 만들어 UnrealPathTooLong으로 알린다).
+constexpr usize BakedPathBytes = UnrealPathMaxBytes + MaxImportOutputKeyBytes + 1;
 
 // 에셋마다의 순서 계산 상태다.
 struct OrderNode {
@@ -519,6 +526,152 @@ Result<void> CheckTakenPaths(OrderState& state, const ExchangeOrderOptions& opti
     return Result<void>::Success();
 }
 
+// 결과 2번 보조 경로를 본다(8.9절 10번 UX6b2 8 — 번역 결과를 모르는 계획이라 baked가 객체인
+// Material·MaterialInstanceConstant마다): 상한 초과 UnrealPathTooLong(PathTooLong), 다른 에셋 대상
+// 경로와 겹침 UnrealPathCollision(PathCollision), 새 에셋의 보조 경로를 다른 Rocks 에셋이 씀
+// UnrealPathCollision(PathTaken). 실패는 보조 경로의 주인 에셋이다.
+Result<void> CheckBakedPaths(OrderState& state, const ExchangeOrderOptions& options,
+                             ExchangeImportPlan& out) noexcept {
+    Allocator& allocator = ExchangePlanAccess::GetAllocator(out);
+    Span<const ExchangeAsset> assets = state.bundle->Assets();
+    // 대상 경로 키(대소문자 무시)를 정렬해 둔다.
+    Array<char> keys(allocator);
+    Array<uint32> keyStart(allocator);
+    Array<uint32> keyBytes(allocator);
+    Array<uint32> order(allocator);
+    if (auto resized = keyStart.TryResize(assets.Size()); !resized) {
+        return resized;
+    }
+
+    if (auto resized = keyBytes.TryResize(assets.Size()); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < assets.Size(); ++index) {
+        const StringView path = out.TargetPath(static_cast<uint32>(index));
+        if (path.IsEmpty()) {
+            continue;
+        }
+
+        StringBuilder<UnrealPathMaxBytes> key(allocator);
+        if (auto made = TryMakeCaselessKey(path, key); !made) {
+            return made;
+        }
+
+        keyStart[index] = static_cast<uint32>(keys.Size());
+        keyBytes[index] = static_cast<uint32>(key.ByteCount());
+        if (auto appended =
+                keys.TryAppend(Span<const char>(key.View().Data(), key.View().ByteCount()));
+            !appended) {
+            return appended;
+        }
+
+        if (auto pushed = order.TryPushBack(static_cast<uint32>(index)); !pushed) {
+            return pushed;
+        }
+    }
+
+    auto keyOf = [&](uint32 index) noexcept {
+        return StringView(keys.Data() + keyStart[index], keyBytes[index]);
+    };
+    algo::Sort(order.View(), [&](uint32 left, uint32 right) noexcept {
+        const int compared = StringView::CompareBytes(keyOf(left), keyOf(right));
+        return compared != 0 ? compared < 0 : left < right;
+    });
+
+    for (usize index = 0; index < assets.Size(); ++index) {
+        const ExchangeAsset& asset = assets[index];
+        const StringView target = out.TargetPath(static_cast<uint32>(index));
+        if (asset.state != ExchangeAssetState::Ready || target.IsEmpty() ||
+            state.nodes[index].failure != AssetDiagnosticCode::None ||
+            (asset.exchangeClass != ExchangeClass::Material &&
+             asset.exchangeClass != ExchangeClass::MaterialInstanceConstant) ||
+            !exchange_detail::Member(asset.data, exchange_detail::ExchangeBakedKey).IsObject()) {
+            continue;
+        }
+
+        for (const StringView& outputKey : exchange_detail::ExchangeBakedOutputKeys) {
+            StringBuilder<BakedPathBytes> path(allocator);
+            if (auto made = path.TryAppendFormat("{}_{}", target, outputKey); !made) {
+                return made;
+            }
+
+            AssetDiagnosticCode code = AssetDiagnosticCode::None;
+            ExchangeIssue issue = ExchangeIssue::None;
+            uint32 related = ExchangeNoIndex;
+            if (path.ByteCount() > UnrealPathMaxBytes) {
+                code = AssetDiagnosticCode::UnrealPathTooLong;
+                issue = ExchangeIssue::PathTooLong;
+            }
+
+            if (code == AssetDiagnosticCode::None) {
+                StringBuilder<UnrealPathMaxBytes> key(allocator);
+                if (auto made = TryMakeCaselessKey(path.View(), key); !made) {
+                    return made;
+                }
+
+                // 정렬된 대상 경로 키에서 같은 키를 찾는다(lower bound).
+                usize low = 0;
+                usize high = order.Size();
+                while (low < high) {
+                    const usize middle = low + (high - low) / 2;
+                    if (StringView::CompareBytes(keyOf(order[middle]), key.View()) < 0) {
+                        low = middle + 1;
+                    } else {
+                        high = middle;
+                    }
+                }
+
+                // 다시 임포트하는 주인의 보조 경로는 이미 그 출력일 수 있다: 그 경로를 대응 경로로
+                // 쓰는 새 에셋은 점유(PathTaken)로 이미 실패했으므로 주인은 실패시키지 않는다.
+                const bool ownerKeeps =
+                    low < order.Size() && UsesExisting(out, index) &&
+                    !UsesExisting(out, order[low]) &&
+                    state.nodes[order[low]].failure != AssetDiagnosticCode::None;
+                if (low < order.Size() && keyOf(order[low]) == key.View() && !ownerKeeps) {
+                    code = AssetDiagnosticCode::UnrealPathCollision;
+                    issue = ExchangeIssue::PathCollision;
+                    related = order[low];
+                }
+            }
+
+            if (code == AssetDiagnosticCode::None && !UsesExisting(out, index) &&
+                options.existing != nullptr) {
+                auto taken = options.existing->PathTaken(path.View());
+                if (!taken) {
+                    return Result<void>::Failure(taken.Error());
+                }
+
+                if (taken.Value()) {
+                    code = AssetDiagnosticCode::UnrealPathCollision;
+                    issue = ExchangeIssue::PathTaken;
+                }
+            }
+
+            if (code == AssetDiagnosticCode::None) {
+                continue;
+            }
+
+            state.nodes[index].failure = code;
+            if (IsSelected(state, index)) {
+                const ErrorCode error = code == AssetDiagnosticCode::UnrealPathTooLong
+                                            ? ErrorCode::CapacityExceeded
+                                            : ErrorCode::AlreadyExists;
+                if (auto added = AddOrderDiagnostic(
+                        state, code, error, issue, static_cast<uint32>(index), related,
+                        related == ExchangeNoIndex ? path.View() : asset.objectPath);
+                    !added) {
+                    return added;
+                }
+            }
+
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 간선(묶음 안 Hard 대상)을 만들고 묶음에 없는 대상을 분류한다. 묶음 밖 대상의 기존 에셋 id는
 // 의존마다 계획에 남긴다(10.6절 4번 — ExternalTarget).
 Result<void> BuildEdges(OrderState& state, const ExchangeOrderOptions& options,
@@ -861,6 +1014,10 @@ Result<void> PlanInto(const ExchangeBundle& bundle, const ExchangeOrderOptions& 
     }
 
     if (auto checked = CheckTakenPaths(state, options, out); !checked) {
+        return checked;
+    }
+
+    if (auto checked = CheckBakedPaths(state, options, out); !checked) {
         return checked;
     }
 

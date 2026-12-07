@@ -16,6 +16,7 @@
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -96,8 +97,8 @@ struct ShadowFrame {
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), lights(allocator),
-          lightGrid(allocator) {
+          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
+          distortionBatches(allocator), lights(allocator), lightGrid(allocator) {
     }
 
     RenderView view;
@@ -107,6 +108,15 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
+    // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 0)다.
+    bool fog = false;
+    HeightFogConstants fogConstants;
+    // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
+    bool skyAtmosphere = false;
+    // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
+    bool skyAtmosphereMainPass = false;
+    SkyAtmosphereViewData skyAtmosphereView;
+    SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
     Array<uint32> visibleRows;
     // depth prepass 묶음이다(offset은 Renderer::InstanceIndices() 안).
@@ -117,6 +127,10 @@ struct RenderViewResult {
     Array<InstanceBatch> materialDepthBatches;
     // base pass 묶음(Draw section 전부 — 23.5절)이다.
     Array<InstanceBatch> baseBatches;
+    // 투명 묶음(28.3절 — 뒤 → 앞 거리 정렬, 묶음마다 인스턴스 1, 간추리기 없음)이다.
+    Array<InstanceBatch> translucentBatches;
+    // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
+    Array<InstanceBatch> distortionBatches;
     // 가시 광원(장면 광원 표 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.

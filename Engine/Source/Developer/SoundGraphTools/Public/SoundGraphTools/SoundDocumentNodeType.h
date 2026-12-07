@@ -40,6 +40,8 @@ inline constexpr StringView SoundOnPlayPinName = "On Play";
 inline constexpr StringView SoundStartTimePinName = "Start Time";
 inline constexpr StringView SoundInputValuePinName = "Value";
 inline constexpr StringView SoundOutputFinishedPinName = "On Finished";
+// 그래프 값 출력 노드의 입력 핀 이름이다(3.57.44절 f7a1).
+inline constexpr StringView SoundValueOutputPinName = "Value";
 // 출력 노드의 채널 입력 핀 이름이다(채널 번호 순).
 inline constexpr StringView SoundOutputChannelPinNames[audio::MaxOutputChannels] = {
     "Out 0", "Out 1", "Out 2", "Out 3", "Out 4", "Out 5", "Out 6", "Out 7"};
@@ -58,6 +60,8 @@ enum class SoundDocumentRole : uint8 {
     Input,
     // 그래프 출력(format — 문서에 하나).
     Output,
+    // 이름 붙은 그래프 값 출력(속성 SoundGraphOutputProperties, valueType — 3.57.44절 f7a1).
+    ValueOutput,
     // 변수 읽기 Get(속성 SoundVariableProperties, valueType — 같은 블록의 Set 값, 컴파일러 별칭).
     VariableGet,
     // 변수 쓰기 Set(변수마다 하나 — Value 입력).
@@ -98,6 +102,8 @@ struct SoundDocumentNodeType {
     // 영어 메뉴 이름·분류다.
     StringView displayName;
     StringView category;
+    // 에디터 전용 노드다(Debug Log — 쿠킹 컴파일 stripEditorOnly가 지운다, 3.57.44절 f7a2).
+    bool editorOnly = false;
 };
 
 // 이 빌드의 문서 노드 종류 전체다(정적 표).

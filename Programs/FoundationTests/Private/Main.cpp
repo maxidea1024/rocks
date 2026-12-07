@@ -6,6 +6,7 @@
 #include <Localization/TextMemory.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Platform/Path.h>
 #include <Platform/Sync.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +68,7 @@ static int (*destroyRequestedNegativeControl)(bool) noexcept = nullptr;
 static int (*typeConvenienceNegativeControl)(uint32) noexcept = nullptr;
 static int (*objectObserverNegativeControl)(uint32) noexcept = nullptr;
 static int (*requiredCheckNegativeControl)(uint32) noexcept = nullptr;
+static int (*objectSlotHoldNegativeControl)(uint32) noexcept = nullptr;
 
 // 상위 계층 시험(엔진 모듈)이 등록하는 추가 process probe 모드다. Core 계층
 // probe(RunProcessProbe)는 엔진 모듈을 모르므로 엔진 시험은 자기 probe를 이름으로 등록한다.
@@ -112,6 +114,10 @@ void RegisterObjectObserverNegativeControl(int (*function)(uint32) noexcept) noe
 
 void RegisterRequiredCheckNegativeControl(int (*function)(uint32) noexcept) noexcept {
     requiredCheckNegativeControl = function;
+}
+
+void RegisterObjectSlotHoldNegativeControl(int (*function)(uint32) noexcept) noexcept {
+    objectSlotHoldNegativeControl = function;
 }
 
 Registration::Registration(const char* name, void (*function)()) noexcept
@@ -206,6 +212,13 @@ static int RunTestRunner(int argc, const char* const* argv) {
             }
         } else if (strcmp(argv[i], "--json") == 0 && i + 1 < argc) {
             jsonPath = argv[++i];
+        } else if (strcmp(argv[i], "--working-directory") == 0 && i + 1 < argc) {
+            // 시험은 저장소 루트 기준 상대 경로로 data 라이브러리를 읽는다. 작업 디렉터리를 정할 수
+            // 없는 실행기(iOS 시뮬레이터의 simctl spawn)가 저장소 루트를 넘긴다.
+            if (!platform::SetWorkingDirectory(argv[++i])) {
+                fprintf(stderr, "FoundationTests: cannot enter working directory %s\n", argv[i]);
+                return 2;
+            }
         } else if (strcmp(argv[i], "--negative-control") == 0 && i + 1 < argc) {
             const char* control = argv[++i];
             if (strcmp(control, "check") == 0) {
@@ -272,6 +285,14 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
                 return test::requiredCheckNegativeControl(
                     strcmp(control, "required-check-rollback") == 0 ? 0u : 1u);
+            } else if (strcmp(control, "object-slot-hold-registry") == 0 ||
+                       strcmp(control, "object-slot-hold-thread") == 0) {
+                if (test::objectSlotHoldNegativeControl == nullptr) {
+                    return 2;
+                }
+
+                return test::objectSlotHoldNegativeControl(
+                    strcmp(control, "object-slot-hold-registry") == 0 ? 0u : 1u);
             } else if (strcmp(control, "hash-map-foreach-erase") == 0 ||
                        strcmp(control, "hash-map-foreach-clear") == 0 ||
                        strcmp(control, "hash-map-foreach-reset") == 0 ||
@@ -433,7 +454,8 @@ static int RunTestRunner(int argc, const char* const* argv) {
             return test::failures == 1 ? 1 : 3;
         } else {
             fprintf(stderr, "Usage: FoundationTests [--list] [--filter text] [--seed N] "
-                            "[--repeat N] [--json path] [--crash-dir path]\n");
+                            "[--repeat N] [--json path] [--crash-dir path] "
+                            "[--working-directory path]\n");
             return 2;
         }
     }

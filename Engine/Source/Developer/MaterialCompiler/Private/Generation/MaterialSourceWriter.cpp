@@ -2463,6 +2463,38 @@ Result<void> SourceWriter::Run() noexcept {
         return mode;
     }
 
+    // 굴절 방식과 depth bias다(Renderer 28.4절 RS5c — 굴절 머티리얼만, UE REFRACTION_USE_*).
+    if (UsesDistortion(traits_)) {
+        const struct {
+            StringView name;
+            RefractionMethod method;
+        } methods[] = {
+            {"MATERIAL_REFRACTION_INDEX_OF_REFRACTION", RefractionMethod::IndexOfRefraction},
+            {"MATERIAL_REFRACTION_PIXEL_NORMAL_OFFSET", RefractionMethod::PixelNormalOffset},
+            {"MATERIAL_REFRACTION_2D_OFFSET", RefractionMethod::Offset2D},
+            {"MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0",
+             RefractionMethod::IndexOfRefractionFromF0}};
+        for (const auto& method : methods) {
+            if (auto flag = Flag(method.name, traits_.refractionMethod == method.method); !flag) {
+                return flag;
+            }
+        }
+
+        uint32 biasBits = 0;
+        platform::MemoryCopy(&biasBits, &traits_.refractionDepthBias, sizeof(biasBits));
+        if (auto name = Raw("#define MATERIAL_REFRACTION_DEPTH_BIAS "); !name) {
+            return name;
+        }
+
+        if (auto literal = FloatLiteral(biasBits); !literal) {
+            return literal;
+        }
+
+        if (auto end = Raw("\n"); !end) {
+            return end;
+        }
+    }
+
     if (auto usage = UsageDefines(); !usage) {
         return usage;
     }
@@ -2531,6 +2563,16 @@ Result<void> SourceWriter::Run() noexcept {
                                     IrEntry::PixelDepthOffset, "PixelDepthOffset", "0.0");
         !depth) {
         return depth;
+    }
+
+    // 굴절 입력(Output Refraction 핀 — UE 기본 (1, 0, 0), Renderer 28.4절)이다.
+    if (UsesDistortion(traits_)) {
+        if (auto refraction =
+                ScalarFunction("float3 EvaluateMaterialRefractionInput(in MaterialInputs c)",
+                               IrEntry::Surface, "Refraction", "float3(1.0, 0.0, 0.0)");
+            !refraction) {
+            return refraction;
+        }
     }
 
     if (auto custom = CustomOutputFunctions(); !custom) {

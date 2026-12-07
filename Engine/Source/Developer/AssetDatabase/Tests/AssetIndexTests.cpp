@@ -567,9 +567,10 @@ TEST(AssetIndex_DiskScanAndQueries) {
     // Verify: Hero의 Soft → 2109만 누락이다.
     Array<AssetIndexDiagnostic> verified(env.allocator);
     REQUIRE(index.Verify(&env.types, verified));
-    // 이 장면에는 id를 모르는 진단(손상·이름 규칙)이 있어 Hero의 owner 없음을 확정하지 않는다
-    // (Undetermined — 고아 경고 없음, 7.1절 17 A2e4).
-    CHECK(TakeOrphans(verified) == 0);
+    // 이름을 정규화하지 않는 파일 시스템에서는 이 장면에 id를 모르는 진단(NFD 이름 규칙)이 있어
+    // Hero의 owner 없음을 확정하지 않는다(Undetermined — 고아 경고 없음, 7.1절 17 A2e4). 이름을
+    // 정규화하는 파일 시스템(macOS)에서는 그 진단이 없어 owner 없음이 확정된다(고아 경고 하나).
+    CHECK(TakeOrphans(verified) == (FileSystemNormalizesNames ? 1u : 0u));
     REQUIRE(verified.Size() == 1);
     CHECK(verified[0].code == AssetDiagnosticCode::MissingDependency);
     CHECK(verified[0].error == ErrorCode::NotFound);

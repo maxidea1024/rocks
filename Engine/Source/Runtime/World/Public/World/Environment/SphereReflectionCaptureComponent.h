@@ -32,7 +32,9 @@ public:
     }
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "influenceRadius")
+    ROCKS_PROPERTY(ReadOnly, Name = "influenceRadius", Edit, Category = "Reflection Capture",
+                   SliderMin = 8, SliderMax = 16384, Units = "Centimeters",
+                   Help = "Radius of the area the capture affects.")
     float influenceRadius_ = DefaultInfluenceRadius;
 };
 

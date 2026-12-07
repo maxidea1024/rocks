@@ -4,6 +4,8 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/Physics/PhysicsVolume.generated.h>
+#include <World/Physics/PhysicsVolume.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
@@ -231,14 +233,105 @@ void SceneComponent::NotifyTransformUpdated() noexcept {
     UpdateOverlaps();
 }
 
+World* SceneComponent::PhysicsVolumeWorld() const noexcept {
+    if (!shouldUpdatePhysicsVolume_ || !HasWorld()) {
+        return nullptr;
+    }
+
+    World& world = GetWorld();
+    auto state = world.GetActorState(GetOwner());
+    return state && state.Value() == ActorState::Playing ? &world : nullptr;
+}
+
+Result<void> SceneComponent::SetPhysicsVolume(ObjectHandle volume, bool notify) noexcept {
+    // UE SetPhysicsVolume(SceneComponent.cpp:3224).
+    if (!volume.IsNull()) {
+        if (!HasWorld()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto isVolume = GetWorld().With<PhysicsVolume>(volume, [](PhysicsVolume&) noexcept {});
+        if (!isVolume) {
+            return Result<void>::Failure(isVolume.Error());
+        }
+    }
+
+    if (!notify || volume == physicsVolume_ || !HasWorld()) {
+        physicsVolume_ = volume;
+        return Result<void>::Success();
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle previous = physicsVolume_;
+    const ObjectHandle owner = GetOwner();
+    if (!previous.IsNull()) {
+        (void)world.With<PhysicsVolume>(
+            previous, [owner](PhysicsVolume& old) noexcept { old.OnActorLeavingVolume(owner); });
+    }
+
+    physicsVolumeChanged.Broadcast({world.Objects(), world.Access(), Handle()},
+                                   WeakObjectRef<Actor>(volume));
+    physicsVolume_ = volume;
+    if (!volume.IsNull()) {
+        (void)world.With<PhysicsVolume>(volume, [owner](PhysicsVolume& entered) noexcept {
+            entered.OnActorEnteredVolume(owner);
+        });
+    }
+
+    return Result<void>::Success();
+}
+
+void SceneComponent::UpdatePhysicsVolume(bool notify) noexcept {
+    // UE USceneComponent::UpdatePhysicsVolume(SceneComponent.cpp:3142): Primitive가 아닌 컴포넌트는
+    // 위치의 반지름 0 구로 질의(채널 WorldDynamic — UE USceneComponent::GetCollisionObjectType,
+    // 자기 Actor 제외, 막음 무시)하고 겹친 볼륨을 모두 받는다 — 볼륨마다 같은 판정을 한다.
+    World* world = PhysicsVolumeWorld();
+    if (world == nullptr) {
+        return;
+    }
+
+    ObjectHandle best;
+    int32 bestPriority = DefaultPhysicsVolumePriority;
+    const Vec3d location = WorldLocation();
+    const ObjectHandle owner = GetOwner();
+    for (const ObjectHandle volume : world->PhysicsVolumes()) {
+        if (volume == owner) {
+            continue;
+        }
+
+        (void)world->With<PhysicsVolume>(volume, [&](PhysicsVolume& candidate) noexcept {
+            if (!candidate.IsLeavingWorld() && candidate.Priority() > bestPriority &&
+                candidate.OverlapsPointQuery(location, CollisionChannel::WorldDynamic)) {
+                best = volume;
+                bestPriority = candidate.Priority();
+            }
+        });
+    }
+
+    (void)SetPhysicsVolume(best, notify);
+}
+
 void SceneComponent::UpdateOverlaps() noexcept {
-    if (children_.Size() == 0 || !HasWorld()) {
+    // 자식도 볼륨 갱신도 없으면 Actor 상태를 볼 일이 없다(transform 갱신마다 불린다).
+    if ((children_.Size() == 0 && !shouldUpdatePhysicsVolume_) || !HasWorld()) {
         return;
     }
 
     World& world = GetWorld();
     auto state = world.GetActorState(GetOwner());
     if (!state || state.Value() != ActorState::Playing) {
+        return;
+    }
+
+    UpdateChildOverlaps(world);
+    // 자식 갱신 뒤 물리 볼륨을 고른다(UE UpdateOverlapsImpl 끝 — 35.14절).
+    if (shouldUpdatePhysicsVolume_) {
+        UpdatePhysicsVolume(true);
+    }
+}
+
+void SceneComponent::UpdateChildOverlaps(World& world) noexcept {
+    if (children_.Size() == 0) {
         return;
     }
 

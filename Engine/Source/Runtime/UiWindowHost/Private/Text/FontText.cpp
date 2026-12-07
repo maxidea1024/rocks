@@ -1,5 +1,6 @@
 #include <UiWindowHost/Text/FontText.h>
 
+#include <Core/Math/MathUtility.h>
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
 
@@ -265,8 +266,71 @@ Result<bool> FontText::RasterGlyph(const text::ShapedGlyph& glyph, float size, f
                           top - static_cast<float>(entry.bearingY) - glyph.offsetY);
     paint.size = extent;
     paint.uv = {low, low + Vec2(extent.x / width, extent.y / height)};
+    paint.source = {
+        .resolver = this,
+        .face = glyph.face,
+        .glyphIndex = glyph.glyphIndex,
+        .size = size,
+        .penOffset = Vec2(-static_cast<float>(entry.bearingX), static_cast<float>(entry.bearingY))};
     out = {{cluster, paint}, entry.texture};
     return Result<bool>::Success(true);
+}
+
+Result<void> FontText::Upload() noexcept {
+    if (cache_.Get() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return textures_.Upload(*cache_);
+}
+
+Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float scale) noexcept {
+    if (cache_.Get() == nullptr) {
+        return Result<ResolvedGlyph>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!(scale > 0) || !math::IsFinite(scale) || source.face == nullptr) {
+        return Result<ResolvedGlyph>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // face는 RasterGlyph가 넣은 이 글꼴의 backend face다.
+    auto cached =
+        cache_->FindOrAdd({.face = static_cast<text::BackendFace*>(const_cast<void*>(source.face)),
+                           .glyphIndex = source.glyphIndex,
+                           .size = source.size,
+                           .scale = scale});
+    if (!cached) {
+        return Result<ResolvedGlyph>::Failure(cached.Error());
+    }
+
+    const text::CachedGlyph& entry = cached.Value();
+    if (!entry.valid || entry.rect.width == 0 || entry.rect.height == 0) {
+        return Result<ResolvedGlyph>::Success({});
+    }
+
+    auto info = cache_->Texture(entry.texture);
+    if (!info) {
+        return Result<ResolvedGlyph>::Failure(info.Error());
+    }
+
+    // 새 cache 텍스처는 지금 만들어 id를 받는다(화소는 Upload가 그 프레임 그리기 전에 맞춘다).
+    if (textures_.Resource(entry.texture).IsNull()) {
+        if (auto synced = textures_.Upload(*cache_); !synced) {
+            return Result<ResolvedGlyph>::Failure(synced.Error());
+        }
+    }
+
+    const float width = static_cast<float>(info.Value().width);
+    const float height = static_cast<float>(info.Value().height);
+    const Vec2 extent(static_cast<float>(entry.rect.width), static_cast<float>(entry.rect.height));
+    const Vec2 low(static_cast<float>(entry.rect.x) / width,
+                   static_cast<float>(entry.rect.y) / height);
+    ResolvedGlyph resolved;
+    resolved.resource = textures_.Resource(entry.texture);
+    resolved.uv = {low, low + Vec2(extent.x / width, extent.y / height)};
+    resolved.offset = Vec2(static_cast<float>(entry.bearingX), -static_cast<float>(entry.bearingY));
+    resolved.size = extent;
+    return Result<ResolvedGlyph>::Success(resolved);
 }
 
 Result<void> FontText::PublishGlyphs(Span<PendingGlyph> pending, Array<LabelGlyph>& out) noexcept {

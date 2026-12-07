@@ -19,9 +19,12 @@ struct InputContextData {
         : bindings(allocator), profileOverrides(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<InputBinding> bindings;
-    ROCKS_PROPERTY() Array<InputProfileBindings> profileOverrides;
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Mappings", ElementTitle = "key", DisplayName = "Mappings")
+    Array<InputBinding> bindings;
+    ROCKS_PROPERTY(Edit, Category = "Mappings", ElementTitle = "profile",
+                   DisplayName = "Mapping Profile Overrides")
+    Array<InputProfileBindings> profileOverrides;
+    ROCKS_PROPERTY(Edit, Category = "Registration", DisplayName = "Registration Tracking Mode")
     ContextRegistrationTracking registrationTracking = ContextRegistrationTracking::Untracked;
 };
 

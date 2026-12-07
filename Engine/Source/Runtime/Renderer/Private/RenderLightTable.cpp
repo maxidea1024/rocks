@@ -4,6 +4,7 @@
 #include <Core/Math/IntersectionContainment.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SkyAtmosphere.h>
 
 namespace rocks::render {
 
@@ -236,6 +237,30 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         desc.tangent = transform.tangent;
     }
 
+    if (changes.fogChanged) {
+        fog_ = changes.fog;
+    }
+
+    if (changes.skyAtmosphereChanged) {
+        const RenderSkyAtmosphereDesc& atmosphere = changes.skyAtmosphere;
+        const bool valid =
+            !atmosphere.present ||
+            (atmosphere.bottomRadiusKm > 0.0f &&
+             atmosphere.topRadiusKm > atmosphere.bottomRadiusKm &&
+             IsFinite(atmosphere.rayleighScattering) && IsFinite(atmosphere.mieExtinction) &&
+             IsFinite(atmosphere.absorptionExtinction) && IsFinite(atmosphere.planetCenterKm) &&
+             IsNonNegative(atmosphere.rayleighScattering) &&
+             IsNonNegative(atmosphere.mieScattering) && IsNonNegative(atmosphere.mieAbsorption) &&
+             IsNonNegative(atmosphere.absorptionExtinction));
+        if (!valid) {
+            Violation(
+                "sky atmosphere", RenderLightId{},
+                "sky atmosphere radii or coefficients are not finite, ordered and non-negative");
+        } else {
+            atmosphere_ = atmosphere;
+        }
+    }
+
     if (changes.skyLightChanged) {
         const RenderSkyLightDesc& sky = changes.skyLight;
         if (!IsFinite(sky.color) || !IsFinite(sky.lowerHemisphereColor) ||
@@ -244,6 +269,68 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         } else {
             skyLight_ = sky;
         }
+    }
+
+    RefreshAtmosphereLights();
+}
+
+const RenderLightDesc* RenderLightTable::AtmosphereLight(uint32 index) const noexcept {
+    if (index >= RenderAtmosphereLightCount || atmosphereRows_[index] == NoAtmosphereLightRow) {
+        return nullptr;
+    }
+
+    return &descs_[atmosphereRows_[index]];
+}
+
+Vec3d RenderLightTable::LightingColor(uint32 row) const noexcept {
+    const Vec3d& color = descs_[row].color;
+    if (!atmosphere_.present) {
+        return color;
+    }
+
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        if (atmosphereRows_[index] == row) {
+            const Vec3d& transmittance = atmosphereTransmittance_[index];
+            return Vec3d(color.x * transmittance.x, color.y * transmittance.y,
+                         color.z * transmittance.z);
+        }
+    }
+
+    return color;
+}
+
+void RenderLightTable::RefreshAtmosphereLights() noexcept {
+    // 광원 수는 장면 광원 수만큼이지만 대기 광원 후보는 directional뿐이라 행을 직접 훑는다(할당
+    // 없이 — SelectSkyAtmosphereLights와 같은 규칙).
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        const RenderLightDesc* best = nullptr;
+        uint32 bestRow = NoAtmosphereLightRow;
+        for (uint32 row = 0; row < alive_.Size(); ++row) {
+            if (!alive_[row]) {
+                continue;
+            }
+
+            const RenderLightDesc& desc = descs_[row];
+            if (desc.kind != RenderLightKind::Directional ||
+                desc.atmosphereSunLightIndex != static_cast<int32>(index)) {
+                continue;
+            }
+
+            // 앞 후보와 이 행 둘에서 고른다(같으면 앞 — 행이 작은 것, null 후보는 건너뛴다).
+            const RenderLightDesc* candidates[] = {best, &desc};
+            const RenderLightDesc* selected[RenderAtmosphereLightCount] = {};
+            SelectSkyAtmosphereLights(Span<const RenderLightDesc* const>(candidates, 2), selected);
+            if (selected[index] == &desc) {
+                best = &desc;
+                bestRow = row;
+            }
+        }
+
+        atmosphereRows_[index] = bestRow;
+        atmosphereTransmittance_[index] =
+            best != nullptr && atmosphere_.present
+                ? ComputeSkyTransmittanceAtGround(atmosphere_, best->direction)
+                : Vec3d(1.0, 1.0, 1.0);
     }
 }
 

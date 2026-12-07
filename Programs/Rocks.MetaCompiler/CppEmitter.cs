@@ -106,8 +106,8 @@ internal static partial class CppEmitter
     }
 
     // 모듈 생성 소스다(Docs/Design/ReflectionGeneratedSources.ko.md 5.5절). 모듈마다 하나이고 그 모듈의 번역 단위로 한 번만 컴파일된다.
-    // 이 모듈의 모듈 생성 헤더, 의존 모듈(import)의 public 모듈 생성 헤더, 이 모듈의 타입별 생성 헤더(public·private)를 include하고 두 등록
-    // 함수를 정의한다. public 함수는 의존 모듈의 RegisterModuleTypes를 먼저 부르고 이 모듈 타입을 enum → struct(쓰는 struct 먼저 —
+    // 이 모듈의 모듈 생성 헤더와 타입별 생성 헤더(public·private)를 include하고, 의존 모듈(import)의 public 등록 함수를 직접 선언한 뒤 두
+    // 등록 함수를 정의한다. public 함수는 의존 모듈의 RegisterModuleTypes를 먼저 부르고 이 모듈 타입을 enum → struct(쓰는 struct 먼저 —
     // 순위·이름 순) → 클래스(base 먼저) 순으로 등록한다(같은 ID·같은 native 타입이 이미 있으면 건너뛴다). 실패하면 이 호출이 등록한
     // 것을 역순으로 해제한다. private 함수는 public 함수를(public 헤더가 없으면 의존 모듈의 함수를 직접) 먼저 부른 뒤 private 타입을
     // 등록한다. 파일 지역 이름과 매크로는 정의하지 않는다(다른 생성 소스와 한 번역 단위로 묶여도 충돌하지 않는다).
@@ -131,11 +131,6 @@ internal static partial class CppEmitter
             Line($"#include <{CompilerOptions.AggregateSpelling(module, true)}>");
         }
 
-        foreach (string dependency in dependencies)
-        {
-            Line($"#include <{CompilerOptions.AggregateSpelling(dependency, false)}>");
-        }
-
         foreach (bool privateTypes in new[] { false, true })
         {
             foreach (ModuleInput input in inputs.Where(input => input.Private == privateTypes).OrderBy(input => input.Include, StringComparer.Ordinal))
@@ -145,6 +140,22 @@ internal static partial class CppEmitter
         }
 
         Line("#include <Object/ModuleRegistration.h>");
+        // 의존 모듈의 등록 함수는 그 모듈 생성 헤더를 include하지 않고 직접 선언한다(5.5절 개정 8). import 범위는 도달(비공개 의존 쪽
+        // 포함)이고 이 모듈의 include 루트는 보임이라 그 헤더를 찾지 못할 수 있다. 선언은 모듈 생성 헤더와 같고 기본 인자만 없다(같은
+        // 번역 단위에 그 헤더가 먼저 와도 기본 인자를 다시 정의하지 않는다). 모듈 API 매크로는 보이는 모듈이면 정의 헤더가 정의하므로 그때만
+        // 붙인다(헤더 선언과 DLL 속성이 같다). 이 소스는 매크로를 정의하지 않는다(다른 생성 소스와 한 번역 단위로 묶일 수 있다). 보이지 않는
+        // 모듈은 속성 없이 선언하고 import 라이브러리 thunk로 링크한다.
+        foreach (string dependency in dependencies)
+        {
+            Line($"namespace rocks::generated::{dependency} {{");
+            Line($"#ifdef {ApiMacro(dependency)}");
+            Line(ApiMacro(dependency) + " " + RegistrationSignature(false, declaration: false) + ";");
+            Line("#else");
+            Line(RegistrationSignature(false, declaration: false) + ";");
+            Line("#endif");
+            Line($"}} // namespace rocks::generated::{dependency}");
+        }
+
         Line($"namespace rocks::generated::{module} {{");
         if (hasPublic)
         {

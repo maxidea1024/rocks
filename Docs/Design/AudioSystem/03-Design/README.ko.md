@@ -60,3 +60,4 @@
 - [3.56 AU10e — convolution 리버브(개정 94–97)](03.56-Au10eConvolution.ko.md)
 - [3.57 AU10f — SoundGraph(개정 98)](03.57-Au10fSoundGraph.ko.md)
 - [3.57.A AU10f 노드 대응표(개정 98)](03.57a-Au10fNodeCatalog.ko.md)
+- [3.57.B AU10f 노드 단계 f5·f6](03.57b-Au10fNodeStages.ko.md)

@@ -101,7 +101,7 @@
 | DeferredDecal | `Surface`(쓰는 속성 부분집합), `Opacity` | 픽셀 | 쓰는 속성(색·노멀·거칠기·발광)은 Renderer 스펙의 decal 계약이 정한다(16절 MRD12) |
 | LightFunction | `LightColor`(Float3) | 픽셀 | |
 | PostProcess | `Color`(Float4), scene texture 입력 노드 | 픽셀 | 삽입 위치는 계획 26절의 HDR·tone-map 위치 |
-| UserInterface | `Color`(Float3), `Opacity`, `OpacityMask` | 픽셀 | UI 정점 입력 타입(UiToolkit) |
+| UserInterface | `Color`(Float3), `Opacity`, `OpacityMask` | 픽셀 | UiRender UI 머티리얼 pass 타입(정점 입력 축 없음 — UE `FSlateMaterialShaderVS·PS`, UiToolkit 41.4절) |
 | Volume | `Surface`(`SurfaceVolumetricFogCloud`: `Albedo`·`Extinction`·`Emissive`·`AmbientOcclusion`), 고급 volume 출력 노드 | 픽셀 | 번역은 MS2d. 그리는 pass는 Renderer volumetric fog 단계(공급 `volume`, 19.3절) |
 
 UE의 RuntimeVirtualTexture 영역은 deprecated이며 로드 때 Surface + RVT 출력 노드로 바뀐다(`RE/Public/MaterialDomain.h:26–27`, `RE/Private/Materials/Material.cpp:3259–3333`). Rocks는 이것을 영역으로 두지 않는다. Surface의 추가 출력 노드 `RuntimeVirtualTextureOutput`이다(19.6절, 공급 `rvt`).
