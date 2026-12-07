@@ -3196,6 +3196,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             PostChainInputs post;
             post.sceneColor = output.sceneColor;
+            post.sceneColorExtent =
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
             post.viewRectMin = view.view.viewRectMin;
             post.renderSize = view.view.renderSize;
             post.settings = &view.view.post;
@@ -3216,8 +3218,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (display != nullptr && !display->swapChain.IsNull()) {
                 if (display->format != RendererDisplayFormat) {
-                    Log::Error(LogRenderer, "Renderer display target format {Format} is not the "
-                                            "post chain output format; the view is not displayed",
+                    Log::Error(LogRenderer,
+                               "Renderer display target format {Format} is not the "
+                               "post chain output format; the view is not displayed",
                                graphics::PixelFormatName(display->format));
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
@@ -3263,6 +3266,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.postHistogramRows = chain.Value().histogramRows;
             output.postExposure = chain.Value().exposure;
             output.postLut = chain.Value().lut;
+            output.postBloom = chain.Value().bloom;
         }
 
         auto finalHzb = buildHzb("HzbFurthest", "HzbClosest");

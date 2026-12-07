@@ -50,6 +50,17 @@ struct PostSettings {
     static constexpr float DefaultExpandGamut = 1.0f;
     static constexpr float DefaultToneCurveAmount = 1.0f;
     static constexpr float DefaultVignetteIntensity = 0.4f;
+    // bloom(UE BM_SOG, Docs/Design/Renderer 29.7절) 기본값이다. 단 1이 가장 큰 해상도(1/2)다.
+    static constexpr uint32 BloomStageCount = 6;
+    static constexpr float DefaultBloomIntensity = 0.675f;
+    static constexpr float DefaultBloomGaussianIntensity = 1.0f;
+    // −1 이하면 threshold가 없다(UE BloomThreshold −1).
+    static constexpr float DefaultBloomThreshold = -1.0f;
+    static constexpr float DefaultBloomSizeScale = 4.0f;
+    static constexpr float DefaultBloomSizes[BloomStageCount] = {0.3f,  1.0f,  2.0f,
+                                                                 10.0f, 30.0f, 64.0f};
+    static constexpr float DefaultBloomTints[BloomStageCount] = {0.3465f, 0.138f, 0.1176f,
+                                                                 0.066f,  0.066f, 0.061f};
 
     AutoExposureMethod exposureMethod = AutoExposureMethod::Histogram;
     // 노출 보정(f-stop — 2^bias를 곱한다, UE AutoExposureBias)이다.
@@ -57,7 +68,8 @@ struct PostSettings {
     // 자동 노출이 맞출 수 있는 장면 밝기 범위(EV100, UE AutoExposureMinBrightness·MaxBrightness)다.
     float exposureMinEv100 = DefaultExposureMinEv100;
     float exposureMaxEv100 = DefaultExposureMaxEv100;
-    // 평균에서 뺄 어두운·밝은 쪽 백분율(UE AutoExposureLowPercent·HighPercent, [1, 99]로 자른다)이다.
+    // 평균에서 뺄 어두운·밝은 쪽 백분율(UE AutoExposureLowPercent·HighPercent, [1, 99]로
+    // 자른다)이다.
     float exposureLowPercent = DefaultExposureLowPercent;
     float exposureHighPercent = DefaultExposureHighPercent;
     // 밝아짐·어두워짐 적응 속도(UE AutoExposureSpeedUp·SpeedDown)다.
@@ -83,6 +95,25 @@ struct PostSettings {
     float toneCurveAmount = DefaultToneCurveAmount;
     // 화면 가장자리 어둡게(UE VignetteIntensity — cos⁴ 법칙, 0이면 끔)다.
     float vignetteIntensity = DefaultVignetteIntensity;
+    // bloom 세기(UE BloomIntensity — 0이면 bloom pass가 없다)와 Gaussian 몫 배율(UE
+    // BloomGaussianIntensity)이다.
+    float bloomIntensity = DefaultBloomIntensity;
+    float bloomGaussianIntensity = DefaultBloomGaussianIntensity;
+    // 이 휘도(노출 뒤) 아래는 bloom에 들지 않는다(UE BloomThreshold, −1 이하면 끔).
+    float bloomThreshold = DefaultBloomThreshold;
+    // 단 크기(화면 폭 %) 배율(UE BloomSizeScale)이다.
+    float bloomSizeScale = DefaultBloomSizeScale;
+    // 단마다 크기(화면 폭 %, UE Bloom1Size–Bloom6Size)와 RGB tint(UE Bloom1Tint–Bloom6Tint)다.
+    float bloomSizes[BloomStageCount] = {DefaultBloomSizes[0], DefaultBloomSizes[1],
+                                         DefaultBloomSizes[2], DefaultBloomSizes[3],
+                                         DefaultBloomSizes[4], DefaultBloomSizes[5]};
+    float bloomTints[BloomStageCount][3] = {
+        {DefaultBloomTints[0], DefaultBloomTints[0], DefaultBloomTints[0]},
+        {DefaultBloomTints[1], DefaultBloomTints[1], DefaultBloomTints[1]},
+        {DefaultBloomTints[2], DefaultBloomTints[2], DefaultBloomTints[2]},
+        {DefaultBloomTints[3], DefaultBloomTints[3], DefaultBloomTints[3]},
+        {DefaultBloomTints[4], DefaultBloomTints[4], DefaultBloomTints[4]},
+        {DefaultBloomTints[5], DefaultBloomTints[5], DefaultBloomTints[5]}};
 };
 
 } // namespace rocks::render
