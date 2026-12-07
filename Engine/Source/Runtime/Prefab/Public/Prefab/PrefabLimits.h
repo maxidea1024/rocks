@@ -14,6 +14,10 @@ inline constexpr usize MaxPrefabBodyBytes = usize{64} * 1024 * 1024;
 inline constexpr uint32 MaxPrefabTotalFields = 1u << 20;
 inline constexpr uint32 MaxPrefabTotalElements = 1u << 22;
 inline constexpr usize MaxPrefabValueBytes = usize{16} * 1024 * 1024;
+// 일괄 spawn이 한 transaction(Commit 하나 — GC 정지 구간)에 올리는 노드 합 상한이다(3.9절 — 넘으면
+// 묶음을 나눈다). 인스턴스 하나는 MaxPrefabNodes 이하라 묶음마다 인스턴스가 적어도 하나다.
+inline constexpr uint32 MaxPrefabInstanceNodes = 65536;
+static_assert(MaxPrefabInstanceNodes >= MaxPrefabNodes);
 
 // 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 0, byte MaxPrefabBodyBytes).
 // 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다.

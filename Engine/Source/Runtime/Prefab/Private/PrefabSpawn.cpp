@@ -1,0 +1,739 @@
+#include <AssetRuntime/Package.generated.h>
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Diagnostics/Log.h>
+#include <Base/NumericLimits.h>
+#include <Core/Guid.h>
+#include <Object/ConstructionContext.h>
+#include <Platform/Fatal.h>
+#include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabSpawn.h>
+#include <World/EntityRemap.h>
+#include <World/World.h>
+#include <World/WorldCreationPermit.h>
+#include <WorldBody/WorldBody.h>
+
+// 프리팹 실행 중 생성이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 한 묶음(인스턴스
+// 여럿 — 일괄 spawn이 노드 합 한도로 나눈 단위)은 transaction 하나로 만들고 Commit 한 번에 공개한
+// 뒤 인스턴스마다 편입한다(인스턴스가 Level·owner·부착 부모를 따로 가질 수 있다 — 편입 하나가
+// 인스턴스의 원자 hook 구간 하나다).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogPrefabSpawn{"Prefab"};
+
+// spawn이 건너뛰는 필드 플래그다(복제 제외 — 3.3절 7항).
+constexpr uint32 SpawnSkippedFlags = static_cast<uint32>(FieldFlags::DuplicateTransient) |
+                                     static_cast<uint32>(FieldFlags::NonTryoutDuplicateTransient);
+
+template <class T>
+Result<T> SpawnFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
+                    AssetDiagnosticCode code = AssetDiagnosticCode::None) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+        failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
+        failure->error = error;
+        failure->asset = asset;
+    }
+
+    return Result<T>::Failure(error);
+}
+
+// 아래 단계가 채운 진단을 넘긴다(error·asset이 비었으면 채운다).
+template <class T>
+Result<T> SpawnForward(AssetDiagnostic* failure, ErrorCode error, AssetId asset) noexcept {
+    if (failure != nullptr) {
+        if (failure->error == ErrorCode::None) {
+            failure->error = error;
+        }
+
+        if (failure->asset.IsNull()) {
+            failure->asset = asset;
+        }
+    }
+
+    return Result<T>::Failure(error);
+}
+
+void ClearFailure(AssetDiagnostic* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+}
+
+// RemapEntities의 새 값 콜백이다(user = 인스턴스 Guid).
+Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
+    return Result<Guid>::Success(DerivePrefabEntityId(*static_cast<const Guid*>(user), old));
+}
+
+} // namespace
+
+Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
+    // 주소 = 경로 원소 수(u32 LE — PF3은 0) + NodeGuid(12.4절).
+    constexpr usize CountBytes = 4;
+    uint8 address[CountBytes + 16] = {};
+    const GuidByteArray nodeBytes = GuidBytes(node);
+    for (usize index = 0; index < 16; ++index) {
+        address[CountBytes + index] = nodeBytes.bytes[index];
+    }
+
+    const GuidByteArray instanceBytes = GuidBytes(instance);
+    const Span<const uint8> parts[] = {instanceBytes.View(),
+                                       Span<const uint8>(address, sizeof(address))};
+    return DeriveGuid(StringView(PrefabNodeIdDomain), parts);
+}
+
+// PrefabWorld 내부 칸에 닿는 spawn 함수들의 문이다.
+struct PrefabSpawnAccess {
+    static Result<uint32> Acquire(PrefabWorld& prefabs, AssetId asset,
+                                  const AssetLease* lease) noexcept {
+        return prefabs.Acquire(asset, lease);
+    }
+
+    static void AddLive(PrefabWorld& prefabs, uint32 slot, uint32 count) noexcept {
+        prefabs.usages_[slot].live += count;
+    }
+
+    static void Release(PrefabWorld& prefabs, uint32 slot, uint32 count) noexcept {
+        prefabs.Release(slot, count);
+    }
+
+    // 인자 하나를 본다(묶음 전체를 먼저 본다 — 아무것도 바꾸지 않는다).
+    static Result<void> CheckParams(const SpawnPrefabParams& params) noexcept {
+        if (params.tracked || params.overrides != nullptr) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (!params.transform.IsValid()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 묶음 하나(params와 results는 같은 길이 — results의 instanceGuid는 정해져 있다)를 만든다.
+    // 실패하면 그 묶음의 아무것도 남기지 않는다. 편입 단계에 들어간 뒤의 실패는 앞 인스턴스를
+    // 남긴다(일괄 spawn 부분 성공 — chunkDone에 성공한 인스턴스 수를 둔다).
+    static Result<void> SpawnChunk(PrefabWorld& prefabs, const PrefabArchetype& archetype,
+                                   const AssetLease* lease, Span<const SpawnPrefabParams> params,
+                                   Span<PrefabSpawnResult> results, Span<ObjectHandle> nodesOut,
+                                   bool failGroupIsError, usize& chunkDone,
+                                   AssetDiagnostic* failure) noexcept {
+        chunkDone = 0;
+        // spawn 중(hook 안 포함) PrefabWorld 소멸을 막는다(소멸자가 깊이를 본다).
+        struct SpawningScope {
+            uint32& depth;
+            explicit SpawningScope(uint32& value) noexcept : depth(value) {
+                ++depth;
+            }
+
+            ~SpawningScope() {
+                --depth;
+            }
+        } spawning(prefabs.spawning_);
+        World& world = prefabs.GetWorld();
+        Allocator& allocator = prefabs.allocator_;
+        const AssetId asset = archetype.Asset();
+        const Span<const uint32> rootNodes = archetype.Roots();
+        const Span<const PrefabNodeInfo> nodeInfo = archetype.NodeInfo();
+        const usize count = params.Size();
+        const usize rootCount = rootNodes.Size();
+        if (rootCount == 0 || rootCount > NumericLimits<uint32>::Max()) {
+            return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+        }
+
+        // 1. 파생 Entity ID(root 순서)와 이미 있는 인스턴스(첫 ID) 확인.
+        Array<Guid> entityIds(allocator);
+        if (!entityIds.TryReserve(count * rootCount)) {
+            return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+        }
+
+        for (usize instance = 0; instance < count; ++instance) {
+            for (const uint32 root : rootNodes) {
+                (void)entityIds.TryPushBack(
+                    DerivePrefabEntityId(results[instance].instanceGuid, nodeInfo[root].node));
+            }
+
+            if (!world.FindActorByEntityId(entityIds[instance * rootCount]).IsNull()) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab {Prefab} instance was already spawned in this world with the "
+                           "same instance guid",
+                           asset.value);
+                return SpawnFail<void>(failure, ErrorCode::AlreadyExists, asset);
+            }
+        }
+
+        // 2. 장부 항목(새 항목이면 lease 사본). 편입 전 실패는 계수 0인 새 항목을 지운다.
+        auto slot = Acquire(prefabs, asset, lease);
+        if (!slot) {
+            return SpawnFail<void>(failure, slot.Error(), asset);
+        }
+
+        auto failIdle = [&](ErrorCode error) noexcept {
+            Release(prefabs, slot.Value(), 0);
+            return SpawnForward<void>(failure, error, asset);
+        };
+
+        // 3. 생성: 인스턴스마다 Stage 하나를 한 transaction에 올리고 한 번 공개한다.
+        auto permit = world.BeginExternalCreation();
+        if (!permit) {
+            return failIdle(permit.Error());
+        }
+
+        auto context = permit.Value().CreateContext(allocator);
+        if (!context) {
+            return failIdle(context.Error());
+        }
+
+        ConstructionContext& transaction = *context.Value();
+        if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::PrefabNode); !origin) {
+            return failIdle(origin.Error());
+        }
+
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        WorldBodyLoadOptions load;
+        load.limits = MakePrefabGraphLimits();
+        load.configuration = prefabs.Configuration();
+        load.skippedFlags = SpawnSkippedFlags;
+        load.judged = &archetype.Judged();
+        load.label = "Prefab body";
+        load.diagnostic = &code;
+        const WorldBodyTables tables{archetype.BodyTypes(), archetype.BodySubobjects()};
+        Array<UniquePtr<WorldBodyStage>> stages(allocator);
+        Array<ObjectHandle> roots(allocator);
+        if (!stages.TryReserve(count) || !roots.TryReserve(count * rootCount)) {
+            return failIdle(ErrorCode::OutOfMemory);
+        }
+
+        auto failBody = [&](ErrorCode error) noexcept {
+            Release(prefabs, slot.Value(), 0);
+            return SpawnFail<void>(failure, error, asset, code);
+        };
+        for (usize instance = 0; instance < count; ++instance) {
+            auto stage = BeginWorldBody(allocator, world.Objects(), world.Objects().Types(),
+                                        world.Access(), archetype.Body(), tables, load);
+            if (!stage) {
+                return failBody(stage.Error());
+            }
+
+            if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
+                return failBody(valid.Error());
+            }
+
+            auto staged = StageWorldBodyObjects(*stage.Value(), transaction);
+            if (!staged) {
+                return failBody(staged.Error());
+            }
+
+            const Span<const ObjectHandle> nodes = staged.Value();
+            if (auto joined = world.PrepareActorCluster(transaction, params[instance].level, nodes);
+                !joined) {
+                (void)transaction.Fail(joined.Error());
+                return failBody(joined.Error());
+            }
+
+            for (const uint32 root : rootNodes) {
+                (void)roots.TryPushBack(nodes[root]);
+            }
+
+            (void)stages.TryPushBack(Move(stage.Value()));
+        }
+
+        Array<RootRef<Object>> held(allocator);
+        if (!held.TryResize(roots.Size())) {
+            (void)transaction.Fail(ErrorCode::OutOfMemory);
+            return failIdle(ErrorCode::OutOfMemory);
+        }
+
+        if (auto committed = transaction.Commit(roots.View(), held.View()); !committed) {
+            return failBody(committed.Error());
+        }
+
+        // 4. Commit 뒤 정리: 이벤트 바인딩 실패·다시 매기기 실패는 공개한 객체를 장부 밖에서
+        // 파괴 요청한다(편입 전 — World::DiscardUnadopted).
+        auto discard = [&](ErrorCode error) noexcept {
+            world.DiscardUnadopted(held.View());
+            Release(prefabs, slot.Value(), 0);
+            return SpawnForward<void>(failure, error, asset);
+        };
+        for (const UniquePtr<WorldBodyStage>& stage : stages) {
+            if (auto bound = FinishWorldBodyCommit(*stage); !bound) {
+                return discard(bound.Error());
+            }
+        }
+
+        if (archetype.HoldsSoftEntityIds()) {
+            Array<EntityRemap> issued(allocator);
+            for (usize instance = 0; instance < count; ++instance) {
+                EntityRemapCallbacks callbacks;
+                callbacks.issue = &IssueInstanceEntity;
+                callbacks.user = &results[instance].instanceGuid;
+                ObjectAccessScope scope(world.Access());
+                if (auto remapped =
+                        RemapEntities(world.Objects(), world.Objects().Types(), world.Access(),
+                                      stages[instance]->Nodes(), callbacks, issued);
+                    !remapped) {
+                    return discard(remapped.Error());
+                }
+            }
+        }
+
+        // 결과 목록 용량을 편입 전에 확보한다(편입 뒤에는 실패할 곳이 없어야 한다 — 계수를 묶음
+        // 전체만큼 올린 뒤 일찍 나가면 남은 인스턴스가 장부 밖에 남는다).
+        for (usize instance = 0; instance < count; ++instance) {
+            if (!results[instance].actors.TryReserve(results[instance].actors.Size() + rootCount)) {
+                return discard(ErrorCode::OutOfMemory);
+            }
+        }
+
+        // 5. 편입: 묶음 전체의 계수를 먼저 올린다(hook 안 spawn이 같은 원형으로 실패해도 이 항목이
+        // 지워지지 않게 — 12.5절). 편입하지 못한 인스턴스만큼 내린다.
+        const uint32 perInstance = static_cast<uint32>(rootCount);
+        AddLive(prefabs, slot.Value(), perInstance * static_cast<uint32>(count));
+        for (usize instance = 0; instance < count; ++instance) {
+            const SpawnPrefabParams& param = params[instance];
+            ActorAdoptGroup group;
+            group.actorCount = perInstance;
+            group.hasTransform = true;
+            group.transform = param.transform;
+            group.attachParent = param.attachParent;
+            group.owner = param.owner;
+            group.instigator = param.instigator;
+            group.ledgerEntry = slot.Value() + 1;
+            ActorAdoptFailure cause = ActorAdoptFailure::None;
+            ActorAdoptOptions options;
+            options.failureCause = &cause;
+            options.level = param.level;
+            options.list = ActorAdoptList::Spawned;
+            options.entityIds = entityIds.View().Slice(instance * rootCount, rootCount);
+            options.groups = Span<const ActorAdoptGroup>(&group, 1);
+            uint8 groupFailed = 0;
+            const Span<RootRef<Object>> actors = held.View().Slice(instance * rootCount, rootCount);
+            auto adopted = world.AdoptActors(actors, options, Span<uint8>(&groupFailed, 1));
+            if (!adopted) {
+                // 이 인스턴스와 뒤 인스턴스는 장부에 없다(편입이 이 인스턴스를 소비했다).
+                const usize rest = count - instance;
+                world.DiscardUnadopted(held.View().Slice(instance * rootCount, rest * rootCount));
+                Release(prefabs, slot.Value(), perInstance * static_cast<uint32>(rest));
+                const AssetDiagnosticCode shear = cause == ActorAdoptFailure::BakeNotRepresentable
+                                                      ? AssetDiagnosticCode::PrefabTransformShear
+                                                      : AssetDiagnosticCode::None;
+                if (shear != AssetDiagnosticCode::None) {
+                    Log::Error(LogPrefabSpawn,
+                               "Prefab {Prefab} instance transform combined with a root transform "
+                               "is a shear, which a transform cannot represent",
+                               asset.value);
+                }
+
+                return SpawnFail<void>(failure, adopted.Error(), asset, shear);
+            }
+
+            if (groupFailed != 0) {
+                // 구간 실패: 그 Actor는 파괴됐다(레코드 제거 통지가 계수를 내린다).
+                if (failGroupIsError) {
+                    return SpawnFail<void>(failure, ErrorCode::InvalidArgument, asset);
+                }
+            } else {
+                // 용량은 편입 전에 확보했다.
+                (void)results[instance].actors.TryAppend(
+                    Span<const ObjectHandle>(roots.View().Slice(instance * rootCount, rootCount)));
+            }
+
+            chunkDone = instance + 1;
+        }
+
+        // 노드 대응표는 편입이 성공한 뒤에만 쓴다(실패 경로에 파괴된 handle을 남기지 않는다).
+        if (!nodesOut.IsEmpty()) {
+            const Span<const ObjectHandle> nodes = stages[0]->Nodes();
+            for (usize index = 0; index < nodes.Size(); ++index) {
+                nodesOut[index] = nodes[index];
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
+    static Result<void> PrepareResults(Allocator& allocator, Span<const SpawnPrefabParams> params,
+                                       Array<PrefabSpawnResult>& out) noexcept {
+        out.Clear();
+        if (!out.TryReserve(params.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize index = 0; index < params.Size(); ++index) {
+            if (auto checked = CheckParams(params[index]); !checked) {
+                return checked;
+            }
+
+            const Guid given = params[index].instanceGuid;
+            for (usize earlier = 0; earlier < index && given != Guid{}; ++earlier) {
+                if (params[earlier].instanceGuid == given) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+        }
+
+        for (const SpawnPrefabParams& param : params) {
+            PrefabSpawnResult result(allocator);
+            result.instanceGuid = param.instanceGuid;
+            if (result.instanceGuid == Guid{}) {
+                auto fresh = TryNewGuid();
+                if (!fresh) {
+                    return Result<void>::Failure(fresh.Error());
+                }
+
+                result.instanceGuid = fresh.Value();
+            }
+
+            (void)out.TryPushBack(Move(result));
+        }
+
+        return Result<void>::Success();
+    }
+
+    // lease의 원형을 캐시에서 얻는다(대표 에셋이 PrefabAsset이어야 한다).
+    static Result<SharedPtr<const PrefabArchetype>>
+    ArchetypeOf(PrefabWorld& prefabs, const AssetLease& lease, AssetDiagnostic* failure) noexcept {
+        using Out = SharedPtr<const PrefabArchetype>;
+        AssetManager* assets = prefabs.Assets();
+        if (assets == nullptr) {
+            return SpawnFail<Out>(failure, ErrorCode::Unsupported, lease.Asset());
+        }
+
+        Result<Out> found = Result<Out>::Failure(ErrorCode::StaleHandle);
+        auto opened = assets->With(lease, [&](ObjectHandle object) noexcept {
+            ObjectRegistry& registry = assets->Registry();
+            const ObjectAccessContext access = registry.OwnerAccess();
+            auto prefab = registry.Resolve<PrefabAsset>(access, object);
+            if (!prefab) {
+                found = SpawnFail<Out>(failure, prefab.Error(), lease.Asset());
+                return;
+            }
+
+            auto package = registry.Resolve<Package>(access, lease.Package());
+            if (!package) {
+                found = SpawnFail<Out>(failure, package.Error(), lease.Asset());
+                return;
+            }
+
+            auto prefabValue = prefab.Value().Get();
+            auto packageValue = package.Value().Get();
+            if (!prefabValue || !packageValue) {
+                found = SpawnFail<Out>(failure, ErrorCode::StaleHandle, lease.Asset());
+                return;
+            }
+
+            found = GetPrefabArchetype(prefabs.Cache(), prefabs.allocator_,
+                                       prefabs.GetWorld().Objects().Types(),
+                                       prefabs.Configuration(), *packageValue.Value(),
+                                       *prefabValue.Value(), lease.Asset(), failure);
+        });
+        if (!opened) {
+            return SpawnFail<Out>(failure, opened.Error(), lease.Asset());
+        }
+
+        return found;
+    }
+
+    // 원형 구성이 PrefabWorld 구성과 같은지다(판정이 구성에 묶인다 — 12.3절).
+    static Result<void> CheckConfiguration(PrefabWorld& prefabs, const PrefabArchetype& archetype,
+                                           AssetDiagnostic* failure) noexcept {
+        if (archetype.Configuration() != prefabs.Configuration()) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} archetype was resolved for another configuration than this "
+                       "prefab world",
+                       archetype.Asset().value);
+            return SpawnFail<void>(failure, ErrorCode::InvalidArgument, archetype.Asset());
+        }
+
+        return Result<void>::Success();
+    }
+
+    static Result<void> Batch(PrefabWorld& prefabs, const PrefabArchetype& archetype,
+                              const AssetLease* lease, Span<const SpawnPrefabParams> params,
+                              Array<PrefabSpawnResult>& out, AssetDiagnostic* failure) noexcept {
+        // out은 이미 인스턴스 수만큼 채워져 있다. 끝나면 만든 인스턴스까지만 남긴다.
+        const usize nodeCount = archetype.NodeInfo().Size() == 0 ? 1 : archetype.NodeInfo().Size();
+        const usize perChunk = MaxPrefabInstanceNodes / nodeCount;
+        usize done = 0;
+        while (done < params.Size()) {
+            const usize take = params.Size() - done < perChunk ? params.Size() - done : perChunk;
+            usize chunkDone = 0;
+            auto made = SpawnChunk(prefabs, archetype, lease, params.Slice(done, take),
+                                   out.View().Slice(done, take), {}, false, chunkDone, failure);
+            if (!made) {
+                const usize kept = done + chunkDone;
+                (void)out.TryRemoveAt(kept, out.Size() - kept);
+                return made;
+            }
+
+            done += take;
+        }
+
+        return Result<void>::Success();
+    }
+};
+
+PrefabWorld::PrefabWorld(Allocator& allocator, const PrefabWorldDesc& desc) noexcept
+    : allocator_(allocator), world_(desc.world), cache_(desc.cache), assets_(desc.assets),
+      configuration_(desc.configuration), usages_(allocator), free_(allocator), index_(allocator) {
+}
+
+PrefabWorld::~PrefabWorld() {
+    if (spawning_ != 0) {
+        platform::Fatal("PrefabWorld was destroyed while a spawn was in progress");
+    }
+
+    if (bound_) {
+        world_->UnbindActorLedger();
+    }
+
+    // 남은 lease를 반납한다(Usage 소멸 — 장부가 풀려 더 통지가 없다).
+    usages_.Clear();
+}
+
+Result<UniquePtr<PrefabWorld>> PrefabWorld::Create(Allocator& allocator,
+                                                   const PrefabWorldDesc& desc) noexcept {
+    using Out = Result<UniquePtr<PrefabWorld>>;
+    if (desc.world == nullptr || desc.cache == nullptr) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = UniquePtr<PrefabWorld>::TryMake(allocator, allocator, desc);
+    if (!made) {
+        return Out::Failure(made.Error());
+    }
+
+    if (auto bound = desc.world->BindActorLedger(&PrefabWorld::OnRelease, made.Value().Get());
+        !bound) {
+        return Out::Failure(bound.Error());
+    }
+
+    made.Value()->bound_ = true;
+    return Out::Success(Move(made.Value()));
+}
+
+uint32 PrefabWorld::LiveActors(AssetId asset) const noexcept {
+    const uint32* slot = index_.Find(asset.value);
+    return slot != nullptr ? usages_[*slot].live : 0;
+}
+
+bool PrefabWorld::HoldsLease(AssetId asset) const noexcept {
+    const uint32* slot = index_.Find(asset.value);
+    return slot != nullptr && usages_[*slot].lease.IsValid();
+}
+
+void PrefabWorld::OnRelease(ObjectHandle, uint32 entry, void* user) noexcept {
+    auto* prefabs = static_cast<PrefabWorld*>(user);
+    const uint32 slot = entry - 1;
+    if (slot >= prefabs->usages_.Size() || !prefabs->usages_[slot].used ||
+        prefabs->usages_[slot].live == 0) {
+        Log::Error(LogPrefabSpawn,
+                   "Prefab world ledger was notified about entry {Entry} that it does not count",
+                   entry);
+        return;
+    }
+
+    prefabs->Release(slot, 1);
+}
+
+Result<uint32> PrefabWorld::Acquire(AssetId asset, const AssetLease* lease) noexcept {
+    if (const uint32* found = index_.Find(asset.value)) {
+        // lease 없는 spawn(SpawnPrefabArchetype)이 만든 항목에 lease spawn이 오면 그 lease 사본을
+        // 채운다(상주가 spawn한 Actor 수명을 따르게 — 3.9절).
+        Usage& usage = usages_[*found];
+        if (lease != nullptr && !usage.lease.IsValid()) {
+            auto duplicated = assets_->DuplicateLease(*lease);
+            if (!duplicated) {
+                return Result<uint32>::Failure(duplicated.Error());
+            }
+
+            usage.lease = Move(duplicated.Value());
+        }
+
+        return Result<uint32>::Success(*found);
+    }
+
+    AssetLease copy;
+    if (lease != nullptr) {
+        auto duplicated = assets_->DuplicateLease(*lease);
+        if (!duplicated) {
+            return Result<uint32>::Failure(duplicated.Error());
+        }
+
+        copy = Move(duplicated.Value());
+    }
+
+    // 빈 자리를 다시 쓰거나 끝에 하나 더한다(장부 칸 = 자리 번호 + 1이라 uint32 최댓값 − 1까지).
+    const bool reuse = !free_.IsEmpty();
+    uint32 slot = 0;
+    if (reuse) {
+        slot = free_[free_.Size() - 1];
+    } else {
+        if (usages_.Size() >= NumericLimits<uint32>::Max() - 1) {
+            return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        slot = static_cast<uint32>(usages_.Size());
+        if (!usages_.TryPushBack(Usage{})) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (auto inserted = index_.Insert(asset.value, slot); !inserted) {
+        if (!reuse) {
+            (void)usages_.TryRemoveAt(slot);
+        }
+
+        return Result<uint32>::Failure(inserted.Error());
+    }
+
+    if (reuse) {
+        (void)free_.TryRemoveAt(free_.Size() - 1);
+    }
+
+    Usage& usage = usages_[slot];
+    usage.asset = asset;
+    usage.lease = Move(copy);
+    usage.live = 0;
+    usage.used = true;
+    return Result<uint32>::Success(slot);
+}
+
+void PrefabWorld::Release(uint32 slot, uint32 count) noexcept {
+    Usage& usage = usages_[slot];
+    if (count > usage.live) {
+        // 장부 계약 위반이다(센 것보다 많이 내린다) — 0으로 두고 항목을 지운다.
+        Log::Error(LogPrefabSpawn,
+                   "Prefab world ledger released {Count} actors from entry {Entry} that counts "
+                   "only {Live}",
+                   count, slot + 1, usage.live);
+        usage.live = 0;
+    } else {
+        usage.live -= count;
+    }
+
+    if (usage.live != 0) {
+        return;
+    }
+
+    // 자리를 비운다(lease 반납 — 통지 안에서도 된다, 12.2.3절). 비우기의 할당 실패는 없다.
+    (void)index_.Erase(usage.asset.value);
+    AssetLease released = Move(usage.lease);
+    usage = Usage{};
+    if (!free_.TryPushBack(slot)) {
+        // 빈 자리 목록이 자라지 못했다 — 그 자리는 다시 쓰지 않는다(장부는 맞다).
+        Log::Warning(LogPrefabSpawn, "Prefab world could not recycle a ledger slot; it is skipped");
+    }
+}
+
+Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& lease,
+                                      const SpawnPrefabParams& params,
+                                      AssetDiagnostic* failure) noexcept {
+    using Out = Result<PrefabSpawnResult>;
+    ClearFailure(failure);
+    if (auto checked = PrefabSpawnAccess::CheckParams(params); !checked) {
+        return SpawnFail<PrefabSpawnResult>(failure, checked.Error(), lease.Asset());
+    }
+
+    auto archetype = PrefabSpawnAccess::ArchetypeOf(prefabs, lease, failure);
+    if (!archetype) {
+        return Out::Failure(archetype.Error());
+    }
+
+    if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, *archetype.Value(), failure);
+        !same) {
+        return Out::Failure(same.Error());
+    }
+
+    Array<PrefabSpawnResult> results(prefabs.GetAllocator());
+    const Span<const SpawnPrefabParams> one(&params, 1);
+    if (auto prepared = PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results);
+        !prepared) {
+        return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), lease.Asset());
+    }
+
+    usize done = 0;
+    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, *archetype.Value(), &lease, one,
+                                                  results.View(), {}, true, done, failure);
+        !made) {
+        return Out::Failure(made.Error());
+    }
+
+    return Out::Success(Move(results[0]));
+}
+
+Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const AssetLease& lease,
+                              Span<const SpawnPrefabParams> params, Array<PrefabSpawnResult>& out,
+                              AssetDiagnostic* failure) noexcept {
+    ClearFailure(failure);
+    out.Clear();
+    if (auto prepared = PrefabSpawnAccess::PrepareResults(out.GetAllocator(), params, out);
+        !prepared) {
+        out.Clear();
+        return SpawnFail<void>(failure, prepared.Error(), lease.Asset());
+    }
+
+    if (params.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto archetype = PrefabSpawnAccess::ArchetypeOf(prefabs, lease, failure);
+    if (!archetype) {
+        out.Clear();
+        return Result<void>::Failure(archetype.Error());
+    }
+
+    if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, *archetype.Value(), failure);
+        !same) {
+        out.Clear();
+        return same;
+    }
+
+    return PrefabSpawnAccess::Batch(prefabs, *archetype.Value(), &lease, params, out, failure);
+}
+
+Result<PrefabSpawnResult> SpawnPrefabArchetype(PrefabWorld& prefabs,
+                                               const SharedPtr<const PrefabArchetype>& archetype,
+                                               const SpawnPrefabParams& params,
+                                               Span<ObjectHandle> nodes,
+                                               AssetDiagnostic* failure) noexcept {
+    using Out = Result<PrefabSpawnResult>;
+    ClearFailure(failure);
+    if (!archetype) {
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, AssetId{});
+    }
+
+    const PrefabArchetype& value = *archetype;
+    if (!nodes.IsEmpty() && nodes.Size() != value.NodeInfo().Size()) {
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, value.Asset());
+    }
+
+    if (auto checked = PrefabSpawnAccess::CheckParams(params); !checked) {
+        return SpawnFail<PrefabSpawnResult>(failure, checked.Error(), value.Asset());
+    }
+
+    if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, value, failure); !same) {
+        return Out::Failure(same.Error());
+    }
+
+    Array<PrefabSpawnResult> results(prefabs.GetAllocator());
+    const Span<const SpawnPrefabParams> one(&params, 1);
+    if (auto prepared = PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results);
+        !prepared) {
+        return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), value.Asset());
+    }
+
+    usize done = 0;
+    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, value, nullptr, one, results.View(),
+                                                  nodes, true, done, failure);
+        !made) {
+        return Out::Failure(made.Error());
+    }
+
+    return Out::Success(Move(results[0]));
+}
+
+} // namespace rocks

@@ -22,6 +22,7 @@
 // 칸, DestroyLevel, Placed 목록.
 using namespace rocks;
 using world_fixture::SubobjectActor;
+using world_fixture::SubobjectClashActor;
 namespace world_actor_adoption_tests_file {
 
 namespace {
@@ -419,6 +420,18 @@ TEST(World_AdoptActorsRejectsWithoutChange) {
         const ActorAdoptGroup groups[] = {group};
         auto adopted = world.AdoptActors(held, Options(ids, groups));
         CHECK(!adopted && adopted.Error() == ErrorCode::Unsupported);
+        CHECK(!world.GetActorState(actor));
+    }
+
+    // 타입 규칙(Actor마다 한 번 보는 묶음 검사): 선언 subobject 둘이 unique 규칙에 걸린다.
+    {
+        RootRef<Object> held[1];
+        REQUIRE(env.Build(ObjectTypeIdOf<SubobjectClashActor>(), 1, held));
+        const ObjectHandle actor = held[0].Handle();
+        const Guid ids[] = {Guid{0xD3, 1}};
+        const ActorAdoptGroup groups[] = {Group(1)};
+        auto adopted = world.AdoptActors(held, Options(ids, groups));
+        CHECK(!adopted && adopted.Error() == ErrorCode::AlreadyExists);
         CHECK(!world.GetActorState(actor));
     }
 
