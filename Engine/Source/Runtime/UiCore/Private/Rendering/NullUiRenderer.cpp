@@ -225,6 +225,7 @@ Result<void> NullUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     }
 
     ++stats_.drawCalls;
+    lastMaterialTime_ = buffer.MaterialTime();
     stats_.targetsDrawn += buffer.Targets().Size();
     stats_.passesDrawn += buffer.Passes().Size();
     stats_.packetsDrawn += buffer.Packets().Size();
