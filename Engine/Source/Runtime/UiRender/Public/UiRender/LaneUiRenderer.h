@@ -151,6 +151,12 @@ private:
     // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
     // 텍스처 Retire보다 먼저 부른다).
     void PostMaterialTextureUpdates(UiTextureId texture) noexcept;
+    // 보류 갱신 하나를 렌더 lane에 보낸다(FlushMaterialUpdates의 한 칸 — 실패하면 보류로 남는다).
+    void FlushMaterialEntry(usize index) noexcept;
+    // 마지막으로 보낸 텍스처 목록에 texture가 있는 머티리얼의 보류 갱신만 먼저 보낸다(해제 직전 —
+    // Docs/Design/UiToolkit 41.15절 b7b1 7항). 다른 머티리얼의 보류는 그대로 둬서 다음 프레임의
+    // 다시 그리기 요청(HasPendingMaterialUpdates — 41.12절 4항)이 빠지지 않는다.
+    void FlushMaterialUpdatesUsing(UiTextureId texture) noexcept;
     // 렌더 lane 머티리얼 표를 비운다(소멸자 — 41.11절 b3a 리뷰 2항).
     void ClearMaterials() noexcept;
 

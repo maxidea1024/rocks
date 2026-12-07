@@ -21,6 +21,8 @@ class VectorImageAtlas;
 
 namespace rocks::ui::gallery {
 
+class GalleryMaterials;
+
 // 갤러리 탭을 만드는 동안과 창이 열려 있는 동안 살아 있는 공용 자원이다(GalleryWindow가 소유하고,
 // 탭 내용보다 오래 산다).
 struct GalleryContext {
@@ -34,6 +36,9 @@ struct GalleryContext {
     // 색 테마 저장소다(선택기 테마 막대 — 없으면 막대 없음). 갤러리보다 오래 산다.
     ColorThemeStore* colorThemes = nullptr;
     RemoteImagePresenter* remoteImages = nullptr;
+    // 갤러리 콘텐츠 쿠킹에서 읽은 UI 머티리얼이다(Effects 탭 UI Material 묶음 — 읽지 못했으면
+    // null, Docs/Design/UiToolkit 41.15절 b7b1 1항). 갤러리보다 오래 산다.
+    GalleryMaterials* materials = nullptr;
 };
 
 // UE 갤러리 이름표 색(AppStyle "Colors.White50" — 흰색 50%)이다.
