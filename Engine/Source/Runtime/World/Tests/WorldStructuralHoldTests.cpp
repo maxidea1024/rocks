@@ -37,11 +37,26 @@ public:
     }
 };
 
+namespace twin {
+
+// HoldComponent와 마지막 이름 조각이 같은 다른 타입이다. AddComponent 이름이 같은
+// `HoldComponent_<n>`이지만 번호는 타입마다 따로 세므로, 빈 이름을 같은 Actor의 다른 타입이
+// 받는 경우를 만든다(같은 타입은 회수된 번호를 되쓰지 않는다 — Prefab 10.7절).
+class HoldComponent final : public Component {
+    ROCKS_NATIVE_TYPE(twin::HoldComponent, Component, 0x5be2097d14c6a3f0ull, 0xd83f61a2c95e0b47ull)
+
+public:
+    explicit HoldComponent(Allocator& allocator) noexcept : Component(allocator) {
+    }
+};
+
+} // namespace twin
+
 struct HoldFixture {
     explicit HoldFixture(WorldKind kind = WorldKind::Editor) noexcept
         : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() && Register<HoldActor>() &&
-                     Register<HoldComponent>();
+                     Register<HoldComponent>() && Register<twin::HoldComponent>();
         WorldDesc desc;
         desc.name = "StructuralHold";
         desc.context = {0x53484c44ull, 1u};
@@ -87,7 +102,7 @@ struct HoldFixture {
         return world->Objects().GetName(world->Access(), handle, out).IsOk();
     }
 
-    static constexpr usize MaxTokens = 2;
+    static constexpr usize MaxTokens = 3;
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
@@ -211,9 +226,9 @@ TEST(StructuralHold_DestroyComponentReleasesTheName) {
     REQUIRE(world.DestroyComponent(plain.Value()));
     REQUIRE(world.Settle());
 
-    // 회수 전: hold로 지운 이름은 비었고 그냥 지운 이름은 아직 점유다. AddComponent는 가장 작은
-    // 빈 번호를 받으므로 hold로 지운 이름(두 번째)을 받는다.
-    auto replacement = world.AddComponent<HoldComponent>(actor.Value());
+    // 회수 전: hold로 지운 이름은 비었고 그냥 지운 이름은 아직 점유다. 번호를 0부터 세는 같은
+    // 이름 조각의 다른 타입은 점유된 첫 이름을 건너 hold로 지운 이름(두 번째)을 받는다.
+    auto replacement = world.AddComponent<twin::HoldComponent>(actor.Value());
     REQUIRE(replacement);
     String replacementName(fixture.allocator);
     REQUIRE(fixture.NameOf(replacement.Value(), replacementName));
@@ -355,8 +370,9 @@ TEST(StructuralHold_RestoreComponentKeepsPositionAndName) {
     REQUIRE(world.Settle());
     REQUIRE(fixture.Collect());
 
-    // 이름을 새 Component가 차지했다(AddComponent는 가장 작은 빈 번호).
-    auto squatter = world.AddComponent<HoldComponent>(actor.Value());
+    // 이름을 새 Component가 차지했다(같은 이름 조각의 다른 타입은 번호를 0부터 세어 점유된 첫
+    // 이름을 건너 빈 이름을 받는다).
+    auto squatter = world.AddComponent<twin::HoldComponent>(actor.Value());
     REQUIRE(squatter);
     CHECK(world.RestoreComponent(actor.Value(), bytes.View(), imports.View(), hold, 1).Error() ==
           ErrorCode::AlreadyExists);

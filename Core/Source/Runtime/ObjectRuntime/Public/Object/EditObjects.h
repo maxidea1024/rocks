@@ -332,6 +332,19 @@ public:
     //   if (auto appended = record.AppendHandles(handles); !appended) { ... }
     Result<void> AppendHandles(Array<ObjectHandle>& out) const noexcept;
 
+    // 담은 handle 중 match(user, handle)가 참인 non-null handle을 null로 바꾸고 그 수를 낸다(Map은
+    // 키를 두고 값만 — 순서·길이는 그대로). 강제 참조 끊기(17.11절 ST4c3c)가 쓴다: 기록을 찍은 뒤
+    // 끊을 대상만 null로 바꾼 기록을 ApplyUndo로 적용하면 객체는 끊긴 내용이 되고 기록은 끊기 전
+    // 내용을 담는다. 빈 기록은 0이다.
+    //
+    // 사용 예:
+    //   const usize cut = record.NullTargets(
+    //       +[](void* user, ObjectHandle handle) noexcept {
+    //           return handle == *static_cast<const ObjectHandle*>(user);
+    //       },
+    //       &doomed);
+    usize NullTargets(bool (*match)(void* user, ObjectHandle handle) noexcept, void* user) noexcept;
+
     // 내용과 lease를 반환한다(빈 기록은 무동작 — Map 사본의 해제 콜백이 이 안에서 돈다).
     void Reset() noexcept;
 
@@ -407,6 +420,43 @@ ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoReferences(ObjectRegistry& regis
                                                            const ObjectAccessContext& access,
                                                            ObjectHandle object, Guid field,
                                                            UndoReferenceValue& out) noexcept;
+
+// 강한 참조자 찾기의 필드 하나다(CollectStrongReferrers의 결과). field·shape는 대상을 가리키는
+// 최상위 참조 필드와 그 모양이고, edgeCount는 그 필드 안에서 대상 집합을 가리키는 handle 수다.
+// shape가 None이면 field는 0 Guid이고 edgeCount는 그 owner의 Trace 간선 중 최상위 참조 필드로
+// 설명되지 않은 수다(struct 멤버·StructRefArray·정적 배열·수동 Trace 간선 — 기록할 수 없는 모양).
+// required는 필드가 Required(값·원소마다 non-null — 저장이 null을 거부한다)인지다.
+struct StrongReferenceField {
+    ObjectHandle owner{};
+    Guid field{};
+    UndoReferenceShape shape = UndoReferenceShape::None;
+    uint32 edgeCount = 0;
+    bool required = false;
+};
+
+// targets를 강한 간선으로 가리키는 owner의 참조 필드를 out 끝에 붙인다(Docs/Design/RocksStrata/
+// 17-StructuralChanges.ko.md 17.11절 ST4c3c — 삭제 전 참조 끊기의 찾기 단계, UE
+// FReferenceFinder로 속성까지 찾는 것에 대응). ObjectRegistry::FindStrongReferrers의 owner마다
+// 스키마 순서로 최상위 참조 필드(ObjectRef·ObjectRefArray·ObjectRefMap — CaptureUndoReferences와
+// 같은 읽기)를 읽어 대상 handle이 든 필드마다 항목 하나를 내고, 필드로 설명되지 않은 간선이
+// 남으면 그 수로 모양 None 항목 하나를 더 낸다(owner 순서는 슬롯 순서). 읽기라 진행 중
+// Interactive·편집 hook 안에서도 된다. 대상 자신의 참조도 결과에 든다(거르기는 호출자 몫).
+//
+// 오류: FindStrongReferrers의 오류, 필드 읽기 오류, 할당 실패. 실패하면 out은 호출 전 길이로
+// 돌아간다. 계약 위반(필드가 Trace보다 많은 대상 간선을 담음 — 생성 Trace 불일치)은 Fatal이다.
+//
+// 사용 예:
+//   Array<StrongReferenceField> found(allocator);
+//   const ObjectHandle doomed[] = {actor};
+//   if (auto collected = CollectStrongReferrers(registry, access, doomed, found); !collected) {
+//       return collected;
+//   }
+//   for (const StrongReferenceField& entry : found) {
+//       if (entry.shape == UndoReferenceShape::None) { ... 끊을 수 없다 — Unsupported ... }
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void>
+CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       Span<const ObjectHandle> targets, Array<StrongReferenceField>& out) noexcept;
 
 // undo·redo를 적용한다(CN-D19 undo·CN-D28 — UE FTransaction::Apply): 한 통지 묶음 안에서 (1) 대상
 // 순서대로 객체마다 원자 교환(모든 필드를 setter 없이 준비 — ReadOnly 허용·검증 hook 없음 — 한 뒤

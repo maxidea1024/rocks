@@ -240,6 +240,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
 
     const SlotHandle slot = *actorIndex_.Find(actor.slot);
     actorIndex_.Erase(actor.slot);
+    componentNameCounters_.Erase(actor.slot);
     auto removed = actors_.TryRemove(slot);
     (void)removed;
     ++destroyedTotal_;
