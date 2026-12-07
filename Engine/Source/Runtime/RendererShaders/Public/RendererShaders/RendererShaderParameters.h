@@ -425,7 +425,8 @@ struct alignas(16) CombineLutConstants {
     shader::ShaderFloat4 lut;
 };
 
-// 후처리 tone map PS의 그리기별 상수다(48 byte, Renderer 29.4절 RS6a — 셰이더는 PostTonemap.<멤버>).
+// 후처리 tone map PS의 그리기별 상수다(64 byte, Renderer 29.4절 RS6a — 셰이더는
+// PostTonemap.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "PostTonemap", RootConstants)
 struct alignas(16) PostTonemapConstants {
     // SceneColor view 사각형 min x·y와 출력 사각형 min x·y다.
@@ -434,6 +435,37 @@ struct alignas(16) PostTonemapConstants {
     shader::ShaderFloat4 outputScale;
     // vignette 공간 배율 x·y(UE VignetteSpace), LUT 한 변 크기(나머지 0)다.
     shader::ShaderFloat4 vignette;
+    // bloom 텍스처 폭·높이, bloom 있음(0·1)(나머지 0)이다(29.7절 RS6b).
+    shader::ShaderFloat4 bloom;
+};
+
+// bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는
+// BloomDownsample.<멤버>). 1단은 SceneColor view 사각형에서 표본 하나(threshold 선택), 2단부터는 앞
+// 단에서 고품질 넷이다.
+ROCKS_SHADER_PARAMETERS(Name = "BloomDownsample", RootConstants)
+struct alignas(16) BloomDownsampleConstants {
+    // 입력 사각형 min x·y와 크기 x·y(texel)다.
+    shader::ShaderInt4 sourceRect;
+    // 입력 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderFloat4 extents;
+    // 고품질(0·1), threshold 있음(0·1), threshold, 1 ÷ preExposure다.
+    shader::ShaderFloat4 control;
+    // 휘도 가중 rgb(나머지 0)다.
+    shader::ShaderFloat4 luminance;
+};
+
+// bloom blur CS의 dispatch별 상수다(80 byte, Renderer 29.7절 RS6b — 셰이더는 BloomBlur.<멤버>).
+// 출력 픽셀 중심 UV + 커널 위치 × offset에서 BloomFilter를 읽고 가중 × tint로 더한다.
+ROCKS_SHADER_PARAMETERS(Name = "BloomBlur", RootConstants)
+struct alignas(16) BloomBlurConstants {
+    // BloomFilter 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderFloat4 sizes;
+    // 커널 위치 1 texel의 UV 이동 x·y(축 ÷ 원래 단 크기), clamp 반경, 정수 반경이다.
+    shader::ShaderFloat4 kernel;
+    // 가중 배율 rgb(가로 pass 1, 세로 pass tint), additive 있음(0·1)이다.
+    shader::ShaderFloat4 tint;
+    // BloomAdditive 텍스처 폭·높이(나머지 0)다.
+    shader::ShaderFloat4 additive;
 };
 
 } // namespace rocks::render

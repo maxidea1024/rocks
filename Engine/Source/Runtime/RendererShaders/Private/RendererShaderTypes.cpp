@@ -32,6 +32,8 @@ constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogra
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
 constexpr char CombineLutSource[] = "/Engine/Private/PostProcess/CombineLut.rsf";
 constexpr char PostTonemapSource[] = "/Engine/Private/PostProcess/PostTonemap.rsf";
+constexpr char BloomDownsampleSource[] = "/Engine/Private/PostProcess/BloomDownsample.rsf";
+constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -425,11 +427,14 @@ constexpr shader::ShaderParameterLayout CombineLutLayouts[] = {
     shader::ShaderParameterLayoutOf<CombineLutConstants>()};
 constexpr shader::ShaderParameterLayout PostTonemapLayouts[] = {
     shader::ShaderParameterLayoutOf<PostTonemapConstants>()};
+constexpr shader::ShaderParameterLayout BloomDownsampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<BloomDownsampleConstants>()};
+constexpr shader::ShaderParameterLayout BloomBlurLayouts[] = {
+    shader::ShaderParameterLayoutOf<BloomBlurConstants>()};
 
-constexpr shader::ShaderTypeDesc MakePostChainType(shader::ShaderTypeName name, StringView source,
-                                                   StringView entry, uint32 stage,
-                                                   Span<const shader::ShaderParameterLayout> layouts)
-    noexcept {
+constexpr shader::ShaderTypeDesc
+MakePostChainType(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
+                  Span<const shader::ShaderParameterLayout> layouts) noexcept {
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = layouts;
@@ -448,6 +453,12 @@ constexpr shader::ShaderTypeDesc CombineLutComputeDesc =
 constexpr shader::ShaderTypeDesc PostTonemapPixelDesc =
     MakePostChainType(PostTonemapPixelType, PostTonemapSource, "PostTonemapPixel",
                       shader::ShaderStagePixel, PostTonemapLayouts);
+constexpr shader::ShaderTypeDesc BloomDownsampleComputeDesc =
+    MakePostChainType(BloomDownsampleComputeType, BloomDownsampleSource, "BloomDownsampleCompute",
+                      shader::ShaderStageCompute, BloomDownsampleLayouts);
+constexpr shader::ShaderTypeDesc BloomBlurComputeDesc =
+    MakePostChainType(BloomBlurComputeType, BloomBlurSource, "BloomBlurCompute",
+                      shader::ShaderStageCompute, BloomBlurLayouts);
 
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
@@ -479,6 +490,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &EyeAdaptationComputeDesc,
                                                    &CombineLutComputeDesc,
                                                    &PostTonemapPixelDesc,
+                                                   &BloomDownsampleComputeDesc,
+                                                   &BloomBlurComputeDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,

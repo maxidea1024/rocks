@@ -1,0 +1,96 @@
+#include <Renderer/PostBloom.h>
+
+#include <Core/Math/MathUtility.h>
+
+#include <Platform/PlatformMath.h>
+
+// bloom 계획과 커널이다(Docs/Design/Renderer 29.7절 RS6b).
+namespace rocks::render {
+
+namespace {
+
+int32 BloomDivideRoundUp(int32 value, int32 divisor) noexcept {
+    return (value + divisor - 1) / divisor;
+}
+
+} // namespace
+
+double BloomGaussianWeight(double x, double radius) noexcept {
+    const double distance = math::Abs(x) / radius;
+    return platform::PlatformMath::Exp(PostBloomGaussianExponent * distance * distance);
+}
+
+double BloomBlurRadius(int32 width, double sizePercent) noexcept {
+    return static_cast<double>(width) * sizePercent * PostBloomPercentToScale *
+           PostBloomDiameterToRadius;
+}
+
+void ComputeBloomKernel(double radius, BloomKernel& out) noexcept {
+    out = BloomKernel{};
+    const double maximum = static_cast<double>(PostBloomMaxSamples - 1);
+    const double clamped = math::Clamp(radius, PostBloomMinRadius, maximum);
+    const int32 ceiling = static_cast<int32>(math::Ceil(clamped));
+    const int32 integer = ceiling < static_cast<int32>(PostBloomMaxSamples - 1)
+                              ? ceiling
+                              : static_cast<int32>(PostBloomMaxSamples - 1);
+    double sum = 0.0;
+    for (int32 index = -integer; index <= integer; index += 2) {
+        const double weight0 = BloomGaussianWeight(index, clamped);
+        const double weight1 = index != integer ? BloomGaussianWeight(index + 1, clamped) : 0.0;
+        const double total = weight0 + weight1;
+        out.offsets[out.count] = static_cast<double>(index) + weight1 / total;
+        out.weights[out.count] = total;
+        sum += total;
+        ++out.count;
+    }
+
+    for (uint32 sample = 0; sample < out.count; ++sample) {
+        out.weights[sample] /= sum;
+    }
+}
+
+IntVec2 BloomDownscaledExtent(IntVec2 extent, IntVec2 divisor) noexcept {
+    const int32 x = BloomDivideRoundUp(extent.x, divisor.x);
+    const int32 y = BloomDivideRoundUp(extent.y, divisor.y);
+    return IntVec2(x > 1 ? x : 1, y > 1 ? y : 1);
+}
+
+bool PlanBloom(IntVec2 viewRectMin, IntVec2 renderSize, const PostSettings& settings,
+               BloomPlan& out) noexcept {
+    out = BloomPlan{};
+    const double intensity = static_cast<double>(settings.bloomIntensity) *
+                             static_cast<double>(settings.bloomGaussianIntensity);
+    if (!(intensity > 0.0) || renderSize.x <= 0 || renderSize.y <= 0) {
+        return false;
+    }
+
+    // 1단은 view 사각형의 GetDownscaledRect(min 내림, max 올림) 크기다.
+    const IntVec2 two(2, 2);
+    const IntVec2 halfMin(viewRectMin.x / 2, viewRectMin.y / 2);
+    const IntVec2 halfMax = BloomDownscaledExtent(viewRectMin + renderSize, two);
+    IntVec2 size(halfMax.x - halfMin.x, halfMax.y - halfMin.y);
+    size = IntVec2(size.x > 1 ? size.x : 1, size.y > 1 ? size.y : 1);
+    const double tintScale = intensity / static_cast<double>(PostBloomStageCount);
+    for (uint32 stage = 0; stage < PostBloomStageCount; ++stage) {
+        BloomStagePlan& plan = out.stages[stage];
+        plan.size = size;
+        const double percent = static_cast<double>(settings.bloomSizes[stage]) *
+                               static_cast<double>(settings.bloomSizeScale);
+        plan.blurred = settings.bloomSizes[stage] > PostBloomMinStageSize;
+        plan.radius = BloomBlurRadius(size.x, percent);
+        plan.fast = plan.radius >= PostBloomFastBlurRadius;
+        plan.horizontalSize = plan.fast ? BloomDownscaledExtent(size, IntVec2(2, 1)) : size;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            plan.tint[channel] =
+                static_cast<float>(settings.bloomTints[stage][channel] * tintScale);
+        }
+
+        size = BloomDownscaledExtent(size, two);
+    }
+
+    out.threshold = settings.bloomThreshold > PostBloomThresholdOff;
+    out.thresholdValue = settings.bloomThreshold;
+    return true;
+}
+
+} // namespace rocks::render

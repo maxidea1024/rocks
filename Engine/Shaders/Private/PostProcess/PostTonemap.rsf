@@ -1,6 +1,6 @@
 // 후처리 tone map이다(엔진 셰이더 타입 PostTonemapPixel — Docs/Design/Renderer 29.4절 RS6a, UE PostProcessTonemap.usf
 // TonemapCommonPS의 기본 경로). FullscreenTriangleVertex와 짝을 이루어 출력 사각형 픽셀마다 SceneColor를 Load하고
-// 선형 = max(장면, 0) × (1 ÷ preExposure × 노출 × vignette)를 CombinedLut(로그 인코딩 32³)로 표시 색에 옮긴다.
+// 선형 = (max(장면, 0) + bloom) × (1 ÷ preExposure × 노출 × vignette)를 CombinedLut(로그 인코딩 32³)로 표시 색에 옮긴다.
 // 출력은 선형 표시 색이고 sRGB 부호화는 대상 view가 한다. 알파는 1이다(FXAA 휘도는 RS6c).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/PostTonemapConstants.rsh"
@@ -9,6 +9,7 @@
 Texture2D<float4> SceneColor;
 Texture2D<float4> Exposure;
 Texture3D<float4> CombinedLut;
+Texture2D<float4> Bloom;
 
 float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
     const int2 local = int2(position.xy) - PostTonemap.rect.zw;
@@ -17,7 +18,14 @@ float4 PostTonemapPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : 
     // UE ScreenPos([−1, 1]) → VignetteSpace(가로세로 비와 무관하게 모서리가 같은 원 위).
     const float2 screen = (float2(local) + 0.5) * PostTonemap.outputScale.xy * 2.0 - 1.0;
     const float vignette = PostVignetteMask(screen * PostTonemap.vignette.xy, PostTonemap.outputScale.z);
-    const float3 linearColor = scene * (PostTonemap.outputScale.w * exposure * vignette);
+    // bloom(29.7절 RS6b): view UV에서 안쪽 경계 clamp bilinear, 장면과 같은 노출·vignette(UE TonemapCommonPS).
+    float3 bloom = float3(0.0, 0.0, 0.0);
+    if (PostTonemap.bloom.z > 0.5) {
+        const float2 viewUv = (float2(local) + 0.5) * PostTonemap.outputScale.xy;
+        bloom = PostSampleClamped(Bloom, PostTonemap.bloom.xy, viewUv).rgb;
+    }
+
+    const float3 linearColor = (scene + bloom) * (PostTonemap.outputScale.w * exposure * vignette);
     const uint lutSize = (uint)PostTonemap.vignette.z;
     const float3 encoded = PostLinToLog(linearColor + PostLogToLin(float3(0.0, 0.0, 0.0)));
     const float3 uvw = encoded * ((float(lutSize) - 1.0) / float(lutSize)) + 0.5 / float(lutSize);

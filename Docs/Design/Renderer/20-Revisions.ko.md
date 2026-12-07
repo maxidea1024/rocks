@@ -40,6 +40,8 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 92(2026-12-07): RS6b 구현 기록(29.7절) — 일곱 장치 통과, 축소 상수 `sourceRect`(GLSL ES 예약어 `input` 피함), bloom을 넣은 월드 화면 기준 영상.
+- 개정 91(2026-12-07): 29.7절 RS6b bloom 설계(UE BM_SOG 6단 — 축소 사슬·threshold·Gaussian 커널 식·fast blur·additive·tone map 합성, 셰이더 타입 둘, CPU 참조, 시험).
 - 개정 90(2026-12-07): RS6a 구현(29.6절) — 노출 이력 갈마들기, 결정적 histogram, 스왑체인 표시 대상, GLES 상수 멤버 이름 규칙, self-test 다섯 프레임 구성, 29.3절 평균 휘도 범위 정정(늘 흰점 × 0.18).
 - 개정 89(2026-12-07): 29장 RS6 설계 — a·b·c·d 나눔, RS6a `PostSettings`(UE 기본값·확장 휘도 범위), 렌더러 안 `PostChain`과 표시 대상(스왑체인 직접 출력), histogram 자동 노출·수동 노출(UE 식), 노출 이력, CombineLUT 32³·tone map PS(vignette), CPU 참조·시험, 자동 preExposure는 RS-T14.
 - 개정 88(2026-12-07): 28.6절 RS5e 구현 — 늦은 렌더 연결이 모든 Render 상태 컴포넌트를 다시 표시(안개·대기 누락 수정), 안개 기본 색 검정(UE)과 대기 기여는 RS7, 기준 영상 갱신(사람 확인 대기).
