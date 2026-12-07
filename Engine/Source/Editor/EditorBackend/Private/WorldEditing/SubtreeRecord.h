@@ -18,7 +18,8 @@ namespace rocks::editor::detail {
 // 버리고 hold를 놓는다.
 struct SubtreeEntry {
     explicit SubtreeEntry(Allocator& allocator) noexcept
-        : nodes(allocator), snapshot(allocator), imports(allocator), pins(allocator) {
+        : nodes(allocator), snapshot(allocator), imports(allocator), strongImports(allocator),
+          pins(allocator) {
     }
 
     ObjectHandle root{};
@@ -29,11 +30,16 @@ struct SubtreeEntry {
     Array<ObjectHandle> nodes;
     Array<uint8> snapshot;
     Array<ObjectHandle> imports;
+    // imports 중 강한 것이다(덮던 단계를 버린 뒤 다시 고정 — RefreshPins).
+    Array<ObjectHandle> strongImports;
     // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은 기록부가
     // 놓게 한다).
     Array<RootRef<Object>> pins;
     ObjectSlotHold hold;
     bool present = true;
+    // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). Warning
+    // 뒤 모든 적용에서 건너뛴다.
+    bool lost = false;
     // 마지막 Apply가 있음·없음을 바꿨다(통지 목록).
     bool changed = false;
 };
@@ -67,14 +73,16 @@ public:
     Result<void> Detach() noexcept;
 
     // 없는 항목을 (Level, 위치) 오름차순으로 모두 되살린다(RestoreActor). 회수 대기 노드가 있으면
-    // 먼저 Collect한다. 실패한 항목은 없음으로 두고 나머지를 계속한 뒤 첫 오류다.
+    // 진행 중 증분 cycle을 닫고 먼저 Collect한다. 실패한 항목은 없음으로 두고 같은 Level의 뒤
+    // 항목도 건너뛴 뒤(위치 색인이 어긋난다) 다른 Level을 계속하고 첫 오류다.
     Result<void> RestoreAll() noexcept;
 
     // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
     bool AnyPresent() const noexcept;
     bool AnyAbsent() const noexcept;
 
-    // CheckSettle·CheckCollect다(쓰기 전에 Tick·hook·Borrow 안 Busy).
+    // CheckSettle·CheckCollectSafepoint다(쓰기 전에 Tick·hook·Borrow·생성 안 Busy — 증분 cycle은
+    // 회수 전에 닫는다).
     Result<void> CheckApply() const noexcept override;
     // 있는 항목의 부분 트리를 다시 구한다(통지 목록 확보의 크기).
     Result<void> Prepare() noexcept override;
@@ -86,12 +94,15 @@ public:
     void Finish() noexcept override;
     bool Covers(ObjectHandle handle) const noexcept override;
     void ReleaseCoveredPins(const StructuralStep& covering) noexcept override;
+    // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정한다.
+    void RefreshPins(const TransactionHistory& history) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     usize SnapshotBytes() const noexcept override;
 
 private:
-    // entry의 노드 목록·Level·위치를 지금 상태에서 구한다.
+    // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 기록 밖에서 없어졌으면 lost로
+    // 표시하고(Warning) 성공이다.
     Result<void> Describe(SubtreeEntry& entry) noexcept;
     // entry를 17.5절 설정으로 찍는다.
     Result<void> Snapshot(SubtreeEntry& entry) noexcept;

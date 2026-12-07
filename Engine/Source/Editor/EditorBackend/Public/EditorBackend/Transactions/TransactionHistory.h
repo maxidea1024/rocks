@@ -90,6 +90,8 @@ private:
 
     Array<Entry> entries_;
     Array<UniquePtr<UndoReferenceValue>> spares_;
+    // entries_와 같은 순서의 끊은 뒤 내용이다(찍지 못했으면 null — 되돌리기 전 hook 변경 감지).
+    Array<UniquePtr<UndoReferenceValue>> cutStates_;
     // 기록이 든 값 단계와 열린 Transaction id다.
     TransactionStep* step_ = nullptr;
     uint64 transaction_ = 0;
@@ -203,17 +205,23 @@ public:
     // InteractiveEdit Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
     Result<void> CheckStructuralEntry() const noexcept;
 
-    // 구조 단계 하나를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계 하나
-    // 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 그 뒤의
-    // RecordStructural은 할당하지 않는다. 오류: CheckStructuralEntry의 오류, 할당 실패
-    // OutOfMemory(아무것도 바꾸지 않는다).
-    Result<void> ReserveStructural() noexcept;
+    // 구조 단계 steps개를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계
+    // 하나 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 확보한
+    // 칸이 남아 있는 동안 RecordStructural은 진입 검사를 다시 하지 않고(열린 Transaction만 본다)
+    // 할당하지 않는다(중첩 진입이 자리를 먼저 썼으면 늘린다). 남은 칸은 다음 기록이 쓴다. 오류:
+    // steps 0 InvalidArgument, CheckStructuralEntry의 오류, 할당 실패 OutOfMemory(아무것도 바꾸지
+    // 않는다).
+    Result<void> ReserveStructural(usize steps = 1) noexcept;
+    // 확보한 칸 steps개를 돌려놓는다(진입점이 확보 뒤 기록 없이 실패할 때 — 남은 칸이 다음 기록의
+    // 진입 검사를 건너뛰게 하지 않는다). 남은 칸보다 많으면 모두 버린다.
+    void CancelReservation(usize steps) noexcept;
 
     // 열린 Transaction 끝에 구조 단계를 더한다(앞 값 단계는 봉인되고 이후 편집은 새 값 단계를
     // 연다). 기록부 전체에서 step이 덮는 handle의 고정을 놓고(참조 기록·다른 구조 단계의 import
     // 고정 — 그리고 step 자신의 고정 중 다른 구조 단계가 덮는 것) step->Finish()를 부른다. 성공하면
     // step의 소유가 넘어가고, 실패하면 step은 호출자에게 그대로 남는다(진입점이 World를 되돌린다).
-    // ReserveStructural 뒤에는 할당 실패가 없다. 오류: 빈 step InvalidArgument,
+    // ReserveStructural 뒤에는 열린 Transaction 없음(NotFound — 그 사이 hook이 닫음)·적용 중
+    // Busy·자리를 다시 늘리는 할당 실패만 있다. 오류: 빈 step InvalidArgument,
     // CheckStructuralEntry의 오류, 할당 실패 OutOfMemory.
     //
     // 사용 예:
@@ -221,6 +229,15 @@ public:
     //   if (auto recorded = history.RecordStructural(step); !recorded) { ... step으로 되돌린다 ...
     //   }
     Result<void> RecordStructural(UniquePtr<StructuralStep>& step) noexcept;
+
+    // 구조 단계 step이 덮는 handle의 고정을 기록부 전체에서 놓는다(값 기록 고정, 다른 구조 단계의
+    // 고정, step 자신의 고정 중 다른 구조 단계가 덮는 것). RecordStructural·적용이 부르고, 진입점은
+    // 기록하지 못한 단계를 되돌리기 전에 부른다(지운 노드가 기록의 고정 때문에 회수되지 않아
+    // 되살리지 못하는 일을 막는다 — 17.11절 c2 재검토).
+    void ReleaseCoveredPins(StructuralStep& step) noexcept;
+    // 기록부 전체의 참조 기록과 구조 단계 고정을 지금 덮개로 다시 잡는다(덮던 단계를 버린 뒤 —
+    // 기록하지 못한 단계를 되돌린 진입점도 부른다).
+    void RefreshAllPins() noexcept;
 
     // 기록부의 어느 구조 단계(열린·되돌린·떼어 둔 Transaction 모두)가 handle을 덮는지다(참조 기록·
     // import 고정에서 뺀다 — 17.11절 c2 리뷰).
@@ -262,9 +279,11 @@ public:
                                       CutReceipt* receipt = nullptr) noexcept;
 
     // receipt의 끊기를 되돌린다: 끊기 전 기록으로 되쓰고(ApplyUndo — 관찰자는 origin Undo로 받는다)
-    // 그 끊기가 새로 넣은 기록을 열린 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께
+    // 그 끊기가 새로 넣은 기록을 Transaction에서 뺀다. 되돌리지 못한 owner는 Error 로그와 함께
     // 기록으로 남는다(Transaction의 undo·Cancel이 되돌린다). 끝나면 영수증은 빈다. 끊긴 대상이
-    // 살아 있어야 한다(지우기 전에 부른다). 오류: 끊은 Transaction이 열려 있지 않으면
+    // 살아 있어야 한다(지우기 전에 부른다). 그 사이 hook이 그 Transaction을 Cancel했으면 이미
+    // 되돌려졌으니 무동작 성공이고, End로 닫았으면(가장 최근 Transaction) 그 기록으로 되돌리고 비면
+    // 버린다(17.11절 c2 재검토). 오류: 그 뒤 다른 Transaction이 열렸거나 더해졌으면
     // InvalidArgument, 적용 중 Busy, 할당 실패 OutOfMemory(그때 아무것도 쓰지 않는다), ApplyUndo의
     // Failure.
     Result<void> RevertCut(CutReceipt& receipt) noexcept;
@@ -318,9 +337,6 @@ private:
     Result<void> PinCurrentReferences(Transaction& transaction,
                                       Span<TransactionTarget* const> chosen,
                                       Array<RootRef<Object>>& out) noexcept;
-    // 구조 단계 step이 덮는 handle의 고정을 기록부 전체에서 놓는다(값 기록 고정, 다른 구조 단계의
-    // 고정, step 자신의 고정 중 다른 구조 단계가 덮는 것).
-    void ReleaseCoveredPins(StructuralStep& step) noexcept;
     // 열린 편집 serial 목록이다(관찰자 Before에서 넣고 After·Cancelled에서 뺀다).
     void TrackEdit(uint64 serial) noexcept;
     void UntrackEdit(uint64 serial) noexcept;
@@ -359,8 +375,8 @@ private:
     // 취소된 id다(바깥 범위가 안쪽 Cancel 뒤 End를 불러도 아무것도 하지 않게).
     Array<uint64> canceledIds_;
     bool applying_ = false;
-    // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 쓴다).
-    UniquePtr<TransactionStep> reservedStep_;
+    // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).
+    Array<UniquePtr<TransactionStep>> reservedSteps_;
     // 마지막 적용에서 구조 단계가 되살린·없앤 객체다(통지 목록 — 발행 전에 지역 목록으로 옮긴다).
     Array<ObjectHandle> revived_;
     Array<ObjectHandle> removed_;

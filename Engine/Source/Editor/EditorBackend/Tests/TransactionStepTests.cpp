@@ -481,6 +481,121 @@ TEST(TransactionStep_PartialStructuralFailure) {
     CHECK(log.calls[2].toRedoSide);
 }
 
+// 바꾼 것 없는 구조 단계의 성공은 쓴 것이 아니다(17.11절 c2 재검토): 뒤 단계(undo 순서로 먼저)가
+// 이미 목표 쪽이라 바꾼 것 없이 성공하고 앞 단계가 바꾼 것 없이 실패하면 Failure이고 위치 그대로다.
+TEST(TransactionStep_UnchangedSuccessIsNotWritten) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    FakeStep* first = nullptr;
+    {
+        TransactionScope scope(history, "Two");
+        first = fixture.AddStep(log, 1);
+        REQUIRE(first && fixture.AddStep(log, 2));
+    }
+
+    first->fail = ErrorCode::Busy;
+    CHECK(ErrorOf(history.Undo()) == ErrorCode::Busy);
+    CHECK(history.UndoCount() == 1 && history.RedoCount() == 0);
+    first->fail = ErrorCode::None;
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 2 && history.RedoCount() == 1);
+}
+
+// 확보한 구조 기록(17.11절 c2 재검토): ReserveStructural(0)은 InvalidArgument다. 확보한 칸이 남은
+// 동안 RecordStructural은 진입 검사를 다시 하지 않는다 — 그 사이 열린 Interactive 편집이 있어도
+// 기록한다. 칸을 다 쓰면 다시 검사하고(Busy), Transaction이 닫히면 남은 칸을 버린다.
+TEST(TransactionStep_ReservedRecordSkipsEntryCheck) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    const ObjectHandle objects[] = {fixture.holder};
+    const EditItem items[] = {{fixture.countPath.View(), EditChangeKind::Committed}};
+    {
+        TransactionScope scope(history, "Reserved");
+        CHECK(ErrorOf(history.ReserveStructural(0)) == ErrorCode::InvalidArgument);
+        REQUIRE(history.ReserveStructural(2));
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                            {objects, items, EditOrigin::User});
+        REQUIRE(begun);
+        CHECK(ErrorOf(history.CheckStructuralEntry()) == ErrorCode::Busy);
+        CHECK(fixture.AddStep(log, 1) != nullptr);
+        CHECK(fixture.AddStep(log, 2) != nullptr);
+        CHECK(fixture.AddStep(log, 3) == nullptr);
+        REQUIRE(begun.Value().Cancel());
+        REQUIRE(history.ReserveStructural(1));
+    }
+
+    {
+        TransactionScope scope(history, "Next");
+        auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                            {objects, items, EditOrigin::User});
+        REQUIRE(begun);
+        CHECK(fixture.AddStep(log, 4) == nullptr);
+        REQUIRE(begun.Value().Cancel());
+    }
+
+    CHECK(history.UndoCount() == 1);
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralApplied == 2);
+}
+
+// 덮던 구조 단계를 버리면 남은 기록이 다시 고정한다(17.11절 c2 재검토): Clear의 next 기록이 쥔 t0을
+// Cover 단계가 덮어 놓게 하고, Cover를 redo 쪽에서 버리거나(새 Transaction) Cancel로 버리면 t0이
+// 다시 고정되어 Collect에 살아남는다.
+TEST(TransactionStep_DroppedCoverRepins) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle t0 = fixture.targets[0];
+    {
+        TransactionScope scope(history, "Setup");
+        REQUIRE(fixture.SetNext(t0));
+    }
+
+    for (RootRef<AssignTarget>& root : fixture.targetRoots) {
+        root = RootRef<AssignTarget>();
+    }
+
+    {
+        TransactionScope scope(history, "Clear");
+        REQUIRE(fixture.SetNext(ObjectHandle{}));
+    }
+
+    StepLog log;
+    {
+        TransactionScope scope(history, "Cover");
+        REQUIRE(fixture.AddStep(log, 1, t0));
+    }
+
+    // 덮는 Cover를 되돌린 뒤 새 Transaction이 redo 쪽을 버린다.
+    REQUIRE(history.Undo());
+    {
+        TransactionScope scope(history, "Other");
+        REQUIRE(fixture.SetCount(5));
+    }
+
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(fixture.registry.Resolve<AssignTarget>(fixture.access, t0));
+
+    // Cancel로 버린 덮개도 같다.
+    {
+        TransactionScope scope(history, "Cover Again");
+        REQUIRE(fixture.AddStep(log, 2, t0));
+        REQUIRE(scope.Cancel());
+    }
+
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(fixture.registry.Resolve<AssignTarget>(fixture.access, t0));
+}
+
 // Cancel: 구조 단계를 지금 적용할 수 없으면 Busy로 거부하고 Transaction을 연 채 둔다. 값 단계를
 // 되쓴 뒤 구조 단계가 실패하면 버리지 않고 닫힌 Transaction으로 남긴다 — 그 뒤 undo는 구조 단계만,
 // redo는 전부를 적용한다.
@@ -1048,13 +1163,62 @@ TEST(TransactionStep_RevertCut) {
     REQUIRE(history.Redo());
     CHECK(fixture.Next() == targets[1]);
 
-    // 영수증은 끊은 Transaction이 열려 있을 때만 되돌린다.
+    // 끊은 Transaction이 닫혔어도 가장 최근이면 그 기록으로 되돌리고, 끊기만 담았으면 버린다(hook이
+    // End로 닫은 경우 — 17.11절 c2 재검토 중 1).
+    {
+        TransactionScope scope(history, "Closed Receipt");
+        REQUIRE(history.CutStrongReferences(second, nullptr, nullptr, nullptr, &receipt));
+    }
+
+    CHECK(history.UndoCount() == 3 && fixture.Next().IsNull());
+    REQUIRE(history.RevertCut(receipt));
+    CHECK(receipt.Count() == 0 && fixture.Next() == targets[1] && history.UndoCount() == 2);
+
+    // Cancel한 Transaction의 끊기는 Cancel이 되돌렸다 — 무동작 성공이다.
+    {
+        TransactionScope scope(history, "Canceled Receipt");
+        REQUIRE(history.CutStrongReferences(second, nullptr, nullptr, nullptr, &receipt));
+        REQUIRE(scope.Cancel());
+    }
+
+    CHECK(fixture.Next() == targets[1]);
+    REQUIRE(history.RevertCut(receipt));
+    CHECK(receipt.Count() == 0 && fixture.Next() == targets[1] && history.UndoCount() == 2);
+
+    // 그 뒤 다른 Transaction이 더해졌으면 되돌리지 않는다.
     {
         TransactionScope scope(history, "Stale Receipt");
         REQUIRE(history.CutStrongReferences(second, nullptr, nullptr, nullptr, &receipt));
     }
 
+    {
+        TransactionScope scope(history, "Later");
+        REQUIRE(fixture.SetCount(3));
+    }
+
     CHECK(ErrorOf(history.RevertCut(receipt)) == ErrorCode::InvalidArgument);
+}
+
+// 확보 칸 돌려놓기(17.11절 c2 재검토 하 2): CancelReservation 뒤에는 기록이 다시 진입 검사를
+// 받는다.
+TEST(TransactionStep_CancelReservation) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    StepLog log;
+    const ObjectHandle objects[] = {fixture.holder};
+    const EditItem items[] = {{fixture.countPath.View(), EditChangeKind::Committed}};
+    TransactionScope scope(history, "Returned");
+    REQUIRE(history.ReserveStructural(2));
+    history.CancelReservation(2);
+    auto begun = InteractiveEdit::Begin(fixture.registry, fixture.access,
+                                        {objects, items, EditOrigin::User});
+    REQUIRE(begun);
+    CHECK(fixture.AddStep(log, 1) == nullptr);
+    REQUIRE(begun.Value().Cancel());
+    history.CancelReservation(1);
+    CHECK(fixture.AddStep(log, 2) != nullptr);
 }
 
 } // namespace transaction_step_tests_file

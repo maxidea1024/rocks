@@ -22,7 +22,8 @@ namespace rocks::editor {
 
 // Actor를 Spawn하고 생성을 기록한다(undo는 없애고 redo는 같은 handle로 되살린다). 오류: 공통
 // 규칙의 오류, 기록 자리 확보 실패(Spawn 전 — TransactionHistory::ReserveStructural), Spawn
-// 오류(World::SpawnActor), 기록 할당 실패(그때 Actor는 파괴 요청된다).
+// 오류(World::SpawnActor), 기록 할당 실패·Spawn 사이 hook이 Transaction을 닫음(RecordStructural의
+// 오류 — 그때 Actor는 파괴 요청된다).
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Add Lamp");
@@ -47,11 +48,13 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
 // 부분 트리가 바깥 부모에 붙은 것은 받는다(되살리기가 다시 붙인다).
 //
 // 오류: 공통 규칙의 오류, 빈 목록·중복·파괴 대기 Actor InvalidArgument, 회수할 수 없는 때(Borrow·
-// 생성 트랜잭션 중 — ObjectRegistry::CheckCollect) Busy, 이 World의 Actor가 아님(GetActorState의
-// 오류), 부착 Unsupported, 끊기 오류(끊을 수 없는 참조 모양·Required 필드 Unsupported 등 —
-// 아무것도 바꾸지 않는다), 기록 자리 확보·스냅샷 오류(아무것도 지우지 않고 끊기를 되돌린다 —
-// TransactionHistory::RevertCut), 파괴 요청 실패(그 Actor만 남고 나머지는 지워져 기록된다 — 남은
-// Actor로 가는 참조는 끊긴 채 기록에 남고 Error 로그, undo가 되돌린다).
+// 생성 트랜잭션 중 — ObjectRegistry::CheckCollectSafepoint) Busy, 이 World의 Actor가
+// 아님(GetActorState의 오류), 부착 Unsupported, 끊기 오류(끊을 수 없는 참조 모양·Required 필드
+// Unsupported 등 — 아무것도 바꾸지 않는다), 기록 자리 확보·스냅샷 오류(아무것도 지우지 않고 끊기를
+// 되돌린다 — TransactionHistory::RevertCut), 파괴 요청 실패(그 Actor만 남고 나머지는 지워져
+// 기록된다 — 남은 Actor로 가는 참조는 끊긴 채 기록에 남고 Error 로그, undo가 되돌린다), 삭제 사이
+// hook이 Transaction을 닫음(RecordStructural의 오류 — 지운 것을 되살리고 끊기를 되돌린다, Error
+// 로그). 증분 GC cycle이 진행 중이면 회수 전에 닫는다(Marking 취소·Sweeping 끝냄).
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Delete Actors");

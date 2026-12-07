@@ -89,6 +89,39 @@ bool CutsEdge(void* user, ObjectHandle owner, ObjectHandle target) noexcept {
     return RootOf(context, owner) != RootOf(context, target);
 }
 
+// 진입점이 확보한 기록 칸 하나다. 기록하지 못하고 끝나면 칸을 돌려놓는다(남은 칸이 다음 기록의
+// 진입 검사를 건너뛰게 하지 않는다 — 17.11절 c2 재검토 하 2).
+class ReservedRecord {
+public:
+    explicit ReservedRecord(TransactionHistory& history) noexcept : history_(history) {
+    }
+
+    ReservedRecord(const ReservedRecord&) = delete;
+    ReservedRecord& operator=(const ReservedRecord&) = delete;
+
+    ~ReservedRecord() {
+        if (held_) {
+            history_.CancelReservation(1);
+        }
+    }
+
+    Result<void> Reserve() noexcept {
+        auto reserved = history_.ReserveStructural();
+        held_ = reserved.IsOk();
+        return reserved;
+    }
+
+    Result<void> Record(UniquePtr<StructuralStep>& step) noexcept {
+        auto recorded = history_.RecordStructural(step);
+        held_ = held_ && !recorded;
+        return recorded;
+    }
+
+private:
+    TransactionHistory& history_;
+    bool held_ = false;
+};
+
 // 구조 진입 공통 검사다. 기록할지(열린 Transaction 있음)를 돌려준다.
 Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept {
     if (&history.Registry() != &world.Objects()) {
@@ -144,13 +177,6 @@ Result<void> CheckAttachments(World& world, const DeleteContext& context) noexce
     return Result<void>::Success();
 }
 
-// 확보한 단계를 더한다(ReserveStructural 뒤라 실패하면 계약 위반 — 17.11절 c2 리뷰).
-void RecordReserved(TransactionHistory& history, UniquePtr<StructuralStep>& step) noexcept {
-    if (auto recorded = history.RecordStructural(step); !recorded) {
-        platform::Fatal("A reserved structural step could not be recorded");
-    }
-}
-
 } // namespace
 
 Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
@@ -160,8 +186,9 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         return Result<ObjectHandle>::Failure(entered.Error());
     }
 
+    ReservedRecord reservation(history);
     if (entered.Value()) {
-        if (auto reserved = history.ReserveStructural(); !reserved) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
             return Result<ObjectHandle>::Failure(reserved.Error());
         }
     }
@@ -188,9 +215,11 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         recorded = made.Value()->DescribePresent();
     }
 
+    // 확보한 기록도 그 사이 hook이 Transaction을 닫았으면 실패한다(17.11절 c2 재검토) — 만든
+    // Actor를 지운다.
     if (recorded) {
         UniquePtr<StructuralStep> step = Move(made.Value());
-        RecordReserved(history, step);
+        recorded = reservation.Record(step);
     }
 
     if (!recorded) {
@@ -217,7 +246,7 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
 
     // 회수(Collect)를 할 수 없으면(Borrow·생성 중) 지운 노드가 회수 대기로 남는다 — 쓰기 전에
     // 거부한다.
-    if (auto collectable = world.Objects().CheckCollect(world.Access()); !collectable) {
+    if (auto collectable = world.Objects().CheckCollectSafepoint(world.Access()); !collectable) {
         return collectable;
     }
 
@@ -309,7 +338,8 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
     };
 
     // 3–5단계: 기록 자리 확보 → 모두 스냅샷 → 모두 파괴 → 정리 → 기록(회수).
-    if (auto reserved = history.ReserveStructural(); !reserved) {
+    ReservedRecord reservation(history);
+    if (auto reserved = reservation.Reserve(); !reserved) {
         return fail(reserved.Error());
     }
 
@@ -339,12 +369,33 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         // 실패한다 — 끊긴 채 기록에 남기고(undo가 되돌린다) 알린다.
         Log::Error(LogEditorBackend,
                    "Some actors could not be deleted ({Error}); references to them stay cut and "
-                   "recorded in the open transaction (undo restores them)",
+                   "recorded in the transaction (undo restores them)",
                    ErrorCodeName(removeError));
     }
 
+    // 확보한 기록도 그 사이 hook이 Transaction을 닫았으면 실패한다(17.11절 c2 재검토) — 지운 것을
+    // 되살리고 끊기를 되돌린다(되살리지 못한 Actor는 기록 없이 지워진 채다).
     UniquePtr<StructuralStep> step = Move(made.Value());
-    RecordReserved(history, step);
+    if (auto recorded = reservation.Record(step); !recorded) {
+        Log::Error(LogEditorBackend,
+                   "Deleting actors could not be recorded ({Error}); the deleted actors are "
+                   "restored",
+                   ErrorCodeName(recorded.Error()));
+        // 기록의 고정(끊기 기록 등)이 지운 노드를 쥐면 회수되지 않아 되살리지 못한다 — 이 단계가
+        // 덮는 고정을 놓고 되살린 뒤 기록부 전체를 다시 고정한다.
+        history.ReleaseCoveredPins(record);
+        if (auto restored = record.RestoreAll(); !restored) {
+            Log::Error(LogEditorBackend,
+                       "Some actors deleted by an unrecorded delete could not be restored "
+                       "({Error}); they stay deleted and cannot be undone",
+                       ErrorCodeName(restored.Error()));
+        }
+
+        auto failed = fail(recorded.Error());
+        history.RefreshAllPins();
+        return failed;
+    }
+
     return removeError == ErrorCode::None ? Result<void>::Success()
                                           : Result<void>::Failure(removeError);
 }

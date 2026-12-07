@@ -1,6 +1,7 @@
 #include "SubtreeRecord.h"
 
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -31,6 +32,31 @@ bool IsReclaimed(World& world, ObjectHandle node) noexcept {
     return state && state.Value() == ObjectLifecycle::Retired;
 }
 
+// 동기 회수다. 진행 중 증분 cycle을 먼저 닫는다(Marking은 취소, Sweeping·Reclaiming은 회수 없이
+// 끝냄 — Collect는 증분 cycle 안에서 Busy다). 실패는 Warning(what은 로그 문맥).
+void CollectNow(World& world, const char* what) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    const GcPhase phase = objects.CollectionPhase();
+    Result<void> closed = Result<void>::Success();
+    if (phase == GcPhase::Marking) {
+        closed = objects.CancelCollection(world.Access());
+    } else if (phase != GcPhase::Idle) {
+        closed = objects.FinishCollectionDeferringReclaim(world.Access());
+    }
+
+    if (!closed) {
+        Log::Warning(LogEditorBackend,
+                     "{What} could not close the running incremental collection ({Error})", what,
+                     ErrorCodeName(closed.Error()));
+        return;
+    }
+
+    if (auto collected = objects.Collect(world.Access()); !collected) {
+        Log::Warning(LogEditorBackend, "{What} could not collect the deleted objects ({Error})",
+                     what, ErrorCodeName(collected.Error()));
+    }
+}
+
 } // namespace
 
 SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind) noexcept
@@ -54,7 +80,7 @@ Result<void> SubtreeRecord::DescribePresent() noexcept {
     }
 
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (!entry->present) {
+        if (!entry->present || entry->lost) {
             continue;
         }
 
@@ -68,6 +94,22 @@ Result<void> SubtreeRecord::DescribePresent() noexcept {
 
 Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
     entry.nodes.Clear();
+    // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
+    // 건너뛴다(나머지 항목의 적용을 막지 않는다).
+    // 파괴 요청만 되고 아직 정리되지 않은 루트는 lifecycle이 Alive라 World 상태도 본다(c2 재검토
+    // 하 4).
+    auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
+    auto actorState = world_.GetActorState(entry.root);
+    if (!state || state.Value() != ObjectLifecycle::Alive || !actorState ||
+        actorState.Value() == ActorState::PendingDestroy) {
+        Log::Warning(LogEditorBackend,
+                     "Actor #{Slot} was destroyed outside the transaction history; its recorded "
+                     "change is skipped",
+                     entry.root.slot);
+        entry.lost = true;
+        return Result<void>::Success();
+    }
+
     if (auto collected = world_.CollectSubtree(entry.root, entry.nodes); !collected) {
         return collected;
     }
@@ -133,6 +175,7 @@ void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> ex
     // 바깥 대상이 지운 부분 트리만의 강한 참조로 살던 객체여도 "없음" 동안 회수되지 않게 쥔다(UE
     // FTransaction::AddReferencedObjects — 17.11절 c2 리뷰). 약한 import는 쥐지 않는다.
     entry.pins.Clear();
+    entry.strongImports.Clear();
     usize strong = 0;
     for (const GraphExternal& external : externals) {
         strong += external.weakOnly ? 0 : 1;
@@ -140,7 +183,12 @@ void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> ex
 
     usize failed = 0;
     ErrorCode firstError = ErrorCode::None;
-    if (auto reserved = entry.pins.TryReserve(strong); !reserved) {
+    Result<void> reserved = entry.pins.TryReserve(strong);
+    if (reserved) {
+        reserved = entry.strongImports.TryReserve(strong);
+    }
+
+    if (!reserved) {
         failed = strong;
         firstError = reserved.Error();
     }
@@ -150,6 +198,7 @@ void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> ex
             continue;
         }
 
+        (void)entry.strongImports.TryPushBack(externals[index].target);
         auto pin = world_.Objects().TryPin<Object>(world_.Access(), externals[index].target);
         if (!pin) {
             ++failed;
@@ -209,7 +258,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
     // 모두 찍은 뒤 모두 파괴한다(17.3절 3단계) — 하나라도 못 찍으면 아무것도 바꾸지 않는다.
     Result<void> prepared = Result<void>::Success();
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (entry->present && prepared) {
+        if (entry->present && !entry->lost && prepared) {
             prepared = Snapshot(*entry);
         }
     }
@@ -219,6 +268,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
             if (entry->present) {
                 entry->snapshot.Empty();
                 entry->imports.Empty();
+                entry->strongImports.Empty();
                 entry->pins.Empty();
             }
         }
@@ -228,7 +278,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
 
     ErrorCode firstError = ErrorCode::None;
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (!entry->present) {
+        if (!entry->present || entry->lost) {
             continue;
         }
 
@@ -238,6 +288,7 @@ Result<void> SubtreeRecord::Detach() noexcept {
             firstError = firstError == ErrorCode::None ? destroyed.Error() : firstError;
             entry->snapshot.Empty();
             entry->imports.Empty();
+            entry->strongImports.Empty();
             entry->pins.Empty();
             continue;
         }
@@ -279,11 +330,7 @@ void SubtreeRecord::Finish() noexcept {
 
     // 동기 회수로 슬롯을 붙잡는다(17.3절 5단계). 회수되지 않은 노드는 회수 대기다.
     reclaimDue_ = false;
-    if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
-        Log::Warning(LogEditorBackend,
-                     "Deleting actors could not collect the deleted objects ({Error})",
-                     ErrorCodeName(collected.Error()));
-    }
+    CollectNow(world_, "Deleting actors");
 
     usize pending = 0;
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
@@ -318,18 +365,25 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
     // 회수 대기 노드는 다시 수집한다(17.3절 5단계 — 그래도 남으면 RestoreActor가 실패한다).
     if (pending) {
-        if (auto collected = world_.Objects().Collect(world_.Access()); !collected) {
-            Log::Warning(LogEditorBackend,
-                         "Restoring actors could not collect the deleted objects ({Error})",
-                         ErrorCodeName(collected.Error()));
-        }
+        CollectNow(world_, "Restoring actors");
     }
 
     // 실패한 항목은 없음으로 두고 나머지를 계속 되살린다(첫 오류를 돌려준다 — 같은 방향을 다시
-    // 적용하면 남은 항목만 한다).
+    // 적용하면 남은 항목만 한다). 같은 Level의 뒤 항목은 위치 색인이 실패한 항목 자리를 셈에 넣어
+    // 어긋나므로 건너뛴다(17.11절 c2 재검토 — 항목은 (Level, 위치) 순이라 이웃한다).
     ErrorCode firstError = ErrorCode::None;
+    ObjectHandle failedLevel{};
+    bool anyFailed = false;
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
+            continue;
+        }
+
+        if (anyFailed && entry->level == failedLevel) {
+            Log::Warning(LogEditorBackend,
+                         "Actor #{Slot} is not restored because an earlier actor of its level "
+                         "could not be restored",
+                         entry->root.slot);
             continue;
         }
 
@@ -339,12 +393,15 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             Log::Warning(LogEditorBackend, "Actor #{Slot} could not be restored ({Error})",
                          entry->root.slot, ErrorCodeName(restored.Error()));
             firstError = firstError == ErrorCode::None ? restored.Error() : firstError;
+            failedLevel = entry->level;
+            anyFailed = true;
             continue;
         }
 
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
         entry->snapshot.Empty();
         entry->imports.Empty();
+        entry->strongImports.Empty();
         entry->pins.Empty();
         entry->hold.Release();
         entry->present = true;
@@ -357,7 +414,7 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
 
 bool SubtreeRecord::AnyPresent() const noexcept {
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        if (entry->present) {
+        if (entry->present && !entry->lost) {
             return true;
         }
     }
@@ -380,7 +437,7 @@ Result<void> SubtreeRecord::CheckApply() const noexcept {
         return settled;
     }
 
-    return world_.Objects().CheckCollect(world_.Access());
+    return world_.Objects().CheckCollectSafepoint(world_.Access());
 }
 
 Result<void> SubtreeRecord::Prepare() noexcept {
@@ -441,6 +498,45 @@ void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept 
             if (covering.Covers(entry->pins[index - 1].Handle())) {
                 (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
             }
+        }
+    }
+}
+
+void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
+    for (UniquePtr<SubtreeEntry>& entry : entries_) {
+        if (entry->present) {
+            continue;
+        }
+
+        entry->pins.Clear();
+        usize failed = 0;
+        ErrorCode firstError = ErrorCode::None;
+        if (auto reserved = entry->pins.TryReserve(entry->strongImports.Size()); !reserved) {
+            failed = entry->strongImports.Size();
+            firstError = reserved.Error();
+        }
+
+        for (usize index = 0; failed == 0 && index < entry->strongImports.Size(); ++index) {
+            const ObjectHandle target = entry->strongImports[index];
+            if (history.IsCovered(target)) {
+                continue;
+            }
+
+            auto pin = world_.Objects().TryPin<Object>(world_.Access(), target);
+            if (!pin) {
+                ++failed;
+                firstError = firstError == ErrorCode::None ? pin.Error() : firstError;
+                continue;
+            }
+
+            (void)entry->pins.TryPushBack(Move(pin.Value()));
+        }
+
+        if (failed != 0) {
+            Log::Warning(LogEditorBackend,
+                         "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                         "alive again ({Error}); restoring it may fail",
+                         failed, entry->root.slot, ErrorCodeName(firstError));
         }
     }
 }
