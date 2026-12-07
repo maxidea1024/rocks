@@ -662,9 +662,13 @@ void TraceObject(const TypeLease& type, const Object& object, TraceVisitor& visi
     const RuntimeTypeOps& ops = type.Ops();
     ops.trace(object, visitor);
     for (uint32 slot = 0; slot < ops.referenceSlotCount; ++slot) {
-        if (const ObjectHandle* handle = type.ReferenceSlot(object, slot)) {
-            visitor.Visit(*handle);
+        // 살아 있는 객체의 타입은 기반 위치가 기록되어 있다(첫 객체 생성) — null이면 계약 위반이다.
+        const ObjectHandle* handle = type.ReferenceSlot(object, slot);
+        if (handle == nullptr) {
+            platform::Fatal("A traced object's type has no recorded object offset");
         }
+
+        visitor.Visit(*handle);
     }
 }
 

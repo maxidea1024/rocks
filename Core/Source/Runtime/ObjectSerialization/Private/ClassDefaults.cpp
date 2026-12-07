@@ -333,7 +333,9 @@ Result<void> BuildDefaults(void* user, const TypeLease& lease, TypeRegistry& typ
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    if (!lease.HasGeneratedFieldCodecs()) {
+    // 런타임 참조 칸이 있는 타입(손 함수표 — Docs/Design/ExternalFieldStorage.ko.md XF-D35)은 임시
+    // 인스턴스(native 크기)에 칸이 없다(지금은 위 생성 코덱 검사가 먼저 거른다 — 방어).
+    if (!lease.HasGeneratedFieldCodecs() || ops.referenceSlotCount != 0) {
         diagnostic.reason = ClassDefaultsReason::ManualFields;
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -477,11 +479,12 @@ Result<void> BuildSubobjectDefaults(void* user, const TypeLease& lease, TypeRegi
         // 이후 진단은 그 subobject 타입 기준이다(필드 경로가 그 타입의 필드).
         diagnostic.type = table[index].type;
         const RuntimeTypeOps& ops = leases[index].Ops();
-        diagnostic.reason = ops.construct == nullptr   ? ClassDefaultsReason::Abstract
-                            : !ops.completeFieldLayout ? ClassDefaultsReason::IncompleteLayout
-                            : !leases[index].HasGeneratedFieldCodecs()
-                                ? ClassDefaultsReason::ManualFields
-                                : ClassDefaultsReason::None;
+        diagnostic.reason =
+            ops.construct == nullptr   ? ClassDefaultsReason::Abstract
+            : !ops.completeFieldLayout ? ClassDefaultsReason::IncompleteLayout
+            : !leases[index].HasGeneratedFieldCodecs() || ops.referenceSlotCount != 0
+                ? ClassDefaultsReason::ManualFields
+                : ClassDefaultsReason::None;
         if (diagnostic.reason != ClassDefaultsReason::None) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }

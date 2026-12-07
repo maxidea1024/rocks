@@ -210,8 +210,13 @@ struct Fixture {
         SlotOwnerTables(owner.Value(), ownerTables);
         DerivedTables holderTables(allocator);
         SlotHolderTables(part.Value(), holderTables);
-        return types.Register(ownerTables.schema, Move(ownerTables.ops)) &&
-               types.Register(holderTables.schema, Move(holderTables.ops));
+        auto holder = types.Register(holderTables.schema, Move(holderTables.ops));
+        if (!holder) {
+            return false;
+        }
+
+        holderToken = holder.Value();
+        return static_cast<bool>(types.Register(ownerTables.schema, Move(ownerTables.ops)));
     }
 
     bool Alive(ObjectHandle handle) noexcept {
@@ -235,6 +240,7 @@ struct Fixture {
     TypeRegistry types;
     ObjectRegistry registry;
     ObjectAccessContext access;
+    TypeRegistrationToken holderToken{};
 };
 
 // owner 타입 lease의 칸 field 함수표다.
@@ -347,6 +353,14 @@ void CheckSlotKeepsAlive(bool tables) noexcept {
         REQUIRE(secondOps->WriteStaged(transaction, made.Value(), value));
         REQUIRE(firstOps->ReadStaged(transaction, made.Value(), read));
         CHECK(read.reference == first);
+        // present가 거짓인 값(Record의 null 참조)은 칸을 비운다.
+        FieldValue absent(allocator);
+        absent.kind = ValueKind::ObjectReference;
+        REQUIRE(firstOps->WriteStaged(transaction, made.Value(), absent));
+        REQUIRE(firstOps->ReadStaged(transaction, made.Value(), read));
+        CHECK(read.reference.IsNull());
+        value.reference = first;
+        REQUIRE(firstOps->WriteStaged(transaction, made.Value(), value));
         // 기대 타입 밖 대상은 TypeMismatch다(칸 필드 대상 = SubobjectPart, 대상 = 소유 클래스).
         auto stranger = transaction.Create<SubobjectOwner>(TypeIdOf<SubobjectOwner>());
         REQUIRE(stranger);
@@ -475,7 +489,114 @@ TEST(ReferenceSlot_RegistrationRejects) {
     };
     CHECK(derivedRejects([](DerivedTables& t) { t.ops.size += 16; }));
     CHECK(derivedRejects([](DerivedTables& t) { t.ops.referenceSlotCount = 1; }));
+    // 상속 칸 번호를 바꾸거나(둘을 맞바꿈) 상속 칸 필드를 빼고 그 칸에 새 필드를 두면 거부다.
+    CHECK(derivedRejects([](DerivedTables& t) {
+        t.fieldOps[t.fieldOps.Size() - 2].referenceSlot = 1;
+        t.fieldOps[t.fieldOps.Size() - 1].referenceSlot = 0;
+    }));
+    CHECK(derivedRejects([](DerivedTables& t) {
+        t.fieldOps[t.fieldOps.Size() - 2] = MakeReferenceSlotFieldOps(Guid{0x52534c46, 9}, 0);
+    }));
+    // 칸 필드의 Notify·객체 안 접근 칸은 거부다.
+    CHECK(rejects(
+        [](DerivedTables& t) {
+            t.fields[t.fields.Size() - 1].flags |= static_cast<uint32>(FieldFlags::Notify);
+        },
+        ErrorCode::InvalidArgument));
+    CHECK(rejects(
+        [](DerivedTables& t) {
+            t.fieldOps[t.fieldOps.Size() - 1].storage = [](const Object&) noexcept {
+                return Span<const uint8>();
+            };
+        },
+        ErrorCode::InvalidArgument));
     CHECK(!derivedRejects([](DerivedTables&) {}));
+}
+
+// 버린 트랜잭션의 칸 간선은 관찰자 계수를 되돌린다(Discard trace — XF-D34): 칸이 가리켰던
+// 대상은 자기 root를 놓으면 회수된다.
+TEST(ReferenceSlot_DiscardedSlotEdge) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto target =
+        fixture.registry.NewObject<SubobjectPart>(fixture.access, TypeIdOf<SubobjectPart>());
+    REQUIRE(target);
+    const ObjectHandle handle = target.Value().Handle();
+    {
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        auto made = transaction.Create<SubobjectPart>(SlotHolderType);
+        REQUIRE(made);
+        auto type = transaction.AcquireType(made.Value());
+        REQUIRE(type);
+        FieldValue value(allocator);
+        value.kind = ValueKind::ObjectReference;
+        value.present = true;
+        value.reference = handle;
+        REQUIRE(
+            SlotOps(type.Value(), FirstSlotField)->WriteStaged(transaction, made.Value(), value));
+    }
+
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(fixture.Alive(handle));
+    target.Value().Reset();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(!fixture.Alive(handle));
+}
+
+// revision 교체 뒤 새 revision의 GC 항목도 칸을 안다(첫 객체 기반 위치 전달 — ReplaceRevision).
+void CheckRevisionKeepsSlot(bool tables) noexcept {
+    SystemAllocator allocator;
+    Fixture fixture(allocator, tables);
+    REQUIRE(fixture.Start());
+    RootRef<Object> holder;
+    ObjectHandle first;
+    {
+        ConstructionContext transaction(fixture.registry, fixture.access);
+        auto made = transaction.Create<SubobjectPart>(SlotHolderType);
+        auto a = transaction.Create<SubobjectPart>(TypeIdOf<SubobjectPart>());
+        REQUIRE(made && a);
+        first = a.Value();
+        auto type = transaction.AcquireType(made.Value());
+        REQUIRE(type);
+        FieldValue value(allocator);
+        value.kind = ValueKind::ObjectReference;
+        value.present = true;
+        value.reference = first;
+        REQUIRE(
+            SlotOps(type.Value(), FirstSlotField)->WriteStaged(transaction, made.Value(), value));
+        auto committed = transaction.Commit();
+        REQUIRE(committed);
+        holder = Move(committed.Value());
+    }
+
+    auto part = fixture.types.Acquire(TypeIdOf<SubobjectPart>());
+    REQUIRE(part);
+    DerivedTables revision(allocator);
+    SlotHolderTables(part.Value(), revision);
+    revision.schema.version = 2;
+    auto revised =
+        fixture.types.RegisterRevision(fixture.holderToken, revision.schema, Move(revision.ops));
+    REQUIRE(revised);
+    {
+        auto next = fixture.types.Acquire(SlotHolderType);
+        REQUIRE(next);
+        REQUIRE(fixture.registry.ReplaceRevision(fixture.access, holder.Handle(), next.Value()));
+    }
+
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(fixture.Alive(first));
+    holder.Reset();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    CHECK(!fixture.Alive(first));
+}
+
+TEST(ReferenceSlot_RevisionKeepsSlotWithTables) {
+    CheckRevisionKeepsSlot(true);
+}
+
+TEST(ReferenceSlot_RevisionKeepsSlotWithTrace) {
+    CheckRevisionKeepsSlot(false);
 }
 
 TEST(ReferenceSlot_RevisionLayoutComparesSlots) {

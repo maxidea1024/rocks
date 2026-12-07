@@ -481,12 +481,16 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
 
         // 런타임 참조 칸 필드(XF-D35)는 ObjectReference 단일 값이고 칸 번호가 칸 수 안이며 칸마다
-        // 필드 하나다. 객체 밖 필드가 될 수 없다.
+        // 필드 하나다. 객체 밖 필드가 될 수 없고 객체 안 접근 칸(storage·getter·setter·path)이
+        // 없다. Notify는 받지 않는다(통지는 storage 주소로 필드를 찾는데 칸 필드에는 없다 — 조용히
+        // 빠지는 통지 대신 거부).
         if (field.referenceSlot != NoReferenceSlot) {
             if (!matched || field.external != nullptr ||
                 field.referenceSlot >= ops.referenceSlotCount ||
                 matched->value.kind != ValueKind::ObjectReference ||
-                !HasFlag(matched->flags, FieldFlags::ReadOnly)) {
+                !HasFlag(matched->flags, FieldFlags::ReadOnly) ||
+                HasFlag(matched->flags, FieldFlags::Notify) || field.storage != nullptr ||
+                field.getter != nullptr || field.setter != nullptr || field.path != nullptr) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -722,6 +726,40 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 (ops.size != base->ops.size || ops.alignment != base->ops.alignment ||
                  ops.referenceSlotCount < base->ops.referenceSlotCount)) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            // 앞 칸은 기반과 같은 뜻이다(XF-D33): 기반의 칸 필드는 파생 함수표에 같은 칸 번호로
+            // 있고, 파생이 새로 둔 칸 필드는 기반 칸 수 뒤다.
+            for (const RuntimeFieldOps& inherited : base->ops.fields) {
+                if (inherited.referenceSlot == NoReferenceSlot) {
+                    continue;
+                }
+
+                bool kept = false;
+                for (const RuntimeFieldOps& field : ops.fields) {
+                    kept = kept || (field.fieldId == inherited.fieldId &&
+                                    field.referenceSlot == inherited.referenceSlot);
+                }
+
+                if (!kept) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
+            for (const RuntimeFieldOps& field : ops.fields) {
+                if (field.referenceSlot == NoReferenceSlot ||
+                    field.referenceSlot >= base->ops.referenceSlotCount) {
+                    continue;
+                }
+
+                bool inheritedSlot = false;
+                for (const RuntimeFieldOps& inherited : base->ops.fields) {
+                    inheritedSlot = inheritedSlot || inherited.fieldId == field.fieldId;
+                }
+
+                if (!inheritedSlot) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+                }
             }
 
             // WorldOnly·Transient·Deprecated(리플렉션 B9h2)·EditorOnly(에셋 A4e2a)는 상속되는

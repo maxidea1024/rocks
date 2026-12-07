@@ -89,10 +89,6 @@ Result<void> WriteSlotStaged(const RuntimeFieldOps& self, ConstructionContext& c
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    if (!value.present) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     auto object = construction.GetForWrite<Object>(handle);
     if (!object) {
         return Result<void>::Failure(object.Error());
@@ -108,9 +104,11 @@ Result<void> WriteSlotStaged(const RuntimeFieldOps& self, ConstructionContext& c
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 정적 대상 타입이 없으므로(ObjectRef<Object>) 스키마 기대 타입의 파생인지 TypeId로 본다
-    // (비정규 null은 null로 정규화).
-    const ObjectHandle target = value.reference.IsNull() ? ObjectHandle{} : value.reference;
+    // 정적 대상 타입이 없으므로(ObjectRef<Object>) 스키마 기대 타입의 파생인지 TypeId로 본다.
+    // present가 거짓인 값(Record의 null 참조 — 파괴된 선언 subobject를 저장한 것, Prefab 10.4절)과
+    // 비정규 null은 null이다(생성 ObjectRef 필드와 같은 규칙).
+    const ObjectHandle target =
+        !value.present || value.reference.IsNull() ? ObjectHandle{} : value.reference;
     const TypeId expected = ExpectedTarget(type.Value(), self.fieldId);
     if (!target.IsNull() && expected != TypeId{}) {
         auto targetType = construction.AcquireType(target);
