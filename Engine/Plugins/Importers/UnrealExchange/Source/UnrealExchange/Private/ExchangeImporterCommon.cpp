@@ -156,8 +156,7 @@ Result<void> AddExchangeTags(AssetImportContext& context,
 
 namespace {
 
-// 머티리얼 data.baked의 키다(8.9절 2번).
-constexpr StringView BakedKey = "baked";
+// 머티리얼 data.baked 안의 키다(8.9절 2번).
 constexpr StringView BakedPropertiesKey = "properties";
 constexpr StringView BakedPropertyKey = "property";
 constexpr StringView BakedLinearKey = "linear";
@@ -275,7 +274,7 @@ Result<void> ImportExchangeJson(AssetImportContext& context,
 Result<void> CreateBakedTextures(AssetImportContext& context, const ExchangeAsset& asset,
                                  Span<const Span<const uint8>> blobs,
                                  ExchangeBakedOutputs& out) noexcept {
-    const JsonValue properties = Member(Member(asset.data, BakedKey), BakedPropertiesKey);
+    const JsonValue properties = Member(Member(asset.data, ExchangeBakedKey), BakedPropertiesKey);
     if (!properties.IsArray() || properties.Size() != ExchangeBakedPropertyCount) {
         return context.Fail(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, 0);
     }
@@ -340,6 +339,10 @@ Result<void> CreateBakedTextures(AssetImportContext& context, const ExchangeAsse
             texture.source.bulk = bulk.Value();
             texture.srgb = linear.GetBool() ? 0 : 1;
             texture.compressionSettings = ExchangeBakedCompression(index);
+            // samplerType이 V10을 지나도록 기대 종류를 바꾸는 필드도 정한다(재임포트에 남은 값이
+            // 가상·Data 종류를 기대하게 하지 않는다 — UX6b2 2).
+            texture.virtualTextureStreaming = false;
+            texture.lodGroup = TextureGroup::World;
         }
 
         auto id = OutermostPackageId(context.Registry(), context.Access(), output.Value());

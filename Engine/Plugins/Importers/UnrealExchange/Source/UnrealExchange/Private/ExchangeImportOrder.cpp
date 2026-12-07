@@ -78,9 +78,8 @@ struct ExchangePlanAccess {
 
 namespace {
 
-// 머티리얼 data.baked 키와 보조 경로 버퍼 크기다(8.9절 10번 UX6b2 8 — 대상 경로 + "_" + 가장 긴
-// key, 상한을 넘는 경로도 만들어 UnrealPathTooLong으로 알린다).
-constexpr StringView BakedPathKey = "baked";
+// 보조 경로 버퍼 크기다(8.9절 10번 UX6b2 8 — 대상 경로 + "_" + 가장 긴 key, 상한을 넘는 경로도
+// 만들어 UnrealPathTooLong으로 알린다).
 constexpr usize BakedPathBytes = UnrealPathMaxBytes + MaxImportOutputKeyBytes + 1;
 
 // 에셋마다의 순서 계산 상태다.
@@ -587,7 +586,7 @@ Result<void> CheckBakedPaths(OrderState& state, const ExchangeOrderOptions& opti
             state.nodes[index].failure != AssetDiagnosticCode::None ||
             (asset.exchangeClass != ExchangeClass::Material &&
              asset.exchangeClass != ExchangeClass::MaterialInstanceConstant) ||
-            !exchange_detail::Member(asset.data, BakedPathKey).IsObject()) {
+            !exchange_detail::Member(asset.data, exchange_detail::ExchangeBakedKey).IsObject()) {
             continue;
         }
 
@@ -623,7 +622,13 @@ Result<void> CheckBakedPaths(OrderState& state, const ExchangeOrderOptions& opti
                     }
                 }
 
-                if (low < order.Size() && keyOf(order[low]) == key.View()) {
+                // 다시 임포트하는 주인의 보조 경로는 이미 그 출력일 수 있다: 그 경로를 대응 경로로
+                // 쓰는 새 에셋은 점유(PathTaken)로 이미 실패했으므로 주인은 실패시키지 않는다.
+                const bool ownerKeeps =
+                    low < order.Size() && UsesExisting(out, index) &&
+                    !UsesExisting(out, order[low]) &&
+                    state.nodes[order[low]].failure != AssetDiagnosticCode::None;
+                if (low < order.Size() && keyOf(order[low]) == key.View() && !ownerKeeps) {
                     code = AssetDiagnosticCode::UnrealPathCollision;
                     issue = ExchangeIssue::PathCollision;
                     related = order[low];

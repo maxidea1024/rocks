@@ -60,3 +60,4 @@
 - 개정 58(2026-12-04): UX6b를 b1(결과 3번·결과 태그)·b2(결과 2번)·b3(재임포트 결과 변화)로 나누고 UX6b1 착수 세부(8.9절 10번)를 정했다 — `Unsupported` 실패면 Surface 엔진 기본 머티리얼(`EngineDefaultSurfaceMaterialId`)의 MaterialSample 그래프, 다른 domain은 UXR15 남은 몫이라 실패.
 - 개정 59(2026-12-04): UX6b1 리뷰 반영 — 결과 3번 그래프도 검증 번역, 대체 대상 코드 목록 한정, 사유 경고를 먼저·Log 경고, 시험 보강.
 - 개정 60(2026-12-07): UX6b2 착수 세부(8.9절 10번) — 결과 2번 보조 텍스처·구운 표면 그래프(고정 `BakedParameterId`, V10 samplerType)·traits·`MaterialBakedFallback` detail·검증 번역 opener, 인스턴스는 고정 id로 부모 결과를 안다, 계획의 보조 경로 검사.
+- 개정 61(2026-12-07): UX6b2 리뷰 반영 — 대체 전 열지 못한 참조 지움, 결과 2번 shading model은 Substrate 되돌림 전 값, MaterialAttributes·FrontMaterial은 버림이 아님, 보조 텍스처 VT·lodGroup 고정, 다시 임포트하는 주인의 보조 경로 예외, 굽지 않은 인스턴스 Log.

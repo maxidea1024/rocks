@@ -37,11 +37,6 @@ constexpr StringView UsageOverrideKey = "bOverride_UsageFlags";
 constexpr StringView TraitOverridesField = "traitOverrides";
 // 레이어 칸 경고의 key다(MS7 전 — UX4b2 6).
 constexpr StringView LayersWarningKey = "MaterialLayers";
-// 인스턴스 data의 구운 결과 키다(8.9절 2번).
-constexpr StringView BakedKey = "baked";
-// MaterialBakedFallback 종류 3(인스턴스가 굽지 않음 — 8.9절 10번 UX6b2 5)의 detail이다.
-constexpr uint32 BakedFallbackKindShift = 32;
-constexpr uint64 BakedFallbackInstanceNotBaked = 3;
 // 자리 번호가 없음이다.
 constexpr usize NoSite = NumericLimits<usize>::Max();
 // 교환 머티리얼 인스턴스 임포터의 로그 카테고리다(영어 문구).
@@ -533,15 +528,15 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
     usize localCount = 0;
     Result<void> written = Result<void>::Success();
     if (bakedParent) {
-        const JsonValue switches = exchange_detail::Member(runtime, StaticSwitchesKey);
-        Log::Info(LogUnrealMaterialInstanceImport,
-                  "Unreal material instance {Path} uses the baked surface of its parent; {Count} "
-                  "parameter overrides are already baked and not imported",
-                  options->objectPath.View(),
-                  exchange_detail::CountParameterOverrides(asset.settings, switches, staticMasks));
+        const usize dropped = exchange_detail::CountParameterOverrides(
+            asset.settings, exchange_detail::Member(runtime, StaticSwitchesKey), staticMasks);
         exchange_detail::BakedOverride overrides[ExchangeBakedPropertyCount];
         usize overrideCount = 0;
-        if (exchange_detail::Member(asset.data, BakedKey).IsObject()) {
+        if (exchange_detail::Member(asset.data, exchange_detail::ExchangeBakedKey).IsObject()) {
+            Log::Info(LogUnrealMaterialInstanceImport,
+                      "Unreal material instance {Path} uses its own baked surface; {Count} "
+                      "parameter overrides are already baked and not imported",
+                      options->objectPath.View(), dropped);
             if (auto created = exchange_detail::CreateBakedTextures(context, asset, blobs.View(),
                                                                     bakedOutputs);
                 !created) {
@@ -561,11 +556,13 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
         } else {
             Log::Warning(LogUnrealMaterialInstanceImport,
                          "Unreal material instance {Path} has no baked result; it keeps the baked "
-                         "surface of its parent",
-                         options->objectPath.View());
+                         "surface of its parent and {Count} parameter overrides are lost",
+                         options->objectPath.View(), dropped);
             if (auto pushed = warnings.TryPushBack(
                     Warning(AssetDiagnosticCode::MaterialBakedFallback,
-                            BakedFallbackInstanceNotBaked << BakedFallbackKindShift, {}));
+                            exchange_detail::BakedFallbackDetail(
+                                exchange_detail::BakedFallbackKind::InstanceNotBaked, 0),
+                            {}));
                 !pushed) {
                 return pushed;
             }

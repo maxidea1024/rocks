@@ -2138,7 +2138,8 @@ TEST(UnrealExchange_MaterialGraphBaked) {
         ExchangeBakedTexture textures[ExchangeBakedPropertyCount];
         for (usize index = 0; index < ExchangeBakedPropertyCount; ++index) {
             textures[index].asset = AssetId{Guid{0x100ull + index, 0x200ull}};
-            textures[index].srgb = index == 0;
+            // BaseColor는 sRGB, Metallic도 sRGB로 두어 회색조 sRGB 분기를 본다.
+            textures[index].srgb = index == 0 || index == 2;
         }
 
         auto built =
@@ -2168,11 +2169,12 @@ TEST(UnrealExchange_MaterialGraphBaked) {
 
                 ++checked;
                 CHECK(properties.texture.assetId == textures[index].asset);
-                const material::SamplerType expected = index == 0   ? material::SamplerType::Color
-                                                       : index == 1 ? material::SamplerType::Normal
-                                                       : index == 5
-                                                           ? material::SamplerType::LinearColor
-                                                           : material::SamplerType::LinearGrayscale;
+                const material::SamplerType expected =
+                    index == 0   ? material::SamplerType::Color
+                    : index == 1 ? material::SamplerType::Normal
+                    : index == 2 ? material::SamplerType::Grayscale
+                    : index == 5 ? material::SamplerType::LinearColor
+                                 : material::SamplerType::LinearGrayscale;
                 CHECK(properties.samplerType == expected);
             }
         }

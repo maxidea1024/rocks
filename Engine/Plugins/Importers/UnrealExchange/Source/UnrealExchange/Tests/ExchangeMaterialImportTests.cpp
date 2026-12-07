@@ -27,6 +27,18 @@ constexpr StringView FunctionUserPath = "/Game/RxFunctions/M_FunctionUser.M_Func
 constexpr StringView FunctionAsset = "/Game/Unreal/Game/RxFunctions/MF_BreakOut";
 constexpr StringView CollectionAsset = "/Game/Unreal/Game/RxFunctions/MPC_Golden";
 
+// text가 나온 횟수다(경고 줄 수 세기).
+usize CountText(StringView haystack, StringView text) noexcept {
+    usize count = 0;
+    for (usize at = 0; at + text.ByteCount() <= haystack.ByteCount(); ++at) {
+        count += StringView(haystack.Data() + at, text.ByteCount()) == text ? 1 : 0;
+    }
+
+    return count;
+}
+
+constexpr StringView BakedFallbackCode = "MaterialBakedFallback";
+
 } // namespace
 
 // asset-import-unreal: golden M_Golden의 새 임포트(그래프 노드 넷·traits·태그·기록 옵션), 다시
@@ -341,7 +353,8 @@ TEST(UnrealExchangeMaterial_Baked) {
                                     scene.project.View()};
         CHECK(tool.Unreal(baked) == 0);
         CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped") &&
-              tool.Error("UntranslatedMaterialNode") && tool.Error("MaterialBakedFallback"));
+              tool.Error("UntranslatedMaterialNode") &&
+              CountText(tool.captured.error.View(), BakedFallbackCode) == 2);
         const StringView bakedInfo[] = {"/Game/Unreal/Game/RxBaked/M_Baked", scene.project.View()};
         CHECK(tool.Info(bakedInfo) == 0);
         CHECK(tool.Out("nodes[10].type=Material.TextureSampleParameter2D") &&
@@ -413,6 +426,8 @@ TEST(UnrealExchangeMaterial_Baked) {
         const StringView unlit[] = {bundle.View(), "--only=/Game/RxBaked/M_BakedUnlit.M_BakedUnlit",
                                     scene.project.View()};
         CHECK(tool.Unreal(unlit) == 0);
+        // Unlit은 shading model을 바꾸지 않는다(종류 0·2만).
+        CHECK(CountText(tool.captured.error.View(), BakedFallbackCode) == 2);
         const StringView unlitInfo[] = {"/Game/Unreal/Game/RxBaked/M_BakedUnlit",
                                         scene.project.View()};
         CHECK(tool.Info(unlitInfo) == 0);
@@ -421,6 +436,8 @@ TEST(UnrealExchangeMaterial_Baked) {
                                          "--only=/Game/RxBaked/M_BakedSubsurface.M_BakedSubsurface",
                                          scene.project.View()};
         CHECK(tool.Unreal(subsurface) == 0);
+        // Subsurface는 DefaultLit으로 바뀐다(종류 1이 더해진다).
+        CHECK(CountText(tool.captured.error.View(), BakedFallbackCode) == 3);
         const StringView subsurfaceInfo[] = {"/Game/Unreal/Game/RxBaked/M_BakedSubsurface",
                                              scene.project.View()};
         CHECK(tool.Info(subsurfaceInfo) == 0);
@@ -433,6 +450,13 @@ TEST(UnrealExchangeMaterial_Baked) {
         CHECK(tool.Unreal(collide) != 0);
         CHECK(tool.Error("UnrealPathCollision") && tool.Error("PathCollision") &&
               tool.Out("asset-import-unreal: 0 created, 0 reimported, 1 failed, 0 skipped"));
+        // 실패는 보조 경로의 주인 하나다(겹친 상대는 제 경로로 임포트된다).
+        const StringView occupant[] = {
+            bundle.View(),
+            "--only=/Game/RxBaked/M_BakedCollide_Baked_Normal.M_BakedCollide_Baked_Normal",
+            scene.project.View()};
+        CHECK(tool.Unreal(occupant) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped"));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

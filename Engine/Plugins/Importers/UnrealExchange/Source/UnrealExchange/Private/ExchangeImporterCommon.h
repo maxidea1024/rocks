@@ -80,6 +80,23 @@ Result<void> ImportExchangeJson(AssetImportContext& context,
                                 ObjectHandle output, Allocator& allocator,
                                 Span<const ExchangeLocalOutput> locals = {}) noexcept;
 
+// 머티리얼·인스턴스 data의 구운 결과 키다(8.9절 2번).
+inline constexpr StringView ExchangeBakedKey = "baked";
+
+// MaterialBakedFallback detail의 종류다(8.9절 10번 UX6b2 5 — 종류 << 32 | 값).
+enum class BakedFallbackKind : uint64 {
+    Applied = 0,
+    ShadingModel = 1,
+    DroppedOutput = 2,
+    InstanceNotBaked = 3
+};
+
+inline constexpr uint32 BakedFallbackKindShift = 32;
+
+inline uint64 BakedFallbackDetail(BakedFallbackKind kind, uint64 value) noexcept {
+    return static_cast<uint64>(kind) << BakedFallbackKindShift | value;
+}
+
 // 결과 2번 보조 출력 key다(8.9절 10번 UX6b2 2 — "Baked_<속성>", ExchangeBakedPropertyNames 순).
 inline constexpr StringView ExchangeBakedOutputKeys[ExchangeBakedPropertyCount] = {
     "Baked_BaseColor", "Baked_Normal",      "Baked_Metallic",
@@ -94,7 +111,8 @@ struct ExchangeBakedOutputs {
 
 // asset(Material·MaterialInstanceConstant, data.baked 객체)의 구운 속성마다 보조 출력
 // Output("Baked_<속성>", Texture2D)을 만들어 원본(4.6절 2번 — Texture2D 규칙)과 설정(srgb =
-// linear의 반대, compressionSettings = ExchangeBakedCompression)을 쓴다(UX6b2 2). blobs는
+// linear의 반대, compressionSettings = ExchangeBakedCompression, V10 기대 종류를 정하는
+// virtualTextureStreaming 거짓·lodGroup World)을 쓴다(UX6b2 2). blobs는
 // CollectImportBlobs가 모은 asset.blobs 순 byte다. 오류: 속성 배열 모양(리더가 본 것과 다름)
 // CorruptBundle / CorruptData(detail = 속성 번호), 원본 변환 거부 그 코드(detail = 속성 번호),
 // Output·AddBulk·Registry 오류, 할당 실패.

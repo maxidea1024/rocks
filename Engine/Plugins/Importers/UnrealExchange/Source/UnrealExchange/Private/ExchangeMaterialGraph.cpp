@@ -71,6 +71,12 @@ constexpr StringView BakedParameterOwner = "UnrealExchange";
 constexpr StringView BakedParameterPrefix = "Baked";
 constexpr StringView TextureParameterType = "Material.TextureSampleParameter2D";
 constexpr StringView BakedTextureClass = "Texture2D";
+// 구운 텍스처 samplerType 이름이다(MaterialSchema SamplerType 열거자).
+constexpr StringView NormalSampler = "Normal";
+constexpr StringView GrayscaleSampler = "Grayscale";
+constexpr StringView LinearGrayscaleSampler = "LinearGrayscale";
+constexpr StringView ColorSampler = "Color";
+constexpr StringView LinearColorSampler = "LinearColor";
 constexpr StringView ColorOutputPin = "RGB";
 constexpr StringView RedOutputPin = "R";
 
@@ -310,11 +316,11 @@ Guid FixedParameterId(StringView owner, ParameterKind kind, StringView name) noe
 StringView BakedSamplerTypeName(usize property, bool srgb) noexcept {
     switch (ExchangeBakedCompression(property)) {
     case TextureCompressionSettings::Normalmap:
-        return "Normal";
+        return NormalSampler;
     case TextureCompressionSettings::Grayscale:
-        return srgb ? StringView("Grayscale") : StringView("LinearGrayscale");
+        return srgb ? GrayscaleSampler : LinearGrayscaleSampler;
     default:
-        return srgb ? StringView("Color") : StringView("LinearColor");
+        return srgb ? ColorSampler : LinearColorSampler;
     }
 }
 
