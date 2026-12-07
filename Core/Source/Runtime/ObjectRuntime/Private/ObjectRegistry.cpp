@@ -51,6 +51,12 @@ ObjectRegistry::ObjectRegistry(Allocator& allocator, TypeRegistry& types, Contex
 }
 
 ObjectRegistry::~ObjectRegistry() {
+    // 슬롯 묶음(ObjectSlotHold)은 이 Registry를 가리킨다 — 나중의 놓기가 해제된 Registry를 쓴다
+    // (Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.4절 — 기록부는 묶음을 먼저 놓는다).
+    if (liveHolds_ != 0) {
+        platform::Fatal("ObjectRegistry destroyed while an ObjectSlotHold is still alive");
+    }
+
     // 열린 통지 묶음(NotifyGroup)은 이 Registry를 가리킨다 — 나중의 End가 해제된 Registry를 쓴다.
     if (notifyGroupDepth_ != 0) {
         platform::Fatal("ObjectRegistry destroyed while a NotifyGroup is still open");
@@ -551,7 +557,8 @@ Result<void> ObjectRegistry::RequestDestroyLocked(ObjectHandle handle, const Obj
     Slot* slot = FindSlot(handle);
     if (requireBorrow) {
         if (!slot || slot->state == SlotState::Reserved || slot->state == SlotState::Free ||
-            slot->state == SlotState::Exhausted || (object && slot->object != object)) {
+            slot->state == SlotState::Exhausted || slot->state == SlotState::Held ||
+            (object && slot->object != object)) {
             return Result<void>::Failure(ErrorCode::StaleHandle);
         }
 
@@ -560,7 +567,9 @@ Result<void> ObjectRegistry::RequestDestroyLocked(ObjectHandle handle, const Obj
         }
     }
 
-    if (slot && (slot->state == SlotState::DestroyRequested || slot->state == SlotState::Retired)) {
+    // 붙잡힌 슬롯(Held — 회수 뒤 묶음 등록)도 이미 파괴된 객체다.
+    if (slot && (slot->state == SlotState::DestroyRequested || slot->state == SlotState::Retired ||
+                 slot->state == SlotState::Held)) {
         return Result<void>::Success();
     }
 
@@ -645,6 +654,7 @@ Result<ObjectLifecycle> ObjectRegistry::InspectChecked(const ObjectAccessContext
     case SlotState::DestroyRequested:
         return Result<ObjectLifecycle>::Success(ObjectLifecycle::DestroyRequested);
     case SlotState::Retired:
+    case SlotState::Held:
         return Result<ObjectLifecycle>::Success(ObjectLifecycle::Retired);
     case SlotState::Reclaiming:
         return Result<ObjectLifecycle>::Failure(ErrorCode::Busy);
@@ -844,7 +854,8 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
         if (counted.liveObjects != stats.liveObjects ||
             counted.reservedObjects != stats.reservedObjects ||
             counted.destroyRequested != stats.destroyRequested ||
-            counted.retiredObjects != stats.retiredObjects || counted.roots != stats.roots ||
+            counted.retiredObjects != stats.retiredObjects ||
+            counted.heldSlots != stats.heldSlots || counted.roots != stats.roots ||
             counted.borrows != stats.borrows || counted.backendHolds != stats.backendHolds ||
             counted.encodePins != stats.encodePins ||
             counted.reclaimWatchedObjects != stats.reclaimWatchedObjects) {
@@ -897,7 +908,7 @@ ObjectStats ObjectRegistry::Stats() const noexcept {
 Result<uint32>
 ObjectRegistry::CaptureDiagnostics(Span<ObjectDiagnosticRecord> output) const noexcept {
     platform::LockGuard lock(gate_);
-    // Free·Exhausted가 아닌 슬롯 수다(상태별 통계의 합).
+    // 객체가 있는 슬롯 수다(Free·Exhausted·Held를 뺀 상태별 통계의 합).
     const uint32 required = tally_.liveObjects + tally_.reservedObjects + tally_.destroyRequested +
                             tally_.retiredObjects;
     if (output.Size() < required) {

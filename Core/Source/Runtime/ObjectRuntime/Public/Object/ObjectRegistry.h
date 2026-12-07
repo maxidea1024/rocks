@@ -13,6 +13,7 @@
 #include <Object/ObjectIdentity.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Object/ObjectSlotHold.h>
 #include <Object/ReclaimObserver.h>
 #include <Object/ReferenceObserver.h>
 #include <Object/StructRefArray.h>
@@ -623,7 +624,8 @@ public:
     // 있으면 부분 트리에서 다른 패키지로 나가는 강한 간선 다중도를 Discard 원인의 음수 변화로 한 번
     // 기록한다(Outer가 있는 Alive 소유자만). 이미 Discard된 객체는 성공(무동작)이고,
     // RequestDestroy만 받은 객체도 받는다(이름을 이때 뗀다). 되돌릴 수 없다(handle은 다시 살지
-    // 않는다). GC 단계와 무관하게 부를 수 있다.
+    // 않는다 — 예외는 HoldSlots로 등록한 슬롯이다: 회수 뒤 같은 handle 값에 새 객체를 되살릴 수
+    // 있다). GC 단계와 무관하게 부를 수 있다.
     //
     // 순서와 오류: 접근(WrongThread·WrongContext) → 종료·재진입(ShuttingDown·Busy) → handle(무효·
     // 다른 Registry·공개 전 StaleHandle, 이미 Discard됨은 성공, GC cutoff white·Retired Destroyed)
@@ -642,6 +644,27 @@ public:
     //
     //   unit.roots.Clear(); // 모두 Discard한 뒤에만 RootRef를 놓는다
     Result<void> Discard(const ObjectAccessContext&, ObjectHandle) noexcept;
+
+    // handles의 슬롯을 묶음 하나에 등록한다(ObjectSlotHold — Docs/Design/RocksStrata/
+    // 17-StructuralChanges.ko.md 17.4절). 등록한 객체가 회수되면 슬롯은 같은 generation으로 붙잡혀
+    // 되살리기(ConstructionContext::ReviveFrom)를 기다린다. 이름 비교 열쇠는 이때 읽으므로
+    // Discard 전후 어느 때나 부를 수 있다(Discard는 이름 기록을 회수까지 남긴다). 객체 수명은
+    // 늘리지 않는다.
+    //
+    // 순서와 오류: 접근(WrongThread·WrongContext) → 종료·재진입(ShuttingDown·Busy) → handle마다
+    // (무효·다른 Registry·회수 뒤 generation StaleHandle, 공개 전·이미 다른 묶음에 등록·붙잡힘·같은
+    // 호출 안의 중복 handle·같은 (Outer, 이름) 열쇠 둘 InvalidArgument) → 할당(OutOfMemory). 살아
+    // 있음·파괴 요청·Retired·GC cutoff white를 받는다. 실패하면 아무것도 등록하지 않는다. 빈 목록은
+    // 빈 묶음이다.
+    //
+    // 사용 예:
+    //   auto hold = registry.HoldSlots(access, subtree.View());
+    //   if (!hold) {
+    //       return Result<void>::Failure(hold.Error());
+    //   }
+    Result<ObjectSlotHold> HoldSlots(const ObjectAccessContext&,
+                                     Span<const ObjectHandle> handles) noexcept;
+
     // 조회는 수명을 연장하지 않으며 반환 후에도 상태가 바뀔 수 있다. 미공개 생성 슬롯,
     // 무효 handle·다른 registry·회수 후 generation은 StaleHandle이다. GC cutoff white는
     // Unreachable이다. 소유 스레드에서 콜백/GC 재진입은 Busy, 종료 시작 후에는 ShuttingDown이다.
@@ -950,6 +973,7 @@ private:
     friend class PreparedStructElements;
     friend class FieldWriteOperation;
     friend class NotifyGroup;
+    friend class ObjectSlotHold;
 
     struct Slot;
     struct SlotCold;
@@ -1339,10 +1363,18 @@ private:
     // 상태·저널 예약)는 ConstructionContext가 먼저 한다.
     // origin은 슬롯의 생성 출처다(Object/ObjectOrigin.h — 선언 subobject만 ClassSubobject).
     // creationKey는 생성이 낸 WorldOnly 생성 키다(RegistryPolicy::worldOnlyCreationKey 판정).
+    // revive가 있으면 (Outer, 이름 열쇠)가 그 묶음 항목과 같은 생성은 붙잡힌 그 슬롯에 같은
+    // handle로 만든다(슬롯이 Held가 아니면 InvalidArgument — Strata 17.4절).
     Result<ObjectHandle> CreatePending(const ObjectAccessContext&, TypeId, uint64, const void*,
                                        ObjectHandle outer, StringView name,
                                        ObjectOrigin origin = ObjectOrigin::Default,
-                                       const void* creationKey = nullptr) noexcept;
+                                       const void* creationKey = nullptr,
+                                       const ObjectSlotHold* revive = nullptr) noexcept;
+    // ObjectSlotHold::Release의 본문이다(소유 스레드가 아니면 Fatal).
+    void ReleaseHold(ObjectSlotHold&) noexcept;
+    // 객체가 없는 슬롯을 다음 generation의 빈 슬롯(한도면 Exhausted)으로 돌린다(회수 끝·묶음 놓기 —
+    // 잠금 안).
+    void RecycleSlotLocked(Slot&) noexcept;
     Result<void*> GetPending(const ObjectAccessContext&, ObjectHandle, uint64,
                              const void*) noexcept;
     // ConstructionContext::AcquireType의 본문이다: 생존(Alive, cutoff 아님) 또는 transaction의 공개
@@ -1657,6 +1689,9 @@ private:
     uint32 reclaimWatched_ = 0;
     // 회수 관찰자다(RO-D1 — 소유 스레드에서만 바꾸고 읽는다).
     ReclaimObserver* reclaimObserver_ = nullptr;
+    // 살아 있는 슬롯 묶음(ObjectSlotHold) 수다. 소멸 때 0이 아니면 Fatal이다(소유 스레드에서만
+    // 바꾼다).
+    uint32 liveHolds_ = 0;
 };
 
 } // namespace rocks

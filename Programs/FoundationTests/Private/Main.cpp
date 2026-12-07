@@ -68,6 +68,7 @@ static int (*destroyRequestedNegativeControl)(bool) noexcept = nullptr;
 static int (*typeConvenienceNegativeControl)(uint32) noexcept = nullptr;
 static int (*objectObserverNegativeControl)(uint32) noexcept = nullptr;
 static int (*requiredCheckNegativeControl)(uint32) noexcept = nullptr;
+static int (*objectSlotHoldNegativeControl)(uint32) noexcept = nullptr;
 
 // 상위 계층 시험(엔진 모듈)이 등록하는 추가 process probe 모드다. Core 계층
 // probe(RunProcessProbe)는 엔진 모듈을 모르므로 엔진 시험은 자기 probe를 이름으로 등록한다.
@@ -113,6 +114,10 @@ void RegisterObjectObserverNegativeControl(int (*function)(uint32) noexcept) noe
 
 void RegisterRequiredCheckNegativeControl(int (*function)(uint32) noexcept) noexcept {
     requiredCheckNegativeControl = function;
+}
+
+void RegisterObjectSlotHoldNegativeControl(int (*function)(uint32) noexcept) noexcept {
+    objectSlotHoldNegativeControl = function;
 }
 
 Registration::Registration(const char* name, void (*function)()) noexcept
@@ -280,6 +285,14 @@ static int RunTestRunner(int argc, const char* const* argv) {
 
                 return test::requiredCheckNegativeControl(
                     strcmp(control, "required-check-rollback") == 0 ? 0u : 1u);
+            } else if (strcmp(control, "object-slot-hold-registry") == 0 ||
+                       strcmp(control, "object-slot-hold-thread") == 0) {
+                if (test::objectSlotHoldNegativeControl == nullptr) {
+                    return 2;
+                }
+
+                return test::objectSlotHoldNegativeControl(
+                    strcmp(control, "object-slot-hold-registry") == 0 ? 0u : 1u);
             } else if (strcmp(control, "hash-map-foreach-erase") == 0 ||
                        strcmp(control, "hash-map-foreach-clear") == 0 ||
                        strcmp(control, "hash-map-foreach-reset") == 0 ||

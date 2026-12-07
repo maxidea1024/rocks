@@ -265,6 +265,17 @@ void ObjectRegistry::ResetReclaimedLocked(ReclaimWork& work) noexcept {
     ColdOf(slot).lastChild = nullptr;
     ColdOf(slot).pathBytes = 0;
     ColdOf(slot).discarded = false;
+    // 슬롯 묶음에 등록된 슬롯은 같은 generation으로 붙잡아 되살리기를 기다린다(Docs/Design/
+    // RocksStrata/17-StructuralChanges.ko.md 17.4절 — 되살린 생성의 Rollback도 여기로 온다).
+    if (slot.held) {
+        slot.SetState(tally_, SlotState::Held);
+        return;
+    }
+
+    RecycleSlotLocked(slot);
+}
+
+void ObjectRegistry::RecycleSlotLocked(Slot& slot) noexcept {
     // 세대를 0/과거 값으로 순환시키면 오래된 WeakObjectRef가 새 객체를 가리킬 수 있다.
     // 한도에 도달한 슬롯은 재사용하지 않고 Exhausted로 남긴다.
     if (slot.generation >= options_.maxGeneration) {
