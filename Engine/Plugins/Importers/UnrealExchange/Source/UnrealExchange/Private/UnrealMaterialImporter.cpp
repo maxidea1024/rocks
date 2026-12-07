@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 #include "ExchangeJsonRead.h"
+#include "ExchangeMaterialGraphTables.h"
 #include "ExchangeParameterOverrides.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -41,10 +42,24 @@ constexpr StringView PreviewMeshKey = "PreviewMesh";
 // 물리 재질 설정 키와 Rocks 필드다(19.3절 1번).
 constexpr StringView PhysMaterialKey = "PhysMaterial";
 constexpr StringView PhysicalMaterialField = "physicalMaterial";
-// 결과 태그와 값이다(8.9절 5번 — 결과 1·3번, 결과 2번 Baked는 UX6b2).
+// 결과 태그와 값이다(8.9절 5번 — 결과 1·2·3번).
 constexpr StringView MaterialResultTag = "UnrealExchange.MaterialResult";
 constexpr StringView MaterialResultTranslated = "Translated";
+constexpr StringView MaterialResultBaked = "Baked";
 constexpr StringView MaterialResultDefault = "Default";
+// 머티리얼 data의 구운 결과·출력 칸 키다(8.9절 2번, 8.1절).
+constexpr StringView BakedKey = "baked";
+constexpr StringView OutputsKey = "outputs";
+constexpr StringView OutputNameKey = "name";
+constexpr StringView OutputFromKey = "from";
+constexpr StringView OutputConstantKey = "constant";
+// MaterialBakedFallback detail의 종류다(8.9절 10번 UX6b2 5 — 종류 << 32 | 값).
+constexpr uint32 BakedFallbackKindShift = 32;
+constexpr uint64 BakedFallbackApplied = 0;
+constexpr uint64 BakedFallbackShadingModel = 1;
+constexpr uint64 BakedFallbackDroppedOutput = 2;
+// 출력 칸 표에 없는 칸 이름의 값이다.
+constexpr uint64 UnknownOutputSlot = NumericLimits<uint32>::Max();
 // 교환 머티리얼 임포터의 로그 카테고리다(영어 문구).
 inline constexpr LogCategory LogUnrealMaterialImport{"UnrealMaterialImport"};
 
@@ -56,6 +71,7 @@ bool FallsBackToDefault(AssetDiagnosticCode code) noexcept {
            code == AssetDiagnosticCode::SubstrateLimitExceeded ||
            code == AssetDiagnosticCode::MaterialTranslationFailed;
 }
+
 constexpr StringView ObjectPathKey = "objectPath";
 // 덤프 노드의 함수 호출 칸이다(UX4b1b3b2 2).
 constexpr StringView NodesKey = "nodes";
@@ -67,6 +83,81 @@ constexpr StringView MaterialFunctionKey = "MaterialFunction";
 } // namespace unreal_material_import
 
 namespace unreal_material_import {
+
+// 자기 보조 출력을 먼저 찾는 의존 열기다(8.9절 10번 UX6b2 6 — AssetImportContext::OpenAsset은 자기
+// 출력을 받지 않는다). 나머지는 MaterialImportDependencyOpener가 연다(열지 못한 참조는 그 missing).
+class OutputFirstOpener final : public CookDependencyOpener {
+public:
+    OutputFirstOpener(AssetImportContext& context, MaterialImportDependencyOpener& next) noexcept
+        : context_(context), next_(next) {
+    }
+
+    Result<ObjectHandle> Open(AssetId id, AssetDiagnostic* failure) noexcept override {
+        for (usize index = 0; outputs != nullptr && index < ExchangeBakedPropertyCount; ++index) {
+            if (outputs->textures[index].asset == id) {
+                return context_.Registry().GetOutermost(context_.Access(), outputs->objects[index]);
+            }
+        }
+
+        return next_.Open(id, failure);
+    }
+
+    // 결과 2번 보조 출력이다(없으면 null — 모두 next로 간다).
+    const exchange_detail::ExchangeBakedOutputs* outputs = nullptr;
+
+private:
+    AssetImportContext& context_;
+    MaterialImportDependencyOpener& next_;
+};
+
+// 출력 칸 이름의 출력 칸 표 행 번호다(MaterialBakedFallback 종류 2의 값 — 없으면
+// UnknownOutputSlot).
+uint64 OutputSlotRow(StringView name) noexcept {
+    for (usize row = 0; row < sizeof(exchange_material_graph::OutputSlots) /
+                                  sizeof(exchange_material_graph::OutputSlots[0]);
+         ++row) {
+        if (exchange_material_graph::OutputSlots[row].ueName == name) {
+            return row;
+        }
+    }
+
+    return UnknownOutputSlot;
+}
+
+// 구운 9속성이 아닌 이어진(연결이나 상수가 있는) 출력 칸마다 MaterialBakedFallback 종류 2다(UX6b2
+// 5).
+Result<void> WarnDroppedOutputs(AssetImportContext& context, const ExchangeAsset& asset) noexcept {
+    const JsonValue outputs = exchange_detail::Member(asset.data, OutputsKey);
+    for (usize index = 0; outputs.IsArray() && index < outputs.Size(); ++index) {
+        const JsonValue entry = outputs.At(index);
+        const JsonValue name = exchange_detail::Member(entry, OutputNameKey);
+        const JsonValue from = exchange_detail::Member(entry, OutputFromKey);
+        const JsonValue constant = exchange_detail::Member(entry, OutputConstantKey);
+        const bool linked =
+            (from.IsValid() && !from.IsNull()) || (constant.IsValid() && !constant.IsNull());
+        if (!name.IsString() || !linked) {
+            continue;
+        }
+
+        bool baked = false;
+        for (const StringView& property : ExchangeBakedPropertyNames) {
+            baked = baked || property == name.GetString();
+        }
+
+        if (baked) {
+            continue;
+        }
+
+        if (auto warned = context.Warn(AssetDiagnosticCode::MaterialBakedFallback,
+                                       BakedFallbackDroppedOutput << BakedFallbackKindShift |
+                                           OutputSlotRow(name.GetString()));
+            !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
+}
 
 // 번역 못 한 노드의 도달 판정 대상이다(8.7절 14번 UX4b1b4b 2 — 엔진 형식 정의마다, 품질 None).
 // 판정이 필요할 때만 불린다.
@@ -89,13 +180,13 @@ Result<void> LoadReachTargets(void*, Array<material::MaterialTranslationTarget>&
 
 // 검증 번역이다(8.7절 14번 UX4b1b3b2 1): 원본을 모아 판정 대상마다 번역하고, 처음 오류의 진단
 // 코드를 first에 둔다(오류가 없으면 0).
-Result<void> ValidateTranslation(AssetImportContext& context, const MaterialCookCatalog& catalog,
-                                 NamePool& names, const nodegraph::GraphDocument& document,
+Result<void> ValidateTranslation(AssetImportContext& context, CookDependencyOpener& opener,
+                                 const MaterialCookCatalog& catalog, NamePool& names,
+                                 const nodegraph::GraphDocument& document,
                                  const material::MaterialTraitsDesc& traits,
                                  uint64& first) noexcept {
     Allocator& allocator = context.Registry().ObjectAllocator();
     first = 0;
-    MaterialImportDependencyOpener opener(context);
     const MaterialCookGatherContext gather{&context.Registry(), context.Access(), &opener};
     MaterialCookSources sources(allocator);
     if (auto gathered = sources.Gather(gather, document); !gathered) {
@@ -291,9 +382,81 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
     }
 
     graph.functionParameters = functionParameters.View();
-    // 결과 3번(8.9절 10번 UX6b1): Unsupported 번역 실패면 Surface 엔진 기본 머티리얼 그래프다.
-    bool defaulted = false;
-    const auto useDefault = [&](AssetDiagnosticCode code, uint64 detail) noexcept -> Result<void> {
+    // 의존 열기다(결과 2번이면 자기 보조 출력을 먼저 찾는다 — UX6b2 6).
+    MaterialImportDependencyOpener dependencies(context);
+    OutputFirstOpener opener(context, dependencies);
+    exchange_detail::ExchangeBakedOutputs bakedOutputs;
+    // 결과 2·3번(8.9절 10번 UX6b1·UX6b2): Unsupported 번역 실패면 baked가 객체일 때 구운 표면,
+    // 아니면 Surface 엔진 기본 머티리얼 그래프다.
+    const bool bakedAvailable = exchange_detail::Member(asset.data, BakedKey).IsObject();
+    StringView result = MaterialResultTranslated;
+    // 결과 2번이다(UX6b2 2–6 — 사유 경고는 부르는 쪽이 먼저 남겼다).
+    const auto useBaked = [&](AssetDiagnosticCode code, uint64 detail) noexcept -> Result<void> {
+        Log::Warning(LogUnrealMaterialImport,
+                     "Unreal material {Path} is replaced with its baked surface ({Code} {Detail})",
+                     options->objectPath.View(), StringView(AssetDiagnosticName(code)), detail);
+        if (auto warned = context.Warn(AssetDiagnosticCode::MaterialBakedFallback,
+                                       BakedFallbackApplied << BakedFallbackKindShift);
+            !warned) {
+            return warned;
+        }
+
+        // traits(UX6b2 4): Unlit 밖은 DefaultLit — 구운 9속성으로는 다른 모델의 칸을 채울 수 없다.
+        const material::ShadingModelPreset original = traits.shadingModel;
+        if (original != material::ShadingModelPreset::Unlit) {
+            traits.shadingModel = material::ShadingModelPreset::DefaultLit;
+        }
+
+        if (traits.shadingModel != original) {
+            if (auto warned = context.Warn(AssetDiagnosticCode::MaterialBakedFallback,
+                                           BakedFallbackShadingModel << BakedFallbackKindShift |
+                                               static_cast<uint64>(original));
+                !warned) {
+                return warned;
+            }
+        }
+
+        traits.tangentSpaceNormal = true;
+        traits.useMaterialAttributes = false;
+        traits.customizedUvCount = 0;
+        substrateMode = false;
+        if (auto dropped = WarnDroppedOutputs(context, asset); !dropped) {
+            return dropped;
+        }
+
+        if (auto created =
+                exchange_detail::CreateBakedTextures(context, asset, blobs.View(), bakedOutputs);
+            !created) {
+            return created;
+        }
+
+        opener.outputs = &bakedOutputs;
+        ExchangeMaterialFailure bakedFailure;
+        if (auto built = TranslateExchangeBakedMaterialGraph(
+                graph, Span<const ExchangeBakedTexture>(bakedOutputs.textures), document, layout,
+                bakedFailure);
+            !built) {
+            return exchange_detail::FailTranslation(context, bakedFailure.code, built.Error(),
+                                                    bakedFailure.detail);
+        }
+
+        // 결과 2번 그래프도 검증 번역을 한다(UX6b2 6 — 남은 원인은 traits 쪽이다).
+        uint64 bakedError = 0;
+        if (auto validated =
+                ValidateTranslation(context, opener, catalog, *names, document, traits, bakedError);
+            !validated) {
+            return validated;
+        }
+
+        if (bakedError != 0) {
+            return context.Fail(AssetDiagnosticCode::MaterialTranslationFailed,
+                                ErrorCode::Unsupported, bakedError);
+        }
+
+        result = MaterialResultBaked;
+        return Result<void>::Success();
+    };
+    const auto useFallback = [&](AssetDiagnosticCode code, uint64 detail) noexcept -> Result<void> {
         // 사유가 경고 코드가 아니면 번역 경고로 남긴다(MaterialTranslationFailed는 detail이 진단
         // 코드, ParameterKindConflict는 V8 — 8.9절 10번 UX6b1 3).
         ExchangeSettingWarning reason;
@@ -312,6 +475,10 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
             return warned;
         }
 
+        if (bakedAvailable) {
+            return useBaked(code, detail);
+        }
+
         Log::Warning(LogUnrealMaterialImport,
                      "Unreal material {Path} is replaced with the engine default surface material "
                      "({Code} {Detail})",
@@ -327,8 +494,8 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         // 기본 그래프도 바깥 머티리얼 traits로 번역된다(MaterialSample은 펼쳐진다) — traits 쪽
         // 원인이면 대체해도 쿠킹이 막히므로 원래 사유로 실패한다.
         uint64 defaultError = 0;
-        if (auto validated =
-                ValidateTranslation(context, catalog, *names, document, traits, defaultError);
+        if (auto validated = ValidateTranslation(context, opener, catalog, *names, document, traits,
+                                                 defaultError);
             !validated) {
             return validated;
         }
@@ -338,7 +505,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
                                 ErrorCode::Unsupported, defaultError);
         }
 
-        defaulted = true;
+        result = MaterialResultDefault;
         return Result<void>::Success();
     };
 
@@ -360,7 +527,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         }
 
         warnings.Clear();
-        if (auto fallback = useDefault(failure.code, failure.detail); !fallback) {
+        if (auto fallback = useFallback(failure.code, failure.detail); !fallback) {
             return fallback;
         }
     }
@@ -375,12 +542,12 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         return forwarded;
     }
 
-    // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다, 결과 3번 그래프는 대체 안에서
-    // 했다).
+    // 검증 번역(UX4b1b3b2 1 — 쿠킹 오류가 날 머티리얼은 받지 않는다, 결과 2·3번 그래프는 대체
+    // 안에서 했다).
     uint64 translationError = 0;
-    if (!defaulted) {
-        if (auto validated =
-                ValidateTranslation(context, catalog, *names, document, traits, translationError);
+    if (result == MaterialResultTranslated) {
+        if (auto validated = ValidateTranslation(context, opener, catalog, *names, document, traits,
+                                                 translationError);
             !validated) {
             return validated;
         }
@@ -393,7 +560,7 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         }
 
         if (auto fallback =
-                useDefault(AssetDiagnosticCode::MaterialTranslationFailed, translationError);
+                useFallback(AssetDiagnosticCode::MaterialTranslationFailed, translationError);
             !fallback) {
             return fallback;
         }
@@ -440,22 +607,19 @@ Result<void> UnrealMaterialImporter::Import(AssetImportContext& context) noexcep
         return linked;
     }
 
-    // 참조 필드 동기화(쓰기 borrow를 놓은 뒤 — 동기화가 참조를 쓴다).
-    MaterialImportDependencyOpener opener(context);
+    // 참조 필드 동기화(쓰기 borrow를 놓은 뒤 — 동기화가 참조를 쓴다, 보조 출력은 자기 출력 열기).
     const MaterialCookGatherContext gather{&registry, context.Access(), &opener};
     bool changed = false;
     if (auto synced = SyncMaterialReferences(gather, output.Value(), changed); !synced) {
         return synced;
     }
 
-    if (!(opener.missing == AssetId{})) {
+    if (!(dependencies.missing == AssetId{})) {
         return context.Fail(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0);
     }
 
     // 결과 태그(8.9절 5번).
-    if (auto tagged = context.AddTag(MaterialResultTag,
-                                     defaulted ? MaterialResultDefault : MaterialResultTranslated);
-        !tagged) {
+    if (auto tagged = context.AddTag(MaterialResultTag, result); !tagged) {
         return tagged;
     }
 

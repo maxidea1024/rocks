@@ -323,4 +323,119 @@ TEST(UnrealExchangeMaterial_Instance) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 결과 2번(8.9절 10번 UX6b2): 번역 못 한 노드가 닿고 baked가 있으면 구운 표면(텍스처 파라미터
+// 9개·보조 텍스처 9개·태그 Baked, WPO 버림 경고)이고, 인스턴스는 자기 보조 출력으로 Baked 자리를
+// 덮고 UE override는 옮기지 않는다. 인스턴스가 굽지 않았으면 override 없이 경고, baked null은 결과
+// 3번, Unlit은 그대로·그 밖 모델은 DefaultLit(경고 하나 더), 보조 경로가 다른 에셋 대상 경로와
+// 겹치면 계획이 실패시킨다.
+TEST(UnrealExchangeMaterial_Baked) {
+    SystemAllocator allocator;
+    {
+        REQUIRE(StartExchangeModule());
+        Scene scene(allocator, "ux6b2-baked");
+        REQUIRE(scene.ready);
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(FixtureSourcePath("Baked.rxbundle", bundle));
+        Tool tool(allocator);
+        const StringView baked[] = {bundle.View(), "--only=/Game/RxBaked/M_Baked.M_Baked",
+                                    scene.project.View()};
+        CHECK(tool.Unreal(baked) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped") &&
+              tool.Error("UntranslatedMaterialNode") && tool.Error("MaterialBakedFallback"));
+        const StringView bakedInfo[] = {"/Game/Unreal/Game/RxBaked/M_Baked", scene.project.View()};
+        CHECK(tool.Info(bakedInfo) == 0);
+        CHECK(tool.Out("nodes[10].type=Material.TextureSampleParameter2D") &&
+              !tool.Out("nodes[11]") && tool.Out("edges[10].toPin=Surface") &&
+              !tool.Out("edges[11]") && tool.Out("edges[8].toPin=Opacity") &&
+              tool.Out("traits.tangentSpaceNormal=true") &&
+              tool.Out("traits.shadingModel=DefaultLit") &&
+              tool.Out("/Game/Unreal/Game/RxBaked/M_Baked_Baked_AmbientOcclusion") &&
+              !tool.Out("type=Material.MaterialSample"));
+        CHECK(scene.FileContains("Content/Unreal/Game/RxBaked/M_Baked.rasset",
+                                 "UnrealExchange.MaterialResult") &&
+              !scene.FileContains("Content/Unreal/Game/RxBaked/M_Baked.rasset", "Translated"));
+        // 보조 텍스처 설정(UX6b2 2): Normal은 노멀 맵·선형, BaseColor는 기본·sRGB.
+        const StringView normalInfo[] = {"/Game/Unreal/Game/RxBaked/M_Baked_Baked_Normal",
+                                         scene.project.View()};
+        CHECK(tool.Info(normalInfo) == 0);
+        CHECK(tool.Out("compressionSettings=Normalmap") && tool.Out("srgb=false") &&
+              tool.Out("source.format=RGBA8") && tool.Out("source.sizeX=1"));
+        const StringView colorInfo[] = {"/Game/Unreal/Game/RxBaked/M_Baked_Baked_BaseColor",
+                                        scene.project.View()};
+        CHECK(tool.Info(colorInfo) == 0);
+        CHECK(tool.Out("compressionSettings=Default") && tool.Out("srgb=true"));
+        const StringView emissiveInfo[] = {"/Game/Unreal/Game/RxBaked/M_Baked_Baked_EmissiveColor",
+                                           scene.project.View()};
+        CHECK(tool.Info(emissiveInfo) == 0);
+        CHECK(tool.Out("compressionSettings=HDR") && tool.Out("source.sizeX=16"));
+        const StringView roughInfo[] = {"/Game/Unreal/Game/RxBaked/M_Baked_Baked_Roughness",
+                                        scene.project.View()};
+        CHECK(tool.Info(roughInfo) == 0);
+        CHECK(tool.Out("compressionSettings=Grayscale") && tool.Out("srgb=false"));
+
+        // 인스턴스(UX6b2 7): 부모는 다시 임포트되고 자기 보조 출력 9개가 Baked 자리를 덮는다.
+        const StringView instance[] = {bundle.View(), "--only=/Game/RxBaked/MI_Baked.MI_Baked",
+                                       scene.project.View()};
+        CHECK(tool.Unreal(instance) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 1 reimported, 0 failed, 0 skipped"));
+        const StringView instanceInfo[] = {"/Game/Unreal/Game/RxBaked/MI_Baked",
+                                           scene.project.View()};
+        CHECK(tool.Info(instanceInfo) == 0);
+        CHECK(tool.Out("parent=/Game/Unreal/Game/RxBaked/M_Baked") &&
+              tool.Out("textureOverrides[8].value=/Game/Unreal/Game/RxBaked/"
+                       "MI_Baked_Baked_AmbientOcclusion") &&
+              tool.Out(
+                  "textureOverrides[0].value=/Game/Unreal/Game/RxBaked/MI_Baked_Baked_BaseColor") &&
+              !tool.Out("textureOverrides[9]") && !tool.Out("scalarOverrides[0]"));
+
+        const StringView notBaked[] = {bundle.View(),
+                                       "--only=/Game/RxBaked/MI_BakedNotBaked.MI_BakedNotBaked",
+                                       scene.project.View()};
+        CHECK(tool.Unreal(notBaked) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 1 reimported, 0 failed, 0 skipped") &&
+              tool.Error("MaterialBakedFallback"));
+        const StringView notBakedInfo[] = {"/Game/Unreal/Game/RxBaked/MI_BakedNotBaked",
+                                           scene.project.View()};
+        CHECK(tool.Info(notBakedInfo) == 0);
+        CHECK(!tool.Out("textureOverrides[0]") && !tool.Out("scalarOverrides[0]"));
+
+        // baked null은 결과 3번이다.
+        const StringView null[] = {bundle.View(), "--only=/Game/RxBaked/M_BakedNull.M_BakedNull",
+                                   scene.project.View()};
+        CHECK(tool.Unreal(null) == 0);
+        CHECK(tool.Out("asset-import-unreal: 1 created, 0 reimported, 0 failed, 0 skipped") &&
+              !tool.Error("MaterialBakedFallback"));
+        const StringView nullInfo[] = {"/Game/Unreal/Game/RxBaked/M_BakedNull",
+                                       scene.project.View()};
+        CHECK(tool.Info(nullInfo) == 0);
+        CHECK(tool.Out("type=Material.MaterialSample"));
+
+        const StringView unlit[] = {bundle.View(), "--only=/Game/RxBaked/M_BakedUnlit.M_BakedUnlit",
+                                    scene.project.View()};
+        CHECK(tool.Unreal(unlit) == 0);
+        const StringView unlitInfo[] = {"/Game/Unreal/Game/RxBaked/M_BakedUnlit",
+                                        scene.project.View()};
+        CHECK(tool.Info(unlitInfo) == 0);
+        CHECK(tool.Out("traits.shadingModel=Unlit"));
+        const StringView subsurface[] = {bundle.View(),
+                                         "--only=/Game/RxBaked/M_BakedSubsurface.M_BakedSubsurface",
+                                         scene.project.View()};
+        CHECK(tool.Unreal(subsurface) == 0);
+        const StringView subsurfaceInfo[] = {"/Game/Unreal/Game/RxBaked/M_BakedSubsurface",
+                                             scene.project.View()};
+        CHECK(tool.Info(subsurfaceInfo) == 0);
+        CHECK(tool.Out("traits.shadingModel=DefaultLit"));
+
+        // 보조 경로 충돌(UX6b2 8)은 계획 실패다.
+        const StringView collide[] = {bundle.View(),
+                                      "--only=/Game/RxBaked/M_BakedCollide.M_BakedCollide",
+                                      scene.project.View()};
+        CHECK(tool.Unreal(collide) != 0);
+        CHECK(tool.Error("UnrealPathCollision") && tool.Error("PathCollision") &&
+              tool.Out("asset-import-unreal: 0 created, 0 reimported, 1 failed, 0 skipped"));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace exchange_material_import_tests_file

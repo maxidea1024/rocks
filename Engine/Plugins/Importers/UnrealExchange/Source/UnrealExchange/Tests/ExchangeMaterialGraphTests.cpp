@@ -13,6 +13,8 @@
 #include <MaterialSchema/MaterialPinValue.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ScalarParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleParameter2DProperties.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/StructRecord.h>
@@ -2106,6 +2108,93 @@ TEST(UnrealExchange_MaterialGraphDefault) {
         CHECK(Main(attempt).nodes.Size() == 2 && Main(attempt).edges.Size() == 1);
         CHECK(CountType(env, attempt, "Material.MaterialSample") == 1);
         CHECK(SchemaClean(env, allocator, attempt));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 결과 2번 그래프(8.9절 10번 UX6b2 3): 텍스처 파라미터 9개(고정 parameterId·V10 samplerType·보조
+// 텍스처 기본값)·표면·출력, 연결 11개(표면 7·출력 3 — Opacity는 둘 다·표면 → 출력 1), 스키마 진단
+// 통과. 텍스처 수가 9가 아니거나 asset이 null이면 InvalidArgument다.
+TEST(UnrealExchange_MaterialGraphBaked) {
+    SystemAllocator allocator;
+    {
+        GraphEnv env(allocator);
+        REQUIRE(env.ready);
+        ExchangeBundle bundle(allocator);
+        REQUIRE(OpenFixture(allocator, "Golden.rxbundle", bundle));
+        const ExchangeAsset& golden = bundle.Assets()[FindAsset(bundle, GoldenMaterialPath)];
+        Attempt attempt(allocator);
+        attempt.prepared = Edit(allocator, golden, {}, {}, attempt.edited);
+        REQUIRE(attempt.prepared);
+        ExchangeMaterialGraphInput input;
+        input.asset = &attempt.edited.asset;
+        input.traits = &attempt.traits;
+        input.nodeTypes = &env.registry;
+        input.catalog = &env.nodes;
+        input.registry = &env.objects;
+        input.access = env.access;
+        input.allocator = &allocator;
+        ExchangeBakedTexture textures[ExchangeBakedPropertyCount];
+        for (usize index = 0; index < ExchangeBakedPropertyCount; ++index) {
+            textures[index].asset = AssetId{Guid{0x100ull + index, 0x200ull}};
+            textures[index].srgb = index == 0;
+        }
+
+        auto built =
+            TranslateExchangeBakedMaterialGraph(input, Span<const ExchangeBakedTexture>(textures),
+                                                attempt.document, attempt.layout, attempt.failure);
+        REQUIRE(built);
+        CHECK(Main(attempt).nodes.Size() == ExchangeBakedPropertyCount + 2);
+        CHECK(Main(attempt).edges.Size() == 11);
+        CHECK(CountType(env, attempt, "Material.TextureSampleParameter2D") ==
+              ExchangeBakedPropertyCount);
+        CHECK(SchemaClean(env, allocator, attempt));
+        auto lease = env.types.AcquireValueType(
+            GeneratedType<material::TextureSampleParameter2DProperties>::Id(), TypeKind::Struct);
+        REQUIRE(lease);
+        usize checked = 0;
+        for (const nodegraph::GraphNode& node : Main(attempt).nodes) {
+            material::TextureSampleParameter2DProperties properties(allocator);
+            if (!LoadStructRecord(allocator, env.objects, env.access, node.properties.bytes.View(),
+                                  lease.Value(), &properties)) {
+                continue;
+            }
+
+            for (usize index = 0; index < ExchangeBakedPropertyCount; ++index) {
+                if (properties.parameterId != ExchangeBakedParameterId(index)) {
+                    continue;
+                }
+
+                ++checked;
+                CHECK(properties.texture.assetId == textures[index].asset);
+                const material::SamplerType expected = index == 0   ? material::SamplerType::Color
+                                                       : index == 1 ? material::SamplerType::Normal
+                                                       : index == 5
+                                                           ? material::SamplerType::LinearColor
+                                                           : material::SamplerType::LinearGrayscale;
+                CHECK(properties.samplerType == expected);
+            }
+        }
+
+        CHECK(checked == ExchangeBakedPropertyCount);
+        // 고정 id는 owner와 상관없고 속성마다 다르다.
+        CHECK(ExchangeBakedParameterId(0) != ExchangeBakedParameterId(1) &&
+              ExchangeBakedParameterId(ExchangeBakedPropertyCount) == Guid{});
+        CHECK(ExchangeBakedCompression(1) == TextureCompressionSettings::Normalmap &&
+              ExchangeBakedCompression(5) == TextureCompressionSettings::HDR &&
+              ExchangeBakedCompression(0) == TextureCompressionSettings::Default &&
+              ExchangeBakedCompression(8) == TextureCompressionSettings::Grayscale);
+
+        Attempt shortList(allocator);
+        CHECK(!TranslateExchangeBakedMaterialGraph(
+            input, Span<const ExchangeBakedTexture>(textures, 3), shortList.document,
+            shortList.layout, shortList.failure));
+        CHECK(shortList.failure.code == AssetDiagnosticCode::InvalidSource);
+        textures[4].asset = AssetId{};
+        CHECK(!TranslateExchangeBakedMaterialGraph(
+            input, Span<const ExchangeBakedTexture>(textures), shortList.document, shortList.layout,
+            shortList.failure));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

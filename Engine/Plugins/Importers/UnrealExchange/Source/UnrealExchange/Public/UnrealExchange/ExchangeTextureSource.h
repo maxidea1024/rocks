@@ -62,4 +62,14 @@ ROCKS_UNREALEXCHANGE_API Result<void>
 ConvertExchangeTextureSource(const ExchangeAsset& asset, Span<const Span<const uint8>> blobBytes,
                              ExchangeTextureSource& out, ExchangeTextureFailure& failure) noexcept;
 
+// asset의 data.source 대신 주어진 원본 값 source(4.5절 1번 모양)를 type(텍스처 클래스 — slice
+// 규칙)으로 변환한다(머티리얼 굽기 속성 원본 — 8.9절 10번 UX6b2 2, type Texture2D). blob 참조는
+// asset.blobs에서 찾는다. 검사·거부·반환은 ConvertExchangeTextureSource와 같다(type이 텍스처
+// 클래스가 아니면 InvalidSource / InvalidArgument).
+ROCKS_UNREALEXCHANGE_API Result<void>
+ConvertExchangeTextureSourceValue(const ExchangeAsset& asset, JsonValue source, ExchangeClass type,
+                                  Span<const Span<const uint8>> blobBytes,
+                                  ExchangeTextureSource& out,
+                                  ExchangeTextureFailure& failure) noexcept;
+
 } // namespace rocks

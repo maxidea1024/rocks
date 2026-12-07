@@ -4,6 +4,7 @@
 #include "ExchangeMeshSettingTables.h"
 #include "ExchangeParameterOverrides.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCook/MaterialCookCatalog.h>
@@ -36,6 +37,37 @@ constexpr StringView UsageOverrideKey = "bOverride_UsageFlags";
 constexpr StringView TraitOverridesField = "traitOverrides";
 // 레이어 칸 경고의 key다(MS7 전 — UX4b2 6).
 constexpr StringView LayersWarningKey = "MaterialLayers";
+// 인스턴스 data의 구운 결과 키다(8.9절 2번).
+constexpr StringView BakedKey = "baked";
+// MaterialBakedFallback 종류 3(인스턴스가 굽지 않음 — 8.9절 10번 UX6b2 5)의 detail이다.
+constexpr uint32 BakedFallbackKindShift = 32;
+constexpr uint64 BakedFallbackInstanceNotBaked = 3;
+// 자리 번호가 없음이다.
+constexpr usize NoSite = NumericLimits<usize>::Max();
+// 교환 머티리얼 인스턴스 임포터의 로그 카테고리다(영어 문구).
+inline constexpr LogCategory LogUnrealMaterialInstanceImport{"UnrealMaterialInstanceImport"};
+
+// 결과 2번 부모의 Baked 자리를 찾는다(UX6b2 7 — callPath 빈 Texture 자리의 parameterId가 고정
+// BakedParameterId). 하나라도 있으면 참이다.
+bool FindBakedSites(Span<const exchange_detail::ParameterSite> sites,
+                    usize (&found)[ExchangeBakedPropertyCount]) noexcept {
+    bool any = false;
+    for (usize property = 0; property < ExchangeBakedPropertyCount; ++property) {
+        found[property] = NoSite;
+        const Guid id = ExchangeBakedParameterId(property);
+        for (usize index = 0; index < sites.Size() && found[property] == NoSite; ++index) {
+            const exchange_detail::ParameterSite& site = sites[index];
+            if (site.type == material::MaterialParameterType::Texture && site.callPath.IsEmpty() &&
+                site.parameterId == id) {
+                found[property] = index;
+            }
+        }
+
+        any = any || found[property] != NoSite;
+    }
+
+    return any;
+}
 
 // UE FUserSceneTextureOverride → UserSceneTextureOverride(UX4b2 6).
 constexpr ExchangeSettingRow UserSceneTextureMembers[] = {
@@ -485,6 +517,7 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
             return pushed;
         }
     }
+
     StringBuilder<> text(allocator);
     JsonWriter writer(text);
     uint64 corruptDetail = 0;
@@ -492,10 +525,62 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    if (auto written = exchange_detail::WriteParameterOverrides(
+    // 결과 2번 부모(UX6b2 7): 자기 보조 출력을 Baked 자리에 걸고 UE override는 옮기지 않는다.
+    usize bakedSites[ExchangeBakedPropertyCount];
+    const bool bakedParent = FindBakedSites(sites.View(), bakedSites);
+    exchange_detail::ExchangeBakedOutputs bakedOutputs;
+    exchange_detail::ExchangeLocalOutput locals[ExchangeBakedPropertyCount];
+    usize localCount = 0;
+    Result<void> written = Result<void>::Success();
+    if (bakedParent) {
+        const JsonValue switches = exchange_detail::Member(runtime, StaticSwitchesKey);
+        Log::Info(LogUnrealMaterialInstanceImport,
+                  "Unreal material instance {Path} uses the baked surface of its parent; {Count} "
+                  "parameter overrides are already baked and not imported",
+                  options->objectPath.View(),
+                  exchange_detail::CountParameterOverrides(asset.settings, switches, staticMasks));
+        exchange_detail::BakedOverride overrides[ExchangeBakedPropertyCount];
+        usize overrideCount = 0;
+        if (exchange_detail::Member(asset.data, BakedKey).IsObject()) {
+            if (auto created = exchange_detail::CreateBakedTextures(context, asset, blobs.View(),
+                                                                    bakedOutputs);
+                !created) {
+                (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
+                return created;
+            }
+
+            for (usize property = 0; property < ExchangeBakedPropertyCount; ++property) {
+                locals[localCount++] = {exchange_detail::ExchangeBakedOutputKeys[property],
+                                        bakedOutputs.objects[property]};
+                if (bakedSites[property] != NoSite) {
+                    overrides[overrideCount++] = {
+                        &sites[bakedSites[property]],
+                        exchange_detail::ExchangeBakedOutputKeys[property]};
+                }
+            }
+        } else {
+            Log::Warning(LogUnrealMaterialInstanceImport,
+                         "Unreal material instance {Path} has no baked result; it keeps the baked "
+                         "surface of its parent",
+                         options->objectPath.View());
+            if (auto pushed = warnings.TryPushBack(
+                    Warning(AssetDiagnosticCode::MaterialBakedFallback,
+                            BakedFallbackInstanceNotBaked << BakedFallbackKindShift, {}));
+                !pushed) {
+                return pushed;
+            }
+        }
+
+        written = exchange_detail::WriteBakedOverrides(
+            Span<const exchange_detail::BakedOverride>(overrides, overrideCount),
+            options->references, writer, warnings);
+    } else {
+        written = exchange_detail::WriteParameterOverrides(
             asset.settings, sites.View(), options->references, writer, warnings, corruptDetail,
             exchange_detail::Member(runtime, StaticSwitchesKey), staticMasks);
-        !written) {
+    }
+
+    if (!written) {
         if (written.Error() == ErrorCode::CorruptData) {
             (void)exchange_detail::ForwardSettingWarnings(context, warnings.View());
             return context.Fail(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData,
@@ -556,8 +641,9 @@ Result<void> UnrealMaterialInstanceImporter::Import(AssetImportContext& context)
         return applied;
     }
 
-    if (auto imported = exchange_detail::ImportExchangeJson(context, *options, text.View(),
-                                                            output.Value(), allocator);
+    if (auto imported = exchange_detail::ImportExchangeJson(
+            context, *options, text.View(), output.Value(), allocator,
+            Span<const exchange_detail::ExchangeLocalOutput>(locals, localCount));
         !imported) {
         return imported;
     }
