@@ -1,14 +1,24 @@
 #pragma once
 
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/Name.h>
 #include <UiCore/Declarative.h>
 
 #include <UiCore/WidgetSurface.h>
 #include <UiCore/CacheRoot.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Materials/MaterialBrush.h>
 
 namespace rocks::ui {
 
 // 자식의 그리기 결과를 텍스처로 보관한다. 배치와 입력은 보관 중에도 실제 자식 트리를 사용한다.
+// effect 머티리얼을 붙이면 보관 표면을 그 머티리얼로 합성한다(UE URetainerBox — Docs/Design/
+// UiToolkit 41.14절).
+//
+// 사용 예:
+//   auto ripple = MaterialBrush::TryCreate(renderer, rippleDesc, allocator);
+//   layer->SetEffectMaterial(ripple.Value());   // 텍스처 파라미터가 하나면 이름 없이 된다
+//   layer->SetTextureParameter(names.TryIntern("Surface").Value());   // 둘 이상이면 이름을 준다
 class ROCKS_UIFRAMEWORK_API OffscreenLayer final : public SizeBox, public WidgetSurface {
     ROCKS_UI_ELEMENT(OffscreenLayer, SizeBox)
 
@@ -18,6 +28,8 @@ public:
         uint32 phase = 0;
         uint32 phaseCount = 1;
         LinearColor effectTint{1, 1, 1, 1};
+        SharedPtr<MaterialBrush> effectMaterial{};
+        Name textureParameter{};
         ElementArgs common{};
     };
 
@@ -31,6 +43,8 @@ public:
     void SetManagedSurface(SlotHandle texture) noexcept override;
 
     explicit OffscreenLayer(Allocator& allocator) noexcept;
+    // 연결한 텍스처 칸에 이 레이어가 넣은 표면 id가 남아 있으면 비운다(41.14절 3항).
+    ~OffscreenLayer() noexcept;
 
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     bool RemoveChild(Element& child) noexcept override;
@@ -44,6 +58,34 @@ public:
     Result<void> RecordContent(PaintList& output) const noexcept override;
     void SetRetainedTexture(SlotHandle texture) noexcept;
 
+    // effect 머티리얼이다(UE SRetainerWidget::SetEffectMaterial). 보관 표면을 그 머티리얼의 텍스처
+    // 파라미터 런타임 칸에 넣고 머티리얼로 합성한다. null은 효과를 뗀다. 같은 brush면 아무것도 하지
+    // 않는다.
+    // - 블렌드는 AlphaComposite여야 한다(표면이 premultiplied다). 다르면 Warning을 brush마다 한 번
+    //   남기고 그대로 그린다.
+    // - 연결할 파라미터를 못 찾으면 효과 없이 합성하고, 그 상태로 표면을 그릴 때 Warning을 남긴다
+    //   (효과를 넣고 이름을 나중에 줘도 중간 상태로 경고하지 않는다).
+    // - 한 brush는 레이어 하나가 쓴다(둘이 쓰면 칸 하나에 마지막 표면이 이긴다 — UE MID와 같다).
+    //   그 칸에 직접 SetTexture하면 다음 연결(효과·이름·표면이 바뀔 때)까지 레이어는 모른다.
+    // - 바꾸거나 떼면 옛 brush 칸에 이 레이어가 넣은 표면 id가 남았을 때만 비운다.
+    void SetEffectMaterial(SharedPtr<MaterialBrush> brush) noexcept;
+    const SharedPtr<MaterialBrush>& GetEffectMaterial() const noexcept {
+        return effect_;
+    }
+
+    // 표면을 넣을 텍스처 파라미터 이름이다(UE SetTextureParameter). 머티리얼 파라미터 표와 같은
+    // pool의 토큰이어야 한다(다르면 WrongContext Warning). None(기본)이면 Global Texture 파라미터가
+    // 하나뿐일 때 그것을 쓴다 — 노이즈 맵 같은 텍스처 파라미터가 더 있으면 이름을 줘야 한다.
+    void SetTextureParameter(Name parameter) noexcept;
+    Name GetTextureParameter() const noexcept {
+        return textureParameter_;
+    }
+
+    // effect 머티리얼로 합성하는지다(연결 성공 — 표면이 있으면 머티리얼 상자를 그린다).
+    bool IsEffectBound() const noexcept {
+        return effectBound_;
+    }
+
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
 
 protected:
@@ -52,7 +94,33 @@ protected:
     Span<const SharedPtr<Element>> HitTestChildren() const noexcept override;
 
 private:
+    // effect 머티리얼의 연결 칸을 찾는다(41.14절 3항). count는 이름 없을 때 센 Texture 파라미터 수다.
+    Result<uint32> FindEffectSlot(const MaterialBrush& brush, uint32& count) const noexcept;
+    // 지금 효과·이름·표면으로 칸을 채운다.
+    void BindEffect() noexcept;
+    // 연결 칸에 이 레이어가 넣은 표면 id가 남았으면 비운다(best-effort).
+    void ReleaseEffectSlot() noexcept;
+    // 연결 실패를 그리기 때 한 번 알린다(열쇠는 brush 정체·이름).
+    void ReportBindFailure() const noexcept;
+    void ReportBlend() noexcept;
+
     LinearColor effectTint_{1, 1, 1, 1};
+    SharedPtr<MaterialBrush> effect_;
+    Name textureParameter_{};
+    // 연결 칸과 거기 마지막으로 넣은 표면 id다.
+    uint32 effectSlot_ = 0;
+    SlotHandle boundTexture_{};
+    bool effectBound_ = false;
+    bool effectSlotValid_ = false;
+    // 마지막 칸 찾기 실패와 그때 센 Texture 파라미터 수다(그리기 때 Warning).
+    ErrorCode bindError_ = ErrorCode::None;
+    uint32 bindCount_ = 0;
+    // Warning 한 번 열쇠다(brush 정체·이름 — 41.14절 3·4·5항).
+    mutable WeakPtr<MaterialBrush> bindReportedBrush_;
+    mutable Name bindReportedName_{};
+    WeakPtr<MaterialBrush> sendReportedBrush_;
+    WeakPtr<MaterialBrush> blendReportedBrush_;
+    mutable WeakPtr<MaterialBrush> deadReportedBrush_;
     mutable CacheRoot contentCache_;
     SlotHandle retained_{};
     uint32 phase_ = 0;
