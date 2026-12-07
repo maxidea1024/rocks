@@ -465,6 +465,22 @@ struct alignas(16) PostUpscaleConstants {
     shader::ShaderFloat4 sizes;
 };
 
+// TAA MainUpsampling CS의 dispatch별 상수다(128 byte, Renderer 29.9절 RS6d1 — 셰이더는
+// PostTemporalAA.<멤버>). 출력은 원점 사각형 새 history(출력 크기)다.
+ROCKS_SHADER_PARAMETERS(Name = "PostTemporalAA", RootConstants)
+struct alignas(16) PostTemporalAAConstants {
+    // 현재 jitter 없는 clip → 이전 jitter 없는 clip(행 벡터 p·M — reset이면 항등)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
+    // 입력 view 사각형 min x·y와 render 크기 x·y(texel)다.
+    shader::ShaderInt4 inputRect;
+    // 입력(장면 색·깊이·velocity) 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderInt4 extents;
+    // jitter x·y(render 픽셀), 프레임 번호 mod 8(양자화), 1 ÷ preExposure다.
+    shader::ShaderFloat4 jitterExposure;
+    // history 텍스처 폭·높이, preExposure 보정(이번 ÷ history), 표지 bit(1 cut, 2 노출 있음, 4 velocity 없음)다.
+    shader::ShaderFloat4 history;
+};
+
 // bloom 축소 CS의 dispatch별 상수다(64 byte, Renderer 29.7절 RS6b — 셰이더는
 // BloomDownsample.<멤버>). 1단은 SceneColor view 사각형에서 표본 하나(threshold 선택), 2단부터는 앞
 // 단에서 고품질 넷이다.

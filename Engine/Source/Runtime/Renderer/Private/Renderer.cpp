@@ -1,5 +1,7 @@
 #include <Renderer/Renderer.h>
 
+#include <Renderer/TemporalAA.h>
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
@@ -406,18 +408,47 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             continue;
         }
 
+        // 이전 = 현재: 처음, cut, 그 장면의 직전 적용에 이 view가 없었음(22.4절 리뷰 M4), render
+        // path 바뀜(계획 12.2절), 큰 카메라 이동(UE IsLargeCameraMovement — 29.9절). history는 모든
+        // view가 성공한 뒤 반영한다(중간 실패면 바꾸지 않는다).
+        RenderView view = made.Value();
+        const ViewHistoryEntry* entry = FindHistory(scene.Id(), desc.id);
+        const bool historyReset = desc.cut || entry == nullptr ||
+                                  entry->sceneFrame + 1 != sceneFrame ||
+                                  entry->previous.renderPath != view.renderPath ||
+                                  IsLargeCameraMovement(view, entry->previous);
+        // TAA jitter(29.9절 RS6d1 — MainUpsampling, 표본 번호는 이전 view에서 잇는다)다.
+        if (view.post.antiAliasing == AntiAliasingMethod::TemporalAA) {
+            const double fraction =
+                static_cast<double>(view.renderSize.x) / static_cast<double>(view.outputSize.x);
+            const uint32 count = TemporalSampleCount(true, fraction);
+            const uint32 index = NextTemporalSampleIndex(
+                historyReset ? 0u : entry->previous.temporalSampleIndex, count, historyReset);
+            const Vec2d jitter =
+                TemporalJitterPixels(index, true, view.projection == ViewProjection::Perspective);
+            if (auto jittered = ApplyTemporalJitter(view, jitter, index, count); !jittered) {
+                ++viewContractViolations_;
+                Log::Error(LogRenderer, "Render view {Index}:{Generation} ignored: {Reason}",
+                           desc.id.slot.index, desc.id.slot.generation,
+                           "the jittered projection has no inverse");
+                continue;
+            }
+
+            view.temporalAA = true;
+            view.temporalUpsampling = true;
+        }
+
         auto next = NextViewResult();
         if (!next) {
             return Result<void>::Failure(next.Error());
         }
 
         RenderViewResult& result = *next.Value();
-        result.view = made.Value();
-        // 이전 = 현재: 처음, cut, 그 장면의 직전 적용에 이 view가 없었음(22.4절 리뷰 M4). history는
-        // 모든 view가 성공한 뒤 반영한다(중간 실패면 바꾸지 않는다).
-        const ViewHistoryEntry* entry = FindHistory(scene.Id(), desc.id);
-        result.historyReset = desc.cut || entry == nullptr || entry->sceneFrame + 1 != sceneFrame;
+        result.view = view;
+        result.historyReset = historyReset;
         const RenderView previous = result.historyReset ? result.view : entry->previous;
+        result.clipToPrevClip =
+            result.historyReset ? Mat4d::Identity() : ComputeClipToPrevClip(result.view, previous);
         // occlusion 허용의 CPU 몫(27.5절): 직전 HZB는 직전 renderSize의 것이라 크기가 같아야 한다.
         result.occlusionFromHistory =
             occlusion_ && !result.historyReset && previous.renderSize == result.view.renderSize;

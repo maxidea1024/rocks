@@ -90,6 +90,15 @@ inline constexpr char PostBloomName[] = "Bloom";
 ROCKS_SHADER_TYPE_NAME(PostFxaaPixelType, "PostFxaaPixel");
 ROCKS_SHADER_TYPE_NAME(PostUpscalePixelType, "PostUpscalePixel");
 inline constexpr char PostLdrColorName[] = "LdrColor";
+// TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
+// SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
+// GTemporalAATileSize 8)이다.
+ROCKS_SHADER_TYPE_NAME(PostTemporalAAUpsampleComputeType, "PostTemporalAAUpsampleCompute");
+inline constexpr char PostTemporalTargetName[] = "TemporalTarget";
+inline constexpr char PostSceneDepthName[] = "SceneDepth";
+inline constexpr char PostSceneVelocityName[] = "SceneVelocity";
+inline constexpr char PostHistoryName[] = "History";
+inline constexpr uint32 PostTemporalAAGroupSide = 8;
 // bloom CS group 한 변이다.
 inline constexpr uint32 BloomGroupSide = 8;
 // histogram CS group(UE THREADGROUP_SIZEX·Y 8×4)과 thread마다 texel(LOOP_SIZEX·Y 8×8)이다. group
