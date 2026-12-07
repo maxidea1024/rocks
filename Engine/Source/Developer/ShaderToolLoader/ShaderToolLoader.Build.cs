@@ -23,6 +23,13 @@ public sealed class ShaderToolLoader : EngineModuleRules
     // used by the shared format tool calls (ShaderToolCalls.h, Docs/Design/ShaderSystem section 11.1 SH1e E2).
     protected override string[] PrivateDependencies => ["ContentHashing", "DirectXShaderCompiler", "SpirvTools", "SpirvCross"];
 
+    // The macOS DXC call includes dxcapi.h, whose WinAdapter.h opens standard library headers and leaves COM macros; it stays a standalone
+    // translation unit so nothing leaks into the next source of a unity batch.
+    protected override IReadOnlyList<string> UnityExclude(BuildContext context) =>
+        context.Platform == NativePlatform.MacOS
+            ? [context.PathInRoot($"{ModuleDirectory}/Private/Mac/ShaderToolDxcMac.cpp")]
+            : [];
+
     public override NativeModuleInput Configure(BuildContext context)
     {
         string backend = $"{ModuleDirectory}/Private";

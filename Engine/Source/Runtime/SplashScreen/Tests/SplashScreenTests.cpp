@@ -144,11 +144,11 @@ TEST(SplashScreen_VisibilityFollowsTheReasonOrder) {
     CHECK(SplashSkipReasonName(SplashSkipReason::NoMainWindow) == "NoMainWindow");
 }
 
-// 이 빌드(Windows)의 플랫폼 값이다.
-TEST(SplashScreen_PlatformInputOnWindows) {
+// 이 빌드의 플랫폼 값이다: Windows·macOS는 띄울 수 있고, macOS만 메인 스레드 호스트를 요구한다.
+TEST(SplashScreen_PlatformInputMatchesBuild) {
     const SplashVisibilityInput input = MakeSplashVisibilityInput();
-    CHECK(input.platformSupported);
-    CHECK(!input.requiresMainThreadHost);
+    CHECK(input.platformSupported == (ROCKS_PLATFORM_WINDOWS != 0 || ROCKS_PLATFORM_MAC != 0));
+    CHECK(input.requiresMainThreadHost == (ROCKS_PLATFORM_MAC != 0));
 }
 
 // 프로젝트 자리가 엔진 자리를 이기고, 각 자리에서 확장자 순서·@2x를 본다.

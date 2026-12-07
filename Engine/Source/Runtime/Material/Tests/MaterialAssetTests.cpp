@@ -345,7 +345,7 @@ TEST(Material_FieldsRoundTrip) {
     const Name staticMesh = names.TryIntern(material::StaticMeshVertexInputName).Value();
     const Name outputType = names.TryIntern("Material.Output").Value();
     const Name domain = names.TryIntern("Material").Value();
-    REQUIRE(asset_test::WithBorrow<Material>(source, handle, [&](Material& material) noexcept {
+    const auto editMaterial = [&](Material& material) noexcept {
         material.traits.blendMode = BlendMode::Masked;
         material.traits.opacityMaskClipValue = 0.5f;
         material.traits.twoSided = true;
@@ -376,7 +376,8 @@ TEST(Material_FieldsRoundTrip) {
         material.preview.cameraPitch = 30;
 #endif
         return true;
-    }));
+    };
+    REQUIRE(asset_test::WithBorrow<Material>(source, handle, editMaterial));
 
     const Array<uint8> files[1] = {
         asset_test::Write(env.allocator, source, package.Handle(), asset_test::EditorOptions())};
@@ -417,58 +418,58 @@ TEST(Material_InstanceOverridesRoundTrip) {
     const Name skinned = source.Names()->TryIntern("SkinnedMesh").Value();
     const Name staticMesh = source.Names()->TryIntern("StaticMesh").Value();
 
-    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
-        source, handle, [&](MaterialInstance& instance) noexcept {
-            Allocator& allocator = source.ObjectAllocator();
-            material::ScalarParameterOverride roughness(allocator);
-            roughness.key = Key(allocator, 0x30);
-            roughness.key.scope.kind = material::ParameterScopeKind::FunctionCall;
-            if (!roughness.key.scope.callPath.TryPushBack(Guid{0x40, 4})) {
-                return false;
-            }
+    const auto editInstance = [&](MaterialInstance& instance) noexcept {
+        Allocator& allocator = source.ObjectAllocator();
+        material::ScalarParameterOverride roughness(allocator);
+        roughness.key = Key(allocator, 0x30);
+        roughness.key.scope.kind = material::ParameterScopeKind::FunctionCall;
+        if (!roughness.key.scope.callPath.TryPushBack(Guid{0x40, 4})) {
+            return false;
+        }
 
-            roughness.value = 0.25f;
-            material::StaticEnumOverride preset(allocator);
-            preset.key = Key(allocator, 0x32);
-            preset.value = 3;
-            material::FontParameterOverride font(allocator);
-            font.key = Key(allocator, 0x33);
-            font.page = 2;
-            instance.traitOverrides.blendMode = BlendMode::Translucent;
-            instance.traitOverrides.shadingModel = material::ShadingModelPreset::PreintegratedSkin;
-            instance.traitOverrides.blendableLocation =
-                material::BlendableLocation::ReplacingTonemapper;
-            instance.traitOverrides.maxWorldPositionOffset = 12.5f;
-            instance.traitOverrides.blendablePriority = -3;
-            instance.lightBakeOverrides.diffuseBoost = 2.0f;
-            // 엔진 기본 물리 재질로 덮기(표지 참 + null 참조 — UE bOverridePhysMaterial).
-            instance.overridePhysicalMaterial = true;
+        roughness.value = 0.25f;
+        material::StaticEnumOverride preset(allocator);
+        preset.key = Key(allocator, 0x32);
+        preset.value = 3;
+        material::FontParameterOverride font(allocator);
+        font.key = Key(allocator, 0x33);
+        font.page = 2;
+        instance.traitOverrides.blendMode = BlendMode::Translucent;
+        instance.traitOverrides.shadingModel = material::ShadingModelPreset::PreintegratedSkin;
+        instance.traitOverrides.blendableLocation =
+            material::BlendableLocation::ReplacingTonemapper;
+        instance.traitOverrides.maxWorldPositionOffset = 12.5f;
+        instance.traitOverrides.blendablePriority = -3;
+        instance.lightBakeOverrides.diffuseBoost = 2.0f;
+        // 엔진 기본 물리 재질로 덮기(표지 참 + null 참조 — UE bOverridePhysMaterial).
+        instance.overridePhysicalMaterial = true;
 #if ROCKS_WITH_EDITOR_DATA
-            // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
-            instance.overridesLayerStack = true;
-            auto layerIndex =
-                source.AddElement(source.OwnerAccess(), handle, instance.layerStack.layers);
-            if (!layerIndex) {
-                return false;
-            }
+        // 레이어 스택의 참조 아닌 칸(함수 참조 왕복은 다른 시험이 본다).
+        instance.overridesLayerStack = true;
+        auto layerIndex =
+            source.AddElement(source.OwnerAccess(), handle, instance.layerStack.layers);
+        if (!layerIndex) {
+            return false;
+        }
 
-            MaterialLayerEntry& entry = instance.layerStack.layers[layerIndex.Value()];
-            entry.layerId = Guid{0x61, 6};
-            entry.visible = false;
-            entry.restrictToLayerRelatives = true;
-            entry.restrictToBlendRelatives = true;
-            entry.linkState = MaterialLayerLinkState::UnlinkedFromParent;
-            if (!entry.displayName.TryAssign("Moss") ||
-                !instance.layerStack.deletedParentLayerIds.TryPushBack(Guid{0x62, 6})) {
-                return false;
-            }
+        MaterialLayerEntry& entry = instance.layerStack.layers[layerIndex.Value()];
+        entry.layerId = Guid{0x61, 6};
+        entry.visible = false;
+        entry.restrictToLayerRelatives = true;
+        entry.restrictToBlendRelatives = true;
+        entry.linkState = MaterialLayerLinkState::UnlinkedFromParent;
+        if (!entry.displayName.TryAssign("Moss") ||
+            !instance.layerStack.deletedParentLayerIds.TryPushBack(Guid{0x62, 6})) {
+            return false;
+        }
 #endif
-            return instance.scalarOverrides.TryPushBack(Move(roughness)) &&
-                   instance.staticEnumOverrides.TryPushBack(Move(preset)) &&
-                   instance.fontOverrides.TryPushBack(Move(font)) &&
-                   instance.traitOverrides.addedVertexInputs.TryPushBack(skinned) &&
-                   instance.traitOverrides.removedVertexInputs.TryPushBack(staticMesh);
-        }));
+        return instance.scalarOverrides.TryPushBack(Move(roughness)) &&
+               instance.staticEnumOverrides.TryPushBack(Move(preset)) &&
+               instance.fontOverrides.TryPushBack(Move(font)) &&
+               instance.traitOverrides.addedVertexInputs.TryPushBack(skinned) &&
+               instance.traitOverrides.removedVertexInputs.TryPushBack(staticMesh);
+    };
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(source, handle, editInstance));
 
     const Array<uint8> files[1] = {
         asset_test::Write(env.allocator, source, package.Handle(), asset_test::EditorOptions())};
@@ -586,30 +587,30 @@ TEST(Material_FunctionReferencesAreEditorOnlyAndBuild) {
     REQUIRE(!function.IsNull() && !parent.IsNull() && !instance.IsNull() &&
             !functionInstance.IsNull());
 
-    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
-        source, instance, [&](MaterialInstance& value) noexcept {
-            if (!source.SetReference(access, instance, value.parent, parent)) {
-                return false;
-            }
+    const auto linkLayer = [&](MaterialInstance& value) noexcept {
+        if (!source.SetReference(access, instance, value.parent, parent)) {
+            return false;
+        }
 
 #if ROCKS_WITH_EDITOR_DATA
-            value.overridesLayerStack = true;
-            auto index = source.AddElement(access, instance, value.layerStack.layers);
-            if (!index) {
-                return false;
-            }
+        value.overridesLayerStack = true;
+        auto index = source.AddElement(access, instance, value.layerStack.layers);
+        if (!index) {
+            return false;
+        }
 
-            MaterialLayerEntry& entry = value.layerStack.layers[index.Value()];
-            entry.layerId = Guid{0x60, 6};
-            entry.linkState = MaterialLayerLinkState::LinkedToParent;
-            return source
-                .SetElementReference(access, instance, value.layerStack.layers, index.Value(),
-                                     entry.layer, function)
-                .IsOk();
+        MaterialLayerEntry& entry = value.layerStack.layers[index.Value()];
+        entry.layerId = Guid{0x60, 6};
+        entry.linkState = MaterialLayerLinkState::LinkedToParent;
+        return source
+            .SetElementReference(access, instance, value.layerStack.layers, index.Value(),
+                                 entry.layer, function)
+            .IsOk();
 #else
-            return true;
+        return true;
 #endif
-        }));
+    };
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(source, instance, linkLayer));
 #if ROCKS_WITH_EDITOR_DATA
     REQUIRE(asset_test::WithBorrow<MaterialFunctionInstance>(
         source, functionInstance, [&](MaterialFunctionInstance& value) noexcept {
@@ -793,17 +794,17 @@ TEST(Material_FunctionAndCollectionRoundTrip) {
     REQUIRE(!function.IsNull() && !collection.IsNull());
     const Name wetness = source.Names()->TryIntern("Wetness").Value();
 
-    REQUIRE(asset_test::WithBorrow<MaterialFunction>(
-        source, function, [&](MaterialFunction& value) noexcept {
-            value.usage = material::MaterialFunctionUsage::LayerBlend;
+    const auto editFunction = [&](MaterialFunction& value) noexcept {
+        value.usage = material::MaterialFunctionUsage::LayerBlend;
 #if ROCKS_WITH_EDITOR_DATA
-            value.exposeToLibrary = true;
-            return value.userExposedCaption.TryAssign("Blend Layers") &&
-                   value.description.TryAssign("Blends two layers.");
+        value.exposeToLibrary = true;
+        return value.userExposedCaption.TryAssign("Blend Layers") &&
+               value.description.TryAssign("Blends two layers.");
 #else
-            return true;
+        return true;
 #endif
-        }));
+    };
+    REQUIRE(asset_test::WithBorrow<MaterialFunction>(source, function, editFunction));
     REQUIRE(asset_test::WithBorrow<ParameterCollection>(
         source, collection, [&](ParameterCollection& value) noexcept {
             material::ScalarCollectionParameter scalar;

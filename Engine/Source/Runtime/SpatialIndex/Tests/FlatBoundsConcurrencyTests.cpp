@@ -174,6 +174,11 @@ bool ProbeFails(const char* scenario, const char* message) noexcept {
 } // namespace
 
 TEST(FlatBounds_FB08_PhaseOverlapIsFatal) {
+    // 자식 프로세스가 없는 플랫폼(Android·iOS)은 Fatal 음성 대조를 돌리지 않는다.
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
     CHECK(ProbeFails("mutation-in-scope", "FlatBoundsSet mutation while a read scope is open"));
     CHECK(ProbeFails("visitor-mutation", "FlatBoundsSet mutation while a read scope is open"));
     CHECK(ProbeFails("scope-during-mutation", "FlatBoundsSet read scope opened during a mutation"));

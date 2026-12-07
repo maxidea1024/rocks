@@ -51,4 +51,9 @@ bool FindMetalExecutables(char (&metal)[MaxShaderToolPathBytes],
     return FindTool("metal", metal) && FindTool("metallib", metallib);
 }
 
+// macOS Metal 장치는 MSL 소스를 적재 때 컴파일한다(newLibraryWithSource).
+bool HostCompilesMetalSource() noexcept {
+    return true;
+}
+
 } // namespace rocks::shader::metal_toolchain_detail

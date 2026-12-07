@@ -358,7 +358,7 @@ TEST(TargetProfile_ConfigJsonLayer) {
 TEST(TargetProfile_HostProfile) {
     ProfileScene scene;
     REQUIRE(scene.Ready());
-    const char* names[] = {"Windows", "Mac", "Android"};
+    const char* names[] = {"Windows", "Mac", "Android", "IOS"};
     for (const char* name : names) {
         String path(scene.allocator);
         REQUIRE(path.TryAppend("Engine/TargetProfiles/") && path.TryAppend(name) &&
@@ -398,9 +398,13 @@ TEST(TargetProfile_EngineFiles) {
     const StringView androidFormats[] = {"GLES31_ANDROID"};
     const StringView macBackends[] = {"Metal"};
     const StringView macFormats[] = {"METAL_SM5"};
+    const StringView iosFormats[] = {"METAL_IOS"};
+    const StringView iosSimulatorFormats[] = {"METAL_IOS_SIM"};
     const Expected rows[] = {{"Windows", windowsBackends, windowsFormats, true},
                              {"Android", androidBackends, androidFormats, false},
-                             {"Mac", macBackends, macFormats, true}};
+                             {"Mac", macBackends, macFormats, true},
+                             {"IOS", macBackends, iosFormats, true},
+                             {"IOSSimulator", macBackends, iosSimulatorFormats, true}};
     for (const Expected& row : rows) {
         TextDiagnostics diagnostics(scene.allocator);
         TargetProfile profile(scene.allocator);

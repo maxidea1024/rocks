@@ -50,4 +50,8 @@ bool FindMetalExecutables(char (&)[MaxShaderToolPathBytes],
     return false;
 }
 
+bool HostCompilesMetalSource() noexcept {
+    return false;
+}
+
 } // namespace rocks::shader::metal_toolchain_detail

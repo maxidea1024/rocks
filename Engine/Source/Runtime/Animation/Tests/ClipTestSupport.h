@@ -106,13 +106,38 @@ inline bool SameTransform3f(const Transform3f& a, const Transform3f& b) noexcept
     return platform::MemoryEquals(&a, &b, sizeof(Transform3f));
 }
 
+// float 둘이 bit 단위로 같은지 본다.
+inline bool SameBits(float a, float b) noexcept {
+    return platform::MemoryEquals(&a, &b, sizeof(float));
+}
+
+// 키 둘의 칸이 bit 단위로 같은지 본다. 구조체 전체를 비교하지 않는다(enum 칸 뒤의 채움 byte는 값이
+// 정해지지 않는다).
+inline bool SameTangentKey(const TangentCurveKey& a, const TangentCurveKey& b) noexcept {
+    return SameBits(a.time, b.time) && SameBits(a.value, b.value) && a.interp == b.interp &&
+           a.tangentMode == b.tangentMode && a.tangentWeight == b.tangentWeight &&
+           SameBits(a.arriveTangent, b.arriveTangent) &&
+           SameBits(a.arriveTangentWeight, b.arriveTangentWeight) &&
+           SameBits(a.leaveTangent, b.leaveTangent) &&
+           SameBits(a.leaveTangentWeight, b.leaveTangentWeight);
+}
+
 // 커브 이름·표시·키 bit가 같은지 본다.
 inline bool SameCurve(const ClipCurve& a, const ClipCurve& b) noexcept {
     const Span<const TangentCurveKey> left = a.curve.Keys();
     const Span<const TangentCurveKey> right = b.curve.Keys();
-    return a.name == b.name && a.editable == b.editable && a.metadata == b.metadata &&
-           a.disabled == b.disabled && left.Size() == right.Size() &&
-           (left.IsEmpty() || platform::MemoryEquals(left.Data(), right.Data(), left.ByteCount()));
+    if (a.name != b.name || a.editable != b.editable || a.metadata != b.metadata ||
+        a.disabled != b.disabled || left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize at = 0; at < left.Size(); ++at) {
+        if (!SameTangentKey(left[at], right[at])) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 inline bool SamePlayback(const ClipPlayback& a, const ClipPlayback& b) noexcept {

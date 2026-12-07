@@ -236,6 +236,10 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
         desc.tangent = transform.tangent;
     }
 
+    if (changes.fogChanged) {
+        fog_ = changes.fog;
+    }
+
     if (changes.skyLightChanged) {
         const RenderSkyLightDesc& sky = changes.skyLight;
         if (!IsFinite(sky.color) || !IsFinite(sky.lowerHemisphereColor) ||

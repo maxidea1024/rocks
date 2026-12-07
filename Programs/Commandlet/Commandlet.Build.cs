@@ -8,9 +8,9 @@ public sealed class CommandletHost : ModuleRules
         Name = "RocksCommandlet",
         ModuleDirectory = "Programs/Commandlet",
         Kind = NativeModuleKind.Executable,
-        // Commandlet is a desktop tool. Android has no standard output backend, so only the common sources are listed (it is not built
-        // unless a target includes it). The platform directory holds the standard output channel (StandardOutput.cpp).
-        Sources = context.Platform == NativePlatform.Android
+        // Commandlet is a desktop tool. Android and iOS have no standard output backend, so only the common sources are listed (it is not
+        // built unless a target includes it). The platform directory holds the standard output channel (StandardOutput.cpp).
+        Sources = NativePlatforms.IsMobile(context.Platform)
             ? context.Sources("Programs/Commandlet/Private/Common")
             : context.Sources("Programs/Commandlet/Private/Common", $"Programs/Commandlet/Private/{context.PlatformDirectory}"),
         PrivateIncludeDirectories = [context.PathInRoot("Programs/Commandlet/Private/Common")],
@@ -53,7 +53,7 @@ public sealed class CommandletHost : ModuleRules
         // host has an EngineShaderHost service, which the cooker does not.
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
-            "Engine", "Gameplay", "Physics", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics",
+            "Engine", "Gameplay", "Physics", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer"]
     };

@@ -61,6 +61,79 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
     return false;
 }
 
+Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                        Span<const uint32> visibleRows, const Vec3d& cameraLocation,
+                                        usize maxIndices, Allocator& scratch,
+                                        Array<uint32>& indices, Array<InstanceBatch>& batches,
+                                        Array<uint32>* candidates) noexcept {
+    // 정렬 항목(거리 제곱 — 내림차순)이다.
+    struct TranslucentEntry {
+        double distanceSquared = 0.0;
+        uint32 sceneRow = 0;
+        uint32 gpuRow = 0;
+        uint32 item = 0;
+    };
+
+    Array<TranslucentEntry> entries(scratch);
+    for (const uint32 row : visibleRows) {
+        const uint32 gpuRow = gpuScene.GpuRowOf(row);
+        if (gpuRow == NoGpuSceneRow) {
+            continue;
+        }
+
+        const Span<const DrawItemKey> items = scene.DrawItems(row);
+        const Vec3d offset = scene.WorldBounds(row).origin - cameraLocation;
+        for (usize item = 0; item < items.Size(); ++item) {
+            if (items[item].pass != MeshPass::Translucent) {
+                continue;
+            }
+
+            if (auto pushed = entries.TryPushBack(
+                    TranslucentEntry{Dot(offset, offset), row, gpuRow, static_cast<uint32>(item)});
+                !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+    }
+
+    entries.Sort([](const TranslucentEntry& left, const TranslucentEntry& right) noexcept {
+        if (left.distanceSquared != right.distanceSquared) {
+            return left.distanceSquared > right.distanceSquared;
+        }
+
+        return left.sceneRow != right.sceneRow ? left.sceneRow < right.sceneRow
+                                               : left.item < right.item;
+    });
+
+    uint32 skipped = 0;
+    for (const TranslucentEntry& entry : entries) {
+        if (indices.Size() + 1 > maxIndices) {
+            ++skipped;
+            continue;
+        }
+
+        const DrawItemKey& key = scene.DrawItems(entry.sceneRow)[entry.item];
+        if (auto pushed = batches.TryPushBack(
+                InstanceBatch{MeshPass::Translucent, key.mesh, key.cull, key.material, key.section,
+                              static_cast<uint32>(indices.Size()), 1});
+            !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+
+        if (auto pushed = indices.TryPushBack(entry.gpuRow); !pushed) {
+            return Result<uint32>::Failure(pushed.Error());
+        }
+
+        if (candidates != nullptr) {
+            if (auto pushed = candidates->TryPushBack(0u); !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+    }
+
+    return Result<uint32>::Success(skipped);
+}
+
 Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      Span<const uint32> visibleRows, MeshPass pass,
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,

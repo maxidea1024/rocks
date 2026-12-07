@@ -44,6 +44,12 @@ enum class StandardDirectory : uint8 {
 ROCKS_PLATFORMBASE_API FileStatus GetStandardDirectory(StandardDirectory kind, char* buffer,
                                                        usize capacity, usize& bytes) noexcept;
 
+// 프로세스의 현재 작업 디렉터리를 path(UTF-8, NUL 종료)로 바꾼다(UE FPlatformProcess::
+// SetCurrentWorkingDirectoryToBaseDir 계열 대응). 모든 스레드가 공유하는 프로세스 상태이므로 시작
+// 직후처럼 다른 스레드가 상대 경로를 쓰지 않을 때만 부른다. 실패: null·빈 값·잘못된 경로는
+// InvalidArgument, 없는 디렉터리는 NotFound, 그 밖은 OS 원인 코드다.
+ROCKS_PLATFORMBASE_API FileStatus SetWorkingDirectory(const char* path) noexcept;
+
 // 모바일 앱이 시작할 때 OS가 준 앱 전용 디렉터리(절대 경로, UTF-8)를 등록한다. Android에서는
 // Context.getFilesDir()/getCacheDir() 또는 ANativeActivity의 internalDataPath와 cache 경로를
 // 넘긴다. 여러 번 호출하면 마지막 값이 쓰이며 스레드 안전하다. 실패: null·빈 값·상대 경로·너무 긴

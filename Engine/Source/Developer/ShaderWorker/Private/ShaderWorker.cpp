@@ -407,7 +407,8 @@ private:
     const MetalToolchain& Metal() noexcept {
         if (!metalTried_) {
             metalTried_ = true;
-            LocateMetalToolchain(metalToolchain_);
+            // Xcode(MetalToolchain)가 없는 Mac 개발 환경은 MSL 소스를 내고 장치가 컴파일한다.
+            LocateMetalToolchainOrSourceFallback(metalToolchain_);
         }
 
         return metalToolchain_;

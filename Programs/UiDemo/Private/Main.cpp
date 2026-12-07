@@ -25,7 +25,11 @@
 #include <Core/FileRead.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NumberText.h>
+#include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <HostConfig/HostSettings.h>
+#include <MetalGraphics/MetalDevice.h>
 #include <Launch/EntryPoint.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
@@ -46,6 +50,31 @@ namespace {
 
 using namespace rocks;
 using namespace rocks::ui;
+
+// 개발 셰이더 공급자가 없는 빌드(Release, iOS — UiDemo.Build.cs)는 엔진 쿠킹의 셰이더 라이브러리를
+// 연다(Docs/Design/IosPlatform.ko.md 7.3절).
+inline constexpr bool CookedEngineShaders = UIDEMO_COOKED_SHADERS != 0;
+
+// 엔진 쿠킹 루트(`<Engine>/Saved/Cooked/<실행 프로파일>`)의 셰이더 라이브러리를 붙인다.
+bool AttachEngineCook(Allocator& allocator, StandaloneShaderHost& shaderHost) noexcept {
+    char engine[4096];
+    auto found = FindEngineDirectory(Span<char>(engine, sizeof(engine)));
+    if (!found) {
+        Log::Error(LogUiDemo, "The engine directory was not found for the cooked engine shaders");
+        return false;
+    }
+
+    String root(allocator);
+    if (auto resolved = ResolveCookedRoot(StringView(), StringView(engine, found.Value()),
+                                          ResolveRuntimeProfile(StringView()), StringView(), root);
+        !resolved) {
+        Log::Error(LogUiDemo, "The engine cook root could not be resolved: {Error}",
+                   ErrorCodeName(resolved.Error()));
+        return false;
+    }
+
+    return static_cast<bool>(shaderHost.AttachCookedLibraries(allocator, root.View()));
+}
 
 // UI 갤러리 창 크기다(Docs/Design/UiToolkit 16장).
 // 갤러리 창 제목이다(직접 그린 제목 막대와 OS 작업 표시줄에 같이 쓴다).
@@ -221,7 +250,16 @@ int Run(launch::ApplicationContext& context) noexcept {
         return 2;
     }
 
-    auto created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
+    if (CookedEngineShaders && !AttachEngineCook(allocator, shaderHost)) {
+        return 2;
+    }
+
+    // macOS는 Metal, 그 밖은 D3D11이다(Metal에는 소프트웨어 장치가 없다). 이 호스트에 없는
+    // backend는 Unsupported로 넘어간다(Sandbox ScreenHost의 Auto 순서와 같다).
+    auto created = graphics::CreateMetalDevice(allocator, {});
+    if (!created && created.Error() == ErrorCode::Unsupported) {
+        created = graphics::CreateD3D11Device(allocator, {.preferSoftware = offscreen});
+    }
     if (!created) {
         return 1;
     }
@@ -408,7 +446,7 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         if (snapshot) {
             constexpr StringView tab[] = {gallery::GalleryWindow::WebImagesTab};
-            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, tab,
+            return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font, tab,
                                            GalleryWidth, snapshotHeight)
                        ? 0
                        : 7;
@@ -439,7 +477,7 @@ int Run(launch::ApplicationContext& context) noexcept {
             }
         }
 
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons,
+        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
                                                     gallery::GalleryWindow::TopLevelTabs,
                                                     GalleryWidth, snapshotHeight);
             !captured) {
@@ -458,8 +496,9 @@ int Run(launch::ApplicationContext& context) noexcept {
 
         gallery::NotificationsSample* notes = gallery.EditorParts().notifications.Get();
         if (auto captured = gallery::CaptureNotifications(
-                allocator, renderer, area.Value(), icons, gallery::GalleryWindow::EditorPartsTab,
-                notificationLayer.Value(), Delegate<void()>::CreateLambda([notes]() noexcept {
+                allocator, renderer, area.Value(), icons, font,
+                gallery::GalleryWindow::EditorPartsTab, notificationLayer.Value(),
+                Delegate<void()>::CreateLambda([notes]() noexcept {
                     if (notes) {
                         notes->ShowSnapshotSet();
                     }
@@ -480,8 +519,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
 
         constexpr StringView settingsTab[] = {gallery::GalleryWindow::ProjectSettingsTab};
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, settings.Value(), icons,
-                                                    settingsTab, GalleryWidth, snapshotHeight);
+        if (auto captured =
+                gallery::CaptureGallery(allocator, renderer, settings.Value(), icons, font,
+                                        settingsTab, GalleryWidth, snapshotHeight);
             !captured) {
             Log::Error(LogUiDemo, "The Project Settings snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
@@ -588,6 +628,7 @@ int Run(launch::ApplicationContext& context) noexcept {
                                   : Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
                 }));
         windows.SetFrameStats(frameStats);
+        windows.SetFontText(&font);
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
         // 원격 이미지 완료를 유휴 중에도 반영한다(Docs/Design/UiToolkit 33.13절).
@@ -692,7 +733,11 @@ const launch::ApplicationDescription& Describe() noexcept {
     static constexpr launch::ApplicationDescription description{
         .name = "UiDemo",
         .kind = launch::ApplicationKind::EngineHost,
-        .settings = {.toolLogging = launch::ToolLogging::Stderr},
+        // UiDemo는 자체 검사까지 늘 창을 띄우므로 창 시스템 메인 스레드 호스트를 늘 건다(macOS는
+        // Cocoa run loop가 메인 스레드를 쓰고 본문은 게임 스레드에서 돈다 — Docs/Design/
+        // MacPlatform.ko.md 3절. 다른 플랫폼은 본문을 바로 부른다).
+        .settings = {.toolLogging = launch::ToolLogging::Stderr,
+                     .mainThreadHost = &platform::RunMainThreadHost},
         .run = &Run};
     return description;
 }

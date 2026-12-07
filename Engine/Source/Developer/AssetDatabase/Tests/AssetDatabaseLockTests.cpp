@@ -4,6 +4,7 @@
 #include <AssetDatabase/DirectoryChangeSource.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -164,9 +165,9 @@ TEST(AssetDatabaseLock_SameProcess) {
 // 다른 프로세스(8절): 자식이 잡고 있으면 부모는 Busy, 자식이 gate를 받아 놓은 뒤에는 잡는다. 부모가
 // 잡고 있으면 자식이 Busy로 끝난다.
 TEST(AssetDatabaseLock_OtherProcess) {
-    // Android는 자식 프로세스를 시작하지 않는다(platform::Process — Unsupported).
-    if constexpr (IsAndroid) {
-        printf("  skipped: no child processes on Android\n");
+    // Android·iOS는 자식 프로세스를 시작하지 않는다(platform::Process — Unsupported).
+    if (!rocks::test::ProcessSpawnExpected()) {
+        printf("  skipped: no child processes on this platform\n");
         return;
     }
 
@@ -311,6 +312,12 @@ TEST(WatcherChangeSource_ReportsAddedFile) {
     TempProject project("watch");
     REQUIRE(project.made);
     WatcherChangeSource source;
+    if constexpr (IsIOS) {
+        // iOS에는 디렉터리 감시가 없다(Docs/Design/IosPlatform.ko.md 4절).
+        CHECK(source.Open(project.root, project.rootBytes).code == platform::FileCode::Unsupported);
+        return;
+    }
+
     REQUIRE(source.Open(project.root, project.rootBytes));
     char path[160];
     const int count = snprintf(path, sizeof(path), "%s/watched.rasset", project.root);

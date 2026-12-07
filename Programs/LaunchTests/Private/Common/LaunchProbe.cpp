@@ -193,7 +193,11 @@ void RunHostedBody(void* raw) noexcept {
     hosted.exitCode = hosted.body(hosted.context);
 }
 
-int ProbeMainThreadHost(int (*body)(void*) noexcept, void* context) noexcept {
+// 돌아오지 못하는 호스트(--thread-host-finish, iOS UIApplicationMain과 같은 모양)인지다.
+bool finishWithoutReturning = false;
+
+int ProbeMainThreadHost(int (*body)(void*) noexcept, void* context,
+                        MainThreadHostFinish finish) noexcept {
     hostThreadId = platform::CurrentThreadId();
     WriteProbeLine("LAUNCH HOST STARTED");
     HostedBody hosted{body, context, 0};
@@ -207,6 +211,11 @@ int ProbeMainThreadHost(int (*body)(void*) noexcept, void* context) noexcept {
     }
 
     WriteProbeLine("LAUNCH HOST JOINED");
+    if (finishWithoutReturning) {
+        // Launch가 남은 정리를 하고 본문의 종료 코드로 프로세스를 끝낸다(돌아오지 않는다).
+        finish(hosted.exitCode);
+    }
+
     return hosted.exitCode;
 }
 
@@ -250,6 +259,9 @@ void Configure(Span<const StringView> arguments, ApplicationSettings& settings) 
             IgnoreTerminationSignal();
         } else if (Is(argument, "--thread-host")) {
             settings.mainThreadHost = &ProbeMainThreadHost;
+        } else if (Is(argument, "--thread-host-finish")) {
+            settings.mainThreadHost = &ProbeMainThreadHost;
+            finishWithoutReturning = true;
         }
     }
 }

@@ -6,6 +6,7 @@
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 #include <string.h>
 
 // AssetManager 실패·경계 시험이다(Docs/Design/AssetSystem 11.7절 3·6·13): Discard Busy(열린
@@ -420,6 +421,11 @@ bool AssetManagerProbeFails(const char* scenario, const char* message) noexcept 
 // AssetManager·AssetScope를 파괴하거나, 자기 callback 안에서 AssetManager를 파괴하면 자식
 // 프로세스가 Fatal로 끝나고 그 문구를 남긴다.
 TEST(AssetManager_LifetimeViolationsAreFatal) {
+    // 자식 프로세스가 없는 플랫폼(Android·iOS)은 Fatal 음성 대조를 돌리지 않는다.
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
     REQUIRE(AssetManagerProbeRegistered);
     CHECK(AssetManagerProbeFails("live-lease", "AssetManager destroyed while leases"));
     CHECK(AssetManagerProbeFails("off-thread", "AssetManager destroyed outside its owner thread"));

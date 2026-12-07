@@ -10,7 +10,9 @@ namespace rocks::platform {
 namespace {
 
 constexpr uint32 MillisecondsPerSecond = 1000;
-constexpr int NanosecondsPerMillisecond = 1000000;
+// mach_timespec_t의 tv_nsec(clock_res_t, int)에 맞춘 값이다. Platform/Clock.h의 uint64 상수와
+// 이름이 겹치면 unity 빌드에서 모호해지므로 따로 이름을 둔다.
+constexpr clock_res_t MachNanosecondsPerMillisecond = 1000000;
 
 } // namespace
 
@@ -46,7 +48,7 @@ void RealtimeWakeSignal::WaitOs(uint32 timeoutMs) noexcept {
     } else {
         const mach_timespec_t timeout{timeoutMs / MillisecondsPerSecond,
                                       static_cast<clock_res_t>(timeoutMs % MillisecondsPerSecond) *
-                                          NanosecondsPerMillisecond};
+                                          MachNanosecondsPerMillisecond};
         result = semaphore_timedwait(semaphore, timeout);
     }
 

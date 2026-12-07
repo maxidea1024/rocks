@@ -89,12 +89,12 @@ public static class RuleLoader
     }
 
     /// <summary>
-    /// 타깃 종류의 플랫폼 표(Docs/Design/BuildTargets 3.1절)다. Game·Client는 Windows·macOS·Android, Editor·Server는 Windows·macOS(Server의
+    /// 타깃 종류의 플랫폼 표(Docs/Design/BuildTargets 3.1절)다. Game·Client는 Windows·macOS·Android·iOS, Editor·Server는 Windows·macOS(Server의
     /// Linux는 BS6), Program은 모두다. Release 배제 정책이 타깃 종류별 평가 플랫폼을 이 표로 고른다.
     /// </summary>
     public static bool SupportsPlatform(TargetType type, NativePlatform platform) => type switch
     {
-        TargetType.Game or TargetType.Client => platform is NativePlatform.Windows or NativePlatform.MacOS or NativePlatform.Android,
+        TargetType.Game or TargetType.Client => platform is NativePlatform.Windows or NativePlatform.MacOS or NativePlatform.Android or NativePlatform.IOS,
         TargetType.Editor or TargetType.Server => platform is NativePlatform.Windows or NativePlatform.MacOS,
         _ => true
     };

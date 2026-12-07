@@ -20,6 +20,7 @@ constexpr Target Targets[] = {
     {Backend::D3D12, GraphicsPlatform::Windows},  {Backend::D3D11, GraphicsPlatform::Windows},
     {Backend::Vulkan, GraphicsPlatform::Windows}, {Backend::Vulkan, GraphicsPlatform::Android},
     {Backend::OpenGL, GraphicsPlatform::Android}, {Backend::Metal, GraphicsPlatform::Mac},
+    {Backend::Metal, GraphicsPlatform::IOS},
 };
 
 constexpr uint32 TargetCount = sizeof(Targets) / sizeof(Targets[0]);
@@ -34,92 +35,92 @@ struct Expected {
 };
 
 constexpr Expected Table[] = {
-    {"R8Unorm", "FFFFFF", 'L'},
-    {"R8UnormSrgb", "------", 'R'},
-    {"R8Uint", "------", '-'},
-    {"R8Sint", "------", '-'},
-    {"A8Unorm", "FFFFFF", 'L'},
-    {"RG8Unorm", "FFFFFF", 'L'},
-    {"RG8UnormSrgb", "------", 'R'},
-    {"RG8Snorm", "FFFFFF", 'H'},
-    {"RG8Uint", "------", '-'},
-    {"RGB8Unorm", "----F-", 'L'},
-    {"RGB8UnormSrgb", "----F-", 'R'},
-    {"RGBA8Unorm", "FFFFFF", 'L'},
-    {"RGBA8UnormSrgb", "FFFFFF", 'R'},
-    {"RGBA8Snorm", "FFFFFF", 'H'},
-    {"RGBA8Uint", "------", '-'},
-    {"BGRA8Unorm", "FFFF-F", 'L'},
-    {"BGRA8UnormSrgb", "FFFF-F", 'R'},
-    {"R16Unorm", "FFE--F", 'H'},
-    {"R16Uint", "------", '-'},
-    {"R16Sint", "------", '-'},
-    {"R16Float", "FFFFFF", 'H'},
-    {"RG16Unorm", "FFE--F", 'H'},
-    {"RG16Snorm", "FF---F", 'H'},
-    {"RG16Uint", "------", '-'},
-    {"RG16Sint", "------", '-'},
-    {"RG16Float", "FFFFFF", 'H'},
-    {"RGBA16Unorm", "FFE--F", 'H'},
-    {"RGBA16Snorm", "FF---F", 'H'},
-    {"RGBA16Uint", "------", '-'},
-    {"RGBA16Sint", "------", '-'},
-    {"RGBA16Float", "FFFFFF", 'H'},
-    {"R32Uint", "------", '-'},
-    {"R32Sint", "------", '-'},
-    {"R32Float", "FFESSE", 'H'},
-    {"RG32Uint", "------", '-'},
-    {"RG32Float", "FFESSE", 'H'},
-    {"RGB32Uint", "------", '-'},
-    {"RGB32Sint", "------", '-'},
-    {"RGB32Float", "----S-", 'H'},
-    {"RGBA32Uint", "------", '-'},
-    {"RGBA32Float", "FFESSE", 'H'},
-    {"R64Uint", "------", '-'},
-    {"R5G6B5Unorm", "FFFFF-", 'L'},
-    {"B5G5R5A1Unorm", "FFFF--", 'L'},
-    {"RGB10A2Unorm", "FFFFFF", 'H'},
-    {"RG11B10Ufloat", "FFFFFF", 'H'},
-    {"RGB9E5Ufloat", "FFFFFF", 'H'},
-    {"D16Unorm", "------", '-'},
-    {"D24Unorm", "------", '-'},
-    {"D32Float", "------", '-'},
-    {"D24UnormS8Uint", "------", '-'},
-    {"D32FloatS8Uint", "------", '-'},
-    {"BC1Unorm", "FFE--E", 'L'},
-    {"BC1UnormSrgb", "FFE--E", 'R'},
-    {"BC2Unorm", "FFE--E", 'L'},
-    {"BC2UnormSrgb", "FFE--E", 'R'},
-    {"BC3Unorm", "FFE--E", 'L'},
-    {"BC3UnormSrgb", "FFE--E", 'R'},
-    {"BC4Unorm", "FFE--E", 'L'},
-    {"BC5Unorm", "FFE--E", 'L'},
-    {"BC6HUfloat", "FFE--E", 'H'},
-    {"BC7Unorm", "FFE--E", 'L'},
-    {"BC7UnormSrgb", "FFE--E", 'R'},
-    {"ETC2RGB8Unorm", "---EF-", 'L'},
-    {"ETC2RGB8UnormSrgb", "---EF-", 'R'},
-    {"ETC2RGBA8Unorm", "---EF-", 'L'},
-    {"ETC2RGBA8UnormSrgb", "---EF-", 'R'},
-    {"EACR11Unorm", "---EF-", 'L'},
-    {"EACRG11Unorm", "---EF-", 'L'},
-    {"ASTC4x4Unorm", "---EF-", 'L'},
-    {"ASTC4x4UnormSrgb", "---EF-", 'R'},
-    {"ASTC4x4Hdr", "------", 'H'},
-    {"ASTC6x6Unorm", "---EF-", 'L'},
-    {"ASTC6x6UnormSrgb", "---EF-", 'R'},
-    {"ASTC6x6Hdr", "------", 'H'},
-    {"ASTC8x8Unorm", "---EF-", 'L'},
-    {"ASTC8x8UnormSrgb", "---EF-", 'R'},
-    {"ASTC8x8Hdr", "------", 'H'},
-    {"ASTC10x10Unorm", "---EF-", 'L'},
-    {"ASTC10x10UnormSrgb", "---EF-", 'R'},
-    {"ASTC10x10Hdr", "------", 'H'},
-    {"ASTC12x12Unorm", "---EF-", 'L'},
-    {"ASTC12x12UnormSrgb", "---EF-", 'R'},
-    {"ASTC12x12Hdr", "------", 'H'},
-    {"NV12", "------", '-'},
-    {"P010", "------", '-'},
+    {"R8Unorm", "FFFFFFF", 'L'},
+    {"R8UnormSrgb", "-------", 'R'},
+    {"R8Uint", "-------", '-'},
+    {"R8Sint", "-------", '-'},
+    {"A8Unorm", "FFFFFFF", 'L'},
+    {"RG8Unorm", "FFFFFFF", 'L'},
+    {"RG8UnormSrgb", "-------", 'R'},
+    {"RG8Snorm", "FFFFFFF", 'H'},
+    {"RG8Uint", "-------", '-'},
+    {"RGB8Unorm", "----F--", 'L'},
+    {"RGB8UnormSrgb", "----F--", 'R'},
+    {"RGBA8Unorm", "FFFFFFF", 'L'},
+    {"RGBA8UnormSrgb", "FFFFFFF", 'R'},
+    {"RGBA8Snorm", "FFFFFFF", 'H'},
+    {"RGBA8Uint", "-------", '-'},
+    {"BGRA8Unorm", "FFFF-FF", 'L'},
+    {"BGRA8UnormSrgb", "FFFF-FF", 'R'},
+    {"R16Unorm", "FFE--FF", 'H'},
+    {"R16Uint", "-------", '-'},
+    {"R16Sint", "-------", '-'},
+    {"R16Float", "FFFFFFF", 'H'},
+    {"RG16Unorm", "FFE--FF", 'H'},
+    {"RG16Snorm", "FF---FF", 'H'},
+    {"RG16Uint", "-------", '-'},
+    {"RG16Sint", "-------", '-'},
+    {"RG16Float", "FFFFFFF", 'H'},
+    {"RGBA16Unorm", "FFE--FF", 'H'},
+    {"RGBA16Snorm", "FF---FF", 'H'},
+    {"RGBA16Uint", "-------", '-'},
+    {"RGBA16Sint", "-------", '-'},
+    {"RGBA16Float", "FFFFFFF", 'H'},
+    {"R32Uint", "-------", '-'},
+    {"R32Sint", "-------", '-'},
+    {"R32Float", "FFESSES", 'H'},
+    {"RG32Uint", "-------", '-'},
+    {"RG32Float", "FFESSES", 'H'},
+    {"RGB32Uint", "-------", '-'},
+    {"RGB32Sint", "-------", '-'},
+    {"RGB32Float", "----S--", 'H'},
+    {"RGBA32Uint", "-------", '-'},
+    {"RGBA32Float", "FFESSES", 'H'},
+    {"R64Uint", "-------", '-'},
+    {"R5G6B5Unorm", "FFFFF--", 'L'},
+    {"B5G5R5A1Unorm", "FFFF---", 'L'},
+    {"RGB10A2Unorm", "FFFFFFF", 'H'},
+    {"RG11B10Ufloat", "FFFFFFF", 'H'},
+    {"RGB9E5Ufloat", "FFFFFFF", 'H'},
+    {"D16Unorm", "-------", '-'},
+    {"D24Unorm", "-------", '-'},
+    {"D32Float", "-------", '-'},
+    {"D24UnormS8Uint", "-------", '-'},
+    {"D32FloatS8Uint", "-------", '-'},
+    {"BC1Unorm", "FFE--E-", 'L'},
+    {"BC1UnormSrgb", "FFE--E-", 'R'},
+    {"BC2Unorm", "FFE--E-", 'L'},
+    {"BC2UnormSrgb", "FFE--E-", 'R'},
+    {"BC3Unorm", "FFE--E-", 'L'},
+    {"BC3UnormSrgb", "FFE--E-", 'R'},
+    {"BC4Unorm", "FFE--E-", 'L'},
+    {"BC5Unorm", "FFE--E-", 'L'},
+    {"BC6HUfloat", "FFE--E-", 'H'},
+    {"BC7Unorm", "FFE--E-", 'L'},
+    {"BC7UnormSrgb", "FFE--E-", 'R'},
+    {"ETC2RGB8Unorm", "---EF-E", 'L'},
+    {"ETC2RGB8UnormSrgb", "---EF-E", 'R'},
+    {"ETC2RGBA8Unorm", "---EF-E", 'L'},
+    {"ETC2RGBA8UnormSrgb", "---EF-E", 'R'},
+    {"EACR11Unorm", "---EF-E", 'L'},
+    {"EACRG11Unorm", "---EF-E", 'L'},
+    {"ASTC4x4Unorm", "---EF-E", 'L'},
+    {"ASTC4x4UnormSrgb", "---EF-E", 'R'},
+    {"ASTC4x4Hdr", "-------", 'H'},
+    {"ASTC6x6Unorm", "---EF-E", 'L'},
+    {"ASTC6x6UnormSrgb", "---EF-E", 'R'},
+    {"ASTC6x6Hdr", "-------", 'H'},
+    {"ASTC8x8Unorm", "---EF-E", 'L'},
+    {"ASTC8x8UnormSrgb", "---EF-E", 'R'},
+    {"ASTC8x8Hdr", "-------", 'H'},
+    {"ASTC10x10Unorm", "---EF-E", 'L'},
+    {"ASTC10x10UnormSrgb", "---EF-E", 'R'},
+    {"ASTC10x10Hdr", "-------", 'H'},
+    {"ASTC12x12Unorm", "---EF-E", 'L'},
+    {"ASTC12x12UnormSrgb", "---EF-E", 'R'},
+    {"ASTC12x12Hdr", "-------", 'H'},
+    {"NV12", "-------", '-'},
+    {"P010", "-------", '-'},
 };
 
 constexpr uint32 TableCount = sizeof(Table) / sizeof(Table[0]);
@@ -153,7 +154,16 @@ CookSamplingBasis BasisOf(char cell) noexcept {
     }
 }
 
+// iOS 시뮬레이터 프로필은 기기 열(Metal·iOS)을 함께 쓴다.
+constexpr Target SharedColumnTargets[] = {{Backend::Metal, GraphicsPlatform::IOSSimulator}};
+
 bool IsTarget(Backend backend, GraphicsPlatform platform) noexcept {
+    for (const Target& target : SharedColumnTargets) {
+        if (target.backend == backend && target.platform == platform) {
+            return true;
+        }
+    }
+
     for (const Target& target : Targets) {
         if (target.backend == backend && target.platform == platform) {
             return true;
@@ -240,7 +250,7 @@ TEST(CookSampling_GuaranteeMatchesTheSpecTable) {
     }
 }
 
-TEST(CookSampling_OnlySixCombinationsAreTargets) {
+TEST(CookSampling_OnlyTheTableCombinationsAreTargets) {
     uint32 targets = 0;
     for (uint32 backendValue = 0; backendValue < BackendCount; ++backendValue) {
         for (uint32 platformValue = 0; platformValue < GraphicsPlatformCount; ++platformValue) {
@@ -263,7 +273,14 @@ TEST(CookSampling_OnlySixCombinationsAreTargets) {
         }
     }
 
-    CHECK(targets == TargetCount);
+    CHECK(targets == TargetCount + sizeof(SharedColumnTargets) / sizeof(SharedColumnTargets[0]));
+    constexpr PixelFormat SharedColumnFormats[] = {PixelFormat::ASTC4x4Unorm,
+                                                   PixelFormat::BC7Unorm};
+    for (const PixelFormat format : SharedColumnFormats) {
+        CHECK(CookSamplingGuarantee(Backend::Metal, GraphicsPlatform::IOSSimulator, format) ==
+              CookSamplingGuarantee(Backend::Metal, GraphicsPlatform::IOS, format));
+    }
+
     CHECK(!IsCookSamplingTarget(Backend::OpenGL, GraphicsPlatform::Windows));
     CHECK(!IsCookSamplingTarget(Backend::Vulkan, GraphicsPlatform::Mac));
     CHECK(!IsCookSamplingTarget(Backend::D3D12, GraphicsPlatform::Android));
@@ -546,8 +563,11 @@ TEST(CookSampling_BackendAndPlatformNamesRoundTrip) {
     CHECK(ParseGraphicsPlatformName(StringView("Linux")).Error() == ErrorCode::NotFound);
     CHECK(ParseGraphicsPlatformName(StringView("Unknown")).Error() == ErrorCode::NotFound);
     // 실행 파일 플랫폼 이름(HostConfig HostPlatformName과 같은 철자)과 맞는다.
+    // iOS 실행 파일은 시뮬레이터에서도 IOS다(시뮬레이터 프로필은 실행 중 조회로 고른다 —
+    // IosPlatform ND3).
     const GraphicsPlatform expected = IsWindows ? GraphicsPlatform::Windows
                                       : IsMac   ? GraphicsPlatform::Mac
+                                      : IsIOS   ? GraphicsPlatform::IOS
                                                 : GraphicsPlatform::Android;
     CHECK(HostGraphicsPlatform() == expected);
 }

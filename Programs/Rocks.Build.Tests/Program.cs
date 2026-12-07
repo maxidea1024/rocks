@@ -177,9 +177,13 @@ try
                 await AndroidPackageTests.RunAsync(request);
                 Pass("Android APK executables");
                 break;
+            case "ios-package":
+                await IosPackageTests.RunAsync(request);
+                Pass("iOS app bundle executables");
+                break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, descriptors, plugins, unity-profile, windows-headers, ide-plan, android-package.");
+                    $"Unknown test group '{group}'. Groups: dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
         }
 
         Console.WriteLine($"Native build regression groups ({group} only): {passed}, failed: 0");
@@ -369,6 +373,9 @@ try
 
     await AndroidPackageTests.RunAsync(request);
     Pass("Android APK executables: validation, shared library link, APK define");
+
+    await IosPackageTests.RunAsync(request);
+    Pass("iOS app bundle executables: validation");
 
     await CLanguageTests.RunAsync(request, root);
     Pass("C17 translation units: C++ flag golden, C profile, real build, included .c invalidation");

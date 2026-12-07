@@ -15,7 +15,7 @@ StringView BackendModuleName(Backend backend) noexcept {
     case Backend::Vulkan:
         return "VulkanGraphics";
     case Backend::Metal:
-        break;
+        return "MetalGraphics";
     }
 
     return {};

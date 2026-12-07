@@ -243,8 +243,9 @@ constexpr StringView FixtureShader =
     "    return sum + position;\n"
     "}\n";
 
-constexpr StringView Formats[] = {"D3D12_SM6", "D3D11_SM5",      "VULKAN_SM5", "VULKAN_ANDROID",
-                                  "GLES31_PC", "GLES31_ANDROID", "METAL_SM5",  "METAL_IOS"};
+constexpr StringView Formats[] = {"D3D12_SM6",      "D3D11_SM5", "VULKAN_SM5",
+                                  "VULKAN_ANDROID", "GLES31_PC", "GLES31_ANDROID",
+                                  "METAL_SM5",      "METAL_IOS", "METAL_IOS_SIM"};
 
 // 형식 하나의 결과를 대조한다(값 1 identity·멤버, GLES 복사 표).
 void CheckFormatResult(StringView id, const ShaderCompileJobResult& result) {

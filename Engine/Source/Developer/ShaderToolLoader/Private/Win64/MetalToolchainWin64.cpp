@@ -47,4 +47,9 @@ bool FindMetalExecutables(char (&metal)[MaxShaderToolPathBytes],
            static_cast<usize>(metallibBytes) < sizeof(metallib);
 }
 
+// Windows에는 Metal 장치가 없다(Metal Developer Tools로 metallib만 만든다).
+bool HostCompilesMetalSource() noexcept {
+    return false;
+}
+
 } // namespace rocks::shader::metal_toolchain_detail

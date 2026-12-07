@@ -17,8 +17,11 @@ internal static class ObjectiveCppTests
         bool apple = toolchain.Platform == NativePlatform.MacOS;
 
         Check(ActionGraph.LanguageOf("a.mm") == NativeLanguage.ObjectiveCpp, ".mm must be Objective-C++");
-        Check(ActionGraph.LanguageOf("a.MM") == NativeLanguage.Cpp && ActionGraph.LanguageOf("a.m") == NativeLanguage.Cpp &&
-              ActionGraph.LanguageOf("a.cpp") == NativeLanguage.Cpp, "only the exact lowercase .mm extension is Objective-C++");
+        Check(ActionGraph.LanguageOf("a.MM") == NativeLanguage.Cpp && ActionGraph.LanguageOf("a.cpp") == NativeLanguage.Cpp,
+            "only the exact lowercase .mm extension is Objective-C++");
+        // .m은 Objective-C다(iOS miniaudio 구현 — Docs/Design/IosPlatform.ko.md 8절). 대문자 .M은 아니다.
+        Check(ActionGraph.LanguageOf("a.m") == NativeLanguage.ObjectiveC && ActionGraph.LanguageOf("a.M") != NativeLanguage.ObjectiveC,
+            "only the exact lowercase .m extension is Objective-C");
 
         // Apple 대상: C++ 프로필 + -fno-objc-arc(언어 인자 바로 뒤). 나머지 순서·값은 C++와 같다.
         if (toolchain.Platform != NativePlatform.Windows)

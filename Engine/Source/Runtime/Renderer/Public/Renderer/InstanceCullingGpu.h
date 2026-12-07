@@ -68,8 +68,8 @@ AddInstanceCullPass(RenderGraph& graph, const InstanceCullingPipelines& pipeline
 
 // 간추린 목록 하나다(선택·배타 scan은 같은 목록의 간접 인자 pass가 다시 읽는다).
 struct InstanceList {
-    // 간추린 목록(R32Uint — CPU InstanceIndices와 같은 offset)과 읽기 view다. view 항목이 없으면 목록은
-    // null이고 읽기 view는 CPU 목록이다.
+    // 간추린 목록(R32Uint — CPU InstanceIndices와 같은 offset)과 읽기 view다. view 항목이 없으면
+    // 목록은 null이고 읽기 view는 CPU 목록이다.
     GraphBuffer list;
     GraphBufferView listRead;
     // view 항목마다 선택(0·1)과 그 배타 scan이다(항목이 없으면 비었다).

@@ -43,7 +43,7 @@ inline constexpr uint32 TestContextId = 0x53484d54;
 // MaterialShaderCompileTests가 함께 쓴다).
 inline constexpr StringView ShaderFormatIds[] = {"D3D12_SM6",      "D3D11_SM5", "VULKAN_SM5",
                                                  "VULKAN_ANDROID", "GLES31_PC", "GLES31_ANDROID",
-                                                 "METAL_SM5",      "METAL_IOS"};
+                                                 "METAL_SM5",      "METAL_IOS", "METAL_IOS_SIM"};
 
 inline constexpr char TestSource[] =
     "RWStructuredBuffer<uint> Output;\n"

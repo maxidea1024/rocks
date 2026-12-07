@@ -233,11 +233,14 @@
     "CURL_STATICLIB",
     "CURL_HIDDEN_SYMBOLS",
     "HAVE_CONFIG_H",
-    "BUILDING_LIBCURL",
-    "WIN32",
-    "_WINDOWS"
+    "BUILDING_LIBCURL"
   ],
-  "platformDefines": {},
+  "platformDefines": {
+    "Windows": [
+      "WIN32",
+      "_WINDOWS"
+    ]
+  },
   "consumerDefines": [
     "CURL_STATICLIB"
   ],
@@ -652,6 +655,7 @@
     "lib/vtls/x509asn1.h": "5b922be505d526fab6eccd28ffba2615a3a5c5e69ba41bc1f9204056c669f2b3",
     "lib/ws.c": "ba1d9ace65c2bfdc02e2402a1676e905fb3494fa87759127a7e1739c9f2b5475",
     "lib/ws.h": "beabb04a9edf61073706296cef9c20909724aa6ae1e6467e2718b043e9868f77",
+    "rocks/Posix/curl_config.h": "949f796e54d6ac80193b092a9c7cb96df3eebb0f6036e001d56d4105178995c9",
     "rocks/Win64/curl_config.h": "c3989bafd14944a9dbc47530d4c47a6225c1cdb6a3a3e43b73446069f92f994c",
     "rocks/inet_ntop-ISC-NOTICE.txt": "772f49407e1b1f5a79ca14f62522e902bcbafec2d5c0cf85c81a5c0ed643e0ef",
     "rocks/inet_pton-ISC-NOTICE.txt": "0d0b4df163abcf142ce99b2a34dc492e93fae429e94f8f4a89258b393e1b521b"
@@ -1339,14 +1343,19 @@
     }
   ],
   "notes": [
-    "The Windows x64 Schannel configuration is generated from the official release; HTTP/2 and content compression are not enabled.",
-    "Unsupported platforms do not compile the Windows configuration. Curl global state is reference counted per process (HttpRequest CurlGlobal): the first backend initializes it and the last one cleans it up."
+    "Windows x64 uses the CMake-generated Schannel configuration (rocks/Win64). macOS and Android use rocks/Posix/curl_config.h, written from lib/curl_config-cmake.h.in, with Mbed TLS (Engine/Source/ThirdParty/MbedTls) as the TLS backend; macOS trusts /etc/ssl/cert.pem and Android trusts /system/etc/security/cacerts. HTTP/2 and content compression are not enabled.",
+    "Curl global state is reference counted per process (HttpRequest CurlGlobal): the first backend initializes it and the last one cleans it up."
   ],
   "modifications": [
     {
       "file": "rocks/Win64/curl_config.h",
       "upstreamSha256": null,
       "reason": "Added CMake-generated Windows x64 Schannel configuration; Rocks.patch records the generated file."
+    },
+    {
+      "file": "rocks/Posix/curl_config.h",
+      "upstreamSha256": null,
+      "reason": "Added macOS/Android configuration written from lib/curl_config-cmake.h.in (Mbed TLS backend); Rocks.patch records the added file."
     },
     {
       "file": "rocks/inet_ntop-ISC-NOTICE.txt",

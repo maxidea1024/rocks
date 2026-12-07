@@ -102,6 +102,13 @@ PlateReverbSettings MakePlateReverbSettings(const ReverbEffectParams& params) no
     early.bandwidth = math::Clamp(early.bandwidth, 0.0f, EarlyMaxBandwidth);
     early.decay = math::Clamp(early.decay, EarlyMinDecay, 1.0f);
     early.absorption = math::Clamp(early.absorption, 0.0f, EarlyMaxAbsorption);
+    settings.late = ClampLateReflectionSettings(late);
+    return settings;
+}
+
+LateReflectionSettings
+ClampLateReflectionSettings(const LateReflectionSettings& settings) noexcept {
+    LateReflectionSettings late = settings;
     late.lateDelayMs = math::Clamp(late.lateDelayMs, 0.0f, LateMaxDelayMs);
     late.lateGainDb = math::Min(late.lateGainDb, LateMaxGainDb);
     late.bandwidth = math::Clamp(late.bandwidth, 0.0f, LateMaxBandwidth);
@@ -109,7 +116,7 @@ PlateReverbSettings MakePlateReverbSettings(const ReverbEffectParams& params) no
     late.diffusion = math::Clamp(late.diffusion, 0.0f, LateMaxDiffusion);
     late.decay = math::Clamp(late.decay, LateMinDecay, 1.0f);
     late.density = math::Clamp(late.density, 0.0f, 1.0f);
-    return settings;
+    return late;
 }
 
 } // namespace rocks::audio

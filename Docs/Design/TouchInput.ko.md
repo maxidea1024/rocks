@@ -129,6 +129,15 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
 - **선행:** Android APK 패키징(Gradle 프로젝트 생성·서명·`adb install`)과 Android 그래픽 backend(Vulkan 또는 OpenGL ES)가 있어야 화면이 있는 실행이 된다. 둘 다 이 문서 밖이며 6절 TI5의 선행으로만 적는다.
 - **검증:** 이벤트 변환은 이벤트 값을 직접 만든 단위 시험으로 한다(NDK 빌드, 기기 없이 변환 함수만). 실제 터치는 에뮬레이터와 기기에서 사람이 확인한다.
 
+### 4.3 iOS 창·입력
+
+변환 규칙은 [iOS 실행 기반](IosPlatform.ko.md) 6.3–6.5절이다. 요약:
+
+- **터치:** `touchesBegan:`·`touchesMoved:`·`touchesEnded:`·`touchesCancelled:`를 `TouchIndexAllocator`(키는 `UITouch*`)로 번호를 매겨 3.1절 이벤트로 바꾼다. 위치는 `locationInView:` × `contentScaleFactor`(client 픽셀), 압력은 3D Touch가 있을 때만 `force / maximumPossibleForce`(TD13 — 없으면 `hasForce = false`).
+- **하드웨어 키보드:** `pressesBegan:`·`pressesEnded:`의 `UIKey.keyCode`(HID usage)를 표(`Private/Common/IosInputMapping.cpp`, EngineTests `IosInputMapping_*`)로 `input::Key`에 대응하고, Command·Control 조합이 아닌 `characters`를 `Text`로 넣는다.
+- **게임패드:** macOS와 같은 GameController 구현(`Private/Apple/AppleGamepad.mm`)이다.
+- **검증(2026-12-06, iPhone 17 시뮬레이터):** 탭(touch 0 시작·끝, client 픽셀 = 점 × 3), 두 손가락 Pinch·Rotate 제스처, 하드웨어 키(Backspace·Enter·Up)가 Sandbox Pawn 로그까지 왔고, UiDemo 갤러리가 터치 스크롤된다. 게임패드는 이 Mac에 연결된 패드가 없어 실행 확인을 하지 못했다.
+
 ## 5. 게임 쪽 처리
 
 ### 5.1 제스처 인식

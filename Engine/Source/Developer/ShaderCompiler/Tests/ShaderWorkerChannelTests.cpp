@@ -49,8 +49,13 @@ constexpr char ComputeSource[] =
     "}\n";
 constexpr char BrokenSource[] = "[numthreads(1, 1, 1)]\nvoid main() { undefined_name_c; }\n";
 
-// 시험 실행 파일 옆의 워커 실행 파일이다.
+// 시험 실행 파일 옆의 워커 실행 파일이다. 자식 프로세스가 없는 플랫폼(Android·iOS)은 워커를 띄울 수
+// 없으므로 실행 파일이 있어도 false다(Docs/Design/IosPlatform.ko.md 4절).
 bool WorkerExecutable(char (&out)[ChannelPathBytes]) noexcept {
+    if (!test::ProcessSpawnExpected()) {
+        return false;
+    }
+
     usize bytes = 0;
     if (!platform::GetExecutablePath(out, sizeof(out), bytes)) {
         return false;
@@ -70,6 +75,13 @@ bool WorkerExecutable(char (&out)[ChannelPathBytes]) noexcept {
     }
 
     return false;
+}
+
+// 워커를 띄울 수 없을 때(WorkerExecutable이 false) 시험을 건너뛴다고 알린다.
+void SkipWithoutWorker(const char* name) noexcept {
+    printf("[SKIP] %s: ShaderCompileWorker is not next to the test executable, or this platform "
+           "has no child processes\n",
+           name);
 }
 
 bool ReadConfig(const char* id, Array<uint8>& bytes) noexcept {
@@ -296,9 +308,7 @@ TEST(ShaderWorkerChannel_ReportsVersionMismatches) {
     ChannelCase test;
     bool ready = false;
     if (!test.Make("workerversion", false, ready)) {
-        printf(
-            "[SKIP] ShaderWorkerChannel_ReportsVersionMismatches: ShaderCompileWorker is not next "
-            "to the test executable\n");
+        SkipWithoutWorker("ShaderWorkerChannel_ReportsVersionMismatches");
         return;
     }
 
@@ -415,9 +425,7 @@ TEST(ShaderWorkerChannel_QueriesToolsAndCompiles) {
     ChannelCase test;
     bool ready = false;
     if (!test.Make("workercompile", false, ready)) {
-        printf(
-            "[SKIP] ShaderWorkerChannel_QueriesToolsAndCompiles: ShaderCompileWorker is not next "
-            "to the test executable\n");
+        SkipWithoutWorker("ShaderWorkerChannel_QueriesToolsAndCompiles");
         return;
     }
 
@@ -542,8 +550,7 @@ TEST(ShaderWorkerChannel_CompilesRemainingFormats) {
     ChannelCase test;
     bool ready = false;
     if (!test.Make("workerformats", false, ready)) {
-        printf("[SKIP] ShaderWorkerChannel_CompilesRemainingFormats: ShaderCompileWorker is not "
-               "next to the test executable\n");
+        SkipWithoutWorker("ShaderWorkerChannel_CompilesRemainingFormats");
         return;
     }
 
@@ -673,9 +680,7 @@ TEST(ShaderWorkerChannel_TerminatesHeldWorker) {
     ChannelCase test;
     bool ready = false;
     if (!test.Make("workerheld", true, ready, hooks)) {
-        printf(
-            "[SKIP] ShaderWorkerChannel_TerminatesHeldWorker: ShaderCompileWorker is not next to "
-            "the test executable\n");
+        SkipWithoutWorker("ShaderWorkerChannel_TerminatesHeldWorker");
         return;
     }
 
@@ -714,8 +719,7 @@ TEST(ShaderWorkerChannel_CancelsQueuedAndRunningBatches) {
     ChannelCase test;
     bool ready = false;
     if (!test.Make("workercancel", true, ready, hooks) || !test::ProcessSpawnExpected()) {
-        printf("[SKIP] ShaderWorkerChannel_CancelsQueuedAndRunningBatches: ShaderCompileWorker is "
-               "not next to the test executable\n");
+        SkipWithoutWorker("ShaderWorkerChannel_CancelsQueuedAndRunningBatches");
         return;
     }
 
@@ -784,8 +788,7 @@ TEST(ShaderWorkerChannel_ReportsCrashAndAssert) {
     ChannelCase test;
     bool ready = false;
     if (!test.Make("workercrash", true, ready)) {
-        printf("[SKIP] ShaderWorkerChannel_ReportsCrashAndAssert: ShaderCompileWorker is not next "
-               "to the test executable\n");
+        SkipWithoutWorker("ShaderWorkerChannel_ReportsCrashAndAssert");
         return;
     }
 
@@ -810,10 +813,8 @@ TEST(ShaderWorkerChannel_ReportsCrashAndAssert) {
 TEST(ShaderWorkerChannel_ParentDeathEndsWorkerAndGrandchild) {
     REQUIRE(ParentProbeRegistered);
     char worker[ChannelPathBytes];
-    if (!WorkerExecutable(worker) || !test::ProcessSpawnExpected()) {
-        printf(
-            "[SKIP] ShaderWorkerChannel_ParentDeathEndsWorkerAndGrandchild: ShaderCompileWorker is "
-            "not next to the test executable\n");
+    if (!WorkerExecutable(worker)) {
+        SkipWithoutWorker("ShaderWorkerChannel_ParentDeathEndsWorkerAndGrandchild");
         return;
     }
 
