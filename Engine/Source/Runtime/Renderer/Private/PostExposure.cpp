@@ -1,0 +1,190 @@
+#include <Renderer/PostExposure.h>
+
+#include <Core/Math/MathUtility.h>
+
+#include <Platform/PlatformMath.h>
+
+// 노출 파라미터와 CPU 참조다(Docs/Design/Renderer 29.3절 RS6a).
+namespace rocks::render {
+
+namespace {
+
+// UE 백분율 → 비율(0.01)이다.
+constexpr double PercentToScale = 0.01;
+
+double Exp2(double value) noexcept {
+    return platform::PlatformMath::Pow(2.0, value);
+}
+
+double Log2(double value) noexcept {
+    return platform::PlatformMath::Log2(value);
+}
+
+// UE EV100ToLuminance(LuminanceMax × 2^EV100)다.
+double Ev100ToLuminance(double luminanceMax, double ev100) noexcept {
+    return luminanceMax * Exp2(ev100);
+}
+
+double ExponentialAdaption(double current, double target, double frameTime, double speed,
+                           double m) noexcept {
+    const double factor = 1.0 - Exp2(-frameTime * speed);
+    return current + (target - current) * factor * m;
+}
+
+double LinearAdaption(double current, double target, double frameTime, double speed) noexcept {
+    const double offset = frameTime * speed;
+    return current < target ? math::Min(target, current + offset)
+                            : math::Max(target, current - offset);
+}
+
+} // namespace
+
+double ManualExposureEv100(const PostSettings& settings) noexcept {
+    if (!settings.applyPhysicalCameraExposure) {
+        return 0.0;
+    }
+
+    const double fstop = settings.cameraFstop;
+    return Log2(fstop * fstop * static_cast<double>(settings.cameraShutterSpeed) * 100.0 /
+                math::Max(1.0, static_cast<double>(settings.cameraIso)));
+}
+
+EyeAdaptationParameters ComputeEyeAdaptationParameters(const PostSettings& settings) noexcept {
+    EyeAdaptationParameters out;
+    out.manual = settings.exposureMethod == AutoExposureMethod::Manual;
+    out.luminanceMax = ExposureLensAttenuationReference / math::Max(ExposureLensAttenuation, 0.01);
+    const double logMax = settings.histogramLogMax + Log2(out.luminanceMax);
+    const double logMin =
+        math::Min(settings.histogramLogMin + Log2(out.luminanceMax), logMax - 1.0);
+    out.highPercent = math::Clamp(static_cast<double>(settings.exposureHighPercent),
+                                  ExposureMinPercent, ExposureMaxPercent) *
+                      PercentToScale;
+    out.lowPercent = math::Min(math::Clamp(static_cast<double>(settings.exposureLowPercent),
+                                           ExposureMinPercent, ExposureMaxPercent) *
+                                   PercentToScale,
+                               out.highPercent);
+    double minWhite = 1.0;
+    double maxWhite = 1.0;
+    if (out.manual) {
+        minWhite = maxWhite = Ev100ToLuminance(out.luminanceMax, ManualExposureEv100(settings));
+    } else {
+        minWhite = Ev100ToLuminance(out.luminanceMax, settings.exposureMinEv100);
+        maxWhite = Ev100ToLuminance(out.luminanceMax, settings.exposureMaxEv100);
+    }
+
+    minWhite = math::Min(minWhite, maxWhite);
+    out.histogramScale = 1.0 / (logMax - logMin);
+    out.histogramBias = -logMin * out.histogramScale;
+    out.luminanceMin = Exp2(logMin);
+    out.speedUp = settings.exposureSpeedUp;
+    out.speedDown = settings.exposureSpeedDown;
+    const double startTimeUp = out.startDistance / math::Max(out.speedUp, ExposureMinSpeed);
+    const double startTimeDown = out.startDistance / math::Max(out.speedDown, ExposureMinSpeed);
+    out.exponentialUpM = ExposureReferenceFrameTime /
+                         ((1.0 - Exp2(-ExposureReferenceFrameTime * out.speedUp)) * startTimeUp);
+    out.exponentialDownM =
+        ExposureReferenceFrameTime /
+        ((1.0 - Exp2(-ExposureReferenceFrameTime * out.speedDown)) * startTimeDown);
+    out.minAverageLuminance = minWhite * ExposureMiddleGrey;
+    out.maxAverageLuminance = maxWhite * ExposureMiddleGrey;
+    out.compensation = Exp2(settings.exposureBias);
+    // 범위가 비었거나 속도가 음수면 수동처럼 바로 목표다(UE bValidRange·bValidSpeeds).
+    out.alwaysForceTarget = out.manual ||
+                            !(settings.exposureMinEv100 < settings.exposureMaxEv100) ||
+                            settings.exposureSpeedDown < 0.0f || settings.exposureSpeedUp < 0.0f;
+    return out;
+}
+
+void AccumulateHistogram(double luminance, double weight, const EyeAdaptationParameters& parameters,
+                         Span<double> histogram) noexcept {
+    const double position =
+        math::Clamp(Log2(luminance) * parameters.histogramScale + parameters.histogramBias, 0.0,
+                    1.0) *
+        static_cast<double>(PostHistogramBucketCount - 1);
+    const uint32 last = PostHistogramBucketCount - 1;
+    const uint32 floored = static_cast<uint32>(position);
+    const uint32 bucket0 = floored < last ? floored : last;
+    const uint32 bucket1 = bucket0 < last ? bucket0 + 1 : last;
+    const double weight1 = position - math::Floor(position);
+    double weight0 = 1.0 - weight1;
+    if (bucket0 == 0) {
+        weight0 *= parameters.blackBucketInfluence;
+    }
+
+    histogram[bucket0] += weight0 * weight;
+    histogram[bucket1] += weight1 * weight;
+}
+
+double HistogramAverageLuminance(Span<const double> histogram,
+                                 const EyeAdaptationParameters& parameters) noexcept {
+    if (math::Abs(parameters.lowPercent - parameters.highPercent) < ExposurePercentEqualEpsilon) {
+        return 1.0;
+    }
+
+    double sum = 0.0;
+    for (const double value : histogram) {
+        sum += value;
+    }
+
+    double minFraction = sum * parameters.lowPercent;
+    double maxFraction = sum * parameters.highPercent;
+    double weightedLog = 0.0;
+    double weight = 0.0;
+    for (uint32 index = 0; index < histogram.Size(); ++index) {
+        double value = histogram[index];
+        const double sub = math::Min(value, minFraction);
+        value -= sub;
+        minFraction -= sub;
+        maxFraction -= sub;
+        value = math::Min(value, maxFraction);
+        maxFraction -= value;
+        const double logLuminance =
+            (static_cast<double>(index) / static_cast<double>(PostHistogramBucketCount - 1) -
+             parameters.histogramBias) /
+            parameters.histogramScale;
+        weightedLog += logLuminance * value;
+        weight += value;
+    }
+
+    if (weight == 0.0) {
+        return parameters.minAverageLuminance / ExposureMiddleGrey;
+    }
+
+    return Exp2(weightedLog / weight);
+}
+
+EyeAdaptationResult EyeAdaptationStep(double averageLuminance, double previousExposureScale,
+                                      double deltaTime, bool forceTarget,
+                                      const EyeAdaptationParameters& parameters) noexcept {
+    const double target = math::Clamp(averageLuminance, parameters.minAverageLuminance,
+                                      parameters.maxAverageLuminance) /
+                          ExposureMiddleGrey;
+    const double old =
+        parameters.compensation / (previousExposureScale != 0.0 ? previousExposureScale : 1.0);
+    const double logTarget = Log2(target);
+    const double logOld = Log2(old);
+    const double logDiff = logTarget - logOld;
+    const double speed = logDiff > 0.0 ? parameters.speedUp : parameters.speedDown;
+    const double m = logDiff > 0.0 ? parameters.exponentialUpM : parameters.exponentialDownM;
+    const double adapted = math::Abs(logDiff) > parameters.startDistance
+                               ? LinearAdaption(logOld, logTarget, deltaTime, speed)
+                               : ExponentialAdaption(logOld, logTarget, deltaTime, speed, m);
+    const bool force = forceTarget || parameters.alwaysForceTarget;
+    const double estimated = force ? target : Exp2(adapted);
+    const double smoothed =
+        math::Clamp(estimated, parameters.minAverageLuminance / ExposureMiddleGrey,
+                    parameters.maxAverageLuminance / ExposureMiddleGrey);
+    EyeAdaptationResult out;
+    out.exposureScale = parameters.compensation / math::Max(ExposureMinValue, smoothed);
+    out.targetScale = parameters.compensation / math::Max(ExposureMinValue, target);
+    out.averageLuminance = averageLuminance;
+    out.compensation = parameters.compensation;
+    return out;
+}
+
+double FixedExposureScale(const EyeAdaptationParameters& parameters) noexcept {
+    const double average = (parameters.minAverageLuminance + parameters.maxAverageLuminance) * 0.5;
+    return ExposureMiddleGrey / math::Max(ExposureMinValue, average) * parameters.compensation;
+}
+
+} // namespace rocks::render

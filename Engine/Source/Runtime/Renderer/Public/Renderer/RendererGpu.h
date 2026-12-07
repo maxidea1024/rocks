@@ -24,6 +24,7 @@
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/LightGridGpu.h>
+#include <Renderer/PostChainGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -143,6 +144,25 @@ struct RendererSceneOutput {
     GraphTexture skyMultiScatteringLut{};
     GraphTexture skyViewLut{};
     GraphTexture skyAerialPerspectiveVolume{};
+    // 후처리 사슬 결과(29장 RS6a — 장면 색이 없는 view는 비어 있다): 표시 대상에 썼는가(displayed),
+    // 표시 대상이 없을 때의 표시 색(RendererDisplayFormat, view bufferSize — 사각형 밖은 clear),
+    // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
+    bool displayed = false;
+    GraphTexture displayColor{};
+    GraphTexture postHistogram{};
+    uint32 postHistogramRows = 0;
+    GraphTexture postExposure{};
+    GraphTexture postLut{};
+};
+
+// 호스트 표시 대상이다(29.2절 RS6a). 장면 색이 있는 view마다 후처리 사슬의 마지막 pass가 이
+// 스왑체인의 view 사각형에 쓴다(형식 RendererDisplayFormat). 이번 그래프에서 처음 쓰는 view가 clear
+// 색으로 지우고 written을 세운다(뒤 view·호스트 UI는 Load).
+struct RendererDisplayTarget {
+    graphics::SwapChainHandle swapChain;
+    graphics::PixelFormat format = RendererDisplayFormat;
+    graphics::ClearColor clear;
+    bool written = false;
 };
 
 // RendererGpu 설정이다(23.5절 개정 33).
@@ -237,8 +257,12 @@ public:
     // 셰이더 항목 없음 NotFound, 장치·그래프·할당 실패는 그 오류다.
     Result<void> AddScenePasses(graphics::Device& device, RenderHandleTable& handles,
                                 RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
-                                Array<RendererSceneOutput>& outputs,
-                                Array<RenderHandle>& retired) noexcept;
+                                Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
+                                RendererDisplayTarget* display = nullptr) noexcept;
+
+    // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
+    // 프레임의 이력, 시험 readback)다. 없으면 null이다.
+    RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
 
     // 이번 AddScenePasses 전에 담겨 있던 view의 직전 프레임 HZB다(RS4가 이번 그래프에서 import해
     // 읽는다 — 이번 그래프 기록 동안만 유효하다, 주인이 그래프 실행 뒤 retired로 회수한다). 직전
@@ -266,10 +290,17 @@ private:
         RendererHzbHandles handles;
     };
 
+    // view 하나의 export한 노출 텍스처다(29.3절 — HZB 이력과 같은 수명 규칙).
+    struct ExposureEntry {
+        ViewId view;
+        RenderHandle handle;
+    };
+
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
             : viewConstants(allocator), shadowConstants(allocator), fogConstants(allocator),
-              skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator) {
+              skyAtmosphereConstants(allocator), latestHzb(allocator), previousHzb(allocator),
+              latestExposure(allocator), previousExposure(allocator) {
         }
 
         RenderSceneId scene;
@@ -290,6 +321,9 @@ private:
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
+        // 마지막 AddScenePasses가 export한 노출과 그 호출 전에 담겨 있던 직전 노출이다.
+        Array<ExposureEntry> latestExposure;
+        Array<ExposureEntry> previousExposure;
     };
 
     // HZB 생성 파이프라인이다(첫 AddScenePasses가 장치 형식 능력으로 형식을 고른다 — 22.9.1절).
@@ -448,6 +482,8 @@ private:
     HeightFogShaders heightFog_;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;
+    // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
+    PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.
     DistortionShaders distortion_;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.

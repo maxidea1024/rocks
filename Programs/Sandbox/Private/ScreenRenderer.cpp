@@ -323,9 +323,14 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     }
 
     sceneOutputs_.Clear();
+    // 렌더러 후처리 사슬이 스왑체인에 바로 쓴다(Renderer 29.2절 RS6a — 첫 view가 지운다).
+    render::RendererDisplayTarget display;
+    display.swapChain = swapChain;
+    display.format = OutputFormat;
+    display.clear = packet.clear;
     if (auto recorded = scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                                        context.FrameNumber(), packet.scenes, packet.removedScenes,
-                                       sceneOutputs_, sceneRetired_);
+                                       sceneOutputs_, sceneRetired_, &display);
         !recorded && !scenesWarned_) {
         scenesWarned_ = true;
         Log::Warning(LogSandboxScreen, "A renderer scene could not be recorded: {Error}",
@@ -333,11 +338,7 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     }
 
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
-        if (!output.sceneColor.IsNull()) {
-            if (!AddTonemapPass(graph, output.sceneColor, swapChain, packet)) {
-                return false;
-            }
-
+        if (output.displayed) {
             ++stats_.rendererSceneFrames;
             return true;
         }

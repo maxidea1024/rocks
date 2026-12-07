@@ -57,6 +57,32 @@ ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
 // 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
 // DistortionApply)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
+// histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
+// 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
+// RGBA32Float 1×1), CombineLUT CS(CombineLutConstants, 쓰기 slot 0 LutTarget RGBA16Float 3D), tone
+// map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는 FullscreenTriangleVertex).
+ROCKS_SHADER_TYPE_NAME(PostHistogramComputeType, "PostHistogramCompute");
+ROCKS_SHADER_TYPE_NAME(EyeAdaptationComputeType, "EyeAdaptationCompute");
+ROCKS_SHADER_TYPE_NAME(CombineLutComputeType, "CombineLutCompute");
+ROCKS_SHADER_TYPE_NAME(PostTonemapPixelType, "PostTonemapPixel");
+inline constexpr char PostSceneColorName[] = "SceneColor";
+inline constexpr char PostHistogramTargetName[] = "HistogramTarget";
+inline constexpr char EyeAdaptationHistogramName[] = "Histogram";
+inline constexpr char EyeAdaptationPreviousName[] = "PreviousExposure";
+inline constexpr char EyeAdaptationTargetName[] = "ExposureTarget";
+inline constexpr char CombineLutTargetName[] = "LutTarget";
+inline constexpr char PostExposureName[] = "Exposure";
+inline constexpr char PostCombinedLutName[] = "CombinedLut";
+// histogram CS group(UE THREADGROUP_SIZEX·Y 8×4)과 thread마다 texel(LOOP_SIZEX·Y 8×8)이다. group
+// 하나가 64×32 texel을 맡는다.
+inline constexpr uint32 PostHistogramGroupSizeX = 8;
+inline constexpr uint32 PostHistogramGroupSizeY = 4;
+inline constexpr uint32 PostHistogramLoopSize = 8;
+// 노출 CS group(bucket마다 thread 하나)과 CombineLUT CS group(8×8×1), LUT 한 변(UE 32)이다.
+inline constexpr uint32 EyeAdaptationGroupSize = 64;
+inline constexpr uint32 CombineLutGroupSide = 8;
+inline constexpr uint32 CombineLutSize = 32;
 // sky atmosphere(28.5절 RS5d2, 원문 /Engine/Private/Sky/SkyAtmosphereLuts.rsf·SkyAtmospherePass.rsf
 // — 엔진 타입, 퍼뮤테이션 없음): LUT CS 넷(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
 // slot 0은 lutTarget 또는 volumeTarget)과 하늘 pass PS(View·SkyAtmosphere·SkyAtmospherePass, VS는
