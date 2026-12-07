@@ -16,6 +16,7 @@
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <MetalGraphics/MetalDevice.h>
+#include <Renderer/RendererSettings.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #if SANDBOX_OPENGL
 #include <OpenGLGraphics/OpenGLDevice.h>
@@ -678,6 +679,8 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     out.nearPlane = ScreenNearPlane;
     out.renderSize = IntVec2(static_cast<int32>(host.width_), static_cast<int32>(host.height_));
     out.bufferSize = out.renderSize;
+    // 렌더 경로는 설정 render.path다(Docs/Design/Renderer 28.6절).
+    out.renderPath = render::RenderPathSetting();
     return true;
 }
 

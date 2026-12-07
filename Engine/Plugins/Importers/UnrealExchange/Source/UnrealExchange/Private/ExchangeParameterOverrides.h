@@ -84,6 +84,25 @@ Result<void> WriteParameterOverrides(JsonValue settings, Span<const ParameterSit
                                      uint64& corruptDetail, JsonValue staticSwitches = {},
                                      JsonValue staticMasks = {}) noexcept;
 
+// 결과 2번 인스턴스 override 하나다(8.9절 10번 UX6b2 7): 부모의 Baked 자리와 값 참조 텍스트(자기
+// 보조 출력 key — ImportExchangeJson locals가 받는다).
+struct BakedOverride {
+    const ParameterSite* site = nullptr;
+    StringView value;
+};
+
+// override 배열 11종을 writer의 열린 객체에 Rocks 필드 키·배열로 쓰되 textureOverrides에만
+// overrides 원소를 쓴다(UX6b2 7 — UE override는 옮기지 않는다). 오류: site null InvalidArgument,
+// writer·할당 오류.
+Result<void> WriteBakedOverrides(Span<const BakedOverride> overrides,
+                                 const OrderedMap<String, AssetId>& references, JsonWriter& writer,
+                                 Array<ExchangeSettingWarning>& warnings) noexcept;
+
+// UE override 배열 11종의 원소 수 합이다(static 위치는 WriteParameterOverrides와 같다 — 결과 2번이
+// 버린 수의 Log에 쓴다).
+usize CountParameterOverrides(JsonValue settings, JsonValue staticSwitches = {},
+                              JsonValue staticMasks = {}) noexcept;
+
 // UE override 배열 키인가(설정 행 표가 아닌 이 변환이 다루는 키).
 bool IsParameterOverrideKey(StringView key) noexcept;
 

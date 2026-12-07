@@ -62,7 +62,11 @@ enum class ControlCommandType : uint8 {
     // 신호 버스(3.54.4절): 수동 시작·멈춤(signalBus·fadeFrames), 재생 단위 send(handle·signalSend).
     StartSignalBus,
     StopSignalBus,
-    SetSignalBusSend
+    SetSignalBusSend,
+    // SoundGraph 출력 감시(3.57.44절 f7a1b — handle·graphInput(값 출력 번호)·graphWatch)와 놓기
+    // (graphWatch).
+    WatchGraphOutput,
+    UnwatchGraphOutput
 };
 
 // 재생 중 모듈레이션 routing 바꾸기 방식이다(UE SetModulationRouting·Add·Remove).
@@ -151,6 +155,8 @@ struct ControlCommand {
     // Clip·String·배열 값의 소유자다(graphValue는 그 안 주소 — 3.57.31절).
     SharedPtr<const soundgraph::SoundGraphParameterValue> graphHolder;
     bool graphTrigger = false;
+    // WatchGraphOutput·UnwatchGraphOutput: 게임 쪽 감시 handle이다.
+    GraphOutputWatch graphWatch;
     // Play: 재생 단위 버스 send. SetBusSend: busSends[0] 하나(3.45.7절).
     uint32 busSendCount = 0;
     PlayBusSend busSends[audio::MaxVoiceSends];
@@ -288,13 +294,24 @@ struct EmitterUpdate {
     Quatd rotation = Quatd::Identity();
 };
 
+// SoundGraph 출력 감시 결과다(3.57.44절 f7a1b — 제어 → 게임, 묶음마다 감시마다 하나). bits는 값
+// 출력의 64비트 표현(hasValue일 때), triggers는 앞 묶음 뒤 trigger 수, ended면 재생이 끝났거나
+// 교체로 출력이 사라졌다(그 뒤 기록 없음).
+struct GraphWatchRecord {
+    GraphOutputWatch watch;
+    uint64 bits = 0;
+    uint32 triggers = 0;
+    bool hasValue = false;
+    bool ended = false;
+};
+
 struct ControlBatch {
     explicit ControlBatch(Allocator& allocator) noexcept
         : scenes(allocator), emitters(allocator), commands(allocator), busModifiers(allocator),
           zoneUpdates(allocator), busMeters(allocator), events(allocator),
           occlusionRequests(allocator), beatCommands(allocator), beatEvents(allocator),
           modulationCommands(allocator), modulationValues(allocator), modulationNames(allocator),
-          modulationMixEnded(allocator) {
+          modulationMixEnded(allocator), graphWatches(allocator) {
     }
 
     // 게임 → 제어. 스냅숏(scenes·emitters)을 명령보다 먼저 적용한다(같은 프레임에 등록하고 재생한
@@ -355,6 +372,8 @@ struct ControlBatch {
     Array<engine_audio_detail::ModulationValueRecord> modulationValues;
     Array<engine_audio_detail::ModulationNameRecord> modulationNames;
     Array<engine_audio_detail::ModulationMixEnded> modulationMixEnded;
+    // SoundGraph 출력 감시 결과(3.57.44절 f7a1b — 제어 → 게임)다.
+    Array<GraphWatchRecord> graphWatches;
 
     // 돌려받은 묶음을 다음 프레임에 쓰도록 비운다(용량은 둔다 — 사운드 참조는 여기서 놓는다).
     void Recycle() noexcept {
@@ -382,6 +401,7 @@ struct ControlBatch {
         modulationValues.Clear();
         modulationNames.Clear();
         modulationMixEnded.Clear();
+        graphWatches.Clear();
     }
 };
 

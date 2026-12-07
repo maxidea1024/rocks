@@ -1,10 +1,15 @@
 #include "ExchangeImporterCommon.h"
+#include "ExchangeJsonRead.h"
 
+#include <AssetRuntime/OutermostPackage.h>
 #include <Core/Text/StringBuilder.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/GraphSchema.h>
 #include <ReflectionText/TextJson.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <UnrealExchange/ExchangeTextureSource.h>
 #include <UnrealExchange/UnrealExchangeFormat.h>
 
 // 교환 A2f 임포터 공용 검사 단계와 설정 적용이다(Docs/Design/UnrealExchange 10.6절 5–8번).
@@ -151,28 +156,48 @@ Result<void> AddExchangeTags(AssetImportContext& context,
 
 namespace {
 
+// 머티리얼 data.baked 안의 키다(8.9절 2번).
+constexpr StringView BakedPropertiesKey = "properties";
+constexpr StringView BakedPropertyKey = "property";
+constexpr StringView BakedLinearKey = "linear";
+constexpr StringView BakedSourceKey = "source";
+
 // 설정의 참조 텍스트(UE objectPath)를 옵션 references의 AssetId로 열어 Hard로 건다(10.6절 8번).
 class ReferenceResolver final : public reflection_text::TextReferenceResolver {
 public:
-    ReferenceResolver(AssetImportContext& context,
-                      const OrderedMap<String, AssetId>& references) noexcept
-        : context_(context), references_(references) {
+    ReferenceResolver(AssetImportContext& context, const OrderedMap<String, AssetId>& references,
+                      Span<const ExchangeLocalOutput> locals) noexcept
+        : context_(context), references_(references), locals_(locals) {
     }
 
     Result<void> Resolve(StringView text, TypeId expected, reflection_text::TextReferenceKind kind,
                          FieldValue& out) noexcept override {
-        const AssetId* id = references_.Find(text);
-        if (kind != reflection_text::TextReferenceKind::Hard || id == nullptr) {
+        if (kind != reflection_text::TextReferenceKind::Hard) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        auto opened = context_.OpenAsset(*id);
-        if (!opened) {
-            return Result<void>::Failure(opened.Error());
+        // 이번 임포트의 자기 출력이 먼저다(OpenAsset은 자기 출력을 받지 않는다 — UX6b2 7).
+        ObjectHandle target;
+        for (const ExchangeLocalOutput& local : locals_) {
+            target = local.path == text ? local.object : target;
+        }
+
+        if (target.IsNull()) {
+            const AssetId* id = references_.Find(text);
+            if (id == nullptr) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            auto opened = context_.OpenAsset(*id);
+            if (!opened) {
+                return Result<void>::Failure(opened.Error());
+            }
+
+            target = opened.Value();
         }
 
         if (!(expected == TypeId{})) {
-            auto lease = context_.Registry().AcquireType(context_.Access(), opened.Value());
+            auto lease = context_.Registry().AcquireType(context_.Access(), target);
             if (!lease) {
                 return Result<void>::Failure(lease.Error());
             }
@@ -182,7 +207,7 @@ public:
             }
         }
 
-        out.reference = opened.Value();
+        out.reference = target;
         return Result<void>::Success();
     }
 
@@ -194,6 +219,7 @@ public:
 private:
     AssetImportContext& context_;
     const OrderedMap<String, AssetId>& references_;
+    Span<const ExchangeLocalOutput> locals_;
 };
 
 // text(Rocks 리플렉션 JSON 객체 하나)를 output에 ImportJson하고 게시한다. 참조는
@@ -202,7 +228,8 @@ private:
 // 호출 오류라 그대로다.
 Result<void> ImportTranslatedJson(AssetImportContext& context,
                                   const UnrealExchangeImportOptions& options, StringView text,
-                                  ObjectHandle output, Allocator& allocator) noexcept {
+                                  ObjectHandle output, Allocator& allocator,
+                                  Span<const ExchangeLocalOutput> locals = {}) noexcept {
     JsonDocument document(allocator);
     const JsonError parsed = document.Parse(text);
     if (parsed.code == JsonErrorCode::OutOfMemory) {
@@ -213,7 +240,7 @@ Result<void> ImportTranslatedJson(AssetImportContext& context,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ReferenceResolver resolver(context, options.references);
+    ReferenceResolver resolver(context, options.references, locals);
     reflection_text::TextCodecOptions codec;
     codec.resolver = &resolver;
     reflection_text::TextDiagnostics diagnostics(allocator);
@@ -239,8 +266,96 @@ Result<void> ImportTranslatedJson(AssetImportContext& context,
 
 Result<void> ImportExchangeJson(AssetImportContext& context,
                                 const UnrealExchangeImportOptions& options, StringView text,
-                                ObjectHandle output, Allocator& allocator) noexcept {
-    return ImportTranslatedJson(context, options, text, output, allocator);
+                                ObjectHandle output, Allocator& allocator,
+                                Span<const ExchangeLocalOutput> locals) noexcept {
+    return ImportTranslatedJson(context, options, text, output, allocator, locals);
+}
+
+Result<void> CreateBakedTextures(AssetImportContext& context, const ExchangeAsset& asset,
+                                 Span<const Span<const uint8>> blobs,
+                                 ExchangeBakedOutputs& out) noexcept {
+    const JsonValue properties = Member(Member(asset.data, ExchangeBakedKey), BakedPropertiesKey);
+    if (!properties.IsArray() || properties.Size() != ExchangeBakedPropertyCount) {
+        return context.Fail(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, 0);
+    }
+
+    for (usize index = 0; index < ExchangeBakedPropertyCount; ++index) {
+        const JsonValue property = properties.At(index);
+        const JsonValue name = Member(property, BakedPropertyKey);
+        const JsonValue linear = Member(property, BakedLinearKey);
+        if (!name.IsString() || name.GetString() != ExchangeBakedPropertyNames[index] ||
+            !linear.IsBool()) {
+            return context.Fail(AssetDiagnosticCode::CorruptBundle, ErrorCode::CorruptData, index);
+        }
+
+        // 원본 변환(4.6절 2번 — Texture2D 규칙).
+        Allocator& allocator = context.Registry().ObjectAllocator();
+        ExchangeTextureSource converted(allocator);
+        ExchangeTextureFailure failure;
+        if (auto made = ConvertExchangeTextureSourceValue(asset, Member(property, BakedSourceKey),
+                                                          ExchangeClass::Texture2D, blobs,
+                                                          converted, failure);
+            !made) {
+            return failure.code == AssetDiagnosticCode::None
+                       ? Result<void>::Failure(made.Error())
+                       : context.Fail(failure.code, made.Error(), index);
+        }
+
+        auto output = context.Output(ExchangeBakedOutputKeys[index], TypeIdOf<Texture2D>());
+        if (!output) {
+            return Result<void>::Failure(output.Error());
+        }
+
+        const uint32 sizeX = converted.sizeX;
+        const uint32 sizeY = converted.sizeY;
+        const uint32 slices = converted.numSlices;
+        const uint32 mips = converted.numMips;
+        const TextureSourceFormat format = converted.format;
+        auto bulk = context.AddBulk(output.Value(), Move(converted.pixels));
+        if (!bulk) {
+            return Result<void>::Failure(bulk.Error());
+        }
+
+        {
+            auto borrowed =
+                context.Registry().ResolveForWrite<Texture>(context.Access(), output.Value());
+            if (!borrowed) {
+                return Result<void>::Failure(borrowed.Error());
+            }
+
+            auto value = borrowed.Value().Get();
+            if (!value) {
+                return Result<void>::Failure(value.Error());
+            }
+
+            // 원본과 UX6b2 2의 설정이다(나머지 필드는 새 임포트 기본값·재임포트 그대로).
+            Texture& texture = *value.Value();
+            texture.source.format = format;
+            texture.source.sizeX = sizeX;
+            texture.source.sizeY = sizeY;
+            texture.source.numSlices = slices;
+            texture.source.numMips = mips;
+            texture.source.numLayers = 1;
+            texture.source.bulk = bulk.Value();
+            texture.srgb = linear.GetBool() ? 0 : 1;
+            texture.compressionSettings = ExchangeBakedCompression(index);
+            // samplerType이 V10을 지나도록 기대 종류를 바꾸는 필드도 정한다(재임포트에 남은 값이
+            // 가상·Data 종류를 기대하게 하지 않는다 — UX6b2 2).
+            texture.virtualTextureStreaming = false;
+            texture.lodGroup = TextureGroup::World;
+        }
+
+        auto id = OutermostPackageId(context.Registry(), context.Access(), output.Value());
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        out.objects[index] = output.Value();
+        out.textures[index].asset = id.Value();
+        out.textures[index].srgb = !linear.GetBool();
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ApplyExchangeSettings(AssetImportContext& context, const ExchangeAsset& asset,

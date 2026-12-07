@@ -1,0 +1,597 @@
+{
+  "objectPath": "/Game/RxBaked/MI_Baked.MI_Baked",
+  "class": "MaterialInstanceConstant",
+  "ueClass": "/Script/Engine.MaterialInstanceConstant",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxBaked/M_Baked.M_Baked",
+      "class": "Material",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "ParameterStateId": {
+      "A": 382124714,
+      "B": 1222152401,
+      "C": -408886087,
+      "D": -1165143731
+    },
+    "PhysMaterialMask": null,
+    "PhysMaterial": null,
+    "PhysicalMaterialMap": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "Parent": {
+      "objectPath": "/Game/RxBaked/M_Baked.M_Baked"
+    },
+    "NaniteOverrideMaterial": {
+      "bEnableOverride": true,
+      "OverrideMaterialEditor": null,
+      "OverrideMaterial": null,
+      "OverrideMaterialRef": null
+    },
+    "SpecularProfileOverride": null,
+    "ToonProfileOverride": null,
+    "bHasStaticPermutationResource": false,
+    "bOverrideSubsurfaceProfile": false,
+    "bOverrideSpecularProfile": false,
+    "bOverrideToonProfile": false,
+    "bOverrideBlendableLocation": false,
+    "bOverrideBlendablePriority": false,
+    "bOverridePhysMaterial": false,
+    "BlendableLocationOverride": "BL_SceneColorAfterTonemapping",
+    "BlendablePriorityOverride": 0,
+    "ScalarParameterValues": [
+      {
+        "AtlasData": {
+          "bIsUsedAsAtlasPosition": false,
+          "Curve": null,
+          "Atlas": null
+        },
+        "ParameterInfo": {
+          "Name": "Roughness",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.25,
+        "ExpressionGUID": {
+          "A": 771328588,
+          "B": 1203031128,
+          "C": -685321836,
+          "D": 613332944
+        }
+      }
+    ],
+    "VectorParameterValues": [],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "FontParameterValues": [],
+    "UserSceneTextureOverrides": [],
+    "EnumerationObjects": [],
+    "BasePropertyOverrides": {
+      "bOverride_OpacityMaskClipValue": false,
+      "bOverride_BlendMode": false,
+      "bOverride_ShadingModel": false,
+      "bOverride_DitheredLODTransition": false,
+      "bOverride_CastDynamicShadowAsMasked": false,
+      "bOverride_TwoSided": false,
+      "bOverride_bIsThinSurface": false,
+      "bOverride_OutputTranslucentVelocity": false,
+      "bOverride_bHasPixelAnimation": false,
+      "bOverride_bEnableTessellation": false,
+      "bOverride_DisplacementScaling": false,
+      "bOverride_bEnableDisplacementFade": false,
+      "bOverride_DisplacementFadeRange": false,
+      "bOverride_MaxWorldPositionOffsetDisplacement": false,
+      "bOverride_CompatibleWithLumenCardSharing": false,
+      "bOverride_UsageFlags": 0,
+      "TwoSided": false,
+      "bIsThinSurface": false,
+      "DitheredLODTransition": false,
+      "bCastDynamicShadowAsMasked": false,
+      "bOutputTranslucentVelocity": false,
+      "bHasPixelAnimation": false,
+      "bEnableTessellation": false,
+      "bEnableDisplacementFade": false,
+      "bCompatibleWithLumenCardSharing": false,
+      "BlendMode": "BLEND_Opaque",
+      "ShadingModel": "MSM_DefaultLit",
+      "OpacityMaskClipValue": 0.333299994,
+      "DisplacementScaling": {
+        "Magnitude": 4,
+        "Center": 0.5
+      },
+      "DisplacementFadeRange": {
+        "StartSizePixels": 4,
+        "EndSizePixels": 1
+      },
+      "MaxWorldPositionOffsetDisplacement": 0,
+      "UsageFlags": 4194304
+    },
+    "StaticParametersRuntime": {
+      "StaticSwitchParameters": [],
+      "MaterialLayers": {
+        "Layers": [],
+        "Blends": []
+      },
+      "bHasMaterialLayers": false
+    },
+    "ReferencedTextureGuids": [],
+    "EditorOnlyData": {
+      "subobject": "MI_GoldenEditorOnlyData",
+      "class": "/Script/Engine.MaterialInstanceEditorOnlyData",
+      "properties": {
+        "StaticParameters": {
+          "StaticComponentMaskParameters": [],
+          "TerrainLayerWeightParameters": [],
+          "MaterialLayers": {
+            "LayerStates": [],
+            "LayerNames": [],
+            "RestrictToLayerRelatives": [],
+            "RestrictToBlendRelatives": [],
+            "LayerGuids": [],
+            "LayerLinkStates": [],
+            "DeletedParentLayerGuids": []
+          }
+        }
+      }
+    },
+    "SubsurfaceProfile": null,
+    "SubsurfaceProfiles": [],
+    "SpecularProfiles": [],
+    "ToonProfiles": [],
+    "NeuralProfile": null,
+    "LightmassSettings": {
+      "EmissiveBoost": 1,
+      "DiffuseBoost": 1,
+      "ExportResolutionScale": 1,
+      "bCastShadowAsMasked": false,
+      "bOverrideCastShadowAsMasked": false,
+      "bOverrideEmissiveBoost": false,
+      "bOverrideDiffuseBoost": false,
+      "bOverrideExportResolutionScale": false
+    },
+    "TextureStreamingDataVersion": 0,
+    "TextureStreamingData": [],
+    "ReferencedDefaultTextures": [],
+    "AssetUserData": [],
+    "bIncludedInBaseGame": false,
+    "PreviewMesh": null,
+    "ThumbnailInfo": null,
+    "LayerParameterExpansion": [],
+    "ParameterOverviewExpansion": [],
+    "AssetImportData": null,
+    "LightingGuid": {
+      "A": 64354395,
+      "B": 1283711782,
+      "C": 2119756421,
+      "D": -1014003464
+    }
+  },
+  "data": {
+    "resolved": [
+      {
+        "parameter": {
+          "Name": "Roughness",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "type": "Scalar",
+        "value": 0.25
+      }
+    ],
+    "baked": {
+      "bakeSize": 16,
+      "properties": [
+        {
+          "property": "BaseColor",
+          "linear": false,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "sRGB"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "709ff7d65c4b2763cd2e2136edeb5102153f66644b1bff1d52b131000c675c17",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "Normal",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "66f217b4acc3ba7617e3c0878404d9dde434f49650ce8965e9cf95c120ac01c0",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "Metallic",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "b1a60e92fef42c93a79fb8f02aa1ba30a292f101971059aaa66f75a08a1ee54b",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "Roughness",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "0bbac54364259b2a497ada7e4a325967194eb0c62b5b2c667bb7cbad8ea564b9",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "Specular",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "e023995e458f1ce844dd00ddf4703b133e236a7594e11cfac03fe6b7d1c10f26",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "EmissiveColor",
+          "linear": true,
+          "source": {
+            "format": "RGBA16F",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "RGBA16F",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 16,
+                "sizeY": 16,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 16,
+                    "sizeY": 16,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "4bbd5f104e65b73a89d6555b1f081d40d0250c860d38f7622523b4d31a18f993",
+                        "bytes": 2048,
+                        "layout": "f16",
+                        "components": 4,
+                        "count": 256
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "Opacity",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "650e93bacca01942a5a787f2f3ec4ce560998eb7c250733601a880d7f0c11178",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "OpacityMask",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "650e93bacca01942a5a787f2f3ec4ce560998eb7c250733601a880d7f0c11178",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "property": "AmbientOcclusion",
+          "linear": true,
+          "source": {
+            "format": "BGRA8",
+            "compression": "None",
+            "lossyOrigin": null,
+            "longLat": false,
+            "numLayers": 1,
+            "numBlocks": 1,
+            "layers": [
+              {
+                "format": "BGRA8",
+                "gammaSpace": "Linear"
+              }
+            ],
+            "blocks": [
+              {
+                "blockX": 0,
+                "blockY": 0,
+                "sizeX": 1,
+                "sizeY": 1,
+                "numSlices": 1,
+                "numMips": 1,
+                "mips": [
+                  {
+                    "sizeX": 1,
+                    "sizeY": 1,
+                    "numSlices": 1,
+                    "pixels": [
+                      {
+                        "blob": "650e93bacca01942a5a787f2f3ec4ce560998eb7c250733601a880d7f0c11178",
+                        "bytes": 4,
+                        "layout": "u8",
+                        "components": 4,
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

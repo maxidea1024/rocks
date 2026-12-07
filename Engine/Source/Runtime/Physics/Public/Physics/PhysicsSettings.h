@@ -59,35 +59,57 @@ struct PhysicsSettings {
     ROCKS_PHYSICS_API static Result<void> Validate(const PhysicsSettings& settings) noexcept;
 
     // 월드 Z축 중력 가속도(cm/s²)다. 음수가 아래(−Z)다.
-    ROCKS_PROPERTY() float defaultGravityZ = DefaultPhysicsGravityZ;
+    ROCKS_PROPERTY(Edit, Category = "Constants", Units = "CentimetersPerSecondSquared")
+    float defaultGravityZ = DefaultPhysicsGravityZ;
     // 장면 하나가 담는 body 수 상한이다(넘으면 body 생성 실패).
-    ROCKS_PROPERTY() uint32 maxBodies = DefaultPhysicsMaxBodies;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Simulation", Min = 1,
+                   Help = "Maximum number of bodies in one physics scene.")
+    uint32 maxBodies = DefaultPhysicsMaxBodies;
     // broadphase가 한 step에 찾는 body 쌍 상한이다(넘으면 그 쌍의 충돌을 놓치고 경고).
-    ROCKS_PROPERTY() uint32 maxBodyPairs = DefaultPhysicsMaxBodyPairs;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Simulation", Min = 1,
+                   Help = "Maximum body pairs the broad phase finds in one step.")
+    uint32 maxBodyPairs = DefaultPhysicsMaxBodyPairs;
     // 한 step의 접촉 constraint 상한이다(넘으면 그 접촉을 놓치고 경고).
-    ROCKS_PROPERTY() uint32 maxContactConstraints = DefaultPhysicsMaxContactConstraints;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Simulation", Min = 1,
+                   Help = "Maximum contact constraints in one step.")
+    uint32 maxContactConstraints = DefaultPhysicsMaxContactConstraints;
     // World마다 미리 잡는 Jolt 임시 할당기 크기(byte)다.
-    ROCKS_PROPERTY() uint32 tempAllocatorBytes = DefaultPhysicsTempAllocatorBytes;
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Simulation", Min = 1, Units = "Bytes",
+                   Help = "Scratch memory reserved for each world's physics step.")
+    uint32 tempAllocatorBytes = DefaultPhysicsTempAllocatorBytes;
     // 시뮬레이션 접촉 hit 문턱(cm/s — UE MinDeltaVelocityForHitEvents,
     // PhysicsModule 6.4절·7.1.12절) 이다. 0보다 크면 두 body의 선속도 변화가 성분마다 모두 이 값
     // 이하인 접촉은 hit를 내지 않는다. 0이면 모두 낸다.
-    ROCKS_PROPERTY() float minDeltaVelocityForHitEvents = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Chaos Physics", Min = 0, Units = "CentimetersPerSecond")
+    float minDeltaVelocityForHitEvents = 0.0f;
     // body 각속도 상한(도/s — UE MaxAngularVelocity)이다. body가 덮어쓰지 않으면 이 값이다.
-    ROCKS_PROPERTY() float maxAngularVelocity = DefaultMaxAngularVelocityDegrees;
+    ROCKS_PROPERTY(Edit, Category = "Simulation", Min = 0, ExclusiveMin, Units = "DegreesPerSecond")
+    float maxAngularVelocity = DefaultMaxAngularVelocityDegrees;
     // body 선속도 상한(cm/s)이다. 기본은 사실상 없음(UnlimitedLinearVelocity — UE와 같다).
-    ROCKS_PROPERTY() float maxLinearVelocity = UnlimitedLinearVelocity;
+    ROCKS_PROPERTY(Edit, Category = "Simulation", Min = 0, ExclusiveMin,
+                   Units = "CentimetersPerSecond",
+                   Help = "Linear speed limit of bodies that do not override it.")
+    float maxLinearVelocity = UnlimitedLinearVelocity;
     // 반발 문턱(cm/s² — UE Chaos RestitutionThreshold, CVar p.CollisionRestitutionThreshold)이다.
     // step마다 × dt로 속도 문턱이 된다.
-    ROCKS_PROPERTY() float restitutionThreshold = DefaultPhysicsRestitutionThreshold;
+    ROCKS_PROPERTY(
+        Edit, Category = "Simulation", Min = 0, Units = "CentimetersPerSecondSquared",
+        Help = "Contacts closing slower than this value times the step time do not bounce.")
+    float restitutionThreshold = DefaultPhysicsRestitutionThreshold;
     // 마찰·반발 결합 방식이다(UE 기본 Average·Average).
-    ROCKS_PROPERTY() CombineMode frictionCombineMode = CombineMode::Average;
-    ROCKS_PROPERTY() CombineMode restitutionCombineMode = CombineMode::Average;
+    ROCKS_PROPERTY(Edit, Category = "Simulation")
+    CombineMode frictionCombineMode = CombineMode::Average;
+    ROCKS_PROPERTY(Edit, Category = "Simulation")
+    CombineMode restitutionCombineMode = CombineMode::Average;
     // 상자 충돌 margin(둥근 모서리) 비율과 상한(cm)이다(UE SolverOptions.CollisionMarginFraction·
     // CollisionMarginMax).
-    ROCKS_PROPERTY() float collisionMarginFraction = DefaultPhysicsCollisionMarginFraction;
-    ROCKS_PROPERTY() float collisionMarginMax = DefaultPhysicsCollisionMarginMax;
+    ROCKS_PROPERTY(Edit, Category = "Chaos Physics|Solver Options", Min = 0)
+    float collisionMarginFraction = DefaultPhysicsCollisionMarginFraction;
+    ROCKS_PROPERTY(Edit, Category = "Chaos Physics|Solver Options", Min = 0, Units = "Centimeters")
+    float collisionMarginMax = DefaultPhysicsCollisionMarginMax;
     // body dofMode Default의 자유도다(UE DefaultDegreesOfFreedom — 기본 Full3D).
-    ROCKS_PROPERTY() SettingsDof defaultDegreesOfFreedom = SettingsDof::Full3D;
+    ROCKS_PROPERTY(Edit, Category = "Simulation")
+    SettingsDof defaultDegreesOfFreedom = SettingsDof::Full3D;
 };
 
 // Physics 모듈의 리플렉션 타입(PhysicsSettings)을 registration에 등록한다
