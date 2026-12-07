@@ -4,17 +4,30 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
+#include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/DetachedPath.h>
+#include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
 
 namespace rocks::editor {
 
-// undo 기록 하나의 (객체, 최상위 필드)
-// 칸이다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.4절).
+// undo 기록 하나의 (객체, 최상위 필드) 칸이다(Docs/Design/RocksStrata/15-Transactions.ko.md
+// 15.4절). 값 필드는 box, 강한 참조 필드는 reference가 기록이다(둘 중 하나 — 17.11절 ST4c3b).
 struct TransactionField {
+    explicit TransactionField(Allocator& allocator) noexcept : pins(allocator) {
+    }
+
     Guid field{};
     // 기록 값 상자다(CaptureUndoValue — 교환 뒤에는 반대쪽 값을 담는다).
     UniquePtr<DetachedValue> box;
+    // 강한 참조 필드의 기록이다(CaptureUndoReferences — 같은 교환 규칙).
+    UniquePtr<UndoReferenceValue> reference;
+    // reference가 담은 반대쪽 handle의 고정이다(17.11절 A2 — 같은 Transaction의 구조 단계가 덮는
+    // handle은 고정하지 않는다).
+    Array<RootRef<Object>> pins;
+    // 예산 계수다(값 상자 1, 참조 기록은 기록 때 handle 수 — 최소 1).
+    usize weight = 1;
     // 기록을 만든 편집의 일련번호다(EditBatch::serial — 잠정 기록의 짝).
     uint64 serial = 0;
     // 편집이 이 객체를 실제로 써서 확정됐다(잠정이면 거짓).
@@ -34,8 +47,25 @@ struct TransactionTarget {
     bool redoSide = false;
 };
 
+// Transaction의 단계 하나다(17.11절 ST4c3b): 값 단계(targets — (객체, 필드)마다 첫 기록) 또는 구조
+// 단계(structural). 구조 단계를 더하면 앞 값 단계가 봉인되고 이후 편집은 새 값 단계를 연다.
+struct TransactionStep {
+    explicit TransactionStep(Allocator& allocator) noexcept : targets(allocator) {
+    }
+
+    bool IsStructural() const noexcept {
+        return structural.Get() != nullptr;
+    }
+
+    Array<UniquePtr<TransactionTarget>> targets;
+    UniquePtr<StructuralStep> structural;
+    // 구조 단계의 교환 상태다(값 대상의 redoSide와 같은 뜻).
+    bool redoSide = false;
+};
+
 // undo·redo 단위 하나다(UE FTransaction — 15.2절). TransactionHistory가 만들고 소유한다. 기록은
-// 객체마다 최상위 필드 상자이고 적용은 상자와 객체 값의 교환이다(CN-D28).
+// 순서 있는 단계 목록이고 적용은 단계마다 상자·참조 기록과 객체 값의 교환(CN-D28) 또는 구조
+// 단계의 쪽 뒤집기다.
 class ROCKS_EDITORBACKEND_API Transaction {
 public:
     Transaction(Allocator& allocator, uint64 id) noexcept;
@@ -55,15 +85,22 @@ public:
         return context_.View();
     }
 
-    usize TargetCount() const noexcept {
-        return targets_.Size();
+    // 단계 수와 모든 값 단계의 대상 수다.
+    usize StepCount() const noexcept {
+        return steps_.Size();
     }
 
-    // 상자 수(예산 단위 — 15.5절)와 확정된 기록 수다.
+    usize TargetCount() const noexcept;
+
+    // 예산 계수(15.5절 — 값 상자 1, 참조 기록은 handle 수, 구조 단계는 그 BoxCount)와 확정된 기록
+    // 수(확정된 값 기록 + 구조 단계 수 — 0이면 빈 Transaction)다.
     usize BoxCount() const noexcept;
     usize ConfirmedCount() const noexcept;
 
-    // 기록하지 못한 필드가 있었다(강한 참조·할당 실패 — 그 필드는 되돌리지 못한다).
+    // 구조 단계가 있는지다.
+    bool HasStructural() const noexcept;
+
+    // 기록하지 못한 필드가 있었다(받지 않는 참조 모양·할당 실패 — 그 필드는 되돌리지 못한다).
     bool IsIncomplete() const noexcept {
         return incomplete_;
     }
@@ -75,7 +112,7 @@ private:
     uint64 id_ = 0;
     String title_;
     String context_;
-    Array<UniquePtr<TransactionTarget>> targets_;
+    Array<UniquePtr<TransactionStep>> steps_;
     bool incomplete_ = false;
 };
 

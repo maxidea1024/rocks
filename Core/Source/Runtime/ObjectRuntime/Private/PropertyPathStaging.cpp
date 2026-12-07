@@ -72,6 +72,58 @@ void PreparedReferences::Reset() noexcept {
     transaction_ = nullptr;
 }
 
+Result<void> AppendReferenceChanges(const PreparedReferences& stage,
+                                    HashMap<ObjectHandle, usize>& counts,
+                                    Array<BatchTargetCheck>& targets,
+                                    Array<BatchEdgeChange>& edges) noexcept {
+    counts.Clear();
+    for (const ObjectHandle previous : stage.Previous()) {
+        if (!previous.IsNull()) {
+            auto found = counts.FindOrAdd(previous, usize{0});
+            if (!found) {
+                return Result<void>::Failure(found.Error());
+            }
+
+            ++*found.Value().value;
+        }
+    }
+
+    for (const ObjectHandle current : stage.Current()) {
+        if (current.IsNull()) {
+            continue;
+        }
+
+        usize* remaining = counts.Find(current);
+        if (remaining != nullptr && *remaining != 0) {
+            --*remaining;
+            continue;
+        }
+
+        if (auto pushed = targets.TryPushBack(BatchTargetCheck{current, stage.TargetType()});
+            !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = edges.TryPushBack(BatchEdgeChange{ObjectHandle{}, current}); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 짝을 찾지 못하고 남은 옛 대상이 빠지는 간선이다.
+    for (const ObjectHandle previous : stage.Previous()) {
+        usize* remaining = previous.IsNull() ? nullptr : counts.Find(previous);
+        if (remaining != nullptr && *remaining != 0) {
+            --*remaining;
+            if (auto pushed = edges.TryPushBack(BatchEdgeChange{previous, ObjectHandle{}});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 namespace detail {
 
 Result<void> PathCursor::BindReferences(void* container, const ReferenceStageOps& ops,

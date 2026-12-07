@@ -221,6 +221,7 @@ LaneUiRenderer::LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
 }
 
 LaneUiRenderer::~LaneUiRenderer() noexcept {
+    ClearMaterials();
     // 대기 중인 추적 업로드를 handle Retire보다 먼저 제출한다(lane FIFO — 장치 Retire의 마지막
     // 사용은 그때까지 제출한 fence다, Device.h Retire 계약).
     PostUploadSubmit();
@@ -597,6 +598,7 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
         target.width = source.width;
         target.height = source.height;
         target.clear = source.clear;
+        target.materialTime = buffer.MaterialTime();
         auto batch = CopyBatch(arena, *source.batch);
         auto passes = arena.TryNewArray<UiFramePass>(source.passCount);
         if (!batch || !passes) {

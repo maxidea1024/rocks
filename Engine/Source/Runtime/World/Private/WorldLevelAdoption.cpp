@@ -261,8 +261,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         bool parentScene = inside && batch.components[*parentIndex].scene;
         bool parentStatic = inside && batch.components[*parentIndex].staticMobility;
         if (!inside && batch.restore && component.scene) {
-            const ComponentRecord* parentRecord = componentRecords_.Find(component.parent.slot);
-            if (parentRecord != nullptr && parentRecord->component == component.parent) {
+            if (IsLiveSceneComponent(component.parent)) {
                 auto mobility =
                     With<SceneComponent>(component.parent, [](SceneComponent& value) noexcept {
                         return value.mobility_ == ComponentMobility::Static;
@@ -284,16 +283,28 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         }
     }
 
-    // 묶음 밖 부모는 이미 있는 계층이라 새 Component를 담지 않으므로 거기서 멈춘다.
+    // 묶음 밖 부모(구조 복원)는 이미 있는 계층이라 새 Component를 담지 않는다 — 순환은 볼 필요가
+    // 없고 그 사슬 길이만 깊이에 더한다.
     for (const BatchComponent& component : batch.components) {
         ObjectHandle current = component.parent;
-        for (uint32 depth = 0; !current.IsNull(); ++depth) {
+        uint32 depth = 0;
+        while (!current.IsNull()) {
             if (current == component.handle || depth >= SceneComponent::MaxHierarchyDepth) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
             const uint32* next = batch.componentIndex.Find(current.slot);
-            current = next == nullptr ? ObjectHandle{} : batch.components[*next].parent;
+            if (next == nullptr || batch.components[*next].handle != current) {
+                depth += SceneChainLength(current);
+                if (depth > SceneComponent::MaxHierarchyDepth) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                break;
+            }
+
+            current = batch.components[*next].parent;
+            ++depth;
         }
     }
 

@@ -87,11 +87,22 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
         return Result<ObjectHandle>::Failure(loaded.Error());
     }
 
-    // 실패하면 root를 놓아 로드한 객체가 회수되고 슬롯은 다시 붙잡힌다.
+    // 장부에 넣기 전 실패는 로드한 노드를 모두 파괴 요청한다(회수 뒤 슬롯이 다시 붙잡힌다).
     RootRef<Object> root = Move(loaded.Value());
     const ObjectHandle actor = root.Handle();
+    auto discard = [&](ErrorCode error) noexcept {
+        DiscardRestored(actor);
+        root.Reset();
+        return Result<ObjectHandle>::Failure(error);
+    };
+
+    // hold 밖 handle(빈 hold·다른 객체의 hold — 보통 생성)은 되살리기가 아니다.
+    if (!HoldsHandle(hold, actor)) {
+        return discard(ErrorCode::InvalidArgument);
+    }
+
     if (!With<Actor>(actor, [](Actor&) noexcept {})) {
-        return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);
+        return discard(ErrorCode::TypeMismatch);
     }
 
     usize count = 0;
@@ -109,7 +120,7 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
         return objects_.InsertReferenceAt(Access(), level, owner.actors_, position, actor);
     });
     if (!inserted) {
-        return Result<ObjectHandle>::Failure(inserted.Error());
+        return discard(inserted.Error());
     }
 
     RenumberLevelPositions(level, usize{position} + 1);
@@ -122,7 +133,7 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
         }
 
         RenumberLevelPositions(level, position);
-        return Result<ObjectHandle>::Failure(error);
+        return discard(error);
     };
 
     detail::ActorBatch batch(allocator_);
@@ -207,15 +218,23 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
 
     RootRef<Object> root = Move(loaded.Value());
     const ObjectHandle component = root.Handle();
+    auto discard = [&](ErrorCode error) noexcept {
+        DiscardRestored(component);
+        root.Reset();
+        return Result<ObjectHandle>::Failure(error);
+    };
+
     auto unowned = With<Component>(
         component, [](Component& value) noexcept { return value.world_ == nullptr; });
     auto outer = objects_.GetOuter(Access(), component);
-    if (!unowned || !unowned.Value() || !outer || outer.Value() != actor) {
-        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    if (!HoldsHandle(hold, component) || !unowned || !unowned.Value() || !outer ||
+        outer.Value() != actor) {
+        return discard(ErrorCode::InvalidArgument);
     }
 
-    // 저장된 부착 부모다. 이 World 장부의 SceneComponent이고 Mobility 규칙에 맞으면 다시 붙이고
-    // (17.7절), 아니면 비운다. 자식 목록 용량은 장부에 넣기 전에 확보한다.
+    // 저장된 부착 부모다. 이 World 장부의 파괴 대기 아닌 SceneComponent이고 Mobility 규칙에 맞으면
+    // 다시 붙이고(17.7절), 아니면 Warning과 함께 비운다. 부모 사슬이 깊이 한도를 넘으면
+    // 거부한다(AttachTo와 같다). 자식 목록 용량은 장부에 넣기 전에 확보한다.
     ObjectHandle parent;
     bool staticChild = false;
     const bool scene =
@@ -224,33 +243,42 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
             staticChild = value.mobility_ == ComponentMobility::Static;
         }));
     if (!parent.IsNull()) {
-        const ComponentRecord* parentRecord = componentRecords_.Find(parent.slot);
         bool keep = false;
-        if (scene && parentRecord != nullptr && parentRecord->component == parent) {
+        if (scene && IsLiveSceneComponent(parent)) {
+            if (SceneChainLength(parent) > SceneComponent::MaxHierarchyDepth) {
+                return discard(ErrorCode::InvalidArgument);
+            }
+
             auto reserved = With<SceneComponent>(parent, [&](SceneComponent& value) noexcept {
                 keep = !staticChild || value.mobility_ == ComponentMobility::Static;
                 return keep ? value.children_.TryEnsureCapacity(value.children_.Size() + 1)
                             : Result<void>::Success();
             });
             if (!reserved && reserved.Error() == ErrorCode::OutOfMemory) {
-                return Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
+                return discard(ErrorCode::OutOfMemory);
             }
 
             keep = keep && reserved;
         }
 
         if (!keep) {
+            LogContextScope context("World", Name());
+            Log::Warning(
+                LogWorld,
+                "Restored component #{Slot} cannot reattach to its saved parent #{Parent}; "
+                "it is left unattached ({Code})",
+                component.slot, parent.slot, DiagRestoreParentDropped);
             parent = ObjectHandle{};
         }
     }
 
     // 타입 규칙·EditorOnly(23.2절) — 등록 전이라 hook을 하나도 부르지 않는다.
     if (auto allowed = CheckComponentRules(actor, component); !allowed) {
-        return Result<ObjectHandle>::Failure(allowed.Error());
+        return discard(allowed.Error());
     }
 
     if (auto recorded = RecordComponent(actor, component); !recorded) {
-        return Result<ObjectHandle>::Failure(recorded.Error());
+        return discard(recorded.Error());
     }
 
     // 레코드 목록과 Actor 배열은 같은 순서다. RecordComponent가 끝에 넣은 것을 position으로 옮긴다.
@@ -276,7 +304,7 @@ Result<ObjectHandle> World::RestoreComponent(ObjectHandle actor, Span<const uint
     });
     if (!owned) {
         ForgetRecordedComponent(actor, component);
-        return Result<ObjectHandle>::Failure(owned.Error());
+        return discard(owned.Error());
     }
 
     if (scene) {

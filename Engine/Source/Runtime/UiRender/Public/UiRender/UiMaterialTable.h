@@ -123,7 +123,8 @@ struct UiMaterialContext {
     // Project 집합에 UI 묶음(UiMaterialVertex 순열 0, UiMaterialPixel 순열 0·1)이 모두 있는가다.
     // null이면 Incomplete다.
     bool (*bundleComplete)(void* user, uint64 bundleId) = nullptr;
-    // 텍스처 렌더 handle 상태다. null이면 Ready다.
+    // 텍스처 렌더 handle 상태다. null이면 Ready다. Retire된 handle은 Retired, 표에 없는 handle은
+    // Failed를 돌려줘야 한다(텍스처 칸 갱신을 놓친 행이 흰색으로 그려지지 않는다).
     render::RenderResourceState (*textureState)(void* user, render::RenderHandle texture) = nullptr;
 };
 
@@ -146,8 +147,8 @@ struct UiMaterialRow {
     Array<float> constants;
     UiMaterialVerdict verdict = UiMaterialVerdict::Wait;
     UiMaterialReason reason = UiMaterialReason::NoContext;
-    // 판정·원인·렌더 상태·상수·텍스처가 바뀔 때마다 오른다(b3b GPU 상태가 이 값으로 다시
-    // 만든다).
+    // 판정·원인·렌더 상태·상수·텍스처가 바뀔 때마다 오른다. 행을 다시 만들면(새 generation) 0부터
+    // 다시 시작하므로 GPU 상태 키는 id(generation 포함)와 revision이다.
     uint64 revision = 0;
     // Warning을 남긴 원인 비트다(머티리얼마다 원인마다 한 번 — 41.4절 b3 3항).
     uint32 warnedReasons = 0;
@@ -189,9 +190,11 @@ public:
         return hasContext_;
     }
 
-    // 머티리얼을 넣고 판정한다. 쿠킹 데이터 손상은 오류가 아니라 Skip(Failed)이다. 오류:
-    // InvalidArgument(null id, textures 수 < referencedTextureCount), AlreadyExists(같은 index가
-    // 살아 있음), StaleHandle(그 index의 지난 generation 이하), 할당 실패(표는 그대로).
+    // 머티리얼을 넣고 판정한다. 쿠킹 데이터 손상은 오류가 아니라 Skip(Failed)이다. 같은 index에
+    // 살아 있는 행보다 새 generation이면 옛 행을 놓고 대체한다(해제 작업을 놓친 경우 — Warning).
+    // 오류: InvalidArgument(null id, textures 수 < referencedTextureCount), AlreadyExists(같은 id가
+    // 살아 있음), StaleHandle(그 index의 지난 generation 미만), 행 할당 실패(표는 그대로), 텍스처
+    // 칸 복사 실패(행은 Skip(Failed)로 남는다).
     Result<void> Create(UiMaterialId id, UiMaterialSource&& source,
                         Span<const UiMaterialTextureInput> textures) noexcept;
 
@@ -204,6 +207,10 @@ public:
     // 텍스처 칸만 바꾼다(텍스처 크기 변경·해제 — 41.11절 4항). 오류는 Update와 같다.
     Result<void> UpdateTextures(UiMaterialId id,
                                 Span<const UiMaterialTextureInput> textures) noexcept;
+
+    // 모든 머티리얼을 지우고 generation 기록도 비운다(발급자 LaneUiRenderer가 사라질 때 — 새
+    // 발급자가 generation 1부터 다시 쓴다).
+    void Clear() noexcept;
 
     // 머티리얼을 지운다. 대체 머티리얼이면 대체도 지운다. 모르는 id는 무시한다.
     void Release(UiMaterialId id) noexcept;
@@ -224,6 +231,10 @@ public:
     const UiMaterialRow* FindDefault() const noexcept {
         return Find(default_);
     }
+
+    // 살아 있고 artifact를 고른 행 가운데 bundleId 셰이더 묶음을 쓰는 것이 있는가다(렌더러가 쓰지
+    // 않는 묶음의 파이프라인을 놓는다 — 41.11절 10항).
+    bool UsesBundle(uint64 bundleId) const noexcept;
 
     uint32 LiveCount() const noexcept {
         return liveCount_;

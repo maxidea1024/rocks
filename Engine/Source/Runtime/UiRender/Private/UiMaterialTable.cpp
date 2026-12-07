@@ -217,7 +217,7 @@ Result<void> UiMaterialTable::Create(UiMaterialId id, UiMaterialSource&& source,
         }
     }
 
-    if (alive_[id.index]) {
+    if (alive_[id.index] && id.generation == generations_[id.index]) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -225,11 +225,17 @@ Result<void> UiMaterialTable::Create(UiMaterialId id, UiMaterialSource&& source,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    UiMaterialRow& row = rows_[id.index];
-    if (auto copied = CopyTextures(row, textures); !copied) {
-        return copied;
+    // 발급자(게임 lane SlotArray)가 하나이고 generation이 단조 증가하므로, 살아 있는 행보다 새
+    // generation이면 그 행의 해제 작업을 놓친 것이다(게시 실패) — 옛 행을 놓고 대체한다.
+    if (alive_[id.index]) {
+        Log::Warning(LogUiMaterial,
+                     "UI material {Index}:{Generation} replaces generation {Old} whose release "
+                     "never reached the render lane",
+                     id.index, id.generation, generations_[id.index]);
+        Release(UiMaterialId{id.index, generations_[id.index]});
     }
 
+    UiMaterialRow& row = rows_[id.index];
     row.source = Move(source);
     row.artifact = nullptr;
     row.traits = material::MaterialShaderTraitsFixed{};
@@ -243,6 +249,17 @@ Result<void> UiMaterialTable::Create(UiMaterialId id, UiMaterialSource&& source,
     generations_[id.index] = id.generation;
     alive_[id.index] = true;
     ++liveCount_;
+    // 텍스처 칸을 복사하지 못하면 행을 Skip(Failed)으로 남긴다(게임 lane은 id를 살아 있다고 안다
+    // — 조용히 대체하지 않고 원인을 남긴다).
+    if (auto copied = CopyTextures(row, textures); !copied) {
+        row.textures.Clear();
+        row.verdict = UiMaterialVerdict::Skip;
+        row.reason = UiMaterialReason::Failed;
+        ++row.revision;
+        WarnOnce(id.index, UiMaterialReason::Failed, "texture slots could not be copied");
+        return copied;
+    }
+
     Evaluate(id.index);
     return Result<void>::Success();
 }
@@ -298,6 +315,20 @@ Result<void> UiMaterialTable::UpdateTextures(UiMaterialId id,
     return Result<void>::Success();
 }
 
+void UiMaterialTable::Clear() noexcept {
+    for (uint32 index = 0; index < alive_.Size(); ++index) {
+        if (alive_[index]) {
+            Release(UiMaterialId{index, generations_[index]});
+        }
+    }
+
+    // 새 발급자(새 LaneUiRenderer)가 generation 1부터 다시 쓴다.
+    generations_.Clear();
+    alive_.Clear();
+    rows_.Clear();
+    default_ = NoUiMaterial;
+}
+
 void UiMaterialTable::Release(UiMaterialId id) noexcept {
     if (!IsLive(id)) {
         return;
@@ -337,6 +368,17 @@ const UiMaterialRow* UiMaterialTable::Find(UiMaterialId id) const noexcept {
     return IsLive(id) ? &rows_[id.index] : nullptr;
 }
 
+bool UiMaterialTable::UsesBundle(uint64 bundleId) const noexcept {
+    for (uint32 index = 0; index < alive_.Size(); ++index) {
+        if (alive_[index] && rows_[index].artifact != nullptr &&
+            rows_[index].bundleId == bundleId) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool UiMaterialTable::IsLive(UiMaterialId id) const noexcept {
     return !id.IsNull() && id.index < alive_.Size() && alive_[id.index] &&
            generations_[id.index] == id.generation;
@@ -361,8 +403,8 @@ void UiMaterialTable::WarnOnce(uint32 index, UiMaterialReason reason, const char
 
     row.warnedReasons |= ReasonBit(reason);
     Log::Warning(LogUiMaterial,
-                 "UI material {Index}:{Generation} cannot draw ({Reason}: {Detail}); the default "
-                 "material draws instead",
+                 "UI material {Index}:{Generation} cannot draw ({Reason}: {Detail}); it falls "
+                 "back",
                  index, generations_[index], UiMaterialReasonName(reason), detail);
 }
 
@@ -441,7 +483,14 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
         extents_[slot] = material::MaterialTextureExtent{};
         const uint32 reference =
             material::MaterialTextureReference(artifact, source.parameters.View(), slot);
-        if (reference == material::NoMaterialReference || reference >= row.textures.Size()) {
+        if (reference == material::NoMaterialReference) {
+            continue;
+        }
+
+        // 쿠킹 참조 번호는 칸 수 검사(referencedTextureCount 이상)로 늘 있다. 그 밖은 런타임
+        // 칸(b4)인데 넘기지 않은 칸이면 흰색으로 그리지 않고 실패다.
+        if (reference >= row.textures.Size()) {
+            textureFailure = "a runtime texture slot is missing";
             continue;
         }
 

@@ -521,12 +521,12 @@ public:
     // 이름과 부딪히지 않는다). 회수가 끝나면 슬롯이 붙잡혀 같은 handle로 되살릴 수 있다
     // (RestoreActor). hold는 Registry보다 먼저 놓아야 한다.
     //
-    // 비어 있지 않은 hold는 그 Actor를 이미 붙잡은 것만 받고 다시 등록하지 않는다(되살린 뒤에도
-    // 등록이 남는다 — redo가 같은 hold를 쓴다).
+    // 되살린 뒤에도 등록이 남으므로(17.4절) 기록은 되살린 뒤 hold를 놓는다(Release — 살아 있는
+    // 슬롯은 등록만 지운다). 그래야 같은 객체의 다음 삭제(redo·새 삭제)가 빈 hold에 다시 등록한다.
     //
-    // 오류: hold가 비어 있지 않은데 actor를 붙잡지 않았거나 Actor가 이미 파괴 대기면
-    // InvalidArgument, 이 World의 Actor가 아니면 StaleHandle, 등록
-    // 오류(ObjectRegistry::HoldSlots)는 그 오류. 실패하면 아무것도 바꾸지 않는다.
+    // 오류: hold가 비어 있지 않거나 Actor가 이미 파괴 대기면 InvalidArgument, 이 World의 Actor가
+    // 아니면 StaleHandle, 등록 오류(ObjectRegistry::HoldSlots — 다른 hold가 아직 붙잡은 슬롯
+    // InvalidArgument 등)는 그 오류. 실패하면 아무것도 바꾸지 않는다.
     //
     // 사용 예(삭제 기록):
     //   ObjectSlotHold hold;
@@ -781,9 +781,11 @@ public:
     //
     // 오류: 편집 World가 아니면 Unsupported, Created World InvalidArgument·종료 중 ShuttingDown·
     // hook 안 Busy, 모르거나 파괴 대기인 Level StaleHandle, 로드 오류(이름 점유 AlreadyExists,
-    // 붙잡히지 않은 슬롯 InvalidArgument 등 — LoadObjectGraph), 노드 1이 Actor가 아니면
-    // TypeMismatch, 편입 검증 오류(Entity ID 겹침 AlreadyExists 등). 실패하면 World는 그대로이고
-    // 로드한 객체는 회수되어 슬롯이 다시 붙잡힌다(다시 시도할 수 있다).
+    // 붙잡히지 않은 슬롯 InvalidArgument 등 — LoadObjectGraph), 되살린 Actor가 hold에 없으면(빈
+    // hold·다른 객체의 hold — 새 handle로 조용히 만들지 않는다) InvalidArgument, 노드 1이 Actor가
+    // 아니면 TypeMismatch, 편입 검증 오류(Entity ID 겹침 AlreadyExists 등). 실패하면 World는
+    // 그대로이고 로드한 노드는 모두 파괴 요청된다 — 회수(Collect) 뒤 슬롯이 다시 붙잡혀 다시 시도할
+    // 수 있다.
     //
     // 사용 예(삭제 undo):
     //   auto restored = world.RestoreActor(level, record.snapshot.View(), record.externals.View(),
@@ -855,20 +857,22 @@ public:
 
     // 되살릴 수 있게 Component 파괴를 요청한다(DestroyActor(actor, hold)와 같은 규칙 —
     // CollectSubtree(component) 등록, 정리 뒤 이름 놓기). 오류: hold가 비어 있지 않거나 이미 파괴
-    // 대기(소유 Actor의 파괴 포함)면 InvalidArgument(비어 있지 않은 hold는 그 Component를 붙잡은
-    // 것만 받는다 — redo), 이 World의 Component가 아니면 StaleHandle,
+    // 대기(소유 Actor의 파괴 포함)면 InvalidArgument, 이 World의 Component가 아니면 StaleHandle,
     // 장부 밖 객체면 InvalidArgument, 등록 오류는 그 오류.
     Result<void> DestroyComponent(ObjectHandle component, ObjectSlotHold& hold) noexcept;
 
     // 삭제한 Component를 같은 이름·handle로 되살린다(RestoreActor와 같은 규칙 — 17.7절). snapshot은
     // CollectSubtree(component) graph이고 노드 1의 Outer가 actor다. Actor Component 목록의
     // position에 넣고(범위 밖이면 끝 + Warning) AddComponent의 등록 경로(타입 규칙·클러스터·등록·
-    // 시스템 상태)를 탄다. 저장된 부착 부모가 이 World의 SceneComponent면 다시 붙인다(아니면
-    // 비운다).
+    // 시스템 상태)를 탄다. 저장된 부착 부모가 이 World 장부의 파괴 대기 아닌 SceneComponent이고
+    // Mobility 규칙에 맞으면 다시 붙이고, 아니면 Warning(DiagRestoreParentDropped)과 함께 비운다.
     //
     // 오류: 편집 World가 아니면 Unsupported, 모르는 Actor StaleHandle, 파괴 대기 Actor Destroyed,
-    // 로드 오류(이름 점유 AlreadyExists 등), 노드 1이 Component가 아니거나 Outer가 actor가 아니면
-    // InvalidArgument, 타입 규칙 오류. 실패하면 World는 그대로다.
+    // 로드 오류(이름 점유 AlreadyExists 등), 되살린 Component가 hold에 없거나 노드 1이 Component가
+    // 아니거나 Outer가 actor가 아니거나 부모 사슬이 SceneComponent::MaxHierarchyDepth를 넘으면
+    // InvalidArgument, 타입 규칙 오류. 그때 World는 그대로이고 로드한 노드는 파괴 요청된다(회수 뒤
+    // 다시 시도). 등록 뒤 단계(AdvanceComponent — 등록 hook·시스템 상태)의 실패는 AddComponent와
+    // 같이 그 오류를 돌려주고 Component는 World에 남는다(원인은 로그에 있다).
     Result<ObjectHandle> RestoreComponent(ObjectHandle actor, Span<const uint8> snapshot,
                                           Span<const ObjectHandle> imports,
                                           const ObjectSlotHold& hold, uint32 position) noexcept;
@@ -1245,8 +1249,16 @@ private:
     void RequestDestroyOwned(ObjectHandle object) noexcept;
     // 회수 요청한 부분 트리의 이름을 놓는다(실패는 Warning — 이름은 회수 때 풀린다).
     void DiscardOwnedNames(ObjectHandle object) noexcept;
-    // hold가 handle을 붙잡았는지다(redo가 같은 hold를 다시 쓰는지 가린다 — O(hold 크기)).
+    // hold가 handle을 붙잡았는지다(되살린 루트가 hold의 슬롯인지 — O(hold 크기)).
     static bool HoldsHandle(const ObjectSlotHold& hold, ObjectHandle handle) noexcept;
+    // 장부에 넣기 전 실패한 구조 복원의 로드 결과를 정리한다: 부분 트리의 노드마다 안쪽부터 파괴
+    // 요청한다(클러스터 소속은 루트가 살아 있으면 함께 살아 남으므로 루트만 놓으면 고아로 남는다).
+    void DiscardRestored(ObjectHandle root) noexcept;
+    // 이 World 장부의 파괴 대기 아닌 SceneComponent인지다(구조 복원의 바깥 부모 — 17.7절).
+    bool IsLiveSceneComponent(ObjectHandle component) noexcept;
+    // start부터 부모 사슬을 따라 센 SceneComponent 수다(start 포함, null이면 0).
+    // MaxHierarchyDepth를 넘으면 MaxHierarchyDepth + 1에서 멈춘다.
+    uint32 SceneChainLength(ObjectHandle start) noexcept;
     // 우회 파괴된 Component를 파괴 큐에 한 번만 넣는다(Component 색인에 없거나 이미 넣었으면
     // 거짓).
     bool QueueBypassedComponent(ObjectHandle component) noexcept;

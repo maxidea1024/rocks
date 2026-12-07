@@ -7,11 +7,22 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <UiRender/UiFramePacket.h>
+#include <UiRender/UiMaterialPass.h>
 #include <UiRender/UiMaterialTable.h>
 
 namespace rocks::ui {
 
 class UiScenePassContext;
+
+namespace detail {
+
+struct UiMaterialBinding;
+struct UiMaterialGpuCache;
+struct UiMaterialGpuState;
+struct UiMaterialPipeline;
+struct UiMaterialReport;
+
+} // namespace detail
 
 } // namespace rocks::ui
 
@@ -50,6 +61,12 @@ public:
         uint64 targetsFailed = 0;
         uint64 passesRecorded = 0;
         uint64 commandsSkipped = 0;
+        // 머티리얼 명령을 미리 풀 때 고른 결과의 수다(41.11절 b3b 12항): 자기·대체 머티리얼, tint
+        // 단색, 기다림. 기록 중 clip이 비거나 샘플러 묶기가 실패해 그리지 않은 명령도 든다(그린
+        // 수가 아니다). 장치 텍스처를 풀지 못한 명령은 commandsSkipped로 센다.
+        uint64 materialDraws = 0;
+        uint64 materialTints = 0;
+        uint64 materialWaits = 0;
     };
 
     explicit UiLaneRenderer(Allocator& allocator) noexcept;
@@ -60,16 +77,20 @@ public:
 
     // 렌더 lane에서 연다: UI 파이프라인(format 색 대상), 텍스처 slot, 그래프 자원 풀. 닫히거나 다른
     // 집합으로 다시 만들 때까지 shaders에 lease를 잡는다(ShaderSetSlot — 교체로 Retire되어도 그
-    // 사이 파괴되지 않는다). 실패: 셰이더 집합이 Ready가 아니거나 Retire되었으면 NotReady, UI
-    // 셰이더가 없으면 NotFound, 장치 오류는 그 오류.
+    // 사이 파괴되지 않는다). project는 UI 머티리얼 묶음이 든 Project 셰이더 집합이다(없으면 null —
+    // 머티리얼 명령은 tint 단색, Warning 한 줄, 41.11절 6항). 있으면 Close까지 lease를 잡는다.
+    // 머티리얼 판정 문맥은 첫 AddPasses가 설치한다(렌더 handle 표가 필요하다 — 41.11절 b3b 1항).
+    // 실패: 셰이더 집합(project 포함)이 Ready가 아니거나 Retire되었으면 NotReady, UI 셰이더가
+    // 없으면 NotFound, 장치 오류는 그 오류.
     Result<void> Open(graphics::Device& device, render::ShaderSet& shaders,
-                      graphics::PixelFormat format) noexcept;
-    // resources의 지금 집합으로 연다. 프레임마다(Render 맨 앞) resources.ApplyShaderUpdates를 불러
-    // 감시 재컴파일의 셰이더 교체를 받고, 바뀌면 UI 파이프라인을 새 집합으로 다시
-    // 만든다(ShaderSystem 16.3절 SSD76 — Docs/Design/UiToolkit 18.4절). 다시 만들지 못하면 옛
-    // 파이프라인으로 계속 그리고 그 집합은 다음 교체까지 다시 시도하지 않는다. resources는 이
-    // 객체가 닫힐 때까지 산다. 교체를 스스로 받는 처리기(자기 그래프에 AddPasses로 UI를 더하는
-    // 경우)는 ShaderSet 판 Open과 ReloadShaders를 쓴다.
+                      graphics::PixelFormat format, render::ShaderSet* project = nullptr) noexcept;
+    // resources의 지금 집합과 Project 집합(ProjectShaders — 없으면 null)으로 연다.
+    // 프레임마다(Render 맨 앞) resources.ApplyShaderUpdates를 불러 감시 재컴파일의 셰이더 교체를
+    // 받고, 바뀌면 UI 파이프라인을 새 집합으로 다시 만든다(ShaderSystem 16.3절 SSD76 —
+    // Docs/Design/UiToolkit 18.4절). 다시 만들지 못하면 옛 파이프라인으로 계속 그리고 그 집합은
+    // 다음 교체까지 다시 시도하지 않는다. resources는 이 객체가 닫힐 때까지 산다. 교체를 스스로
+    // 받는 처리기(자기 그래프에 AddPasses로 UI를 더하는 경우)는 ShaderSet 판 Open과 ReloadShaders를
+    // 쓴다.
     Result<void> Open(graphics::Device& device, render::EngineRenderResources& resources,
                       graphics::PixelFormat format) noexcept;
     // shaders로 UI 파이프라인을 다시 만든다(셰이더 교체 뒤). 새 집합에 lease를 잡고 새 파이프라인을
@@ -77,7 +98,8 @@ public:
     // lease를 그대로 둔다. 같은 집합이면 아무 일도 없다. 실패: 닫혀 있거나 shaders가 Ready가
     // 아니거나 Retire되었으면 NotReady, 그 밖은 Open과 같다.
     Result<void> ReloadShaders(graphics::Device& device, render::ShaderSet& shaders) noexcept;
-    // 렌더 lane에서 닫는다(파이프라인·배경 텍스처·풀·남은 창 표면을 Retire한다).
+    // 렌더 lane에서 닫는다(파이프라인·배경 텍스처·풀·남은 창 표면·머티리얼 GPU 상태를 Retire하고
+    // 머티리얼 판정 문맥을 지운다 — 행은 Wait(NoContext)가 된다).
     void Close(graphics::Device& device) noexcept;
     bool IsOpen() const noexcept;
 
@@ -142,16 +164,18 @@ public:
     // 돌려줄 때). error가 None이 아니면 실패로 보관한다.
     void StoreCapture(uint64 capture, Array<uint8>&& rgba, ErrorCode error) noexcept;
 
-    // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
-    // 쓴다.
     // 머티리얼 표다(렌더 lane 전용 — 게임 lane LaneUiRenderer가 작업으로 채운다, 41.11절 b3a).
-    // 판정 문맥은 b3b가 Open에서 정한다(그 전에는 모두 Wait(NoContext)).
+    // 판정 문맥은 연 뒤 첫 AddPasses가 설치한다(그 전에는 모두 Wait(NoContext)). 표는 lane 작업
+    // 안에서만 바꾼다: 프레임 함수(Render·AddPasses와 그 그래프 실행 사이)에서 바꾸면 미리 푼 상수
+    // 버퍼가 기록 전에 Retire되어 그 그리기가 빠진다(41.11절 b3b 2항).
     UiMaterialTable& Materials() noexcept;
     const UiMaterialTable& Materials() const noexcept;
     // 머티리얼 artifact 품질을 바꾼다(렌더 lane — LaneUiRenderer::SetMaterialQuality 작업).
     void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
     material::MaterialQualityLevel MaterialQuality() const noexcept;
 
+    // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
+    // 쓴다.
     render::ShaderSet* Shaders() const noexcept;
     Allocator& GetAllocator() const noexcept;
 
@@ -185,7 +209,7 @@ private:
 
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
                               const UiFrameBatch& batch, uint32 width, uint32 height,
-                              render::GraphPassAccesses& accesses,
+                              UiMaterialTargetKind targetKind, render::GraphPassAccesses& accesses,
                               Span<const render::RenderHandle> producedTargets,
                               Span<const render::GraphTexture> producedTextures,
                               TraceScopeName& name) noexcept;
@@ -193,12 +217,52 @@ private:
                                                     uint32 height) noexcept;
     WindowSurface* FindWindow(UiWindowSurfaceId id) noexcept;
 
+    // --- 머티리얼(UiLaneRendererMaterials.cpp — 41.11절 b3b) ---
+
+    // 문맥을 설치하거나(처음) 기다리는 행을 다시 판정하고, 놓인 머티리얼의 GPU 상태와 쓰지 않는
+    // 묶음의 파이프라인을 Retire한다(AddPasses 맨 앞).
+    void PrepareMaterialFrame(render::RenderLaneContext& context) noexcept;
+    // batch 명령마다 머티리얼 묶기 값을 그래프 arena에 푼다(머티리얼 명령이 없으면 빈 Span). 실패:
+    // arena 할당 실패.
+    Result<Span<const detail::UiMaterialBinding*>>
+    ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
+                     const UiFrameBatch& batch, UiMaterialTargetKind targetKind) noexcept;
+    Result<const detail::UiMaterialBinding*>
+    ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
+                    const DrawCommand& command, UiMaterialTargetKind targetKind) noexcept;
+    detail::UiMaterialGpuState* PrepareMaterialState(graphics::Device& device, UiMaterialId id,
+                                                     const UiMaterialRow& row) noexcept;
+    detail::UiMaterialPipeline* PrepareMaterialPipeline(graphics::Device& device,
+                                                        const UiMaterialRow& row, bool roundedBox,
+                                                        UiMaterialTargetKind targetKind) noexcept;
+    graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
+    // 모르는 id·tint 로그를 id마다 한 번 남긴다.
+    void ReportMaterial(UiMaterialId id, const UiMaterialRow* own,
+                        UiMaterialChoice choice) noexcept;
+    // 장치 텍스처를 풀지 못한 Draw 행의 Error를 id마다 한 번 남긴다.
+    void ReportUnresolvedTexture(UiMaterialId id, ErrorCode error) noexcept;
+    detail::UiMaterialReport* FindMaterialReport(UiMaterialId id) noexcept;
+    // 머티리얼 파이프라인을 모두 Retire한다(셰이더 교체·Close).
+    void RetireMaterialPipelines(graphics::Device& device) noexcept;
+    // 머티리얼 GPU 상태·흰 텍스처를 모두 Retire하고 문맥을 지운다(Close).
+    void CloseMaterials(graphics::Device& device) noexcept;
+    static bool MaterialBundleComplete(void* user, uint64 bundleId) noexcept;
+    static render::RenderResourceState MaterialTextureState(void* user,
+                                                            render::RenderHandle texture) noexcept;
+
     Allocator& allocator_;
     render::ShaderSet* shaders_ = nullptr;
     // 다시 만들기에 실패한 집합이다(다음 교체까지 다시 시도하지 않는다 — 비교만 하고 쓰지 않는다).
     const render::ShaderSet* failedShaders_ = nullptr;
     // Open(resources)로 열었으면 프레임마다 셰이더 교체를 받는 원천이다.
     render::EngineRenderResources* resources_ = nullptr;
+    // UI 머티리얼 묶음의 Project 셰이더 집합이다(lease를 잡고 있다 — 없으면 null).
+    render::ShaderSet* project_ = nullptr;
+    // 머티리얼 텍스처 상태·장치 handle을 푸는 렌더 handle 표다(첫 AddPasses가 정한다).
+    render::RenderHandleTable* handles_ = nullptr;
+    UniquePtr<detail::UiMaterialGpuCache> materialGpu_;
+    // 지금 AddPasses 대상의 머티리얼 시간이다(표면·장면 batch도 쓴다).
+    UiMaterialTime materialTime_;
     graphics::PixelFormat format_ = graphics::PixelFormat::RGBA8UnormSrgb;
     UniquePtr<Pipelines> pipelines_;
     UniquePtr<render::GraphResourcePool> pool_;
@@ -208,7 +272,7 @@ private:
     Array<CaptureResult> captures_;
     Stats stats_;
     UiMaterialTable materials_;
-    // 머티리얼 판정 문맥이다(materialContextSet_ 거짓이면 표에 문맥을 주지 않았다 — b3b Open이
+    // 머티리얼 판정 문맥이다(materialContextSet_ 거짓이면 표에 문맥을 주지 않았다 — 첫 AddPasses가
     // 정한다). 품질은 문맥이 없어도 여기 둔다.
     UiMaterialContext materialContext_;
     bool materialContextSet_ = false;

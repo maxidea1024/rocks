@@ -146,6 +146,14 @@ Span<UiScenePacket> UiDrawBuffer::Packets() noexcept {
     return packets_.View();
 }
 
+void UiDrawBuffer::SetMaterialTime(const UiMaterialTime& time) noexcept {
+    materialTime_ = time;
+}
+
+const UiMaterialTime& UiDrawBuffer::MaterialTime() const noexcept {
+    return materialTime_;
+}
+
 Allocator& UiDrawBuffer::GetAllocator() const noexcept {
     return allocator_;
 }

@@ -55,4 +55,15 @@ struct UiMaterialDesc {
     Span<const UiTextureId> textures;
 };
 
+// 머티리얼 시간 값이다(초 — 머티리얼 Time·RealTime·DeltaTime 식, UE Slate의 FApp 시간). 호스트가
+// 프레임마다 UiDrawBuffer::SetMaterialTime으로 넣는다(Docs/Design/UiToolkit 41.11절 b3b 10항).
+struct UiMaterialTime {
+    // 멈춤·시간 배율을 따르는 시간이다.
+    float time = 0.0f;
+    // 실제 경과 시간이다.
+    float realTime = 0.0f;
+    // 앞 프레임부터의 시간이다.
+    float deltaTime = 0.0f;
+};
+
 } // namespace rocks::ui

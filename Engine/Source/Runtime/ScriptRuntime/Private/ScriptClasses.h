@@ -7,6 +7,7 @@
 #include <Object/ExternalFieldOps.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
+#include <ScriptRuntime/ScriptHost.h>
 #include <SparksVm/VmSession.h>
 #include "ScriptMath.h"
 
@@ -23,7 +24,11 @@ struct ScriptClassRecord;
 
 // 스크립트 필드 하나의 객체 밖 함수표와 그 context다(SR-D9).
 struct ScriptFieldRecord {
+    // 클래스 필드의 주인 기록이다(Sparks struct 상자 멤버 — 12절 EI2f8e3e2 — 는 null).
     ScriptClassRecord* owner = nullptr;
+    // 기록을 쥔 runtime과 주인 이름(클래스 또는 struct — 원인 로그)이다.
+    ScriptRuntime* runtime = nullptr;
+    StringView ownerName;
     Guid id{};
     ValueKind kind = ValueKind::Opaque;
     // 엔진 필드 값 형식이다(enum이면 그 TypeId — 12절 EI2f8b).
@@ -45,6 +50,9 @@ struct ScriptFieldRecord {
     usize structLayout = 0;
     sparks::VmFieldLocation location;
     RuntimeExternalFieldOps ops;
+    // Sparks struct 상자 멤버(컨테이너·`S?` — 12절 EI2f8e3e2)의 VM 버퍼 ↔ 상자 변환이다(host 배치
+    // 멤버가 가리킨다 — 클래스 필드는 비어 있다).
+    ScriptHost::BoxedMember hostBox;
 };
 
 // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2). 기록의 주소가 enum의 native 키다
@@ -66,8 +74,8 @@ struct ScriptEnumRecord {
 // 선언한다(배치가 먼저 소멸한다).
 struct ScriptStructRecord {
     explicit ScriptStructRecord(Allocator& allocator) noexcept
-        : toolName(allocator), leases(allocator), inners(allocator), layout(allocator),
-          fields(allocator) {
+        : toolName(allocator), leases(allocator), inners(allocator), boxes(allocator),
+          layout(allocator), fields(allocator) {
     }
 
     TypeId id{};
@@ -75,6 +83,10 @@ struct ScriptStructRecord {
     String toolName;
     Array<TypeLease> leases;
     Array<RuntimeValueOps> inners;
+    // 상자 멤버(컨테이너·Optional — 12절 EI2f8e3e2)의 기록이다: 멤버 함수표(ops)·상자 형식(원소
+    // struct lease·값 연산)·host 변환. 배치의 기본 이미지 칸이 소멸 때 이 함수표로 상자를 놓으므로
+    // 배치보다 먼저 선언한다.
+    Array<UniquePtr<ScriptFieldRecord>> boxes;
     ErasedStructLayout layout;
     Array<FieldSchema> fields;
 };

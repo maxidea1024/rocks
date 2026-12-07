@@ -38,6 +38,10 @@ struct UiMaterialDefaultTask {
     UiMaterialId id{};
 };
 
+struct UiMaterialClearTask {
+    UiLaneRenderer* renderer = nullptr;
+};
+
 struct UiMaterialQualityTask {
     UiLaneRenderer* renderer = nullptr;
     material::MaterialQualityLevel quality = material::MaterialQualityLevel::None;
@@ -50,6 +54,7 @@ ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiMaterialUpdateTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiMaterialReleaseTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiMaterialDefaultTask);
 ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiMaterialQualityTask);
+ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiMaterialClearTask);
 
 namespace rocks::ui {
 
@@ -95,6 +100,10 @@ void SetDefaultMaterialOnLane(render::RenderLaneContext&,
     if (auto set = task.renderer->Materials().SetDefault(task.id); !set) {
         LogLaneFailure("set default", task.id, set.Error());
     }
+}
+
+void ClearMaterialsOnLane(render::RenderLaneContext&, detail::UiMaterialClearTask& task) noexcept {
+    task.renderer->Materials().Clear();
 }
 
 void SetMaterialQualityOnLane(render::RenderLaneContext&,
@@ -217,9 +226,15 @@ void LaneUiRenderer::ReleaseMaterial(UiMaterialId material) noexcept {
     }
 
     (void)materials_.TryRemove(material);
-    // 게시 실패(lane 실패·종료)는 렌더 lane 표가 lane과 함께 사라지므로 남길 것이 없다.
-    (void)lane_.PostResource(detail::UiMaterialReleaseTask{&laneRenderer_, material},
-                             &ReleaseMaterialOnLane);
+    // 게시가 실패하면 렌더 lane 행이 남지만, 같은 index를 다음 generation으로 다시 만들 때 표가 옛
+    // 행을 대체한다(UiMaterialTable::Create).
+    if (auto posted = lane_.PostResource(detail::UiMaterialReleaseTask{&laneRenderer_, material},
+                                         &ReleaseMaterialOnLane);
+        !posted) {
+        Log::Error(LogUiLaneMaterial,
+                   "UI material {Index}:{Generation} release could not be posted ({Error})",
+                   material.index, material.generation, ErrorCodeName(posted.Error()));
+    }
 }
 
 Result<void> LaneUiRenderer::SetDefaultMaterial(UiMaterialId material) noexcept {
@@ -234,6 +249,21 @@ Result<void> LaneUiRenderer::SetDefaultMaterial(UiMaterialId material) noexcept 
 Result<void> LaneUiRenderer::SetMaterialQuality(material::MaterialQualityLevel quality) noexcept {
     return lane_.PostResource(detail::UiMaterialQualityTask{&laneRenderer_, quality},
                               &SetMaterialQualityOnLane);
+}
+
+void LaneUiRenderer::ClearMaterials() noexcept {
+    // 렌더 lane 표는 이 발급자의 id·allocator로 만든 행을 쥔다 — 남김없이 지운다(새 발급자가
+    // generation 1부터 쓴다). 게시 실패는 lane이 이미 멈춘 경우다(표는 UiLaneRenderer와 함께
+    // 사라진다 — 그때까지 이 allocator가 살아 있어야 한다, LaneUiRenderer 수명 계약).
+    if (auto posted =
+            lane_.PostResource(detail::UiMaterialClearTask{&laneRenderer_}, &ClearMaterialsOnLane);
+        !posted) {
+        Log::Warning(LogUiLaneMaterial,
+                     "UI materials could not be cleared on the render lane ({Error})",
+                     ErrorCodeName(posted.Error()));
+    }
+
+    materials_.Clear();
 }
 
 usize LaneUiRenderer::LiveMaterials() const noexcept {

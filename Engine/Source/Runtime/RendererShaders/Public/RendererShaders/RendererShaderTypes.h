@@ -61,7 +61,8 @@ ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
 // RGBA32Float 1×1), CombineLUT CS(CombineLutConstants, 쓰기 slot 0 LutTarget RGBA16Float 3D), tone
-// map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는 FullscreenTriangleVertex).
+// map PS(PostTonemapConstants, 읽기 SceneColor·Exposure·CombinedLut, VS는
+// FullscreenTriangleVertex).
 ROCKS_SHADER_TYPE_NAME(PostHistogramComputeType, "PostHistogramCompute");
 ROCKS_SHADER_TYPE_NAME(EyeAdaptationComputeType, "EyeAdaptationCompute");
 ROCKS_SHADER_TYPE_NAME(CombineLutComputeType, "CombineLutCompute");
@@ -74,6 +75,18 @@ inline constexpr char EyeAdaptationTargetName[] = "ExposureTarget";
 inline constexpr char CombineLutTargetName[] = "LutTarget";
 inline constexpr char PostExposureName[] = "Exposure";
 inline constexpr char PostCombinedLutName[] = "CombinedLut";
+// bloom(29.7절 RS6b): 축소 CS(BloomDownsampleConstants, 읽기 BloomInput·Exposure, 쓰기 slot 0
+// BloomTarget RGBA16Float), blur CS(BloomBlurConstants, 읽기 BloomFilter·BloomAdditive, 쓰기 slot 0
+// BloomTarget). tone map PS는 Bloom을 더 읽는다.
+ROCKS_SHADER_TYPE_NAME(BloomDownsampleComputeType, "BloomDownsampleCompute");
+ROCKS_SHADER_TYPE_NAME(BloomBlurComputeType, "BloomBlurCompute");
+inline constexpr char BloomTargetName[] = "BloomTarget";
+inline constexpr char BloomInputName[] = "BloomInput";
+inline constexpr char BloomFilterName[] = "BloomFilter";
+inline constexpr char BloomAdditiveName[] = "BloomAdditive";
+inline constexpr char PostBloomName[] = "Bloom";
+// bloom CS group 한 변이다.
+inline constexpr uint32 BloomGroupSide = 8;
 // histogram CS group(UE THREADGROUP_SIZEX·Y 8×4)과 thread마다 texel(LOOP_SIZEX·Y 8×8)이다. group
 // 하나가 64×32 texel을 맡는다.
 inline constexpr uint32 PostHistogramGroupSizeX = 8;
