@@ -10,7 +10,7 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 | UE 기준 | 로컬 클론 `C:\github\UnrealEngine` 5.8.4 `release`(commit `f45729c0b6f0`). UE 경로는 `Engine/Source/` 기준 |
 | 코드 기준 | `origin/feature/engine-runtime` `ae626c695`(2026-12-02) |
 | 이름 | 제품·실행 파일은 Rocks Strata(`RocksStrata`), 코드 층 이름은 Editor(폴더 `Source/Editor`, 모듈 type `Editor`, 매크로 `ROCKS_WITH_EDITOR`). UE 이름은 대응표에만 적는다 |
-| 식별자 | 단계 ST0–ST12(Strata), 결정 STD1–STD16, 선행 항목 SP-*(8장), 열린 항목 SO*(13장) |
+| 식별자 | 단계 ST0–ST12(Strata), 결정 STD1–STD20, 선행 항목 SP-*(8장), 열린 항목 SO*(13장) |
 
 ## 요약
 
@@ -40,3 +40,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [14. 개정 기록](14-Revisions.ko.md)
 - [15. Transaction(ST4a 상세 설계)](15-Transactions.ko.md)
 - [16. Strata 뼈대(ST3 상세 설계)](16-Shell.ko.md)
+- [17. 구조 변경 Transaction(ST4c 상세 설계)](17-StructuralChanges.ko.md)

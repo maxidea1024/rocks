@@ -2937,8 +2937,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // sky atmosphere(28.5절 RS5d2 — 불투명 조명 뒤, 안개 앞, 두 경로): 장면 LUT 둘(장면에 한
-        // 번), view LUT 둘, 하늘 pass(renderInMainPass일 때)다.
-        if (drawMaterials && view.skyAtmosphere) {
+        // 번), view LUT 둘, 하늘 pass(renderInMainPass일 때)다. SkyAtmosphere 상수는 투명 pass도
+        // 쓰고(대기 없는 view는 0 상수), 투명 pass는 AP 볼륨(대기가 없으면 빈 볼륨 — RS5d3)을
+        // 읽는다.
+        const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
+        ConstantBlock* skyConstants = nullptr;
+        GraphTexture skyAerialPerspective{};
+        if (drawMaterials && (view.skyAtmosphere || translucentDraws)) {
             auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
             if (!skyBlock) {
                 return Result<void>::Failure(skyBlock.Error());
@@ -2952,12 +2957,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return committed;
             }
 
+            skyConstants = skyBlock.Value();
+        }
+
+        if (drawMaterials && view.skyAtmosphere) {
             auto skyCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
             if (!skyCopy) {
                 return Result<void>::Failure(skyCopy.Error());
             }
 
-            if (!skyCopy.Value()->Bind("SkyAtmosphere", skyBlock.Value())) {
+            if (!skyCopy.Value()->Bind("SkyAtmosphere", skyConstants)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -2982,6 +2991,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             output.skyMultiScatteringLut = skySceneLuts.multiScattering;
             output.skyViewLut = viewLuts.Value().skyView;
             output.skyAerialPerspectiveVolume = viewLuts.Value().aerialPerspective;
+            skyAerialPerspective = viewLuts.Value().aerialPerspective;
             if (view.skyAtmosphereMainPass) {
                 SkyAtmospherePassInputs skyInputs;
                 skyInputs.sceneColor = output.sceneColor;
@@ -2999,8 +3009,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는 0 상수)이다.
-        const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
+        if (translucentDraws && skyAerialPerspective.IsNull()) {
+            auto empty = AddSkyAtmosphereEmptyVolume(graph);
+            if (!empty) {
+                return Result<void>::Failure(empty.Error());
+            }
+
+            skyAerialPerspective = empty.Value();
+        }
+
+        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는 0 상수)이다. 투명
+        // pass용으로 SkyAtmosphere도 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         if (drawMaterials && (view.fog || translucentDraws)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
@@ -3021,7 +3040,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(fogCopy.Error());
             }
 
-            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value())) {
+            if (!fogCopy.Value()->Bind("Fog", fogBlock.Value()) ||
+                (translucentDraws && !fogCopy.Value()->Bind("SkyAtmosphere", skyConstants))) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -3058,6 +3078,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             translucentParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             translucentParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             GraphColorTarget translucentColor;
             translucentColor.texture = output.sceneColor;
             translucentColor.load = GraphLoadAction::Load;
@@ -3072,7 +3093,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics);
+                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;

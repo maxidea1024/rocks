@@ -987,6 +987,10 @@ render::RenderHeightFogDesc SceneEFog() noexcept {
 // 위 카메라는 GPU float과 CPU double 대조가 지면 교차에서 갈린다 — UE도 같은 float 한계다).
 constexpr double SceneEAtmosphereAltitudeKm = 1.0;
 
+// 다섯째 프레임 투명 plane의 instance generation이다(일곱째 프레임이 빼고 아홉째가 하나 큰
+// generation으로 다시 더한다 — RenderScene은 뺀 행에 더 새 generation만 받는다).
+constexpr uint32 SceneERemovedGeneration = 1;
+
 render::RenderSkyAtmosphereDesc SceneEAtmosphere() noexcept {
     render::RenderSkyAtmosphereDesc atmosphere;
     atmosphere.present = true;
@@ -1037,7 +1041,8 @@ struct SceneRun {
           translucentDeferredLit(allocator), distortedLit(allocator),
           distortedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
           skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
-          skyAerialPerspective(allocator) {
+          skyAerialPerspective(allocator), skyFoggedLit(allocator), skyFoggedDeferredLit(allocator),
+          skyTranslucentLit(allocator), skyTranslucentDeferredLit(allocator) {
     }
 
     render::RenderView view;
@@ -1079,6 +1084,15 @@ struct SceneRun {
     Array<uint8> skyAerialPerspective;
     render::SkyAtmosphereViewData skyViews[2];
     bool skyFrameViews = false;
+    // 여덟째 프레임(일곱째 + 안개 — 28.5절 RS5d3)과 아홉째 프레임(여덟째 + 투명 plane 넷)의 두 경로
+    // 장면 색, 여덟째 프레임 view 안개 상수, 아홉째 프레임 투명 batch 수다.
+    Array<uint8> skyFoggedLit;
+    Array<uint8> skyFoggedDeferredLit;
+    Array<uint8> skyTranslucentLit;
+    Array<uint8> skyTranslucentDeferredLit;
+    render::HeightFogConstants skyFogConstants[2];
+    bool skyFogViews = false;
+    uint32 skyTranslucentBatches[2] = {};
     // 장면 E 그림자(RS3d 26.8절)다.
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
@@ -1326,7 +1340,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
         sectionsT[index] = MaterialIdOf(TranslucentPlanes[index].material);
         render::RenderInstanceDesc& instance = addsT[index].desc;
-        addsT[index].id = render::RenderInstanceId{SlotHandle{SceneECount + index, 1}};
+        addsT[index].id =
+            render::RenderInstanceId{SlotHandle{SceneECount + index, SceneERemovedGeneration}};
         instance.mesh = meshAdds[1].id;
         instance.localToWorld = TranslucentPlanes[index].localToWorld;
         instance.actorWorldPosition = TranslucentPlanes[index].localToWorld.GetTranslation();
@@ -1362,6 +1377,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     for (uint32 index = 0; index < DistortionPlaneCount; ++index) {
         removesSky[TranslucentPlaneCount + index] = addsR[index].id;
+    }
+
+    // 아홉째 프레임(28.5절 RS5d3): 투명 plane을 다시 더한다(같은 행, 새 generation).
+    render::RenderInstanceAdd addsSkyT[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        addsSkyT[index] = addsT[index];
+        addsSkyT[index].id =
+            render::RenderInstanceId{SlotHandle{SceneECount + index, SceneERemovedGeneration + 1}};
     }
 
     const render::RenderLightAdd skyLightAdd{
@@ -1414,7 +1437,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RenderHandle exportedSky[2];
     render::RenderHandle exportedSkyLuts[4];
     const uint64 skyFrame = distortionFrame + 1;
-    for (uint64 frame = FirstFrame; frame <= skyFrame; ++frame) {
+    // 여덟째(대기 + 안개)·아홉째(+ 투명 — 28.5절 RS5d3) 프레임 장면 E의 두 경로 장면 색이다.
+    render::RenderHandle exportedSkyFogged[2];
+    render::RenderHandle exportedSkyTranslucent[2];
+    const uint64 skyFogFrame = skyFrame + 1;
+    const uint64 skyTranslucentFrame = skyFogFrame + 1;
+    for (uint64 frame = FirstFrame; frame <= skyTranslucentFrame; ++frame) {
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1448,6 +1476,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.lightAdds = Span<const render::RenderLightAdd>(&skyLightAdd, 1);
             packetE.changes.skyAtmosphereChanged = true;
             packetE.changes.skyAtmosphere = SceneEAtmosphere();
+        } else if (frame == skyFogFrame) {
+            packetE.changes.fogChanged = true;
+            packetE.changes.fog = sceneEFog;
+        } else if (frame == skyTranslucentFrame) {
+            packetE.changes.adds = addsSkyT;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -1602,6 +1635,29 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                                    : graph.ExportTexture(luts[index]);
                     ok = ok && lut.IsOk();
                     exportedSkyLuts[index] = lut ? lut.Value() : render::RenderHandle{};
+                }
+            }
+
+            if (ok && (frame == skyFogFrame || frame == skyTranslucentFrame)) {
+                // 대기 위 안개·투명 프레임(28.5절 RS5d3): 일곱째 프레임 색 위에 안개, 그 위에
+                // 투명이다.
+                const bool fogged = frame == skyFogFrame;
+                out.skyFogViews =
+                    out.skyFogViews || (fogged && renderer.Views().Size() == 2 &&
+                                        renderer.Views()[0].fog && renderer.Views()[1].fog);
+                for (uint32 path = 0; path < 2 && renderer.Views().Size() == 2; ++path) {
+                    if (fogged) {
+                        out.skyFogConstants[path] = renderer.Views()[path].fogConstants;
+                    } else {
+                        out.skyTranslucentBatches[path] =
+                            static_cast<uint32>(renderer.Views()[path].translucentBatches.Size());
+                    }
+
+                    auto color = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && color.IsOk();
+                    render::RenderHandle* exported =
+                        fogged ? exportedSkyFogged : exportedSkyTranslucent;
+                    exported[path] = color ? color.Value() : render::RenderHandle{};
                 }
             }
 
@@ -1764,6 +1820,24 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedSky[path], removals);
+    }
+
+    // 대기 위 안개·투명 프레임 장면 색(28.5절 RS5d3)이다.
+    render::RenderHandle* skyOverHandles[4] = {&exportedSkyFogged[0], &exportedSkyFogged[1],
+                                               &exportedSkyTranslucent[0],
+                                               &exportedSkyTranslucent[1]};
+    Array<uint8>* skyOverBytes[4] = {&out.skyFoggedLit, &out.skyFoggedDeferredLit,
+                                     &out.skyTranslucentLit, &out.skyTranslucentDeferredLit};
+    for (uint32 index = 0; index < 4; ++index) {
+        auto texture = handles.Texture(*skyOverHandles[index]);
+        const bool read =
+            texture && skyOverBytes[index]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, skyOverBytes[index]->View()).IsOk();
+        if (!read) {
+            skyOverBytes[index]->Clear();
+        }
+
+        RetireHandle(device, handles, *skyOverHandles[index], removals);
     }
 
     Array<uint8>* lutBytes[4] = {&out.skyTransmittance, &out.skyMultiScattering, &out.skyViewLut,
@@ -2403,17 +2477,26 @@ constexpr double FogChangeThreshold = 4.0 / 255.0;
 // 하늘 픽셀 방향을 얻는 근평면 device 깊이(reversed-Z)다.
 constexpr double FogNearDeviceDepth = 1.0;
 
+// 안개 대조 한 번의 입력이다: 두 경로의 안개 전·뒤 장면 색과 view 안개 상수다.
+struct FogFrame {
+    const Array<uint8>* before[2];
+    const Array<uint8>* after[2];
+    const render::HeightFogConstants* constants;
+    bool views;
+};
+
 // 안개 프레임 대조(28.2절 RS5a): 두 경로마다 안개 뒤 색 = CPU 안개 색 + 안개 전 색 × CPU
-// 투과율이고, 픽셀 절반 이상이 눈에 띄게 바뀐다.
-void CheckFog(const char* label, const SceneRun& run) noexcept {
+// 투과율이고, 픽셀 절반 이상이 눈에 띄게 바뀐다. 대기 위 안개(28.5절 RS5d3 — 여덟째 프레임)도 같은
+// 식이다(하늘 pass가 먼저 섞였다).
+void CheckFogFrame(const char* label, const SceneRun& run, const FogFrame& frame) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
-    Check(run.fogViews, "both scene E views carry the height fog constants on the fog frame");
-    const Array<uint8>* before[2] = {&run.litColor, &run.deferredLitColor};
-    const Array<uint8>* after[2] = {&run.foggedLit, &run.foggedDeferredLit};
+    Check(frame.views, "both scene E views carry the height fog constants on the fog frame");
+    const Array<uint8>* const(&before)[2] = frame.before;
+    const Array<uint8>* const(&after)[2] = frame.after;
     const float* depths = reinterpret_cast<const float*>(run.litDepth.Data());
     const render::RenderView& view = run.litView;
     for (uint32 path = 0; path < 2; ++path) {
-        const bool sized = run.fogViews && after[path]->Size() == pixels * 4 * sizeof(uint16) &&
+        const bool sized = frame.views && after[path]->Size() == pixels * 4 * sizeof(uint16) &&
                            before[path]->Size() == after[path]->Size() &&
                            run.litDepth.Size() == pixels * sizeof(float);
         Check(sized, "the fogged scene E colors read back");
@@ -2440,7 +2523,7 @@ void CheckFog(const char* label, const SceneRun& run) noexcept {
                 }
 
                 const render::HeightFogSample fog =
-                    render::EvaluateHeightFog(run.fogConstants[path], receiver);
+                    render::EvaluateHeightFog(frame.constants[path], receiver);
                 const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
                 bool pixelMismatch = false;
                 bool pixelChanged = false;
@@ -2475,6 +2558,17 @@ void CheckFog(const char* label, const SceneRun& run) noexcept {
         }
     }
 }
+
+void CheckFog(const char* label, const SceneRun& run) noexcept {
+    CheckFogFrame(label, run,
+                  FogFrame{{&run.litColor, &run.deferredLitColor},
+                           {&run.foggedLit, &run.foggedDeferredLit},
+                           run.fogConstants,
+                           run.fogViews});
+}
+
+// CPU 하늘 pass 값에서 AP 볼륨 조회 경로를 고르는 device 깊이다(0이 아니면 AP — 위치는 따로 준다).
+constexpr double SkyAerialPerspectiveDeviceDepth = 1.0;
 
 // 투명 plane 하나마다 대조해야 하는 최소 픽셀 수다(28.3절 — 경계·가림 밖).
 constexpr uint32 TranslucentMinCoveredPixels = 256;
@@ -2530,13 +2624,27 @@ TranslucentRay TraceTranslucent(const render::RenderView& view, const float* dep
 
 // 투명 프레임 대조(28.3절 RS5b): 두 경로마다 넷째 프레임(안개) 색 위에 맞은 plane을 뒤 → 앞으로
 // UE 블렌드·출력 식(plane 점의 CPU 안개)으로 섞은 색과 같다. plane·가림 경계 1 픽셀은 뺀다.
-void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
+// 투명 대조 한 번의 입력이다: 두 경로의 투명 전·뒤 장면 색, 투명 batch 수, view 안개 상수와 대기가
+// 있으면 CPU LUT(안개를 AP 위에 얹는다 — 28.5절 RS5d3, 없으면 null)다.
+struct TranslucentFrame {
+    const Array<uint8>* before[2];
+    const Array<uint8>* after[2];
+    const uint32* batches;
+    const render::HeightFogConstants* fogConstants;
+    const render::SkyAtmosphereLuts* skyLuts;
+};
+
+void CheckTranslucentFrame(const char* label, const SceneRun& run, const TranslucentFrame& frame,
+                           Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
-    Check(run.translucentBatches[0] == TranslucentPlaneCount &&
-              run.translucentBatches[1] == TranslucentPlaneCount,
+    Check(frame.batches[0] == TranslucentPlaneCount && frame.batches[1] == TranslucentPlaneCount,
           "both scene E views draw one translucent batch per translucent plane");
-    const Array<uint8>* before[2] = {&run.foggedLit, &run.foggedDeferredLit};
-    const Array<uint8>* after[2] = {&run.translucentLit, &run.translucentDeferredLit};
+    const Array<uint8>* const(&before)[2] = frame.before;
+    const Array<uint8>* const(&after)[2] = frame.after;
+    const render::RenderSkyAtmosphereDesc atmosphere = SceneEAtmosphere();
+    const render::RenderLightDesc sun = SceneEAtmosphereLight();
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
     const render::RenderView& view = run.litView;
     const double frontSign = FrontSign();
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
@@ -2606,6 +2714,8 @@ void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocat
 
                 const TranslucentRay ray =
                     TraceTranslucent(view, depths, inverses, frontSign, x, y);
+                const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+                const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
                 double expected[3];
                 for (uint32 channel = 0; channel < 3; ++channel) {
                     expected[channel] = Float16{pre[pixel * 4 + channel]}.ToFloat();
@@ -2620,9 +2730,24 @@ void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocat
                     ++covered[plane];
                     const TestMaterial material = TranslucentPlanes[plane].material;
                     const render::HeightFogSample fog =
-                        render::EvaluateHeightFog(run.fogConstants[path], ray.hits[plane]);
-                    const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
-                    const double fogAlpha = fog.transmittance;
+                        render::EvaluateHeightFog(frame.fogConstants[path], ray.hits[plane]);
+                    double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
+                    double fogAlpha = fog.transmittance;
+                    if (frame.skyLuts != nullptr) {
+                        // 안개를 AP 위에(UE GetAerialPerspectiveLuminanceTransmittanceWithFogOver):
+                        // rgb = 안개 + AP × 안개 투과율, 투과율은 곱이다.
+                        const render::SkyAtmospherePixel ap = render::EvaluateSkyAtmospherePixel(
+                            atmosphere, run.skyViews[path], lights, *frame.skyLuts,
+                            ray.hits[plane].TryNormalize().Value(), SkyAerialPerspectiveDeviceDepth,
+                            ray.hits[plane], ndcX, ndcY);
+                        const double apColor[3] = {ap.luminance.x, ap.luminance.y, ap.luminance.z};
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            fogColor[channel] += apColor[channel] * fogAlpha;
+                        }
+
+                        fogAlpha *= ap.transmittance;
+                    }
+
                     const double opacity = TranslucentOpacity[plane];
                     for (uint32 channel = 0; channel < 3; ++channel) {
                         const double emissive =
@@ -2685,6 +2810,16 @@ void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocat
                    mismatches, covered[0], covered[1], covered[2], covered[3]);
         }
     }
+}
+
+void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
+    CheckTranslucentFrame(label, run,
+                          TranslucentFrame{{&run.foggedLit, &run.foggedDeferredLit},
+                                           {&run.translucentLit, &run.translucentDeferredLit},
+                                           run.translucentBatches,
+                                           run.fogConstants,
+                                           nullptr},
+                          allocator);
 }
 
 // 픽셀 좌표를 장면 안으로 묶는다.
@@ -2943,6 +3078,27 @@ Vec3d SkyUnproject(const Mat4d& clipToTranslatedWorld, double ndcX, double ndcY,
     return Vec3d(point.x, point.y, point.z) / point.w;
 }
 
+// 대기 위 안개·투명 대조(28.5절 RS5d3): 여덟째 프레임은 일곱째 프레임 색 위의 안개(같은 CPU 안개
+// 식), 아홉째 프레임은 여덟째 프레임 색 위의 투명 plane(안개를 AP 위에 얹은 CPU 블렌드)이다.
+void CheckSkyOver(const char* label, const SceneRun& run, const render::SkyAtmosphereLuts& luts,
+                  Allocator& allocator) noexcept {
+    String fogLabel(allocator);
+    (void)fogLabel.TryAppend(StringView(label));
+    (void)fogLabel.TryAppend(StringView(" over the sky atmosphere"));
+    CheckFogFrame(fogLabel.CStr(), run,
+                  FogFrame{{&run.skyLit, &run.skyDeferredLit},
+                           {&run.skyFoggedLit, &run.skyFoggedDeferredLit},
+                           run.skyFogConstants,
+                           run.skyFogViews});
+    CheckTranslucentFrame(fogLabel.CStr(), run,
+                          TranslucentFrame{{&run.skyFoggedLit, &run.skyFoggedDeferredLit},
+                                           {&run.skyTranslucentLit, &run.skyTranslucentDeferredLit},
+                                           run.skyTranslucentBatches,
+                                           run.skyFogConstants,
+                                           &luts},
+                          allocator);
+}
+
 // 대기 프레임 대조(28.5절 RS5d2): (1) Forward view의 GPU LUT 넷이 CPU LUT와 같다, (2) 두 경로마다
 // 모든 픽셀이 CPU 하늘 pass 값(하늘은 sky view LUT + 원반, 불투명은 AP 볼륨)을 둘째 프레임 색 위에
 // 섞은 값과 같다(dst = L + dst × T), (3) 하늘 픽셀이 모두 바뀌고 지평선 위에서 대기 해 쪽이
@@ -3121,6 +3277,8 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
                    awayLuminance, awayDot);
         }
     }
+
+    CheckSkyOver(label, run, luts, allocator);
 }
 
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
