@@ -43,6 +43,10 @@ struct UndoReferenceAccess {
     static const ReferenceStageOps*& Ops(UndoReferenceValue& value) noexcept {
         return value.ops_;
     }
+
+    static Allocator*& ContainerAllocator(UndoReferenceValue& value) noexcept {
+        return value.containerAllocator_;
+    }
 };
 
 } // namespace detail
@@ -81,11 +85,20 @@ void UndoReferenceValue::Reset() noexcept {
     }
 
     ops_ = nullptr;
+    containerAllocator_ = nullptr;
     elements_.Clear();
     single_ = {};
     lease_ = TypeLease{};
     field_ = {};
     shape_ = UndoReferenceShape::None;
+}
+
+Result<void> UndoReferenceValue::AppendHandles(Array<ObjectHandle>& out) const noexcept {
+    if (shape_ == UndoReferenceShape::Map) {
+        return clone_ != nullptr ? ops_->collect(clone_, out) : Result<void>::Success();
+    }
+
+    return out.TryAppend(Handles());
 }
 
 Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -132,6 +145,8 @@ Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessC
         }
 
         UndoReferenceAccess::Ops(out) = detail::PreparedReferencesAccess::Ops(stage);
+        UndoReferenceAccess::ContainerAllocator(out) =
+            detail::PreparedReferencesAccess::ContainerAllocator(stage);
         detail::PreparedReferencesAccess::SwapContent(stage, UndoReferenceAccess::Elements(out),
                                                       UndoReferenceAccess::Clone(out));
     }
@@ -198,6 +213,20 @@ Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAc
             // 기록한 대상으로 바꿀 자리를 찾는다(되쓰기 — ReadOnly를 막지 않고, 새 대상의 생존과
             // 기대 타입은 경로 쓰기와 같이 본다).
             const ObjectHandle target = UndoReferenceAccess::Single(*record);
+            // 지금 값과 같으면 바꾸지 않는다: 그대로 남는 대상은 이미 게시된 간선이라 재확인하지
+            // 않는다(컨테이너의 AppendReferenceChanges와 같은 규칙 — 죽은 대상을 쥔 채 같은 값이면
+            // 같은 객체의 다른 필드 undo를 막지 않는다).
+            FieldValue current(registry.ObjectAllocator());
+            if (auto read = PathRead(registry, access, object, FieldPath(step), current); !read) {
+                return read;
+            }
+
+            if (current.reference == target) {
+                unit.unchanged = true;
+                unit.previous = target;
+                continue;
+            }
+
             FieldValue value(registry.ObjectAllocator());
             value.kind = ValueKind::ObjectReference;
             value.reference = target;
@@ -236,6 +265,12 @@ Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAc
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
+        // Map 사본은 컨테이너 allocator로 만들었다 — 다른 Registry의 기록이면 게시할 수 없다.
+        if (PreparedReferencesAccess::ContainerAllocator(unit.stage) !=
+            UndoReferenceAccess::ContainerAllocator(*record)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         // 이동은 원소 목록의 allocator를 옮기므로 기록과 사본의 allocator가 같아야 한다.
         if (&record->GetAllocator() != allocator_) {
             platform::Fatal("Undo reference record allocator differs from the apply allocator");
@@ -260,6 +295,10 @@ Result<void> UndoReferencePlan::Prepare(ObjectRegistry& registry, const ObjectAc
 void UndoReferencePlan::Publish(ObjectBatchPublish& batch) noexcept {
     for (usize index = 0; index < count_; ++index) {
         Unit& unit = units_[index];
+        if (unit.unchanged) {
+            continue;
+        }
+
         if (unit.record->Shape() == UndoReferenceShape::Single) {
             unit.single.Publish(batch, UndoReferenceAccess::Single(*unit.record));
         } else {
@@ -282,6 +321,7 @@ void UndoReferencePlan::Commit() noexcept {
         ::new (&unit.single) PreparedReference();
         unit.record = nullptr;
         unit.previous = {};
+        unit.unchanged = false;
     }
 
     count_ = 0;
@@ -304,6 +344,7 @@ void UndoReferencePlan::Abandon() noexcept {
         ::new (&unit.single) PreparedReference();
         unit.record = nullptr;
         unit.previous = {};
+        unit.unchanged = false;
     }
 
     count_ = 0;

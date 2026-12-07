@@ -270,10 +270,12 @@ enum class UndoReferenceShape : uint8 {
 // 강한 참조 필드 하나의 undo 기록이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절
 // ST4c3a — 값 상자 DetachedValue는 강한 참조를 담지 못한다, NotCopyable). handle 내용만 담고
 // 참조를 소유하지 않는다: GC root도 간선도 아니어서 기록 뒤 대상이 죽으면 적용이 그 객체의
-// 실패로 알린다(조용히 null로 바꾸지 않는다). ApplyUndo가 객체 내용과 맞바꾸므로 적용 뒤에는 적용
-// 전 내용을 담는다(같은 기록을 다시 적용하면 redo). 필드 스키마의 lease를 쥐어 Map 사본의 해제
-// 함수가 사는 타입 등록을 지킨다. 복사·이동 금지(UndoTarget이 주소를 쥔다), 소유 스레드 전용이다.
-// Registry보다 먼저 비우거나 부순다(Map 사본은 Registry allocator에 있다).
+// 실패로 알린다(조용히 null로 바꾸지 않는다). 지금 내용에 그대로 남는 대상(단일 참조가 지금 값과
+// 같음·컨테이너에 남는 원소)은 재확인하지 않으므로 죽어 있어도 실패가 아니다. ApplyUndo가 객체
+// 내용과 맞바꾸므로 적용 뒤에는 적용 전 내용을 담는다(같은 기록을 다시 적용하면 redo). 필드
+// 스키마의 lease를 쥐어 Map 사본의 해제 함수가 사는 타입 등록을 지킨다. 복사·이동 금지(UndoTarget이
+// 주소를 쥔다), 소유 스레드 전용이다. Registry보다 먼저 비우거나 부순다(Map 사본은 Registry
+// allocator에 있다).
 //
 // 사용 예:
 //   UndoReferenceValue record(registry.ObjectAllocator());
@@ -321,6 +323,15 @@ public:
         return shape_ == UndoReferenceShape::Array ? elements_.View() : Span<const ObjectHandle>();
     }
 
+    // 담은 handle을 모양과 관계없이 out 끝에 붙인다(Map은 항목 순서의 값 — null 포함, 빈 기록은
+    // 무동작). 기록부가 반대쪽 handle을 고정할 때 쓴다(17.11절 ST4c3b). 오류: 할당 실패(그때 out
+    // 끝에 일부가 붙어 있을 수 있다).
+    //
+    // 사용 예:
+    //   Array<ObjectHandle> handles(allocator);
+    //   if (auto appended = record.AppendHandles(handles); !appended) { ... }
+    Result<void> AppendHandles(Array<ObjectHandle>& out) const noexcept;
+
     // 내용과 lease를 반환한다(빈 기록은 무동작 — Map 사본의 해제 콜백이 이 안에서 돈다).
     void Reset() noexcept;
 
@@ -336,6 +347,8 @@ private:
     Array<ObjectHandle> elements_;
     // Map 사본(OrderedMap<K, ObjectHandle> — 컨테이너 allocator)과 그 형식의 연산 표다.
     void* clone_ = nullptr;
+    // 기록한 컨테이너의 allocator다(적용할 컨테이너와 다르면 사본을 게시할 수 없다).
+    Allocator* containerAllocator_ = nullptr;
     const detail::ReferenceStageOps* ops_ = nullptr;
 };
 

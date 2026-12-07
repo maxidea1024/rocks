@@ -32,7 +32,8 @@ public:
     Result<void> Reserve(usize count) noexcept;
 
     // object의 참조 필드를 준비한다(앞 준비는 버린다 — Abandon을 먼저 부른다). 오류: 빈 기록·
-    // 필드 ID가 다른 기록 InvalidArgument, 다른 형식의 컨테이너 TypeMismatch, 경로 오류(새 단일
+    // 필드 ID가 다른 기록·다른 allocator의 컨테이너 기록 InvalidArgument, 다른 형식의 컨테이너
+    // TypeMismatch, 경로 오류(새 단일
     // 대상의 생존·기대 타입 포함), 할당 실패. 실패해도 이미 맞바꾼 사본은 Abandon이 되돌린다.
     Result<void> Prepare(ObjectRegistry& registry, const ObjectAccessContext& access,
                          ObjectHandle object, Span<const Guid> fields,
@@ -65,6 +66,8 @@ private:
         UndoReferenceValue* record = nullptr;
         ObjectHandle previous{};
         bool swapped = false;
+        // 단일 참조가 지금 값과 같아 바꾸지 않는다(게시·재확인·간선 없음).
+        bool unchanged = false;
     };
 
     Allocator* allocator_;

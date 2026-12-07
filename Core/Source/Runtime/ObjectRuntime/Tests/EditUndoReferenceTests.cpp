@@ -174,6 +174,23 @@ struct Fixture {
         return FirstError(steps);
     }
 
+    // owner(AssignHolder)의 Borrow를 쥔 채 edit(object)를 부른다(컨테이너 변경 계약).
+    template <class F>
+    ErrorCode EditHolder(ObjectHandle owner, F&& edit) noexcept {
+        auto borrowed = registry.Resolve<AssignHolder>(access, owner);
+        if (!borrowed) {
+            return borrowed.Error();
+        }
+
+        auto resolved = borrowed.Value().Get();
+        if (!resolved) {
+            return resolved.Error();
+        }
+
+        const Result<void> edited = edit(*resolved.Value());
+        return edited ? ErrorCode::None : edited.Error();
+    }
+
     ErrorCode EraseNamed(StringView key) noexcept {
         auto borrowed = registry.Resolve<AssignHolder>(access, holder);
         if (!borrowed) {
@@ -332,8 +349,9 @@ TEST(UndoReferences_CaptureRejectsShapesAndRecords) {
 }
 
 // 대상 하나는 원자다: 배열 기록이 Discard된 대상을 담으면(묶음 게시의 새 대상 재확인 실패) 같은
-// 대상의 값 자리(count)·단일 참조(next)·배열(group) 모두 그대로이고 기록도 그대로다(역교환). 다른
-// 대상은 영향이 없다. 죽은 대상이 기록에서 빠지면 다시 적용된다.
+// 대상의 값 자리(count)·단일 참조(next)·배열(group) 모두 그대로이고 기록도 그대로다(역교환). 뒤
+// 대상(다른 holder)은 같은 준비 자리를 다시 써서 적용된다. 죽은 대상이 기록에서 빠지면 다시
+// 적용된다.
 TEST(UndoReferences_DeadTargetKeepsObjectAndRecords) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -353,6 +371,21 @@ TEST(UndoReferences_DeadTargetKeepsObjectAndRecords) {
                                   nextRecord));
     REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder, fixture.group,
                                   groupRecord));
+    auto second =
+        fixture.registry.NewObject<AssignHolder>(fixture.access, TypeIdOf<AssignHolder>(), {}, {});
+    REQUIRE(second);
+    const ObjectHandle other = second.Value().Handle();
+    const auto setNext = [&](ObjectHandle owner, ObjectHandle target) noexcept {
+        return fixture.EditHolder(owner, [&](AssignHolder& holder) noexcept {
+            return fixture.registry.SetReference(fixture.access, owner, holder.next, target);
+        });
+    };
+    REQUIRE(setNext(other, fixture.targets[0]) == ErrorCode::None);
+    UndoReferenceValue otherRecord(objects);
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, other, fixture.next, otherRecord));
+    REQUIRE(setNext(other, fixture.targets[2]) == ErrorCode::None);
+
     REQUIRE(fixture.SetEdited() == ErrorCode::None);
     object = fixture.Holder();
     REQUIRE(object);
@@ -367,11 +400,14 @@ TEST(UndoReferences_DeadTargetKeepsObjectAndRecords) {
     DetachedValue* const values[] = {&countValue};
     const Guid referenceFields[] = {fixture.next, fixture.group};
     UndoReferenceValue* const references[] = {&nextRecord, &groupRecord};
+    const Guid nextField[] = {fixture.next};
+    UndoReferenceValue* const otherBox[] = {&otherRecord};
     const UndoTarget targets[] = {
-        {fixture.holder, valueFields, values, referenceFields, references}};
+        {fixture.holder, valueFields, values, referenceFields, references},
+        {other, {}, {}, nextField, otherBox}};
     auto applied = ApplyUndo(fixture.registry, fixture.access, targets);
     REQUIRE(applied);
-    CHECK(applied.Value().written == 0 && applied.Value().failed == 1);
+    CHECK(applied.Value().written == 1 && applied.Value().failed == 1);
     CHECK(applied.Value().firstError == ErrorCode::StaleHandle ||
           applied.Value().firstError == ErrorCode::Destroyed);
     object = fixture.Holder();
@@ -385,6 +421,11 @@ TEST(UndoReferences_DeadTargetKeepsObjectAndRecords) {
     CHECK(groupRecord.Handles()[0] == fixture.targets[0]);
     CHECK(groupRecord.Handles()[1] == fixture.targets[1]);
     CHECK(!countValue.IsEmpty());
+    REQUIRE(fixture.EditHolder(other, [&](AssignHolder& holder) noexcept {
+        CHECK(holder.next.Handle() == fixture.targets[0]);
+        return Result<void>::Success();
+    }) == ErrorCode::None);
+    CHECK(otherRecord.Handles()[0] == fixture.targets[2]);
 
     // 배열 기록 없이(값·단일 참조만) 다시 적용하면 성공한다.
     const Guid nextOnly[] = {fixture.next};
@@ -442,8 +483,107 @@ TEST(UndoReferences_RejectsInvalidReferenceTargets) {
     const Guid nextField[] = {fixture.next};
     const UndoTarget empty[] = {{fixture.holder, {}, {}, nextField, emptyBox}};
     auto rejected = ApplyUndo(fixture.registry, fixture.access, empty);
-    CHECK(!rejected || rejected.Value().failed == 1);
+    REQUIRE(rejected);
+    CHECK(rejected.Value().failed == 1 &&
+          rejected.Value().firstError == ErrorCode::InvalidArgument);
     CHECK(fixture.IsEdited());
+}
+
+// 같은 값과 실패 경로(17.11절 ST4c3a 리뷰 반영):
+// - 단일 참조가 지금 값과 같으면 대상이 Discard됐어도 바꾸지 않고 같은 객체의 값 필드 undo가 된다.
+// - Map 기록이 죽은 대상을 담으면 묶음 게시가 실패하고 Map·배열 기록 모두 역교환된다(사본 포인터).
+// - 준비 중간 실패(앞 배열은 교환됨, 뒤 단일 참조의 새 대상이 죽음)도 앞 배열을 역교환한다.
+TEST(UndoReferences_UnchangedAndPrepareFailures) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const ObjectHandle holder = fixture.holder;
+    const ObjectHandle* targets = fixture.targets;
+    const auto edit = [&](auto&& body) noexcept { return fixture.EditHolder(holder, body); };
+    REQUIRE(edit([&](AssignHolder& object) noexcept {
+                object.count = 1;
+                return fixture.registry.SetReference(fixture.access, holder, object.next,
+                                                     targets[2]);
+            }) == ErrorCode::None);
+
+    DetachedValue countValue(objects);
+    UndoReferenceValue nextRecord(objects);
+    UndoReferenceValue groupRecord(objects);
+    UndoReferenceValue namedRecord(objects);
+    REQUIRE(CaptureUndoValue(fixture.registry, fixture.access, holder, fixture.count, countValue));
+    REQUIRE(
+        CaptureUndoReferences(fixture.registry, fixture.access, holder, fixture.next, nextRecord));
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, holder, fixture.group,
+                                  groupRecord));
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, holder, fixture.named,
+                                  namedRecord));
+    // 편집 상태: count 7, group 비움, named에서 b(t2) 지움. next는 t2 그대로다.
+    REQUIRE(edit([&](AssignHolder& object) noexcept {
+                object.count = 7;
+                auto cleared =
+                    fixture.registry.ClearReferences(fixture.access, holder, object.group);
+                if (!cleared) {
+                    return cleared;
+                }
+
+                return fixture.registry.EraseMapReference(fixture.access, holder, object.named,
+                                                          StringView("b"));
+            }) == ErrorCode::None);
+    fixture.targetRoots[2] = RootRef<AssignTarget>();
+    REQUIRE(fixture.registry.Discard(fixture.access, targets[2]));
+
+    // 같은 값의 단일 참조는 바꾸지 않는다 — 값 필드는 되돌려진다.
+    const Guid countField[] = {fixture.count};
+    DetachedValue* const countBox[] = {&countValue};
+    const Guid nextField[] = {fixture.next};
+    UndoReferenceValue* const nextBox[] = {&nextRecord};
+    const UndoTarget same[] = {{holder, countField, countBox, nextField, nextBox}};
+    auto kept = ApplyUndo(fixture.registry, fixture.access, same);
+    REQUIRE(kept);
+    CHECK(kept.Value().written == 1 && kept.Value().failed == 0);
+    CHECK(nextRecord.Handles()[0] == targets[2]);
+    REQUIRE(edit([&](AssignHolder& object) noexcept {
+                CHECK(object.count == 1 && object.next.Handle() == targets[2]);
+                return Result<void>::Success();
+            }) == ErrorCode::None);
+
+    // Map 기록의 b: t2가 죽어 묶음 게시가 실패한다 — group·named 모두 역교환.
+    const Guid containerFields[] = {fixture.group, fixture.named};
+    UndoReferenceValue* const containerBoxes[] = {&groupRecord, &namedRecord};
+    const UndoTarget containers[] = {{holder, {}, {}, containerFields, containerBoxes}};
+    auto failed = ApplyUndo(fixture.registry, fixture.access, containers);
+    REQUIRE(failed);
+    CHECK(failed.Value().written == 0 && failed.Value().failed == 1);
+    Array<ObjectHandle> named(objects);
+    REQUIRE(namedRecord.AppendHandles(named));
+    REQUIRE(named.Size() == 2);
+    CHECK(named[0] == targets[0] && named[1] == targets[2]);
+    REQUIRE(groupRecord.Handles().Size() == 3);
+    REQUIRE(edit([&](AssignHolder& object) noexcept {
+                CHECK(object.group.Size() == 0 && object.named.Count() == 1);
+                return Result<void>::Success();
+            }) == ErrorCode::None);
+
+    // 준비 중간 실패: group(교환됨) 뒤 next의 새 대상 t2가 죽었다(지금 값 t0과 다르다).
+    REQUIRE(edit([&](AssignHolder& object) noexcept {
+                return fixture.registry.SetReference(fixture.access, holder, object.next,
+                                                     targets[0]);
+            }) == ErrorCode::None);
+    const Guid midFields[] = {fixture.group, fixture.next};
+    UndoReferenceValue* const midBoxes[] = {&groupRecord, &nextRecord};
+    const UndoTarget middle[] = {{holder, {}, {}, midFields, midBoxes}};
+    auto stopped = ApplyUndo(fixture.registry, fixture.access, middle);
+    REQUIRE(stopped);
+    CHECK(stopped.Value().failed == 1);
+    REQUIRE(groupRecord.Handles().Size() == 3);
+    CHECK(groupRecord.Handles()[1] == targets[1]);
+    CHECK(nextRecord.Handles()[0] == targets[2]);
+    REQUIRE(edit([&](AssignHolder& object) noexcept {
+                CHECK(object.group.Size() == 0 && object.next.Handle() == targets[0]);
+                return Result<void>::Success();
+            }) == ErrorCode::None);
 }
 
 } // namespace edit_undo_reference_tests_file

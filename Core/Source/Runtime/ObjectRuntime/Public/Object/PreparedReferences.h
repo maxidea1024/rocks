@@ -191,6 +191,11 @@ struct PreparedReferencesAccess {
         return stage.ops_;
     }
 
+    // 묶은 컨테이너의 allocator다(Map 사본·새 배열 버퍼 — 묶기 전에는 nullptr).
+    static Allocator* ContainerAllocator(const PreparedReferences& stage) noexcept {
+        return stage.containerAllocator_;
+    }
+
     // 사본 내용(배열 원소·Map 사본)을 바깥 저장소와 맞바꾼다(undo 참조 기록 — Docs/Design/
     // RocksStrata/17-StructuralChanges.ko.md 17.11절). 묶음과 Previous()는 그대로다. 할당하지
     // 않는다.
