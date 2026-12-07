@@ -142,8 +142,6 @@ public:
     // 돌려줄 때). error가 None이 아니면 실패로 보관한다.
     void StoreCapture(uint64 capture, Array<uint8>&& rgba, ErrorCode error) noexcept;
 
-    // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
-    // 쓴다.
     // 머티리얼 표다(렌더 lane 전용 — 게임 lane LaneUiRenderer가 작업으로 채운다, 41.11절 b3a).
     // 판정 문맥은 b3b가 Open에서 정한다(그 전에는 모두 Wait(NoContext)).
     UiMaterialTable& Materials() noexcept;
@@ -152,6 +150,8 @@ public:
     void SetMaterialQuality(material::MaterialQualityLevel quality) noexcept;
     material::MaterialQualityLevel MaterialQuality() const noexcept;
 
+    // UI 파이프라인을 만든 셰이더 집합이다(lease를 잡고 있다 — 닫혀 있으면 null). 렌더 lane에서만
+    // 쓴다.
     render::ShaderSet* Shaders() const noexcept;
     Allocator& GetAllocator() const noexcept;
 

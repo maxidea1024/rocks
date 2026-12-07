@@ -498,4 +498,53 @@ TEST(UiRender_LaneRendererForwardsMaterials) {
     REQUIRE(bench.lane.Shutdown());
 }
 
+// 머티리얼 발급자 수명(41.11절 b3a 리뷰): 해제 뒤 같은 index 재사용, 해제한 텍스처는 Missing 칸,
+// LaneUiRenderer를 부수면 렌더 lane 표가 비어 같은 laneRenderer에 다시 만들 수 있다, lane을 멈춘 뒤
+// 등록은 실패하고 게임 lane 기록이 남지 않는다.
+TEST(UiRender_LaneRendererMaterialLifetime) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    UiMaterialDesc desc;
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto first = renderer.CreateMaterial(desc);
+        REQUIRE(first);
+        renderer.ReleaseMaterial(first.Value());
+        auto second = renderer.CreateMaterial(desc);
+        REQUIRE(second);
+        CHECK(second.Value().index == first.Value().index);
+        REQUIRE(bench.Settle());
+        CHECK(bench.laneRenderer.Materials().Find(first.Value()) == nullptr);
+        CHECK(bench.laneRenderer.Materials().Find(second.Value()) != nullptr);
+
+        auto target = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+        REQUIRE(target);
+        renderer.ReleaseTexture(target.Value());
+        const UiTextureId released[] = {target.Value()};
+        UiMaterialDesc textured;
+        textured.referencedTextureCount = 1;
+        textured.textures = released;
+        auto missing = renderer.CreateMaterial(textured);
+        REQUIRE(missing);
+        REQUIRE(bench.Settle());
+        const UiMaterialRow* row = bench.laneRenderer.Materials().Find(missing.Value());
+        REQUIRE(row != nullptr && row->textures.Size() == 1);
+        CHECK(row->textures[0].kind == UiMaterialTextureKind::Missing);
+    }
+
+    REQUIRE(bench.Settle());
+    CHECK(bench.laneRenderer.Materials().LiveCount() == 0);
+    {
+        LaneUiRenderer again(bench.allocator, bench.lane, bench.laneRenderer);
+        auto created = again.CreateMaterial(desc);
+        REQUIRE(created);
+        REQUIRE(bench.Settle());
+        CHECK(bench.laneRenderer.Materials().Find(created.Value()) != nullptr);
+        REQUIRE(bench.lane.Shutdown());
+        auto refused = again.CreateMaterial(desc);
+        REQUIRE(!refused);
+        CHECK(again.LiveMaterials() == 1);
+    }
+}
+
 } // namespace rocks::ui

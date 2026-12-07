@@ -30,7 +30,12 @@ struct UiUploadQueue;
 //   5.6절 개정 74).
 //
 // 스레드: 모든 함수가 lane.Start를 부른 게임 lane 전용이다. 수명: lane과 laneRenderer는 이 객체보다
-// 오래 살고, 이 객체를 부수기 전에 만든 자원을 돌려준다(남은 것은 소멸자가 Retire한다).
+// 오래 살고, 이 객체를 부수기 전에 만든 자원을 돌려준다(남은 것은 소멸자가 Retire하고, 머티리얼은
+// 렌더 lane 표를 비운다 — 같은 laneRenderer에 다시 만들어도 된다).
+// allocator: 텍스처 픽셀(RenderBlob)과 머티리얼 복사본을 만들어 렌더 lane이 놓으므로 다른 스레드의
+// 해제를 허용해야 하고 laneRenderer보다 오래 살아야 한다. 머티리얼 복사본은 프레임보다 오래 사는
+// 소유 배열이다 — LaneTransfer.h의 "가변 목록은 프레임 arena + Span" 규칙의 예외로, RenderBlob과
+// 같은 소유 전달이다.
 class ROCKS_UIRENDER_API LaneUiRenderer final : public UiRenderer {
 public:
     LaneUiRenderer(Allocator& allocator, render::RenderLane& lane,
@@ -123,6 +128,8 @@ private:
     // texture를 쓰는 머티리얼마다 텍스처 칸 갱신 작업을 낸다(크기 변경·해제 — 같은 호출에서
     // 텍스처 Retire보다 먼저 부른다).
     void PostMaterialTextureUpdates(UiTextureId texture) noexcept;
+    // 렌더 lane 머티리얼 표를 비운다(소멸자 — 41.11절 b3a 리뷰 2항).
+    void ClearMaterials() noexcept;
 
     Allocator& allocator_;
     render::RenderLane& lane_;
