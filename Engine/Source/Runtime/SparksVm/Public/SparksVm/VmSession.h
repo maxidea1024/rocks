@@ -231,6 +231,24 @@ public:
     //   if (session.DraftWriteCall(values, write, call)) { host.SetField(call, subobject); }
     bool DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall& call) noexcept;
 
+    // values의 초안 쓰기 write가 local 쓰기(같은 모듈 Sparks 클래스 필드 — ScriptRuntime 12절
+    // EI2f9 f9-D9)면 그 필드를 선언한 클래스의 CLAS 번호(초안 모듈 안)를 classIndex에 두고 참이다.
+    // local 쓰기가 아니거나 범위 밖이면 거짓.
+    bool LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
+                              uint32& classIndex) const noexcept;
+
+    // values의 local 초안 쓰기 write를 붙은 instance handle(Sparks component subobject)의 필드에
+    // 기본값으로 둔다(f9-D9): Changed·OnFieldWritten 없음, 쓰기 bit(SparksReload K5)는 세운다(생성
+    // 인자는 소유자의 override — reload의 새 기본값이 덮지 않는다), Buf는 새 값 Retain 뒤 이전 값
+    // Release. 오류: local 쓰기가 아님·범위 밖·handle에 붙은 instance가 없음·필드 클래스가 instance
+    // 클래스 사슬 밖·유지 자원 필드 InvalidArgument, instance 메모리 예산 초과 CapacityExceeded.
+    //
+    // 사용 예(subobject 기본값 hook):
+    //   if (auto applied = session.ApplyLocalDraftWrite(values, write, subobject); !applied) { ...
+    //   }
+    Result<void> ApplyLocalDraftWrite(const VmInitialValues& values, uint32 write,
+                                      uint64 handle) noexcept;
+
     // handle에 classIndex 클래스 instance를 `$init` 없이 붙인다. initial이 있으면 그 값으로 채우고
     // (Buf는 참조를 더해 공유 — VM 값은 COW), null이면 0·null이다. 쓰기 bit·Changed는 없다. 엔진
     // instance hook(attach — 생성 중 객체) 전용이라 host의 생존 판정을 보지 않는다(host가 정체성을

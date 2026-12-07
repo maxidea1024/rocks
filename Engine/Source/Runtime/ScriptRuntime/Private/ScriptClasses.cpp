@@ -2548,6 +2548,94 @@ struct ScriptClassOps {
 
     // ---- 소유 component(08-EI2f9 f9-D4·D5) ----
 
+    // 모듈 클래스의 등록 순서다(f9-D8): CLAS 순서를 지킨 깊이 우선 — 같은 모듈 기반과 소유
+    // component 필드 대상 클래스를 먼저 둔다. 명시 스택이라 재귀 깊이에 기대지 않는다. 소유 관계
+    // 순환(자기 자신 포함)은 원인과 함께 InvalidArgument다.
+    static Result<void> RegistrationOrder(const sparks::BytecodeModule& bytecode,
+                                          Array<uint32>& order,
+                                          StringBuilderBase& reason) noexcept {
+        constexpr uint8 Unvisited = 0;
+        constexpr uint8 Visiting = 1;
+        constexpr uint8 Done = 2;
+        const uint32 count = static_cast<uint32>(bytecode.classes.Size());
+        Array<uint8> state(order.GetAllocator());
+        // 스택 항목: 클래스 번호와 다음에 볼 의존 번호(0 = 기반, 1.. = 필드 순서).
+        struct Frame {
+            uint32 index = 0;
+            uint32 next = 0;
+        };
+        Array<Frame> stack(order.GetAllocator());
+        if (!state.TryResize(count) || !order.TryReserve(count) || !stack.TryReserve(count)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            state[index] = Unvisited;
+        }
+
+        // 의존 하나(dependency 번째)의 모듈 클래스 번호다(없으면 NoBytecodeIndex, 끝이면 거짓).
+        const auto dependency = [&](uint32 index, uint32 at, uint32& out) noexcept {
+            const sparks::BytecodeClass& entry = bytecode.classes[index];
+            out = sparks::NoBytecodeIndex;
+            if (at > entry.fieldCount) {
+                return false;
+            }
+
+            const sparks::BytecodeStableId target =
+                at == 0 ? entry.baseId : bytecode.classFields[entry.firstField + at - 1].targetId;
+            if (at != 0 && (bytecode.classFields[entry.firstField + at - 1].attributes &
+                            sparks::BytecodeFieldSubobject) == 0) {
+                return true;
+            }
+
+            for (uint32 other = 0; other < count && !target.IsZero(); ++other) {
+                if (GuidOf(bytecode.classes[other].id) == GuidOf(target)) {
+                    out = other;
+                }
+            }
+
+            return true;
+        };
+
+        for (uint32 root = 0; root < count; ++root) {
+            if (state[root] != Unvisited) {
+                continue;
+            }
+
+            state[root] = Visiting;
+            static_cast<void>(stack.TryPushBack(Frame{root, 0}));
+            while (!stack.IsEmpty()) {
+                Frame& top = stack[stack.Size() - 1];
+                uint32 next = sparks::NoBytecodeIndex;
+                if (!dependency(top.index, top.next, next)) {
+                    state[top.index] = Done;
+                    static_cast<void>(order.TryPushBack(top.index));
+                    static_cast<void>(stack.TryRemoveAt(stack.Size() - 1));
+                    continue;
+                }
+
+                ++top.next;
+                if (next == sparks::NoBytecodeIndex || state[next] == Done) {
+                    continue;
+                }
+
+                if (state[next] == Visiting) {
+                    reason.AppendFormat("Sparks class '{}': owned components form a cycle through "
+                                        "class '{}'",
+                                        bytecode.String(bytecode.classes[top.index].name),
+                                        bytecode.String(bytecode.classes[next].name));
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                state[next] = Visiting;
+                // 예약했다(클래스마다 한 번 Visiting — 스택 깊이 count 이하).
+                static_cast<void>(stack.TryPushBack(Frame{next, 0}));
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 캡처 초안을 소유 component 필드에 맞춘다: 초안마다 놓인 자리가 이 클래스나 Sparks 기반의 소유
     // 필드여야 하고(`var` 자리 등은 거부 — 조용히 null이 되지 않게), 이 클래스 필드의 초안은 타입이
     // 같아야 하며, 자기 소유 필드마다 초안이 있어야 한다. 같은 모듈 Sparks 클래스 필드
@@ -2592,7 +2680,9 @@ struct ScriptClassOps {
             if (found == nullptr) {
                 return refuse(ErrorCode::InvalidArgument,
                               "a component construction is stored in a field that is not an "
-                              "owned component field ('let' with a component initial value)",
+                              "owned component field of this class or its Sparks bases ('let' "
+                              "with a component initial value; bases from another script "
+                              "runtime are not matched)",
                               StringView());
             }
 
@@ -2609,22 +2699,41 @@ struct ScriptClassOps {
             found->draft = static_cast<uint32>(index);
         }
 
-        for (const sparks::VmComponentWrite& write : initial.componentWrites) {
-            if (write.local) {
-                return refuse(ErrorCode::Unsupported,
-                              "construction arguments that set Sparks fields arrive with Sparks "
-                              "component classes (EI2f9d)",
-                              StringView());
-            }
-
-            // 자기 초안의 인자는 재생할 수 있는 엔진 필드여야 한다(spawn마다 실패하지 않게 등록 때
-            // 거른다).
+        for (usize at = 0; at < initial.componentWrites.Size(); ++at) {
+            const sparks::VmComponentWrite& write = initial.componentWrites[at];
+            // 자기 초안의 인자는 재생할 수 있는 필드여야 한다(spawn마다 실패하지 않게 등록 때
+            // 거른다). 기반 사슬 초안의 인자는 그 기반 등록이 보았다.
             const ScriptOwnedComponent* owner = nullptr;
             for (const ScriptOwnedComponent& owned : record.owned) {
                 owner = owned.draft == write.draft ? &owned : owner;
             }
 
             if (owner == nullptr) {
+                continue;
+            }
+
+            // Sparks 필드 인자(f9-D9): 필드의 클래스가 component Sparks 클래스 사슬(같은 모듈)이다.
+            if (write.local) {
+                uint32 fieldClass = sparks::NoBytecodeIndex;
+                bool inChain = runtime.session_.LocalDraftWriteClass(
+                    initial, static_cast<uint32>(at), fieldClass);
+                const ScriptClassRecord* chain = nullptr;
+                for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
+                    chain = other->id == owner->type ? other.Get() : chain;
+                }
+
+                bool found = false;
+                for (; inChain && chain != nullptr && !found; chain = chain->base) {
+                    found = chain->module == initial.components[write.draft].module &&
+                            chain->classIndex == fieldClass;
+                }
+
+                if (!found) {
+                    return refuse(ErrorCode::TypeMismatch,
+                                  "a construction argument is not a field of the component class",
+                                  owner->name);
+                }
+
                 continue;
             }
 
@@ -2743,13 +2852,24 @@ struct ScriptClassOps {
                     continue;
                 }
 
-                sparks::VmHostCall call;
-                if (!runtime.session_.DraftWriteCall(initial, static_cast<uint32>(write), call)) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                Result<void> replayed = Result<void>::Success();
+                if (initial.componentWrites[write].local) {
+                    // Sparks 필드 인자(f9-D9): subobject의 VM instance(Create의 attach가 붙였다).
+                    auto vm = runtime.host_.ToVm(subobject);
+                    replayed = !vm ? Result<void>::Failure(vm.Error())
+                                   : runtime.session_.ApplyLocalDraftWrite(
+                                         initial, static_cast<uint32>(write), vm.Value());
+                } else {
+                    sparks::VmHostCall call;
+                    if (!runtime.session_.DraftWriteCall(initial, static_cast<uint32>(write),
+                                                         call)) {
+                        return Result<void>::Failure(ErrorCode::InvalidArgument);
+                    }
+
+                    replayed = runtime.host_.ReplayFieldWrite(call, *transaction, subobject);
                 }
 
-                if (auto replayed = runtime.host_.ReplayFieldWrite(call, *transaction, subobject);
-                    !replayed) {
+                if (!replayed) {
                     Log::Error(LogScriptClass,
                                "Sparks class '{Class}' could not apply a construction argument "
                                "to owned component '{Field}' ({Error})",
@@ -4228,8 +4348,27 @@ struct ScriptClassOps {
                 auto component = types.Acquire(componentType);
                 if (!component || component.Value().Ops().construct == nullptr) {
                     return refuse(ErrorCode::Unsupported,
-                                  "an owned component field's type must be a concrete engine "
-                                  "class (Sparks component classes arrive with EI2f9d)");
+                                  "an owned component field's type must be a registered concrete "
+                                  "class (a Sparks component class from a later module is not "
+                                  "registered yet)");
+                }
+
+                // component 타입의 선언 subobject는 Core가 만들지 않는다(subobject의 subobject —
+                // 조용히 빠지지 않게 거부, f9-D8).
+                if (!component.Value().Schema().subobjects.IsEmpty()) {
+                    return refuse(ErrorCode::Unsupported,
+                                  "an owned component class must not declare owned components of "
+                                  "its own (nested default subobjects are not created)");
+                }
+
+                // Sparks component 클래스는 초기값이 Captured여야 한다(f9-D8 — NeedsInit이면 나중
+                // Initialize의 `$init`이 생성 인자를 덮는다).
+                for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
+                    if (other->id == componentType && !other->captured) {
+                        return refuse(ErrorCode::Unsupported,
+                                      "an owned Sparks component class needs captured initial "
+                                      "values (its initializer could not be captured)");
+                    }
                 }
 
                 // 기반의 소유 목록(ObjectRefArray<T>)이 담을 수 있어야 한다(T의 파생 — UE의
@@ -4735,8 +4874,17 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
         return structs;
     }
 
-    // CLAS는 같은 모듈 기반이 앞선다(verifier) — 순서대로 등록하면 기반이 먼저다.
-    for (uint32 index = 0; index < bytecode.classes.Size(); ++index) {
+    // 의존 순서(08-EI2f9 f9-D8): 같은 모듈 기반(verifier가 앞에 둔다)과 소유 component 대상
+    // 클래스가 먼저다. 소유 관계 순환은 모듈 거부다.
+    Array<uint32> order(*allocator_);
+    if (auto ordered = detail::ScriptClassOps::RegistrationOrder(bytecode, order, reason);
+        !ordered) {
+        RollbackStructs(firstStruct);
+        RollbackEnums(firstEnum);
+        return ordered;
+    }
+
+    for (const uint32 index : order) {
         if (auto registered =
                 detail::ScriptClassOps::Register(*this, linked, index, skipped, reason);
             !registered) {
