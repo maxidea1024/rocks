@@ -32,7 +32,7 @@ constexpr StringView VerifySourceLocal = "local";
 constexpr StringView VerifySourceRemote = "remote";
 // 쿠킹 프로젝트의 Engine branch 설정 파일(프로세스 설정 문맥의 Project 층 — PhysicsModule 7.1.30절
 // PH6e3c)과 그 branch 이름이다.
-constexpr StringView ProjectEngineSettingsFile = "Engine.json";
+constexpr StringView ProjectEngineSettingsFile = "Engine.json5";
 constexpr StringView EngineSettingsBranch = "Engine";
 // 그 파일의 크기 상한이다(실행 중 설정 로더 LoadConfigFiles처럼 상한이 없다 — 쿠킹에서만 거부되는
 // 파일이 없게).
@@ -162,10 +162,10 @@ Result<void> AppendConfigFile(StringBuilderBase& out, const CookConfigContext& c
                               StringView profile, CookConfigFile file) noexcept {
     switch (file) {
     case CookConfigFile::EngineProfile:
-        return out.TryAppendFormat("{}/{}/{}.json", context.engineConfigDirectory,
+        return out.TryAppendFormat("{}/{}/{}.json5", context.engineConfigDirectory,
                                    TargetProfileDirectory, profile);
     case CookConfigFile::ProjectProfile:
-        return out.TryAppendFormat("{}/{}/{}.json", context.projectConfigDirectory,
+        return out.TryAppendFormat("{}/{}/{}.json5", context.projectConfigDirectory,
                                    TargetProfileDirectory, profile);
     case CookConfigFile::CookSettings:
         return out.TryAppendFormat("{}/{}", context.projectConfigDirectory, CookSettingsFile);
@@ -184,7 +184,7 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
     case CookConfigField::File:
         return out.TryAppend("the file is too large");
     case CookConfigField::Json:
-        return out.TryAppendFormat("invalid JSON at {}:{}", failure.line, failure.column);
+        return out.TryAppendFormat("invalid JSON5 at {}:{}", failure.line, failure.column);
     case CookConfigField::Text:
         return out.TryAppend("invalid values");
     case CookConfigField::Id:
@@ -285,7 +285,7 @@ Result<void> AppendNuggetField(StringBuilderBase& out,
     case NuggetSettingsField::File:
         return out.TryAppend("the file is too large");
     case NuggetSettingsField::Json:
-        return out.TryAppendFormat("invalid JSON at {}:{}", failure.line, failure.column);
+        return out.TryAppendFormat("invalid JSON5 at {}:{}", failure.line, failure.column);
     case NuggetSettingsField::Root:
         return out.TryAppend("the root is not an object");
     case NuggetSettingsField::UnknownKey:
@@ -472,7 +472,7 @@ Result<int32> WriteConfigDiagnostic(CommandletOutput& output, Allocator& allocat
                 item.position.line, item.position.column, item.path, separator, item.message);
 }
 
-// 쿠킹 프로젝트의 `Config/Engine.json`으로 settings의 Project 층(태그 Engine.json)을 바꾸고
+// 쿠킹 프로젝트의 `Config/Engine.json5`으로 settings의 Project 층(태그 Engine.json5)을 바꾸고
 // Sync한다(PhysicsModule 7.1.30절 PH6e3c — 처리기가 실행 중 장면과 같은 프로젝트 설정을 읽는다).
 // 파일이 없으면 그 층을 비운다(엔진 값 — 같은 문맥으로 앞서 쿠킹한 프로젝트 값이 남지 않게).
 // 입력 거부·Sync가 남긴 Error 진단(적용하지 못한 조각)·넘쳐 저장되지 않은 진단은 명령 실패다(첫

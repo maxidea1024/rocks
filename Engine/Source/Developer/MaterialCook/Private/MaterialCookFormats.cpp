@@ -17,7 +17,7 @@ namespace {
 // 엔진 폴더·형식 폴더 경로의 최대 byte다.
 constexpr usize FormatPathBytes = 1024;
 // 형식 정의 파일의 확장자다.
-constexpr StringView FormatExtension = ".json";
+constexpr StringView FormatExtension = shader::ShaderFormatFileExtension;
 
 struct FormatNames {
     Array<String>* names = nullptr;

@@ -501,4 +501,33 @@ TEST(TextJson_LimitsTargetsAndReadKeys) {
                                &failure)) == ErrorCode::TypeMismatch);
     CHECK(failure.reason == PropertyPathError::NotKeyed && keys.Size() == 2);
 }
+
+// JSON5 문서(사람이 고치는 설정 파일 — ConfigSystem 4.1절)의 비유한 수는 실수 필드에서 텍스트 표기
+// nan·inf·-inf와 같다. 정수 필드는 받지 않는다.
+TEST(TextJson_Json5NonFiniteNumbersAreRealTexts) {
+    TextObjects fixture;
+    auto root = fixture.Make();
+    const AssignmentTarget live =
+        AssignmentTarget::Live(fixture.objects, fixture.access, root.Handle());
+    JsonReadOptions read;
+    read.syntax = JsonSyntax::Json5;
+    JsonDocument document(fixture.system);
+    REQUIRE(document.Parse("{ ratio: -Infinity, precise: NaN }", read).Succeeded());
+    fixture.diagnostics.Clear();
+    REQUIRE(Publishes(ImportJson(document.Root(), live, fixture.options, fixture.diagnostics)));
+
+    StringBuilder<> text(fixture.system);
+    REQUIRE(Export(live, fixture.options, text));
+    JsonDocument exported(fixture.system);
+    REQUIRE(exported.Parse(text.View()).Succeeded());
+    CHECK(exported.Root().Find("ratio").GetString() == "-inf");
+    CHECK(exported.Root().Find("precise").GetString() == "nan");
+
+    JsonDocument integer(fixture.system);
+    REQUIRE(integer.Parse("{ count: Infinity }", read).Succeeded());
+    fixture.diagnostics.Clear();
+    CHECK(!ImportJson(integer.Root(), live, fixture.options, fixture.diagnostics));
+    CHECK(fixture.diagnostics.HasErrors());
+}
+
 } // namespace text_json_tests_file

@@ -509,7 +509,7 @@ Result<void> AddUserFileText(ConfigContext& context, StringView tag, StringView 
     UserFileReader reader(*state, branchIndex, sourceName);
     JsonDocument document(state->allocator);
     JsonReadOptions read;
-    read.allowLineComments = true;
+    read.syntax = JsonSyntax::Json5;
     const JsonError error = document.Parse(text, read);
     StringBuilder<1024> kept(state->allocator);
     uint32 pieces = 0;
@@ -519,9 +519,10 @@ Result<void> AddUserFileText(ConfigContext& context, StringView tag, StringView 
         }
 
         const JsonPosition at = error.position;
-        if (auto reported = detail::Report(*state, ConfigDiagnosticCode::JsonSyntax,
-                                           ConfigSeverity::Warning, ConfigLayer::User, sourceName,
-                                           &at, {}, JsonErrorMessage(error.code));
+        if (auto reported =
+                detail::Report(*state, ConfigDiagnosticCode::JsonSyntax, ConfigSeverity::Warning,
+                               ConfigLayer::User, sourceName, &at, {},
+                               JsonErrorMessage(error.code, JsonSyntax::Json5));
             !reported) {
             return reported;
         }
@@ -681,7 +682,8 @@ Result<UserConfigSaveResult> SaveUserConfig(ConfigContext& context,
         }
 
         StringBuilder<256> path(state->allocator);
-        static_cast<void>(path.TryAppendFormat("{}/{}.json", directory.View(), name));
+        static_cast<void>(
+            path.TryAppendFormat("{}/{}{}", directory.View(), name, UserConfigFileExtension));
         if (auto status = path.Status(); !status) {
             return Result<UserConfigSaveResult>::Failure(status.Error());
         }

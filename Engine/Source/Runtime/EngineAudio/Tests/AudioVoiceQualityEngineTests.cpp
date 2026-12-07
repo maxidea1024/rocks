@@ -95,7 +95,7 @@ void Console(AudioEngine& fixture, config::ConfigContext& context, StringView li
     REQUIRE(fixture.Frames(frames));
 }
 
-// 저장소 Engine/Config/DeviceProfiles.json(배포 파일)을 읽는다.
+// 저장소 Engine/Config/DeviceProfiles.json5(배포 파일)을 읽는다.
 bool ReadShippedProfiles(Allocator& allocator, Array<uint8>& out) noexcept {
     constexpr usize PathCapacity = 4096;
     constexpr uint64 MaxProfileBytes = 1024 * 1024;
@@ -107,7 +107,7 @@ bool ReadShippedProfiles(Allocator& allocator, Array<uint8>& out) noexcept {
 
     StringBuilder<PathCapacity + 64> path(allocator);
     bool existed = false;
-    return path.TryAppendFormat("{}/Config/DeviceProfiles.json",
+    return path.TryAppendFormat("{}/Config/DeviceProfiles.json5",
                                 StringView(engine, found.Value())) &&
            ReadWholeFile(platform::PhysicalFileSystem(), path.View(), MaxProfileBytes, out,
                          existed) &&
@@ -264,7 +264,7 @@ TEST(EngineAudio_VoiceScaleRapidToggle) {
     CHECK(settled.activeVoices == DefaultVoiceLimit && settled.voicelessPlaybacks == 0);
 }
 
-// 배포 Engine/Config/DeviceProfiles.json: 세 플랫폼 프로필의 메모리 등급 Small·Tiny는 넓은 스트림
+// 배포 Engine/Config/DeviceProfiles.json5: 세 플랫폼 프로필의 메모리 등급 Small·Tiny는 넓은 스트림
 // 풀 4·청크 캐시 32768 KB, Medium·Large는 기본(16·65536)이다.
 TEST(EngineAudio_ShippedDeviceProfilesAudioValues) {
     struct Bucket {
@@ -294,8 +294,8 @@ TEST(EngineAudio_ShippedDeviceProfilesAudioValues) {
             config::ConfigContext& context = settings.Context();
             REQUIRE(config::RegisterDeviceProfileSettings(context));
             REQUIRE(RegisterEngineAudioSettings(context));
-            REQUIRE(context.AddLayerText(config::ConfigLayer::Engine, "DeviceProfiles.json",
-                                         "DeviceProfiles", "Engine/Config/DeviceProfiles.json",
+            REQUIRE(context.AddLayerText(config::ConfigLayer::Engine, "DeviceProfiles.json5",
+                                         "DeviceProfiles", "Engine/Config/DeviceProfiles.json5",
                                          text));
             REQUIRE(context.Sync());
             config::DeviceTraits traits(allocator);
@@ -350,9 +350,9 @@ TEST(EngineAudio_DeviceProfileAudioBootValues) {
     config::ConfigContext& context = settings.Context();
     REQUIRE(config::RegisterDeviceProfileSettings(context));
     REQUIRE(RegisterEngineAudioSettings(context));
-    // 엔진 기본 DeviceProfiles.json의 Windows 프로필과 같은 메모리 등급 값 + GPU 특성 프로필이다.
-    REQUIRE(context.AddLayerText(config::ConfigLayer::Engine, "DeviceProfiles.json",
-                                 "DeviceProfiles", "engine/DeviceProfiles.json",
+    // 엔진 기본 DeviceProfiles.json5의 Windows 프로필과 같은 메모리 등급 값 + GPU 특성 프로필이다.
+    REQUIRE(context.AddLayerText(config::ConfigLayer::Engine, "DeviceProfiles.json5",
+                                 "DeviceProfiles", "engine/DeviceProfiles.json5",
                                  R"({"DeviceProfiles": {
   "memoryBuckets": [{"name": "Large", "minimumMiB": 16384}, {"name": "Medium", "minimumMiB": 8192},
                     {"name": "Small", "minimumMiB": 4096}, {"name": "Tiny", "minimumMiB": 0}],

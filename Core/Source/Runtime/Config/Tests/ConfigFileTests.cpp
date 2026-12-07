@@ -35,21 +35,24 @@ struct CapturedOutput {
 
 // 파일 층은 Engine → Engine 플랫폼(부모 사슬 → 플랫폼) → Project → Project 플랫폼 순서다. 다른
 // 플랫폼 폴더는 읽지 않는다. 봉인 모드는 사용자 층 파일을 읽지 않고 Standard 모드는 읽는다. 진단을
-// 남긴 파일이 있으면 InvalidArgument지만 다른 파일은 모두 넣는다.
+// 남긴 파일이 있으면 InvalidArgument지만 다른 파일은 모두 넣는다. 층 파일은 `.json5`이고 JSON5로
+// 읽는다(주석·끝 쉼표 — 4.1절). 같은 branch의 `.json` 파일은 층 파일이 아니다.
 TEST(Config_FileLayersFollowPlatformChain) {
     ScratchTree tree;
     REQUIRE(tree.Make());
-    REQUIRE(tree.Write("Engine/Config/Render.json", R"({"RenderGraph": {"passes": ["engine"]}})"));
-    REQUIRE(tree.Write("Engine/Config/Mobile/Render.json",
+    REQUIRE(tree.Write("Engine/Config/Render.json5", R"({"RenderGraph": {"passes": ["engine"]}})"));
+    REQUIRE(tree.Write("Engine/Config/Mobile/Render.json5",
                        R"({"RenderGraph": {"passes": {"$append": ["mobile"]}}})"));
-    REQUIRE(tree.Write("Engine/Config/Android/Render.json",
+    REQUIRE(tree.Write("Engine/Config/Android/Render.json5",
                        R"({"RenderGraph": {"passes": {"$append": ["android"]}}})"));
-    REQUIRE(tree.Write("Engine/Config/Windows/Render.json",
+    REQUIRE(tree.Write("Engine/Config/Windows/Render.json5",
                        R"({"RenderGraph": {"passes": {"$append": ["windows"]}}})"));
     REQUIRE(
-        tree.Write("Game/Config/Render.json",
-                   "// 프로젝트\n{\"RenderGraph\": {\"passes\": {\"$append\": [\"project\"]}}}"));
-    REQUIRE(tree.Write("Game/Config/Android/Render.json",
+        tree.Write("Game/Config/Render.json5",
+                   "// 프로젝트\n/* JSON5 */ {RenderGraph: {passes: {$append: ['project',],},},}"));
+    REQUIRE(tree.Write("Game/Config/Render.json",
+                       R"({"RenderGraph": {"passes": {"$append": ["strict-json"]}}})"));
+    REQUIRE(tree.Write("Game/Config/Android/Render.json5",
                        R"({"RenderGraph": {"passes": {"$append": ["project-android"]}}})"));
     REQUIRE(tree.Write("User/Game/Config/Render.json", R"({"RenderGraph": {"maxPasses": 3}})"));
 
@@ -75,15 +78,15 @@ TEST(Config_FileLayersFollowPlatformChain) {
         Array<ConfigSourceRef> sources(allocator);
         REQUIRE(fixture.Context().GetSources("Render", "RenderGraph", "passes", sources));
         REQUIRE(sources.Size() == 5);
-        CHECK(sources[0].layer == ConfigLayer::Engine && sources[0].tag == "Render.json");
+        CHECK(sources[0].layer == ConfigLayer::Engine && sources[0].tag == "Render.json5");
         CHECK(sources[1].layer == ConfigLayer::EnginePlatform &&
-              sources[1].tag == "Mobile/Render.json");
+              sources[1].tag == "Mobile/Render.json5");
         CHECK(sources[2].layer == ConfigLayer::EnginePlatform &&
-              sources[2].tag == "Android/Render.json");
-        CHECK(sources[3].layer == ConfigLayer::Project && sources[3].tag == "Render.json");
+              sources[2].tag == "Android/Render.json5");
+        CHECK(sources[3].layer == ConfigLayer::Project && sources[3].tag == "Render.json5");
         CHECK(sources[4].layer == ConfigLayer::ProjectPlatform &&
-              sources[4].tag == "Android/Render.json");
-        const String path = tree.Path(allocator, "Game/Config/Android/Render.json");
+              sources[4].tag == "Android/Render.json5");
+        const String path = tree.Path(allocator, "Game/Config/Android/Render.json5");
         CHECK(sources[4].sourceName == path.View());
     }
 
@@ -96,7 +99,7 @@ TEST(Config_FileLayersFollowPlatformChain) {
     }
 
     // 모르는 키가 있는 파일은 거부하고(진단 출처 = 그 파일 경로) 나머지 파일은 넣는다.
-    REQUIRE(tree.Write("Game/Config/Game.json", "{\n  \"Gameplay\": {\"livez\": 1}\n}"));
+    REQUIRE(tree.Write("Game/Config/Game.json5", "{\n  \"Gameplay\": {\"livez\": 1}\n}"));
     options.mode = ConfigMode::Sealed;
     {
         ConfigFixture fixture(options);
@@ -104,7 +107,7 @@ TEST(Config_FileLayersFollowPlatformChain) {
         CHECK(!loaded && loaded.Error() == ErrorCode::InvalidArgument);
         CHECK(fixture.HasDiagnostic(ConfigDiagnosticCode::FieldValue, 2, 25,
                                     reflection_text::TextDiagnosticCode::UnknownProperty));
-        const String bad = tree.Path(allocator, "Game/Config/Game.json");
+        const String bad = tree.Path(allocator, "Game/Config/Game.json5");
         CHECK(fixture.Context().Diagnostics().Get(0).source == bad.View());
         REQUIRE(fixture.Context().Sync());
         CHECK(
@@ -175,13 +178,13 @@ constexpr const char* DumpGolden = R"({
           "stack": [
             {
               "layer": "Engine",
-              "tag": "Render.json",
-              "source": "Engine/Config/Render.json"
+              "tag": "Render.json5",
+              "source": "Engine/Config/Render.json5"
             },
             {
               "layer": "Project",
-              "tag": "Render.json",
-              "source": "Game/Config/Render.json"
+              "tag": "Render.json5",
+              "source": "Game/Config/Render.json5"
             }
           ]
         },
@@ -190,8 +193,8 @@ constexpr const char* DumpGolden = R"({
           "stack": [
             {
               "layer": "Engine",
-              "tag": "Render.json",
-              "source": "Engine/Config/Render.json"
+              "tag": "Render.json5",
+              "source": "Engine/Config/Render.json5"
             }
           ]
         },
@@ -200,13 +203,13 @@ constexpr const char* DumpGolden = R"({
           "stack": [
             {
               "layer": "Engine",
-              "tag": "Render.json",
-              "source": "Engine/Config/Render.json"
+              "tag": "Render.json5",
+              "source": "Engine/Config/Render.json5"
             },
             {
               "layer": "Project",
-              "tag": "Render.json",
-              "source": "Game/Config/Render.json"
+              "tag": "Render.json5",
+              "source": "Game/Config/Render.json5"
             }
           ]
         }
@@ -225,12 +228,12 @@ constexpr const char* DumpGolden = R"({
 
 void BuildDumpScenario(ConfigFixture& fixture) noexcept {
     ConfigContext& context = fixture.Context();
-    REQUIRE(context.AddLayerText(ConfigLayer::Engine, "Render.json", "Render",
-                                 "Engine/Config/Render.json",
+    REQUIRE(context.AddLayerText(ConfigLayer::Engine, "Render.json5", "Render",
+                                 "Engine/Config/Render.json5",
                                  R"({"RenderGraph": {"maxPasses": 10, "passes": ["a", "b"],
                                      "origin": {"x": 1}}})"));
     REQUIRE(context.AddLayerText(
-        ConfigLayer::Project, "Render.json", "Render", "Game/Config/Render.json",
+        ConfigLayer::Project, "Render.json5", "Render", "Game/Config/Render.json5",
         R"({"RenderGraph": {"maxPasses": 20, "passes": {"$add": ["c"]}}})"));
     REQUIRE(context.AddAssignment(ConfigLayer::Session, "cli", "Game.Gameplay.lives", "5"));
     REQUIRE(context.Sync());

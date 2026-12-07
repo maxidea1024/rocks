@@ -80,10 +80,10 @@ TEST(TraceControl_PresetsExpandFromConfigLayers) {
     PrepareTraceSettings(fixture);
     config::ConfigContext& settings = fixture.Context();
     REQUIRE(settings.AddLayerText(
-        config::ConfigLayer::Engine, "Engine.json", "Engine", "<engine>",
+        config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>",
         R"({ "TracePresets": { "default": ["cpu", "task", "nosuch.channel"] } })"));
     REQUIRE(settings.AddLayerText(
-        config::ConfigLayer::Project, "Engine.json", "Engine", "<project>",
+        config::ConfigLayer::Project, "Engine.json5", "Engine", "<project>",
         R"({ "TracePresets": { "default": { "$remove": ["task"], "$append": ["stats"] } } })"));
     REQUIRE(settings.Sync());
     REQUIRE(settings.Get<TracePresetSettings>().defaultChannels.Size() == 3);

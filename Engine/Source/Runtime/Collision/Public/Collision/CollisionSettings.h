@@ -8,9 +8,10 @@
 #include <Object/ModuleRegistration.h>
 
 // 충돌 profile 설정이다(Docs/Design/CollisionData.ko.md 3절, UE UCollisionProfile의 globalconfig
-// 필드 — E/Classes/Engine/CollisionProfile.h:167-184). 엔진 기본 데이터는 Engine/Config/Engine.json
-// 섹션 "Collision"이고(UE BaseEngine.ini [/Script/Engine.CollisionProfile]와 같은 profile), 코드
-// 기본값은 빈 배열이다. 프로젝트는 자기 Config/Engine.json에서 배열 연산으로 더한다:
+// 필드 — E/Classes/Engine/CollisionProfile.h:167-184). 엔진 기본 데이터는
+// Engine/Config/Engine.json5 섹션 "Collision"이고(UE BaseEngine.ini
+// [/Script/Engine.CollisionProfile]와 같은 profile), 코드 기본값은 빈 배열이다. 프로젝트는 자기
+// Config/Engine.json5에서 배열 연산으로 더한다:
 //   "Collision": {
 //     "channels": { "$add": [ { "channel": "GameTraceChannel1", "name": "Weapon",
 //                               "defaultResponse": "Overlap", "traceType": true } ] },

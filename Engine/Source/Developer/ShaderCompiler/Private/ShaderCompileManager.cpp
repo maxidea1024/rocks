@@ -190,8 +190,9 @@ ShaderFormatStatus LoadShaderFormatSnapshot(const char* directory, StringView id
     using namespace compile_manager_detail;
     ShaderFormatStatus status;
     char path[MaxManagerPathBytes];
-    const int written = snprintf(path, sizeof(path), "%s/%.*s.json", directory,
-                                 static_cast<int>(id.ByteCount()), id.Data());
+    const int written = snprintf(
+        path, sizeof(path), "%s/%.*s%.*s", directory, static_cast<int>(id.ByteCount()), id.Data(),
+        static_cast<int>(ShaderFormatFileExtension.ByteCount()), ShaderFormatFileExtension.Data());
     platform::File file;
     uint64 size = 0;
     if (written <= 0 || static_cast<usize>(written) >= sizeof(path) ||

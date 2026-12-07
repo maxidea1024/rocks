@@ -92,7 +92,7 @@ struct CollisionWorldFixture {
             configured = RegisterCollisionTypes(settingsFixture.registration).IsOk() &&
                          settingsFixture.Context().RegisterSettings<CollisionSettings>().IsOk() &&
                          settingsFixture.Context()
-                             .AddLayerText(config::ConfigLayer::Engine, "Engine.json", "Engine",
+                             .AddLayerText(config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                            "<engine>", StringView(CollisionTestLayer))
                              .IsOk() &&
                          settingsFixture.Context().Sync().IsOk();

@@ -17,7 +17,7 @@
 //                                  --self-test에도 들어 있다)
 //                                  --gpu-validation은 D3D12 장치를 GPU 기반 검증으로 만든다(UE
 //                                  -gpuvalidation, 아주 느리다)
-//   Sandbox --engine [--window] [--frames N] [--config <Engine.json>] [--set=<target>=<value>]...
+//   Sandbox --engine [--window] [--frames N] [--config <Engine.json5>] [--set=<target>=<value>]...
 //                  [--trace=<목록>]... [--trace-file <path>]
 //                                  엔진을 N 프레임(헤드리스 기본 60) 돌린다. --window는 창을 열고
 //                                  키보드·마우스·게임패드 입력을 Pawn에 넘긴다(실제 시간,

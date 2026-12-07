@@ -25,7 +25,7 @@
 | RS0b2 | 머티리얼 렌더 데이터: `RenderData` 머티리얼 id·desc·변경, 인스턴스 section 머티리얼, Renderer 머티리얼 표(렌더 lane 상수 평가), section 단위 판정과 그리기 항목, `MeshPass::BasePass` | 단위 시험(적용 순서·판정·항목·계약 위반) |
 | RS0b3 | base pass GPU: 머티리얼 상수 블록·텍스처·샘플러(공유 포함), 공용 기본 정점 stream, `ForwardOpaque` 파이프라인, 머티리얼 depth pass(마스크·WPO·PDO), 렌더러 설정 `depthPrepass`, 장면 색 | self-test 4부(TestContent 시험 머티리얼, 8장치), 깊이 bit 일치 |
 | RS0b4 | 화면 연결: Renderer lane 처리기, 게임 lane 변경 목록 송신(CR12 최소 — StaticMeshComponent), 메시 GPU 업로드, tone map·UI 덧그리기, Sandbox `--engine` 교체 | 기준 영상 (d)(D3D12·Vulkan·GLES 미리보기, 채널 ±8·2%) |
-| RS0b5 | 엔진 기본 머티리얼 대체: EC4(기본 머티리얼 원본·상수 id·`EngineContent.json` 항목·렌더러 lease — 렌더 세션이 머티리얼 세션과 함께, 에셋 EC1b 뒤)와 대체 경로 | 대체 판정 시험, 대체가 필요한데 기본 머티리얼이 없으면 Fatal |
+| RS0b5 | 엔진 기본 머티리얼 대체: EC4(기본 머티리얼 원본·상수 id·`EngineContent.json5` 항목·렌더러 lease — 렌더 세션이 머티리얼 세션과 함께, 에셋 EC1b 뒤)와 대체 경로 | 대체 판정 시험, 대체가 필요한데 기본 머티리얼이 없으면 Fatal |
 
 다른 세션을 기다리는 것은 RS0b5의 선행(에셋 EC1b)뿐이다. RS0b4까지 그리지 못하는 section(머티리얼 없음·미지원·자원 Failed)은 **모든 pass에서 빼고**(23.4절) Warning 한 번이다(대체 자리만 둔다 — 조용한 대체 없음).
 
@@ -102,7 +102,7 @@
   | 단계 | 내용 | 완료 기준 |
   |---|---|---|
   | RS0b3a | 렌더러: 머티리얼 depth·base pass 묶음, `render.depth_prepass`, 머티리얼 GPU 자원, 정점 stream 배치, 공용 기본 stream, 파이프라인 깊이 상태, 장면 색 — **끝(2026-12-04)**, 리뷰 반영(중요 1: 머티리얼 자원 놓기 지연) | Renderer 단위 시험(묶음 셋, 설정, 정점 배치), RenderBase(`pixelSet`, 자원 지도 external), Sandbox `--renderer-self-test` 1–3부가 그대로 통과(8장치) |
-  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 — **끝(2026-12-04)**: 시험 텍스처 `T_MaterialChecker`(Checker.png, EditorIcon 비압축 sRGB, NoMipmaps, Nearest)·`T_MaterialMask`(AlphaMask.png, 같은 설정 linear), 머티리얼 7종(사용 대상 `usage.vertexInputs = StaticMesh` 선언 — 시험 메시가 에셋이 아니다), `CookSettings.json`에 `/Game/Materials/`. RS0b3c 리뷰에서 교체 텍스처 `T_MaterialCheckerAlt`(CheckerAlt.png, 체커와 같은 설정)와 `M_SharedSamplerClamp`를 더하고 공유 샘플러 둘을 UV × 2로 바꿨다(머티리얼 8종) | 쿠킹 결과에 머티리얼 8개와 Project 라이브러리 묶음(형식 3개 — Masked·Pdo 4타입, Wpo 3타입, 나머지 2타입) |
+  | RS0b3b | TestContent 시험 머티리얼 원본(`Sources/Materials/*.rmaterial`)·임포트(`Content/Materials/*.rasset`)·쿠킹 — **끝(2026-12-04)**: 시험 텍스처 `T_MaterialChecker`(Checker.png, EditorIcon 비압축 sRGB, NoMipmaps, Nearest)·`T_MaterialMask`(AlphaMask.png, 같은 설정 linear), 머티리얼 7종(사용 대상 `usage.vertexInputs = StaticMesh` 선언 — 시험 메시가 에셋이 아니다), `CookSettings.json5`에 `/Game/Materials/`. RS0b3c 리뷰에서 교체 텍스처 `T_MaterialCheckerAlt`(CheckerAlt.png, 체커와 같은 설정)와 `M_SharedSamplerClamp`를 더하고 공유 샘플러 둘을 UV × 2로 바꿨다(머티리얼 8종) | 쿠킹 결과에 머티리얼 8개와 Project 라이브러리 묶음(형식 3개 — Masked·Pdo 4타입, Wpo 3타입, 나머지 2타입) |
   | RS0b3c | Sandbox self-test 4부(쿠킹 TestContent로 장면 D) — **끝(2026-12-04)** | 장치 6개(D3D12·D3D11 각 하드웨어·WARP, Vulkan 하드웨어·lavapipe) 장면 색 CPU 참조 대조, 깊이 bit 일치, PDO 깊이, 장면 둘·한 그래프의 머티리얼 갱신. OpenGL ES 둘은 Windows 쿠킹에 GLES 형식이 없어 NOT RUN |
 
   - **CPU 묶음.** `RenderViewResult`에 `materialDepthBatches`(`MeshPass::MaterialDepth`)와 `baseBatches`(`MeshPass::BasePass`)를 더한다. 렌더러는 넷을 늘 만들고, prepass를 그릴지는 GPU 쪽(`depthPrepass`)이 정한다. velocity 묶음은 그대로 위치 전용이다(RB7).
@@ -150,8 +150,8 @@
 
 - 대체 대상(머티리얼 단위 — section 판정 `Skip`): section 머티리얼 없음(null id), 미지원(`RendererSupportsMaterial` 거짓·컬렉션 사용), 묶음 불완전, 머티리얼 텍스처·상수 자원 Failed. `Wait`(자원 Pending)는 대체하지 않고 그리지 않는다. RS0b5부터 `Skip` section은 모든 pass를 기본 머티리얼로 그린다(위치 전용 depth·velocity는 기본 머티리얼의 양면 여부로 컬을 정한다).
 - 기본 머티리얼(머티리얼 세션 rocks-55와 합의 2026-12-01): one-sided·Opaque·Unlit, emissive = 월드 좌표 100cm 격자(UE WorldGridMaterial 성격 — 검은 표면 금지). lit pass(RS2)가 생기면 DefaultLit로 바꾼다. 격자는 머티리얼 문맥 값 `WorldPosition`(`MaterialContextWorldPosition(c)` → 문맥 칸 `worldPosition`, MaterialDouble3 — `Engine/Shaders/Private/Material/MaterialContext.rsh`)을 읽으므로, base pass(RS0b3)는 `MATERIAL_SUPPLY_VERTEX 1`을 정의하고 픽셀 문맥의 `worldPosition`(LWC — translated world position과 view의 tile·offset으로 채움)과 `translatedWorldPosition`을 정점 보간으로 채운다. 공급하지 않으면 기본값 0이라 격자가 한 색이 된다(MD15 — 오류 아님, 그래서 시험으로 고정: 격자 두 칸의 색이 다르다).
-- 기본 머티리얼 에셋 들어옴(머티리얼 EC4 push 32c6d80cf): `<Material/EngineMaterialIds.h>` `rocks::EngineDefaultSurfaceMaterialId`(740a1bef-3301-4c55-bd57-1e11ac78a5f3) = `/Engine/Materials/M_DefaultSurface`, `Engine/Config/EngineContent.json` 필수 항목이라 모든 쿠킹에 든다(EC3 완결 검사 통과 — D3D12_SM6). 시험 머티리얼 원본은 `.rmaterial`(임포터 `material_source`, MaterialSystem 4.7절 — 예: `Engine/SourceArt/Materials/M_DefaultSurface.rmaterial`)로 쓴다.
-- 기본 머티리얼은 고정 AssetId `EngineDefaultSurfaceMaterialId`(AssetSystem 10.4 EC4 — 상수와 `EngineContent.json` 항목 대조 시험)이고 게임 lane이 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 `engineDefaultMaterial` 머티리얼로 보낸다(렌더러 lease — 표에서 지우지 않는다). 대체가 필요한 그리기가 생겼는데 기본 머티리얼이 표에 없거나 base pass 묶음이 불완전하면 Fatal이다(EC3의 쿠킹 완결 검사를 통과한 결과와 시작 gate를 지킨 게임 쪽에서는 일어나지 않는다 — 21.4절).
+- 기본 머티리얼 에셋 들어옴(머티리얼 EC4 push 32c6d80cf): `<Material/EngineMaterialIds.h>` `rocks::EngineDefaultSurfaceMaterialId`(740a1bef-3301-4c55-bd57-1e11ac78a5f3) = `/Engine/Materials/M_DefaultSurface`, `Engine/Config/EngineContent.json5` 필수 항목이라 모든 쿠킹에 든다(EC3 완결 검사 통과 — D3D12_SM6). 시험 머티리얼 원본은 `.rmaterial`(임포터 `material_source`, MaterialSystem 4.7절 — 예: `Engine/SourceArt/Materials/M_DefaultSurface.rmaterial`)로 쓴다.
+- 기본 머티리얼은 고정 AssetId `EngineDefaultSurfaceMaterialId`(AssetSystem 10.4 EC4 — 상수와 `EngineContent.json5` 항목 대조 시험)이고 게임 lane이 엔진 시작 gate에서 로드를 끝낸 뒤 첫 packet에 `engineDefaultMaterial` 머티리얼로 보낸다(렌더러 lease — 표에서 지우지 않는다). 대체가 필요한 그리기가 생겼는데 기본 머티리얼이 표에 없거나 base pass 묶음이 불완전하면 Fatal이다(EC3의 쿠킹 완결 검사를 통과한 결과와 시작 gate를 지킨 게임 쪽에서는 일어나지 않는다 — 21.4절).
 - 시험: 대체 넷과 `Wait` 비대체(판정 함수 단위 시험), 기본 머티리얼 없음의 Fatal 판정(판정 함수 — death test·probe 대화상자 금지).
 - **구현(개정 36).**
   - 판정 함수 `ChooseSectionMaterial(own, engineDefault, hasContext)`(`Renderer/RenderMaterialTable.h`, 순수 함수) → `SectionMaterialChoice`:
