@@ -162,6 +162,8 @@ struct TemporalUpscalerShaders {
 // render 사각형의 HDR 장면 색을 출력 크기 새 history(TemporalAAHistoryFormat, 원점 사각형)로
 // 만든다 — 그 텍스처가 사슬의 다음 장면 색이고 다음 프레임 history다. 이력 수명(export·import)은
 // 호출자(RendererGpu)가 맡는다. 비율 100%에서도 쓴다(UE r.TemporalAA.Upsampling 1).
+// upsampling 거짓이면 Main(29.9절 RS6d2 — UE TAA_PASS_CONFIG 0)이다: 출력 = render 크기만 받고(그
+// 뒤 spatial upscale은 사슬이 붙인다) shaders는 OpenPostChain의 temporalMain이다.
 //
 // 사용 예(사슬 — AA가 TemporalAA인 view):
 //   render::TemporalUpscaler upscaler(opened.temporal);
@@ -172,18 +174,20 @@ struct TemporalUpscalerShaders {
 //   auto history = upscaler.AddPasses(graph, cache, in);  // 새 history(출력 크기)
 class ROCKS_RENDERER_API TemporalUpscaler final : public Upscaler {
 public:
-    explicit TemporalUpscaler(const TemporalUpscalerShaders& shaders) noexcept;
+    explicit TemporalUpscaler(const TemporalUpscalerShaders& shaders,
+                              bool upsampling = true) noexcept;
 
     UpscalerCaps QueryCaps(const graphics::DeviceCaps& caps) const noexcept override;
     Result<UpscalePlan> Configure(const UpscaleConfig& config) const noexcept override;
     // 실패: color·depth null, 크기 없음, 비율 범위 밖, preExposure ≤ 0(NaN 포함), history가 있는데
-    // 크기·preExposure가 없음 InvalidArgument(Log Error), 그래프 오류.
+    // 크기·preExposure가 없음, Main인데 출력 ≠ render 크기 InvalidArgument(Log Error), 그래프 오류.
     Result<GraphTexture> AddPasses(RenderGraph& graph, PipelineCache& cache,
                                    const UpscaleInputs& inputs) noexcept override;
     void RetireView(ViewId view) noexcept override;
 
 private:
     TemporalUpscalerShaders shaders;
+    bool upsampling = true;
 };
 
 } // namespace rocks::render

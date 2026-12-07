@@ -187,6 +187,12 @@ public:
         return hasContext_;
     }
 
+    // 판정 형식이다(문맥이 없으면 빈 형식 — 41.15절 b7b2 1항: 코드로 만든 desc가 장치 형식
+    // artifact를 고르는 데 쓴다).
+    const shader::ShaderFormatFacts& Format() const noexcept {
+        return context_.format;
+    }
+
     // 머티리얼을 넣고 판정한다. 쿠킹 데이터 손상은 오류가 아니라 Skip(Failed)이다. 같은 index에
     // 살아 있는 행보다 새 generation이면 옛 행을 놓고 대체한다(해제 작업을 놓친 경우 — Warning).
     // 오류: InvalidArgument(null id, textures 수 < referencedTextureCount), AlreadyExists(같은 id가

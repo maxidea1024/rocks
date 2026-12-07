@@ -15,13 +15,21 @@ struct GraphExternal;
 
 namespace rocks::editor::detail {
 
+// 부분 트리 안 SceneComponent 하나의 자식 순서다(스냅샷 때 — 17.11절 c3 리뷰). 자식은
+// SubtreeEntry::orderedChildren[start, start + count)다.
+struct ChildOrder {
+    ObjectHandle parent{};
+    uint32 start = 0;
+    uint32 count = 0;
+};
+
 // 구조 기록의 루트 하나다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.11절 c2). 없앨 때
 // 노드 목록·Level·위치·스냅샷을 채우고 강한 import를 고정한다. 되살리면 스냅샷·외부 handle·고정을
 // 버리고 hold를 놓는다.
 struct SubtreeEntry {
     explicit SubtreeEntry(Allocator& allocator) noexcept
         : nodes(allocator), snapshot(allocator), imports(allocator), strongImports(allocator),
-          pins(allocator) {
+          pins(allocator), orders(allocator), orderedChildren(allocator) {
     }
 
     ObjectHandle root{};
@@ -38,6 +46,10 @@ struct SubtreeEntry {
     // "없음" 동안 쥐는 강한 import 고정이다(17.11절 c2 리뷰 — 다른 구조 단계가 덮는 것은 기록부가
     // 놓게 한다).
     Array<RootRef<Object>> pins;
+    // 자식이 둘 이상인 노드의 자식 순서다(되살리기는 노드 순서로 다시 링크한다 — 되살린 뒤
+    // 맞춘다).
+    Array<ChildOrder> orders;
+    Array<ObjectHandle> orderedChildren;
     ObjectSlotHold hold;
     bool present = true;
     // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). Warning
@@ -82,11 +94,11 @@ public:
     // 기록). 오류: CollectSubtree·GetActorLevel의 오류, 할당 실패.
     Result<void> DescribePresent() noexcept;
 
-    // 3·4단계와 정리다: 부착을 뒤 상태로 옮기고 → 있는 항목을 모두 스냅샷(강한 import 고정) → 모두
-    // DestroyActor·DestroyComponent(root, hold) → Settle. 스냅샷 실패는 아무것도 바꾸지 않고 그
-    // 오류다. 파괴 요청 실패는 그 항목만 있음으로 남기고 첫 오류다(나머지는 없앤다). 회수(5단계)는
-    // Finish다 — 기록부가 덮인 고정을 놓은 뒤라야 회수된다(삭제 진입점은 RecordStructural이
-    // 부른다).
+    // 3·4단계와 정리다: 부착을 뒤 상태로 옮기고 → 있는 항목을 모두 스냅샷(강한 import 고정·자식
+    // 순서) → 모두 DestroyActor·DestroyComponent(root, hold) → Settle. 노드 목록·스냅샷 실패는
+    // 부착을 전 상태로 되돌리고(아무것도 바꾸지 않는다) 그 오류다. 파괴 요청 실패는 그 항목만
+    // 있음으로 남기고 첫 오류다(나머지는 없앤다). 회수(5단계)는 Finish다 — 기록부가 덮인 고정을
+    // 놓은 뒤라야 회수된다(삭제 진입점은 RecordStructural이 부른다).
     Result<void> Detach() noexcept;
 
     // 없는 항목을 (owner, 위치) 오름차순으로 모두 되살리고(RestoreActor·RestoreComponent) 부착을 전
@@ -124,6 +136,12 @@ private:
     Result<void> Describe(SubtreeEntry& entry) noexcept;
     // entry를 17.5절 설정으로 찍는다.
     Result<void> Snapshot(SubtreeEntry& entry) noexcept;
+    // entry 노드의 자식 순서를 남긴다(스냅샷과 같은 때). 오류: 할당 실패.
+    Result<void> CaptureOrders(SubtreeEntry& entry) noexcept;
+    // 되살린 entry 노드의 자식 순서를 남긴 대로 맞춘다(실패는 Warning — 순서만 다르다).
+    void RestoreOrders(const SubtreeEntry& entry) noexcept;
+    // 스냅샷·import·고정·자식 순서를 버린다.
+    static void DropSnapshot(SubtreeEntry& entry) noexcept;
     // entry의 강한 import를 고정한다(실패는 Warning — 되살리기가 그 import의 실패로 알린다).
     void PinImports(SubtreeEntry& entry, Span<const GraphExternal> externals) noexcept;
     // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을

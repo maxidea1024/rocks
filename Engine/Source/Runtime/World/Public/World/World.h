@@ -226,6 +226,16 @@ enum class ActorAdoptList : uint8 {
     Placed
 };
 
+// World::AdoptActors 실패의 세부 원인이다(같은 ErrorCode를 여러 검사가 돌려줄 때 호출자가
+// 구분한다).
+enum class ActorAdoptFailure : uint8 {
+    // 세부 원인이 없다(ErrorCode로 안다).
+    None,
+    // 구움 합성(최상위 root relative x 구간 transform)을 Transform으로 나타낼 수 없다(shear —
+    // Unsupported).
+    BakeNotRepresentable
+};
+
 // World::AdoptActors 옵션이다.
 struct ActorAdoptOptions {
     // 넣을 Level이다(null이면 영구 Level).
@@ -236,6 +246,8 @@ struct ActorAdoptOptions {
     Span<const Guid> entityIds;
     // 구간들이다(actorCount 합 = Actor 수).
     Span<const ActorAdoptGroup> groups;
+    // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
+    ActorAdoptFailure* failureCause = nullptr;
 };
 
 // World::AdoptActors 결과다.
@@ -861,8 +873,9 @@ public:
     // 잘못된 transform InvalidArgument, owner·instigator·attachParent가 이 World의 살아 있는 대상이
     // 아님 StaleHandle(파괴 대기 owner·instigator는 Destroyed), Actor가 아닌 root TypeMismatch,
     // Collect 규칙 위반(장부 밖이 아님·Outer·중복·부착 순환·깊이 InvalidArgument), Entity ID 0
-    // InvalidArgument·겹침 AlreadyExists, 구움 shear Unsupported, Static root를 Static 아닌
-    // attachParent에 붙임 InvalidArgument, 타입 규칙 위반(그 오류), 할당 실패 OutOfMemory.
+    // InvalidArgument·겹침 AlreadyExists, 구움 shear Unsupported(options.failureCause에
+    // BakeNotRepresentable), Static root를 Static 아닌 attachParent에 붙임 InvalidArgument, 타입
+    // 규칙 위반(그 오류), 할당 실패 OutOfMemory.
     Result<ActorAdoption> AdoptActors(Span<RootRef<Object>> actors,
                                       const ActorAdoptOptions& options,
                                       Span<uint8> groupFailed = {}) noexcept;
@@ -1424,6 +1437,9 @@ private:
     void FlushSystemStateUpdates() noexcept;
     // AddComponent의 타입 규칙·EditorOnly 검사다(등록 전).
     Result<void> CheckComponentRules(ObjectHandle actor, ObjectHandle component) noexcept;
+    // 레코드에 든 actor의 모든 Component에 같은 검사를 한 번에 한다(묶음 편입 — Component마다
+    // 후보를 한 번 읽고 규칙 있는 Component만 나머지와 대조해 O(규칙 Component 수 x n)).
+    Result<void> CheckActorComponentRules(ObjectHandle actor) noexcept;
     // Commit한 component를 World 장부에 넣는다(world_·owner_, Component 색인, Actor 레코드 목록 —
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.

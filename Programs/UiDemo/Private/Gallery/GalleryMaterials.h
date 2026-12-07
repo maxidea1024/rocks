@@ -56,8 +56,8 @@ public:
     GalleryMaterials& operator=(const GalleryMaterials&) = delete;
 
     // 쿠킹 루트다: override가 있으면 그것, 없으면
-    // `<엔진>/../Programs/UiDemo/GalleryContent/Saved/Cooked/<프로파일>`(Sandbox FindTestContentCook과
-    // 같다). 매니페스트(CookedManifest.rman)가 있을 때만 참이다.
+    // `<엔진>/../Programs/UiDemo/GalleryContent/Saved/Cooked/<프로파일>`(Sandbox
+    // FindTestContentCook과 같다). 매니페스트(CookedManifest.rman)가 있을 때만 참이다.
     static bool FindCookedRoot(StringView override, String& root) noexcept;
 
     // root의 머티리얼 셋과 엔진 기본 머티리얼을 읽고, 기본 머티리얼을 renderer에 등록해
@@ -73,6 +73,13 @@ public:
     // 머티리얼의 동적 brush를 만든다(호출마다 새 brush — 위젯마다 하나). 오류: 읽지 않음 NotReady,
     // MaterialBrush 생성 오류.
     Result<SharedPtr<MaterialBrush>> MakeBrush(GalleryMaterial which) noexcept;
+
+    // 읽은 머티리얼이다(읽지 않았으면 null — self-test가 desc 사본을 만든다, 41.15절 b7b2 3항).
+    const Material* Find(GalleryMaterial which) const noexcept;
+    // renderer에 등록해 SetDefaultMaterial로 둔 기본 머티리얼 id다(읽지 않았으면 NoUiMaterial).
+    UiMaterialId DefaultMaterial() const noexcept {
+        return defaultMaterial_;
+    }
 
     // 머티리얼 이름 pool이다(엔진 이름 pool — 갤러리 위젯 Registry가 같은 pool을 써야 트랙·파라미터
     // 이름을 찾는다, 41.15절 개정 22 3항). 읽지 않았으면 null이다.

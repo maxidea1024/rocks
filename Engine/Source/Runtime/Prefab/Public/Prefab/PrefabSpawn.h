@@ -1,0 +1,209 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Prefab/PrefabArchetypeCache.h>
+
+// 프리팹 실행 중 생성(spawn)이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 원형
+// 본문을 World registry에 해석하고(WorldBody — 생성 출처 PrefabNode, 복제 제외 필드는 생성자 값)
+// Actor 묶음으로 World에 편입한다(World::AdoptActors — 실행 중 생성 목록, 인스턴스 하나가 원자 hook
+// 구간 하나). 추적하지 않는 spawn은 Actor마다 World 장부 칸 하나(원형별 장부 자리 번호) 말고 아무
+// 상태도 남기지 않는다.
+//
+// 사용 예(게임 — 원형 lease를 쥔 쪽):
+//   PrefabWorldDesc desc;
+//   desc.world = &world;
+//   desc.cache = &cache;
+//   desc.assets = &manager;
+//   auto prefabs = PrefabWorld::Create(allocator, desc);
+//   SpawnPrefabParams params;
+//   params.level = world.PersistentLevel();
+//   params.transform.translation = Vec3d(100, 0, 0);
+//   auto spawned = SpawnPrefab(*prefabs.Value(), lease, params);
+//   if (spawned) { use(spawned.Value().actors); }
+namespace rocks {
+
+class World;
+struct PrefabOverrideSet;
+
+// 프리팹 파생 Entity ID 도메인이다(12.4절 — 형식을 바꾸면 버전을 올린다).
+inline constexpr char PrefabNodeIdDomain[] = "Rocks.Prefab.NodeId.v1";
+
+// 인스턴스 instance의 원형 노드 node(NodeGuid)가 World 안에서 갖는 Entity ID다(12.4절):
+// DeriveGuid(PrefabNodeIdDomain, [GuidBytes(instance), 주소]) — 주소 = 경로 원소 수 u32 LE(PF3은 0)
+// + GuidBytes(node). 결정적이라 배치·네트워크가 같은 값을 만든다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   const Guid entity = DerivePrefabEntityId(spawned.instanceGuid, archetype.NodeInfo()[0].node);
+ROCKS_PREFAB_API Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept;
+
+// PrefabWorld를 만드는 인자다.
+struct PrefabWorldDesc {
+    // 대상 World다(Initialize 뒤 — PrefabWorld보다 오래 산다).
+    World* world = nullptr;
+    // 해석된 원형 캐시다(PrefabWorld보다 오래 산다 — 구성 하나에만 쓴다).
+    PrefabArchetypeCache* cache = nullptr;
+    // 게임 형태의 AssetManager다(lease spawn과 장부 lease 사본). null이면 편집기 형태라 lease 없는
+    // spawn(SpawnPrefabArchetype)만 된다.
+    AssetManager* assets = nullptr;
+    // 원형 해석 구성이다(캐시·원형과 같아야 한다).
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Cooked;
+};
+
+// World 하나의 prefab 상태다(원형별 장부 — 3.9절 PrefabUsage). World 외부 장부 칸을 묶어
+// (World::BindActorLedger — World마다 하나) spawn한 Actor가 레코드에서 지워질 때 그 원형의 살아
+// 있는 Actor 수를 내리고, 0이 되면 장부가 쥔 원형 lease를 반납한다(상주가 spawn한 Actor 수명을
+// 따른다). Game 스레드 전용이다.
+//
+// 수명: World·캐시·AssetManager보다 먼저 없앤다(World Shutdown 뒤도 된다 — WorldSubsystem이 쥐면
+// Deinitialize에서 없앨 수 있다). spawn 중(그 hook 안 포함)에는 없애지 않는다(계약 위반 Fatal).
+// 없애면 장부를 풀고(남은 Actor는 칸이 0이 되어 통지가 없다) 남은 lease를 반납한다.
+class ROCKS_PREFAB_API PrefabWorld {
+public:
+    // desc로 만든다. 오류: world·cache 없음 InvalidArgument, World 장부가 이미 묶임 AlreadyExists
+    // (World마다 PrefabWorld 하나), World 종료 이후 ShuttingDown, hook 안 Busy, 할당 실패.
+    static Result<UniquePtr<PrefabWorld>> Create(Allocator& allocator,
+                                                 const PrefabWorldDesc& desc) noexcept;
+
+    // UniquePtr::TryMake가 쓴다(Create로 만든다).
+    PrefabWorld(Allocator& allocator, const PrefabWorldDesc& desc) noexcept;
+    ~PrefabWorld();
+    PrefabWorld(const PrefabWorld&) = delete;
+    PrefabWorld& operator=(const PrefabWorld&) = delete;
+
+    World& GetWorld() const noexcept {
+        return *world_;
+    }
+
+    // 결과·임시 목록과 장부가 쓰는 allocator다.
+    Allocator& GetAllocator() const noexcept {
+        return allocator_;
+    }
+
+    PrefabArchetypeCache& Cache() const noexcept {
+        return *cache_;
+    }
+
+    // 게임 형태의 AssetManager다(편집기 형태는 null).
+    AssetManager* Assets() const noexcept {
+        return assets_;
+    }
+
+    ClassDefaultsConfiguration Configuration() const noexcept {
+        return configuration_;
+    }
+
+    // 살아 있는 원형별 장부 항목 수다(살아 있는 spawn Actor가 있는 원형 수).
+    usize UsageCount() const noexcept {
+        return index_.Count();
+    }
+
+    // asset 원형으로 spawn해 아직 World 레코드에 있는 Actor 수다(없으면 0).
+    uint32 LiveActors(AssetId asset) const noexcept;
+
+    // asset 장부 항목이 원형 lease를 쥐고 있는지다(게임 형태 lease spawn — 시험·진단용. lease 없는
+    // spawn이 만든 항목도 뒤 lease spawn이 사본을 채운다).
+    bool HoldsLease(AssetId asset) const noexcept;
+
+private:
+    friend struct PrefabSpawnAccess;
+
+    // 원형 하나의 장부 항목이다. live가 0이 되면 지운다(lease 반납).
+    struct Usage {
+        AssetId asset{};
+        AssetLease lease;
+        uint32 live = 0;
+        bool used = false;
+    };
+
+    static void OnRelease(ObjectHandle actor, uint32 entry, void* user) noexcept;
+    // asset 항목의 자리 번호(장부 칸 = 번호 + 1)를 찾거나 만든다(lease가 있으면 새 항목에 사본).
+    Result<uint32> Acquire(AssetId asset, const AssetLease* lease) noexcept;
+    // 자리의 계수를 count만큼 내리고 0이면 지운다.
+    void Release(uint32 slot, uint32 count) noexcept;
+
+    Allocator& allocator_;
+    World* world_ = nullptr;
+    PrefabArchetypeCache* cache_ = nullptr;
+    AssetManager* assets_ = nullptr;
+    ClassDefaultsConfiguration configuration_ = ClassDefaultsConfiguration::Cooked;
+    Array<Usage> usages_;
+    Array<uint32> free_;
+    HashMap<Guid, uint32> index_;
+    // 진행 중인 spawn 깊이다(hook 안 spawn이 겹친다 — 0이 아니면 소멸이 계약 위반).
+    uint32 spawning_ = 0;
+    bool bound_ = false;
+};
+
+// 인스턴스 하나의 spawn 인자다.
+struct SpawnPrefabParams {
+    // 들어갈 Level이다(이 World의 살아 있는 Level).
+    ObjectHandle level;
+    // 인스턴스 원점이다(attachParent가 있으면 그 기준 — 원형 최상위 root relative에
+    // 곱한다, 12.6절).
+    Transform transform;
+    // 원형 최상위 root를 붙일 이 World의 SceneComponent다(없으면 붙이지 않는다).
+    ObjectHandle attachParent;
+    // 인스턴스의 모든 Actor에 줄 owner·instigator다(없으면 비운다).
+    ObjectHandle owner;
+    ObjectHandle instigator;
+    // 인스턴스 Guid다(비면 새로 발급 — 파생 Entity ID의 입력).
+    Guid instanceGuid;
+    // 추적하는 spawn이다(PF5 — PF3은 참이면 Unsupported).
+    bool tracked = false;
+    // override 묶음이다(PF4 — PF3은 null이 아니면 Unsupported).
+    const PrefabOverrideSet* overrides = nullptr;
+};
+
+// 인스턴스 하나의 spawn 결과다.
+struct PrefabSpawnResult {
+    explicit PrefabSpawnResult(Allocator& allocator) noexcept : actors(allocator) {
+    }
+
+    // 쓴 인스턴스 Guid다(발급했으면 그 값).
+    Guid instanceGuid;
+    // 인스턴스의 Actor handle이다(원형 root 순서 — lease를 쥐지 않는다). 일괄 spawn에서 그
+    // 인스턴스의 hook 구간이 실패했으면 비어 있다.
+    Array<ObjectHandle> actors;
+};
+
+// lease(대표 PrefabAsset의 상주 lease — desc.assets의 것)의 원형을 params대로 spawn한다(12.5절).
+// 실패하면 아무것도 남기지 않는다(만든 객체는 장부 밖에서 파괴 요청한다). hook 안에서도 된다.
+// failure는 들어올 때 비운다.
+//
+// 오류(failure 진단): tracked·overrides Unsupported, transform 무효 InvalidArgument, 편집기 형태
+// Unsupported, 대표 에셋이 PrefabAsset 아님 TypeMismatch, lease 회수·다른 AssetManager StaleHandle,
+// 원형 조회의 오류(GetPrefabArchetype — 그 진단), 원형 구성이 PrefabWorld와 다름 InvalidArgument,
+// 같은 instanceGuid로 이미 spawn함 AlreadyExists, World 종료 이후 ShuttingDown, Game 스레드 밖
+// WrongThread, 본문 해석·Commit의 오류, 원형 안 SoftEntityId 다시 매기기의 오류, Transform 합성이
+// shear Unsupported·PrefabTransformShear, 편입의 오류(Level·owner·attachParent StaleHandle·
+// Destroyed·InvalidArgument), 인스턴스 hook 구간 실패 InvalidArgument(원인은 hook 로그), 할당 실패.
+ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
+                                                       const AssetLease& lease,
+                                                       const SpawnPrefabParams& params,
+                                                       AssetDiagnostic* failure = nullptr) noexcept;
+
+// 같은 원형의 인스턴스 여럿을 spawn한다(12.5절). 노드 합이 MaxPrefabInstanceNodes를 넘지 않게
+// 묶음을 나눠 묶음마다 Commit 한 번이다. out은 비운 뒤 인스턴스 순서로 채운다. 인자 검사는 모든
+// 인스턴스를 먼저 본다(instanceGuid 중복 InvalidArgument). 한 묶음이 실패하면 앞 묶음의 결과를
+// out에 둔 채 그 오류를 돌려준다(부분 성공 — out 크기로 안다). 인스턴스 hook 구간 실패는 오류가
+// 아니라 그 결과의 빈 actors다. params가 비면 성공·빈 out. 오류는 SpawnPrefab과 같다.
+ROCKS_PREFAB_API Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const AssetLease& lease,
+                                               Span<const SpawnPrefabParams> params,
+                                               Array<PrefabSpawnResult>& out,
+                                               AssetDiagnostic* failure = nullptr) noexcept;
+
+// lease 없이 해석된 원형으로 spawn한다(편집 World로 열기·시험 — 12.5·12.7절). 장부 항목은 원형
+// AssetId로 같은 규칙이고 lease를 쥐지 않는다. nodes를 주면(길이 = 원형 노드 수) 노드 번호마다 만든
+// handle을 쓴다(편집 세션의 노드 대응표). 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 그
+// 밖은 SpawnPrefab과 같다(lease 오류 없음).
+ROCKS_PREFAB_API Result<PrefabSpawnResult>
+SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
+                     const SpawnPrefabParams& params, Span<ObjectHandle> nodes = {},
+                     AssetDiagnostic* failure = nullptr) noexcept;
+
+} // namespace rocks

@@ -471,6 +471,9 @@ constexpr shader::ShaderTypeDesc BloomBlurComputeDesc =
 constexpr shader::ShaderTypeDesc PostTemporalAAUpsampleComputeDesc = MakePostChainType(
     PostTemporalAAUpsampleComputeType, PostTemporalAASource, "PostTemporalAAUpsampleCompute",
     shader::ShaderStageCompute, PostTemporalAALayouts);
+constexpr shader::ShaderTypeDesc PostTemporalAAMainComputeDesc = MakePostChainType(
+    PostTemporalAAMainComputeType, PostTemporalAASource, "PostTemporalAAMainCompute",
+    shader::ShaderStageCompute, PostTemporalAALayouts);
 constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
     PostFxaaPixelType, PostFxaaSource, "PostFxaaPixel", shader::ShaderStagePixel, PostFxaaLayouts);
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
@@ -512,6 +515,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &PostFxaaPixelDesc,
                                                    &PostUpscalePixelDesc,
                                                    &PostTemporalAAUpsampleComputeDesc,
+                                                   &PostTemporalAAMainComputeDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,

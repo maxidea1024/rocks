@@ -264,7 +264,10 @@ enum class AssetDiagnosticCode : uint16 {
     PrefabDuplicateNodeGuid,
     PrefabUnsaveableNode,
     PrefabExternalReference,
-    PrefabNodeLimit
+    PrefabNodeLimit,
+    // 프리팹 spawn(Docs/Design/Prefab 3.11·12.8절, 오류): 인스턴스 Transform과 원형 root relative의
+    // 합성이 shear라 Transform으로 나타낼 수 없다(Unsupported).
+    PrefabTransformShear
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

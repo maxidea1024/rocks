@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/RenderView.h>
@@ -168,6 +169,28 @@ TEST(Renderer_TemporalLargeCameraMovement) {
     CHECK(render::IsLargeCameraMovement(MakeView(desc), start));
 }
 
+// Main + 가중: 합 1, jitter 0이면 옆 넷이 같고 가운데가 e^2.29배, jitter 쪽 표본이 무겁다.
+TEST(Renderer_TemporalPlusWeights) {
+    double weights[render::TemporalPlusSampleCount];
+    render::TemporalPlusWeights(Vec2d(0.0, 0.0), weights);
+    double sum = 0.0;
+    for (const double weight : weights) {
+        sum += weight;
+    }
+
+    CHECK(Near(sum, 1.0));
+    // 손 계산: 옆 e^−2.29, 가운데 1 → 가운데 = 1 ÷ (1 + 4 e^−2.29).
+    const double side = platform::PlatformMath::Exp(-2.29);
+    CHECK(Near(weights[2], 1.0 / (1.0 + 4.0 * side)));
+    CHECK(Near(weights[0], weights[1]) && Near(weights[1], weights[3]) &&
+          Near(weights[3], weights[4]));
+    // jitter (0.25, −0.25): 오른쪽(1, 0)이 왼쪽보다, 위(0, −1)가 아래보다 무겁다. 9개 정규화와
+    // 무관하게 + 다섯 비율은 exp 차이 그대로다.
+    render::TemporalPlusWeights(Vec2d(0.25, -0.25), weights);
+    CHECK(weights[3] > weights[1] && weights[0] > weights[4]);
+    CHECK(Near(weights[3] / weights[1], platform::PlatformMath::Exp(-2.29 * (0.5625 - 1.5625))));
+}
+
 // 자동 mip bias: −max(−log₂ f, 0) − 0.3, 최소 −2, 8/1024 단계 올림.
 TEST(Renderer_TemporalMaterialMipBias) {
     // −1.3 → ceil(−166.4) = −166 단계.
@@ -226,6 +249,20 @@ TEST(Renderer_TemporalJitterAcrossFrames) {
     desc.cameraRotation = Rotator<double>(0.0, 90.0, 0.0);
     REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
     CHECK(renderer.Views()[0].historyReset);
+
+    // upsampling 거짓(Main — RS6d2): 표본 8, Gaussian jitter(TemporalJitterPixels와 같음), mip
+    // bias 0이고 번호는 이어진다.
+    desc.post.temporalUpsampling = false;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::RenderView& main = renderer.Views()[0].view;
+    CHECK(main.temporalAA && !main.temporalUpsampling && main.temporalSampleCount == 8);
+    // 직전(큰 회전 — reset) 0번에서 이어 1번이다.
+    CHECK(main.temporalSampleIndex == 1);
+    const Vec2d gaussian = render::TemporalJitterPixels(main.temporalSampleIndex, false, true);
+    CHECK(Near(main.temporalJitter.x, gaussian.x, 1.0e-6) &&
+          Near(main.temporalJitter.y, gaussian.y, 1.0e-6));
+    CHECK(renderer.Views()[0].constants.materialTextureMipBias == 0.0f);
+    desc.post.temporalUpsampling = true;
 
     desc.post.antiAliasing = render::AntiAliasingMethod::Fxaa;
     REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));

@@ -231,6 +231,33 @@ public:
     //   if (session.DraftWriteCall(values, write, call)) { host.SetField(call, subobject); }
     bool DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall& call) noexcept;
 
+    // values의 초안 쓰기 write가 local 쓰기(같은 모듈 Sparks 클래스 필드 — ScriptRuntime 12절
+    // EI2f9 f9-D9)면 그 필드를 선언한 클래스의 CLAS 번호(초안 모듈 안)를 classIndex에 두고 참이다.
+    // local 쓰기가 아니거나 범위 밖이면 거짓.
+    bool LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
+                              uint32& classIndex) const noexcept;
+
+    // local 초안 쓰기 write를 기본값으로 둘 수 있는 모양인지다(유지 자원 필드가 아니고 bank·slot
+    // 수가 필드 배치와 같다 — 등록 때 거른다, f9-D9). local 쓰기가 아니면 거짓.
+    bool LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept;
+
+    // 붙은 instance의 저장소 위치 at(bank 안)에 spawn 뒤 쓰기 bit(SparksReload K5)가 있는지다(진단·
+    // 시험). 범위 밖은 거짓.
+    bool FieldWritten(uint32 instance, uint32 bank, uint32 at) const noexcept;
+
+    // values의 local 초안 쓰기 write를 붙은 instance handle(Sparks component subobject)의 필드에
+    // 기본값으로 둔다(f9-D9): Changed·OnFieldWritten 없음, 쓰기 bit(SparksReload K5)는 세운다(생성
+    // 인자는 소유자의 override — reload의 새 기본값이 덮지 않는다), Buf는 새 값 Retain 뒤 이전 값
+    // Release. 쓰기 bit는 `$init` 실행 중(initializing)이어도 세운다. 오류: handle에 붙은
+    // instance가 없음 NotFound, local 쓰기가 아님·범위 밖·필드 클래스가 instance 클래스 사슬
+    // 밖·유지 자원 필드· 배치 불일치 InvalidArgument, instance 메모리 예산 초과 CapacityExceeded.
+    //
+    // 사용 예(subobject 기본값 hook):
+    //   if (auto applied = session.ApplyLocalDraftWrite(values, write, subobject); !applied) { ...
+    //   }
+    Result<void> ApplyLocalDraftWrite(const VmInitialValues& values, uint32 write,
+                                      uint64 handle) noexcept;
+
     // handle에 classIndex 클래스 instance를 `$init` 없이 붙인다. initial이 있으면 그 값으로 채우고
     // (Buf는 참조를 더해 공유 — VM 값은 COW), null이면 0·null이다. 쓰기 bit·Changed는 없다. 엔진
     // instance hook(attach — 생성 중 객체) 전용이라 host의 생존 판정을 보지 않는다(host가 정체성을
@@ -1009,6 +1036,8 @@ private:
     // 필드 쓰기(SETF)가 instance 저장소 at부터 slots를 썼다: 쓰기 bit를 표시한다(`$init` 밖 —
     // SparksReload K5).
     void MarkWritten(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept;
+    // MarkWritten의 bit 설정 본체다(initializing 검사 없음 — 생성 인자 쓰기, f9-D9).
+    void SetWrittenBits(uint32 instance, uint32 bank, uint32 at, uint32 slots) noexcept;
     bool initializing_ = false; // CreateInstance의 `$init`(쓰기 bit를 표시하지 않는다)
     // link를 직접 참조하는 것이 있는지다(번역 경로 제외).
     bool Uses(const VmLinkedModule* link) const noexcept;

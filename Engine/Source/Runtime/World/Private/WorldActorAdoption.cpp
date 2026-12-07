@@ -54,6 +54,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
                                          const ActorAdoptOptions& options,
                                          Span<uint8> groupFailed) noexcept {
     using Out = Result<ActorAdoption>;
+    if (options.failureCause != nullptr) {
+        *options.failureCause = ActorAdoptFailure::None;
+    }
+
     // actors는 늘 소비한다: 오류면 장부에 넣지 않은 채 모두 파괴 요청한다(클러스터 소속은 루트가
     // 살아 있으면 함께 살아 남으므로 부분 트리 노드마다 — DiscardRestored).
     auto discardAll = [&](ErrorCode error) noexcept {
@@ -163,6 +167,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     batch.groups = options.groups;
     batch.firstPosition = static_cast<uint32>(listSize);
     if (auto collected = CollectActorBatch(batch, handles.View()); !collected) {
+        if (options.failureCause != nullptr && batch.bakeNotRepresentable) {
+            *options.failureCause = ActorAdoptFailure::BakeNotRepresentable;
+        }
+
         return discardAll(collected.Error());
     }
 
@@ -323,6 +331,7 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
                 // 합성이 표현되지 않으면(shear — Transform.h) 변경 없이 실패한다(Prefab 3.10절).
                 auto baked = Transform::TryMultiply(relative.Value(), group.transform);
                 if (!baked) {
+                    batch.bakeNotRepresentable = true;
                     return Result<void>::Failure(ErrorCode::Unsupported);
                 }
 

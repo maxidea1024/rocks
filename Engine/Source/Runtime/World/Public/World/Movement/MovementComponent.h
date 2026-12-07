@@ -10,6 +10,7 @@
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Physics/PhysicsVolumeTypes.h>
+#include <World/Physics/RadialFalloff.h>
 #include <World/Physics/TeleportMode.h>
 #include <World/Physics/WorldGravity.h>
 
@@ -126,6 +127,26 @@ public:
 
     // velocity 0 + UpdateComponentVelocity(UE StopMovementImmediately).
     virtual void StopMovementImmediately() noexcept;
+
+    // origin에서 radius(cm) 안이면 바깥으로 미는 힘·충격량이다(UE AddRadialForce·AddRadialImpulse —
+    // Docs/Design/EngineRuntime 36.5절). 기반은 아무것도 하지 않는다(파생이 재정의한다 —
+    // CharacterMovementComponent). RadialForceComponent가 갱신 대상 Primitive와 함께 부른다.
+    virtual void AddRadialForce(const Vec3d& origin, double radius, double strength,
+                                RadialFalloff falloff) noexcept {
+        (void)origin;
+        (void)radius;
+        (void)strength;
+        (void)falloff;
+    }
+
+    virtual void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
+                                  RadialFalloff falloff, bool velocityChange) noexcept {
+        (void)origin;
+        (void)radius;
+        (void)strength;
+        (void)falloff;
+        (void)velocityChange;
+    }
 
     // 최대 속도(cm/s)다(기본 0 — 파생이 재정의한다).
     virtual double MaxSpeed() const noexcept {

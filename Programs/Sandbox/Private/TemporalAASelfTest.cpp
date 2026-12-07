@@ -40,6 +40,12 @@ void TaaCheck(bool condition, const char* what) noexcept {
 // float 반올림으로 ±1e-7 크기 알파가 되어 장치마다 갈린다 — 이 폭 안이면 두 갈래를 모두 펼친다
 // (29.9절 — FXAA 동점과 같은 방식).
 constexpr float TaaGhostTieWidth = 1.0e-4f;
+// 깊이 cross 거리(MainUpsampling 1, Main 2)와 + 모양 이웃 번호다.
+constexpr int32 TaaUpsampleCross = 1;
+constexpr int32 TaaMainCross = 2;
+constexpr uint32 TaaPlusIndexes[5] = {1, 3, 4, 5, 7};
+// (j) 사슬 출력 모서리의 빨강 하한(clear 검정이면 0 — 장면 대각 띠는 tone map 뒤 훨씬 밝다)이다.
+constexpr uint8 TaaDisplayClearLimit = 16;
 // (c) 분수 이동 시험의 카메라 이동(픽셀, clip y 위 — 정수·반 픽셀에서 먼 값)이다.
 constexpr double TaaFractionalMoveX = 0.3;
 constexpr double TaaFractionalMoveY = 0.45;
@@ -265,6 +271,11 @@ struct TaaFrameInputs {
     float historyPreExposure = 1.0f;
     uint32 frameIndex = 0;
     bool reset = true;
+    // MainUpsampling인가(거짓이면 Main — outputSize = renderSize, 29.9절 RS6d2)다.
+    bool upsampling = true;
+    // 0이 아니면 TAA를 후처리 사슬 전체(AddPostChainPasses, 그 크기 출력 — Main 뒤 spatial
+    // upscale)로 돌린다(j). TAA history readback은 같다.
+    IntVec2 chainOutputSize;
 };
 
 bool TaaIsDynamic(const TaaImage* velocity, int32 x, int32 y) noexcept {
@@ -281,9 +292,9 @@ float TaaDepthAt(const TaaImage& depth, int32 x, int32 y) noexcept {
     return depth.At(TaaClampInt(x, 0, depth.width - 1), TaaClampInt(y, 0, depth.height - 1), 0);
 }
 
-// PostTemporalAA.rsf PostTemporalAAUpsampleCompute의 CPU float 이식(출력 픽셀 하나, half 저장
-// 전)이다. flipGhostTie가 참이면 동점 폭 안 antighost 판정을 뒤집는다. tie는 그 판정이 동점 폭
-// 안이었는가다.
+// PostTemporalAA.rsf TemporalAAOutputPixel의 CPU float 이식(출력 픽셀 하나, half 저장 전 —
+// in.upsampling이 MainUpsampling·Main을 고른다)이다. flipGhostTie가 참이면 동점 폭 안 antighost
+// 판정을 뒤집는다. tie는 그 판정이 동점 폭 안이었는가다.
 void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhostTie, bool& tie,
                       float (&result)[4]) noexcept {
     const TaaImage& scene = *in.scene;
@@ -295,7 +306,8 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
     const float renderY = static_cast<float>(in.renderSize.y);
     const float upscaleFactor = outputX / renderX;
     const float screenPercentage = renderX / outputX;
-    const bool downsample = in.renderSize.x > in.outputSize.x || in.renderSize.y > in.outputSize.y;
+    const bool downsample =
+        in.upsampling && (in.renderSize.x > in.outputSize.x || in.renderSize.y > in.outputSize.y);
     const float oneOverPreExposure = 1.0f / in.preExposure;
     const float exposure = (in.hasExposure ? in.exposure : 1.0f) * oneOverPreExposure;
 
@@ -307,33 +319,34 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
     const float ppcoY = uvY * renderY + in.jitter.y;
     const float dkoX = ppcoX - (TaaFloor(ppcoX) + 0.5f);
     const float dkoY = ppcoY - (TaaFloor(ppcoY) + 0.5f);
-    const int32 nearestX = in.viewMin.x + static_cast<int32>(TaaFloor(ppcoX));
-    const int32 nearestY = in.viewMin.y + static_cast<int32>(TaaFloor(ppcoY));
+    const int32 nearestX = in.viewMin.x + (in.upsampling ? static_cast<int32>(TaaFloor(ppcoX)) : x);
+    const int32 nearestY = in.viewMin.y + (in.upsampling ? static_cast<int32>(TaaFloor(ppcoY)) : y);
 
-    // 깊이 cross다.
+    // 깊이 cross(MainUpsampling 1, Main 2)다.
+    const int32 cross = in.upsampling ? TaaUpsampleCross : TaaMainCross;
     float posZ = TaaDepthAt(*in.depth, nearestX, nearestY);
     int32 velocityOffsetX = 0;
     int32 velocityOffsetY = 0;
     {
-        const float depths[4] = {TaaDepthAt(*in.depth, nearestX - 1, nearestY - 1),
-                                 TaaDepthAt(*in.depth, nearestX + 1, nearestY - 1),
-                                 TaaDepthAt(*in.depth, nearestX - 1, nearestY + 1),
-                                 TaaDepthAt(*in.depth, nearestX + 1, nearestY + 1)};
-        int32 offsetX = 1;
-        int32 offsetY = 1;
-        int32 offsetXx = 1;
+        const float depths[4] = {TaaDepthAt(*in.depth, nearestX - cross, nearestY - cross),
+                                 TaaDepthAt(*in.depth, nearestX + cross, nearestY - cross),
+                                 TaaDepthAt(*in.depth, nearestX - cross, nearestY + cross),
+                                 TaaDepthAt(*in.depth, nearestX + cross, nearestY + cross)};
+        int32 offsetX = cross;
+        int32 offsetY = cross;
+        int32 offsetXx = cross;
         if (depths[0] > depths[1]) {
-            offsetXx = -1;
+            offsetXx = -cross;
         }
 
         if (depths[2] > depths[3]) {
-            offsetX = -1;
+            offsetX = -cross;
         }
 
         const float depthsXY = TaaMaxF(depths[0], depths[1]);
         const float depthsZW = TaaMaxF(depths[2], depths[3]);
         if (depthsXY > depthsZW) {
-            offsetY = -1;
+            offsetY = -cross;
             offsetX = offsetXx;
         }
 
@@ -379,7 +392,7 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
     const float historyScreenY = screenY - backY;
     const bool offScreen = TaaMaxF(TaaAbsF(historyScreenX), TaaAbsF(historyScreenY)) >= 1.0f;
 
-    // 이웃과 SAMPLE_DISTANCE 상자다.
+    // 이웃과 상자(MainUpsampling SAMPLE_DISTANCE, Main MIN_MAX + 모양)다.
     float neighbors[9][3];
     for (uint32 index = 0; index < 9; ++index) {
         const int32 cx = TaaClampInt(nearestX + TaaOffsets[index][0], in.viewMin.x,
@@ -395,13 +408,22 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
     const float threshold =
         TaaLerp(TaaDistanceThresholdLow, TaaDistanceThresholdHigh, upscaleFactor - 1.0f);
     for (uint32 index = 0; index < 9; ++index) {
-        if (index == 4) {
+        if (index == 4 || !in.upsampling) {
             continue;
         }
 
         const float dx = static_cast<float>(TaaOffsets[index][0]) - dkoX;
         const float dy = static_cast<float>(TaaOffsets[index][1]) - dkoY;
         if (dx * dx + dy * dy < threshold * threshold) {
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                neighborMin[channel] = TaaMinF(neighborMin[channel], neighbors[index][channel]);
+                neighborMax[channel] = TaaMaxF(neighborMax[channel], neighbors[index][channel]);
+            }
+        }
+    }
+
+    if (!in.upsampling) {
+        for (const uint32 index : TaaPlusIndexes) {
             for (uint32 channel = 0; channel < 3; ++channel) {
                 neighborMin[channel] = TaaMinF(neighborMin[channel], neighbors[index][channel]);
                 neighborMax[channel] = TaaMaxF(neighborMax[channel], neighbors[index][channel]);
@@ -440,32 +462,50 @@ void CpuTemporalPixel(const TaaFrameInputs& in, int32 x, int32 y, bool flipGhost
             TaaMinF(TaaMaxF(historyColor[channel], neighborMin[channel]), neighborMax[channel]);
     }
 
-    float invFilterScaleFactor = ignoreHistory ? 0.0f : 1.0f;
-    invFilterScaleFactor -= (velocity * upscaleFactor) * TaaVelocityFilterScale;
-    invFilterScaleFactor = TaaMaxF(invFilterScaleFactor, screenPercentage);
-    float u2 = upscaleFactor * upscaleFactor;
-    if (!downsample) {
-        u2 *= invFilterScaleFactor * invFilterScaleFactor;
-    }
-
     float filteredSum[3] = {0.0f, 0.0f, 0.0f};
     float weightSum = 0.0f;
-    for (uint32 tap = 0; tap < 9; ++tap) {
-        const float spatial = TaaKernel(u2, static_cast<float>(TaaOffsets[tap][0]) - dkoX,
-                                        static_cast<float>(TaaOffsets[tap][1]) - dkoY);
-        const float weight = spatial * TaaHdrWeight(neighbors[tap][0], exposure);
-        for (uint32 channel = 0; channel < 3; ++channel) {
-            filteredSum[channel] += weight * neighbors[tap][channel];
+    float filteredTemporalWeight = 1.0f;
+    if (in.upsampling) {
+        float invFilterScaleFactor = ignoreHistory ? 0.0f : 1.0f;
+        invFilterScaleFactor -= (velocity * upscaleFactor) * TaaVelocityFilterScale;
+        invFilterScaleFactor = TaaMaxF(invFilterScaleFactor, screenPercentage);
+        float u2 = upscaleFactor * upscaleFactor;
+        if (!downsample) {
+            u2 *= invFilterScaleFactor * invFilterScaleFactor;
         }
 
-        weightSum += weight;
+        for (uint32 tap = 0; tap < 9; ++tap) {
+            const float spatial = TaaKernel(u2, static_cast<float>(TaaOffsets[tap][0]) - dkoX,
+                                            static_cast<float>(TaaOffsets[tap][1]) - dkoY);
+            const float weight = spatial * TaaHdrWeight(neighbors[tap][0], exposure);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                filteredSum[channel] += weight * neighbors[tap][channel];
+            }
+
+            weightSum += weight;
+        }
+
+        const float pixelWeight = TaaKernel(u2, dkoX, dkoY);
+        filteredTemporalWeight = downsample ? pixelWeight : u2 * pixelWeight;
+    } else {
+        // + 모양 Gaussian(정규화 없는 exp — 나눗셈에서 지워진다)이다.
+        for (const uint32 tap : TaaPlusIndexes) {
+            const float dx = static_cast<float>(TaaOffsets[tap][0]) - in.jitter.x;
+            const float dy = static_cast<float>(TaaOffsets[tap][1]) - in.jitter.y;
+            const float spatial = static_cast<float>(platform::PlatformMath::Exp(
+                -render::TemporalMainGaussianScale * static_cast<double>(dx * dx + dy * dy)));
+            const float weight = spatial * TaaHdrWeight(neighbors[tap][0], exposure);
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                filteredSum[channel] += weight * neighbors[tap][channel];
+            }
+
+            weightSum += weight;
+        }
     }
 
     const float rcpWeight = 1.0f / weightSum;
     const float filtered[3] = {filteredSum[0] * rcpWeight, filteredSum[1] * rcpWeight,
                                filteredSum[2] * rcpWeight};
-    const float pixelWeight = TaaKernel(u2, dkoX, dkoY);
-    const float filteredTemporalWeight = downsample ? pixelWeight : u2 * pixelWeight;
     float blendFinal = filteredTemporalWeight * TaaCurrentFrameWeight;
     blendFinal =
         TaaLerp(blendFinal, TaaVelocityBlend, TaaSaturate(velocity / TaaVelocityBlendRange));
@@ -636,6 +676,7 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
                  TaaImage* const* images) noexcept {
     constexpr usize MaxViews = 2;
     render::RenderHandle created[MaxViews][4];
+    render::RenderHandle displayHandles[MaxViews]{};
     bool ok = views.Size() >= 1 && views.Size() <= MaxViews;
     for (usize index = 0; ok && index < views.Size(); ++index) {
         const TaaFrameInputs& view = views[index];
@@ -664,8 +705,12 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
         graphDesc.arena = &rig.arena;
         graphDesc.frame = ++rig.frame;
         render::RenderGraph graph(graphDesc);
-        render::TemporalUpscaler upscaler(rig.post.temporal);
         render::GraphTexture written[MaxViews]{};
+        render::GraphTexture displays[MaxViews]{};
+        // 사슬 모드 설정(j — TAA Main, 나머지는 기본)이다. AddPostChainPasses 동안만 읽는다.
+        render::PostSettings chainSettings;
+        chainSettings.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+        chainSettings.temporalUpsampling = false;
         for (usize index = 0; ok && index < views.Size(); ++index) {
             const TaaFrameInputs& view = views[index];
             render::UpscaleInputs inputs;
@@ -703,7 +748,45 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
             inputs.preExposure = view.preExposure;
             inputs.frameIndex = view.frameIndex;
             inputs.resetHistory = view.reset;
-            if (ok) {
+            if (ok && view.chainOutputSize.x > 0) {
+                // 사슬 전체(j): TAA Main → 노출·bloom·tone map → spatial upscale.
+                graphics::TextureDesc displayDesc;
+                displayDesc.width = static_cast<uint32>(view.chainOutputSize.x);
+                displayDesc.height = static_cast<uint32>(view.chainOutputSize.y);
+                displayDesc.format = render::RendererDisplayFormat;
+                displayDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto display = graph.CreateTexture(displayDesc, "TaaTestDisplay");
+                ok = display.IsOk();
+                render::PostChainInputs chainInputs;
+                chainInputs.sceneColor = inputs.color;
+                chainInputs.sceneColorExtent = inputs.colorExtent;
+                chainInputs.viewRectMin = view.viewMin;
+                chainInputs.renderSize = view.renderSize;
+                chainInputs.settings = &chainSettings;
+                chainInputs.preExposure = view.preExposure;
+                chainInputs.outputTexture = display ? display.Value() : render::GraphTexture{};
+                chainInputs.outputSize = view.chainOutputSize;
+                chainInputs.frameIndex = view.frameIndex;
+                chainInputs.temporal.depth = inputs.depth;
+                chainInputs.temporal.velocity = inputs.motion;
+                chainInputs.temporal.exposure = inputs.exposure;
+                chainInputs.temporal.history = inputs.history;
+                chainInputs.temporal.historySize = inputs.historySize;
+                chainInputs.temporal.historyPreExposure = inputs.historyPreExposure;
+                chainInputs.temporal.clipToPrevClip = view.clipToPrevClip;
+                chainInputs.temporal.jitter = view.jitter;
+                chainInputs.temporal.reset = view.reset;
+                auto chained =
+                    ok ? render::AddPostChainPasses(graph, rig.cache, rig.post, chainInputs)
+                       : Result<render::PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
+                ok = chained.IsOk();
+                TaaCheck(ok && chained.Value().temporalHistorySize == view.renderSize,
+                         "(j) the chain keeps the Main TAA history at the render size");
+                written[index] = ok ? chained.Value().temporalHistory : render::GraphTexture{};
+                displays[index] = ok ? display.Value() : render::GraphTexture{};
+            } else if (ok) {
+                render::TemporalUpscaler upscaler(
+                    view.upsampling ? rig.post.temporal : rig.post.temporalMain, view.upsampling);
                 auto output = upscaler.AddPasses(graph, rig.cache, inputs);
                 ok = output.IsOk();
                 written[index] = output ? output.Value() : render::GraphTexture{};
@@ -711,10 +794,17 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
         }
 
         TaaCheck(ok, "the TAA passes are added");
+        render::RenderHandle shown[MaxViews]{};
         for (usize index = 0; ok && index < views.Size(); ++index) {
             auto exported = graph.ExportTexture(written[index]);
             ok = exported.IsOk();
             outputs[index] = exported ? exported.Value() : render::RenderHandle{};
+            if (ok && !displays[index].IsNull()) {
+                // 사슬 출력도 export해 그래프가 사슬 끝까지 돈다(크기 확인 뒤 버린다).
+                auto display = graph.ExportTexture(displays[index]);
+                ok = display.IsOk();
+                shown[index] = display ? display.Value() : render::RenderHandle{};
+            }
         }
 
         auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -725,9 +815,34 @@ bool RunTaaGraph(TaaRig& rig, Span<const TaaFrameInputs> views, render::RenderHa
         }
 
         ok = executed.IsOk();
+        for (usize index = 0; index < views.Size(); ++index) {
+            displayHandles[index] = shown[index];
+        }
     }
 
     TaaCheck(rig.device.WaitIdle().IsOk(), "the device finishes the TAA frame");
+    // 사슬 출력(j): spatial upscale이 render 사각형(출력의 절반) 밖까지 출력 전체를 썼다 — 오른쪽
+    // 아래 모서리가 clear 검정이 아니다(장면 그 자리는 대각 띠 0.8·0.3·0.15).
+    for (usize index = 0; index < views.Size(); ++index) {
+        if (displayHandles[index].IsNull()) {
+            continue;
+        }
+
+        const IntVec2 size = views[index].chainOutputSize;
+        Array<uint8> texels(rig.allocator);
+        auto texture = rig.handles.Texture(displayHandles[index]);
+        const bool read =
+            ok && texture &&
+            texels.TryResize(static_cast<usize>(size.x) * static_cast<usize>(size.y) * 4) &&
+            rig.device.ReadTexture(texture.Value(), 0, 0, Span<uint8>(texels.Data(), texels.Size()))
+                .IsOk();
+        const usize corner = (static_cast<usize>(size.y - 1) * static_cast<usize>(size.x) +
+                              static_cast<usize>(size.x - 1)) *
+                             4;
+        TaaCheck(read && texels[corner] > TaaDisplayClearLimit,
+                 "(j) the post chain upscales the Main TAA output over the whole display");
+        rig.Retire(displayHandles[index]);
+    }
     for (usize index = 0; ok && index < views.Size(); ++index) {
         ok = ReadHistory(rig, outputs[index], views[index].outputSize, *images[index]);
     }
@@ -849,6 +964,13 @@ Vec2 TaaJitter(uint32 index, IntVec2 renderSize, IntVec2 outputSize) noexcept {
     const uint32 count = render::TemporalSampleCount(true, static_cast<double>(renderSize.x) /
                                                                static_cast<double>(outputSize.x));
     const Vec2d jitter = render::TemporalJitterPixels(index % count, true, true);
+    return Vec2(static_cast<float>(jitter.x), static_cast<float>(jitter.y));
+}
+
+// Main jitter(Gaussian, 표본 8)다.
+Vec2 TaaMainJitter(uint32 index) noexcept {
+    const Vec2d jitter =
+        render::TemporalJitterPixels(index % render::TemporalAABaseSampleCount, false, true);
     return Vec2(static_cast<float>(jitter.x), static_cast<float>(jitter.y));
 }
 
@@ -1187,6 +1309,82 @@ uint32 RunTemporalAAChecks(const char* name, graphics::Device& device,
 
             rig.Retire(chainA.handle);
             rig.Retire(chainB.handle);
+        }
+
+        // (i) Main(RS6d2): reset, 정지 둘(Gaussian jitter), 분수 카메라 이동, 동적 velocity,
+        // antighost를 render = 출력 크기로 대조한다.
+        {
+            TaaChain mainChain(allocator);
+            TaaFrameInputs mainBase = base;
+            mainBase.upsampling = false;
+            mainBase.hasExposure = true;
+            mainBase.exposure = 1.5f;
+            frame = mainBase;
+            frame.hasExposure = false;
+            frame.jitter = TaaMainJitter(0);
+            frame.reset = true;
+            StepTaa(rig, mainChain, frame, "(i) the Main reset frame equals the CPU");
+            for (uint32 step = 1; step <= 2; ++step) {
+                frame = mainBase;
+                frame.velocity = &still;
+                frame.jitter = TaaMainJitter(step);
+                frame.frameIndex = step;
+                frame.reset = false;
+                StepTaa(rig, mainChain, frame, "(i) a static Main frame equals the CPU");
+            }
+
+            frame = mainBase;
+            frame.velocity = &still;
+            frame.jitter = TaaMainJitter(3);
+            frame.frameIndex = 3;
+            frame.reset = false;
+            frame.clipToPrevClip.At(3, 0) = TaaFractionalMoveX * 2.0 / Size.x;
+            frame.clipToPrevClip.At(3, 1) = TaaFractionalMoveY * 2.0 / Size.y;
+            StepTaa(rig, mainChain, frame, "(i) a fractional camera move in Main equals the CPU");
+
+            TaaImage mainMoving(allocator);
+            BuildTaaVelocity(mainMoving, Size.x, Size.y, 20, 34, 12, 26, -1.0f / 64.0f, 0.0f);
+            frame = mainBase;
+            frame.velocity = &mainMoving;
+            frame.jitter = TaaMainJitter(4);
+            frame.frameIndex = 4;
+            frame.reset = false;
+            StepTaa(rig, mainChain, frame, "(i) dynamic velocity in Main equals the CPU");
+            frame.velocity = &still;
+            frame.jitter = TaaMainJitter(5);
+            frame.frameIndex = 5;
+            StepTaa(rig, mainChain, frame, "(i) antighost in Main equals the CPU");
+            rig.Retire(mainChain.handle);
+        }
+
+        // (j) Main + 화면 비율 50%: render 32×24 → 출력 64×48을 사슬 전체로 돌린다(reset·이어지는
+        // 프레임). TAA history는 render 크기이고 CPU와 같다(노출 없음 — lookup 1).
+        {
+            const IntVec2 Render(32, 24);
+            TaaImage halfScene(allocator);
+            TaaImage halfDepth(allocator);
+            TaaImage halfStill(allocator);
+            BuildTaaScene(halfScene, Render.x, Render.y, 1.0f, 0);
+            BuildTaaDepth(halfDepth, Render.x, Render.y, 0);
+            BuildTaaVelocity(halfStill, Render.x, Render.y, 0, 0, 0, 0, 0.0f, 0.0f);
+            TaaChain halfChain(allocator);
+            for (uint32 step = 0; step < 2; ++step) {
+                frame = TaaFrameInputs{};
+                frame.scene = &halfScene;
+                frame.depth = &halfDepth;
+                frame.velocity = step == 0 ? nullptr : &halfStill;
+                frame.renderSize = Render;
+                frame.outputSize = Render;
+                frame.chainOutputSize = Size;
+                frame.upsampling = false;
+                frame.jitter = TaaMainJitter(step);
+                frame.frameIndex = step;
+                frame.reset = step == 0;
+                StepTaa(rig, halfChain, frame,
+                        "(j) the Main TAA inside the post chain equals the CPU");
+            }
+
+            rig.Retire(halfChain.handle);
         }
 
         rig.Retire(chain.handle);

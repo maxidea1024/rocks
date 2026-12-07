@@ -15,6 +15,7 @@
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
 #include "LineSelfTest.h"
+#include "UiMaterialSelfTest.h"
 #include "RemoteImageSelfTest.h"
 #include "SurfaceSelfTest.h"
 #include "WebImagesGalleryTest.h"
@@ -345,6 +346,16 @@ int Run(launch::ApplicationContext& context) noexcept {
         if (const int lines = VerifyLinePixels(allocator, renderer); lines != 0) {
             return lines;
         }
+
+        // 갤러리 UI 머티리얼 픽셀·렌더러 진단(Docs/Design/UiToolkit 41.15절 b7b1 5항·b7b2 4항)이다.
+        // 쿠킹이 없으면 코드 desc의 대체 경로(b7b2 5항)를 본다.
+        const int materialChecked =
+            galleryMaterials.IsLoaded()
+                ? VerifyUiMaterialPixels(allocator, renderer, galleryMaterials, logSystem)
+                : VerifyUiMaterialFallback(allocator, renderer, logSystem);
+        if (materialChecked != 0) {
+            return materialChecked;
+        }
     }
 
     if (surfaceTest || selfTest) {
@@ -461,7 +472,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
-                                   logSink.Value(), config, &remoteImages);
+                                   logSink.Value(), config, &remoteImages,
+                                   galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr);
     auto area = gallery.Create(webImagesGalleryTestUrl.IsEmpty() ? webImageCatalog.Samples()
                                                                  : fixture.Samples());
     if (!area) {
