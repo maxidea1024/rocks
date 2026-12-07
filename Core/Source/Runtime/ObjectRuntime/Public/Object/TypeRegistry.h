@@ -335,12 +335,15 @@ private:
     // Registry 컨테이너를 담으면 거부한다(InvalidArgument). Optional 내부·Map 값·Set 원소의
     // struct는 값 struct여야 한다(InvalidArgument). Map 키가 Enum이면 그 레코드도 같은
     // 규칙(종류·native 키 — thunkType(..., key = true))으로 찾아 keyTargets(있으면)에 쓴다(리플렉션
-    // B9f2).
+    // B9f2). self는 struct 등록이 자기 ID를 준다(ExternalFieldStorage XF-D27): 대상이 self인
+    // 원소 배열·Optional·Map 값 필드는 찾지 않고 native 키를 selfNative와 대조한다(targets는 null —
+    // 등록이 레코드를 만든 뒤 채운다). 그 밖 자리의 self 대상은 InvalidArgument다.
     Result<void> ResolveValueTypes(Span<const FieldSchema> fields,
                                    const void* (*thunkType)(const void* context, Guid fieldId,
                                                             bool key),
                                    const void* context, bool ownerWorldOnly, Record** targets,
-                                   Record** keyTargets) noexcept;
+                                   Record** keyTargets, TypeId self = TypeId{},
+                                   const void* selfNative = nullptr) noexcept;
 
     Allocator& allocator_;
     mutable platform::Mutex gate_;

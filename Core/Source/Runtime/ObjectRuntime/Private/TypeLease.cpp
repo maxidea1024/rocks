@@ -353,6 +353,10 @@ bool StructView::ContainsInstancedStruct() const noexcept {
     return ViewAs<TypeRegistry::Record>(record_).containsInstancedStruct;
 }
 
+bool StructView::ContainsSelfReference() const noexcept {
+    return ViewAs<TypeRegistry::Record>(record_).containsSelfReference;
+}
+
 bool StructView::IsAtomic() const noexcept {
     return HasFlag(ViewAs<TypeRegistry::Record>(record_).schema.flags, TypeFlags::Atomic);
 }

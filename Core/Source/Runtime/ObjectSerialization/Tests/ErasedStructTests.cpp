@@ -4,6 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/DetachedPath.h>
 #include <Object/ExternalFieldOps.h>
+#include <Object/InstancedStruct.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
@@ -457,6 +458,201 @@ TEST(ErasedStruct_BoxedMembers) {
         CHECK(types.Unregister(token.Value()));
         innerLease.Value().Reset();
         CHECK(registration.Unregister());
+        CHECK(types.Shutdown());
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
+constexpr TypeId NodeType{0x584668, 3};
+constexpr Guid NodeValueId{0x584668, 0x30};
+constexpr Guid KidsId{0x584668, 0x31};
+constexpr Guid NextId{0x584668, 0x32};
+constexpr usize NodeMembers = 3;
+
+// Kids[0]을 levels번 내려가는 경로(끝에 tail 단계를 붙인다 — tail.field가 비면 붙이지 않는다)다.
+PropertyPath KidChain(PathStep (&steps)[MaxPropertyPathSteps], usize levels,
+                      PathStep tail) noexcept {
+    for (usize index = 0; index < levels; ++index) {
+        steps[index] = IndexStep(KidsId, 0);
+    }
+
+    usize count = levels;
+    if (tail.fieldId != Guid{}) {
+        steps[count++] = tail;
+    }
+
+    return PropertyPath{Span<const PathStep>(steps, count)};
+}
+
+} // namespace
+
+// 자기 참조 런타임 struct(XF10c — 26절): Array<self>·Optional<self> 멤버 등록, 중첩 원소 경로,
+// Record 왕복, 데이터 깊이 불변식(넣기·Emplace·Attach 경계), 복사, 해제(자기 계수 없음), 거부.
+TEST(ErasedStruct_SelfReference) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        detail::ErasedStructLayout layout(allocator);
+        // 자기 값 연산은 배치가 정해진 뒤 채운다(native 키는 배치 주소 — 함수표와 같다).
+        RuntimeValueOps self;
+        self.nativeType = &layout;
+        const RuntimeParameterOps kidsSlot{&detail::ErasedArrayValueOps(), nullptr, nullptr,
+                                           nullptr};
+        RuntimeExternalFieldOps kids = detail::MakeErasedArrayExternalFieldOps(kidsSlot, &self);
+        const RuntimeParameterOps nextSlot{&detail::ErasedOptionalStructValueOps(), nullptr,
+                                           nullptr, nullptr};
+        RuntimeExternalFieldOps next =
+            detail::MakeErasedOptionalStructExternalFieldOps(nextSlot, self);
+        detail::ErasedStructMember members[NodeMembers] = {};
+        members[0] = {NodeValueId, {ValueKind::Int32, TypeId{}}};
+        members[1] = {KidsId,     {ValueKind::Array, TypeId{}}, nullptr, &kids, &layout, nullptr,
+                      &ShapeParts};
+        members[2] = {NextId,     {ValueKind::Optional, TypeId{}}, nullptr, &next, &layout, nullptr,
+                      &ShapeExtra};
+        REQUIRE(layout.Assign(members));
+        FieldSchema schema[NodeMembers] = {};
+        const char* names[NodeMembers] = {"Value", "Kids", "Next"};
+        for (usize index = 0; index < NodeMembers; ++index) {
+            schema[index].id = members[index].id;
+            schema[index].name = {names[index], StringView(names[index]).ByteCount()};
+            schema[index].value = members[index].type;
+        }
+
+        schema[1].element = {ValueKind::Struct, NodeType};
+        schema[1].maxElements = 16;
+        schema[2].element = {ValueKind::Struct, NodeType};
+        {
+            // 자기 대상의 native 키가 등록 함수표와 다르면 TypeMismatch다.
+            detail::ErasedStructLayout other(allocator);
+            RuntimeStructFieldOps otherFields[NodeMembers];
+            RuntimeStructOps wrong = detail::MakeErasedStructOps(layout, &other, otherFields);
+            auto refused = types.RegisterStruct({NodeType, 1, schema, {"Node", 4}}, Move(wrong));
+            CHECK(!refused && refused.Error() == ErrorCode::TypeMismatch);
+
+            // 직접 struct 멤버의 자기 대상은 값이 무한이라 InvalidArgument다.
+            FieldSchema direct[NodeMembers] = {schema[0], schema[1], schema[2]};
+            direct[2].value = {ValueKind::Struct, NodeType};
+            direct[2].element = {};
+            RuntimeStructFieldOps directFields[NodeMembers];
+            RuntimeStructOps directOps = detail::MakeErasedStructOps(layout, &layout, directFields);
+            auto infinite =
+                types.RegisterStruct({NodeType, 1, direct, {"Node", 4}}, Move(directOps));
+            CHECK(!infinite && infinite.Error() == ErrorCode::InvalidArgument);
+        }
+
+        RuntimeStructFieldOps fields[NodeMembers];
+        RuntimeStructOps ops = detail::MakeErasedStructOps(layout, &layout, fields);
+        detail::StructValueOps(ops, self);
+        auto token = types.RegisterStruct({NodeType, 1, schema, {"Node", 4}}, Move(ops));
+        REQUIRE(token);
+        {
+            ObjectRegistry registry(allocator, types, {0x584668, 3});
+            const ObjectAccessContext access = registry.OwnerAccess();
+            auto lease = types.AcquireValueType(NodeType, TypeKind::Struct);
+            REQUIRE(lease);
+            CHECK(lease.Value().Struct().Depth() == 1);
+            // 값 깊이가 데이터마다 달라 InstancedStruct에 담지 못한다(XF-D32).
+            CHECK(lease.Value().Struct().ContainsSelfReference());
+            CHECK(detail::CheckInstancedStructContent(lease.Value().Struct()).Error() ==
+                  ErrorCode::InvalidArgument);
+            const RuntimeStructOps& stored = lease.Value().Struct().StructOps();
+            void* values[3] = {};
+            for (void*& value : values) {
+                auto memory = allocator.Allocate(stored.size, stored.alignment);
+                REQUIRE(memory);
+                value = memory.Value();
+                REQUIRE(detail::ConstructValue(stored, value, allocator));
+            }
+
+            const auto target = [&](void* value) noexcept {
+                return PathTarget::Value(lease.Value(), lease.Value().Struct(), value, allocator);
+            };
+            const PathTarget root = target(values[0]);
+            PathStep steps[MaxPropertyPathSteps];
+            FieldValue level(allocator);
+            level.kind = ValueKind::Int32;
+
+            // 사슬: 시작 값(깊이 1) 아래 Kids[0]을 15단계 — 값 깊이 16(MaxStructDepth)까지 넣는다.
+            for (usize levels = 0; levels + 1 < MaxStructDepth; ++levels) {
+                REQUIRE(PathInsertElement(registry, access, root,
+                                          KidChain(steps, levels, IndexStep(KidsId, 0)), nullptr));
+                level.signedInteger = static_cast<int64>(levels + 1);
+                REQUIRE(PathWrite(registry, access, root,
+                                  KidChain(steps, levels + 1, PathStep{NodeValueId}), level));
+            }
+
+            // 한 단계 더(위치 16 + 원소 1)는 CapacityExceeded이고 아무것도 바꾸지 않는다.
+            PropertyPathFailure failure;
+            auto deeper = PathInsertElement(
+                registry, access, root, KidChain(steps, MaxStructDepth - 1, IndexStep(KidsId, 0)),
+                nullptr, &failure);
+            CHECK(!deeper && deeper.Error() == ErrorCode::CapacityExceeded &&
+                  failure.reason == PropertyPathError::TooDeep);
+            CHECK(PathCount(registry, access, root,
+                            KidChain(steps, MaxStructDepth - 1, PathStep{KidsId}))
+                      .Value() == 0);
+            auto emplaced = PathEmplaceOptional(
+                registry, access, root, KidChain(steps, MaxStructDepth - 1, PathStep{NextId}),
+                &failure);
+            CHECK(!emplaced && emplaced.Error() == ErrorCode::CapacityExceeded);
+            REQUIRE(PathEmplaceOptional(registry, access, root,
+                                        KidChain(steps, MaxStructDepth - 2, PathStep{NextId})));
+            FieldValue read(allocator);
+            REQUIRE(PathRead(registry, access, root,
+                             KidChain(steps, MaxStructDepth - 1, PathStep{NodeValueId}), read));
+            CHECK(read.signedInteger == static_cast<int64>(MaxStructDepth - 1));
+
+            // Record 왕복(깊이 16 값).
+            auto bytes = SaveStructRecord(allocator, registry, access, lease.Value(), values[0]);
+            REQUIRE(bytes);
+            REQUIRE(LoadStructRecord(allocator, registry, access, bytes.Value().View(),
+                                     lease.Value(), values[1]));
+            REQUIRE(PathRead(registry, access, target(values[1]),
+                             KidChain(steps, MaxStructDepth - 1, PathStep{NodeValueId}), read));
+            CHECK(read.signedInteger == static_cast<int64>(MaxStructDepth - 1));
+
+            // Attach: 데이터 깊이 15인 Kids 상자는 위치 1에 붙고 위치 2에는 붙지 않는다.
+            const PathTarget spare = target(values[2]);
+            REQUIRE(PathInsertElement(registry, access, spare,
+                                      KidChain(steps, 0, IndexStep(KidsId, 0)), nullptr));
+            {
+                DetachedValue box(allocator);
+                REQUIRE(
+                    PathDetach(registry, access, root, KidChain(steps, 0, PathStep{KidsId}), box));
+                PreparedAttach prepared;
+                auto nested =
+                    PathPrepareAttach(registry, access, spare, KidChain(steps, 1, PathStep{KidsId}),
+                                      box, prepared, &failure);
+                CHECK(!nested && nested.Error() == ErrorCode::CapacityExceeded &&
+                      failure.reason == PropertyPathError::TooDeep);
+                REQUIRE(PathPrepareAttach(registry, access, spare,
+                                          KidChain(steps, 0, PathStep{KidsId}), box, prepared));
+                REQUIRE(prepared.Publish());
+            }
+
+            REQUIRE(PathRead(registry, access, spare,
+                             KidChain(steps, MaxStructDepth - 1, PathStep{NodeValueId}), read));
+            CHECK(read.signedInteger == static_cast<int64>(MaxStructDepth - 1));
+
+            // 복사(깊은 값 — 상자 원소마다 자기 값 연산).
+            REQUIRE(stored.copy(values[0], values[2], allocator));
+            REQUIRE(
+                PathRead(registry, access, root, KidChain(steps, 2, PathStep{NodeValueId}), read));
+            CHECK(read.signedInteger == 2);
+
+            for (void* value : values) {
+                stored.destroy(value);
+                static_cast<void>(allocator.Deallocate(value));
+            }
+
+            REQUIRE(registry.Shutdown(access));
+        }
+
+        // 자기 대상은 의존 계수를 올리지 않는다(해제가 Busy 아님).
+        CHECK(types.Unregister(token.Value()));
         CHECK(types.Shutdown());
     }
 

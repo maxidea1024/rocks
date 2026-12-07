@@ -1,5 +1,6 @@
 #include "GraphInternal.h"
 #include <Core/Text/NamePool.h>
+#include <Object/ExternalFieldOps.h>
 #include <ObjectSerialization/StructRecord.h>
 
 // 독립 struct Record다(Docs/Design/ReflectionExtensions.ko.md 26절). 저장은 합성 struct 필드 하나의
@@ -26,14 +27,16 @@ FieldSchema ValueField(const TypeSchema& schema) noexcept {
     return field;
 }
 
-// 담을 수 있는 struct lease인지 본다(InstancedStruct 담기 조건과 위치 깊이 0의 깊이 합).
+// 담을 수 있는 struct lease인지 본다(InstancedStruct 담기 조건과 위치 깊이 0의 깊이 합). 자기
+// 참조 struct(XF10c)는 받는다 — 값 루트라 데이터 깊이 ≤ MaxStructDepth면 된다(저장은 값을 보고,
+// 읽기는 Record 스택 한도가 막는다).
 Result<void> CheckStandaloneStruct(const TypeLease& type) noexcept {
     if (!type.IsValid() || type.Kind() != TypeKind::Struct) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const StructView view = type.Struct();
-    if (auto allowed = detail::CheckInstancedStructContent(view); !allowed) {
+    if (auto allowed = detail::CheckInstancedStructContent(view, true); !allowed) {
         return allowed;
     }
 
@@ -589,6 +592,13 @@ Result<Array<uint8>> SaveStructRecord(Allocator& allocator, ObjectRegistry& regi
 
     if (auto checked = CheckStandaloneStruct(type); !checked) {
         return Result<Array<uint8>>::Failure(checked.Error());
+    }
+
+    // 자기 참조 struct 값의 데이터 깊이(ExternalFieldStorage XF-D31·XF-D32 — 경로가 지킨 값이면
+    // 넘지 않는다, 함수표로 직접 만든 값은 여기서 CapacityExceeded다).
+    if (detail::ErasedStructDataDepth(type.Struct().StructOps(), value, MaxStructDepth) >
+        MaxStructDepth) {
+        return Result<Array<uint8>>::Failure(ErrorCode::CapacityExceeded);
     }
 
     if (auto checked = CheckOptions(options, false); !checked) {

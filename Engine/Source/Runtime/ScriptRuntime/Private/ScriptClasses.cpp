@@ -3215,33 +3215,36 @@ struct ScriptClassOps {
                     }
 
                     // 컨테이너·Optional 멤버는 그 원소·키·값 타입에 의존한다(12절 EI2f8e3e2).
-                    ForEachMemberComponent(bytecode.String(member.type), [&](StringView part,
-                                                                             bool) noexcept {
-                        const uint32 used = DeclaredTypeIndex(bytecode, part);
-                        if (used == sparks::NoBytecodeIndex) {
-                            return;
-                        }
+                    // 컨테이너 안 자기 이름(`Array<Node>` — XF10c)은 기다리지 않는다.
+                    ForEachMemberComponent(
+                        bytecode.String(member.type), [&](StringView part, bool outside) noexcept {
+                            const uint32 used = DeclaredTypeIndex(bytecode, part);
+                            if (used == sparks::NoBytecodeIndex || (used == index && !outside)) {
+                                return;
+                            }
 
-                        const sparks::BytecodeType& dependency = bytecode.types[used];
-                        const StringView dependencyName = bytecode.String(dependency.name);
-                        if (dependency.kind == sparks::BytecodeTypeKind::Enum) {
-                            if (error == ErrorCode::None &&
-                                !types.AcquireValueType(GuidOf(dependency.id), TypeKind::Enum)) {
-                                error = ErrorCode::NotFound;
-                                why.AppendFormat("it holds the Sparks enum '{}', which is not "
-                                                 "registered (its manifest ids are pending)",
-                                                 dependencyName);
+                            const sparks::BytecodeType& dependency = bytecode.types[used];
+                            const StringView dependencyName = bytecode.String(dependency.name);
+                            if (dependency.kind == sparks::BytecodeTypeKind::Enum) {
+                                if (error == ErrorCode::None &&
+                                    !types.AcquireValueType(GuidOf(dependency.id),
+                                                            TypeKind::Enum)) {
+                                    error = ErrorCode::NotFound;
+                                    why.AppendFormat("it holds the Sparks enum '{}', which is not "
+                                                     "registered (its manifest ids are pending)",
+                                                     dependencyName);
+                                }
+                            } else {
+                                ready = ready && states[used] != Waiting;
+                                if (error == ErrorCode::None && states[used] == Skipped) {
+                                    error = skippedError(dependencyName);
+                                    why.AppendFormat(
+                                        "it holds the Sparks struct '{}', which is not "
+                                        "registered",
+                                        dependencyName);
+                                }
                             }
-                        } else {
-                            ready = ready && states[used] != Waiting;
-                            if (error == ErrorCode::None && states[used] == Skipped) {
-                                error = skippedError(dependencyName);
-                                why.AppendFormat("it holds the Sparks struct '{}', which is not "
-                                                 "registered",
-                                                 dependencyName);
-                            }
-                        }
-                    });
+                        });
                 }
 
                 if (!ready) {
@@ -3275,8 +3278,9 @@ struct ScriptClassOps {
         }
 
         // 남은 struct는 순환에 걸렸거나 그런 struct를 담는다. SL은 직접·`S?` 순환을 막는다(S0426
-        // — 손으로 만든 모듈의 계약 위반). 컨테이너를 거친 자기 참조(`Array<Node>`)는 EI2f8e3e3
-        // (XF10c)까지 건너뛰고, 그런 struct를 담기만 한 struct는 등록하지 않은 struct 사유다.
+        // — 손으로 만든 모듈의 계약 위반). 컨테이너를 거친 자기 참조(`Array<Node>`)는 기다리지
+        // 않으므로 남은 컨테이너 순환은 상호 재귀(XF-D30 — 한 레코드씩 등록해 받지 않는다)이고,
+        // 그런 struct를 담기만 한 struct는 등록하지 않은 struct 사유다.
         for (uint32 index = 0; index < bytecode.types.Size(); ++index) {
             if (states[index] != Waiting || !isStruct(index)) {
                 continue;
@@ -3297,8 +3301,8 @@ struct ScriptClassOps {
             StringBuilder<ToolNameBytes> why(allocator);
             ErrorCode error = ErrorCode::Unsupported;
             if (any.Value()) {
-                why.Append("it holds itself through a container (recursive struct values arrive "
-                           "in EI2f8e3e3)");
+                why.Append("it holds itself through another struct's container (mutually "
+                           "recursive structs are not registered)");
             } else {
                 error = ErrorCode::NotFound;
                 StringView held;
@@ -3391,6 +3395,40 @@ struct ScriptClassOps {
         }
 
         return Result<bool>::Success(false);
+    }
+
+    // 상자 멤버 box가 자기 struct를 담는지다(XF10c).
+    static bool IsSelfBox(const ScriptStructRecord& record, const ScriptFieldRecord& box) noexcept {
+        return box.element.kind == ValueKind::Struct && box.element.type == record.id;
+    }
+
+    // 자기 상자 멤버의 자기 타입 lease를 얻는다(등록된 타입이라 실패하면 계약 위반이다).
+    static void AcquireSelfLeases(TypeRegistry& types, ScriptStructRecord& record) noexcept {
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (!IsSelfBox(record, *box) || box->structType.IsValid()) {
+                continue;
+            }
+
+            auto lease = types.AcquireValueType(record.id, TypeKind::Struct);
+            if (!lease) {
+                Log::Error(LogScriptClass,
+                           "Sparks struct {Struct} could not lease itself ({Error}) while "
+                           "registered",
+                           record.toolName.View(), ErrorCodeName(lease.Error()));
+                platform::Fatal("Sparks struct self lease failed while registered");
+            }
+
+            box->structType = Move(lease.Value());
+        }
+    }
+
+    // 자기 타입 lease를 놓는다(쥔 채 해제하면 Busy — 해제 앞에서 부른다).
+    static void ReleaseSelfLeases(ScriptStructRecord& record) noexcept {
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (IsSelfBox(record, *box)) {
+                box->structType = TypeLease{};
+            }
+        }
     }
 
     // TYPE 표 typeIndex의 Sparks struct 하나를 런타임 struct로 등록한다(12절 EI2f8e3d): 멤버
@@ -3497,10 +3535,22 @@ struct ScriptClassOps {
             usize nestedLayout = 0;
             TypeLease lease;
             Result<void> classified = Result<void>::Success();
+            // 상자 원소·Map 값이 등록 중인 struct 자신이면(XF10c — ExternalFieldStorage XF-D27)
+            // 아직 등록되지 않았으므로 찾지 않고 자기 대상으로 둔다(lease·배치는 등록 뒤 채운다).
+            bool self = false;
+            const auto elementOrSelf = [&](StringView part, Guid target) noexcept {
+                if (DeclaredTypeIndex(bytecode, part) == typeIndex) {
+                    self = true;
+                    element = ValueType{ValueKind::Struct, record.id};
+                    return Result<void>::Success();
+                }
+
+                return classify.Element(part, target, element, nestedLayout, lease);
+            };
             if (array) {
                 value = ValueType{ValueKind::Array, TypeId{}};
-                classified = classify.Element(StringView(text.Data() + 6, text.ByteCount() - 7),
-                                              GuidOf(field.targetId), element, nestedLayout, lease);
+                classified = elementOrSelf(StringView(text.Data() + 6, text.ByteCount() - 7),
+                                           GuidOf(field.targetId));
             } else if (set) {
                 value = ValueType{ValueKind::Set, TypeId{}};
                 classified = classify.Key(StringView(text.Data() + 4, text.ByteCount() - 5),
@@ -3517,8 +3567,7 @@ struct ScriptClassOps {
 
                 classified = classify.Key(keyText, GuidOf(field.targetId), key);
                 if (classified) {
-                    classified = classify.Element(valueText, GuidOf(field.valueTargetId), element,
-                                                  nestedLayout, lease);
+                    classified = elementOrSelf(valueText, GuidOf(field.valueTargetId));
                 }
 
                 // 수학 미러 값은 double 판 엔진 struct 저장소다(클래스 Map 필드와 같다).
@@ -3535,6 +3584,7 @@ struct ScriptClassOps {
                 }
             } else if (optional) {
                 value = ValueType{ValueKind::Optional, TypeId{}};
+                // `S?` 자기는 SL 값 순환(S0426)이라 등록 순서에서 계약 위반으로 끝난다.
                 classified =
                     classify.Element(bare, GuidOf(field.targetId), element, nestedLayout, lease);
                 // 수학 Optional은 host 단일 값 Optional이 아직 수학 slot을 옮기지 못한다.
@@ -3593,7 +3643,10 @@ struct ScriptClassOps {
                 script.name = owner.member;
                 script.element = element;
                 script.key = key;
+                // 담긴 생성 struct의 정적 깊이(데이터 깊이 불변식 — XF-D31)다.
+                uint32 depth = 0;
                 if (lease.IsValid()) {
+                    depth = lease.Struct().Depth();
                     script.structType = Move(lease);
                     script.structLayout = nestedLayout;
                     StructValueOps(script.structType, script.structValueOps);
@@ -3601,6 +3654,13 @@ struct ScriptClassOps {
                     script.structSlot.value = optional ? &ErasedOptionalStructValueOps()
                                               : array  ? &ErasedArrayValueOps()
                                                        : &script.structValueOps;
+                } else if (self) {
+                    // 값 연산은 배치가 정해진 뒤(등록 직전) 채운다 — native 키는 지금 정한다(함수표
+                    // 대조). 기본 상자는 비어 있어 그 전에 값을 만들지 않는다. Map 값은 아래에서
+                    // Map 상자 연산으로 덮는다.
+                    script.structValueOps.nativeType = &record.layout;
+                    script.structSlot = RuntimeParameterOps{};
+                    script.structSlot.value = &ErasedArrayValueOps();
                 }
 
                 if (array && element.kind == ValueKind::Enum) {
@@ -3636,11 +3696,12 @@ struct ScriptClassOps {
                 static_cast<void>(members.TryPushBack(ErasedStructMember{
                     schema.id, value, nullptr, &script.ops, nativeType,
                     key.kind == ValueKind::Enum ? ErasedValueNativeType() : nullptr,
-                    ShapeFor(script)})); // 예약했다
+                    ShapeFor(script), depth})); // 예약했다
             } else {
                 // struct 멤버(엔진·Sparks struct, 수학 미러의 double 판 엔진 struct)는 그 값
                 // 연산을 쥔다.
                 const RuntimeValueOps* inner = nullptr;
+                uint32 depth = 0;
                 if (value.kind == ValueKind::Struct) {
                     if (!lease.IsValid()) {
                         auto structure = types.AcquireValueType(value.type, TypeKind::Struct);
@@ -3654,14 +3715,16 @@ struct ScriptClassOps {
                         lease = Move(structure.Value());
                     }
 
+                    depth = lease.Struct().Depth();
                     static_cast<void>(record.inners.TryPushBack(RuntimeValueOps{})); // 예약했다
                     StructValueOps(lease, record.inners[record.inners.Size() - 1]);
                     inner = &record.inners[record.inners.Size() - 1];
                     static_cast<void>(record.leases.TryPushBack(Move(lease))); // 예약했다
                 }
 
-                static_cast<void>(
-                    members.TryPushBack(ErasedStructMember{schema.id, value, inner})); // 예약했다
+                static_cast<void>(members.TryPushBack(
+                    ErasedStructMember{schema.id, value, inner, nullptr, nullptr, nullptr, nullptr,
+                                       depth})); // 예약했다
             }
 
             static_cast<void>(record.fields.TryPushBack(schema)); // 예약했다
@@ -3681,6 +3744,12 @@ struct ScriptClassOps {
         schema.toolName =
             Span<const char>(record.toolName.View().Data(), record.toolName.View().ByteCount());
         RuntimeStructOps ops = MakeErasedStructOps(record.layout, &record.layout, fieldOps.View());
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (IsSelfBox(record, *box)) {
+                StructValueOps(ops, box->structValueOps);
+            }
+        }
+
         auto token = types.RegisterStruct(schema, Move(ops));
         if (!token) {
             // AlreadyExists는 같은 struct의 재등록(재적재 — TR·EI3 몫) 또는 도구 이름 충돌이다.
@@ -3692,6 +3761,8 @@ struct ScriptClassOps {
 
         record.token = token.Value();
         static_cast<void>(runtime.structs_.TryPushBack(Move(made.Value()))); // 예약했다
+        // 자기 상자 멤버의 변환이 쓰는 자기 타입 lease다(해제 앞에서 놓는다 — ReleaseSelfLeases).
+        AcquireSelfLeases(types, record);
 
         // host 배치 = TYPE 배치(VM 버퍼 모양은 TYPE이 정한다 — 멤버마다 host 형태와 대조).
         usize mismatch = 0;
@@ -3706,6 +3777,12 @@ struct ScriptClassOps {
 
             return owner.Refuse(layout.Error(),
                                 "its bytecode slot counts do not match its members");
+        }
+
+        for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
+            if (IsSelfBox(record, *box)) {
+                box->structLayout = layout.Value();
+            }
         }
 
         if (auto filled = FillDefaults(runtime, linked, type, record, layout.Value(), owner);
@@ -4377,9 +4454,11 @@ void ScriptRuntime::RollbackEnums(usize first) noexcept {
 void ScriptRuntime::RollbackStructs(usize first) noexcept {
     TypeRegistry& types = host_.Registry().Types();
     while (structs_.Size() > first) {
-        const detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
-        // 기본값 그림의 분리 상자가 struct lease를 쥔다 — 먼저 놓는다(12절 EI2f8e3e2).
+        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
+        // 기본값 그림의 분리 상자와 자기 상자 멤버(XF10c)가 struct lease를 쥔다 — 먼저 놓는다(12절
+        // EI2f8e3e2).
         host_.ReleaseStructImages(record.id);
+        detail::ScriptClassOps::ReleaseSelfLeases(record);
         // 방금 등록했고 이 호출의 클래스는 이미 되돌렸다 — 해제 실패는 계약 위반이다(함수표가
         // 해제될 배치를 가리키게 된다).
         if (auto removed = types.Unregister(record.token); !removed) {
@@ -4421,9 +4500,12 @@ Result<void> ScriptRuntime::UnregisterClasses() noexcept {
     // struct를 lease로 쥔다). 해제 실패(Busy — 다른 runtime·엔진 쪽이 쥐고 있다)는 enum과 같이 원인
     // 로그와 함께 돌아간다.
     while (!structs_.IsEmpty()) {
-        const detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
+        detail::ScriptStructRecord& record = *structs_[structs_.Size() - 1];
         host_.ReleaseStructImages(record.id);
+        detail::ScriptClassOps::ReleaseSelfLeases(record);
         if (auto removed = types.Unregister(record.token); !removed) {
+            // 남는 struct의 자기 상자 변환은 lease를 쓴다 — 되돌린다.
+            detail::ScriptClassOps::AcquireSelfLeases(types, record);
             Log::Error(detail::LogScriptClass,
                        "Sparks struct {Struct} could not be unregistered ({Error}); something "
                        "still holds it - call UnregisterClasses again after releasing it",
