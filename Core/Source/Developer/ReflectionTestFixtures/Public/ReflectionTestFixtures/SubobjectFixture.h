@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
@@ -29,6 +30,21 @@ class SubobjectScenePart : public SubobjectPart {
 
 public:
     ROCKS_PROPERTY() WeakObjectRef<SubobjectScenePart> parent;
+};
+
+// 문자열·실수·참조 필드를 가진 부품이다(부착 지정자 없음 — Sparks 소유 component의 생성 인자
+// 재생 시험, Docs/Design/ScriptRuntime/08-EI2f9.ko.md).
+ROCKS_CLASS()
+class SubobjectLabeledPart : public SubobjectPart {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit SubobjectLabeledPart(Allocator& allocator) noexcept : label(allocator) {
+    }
+
+    ROCKS_PROPERTY() String label;
+    ROCKS_PROPERTY() float weight = 0;
+    ROCKS_PROPERTY() ObjectRef<SubobjectPart> next;
 };
 
 ROCKS_CLASS(SubobjectList = "parts", SubobjectRoot = "root")

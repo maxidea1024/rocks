@@ -6,8 +6,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
+#include <Object/ConstructionContext.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>
@@ -949,20 +951,72 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
         return SetComputedField(call, binding, handle);
     }
 
+    return WriteField(call, binding, PathTarget(handle));
+}
+
+TypeId ScriptHost::BoundType(uint64 binding) const noexcept {
+    if (binding >= bindings_.Size() || bindings_[binding].kind != sparks::BytecodeRefKind::Type) {
+        return TypeId{};
+    }
+
+    return bindings_[binding].owner;
+}
+
+uint64 ScriptHost::ComponentDraftHandle(uint32 index) noexcept {
+    // slot = index + 1, generation 0(null handle의 generation — Registry가 주지 않는다).
+    return (uint64(index) + 1) << SlotShift;
+}
+
+Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
+                                          ConstructionContext& transaction,
+                                          ObjectHandle object) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Binding& binding = bindings_[call.Binding()];
+    // 계산 속성은 엔진 함수(setter)를 부른다 — 공개 전 객체에는 부르지 않는다.
+    if (binding.computed) {
+        Log::Error(LogScriptHost,
+                   "Script component argument '{Member}' is a computed property; component "
+                   "construction arguments take stored fields only",
+                   binding.name);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    lastFault_ = ErrorCode::None;
+    const sparks::VmFaultKind fault =
+        WriteField(call, binding, PathTarget::Staged(transaction, object));
+    if (call.Error() != ErrorCode::None) {
+        return Result<void>::Failure(call.Error());
+    }
+
+    if (fault != sparks::VmFaultKind::None) {
+        // 원인은 Fault·변환 실패가 남겼다.
+        return Result<void>::Failure(lastFault_ != ErrorCode::None ? lastFault_
+                                                                   : ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Binding& binding,
+                                           const PathTarget& target) noexcept {
     if (IsContainerKind(binding.value.kind)) {
-        return SetContainerField(call, binding, handle);
+        return SetContainerField(call, binding, target);
     }
 
     if (binding.value.kind == ValueKind::Optional) {
-        return SetOptionalField(call, binding, handle);
+        return SetOptionalField(call, binding, target);
     }
 
     if (binding.mirror != nullptr) {
-        return WriteMathField(call, binding, handle);
+        return WriteMathField(call, binding, target);
     }
 
     if (binding.structLayout != NumericLimits<uint32>::Max()) {
-        return WriteStructField(call, binding, handle);
+        return WriteStructField(call, binding, target);
     }
 
     FieldValue value(*allocator_);
@@ -974,14 +1028,16 @@ sparks::VmFaultKind ScriptHost::SetField(sparks::VmHostCall& call, uint64 object
     // 쓰기는 경로 쓰기 규칙 그대로다(쓰기 검사·Busy·변경 통지·객체 밖 필드).
     const PathStep step{binding.member};
     auto written =
-        PathWrite(*registry_, access_, handle, PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        PathWrite(*registry_, access_, target, PropertyPath{Span<const PathStep>(&step, 1)}, value);
     if (written) {
         return sparks::VmFaultKind::None;
     }
 
     // 값 거부(setter·값 검증의 InvalidArgument — 정상 실행 중에 생긴다)는 원인 경고 뒤 값을 두고
     // 실행을 이어 간다(SparksBinding B33과 같다 — UE식). 대상·형식·접근 오류는 계약 위반이다.
-    if (written.Error() == ErrorCode::InvalidArgument) {
+    // 기본값 재생(staged — EI2f9)은 값 거부도 실패다.
+    if (written.Error() == ErrorCode::InvalidArgument &&
+        target.GetKind() != PathTarget::Kind::Staged) {
         Log::Warning(LogScriptHost,
                      "Script assignment to engine field '{Member}' was rejected ({Error}); the "
                      "field keeps its value",
@@ -1850,6 +1906,7 @@ sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,
 
 sparks::VmFaultKind ScriptHost::Fault(sparks::VmHostCall& call, const Binding& binding,
                                       const char* operation, ErrorCode error) noexcept {
+    lastFault_ = error;
     if (error == ErrorCode::OutOfMemory) {
         call.Fail(error);
         return sparks::VmFaultKind::None;

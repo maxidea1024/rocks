@@ -1,0 +1,447 @@
+#include <ReflectionTestFixtures/FunctionFixture.generated.h>
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
+#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/SubobjectFixture.generated.h>
+#include <Base/InitializerList.h>
+#include <Core/Error.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
+#include <Object/ConstructionContext.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <ScriptRuntime/ScriptRuntime.h>
+#include <SparksVm/Vm.h>
+#include <TestSupport/Test.h>
+#include "ScriptRuntimeTestSupport.h"
+
+// 소유 component 필드 시험이다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D1·D2·D4·D5 — EI2f9c):
+// Sparks 클래스의 `let X = Component(...)` 필드는 선언 subobject(기반 표 + 자기 항목, 런타임 참조
+// 칸 소유 필드)로 등록되고, instancing이 subobject를 만든 뒤 캡처한 생성 인자(Scalar·Buf·Ref)를
+// 공개 전 subobject에 재생하며(Outer·이름·Root 부착), VM 필드는 그 subobject handle을 본다. 파생
+// 클래스는 기반의 소유 component를 이어받고, 그래프 왕복은 subobject 값을 되살린다. 목록 없는
+// 기반·목록 원소 타입 밖·타입 다름·`var` 자리·캡처할 수 없는 초기값은 원인과 함께 거부한다.
+using namespace rocks;
+using namespace rocks::test::script_runtime;
+using reflection_fixture::CallTarget;
+using reflection_fixture::SubobjectLabeledPart;
+using reflection_fixture::SubobjectOwner;
+using reflection_fixture::SubobjectPart;
+using reflection_fixture::SubobjectScenePart;
+namespace script_owned_component_tests_file {
+
+namespace {
+
+constexpr usize SchemaBytes = 4096;
+
+constexpr StringView SchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "CallTarget", "id": @{CallTarget}, "kind": "object", "scriptExtensible": true },
+{ "name": "SubobjectOwner", "id": @{SubobjectOwner}, "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": @{Base}, "kind": "object" },
+{ "name": "SubobjectPart", "id": @{SubobjectPart}, "kind": "object", "base": "Component", "fields": [
+  { "name": "Count", "id": @{SubobjectPart.count}, "type": "int32", "access": "readWrite" } ] },
+{ "name": "SubobjectScenePart", "id": @{SubobjectScenePart}, "kind": "object", "base": "SubobjectPart" },
+{ "name": "SubobjectLabeledPart", "id": @{SubobjectLabeledPart}, "kind": "object", "base": "SubobjectPart", "fields": [
+  { "name": "Label", "id": @{SubobjectLabeledPart.label}, "type": "string", "access": "readWrite" },
+  { "name": "Weight", "id": @{SubobjectLabeledPart.weight}, "type": "float32", "access": "readWrite" },
+  { "name": "Next", "id": @{SubobjectLabeledPart.next}, "type": "SubobjectPart?", "access": "readWrite" } ] },
+{ "name": "Node", "id": @{Node}, "kind": "object", "base": "Component" }
+] })";
+
+constexpr StringView Program = R"(open class Rig : SubobjectOwner {
+    let Gear = SubobjectScenePart(Count: 7);
+    let Badge = SubobjectLabeledPart(Label: "tag", Weight: 1.5, Next: null);
+    @save var Score: int32 = 2;
+
+    fn Copy() {
+        Score = Gear.Count;
+    }
+}
+
+class RigChild : Rig {
+    let Spare = SubobjectScenePart();
+}
+)";
+
+constexpr TypeId RigType{0, 0x101};
+constexpr TypeId RigChildType{0, 0x102};
+constexpr Guid GearId{0, 0x201};
+constexpr Guid TagId{0, 0x202};
+constexpr Guid ScoreId{0, 0x203};
+constexpr Guid SpareId{0, 0x204};
+
+constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Rig", "id": "00000000000000000000000000000101", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.RigChild", "id": "00000000000000000000000000000102", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Rig.Gear", "id": "00000000000000000000000000000201", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Rig.Badge", "id": "00000000000000000000000000000202", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Rig.Score", "id": "00000000000000000000000000000203", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.RigChild.Spare", "id": "00000000000000000000000000000204", "aliases": [], "retired": false }
+] })json";
+
+// 기반 SubobjectOwner의 펼친 표 크기(body·arm·plain)와 Root 항목(body) 번호다.
+constexpr usize BaseSubobjects = 3;
+constexpr int32 BodyEntry = 0;
+
+const FieldSchema* FieldOf(const TypeLease& lease, Guid id) noexcept {
+    const usize index = lease.FieldIndex(id);
+    return index == TypeLease::NoField ? nullptr : &lease.Schema().fields[index];
+}
+
+Result<void> Read(ObjectRegistry& registry, ObjectHandle object, Guid id,
+                  FieldValue& out) noexcept {
+    const PathStep step{id};
+    return PathRead(registry, registry.OwnerAccess(), object,
+                    PropertyPath{Span<const PathStep>(&step, 1)}, out);
+}
+
+Result<void> Write(ObjectRegistry& registry, ObjectHandle object, Guid id,
+                   const FieldValue& value) noexcept {
+    const PathStep step{id};
+    return PathWrite(registry, registry.OwnerAccess(), object,
+                     PropertyPath{Span<const PathStep>(&step, 1)}, value);
+}
+
+// 컴파일러는 엔진 `Component` 사슬의 타입만 생성식으로 받는다 — 시험 schema는 fixture Base를 그
+// 이름으로 묶고 부품의 schema 기반으로 둔다(host는 schema 기반 관계를 보지 않는다).
+
+// 등록할 fixture·schema·모듈의 묶음이다.
+struct Scene {
+    explicit Scene(Allocator& allocator) noexcept
+        : types(allocator), registration(types, allocator), schema(allocator), compiled(allocator) {
+    }
+
+    TypeRegistry types;
+    ModuleRegistration registration;
+    StringBuilder<SchemaBytes> schema;
+    Compiled compiled;
+    const sparks::BytecodeModule* module = nullptr;
+
+    bool Prepare() noexcept {
+        if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration) ||
+            !ExpandSchema(types, {}, SchemaText, schema)) {
+            return false;
+        }
+
+        module = compiled.Build(schema.View(), Program, "Main.spark", Manifest);
+        return module != nullptr || FailWith("compile", compiled.FirstDiagnostic());
+    }
+};
+
+// 소유 객체와 선언 subobject를 한 트랜잭션에서 만들어 공개한다(made는 만든 subobject 수).
+RootRef<Object> Spawn(ObjectRegistry& registry, TypeId type, usize& made) noexcept {
+    ConstructionContext transaction(registry, registry.OwnerAccess());
+    auto owner = transaction.Create<SubobjectOwner>(type);
+    if (!owner) {
+        FailWith("create", ErrorCodeName(owner.Error()));
+        return {};
+    }
+
+    ObjectHandle parts[MaxClassSubobjects];
+    auto created = transaction.CreateDeclaredSubobjects(owner.Value(), parts);
+    if (!created) {
+        FailWith("subobjects", ErrorCodeName(created.Error()));
+        return {};
+    }
+
+    made = created.Value();
+    auto committed = transaction.Commit();
+    return committed ? Move(committed.Value()) : RootRef<Object>();
+}
+
+ObjectHandle Owned(Allocator& allocator, ObjectRegistry& registry, ObjectHandle owner,
+                   Guid id) noexcept {
+    FieldValue value(allocator);
+    return Read(registry, owner, id, value) ? value.reference : ObjectHandle{};
+}
+
+} // namespace
+
+// 등록 표·instancing의 생성 인자 재생·VM 필드·파생·그래프 왕복.
+TEST(ScriptOwnedComponent_CreatesAndReplays) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534f, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*scene.module, reason);
+        REQUIRE(linked);
+        auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+        if (!registered) {
+            FailWith(ErrorCodeName(registered.Error()), reason.View());
+        }
+
+        REQUIRE(registered);
+
+        // 등록 표: 소유 필드는 ReadOnly 객체 참조, 펼친 표는 기반 + 자기 항목(Root 부착 판정).
+        {
+            auto rig = scene.types.Acquire(RigType);
+            auto child = scene.types.Acquire(RigChildType);
+            REQUIRE(rig);
+            REQUIRE(child);
+            const FieldSchema* gear = FieldOf(rig.Value(), GearId);
+            REQUIRE(gear);
+            CHECK(gear->kind == FieldKind::ObjectReference);
+            CHECK(gear->flags == static_cast<uint32>(FieldFlags::ReadOnly));
+            CHECK(gear->value.kind == ValueKind::ObjectReference);
+            CHECK(gear->value.type == TypeIdOf<SubobjectScenePart>());
+            const Span<const SubobjectSchema> table = rig.Value().Schema().subobjects;
+            REQUIRE(table.Size() == BaseSubobjects + 2);
+            CHECK(table[BaseSubobjects].id == GearId);
+            CHECK(table[BaseSubobjects].attachParent == BodyEntry);
+            CHECK(table[BaseSubobjects + 1].id == TagId);
+            CHECK(table[BaseSubobjects + 1].type == TypeIdOf<SubobjectLabeledPart>());
+            CHECK(table[BaseSubobjects + 1].attachParent == -1);
+            CHECK(rig.Value().Ops().referenceSlotCount == 2);
+            const Span<const SubobjectSchema> derived = child.Value().Schema().subobjects;
+            REQUIRE(derived.Size() == BaseSubobjects + 3);
+            CHECK(derived[BaseSubobjects + 2].id == SpareId);
+            CHECK(derived[BaseSubobjects + 2].attachParent == BodyEntry);
+            CHECK(child.Value().Ops().referenceSlotCount == 3);
+        }
+
+        usize made = 0;
+        RootRef<Object> rig = Spawn(registry, RigType, made);
+        REQUIRE(!rig.Handle().IsNull());
+        CHECK(made == BaseSubobjects + 2);
+        const ObjectHandle gear = Owned(allocator, registry, rig.Handle(), GearId);
+        const ObjectHandle tag = Owned(allocator, registry, rig.Handle(), TagId);
+        REQUIRE(!gear.IsNull());
+        REQUIRE(!tag.IsNull());
+        {
+            auto owner = registry.Resolve<SubobjectOwner>(access, rig.Handle());
+            REQUIRE(owner);
+            const SubobjectOwner& value = *owner.Value().Get().Value();
+            REQUIRE(value.parts.Size() == BaseSubobjects + 2);
+            CHECK(value.parts[BaseSubobjects] == gear);
+            CHECK(value.parts[BaseSubobjects + 1] == tag);
+            auto gearPart = registry.Resolve<SubobjectScenePart>(access, gear);
+            REQUIRE(gearPart);
+            // 생성 인자 재생(Scalar)·Root 부착·기반 hook(body 1).
+            CHECK(gearPart.Value().Get().Value()->count == 7);
+            CHECK(gearPart.Value().Get().Value()->parent.Handle() == value.Body());
+            auto body = registry.Resolve<SubobjectPart>(access, value.Body());
+            REQUIRE(body);
+            CHECK(body.Value().Get().Value()->count == 1);
+            // 생성 인자 재생(Buf·Scalar·Ref null).
+            auto tagNode = registry.Resolve<SubobjectLabeledPart>(access, tag);
+            REQUIRE(tagNode);
+            CHECK(tagNode.Value().Get().Value()->label.View() == StringView("tag"));
+            CHECK(tagNode.Value().Get().Value()->weight == 1.5f);
+            CHECK(tagNode.Value().Get().Value()->next.Handle().IsNull());
+        }
+
+        for (const ObjectHandle part : {gear, tag}) {
+            auto outer = registry.GetOuter(access, part);
+            CHECK(outer && outer.Value() == rig.Handle());
+        }
+
+        String name(allocator);
+        REQUIRE(registry.GetName(access, gear, name));
+        CHECK(name.View() == StringView("Gear"));
+
+        // VM 필드는 subobject handle이다(엔진 칸과 같은 객체).
+        const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(rig.Handle()).Value());
+        REQUIRE(instance != sparks::NoBytecodeIndex);
+        REQUIRE(runtime.Session().Call(instance, *linked.Value(),
+                                       FunctionNamed(*scene.module, "Rig.Copy"), {}, {}, {}));
+        runtime.FlushFieldWrites();
+        FieldValue value(allocator);
+        REQUIRE(Read(registry, rig.Handle(), ScoreId, value));
+        CHECK(value.signedInteger == 7);
+
+        // 파생은 기반 소유 component를 이어받는다(기반 hook이 기반 캡처로 재생).
+        RootRef<Object> child = Spawn(registry, RigChildType, made);
+        REQUIRE(!child.Handle().IsNull());
+        CHECK(made == BaseSubobjects + 3);
+        {
+            const ObjectHandle childGear = Owned(allocator, registry, child.Handle(), GearId);
+            const ObjectHandle spare = Owned(allocator, registry, child.Handle(), SpareId);
+            REQUIRE(!childGear.IsNull());
+            REQUIRE(!spare.IsNull());
+            CHECK(childGear != gear);
+            auto gearPart = registry.Resolve<SubobjectPart>(access, childGear);
+            auto sparePart = registry.Resolve<SubobjectScenePart>(access, spare);
+            REQUIRE(gearPart);
+            REQUIRE(sparePart);
+            CHECK(gearPart.Value().Get().Value()->count == 7);
+            CHECK(sparePart.Value().Get().Value()->count == 0);
+            CHECK(!sparePart.Value().Get().Value()->parent.Handle().IsNull());
+        }
+
+        // 그래프 왕복: subobject 값이 새 소유 객체의 subobject로 돌아오고 VM 필드가 그것을 본다.
+        {
+            auto part = scene.types.Acquire(TypeIdOf<SubobjectPart>());
+            REQUIRE(part);
+            Guid countId{};
+            for (const FieldSchema& field : part.Value().Schema().fields) {
+                if (StringView(field.name.Data(), field.name.Size()) == "count") {
+                    countId = field.id;
+                }
+            }
+
+            FieldValue eleven(allocator);
+            eleven.kind = ValueKind::Int32;
+            eleven.signedInteger = 11;
+            REQUIRE(Write(registry, gear, countId, eleven));
+            auto bytes = SaveObjectGraph(allocator, registry, access, rig.Handle());
+            if (!bytes) {
+                FailWith("save", ErrorCodeName(bytes.Error()));
+            }
+
+            REQUIRE(bytes);
+            auto loaded =
+                LoadObjectGraph(allocator, registry, scene.types, access, bytes.Value().View());
+            if (!loaded) {
+                FailWith("load", ErrorCodeName(loaded.Error()));
+            }
+
+            REQUIRE(loaded);
+            const ObjectHandle copy = loaded.Value().Handle();
+            const ObjectHandle copyGear = Owned(allocator, registry, copy, GearId);
+            const ObjectHandle copyTag = Owned(allocator, registry, copy, TagId);
+            REQUIRE(!copyGear.IsNull());
+            REQUIRE(!copyTag.IsNull());
+            CHECK(copyGear != gear);
+            REQUIRE(Read(registry, copyGear, countId, value));
+            CHECK(value.signedInteger == 11);
+            auto outer = registry.GetOuter(access, copyGear);
+            CHECK(outer && outer.Value() == copy);
+            auto copyNode = registry.Resolve<SubobjectLabeledPart>(access, copyTag);
+            REQUIRE(copyNode);
+            CHECK(copyNode.Value().Get().Value()->label.View() == StringView("tag"));
+            CHECK(copyNode.Value().Get().Value()->next.Handle().IsNull());
+            const uint32 copied = runtime.Session().Find(runtime.Host().ToVm(copy).Value());
+            REQUIRE(copied != sparks::NoBytecodeIndex);
+            REQUIRE(runtime.Session().Call(copied, *linked.Value(),
+                                           FunctionNamed(*scene.module, "Rig.Copy"), {}, {}, {}));
+            runtime.FlushFieldWrites();
+            REQUIRE(Read(registry, copy, ScoreId, value));
+            CHECK(value.signedInteger == 11);
+        }
+
+        rig = {};
+        child = {};
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+// 소유 component 필드 거부: 목록 없는 기반, 목록 원소 타입 밖, 필드 타입과 다른 생성, `var` 자리의
+// 생성, 캡처할 수 없는 초기값 — 원인과 함께 등록을 되돌린다.
+TEST(ScriptOwnedComponent_RejectsWithCause) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    struct Case {
+        StringView file;
+        StringView program;
+        StringView manifest;
+        ErrorCode error;
+        StringView expected;
+        // 있으면 클래스 `$init`을 이 함수로 바꾼다(캡처할 수 없는 초기값 — 손 bytecode 모사, SL
+        // 필드 초기값은 상수식만 허용한다).
+        StringView initializer = StringView();
+    };
+    const Case cases[] = {
+        {"NoList.spark", "class NoList : CallTarget {\n    let Gear = SubobjectScenePart();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/NoList.NoList", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/NoList.NoList.Gear", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "a subobject list"},
+        {"Unlisted.spark", "class Unlisted : SubobjectOwner {\n    let Gear = Node();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Unlisted.Unlisted", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Unlisted.Unlisted.Gear", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::TypeMismatch, "element type of the base class's subobject list"},
+        {"Mismatch.spark",
+         "class Mismatch : SubobjectOwner {\n    let Gear: SubobjectPart = "
+         "SubobjectScenePart();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Mismatch.Mismatch", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Mismatch.Mismatch.Gear", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::TypeMismatch, "differs from the field type"},
+        {"Loose.spark",
+         "class Loose : SubobjectOwner {\n    var Spare: SubobjectScenePart? = "
+         "SubobjectScenePart();\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Loose.Loose", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Loose.Loose.Spare", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::InvalidArgument, "not an owned component field"},
+        {"Noisy.spark",
+         "class Noisy : SubobjectOwner {\n    let Gear = SubobjectScenePart();\n}\n\nfn "
+         "LogInit(owner: SubobjectOwner?) {\n    if (owner == null || owner != null) {\n        "
+         "Log.Info(\"init\");\n    }\n}\n",
+         R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Noisy.Noisy", "id": "00000000000000000000000000000301", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Noisy.Noisy.Gear", "id": "00000000000000000000000000000302", "aliases": [], "retired": false }
+] })json",
+         ErrorCode::Unsupported, "need captured initial values", "LogInit"},
+    };
+    constexpr usize CaseCount = sizeof(cases) / sizeof(cases[0]);
+    // 모듈은 runtime보다 오래 산다(AddModule 계약) — 컴파일 결과를 반복 밖에서 쥔다.
+    Compiled noList(allocator);
+    Compiled unlisted(allocator);
+    Compiled mismatch(allocator);
+    Compiled loose(allocator);
+    Compiled noisy(allocator);
+    Compiled* compilers[CaseCount] = {&noList, &unlisted, &mismatch, &loose, &noisy};
+    {
+        ObjectRegistry registry(allocator, scene.types, {0x534f, 2});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        for (usize index = 0; index < CaseCount; ++index) {
+            const Case& entry = cases[index];
+            Compiled& compiled = *compilers[index];
+            const sparks::BytecodeModule* module =
+                compiled.Build(scene.schema.View(), entry.program, entry.file, entry.manifest);
+            if (module == nullptr) {
+                FailWith(entry.file.Data(), compiled.FirstDiagnostic());
+            }
+
+            REQUIRE(module);
+            if (!entry.initializer.IsEmpty()) {
+                auto& classes = const_cast<sparks::BytecodeModule*>(module)->classes;
+                classes[ClassNamed(*module, "Noisy")].initializer =
+                    FunctionNamed(*module, entry.initializer);
+            }
+
+            StringBuilder<256> reason(allocator);
+            auto linked = runtime.AddModule(*module, reason);
+            if (!linked) {
+                FailWith("link", reason.View());
+            }
+
+            REQUIRE(linked);
+            auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+            CHECK(!registered);
+            CHECK(!registered && registered.Error() == entry.error);
+            if (reason.View().Find(entry.expected, StringComparison::CaseSensitive) ==
+                StringView::NotFound) {
+                FailWith(entry.file.Data(), reason.View());
+            }
+
+            CHECK(runtime.ClassCount() == 0);
+            CHECK(!scene.types.Acquire(TypeId{0, 0x301}));
+        }
+
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(scene.registration.Unregister());
+    REQUIRE(scene.types.Shutdown());
+}
+
+} // namespace script_owned_component_tests_file

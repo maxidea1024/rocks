@@ -73,6 +73,9 @@ constexpr const char* GoldenLines[] = {
     "21620c66-be0f-42dc-88b1-a744cc1242ec present "
     "4be5c9ca8bd42d7cbd4b0e6e96afeed5172f5f0a22c3aba6d1696ee14dab315e "
     "6dfffc9241e8d6212aa147e50d33f7e6e5e2546b62536d35640d57d0a0fd430a",
+    "2172e1df-7497-4c36-9ddf-ea60cc0bcc70 present "
+    "f39e249cef4670add5468c23a31bc885395434710d969628c373e139e415e433 "
+    "d9e6563bae52e67f7b66c1e673c39bf8bd0097bc8ed827890f2a9b100bf08426",
     "21cbfbf8-2bd1-4516-a3a7-5670e3f66ebb failed EncodeFailed",
     "21cfc71f-30ef-4d88-bf27-fe507f6f0b54 present "
     "fadab843868c15baa4940b54bc1f806cd1306e93c6481f38fce3c2c885fc522b "

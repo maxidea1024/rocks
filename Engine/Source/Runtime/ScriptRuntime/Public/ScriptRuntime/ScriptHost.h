@@ -14,6 +14,7 @@
 
 namespace rocks {
 
+class ConstructionContext;
 class FunctionCall;
 class ObjectRegistry;
 class PathTarget;
@@ -168,6 +169,23 @@ public:
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
+
+    // 캡처한 component 초안 쓰기 하나(call — VmSession::DraftWriteCall)를 트랜잭션 transaction의
+    // 공개 전 subobject object에 재생한다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5 —
+    // subobject 기본값 hook). SETF와 같은 종류별 변환(단일 값·Optional·수학 미러·struct·컨테이너)을
+    // 그 객체 경로(PathTarget::Staged)에 쓴다 — 상자 분리·setter·통지 없이 제자리, 값 거부도
+    // 실패다(기본값은 계약). 실패: 계산 속성 Unsupported, 묶음이 Field가 아니면 InvalidArgument,
+    // 변환·쓰기 거부는 원인 로그 뒤 그 오류, 할당 실패 OutOfMemory.
+    Result<void> ReplayFieldWrite(sparks::VmHostCall& call, ConstructionContext& transaction,
+                                  ObjectHandle object) noexcept;
+
+    // 묶음 binding이 TypeId 있는 Type 참조면 그 TypeId, 아니면 빈 값이다(component 초안의 타입 —
+    // 08-EI2f9 f9-D4).
+    TypeId BoundType(uint64 binding) const noexcept;
+
+    // 초기값 캡처의 component 초안 handle이다(08-EI2f9 f9-D3): generation 0이라 Registry handle이
+    // 아니다(IsAlive 거짓) — 같은 index에 같은 값.
+    uint64 ComponentDraftHandle(uint32 index) noexcept override;
 
     // error가 Result 함수 실패 분류(12절 EI2f1 — VM 실패·계약 위반·`Error` case 표)에 있는지다(새
     // ErrorCode를 표에 빠뜨리지 않게 시험이 전 범위를 본다).
@@ -401,14 +419,23 @@ private:
     Result<const Guid*> MathLeafIds(const script_math::MathMirror& mirror) noexcept;
     // object의 수학 미러 필드(binding)를 잎마다 경로로 읽어 out(slot 수만큼 — VM 순서 f64)에 둔다.
     Result<void> ReadMathField(ObjectHandle object, const Binding& binding, double* out) noexcept;
-    // object 필드 field의 쓰기 방식(SetterField·GetterField 표지)이다. 객체 밖 필드는
-    // Unsupported다.
-    Result<uint8> FieldWriteKind(ObjectHandle object, Guid field) noexcept;
-    // source를 object의 aggregate 필드(binding)에 넣는다: 필드를 상자로 분리해 모든 멤버를 쓴 뒤
-    // setter면 setter 한 번, 아니면 자리 교환과 통지 한 번(12절 EI2f4·EI2f5c). 값 거부는 B33 경고.
+    // target(게시된 객체 또는 staged 객체) 필드 field의 쓰기 방식(SetterField·GetterField
+    // 표지)이다. 객체 밖 필드는 Unsupported다.
+    Result<uint8> FieldWriteKind(const PathTarget& target, Guid field) noexcept;
+    // source를 target의 aggregate 필드(binding)에 넣는다: 게시된 객체는 필드를 상자로 분리해 모든
+    // 멤버를 쓴 뒤 setter면 setter 한 번, 아니면 자리 교환과 통지 한 번(12절 EI2f4·EI2f5c — 값
+    // 거부는 B33 경고), staged 객체(EI2f9 재생)는 제자리에 바로 쓴다(값 거부도 실패).
     sparks::VmFaultKind CommitAggregate(sparks::VmHostCall& call, const Binding& binding,
-                                        ObjectHandle object, bool setter,
+                                        const PathTarget& target, bool setter,
                                         const AggregateSource& source) noexcept;
+    // source를 target(상자 또는 staged 객체 — 경로 첫 단계가 필드)의 필드(binding)에 쓴다(Optional
+    // Reset·Emplace와 멤버·원소 — CommitAggregate의 본체).
+    Result<void> WriteAggregate(const PathTarget& target, const Binding& binding,
+                                const AggregateSource& source) noexcept;
+    // 단일 값·종류별 변환 쓰기다(SetField·ReplayFieldWrite 공용 — target은 게시된 객체 또는 staged
+    // 객체).
+    sparks::VmFaultKind WriteField(sparks::VmHostCall& call, const Binding& binding,
+                                   const PathTarget& target) noexcept;
     // VM struct 버퍼 value(layout 배치)가 그 배치와 같은 모양인지다(null 아님·kind Struct·구역 크기
     // — 중첩 struct 자식도 재귀로, 12절 EI2f5 버퍼 모양 대조).
     bool StructShapeMatches(const sparks::VmBuffer* value, usize layout) noexcept;
@@ -424,7 +451,7 @@ private:
     sparks::VmFaultKind GetContainerField(sparks::VmHostCall& call, const Binding& binding,
                                           ObjectHandle object) noexcept;
     sparks::VmFaultKind SetContainerField(sparks::VmHostCall& call, const Binding& binding,
-                                          ObjectHandle object) noexcept;
+                                          const PathTarget& target) noexcept;
     // target의 path(원소·값 하나 — 배열 원소 index 또는 Map·Set key 단계) 값을 type 원소 slot으로
     // 읽는다(Buf 원소는 만든 버퍼를 children에 담고 그 비트를 slot에 둔다 — 호출자가 놓는다).
     Result<void> ReadElement(sparks::VmExecution& execution, const PathTarget& target,
@@ -439,7 +466,7 @@ private:
     // Registry 컨테이너(강한 참조·참조 struct 원소) 필드에 VM 값을 쓴다(12절 EI2f6b — 미리 검증 뒤
     // 통지 묶음 안 객체 경로로 Clear·넣기).
     sparks::VmFaultKind WriteRegistryContainer(sparks::VmHostCall& call, const Binding& binding,
-                                               ObjectHandle object,
+                                               const PathTarget& target,
                                                const sparks::VmBuffer* value) noexcept;
     // VM 컨테이너 값(null은 빈 컨테이너)을 상자 안 컨테이너 필드(binding)에 넣는다(Clear 뒤
     // 원소마다).
@@ -450,7 +477,7 @@ private:
     sparks::VmFaultKind GetOptionalField(sparks::VmHostCall& call, const Binding& binding,
                                          ObjectHandle object) noexcept;
     sparks::VmFaultKind SetOptionalField(sparks::VmHostCall& call, const Binding& binding,
-                                         ObjectHandle object) noexcept;
+                                         const PathTarget& target) noexcept;
     // 창의 다음 단일 값 Optional(element 내부)을 FieldValue(kind 내부·present)로 옮긴다. 표지가
     // 0·1 밖이거나 0이 아닌 slot을 단 없음이면 원인 로그 뒤 거짓이다.
     bool ReadOptionalArgument(sparks::VmHostCall& call, const ValueType& element,
@@ -472,17 +499,17 @@ private:
     Result<void> CheckStructReferences(usize layout, const sparks::VmBuffer& value) noexcept;
     // 강한 참조를 담은 struct 값을 통지 묶음 하나 안에서 멤버마다 쓴다(12절 EI2f5f).
     sparks::VmFaultKind WriteReferenceStruct(sparks::VmHostCall& call, const Binding& binding,
-                                             ObjectHandle object,
+                                             const PathTarget& target,
                                              const sparks::VmBuffer& value) noexcept;
     // 창 Buf 0번의 struct 값을 object의 struct 필드(binding)에 쓴다(12절 EI2f5c — 같은 값 판정 없이
     // aggregate 쓰기, 강한 참조를 담은 struct는 상자 분리가 거부한다 — f5f).
     sparks::VmFaultKind WriteStructField(sparks::VmHostCall& call, const Binding& binding,
-                                         ObjectHandle object) noexcept;
+                                         const PathTarget& target) noexcept;
     // 창 Scalar 0번부터의 수학 값을 object의 필드(binding)에 쓴다(일반 필드는 같은 값이면 아무것도
     // 하지 않는다, 모든 잎을 상자 하나에 쓴 뒤 setter 필드는 setter 한 번, 아니면 자리 교환과 통지
     // 한 번 — 12절 EI2f4).
     sparks::VmFaultKind WriteMathField(sparks::VmHostCall& call, const Binding& binding,
-                                       ObjectHandle object) noexcept;
+                                       const PathTarget& target) noexcept;
     // layout의 멤버 field다(배치에 없으면 null).
     const StructMember* FindStructMember(usize layout, Guid field) const noexcept;
     // target의 steps[0, depth) 아래 struct 값(layout)을 읽어 그림 하나를 만들고 그 번호를
@@ -547,6 +574,8 @@ private:
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;
+    // 마지막 Fault의 원인 오류다(ReplayFieldWrite가 fault를 오류로 돌려준다).
+    ErrorCode lastFault_ = ErrorCode::None;
 };
 
 } // namespace rocks
