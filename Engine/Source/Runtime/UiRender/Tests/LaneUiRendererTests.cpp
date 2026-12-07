@@ -594,6 +594,50 @@ TEST(UiRender_LaneRendererCoalescesMaterialUpdates) {
     REQUIRE(bench.lane.Shutdown());
 }
 
+// 텍스처 해제는 그 텍스처를 쓰던 머티리얼의 보류 갱신을 먼저 보낸다(41.15절 b7b1 7항): 해제 직전에
+// 칸을 비운 머티리얼은 Missing이 아니라 None이고, 비우지 않은 머티리얼은 Missing이다. 관계없는
+// 머티리얼의 보류는 남아 다음 프레임 다시 그리기를 요청한다(41.12절 4항).
+TEST(UiRender_LaneRendererReleaseSendsPendingMaterialUpdatesFirst) {
+    LaneBench bench;
+    REQUIRE(bench.Start());
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        auto surface = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+        REQUIRE(surface);
+        const UiTextureId withSurface[] = {surface.Value()};
+        const UiTextureId none[] = {NoUiTexture};
+        UiMaterialDesc desc;
+        desc.textures = withSurface;
+        auto cleared = renderer.CreateMaterial(desc);
+        auto kept = renderer.CreateMaterial(desc);
+        auto unrelated = renderer.CreateMaterial(UiMaterialDesc{});
+        REQUIRE(cleared && kept && unrelated);
+        REQUIRE(bench.Settle());
+        const UiMaterialRow* clearedRow = bench.laneRenderer.Materials().Find(cleared.Value());
+        const UiMaterialRow* keptRow = bench.laneRenderer.Materials().Find(kept.Value());
+        REQUIRE(clearedRow != nullptr && keptRow != nullptr);
+        REQUIRE(clearedRow->textures.Size() == 1 && keptRow->textures.Size() == 1);
+        CHECK(clearedRow->textures[0].kind == UiMaterialTextureKind::Live);
+
+        // 칸을 비운 갱신은 보류 중이다(Flush 전) — 해제가 그것만 먼저 보낸다.
+        REQUIRE(renderer.UpdateMaterial(cleared.Value(), {}, none));
+        REQUIRE(renderer.UpdateMaterial(unrelated.Value(), {}, {}));
+        renderer.ReleaseTexture(surface.Value());
+        CHECK(renderer.HasPendingMaterialUpdates());
+        REQUIRE(bench.Settle());
+        CHECK(clearedRow->textures[0].kind == UiMaterialTextureKind::None);
+        CHECK(keptRow->textures[0].kind == UiMaterialTextureKind::Missing);
+        renderer.FlushMaterialUpdates();
+        CHECK(!renderer.HasPendingMaterialUpdates());
+        renderer.ReleaseMaterial(cleared.Value());
+        renderer.ReleaseMaterial(kept.Value());
+        renderer.ReleaseMaterial(unrelated.Value());
+        REQUIRE(bench.Settle());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+}
+
 // 게시가 실패한 갱신은 보류로 남아 다시 시도하지만 다시 그리기를 요청하지 않는다(41.12절 4항 —
 // 실패가 이어져도 매 프레임 그리지 않는다). 새 갱신은 다시 요청하고, Release는 재시도도 버린다.
 TEST(UiRender_LaneRendererMaterialRetryDoesNotRepaint) {
