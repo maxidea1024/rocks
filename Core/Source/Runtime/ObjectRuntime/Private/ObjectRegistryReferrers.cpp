@@ -75,6 +75,12 @@ Result<void> ObjectRegistry::FindStrongReferrers(const ObjectAccessContext& acce
             return open;
         }
 
+        // 진행 중인 생성 트랜잭션의 staged 객체는 순회에서 빠진다 — 그 참조를 못 본 채 끊고 지우면
+        // Commit이 지운 대상을 가리키는 참조를 게시한다(Collect와 같은 Busy).
+        if (constructions_ != 0) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
         // 처리 표시 아래에서는 생성·파괴·참조 변경이 Busy라 슬롯 상태와 객체 간선이 바뀌지 않는다.
         processing_ = true;
         slots = uint64(chunkCount_) * registry_detail::SlotsPerChunk;

@@ -206,8 +206,9 @@ Result<void> CollectStrongReferrers(ObjectRegistry& registry, const ObjectAccess
             }
 
             accounted += hits;
-            if (auto pushed =
-                    out.TryPushBack(StrongReferenceField{referrer.owner, schema.id, shape, hits});
+            const bool required = (schema.flags & static_cast<uint32>(FieldFlags::Required)) != 0;
+            if (auto pushed = out.TryPushBack(
+                    StrongReferenceField{referrer.owner, schema.id, shape, hits, required});
                 !pushed) {
                 return fail(pushed.Error());
             }

@@ -9,6 +9,7 @@
 #include <MaterialSchema/MaterialConstantInstruction.generated.h>
 #include <MaterialSchema/MaterialConstantSlot.generated.h>
 #include <MaterialSchema/MaterialFormatArtifact.generated.h>
+#include <MaterialSchema/MaterialParameterCopy.h>
 #include <MaterialSchema/MaterialParameterInfo.generated.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
@@ -119,7 +120,7 @@ const char* UiMaterialChoiceName(UiMaterialChoice choice) noexcept {
 Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
                                                    Allocator& allocator) noexcept {
     UiMaterialSource source(allocator);
-    if (auto copied = TryCopyParameters(desc.parameters, allocator); !copied) {
+    if (auto copied = material::TryCopyMaterialParameters(desc.parameters, allocator); !copied) {
         return Result<UiMaterialSource>::Failure(copied.Error());
     } else {
         source.parameters = Move(copied.Value());
@@ -154,25 +155,6 @@ Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
     source.referencedTextureCount = desc.referencedTextureCount;
     source.parameterCollectionCount = desc.parameterCollectionCount;
     return Result<UiMaterialSource>::Success(Move(source));
-}
-
-Result<Array<material::MaterialParameterInfo>>
-UiMaterialSource::TryCopyParameters(Span<const material::MaterialParameterInfo> parameters,
-                                    Allocator& allocator) noexcept {
-    using Copy = Result<Array<material::MaterialParameterInfo>>;
-    Array<material::MaterialParameterInfo> copy(allocator);
-    if (auto reserved = copy.TryEnsureCapacity(parameters.Size()); !reserved) {
-        return Copy::Failure(reserved.Error());
-    }
-
-    for (const material::MaterialParameterInfo& parameter : parameters) {
-        (void)copy.TryEmplaceBack(allocator);
-        if (auto copied = detail::TryCopyValue(copy.Last(), parameter, allocator); !copied) {
-            return Copy::Failure(copied.Error());
-        }
-    }
-
-    return Copy::Success(Move(copy));
 }
 
 UiMaterialTable::UiMaterialTable(Allocator& allocator) noexcept
@@ -265,14 +247,14 @@ Result<void> UiMaterialTable::Create(UiMaterialId id, UiMaterialSource&& source,
 }
 
 Result<void> UiMaterialTable::Update(UiMaterialId id,
-                                     Array<material::MaterialParameterInfo>&& parameters,
+                                     Span<const material::MaterialParameterValue> values,
                                      Span<const UiMaterialTextureInput> textures) noexcept {
     if (!IsLive(id)) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     UiMaterialRow& row = rows_[id.index];
-    if (parameters.Size() != row.source.parameters.Size() ||
+    if (values.Size() != row.source.parameters.Size() ||
         textures.Size() < row.source.referencedTextureCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -286,7 +268,7 @@ Result<void> UiMaterialTable::Update(UiMaterialId id,
         return copied;
     }
 
-    row.source.parameters = Move(parameters);
+    (void)material::ApplyMaterialParameterValues(values, row.source.parameters.View());
     Evaluate(id.index, texturesChanged);
     return Result<void>::Success();
 }

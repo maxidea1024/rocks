@@ -168,10 +168,14 @@ public:
     // 첫 기록 규칙). 적용 동안 targets를 고정한다(기록으로만 남는 동안 회수되지 않게). 결과는 끊은
     // handle 수다(쓰인 owner만).
     //
-    // 오류: CheckStructuralEntry의 오류, 찾기 오류, 거른 항목 중 끊을 수 없는 모양(None)이 있으면
-    // Unsupported, 할당 실패, ApplyUndo의 Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는
-    // 쓰인 owner를 기록한 뒤 첫 오류로 실패한다(진입점은 삭제를 멈추고, 쓰인 끊기는 Transaction의
-    // undo·Cancel이 되돌린다).
+    // 관찰자는 끊기를 다른 되쓰기처럼 OnUndoApplied(origin Undo)로 받는다(dirty는 RewriteHandler가
+    // 알린다). 끊는 Required 필드는 저장이 null을 거부하므로 받지 않는다.
+    //
+    // 오류: CheckStructuralEntry의 오류, 찾기 오류(생성 트랜잭션 진행 중 Busy 등), 거른 항목 중
+    // 끊을 수 없는 모양(None)이나 Required 필드가 있으면 Unsupported, 할당 실패, ApplyUndo의
+    // Failure(모두 아무것도 쓰지 않는다). 대상별 쓰기 실패는 쓰인 owner를 기록으로 되돌린 뒤 첫
+    // 오류로 실패한다(아무것도 쓰지 않은 것과 같다 — 진입점은 삭제를 멈춘다). 되돌리지 못한 owner만
+    // Error 로그와 함께 기록으로 남아 Transaction의 undo·Cancel이 되돌린다.
     //
     // 사용 예(삭제 진입점):
     //   auto cut = history.CutStrongReferences(doomed, &SkipLedgerAndSubtree, &context);

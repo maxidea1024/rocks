@@ -32,13 +32,19 @@ public:
                                     uint32 height) noexcept override;
     void ReleaseTexture(UiTextureId texture) noexcept override;
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
-    // 머티리얼은 id만 발급하고 기술 모양(수)만 검사한다(41.4절 b2 6항).
+    // 머티리얼은 id만 발급하고 기술 모양(수)만 검사한다(41.4절 b2 6항 — UpdateMaterial의 키·종류
+    // 검사는 하지 않는다: UiCore는 MaterialSchema에 의존하지 않는다, 41.12절 4항). 갱신은 실제
+    // 렌더러처럼
+    // 다음 DrawWindows까지 보류로 센다(HasPendingMaterialUpdates — 41.12절 5항, 호스트 다시 그리기
+    // 시험).
     Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept override;
     Result<void> UpdateMaterial(UiMaterialId material,
                                 Span<const material::MaterialParameterInfo> parameters,
                                 Span<const UiTextureId> textures) noexcept override;
     void ReleaseMaterial(UiMaterialId material) noexcept override;
     Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
+    bool HasPendingMaterialUpdates() const noexcept override;
+    WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
     Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
@@ -59,6 +65,8 @@ private:
     struct MaterialShape {
         usize parameterCount = 0;
         uint32 referencedTextureCount = 0;
+        // 다음 DrawWindows까지 보류한 갱신이 있는지다.
+        bool pending = false;
     };
 
     struct Capture {
@@ -67,13 +75,17 @@ private:
         uint32 height = 0;
     };
 
+    Allocator& allocator_;
     SlotArray<UiTextureDesc> textures_;
     SlotArray<UiWindowSurfaceDesc> windows_;
     SlotArray<MaterialShape> materials_;
+    usize pendingMaterials_ = 0;
     UiMaterialId defaultMaterial_ = NoUiMaterial;
     Array<Capture> captures_;
     uint64 nextCapture_ = 0;
     Stats stats_;
+    // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).
+    SharedPtr<UiRendererLifetime> lifetime_;
 };
 
 } // namespace rocks::ui

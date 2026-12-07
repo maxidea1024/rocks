@@ -63,13 +63,22 @@ public:
     Result<void> Flush() noexcept override;
     // 머티리얼(41.11절 b3a): 기술을 부르는 동안 깊게 복사해 렌더 lane
     // 표(UiLaneRenderer::Materials)로 넘긴다. 텍스처 칸은 id마다 없음·해제·살아 있음(렌더
-    // handle·크기)으로 바꿔 넘긴다.
+    // handle·크기)으로 바꿔 넘긴다. UpdateMaterial은 검사 뒤 값만 보류하고
+    // FlushMaterialUpdates(RecordWindows 맨 앞)가 id마다 한 번 보낸다(41.12절 4항).
     Result<UiMaterialId> CreateMaterial(const UiMaterialDesc& desc) noexcept override;
     Result<void> UpdateMaterial(UiMaterialId material,
                                 Span<const material::MaterialParameterInfo> parameters,
                                 Span<const UiTextureId> textures) noexcept override;
     void ReleaseMaterial(UiMaterialId material) noexcept override;
     Result<void> SetDefaultMaterial(UiMaterialId material) noexcept override;
+    bool HasPendingMaterialUpdates() const noexcept override;
+    WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept override;
+
+    // 보류한 머티리얼 갱신을 id마다 렌더 lane 작업 하나로 보낸다(41.12절 4항). 텍스처 칸은 이때
+    // 렌더 lane 값으로 바꾼다(그 사이 해제된 텍스처는 Missing). 게시에 실패한 id는 보류로 남아 다음
+    // Flush에서 다시 보내고 Error 로그를 id마다 한 번 남긴다. RecordWindows가 맨 앞에서 부른다 —
+    // 호스트가 따로 부를 일은 없다.
+    void FlushMaterialUpdates() noexcept;
 
     // 머티리얼 artifact를 고를 품질이다(기본 None — 엔진 호스트는 렌더러와 같은 값을 넣는다). 렌더
     // lane 표가 모든 머티리얼을 다시 판정한다. 오류: lane 작업 게시 실패.
@@ -105,14 +114,28 @@ private:
         uint32 height = 0;
     };
 
-    // 게임 lane 머티리얼 기록이다(수 검사·텍스처 변경 재게시 — 41.11절 4항).
+    // 게임 lane 머티리얼 기록이다(갱신 검사·텍스처 변경 재게시 — 41.11절 4항, 보류 갱신 — 41.12절
+    // 4항).
     struct MaterialEntry {
-        explicit MaterialEntry(Allocator& allocator) noexcept : textures(allocator) {
+        explicit MaterialEntry(Allocator& allocator) noexcept
+            : parameters(allocator), textures(allocator), pendingValues(allocator),
+              pendingTextures(allocator) {
         }
 
-        uint32 parameterCount = 0;
+        // 등록 때 파라미터 표다(갱신의 수·키·종류 검사).
+        Array<material::MaterialParameterInfo> parameters;
         uint32 referencedTextureCount = 0;
+        // 렌더 lane에 보낸 텍스처 id다(텍스처 크기 변경·해제 재게시가 본다).
         Array<UiTextureId> textures;
+        // 보내지 않은 마지막 갱신이다(pending일 때만 뜻이 있다 — 할당은 재사용한다).
+        Array<material::MaterialParameterValue> pendingValues;
+        Array<UiTextureId> pendingTextures;
+        bool pending = false;
+        // Flush 게시 실패를 알렸는지다(성공하면 다음 실패를 다시 알린다).
+        bool flushFailureReported = false;
+        // 게시가 실패해 다음에 그리는 프레임을 기다리는지다(다시 그리기를 요청하지 않는다 —
+        // 41.12절 4항). 새 UpdateMaterial이 지운다.
+        bool retrying = false;
     };
 
     Result<render::RenderHandle>
@@ -137,6 +160,11 @@ private:
     SlotArray<TextureEntry> textures_;
     SlotArray<WindowEntry> windows_;
     SlotArray<MaterialEntry> materials_;
+    // 보류 갱신이 있는 머티리얼 수와 그중 재시도 중인 수다.
+    usize pendingMaterials_ = 0;
+    usize retryingMaterials_ = 0;
+    // 렌더러 생존 표지다(첫 CreateMaterial 때 만든다 — 41.12절 6항).
+    SharedPtr<UiRendererLifetime> lifetime_;
     // 요청했고 아직 가져가지 않은 화면 읽기 번호다(모르는 번호 NotFound와 대기 중 NotReady를
     // 가른다).
     Array<uint64> captures_;
