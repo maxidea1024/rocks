@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Platform/Atomics.h>
 #include <SoundGraph/SoundGraphGeneratorFactory.h>
 
 // SoundGraph 재생 파라미터의 제어 쪽이다(Docs/Design/AudioSystem 3.57.6·3.57.18절 — AU10f4b).
@@ -134,6 +135,11 @@ void AudioDeviceContext::ApplyGraphStart(Record& record) noexcept {
                 (void)instance->Trigger(value.input);
             }
         }
+    }
+
+    // 감시를 다시 잇는다(clip 칸을 만들 때 이미 켰으면 기준값을 둔다 — 3.57.44절 f7a1b).
+    if (ClipEntry& entry = clips_[record.clip]; entry.graphServices) {
+        BindGraphWatches(record, *entry.graphServices, instance->Program(), false);
     }
 }
 
@@ -300,6 +306,7 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
         }
 
         RemapGraphCache(*record, from, to);
+        RemapGraphWatches(*record, from, to);
         soundgraph::SoundGraphInstance* fresh = made.Value().Get();
         PrepareGraphProgramClips(*fresh);
         const PlaybackHandle handle = command.handle;
@@ -314,10 +321,22 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
             }
         }
 
+        // 감시 칸을 새 프로그램으로 겨눈다(내놓기 전에 — 페이드 중 옛 인스턴스는 그 칸을 쓰지
+        // 않는다, 3.57.44절 f7a1b).
+        if (entry.graphServices) {
+            BindGraphWatches(*record, *entry.graphServices, fresh->Program(), false);
+        }
+
         const auto fadeFrames = static_cast<uint32>(
             static_cast<double>(command.seconds) * static_cast<double>(mixer_.Config().sampleRate));
         if (auto offered = entry.graphGenerator->OfferReplacement(Move(made.Value()), fadeFrames);
             !offered) {
+            // 감시는 옛 프로그램으로 되돌린다.
+            RemapGraphWatches(*record, to, from);
+            if (entry.graphServices) {
+                BindGraphWatches(*record, *entry.graphServices, entry.graph->Program(), false);
+            }
+
             ++stats_.graphReplaceFailures;
             Log::Warning(LogAudioSoundGraph, "Sound graph replacement was rejected ({Error})",
                          ErrorCodeName(offered.Error()));
@@ -329,10 +348,153 @@ void AudioDeviceContext::ApplyReplaceGraph(const ControlCommand& command, uint64
     } else {
         // voice가 없으면 다음 인스턴스부터 새 그래프다.
         RemapGraphCache(*record, from, to);
+        RemapGraphWatches(*record, from, to);
     }
 
     record->graphReplacement = command.sound;
     ++stats_.graphReplacements;
+}
+
+void AudioDeviceContext::ApplyGraphWatchCommand(const ControlCommand& command) noexcept {
+    if (command.type == ControlCommandType::UnwatchGraphOutput) {
+        usize index = 0;
+        while (index < graphWatches_.Size()) {
+            if (graphWatches_[index].watch == command.graphWatch) {
+                (void)graphWatches_.TryRemoveAt(index);
+                continue;
+            }
+
+            ++index;
+        }
+
+        return;
+    }
+
+    // 게임 쪽이 그 재생의 지금 그래프(교체 명령까지 적용한 것)로 이름을 출력 번호로 풀었다. 끝난
+    // 재생이면 다음 묶음에 끝을 알린다.
+    const Record* record = FindRecord(command.handle);
+    GraphWatch watch;
+    watch.handle = command.handle;
+    watch.watch = command.graphWatch;
+    watch.output = command.graphInput;
+    watch.ended = record == nullptr;
+    if (!graphWatches_.TryPushBack(watch)) {
+        Log::Warning(LogAudioSoundGraph,
+                     "Sound graph output watch list is full; the watch gets no values");
+        return;
+    }
+
+    // voice가 있으면 지금 인스턴스 칸을 켠다(없으면 clip 칸을 만들 때 켠다).
+    if (record != nullptr && record->graphInstance != nullptr) {
+        if (ClipEntry& entry = clips_[record->clip]; entry.graphServices) {
+            BindGraphWatch(graphWatches_[graphWatches_.Size() - 1], *entry.graphServices,
+                           record->graphInstance->Program(), false);
+        }
+    }
+}
+
+// 감시 칸을 program으로 켜고 trigger 기준값을 잡는다. freshCells면 아직 렌더 전인 새 칸(기준
+// 0)이고, 아니면 이미 같은 칸·프로그램에 묶였을 때 기준값을 둔다. 출력 번호가 프로그램 밖이면
+// 끝이다.
+void AudioDeviceContext::BindGraphWatch(GraphWatch& watch, soundgraph::SoundGraphServices& services,
+                                        const soundgraph::SoundGraphProgram& program,
+                                        bool freshCells) noexcept {
+    if (watch.ended) {
+        return;
+    }
+
+    if (watch.output >= program.ValueOutputs().Size()) {
+        watch.ended = true;
+        watch.services = nullptr;
+        return;
+    }
+
+    if (!freshCells && watch.services == &services && watch.program == &program) {
+        return;
+    }
+
+    soundgraph::SoundGraphWatchCell& cell = services.watches[watch.output];
+    platform::AtomicStore<platform::MemoryOrder::Release>(&cell.program, &program);
+    watch.triggersSeen =
+        freshCells ? 0 : platform::AtomicLoad<platform::MemoryOrder::Acquire>(&cell.triggers);
+    watch.services = &services;
+    watch.program = &program;
+}
+
+void AudioDeviceContext::BindGraphWatches(const Record& record,
+                                          soundgraph::SoundGraphServices& services,
+                                          const soundgraph::SoundGraphProgram& program,
+                                          bool freshCells) noexcept {
+    const PlaybackHandle handle{static_cast<uint32>(&record - records_.Data()), record.generation};
+    for (GraphWatch& watch : graphWatches_) {
+        if (watch.handle == handle) {
+            BindGraphWatch(watch, services, program, freshCells);
+        }
+    }
+}
+
+void AudioDeviceContext::RemapGraphWatches(const Record& record,
+                                           const soundgraph::SoundGraphProgram& from,
+                                           const soundgraph::SoundGraphProgram& to) noexcept {
+    const PlaybackHandle handle{static_cast<uint32>(&record - records_.Data()), record.generation};
+    for (GraphWatch& watch : graphWatches_) {
+        if (!(watch.handle == handle) || watch.ended) {
+            continue;
+        }
+
+        // 같은 이름·형식의 값 출력으로 다시 잇는다(파라미터 캐시와 같은 규칙 — 3.57.10절). 칸은
+        // 다음 묶기에서 새 프로그램으로 켠다.
+        watch.program = nullptr;
+        if (watch.output >= from.ValueOutputs().Size()) {
+            watch.ended = true;
+            continue;
+        }
+
+        const soundgraph::SoundGraphValueOutput& output = from.ValueOutputs()[watch.output];
+        const uint32 found = to.FindValueOutput(output.name.View());
+        if (found == soundgraph::NoSoundSlot || to.ValueOutputs()[found].type != output.type) {
+            watch.ended = true;
+            continue;
+        }
+
+        watch.output = found;
+    }
+}
+
+void AudioDeviceContext::FillGraphWatches(ControlBatch& batch) noexcept {
+    usize index = 0;
+    while (index < graphWatches_.Size()) {
+        GraphWatch& watch = graphWatches_[index];
+        GraphWatchRecord out;
+        out.watch = watch.watch;
+        const Record* record = watch.ended ? nullptr : FindRecord(watch.handle);
+        if (record == nullptr) {
+            out.ended = true;
+            (void)batch.graphWatches.TryPushBack(out);
+            (void)graphWatches_.TryRemoveAt(index);
+            continue;
+        }
+
+        // voice를 잃었으면 다음 voice까지 값이 없다(마지막 값은 게임 쪽에 남는다 — 칸은 clip 칸과
+        // 함께 놓이므로 묶음을 푼다).
+        if (record->graphInstance == nullptr) {
+            watch.services = nullptr;
+            watch.program = nullptr;
+        }
+
+        if (watch.services != nullptr && watch.program != nullptr) {
+            const soundgraph::SoundGraphWatchCell& cell = watch.services->watches[watch.output];
+            out.hasValue = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&cell.blocks) != 0;
+            out.bits = platform::AtomicLoad<platform::MemoryOrder::Acquire>(&cell.bits);
+            const uint64 total =
+                platform::AtomicLoad<platform::MemoryOrder::Acquire>(&cell.triggers);
+            out.triggers = static_cast<uint32>(total - watch.triggersSeen);
+            watch.triggersSeen = total;
+        }
+
+        (void)batch.graphWatches.TryPushBack(out);
+        ++index;
+    }
 }
 
 } // namespace rocks
