@@ -224,8 +224,9 @@ public:
         return Result<DecodedReference>::Success(decoded);
     }
 
-    // weak 참조는 2a가 만든 노드 handle이다(외부 번호는 1단계가 거부했다 — 다르면 원본이 바뀐 계약
-    // 위반).
+    // weak 참조는 2a가 만든 노드 handle이거나 외부 참조 i의 imports[i − 1] handle이다(weak 전용
+    // import는 죽은 handle일 수 있다 — 그대로 쓴다, Docs/Design/RocksStrata/
+    // 17-StructuralChanges.ko.md 17.4절).
     Result<DecodedReference> ReadWeakReference(ArchiveReader& reader,
                                                const ReferenceExpectation&) noexcept override {
         auto local = reader.ReadU32();
@@ -239,7 +240,18 @@ public:
             return Result<DecodedReference>::Success(decoded);
         }
 
-        if ((local.Value() & ExternalReferenceBit) != 0 || local.Value() > nodes_.Size()) {
+        if ((local.Value() & ExternalReferenceBit) != 0) {
+            const uint32 external = local.Value() & ~ExternalReferenceBit;
+            if (external == 0 || external > imports_.Size()) {
+                return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
+            }
+
+            decoded.handle = imports_[external - 1];
+            decoded.isNull = decoded.handle.IsNull();
+            return Result<DecodedReference>::Success(decoded);
+        }
+
+        if (local.Value() > nodes_.Size()) {
             return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
         }
 

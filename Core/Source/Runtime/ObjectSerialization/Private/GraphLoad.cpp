@@ -12,7 +12,8 @@ using namespace graph_detail;
 
 // 1단계(검증) 문맥이다. 값 reader는 그래프 공유 예산으로 열고, 강한 참조 token을 범위 검사해
 // 기록하며(외부 참조는 import마다 쓰임 — 출현 수·공통 플래그·Required — 도 모은다), 진단·수집을
-// hook으로 보낸다. Spend는 2단계 몫까지 두 배, ReserveApply는 한 배를 청구한다. 관찰
+// hook으로 보낸다. Spend는 2단계 몫까지 두 배, ReserveApply는 한 배를 청구한다(건너뛰는 값은
+// 2단계가 읽지 않으므로 Spend는 한 배, ReserveApply는 청구하지 않는다). 관찰
 // 할당(ObservationScratch)은 1단계에만 있는 일이라 Charge로 한 번만 청구한다.
 class GraphValidateContext final : public FieldDecodeContext {
 public:
@@ -21,7 +22,8 @@ public:
                          Array<GraphExternalUse>& externalUses) noexcept
         : FieldDecodeContext(options.policy, options.hooks, ReferenceWire), allocator_(allocator),
           types_(types), budget_(budget), options_(options), objectCount_(objectCount),
-          externalUses_(externalUses), scratch_(allocator, budget), observation_(allocator, *this) {
+          externalUses_(externalUses), scratch_(allocator, budget), observation_(allocator, *this),
+          skippedMigrations_(allocator) {
     }
 
     // 관찰할 struct ID(정렬됨, 로드 동안 유효)를 정한다.
@@ -32,6 +34,7 @@ public:
     void BeginNode(LoadNode& node, const RecordReader* record, uint32 index) noexcept {
         node_ = &node;
         record_ = record;
+        skippedMigrations_.Clear();
         SetObject(node.type, index);
     }
 
@@ -215,17 +218,20 @@ public:
             return Result<Span<const uint8>>::Failure(spent.Error());
         }
 
+        // 건너뛰는 값(skippedFlags)의 결과는 2단계가 소비하지 않으므로 노드 기록이 아니라 이 노드
+        // 동안만 사는 보관에 둔다(검증 decode가 그 view를 읽는다).
+        Array<StoredStructMigration>& kept =
+            Skipping() ? skippedMigrations_ : node_->structMigrations;
         StoredStructMigration stored(allocator_);
         stored.type = type;
         stored.from = fromVersion;
         stored.bytes = Move(migrated.Value());
-        if (!node_->structMigrations.TryPushBack(Move(stored))) {
+        if (!kept.TryPushBack(Move(stored))) {
             return Result<Span<const uint8>>::Failure(ErrorCode::OutOfMemory);
         }
 
         budget_.migrationBytes += bytes;
-        return Result<Span<const uint8>>::Success(
-            node_->structMigrations[node_->structMigrations.Size() - 1].bytes.View());
+        return Result<Span<const uint8>>::Success(kept[kept.Size() - 1].bytes.View());
     }
 
     Result<void> AddFields(usize count) noexcept override {
@@ -279,8 +285,8 @@ public:
         return ReadToken(reader, expectation, false);
     }
 
-    // weak 참조는 같은 그래프 안 노드 번호만 받는다(외부 참조 번호는 writer가 쓰지 않는다 —
-    // InvalidArgument, Docs/Design/ReflectionExtensions.ko.md 5.1절). 기대 형식은 강한 참조와 같이
+    // weak 참조는 노드 번호와 외부 참조 번호(GraphWeakExternalPolicy::Import — Docs/Design/
+    // RocksStrata/17-StructuralChanges.ko.md 17.4절)를 받는다. 기대 형식은 강한 참조와 같이
     // token으로 기록해 모든 노드를 해석한 뒤 판정한다(weak token은 도달 검사가 따라가지 않는다).
     Result<DecodedReference>
     ReadWeakReference(ArchiveReader& reader,
@@ -288,7 +294,7 @@ public:
         return ReadToken(reader, expectation, true);
     }
 
-    // 참조 하나를 읽어 범위를 검사하고 non-null이면 token으로 기록한다(weak는 노드 번호만).
+    // 참조 하나를 읽어 범위를 검사하고 non-null이면 token으로 기록한다.
     Result<DecodedReference>
     ReadToken(ArchiveReader& reader, const ReferenceExpectation& expectation, bool weak) noexcept {
         auto local = reader.ReadU32();
@@ -297,10 +303,10 @@ public:
         }
 
         // 외부 참조(ExternalReferenceBit | i)는 1 ≤ i ≤ externalCount, 노드 번호는 nodeCount
-        // 이하다(그 밖 — 0x80000000 포함 — 은 파일 손상). weak 값에는 외부 참조가 없다.
+        // 이하다(그 밖 — 0x80000000 포함 — 은 파일 손상).
         const bool isExternal = (local.Value() & ExternalReferenceBit) != 0;
         const uint32 external = isExternal ? local.Value() & ~ExternalReferenceBit : 0;
-        const bool inRange = isExternal ? !weak && external != 0 && external <= externalUses_.Size()
+        const bool inRange = isExternal ? external != 0 && external <= externalUses_.Size()
                                         : local.Value() <= objectCount_;
         if (!inRange) {
             return Result<DecodedReference>::Failure(ErrorCode::CorruptData);
@@ -308,7 +314,9 @@ public:
 
         DecodedReference decoded;
         decoded.isNull = local.Value() == 0;
-        if (decoded.isNull) {
+        // 건너뛰는 값(skippedFlags)의 참조는 범위만 검사한다: 간선이 아니므로 token·기대 형식·외부
+        // 참조 쓰임에 넣지 않는다(프리팹 11.3절 — 도달 검사·대상 형식 검사에 들지 않는다).
+        if (decoded.isNull || Skipping()) {
             return Result<DecodedReference>::Success(decoded);
         }
 
@@ -360,6 +368,7 @@ public:
             ++use.occurrences;
             use.commonFlags &= flags;
             use.required = use.required || HasFlag(flags, FieldFlags::Required);
+            use.weakOnly = use.weakOnly && weak;
         }
 
         return Result<DecodedReference>::Success(decoded);
@@ -410,6 +419,10 @@ public:
     }
 
     Result<void> Spend(uint64 work) noexcept override {
+        if (Skipping()) {
+            return Charge(work);
+        }
+
         uint64 doubled = 0;
         if (!TryMultiply(work, uint64{2}, doubled)) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
@@ -419,7 +432,7 @@ public:
     }
 
     Result<void> ReserveApply(uint64 work) noexcept override {
-        return Charge(work);
+        return Skipping() ? Result<void>::Success() : Charge(work);
     }
 
     Allocator& Scratch() noexcept override {
@@ -503,6 +516,8 @@ private:
     const RecordReader* record_ = nullptr;
     uint64 charged_ = 0;
     usize expectationStart_ = 0;
+    // 건너뛰는 값의 struct 마이그레이션 결과다(노드마다 비운다 — 2단계 기록이 아니다).
+    Array<StoredStructMigration> skippedMigrations_;
 };
 
 Result<RecordReader> OpenRecord(Allocator& allocator, Span<const uint8> source, TypeId type,
@@ -790,6 +805,9 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        // 건너뛰는 필드(skippedFlags — 프리팹 11.3절)는 검증만 하고 2단계 적용 목록에 넣지 않는다
+        // (기록·참조 token·수집도 남기지 않는다 — FieldSkipScope).
+        const bool skipped = context.IsSkipped(schema.fields[schemaIndex].flags);
         if (event) {
             const RuntimeEventOps* events = node.lease.EventOps(schemaIndex);
             if (events == nullptr) {
@@ -798,12 +816,17 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
 
             FieldScope eventScope(context, schema.fields[schemaIndex], schema.id, nullptr,
                                   StructView{}, FieldCodecFrame::NoIndex, nullptr);
+            FieldSkipScope eventSkip(context, skipped);
             context.BeginField();
             const uint64 eventBefore = budget.Used();
             if (auto checked = DecodeEventBindings(field.Value(), context, nullptr, 0, schema.id,
                                                    schemaIndex, events);
                 !checked) {
                 return checked;
+            }
+
+            if (skipped) {
+                continue;
             }
 
             // 2단계가 같은 기록을 다시 읽으므로 1단계 작업량만큼 미리 청구한다(값 필드와 같다).
@@ -832,6 +855,7 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
         FieldScope scope(context, schema.fields[schemaIndex], schema.id,
                          node.lease.FieldEnum(schemaIndex), node.lease.FieldStruct(schemaIndex),
                          FieldCodecFrame::NoIndex, node.lease.FieldKeyEnum(schemaIndex));
+        FieldSkipScope skip(context, skipped);
         context.BeginField();
         const uint64 before = budget.Used();
         // 해석과 present 판정(override 집합 자리 — 지금은 무동작)을 한 곳에서 한다.
@@ -839,6 +863,11 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
                                                  field.Value(), context);
         if (!decoded) {
             return decoded;
+        }
+
+        // 건너뛴 필드는 2단계가 다시 읽지 않으므로 2단계 몫을 청구하지 않는다.
+        if (skipped) {
+            continue;
         }
 
         // 2단계는 같은 reader 호출을 다시 실행하므로 1단계 reader 작업량만큼 미리 청구한다.
@@ -881,6 +910,11 @@ Result<void> CheckLoadOptions(const ObjectGraphLoadOptions& options) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 건너뛰기(skippedFlags)와 제외·포함 필터는 뜻이 달라 겹치지 않아야 한다(프리팹 11.3절).
+    if (DecodeFlagsOverlap(options.policy)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
 }
 
@@ -905,7 +939,8 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
 
     // 노드 출처: 그래프의 NodeTable과 호출자 노드 표 중 정확히 하나다. NodeTable이면 BaseOuter
     // 비트가 hasBase와 같아야 하고, 호출자 노드 표는 nodeCount개다. 외부 참조의 선언
-    // 타입(importTypes)은 externalCount개이고 0이 없다.
+    // 타입(importTypes)은 externalCount개다. 빈 TypeId는 타입 없는 import(죽은 weak 대상 —
+    // GraphWeakExternalPolicy::Import)이고 강한 값이 쓰면 ValidateReferenceTypes가 거부한다.
     const uint32 flags = envelope.Value().flags;
     const bool nodeTable = (flags & NodeTableFlag) != 0;
     const usize count = envelope.Value().nodes.Size();
@@ -919,14 +954,9 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 선언 타입 표 검사 몫이다(빈 TypeId 판정은 ValidateReferenceTypes가 한다).
     if (auto spent = budget.Value().Spend(externalCount); !spent) {
         return Output::Failure(spent.Error());
-    }
-
-    for (TypeId type : input.importTypes) {
-        if (type == TypeId{}) {
-            return Output::Failure(ErrorCode::InvalidArgument);
-        }
     }
 
     if (!nodeTable) {

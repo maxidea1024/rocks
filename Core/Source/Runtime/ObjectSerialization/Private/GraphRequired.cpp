@@ -18,7 +18,8 @@ ArchiveLimits UnboundedArchive() noexcept {
 }
 
 // 검사 문맥이다. staged 트랜잭션에 검사 중 표시를 세우고(문맥이 끝날 때 내린다) 진단은 로드
-// hook으로 보낸다. 제외 플래그는 로드 정책의 excludedFlags(와 Transient)이고
+// hook으로 보낸다. 제외 플래그는 로드 정책의 excludedFlags·skippedFlags(와 Transient — 건너뛴
+// 값은 적용하지 않았으므로 실효 값 검사에서도 뺀다, 프리팹 11.3절)이고
 // rejectMissingRequired는 쓰지 않는다(검사 모드는 거부하지 않고 보고한다). 작업량·원소·필드 누계를
 // 세지 않는다.
 class RequiredCheckContext final : public FieldEncodeContext {
@@ -26,7 +27,8 @@ public:
     RequiredCheckContext(Allocator& allocator, ConstructionContext& transaction,
                          const ObjectGraphLoadOptions& options) noexcept
         : FieldEncodeContext(
-              FieldEncodePolicy{false, options.policy.excludedFlags, options.policy.includeFlags},
+              FieldEncodePolicy{false, options.policy.excludedFlags | options.policy.skippedFlags,
+                                options.policy.includeFlags},
               options.hooks, ReferenceWire),
           allocator_(allocator) {
         BeginRequiredCheck(transaction);
@@ -128,7 +130,8 @@ Result<void> CheckRequiredFields(Allocator& allocator, ConstructionContext& tran
     // 필드마다 같은 writer를 비워 다시 쓴다(용량은 남는다). 파일에 있는 Required를 품은 가장 큰
     // 필드 크기로 미리 잡고, 그보다 큰 검사 출력(빠진 필드의 기준 값)만 기하 성장한다.
     ArchiveWriter writer(allocator, UnboundedArchive());
-    if (auto reserved = writer.Reserve(LargestStoredRequired(nodes, options.policy.excludedFlags));
+    if (auto reserved = writer.Reserve(LargestStoredRequired(
+            nodes, options.policy.excludedFlags | options.policy.skippedFlags));
         !reserved) {
         return reserved;
     }

@@ -623,8 +623,8 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 68, true},
-        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 95, false},
+        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 70, true},
+        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 97, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 10 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

@@ -1,6 +1,7 @@
 #include <Base/TypeTraits.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/Loc.h>
+#include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
 #include <Platform/Clock.h>
 
@@ -98,10 +99,10 @@ int RunMain(launch::ApplicationContext& context) noexcept {
         sink = sink + (text.IsValid() ? 1u : 0u);
     });
 
-    const CatalogSnapshot none;
-    Measure("format resolve", Calls, [&none](uint32 index) noexcept {
+    const TextContextSnapshot source = TextContextSnapshot::Source();
+    Measure("format resolve", Calls, [&source](uint32 index) noexcept {
         const Text text = Loc("Bench.Ammo", "Ammo {Count}").Format({{"Count", index}});
-        auto resolved = ResolveText(text, none);
+        auto resolved = ResolveText(text, source);
         sink = sink + (resolved ? resolved.Value().value.ByteCount() : 0u);
     });
 

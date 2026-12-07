@@ -23,6 +23,8 @@ PathMoverComponent::PathMoverComponent(Allocator& allocator) noexcept
     : MovementComponent(allocator), pathReversed(allocator), pathStopped(allocator),
       pathReset(allocator), pathWaitBegan(allocator), pathWaitEnded(allocator),
       controlPoints_(allocator), segments_(allocator) {
+    // UE InterpToMovementComponent.cpp:21 — 물리 볼륨 추적을 대상에 걸지 않는다.
+    SetAutoRegisterPhysicsVolumeUpdates(false);
 }
 
 Result<void> PathMoverComponent::AddControlPoint(const Vec3d& position,

@@ -17,6 +17,8 @@
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Physics/PhysicsVolume.generated.h>
+#include <World/Physics/PhysicsVolume.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <World/ComponentValueChecks.h>
@@ -1239,6 +1241,113 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
 
 void PrimitiveComponent::UpdateOverlaps() noexcept {
     UpdateOverlapsWith({});
+}
+
+namespace {
+
+// 두 bounds가 구·상자 모두 겹치는지다(UE FBoxSphereBounds::SpheresIntersect·BoxesIntersect).
+bool BoundsMayOverlap(const ComponentBounds& a, const ComponentBounds& b) noexcept {
+    const Vec3d offset = a.origin - b.origin;
+    const double reach = a.sphereRadius + b.sphereRadius;
+    if (Dot(offset, offset) > reach * reach) {
+        return false;
+    }
+
+    return math::Abs(offset.x) <= a.boxExtent.x + b.boxExtent.x &&
+           math::Abs(offset.y) <= a.boxExtent.y + b.boxExtent.y &&
+           math::Abs(offset.z) <= a.boxExtent.z + b.boxExtent.z;
+}
+
+// actor가 볼륨이면 후보로 본다(UE UpdatePhysicsVolume의 priority·IsOverlapInVolume 비교).
+void ConsiderPhysicsVolume(World& world, ObjectHandle actor, const SceneComponent& self,
+                           ObjectHandle& best, int32& bestPriority) noexcept {
+    (void)world.With<PhysicsVolume>(actor, [&](PhysicsVolume& volume) noexcept {
+        if (!volume.IsLeavingWorld() && volume.Priority() > bestPriority &&
+            volume.IsOverlapInVolume(self)) {
+            best = actor;
+            bestPriority = volume.Priority();
+        }
+    });
+}
+
+} // namespace
+
+void PrimitiveComponent::UpdatePhysicsVolume(bool notify) noexcept {
+    // UE UPrimitiveComponent::UpdatePhysicsVolume(PrimitiveComponent.cpp:4783).
+    World* world = PhysicsVolumeWorld();
+    if (world == nullptr) {
+        return;
+    }
+
+    ObjectHandle best;
+    int32 bestPriority = DefaultPhysicsVolumePriority;
+    if (world->PhysicsVolumes().Size() == 0) {
+        (void)SetPhysicsVolume(best, notify);
+        return;
+    }
+
+    auto resolved = TryResolveCollision();
+    const bool queryEnabled =
+        resolved && CollisionEnabledHasQuery(resolved.Value().collisionEnabled);
+    if (generateOverlapEvents_ && queryEnabled) {
+        for (const ObjectHandle other : overlappingComponents_) {
+            auto owner =
+                world->With<PrimitiveComponent>(other, [](PrimitiveComponent& value) noexcept {
+                    return value.GeneratesOverlapEvents() ? value.GetOwner() : ObjectHandle{};
+                });
+            if (owner && !owner.Value().IsNull()) {
+                ConsiderPhysicsVolume(*world, owner.Value(), *this, best, bestPriority);
+            }
+        }
+
+        (void)SetPhysicsVolume(best, notify);
+        return;
+    }
+
+    // overlap 이벤트가 없으면 자기 형상으로 질의한다(UE Super::UpdatePhysicsVolume의 Primitive 분기
+    // — 볼륨 bounds와 겹칠 가능성이 있을 때만).
+    bool anyPotentialOverlap = false;
+    const ComponentBounds& own = Bounds();
+    for (const ObjectHandle volume : world->PhysicsVolumes()) {
+        auto volumeRoot =
+            world->With<Actor>(volume, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        if (!volumeRoot || volumeRoot.Value().IsNull()) {
+            continue;
+        }
+
+        auto overlaps =
+            world->With<SceneComponent>(volumeRoot.Value(), [&own](SceneComponent& scene) noexcept {
+                return BoundsMayOverlap(scene.Bounds(), own);
+            });
+        if (overlaps && overlaps.Value()) {
+            anyPotentialOverlap = true;
+            break;
+        }
+    }
+
+    if (anyPotentialOverlap && resolved) {
+        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 기본 — 자기 응답 묶음은
+        // 보지 않는다).
+        const ObjectHandle owner = GetOwner();
+        QueryParams params;
+        params.ignoreBlocks = true;
+        params.ignoreActors = Span<const ObjectHandle>(&owner, owner.IsNull() ? 0 : 1);
+        Array<OverlapResult> results(overlappingComponents_.GetAllocator());
+        auto found =
+            ComponentOverlapAllByChannel(*world, Handle(), WorldLocation(), WorldQuaternion(),
+                                         resolved.Value().objectType, params, results);
+        if (!found) {
+            // 질의를 못 했으면 볼륨을 떠났다고 알리지 않고 지금 볼륨을 둔다.
+            Log::Warning(LogWorld, "Physics volume query failed; keeping the current volume");
+            return;
+        }
+
+        for (const OverlapResult& result : results) {
+            ConsiderPhysicsVolume(*world, result.actor, *this, best, bestPriority);
+        }
+    }
+
+    (void)SetPhysicsVolume(best, notify);
 }
 
 void PrimitiveComponent::UpdateOverlapsWith(Span<const PendingOverlap> pending) noexcept {

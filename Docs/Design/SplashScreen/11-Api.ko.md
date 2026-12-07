@@ -81,7 +81,7 @@ public:
     static Result<StartupProgress> Begin(Allocator&, const StartupProgressDesc&) noexcept;
     void Enter(StartupStep step) noexcept;      // 한 단계 한 번, 순서는 호출 순서
     Result<ProgressCounter> MakeStepCounter(uint64 total) noexcept;   // 현재 단계 구간 계수(아무 스레드 Add)
-    Result<SplashStatusSource> MakeSplashSource(Allocator&, const CatalogSnapshot*) noexcept;
+    Result<SplashStatusSource> MakeSplashSource(Allocator&, const TextContextSnapshot&) noexcept;
     void Finish(ProgressOutcome = ProgressOutcome::Succeeded) noexcept;   // 구간·바인딩 닫기, 작업 결과, Succeeded면 단계 시간 Info 로그(SP5: 프로필 저장)
     void MarkReady() noexcept;                  // 실제 시작 일 끝(첫 프레임 뒤) — 그 뒤 대기는 단계 시간·프로필에 넣지 않음(SP5)
     StartupStepTimes StepTimes() const noexcept;

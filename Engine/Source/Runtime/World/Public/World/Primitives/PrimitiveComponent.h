@@ -834,6 +834,12 @@ public:
     // 할당 실패면 장부를 그대로 둔다(다음 갱신 때 다시 계산한다).
     void UpdateOverlaps() noexcept override;
 
+    // 물리 볼륨을 고른다(UE UPrimitiveComponent::UpdatePhysicsVolume — Docs/Design/EngineRuntime
+    // 35.14절). World 볼륨 목록이 비면 기본 볼륨, overlap 이벤트·질의 충돌이 켜져 있으면 겹침
+    // 장부의 볼륨(상대가 generateOverlapEvents) 가운데 priority 최대 + IsOverlapInVolume, 아니면
+    // 자기 형상 overlap 질의(볼륨 bounds와 겹칠 때만)의 볼륨에서 같은 규칙이다.
+    void UpdatePhysicsVolume(bool notify) noexcept override;
+
     // 물리 결과를 컴포넌트에 쓴다(Docs/Design/PhysicsModule 3.4절 — Physics의 PhysicsResults만
     // 부른다). 월드 위치(cm)·회전으로 옮기되 자기 body로 되돌려 보내지 않는다(UE
     // MOVECOMP_SkipPhysicsMove). 부착된 자식은 따라가고 자기 body를 옮긴다. 오류: 이동 실패(그대로

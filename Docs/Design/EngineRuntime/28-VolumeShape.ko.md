@@ -41,6 +41,7 @@
   - 구: max(0, |p − c| − r).
   - 캡슐: max(0, 축 선분 거리 − r). 축 선분은 center ± 회전Z × (halfHeight − radius)다.
   - 비유한 점은 `InvalidArgument`다.
+- `TrySegmentEntry(shape, start, end) → Result<VolumeSegmentEntry { bool hit; double time; }>`(CM13c — 35.14절): 선분이 형상에 처음 닿는 비율 time ∈ [0, 1]이다. start가 안(경계 포함)이면 hit time 0이다. 상자는 회전을 푼 slab, 구는 이차식, 캡슐은 원기둥 옆면과 두 반구를 푼다. 길이 0 선분은 start가 안이면 hit time 0, 아니면 hit 없음. 비유한 점은 `InvalidArgument`다.
 - 볼록체(`Core/Math/ConvexHull.h` — CD1, 출처는 메시 단순 충돌 MA 4.6절이라 출처 연결은 메시 에셋 뒤): `ConvexHullView { Span<const Vec3d> vertices; Span<const uint32> triangleIndices; }`(월드 좌표, 닫힌 볼록 껍질의 삼각형).
   - `TryDistanceToConvexHull(view, point)`: 안이면 0, 밖이면 삼각형까지 거리의 최솟값이다(경계가 삼각형의 합집합이므로 정확하다).
   - 안 판정: 삼각형이 쓰는 꼭짓점의 평균(볼록체 안 — 쓰이지 않는 꼭짓점은 넣지 않는다)이 음의 쪽이 되도록 각 삼각형 평면의 방향을 맞추고, 모든 평면에서 바깥 쪽으로 나가지 않으면 안이다. 그래서 감기 방향과 무관하다.

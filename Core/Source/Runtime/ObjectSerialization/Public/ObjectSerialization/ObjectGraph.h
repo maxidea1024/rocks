@@ -100,6 +100,25 @@ enum class GraphExternalPolicy : uint8 {
     Include
 };
 
+// 저장 집합 밖 weak 참조의 쓰기 방식이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.4절
+// — 에디터 삭제 스냅샷).
+//   Default — 위 외부 정책대로다(Reject·Admit은 진단 뒤 0, Include는 지연 덮어쓰기).
+//   Import  — null 아닌 weak 값을 모두 import 번호(0x80000000 | slot)로 쓴다. hook에 묻지 않고
+//             진단도 내지 않으며 강한 import와 같은 slot 표를 쓴다(한 대상은 번호 하나). 살아 있는
+//             대상은 기대 형식을 검사하고 GraphExternal::type이 실제 타입이다. 죽은
+//             대상(회수·재사용· 논리 파괴·슬롯 hold의 Held)도 handle 그대로 import하며 type은 빈
+//             TypeId(타입 없는 import)다. 집합 안 노드가 죽었으면 지금처럼 0이다. 그 slot을 나중에
+//             강한 값이 처음 쓰면 Admit hook 허락을 거친다. externals = Include나 referencesOnly와
+//             함께면 InvalidArgument다. Exclude 정책의 저장 불가 대상은 지금처럼 null과 진단이다.
+//
+// 사용 예(스냅샷 — 집합 밖 Actor를 가리키는 weak를 handle 그대로 남긴다):
+//   options.externals = GraphExternalPolicy::Admit;
+//   options.weakExternals = GraphWeakExternalPolicy::Import;
+enum class GraphWeakExternalPolicy : uint8 {
+    Default,
+    Import
+};
+
 // 저장 불가 객체(클래스 Transient·Deprecated — 상속 포함, 리플렉션 B9h2, Docs/Design/
 // ReflectionExtensions.ko.md 9.2절)의 저장 정책이다.
 //   Exclude(기본) — 패키지 저장(UE SavePackage와 같다): 저장 집합에 저장 불가 객체가 있으면
@@ -162,6 +181,8 @@ struct ObjectGraphSaveOptions {
     FieldEncodePolicy policy;
     FieldCodecHooks* hooks = nullptr;
     GraphExternalPolicy externals = GraphExternalPolicy::Reject;
+    // 저장 집합 밖 weak 참조의 쓰기 방식이다(GraphWeakExternalPolicy).
+    GraphWeakExternalPolicy weakExternals = GraphWeakExternalPolicy::Default;
     // 참이면 NodeTable(노드마다 타입·Outer·이름)을 쓴다 — 독립 그래프(시험·스냅샷·복제·편의 API).
     // 거짓이면 노드 표는 바깥(A1 패키지의 Exports)이 가진다. NodeTable을 쓰면 모든 노드의 Outer가
     // 그 노드보다 앞의 노드이거나 기준 Outer(노드 1의 Outer — 없으면 Outer 없음)여야 한다(아니면
@@ -188,7 +209,7 @@ struct ObjectGraphSaveOptions {
 // Docs/Design/ObjectFoundations.ko.md 5.3절). A1이 ObjectImports·Dependencies를 만든다.
 struct GraphExternal {
     ObjectHandle target{};
-    // 대상의 실제 등록 타입이다.
+    // 대상의 실제 등록 타입이다(저장 때 죽은 weak 대상이면 빈 TypeId).
     TypeId type{};
     // 이 대상을 가리키는 참조 값의 수다(배열 원소는 원소마다).
     uint32 occurrences = 0;
@@ -197,6 +218,9 @@ struct GraphExternal {
     uint32 commonFlags = NumericLimits<uint32>::Max();
     // Required 위치에서 한 번이라도 쓰였는지다(A1 Dependencies.required).
     bool required = false;
+    // 모든 출현이 weak 값인지다(GraphWeakExternalPolicy::Import — 출현이 없으면 참). type이 빈
+    // TypeId인 import(죽은 weak 대상)는 늘 참이다.
+    bool weakOnly = true;
 };
 
 namespace graph_detail {
@@ -296,7 +320,8 @@ private:
 // 참조 순회가 아니라 호출자가 정하므로 어느 노드에서도 닿지 않는 노드(고아)도 쓴다. 소유 스레드
 // 전용이다. 노드마다 encode 동안 고정(PinForEncode)하고 첫 노드의 Borrow를 저장 끝까지 쥐어 GC
 // slice를 막는다. caller/allocator/accessor/hook callback도 실행 동안 그래프를 변경하지 않는다.
-// 마지막에 모든 노드와 외부 참조 대상의 생존을 다시 확인한 뒤 결과를 게시한다. 주소/registry
+// 마지막에 모든 노드와 외부 참조 대상(weak 전용 import는 빼고 — 죽어도 된다)의 생존을 다시 확인한
+// 뒤 결과를 게시한다. 주소/registry
 // domain/slot/generation은 파일에 저장하지 않는다(참조는 U32 — 0 = null, 1..노드 수 = local ID,
 // 0x80000000 | i = 외부 참조 i).
 //
@@ -318,7 +343,8 @@ private:
 // 서로 다른 외부 대상 수 CapacityExceeded, Include의 노드 수 CapacityExceeded, 외부 참조를
 // 직렬화기가 준 필드 writer 밖에 씀 InvalidArgument, 위치 표 포함 바이트 상한 CapacityExceeded)
 // → NodeTable(Outer 순서·기준 Outer 불일치·혼합 InvalidArgument — 모든 노드를 encode한 뒤) →
-// 마지막 생존 재확인(노드·외부 참조 대상 — StaleHandle·Destroyed). 할당 실패는 OutOfMemory다.
+// 마지막 생존 재확인(노드·weak 전용이 아닌 외부 참조 대상 — StaleHandle·Destroyed). 할당 실패는
+// OutOfMemory다.
 //
 // 사용 예(패키지의 export 집합 — A1 writer, 다른 패키지 객체는 외부 참조):
 //   Array<ObjectHandle> exports(allocator);
@@ -379,7 +405,9 @@ struct ObjectGraphLoadOptions {
     // 쿠킹 로드의 EditorOnly, 있으면 InvalidArgument)다(기본은 미선언 enum·높은 버전 거부, 모르는
     // 필드는 진단 후 건너뛰기). Record에 없는 필드·멤버는 정책이 아니라 형식 규칙으로 기준
     // 값(생성자 값)을 유지한다. ReportAndDefault·LoadNewerSkippingUnknown은 hooks가 있어야
-    // 한다(없으면 InvalidArgument — 진단 없이 값을 바꾸지 않는다).
+    // 한다(없으면 InvalidArgument — 진단 없이 값을 바꾸지 않는다). skippedFlags의 필드·멤버는
+    // 검증만 하고 적용하지 않으며(그 참조는 간선이 아니다 — 편의 복원의 도달 검사에서 그 참조로만
+    // 닿는 노드는 도달하지 못한 노드다) excludedFlags·includeFlags와 겹치면 InvalidArgument다.
     FieldDecodePolicy policy;
     // 저장 버전이 현재보다 낮을 때만 한 번 호출한다(높으면 policy.newerVersion). callback은 전달
     // allocator로 소유 결과를 반환해야 한다. 반환 record도 현재 schema/version/TLV/값 폭으로 다시
@@ -404,11 +432,17 @@ struct ObjectGraphLoadOptions {
     // 노드 검사는 키를 판정하지 않는다(키는 파일이 아니라 호출 문맥의 속성).
     const void* worldOnlyCreationKey = nullptr;
     // 편의 복원 전용: 외부 참조 대상이다(i − 1 위치가 외부 참조 i — 크기는 그래프 header의
-    // externalCount와 같아야 한다, 아니면 InvalidArgument). 모두 생존 객체여야 하고(아니면
-    // StaleHandle — 파괴 요청 대상 포함) 선언 타입은 대상의 실제 타입이다(단계형 입력의
+    // externalCount와 같아야 한다, 아니면 InvalidArgument). 생존 객체여야 하고(아니면
+    // StaleHandle — 파괴 요청 대상 포함, 예외로 weak 값만 쓰는 대상은 이 Registry의 죽은 handle도
+    // 받아 그대로 쓴다 — 타입 없는 import) 선언 타입은 대상의 실제 타입이다(단계형 입력의
     // importTypes를 이것으로 만들고, 1단계가 기록한 기대 형식을 생성자 전에 실제 타입으로
     // 판정한다). 배열은 호출 동안 유효해야 한다.
     Span<const ObjectHandle> imports;
+    // 편의 복원 전용: 붙잡힌 슬롯 묶음이다(ConstructionContext::ReviveFrom — Docs/Design/
+    // RocksStrata/17-StructuralChanges.ko.md 17.4절). (Outer, 이름)이 묶음 항목과 같은 노드는 그
+    // 슬롯에 같은 handle로 되살아난다. 복원 동안 살아 있어야 한다. 다른 Registry의 묶음은
+    // InvalidArgument다.
+    const ObjectSlotHold* revive = nullptr;
     // 편의 복원 전용: 적용·Required 진단 뒤, Commit 전에 부른다(AS 6.1 prepare — Transient 필드·
     // AssetId 설정). nodes는 노드 handle(local ID − 1 위치, 호출 동안 유효)이다. 실패하면 그 오류로
     // rollback한다.
@@ -453,10 +487,13 @@ struct ObjectGraphInput {
     // Within은 CreateObjects(2a)가 실제 요약으로 판정한다.
     OuterSummary base;
     // 외부 참조 i의 선언 타입이다(i − 1 위치, 크기 = 그래프 header의 externalCount — A1은
-    // ObjectImports의 typeId). 크기가 다르거나 0인 원소가 있으면 InvalidArgument, 등록 클래스가
-    // 아니면 NotFound·TypeMismatch다. 1단계는 외부 참조 위치의 기대 형식과 양립하는지만 보고(한쪽이
-    // 다른 쪽의 native 파생), ApplyFields가 실제 대상이 선언 타입의 파생인지와 기록한 기대 형식을
-    // 만족하는지를 판정한다. 배열은 Validate 동안 유효해야 한다.
+    // ObjectImports의 typeId). 크기가 다르면 InvalidArgument, 등록 클래스가 아니면
+    // NotFound·TypeMismatch다. 빈 TypeId는 타입 없는 import다(죽은 weak 대상 —
+    // GraphWeakExternalPolicy::Import): weak 값만 쓸 수 있고(강한 값이 쓰면 StaleHandle) 선언 타입
+    // 양립을 보지 않는다. ApplyFields는 weak 값만 쓰는 import에 살아 있지 않은 이 Registry의
+    // handle(슬롯 hold의 Held 포함)도 받아 그대로 쓴다. 1단계는 외부 참조 위치의 기대 형식과
+    // 양립하는지만 보고(한쪽이 다른 쪽의 native 파생), ApplyFields가 실제 대상이 선언 타입의
+    // 파생인지와 기록한 기대 형식을 만족하는지를 판정한다. 배열은 Validate 동안 유효해야 한다.
     Span<const TypeId> importTypes;
 };
 
@@ -486,6 +523,9 @@ struct GraphExternalUse {
     uint32 commonFlags = NumericLimits<uint32>::Max();
     // Required 위치에서 한 번이라도 쓰였는지다.
     bool required = false;
+    // 모든 출현이 weak 값인지다(출현이 없으면 참). weak 전용 import는 살아 있지 않은 handle도
+    // 받는다(ApplyFields — 그 handle을 그대로 쓴다).
+    bool weakOnly = true;
 };
 
 namespace graph_detail {
@@ -692,19 +732,22 @@ public:
     // imports[i − 1]로 바꾼다). imports는 생존 객체 또는 이 트랜잭션의 객체(같은 트랜잭션에 올린
     // SCC 형제 — transaction.FindObject로 찾는다)이거나 null handle(미해결 import — 확인을 건너뛰고
     // 그 외부 참조를 쓰는 필드·원소는 null이 된다, 에디터의 누락 import: AS 7.1절 15)이고 배열은
-    // 호출 동안 유효해야 한다. 쓰기 전에 imports를 모두 확인하므로 확인 실패는 아무 필드도 쓰지
-    // 않는다. 작업량은 1단계가 청구했다.
+    // 호출 동안 유효해야 한다. weak 값만 쓰는 import(GraphExternalUse::weakOnly)는 살아 있지 않은
+    // 이 Registry의 handle(슬롯 hold의 Held 포함)도 받아 판정 없이 그대로 쓴다(Docs/Design/
+    // RocksStrata/17-StructuralChanges.ko.md 17.4절). 쓰기 전에 imports를 모두 확인하므로 확인
+    // 실패는 아무 필드도 쓰지 않는다. 작업량은 1단계가 청구했다.
     //
     // 순서와 오류: 호출 검사(상태 불변 — 생성자가 기억한 오류 → 진행 중 Busy → CreateObjects 뒤가
     // 아니면 InvalidArgument → 접근 WrongThread·WrongContext → transaction의 Registry·접근 문맥
     // WrongContext → CreateObjects와 다른 트랜잭션이거나 끝난 트랜잭션 InvalidArgument → 다른
     // 단계의 실패로 고정된 트랜잭션은 그 오류) → imports 확인(imports 수가 importTypes 수와 다름
-    // InvalidArgument → null이 아닌 import마다 생존·이 트랜잭션 객체가 아님
-    // StaleHandle(종료·재진입은 ShuttingDown·Busy) → 실제 타입이 선언 타입의 native 파생이 아님
-    // InvalidArgument(호출자 계약) → 기록한 (import, 기대 형식) 쌍마다 실제 대상이 기대를 만족하지
-    // 않음 TypeMismatch, 확인 표 할당 OutOfMemory) → 쓰기(staged 쓰기·codec의 오류 — 할당
-    // OutOfMemory 등). imports 확인과 쓰기의 실패는 객체를 만든 뒤의 실패라 Stage를 실패 상태로
-    // 두고 트랜잭션을 그 오류로 고정한다(imports 수 불일치도 — 인자의 내용은 호출 검사가 아니다).
+    // InvalidArgument → null이 아닌 import마다 다른 Registry의 handle WrongContext, 생존·이
+    // 트랜잭션 객체가 아님(weak 전용 import 제외) StaleHandle(종료·재진입은 ShuttingDown·Busy) →
+    // 실제 타입이 선언 타입의 native 파생이 아님 InvalidArgument(호출자 계약) → 기록한 (import,
+    // 기대 형식) 쌍마다 실제 대상이 기대를 만족하지 않음 TypeMismatch, 확인 표 할당 OutOfMemory) →
+    // 쓰기(staged 쓰기·codec의 오류 — 할당 OutOfMemory 등). imports 확인과 쓰기의 실패는 객체를
+    // 만든 뒤의 실패라 Stage를 실패 상태로 두고 트랜잭션을 그 오류로 고정한다(imports 수 불일치도 —
+    // 인자의 내용은 호출 검사가 아니다).
     Result<void> ApplyFields(ConstructionContext& transaction,
                              Span<const ObjectHandle> imports = {}) noexcept;
 

@@ -56,7 +56,7 @@ inline const LocalizedTextDesc& ShellTextDesc(ShellText text) noexcept {
     return ShellTextTable[static_cast<usize>(text)];
 }
 
-// 셸 catalog로 푼 셸 문자열이다(UI 부품은 StringView를 받는다 — 16.13절). 셸 화면보다 오래 산다.
+// 셸 문맥으로 푼 셸 문자열이다(UI 부품은 StringView를 받는다 — 16.13절). 셸 화면보다 오래 산다.
 class ShellTexts {
 public:
     explicit ShellTexts(Allocator& allocator) noexcept : strings_(allocator) {
@@ -65,10 +65,10 @@ public:
     ShellTexts(const ShellTexts&) = delete;
     ShellTexts& operator=(const ShellTexts&) = delete;
 
-    // 모든 문자열을 catalog로 한 번 푼다(이미 풀었으면 AlreadyExists — 넘긴 view가 무효가 되지
+    // 모든 문자열을 context로 한 번 푼다(이미 풀었으면 AlreadyExists — 넘긴 view가 무효가 되지
     // 않게. 언어 바꾸기는 셸을 다시 만든다, 16.13절). 오류: Text 만들기·풀기·할당 오류(원인을
     // Error로 남긴다).
-    Result<void> Resolve(const CatalogSnapshot& catalog) noexcept;
+    Result<void> Resolve(const TextContextSnapshot& context) noexcept;
 
     StringView Get(ShellText text) const noexcept {
         return strings_[static_cast<usize>(text)].View();

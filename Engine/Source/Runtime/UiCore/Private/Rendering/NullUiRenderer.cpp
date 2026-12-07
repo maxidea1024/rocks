@@ -16,7 +16,8 @@ bool PixelsMatch(const UiTextureDesc& desc, Span<const uint8> pixels) noexcept {
 } // namespace
 
 NullUiRenderer::NullUiRenderer(Allocator& allocator) noexcept
-    : UiRenderer(allocator), textures_(allocator), windows_(allocator), captures_(allocator) {
+    : UiRenderer(allocator), textures_(allocator), windows_(allocator), materials_(allocator),
+      captures_(allocator) {
 }
 
 Result<UiWindowSurfaceId>
@@ -97,6 +98,46 @@ Result<void> NullUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
 
 void NullUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     (void)textures_.TryRemove(texture);
+}
+
+Result<UiMaterialId> NullUiRenderer::CreateMaterial(const UiMaterialDesc& desc) noexcept {
+    if (desc.textures.Size() < desc.referencedTextureCount) {
+        return Result<UiMaterialId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return materials_.TryAdd({desc.parameters.Size(), desc.referencedTextureCount});
+}
+
+Result<void> NullUiRenderer::UpdateMaterial(UiMaterialId material,
+                                            Span<const material::MaterialParameterInfo> parameters,
+                                            Span<const UiTextureId> textures) noexcept {
+    const MaterialShape* shape = materials_.Find(material);
+    if (shape == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (parameters.Size() != shape->parameterCount ||
+        textures.Size() < shape->referencedTextureCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ++stats_.materialUpdates;
+    return Result<void>::Success();
+}
+
+void NullUiRenderer::ReleaseMaterial(UiMaterialId material) noexcept {
+    if (materials_.TryRemove(material) && material == defaultMaterial_) {
+        defaultMaterial_ = NoUiMaterial;
+    }
+}
+
+Result<void> NullUiRenderer::SetDefaultMaterial(UiMaterialId material) noexcept {
+    if (material != NoUiMaterial && !materials_.IsValid(material)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    defaultMaterial_ = material;
+    return Result<void>::Success();
 }
 
 Result<bool> NullUiRenderer::IsInitialUploadComplete(UiTextureId texture) const noexcept {
@@ -214,6 +255,14 @@ usize NullUiRenderer::LiveTextures() const noexcept {
 
 usize NullUiRenderer::LiveWindowSurfaces() const noexcept {
     return windows_.Size();
+}
+
+usize NullUiRenderer::LiveMaterials() const noexcept {
+    return materials_.Size();
+}
+
+UiMaterialId NullUiRenderer::DefaultMaterial() const noexcept {
+    return defaultMaterial_;
 }
 
 const NullUiRenderer::Stats& NullUiRenderer::Statistics() const noexcept {
