@@ -40,6 +40,8 @@
 - 개정 81(2026-12-07): 28.4절 RS5c distortion 설계 — 특성 버전 3 `usesDistortion`, 소스 define·Refraction 입력, Distortion 타입·그리기 항목, 누적(UE legacy 식, 셰이더 깊이 버림)·적용 pass, CPU 참조·시험. RS5d–RS5e는 28.5절.
 - 개정 82(2026-12-07): 28.4절 RS5c 구현 기록 — 누적 텍스처는 SceneColor 크기, 깊이 Load 좌표·하늘 깊이, 적용 pass의 Copy·Load bilinear, self-test 하한(덮음 256·바뀜 64)과 장치 여섯 통과.
 - 개정 83(2026-12-07): 28.5절 RS5d sky atmosphere 설계 — d1·d2·d3 나눔, desc 변환(UE FAtmosphereSetup), 대기 광원 선택·원반·지면 transmittance, view 상수 slot `SkyAtmosphere`, LUT 넷(RGBA16Float, 크기·표본 수 UE 기본), Load bilinear 표본, 하늘 pass(안개 앞, One·SrcAlpha), 투명 AP, CPU 참조·시험. RS5e는 28.6절, 후속 RS-T13.
+- 개정 88(2026-12-07): 28.6절 RS5e 구현 — 늦은 렌더 연결이 모든 Render 상태 컴포넌트를 다시 표시(안개·대기 누락 수정), 안개 기본 색 검정(UE)과 대기 기여는 RS7, 기준 영상 갱신(사람 확인 대기).
+- 개정 87(2026-12-07): 28.6절 RS5e 설계 — 설정 `render.path`(Boot, 기본 Forward+), 월드 장면 HeightFog·SkyAtmosphere 액터와 기준 영상 갱신(사람 확인은 렌더 단계 끝), world screen D3D12 Deferred 대 Forward+ 대조, RS5 완료 조건 (a)–(c) 대응.
 - 개정 86(2026-12-07): 28.5절 RS5d3 구현 기록 — 투명 안개 over AP(공유 slot SkyAtmosphere·MeshPass AP 볼륨, 대기 판정 = 꼭대기 반경 > 0), 대기 없는 view의 빈 AP 볼륨, 셰이더 원문 Base·Common 나눔, self-test 여덟째·아홉째 프레임, 월드 장면 대기는 RS5e.
 - 개정 85(2026-12-07): 28.5절 RS5d2 구현 기록 — compute 타입 이름, 파라미터 구조체 셋, 그래프 함수와 RendererGpu 자리, 장면 LUT 공유, 광원 조명 색(`LightingColor`), 하늘 pass 알파 = 회색 T로 정정, ReleaseScene Fog 상수 누락 수정, FXC X4000, sky view 지평선 아래와 float 한계, self-test 일곱째 프레임 구성.
 - 개정 84(2026-12-07): 28.5절 RS5d1 구현 기록 — desc 변환 자리(WorldIntegration), 대기 선택·광원 동률 규칙, 광원 표 검사, CPU 참조 함수 목록, UE sky view UV 비대칭, 시험.
