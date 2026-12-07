@@ -443,32 +443,45 @@ Result<ObjectHandle> World::SpawnActor(TypeId type, const SpawnParams& params) n
 }
 
 Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
+    auto awoke = AwakenActor(actor);
+    if (!awoke) {
+        return Result<void>::Failure(awoke.Error());
+    }
+
+    if (awoke.Value()) {
+        ActivateActor(actor);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
     if (!CanMutate()) {
-        return Result<void>::Failure(ErrorCode::ShuttingDown);
+        return Result<bool>::Failure(ErrorCode::ShuttingDown);
     }
 
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
-        return Result<void>::Failure(ErrorCode::StaleHandle);
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
     }
 
     if (record->state == ActorState::PendingDestroy) {
-        return Result<void>::Failure(ErrorCode::Destroyed);
+        return Result<bool>::Failure(ErrorCode::Destroyed);
     }
 
     if (record->finishing) {
-        return Result<void>::Failure(ErrorCode::Busy);
+        return Result<bool>::Failure(ErrorCode::Busy);
     }
 
     if (record->state != ActorState::Constructed) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
     ObjectAccessScope scope(Access());
     HookScope hooks(*this);
     record->finishing = true;
 
-    auto finish = [this, actor](Result<void> outcome) noexcept {
+    auto finish = [this, actor](Result<bool> outcome) noexcept {
         ActorRecord* current = FindActorRecord(actor);
         if (current != nullptr) {
             current->finishing = false;
@@ -506,7 +519,7 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
     record = FindActorRecord(actor);
     if (record == nullptr || record->state == ActorState::PendingDestroy) {
         // OnRegister 안에서 Actor 파괴가 요청됐다. OnAwake 전이므로 OnDestroy 없이 정리된다.
-        return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
     // 편집 World 모드(LevelPackage 6.6절 LP-W9): 등록과 시스템 상태(렌더·물리·오디오 — OnRegister
@@ -516,20 +529,20 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         auto placed = ApplySpawnTransform(actor);
         record = FindActorRecord(actor);
         if (record == nullptr) {
-            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
 
         if (!placed) {
             auto destroyed = DestroyActor(actor);
             (void)destroyed;
-            return finish(Result<void>::Failure(placed.Error()));
+            return finish(Result<bool>::Failure(placed.Error()));
         }
 
         // 배치 중 hook(OnTransformUpdated)이 파괴를 요청했으면 그 상태를 지킨다(OnRegister 안
         // 파괴와 같다 — 깨어나지 않았으므로 OnDestroy 없이 정리된다).
         record->registeredOnly = true;
         if (record->state == ActorState::PendingDestroy) {
-            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
 
         // Tick 설정 검증은 데이터 검증이라 편집 World도 한다(게임 경로와 같은 거부).
@@ -538,16 +551,16 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         if (!editorSettings || !IsValidTickSettings(editorSettings.Value())) {
             auto destroyed = DestroyActor(actor);
             (void)destroyed;
-            return finish(Result<void>::Failure(ErrorCode::InvalidArgument));
+            return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
         }
 
         record = FindActorRecord(actor);
         if (record == nullptr) {
-            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
 
         record->state = ActorState::Initialized;
-        return finish(Result<void>::Success());
+        return finish(Result<bool>::Success(false));
     }
 
     // 2) 프레임워크 PreAwake(UE PreInitializeComponents) → Actor OnAwake. PreAwake 실패는 OnAwake
@@ -556,7 +569,7 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         With<Actor>(actor, [](Actor& value) noexcept { return value.OnFrameworkPreAwake(); });
     record = FindActorRecord(actor);
     if (record == nullptr) {
-        return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
     // PreAwake가 성공했으면 OnAwake가 실패해도 OnFrameworkEndPlay로 되돌릴 기회를 준다(PreAwake에서
@@ -568,7 +581,7 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         awoke = With<Actor>(actor, [](Actor& value) noexcept { return value.OnAwake(); });
         record = FindActorRecord(actor);
         if (record == nullptr) {
-            return finish(Result<void>::Failure(ErrorCode::Destroyed));
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
     }
 
@@ -576,20 +589,20 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         // OnDestroy 없이 정리한다(awake = false). 등록된 Component는 OnUnregister를 받는다.
         auto destroyed = DestroyActor(actor);
         (void)destroyed;
-        return finish(Result<void>::Failure(awoke.Error()));
+        return finish(Result<bool>::Failure(awoke.Error()));
     }
 
     record->awake = true;
     if (record->state == ActorState::PendingDestroy) {
         // OnAwake 안에서 스스로 파괴를 요청했다. Spawn은 성공이며 정리 단계에서 OnDestroy를 받는다.
-        return finish(Result<void>::Success());
+        return finish(Result<bool>::Success(false));
     }
 
     auto settings = With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
     if (!settings || !IsValidTickSettings(settings.Value())) {
         auto destroyed = DestroyActor(actor);
         (void)destroyed;
-        return finish(Result<void>::Failure(ErrorCode::InvalidArgument));
+        return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
     }
 
     // 3) Component를 Actor 단계까지 진행한다(OnAwake 중 추가된 Component의 OnRegister 포함).
@@ -597,7 +610,7 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
 
     record = FindActorRecord(actor);
     if (record == nullptr || record->state == ActorState::PendingDestroy) {
-        return finish(Result<void>::Success());
+        return finish(Result<bool>::Success(false));
     }
 
     // 4) Spawn 인자의 Transform을 root에 쓴다. OnAwake에서 만든 root도 받도록 Component 초기화 뒤,
@@ -608,13 +621,13 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
     auto placed = ApplySpawnTransform(actor);
     record = FindActorRecord(actor);
     if (record == nullptr) {
-        return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
     if (!placed) {
         auto destroyed = DestroyActor(actor);
         (void)destroyed;
-        return finish(Result<void>::Failure(placed.Error()));
+        return finish(Result<bool>::Failure(placed.Error()));
     }
 
     // 5) 프레임워크 PostAwake(UE PostInitializeComponents — 모든 Component OnAwake 뒤). 실패하면
@@ -623,19 +636,32 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
         With<Actor>(actor, [](Actor& value) noexcept { return value.OnFrameworkPostAwake(); });
     record = FindActorRecord(actor);
     if (record == nullptr) {
-        return finish(Result<void>::Failure(ErrorCode::Destroyed));
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
     if (!posted) {
         auto destroyed = DestroyActor(actor);
         (void)destroyed;
-        return finish(Result<void>::Failure(posted.Error()));
+        return finish(Result<bool>::Failure(posted.Error()));
     }
 
     if (record->state == ActorState::PendingDestroy) {
-        return finish(Result<void>::Success());
+        return finish(Result<bool>::Success(false));
     }
 
+    // 켜기 단계가 남았다(finishing은 ActivateActor가 끈다 — Actor 묶음 편입은 구간의 모든 Actor를
+    // 깨운 뒤 켠다, Docs/Design/Prefab 12.2.2절).
+    return Result<bool>::Success(true);
+}
+
+void World::ActivateActor(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return;
+    }
+
+    ObjectAccessScope scope(Access());
+    HookScope hooks(*this);
     record->state = ActorState::Initialized;
 
     // 4) 활성이면 OnEnable(Actor -> Component).
@@ -648,7 +674,9 @@ Result<void> World::FinishSpawning(ObjectHandle actor) noexcept {
     // 확보했다.
     auto queued = pendingStart_.TryPushBack(actor);
     (void)queued;
-    return finish(Result<void>::Success());
+    if (ActorRecord* current = FindActorRecord(actor)) {
+        current->finishing = false;
+    }
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {

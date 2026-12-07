@@ -48,6 +48,14 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
     report.level = level;
 
     // --- 1·2. 검증과 용량(바꾸지 않는다 — 29.2절 2·4) ---
+    // 실행 중 생성 목록은 저장되지 않으므로 로드한 Level에는 비어 있다(코드로 채운 Level은
+    // 받지 않는다 — 그 Actor는 장부에 들지 않는다).
+    auto spawnedEmpty =
+        With<Level>(level, [](Level& value) noexcept { return value.spawnedActors_.IsEmpty(); });
+    if (!spawnedEmpty || !spawnedEmpty.Value()) {
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
     Array<ObjectHandle> listed(allocator_);
     auto copied =
         With<Level>(level, [&](Level& value) noexcept { return listed.TryAppend(value.Actors()); });
@@ -181,6 +189,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         }
 
         entry.clearRoot = !rootComponent.IsNull();
+        entry.root = rootComponent;
         for (const ObjectHandle component : owned) {
             if (component.IsNull()) {
                 entry.hasNull = true;
@@ -283,8 +292,15 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         }
     }
 
-    // 묶음 밖 부모(구조 복원)는 이미 있는 계층이라 새 Component를 담지 않는다 — 순환은 볼 필요가
-    // 없고 그 사슬 길이만 깊이에 더한다.
+    // 구간(Actor 묶음 편입 — Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.6절): 최상위 root(부착 부모가
+    // 묶음 안에 없는 Actor root)의 구움을 계산하고 바깥 부착 부모를 잇는다. 바꾸지 않는다(쓰기는
+    // 편입이 레코드 뒤에 한다).
+    if (auto grouped = CollectActorGroups(batch); !grouped) {
+        return grouped;
+    }
+
+    // 묶음 밖 부모(구조 복원·구간 부착 부모)는 이미 있는 계층이라 새 Component를 담지 않는다 —
+    // 순환은 볼 필요가 없고 그 사슬 길이만 깊이에 더한다.
     for (const BatchComponent& component : batch.components) {
         ObjectHandle current = component.parent;
         uint32 depth = 0;
@@ -315,16 +331,23 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
         HashMap<Guid, uint32> adoptedIds(allocator_);
         for (usize position = 0; position < batch.actors.Size(); ++position) {
             BatchActor& actor = batch.actors[position];
-            if (actor.entityGuid == Guid{}) {
+            if (!batch.entityIds.IsEmpty()) {
+                // Actor 묶음 편입은 호출자가 Entity ID를 정한다(프리팹 파생 ID — 12.4절).
+                actor.entityId = batch.entityIds[position];
+                if (actor.entityId == Guid{}) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+            } else if (actor.entityGuid == Guid{}) {
                 Log::Error(LogWorld, "Actor adoption rejected: actor {Index} has no entity guid",
                            position);
                 return Result<void>::Failure(ErrorCode::CorruptData);
+            } else {
+                actor.entityId = batch.instanceGuid == Guid{}
+                                     ? actor.entityGuid
+                                     : DeriveGuid(LevelInstanceEntityDomain, batch.instanceGuid,
+                                                  actor.entityGuid);
             }
 
-            actor.entityId =
-                batch.instanceGuid == Guid{}
-                    ? actor.entityGuid
-                    : DeriveGuid(LevelInstanceEntityDomain, batch.instanceGuid, actor.entityGuid);
             auto seen = adoptedIds.Insert(actor.entityId, static_cast<uint32>(position));
             if (!seen) {
                 return Result<void>::Failure(seen.Error());
@@ -419,10 +442,16 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
         record.levelPosition = batch.firstPosition + static_cast<uint32>(position);
         record.spawnOrder = ++spawnedTotal_;
         record.entityId = actor.entityId;
+        record.spawnedList = batch.spawned;
         // 되돌리기(ForgetActorBatch)는 레코드가 있는 Actor마다 하나씩 뺀다.
         FindLevelRecord(level)->actorCount += 1;
-        // JoinLevelCluster와 같은 판정이다(Level이 클러스터이고 Actor가 완전한 필드 배치).
-        if (batch.clustered) {
+        // Actor 묶음 편입은 호출자가 Commit 전에 가입시켰으므로(PrepareActorCluster) 실제 소속을
+        // 적는다(가입하지 않았으면 클러스터 밖 일반 객체 — 장부와 어긋나지 않는다).
+        if (batch.clustered && batch.inspectMembership) {
+            auto member = objects_.InspectClusterMembership(Access(), actor.handle);
+            record.clustered = member && member.Value();
+        } else if (batch.clustered) {
+            // JoinLevelCluster와 같은 판정이다(Level이 클러스터이고 Actor가 완전한 필드 배치).
             auto actorType = objects_.AcquireType(Access(), actor.handle);
             record.clustered = actorType && actorType.Value().Ops().completeFieldLayout;
         }
@@ -512,7 +541,7 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
     batch.createdSlots.Clear();
 }
 
-uint32 World::FinishActorBatch(detail::ActorBatch& batch) noexcept {
+uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
     // 관찰자 없는 World registry의 참조 API는 할당하지 않아 여기서는 실패하지 않는다. 실패하면
     // 장부가 그래프와 어긋나므로 Fatal로 막는다.
     for (const detail::BatchActor& actor : batch.actors) {
@@ -574,6 +603,27 @@ uint32 World::FinishActorBatch(detail::ActorBatch& batch) noexcept {
             (void)With<SceneComponent>(component.handle,
                                        [](SceneComponent& value) noexcept { value.MarkDirty(); });
         }
+    }
+
+    // 구간이 있으면 구간마다 원자적으로 깨우고 켠다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2.2절).
+    if (!batch.groups.IsEmpty()) {
+        uint32 failedGroups = 0;
+        usize first = 0;
+        for (usize group = 0; group < batch.groups.Size(); ++group) {
+            const usize count = batch.groups[group].actorCount;
+            const bool finished = FinishActorGroup(batch, first, count);
+            if (!finished) {
+                ++failedGroups;
+            }
+
+            if (group < groupFailed.Size()) {
+                groupFailed[group] = finished ? 0 : 1;
+            }
+
+            first += count;
+        }
+
+        return failedGroups;
     }
 
     // 수명(29.2절 6 — Level 배열 순서). 앞 Actor의 hook이 뒤 Actor를 파괴하거나 직접 진행했으면
