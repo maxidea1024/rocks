@@ -25,6 +25,7 @@ TraceScopeName SkyMultiScatteringLutPassName("Renderer.SkyMultiScatteringLut");
 TraceScopeName SkyViewLutPassName("Renderer.SkyViewLut");
 TraceScopeName SkyAerialPerspectivePassName("Renderer.SkyAerialPerspective");
 TraceScopeName SkyAtmospherePassName("Renderer.SkyAtmosphere");
+TraceScopeName SkyEmptyVolumePassName("Renderer.SkyEmptyVolume");
 
 // LUT 형식이다(28.5절 — UE 알파 지원 경로, 3채널 UAV 저장을 피한다).
 constexpr graphics::PixelFormat SkyLutFormat = graphics::PixelFormat::RGBA16Float;
@@ -332,6 +333,37 @@ AddSkyAtmosphereViewLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderSe
     }
 
     return Result<SkyAtmosphereViewLuts>::Success(luts);
+}
+
+Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture3D;
+    desc.width = 1;
+    desc.height = 1;
+    desc.depth = 1;
+    desc.format = SkyLutFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto volume = graph.CreateTexture(desc, "SkyAerialPerspectiveEmpty");
+    if (!volume) {
+        return Result<GraphTexture>::Failure(volume.Error());
+    }
+
+    graphics::TextureViewDesc writeDesc;
+    writeDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateTextureView(volume.Value(), writeDesc);
+    if (!write) {
+        return Result<GraphTexture>::Failure(write.Error());
+    }
+
+    GraphPassAccesses accesses(graph);
+    accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
+    auto added = graph.AddPass(SkyEmptyVolumePassName, GraphPassKind::Compute, GraphPassFlags::None,
+                               accesses, [](GraphPassContext&) noexcept {});
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return Result<GraphTexture>::Success(volume.Value());
 }
 
 Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

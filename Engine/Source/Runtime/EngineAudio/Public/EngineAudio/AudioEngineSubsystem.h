@@ -70,6 +70,19 @@ struct ControlBatch;
 struct ControlCommand;
 struct OcclusionRequest;
 
+// SoundGraph 출력 감시 값이다(Docs/Design/AudioSystem 3.57.44절 f7a1b — GraphOutputWatchValue).
+struct GraphOutputReading {
+    // 마지막 값이다(형식은 값 출력 형식 — Trigger 출력은 값 없는 Trigger, hasValue가 거짓이면 그
+    // 형식 기본값).
+    soundgraph::SoundValue value;
+    // 그래프가 이 출력을 한 블록이라도 썼다.
+    bool hasValue = false;
+    // 이번 프레임 OnFrameBegin이 받은 묶음들의 trigger 수다(Trigger 출력).
+    uint32 triggers = 0;
+    // 재생이 끝나거나 그래프 교체로 출력이 사라지면 거짓이다(마지막 값은 남는다).
+    bool active = true;
+};
+
 // 진단·시험용 계수다.
 struct AudioEngineStats {
     // 빈 묶음이 없어 보내지 못한 프레임 수(제어 쪽 밀림 — 명령은 다음 프레임에 함께 간다).
@@ -232,6 +245,23 @@ public:
     // MaxGraphReplaceFadeSeconds 초과) InvalidArgument, 할당 실패.
     Result<void> ReplaceGraph(PlaybackHandle handle, const SoundSourceRef& sound,
                               float fadeSeconds) noexcept;
+
+    // SoundGraph 출력 감시다(3.57.44절 f7a1b — UE UMetasoundOutputSubsystem::WatchOutput). name은
+    // 그래프 값 출력 이름(Sound.ValueOutput.* 노드)이고 형식은 Float·Int·Bool·Time·Trigger다.
+    // 그래프가 블록마다 쓴 마지막 값과 trigger 수를 제어 묶음마다 돌려받아 GraphOutputWatchValue가
+    // 준다(UE는 값마다 delegate 큐 — Rocks는 프레임마다 최신 값과 trigger 수라 넘침이 없다).
+    // 그래프 교체는 같은 이름·형식의 출력으로 다시 잇는다(없으면 active 거짓). 값은 생성 시점이라
+    // 들리는 소리보다 생성기 FIFO만큼 이르다.
+    //   auto watch = audio->WatchGraphOutput(playback, "Level");
+    //   if (auto reading = audio->GraphOutputWatchValue(watch.Value()); reading->hasValue) { ... }
+    // 오류: 잘못된 handle InvalidArgument, 끝난(무음) 재생·그래프 재생 아님·없는 이름 NotFound,
+    // String·배열·Clip 출력 Unsupported, 감시 MaxGraphOutputWatches 초과 CapacityExceeded, 할당
+    // 실패.
+    Result<GraphOutputWatch> WatchGraphOutput(PlaybackHandle handle, StringView name) noexcept;
+    // 감시를 놓는다(놓인·잘못된 watch는 아무것도 하지 않는다).
+    void UnwatchGraphOutput(GraphOutputWatch watch) noexcept;
+    // 감시의 지금 값이다. 오류: 놓인·잘못된 watch InvalidArgument.
+    Result<GraphOutputReading> GraphOutputWatchValue(GraphOutputWatch watch) const noexcept;
 
     // 신호 버스(Docs/Design/AudioSystem 3.54.4절)다. 대상은 SignalBus·SignalBusSound 에셋의
     // Target()(키·채널)이다. 다음 프레임 끝 묶음에 실린다.
@@ -825,6 +855,20 @@ private:
     Result<void> SendBeatClockCommand(BeatClockId clock,
                                       engine_audio_detail::BeatControlCommandType type,
                                       bool cancelPending) noexcept;
+    // SoundGraph 출력 감시 표(3.57.44절 f7a1b — AudioGraphWatchApi.cpp)다. 놓으면 generation을
+    // 올린다.
+    struct GameGraphWatch {
+        uint32 generation = 1;
+        bool live = false;
+        soundgraph::SoundPinType type = soundgraph::SoundPinType::Float;
+        GraphOutputReading reading;
+    };
+
+    GameGraphWatch* FindGraphWatch(GraphOutputWatch watch) noexcept;
+    const GameGraphWatch* FindGraphWatch(GraphOutputWatch watch) const noexcept;
+    void CollectGraphWatches(const ControlBatch& batch) noexcept;
+    void ResetGraphWatchTriggers() noexcept;
+    Array<GameGraphWatch> graphWatches_;
     Array<GamePlayback> playbacks_;
     // 내부 준비 티켓을 쥔 박자 재생 수다(0이면 프레임 끝 실패 검사를 건너뛴다 — 3.52.4절).
     uint32 beatTickets_ = 0;

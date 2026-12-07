@@ -71,7 +71,7 @@ AudioDeviceContext::AudioDeviceContext(Allocator& allocator, audio::AudioOutputD
                                        SharedPtr<AudioChunkCache> chunkCache) noexcept
     : allocator_(allocator), device_(device), mixer_(device.Mixer()), streams_(streams),
       decoders_(decoders), chunkCache_(Move(chunkCache)), records_(allocator),
-      voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator),
+      voiceOwners_(allocator), clips_(allocator), graphCaches_(allocator), graphWatches_(allocator),
       graphValueHolds_(allocator), scenes_(allocator), beats_(allocator), modulation_(allocator),
       signalBuses_(allocator), signalFollowers_(allocator), voiceSpatializerSettings_(allocator),
       emitters_(allocator), releasing_(allocator), detached_(allocator), deferred_(allocator),
@@ -108,6 +108,7 @@ Result<void> AudioDeviceContext::Initialize(uint32 maxActiveVoices,
         !busLinks_.TryReserve(mixer_.Config().maxBuses) ||
         !chainOverrides_.TryReserve(MaxBusChainOverrides) ||
         !presetUpdates_.TryReserve(MaxPresetUpdates) ||
+        !graphWatches_.TryReserve(MaxGraphOutputWatches) ||
         !releasingEffects_.TryReserve(mixer_.Config().maxEffects) ||
         !keyWalk_.TryReserve(mixer_.Config().maxBuses) ||
         !keyVisited_.TryResize(mixer_.Config().maxBuses) ||
@@ -255,6 +256,10 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::ReplaceGraph:
             ApplyReplaceGraph(command, now);
             break;
+        case ControlCommandType::WatchGraphOutput:
+        case ControlCommandType::UnwatchGraphOutput:
+            ApplyGraphWatchCommand(command);
+            break;
         case ControlCommandType::SetBusEffectChainOverride:
         case ControlCommandType::ClearBusEffectChainOverride:
             ApplyBusEffectChainOverride(command);
@@ -335,6 +340,8 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     // 모듈레이션 조회 값·믹스 끝 통지(3.53.5절)다.
     modulation_.FillValues(batch.modulationValues, batch.modulationNames);
     modulation_.TakeMixEnded(batch.modulationMixEnded);
+    // SoundGraph 출력 감시 값(3.57.44절 f7a1b)이다.
+    FillGraphWatches(batch);
     // 게임 스레드가 원자값 없이 읽도록 사본을 묶음에 싣는다.
     batch.stats = Stats();
 }
@@ -1603,6 +1610,14 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         environment.mixRate = mixer_.Config().sampleRate;
         environment.seed = record.graphSeed;
         environment.playbackId = record.sequence;
+        // 출력 감시 칸(3.57.44절 f7a1b)은 clip 칸이 인스턴스와 같은 수명으로 쥔다(교체 인스턴스도
+        // 환경을 이어받아 같은 칸을 쓴다).
+        auto services = UniquePtr<soundgraph::SoundGraphServices>::TryMake(allocator_);
+        if (!services) {
+            return Acquired::Failure(services.Error());
+        }
+
+        environment.services = services.Value().Get();
         auto created = graph->CreateGraph(allocator_, environment, this);
         if (!created) {
             Log::Warning(LogAudioDevice, "Sound graph instance could not be created ({Error})",
@@ -1614,6 +1629,8 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         soundgraph::SoundGraphGenerator* generator = created.Value().Get();
         // 프로그램 clip 표의 상주 압축 clip 디코더를 준비한다(3.57.34절).
         PrepareGraphProgramClips(*instance);
+        // 감시 칸은 생성기를 믹서에 넣기 전에 켠다(첫 블록 값·trigger를 잃지 않는다 — f7a1b).
+        BindGraphWatches(record, *services.Value(), instance->Program(), true);
         // 블록 예산(3.57.8절): 블록 기간(B / mix rate)의 audio.graph.budgetpercent %다.
         const double blockSeconds = static_cast<double>(soundgraph::SoundGraphBlockFrames) /
                                     static_cast<double>(environment.mixRate);
@@ -1634,6 +1651,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         entry.generator = true;
         entry.graph = instance;
         entry.graphGenerator = generator;
+        entry.graphServices = Move(services.Value());
         return Acquired::Success(static_cast<uint32>(freeEntry));
     }
 

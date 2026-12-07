@@ -315,6 +315,9 @@ struct alignas(16) MeshPassParameters {
     ForwardLightResources forwardLight;
     // 장면 깊이(reversed-Z — 굴절 누적 pass만 묶는다, Renderer 28.4절 RS5c)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
+    // 않는 1×1×1 빈 볼륨)이다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
 };
 
 // Deferred 조명 pass 파라미터 구조체다(Renderer 25.4절 RS2b — 엔진 타입 DeferredLightingPixel).
